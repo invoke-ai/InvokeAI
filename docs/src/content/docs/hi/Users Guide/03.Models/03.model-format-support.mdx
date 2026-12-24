@@ -277,6 +277,12 @@ timestep, text और guidance embedders, `norm_out` और अंतिम `pro
 जिस kohya फ़ाइल में सिर्फ़ ऐसी layers हैं, बिना किसी transformer block या text-encoder layer के, वह FLUX के रूप में पहचानी नहीं जाती,
 क्योंकि Qwen-Image और SD 3 इनमें से कुछ के नाम एक जैसे रखते हैं। FLUX.2 पर guidance embedder सिर्फ़ FLUX.2 [dev] में मौजूद है।
 
+जो FLUX.1 Diffusers/PEFT LoRAs सिर्फ़ attention layers train करते हैं, जैसे diffusers की DreamBooth script के default targets
+(`to_q`, `to_k`, `to_v`, `to_out.0`), वे FLUX.1 के रूप में पहचाने जाते हैं। जो LoRA किसी block की query, key और value projections में
+से सिर्फ़ कुछ train करता है (जैसे `to_q` और `to_v`), वह लागू होता है; बिना train की गई projections अपरिवर्तित रहती हैं। जो फ़ाइल
+19वें के बाद का कोई double block या 38वें के बाद का कोई single block नाम से बताती है, जैसा HunyuanVideo LoRA कर सकता है (20 double और
+40 single blocks), वह FLUX.1 के रूप में पहचानी नहीं जाती।
+
 SimpleTuner की LyCORIS training अपनी layers को model के अपने module नामों के साथ, `lycoris_`
 prefix के पीछे flatten करके लिखती है (उदाहरण के लिए `lycoris_single_transformer_blocks_0_attn_to_k.lokr_w1`)। इस layout की फ़ाइलें
 FLUX.1 (`lycoris_` और `lycoris__` दोनों spellings), FLUX.2, SDXL, Z-Image और Wan पर पहचानी जाती हैं, जैसे वे पहले से

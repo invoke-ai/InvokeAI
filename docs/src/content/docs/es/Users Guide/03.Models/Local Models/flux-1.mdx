@@ -167,6 +167,9 @@ cuyos nombres de módulo empiezan por `diffusion_model.`. Los valores `.alpha` p
 la escala del LoRA. También se admiten los LoRAs de kohya y OneTrainer que entrenan capas fuera de los bloques del transformer (`img_in`, `txt_in`,
 los embedders de tiempo, vector y guidance, la última capa), siempre que también entrenen al menos un
 bloque (archivos de OneTrainer: al menos una capa de bloque simple).
+Los LoRAs de FLUX.1 en el formato Diffusers/PEFT que entrenan solo la atención (los objetivos por defecto de DreamBooth
+`to_q`, `to_k`, `to_v`, `to_out.0`) se reconocen, y un LoRA que entrena solo algunas de las proyecciones query, key y value
+de un bloque (por ejemplo `to_q` y `to_v`) se aplica; las no entrenadas quedan sin cambios.
 
 ## Decodificación con superresolución PiD
 

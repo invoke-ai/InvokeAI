@@ -302,6 +302,12 @@ timestep, text and guidance embedders, `norm_out` and the final `proj_out`; thes
 A kohya file holding only such layers, with no transformer block or text-encoder layer, is not recognized as FLUX,
 because Qwen-Image and SD 3 name some of them alike. On FLUX.2 the guidance embedder exists in FLUX.2 [dev] only.
 
+FLUX.1 Diffusers/PEFT LoRAs that train only the attention layers, such as the default targets of diffusers' DreamBooth
+script (`to_q`, `to_k`, `to_v`, `to_out.0`), are recognized as FLUX.1. A LoRA that trains only some of a block's query,
+key and value projections (for example `to_q` and `to_v`) applies; the untrained ones stay unchanged. A file that
+names a double block past the 19th or a single block past the 38th, as a HunyuanVideo LoRA can (20 double and 40
+single blocks), is not recognized as FLUX.1.
+
 SDXL LoRAs that name the same UNet layer in both the Stability AI (`input_blocks_…`) and the diffusers
 (`down_blocks_…`) conventions load. Merge tools that concatenate two LoRAs write such files. Both copies are
 applied (summed), and identical copies apply once. Such a LoRA can therefore act stronger than in apps that apply only

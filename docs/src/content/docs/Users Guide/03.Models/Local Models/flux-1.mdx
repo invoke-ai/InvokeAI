@@ -167,6 +167,9 @@ whose module names start with `diffusion_model.`. Per-layer `.alpha` values in t
 the LoRA scale. kohya and OneTrainer LoRAs that train layers outside the transformer blocks (`img_in`, `txt_in`,
 the time, vector and guidance embedders, the last layer) are supported too, as long as they also train at least one
 block (OneTrainer files: at least one single-block layer).
+FLUX.1 LoRAs in the Diffusers/PEFT layout that train only attention (the DreamBooth default targets `to_q`, `to_k`,
+`to_v`, `to_out.0`) are recognized, and a LoRA that trains only some of a block's query, key and value projections
+(for example `to_q` and `to_v`) applies, the untrained ones staying unchanged.
 
 ## PiD super-resolution decode
 

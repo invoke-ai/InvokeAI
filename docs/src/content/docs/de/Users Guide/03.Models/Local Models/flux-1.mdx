@@ -167,6 +167,9 @@ deren Modulnamen mit `diffusion_model.` beginnen. Die schichtweisen `.alpha`-Wer
 die LoRA-Skalierung fest. kohya- und OneTrainer-LoRAs, die Schichten außerhalb der Transformer-Blöcke trainieren (`img_in`, `txt_in`,
 die Time-, Vector- und Guidance-Embedder, die letzte Schicht), werden ebenfalls unterstützt, sofern sie auch mindestens einen
 Block trainieren (OneTrainer-Dateien: mindestens eine Single-Block-Schicht).
+FLUX.1-LoRAs im Diffusers/PEFT-Layout, die nur die Attention trainieren (die DreamBooth-Standardziele `to_q`, `to_k`,
+`to_v`, `to_out.0`), werden erkannt, und eine LoRA, die nur einen Teil der Query-, Key- und Value-Projektionen eines Blocks
+trainiert (etwa `to_q` und `to_v`), wird angewendet; die nicht trainierten bleiben unverändert.
 
 ## PiD-Super-Resolution-Decode
 
