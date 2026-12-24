@@ -282,6 +282,14 @@ def test_a_layers_own_alpha_wins_over_the_header() -> None:
     _assert_scaled(patch, state_dict, 2.0 / _RANK)
 
 
+def test_a_header_whose_scale_cannot_be_applied_is_refused_when_the_lora_is_applied() -> None:
+    """Identification refuses such a header, but a LoRA installed before it did still reaches the conversion."""
+    with pytest.raises(ValueError, match="This Ideogram 4 LoRA sets its rank or alpha per module"):
+        lora_model_from_ideogram4_state_dict(
+            _diffusers_toy(), metadata=_header(r=_RANK, alpha_pattern={"layers.0.attention.to_q": 2})
+        )
+
+
 def test_a_diffusers_file_installs_and_loads_as_an_ideogram4_lora_scaled_by_its_header(tmp_path: Path) -> None:
     """Through identification and the LoRA loader, as an install and a generation reach a file: a released-shape
     diffusers LoRA with `lora_alpha` twice its rank is an Ideogram 4 one, and the loader hands the converter the header."""
@@ -306,11 +314,12 @@ def test_a_diffusers_file_installs_and_loads_as_an_ideogram4_lora_scaled_by_its_
     )._load_model(config)
 
     assert patch.layers[f"{IDEOGRAM4_LORA_TRANSFORMER_PREFIX}layers.0.feed_forward.w1"].scale() == 2.0
-    # The fused layer bakes each projection's scale into its block of `up`, which is block diagonal.
+    # The fused layer bakes each projection's scale into its block of `up`, which is block diagonal. The loader casts
+    # to the device's dtype, float16 on CUDA and MPS.
     fused = patch.layers[f"{IDEOGRAM4_LORA_TRANSFORMER_PREFIX}layers.0.attention.qkv"]
     torch.testing.assert_close(
-        fused.up[:4608, :rank], 2.0 * tensors["transformer.layers.0.attention.to_q.lora_B.weight"]
+        fused.up[:4608, :rank], 2.0 * tensors["transformer.layers.0.attention.to_q.lora_B.weight"], check_dtype=False
     )
     torch.testing.assert_close(
-        fused.up[9216:, rank:], 2.0 * tensors["transformer.layers.0.attention.to_v.lora_B.weight"]
+        fused.up[9216:, rank:], 2.0 * tensors["transformer.layers.0.attention.to_v.lora_B.weight"], check_dtype=False
     )
