@@ -263,6 +263,17 @@ class TestAudio:
         args, _ = _render(_doc(clips, tracks=tracks))
         assert [path for _, _, path in _inputs(args)] == ["/media/m2.mp4"]
 
+    def test_empty_tracks_are_not_planned_but_an_empty_solo_still_silences(self) -> None:
+        tracks = [_track("empty", "video"), _track("v1", "video"), _track("a1", "audio"), _track("a2", "audio")]
+        clips = [_clip("V", "v1", 0, "v", 0, T), _clip("A", "a1", 0, "a", 0, T, "audio")]
+
+        def rendered(tracks: list[dict[str, Any]]) -> list[list[str]]:
+            doc = parse_sequence(json.dumps(_doc(clips, tracks=tracks))).doc
+            return [[track.id for track in kind] for kind in sequence_render_graph.render_tracks(doc)]
+
+        assert rendered(tracks) == [["v1"], ["a1"]]
+        assert rendered([*tracks[:3], _track("a2", "audio", solo=True)]) == [["v1"], []]
+
     def test_source_without_sound_contributes_silence(self) -> None:
         clips = [_clip("V", "v1", 0, "a", 0, T), _clip("A", "a1", 0, "a", 0, T, stream="audio")]
         args, graph = _render(_doc(clips), silent=frozenset({"a"}))

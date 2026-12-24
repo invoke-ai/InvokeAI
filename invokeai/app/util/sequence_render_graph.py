@@ -282,7 +282,8 @@ def parse_sequence(text: str) -> ParsedSequence:
     if len(set(starts)) != len(starts) or len(set(ends)) != len(ends):
         raise ValueError("A clip edge has more than one transition")
     joined = {(join.from_id, join.to_id) for join in joins}
-    for track in doc.tracks:
+    used = {clip.trackId for clip in doc.clips}
+    for track in (track for track in doc.tracks if track.id in used):
         on_track = clips_on_track(doc, track.id, joins)
         earlier_end = 0
         for prev, clip in zip([None, *on_track], on_track, strict=False):
@@ -344,9 +345,12 @@ def frame_ticks(fmt: Format) -> int:
 
 
 def render_tracks(doc: SequenceDocument) -> tuple[list[Track], list[Track]]:
-    """The video and audio tracks that are rendered: not off, and only soloed audio tracks if any is soloed."""
-    video = [t for t in doc.tracks if t.kind == "video" and not t.off]
-    audio = [t for t in doc.tracks if t.kind == "audio" and not t.off]
+    """The video and audio tracks that are rendered: holding a clip, not off, and only soloed audio tracks if any
+    is soloed, even an empty one."""
+    # Tracks are not capped but clips are: planning cost must follow the clips.
+    used = {clip.trackId for clip in doc.clips}
+    video = [t for t in doc.tracks if t.kind == "video" and not t.off and t.id in used]
+    audio = [t for t in doc.tracks if t.kind == "audio" and not t.off and t.id in used]
     if any(t.solo for t in doc.tracks if t.kind == "audio"):
         audio = [t for t in audio if t.solo]
     return video, audio

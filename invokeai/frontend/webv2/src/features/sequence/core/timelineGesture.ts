@@ -2,7 +2,7 @@ import type { Clip, SequenceDocument } from './document';
 import type { ClipPreview, TimelineSpan, TimelineState } from './timelineStore';
 
 import { clipEnd } from './document';
-import { snapToFrame, TICKS_PER_SECOND } from './ticks';
+import { frameTicks as ticksPerFrame, snapToFrame } from './ticks';
 import { pxToTicks, snapDelta } from './timelineScale';
 
 /** A press moves less than this before it becomes a drag, so a click never snaps a clip. */
@@ -18,8 +18,10 @@ export const partnerOf = (clips: readonly Clip[], clip: Clip): Clip | undefined 
 export const trimsWith = (clip: Clip, partner: Clip | undefined, edge: 'in' | 'out'): partner is Clip =>
   !!partner && (edge === 'in' ? partner.start === clip.start : clipEnd(partner) === clipEnd(clip));
 
-export const frameTicks = (doc: SequenceDocument): number =>
-  doc.format ? (TICKS_PER_SECOND * doc.format.fps.den) / doc.format.fps.num : 1;
+/** A sound-only sequence has no format yet; it still steps by a visible frame. */
+const NO_FORMAT_FPS = { den: 1, num: 24 };
+
+export const frameTicks = (doc: SequenceDocument): number => ticksPerFrame(doc.format?.fps ?? NO_FORMAT_FPS);
 
 const onFrame = (doc: SequenceDocument, ticks: number) => (doc.format ? snapToFrame(ticks, doc.format.fps) : ticks);
 
