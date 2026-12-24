@@ -1,8 +1,8 @@
 import type { Clip, SequenceDocument } from './document';
-import type { ClipPreview, TimelineState } from './timelineStore';
+import type { ClipPreview, TimelineSpan, TimelineState } from './timelineStore';
 
 import { clipEnd } from './document';
-import { frameTicks as ticksPerFrame } from './ticks';
+import { frameTicks as ticksPerFrame, snapToFrame } from './ticks';
 import { pxToTicks, snapDelta } from './timelineScale';
 
 /** A press moves less than this before it becomes a drag, so a click never snaps a clip. */
@@ -14,10 +14,44 @@ export type ClipEdge = ClipPreview['edge'];
 export const partnerOf = (clips: readonly Clip[], clip: Clip): Clip | undefined =>
   clip.linkId === null ? undefined : clips.find((other) => other.linkId === clip.linkId && other.id !== clip.id);
 
+/** Whether a linked partner follows a trim of `edge`: only where it lines up with the clip on the timeline. */
+export const trimsWith = (clip: Clip, partner: Clip | undefined, edge: 'in' | 'out'): partner is Clip =>
+  !!partner && (edge === 'in' ? partner.start === clip.start : clipEnd(partner) === clipEnd(clip));
+
 /** A sound-only sequence has no format yet; it still steps by a visible frame. */
 const NO_FORMAT_FPS = { den: 1, num: 24 };
 
 export const frameTicks = (doc: SequenceDocument): number => ticksPerFrame(doc.format?.fps ?? NO_FORMAT_FPS);
+
+const onFrame = (doc: SequenceDocument, ticks: number) => (doc.format ? snapToFrame(ticks, doc.format.fps) : ticks);
+
+/** The span of a range drag from `a` to `b` over a clip: frame-snapped, inside the clip, at least a frame long. */
+export const spanBetween = (doc: SequenceDocument, clip: Clip, a: number, b: number): TimelineSpan => {
+  const frame = frameTicks(doc);
+  const start = clamp(onFrame(doc, Math.min(a, b)), { max: clipEnd(clip) - frame, min: clip.start });
+  return {
+    clipId: clip.id,
+    end: clamp(onFrame(doc, Math.max(a, b)), { max: clipEnd(clip), min: start + frame }),
+    start,
+  };
+};
+
+/** Moves one edge of a span, keeping the other where it is and the span inside its clip; null without the clip. */
+export const moveSpanEdge = (
+  doc: SequenceDocument,
+  span: TimelineSpan,
+  edge: 'start' | 'end',
+  at: number
+): TimelineSpan | null => {
+  const clip = doc.clips.find((candidate) => candidate.id === span.clipId);
+  if (!clip) {
+    return null;
+  }
+  const frame = frameTicks(doc);
+  return edge === 'start'
+    ? { ...span, start: clamp(onFrame(doc, at), { max: span.end - frame, min: clip.start }) }
+    : { ...span, end: clamp(onFrame(doc, at), { max: clipEnd(clip), min: span.start + frame }) };
+};
 
 /** Room on the clip's own track before and after it, ignoring the clips that move with it. */
 const neighbours = (doc: SequenceDocument, clip: Clip, moving: ReadonlySet<string>) => {
@@ -29,7 +63,7 @@ const neighbours = (doc: SequenceDocument, clip: Clip, moving: ReadonlySet<strin
 };
 
 /**
- * How far an edge of a clip and its linked partner may trim, in ticks: never before timeline 0, the start of the
+ * How far an edge of a clip and its linked partner (when it follows, see `trimsWith`) may trim, in ticks: never before timeline 0, the start of the
  * source, a neighbouring clip or (for `out`) the end of known source media, and never shorter than one frame.
  */
 export const trimRange = (
@@ -39,7 +73,7 @@ export const trimRange = (
   mediaTicks: Readonly<Record<string, number>>
 ): { min: number; max: number } => {
   const partner = partnerOf(doc.clips, clip);
-  const group = partner ? [clip, partner] : [clip];
+  const group = trimsWith(clip, partner, edge) ? [clip, partner] : [clip];
   const moving = new Set(group.map((member) => member.id));
   const frame = frameTicks(doc);
   let min = Number.NEGATIVE_INFINITY;

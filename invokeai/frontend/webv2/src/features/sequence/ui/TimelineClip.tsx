@@ -11,6 +11,7 @@ import {
   addTransition,
   defaultTransitionTicks,
   linkClips,
+  roomAt,
   moveClip,
   removeClip,
   setClipAppearance,
@@ -26,6 +27,7 @@ import {
   frameTicks,
   gesturePreview,
   partnerOf,
+  spanBetween,
   trimRange,
 } from '@features/sequence/core/timelineGesture';
 import { formatTimecode, pxToTicks, ticksToPx } from '@features/sequence/core/timelineScale';
@@ -36,16 +38,27 @@ import { useMountEffect } from '@platform/react/useMountEffect';
 import { captureAccountScope } from '@platform/state/accountLifecycle';
 import { MenuActionItem, MenuContent, MenuHeadingGroup, useContextMenu } from '@platform/ui/Menu';
 import { useQuery } from '@tanstack/react-query';
-import { BlendIcon, EyeIcon, EyeOffIcon, Link2Icon, Link2OffIcon, ScissorsIcon, Trash2Icon } from 'lucide-react';
+import {
+  BlendIcon,
+  EyeIcon,
+  EyeOffIcon,
+  Link2Icon,
+  Link2OffIcon,
+  ScissorsIcon,
+  SparklesIcon,
+  Trash2Icon,
+} from 'lucide-react';
 import { useCallback, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { flushSync } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 
+import { useGenerateAfterClip } from './regionActions';
+import { ResizeReadout } from './ResizeReadout';
 import { useClipFrameGrabber, useTimeline, useTimelineEdit, useTimelineStore } from './TimelineContext';
 
 const HANDLE_PX = 6;
 /** An expanded lane's height less the clip's insets. */
-const FRAME_TILE_HEIGHT = 43;
+export const FRAME_TILE_HEIGHT = 43;
 /** How far past the viewport a waveform draws; its edges snap to multiples so scrolling redraws only past one. */
 const WAVE_MARGIN_PX = 256;
 
@@ -180,6 +193,10 @@ export const TimelineClip = ({
   // A gesture in progress shows only pictures already grabbed, so a drag does not queue a grab per pointer move.
   const isPreviewing = useTimeline((state) => isPreviewed(state, clip) !== null);
   const isSelected = useTimeline((state) => state.selectedId === clip.id);
+  // The edge this clip's own trim drags, not its partner's.
+  const trimmedEdge = useTimeline((state) =>
+    state.preview?.clipId === clip.id && state.preview.edge !== 'move' ? state.preview.edge : null
+  );
   const isPartnerSelected = useTimeline(
     (state) =>
       state.linkedSelection &&
@@ -189,6 +206,8 @@ export const TimelineClip = ({
       )
   );
   const gesture = useRef<Gesture | null>(null);
+  // Where a range-tool drag over this clip began, in timeline ticks.
+  const rangeAnchor = useRef<number | null>(null);
   // How far a clip dragged over another lane is drawn from its own.
   const [laneOffset, setLaneOffset] = useState(0);
   const menu = useContextMenu();
@@ -204,16 +223,24 @@ export const TimelineClip = ({
 
   const handlePointerDown = useCallback(
     (event: PointerEvent<HTMLDivElement>) => {
-      if (event.button !== 0) {
+      // The span's menu is portalled out of the clip but still bubbles here through React.
+      if (event.button !== 0 || !event.currentTarget.contains(event.target as Node)) {
         return;
       }
       event.stopPropagation();
       const state = store.getSnapshot();
       store.select(clip.id);
       const rect = event.currentTarget.getBoundingClientRect();
+      const laneLeft = rect.left - ticksToPx(clip.start, state.pps);
       if (state.tool === 'split') {
-        const laneLeft = rect.left - ticksToPx(clip.start, state.pps);
         edit((doc) => splitClip(doc, clip.id, pxToTicks(event.clientX - laneLeft, state.pps)));
+        return;
+      }
+      if (state.tool === 'range') {
+        if (clip.source.stream === 'video') {
+          event.currentTarget.setPointerCapture(event.pointerId);
+          rangeAnchor.current = pxToTicks(event.clientX - laneLeft, state.pps);
+        }
         return;
       }
       const edge =
@@ -221,17 +248,25 @@ export const TimelineClip = ({
       event.currentTarget.setPointerCapture(event.pointerId);
       gesture.current = { dragging: false, edge, x0: event.clientX, y0: event.clientY };
     },
-    [clip.id, clip.start, edit, store]
+    [clip.id, clip.source.stream, clip.start, edit, store]
   );
 
   const endGesture = useCallback(() => {
     gesture.current = null;
+    rangeAnchor.current = null;
     setLaneOffset(0);
     store.setPreview(null);
   }, [store]);
 
   const handlePointerMove = useCallback(
     (event: PointerEvent<HTMLDivElement>) => {
+      const anchor = rangeAnchor.current;
+      if (anchor !== null) {
+        const state = store.getSnapshot();
+        const laneLeft = event.currentTarget.getBoundingClientRect().left - ticksToPx(clip.start, state.pps);
+        store.setSpan(spanBetween(state.document, clip, anchor, pxToTicks(event.clientX - laneLeft, state.pps)));
+        return;
+      }
       const current = gesture.current;
       const dx = event.clientX - (current?.x0 ?? 0);
       if (!current || (!current.dragging && Math.hypot(dx, event.clientY - current.y0) < DRAG_THRESHOLD_PX)) {
@@ -257,7 +292,7 @@ export const TimelineClip = ({
       setLaneOffset(offset);
       store.setPreview(gesturePreview(store.getSnapshot(), { clipId: clip.id, edge: current.edge }, dx, laneTrackId));
     },
-    [clip.id, clip.source.stream, store]
+    [clip, store]
   );
 
   const handlePointerUp = useCallback(() => {
@@ -404,6 +439,13 @@ export const TimelineClip = ({
           </>
         )}
       </Box>
+      {trimmedEdge ? (
+        <ResizeReadout
+          edgePx={trimmedEdge === 'in' ? left : left + width}
+          fps={fps}
+          ticks={geometry.out - geometry.in}
+        />
+      ) : null}
       {shownAnchor ? (
         <ClipMenu
           anchor={shownAnchor}
@@ -417,7 +459,7 @@ export const TimelineClip = ({
   );
 };
 
-const ClipFrame = ({
+export const ClipFrame = ({
   at,
   frame,
   left,
@@ -561,6 +603,9 @@ const ClipMenu = ({
   const transitionBlocker = useTimeline((state) => {
     const next = state.document.clips.find((other) => other.trackId === clip.trackId && other.start === clipEnd(clip));
     if (!next) {
+      if (state.document.regions.some((region) => region.trackId === clip.trackId && region.start === clipEnd(clip))) {
+        return 'transitionNextIsRegion';
+      }
       // A clip starting on another video track during or just after this one is usually the one meant.
       const elsewhere = state.document.clips.some(
         (other) =>
@@ -603,6 +648,13 @@ const ClipMenu = ({
     [clip.id, edit, store]
   );
   const remove = useCallback(() => edit((doc) => removeClip(doc, clip.id)), [clip.id, edit]);
+  const hasRoomAfter = useTimeline((state) => roomAt(state.document, clip.trackId, clipEnd(clip)) > 0);
+  const lockedTrack = useTimeline((state) => {
+    const track = state.document.tracks.find((candidate) => candidate.id === clip.trackId);
+    return track?.locked ? track.name : null;
+  });
+  const generateAfterClip = useGenerateAfterClip();
+  const generateAfter = useCallback(() => void generateAfterClip(clip), [clip, generateAfterClip]);
   const unlink = useCallback(() => edit((doc) => unlinkClip(doc, clip.id)), [clip.id, edit]);
   const toggleName = useCallback(
     () => edit((doc) => setClipAppearance(doc, clip.id, { hideName: !clip.hideName })),
@@ -642,6 +694,21 @@ const ClipMenu = ({
                 label={t('widgets.timeline.clipMenu.unlink')}
                 value="unlink"
                 onSelect={unlink}
+              />
+            ) : null}
+            {clip.source.stream === 'video' ? (
+              <MenuActionItem
+                icon={SparklesIcon}
+                label={t('widgets.timeline.clipMenu.generateAfter')}
+                unavailableReason={
+                  lockedTrack !== null
+                    ? t('widgets.timeline.notices.locked', { track: lockedTrack })
+                    : hasRoomAfter
+                      ? undefined
+                      : t('widgets.timeline.clipMenu.generateAfterNoRoom')
+                }
+                value="generateAfter"
+                onSelect={generateAfter}
               />
             ) : null}
             {clip.source.stream === 'video' ? (

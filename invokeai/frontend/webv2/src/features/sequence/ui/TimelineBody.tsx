@@ -1,5 +1,5 @@
-import type { Track } from '@features/sequence/core/document';
-import type { KeyboardEvent, PointerEvent } from 'react';
+import type { SequenceDocument, Track } from '@features/sequence/core/document';
+import type { KeyboardEvent, MouseEvent, PointerEvent } from 'react';
 
 import { Box, Flex, Text } from '@chakra-ui/react';
 import { useGalleryItemDroppable } from '@features/gallery/utility';
@@ -7,13 +7,22 @@ import { clipEnd, isBlending } from '@features/sequence/core/document';
 import { TICKS_PER_SECOND } from '@features/sequence/core/ticks';
 import { frameTicks } from '@features/sequence/core/timelineGesture';
 import { clampPps, formatTimecode, pxToTicks, rulerSteps, ticksToPx } from '@features/sequence/core/timelineScale';
-import { useCallback, useMemo, useRef } from 'react';
+import { getContextMenuPoint } from '@platform/react/contextMenuPoint';
+import { useExitRetainedValue } from '@platform/react/useExitRetainedValue';
+import { MenuActionItem, useContextMenu } from '@platform/ui/Menu';
+import { SparklesIcon } from 'lucide-react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 
+import { AnchoredMenu } from './AnchoredMenu';
+import { EdgeFields } from './EdgeFields';
+import { useNewRegion } from './regionActions';
 import { TimelineClip } from './TimelineClip';
 import { useTimeline, useTimelineStore } from './TimelineContext';
 import { acceptsTimelineDrag, TIMELINE_ORIGIN_ATTRIBUTE, type TimelineLaneDropData } from './timelineDnd';
+import { TimelineRegion } from './TimelineRegion';
+import { TimelineSpan } from './TimelineSpan';
 import { TIMELINE_SCROLLER_ATTRIBUTE, TRACK_HEADER_WIDTH } from './TimelineToolbar';
 import { TimelineTransition } from './TimelineTransition';
 import { TrackHeader } from './TrackHeader';
@@ -41,13 +50,17 @@ const RULER_LABEL_CSS = {
   },
 } as const;
 
+/** The end of the last clip or region: the timeline scrolls a tail past it. */
+const contentEnd = (doc: SequenceDocument) =>
+  Math.max(0, ...doc.clips.map(clipEnd), ...doc.regions.map((region) => region.start + region.duration));
+
 const tickGradient = (spacingPx: number, heightPx: number) =>
   `repeating-linear-gradient(to right, var(--chakra-colors-border-emphasized) 0 1px, transparent 1px ${spacingPx}px) left bottom / 100% ${heightPx}px no-repeat`;
 
 export const TimelineBody = () => {
   const { t } = useTranslation();
   const tracks = useTimeline((state) => state.document.tracks);
-  const end = useTimeline((state) => state.document.clips.reduce((latest, clip) => Math.max(latest, clipEnd(clip)), 0));
+  const end = useTimeline((state) => contentEnd(state.document));
   const pps = useTimeline((state) => state.pps);
   const contentWidth = ticksToPx(end + TAIL_TICKS, pps);
   const contentStyle = useMemo(() => ({ width: TRACK_HEADER_WIDTH + contentWidth }), [contentWidth]);
@@ -101,7 +114,9 @@ export const TimelineBody = () => {
       return;
     }
     const onEmpty =
-      event.button === 0 && target !== event.currentTarget && !target.closest('[role="listitem"], [role="slider"]');
+      event.button === 0 &&
+      target !== event.currentTarget &&
+      !target.closest('[role="listitem"], [role="slider"], input');
     if (event.button !== 1 && !onEmpty) {
       return;
     }
@@ -136,6 +151,7 @@ export const TimelineBody = () => {
     >
       <Box minH="full" position="relative" style={contentStyle}>
         <Ruler />
+        <EdgeFields top={RULER_HEIGHT} />
         <Box aria-label={t('widgets.timeline.tracks')} role="list">
           {tracks.map((track) => (
             <TrackRow key={track.id} track={track} />
@@ -153,7 +169,7 @@ const Ruler = () => {
   const store = useTimelineStore();
   const pps = useTimeline((state) => state.pps);
   const fps = useTimeline((state) => state.document.format?.fps ?? null);
-  const end = useTimeline((state) => state.document.clips.reduce((latest, clip) => Math.max(latest, clipEnd(clip)), 0));
+  const end = useTimeline((state) => contentEnd(state.document));
   const { label, minor } = rulerSteps(pps, fps);
   const labelCount = Math.floor((end + TAIL_TICKS) / label) + 1;
   const background = useMemo(
@@ -289,9 +305,29 @@ const TrackRow = ({ track }: { track: Track }) => {
 };
 
 const TrackLane = ({ collapsed, track }: { collapsed: boolean; track: Track }) => {
+  const { t } = useTranslation();
   const store = useTimelineStore();
   // A clip dragged to another track stays rendered here, offset, so the drag is not lost to a remount.
   const clips = useTimeline((state) => state.document.clips.filter((clip) => clip.trackId === track.id));
+  const regions = useTimeline((state) => state.document.regions.filter((region) => region.trackId === track.id));
+  const menu = useContextMenu();
+  const { release: releaseMenu, value: shownAnchor } = useExitRetainedValue(menu.anchor);
+  const [menuAt, setMenuAt] = useState(0);
+  const newRegion = useNewRegion();
+  const addRegion = useCallback(() => newRegion(track.id, menuAt), [menuAt, newRegion, track.id]);
+  const openMenu = useCallback(
+    (event: MouseEvent<HTMLDivElement>) => {
+      // Clips and regions open their own menus; an empty spot of a video lane offers a region there.
+      if (event.target !== event.currentTarget || track.kind !== 'video') {
+        return;
+      }
+      event.preventDefault();
+      const left = event.currentTarget.getBoundingClientRect().left;
+      setMenuAt(pxToTicks(Math.max(0, event.clientX - left), store.getSnapshot().pps));
+      menu.open(getContextMenuPoint(event));
+    },
+    [menu, store, track.kind]
+  );
   const transitions = useTimeline((state) =>
     state.document.transitions
       .filter(isBlending)
@@ -330,6 +366,7 @@ const TrackLane = ({ collapsed, track }: { collapsed: boolean; track: Track }) =
       isolation="isolate"
       opacity={track.off ? 0.4 : 1}
       position="relative"
+      onContextMenu={openMenu}
       onPointerDown={seek}
     >
       {clips.map((clip) => (
@@ -345,6 +382,31 @@ const TrackLane = ({ collapsed, track }: { collapsed: boolean; track: Track }) =
       {transitions.map((transition) => (
         <TimelineTransition key={transition.id} layer={clips.length} transition={transition} />
       ))}
+      <TimelineSpan trackId={track.id} />
+      {regions.map((region) => (
+        <TimelineRegion
+          key={region.id}
+          collapsed={collapsed}
+          locked={track.locked}
+          region={region}
+          trackName={track.name}
+        />
+      ))}
+      {shownAnchor ? (
+        <AnchoredMenu
+          anchor={shownAnchor}
+          isOpen={menu.anchor !== null}
+          onClose={menu.close}
+          onExitComplete={releaseMenu}
+        >
+          <MenuActionItem
+            icon={SparklesIcon}
+            label={t('widgets.timeline.region.new')}
+            value="newRegion"
+            onSelect={addRegion}
+          />
+        </AnchoredMenu>
+      ) : null}
     </Box>
   );
 };
@@ -357,7 +419,7 @@ const NewTrackDropZone = () => {
     data: NEW_TRACK_DROP,
     id: 'timeline-new-track',
   });
-  const isEmpty = useTimeline((state) => state.document.clips.length === 0);
+  const isEmpty = useTimeline((state) => state.document.clips.length === 0 && state.document.regions.length === 0);
 
   return (
     <Flex ref={setNodeRef} bg={isOver ? 'accent.subtle' : undefined} data-testid="timeline-new-track" h="14">

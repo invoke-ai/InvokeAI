@@ -1,0 +1,305 @@
+import type { Region } from '@features/sequence/core/document';
+
+import { HStack, Icon, Image, Spinner, Text } from '@chakra-ui/react';
+import { galleryItems } from '@features/gallery';
+import { galleryVideoUrls } from '@features/gallery/utility';
+import { acceptCandidate, discardCandidates } from '@features/sequence/core/edits';
+import { TICKS_PER_SECOND } from '@features/sequence/core/ticks';
+import { Button, IconButton } from '@platform/ui/Button';
+import { toaster } from '@platform/ui/toaster';
+import { Tooltip } from '@platform/ui/Tooltip';
+import { CheckIcon, ChevronLeftIcon, ChevronRightIcon, SparklesIcon } from 'lucide-react';
+import { useCallback, useId, useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+
+import { useOneAtATime, useRegionGenerate } from './regionGeneration';
+import { useRunProgress, useSequenceRuns, useShownRun } from './SequenceProjectContext';
+import { useTimeline, useTimelineEdit, useTimelineStore } from './TimelineContext';
+
+/** The selected region's Generate and, per segment, its candidates to step through, accept or discard. */
+export const RegionStaging = () => {
+  const region = useTimeline(
+    (state) => state.document.regions.find((candidate) => candidate.id === state.selectedId),
+    Object.is
+  );
+  return region ? <RegionStagingBar region={region} /> : null;
+};
+
+const RegionStagingBar = ({ region }: { region: Region }) => {
+  const { t } = useTranslation();
+  const generate = useRegionGenerate(region.id);
+  const run = useCallback(() => void generate.run(), [generate]);
+
+  return (
+    <HStack
+      aria-label={t('widgets.timeline.region.staging', {
+        name: region.prompt.trim() || t('widgets.timeline.region.label'),
+      })}
+      borderTopWidth="1px"
+      borderColor="border.subtle"
+      flex="none"
+      gap="4"
+      overflowX="auto"
+      px="2"
+      py="1"
+      role="group"
+    >
+      <Button
+        colorPalette="brand"
+        size="xs"
+        unavailableReason={generate.unavailableReason}
+        // Solid like the Invoke button: brand text alone is too faint on the light theme.
+        variant="solid"
+        onClick={run}
+      >
+        <SparklesIcon />
+        {generate.label}
+      </Button>
+      {region.segments.map((segment, index) => (
+        <SegmentStaging
+          key={segment.id}
+          label={region.segments.length > 1 ? t('widgets.timeline.region.segment', { index: index + 1 }) : null}
+          regionId={region.id}
+          segment={segment}
+        />
+      ))}
+    </HStack>
+  );
+};
+
+const SegmentStaging = ({
+  label,
+  regionId,
+  segment,
+}: {
+  label: string | null;
+  regionId: string;
+  segment: Region['segments'][number];
+}) => {
+  const { t } = useTranslation();
+  const port = useSequenceRuns();
+  const store = useTimelineStore();
+  const edit = useTimelineEdit();
+  const [chosenId, setChosenId] = useState<string | null>(null);
+  const { candidates } = segment;
+  const inFlight = useMemo(
+    () => port.pending.filter((item) => item.segmentId === segment.id).map((item) => item.queueItemId),
+    [port.pending, segment.id]
+  );
+  const shown =
+    candidates.find((candidate) => candidate.id === chosenId) ??
+    candidates.find((candidate) => candidate.id === segment.acceptedCandidateId) ??
+    candidates.at(-1);
+  const shownIndex = shown ? candidates.indexOf(shown) : -1;
+
+  const step = useCallback(
+    (by: number) => setChosenId(candidates[(shownIndex + by + candidates.length) % candidates.length]?.id ?? null),
+    [candidates, shownIndex]
+  );
+  const previous = useCallback(() => step(-1), [step]);
+  const next = useCallback(() => step(1), [step]);
+  const once = useOneAtATime();
+  const accept = useCallback(
+    () =>
+      once(async () => {
+        if (!shown?.videoName || shown.id === segment.acceptedCandidateId) {
+          return;
+        }
+        const video = await galleryItems.resolve({ kind: 'video', name: shown.videoName }).catch(() => null);
+        if (video?.kind !== 'video') {
+          toaster.create({ title: t('widgets.timeline.region.takeMissing'), type: 'error' });
+          return;
+        }
+        const ticks = Math.round(video.durationSeconds * TICKS_PER_SECOND);
+        store.rememberMedia(shown.videoName, ticks);
+        // As when a video is placed: sound the gallery has not ruled out is kept.
+        const sound = video.hasAudio === false ? null : ticks;
+        if (!edit((doc) => acceptCandidate(doc, regionId, segment.id, shown.id, sound)) && inFlight.length > 0) {
+          // The take is chosen; what is still generating for this segment is no longer wanted.
+          port.cancel(inFlight, true);
+        }
+      }),
+    [edit, inFlight, once, port, regionId, segment.acceptedCandidateId, segment.id, shown, store, t]
+  );
+  const runAccept = useCallback(() => void accept(), [accept]);
+  const discard = useCallback(
+    () => shown && edit((doc) => discardCandidates(doc, regionId, segment.id, [shown.id])),
+    [edit, regionId, segment.id, shown]
+  );
+  const discardAll = useCallback(
+    () =>
+      edit((doc) =>
+        discardCandidates(
+          doc,
+          regionId,
+          segment.id,
+          candidates.map((candidate) => candidate.id)
+        )
+      ),
+    [candidates, edit, regionId, segment.id]
+  );
+  const stop = useCallback(() => port.cancel(inFlight), [inFlight, port]);
+
+  return (
+    <HStack flex="none" gap="1.5">
+      {label ? (
+        <Text color="fg.muted" fontSize="sm">
+          {label}
+        </Text>
+      ) : null}
+      {candidates.length === 0 && inFlight.length === 0 ? (
+        <Text color="fg.subtle" fontSize="sm">
+          {t('widgets.timeline.region.noCandidates')}
+        </Text>
+      ) : null}
+      {candidates.length > 1 ? (
+        <IconButton
+          aria-label={t('widgets.timeline.region.previous')}
+          size="xs"
+          tooltip={t('widgets.timeline.region.previous')}
+          variant="ghost"
+          onClick={previous}
+        >
+          <ChevronLeftIcon />
+        </IconButton>
+      ) : null}
+      {candidates.map((candidate, index) => (
+        <CandidateThumb
+          key={candidate.id}
+          accepted={candidate.id === segment.acceptedCandidateId}
+          id={candidate.id}
+          label={t('widgets.timeline.region.candidate', { index: index + 1, seed: candidate.seed })}
+          selected={candidate.id === shown?.id}
+          videoName={candidate.videoName}
+          onSelect={setChosenId}
+        />
+      ))}
+      {candidates.length > 1 ? (
+        <IconButton
+          aria-label={t('widgets.timeline.region.next')}
+          size="xs"
+          tooltip={t('widgets.timeline.region.next')}
+          variant="ghost"
+          onClick={next}
+        >
+          <ChevronRightIcon />
+        </IconButton>
+      ) : null}
+      {shown ? (
+        <>
+          <AcceptButton
+            disabled={shown.id === segment.acceptedCandidateId || !shown.videoName}
+            stops={inFlight.length}
+            onClick={runAccept}
+          />
+          <Button size="xs" variant="ghost" onClick={discard}>
+            {t('widgets.timeline.region.discard')}
+          </Button>
+          <Button size="xs" variant="ghost" onClick={discardAll}>
+            {t('widgets.timeline.region.discardAll')}
+          </Button>
+        </>
+      ) : null}
+      {inFlight.length > 0 ? (
+        <>
+          <Spinner aria-hidden boxSize="3" />
+          <RunStatus runs={inFlight} />
+          <Button size="xs" variant="ghost" onClick={stop}>
+            {t('widgets.timeline.region.stop')}
+          </Button>
+        </>
+      ) : null}
+    </HStack>
+  );
+};
+
+/** Accept; while it can accept and takes of the segment are still generating, it says it stops them. */
+const AcceptButton = ({ disabled, onClick, stops }: { disabled: boolean; onClick: () => void; stops: number }) => {
+  const { t } = useTranslation();
+  const descriptionId = useId();
+  const warning = stops > 0 && !disabled ? t('widgets.timeline.region.acceptStops', { count: stops }) : null;
+  const button = (
+    <Button
+      aria-describedby={warning ? descriptionId : undefined}
+      disabled={disabled}
+      size="xs"
+      variant="solid"
+      onClick={onClick}
+    >
+      {t('widgets.timeline.region.accept')}
+    </Button>
+  );
+  return warning ? (
+    <>
+      <Tooltip content={warning}>{button}</Tooltip>
+      <span hidden id={descriptionId}>
+        {warning}
+      </span>
+    </>
+  ) : (
+    button
+  );
+};
+
+/** The queue's own message for a run, cut to fit; whole in its title. */
+const RunStatus = ({ runs }: { runs: readonly string[] }) => {
+  const { t } = useTranslation();
+  const progress = useRunProgress(useShownRun(runs));
+  const label = progress?.waiting
+    ? t('widgets.timeline.region.waiting')
+    : (progress?.message ?? t('widgets.timeline.region.generating'));
+  return (
+    <Text color="fg.muted" fontSize="sm" maxW="20rem" minW="0" title={label} truncate>
+      {label}
+    </Text>
+  );
+};
+
+const CandidateThumb = ({
+  accepted,
+  id,
+  label,
+  onSelect,
+  selected,
+  videoName,
+}: {
+  accepted: boolean;
+  id: string;
+  label: string;
+  onSelect: (id: string) => void;
+  selected: boolean;
+  videoName: string | null;
+}) => {
+  const select = useCallback(() => onSelect(id), [id, onSelect]);
+  return (
+    <Button
+      aria-label={label}
+      aria-pressed={selected}
+      borderColor={selected ? 'accent.solid' : 'transparent'}
+      borderWidth="2px"
+      h="9"
+      minW="16"
+      p="0"
+      position="relative"
+      size="xs"
+      variant="ghost"
+      onClick={select}
+    >
+      {videoName ? (
+        <Image alt="" fit="cover" h="full" rounded="xs" src={galleryVideoUrls.thumbnail(videoName)} w="16" />
+      ) : null}
+      {accepted ? (
+        <Icon
+          as={CheckIcon}
+          bg="green.solid"
+          boxSize="3"
+          color="white"
+          position="absolute"
+          right="0"
+          rounded="full"
+          top="0"
+        />
+      ) : null}
+    </Button>
+  );
+};

@@ -128,6 +128,17 @@ export const normalizeRestoredQueueItem = (value: unknown): WorkbenchQueueItem |
     recall = undefined;
   }
 
+  const target = snapshot.sequenceTarget;
+  const sequenceTarget =
+    isRecord(target) &&
+    [target.regionId, target.segmentId, target.sequenceId].every((id) => typeof id === 'string' && id.length > 0)
+      ? {
+          regionId: target.regionId as string,
+          segmentId: target.segmentId as string,
+          sequenceId: target.sequenceId as string,
+        }
+      : undefined;
+
   return {
     ...(value.backendBatchId === undefined ? {} : { backendBatchId: value.backendBatchId }),
     ...(backendItemIds === undefined ? {} : { backendItemIds: [...backendItemIds] }),
@@ -170,6 +181,7 @@ export const normalizeRestoredQueueItem = (value: unknown): WorkbenchQueueItem |
       ...(snapshot.prepend === true ? { prepend: true } : {}),
       ...(recall ? { recall } : {}),
       ...(snapshot.resultNodeIds === undefined ? {} : { resultNodeIds: [...snapshot.resultNodeIds] }),
+      ...(sequenceTarget ? { sequenceTarget } : {}),
       sourceId: snapshot.sourceId,
       submittedAt: snapshot.submittedAt,
     },

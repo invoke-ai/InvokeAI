@@ -2,7 +2,9 @@ import type { SequenceDocument, Track } from './document';
 import type { FrameRate } from './ticks';
 
 import { clipEnd } from './document';
+import { acceptedSegments, segmentPlayTicks } from './regions';
 import { TICKS_PER_SECOND } from './ticks';
+import { frameTicks } from './timelineGesture';
 
 export type RenderMode = 'preview' | 'high_quality';
 /** Ticks; null renders the whole sequence. */
@@ -36,23 +38,49 @@ export interface RenderSummary {
   unsoloedTracks: string[];
   /** The range the backend renders: in/out cut at the sequence end; null for the whole sequence. */
   range: RenderRange;
-  /** Regions in the range: every region is left out (what plays under it shows) until generated regions render. */
+  /** Regions in the range with no accepted segment: left out, so what plays under them shows. */
   gapRegions: number;
   width: number;
 }
 
 export const formatFps = ({ den, num }: FrameRate) => String(Math.round((num / den) * 100) / 100);
 
-/** Where a render ends: the last clip's end, as the backend measures it; regions past it are not rendered. */
-export const sequenceEnd = (doc: SequenceDocument): number => Math.max(0, ...doc.clips.map(clipEnd));
+type Span = { end: number; start: number; trackId: string };
+
+/**
+ * What the backend renders, as spans: every clip, and each accepted region segment as a video clip from the segment's
+ * start, cut to its video once `mediaTicks` knows its length (sequence_render_graph.py `_region_clips`, `place_regions`).
+ */
+const renderedSpans = (doc: SequenceDocument, mediaTicks: Readonly<Record<string, number>>): Span[] => [
+  ...doc.clips.map((clip) => ({ end: clipEnd(clip), start: clip.start, trackId: clip.trackId })),
+  ...doc.regions.flatMap((region) =>
+    acceptedSegments(region)
+      .map((segment) => ({
+        end: segment.start + segmentPlayTicks(segment, mediaTicks[segment.videoName], frameTicks(doc)),
+        start: segment.start,
+        trackId: region.trackId,
+      }))
+      .filter((span) => span.end > span.start)
+  ),
+];
+
+/** Where a render ends: the end of the last clip or accepted region segment, as the backend measures it. */
+export const sequenceEnd = (doc: SequenceDocument, mediaTicks: Readonly<Record<string, number>> = {}): number =>
+  Math.max(0, ...renderedSpans(doc, mediaTicks).map((span) => span.end));
 
 /** What a render of `range` in `mode` produces; null for a sequence without a format (no clip has set one). */
-export const renderSummary = (doc: SequenceDocument, range: RenderRange, mode: RenderMode): RenderSummary | null => {
+export const renderSummary = (
+  doc: SequenceDocument,
+  range: RenderRange,
+  mode: RenderMode,
+  mediaTicks: Readonly<Record<string, number>> = {}
+): RenderSummary | null => {
   if (!doc.format) {
     return null;
   }
+  const spans = renderedSpans(doc, mediaTicks);
   const start = range?.start ?? 0;
-  const end = Math.min(range?.end ?? Infinity, sequenceEnd(doc));
+  const end = Math.min(range?.end ?? Infinity, sequenceEnd(doc, mediaTicks));
   const overlaps = (from: number, to: number) => from < end && start < to;
   const anySolo = doc.tracks.some((track) => track.kind === 'audio' && track.solo);
   const leftOut = (kind: 'video' | 'audio', isLeftOut: (track: Track) => boolean) =>
@@ -61,7 +89,7 @@ export const renderSummary = (doc: SequenceDocument, range: RenderRange, mode: R
         (track) =>
           track.kind === kind &&
           isLeftOut(track) &&
-          doc.clips.some((clip) => clip.trackId === track.id && overlaps(clip.start, clipEnd(clip)))
+          spans.some((span) => span.trackId === track.id && overlaps(span.start, span.end))
       )
       .map((track) => track.name);
   // Preview renders at half size, kept even for the encoder.
@@ -69,7 +97,7 @@ export const renderSummary = (doc: SequenceDocument, range: RenderRange, mode: R
   const scale = (size: number) => Math.max(2, mode === 'preview' ? Math.floor(size / 4) * 2 : Math.floor(size / 2) * 2);
 
   const blocker: RenderBlocker | null =
-    doc.clips.length > MAX_RENDER_CLIPS
+    spans.length > MAX_RENDER_CLIPS
       ? 'tooManyClips'
       : start >= end
         ? 'emptyRange'
@@ -85,7 +113,9 @@ export const renderSummary = (doc: SequenceDocument, range: RenderRange, mode: R
     hiddenTracks: leftOut('video', (track) => track.off),
     mutedTracks: leftOut('audio', (track) => track.off),
     range: range && { end, start },
-    gapRegions: doc.regions.filter((region) => overlaps(region.start, region.start + region.duration)).length,
+    gapRegions: doc.regions.filter(
+      (region) => acceptedSegments(region).length === 0 && overlaps(region.start, region.start + region.duration)
+    ).length,
     unsoloedTracks: leftOut('audio', (track) => anySolo && !track.off && !track.solo),
     width: scale(doc.format.width),
   };

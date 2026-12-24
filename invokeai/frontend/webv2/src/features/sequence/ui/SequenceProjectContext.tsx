@@ -1,7 +1,10 @@
+import type { SegmentTarget } from '@features/sequence/core/document';
 import type { SequenceProjectPort } from '@features/sequence/core/projectSync';
 import type { SequenceRenderPort } from '@features/sequence/core/render';
+import type { VideoWidgetValues } from '@features/video';
+import type { ReactNode } from 'react';
 
-import { createContext, use } from 'react';
+import { createContext, use, useCallback, useMemo, useSyncExternalStore } from 'react';
 
 const SequenceProjectContext = createContext<SequenceProjectPort | null>(null);
 
@@ -26,4 +29,112 @@ export const useSequenceRender = (): SequenceRenderPort => {
     throw new Error('Rendering needs an App-composed SequenceRenderProvider.');
   }
   return port;
+};
+
+/** One segment's run: Video panel values with the region's prompt, frames and length. */
+export interface SegmentRequest {
+  target: SegmentTarget;
+  values: VideoWidgetValues;
+}
+
+/** A region run as the queue shows it: waiting to start, or running with its latest message and preview, if any yet. */
+export interface RunProgress {
+  waiting: boolean;
+  message: string | null;
+  image: { dataUrl: string; height: number; width: number } | null;
+}
+
+export interface RunProgressSource {
+  get(queueItemId: string): RunProgress | undefined;
+  /** Hears any run's change; reads return the same value while a run is unchanged, so only what changed re-renders. */
+  subscribe(listener: () => void): () => void;
+}
+
+/** The Video panel and queue as region generation sees them; App supplies the active project's. */
+export interface SequenceGenerationPort {
+  /** The Video panel's values, synced with the model catalog; null while it has none or no model. */
+  videoValues: VideoWidgetValues | null;
+  /** Why the Video panel would refuse to run `values`; empty when it would run them. */
+  validate(values: VideoWidgetValues): string[];
+  /** Region runs still queued or running. */
+  pending: readonly { queueItemId: string; segmentId: string }[];
+  submit(requests: readonly SegmentRequest[]): void;
+  /** `quiet` stops without the queue's own notice. */
+  cancel(queueItemIds: readonly string[], quiet?: boolean): void;
+  /** Each queued run's progress by queue item id; a run without any yet has none. */
+  runProgress: RunProgressSource;
+}
+
+/** The port's region runs alone. */
+export type SequenceRuns = Pick<SequenceGenerationPort, 'cancel' | 'pending' | 'runProgress'>;
+
+const SequenceGenerationContext = createContext<SequenceGenerationPort | null>(null);
+const SequenceRunsContext = createContext<SequenceRuns | null>(null);
+
+/** Hands the runs on in a context of their own, so what follows runs does not re-render on Video panel edits. */
+export const SequenceGenerationProvider = ({
+  children,
+  value,
+}: {
+  children: ReactNode;
+  value: SequenceGenerationPort;
+}) => {
+  const { cancel, pending, runProgress } = value;
+  const runs = useMemo(() => ({ cancel, pending, runProgress }), [cancel, pending, runProgress]);
+  return (
+    <SequenceGenerationContext.Provider value={value}>
+      <SequenceRunsContext.Provider value={runs}>{children}</SequenceRunsContext.Provider>
+    </SequenceGenerationContext.Provider>
+  );
+};
+
+export const useSequenceGeneration = (): SequenceGenerationPort => {
+  const port = use(SequenceGenerationContext);
+  if (!port) {
+    throw new Error('Region generation needs an App-composed SequenceGenerationProvider.');
+  }
+  return port;
+};
+
+export const useSequenceRuns = (): SequenceRuns => {
+  const runs = use(SequenceRunsContext);
+  if (!runs) {
+    throw new Error('Region generation needs an App-composed SequenceGenerationProvider.');
+  }
+  return runs;
+};
+
+const unsubscribed = () => {};
+
+/** One run's progress, null for none; progress re-renders only what shows a run that changed. */
+export const useRunProgress = (queueItemId: string | null): RunProgress | null => {
+  const source = useSequenceRuns().runProgress;
+  const subscribe = useCallback(
+    (listener: () => void) => (queueItemId === null ? unsubscribed : source.subscribe(listener)),
+    [queueItemId, source]
+  );
+  const read = useCallback(
+    () => (queueItemId === null ? null : (source.get(queueItemId) ?? null)),
+    [queueItemId, source]
+  );
+  return useSyncExternalStore(subscribe, read, read);
+};
+
+/**
+ * Which of a segment's runs to show (the queue lists the newest first): one that is running, else the oldest, which
+ * starts next.
+ */
+export const useShownRun = (queueItemIds: readonly string[]): string | null => {
+  const source = useSequenceRuns().runProgress;
+  const key = queueItemIds.join('\n');
+  // One subscription however many runs: the source hears them all.
+  const subscribe = useCallback(
+    (listener: () => void) => (key ? source.subscribe(listener) : unsubscribed),
+    [key, source]
+  );
+  const read = useCallback(() => {
+    const ids = key ? key.split('\n') : [];
+    return ids.find((id) => source.get(id)?.waiting === false) ?? ids.at(-1) ?? null;
+  }, [key, source]);
+  return useSyncExternalStore(subscribe, read, read);
 };

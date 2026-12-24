@@ -17,3 +17,15 @@ export const acceptsTimelineDrag = (value: unknown): boolean =>
 
 /** Marks the element whose left edge is time zero; drops measure from it. */
 export const TIMELINE_ORIGIN_ATTRIBUTE = 'data-timeline-origin';
+
+/** A region: a single gallery image dropped on it becomes its start or end keyframe, whichever is nearer. */
+export interface TimelineRegionDropData {
+  kind: 'timeline-region';
+  regionId: string;
+}
+
+export const isTimelineRegionDropData = (value: unknown): value is TimelineRegionDropData =>
+  typeof value === 'object' &&
+  value !== null &&
+  (value as { kind?: unknown }).kind === 'timeline-region' &&
+  typeof (value as { regionId?: unknown }).regionId === 'string';

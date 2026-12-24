@@ -26,8 +26,10 @@ from invokeai.app.util.sequence_render_graph import (
     RenderMode,
     RenderStep,
     build_render_plan,
+    clip_label,
     output_size,
     parse_sequence,
+    place_regions,
     render_span,
     render_tracks,
 )
@@ -89,14 +91,13 @@ class SequenceRenderInvocation(BaseInvocation, WithBoard):
         if self.range_start is not None and self.range_end is not None:
             render_range = (self.range_start, self.range_end)
         mode: RenderMode = self.mode
-        start, end = render_span(parsed, render_range)
         metadata = MetadataField(
             {
                 "sequence_render": {
                     "sequence_id": parsed.doc.id,
                     "range": list(render_range) if render_range else None,
                     "mode": mode,
-                    "sequence": parsed.doc.model_dump(mode="json", by_alias=True, exclude_unset=True),
+                    "sequence": parsed.saved.model_dump(mode="json", by_alias=True, exclude_unset=True),
                 }
             }
         )
@@ -104,35 +105,54 @@ class SequenceRenderInvocation(BaseInvocation, WithBoard):
         if len(metadata.model_dump_json().encode("utf-8")) > MAX_TAG_BYTES:
             raise ValueError("The sequence is too large to save with its render")
 
-        # Only the sources of rendered tracks are opened, probed and required to have a picture.
+        # Only the sources of rendered tracks, accepted region videos included, are required to have a picture.
+        # Accepted region videos on hidden tracks are opened and probed too: their picture sets the sequence end.
         rendered = {track.id for tracks in render_tracks(parsed.doc) for track in tracks}
         clips = [clip for clip in parsed.doc.clips if clip.trackId in rendered]
+        needed = {clip.source.videoName for clip in clips}
+        hidden_takes = {c.source.videoName for c in parsed.doc.clips if c.id in parsed.region_clip_ids} - needed
         paths: dict[str, Path] = {}
         probes: dict[str, MediaProbe] = {}
         picture_ends: dict[str, int] = {}
-        for name in sorted({clip.source.videoName for clip in clips}):
+        for name in sorted(needed | hidden_takes):
             if context.util.is_canceled():
                 raise CanceledException
-            paths[name] = context.videos.get_path(name)
             try:
-                probes[name] = probe_media_streams(paths[name])
-            except VideoIngestError as e:
-                user = next(clip.id for clip in clips if clip.source.videoName == name)
-                raise ValueError(f"Clip {user} uses {name}, which could not be read: {e}") from None
-            picture_end = _picture_end(paths[name], probes[name])
+                path = context.videos.get_path(name)
+                probe = probe_media_streams(path)
+                picture_end = _picture_end(path, probe)
+            except PermissionError:
+                raise
+            except Exception as e:
+                # A hidden take that cannot be read keeps its whole segment, as the client counts it.
+                if name in hidden_takes:
+                    continue
+                if isinstance(e, VideoIngestError):
+                    user = next(clip.id for clip in clips if clip.source.videoName == name)
+                    raise ValueError(
+                        f"{clip_label(parsed.doc, user)} uses {name}, which could not be read: {e}"
+                    ) from None
+                raise
+            paths[name], probes[name] = path, probe
             if picture_end is not None:
                 picture_ends[name] = round(picture_end * TICKS_PER_SECOND)
         for clip in clips:
             probe = probes[clip.source.videoName]
             if clip.source.stream == "video" and not probe.has_video:
-                raise ValueError(f"Clip {clip.id} uses {clip.source.videoName}, which has no picture")
+                raise ValueError(
+                    f"{clip_label(parsed.doc, clip.id)} uses {clip.source.videoName}, which has no picture"
+                )
             source_end = (
                 picture_ends.get(clip.source.videoName)
                 if clip.source.stream == "video"
                 else (round(probe.duration * TICKS_PER_SECOND) if probe.duration is not None else None)
             )
             if source_end is not None and clip.source.in_ >= source_end:
-                raise ValueError(f"Clip {clip.id} starts past the end of {clip.source.videoName}")
+                raise ValueError(f"{clip_label(parsed.doc, clip.id)} starts past the end of {clip.source.videoName}")
+        parsed = place_regions(parsed, picture_ends)
+        start, end = render_span(parsed, render_range)
+        if render_range:
+            metadata.root["sequence_render"]["range"] = [start, end]
 
         duration = (end - start) / TICKS_PER_SECOND
         assert parsed.doc.format is not None

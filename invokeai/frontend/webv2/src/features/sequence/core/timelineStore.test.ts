@@ -37,4 +37,18 @@ describe('timeline store', () => {
     store.edit((doc) => updateTrack(doc, 'v1', { locked: false }));
     expect(store.getSnapshot().past).toEqual([]);
   });
+
+  it('keeps a range span through edits that leave its clip, and drops it with the clip or a tool switch', () => {
+    const store = createTimelineStore(twoClips);
+    const span = { clipId: 'v', end: SECOND, start: SECOND / 2 };
+    store.setSpan(span);
+    store.edit((doc) => moveClip(doc, 'w', 5 * SECOND));
+    expect(store.getSnapshot().span).toEqual(span);
+    store.edit((doc) => removeClip(doc, 'v'));
+    expect(store.getSnapshot().span).toBeNull();
+    store.undo();
+    store.setSpan(span);
+    store.setTool('split');
+    expect(store.getSnapshot().span).toBeNull();
+  });
 });

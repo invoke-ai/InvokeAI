@@ -8,7 +8,13 @@ export {
   useFramedProgressTargets,
   useHasObservedConcurrentProgress,
 } from './data/activeProgressTargetStore';
-export { type ItemProgress, useActiveProgressItemIds, useItemProgress } from './data/itemProgressStore';
+export {
+  getItemProgress,
+  type ItemProgress,
+  subscribeItemProgress,
+  useActiveProgressItemIds,
+  useItemProgress,
+} from './data/itemProgressStore';
 export {
   consumeQueueItemSwapProgressImage,
   type LatestProgressImageSnapshot,

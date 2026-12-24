@@ -21,7 +21,7 @@ from invokeai.app.util import sequence_render_graph
 from invokeai.app.util.h264_splice import probes_as
 from invokeai.app.util.mp4_metadata import MAX_TAG_BYTES
 from invokeai.app.util.video_audio import _ffmpeg_exe, extract_audio_pcm, run_ffmpeg_process
-from invokeai.app.util.video_ingest import probe_media_streams
+from invokeai.app.util.video_ingest import MediaProbe, VideoIngestError, probe_media_streams
 from invokeai.app.util.video_thumbnails import decoder_frame_count, probe_video
 
 T = 720_000
@@ -533,6 +533,94 @@ def test_failed_read_back_does_not_reveal_the_temp_path(
     assert error.value.__suppress_context__
 
 
+def _accepted_region(start: int, duration: int, video: str) -> dict[str, Any]:
+    return {
+        "id": "R",
+        "kind": "free",
+        "attach": None,
+        "prompt": "",
+        "settings": None,
+        "trackId": "v1",
+        "start": start,
+        "duration": duration,
+        "keyframes": [],
+        "segments": [
+            {
+                "id": "S",
+                "acceptedCandidateId": "C",
+                "candidates": [{"id": "C", "queueItemId": "q", "seed": 1, "videoName": video}],
+            }
+        ],
+    }
+
+
+@pytest.mark.ffmpeg
+def test_accepted_region_shorter_than_its_video_ends_the_render(sources: dict[str, Path], tmp_path: Path) -> None:
+    # A plays 0-1 s; the region covers 1-4 s, but its video "a" has a 2 s picture, so the sequence ends at 3 s.
+    doc = {**_doc([_clip("A", "v1", 0, "a", "video", 0, T)]), "regions": [_accepted_region(T, 3 * T, "a")]}
+    out = tmp_path / "out.mp4"
+    context = _context(sources, out)
+    SequenceRenderInvocation(id="r", sequence=json.dumps(doc), mode="high_quality").invoke(context)
+    assert context.videos.saved[0]["duration"] == 3.0
+    assert decoder_frame_count(out) == 72
+    assert _frames(out)[60].mean() > 30  # 2.5 s: the region's video, not black
+    saved = context.videos.saved[0]["metadata"].root["sequence_render"]["sequence"]
+    assert [clip["id"] for clip in saved["clips"]] == ["A"] and saved["regions"][0]["id"] == "R"
+
+
+@pytest.mark.parametrize("hidden", [False, True])
+def test_accepted_region_video_goes_through_the_access_check(tmp_path: Path, hidden: bool) -> None:
+    class Refusing(_Videos):
+        def get_path(self, name: str) -> Path:
+            if name == "theirs":
+                raise PermissionError(name)
+            return super().get_path(name)
+
+    doc = {**_doc([], v1_off=hidden), "regions": [_accepted_region(0, T, "theirs")]}
+    context = _context({}, tmp_path / "out.mp4")
+    context.videos = Refusing(context.videos.paths, context.videos.keep)
+    with pytest.raises(PermissionError):
+        SequenceRenderInvocation(id="r", sequence=json.dumps(doc)).invoke(context)
+
+
+@pytest.mark.ffmpeg
+def test_accepted_region_on_a_hidden_track_ends_where_its_video_does(sources: dict[str, Path], tmp_path: Path) -> None:
+    # V1 shows A for 0-1 s; hidden V2 holds a 3 s region whose take "b" has a 2 s picture: the render is 2 s long.
+    doc = {
+        **_doc([_clip("A", "v1", 0, "a", "video", 0, T)]),
+        "regions": [{**_accepted_region(0, 3 * T, "b"), "trackId": "v2"}],
+    }
+    doc["tracks"] = [*doc["tracks"], {"id": "v2", "kind": "video", "name": "V2", **_TRACK, "off": True}]
+    context = _context(sources, tmp_path / "out.mp4")
+    SequenceRenderInvocation(id="r", sequence=json.dumps(doc)).invoke(context)
+    assert context.videos.saved[0]["duration"] == 2.0
+
+
+@pytest.mark.ffmpeg
+@pytest.mark.parametrize("take", ["missing", "junk"])
+def test_unreadable_take_on_a_hidden_track_keeps_its_whole_segment(
+    sources: dict[str, Path], tmp_path: Path, take: str
+) -> None:
+    junk = tmp_path / "junk.mp4"
+    junk.write_bytes(b"not a video")
+    doc = {
+        **_doc([_clip("A", "v1", 0, "a", "video", 0, T)]),
+        "regions": [{**_accepted_region(0, 3 * T, take), "trackId": "v2"}],
+    }
+    doc["tracks"] = [*doc["tracks"], {"id": "v2", "kind": "video", "name": "V2", **_TRACK, "off": True}]
+    context = _context({**sources, "junk": junk}, tmp_path / "out.mp4")
+    SequenceRenderInvocation(id="r", sequence=json.dumps(doc)).invoke(context)
+    assert context.videos.saved[0]["duration"] == 3.0
+
+
+@pytest.mark.ffmpeg
+def test_metadata_records_the_range_cut_at_the_sequence_end(sources: dict[str, Path], tmp_path: Path) -> None:
+    doc = _doc([_clip("A", "v1", 0, "a", "video", 0, T)])
+    context = _context(sources, tmp_path / "out.mp4")
+    SequenceRenderInvocation(id="r", sequence=json.dumps(doc), range_start=T // 2, range_end=2 * T).invoke(context)
+    assert context.videos.saved[0]["metadata"].root["sequence_render"]["range"] == [T // 2, T]
+
+
 @pytest.fixture(scope="module")
 def colours(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
     """Solid red, green and blue pictures, 2 s each."""
@@ -721,3 +809,26 @@ def test_unreadable_source_names_the_clip_not_the_path(sources: dict[str, Path],
     with pytest.raises(ValueError, match="Clip V uses broken, which could not be read") as error:
         _render({**sources, "broken": broken}, doc, tmp_path / "out.mp4")
     assert str(tmp_path) not in str(error.value)
+
+
+@pytest.mark.parametrize(
+    ("prompt", "video", "message"),
+    [
+        ("a  sunset\nover water", "sound", 'Take 1 of region "a sunset over water" uses sound, which has no picture'),
+        ("", "junk", "Take 1 of region at 1.0 s on track V1 uses junk, which could not be read: bad"),
+    ],
+)
+def test_bad_take_is_named_by_its_region(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, prompt: str, video: str, message: str
+) -> None:
+    def probe(path: Path) -> MediaProbe:
+        if path.name == "junk":
+            raise VideoIngestError("bad")
+        return MediaProbe(None, "aac", 2.0)
+
+    monkeypatch.setattr(sequence_render, "probe_media_streams", probe)
+    doc = {**_doc([]), "regions": [{**_accepted_region(T, T, video), "prompt": prompt}]}
+    context = _context({video: tmp_path / video}, tmp_path / "out.mp4")
+    with pytest.raises(ValueError) as error:
+        SequenceRenderInvocation(id="r", sequence=json.dumps(doc)).invoke(context)
+    assert str(error.value) == message

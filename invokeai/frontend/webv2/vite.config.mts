@@ -192,6 +192,19 @@ const EDITOR_BOOT_SHARED_MODULES = [
 
 // Editor runtime the workbench store reaches; ungrouped, Rolldown splits it by importer set into extra boot requests.
 const WORKBENCH_RUNTIME_SHARED_MODULES = [
+  // Graph builders: queue restoration and the Video compiler reach them at boot, and the lazy Timeline compiles
+  // region runs through them; ungrouped they split into a chunk of their own.
+  '/features/generation/core/canvas/addRegionalGuidance.ts',
+  '/features/generation/core/graph.ts',
+  '/features/generation/core/graphBuilder.ts',
+  '/features/generation/core/krea2Conditioning.ts',
+  '/features/generation/core/minimaxH3ImageCanvas.ts',
+  '/features/generation/core/pidGraph.ts',
+  '/features/generation/core/sdxlRefinerGraph.ts',
+  '/features/video/core/graph.ts',
+  // Their public entries only re-export; alone each is an empty boot request.
+  '/features/generation/graph.ts',
+  '/features/video/index.ts',
   // Layer factories and engine actions share the adapter helper; keep it in the existing boot request.
   '/workbench/controlAdapters.ts',
   // The document model and engine actions share these boot primitives.

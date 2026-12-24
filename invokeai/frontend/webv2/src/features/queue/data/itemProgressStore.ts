@@ -75,3 +75,7 @@ export const useActiveProgressItemIds = (): number[] => activeItemIdsStore.useSe
 
 /** Non-reactive read, for imperative callers and tests. */
 export const getActiveProgressItemIds = (): number[] => activeItemIdsStore.getSnapshot().itemIds;
+
+/** Non-reactive reads for adapters that derive from progress; the subscription hears every item's change. */
+export const getItemProgress = itemProgressStore.get;
+export const subscribeItemProgress = progressByItemId.subscribe;
