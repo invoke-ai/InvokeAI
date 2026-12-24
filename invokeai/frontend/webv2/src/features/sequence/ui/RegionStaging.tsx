@@ -5,10 +5,11 @@ import { Badge, HStack, Icon, Image, Spinner, Text } from '@chakra-ui/react';
 import { galleryVideoUrls } from '@features/gallery/utility';
 import { acceptCandidate, discardCandidates } from '@features/sequence/core/edits';
 import { highlightedTake } from '@features/sequence/core/regions';
+import { useMountEffect } from '@platform/react/useMountEffect';
 import { Button, IconButton } from '@platform/ui/Button';
 import { Tooltip } from '@platform/ui/Tooltip';
 import { CheckIcon, ChevronLeftIcon, ChevronRightIcon, PlayIcon, RefreshCwIcon, SparklesIcon } from 'lucide-react';
-import { useCallback, useEffect, useEffectEvent, useId, useMemo } from 'react';
+import { useCallback, useEffectEvent, useId, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import {
@@ -115,27 +116,43 @@ const SoundtrackStagingBar = ({ clip, segment }: { clip: Clip; segment: Segment 
   );
 };
 
+interface InvokeClaimProps {
+  description: string;
+  /** Read as Invoke is pressed, so a new one does not publish the claim again. */
+  run: (prepend: boolean) => Promise<void>;
+  unavailableReason: string | undefined;
+}
+
+/** Takes the Video editor's Invoke while mounted. What Invoke says is its identity: other words are another claim. */
+const InvokeClaim = (props: InvokeClaimProps) => (
+  <PublishedInvokeClaim key={JSON.stringify([props.description, props.unavailableReason])} {...props} />
+);
+
+const PublishedInvokeClaim = ({ description, run, unavailableReason }: InvokeClaimProps) => {
+  const { claimInvoke } = useSequenceGeneration();
+  const runLatest = useEffectEvent(run);
+  // eslint-disable-next-line react-hooks/rules-of-hooks -- useMountEffect is the repository's explicit useEffect wrapper
+  useMountEffect(() => claimInvoke({ description, run: (prepend) => runLatest(prepend), unavailableReason }));
+  return null;
+};
+
 const RegionStagingBar = ({ region }: { region: Region }) => {
   const { t } = useTranslation();
   const generate = useRegionGenerate(region.id);
   const run = useCallback(() => void generate.run(), [generate]);
-  const { claimInvoke, videoValues } = useSequenceGeneration();
+  const { videoValues } = useSequenceGeneration();
   const ignored = panelMediaIgnored(videoValues);
-  const { label, unavailableReason } = generate;
-  // The latest run, so the claim is re-published only when what Invoke says changes.
-  const runClaimed = useEffectEvent((prepend: boolean) => generate.run(undefined, prepend));
-  // While this region is selected, the main Invoke runs its Generate.
-  useEffect(() => {
-    const description = t('widgets.timeline.region.invokeTarget', { label });
-    return claimInvoke({
-      description: ignored ? `${description} ${t('widgets.timeline.region.panelMediaIgnored')}` : description,
-      run: (prepend) => runClaimed(prepend),
-      unavailableReason,
-    });
-  }, [claimInvoke, ignored, label, t, unavailableReason]);
+  const invokeTarget = t('widgets.timeline.region.invokeTarget', { label: generate.label });
+  const invoke = useCallback((prepend: boolean) => generate.run(undefined, prepend), [generate]);
 
   return (
     <StagingStrip name={region.prompt.trim() || t('widgets.timeline.region.label')}>
+      {/* While this region is selected, the main Invoke runs its Generate. */}
+      <InvokeClaim
+        description={ignored ? `${invokeTarget} ${t('widgets.timeline.region.panelMediaIgnored')}` : invokeTarget}
+        run={invoke}
+        unavailableReason={generate.unavailableReason}
+      />
       <Button
         colorPalette="brand"
         size="xs"
