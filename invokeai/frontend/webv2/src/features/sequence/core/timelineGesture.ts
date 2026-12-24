@@ -2,7 +2,7 @@ import type { Clip, SequenceDocument } from './document';
 import type { ClipPreview, TimelineState } from './timelineStore';
 
 import { clipEnd } from './document';
-import { TICKS_PER_SECOND } from './ticks';
+import { frameTicks as ticksPerFrame } from './ticks';
 import { pxToTicks, snapDelta } from './timelineScale';
 
 /** A press moves less than this before it becomes a drag, so a click never snaps a clip. */
@@ -14,8 +14,10 @@ export type ClipEdge = ClipPreview['edge'];
 export const partnerOf = (clips: readonly Clip[], clip: Clip): Clip | undefined =>
   clip.linkId === null ? undefined : clips.find((other) => other.linkId === clip.linkId && other.id !== clip.id);
 
-export const frameTicks = (doc: SequenceDocument): number =>
-  doc.format ? (TICKS_PER_SECOND * doc.format.fps.den) / doc.format.fps.num : 1;
+/** A sound-only sequence has no format yet; it still steps by a visible frame. */
+const NO_FORMAT_FPS = { den: 1, num: 24 };
+
+export const frameTicks = (doc: SequenceDocument): number => ticksPerFrame(doc.format?.fps ?? NO_FORMAT_FPS);
 
 /** Room on the clip's own track before and after it, ignoring the clips that move with it. */
 const neighbours = (doc: SequenceDocument, clip: Clip, moving: ReadonlySet<string>) => {
