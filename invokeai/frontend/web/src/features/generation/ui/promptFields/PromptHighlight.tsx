@@ -19,6 +19,8 @@ export const HIGHLIGHT_STYLE_BY_KIND: Record<
   error: { bg: 'bg.error', color: 'fg.error', textDecoration: 'underline wavy', textDecorationColor: 'fg.error' },
   escapedParen: { color: 'fg.muted' },
   group: { color: 'fg.subtle' },
+  // Tinted per LoRA by the span's `colorPalette`.
+  loraTrigger: { bg: 'colorPalette.subtle', color: 'colorPalette.fg' },
   promptFunctionArg: { bg: 'accent.subtle/20', color: 'fg' },
   promptFunctionMethod: { color: 'accent.fg' },
   promptVariable: { color: 'accent.fg' },
@@ -34,6 +36,13 @@ export const HIGHLIGHT_STYLE_BY_KIND: Record<
   wildcard: { color: 'fg.subtle' },
 };
 
+/** Distinct hues, none of them red, which the prompt keeps for errors. */
+const LORA_TRIGGER_PALETTES = ['blue', 'orange', 'green', 'purple', 'pink', 'teal', 'gold', 'cyan'] as const;
+
+/** Cycles past the eighth LoRA. */
+export const getLoraTriggerPalette = (colorIndex: number): string =>
+  LORA_TRIGGER_PALETTES[colorIndex % LORA_TRIGGER_PALETTES.length] ?? 'blue';
+
 export const usePromptHighlightSegments = (prompt: string, options: PromptHighlightOptions, enabled: boolean) =>
   useMemo(
     () =>
@@ -44,9 +53,11 @@ export const usePromptHighlightSegments = (prompt: string, options: PromptHighli
   );
 
 const PromptHighlightSpan = memo(function PromptHighlightSpan({
+  colorIndex,
   kind,
   text,
 }: {
+  colorIndex?: number;
   kind: PromptHighlightKind;
   text: string;
 }) {
@@ -56,6 +67,7 @@ const PromptHighlightSpan = memo(function PromptHighlightSpan({
     <Box
       as="span"
       bg={style.bg}
+      colorPalette={colorIndex === undefined ? undefined : getLoraTriggerPalette(colorIndex)}
       borderRadius={style.bg ? '2px' : undefined}
       color={style.color}
       textDecoration={style.textDecoration}
@@ -88,7 +100,12 @@ export const HighlightedPrompt = ({
     segment.kind === 'text' ? (
       segment.text
     ) : (
-      <PromptHighlightSpan key={`${index}:${segment.kind}`} kind={segment.kind} text={segment.text} />
+      <PromptHighlightSpan
+        key={`${index}:${segment.kind}`}
+        colorIndex={segment.colorIndex}
+        kind={segment.kind}
+        text={segment.text}
+      />
     )
   );
 };
