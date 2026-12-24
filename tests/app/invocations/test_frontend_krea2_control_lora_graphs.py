@@ -1,6 +1,6 @@
-"""The Krea-2 Control LoRA canvas graphs webv2 compiles are graphs this backend accepts.
+"""The Krea-2 Control LoRA canvas graphs the frontend compiles are graphs this backend accepts.
 
-`krea2ControlLoraCanvasGraphs.json` is written by webv2's `compileCanvasGraph.test.ts` (regenerate with `vitest -u`)
+`krea2ControlLoraCanvasGraphs.json` is written by the frontend's `compileCanvasGraph.test.ts` (regenerate with `vitest -u`)
 from the real canvas compiler: a text-to-image and an inpainting submission, each with one control layer running a
 Krea-2 Control LoRA. Pydantic validates every node against its invocation, `Graph.validate_self` checks the edge types
 from the control image encode through `krea2_control_lora` into `krea2_denoise.control_lora`, and the encode is checked
@@ -22,7 +22,7 @@ FIXTURE_PATH = (
     Path(__file__).parents[3]
     / "invokeai"
     / "frontend"
-    / "webv2"
+    / "web"
     / "src"
     / "features"
     / "generation"

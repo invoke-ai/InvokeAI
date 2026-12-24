@@ -30,7 +30,7 @@ const makeThemes = () => {
 describe('extractThemeTokens', () => {
   it("accepts the app's current themes.ts", async () => {
     // The docs require a Node version that runs TypeScript without a build step.
-    const themes = await import('../../invokeai/frontend/webv2/src/platform/ui/theme/themes.ts');
+    const themes = await import('../../invokeai/frontend/web/src/platform/ui/theme/themes.ts');
     assert.equal(Object.keys(extractThemeTokens(themes)).length, steps.length + 4 + 7);
   });
 
