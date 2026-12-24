@@ -1,1 +1,0 @@
-"""Default InvokeAI frontend package."""

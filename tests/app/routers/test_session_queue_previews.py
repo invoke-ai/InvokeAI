@@ -41,9 +41,9 @@ def enable_multiuser(monkeypatch: Any, mock_invoker: Invoker):
     yield
 
 
-def _create_user(mock_invoker: Invoker, email: str, display_name: str, is_admin: bool = False) -> str:
+def _create_user(mock_invoker: Invoker, email: str, username: str, is_admin: bool = False) -> str:
     user = mock_invoker.services.users.create(
-        UserCreateRequest(email=email, display_name=display_name, password="TestPass123", is_admin=is_admin)
+        UserCreateRequest(email=email, username=username, password="TestPass123", is_admin=is_admin)
     )
     return user.user_id
 

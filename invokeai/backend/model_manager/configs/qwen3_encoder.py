@@ -289,6 +289,7 @@ class Qwen3Encoder_Checkpoint_Config(Checkpoint_Config_Base, Config_Base):
         # Determine variant from state dict
         variant = cls._get_variant_or_default(mod)
 
+        variant = override_fields.pop("variant", None) or variant
         return cls(variant=variant, **override_fields)
 
     @classmethod
@@ -420,6 +421,7 @@ class Qwen3Encoder_Qwen3Encoder_Config(Config_Base):
         # Determine variant from config.json hidden_size
         variant = cls._get_variant_from_config(expected_config_path)
 
+        variant = override_fields.pop("variant", None) or variant
         return cls(variant=variant, **override_fields)
 
     @classmethod
@@ -472,6 +474,7 @@ class Qwen3Encoder_GGUF_Config(Checkpoint_Config_Base, Config_Base):
         # Determine variant from state dict
         variant = cls._get_variant_or_default(mod)
 
+        variant = override_fields.pop("variant", None) or variant
         return cls(variant=variant, **override_fields)
 
     @classmethod
@@ -571,6 +574,7 @@ class Qwen3Encoder_SDNQ_Config(Checkpoint_Config_Base, Config_Base):
 
         variant = cls._get_variant_or_default(mod)
 
+        variant = override_fields.pop("variant", None) or variant
         return cls(variant=variant, **override_fields)
 
     @classmethod
@@ -654,6 +658,7 @@ class Qwen3Encoder_SDNQ_Folder_Config(Config_Base):
         cls._validate_is_qwen3_encoder(mod)
 
         variant = cls._get_variant_from_dir(mod)
+        variant = override_fields.pop("variant", None) or variant
         return cls(variant=variant, **override_fields)
 
     @staticmethod

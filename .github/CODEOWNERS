@@ -14,7 +14,7 @@
 /docs/
 
 # Exceptions inside the opened-up paths - requires a maintainer review.
-# Frontend and docs dependencies (webv2's lockfile is installed into the wheel and the container).
+# Frontend and docs dependencies (the web lockfile determines the assets bundled in the wheel and container).
 package.json         @lstein @blessedcoolant @joshistoast
 pnpm-lock.yaml       @lstein @blessedcoolant @joshistoast
 pnpm-workspace.yaml  @lstein @blessedcoolant @joshistoast
