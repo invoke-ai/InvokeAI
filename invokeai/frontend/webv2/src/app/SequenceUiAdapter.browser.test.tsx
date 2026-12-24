@@ -144,3 +144,25 @@ describe('runProgress', () => {
     itemProgressStore.clearAll();
   });
 });
+
+describe('readPending', () => {
+  it('reads the queue as it is now, without a render', () => {
+    const read = generationPort.readPending;
+    expect(read()).toEqual([
+      { queueItemId: 'run-1', segmentId: 's1' },
+      { queueItemId: 'run-2', segmentId: 's2' },
+    ]);
+    const added = {
+      backendItemIds: [],
+      id: 'run-4',
+      snapshot: { sequenceTarget: { segmentId: 's4' } },
+      status: 'pending',
+    };
+    project.queue.items.push(added);
+    try {
+      expect(read()).toContainEqual({ queueItemId: 'run-4', segmentId: 's4' });
+    } finally {
+      project.queue.items.pop();
+    }
+  });
+});

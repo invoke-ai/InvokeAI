@@ -4,7 +4,7 @@ import type { SequenceRenderPort } from '@features/sequence/core/render';
 import type { VideoWidgetValues } from '@features/video';
 import type { ReactNode } from 'react';
 
-import { createContext, use, useCallback, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react';
+import { createContext, use, useCallback, useMemo, useSyncExternalStore } from 'react';
 
 const SequenceProjectContext = createContext<SequenceProjectPort | null>(null);
 
@@ -58,6 +58,8 @@ export interface SequenceGenerationPort {
   validate(values: VideoWidgetValues): string[];
   /** Region runs still queued or running. */
   pending: readonly { queueItemId: string; segmentId: string }[];
+  /** `pending` as the queue holds it now, for callbacks that run after awaits or outlive their render. */
+  readPending(): SequenceGenerationPort['pending'];
   submit(requests: readonly SegmentRequest[]): void;
   /** `quiet` stops without the queue's own notice. */
   cancel(queueItemIds: readonly string[], quiet?: boolean): void;
@@ -65,10 +67,8 @@ export interface SequenceGenerationPort {
   runProgress: RunProgressSource;
 }
 
-/** The port's region runs alone; `latest` gives them as last rendered, for callbacks that outlive their render. */
-export type SequenceRuns = Pick<SequenceGenerationPort, 'cancel' | 'pending' | 'runProgress'> & {
-  latest: () => Pick<SequenceGenerationPort, 'cancel' | 'pending'>;
-};
+/** The port's region runs alone. */
+export type SequenceRuns = Pick<SequenceGenerationPort, 'cancel' | 'pending' | 'readPending' | 'runProgress'>;
 
 const SequenceGenerationContext = createContext<SequenceGenerationPort | null>(null);
 const SequenceRunsContext = createContext<SequenceRuns | null>(null);
@@ -81,14 +81,11 @@ export const SequenceGenerationProvider = ({
   children: ReactNode;
   value: SequenceGenerationPort;
 }) => {
-  const { cancel, pending, runProgress } = value;
-  // Held here, which outlives the menus whose actions read it after awaits.
-  const current = useRef({ cancel, pending });
-  useLayoutEffect(() => {
-    current.current = { cancel, pending };
-  }, [cancel, pending]);
-  const latest = useCallback(() => current.current, []);
-  const runs = useMemo(() => ({ cancel, latest, pending, runProgress }), [cancel, latest, pending, runProgress]);
+  const { cancel, pending, readPending, runProgress } = value;
+  const runs = useMemo(
+    () => ({ cancel, pending, readPending, runProgress }),
+    [cancel, pending, readPending, runProgress]
+  );
   return (
     <SequenceGenerationContext.Provider value={value}>
       <SequenceRunsContext.Provider value={runs}>{children}</SequenceRunsContext.Provider>
