@@ -126,11 +126,21 @@ def decoder_key(model: ModelConfig, models: Sequence[ModelConfig]) -> Optional[s
     pipeline without a default VAE decodes with its own autoencoder).
 
     An SD1, SD2 or SDXL model has no `vae` slot: with no default VAE it decodes with the VAE of its own files, which is
-    its own key."""
+    its own key.
+
+    The same rule without a case's pick is what a generation decodes with (`_generated_decoder_key`)."""
     if _is_vae(model):
         return model.key
     if pick := _gpu_vae_pick(model, models):
         return pick["vae"]
+    return _generated_decoder_key(model, models)
+
+
+def _generated_decoder_key(model: ModelConfig, models: Sequence[ModelConfig]) -> Optional[str]:
+    """`decoder_key` without a calibration case's pick: the VAE Generate decodes `model`'s generations with, as it fills
+    them in."""
+    if _is_vae(model):
+        return model.key
     if (vae := default_vae(model, models)) is not None:
         return vae.key
     if (source := vae_source(model, models)) is not None:
@@ -162,7 +172,9 @@ def decode_estimator(
     unless `decoder_key` names a standalone FLUX.2 VAE for it (its default VAE). Its single files and GGUFs have no VAE
     of their own: the standalone VAE `decoder_key` names decodes, in strips on a GPU unless it is one of `whole_pass`. A
     VAE picked on the model loader node by hand, which the model's config does not show, decodes a pipeline in strips
-    too."""
+    too.
+
+    A decode by a VAE that runs on the CPU (`cpu_only`) is the whole pass."""
     lines = DECODE_LINES[model.base]
     key = decoder_key(model, models)
     if (
@@ -171,9 +183,26 @@ def decode_estimator(
         and platform.conv_backend in STRIPS_CONV_BACKENDS
         and not (lines.own_decoder_in_diffusers and _is_diffusers(model) and key is None)
         and key not in whole_pass
+        and not _runs_on_cpu(key, model, models)
     ):
         return lines.strips_estimator
     return lines.estimator
+
+
+def generation_decodes_on_cpu(model: ModelConfig, models: Sequence[ModelConfig]) -> bool:
+    """Whether `model`'s generations decode on the CPU: the VAE Generate decodes them with (`_generated_decoder_key`)
+    is a standalone VAE set to run there (`cpu_only`). Such a decode prices with no GPU line, even where a calibration
+    case of the model picks a GPU VAE in its place (`decoder_key`): that case measures the picked VAE's line, which the
+    model's own generations do not use."""
+    return _runs_on_cpu(_generated_decoder_key(model, models), model, models)
+
+
+def _runs_on_cpu(key: Optional[str], model: ModelConfig, models: Sequence[ModelConfig]) -> bool:
+    """Whether `key`, the VAE that decodes `model`, is a standalone VAE set to run on the CPU (`cpu_only`). The decode
+    nodes run a VAE on its compute device. A pipeline's own VAE decodes on the GPU: a main model's `cpu_only` default
+    setting moves only its text encoders (`ModelLoader._get_execution_device`)."""
+    vae = model if key == model.key else next((other for other in models if other.key == key), None)
+    return vae is not None and _is_vae(vae) and not _runs_on_gpu(vae)
 
 
 FORCE_TILED_BASES: Final = frozenset(
@@ -604,11 +633,12 @@ def decode_lines_of(
     platform: Optional[Platform],
     whole_pass: frozenset[str],
 ) -> list[tuple[str, str]]:
-    """The (estimator, ``decode_<dtype>``) lines a model's decode prices on `platform`: a main model or a GPU VAE of a
-    base in `DECODE_LINES`; none for any other model."""
+    """The (estimator, ``decode_<dtype>``) lines a model's decode prices on `platform`: a main model or a VAE of a base
+    in `DECODE_LINES`; none for any other model, nor where its generations decode on the CPU
+    (`generation_decodes_on_cpu`)."""
     if getattr(model, "base", None) not in DECODE_LINES:
         return []
-    if not (_is_main(model) or (_is_vae(model) and _runs_on_gpu(model))):
+    if not (_is_main(model) or _is_vae(model)) or generation_decodes_on_cpu(model, models):
         return []
     estimator = decode_estimator(model, platform, models, whole_pass)
     return [(estimator, f"decode_{dtype}") for dtype in decode_dtypes(model, precision, vae, models)]
@@ -655,15 +685,15 @@ def shared_with(
     specs: Mapping[str, EstimatorSpec],
     whole_pass: frozenset[str],
 ) -> list[WorkingMemoryCalibrationSharedModel]:
-    """The other installed main models and GPU VAEs of a covered base whose decode prices with a line the target's
-    does, on this platform: a line is the shipped entry that carries the values (one estimator may borrow another's)
-    and the operation and dtype."""
+    """The other installed main models and VAEs of a covered base whose generations decode on the GPU
+    (`generation_decodes_on_cpu`) and price with a line the target's cases do, on this platform: a line is the shipped
+    entry that carries the values (one estimator may borrow another's) and the operation and dtype."""
     mine = _lines(target, precision, vae, models, platform, specs, whole_pass)
     shared = []
     for model in models:
         if model.key == target.key or model.base not in DECODE_LINES:
             continue
-        if not (_is_main(model) or (_is_vae(model) and _runs_on_gpu(model))):
+        if not (_is_main(model) or _is_vae(model)) or generation_decodes_on_cpu(model, models):
             continue
         common = sorted(
             suffix for _, suffix in mine & _lines(model, precision, vae, models, platform, specs, whole_pass)
@@ -814,9 +844,13 @@ def build_plan(
             )
         if target.base not in VAE_SLOT_BASES:
             # A case cannot pick a VAE for these models: the main's own or default VAE decodes. Only a main whose decode
-            # prices on the target's estimator measures the line the plan names.
+            # prices on the target's estimator measures the line the plan names; one whose decode runs on the CPU stays,
+            # to say why it cannot.
             matching = [
-                model for model in candidates if decode_estimator(model, platform, models, whole_pass) == estimators[0]
+                model
+                for model in candidates
+                if generation_decodes_on_cpu(model, models)
+                or decode_estimator(model, platform, models, whole_pass) == estimators[0]
             ]
             if not matching:
                 return _unsupported(

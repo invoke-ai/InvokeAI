@@ -96,6 +96,8 @@ from invokeai.app.services.working_memory_calibration.working_memory_calibration
     VaeDtypes,
     build_plan,
     decode_lines_of,
+    decoder_key,
+    generation_decodes_on_cpu,
 )
 from invokeai.app.services.working_memory_calibration.working_memory_calibration_store import (
     CalibrationStore,
@@ -156,12 +158,13 @@ def _is_loadable_class(name: str) -> bool:
 
 def _checkpoint_vae_config(path: Path) -> dict[str, Any]:
     """The widths a FLUX.2 VAE checkpoint's loader builds, as the `config.json` entries `layers_run_in_strips` reads:
-    the stock widths where the file's header cannot be read or lacks the tensors that give them."""
+    the stock widths where the file's header cannot be read, lacks the tensors that give them, or gives a width no
+    tensor has (`1e999`, which JSON reads as infinity)."""
     try:
         header = read_safetensors_header(path)
         shapes = {key: entry["shape"] for key, entry in header.items()}
         encoder, decoder = flux2_vae_widths(shapes)
-    except (OSError, ValueError, TypeError, KeyError, IndexError):
+    except (OSError, ValueError, TypeError, KeyError, IndexError, OverflowError):
         encoder = decoder = FLUX2_VAE_STOCK_WIDTHS
     return {"block_out_channels": encoder, "decoder_block_out_channels": decoder}
 
@@ -2107,13 +2110,16 @@ class WorkingMemoryCalibrationService(WorkingMemoryCalibrationServiceBase):
                 return None
 
         available = self._available_models()
+        covered = getattr(target, "base", None) in DECODE_LINES
+        # Only the VAE that decodes the target decides its lines: no other model's files are read.
+        decoder = decoder_key(target, available) if covered else None
         priced_on = decode_lines_of(
             target,
             self._services.configuration.precision,
             self._vae_dtypes_on(self._present_device(class_id)),
             available,
             present[1] if present is not None else None,
-            self._whole_pass_vaes(available),
+            self._whole_pass_vaes(model for model in available if model.key == decoder),
         )
         lines, excluded = model_lines(
             file,
@@ -2124,6 +2130,7 @@ class WorkingMemoryCalibrationService(WorkingMemoryCalibrationServiceBase):
             priced_on=priced_on,
             name_of=name_of,
             held_back=held_back,
+            decodes_on_cpu=covered and generation_decodes_on_cpu(target, available),
         )
         points_per_run: dict[str, int] = {}
         valid_points_per_run: dict[str, int] = {}
