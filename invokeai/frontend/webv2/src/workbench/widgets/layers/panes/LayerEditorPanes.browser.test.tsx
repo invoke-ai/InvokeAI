@@ -30,6 +30,7 @@ import {
 import { attachCanvasOperations } from '@workbench/canvas-operations/operationAccess';
 import { createEmptyCanvasDocument, createEmptyCanvasState } from '@workbench/canvasMigration';
 import { applyCanvasProjectMutation } from '@workbench/canvasProjectMutations';
+import { createLiveCanvasEngines } from '@workbench/projects/projectAssets';
 import { resetPropertyGroupCollapse } from '@workbench/widgets/canvas/tool-presentation/propertyGroupStore';
 import { createInitialWorkbenchState } from '@workbench/workbenchState';
 import { createInstance } from 'i18next';
@@ -55,6 +56,7 @@ vi.mock('@features/fonts', async (importOriginal) => ({
     queryKey: ['font-catalog-pane-test'],
   }),
 }));
+const liveCanvasEngines = vi.hoisted(() => ({ commitFrame: () => false }));
 vi.mock('@workbench/WorkbenchContext', async () => {
   const { useSyncExternalStore } = await import('react');
   const subscribe = (listener: () => void) => {
@@ -100,6 +102,7 @@ vi.mock('@workbench/WorkbenchContext', async () => {
     },
     useOptionalWorkbenchCommands: () => null,
     useWorkbenchCommands: () => commands,
+    useWorkbenchLiveCanvasEngines: () => liveCanvasEngines,
     useWorkbenchQueries: () => queries,
   };
 });
@@ -155,6 +158,7 @@ const createEngineDeps = (): EngineDeps => {
     getMainModelBase: () => null,
     ensureProjectOnServer: () => Promise.resolve(),
     imageResolver: () => Promise.resolve(new Blob()),
+    liveEngines: createLiveCanvasEngines(),
     mutationPort,
     reportError: () => undefined,
   };

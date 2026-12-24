@@ -303,6 +303,11 @@ export interface CanvasDocumentCapability {
   getEditRevision(): number;
   captureInsertionAnchor(stack: LayerStackKind, aboveId: string | null): CanvasNodeInsertionAnchor;
   captureRestoreAnchor(nodeId: string): CanvasNodeInsertionAnchor | null;
+  /**
+   * Whether replacing the document now would discard unfinished work: an operation or gesture under way, or an open
+   * text draft, transform, floating selection or pixel edit. Spline point editing persists every edit, so holds none.
+   */
+  holdsUnfinishedEdit(): boolean;
   /** History clears. */
   replaceDocument(document: CanvasDocumentContractV3): boolean;
   /** A document swap; `keepCurrentAs` keeps the replaced canvas as a point. False when nothing changed. */

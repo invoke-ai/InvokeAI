@@ -12,11 +12,22 @@ export type {
 } from './contracts';
 export {
   importGalleryImagesToCanvas,
+  commitCanvasLayerRecall,
   commitCanvasRecall,
+  createProjectDocumentEngine,
   prepareLegacyCanvasMetadata,
+  type CanvasLayerRecallOutcome,
+  type CanvasLayerRecallRequest,
   type GalleryCanvasImportDestination,
   type ImportGalleryImagesResult,
 } from './importGalleryImages';
+export type {
+  CanvasRecallControlDetectionDeps,
+  CanvasRecallControlLayerInput,
+  CanvasRecallControlRefusal,
+} from './recallControlLayers';
+/** Only a control-layer recall needs these, so they load with it rather than with the editor. */
+export const loadCanvasRecallControlLayers = () => import('./recallControlLayers');
 export { getCanvasImportNotice, getSendAsControlNotice, type CanvasImportNotice } from './canvasImportNotice';
 export { createCanvasFromImages, type CreateCanvasFromImagesResult } from './createCanvasFromImages';
 export {
@@ -57,7 +68,7 @@ export type {
   SamSessionErrorCode,
   SamSessionSnapshot,
 } from './operationTypes';
-export { getCanvasEngine, isBlankCanvasDocument } from './engineRegistry';
+export { getCanvasEngine, isBlankCanvasDocument, waitForCanvasEngine } from './engineRegistry';
 export { getCanvasOperations } from './operationAccess';
 export { IDLE_CONTROL_DETECTION_STATUS } from './controlDetectionStatusStore';
 export {

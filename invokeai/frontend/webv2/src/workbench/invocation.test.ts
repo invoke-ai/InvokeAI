@@ -20,6 +20,7 @@ import { createDefaultUpscaleWidgetValues } from '@features/upscale';
 import { createDefaultVideoWidgetValues } from '@features/video';
 import { queryClient } from '@platform/query/client';
 import { accountLifecycle, captureAccountScope } from '@platform/state/accountLifecycle';
+import { createLiveCanvasEngines } from '@workbench/projects/projectAssets';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type * as settingsStoreModule from './settings/store';
@@ -535,6 +536,7 @@ describe('submitResolvedInvocation', () => {
     const prepareCanvasInvocation = vi.fn();
     const route = routeFor(project, { ...project.invocation, destination: 'gallery', sourceId: 'canvas' });
     const owner = captureAccountScope();
+    const liveEngines = createLiveCanvasEngines();
 
     submitResolvedInvocation({
       commands,
@@ -543,6 +545,7 @@ describe('submitResolvedInvocation', () => {
       scopedDefaults: {},
       models: undefined,
       owner,
+      liveEngines,
       prepareCanvasInvocation,
       project,
       route,
@@ -555,6 +558,7 @@ describe('submitResolvedInvocation', () => {
       destination: 'gallery',
       compositing: expect.objectContaining({ outputOnlyMaskedRegions: false }),
       owner,
+      liveEngines,
       projectId: project.id,
     });
   });
@@ -579,6 +583,7 @@ describe('submitResolvedInvocation', () => {
       scopedDefaults: {},
       models: undefined,
       owner: captureAccountScope(),
+      liveEngines: createLiveCanvasEngines(),
       prepareCanvasInvocation,
       project,
       route,
@@ -614,6 +619,7 @@ describe('submitResolvedInvocation', () => {
       scopedDefaults: {},
       models: undefined,
       owner: captureAccountScope(),
+      liveEngines: createLiveCanvasEngines(),
       prepareCanvasInvocation: vi.fn(),
       project,
       route,
@@ -641,6 +647,7 @@ describe('submitResolvedInvocation', () => {
       scopedDefaults: {},
       models: undefined,
       owner: captureAccountScope(),
+      liveEngines: createLiveCanvasEngines(),
       prepareCanvasInvocation: vi.fn(),
       project,
       route,
@@ -665,6 +672,7 @@ describe('submitResolvedInvocation', () => {
         scopedDefaults: {},
         models: undefined,
         owner: captureAccountScope(),
+        liveEngines: createLiveCanvasEngines(),
         prepareCanvasInvocation: vi.fn(),
         project,
         route,
@@ -706,6 +714,7 @@ describe('submitResolvedInvocation', () => {
       scopedDefaults: {},
       models: undefined,
       owner,
+      liveEngines: createLiveCanvasEngines(),
       prepareCanvasInvocation,
       project,
       route,

@@ -166,6 +166,7 @@ export const isHighConfidenceCanvasEdit = (mutation: CanvasProjectMutation): boo
       (mutation.add?.some((insertion) => insertion.nodes.length > 0) ?? false) ||
       (mutation.move?.length ?? 0) > 0 ||
       (mutation.removeIds?.length ?? 0) > 0 ||
+      (mutation.configUpdates?.length ?? 0) > 0 ||
       mutation.enabledUpdates.length > 0
     );
   }

@@ -27,6 +27,7 @@ export {
 export { abortGalleryLocatorRequests, createGalleryLocatorRequest } from './core/selection';
 export {
   canAddToCachedGalleryBoard,
+  ensureGalleryBoardDestination,
   ensureGalleryBoardDestinations,
   getCachedGalleryBoard,
   getGalleryBoardDestinationIds,

@@ -66,6 +66,9 @@ const drainUntil = async (predicate: () => boolean, maxTicks = 50): Promise<void
   }
 };
 
+/** The Workbench the fake deps belong to, unless a test names another. */
+const workbench = createLiveCanvasEngines();
+
 const createFakeDeps = (): EngineDeps => {
   let project = createInitialWorkbenchState().projects[0]!;
   const listeners = new Set<() => void>();
@@ -73,6 +76,7 @@ const createFakeDeps = (): EngineDeps => {
     backend: createTestStubRasterBackend(),
     ensureProjectOnServer: () => Promise.resolve(),
     imageResolver: () => Promise.resolve(new Blob()),
+    liveEngines: workbench,
     mutationPort: {
       commitEdit: () => undefined,
       dispatch: (mutation) => {
@@ -171,17 +175,17 @@ describe('createEngineRegistry', () => {
   it('disposes the process registry synchronously when its account expires', () => {
     accountLifecycle.activate('user-a');
     const liveEngines = createLiveCanvasEngines();
-    expect(getCanvasEngine('shared-project-id')).toBeUndefined();
+    expect(getCanvasEngine('shared-project-id', liveEngines)).toBeUndefined();
     const engine = getOrCreateEngine('shared-project-id', { ...createFakeDeps(), liveEngines });
     const dispose = vi.spyOn(engine.lifecycle, 'dispose');
-    expect(getCanvasEngine('shared-project-id')).toBe(engine);
+    expect(getCanvasEngine('shared-project-id', liveEngines)).toBe(engine);
     expect(liveEngines.heldAssets('shared-project-id')).toEqual({ images: [], videos: [] });
     releaseEngine('shared-project-id');
-    expect(getCanvasEngine('shared-project-id')).toBe(engine);
+    expect(getCanvasEngine('shared-project-id', liveEngines)).toBe(engine);
 
     accountLifecycle.invalidate();
 
-    expect(getCanvasEngine('shared-project-id')).toBeUndefined();
+    expect(getCanvasEngine('shared-project-id', liveEngines)).toBeUndefined();
     expect(liveEngines.heldAssets('shared-project-id')).toBeUndefined();
     expect(dispose).toHaveBeenCalledOnce();
   });
@@ -190,11 +194,51 @@ describe('createEngineRegistry', () => {
     const registry = createEngineRegistry();
     try {
       const engine = registry.getOrCreateEngine('isolated-project', createFakeDeps());
-      expect(registry.getEngine('isolated-project')).toBe(engine);
-      expect(getCanvasEngine('isolated-project')).toBeUndefined();
+      expect(registry.getEngine('isolated-project', workbench)).toBe(engine);
+      expect(getCanvasEngine('isolated-project', workbench)).toBeUndefined();
     } finally {
       registry.disposeAll();
     }
+  });
+
+  it('resolves an engine wait when the Canvas mounts one, or with nothing once it times out', async () => {
+    const { flush, pending, timers } = createFakeTimers();
+    const registry = createEngineRegistry({ timers });
+
+    const mounted = registry.waitForEngine('p1', 1000, workbench);
+    const abandoned = registry.waitForEngine('p2', 1000, workbench);
+    const engine = registry.getOrCreateEngine('p1', createFakeDeps());
+
+    await expect(mounted).resolves.toBe(engine);
+    expect(pending()).toBe(1);
+    flush();
+    await expect(abandoned).resolves.toBeUndefined();
+    await expect(registry.waitForEngine('p1', 1000, workbench)).resolves.toBe(engine);
+    registry.disposeAll();
+  });
+
+  it('finds and waits for only the asking Workbench’s engine when given one', async () => {
+    const { flush, timers } = createFakeTimers();
+    const registry = createEngineRegistry({ timers });
+    const first = createLiveCanvasEngines();
+    const second = createLiveCanvasEngines();
+    const released = registry.getOrCreateEngine('p1', { ...createFakeDeps(), liveEngines: first });
+    registry.releaseEngine('p1');
+
+    expect(registry.getEngine('p1', second)).toBeUndefined();
+    expect(registry.getEngine('p1', first)).toBe(released);
+    const own = registry.waitForEngine('p1', 1000, first);
+    const other = registry.waitForEngine('p1', 1000, second);
+    await expect(own).resolves.toBe(released);
+    // A third Workbench mounting the project is not the one the second waits for.
+    const third = registry.getOrCreateEngine('p1', { ...createFakeDeps(), liveEngines: createLiveCanvasEngines() });
+    expect(registry.getEngine('p1', first)).toBeUndefined();
+    registry.releaseEngine('p1');
+    const mounted = registry.getOrCreateEngine('p1', { ...createFakeDeps(), liveEngines: second });
+    await expect(other).resolves.toBe(mounted);
+    expect(mounted).not.toBe(third);
+    flush();
+    registry.disposeAll();
   });
 
   it('keeps a released engine for its own Workbench but replaces it for a remounted one', () => {
@@ -219,7 +263,7 @@ describe('createEngineRegistry', () => {
     expect(onHeldChange).toHaveBeenCalled();
     expect(second.heldAssets('p1')).toEqual({ images: [], videos: [] });
     flush();
-    expect(registry.getEngine('p1')).toBe(replacement);
+    expect(registry.getEngine('p1', second)).toBe(replacement);
     registry.disposeAll();
   });
 
@@ -231,7 +275,7 @@ describe('createEngineRegistry', () => {
     expect(() =>
       registry.getOrCreateEngine('p1', { ...createFakeDeps(), liveEngines: createLiveCanvasEngines() })
     ).toThrow(/another Workbench/);
-    expect(registry.getEngine('p1')).toBe(engine);
+    expect(registry.getEngine('p1', first)).toBe(engine);
     expect(first.heldAssets('p1')).toEqual({ images: [], videos: [] });
     registry.disposeAll();
   });
@@ -246,7 +290,7 @@ describe('createEngineRegistry', () => {
 
     expect(again).toBe(first);
     expect(other).not.toBe(first);
-    expect(registry.getEngine('p1')).toBe(first);
+    expect(registry.getEngine('p1', workbench)).toBe(first);
 
     first.lifecycle.dispose();
     other.lifecycle.dispose();
@@ -268,7 +312,7 @@ describe('createEngineRegistry', () => {
     await Promise.resolve();
     await Promise.resolve();
     expect(disposeSpy).toHaveBeenCalledTimes(1);
-    expect(registry.getEngine('p1')).toBeUndefined();
+    expect(registry.getEngine('p1', workbench)).toBeUndefined();
   });
 
   it('starts a blank canvas with nothing selected on the Brush, and one with content or a selected mask on View', () => {
@@ -312,8 +356,8 @@ describe('createEngineRegistry', () => {
 
     registry.releaseEngine('p1');
     fakeTimers.flush();
-    await drainUntil(() => registry.getEngine('p1') === undefined);
-    expect(registry.getEngine('p1')).toBeUndefined();
+    await drainUntil(() => registry.getEngine('p1', workbench) === undefined);
+    expect(registry.getEngine('p1', workbench)).toBeUndefined();
 
     const next = registry.getOrCreateEngine('p1', deps);
     expect(next).not.toBe(engine);
@@ -339,7 +383,7 @@ describe('createEngineRegistry', () => {
 
     registry.releaseEngine('p1');
     fakeTimers.flush();
-    await drainUntil(() => registry.getEngine('p1') === undefined);
+    await drainUntil(() => registry.getEngine('p1', workbench) === undefined);
 
     expect(registry.getOrCreateEngine('p1', deps).interaction.get('activeTool')).toBe('view');
     registry.disposeAll();
@@ -374,7 +418,7 @@ describe('createEngineRegistry', () => {
     await Promise.resolve();
     await Promise.resolve();
 
-    expect(registry.getEngine('p1')).toBe(engine);
+    expect(registry.getEngine('p1', workbench)).toBe(engine);
     expect(disposeSpy).not.toHaveBeenCalled();
     expect(cooldownSpy).toHaveBeenCalledTimes(2);
     expect(fakeTimers.pending()).toBe(1);
@@ -383,7 +427,7 @@ describe('createEngineRegistry', () => {
     await Promise.resolve();
     await Promise.resolve();
 
-    expect(registry.getEngine('p1')).toBeUndefined();
+    expect(registry.getEngine('p1', workbench)).toBeUndefined();
     expect(disposeSpy).toHaveBeenCalledOnce();
   });
 
@@ -460,8 +504,8 @@ describe('createEngineRegistry', () => {
 
     registry.disposeAll();
 
-    expect(registry.getEngine('active')).toBeUndefined();
-    expect(registry.getEngine('cooling')).toBeUndefined();
+    expect(registry.getEngine('active', workbench)).toBeUndefined();
+    expect(registry.getEngine('cooling', workbench)).toBeUndefined();
     expect(fakeTimers.pending()).toBe(0);
     expect(activeDispose).toHaveBeenCalledOnce();
     expect(coolingDispose).toHaveBeenCalledOnce();
@@ -481,8 +525,8 @@ describe('createEngineRegistry', () => {
 
     expect(firstDispose).toHaveBeenCalledOnce();
     expect(secondDispose).toHaveBeenCalledOnce();
-    expect(registry.getEngine('first')).toBeUndefined();
-    expect(registry.getEngine('second')).toBeUndefined();
+    expect(registry.getEngine('first', workbench)).toBeUndefined();
+    expect(registry.getEngine('second', workbench)).toBeUndefined();
   });
 
   it('continues control and regional composites from a detached snapshot after a project switch', async () => {
@@ -505,8 +549,8 @@ describe('createEngineRegistry', () => {
     await drainUntil(() => projectAEngine.lifecycle.getLifecycleState() === 'cool');
 
     expect(projectAEngine.lifecycle.getLifecycleState()).toBe('cool');
-    expect(registry.getEngine('project-a')).toBe(projectAEngine);
-    expect(registry.getEngine('project-b')).toBe(projectBEngine);
+    expect(registry.getEngine('project-a', workbench)).toBe(projectAEngine);
+    expect(registry.getEngine('project-b', workbench)).toBe(projectBEngine);
     expect(capture.snapshot.layerSurfaces.size).toBe(2);
 
     const frozenDocument = capture.snapshot.canvas.document;
@@ -546,7 +590,9 @@ describe('createEngineRegistry', () => {
     registry.releaseEngine('project-b');
     fakeTimers.flush();
     await drainUntil(
-      () => registry.getEngine('project-a') === undefined && registry.getEngine('project-b') === undefined
+      () =>
+        registry.getEngine('project-a', workbench) === undefined &&
+        registry.getEngine('project-b', workbench) === undefined
     );
   });
 
@@ -610,6 +656,7 @@ describe('createEngineRegistry', () => {
       bitmapStore,
       ensureProjectOnServer: () => Promise.resolve(),
       imageResolver: () => Promise.resolve(new Blob()),
+      liveEngines: workbench,
       mutationPort,
       reportError: vi.fn(),
     };
@@ -651,6 +698,6 @@ describe('createEngineRegistry', () => {
     fakeTimers.flush();
     await Promise.resolve();
     await Promise.resolve();
-    expect(registry.getEngine('p1')).toBeUndefined();
+    expect(registry.getEngine('p1', workbench)).toBeUndefined();
   });
 });

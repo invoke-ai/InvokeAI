@@ -19279,6 +19279,155 @@
         }
       }
     },
+    "/api/v1/recall/canvas/{queue_id}": {
+      "post": {
+        "tags": ["recall"],
+        "summary": "Recall Canvas",
+        "description": "Apply layers, a bounding box and a board to the current user's canvas, and wait for the outcome.\n\nGoes to one editor tab: the most recently focused one, else the most recently opened. That tab applies the\nrecall as ordinary canvas edits, so undo and autosave treat it like the user's own, and reports whether it\napplied. Masks are converted to alpha masks first when their `mask_mode` asks for it.",
+        "operationId": "recall_canvas",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "queue_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "The queue id to perform this operation on",
+              "title": "Queue Id"
+            },
+            "description": "The queue id to perform this operation on"
+          },
+          {
+            "name": "timeout_seconds",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "number",
+              "maximum": 120.0,
+              "exclusiveMinimum": 0,
+              "description": "How long to wait for the editor tab's report before answering `unconfirmed`",
+              "default": 30.0,
+              "title": "Timeout Seconds"
+            },
+            "description": "How long to wait for the editor tab's report before answering `unconfirmed`"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CanvasRecallRequest",
+                "description": "What to do to the canvas"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CanvasRecallResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller may not read an image, or write to the board"
+          },
+          "404": {
+            "description": "An image, the board or the project does not exist"
+          },
+          "409": {
+            "description": "Image storage maintenance is active"
+          },
+          "429": {
+            "description": "The caller already has too many canvas recalls awaiting their editor's report"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/recall/canvas/{queue_id}/mask/upload": {
+      "post": {
+        "tags": ["recall"],
+        "summary": "Upload Canvas Recall Mask",
+        "description": "Upload a mask image for a canvas recall to reference as `mask_image_name`.\n\nStored as a canvas asset of the current user, outside the gallery. Any image works: the recall's `mask_mode`\nsays whether its alpha channel or its luminance marks the masked pixels.",
+        "operationId": "upload_canvas_recall_mask",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "queue_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "The queue id to perform this operation on",
+              "title": "Queue Id"
+            },
+            "description": "The queue id to perform this operation on"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_upload_canvas_recall_mask"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The mask was uploaded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CanvasRecallMaskUploadResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Image storage maintenance is active"
+          },
+          "415": {
+            "description": "The file is not a readable image"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v2/custom_nodes/": {
       "get": {
         "tags": ["custom_nodes"],
@@ -24711,6 +24860,18 @@
         "required": ["is_public"],
         "title": "Body_update_workflow_is_public"
       },
+      "Body_upload_canvas_recall_mask": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "contentMediaType": "application/octet-stream",
+            "title": "File"
+          }
+        },
+        "type": "object",
+        "required": ["file"],
+        "title": "Body_upload_canvas_recall_mask"
+      },
       "Body_upload_file": {
         "properties": {
           "file": {
@@ -27426,6 +27587,1296 @@
         "output": {
           "$ref": "#/components/schemas/ImageOutput"
         }
+      },
+      "CanvasRecallBbox": {
+        "description": "The generation bounding box a canvas recall sets, in canvas pixels.",
+        "properties": {
+          "x": {
+            "description": "Left edge of the bounding box",
+            "title": "X",
+            "type": "integer"
+          },
+          "y": {
+            "description": "Top edge of the bounding box",
+            "title": "Y",
+            "type": "integer"
+          },
+          "width": {
+            "description": "Width of the bounding box",
+            "title": "Width",
+            "type": "integer"
+          },
+          "height": {
+            "description": "Height of the bounding box",
+            "title": "Height",
+            "type": "integer"
+          }
+        },
+        "required": ["x", "y", "width", "height"],
+        "title": "CanvasRecallBbox",
+        "type": "object"
+      },
+      "CanvasRecallBboxParameter": {
+        "properties": {
+          "x": {
+            "type": "integer",
+            "maximum": 100000.0,
+            "minimum": -100000.0,
+            "title": "X",
+            "description": "Left edge of the bounding box, in canvas pixels"
+          },
+          "y": {
+            "type": "integer",
+            "maximum": 100000.0,
+            "minimum": -100000.0,
+            "title": "Y",
+            "description": "Top edge of the bounding box, in canvas pixels"
+          },
+          "width": {
+            "type": "integer",
+            "maximum": 16384.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Width",
+            "description": "Width of the bounding box"
+          },
+          "height": {
+            "type": "integer",
+            "maximum": 16384.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Height",
+            "description": "Height of the bounding box"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["x", "y", "width", "height"],
+        "title": "CanvasRecallBboxParameter"
+      },
+      "CanvasRecallControlLayer": {
+        "description": "A gallery image a canvas recall adds as a control layer, with its control model and optional filter.",
+        "properties": {
+          "image_name": {
+            "description": "The name of the gallery image",
+            "title": "Image Name",
+            "type": "string"
+          },
+          "width": {
+            "description": "The image's native width in pixels",
+            "title": "Width",
+            "type": "integer"
+          },
+          "height": {
+            "description": "The image's native height in pixels",
+            "title": "Height",
+            "type": "integer"
+          },
+          "x": {
+            "description": "Canvas x of the layer's top-left corner",
+            "title": "X",
+            "type": "integer"
+          },
+          "y": {
+            "description": "Canvas y of the layer's top-left corner",
+            "title": "Y",
+            "type": "integer"
+          },
+          "scale_x": {
+            "description": "Horizontal scale applied to the image",
+            "title": "Scale X",
+            "type": "number"
+          },
+          "scale_y": {
+            "description": "Vertical scale applied to the image",
+            "title": "Scale Y",
+            "type": "number"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The layer's name, or null for the default",
+            "title": "Name"
+          },
+          "model_key": {
+            "description": "The key of the control model the layer uses",
+            "title": "Model Key",
+            "type": "string"
+          },
+          "weight": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The control weight, or null for the kind's default",
+            "title": "Weight"
+          },
+          "begin_step_percent": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Where control begins, 0-1, or null for the kind's default",
+            "title": "Begin Step Percent"
+          },
+          "end_step_percent": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Where control ends, 0-1, or null for the kind's default",
+            "title": "End Step Percent"
+          },
+          "filter": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The filter the tab runs on the image, `type` plus settings; null uses the image as the map",
+            "title": "Filter"
+          }
+        },
+        "required": ["image_name", "width", "height", "x", "y", "scale_x", "scale_y", "model_key"],
+        "title": "CanvasRecallControlLayer",
+        "type": "object"
+      },
+      "CanvasRecallControlLayerParameter": {
+        "properties": {
+          "image_name": {
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Image Name",
+            "description": "The name of a gallery image"
+          },
+          "x": {
+            "type": "integer",
+            "maximum": 100000.0,
+            "minimum": -100000.0,
+            "title": "X",
+            "description": "Canvas x of the layer's top-left corner",
+            "default": 0
+          },
+          "y": {
+            "type": "integer",
+            "maximum": 100000.0,
+            "minimum": -100000.0,
+            "title": "Y",
+            "description": "Canvas y of the layer's top-left corner",
+            "default": 0
+          },
+          "width": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 16384.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Width",
+            "description": "Display width; alone, it scales the image keeping its aspect ratio"
+          },
+          "height": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 16384.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Height",
+            "description": "Display height; alone, it scales the image keeping its aspect ratio"
+          },
+          "scale": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 16.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scale",
+            "description": "Uniform scale factor; excludes width and height"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name",
+            "description": "The layer's name"
+          },
+          "model_key": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Key",
+            "description": "The control model's key; give either this or `model_name`"
+          },
+          "model_name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Name",
+            "description": "The control model's name; give either this or `model_key`. Must name exactly one control model"
+          },
+          "weight": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 2.0,
+                "minimum": -1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight",
+            "description": "The control weight; omitted takes the default of the model's control kind"
+          },
+          "begin_step_percent": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 1.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Begin Step Percent",
+            "description": "Where control begins, 0-1; omitted takes the default of the model's control kind"
+          },
+          "end_step_percent": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 1.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End Step Percent",
+            "description": "Where control ends, 0-1; omitted takes the default of the model's control kind"
+          },
+          "filter": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filter",
+            "description": "A filter the editor runs on the image, which then stays the layer's original: `type` names the filter, other keys override its settings. Omitted or null uses the image as the control map as it is",
+            "examples": [
+              {
+                "model_size": "small_v2",
+                "type": "depth_anything_depth_estimation"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["image_name"],
+        "title": "CanvasRecallControlLayerParameter"
+      },
+      "CanvasRecallInpaintMask": {
+        "description": "An inpaint mask a canvas recall adds, from an alpha mask image.",
+        "properties": {
+          "image_name": {
+            "description": "The alpha mask image; opaque pixels are masked",
+            "title": "Image Name",
+            "type": "string"
+          },
+          "width": {
+            "description": "The mask's width in pixels",
+            "title": "Width",
+            "type": "integer"
+          },
+          "height": {
+            "description": "The mask's height in pixels",
+            "title": "Height",
+            "type": "integer"
+          },
+          "x": {
+            "description": "Canvas x of the mask's top-left corner",
+            "title": "X",
+            "type": "integer"
+          },
+          "y": {
+            "description": "Canvas y of the mask's top-left corner",
+            "title": "Y",
+            "type": "integer"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The layer's name, or null for the default",
+            "title": "Name"
+          }
+        },
+        "required": ["image_name", "width", "height", "x", "y"],
+        "title": "CanvasRecallInpaintMask",
+        "type": "object"
+      },
+      "CanvasRecallInpaintMaskParameter": {
+        "properties": {
+          "mask_image_name": {
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Mask Image Name",
+            "description": "The name of the mask image, e.g. from the mask upload endpoint"
+          },
+          "x": {
+            "type": "integer",
+            "maximum": 100000.0,
+            "minimum": -100000.0,
+            "title": "X",
+            "description": "Canvas x of the mask's top-left corner",
+            "default": 0
+          },
+          "y": {
+            "type": "integer",
+            "maximum": 100000.0,
+            "minimum": -100000.0,
+            "title": "Y",
+            "description": "Canvas y of the mask's top-left corner",
+            "default": 0
+          },
+          "mask_mode": {
+            "type": "string",
+            "enum": ["auto", "luminance", "alpha"],
+            "title": "Mask Mode",
+            "description": "How the mask image marks masked pixels. `alpha`: opaque pixels are masked. `luminance`: white pixels are masked, black ones are not. `auto` (default): `alpha` when the image has transparency, else `luminance`.",
+            "default": "auto"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name",
+            "description": "The layer's name"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["mask_image_name"],
+        "title": "CanvasRecallInpaintMaskParameter"
+      },
+      "CanvasRecallLayerUpdate": {
+        "description": "Changes a canvas recall makes to a layer already on the canvas; null fields stay as they are.",
+        "properties": {
+          "id": {
+            "description": "The canvas layer id",
+            "title": "Id",
+            "type": "string"
+          },
+          "is_hidden": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Hide or show the layer",
+            "title": "Is Hidden"
+          },
+          "is_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Enable or disable the layer",
+            "title": "Is Enabled"
+          },
+          "positive_prompt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The region's new positive prompt; an empty string clears it",
+            "title": "Positive Prompt"
+          },
+          "negative_prompt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The region's new negative prompt; an empty string clears it",
+            "title": "Negative Prompt"
+          },
+          "fill_color": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The region's new mask color as lowercase `#rrggbb`",
+            "title": "Fill Color"
+          }
+        },
+        "required": ["id"],
+        "title": "CanvasRecallLayerUpdate",
+        "type": "object"
+      },
+      "CanvasRecallLayerUpdateParameter": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Id",
+            "description": "The canvas id of the layer to change, e.g. one of an earlier recall's `layer_ids`"
+          },
+          "is_hidden": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Is Hidden",
+            "description": "Hide or show the layer. Display only: a hidden layer still takes part in generation. Raster layers cannot be hidden; use `is_enabled`"
+          },
+          "is_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Is Enabled",
+            "description": "Enable or disable the layer; a disabled layer takes no part in generation"
+          },
+          "positive_prompt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 10000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Positive Prompt",
+            "description": "Regional guidance only: the new positive prompt; an empty string clears it"
+          },
+          "negative_prompt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 10000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Negative Prompt",
+            "description": "Regional guidance only: the new negative prompt; an empty string clears it"
+          },
+          "fill_color": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^#[0-9a-fA-F]{6}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fill Color",
+            "description": "Regional guidance only: the new mask color as `#RRGGBB`",
+            "examples": ["#3cb44b"]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["id"],
+        "title": "CanvasRecallLayerUpdateParameter"
+      },
+      "CanvasRecallMaskUploadResponse": {
+        "properties": {
+          "image_name": {
+            "type": "string",
+            "title": "Image Name",
+            "description": "The stored mask's image name, to reference as `mask_image_name`"
+          },
+          "width": {
+            "type": "integer",
+            "title": "Width",
+            "description": "The mask's width in pixels"
+          },
+          "height": {
+            "type": "integer",
+            "title": "Height",
+            "description": "The mask's height in pixels"
+          }
+        },
+        "type": "object",
+        "required": ["image_name", "width", "height"],
+        "title": "CanvasRecallMaskUploadResponse"
+      },
+      "CanvasRecallRasterLayer": {
+        "description": "A gallery image a canvas recall adds as a raster layer.",
+        "properties": {
+          "image_name": {
+            "description": "The name of the gallery image",
+            "title": "Image Name",
+            "type": "string"
+          },
+          "width": {
+            "description": "The image's native width in pixels",
+            "title": "Width",
+            "type": "integer"
+          },
+          "height": {
+            "description": "The image's native height in pixels",
+            "title": "Height",
+            "type": "integer"
+          },
+          "x": {
+            "description": "Canvas x of the layer's top-left corner",
+            "title": "X",
+            "type": "integer"
+          },
+          "y": {
+            "description": "Canvas y of the layer's top-left corner",
+            "title": "Y",
+            "type": "integer"
+          },
+          "scale_x": {
+            "description": "Horizontal scale applied to the image",
+            "title": "Scale X",
+            "type": "number"
+          },
+          "scale_y": {
+            "description": "Vertical scale applied to the image",
+            "title": "Scale Y",
+            "type": "number"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The layer's name, or null for the default",
+            "title": "Name"
+          }
+        },
+        "required": ["image_name", "width", "height", "x", "y", "scale_x", "scale_y"],
+        "title": "CanvasRecallRasterLayer",
+        "type": "object"
+      },
+      "CanvasRecallRasterLayerParameter": {
+        "properties": {
+          "image_name": {
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Image Name",
+            "description": "The name of a gallery image"
+          },
+          "x": {
+            "type": "integer",
+            "maximum": 100000.0,
+            "minimum": -100000.0,
+            "title": "X",
+            "description": "Canvas x of the layer's top-left corner",
+            "default": 0
+          },
+          "y": {
+            "type": "integer",
+            "maximum": 100000.0,
+            "minimum": -100000.0,
+            "title": "Y",
+            "description": "Canvas y of the layer's top-left corner",
+            "default": 0
+          },
+          "width": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 16384.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Width",
+            "description": "Display width; alone, it scales the image keeping its aspect ratio"
+          },
+          "height": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 16384.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Height",
+            "description": "Display height; alone, it scales the image keeping its aspect ratio"
+          },
+          "scale": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 16.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scale",
+            "description": "Uniform scale factor; excludes width and height"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name",
+            "description": "The layer's name"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["image_name"],
+        "title": "CanvasRecallRasterLayerParameter"
+      },
+      "CanvasRecallRegionalGuidance": {
+        "description": "A regional guidance layer a canvas recall adds, masked by an alpha mask image.",
+        "properties": {
+          "image_name": {
+            "description": "The alpha mask image; opaque pixels are masked",
+            "title": "Image Name",
+            "type": "string"
+          },
+          "width": {
+            "description": "The mask's width in pixels",
+            "title": "Width",
+            "type": "integer"
+          },
+          "height": {
+            "description": "The mask's height in pixels",
+            "title": "Height",
+            "type": "integer"
+          },
+          "x": {
+            "description": "Canvas x of the mask's top-left corner",
+            "title": "X",
+            "type": "integer"
+          },
+          "y": {
+            "description": "Canvas y of the mask's top-left corner",
+            "title": "Y",
+            "type": "integer"
+          },
+          "positive_prompt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The region's positive prompt",
+            "title": "Positive Prompt"
+          },
+          "negative_prompt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The region's negative prompt",
+            "title": "Negative Prompt"
+          },
+          "fill_color": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The region's mask color as lowercase `#rrggbb`, or null for the next mask color",
+            "title": "Fill Color"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The layer's name, or null for the default",
+            "title": "Name"
+          }
+        },
+        "required": ["image_name", "width", "height", "x", "y"],
+        "title": "CanvasRecallRegionalGuidance",
+        "type": "object"
+      },
+      "CanvasRecallRegionalGuidanceParameter": {
+        "properties": {
+          "mask_image_name": {
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Mask Image Name",
+            "description": "The name of the mask image, e.g. from the mask upload endpoint"
+          },
+          "x": {
+            "type": "integer",
+            "maximum": 100000.0,
+            "minimum": -100000.0,
+            "title": "X",
+            "description": "Canvas x of the mask's top-left corner",
+            "default": 0
+          },
+          "y": {
+            "type": "integer",
+            "maximum": 100000.0,
+            "minimum": -100000.0,
+            "title": "Y",
+            "description": "Canvas y of the mask's top-left corner",
+            "default": 0
+          },
+          "mask_mode": {
+            "type": "string",
+            "enum": ["auto", "luminance", "alpha"],
+            "title": "Mask Mode",
+            "description": "How the mask image marks masked pixels. `alpha`: opaque pixels are masked. `luminance`: white pixels are masked, black ones are not. `auto` (default): `alpha` when the image has transparency, else `luminance`.",
+            "default": "auto"
+          },
+          "positive_prompt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 10000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Positive Prompt",
+            "description": "The region's positive prompt"
+          },
+          "negative_prompt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 10000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Negative Prompt",
+            "description": "The region's negative prompt"
+          },
+          "fill_color": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^#[0-9a-fA-F]{6}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fill Color",
+            "description": "The region's mask color as `#RRGGBB`; omitted takes the editor's next mask color",
+            "examples": ["#e6194b"]
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name",
+            "description": "The layer's name"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["mask_image_name"],
+        "title": "CanvasRecallRegionalGuidanceParameter"
+      },
+      "CanvasRecallRequest": {
+        "properties": {
+          "project_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Id",
+            "description": "Apply only if this is the editor's active project; one of the caller's projects"
+          },
+          "layout_edit": {
+            "type": "boolean",
+            "title": "Layout Edit",
+            "description": "Switch the editor to the Edit layout",
+            "default": true
+          },
+          "board_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Board Id",
+            "description": "Select this gallery board and make it the generation destination; `none` is Uncategorized"
+          },
+          "mode": {
+            "type": "string",
+            "enum": ["append", "replace"],
+            "title": "Mode",
+            "description": "`append` adds to the canvas; `replace` clears it first, leaving an undo point to restore it",
+            "default": "append"
+          },
+          "bbox": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CanvasRecallBboxParameter"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The bounding box to set"
+          },
+          "fit_viewport": {
+            "type": "boolean",
+            "title": "Fit Viewport",
+            "description": "Fit the viewport to the canvas after applying",
+            "default": false
+          },
+          "raster_layers": {
+            "items": {
+              "$ref": "#/components/schemas/CanvasRecallRasterLayerParameter"
+            },
+            "type": "array",
+            "maxItems": 32,
+            "title": "Raster Layers",
+            "description": "Raster layers to add, bottom to top"
+          },
+          "regional_guidance": {
+            "items": {
+              "$ref": "#/components/schemas/CanvasRecallRegionalGuidanceParameter"
+            },
+            "type": "array",
+            "maxItems": 32,
+            "title": "Regional Guidance",
+            "description": "Regional guidance layers to add"
+          },
+          "inpaint_masks": {
+            "items": {
+              "$ref": "#/components/schemas/CanvasRecallInpaintMaskParameter"
+            },
+            "type": "array",
+            "maxItems": 32,
+            "title": "Inpaint Masks",
+            "description": "Inpaint masks to add"
+          },
+          "control_layers": {
+            "items": {
+              "$ref": "#/components/schemas/CanvasRecallControlLayerParameter"
+            },
+            "type": "array",
+            "maxItems": 32,
+            "title": "Control Layers",
+            "description": "Control layers to add, bottom to top. The editor checks each model against the project's main model and runs any filter before it changes the canvas"
+          },
+          "remove_layer_ids": {
+            "items": {
+              "type": "string",
+              "maxLength": 255,
+              "minLength": 1
+            },
+            "type": "array",
+            "maxItems": 256,
+            "title": "Remove Layer Ids",
+            "description": "Canvas layer ids to remove, e.g. `layer_ids` of an earlier recall; `append` only. They go in the same undo step as the added layers. Ids not on the canvas are skipped; a locked one fails the recall"
+          },
+          "update_layers": {
+            "items": {
+              "$ref": "#/components/schemas/CanvasRecallLayerUpdateParameter"
+            },
+            "type": "array",
+            "maxItems": 256,
+            "title": "Update Layers",
+            "description": "Changes to layers already on the canvas; `append` only. Only the fields given change, in the same undo step as the added and removed layers. Ids not on the canvas are skipped and listed in `layers_missing`"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "CanvasRecallRequest"
+      },
+      "CanvasRecallRequestedEvent": {
+        "description": "Event model for canvas_recall_requested.\n\nDelivered to a single editor tab of `user_id`, which reports back with `canvas_recall_result`.",
+        "properties": {
+          "timestamp": {
+            "description": "The timestamp of the event",
+            "title": "Timestamp",
+            "type": "integer"
+          },
+          "queue_id": {
+            "description": "The ID of the queue",
+            "title": "Queue Id",
+            "type": "string"
+          },
+          "user_id": {
+            "description": "The ID of the user whose canvas the recall targets",
+            "title": "User Id",
+            "type": "string"
+          },
+          "request_id": {
+            "description": "Identifies the recall in the tab's `canvas_recall_result` report",
+            "title": "Request Id",
+            "type": "string"
+          },
+          "project_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Apply only when this is the tab's active project; null applies to any",
+            "title": "Project Id"
+          },
+          "layout_edit": {
+            "description": "Switch the tab to the Edit layout",
+            "title": "Layout Edit",
+            "type": "boolean"
+          },
+          "board_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Select this gallery board and make it the generation destination; `none` is Uncategorized",
+            "title": "Board Id"
+          },
+          "mode": {
+            "description": "`replace` clears the canvas before adding layers",
+            "enum": ["append", "replace"],
+            "title": "Mode",
+            "type": "string"
+          },
+          "bbox": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CanvasRecallBbox"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The bounding box to set"
+          },
+          "fit_viewport": {
+            "description": "Fit the viewport to the canvas after applying",
+            "title": "Fit Viewport",
+            "type": "boolean"
+          },
+          "raster_layers": {
+            "description": "Raster layers to add, bottom to top",
+            "items": {
+              "$ref": "#/components/schemas/CanvasRecallRasterLayer"
+            },
+            "title": "Raster Layers",
+            "type": "array"
+          },
+          "regional_guidance": {
+            "description": "Regional guidance layers to add",
+            "items": {
+              "$ref": "#/components/schemas/CanvasRecallRegionalGuidance"
+            },
+            "title": "Regional Guidance",
+            "type": "array"
+          },
+          "inpaint_masks": {
+            "description": "Inpaint masks to add",
+            "items": {
+              "$ref": "#/components/schemas/CanvasRecallInpaintMask"
+            },
+            "title": "Inpaint Masks",
+            "type": "array"
+          },
+          "control_layers": {
+            "description": "Control layers to add; only tabs registered with `control_layers` get any",
+            "items": {
+              "$ref": "#/components/schemas/CanvasRecallControlLayer"
+            },
+            "title": "Control Layers",
+            "type": "array"
+          },
+          "remove_layer_ids": {
+            "description": "Canvas layer ids to remove in the same undo step as the added layers; absent ids are skipped",
+            "items": {
+              "type": "string"
+            },
+            "title": "Remove Layer Ids",
+            "type": "array"
+          },
+          "update_layers": {
+            "description": "Changes to layers already on the canvas, in the same undo step; absent ids are skipped. Only tabs registered with `update_layers` get any",
+            "items": {
+              "$ref": "#/components/schemas/CanvasRecallLayerUpdate"
+            },
+            "title": "Update Layers",
+            "type": "array"
+          }
+        },
+        "required": [
+          "timestamp",
+          "queue_id",
+          "user_id",
+          "request_id",
+          "project_id",
+          "layout_edit",
+          "board_id",
+          "mode",
+          "bbox",
+          "fit_viewport",
+          "raster_layers",
+          "regional_guidance",
+          "inpaint_masks",
+          "control_layers",
+          "remove_layer_ids",
+          "update_layers"
+        ],
+        "title": "CanvasRecallRequestedEvent",
+        "type": "object"
+      },
+      "CanvasRecallResponse": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": ["applied", "failed", "unconfirmed", "no_editor"],
+            "title": "Status",
+            "description": "`applied` or `failed`: the editor tab's report. `unconfirmed`: the tab did not report in time, or closed. `no_editor`: the caller has no open editor tab, so nothing was sent"
+          },
+          "request_id": {
+            "type": "string",
+            "title": "Request Id",
+            "description": "The recall's id, as sent to the editor tab"
+          },
+          "queue_id": {
+            "type": "string",
+            "title": "Queue Id",
+            "description": "The queue id the recall was made on"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason",
+            "description": "Why the recall failed or is unconfirmed, a short code"
+          },
+          "layers_added": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Layers Added",
+            "description": "How many layers the tab added, as it reported"
+          },
+          "layer_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Layer Ids",
+            "description": "When `applied`: the canvas ids of the added layers, in request order (raster layers, regional guidance, inpaint masks, control layers). Empty otherwise"
+          },
+          "layers_removed": {
+            "type": "integer",
+            "title": "Layers Removed",
+            "description": "When `applied`: how many of `remove_layer_ids` were on the canvas and removed",
+            "default": 0
+          },
+          "layers_updated": {
+            "type": "integer",
+            "title": "Layers Updated",
+            "description": "When `applied`: how many of `update_layers` were on the canvas and now hold their changes",
+            "default": 0
+          },
+          "layers_missing": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Layers Missing",
+            "description": "When `applied`: the `update_layers` ids that were not on the canvas, in request order. Empty otherwise"
+          }
+        },
+        "type": "object",
+        "required": ["status", "request_id", "queue_id"],
+        "title": "CanvasRecallResponse"
       },
       "CanvasV2MaskAndCropInvocation": {
         "category": "canvas",

@@ -106,7 +106,9 @@ vi.mock('@workbench/invocationPreparation', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   useIsInvocationPreparing: () => false,
 }));
+const liveCanvasEngines = vi.hoisted(() => ({ commitFrame: () => false }));
 vi.mock('@workbench/WorkbenchContext', () => ({
+  useWorkbenchLiveCanvasEngines: () => liveCanvasEngines,
   useActiveProjectSelector: (selector: (project: Project) => unknown) => selector(harness.project as Project),
   useWorkbenchCommands: () => ({}),
   useWorkbenchQueries: () => ({ getSnapshot: () => ({ activeProject: harness.project, scopedDefaults: {} }) }),

@@ -14,7 +14,12 @@ import { useExternalStoreSelector } from '@platform/state/selectors';
 import { EMPTY_IMAGE_RECALL_CAPABILITIES, getCurrentGenerateValues } from '@workbench/image-actions';
 import { useNotify } from '@workbench/useNotify';
 import { useOpenWorkbenchWidget } from '@workbench/useOpenWorkbenchWidget';
-import { useWidgetValuesSelector, useWorkbenchCommands, useWorkbenchQueries } from '@workbench/WorkbenchContext';
+import {
+  useWidgetValuesSelector,
+  useWorkbenchCommands,
+  useWorkbenchLiveCanvasEngines,
+  useWorkbenchQueries,
+} from '@workbench/WorkbenchContext';
 import { useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -49,6 +54,7 @@ export const useQueueItemRecall = (
   const { t } = useTranslation();
   const commands = useWorkbenchCommands();
   const queries = useWorkbenchQueries();
+  const liveEngines = useWorkbenchLiveCanvasEngines();
   const openWidget = useOpenWorkbenchWidget();
   const notify = useNotify();
   const snapshot = useLocalRecallSnapshot(origin);
@@ -92,7 +98,7 @@ export const useQueueItemRecall = (
         return Promise.resolve();
       }
       return executeQueueItemRecall({
-        context: { commands, notify, openWidget, queries, t },
+        context: { commands, liveEngines, notify, openWidget, queries, t },
         isNonGenerateRun,
         kind,
         meta,
@@ -100,7 +106,7 @@ export const useQueueItemRecall = (
         snapshot,
       });
     },
-    [commands, isNonGenerateRun, meta, models, notify, openWidget, queries, snapshot, t]
+    [commands, isNonGenerateRun, liveEngines, meta, models, notify, openWidget, queries, snapshot, t]
   );
 
   return { ...availability, isPending, recall };

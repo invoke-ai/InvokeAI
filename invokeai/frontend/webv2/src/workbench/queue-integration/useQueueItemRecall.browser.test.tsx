@@ -43,8 +43,10 @@ vi.mock('@workbench/canvas-operations/api', async (importOriginal) => ({
   prepareLegacyCanvasMetadata: mocks.prepareLegacy,
 }));
 vi.mock('./useLocalRecallSnapshot', () => ({ useLocalRecallSnapshot: () => mocks.snapshot }));
+const liveCanvasEngines = vi.hoisted(() => ({ commitFrame: () => false }));
 vi.mock('@workbench/WorkbenchContext', async (importOriginal) => ({
   ...(await importOriginal<typeof WorkbenchContextModule>()),
+  useWorkbenchLiveCanvasEngines: () => liveCanvasEngines,
   useWorkbenchQueries: () =>
     mocks.store?.queries ?? {
       getSnapshot: () => ({ activeProject: { id: 'active-project' }, scopedDefaults: {} }),

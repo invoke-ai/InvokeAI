@@ -24,8 +24,10 @@ const runtime = vi.hoisted(() => ({
   extensions: null as unknown as ExtensionRegistry,
   store: null as unknown as WorkbenchInternalStore,
 }));
+const liveCanvasEngines = vi.hoisted(() => ({ commitFrame: () => false }));
 vi.mock('@workbench/WorkbenchContext', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
+  useWorkbenchLiveCanvasEngines: () => liveCanvasEngines,
   useActiveProjectSelector: <Selected,>(selector: (project: Project) => Selected) => {
     const snapshot = useSyncExternalStore(runtime.store.subscribe, runtime.store.getSnapshot);
     return selector(snapshot.activeProject);

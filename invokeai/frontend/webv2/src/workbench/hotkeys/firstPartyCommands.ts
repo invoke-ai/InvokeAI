@@ -45,7 +45,12 @@ import { getWidgetsForRegion } from '@workbench/widgetRegistry';
 import { describeCanvasInvocationFailure } from '@workbench/widgets/canvas/invoke/canvasInvocationFailure';
 import { getPreviewMetadataOpen } from '@workbench/widgets/preview/previewSettings';
 import { getProjectWidgetValues } from '@workbench/widgetState';
-import { useWorkbenchCommands, useWorkbenchExtensions, useWorkbenchQueries } from '@workbench/WorkbenchContext';
+import {
+  useWorkbenchCommands,
+  useWorkbenchExtensions,
+  useWorkbenchLiveCanvasEngines,
+  useWorkbenchQueries,
+} from '@workbench/WorkbenchContext';
 import { resolvePanelToggle } from '@workbench/workbenchState';
 import { useTranslation } from 'react-i18next';
 
@@ -167,6 +172,7 @@ export const useRegisterFirstPartyCommands = () => {
   const commands = useWorkbenchCommands();
   const { commands: commandApi } = useWorkbenchExtensions();
   const queries = useWorkbenchQueries();
+  const liveEngines = useWorkbenchLiveCanvasEngines();
   const focus = useWorkbenchFocus();
   const getFocusTarget = useWorkbenchFocusTarget();
   const { t } = useTranslation();
@@ -186,6 +192,7 @@ export const useRegisterFirstPartyCommands = () => {
       formatCanvasInvocationFailure: (failure) => describeCanvasInvocationFailure(t, failure),
       formatUpscaleMetadataFailure: (name) => t('widgets.gallery.itemActions.upscale.metadataFailed', { name }),
       getModels: getAvailableModels,
+      liveEngines,
       ...(prepend ? { prepend } : {}),
       queries,
     });
@@ -269,6 +276,7 @@ export const useRegisterFirstPartyCommands = () => {
         },
         canvasTarget: {
           commands,
+          liveEngines,
           projectId: activeProject.id,
           getProject: () =>
             queries.isActiveProject(activeProject.id) ? (queries.getProject(activeProject.id) ?? null) : null,

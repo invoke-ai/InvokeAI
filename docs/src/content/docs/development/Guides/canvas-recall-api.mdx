@@ -1,0 +1,538 @@
+---
+title: Canvas Recall API
+description: REST endpoints that let an external process push gallery images, control layers, regional guidance and inpaint masks onto a user's canvas, set its bounding box and select a gallery board, and learn whether the edit was applied.
+---
+
+## Overview
+
+The Canvas Recall API is the canvas counterpart of the
+[Video Recall API](/development/guides/video-recall-api/). It lets an external process — a media
+browser, a script, another application — drive a user's open canvas. One request can:
+
+- switch the editor to the **Edit** layout;
+- select a gallery **board**, which also becomes the destination of new generations;
+- **clear** the canvas first, or **append** to it;
+- add **raster layers** from gallery images, positioned and scaled;
+- add **regional guidance** layers from mask images, each with its own prompts;
+- add **inpaint masks** from mask images;
+- add **control layers** from gallery images, each with a control model and optionally a filter the editor runs;
+- set the generation **bounding box** and **fit the viewport** to the canvas.
+
+The open editor applies the request with its own canvas commands, so the edit
+autosaves and undoes like one the user made. The page is not reloaded.
+
+## How it works
+
+1. **Request** — the client POSTs the recall. Mask images are uploaded first with
+   the mask upload endpoint, or named from the gallery.
+2. **Validation and resolution** — the board, the project and every image are
+   checked for existence and access, image sizes are read, layer scales are
+   computed, control models are resolved (see [Control layer](#control-layer)),
+   and masks are converted to the alpha masks the canvas uses (see
+   [Masks](#masks)).
+3. **Targeting** — the recall goes to **one** editor tab of the calling user: the
+   focused editor tab, otherwise the one the user focused most recently (see
+   [WebSocket events](#websocket-events)). Other tabs, and other
+   users, including administrators, do not receive it. Sending it to every tab would
+   make each apply the same edit to the same project, and their autosaves would
+   conflict.
+4. **Event** — the backend emits one `canvas_recall_requested` socket event to
+   that tab only.
+5. **Acknowledgement** — the tab applies the recall and reports `applied` or
+   `failed`. The endpoint waits for that report, up to `timeout_seconds`, and
+   returns it. See [Responses](#responses).
+
+Editor tabs announce themselves with `register_editor` when they connect or
+reconnect, and again whenever they gain or lose focus, and withdraw with
+`unregister_editor` when they leave the editor without closing. The legacy frontend
+does not register, so it never receives a canvas recall.
+
+## Endpoints
+
+| Endpoint | Body | Action |
+|---|---|---|
+| `POST /api/v1/recall/canvas/{queue_id}` | JSON recall | Apply a recall and wait for the outcome |
+| `POST /api/v1/recall/canvas/{queue_id}/mask/upload` | multipart `file` | Upload a mask image |
+
+`queue_id` is the frontend's queue, normally `default`.
+
+### Recall
+
+`POST /api/v1/recall/canvas/{queue_id}` (operation `recall_canvas`)
+
+| Query parameter | Default | Meaning |
+|---|---|---|
+| `timeout_seconds` | `30` | How long to wait for the editor tab's report, above 0 and at most 120. On expiry the response is `unconfirmed`. |
+
+Everything is checked before anything is sent: a missing image or image file, an image
+or board the caller may not use, a control model that does not name exactly one
+installed control model, or an unknown field rejects the whole request, and the
+canvas is not touched. An image whose record exists but whose original file is missing
+is rejected with `404` even if its thumbnail exists. When the caller has no open editor
+tab, the response is `no_editor`. When the caller already has 8 recalls in progress, the
+response is `429`. In both cases no mask is converted. A recall counts as in progress
+until any mask conversion it started has finished, even when the request is cancelled.
+
+### Mask upload
+
+`POST /api/v1/recall/canvas/{queue_id}/mask/upload` (operation `upload_canvas_recall_mask`)
+
+Takes a `multipart/form-data` body with a `file` part holding any image Pillow can
+read. The image is stored as a canvas asset of the caller, like the images the canvas
+itself saves: it is not shown in the gallery, belongs to no board and is not removed
+as an intermediate. The response gives its `image_name`, to send as a layer's
+`mask_image_name`, and its size. The upload is stored as is, except that transparency
+an image keeps as a transparent palette entry or colour (rather than an alpha channel)
+is stored as an alpha channel. Conversion happens when a
+recall uses it, according to that layer's `mask_mode`.
+
+## Frontend behavior
+
+webv2 applies the recall in the tab it was sent to, as ordinary canvas edits:
+
+- **Project** — when `project_id` is set and is not the tab's active project,
+  nothing is applied and the tab reports `failed` with reason `project_mismatch`.
+- **Order** — the tab applies recalls one at a time, in arrival order. It holds at
+  most 8 it has not answered yet, counting those that ended `unconfirmed` on the
+  server but are still waiting in the tab. Any further recall fails at once with
+  reason `editor_busy` and is never applied.
+- **Layout** — with `layout_edit` (the default), the editor switches to the Edit
+  layout. When that switch is dropped before the canvas is ready, because the user
+  picked another layout or switched projects meanwhile, nothing is applied and the tab
+  reports `failed` with reason `stale_document`.
+- **Canvas** — an `append` that adds layers, removes layers or sets `bbox` is undone
+  through the open Canvas's history, so it needs the Canvas mounted in the tab. With
+  `layout_edit`, the tab waits briefly for the Edit layout to mount it. When no Canvas
+  is mounted after that, nothing is applied (the board is not selected either) and the
+  tab reports `failed` with reason `canvas_unavailable`. A `replace` does not need a
+  mounted Canvas: it is undone from its restore point. A recall that only switches the
+  layout or selects a board applies without a Canvas.
+- **Board** — `board_id` selects that board in the Gallery and makes it the
+  destination of new generations. `none` selects Uncategorized. A board newer than the
+  tab's board list, for example one created just before the recall, makes the tab read
+  the list again. If new generations still would not go to the board, the recall
+  reports `applied` with reason `post_commit_error`.
+- **Replace** — `mode: "replace"` clears the canvas before adding the layers. The
+  replaced canvas, its staged results included, is kept as a restore point in the
+  canvas History. As with Clear, the tab's notification offers Undo, which brings it
+  back while the canvas has not been edited since. Replacing a blank canvas keeps no
+  restore point and offers no Undo. While the user has an unfinished edit open on the
+  canvas (uncommitted text, an unapplied transform or a floating selection), nothing is
+  replaced and the tab reports `failed` with reason `editing_locked`.
+- **Remove** — in `append` mode, `remove_layer_ids` removes those layers in the same
+  undo step that adds the new ones, so one undo restores the removed layers where they
+  were and drops the new ones. Ids not on the canvas are skipped. A listed group is
+  removed with its children. When a listed layer is locked or holds a locked layer,
+  nothing changes and the tab reports `failed` with reason `layers_locked`.
+- **Update** — in `append` mode, `update_layers` changes layers already on the canvas
+  in the same undo step as the additions and removals. Only the fields given change;
+  the rest of the layer, its mask strokes and its place in the stack included, is
+  kept. See [Layer update](#layer-update).
+- **Layers** — each layer is placed with its top-left corner at `(x, y)` in canvas
+  pixels. A raster layer shows its image at the computed scale. Each regional
+  guidance layer carries its own prompts.
+- **Control layers** — the tab checks every control layer before changing anything,
+  then runs the requested filters, and only then commits. See
+  [Control layer](#control-layer). New layers of every kind, and the removals, are one
+  undo step in `append` mode; in `replace` mode the restore point brings back the
+  replaced canvas.
+- **Bounding box** — `bbox` sets the generation bounding box.
+- **Fit** — `fit_viewport` fits the viewport to the canvas after the edit.
+
+Each change goes through the same commands as the user's own edits, so it is undoable,
+and the project autosaves as usual.
+
+## Request schema
+
+Every field is optional. Unknown fields are rejected with `422`.
+
+| Field | Type | Default | Notes |
+|---|---|---|---|
+| `project_id` | string or `null` | `null` | Apply only when this is the editor's active project. It must be one of the caller's projects. |
+| `layout_edit` | boolean | `true` | Switch to the Edit layout |
+| `board_id` | string or `null` | `null` | Board to select and generate into. `"none"` is Uncategorized. The caller must be allowed to add images to it. |
+| `mode` | `"append"` \| `"replace"` | `"append"` | `replace` clears the canvas first |
+| `bbox` | `{x, y, width, height}` or `null` | `null` | `x`, `y` within ±100000; `width`, `height` 1–16384 |
+| `fit_viewport` | boolean | `false` | |
+| `raster_layers` | up to 32 raster layers | `[]` | Bottom to top |
+| `regional_guidance` | up to 32 regional guidance layers | `[]` | |
+| `inpaint_masks` | up to 32 inpaint masks | `[]` | |
+| `control_layers` | up to 32 control layers | `[]` | Bottom to top. Needs an editor tab that supports them (see [WebSocket events](#websocket-events)). |
+| `remove_layer_ids` | up to 256 canvas layer ids, each 1–255 characters | `[]` | Layers to remove, of any kind. `append` mode only: with `replace` it is rejected with `422`. Duplicates are ignored. Pass the `layer_ids` of an earlier recall to swap its layers. |
+| `update_layers` | up to 256 layer updates | `[]` | Changes to layers already on the canvas. `append` mode only: with `replace` it is rejected with `422`. Needs an editor tab that supports them (see [WebSocket events](#websocket-events)). See [Layer update](#layer-update). |
+
+A request may hold only `update_layers`, with nothing to add.
+
+### Raster layer
+
+| Field | Type | Default | Notes |
+|---|---|---|---|
+| `image_name` | string | required | A gallery image the caller can read |
+| `x`, `y` | integer | `0` | Top-left corner, within ±100000 |
+| `width`, `height` | integer 1–16384 | `null` | Displayed size. With only one of them, the image keeps its aspect ratio. With both, each axis is scaled independently. |
+| `scale` | number, above 0, at most 16 | `null` | Uniform scale. Cannot be combined with `width` or `height`. |
+| `name` | string, up to 255 characters | `null` | Layer name |
+
+Without `width`, `height` or `scale`, the image is shown at its native size.
+
+### Regional guidance
+
+| Field | Type | Default | Notes |
+|---|---|---|---|
+| `mask_image_name` | string | required | A mask image the caller can read |
+| `x`, `y` | integer | `0` | Top-left corner, within ±100000 |
+| `mask_mode` | `"auto"` \| `"luminance"` \| `"alpha"` | `"auto"` | See [Masks](#masks) |
+| `positive_prompt`, `negative_prompt` | string, up to 10000 characters | `null` | The region's prompts |
+| `fill_color` | string `#RRGGBB`, case-insensitive | `null` | The region's mask color, for example `"#e6194b"`. Without it, the region takes the editor's next mask color, as one added by hand would. An explicit color does not advance that rotation. Other formats return 422. |
+| `name` | string, up to 255 characters | `null` | Layer name |
+
+### Inpaint mask
+
+| Field | Type | Default | Notes |
+|---|---|---|---|
+| `mask_image_name` | string | required | A mask image the caller can read |
+| `x`, `y` | integer | `0` | Top-left corner, within ±100000 |
+| `mask_mode` | `"auto"` \| `"luminance"` \| `"alpha"` | `"auto"` | See [Masks](#masks) |
+| `name` | string, up to 255 characters | `null` | Layer name |
+
+### Control layer
+
+| Field | Type | Default | Notes |
+|---|---|---|---|
+| `image_name`, `x`, `y`, `width`, `height`, `scale`, `name` | | | As for a [raster layer](#raster-layer) |
+| `model_key` | string | `null` | The control model's key. Give exactly one of `model_key` and `model_name`. |
+| `model_name` | string | `null` | The control model's name. It must name exactly one installed ControlNet, T2I-Adapter, Control LoRA or LoRA; when several share it, a LoRA included, pass `model_key`. |
+| `weight` | number −1–2 | `null` | Control weight. `null` takes the default of the model's control kind. |
+| `begin_step_percent`, `end_step_percent` | number 0–1 | `null` | Where control begins and ends. When both are given, `begin_step_percent` must be less than `end_step_percent`. `null` takes the kind's default. |
+| `filter` | object or `null` | `null` | A filter the editor runs on the image, for example `{"type": "depth_anything_depth_estimation", "model_size": "small_v2"}`. `null` uses the image as the control map as it is. |
+
+**Model.** The server accepts ControlNet, T2I-Adapter, Control LoRA and LoRA models;
+any other model, or one that does not exist, is rejected with `422`. A `model_name`
+lookup considers all four types, so a name a control model shares with a LoRA is
+ambiguous and rejected: pass `model_key`. The event carries the resolved `model_key`.
+The editor tab then resolves the control kind from the model as the control layer's
+model picker does. A LoRA is used only when the tab derives a control kind for it (for
+example a MOSS-Image edit LoRA, where the editor supports it); any other LoRA makes the
+tab report `failed` with reason `control_model_unsuitable`. The tab also checks the
+model against the project's current main model as generation readiness does: the main
+model must be set, the kind must be one its architecture supports, the model's base
+must match, and the model must be usable there. Otherwise nothing is applied and the
+tab reports `failed` with reason `control_model_unsuitable`. A model installed after
+the tab loaded its model list is found: the tab reads the list again once.
+
+**Defaults and bounds.** Omitted values take the control kind's defaults, as a new
+layer made by hand does (for a ControlNet, weight 0.75 and steps 0–0.75). The server
+only checks the widest range any kind stores; the tab checks the resolved kind's own
+bounds (some kinds need a weight of 0 or more) and that the begin and end, after
+defaults, are ordered. Otherwise nothing is applied and the tab reports `failed` with
+reason `invalid_control_settings`.
+
+**Filter.** `type` names one of the editor's control filters, and the other keys set
+its settings; settings left out take the filter's defaults. The server only bounds the
+object: `type` must be a non-empty string of at most 64 characters, each setting a JSON
+scalar or an object of them, and the whole at most 4096 characters of JSON. The tab
+refuses with reason `invalid_filter` a type it does not know, a filter no control type
+uses, a setting the filter does not have, or a value it does not accept. With a filter,
+the layer is made as if the user had picked that control type and filter by hand: the
+image becomes the layer's original, the filter's output becomes the control map, and
+the layer can be filtered again later from its original. The tab runs the filters
+before it commits anything, so:
+
+- `applied` means every filter finished and its map is on the canvas;
+- a filter that fails makes the tab report `failed` with reason `filter_failed`, and
+  nothing is applied;
+- filtering counts against `timeout_seconds`. When the time runs out first the response
+  is `unconfirmed` with reason `timeout`; the tab still applies the recall once its
+  filters finish, unless something refuses it by then.
+
+The tab checks the model and settings again after filtering, against the main model
+selected then. A filter's output stays a temporary image until the layers are on the
+canvas; the tab then keeps it as a canvas asset before it reports `applied`. If that
+fails, the layer stays and the recall reports `applied` with reason `post_commit_error`.
+Without a filter, the image is the layer's control map and the layer has
+no control type, like a gallery image added as a control layer by hand.
+
+**Naming.** Without `name`, a layer with a filter is named after its control type, and
+one without is named like a new control layer, as when made by hand.
+
+### Layer update
+
+| Field | Type | Default | Notes |
+|---|---|---|---|
+| `id` | string, 1–255 characters | required | The layer's canvas id, for example one of an earlier recall's `layer_ids` |
+| `is_hidden` | boolean | `null` | Hide or show the layer. Display only: a hidden layer still takes part in generation, inpainting included. |
+| `is_enabled` | boolean | `null` | Enable or disable the layer. A disabled layer takes no part in generation. |
+| `positive_prompt`, `negative_prompt` | string, up to 10000 characters | `null` | Regional guidance only. An empty string clears the prompt. |
+| `fill_color` | string `#RRGGBB`, case-insensitive | `null` | Regional guidance only. The region's mask color. Other formats return 422. |
+
+`null` or an omitted field leaves that value as it is; an update must change at least
+one field besides `id`. Unknown fields are rejected with `422`. An id may appear once
+in `update_layers`, and not also in `remove_layer_ids`.
+
+The tab checks every update before changing anything:
+
+- An id that is not on the canvas, or whose layer this request removes (a child of a
+  removed group, for example), is skipped and listed in `layers_missing`.
+- Raster layers, and groups of raster layers, cannot be hidden: use `is_enabled`.
+  Control layers, inpaint masks, regional guidance and their groups can be.
+- A prompt or `fill_color` for a layer that is not regional guidance, or `is_hidden`
+  for one that cannot be hidden, makes the tab report `failed` with reason
+  `layer_type_mismatch`, and nothing changes.
+- `is_hidden` and `is_enabled` apply to locked layers too, as the layer list's buttons
+  do. A prompt or color change for a locked region, or one inside a locked group,
+  makes the tab report `failed` with reason `layers_locked`, and nothing changes.
+
+The region's mask is not replaced: an update keeps its pixels, strokes not yet saved
+included. To give a region a new mask, remove it and add a new one in the same
+request.
+
+### Masks
+
+The canvas reads a mask from its alpha channel: opaque pixels are masked. `mask_mode`
+says how the image you send marks them:
+
+| `mask_mode` | Masked pixels | What is sent to the canvas |
+|---|---|---|
+| `alpha` | Opaque pixels. An image without an alpha channel is entirely masked. | The image itself |
+| `luminance` | White pixels; black ones are not masked and grey ones partly. Transparent pixels count as black. 16-bit greyscale is scaled to the same range. | A new image: white, with the luminance as alpha |
+| `auto` | Like `alpha` when the image has transparency (an alpha channel that is not fully opaque), otherwise like `luminance` | The image itself, or a new image |
+
+A converted mask is stored as a canvas asset of the caller, outside the gallery, and
+the event names it instead of the original. A mask used several times in one request
+with the same mode is converted once.
+
+Converted masks are kept unless the recall certainly committed nothing that could
+reference them. They are deleted when the recall ends as `no_editor`, or fails before
+it is sent (for example, a later mask cannot be read), including when the request is
+cancelled while masks are being converted. They are also deleted when it
+ends as `failed` with a reason given only before the canvas changes:
+`invalid_payload`, `account_changed`, `no_active_project`, `project_mismatch`,
+`editing_locked`, `layers_locked`, `stale_document`, `editor_busy`, `canvas_unavailable`,
+`editor_outdated`, `control_model_unsuitable`, `invalid_control_settings`, `invalid_filter`,
+`layer_type_mismatch`
+or `filter_failed`. They are kept for `applied`, `unconfirmed`, and
+any other `failed` (including `error`, an unknown reason or none), because the tab may
+have committed layers that reference them. The original images are never deleted.
+
+## Examples
+
+### cURL
+
+```bash
+# Upload a black-and-white mask
+curl -X POST http://localhost:9090/api/v1/recall/canvas/default/mask/upload \
+  -F "file=@region.png"
+# → {"image_name": "5e7a….png", "width": 1024, "height": 1024}
+
+# Clear the canvas, add a background and a region with its own prompt, then frame it
+curl -X POST "http://localhost:9090/api/v1/recall/canvas/default?timeout_seconds=15" \
+  -H "Content-Type: application/json" \
+  -d '{
+        "board_id": "none",
+        "mode": "replace",
+        "bbox": {"x": 0, "y": 0, "width": 1024, "height": 1024},
+        "fit_viewport": true,
+        "raster_layers": [{"image_name": "0b6f….png", "width": 1024, "name": "Background"}],
+        "regional_guidance": [{
+          "mask_image_name": "5e7a….png",
+          "mask_mode": "luminance",
+          "positive_prompt": "a red umbrella"
+        }]
+      }'
+```
+
+Sign-in is on by default, so add `-H "Authorization: Bearer <token>"` to each request. See the [Multi-User API Guide](/configuration/multi-user-mode/api-guide/) for getting a token.
+
+### Python
+
+```python
+import requests
+
+BASE = "http://localhost:9090/api/v1/recall/canvas/default"
+
+with open("hole.png", "rb") as mask:
+    uploaded = requests.post(f"{BASE}/mask/upload", files={"file": ("hole.png", mask, "image/png")}).json()
+
+response = requests.post(
+    BASE,
+    params={"timeout_seconds": 20},
+    json={
+        "raster_layers": [{"image_name": "0b6f….png", "x": 128, "y": 64, "scale": 0.5}],
+        "inpaint_masks": [{"mask_image_name": uploaded["image_name"], "x": 128, "y": 64}],
+    },
+)
+result = response.json()
+if result["status"] != "applied":
+    print(result["status"], result["reason"])
+```
+
+### Control layer with a depth filter
+
+The editor runs the depth filter on the photo and adds a depth control layer, as if the
+user had picked the Depth control type for it. The photo stays the layer's original.
+
+```bash
+curl -X POST "http://localhost:9090/api/v1/recall/canvas/default?timeout_seconds=60" \
+  -H "Content-Type: application/json" \
+  -d '{
+        "control_layers": [{
+          "image_name": "0b6f….png",
+          "width": 1024,
+          "model_name": "sdxl-depth",
+          "end_step_percent": 0.6,
+          "filter": {"type": "depth_anything_depth_estimation", "model_size": "small_v2"}
+        }]
+      }'
+# → {"status": "applied", "layers_added": 1, "layer_ids": ["layer-5e6f…"], …}
+```
+
+Allow `timeout_seconds` for the filter to run, including loading its model the first
+time.
+
+### Hide layers and change a region in place
+
+Hide the depth control layer and one region without disabling them, so later
+generations still use them, and give another region a new prompt and color. The
+regions keep their masks and their place in the layer stack.
+
+```bash
+curl -X POST "http://localhost:9090/api/v1/recall/canvas/default" \
+  -H "Content-Type: application/json" \
+  -d '{
+        "layout_edit": false,
+        "update_layers": [
+          {"id": "layer-5e6f…", "is_hidden": true},
+          {"id": "layer-3c4d…", "is_hidden": true},
+          {"id": "layer-7a8b…", "positive_prompt": "a blue umbrella", "negative_prompt": "", "fill_color": "#4363d8"}
+        ]
+      }'
+# → {"status": "applied", "layers_updated": 2, "layers_missing": ["layer-3c4d…"], …}
+```
+
+Here the second layer had been deleted from the canvas, so it is skipped and listed in
+`layers_missing`.
+
+## Responses
+
+Recall, always HTTP `200`:
+
+```json
+{
+  "status": "applied",
+  "request_id": "6f1c…",
+  "queue_id": "default",
+  "reason": null,
+  "layers_added": 2,
+  "layer_ids": ["layer-1a2b…", "layer-3c4d…"],
+  "layers_removed": 1,
+  "layers_updated": 0,
+  "layers_missing": []
+}
+```
+
+| `status` | Meaning |
+|---|---|
+| `applied` | The editor tab applied the recall. `layers_added` is the number of layers it added, as it reported. `layer_ids` are their ids in the canvas document, in request order (`raster_layers`, then `regional_guidance`, then `inpaint_masks`, then `control_layers`); a later recall can remove them with `remove_layer_ids`. `layers_removed` is the number of distinct `remove_layer_ids` that were on the canvas; a group's children removed with it are not counted. `layers_updated` is the number of `update_layers` that were on the canvas and now hold their changes; `layers_missing` lists the other `update_layers` ids, in request order. `reason` is `null`, or: `bbox_refused` (layers were added or removed but the canvas refused the new bounding box); `post_commit_error` (the layers changed but a later step such as keeping a filter's output, board selection or viewport fit failed). |
+| `failed` | The editor tab declined or could not apply it. `reason` is one of: `invalid_payload`, `account_changed`, `no_active_project`, `project_mismatch` (the tab's active project is not `project_id`), `editing_locked` (another canvas operation holds the canvas, or a `replace` arrived while an unfinished edit is open: uncommitted text, an unapplied transform or a floating selection), `layers_locked` (a layer in `remove_layer_ids` is locked or holds a locked layer, or a prompt or color update targets a locked region or one inside a locked group), `layer_type_mismatch` (an update changes a prompt or color of a layer that is not regional guidance, or hides a raster layer or raster group), `stale_document` (the project was switched or closed mid-apply, or the Edit layout it asked for was dropped), `editor_busy` (the tab already holds 8 unanswered recalls; this one is never applied), `canvas_unavailable` (an `append` that adds, removes or updates layers or sets `bbox` found no mounted Canvas, even after waiting for the Edit layout when `layout_edit` is set), `editor_outdated` (the request has `control_layers` or `update_layers` but the target tab was loaded before they were supported; it was not sent, and no other tab is used instead; reloading the tab fixes it), `control_model_unsuitable` (a control model is unknown to the tab, or does not suit the project's main model, or no main model is selected), `invalid_control_settings` (a control layer's weight or steps are outside its control kind's bounds), `invalid_filter` (a filter type or setting the tab does not accept), `filter_failed` (a filter did not complete), or `error` (nothing was committed, for any other cause). Every reason but `error` is given before anything changes. |
+| `unconfirmed` | The recall was sent, but its outcome is unknown. The tab may still have applied it. `reason` is one of: `timeout` (the tab did not report within `timeout_seconds`); `editor_disconnected` (the tab closed or lost its connection first); `editor_closed` (the tab left the editor first). |
+| `no_editor` | The caller has no open editor tab. Nothing was sent. |
+
+`layer_ids` is `[]`, `layers_removed` and `layers_updated` are `0`, and `layers_missing`
+is `[]` for every status but `applied`.
+
+Mask upload, HTTP `201`:
+
+```json
+{ "image_name": "5e7a….png", "width": 1024, "height": 1024 }
+```
+
+## Errors
+
+| Status | Cause |
+|---|---|
+| `401` | Multi-user mode without a valid token |
+| `403` | The caller may not read a referenced image, or may not add images to `board_id` |
+| `404` | A referenced image, its original file, `board_id` or `project_id` does not exist. For an image, the detail names it. |
+| `409` | Image storage maintenance is running |
+| `415` | The upload is not an image, or could not be read |
+| `422` | Malformed JSON or multipart body, an unknown field, a value out of bounds, `scale` together with `width` or `height`, or a control layer whose model is missing, is not a control model, or is named ambiguously, a LoRA sharing its name included (the detail says which) |
+| `429` | The caller already has 8 recalls in progress |
+| `500` | A mask could not be read or stored |
+
+## WebSocket events
+
+### `canvas_recall_requested` (server → editor tab)
+
+Delivered once, to the target tab only:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `queue_id` | string | From the request path |
+| `user_id` | string | The caller |
+| `request_id` | string | Identifies the recall in the tab's report |
+| `timestamp` | integer | When the event was built |
+| `project_id` | string \| null | Apply only to this project |
+| `layout_edit` | boolean | Switch to the Edit layout |
+| `board_id` | string \| null | Board to select and generate into; `none` is Uncategorized |
+| `mode` | `"append"` \| `"replace"` | |
+| `bbox` | `{x, y, width, height}` \| null | |
+| `fit_viewport` | boolean | |
+| `raster_layers` | list of `{image_name, width, height, x, y, scale_x, scale_y, name}` | `width`, `height`: the image's native size. The displayed size is native size × scale. |
+| `regional_guidance` | list of `{image_name, width, height, x, y, positive_prompt, negative_prompt, fill_color, name}` | `image_name`: the alpha mask, converted if needed; `fill_color`: lowercase `#rrggbb` or `null` |
+| `inpaint_masks` | list of `{image_name, width, height, x, y, name}` | `image_name`: the alpha mask, converted if needed |
+| `control_layers` | list of `{image_name, width, height, x, y, scale_x, scale_y, name, model_key, weight, begin_step_percent, end_step_percent, filter}` | Placed like `raster_layers`. `model_key`: the resolved model. `weight`, `begin_step_percent`, `end_step_percent`, `filter`: as requested, `null` when omitted. |
+| `remove_layer_ids` | list of string | Layers to remove in the same undo step; empty unless `mode` is `append` |
+| `update_layers` | list of `{id, is_hidden, is_enabled, positive_prompt, negative_prompt, fill_color}` | Layers to change in the same undo step; empty unless `mode` is `append`. `null` leaves a value as it is; `fill_color` is lowercase `#rrggbb`. |
+
+### `register_editor` (editor tab → server)
+
+`{ "focused": boolean, "last_focused_at": number | null, "features"?: string[] }`. A tab sends it on every
+connect and reconnect, and whenever it gains or loses focus. `last_focused_at` is when
+the tab last gained focus, in milliseconds since the epoch by the tab's clock, or
+`null` if it never has. The tab keeps it across reconnects. A value that is not a
+finite, non-negative number counts as `null`.
+
+`features` lists the optional parts of a recall the tab applies: `control_layers` and
+`update_layers`, both sent by webv2. Unknown entries are ignored, and only
+the first 16 are read. A recall with `control_layers` or `update_layers` whose target
+tab did not list that feature (such as a tab loaded before it was supported, which
+sends no `features` or fewer) is not sent: it ends as `failed` with reason
+`editor_outdated`. Each registration replaces the previous one's features.
+
+The recall goes to the user's registered tab that ranks highest by:
+
+1. focused before unfocused;
+2. then the latest `last_focused_at` (`null` last);
+3. then the latest registration.
+
+So when the user switches to another application to call the API, the editor they
+just left keeps the recall, even if a background tab reconnects meanwhile. A
+registration ends when its socket disconnects or the tab sends `unregister_editor`.
+
+### `unregister_editor` (editor tab → server)
+
+No payload. A tab sends it when it leaves the editor but keeps its socket, for example
+when navigating to another page of the app. It stops being a target. Recalls sent to
+it that are still unsettled end as `unconfirmed` with reason `editor_closed`. A tab
+that declines in-progress recalls sends their `failed` results first. Socket messages
+are ordered, so those results settle the recalls before the unregistration does.
+
+### `canvas_recall_result` (editor tab → server)
+
+`{ "request_id": string, "status": "applied" | "failed", "reason"?: string | null, "layers_added"?: integer | null, "layer_ids"?: string[], "layers_removed"?: integer, "layers_updated"?: integer, "layers_missing"?: string[] }`.
+
+Only the tab the recall was sent to can settle it, and the first valid report wins.
+`reason` is cut to 200 characters. An `applied` report's `layer_ids` must be unique
+strings of 1–255 characters, no more than the layers requested, and `layers_removed`
+must be between 0 and the number of removals requested. When the recall has
+`update_layers`, `layers_missing` must be unique ids among them, and `layers_updated`
+plus the number of `layers_missing` must equal the number of updates. Malformed reports, and reports
+for unknown or settled recalls, are ignored. `failed` reports carry no layer ids.
+
+## Implementation
+
+- Router and mask conversion: `invokeai/app/api/routers/canvas_recall.py`
+- Event: `CanvasRecallRequestedEvent` in `invokeai/app/services/events/events_common.py`
+- Editor targeting, delivery and reports: `editor_target_sid`, `reserve_canvas_recall` and
+  `deliver_canvas_recall` in `invokeai/app/api/sockets.py`
+- Tests: `tests/app/routers/test_canvas_recall.py`, `tests/app/test_canvas_recall_socketio.py`

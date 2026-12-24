@@ -14,7 +14,7 @@ import type { createCanvasEngine, CanvasEngine, CanvasEngineOptions } from './cr
 
 export type EngineDeps = Omit<CanvasEngineOptions, 'droppedHistorySteps' | 'projectId'> & {
   /** Identifies the Workbench: a released engine is replaced rather than reused by the next one. */
-  liveEngines?: LiveCanvasEngines;
+  liveEngines: LiveCanvasEngines;
 };
 
 export const DEFAULT_GRACE_PERIOD_MS = 30_000;
@@ -42,13 +42,16 @@ export interface RegistryTimers {
 export interface EngineRegistry {
   disposeAll(): void;
   getOrCreateEngine(projectId: string, deps: EngineDeps, createEngine: typeof createCanvasEngine): CanvasEngine;
-  getEngine(projectId: string): CanvasEngine | undefined;
+  /** Only the engine `owner`'s Workbench created: another one's released engine still writes to its store. */
+  getEngine(projectId: string, owner: LiveCanvasEngines): CanvasEngine | undefined;
   releaseEngine(projectId: string): void;
+  /** Resolves with `owner`'s engine for the project once one exists, or `undefined` after `timeoutMs`. */
+  waitForEngine(projectId: string, timeoutMs: number, owner: LiveCanvasEngines): Promise<CanvasEngine | undefined>;
 }
 
 interface RegistryEntry {
   engine: CanvasEngine;
-  liveEngines: LiveCanvasEngines | undefined;
+  liveEngines: LiveCanvasEngines;
   releaseLiveEngine: () => void;
   refCount: number;
   disposeHandle: number | null;
@@ -71,6 +74,12 @@ export const createEngineRegistry = (
   const timers = options.timers ?? defaultTimers;
   const entries = new Map<string, RegistryEntry>();
   const carries = new Map<string, EngineCarry>();
+  const engineWaiters = new Map<string, Set<(engine: CanvasEngine, owner: LiveCanvasEngines) => void>>();
+
+  const ownedEngine = (projectId: string, owner: LiveCanvasEngines): CanvasEngine | undefined => {
+    const entry = entries.get(projectId);
+    return entry?.liveEngines === owner ? entry.engine : undefined;
+  };
 
   const keepCarry = (projectId: string, engine: CanvasEngine): void => {
     const { dropped = 0, evicted, future, past } = engine.history.getEntries();
@@ -137,7 +146,7 @@ export const createEngineRegistry = (
         });
       }
     },
-    getEngine: (projectId) => entries.get(projectId)?.engine,
+    getEngine: ownedEngine,
     getOrCreateEngine: (projectId, { liveEngines, ...deps }, createEngine) => {
       const existing = entries.get(projectId);
       if (existing && existing.liveEngines !== liveEngines && existing.refCount > 0) {
@@ -171,7 +180,7 @@ export const createEngineRegistry = (
         });
       }
       const releaseLiveEngine =
-        liveEngines?.register(projectId, {
+        liveEngines.register(projectId, {
           commitFrame: (from, to, label) =>
             engine.layers.commitStructural(
               label,
@@ -192,6 +201,10 @@ export const createEngineRegistry = (
         refCount: 1,
         releaseLiveEngine,
       });
+      const waiters = engineWaiters.get(projectId);
+      for (const settle of waiters ?? []) {
+        settle(engine, liveEngines);
+      }
       return engine;
     },
     releaseEngine: (projectId) => {
@@ -208,6 +221,30 @@ export const createEngineRegistry = (
       entry.cooldown = entry.engine.lifecycle.beginCooldown();
       scheduleDisposal(projectId, entry, generation);
     },
+    waitForEngine: (projectId, timeoutMs, owner) => {
+      const existing = ownedEngine(projectId, owner);
+      if (existing || timeoutMs <= 0) {
+        return Promise.resolve(existing);
+      }
+      return new Promise((resolve) => {
+        const waiters = engineWaiters.get(projectId) ?? new Set();
+        const settle = (engine: CanvasEngine | undefined, engineOwner?: LiveCanvasEngines): void => {
+          // Another Workbench mounting the project is not the engine this one waits for.
+          if (engine && engineOwner !== owner) {
+            return;
+          }
+          timers.clearTimeout(handle);
+          waiters.delete(settle);
+          if (waiters.size === 0 && engineWaiters.get(projectId) === waiters) {
+            engineWaiters.delete(projectId);
+          }
+          resolve(engine);
+        };
+        const handle = timers.setTimeout(() => settle(undefined), timeoutMs);
+        waiters.add(settle);
+        engineWaiters.set(projectId, waiters);
+      });
+    },
   };
 };
 
@@ -222,6 +259,16 @@ registerAccountOwnedResource({ clear: resetMaskFillColors, name: 'canvas-mask-fi
 export const getOrCreateEngine = defaultRegistry.getOrCreateEngine;
 export const releaseEngine = defaultRegistry.releaseEngine;
 
-/** Queries the default registry without constructing an engine or acquiring a lease. */
-export const getCanvasEngine = (projectId: string): PublicCanvasEngine | undefined =>
-  defaultRegistry.getEngine(projectId);
+/**
+ * Queries the default registry for `owner`'s engine, without constructing one or acquiring a lease. Another Workbench's
+ * released engine for the same project still writes to that Workbench, so it never counts.
+ */
+export const getCanvasEngine = (projectId: string, owner: LiveCanvasEngines): PublicCanvasEngine | undefined =>
+  defaultRegistry.getEngine(projectId, owner);
+
+/** The project's engine once `owner`'s Canvas mounts one, without acquiring a lease; `undefined` after `timeoutMs`. */
+export const waitForCanvasEngine = (
+  projectId: string,
+  timeoutMs: number,
+  owner: LiveCanvasEngines
+): Promise<PublicCanvasEngine | undefined> => defaultRegistry.waitForEngine(projectId, timeoutMs, owner);

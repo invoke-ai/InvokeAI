@@ -16,6 +16,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { resolveInvocationRoute } from './invocation';
 import { submitResolvedInvocation } from './invocationSubmit';
+import { createLiveCanvasEngines } from './projects/projectAssets';
 import { createInitialWorkbenchState, workbenchReducer } from './workbenchState.testing';
 import { createWorkbenchStore } from './workbenchStore';
 
@@ -111,6 +112,7 @@ const submitGenerate = () => {
     scopedDefaults: {},
     models: undefined,
     owner: captureAccountScope(),
+    liveEngines: createLiveCanvasEngines(),
     prepareCanvasInvocation: vi.fn(),
     project,
     route,

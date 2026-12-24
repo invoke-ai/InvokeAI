@@ -1,4 +1,5 @@
 import type { SocketHub } from '@platform/transport/socketHub';
+import type { LiveCanvasEngines } from '@workbench/projects/projectAssets';
 import type { WorkbenchCommands, WorkbenchQueries } from '@workbench/workbenchStore';
 import type { TFunction } from 'i18next';
 
@@ -15,6 +16,7 @@ export const createRecallParametersRuntime = ({
   commands,
   getSessionUserId,
   hub,
+  liveEngines,
   queries,
   replay,
   reveal,
@@ -23,6 +25,8 @@ export const createRecallParametersRuntime = ({
   commands: Pick<WorkbenchCommands, 'generation' | 'notifications' | 'widgets' | 'canvas'>;
   getSessionUserId?: () => string | null;
   hub: Pick<SocketHub, 'on'>;
+  /** The Workbench whose canvas engine a canvas recall goes through. */
+  liveEngines: LiveCanvasEngines;
   queries: Pick<WorkbenchQueries, 'getProject' | 'getSnapshot'>;
   replay?: readonly PendingRecallEvent[];
   reveal: RecallRevealContext;
@@ -33,7 +37,7 @@ export const createRecallParametersRuntime = ({
     apply: async ({ parameters }, { models, owner, projectId }) => {
       const applied = await executeRecallParameters({
         commands,
-        canvasTarget: { commands, projectId, getProject: () => queries.getProject(projectId) ?? null },
+        canvasTarget: { commands, liveEngines, projectId, getProject: () => queries.getProject(projectId) ?? null },
         t,
         getGenerateValues: () => {
           const project = queries.getProject(projectId);

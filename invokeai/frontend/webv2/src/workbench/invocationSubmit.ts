@@ -10,6 +10,7 @@ import type {
   UpscaleSourceMetadata,
 } from '@workbench/invocationContracts';
 import type { Project } from '@workbench/projectContracts';
+import type { LiveCanvasEngines } from '@workbench/projects/projectAssets';
 import type { ScopedDefaults } from '@workbench/settings/contracts';
 
 import { ensureGalleryBoardDestinations } from '@features/gallery/queries';
@@ -81,6 +82,8 @@ export interface SubmitResolvedInvocationDeps {
   /** Captured with the project snapshot so a switch during generator resolution never submits another workflow. */
   workflowId?: string;
   owner: AccountScope;
+  /** The submitting Workbench, whose canvas engine a Canvas route composes. */
+  liveEngines: LiveCanvasEngines;
   prepend?: boolean;
   commands: Pick<WorkbenchCommands, 'generation' | 'notifications'>;
   prepareCanvasInvocation: (args: PrepareCanvasInvocationArgs) => Promise<void> | void;
@@ -181,6 +184,7 @@ export const submitResolvedInvocation = async ({
   commands,
   formatCanvasInvocationFailure,
   formatUpscaleMetadataFailure,
+  liveEngines,
   models,
   owner,
   prepareCanvasInvocation,
@@ -252,6 +256,7 @@ export const submitResolvedInvocation = async ({
         commands,
         formatCanvasInvocationFailure,
         formatUpscaleMetadataFailure,
+        liveEngines,
         models,
         owner,
         prepareCanvasInvocation,
@@ -276,6 +281,7 @@ export const submitResolvedInvocation = async ({
       commands,
       formatCanvasInvocationFailure,
       formatUpscaleMetadataFailure,
+      liveEngines,
       models,
       owner,
       prepareCanvasInvocation,
@@ -298,6 +304,7 @@ const dispatchResolvedInvocation = async (
     commands,
     formatCanvasInvocationFailure,
     formatUpscaleMetadataFailure,
+    liveEngines,
     models,
     owner,
     prepareCanvasInvocation,
@@ -347,6 +354,7 @@ const dispatchResolvedInvocation = async (
       commands,
       formatCanvasInvocationFailure,
       generateValues: getProjectWidgetValues(project, 'generate'),
+      liveEngines,
       models,
       owner,
       expansion,

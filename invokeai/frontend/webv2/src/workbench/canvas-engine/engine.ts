@@ -594,6 +594,19 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
     );
   }
 
+  /** Any such session, or an operation or gesture: a document replacement would discard its unfinished work. */
+  function holdsUnfinishedEdit(): boolean {
+    return (
+      stores.documentEditingLocked.get() ||
+      pipeline.isGestureActive() ||
+      stores.documentEditingLayerId.get() !== null ||
+      stores.transformSession.get() !== null ||
+      stores.textEditSession.get() !== null ||
+      floatingSelection.has() ||
+      pixelEditController?.isOpen() === true
+    );
+  }
+
   const isLayerBusyForTrim = (layerId: string): boolean => {
     if (pipeline.isGestureActive() || isLayerHeldBySession(layerId)) {
       return true;
@@ -2987,6 +3000,7 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
     captureSnapshot: captureDocumentSnapshot,
     getDocument: () => mirror.getDocument(),
     getEditRevision: () => mutationContext.getEditRevision(),
+    holdsUnfinishedEdit,
     model: currentDocumentModel,
     replaceDocument: (document) => dispatchCanvasMutation({ document, type: 'replaceCanvasDocument' }, 'user'),
     restoreSnapshot: (snapshotId, keepCurrentAs) =>

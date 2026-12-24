@@ -1,5 +1,6 @@
 import type { ModelConfig } from '@features/models';
 import type { AccountScope } from '@platform/state/accountLifecycle';
+import type { LiveCanvasEngines } from '@workbench/projects/projectAssets';
 
 import { flushGenerateDrafts } from '@features/generation/react';
 import { isNamedAutoBoard } from '@features/workflow/utility';
@@ -25,6 +26,8 @@ export interface ActiveInvocationSubmissionArgs {
   formatCanvasInvocationFailure: PrepareCanvasInvocationArgs['formatCanvasInvocationFailure'];
   formatUpscaleMetadataFailure: SubmitResolvedInvocationDeps['formatUpscaleMetadataFailure'];
   getModels: () => readonly ModelConfig[] | undefined;
+  /** The submitting Workbench, whose canvas engine a Canvas route composes. */
+  liveEngines: LiveCanvasEngines;
   /** Invoke Front: the backend runs this batch ahead of the user's other pending work. */
   prepend?: boolean;
   queries: WorkbenchQueries;
@@ -78,6 +81,7 @@ export const submitActiveInvocation = async (
     formatCanvasInvocationFailure,
     formatUpscaleMetadataFailure,
     getModels,
+    liveEngines,
     prepend,
     queries,
     sourceId,
@@ -128,6 +132,7 @@ export const submitActiveInvocation = async (
       commands,
       formatCanvasInvocationFailure,
       formatUpscaleMetadataFailure,
+      liveEngines,
       models,
       owner,
       prepareCanvasInvocation,

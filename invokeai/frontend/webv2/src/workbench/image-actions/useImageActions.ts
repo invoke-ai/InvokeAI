@@ -77,7 +77,12 @@ import { useNotify } from '@workbench/useNotify';
 import { useOpenWorkbenchWidget } from '@workbench/useOpenWorkbenchWidget';
 import { useRevealLayerProperties } from '@workbench/widgets/layers/revealLayerProperties';
 import { getProjectWidgetInstance, getResolvedProjectWidgetValues } from '@workbench/widgetState';
-import { useWorkbenchCommands, useWorkbenchQueries, useWorkbenchSelector } from '@workbench/WorkbenchContext';
+import {
+  useWorkbenchCommands,
+  useWorkbenchLiveCanvasEngines,
+  useWorkbenchQueries,
+  useWorkbenchSelector,
+} from '@workbench/WorkbenchContext';
 import { useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -256,6 +261,7 @@ export const useImageActions = ({
   const { gallery, generation, notifications } = commands;
   const notify = useNotify();
   const queries = useWorkbenchQueries();
+  const liveEngines = useWorkbenchLiveCanvasEngines();
   const queryClient = useQueryClient();
   const { t } = useTranslation();
   const confirmImageDeletion = useWorkbenchPreferenceSelector((preferences) => preferences.confirmImageDeletion);
@@ -1353,6 +1359,7 @@ export const useImageActions = ({
           canvasTarget: projectId
             ? {
                 commands,
+                liveEngines,
                 projectId,
                 getProject: () => (queries.isActiveProject(projectId) ? (getLatestProject() ?? null) : null),
               }
@@ -1424,7 +1431,7 @@ export const useImageActions = ({
           const result = await importGalleryImagesToCanvas({
             applyCanvasMutation: commands.canvas.apply,
             destination,
-            engine: getCanvasEngine(project.id) ?? null,
+            engine: getCanvasEngine(project.id, liveEngines) ?? null,
             getProject: queries.getProject,
             images,
             isActiveProject: queries.isActiveProject,
@@ -1460,7 +1467,7 @@ export const useImageActions = ({
           const result = project
             ? await sendGalleryImageAsControl({
                 applyCanvasMutation: commands.canvas.apply,
-                engine: getCanvasEngine(project.id) ?? null,
+                engine: getCanvasEngine(project.id, liveEngines) ?? null,
                 getProject: queries.getProject,
                 image,
                 isActiveProject: queries.isActiveProject,
@@ -1590,6 +1597,7 @@ export const useImageActions = ({
     gallery,
     generation,
     getItemActionContext,
+    liveEngines,
     models,
     notifications,
     notify,

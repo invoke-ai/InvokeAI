@@ -1,6 +1,7 @@
 import type { ResolvedValues } from '@platform/core/resolvedValues';
 import type { AccountScope } from '@platform/state/accountLifecycle';
 import type { QueryClient } from '@tanstack/react-query';
+import type { LiveCanvasEngines } from '@workbench/projects/projectAssets';
 import type {
   WorkbenchCanvasCommands,
   WorkbenchNotificationCommands,
@@ -24,6 +25,7 @@ export const importCanvasFileDrop = async ({
   destination,
   files,
   galleryValues,
+  liveEngines,
   notifications,
   owner,
   projectId,
@@ -36,6 +38,8 @@ export const importCanvasFileDrop = async ({
   files: File[];
   /** The project's gallery values when the files were dropped, which name its auto-add board. */
   galleryValues: ResolvedValues;
+  /** The Workbench the files were dropped in: its engine, not another's released one, takes the layers. */
+  liveEngines: LiveCanvasEngines;
   notifications: WorkbenchNotificationCommands;
   /** The account the files were dropped in. */
   owner: AccountScope;
@@ -65,7 +69,7 @@ export const importCanvasFileDrop = async ({
     ? await importCanvasDropImages({
         canvas,
         destination,
-        engine: getCanvasEngine(projectId) ?? null,
+        engine: getCanvasEngine(projectId, liveEngines) ?? null,
         images,
         project,
         queries,

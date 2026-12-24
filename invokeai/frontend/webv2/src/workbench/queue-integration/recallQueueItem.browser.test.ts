@@ -9,6 +9,7 @@ import { seedArchitectureCapabilities } from '@features/models/core/architecture
 import { buildQueueItemOrigin } from '@features/queue/contracts';
 import { accountLifecycle, captureAccountScope } from '@platform/state/accountLifecycle';
 import { QueryClient } from '@tanstack/react-query';
+import { createLiveCanvasEngines } from '@workbench/projects/projectAssets';
 import { getResolvedProjectWidgetValues } from '@workbench/widgetState';
 import { createInitialWorkbenchState } from '@workbench/workbenchState';
 import { createWorkbenchStore } from '@workbench/workbenchStore';
@@ -74,6 +75,7 @@ it.each(['its module loaded', 'it read the catalog'] as const)(
       recallQueueItem({
         context: {
           commands: store.commands,
+          liveEngines: createLiveCanvasEngines(),
           notify,
           openWidget,
           queries: store.queries,

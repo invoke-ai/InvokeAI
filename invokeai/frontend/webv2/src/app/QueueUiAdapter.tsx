@@ -17,6 +17,7 @@ import { useOpenWorkbenchWidget } from '@workbench/useOpenWorkbenchWidget';
 import {
   useActiveProjectSelector,
   useWorkbenchCommands,
+  useWorkbenchLiveCanvasEngines,
   useWorkbenchQueries,
   useWorkbenchSelector,
 } from '@workbench/WorkbenchContext';
@@ -102,6 +103,7 @@ export const QueueUiAdapterProvider = ({ children }: { children: ReactNode }) =>
   const commands = useWorkbenchCommands();
   const { queue } = commands;
   const queries = useWorkbenchQueries();
+  const liveEngines = useWorkbenchLiveCanvasEngines();
   const queryClient = useQueryClient();
   const activeProjectId = useActiveProjectSelector((project) => project.id);
   const activeProjectName = useActiveProjectSelector((project) => project.name);
@@ -152,7 +154,7 @@ export const QueueUiAdapterProvider = ({ children }: { children: ReactNode }) =>
         import('@workbench/queue-integration/recallQueueItem')
           .then(({ recallQueueItem }) =>
             recallQueueItem({
-              context: { commands, notify, openWidget: openWorkbenchWidget, queries, t },
+              context: { commands, liveEngines, notify, openWidget: openWorkbenchWidget, queries, t },
               item,
               kind: 'all',
               owner,
@@ -175,6 +177,7 @@ export const QueueUiAdapterProvider = ({ children }: { children: ReactNode }) =>
     canManageModels,
     commands,
     isConnected,
+    liveEngines,
     localRuns,
     notify,
     openProjectIds,

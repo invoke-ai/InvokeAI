@@ -12,6 +12,7 @@ import { getDefaultGenerateSettings } from '@features/generation/settings';
 import { seedArchitectureCapabilities } from '@features/models/core/architectureCapabilities.testing';
 import { queryClient } from '@platform/query/client';
 import { captureAccountScope } from '@platform/state/accountLifecycle';
+import { createLiveCanvasEngines } from '@workbench/projects/projectAssets';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { CanvasRegionalGuidanceLayerContract } from './canvas-engine/api';
@@ -62,6 +63,7 @@ const createArgs = (state = createInitialWorkbenchState()) => {
     formatCanvasInvocationFailure: () => ({ message: 'canvas failure', title: 'canvas failure' }),
     formatUpscaleMetadataFailure: (name: string) => name,
     getModels: () => undefined,
+    liveEngines: createLiveCanvasEngines(),
     queries: {
       getSnapshot: () => ({
         account: state.account,
@@ -507,6 +509,7 @@ describe('active invocation submission for a graph preview’s source', () => {
         formatCanvasInvocationFailure,
         formatUpscaleMetadataFailure: (name: string) => name,
         getModels: () => undefined,
+        liveEngines: createLiveCanvasEngines(),
         onStarted,
         queries: {
           getSnapshot: () => ({
