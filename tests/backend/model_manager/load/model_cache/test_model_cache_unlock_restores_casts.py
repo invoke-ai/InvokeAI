@@ -18,6 +18,7 @@ import pytest
 import torch
 
 from invokeai.backend.model_manager.load.model_cache import counted_dtypes, memory_manager
+from invokeai.backend.model_manager.load.model_cache.cache_stats import CacheStats
 from invokeai.backend.model_manager.load.model_cache.cached_model.cached_model_only_full_load import (
     CachedModelOnlyFullLoad,
 )
@@ -513,6 +514,34 @@ def test_a_model_run_in_a_narrower_dtype_without_a_ram_copy_is_dropped_to_reload
 
     with pytest.raises(IndexError):
         cache.get("vae")
+
+
+@pytest.mark.parametrize("failure", ["lossy-cast", "restore-error"])
+def test_a_model_dropped_at_its_last_unlock_leaves_the_statistics_and_tells_the_observers(
+    make_cache, failure: str, monkeypatch: pytest.MonkeyPatch
+):
+    """The drop is an eviction like any other: the statistics the Queue gauge reads stop counting the model, and the
+    cleared callbacks fire once, without waiting for another cache operation."""
+    cache = make_cache(keep_ram_copy=False, enable_partial_loading=False)
+    cache.stats = CacheStats()
+    model = TiedWeightsModule().to(torch.float16)
+    size = _bytes_on(model, "cpu")
+    record = _put(cache, model, partial_loading=False)
+    cache.lock_in_ram(record)
+    assert (cache.stats.in_cache, cache.stats.cache_used) == (1, size)
+    if failure == "lossy-cast":
+        _narrow(model)
+    else:
+        monkeypatch.setattr(record.cached_model, "restore_counted_dtypes", MagicMock(side_effect=RuntimeError("x")))
+    cleared = MagicMock()
+    cache.on_cache_models_cleared(cleared)
+
+    cache.unlock(record)
+
+    assert cache.stats.in_cache == 0 and cache.stats.cache_used == 0 and cache.stats.cleared == 1
+    cleared.assert_called_once()
+    assert cleared.call_args.kwargs["models_cleared"] == 1
+    assert cleared.call_args.kwargs["bytes_freed"] == size
 
 
 @pytest.mark.parametrize("partial_loading", [True, False], ids=["partial", "full"])

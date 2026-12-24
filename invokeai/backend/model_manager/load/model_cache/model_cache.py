@@ -2212,7 +2212,7 @@ class ModelCache:
                 "restore its weights from, so it reloads on its next use. `keep_ram_copy_of_weights: true` keeps "
                 "such a copy (ignored on an integrated Intel GPU, where VAE precision FP32 avoids the reloads).",
             )
-            self._delete_cache_entry(cache_entry)
+            self._drop_after_failed_restore(cache_entry)
         except Exception as e:
             # As after a failed move: partly restored, the model no longer matches its counts, and dropping it contains
             # that. Not raised: an unlock runs in the `finally` of a finished run, whose result is not saved yet, and a
@@ -2221,7 +2221,15 @@ class ModelCache:
                 f"Could not return the weights of '{cache_entry.key}' to the dtypes the cache counts them in ({e}); "
                 "dropped it from the cache."
             )
-            self._delete_cache_entry(cache_entry)
+            self._drop_after_failed_restore(cache_entry)
+
+    def _drop_after_failed_restore(self, cache_entry: CacheRecord) -> None:
+        """Evict a record whose weights `_restore_counted_dtypes` could not restore, and tell the observers like any
+        eviction: the cache's statistics and the Queue's gauge would otherwise keep counting it until another cache
+        operation refreshed them."""
+        bytes_freed = self._delete_cache_entry(cache_entry)
+        self._notify_models_cleared(models_cleared=1, bytes_requested=0, bytes_freed=bytes_freed, cumulative_stats=True)
+        self.memory_manager.reclaim_unused_memory()
 
     @cuda_device_synchronized
     def unload_model_from_vram(

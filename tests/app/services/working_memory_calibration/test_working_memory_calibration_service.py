@@ -18,8 +18,15 @@ import pytest
 import torch
 
 from invokeai.app.invocations.math import AddInvocation
-from invokeai.app.invocations.model import ModelIdentifierField
+from invokeai.app.invocations.model import (
+    ModelIdentifierField,
+    ModelIdentifierInvocation,
+    SeamlessModeInvocation,
+    VAELoaderInvocation,
+)
+from invokeai.app.invocations.primitives import BooleanInvocation
 from invokeai.app.invocations.sd.sdxl import SDXLModelLoaderInvocation
+from invokeai.app.invocations.vae.latents_to_image import LatentsToImageInvocation
 from invokeai.app.services.config.config_default import InvokeAIAppConfig
 from invokeai.app.services.invoker import Invoker
 from invokeai.app.services.model_records import UnknownModelException
@@ -31,7 +38,7 @@ from invokeai.app.services.session_queue.session_queue_common import (
 )
 from invokeai.app.services.session_queue.session_queue_default import SessionQueue
 from invokeai.app.services.shared.database.database import Database
-from invokeai.app.services.shared.graph import Graph
+from invokeai.app.services.shared.graph import Edge, EdgeConnection, Graph
 from invokeai.app.services.working_memory_calibration import working_memory_calibration_store
 from invokeai.app.services.working_memory_calibration.working_memory_calibration_common import (
     CALIBRATION_ORIGIN_PREFIX,
@@ -1445,19 +1452,41 @@ def test_a_repeat_stating_other_identities_than_its_run_recorded_is_refused(
     assert repeat.run_id == first.run_id and _calibration_item_ids(queue) == repeat.item_ids != []
 
 
-def _planned_request(vae_key: str, dtype: str) -> WorkingMemoryCalibrationRequest:
-    """A two-item run whose case was planned for an SD decode in `dtype` with the VAE `vae_key`."""
+def _planned_request(
+    vae_key: str, dtype: str, *, standalone_vae: Optional[str] = None, send_planned: bool = True
+) -> WorkingMemoryCalibrationRequest:
+    """A two-item run whose case was planned for an SD decode in `dtype` with the VAE `vae_key`. Its `l2i` decodes with
+    the main model `vae_key`, or with the standalone VAE `standalone_vae` when given. `send_planned=False` leaves
+    `planned_decode` out, as a client before the field queued it."""
     named = ModelIdentifierField(
         key=vae_key, hash=f"blake3:{vae_key}", name=vae_key, base=BaseModelType.StableDiffusionXL, type=ModelType.Main
     )
     graph = Graph()
     graph.add_node(AddInvocation(id="add", a=1, b=2))
     graph.add_node(SDXLModelLoaderInvocation(id="loader", model=named))
-    data = [[BatchDatum(node_path="add", field_name="a", items=[1, 2])]]
+    graph.add_node(LatentsToImageInvocation(id="l2i", fp32=dtype == "fp32"))
     identity = {"hash": named.hash, "base": "sdxl", "type": "main", "format": None, "variant": None}
-    return WorkingMemoryCalibrationRequest(
-        graph_models={vae_key: identity}, graph=graph, data=data, planned_decode={"vae_key": vae_key, "dtype": dtype}
+    graph_models = {vae_key: identity}
+    decoder = "loader"
+    if standalone_vae is not None:
+        vae = ModelIdentifierField(
+            key=standalone_vae,
+            hash=f"blake3:{standalone_vae}",
+            name=standalone_vae,
+            base=BaseModelType.StableDiffusionXL,
+            type=ModelType.VAE,
+        )
+        graph.add_node(VAELoaderInvocation(id="vae", vae_model=vae))
+        graph_models[standalone_vae] = {**identity, "hash": vae.hash, "type": "vae"}
+        decoder = "vae"
+    graph.add_edge(
+        Edge(
+            source=EdgeConnection(node_id=decoder, field="vae"), destination=EdgeConnection(node_id="l2i", field="vae")
+        )
     )
+    data = [[BatchDatum(node_path="add", field_name="a", items=[1, 2])]]
+    sent = {"vae_key": vae_key, "dtype": dtype} if send_planned else None
+    return WorkingMemoryCalibrationRequest(graph_models=graph_models, graph=graph, data=data, planned_decode=sent)
 
 
 @pytest.fixture
@@ -1470,7 +1499,7 @@ def decode_service(tmp_path: Path, mock_invoker: Invoker, queue: SessionQueue, m
         key=key,
         hash=f"blake3:{key}",
         base=BaseModelType.StableDiffusionXL,
-        type=ModelType.Main,
+        type=ModelType.VAE if key == "standalone" else ModelType.Main,
         format=None,
         variant=None,
     )
@@ -1551,15 +1580,110 @@ def test_an_fp32_case_is_never_stale(decode_service, queue: SessionQueue, monkey
     assert _admit_both(decode_service, queue, _planned_request("vae", "fp32")) == [None, None]
 
 
-def test_a_planned_decode_must_name_a_vae_the_graph_names() -> None:
-    request = _planned_request("sdxl", "fp16")
+def test_a_run_is_checked_against_the_vae_that_feeds_its_decoder_not_one_the_graph_merely_names(
+    decode_service, queue: SessionQueue
+) -> None:
+    """The default VAE changed between the plan and the compiled graph: the plan named the main model's own VAE in fp16,
+    and the graph decodes with a standalone VAE flagged float16-unsafe, which runs in bf16."""
+    sd_vae_precision._float16_unsafe.add("standalone")
+    stale = _planned_request("sdxl", "fp16", standalone_vae="standalone")
 
-    with pytest.raises(ValueError, match="planned_decode names the VAE other, which the graph does not name"):
-        WorkingMemoryCalibrationRequest(
-            graph=request.graph,
-            graph_models=request.graph_models,
-            planned_decode={"vae_key": "other", "dtype": "fp16"},
+    refusals = _admit_both(decode_service, queue, stale)
+
+    assert all(
+        refusal is not None and "Plan the calibration again" in refusal and "standalone" in refusal
+        for refusal in refusals
+    )
+    assert _admit_both(decode_service, queue, _planned_request("sdxl", "bf16", standalone_vae="standalone")) == [
+        None,
+        None,
+    ]
+
+
+def test_a_queued_run_without_a_planned_decode_is_refused_when_it_decodes_with_an_sd_vae(
+    decode_service, queue: SessionQueue
+) -> None:
+    """A case queued before the plan sent its dtype has none to compare, whichever VAE decodes."""
+    sd_vae_precision._float16_unsafe.add("standalone")
+
+    refusals = _admit_both(
+        decode_service, queue, _planned_request("sdxl", "fp16", standalone_vae="standalone", send_planned=False)
+    )
+
+    assert all(refusal is not None and "Plan the calibration again" in refusal for refusal in refusals)
+
+
+def test_a_graph_that_decodes_in_another_dtype_than_planned_is_refused(decode_service, queue: SessionQueue) -> None:
+    """The node's own `fp32` counts: a case planned for fp32 whose node does not ask for it decodes in fp16."""
+    request = _planned_request("sdxl", "fp32")
+    request.graph.nodes["l2i"].fp32 = False
+
+    assert all(refusal is not None for refusal in _admit_both(decode_service, queue, request))
+
+
+def _feed(request: WorkingMemoryCalibrationRequest, source: str, destination: str, field: str, node) -> None:
+    """Adds `node` to the request's graph and connects its output `source` to `destination.field` by an edge."""
+    request.graph.add_node(node)
+    request.graph.add_edge(
+        Edge(
+            source=EdgeConnection(node_id=node.id, field=source),
+            destination=EdgeConnection(node_id=destination, field=field),
         )
+    )
+
+
+def test_a_decoder_whose_fp32_arrives_by_edge_is_refused(decode_service, queue: SessionQueue) -> None:
+    """The node's own `fp32` is False, but a Boolean node feeds True at run time: the graph decodes in fp32, which the
+    fp16 plan did not size for."""
+    request = _planned_request("sdxl", "fp16")
+    _feed(request, "value", "l2i", "fp32", BooleanInvocation(id="flag", value=True))
+
+    refusals = _admit_both(decode_service, queue, request)
+
+    assert all(refusal is not None and "Plan the calibration again" in refusal for refusal in refusals)
+
+
+def test_a_vae_loader_whose_model_arrives_by_edge_is_refused_as_an_unknown_source(
+    decode_service, queue: SessionQueue
+) -> None:
+    """Which VAE decodes is not known, so neither is its dtype: the item is refused with the plan-again message, not
+    failed by an exception while it is read."""
+    request = _planned_request("sdxl", "fp16", standalone_vae="standalone")
+    _feed(
+        request,
+        "model",
+        "vae",
+        "vae_model",
+        ModelIdentifierInvocation(id="chosen", model=request.graph.nodes["vae"].vae_model),
+    )
+
+    refusals = _admit_both(decode_service, queue, request)
+
+    assert all(refusal is not None and "Plan the calibration again" in refusal for refusal in refusals)
+
+
+def test_the_vae_behind_an_apply_seamless_node_is_the_one_that_is_checked(decode_service, queue: SessionQueue) -> None:
+    """Apply Seamless passes the VAE on: the flagged main model's VAE decodes in bf16 against a plan for fp16."""
+    sd_vae_precision._float16_unsafe.add("sdxl")
+    request = _planned_request("sdxl", "fp16")
+    request.graph.add_node(SeamlessModeInvocation(id="seamless"))
+    request.graph.edges = [e for e in request.graph.edges if e.destination.node_id != "l2i"]
+    request.graph.add_edge(
+        Edge(
+            source=EdgeConnection(node_id="loader", field="vae"),
+            destination=EdgeConnection(node_id="seamless", field="vae"),
+        )
+    )
+    request.graph.add_edge(
+        Edge(
+            source=EdgeConnection(node_id="seamless", field="vae"),
+            destination=EdgeConnection(node_id="l2i", field="vae"),
+        )
+    )
+
+    refusals = _admit_both(decode_service, queue, request)
+
+    assert all(refusal is not None and "bf16" in refusal for refusal in refusals)
 
 
 def test_a_run_without_a_planned_decode_is_stored_without_the_field(

@@ -636,6 +636,35 @@ describe('WorkingMemorySection', () => {
     expect(sectionText()).not.toContain('models.workingMemory.neverCalibrated');
   });
 
+  it('names the decode dtypes the plan leaves unmeasured, in the section and in the dialog', async () => {
+    api.getWorkingMemoryPlan.mockImplementation(() =>
+      Promise.resolve({
+        ...supportedPlan(),
+        not_covered: [
+          'encode: not measured',
+          'decode_bf16: the model decodes in bf16, and this calibration does not measure it',
+        ],
+      })
+    );
+    await renderSection();
+    await expect.poll(() => buttonNamed('models.workingMemory.calibrate')).toBeDefined();
+
+    const gap =
+      'models.workingMemory.decodeNotCovered(lines=models.workingMemory.pair(detail=bf16,label=models.workingMemory.operationDecode))';
+    expect(sectionText()).toContain(gap);
+    expect(sectionText()).toContain('models.workingMemory.encodeNotCovered');
+    await act(() => userEvent.click(buttonNamed('models.workingMemory.calibrate')!));
+    await expect.poll(openDialog).not.toBeNull();
+    expect(openDialog()!.textContent).toContain(gap);
+  });
+
+  it('says nothing of decodes when the plan leaves none unmeasured', async () => {
+    await renderSection();
+    await expect.poll(() => buttonNamed('models.workingMemory.calibrate')).toBeDefined();
+
+    expect(sectionText()).not.toContain('models.workingMemory.decodeNotCovered');
+  });
+
   it('shows a skeleton while loading and a retryable error when a read fails', async () => {
     let resolvePlan: (plan: WorkingMemoryPlan) => void = () => undefined;
     api.getWorkingMemoryPlan.mockImplementationOnce(

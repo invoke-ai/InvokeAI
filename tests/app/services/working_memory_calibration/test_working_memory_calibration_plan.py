@@ -674,6 +674,69 @@ def test_shared_with_lists_the_models_whose_decode_prices_with_the_same_lines() 
     ]
 
 
+def _shared(plan) -> list[tuple[str, list[str]]]:
+    return [(shared.key, shared.lines) for shared in plan.shared_with]
+
+
+def test_a_flagged_standalone_vae_is_not_calibrated_through_a_main_model_whose_vae_runs_fp16() -> None:
+    """Only the target is flagged: it decodes in bf16 and fp32, and the only main model decodes with its own unflagged
+    VAE in fp16 and fp32. The plan reports the bf16 line as not measured, and lists what the cases do measure: the SD3
+    model running fp16 is moved, nothing is claimed for bf16."""
+    target = _model("sdxl-vae", BaseModelType.StableDiffusionXL, ModelType.VAE)
+    models = [_model("sdxl", BaseModelType.StableDiffusionXL), _model("sd3", BaseModelType.StableDiffusion3)]
+
+    plan = _plan(target, models, vae_dtypes=_sd_dtypes(flagged={"sdxl-vae"}))
+
+    assert {case.line for case in plan.cases} == {"decode_fp16", "decode_fp32"}
+    assert _shared(plan) == [("sd3", ["decode_fp16"]), ("sdxl", ["decode_fp16", "decode_fp32"])]
+    assert [note for note in plan.not_covered if note.startswith("decode_bf16")] != []
+    assert not any(note.startswith(("decode_fp16", "decode_fp32")) for note in plan.not_covered)
+
+
+def test_a_flagged_standalone_vae_is_calibrated_through_a_main_model_that_decodes_with_it() -> None:
+    """A main model whose default VAE is the flagged target measures the target's own dtypes, so it is preferred over
+    one that sorts first."""
+    target = _model("sdxl-vae", BaseModelType.StableDiffusionXL, ModelType.VAE)
+    plain = _model("a-plain", BaseModelType.StableDiffusionXL)
+    with_target = _with_default_vae(_model("z-with-vae", BaseModelType.StableDiffusionXL), "sdxl-vae")
+
+    plan = _plan(target, [plain, with_target], vae_dtypes=_sd_dtypes(flagged={"sdxl-vae"}))
+
+    assert plan.calibrated_through == "z-with-vae"
+    assert {case.line for case in plan.cases} == {"decode_bf16", "decode_fp32"}
+    assert plan.not_covered == [next(note for note in plan.not_covered if note.startswith("encode"))]
+
+
+def test_an_unflagged_standalone_vae_through_a_flagged_main_model_claims_only_the_lines_measured() -> None:
+    """Only the main model is flagged: the cases measure bf16 and fp32, the target decodes in fp16 and fp32. The fp16
+    line is reported as not measured, and the SD3 model running fp16 is not listed as moved by this calibration."""
+    target = _model("sdxl-vae", BaseModelType.StableDiffusionXL, ModelType.VAE)
+    models = [
+        _model("sdxl", BaseModelType.StableDiffusionXL),
+        _model("sd1", BaseModelType.StableDiffusion1),
+        _model("sd3", BaseModelType.StableDiffusion3),
+    ]
+
+    plan = _plan(target, models, vae_dtypes=_sd_dtypes(flagged={"sdxl"}))
+
+    assert plan.calibrated_through == "sdxl"
+    assert {case.line for case in plan.cases} == {"decode_bf16", "decode_fp32"}
+    assert _shared(plan) == [("sd1", ["decode_fp32"]), ("sdxl", ["decode_bf16", "decode_fp32"])]
+    assert [note for note in plan.not_covered if note.startswith("decode_fp16")] != []
+
+
+def test_a_main_model_whose_fp32_decode_fits_no_size_reports_the_line_as_not_measured(miopen_windows) -> None:
+    """With 3 GiB for the cache an fp16 decode fits a few sizes and an fp32 one none (the fp32 reservation is more than
+    twice the fp16 one): the plan measures fp16 only, and says so for fp32 rather than leaving it silent."""
+    sdxl = _model("sdxl", BaseModelType.StableDiffusionXL)
+
+    plan = _plan(sdxl, device_class=CARD_16, reservation=_shipped_untiled_decode, capacity_bytes=3 * GIB)
+
+    assert {case.line for case in plan.cases} == {"decode_fp16"}
+    assert [note.split(":")[0] for note in plan.not_covered] == ["encode", "decode_fp32"]
+    assert "this calibration does not measure it" in plan.not_covered[1]
+
+
 def test_a_standalone_vae_is_calibrated_through_a_compatible_main_model() -> None:
     flux_vae = _model("ae", BaseModelType.Flux, ModelType.VAE)
     z_image = _model("z-image", BaseModelType.ZImage)

@@ -467,6 +467,13 @@ export const splitLine = (line: string): { dtype: string | null; operation: stri
     : { dtype: line.slice(separator + 1), operation: line.slice(0, separator) };
 };
 
+/**
+ * The decode lines (`decode_<dtype>`) a plan says it does not measure. Each `not_covered` entry starts with the key of
+ * what is not measured, then a colon and an English reason that clients do not show.
+ */
+export const uncoveredDecodeLines = (plan: Pick<WorkingMemoryPlan, 'not_covered'>): string[] =>
+  plan.not_covered.map((entry) => entry.split(':', 1)[0]!).filter((key) => key.startsWith('decode_'));
+
 export type TranslatedFact = 'allocator' | 'driver' | 'invokeai' | 'osBuild' | 'sdpaGuard' | 'torchBuild';
 
 const FACT_NAMES: Readonly<Record<string, string>> = {

@@ -1993,6 +1993,7 @@
       "measuredBy": "Measured on: {{models}}",
       "removedModel": "Removed model",
       "modelRemoved": "This model is no longer installed.",
+      "decodeNotCovered": "This calibration does not measure: {{lines}}.",
       "encodeNotCovered": "Image-to-image and inpainting encodes keep the built-in estimates.",
       "floorNote": "Only matters above the working-memory floor. It can change which large decodes tile, and tiled output is not pixel-identical.",
       "calibrate": "Calibrate",

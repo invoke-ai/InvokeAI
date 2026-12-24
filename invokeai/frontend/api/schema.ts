@@ -62886,12 +62886,12 @@ export type components = {
             estimated_seconds: number | null;
             /**
              * Shared With
-             * @description Other installed models whose operations price with the same lines on this GPU, so a calibration changes their estimates too
+             * @description Other installed models whose operations price with a line the plan's cases measure on this GPU, so a calibration changes their estimates too
              */
             shared_with: components["schemas"]["WorkingMemoryCalibrationSharedModel"][];
             /**
              * Not Covered
-             * @description Operations of the model a calibration does not measure, and why
+             * @description What a calibration does not measure of the model, one entry each: the key (`encode`, or the line `decode_<dtype>`), a colon, then an English reason. Clients localize by the key
              */
             not_covered: string[];
         };
@@ -62973,7 +62973,7 @@ export type components = {
              * @description How many runs the attempt (attempt_id) queues, 1-256. Sent together with attempt_id, never alone (422), and the same by every run of the attempt: a run that sends another number than the attempt's runs already stored is refused with 409. The attempt's windows feed estimates only once it queued that many runs, those a reset removed since included, and all of them have finished with no item canceled.
              */
             attempt_steps?: number | null;
-            /** @description The case's `planned_decode` from the plan. An item of the run fails at admission once its VAE would decode in another dtype than the one the case was sized for (error_code model_changed: plan again) */
+            /** @description The case's `planned_decode` from the plan. An item of the run fails at admission once its VAE would decode in another dtype than the one the case was sized for (error_code model_changed: plan again). Required for a graph with an SD1/SDXL decode node (l2i): without it every item of the run is refused at admission */
             planned_decode?: components["schemas"]["WorkingMemoryCalibrationPlannedDecode"] | null;
         };
         /** WorkingMemoryCalibrationResetResult */
@@ -63058,7 +63058,7 @@ export type components = {
             type: string;
             /**
              * Lines
-             * @description The lines it shares with the planned model, `<operation>_<dtype>`
+             * @description The lines it shares with the plan's cases, `<operation>_<dtype>`: the ones the cases measure
              */
             lines: string[];
         };

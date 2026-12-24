@@ -138383,7 +138383,7 @@
             },
             "type": "array",
             "title": "Shared With",
-            "description": "Other installed models whose operations price with the same lines on this GPU, so a calibration changes their estimates too"
+            "description": "Other installed models whose operations price with a line the plan's cases measure on this GPU, so a calibration changes their estimates too"
           },
           "not_covered": {
             "items": {
@@ -138391,7 +138391,7 @@
             },
             "type": "array",
             "title": "Not Covered",
-            "description": "Operations of the model a calibration does not measure, and why"
+            "description": "What a calibration does not measure of the model, one entry each: the key (`encode`, or the line `decode_<dtype>`), a colon, then an English reason. Clients localize by the key"
           }
         },
         "type": "object",
@@ -138558,7 +138558,7 @@
                 "type": "null"
               }
             ],
-            "description": "The case's `planned_decode` from the plan. An item of the run fails at admission once its VAE would decode in another dtype than the one the case was sized for (error_code model_changed: plan again)"
+            "description": "The case's `planned_decode` from the plan. An item of the run fails at admission once its VAE would decode in another dtype than the one the case was sized for (error_code model_changed: plan again). Required for a graph with an SD1/SDXL decode node (l2i): without it every item of the run is refused at admission"
           }
         },
         "additionalProperties": false,
@@ -138749,7 +138749,7 @@
             },
             "type": "array",
             "title": "Lines",
-            "description": "The lines it shares with the planned model, `<operation>_<dtype>`"
+            "description": "The lines it shares with the plan's cases, `<operation>_<dtype>`: the ones the cases measure"
           }
         },
         "type": "object",

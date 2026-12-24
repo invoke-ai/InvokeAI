@@ -8,7 +8,7 @@ import { Dialog } from '@platform/ui/Dialog';
 import { useCallback, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { SharedModelsList, useCaseLabel } from './WorkingMemoryParts';
+import { SharedModelsList, UncoveredDecodes, useCaseLabel } from './WorkingMemoryParts';
 
 const SECONDS_PER_MINUTE = 60;
 
@@ -125,6 +125,7 @@ export const WorkingMemoryCalibrateDialog = ({
                     })}
                   </Text>
                   <Text color="fg.muted">{t('models.workingMemory.dialogSizesNote')}</Text>
+                  <UncoveredDecodes color="fg.muted" plan={plan} />
                 </Stack>
                 {plan.shared_with.length > 0 ? <SharedModelsList models={plan.shared_with} /> : null}
               </Stack>
