@@ -37,7 +37,8 @@ dependencies = [
   "bitsandbytes; sys_platform!='darwin' and (sys_platform != 'win32' or platform_machine != 'ARM64')",
   "bitsandbytes>=0.50.1; sys_platform == 'win32' and platform_machine == 'ARM64'",   # 0.50.1 added the CUDA 13.4 win_arm64 build for RTX Spark
   "compel>=2.4.0,<3",
-  "diffusers[torch]==0.43.0",
+  # Unreleased diffusers main for Ideogram 4.6 dev (Ideogram46Transformer2DModel). Replace with the 0.44.0 release.
+  "diffusers[torch] @ git+https://github.com/huggingface/diffusers@e4de37173a69081565cd9f93feb7861351122423",
   "gguf",
   # Face landmarks for the "mediapipeface" ControlNet preprocessor and the Face Tools nodes, via the Tasks API
   # (FaceLandmarker); its model file is downloaded on first use. 1.3 has wheels for all five supported platforms.
@@ -81,7 +82,7 @@ dependencies = [
   "torchvision==0.29.0+cu134; sys_platform == 'win32' and platform_machine == 'ARM64'",
   "torchsde",                             # diffusers needs this for SDE solvers, but it is not an explicit dep of diffusers
   "torchvision",
-  "transformers>=5.10.4,<5.11",
+  "transformers>=5.24.1,<5.25",
 
   # Core application dependencies, pinned for reproducible builds.
   "fastapi-events",
