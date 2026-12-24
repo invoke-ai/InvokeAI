@@ -142,7 +142,7 @@ generation_devices: [cuda:0, cuda:1]
    http://192.168.1.101:9090
    ```
 
-4. सूची validate और save करने के लिए **Done editing addresses** पर क्लिक करें। मुख्य instance के स्वीकार करने तक पुराने addresses सक्रिय रहते हैं। Save अस्वीकार होने पर draft और error editor में रहते हैं; addresses सुधारें या **Cancel** पर क्लिक करें। HTTP/HTTPS के default ports normalize होते हैं, लेकिन base paths case-sensitive रहते हैं।
+4. सूची validate और save करने के लिए **Done editing addresses** पर क्लिक करें। मुख्य instance के स्वीकार करने तक पुराने addresses सक्रिय रहते हैं। Save अस्वीकार होने पर draft और error editor में रहते हैं; addresses सुधारें या **Cancel** पर क्लिक करें। HTTP/HTTPS के default ports normalize होते हैं, लेकिन base paths case-sensitive रहते हैं। यदि model transfers की अनुमति है, तो इसी editor में मुख्य instance का वैकल्पिक transfer host भी होता है। दोनों addresses एक साथ save करने के लिए **Done editing addresses** पर क्लिक करने से पहले उन्हें बदलें। Distributed rendering बंद करने के लिए पहले से स्वीकृत addresses सुधारना आवश्यक नहीं है; वे निष्क्रिय preferences रहते हैं और rendering फिर से चालू करने से पहले उनका अधिकृत होना आवश्यक है।
 5. किसी worker की settings खोलकर उसे पहचानने में आसान नाम दें। यदि उस worker पर multi-user authentication आवश्यक है, तो **उस worker पर अपने account का username या email और password** दर्ज करें और **Save login** पर क्लिक करें।
 6. **Dispatch** mode चुनें और सामान्य रूप से generations submit करें।
 
@@ -181,6 +181,8 @@ Worker URLs में passwords न डालें। Panel हर user के 
 
 Remote Only में job submit करते समय कम से कम एक कॉन्फ़िगर किया गया और सक्षम worker आवश्यक है। यदि वे workers अस्थायी रूप से अनुपलब्ध या व्यस्त हैं, तो job स्थानीय rendering पर लौटने के बजाय remote capacity की प्रतीक्षा करता है। Queue में capacity की प्रतीक्षा कर रहे Remote Only jobs को **Waiting for worker** कहा जाता है, जो called workflow की प्रतीक्षा से अलग है। प्रतीक्षारत Remote Only jobs अब भी queue admission capacity में गिने जाते हैं। Distributed jobs के लिए किसी worker के offline होने या capacity check में देर होने पर भी स्थानीय rendering जारी रह सकती है। मुख्य instance पर आंशिक रूप से चल चुके workflows वहीं आगे चलते हैं।
 
+**Call Saved Workflow** वाले workflows Distributed mode में केवल मुख्य instance पर चलते हैं। Remote Only इन workflows को remote execution से पहले अस्वीकार करता है: किसी सहेजे गए workflow की ID यह सुनिश्चित नहीं करती कि worker और मुख्य instance पर उसकी definition समान है। इन workflows के लिए Distributed mode इस्तेमाल करें या remote rendering बंद करें।
+
 एक से अधिक generation sessions वाले workers एक समय में एक से अधिक remote queue items चला सकते हैं। उदाहरण के लिए, मुख्य instance स्थानीय rendering कर सकता है, जबकि दो GPU वाला एक worker अन्य दो jobs को समानांतर चलाता है।
 
 ![स्थानीय और remote execution के लिए आवंटित jobs दिखाती Queue](https://github.com/user-attachments/assets/ae782491-a20d-42f9-bb36-c0b4ce555deb)
@@ -191,7 +193,7 @@ Workers पर आवश्यक models पहले से स्थापि�
 
 - Transfer LAN के ज़रिए मुख्य instance पर एक अस्थायी, token से सुरक्षित HTTP endpoint का उपयोग करता है; transfer के दौरान model data encrypted नहीं होता। प्राप्तकर्ता worker अपनी सामान्य model installation service से model स्थापित करता है।
 - Transfer की प्रगति और cancellation मुख्य instance की सामान्य job notifications में दिखाई जाती हैं।
-- एक ही मुख्य instance से एक साथ आने वाले jobs, जिन्हें एक ही worker पर एक ही model चाहिए, अनावश्यक दोहराए गए downloads से बचने के लिए transfer का समन्वय करते हैं।
+- एक ही worker पर एक ही model की आवश्यकता वाले concurrent jobs एक download साझा करते हैं, भले ही वे अलग-अलग मुख्य instances से आए हों। किसी एक generation को cancel करने से दूसरे मुख्य instance का request cancel नहीं होता। मूल मुख्य instance साझा transfer पूरा होने तक या उसकी निर्धारित समय सीमा तक model उपलब्ध करा सकता है। यदि download पूरा होने से पहले मूल मुख्य instance उपलब्ध न रहे या उसकी समय सीमा समाप्त हो जाए, तो निर्भर requests विफल हो सकते हैं और उन्हें फिर से चलाना होगा। पूरे हुए requests के records कम से कम 120 सेकंड तक रखे जाते हैं; सीमित registry भरने पर नए transfer requests अस्थायी रूप से अस्वीकार किए जा सकते हैं।
 - Model transfer चलने के दौरान अन्य पात्र jobs उपलब्ध generation slots पर आगे बढ़ सकते हैं।
 
 Restricted mode में **हर प्राप्तकर्ता worker** पर मुख्य instance के घोषित transfer host को मंज़ूरी दें। Transfer source allowlist, worker URL allowlist से अलग है। उदाहरण:

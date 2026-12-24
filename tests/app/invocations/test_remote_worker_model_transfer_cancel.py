@@ -42,8 +42,9 @@ def test_other_generation_keeps_shared_preparation_alive(remote_sender_transfer_
 
 @pytest.mark.parametrize("directory", [False, True])
 @pytest.mark.parametrize("deleted", [False, True])
-def test_native_queue_cancellation_stops_worker_install(
-    remote_sender_transfer_registry, monkeypatch, tmp_path, directory, deleted
+@pytest.mark.parametrize("shared", [False, True])
+def test_native_queue_cancellation_respects_worker_install_ownership(
+    remote_sender_transfer_registry, monkeypatch, tmp_path, directory, deleted, shared
 ):
     source = tmp_path / ("directory_model" if directory else "model.safetensors")
     if directory:
@@ -67,7 +68,12 @@ def test_native_queue_cancellation_stops_worker_install(
         logger=SimpleNamespace(warning=lambda *args: None, info=lambda *args: None, debug=lambda *args: None),
     )
     events = Mock()
+    clock = [0.0]
 
+    def sleep(seconds):
+        clock[0] += 20 * seconds
+
+    monkeypatch.setattr(nodes, "time", SimpleNamespace(monotonic=lambda: clock[0], sleep=sleep))
     monkeypatch.setattr(sender, "resolve_local_model_file", lambda *_: model)
     monkeypatch.setattr(nodes, "_emit_model_transfer_progress", events)
 
@@ -117,6 +123,10 @@ def test_native_queue_cancellation_stops_worker_install(
             self.polls += 1
             if self.polls == 1:
                 queue_item.status = "canceled"
+            if shared and self.deleted:
+                if self.polls < 5:
+                    return {"status": "downloading", "source_needed": True}
+                return {"status": "completed"}
             return {"status": "cancelled" if self.deleted else "downloading"}
 
         def cancel_model_transfer(self, job_id):
@@ -131,9 +141,15 @@ def test_native_queue_cancellation_stops_worker_install(
             remote_index=2,
             identifier={"key": "key"},
             transfer_host="",
-            timeout_seconds=60,
+            timeout_seconds=120,
         )
 
+    if shared:
+        # A source owner must not exit on the ordinary 30-second cancellation deadline.
+        assert client.polls == 5
+        assert clock[0] > 30
+    else:
+        assert client.polls == 2
     path = "/api/v1/remote_workers/diffusers/install/14"
     assert client.deleted == [("DELETE", path)]
     assert events.call_args.kwargs["phase"] == "cancelled"
@@ -220,6 +236,147 @@ def test_transfer_failure_redacts_token(remote_sender_transfer_registry, monkeyp
     assert len(attempt_ids) == 1
     assert len(next(iter(attempt_ids))) == 32
     assert transfer_state._TRANSFER_TASKS == {}
+    client.cancel_model_transfer.assert_not_called()
+
+
+@pytest.mark.parametrize("failure", ["poll", "timeout", "cleanup", "source-recovered", "source-timeout"])
+def test_abandoned_transfer_releases_only_its_request(
+    remote_sender_transfer_registry, remote_receiver_job_registry, monkeypatch, tmp_path, failure
+):
+    source = tmp_path / "model.safetensors"
+    source.write_bytes(b"weights")
+    model = SimpleNamespace(path=source, hash="hash", name="model")
+    item = SimpleNamespace(item_id=1, status="in_progress")
+    context = SimpleNamespace(
+        _data=SimpleNamespace(queue_item=item),
+        _services=SimpleNamespace(session_queue=SimpleNamespace(get_queue_item=lambda _: item)),
+        logger=Mock(),
+    )
+    token = "secret-transfer-token"
+    url = f"http://primary/{token}"
+    clock = [0.0]
+
+    def sleep(_seconds):
+        clock[0] += _seconds if failure == "source-recovered" else 61
+
+    monkeypatch.setattr(nodes, "time", SimpleNamespace(monotonic=lambda: clock[0], sleep=sleep))
+    monkeypatch.setattr(sender, "resolve_local_model_file", lambda *_: model)
+    monkeypatch.setattr(nodes, "_find_compatible_remote_model", lambda *_: None)
+    monkeypatch.setattr(nodes, "_emit_model_transfer_progress", Mock())
+
+    server_open = False
+
+    class Server:
+        def __init__(self, **kwargs):
+            self.url = url
+
+        def __enter__(self):
+            nonlocal server_open
+            server_open = True
+            return self
+
+        def __exit__(self, *_args):
+            nonlocal server_open
+            server_open = False
+
+        def manifest(self, **_kwargs):
+            return {"base_url": self.url}
+
+    monkeypatch.setattr(sender, "TemporaryModelServer", Server)
+    # The receiver has one physical download and two independent primary requests.
+    source_id, follower_id = 1, 2
+    event = threading.Event()
+    receiver._JOBS.update(
+        {
+            source_id: {"id": source_id, "status": "downloading"},
+            follower_id: {"_source_id": source_id},
+        }
+    )
+    receiver._ACTIVE_HASHES["hash"] = source_id
+    receiver._CANCEL_EVENTS[source_id] = event
+    client = Mock(config=SimpleNamespace(base_url="http://worker"))
+    source_request = failure.startswith("source-")
+    request_id = source_id if source_request else follower_id
+    client.install_model_transfer.return_value = receiver.get_directory_install_job(request_id)
+    if failure == "source-recovered":
+        error = nodes.RemoteInvokeError("Temporary poll failure")
+        error.__cause__ = OSError("connection interrupted")
+
+        def poll(_job_id):
+            assert server_open
+            if client.get_model_transfer_job.call_count == 1:
+                raise error
+            with receiver._JOB_LOCK:
+                receiver._JOBS[source_id].update(status="completed", model_key="installed")
+                receiver._finish_job_locked(source_id, "hash")
+            return receiver.get_directory_install_job(source_id)
+
+        client.get_model_transfer_job.side_effect = poll
+        monkeypatch.setattr(
+            nodes,
+            "_find_compatible_remote_model",
+            lambda *_: {"key": "installed"} if client.get_model_transfer_job.call_count >= 2 else None,
+        )
+    elif failure in {"timeout", "source-timeout"}:
+        client.get_model_transfer_job.side_effect = receiver.get_directory_install_job
+        expected = "timed out"
+    else:
+        client.get_model_transfer_job.side_effect = nodes.RemoteInvokeError("Poll failed")
+        expected = "Poll failed"
+    if failure == "cleanup":
+        client.cancel_model_transfer.side_effect = RuntimeError(f"Cancellation failed for {url}")
+    else:
+        client.cancel_model_transfer.side_effect = receiver.cancel_directory_install_job
+
+    def transfer():
+        nodes._transfer_missing_model_to_remote(
+            context=context,
+            invocation=object(),
+            remote_client=client,
+            remote_index=2,
+            identifier={"key": "key"},
+            transfer_host="",
+            timeout_seconds=60,
+        )
+
+    if failure == "source-recovered":
+        transfer()
+        assert client.get_model_transfer_job.call_count == 2
+        assert not server_open
+        client.cancel_model_transfer.assert_not_called()
+        assert receiver.get_directory_install_job(follower_id)["status"] == "completed"
+        assert not receiver._ACTIVE_HASHES and not receiver._CANCEL_EVENTS
+        assert transfer_state._TRANSFER_TASKS == {}
+        return
+
+    with pytest.raises(nodes.RemoteInvokeError, match=expected):
+        transfer()
+
+    client.cancel_model_transfer.assert_called_once_with(request_id)
+    assert receiver.get_directory_install_job(source_id)["status"] == "downloading"
+    assert not event.is_set()
+    assert transfer_state._TRANSFER_TASKS == {}
+    if failure == "source-timeout":
+        # The expired source cannot keep serving indefinitely. The receiver's
+        # ordinary download failure path publishes an error to all dependents.
+        assert not server_open
+        assert receiver.get_directory_install_job(source_id)["source_needed"] is True
+        monkeypatch.setattr(receiver, "_transfer_destination", lambda *_: SimpleNamespace(base_url=url))
+        monkeypatch.setattr(receiver, "_directory_download_session", Mock())
+        monkeypatch.setattr(receiver, "_download_file", Mock(side_effect=RuntimeError("Download failed")))
+        services = SimpleNamespace(configuration=SimpleNamespace(models_path=tmp_path), logger=Mock())
+        manifest = (url, "model", "hash", [receiver.DirectoryFile("model.safetensors", 7, "hash")], 7)
+        receiver._run_install(source_id, manifest, services, kind="file")
+        assert receiver.get_directory_install_job(follower_id)["status"] == "error"
+        assert "Download failed" in receiver.get_directory_install_job(follower_id)["error"]
+        assert not receiver._ACTIVE_HASHES and not receiver._CANCEL_EVENTS
+    elif failure == "cleanup":
+        assert token not in str(context.logger.mock_calls)
+        assert "Cancellation failed" in str(context.logger.warning.call_args)
+    else:
+        assert receiver.get_directory_install_job(follower_id)["status"] == "cancelled"
+        receiver.cancel_directory_install_job(source_id)
+        assert event.is_set()
 
 
 def test_receiver_install_error_redacts_token(monkeypatch, tmp_path):
@@ -324,3 +481,97 @@ def test_receiver_refuses_to_reuse_cancelling_install(monkeypatch):
                 )
             ),
         )
+
+
+@pytest.mark.parametrize("kind", ["file", "directory"])
+@pytest.mark.parametrize("cancel_order", ["follower", "source", "both"])
+def test_independent_primaries_cancel_only_their_own_transfer_request(
+    remote_receiver_job_registry, monkeypatch, tmp_path, kind, cancel_order
+):
+    downloading = threading.Event()
+    release = threading.Event()
+    finished = threading.Event()
+    sources = []
+    installer = Mock()
+    installer.wait_for_job.return_value = SimpleNamespace(
+        status="completed", config_out=SimpleNamespace(hash="hash", key="installed-model")
+    )
+    services = SimpleNamespace(
+        configuration=SimpleNamespace(
+            models_path=tmp_path,
+            remote_workers_enabled=True,
+            remote_worker_auto_transfer_enabled=True,
+            remote_worker_allowed_transfer_hosts=["192.168.1.10", "192.168.1.11"],
+            remote_worker_hostname_addresses={},
+            remote_worker_security_mode="restricted",
+        ),
+        model_manager=SimpleNamespace(install=installer),
+        logger=Mock(),
+    )
+    monkeypatch.setattr(receiver.shutil, "disk_usage", lambda _: SimpleNamespace(free=2 * 1024**4))
+    monkeypatch.setattr(receiver, "_directory_download_session", lambda _: Mock())
+
+    def download(base_url, file, dest, job_id, completed_bytes, *, session):
+        sources.append(base_url)
+        downloading.set()
+        if not release.wait(5):
+            raise TimeoutError("Test did not release the download")
+        dest.write_bytes(b"model")
+
+    run_install = receiver._run_install
+
+    def run_and_signal(*args, **kwargs):
+        try:
+            run_install(*args, **kwargs)
+        finally:
+            finished.set()
+
+    monkeypatch.setattr(receiver, "_download_file", download)
+    monkeypatch.setattr(receiver, "_run_install", run_and_signal)
+
+    def manifest(host, token):
+        return {
+            "kind": kind,
+            "base_url": f"http://{host}:49152/" + token * 43,
+            "name": "model",
+            "model_hash": "hash",
+            "files": [{"path": "model.safetensors", "size": 5, "sha256": "a" * 64}],
+        }
+
+    source = receiver.start_directory_install(manifest("192.168.1.10", "A"), services)
+    source_id = source["id"]
+    try:
+        assert downloading.wait(5)
+        follower = receiver.start_directory_install(manifest("192.168.1.11", "B"), services)
+        follower_id = follower["id"]
+        assert follower_id != source_id
+        assert follower["status"] == "downloading"
+        if cancel_order in {"source", "both"}:
+            result = receiver.cancel_directory_install_job(source_id)
+            assert result["source_needed"] is True
+            assert receiver.get_directory_install_job(follower_id)["status"] == "downloading"
+        if cancel_order in {"follower", "both"}:
+            result = receiver.cancel_directory_install_job(follower_id)
+            assert result["status"] == "cancelled"
+            assert receiver.cancel_directory_install_job(follower_id) == result
+        assert receiver._CANCEL_EVENTS[source_id].is_set() == (cancel_order == "both")
+    finally:
+        release.set()
+        assert finished.wait(5)
+
+    assert len(sources) == 1
+    assert "192.168.1.10" in sources[0]
+    assert not receiver._ACTIVE_HASHES and not receiver._CANCEL_EVENTS
+    source = receiver.get_directory_install_job(source_id)
+    follower = receiver.get_directory_install_job(follower_id)
+    assert source["status"] == ("cancelled" if cancel_order == "both" else "completed")
+    assert follower["status"] == ("completed" if cancel_order == "source" else "cancelled")
+    assert "source_needed" not in source
+    assert not any(key.startswith("_") for key in source | follower)
+    if cancel_order == "both":
+        installer.heuristic_import.assert_not_called()
+    else:
+        installer.heuristic_import.assert_called_once()
+        assert source["model_key"] == "installed-model"
+        if cancel_order == "source":
+            assert follower["model_key"] == "installed-model"

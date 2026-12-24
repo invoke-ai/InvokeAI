@@ -1,6 +1,8 @@
 import json
 import time
+from http.client import HTTPException
 from typing import TYPE_CHECKING, Any, Literal
+from urllib.error import HTTPError
 from uuid import uuid4
 
 from invokeai.app.invocations.remote_worker.early_dispatch import (
@@ -181,6 +183,7 @@ def _transfer_missing_model_to_remote(
     job_id: int | None = None
     status = ""
     cancel_sent = False
+    source_needed = False
     cancel_notified = False
     cancel_started: float | None = None
     cancel_error_logged = False
@@ -225,8 +228,24 @@ def _transfer_missing_model_to_remote(
         notify_cancelled()
         return not another_generation_needs_model(transfer)
 
+    def request_cancel() -> None:
+        nonlocal cancel_sent, cancel_error_logged
+        if job_id is None or cancel_sent:
+            return
+        try:
+            remote_client.cancel_model_transfer(job_id)
+        except Exception as exc:
+            if not cancel_error_logged:
+                context.logger.warning(
+                    f"Remote #{remote_index}: model install job {job_id} cancellation request failed: "
+                    f"{redact_transfer_error(str(exc), transfer_url)}"
+                )
+                cancel_error_logged = True
+        else:
+            cancel_sent = True
+
     def check_cancellation() -> None:
-        nonlocal cancel_started, cancel_sent, cancel_error_logged
+        nonlocal cancel_started
         if not cancelled():
             return
         notify_cancelled()
@@ -240,6 +259,11 @@ def _transfer_missing_model_to_remote(
         # Keep the shared install and transfer server alive for other waiting generations.
         if another_generation_needs_model(transfer):
             return
+        if cancel_sent and source_needed:
+            # Another primary is still downloading from this temporary server.
+            # The normal transfer deadline still bounds its lifetime.
+            cancel_started = None
+            return
         if cancel_started is None:
             cancel_started = time.monotonic()
         # Do not interrupt InvokeAI while it moves/registers an already-downloaded model.
@@ -248,17 +272,9 @@ def _transfer_missing_model_to_remote(
                 raise RemoteModelTransferCancelled("Remote model transfer cancelled during installation")
             return
         if not cancel_sent:
-            try:
-                remote_client.cancel_model_transfer(job_id)
-            except Exception as exc:
-                if not cancel_error_logged:
-                    context.logger.warning(
-                        f"Remote #{remote_index}: model install job {job_id} cancellation request failed: "
-                        f"{redact_transfer_error(str(exc), transfer_url)}"
-                    )
-                    cancel_error_logged = True
-            else:
-                cancel_sent = True
+            request_cancel()
+            if cancel_sent:
+                cancel_started = time.monotonic()
         # A missing/unresponsive worker must not keep the primary server alive indefinitely.
         if time.monotonic() - cancel_started > 30:
             context.logger.warning(
@@ -358,6 +374,8 @@ def _transfer_missing_model_to_remote(
             )
 
             started = time.monotonic()
+            deadline = started + float(timeout_seconds)
+            poll_failures = 0
             while True:
                 check_cancellation()
                 try:
@@ -365,8 +383,25 @@ def _transfer_missing_model_to_remote(
                 except RemoteInvokeError as exc:
                     if cancelled() and cancel_sent and "HTTP 404" in str(exc):
                         raise RemoteModelTransferCancelled("Remote model transfer cancelled") from exc
-                    raise
+                    cause = exc.__cause__
+                    transient = (
+                        cause.code in {408, 429, 500, 502, 503, 504}
+                        if isinstance(cause, HTTPError)
+                        else isinstance(cause, (OSError, HTTPException))
+                    )
+                    poll_failures += 1
+                    if not transient or poll_failures >= 3 or time.monotonic() >= deadline:
+                        raise
+                    # A brief loss of status polling need not destroy the
+                    # temporary source used by other primaries. Retry reads
+                    # only, within the existing transfer deadline.
+                    time.sleep(min(1.0, max(0.0, deadline - time.monotonic())))
+                    if time.monotonic() >= deadline:
+                        raise
+                    continue
+                poll_failures = 0
                 status = str(job.get("status") or "").lower()
+                source_needed = job.get("source_needed") is True
                 report_install_progress(job)
                 check_cancellation()
                 if status == "completed":
@@ -374,11 +409,11 @@ def _transfer_missing_model_to_remote(
                 if status in {"error", "canceled", "cancelled"}:
                     detail = job.get("error") or job.get("error_type") or "unknown installation error"
                     raise RemoteInvokeError(f"Remote model install job {job_id} ended with status '{status}': {detail}")
-                if time.monotonic() - started > float(timeout_seconds):
+                if time.monotonic() >= deadline:
                     raise RemoteInvokeError(
                         f"Remote model install job {job_id} timed out after {timeout_seconds:g} seconds"
                     )
-                time.sleep(1.0)
+                time.sleep(min(1.0, max(0.0, deadline - time.monotonic())))
             context.logger.info(f"Remote #{remote_index}: model install job {job_id} completed with status {status}")
 
         check_cancellation()
@@ -429,9 +464,16 @@ def _transfer_missing_model_to_remote(
             raise RemoteInvokeError(detail) from exc
         raise
     finally:
-        if lock_acquired:
-            transfer.shared_lock.release()
-        unregister_model_transfer(transfer_id)
+        try:
+            # A timeout or failed poll can abandon an otherwise live request.
+            # Detach it even if the generation was not explicitly cancelled.
+            # Receiver-side cancellation preserves other requests and native installation.
+            if status not in {"completed", "error", "cancelled", "canceled", "failed"}:
+                request_cancel()
+        finally:
+            if lock_acquired:
+                transfer.shared_lock.release()
+            unregister_model_transfer(transfer_id)
 
 
 def _strip_helper_nodes(graph: dict[str, Any]) -> None:

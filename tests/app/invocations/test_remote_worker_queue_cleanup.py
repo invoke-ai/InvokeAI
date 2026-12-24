@@ -2222,10 +2222,8 @@ def alternate_worker_environment(pool_environment, monkeypatch):
     )
 
 
-@pytest.mark.parametrize("failure_boundary", ["roots", "item"])
-def test_failed_last_lane_scan_recovers_without_new_submission(
-    alternate_worker_environment, monkeypatch, failure_boundary
-):
+@pytest.mark.parametrize("failure_boundary", ["roots", "item", "claim"])
+def test_failed_last_lane_recovers_without_new_submission(alternate_worker_environment, monkeypatch, failure_boundary):
     import threading
     from dataclasses import replace
 
@@ -2241,7 +2239,8 @@ def test_failed_last_lane_scan_recovers_without_new_submission(
     monkeypatch.setattr(worker_pool, "_DEFERRED_LANE_RETRY_SECONDS", 0.01)
 
     original_scan = env.queue.get_root_queue_item_ids.side_effect
-    failures_remaining = 1 if failure_boundary == "roots" else 5
+    original_transition = env.queue.transition_queue_item_if_status.side_effect
+    failures_remaining = 5 if failure_boundary == "item" else 1
 
     def scan(*args):
         nonlocal failures_remaining
@@ -2263,8 +2262,16 @@ def test_failed_last_lane_scan_recovers_without_new_submission(
             raise RuntimeError("temporary queue item lookup failure")
         return env.item
 
+    def transition(item_id, status, expected, **kwargs):
+        nonlocal failures_remaining
+        if failure_boundary == "claim" and status == "in_progress" and failures_remaining:
+            failures_remaining -= 1
+            raise RuntimeError("temporary claim write failure before commit")
+        return original_transition(item_id, status, expected, **kwargs)
+
     env.queue.get_root_queue_item_ids.side_effect = scan
     env.queue.get_queue_item.side_effect = read_item
+    env.queue.transition_queue_item_if_status.side_effect = transition
     env.queue.get_recoverable_remote_worker_item_ids = Mock(
         side_effect=lambda: [env.item.item_id] if env.item.status == "waiting" else []
     )
@@ -2280,7 +2287,7 @@ def test_failed_last_lane_scan_recovers_without_new_submission(
     monkeypatch.setattr(worker_pool, "_run_remote_job", run_job)
     try:
         assert worker_pool.schedule_remote_worker_pools([env.item.item_id], env.services)
-        assert ran.wait(5), "Parked job did not recover after the last lane's scan failed"
+        assert ran.wait(5), "Parked job did not recover after the last lane failed"
         assert failures_remaining == 0
         assert calls == [(env.item.item_id, env.first)]
         assert env.item.status == "completed"
@@ -2311,7 +2318,7 @@ def test_queue_item_scan_distinguishes_missing_items_from_read_failures(
         assert scan() == {"eligible": False, "claim": None, "defer": []}[boundary]
     else:
         with pytest.raises(
-            worker_pool._RemoteRootScanError, match=f"Could not read remote queue item {env.item.item_id}"
+            worker_pool._RemoteQueueRecoveryError, match=f"Could not read remote queue item {env.item.item_id}"
         ) as exc:
             scan()
         assert exc.value.__cause__ is error

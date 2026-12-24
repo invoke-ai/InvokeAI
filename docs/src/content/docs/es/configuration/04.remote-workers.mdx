@@ -142,7 +142,7 @@ Como alternativa, `generation_devices: auto` utiliza los dispositivos de generac
    http://192.168.1.101:9090
    ```
 
-4. Haz clic en **Done editing addresses** para validar y guardar la lista. Hasta que la instancia principal la acepte, las direcciones anteriores siguen activas. Si se rechaza el guardado, el borrador y el error permanecen en el editor; corrige las direcciones o haz clic en **Cancel**. Se normalizan los puertos HTTP/HTTPS predeterminados, pero las rutas base distinguen mayúsculas y minúsculas.
+4. Haz clic en **Done editing addresses** para validar y guardar la lista. Hasta que la instancia principal la acepte, las direcciones anteriores siguen activas. Si se rechaza el guardado, el borrador y el error permanecen en el editor; corrige las direcciones o haz clic en **Cancel**. Se normalizan los puertos HTTP/HTTPS predeterminados, pero las rutas base distinguen mayúsculas y minúsculas. Si se permiten las transferencias de modelos, el mismo editor incluye la dirección opcional de transferencia de la instancia principal. Edita ambas direcciones antes de pulsar **Done editing addresses** para guardarlas juntas. Para desactivar el renderizado distribuido no es necesario corregir las direcciones previamente aprobadas; quedan como preferencias inactivas y deben volver a estar autorizadas antes de habilitarlo.
 5. Despliega los ajustes de un worker para asignarle un nombre reconocible. Si requiere autenticación multiusuario, introduce **el nombre de usuario o correo electrónico y la contraseña de tu cuenta en ese worker** y haz clic en **Save login**.
 6. Elige un modo de **Dispatch** y envía generaciones normalmente.
 
@@ -181,6 +181,8 @@ Poner en pausa la cola de generación de la instancia principal impide que los w
 
 Remote Only requiere al menos un worker configurado y habilitado al enviar un trabajo. Si esos workers están temporalmente inaccesibles u ocupados, el trabajo espera capacidad remota en lugar de recurrir al renderizado local. La cola identifica los trabajos Remote Only en espera como **Waiting for worker**, a diferencia de los workflows que esperan un workflow invocado. Los trabajos Remote Only en espera siguen ocupando capacidad de admisión de la cola. En los trabajos Distributed, el renderizado local puede continuar aunque un worker esté desconectado o la comprobación de capacidad sea lenta. Los workflows ejecutados parcialmente en la instancia principal se reanudan allí.
 
+Los workflows que contienen **Call Saved Workflow** se ejecutan únicamente en la instancia principal en modo Distributed. Remote Only rechaza estos workflows antes de la ejecución remota: el ID de un workflow guardado no garantiza que el worker tenga la misma definición que la instancia principal. Usa el modo Distributed o desactiva el renderizado remoto para estos workflows.
+
 Los workers con varias sesiones de generación configuradas pueden ejecutar más de un elemento remoto de la cola a la vez. Por ejemplo, la instancia principal puede renderizar localmente mientras un solo worker con dos GPU ejecuta otros dos trabajos en paralelo.
 
 ![Cola con trabajos asignados a ejecución local y remota](https://github.com/user-attachments/assets/ae782491-a20d-42f9-bb36-c0b4ce555deb)
@@ -191,7 +193,7 @@ Es posible que los workers ya tengan los modelos necesarios. La transferencia au
 
 - Las transferencias utilizan un endpoint HTTP temporal protegido por un token en la instancia principal a través de la LAN; los datos del modelo no están cifrados durante la transferencia. El worker receptor instala el modelo mediante su servicio habitual de instalación de modelos.
 - El progreso y la cancelación de la transferencia se muestran mediante las notificaciones habituales de trabajos de la instancia principal.
-- Los trabajos simultáneos de una misma instancia principal que necesitan el mismo modelo en el mismo worker coordinan la transferencia para evitar descargas redundantes.
+- Los trabajos simultáneos que necesitan el mismo modelo en el mismo worker comparten una descarga, incluso si provienen de instancias principales distintas. Cancelar una generación no cancela la solicitud de otra instancia principal. La instancia principal de origen puede seguir sirviendo el modelo hasta que termine la transferencia compartida o alcance el tiempo límite configurado. Si la instancia principal de origen deja de estar disponible o vence su plazo antes de terminar la descarga, las solicitudes dependientes pueden fallar y deben reintentarse. Los registros de solicitudes finalizadas se conservan al menos 120 segundos; si el registro limitado está lleno, las nuevas solicitudes de transferencia pueden rechazarse temporalmente.
 - Otros trabajos aptos pueden continuar en los slots de generación disponibles mientras se transfiere un modelo.
 
 En Restricted mode, aprueba el host de transferencia anunciado por la principal en **cada worker receptor**. La lista de orígenes de transferencia es independiente de la lista de URL de workers. Por ejemplo:

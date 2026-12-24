@@ -177,6 +177,16 @@ def _destination_policy() -> WorkerDestinationPolicy:
     )
 
 
+_SAVED_WORKFLOW_REMOTE_ONLY_ERROR = (
+    "Call Saved Workflow requires local execution because the worker's saved workflow definition cannot be verified. "
+    "Use Distributed mode or disable remote rendering."
+)
+
+
+def _has_saved_workflow_call(nodes: dict[str, Any]) -> bool:
+    return any(invocation_type(node) == "call_saved_workflow" for node in nodes.values())
+
+
 def validate_remote_worker_batch(batch: Any) -> None:
     graph = batch.graph
 
@@ -211,6 +221,9 @@ def validate_remote_worker_graph(graph: Any) -> None:
             )
 
     helper = next(iter(helpers.values()))
+    mode = _node_value(helper, "dispatch_mode", "Distributed")
+    if mode == "Remote Only" and _has_saved_workflow_call(graph.nodes):
+        raise RemoteWorkerConfigurationError(_SAVED_WORKFLOW_REMOTE_ONLY_ERROR)
     requested_host = str(_node_value(helper, "model_transfer_host", "") or "")
     if requested_host:
         from invokeai.app.services.config.config_default import get_config
@@ -221,7 +234,6 @@ def validate_remote_worker_graph(graph: Any) -> None:
         except RemoteWorkerPolicyError as exc:
             raise RemoteWorkerConfigurationError(str(exc)) from exc
     settings = _settings_from_helper(helper)
-    mode = _node_value(helper, "dispatch_mode", "Distributed")
     if mode == "Remote Only" and (settings is None or not settings.workers):
         raise RemoteWorkerConfigurationError("Remote Only requires at least one enabled remote worker.")
     if settings is None:
@@ -242,6 +254,10 @@ def _settings_for_queue_item(queue_item: Any) -> PoolSettings | None:
     settings = _settings_from_helper(helper) if helper is not None else None
     if settings is None or not settings.workers:
         return settings
+
+    # A saved workflow ID is installation-local; never resolve it against another library.
+    if _has_saved_workflow_call(queue_item.session.graph.nodes):
+        return replace(settings, workers=())
 
     # Persisted jobs may predate the policy or an administrator's latest configuration.
     # Keep the dispatch mode even when all workers are removed; Remote Only must not run locally.
@@ -517,8 +533,8 @@ def _local_worker_reservation(services: Any, first_seen: float | None) -> tuple[
     return idle, first_seen
 
 
-class _RemoteRootScanError(RuntimeError):
-    """A persisted-root scan failed; the lane must leave a recovery wakeup."""
+class _RemoteQueueRecoveryError(RuntimeError):
+    """A persisted-root scan or claim failed; the lane must leave a recovery wakeup."""
 
 
 def _queue_item_ids(
@@ -533,7 +549,7 @@ def _queue_item_ids(
     try:
         return services.session_queue.get_root_queue_item_ids(queue_id, user_id, statuses)
     except Exception as exc:
-        raise _RemoteRootScanError("Could not read remote queue roots") from exc
+        raise _RemoteQueueRecoveryError("Could not read remote queue roots") from exc
 
 
 def _queue_item_for_scan(services: Any, item_id: int) -> Any | None:
@@ -545,7 +561,7 @@ def _queue_item_for_scan(services: Any, item_id: int) -> Any | None:
     except SessionQueueItemNotFoundError:
         return None
     except Exception as exc:
-        raise _RemoteRootScanError(f"Could not read remote queue item {item_id}") from exc
+        raise _RemoteQueueRecoveryError(f"Could not read remote queue item {item_id}") from exc
 
 
 def _cancel_revoked_remote_only_items(services: Any, queue_id: str, user_id: str) -> None:
@@ -569,6 +585,54 @@ def _status(services: Any, item_id: int) -> str:
         return "canceled"
     except Exception:
         return ""
+
+
+def _settle_unacknowledged_claim(
+    services: Any, item_id: int, *, queue_id: str, user_id: str, device: str, sequence: int
+) -> None:
+    """Settle only the exact abandoned claim, before releasing the pool's claim guard.
+
+    All remote claims for this queue and owner share one registered pool and its
+    claim guard. Native lanes never claim with a remote device label. Together
+    with the next status sequence, this identifies our write, not another lane's
+    claim or a later execution. No remote admission has been attempted yet.
+    """
+    from invokeai.app.services.session_queue.session_queue_common import SessionQueueItemNotFoundError
+
+    queue = services.session_queue
+    delay = _DEFERRED_LANE_RETRY_SECONDS
+    while not _remote_shutdown_requested(services):
+        try:
+            item = queue.get_queue_item(item_id)
+            if (
+                item.status != "in_progress"
+                or item.queue_id != queue_id
+                or item.user_id != user_id
+                or item.device != device
+                or item.status_sequence != sequence
+            ):
+                return
+            queue.transition_queue_item_if_status(
+                item_id,
+                "failed",
+                ("in_progress",),
+                queue_item=item,
+                expected_status_sequence=sequence,
+                error_type="RemoteWorkerClaimError",
+                error_message=(
+                    "Remote queue claim could not be acknowledged. No remote execution was started; retry this item."
+                ),
+                error_traceback="",
+            )
+            return
+        except SessionQueueItemNotFoundError:
+            return
+        except Exception:
+            # A read or settlement may fail too, including after settlement
+            # committed. Keep the exact ownership fence until the DB responds.
+            # Reuse this lane (no extra threads), back off, and honor shutdown.
+            time.sleep(delay)
+            delay = min(delay * 2, 2.0)
 
 
 def _claim_for_worker(
@@ -606,6 +670,9 @@ def _claim_for_worker(
 
         # Share the native claim boundary, not a second remote maintenance lock.
         # Keep graph inspection and network work outside this nonblocking guard.
+        claim_error: Exception | None = None
+        sequence = getattr(candidate, "status_sequence", None) or 0
+        device = f"remote:{job_worker.name}"
         with storage_maintenance_claim_guard(services) as allowed:
             if not allowed or _queue_is_paused(services):
                 return None
@@ -613,14 +680,26 @@ def _claim_for_worker(
             # A local lane may claim, suspend and resume the item while this lane
             # inspects it. Compare the status sequence as well as the status so
             # an old, fresh snapshot cannot claim a resumed primary session.
-            claimed = queue.transition_queue_item_if_status(
-                item_id,
-                "in_progress",
-                (candidate.status,),
-                device=f"remote:{job_worker.name}",
-                queue_item=candidate,
-                expected_status_sequence=getattr(candidate, "status_sequence", None) or 0,
+            try:
+                claimed = queue.transition_queue_item_if_status(
+                    item_id,
+                    "in_progress",
+                    (candidate.status,),
+                    device=device,
+                    queue_item=candidate,
+                    expected_status_sequence=sequence,
+                )
+            except Exception as exc:
+                claim_error = exc
+                claimed = None
+        if claim_error is not None:
+            # Release the maintenance guard before retrying database reads.
+            # The caller still holds the pool's claim guard, so another remote
+            # lane cannot acquire or abandon this same ownership transition.
+            _settle_unacknowledged_claim(
+                services, item_id, queue_id=queue_id, user_id=user_id, device=device, sequence=sequence + 1
             )
+            raise _RemoteQueueRecoveryError(f"Could not claim remote queue item {item_id}") from claim_error
         if claimed is not None:
             return claimed, settings, job_worker
     return None
@@ -818,6 +897,9 @@ def _build_remote_graph(
 
     if not isinstance(source_graph, dict) or not isinstance(source_graph.get("nodes"), dict):
         raise RemoteInvokeError("Queue item did not contain a usable executable graph")
+
+    if _has_saved_workflow_call(source_graph["nodes"]):
+        raise RemoteWorkerConfigurationError(_SAVED_WORKFLOW_REMOTE_ONLY_ERROR)
 
     remote_graph = deepcopy(source_graph)
     remote_graph["id"] = str(uuid.uuid4())
@@ -1881,15 +1963,15 @@ class _RemoteWorkerPool:
         rescan = False
         try:
             self._run_lane(worker)
-        except _RemoteRootScanError as exc:
+        except _RemoteQueueRecoveryError as exc:
             rescan = True
-            self.services.logger.warning(f"Remote Workers: {exc}; retrying persisted roots")
+            self.services.logger.warning(f"Remote Workers: {exc}; retrying eligible persisted roots")
         finally:
             with self._guard:
                 self._forget_lane_locked(lane_key, threading.current_thread())
             if rescan:
-                # A failed scan cannot supply item IDs. Retire this lane before
-                # asking the bounded scheduler to recover persisted roots.
+                # Retire the lane before asking the bounded scheduler to
+                # recover eligible persisted roots after a failed scan or claim.
                 _request_pool_rescan(self.services)
             _reclaim_idle_pool(self)
 
@@ -2382,6 +2464,7 @@ def ensure_remote_worker_pool(services: Any, item_id: int, *, worker_key: str | 
         if settings.mode == "Remote Only" and item.status in {"pending", "waiting"}:
             helper = _helper_for_queue_item(item)
             submitted = _settings_from_helper(helper) if helper is not None else None
+            saved_workflow_call = _has_saved_workflow_call(item.session.graph.nodes)
             disabled = False
             try:
                 _destination_policy()
@@ -2389,7 +2472,7 @@ def ensure_remote_worker_pool(services: Any, item_id: int, *, worker_key: str | 
                 disabled = True
             if (
                 submitted is not None
-                and (submitted.workers or disabled)
+                and (submitted.workers or disabled or saved_workflow_call)
                 and getattr(item, "root_item_id", None) in (None, item.item_id)
             ):
                 services.session_queue.transition_queue_item_if_status(
@@ -2400,6 +2483,8 @@ def ensure_remote_worker_pool(services: Any, item_id: int, *, worker_key: str | 
                     error_message=(
                         "Remote Workers are disabled by the administrator."
                         if disabled
+                        else _SAVED_WORKFLOW_REMOTE_ONLY_ERROR
+                        if saved_workflow_call
                         else "All configured Remote Worker destinations are no longer authorized by the administrator."
                     ),
                     error_traceback="",
@@ -2589,7 +2674,7 @@ def _defer_worker_lanes(
 
 
 def _request_pool_rescan(services: Any) -> None:
-    """Recover a failed lane scan without needing another submission or thread per lane."""
+    """Recover a failed lane scan or claim without another submission or thread per lane."""
     queue = services.session_queue
     with _POOL_LOCK:
         if _remote_shutdown_requested(services):

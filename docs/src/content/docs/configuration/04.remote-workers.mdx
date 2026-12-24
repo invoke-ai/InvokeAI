@@ -142,7 +142,7 @@ Alternatively, `generation_devices: auto` uses the available CUDA generation dev
    http://192.168.1.101:9090
    ```
 
-4. Click **Done editing addresses** to validate and save the list. Until the primary accepts it, the previous addresses remain active. A rejected save leaves the draft and an error in the editor; correct it or click **Cancel**. Default HTTP/HTTPS ports are normalized, while base paths remain case-sensitive.
+4. Click **Done editing addresses** to validate and save the list. Until the primary accepts it, the previous addresses remain active. A rejected save leaves the draft and an error in the editor; correct it or click **Cancel**. Default HTTP/HTTPS ports are normalized, while base paths remain case-sensitive. If model transfers are permitted, the same editor includes the optional primary transfer host. Edit both addresses before clicking **Done editing addresses** to save them together. Turning distributed rendering off does not require repairing previously approved addresses; they remain inactive preferences and must be authorized again before rendering is enabled.
 5. Expand a worker's settings to give it a recognizable name, and, if that worker requires multi-user authentication, enter **your account's username or email and password on that worker** and click **Save login**.
 6. Choose a **Dispatch** mode and submit generations normally.
 
@@ -181,6 +181,8 @@ Pausing the primary's generation queue prevents both local and remote workers fr
 
 Remote Only requires at least one configured and enabled worker when submitting a job. If those workers are temporarily unavailable or busy, the job waits for remote capacity instead of falling back to local rendering. The Queue labels parked Remote Only jobs **Waiting for worker**, separately from a workflow waiting on a called workflow. Parked jobs still count against queue admission capacity. For Distributed jobs, local rendering can continue even when a worker is offline or capacity discovery is slow. Workflows already partly executed on the primary resume there.
 
+Workflows containing **Call Saved Workflow** execute only on the primary in Distributed mode. Remote Only rejects these workflows before remote execution: a saved workflow ID does not establish that the worker has the same definition as the primary. Use Distributed mode or disable remote rendering for these workflows.
+
 Workers with multiple configured generation sessions can execute more than one remote queue item at a time. For example, a primary may render locally while a single worker with two GPUs runs two other jobs in parallel.
 
 ![Queue displaying jobs assigned to local and remote execution](https://github.com/user-attachments/assets/ae782491-a20d-42f9-bb36-c0b4ce555deb)
@@ -191,7 +193,7 @@ Workers may already have the required models installed. Automatic model transfer
 
 - Transfers use a temporary, token-protected HTTP endpoint on the primary over the LAN; model data is not encrypted in transit. The receiving worker installs the model using its normal model installation service.
 - Transfer progress and cancellation are surfaced through the primary's normal job notifications.
-- Concurrent jobs from the same primary needing the same model on the same worker coordinate the transfer to avoid redundant downloads.
+- Concurrent jobs needing the same model on the same worker share one download, including requests from separate primary instances. Canceling one generation does not cancel another primary's request. The originating primary may keep serving the model until the shared transfer finishes or reaches its configured deadline. If the originating primary becomes unavailable or its deadline expires before the download finishes, dependent requests can fail and must be retried. Completed request records are retained for at least 120 seconds; new transfer requests can be rejected temporarily when the bounded registry is full.
 - Other eligible work can proceed on available generation slots while a model transfer is in progress.
 
 In Restricted mode, approve the primary's advertised transfer host on **each receiving worker**. The transfer source allowlist is separate from the worker URL allowlist. For example:

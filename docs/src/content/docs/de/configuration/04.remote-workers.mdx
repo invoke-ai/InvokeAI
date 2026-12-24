@@ -142,7 +142,7 @@ Alternativ verwendet `generation_devices: auto` die verfügbaren CUDA-Generierun
    http://192.168.1.101:9090
    ```
 
-4. Klicken Sie auf **Done editing addresses**, um die Liste zu prüfen und zu speichern. Bis die primäre Instanz sie bestätigt, bleiben die bisherigen Adressen aktiv. Wird das Speichern abgelehnt, bleiben der Entwurf und eine Fehlermeldung im Editor sichtbar. Korrigieren Sie die Adressen oder klicken Sie auf **Cancel**. HTTP/HTTPS-Standardports werden normalisiert; bei Basispfaden bleibt die Groß- und Kleinschreibung relevant.
+4. Klicken Sie auf **Done editing addresses**, um die Liste zu prüfen und zu speichern. Bis die primäre Instanz sie bestätigt, bleiben die bisherigen Adressen aktiv. Wird das Speichern abgelehnt, bleiben der Entwurf und eine Fehlermeldung im Editor sichtbar. Korrigieren Sie die Adressen oder klicken Sie auf **Cancel**. HTTP/HTTPS-Standardports werden normalisiert; bei Basispfaden bleibt die Groß- und Kleinschreibung relevant. Sind Modellübertragungen erlaubt, enthält derselbe Editor auch die optionale Transferadresse der primären Instanz. Ändern Sie beide Adressen vor **Done editing addresses**, um sie gemeinsam zu speichern. Zum Ausschalten des verteilten Renderings müssen zuvor genehmigte Adressen nicht korrigiert werden; sie bleiben inaktive Einstellungen und müssen vor der erneuten Aktivierung genehmigt sein.
 5. Klappen Sie die Einstellungen eines Workers auf, um ihm einen leicht erkennbaren Namen zu geben. Falls der Worker eine Mehrbenutzerauthentifizierung erfordert, geben Sie **den Benutzernamen oder die E-Mail-Adresse und das Passwort Ihres Kontos auf diesem Worker** ein und klicken Sie auf **Save login**.
 6. Wählen Sie einen **Dispatch**-Modus und reichen Sie Generierungen wie gewohnt ein.
 
@@ -181,6 +181,8 @@ Wenn Sie die Generierungswarteschlange der primären Instanz pausieren, können 
 
 Remote Only erfordert beim Einreichen eines Auftrags mindestens einen konfigurierten und aktivierten Worker. Sind diese Worker vorübergehend nicht erreichbar oder ausgelastet, wartet der Auftrag auf Remote-Kapazität, statt auf lokales Rendern auszuweichen. Die Queue kennzeichnet wartende Remote-Only-Aufträge mit **Waiting for worker**, im Unterschied zu einem Workflow, der auf einen aufgerufenen Workflow wartet. Wartende Remote-Only-Aufträge zählen weiterhin zur Kapazitätsgrenze der Warteschlange. Bei Distributed-Aufträgen kann das lokale Rendern auch dann fortgesetzt werden, wenn ein Worker offline ist oder die Kapazitätsabfrage lange dauert. Bereits auf der primären Instanz teilweise ausgeführte Workflows werden dort fortgesetzt.
 
+Workflows mit **Call Saved Workflow** werden im Modus Distributed ausschließlich auf der primären Instanz ausgeführt. Remote Only lehnt diese Workflows vor der Remote-Ausführung ab: Die ID eines gespeicherten Workflows stellt nicht sicher, dass der Worker dieselbe Definition wie die primäre Instanz besitzt. Verwenden Sie für diese Workflows den Modus Distributed oder deaktivieren Sie das Remote-Rendern.
+
 Worker mit mehreren konfigurierten Generierungssitzungen können mehr als einen Remote-Warteschlangeneintrag gleichzeitig ausführen. Beispielsweise kann die primäre Instanz lokal rendern, während ein einzelner Worker mit zwei GPUs zwei weitere Aufträge parallel verarbeitet.
 
 ![Warteschlange mit Aufträgen zur lokalen und Remote-Ausführung](https://github.com/user-attachments/assets/ae782491-a20d-42f9-bb36-c0b4ce555deb)
@@ -191,7 +193,7 @@ Die benötigten Modelle können bereits auf den Workern installiert sein. Automa
 
 - Die Übertragung erfolgt über das LAN über einen temporären, durch ein Token geschützten HTTP-Endpunkt der primären Instanz; die Modelldaten sind während der Übertragung nicht verschlüsselt. Der empfangende Worker installiert das Modell über seinen normalen Modellinstallationsdienst.
 - Übertragungsfortschritt und Abbruch werden über die normalen Auftragsbenachrichtigungen der primären Instanz angezeigt.
-- Gleichzeitige Aufträge derselben primären Instanz, die dasselbe Modell auf demselben Worker benötigen, koordinieren die Übertragung, um redundante Downloads zu vermeiden.
+- Gleichzeitige Aufträge, die dasselbe Modell auf demselben Worker benötigen, nutzen einen gemeinsamen Download, auch bei Anfragen von verschiedenen primären Instanzen. Der Abbruch einer Generierung bricht nicht die Anfrage einer anderen primären Instanz ab. Die ursprüngliche primäre Instanz kann das Modell weiter bereitstellen, bis die gemeinsame Übertragung abgeschlossen ist oder ihr konfiguriertes Zeitlimit erreicht. Fällt die ursprüngliche primäre Instanz aus oder läuft ihr Zeitlimit vor Abschluss des Downloads ab, können abhängige Anfragen fehlschlagen und müssen erneut versucht werden. Abgeschlossene Anfragen werden mindestens 120 Sekunden gespeichert; bei voller begrenzter Registrierung können neue Transferanfragen vorübergehend abgelehnt werden.
 - Andere geeignete Aufträge können während einer Modellübertragung auf verfügbaren Generierungsplätzen weiterlaufen.
 
 Im Restricted mode muss **jeder empfangende Worker** den angekündigten Übertragungshost der primären Instanz erlauben. Die Liste der Übertragungsquellen ist von der Worker-URL-Liste getrennt. Beispiel:

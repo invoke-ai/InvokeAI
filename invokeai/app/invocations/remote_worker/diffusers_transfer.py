@@ -50,6 +50,8 @@ _JOBS: dict[int, dict[str, Any]] = {}
 _CANCEL_EVENTS: dict[int, threading.Event] = {}
 _ACTIVE_HASHES: dict[str, int] = {}
 _NEXT_JOB_ID = 0
+_MAX_JOB_RECORDS = 256
+_TERMINAL_JOB_RETENTION_SECONDS = 120.0
 
 
 def _sha256_file(
@@ -372,10 +374,24 @@ def _set_job(job_id: int, **updates: Any) -> None:
         _JOBS[job_id].update(updates)
 
 
+def _has_followers_locked(job_id: int) -> bool:
+    return any(job.get("_source_id") == job_id for job in _JOBS.values())
+
+
+def _job_snapshot_locked(job_id: int) -> dict[str, Any]:
+    source_id = _JOBS[job_id].get("_source_id", job_id)
+    source = _JOBS[source_id]
+    snapshot = {key: value for key, value in source.items() if not key.startswith("_")}
+    snapshot["id"] = job_id
+    if source_id == job_id and source.get("_source_cancelled") and _has_followers_locked(job_id):
+        # The original primary still supplies the bytes, even after its own generation is cancelled.
+        snapshot["source_needed"] = True
+    return snapshot
+
+
 def get_directory_install_job(job_id: int) -> dict[str, Any] | None:
     with _JOB_LOCK:
-        current = _JOBS.get(job_id)
-        return dict(current) if current is not None else None
+        return _job_snapshot_locked(job_id) if job_id in _JOBS else None
 
 
 class DirectoryTransferCancelled(Exception):
@@ -388,18 +404,63 @@ def _check_cancel(job_id: int) -> None:
 
 
 def cancel_directory_install_job(job_id: int) -> dict[str, Any] | None:
-    """Request cooperative cancellation; the worker owns scratch cleanup."""
+    """Cancel this request, stopping the shared download only when nobody needs it."""
     with _JOB_LOCK:
         job = _JOBS.get(job_id)
         if job is None:
             return None
-        if job["status"] in {"completed", "cancelled", "error"}:
-            return dict(job)
-        cancel_event = _CANCEL_EVENTS.get(job_id)
+        snapshot = _job_snapshot_locked(job_id)
+        if snapshot["status"] in {"completed", "cancelled", "error"}:
+            return snapshot
+        source_id = job.get("_source_id", job_id)
+        cancel_event = _CANCEL_EVENTS.get(source_id)
         if cancel_event is None:
-            return dict(job)
-        cancel_event.set()
-        return dict(job)
+            return snapshot
+        source = _JOBS[source_id]
+        if source_id == job_id:
+            source["_source_cancelled"] = True
+        else:
+            # Detach this request without changing the source job or other requests.
+            snapshot.update(status="cancelled", error=None)
+            _JOBS[job_id] = {**snapshot, "_terminal_at": time.monotonic()}
+        if source.get("_source_cancelled") and not _has_followers_locked(source_id):
+            cancel_event.set()
+        return _job_snapshot_locked(job_id)
+
+
+def _finish_job_locked(job_id: int, model_hash: str) -> None:
+    # Materialize terminal results for followers before releasing the source reservation.
+    terminal_at = time.monotonic()
+    for request_id, job in list(_JOBS.items()):
+        if job.get("_source_id") == job_id:
+            _JOBS[request_id] = {**_job_snapshot_locked(request_id), "_terminal_at": terminal_at}
+    _JOBS[job_id].pop("_source_cancelled", None)
+    _JOBS[job_id]["_terminal_at"] = terminal_at
+    if _ACTIVE_HASHES.get(model_hash) == job_id:
+        _ACTIVE_HASHES.pop(model_hash, None)
+    _CANCEL_EVENTS.pop(job_id, None)
+
+
+def _reserve_job_id_locked() -> int:
+    global _NEXT_JOB_ID
+    if len(_JOBS) >= _MAX_JOB_RECORDS:
+        expired_before = time.monotonic() - _TERMINAL_JOB_RETENTION_SECONDS
+        for old_id, job in list(_JOBS.items()):
+            # Protect active work and freshly published results, including
+            # detached followers. Apply backpressure rather than lose a result
+            # before a primary has a chance to poll it.
+            if (
+                old_id not in _CANCEL_EVENTS
+                and "_source_id" not in job
+                and job.get("_terminal_at", float("inf")) <= expired_before
+            ):
+                _JOBS.pop(old_id)
+                if len(_JOBS) < _MAX_JOB_RECORDS:
+                    break
+        if len(_JOBS) >= _MAX_JOB_RECORDS:
+            raise ValueError("Too many simultaneous model transfer requests")
+    _NEXT_JOB_ID += 1
+    return _NEXT_JOB_ID
 
 
 def _transfer_destination(base_url: str, config: Any) -> WorkerDestination:
@@ -561,9 +622,7 @@ def _run_install(
                 # lease so another request can never observe a live status with no
                 # cancellation handle.
                 _JOBS[job_id].update(status="cancelled", error=None)
-            if _ACTIVE_HASHES.get(model_hash) == job_id:
-                _ACTIVE_HASHES.pop(model_hash, None)
-            _CANCEL_EVENTS.pop(job_id, None)
+            _finish_job_locked(job_id, model_hash)
 
 
 def _check_storage_budget(models_path: Path, incoming_bytes: int) -> None:
@@ -589,7 +648,6 @@ def _check_storage_budget(models_path: Path, incoming_bytes: int) -> None:
 
 def start_directory_install(manifest: dict[str, Any], services: Any) -> dict[str, Any]:
     """Schedule the complete transfer; never block an API request on a large download."""
-    global _NEXT_JOB_ID
     kind = manifest.get("kind", "directory")
     if kind not in ("file", "directory"):
         raise ValueError("Invalid model transfer kind")
@@ -608,14 +666,15 @@ def start_directory_install(manifest: dict[str, Any], services: Any) -> dict[str
                 raise ValueError("Previous transfer cancellation is still being cleaned up; retry shortly")
             if _JOBS[active_id].get("kind", "directory") != kind:
                 raise ValueError("An incompatible model transfer is already active")
-            return dict(_JOBS[active_id])
+            job_id = _reserve_job_id_locked()
+            _JOBS[job_id] = {"_source_id": active_id}
+            return _job_snapshot_locked(job_id)
         if len(_ACTIVE_HASHES) >= 8:
             raise ValueError("Too many simultaneous directory transfers")
         # Serialize the free-space check and job registration. Existing shared
         # transfers were returned above, so they consume no second reservation.
         _check_storage_budget(Path(services.configuration.models_path), validated[4])
-        _NEXT_JOB_ID += 1
-        job_id = _NEXT_JOB_ID
+        job_id = _reserve_job_id_locked()
         _JOBS[job_id] = {
             "id": job_id,
             "kind": kind,
@@ -626,12 +685,6 @@ def start_directory_install(manifest: dict[str, Any], services: Any) -> dict[str
         }
         _CANCEL_EVENTS[job_id] = threading.Event()
         _ACTIVE_HASHES[model_hash] = job_id
-        if len(_JOBS) > 256:
-            for old_id in list(_JOBS):
-                if old_id not in _ACTIVE_HASHES.values() and old_id != job_id:
-                    _JOBS.pop(old_id)
-                    if len(_JOBS) <= 128:
-                        break
     try:
         threading.Thread(
             target=_run_install,
@@ -641,13 +694,11 @@ def start_directory_install(manifest: dict[str, Any], services: Any) -> dict[str
             name=f"irw-model-transfer-{job_id}",
         ).start()
     except Exception:
-        # A concurrent request may already have received this job ID. Keep
-        # its terminal record, but release the reservation so retries work.
+        # Concurrent followers may already be polling. Publish the same terminal
+        # error to every live request, then release the reservation.
         # Do not put exception details (potentially including secrets) in it.
         with _JOB_LOCK:
             _JOBS[job_id].update(status="error", error="Could not start model transfer job")
-            if _ACTIVE_HASHES.get(model_hash) == job_id:
-                _ACTIVE_HASHES.pop(model_hash, None)
-            _CANCEL_EVENTS.pop(job_id, None)
+            _finish_job_locked(job_id, model_hash)
         services.logger.error(f"Remote model transfer job {job_id}: could not start transfer thread")
     return get_directory_install_job(job_id) or {"id": job_id, "status": "waiting"}

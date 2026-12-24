@@ -31,6 +31,7 @@ from invokeai.app.util.remote_worker_security import (
     RemoteWorkersDisabledError,
     WorkerDestination,
     WorkerDestinationPolicy,
+    canonical_worker_url,
     require_remote_model_transfer_enabled,
     require_remote_workers_enabled,
 )
@@ -151,22 +152,44 @@ def put_remote_worker_settings(
     current_user: CurrentUserOrDefault,
     body: RemoteWorkersSettings,
 ) -> RemoteWorkersSettings:
-    from invokeai.app.invocations.remote_worker.credential_vault import RemoteWorkerStorageLimitError, save_settings
+    from invokeai.app.invocations.remote_worker.credential_vault import (
+        RemoteWorkerStorageLimitError,
+        get_saved_settings,
+        save_settings,
+    )
+    from invokeai.app.util.remote_worker_security import resolve_model_transfer_host
 
     try:
-        from invokeai.app.util.remote_worker_security import resolve_model_transfer_host
-
         config = get_config()
+        # Disabled preferences may retain previously saved addresses for repair, but
+        # must not introduce new unauthorized destinations. Enabling always revalidates.
+        saved = get_saved_settings(current_user.user_id) if not body.enabled else None
+        previous = RemoteWorkersSettings.model_validate(saved) if saved is not None else RemoteWorkersSettings()
         if not config.remote_worker_auto_transfer_enabled:
-            # A stale, now-hidden override cannot prevent disabling distributed rendering.
-            # Never persist an override while transfers are administratively disabled.
             body = body.model_copy(update={"model_transfer_host": ""})
         elif body.model_transfer_host:
-            resolve_model_transfer_host(body.model_transfer_host, config.remote_worker_model_transfer_host)
+            try:
+                resolve_model_transfer_host(body.model_transfer_host, config.remote_worker_model_transfer_host)
+            except RemoteWorkerPolicyError:
+                if body.enabled or body.model_transfer_host != previous.model_transfer_host:
+                    raise
         policy = _destination_policy()
+        previous_urls = set()
+        for url in re.split(r"[,;\n\r]+", previous.worker_urls):
+            if url.strip():
+                try:
+                    previous_urls.add(canonical_worker_url(url))
+                except RemoteWorkerPolicyError:
+                    # Legacy malformed addresses are never accepted as a valid identity.
+                    continue
         for url in re.split(r"[,;\n\r]+", body.worker_urls):
             if url.strip():
-                policy.authorize(url.strip())
+                canonical = canonical_worker_url(url)
+                try:
+                    policy.authorize(canonical)
+                except RemoteWorkerPolicyError:
+                    if body.enabled or canonical not in previous_urls:
+                        raise
     except RemoteWorkerPolicyError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     try:

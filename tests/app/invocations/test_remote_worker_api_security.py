@@ -184,3 +184,50 @@ def test_settings_discard_obsolete_host_when_transfers_disabled(worker_config, e
         api.get_remote_worker_settings(owner).model_dump(exclude={"admin_auto_transfer_enabled"})
         == expected.model_dump()
     )
+
+
+def test_settings_can_disable_and_repair_both_revoked_destinations(worker_config):
+    owner = SimpleNamespace(user_id="alice")
+    old_url = "http://192.168.1.100:9090/Invoke"
+    new_url = "http://192.168.1.101:9090/Invoke"
+    old_host = "192.168.1.200"
+    new_host = "192.168.1.201"
+    worker_config.remote_workers_enabled = True
+    worker_config.remote_worker_auto_transfer_enabled = True
+    worker_config.remote_worker_model_transfer_host = old_host
+    original = api.RemoteWorkersSettings(enabled=True, workerUrls=old_url, modelTransferHost=old_host)
+    assert api.put_remote_worker_settings(owner, original) == original
+
+    worker_config.remote_worker_allowed_urls = [new_url]
+    worker_config.remote_worker_model_transfer_host = new_host
+    # Neither partially repaired configuration is authorized for execution.
+    for patch in ({"worker_urls": new_url}, {"model_transfer_host": new_host}):
+        with pytest.raises(HTTPException) as error:
+            api.put_remote_worker_settings(owner, original.model_copy(update=patch))
+        assert error.value.status_code == 422
+
+    disabled = original.model_copy(update={"enabled": False})
+    assert api.put_remote_worker_settings(owner, disabled) == disabled
+    assert (
+        api.get_remote_worker_settings(owner).model_dump(exclude={"admin_auto_transfer_enabled"})
+        == disabled.model_dump()
+    )
+    # Retaining an inactive historical preference must not authorize a new one,
+    # nor let another account adopt those revoked addresses.
+    for account, body in (
+        (owner, original),
+        (owner, disabled.model_copy(update={"worker_urls": "http://192.168.1.102:9090"})),
+        (owner, disabled.model_copy(update={"model_transfer_host": "192.168.1.202"})),
+        (SimpleNamespace(user_id="bob"), disabled),
+    ):
+        with pytest.raises(HTTPException) as error:
+            api.put_remote_worker_settings(account, body)
+        assert error.value.status_code == 422
+    assert not credential_vault.get_saved_settings("bob")
+
+    repaired = original.model_copy(update={"worker_urls": new_url, "model_transfer_host": new_host})
+    assert api.put_remote_worker_settings(owner, repaired) == repaired
+    assert (
+        api.get_remote_worker_settings(owner).model_dump(exclude={"admin_auto_transfer_enabled"})
+        == repaired.model_dump()
+    )

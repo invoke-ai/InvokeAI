@@ -82,7 +82,7 @@ describe('Remote Workers credential lifecycle', () => {
     }
   });
 
-  it('retains a rejected address draft and only changes active workers after Done succeeds', async () => {
+  it('retains rejected address drafts and repairs both revoked destinations in one save', async () => {
     const response = await fetch('/locales/de.json');
     expect(response.ok).toBe(true);
     const locale = (await response.json()) as {
@@ -93,19 +93,26 @@ describe('Remote Workers credential lifecycle', () => {
     await i18n.init({ lng: 'de', fallbackLng: false, resources: { de: { translation: locale } } });
     mocks.translate.mockImplementation((key) => i18n.t(key));
     let savedUrls = workerUrl;
-    let rejectSave = true;
+    let savedHost = '192.168.1.200';
+    const approvedHost = '192.168.1.201';
     const writes = () => mocks.apiFetchJson.mock.calls.filter(([, init]) => init?.method === 'PUT');
     mocks.apiFetchJson.mockReset().mockImplementation((path: string, init?: RequestInit) => {
       if (path === '/api/v1/remote_workers/settings') {
         if (init?.method === 'PUT') {
-          if (rejectSave) {
+          const settings = JSON.parse(String(init.body));
+          if (settings.workerUrls !== 'https://worker.test/A' || settings.modelTransferHost !== approvedHost) {
             return Promise.reject(new ApiError(JSON.stringify({ detail: 'Address not authorized' }), 422));
           }
-          const settings = JSON.parse(String(init.body));
           savedUrls = settings.workerUrls;
+          savedHost = settings.modelTransferHost;
           return Promise.resolve(settings);
         }
-        return Promise.resolve({ enabled: true, workerUrls: savedUrls });
+        return Promise.resolve({
+          enabled: true,
+          workerUrls: savedUrls,
+          modelTransferHost: savedHost,
+          adminAutoTransferEnabled: true,
+        });
       }
       if (path.startsWith('/api/v1/remote_workers/status?')) {
         return Promise.resolve({ status: 'online' });
@@ -124,6 +131,7 @@ describe('Remote Workers credential lifecycle', () => {
       );
     const editor = () =>
       host.querySelector<HTMLTextAreaElement>('textarea[aria-label="widgets.remoteWorkers.workers.urlsLabel"]');
+    const transferHost = page.getByRole('textbox', { name: i18n.t('widgets.remoteWorkers.modelTransfer.hostLabel') });
     try {
       await act(async () => {
         accountLifecycle.activate('remote-worker-address-editor');
@@ -155,11 +163,21 @@ describe('Remote Workers credential lifecycle', () => {
       await expect.poll(() => host.querySelector('[role="alert"]')?.textContent).toBe(german.saveError);
       expect(editor()?.value).toBe(draft);
       expect(getRemoteWorkersSettings().workerUrls).toBe(workerUrl);
-      rejectSave = false;
+      await expect.element(transferHost).toHaveValue(savedHost);
+      await act(() => userEvent.fill(transferHost, approvedHost));
+      expect(getRemoteWorkersSettings().modelTransferHost).toBe(savedHost);
+      expect(writes()).toHaveLength(1);
       await act(() => userEvent.click(button('doneEditingAddresses')!));
       await expect.poll(editor).toBeNull();
-      expect(getRemoteWorkersSettings().workerUrls).toBe('https://worker.test/A');
+      expect(getRemoteWorkersSettings()).toMatchObject({
+        workerUrls: 'https://worker.test/A',
+        modelTransferHost: approvedHost,
+      });
       expect(writes()).toHaveLength(2);
+      expect(JSON.parse(String(writes()[1]?.[1]?.body))).toMatchObject({
+        workerUrls: 'https://worker.test/A',
+        modelTransferHost: approvedHost,
+      });
     } finally {
       mocks.translate.mockImplementation((key) => key);
       await act(() => root.unmount());
@@ -256,7 +274,7 @@ describe('Remote Workers credential lifecycle', () => {
         await userEvent.selectOptions(dispatch, 'remote_only');
         await userEvent.fill(email, 'worker@example.test');
         await userEvent.fill(password, 'test-password');
-        await userEvent.click(page.getByText('widgets.remoteWorkers.modelTransfer.advanced', { exact: true }));
+        await userEvent.click(page.getByRole('button', { name: 'widgets.remoteWorkers.workers.editAddresses' }));
       });
       const transferHost = page.getByRole('textbox', { name: 'widgets.remoteWorkers.modelTransfer.hostLabel' });
       await act(() => userEvent.fill(transferHost, '192.168.1.200'));

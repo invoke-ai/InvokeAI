@@ -41,10 +41,6 @@ const handleKeepCopiesChange = (details: { checked: boolean }): void => {
   setRemoteWorkersSettings({ keepRemoteCopies: details.checked });
 };
 
-const handleTransferHostChange = (event: ChangeEvent<HTMLInputElement>): void => {
-  setRemoteWorkersSettings({ modelTransferHost: event.target.value });
-};
-
 interface CredentialStatus {
   saved: boolean;
   email: string | null;
@@ -347,11 +343,19 @@ const WorkerAuthRow = ({ enabled, slot, url }: { enabled: boolean; slot: number;
   );
 };
 
-const WorkerAddressEditor = ({ workerUrls }: { workerUrls: string }) => {
+const WorkerAddressEditor = ({
+  workerUrls,
+  modelTransferHost,
+  autoTransferAvailable,
+}: {
+  workerUrls: string;
+  modelTransferHost: string;
+  autoTransferAvailable: boolean;
+}) => {
   const { t } = useTranslation();
   const available = remoteWorkersAvailabilityStore.useSelector((state) => state.status === 'enabled');
   const [owner] = useState(captureAccountScope);
-  const [draft, setDraft] = useState<string | null>(null);
+  const [draft, setDraft] = useState<{ workerUrls: string; modelTransferHost: string } | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
@@ -360,14 +364,14 @@ const WorkerAddressEditor = ({ workerUrls }: { workerUrls: string }) => {
       return;
     }
     if (draft === null) {
-      setDraft(workerUrls);
+      setDraft({ workerUrls, modelTransferHost });
       setError('');
       return;
     }
     setSaving(true);
     setError('');
     try {
-      await saveRemoteWorkerAddresses(draft);
+      await saveRemoteWorkerAddresses(draft.workerUrls, autoTransferAvailable ? draft.modelTransferHost : undefined);
       if (isAccountScopeCurrent(owner)) {
         setDraft(null);
       }
@@ -384,7 +388,7 @@ const WorkerAddressEditor = ({ workerUrls }: { workerUrls: string }) => {
         setSaving(false);
       }
     }
-  }, [draft, owner, t, workerUrls]);
+  }, [autoTransferAvailable, draft, modelTransferHost, owner, t, workerUrls]);
 
   const handleCancel = useCallback(() => {
     setDraft(null);
@@ -392,7 +396,14 @@ const WorkerAddressEditor = ({ workerUrls }: { workerUrls: string }) => {
   }, []);
 
   const handleDraftChange = useCallback((event: ChangeEvent<HTMLTextAreaElement>) => {
-    setDraft(event.target.value);
+    const workerUrls = event.target.value;
+    setDraft((current) => (current === null ? null : { ...current, workerUrls }));
+    setError('');
+  }, []);
+
+  const handleHostDraftChange = useCallback((event: ChangeEvent<HTMLInputElement>) => {
+    const modelTransferHost = event.target.value;
+    setDraft((current) => (current === null ? null : { ...current, modelTransferHost }));
     setError('');
   }, []);
 
@@ -426,8 +437,25 @@ const WorkerAddressEditor = ({ workerUrls }: { workerUrls: string }) => {
             placeholder={'http://192.168.1.100:9090\nhttp://192.168.1.101:9090'}
             resize="vertical"
             rows={3}
-            value={draft}
+            value={draft.workerUrls}
           />
+          {autoTransferAvailable ? (
+            <Stack gap="1">
+              <Text fontSize="sm" fontWeight="medium">
+                {t('widgets.remoteWorkers.modelTransfer.hostLabel')}
+              </Text>
+              <Input
+                aria-invalid={Boolean(error)}
+                aria-label={t('widgets.remoteWorkers.modelTransfer.hostLabel')}
+                disabled={saving}
+                fontFamily="mono"
+                onChange={handleHostDraftChange}
+                placeholder={t('widgets.remoteWorkers.modelTransfer.hostPlaceholder')}
+                size="sm"
+                value={draft.modelTransferHost}
+              />
+            </Stack>
+          ) : null}
           {error ? (
             <Text color="fg.error" fontSize="xs" role="alert">
               {error}
@@ -449,12 +477,8 @@ export const RemoteWorkersWidgetView = (_props: WidgetViewProps) => {
   );
   const urls = useMemo(() => getRemoteWorkerUrls(settings.workerUrls), [settings.workerUrls]);
   const accountEpoch = captureAccountScope().epoch;
-  const [showAdvanced, setShowAdvanced] = useState(false);
 
   useMountEffect(watchRemoteWorkerHealth);
-  const handleAdvancedChange = useCallback((details: { checked: boolean }) => {
-    setShowAdvanced(details.checked);
-  }, []);
 
   return (
     <Stack gap="5" p="3">
@@ -527,7 +551,12 @@ export const RemoteWorkersWidgetView = (_props: WidgetViewProps) => {
               ))}
             </Stack>
           )}
-          <WorkerAddressEditor key={accountEpoch} workerUrls={settings.workerUrls} />
+          <WorkerAddressEditor
+            autoTransferAvailable={autoTransferAvailable}
+            key={accountEpoch}
+            modelTransferHost={settings.modelTransferHost}
+            workerUrls={settings.workerUrls}
+          />
           <Text color="fg.muted" fontSize="xs">
             {t('widgets.remoteWorkers.workers.statusHelp')}
           </Text>
@@ -563,30 +592,14 @@ export const RemoteWorkersWidgetView = (_props: WidgetViewProps) => {
               <Switch.Label>{t('widgets.remoteWorkers.modelTransfer.transferMissing')}</Switch.Label>
             </Switch.Root>
             {settings.autoTransferMissingModels ? (
-              <>
-                <Switch.Root checked={showAdvanced} onCheckedChange={handleAdvancedChange}>
-                  <Switch.HiddenInput />
-                  <Switch.Control>
-                    <Switch.Thumb />
-                  </Switch.Control>
-                  <Switch.Label>{t('widgets.remoteWorkers.modelTransfer.advanced')}</Switch.Label>
-                </Switch.Root>
-                {showAdvanced ? (
-                  <Stack gap="1">
-                    <Text fontSize="sm" fontWeight="medium">
-                      {t('widgets.remoteWorkers.modelTransfer.hostLabel')}
-                    </Text>
-                    <Input
-                      aria-label={t('widgets.remoteWorkers.modelTransfer.hostLabel')}
-                      fontFamily="mono"
-                      onChange={handleTransferHostChange}
-                      placeholder={t('widgets.remoteWorkers.modelTransfer.hostPlaceholder')}
-                      size="sm"
-                      value={settings.modelTransferHost}
-                    />
-                  </Stack>
-                ) : null}
-              </>
+              <Stack gap="1">
+                <Text fontSize="sm" fontWeight="medium">
+                  {t('widgets.remoteWorkers.modelTransfer.hostLabel')}
+                </Text>
+                <Text color="fg.muted" fontSize="xs" overflowWrap="anywhere">
+                  {settings.modelTransferHost || t('widgets.remoteWorkers.modelTransfer.hostPlaceholder')}
+                </Text>
+              </Stack>
             ) : null}
           </Stack>
         </Box>

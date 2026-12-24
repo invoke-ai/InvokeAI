@@ -74,9 +74,12 @@ def test_shared_install_does_not_consume_second_reservation(storage):
     services, usage, factory = storage
     first = receiver.start_directory_install(request(), services)
     usage.return_value.free = 0
-    assert receiver.start_directory_install(request(), services) == first
+    second = receiver.start_directory_install(request(), services)
+    assert second["id"] != first["id"]
+    assert second == {**first, "id": second["id"]}
     usage.assert_called_once()
     factory.assert_called_once()
+    assert len(receiver._ACTIVE_HASHES) == len(receiver._CANCEL_EVENTS) == 1
 
 
 def test_cancelled_job_retains_reservation_until_cleanup(storage):
@@ -127,3 +130,61 @@ def test_aggregate_payload_ceiling_independent_of_disk_space(storage, monkeypatc
     with pytest.raises(ValueError, match="Aggregate model transfer size limit"):
         receiver.start_directory_install(request("other"), services)
     factory.assert_called_once()
+
+
+def test_shared_requests_are_bounded_without_evicting_live_jobs(storage, monkeypatch):
+    services, _, factory = storage
+    monkeypatch.setattr(receiver, "_MAX_JOB_RECORDS", 3)
+    clock = [1000.0]
+    monkeypatch.setattr(receiver, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    source, first, second = [receiver.start_directory_install(request(), services)["id"] for _ in range(3)]
+    with pytest.raises(ValueError, match="Too many simultaneous model transfer requests"):
+        receiver.start_directory_install(request(), services)
+    assert all(receiver.get_directory_install_job(job)["status"] == "waiting" for job in (source, first, second))
+    receiver.cancel_directory_install_job(first)
+    with pytest.raises(ValueError, match="Too many simultaneous model transfer requests"):
+        receiver.start_directory_install(request(), services)
+    assert receiver.get_directory_install_job(first)["status"] == "cancelled"
+    clock[0] += receiver._TERMINAL_JOB_RETENTION_SECONDS
+    third = receiver.start_directory_install(request(), services)["id"]
+    assert third not in {source, first, second}
+    assert receiver.get_directory_install_job(first) is None
+    assert all(receiver.get_directory_install_job(job)["status"] == "waiting" for job in (source, second, third))
+    factory.assert_called_once()
+
+
+def test_shared_terminal_results_survive_registry_pressure(storage, monkeypatch):
+    services, _, _ = storage
+    monkeypatch.setattr(receiver, "_MAX_JOB_RECORDS", 2)
+    clock = [1000.0]
+    monkeypatch.setattr(receiver, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    source, follower = [receiver.start_directory_install(request(), services)["id"] for _ in range(2)]
+    with receiver._JOB_LOCK:
+        receiver._JOBS[source].update(status="completed", model_key="installed")
+        receiver._finish_job_locked(source, "hash")
+    with pytest.raises(ValueError, match="Too many simultaneous model transfer requests"):
+        receiver.start_directory_install(request("other"), services)
+    assert receiver.get_directory_install_job(follower)["model_key"] == "installed"
+    assert receiver.get_directory_install_job(source)["status"] == "completed"
+    clock[0] += receiver._TERMINAL_JOB_RETENTION_SECONDS
+    receiver.start_directory_install(request("other"), services)
+    assert len(receiver._JOBS) == 2
+    assert not receiver.get_directory_install_job(source)
+    assert receiver.get_directory_install_job(follower)["status"] == "completed"
+
+
+def test_thread_start_failure_settles_concurrent_follower(storage):
+    services, _, factory = storage
+    followers = []
+
+    def fail_after_join():
+        followers.append(receiver.start_directory_install(request(), services)["id"])
+        raise RuntimeError("startup failed")
+
+    factory.return_value.start.side_effect = fail_after_join
+    first = receiver.start_directory_install(request(), services)
+    [follower] = followers
+    assert follower != first["id"]
+    assert first["status"] == "error"
+    assert receiver.get_directory_install_job(follower) == {**first, "id": follower}
+    assert not receiver._ACTIVE_HASHES and not receiver._CANCEL_EVENTS

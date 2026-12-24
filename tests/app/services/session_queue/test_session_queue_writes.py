@@ -2537,3 +2537,183 @@ def test_disabled_native_child_admission_uses_pending_count_only(
     child = admit_child()
     assert child.status == "pending"
     assert queue.get_admission_backlog_count(QUEUE) == 1
+
+
+@pytest.mark.usefixtures("approved_remote_worker")
+@pytest.mark.parametrize("committed", [False, True])
+def test_remote_claim_recovery_respects_persisted_status(
+    queue: SessionQueue, monkeypatch: pytest.MonkeyPatch, committed: bool
+) -> None:
+    from unittest.mock import Mock
+
+    from invokeai.app.invocations.remote_worker import worker_pool
+
+    monkeypatch.setattr(worker_pool, "schedule_remote_worker_pools", Mock())
+    [item_id] = asyncio.run(queue.enqueue_batch(QUEUE, _remote_worker_batch("Remote Only"), False, "alice")).item_ids
+    assert queue.transition_queue_item_if_status(item_id, "waiting", ("pending",)) is not None
+    sequence = queue.get_queue_item(item_id).status_sequence
+    worker = WorkerSpec(url="http://remote-worker.test:9090", name="Remote 1", slot=1)
+    services = SimpleNamespace(session_queue=queue)
+    original_transition = SessionQueueQueries.guarded_transition
+
+    settlement_failures = 2
+
+    def lose_claim(self, item_id, status, expected_statuses, **kwargs):
+        nonlocal settlement_failures
+        if status == "failed":
+            if settlement_failures:
+                settlement_failures -= 1
+                raise RuntimeError("settlement temporarily unavailable")
+            return original_transition(self, item_id, status, expected_statuses, **kwargs)
+        if committed:
+            # The real write commits, but its result is lost before reaching the lane.
+            assert original_transition(self, item_id, status, expected_statuses, **kwargs) is not None
+        raise RuntimeError("claim write unavailable")
+
+    def claim():
+        return _claim_for_worker(services, queue_id=QUEUE, user_id="alice", worker=worker, excluded=set())
+
+    with monkeypatch.context() as patch:
+        patch.setattr(SessionQueueQueries, "guarded_transition", lose_claim)
+        with pytest.raises(worker_pool._RemoteQueueRecoveryError, match=f"Could not claim remote queue item {item_id}"):
+            claim()
+
+    persisted = queue.get_queue_item(item_id)
+    recoverable_ids = queue.get_recoverable_remote_worker_item_ids()
+    if committed:
+        assert persisted.status == "failed"
+        assert persisted.status_sequence == sequence + 2
+        assert persisted.error_type == "RemoteWorkerClaimError"
+        assert "No remote execution was started" in persisted.error_message
+        assert settlement_failures == 0
+        assert item_id not in recoverable_ids
+        assert claim() is None
+    else:
+        assert persisted.status == "waiting"
+        assert persisted.status_sequence == sequence
+        assert item_id in recoverable_ids
+        recovered = claim()
+        assert recovered is not None and recovered[0].item_id == item_id
+
+    # Never acquire the same committed ownership transition again.
+    assert claim() is None
+    assert queue.get_queue_item(item_id).status_sequence == sequence + (2 if committed else 1)
+    if not committed:
+        queue.cancel_queue_item(item_id)
+
+
+@pytest.mark.usefixtures("approved_remote_worker")
+def test_distributed_saved_workflow_call_uses_native_local_claim(
+    queue: SessionQueue, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from unittest.mock import Mock
+
+    from invokeai.app.invocations.remote_worker import worker_pool
+
+    monkeypatch.setattr(worker_pool, "schedule_remote_worker_pools", Mock())
+    batch = _remote_worker_batch("Distributed")
+    batch.graph.add_node(CallSavedWorkflowInvocation(id="call", workflow_id="primary-saved-workflow"))
+    [item_id] = asyncio.run(queue.enqueue_batch(QUEUE, batch, False, "alice")).item_ids
+    services = SimpleNamespace(session_queue=queue)
+    worker = WorkerSpec(url="http://remote-worker.test:9090", name="Remote 1", slot=1)
+
+    assert not worker_pool.ensure_remote_worker_pool(services, item_id)
+    assert not worker_pool._has_eligible_item(services, queue_id=QUEUE, user_id="alice", worker=worker)
+    assert _claim_for_worker(services, queue_id=QUEUE, user_id="alice", worker=worker, excluded=set()) is None
+    item = queue.get_queue_item(item_id)
+    settings = worker_pool._settings_from_helper(worker_pool._helper_for_queue_item(item))
+    assert settings is not None and settings.workers
+    # Even a stale dispatch snapshot must not send this graph to another library.
+    with pytest.raises(
+        worker_pool.RemoteWorkerConfigurationError, match="Call Saved Workflow requires local execution"
+    ):
+        worker_pool._build_remote_graph(item, settings, services)
+
+    claimed = queue.dequeue(device="cuda:0")
+    assert claimed is not None and claimed.item_id == item_id and claimed.device == "cuda:0"
+    assert claimed.session.graph.get_node("call").workflow_id == "primary-saved-workflow"
+
+
+@pytest.mark.usefixtures("approved_remote_worker")
+def test_remote_only_saved_workflow_call_rejected_before_admission(
+    queue: SessionQueue, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from unittest.mock import Mock
+
+    from invokeai.app.invocations.remote_worker import worker_pool
+
+    schedule = Mock()
+    monkeypatch.setattr(worker_pool, "schedule_remote_worker_pools", schedule)
+    batch = _remote_worker_batch("Remote Only")
+    batch.graph.add_node(CallSavedWorkflowInvocation(id="call", workflow_id="primary-saved-workflow"))
+    with pytest.raises(
+        worker_pool.RemoteWorkerConfigurationError, match="Call Saved Workflow requires local execution"
+    ):
+        asyncio.run(queue.enqueue_batch(QUEUE, batch, False, "alice"))
+    assert queue.get_admission_backlog_count(QUEUE) == 0
+    assert queue.dequeue(device="cuda:0") is None
+    schedule.assert_not_called()
+
+
+@pytest.mark.usefixtures("approved_remote_worker")
+@pytest.mark.parametrize("status", ["pending", "waiting", "requeued"])
+def test_persisted_remote_only_saved_workflow_call_releases_capacity(
+    database: Database, events: TestEventService, accounts: None, monkeypatch: pytest.MonkeyPatch, status: str
+) -> None:
+    from unittest.mock import Mock
+
+    from invokeai.app.invocations.remote_worker import worker_pool
+
+    monkeypatch.setattr(worker_pool, "schedule_remote_worker_pools", Mock())
+    queue = _service(database, events, max_queue_size=1, remote_workers_enabled=True)
+    batch = _remote_worker_batch("Remote Only")
+    [item_id] = asyncio.run(queue.enqueue_batch(QUEUE, batch, False, "alice")).item_ids
+    if status == "requeued":
+        assert queue.transition_queue_item_if_status(item_id, "in_progress", ("pending",), device="remote:Remote 1")
+        assert queue.transition_queue_item_if_status(item_id, "waiting", ("in_progress",))
+    elif status == "waiting":
+        assert queue.transition_queue_item_if_status(item_id, "waiting", ("pending",))
+    # Model an older persisted submission without bypassing the current admission check.
+    batch.graph.add_node(CallSavedWorkflowInvocation(id="call", workflow_id="primary-saved-workflow"))
+    session = GraphExecutionState(graph=batch.graph)
+    with database.begin(write=True) as conn:
+        conn.execute(
+            update(session_queue)
+            .where(session_queue.c.item_id == item_id)
+            .values(
+                session_id=session.id, session=json.dumps(dump_execution_state(session), default=to_jsonable_python)
+            )
+        )
+    assert queue.get_admission_backlog_count(QUEUE) == 1
+    services = SimpleNamespace(session_queue=queue)
+    worker = WorkerSpec(url="http://remote-worker.test:9090", name="Remote 1", slot=1)
+    assert _claim_for_worker(services, queue_id=QUEUE, user_id="alice", worker=worker, excluded=set()) is None
+    assert not worker_pool.ensure_remote_worker_pool(services, item_id)
+    item = queue.get_queue_item(item_id)
+    assert item.status == "failed"
+    assert item.error_type == "RemoteWorkerConfigurationError"
+    assert "Call Saved Workflow requires local execution" in item.error_message
+    assert queue.get_admission_backlog_count(QUEUE) == 0
+    assert not queue.retry_items_by_id(QUEUE, [item_id]).retried_items
+    [local_id] = asyncio.run(queue.enqueue_batch(QUEUE, _batch(), False, "alice")).item_ids
+    claimed = queue.dequeue(device="cuda:0")
+    assert claimed is not None and claimed.item_id == local_id
+
+
+def test_saved_workflow_call_admission_unchanged_with_remote_workers_disabled(
+    database: Database, events: TestEventService, accounts: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from unittest.mock import Mock
+
+    from invokeai.app.invocations.remote_worker import worker_pool
+
+    schedule = Mock(side_effect=AssertionError("Disabled native submission entered remote runtime"))
+    monkeypatch.setattr(worker_pool, "schedule_remote_worker_pools", schedule)
+    queue = _service(database, events, remote_workers_enabled=False)
+    graph = Graph()
+    graph.add_node(CallSavedWorkflowInvocation(id="call", workflow_id="primary-saved-workflow"))
+    [item_id] = asyncio.run(queue.enqueue_batch(QUEUE, Batch(graph=graph), False, "alice")).item_ids
+    claimed = queue.dequeue(device="cuda:0")
+    assert claimed is not None and claimed.item_id == item_id
+    assert claimed.session.graph.get_node("call").workflow_id == "primary-saved-workflow"
+    schedule.assert_not_called()

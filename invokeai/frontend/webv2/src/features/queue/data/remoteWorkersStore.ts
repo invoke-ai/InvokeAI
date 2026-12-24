@@ -147,11 +147,15 @@ const isAdminDisabled = (error: unknown): boolean =>
 let loadedEpoch: number | null = null;
 // The last server-acknowledged settings are distinct from optimistic preference edits.
 let confirmedSettings = makeDefaultSettings();
-type SettingsPatch = Partial<Omit<RemoteWorkersSettings, 'workerUrls'>> & { workerUrls?: never };
+type SettingsPatch = Partial<Omit<RemoteWorkersSettings, 'workerUrls' | 'modelTransferHost'>> & {
+  workerUrls?: never;
+  modelTransferHost?: never;
+};
 let pendingBeforeLoad: SettingsPatch = {};
 type AddressSave = {
   owner: AccountScope;
   workerUrls: string;
+  modelTransferHost: string | undefined;
   resolve: () => void;
   reject: (error: unknown) => void;
 };
@@ -205,11 +209,16 @@ const acceptBootstrapDisabled = (owner: AccountScope): boolean => {
 };
 
 // Addresses are committed only on acknowledgement. Other settings retain their existing debounced writes.
-const withAddresses = (settings: RemoteWorkersSettings, workerUrls: string): RemoteWorkersSettings => {
+const withAddresses = (
+  settings: RemoteWorkersSettings,
+  workerUrls: string,
+  modelTransferHost = settings.modelTransferHost
+): RemoteWorkersSettings => {
   const urls = new Set(getRemoteWorkerUrls(workerUrls));
   return {
     ...settings,
     workerUrls,
+    modelTransferHost,
     workerNames: Object.fromEntries(Object.entries(settings.workerNames).filter(([url]) => urls.has(url))),
     disabledWorkerUrls: settings.disabledWorkerUrls.filter((url) => urls.has(url)),
   };
@@ -221,14 +230,20 @@ const flushPendingSave = (): void => {
     return;
   }
   let pending = pendingSave;
+  const includesPreferences = pending !== undefined;
   pendingSave = undefined;
-  if (!pending && pendingAddress) {
+  if (pendingAddress) {
     const address = pendingAddress;
     pendingAddress = undefined;
+    // Validate both address fields and any unsent preferences in one replacement PUT.
     pending = {
       owner: address.owner,
       revision: ++settingsRevision,
-      settings: withAddresses(remoteWorkersStore.getSnapshot(), address.workerUrls),
+      settings: withAddresses(
+        pending?.settings ?? remoteWorkersStore.getSnapshot(),
+        address.workerUrls,
+        address.modelTransferHost
+      ),
       address,
     };
   }
@@ -278,12 +293,12 @@ const flushPendingSave = (): void => {
         }
       }
       if (saving.address) {
-        const { workerUrls } = saving.settings;
+        const { workerUrls, modelTransferHost } = confirmedSettings;
         // Rebase edits made while validation was in flight, so their next PUT cannot restore old addresses.
         if (pendingSave) {
-          pendingSave.settings = withAddresses(pendingSave.settings, workerUrls);
+          pendingSave.settings = withAddresses(pendingSave.settings, workerUrls, modelTransferHost);
         }
-        next = withAddresses(next, workerUrls);
+        next = withAddresses(next, workerUrls, modelTransferHost);
       }
       if (next !== remoteWorkersStore.getSnapshot()) {
         remoteWorkersStore.setSnapshot(next);
@@ -299,7 +314,7 @@ const flushPendingSave = (): void => {
           // A failed response may have committed on the server. Do not let invocation preparation
           // treat the optimistic snapshot as a confirmed baseline while reconciliation is pending.
           loadedEpoch = null;
-          if (!saving.address) {
+          if (includesPreferences) {
             remoteWorkersSettingsSaveErrorStore.setSnapshot({ failed: true });
           }
         }
@@ -459,7 +474,7 @@ export const setRemoteWorkersSettings = (patch: SettingsPatch): void => {
 };
 
 /** Validate and persist an address edit without exposing an unacknowledged draft to dispatch. */
-export const saveRemoteWorkerAddresses = async (raw: string): Promise<void> => {
+export const saveRemoteWorkerAddresses = async (raw: string, modelTransferHost?: string): Promise<void> => {
   const owner = captureAccountScope();
   const urls = splitWorkerUrls(raw).map(canonicalWorkerUrl);
   if (urls.some((url) => url === undefined)) {
@@ -475,7 +490,7 @@ export const saveRemoteWorkerAddresses = async (raw: string): Promise<void> => {
     throw new RemoteWorkerAddressError('widgets.remoteWorkers.workers.addressSaveUnavailable');
   }
   return new Promise<void>((resolve, reject) => {
-    pendingAddress = { owner, workerUrls: [...new Set(urls)].join('\n'), resolve, reject };
+    pendingAddress = { owner, workerUrls: [...new Set(urls)].join('\n'), modelTransferHost, resolve, reject };
     if (saveTimer !== undefined) {
       globalThis.clearTimeout(saveTimer);
       saveTimer = undefined;
