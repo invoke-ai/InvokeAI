@@ -36,6 +36,12 @@ from invokeai.backend.model_manager.taxonomy import (
 )
 from invokeai.backend.patches.lora_conversions.flux2_lora_constants import flux2_lora_variant
 from invokeai.backend.patches.lora_conversions.flux3_lora_constants import has_flux3_lora_keys
+from invokeai.backend.patches.lora_conversions.ideogram4_lora_constants import ideogram4_lora_refusal
+from invokeai.backend.patches.lora_conversions.ideogram46_lora_constants import (
+    ideogram46_lora_refusal,
+    ideogram46_lora_target,
+    names_ideogram46,
+)
 from invokeai.backend.patches.lora_conversions.krea2_lora_constants import (
     has_complete_lokr_layer,
     has_complete_lora_pair,
@@ -53,6 +59,7 @@ from invokeai.backend.patches.lora_conversions.minimax_h3_lora_constants import 
     minimax_h3_lora_target,
     names_minimax_h3_image,
 )
+from invokeai.backend.patches.lora_conversions.peft_adapter_utils import peft_scale
 from invokeai.backend.patches.lora_conversions.sd3_lora_constants import sd3_lora_variant
 from invokeai.backend.patches.lora_conversions.wan_lora_constants import detect_wan_lora_variant
 
@@ -119,11 +126,15 @@ def _recognize(mod: ModelOnDisk, weight_file: Path | None = None) -> LoRARecogni
 
 
 def _raise_unless_recognized_as(
-    config_class: type[Config_Base], recognition: LoRARecognition | None, decided_base: BaseModelType | None = None
+    config_class: type[Config_Base],
+    recognition: LoRARecognition | None,
+    override_fields: dict[str, Any],
+    decided_base: BaseModelType | None = None,
 ) -> None:
     """Raise unless the recognition is this config class's family and base. Only the owning family's classes raise
     its refusal, so a file another family owns is no match for them. `decided_base` replaces the family's verdict
-    where the config knows more than the file's content, as the H3 configs do from the file name."""
+    where the config knows more than the file's content, as the H3 configs do from the file name. A final refusal is
+    raised once: by the config of the base the request names, else by the config of the family's first base."""
     model_type = config_class.model_fields["type"].default
     base = config_class.model_fields["base"].default
     family = lora_family_for(model_type, base)
@@ -133,7 +144,10 @@ def _raise_unless_recognized_as(
         raise NotAMatchError(f"model does not match {family.name} LoRA heuristics{owner}")
     verdict = recognition.verdict
     if isinstance(verdict, LoRARefusal):
-        if verdict.final:
+        # The refusal is the family's, said once. With an explicit base the other bases' configs are no match for the
+        # request already, so the named base's config must say it, or the file ends as Unknown.
+        explicit = override_fields.get("base")
+        if verdict.final and (base is family.bases[0] if explicit is None else base is BaseModelType(explicit)):
             raise InvalidMatchError(verdict.reason)
         raise NotAMatchError(verdict.reason)
     if (decided_base or verdict) is not base:
@@ -217,7 +231,7 @@ class LoRA_LyCORIS_Config_Base(LoRA_Config_Base):
     def from_model_on_disk(cls, mod: ModelOnDisk, override_fields: dict[str, Any]) -> Self:
         raise_if_not_file(mod)
         raise_for_override_fields(cls, override_fields)
-        _raise_unless_recognized_as(cls, _recognize(mod))
+        _raise_unless_recognized_as(cls, _recognize(mod), override_fields)
         return cls(**override_fields)
 
 
@@ -247,7 +261,7 @@ class LoRA_LyCORIS_Flux2_Config(LoRA_LyCORIS_Config_Base, Config_Base):
     def from_model_on_disk(cls, mod: ModelOnDisk, override_fields: dict[str, Any]) -> Self:
         raise_if_not_file(mod)
         raise_for_override_fields(cls, override_fields)
-        _raise_unless_recognized_as(cls, _recognize(mod))
+        _raise_unless_recognized_as(cls, _recognize(mod), override_fields)
         override_fields.setdefault("variant", flux2_lora_variant(mod.load_state_dict()))
         return cls(**override_fields)
 
@@ -290,7 +304,7 @@ class LoRA_LyCORIS_Krea2_Config(LoRA_LyCORIS_Config_Base, Config_Base):
             ):
                 return cls(**override_fields)
 
-        _raise_unless_recognized_as(cls, _recognize(mod))
+        _raise_unless_recognized_as(cls, _recognize(mod), override_fields)
         return cls(**override_fields)
 
 
@@ -469,7 +483,7 @@ def _raise_unless_minimax_h3_lora_for(
         and not isinstance(recognition.verdict, LoRARefusal)
     ):
         decided = _minimax_h3_lora_base(mod, override_fields, recognition)
-    _raise_unless_recognized_as(config_class, recognition, decided)
+    _raise_unless_recognized_as(config_class, recognition, override_fields, decided)
 
 
 class LoRA_LyCORIS_LTX2_Config(LoRA_LyCORIS_Config_Base, Config_Base):
@@ -500,6 +514,74 @@ class LoRA_LyCORIS_ErnieImage_Config(LoRA_LyCORIS_Config_Base, Config_Base):
     base: Literal[BaseModelType.ErnieImage] = Field(default=BaseModelType.ErnieImage)
 
 
+def _ideogram_lora_base(
+    mod: ModelOnDisk, override_fields: dict[str, Any], recognition: LoRARecognition
+) -> BaseModelType:
+    """The Ideogram base a LoRA of the shared layout is for. Both configs ask, so exactly one claims each file.
+
+    An explicit base wins; then what the file itself says (a 4.6-only module, its header); then its file name, folder
+    or install source; then the family's verdict, which is Ideogram 4 -- the base every LoRA of this layout registered
+    before 4.6 was -- also for a file only 4.6 could apply (a LoKR over split projections), which the Ideogram 4 config
+    then refuses (`_raise_unless_ideogram_lora_for`).
+    """
+    if (explicit := override_fields.get("base")) is not None:
+        return BaseModelType(explicit)
+    probe = recognition.probe
+    if ideogram46_lora_target(probe.keys, probe.metadata) or any(
+        names_ideogram46(c) for c in name_components(mod, override_fields)
+    ):
+        return BaseModelType.Ideogram46
+    assert isinstance(recognition.verdict, BaseModelType)
+    return recognition.verdict
+
+
+def _raise_unless_ideogram_lora_for(
+    config_class: type[Config_Base], mod: ModelOnDisk, override_fields: dict[str, Any], weight_file: Path | None = None
+) -> None:
+    recognition = _recognize(mod, weight_file)
+    decided = None
+    if (
+        recognition is not None
+        and recognition.family is lora_family_for(ModelType.LoRA, config_class.model_fields["base"].default)
+        and not isinstance(recognition.verdict, LoRARefusal)
+    ):
+        decided = _ideogram_lora_base(mod, override_fields, recognition)
+    named = override_fields.get("base")
+    if (
+        named is not None
+        and decided is None
+        and recognition is not None
+        and recognition.family is lora_family_for(ModelType.LoRA, config_class.model_fields["base"].default)
+        and isinstance(recognition.verdict, LoRARefusal)
+        and recognition.verdict.final
+        and BaseModelType(named) is config_class.model_fields["base"].default
+    ):
+        # The family's refusal is worded for the base it judged the file as; the config the request names says it
+        # for its own base.
+        is_named_46 = BaseModelType(named) is BaseModelType.Ideogram46
+        reason = (ideogram46_lora_refusal if is_named_46 else ideogram4_lora_refusal)(recognition.probe.state_dict)
+        if reason is not None:
+            raise InvalidMatchError(f"Ideogram {'4.6' if is_named_46 else '4'} LoRA cannot be applied: {reason}")
+    _raise_unless_recognized_as(config_class, recognition, override_fields, decided)
+    # The claiming config holds the file to its own base's refusals: a name can make a file 4.6's that the family's
+    # content verdict (which cannot see names) judged as Ideogram 4's, and the refusal belongs at install, not at the
+    # first generation.
+    assert recognition is not None and decided is not None
+    is_46 = decided is BaseModelType.Ideogram46
+    refusal = (ideogram46_lora_refusal if is_46 else ideogram4_lora_refusal)(recognition.probe.state_dict)
+    if refusal is not None:
+        hint = ""
+        if not is_46 and ideogram46_lora_refusal(recognition.probe.state_dict) is None:
+            hint = " A file meant for Ideogram 4.6 installs as such when its file name or header names that model."
+        raise InvalidMatchError(f"Ideogram {'4.6' if is_46 else '4'} LoRA cannot be applied: {refusal}{hint}")
+    if is_46:
+        # A header the conversion would refuse at generation (an adapter that is not a LoRA, a per-module rank).
+        try:
+            peft_scale(recognition.probe.metadata, family="Ideogram 4.6")
+        except ValueError as error:
+            raise InvalidMatchError(str(error)) from None
+
+
 class LoRA_LyCORIS_Ideogram4_Config(LoRA_LyCORIS_Config_Base, Config_Base):
     """Model config for Ideogram 4 LoRA models (single file; PEFT, kohya-style or LoKR tensors).
 
@@ -507,9 +589,35 @@ class LoRA_LyCORIS_Ideogram4_Config(LoRA_LyCORIS_Config_Base, Config_Base):
     `feed_forward.w1..3`, `adaln_modulation`) or diffusers' split ones behind a container prefix. Z-Image uses the
     same block names, so the match also needs a patched weight at one of Ideogram 4's widths; see
     `ideogram4_lora_constants`.
+
+    Ideogram 4.6 LoRAs use the same names and widths: this config takes every file that is not one of those, see
+    `_ideogram_lora_base`.
     """
 
     base: Literal[BaseModelType.Ideogram4] = Field(default=BaseModelType.Ideogram4)
+
+    @classmethod
+    def from_model_on_disk(cls, mod: ModelOnDisk, override_fields: dict[str, Any]) -> Self:
+        raise_if_not_file(mod)
+        raise_for_override_fields(cls, override_fields)
+        _raise_unless_ideogram_lora_for(cls, mod, override_fields)
+        return cls(**override_fields)
+
+
+class LoRA_LyCORIS_Ideogram46_Config(LoRA_LyCORIS_Config_Base, Config_Base):
+    """Model config for Ideogram 4.6 LoRA models: the layout of `LoRA_LyCORIS_Ideogram4_Config` on 4.6's transformer.
+
+    The file says it is for 4.6 in its tensors (`ref_latent_proj`) or header, or only in its name.
+    """
+
+    base: Literal[BaseModelType.Ideogram46] = Field(default=BaseModelType.Ideogram46)
+
+    @classmethod
+    def from_model_on_disk(cls, mod: ModelOnDisk, override_fields: dict[str, Any]) -> Self:
+        raise_if_not_file(mod)
+        raise_for_override_fields(cls, override_fields)
+        _raise_unless_ideogram_lora_for(cls, mod, override_fields)
+        return cls(**override_fields)
 
 
 class LoRA_LyCORIS_SD3_Config(LoRA_LyCORIS_Config_Base, Config_Base):
@@ -527,7 +635,7 @@ class LoRA_LyCORIS_SD3_Config(LoRA_LyCORIS_Config_Base, Config_Base):
     def from_model_on_disk(cls, mod: ModelOnDisk, override_fields: dict[str, Any]) -> Self:
         raise_if_not_file(mod)
         raise_for_override_fields(cls, override_fields)
-        _raise_unless_recognized_as(cls, _recognize(mod))
+        _raise_unless_recognized_as(cls, _recognize(mod), override_fields)
         # Into the config, not the caller's dict: the factory hands the same fields to every candidate.
         variant = override_fields.get("variant") or sd3_lora_variant(mod.load_state_dict())
         return cls(**{**override_fields, "variant": variant})
@@ -550,7 +658,7 @@ class ControlLoRA_LyCORIS_FLUX_Config(ControlAdapter_Config_Base, Config_Base):
     def from_model_on_disk(cls, mod: ModelOnDisk, override_fields: dict[str, Any]) -> Self:
         raise_if_not_file(mod)
         raise_for_override_fields(cls, override_fields)
-        _raise_unless_recognized_as(cls, _recognize(mod))
+        _raise_unless_recognized_as(cls, _recognize(mod), override_fields)
         return cls(**override_fields)
 
 
@@ -567,7 +675,7 @@ class ControlLoRA_LyCORIS_Krea2_Config(ControlAdapter_Config_Base, Config_Base):
     def from_model_on_disk(cls, mod: ModelOnDisk, override_fields: dict[str, Any]) -> Self:
         raise_if_not_file(mod)
         raise_for_override_fields(cls, override_fields)
-        _raise_unless_recognized_as(cls, _recognize(mod))
+        _raise_unless_recognized_as(cls, _recognize(mod), override_fields)
         return cls(**override_fields)
 
 
@@ -590,7 +698,7 @@ class LoRA_Diffusers_Config_Base(LoRA_Config_Base):
     def from_model_on_disk(cls, mod: ModelOnDisk, override_fields: dict[str, Any]) -> Self:
         raise_if_not_dir(mod)
         raise_for_override_fields(cls, override_fields)
-        _raise_unless_recognized_as(cls, _recognize(mod, _diffusers_weight_file(mod)))
+        _raise_unless_recognized_as(cls, _recognize(mod, _diffusers_weight_file(mod)), override_fields)
         return cls(**override_fields)
 
 
@@ -621,7 +729,7 @@ class LoRA_Diffusers_Flux2_Config(LoRA_Diffusers_Config_Base, Config_Base):
         raise_if_not_dir(mod)
         raise_for_override_fields(cls, override_fields)
         weight_file = _diffusers_weight_file(mod)
-        _raise_unless_recognized_as(cls, _recognize(mod, weight_file))
+        _raise_unless_recognized_as(cls, _recognize(mod, weight_file), override_fields)
         override_fields.setdefault("variant", flux2_lora_variant(mod.load_state_dict(weight_file)))
         return cls(**override_fields)
 
@@ -640,7 +748,7 @@ class LoRA_Diffusers_SD3_Config(LoRA_Diffusers_Config_Base, Config_Base):
         raise_if_not_dir(mod)
         raise_for_override_fields(cls, override_fields)
         weight_file = _diffusers_weight_file(mod)
-        _raise_unless_recognized_as(cls, _recognize(mod, weight_file))
+        _raise_unless_recognized_as(cls, _recognize(mod, weight_file), override_fields)
         # Into the config, not the caller's dict: the factory hands the same fields to every candidate.
         variant = override_fields.get("variant") or sd3_lora_variant(mod.load_state_dict(weight_file))
         return cls(**{**override_fields, "variant": variant})
@@ -665,9 +773,30 @@ class LoRA_Diffusers_MossImage_Config(LoRA_Diffusers_Config_Base, Config_Base):
 class LoRA_Diffusers_Ideogram4_Config(LoRA_Diffusers_Config_Base, Config_Base):
     """Model config for an Ideogram 4 LoRA saved as a diffusers folder (`pytorch_lora_weights.safetensors`), as a
     repository-id install of a diffusers trainer's output leaves it. The file is held to what
-    `LoRA_LyCORIS_Ideogram4_Config` holds a single file to."""
+    `LoRA_LyCORIS_Ideogram4_Config` holds a single file to; one that says it is for 4.6 is not this config's."""
 
     base: Literal[BaseModelType.Ideogram4] = Field(default=BaseModelType.Ideogram4)
+
+    @classmethod
+    def from_model_on_disk(cls, mod: ModelOnDisk, override_fields: dict[str, Any]) -> Self:
+        raise_if_not_dir(mod)
+        raise_for_override_fields(cls, override_fields)
+        _raise_unless_ideogram_lora_for(cls, mod, override_fields, _diffusers_weight_file(mod))
+        return cls(**override_fields)
+
+
+class LoRA_Diffusers_Ideogram46_Config(LoRA_Diffusers_Config_Base, Config_Base):
+    """Model config for an Ideogram 4.6 LoRA saved as a diffusers folder, as `train_dreambooth_lora_ideogram4_6.py`
+    leaves it. The file is held to what `LoRA_LyCORIS_Ideogram46_Config` holds a single file to."""
+
+    base: Literal[BaseModelType.Ideogram46] = Field(default=BaseModelType.Ideogram46)
+
+    @classmethod
+    def from_model_on_disk(cls, mod: ModelOnDisk, override_fields: dict[str, Any]) -> Self:
+        raise_if_not_dir(mod)
+        raise_for_override_fields(cls, override_fields)
+        _raise_unless_ideogram_lora_for(cls, mod, override_fields, _diffusers_weight_file(mod))
+        return cls(**override_fields)
 
 
 class LoRA_Diffusers_ZImage_Config(LoRA_Diffusers_Config_Base, Config_Base):

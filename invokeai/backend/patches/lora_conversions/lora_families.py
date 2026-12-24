@@ -48,6 +48,10 @@ from invokeai.backend.patches.lora_conversions.ideogram4_lora_constants import (
     patches_ideogram4_width,
     split_ideogram4_lora_key,
 )
+from invokeai.backend.patches.lora_conversions.ideogram46_lora_constants import (
+    ideogram46_lora_refusal,
+    ideogram46_lora_target,
+)
 from invokeai.backend.patches.lora_conversions.krea2_lora_constants import (
     has_complete_lokr_layer,
     has_complete_lora_pair,
@@ -260,10 +264,22 @@ def _judge_ideogram4(p: LoRAProbe) -> BaseModelType | LoRARefusal:
     # A transformer checkpoint carries the same module names, but only `.weight`/`.bias` tensors.
     if not any(split_ideogram4_lora_key(k) is not None for k in p.keys):
         return LoRARefusal("model has Ideogram 4 module names but no LoRA tensors")
-    refusal = ideogram4_lora_refusal(p.state_dict)
-    if refusal is not None:
-        return LoRARefusal(f"Ideogram 4 LoRA cannot be applied: {refusal}", final=True)
-    return BaseModelType.Ideogram4
+    # The two models share every module name and width, so only what the file says tells them apart. A file that says
+    # nothing is Ideogram 4 -- every LoRA of this layout registered before 4.6 existed stays valid. The model config
+    # may still read the file's name, and then holds the file to that base's own refusals
+    # (`_raise_unless_ideogram_lora_for`).
+    refusal46 = ideogram46_lora_refusal(p.state_dict)
+    if ideogram46_lora_target(p.keys, p.metadata):
+        if refusal46 is not None:
+            return LoRARefusal(f"Ideogram 4.6 LoRA cannot be applied: {refusal46}", final=True)
+        return _peft_scale_refusal(p.metadata, "Ideogram 4.6") or BaseModelType.Ideogram46
+    refusal4 = ideogram4_lora_refusal(p.state_dict)
+    if refusal4 is None or refusal46 is None:
+        # A file only 4.6 could apply (a LoKR over split projections) is no 4.6 LoRA until the file, its name or the
+        # request says so: diffusers' Ideogram 4 transformer has the same split names, and 7.0.x refused it. The
+        # Ideogram 4 config refuses it (`_raise_unless_ideogram_lora_for`); a 4.6 name or an explicit base claims it.
+        return BaseModelType.Ideogram4
+    return LoRARefusal(f"Ideogram 4 LoRA cannot be applied: {refusal4}", final=True)
 
 
 def _judge_sd3(p: LoRAProbe) -> BaseModelType | LoRARefusal:
@@ -537,6 +553,13 @@ def _convert_ernie_image(state_dict: dict[str, torch.Tensor], load: LoRALoad) ->
 
 
 def _convert_ideogram4(state_dict: dict[str, torch.Tensor], load: LoRALoad) -> "ModelPatchRaw":
+    if load.base is BaseModelType.Ideogram46:
+        from invokeai.backend.patches.lora_conversions.ideogram46_lora_conversion_utils import (
+            lora_model_from_ideogram46_state_dict,
+        )
+
+        # The header is passed for the 4.6 base only: Ideogram 4 ignores a diffusers file's `lora_alpha` (fixed apart).
+        return lora_model_from_ideogram46_state_dict(state_dict=state_dict, metadata=load.read_metadata())
     from invokeai.backend.patches.lora_conversions.ideogram4_lora_conversion_utils import (
         lora_model_from_ideogram4_state_dict,
     )
@@ -681,7 +704,7 @@ LORA_FAMILIES: tuple[LoRAFamily, ...] = (
     LoRAFamily(
         "Ideogram 4",
         ModelType.LoRA,
-        (BaseModelType.Ideogram4,),
+        (BaseModelType.Ideogram4, BaseModelType.Ideogram46),
         owns=lambda p: patches_ideogram4_width(p.state_dict),
         judge=_judge_ideogram4,
         convert=_convert_ideogram4,

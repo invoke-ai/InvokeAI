@@ -87,6 +87,8 @@ _SQUARE_1024 = {"width": 1024, "height": 1024}
 #             "use the preset", and the frontend sends nothing unless the user overrides it through
 #             Ideogram's own dedicated fields. Declaring 7.0 advertised a CFG default for a model
 #             with no CFG. 48 steps is the preset default, V4_QUALITY_48.
+# ideogram-4-6: the `Ideogram46Pipeline` defaults: 12 steps, `guidance_scale` 1.0 (one pass per step, no CFG). The
+#             pipeline's own size is 2048x2048; 1024x1024 is the starting size every architecture offers.
 # krea-2:     Diffusers' Krea-2 guidance 4.5 uses cond + 4.5 * (cond - uncond), equivalent to
 #             InvokeAI's CFG convention at 5.5. Turbo is distilled; cfg_scale's floor is 1.
 # qwen-image-2-1: the pipeline's num_inference_steps=40 and true_cfg_scale=1.0 (the model card samples
@@ -228,6 +230,13 @@ DEFAULT_SETTINGS_MATRIX: list[tuple[str, BaseModelType, AnyVariant | None, str |
         None,
         None,
         {"scheduler": "euler", "steps": 48, "cfg_scale": 1.0, **_SQUARE_1024},
+    ),
+    (
+        "ideogram-4-6",
+        BaseModelType.Ideogram46,
+        None,
+        None,
+        {"scheduler": "euler", "steps": 12, "cfg_scale": 1.0, **_SQUARE_1024},
     ),
     (
         "flux3-klein-base",

@@ -753,10 +753,21 @@ def test_a_flux_sdnq_pipeline_decodes_with_its_own_vae_whatever_its_default_vae(
         (_model("qwen", BaseModelType.QwenImage), [], "this is a qwen-image main model"),
         (_model("refiner", BaseModelType.StableDiffusionXLRefiner), [], "plain text prompt"),
         (_model("ideogram", BaseModelType.Ideogram4), [], "plain text prompt"),
+        (_model("ideogram46", BaseModelType.Ideogram46), [], "no calibration case has been run on Ideogram 4.6"),
         (_model("fill", BaseModelType.Flux, variant=FluxVariantType.DevFill), [], "dev_fill variant"),
         (_model("inpaint", BaseModelType.StableDiffusion1, variant=ModelVariantType.Inpaint), [], "inpaint variant"),
     ],
-    ids=["cpu-only-vae", "vae-without-main", "lora", "uncovered-base", "refiner", "ideogram", "fill", "inpaint"],
+    ids=[
+        "cpu-only-vae",
+        "vae-without-main",
+        "lora",
+        "uncovered-base",
+        "refiner",
+        "ideogram",
+        "ideogram46",
+        "fill",
+        "inpaint",
+    ],
 )
 def test_models_a_text_to_image_decode_cannot_calibrate_say_why(target, models, reason) -> None:
     plan = _plan(target, models)
@@ -775,6 +786,7 @@ _DECODE_NODES = {
     BaseModelType.ZImage: "z_image_latents_to_image",
     BaseModelType.Flux2: "flux2_vae_decode",
     BaseModelType.Ideogram4: "ideogram4_latents_to_image",
+    BaseModelType.Ideogram46: "flux2_vae_decode",
     BaseModelType.CogView4: "cogview4_latents_to_image",
 }
 """The node each base's text-to-image graph decodes with (`invokeai/app/invocations/vae/`)."""

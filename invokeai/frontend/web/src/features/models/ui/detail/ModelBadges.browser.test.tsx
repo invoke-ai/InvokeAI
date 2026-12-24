@@ -19,6 +19,7 @@ const UPDATED_BASES = new Set([
   'flux3',
   'z-image',
   'ideogram-4',
+  'ideogram-4-6',
   'krea-2',
   'wan',
   'minimax-h3',

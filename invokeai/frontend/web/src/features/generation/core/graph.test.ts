@@ -1580,6 +1580,85 @@ describe('FLUX.3 graphs', () => {
   });
 });
 
+describe('Ideogram 4.6 graphs', () => {
+  const ideogramModel: MainModelConfig = {
+    base: 'ideogram-4-6',
+    format: 'diffusers',
+    key: 'ideogram46',
+    name: 'Ideogram 4.6',
+    type: 'main',
+  };
+  const reference = (id: string, isEnabled = true): GenerateReferenceImage => ({
+    config: {
+      image: { original: { image: { height: 512, image_name: `${id}.png`, width: 512 } } },
+      type: 'flux2_reference_image',
+    },
+    id,
+    isEnabled,
+  });
+
+  it('decodes the denoise latents with the FLUX.2 VAE node and encodes the positive prompt alone at guidance 1', () => {
+    const graph = compile(ideogramModel, { cfgScale: 1, steps: 12 });
+
+    expect(graph.nodes.denoise_latents).toMatchObject({
+      guidance_scale: 1,
+      steps: 12,
+      type: 'ideogram46_denoise',
+    });
+    expect(graph.nodes.canvas_output?.type).toBe('flux2_vae_decode');
+    expect(getEdge(graph, 'canvas_output', 'vae')?.source.node_id).toBe('model_loader');
+    expect(graph.nodes.pos_cond).toMatchObject({ type: 'ideogram46_text_encoder', with_reference_images: false });
+    expect(graph.nodes.neg_cond).toBeUndefined();
+    expect(getEdge(graph, 'denoise_latents', 'negative_conditioning')).toBeUndefined();
+    expect(getEdge(graph, 'denoise_latents', 'vae')).toBeUndefined();
+    expect(getNodeByType(graph, 'core_metadata')?.generation_mode).toBe('ideogram46_txt2img');
+  });
+
+  it('encodes the negative prompt, without the reference flag, only above guidance 1', () => {
+    const graph = compile(ideogramModel, { cfgScale: 3, referenceImages: [reference('a')] });
+
+    expect(graph.nodes.denoise_latents?.guidance_scale).toBe(3);
+    expect(graph.nodes.neg_cond).toMatchObject({ type: 'ideogram46_text_encoder' });
+    expect(graph.nodes.neg_cond).not.toHaveProperty('with_reference_images', true);
+    expect(getEdge(graph, 'neg_cond', 'prompt')?.source.node_id).toBe('negative_prompt');
+    expect(getEdge(graph, 'denoise_latents', 'negative_conditioning')?.source.node_id).toBe('neg_cond');
+  });
+
+  it('flags the positive prompt and gives the denoise the VAE only when an enabled reference is wired', () => {
+    const withReferences = compile(ideogramModel, {
+      referenceImages: [reference('a'), reference('off', false), reference('b')],
+    });
+    const onlyDisabled = compile(ideogramModel, { referenceImages: [reference('off', false)] });
+
+    expect(withReferences.nodes.pos_cond?.with_reference_images).toBe(true);
+    expect(getEdge(withReferences, 'denoise_latents', 'vae')?.source.node_id).toBe('model_loader');
+    expect(getEdge(withReferences, 'denoise_latents', 'kontext_conditioning')).toBeUndefined();
+    const names: string[] = [];
+    let collect = getEdge(withReferences, 'denoise_latents', 'reference_images')?.source.node_id;
+    while (collect) {
+      const kontextId = getEdge(withReferences, collect, 'item')?.source.node_id;
+      names.unshift((withReferences.nodes[kontextId!] as { image?: { image_name: string } }).image?.image_name ?? '?');
+      collect = getEdge(withReferences, collect, 'collection')?.source.node_id;
+    }
+    expect(names).toEqual(['a.png', 'b.png']);
+    expect(onlyDisabled.nodes.pos_cond?.with_reference_images).toBe(false);
+    expect(getEdge(onlyDisabled, 'denoise_latents', 'reference_images')).toBeUndefined();
+  });
+
+  it('patches the transformer through the family LoRA collection loader', () => {
+    const lora: LoraModelConfig = { base: 'ideogram-4-6', key: 'lora', name: 'LoRA', type: 'lora' };
+    const graph = compile(ideogramModel, { loras: [{ isEnabled: true, model: lora, weight: 0.8 }] });
+
+    const loader = getNodeByType(graph, 'ideogram46_lora_collection_loader')!;
+    expect(getEdge(graph, loader.id, 'transformer')?.source.node_id).toBe('model_loader');
+    expect(getEdge(graph, 'denoise_latents', 'transformer')?.source.node_id).toBe(loader.id);
+  });
+
+  it('refuses a single-file model without its encoder and VAE', () => {
+    expect(() => compile({ ...ideogramModel, format: 'checkpoint' })).toThrow(/Qwen3-VL 8B Encoder/);
+  });
+});
+
 describe('ERNIE-Image graphs', () => {
   const ernieModel: MainModelConfig = {
     base: 'ernie-image',

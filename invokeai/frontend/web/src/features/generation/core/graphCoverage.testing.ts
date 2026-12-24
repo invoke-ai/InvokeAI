@@ -264,6 +264,10 @@ const tunedReferenceImagesFor = (
     return [{ config: { image, type: 'qwen_image_2_1_reference_image' }, id: 'edit', isEnabled: true }];
   }
 
+  if (model.base === 'ideogram-4-6') {
+    return [{ config: { image, type: 'flux2_reference_image' }, id: 'edit', isEnabled: true }];
+  }
+
   if (model.base === 'minimax-h3-image') {
     return [{ config: { image, type: 'minimax_h3_image_reference_image' }, id: 'edit', isEnabled: true }];
   }
@@ -292,7 +296,8 @@ export const tunedSettingsFor = (base: SupportedGenerateBase, shape: ModelShape)
     settings: {
       ...upsamplerOn,
       flux3PromptUpsamplerModel: upsamplerModel ?? null,
-      cfgScale: base === 'qwen-image-2-1' ? 4 : settings.cfgScale,
+      // Ideogram 4.6 encodes a negative prompt only above guidance 1, which its default (1) never reaches.
+      cfgScale: base === 'qwen-image-2-1' ? 4 : base === 'ideogram-4-6' ? 3 : settings.cfgScale,
       hiDiffusionEnabled: base === 'sd-1' || base === 'sdxl',
       hiDiffusionT1Ratio: 0,
       hiDiffusionT2Ratio: 0,

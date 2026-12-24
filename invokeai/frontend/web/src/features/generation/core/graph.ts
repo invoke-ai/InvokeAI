@@ -215,7 +215,9 @@ const addFluxKontextReferenceImages = (
   graph: BackendGraphContract,
   settings: GenerateSettings,
   denoise: BackendInvocationContract,
-  type: 'flux2_reference_image' | 'flux_kontext_reference_image'
+  type: 'flux2_reference_image' | 'flux_kontext_reference_image',
+  /** The denoise input the collected references feed; Ideogram 4.6 names it differently from the FLUX denoisers. */
+  field = 'kontext_conditioning'
 ): BackendInvocationContract | null => {
   const refs = getEnabledReferenceImages(settings.referenceImages, type);
 
@@ -250,7 +252,7 @@ const addFluxKontextReferenceImages = (
   }
 
   if (prevCollect) {
-    addEdge(graph, prevCollect, 'collection', denoise, 'kontext_conditioning');
+    addEdge(graph, prevCollect, 'collection', denoise, field);
   }
 
   return prevCollect;
@@ -2412,6 +2414,100 @@ const buildIdeogram4Graph = (
   };
 };
 
+const buildIdeogram46Graph = (
+  settings: GenerateSettings,
+  model: MainModelConfig,
+  outputIsIntermediate: boolean,
+  projectSettings: GenerationProjectSettings
+): FamilyGraph => {
+  const isDiffusers = model.format === 'diffusers';
+  const vaeModel = getCompatibleVae(settings, model);
+  const qwen3VlEncoderModel = getCompatibleComponent(settings.qwen3VLEncoderModel, isQwen3Vl8bEncoder);
+
+  if (!isDiffusers) {
+    requireComponent(vaeModel, 'Ideogram 4.6 VAE');
+    requireComponent(qwen3VlEncoderModel, 'Qwen3-VL Encoder');
+  }
+
+  const graph: BackendGraphContract = { edges: [], id: createId('ideogram46_graph'), nodes: {} };
+  const { negativePrompt, positivePrompt, seed } = addPromptAndSeedNodes(graph);
+  // The negative prompt only takes effect above guidance 1, and the denoise node refuses a scale above 1 without one.
+  const useCfg = settings.cfgScale > 1;
+  const modelLoader = addNode(graph, {
+    id: 'model_loader',
+    model,
+    qwen3_vl_encoder_model: qwen3VlEncoderModel ?? undefined,
+    type: 'ideogram46_model_loader',
+    vae_model: vaeModel ?? undefined,
+  });
+  const activeLoras = getActiveCompatibleLoras(settings, model);
+  const loraSource = activeLoras.length
+    ? addTransformerLoraCollectionLoader(graph, activeLoras, 'ideogram46_lora_collection_loader', modelLoader, [
+        'transformer',
+      ])
+    : modelLoader;
+  const denoiseSize = getDenoiseSize(settings, model);
+  const denoise = addNode(graph, {
+    denoising_end: 1,
+    denoising_start: 0,
+    guidance_scale: settings.cfgScale,
+    height: denoiseSize.height,
+    id: 'denoise_latents',
+    steps: settings.steps,
+    type: 'ideogram46_denoise',
+    width: denoiseSize.width,
+  });
+  // The references are wired first: the denoise node refuses a positive prompt encoded for the other case.
+  const referenceCollect = addFluxKontextReferenceImages(
+    graph,
+    settings,
+    denoise,
+    'flux2_reference_image',
+    'reference_images'
+  );
+  const posCond = addNode(graph, {
+    id: 'pos_cond',
+    type: 'ideogram46_text_encoder',
+    with_reference_images: referenceCollect !== null,
+  });
+  const negCond = useCfg ? addNode(graph, { id: 'neg_cond', type: 'ideogram46_text_encoder' }) : null;
+  // Ideogram 4.6 decodes with the FLUX.2 VAE and shares its plain latents.
+  const output = addImageOutputNode(graph, 'flux2_vae_decode', outputIsIntermediate);
+
+  addEdge(graph, loraSource, 'transformer', denoise, 'transformer');
+  addEdge(graph, modelLoader, 'qwen3_vl_encoder', posCond, 'qwen3_vl_encoder');
+  addEdge(graph, positivePrompt, 'value', posCond, 'prompt');
+  addEdge(graph, posCond, 'conditioning', denoise, 'positive_conditioning');
+
+  if (negCond) {
+    addEdge(graph, modelLoader, 'qwen3_vl_encoder', negCond, 'qwen3_vl_encoder');
+    addEdge(graph, negativePrompt, 'value', negCond, 'prompt');
+    addEdge(graph, negCond, 'conditioning', denoise, 'negative_conditioning');
+  }
+  if (referenceCollect) {
+    // The denoise encodes the references with this VAE.
+    addEdge(graph, modelLoader, 'vae', denoise, 'vae');
+  }
+
+  addEdge(graph, seed, 'value', denoise, 'seed');
+  addEdge(graph, denoise, 'latents', output, 'latents');
+  addEdge(graph, modelLoader, 'vae', output, 'vae');
+  addMetadata(graph, output, settings, model, 'ideogram46_txt2img', projectSettings, {
+    // The denoise node always runs its own flow-matching sampler.
+    scheduler: 'euler',
+  });
+  addReferenceImageMetadata(graph, settings);
+
+  return {
+    conditioning: null,
+    denoise,
+    denoiseSize: { height: denoise.height, width: denoise.width },
+    graph,
+    latents: { encodeType: FLUX2_ENCODE_TYPE, vae: { field: 'vae', node: modelLoader } },
+    layoutPrompt: null,
+  };
+};
+
 const buildWanGraph = (
   settings: GenerateSettings,
   model: MainModelConfig,
@@ -2563,6 +2659,7 @@ export const GRAPH_BUILDERS = {
   'qwen-image': buildQwenImageGraph,
   'z-image': buildZImageGraph,
   'ideogram-4': buildIdeogram4Graph,
+  'ideogram-4-6': buildIdeogram46Graph,
   'krea-2': buildKrea2Graph,
   'qwen-image-2-1': buildQwenImage21Graph,
   flux3: buildFlux3Graph,

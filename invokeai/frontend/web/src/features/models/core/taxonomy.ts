@@ -139,7 +139,7 @@ export const MODEL_VARIANT_LABELS: Record<string, string> = {
   qwen3_5_4b: 'Qwen3.5 4B (Anima-3.8B)',
   qwen3_5_9b: 'Qwen3.5 9B (MOSS-Image)',
   qwen3_vl_4b: 'Qwen3-VL 4B (Krea-2, FLUX.3)',
-  qwen3_vl_8b: 'Qwen3-VL 8B (Ideogram 4, Qwen-Image-2.1)',
+  qwen3_vl_8b: 'Qwen3-VL 8B (Ideogram 4, Ideogram 4.6, Qwen-Image-2.1)',
   qwen_image_21_base: 'Qwen-Image-2.1 Base',
   qwen_image_21_turbo: 'Qwen-Image-2.1 Turbo',
   ref2va: 'MiniMax H3 Ref2VA',

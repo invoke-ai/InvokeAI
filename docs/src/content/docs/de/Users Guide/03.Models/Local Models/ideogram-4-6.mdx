@@ -1,0 +1,91 @@
+---
+title: Ideogram 4.6
+description: Bilder bearbeiten und aus Text generieren mit Ideogram 4.6 dev.
+lastUpdated: 2026-12-24
+sidebar:
+  order: 7
+---
+## Ideogram 4.6
+
+Ideogram 4.6 dev ist ein Modell mit offenen Gewichten für **präzises Bildbearbeiten** und für Text-zu-Bild-Generierung. Geben Sie ihm ein oder mehrere Referenzbilder und beschreiben Sie eine Änderung, dann ändert es, was Sie verlangen, und lässt den Rest unverändert; ohne Referenzbild generiert es allein aus dem Prompt. Es führt einen einzigen Transformer mit 9,28 Mrd. Parametern aus, dazu den Qwen3-VL-8B-Text-Encoder und das FLUX.2-VAE.
+
+Es ist ein anderes Modell als [Ideogram 4](/users-guide/models/local-models/ideogram4/) und kein Update, das Sie einfach austauschen können: Ideogram 4 koppelt einen konditionalen und einen unkonditionalen Transformer und liest einen strukturierten JSON-Prompt, während Ideogram 4.6 den Prompt so nimmt, wie Sie ihn schreiben, und pro Schritt einen einzigen Transformer-Durchlauf ausführt. Ihre LoRAs lassen sich nicht mischen.
+
+### Lizenz
+
+Die Gewichte werden unter der Lizenz **Ideogram 4.6 Non-Commercial** veröffentlicht. Sie erlaubt die nicht-kommerzielle Nutzung und die kommerzielle Nutzung, solange Ihr Jahresumsatz zusammen mit dem Ihrer verbundenen Unternehmen unter 1 Mio. US$ liegt; wer das Modell anderen als API oder gehosteten Dienst anbietet, braucht eine eigene Vereinbarung mit Ideogram. Lesen Sie die Lizenz auf der HuggingFace-Seite des Modells, [`ideogram-ai/Ideogram-4.6-dev`](https://huggingface.co/ideogram-ai/Ideogram-4.6-dev), bevor Sie das Modell verwenden. Die Repositories sind zugangsbeschränkt: Öffnen Sie zuerst die Modellseite und akzeptieren Sie die Bedingungen.
+
+### Ideogram 4.6 installieren
+
+Stellen Sie sicher, dass Ihr HuggingFace-Token [in der Konfigurationsdatei eingerichtet](/configuration/invokeai-yaml/) ist, bevor Sie installieren. Drei Diffusers-Builds stehen als Starter-Modelle zur Verfügung, und jeder Ordner enthält alles, was das Modell braucht (Transformer, Text-Encoder und VAE):
+
+| Starter-Modell | Repository | Download |
+|---|---|---|
+| **Ideogram 4.6 dev** (bf16) | [`ideogram-ai/Ideogram-4.6-dev`](https://huggingface.co/ideogram-ai/Ideogram-4.6-dev) | ~33 GB |
+| **Ideogram 4.6 dev (fp8)** | [`ideogram-ai/Ideogram-4.6-dev-fp8`](https://huggingface.co/ideogram-ai/Ideogram-4.6-dev-fp8) | ~17 GB |
+| **Ideogram 4.6 dev (nf4)** | [`ideogram-ai/Ideogram-4.6-dev-nf4`](https://huggingface.co/ideogram-ai/Ideogram-4.6-dev-nf4) | ~11 GB |
+
+Der fp8-Build läuft auf jedem Gerät. Der nf4-Build ist der kleinste; er braucht bitsandbytes, das auf NVIDIA- und AMD-GPUs läuft, aber nicht unter macOS. Installieren Sie einen Build über die Starter-Modelle. Eine einfache Repo-ID im Feld HuggingFace / URL des Model Managers funktioniert ebenfalls, lädt aber zusätzlich einen Ordner `magic_prompt_lora/` (1,56 GiB) herunter, den Invoke nicht verwendet; um ihn zu überspringen, hängen Sie nach `::` die Ordner an, die auch die Starter verwenden, zum Beispiel `ideogram-ai/Ideogram-4.6-dev::model_index.json+scheduler+text_encoder+tokenizer+transformer+vae`. Text-Encoder und VAE im Ordner werden verwendet, sofern Sie unter **Components** keine anderen wählen.
+
+#### Einzeldateien
+
+Das ComfyUI-Repackage [`ideogram-ai/Ideogram-4.6-dev-Comfy`](https://huggingface.co/ideogram-ai/Ideogram-4.6-dev-Comfy) enthält nur den Transformer, in zwei Builds, die ebenfalls Starter-Modelle sind:
+
+- **Ideogram 4.6 dev (single file, bf16)** – `diffusion_models/ideogram_4.6_bf16.safetensors`, ~27 GB mit den beiden Teilen unten
+- **Ideogram 4.6 dev (single file, int8)** – `diffusion_models/ideogram_4.6_int8_convrot.safetensors`, ~19 GB mit den beiden Teilen unten. Die Gewichte bleiben auf jedem Gerät int8 im Speicher und werden während der Generierung Schicht für Schicht dequantisiert; siehe [Quantisierte Formate](/users-guide/models/model-families/#quantized-formats).
+
+Jeder Starter installiert zwei weitere Modelle mit dem Transformer, weil eine Einzeldatei sie nicht enthält:
+
+- der **Qwen3-VL 8B Encoder**, derselbe Encoder, den [Ideogram 4](/users-guide/models/local-models/ideogram4/) und Qwen-Image-2.1 verwenden. Ein llama.cpp-GGUF davon funktioniert ebenfalls; siehe [Qwen3-VL-GGUF-Encoder](/users-guide/models/local-models/krea-2/#qwen3-vl-gguf-encoders).
+- das **FLUX.2 VAE**, das mit FLUX.2 geteilte 32-Kanal-VAE, weshalb es unter der FLUX.2-Basis installiert wird
+
+Wählen Sie den Encoder und das VAE im Abschnitt **Components** neben dem Modell aus. Weitere ComfyUI-Dateien des Transformers in skaliertem fp8 werden ebenfalls geladen. **GGUF-Builds sowie nvfp4- und int4-Transformer werden bei der Installation abgelehnt**; siehe [Model Format Support](/users-guide/models/model-format-support/).
+
+### Bearbeiten mit Referenzbildern
+
+Fügen Sie im Abschnitt **Reference Images** Bilder hinzu, um aus einer Generierung eine Bearbeitung zu machen, und beschreiben Sie die Änderung im Prompt: *change the coat to deep green, keep everything else the same*. Um Bilder zu kombinieren, verweisen Sie auf jedes über seine Position in der Liste („put the jacket from image 1 on the model from image 2“). Um weiter zu bearbeiten, verwenden Sie das Ergebnis als nächstes Referenzbild. Bis zu **fünf** Referenzbilder können gleichzeitig aktiv sein.
+
+Das generierte Bild hat die im Panel eingestellte Größe (standardmäßig 1024×1024), nicht die Größe des ersten Referenzbilds wie in den eigenen Werkzeugen von Ideogram. **Use size** bei einem Referenzbild setzt das Panel auf die Größe dieses Bildes.
+
+Invoke prüft jedes Referenzbild vor dem Generieren und meldet eines, das es nicht verwenden kann, mit der Möglichkeit, es auszuschalten:
+
+- ein Bild wird auf ein Vielfaches von 32 Pixeln je Seite verkleinert, mit höchstens 4096×4096 Pixeln Fläche;
+- danach muss jede Seite zwischen 256 und 8192 Pixel lang sein und das Seitenverhältnis höchstens 6:1 betragen, sodass ein sehr breites Panorama dennoch abgelehnt werden kann;
+- zusammen dürfen die Bilder höchstens 20.480 Tokens belegen, eines je 32×32 Pixel (insgesamt etwa 21 Megapixel). Verwenden Sie weniger oder kleinere Bilder, wenn ein Satz über dem Limit liegt.
+
+Das Modell funktioniert auch ohne Referenzbilder; der Prompt ist dann ein Text-zu-Bild-Prompt. Invoke gibt den Prompt unverändert an das Modell weiter. Die Model Card von Ideogram empfiehlt für die besten Ergebnisse strukturierte JSON-Captions; die eigenen Werkzeuge von Ideogram erzeugen sie aus einem einfachen Prompt mit einem „Magic-Prompt“-Schritt. Invoke hat keinen solchen Schritt, daher kann eine von Hand in dieser Form geschriebene Caption bessere Ergebnisse liefern als ein einfacher Satz. Einfache Prompts funktionieren ebenfalls.
+
+### Generierungseinstellungen
+
+- **Steps** – standardmäßig 12. Das Modell ist auf diese Anzahl trainiert, und sein Zeitplan passt sich der Bildgröße an.
+- **Guidance (CFG)** – standardmäßig 1: Jeder Schritt ist ein Transformer-Durchlauf, und der **negative Prompt** hat keine Wirkung. Über 1 wird der negative Prompt verwendet, und jeder Schritt fügt einen zweiten Durchlauf hinzu, sodass ein Lauf etwa doppelt so lange dauert. Das veröffentlichte Modell wurde nicht für Guidance trainiert; erhöhen Sie sie nur für eine LoRA, die danach verlangt.
+- **Größe** – jede Seite von 256 bis 4096 Pixel in Schritten von 16, insgesamt höchstens 4096×4096 Pixel und ein Seitenverhältnis von höchstens 6:1.
+- Der Sampler ist fest (Flow-Matching-Euler), daher gilt keine Scheduler-Auswahl.
+
+### Canvas
+
+Ideogram 4.6 funktioniert im Canvas für Text-zu-Bild, Bild-zu-Bild, Inpainting und Outpainting. Regional Guidance ist nicht verfügbar.
+
+### LoRA
+
+Ideogram-4.6-LoRAs werden in den Layouts unterstützt, in denen Trainer sie veröffentlichen: ai-toolkit und ComfyUI (Präfix `diffusion_model.`, fusionierte Attention) sowie das diffusers-Trainingsskript (Präfix `transformer.`, getrennte Attention-Projektionen), als Einzeldateien oder als [Diffusers-LoRA-Ordner](/users-guide/models/model-format-support/#loras-and-adapters). LoKR-Dateien werden geladen, außer einer, die die fusionierte Attention-Projektion trainiert. Bei einer diffusers-Datei wird die LoRA-Skalierung aus ihrem PEFT-Header angewendet. Fügen Sie sie im Abschnitt **Guidance** hinzu wie jedes andere Konzept. LoHA-Dateien werden gar nicht als Ideogram-LoRAs erkannt.
+
+- **Zu welchem Modell eine LoRA gehört.** LoRAs für Ideogram 4 und Ideogram 4.6 teilen sich ihre Schichtnamen, daher liest InvokeAI, was die Datei über sich selbst sagt. Eine Datei wird anhand von Belegen als Ideogram 4.6 installiert: Sie trainiert die Referenzbild-Projektion (`ref_latent_proj`), ihr Header, Dateiname, Ordner oder ihre Installationsquelle (ein HuggingFace-Repo oder eine URL) nennt das Modell (`Ideogram-4.6-dev`, `ideogram_4.6`, `ideogram4_6`, `ideogram46`), oder die Installationsanfrage nennt die Basis ausdrücklich. Jede andere Datei wird als Ideogram 4 installiert. Die einzige Ausnahme ist ein LoKR über getrennten q/k/v-Projektionen ohne solche Belege: Ideogram 4 kann es nicht anwenden, daher wird die Installation mit „Ideogram 4 LoRA cannot be applied: …“ und dem Hinweis „A file meant for Ideogram 4.6 installs as such when its file name or header names that model.“ abgelehnt. Eine wegen ihres Inhalts abgelehnte Datei (DoRA, Schichten, die keines der Modelle hat) bleibt abgelehnt, auch wenn die Anfrage eine Basis nennt; eine Ablehnung, die vom Namen abhängt, kann sich mit einer ausdrücklichen Basis ändern. Um eine LoRA unter Ideogram 4.6 abzulegen, benennen Sie sie vor der Installation nach dem Modell.
+- **Bei der Installation abgelehnt.** DoRA-Dateien, Dateien mit Schichten, die zu keinem Ideogram-4.6-Transformer-Modul passen, eine Schicht, die sowohl fusioniert als auch als getrennte Projektionen trainiert wurde, ein LoKR über der fusionierten Attention-Projektion sowie ein PEFT-Header, der Rank oder Alpha pro Modul festlegt oder einen anderen Adapter als eine LoRA beschreibt.
+- **Quantisierte Builds.** Bei den nf4- und fp8-Ordnern und der int8-Einzeldatei wird die LoRA neben den Gewichten angewendet, statt in sie eingerechnet zu werden. Sie bleibt dann während der gesamten Generierung im VRAM, und InvokeAI reserviert Platz für sie.
+
+### Speicherbedarf und Geschwindigkeit
+
+Die bf16-Builds sind die in voller Qualität. Zusammen mit dem Qwen3-VL-Encoder passen sie nicht in 24 GB VRAM, daher läuft ein Teil des Modells aus dem Arbeitsspeicher. [FP8 Storage](/configuration/optimization/fp8-storage/) hält den Transformer eines bf16-Builds in fp8 auf der GPU, was seine Größe halbiert. Es gilt für den bf16-Diffusers-Ordner und die bf16-Einzeldatei.
+
+Geschwindigkeit und VRAM-Spitze, gemessen auf einer **RTX 4090 (24 GB)** bei 1024×1024 und 12 Schritten, pro Bild nach dem ersten:
+
+| Build | Zeit pro Bild | VRAM-Spitze |
+|---|---|---|
+| nf4-Ordner | 12,3 s | 14 GB |
+| fp8-Ordner | 13,5 s | 19 GB |
+| ComfyUI-Einzeldatei, int8 | 8,4 s | 19 GB |
+| bf16-Builds (teilweise im Arbeitsspeicher) | etwa 26–30 s | — |
+| fp8-Ordner bei 2048×2048 | 73 s | — |
+
+Ihre Werte hängen von Karte, Treiber und den anderen Programmen ab, die die GPU nutzen.
