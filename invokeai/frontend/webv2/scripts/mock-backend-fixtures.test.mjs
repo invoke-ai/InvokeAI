@@ -279,8 +279,8 @@ test('model API2 capability and partial default-settings routes accept negotiate
     const krea2 = rows.find((row) => row.base === 'krea-2' && row.type === 'main' && row.format === 'checkpoint');
     const zImage = rows.find((row) => row.base === 'z-image' && row.type === 'main' && row.format === 'checkpoint');
 
-    assert.deepEqual(krea2.weight_storage, ['default', 'dense', 'fp8_scaled', 'int8', 'nvfp4']);
-    assert.deepEqual(zImage.weight_storage, ['default', 'dense', 'fp8_scaled', 'int8', 'nvfp4']);
+    assert.deepEqual(krea2.weight_storage, ['default', 'dense', 'fp8_invokeai', 'int8', 'nvfp4']);
+    assert.deepEqual(zImage.weight_storage, ['default', 'dense', 'fp8_invokeai', 'int8', 'nvfp4']);
 
     await getJson(backend, '/__models', {
       body: JSON.stringify({
@@ -291,6 +291,13 @@ test('model API2 capability and partial default-settings routes accept negotiate
             format: 'checkpoint',
             key: 'fixture-krea2-main',
             name: 'Fixture Krea-2 Main',
+            type: 'main',
+          },
+          {
+            base: 'z-image',
+            format: 'checkpoint',
+            key: 'fixture-z-image-main',
+            name: 'Fixture Z-Image Main',
             type: 'main',
           },
         ],
@@ -313,6 +320,14 @@ test('model API2 capability and partial default-settings routes accept negotiate
     assert.equal(updated.default_settings.steps, 30);
     assert.equal(updated.default_settings.cfg_scale, 7);
     assert.equal(updated.default_settings.weight_storage, 'dense');
+    assert.deepEqual(updated.weight_storage_options, ['default', 'dense', 'fp8_invokeai', 'int8', 'nvfp4']);
+
+    const listed = await getJson(backend, '/api/v2/models?weight_storage_api=2');
+    const seeded = listed.models.find((model) => model.key === 'fixture-z-image-main');
+    assert.deepEqual(seeded.weight_storage_options, ['default', 'dense', 'fp8_invokeai', 'int8', 'nvfp4']);
+
+    const unnegotiated = await getJson(backend, '/api/v2/models/i/fixture-krea2-main');
+    assert.equal('weight_storage_options' in unnegotiated, false);
   });
 });
 

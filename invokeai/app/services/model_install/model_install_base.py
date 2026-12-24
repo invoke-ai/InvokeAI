@@ -12,9 +12,9 @@ from invokeai.app.services.invoker import Invoker
 from invokeai.app.services.model_install.model_install_common import (
     ModelInstallJob,
     ModelSource,
-    QuantizedCopyWeightStorage,
 )
 from invokeai.app.services.model_records import ModelRecordChanges, ModelRecordServiceBase
+from invokeai.backend.quantization.dense_weights import DenseStorage
 
 if TYPE_CHECKING:
     from invokeai.app.services.events.events_base import EventServiceBase
@@ -152,7 +152,7 @@ class ModelInstallServiceBase(ABC):
         """Return each supported quantized-copy target mapped to its refusal reason, or None when available."""
 
     @abstractmethod
-    def save_quantized_copy(self, key: str, name: str, weight_storage: QuantizedCopyWeightStorage) -> ModelInstallJob:
+    def save_quantized_copy(self, key: str, name: str, weight_storage: DenseStorage) -> ModelInstallJob:
         """Queue a quantized copy of an installed checkpoint without changing its source record or files."""
 
     @abstractmethod

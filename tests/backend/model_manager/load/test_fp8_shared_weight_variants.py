@@ -91,7 +91,7 @@ def test_ltx25_storage_choices_have_capability_and_dtype_specific_transformer_ke
     try:
         transformer = SubModelType.Transformer
         default_key = loader._get_cache_key(original, transformer)
-        for storage in ("fp8", "fp8_scaled", "int8", "nvfp4"):
+        for storage in ("fp8", "fp8_invokeai", "int8", "nvfp4"):
             packed = original.model_copy(
                 update={"default_settings": MainModelDefaultSettings(weight_storage=storage, fp8_storage=True)}
             )

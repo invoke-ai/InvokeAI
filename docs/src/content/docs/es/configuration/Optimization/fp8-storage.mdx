@@ -46,7 +46,7 @@ En los cargadores migrados, **Default conserva los pesos FP8 publicados compatib
 
 En los cargadores sin el selector, como FLUX, Ideogram 4 y Wan, `fp8_compute` también decide qué permanece empaquetado. Un checkpoint FP8 publicado sigue en FP8 si `fp8_compute` está activado y el dispositivo supera la comprobación de multiplicación FP8, o si el interruptor heredado **FP8 storage** está activado y es compatible. Si no se da ninguno, InvokeAI pliega los pesos al dtype de cómputo al cargar, lo que ocupa aproximadamente el doble de memoria.
 
-FP8 Compute y Storage son opciones independientes. Activar FP8 Compute no convierte pesos densos. La selección heredada `fp8` conserva la conversión anterior sin escala y sus exclusiones, y no equivale al almacenamiento escalado `fp8_scaled`. Consulta [FP8 Compute](/configuration/optimization/fp8-compute/) sobre activaciones, residencia y reproducibilidad.
+FP8 Compute y Storage son opciones independientes. Activar FP8 Compute no convierte pesos densos. La selección heredada `fp8` conserva la conversión anterior sin escala y sus exclusiones, y no equivale al almacenamiento escalado `fp8_invokeai`. Consulta [FP8 Compute](/configuration/optimization/fp8-compute/) sobre activaciones, residencia y reproducibilidad.
 
 ## Cobertura y compatibilidad
 

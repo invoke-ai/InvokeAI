@@ -344,7 +344,7 @@
       "default": "Standard",
       "dense": "Dense (Vollpräzision)",
       "fp8": "FP8",
-      "fp8_scaled": "FP8 (skaliert)",
+      "fp8_invokeai": "FP8 (skaliert)",
       "int8": "INT8",
       "nvfp4": "NVFP4",
       "legacyFp8": "FP8 (Legacy)"

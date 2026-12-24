@@ -1,8 +1,7 @@
 """Export and verify quantized copies of supported single-file transformer checkpoints."""
 
 import uuid
-from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -10,133 +9,61 @@ import torch
 from safetensors import SafetensorError
 
 from invokeai.backend.model_manager.configs.factory import AnyModelConfig, ModelConfigFactory
-from invokeai.backend.model_manager.configs.main import (
-    Main_Checkpoint_Krea2_Config,
-    Main_Checkpoint_LTX2_Config,
-    Main_Checkpoint_ZImage_Config,
-    Main_Diffusers_LTX2_Config,
-)
-from invokeai.backend.model_manager.load.load_default import _model_declared_skip_patterns
+from invokeai.backend.model_manager.load.fp8_capability import weight_storage_options_for_config
+from invokeai.backend.model_manager.load.load_default import dense_skip_patterns
 from invokeai.backend.model_manager.load.model_cache.model_cache import MODEL_LOAD_LOCK, ModelCache
 from invokeai.backend.model_manager.load.model_loader_registry import ModelLoaderRegistry
-from invokeai.backend.model_manager.model_on_disk import read_safetensors_header
 from invokeai.backend.model_manager.taxonomy import ModelSourceType, SubModelType
-from invokeai.backend.quantization.dense_weights import DenseWeightsPlan, plan_dense_weights
+from invokeai.backend.quantization.dense_weights import (
+    DENSE_STORAGES,
+    DenseStorage,
+    DenseWeightsPlan,
+    DenseWeightsRecipe,
+    plan_dense_weights,
+)
 from invokeai.backend.quantization.fp8_scaled import (
     INVOKEAI_GENERATED_FP8_HINT,
     parse_quantization_metadata,
 )
 from invokeai.backend.quantization.int8_convrot import read_comfy_quant_markers
-from invokeai.backend.quantization.quantized_export import Storage, write_quantized_checkpoint
+from invokeai.backend.quantization.quantized_export import write_quantized_checkpoint
 from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.logging import InvokeAILogger
 
-_COPY_STORAGES: tuple[Storage, ...] = ("fp8_scaled", "int8", "nvfp4")
 _CPU = torch.device("cpu")
 
 
-@dataclass(frozen=True)
-class _CheckpointFamily:
-    config_type: (
-        type[Main_Checkpoint_Krea2_Config] | type[Main_Checkpoint_ZImage_Config] | type[Main_Checkpoint_LTX2_Config]
-    )
-    build_model: Callable[[], torch.nn.Module]
-    select: Callable[[dict[str, str]], Mapping[str, str]]
-    convert: Callable[[], Callable[[dict[str, Any]], dict[str, Any]] | None]
-    targets: frozenset[str]
-    extra_skip_patterns: tuple[str, ...] = ()
-    output_keys_are_source: bool = False
-    output_key_map: Mapping[str, str] | None = None
+def quantized_copy_formats(config: AnyModelConfig) -> tuple[DenseStorage, ...]:
+    """The copy formats this record offers: its weight-storage choices that a copy can be written in."""
+    options = weight_storage_options_for_config(config)
+    return tuple(storage for storage in DENSE_STORAGES if storage in options)
 
 
-def _family_for_config(config: AnyModelConfig, source_path: Path | None = None) -> _CheckpointFamily:
-    """Return the production model builder and tensor mapping for a supported checkpoint family."""
-    if isinstance(config, Main_Checkpoint_Krea2_Config):
-        from invokeai.backend.model_manager.load.model_loaders.krea2 import (
-            KREA2_DENSE_TARGETS,
-            _build_krea2_transformer,
-            _krea2_dense_conversion,
-            _select_krea2_transformer_weights,
+def _recipe_for_copy(config: AnyModelConfig, source_path: Path | None) -> DenseWeightsRecipe:
+    """The record's loader recipe, so a copy holds exactly what that loader would build. Raises `ValueError`."""
+    if not quantized_copy_formats(config):
+        raise ValueError("This model's weight storage choices include no quantized format a copy can be written in.")
+    loader_class, _, _ = ModelLoaderRegistry.get_implementation(config, SubModelType.Transformer)
+    recipe = loader_class.dense_weights_recipe(config, source_path, InvokeAILogger.get_logger("QuantizedCopy"))
+    if recipe is None:
+        raise ValueError(
+            "This model's loader does not convert dense weights, so it cannot be saved as a quantized copy."
         )
-
-        return _CheckpointFamily(
-            config_type=Main_Checkpoint_Krea2_Config,
-            build_model=_build_krea2_transformer,
-            select=_select_krea2_transformer_weights,
-            convert=lambda: _krea2_dense_conversion(InvokeAILogger.get_logger("Krea2QuantizedCopy")),
-            targets=KREA2_DENSE_TARGETS,
-        )
-    if isinstance(config, Main_Checkpoint_ZImage_Config):
-        from invokeai.backend.model_manager.load.model_loaders.z_image import (
-            Z_IMAGE_DENSE_TARGETS,
-            _build_z_image_transformer,
-            _select_z_image_transformer_weights,
-            _z_image_conversion,
-        )
-
-        return _CheckpointFamily(
-            config_type=Main_Checkpoint_ZImage_Config,
-            build_model=_build_z_image_transformer,
-            select=_select_z_image_transformer_weights,
-            convert=lambda: _z_image_conversion().state_dict,
-            targets=Z_IMAGE_DENSE_TARGETS,
-        )
-    if isinstance(config, (Main_Checkpoint_LTX2_Config, Main_Diffusers_LTX2_Config)):
-        if config.generation != "2.5":
-            raise ValueError(f"Quantized copies are supported only for LTX-2.5, not LTX-{config.generation}.")
-        if isinstance(config, Main_Checkpoint_LTX2_Config):
-            if (
-                source_path is not None
-                and Path(config.path).is_absolute()
-                and Path(config.path).resolve() != source_path.resolve()
-            ):
-                raise ValueError("The LTX-2 checkpoint path does not match the resolved transformer source file.")
-        else:
-            from invokeai.backend.ltx2.checkpoint_layout import ROLE_TRANSFORMER
-
-            transformer_file = config.components.get(ROLE_TRANSFORMER)
-            if config.components_only or not transformer_file:
-                raise ValueError("LTX-2 quantized copies require a full component folder with a transformer file.")
-            expected_source = Path(config.path) / transformer_file
-            if (
-                source_path is not None
-                and Path(config.path).is_absolute()
-                and expected_source.resolve() != source_path.resolve()
-            ):
-                raise ValueError("The resolved LTX-2 transformer path does not match the configured component file.")
-        from invokeai.backend.model_manager.load.model_loaders.ltx2 import _bf16_transformer_keys, _build_transformer
-
-        source_header = read_safetensors_header(source_path) if source_path is not None else {}
-        selected = _bf16_transformer_keys(source_header) if source_path is not None else {}
-
-        def select_ltx2(names: dict[str, str]) -> Mapping[str, str]:
-            return selected if source_path is not None and names.keys() == source_header.keys() else {}
-
-        return _CheckpointFamily(
-            config_type=Main_Checkpoint_LTX2_Config,
-            build_model=lambda: _build_transformer(selected),
-            select=select_ltx2,
-            convert=lambda: None,
-            targets=frozenset({"transformer_blocks"}),
-            extra_skip_patterns=("to_gate_logits",),
-            output_keys_are_source=True,
-            output_key_map=selected if source_path is not None else None,
-        )
-    raise ValueError("Quantized copies are supported for Krea-2, Z-Image, and LTX-2 transformer checkpoints.")
+    return recipe
 
 
-def _build_meta_model(family: _CheckpointFamily) -> torch.nn.Module:
+def _build_meta_model(recipe: DenseWeightsRecipe) -> torch.nn.Module:
     """Build the loader's model shape while serializing accelerate's process-global init patches."""
     with MODEL_LOAD_LOCK.write_lock():
-        return family.build_model()
+        return recipe.build_model()
 
 
 def _plan_for_storage(
     source_path: Path,
-    family: _CheckpointFamily,
+    recipe: DenseWeightsRecipe,
     model: torch.nn.Module,
     dtype: torch.dtype,
-    storage: Storage,
+    storage: DenseStorage,
 ) -> DenseWeightsPlan:
     return plan_dense_weights(
         source_path,
@@ -144,10 +71,10 @@ def _plan_for_storage(
         dtype,
         storage=storage,
         device=_CPU,
-        targets=family.targets,
-        skip_patterns=(*_model_declared_skip_patterns(model), *family.extra_skip_patterns),
-        select=family.select,
-        convert=family.convert(),
+        targets=recipe.targets,
+        skip_patterns=dense_skip_patterns(model, recipe),
+        select=recipe.select,
+        convert=recipe.convert(),
     )
 
 
@@ -162,18 +89,19 @@ def quantized_copy_options(
     """Report supported formats from checkpoint headers using the loader's execution dtype, without payload reads."""
     _require_source(source_path)
     try:
-        family = _family_for_config(config, source_path)
+        recipe = _recipe_for_copy(config, source_path)
     except (SafetensorError, OSError, RuntimeError, ValueError, MemoryError) as error:
-        return {storage: str(error) for storage in _COPY_STORAGES}
-    if family.output_keys_are_source and not family.output_key_map:
-        reason = "The source is not an unambiguous BF16 LTX-2.5 transformer checkpoint."
-        return dict.fromkeys(_COPY_STORAGES, reason)
-    model = _build_meta_model(family)
+        return {storage: str(error) for storage in DENSE_STORAGES}
+    formats = quantized_copy_formats(config)
+    model = _build_meta_model(recipe)
     dtype = TorchDevice.choose_bfloat16_safe_dtype(execution_device)
     choices: dict[str, str | None] = {}
-    for storage in _COPY_STORAGES:
+    for storage in DENSE_STORAGES:
+        if storage not in formats:
+            choices[storage] = f"This model does not offer {storage} weight storage."
+            continue
         try:
-            plan = _plan_for_storage(source_path, family, model, dtype, storage)
+            plan = _plan_for_storage(source_path, recipe, model, dtype, storage)
         except SafetensorError as error:
             choices[storage] = f"The source checkpoint is not valid safetensors: {error}"
         except (OSError, RuntimeError, ValueError, MemoryError) as error:
@@ -187,7 +115,7 @@ def write_quantized_copy(
     config: AnyModelConfig,
     source_path: Path,
     destination: Path,
-    storage: Storage,
+    storage: DenseStorage,
     *,
     ram_cache: ModelCache,
     check_cancelled: Callable[[], None],
@@ -195,12 +123,12 @@ def write_quantized_copy(
 ) -> None:
     """Write one copy using the same model, prefix, skip, and conversion rules as its normal loader."""
     _require_source(source_path)
-    family = _family_for_config(config, source_path)
-    if storage not in _COPY_STORAGES:
+    if storage not in DENSE_STORAGES:
         raise ValueError(f"Unsupported quantized-copy storage format: {storage}.")
-    if family.output_keys_are_source and not family.output_key_map:
-        raise ValueError("The source is not an unambiguous BF16 LTX-2.5 transformer checkpoint.")
-    model = _build_meta_model(family)
+    recipe = _recipe_for_copy(config, source_path)
+    if storage not in quantized_copy_formats(config):
+        raise ValueError(f"This model does not offer {storage} weight storage.")
+    model = _build_meta_model(recipe)
     dtype = TorchDevice.choose_bfloat16_safe_dtype(ram_cache.execution_device)
     with ram_cache.memory_manager.construction_reserver() as reserve:
         write_quantized_checkpoint(
@@ -210,18 +138,18 @@ def write_quantized_copy(
             dtype,
             storage=storage,
             device=_CPU,
-            targets=family.targets,
-            skip_patterns=(*_model_declared_skip_patterns(model), *family.extra_skip_patterns),
+            targets=recipe.targets,
+            skip_patterns=dense_skip_patterns(model, recipe),
             reserve=reserve,
-            select=family.select,
-            convert=family.convert(),
-            output_key_map=family.output_key_map,
+            select=recipe.select,
+            convert=recipe.convert(),
+            output_key_map=recipe.output_key_map,
             check_cancelled=check_cancelled,
             report_progress=report_progress,
         )
 
 
-def _verify_storage_markers(staged_path: Path, storage: Storage, family: _CheckpointFamily) -> None:
+def _verify_storage_markers(staged_path: Path, storage: DenseStorage, recipe: DenseWeightsRecipe) -> None:
     """Reject an output whose serialized storage format does not match the selected option."""
     from safetensors import safe_open
 
@@ -231,9 +159,9 @@ def _verify_storage_markers(staged_path: Path, storage: Storage, family: _Checkp
         keys = set(file.keys())
         metadata = dict(file.metadata() or {})
         dtypes = {key: file.get_slice(key).get_dtype() for key in keys}
-    selected_keys = keys if family.output_keys_are_source else set(family.select({key: key for key in keys}))
+    selected_keys = keys if recipe.output_keys_are_source else set(recipe.select({key: key for key in keys}))
 
-    if storage == "fp8_scaled":
+    if storage == "fp8_invokeai":
         generated = {
             path
             for path, hints in parse_quantization_metadata(metadata).items()
@@ -301,11 +229,10 @@ def _probe_staged_checkpoint(
         details = "; ".join(str(error) for error in classification.invalid_matches) if probed_config is None else ""
         suffix = f" Details: {details}" if details else ""
         raise ValueError(f"The quantized copy was not recognized as a loadable model checkpoint.{suffix}")
-    family = _family_for_config(source_config)
-    if type(staged_config) is not family.config_type:
+    output_type = _recipe_for_copy(source_config, None).output_config_type
+    if type(staged_config) is not output_type:
         raise ValueError(
-            f"The quantized copy was recognized as {type(staged_config).__name__}, expected "
-            f"{family.config_type.__name__}."
+            f"The quantized copy was recognized as {type(staged_config).__name__}, expected {output_type.__name__}."
         )
     if Path(staged_config.path).resolve() != staged_path.resolve():
         raise ValueError("The normal probe result does not describe the staged quantized copy.")
@@ -332,18 +259,18 @@ def _probe_staged_checkpoint(
 def verify_quantized_copy(
     config: AnyModelConfig,
     staged_path: Path,
-    storage: Storage,
+    storage: DenseStorage,
     *,
     ram_cache: ModelCache,
     app_config: Any,
     probed_config: AnyModelConfig | None = None,
 ) -> None:
     """Probe and uncached-load a staged copy through the registered production loader."""
-    family = _family_for_config(config)
+    recipe = _recipe_for_copy(config, None)
     _require_source(staged_path)
-    if storage not in _COPY_STORAGES:
+    if storage not in DENSE_STORAGES:
         raise ValueError(f"Unsupported quantized-copy storage format: {storage}.")
-    _verify_storage_markers(staged_path, storage, family)
+    _verify_storage_markers(staged_path, storage, recipe)
     staged_config = _probe_staged_checkpoint(config, staged_path, probed_config)
     loader_class, load_config, submodel_type = ModelLoaderRegistry.get_implementation(
         staged_config, SubModelType.Transformer
@@ -363,7 +290,9 @@ def verify_quantized_copy(
         loaded_model = loader.load_model(load_config, submodel_type)
         with loaded_model.model_in_ram() as model:
             if not isinstance(model, torch.nn.Module) or any(parameter.is_meta for parameter in model.parameters()):
-                raise ValueError(f"The staged {family.config_type.__name__} checkpoint did not load real weights.")
+                raise ValueError(
+                    f"The staged {recipe.output_config_type.__name__} checkpoint did not load real weights."
+                )
     finally:
         model = None
         loaded_model = None

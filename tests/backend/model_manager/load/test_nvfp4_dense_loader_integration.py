@@ -665,9 +665,9 @@ def test_default_retains_supported_scaled_fp8_while_dense_decodes_it(family, mon
 
 
 @pytest.mark.parametrize("family", list(_CASES))
-def test_fp8_scaled_storage_generates_scaled_weights_from_dense_source(family, monkeypatch, tmp_path, caplog):
+def test_fp8_invokeai_storage_generates_scaled_weights_from_dense_source(family, monkeypatch, tmp_path, caplog):
     path = tmp_path / f"{family}-generated-fp8.safetensors"
-    settings = MainModelDefaultSettings(weight_storage="fp8_scaled", cpu_only=True)
+    settings = MainModelDefaultSettings(weight_storage="fp8_invokeai", cpu_only=True)
     loader_cls, config, keys, _packed_path, _source_expected, _packed_expected = _fixture(
         family, path, settings, source_dtype=torch.bfloat16
     )
@@ -721,7 +721,7 @@ def test_fp8_scaled_storage_generates_scaled_weights_from_dense_source(family, m
         loader._ram_cache.shutdown()
 
 
-def _krea_fp8_scaled_with_bundled_component(path, *, wrapped: bool, bundled_payload: str):
+def _krea_fp8_invokeai_with_bundled_component(path, *, wrapped: bool, bundled_payload: str):
     loader_cls, config_cls, _model_cls, keys, _packed_path, _targets = _CASES["krea"]
     tensors = {key: torch.full((_ROWS, _COLS), index + 1, dtype=torch.bfloat16) for index, key in enumerate(keys)}
     if wrapped:
@@ -744,7 +744,7 @@ def _krea_fp8_scaled_with_bundled_component(path, *, wrapped: bool, bundled_payl
         key=_MODEL_KEY,
         name="krea",
         path=str(path),
-        default_settings=MainModelDefaultSettings(weight_storage="fp8_scaled", cpu_only=True),
+        default_settings=MainModelDefaultSettings(weight_storage="fp8_invokeai", cpu_only=True),
         variant=Krea2VariantType.Turbo,
     )
     return loader_cls, config, keys
@@ -752,11 +752,11 @@ def _krea_fp8_scaled_with_bundled_component(path, *, wrapped: bool, bundled_payl
 
 @pytest.mark.parametrize("wrapped", [False, True], ids=["bare", "wrapped"])
 @pytest.mark.parametrize("bundled_payload", ["fp8", "token_ids"], ids=["foreign-fp8-metadata", "foreign-int64"])
-def test_krea_fp8_scaled_reader_filters_bundled_components_before_header_checks(
+def test_krea_fp8_invokeai_reader_filters_bundled_components_before_header_checks(
     wrapped, bundled_payload, monkeypatch, tmp_path
 ):
     path = tmp_path / f"krea-{bundled_payload}-{wrapped}.safetensors"
-    loader_cls, config, keys = _krea_fp8_scaled_with_bundled_component(
+    loader_cls, config, keys = _krea_fp8_invokeai_with_bundled_component(
         path, wrapped=wrapped, bundled_payload=bundled_payload
     )
     _patch_model(monkeypatch, "krea")
@@ -814,7 +814,7 @@ def test_krea_keeps_a_bare_fp8_scale_beside_wrapped_transformer_weight(monkeypat
     bare_keys = {"blocks.0.attn.wq.weight_scale": torch.tensor(0.125, dtype=torch.float32)}
     loader_cls, config, keys = _wrapped_krea_fixture(
         tmp_path / "wrapped-krea-bare-fp8-scale.safetensors",
-        weight_storage="fp8_scaled",
+        weight_storage="fp8_invokeai",
         bare_keys=bare_keys,
         wrapped_keys={"blocks.0.attn.wq.weight": source_weight},
     )
@@ -875,7 +875,7 @@ def test_krea_keeps_a_bare_full_precision_hint_beside_wrapped_int8_transformer_w
 def test_krea_rejects_ambiguous_bare_and_wrapped_transformer_weights(monkeypatch, tmp_path):
     loader_cls, config, _keys = _wrapped_krea_fixture(
         tmp_path / "wrapped-krea-duplicate-transformer-weight.safetensors",
-        weight_storage="fp8_scaled",
+        weight_storage="fp8_invokeai",
         bare_keys={"blocks.0.attn.wq.weight": torch.ones((_ROWS, _COLS), dtype=torch.bfloat16)},
     )
     _patch_model(monkeypatch, "krea")
@@ -941,7 +941,7 @@ def test_int8_storage_generates_rotated_int8_weights_from_dense_source(family, m
 
 
 @pytest.mark.parametrize("family", list(_CASES))
-@pytest.mark.parametrize("storage", ["fp8_scaled", "int8"])
+@pytest.mark.parametrize("storage", ["fp8_invokeai", "int8"])
 def test_mixed_scaled_source_fallback_admits_before_full_reader(family, storage, monkeypatch, tmp_path):
     path = tmp_path / f"{family}-mixed-{storage}-source.safetensors"
     settings = MainModelDefaultSettings(weight_storage=storage, cpu_only=True)

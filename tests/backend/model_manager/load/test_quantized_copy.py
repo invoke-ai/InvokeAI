@@ -2,7 +2,9 @@
 
 import json
 import threading
+from collections.abc import Callable
 from contextlib import contextmanager
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -10,16 +12,27 @@ import torch
 from safetensors import safe_open
 from safetensors.torch import save_file
 
+from invokeai.app.services.config import InvokeAIAppConfig
 from invokeai.backend.ltx2 import component_configs as ltx2_configs
+from invokeai.backend.model_manager.configs.base import Config_Base
 from invokeai.backend.model_manager.configs.main import (
     Main_Checkpoint_Krea2_Config,
     Main_Checkpoint_LTX2_Config,
+    Main_Checkpoint_SDXL_Config,
     Main_Checkpoint_ZImage_Config,
+    Main_Config_Base,
     Main_Diffusers_LTX2_Config,
 )
 from invokeai.backend.model_manager.load import quantized_copy
-from invokeai.backend.model_manager.taxonomy import Krea2VariantType, LTX2VariantType, ZImageVariantType
-from invokeai.backend.quantization.dense_weights import read_dense_weights
+from invokeai.backend.model_manager.load.load_default import ModelLoader
+from invokeai.backend.model_manager.load.model_loader_registry import ModelLoaderRegistry
+from invokeai.backend.model_manager.taxonomy import (
+    Krea2VariantType,
+    LTX2VariantType,
+    SubModelType,
+    ZImageVariantType,
+)
+from invokeai.backend.quantization.dense_weights import DENSE_STORAGES, read_dense_weights
 from invokeai.backend.quantization.fp8_scaled import INVOKEAI_GENERATED_FP8_HINT, QUANT_METADATA_KEY
 from invokeai.backend.quantization.int8_convrot import dequantize_convrot_weight, read_comfy_quant_markers
 from tests.backend.model_manager.load.ltx2_transformer_fixture import (
@@ -67,6 +80,7 @@ def _source_state_dict(family: str) -> dict[str, torch.Tensor]:
         }
     return {
         "layers.0.attention.to_q.weight": weight,
+        "layers.0.attention.to_k.weight": weight.clone(),
         "cap_embedder.0.weight": torch.ones((2, 2), dtype=torch.bfloat16),
     }
 
@@ -106,8 +120,7 @@ def _ltx2_source(tmp_path, *, folder: bool, variant: LTX2VariantType, relative_c
     return config, source_path
 
 
-@pytest.mark.parametrize("storage", ["fp8_scaled", "int8", "nvfp4"])
-def test_krea2_export_scopes_markers_and_normal_probe_recognizes_output(monkeypatch, tmp_path, storage: str) -> None:
+def _krea2_tiny_source(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     from invokeai.backend.model_manager.load.model_loaders import krea2
 
     monkeypatch.setattr(krea2, "_build_krea2_transformer", lambda: _meta_model(_KreaTinyTransformer))
@@ -117,10 +130,112 @@ def test_krea2_export_scopes_markers_and_normal_probe_recognizes_output(monkeypa
         source_path,
         metadata={QUANT_METADATA_KEY: json.dumps({"layers": {"text_encoder.unrelated": {"format": "float8_e4m3fn"}}})},
     )
-    config = _config("krea2", source_path)
+    return _config("krea2", source_path), source_path
+
+
+def _z_image_tiny_source(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    from invokeai.backend.model_manager.load.model_loaders import z_image
+
+    monkeypatch.setattr(z_image, "_build_z_image_transformer", lambda: _meta_model(_ZImageTinyTransformer))
+    source_path = tmp_path / "source_z_image.safetensors"
+    save_file(_source_state_dict("z_image"), source_path)
+    return _config("z_image", source_path), source_path
+
+
+def _ltx2_tiny_source(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, folder: bool):
+    monkeypatch.setattr(ltx2_configs, "LTX2_5_TRANSFORMER_CONFIG", K_QUANT_TRANSFORMER)
+    return _ltx2_source(tmp_path, folder=folder, variant=LTX2VariantType.Dev)
+
+
+# A tiny dense source per config class a copy can be written for. A new savable class must add its own here.
+_TINY_SOURCES: dict[type, Callable[[Path, pytest.MonkeyPatch], tuple[object, Path]]] = {
+    Main_Checkpoint_Krea2_Config: _krea2_tiny_source,
+    Main_Checkpoint_ZImage_Config: _z_image_tiny_source,
+    Main_Checkpoint_LTX2_Config: lambda tmp_path, monkeypatch: _ltx2_tiny_source(tmp_path, monkeypatch, folder=False),
+    Main_Diffusers_LTX2_Config: lambda tmp_path, monkeypatch: _ltx2_tiny_source(tmp_path, monkeypatch, folder=True),
+}
+
+
+def _main_config_classes() -> list[type]:
+    return [config_class for config_class in Config_Base.CONFIG_CLASSES if issubclass(config_class, Main_Config_Base)]
+
+
+def _savable_config_classes() -> list[type]:
+    """The config classes whose declared choices include a format a copy can be written in."""
+    return sorted(
+        (
+            config_class
+            for config_class in _main_config_classes()
+            if config_class.WEIGHT_STORAGE_OPTIONS is not None
+            and set(config_class.WEIGHT_STORAGE_OPTIONS) & set(DENSE_STORAGES)
+        ),
+        key=lambda config_class: config_class.__name__,
+    )
+
+
+def _loader_for(config_class: type) -> type[ModelLoader]:
+    fields = config_class.model_fields
+    key = ModelLoaderRegistry._to_registry_key(fields["base"].default, fields["type"].default, fields["format"].default)
+    return ModelLoaderRegistry._registry[key]
+
+
+def _recipe_loaders() -> set[type[ModelLoader]]:
+    return {
+        loader
+        for loader in ModelLoaderRegistry._registry.values()
+        if loader.dense_weights_recipe.__func__ is not ModelLoader.dense_weights_recipe.__func__
+    }
+
+
+def test_a_class_with_copy_formats_is_served_by_a_loader_with_a_recipe_and_conversely() -> None:
+    savable_loaders = {_loader_for(config_class) for config_class in _savable_config_classes()}
+
+    assert savable_loaders == _recipe_loaders()
+
+
+@pytest.mark.parametrize("storage", DENSE_STORAGES)
+@pytest.mark.parametrize("config_class", _savable_config_classes(), ids=lambda config_class: config_class.__name__)
+def test_a_copy_of_every_savable_class_is_identified_and_loaded_by_its_loader(
+    monkeypatch, tmp_path, config_class: type, storage: str
+) -> None:
+    if storage not in config_class.WEIGHT_STORAGE_OPTIONS:
+        pytest.skip(f"{config_class.__name__} does not declare {storage}")
+    if config_class not in _TINY_SOURCES:
+        pytest.fail(f"{config_class.__name__} can be saved as a quantized copy but has no tiny source here.")
+    config, source_path = _TINY_SOURCES[config_class](tmp_path, monkeypatch)
+    assert storage in quantized_copy.quantized_copy_formats(config)
+    destination = tmp_path / f"copy_{storage}.safetensors"
+    ram_cache = fake_ram_cache([])
+
+    quantized_copy.write_quantized_copy(
+        config,
+        source_path,
+        destination,
+        storage,
+        ram_cache=ram_cache,
+        check_cancelled=lambda: None,
+        report_progress=lambda _progress: None,
+    )
+    recipe = quantized_copy._recipe_for_copy(config, source_path)
+    probed = quantized_copy.ModelConfigFactory.from_model_on_disk(destination, allow_unknown=False).config
+    assert type(probed) is recipe.output_config_type
+
+    quantized_copy.verify_quantized_copy(
+        config,
+        destination,
+        storage,
+        ram_cache=ram_cache,
+        app_config=InvokeAIAppConfig(use_memory_db=True, models_dir=tmp_path),
+        probed_config=probed,
+    )
+
+
+@pytest.mark.parametrize("storage", ["fp8_invokeai", "int8", "nvfp4"])
+def test_krea2_export_scopes_markers_and_normal_probe_recognizes_output(monkeypatch, tmp_path, storage: str) -> None:
+    config, source_path = _krea2_tiny_source(tmp_path, monkeypatch)
 
     choices = quantized_copy.quantized_copy_options(config, source_path, execution_device=torch.device("cpu"))
-    assert choices == {"fp8_scaled": None, "int8": None, "nvfp4": None}
+    assert choices == {"fp8_invokeai": None, "int8": None, "nvfp4": None}
 
     destination = tmp_path / f"krea2_{storage}.safetensors"
     admissions: list[tuple[int, int]] = []
@@ -140,7 +255,7 @@ def test_krea2_export_scopes_markers_and_normal_probe_recognizes_output(monkeypa
         keys = set(file.keys())
         metadata = file.metadata() or {}
     assert not any(key.startswith("text_encoder.") for key in keys)
-    if storage == "fp8_scaled":
+    if storage == "fp8_invokeai":
         generated = json.loads(metadata[QUANT_METADATA_KEY])["layers"]
         assert set(generated) == {"transformer_blocks.0.attn.to_q"}
         assert generated[next(iter(generated))][INVOKEAI_GENERATED_FP8_HINT] is True
@@ -152,22 +267,17 @@ def test_krea2_export_scopes_markers_and_normal_probe_recognizes_output(monkeypa
 
 
 def test_z_image_export_uses_diffusers_namespace_recognized_by_normal_probe(monkeypatch, tmp_path) -> None:
-    from invokeai.backend.model_manager.load.model_loaders import z_image
-
-    monkeypatch.setattr(z_image, "_build_z_image_transformer", lambda: _meta_model(_ZImageTinyTransformer))
-    source_path = tmp_path / "source_z_image.safetensors"
-    save_file(_source_state_dict("z_image"), source_path)
-    config = _config("z_image", source_path)
+    config, source_path = _z_image_tiny_source(tmp_path, monkeypatch)
 
     choices = quantized_copy.quantized_copy_options(config, source_path, execution_device=torch.device("cpu"))
-    assert choices["fp8_scaled"] is None
+    assert choices["fp8_invokeai"] is None
 
     destination = tmp_path / "z_image_fp8.safetensors"
     quantized_copy.write_quantized_copy(
         config,
         source_path,
         destination,
-        "fp8_scaled",
+        "fp8_invokeai",
         ram_cache=fake_ram_cache([]),
         check_cancelled=lambda: None,
         report_progress=lambda _progress: None,
@@ -180,7 +290,7 @@ def test_z_image_export_uses_diffusers_namespace_recognized_by_normal_probe(monk
         assert "layers.0.attention.to_q.weight_scale" in file.keys()
 
 
-@pytest.mark.parametrize("storage", ["fp8_scaled", "int8", "nvfp4"])
+@pytest.mark.parametrize("storage", ["fp8_invokeai", "int8", "nvfp4"])
 @pytest.mark.parametrize(
     ("folder", "variant", "relative_config"),
     [
@@ -218,7 +328,7 @@ def test_ltx2_export_writes_standalone_official_keys_and_preserves_identity(
     assert not any(key.startswith(("transformer_blocks.", "video_vae.", "audio_vae.", "vocoder.")) for key in keys)
     assert not any("video_embeddings_connector" in key for key in keys)
     assert metadata["model_version"] == "2.5.0"
-    if storage == "fp8_scaled":
+    if storage == "fp8_invokeai":
         layers = json.loads(metadata[QUANT_METADATA_KEY])["layers"]
         assert layers and all(path.startswith("model.diffusion_model.") for path in layers)
         assert all(hints[INVOKEAI_GENERATED_FP8_HINT] is True for hints in layers.values())
@@ -230,7 +340,7 @@ def test_ltx2_export_writes_standalone_official_keys_and_preserves_identity(
     assert isinstance(probed, Main_Checkpoint_LTX2_Config)
     assert probed.generation == "2.5"
     assert probed.variant is variant
-    quantized_copy._verify_storage_markers(destination, storage, quantized_copy._family_for_config(config))
+    quantized_copy._verify_storage_markers(destination, storage, quantized_copy._recipe_for_copy(config, source_path))
     verified = quantized_copy._probe_staged_checkpoint(config, destination, probed)
     assert verified.path == str(destination.resolve())
     assert verified.generation == config.generation
@@ -261,7 +371,7 @@ def test_ltx2_options_decline_non_dense_or_ambiguous_sources(monkeypatch, tmp_pa
 
     choices = quantized_copy.quantized_copy_options(config, config_path, execution_device=torch.device("cpu"))
 
-    assert set(choices) == {"fp8_scaled", "int8", "nvfp4"}
+    assert set(choices) == {"fp8_invokeai", "int8", "nvfp4"}
     assert all(reason is not None for reason in choices.values())
 
 
@@ -282,24 +392,36 @@ def test_ltx2_options_reject_unsupported_generation_and_components_only_folder(t
         components_only, source_path, execution_device=torch.device("cpu")
     )
 
-    assert all("only for LTX-2.5" in (reason or "") for reason in wrong_generation_options.values())
-    assert all("full component folder" in (reason or "") for reason in components_only_options.values())
+    # The refusal comes from the options the record's config class narrows, not from the recipe.
+    for options in (wrong_generation_options, components_only_options):
+        assert set(options) == set(DENSE_STORAGES)
+        assert all("include no quantized format" in (reason or "") for reason in options.values())
 
 
-@pytest.mark.parametrize("storage", ["fp8_scaled", "int8", "nvfp4"])
+def test_a_record_without_copy_formats_is_refused_for_every_format(tmp_path) -> None:
+    source_path = tmp_path / "sdxl.safetensors"
+    save_file({"weight": torch.ones((1,), dtype=torch.bfloat16)}, source_path)
+    config = Main_Checkpoint_SDXL_Config.model_construct(path=str(source_path))
+
+    options = quantized_copy.quantized_copy_options(config, source_path, execution_device=torch.device("cpu"))
+
+    assert set(options) == set(DENSE_STORAGES)
+    assert all("include no quantized format" in (reason or "") for reason in options.values())
+
+
+@pytest.mark.parametrize("storage", ["fp8_invokeai", "int8", "nvfp4"])
 def test_ltx2_quantized_copy_loads_through_registered_transformer_path(monkeypatch, tmp_path, storage: str) -> None:
     import safetensors.torch
 
     from invokeai.backend.model_manager.configs.default_settings import MainModelDefaultSettings
     from invokeai.backend.model_manager.load import load_default
     from invokeai.backend.model_manager.load.model_loaders import ltx2
-    from invokeai.backend.model_manager.taxonomy import SubModelType
     from invokeai.backend.quantization.int8_convrot import Int8ConvrotLinear
     from invokeai.backend.quantization.nvfp4 import NVFP4Linear
     from tests.fixtures.loader_seams import Seam, prepare
 
     monkeypatch.setattr(ltx2_configs, "LTX2_5_TRANSFORMER_CONFIG", K_QUANT_TRANSFORMER)
-    if storage == "fp8_scaled":
+    if storage == "fp8_invokeai":
         monkeypatch.setattr(load_default, "_device_supports_fp8_storage", lambda *_args: True)
     source_config, source_path = _ltx2_source(tmp_path, folder=False, variant=LTX2VariantType.Dev)
     destination = tmp_path / f"ltx-2.5-dev-{storage}.safetensors"
@@ -332,7 +454,7 @@ def test_ltx2_quantized_copy_loads_through_registered_transformer_path(monkeypat
 
     layer = model.transformer_blocks[0].attn1.to_q
     assert all(not parameter.is_meta for parameter in model.parameters())
-    if storage == "fp8_scaled":
+    if storage == "fp8_invokeai":
         assert layer.weight.dtype is torch.float8_e4m3fn
         assert layer.weight_scale.numel() == 1
     elif storage == "int8":
@@ -348,7 +470,6 @@ def test_ltx2_generated_fp8_decodes_on_unsupported_device(monkeypatch, tmp_path)
 
     from invokeai.backend.model_manager.load import load_default
     from invokeai.backend.model_manager.load.model_loaders import ltx2
-    from invokeai.backend.model_manager.taxonomy import SubModelType
     from tests.fixtures.loader_seams import Seam, prepare
 
     monkeypatch.setattr(ltx2_configs, "LTX2_5_TRANSFORMER_CONFIG", K_QUANT_TRANSFORMER)
@@ -359,7 +480,7 @@ def test_ltx2_generated_fp8_decodes_on_unsupported_device(monkeypatch, tmp_path)
         source_config,
         source_path,
         destination,
-        "fp8_scaled",
+        "fp8_invokeai",
         ram_cache=fake_ram_cache([]),
         check_cancelled=lambda: None,
         report_progress=lambda _progress: None,
@@ -412,7 +533,7 @@ def test_export_uses_loader_safe_dtype_for_int8_overflow_fallback(monkeypatch, t
 
     # The production loader's FP16-safe execution device keeps this layer dense. CPU BF16 validation would pack it,
     # and decoding those codes to FP16 produces non-finite values.
-    family = quantized_copy._family_for_config(config)
+    recipe = quantized_copy._recipe_for_copy(config, source_path)
 
     def read_in_process(compute_dtype: torch.dtype):
         return read_dense_weights(
@@ -421,11 +542,11 @@ def test_export_uses_loader_safe_dtype_for_int8_overflow_fallback(monkeypatch, t
             compute_dtype,
             storage="int8",
             device=execution_device,
-            targets=family.targets,
+            targets=recipe.targets,
             skip_patterns=(),
             reserve=lambda *_args, **_kwargs: None,
-            select=family.select,
-            convert=family.convert(),
+            select=recipe.select,
+            convert=recipe.convert(),
         )
 
     incorrect_bf16_result = read_in_process(torch.bfloat16)
@@ -485,7 +606,7 @@ def test_malformed_safetensors_report_unavailable_copy_choices_without_device_pr
         _config("z_image", source_path), source_path, execution_device=torch.device("cpu")
     )
 
-    assert set(options) == {"fp8_scaled", "int8", "nvfp4"}
+    assert set(options) == {"fp8_invokeai", "int8", "nvfp4"}
     assert all(reason and "not valid safetensors" in reason for reason in options.values())
     assert dtype_devices == [torch.device("cpu")]
 
@@ -508,7 +629,7 @@ def test_fp32_loader_dtype_disables_fp8_and_int8_options(monkeypatch, tmp_path, 
         _config(family, source_path), source_path, execution_device=torch.device("cuda")
     )
 
-    assert "requires FP16 or BF16" in (options["fp8_scaled"] or "")
+    assert "requires FP16 or BF16" in (options["fp8_invokeai"] or "")
     assert "requires FP16 or BF16" in (options["int8"] or "")
     assert options["nvfp4"] is None
 
@@ -551,7 +672,7 @@ def test_integrated_host_admission_lock_covers_copy_output_construction(monkeypa
                 config,
                 source_path,
                 tmp_path / "copy.safetensors",
-                "fp8_scaled",
+                "fp8_invokeai",
                 ram_cache=ram_cache,
                 check_cancelled=lambda: None,
                 report_progress=lambda _progress: None,
@@ -606,7 +727,7 @@ def test_nonintegrated_export_admits_under_lock_but_does_not_hold_it_during_outp
         config,
         source_path,
         tmp_path / "copy.safetensors",
-        "fp8_scaled",
+        "fp8_invokeai",
         ram_cache=ram_cache,
         check_cancelled=lambda: None,
         report_progress=lambda _progress: None,
@@ -661,11 +782,15 @@ def test_verification_drops_fresh_cache_key_after_success_or_failure(monkeypatch
                 raise ValueError("synthetic loader refusal")
             return _Loaded()
 
-    monkeypatch.setattr(
-        quantized_copy.ModelLoaderRegistry,
-        "get_implementation",
-        classmethod(lambda _cls, model_config, submodel_type: (_Loader, model_config, submodel_type)),
-    )
+    real_get_implementation = quantized_copy.ModelLoaderRegistry.get_implementation
+
+    def get_implementation(_cls, model_config, submodel_type):
+        # The staged copy loads through the fake loader; the source record still resolves its real recipe.
+        if model_config is source_config:
+            return real_get_implementation(model_config, submodel_type)
+        return _Loader, model_config, submodel_type
+
+    monkeypatch.setattr(quantized_copy.ModelLoaderRegistry, "get_implementation", classmethod(get_implementation))
     monkeypatch.setattr(
         quantized_copy.ModelConfigFactory,
         "from_model_on_disk",
@@ -677,7 +802,7 @@ def test_verification_drops_fresh_cache_key_after_success_or_failure(monkeypatch
             quantized_copy.verify_quantized_copy(
                 source_config,
                 staged_path,
-                "fp8_scaled",
+                "fp8_invokeai",
                 ram_cache=ram_cache,
                 app_config=object(),
                 probed_config=probed_config,
@@ -686,7 +811,7 @@ def test_verification_drops_fresh_cache_key_after_success_or_failure(monkeypatch
         quantized_copy.verify_quantized_copy(
             source_config,
             staged_path,
-            "fp8_scaled",
+            "fp8_invokeai",
             ram_cache=ram_cache,
             app_config=object(),
             probed_config=probed_config,

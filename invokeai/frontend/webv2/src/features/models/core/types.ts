@@ -98,9 +98,8 @@ export type ModelFileFormat =
 
 export type PredictionType = 'epsilon' | 'v_prediction' | 'sample';
 
-export type WeightStorage =
-  | NonNullable<components['schemas']['MainModelDefaultSettings']['weight_storage']>
-  | (string & {});
+export type KnownWeightStorage = NonNullable<components['schemas']['MainModelDefaultSettings']['weight_storage']>;
+export type WeightStorage = KnownWeightStorage | (string & {});
 
 /** Per-model defaults that Generate can apply explicitly. */
 export interface MainModelDefaultSettings {
@@ -209,6 +208,8 @@ export interface ModelConfig {
   submodels?: Record<string, unknown> | null;
   generation?: string;
   components_only?: boolean;
+  /** Storage choices this record offers, computed per record by the server (API 2); never stored. */
+  weight_storage_options?: WeightStorage[] | null;
   /** LTX-2 folders map each component role to its weight file. */
   components?: Record<string, string>;
   /** Diffusers-format repos: precision sub-folder variant; '' = default. */

@@ -50,9 +50,8 @@ from invokeai.app.services.shared.database.queries.models import MAX_KEY_LENGTH,
 from invokeai.app.services.shared.pagination import SQLiteDirection
 from invokeai.backend.model_manager.configs.base import Checkpoint_Config_Base, Config_Base
 from invokeai.backend.model_manager.configs.default_settings import (
-    WEIGHT_STORAGE_VALUES,
+    LEGACY_FP8_SWITCH_CHOICES,
     MainModelDefaultSettings,
-    project_weight_storage,
     resolve_weight_storage,
 )
 from invokeai.backend.model_manager.configs.factory import (
@@ -110,9 +109,8 @@ def _check_path_length(path: str) -> None:
 def _changed_value(changes: ModelRecordChanges, field_name: str, record: AnyModelConfig) -> object:
     """The value `changes` sets for `field_name`.
 
-    Omitted nested fields leave the stored values alone. A legacy FP8 switch updates the selector only when its
-    effective storage choice changes, while a selector-aware client keeps hidden Phase 2 choices when it echoes its
-    projected Phase 1 value.
+    Omitted nested fields leave the stored values alone, so a client that cannot see a choice never clobbers it. A
+    legacy FP8 switch updates the selector only when its effective storage choice changes.
     """
     value = getattr(changes, field_name)
     stored = getattr(record, field_name, None)
@@ -126,34 +124,18 @@ def _changed_value(changes: ModelRecordChanges, field_name: str, record: AnyMode
         }
 
         if "weight_storage" in fields:
-            api = changes._weight_storage_api
             choice = value.weight_storage
-            if api in (0, 1):
-                if choice is not None and choice == project_weight_storage(stored, 1):
-                    # Preserve both stored values when a Phase 1 form echoes its lossy projection.
-                    updates["weight_storage"] = stored.weight_storage
-                    updates["fp8_storage"] = stored.fp8_storage
-                else:
-                    if choice is not None and choice not in ("default", "fp8", "int8", "nvfp4"):
-                        raise ValueError(f"Weight storage choice {choice!r} is not supported by API version 1")
-                    updates["weight_storage"] = choice
-                    updates["fp8_storage"] = True if choice == "fp8" else None
-            else:
-                if api != 2:
-                    raise ValueError(f"Unknown weight storage API version: {api}")
-                if choice is not None and choice not in WEIGHT_STORAGE_VALUES:
-                    raise ValueError(f"Unknown weight storage choice: {choice!r}")
-                updates["weight_storage"] = choice
-                updates["fp8_storage"] = True if choice == "fp8" else None
+            updates["weight_storage"] = choice
+            updates["fp8_storage"] = True if choice == "fp8" else None
         elif "fp8_storage" in fields:
             current = resolve_weight_storage(stored)
             if value.fp8_storage is True:
-                if current not in ("fp8", "fp8_scaled"):
+                if current not in LEGACY_FP8_SWITCH_CHOICES:
                     # Let the old switch express legacy FP8 when no selector was sent.
                     updates.update(weight_storage=None, fp8_storage=True)
                 else:
                     updates["fp8_storage"] = True if current == "fp8" else None
-            elif current in ("fp8", "fp8_scaled"):
+            elif current in LEGACY_FP8_SWITCH_CHOICES:
                 updates.update(weight_storage="default", fp8_storage=None)
             else:
                 updates["fp8_storage"] = None
@@ -162,60 +144,36 @@ def _changed_value(changes: ModelRecordChanges, field_name: str, record: AnyMode
     return value
 
 
-def _validate_new_weight_storage(
-    record: AnyModelConfig,
-    previous_choice: str,
-    previous_loader: tuple[BaseModelType, ModelType, ModelFormat],
-    changes: ModelRecordChanges,
-) -> None:
-    default_settings = getattr(record, "default_settings", None)
-    choice = resolve_weight_storage(default_settings)
-    api = changes._weight_storage_api or 1
-    if choice == previous_choice:
-        ltx_transition = (
-            choice in {"fp8_scaled", "int8", "nvfp4"}
-            and (record.base is BaseModelType.LTX2 or previous_loader[0] is BaseModelType.LTX2)
-            and (record.base, record.type, record.format) != previous_loader
-        )
-        if not ltx_transition:
-            return
-        # Check carried converted storage against the new loader even when the editing client cannot select it.
-        api = 2
+def _storage_state(record: AnyModelConfig) -> tuple[str, tuple[str, ...]]:
+    """The record's storage choice and the choices its class and contents offer."""
+    from invokeai.backend.model_manager.load.fp8_capability import weight_storage_options_for_config
 
-    from invokeai.backend.model_manager.load.fp8_capability import (
-        fp8_storage_verdict,
-        weight_storage_options_for_config,
-    )
+    return resolve_weight_storage(getattr(record, "default_settings", None)), weight_storage_options_for_config(record)
 
-    settings_changes = changes.default_settings
-    legacy_switch_selects_fp8 = (
-        settings_changes is not None
-        and "fp8_storage" in settings_changes.model_fields_set
-        and "weight_storage" not in settings_changes.model_fields_set
-        and settings_changes.fp8_storage is True
-    )
-    if legacy_switch_selects_fp8:
-        verdict = fp8_storage_verdict(record.base, record.type, record.format)
-        if not verdict.supported:
-            raise ValueError(
-                f"FP8 Storage is unavailable for {record.base.value}/{record.type.value}/{record.format.value}. "
-                f"{verdict.reason}"
-            )
+
+def _validate_new_weight_storage(record: AnyModelConfig, previous: tuple[str, tuple[str, ...]]) -> None:
+    """Refuse a choice the updated record does not offer.
+
+    The choice is checked when it changed or when the record's options changed, so a class change cannot carry a
+    converted choice into a class that cannot honour it. An unrelated edit of a record whose stored choice is no longer
+    offered stays allowed. The decision follows the updated record, not the request shape: a record whose choice is the
+    legacy FP8 switch (`fp8` without a stored `weight_storage`) is checked against its loader's FP8 verdict, any other
+    choice against the record's options.
+    """
+    if _storage_state(record) == previous:
         return
 
-    options = weight_storage_options_for_config(record, api)
-    if choice not in options:
-        available = ", ".join(options)
-        raise ValueError(
-            f"Weight storage choice {choice!r} is unavailable for "
-            f"{record.base.value}/{record.type.value}/{record.format.value}. Supported choices are: {available}."
-        )
+    from invokeai.backend.model_manager.load.fp8_capability import weight_storage_refusal
+
+    if (reason := weight_storage_refusal(record)) is not None:
+        raise ValueError(reason)
 
 
 def _stored_json(config: AnyModelConfig) -> str:
     """The JSON a record is stored as. Empty roles are left out: a config with `extra="forbid"` would make an older
-    build, which has no `roles` field, drop the record."""
-    return config.model_dump_json(exclude=None if config.roles else {"roles"})
+    build, which has no `roles` field, drop the record. The response-only `weight_storage_options` is never stored."""
+    excluded = {"weight_storage_options"} if config.roles else {"roles", "weight_storage_options"}
+    return config.model_dump_json(exclude=excluded)
 
 
 def _parse(config: str) -> AnyModelConfig:
@@ -290,8 +248,7 @@ class ModelRecordServiceSQL(ModelRecordServiceBase):
             if stored is None:
                 raise UnknownModelException("model not found")
             record = _parse(stored)
-            previous_storage = resolve_weight_storage(getattr(record, "default_settings", None))
-            previous_loader = (record.base, record.type, record.format)
+            previous = _storage_state(record)
 
             if allow_class_change:
                 # The changes may cause the model config class to change. To handle this, we need to construct the new
@@ -351,7 +308,7 @@ class ModelRecordServiceSQL(ModelRecordServiceBase):
                 for field_name in changes.model_fields_set:
                     setattr(record, field_name, _changed_value(changes, field_name, record))
 
-            _validate_new_weight_storage(record, previous_storage, previous_loader, changes)
+            _validate_new_weight_storage(record, previous)
 
             # If we get this far, the updated model config is valid, so we can save it to the database.
             if "path" in changes.model_fields_set:

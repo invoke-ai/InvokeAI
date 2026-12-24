@@ -306,7 +306,7 @@ def test_ignored_components_do_not_block_or_get_read_by_dense_storage(tmp_path, 
         path,
         model,
         lambda *_args, **_kwargs: None,
-        storage="fp8_scaled",
+        storage="fp8_invokeai",
         targets=frozenset({"to_q", "to_k", "to_v"}),
         select=lambda names: {key: raw for key, raw in names.items() if key.startswith("blocks.")},
     )
@@ -353,7 +353,7 @@ def test_producer_precision_hints_decline_dense_conversion_before_read(tmp_path,
         path,
         model,
         lambda *_args, **_kwargs: pytest.fail("must not admit"),
-        storage="fp8_scaled",
+        storage="fp8_invokeai",
     )
 
     assert result is None
@@ -370,7 +370,7 @@ def test_false_unscoped_precision_hint_does_not_block_dense_conversion(tmp_path)
     model = torch.nn.Module()
     _add_linear(model, "attention.proj", rows=4, cols=8)
 
-    result = _read(path, model, lambda *_args, **_kwargs: None, storage="fp8_scaled")
+    result = _read(path, model, lambda *_args, **_kwargs: None, storage="fp8_invokeai")
 
     assert result is not None
     assert result.generated_fp8 == frozenset({"attention.proj"})
@@ -514,14 +514,14 @@ def test_nonfinite_dense_fallback_fails_with_layer_name(tmp_path, monkeypatch) -
         _read(path, model, lambda *_args, **_kwargs: None, dtype=torch.float16)
 
 
-def test_fp8_scaled_uses_one_fp32_scale_and_rne_codes_for_small_matrices(tmp_path) -> None:
+def test_fp8_invokeai_uses_one_fp32_scale_and_rne_codes_for_small_matrices(tmp_path) -> None:
     path = tmp_path / "fp8.safetensors"
     weight = torch.tensor([[-0.0, 1.0625, 1.1875, -448.0, 448.0], [0.0, 0.5, -1.5, 3.0, 6.0]], dtype=torch.bfloat16)
     save_file({"attention.proj.weight": weight}, path)
     model = torch.nn.Module()
     _add_linear(model, "attention.proj", rows=2, cols=5)
 
-    result = _read(path, model, lambda *_args, **_kwargs: None, storage="fp8_scaled")
+    result = _read(path, model, lambda *_args, **_kwargs: None, storage="fp8_invokeai")
 
     assert result is not None
     codes = result.state_dict["attention.proj.weight"]
@@ -551,7 +551,7 @@ def test_fp8_qkv_views_get_independent_projection_scales(tmp_path) -> None:
             "transformer.attention.to_v.weight": v,
         }
 
-    result = _read(path, model, lambda *_args, **_kwargs: None, storage="fp8_scaled", convert=split)
+    result = _read(path, model, lambda *_args, **_kwargs: None, storage="fp8_invokeai", convert=split)
 
     assert result is not None
     scales = [
@@ -563,19 +563,19 @@ def test_fp8_qkv_views_get_independent_projection_scales(tmp_path) -> None:
 
 @pytest.mark.parametrize("source_dtype", [torch.float16, torch.bfloat16])
 @pytest.mark.parametrize("compute_dtype", [torch.float16, torch.bfloat16])
-def test_fp8_scaled_accepts_fp16_and_bf16_linears(tmp_path, source_dtype, compute_dtype) -> None:
+def test_fp8_invokeai_accepts_fp16_and_bf16_linears(tmp_path, source_dtype, compute_dtype) -> None:
     path = tmp_path / "half-precision.safetensors"
     save_file({"attention.proj.weight": torch.ones((4, 8), dtype=source_dtype)}, path)
     model = torch.nn.Module()
     _add_linear(model, "attention.proj", rows=4, cols=8)
 
-    result = _read(path, model, lambda *_args, **_kwargs: None, storage="fp8_scaled", dtype=compute_dtype)
+    result = _read(path, model, lambda *_args, **_kwargs: None, storage="fp8_invokeai", dtype=compute_dtype)
 
     assert result is not None
     assert result.generated_fp8 == frozenset({"attention.proj"})
 
 
-def test_fp8_scaled_leaves_float32_and_protected_modules_dense(tmp_path, caplog) -> None:
+def test_fp8_invokeai_leaves_float32_and_protected_modules_dense(tmp_path, caplog) -> None:
     caplog.set_level(logging.INFO, logger=dense_weights.__name__)
     path = tmp_path / "protected.safetensors"
     tensors = {
@@ -593,7 +593,7 @@ def test_fp8_scaled_leaves_float32_and_protected_modules_dense(tmp_path, caplog)
         path,
         model,
         lambda *_args, **_kwargs: None,
-        storage="fp8_scaled",
+        storage="fp8_invokeai",
         skip_patterns=("sensitive_proj", "t_embedder"),
     )
 
@@ -609,7 +609,7 @@ def test_fp8_scaled_leaves_float32_and_protected_modules_dense(tmp_path, caplog)
         path,
         model,
         lambda *_args, **_kwargs: None,
-        storage="fp8_scaled",
+        storage="fp8_invokeai",
         dtype=torch.float32,
     )
     assert float32_result is not None
@@ -640,12 +640,12 @@ def test_fp8_nonfinite_source_fails_and_quantization_hints_decline_before_read(t
     model = torch.nn.Module()
     _add_linear(model, "attention.proj", rows=4, cols=8)
     with pytest.raises(ValueError, match="attention.proj.*non-finite source"):
-        _read(path, model, lambda *_args, **_kwargs: None, storage="fp8_scaled")
+        _read(path, model, lambda *_args, **_kwargs: None, storage="fp8_invokeai")
 
     save_file({"attention.proj.weight": torch.ones(4, 8), "attention.proj.weight_scale": torch.tensor(1.0)}, path)
     events: list[tuple[str, str]] = []
     _track_reads(monkeypatch, events)
-    assert _read(path, model, lambda *_args, **_kwargs: pytest.fail("must not admit"), storage="fp8_scaled") is None
+    assert _read(path, model, lambda *_args, **_kwargs: pytest.fail("must not admit"), storage="fp8_invokeai") is None
     assert events == [("open", "pread")]
 
 
@@ -661,7 +661,7 @@ def test_fp8_unsafe_decode_re_admits_dense_candidate(tmp_path, monkeypatch, capl
     admissions, reserve = _record_admissions(monkeypatch, events)
     monkeypatch.setattr(dense_weights, "_encode_scaled_fp8_weight", lambda *_args: None)
 
-    result = _read(path, model, reserve, storage="fp8_scaled")
+    result = _read(path, model, reserve, storage="fp8_invokeai")
 
     assert result is not None
     assert result.generated_fp8 == frozenset()
@@ -671,7 +671,7 @@ def test_fp8_unsafe_decode_re_admits_dense_candidate(tmp_path, monkeypatch, capl
     read_positions = [index for index, event in enumerate(events) if event[0] == "read"]
     assert reserve_positions[1] > read_positions[0]
     assert "retaining the dense source" in caplog.text
-    assert "Dense storage request 'fp8_scaled'" in caplog.text
+    assert "Dense storage request 'fp8_invokeai'" in caplog.text
     assert "encoded 0 linear(s)" in caplog.text
     assert "fell back 1" in caplog.text
     assert "decoded values do not fit torch.bfloat16=1" in caplog.text
@@ -687,7 +687,7 @@ def test_fp8_admission_includes_codes_scale_source_and_chunk_scratch(tmp_path, m
     refs, backends = _track_reads(monkeypatch, events)
     admissions, reserve = _record_admissions(monkeypatch, events)
 
-    result = _read(path, model, reserve, storage="fp8_scaled")
+    result = _read(path, model, reserve, storage="fp8_invokeai")
 
     assert result is not None
     assert len(admissions) == 1

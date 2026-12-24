@@ -1,5 +1,6 @@
 """Class for Z-Image model loading in InvokeAI."""
 
+from logging import Logger
 from pathlib import Path
 from typing import Any, Optional
 
@@ -28,6 +29,7 @@ from invokeai.backend.model_manager.load.fp8_capability import Unimplemented
 from invokeai.backend.model_manager.load.load_default import (
     ModelLoader,
     _model_declared_skip_patterns,
+    dense_skip_patterns,
     resolve_submodel_path,
 )
 from invokeai.backend.model_manager.load.model_loader_registry import ModelLoaderRegistry
@@ -46,6 +48,7 @@ from invokeai.backend.model_manager.util.llamacpp_keys import (
     is_llamacpp_decoder_state_dict,
 )
 from invokeai.backend.quantization.compute_report import packed_storage_line
+from invokeai.backend.quantization.dense_weights import DenseWeightsRecipe
 from invokeai.backend.quantization.fp8_scaled import (
     FP8_WEIGHT_DTYPES,
     QKV_SPLIT_SIDECHANNEL_SUFFIXES,
@@ -624,6 +627,18 @@ class ZImageCheckpointModel(ModelLoader):
     _nvfp4_storage_supported = True
     _fp8_checkpoint_submodels = frozenset({SubModelType.Transformer})
 
+    @classmethod
+    def dense_weights_recipe(
+        cls, config: AnyModelConfig, source_path: Path | None, logger: Logger
+    ) -> DenseWeightsRecipe:
+        return DenseWeightsRecipe(
+            build_model=_build_z_image_transformer,
+            targets=Z_IMAGE_DENSE_TARGETS,
+            select=_select_z_image_transformer_weights,
+            convert=lambda: _z_image_conversion().state_dict,
+            output_config_type=Main_Checkpoint_ZImage_Config,
+        )
+
     def _load_model(
         self,
         config: AnyModelConfig,
@@ -657,7 +672,8 @@ class ZImageCheckpointModel(ModelLoader):
         keep_fp8, model_dtype = decision.keep_checkpoint_fp8, decision.dtype
 
         # Create an empty model first so the reader can validate candidate weights against its modules.
-        model = _build_z_image_transformer()
+        recipe = self.dense_weights_recipe(config, model_path, self._logger)
+        model = recipe.build_model()
 
         dense_payloads = {}
         generated_fp8 = frozenset()
@@ -666,18 +682,17 @@ class ZImageCheckpointModel(ModelLoader):
         if decision.nvfp4_storage or decision.scaled_fp8_storage or decision.int8_storage:
             from invokeai.backend.quantization.dense_weights import read_dense_weights
 
-            dense_conversion = _z_image_conversion()
             dense_read = read_dense_weights(
                 model_path,
                 model,
                 model_dtype,
                 storage=decision.weight_storage,
                 device=decision.device,
-                targets=Z_IMAGE_DENSE_TARGETS,
-                skip_patterns=_model_declared_skip_patterns(model),
+                targets=recipe.targets,
+                skip_patterns=dense_skip_patterns(model, recipe),
                 reserve=self._ram_cache.memory_manager.admit_construction,
-                select=_select_z_image_transformer_weights,
-                convert=dense_conversion.state_dict,
+                select=recipe.select,
+                convert=recipe.convert(),
             )
 
         if dense_read is None:

@@ -279,6 +279,29 @@ describe('DefaultSettingsSection FP8 Storage row', () => {
     });
   });
 
+  it('offers exactly the record options, whatever the class table says', async () => {
+    api.getFp8StorageSupport.mockResolvedValue([
+      row('ltx-2', 'main', 'checkpoint', true, ['default', 'fp8', 'fp8_invokeai', 'int8', 'nvfp4']),
+    ]);
+
+    await render(settingsModel({ base: 'ltx-2', weight_storage_options: ['default', 'dense', 'int8'] }));
+    const storageSwitch = [...host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].find((input) =>
+      input.closest('div')?.textContent?.includes('models.defaultFields.weightStorage')
+    );
+    await act(async () => {
+      storageSwitch!.click();
+      await Promise.resolve();
+    });
+    await act(() => storagePicker(host).click());
+    await expect.poll(() => document.querySelectorAll('[role="option"]').length).toBeGreaterThan(0);
+
+    expect([...document.querySelectorAll('[role="option"]')].map((option) => option.textContent)).toEqual([
+      'models.weightStorageOption.default',
+      'models.weightStorageOption.dense',
+      'models.weightStorageOption.int8',
+    ]);
+  });
+
   it('keeps a saved weight selector when changing another default', async () => {
     api.getFp8StorageSupport.mockResolvedValue([]);
     const settings = { steps: null, weight_storage: 'nvfp4' };
@@ -303,11 +326,10 @@ describe('DefaultSettingsSection FP8 Storage row', () => {
   });
 
   it('sends only the changed selector and keeps a pending edit without echoing saved settings', async () => {
-    api.getFp8StorageSupport.mockResolvedValue([
-      row('z-image', 'main', 'checkpoint', false, ['default', 'dense', 'fp8_scaled']),
-    ]);
+    api.getFp8StorageSupport.mockResolvedValue([row('z-image', 'main', 'checkpoint', false)]);
+    const options = ['default', 'dense', 'fp8_invokeai'];
     const original = { fp8_storage: true, steps: 20 };
-    const serverSettings = { fp8_storage: null, steps: 20, weight_storage: 'fp8_scaled' };
+    const serverSettings = { fp8_storage: null, steps: 20, weight_storage: 'fp8_invokeai' };
     const pending = deferred<DefaultSettingsModel>();
     api.updateModel.mockReturnValueOnce(pending.promise).mockResolvedValueOnce({
       ...settingsModel({ base: 'z-image' }),
@@ -315,9 +337,13 @@ describe('DefaultSettingsSection FP8 Storage row', () => {
     });
 
     await render(
-      settingsModel({ base: 'z-image', default_settings: original as DefaultSettingsModel['default_settings'] })
+      settingsModel({
+        base: 'z-image',
+        default_settings: original as DefaultSettingsModel['default_settings'],
+        weight_storage_options: options,
+      })
     );
-    await chooseStorage(host, 'models.weightStorageOption.fp8_scaled');
+    await chooseStorage(host, 'models.weightStorageOption.fp8_invokeai');
     const save = [...host.querySelectorAll('button')].find((button) => button.textContent === 'models.saveDefaults');
     await act(async () => {
       save!.click();
@@ -343,7 +369,11 @@ describe('DefaultSettingsSection FP8 Storage row', () => {
       root.render(
         <ChakraProvider value={system}>
           <DefaultSettingsSection
-            model={settingsModel({ base: 'z-image', default_settings: serverSettings })}
+            model={settingsModel({
+              base: 'z-image',
+              default_settings: serverSettings,
+              weight_storage_options: options,
+            })}
             onError={vi.fn()}
             onSaved={vi.fn()}
           />
@@ -358,20 +388,18 @@ describe('DefaultSettingsSection FP8 Storage row', () => {
       await Promise.resolve();
     });
 
-    expect(api.updateModel.mock.calls[0][1].default_settings).toEqual({ weight_storage: 'fp8_scaled' });
+    expect(api.updateModel.mock.calls[0][1].default_settings).toEqual({ weight_storage: 'fp8_invokeai' });
     expect(api.updateModel.mock.calls[1][1].default_settings).toEqual({ steps: null });
   });
 
   it('persists explicit Default separately from reset', async () => {
-    api.getFp8StorageSupport.mockResolvedValue([
-      row('z-image', 'main', 'checkpoint', false, ['default', 'dense', 'nvfp4']),
-    ]);
+    api.getFp8StorageSupport.mockResolvedValue([row('z-image', 'main', 'checkpoint', false)]);
     api.updateModel.mockResolvedValue({
       ...settingsModel({ base: 'z-image' }),
       default_settings: { weight_storage: 'default' },
     });
 
-    await render(settingsModel({ base: 'z-image' }));
+    await render(settingsModel({ base: 'z-image', weight_storage_options: ['default', 'dense', 'nvfp4'] }));
     const storageSwitch = [...host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].find((input) =>
       input.closest('div')?.textContent?.includes('models.defaultFields.weightStorage')
     );
@@ -389,12 +417,16 @@ describe('DefaultSettingsSection FP8 Storage row', () => {
   });
 
   it('resets a legacy selection explicitly when the migrated selector is disabled', async () => {
-    api.getFp8StorageSupport.mockResolvedValue([
-      row('z-image', 'main', 'checkpoint', false, ['default', 'dense', 'nvfp4']),
-    ]);
+    api.getFp8StorageSupport.mockResolvedValue([row('z-image', 'main', 'checkpoint', false)]);
     api.updateModel.mockResolvedValue({ ...settingsModel({ base: 'z-image' }), default_settings: {} });
 
-    await render(settingsModel({ base: 'z-image', default_settings: { fp8_storage: true } }));
+    await render(
+      settingsModel({
+        base: 'z-image',
+        default_settings: { fp8_storage: true },
+        weight_storage_options: ['default', 'dense', 'nvfp4'],
+      })
+    );
     const storageSwitch = [...host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].find((input) =>
       input.closest('div')?.textContent?.includes('models.defaultFields.weightStorage')
     );
@@ -412,12 +444,16 @@ describe('DefaultSettingsSection FP8 Storage row', () => {
   });
 
   it('keeps and explains an unsupported saved selection until the user resets it', async () => {
-    api.getFp8StorageSupport.mockResolvedValue([
-      row('krea-2', 'main', 'checkpoint', false, ['default', 'dense', 'nvfp4']),
-    ]);
+    api.getFp8StorageSupport.mockResolvedValue([row('krea-2', 'main', 'checkpoint', false)]);
     api.updateModel.mockResolvedValue({ ...settingsModel({ base: 'krea-2' }), default_settings: {} });
 
-    await render(settingsModel({ base: 'krea-2', default_settings: { weight_storage: 'fp8_scaled' } }));
+    await render(
+      settingsModel({
+        base: 'krea-2',
+        default_settings: { weight_storage: 'fp8_invokeai' },
+        weight_storage_options: ['default', 'dense', 'nvfp4'],
+      })
+    );
     expect(labels(host)).toContain('models.weightStorageUnavailable');
     const reset = [...host.querySelectorAll('button')].find(
       (button) => button.textContent === 'models.resetWeightStorage'

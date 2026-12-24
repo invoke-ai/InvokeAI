@@ -1683,7 +1683,7 @@
       "default": "Default",
       "dense": "Dense",
       "fp8": "FP8",
-      "fp8_scaled": "FP8 (scaled)",
+      "fp8_invokeai": "FP8 (scaled)",
       "int8": "INT8",
       "nvfp4": "NVFP4",
       "legacyFp8": "FP8 (legacy)"

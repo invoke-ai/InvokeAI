@@ -29,6 +29,7 @@ from invokeai.backend.model_manager.configs.controlnet import ControlAdapterDefa
 from invokeai.backend.model_manager.configs.lora import LoRA_LyCORIS_SD1_Config, LoRA_LyCORIS_SDXL_Config
 from invokeai.backend.model_manager.configs.main import (
     Main_Checkpoint_SD1_Config,
+    Main_Checkpoint_SDXL_Config,
     Main_Checkpoint_ZImage_Config,
     Main_Diffusers_SD1_Config,
     Main_Diffusers_SD2_Config,
@@ -1132,7 +1133,7 @@ def test_resending_the_same_type_with_base_and_format_keeps_the_roles(store: Mod
         ({"weight_storage": None, "fp8_storage": True}, None, None),
     ],
 )
-def test_api2_legacy_fp8_switch_uses_loader_capability_and_selector_precedence_in_sql(
+def test_legacy_fp8_switch_uses_loader_capability_and_selector_precedence_in_sql(
     store: ModelRecordServiceSQL,
     settings_patch: dict[str, object],
     expected_selector: str | None,
@@ -1152,7 +1153,6 @@ def test_api2_legacy_fp8_switch_uses_loader_capability_and_selector_precedence_i
         )
     )
     changes = ModelRecordChanges.model_validate({"default_settings": settings_patch})
-    changes._weight_storage_api = 2
 
     updated = store.update_model("zimage", changes)
 
@@ -1161,7 +1161,7 @@ def test_api2_legacy_fp8_switch_uses_loader_capability_and_selector_precedence_i
     assert store.get_model("zimage").default_settings == expected
 
 
-def test_api2_legacy_fp8_switch_validates_the_final_loader_in_sql(store: ModelRecordServiceSQL) -> None:
+def test_legacy_fp8_switch_validates_the_final_loader_in_sql(store: ModelRecordServiceSQL) -> None:
     store.add_model(
         Main_Checkpoint_ZImage_Config(
             key="zimage",
@@ -1181,7 +1181,6 @@ def test_api2_legacy_fp8_switch_validates_the_final_loader_in_sql(store: ModelRe
             "default_settings": {"fp8_storage": True},
         }
     )
-    changes._weight_storage_api = 2
 
     with pytest.raises(ValueError, match="FP8 Storage is unavailable.*gguf_quantized"):
         store.update_model("zimage", changes, allow_class_change=True)
@@ -1191,7 +1190,7 @@ def test_api2_legacy_fp8_switch_validates_the_final_loader_in_sql(store: ModelRe
     assert unchanged.default_settings == MainModelDefaultSettings()
 
 
-def test_api2_rejects_modern_storage_for_a_loader_without_that_choice_in_sql(store: ModelRecordServiceSQL) -> None:
+def test_rejects_modern_storage_for_a_loader_without_that_choice_in_sql(store: ModelRecordServiceSQL) -> None:
     store.add_model(
         Main_Checkpoint_SD1_Config(
             key="sd1",
@@ -1207,9 +1206,153 @@ def test_api2_rejects_modern_storage_for_a_loader_without_that_choice_in_sql(sto
         )
     )
     changes = ModelRecordChanges.model_validate({"default_settings": {"weight_storage": "dense"}})
-    changes._weight_storage_api = 2
 
     with pytest.raises(ValueError, match="Weight storage choice 'dense' is unavailable"):
         store.update_model("sd1", changes)
 
     assert store.get_model("sd1").default_settings == MainModelDefaultSettings()
+
+
+def test_a_record_never_stores_the_options_it_is_served_with(store: ModelRecordServiceSQL) -> None:
+    config = Main_Checkpoint_ZImage_Config(
+        key="zimage",
+        source="local-source",
+        source_type=ModelSourceType.Path,
+        path="/tmp/z-image.safetensors",
+        file_size=1,
+        name="Z-Image",
+        hash="zimage-hash",
+        variant=ZImageVariantType.Turbo,
+        weight_storage_options=("default", "dense"),
+    )
+    assert config.weight_storage_options == ("default", "dense")
+
+    store.add_model(config)
+    assert "weight_storage_options" not in _stored(store, "zimage")
+    assert store.get_model("zimage").weight_storage_options is None
+
+    store.replace_model("zimage", config)
+    assert "weight_storage_options" not in _stored(store, "zimage")
+
+    store.update_model("zimage", ModelRecordChanges(name="Renamed"))
+    assert "weight_storage_options" not in _stored(store, "zimage")
+
+
+def test_a_class_change_that_drops_a_converted_choice_is_refused_and_leaves_the_record(
+    store: ModelRecordServiceSQL,
+) -> None:
+    store.add_model(
+        Main_Checkpoint_ZImage_Config(
+            key="zimage",
+            source="local-source",
+            source_type=ModelSourceType.Path,
+            path="/tmp/z-image.safetensors",
+            file_size=1,
+            name="Z-Image",
+            hash="zimage-hash",
+            variant=ZImageVariantType.Turbo,
+            default_settings=MainModelDefaultSettings(weight_storage="int8"),
+        )
+    )
+
+    with pytest.raises(ValueError, match="'int8' is unavailable for z-image/main/gguf_quantized"):
+        store.update_model("zimage", ModelRecordChanges(format=ModelFormat.GGUFQuantized), allow_class_change=True)
+
+    unchanged = store.get_model("zimage")
+    assert unchanged.format is ModelFormat.Checkpoint
+    assert unchanged.default_settings == MainModelDefaultSettings(weight_storage="int8")
+
+
+def test_a_record_stored_with_the_unreleased_fp8_scaled_name_still_loads(store: ModelRecordServiceSQL) -> None:
+    store.add_model(
+        Main_Checkpoint_ZImage_Config(
+            key="zimage",
+            source="local-source",
+            source_type=ModelSourceType.Path,
+            path="/tmp/z-image.safetensors",
+            file_size=1,
+            name="Z-Image",
+            hash="zimage-hash",
+            variant=ZImageVariantType.Turbo,
+            default_settings=MainModelDefaultSettings(weight_storage="fp8_invokeai"),
+        )
+    )
+    raw = _stored(store, "zimage")
+    raw["default_settings"]["weight_storage"] = "fp8_scaled"
+    assert store._queries.models.save("zimage", json.dumps(raw))
+
+    loaded = store.get_model("zimage")
+
+    assert loaded.default_settings is not None and loaded.default_settings.weight_storage == "fp8_invokeai"
+    assert [model.key for model in store.all_models()] == ["zimage"]
+
+
+def _zimage_record(settings: MainModelDefaultSettings) -> Main_Checkpoint_ZImage_Config:
+    return Main_Checkpoint_ZImage_Config(
+        key="model",
+        source="local-source",
+        source_type=ModelSourceType.Path,
+        path="/tmp/model.safetensors",
+        file_size=1,
+        name="Model",
+        hash="model-hash",
+        variant=ZImageVariantType.Turbo,
+        default_settings=settings,
+    )
+
+
+def _sdxl_record(settings: MainModelDefaultSettings) -> Main_Checkpoint_SDXL_Config:
+    return Main_Checkpoint_SDXL_Config(
+        key="model",
+        source="local-source",
+        source_type=ModelSourceType.Path,
+        path="/tmp/model.safetensors",
+        file_size=1,
+        name="Model",
+        hash="model-hash",
+        prediction_type=SchedulerPredictionType.Epsilon,
+        variant=ModelVariantType.Normal,
+        default_settings=settings,
+    )
+
+
+_TO_SDXL = {
+    "base": BaseModelType.StableDiffusionXL,
+    "variant": ModelVariantType.Normal,
+    "prediction_type": SchedulerPredictionType.Epsilon,
+}
+_TO_ZIMAGE = {"base": BaseModelType.ZImage, "variant": ZImageVariantType.Turbo}
+
+
+@pytest.mark.parametrize("echoes_the_legacy_switch", [False, True])
+def test_a_converted_choice_is_refused_by_the_class_it_moves_to_with_or_without_the_legacy_echo(
+    store: ModelRecordServiceSQL, echoes_the_legacy_switch: bool
+) -> None:
+    """A 7.0 client echoes `fp8_storage: true` for a hidden `fp8_invokeai`; that must not change the verdict."""
+    store.add_model(_zimage_record(MainModelDefaultSettings(weight_storage="fp8_invokeai")))
+    changes: dict[str, Any] = dict(_TO_SDXL)
+    if echoes_the_legacy_switch:
+        changes["default_settings"] = {"fp8_storage": True}
+
+    with pytest.raises(ValueError, match="'fp8_invokeai' is unavailable for sdxl/main/checkpoint"):
+        store.update_model("model", ModelRecordChanges.model_validate(changes), allow_class_change=True)
+
+    unchanged = store.get_model("model")
+    assert isinstance(unchanged, Main_Checkpoint_ZImage_Config)
+    assert unchanged.default_settings == MainModelDefaultSettings(weight_storage="fp8_invokeai")
+
+
+@pytest.mark.parametrize("echoes_the_legacy_switch", [False, True])
+def test_the_legacy_fp8_switch_follows_its_class_to_a_loader_that_supports_fp8_storage(
+    store: ModelRecordServiceSQL, echoes_the_legacy_switch: bool
+) -> None:
+    store.add_model(_sdxl_record(MainModelDefaultSettings(fp8_storage=True)))
+    changes: dict[str, Any] = dict(_TO_ZIMAGE)
+    if echoes_the_legacy_switch:
+        changes["default_settings"] = {"fp8_storage": True}
+
+    updated = store.update_model("model", ModelRecordChanges.model_validate(changes), allow_class_change=True)
+
+    assert isinstance(updated, Main_Checkpoint_ZImage_Config)
+    assert updated.default_settings == MainModelDefaultSettings(fp8_storage=True)
+    assert store.get_model("model").default_settings == MainModelDefaultSettings(fp8_storage=True)

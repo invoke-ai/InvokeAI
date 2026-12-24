@@ -34,6 +34,7 @@ reserve the planned result and conversion scratch before reading the first tenso
 import json
 import math
 from collections.abc import Callable, Iterable, Mapping
+from logging import Logger
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any, Optional
@@ -57,7 +58,11 @@ from invokeai.backend.model_manager.configs.main import (
     Main_Diffusers_LTX2_Config,
     Main_GGUF_LTX2_Config,
 )
-from invokeai.backend.model_manager.load.load_default import ModelLoader, _model_declared_skip_patterns
+from invokeai.backend.model_manager.load.load_default import (
+    ModelLoader,
+    _model_declared_skip_patterns,
+    dense_skip_patterns,
+)
 from invokeai.backend.model_manager.load.model_cache.memory_manager import HostMemoryEstimate
 from invokeai.backend.model_manager.load.model_loader_registry import ModelLoaderRegistry
 from invokeai.backend.model_manager.load.model_loaders._single_file_guards import (
@@ -78,6 +83,7 @@ from invokeai.backend.model_manager.taxonomy import (
     SubModelType,
 )
 from invokeai.backend.quantization.compute_report import packed_storage_line
+from invokeai.backend.quantization.dense_weights import DenseWeightsRecipe, DenseWeightsUnavailable
 from invokeai.backend.quantization.fp8_scaled import (
     COMFY_QUANT_SUFFIX,
     FP8_WEIGHT_DTYPES,
@@ -304,9 +310,12 @@ def _generated_fp8_layers(header: Mapping[str, Any], header_layers: Mapping[str,
     return frozenset(generated)
 
 
+_DENSE_EXTRA_SKIP_PATTERNS = ("to_gate_logits",)
+
+
 def _transformer_storage_skip_patterns(model: torch.nn.Module) -> tuple[str, ...]:
     """The skip rules shared by dense conversion and saved generated scaled-FP8 copies."""
-    return (*_model_declared_skip_patterns(model), "to_gate_logits")
+    return (*_model_declared_skip_patterns(model), *_DENSE_EXTRA_SKIP_PATTERNS)
 
 
 def _validate_generated_fp8_layer_targets(
@@ -464,6 +473,48 @@ def _require_transformer_submodel(submodel_type: Optional[SubModelType]) -> None
         )
 
 
+def _transformer_dense_recipe(config: AnyModelConfig, source_path: Path | None) -> DenseWeightsRecipe:
+    """The BF16 transformer's dense conversion; the record's path must be `source_path`.
+
+    Which records may convert at all is the config's `narrow_weight_storage_options`; this binds the recipe to the
+    file. With a `source_path` the recipe is bound to that file's header: only an unambiguous BF16 block layout converts
+    (`DenseWeightsUnavailable` otherwise, and the load then reads the file as published), and written copies keep
+    the source's own tensor names. Without one it describes only what a written copy must be identified as.
+    """
+    if not isinstance(config, (Main_Checkpoint_LTX2_Config, Main_Diffusers_LTX2_Config)):
+        raise ValueError("Dense conversion needs an LTX-2 transformer record.")
+    if isinstance(config, Main_Checkpoint_LTX2_Config):
+        if (
+            source_path is not None
+            and Path(config.path).is_absolute()
+            and Path(config.path).resolve() != source_path.resolve()
+        ):
+            raise ValueError("The LTX-2 checkpoint path does not match the resolved transformer source file.")
+    else:
+        transformer_file = config.components.get(layout.ROLE_TRANSFORMER)
+        if not transformer_file or (
+            source_path is not None
+            and Path(config.path).is_absolute()
+            and (Path(config.path) / transformer_file).resolve() != source_path.resolve()
+        ):
+            raise ValueError("The resolved LTX-2 transformer path does not match the configured component file.")
+
+    source_header = read_safetensors_header(source_path) if source_path is not None else {}
+    selected = _bf16_transformer_keys(source_header) if source_path is not None else {}
+    if source_path is not None and not selected:
+        raise DenseWeightsUnavailable("The source is not an unambiguous BF16 LTX-2.5 transformer checkpoint.")
+    return DenseWeightsRecipe(
+        build_model=lambda: _build_transformer(selected),
+        targets=_TRANSFORMER_STORAGE_TARGETS,
+        select=lambda names: selected if source_path is not None and names.keys() == source_header.keys() else {},
+        convert=lambda: None,
+        output_config_type=Main_Checkpoint_LTX2_Config,
+        extra_skip_patterns=_DENSE_EXTRA_SKIP_PATTERNS,
+        output_keys_are_source=True,
+        output_key_map=selected or None,
+    )
+
+
 class _LTX2ComponentLoading:
     """The per-component loaders, shared by the folder loader and (for the transformer) the
     single-file loader. Mixed into ``ModelLoader`` subclasses, so ``self._ram_cache`` / ``_logger`` exist."""
@@ -581,7 +632,7 @@ class _LTX2ComponentLoading:
         dense_storage = (
             "nvfp4"
             if decision.nvfp4_storage
-            else "fp8_scaled"
+            else "fp8_invokeai"
             if decision.scaled_fp8_storage
             else "int8"
             if decision.int8_storage
@@ -590,22 +641,23 @@ class _LTX2ComponentLoading:
         if dense_storage is not None and (dense_storage != "nvfp4" or not layers):
             from invokeai.backend.quantization.dense_weights import read_dense_weights
 
-            if not header:
-                header = read_safetensors_header(path)
-            selected = _bf16_transformer_keys(header)
-            if selected:
-                model = _build_transformer(selected)
+            try:
+                recipe = self.dense_weights_recipe(config, path, self._logger)
+            except DenseWeightsUnavailable:
+                recipe = None
+            if recipe is not None:
+                model = recipe.build_model()
                 dense_read = read_dense_weights(
                     path,
                     model,
                     decision.dtype,
                     storage=dense_storage,
                     device=decision.device,
-                    targets=_TRANSFORMER_STORAGE_TARGETS,
-                    skip_patterns=_transformer_storage_skip_patterns(model),
+                    targets=recipe.targets,
+                    skip_patterns=dense_skip_patterns(model, recipe),
                     reserve=self._ram_cache.memory_manager.admit_construction,
-                    select=lambda names: selected if names.keys() == header.keys() else {},
-                    convert=None,
+                    select=recipe.select,
+                    convert=recipe.convert(),
                 )
 
         if dense_read is None:
@@ -737,6 +789,12 @@ class LTX2FolderModel(_LTX2ComponentLoading, ModelLoader):
     _bfloat16_safe = True
     _nvfp4_storage_supported = True
 
+    @classmethod
+    def dense_weights_recipe(
+        cls, config: AnyModelConfig, source_path: Path | None, logger: Logger
+    ) -> DenseWeightsRecipe:
+        return _transformer_dense_recipe(config, source_path)
+
     def _select_model_dtype(
         self, config: AnyModelConfig, submodel_type: Optional[SubModelType], device: torch.device
     ) -> torch.dtype:
@@ -822,6 +880,12 @@ class LTX2CheckpointModel(_LTX2ComponentLoading, ModelLoader):
     _fp8_checkpoint_submodels = frozenset({SubModelType.Transformer})
     _bfloat16_safe = True
     _nvfp4_storage_supported = True
+
+    @classmethod
+    def dense_weights_recipe(
+        cls, config: AnyModelConfig, source_path: Path | None, logger: Logger
+    ) -> DenseWeightsRecipe:
+        return _transformer_dense_recipe(config, source_path)
 
     def _load_model(
         self,

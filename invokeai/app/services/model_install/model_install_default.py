@@ -62,10 +62,8 @@ from invokeai.app.services.model_install.model_install_common import (
     LocalModelSource,
     ModelInstallJob,
     ModelSource,
-    QuantizedCopyWeightStorage,
     StringLikeSource,
     URLModelSource,
-    normalize_legacy_fp8_selector,
 )
 from invokeai.app.services.model_load.model_load_base import ModelLoadServiceBase
 from invokeai.app.services.model_operations import (
@@ -119,6 +117,7 @@ from invokeai.backend.model_manager.taxonomy import (
     ModelType,
 )
 from invokeai.backend.model_manager.util.lora_metadata_extractor import apply_lora_metadata
+from invokeai.backend.quantization.dense_weights import DENSE_STORAGES, DenseStorage
 from invokeai.backend.util import InvokeAILogger
 from invokeai.backend.util.catch_sigint import catch_sigint
 from invokeai.backend.util.devices import TorchDevice
@@ -620,8 +619,6 @@ class ModelInstallService(ModelInstallServiceBase):
                 # reclaims its tmpdir. Skipping it here would strand the partial download instead: no job is
                 # created to clean up, and startup cleanup keeps any readable non-terminal marker.
                 config_in = ModelRecordChanges(**(entry.config_in or {}))
-                config_in._weight_storage_api = entry.weight_storage_api
-                normalize_legacy_fp8_selector(config_in)
                 seen_sources.add(source_str)
             except Exception as e:
                 self._logger.warning(f"Skipping install marker in {tmpdir}: {e}")
@@ -990,6 +987,8 @@ class ModelInstallService(ModelInstallServiceBase):
         self, key: str, *, check_folder_roles: bool = True
     ) -> tuple[AnyModelConfig, Path, tuple[object, ...]]:
         """Resolve and snapshot an installed checkpoint or full LTX-2.5 folder transformer."""
+        from invokeai.backend.model_manager.load.quantized_copy import quantized_copy_formats
+
         record = self.record_store.get_model(key)
         is_ltx_folder = isinstance(record, Main_Diffusers_LTX2_Config)
         if not isinstance(record, Checkpoint_Config_Base) and not is_ltx_folder:
@@ -1019,8 +1018,10 @@ class ModelInstallService(ModelInstallServiceBase):
 
         folder_stat: os.stat_result | None = None
         if is_ltx_folder:
-            if record.generation != "2.5" or record.components_only:
-                raise InvalidModelConfigException("Only full LTX-2.5 folders with a transformer can be copied.")
+            if not quantized_copy_formats(record):
+                raise InvalidModelConfigException(
+                    "This model's weight storage choices include no quantized format a copy can be written in."
+                )
             if not source_root.is_dir():
                 raise InvalidModelConfigException("The installed LTX-2.5 model path must be a folder.")
             transformer_name = record.components.get(ROLE_TRANSFORMER)
@@ -1094,7 +1095,7 @@ class ModelInstallService(ModelInstallServiceBase):
             return quantized_copy_options(record, source_path, execution_device=execution_device)
         except ValueError as e:
             # Unsupported families and invalid checkpoint metadata are ordinary unavailable choices in the UI.
-            return {storage: str(e) for storage in ("fp8_scaled", "int8", "nvfp4")}
+            return {storage: str(e) for storage in DENSE_STORAGES}
 
     def _quantized_copy_execution_device(self) -> torch.device:
         """Get the execution device used by model loading for quantized-copy planning."""
@@ -1102,7 +1103,7 @@ class ModelInstallService(ModelInstallServiceBase):
             raise RuntimeError("The model load service is unavailable for quantized-copy options.")
         return self._model_load.ram_cache.execution_device
 
-    def save_quantized_copy(self, key: str, name: str, weight_storage: QuantizedCopyWeightStorage) -> ModelInstallJob:
+    def save_quantized_copy(self, key: str, name: str, weight_storage: DenseStorage) -> ModelInstallJob:
         """Queue a source-preserving quantized copy on the bounded install worker."""
         self._wait_for_restore_complete()
         if not isinstance(name, str) or not name.strip():
@@ -1110,7 +1111,7 @@ class ModelInstallService(ModelInstallServiceBase):
         name = name.strip()
         if len(name) > 255 or any(char in name for char in "/\\") or any(ord(char) < 32 for char in name):
             raise ValueError("The quantized-copy name must be at most 255 characters and cannot contain path controls.")
-        if weight_storage not in {"fp8_scaled", "int8", "nvfp4"}:
+        if weight_storage not in DENSE_STORAGES:
             raise InvalidModelConfigException(f"Unsupported quantized-copy format: {weight_storage!r}.")
         from invokeai.backend.model_manager.load.quantized_copy import quantized_copy_options
 
@@ -3063,14 +3064,6 @@ class ModelInstallService(ModelInstallServiceBase):
             raise InvalidModelConfigException(reason)
         elif isinstance(result.config, Unknown_Config):
             self._logger.error(f"Could not identify model for {model_path}, detailed results: {result.details}")
-
-        if (
-            config._weight_storage_api == 1
-            and isinstance(config.default_settings, MainModelDefaultSettings)
-            and config.default_settings.weight_storage in {"fp8_scaled", "int8", "nvfp4"}
-            and result.config.base is BaseModelType.LTX2
-        ):
-            raise InvalidModelConfigException("LTX-2.5 converted storage installs require weight_storage_api=2.")
 
         return result.config
 

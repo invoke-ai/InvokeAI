@@ -39,6 +39,7 @@ from invokeai.backend.model_manager.taxonomy import (
     SubModelType,
 )
 from invokeai.backend.quantization.compute_report import packed_compute_summary
+from invokeai.backend.quantization.dense_weights import DenseWeightsRecipe
 from invokeai.backend.quantization.dequantizing_linear import DequantizingLinear
 from invokeai.backend.quantization.fp8_scaled import count_fp8_weights, safetensors_backend, should_keep_fp8_weights
 from invokeai.backend.util.devices import TorchDevice
@@ -293,6 +294,11 @@ def _model_declared_skip_patterns(model: torch.nn.Module) -> tuple[str, ...]:
     return tuple(patterns)
 
 
+def dense_skip_patterns(model: torch.nn.Module, recipe: DenseWeightsRecipe) -> tuple[str, ...]:
+    """The modules dense conversion leaves alone: what the model declares plus the recipe's own."""
+    return (*_model_declared_skip_patterns(model), *recipe.extra_skip_patterns)
+
+
 @dataclass(frozen=True)
 class _LoadDecision:
     config: AnyModelConfig
@@ -310,7 +316,7 @@ class _LoadDecision:
     @property
     def scaled_fp8_storage(self) -> bool:
         """Whether this migrated load may encode dense weights into scaled FP8."""
-        return self.weight_storage == "fp8_scaled" and self.storage_supported
+        return self.weight_storage == "fp8_invokeai" and self.storage_supported
 
 
 # Construction patches process-global torch state, serialized by MODEL_LOAD_LOCK in _load_and_cache.
@@ -354,6 +360,19 @@ class ModelLoader(ModelLoaderBase):
         self._ram_cache = ram_cache
         self._torch_dtype = TorchDevice.choose_torch_dtype()
         self._torch_device = TorchDevice.choose_torch_device()
+
+    @classmethod
+    def dense_weights_recipe(
+        cls, config: AnyModelConfig, source_path: Path | None, logger: Logger
+    ) -> DenseWeightsRecipe | None:
+        """How this loader converts the record's dense transformer weights, or None when it does not.
+
+        Convert-on-load and "Save quantized copy" both read the recipe, so a loader that offers dense storage
+        conversion overrides this and nothing else repeats it. `source_path` is the transformer file when the
+        caller has one (a copy source or the file being loaded), else None. Raises `DenseWeightsUnavailable` when
+        the record or file cannot use the conversion and `ValueError` when the record is inconsistent with the path.
+        """
+        return None
 
     def load_model(self, model_config: AnyModelConfig, submodel_type: Optional[SubModelType] = None) -> LoadedModel:
         """

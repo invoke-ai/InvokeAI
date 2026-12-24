@@ -46,7 +46,7 @@ Migrated loaders में **Default समर्थित प्रकाशि
 
 चयनकर्ता के बिना loaders पर, जैसे FLUX, Ideogram 4 और Wan, `fp8_compute` यह भी तय करता है कि क्या packed रहेगा। प्रकाशित FP8 checkpoint तब FP8 रहता है जब `fp8_compute` चालू हो और device FP8 matmul जाँच पास करे, या legacy **FP8 storage** toggle चालू और समर्थित हो। दोनों न हों, तो InvokeAI weights को load पर compute dtype में मोड़ देता है, जिसमें लगभग दोगुनी memory लगती है।
 
-FP8 Compute और Storage अलग विकल्प हैं। FP8 Compute चालू करने से dense weights convert नहीं होते। Legacy `fp8` चयन पहले वाला unscaled cast और exclusions रखता है; यह scaled `fp8_scaled` storage का दूसरा नाम नहीं है। Activation, residency और reproducibility जानकारी के लिए [FP8 Compute](/configuration/optimization/fp8-compute/) देखें।
+FP8 Compute और Storage अलग विकल्प हैं। FP8 Compute चालू करने से dense weights convert नहीं होते। Legacy `fp8` चयन पहले वाला unscaled cast और exclusions रखता है; यह scaled `fp8_invokeai` storage का दूसरा नाम नहीं है। Activation, residency और reproducibility जानकारी के लिए [FP8 Compute](/configuration/optimization/fp8-compute/) देखें।
 
 ## उपलब्धता और संगतता
 

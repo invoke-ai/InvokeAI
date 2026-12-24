@@ -1,4 +1,4 @@
-import type { ModelConfig } from '@features/models/core/types';
+import type { KnownWeightStorage, ModelConfig } from '@features/models/core/types';
 
 import {
   captureAccountScope,
@@ -95,30 +95,28 @@ export const isFp8StorageSupported = (
   model: Pick<ModelConfig, 'base' | 'format' | 'type'>
 ): boolean => getSupportRow(snapshot, model)?.supported ?? false;
 
-export const isLtx25TransformerModel = (
-  model: Pick<ModelConfig, 'base' | 'components' | 'components_only' | 'format' | 'generation' | 'type'>
-): boolean =>
-  model.base === 'ltx-2' &&
-  model.type === 'main' &&
-  model.generation === '2.5' &&
-  (model.format === 'checkpoint' ||
-    (model.format === 'diffusers' && !model.components_only && Boolean(model.components?.transformer)));
-
-/** Null means this backend has not negotiated the Phase 2 capability field. */
+/**
+ * Class choices for a loader key, before any per-record narrowing. For starters and sources the server has not
+ * identified yet; an installed record carries its own `weight_storage_options`. Null means this backend has not
+ * negotiated the capability field.
+ */
 export const getWeightStorageOptions = (
   snapshot: Fp8StorageSupportSnapshot,
-  model: Pick<ModelConfig, 'base' | 'components' | 'components_only' | 'format' | 'generation' | 'type'>
-): readonly string[] | null => {
-  const options = getSupportRow(snapshot, model)?.weight_storage ?? null;
-  if (model.base !== 'ltx-2' || !options) {
-    return options;
-  }
+  model: Pick<ModelConfig, 'base' | 'format' | 'type'>
+): readonly string[] | null => getSupportRow(snapshot, model)?.weight_storage ?? null;
 
-  // The loader key covers every generation and includes folders with no transformer.
-  return isLtx25TransformerModel(model)
-    ? options
-    : options.filter((option) => !['fp8_scaled', 'int8', 'nvfp4'].includes(option));
+/** Whether a storage value is a modern choice. Exhaustive over the schema, so a new value must be classified here. */
+const IS_MODERN_WEIGHT_STORAGE: Readonly<Record<KnownWeightStorage, boolean>> = {
+  default: false,
+  dense: true,
+  fp8: false,
+  fp8_invokeai: true,
+  int8: true,
+  nvfp4: true,
 };
+
+export const isModernWeightStorage = (option: string): boolean =>
+  IS_MODERN_WEIGHT_STORAGE[option as KnownWeightStorage] === true;
 
 /** Modern options for source-based installs whose model identity is not known until the server identifies it. */
 export const getInstallWeightStorageOptions = (snapshot: Fp8StorageSupportSnapshot): readonly string[] | null => {
@@ -132,13 +130,7 @@ export const getInstallWeightStorageOptions = (snapshot: Fp8StorageSupportSnapsh
     if (row.weight_storage) {
       hasNegotiatedRows = true;
       for (const option of row.weight_storage) {
-        if (
-          option === 'default' ||
-          option === 'dense' ||
-          option === 'fp8_scaled' ||
-          option === 'int8' ||
-          option === 'nvfp4'
-        ) {
+        if (option === 'default' || isModernWeightStorage(option)) {
           options.add(option);
         }
       }

@@ -9,7 +9,7 @@ import yaml
 from invokeai.app.services.config.config_default import InvokeAIAppConfig
 from invokeai.app.services.shared.database.database import Database
 from invokeai.app.services.system_prompt_records.system_prompt_records_common import SystemPromptWithoutId
-from invokeai.backend.model_manager.configs.default_settings import MainModelDefaultSettings
+from invokeai.backend.model_manager.configs.default_settings import WEIGHT_STORAGE_VALUES, MainModelDefaultSettings
 from invokeai.backend.model_manager.configs.main import Main_Checkpoint_SD1_Config
 from invokeai.backend.model_manager.taxonomy import (
     BaseModelType,
@@ -55,7 +55,8 @@ def source_files(tmp_path: Path) -> tuple[Path, Path, dict[str, dict]]:
     )
     records = {
         "dense": _main_record("dense", "dense", fp8_storage=True),
-        "scaled": _main_record("scaled", "fp8_scaled"),
+        "scaled": _main_record("scaled", "fp8_invokeai"),
+        "scaled-old": _main_record("scaled-old", "fp8_invokeai"),
         "int8": _main_record("int8", "int8"),
         "nvfp4": _main_record("nvfp4", "nvfp4"),
         "fp8": _main_record("fp8", "fp8"),
@@ -69,6 +70,9 @@ def source_files(tmp_path: Path) -> tuple[Path, Path, dict[str, dict]]:
             value = record.model_dump(mode="json")
             if key == "legacy-null":
                 value["default_settings"]["weight_storage"] = None
+            if key == "scaled-old":
+                # Written by earlier builds, read raw by the export script.
+                value["default_settings"]["weight_storage"] = "fp8_scaled"
             expected[key] = value
             q.models.insert(key, json.dumps(value, separators=(",", ":")))
         q.system_prompts.insert(
@@ -107,48 +111,6 @@ def _read_records(path: Path) -> dict[str, dict]:
         db.dispose()
 
 
-def test_phase1_export_maps_only_new_storage_actions_and_keeps_backup_and_unrelated_data(
-    tmp_path: Path, source_files: tuple[Path, Path, dict[str, dict]]
-) -> None:
-    database_path, config_path, expected = source_files
-    source_db_snapshot = _source_database_snapshot(database_path)
-    source_config = config_path.read_bytes()
-    output = tmp_path / "phase1-export"
-
-    summary = export_downgrade(database_path, config_path, output, "phase1")
-
-    assert summary.record_count == len(expected)
-    assert summary.changed_records == 2
-    assert {loss.key for loss in summary.losses} == {"dense", "scaled"}
-    exported = _read_records(output / "invokeai.db")
-    assert set(exported) == set(expected)
-    assert exported["dense"]["default_settings"]["weight_storage"] == "default"
-    assert exported["scaled"]["default_settings"]["weight_storage"] == "default"
-    assert exported["int8"]["default_settings"]["weight_storage"] == "int8"
-    assert exported["nvfp4"]["default_settings"]["weight_storage"] == "nvfp4"
-    assert exported["fp8"]["default_settings"]["weight_storage"] == "fp8"
-    assert exported["default"]["default_settings"]["weight_storage"] == "default"
-    assert "weight_storage" not in exported["legacy"]["default_settings"]
-    assert _read_records(output / "invokeai.db.backup") == expected
-    assert (output / "invokeai.yaml.backup").read_bytes() == source_config
-    assert (output / "invokeai.yaml").read_bytes() == source_config
-    copied_db = Database.open_sqlite(output / "invokeai.db", logging.getLogger("downgrade-test"))
-    try:
-        assert copied_db.queries.system_prompts.get("keep-this-prompt").content == "Unrelated data"
-    finally:
-        copied_db.dispose()
-    assert {path.name for path in output.iterdir()} == {
-        "downgrade-report.txt",
-        "invokeai.db",
-        "invokeai.db.backup",
-        "invokeai.yaml",
-        "invokeai.yaml.backup",
-    }
-    assert _source_database_snapshot(database_path) == source_db_snapshot
-    assert config_path.read_bytes() == source_config
-    assert "Behavior changes in this export:" in (output / "downgrade-report.txt").read_text(encoding="utf-8")
-
-
 def test_pre_selector_export_removes_selector_and_only_incompatible_yaml_key(
     tmp_path: Path, source_files: tuple[Path, Path, dict[str, dict]]
 ) -> None:
@@ -156,10 +118,10 @@ def test_pre_selector_export_removes_selector_and_only_incompatible_yaml_key(
     source_db_snapshot = _source_database_snapshot(database_path)
     output = tmp_path / "old-export"
 
-    summary = export_downgrade(database_path, config_path, output, "pre-selector")
+    summary = export_downgrade(database_path, config_path, output)
 
     assert summary.record_count == len(expected)
-    assert {loss.key for loss in summary.losses} == {"dense", "scaled", "int8", "nvfp4", "default"}
+    assert {loss.key for loss in summary.losses} == {"dense", "scaled", "scaled-old", "int8", "nvfp4", "default"}
     assert "nvfp4_compute" in summary.config_removed
     exported = _read_records(output / "invokeai.db")
     assert set(exported) == set(expected)
@@ -167,7 +129,7 @@ def test_pre_selector_export_removes_selector_and_only_incompatible_yaml_key(
     assert exported["fp8"]["default_settings"]["fp8_storage"] is True
     assert exported["legacy"]["default_settings"]["fp8_storage"] is True
     assert exported["legacy-null"]["default_settings"]["fp8_storage"] is True
-    for key in ("dense", "scaled", "int8", "nvfp4", "default"):
+    for key in ("dense", "scaled", "scaled-old", "int8", "nvfp4", "default"):
         assert exported[key]["default_settings"]["fp8_storage"] is None
     assert _read_records(output / "invokeai.db.backup") == expected
 
@@ -194,13 +156,13 @@ def test_dry_run_reports_changes_without_publishing_or_changing_sources(
     config_digest = _source_digest(config_path)
     output = tmp_path / "dry-run"
 
-    summary = export_downgrade(database_path, config_path, output, "pre-selector", dry_run=True)
+    summary = export_downgrade(database_path, config_path, output, dry_run=True)
 
     captured = capsys.readouterr()
     assert "Behavior changes in this export:" in captured.out
     assert "nvfp4_compute" in captured.out
     assert "No output files were published." in captured.out
-    assert summary.changed_records == 7
+    assert summary.changed_records == 8
     assert not output.exists()
     assert not list(tmp_path.glob(".dry-run.stage-*"))
     assert _source_database_snapshot(database_path) == db_snapshot
@@ -219,7 +181,7 @@ def test_existing_output_path_is_refused_without_changing_anything(
     source_config = config_path.read_bytes()
 
     with pytest.raises(FileExistsError, match="Refusing to replace"):
-        export_downgrade(database_path, config_path, output, "phase1")
+        export_downgrade(database_path, config_path, output)
 
     assert marker.read_text(encoding="utf-8") == "keep"
     assert _source_database_snapshot(database_path) == source_db_snapshot
@@ -243,7 +205,7 @@ def test_invalid_selector_fails_before_export_and_keeps_source_unchanged(
     output = tmp_path / "invalid-export"
 
     with pytest.raises(ValueError, match="unknown weight_storage"):
-        export_downgrade(database_path, config_path, output, "phase1")
+        export_downgrade(database_path, config_path, output)
 
     assert not output.exists()
     assert _source_database_snapshot(database_path) == source_db_snapshot
@@ -272,7 +234,7 @@ def test_database_symlink_snapshot_includes_committed_wal_changes(
         source_snapshot = _source_database_snapshot(database_path)
         output = tmp_path / "symlink-export"
 
-        summary = export_downgrade(symlink_path, config_path, output, "phase1")
+        summary = export_downgrade(symlink_path, config_path, output)
 
         expected_keys = set(expected) - {"legacy"}
         assert summary.record_count == len(expected_keys)
@@ -282,3 +244,25 @@ def test_database_symlink_snapshot_includes_committed_wal_changes(
         assert source_db.queries.models.get("legacy") is None
     finally:
         source_db.dispose()
+
+
+@pytest.mark.parametrize("storage", WEIGHT_STORAGE_VALUES)
+def test_every_current_weight_storage_value_exports(tmp_path: Path, storage: str) -> None:
+    """A storage value added without a downgrade rule stops the export instead of exporting with a wrong note."""
+    database_path = tmp_path / "source" / "invokeai.db"
+    database_path.parent.mkdir()
+    config_path = tmp_path / "source" / "invokeai.yaml"
+    config_path.write_text("models_dir: ./models\n", encoding="utf-8")
+    db = create_mock_sqlite_database(
+        InvokeAIAppConfig(db_dir=database_path.parent), logging.getLogger("downgrade-test")
+    )
+    with db.queries.transaction() as q:
+        record = _main_record("model", storage).model_dump(mode="json")
+        q.models.insert("model", json.dumps(record, separators=(",", ":")))
+    db.dispose()
+
+    export_downgrade(database_path, config_path, tmp_path / "export")
+
+    exported = _read_records(tmp_path / "export" / "invokeai.db")["model"]["default_settings"]
+    assert "weight_storage" not in exported
+    assert exported["fp8_storage"] is (True if storage == "fp8" else None)

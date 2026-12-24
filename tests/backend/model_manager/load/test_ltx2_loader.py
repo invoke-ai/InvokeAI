@@ -250,7 +250,7 @@ def test_nvfp4_storage_does_not_pack_a_mixed_dtype_block_after_prefix_normalizat
 def test_scaled_fp8_storage_converts_only_unambiguous_bf16_transformer_blocks(monkeypatch, tmp_path) -> None:
     sd = _dense_bf16_checkpoint()
     config = _checkpoint_config(tmp_path, sd)
-    config.default_settings = MainModelDefaultSettings(weight_storage="fp8_scaled")
+    config.default_settings = MainModelDefaultSettings(weight_storage="fp8_invokeai")
     monkeypatch.setattr(load_default, "_device_supports_fp8_storage", lambda *_: True)
     run = prepare(
         Seam(
@@ -508,7 +508,7 @@ def test_dense_storage_skips_a_mixed_bf16_block(monkeypatch, tmp_path) -> None:
     key = official_name(f"{FP8_LAYER}.weight")
     sd[key] = sd[key].half()
     config = _checkpoint_config(tmp_path, sd)
-    config.default_settings = MainModelDefaultSettings(weight_storage="fp8_scaled")
+    config.default_settings = MainModelDefaultSettings(weight_storage="fp8_invokeai")
     monkeypatch.setattr(load_default, "_device_supports_fp8_storage", lambda *_: True)
     run = prepare(_transformer_seam(), monkeypatch, geometry=_tiny_geometry)
 

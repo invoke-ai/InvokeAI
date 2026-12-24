@@ -46,7 +46,7 @@ Bei migrierten Loadern behält **Default unterstützte veröffentlichte FP8-Gewi
 
 Bei Loadern ohne die Auswahl, etwa FLUX, Ideogram 4 und Wan, entscheidet `fp8_compute` auch, was gepackt bleibt. Ein veröffentlichter FP8-Checkpoint bleibt FP8, wenn `fp8_compute` an ist und das Gerät die FP8-Matmul-Prüfung besteht, oder wenn der Legacy-Schalter **FP8 storage** an und unterstützt ist. Ist beides nicht der Fall, faltet InvokeAI die Gewichte beim Laden in den Compute-Dtype, was etwa doppelt so viel Speicher braucht.
 
-FP8 Compute und Storage sind getrennte Optionen. FP8 Compute konvertiert keine dichten Gewichte. Die Legacy-Auswahl `fp8` behält den früheren unskalierten Cast und dessen Ausschlüsse bei und ist kein Synonym für skaliertes `fp8_scaled`. Siehe [FP8 Compute](/configuration/optimization/fp8-compute/) zu Aktivierungen, Speicherresidenz und Reproduzierbarkeit.
+FP8 Compute und Storage sind getrennte Optionen. FP8 Compute konvertiert keine dichten Gewichte. Die Legacy-Auswahl `fp8` behält den früheren unskalierten Cast und dessen Ausschlüsse bei und ist kein Synonym für skaliertes `fp8_invokeai`. Siehe [FP8 Compute](/configuration/optimization/fp8-compute/) zu Aktivierungen, Speicherresidenz und Reproduzierbarkeit.
 
 ## Abdeckung und Kompatibilität
 

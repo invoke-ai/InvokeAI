@@ -1,12 +1,18 @@
-import type { AnyModelDefaultSettings, ModelConfig, ModelTaxonomyType } from '@features/models/core/types';
+import type {
+  AnyModelDefaultSettings,
+  KnownWeightStorage,
+  ModelConfig,
+  ModelTaxonomyType,
+} from '@features/models/core/types';
 import type { ModelSchedulerPolicy, SchedulerChoice } from '@features/models/ui/ModelsUiContext';
 import type { TFunction } from 'i18next';
 
 import { loraDefaultSettingsSchema, mainDefaultSettingsSchema } from '@features/models/core/schemas';
+import { isModernWeightStorage } from '@features/models/data/fp8StorageSupportStore';
 
 export type DefaultSettingsModel = Pick<
   ModelConfig,
-  'base' | 'default_settings' | 'format' | 'key' | 'name' | 'submodels' | 'type' | 'variant'
+  'base' | 'default_settings' | 'format' | 'key' | 'name' | 'submodels' | 'type' | 'variant' | 'weight_storage_options'
 >;
 
 const CONTROL_ADAPTER_TYPES = new Set(['controlnet', 't2i_adapter', 'control_lora']);
@@ -76,11 +82,11 @@ const FP8_STORAGE_FIELD: FieldSpec = {
   labelKey: 'models.defaultFields.fp8Storage',
 };
 
-const WEIGHT_STORAGE_LABEL_KEYS: Readonly<Record<string, string>> = {
+const WEIGHT_STORAGE_LABEL_KEYS: Readonly<Record<KnownWeightStorage, string>> = {
   default: 'models.weightStorageOption.default',
   dense: 'models.weightStorageOption.dense',
   fp8: 'models.weightStorageOption.legacyFp8',
-  fp8_scaled: 'models.weightStorageOption.fp8_scaled',
+  fp8_invokeai: 'models.weightStorageOption.fp8_invokeai',
   int8: 'models.weightStorageOption.int8',
   nvfp4: 'models.weightStorageOption.nvfp4',
 };
@@ -246,9 +252,7 @@ export const getFieldsForModel = (
 ): FieldSpec[] => {
   const selected = selectedWeightStorage(model);
   const hasSavedSelector = typeof model.default_settings?.weight_storage === 'string';
-  const hasModernStorage = weightStorageOptions?.some((option) =>
-    ['dense', 'fp8_scaled', 'int8', 'nvfp4'].includes(option)
-  );
+  const hasModernStorage = weightStorageOptions?.some((option) => isModernWeightStorage(option));
   const showWeightStorage = hasModernStorage || (hasSavedSelector && selected !== 'fp8');
 
   if (model.type === 'main') {

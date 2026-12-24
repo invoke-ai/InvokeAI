@@ -6,7 +6,7 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from logging import getLogger
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, get_args
 
 import torch
 
@@ -52,6 +52,9 @@ _INT8_CUDA_N1X_DRIVER = "621.47"
 _SCRATCH_BYTES_PER_ELEMENT = 64
 _CUDA_HEADROOM_SLACK = 512 * 2**20
 _INT8_MARKER_BYTES = b'{"format":"int8_tensorwise","convrot":true,"convrot_groupsize":256}'
+# The one list of formats dense weights convert to, which "Save quantized copy" can write and the routes accept.
+DenseStorage = Literal["fp8_invokeai", "int8", "nvfp4"]
+DENSE_STORAGES: tuple[DenseStorage, ...] = get_args(DenseStorage)
 _NVFP4_MARKER_BYTES = b'{"format":"nvfp4"}'
 _FULL_PRECISION_MATMUL_HINT = "full_precision_matrix_mult"
 _logger = getLogger(__name__)
@@ -64,11 +67,39 @@ class DenseWeights:
     generated_fp8: frozenset[str]
 
 
+class DenseWeightsUnavailable(ValueError):
+    """The record's source file is not a dense checkpoint its loader can convert; the message says why."""
+
+
+@dataclass(frozen=True)
+class DenseWeightsRecipe:
+    """How one family's loader turns its dense single-file transformer into model-space weights.
+
+    The loader returns it from `ModelLoader.dense_weights_recipe`. Convert-on-load and "Save quantized copy" take the
+    same builder, selector, converter, targets and skip patterns from it, so a copy holds what the loader would build.
+    """
+
+    build_model: Callable[[], torch.nn.Module]
+    """The meta-device model whose Linear layers the conversion validates source weights against."""
+    targets: frozenset[str]
+    select: Callable[[dict[str, str]], Mapping[str, str]]
+    convert: Callable[[], Callable[[dict[str, Any]], dict[str, Any]] | None]
+    """Makes the key converter for one read; converters keep state, so a read never shares one."""
+    output_config_type: type
+    """The config class a written copy must be identified as."""
+    extra_skip_patterns: tuple[str, ...] = ()
+    """Module-name patterns kept dense beyond the ones the built model declares."""
+    output_keys_are_source: bool = False
+    """The written file uses the source's key names instead of model-space names."""
+    output_key_map: Mapping[str, str] | None = None
+    """Model-space key to source key, for a copy written with `output_keys_are_source`."""
+
+
 @dataclass
 class DenseWeightsPlan:
     """Metadata-only dense storage plan shared by option discovery, loading, and export."""
 
-    storage: Literal["nvfp4", "fp8_scaled", "int8"]
+    storage: DenseStorage
     encoded_layers: tuple[str, ...]
     reason: str | None
     estimated_output_bytes: int
@@ -123,7 +154,7 @@ class _Candidate:
     host_scratch_bytes: int
 
 
-def _empty_plan(storage: Literal["nvfp4", "fp8_scaled", "int8"], reason: str) -> DenseWeightsPlan:
+def _empty_plan(storage: DenseStorage, reason: str) -> DenseWeightsPlan:
     return DenseWeightsPlan(storage=storage, encoded_layers=(), reason=reason, estimated_output_bytes=0, _declined=True)
 
 
@@ -133,7 +164,7 @@ def _plan_dense_weights(
     model: torch.nn.Module,
     dtype: torch.dtype,
     *,
-    storage: Literal["nvfp4", "fp8_scaled", "int8"],
+    storage: DenseStorage,
     device: torch.device,
     targets: frozenset[str],
     skip_patterns: Iterable[str],
@@ -237,7 +268,7 @@ def _plan_dense_weights(
         for key, value in metadata.items():
             check_cancelled and check_cancelled()
             header_bytes += len(key.encode()) + len(str(value).encode()) + 16
-        if storage == "fp8_scaled":
+        if storage == "fp8_invokeai":
             header_bytes += sum(len(f"{path}.weight_scale".encode()) + 192 for path in eligible_layers)
             header_bytes += sum(len(path.encode()) + 128 for path in eligible_layers)
         elif storage == "int8":
@@ -278,7 +309,7 @@ def plan_dense_weights(
     model: torch.nn.Module,
     dtype: torch.dtype,
     *,
-    storage: Literal["nvfp4", "fp8_scaled", "int8"],
+    storage: DenseStorage,
     device: torch.device,
     targets: frozenset[str],
     skip_patterns: Iterable[str],
@@ -287,7 +318,7 @@ def plan_dense_weights(
     check_cancelled: Callable[[], None] | None = None,
 ) -> DenseWeightsPlan:
     """Plan dense storage from safetensors metadata without reading tensor payloads."""
-    if storage not in ("nvfp4", "fp8_scaled", "int8"):
+    if storage not in DENSE_STORAGES:
         raise ValueError(f"Unsupported dense weight storage format: {storage}")
     from safetensors import safe_open
 
@@ -313,7 +344,7 @@ def read_dense_weights(
     model: torch.nn.Module,
     dtype: torch.dtype,
     *,
-    storage: Literal["nvfp4", "fp8_scaled", "int8"],
+    storage: DenseStorage,
     device: torch.device,
     targets: frozenset[str],
     skip_patterns: Iterable[str],
@@ -324,7 +355,7 @@ def read_dense_weights(
     report_progress: Callable[[float], None] | None = None,
 ) -> DenseWeights | None:
     """Admit a proven dense source, then pread and convert one tensor at a time."""
-    if storage not in ("nvfp4", "fp8_scaled", "int8"):
+    if storage not in DENSE_STORAGES:
         raise ValueError(f"Unsupported dense weight storage format: {storage}")
     from safetensors import safe_open
 
@@ -369,7 +400,7 @@ def read_dense_weights(
             admit_plan()
         except MemoryError:
             cuda_candidates = [candidate for candidate in plan._candidates if candidate.encode_device.type == "cuda"]
-            if storage not in ("fp8_scaled", "int8") or not cuda_candidates:
+            if storage not in ("fp8_invokeai", "int8") or not cuda_candidates:
                 raise
             initial_scratch_bytes = plan._max_encoder_scratch
             # Re-plan the whole read on CPU before touching a source tensor. The reservation callback is the
@@ -462,7 +493,7 @@ def read_dense_weights(
                                 payload = _encode_candidate(value, candidate, check_cancelled, candidate_progress)
                             decoded_fits = _decoded_fits_dtype(payload, dtype, check_cancelled)
                             fallback_reason = f"decoded values do not fit {dtype}"
-                        elif storage == "fp8_scaled":
+                        elif storage == "fp8_invokeai":
                             args = (value, candidate.path, dtype, candidate.row_chunk, candidate.encode_device)
                             encoded_fp8 = (
                                 _encode_scaled_fp8_weight(*args)
@@ -521,7 +552,7 @@ def read_dense_weights(
                             continue
                         if storage == "nvfp4":
                             payloads[candidate.path] = payload
-                        elif storage == "fp8_scaled":
+                        elif storage == "fp8_invokeai":
                             assert encoded_fp8 is not None
                             codes, scale = encoded_fp8
                             normalized_sd[output.key] = codes
@@ -702,7 +733,7 @@ def _select_candidates(
     targets: frozenset[str],
     patterns: tuple[str, ...],
     device: torch.device,
-    storage: Literal["nvfp4", "fp8_scaled", "int8"],
+    storage: DenseStorage,
     compute_dtype: torch.dtype,
     check_cancelled: Callable[[], None] | None = None,
 ) -> tuple[list[_Candidate], dict[str, int]]:
@@ -752,7 +783,7 @@ def _select_candidates(
         if storage == "nvfp4" and (rows % 128 or cols % 64):
             record_skip("unsupported NVFP4 dimensions")
             continue
-        if storage in ("fp8_scaled", "int8") and (
+        if storage in ("fp8_invokeai", "int8") and (
             view.dtype not in (torch.float16, torch.bfloat16) or compute_dtype not in (torch.float16, torch.bfloat16)
         ):
             record_skip("requires FP16 or BF16 source and compute dtype")
@@ -786,12 +817,12 @@ def _select_candidates(
 
     fp8_cuda_free = None
     if (
-        storage == "fp8_scaled"
+        storage == "fp8_invokeai"
         and device.type == "cuda"
         and compute_dtype is torch.bfloat16
         and any(output_views[weight_key].dtype is torch.bfloat16 for weight_key, _raw_key, _module in eligible.values())
     ):
-        fp8_cuda_free = _integrated_cuda_memory_free(device, "fp8_scaled")
+        fp8_cuda_free = _integrated_cuda_memory_free(device, "fp8_invokeai")
 
     int8_cuda_plans: dict[str, int] = {}
     if storage == "int8" and device.type == "cuda" and eligible:
@@ -866,7 +897,7 @@ def _select_candidates(
         chunk_scratch = min(row_chunk, rows) * cols * _SCRATCH_BYTES_PER_ELEMENT
         if storage == "int8":
             chunk_scratch += CONVROT_GROUP_SIZE * CONVROT_GROUP_SIZE * torch.float32.itemsize
-        candidate_unified = unified or (storage == "fp8_scaled" and fp8_cuda_free is not None)
+        candidate_unified = unified or (storage == "fp8_invokeai" and fp8_cuda_free is not None)
         host_scratch = arrays + chunk_scratch if encode_device.type == "cpu" or candidate_unified else 0
         if storage == "int8" and encode_device.type == "cuda":
             # Integrated CUDA shares the admitted host pool. The source and CPU payload are charged separately by _admit.
@@ -875,7 +906,7 @@ def _select_candidates(
             # The reader's source and returned CPU codes are already charged separately by _admit.
             # Charge their simultaneous CUDA copies and this bounded encoder chunk as extra UVM use.
             host_scratch += source_bytes
-            if storage == "fp8_scaled":
+            if storage == "fp8_invokeai":
                 host_scratch += elements + torch.float32.itemsize
         plans.append(
             _Candidate(
@@ -888,7 +919,7 @@ def _select_candidates(
                     elements // 2 + elements // 16 + torch.float32.itemsize
                     if storage == "nvfp4"
                     else elements + torch.float32.itemsize
-                    if storage == "fp8_scaled"
+                    if storage == "fp8_invokeai"
                     else elements + rows * torch.float32.itemsize + len(_INT8_MARKER_BYTES)
                 ),
                 row_chunk=row_chunk,
@@ -899,7 +930,7 @@ def _select_candidates(
     return plans, skipped
 
 
-def _integrated_cuda_memory_free(device: torch.device, storage: Literal["fp8_scaled", "int8"]) -> int | None:
+def _integrated_cuda_memory_free(device: torch.device, storage: Literal["fp8_invokeai", "int8"]) -> int | None:
     """Return integrated-pool headroom for the measured encoder configuration."""
     windows_n1x = is_windows_n1x_build()
     linux_gb10 = is_linux_gb10_build()
@@ -1090,9 +1121,9 @@ def _encode_scaled_fp8_weight(
 ) -> tuple[torch.Tensor, torch.Tensor] | None:
     """Encode one matrix with a tensorwise FP32 scale, rereading only bounded row chunks."""
     if weight.ndim != 2 or row_chunk <= 0:
-        raise ValueError(f"fp8_scaled layer '{path}' must be a matrix with a positive row chunk.")
+        raise ValueError(f"fp8_invokeai layer '{path}' must be a matrix with a positive row chunk.")
     if weight.dtype not in (torch.float16, torch.bfloat16, torch.float32):
-        raise ValueError(f"fp8_scaled layer '{path}' has unsupported source dtype {weight.dtype}.")
+        raise ValueError(f"fp8_invokeai layer '{path}' has unsupported source dtype {weight.dtype}.")
 
     source = weight if weight.device == encode_device else weight.to(encode_device)
     try:
@@ -1104,7 +1135,7 @@ def _encode_scaled_fp8_weight(
                 stop = min(start + row_chunk, source.shape[0])
                 values = source[start:stop].to(torch.float32)
                 if not bool(torch.isfinite(values).all().item()):
-                    raise ValueError(f"fp8_scaled layer '{path}' contains non-finite source weights.")
+                    raise ValueError(f"fp8_invokeai layer '{path}' contains non-finite source weights.")
                 peak = torch.maximum(peak, values.abs().amax())
                 del values
                 report_progress and report_progress(0.5 * (index + 1) / chunks)
@@ -1112,7 +1143,7 @@ def _encode_scaled_fp8_weight(
             maximum = float(peak.item())
             scale_value = 1.0 if maximum == 0.0 else max(maximum / 448.0, torch.finfo(torch.float32).tiny)
             if not math.isfinite(scale_value):
-                raise ValueError(f"fp8_scaled layer '{path}' produced a non-finite scale.")
+                raise ValueError(f"fp8_invokeai layer '{path}' produced a non-finite scale.")
             scale = torch.tensor(scale_value, dtype=torch.float32, device=source.device)
             codes = torch.empty(source.shape, dtype=FP8_DTYPE, device=source.device)
             for index, start in enumerate(range(0, source.shape[0], row_chunk)):
@@ -1122,7 +1153,7 @@ def _encode_scaled_fp8_weight(
                 encoded = (values / scale).clamp(-448.0, 448.0).to(FP8_DTYPE)
                 decoded = encoded.to(torch.float32) * scale
                 if not bool(torch.isfinite(encoded.to(torch.float32)).all().item()):
-                    raise ValueError(f"fp8_scaled layer '{path}' produced non-finite E4M3FN codes.")
+                    raise ValueError(f"fp8_invokeai layer '{path}' produced non-finite E4M3FN codes.")
                 if not bool(torch.isfinite(decoded.to(compute_dtype)).all().item()):
                     del values, encoded, decoded, codes, scale, peak
                     return None

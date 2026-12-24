@@ -24,7 +24,7 @@ from invokeai.backend.util.fp8 import FP8_COMPUTE_DTYPE_ATTR
 from tests.backend.model_manager.load.test_nvfp4_dense_loader_integration import _CASES, _load, _loader
 
 _ROWS, _COLS = 128, 256
-_STORAGE_TOKENS = ("default", "dense", "fp8_scaled", "int8", "nvfp4", "fp8")
+_STORAGE_TOKENS = ("default", "dense", "fp8_invokeai", "int8", "nvfp4", "fp8")
 _SWITCHES = tuple(itertools.product((False, True), repeat=3))
 _Q_PATH = "layers.0.attention.to_q"
 
@@ -67,7 +67,7 @@ def _storage_expectations(token: str) -> tuple[type[torch.nn.Module], int, int, 
     dense_protected_bytes = elements * torch.bfloat16.itemsize
     if token in ("default", "dense"):
         return CustomLinear, 4 * elements * 2, 0, 0
-    if token == "fp8_scaled":
+    if token == "fp8_invokeai":
         return CustomLinear, 3 * (elements + 4) + dense_protected_bytes, 3, 3
     if token == "int8":
         return CustomInt8ConvrotLinear, 3 * (elements + _ROWS * 4) + dense_protected_bytes, 3, 3 * _ROWS
@@ -150,7 +150,7 @@ def test_each_storage_token_keeps_its_installed_representation_for_all_compute_s
             expected_weight = source_weight.to(torch.float8_e4m3fn).float()
             assert model.get_submodule(_Q_PATH).weight.dtype is torch.float8_e4m3fn
             assert getattr(model, FP8_COMPUTE_DTYPE_ATTR, None) is torch.bfloat16
-        elif token == "fp8_scaled":
+        elif token == "fp8_invokeai":
             scale = source_weight.abs().amax() / 448.0
             expected_weight = (source_weight / scale).clamp(-448, 448).to(torch.float8_e4m3fn).float() * scale
             assert layer.weight.dtype is torch.float8_e4m3fn
@@ -202,7 +202,7 @@ def test_each_storage_token_keeps_its_installed_representation_for_all_compute_s
             assert native_calls == calls_before, (
                 f"CPU unexpectedly dispatched native {token} with switches {(fp8_on, int8_on, nvfp4_on)}"
             )
-            assert decode_calls["fp8"] == decoded_before["fp8"] + (token == "fp8_scaled")
+            assert decode_calls["fp8"] == decoded_before["fp8"] + (token == "fp8_invokeai")
             if token in ("int8", "nvfp4"):
                 assert decode_calls[token] == dequant_before + 1
             if token == "fp8":

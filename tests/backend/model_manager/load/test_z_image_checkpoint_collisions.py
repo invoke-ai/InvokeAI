@@ -108,7 +108,7 @@ def test_collisions_are_reported_and_export_writes_no_stage(monkeypatch, tmp_pat
     config = Main_Checkpoint_ZImage_Config.model_construct(path=str(source_path), variant=ZImageVariantType.Turbo)
 
     options = quantized_copy.quantized_copy_options(config, source_path, execution_device=torch.device("cpu"))
-    assert set(options) == {"fp8_scaled", "int8", "nvfp4"}
+    assert set(options) == {"fp8_invokeai", "int8", "nvfp4"}
     for reason in options.values():
         assert reason is not None
         assert match in reason
@@ -121,7 +121,7 @@ def test_collisions_are_reported_and_export_writes_no_stage(monkeypatch, tmp_pat
             config,
             source_path,
             stage_path,
-            "fp8_scaled",
+            "fp8_invokeai",
             ram_cache=ram_cache,
             check_cancelled=lambda: None,
             report_progress=lambda _progress: None,

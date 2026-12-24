@@ -17,7 +17,7 @@ from invokeai.backend.model_manager.configs.default_settings import (
 # --- the field ---
 
 
-@pytest.mark.parametrize("choice", ["default", "dense", "fp8", "fp8_scaled", "int8", "nvfp4"])
+@pytest.mark.parametrize("choice", ["default", "dense", "fp8", "fp8_invokeai", "int8", "nvfp4"])
 def test_accepts_each_weight_storage_choice(choice: str) -> None:
     assert MainModelDefaultSettings(weight_storage=choice).weight_storage == choice
 
@@ -36,7 +36,7 @@ def test_an_unset_weight_storage_is_left_out_of_a_dump() -> None:
     assert MainModelDefaultSettings(weight_storage="fp8").model_dump()["weight_storage"] == "fp8"
 
 
-@pytest.mark.parametrize("choice", ["default", "dense", "fp8", "fp8_scaled", "int8", "nvfp4"])
+@pytest.mark.parametrize("choice", ["default", "dense", "fp8", "fp8_invokeai", "int8", "nvfp4"])
 def test_weight_storage_round_trips_through_a_dump_and_back(choice: str) -> None:
     """The record store persists settings as JSON and reads them back through pydantic, so a choice that does not
     survive a dump would silently reset to unset."""
@@ -94,28 +94,33 @@ def test_resolver_rejects_a_malformed_model_constructed_record() -> None:
 
 
 @pytest.mark.parametrize(
-    ("choice", "api0", "api1", "api2", "fp8"),
+    ("choice", "api2", "fp8"),
     [
-        ("default", None, "default", "default", None),
-        ("dense", None, "default", "dense", None),
-        ("fp8", None, "fp8", "fp8", True),
-        ("fp8_scaled", None, "fp8", "fp8_scaled", True),
-        ("int8", None, "int8", "int8", None),
-        ("nvfp4", None, "nvfp4", "nvfp4", None),
+        ("default", "default", None),
+        ("dense", "dense", None),
+        ("fp8", "fp8", True),
+        ("fp8_invokeai", "fp8_invokeai", True),
+        ("int8", "int8", None),
+        ("nvfp4", "nvfp4", None),
     ],
 )
-def test_weight_storage_is_projected_for_each_api_dialect(
-    choice: str, api0: str | None, api1: str, api2: str, fp8: bool | None
-) -> None:
+def test_weight_storage_is_projected_for_each_api_dialect(choice: str, api2: str, fp8: bool | None) -> None:
     settings = MainModelDefaultSettings(weight_storage=choice)
 
-    assert project_weight_storage(settings, 0) == api0
-    assert project_weight_storage(settings, 1) == api1
+    assert project_weight_storage(settings, 0) is None
     assert project_weight_storage(settings, 2) == api2
     assert project_fp8_storage(settings) is fp8
 
 
 def test_legacy_fp8_projection_uses_the_resolved_choice() -> None:
-    assert project_weight_storage(MainModelDefaultSettings(fp8_storage=True), 1) == "fp8"
     assert project_weight_storage(MainModelDefaultSettings(fp8_storage=True), 2) is None
     assert project_fp8_storage(MainModelDefaultSettings(fp8_storage=True)) is True
+
+
+def test_the_unreleased_fp8_scaled_name_reads_as_fp8_invokeai() -> None:
+    """Earlier builds stored `fp8_scaled` for this choice; a record that no longer parsed would be skipped."""
+    assert MainModelDefaultSettings(weight_storage="fp8_scaled").weight_storage == "fp8_invokeai"
+    stored = MainModelDefaultSettings.model_validate_json('{"weight_storage": "fp8_scaled", "steps": 20}')
+    assert stored.weight_storage == "fp8_invokeai"
+    assert stored.steps == 20
+    assert "fp8_scaled" not in stored.model_dump_json()

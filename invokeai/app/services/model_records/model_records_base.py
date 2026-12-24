@@ -7,7 +7,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, List, Optional, Union
 
-from pydantic import Field, PrivateAttr, field_validator
+from pydantic import Field, field_validator
 
 from invokeai.app.services.shared.pagination import SQLiteDirection
 from invokeai.app.util.model_exclude_null import BaseModelExcludeNull
@@ -81,8 +81,6 @@ class ModelRecordOrderBy(str, Enum):
 
 class ModelRecordChanges(BaseModelExcludeNull):
     """A set of changes to apply to a model."""
-
-    _weight_storage_api: int = PrivateAttr(default=0)
 
     # Changes applicable to all models
     source: Optional[str] = Field(description="original source of the model", default=None)

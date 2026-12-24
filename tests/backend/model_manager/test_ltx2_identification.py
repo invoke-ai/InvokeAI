@@ -177,7 +177,7 @@ def test_a_folder_with_a_distilled_transformer_is_a_full_install_of_that_variant
     assert config.components[layout.ROLE_TRANSFORMER] == "ltx-2.5-22b-distilled_diffusion_model_bf16.safetensors"
 
 
-@pytest.mark.parametrize("choice", ["fp8_scaled", "int8", "nvfp4"])
+@pytest.mark.parametrize("choice", ["fp8_invokeai", "int8", "nvfp4"])
 def test_ltx25_conversion_choices_require_a_transformer_and_clear_the_legacy_switch(
     tmp_path: Path, choice: str
 ) -> None:
@@ -192,31 +192,15 @@ def test_ltx25_conversion_choices_require_a_transformer_and_clear_the_legacy_swi
         config = _probe(source, settings).config
         assert config.default_settings.weight_storage == choice
         assert config.default_settings.fp8_storage is None
-        assert weight_storage_options_for_config(config) == ("default", "fp8", "fp8_scaled", "int8", "nvfp4")
+        assert weight_storage_options_for_config(config) == ("default", "fp8", "fp8_invokeai", "int8", "nvfp4")
 
 
-@pytest.mark.parametrize("choice", ["fp8_scaled", "int8", "nvfp4"])
-def test_ltx25_conversion_choices_are_rejected_by_api1_install_validation(choice: str, tmp_path: Path) -> None:
+def test_conversion_choices_are_offered_for_ltx25_transformers_only(tmp_path: Path) -> None:
     path = tmp_path / "ltx-2.5-22b-dev_diffusion_model_bf16.safetensors"
     save_file(_transformer_tensors(), path)
     config = _probe(path).config
-    assert weight_storage_options_for_config(config, weight_storage_api=1) == ("default", "fp8")
-    from invokeai.app.api.routers.model_manager import _validate_install_storage_choice
-    from invokeai.app.services.model_records.model_records_base import ModelRecordChanges
-    from invokeai.backend.model_manager.configs.default_settings import MainModelDefaultSettings
-
-    request = ModelRecordChanges(
-        base=config.base,
-        type=config.type,
-        format=config.format,
-        default_settings=MainModelDefaultSettings(weight_storage=choice),
-    )
-    request._weight_storage_api = 1
-    with pytest.raises(ValueError, match=rf"{choice!r} requires weight_storage_api=2"):
-        _validate_install_storage_choice(request)
-    converted = _probe(path, {"default_settings": {"weight_storage": choice}}).config
-    assert converted.default_settings.weight_storage == choice
-    assert converted.default_settings.fp8_storage is None
+    older = config.model_copy(update={"generation": "2.3"})
+    assert weight_storage_options_for_config(older) == ("default", "fp8")
 
 
 def test_ltx25_component_only_folder_keeps_default_and_legacy_fp8_choices(tmp_path: Path) -> None:

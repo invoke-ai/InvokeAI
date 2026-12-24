@@ -1185,16 +1185,16 @@
                 {
                   "type": "integer",
                   "maximum": 2,
-                  "minimum": 1
+                  "minimum": 2
                 },
                 {
                   "type": "null"
                 }
               ],
-              "description": "Weight storage client API version",
+              "description": "Weight storage client API version. Omitted: the 7.0 dialect, which hides `weight_storage` and projects `fp8_storage`. 2: stored `weight_storage` values and `weight_storage_options`.",
               "title": "Weight Storage Api"
             },
-            "description": "Weight storage client API version"
+            "description": "Weight storage client API version. Omitted: the 7.0 dialect, which hides `weight_storage` and projects `fp8_storage`. 2: stored `weight_storage` values and `weight_storage_options`."
           }
         ],
         "responses": {
@@ -1343,16 +1343,16 @@
                 {
                   "type": "integer",
                   "maximum": 2,
-                  "minimum": 1
+                  "minimum": 2
                 },
                 {
                   "type": "null"
                 }
               ],
-              "description": "Weight storage client API version",
+              "description": "Weight storage client API version. Omitted: the 7.0 dialect, which hides `weight_storage` and projects `fp8_storage`. 2: stored `weight_storage` values and `weight_storage_options`.",
               "title": "Weight Storage Api"
             },
-            "description": "Weight storage client API version"
+            "description": "Weight storage client API version. Omitted: the 7.0 dialect, which hides `weight_storage` and projects `fp8_storage`. 2: stored `weight_storage` values and `weight_storage_options`."
           }
         ],
         "responses": {
@@ -1400,16 +1400,16 @@
                 {
                   "type": "integer",
                   "maximum": 2,
-                  "minimum": 1
+                  "minimum": 2
                 },
                 {
                   "type": "null"
                 }
               ],
-              "description": "Weight storage client API version",
+              "description": "Weight storage client API version. Omitted: the 7.0 dialect, which hides `weight_storage` and projects `fp8_storage`. 2: stored `weight_storage` values and `weight_storage_options`.",
               "title": "Weight Storage Api"
             },
-            "description": "Weight storage client API version"
+            "description": "Weight storage client API version. Omitted: the 7.0 dialect, which hides `weight_storage` and projects `fp8_storage`. 2: stored `weight_storage` values and `weight_storage_options`."
           }
         ],
         "responses": {
@@ -1514,16 +1514,16 @@
                 {
                   "type": "integer",
                   "maximum": 2,
-                  "minimum": 1
+                  "minimum": 2
                 },
                 {
                   "type": "null"
                 }
               ],
-              "description": "Weight storage client API version",
+              "description": "Weight storage client API version. Omitted: the 7.0 dialect, which hides `weight_storage` and projects `fp8_storage`. 2: stored `weight_storage` values and `weight_storage_options`.",
               "title": "Weight Storage Api"
             },
-            "description": "Weight storage client API version"
+            "description": "Weight storage client API version. Omitted: the 7.0 dialect, which hides `weight_storage` and projects `fp8_storage`. 2: stored `weight_storage` values and `weight_storage_options`."
           }
         ],
         "responses": {
@@ -2157,16 +2157,16 @@
                 {
                   "type": "integer",
                   "maximum": 2,
-                  "minimum": 1
+                  "minimum": 2
                 },
                 {
                   "type": "null"
                 }
               ],
-              "description": "Weight storage client API version",
+              "description": "Weight storage client API version. Omitted: the 7.0 dialect, which hides `weight_storage` and projects `fp8_storage`. 2: stored `weight_storage` values and `weight_storage_options`.",
               "title": "Weight Storage Api"
             },
-            "description": "Weight storage client API version"
+            "description": "Weight storage client API version. Omitted: the 7.0 dialect, which hides `weight_storage` and projects `fp8_storage`. 2: stored `weight_storage` values and `weight_storage_options`."
           }
         ],
         "responses": {
@@ -2800,16 +2800,16 @@
                 {
                   "type": "integer",
                   "maximum": 2,
-                  "minimum": 1
+                  "minimum": 2
                 },
                 {
                   "type": "null"
                 }
               ],
-              "description": "Weight storage client API version",
+              "description": "Weight storage client API version. Omitted: the 7.0 dialect, which hides `weight_storage` and projects `fp8_storage`. 2: stored `weight_storage` values and `weight_storage_options`.",
               "title": "Weight Storage Api"
             },
-            "description": "Weight storage client API version"
+            "description": "Weight storage client API version. Omitted: the 7.0 dialect, which hides `weight_storage` and projects `fp8_storage`. 2: stored `weight_storage` values and `weight_storage_options`."
           }
         ],
         "responses": {
@@ -3464,16 +3464,16 @@
                 {
                   "type": "integer",
                   "maximum": 2,
-                  "minimum": 1
+                  "minimum": 2
                 },
                 {
                   "type": "null"
                 }
               ],
-              "description": "Weight storage client API version",
+              "description": "Weight storage client API version. Omitted: the 7.0 dialect, which hides `weight_storage` and projects `fp8_storage`. 2: stored `weight_storage` values and `weight_storage_options`.",
               "title": "Weight Storage Api"
             },
-            "description": "Weight storage client API version"
+            "description": "Weight storage client API version. Omitted: the 7.0 dialect, which hides `weight_storage` and projects `fp8_storage`. 2: stored `weight_storage` values and `weight_storage_options`."
           }
         ],
         "requestBody": {
@@ -4201,16 +4201,16 @@
                 {
                   "type": "integer",
                   "maximum": 2,
-                  "minimum": 1
+                  "minimum": 2
                 },
                 {
                   "type": "null"
                 }
               ],
-              "description": "Weight storage client API version",
+              "description": "Weight storage client API version. Omitted: the 7.0 dialect, which hides `weight_storage` and projects `fp8_storage`. 2: stored `weight_storage` values and `weight_storage_options`.",
               "title": "Weight Storage Api"
             },
-            "description": "Weight storage client API version"
+            "description": "Weight storage client API version. Omitted: the 7.0 dialect, which hides `weight_storage` and projects `fp8_storage`. 2: stored `weight_storage` values and `weight_storage_options`."
           }
         ],
         "responses": {
@@ -5256,16 +5256,16 @@
                 {
                   "type": "integer",
                   "maximum": 2,
-                  "minimum": 1
+                  "minimum": 2
                 },
                 {
                   "type": "null"
                 }
               ],
-              "description": "Weight storage client API version",
+              "description": "Weight storage client API version. Omitted: the 7.0 dialect, which hides `weight_storage` and projects `fp8_storage`. 2: stored `weight_storage` values and `weight_storage_options`.",
               "title": "Weight Storage Api"
             },
-            "description": "Weight storage client API version"
+            "description": "Weight storage client API version. Omitted: the 7.0 dialect, which hides `weight_storage` and projects `fp8_storage`. 2: stored `weight_storage` values and `weight_storage_options`."
           },
           {
             "name": "X-Model-Source-Access-Token",
@@ -5355,16 +5355,16 @@
                 {
                   "type": "integer",
                   "maximum": 2,
-                  "minimum": 1
+                  "minimum": 2
                 },
                 {
                   "type": "null"
                 }
               ],
-              "description": "Weight storage client API version",
+              "description": "Weight storage client API version. Omitted: the 7.0 dialect, which hides `weight_storage` and projects `fp8_storage`. 2: stored `weight_storage` values and `weight_storage_options`.",
               "title": "Weight Storage Api"
             },
-            "description": "Weight storage client API version"
+            "description": "Weight storage client API version. Omitted: the 7.0 dialect, which hides `weight_storage` and projects `fp8_storage`. 2: stored `weight_storage` values and `weight_storage_options`."
           }
         ],
         "responses": {
@@ -5630,16 +5630,16 @@
                 {
                   "type": "integer",
                   "maximum": 2,
-                  "minimum": 1
+                  "minimum": 2
                 },
                 {
                   "type": "null"
                 }
               ],
-              "description": "Weight storage client API version",
+              "description": "Weight storage client API version. Omitted: the 7.0 dialect, which hides `weight_storage` and projects `fp8_storage`. 2: stored `weight_storage` values and `weight_storage_options`.",
               "title": "Weight Storage Api"
             },
-            "description": "Weight storage client API version"
+            "description": "Weight storage client API version. Omitted: the 7.0 dialect, which hides `weight_storage` and projects `fp8_storage`. 2: stored `weight_storage` values and `weight_storage_options`."
           }
         ],
         "responses": {
@@ -5751,16 +5751,16 @@
                 {
                   "type": "integer",
                   "maximum": 2,
-                  "minimum": 1
+                  "minimum": 2
                 },
                 {
                   "type": "null"
                 }
               ],
-              "description": "Weight storage client API version",
+              "description": "Weight storage client API version. Omitted: the 7.0 dialect, which hides `weight_storage` and projects `fp8_storage`. 2: stored `weight_storage` values and `weight_storage_options`.",
               "title": "Weight Storage Api"
             },
-            "description": "Weight storage client API version"
+            "description": "Weight storage client API version. Omitted: the 7.0 dialect, which hides `weight_storage` and projects `fp8_storage`. 2: stored `weight_storage` values and `weight_storage_options`."
           }
         ],
         "responses": {
@@ -5825,16 +5825,16 @@
                 {
                   "type": "integer",
                   "maximum": 2,
-                  "minimum": 1
+                  "minimum": 2
                 },
                 {
                   "type": "null"
                 }
               ],
-              "description": "Weight storage client API version",
+              "description": "Weight storage client API version. Omitted: the 7.0 dialect, which hides `weight_storage` and projects `fp8_storage`. 2: stored `weight_storage` values and `weight_storage_options`.",
               "title": "Weight Storage Api"
             },
-            "description": "Weight storage client API version"
+            "description": "Weight storage client API version. Omitted: the 7.0 dialect, which hides `weight_storage` and projects `fp8_storage`. 2: stored `weight_storage` values and `weight_storage_options`."
           }
         ],
         "responses": {
@@ -5899,16 +5899,16 @@
                 {
                   "type": "integer",
                   "maximum": 2,
-                  "minimum": 1
+                  "minimum": 2
                 },
                 {
                   "type": "null"
                 }
               ],
-              "description": "Weight storage client API version",
+              "description": "Weight storage client API version. Omitted: the 7.0 dialect, which hides `weight_storage` and projects `fp8_storage`. 2: stored `weight_storage` values and `weight_storage_options`.",
               "title": "Weight Storage Api"
             },
-            "description": "Weight storage client API version"
+            "description": "Weight storage client API version. Omitted: the 7.0 dialect, which hides `weight_storage` and projects `fp8_storage`. 2: stored `weight_storage` values and `weight_storage_options`."
           }
         ],
         "responses": {
@@ -5973,16 +5973,16 @@
                 {
                   "type": "integer",
                   "maximum": 2,
-                  "minimum": 1
+                  "minimum": 2
                 },
                 {
                   "type": "null"
                 }
               ],
-              "description": "Weight storage client API version",
+              "description": "Weight storage client API version. Omitted: the 7.0 dialect, which hides `weight_storage` and projects `fp8_storage`. 2: stored `weight_storage` values and `weight_storage_options`.",
               "title": "Weight Storage Api"
             },
-            "description": "Weight storage client API version"
+            "description": "Weight storage client API version. Omitted: the 7.0 dialect, which hides `weight_storage` and projects `fp8_storage`. 2: stored `weight_storage` values and `weight_storage_options`."
           }
         ],
         "requestBody": {
@@ -6061,16 +6061,16 @@
                 {
                   "type": "integer",
                   "maximum": 2,
-                  "minimum": 1
+                  "minimum": 2
                 },
                 {
                   "type": "null"
                 }
               ],
-              "description": "Weight storage client API version",
+              "description": "Weight storage client API version. Omitted: the 7.0 dialect, which hides `weight_storage` and projects `fp8_storage`. 2: stored `weight_storage` values and `weight_storage_options`.",
               "title": "Weight Storage Api"
             },
-            "description": "Weight storage client API version"
+            "description": "Weight storage client API version. Omitted: the 7.0 dialect, which hides `weight_storage` and projects `fp8_storage`. 2: stored `weight_storage` values and `weight_storage_options`."
           }
         ],
         "responses": {
@@ -47364,7 +47364,7 @@
               {
                 "items": {
                   "type": "string",
-                  "enum": ["default", "dense", "fp8", "fp8_scaled", "int8", "nvfp4"]
+                  "enum": ["default", "dense", "fp8", "fp8_invokeai", "int8", "nvfp4"]
                 },
                 "type": "array"
               },
@@ -81765,14 +81765,14 @@
             "anyOf": [
               {
                 "type": "string",
-                "enum": ["default", "dense", "fp8", "fp8_scaled", "int8", "nvfp4"]
+                "enum": ["default", "dense", "fp8", "fp8_invokeai", "int8", "nvfp4"]
               },
               {
                 "type": "null"
               }
             ],
             "title": "Weight Storage",
-            "description": "How this model's weights should be stored: `default` keeps the loader's default representation, `dense` requests dense weights, `fp8_scaled`, `int8` and `nvfp4` request their matching representation, and `fp8` preserves the legacy FP8 cast. An explicit choice - `default` included - overrides the legacy `fp8_storage` switch; when unset, that switch decides: True -> `fp8`, otherwise `default`."
+            "description": "How this model's weights should be stored: `default` keeps the loader's default representation, `dense` requests dense weights, `fp8_invokeai`, `int8` and `nvfp4` request their matching representation, and `fp8` preserves the legacy FP8 cast. An explicit choice - `default` included - overrides the legacy `fp8_storage` switch; when unset, that switch decides: True -> `fp8`, otherwise `default`."
           },
           "components": {
             "anyOf": [
@@ -81993,6 +81993,22 @@
             ],
             "description": "Default settings for this model"
           },
+          "weight_storage_options": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "enum": ["default", "dense", "fp8", "fp8_invokeai", "int8", "nvfp4"]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight Storage Options",
+            "description": "The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored."
+          },
           "config_path": {
             "anyOf": [
               {
@@ -82180,6 +82196,22 @@
               }
             ],
             "description": "Default settings for this model"
+          },
+          "weight_storage_options": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "enum": ["default", "dense", "fp8", "fp8_invokeai", "int8", "nvfp4"]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight Storage Options",
+            "description": "The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored."
           },
           "config_path": {
             "anyOf": [
@@ -82370,6 +82402,22 @@
             ],
             "description": "Default settings for this model"
           },
+          "weight_storage_options": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "enum": ["default", "dense", "fp8", "fp8_invokeai", "int8", "nvfp4"]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight Storage Options",
+            "description": "The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored."
+          },
           "config_path": {
             "anyOf": [
               {
@@ -82553,6 +82601,22 @@
               }
             ],
             "description": "Default settings for this model"
+          },
+          "weight_storage_options": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "enum": ["default", "dense", "fp8", "fp8_invokeai", "int8", "nvfp4"]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight Storage Options",
+            "description": "The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored."
           },
           "config_path": {
             "anyOf": [
@@ -82742,6 +82806,22 @@
             ],
             "description": "Default settings for this model"
           },
+          "weight_storage_options": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "enum": ["default", "dense", "fp8", "fp8_invokeai", "int8", "nvfp4"]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight Storage Options",
+            "description": "The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored."
+          },
           "config_path": {
             "anyOf": [
               {
@@ -82930,6 +83010,22 @@
             ],
             "description": "Default settings for this model"
           },
+          "weight_storage_options": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "enum": ["default", "dense", "fp8", "fp8_invokeai", "int8", "nvfp4"]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight Storage Options",
+            "description": "The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored."
+          },
           "config_path": {
             "anyOf": [
               {
@@ -83117,6 +83213,22 @@
               }
             ],
             "description": "Default settings for this model"
+          },
+          "weight_storage_options": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "enum": ["default", "dense", "fp8", "fp8_invokeai", "int8", "nvfp4"]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight Storage Options",
+            "description": "The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored."
           },
           "config_path": {
             "anyOf": [
@@ -83309,6 +83421,22 @@
             ],
             "description": "Default settings for this model"
           },
+          "weight_storage_options": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "enum": ["default", "dense", "fp8", "fp8_invokeai", "int8", "nvfp4"]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight Storage Options",
+            "description": "The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored."
+          },
           "config_path": {
             "anyOf": [
               {
@@ -83496,6 +83624,22 @@
               }
             ],
             "description": "Default settings for this model"
+          },
+          "weight_storage_options": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "enum": ["default", "dense", "fp8", "fp8_invokeai", "int8", "nvfp4"]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight Storage Options",
+            "description": "The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored."
           },
           "config_path": {
             "anyOf": [
@@ -83691,6 +83835,22 @@
             ],
             "description": "Default settings for this model"
           },
+          "weight_storage_options": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "enum": ["default", "dense", "fp8", "fp8_invokeai", "int8", "nvfp4"]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight Storage Options",
+            "description": "The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored."
+          },
           "config_path": {
             "anyOf": [
               {
@@ -83874,6 +84034,22 @@
               }
             ],
             "description": "Default settings for this model"
+          },
+          "weight_storage_options": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "enum": ["default", "dense", "fp8", "fp8_invokeai", "int8", "nvfp4"]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight Storage Options",
+            "description": "The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored."
           },
           "config_path": {
             "anyOf": [
@@ -84069,6 +84245,22 @@
             ],
             "description": "Default settings for this model"
           },
+          "weight_storage_options": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "enum": ["default", "dense", "fp8", "fp8_invokeai", "int8", "nvfp4"]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight Storage Options",
+            "description": "The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored."
+          },
           "config_path": {
             "anyOf": [
               {
@@ -84252,6 +84444,22 @@
               }
             ],
             "description": "Default settings for this model"
+          },
+          "weight_storage_options": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "enum": ["default", "dense", "fp8", "fp8_invokeai", "int8", "nvfp4"]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight Storage Options",
+            "description": "The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored."
           },
           "config_path": {
             "anyOf": [
@@ -84440,6 +84648,22 @@
               }
             ],
             "description": "Default settings for this model"
+          },
+          "weight_storage_options": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "enum": ["default", "dense", "fp8", "fp8_invokeai", "int8", "nvfp4"]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight Storage Options",
+            "description": "The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored."
           },
           "config_path": {
             "anyOf": [
@@ -84636,6 +84860,22 @@
             ],
             "description": "Default settings for this model"
           },
+          "weight_storage_options": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "enum": ["default", "dense", "fp8", "fp8_invokeai", "int8", "nvfp4"]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight Storage Options",
+            "description": "The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored."
+          },
           "config_path": {
             "anyOf": [
               {
@@ -84827,6 +85067,22 @@
             ],
             "description": "Default settings for this model"
           },
+          "weight_storage_options": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "enum": ["default", "dense", "fp8", "fp8_invokeai", "int8", "nvfp4"]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight Storage Options",
+            "description": "The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored."
+          },
           "config_path": {
             "anyOf": [
               {
@@ -85017,6 +85273,22 @@
               }
             ],
             "description": "Default settings for this model"
+          },
+          "weight_storage_options": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "enum": ["default", "dense", "fp8", "fp8_invokeai", "int8", "nvfp4"]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight Storage Options",
+            "description": "The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored."
           },
           "config_path": {
             "anyOf": [
@@ -85213,6 +85485,22 @@
             ],
             "description": "Default settings for this model"
           },
+          "weight_storage_options": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "enum": ["default", "dense", "fp8", "fp8_invokeai", "int8", "nvfp4"]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight Storage Options",
+            "description": "The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored."
+          },
           "config_path": {
             "anyOf": [
               {
@@ -85404,6 +85692,22 @@
             ],
             "description": "Default settings for this model"
           },
+          "weight_storage_options": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "enum": ["default", "dense", "fp8", "fp8_invokeai", "int8", "nvfp4"]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight Storage Options",
+            "description": "The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored."
+          },
           "config_path": {
             "anyOf": [
               {
@@ -85594,6 +85898,22 @@
               }
             ],
             "description": "Default settings for this model"
+          },
+          "weight_storage_options": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "enum": ["default", "dense", "fp8", "fp8_invokeai", "int8", "nvfp4"]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight Storage Options",
+            "description": "The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored."
           },
           "config_path": {
             "anyOf": [
@@ -85791,6 +86111,22 @@
             ],
             "description": "Default settings for this model"
           },
+          "weight_storage_options": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "enum": ["default", "dense", "fp8", "fp8_invokeai", "int8", "nvfp4"]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight Storage Options",
+            "description": "The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored."
+          },
           "config_path": {
             "anyOf": [
               {
@@ -85979,6 +86315,22 @@
             ],
             "description": "Default settings for this model"
           },
+          "weight_storage_options": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "enum": ["default", "dense", "fp8", "fp8_invokeai", "int8", "nvfp4"]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight Storage Options",
+            "description": "The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored."
+          },
           "format": {
             "type": "string",
             "const": "diffusers",
@@ -86153,6 +86505,22 @@
               }
             ],
             "description": "Default settings for this model"
+          },
+          "weight_storage_options": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "enum": ["default", "dense", "fp8", "fp8_invokeai", "int8", "nvfp4"]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight Storage Options",
+            "description": "The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored."
           },
           "format": {
             "type": "string",
@@ -86329,6 +86697,22 @@
               }
             ],
             "description": "Default settings for this model"
+          },
+          "weight_storage_options": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "enum": ["default", "dense", "fp8", "fp8_invokeai", "int8", "nvfp4"]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight Storage Options",
+            "description": "The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored."
           },
           "format": {
             "type": "string",
@@ -86510,6 +86894,22 @@
             ],
             "description": "Default settings for this model"
           },
+          "weight_storage_options": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "enum": ["default", "dense", "fp8", "fp8_invokeai", "int8", "nvfp4"]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight Storage Options",
+            "description": "The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored."
+          },
           "format": {
             "type": "string",
             "const": "diffusers",
@@ -86689,6 +87089,22 @@
               }
             ],
             "description": "Default settings for this model"
+          },
+          "weight_storage_options": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "enum": ["default", "dense", "fp8", "fp8_invokeai", "int8", "nvfp4"]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight Storage Options",
+            "description": "The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored."
           },
           "format": {
             "type": "string",
@@ -86870,6 +87286,22 @@
             ],
             "description": "Default settings for this model"
           },
+          "weight_storage_options": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "enum": ["default", "dense", "fp8", "fp8_invokeai", "int8", "nvfp4"]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight Storage Options",
+            "description": "The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored."
+          },
           "format": {
             "type": "string",
             "const": "diffusers",
@@ -87045,6 +87477,22 @@
               }
             ],
             "description": "Default settings for this model"
+          },
+          "weight_storage_options": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "enum": ["default", "dense", "fp8", "fp8_invokeai", "int8", "nvfp4"]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight Storage Options",
+            "description": "The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored."
           },
           "format": {
             "type": "string",
@@ -87225,6 +87673,22 @@
               }
             ],
             "description": "Default settings for this model"
+          },
+          "weight_storage_options": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "enum": ["default", "dense", "fp8", "fp8_invokeai", "int8", "nvfp4"]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight Storage Options",
+            "description": "The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored."
           },
           "format": {
             "type": "string",
@@ -87428,6 +87892,22 @@
             ],
             "description": "Default settings for this model"
           },
+          "weight_storage_options": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "enum": ["default", "dense", "fp8", "fp8_invokeai", "int8", "nvfp4"]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight Storage Options",
+            "description": "The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored."
+          },
           "format": {
             "type": "string",
             "const": "diffusers",
@@ -87630,6 +88110,22 @@
             ],
             "description": "Default settings for this model"
           },
+          "weight_storage_options": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "enum": ["default", "dense", "fp8", "fp8_invokeai", "int8", "nvfp4"]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight Storage Options",
+            "description": "The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored."
+          },
           "format": {
             "type": "string",
             "const": "diffusers",
@@ -87817,6 +88313,22 @@
             ],
             "description": "Default settings for this model"
           },
+          "weight_storage_options": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "enum": ["default", "dense", "fp8", "fp8_invokeai", "int8", "nvfp4"]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight Storage Options",
+            "description": "The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored."
+          },
           "format": {
             "type": "string",
             "const": "diffusers",
@@ -87992,6 +88504,22 @@
               }
             ],
             "description": "Default settings for this model"
+          },
+          "weight_storage_options": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "enum": ["default", "dense", "fp8", "fp8_invokeai", "int8", "nvfp4"]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight Storage Options",
+            "description": "The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored."
           },
           "format": {
             "type": "string",
@@ -88172,6 +88700,22 @@
               }
             ],
             "description": "Default settings for this model"
+          },
+          "weight_storage_options": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "enum": ["default", "dense", "fp8", "fp8_invokeai", "int8", "nvfp4"]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight Storage Options",
+            "description": "The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored."
           },
           "format": {
             "type": "string",
@@ -88360,6 +88904,22 @@
             ],
             "description": "Default settings for this model"
           },
+          "weight_storage_options": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "enum": ["default", "dense", "fp8", "fp8_invokeai", "int8", "nvfp4"]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight Storage Options",
+            "description": "The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored."
+          },
           "format": {
             "type": "string",
             "const": "diffusers",
@@ -88543,6 +89103,22 @@
             ],
             "description": "Default settings for this model"
           },
+          "weight_storage_options": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "enum": ["default", "dense", "fp8", "fp8_invokeai", "int8", "nvfp4"]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight Storage Options",
+            "description": "The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored."
+          },
           "format": {
             "type": "string",
             "const": "diffusers",
@@ -88725,6 +89301,22 @@
               }
             ],
             "description": "Default settings for this model"
+          },
+          "weight_storage_options": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "enum": ["default", "dense", "fp8", "fp8_invokeai", "int8", "nvfp4"]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight Storage Options",
+            "description": "The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored."
           },
           "format": {
             "type": "string",
@@ -88931,6 +89523,22 @@
             ],
             "description": "Default settings for this model"
           },
+          "weight_storage_options": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "enum": ["default", "dense", "fp8", "fp8_invokeai", "int8", "nvfp4"]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight Storage Options",
+            "description": "The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored."
+          },
           "format": {
             "type": "string",
             "const": "diffusers",
@@ -89114,6 +89722,22 @@
             ],
             "description": "Default settings for this model"
           },
+          "weight_storage_options": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "enum": ["default", "dense", "fp8", "fp8_invokeai", "int8", "nvfp4"]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight Storage Options",
+            "description": "The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored."
+          },
           "format": {
             "type": "string",
             "const": "diffusers",
@@ -89296,6 +89920,22 @@
               }
             ],
             "description": "Default settings for this model"
+          },
+          "weight_storage_options": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "enum": ["default", "dense", "fp8", "fp8_invokeai", "int8", "nvfp4"]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight Storage Options",
+            "description": "The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored."
           },
           "format": {
             "type": "string",
@@ -89497,6 +90137,22 @@
             ],
             "description": "Default settings for this model"
           },
+          "weight_storage_options": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "enum": ["default", "dense", "fp8", "fp8_invokeai", "int8", "nvfp4"]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight Storage Options",
+            "description": "The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored."
+          },
           "format": {
             "type": "string",
             "const": "diffusers",
@@ -89676,6 +90332,22 @@
               }
             ],
             "description": "Default settings for this model"
+          },
+          "weight_storage_options": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "enum": ["default", "dense", "fp8", "fp8_invokeai", "int8", "nvfp4"]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight Storage Options",
+            "description": "The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored."
           },
           "config_path": {
             "anyOf": [
@@ -89866,6 +90538,22 @@
             ],
             "description": "Default settings for this model"
           },
+          "weight_storage_options": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "enum": ["default", "dense", "fp8", "fp8_invokeai", "int8", "nvfp4"]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight Storage Options",
+            "description": "The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored."
+          },
           "config_path": {
             "anyOf": [
               {
@@ -90049,6 +90737,22 @@
               }
             ],
             "description": "Default settings for this model"
+          },
+          "weight_storage_options": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "enum": ["default", "dense", "fp8", "fp8_invokeai", "int8", "nvfp4"]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight Storage Options",
+            "description": "The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored."
           },
           "config_path": {
             "anyOf": [
@@ -90238,6 +90942,22 @@
             ],
             "description": "Default settings for this model"
           },
+          "weight_storage_options": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "enum": ["default", "dense", "fp8", "fp8_invokeai", "int8", "nvfp4"]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight Storage Options",
+            "description": "The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored."
+          },
           "config_path": {
             "anyOf": [
               {
@@ -90426,6 +91146,22 @@
             ],
             "description": "Default settings for this model"
           },
+          "weight_storage_options": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "enum": ["default", "dense", "fp8", "fp8_invokeai", "int8", "nvfp4"]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight Storage Options",
+            "description": "The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored."
+          },
           "config_path": {
             "anyOf": [
               {
@@ -90613,6 +91349,22 @@
               }
             ],
             "description": "Default settings for this model"
+          },
+          "weight_storage_options": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "enum": ["default", "dense", "fp8", "fp8_invokeai", "int8", "nvfp4"]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight Storage Options",
+            "description": "The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored."
           },
           "config_path": {
             "anyOf": [
@@ -90805,6 +91557,22 @@
             ],
             "description": "Default settings for this model"
           },
+          "weight_storage_options": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "enum": ["default", "dense", "fp8", "fp8_invokeai", "int8", "nvfp4"]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight Storage Options",
+            "description": "The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored."
+          },
           "config_path": {
             "anyOf": [
               {
@@ -90992,6 +91760,22 @@
               }
             ],
             "description": "Default settings for this model"
+          },
+          "weight_storage_options": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "enum": ["default", "dense", "fp8", "fp8_invokeai", "int8", "nvfp4"]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight Storage Options",
+            "description": "The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored."
           },
           "config_path": {
             "anyOf": [
@@ -91187,6 +91971,22 @@
             ],
             "description": "Default settings for this model"
           },
+          "weight_storage_options": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "enum": ["default", "dense", "fp8", "fp8_invokeai", "int8", "nvfp4"]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight Storage Options",
+            "description": "The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored."
+          },
           "config_path": {
             "anyOf": [
               {
@@ -91370,6 +92170,22 @@
               }
             ],
             "description": "Default settings for this model"
+          },
+          "weight_storage_options": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "enum": ["default", "dense", "fp8", "fp8_invokeai", "int8", "nvfp4"]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight Storage Options",
+            "description": "The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored."
           },
           "config_path": {
             "anyOf": [
@@ -91558,6 +92374,22 @@
               }
             ],
             "description": "Default settings for this model"
+          },
+          "weight_storage_options": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "enum": ["default", "dense", "fp8", "fp8_invokeai", "int8", "nvfp4"]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight Storage Options",
+            "description": "The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored."
           },
           "config_path": {
             "anyOf": [
@@ -91754,6 +92586,22 @@
             ],
             "description": "Default settings for this model"
           },
+          "weight_storage_options": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "enum": ["default", "dense", "fp8", "fp8_invokeai", "int8", "nvfp4"]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight Storage Options",
+            "description": "The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored."
+          },
           "config_path": {
             "anyOf": [
               {
@@ -91948,6 +92796,22 @@
               }
             ],
             "description": "Default settings for this model"
+          },
+          "weight_storage_options": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "enum": ["default", "dense", "fp8", "fp8_invokeai", "int8", "nvfp4"]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight Storage Options",
+            "description": "The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored."
           },
           "config_path": {
             "anyOf": [
@@ -92145,6 +93009,22 @@
             ],
             "description": "Default settings for this model"
           },
+          "weight_storage_options": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "enum": ["default", "dense", "fp8", "fp8_invokeai", "int8", "nvfp4"]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight Storage Options",
+            "description": "The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored."
+          },
           "config_path": {
             "anyOf": [
               {
@@ -92332,6 +93212,22 @@
               }
             ],
             "description": "Default settings for this model"
+          },
+          "weight_storage_options": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "enum": ["default", "dense", "fp8", "fp8_invokeai", "int8", "nvfp4"]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight Storage Options",
+            "description": "The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored."
           },
           "base": {
             "type": "string",
@@ -92532,6 +93428,22 @@
             ],
             "description": "Default settings for this model"
           },
+          "weight_storage_options": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "enum": ["default", "dense", "fp8", "fp8_invokeai", "int8", "nvfp4"]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight Storage Options",
+            "description": "The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored."
+          },
           "base": {
             "type": "string",
             "const": "flux2",
@@ -92730,6 +93642,22 @@
               }
             ],
             "description": "Default settings for this model"
+          },
+          "weight_storage_options": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "enum": ["default", "dense", "fp8", "fp8_invokeai", "int8", "nvfp4"]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight Storage Options",
+            "description": "The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored."
           },
           "base": {
             "type": "string",
@@ -92930,6 +93858,22 @@
             ],
             "description": "Default settings for this model"
           },
+          "weight_storage_options": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "enum": ["default", "dense", "fp8", "fp8_invokeai", "int8", "nvfp4"]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight Storage Options",
+            "description": "The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored."
+          },
           "config_path": {
             "anyOf": [
               {
@@ -93118,6 +94062,22 @@
             ],
             "description": "Default settings for this model"
           },
+          "weight_storage_options": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "enum": ["default", "dense", "fp8", "fp8_invokeai", "int8", "nvfp4"]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight Storage Options",
+            "description": "The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored."
+          },
           "config_path": {
             "anyOf": [
               {
@@ -93305,6 +94265,22 @@
               }
             ],
             "description": "Default settings for this model"
+          },
+          "weight_storage_options": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "enum": ["default", "dense", "fp8", "fp8_invokeai", "int8", "nvfp4"]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight Storage Options",
+            "description": "The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored."
           },
           "config_path": {
             "anyOf": [
@@ -102534,7 +103510,7 @@
             "anyOf": [
               {
                 "type": "string",
-                "enum": ["fp8_scaled", "int8", "nvfp4"]
+                "enum": ["fp8_invokeai", "int8", "nvfp4"]
               },
               {
                 "type": "null"
@@ -110320,7 +111296,7 @@
         "properties": {
           "weight_storage": {
             "type": "string",
-            "enum": ["fp8_scaled", "int8", "nvfp4"],
+            "enum": ["fp8_invokeai", "int8", "nvfp4"],
             "title": "Weight Storage"
           },
           "available": {
@@ -110366,7 +111342,7 @@
           },
           "weight_storage": {
             "type": "string",
-            "enum": ["fp8_scaled", "int8", "nvfp4"],
+            "enum": ["fp8_invokeai", "int8", "nvfp4"],
             "title": "Weight Storage"
           }
         },

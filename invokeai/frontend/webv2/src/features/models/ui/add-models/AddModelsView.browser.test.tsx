@@ -183,7 +183,7 @@ describe('AddModelsView search box', () => {
         format: 'checkpoint',
         supported: false,
         type: 'main',
-        weight_storage: ['default', 'dense', 'fp8', 'fp8_scaled', 'nvfp4'],
+        weight_storage: ['default', 'dense', 'fp8', 'fp8_invokeai', 'nvfp4'],
       },
     ]);
     installActions.install.mockReset();
@@ -200,7 +200,7 @@ describe('AddModelsView search box', () => {
     await act(() => userEvent.click(selectors[0]!));
     await expect.poll(() => document.querySelectorAll('[role="option"]').length).toBeGreaterThan(0);
     expect([...document.querySelectorAll('[role="option"]')].map((option) => option.textContent)).toContain(
-      'models.weightStorageOption.fp8_scaled'
+      'models.weightStorageOption.fp8_invokeai'
     );
     expect([...document.querySelectorAll('[role="option"]')].map((option) => option.textContent)).not.toContain(
       'models.weightStorageOption.legacyFp8'

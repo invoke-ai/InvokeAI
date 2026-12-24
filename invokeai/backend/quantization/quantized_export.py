@@ -6,16 +6,19 @@ import os
 import shutil
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any
 
 import torch
 
-from invokeai.backend.quantization.dense_weights import _NVFP4_MARKER_BYTES, plan_dense_weights, read_dense_weights
+from invokeai.backend.quantization.dense_weights import (
+    _NVFP4_MARKER_BYTES,
+    DenseStorage,
+    plan_dense_weights,
+    read_dense_weights,
+)
 from invokeai.backend.quantization.fp8_scaled import INVOKEAI_GENERATED_FP8_HINT, QUANT_METADATA_KEY
 from invokeai.backend.quantization.nvfp4 import NVFP4Payload
 from invokeai.backend.util.ram import HostMemoryReserver
-
-Storage = Literal["fp8_scaled", "int8", "nvfp4"]
 
 
 def write_quantized_checkpoint(
@@ -24,7 +27,7 @@ def write_quantized_checkpoint(
     model: torch.nn.Module,
     dtype: torch.dtype,
     *,
-    storage: Storage,
+    storage: DenseStorage,
     device: torch.device,
     targets: frozenset[str],
     skip_patterns: tuple[str, ...],
@@ -92,7 +95,7 @@ def write_quantized_checkpoint(
 
         state_dict = dense.state_dict
         metadata = {key: value for key, value in plan.metadata.items() if key != QUANT_METADATA_KEY}
-        if storage == "fp8_scaled":
+        if storage == "fp8_invokeai":
             if not dense.generated_fp8:
                 raise ValueError("No FP8 weights could be encoded safely for this checkpoint.")
             metadata[QUANT_METADATA_KEY] = json.dumps(

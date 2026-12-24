@@ -25,6 +25,7 @@ from invokeai.backend.model_manager.configs.qwen3_vl_encoder import (
 from invokeai.backend.model_manager.load.load_default import (
     ModelLoader,
     _model_declared_skip_patterns,
+    dense_skip_patterns,
 )
 from invokeai.backend.model_manager.load.model_loader_registry import ModelLoaderRegistry
 from invokeai.backend.model_manager.load.model_loaders.generic_diffusers import GenericDiffusersLoader
@@ -49,6 +50,7 @@ from invokeai.backend.model_manager.util.qwen3_vl import (
     read_qwen3vl_visual_tower_tensors,
 )
 from invokeai.backend.quantization.compute_report import packed_storage_line
+from invokeai.backend.quantization.dense_weights import DenseWeightsRecipe
 from invokeai.backend.quantization.fp8_scaled import (
     FP8_WEIGHT_DTYPES,
     INPUT_SCALE_SUFFIXES,
@@ -673,6 +675,18 @@ class Krea2CheckpointModel(ModelLoader):
     _nvfp4_storage_supported = True
     _fp8_checkpoint_submodels = frozenset({SubModelType.Transformer})
 
+    @classmethod
+    def dense_weights_recipe(
+        cls, config: AnyModelConfig, source_path: Path | None, logger: Logger
+    ) -> DenseWeightsRecipe:
+        return DenseWeightsRecipe(
+            build_model=_build_krea2_transformer,
+            targets=KREA2_DENSE_TARGETS,
+            select=_select_krea2_transformer_weights,
+            convert=lambda: _krea2_dense_conversion(logger),
+            output_config_type=Main_Checkpoint_Krea2_Config,
+        )
+
     def _load_model(
         self,
         config: AnyModelConfig,
@@ -696,7 +710,8 @@ class Krea2CheckpointModel(ModelLoader):
         decision = self._decision(config, SubModelType.Transformer)
         keep_fp8, model_dtype = decision.keep_checkpoint_fp8, decision.dtype
 
-        model = _build_krea2_transformer()
+        recipe = self.dense_weights_recipe(config, model_path, self._logger)
+        model = recipe.build_model()
 
         dense_payloads = {}
         generated_fp8 = frozenset()
@@ -711,11 +726,11 @@ class Krea2CheckpointModel(ModelLoader):
                 model_dtype,
                 storage=decision.weight_storage,
                 device=decision.device,
-                targets=KREA2_DENSE_TARGETS,
-                skip_patterns=_model_declared_skip_patterns(model),
+                targets=recipe.targets,
+                skip_patterns=dense_skip_patterns(model, recipe),
                 reserve=self._ram_cache.memory_manager.admit_construction,
-                select=_select_krea2_transformer_weights,
-                convert=_krea2_dense_conversion(self._logger),
+                select=recipe.select,
+                convert=recipe.convert(),
             )
 
         if dense_read is None:

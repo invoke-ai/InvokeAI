@@ -96,14 +96,23 @@ const config = (key: string, type: string, fields: Partial<ModelConfig>) =>
     ...fields,
   }) as unknown as ModelConfig;
 
-const KREA2_MAIN = config('krea2-main', 'main', { base: 'krea-2', format: 'checkpoint' });
-const Z_IMAGE_MAIN = config('z-image-main', 'main', { base: 'z-image', format: 'checkpoint' });
-const LTX25_CHECKPOINT = config('ltx25-main', 'main', { base: 'ltx-2', format: 'checkpoint', generation: '2.5' });
-const LTX25_FOLDER = config('ltx25-folder', 'main', {
+// The server computes each record's storage choices; the panel offers a copy exactly when one of them is a copy format.
+const COPY_OPTIONS = ['default', 'dense', 'fp8_invokeai', 'int8', 'nvfp4'];
+const KREA2_MAIN = config('krea2-main', 'main', {
+  base: 'krea-2',
+  format: 'checkpoint',
+  weight_storage_options: COPY_OPTIONS,
+});
+const Z_IMAGE_MAIN = config('z-image-main', 'main', {
+  base: 'z-image',
+  format: 'checkpoint',
+  weight_storage_options: COPY_OPTIONS,
+});
+const LTX25_CHECKPOINT = config('ltx25-main', 'main', {
   base: 'ltx-2',
-  components: { transformer: 'transformer.safetensors' },
-  format: 'diffusers',
+  format: 'checkpoint',
   generation: '2.5',
+  weight_storage_options: ['default', 'fp8', 'fp8_invokeai', 'int8', 'nvfp4'],
 });
 
 const GEMMA4_ENCODER = config('gemma4-encoder', 'gemma4_encoder', { cpu_only: null });
@@ -115,7 +124,7 @@ const CONTROL_LORA = config('control-lora-1', 'control_lora', { trigger_phrases:
 const ignoreConfirm = () => undefined;
 
 const QUANTIZED_COPY_CHOICES = [
-  { available: false, reason: 'FP8 is unavailable for this source.', weight_storage: 'fp8_scaled' },
+  { available: false, reason: 'FP8 is unavailable for this source.', weight_storage: 'fp8_invokeai' },
   { available: true, reason: null, weight_storage: 'int8' },
   { available: true, reason: null, weight_storage: 'nvfp4' },
 ] as const;
@@ -351,7 +360,7 @@ describe('ModelDetail', () => {
   });
 
   it('offers a source-backed copy choice, validates the name, queues ID zero, and leaves source settings alone', async () => {
-    const source = { ...KREA2_MAIN, default_settings: { weight_storage: 'fp8_scaled' } };
+    const source = { ...KREA2_MAIN, default_settings: { weight_storage: 'fp8_invokeai' } };
     setModelsSnapshotForTests({ models: [source], status: 'loaded' });
     saveQuantizedCopy.mockResolvedValue(queuedCopy(source.key));
     await renderDetail(source.key);
@@ -361,7 +370,7 @@ describe('ModelDetail', () => {
     await vi.waitFor(() => expect(getQuantizedCopyOptions).toHaveBeenCalledWith(source.key, expect.any(AbortSignal)));
 
     const dialog = page.getByRole('dialog');
-    const unavailableFp8 = dialog.getByRole('radio', { name: 'models.weightStorageOption.fp8_scaled' });
+    const unavailableFp8 = dialog.getByRole('radio', { name: 'models.weightStorageOption.fp8_invokeai' });
     expect(unavailableFp8).toBeDisabled();
     const reasonId = unavailableFp8.element().getAttribute('aria-describedby');
     expect(reasonId).not.toBeNull();
@@ -388,7 +397,9 @@ describe('ModelDetail', () => {
     );
     expect(getInstallsSnapshot().jobs).toContainEqual(queuedCopy(source.key));
     expect(updateModel).not.toHaveBeenCalled();
-    expect(getModelsSnapshot().modelsByKey.get(source.key)?.default_settings).toEqual({ weight_storage: 'fp8_scaled' });
+    expect(getModelsSnapshot().modelsByKey.get(source.key)?.default_settings).toEqual({
+      weight_storage: 'fp8_invokeai',
+    });
 
     await userEvent.click(page.getByRole('button', { name: 'models.actions' }));
     await userEvent.click(page.getByRole('menuitem', { name: 'models.saveQuantizedCopy' }));
@@ -402,7 +413,7 @@ describe('ModelDetail', () => {
         ...choice,
         available: false,
         reason:
-          choice.weight_storage === 'fp8_scaled'
+          choice.weight_storage === 'fp8_invokeai'
             ? null
             : `${choice.weight_storage} cannot be created from this source.`,
       })),
@@ -417,7 +428,7 @@ describe('ModelDetail', () => {
     const dialog = page.getByRole('dialog');
     expect(dialog.element().textContent).toContain('models.quantizedCopyNoFormats');
     expect(dialog.element().textContent).toContain('nvfp4 cannot be created from this source.');
-    const unsupportedFp8 = dialog.getByRole('radio', { name: 'models.weightStorageOption.fp8_scaled' });
+    const unsupportedFp8 = dialog.getByRole('radio', { name: 'models.weightStorageOption.fp8_invokeai' });
     const reasonId = unsupportedFp8.element().getAttribute('aria-describedby');
     expect(document.getElementById(reasonId!)?.textContent).toBe('models.quantizedCopyFormatUnavailable');
     expect(dialog.getByRole('button', { name: 'models.saveQuantizedCopy' })).toBeDisabled();
@@ -691,9 +702,9 @@ describe('ModelDetail', () => {
     expect(getQuantizedCopyOptions).not.toHaveBeenCalled();
   });
 
-  it.each([LTX25_CHECKPOINT, LTX25_FOLDER])('shows the copy action for eligible LTX-2.5 record %#', async (model) => {
-    setModelsSnapshotForTests({ models: [model], status: 'loaded' });
-    await renderDetail(model.key);
+  it('shows the copy action for a record that offers a copy format', async () => {
+    setModelsSnapshotForTests({ models: [LTX25_CHECKPOINT], status: 'loaded' });
+    await renderDetail(LTX25_CHECKPOINT.key);
 
     await userEvent.click(page.getByRole('button', { name: 'models.actions' }));
 
@@ -701,21 +712,16 @@ describe('ModelDetail', () => {
   });
 
   it.each([
-    config('ltx-old', 'main', { base: 'ltx-2', format: 'checkpoint', generation: '2.3' }),
-    config('ltx-components-only', 'main', {
+    ['legacy FP8 only', ['default', 'fp8']],
+    ['dense conversion only', ['default', 'dense']],
+    ['no options', undefined],
+  ])('hides the copy action for a record with %s', async (_case, weight_storage_options) => {
+    const model = config('ltx-no-copy', 'main', {
       base: 'ltx-2',
-      components: { transformer: 'transformer.safetensors' },
-      components_only: true,
-      format: 'diffusers',
-      generation: '2.5',
-    }),
-    config('ltx-no-transformer', 'main', {
-      base: 'ltx-2',
-      components: { video_vae: 'vae.safetensors' },
-      format: 'diffusers',
-      generation: '2.5',
-    }),
-  ])('hides the copy action for ineligible LTX records %#', async (model) => {
+      format: 'checkpoint',
+      generation: '2.3',
+      weight_storage_options,
+    });
     setModelsSnapshotForTests({ models: [model], status: 'loaded' });
     await renderDetail(model.key);
     await userEvent.click(page.getByRole('button', { name: 'models.actions' }));

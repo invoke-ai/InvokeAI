@@ -88,16 +88,27 @@ const FP8_STORAGE_SUPPORT_ROWS = [
     type: 'main',
     format: 'checkpoint',
     supported: true,
-    weight_storage: ['default', 'dense', 'fp8_scaled', 'int8', 'nvfp4'],
+    weight_storage: ['default', 'dense', 'fp8_invokeai', 'int8', 'nvfp4'],
   },
   {
     base: 'z-image',
     type: 'main',
     format: 'checkpoint',
     supported: true,
-    weight_storage: ['default', 'dense', 'fp8_scaled', 'int8', 'nvfp4'],
+    weight_storage: ['default', 'dense', 'fp8_invokeai', 'int8', 'nvfp4'],
   },
 ];
+
+// Like the server: with weight_storage_api=2, main records carry the class choices of their support-table row.
+const withWeightStorageOptions = (model, url) => {
+  if (url.searchParams.get('weight_storage_api') !== '2' || model.type !== 'main') {
+    return clone(model);
+  }
+  const row = FP8_STORAGE_SUPPORT_ROWS.find(
+    (candidate) => candidate.base === model.base && candidate.type === model.type && candidate.format === model.format
+  );
+  return row ? { ...clone(model), weight_storage_options: [...row.weight_storage] } : clone(model);
+};
 
 const mergeModelUpdate = (model, changes) => {
   const updated = { ...model, ...changes, key: model.key };
@@ -2497,13 +2508,13 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
           // Default settings are field updates, so API2's changed-only writes preserve unrelated defaults.
           const updated = mergeModelUpdate(model, await readJsonBody(request));
           state.models.set(key, updated);
-          return json(200, clone(updated));
+          return json(200, withWeightStorageOptions(updated, url));
         }
-        return json(200, clone(model));
+        return json(200, withWeightStorageOptions(model, url));
       }
 
       if (method === 'GET' && (path === '/api/v2/models' || path === '/api/v2/models/')) {
-        return json(200, { models: [...state.models.values()] });
+        return json(200, { models: [...state.models.values()].map((model) => withWeightStorageOptions(model, url)) });
       }
 
       if (path.startsWith('/api/v1/model_relationships')) {

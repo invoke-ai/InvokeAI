@@ -28,6 +28,11 @@ from invokeai.app.services.model_records import (
     UnknownModelException,
 )
 from invokeai.backend.model_manager.configs.clip_embed import CLIPEmbed_Checkpoint_L_Config
+from invokeai.backend.model_manager.configs.controlnet import (
+    ControlAdapterDefaultSettings,
+    ControlNet_Checkpoint_QwenImage_Config,
+    ControlNet_Checkpoint_SDXL_Config,
+)
 from invokeai.backend.model_manager.configs.default_settings import MainModelDefaultSettings
 from invokeai.backend.model_manager.configs.factory import AnyModelConfig, ModelConfigFactory
 from invokeai.backend.model_manager.configs.ip_adapter import IPAdapter_InvokeAI_SD1_Config
@@ -41,7 +46,7 @@ from invokeai.backend.model_manager.configs.qwen3_5_encoder import Qwen35Encoder
 from invokeai.backend.model_manager.configs.roles import ModelRoleError, view_as
 from invokeai.backend.model_manager.configs.spandrel import Spandrel_Checkpoint_Config
 from invokeai.backend.model_manager.configs.text_llm import TextLLM_Checkpoint_Config, TextLLM_Diffusers_Config
-from invokeai.backend.model_manager.load import LoadedModel, ModelCache, ModelLoader
+from invokeai.backend.model_manager.load import LoadedModel, ModelCache, ModelLoader, fp8_capability
 from invokeai.backend.model_manager.load.model_cache.model_cache import MODEL_LOAD_LOCK
 from invokeai.backend.model_manager.model_on_disk import ModelOnDisk
 from invokeai.backend.model_manager.starter_models import STARTER_MODELS, StarterModel
@@ -69,8 +74,12 @@ from tests.backend.model_manager.load.state_dicts import (
     clip_g_comfy_keys,
     clip_l_comfy_keys,
     flux3_pup_int8_convrot_keys,
+    qwen_image_instantx_controlnet_keys,
 )
 from tests.backend.model_manager.load.state_dicts.utils import write_header_only_safetensors
+from tests.backend.model_manager.load.state_dicts.z_image_transformer_comfyui_keys import (
+    state_dict_keys as z_image_keys,
+)
 from tests.fixtures.model_roles import text_llm_file
 from tests.fixtures.spandrel_models import write_compact_upscaler
 from tests.fixtures.sqlite_database import create_mock_sqlite_database
@@ -86,11 +95,6 @@ from tests.fixtures.tiny_autoencoders import (
 
 KEY = "model-key"
 MODEL_PATH = "sd-1/main/model.safetensors"
-
-
-def _with_storage_api(changes: ModelRecordChanges, api: int = 2) -> ModelRecordChanges:
-    changes._weight_storage_api = api
-    return changes
 
 
 class _RecordingLoader(ModelLoader):
@@ -240,6 +244,12 @@ def _write_sd_checkpoint(path: Path, base: BaseModelType) -> Path:
     return path
 
 
+def _write_zimage_checkpoint(path: Path) -> Path:
+    """A header-only Z-Image transformer, which identification reads as a Z-Image checkpoint."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return write_header_only_safetensors(path, {key: (shape, "BF16") for key, shape in z_image_keys.items()})
+
+
 def _identify(model_file: Path, overrides: Optional[dict[str, object]] = None, /, **record_fields) -> AnyModelConfig:
     """The record an install of `model_file` would have written, with `record_fields` then set on it."""
     config = ModelConfigFactory.from_model_on_disk(
@@ -279,7 +289,7 @@ def test_hash_for_reidentify(monkeypatch: pytest.MonkeyPatch) -> None:
             ModelRecordChanges(default_settings=MainModelDefaultSettings(fp8_storage=True)), True, id="fp8_storage"
         ),
         pytest.param(
-            _with_storage_api(ModelRecordChanges(default_settings=MainModelDefaultSettings(weight_storage="nvfp4"))),
+            ModelRecordChanges(default_settings=MainModelDefaultSettings(weight_storage="nvfp4")),
             True,
             id="weight_storage",
         ),
@@ -1018,7 +1028,7 @@ def test_selector_patch_preserves_omitted_settings_and_ignores_a_stale_fp8_switc
     assert harness.is_cached()
 
     updated = harness.manager.update_model_record(
-        KEY, _with_storage_api(ModelRecordChanges.model_validate({"default_settings": {"weight_storage": "nvfp4"}}))
+        KEY, ModelRecordChanges.model_validate({"default_settings": {"weight_storage": "nvfp4"}})
     )
 
     assert updated.default_settings == MainModelDefaultSettings(
@@ -1077,28 +1087,21 @@ def test_explicit_selector_null_clears_both_storage_fields_and_keeps_other_defau
         )
     )
 
-    harness.store.update_model(
-        KEY, _with_storage_api(ModelRecordChanges.model_validate({"default_settings": {"weight_storage": None}}))
-    )
+    harness.store.update_model(KEY, ModelRecordChanges.model_validate({"default_settings": {"weight_storage": None}}))
     cleared = harness.store.get_model(KEY).default_settings
     assert cleared == MainModelDefaultSettings(steps=24, components=components)
 
 
 @pytest.mark.parametrize(
-    ("stored_choice", "api_choice", "expected_choice", "expected_legacy"),
+    ("stored_choice", "echoed_switch", "expected_legacy"),
     [
-        ("dense", "default", "dense", None),
-        ("fp8_scaled", "fp8", "fp8_scaled", None),
+        # A 7.0 client sees `fp8_storage` projected from the stored choice and sends it back with its edit.
+        ("dense", None, None),
+        ("fp8_invokeai", True, None),
     ],
 )
-@pytest.mark.parametrize("api", [0, 1])
-def test_phase1_echo_preserves_a_hidden_phase2_choice(
-    harness: _Harness,
-    api: int,
-    stored_choice: str,
-    api_choice: str,
-    expected_choice: str,
-    expected_legacy: bool | None,
+def test_legacy_echo_preserves_a_choice_the_client_cannot_see(
+    harness: _Harness, stored_choice: str, echoed_switch: bool | None, expected_legacy: bool | None
 ) -> None:
     components = {"t5_encoder": "t5-key"}
     harness.store.add_model(
@@ -1109,54 +1112,37 @@ def test_phase1_echo_preserves_a_hidden_phase2_choice(
 
     updated = harness.store.update_model(
         KEY,
-        _with_storage_api(
-            ModelRecordChanges.model_validate(
-                {"default_settings": {"steps": 30, "weight_storage": api_choice, "fp8_storage": True}}
-            ),
-            api,
-        ),
+        ModelRecordChanges.model_validate({"default_settings": {"steps": 30, "fp8_storage": echoed_switch}}),
     )
 
     assert updated.default_settings == MainModelDefaultSettings(
-        steps=30, components=components, weight_storage=expected_choice, fp8_storage=expected_legacy
+        steps=30, components=components, weight_storage=stored_choice, fp8_storage=expected_legacy
     )
 
 
-@pytest.mark.parametrize(
-    ("stored_choice", "incoming_choice", "expected_choice", "expected_legacy"),
-    [
-        ("default", "fp8", "fp8", True),
-        ("fp8", "default", "default", None),
-        ("nvfp4", "int8", "int8", None),
-    ],
-)
-def test_phase1_changed_selector_uses_only_its_original_tokens(
-    harness: _Harness,
-    stored_choice: str,
-    incoming_choice: str,
-    expected_choice: str | None,
-    expected_legacy: bool | None,
-) -> None:
-    harness.store.add_model(_zimage_record(default_settings=MainModelDefaultSettings(weight_storage=stored_choice)))
+def test_a_choice_the_record_offers_can_be_selected_and_one_it_does_not_is_refused(harness: _Harness) -> None:
+    harness.store.add_model(_zimage_record(default_settings=MainModelDefaultSettings(weight_storage="default")))
 
-    updated = harness.store.update_model(
-        KEY,
-        _with_storage_api(
-            ModelRecordChanges.model_validate({"default_settings": {"weight_storage": incoming_choice}}), 1
-        ),
+    selected = harness.store.update_model(
+        KEY, ModelRecordChanges.model_validate({"default_settings": {"weight_storage": "nvfp4"}})
     )
+    assert selected.default_settings is not None
+    assert selected.default_settings.weight_storage == "nvfp4"
 
-    assert updated.default_settings is not None
-    assert updated.default_settings.weight_storage == expected_choice
-    assert updated.default_settings.fp8_storage is expected_legacy
+    with pytest.raises(ValueError, match="'fp8' is unavailable.*Supported choices are: default, dense"):
+        harness.store.update_model(
+            KEY, ModelRecordChanges.model_validate({"default_settings": {"weight_storage": "fp8"}})
+        )
+    stored = harness.store.get_model(KEY).default_settings
+    assert stored is not None and stored.weight_storage == "nvfp4"
 
 
-def test_phase2_default_is_persisted_distinctly_from_reset(harness: _Harness) -> None:
+def test_explicit_default_is_persisted_distinctly_from_reset(harness: _Harness) -> None:
     harness.store.add_model(_sd1_record(default_settings=MainModelDefaultSettings(weight_storage="dense")))
 
     selected = harness.store.update_model(
         KEY,
-        _with_storage_api(ModelRecordChanges.model_validate({"default_settings": {"weight_storage": "default"}})),
+        ModelRecordChanges.model_validate({"default_settings": {"weight_storage": "default"}}),
     )
 
     assert selected.default_settings is not None
@@ -1165,7 +1151,7 @@ def test_phase2_default_is_persisted_distinctly_from_reset(harness: _Harness) ->
 
     reset = harness.store.update_model(
         KEY,
-        _with_storage_api(ModelRecordChanges.model_validate({"default_settings": {"weight_storage": None}})),
+        ModelRecordChanges.model_validate({"default_settings": {"weight_storage": None}}),
     )
     assert reset.default_settings is not None
     assert reset.default_settings.weight_storage is None
@@ -1186,14 +1172,12 @@ def test_storage_update_validates_the_final_loader_within_the_locked_sql_update(
             default_settings=MainModelDefaultSettings(weight_storage="default"),
         )
     )
-    changes = _with_storage_api(
-        ModelRecordChanges.model_validate(
-            {
-                "base": BaseModelType.ZImage.value,
-                "format": ModelFormat.GGUFQuantized.value,
-                "default_settings": {"weight_storage": "dense"},
-            }
-        )
+    changes = ModelRecordChanges.model_validate(
+        {
+            "base": BaseModelType.ZImage.value,
+            "format": ModelFormat.GGUFQuantized.value,
+            "default_settings": {"weight_storage": "dense"},
+        }
     )
 
     with pytest.raises(ValueError, match="z-image/main/gguf_quantized.*default"):
@@ -1205,7 +1189,7 @@ def test_storage_update_validates_the_final_loader_within_the_locked_sql_update(
     assert unchanged.default_settings.weight_storage == "default"
 
 
-def test_unavailable_storage_survives_unrelated_edits_and_phase1_echo(harness: _Harness) -> None:
+def test_unavailable_storage_survives_unrelated_edits(harness: _Harness) -> None:
     harness.store.add_model(
         Main_GGUF_ZImage_Config(
             key=KEY,
@@ -1220,30 +1204,25 @@ def test_unavailable_storage_survives_unrelated_edits_and_phase1_echo(harness: _
         )
     )
 
-    renamed = harness.store.update_model(KEY, _with_storage_api(ModelRecordChanges(name="Renamed")))
-    echoed = harness.store.update_model(
-        KEY,
-        _with_storage_api(
-            ModelRecordChanges(default_settings=MainModelDefaultSettings(steps=30, weight_storage="default")), 1
-        ),
-    )
+    renamed = harness.store.update_model(KEY, ModelRecordChanges(name="Renamed"))
+    edited = harness.store.update_model(KEY, ModelRecordChanges.model_validate({"default_settings": {"steps": 30}}))
 
     assert renamed.default_settings is not None and renamed.default_settings.weight_storage == "dense"
-    assert echoed.default_settings is not None
-    assert echoed.default_settings.weight_storage == "dense"
-    assert echoed.default_settings.steps == 30
+    assert edited.default_settings is not None
+    assert edited.default_settings.weight_storage == "dense"
+    assert edited.default_settings.steps == 30
 
 
 def test_unversioned_legacy_switch_preserves_or_resets_fp8_without_touching_other_choices(
     harness: _Harness,
 ) -> None:
-    harness.store.add_model(_sd1_record(default_settings=MainModelDefaultSettings(weight_storage="fp8_scaled")))
+    harness.store.add_model(_sd1_record(default_settings=MainModelDefaultSettings(weight_storage="fp8_invokeai")))
 
     kept = harness.store.update_model(
         KEY, ModelRecordChanges.model_validate({"default_settings": {"fp8_storage": True}})
     )
     assert kept.default_settings is not None
-    assert kept.default_settings.weight_storage == "fp8_scaled"
+    assert kept.default_settings.weight_storage == "fp8_invokeai"
     assert kept.default_settings.fp8_storage is None
 
     reset = harness.store.update_model(
@@ -1253,7 +1232,7 @@ def test_unversioned_legacy_switch_preserves_or_resets_fp8_without_touching_othe
     assert reset.default_settings.weight_storage == "default"
     assert reset.default_settings.fp8_storage is None
 
-    harness.store.update_model(KEY, _with_storage_api(ModelRecordChanges(default_settings=MainModelDefaultSettings())))
+    harness.store.update_model(KEY, ModelRecordChanges(default_settings=MainModelDefaultSettings()))
     harness.store.update_model(KEY, ModelRecordChanges.model_validate({"default_settings": {"fp8_storage": True}}))
     reset_non_fp8 = harness.store.update_model(
         KEY, ModelRecordChanges.model_validate({"default_settings": {"fp8_storage": False}})
@@ -1263,27 +1242,12 @@ def test_unversioned_legacy_switch_preserves_or_resets_fp8_without_touching_othe
     assert reset_non_fp8.default_settings.fp8_storage is None
 
 
-def test_unversioned_selector_write_rejects_new_tokens_but_keeps_phase1_tokens(harness: _Harness) -> None:
-    harness.store.add_model(_zimage_record(default_settings=MainModelDefaultSettings(steps=24)))
-
-    with pytest.raises(ValueError, match="API version 1"):
-        harness.store.update_model(
-            KEY, ModelRecordChanges.model_validate({"default_settings": {"weight_storage": "dense"}})
-        )
-
-    legacy = harness.store.update_model(
-        KEY, ModelRecordChanges.model_validate({"default_settings": {"weight_storage": "nvfp4"}})
-    )
-    assert legacy.default_settings is not None
-    assert legacy.default_settings.weight_storage == "nvfp4"
-
-
 def test_reidentify_normalizes_a_stale_legacy_alias_without_invalidating_the_loaded_model(
     harness: _Harness, test_hash_for_reidentify: None
 ) -> None:
-    path = _write_sd_checkpoint(harness.models_path / MODEL_PATH, BaseModelType.StableDiffusion1)
+    path = _write_zimage_checkpoint(harness.models_path / MODEL_PATH)
     harness.store.add_model(
-        _sd1_record(
+        _zimage_record(
             hash="test-hash",
             file_size=path.stat().st_size,
             default_settings=MainModelDefaultSettings(fp8_storage=True, weight_storage="nvfp4"),
@@ -1299,13 +1263,13 @@ def test_reidentify_normalizes_a_stale_legacy_alias_without_invalidating_the_loa
     assert harness.is_cached()
 
 
-@pytest.mark.parametrize("choice", ["dense", "fp8_scaled"])
-def test_reidentify_preserves_a_saved_phase2_storage_choice(
+@pytest.mark.parametrize("choice", ["dense", "fp8_invokeai"])
+def test_reidentify_preserves_a_saved_storage_choice(
     harness: _Harness, test_hash_for_reidentify: None, choice: str
 ) -> None:
-    path = _write_sd_checkpoint(harness.models_path / MODEL_PATH, BaseModelType.StableDiffusion1)
+    path = _write_zimage_checkpoint(harness.models_path / MODEL_PATH)
     harness.store.add_model(
-        _sd1_record(
+        _zimage_record(
             hash="test-hash",
             file_size=path.stat().st_size,
             default_settings=MainModelDefaultSettings(fp8_storage=True, weight_storage=choice),
@@ -1317,3 +1281,78 @@ def test_reidentify_preserves_a_saved_phase2_storage_choice(
     assert updated.default_settings is not None
     assert updated.default_settings.weight_storage == choice
     assert updated.default_settings.fp8_storage is None
+
+
+def test_reidentify_drops_a_converted_choice_the_new_class_does_not_offer(
+    harness: _Harness, test_hash_for_reidentify: None
+) -> None:
+    """A Z-Image record with `int8` whose file is SDXL: SDXL cannot honour it, and the load would raise."""
+    path = _write_sd_checkpoint(harness.models_path / MODEL_PATH, BaseModelType.StableDiffusionXL)
+    harness.store.add_model(
+        _zimage_record(
+            hash="test-hash",
+            file_size=path.stat().st_size,
+            default_settings=MainModelDefaultSettings(weight_storage="int8"),
+        )
+    )
+
+    updated = harness.manager.reidentify_model(KEY)
+
+    assert isinstance(updated, Main_Checkpoint_SDXL_Config)
+    assert updated.default_settings is not None
+    assert (updated.default_settings.weight_storage, updated.default_settings.fp8_storage) == (None, None)
+    assert harness.store.get_model(KEY) == updated
+
+
+def test_reidentify_drops_the_legacy_fp8_switch_of_a_control_adapter_whose_new_class_has_no_fp8_storage(
+    harness: _Harness, test_hash_for_reidentify: None
+) -> None:
+    """Control adapters carry `fp8_storage` in their own settings class; the rule is the same as for main models."""
+    path = harness.models_path / MODEL_PATH
+    path.parent.mkdir(parents=True, exist_ok=True)
+    write_header_only_safetensors(path, dict(qwen_image_instantx_controlnet_keys.state_dict_keys))
+    harness.store.add_model(
+        ControlNet_Checkpoint_SDXL_Config(
+            key=KEY,
+            path=MODEL_PATH,
+            name="controlnet",
+            hash="test-hash",
+            file_size=path.stat().st_size,
+            source="local-source",
+            source_type=ModelSourceType.Path,
+            default_settings=ControlAdapterDefaultSettings(preprocessor=None, fp8_storage=True),
+        )
+    )
+
+    updated = harness.manager.reidentify_model(KEY)
+
+    assert isinstance(updated, ControlNet_Checkpoint_QwenImage_Config)
+    assert updated.default_settings is not None
+    assert updated.default_settings.fp8_storage is None
+    assert harness.store.get_model(KEY) == updated
+
+
+def test_reidentify_drops_the_legacy_fp8_switch_when_the_new_class_has_no_fp8_storage(
+    harness: _Harness, test_hash_for_reidentify: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The legacy switch is kept where the identified loader supports FP8 Storage (the SD-1 to SDXL case above)."""
+    path = _write_sd_checkpoint(harness.models_path / MODEL_PATH, BaseModelType.StableDiffusionXL)
+    harness.store.add_model(
+        _sd1_record(
+            hash="test-hash",
+            file_size=path.stat().st_size,
+            default_settings=MainModelDefaultSettings(fp8_storage=True),
+        )
+    )
+    key = (BaseModelType.StableDiffusionXL, ModelType.Main, ModelFormat.Checkpoint)
+    monkeypatch.setitem(
+        fp8_capability._declared,
+        key,
+        fp8_capability.Unimplemented("declared by this test to model a loader without it"),
+    )
+
+    updated = harness.manager.reidentify_model(KEY)
+
+    assert isinstance(updated, Main_Checkpoint_SDXL_Config)
+    assert updated.default_settings is not None
+    assert (updated.default_settings.weight_storage, updated.default_settings.fp8_storage) == (None, None)

@@ -33,7 +33,7 @@ def _add_linear(model: torch.nn.Module, path: str, rows: int, columns: int) -> N
 
 def _source_file(tmp_path, storage: str, *, rows: int | None = None, columns: int | None = None):
     shapes = {
-        "fp8_scaled": (8, 16),
+        "fp8_invokeai": (8, 16),
         "int8": (8, 256),
         "nvfp4": (128, 64),
     }
@@ -74,7 +74,7 @@ def _write(path, destination, model, storage, *, check_cancelled=lambda: None, r
 
 
 def test_planner_reads_only_headers_and_estimates_encoded_output(tmp_path, monkeypatch) -> None:
-    path, model, weight, _extra = _source_file(tmp_path, "fp8_scaled", rows=1024, columns=1024)
+    path, model, weight, _extra = _source_file(tmp_path, "fp8_invokeai", rows=1024, columns=1024)
     import safetensors
 
     original_safe_open = safetensors.safe_open
@@ -103,7 +103,7 @@ def test_planner_reads_only_headers_and_estimates_encoded_output(tmp_path, monke
         path,
         model,
         torch.bfloat16,
-        storage="fp8_scaled",
+        storage="fp8_invokeai",
         device=torch.device("cpu"),
         targets=frozenset({"attention"}),
         skip_patterns=(),
@@ -116,7 +116,7 @@ def test_planner_reads_only_headers_and_estimates_encoded_output(tmp_path, monke
     assert plan.estimated_output_bytes < weight.numel() * weight.element_size()
 
 
-@pytest.mark.parametrize("storage", ["fp8_scaled", "int8", "nvfp4"])
+@pytest.mark.parametrize("storage", ["fp8_invokeai", "int8", "nvfp4"])
 def test_export_writes_reloadable_storage_and_preserves_source(tmp_path, storage) -> None:
     source, model, original_weight, original_extra = _source_file(tmp_path, storage)
     destination = tmp_path / "staging" / "copy.safetensors"
@@ -131,7 +131,7 @@ def test_export_writes_reloadable_storage_and_preserves_source(tmp_path, storage
         metadata = file.metadata() or {}
     torch.testing.assert_close(state_dict["transformer.zzz.extra"], original_extra)
     encoded_weight = state_dict["transformer.attention.proj.weight"]
-    if storage == "fp8_scaled":
+    if storage == "fp8_invokeai":
         assert encoded_weight.dtype is torch.float8_e4m3fn
         assert state_dict["transformer.attention.proj.weight_scale"].dtype is torch.float32
         hint = parse_quantization_metadata(metadata)["transformer.attention.proj"]
@@ -202,7 +202,7 @@ def test_export_rejects_zero_eligible_layers_but_metadata_plan_explains_why(tmp_
 
 
 def test_export_fails_before_read_when_disk_space_is_insufficient(tmp_path, monkeypatch) -> None:
-    source, model, _weight, _extra = _source_file(tmp_path, "fp8_scaled")
+    source, model, _weight, _extra = _source_file(tmp_path, "fp8_invokeai")
     destination = tmp_path / "staging" / "copy.safetensors"
     destination.parent.mkdir()
     monkeypatch.setattr(
@@ -211,7 +211,7 @@ def test_export_fails_before_read_when_disk_space_is_insufficient(tmp_path, monk
     )
 
     with pytest.raises(OSError) as error:
-        _write(source, destination, model, "fp8_scaled")
+        _write(source, destination, model, "fp8_invokeai")
 
     assert error.value.errno == errno.ENOSPC
     assert not destination.exists()
@@ -237,7 +237,7 @@ def test_export_progress_is_monotonic_across_matrices_and_retained_tensors(tmp_p
     destination.parent.mkdir()
     progress: list[float] = []
 
-    _write(source, destination, model, "fp8_scaled", report_progress=progress.append)
+    _write(source, destination, model, "fp8_invokeai", report_progress=progress.append)
 
     assert progress[-1] == 1.0
     assert all(0 <= left <= right <= 1 for left, right in zip(progress, progress[1:], strict=False))
@@ -263,7 +263,7 @@ def test_export_cancellation_inside_nvfp4_encoder_removes_staged_file(tmp_path) 
 
 
 def test_export_cancellation_during_metadata_planning_does_not_create_staging_file(tmp_path) -> None:
-    source, model, _weight, _extra = _source_file(tmp_path, "fp8_scaled")
+    source, model, _weight, _extra = _source_file(tmp_path, "fp8_invokeai")
     destination = tmp_path / "staging" / "copy.safetensors"
     destination.parent.mkdir()
     calls = 0
@@ -275,7 +275,7 @@ def test_export_cancellation_during_metadata_planning_does_not_create_staging_fi
             raise RuntimeError("cancelled")
 
     with pytest.raises(RuntimeError, match="cancelled"):
-        _write(source, destination, model, "fp8_scaled", check_cancelled=cancel_during_planning)
+        _write(source, destination, model, "fp8_invokeai", check_cancelled=cancel_during_planning)
 
     assert calls == 3
     assert not destination.exists()

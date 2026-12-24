@@ -204,7 +204,7 @@ def test_should_use_fp8_excludes_prompt_enhancer(submodel_type: SubModelType):
 
 
 @pytest.mark.parametrize("base", [BaseModelType.Krea2, BaseModelType.ZImage])
-@pytest.mark.parametrize("weight_storage", ["default", "dense", "fp8", "fp8_scaled", "int8", "nvfp4"])
+@pytest.mark.parametrize("weight_storage", ["default", "dense", "fp8", "fp8_invokeai", "int8", "nvfp4"])
 def test_migrated_checkpoint_storage_decision_uses_storage_capability_without_matmul_probe(
     base: BaseModelType, weight_storage: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -231,7 +231,7 @@ def test_migrated_checkpoint_storage_decision_uses_storage_capability_without_ma
     assert decision.keep_checkpoint_fp8 is (weight_storage != "dense")
     assert decision.nvfp4_storage is (weight_storage == "nvfp4")
     assert decision.int8_storage is (weight_storage == "int8")
-    assert decision.scaled_fp8_storage is (weight_storage == "fp8_scaled")
+    assert decision.scaled_fp8_storage is (weight_storage == "fp8_invokeai")
     assert decision.layerwise_storage is (weight_storage == "fp8")
     assert ("fp8" in variant) is (weight_storage != "dense")
     if weight_storage == "dense":
@@ -251,7 +251,7 @@ def test_scaled_fp8_storage_is_disabled_when_the_device_cannot_store_float8(monk
         type=ModelType.Main,
         format=ModelFormat.Checkpoint,
         name="z-image",
-        default_settings=SimpleNamespace(weight_storage="fp8_scaled", fp8_storage=None),
+        default_settings=SimpleNamespace(weight_storage="fp8_invokeai", fp8_storage=None),
     )
     with (
         patch(_STORAGE_PROBE, return_value=False) as storage_probe,
@@ -261,7 +261,7 @@ def test_scaled_fp8_storage_is_disabled_when_the_device_cannot_store_float8(monk
 
     storage_probe.assert_called_once()
     matmul_probe.assert_not_called()
-    assert decision.weight_storage == "fp8_scaled"
+    assert decision.weight_storage == "fp8_invokeai"
     assert decision.storage_supported is False
     assert decision.scaled_fp8_storage is False
     assert decision.int8_storage is False

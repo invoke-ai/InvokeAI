@@ -38,7 +38,7 @@ def _read(
         path,
         model,
         dtype,
-        storage="fp8_scaled",
+        storage="fp8_invokeai",
         device=device,
         targets=frozenset({"attention"}),
         skip_patterns=(),

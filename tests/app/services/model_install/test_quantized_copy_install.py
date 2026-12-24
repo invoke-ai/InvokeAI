@@ -114,7 +114,7 @@ def _install_fake_backend(monkeypatch: pytest.MonkeyPatch, installer, *, write=N
 
     def fake_options(_config, _path, *, execution_device: torch.device):
         execution_devices.append(execution_device)
-        return {"fp8_scaled": None, "int8": None, "nvfp4": None}
+        return {"fp8_invokeai": None, "int8": None, "nvfp4": None}
 
     monkeypatch.setattr(quantized_copy, "quantized_copy_options", fake_options)
 
@@ -164,14 +164,14 @@ def test_quantized_copy_uses_install_worker_and_keeps_source_settings(
     source, source_path = installed_source
     execution_devices = _install_fake_backend(monkeypatch, mm2_installer)
     options = mm2_installer.quantized_copy_options(source.key)
-    assert options == {"fp8_scaled": None, "int8": None, "nvfp4": None}
+    assert options == {"fp8_invokeai": None, "int8": None, "nvfp4": None}
 
-    job = mm2_installer.save_quantized_copy(source.key, "Source checkpoint FP8", "fp8_scaled")
+    job = mm2_installer.save_quantized_copy(source.key, "Source checkpoint FP8", "fp8_invokeai")
     assert job.operation == "quantized_copy"
     assert job.stage == "waiting"
     assert job.progress == 0
     assert job.source_model_key == source.key
-    assert job.quantized_copy_weight_storage == "fp8_scaled"
+    assert job.quantized_copy_weight_storage == "fp8_invokeai"
 
     assert mm2_installer.wait_for_job(job, timeout=5).status is InstallStatus.COMPLETED
     assert job.config_out is not None
@@ -182,14 +182,14 @@ def test_quantized_copy_uses_install_worker_and_keeps_source_settings(
     assert mm2_installer.record_store.get_model(source.key) == source
     assert source_path.read_bytes() == b"original checkpoint bytes"
     copied_path = mm2_app_config.models_path / job.config_out.path
-    assert copied_path.read_bytes() == b"quantized fp8_scaled"
+    assert copied_path.read_bytes() == b"quantized fp8_invokeai"
     assert job.stage == "registering"
     assert job.progress == 1
     assert list((mm2_app_config.models_path / ".convert_tmp").iterdir()) == []
     assert execution_devices == [torch.device("cpu"), torch.device("cpu")]
 
 
-@pytest.mark.parametrize("storage", ["fp8_scaled", "int8", "nvfp4"])
+@pytest.mark.parametrize("storage", ["fp8_invokeai", "int8", "nvfp4"])
 @pytest.mark.parametrize("source_kind", ["standalone", "folder"])
 def test_ltx25_quantized_copy_passes_the_resolved_transformer_and_preserves_identity_fields(
     storage: str,
@@ -239,7 +239,7 @@ def test_ltx25_quantized_copy_passes_the_resolved_transformer_and_preserves_iden
     monkeypatch.setattr(quantized_copy, "write_quantized_copy", capture_write)
     monkeypatch.setattr(quantized_copy, "verify_quantized_copy", fake_verify)
     options = mm2_installer.quantized_copy_options(source.key)
-    assert options == {"fp8_scaled": None, "int8": None, "nvfp4": None}
+    assert options == {"fp8_invokeai": None, "int8": None, "nvfp4": None}
 
     job = mm2_installer.save_quantized_copy(source.key, f"LTX copy {storage}", storage)
     assert mm2_installer.wait_for_job(job, timeout=5).status is InstallStatus.COMPLETED
@@ -298,7 +298,7 @@ def test_quantized_copy_options_require_a_started_model_load_service(
     with pytest.raises(RuntimeError, match="model load service is unavailable"):
         mm2_installer.quantized_copy_options(source.key)
     with pytest.raises(RuntimeError, match="model load service is unavailable"):
-        mm2_installer.save_quantized_copy(source.key, "Unavailable model load", "fp8_scaled")
+        mm2_installer.save_quantized_copy(source.key, "Unavailable model load", "fp8_invokeai")
     assert not any(job.operation == "quantized_copy" for job in mm2_installer.list_jobs())
 
 
@@ -406,7 +406,7 @@ def test_quantized_copy_transfer_revalidates_staged_file_after_before_transfer(
                 (checkpoint_path / "unrecognized").write_bytes(b"must not be installed")
 
     monkeypatch.setattr(mm2_installer, "_assert_quantized_copy_checkpoint_unchanged", change_after_publication_check)
-    job = mm2_installer.save_quantized_copy(source.key, f"Changed to {replacement}", "fp8_scaled")
+    job = mm2_installer.save_quantized_copy(source.key, f"Changed to {replacement}", "fp8_invokeai")
 
     assert mm2_installer.wait_for_job(job, timeout=5).status is InstallStatus.ERROR
     assert changed
@@ -497,7 +497,7 @@ def test_quantized_copy_rejects_preexisting_trimmed_casefold_name_before_queue(
     _install_fake_backend(monkeypatch, mm2_installer)
 
     with pytest.raises(DuplicateModelException):
-        mm2_installer.save_quantized_copy(source.key, "  SOURCE CHECKPOINT  ", "fp8_scaled")
+        mm2_installer.save_quantized_copy(source.key, "  SOURCE CHECKPOINT  ", "fp8_invokeai")
     assert not any(job.operation == "quantized_copy" for job in mm2_installer.list_jobs())
 
 
@@ -514,7 +514,7 @@ def test_quantized_copy_rolls_back_output_when_name_collides_after_queue(
         assert resume.wait(timeout=5)
 
     _install_fake_backend(monkeypatch, mm2_installer, write=block_writer)
-    job = mm2_installer.save_quantized_copy(source.key, "Atomic collision", "fp8_scaled")
+    job = mm2_installer.save_quantized_copy(source.key, "Atomic collision", "fp8_invokeai")
     assert entered.wait(timeout=5)
 
     existing_path = tmp_path / "existing.safetensors"
@@ -553,7 +553,7 @@ def test_quantized_copy_does_not_replace_file_created_after_destination_director
         original_rename_noreplace(staged_path, destination_path)
 
     monkeypatch.setattr(model_install_default, "rename_noreplace", create_destination_before_transfer)
-    job = mm2_installer.save_quantized_copy(source.key, "Destination race", "fp8_scaled")
+    job = mm2_installer.save_quantized_copy(source.key, "Destination race", "fp8_invokeai")
 
     assert mm2_installer.wait_for_job(job, timeout=5).status is InstallStatus.ERROR
     assert injected
@@ -625,7 +625,7 @@ def test_quantized_copy_waiting_job_detects_source_record_edit(
         assert mm2_installer._queue_install_job_locked(blocker)
     assert entered.wait(timeout=5)
 
-    job = mm2_installer.save_quantized_copy(source.key, "Edited-source copy", "fp8_scaled")
+    job = mm2_installer.save_quantized_copy(source.key, "Edited-source copy", "fp8_invokeai")
     edited_source = source.model_copy(update={"description": "edited while copy waited"})
     mm2_installer.record_store.replace_model(source.key, edited_source)
     resume.set()

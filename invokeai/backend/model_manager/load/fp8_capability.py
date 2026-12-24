@@ -39,15 +39,15 @@ checks, so none of this is offered through the storage verdict.
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+from functools import cache
 from types import MappingProxyType
 from typing import TypeAlias
 
 from pydantic import BaseModel, Field
 
-from invokeai.backend.ltx2.checkpoint_layout import ROLE_TRANSFORMER
-from invokeai.backend.model_manager.configs.default_settings import WEIGHT_STORAGE
+from invokeai.backend.model_manager.configs.default_settings import WEIGHT_STORAGE, resolve_weight_storage
 from invokeai.backend.model_manager.configs.factory import AnyModelConfig
-from invokeai.backend.model_manager.configs.main import Main_Checkpoint_LTX2_Config, Main_Diffusers_LTX2_Config
+from invokeai.backend.model_manager.configs.main import Main_Config_Base
 from invokeai.backend.model_manager.taxonomy import (
     QUANTIZED_MODEL_FORMATS,
     BaseModelType,
@@ -223,68 +223,62 @@ def fp8_storage_verdict(base: BaseModelType, type: ModelType, format: ModelForma
     )
 
 
-_MIGRATED_WEIGHT_STORAGE_KEYS = frozenset(
-    {
-        (BaseModelType.Krea2, ModelType.Main, ModelFormat.Checkpoint),
-        (BaseModelType.ZImage, ModelType.Main, ModelFormat.Checkpoint),
-    }
-)
+@cache
+def _declared_weight_storage_options() -> Mapping[
+    tuple[BaseModelType, ModelType, ModelFormat], tuple[WEIGHT_STORAGE, ...]
+]:
+    """The choices main config classes declare, by the loader key their instances are served under."""
+    declared: dict[tuple[BaseModelType, ModelType, ModelFormat], tuple[WEIGHT_STORAGE, ...]] = {}
+    pending = list(Main_Config_Base.__subclasses__())
+    while pending:
+        config_class = pending.pop()
+        pending.extend(config_class.__subclasses__())
+        options = config_class.WEIGHT_STORAGE_OPTIONS
+        if options is not None:
+            fields = config_class.model_fields
+            declared[(fields["base"].default, fields["type"].default, fields["format"].default)] = options
+    return MappingProxyType(declared)
 
 
 def weight_storage_options(base: BaseModelType, type: ModelType, format: ModelFormat) -> tuple[WEIGHT_STORAGE, ...]:
-    """Normal storage choices for a loader key, preserving the legacy FP8 path where it exists.
+    """The storage choices of the config class served under a loader key.
 
-    Krea-2 and Z-Image single-file transformers have a versioned storage selector. Their old FP8
-    setting remains readable through the compatibility capability, but is not a modern choice.
-    LTX-2 retains its existing Default/FP8 choices and offers the three conversion formats through
-    API 2 for LTX-2.5 transformers. `weight_storage_options_for_config` removes those conversions
-    from older generations and component-only folders.
+    A class declares them as `WEIGHT_STORAGE_OPTIONS`. Without a declaration the key offers `fp8` where the loader
+    registered FP8 Storage support and nothing else. This is what a client reads for a model that is not yet
+    identified; `weight_storage_options_for_config` narrows it once a record exists.
     """
-    key = (base, type, format)
-    if key in _MIGRATED_WEIGHT_STORAGE_KEYS:
-        return ("default", "dense", "fp8_scaled", "int8", "nvfp4")
-    if (
-        base is BaseModelType.LTX2
-        and type is ModelType.Main
-        and format in (ModelFormat.Checkpoint, ModelFormat.Diffusers)
-    ):
-        return ("default", "fp8", "fp8_scaled", "int8", "nvfp4")
-    return _phase1_weight_storage_options(base, type, format)
-
-
-def _phase1_weight_storage_options(
-    base: BaseModelType, type: ModelType, format: ModelFormat
-) -> tuple[WEIGHT_STORAGE, ...]:
-    """The Phase 1 projection for keys that have a selector-aware client."""
-    if (base, type, format) in _MIGRATED_WEIGHT_STORAGE_KEYS:
-        return ("default", "fp8", "int8", "nvfp4")
+    declared = _declared_weight_storage_options().get((base, type, format))
+    if declared is not None:
+        return declared
     if fp8_storage_verdict(base, type, format).supported:
         return ("default", "fp8")
     return ("default",)
 
 
-def weight_storage_options_for_api(
-    base: BaseModelType, type: ModelType, format: ModelFormat, weight_storage_api: int
-) -> tuple[WEIGHT_STORAGE, ...]:
-    """Project the selectable actions for a selector-aware client version."""
-    if weight_storage_api == 1:
-        return _phase1_weight_storage_options(base, type, format)
-    return weight_storage_options(base, type, format)
-
-
-def weight_storage_options_for_config(
-    config: AnyModelConfig, weight_storage_api: int = 2
-) -> tuple[WEIGHT_STORAGE, ...]:
-    """Narrow the loader's choices once identification tells us which components the record supplies."""
-    choices = weight_storage_options_for_api(config.base, config.type, config.format, weight_storage_api)
-    if isinstance(config, (Main_Checkpoint_LTX2_Config, Main_Diffusers_LTX2_Config)):
-        if config.generation != "2.5":
-            return tuple(choice for choice in choices if choice in ("default", "fp8"))
-        if isinstance(config, Main_Diffusers_LTX2_Config) and (
-            config.components_only or not config.components.get(ROLE_TRANSFORMER)
-        ):
-            return tuple(choice for choice in choices if choice in ("default", "fp8"))
+def weight_storage_options_for_config(config: AnyModelConfig) -> tuple[WEIGHT_STORAGE, ...]:
+    """The class choices narrowed by what identification found in this record."""
+    choices = weight_storage_options(config.base, config.type, config.format)
+    if isinstance(config, Main_Config_Base):
+        return config.narrow_weight_storage_options(choices)
     return choices
+
+
+def weight_storage_refusal(config: AnyModelConfig) -> str | None:
+    """Why this record cannot honour its stored storage choice, or None when it can.
+
+    A resolved `fp8` without a stored `weight_storage` is the legacy switch: it is refused only when its loader has no
+    FP8 Storage support. Every other choice must be among the record's options.
+    """
+    default_settings = getattr(config, "default_settings", None)
+    choice = resolve_weight_storage(default_settings)
+    where = f"{config.base.value}/{config.type.value}/{config.format.value}"
+    if choice == "fp8" and getattr(default_settings, "weight_storage", None) is None:
+        verdict = fp8_storage_verdict(config.base, config.type, config.format)
+        return None if verdict.supported else f"FP8 Storage is unavailable for {where}. {verdict.reason}"
+    options = weight_storage_options_for_config(config)
+    if choice in options:
+        return None
+    return f"Weight storage choice {choice!r} is unavailable for {where}. Supported choices are: {', '.join(options)}."
 
 
 def fp8_storage_support(*, weight_storage_api: int = 0) -> list[Fp8StorageSupport]:
@@ -307,8 +301,8 @@ def fp8_storage_support(*, weight_storage_api: int = 0) -> list[Fp8StorageSuppor
             format=format,
             supported=fp8_storage_verdict(base, type, format).supported,
             weight_storage=(
-                weight_storage_options_for_api(base, type, format, weight_storage_api)
-                if weight_storage_api >= 1 and type is ModelType.Main
+                weight_storage_options(base, type, format)
+                if weight_storage_api == 2 and type is ModelType.Main
                 else None
             ),
         )

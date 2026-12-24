@@ -7,7 +7,6 @@ import { hasModelPickerCandidates } from '@features/models/core/library';
 import { updateModel } from '@features/models/data/api';
 import {
   ensureFp8StorageSupportLoaded,
-  getWeightStorageOptions,
   isFp8StorageSupported,
   useFp8StorageSupportSelector,
 } from '@features/models/data/fp8StorageSupportStore';
@@ -217,7 +216,7 @@ export const DefaultSettingsSection = ({
     void ensureFp8StorageSupportLoaded();
   });
   const fp8StorageSupported = useFp8StorageSupportSelector((snapshot) => isFp8StorageSupported(snapshot, model));
-  // Storage and component rules need the full record, including LTX-2 generation and folder contents.
+  // Component rules need the full record, including LTX-2 generation and folder contents.
   const isMain = model.type === 'main';
   const catalog = useModelsSelector((snapshot) => (isMain ? snapshot.models : EMPTY_CATALOG));
   const isCatalogLoaded = useModelsSelector((snapshot) => snapshot.status === 'loaded');
@@ -225,9 +224,8 @@ export const DefaultSettingsSection = ({
     () => catalog.find((candidate) => candidate.key === model.key) ?? model,
     [catalog, model]
   );
-  const weightStorageOptions = useFp8StorageSupportSelector((snapshot) =>
-    getWeightStorageOptions(snapshot, catalogModel)
-  );
+  // The record carries its own choices, narrowed by the server.
+  const weightStorageOptions = model.weight_storage_options ?? null;
   // Generate's scheduler rules load with the section, as the FP8 answer does; the row shows disabled until they do.
   const { defaultsRules: defaultsRulesSource } = useModelsUi();
   useMountEffect(() => {

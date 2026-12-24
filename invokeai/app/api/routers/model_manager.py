@@ -11,7 +11,7 @@ from collections.abc import Generator
 from copy import deepcopy
 from enum import Enum
 from tempfile import mkdtemp
-from typing import Any, List, Literal, Optional, Type
+from typing import Any, List, Optional, Type
 
 import huggingface_hub
 from fastapi import Body, Header, Path, Query, Request, Response, UploadFile
@@ -34,7 +34,6 @@ from invokeai.app.services.model_install.model_install_common import (
     InstallRecoveryRequiredError,
     InvalidModelConfigException,
     ModelInstallJob,
-    normalize_legacy_fp8_selector,
 )
 from invokeai.app.services.model_load.model_load_common import distinct_caches
 from invokeai.app.services.model_operations import (
@@ -71,12 +70,14 @@ from invokeai.backend.model_manager.configs.main import (
     Main_Checkpoint_SD2_Config,
     Main_Checkpoint_SDXL_Config,
     Main_Checkpoint_SDXLRefiner_Config,
+    Main_Config_Base,
 )
 from invokeai.backend.model_manager.configs.roles import role_variant, serves_as
 from invokeai.backend.model_manager.load.fp8_capability import (
     Fp8StorageSupport,
     fp8_storage_support,
-    weight_storage_options_for_api,
+    weight_storage_options,
+    weight_storage_options_for_config,
 )
 from invokeai.backend.model_manager.load.model_cache.cache_stats import CacheStats
 from invokeai.backend.model_manager.metadata.fetch.huggingface import HuggingFaceMetadataFetch
@@ -94,6 +95,7 @@ from invokeai.backend.model_manager.starter_models import (
     StarterModelWithoutDependencies,
 )
 from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelFormat, ModelType
+from invokeai.backend.quantization.dense_weights import DENSE_STORAGES, DenseStorage
 
 model_manager_router = APIRouter(prefix="/v2/models", tags=["model_manager"])
 
@@ -188,7 +190,17 @@ def apply_external_starter_model_overrides(config: AnyModelConfig) -> AnyModelCo
     return config.model_copy(update=model_updates)
 
 
-WeightStorageApi = Annotated[int | None, Query(ge=1, le=2, description="Weight storage client API version")]
+WeightStorageApi = Annotated[
+    int | None,
+    Query(
+        ge=2,
+        le=2,
+        description=(
+            "Weight storage client API version. Omitted: the 7.0 dialect, which hides `weight_storage` and projects "
+            "`fp8_storage`. 2: stored `weight_storage` values and `weight_storage_options`."
+        ),
+    ),
+]
 
 
 def _weight_storage_api_version(weight_storage_api: int | None) -> int:
@@ -211,6 +223,14 @@ def _project_model_config(config: AnyModelConfig, weight_storage_api: int) -> An
     settings = getattr(config, "default_settings", None)
     if isinstance(settings, MainModelDefaultSettings):
         config = config.model_copy(update={"default_settings": _project_default_settings(settings, weight_storage_api)})
+    if isinstance(config, Main_Config_Base):
+        config = config.model_copy(
+            update={
+                "weight_storage_options": (
+                    weight_storage_options_for_config(config) if weight_storage_api == 2 else None
+                )
+            }
+        )
     return config
 
 
@@ -243,21 +263,11 @@ def _validate_install_storage_choice(config: ModelRecordChanges) -> None:
     ):
         return
 
-    if config._weight_storage_api < 2:
-        if config.base is BaseModelType.LTX2 and settings.weight_storage in ("fp8_scaled", "int8", "nvfp4"):
-            raise ValueError(
-                f"LTX-2.5 converted storage choice {settings.weight_storage!r} requires weight_storage_api=2"
-            )
-        if settings.weight_storage in ("dense", "fp8_scaled"):
-            raise ValueError(f"Weight storage choice {settings.weight_storage!r} requires weight_storage_api=2")
-        normalize_legacy_fp8_selector(config)
-        return
-
     if config.base is None or config.type is None or config.format is None:
         return
 
     format = ModelFormat(config.format)
-    choices = weight_storage_options_for_api(config.base, config.type, format, config._weight_storage_api)
+    choices = weight_storage_options(config.base, config.type, format)
     if settings.weight_storage not in choices:
         available = ", ".join(choices)
         raise ValueError(
@@ -673,7 +683,7 @@ def get_hugging_face_models(
     )
 
 
-def _update_model_record(key: str, changes: ModelRecordChanges) -> AnyModelConfig:
+def _update_model_record(key: str, changes: ModelRecordChanges, weight_storage_api: int) -> AnyModelConfig:
     """Update a model record under its key claim, and prepare the response.
 
     The claim, the service's record write and cache invalidation, and the response preparation are synchronous;
@@ -687,7 +697,7 @@ def _update_model_record(key: str, changes: ModelRecordChanges) -> AnyModelConfi
     with _claim_model_key(key):
         try:
             config = ApiDependencies.invoker.services.model_manager.update_model_record(key, changes)
-            config = prepare_model_config_for_response(config, ApiDependencies, changes._weight_storage_api)
+            config = prepare_model_config_for_response(config, ApiDependencies, weight_storage_api)
             logger.info(f"Updated model: {key}")
         except UnknownModelException as e:
             raise HTTPException(status_code=404, detail=str(e))
@@ -726,8 +736,7 @@ async def update_model_record(
     # refuses such a change too; checked here first so it is a 422 before any claim or record lookup can answer.
     if "key" in changes.model_fields_set and changes.key != key:
         raise HTTPException(status_code=422, detail="A model's key cannot be changed")
-    changes._weight_storage_api = _weight_storage_api_version(weight_storage_api)
-    return await asyncio.to_thread(_update_model_record, key, changes)
+    return await asyncio.to_thread(_update_model_record, key, changes, _weight_storage_api_version(weight_storage_api))
 
 
 @model_manager_router.get(
@@ -1063,8 +1072,6 @@ def install_model(
     """
     logger = ApiDependencies.invoker.services.logger
     api_version = _weight_storage_api_version(weight_storage_api)
-    # Keep unversioned HTTP installs distinguishable from direct/internal installs, whose PrivateAttr default is 0.
-    config._weight_storage_api = api_version or 1
 
     # A caller may name the key it wants, and the key names the directory the model is moved into and the file its
     # cover image is written to. Reject an unusable one here, where it is being chosen, rather than letting the
@@ -1094,11 +1101,8 @@ def install_model(
     return _project_install_job(result, api_version)
 
 
-QuantizedCopyStorage = Literal["fp8_scaled", "int8", "nvfp4"]
-
-
 class QuantizedCopyChoice(BaseModel):
-    weight_storage: QuantizedCopyStorage
+    weight_storage: DenseStorage
     available: bool
     reason: str | None
 
@@ -1109,7 +1113,7 @@ class QuantizedCopyOptions(BaseModel):
 
 class QuantizedCopyRequest(BaseModel):
     name: str = Field(min_length=1)
-    weight_storage: QuantizedCopyStorage
+    weight_storage: DenseStorage
 
 
 @model_manager_router.get(
@@ -1131,7 +1135,7 @@ def get_quantized_copy_options(
     except UnknownModelException as e:
         raise HTTPException(status_code=404, detail=str(e)) from e
     except InvalidModelConfigException as e:
-        reasons = {storage: str(e) for storage in ("fp8_scaled", "int8", "nvfp4")}
+        reasons = {storage: str(e) for storage in DENSE_STORAGES}
 
     choices = [
         QuantizedCopyChoice(
@@ -1139,7 +1143,7 @@ def get_quantized_copy_options(
             available=(reason := reasons.get(storage, "This storage format is not supported.")) is None,
             reason=reason,
         )
-        for storage in ("fp8_scaled", "int8", "nvfp4")
+        for storage in DENSE_STORAGES
     ]
     return QuantizedCopyOptions(choices=choices)
 

@@ -252,7 +252,7 @@ def test_registration_explicit_default_overrides_detected_fp8_and_legacy_alias(
         pytest.param(None, "default", id="explicit-null-reset"),
         pytest.param("default", "default", id="explicit-default"),
         pytest.param("dense", "dense", id="dense"),
-        pytest.param("fp8_scaled", "fp8_scaled", id="fp8-scaled"),
+        pytest.param("fp8_invokeai", "fp8_invokeai", id="fp8-invokeai"),
         pytest.param("int8", "int8", id="int8"),
         pytest.param("nvfp4", "nvfp4", id="nvfp4"),
     ],
@@ -293,63 +293,8 @@ def test_z_image_probe_recovers_weight_storage_and_legacy_switch(
     assert resolve_weight_storage(config.default_settings) == expected_storage
 
 
-def test_startup_translates_a_phase1_fp8_marker_before_z_image_probe(
-    mm2_installer: ModelInstallServiceBase,
-    mm2_app_config: InvokeAIAppConfig,
-    tmp_path: Path,
-) -> None:
-    import torch
-    from safetensors.torch import save_file
-
-    from invokeai.backend.model_manager.configs.default_settings import MainModelDefaultSettings, resolve_weight_storage
-
-    assert isinstance(mm2_installer, ModelInstallService)
-    assert mm2_installer._wait_for_restore_complete(timeout=10)
-
-    source = URLModelSource(url=Url(f"https://example.com/phase1-{uuid.uuid4().hex}.safetensors"))
-    tmpdir = mm2_app_config.models_path / f"{TMPDIR_PREFIX}phase1-{uuid.uuid4().hex}"
-    tmpdir.mkdir()
-    (tmpdir / "weights.safetensors.downloading").write_bytes(b"partial download")
-    marker_job = ModelInstallJob(
-        id=98765,
-        source=source,
-        config_in=ModelRecordChanges(
-            default_settings=MainModelDefaultSettings(weight_storage="fp8", steps=24, fp8_storage=False)
-        ),
-        local_path=tmpdir,
-        status=InstallStatus.PAUSED,
-    )
-    _stage(marker_job, tmpdir)
-    _write_v1_marker(marker_job, InstallStatus.PAUSED)
-
-    restored: ModelInstallJob | None = None
-    try:
-        mm2_installer._restore_incomplete_installs()
-        [restored] = mm2_installer.get_job_by_source(source)
-        assert restored.paused
-        assert isinstance(restored.config_in.default_settings, MainModelDefaultSettings)
-        assert restored.config_in.default_settings.steps == 24
-        assert "weight_storage" not in restored.config_in.default_settings.model_fields_set
-        assert restored.config_in.default_settings.fp8_storage is True
-
-        checkpoint = tmp_path / "z_image.safetensors"
-        save_file({"cap_embedder.0.weight": torch.ones(1, dtype=torch.float8_e4m3fn)}, str(checkpoint))
-        config = mm2_installer._probe(checkpoint, restored.config_in)
-
-        assert config.base == BaseModelType.ZImage
-        assert isinstance(config.default_settings, MainModelDefaultSettings)
-        assert config.default_settings.steps == 24
-        assert config.default_settings.weight_storage is None
-        assert config.default_settings.fp8_storage is True
-        assert resolve_weight_storage(config.default_settings) == "fp8"
-    finally:
-        if restored is not None and restored._staging is not None:
-            restored._staging.release_claim()
-        shutil.rmtree(tmpdir, ignore_errors=True)
-
-
-@pytest.mark.parametrize("storage", ["fp8_scaled", "int8", "nvfp4"])
-def test_ltx_conversion_install_dialect_survives_resume_and_is_checked_after_probe(
+@pytest.mark.parametrize("storage", ["fp8_invokeai", "int8", "nvfp4"])
+def test_ltx_conversion_choice_survives_resume_and_is_checked_after_probe(
     mm2_installer: ModelInstallServiceBase,
     mm2_app_config: InvokeAIAppConfig,
     tmp_path: Path,
@@ -366,23 +311,17 @@ def test_ltx_conversion_install_dialect_survives_resume_and_is_checked_after_pro
     checkpoint = tmp_path / "ltx-2.5-22b-dev.safetensors"
     save_file({key: tensor.bfloat16() for key, tensor in tiny_transformer_checkpoint().items()}, checkpoint)
 
-    def config_for_api(api: int) -> ModelRecordChanges:
-        config = ModelRecordChanges(default_settings=MainModelDefaultSettings(weight_storage=storage))
-        config._weight_storage_api = api
-        return config
-
-    for api in (0, 2):
-        probed = mm2_installer._probe(checkpoint, config_for_api(api))
-        assert probed.base is BaseModelType.LTX2
-        assert probed.default_settings is not None
-        assert probed.default_settings.weight_storage == storage
+    requested_config = ModelRecordChanges(default_settings=MainModelDefaultSettings(weight_storage=storage))
+    probed = mm2_installer._probe(checkpoint, requested_config)
+    assert probed.base is BaseModelType.LTX2
+    assert probed.default_settings is not None
+    assert probed.default_settings.weight_storage == storage
 
     source = URLModelSource(url=Url(f"https://example.com/{uuid.uuid4().hex}.safetensors"))
     staging = mm2_installer._ledger.create_staging(str(source))
     assert staging.tmpdir is not None
     tmpdir = staging.tmpdir
     (tmpdir / "weights.safetensors.downloading").write_bytes(b"partial download")
-    requested_config = config_for_api(1)
     staging.persist(
         source=source,
         config_in=requested_config,
@@ -397,10 +336,9 @@ def test_ltx_conversion_install_dialect_survives_resume_and_is_checked_after_pro
         mm2_installer._restore_incomplete_installs()
         [restored] = mm2_installer.get_job_by_source(source)
         assert restored.paused
-        assert restored.config_in._weight_storage_api == 1
-        with pytest.raises(InvalidModelConfigException, match="require weight_storage_api=2"):
-            mm2_installer._probe(checkpoint, restored.config_in)
-        assert checkpoint.is_file()
+        restored_probe = mm2_installer._probe(checkpoint, restored.config_in)
+        assert restored_probe.default_settings is not None
+        assert restored_probe.default_settings.weight_storage == storage
     finally:
         if restored is not None and restored._staging is not None:
             restored._staging.release_claim()

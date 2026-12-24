@@ -10,10 +10,10 @@ from typing_extensions import Annotated
 
 from invokeai.app.services.download import DownloadJob, MultiFileDownloadJob
 from invokeai.app.services.model_records import ModelRecordChanges
-from invokeai.backend.model_manager.configs.default_settings import MainModelDefaultSettings
 from invokeai.backend.model_manager.configs.factory import AnyModelConfig
 from invokeai.backend.model_manager.metadata import AnyModelRepoMetadata
 from invokeai.backend.model_manager.taxonomy import ModelRepoVariant, ModelSourceType
+from invokeai.backend.quantization.dense_weights import DenseStorage
 
 if TYPE_CHECKING:
     from invokeai.app.services.model_install.install_staging_ledger import InstallStaging
@@ -178,23 +178,6 @@ MODEL_SOURCE_TO_TYPE_MAP = {
     ExternalModelSource: ModelSourceType.External,
 }
 
-QuantizedCopyWeightStorage = Literal["fp8_scaled", "int8", "nvfp4"]
-
-
-def normalize_legacy_fp8_selector(config: ModelRecordChanges) -> None:
-    """Translate a pre-v2 install's explicit FP8 selector to the legacy compatibility switch."""
-    settings = config.default_settings
-    if (
-        not isinstance(settings, MainModelDefaultSettings)
-        or "weight_storage" not in settings.model_fields_set
-        or settings.weight_storage != "fp8"
-    ):
-        return
-
-    legacy_settings = settings.model_dump(exclude_unset=True, exclude={"weight_storage"})
-    legacy_settings["fp8_storage"] = True
-    config.default_settings = MainModelDefaultSettings.model_validate(legacy_settings)
-
 
 class ModelInstallJob(BaseModel):
     """Object that tracks the current status of an install request."""
@@ -213,7 +196,7 @@ class ModelInstallJob(BaseModel):
         description="Progress within the current quantized-copy stage, when measurable.",
     )
     source_model_key: str | None = Field(default=None, description="Source model key for a quantized-copy job.")
-    quantized_copy_weight_storage: QuantizedCopyWeightStorage | None = Field(
+    quantized_copy_weight_storage: DenseStorage | None = Field(
         default=None, description="Requested storage format for a quantized-copy job."
     )
     status: InstallStatus = Field(default=InstallStatus.WAITING, description="Current status of install process")

@@ -273,7 +273,7 @@ def test_migrated_loader_leaves_automatic_fp8_unset_and_honors_explicit_storage(
     assert dense.default_settings.fp8_storage is None
 
     with pytest.raises(ValueError, match="Supported choices are: default, dense, nvfp4"):
-        _identify(path, {"default_settings": {"weight_storage": "fp8_scaled"}})
+        _identify(path, {"default_settings": {"weight_storage": "fp8_invokeai"}})
 
 
 def test_an_install_setting_keeps_the_architectures_other_defaults(tmp_path: Path) -> None:
