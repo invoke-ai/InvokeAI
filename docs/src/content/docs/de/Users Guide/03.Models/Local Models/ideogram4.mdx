@@ -119,6 +119,8 @@ DoRA-Dateien und Dateien mit Schichten, die zu keinem
 Ideogram-4-Transformer-Modul passen, werden bei der Installation abgelehnt; LoHA-Dateien werden nicht erkannt. Fügen Sie sie im Abschnitt **Guidance**
 hinzu wie jedes andere Konzept.
 
+Schichten einer diffusers-Datei ohne eigenes `.alpha` erhalten die Skalierung, die PEFT ihnen anhand der PEFT-Einstellungen im Header der Datei gibt: `lora_alpha` geteilt durch den Rang oder, bei rsLoRA, durch die Quadratwurzel des Rangs. Eine Datei, deren Header den Rang oder Alpha pro Schicht festlegt (`rank_pattern`, `alpha_pattern`), einen anderen Adapter als eine LoRA beschreibt (`peft_type`) oder kein gültiges JSON ist, wird bei der Installation abgelehnt.
+
 - **Beide Zweige.** Jede veröffentlichte Ideogram-4-LoRA ist ein Satz von Gewichten, der auf dem konditionalen Modell trainiert wurde. Invoke
   wendet sie auch auf den unkonditionalen Zweig an, so wie ai-toolkit beim Sampling vorgeht: Nur auf den konditionalen Zweig angewendet,
   verstärkt die Guidance die Wirkung der LoRA, und Stil-LoRAs werden übersättigt. Verbinden Sie in einem Workflow den LoRA-Loader
