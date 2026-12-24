@@ -58,6 +58,8 @@ def image() -> Image.Image:
 @pytest.fixture(autouse=True)
 def _cpu(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(TorchDevice, "choose_torch_device", lambda: torch.device("cpu"))
+    # The CPU branch reads live free RAM; pin it so the tests do not depend on the machine running them.
+    monkeypatch.setattr(MemoryManager, "host_memory_available", staticmethod(lambda: 1024 * 2**30))
 
 
 def _direct_encode(vae: AutoencoderKLFlux2, image: Image.Image, tiled: bool) -> torch.Tensor:
@@ -88,25 +90,50 @@ def test_the_default_tiles(vae, image, expected) -> None:
     assert torch.allclose(_encode(vae, image), expected["tiled"], atol=1e-5)
 
 
+def _extension_latents(vae, image, *, force_tiled_decode: bool) -> tuple[torch.Tensor, _LoadedVae]:
+    """The latents `Flux2RefImageExtension` builds from one reference, and the VAE handle it encoded with."""
+    loaded = _LoadedVae(vae)
+    context = SimpleNamespace(
+        models=SimpleNamespace(load=lambda _field: loaded),
+        images=SimpleNamespace(get_pil=lambda _name: image),
+        config=SimpleNamespace(get=lambda: SimpleNamespace(force_tiled_decode=force_tiled_decode)),
+    )
+    reference = SimpleNamespace(image=SimpleNamespace(image_name="ref"))
+    with torch.no_grad():
+        extension = ref_image_extension.Flux2RefImageExtension(
+            [reference], context, SimpleNamespace(vae=None), torch.device("cpu"), torch.float32
+        )
+    return extension.ref_image_latents, loaded
+
+
 @pytest.mark.parametrize(("materializes", "kind"), [(False, "untiled"), (True, "tiled")])
 def test_flux2_reference_images_are_encoded_untiled_unless_attention_materializes(
     vae, image, expected, monkeypatch: pytest.MonkeyPatch, materializes: bool, kind: str
 ) -> None:
     """FLUX.2's own caller, not just the shared encode: CUDA encodes untiled, ROCm/MPS keep the 512 px tiles."""
     monkeypatch.setattr(ref_image_extension, "flux2_vae_attention_materializes", lambda *_: materializes)
-    context = SimpleNamespace(
-        models=SimpleNamespace(load=lambda _field: _LoadedVae(vae)),
-        images=SimpleNamespace(get_pil=lambda _name: image),
+
+    latents, _ = _extension_latents(vae, image, force_tiled_decode=False)
+
+    assert torch.allclose(latents, pack_flux2(expected[kind]), atol=1e-5)
+
+
+@pytest.mark.parametrize(
+    ("forced", "kind", "tile_size"), [(True, "tiled", REF_ENCODE_TILE_SIZE), (False, "untiled", None)]
+)
+def test_forced_tiling_tiles_the_reference_even_where_attention_runs_fused(
+    vae, image, expected, monkeypatch: pytest.MonkeyPatch, forced: bool, kind: str, tile_size: int | None
+) -> None:
+    monkeypatch.setattr(ref_image_extension, "flux2_vae_attention_materializes", lambda *_: False)
+
+    latents, loaded = _extension_latents(vae, image, force_tiled_decode=forced)
+
+    pixels = (T.ToTensor()(image) * 2.0 - 1.0).unsqueeze(0)
+    reservation = estimate_vae_working_memory_flux2(
+        operation="encode", image_tensor=pixels, vae=vae, tile_size=tile_size, device=torch.device("cpu")
     )
-    reference = SimpleNamespace(image=SimpleNamespace(image_name="ref"))
-    vae_field = SimpleNamespace(vae=None)
-
-    with torch.no_grad():
-        extension = ref_image_extension.Flux2RefImageExtension(
-            [reference], context, vae_field, torch.device("cpu"), torch.float32
-        )
-
-    assert torch.allclose(extension.ref_image_latents, pack_flux2(expected[kind]), atol=1e-5)
+    assert torch.allclose(latents, pack_flux2(expected[kind]), atol=1e-5)
+    assert loaded.working_memory == reservation
 
 
 @pytest.mark.parametrize(("materializes", "kind"), [(False, "untiled"), (True, "tiled")])
@@ -252,3 +279,93 @@ def test_an_integrated_cuda_encode_uses_current_host_headroom(vae, monkeypatch: 
         )
         == REF_ENCODE_TILE_SIZE
     )
+
+
+def _untiled_estimate(vae, image) -> int:
+    pixels = (T.ToTensor()(image) * 2.0 - 1.0).unsqueeze(0)
+    return estimate_vae_working_memory_flux2(
+        operation="encode", image_tensor=pixels, vae=vae, tile_size=None, device=torch.device("cpu")
+    ).reservation_bytes
+
+
+@pytest.mark.parametrize(("headroom_factor", "kind"), [(4.0, "untiled"), (1.5, "tiled")])
+def test_a_cpu_encode_is_untiled_only_within_the_free_host_memory(
+    vae, image, expected, monkeypatch: pytest.MonkeyPatch, headroom_factor: float, kind: str
+) -> None:
+    """The cache places nothing for a CPU VAE, so the untiled estimate has to fit the host on its own (half of it)."""
+    monkeypatch.setattr(ref_image_extension, "flux2_vae_attention_materializes", lambda *_: False)
+    headroom = int(_untiled_estimate(vae, image) * headroom_factor)
+    monkeypatch.setattr(MemoryManager, "host_memory_available", staticmethod(lambda: headroom))
+
+    latents = _encode(vae, image, tiling="if_attention_materializes")
+
+    assert torch.allclose(latents, expected[kind], atol=1e-5)
+
+
+def _failing_untiled_encode(vae: AutoencoderKLFlux2, monkeypatch: pytest.MonkeyPatch, error: Exception) -> list[bool]:
+    """Make an untiled `vae.encode` raise `error`; returns the `use_tiling` of every call."""
+    real_encode = vae.encode
+    calls: list[bool] = []
+
+    def encode(*args, **kwargs):
+        calls.append(vae.use_tiling)
+        if not vae.use_tiling:
+            raise error
+        return real_encode(*args, **kwargs)
+
+    monkeypatch.setattr(vae, "encode", encode)
+    return calls
+
+
+def test_an_untiled_reference_encode_that_runs_out_of_memory_is_retried_tiled(
+    vae, image, expected, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(ref_image_extension, "flux2_vae_attention_materializes", lambda *_: False)
+    calls = _failing_untiled_encode(vae, monkeypatch, torch.OutOfMemoryError("out of memory"))
+    reclaim = Mock()
+    monkeypatch.setattr(MemoryManager, "reclaim_unused_memory", reclaim)
+    loaded = _LoadedVae(vae)
+    before = (vae.use_tiling, vae.tile_sample_min_size, vae.tile_latent_min_size)
+
+    with torch.no_grad():
+        latents = encode_reference_image(loaded, image, tiling="if_attention_materializes")
+
+    pixels = (T.ToTensor()(image) * 2.0 - 1.0).unsqueeze(0)
+    tiled_reservation = estimate_vae_working_memory_flux2(
+        operation="encode", image_tensor=pixels, vae=vae, tile_size=REF_ENCODE_TILE_SIZE, device=torch.device("cpu")
+    )
+    assert calls == [False, True]
+    assert torch.allclose(latents, expected["tiled"], atol=1e-5)
+    assert loaded.working_memory == tiled_reservation
+    # Once before the retry, once when the tiled encode finishes.
+    assert reclaim.call_count == 2
+    assert (vae.use_tiling, vae.tile_sample_min_size, vae.tile_latent_min_size) == before
+
+
+def test_an_unrelated_error_in_an_untiled_reference_encode_propagates(
+    vae, image, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(ref_image_extension, "flux2_vae_attention_materializes", lambda *_: False)
+    calls = _failing_untiled_encode(vae, monkeypatch, RuntimeError("shape mismatch"))
+
+    with pytest.raises(RuntimeError, match="shape mismatch"):
+        _encode(vae, image, tiling="if_attention_materializes")
+
+    assert calls == [False]
+
+
+def test_a_tiled_reference_encode_that_runs_out_of_memory_is_not_retried(
+    vae, image, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = []
+
+    def encode(*args, **kwargs):
+        calls.append(vae.use_tiling)
+        raise torch.OutOfMemoryError("out of memory")
+
+    monkeypatch.setattr(vae, "encode", encode)
+
+    with pytest.raises(torch.OutOfMemoryError):
+        _encode(vae, image)
+
+    assert calls == [True]

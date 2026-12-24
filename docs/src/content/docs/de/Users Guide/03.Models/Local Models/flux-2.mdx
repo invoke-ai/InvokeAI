@@ -160,6 +160,13 @@ Generate-Tab oder auf dem Canvas hinzu und beschreiben Sie das gewünschte Ergeb
 Im Workflow-Editor verpacken Sie jedes Bild in einen **Kontext Conditioning - FLUX**-Node und verbinden ihn (oder eine
 Collection davon) mit dem Eingang **Reference Images** von **FLUX2 Denoise**.
 
+Die Referenzbilder werden ungekachelt kodiert, wo die Attention des VAE fused läuft (CUDA) und die Kodierung in den
+verfügbaren Speicher passt. Derselbe Seed kann daher ein leicht anderes Ergebnis liefern als in früheren Versionen, die sie
+immer in 512-px-Kacheln kodiert haben. Weiterhin gekachelt kodiert wird in drei Fällen: immer auf ROCm, weil Invoke den 512 breiten
+Attention-Head des VAE dort an den nicht fusionierten Math-Kernel gibt, und auf Apple Silicon, weil torch dort nicht meldet,
+ob die Attention fused läuft; auf jedem Gerät, wenn die ungekachelte Kodierung nicht passen würde
+(die Hälfte des GPU-Speichers, auf der CPU die Hälfte des freien Arbeitsspeichers); und wenn `force_tiled_decode` gesetzt ist. Eine ungekachelte Kodierung, die am Speicher scheitert, wird gekachelt wiederholt.
+
 ## ControlNet
 
 Das Starter-Modell **FLUX.2 [dev] ControlNet Union** ist die *Fun-ControlNet-Union* von alibaba-pai für FLUX.2 [dev]

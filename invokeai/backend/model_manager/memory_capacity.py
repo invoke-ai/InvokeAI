@@ -21,7 +21,8 @@ def execution_capacity_bytes(
     None means the operation has no device-size limit. Zero live headroom is a real limit,
     even for a prefix cache that normally tolerates an unknown card size. The XPU device
     total bounds a full pass, but on integrated XPU it is a share of host RAM and does not
-    constrain the choice of tile size or whether to keep the prefix.
+    constrain the choice of tile size or whether to keep the prefix. A CPU reference encode is bounded by the
+    live free host memory.
     """
     if device.type == "cuda":
         if device_is_integrated_cuda(device):
@@ -35,6 +36,11 @@ def execution_capacity_bytes(
         if purpose in ("prefix_cache", "vae_tile") and not device_has_dedicated_vram(device):
             return None
         total = int(torch.xpu.get_device_properties(device).total_memory)
+    elif device.type == "cpu" and purpose == "reference_encode":
+        # The cache places nothing for a CPU VAE, so the live free host memory is the only bound on the encode.
+        from invokeai.backend.model_manager.load.model_cache.memory_manager import MemoryManager
+
+        return MemoryManager.host_memory_available()
     else:
         return None
     return None if purpose == "prefix_cache" and total == 0 else total
