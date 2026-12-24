@@ -262,10 +262,12 @@ export const useRegionRemovingEdit = () => {
         before.filter((region) => !kept.has(region.id)).flatMap((region) => region.segments.map(({ id }) => id))
       );
       // Callers may run this after awaits, from a menu gone meanwhile: the runs queued since count too.
-      const { cancel, pending } = port.latest();
-      const runs = pending.filter((item) => segmentIds.has(item.segmentId)).map((item) => item.queueItemId);
+      const runs = port
+        .readPending()
+        .filter((item) => segmentIds.has(item.segmentId))
+        .map((item) => item.queueItemId);
       if (runs.length > 0) {
-        cancel(runs, true);
+        port.cancel(runs, true);
       }
       return error;
     },
