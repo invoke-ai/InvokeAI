@@ -200,6 +200,14 @@ describe('removeClip', () => {
 });
 
 describe('sound before picture', () => {
+  it('keeps a sound sliver on a locked track', () => {
+    const sliver = makeClip('s', { source: { ...makeClip('s', {}, 'audio').source, out: 10_000 } }, 'audio');
+    const doc = makeDocument({ clips: [sliver] });
+    const locked = { ...doc, tracks: doc.tracks.map((track) => ({ ...track, locked: track.id === 'a1' })) };
+    const pictured = expectDocument(addClip(locked, makeClip('v', { start: 4 * SECOND }), MEDIA_24));
+    expect(clipById(pictured, 's').source.out).toBe(FRAME_24);
+  });
+
   it('lets the first picture snap sound on a locked track', () => {
     const doc = makeDocument({ clips: [makeClip('m', { start: 10_000 }, 'audio')] });
     const locked = { ...doc, tracks: doc.tracks.map((track) => ({ ...track, locked: track.id === 'a1' })) };
