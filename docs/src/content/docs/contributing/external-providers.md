@@ -236,7 +236,7 @@ A provider needs all of the following, even when an existing protocol speaks its
    `invokeai/app/services/external_generation/protocols/`, set `protocol_id`, a `Profile` for the per-model settings
    and `generate()`, and register it in `PROTOCOLS` (`protocols/__init__.py`).
 5. The web UI: the provider's key card in
-   `invokeai/frontend/webv2/src/features/models/ui/credentials/ExternalProviderKeyCards.tsx`.
+   `invokeai/frontend/web/src/features/models/ui/credentials/ExternalProviderKeyCards.tsx`.
 6. Regenerated API types, since the provider list is part of the generated API contract
    (see `invokeai/frontend/api/AGENTS.md`).
 
