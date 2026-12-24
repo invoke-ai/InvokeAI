@@ -2,7 +2,6 @@
 
 import uuid
 from collections.abc import Callable, Mapping
-from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -203,20 +202,7 @@ def write_quantized_copy(
         raise ValueError("The source is not an unambiguous BF16 LTX-2.5 transformer checkpoint.")
     model = _build_meta_model(family)
     dtype = TorchDevice.choose_bfloat16_safe_dtype(ram_cache.execution_device)
-    memory_manager = ram_cache.memory_manager
-    integrated_host_admission = memory_manager.host_admission_applies()
-    construction_lock = MODEL_LOAD_LOCK.write_lock() if integrated_host_admission else nullcontext()
-
-    def reserve(cache_bytes: int, /, *, host_bytes_needed: int) -> None:
-        if integrated_host_admission:
-            memory_manager.admit_construction(cache_bytes, host_bytes_needed=host_bytes_needed)
-        else:
-            # Cache admission takes ModelCache's lock, so preserve the global-before-cache lock order while
-            # releasing the global lock immediately afterward on hosts without shared device/host memory.
-            with MODEL_LOAD_LOCK.write_lock():
-                memory_manager.admit_construction(cache_bytes, host_bytes_needed=host_bytes_needed)
-
-    with construction_lock:
+    with ram_cache.memory_manager.construction_reserver() as reserve:
         write_quantized_checkpoint(
             source_path,
             destination,

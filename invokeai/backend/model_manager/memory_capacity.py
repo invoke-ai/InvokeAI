@@ -1,4 +1,4 @@
-"""Physical memory budgets for inference decisions made outside a model lock.
+"""Physical memory budgets for inference and weight-conversion decisions made without a model's own lock.
 
 Attention and quantization also import this module. Keep model loading out of the import path,
 since registering the loaders imports those same kernels.
@@ -92,3 +92,27 @@ def cuda_copies_fit(index: int, needed_bytes: int) -> bool:
 def device_scratch_bytes(device: torch.device, *, host_bytes: int) -> int:
     """Host temporaries compete with device allocations only in a shared pool."""
     return 0 if device_has_dedicated_vram(device) else host_bytes
+
+
+def conversion_driver_free(device: torch.device) -> tuple[int | None, bool]:
+    """Raw driver headroom a CUDA-assisted weight conversion may stage into.
+
+    The flag says whether host temporaries share that pool.
+    """
+    if device.type != "cuda" or torch.version.hip is not None or not torch.cuda.is_available():
+        return None, False
+    free_bytes, _total_bytes = torch.cuda.mem_get_info(device)
+    return int(free_bytes), device_is_integrated_cuda(device)
+
+
+def integrated_cuda_conversion_free(device: torch.device) -> int | None:
+    """Live shared-pool room for encoding on integrated NVIDIA CUDA, None on every other device.
+
+    This is the plain driver sample. It deliberately leaves pending page registrations out, unlike the
+    pin-aware `MemoryManager.integrated_cuda_free` that `execution_capacity_bytes` reads, because the encoder
+    plans were measured against this figure. Host admission (`admit_construction`) still backstops the plan.
+    Do not "fix" or copy this into other budgets without measuring on integrated hardware.
+    """
+    if not device_is_integrated_cuda(device):
+        return None
+    return int(TorchDevice.integrated_cuda_memory_free(device))

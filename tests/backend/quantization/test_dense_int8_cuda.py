@@ -6,6 +6,7 @@ import pytest
 import torch
 from safetensors.torch import save_file
 
+from invokeai.backend.model_manager import memory_capacity
 from invokeai.backend.quantization import dense_weights
 from invokeai.backend.quantization.int8_convrot import CONVROT_GROUP_SIZE, Int8ConvrotPayload
 
@@ -117,6 +118,7 @@ def test_int8_cuda_probe_rejects_tf32_and_override_before_legacy_queries(monkeyp
     monkeypatch.setattr(dense_weights, "is_linux_gb10_build", lambda: True)
     monkeypatch.setattr(dense_weights, "is_windows_n1x_build", lambda: False)
     monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "current_device", lambda: 0)
     monkeypatch.setattr(
         torch.cuda,
         "get_device_properties",
@@ -138,7 +140,7 @@ def test_int8_cuda_probe_rejects_tf32_and_override_before_legacy_queries(monkeyp
         "get_float32_matmul_precision",
         lambda: pytest.fail("legacy precision query must not run for an explicit TF32 setting"),
     )
-    monkeypatch.setattr(dense_weights.TorchDevice, "integrated_cuda_memory_free", classmethod(lambda *_: 2**40))
+    monkeypatch.setattr(memory_capacity.TorchDevice, "integrated_cuda_memory_free", classmethod(lambda *_: 2**40))
 
     assert dense_weights._integrated_cuda_memory_free(torch.device("cuda"), "int8") is None
 
@@ -152,6 +154,42 @@ def test_int8_cuda_probe_rejects_tf32_and_override_before_legacy_queries(monkeyp
 
     matmul.fp32_precision = "none"
     assert dense_weights._integrated_cuda_memory_free(torch.device("cuda"), "int8") == 2**40
+
+
+@pytest.mark.parametrize("build", ["windows", "linux"])
+def test_int8_cuda_probe_rejects_a_qualified_but_discrete_device_without_sampling_the_pool(
+    monkeypatch, build: str
+) -> None:
+    monkeypatch.delenv("TORCH_ALLOW_TF32_CUBLAS_OVERRIDE", raising=False)
+    monkeypatch.setattr(dense_weights, "is_linux_gb10_build", lambda: build == "linux")
+    monkeypatch.setattr(dense_weights, "is_windows_n1x_build", lambda: build == "windows")
+    name = "NVIDIA GB10" if build == "linux" else dense_weights._INT8_CUDA_N1X_NAME
+    driver = dense_weights._INT8_CUDA_GB10_DRIVER if build == "linux" else dense_weights._INT8_CUDA_N1X_DRIVER
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "current_device", lambda: 0)
+    monkeypatch.setattr(
+        torch.cuda,
+        "get_device_properties",
+        lambda _device: SimpleNamespace(major=12, minor=1, is_integrated=False, name=name),
+    )
+    monkeypatch.setattr(dense_weights.nvml, "driver_version", lambda: driver)
+    monkeypatch.setattr(
+        torch,
+        "backends",
+        SimpleNamespace(
+            cuda=SimpleNamespace(
+                matmul=SimpleNamespace(fp32_precision="ieee"),
+                preferred_blas_library=lambda: SimpleNamespace(name="Cublas"),
+            )
+        ),
+    )
+    monkeypatch.setattr(
+        memory_capacity.TorchDevice,
+        "integrated_cuda_memory_free",
+        classmethod(lambda *_: pytest.fail("a discrete device must not sample the shared pool")),
+    )
+
+    assert dense_weights._integrated_cuda_memory_free(torch.device("cuda:0"), "int8") is None
 
 
 @pytest.mark.parametrize(
@@ -207,7 +245,7 @@ def test_int8_cuda_probe_requires_the_exact_integrated_build_device_and_driver(
         ),
     )
     monkeypatch.setattr(
-        dense_weights.TorchDevice,
+        memory_capacity.TorchDevice,
         "integrated_cuda_memory_free",
         classmethod(lambda _cls, device: memory_devices.append(device) or 2**40),
     )
@@ -216,7 +254,9 @@ def test_int8_cuda_probe_requires_the_exact_integrated_build_device_and_driver(
     free_bytes = dense_weights._integrated_cuda_memory_free(device, "int8")
 
     assert free_bytes == (2**40 if expected else None)
-    assert properties_devices == ([device] if build in {"windows", "linux"} else [])
+    assert {getattr(entry, "index", entry) for entry in properties_devices} == (
+        {device.index} if build in {"windows", "linux"} else set()
+    )
     assert memory_devices == ([device] if expected else [])
 
 
@@ -377,3 +417,27 @@ def test_int8_cuda_failure_after_admission_propagates_without_cpu_retry(tmp_path
         )
     assert len(admissions) == 1
     assert attempts == [torch.device("cuda")]
+
+
+@pytest.mark.parametrize("unified", [True, False])
+def test_nvfp4_cuda_plan_charges_host_scratch_only_when_host_temporaries_share_the_pool(
+    monkeypatch, unified: bool
+) -> None:
+    monkeypatch.setattr(dense_weights, "conversion_driver_free", lambda _device: (2**40, unified))
+    model, output_views, by_raw = _metadata_model({"proj": (2048, 2048)})
+
+    candidates = dense_weights._select_candidates(
+        model,
+        output_views,
+        by_raw,
+        frozenset({"attention"}),
+        (),
+        torch.device("cuda"),
+        "nvfp4",
+        torch.bfloat16,
+    )[0]
+
+    assert [candidate.encode_device.type for candidate in candidates] == ["cuda"]
+    source_bytes = 2048 * 2048 * torch.bfloat16.itemsize
+    assert (candidates[0].host_scratch_bytes > source_bytes) is unified
+    assert (candidates[0].host_scratch_bytes == 0) is not unified

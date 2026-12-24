@@ -8,6 +8,7 @@ import pytest
 import torch
 from safetensors.torch import save_file
 
+from invokeai.backend.model_manager import memory_capacity
 from invokeai.backend.quantization import dense_weights
 from invokeai.backend.quantization.torch_builds import is_linux_gb10_build, is_windows_n1x_build
 
@@ -89,13 +90,18 @@ def _qualify_linux_gb10(
     return requested_devices
 
 
+def _queried_indices(requested: list) -> set[int | None]:
+    """Properties are read by device or, for the integrated check, by its bare index."""
+    return {getattr(entry, "index", entry) for entry in requested}
+
+
 def _raise(error: Exception) -> None:
     raise error
 
 
 def _set_free_memory(monkeypatch: pytest.MonkeyPatch, query) -> None:
     monkeypatch.setattr(
-        dense_weights.TorchDevice,
+        memory_capacity.TorchDevice,
         "integrated_cuda_memory_free",
         classmethod(lambda _cls, device: query(device)),
     )
@@ -171,7 +177,8 @@ def test_fp8_cuda_preflight_uses_requested_device_and_low_headroom_keeps_cpu(tmp
 
     assert result is not None
     assert result.generated_fp8 == frozenset({"attention.proj"})
-    assert properties_devices == memory_devices == [device]
+    assert _queried_indices(properties_devices) == {device.index}
+    assert memory_devices == [device]
     assert [encode_device for _, encode_device in encoder_calls] == [torch.device("cpu")]
     assert torch.equal(result.state_dict["attention.proj.weight_scale"], torch.tensor(31 / 448))
 
@@ -234,7 +241,7 @@ def test_fp8_linux_wrong_device_properties_stay_on_cpu_without_pool_query(
     result = _read(path, model, device=device)
 
     assert result is not None
-    assert properties_devices == [device]
+    assert _queried_indices(properties_devices) == {device.index}
     assert [encode_device for _, encode_device in encoder_calls] == [torch.device("cpu")]
 
 
@@ -319,7 +326,7 @@ def test_fp8_wrong_capability_or_discrete_cuda_stays_on_cpu(tmp_path, monkeypatc
     result = _read(path, model, device=device)
 
     assert result is not None
-    assert properties_devices == [device]
+    assert _queried_indices(properties_devices) == {device.index}
     assert [encode_device for _, encode_device in encoder_calls] == [torch.device("cpu")]
 
 

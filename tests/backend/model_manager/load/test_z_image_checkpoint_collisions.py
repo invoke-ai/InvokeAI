@@ -1,7 +1,5 @@
 """Z-Image quantized-copy preflight rejects ambiguous transformer key aliases."""
 
-from types import SimpleNamespace
-
 import pytest
 import torch
 from safetensors.torch import save_file
@@ -10,6 +8,7 @@ from invokeai.backend.model_manager.configs.main import Main_Checkpoint_ZImage_C
 from invokeai.backend.model_manager.load import quantized_copy
 from invokeai.backend.model_manager.load.model_loaders import z_image
 from invokeai.backend.model_manager.taxonomy import ZImageVariantType
+from tests.backend.model_manager.load.quantized_copy_cache import fake_ram_cache
 
 
 class _TinyZImageTransformer(torch.nn.Module):
@@ -116,13 +115,7 @@ def test_collisions_are_reported_and_export_writes_no_stage(monkeypatch, tmp_pat
         assert all(key in reason for key in expected_keys)
 
     stage_path = tmp_path / "staged_z_image.safetensors"
-    ram_cache = SimpleNamespace(
-        execution_device=torch.device("cpu"),
-        memory_manager=SimpleNamespace(
-            host_admission_applies=lambda: False,
-            admit_construction=lambda *_args, **_kwargs: None,
-        ),
-    )
+    ram_cache = fake_ram_cache([])
     with pytest.raises(ValueError, match=match):
         quantized_copy.write_quantized_copy(
             config,

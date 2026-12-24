@@ -31,7 +31,7 @@ from invokeai.backend.util.devices import (
     device_has_dedicated_vram,
     device_is_integrated_cuda,
 )
-from invokeai.backend.util.ram import require_ram_headroom
+from invokeai.backend.util.ram import HostMemoryReserver, require_ram_headroom
 from invokeai.backend.working_memory import probe
 
 if TYPE_CHECKING:
@@ -900,6 +900,35 @@ class MemoryManager:
         with MODEL_LOAD_LOCK.write_lock():
             self.admit_construction(0, host_bytes_needed=peak)
             yield
+
+    @contextmanager
+    def construction_reserver(self) -> Iterator[HostMemoryReserver]:
+        """Yield the admission callback for a long construction, with the lock policy it needs.
+
+        Cache admission takes the cache's lock, so every admission holds the global load lock
+        first (global before cache). On a shared pool, a competing load must see this build's
+        allocations in its headroom sample, so the writer is held across the whole body and the
+        callback runs under it. Elsewhere the build only needs each admission serialized: hold
+        nothing between admissions and release the writer right after each one.
+
+        For callers outside a model load only. The load lock is not re-entrant, so a caller that
+        already holds the writer (a loader's `_load_model`) would deadlock; loaders pass
+        `admit_construction` directly instead. Entering while holding the writer raises at once.
+        """
+        from invokeai.backend.model_manager.load.model_cache.model_cache import MODEL_LOAD_LOCK
+
+        if MODEL_LOAD_LOCK.write_lock_held_by_current_thread():
+            raise RuntimeError("construction_reserver cannot be entered while holding the model load writer lock.")
+        if self.host_admission_applies():
+            with MODEL_LOAD_LOCK.write_lock():
+                yield self.admit_construction
+            return
+
+        def reserve(cache_bytes: int, /, *, host_bytes_needed: HostMemoryEstimate) -> None:
+            with MODEL_LOAD_LOCK.write_lock():
+                self.admit_construction(cache_bytes, host_bytes_needed=host_bytes_needed)
+
+        yield reserve
 
     def admit_construction(self, cache_bytes: int, *, host_bytes_needed: HostMemoryEstimate = None) -> None:
         """Check a construction phase immediately before it allocates.

@@ -27,6 +27,7 @@ from tests.backend.model_manager.load.ltx2_transformer_fixture import (
     official_name,
     tiny_transformer,
 )
+from tests.backend.model_manager.load.quantized_copy_cache import fake_ram_cache
 
 _LAYER_SHAPE = (128, 256)
 
@@ -105,24 +106,6 @@ def _ltx2_source(tmp_path, *, folder: bool, variant: LTX2VariantType, relative_c
     return config, source_path
 
 
-def _fake_ram_cache(
-    admissions: list[tuple[int, int]],
-    *,
-    execution_device: torch.device = torch.device("cpu"),
-    host_admission_applies: bool = False,
-    on_admit=None,
-):
-    def admit(cache_bytes: int, *, host_bytes_needed: int) -> None:
-        admissions.append((cache_bytes, host_bytes_needed))
-        on_admit and on_admit()
-
-    memory_manager = SimpleNamespace(
-        admit_construction=admit,
-        host_admission_applies=lambda: host_admission_applies,
-    )
-    return SimpleNamespace(memory_manager=memory_manager, execution_device=execution_device)
-
-
 @pytest.mark.parametrize("storage", ["fp8_scaled", "int8", "nvfp4"])
 def test_krea2_export_scopes_markers_and_normal_probe_recognizes_output(monkeypatch, tmp_path, storage: str) -> None:
     from invokeai.backend.model_manager.load.model_loaders import krea2
@@ -147,7 +130,7 @@ def test_krea2_export_scopes_markers_and_normal_probe_recognizes_output(monkeypa
         source_path,
         destination,
         storage,
-        ram_cache=_fake_ram_cache(admissions),
+        ram_cache=fake_ram_cache(admissions),
         check_cancelled=lambda: None,
         report_progress=progress.append,
     )
@@ -185,7 +168,7 @@ def test_z_image_export_uses_diffusers_namespace_recognized_by_normal_probe(monk
         source_path,
         destination,
         "fp8_scaled",
-        ram_cache=_fake_ram_cache([]),
+        ram_cache=fake_ram_cache([]),
         check_cancelled=lambda: None,
         report_progress=lambda _progress: None,
     )
@@ -222,7 +205,7 @@ def test_ltx2_export_writes_standalone_official_keys_and_preserves_identity(
         source_path,
         destination,
         storage,
-        ram_cache=_fake_ram_cache([]),
+        ram_cache=fake_ram_cache([]),
         check_cancelled=lambda: None,
         report_progress=lambda _progress: None,
     )
@@ -325,7 +308,7 @@ def test_ltx2_quantized_copy_loads_through_registered_transformer_path(monkeypat
         source_path,
         destination,
         storage,
-        ram_cache=_fake_ram_cache([]),
+        ram_cache=fake_ram_cache([]),
         check_cancelled=lambda: None,
         report_progress=lambda _progress: None,
     )
@@ -377,7 +360,7 @@ def test_ltx2_generated_fp8_decodes_on_unsupported_device(monkeypatch, tmp_path)
         source_path,
         destination,
         "fp8_scaled",
-        ram_cache=_fake_ram_cache([]),
+        ram_cache=fake_ram_cache([]),
         check_cancelled=lambda: None,
         report_progress=lambda _progress: None,
     )
@@ -425,7 +408,7 @@ def test_export_uses_loader_safe_dtype_for_int8_overflow_fallback(monkeypatch, t
     )
     config = _config("z_image", source_path)
     execution_device = torch.device("cuda")
-    ram_cache = _fake_ram_cache([], execution_device=execution_device)
+    ram_cache = fake_ram_cache([], execution_device=execution_device)
 
     # The production loader's FP16-safe execution device keeps this layer dense. CPU BF16 validation would pack it,
     # and decoding those codes to FP16 produces non-finite values.
@@ -547,9 +530,8 @@ def test_integrated_host_admission_lock_covers_copy_output_construction(monkeypa
     def assert_global_lock_held() -> None:
         assert quantized_copy.MODEL_LOAD_LOCK.write_lock_held_by_current_thread()
 
-    ram_cache = _fake_ram_cache(
+    ram_cache = fake_ram_cache(
         [],
-        execution_device=torch.device("cuda"),
         host_admission_applies=True,
         on_admit=assert_global_lock_held,
     )
@@ -613,7 +595,7 @@ def test_nonintegrated_export_admits_under_lock_but_does_not_hold_it_during_outp
     def assert_global_lock_held() -> None:
         assert quantized_copy.MODEL_LOAD_LOCK.write_lock_held_by_current_thread()
 
-    ram_cache = _fake_ram_cache([], on_admit=assert_global_lock_held)
+    ram_cache = fake_ram_cache([], on_admit=assert_global_lock_held)
 
     def immediate_writer(*_args, **kwargs) -> None:
         assert not quantized_copy.MODEL_LOAD_LOCK.write_lock_held_by_current_thread()

@@ -10,6 +10,7 @@ from typing import Any, Literal
 
 import torch
 
+from invokeai.backend.model_manager.memory_capacity import conversion_driver_free, integrated_cuda_conversion_free
 from invokeai.backend.quantization.fp8_scaled import (
     FP8_DTYPE,
     INPUT_SCALE_SUFFIXES,
@@ -28,7 +29,6 @@ from invokeai.backend.quantization.load_plan import reserve_for_load
 from invokeai.backend.quantization.nvfp4 import NVFP4Payload, dequantize_nvfp4_weight, quantize_dense_to_nvfp4
 from invokeai.backend.quantization.torch_builds import is_linux_gb10_build, is_windows_n1x_build
 from invokeai.backend.util import nvml
-from invokeai.backend.util.devices import TorchDevice, device_is_integrated_cuda
 from invokeai.backend.util.oom import is_oom_error
 from invokeai.backend.util.ram import HostMemoryReserver
 
@@ -725,7 +725,7 @@ def _select_candidates(
             start, end = _storage_bounds(weight)
             model_weight_ranges.append((path, id(weight), weight.untyped_storage()._cdata, start, end))
 
-    cuda_free, unified = _cuda_memory_info(device) if storage == "nvfp4" else (None, False)
+    cuda_free, unified = conversion_driver_free(device) if storage == "nvfp4" else (None, False)
     eligible: dict[str, tuple[str, str, torch.nn.Linear]] = {}
     for path, module in modules:
         check_cancelled and check_cancelled()
@@ -912,7 +912,6 @@ def _integrated_cuda_memory_free(device: torch.device, storage: Literal["fp8_sca
         name = getattr(properties, "name", None)
         if (
             (properties.major, properties.minor) != (12, 1)
-            or not bool(getattr(properties, "is_integrated", False))
             or (linux_gb10 and name != "NVIDIA GB10")
             or (storage == "int8" and windows_n1x and name != _INT8_CUDA_N1X_NAME)
         ):
@@ -930,7 +929,7 @@ def _integrated_cuda_memory_free(device: torch.device, storage: Literal["fp8_sca
                 return None
             if getattr(torch.backends.cuda.preferred_blas_library(), "name", None) != "Cublas":
                 return None
-        return int(TorchDevice.integrated_cuda_memory_free(device))
+        return integrated_cuda_conversion_free(device)
     except RuntimeError as error:
         if is_oom_error(error):
             raise
@@ -955,13 +954,6 @@ def _fp8_encoding_plan(
             if cuda_free >= device_peak + slack:
                 return rows_per_chunk, device
     return _CPU_ROW_CHUNK, torch.device("cpu")
-
-
-def _cuda_memory_info(device: torch.device) -> tuple[int | None, bool]:
-    if device.type != "cuda" or torch.version.hip is not None or not torch.cuda.is_available():
-        return None, False
-    free_bytes, _total_bytes = torch.cuda.mem_get_info(device)
-    return int(free_bytes), device_is_integrated_cuda(device)
 
 
 def _encoding_plan(
