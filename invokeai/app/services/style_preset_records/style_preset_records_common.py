@@ -136,7 +136,7 @@ async def parse_presets_from_file(file: "UploadFile") -> list[StylePresetWithout
 
 
 def _read_csv_rows(file: Any) -> list[dict[str, str]]:
-    csv_reader = csv.DictReader(codecs.iterdecode(file, "utf-8"))
+    csv_reader = csv.DictReader(codecs.iterdecode(file, "utf-8-sig"))
     return list(csv_reader)
 
 
