@@ -808,6 +808,10 @@ def _modify_user_cli(
     username: str | None = None,
     password: str | None = None,
     is_admin: bool | None = None,
+    new_email: str | None = None,
+    link_proxy_id: str | None = None,
+    unlink_identity: str | None = None,
+    list_identities: bool = False,
 ) -> bool:
     """Modify a user via CLI arguments."""
     from invokeai.app.services.auth.password_utils import validate_password_strength
@@ -822,6 +826,7 @@ def _modify_user_cli(
             print(f"❌ Password validation failed: {error_msg}")
             return False
 
+    applied: list[str] = []
     try:
         config = _cli_config()
         db = open_migrated_database(config, InvokeAILogger.get_logger())
@@ -832,28 +837,72 @@ def _modify_user_cli(
             print(f"❌ Error: No user found with username or email '{identifier}'")
             return False
 
-        if username is None and password is None and is_admin is None:
-            print("❌ Error: No changes specified. Use --username, --password, --admin, or --no-admin")
+        if (
+            username is None
+            and password is None
+            and is_admin is None
+            and new_email is None
+            and link_proxy_id is None
+            and unlink_identity is None
+            and not list_identities
+        ):
+            print(
+                "❌ Error: No changes specified. Use --username, --password, --admin, --no-admin, --new-email, "
+                "--link-proxy-id, --unlink-identity or --list-identities"
+            )
             return False
 
-        changes = UserUpdateRequest(username=username, password=password, is_admin=is_admin)
-        updated_user = user_service.update(user.user_id, changes)
+        # Each step commits on its own, so a later failure leaves the earlier ones applied. The steps run from the
+        # most likely to be refused (a taken proxy ID) to the least, and a failure names what was applied.
+        updated_user = user
+        revokes_sessions = False
+        if link_proxy_id is not None:
+            from invokeai.app.services.users.users_common import PROXY_PROVIDER
 
-        print("✅ User updated successfully!")
-        _print_account(updated_user)
-        if password is not None or is_admin is not None:
+            linked = user_service.link_identity(user.user_id, PROXY_PROVIDER, link_proxy_id.strip())
+            applied.append(f"linked proxy ID '{linked.subject}' (identity {linked.identity_id})")
+        if username is not None or password is not None or is_admin is not None or new_email is not None:
+            changes = UserUpdateRequest(email=new_email, username=username, password=password, is_admin=is_admin)
+            updated_user = user_service.update(user.user_id, changes)
+            revokes_sessions = password is not None or new_email is not None
+            applied.append("updated the account")
+        if unlink_identity is not None:
+            user_service.unlink_identity(user.user_id, unlink_identity)
+            updated_user = user_service.get(user.user_id) or updated_user
+            revokes_sessions = True
+            applied.append(f"unlinked identity {unlink_identity}")
+
+        for line in applied:
+            print(f"✅ {line[0].upper()}{line[1:]}")
+        if list_identities:
+            identities = user_service.list_identities(user.user_id)
+            if not identities:
+                print("   No linked identities")
+            for identity in identities:
+                print(f"   {identity.identity_id}  {identity.provider}  {identity.subject}  {identity.email or ''}")
+        if applied:
+            print("✅ User updated successfully!")
+            _print_account(updated_user)
+        if revokes_sessions or is_admin is not None:
             print(_LIVE_SERVER_NOTE)
         return True
 
     except ValueError as e:
         print(f"❌ Error: {e}")
+        _print_applied(applied)
         return False
     except Exception as e:
         print(f"❌ Unexpected error: {e}")
+        _print_applied(applied)
         import traceback
 
         traceback.print_exc()
         return False
+
+
+def _print_applied(applied: list[str]) -> None:
+    if applied:
+        print("   Already applied before the failure: " + "; ".join(applied) + ".")
 
 
 def _move_work_cli(identifier: str, to_single_user: bool, force: bool = False) -> bool:
@@ -924,6 +973,10 @@ def usermod() -> None:
     parser.add_argument("--user", "-u", help=_USER_HELP)
     parser.add_argument("--email", "-e", help=_EMAIL_HELP)
     parser.add_argument("--username", "--name", "-n", dest="username", help="New username (--name is its old name)")
+    parser.add_argument("--new-email", help="New email address (--user names the account); ends its sessions")
+    parser.add_argument("--link-proxy-id", help="Link this sign-in proxy ID to the account")
+    parser.add_argument("--unlink-identity", metavar="IDENTITY_ID", help="Unlink this identity; ends the sessions")
+    parser.add_argument("--list-identities", action="store_true", help="List the account's linked identities")
     password_group = parser.add_mutually_exclusive_group()
     password_group.add_argument(
         "--password",
@@ -965,8 +1018,17 @@ def usermod() -> None:
         parser.error("--password-stdin requires --user")
     if args.force and not args.return_to_single_user:
         parser.error("--force applies only to --return-to-single-user")
+    identity_change = args.new_email or args.link_proxy_id or args.unlink_identity or args.list_identities
+    if identity_change and not account:
+        parser.error("--new-email, --link-proxy-id, --unlink-identity and --list-identities need --user")
     if moves_work and (
-        not account or args.username or args.password or args.password_stdin or args.admin or args.no_admin
+        not account
+        or args.username
+        or args.password
+        or args.password_stdin
+        or args.admin
+        or args.no_admin
+        or identity_change
     ):
         parser.error(
             "--transfer-single-user-work and --return-to-single-user need --user and no other change to the account"
@@ -995,7 +1057,16 @@ def usermod() -> None:
     if moves_work:
         success = _move_work_cli(account, args.return_to_single_user, args.force)
     elif account:
-        success = _modify_user_cli(account, args.username, password, is_admin)
+        success = _modify_user_cli(
+            account,
+            args.username,
+            password,
+            is_admin,
+            new_email=args.new_email,
+            link_proxy_id=args.link_proxy_id,
+            unlink_identity=args.unlink_identity,
+            list_identities=args.list_identities,
+        )
     else:
         success = _modify_user_interactive()
 

@@ -1,5 +1,7 @@
 """JWT token generation and validation."""
 
+import hashlib
+import hmac
 from datetime import datetime, timedelta, timezone
 from typing import cast
 
@@ -113,3 +115,46 @@ def get_token_remaining_seconds(token: str) -> int | None:
     # PyJWT accepted the claim only if `int(exp)` succeeds, which also admits a numeric string.
     remaining = int(float(exp) - datetime.now(timezone.utc).timestamp())
     return remaining if remaining > 0 else None
+
+
+OIDC_FLOW_AUDIENCE = "invokeai:oidc-flow"
+OIDC_FLOW_LIFETIME = timedelta(minutes=10)
+_OIDC_FLOW_KEY_LABEL = b"invokeai:oidc-flow-cookie:v1"
+
+
+class OidcFlowData(BaseModel):
+    """What the OpenID Connect sign-in flow cookie carries between the redirect to the provider and its callback."""
+
+    state: str
+    nonce: str
+    code_verifier: str
+
+
+def _oidc_flow_key() -> bytes:
+    """The flow cookie's signing key: derived from the JWT secret for this purpose only, so a flow cookie never
+    verifies as an access token and an access token never verifies as a flow cookie."""
+    return hmac.new(get_jwt_secret().encode("utf-8"), _OIDC_FLOW_KEY_LABEL, hashlib.sha256).digest()
+
+
+def create_oidc_flow_token(data: OidcFlowData) -> str:
+    claims = {
+        **data.model_dump(),
+        "aud": OIDC_FLOW_AUDIENCE,
+        "exp": datetime.now(timezone.utc) + OIDC_FLOW_LIFETIME,
+    }
+    return cast(str, jwt.encode(claims, _oidc_flow_key(), algorithm=ALGORITHM))
+
+
+def verify_oidc_flow_token(token: str) -> OidcFlowData | None:
+    """The flow data of a valid, unexpired flow cookie, or None."""
+    try:
+        payload = jwt.decode(
+            token,
+            _oidc_flow_key(),
+            algorithms=[ALGORITHM],
+            audience=OIDC_FLOW_AUDIENCE,
+            options={"require": ["exp", "aud"]},
+        )
+        return OidcFlowData(**payload)
+    except Exception:
+        return None

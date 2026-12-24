@@ -65,12 +65,16 @@ _USER_COLUMNS = (
     users.c.updated_at,
     users.c.last_login_at,
     users.c.token_epoch,
+    # An account without a password (made at an external sign-in, or `system`) stores an empty hash.
+    (users.c.password_hash != literal("")).label("has_password"),
 )
 _IS_ACTIVE_ADMIN = (users.c.is_admin == true(), users.c.is_active == true())
 
 _GET = select(*_USER_COLUMNS).where(users.c.user_id == bindparam("user_id"))
 _GET_MANY = select(*_USER_COLUMNS).where(users.c.user_id.in_(bindparam("user_ids", expanding=True)))
 _GET_BY_EMAIL = select(*_USER_COLUMNS).where(users.c.email == bindparam("email"))
+# Candidates for an external identity's email; the service compares them again, folding ASCII case only.
+_FIND_BY_EMAIL_IGNORING_CASE = select(*_USER_COLUMNS).where(func.lower(users.c.email) == func.lower(bindparam("email")))
 _GET_BY_USERNAME = select(*_USER_COLUMNS).where(users.c.username_key == bindparam("username_key"))
 _GET_PASSWORD_HASH = select(users.c.password_hash).where(users.c.user_id == bindparam("user_id"))
 _GET_CREDENTIALS = select(*_USER_COLUMNS, users.c.password_hash).where(users.c.email == bindparam("email"))
@@ -281,11 +285,25 @@ _INSERT = insert(users)
 # An UPDATE reserves bind names that equal column names for its SET clause.
 _RECORD_LOGIN = update(users).where(users.c.user_id == bindparam("target_user_id"))
 _DELETE = delete(users).where(users.c.user_id == bindparam("user_id"))
+_RAISE_TOKEN_EPOCH = (
+    update(users).where(users.c.user_id == bindparam("target_user_id")).values(token_epoch=users.c.token_epoch + 1)
+)
 
 
 def _user(row: Sequence[Any]) -> UserDTO:
     # Unpacked rather than read by name: a lookup by name on a row costs ten times one by position.
-    user_id, email, username, is_admin, is_active, created_at, updated_at, last_login_at, token_epoch = row
+    (
+        user_id,
+        email,
+        username,
+        is_admin,
+        is_active,
+        created_at,
+        updated_at,
+        last_login_at,
+        token_epoch,
+        has_password,
+    ) = row
     return UserDTO(
         user_id=user_id,
         email=email,
@@ -296,6 +314,7 @@ def _user(row: Sequence[Any]) -> UserDTO:
         updated_at=datetime.fromisoformat(updated_at),
         last_login_at=datetime.fromisoformat(last_login_at) if last_login_at else None,
         token_epoch=token_epoch,
+        has_password=bool(has_password),
     )
 
 
@@ -334,6 +353,12 @@ class UserQueries(QueryModule):
     @read
     def get_by_email(self, conn: Connection, email: str) -> Optional[Row[Any]]:
         return conn.execute(_GET_BY_EMAIL, {"email": email}).first()
+
+    @mapped(_users)
+    @read
+    def find_by_email_ignoring_case(self, conn: Connection, email: str) -> Sequence[Row[Any]]:
+        """The accounts whose email equals this one when `lower()` folds both; the caller narrows them."""
+        return conn.execute(_FIND_BY_EMAIL_IGNORING_CASE, {"email": email}).all()
 
     @mapped(_user_or_none)
     @read
@@ -478,6 +503,7 @@ class UserQueries(QueryModule):
             changes["email"] = email
         if password_hash is not None:
             changes["password_hash"] = password_hash
+        if password_hash is not None or email is not UNCHANGED:
             # In SQL, so concurrent changes cannot read, increment and write over each other.
             changes["token_epoch"] = users.c.token_epoch + 1
         if is_admin is not None:
@@ -486,6 +512,11 @@ class UserQueries(QueryModule):
             changes["is_active"] = is_active
         if changes:
             conn.execute(update(users).where(users.c.user_id == user_id).values(changes))
+
+    @write
+    def raise_token_epoch(self, conn: Connection, user_id: str) -> None:
+        """Revokes every token issued to the account so far."""
+        conn.execute(_RAISE_TOKEN_EPOCH, {"target_user_id": user_id})
 
     @write
     def record_login(self, conn: Connection, user_id: str, at: datetime) -> None:

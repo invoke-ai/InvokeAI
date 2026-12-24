@@ -256,9 +256,10 @@ def test_authenticate_valid_credentials(user_service: UserService):
     )
 
     user_service.create(user_data)
-    authenticated_user = user_service.authenticate("test@example.com", "TestPassword123")
+    verified = user_service.verify_credentials("test@example.com", "TestPassword123")
+    assert verified is not None
+    authenticated_user = user_service.record_login(verified.user_id)
 
-    assert authenticated_user is not None
     assert authenticated_user.email == "test@example.com"
     assert authenticated_user.last_login_at is not None
 
@@ -267,9 +268,10 @@ def test_a_login_is_recorded_on_that_account_only(user_service: UserService):
     user_service.create(UserCreateRequest(email="first@example.com", password="TestPassword123"))
     second = user_service.create(UserCreateRequest(email="second@example.com", password="TestPassword123"))
 
-    logged_in = user_service.authenticate("first@example.com", "TestPassword123")
+    verified = user_service.verify_credentials("first@example.com", "TestPassword123")
+    assert verified is not None
+    logged_in = user_service.record_login(verified.user_id)
 
-    assert logged_in is not None
     first = user_service.get(logged_in.user_id)
     assert first is not None and first.last_login_at == logged_in.last_login_at
     unchanged = user_service.get(second.user_id)
@@ -285,14 +287,14 @@ def test_authenticate_invalid_password(user_service: UserService):
     )
 
     user_service.create(user_data)
-    authenticated_user = user_service.authenticate("test@example.com", "WrongPassword")
+    authenticated_user = user_service.verify_credentials("test@example.com", "WrongPassword")
 
     assert authenticated_user is None
 
 
 def test_authenticate_nonexistent_user(user_service: UserService):
     """Test authenticating nonexistent user."""
-    authenticated_user = user_service.authenticate("nonexistent@example.com", "TestPassword123")
+    authenticated_user = user_service.verify_credentials("nonexistent@example.com", "TestPassword123")
     assert authenticated_user is None
 
 
@@ -603,16 +605,16 @@ def test_an_account_signs_in_by_username_ignoring_case_or_by_email(user_service:
     only_username = user_service.create(UserCreateRequest(username="Solo Lee", password="TestPassword123"))
 
     for identifier in ("Pat", "pat", "  PAT ", "Pat@example.com", "Pat@EXAMPLE.com", "ｐａｔ"):
-        found = user_service.authenticate(identifier, "TestPassword123")
+        found = user_service.verify_credentials(identifier, "TestPassword123")
         assert found is not None and found.user_id == user.user_id, identifier
     # Its normalized form finds a username with a space too.
-    solo = user_service.authenticate("SOLO\u00a0 LEE", "TestPassword123")
+    solo = user_service.verify_credentials("SOLO\u00a0 LEE", "TestPassword123")
     assert solo is not None and solo.user_id == only_username.user_id
-    assert user_service.authenticate("Pat", "wrong") is None
-    assert user_service.authenticate("nobody", "TestPassword123") is None
-    assert user_service.authenticate("nobody@example.com", "TestPassword123") is None
-    assert user_service.authenticate("not an email@", "TestPassword123") is None
-    assert user_service.authenticate("", "TestPassword123") is None
+    assert user_service.verify_credentials("Pat", "wrong") is None
+    assert user_service.verify_credentials("nobody", "TestPassword123") is None
+    assert user_service.verify_credentials("nobody@example.com", "TestPassword123") is None
+    assert user_service.verify_credentials("not an email@", "TestPassword123") is None
+    assert user_service.verify_credentials("", "TestPassword123") is None
 
 
 def test_every_way_to_fail_a_sign_in_checks_one_password_hash(
@@ -622,6 +624,7 @@ def test_every_way_to_fail_a_sign_in_checks_one_password_hash(
     pat = user_service.create(UserCreateRequest(username="Pat", email="pat@example.com", password="TestPassword123"))
     real_hash = user_service._queries.users.get_password_hash(pat.user_id)
     assert real_hash is not None
+    user_service.create(UserCreateRequest(username="Ext", password=None))
     users_default._dummy_hash.cache_clear()
     checks: list[str] = []
     real_verify = users_default.verify_password
@@ -639,18 +642,19 @@ def test_every_way_to_fail_a_sign_in_checks_one_password_hash(
         "invalid username": ("\u200b", "TestPassword123"),
         "invalid email": ("not an email@", "TestPassword123"),
         "blank": ("   ", "TestPassword123"),
+        "account without a password": ("Ext", "TestPassword123"),
         "system username": ("System", "x"),
         "system email": ("system@system.invokeai", "x"),
     }
     for name, (identifier, password) in failures.items():
         checks.clear()
-        assert user_service.authenticate(identifier, password) is None, name
+        assert user_service.verify_credentials(identifier, password) is None, name
         assert len(checks) == 1, name
         # A hash of the cost every account's has: a cheaper check would tell the failures apart by time.
         assert checks[0].startswith("$2") and checks[0].split("$")[2] == real_hash.split("$")[2], name
     # A success checks the account's own hash once.
     checks.clear()
-    assert user_service.authenticate("pat", "TestPassword123") is not None
+    assert user_service.verify_credentials("pat", "TestPassword123") is not None
     assert checks == [real_hash]
 
 
@@ -676,8 +680,8 @@ def test_an_account_can_change_or_clear_one_identifier_while_it_keeps_the_other(
     renamed = user_service.update(user.user_id, UserUpdateRequest(username="Patricia"))
     assert (renamed.username, renamed.email) == ("Patricia", "new@example.com")
     assert user_service.get_by_username("pat") is None
-    assert user_service.authenticate("patricia", "TestPassword123") is not None
-    assert user_service.authenticate("new@example.com", "TestPassword123") is not None
+    assert user_service.verify_credentials("patricia", "TestPassword123") is not None
+    assert user_service.verify_credentials("new@example.com", "TestPassword123") is not None
 
 
 def test_an_update_that_sets_and_clears_a_field_or_names_an_unknown_one_is_refused() -> None:

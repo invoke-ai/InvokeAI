@@ -108,6 +108,55 @@ def get_app():
     return app, loop
 
 
+def build_server_app(app: Any, app_config: "InvokeAIAppConfig") -> Any:
+    """Wrap `app` for uvicorn: proxy sign-in identity, forwarded headers, then the sub-path rewrite.
+
+    uvicorn -> ProxyIdentityMiddleware (only with proxy sign-in) -> ProxyHeadersMiddleware -> SubPathASGIMiddleware
+    (only with `base_url`) -> `app`. uvicorn must be started with `proxy_headers=False`: it would otherwise wrap its own
+    X-Forwarded-* handling around everything, and the identity middleware could no longer see the real TCP peer.
+    """
+    from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
+
+    from invokeai.app.api.proxy_identity import ProxyIdentityMiddleware, is_proxy_auth_enabled
+
+    # When running behind a reverse proxy that serves the app under a sub-path (e.g. `/invoke`),
+    # wrap the app so route matching and openapi/docs work for both proxy styles (strip & preserve).
+    # Only enabled when `base_url` is set, so default installations are unaffected.
+    if app_config.base_url:
+        from invokeai.app.api_app import SubPathASGIMiddleware
+
+        app = SubPathASGIMiddleware(app, app_config.base_url)
+        trusted_hosts = app_config.forwarded_allow_ips
+    else:
+        # What uvicorn itself uses when it is not given `forwarded_allow_ips`.
+        trusted_hosts = os.environ.get("FORWARDED_ALLOW_IPS", "127.0.0.1")
+
+    app = ProxyHeadersMiddleware(app, trusted_hosts=trusted_hosts)
+    if is_proxy_auth_enabled(app_config):
+        app = ProxyIdentityMiddleware.from_config(app, app_config)
+    return app
+
+
+def build_uvicorn_config(asgi_app: Any, app_config: "InvokeAIAppConfig") -> Any:
+    """The server's uvicorn configuration around `build_server_app`'s result.
+
+    `proxy_headers=False` is required: uvicorn would otherwise wrap its own X-Forwarded-For handling around the whole
+    app, so the identity middleware would see a peer any client could choose.
+    """
+    import uvicorn
+
+    return uvicorn.Config(
+        app=asgi_app,
+        host=app_config.host,
+        port=app_config.port,
+        loop="asyncio",
+        log_level=app_config.log_level_network,
+        ssl_certfile=app_config.ssl_certfile,
+        ssl_keyfile=app_config.ssl_keyfile,
+        proxy_headers=False,
+    )
+
+
 def run_app() -> None:
     """The main entrypoint for the app."""
     import asyncio
@@ -130,6 +179,22 @@ def run_app() -> None:
     app_config = get_config()
 
     logger = InvokeAILogger.get_logger(config=app_config)
+
+    from invokeai.app.api.proxy_identity import ProxyAuthConfigError, check_proxy_auth_config
+
+    try:
+        check_proxy_auth_config(app_config)
+    except ProxyAuthConfigError as e:
+        logger.error(str(e))
+        raise SystemExit(2) from None
+
+    from invokeai.app.services.auth.oidc import OidcConfigError, check_oidc_config
+
+    try:
+        check_oidc_config(app_config)
+    except OidcConfigError as e:
+        logger.error(str(e))
+        raise SystemExit(2) from None
 
     # The server's runtime (`apply_server_runtime`) in its two parts, around the startup steps below that need torch:
     # first what torch, HIP and MIOpen read when they initialize, before torch is imported anywhere.
@@ -202,30 +267,11 @@ def run_app() -> None:
         # imported.
         enable_dev_reload(custom_nodes_path=app_config.custom_nodes_path)
 
-    # When running behind a reverse proxy that serves the app under a sub-path (e.g. `/invoke`),
-    # wrap the app so route matching and openapi/docs work for both proxy styles (strip & preserve).
-    # Also honor X-Forwarded-* headers. Only enabled when `base_url` is set, so default installations
-    # are unaffected.
-    from invokeai.app.api_app import SubPathASGIMiddleware
-
-    asgi_app: Any = TrustedRouteGuard(app=app, routes=trusted_routes, frontend=trusted_frontend)
-    proxy_kwargs: dict[str, Any] = {}
-    if app_config.base_url:
-        asgi_app = SubPathASGIMiddleware(asgi_app, app_config.base_url)
-        # `proxy_headers=True` is already uvicorn's default; we only need to widen the trusted proxies.
-        proxy_kwargs = {"forwarded_allow_ips": app_config.forwarded_allow_ips}
-
-    # Start the server.
-    config = uvicorn.Config(
-        app=asgi_app,
-        host=app_config.host,
-        port=app_config.port,
-        loop="asyncio",
-        log_level=app_config.log_level_network,
-        ssl_certfile=app_config.ssl_certfile,
-        ssl_keyfile=app_config.ssl_keyfile,
-        **proxy_kwargs,
+    asgi_app = build_server_app(
+        TrustedRouteGuard(app=app, routes=trusted_routes, frontend=trusted_frontend), app_config
     )
+
+    config = build_uvicorn_config(asgi_app, app_config)
     server = uvicorn.Server(config)
 
     # replace uvicorn's loggers with InvokeAI's for consistent appearance
