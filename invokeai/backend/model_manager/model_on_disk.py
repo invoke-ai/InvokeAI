@@ -1,7 +1,7 @@
 import json
 import os
 from collections.abc import Mapping
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any, Optional, TypeAlias
 
 import safetensors.torch
@@ -11,6 +11,7 @@ from picklescan.scanner import scan_file_path
 from safetensors import safe_open
 
 from invokeai.app.services.config.config_default import get_config
+from invokeai.app.util.path_safety import is_contained_filename
 from invokeai.backend.model_hash.model_hash import HASHING_ALGORITHMS, ModelHash
 from invokeai.backend.model_manager.taxonomy import ModelRepoVariant
 from invokeai.backend.patches.lora_conversions.peft_adapter_utils import normalize_peft_adapter_names
@@ -100,6 +101,42 @@ def read_safetensors_header(path: Path, *, max_header_bytes: int | None = None) 
         ):
             raise ValueError(f"{not_safetensors}: its header entry '{key}' is not a tensor's dtype, shape and offsets")
     return header
+
+
+def _is_relative_path_inside_folder(name: str) -> bool:
+    path = PureWindowsPath(name)
+    return not (path.drive or path.root) and bool(path.parts) and all(is_contained_filename(p) for p in path.parts)
+
+
+def read_shard_index_weight_map(index_path: Path) -> dict[str, str]:
+    """Read a sharded checkpoint's index (``*.index.json``) and return its ``weight_map``: tensor key -> shard name.
+
+    The index is a file on disk like any other, so the shard names in it are untrusted. A name is a path relative to
+    the model folder, which is how transformers reads it, so a subfolder (``weights/model-00001.safetensors``) is
+    fine; an absolute, drive-qualified or ``..`` name would read outside the folder and is refused. The check is
+    textual (each component of the name, parsed as a Windows path so ``\\`` and drive shapes split on posix too,
+    passes `is_contained_filename`): nothing is resolved, because links inside the folder are the folder's own
+    business, and a HuggingFace cache snapshot links every shard to ``../../blobs/...``. This is the only place
+    that reads ``weight_map``; callers join the names onto the folder they load from. It does not check that the
+    shards exist.
+
+    Raises:
+        OSError: The file could not be read.
+        ValueError: The file is not a JSON object with a non-empty ``weight_map`` of str -> relative path in the folder.
+    """
+    try:
+        index = json.loads(index_path.read_text(encoding="utf-8"))
+    except ValueError as e:  # JSONDecodeError and UnicodeDecodeError
+        raise ValueError(f"{index_path} is not valid JSON ({e})") from e
+    weight_map = index.get("weight_map") if isinstance(index, dict) else None
+    if not isinstance(weight_map, dict) or not weight_map:
+        raise ValueError(f"{index_path} has no weight_map.")
+    for key, name in weight_map.items():
+        if not isinstance(name, str) or not _is_relative_path_inside_folder(name):
+            raise ValueError(
+                f"{index_path} maps {key!r} to {name!r}, which is not a relative path inside the model folder."
+            )
+    return weight_map
 
 
 def safetensors_payload_bytes(path: Path, entries: Mapping[str, Any]) -> int:
