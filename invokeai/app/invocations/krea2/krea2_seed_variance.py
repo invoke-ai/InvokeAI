@@ -104,6 +104,7 @@ class Krea2SeedVarianceInvocation(BaseInvocation):
                     "seed_variance_enabled": True,
                     "seed_variance_strength": self.strength,
                     "seed_variance_randomize_percent": self.randomize_percent,
+                    "seed_variance_seed": self.variance_seed,
                 }
             )
         )

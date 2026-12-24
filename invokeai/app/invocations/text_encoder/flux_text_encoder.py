@@ -16,6 +16,11 @@ from invokeai.app.invocations.fields import (
 from invokeai.app.invocations.metadata import extract_encoder_model, extract_loras_metadata
 from invokeai.app.invocations.model import CLIPField, T5EncoderField
 from invokeai.app.invocations.primitives import FluxConditioningOutput
+from invokeai.app.invocations.text_encoder.lora_tracking import (
+    record_candidate_lora,
+    track_applied_loras,
+    track_patch_candidates,
+)
 from invokeai.app.services.shared.invocation_context import InvocationContext
 from invokeai.backend.flux.modules.conditioner import HFEncoder
 from invokeai.backend.model_manager.taxonomy import ModelFormat
@@ -61,8 +66,9 @@ class FluxTextEncoderInvocation(BaseInvocation):
     def invoke(self, context: InvocationContext) -> FluxConditioningOutput:
         # Note: The T5 and CLIP encoding are done in separate functions to ensure that all model references are locally
         # scoped. This ensures that the T5 model can be freed and gc'd before loading the CLIP model (if necessary).
-        t5_embeddings = self._t5_encode(context)
-        clip_embeddings = self._clip_encode(context)
+        with track_applied_loras() as applied_loras:
+            t5_embeddings = self._t5_encode(context)
+            clip_embeddings = self._clip_encode(context)
 
         # Move embeddings to CPU for storage to save VRAM
         # They will be moved to the appropriate device when used by the denoiser
@@ -74,8 +80,7 @@ class FluxTextEncoderInvocation(BaseInvocation):
         )
 
         conditioning_name = context.conditioning.save(conditioning_data)
-        all_loras = list(getattr(self.clip, "loras", []) or []) + list(getattr(self.t5_encoder, "loras", []) or [])
-        loras = extract_loras_metadata(all_loras)
+        loras = extract_loras_metadata(applied_loras, target="text_encoder")
         return FluxConditioningOutput(
             conditioning=FluxConditioningField(
                 conditioning_name=conditioning_name,
@@ -126,16 +131,18 @@ class FluxTextEncoderInvocation(BaseInvocation):
 
             # Apply LoRA models to the T5 encoder.
             # Note: We apply the LoRA after the encoder has been moved to its target device for faster patching.
-            exit_stack.enter_context(
-                LayerPatcher.apply_smart_model_patches(
-                    model=t5_text_encoder,
-                    patches=self._t5_lora_iterator(context),
-                    prefix=FLUX_LORA_T5_PREFIX,
-                    dtype=t5_text_encoder.dtype,
-                    cached_weights=cached_weights,
-                    force_sidecar_patching=model_is_quantized,
+            with track_patch_candidates() as on_patch_applied:
+                exit_stack.enter_context(
+                    LayerPatcher.apply_smart_model_patches(
+                        model=t5_text_encoder,
+                        patches=self._t5_lora_iterator(context),
+                        prefix=FLUX_LORA_T5_PREFIX,
+                        dtype=t5_text_encoder.dtype,
+                        cached_weights=cached_weights,
+                        force_sidecar_patching=model_is_quantized,
+                        on_patch_applied=on_patch_applied,
+                    )
                 )
-            )
 
             t5_encoder = HFEncoder(
                 t5_text_encoder, t5_tokenizer, False, self.t5_max_seq_len, device=t5_encoder_info.compute_device
@@ -174,27 +181,31 @@ class FluxTextEncoderInvocation(BaseInvocation):
             # Note: We apply the LoRA after the transformer has been moved to its target device for faster patching.
             if clip_text_encoder_config.format in [ModelFormat.Diffusers, ModelFormat.Checkpoint]:
                 # The model is non-quantized, so we can apply the LoRA weights directly into the model.
-                exit_stack.enter_context(
-                    LayerPatcher.apply_smart_model_patches(
-                        model=clip_text_encoder,
-                        patches=self._clip_lora_iterator(context),
-                        prefix=FLUX_LORA_CLIP_PREFIX,
-                        dtype=clip_text_encoder.dtype,
-                        cached_weights=cached_weights,
+                with track_patch_candidates() as on_patch_applied:
+                    exit_stack.enter_context(
+                        LayerPatcher.apply_smart_model_patches(
+                            model=clip_text_encoder,
+                            patches=self._clip_lora_iterator(context),
+                            prefix=FLUX_LORA_CLIP_PREFIX,
+                            dtype=clip_text_encoder.dtype,
+                            cached_weights=cached_weights,
+                            on_patch_applied=on_patch_applied,
+                        )
                     )
-                )
             elif clip_text_encoder_config.format in [ModelFormat.SDNQQuantized]:
                 # SDNQ-quantized CLIP - apply LoRA as sidecar layers
-                exit_stack.enter_context(
-                    LayerPatcher.apply_smart_model_patches(
-                        model=clip_text_encoder,
-                        patches=self._clip_lora_iterator(context),
-                        prefix=FLUX_LORA_CLIP_PREFIX,
-                        dtype=clip_text_encoder.dtype,
-                        cached_weights=cached_weights,
-                        force_sidecar_patching=True,
+                with track_patch_candidates() as on_patch_applied:
+                    exit_stack.enter_context(
+                        LayerPatcher.apply_smart_model_patches(
+                            model=clip_text_encoder,
+                            patches=self._clip_lora_iterator(context),
+                            prefix=FLUX_LORA_CLIP_PREFIX,
+                            dtype=clip_text_encoder.dtype,
+                            cached_weights=cached_weights,
+                            force_sidecar_patching=True,
+                            on_patch_applied=on_patch_applied,
+                        )
                     )
-                )
             else:
                 # There are currently no supported CLIP quantized models. Add support here if needed.
                 raise ValueError(f"Unsupported model format: {clip_text_encoder_config.format}")
@@ -216,12 +227,14 @@ class FluxTextEncoderInvocation(BaseInvocation):
         for lora in self.clip.loras:
             lora_info = context.models.load(lora.lora)
             assert isinstance(lora_info.model, ModelPatchRaw)
+            record_candidate_lora(lora)
             yield (lora_info.model, lora.weight, lora_info.model_in_ram())
 
     def _t5_lora_iterator(self, context: InvocationContext) -> Iterator[PatchSpec]:
         for lora in self.t5_encoder.loras:
             lora_info = context.models.load(lora.lora)
             assert isinstance(lora_info.model, ModelPatchRaw)
+            record_candidate_lora(lora)
             yield (lora_info.model, lora.weight, lora_info.model_in_ram())
 
     def _log_t5_tokenization(

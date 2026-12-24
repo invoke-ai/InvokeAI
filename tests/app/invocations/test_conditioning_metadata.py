@@ -77,6 +77,7 @@ from invokeai.app.invocations.text_encoder.flux3_text_encoder import Flux3TextEn
 from invokeai.app.invocations.text_encoder.flux_text_encoder import FluxTextEncoderInvocation
 from invokeai.app.invocations.text_encoder.ideogram4_text_encoder import Ideogram4TextEncoderInvocation
 from invokeai.app.invocations.text_encoder.krea2_text_encoder import Krea2TextEncoderInvocation
+from invokeai.app.invocations.text_encoder.lora_tracking import record_candidate_lora, track_patch_candidates
 from invokeai.app.invocations.text_encoder.ltx2_text_encoder import LTX2TextEncoderInvocation
 from invokeai.app.invocations.text_encoder.minimax_h3_text_encoder import MiniMaxH3TextEncoderInvocation
 from invokeai.app.invocations.text_encoder.moss_image_text_encoder import MossImageTextEncoderInvocation
@@ -94,6 +95,17 @@ from invokeai.backend.stable_diffusion.diffusion.conditioning_data import (
     Krea2ConditioningInfo,
     ZImageConditioningInfo,
 )
+
+
+def _record_stub_loras(loras) -> None:
+    """Simulate LayerPatcher applying all yielded LoRAs inside a monkeypatched encoder helper."""
+    if not loras:
+        return
+    with track_patch_candidates() as on_patch_applied:
+        for idx, lora in enumerate(loras):
+            record_candidate_lora(lora)
+            if on_patch_applied is not None:
+                on_patch_applied(idx)
 
 
 def _make_model_id(
@@ -189,11 +201,19 @@ def test_compel_output_metadata(monkeypatch) -> None:
         yield
 
     @contextmanager
+    def _consume_patches(model, patches, *args, **kwargs):
+        on_patch_applied = kwargs.get("on_patch_applied")
+        for idx, _patch_spec in enumerate(patches):
+            if on_patch_applied is not None:
+                on_patch_applied(idx)
+        yield
+
+    @contextmanager
     def _dummy_ti(*args, **kwargs):
         yield (MagicMock(), MagicMock())
 
     monkeypatch.setattr(
-        "invokeai.app.invocations.text_encoder.compel.LayerPatcher.apply_smart_model_patches", _dummy_ctx
+        "invokeai.app.invocations.text_encoder.compel.LayerPatcher.apply_smart_model_patches", _consume_patches
     )
     monkeypatch.setattr("invokeai.app.invocations.text_encoder.compel.ModelPatcher.apply_clip_skip", _dummy_ctx)
     monkeypatch.setattr("invokeai.app.invocations.text_encoder.compel.ModelPatcher.apply_ti", _dummy_ti)
@@ -238,14 +258,11 @@ def test_sdxl_compel_prompt_output_metadata(monkeypatch) -> None:
         ),
     )
 
-    monkeypatch.setattr(
-        SDXLPromptInvocationBase,
-        "run_clip_compel",
-        lambda _self, _ctx, _clip, _prompt, _is_style, _empty_style, zero_on_empty=False: (
-            torch.zeros(1, 77, 768),
-            torch.zeros(1, 1280),
-        ),
-    )
+    def _fake_sdxl_compel(_self, _ctx, _clip, _prompt, _is_style, _empty_style, zero_on_empty=False):
+        _record_stub_loras(_clip.loras)
+        return (torch.zeros(1, 77, 768), torch.zeros(1, 1280))
+
+    monkeypatch.setattr(SDXLPromptInvocationBase, "run_clip_compel", _fake_sdxl_compel)
 
     ctx = _mock_context()
     output = node.invoke(ctx)
@@ -285,14 +302,11 @@ def test_sdxl_refiner_compel_prompt_output_metadata(monkeypatch) -> None:
         ),
     )
 
-    monkeypatch.setattr(
-        SDXLPromptInvocationBase,
-        "run_clip_compel",
-        lambda _self, _ctx, _clip, _prompt, _is_style, _empty_style, zero_on_empty=False: (
-            torch.zeros(1, 77, 1280),
-            torch.zeros(1, 1280),
-        ),
-    )
+    def _fake_refiner_compel(_self, _ctx, _clip, _prompt, _is_style, _empty_style, zero_on_empty=False):
+        _record_stub_loras(_clip.loras)
+        return (torch.zeros(1, 77, 1280), torch.zeros(1, 1280))
+
+    monkeypatch.setattr(SDXLPromptInvocationBase, "run_clip_compel", _fake_refiner_compel)
 
     ctx = _mock_context()
     output = node.invoke(ctx)
@@ -496,11 +510,12 @@ def test_all_text_encoder_invocations_output_metadata(monkeypatch) -> None:
             text_encoder=qwen35_id,
         ),
     )
-    monkeypatch.setattr(
-        AnimaTextEncoderInvocation,
-        "_encode_prompt",
-        lambda *args, **kwargs: (torch.zeros(1, 64, 4096), torch.zeros(1, 10, dtype=torch.long), None),
-    )
+
+    def _fake_anima_encode(*args, **kwargs):
+        _record_stub_loras(anima_node.qwen3_encoder.loras)
+        return (torch.zeros(1, 64, 4096), torch.zeros(1, 10, dtype=torch.long), None)
+
+    monkeypatch.setattr(AnimaTextEncoderInvocation, "_encode_prompt", _fake_anima_encode)
     monkeypatch.setattr(AnimaTextEncoderInvocation, "_encode_qwen3_5", lambda *args, **kwargs: (None, None))
     anima_out = anima_node.invoke(ctx)
     assert isinstance(anima_out.conditioning, AnimaConditioningField)
@@ -561,8 +576,13 @@ def test_all_text_encoder_invocations_output_metadata(monkeypatch) -> None:
             loras=[],
         ),
     )
+
+    def _fake_flux_t5_encode(*args, **kwargs):
+        _record_stub_loras(flux_node.t5_encoder.loras)
+        return torch.zeros(1, 256, 4096)
+
     monkeypatch.setattr(FluxTextEncoderInvocation, "_clip_encode", lambda *args, **kwargs: torch.zeros(1, 768))
-    monkeypatch.setattr(FluxTextEncoderInvocation, "_t5_encode", lambda *args, **kwargs: torch.zeros(1, 256, 4096))
+    monkeypatch.setattr(FluxTextEncoderInvocation, "_t5_encode", _fake_flux_t5_encode)
     flux_out = flux_node.invoke(ctx)
     assert isinstance(flux_out.conditioning, FluxConditioningField)
     assert flux_out.conditioning.prompt == "flux futuristic car"
@@ -580,9 +600,12 @@ def test_all_text_encoder_invocations_output_metadata(monkeypatch) -> None:
             loras=[lora_flux],
         ),
     )
-    monkeypatch.setattr(
-        Flux2DevTextEncoderInvocation, "_encode_prompt", lambda *args, **kwargs: torch.zeros(1, 128, 4096)
-    )
+
+    def _fake_f2_dev_encode(*args, **kwargs):
+        _record_stub_loras(f2_dev_node.mistral_encoder.loras)
+        return torch.zeros(1, 128, 4096)
+
+    monkeypatch.setattr(Flux2DevTextEncoderInvocation, "_encode_prompt", _fake_f2_dev_encode)
     f2_dev_out = f2_dev_node.invoke(ctx)
     assert isinstance(f2_dev_out.conditioning, FluxConditioningField)
     assert f2_dev_out.conditioning.prompt == "flux2 dev portrait"
@@ -599,11 +622,12 @@ def test_all_text_encoder_invocations_output_metadata(monkeypatch) -> None:
             loras=[lora_flux],
         ),
     )
-    monkeypatch.setattr(
-        Flux2KleinTextEncoderInvocation,
-        "_encode_prompt",
-        lambda *args, **kwargs: (torch.zeros(1, 128, 4096), torch.ones(1, 128, dtype=torch.bool)),
-    )
+
+    def _fake_f2_klein_encode(*args, **kwargs):
+        _record_stub_loras(f2_klein_node.qwen3_encoder.loras)
+        return (torch.zeros(1, 128, 4096), torch.ones(1, 128, dtype=torch.bool))
+
+    monkeypatch.setattr(Flux2KleinTextEncoderInvocation, "_encode_prompt", _fake_f2_klein_encode)
     f2_klein_out = f2_klein_node.invoke(ctx)
     assert isinstance(f2_klein_out.conditioning, FluxConditioningField)
     assert f2_klein_out.conditioning.prompt == "flux2 klein scene"
@@ -766,9 +790,12 @@ def test_all_text_encoder_invocations_output_metadata(monkeypatch) -> None:
             loras=[lora_a],
         ),
     )
-    monkeypatch.setattr(
-        ZImageTextEncoderInvocation, "_encode_prompt", lambda *args, **kwargs: torch.zeros(1, 128, 2560)
-    )
+
+    def _fake_z_all_encode(*args, **kwargs):
+        _record_stub_loras(z_node.qwen3_encoder.loras)
+        return torch.zeros(1, 128, 2560)
+
+    monkeypatch.setattr(ZImageTextEncoderInvocation, "_encode_prompt", _fake_z_all_encode)
     z_out = z_node.invoke(ctx)
     assert isinstance(z_out.conditioning, ZImageConditioningField)
     assert z_out.conditioning.prompt == "z-image celestial warrior"
@@ -843,10 +870,19 @@ def test_krea2_conditioning_rebalance_active_and_bypass() -> None:
         if multiplier == 0.0:
             assert torch.equal(saved_info.prompt_embeds, torch.zeros_like(base_embeds))
 
-        # Verify MetadataToStringInvocation round-trips the full comma-separated weights string
-        md = Krea2DenoiseInvocation.model_construct(
+        # Masked regional conditioning must not leak rebalance modifiers into global denoise metadata.
+        masked_md = Krea2DenoiseInvocation.model_construct(
             transformer=TransformerField(transformer=tf_id, loras=[]),
             positive_conditioning=out,
+            steps=8,
+            cfg_scale=1.0,
+        )._build_metadata()
+        assert "krea2_rebalance_enabled" not in masked_md.root
+
+        # Verify MetadataToStringInvocation round-trips the full comma-separated weights string for global conditioning.
+        md = Krea2DenoiseInvocation.model_construct(
+            transformer=TransformerField(transformer=tf_id, loras=[]),
+            positive_conditioning=out.model_copy(update={"mask": None}),
             steps=8,
             cfg_scale=1.0,
         )._build_metadata()
@@ -1034,11 +1070,12 @@ def test_krea2_end_to_end_chain(monkeypatch) -> None:
             loras=[lora1],
         ),
     )
-    monkeypatch.setattr(
-        Krea2TextEncoderInvocation,
-        "_encode",
-        lambda *args, **kwargs: (torch.randn(1, 16, _NUM_TEXT_LAYERS, 64), torch.ones(1, 16, dtype=torch.bool)),
-    )
+
+    def _fake_krea2_encode(*args, **kwargs):
+        _record_stub_loras(text_encoder_node.qwen3_vl_encoder.loras)
+        return (torch.randn(1, 16, _NUM_TEXT_LAYERS, 64), torch.ones(1, 16, dtype=torch.bool))
+
+    monkeypatch.setattr(Krea2TextEncoderInvocation, "_encode", _fake_krea2_encode)
     encoded_cond = text_encoder_node.invoke(ctx).conditioning
 
     # Step 2: Rebalance
@@ -1098,7 +1135,12 @@ def test_z_image_end_to_end_chain(monkeypatch) -> None:
             loras=[lora1],
         ),
     )
-    monkeypatch.setattr(ZImageTextEncoderInvocation, "_encode_prompt", lambda *args, **kwargs: torch.randn(1, 24, 2560))
+
+    def _fake_z_encode(*args, **kwargs):
+        _record_stub_loras(text_encoder_node.qwen3_encoder.loras)
+        return torch.randn(1, 24, 2560)
+
+    monkeypatch.setattr(ZImageTextEncoderInvocation, "_encode_prompt", _fake_z_encode)
     encoded_cond = text_encoder_node.invoke(ctx).conditioning
 
     # Step 2: Seed Variance Enhancer
@@ -2756,9 +2798,11 @@ def test_sd3_records_only_applied_clip_loras(monkeypatch) -> None:
     clip_g_lora = LoRAField(lora=_make_model_id(key="lora-clip-g", model_type=ModelType.LoRA), weight=0.4)
     t5_lora = LoRAField(lora=_make_model_id(key="lora-t5-unapplied", model_type=ModelType.LoRA), weight=0.9)
 
-    monkeypatch.setattr(
-        Sd3TextEncoderInvocation, "_clip_encode", lambda *a, **k: (torch.zeros(1, 77, 768), torch.zeros(1, 768))
-    )
+    def _fake_sd3_clip_encode(_self, _ctx, clip, _prefix):
+        _record_stub_loras(clip.loras)
+        return (torch.zeros(1, 77, 768), torch.zeros(1, 768))
+
+    monkeypatch.setattr(Sd3TextEncoderInvocation, "_clip_encode", _fake_sd3_clip_encode)
     monkeypatch.setattr(Sd3TextEncoderInvocation, "_t5_encode", lambda *a, **k: torch.zeros(1, 64, 4096))
 
     out = (
@@ -2797,6 +2841,7 @@ def test_sd3_records_only_applied_clip_loras(monkeypatch) -> None:
         ("lora-clip-l", 0.6),
         ("lora-clip-g", 0.4),
     ]
+    assert all(item.target == "text_encoder" for item in out.loras)
 
 
 def test_extract_encoder_model_rejects_main_and_routes_to_component_source(monkeypatch) -> None:
@@ -2891,6 +2936,7 @@ def test_bypassed_second_seed_variance_modifier_preserves_upstream_active_state(
     assert krea_bypassed.seed_variance_enabled is True
     assert krea_bypassed.seed_variance_strength == 0.5
     assert krea_bypassed.seed_variance_randomize_percent == 12.5
+    assert krea_bypassed.seed_variance_seed == 7
 
     # Z-Image
     z_initial = ctx.conditioning.save(
@@ -2911,3 +2957,159 @@ def test_bypassed_second_seed_variance_modifier_preserves_upstream_active_state(
     assert z_bypassed.seed_variance_enabled is True
     assert z_bypassed.seed_variance_strength == 0.5
     assert z_bypassed.seed_variance_randomize_percent == 12.5
+    assert z_bypassed.seed_variance_seed == 7
+
+
+@pytest.mark.parametrize("masked_first", [False, True])
+def test_regional_modifiers_do_not_leak_into_global_settings(masked_first: bool) -> None:
+    """Masked regional conditionings must never leak modifier parameters into global metadata in either order."""
+    region_mask = TensorField(tensor_name="region-mask-1")
+    global_unmodified = Krea2ConditioningField(conditioning_name="k-global", prompt="global scene")
+    masked_region = Krea2ConditioningField(
+        conditioning_name="k-region",
+        prompt="masked detail",
+        mask=region_mask,
+        rebalance_enabled=True,
+        rebalance_multiplier=-1.0,
+        rebalance_weights="1.0,0.0",
+        seed_variance_enabled=True,
+        seed_variance_strength=0.9,
+        seed_variance_randomize_percent=30.0,
+        seed_variance_seed=77,
+    )
+    pos_list = [masked_region, global_unmodified] if masked_first else [global_unmodified, masked_region]
+    extracted = extract_conditioning_metadata(positive_conditioning=pos_list)
+    assert extracted["positive_prompt"] == "global scene"
+    assert extracted["regions"] == [{"positive_prompt": "masked detail"}]
+    for leaked in (
+        "krea2_rebalance_enabled",
+        "krea2_rebalance_multiplier",
+        "krea2_rebalance_weights",
+        "krea2_seed_variance_enabled",
+        "krea2_seed_variance_strength",
+        "krea2_seed_variance_randomize_percent",
+        "krea2_seed_variance_seed",
+    ):
+        assert leaked not in extracted
+
+    # Verify non-Krea modifiers (Z-Image, Ideogram 4, Qwen Image) on masked dicts also stay isolated.
+    other_masked = {
+        "prompt": "masked other",
+        "mask": region_mask,
+        "qwen3_source": None,
+        "seed_variance_enabled": True,
+        "seed_variance_strength": 0.5,
+        "seed_variance_randomize_percent": 20.0,
+        "seed_variance_seed": 99,
+        "color_palette": ["#ff0000"],
+        "quantization": "int8",
+    }
+    other_global = {"prompt": "global other"}
+    other_list = [other_masked, other_global] if masked_first else [other_global, other_masked]
+    other_extracted = extract_conditioning_metadata(positive_conditioning=other_list)
+    assert other_extracted["positive_prompt"] == "global other"
+    for leaked in (
+        "z_image_seed_variance_enabled",
+        "z_image_seed_variance_strength",
+        "z_image_seed_variance_randomize_percent",
+        "z_image_seed_variance_seed",
+        "ideogram4_color_palette",
+        "qwen_image_quantization",
+    ):
+        assert leaked not in other_extracted
+
+
+def test_independent_seed_variance_seed_recorded_when_differing_from_denoise_seed() -> None:
+    """Variance seed is kept when it differs from the denoise seed and omitted when it matches (including 0)."""
+    ctx = _mock_context()
+    krea_tf = _make_model_id(key="krea-tf", base=BaseModelType.Krea2, model_type=ModelType.Main)
+    z_tf = _make_model_id(key="z-tf", base=BaseModelType.ZImage, model_type=ModelType.Main)
+
+    krea_initial = ctx.conditioning.save(
+        ConditioningFieldData(
+            conditionings=[
+                Krea2ConditioningInfo(
+                    prompt_embeds=torch.randn(1, 8, _NUM_TEXT_LAYERS, 16),
+                    prompt_embeds_mask=torch.ones(1, 8, dtype=torch.bool),
+                )
+            ]
+        )
+    )
+    krea_base = Krea2ConditioningField(conditioning_name=krea_initial, prompt="owl")
+
+    def _krea_md(var_seed: int, denoise_seed: int, existing: MetadataField | None = None) -> dict:
+        cond = (
+            Krea2SeedVarianceInvocation(conditioning=krea_base, variance_seed=var_seed, strength=0.4)
+            .invoke(ctx)
+            .conditioning
+        )
+        return (
+            Krea2DenoiseInvocation.model_construct(
+                transformer=TransformerField(transformer=krea_tf, loras=[]),
+                positive_conditioning=cond,
+                width=512,
+                height=512,
+                steps=8,
+                cfg_scale=1.0,
+                denoising_start=0.0,
+                denoising_end=1.0,
+                seed=denoise_seed,
+                metadata=existing,
+            )
+            ._build_metadata()
+            .root
+        )
+
+    k7 = _krea_md(7, 123)
+    k9 = _krea_md(9, 123)
+    assert k7["krea2_seed_variance_seed"] == 7
+    assert k9["krea2_seed_variance_seed"] == 9
+    assert k7 != k9
+    assert "krea2_seed_variance_seed" not in _krea_md(
+        123, 123, existing=MetadataField.model_validate({"krea2_seed_variance_seed": 7})
+    )
+    assert _krea_md(0, 123)["krea2_seed_variance_seed"] == 0
+    assert "krea2_seed_variance_seed" not in _krea_md(0, 0)
+
+    z_initial = ctx.conditioning.save(
+        ConditioningFieldData(conditionings=[ZImageConditioningInfo(prompt_embeds=torch.randn(1, 8, 64))])
+    )
+    z_base = ZImageConditioningField(conditioning_name=z_initial, prompt="cavern")
+
+    def _z_md(var_seed: int, denoise_seed: int) -> dict:
+        cond = (
+            ZImageSeedVarianceEnhancerInvocation(conditioning=z_base, seed=var_seed, strength=0.4)
+            .invoke(ctx)
+            .conditioning
+        )
+        return (
+            ZImageDenoiseInvocation.model_construct(
+                transformer=TransformerField(transformer=z_tf, loras=[]),
+                positive_conditioning=cond,
+                vae=None,
+                control=None,
+                noise=None,
+                latents=None,
+                width=512,
+                height=512,
+                steps=8,
+                guidance_scale=1.0,
+                shift=None,
+                scheduler="euler",
+                denoising_start=0.0,
+                denoising_end=1.0,
+                add_noise=True,
+                seed=denoise_seed,
+            )
+            ._build_metadata()
+            .root
+        )
+
+    z7 = _z_md(7, 123)
+    z9 = _z_md(9, 123)
+    assert z7["z_image_seed_variance_seed"] == 7
+    assert z9["z_image_seed_variance_seed"] == 9
+    assert z7 != z9
+    assert "z_image_seed_variance_seed" not in _z_md(123, 123)
+    assert _z_md(0, 123)["z_image_seed_variance_seed"] == 0
+    assert "z_image_seed_variance_seed" not in _z_md(0, 0)

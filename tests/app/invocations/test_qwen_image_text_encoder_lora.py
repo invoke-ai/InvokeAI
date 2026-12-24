@@ -464,4 +464,6 @@ def test_invoke_records_only_applied_loras_through_real_layer_patcher(tmp_path: 
         output = node.invoke(context)
 
     assert output.conditioning.loras is not None
-    assert [(entry.model.key, entry.weight) for entry in output.conditioning.loras] == [("lora-applied", 0.5)]
+    assert [(entry.model.key, entry.weight, entry.target) for entry in output.conditioning.loras] == [
+        ("lora-applied", 0.5, "text_encoder")
+    ]

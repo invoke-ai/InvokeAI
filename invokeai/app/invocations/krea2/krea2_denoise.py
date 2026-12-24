@@ -258,11 +258,21 @@ class Krea2DenoiseInvocation(BaseInvocation, WithMetadata):
         if getattr(self, "reference_latents", None) is not None and self._reference_latent_fields() and loras:
             updates["krea2_reference_kv_cache"] = self.reference_kv_cache
 
+        cfg_scale = getattr(self, "cfg_scale", 1.0)
+        if isinstance(cfg_scale, list):
+            steps = getattr(self, "steps", None)
+            if steps is not None and len(cfg_scale) == steps:
+                start_idx, end_idx = self._step_window(steps)
+                do_cfg = any(value > 1.0 for value in cfg_scale[start_idx:end_idx])
+            else:
+                do_cfg = any(value > 1.0 for value in cfg_scale)
+        else:
+            do_cfg = cfg_scale > 1.0
         return build_denoise_metadata(
             getattr(self, "metadata", None),
             updates,
             positive_conditioning=self.positive_conditioning,
-            negative_conditioning=getattr(self, "negative_conditioning", None),
+            negative_conditioning=getattr(self, "negative_conditioning", None) if do_cfg else None,
         )
 
     @torch.no_grad()

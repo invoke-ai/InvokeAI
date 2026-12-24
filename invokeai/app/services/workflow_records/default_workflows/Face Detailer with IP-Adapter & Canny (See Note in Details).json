@@ -792,7 +792,7 @@
       "type": "invocation",
       "data": {
         "id": "a7d14545-aa09-4b96-bfc5-40c009af9110",
-        "version": "1.2.2",
+        "version": "1.2.3",
         "nodePack": "invokeai",
         "label": "",
         "notes": "",

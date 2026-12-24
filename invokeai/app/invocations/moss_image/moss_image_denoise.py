@@ -120,11 +120,12 @@ class MossImageDenoiseInvocation(BaseInvocation, WithMetadata):
             updates["vae"] = self.vae.vae
         updates["loras"] = serialize_lora_metadata(getattr(self.transformer, "loras", None))
 
+        use_cfg = getattr(self, "cfg_scale", 1.0) > 1.0
         return build_denoise_metadata(
             getattr(self, "metadata", None),
             updates,
             positive_conditioning=self.positive_conditioning,
-            negative_conditioning=getattr(self, "negative_conditioning", None),
+            negative_conditioning=getattr(self, "negative_conditioning", None) if use_cfg else None,
         )
 
     @torch.no_grad()

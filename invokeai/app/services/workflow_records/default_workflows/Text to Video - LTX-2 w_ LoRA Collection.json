@@ -435,7 +435,7 @@
       "type": "invocation",
       "data": {
         "id": "core_metadata",
-        "version": "2.12.0",
+        "version": "2.13.0",
         "nodePack": "invokeai",
         "label": "",
         "notes": "Recorded on the output. The prompt, seed, model, canvas, frame count, steps, CFG and frame rate arrive over edges from the nodes that set them. They are the requested values: on the Distilled checkpoint the run itself takes 8 unguided steps whatever Steps and CFG say.",
@@ -812,6 +812,18 @@
             "label": "",
             "description": "",
             "value": null
+          },
+          "krea2_seed_variance_seed": {
+            "name": "krea2_seed_variance_seed",
+            "label": "",
+            "description": "",
+            "value": null
+          },
+          "z_image_seed_variance_seed": {
+            "name": "z_image_seed_variance_seed",
+            "label": "",
+            "description": "",
+            "value": null
           }
         },
         "isOpen": true,
@@ -894,7 +906,7 @@
       "type": "invocation",
       "data": {
         "id": "lora_collection",
-        "version": "1.0.0",
+        "version": "1.1.0",
         "nodePack": "invokeai",
         "label": "",
         "notes": "Add any number of LTX-2 LoRAs, each with its own weight. An empty list runs the base model. For the LTX-2.5 Distilled LoRA (the 8-step fast path on Dev) also set Schedule to 'distilled', Steps to 8 and CFG to 1 in the form: 'auto' follows the checkpoint, not the patch, and would run Dev's guided schedule on a model the LoRA has distilled.",

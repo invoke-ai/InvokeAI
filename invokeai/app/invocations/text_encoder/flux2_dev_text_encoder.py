@@ -38,6 +38,11 @@ from invokeai.app.invocations.fields import (
 from invokeai.app.invocations.metadata import extract_loras_metadata, extract_standalone_encoder_and_source
 from invokeai.app.invocations.model import MistralEncoderField
 from invokeai.app.invocations.primitives import FluxConditioningOutput
+from invokeai.app.invocations.text_encoder.lora_tracking import (
+    record_candidate_lora,
+    track_applied_loras,
+    track_patch_candidates,
+)
 from invokeai.app.services.shared.invocation_context import InvocationContext
 from invokeai.backend.model_manager.load.model_cache.utils import get_effective_device
 from invokeai.backend.patches.layer_patcher import LayerPatcher
@@ -103,7 +108,7 @@ class Flux2DevTextEncoderInvocation(BaseInvocation):
 
     @torch.no_grad()
     def invoke(self, context: InvocationContext) -> FluxConditioningOutput:
-        with ExitStack() as exit_stack:
+        with track_applied_loras() as applied_loras, ExitStack() as exit_stack:
             mistral_embeds = self._encode_prompt(context, exit_stack)
 
             # Save the conditioning CPU-backed: this node is idle_gpu_offloadable, so the
@@ -125,7 +130,7 @@ class Flux2DevTextEncoderInvocation(BaseInvocation):
                 ]
             )
             conditioning_name = context.conditioning.save(conditioning_data)
-            loras = extract_loras_metadata(getattr(self.mistral_encoder, "loras", None))
+            loras = extract_loras_metadata(applied_loras, target="text_encoder")
             mistral_encoder_model, mistral_source = extract_standalone_encoder_and_source(self.mistral_encoder)
             return FluxConditioningOutput(
                 conditioning=FluxConditioningField(
@@ -162,18 +167,20 @@ class Flux2DevTextEncoderInvocation(BaseInvocation):
 
         # Apply any LoRAs attached to the text encoder.
         lora_dtype = TorchDevice.choose_bfloat16_safe_dtype(device)
-        exit_stack.enter_context(
-            LayerPatcher.apply_smart_model_patches(
-                model=text_encoder,
-                patches=self._lora_iterator(context),
-                prefix=FLUX_LORA_T5_PREFIX,
-                dtype=lora_dtype,
-                cached_weights=cached_weights,
-                # Quantized weights (packed nvfp4 Linears, GGUF, SDNQ) cannot take a direct patch, so
-                # their LoRAs ride as sidecars.
-                force_sidecar_patching=requires_sidecar_patching(text_encoder, text_encoder_format),
+        with track_patch_candidates() as on_patch_applied:
+            exit_stack.enter_context(
+                LayerPatcher.apply_smart_model_patches(
+                    model=text_encoder,
+                    patches=self._lora_iterator(context),
+                    prefix=FLUX_LORA_T5_PREFIX,
+                    dtype=lora_dtype,
+                    cached_weights=cached_weights,
+                    # Quantized weights (packed nvfp4 Linears, GGUF, SDNQ) cannot take a direct patch, so
+                    # their LoRAs ride as sidecars.
+                    force_sidecar_patching=requires_sidecar_patching(text_encoder, text_encoder_format),
+                    on_patch_applied=on_patch_applied,
+                )
             )
-        )
 
         context.util.signal_progress("Running Mistral text encoder (FLUX.2 [dev])")
 
@@ -271,5 +278,6 @@ class Flux2DevTextEncoderInvocation(BaseInvocation):
                     f"Expected ModelPatchRaw for LoRA '{lora.lora.key}', got {type(lora_info.model).__name__}. "
                     "The LoRA model may be corrupted or incompatible."
                 )
+            record_candidate_lora(lora)
             yield (lora_info.model, lora.weight)
             del lora_info

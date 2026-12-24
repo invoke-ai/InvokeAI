@@ -920,6 +920,76 @@ describe('image recall', () => {
       ]);
       expect(loraWeights(recalled.backendGraph)).toEqual(loraWeights(generated));
     });
+
+    it('skips encoder-only LoRAs and recalls untargeted and denoiser-only LoRAs through graph compilation', () => {
+      const { model, settings } = satisfiedSettingsFor('sdxl', {
+        label: 'diffusers',
+        overrides: { format: 'diffusers' },
+      });
+      const loraWeights = (backendGraph: { nodes: Record<string, Record<string, unknown>> }) =>
+        Object.values(backendGraph.nodes)
+          .filter((node) => node.type === 'lora_selector')
+          .map((node) => [(node.lora as { key: string }).key, node.weight]);
+      const result = buildImageRecallSettings({
+        mayBeWorkflowRun: false,
+        currentValues: { ...settings, loras: [{ isEnabled: true, model: staleLora, weight: 0.9 }], model },
+        image,
+        kind: 'all',
+        metadata: {
+          generation_mode: 'sdxl_txt2img',
+          loras: [
+            { model: inkLora, target: 'text_encoder', weight: 0.7 },
+            { model: grainLora, weight: 0.4 },
+            { model: inkLora, target: 'unet', weight: 0.8 },
+          ],
+          model,
+        },
+        models: [model, inkLora, grainLora, staleLora],
+        supportedModels: [model],
+        vaeModels: [],
+      });
+
+      expect(result?.skipped).toEqual([{ name: 'Ink', reason: 'unsupportedTarget', subject: 'concept' }]);
+      expect(result?.values.loras).toEqual([
+        { isEnabled: true, model: grainLora, weight: 0.4 },
+        { isEnabled: true, model: inkLora, weight: 0.8 },
+      ]);
+
+      const recalled = compileGenerateGraph(result!.values, result!.values.model, 'gallery', {
+        useCpuNoise: true,
+        useNsfwChecker: false,
+        useWatermark: false,
+      });
+
+      expect(loraWeights(recalled.backendGraph)).toEqual([
+        [grainLora.key, 0.4],
+        [inkLora.key, 0.8],
+      ]);
+
+      const encoderOnly = buildImageRecallSettings({
+        mayBeWorkflowRun: false,
+        currentValues: { ...settings, loras: [{ isEnabled: true, model: staleLora, weight: 0.9 }], model },
+        image,
+        kind: 'all',
+        metadata: {
+          generation_mode: 'sdxl_txt2img',
+          loras: [{ model: inkLora, target: 'text_encoder', weight: 0.7 }],
+          model,
+        },
+        models: [model, inkLora, staleLora],
+        supportedModels: [model],
+        vaeModels: [],
+      });
+
+      expect(encoderOnly?.values.loras).toEqual([]);
+      expect(encoderOnly?.skipped).toEqual([{ name: 'Ink', reason: 'unsupportedTarget', subject: 'concept' }]);
+      const encoderOnlyGraph = compileGenerateGraph(encoderOnly!.values, encoderOnly!.values.model, 'gallery', {
+        useCpuNoise: true,
+        useNsfwChecker: false,
+        useWatermark: false,
+      });
+      expect(loraWeights(encoderOnlyGraph.backendGraph)).toEqual([]);
+    });
   });
 
   describe('external provider options', () => {
@@ -3406,6 +3476,119 @@ describe('recall onto a panel holding unused standalone components', () => {
         vaeModels: [],
       });
       expect(zResult?.values.zImageSeedVarianceRandomizePercent).toBe(12.5);
+    });
+
+    it.each([
+      {
+        label: 'Krea-2 differing variance seed',
+        model: krea2Model,
+        metadata: {
+          generation_mode: 'krea2_txt2img',
+          krea2_seed_variance_enabled: true,
+          krea2_seed_variance_seed: 999,
+          seed: 42,
+        },
+        expected: [{ name: '999', reason: 'unsupported', subject: 'seedVarianceSeed' }],
+      },
+      {
+        label: 'Krea-2 zero variance seed differing from denoise seed',
+        model: krea2Model,
+        metadata: {
+          generation_mode: 'krea2_txt2img',
+          krea2_seed_variance_enabled: true,
+          krea2_seed_variance_seed: 0,
+          seed: 42,
+        },
+        expected: [{ name: '0', reason: 'unsupported', subject: 'seedVarianceSeed' }],
+      },
+      {
+        label: 'Krea-2 matching variance seed',
+        model: krea2Model,
+        metadata: {
+          generation_mode: 'krea2_txt2img',
+          krea2_seed_variance_enabled: true,
+          krea2_seed_variance_seed: 42,
+          seed: 42,
+        },
+        expected: [],
+      },
+      {
+        label: 'Krea-2 omitted variance seed',
+        model: krea2Model,
+        metadata: {
+          generation_mode: 'krea2_txt2img',
+          krea2_seed_variance_enabled: true,
+          seed: 42,
+        },
+        expected: [],
+      },
+      {
+        label: 'Krea-2 disabled variance with differing seed',
+        model: krea2Model,
+        metadata: {
+          generation_mode: 'krea2_txt2img',
+          krea2_seed_variance_enabled: false,
+          krea2_seed_variance_seed: 999,
+          seed: 42,
+        },
+        expected: [],
+      },
+      {
+        label: 'Z-Image differing variance seed',
+        model: zImageModel,
+        metadata: {
+          generation_mode: 'z_image_txt2img',
+          seed: 42,
+          z_image_seed_variance_enabled: true,
+          z_image_seed_variance_seed: 123,
+        },
+        expected: [{ name: '123', reason: 'unsupported', subject: 'seedVarianceSeed' }],
+      },
+      {
+        label: 'Z-Image matching zero variance seed',
+        model: zImageModel,
+        metadata: {
+          generation_mode: 'z_image_txt2img',
+          seed: 0,
+          z_image_seed_variance_enabled: true,
+          z_image_seed_variance_seed: 0,
+        },
+        expected: [],
+      },
+      {
+        label: 'Z-Image omitted variance seed',
+        model: zImageModel,
+        metadata: {
+          generation_mode: 'z_image_txt2img',
+          seed: 42,
+          z_image_seed_variance_enabled: true,
+        },
+        expected: [],
+      },
+      {
+        label: 'Z-Image non-integer variance seed',
+        model: zImageModel,
+        metadata: {
+          generation_mode: 'z_image_txt2img',
+          seed: 42,
+          z_image_seed_variance_enabled: true,
+          z_image_seed_variance_seed: 12.5,
+        },
+        expected: [],
+      },
+    ])('reports independent variance seed limitation: $label', ({ expected, metadata, model }) => {
+      const result = buildImageRecallSettings({
+        mayBeWorkflowRun: false,
+        currentValues: createValues({ model, modelKey: model.key }),
+        image,
+        kind: 'all',
+        metadata: { ...metadata, model: { key: model.key } },
+        models: [model],
+        supportedModels: [model],
+        vaeModels: [],
+      });
+
+      expect(result?.skipped).toEqual(expected);
     });
   });
 });

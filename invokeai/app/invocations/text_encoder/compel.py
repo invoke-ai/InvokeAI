@@ -19,6 +19,11 @@ from invokeai.app.invocations.fields import (
 from invokeai.app.invocations.metadata import extract_loras_metadata
 from invokeai.app.invocations.model import CLIPField
 from invokeai.app.invocations.primitives import ConditioningOutput
+from invokeai.app.invocations.text_encoder.lora_tracking import (
+    record_candidate_lora,
+    track_applied_loras,
+    track_patch_candidates,
+)
 from invokeai.app.services.shared.invocation_context import InvocationContext
 from invokeai.app.util.ti_utils import load_textual_inversions
 from invokeai.backend.model_manager.load.load_base import LoadedModel
@@ -51,6 +56,7 @@ def _patched_clip(
             lora_info = context.models.load(lora.lora)
             lora_model = lora_info.model
             assert isinstance(lora_model, ModelPatchRaw)
+            record_candidate_lora(lora)
             yield lora_model, lora.weight, lora_info.model_in_ram()
 
     with (
@@ -58,12 +64,14 @@ def _patched_clip(
         # Apply all patches while the model is on the target device.
         text_encoder_info.model_on_device() as (cached_weights, text_encoder),
         context.models.load(clip.tokenizer) as tokenizer,
+        track_patch_candidates() as on_patch_applied,
         LayerPatcher.apply_smart_model_patches(
             model=text_encoder,
             patches=_lora_loader(),
             prefix=lora_prefix,
             dtype=text_encoder.dtype,
             cached_weights=cached_weights,
+            on_patch_applied=on_patch_applied,
         ),
         # Apply CLIP Skip after LoRA to prevent LoRA application from failing on skipped layers.
         ModelPatcher.apply_clip_skip(text_encoder, clip.skipped_layers),
@@ -103,10 +111,13 @@ class CompelInvocation(BaseInvocation):
     @torch.no_grad()
     def invoke(self, context: InvocationContext) -> ConditioningOutput:
         text_encoder_info = context.models.load(self.clip.text_encoder)
-        with _patched_clip(context, self.clip, text_encoder_info, self.prompt, "lora_te_") as (
-            text_encoder,
-            patched_tokenizer,
-            ti_manager,
+        with (
+            track_applied_loras() as applied_loras,
+            _patched_clip(context, self.clip, text_encoder_info, self.prompt, "lora_te_") as (
+                text_encoder,
+                patched_tokenizer,
+                ti_manager,
+            ),
         ):
             assert isinstance(text_encoder, CLIPTextModel)
             compel = Compel(
@@ -133,7 +144,7 @@ class CompelInvocation(BaseInvocation):
         conditioning_data = ConditioningFieldData(conditionings=[BasicConditioningInfo(embeds=c)])
 
         conditioning_name = context.conditioning.save(conditioning_data)
-        loras = extract_loras_metadata(getattr(self.clip, "loras", None))
+        loras = extract_loras_metadata(applied_loras, target="text_encoder")
         return ConditioningOutput(
             conditioning=ConditioningField(
                 conditioning_name=conditioning_name,
@@ -256,13 +267,18 @@ class SDXLCompelPromptInvocation(BaseInvocation, SDXLPromptInvocationBase):
 
     @torch.no_grad()
     def invoke(self, context: InvocationContext) -> ConditioningOutput:
-        c1, c1_pooled = self.run_clip_compel(context, self.clip, self.prompt, False, "lora_te1_", zero_on_empty=True)
-        if self.style.strip() == "":
-            c2, c2_pooled = self.run_clip_compel(
-                context, self.clip2, self.prompt, True, "lora_te2_", zero_on_empty=True
+        with track_applied_loras() as applied_loras:
+            c1, c1_pooled = self.run_clip_compel(
+                context, self.clip, self.prompt, False, "lora_te1_", zero_on_empty=True
             )
-        else:
-            c2, c2_pooled = self.run_clip_compel(context, self.clip2, self.style, True, "lora_te2_", zero_on_empty=True)
+            if self.style.strip() == "":
+                c2, c2_pooled = self.run_clip_compel(
+                    context, self.clip2, self.prompt, True, "lora_te2_", zero_on_empty=True
+                )
+            else:
+                c2, c2_pooled = self.run_clip_compel(
+                    context, self.clip2, self.style, True, "lora_te2_", zero_on_empty=True
+                )
 
         original_size = (self.original_height, self.original_width)
         crop_coords = (self.crop_top, self.crop_left)
@@ -308,8 +324,7 @@ class SDXLCompelPromptInvocation(BaseInvocation, SDXLPromptInvocationBase):
 
         conditioning_name = context.conditioning.save(conditioning_data)
 
-        all_loras = list(getattr(self.clip, "loras", []) or []) + list(getattr(self.clip2, "loras", []) or [])
-        loras = extract_loras_metadata(all_loras)
+        loras = extract_loras_metadata(applied_loras, target="text_encoder")
         return ConditioningOutput(
             conditioning=ConditioningField(
                 conditioning_name=conditioning_name,
@@ -348,7 +363,8 @@ class SDXLRefinerCompelPromptInvocation(BaseInvocation, SDXLPromptInvocationBase
     @torch.no_grad()
     def invoke(self, context: InvocationContext) -> ConditioningOutput:
         # TODO: if there will appear lora for refiner - write proper prefix
-        c2, c2_pooled = self.run_clip_compel(context, self.clip2, self.style, True, "<NONE>", zero_on_empty=False)
+        with track_applied_loras() as applied_loras:
+            c2, c2_pooled = self.run_clip_compel(context, self.clip2, self.style, True, "<NONE>", zero_on_empty=False)
 
         original_size = (self.original_height, self.original_width)
         crop_coords = (self.crop_top, self.crop_left)
@@ -362,7 +378,7 @@ class SDXLRefinerCompelPromptInvocation(BaseInvocation, SDXLPromptInvocationBase
 
         conditioning_name = context.conditioning.save(conditioning_data)
 
-        loras = extract_loras_metadata(getattr(self.clip2, "loras", None))
+        loras = extract_loras_metadata(applied_loras, target="text_encoder")
         return ConditioningOutput(
             conditioning=ConditioningField(
                 conditioning_name=conditioning_name,

@@ -1,3 +1,4 @@
+import math
 from contextlib import ExitStack
 from typing import Any, Callable, Iterator, Optional, Union
 
@@ -264,11 +265,28 @@ class FluxDenoiseInvocation(BaseInvocation, WithMetadata):
         elif self.latents and self.latents.seed is not None:
             updates["seed"] = self.latents.seed
 
+        cfg_scale = getattr(self, "cfg_scale", 1.0)
+        if isinstance(cfg_scale, list):
+            num_steps = len(cfg_scale)
+            start_idx = getattr(self, "cfg_scale_start_step", 0)
+            end_idx = getattr(self, "cfg_scale_end_step", -1)
+            if num_steps:
+                if start_idx < 0:
+                    start_idx = num_steps + start_idx
+                if end_idx < 0:
+                    end_idx = num_steps + end_idx
+                active_cfg = cfg_scale[start_idx : end_idx + 1] if 0 <= start_idx <= end_idx < num_steps else cfg_scale
+            else:
+                active_cfg = []
+            do_cfg = any(not math.isclose(value, 1.0) for value in active_cfg)
+        else:
+            do_cfg = not math.isclose(cfg_scale, 1.0)
+
         return build_denoise_metadata(
             getattr(self, "metadata", None),
             updates,
             positive_conditioning=self.positive_text_conditioning,
-            negative_conditioning=getattr(self, "negative_text_conditioning", None),
+            negative_conditioning=getattr(self, "negative_text_conditioning", None) if do_cfg else None,
         )
 
     @torch.no_grad()

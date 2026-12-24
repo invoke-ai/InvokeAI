@@ -1,5 +1,6 @@
 """LTX-2 denoise: joint video and audio sampling from one transformer."""
 
+import math
 from contextlib import nullcontext
 from typing import Any, Literal
 
@@ -400,7 +401,7 @@ class LTX2DenoiseInvocation(BaseInvocation, WithMetadata):
             )
         return context.tensors.load(self.video_conditioning.latents_name)
 
-    def _build_metadata(self) -> MetadataField:
+    def _build_metadata(self, *, used_negative_conditioning: bool | None = None) -> MetadataField:
         if (
             getattr(self, "video_conditioning", None) is not None
             and getattr(self, "keyframe_conditioning", None) is not None
@@ -445,11 +446,15 @@ class LTX2DenoiseInvocation(BaseInvocation, WithMetadata):
                 updates["ltx2_base_width"] = base_w
                 updates["ltx2_base_height"] = base_h
 
+        if used_negative_conditioning is None:
+            cfg_scale = getattr(self, "cfg_scale", 1.0)
+            audio_cfg_scale = getattr(self, "audio_cfg_scale", 1.0)
+            used_negative_conditioning = not (math.isclose(cfg_scale, 1.0) and math.isclose(audio_cfg_scale, 1.0))
         return build_denoise_metadata(
             getattr(self, "metadata", None),
             updates,
             positive_conditioning=self.positive_conditioning,
-            negative_conditioning=getattr(self, "negative_conditioning", None),
+            negative_conditioning=getattr(self, "negative_conditioning", None) if used_negative_conditioning else None,
         )
 
     @torch.no_grad()
@@ -704,5 +709,5 @@ class LTX2DenoiseInvocation(BaseInvocation, WithMetadata):
             width=self.width,
             height=self.height,
             num_frames=self.num_frames,
-            metadata=self._build_metadata(),
+            metadata=self._build_metadata(used_negative_conditioning=guidance.needs_negative_conditioning),
         )

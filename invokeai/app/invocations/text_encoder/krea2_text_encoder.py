@@ -17,6 +17,11 @@ from invokeai.app.invocations.fields import (
 from invokeai.app.invocations.metadata import extract_encoder_model, extract_loras_metadata
 from invokeai.app.invocations.model import Qwen3VLEncoderField
 from invokeai.app.invocations.primitives import Krea2ConditioningOutput
+from invokeai.app.invocations.text_encoder.lora_tracking import (
+    record_candidate_lora,
+    track_applied_loras,
+    track_patch_candidates,
+)
 from invokeai.app.services.shared.invocation_context import InvocationContext
 from invokeai.backend.krea2.text_encoding import (
     KREA2_MAX_REFERENCE_IMAGES,
@@ -96,7 +101,8 @@ class Krea2TextEncoderInvocation(BaseInvocation):
 
     @torch.no_grad()
     def invoke(self, context: InvocationContext) -> Krea2ConditioningOutput:
-        prompt_embeds, prompt_mask = self._encode(context)
+        with track_applied_loras() as applied_loras:
+            prompt_embeds, prompt_mask = self._encode(context)
         prompt_embeds = prompt_embeds.detach().to("cpu")
         prompt_mask = prompt_mask.detach().to("cpu") if prompt_mask is not None else None
 
@@ -110,7 +116,7 @@ class Krea2TextEncoderInvocation(BaseInvocation):
             ]
         )
         conditioning_name = context.conditioning.save(conditioning_data)
-        loras = extract_loras_metadata(getattr(self.qwen3_vl_encoder, "loras", None))
+        loras = extract_loras_metadata(applied_loras, target="text_encoder")
         return Krea2ConditioningOutput(
             conditioning=Krea2ConditioningField(
                 conditioning_name=conditioning_name,
@@ -189,17 +195,19 @@ class Krea2TextEncoderInvocation(BaseInvocation):
             # the LoRA in the warning. It is also VRAM-dependent: with the layers on CPU the patcher
             # picks the sidecar anyway, so the same graph would silently produce different images
             # under memory pressure.
-            exit_stack.enter_context(
-                LayerPatcher.apply_smart_model_patches(
-                    model=text_encoder,
-                    patches=self._lora_iterator(context),
-                    prefix=KREA2_LORA_QWEN3VL_PREFIX,
-                    dtype=TorchDevice.choose_bfloat16_safe_dtype(device),
-                    cached_weights=cached_weights,
-                    force_sidecar_patching=requires_sidecar_patching(text_encoder, text_encoder_format),
-                    suppress_warning_layers=_VISUAL_TOWER_LORA_LAYERS,
+            with track_patch_candidates() as on_patch_applied:
+                exit_stack.enter_context(
+                    LayerPatcher.apply_smart_model_patches(
+                        model=text_encoder,
+                        patches=self._lora_iterator(context),
+                        prefix=KREA2_LORA_QWEN3VL_PREFIX,
+                        dtype=TorchDevice.choose_bfloat16_safe_dtype(device),
+                        cached_weights=cached_weights,
+                        force_sidecar_patching=requires_sidecar_patching(text_encoder, text_encoder_format),
+                        suppress_warning_layers=_VISUAL_TOWER_LORA_LAYERS,
+                        on_patch_applied=on_patch_applied,
+                    )
                 )
-            )
 
             if text_tokenizer is not None:
                 prompt_embeds, prompt_mask, _ = encode_krea2_prompt(self.prompt, text_tokenizer, text_encoder)
@@ -226,4 +234,5 @@ class Krea2TextEncoderInvocation(BaseInvocation):
                 raise TypeError(
                     f"Expected ModelPatchRaw for LoRA '{lora.lora.key}', got {type(lora_info.model).__name__}."
                 )
+            record_candidate_lora(lora)
             yield (lora_info.model, lora.weight, lora_info.model_in_ram())

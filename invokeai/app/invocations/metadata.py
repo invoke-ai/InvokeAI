@@ -429,10 +429,13 @@ class MiniMaxH3ReferenceMetadataField(BaseModel):
 CORE_METADATA_VERSION = "1.6.0"
 
 
+_DENOISER_COMPONENT_TARGETS = (None, "transformer", "unet")
+
+
 def _serialize_lora_entry(
     lora_model: Any,
     weight: float,
-    target: Optional[Literal["high", "low", "both"]] = None,
+    target: Optional[Literal["high", "low", "both", "transformer", "unet", "text_encoder"]] = None,
     low_noise_weight: Optional[float] = None,
 ) -> dict[str, Any]:
     if isinstance(lora_model, ModelIdentifierField):
@@ -464,8 +467,15 @@ def _lora_dedup_key(lora: Any) -> Any:
 
 
 def serialize_lora_metadata(*lora_lists: Optional[Sequence[Any]]) -> list[dict[str, Any]]:
-    """Serialize and deduplicate LoRA field sequences into metadata dictionaries."""
+    """Serialize and deduplicate LoRA field sequences into metadata dictionaries.
+
+    When the same ``(model_key, weight)`` appears from both a denoiser (untargeted ``None``,
+    ``"transformer"``, or ``"unet"``) and a text encoder (``"text_encoder"``), collapse them to a
+    single untargeted entry (``target=None``). Wan expert targets (``"high"``, ``"low"``,
+    ``"both"``) keep their exact entries unchanged."""
     seen: set[tuple[Any, ...]] = set()
+    # Track first slot and seen component kinds for non-Wan (key, weight) pairs so denoiser + encoder collapse.
+    component_slots: dict[tuple[Any, Any], tuple[int, bool, bool]] = {}
     result: list[dict[str, Any]] = []
     for lora_list in lora_lists:
         if not lora_list:
@@ -474,23 +484,43 @@ def serialize_lora_metadata(*lora_lists: Optional[Sequence[Any]]) -> list[dict[s
             if isinstance(item, dict):
                 model_val = item.get("model")
                 weight = float(item.get("weight", 1.0))
-                key = _lora_dedup_key(model_val)
-                ident = (key, weight, item.get("target"), item.get("low_noise_weight"))
-                if ident in seen:
-                    continue
-                seen.add(ident)
-                result.append(item)
-                continue
-            model = getattr(item, "model", None) or getattr(item, "lora", None)
-            weight = getattr(item, "weight", 1.0)
-            key = _lora_dedup_key(model)
-            target = getattr(item, "target", None)
-            low_noise_weight = getattr(item, "low_noise_weight", None)
+                target = item.get("target")
+                low_noise_weight = item.get("low_noise_weight")
+                entry: dict[str, Any] = item
+            else:
+                model_val = getattr(item, "model", None) or getattr(item, "lora", None)
+                weight = float(getattr(item, "weight", 1.0))
+                target = getattr(item, "target", None)
+                low_noise_weight = getattr(item, "low_noise_weight", None)
+                entry = _serialize_lora_entry(model_val, weight, target=target, low_noise_weight=low_noise_weight)
+
+            key = _lora_dedup_key(model_val)
             ident = (key, weight, target, low_noise_weight)
             if ident in seen:
                 continue
             seen.add(ident)
-            result.append(_serialize_lora_entry(model, weight, target=target, low_noise_weight=low_noise_weight))
+
+            is_encoder = target == "text_encoder"
+            is_denoiser = target in _DENOISER_COMPONENT_TARGETS
+            if low_noise_weight is None and (is_encoder or is_denoiser):
+                pair_key = (key, weight)
+                existing_slot = component_slots.get(pair_key)
+                if existing_slot is not None:
+                    slot_idx, has_denoiser, has_encoder = existing_slot
+                    new_has_denoiser = has_denoiser or is_denoiser
+                    new_has_encoder = has_encoder or is_encoder
+                    if new_has_denoiser and new_has_encoder:
+                        if not (has_denoiser and has_encoder):
+                            collapsed = dict(result[slot_idx])
+                            collapsed.pop("target", None)
+                            result[slot_idx] = collapsed
+                        component_slots[pair_key] = (slot_idx, True, True)
+                        continue
+                    component_slots[pair_key] = (slot_idx, new_has_denoiser, new_has_encoder)
+                else:
+                    component_slots[pair_key] = (len(result), is_denoiser, is_encoder)
+
+            result.append(entry)
     return result
 
 
@@ -778,7 +808,11 @@ def extract_standalone_encoder_and_source(
     return standalone, source
 
 
-def extract_loras_metadata(loras: Any) -> Optional[list[LoRAMetadataField]]:
+def extract_loras_metadata(
+    loras: Any,
+    *,
+    target: Optional[Literal["high", "low", "both", "transformer", "unet", "text_encoder"]] = None,
+) -> Optional[list[LoRAMetadataField]]:
     """Safely extract LoRAMetadataField list, tolerating mock lora strings/objects from tests."""
     if not loras:
         return None
@@ -787,10 +821,12 @@ def extract_loras_metadata(loras: Any) -> Optional[list[LoRAMetadataField]]:
         model = getattr(item, "lora", None)
         weight = getattr(item, "weight", 1.0)
         if isinstance(model, ModelIdentifierField):
-            res.append(LoRAMetadataField(model=model, weight=weight))
+            res.append(LoRAMetadataField(model=model, weight=weight, target=target))
         elif isinstance(model, dict) and "key" in model:
             try:
-                res.append(LoRAMetadataField(model=ModelIdentifierField.model_validate(model), weight=weight))
+                res.append(
+                    LoRAMetadataField(model=ModelIdentifierField.model_validate(model), weight=weight, target=target)
+                )
             except Exception:
                 pass
     return res or None
@@ -918,8 +954,9 @@ def extract_conditioning_metadata(
             if val is not None and attr not in updates:
                 updates[attr] = unwrap_metadata_value(val, label=attr)
 
-    # Modifier Parameters
-    for item in (*pos_list, *neg_list):
+    # Modifier Parameters (global only — masked regional conditionings must not leak into global settings)
+    unmasked_pos = [item for item in pos_list if _get(item, "mask") is None]
+    for item in unmasked_pos:
         cls_name = type(item).__name__
         has_krea_attrs = (
             "Krea2" in cls_name
@@ -936,6 +973,7 @@ def extract_conditioning_metadata(
                 "seed_variance_enabled",
                 "seed_variance_strength",
                 "seed_variance_randomize_percent",
+                "seed_variance_seed",
             )
             for k in krea_fields:
                 val = _get(item, k)
@@ -946,6 +984,7 @@ def extract_conditioning_metadata(
                 "seed_variance_enabled",
                 "seed_variance_strength",
                 "seed_variance_randomize_percent",
+                "seed_variance_seed",
             )
             for k in z_fields:
                 val = _get(item, k)
@@ -1059,14 +1098,24 @@ def build_denoise_metadata(
     ):
         md["positive_prompt"] = existing_pos_prompt
 
-    # Clear stale regional and multi-prompt collections when switching to single-prompt / non-regional
+    # Clear stale regional, multi-prompt, and compiled-caption fields when switching to plain/non-regional
     if "positive_prompt" in merged_updates:
         if "positive_prompts" not in merged_updates:
             md.pop("positive_prompts", None)
         if "regions" not in merged_updates:
             md.pop("regions", None)
+        for caption_key in ("flux3_caption", "moss_image_layout_prompt", "ideogram4_caption"):
+            if caption_key not in merged_updates:
+                md.pop(caption_key, None)
     if "negative_prompt" in merged_updates and "negative_prompts" not in merged_updates:
         md.pop("negative_prompts", None)
+
+    # Omit redundant seed-variance seeds when they equal the denoise seed so standard Generate records stay clean.
+    denoise_seed = md.get("seed")
+    if denoise_seed is not None:
+        for var_seed_key in ("krea2_seed_variance_seed", "z_image_seed_variance_seed"):
+            if var_seed_key in merged_updates and md.get(var_seed_key) == denoise_seed:
+                md.pop(var_seed_key, None)
 
     # Denoise execution lists must be authoritative to the executing denoise node.
     authoritative_lists = ("loras", "controlnets", "t2iAdapters", "ref_images")
@@ -1088,7 +1137,7 @@ def build_denoise_metadata(
     title="Core Metadata",
     tags=["metadata"],
     category="metadata",
-    version="2.12.0",
+    version="2.13.0",
     classification=Classification.Internal,
 )
 class CoreMetadataInvocation(BaseInvocation):
@@ -1323,6 +1372,16 @@ class CoreMetadataInvocation(BaseInvocation):
     refiner_start: Optional[float] = InputField(
         default=None,
         description="The start value used for refiner denoising",
+    )
+
+    # Independent seed variance seeds (omitted when equal to generation seed)
+    krea2_seed_variance_seed: Optional[int] = InputField(
+        default=None,
+        description="Independent seed used for Krea-2 seed variance noise, when it differs from the generation seed.",
+    )
+    z_image_seed_variance_seed: Optional[int] = InputField(
+        default=None,
+        description="Independent seed used for Z-Image seed variance noise, when it differs from the generation seed.",
     )
 
     def invoke(self, context: InvocationContext) -> MetadataOutput:

@@ -4058,3 +4058,587 @@ def test_denoise_sdxl_refiner_preserves_base_collections_and_prefixes_without_ba
     assert "regions" not in prompt_only_result
     assert prompt_only_result["refiner_model"] == refiner_model
     assert prompt_only_result["refiner_positive_style_prompt"] == "refiner style"
+
+
+def test_lora_component_targeting_preserves_encoder_only_and_collapses_both() -> None:
+    """Encoder-only LoRAs keep target='text_encoder'; encoder+denoiser collapses to untargeted."""
+    from invokeai.app.invocations.fields import QwenImageConditioningField
+    from invokeai.app.invocations.metadata import extract_loras_metadata
+
+    tf_model = ModelIdentifierField(
+        key="qwen-tf", hash="h-tf", name="Qwen TF", base=BaseModelType.QwenImage, type=ModelType.Main
+    )
+    lora_id = ModelIdentifierField(
+        key="qwen-lora", hash="h-l", name="Qwen LoRA", base=BaseModelType.QwenImage, type=ModelType.LoRA
+    )
+    encoder_loras = extract_loras_metadata([LoRAField(lora=lora_id, weight=0.8)], target="text_encoder")
+    assert encoder_loras is not None
+    assert encoder_loras[0].target == "text_encoder"
+
+    pos = QwenImageConditioningField(conditioning_name="q-pos", prompt="cat", loras=encoder_loras)
+
+    enc_only_md = (
+        QwenImageDenoiseInvocation.model_construct(
+            transformer=TransformerField(transformer=tf_model, loras=[]),
+            positive_conditioning=pos,
+            vae=None,
+            control=None,
+            width=512,
+            height=512,
+            steps=8,
+            cfg_scale=4.0,
+            shift=None,
+            denoising_start=0.0,
+            denoising_end=1.0,
+            seed=1,
+        )
+        ._build_metadata()
+        .root
+    )
+    assert enc_only_md["loras"] == [
+        {"model": lora_id.model_dump(exclude_none=True), "weight": 0.8, "target": "text_encoder"}
+    ]
+
+    both_md = (
+        QwenImageDenoiseInvocation.model_construct(
+            transformer=TransformerField(transformer=tf_model, loras=[LoRAField(lora=lora_id, weight=0.8)]),
+            positive_conditioning=pos,
+            vae=None,
+            control=None,
+            width=512,
+            height=512,
+            steps=8,
+            cfg_scale=4.0,
+            shift=None,
+            denoising_start=0.0,
+            denoising_end=1.0,
+            seed=1,
+        )
+        ._build_metadata()
+        .root
+    )
+    assert both_md["loras"] == [{"model": lora_id.model_dump(exclude_none=True), "weight": 0.8}]
+    assert enc_only_md["loras"] != both_md["loras"]
+
+    # Explicit transformer/unet target collapses with text_encoder without mutating caller dicts.
+    enc_dict = {"model": lora_id.model_dump(exclude_none=True), "weight": 0.8, "target": "text_encoder"}
+    tf_dict = {"model": lora_id.model_dump(exclude_none=True), "weight": 0.8, "target": "transformer"}
+    unet_dict = {"model": lora_id.model_dump(exclude_none=True), "weight": 0.8, "target": "unet"}
+    assert serialize_lora_metadata([tf_dict], [enc_dict]) == [
+        {"model": lora_id.model_dump(exclude_none=True), "weight": 0.8}
+    ]
+    assert serialize_lora_metadata([enc_dict], [unet_dict]) == [
+        {"model": lora_id.model_dump(exclude_none=True), "weight": 0.8}
+    ]
+    assert enc_dict["target"] == "text_encoder"
+    assert tf_dict["target"] == "transformer"
+    assert unet_dict["target"] == "unet"
+
+    # Denoiser-only explicit target and duplicate encoder entries are preserved.
+    assert serialize_lora_metadata([tf_dict], []) == [tf_dict]
+    assert serialize_lora_metadata([enc_dict], [dict(enc_dict)]) == [enc_dict]
+
+    # Wan dual-expert entries remain untouched alongside text_encoder entries.
+    wan_high = {"model": lora_id.model_dump(exclude_none=True), "weight": 0.8, "target": "high"}
+    wan_merged = serialize_lora_metadata([wan_high], [enc_dict])
+    assert len(wan_merged) == 2
+    assert wan_merged[0]["target"] == "high"
+    assert wan_merged[1]["target"] == "text_encoder"
+
+
+def test_cfg_1_omits_negative_conditioning_metadata() -> None:
+    """At CFG 1.0, negative conditioning prompt/LoRA/variance must not be recorded on CFG-gated denoisers."""
+    from invokeai.app.invocations.fields import (
+        AnimaConditioningField,
+        ErnieImageConditioningField,
+        Flux3ConditioningField,
+        Krea2ConditioningField,
+        LoRAMetadataField,
+        LTX2ConditioningField,
+        MossImageConditioningField,
+        QwenImageConditioningField,
+        SD3ConditioningField,
+        WanConditioningField,
+        ZImageConditioningField,
+    )
+
+    lora_id = ModelIdentifierField(
+        key="neg-lora", hash="h-neg", name="Neg LoRA", base=BaseModelType.QwenImage, type=ModelType.LoRA
+    )
+    neg_lora = LoRAMetadataField(model=lora_id, weight=0.7, target="text_encoder")
+    tf_id = ModelIdentifierField(key="tf", hash="h-tf", name="TF", base=BaseModelType.QwenImage, type=ModelType.Main)
+
+    # Qwen Image: CFG 1.0 vs 4.0 with negative-only LoRA
+    q_pos = QwenImageConditioningField(conditioning_name="q-p", prompt="pos qwen")
+    q_neg = QwenImageConditioningField(conditioning_name="q-n", prompt="neg qwen", loras=[neg_lora])
+    q_cfg1 = (
+        QwenImageDenoiseInvocation.model_construct(
+            transformer=TransformerField(transformer=tf_id, loras=[]),
+            positive_conditioning=q_pos,
+            negative_conditioning=q_neg,
+            vae=None,
+            control=None,
+            width=512,
+            height=512,
+            steps=8,
+            cfg_scale=1.0,
+            shift=None,
+            denoising_start=0.0,
+            denoising_end=1.0,
+            seed=1,
+        )
+        ._build_metadata()
+        .root
+    )
+    q_cfg4 = (
+        QwenImageDenoiseInvocation.model_construct(
+            transformer=TransformerField(transformer=tf_id, loras=[]),
+            positive_conditioning=q_pos,
+            negative_conditioning=q_neg,
+            vae=None,
+            control=None,
+            width=512,
+            height=512,
+            steps=8,
+            cfg_scale=4.0,
+            shift=None,
+            denoising_start=0.0,
+            denoising_end=1.0,
+            seed=1,
+        )
+        ._build_metadata()
+        .root
+    )
+    assert "negative_prompt" not in q_cfg1
+    assert q_cfg1["loras"] == []
+    assert q_cfg4["negative_prompt"] == "neg qwen"
+    assert q_cfg4["loras"] == [
+        {"model": lora_id.model_dump(exclude_none=True), "weight": 0.7, "target": "text_encoder"}
+    ]
+
+    # Z-Image: CFG 1.0 vs 4.0 with negative-only seed variance
+    z_pos = ZImageConditioningField(conditioning_name="z-p", prompt="pos z")
+    z_neg = ZImageConditioningField(
+        conditioning_name="z-n",
+        prompt="neg z",
+        seed_variance_enabled=True,
+        seed_variance_strength=0.5,
+        seed_variance_randomize_percent=25.0,
+        seed_variance_seed=19,
+    )
+    z_cfg1 = (
+        ZImageDenoiseInvocation.model_construct(
+            transformer=TransformerField(transformer=tf_id, loras=[]),
+            positive_conditioning=z_pos,
+            negative_conditioning=z_neg,
+            vae=None,
+            control=None,
+            noise=None,
+            latents=None,
+            width=512,
+            height=512,
+            steps=8,
+            guidance_scale=1.0,
+            shift=None,
+            scheduler="euler",
+            denoising_start=0.0,
+            denoising_end=1.0,
+            add_noise=True,
+            seed=1,
+        )
+        ._build_metadata()
+        .root
+    )
+    z_cfg4 = (
+        ZImageDenoiseInvocation.model_construct(
+            transformer=TransformerField(transformer=tf_id, loras=[]),
+            positive_conditioning=z_pos,
+            negative_conditioning=z_neg,
+            vae=None,
+            control=None,
+            noise=None,
+            latents=None,
+            width=512,
+            height=512,
+            steps=8,
+            guidance_scale=4.0,
+            shift=None,
+            scheduler="euler",
+            denoising_start=0.0,
+            denoising_end=1.0,
+            add_noise=True,
+            seed=1,
+        )
+        ._build_metadata()
+        .root
+    )
+    assert "negative_prompt" not in z_cfg1
+    assert "z_image_seed_variance_enabled" not in z_cfg1
+    assert z_cfg4["negative_prompt"] == "neg z"
+    assert "z_image_seed_variance_enabled" not in z_cfg4
+
+    # Other CFG-gated denoisers at CFG 1.0 vs active CFG
+    other_cases = [
+        (
+            AnimaDenoiseInvocation.model_construct(
+                transformer=TransformerField(transformer=tf_id, loras=[]),
+                positive_conditioning=AnimaConditioningField(conditioning_name="p", prompt="pos"),
+                negative_conditioning=AnimaConditioningField(conditioning_name="n", prompt="neg", loras=[neg_lora]),
+                control_lllite=None,
+                noise=None,
+                latents=None,
+                width=512,
+                height=512,
+                steps=8,
+                guidance_scale=1.0,
+                scheduler="euler",
+                denoising_start=0.0,
+                denoising_end=1.0,
+                add_noise=True,
+                seed=1,
+            ),
+            False,
+        ),
+        (
+            ErnieImageDenoiseInvocation.model_construct(
+                transformer=TransformerField(transformer=tf_id, loras=[]),
+                positive_conditioning=ErnieImageConditioningField(conditioning_name="p", prompt="pos"),
+                negative_conditioning=ErnieImageConditioningField(conditioning_name="n", prompt="neg"),
+                latents=None,
+                width=512,
+                height=512,
+                steps=8,
+                guidance_scale=1.0,
+                scheduler="euler",
+                denoising_start=0.0,
+                denoising_end=1.0,
+                add_noise=True,
+                seed=1,
+            ),
+            False,
+        ),
+        (
+            Flux3DenoiseInvocation.model_construct(
+                transformer=TransformerField(transformer=tf_id, loras=[]),
+                vae=VAEField(vae=tf_id),
+                positive_conditioning=Flux3ConditioningField(conditioning_name="p", prompt="pos"),
+                negative_conditioning=Flux3ConditioningField(conditioning_name="n", prompt="neg", loras=[neg_lora]),
+                width=512,
+                height=512,
+                steps=8,
+                cfg_scale=1.0,
+                denoising_start=0.0,
+                denoising_end=1.0,
+                add_noise=True,
+                seed=1,
+            ),
+            False,
+        ),
+        (
+            Krea2DenoiseInvocation.model_construct(
+                transformer=TransformerField(transformer=tf_id, loras=[]),
+                positive_conditioning=Krea2ConditioningField(conditioning_name="p", prompt="pos"),
+                negative_conditioning=Krea2ConditioningField(conditioning_name="n", prompt="neg", loras=[neg_lora]),
+                width=512,
+                height=512,
+                steps=4,
+                cfg_scale=[1.0, 1.0, 4.0, 4.0],
+                denoising_start=0.0,
+                denoising_end=0.5,
+                seed=1,
+            ),
+            False,
+        ),
+        (
+            MossImageDenoiseInvocation.model_construct(
+                transformer=TransformerField(transformer=tf_id, loras=[]),
+                positive_conditioning=MossImageConditioningField(conditioning_name="p", prompt="pos"),
+                negative_conditioning=MossImageConditioningField(conditioning_name="n", prompt="neg"),
+                width=512,
+                height=512,
+                steps=8,
+                cfg_scale=1.0,
+                denoising_start=0.0,
+                denoising_end=1.0,
+                seed=1,
+                uncond_skip_layers=[],
+            ),
+            False,
+        ),
+        (
+            SD3DenoiseInvocation.model_construct(
+                transformer=TransformerField(transformer=tf_id, loras=[]),
+                positive_conditioning=SD3ConditioningField(conditioning_name="p", prompt="pos"),
+                negative_conditioning=SD3ConditioningField(conditioning_name="n", prompt="neg", loras=[neg_lora]),
+                noise=None,
+                latents=None,
+                width=512,
+                height=512,
+                steps=8,
+                cfg_scale=1.0,
+                denoising_start=0.0,
+                denoising_end=1.0,
+                seed=1,
+            ),
+            False,
+        ),
+        (
+            WanDenoiseInvocation.model_construct(
+                transformer=WanTransformerField(transformer=tf_id, loras=[]),
+                positive_conditioning=WanConditioningField(conditioning_name="p", prompt="pos"),
+                negative_conditioning=WanConditioningField(conditioning_name="n", prompt="neg"),
+                width=512,
+                height=512,
+                steps=8,
+                guidance_scale=1.0,
+                guidance_scale_low_noise=None,
+                denoising_start=0.0,
+                denoising_end=1.0,
+                add_noise=True,
+                seed=1,
+            ),
+            False,
+        ),
+        (
+            WanVideoDenoiseInvocation.model_construct(
+                transformer=WanTransformerField(transformer=tf_id, loras=[]),
+                positive_conditioning=WanConditioningField(conditioning_name="p", prompt="pos"),
+                negative_conditioning=WanConditioningField(conditioning_name="n", prompt="neg"),
+                width=512,
+                height=512,
+                num_frames=5,
+                steps=8,
+                guidance_scale=1.0,
+                guidance_scale_low_noise=None,
+                seed=1,
+            ),
+            False,
+        ),
+    ]
+    for node, expect_neg in other_cases:
+        md = node._build_metadata().root
+        assert ("negative_prompt" in md) is expect_neg, f"Unexpected negative_prompt on {type(node).__name__}: {md}"
+        if "loras" in md:
+            assert md["loras"] == [], f"Unexpected negative LoRA on {type(node).__name__}: {md}"
+
+    # LTX-2: distilled override (used_negative_conditioning=False) drops negative even when cfg_scale > 1.0
+    ltx_node = LTX2DenoiseInvocation.model_construct(
+        transformer=LTX2TransformerField(transformer=tf_id, loras=[]),
+        positive_conditioning=LTX2ConditioningField(conditioning_name="p", prompt="pos"),
+        negative_conditioning=LTX2ConditioningField(conditioning_name="n", prompt="neg"),
+        latents=None,
+        width=512,
+        height=512,
+        num_frames=9,
+        fps=24.0,
+        steps=8,
+        cfg_scale=3.0,
+        audio_cfg_scale=3.0,
+        stg_scale=0.0,
+        modality_scale=1.0,
+        guidance_rescale=0.0,
+        schedule="distilled",
+        seed=1,
+    )
+    assert "negative_prompt" not in ltx_node._build_metadata(used_negative_conditioning=False).root
+    assert ltx_node._build_metadata(used_negative_conditioning=True).root["negative_prompt"] == "neg"
+
+    # LTX-2 direct call with both video & audio CFG at 1.0 also drops negative
+    ltx_cfg1 = LTX2DenoiseInvocation.model_construct(
+        transformer=LTX2TransformerField(transformer=tf_id, loras=[]),
+        positive_conditioning=LTX2ConditioningField(conditioning_name="p", prompt="pos"),
+        negative_conditioning=LTX2ConditioningField(conditioning_name="n", prompt="neg"),
+        latents=None,
+        width=512,
+        height=512,
+        num_frames=9,
+        fps=24.0,
+        steps=8,
+        cfg_scale=1.0,
+        audio_cfg_scale=1.0,
+        stg_scale=0.0,
+        modality_scale=1.0,
+        guidance_rescale=0.0,
+        schedule="dev",
+        seed=1,
+    )
+    assert "negative_prompt" not in ltx_cfg1._build_metadata().root
+
+    # Qwen-Image-2.1, FLUX, and FLUX.2: CFG 1.0 omits negative conditioning, CFG 4.0 keeps it.
+    from invokeai.app.invocations.fields import FluxConditioningField, QwenImage21ConditioningField
+
+    q21_pos = QwenImage21ConditioningField(conditioning_name="q21-p", prompt="pos q21")
+    q21_neg = QwenImage21ConditioningField(conditioning_name="q21-n", prompt="neg q21")
+    for cfg, expect_neg in ((1.0, False), (4.0, True)):
+        md = (
+            QwenImage21DenoiseInvocation.model_construct(
+                transformer=TransformerField(transformer=tf_id, loras=[]),
+                positive_conditioning=q21_pos,
+                negative_conditioning=q21_neg,
+                width=512,
+                height=512,
+                steps=8,
+                cfg_scale=cfg,
+                denoising_start=0.0,
+                denoising_end=1.0,
+                seed=1,
+            )
+            ._build_metadata()
+            .root
+        )
+        assert ("negative_prompt" in md) is expect_neg
+        if expect_neg:
+            assert md["negative_prompt"] == "neg q21"
+
+    flux_pos = FluxConditioningField(conditioning_name="f-p", prompt="pos flux")
+    flux_neg = FluxConditioningField(conditioning_name="f-n", prompt="neg flux", loras=[neg_lora])
+    for cfg, expect_neg in ((1.0, False), (4.0, True)):
+        f_md = (
+            FluxDenoiseInvocation.model_construct(
+                transformer=TransformerField(transformer=tf_id, loras=[]),
+                positive_text_conditioning=flux_pos,
+                negative_text_conditioning=flux_neg,
+                control=None,
+                ip_adapter=None,
+                noise=None,
+                latents=None,
+                width=512,
+                height=512,
+                num_steps=8,
+                scheduler="euler",
+                guidance=3.5,
+                cfg_scale=cfg,
+                cfg_scale_start_step=0,
+                cfg_scale_end_step=-1,
+                denoising_start=0.0,
+                denoising_end=1.0,
+                add_noise=True,
+                seed=1,
+                dype_preset="off",
+                dype_scale=None,
+                dype_exponent=None,
+            )
+            ._build_metadata()
+            .root
+        )
+        assert ("negative_prompt" in f_md) is expect_neg
+        assert len(f_md["loras"]) == (1 if expect_neg else 0)
+
+        f2_md = (
+            Flux2DenoiseInvocation.model_construct(
+                transformer=TransformerField(transformer=tf_id, loras=[]),
+                positive_text_conditioning=flux_pos,
+                negative_text_conditioning=flux_neg,
+                vae=None,
+                control=None,
+                noise=None,
+                latents=None,
+                width=512,
+                height=512,
+                num_steps=8,
+                scheduler="euler",
+                guidance=3.5,
+                cfg_scale=cfg,
+                denoising_start=0.0,
+                denoising_end=1.0,
+                add_noise=True,
+                seed=1,
+            )
+            ._build_metadata()
+            .root
+        )
+        assert ("negative_prompt" in f2_md) is expect_neg
+        assert len(f2_md["loras"]) == (1 if expect_neg else 0)
+
+    # FLUX list cfg_scale clipped outside [cfg_scale_start_step, cfg_scale_end_step] omits negative conditioning.
+    f_clipped_md = (
+        FluxDenoiseInvocation.model_construct(
+            transformer=TransformerField(transformer=tf_id, loras=[]),
+            positive_text_conditioning=flux_pos,
+            negative_text_conditioning=flux_neg,
+            control=None,
+            ip_adapter=None,
+            noise=None,
+            latents=None,
+            width=512,
+            height=512,
+            num_steps=4,
+            scheduler="euler",
+            guidance=3.5,
+            cfg_scale=[1.0, 1.0, 4.0, 4.0],
+            cfg_scale_start_step=0,
+            cfg_scale_end_step=1,
+            denoising_start=0.0,
+            denoising_end=1.0,
+            add_noise=True,
+            seed=1,
+            dype_preset="off",
+            dype_scale=None,
+            dype_exponent=None,
+        )
+        ._build_metadata()
+        .root
+    )
+    assert "negative_prompt" not in f_clipped_md
+    assert f_clipped_md["loras"] == []
+
+    # Qwen-Image-2.1 and SD3: clipped per-step lists obey runtime used_negative_conditioning override.
+    q21_clipped = QwenImage21DenoiseInvocation.model_construct(
+        transformer=TransformerField(transformer=tf_id, loras=[]),
+        positive_conditioning=q21_pos,
+        negative_conditioning=q21_neg,
+        width=512,
+        height=512,
+        steps=4,
+        cfg_scale=[1.0, 1.0, 4.0, 4.0],
+        denoising_start=0.0,
+        denoising_end=0.5,
+        seed=1,
+    )
+    assert "negative_prompt" not in q21_clipped._build_metadata(used_negative_conditioning=False).root
+    assert q21_clipped._build_metadata(used_negative_conditioning=True).root["negative_prompt"] == "neg q21"
+
+    sd3_clipped = SD3DenoiseInvocation.model_construct(
+        transformer=TransformerField(transformer=tf_id, loras=[]),
+        positive_conditioning=SD3ConditioningField(conditioning_name="p", prompt="pos"),
+        negative_conditioning=SD3ConditioningField(conditioning_name="n", prompt="neg", loras=[neg_lora]),
+        noise=None,
+        latents=None,
+        width=512,
+        height=512,
+        steps=4,
+        cfg_scale=[1.0, 1.0, 4.0, 4.0],
+        denoising_start=0.0,
+        denoising_end=0.5,
+        seed=1,
+    )
+    sd3_off = sd3_clipped._build_metadata(used_negative_conditioning=False).root
+    sd3_on = sd3_clipped._build_metadata(used_negative_conditioning=True).root
+    assert "negative_prompt" not in sd3_off
+    assert sd3_off["loras"] == []
+    assert sd3_on["negative_prompt"] == "neg"
+    assert len(sd3_on["loras"]) == 1
+
+
+def test_build_denoise_metadata_clears_stale_compiled_captions() -> None:
+    """Switching from compiled caption metadata to plain conditioning must drop stale captions."""
+    existing = MetadataField.model_validate(
+        {
+            "positive_prompt": "old prompt",
+            "flux3_caption": "compiled flux3 caption",
+            "moss_image_layout_prompt": '{"layout": true}',
+            "ideogram4_caption": '{"caption": "old"}',
+        }
+    )
+    plain_md = build_denoise_metadata(existing, {"positive_prompt": "fresh plain prompt"}).root
+    assert plain_md["positive_prompt"] == "fresh plain prompt"
+    for key in ("flux3_caption", "moss_image_layout_prompt", "ideogram4_caption"):
+        assert key not in plain_md
+
+    # When a new compiled caption is emitted, only the other stale captions are cleared.
+    new_flux3_md = build_denoise_metadata(
+        existing, {"positive_prompt": "new prompt", "flux3_caption": "new flux3 caption"}
+    ).root
+    assert new_flux3_md["flux3_caption"] == "new flux3 caption"
+    assert "moss_image_layout_prompt" not in new_flux3_md
+    assert "ideogram4_caption" not in new_flux3_md

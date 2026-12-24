@@ -35,6 +35,11 @@ from invokeai.app.invocations.fields import (
 from invokeai.app.invocations.metadata import extract_encoder_model, extract_loras_metadata
 from invokeai.app.invocations.model import Qwen3EncoderField, Qwen35EncoderField
 from invokeai.app.invocations.primitives import AnimaConditioningOutput
+from invokeai.app.invocations.text_encoder.lora_tracking import (
+    record_candidate_lora,
+    track_applied_loras,
+    track_patch_candidates,
+)
 from invokeai.app.services.shared.invocation_context import InvocationContext
 from invokeai.backend.anima.semantic_connector import QWEN35_LAYER_INDICES
 from invokeai.backend.patches.layer_patcher import LayerPatcher, PatchSpec
@@ -98,7 +103,8 @@ class AnimaTextEncoderInvocation(BaseInvocation):
 
     @torch.no_grad()
     def invoke(self, context: InvocationContext) -> AnimaConditioningOutput:
-        qwen3_embeds, t5xxl_ids, t5xxl_weights = self._encode_prompt(context)
+        with track_applied_loras() as applied_loras:
+            qwen3_embeds, t5xxl_ids, t5xxl_weights = self._encode_prompt(context)
         qwen35_states, qwen35_mask = self._encode_qwen3_5(context) if self.qwen3_5_encoder else (None, None)
 
         # Move to CPU for storage
@@ -118,7 +124,7 @@ class AnimaTextEncoderInvocation(BaseInvocation):
             ]
         )
         conditioning_name = context.conditioning.save(conditioning_data)
-        loras = extract_loras_metadata(getattr(self.qwen3_encoder, "loras", None))
+        loras = extract_loras_metadata(applied_loras, target="text_encoder")
         return AnimaConditioningOutput(
             conditioning=AnimaConditioningField(
                 conditioning_name=conditioning_name,
@@ -168,17 +174,19 @@ class AnimaTextEncoderInvocation(BaseInvocation):
 
             # Apply LoRA models to the text encoder
             lora_dtype = TorchDevice.choose_anima_inference_dtype(device)
-            exit_stack.enter_context(
-                LayerPatcher.apply_smart_model_patches(
-                    model=text_encoder,
-                    patches=self._lora_iterator(context),
-                    prefix=ANIMA_LORA_QWEN3_PREFIX,
-                    dtype=lora_dtype,
-                    # Quantized weights (packed nvfp4 Linears, GGUF, SDNQ) cannot take a direct patch, so
-                    # their LoRAs ride as sidecars.
-                    force_sidecar_patching=requires_sidecar_patching(text_encoder, text_encoder_format),
+            with track_patch_candidates() as on_patch_applied:
+                exit_stack.enter_context(
+                    LayerPatcher.apply_smart_model_patches(
+                        model=text_encoder,
+                        patches=self._lora_iterator(context),
+                        prefix=ANIMA_LORA_QWEN3_PREFIX,
+                        dtype=lora_dtype,
+                        # Quantized weights (packed nvfp4 Linears, GGUF, SDNQ) cannot take a direct patch, so
+                        # their LoRAs ride as sidecars.
+                        force_sidecar_patching=requires_sidecar_patching(text_encoder, text_encoder_format),
+                        on_patch_applied=on_patch_applied,
+                    )
                 )
-            )
 
             if not isinstance(text_encoder, PreTrainedModel):
                 raise TypeError(f"Expected PreTrainedModel for text encoder, got {type(text_encoder).__name__}.")
@@ -300,4 +308,5 @@ class AnimaTextEncoderInvocation(BaseInvocation):
                     f"Expected ModelPatchRaw for LoRA '{lora.lora.key}', got {type(lora_info.model).__name__}. "
                     "The LoRA model may be corrupted or incompatible."
                 )
+            record_candidate_lora(lora)
             yield (lora_info.model, lora.weight, lora_info.model_in_ram())

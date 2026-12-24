@@ -20,6 +20,11 @@ from invokeai.app.invocations.fields import (
 from invokeai.app.invocations.metadata import extract_encoder_model, extract_loras_metadata
 from invokeai.app.invocations.model import CLIPField, T5EncoderField
 from invokeai.app.invocations.primitives import SD3ConditioningOutput
+from invokeai.app.invocations.text_encoder.lora_tracking import (
+    record_candidate_lora,
+    track_applied_loras,
+    track_patch_candidates,
+)
 from invokeai.app.services.shared.invocation_context import InvocationContext
 from invokeai.backend.model_manager.taxonomy import ModelFormat
 from invokeai.backend.patches.layer_patcher import LayerPatcher, PatchSpec
@@ -70,8 +75,13 @@ class Sd3TextEncoderInvocation(BaseInvocation):
         # Note: The text encoding model are run in separate functions to ensure that all model references are locally
         # scoped. This ensures that earlier models can be freed and gc'd before loading later models (if necessary).
 
-        clip_l_embeddings, clip_l_pooled_embeddings = self._clip_encode(context, self.clip_l, SD3_LORA_CLIP_L_PREFIX)
-        clip_g_embeddings, clip_g_pooled_embeddings = self._clip_encode(context, self.clip_g, SD3_LORA_CLIP_G_PREFIX)
+        with track_applied_loras() as applied_loras:
+            clip_l_embeddings, clip_l_pooled_embeddings = self._clip_encode(
+                context, self.clip_l, SD3_LORA_CLIP_L_PREFIX
+            )
+            clip_g_embeddings, clip_g_pooled_embeddings = self._clip_encode(
+                context, self.clip_g, SD3_LORA_CLIP_G_PREFIX
+            )
 
         t5_embeddings: torch.Tensor | None = None
         if self.t5_encoder is not None:
@@ -99,8 +109,7 @@ class Sd3TextEncoderInvocation(BaseInvocation):
         )
 
         conditioning_name = context.conditioning.save(conditioning_data)
-        all_loras = list(getattr(self.clip_l, "loras", []) or []) + list(getattr(self.clip_g, "loras", []) or [])
-        loras = extract_loras_metadata(all_loras)
+        loras = extract_loras_metadata(applied_loras, target="text_encoder")
         return SD3ConditioningOutput(
             conditioning=SD3ConditioningField(
                 conditioning_name=conditioning_name,
@@ -187,15 +196,17 @@ class Sd3TextEncoderInvocation(BaseInvocation):
             # Note: We apply the LoRA after the transformer has been moved to its target device for faster patching.
             if clip_text_encoder_config.format in [ModelFormat.Diffusers, ModelFormat.Checkpoint]:
                 # The model is non-quantized, so we can apply the LoRA weights directly into the model.
-                exit_stack.enter_context(
-                    LayerPatcher.apply_smart_model_patches(
-                        model=clip_text_encoder,
-                        patches=self._clip_lora_iterator(context, clip_model),
-                        prefix=lora_prefix,
-                        dtype=clip_text_encoder.dtype,
-                        cached_weights=cached_weights,
+                with track_patch_candidates() as on_patch_applied:
+                    exit_stack.enter_context(
+                        LayerPatcher.apply_smart_model_patches(
+                            model=clip_text_encoder,
+                            patches=self._clip_lora_iterator(context, clip_model),
+                            prefix=lora_prefix,
+                            dtype=clip_text_encoder.dtype,
+                            cached_weights=cached_weights,
+                            on_patch_applied=on_patch_applied,
+                        )
                     )
-                )
             else:
                 # There are currently no supported CLIP quantized models. Add support here if needed.
                 raise ValueError(f"Unsupported model format: {clip_text_encoder_config.format}")
@@ -237,4 +248,5 @@ class Sd3TextEncoderInvocation(BaseInvocation):
         for lora in clip_model.loras:
             lora_info = context.models.load(lora.lora)
             assert isinstance(lora_info.model, ModelPatchRaw)
+            record_candidate_lora(lora)
             yield (lora_info.model, lora.weight, lora_info.model_in_ram())

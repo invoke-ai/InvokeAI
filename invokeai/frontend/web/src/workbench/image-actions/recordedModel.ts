@@ -127,7 +127,11 @@ export interface ParsedMetadataLoraTarget {
   target?: WanLoraTarget;
 }
 
-/** Read optional Wan expert target and differing low-noise weight from a metadata `loras` entry. */
+/**
+ * Read optional Wan dual-expert target and differing low-noise weight from a metadata `loras` entry.
+ * Component-level targets (`'transformer' | 'unet' | 'text_encoder'`) are intentionally ignored here so they are
+ * never confused with Wan high/low-noise expert targets.
+ */
 export const readMetadataLoraTarget = (entry: Record<string, unknown>, weight: number): ParsedMetadataLoraTarget => {
   const target = isWanLoraTarget(entry.target) ? entry.target : undefined;
   const lowNoiseWeight =

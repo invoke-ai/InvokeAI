@@ -54,7 +54,7 @@ class LTX2LoRACollectionLoaderOutput(BaseInvocationOutput):
     title="Apply LoRA - LTX-2",
     tags=["lora", "model", "ltx", "ltx2"],
     category="model",
-    version="1.0.0",
+    version="1.1.0",
     classification=Classification.Prototype,
 )
 class LTX2LoRALoaderInvocation(BaseInvocation):
@@ -118,7 +118,7 @@ class LTX2LoRALoaderInvocation(BaseInvocation):
     title="Apply LoRA Collection - LTX-2",
     tags=["lora", "model", "ltx", "ltx2"],
     category="model",
-    version="1.0.0",
+    version="1.1.0",
     classification=Classification.Prototype,
 )
 class LTX2LoRACollectionLoader(BaseInvocation):

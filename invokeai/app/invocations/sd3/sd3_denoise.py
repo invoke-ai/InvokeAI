@@ -159,7 +159,7 @@ class SD3DenoiseInvocation(BaseInvocation, WithMetadata):
     steps: int = InputField(default=10, gt=0, description=FieldDescriptions.steps)
     seed: int = InputField(default=0, description="Randomness seed for reproducibility.")
 
-    def _build_metadata(self) -> MetadataField:
+    def _build_metadata(self, *, used_negative_conditioning: bool | None = None) -> MetadataField:
         updates: dict[str, Any] = {
             "generation_mode": (
                 "sd3_inpaint"
@@ -183,16 +183,24 @@ class SD3DenoiseInvocation(BaseInvocation, WithMetadata):
         elif self.latents and self.latents.seed is not None:
             updates["seed"] = self.latents.seed
 
+        if used_negative_conditioning is None:
+            cfg_scale = getattr(self, "cfg_scale", 1.0)
+            used_negative_conditioning = (
+                any(not math.isclose(s, 1.0) for s in cfg_scale)
+                if isinstance(cfg_scale, list)
+                else not math.isclose(cfg_scale, 1.0)
+            )
         return build_denoise_metadata(
             getattr(self, "metadata", None),
             updates,
             positive_conditioning=self.positive_conditioning,
-            negative_conditioning=getattr(self, "negative_conditioning", None),
+            negative_conditioning=getattr(self, "negative_conditioning", None) if used_negative_conditioning else None,
         )
 
     @torch.no_grad()
     def invoke(self, context: InvocationContext) -> LatentsMetaOutput:
-        latents = self._run_diffusion(context)
+        metadata_state: dict[str, bool] = {}
+        latents = self._run_diffusion(context, metadata_state=metadata_state)
         latents = latents.detach().to("cpu")
 
         name = context.tensors.save(tensor=latents)
@@ -200,7 +208,7 @@ class SD3DenoiseInvocation(BaseInvocation, WithMetadata):
             latents_name=name,
             latents=latents,
             seed=None,
-            metadata=self._build_metadata(),
+            metadata=self._build_metadata(used_negative_conditioning=metadata_state.get("used_negative_conditioning")),
             width=self.width,
             height=self.height,
         )
@@ -357,6 +365,8 @@ class SD3DenoiseInvocation(BaseInvocation, WithMetadata):
     def _run_diffusion(
         self,
         context: InvocationContext,
+        *,
+        metadata_state: dict[str, bool] | None = None,
     ):
         inference_dtype = TorchDevice.choose_torch_dtype()
         device = TorchDevice.choose_torch_device()
@@ -374,6 +384,8 @@ class SD3DenoiseInvocation(BaseInvocation, WithMetadata):
 
         # Load/process the conditioning data.
         any_cfg = self.negative_conditioning is not None and any(not math.isclose(s, 1.0) for s in cfg_scale)
+        if metadata_state is not None:
+            metadata_state["used_negative_conditioning"] = any_cfg
         pos_prompt_embeds, pos_pooled_prompt_embeds = self._load_text_conditioning(
             context=context,
             conditioning_name=self.positive_conditioning.conditioning_name,

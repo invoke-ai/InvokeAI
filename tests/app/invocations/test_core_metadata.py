@@ -745,3 +745,11 @@ def test_seed_variance_randomize_percent_accepts_integer_and_float_extractors() 
             .value
             == 12
         )
+
+
+def test_seed_variance_seed_registered_as_integer() -> None:
+    from invokeai.app.invocations.metadata_constants import CORE_INTEGER_LABELS
+
+    for key in ("krea2_seed_variance_seed", "z_image_seed_variance_seed"):
+        assert key in CORE_INTEGER_LABELS
+        assert key in get_args(CORE_LABELS_INTEGER)

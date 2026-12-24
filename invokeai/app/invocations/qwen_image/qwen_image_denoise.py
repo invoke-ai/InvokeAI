@@ -172,11 +172,13 @@ class QwenImageDenoiseInvocation(BaseInvocation, WithMetadata):
         updates["loras"] = serialize_lora_metadata(getattr(self.transformer, "loras", None))
         updates["controlnets"] = serialize_adapter_metadata(self.control)
 
+        cfg_scale = getattr(self, "cfg_scale", 1.0)
+        any_cfg_above_one = any(v > 1.0 for v in cfg_scale) if isinstance(cfg_scale, list) else cfg_scale > 1.0
         return build_denoise_metadata(
             getattr(self, "metadata", None),
             updates,
             positive_conditioning=self.positive_conditioning,
-            negative_conditioning=getattr(self, "negative_conditioning", None),
+            negative_conditioning=getattr(self, "negative_conditioning", None) if any_cfg_above_one else None,
         )
 
     @torch.no_grad()

@@ -122,11 +122,12 @@ class ErnieImageDenoiseInvocation(BaseInvocation, WithMetadata):
         elif self.latents and self.latents.seed is not None:
             updates["seed"] = self.latents.seed
 
+        do_cfg = getattr(self, "guidance_scale", 1.0) > 1.0
         return build_denoise_metadata(
             getattr(self, "metadata", None),
             updates,
             positive_conditioning=self.positive_conditioning,
-            negative_conditioning=getattr(self, "negative_conditioning", None),
+            negative_conditioning=getattr(self, "negative_conditioning", None) if do_cfg else None,
         )
 
     @torch.no_grad()

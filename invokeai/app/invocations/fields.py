@@ -384,9 +384,10 @@ class LoRAMetadataField(BaseModel):
 
     model: ModelIdentifierField = Field(description=FieldDescriptions.lora_model)
     weight: float = Field(description=FieldDescriptions.lora_weight)
-    target: Optional[Literal["high", "low", "both"]] = Field(
+    target: Optional[Literal["high", "low", "both", "transformer", "unet", "text_encoder"]] = Field(
         default=None,
-        description="Target expert for dual-expert models (e.g., Wan 2.2 A14B): 'high', 'low', or 'both'",
+        description="Component targeted by this LoRA (e.g., 'high', 'low', 'both' for Wan 2.2 A14B; "
+        "'transformer', 'unet', or 'text_encoder' when applied to only one component)",
     )
     low_noise_weight: Optional[float] = Field(
         default=None,
@@ -476,6 +477,7 @@ class ZImageConditioningField(BaseModel):
     seed_variance_randomize_percent: Optional[float] = Field(
         default=None, description="Seed variance randomize percent"
     )
+    seed_variance_seed: Optional[int] = Field(default=None, description="Independent seed used for seed variance noise")
 
 
 class ErnieImageConditioningField(BaseModel):
@@ -543,6 +545,7 @@ class Krea2ConditioningField(BaseModel):
     seed_variance_randomize_percent: Optional[float] = Field(
         default=None, description="Seed variance randomize percent"
     )
+    seed_variance_seed: Optional[int] = Field(default=None, description="Independent seed used for seed variance noise")
 
 
 class QwenImage21ConditioningField(BaseModel):

@@ -65,7 +65,7 @@ def _raise_unless_ernie_image_lora(context: InvocationContext, lora_key: str) ->
     title="Apply LoRA - ERNIE-Image",
     tags=["lora", "model", "ernie-image"],
     category="model",
-    version="1.0.0",
+    version="1.1.0",
     classification=Classification.Prototype,
 )
 class ErnieImageLoRALoaderInvocation(BaseInvocation):
@@ -105,7 +105,7 @@ class ErnieImageLoRALoaderInvocation(BaseInvocation):
     title="Apply LoRA Collection - ERNIE-Image",
     tags=["lora", "model", "ernie-image"],
     category="model",
-    version="1.0.0",
+    version="1.1.0",
     classification=Classification.Prototype,
 )
 class ErnieImageLoRACollectionLoader(BaseInvocation):

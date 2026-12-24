@@ -33906,6 +33906,40 @@
             "orig_required": false,
             "title": "Refiner Start"
           },
+          "krea2_seed_variance_seed": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Independent seed used for Krea-2 seed variance noise, when it differs from the generation seed.",
+            "field_kind": "input",
+            "input": "any",
+            "orig_default": null,
+            "orig_required": false,
+            "title": "Krea2 Seed Variance Seed"
+          },
+          "z_image_seed_variance_seed": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Independent seed used for Z-Image seed variance noise, when it differs from the generation seed.",
+            "field_kind": "input",
+            "input": "any",
+            "orig_default": null,
+            "orig_required": false,
+            "title": "Z Image Seed Variance Seed"
+          },
           "type": {
             "const": "core_metadata",
             "default": "core_metadata",
@@ -33918,7 +33952,7 @@
         "tags": ["metadata"],
         "title": "Core Metadata",
         "type": "object",
-        "version": "2.12.0",
+        "version": "2.13.0",
         "output": {
           "$ref": "#/components/schemas/MetadataOutput"
         }
@@ -37166,7 +37200,7 @@
         "tags": ["lora", "model", "ernie-image"],
         "title": "Apply LoRA Collection - ERNIE-Image",
         "type": "object",
-        "version": "1.0.0",
+        "version": "1.1.0",
         "output": {
           "$ref": "#/components/schemas/ErnieImageLoRACollectionLoaderOutput"
         }
@@ -37300,7 +37334,7 @@
         "tags": ["lora", "model", "ernie-image"],
         "title": "Apply LoRA - ERNIE-Image",
         "type": "object",
-        "version": "1.0.0",
+        "version": "1.1.0",
         "output": {
           "$ref": "#/components/schemas/ErnieImageLoRALoaderOutput"
         }
@@ -53911,7 +53945,7 @@
         "tags": ["lora", "model", "ideogram-4"],
         "title": "Apply LoRA Collection - Ideogram 4",
         "type": "object",
-        "version": "1.0.0",
+        "version": "1.1.0",
         "output": {
           "$ref": "#/components/schemas/Ideogram4LoRACollectionLoaderOutput"
         }
@@ -54045,7 +54079,7 @@
         "tags": ["lora", "model", "ideogram-4"],
         "title": "Apply LoRA - Ideogram 4",
         "type": "object",
-        "version": "1.0.0",
+        "version": "1.1.0",
         "output": {
           "$ref": "#/components/schemas/Ideogram4LoRALoaderOutput"
         }
@@ -69898,6 +69932,19 @@
             "default": null,
             "description": "Seed variance randomize percent",
             "title": "Seed Variance Randomize Percent"
+          },
+          "seed_variance_seed": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Independent seed used for seed variance noise",
+            "title": "Seed Variance Seed"
           }
         },
         "required": ["conditioning_name"],
@@ -73652,7 +73699,7 @@
         "tags": ["lora", "model", "ltx", "ltx2"],
         "title": "Apply LoRA Collection - LTX-2",
         "type": "object",
-        "version": "1.0.0",
+        "version": "1.1.0",
         "output": {
           "$ref": "#/components/schemas/LTX2LoRACollectionLoaderOutput"
         }
@@ -73786,7 +73833,7 @@
         "tags": ["lora", "model", "ltx", "ltx2"],
         "title": "Apply LoRA - LTX-2",
         "type": "object",
-        "version": "1.0.0",
+        "version": "1.1.0",
         "output": {
           "$ref": "#/components/schemas/LTX2LoRALoaderOutput"
         }
@@ -75708,7 +75755,7 @@
           "target": {
             "anyOf": [
               {
-                "enum": ["high", "low", "both"],
+                "enum": ["high", "low", "both", "transformer", "unet", "text_encoder"],
                 "type": "string"
               },
               {
@@ -75716,7 +75763,7 @@
               }
             ],
             "default": null,
-            "description": "Target expert for dual-expert models (e.g., Wan 2.2 A14B): 'high', 'low', or 'both'",
+            "description": "Component targeted by this LoRA (e.g., 'high', 'low', 'both' for Wan 2.2 A14B; 'transformer', 'unet', or 'text_encoder' when applied to only one component)",
             "title": "Target"
           },
           "low_noise_weight": {
@@ -94856,6 +94903,7 @@
               "krea2_reference_kv_cache",
               "krea2_seed_variance_enabled",
               "krea2_seed_variance_randomize_percent",
+              "krea2_seed_variance_seed",
               "krea2_seed_variance_strength",
               "krea2_style_strength",
               "ltx2_audio_cfg_scale",
@@ -94891,6 +94939,7 @@
               "wan_transformer_low_noise",
               "z_image_seed_variance_enabled",
               "z_image_seed_variance_randomize_percent",
+              "z_image_seed_variance_seed",
               "z_image_seed_variance_strength",
               "z_image_shift"
             ],
@@ -95788,12 +95837,14 @@
               "source_video_end_frame",
               "ideogram4_steps",
               "krea2_seed_variance_randomize_percent",
+              "krea2_seed_variance_seed",
               "ltx2_base_height",
               "ltx2_base_width",
               "ltx2_context_frames",
               "minimax_h3_hybrid_start_block",
               "moss_image_uncond_skip_layers",
-              "z_image_seed_variance_randomize_percent"
+              "z_image_seed_variance_randomize_percent",
+              "z_image_seed_variance_seed"
             ],
             "field_kind": "input",
             "input": "direct",
@@ -95925,12 +95976,14 @@
               "source_video_end_frame",
               "ideogram4_steps",
               "krea2_seed_variance_randomize_percent",
+              "krea2_seed_variance_seed",
               "ltx2_base_height",
               "ltx2_base_width",
               "ltx2_context_frames",
               "minimax_h3_hybrid_start_block",
               "moss_image_uncond_skip_layers",
-              "z_image_seed_variance_randomize_percent"
+              "z_image_seed_variance_randomize_percent",
+              "z_image_seed_variance_seed"
             ],
             "field_kind": "input",
             "input": "direct",
@@ -98792,7 +98845,7 @@
         "tags": ["lora", "model", "minimax", "image"],
         "title": "Apply LoRA Collection - MiniMax-H3-Image",
         "type": "object",
-        "version": "1.0.0",
+        "version": "1.1.0",
         "output": {
           "$ref": "#/components/schemas/MiniMaxH3ImageLoRACollectionLoaderOutput"
         }
@@ -98926,7 +98979,7 @@
         "tags": ["lora", "model", "minimax", "image"],
         "title": "Apply LoRA - MiniMax-H3-Image",
         "type": "object",
-        "version": "1.0.0",
+        "version": "1.1.0",
         "output": {
           "$ref": "#/components/schemas/MiniMaxH3ImageLoRALoaderOutput"
         }
@@ -99634,7 +99687,7 @@
         "tags": ["lora", "model", "minimax"],
         "title": "Apply LoRA Collection - MiniMax H3",
         "type": "object",
-        "version": "1.1.0",
+        "version": "1.2.0",
         "output": {
           "$ref": "#/components/schemas/MiniMaxH3LoRACollectionLoaderOutput"
         }
@@ -99768,7 +99821,7 @@
         "tags": ["lora", "model", "minimax"],
         "title": "Apply LoRA - MiniMax H3",
         "type": "object",
-        "version": "1.1.0",
+        "version": "1.2.0",
         "output": {
           "$ref": "#/components/schemas/MiniMaxH3LoRALoaderOutput"
         }
@@ -118033,7 +118086,7 @@
         "tags": ["lora", "model", "sd3"],
         "title": "Apply LoRA Collection - SD3",
         "type": "object",
-        "version": "1.0.0",
+        "version": "1.1.0",
         "output": {
           "$ref": "#/components/schemas/SD3LoRACollectionLoaderOutput"
         }
@@ -118232,7 +118285,7 @@
         "tags": ["lora", "model", "sd3"],
         "title": "Apply LoRA - SD3",
         "type": "object",
-        "version": "1.0.0",
+        "version": "1.1.0",
         "output": {
           "$ref": "#/components/schemas/SD3LoRALoaderOutput"
         }
@@ -139793,6 +139846,19 @@
             "default": null,
             "description": "Seed variance randomize percent",
             "title": "Seed Variance Randomize Percent"
+          },
+          "seed_variance_seed": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Independent seed used for seed variance noise",
+            "title": "Seed Variance Seed"
           }
         },
         "required": ["conditioning_name"],

@@ -65,7 +65,7 @@ def _raise_unless_ideogram4_lora(context: InvocationContext, lora_key: str) -> N
     title="Apply LoRA - Ideogram 4",
     tags=["lora", "model", "ideogram-4"],
     category="model",
-    version="1.0.0",
+    version="1.1.0",
     classification=Classification.Prototype,
 )
 class Ideogram4LoRALoaderInvocation(BaseInvocation):
@@ -105,7 +105,7 @@ class Ideogram4LoRALoaderInvocation(BaseInvocation):
     title="Apply LoRA Collection - Ideogram 4",
     tags=["lora", "model", "ideogram-4"],
     category="model",
-    version="1.0.0",
+    version="1.1.0",
     classification=Classification.Prototype,
 )
 class Ideogram4LoRACollectionLoader(BaseInvocation):

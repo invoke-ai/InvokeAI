@@ -408,11 +408,21 @@ class WanDenoiseInvocation(BaseInvocation, WithMetadata):
             getattr(self.transformer, "loras_low_noise", None),
         )
 
+        transformer = getattr(self, "transformer", None)
+        guidance_scale = getattr(self, "guidance_scale", 1.0)
+        guidance_scale_low_noise = getattr(self, "guidance_scale_low_noise", None)
+        low_cfg_enabled = (
+            getattr(transformer, "transformer_low_noise", None) is not None
+            and guidance_scale_low_noise is not None
+            and guidance_scale_low_noise >= 1.0
+            and guidance_scale_low_noise != 1.0
+        )
+        do_cfg = guidance_scale != 1.0 or low_cfg_enabled
         return build_denoise_metadata(
             getattr(self, "metadata", None),
             updates,
             positive_conditioning=self.positive_conditioning,
-            negative_conditioning=getattr(self, "negative_conditioning", None),
+            negative_conditioning=getattr(self, "negative_conditioning", None) if do_cfg else None,
         )
 
     @torch.no_grad()
