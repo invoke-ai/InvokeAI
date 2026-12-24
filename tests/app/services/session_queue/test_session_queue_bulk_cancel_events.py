@@ -127,7 +127,7 @@ def test_cancel_all_except_current_scoped_to_user_only_names_their_items(
 def test_cancel_all_except_current_scoped_to_origin_prefix_leaves_other_origins(
     session_queue: SessionQueue, mock_invoker: Invoker
 ) -> None:
-    """A project-scoped cancel-all (the webv2 queue widget's default scope) must only sweep items whose
+    """A project-scoped cancel-all (the frontend queue widget's default scope) must only sweep items whose
     origin carries that project's prefix; the prefix is a plain prefix, not a pattern."""
     a1 = _insert_queue_item(session_queue, "default", "user_a", origin="webv2:p:a:1")
     a2 = _insert_queue_item(session_queue, "default", "user_b", origin="webv2:p:a:2")
@@ -171,7 +171,7 @@ def test_a_scoped_cancel_with_a_non_ascii_prefix_cancels_only_the_origins_that_s
 def test_cancel_by_queue_id_scoped_to_origin_prefix_and_user(
     session_queue: SessionQueue, mock_invoker: Invoker
 ) -> None:
-    """The scoped cancel-all behind the webv2 queue widget's "Cancel All Items": pending items in the
+    """The scoped cancel-all behind the frontend queue widget's "Cancel All Items": pending items in the
     prefix are swept in one statement, other origins and other users' items stay untouched."""
     a1 = _insert_queue_item(session_queue, "default", "user_a", origin="webv2:p:a:1")
     b1 = _insert_queue_item(session_queue, "default", "user_b", origin="webv2:p:a:2")
