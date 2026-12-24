@@ -49356,7 +49356,7 @@ export type components = {
             cfg_scale?: number | number[];
             /**
              * Normalize CFG
-             * @description Rescale the guided prediction, token by token, to the norm of the conditional prediction, as diffusers' Qwen-Image pipelines do. Takes effect only on steps where classifier-free guidance runs.
+             * @description Rescale the guided prediction, token by token, to the norm of the conditional prediction, as diffusers' Qwen-Image pipelines do. Takes effect only on steps whose CFG scale is above 1.
              * @default false
              */
             cfg_normalize?: boolean;

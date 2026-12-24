@@ -131,6 +131,8 @@ Shift, exponential shift e^mu है, mu नहीं जैसा Krea-2 पर
 
 **Negative prompt** का उपयोग केवल तब होता है जब CFG Scale 1 से ज़्यादा हो; CFG 1 पर इसे अनदेखा किया जाता है।
 
+**Normalize CFG** workflow editor में **Denoise - Qwen Image** node का एक विकल्प है; Generate और Canvas में इसके लिए कोई सेटिंग नहीं है, इसलिए वे कभी normalize नहीं करते। यह डिफ़ॉल्ट रूप से बंद रहता है। चालू होने पर हर guided token को conditional prediction के norm पर rescale किया जाता है, जैसा diffusers की Qwen Image pipeline में होता है; इससे ऊँचा CFG Scale prediction को फुलाता नहीं। Rescale केवल उन steps में चलता है जिनका CFG Scale 1 से ज़्यादा है और जिनमें negative prompt जुड़ा है; CFG Scale की list में scale 1 या उससे कम वाले steps पर guidance तो चलती है, पर rescale नहीं होता। नतीजा दोहराने के लिए image में embedded workflow लोड करें: वह सेटिंग सहेजता है, जबकि Generate में parameters recall करने से वह बहाल नहीं होती।
+
 ## Lightning LoRAs (4 और 8 steps)
 
 *Qwen Image Lightning* और *Qwen Image Edit Lightning* starter LoRAs, distillation LoRAs हैं जो
@@ -241,7 +243,7 @@ Decoder Qwen-Image (2K to 4K)* decoders (बाद वाले के int8 buil
 | ------------------------------------------- | ------------------------------------------------------------------- |
 | **Main Model - Qwen Image**                 | Transformer, VAE और Qwen VL encoder (या एक component source) लोड करता है |
 | **Prompt - Qwen Image**                     | Prompt और कोई भी reference इमेज encode करता है                         |
-| **Denoise - Qwen Image**                    | Sampling चलाता है; reference latents, img2img latents, masks और एक ControlNet स्वीकार करता है |
+| **Denoise - Qwen Image**                    | Sampling चलाता है, वैकल्पिक CFG normalization के साथ; reference latents, img2img latents, masks और एक ControlNet स्वीकार करता है |
 | **Qwen Image ControlNet**                   | किसी भी ControlNet Union को कॉन्फ़िगर करता है: control इमेज और/या mask के साथ inpaint इमेज (केवल Fun), scale, step range |
 | **Image to Latents - Qwen Image**           | VAE encode                                                          |
 | **Latents to Image - Qwen Image**           | VAE decode                                                          |

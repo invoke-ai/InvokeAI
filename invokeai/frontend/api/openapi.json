@@ -94358,7 +94358,7 @@
         "tags": ["metadata"],
         "title": "Metadata Item Linked",
         "type": "object",
-        "version": "1.1.0",
+        "version": "1.2.0",
         "output": {
           "$ref": "#/components/schemas/MetadataOutput"
         }
@@ -94530,7 +94530,7 @@
         "tags": ["metadata"],
         "title": "Metadata To Bool Collection",
         "type": "object",
-        "version": "1.1.0",
+        "version": "1.2.0",
         "output": {
           "$ref": "#/components/schemas/BooleanCollectionOutput"
         }
@@ -94656,7 +94656,7 @@
         "tags": ["metadata"],
         "title": "Metadata To Bool",
         "type": "object",
-        "version": "1.1.0",
+        "version": "1.2.0",
         "output": {
           "$ref": "#/components/schemas/BooleanOutput"
         }
@@ -113609,7 +113609,7 @@
           },
           "cfg_normalize": {
             "default": false,
-            "description": "Rescale the guided prediction, token by token, to the norm of the conditional prediction, as diffusers' Qwen-Image pipelines do. Takes effect only on steps where classifier-free guidance runs.",
+            "description": "Rescale the guided prediction, token by token, to the norm of the conditional prediction, as diffusers' Qwen-Image pipelines do. Takes effect only on steps whose CFG scale is above 1.",
             "field_kind": "input",
             "input": "any",
             "orig_default": false,

@@ -772,6 +772,13 @@ def test_ernie_ideogram4_krea2_qwen_denoise_build_metadata() -> None:
     assert (
         qwen_node.model_copy(update={"cfg_normalize": True})._build_metadata().root["qwen_image_cfg_normalize"] is True
     )
+    # Fresh records carry the current record schema whichever way the Boolean is set; an upstream stamp is kept.
+    for normalize in (False, True):
+        fresh = qwen_node.model_copy(update={"cfg_normalize": normalize})._build_metadata().root
+        assert fresh["metadata_version"] == CORE_METADATA_VERSION
+        upstream = MetadataField.model_validate({"metadata_version": "1.5.0"})
+        kept = qwen_node.model_copy(update={"cfg_normalize": normalize, "metadata": upstream})._build_metadata().root
+        assert kept["metadata_version"] == "1.5.0"
 
     qwen21_node = QwenImage21DenoiseInvocation.model_construct(
         transformer=TransformerField(transformer=tf_id, loras=[LoRAField(lora=lora_1, weight=0.9)]),

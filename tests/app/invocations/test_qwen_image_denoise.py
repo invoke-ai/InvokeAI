@@ -513,19 +513,28 @@ class _GuidanceTransformer(torch.nn.Module):
         super().__init__()
         self.cond, self.uncond = cond, uncond
         self.forwards = 0
+        self.inputs: list[torch.Tensor] = []
 
     def forward(self, hidden_states: torch.Tensor, encoder_hidden_states: torch.Tensor, **_kwargs):
         self.forwards += 1
+        self.inputs.append(hidden_states)
         answer = self.cond if encoder_hidden_states[0, 0, 0] == 1 else self.uncond
         return (answer.to(hidden_states.dtype),)
 
 
 def _guided_step(
-    monkeypatch, tmp_path: Path, cond: torch.Tensor, uncond: torch.Tensor, **fields
+    monkeypatch,
+    tmp_path: Path,
+    cond: torch.Tensor,
+    uncond: torch.Tensor,
+    transformer_out: list[_GuidanceTransformer] | None = None,
+    **fields,
 ) -> tuple[torch.Tensor, int]:
-    """Run one denoise step on a 64 x 64 frame (16 tokens of 64 features) and return the prediction the Euler step
-    took, and the number of transformer forwards. Half of a two-step schedule is one step (a single-step schedule has
-    no terminal shift to stretch), so the result is the initial noise plus the sigma interval times the prediction."""
+    """Run a denoise on a 64 x 64 frame (16 tokens of 64 features) and return the prediction the Euler step took, and
+    the number of transformer forwards. By default it runs half of a two-step schedule, which is one step (a
+    single-step schedule has no terminal shift to stretch), so the result is the initial noise plus the sigma interval
+    times the prediction; with `denoising_end=1.0` it runs both steps and the returned value mixes them. Pass a list as
+    `transformer_out` to get the transformer, whose `inputs` show the latents entering each forward."""
     original_set_timesteps = FlowMatchEulerDiscreteScheduler.set_timesteps
     schedules: list[torch.Tensor] = []
 
@@ -537,6 +546,8 @@ def _guided_step(
     monkeypatch.setattr(qwen_image_denoise.TorchDevice, "choose_torch_device", lambda: torch.device("cpu"))
     monkeypatch.setattr(qwen_image_denoise, "QwenImageTransformer2DModel", _GuidanceTransformer)
     transformer = _GuidanceTransformer(cond, uncond)
+    if transformer_out is not None:
+        transformer_out.append(transformer)
     context = SimpleNamespace(
         models=SimpleNamespace(
             load=lambda _identifier: SimpleNamespace(
@@ -632,3 +643,45 @@ def test_cfg_needs_a_scale_above_one_and_a_negative_prompt_with_or_without_cfg_n
 
     assert forwards == 1
     torch.testing.assert_close(prediction.double(), cond.double(), rtol=5e-2, atol=0.1)
+
+
+@pytest.mark.parametrize("first_scale", [1.0, 0.5])
+def test_cfg_normalize_leaves_a_step_at_or_below_scale_one_of_a_mixed_schedule_unchanged(
+    monkeypatch, tmp_path, first_scale: float
+) -> None:
+    cond, uncond = _cond_and_uncond()
+    seen: dict[bool, list[torch.Tensor]] = {}
+    results: dict[bool, torch.Tensor] = {}
+    for normalize in (False, True):
+        recorded: list[_GuidanceTransformer] = []
+        # The whole schedule runs. The latents entering step 2 are what step 1 produced, so they show step 1.
+        results[normalize], _ = _guided_step(
+            monkeypatch,
+            tmp_path,
+            cond,
+            uncond,
+            transformer_out=recorded,
+            cfg_normalize=normalize,
+            cfg_scale=[first_scale, 4.0],
+            denoising_end=1.0,
+        )
+        seen[normalize] = recorded[0].inputs
+
+    # Forwards alternate cond, uncond per step; index 2 is the first forward of step 2.
+    assert len(seen[False]) == 4
+    assert torch.equal(seen[True][2], seen[False][2])
+    assert not torch.equal(seen[False][2], seen[False][0])  # step 1 did move the latents
+    # Step 2 runs at scale 4, where the rescale applies.
+    assert not torch.equal(results[True], results[False])
+
+
+def test_cfg_normalize_keeps_a_token_the_guidance_cancels_at_zero(monkeypatch, tmp_path) -> None:
+    cond, uncond = _cond_and_uncond()
+    # With CFG 4, 1.0 + 4 * (0.75 - 1.0) is exactly 0 in BF16, so token 0 has no direction to rescale.
+    cond[:, 0, :] = 0.75
+    uncond[:, 0, :] = 1.0
+
+    prediction, _ = _guided_step(monkeypatch, tmp_path, cond, uncond, cfg_normalize=True)
+
+    assert not prediction.isnan().any()
+    assert torch.count_nonzero(prediction[:, 0, :]) == 0

@@ -244,7 +244,7 @@ def get_model(
     title="Metadata Item Linked",
     tags=["metadata"],
     category="metadata",
-    version="1.1.0",
+    version="1.2.0",
     classification=Classification.Beta,
 )
 class MetadataItemLinkedInvocation(BaseInvocation, WithMetadata):
@@ -492,7 +492,7 @@ class MetadataToFloatInvocation(BaseInvocation, WithMetadata):
     title="Metadata To Bool",
     tags=["metadata"],
     category="metadata",
-    version="1.1.0",
+    version="1.2.0",
     classification=Classification.Beta,
 )
 class MetadataToBoolInvocation(BaseInvocation, WithMetadata):
@@ -1766,7 +1766,7 @@ class MetadataToFloatCollectionInvocation(BaseInvocation, WithMetadata):
     title="Metadata To Bool Collection",
     tags=["metadata"],
     category="metadata",
-    version="1.1.0",
+    version="1.2.0",
     classification=Classification.Beta,
 )
 class MetadataToBoolCollectionInvocation(BaseInvocation, WithMetadata):
