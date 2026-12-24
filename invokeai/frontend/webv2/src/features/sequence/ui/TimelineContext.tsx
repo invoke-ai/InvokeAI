@@ -1,0 +1,52 @@
+import type { SequenceDocument } from '@features/sequence/core/document';
+import type { EditError, EditResult } from '@features/sequence/core/edits';
+import type { TimelineState, TimelineStore } from '@features/sequence/core/timelineStore';
+
+import { type EqualityFn, shallowEqual, useExternalStoreSelector } from '@platform/state/selectors';
+import { toaster } from '@platform/ui/toaster';
+import { createContext, use, useCallback } from 'react';
+import { useTranslation } from 'react-i18next';
+
+const TimelineStoreContext = createContext<TimelineStore | null>(null);
+
+export const TimelineStoreProvider = TimelineStoreContext.Provider;
+
+export const useTimelineStore = (): TimelineStore => {
+  const store = use(TimelineStoreContext);
+  if (!store) {
+    throw new Error('useTimelineStore needs a TimelineStoreProvider');
+  }
+  return store;
+};
+
+export const useTimeline = <Selected,>(
+  selector: (state: TimelineState) => Selected,
+  isEqual: EqualityFn<Selected> = shallowEqual
+): Selected => {
+  const store = useTimelineStore();
+  return useExternalStoreSelector(store.subscribe, store.getSnapshot, selector, isEqual);
+};
+
+/** Runs a core edit command and tells the user when the core refuses it. */
+export const useTimelineEdit = () => {
+  const store = useTimelineStore();
+  const { t } = useTranslation();
+
+  return useCallback(
+    (command: (document: SequenceDocument) => EditResult): EditError | null => {
+      const error = store.edit(command);
+      if (error?.code === 'locked') {
+        const track = store.getSnapshot().document.tracks.find((candidate) => candidate.id === error.trackId);
+        toaster.create({ title: t('widgets.timeline.notices.locked', { track: track?.name ?? '' }), type: 'warning' });
+      } else if (error?.code === 'invalid') {
+        toaster.create({
+          description: t('widgets.timeline.notices.invalidDescription'),
+          title: t('widgets.timeline.notices.invalid'),
+          type: 'warning',
+        });
+      }
+      return error;
+    },
+    [store, t]
+  );
+};

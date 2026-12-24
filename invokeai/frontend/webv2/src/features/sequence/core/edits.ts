@@ -1,10 +1,10 @@
 import { createItemId } from '@platform/browser/randomUuid';
 
-import type { Clip, Keyframe, Region, SequenceDocument, Transition } from './document';
+import type { Clip, Keyframe, Region, SequenceDocument, Track, Transition } from './document';
 import type { FrameRate } from './ticks';
 
 import { clipEnd, parseSequenceDocument, segmentCount } from './document';
-import { frameTicks as ticksPerFrame, nearestAllowedFps, snapToFrame } from './ticks';
+import { frameTicks as ticksPerFrame, nearestAllowedFps, snapToFrame, TICKS_PER_SECOND } from './ticks';
 
 export type EditError =
   | { code: 'not-found'; id: string }
@@ -460,4 +460,137 @@ export const updateKeyframeFromSource = (
     ),
   };
   return commit(doc, { ...doc, regions: doc.regions.map((other) => (other.id === regionId ? updated : other)) });
+};
+
+type TrackKind = Track['kind'];
+
+const nextTrackName = (doc: SequenceDocument, kind: TrackKind): string => {
+  const prefix = kind === 'video' ? 'V' : 'A';
+  const names = new Set(doc.tracks.map((track) => track.name));
+  let number = 1;
+  while (names.has(`${prefix}${number}`)) {
+    number += 1;
+  }
+  return `${prefix}${number}`;
+};
+
+const defaultTrackIndex = (doc: SequenceDocument, kind: TrackKind): number => {
+  const firstAudio = doc.tracks.findIndex((other) => other.kind === 'audio');
+  return kind === 'audio' || firstAudio < 0 ? doc.tracks.length : firstAudio;
+};
+
+/** Adds a track at `at` in the track order; by default a video track goes above the first audio one, audio at the end. */
+export const addTrack = (
+  doc: SequenceDocument,
+  kind: TrackKind,
+  trackId = createItemId('track'),
+  at = defaultTrackIndex(doc, kind)
+): EditResult => {
+  const track: Track = { id: trackId, kind, locked: false, name: nextTrackName(doc, kind), off: false, solo: false };
+  return commit(doc, { ...doc, tracks: [...doc.tracks.slice(0, at), track, ...doc.tracks.slice(at)] });
+};
+
+/** `off` hides a video track or mutes an audio one; flags change even on a locked track. */
+export const updateTrack = (
+  doc: SequenceDocument,
+  trackId: string,
+  patch: Partial<Pick<Track, 'locked' | 'off' | 'solo'>>
+): EditResult =>
+  doc.tracks.some((track) => track.id === trackId)
+    ? commit(doc, {
+        ...doc,
+        tracks: doc.tracks.map((track) => (track.id === trackId ? { ...track, ...patch } : track)),
+      })
+    : notFound(trackId);
+
+/** Moves a track to `index` in the track order; video and audio tracks may be in any order. */
+export const moveTrack = (doc: SequenceDocument, trackId: string, index: number): EditResult => {
+  const track = doc.tracks.find((candidate) => candidate.id === trackId);
+  if (!track) {
+    return notFound(trackId);
+  }
+  if (!Number.isInteger(index) || index < 0 || index >= doc.tracks.length) {
+    return invalid(`track index ${index} is out of range`);
+  }
+  const tracks = doc.tracks.filter((other) => other.id !== trackId);
+  tracks.splice(index, 0, track);
+  return commit(doc, { ...doc, tracks });
+};
+
+/** A gallery video as the timeline places it; `audio: 'only'` is an audio upload stored as a waveform video. */
+export type PlacedVideo = MediaFormat & { durationSeconds: number; name: string; audio: 'linked' | 'only' };
+
+/**
+ * Places a video at `start`: its picture on `trackId` (a new track when null or of the other kind), and its sound,
+ * linked, on the first audio track with room or a new one. One document change, so one undo step.
+ */
+export const placeVideo = (
+  doc: SequenceDocument,
+  video: PlacedVideo,
+  { start, trackId }: { start: number; trackId: string | null }
+): EditResult => {
+  const length = Math.round(video.durationSeconds * TICKS_PER_SECOND);
+  const streams: TrackKind[] = video.audio === 'only' ? ['audio'] : ['video', 'audio'];
+  const target = doc.tracks.find((track) => track.id === trackId);
+  let result: EditResult = { blockedRegionIds: [], document: doc, ok: true };
+  const clipIds: string[] = [];
+  for (const [index, stream] of streams.entries()) {
+    const current: SequenceDocument = result.document;
+    const free = current.tracks.find(
+      (track) =>
+        track.kind === stream && !track.locked && !overlapsOnTrack(current, track.id, start, start + length, new Set())
+    );
+    let placeOn = target?.kind === stream ? target.id : index > 0 || target ? free?.id : undefined;
+    if (placeOn === undefined) {
+      placeOn = createItemId('track');
+      result = addTrack(current, stream, placeOn);
+      if (!result.ok) {
+        return result;
+      }
+    }
+    const clipId = createItemId('clip');
+    clipIds.push(clipId);
+    const clip: Clip = {
+      id: clipId,
+      linkId: null,
+      source: { in: 0, out: length, stream, videoName: video.name },
+      start,
+      trackId: placeOn,
+    };
+    result = addClip(result.document, clip, video);
+    if (!result.ok) {
+      return result;
+    }
+  }
+  if (clipIds.length === 2) {
+    result = linkClips(result.document, clipIds[0]!, clipIds[1]!);
+  }
+  return result;
+};
+
+/** Places videos one after another from `start` as one document change; a drop below the tracks shares one new track. */
+export const placeVideos = (
+  doc: SequenceDocument,
+  videos: readonly PlacedVideo[],
+  { start, trackId }: { start: number; trackId: string | null }
+): EditResult => {
+  const first = videos[0];
+  if (!first) {
+    return invalid('no videos to place');
+  }
+  let result: EditResult = { blockedRegionIds: [], document: doc, ok: true };
+  let target = trackId;
+  if (target === null) {
+    target = createItemId('track');
+    result = addTrack(doc, first.audio === 'only' ? 'audio' : 'video', target);
+  }
+  let at = start;
+  for (const video of videos) {
+    if (!result.ok) {
+      return result;
+    }
+    result = placeVideo(result.document, video, { start: at, trackId: target });
+    at += Math.round(video.durationSeconds * TICKS_PER_SECOND);
+  }
+  return result;
 };

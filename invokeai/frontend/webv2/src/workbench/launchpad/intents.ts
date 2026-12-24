@@ -36,6 +36,7 @@ export const BUILT_IN_LAYOUT_PRESET_LABEL_KEYS: Record<BuiltInLayoutPresetId, st
   compose: 'topbar.presets.builtInLabels.compose',
   edit: 'topbar.presets.builtInLabels.edit',
   video: 'topbar.presets.builtInLabels.video',
+  'video-edit': 'topbar.presets.builtInLabels.videoEdit',
 };
 
 export const BUILT_IN_LAYOUT_PRESET_LABELS: Record<BuiltInLayoutPresetId, string> = {
@@ -43,6 +44,7 @@ export const BUILT_IN_LAYOUT_PRESET_LABELS: Record<BuiltInLayoutPresetId, string
   compose: 'Compose',
   edit: 'Edit',
   video: 'Video',
+  'video-edit': 'Video Edit',
 };
 
 /** `null` for anything unrecognised — a hand-edited or stale URL should open a plain draft rather than fail. */

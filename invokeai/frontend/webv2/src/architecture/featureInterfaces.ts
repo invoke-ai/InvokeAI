@@ -40,6 +40,7 @@ export const FEATURE_PUBLIC_INTERFACES: Readonly<Record<string, readonly string[
   intermediates: ['holdLease', 'settingsContribution'],
   models: ['architectures', 'architecturesStore', 'launchpad', 'react'],
   nodes: [],
+  sequence: ['widget'],
   queue: ['contracts', 'devices', 'launchpad', 'menu', 'queries', 'react', 'reveal', 'utility', 'widget'],
   upscale: ['sourceMetadata', 'widget'],
   video: ['widget'],

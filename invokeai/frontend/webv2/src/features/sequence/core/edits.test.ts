@@ -7,13 +7,18 @@ import { parseSequenceDocument } from './document';
 import {
   addClip,
   addRegion,
+  addTrack,
   linkClips,
   moveClip,
+  moveTrack,
+  placeVideo,
+  placeVideos,
   removeClip,
   splitClip,
   trimClip,
   unlinkClip,
   updateKeyframeFromSource,
+  updateTrack,
 } from './edits';
 import { FORMAT_24, FRAME_24, makeClip, makeDocument, makeKeyframe, makeRegion, SECOND } from './sequence.testing';
 
@@ -484,5 +489,65 @@ describe('format lifecycle and snapping', () => {
 
     expect(clipById(clip, 'v')).toMatchObject({ fadeIn: 30_000, fadeOut: 60_000 });
     expect(withRegion.regions[0]!.keyframes[0]!.link?.sourceAt).toBe(30_000);
+  });
+});
+
+describe('tracks', () => {
+  it('add where asked, video above audio by default, and move to any place among tracks of either kind', () => {
+    const doc = expectDocument(addTrack(expectDocument(addTrack(makeDocument(), 'video', 'v2')), 'audio', 'a2', 1));
+    const ids = (result: ReturnType<typeof moveTrack>) => expectDocument(result).tracks.map((track) => track.id);
+
+    expect(doc.tracks.map((track) => track.name)).toEqual(['V1', 'A2', 'V2', 'A1']);
+    expect(ids(moveTrack(doc, 'v2', 0))).toEqual(['v2', 'v1', 'a2', 'a1']);
+    expect(ids(moveTrack(doc, 'v1', 3))).toEqual(['a2', 'v2', 'a1', 'v1']);
+    expect(ids(moveTrack(doc, 'a1', 1))).toEqual(['v1', 'a1', 'a2', 'v2']);
+    expect(moveTrack(doc, 'v2', 4)).toMatchObject({ error: { code: 'invalid' }, ok: false });
+    expect(moveTrack(doc, 'gone', 0)).toMatchObject({ error: { code: 'not-found' }, ok: false });
+  });
+
+  it('change flags on a locked track while its clips stay locked', () => {
+    const locked = expectDocument(updateTrack(linkedPair, 'v1', { locked: true }));
+    expect(expectDocument(updateTrack(locked, 'v1', { off: true })).tracks[0]).toMatchObject({
+      locked: true,
+      off: true,
+    });
+    expect(moveClip(locked, 'v', SECOND)).toMatchObject({ error: { code: 'locked', trackId: 'v1' }, ok: false });
+  });
+});
+
+describe('placeVideo', () => {
+  const VIDEO = { audio: 'linked' as const, durationSeconds: 2, fps: 24, height: 720, name: 'fox.mp4', width: 1280 };
+
+  it('puts the picture on the target track and its linked sound on a free audio track, setting the format', () => {
+    const doc = expectDocument(placeVideo(makeDocument(), VIDEO, { start: SECOND, trackId: 'v1' }));
+    const [video, audio] = doc.clips;
+
+    expect(doc.format).toMatchObject({ fps: { den: 1, num: 24 }, height: 720, width: 1280 });
+    expect(video).toMatchObject({ source: { out: 2 * SECOND, stream: 'video' }, start: SECOND, trackId: 'v1' });
+    expect(audio).toMatchObject({ source: { stream: 'audio', videoName: 'fox.mp4' }, start: SECOND, trackId: 'a1' });
+    expect(video!.linkId).not.toBeNull();
+    expect(audio!.linkId).toBe(video!.linkId);
+  });
+
+  it('makes new tracks for a drop below the tracks and for sound with no room', () => {
+    const doc = expectDocument(placeVideo(linkedPair, VIDEO, { start: 0, trackId: null }));
+
+    expect(doc.tracks.map((track) => track.name)).toEqual(['V1', 'V2', 'A1', 'A2']);
+    expect(doc.clips.slice(2).map((clip) => clip.trackId)).toEqual([doc.tracks[1]!.id, doc.tracks[3]!.id]);
+  });
+
+  it('lays several videos end to end on one new track for a drop below the tracks', () => {
+    const doc = expectDocument(
+      placeVideos(makeDocument(), [VIDEO, { ...VIDEO, durationSeconds: 3 }, VIDEO], { start: SECOND, trackId: null })
+    );
+    const pictures = doc.clips.filter((clip) => clip.source.stream === 'video');
+
+    expect(pictures.map((clip) => clip.start)).toEqual([SECOND, 3 * SECOND, 6 * SECOND]);
+    expect(new Set(pictures.map((clip) => clip.trackId))).toEqual(new Set([doc.tracks[1]!.id]));
+  });
+
+  it('puts an audio upload only on audio', () => {
+    const doc = expectDocument(placeVideo(makeDocument(), { ...VIDEO, audio: 'only' }, { start: 0, trackId: 'v1' }));
+    expect(doc.clips).toMatchObject([{ linkId: null, source: { stream: 'audio' }, trackId: 'a1' }]);
   });
 });

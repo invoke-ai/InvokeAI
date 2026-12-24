@@ -533,13 +533,15 @@
         "automate": "Build and run workflows",
         "compose": "Generate images from text",
         "edit": "Edit and refine images",
-        "video": "Generate video"
+        "video": "Generate video",
+        "videoEdit": "Edit generated and uploaded videos on a timeline"
       },
       "builtInLabels": {
         "automate": "Workflow",
         "compose": "Compose",
         "edit": "Edit",
-        "video": "Video"
+        "video": "Video",
+        "videoEdit": "Video Edit"
       },
       "custom": "Custom",
       "customLayouts": "Custom layouts",
@@ -3138,7 +3140,8 @@
       "color": "Color",
       "swatches": "Swatches",
       "history": "History",
-      "overview": "Overview"
+      "overview": "Overview",
+      "timeline": "Timeline"
     },
     "generate": {
       "activeCount_one": "{{count}} active",
@@ -7193,6 +7196,61 @@
       "skippedHint": "These items repeatedly failed to embed and were given up on.",
       "unavailableTitle": "Image map unavailable",
       "updating": "updating…"
+    },
+    "timeline": {
+      "label": "Timeline",
+      "tools": "Timeline tools",
+      "noFormat": "No format",
+      "selectTool": "Select",
+      "splitTool": "Split",
+      "addVideo": "Add video",
+      "commands": {
+        "undo": "Timeline: Undo",
+        "redo": "Timeline: Redo",
+        "deleteClip": "Timeline: Delete clip",
+        "split": "Timeline: Split clip at playhead"
+      },
+      "playhead": "Playhead",
+      "addVideoTrack": "Video track",
+      "addAudioTrack": "Audio track",
+      "snap": "Snap",
+      "linkedSelection": "Linked selection",
+      "undo": "Undo",
+      "redo": "Redo",
+      "zoomFit": "Fit",
+      "zoomIn": "Zoom in",
+      "zoomOut": "Zoom out",
+      "zoom": "Timeline zoom",
+      "ppsReadout": "{{pps}} px/s",
+      "tracks": "Tracks",
+      "trackMenu": "Track menu for {{name}}",
+      "moveUp": "Move up",
+      "moveDown": "Move down",
+      "collapse": "Collapse {{name}}",
+      "hide": "Hide {{name}}",
+      "mute": "Mute {{name}}",
+      "solo": "Solo {{name}}",
+      "lock": "Lock {{name}}",
+      "hidden": "hidden",
+      "muted": "muted",
+      "newTrackDrop": "Drop a video here for a new track",
+      "empty": "Drag videos from the Gallery onto a track",
+      "clipLabel": "{{name}} on {{track}}, {{start}} to {{end}}",
+      "clipMenu": {
+        "split": "Split at playhead",
+        "splitNeedsPlayhead": "Click the ruler or an empty part of a track to put the playhead inside this clip",
+        "delete": "Delete",
+        "unlink": "Unlink",
+        "linkWith": "Link with {{name}} on {{track}}"
+      },
+      "notices": {
+        "locked": "{{track}} is locked",
+        "invalid": "That edit does not fit the sequence",
+        "invalidDescription": "Clips on one track cannot overlap, and a trim must keep part of the clip.",
+        "unknownFps": "{{name}} has no known frame rate",
+        "unknownFpsDescription": "The first clip sets the sequence frame rate. Add a video whose frame rate is known first.",
+        "loadFailed": "Could not load {{name}}"
+      }
     }
   },
   "workflowLibrary": {

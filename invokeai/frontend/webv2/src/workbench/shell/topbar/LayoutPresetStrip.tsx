@@ -92,6 +92,7 @@ const BUILT_IN_PRESET_DESCRIPTION_KEYS: Record<BuiltInLayoutPresetId, string> = 
   compose: 'topbar.presets.builtInDescriptions.compose',
   edit: 'topbar.presets.builtInDescriptions.edit',
   video: 'topbar.presets.builtInDescriptions.video',
+  'video-edit': 'topbar.presets.builtInDescriptions.videoEdit',
 };
 
 const findPresetShortcutCommandId = (presetId: LayoutPresetId): string | null => {

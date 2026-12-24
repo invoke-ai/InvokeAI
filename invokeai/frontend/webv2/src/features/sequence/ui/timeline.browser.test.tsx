@@ -1,0 +1,534 @@
+/* oxlint-disable react-perf/jsx-no-new-object-as-prop */
+import { ChakraProvider } from '@chakra-ui/react';
+import { DndContext, KeyboardSensor, MouseSensor, useDraggable, useSensor, useSensors } from '@dnd-kit/core';
+import { getGalleryItemDragData } from '@features/gallery/utility';
+import { addTrack, moveClip, placeVideo } from '@features/sequence/core/edits';
+import { createTimelineStore, type TimelineStore } from '@features/sequence/core/timelineStore';
+import { dragWithMouse } from '@platform/browser/mouseDrag.testing';
+import { toaster } from '@platform/ui/toaster';
+import { system } from '@theme/system';
+import i18next from 'i18next';
+import { act, type ReactNode } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { I18nextProvider, initReactI18next } from 'react-i18next';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { commands, userEvent } from 'vitest/browser';
+
+import { TimelineStoreProvider } from './TimelineContext';
+import { TimelineEditor, type TimelineRuntimeApi, TimelineWidgetView } from './TimelineWidgetView';
+
+declare module 'vitest/browser' {
+  interface BrowserCommands {
+    mouseDragPath: (points: readonly { x: number; y: number }[], frameWidth: number) => Promise<void>;
+  }
+}
+
+const SECOND = 720_000;
+const FOX = {
+  boardId: 'none',
+  category: 'general',
+  createdAt: '2026-01-01T00:00:00Z',
+  durationSeconds: 4,
+  fps: 24,
+  fullUrl: '',
+  height: 720,
+  isIntermediate: false,
+  kind: 'video',
+  name: 'fox.mp4',
+  starred: false,
+  thumbnailUrl: '',
+  width: 1280,
+};
+
+vi.mock('@features/gallery', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  galleryItems: { resolve: (ref: { name: string }) => Promise.resolve({ ...FOX, name: ref.name }) },
+}));
+
+const i18n = i18next.createInstance();
+await i18n.use(initReactI18next).init({
+  fallbackLng: 'en',
+  interpolation: { escapeValue: false },
+  lng: 'en',
+  resources: { en: { translation: await fetch('/locales/en.json').then((response) => response.json()) } },
+});
+
+let host: HTMLDivElement | null = null;
+let root: Root | null = null;
+let store: TimelineStore;
+const commandHandlers = new Map<string, () => unknown>();
+const hotkeyKeys = new Map<string, string[]>();
+const runtime: TimelineRuntimeApi = {
+  commands: {
+    register: ({ handler, id }) => {
+      commandHandlers.set(id, handler);
+      return () => commandHandlers.delete(id);
+    },
+  },
+  hotkeys: {
+    register: ({ commandId, defaultKeys }) => {
+      hotkeyKeys.set(commandId, defaultKeys);
+      return () => hotkeyKeys.delete(commandId);
+    },
+  },
+};
+/** Runs a timeline command the way the workbench does when its key is pressed in the timeline. */
+const run = (commandId: string) => act(() => void commandHandlers.get(commandId)!());
+(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const DraggedVideo = () => {
+  const { listeners, setNodeRef } = useDraggable({
+    data: getGalleryItemDragData([{ kind: 'video', name: 'fox.mp4' }]),
+    id: 'video',
+  });
+
+  return (
+    <button ref={setNodeRef} type="button" {...listeners}>
+      fox
+    </button>
+  );
+};
+
+const Harness = ({ children }: { children?: ReactNode }) => {
+  const sensors = useSensors(
+    useSensor(MouseSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(KeyboardSensor)
+  );
+
+  return (
+    <I18nextProvider i18n={i18n}>
+      <ChakraProvider value={system}>
+        <DndContext sensors={sensors}>
+          <DraggedVideo />
+          <div style={{ display: 'flex', height: 360, width: 960 }}>
+            {children ?? (
+              <TimelineStoreProvider value={store}>
+                <TimelineEditor runtime={runtime} />
+              </TimelineStoreProvider>
+            )}
+          </div>
+        </DndContext>
+      </ChakraProvider>
+    </I18nextProvider>
+  );
+};
+
+const render = async () => {
+  await act(() => root?.render(<Harness />));
+};
+
+/** A sequence with fox.mp4 on V1 and its linked sound on A1, both 0-4 s. */
+const withFox = () => {
+  const start = store.getSnapshot().document;
+  const result = placeVideo(start, { ...FOX, audio: 'linked' }, { start: 0, trackId: start.tracks[0]!.id });
+  if (!result.ok) {
+    throw new Error(JSON.stringify(result.error));
+  }
+  store.load(result.document);
+  store.rememberMedia('fox.mp4', 4 * SECOND);
+  store.setSnap(false);
+};
+
+const doc = () => store.getSnapshot().document;
+const clipsOf = (stream: 'video' | 'audio') => doc().clips.filter((clip) => clip.source.stream === stream);
+const clipElements = () => [...host!.querySelectorAll<HTMLElement>('[data-clip-id]')];
+const videoClip = () => host!.querySelector<HTMLElement>(`[data-clip-id="${clipsOf('video')[0]!.id}"]`)!;
+const button = (name: string) => host!.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`)!;
+const center = (element: Element) => {
+  const rect = element.getBoundingClientRect();
+  return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+};
+const dragBy = (from: { x: number; y: number }, dx: number, dy = 0) =>
+  commands.mouseDragPath(
+    [from, { x: from.x + dx / 2, y: from.y + dy / 2 }, { x: from.x + dx, y: from.y + dy }],
+    window.innerWidth
+  );
+const lane = (index: number) => host!.querySelector(`[data-timeline-lane="${doc().tracks[index]!.id}"]`)!;
+
+beforeEach(() => {
+  store = createTimelineStore();
+  host = document.createElement('div');
+  document.body.append(host);
+  root = createRoot(host);
+});
+
+afterEach(async () => {
+  await act(() => root?.unmount());
+  host?.remove();
+  host = null;
+  root = null;
+  vi.restoreAllMocks();
+});
+
+describe('timeline', () => {
+  it('places a dropped gallery video with its linked sound and takes its format', async () => {
+    await render();
+    expect(host!.textContent).toContain('No format');
+
+    const lane = host!.querySelector(`[data-timeline-lane="${doc().tracks[0]!.id}"]`)!;
+    await dragWithMouse(host!.querySelector('button')!, lane);
+
+    await vi.waitFor(() => expect(clipElements()).toHaveLength(2));
+    const [video, audio] = doc().clips;
+    expect(video).toMatchObject({ source: { stream: 'video', videoName: 'fox.mp4' }, trackId: doc().tracks[0]!.id });
+    expect(audio).toMatchObject({ linkId: video!.linkId, source: { stream: 'audio' }, trackId: doc().tracks[1]!.id });
+    expect(host!.textContent).toContain('1280×720 · 24 fps');
+  });
+
+  it('moves a clip and its linked sound by dragging, and undoes and redoes the move', async () => {
+    withFox();
+    await render();
+
+    await dragBy(center(videoClip()), 80);
+
+    expect(doc().clips.map((clip) => clip.start)).toEqual([2 * SECOND, 2 * SECOND]);
+
+    expect(hotkeyKeys.get('timeline.undo')).toEqual(['mod+z']);
+    await run('timeline.undo');
+    expect(doc().clips.map((clip) => clip.start)).toEqual([0, 0]);
+    await run('timeline.redo');
+    expect(doc().clips.map((clip) => clip.start)).toEqual([2 * SECOND, 2 * SECOND]);
+  });
+
+  it('trims a clip end from its edge, never past the end of its source', async () => {
+    withFox();
+    await render();
+    const rect = videoClip().getBoundingClientRect();
+
+    await dragBy({ x: rect.right - 2, y: rect.top + rect.height / 2 }, -40);
+    expect(clipsOf('video')[0]!.source).toMatchObject({ in: 0, out: 3 * SECOND });
+    expect(clipsOf('audio')[0]!.source).toMatchObject({ in: 0, out: 3 * SECOND });
+
+    const trimmed = videoClip().getBoundingClientRect();
+    await dragBy({ x: trimmed.right - 2, y: trimmed.top + trimmed.height / 2 }, 200);
+    expect(clipsOf('video')[0]!.source.out).toBe(4 * SECOND);
+  });
+
+  it('splits the selected clip at the playhead with S and deletes it with Delete', async () => {
+    withFox();
+    store.setPlayhead(SECOND);
+    await render();
+
+    await act(() => store.select(clipsOf('video')[0]!.id));
+    await run('timeline.split');
+    expect(clipsOf('video').map((clip) => [clip.start, clip.source.in, clip.source.out])).toEqual([
+      [0, 0, SECOND],
+      [SECOND, SECOND, 4 * SECOND],
+    ]);
+    expect(clipsOf('audio')).toHaveLength(2);
+
+    await act(() => store.select(clipsOf('video')[0]!.id));
+    await run('timeline.deleteClip');
+    expect(clipsOf('video')).toHaveLength(1);
+    expect(clipsOf('audio')).toHaveLength(1);
+  });
+
+  it('refuses edits on a locked track with a notice, and shows a hidden track as hidden', async () => {
+    const notice = vi.spyOn(toaster, 'create');
+    withFox();
+    await render();
+
+    await act(() => button('Lock V1').click());
+    await dragBy(center(videoClip()), 80);
+    expect(doc().clips.map((clip) => clip.start)).toEqual([0, 0]);
+    expect(notice).toHaveBeenCalledWith(expect.objectContaining({ title: 'V1 is locked' }));
+
+    await act(() => button('Hide V1').click());
+    expect(button('Hide V1').getAttribute('aria-pressed')).toBe('true');
+    expect(host!.querySelector(`[data-timeline-lane="${doc().tracks[0]!.id}"]`)!.hasAttribute('data-off')).toBe(true);
+  });
+
+  it('zooms with the buttons, the slider and Fit', async () => {
+    withFox();
+    store.edit((document) => moveClip(document, document.clips[0]!.id, 20 * SECOND));
+    await render();
+    const readout = () => host!.querySelector('[role="toolbar"]')!.textContent!;
+
+    await act(() => button('Zoom in').click());
+    expect(readout()).toContain('56 px/s');
+
+    host!.querySelector<HTMLElement>('[role="slider"]')!.focus();
+    await userEvent.keyboard('{End}');
+    expect(readout()).toContain('160 px/s');
+
+    await act(() => [...host!.querySelectorAll('button')].find((element) => element.textContent === 'Fit')!.click());
+    const view = host!.querySelector('[data-timeline-scroller]')!.clientWidth;
+    expect(store.getSnapshot().pps).toBeLessThan(40);
+    expect(videoClip().getBoundingClientRect().right).toBeLessThanOrEqual(view);
+  });
+
+  it('seeks from an empty track, pans from the empty area below the tracks, and zooms about the pointer with Ctrl+wheel', async () => {
+    withFox();
+    store.edit((document) => moveClip(document, document.clips[0]!.id, 40 * SECOND));
+    await render();
+    const scroller = host!.querySelector<HTMLElement>('[data-timeline-scroller]')!;
+    const laneRect = lane(0).getBoundingClientRect();
+
+    // 40 px/s: 200 px into an empty stretch of V1 is 5 s.
+    await dragBy({ x: laneRect.left + 200, y: laneRect.top + 10 }, 0);
+    expect(store.getSnapshot().playhead).toBe(5 * SECOND);
+    expect(doc().clips).toHaveLength(2);
+
+    const below = { x: scroller.getBoundingClientRect().left + 400, y: scroller.getBoundingClientRect().bottom - 30 };
+    await dragBy(below, -100, -10);
+    expect(scroller.scrollLeft).toBe(100);
+    expect(store.getSnapshot().playhead).toBe(5 * SECOND);
+
+    // At the far end, so the anchored position lies past the old scroll range.
+    scroller.scrollLeft = scroller.scrollWidth;
+    const x = 200;
+    const seconds = (scroller.scrollLeft + x) / 40;
+    const clientX = scroller.getBoundingClientRect().left + 168 + x;
+    const wheel = (init: WheelEventInit) =>
+      act(
+        () =>
+          void scroller.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, clientX, ...init }))
+      );
+    await wheel({ deltaY: 100 });
+    expect(store.getSnapshot().pps).toBe(40);
+    await wheel({ ctrlKey: true, deltaY: -100 });
+    const { pps } = store.getSnapshot();
+    expect(pps).toBeGreaterThan(40);
+    expect((scroller.scrollLeft + x) / pps).toBeCloseTo(seconds, 1);
+  });
+
+  it('runs a clip menu item clicked with the mouse without moving the playhead', async () => {
+    withFox();
+    store.setPlayhead(SECOND);
+    await render();
+
+    await userEvent.click(videoClip(), { button: 'right', position: { x: 150, y: 10 } });
+    const split = await vi.waitFor(() => {
+      const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((element) =>
+        element.textContent?.includes('Split at playhead')
+      );
+      expect(item).toBeDefined();
+      return item!;
+    });
+    await userEvent.click(split);
+
+    await vi.waitFor(() => expect(clipsOf('video')).toHaveLength(2));
+    expect(store.getSnapshot().playhead).toBe(SECOND);
+  });
+
+  it('drops a gallery video from the keyboard past the start of the lane', async () => {
+    await render();
+    const source = host!.querySelector('button')!;
+    const from = source.getBoundingClientRect();
+    const to = lane(0).getBoundingClientRect();
+    const origin = lane(0).getBoundingClientRect().left;
+
+    source.focus();
+    await userEvent.keyboard(' ');
+    for (let step = 0; step < Math.round((to.top + to.height / 2 - from.top - from.height / 2) / 25); step += 1) {
+      await userEvent.keyboard('{ArrowDown}');
+    }
+    for (let step = 0; step < Math.ceil((origin - from.left) / 25) + 2; step += 1) {
+      await userEvent.keyboard('{ArrowRight}');
+    }
+    await userEvent.keyboard(' ');
+
+    await vi.waitFor(() => expect(clipsOf('video')).toHaveLength(1));
+    expect(clipsOf('video')[0]!.start).toBeGreaterThan(0);
+    expect(clipsOf('video')[0]!.trackId).toBe(doc().tracks[0]!.id);
+  });
+
+  it('keeps dragging a clip across tracks and drops it on the track under the pointer', async () => {
+    withFox();
+    store.edit((document) => addTrack(document, 'video'));
+    await render();
+    const target = lane(1).getBoundingClientRect();
+    const from = center(videoClip());
+
+    await dragBy(from, 40, target.top + target.height / 2 - from.y);
+
+    expect(clipsOf('video')[0]).toMatchObject({ start: SECOND, trackId: doc().tracks[1]!.id });
+    expect(store.getSnapshot().preview).toBeNull();
+  });
+
+  it('drops a clip on a track above its own', async () => {
+    withFox();
+    store.edit((document) => addTrack(document, 'video'));
+    store.edit((document) => moveClip(document, clipsOf('video')[0]!.id, 0, document.tracks[1]!.id));
+    await render();
+    const target = lane(0).getBoundingClientRect();
+    const from = center(videoClip());
+
+    await dragBy(from, 40, target.top + target.height / 2 - from.y);
+
+    expect(clipsOf('video')[0]).toMatchObject({ start: SECOND, trackId: doc().tracks[0]!.id });
+  });
+
+  it('keeps Alt+arrow from the browser when a trim is already at its limit', async () => {
+    withFox();
+    await render();
+    const key = new KeyboardEvent('keydown', { altKey: true, bubbles: true, cancelable: true, key: 'ArrowLeft' });
+
+    await act(() => void videoClip().dispatchEvent(key));
+
+    expect(key.defaultPrevented).toBe(true);
+    expect(store.getSnapshot().past).toHaveLength(0);
+  });
+
+  it('ignores a click that jitters a few pixels', async () => {
+    withFox();
+    await render();
+
+    await dragBy(center(videoClip()), 3);
+
+    expect(clipsOf('video')[0]!.start).toBe(0);
+    expect(store.getSnapshot().past).toHaveLength(0);
+  });
+
+  it('cancels a drag with Escape without committing it', async () => {
+    withFox();
+    await render();
+    const from = center(videoClip());
+
+    const pointer = (type: string, x: number) =>
+      act(() => {
+        videoClip().dispatchEvent(
+          new PointerEvent(type, { bubbles: true, button: 0, clientX: x, clientY: from.y, pointerId: 1 })
+        );
+      });
+
+    // A real press focuses the clip, which then takes Escape.
+    videoClip().focus();
+    await pointer('pointerdown', from.x);
+    await pointer('pointermove', from.x + 40);
+    expect(store.getSnapshot().preview).toMatchObject({ delta: SECOND });
+    await userEvent.keyboard('{Escape}');
+    expect(store.getSnapshot().preview).toBeNull();
+    await pointer('pointermove', from.x + 80);
+    await pointer('pointerup', from.x + 80);
+
+    expect(clipsOf('video')[0]!.start).toBe(0);
+  });
+
+  it('draws the linked partner of a dragged clip with it', async () => {
+    withFox();
+    await render();
+    const audio = () => host!.querySelector<HTMLElement>(`[data-clip-id="${clipsOf('audio')[0]!.id}"]`)!;
+
+    await act(() =>
+      store.setPreview({ clipId: clipsOf('video')[0]!.id, delta: SECOND, edge: 'move', trackId: doc().tracks[0]!.id })
+    );
+
+    expect(audio().style.left).toBe('40px');
+  });
+
+  it('edits the focused clip and the playhead from the keyboard', async () => {
+    withFox();
+    store.edit((document) => addTrack(document, 'video'));
+    store.edit((document) => moveClip(document, document.clips[0]!.id, SECOND));
+    await render();
+    const frame = SECOND / 24;
+
+    videoClip().focus();
+    await userEvent.keyboard('{Enter}');
+    expect(store.getSnapshot().selectedClipId).toBe(clipsOf('video')[0]!.id);
+
+    await userEvent.keyboard('{ArrowRight}');
+    expect(clipsOf('video')[0]!.start).toBe(SECOND + frame);
+    await userEvent.keyboard('{ArrowLeft}{ArrowLeft}');
+    expect(clipsOf('audio')[0]!.start).toBe(SECOND - frame);
+
+    await userEvent.keyboard('{Alt>}{ArrowRight}{/Alt}');
+    expect(clipsOf('video')[0]).toMatchObject({ source: { in: frame }, start: SECOND });
+    await userEvent.keyboard('{Alt>}{Shift>}{ArrowLeft}{/Shift}{/Alt}');
+    expect(clipsOf('video')[0]!.source.out).toBe(4 * SECOND - frame);
+
+    await userEvent.keyboard('{Alt>}{ArrowDown}{/Alt}');
+    expect(clipsOf('video')[0]!.trackId).toBe(doc().tracks[1]!.id);
+    expect(document.activeElement).toBe(videoClip());
+
+    host!.querySelector<HTMLElement>('[aria-label="Playhead"]')!.focus();
+    await userEvent.keyboard('{ArrowRight}');
+    expect(store.getSnapshot().playhead).toBe(frame);
+    await userEvent.keyboard('{Shift>}{ArrowRight}{/Shift}');
+    expect(store.getSnapshot().playhead).toBe(SECOND + frame);
+    await userEvent.keyboard('{Home}');
+    expect(store.getSnapshot().playhead).toBe(0);
+  });
+
+  it('nudges a clip by a frame in a sequence holding only sound', async () => {
+    const start = store.getSnapshot().document;
+    const audioTrack = start.tracks.find((track) => track.kind === 'audio')!;
+    const result = placeVideo(start, { ...FOX, audio: 'only' }, { start: 0, trackId: audioTrack.id });
+    if (!result.ok) {
+      throw new Error(JSON.stringify(result.error));
+    }
+    store.load(result.document);
+    await render();
+    expect(doc().format).toBeNull();
+
+    host!.querySelector<HTMLElement>('[data-clip-id]')!.focus();
+    await userEvent.keyboard('{ArrowRight}');
+
+    expect(clipsOf('audio')[0]!.start).toBe(SECOND / 24);
+  });
+
+  it('leaves the selected clip alone when its keys are pressed with focus outside the timeline', async () => {
+    withFox();
+    await render();
+    await act(() => store.select(clipsOf('video')[0]!.id));
+
+    host!.querySelector<HTMLButtonElement>('button')!.focus();
+    await run('timeline.deleteClip');
+    expect(clipsOf('video')).toHaveLength(1);
+
+    videoClip().focus();
+    await run('timeline.deleteClip');
+    expect(clipsOf('video')).toHaveLength(0);
+  });
+
+  it('starts a new sequence and moves its keys to the project shown after a project switch', async () => {
+    const registry = () => {
+      const handlers = new Map<string, () => unknown>();
+      const titles = new Map<string, string>();
+      return {
+        handlers,
+        runtime: {
+          commands: {
+            register: ({ handler, id }: { handler: () => unknown; id: string }) => {
+              handlers.set(id, handler);
+              return () => handlers.delete(id);
+            },
+          },
+          hotkeys: {
+            register: ({ id, title }: { id: string; title: string }) => {
+              titles.set(id, title);
+              return () => titles.delete(id);
+            },
+          },
+          state: {},
+        },
+        titles,
+      };
+    };
+    const projectA = registry();
+    const projectB = registry();
+    await act(() =>
+      root?.render(
+        <Harness>
+          <TimelineWidgetView runtime={projectA.runtime} />
+        </Harness>
+      )
+    );
+    await dragWithMouse(host!.querySelector('button')!, host!.querySelector('[data-timeline-lane]')!);
+    await vi.waitFor(() => expect(clipElements()).toHaveLength(2));
+    expect(projectA.titles.get('timeline.undo')).toBe('Timeline: Undo');
+
+    await act(() =>
+      root?.render(
+        <Harness>
+          <TimelineWidgetView runtime={projectB.runtime} />
+        </Harness>
+      )
+    );
+
+    expect(clipElements()).toHaveLength(0);
+    expect(projectA.handlers.size).toBe(0);
+    expect([...projectB.handlers.keys()]).toContain('timeline.split');
+  });
+});
