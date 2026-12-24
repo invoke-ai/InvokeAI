@@ -1,6 +1,6 @@
 """Numerical contracts shared with the canvas spatial-adjustment kernels.
 
-webv2 previews Clarity, Texture and Contrast Dehaze on the canvas with its own TypeScript ports
+The frontend previews Clarity, Texture and Contrast Dehaze on the canvas with its own TypeScript ports
 (`workbench/canvas-engine/render/spatial/`). Its tests read the fixtures in that directory's
 `__fixtures__/`; these tests pin the same files to the Python implementations, so a backend change that
 moves the numerics fails here until the parity fixture is regenerated and the ports follow.
@@ -27,7 +27,7 @@ from invokeai.backend.image_util.texture import texture
 
 FIXTURE_DIR = (
     Path(__file__).resolve().parents[3]
-    / "invokeai/frontend/webv2/src/workbench/canvas-engine/render/spatial/__fixtures__"
+    / "invokeai/frontend/web/src/workbench/canvas-engine/render/spatial/__fixtures__"
 )
 FIXTURE_PATH = FIXTURE_DIR / "shared_image_manipulation_numerics.json"
 PARITY_FIXTURE_PATH = FIXTURE_DIR / "spatial_adjustment_parity.json"
@@ -35,11 +35,11 @@ PARITY_FIXTURE_PATH = FIXTURE_DIR / "spatial_adjustment_parity.json"
 REGEN_HINT = (
     "Regenerate it with:\n"
     f"    REGEN_SPATIAL_PARITY_FIXTURE=1 pytest {Path(__file__).name}\n"
-    "then make webv2's spatial kernels pass `evaluateSpatialSteps.test.ts` against it."
+    "then make the frontend's spatial kernels pass `evaluateSpatialSteps.test.ts` against it."
 )
 
 # The parity fixture holds only objects, strings and integers, so `json.dumps(indent=2)` is already
-# oxfmt's output and webv2's `format:check` accepts the regenerated file. Keep number arrays out of it.
+# oxfmt's output and the frontend's `format:check` accepts the regenerated file. Keep number arrays out of it.
 
 _STEPS: dict[str, Callable[..., Image.Image]] = {
     "clarity": lambda image, step: clarity(image, step["amount"], step["size"]),
