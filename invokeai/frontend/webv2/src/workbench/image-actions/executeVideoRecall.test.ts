@@ -742,6 +742,10 @@ describe('the LTX-2 conditioning clip on recall', () => {
     // The gallery's clip is 96 frames long.
     expect(await trimOf('video', { ltx2_conditioning_end_frame: 120 })).toEqual({ endFrame: 95, startFrame: 8 });
     expect(await trimOf('audio')).toBeUndefined();
+    expect(
+      await trimOf('video', { ltx2_conditioning_end_frame: 8, ltx2_conditioning_start_frame: 47 })
+    ).toBeUndefined();
+    expect(await trimOf('video', { ltx2_conditioning_start_frame: -1 })).toBeUndefined();
   });
 
   it("restores the frames that anchored a soundtrack's picture, and only for a soundtrack", async () => {
