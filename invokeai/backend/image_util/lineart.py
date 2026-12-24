@@ -8,15 +8,9 @@ import numpy as np
 import torch
 import torch.nn as nn
 from einops import rearrange
-from huggingface_hub import hf_hub_download
 from PIL import Image
 
-from invokeai.backend.image_util.util import (
-    normalize_image_channel_count,
-    np_to_pil,
-    pil_to_np,
-    resize_image_to_resolution,
-)
+from invokeai.backend.image_util.util import np_to_pil, pil_to_np
 from invokeai.backend.model_manager.load.model_cache.utils import get_effective_device
 
 
@@ -96,70 +90,6 @@ class Generator(nn.Module):
         out = self.model4(out)
 
         return out
-
-
-class LineartProcessor:
-    """Processor for lineart detection."""
-
-    def __init__(self):
-        model_path = hf_hub_download("lllyasviel/Annotators", "sk_model.pth")
-        self.model = Generator(3, 1, 3)
-        self.model.load_state_dict(torch.load(model_path, map_location=torch.device("cpu")))
-        self.model.eval()
-
-        coarse_model_path = hf_hub_download("lllyasviel/Annotators", "sk_model2.pth")
-        self.model_coarse = Generator(3, 1, 3)
-        self.model_coarse.load_state_dict(torch.load(coarse_model_path, map_location=torch.device("cpu")))
-        self.model_coarse.eval()
-
-    def to(self, device: torch.device):
-        self.model.to(device)
-        self.model_coarse.to(device)
-        return self
-
-    def run(
-        self, input_image: Image.Image, coarse: bool = False, detect_resolution: int = 512, image_resolution: int = 512
-    ) -> Image.Image:
-        """Processes an image to detect lineart.
-
-        Args:
-            input_image: The input image.
-            coarse: Whether to use the coarse model.
-            detect_resolution: The resolution to fit the image to before edge detection.
-            image_resolution: The resolution of the output image.
-
-        Returns:
-            The detected lineart.
-        """
-        device = get_effective_device(self.model)
-
-        np_image = pil_to_np(input_image)
-        np_image = normalize_image_channel_count(np_image)
-        np_image = resize_image_to_resolution(np_image, detect_resolution)
-
-        model = self.model_coarse if coarse else self.model
-        assert np_image.ndim == 3
-        image = np_image
-        with torch.no_grad():
-            image = torch.from_numpy(image).float().to(device)
-            image = image / 255.0
-            image = rearrange(image, "h w c -> 1 c h w")
-            line = model(image)[0][0]
-
-            line = line.cpu().numpy()
-            line = (line * 255.0).clip(0, 255).astype(np.uint8)
-
-        detected_map = line
-
-        detected_map = normalize_image_channel_count(detected_map)
-
-        img = resize_image_to_resolution(np_image, image_resolution)
-        H, W, C = img.shape
-
-        detected_map = cv2.resize(detected_map, (W, H), interpolation=cv2.INTER_LINEAR)
-        detected_map = 255 - detected_map
-
-        return np_to_pil(detected_map)
 
 
 class LineartEdgeDetector:

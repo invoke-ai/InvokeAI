@@ -7,7 +7,6 @@ from typing import Any, Callable, List, Optional, Union
 
 import einops
 import PIL.Image
-import psutil
 import torch
 import torchvision.transforms as T
 from diffusers.models.autoencoders.autoencoder_kl import AutoencoderKL
@@ -25,7 +24,6 @@ from invokeai.backend.stable_diffusion.diffusion.shared_invokeai_diffusion impor
 from invokeai.backend.stable_diffusion.diffusion.unet_attention_patcher import UNetAttentionPatcher, UNetIPAdapterData
 from invokeai.backend.stable_diffusion.extensions.preview import PipelineIntermediateState
 from invokeai.backend.util.attention import auto_detect_slice_size
-from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.hotfixes import ControlNetModel
 
 
@@ -190,7 +188,8 @@ class StableDiffusionGeneratorPipeline(StableDiffusionPipeline):
             slice_size = config.attention_slice_size
             if slice_size == "auto":
                 slice_size = auto_detect_slice_size(latents)
-            elif slice_size == "balanced":
+            if slice_size == "balanced":
+                # diffusers calls this size "auto": half of each attention head.
                 slice_size = "auto"
             self.enable_attention_slicing(slice_size=slice_size)
             return
@@ -209,35 +208,17 @@ class StableDiffusionGeneratorPipeline(StableDiffusionPipeline):
         if torch.backends.mps.is_available():
             return
 
-        # The remainder if this code is called when attention_type=='auto'.
-        if self.unet.device.type in ("cuda", "xpu"):
+        # The remainder of this code is called when attention_type=='auto'. The device is that of the latents, which the
+        # UNet computes on: `self.unet.device` is its first parameter's, and partial loading can leave that one in RAM.
+        # A GPU would then be given the sliced attention of a CPU, far slower, and the cached UNet would keep it.
+        if latents.device.type in ("cuda", "xpu"):
             if is_xformers_available() and prefer_xformers:
                 self.enable_xformers_memory_efficient_attention()
                 return
             # torch-sdp is the default in diffusers.
             return
 
-        if self.unet.device.type == "cpu" or self.unet.device.type == "mps":
-            mem_free = psutil.virtual_memory().free
-        elif self.unet.device.type == "cuda":
-            mem_free, _ = torch.cuda.mem_get_info(TorchDevice.normalize(self.unet.device))
-        else:
-            raise ValueError(f"unrecognized device {self.unet.device}")
-        # input tensor of [1, 4, h/8, w/8]
-        # output tensor of [16, (h/8 * w/8), (h/8 * w/8)]
-        bytes_per_element_needed_for_baddbmm_duplication = latents.element_size() + 4
-        max_size_required_for_baddbmm = (
-            16
-            * latents.size(dim=2)
-            * latents.size(dim=3)
-            * latents.size(dim=2)
-            * latents.size(dim=3)
-            * bytes_per_element_needed_for_baddbmm_duplication
-        )
-        if max_size_required_for_baddbmm > (mem_free * 3.0 / 4.0):  # 3.3 / 4.0 is from old Invoke code
-            self.enable_attention_slicing(slice_size="max")
-        elif torch.backends.mps.is_available():
-            # diffusers recommends always enabling for mps
+        if auto_detect_slice_size(latents) == "max":
             self.enable_attention_slicing(slice_size="max")
         else:
             self.disable_attention_slicing()

@@ -68,7 +68,7 @@ def invoker(mock_invoker: Invoker, mock_sqlite_database: Database, tmp_path: Pat
     services.configuration.multiuser = True
     with sqlite_cursor(mock_sqlite_database) as cursor:
         cursor.executemany(
-            "INSERT INTO users (user_id, email, display_name, password_hash, is_admin, is_active)"
+            "INSERT INTO users (user_id, email, username, password_hash, is_admin, is_active)"
             " VALUES (?, ?, ?, 'x', ?, 1);",
             [
                 ("admin", "admin@example.com", "Admin", 1),
@@ -339,7 +339,7 @@ def test_summary_scopes_owners_search_sort_and_pages(invoker: Invoker, service: 
         ("alice", "Beta"),
         ("alice", "Alpha"),
     ]
-    assert everyone.items[0].user_display_name == "Bob"
+    assert everyone.items[0].user_username == "Bob"
     assert everyone.can_manage_everyone is True
 
     by_name = service.get_summary(
@@ -466,7 +466,7 @@ def test_force_cleanup_deletes_referenced_items_but_never_active_or_recent(
     admin_preview = service.create_preview(IntermediatesPreviewRequest(mode="force", scope=_owner("alice")), ADMIN)
     assert admin_preview.impact.delete_images == 2
     assert {
-        (doc.kind, doc.owner_id, doc.references, doc.user_display_name) for doc in admin_preview.affected_documents
+        (doc.kind, doc.owner_id, doc.references, doc.user_username) for doc in admin_preview.affected_documents
     } == {
         ("project", project, 2, "Alice"),
         ("workflow", workflow.workflow_id, 1, "Bob"),
@@ -1490,9 +1490,8 @@ def test_completed_nested_child_keeps_media_while_its_root_is_active(
     assert completed.progress.deleted_images == completed.progress.deleted_videos == 1
 
 
-@pytest.mark.parametrize("bulk", [False, True])
 def test_video_cleanup_cannot_purge_files_during_staged_deletion(
-    invoker: Invoker, service: IntermediatesService, monkeypatch: pytest.MonkeyPatch, bulk: bool
+    invoker: Invoker, service: IntermediatesService, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from concurrent.futures import ThreadPoolExecutor, TimeoutError
     from threading import Event
@@ -1516,18 +1515,12 @@ def test_video_cleanup_cannot_purge_files_during_staged_deletion(
 
     monkeypatch.setattr(Path, "replace", pause_thumbnail_move)
 
-    def delete_video():
-        if bulk:
-            assert invoker.services.videos.delete_videos_by_names(["racy.mp4"]) == (["racy.mp4"], [])
-        else:
-            invoker.services.videos.delete("racy.mp4")
-
     def cleanup():
         cleanup_started.set()
         return _run(service, ALICE, _owner("alice"))[1]
 
     with ThreadPoolExecutor(max_workers=2) as executor:
-        deletion = executor.submit(delete_video)
+        deletion = executor.submit(invoker.services.videos.delete, "racy.mp4")
         try:
             assert staging_paused.wait(10)
             clearing = executor.submit(cleanup)

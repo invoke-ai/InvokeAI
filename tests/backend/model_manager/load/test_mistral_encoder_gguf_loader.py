@@ -19,7 +19,7 @@ wrappers the loader has to cope with.
 
 import gc
 from pathlib import Path
-from unittest.mock import MagicMock, call, create_autospec
+from unittest.mock import MagicMock
 
 import gguf
 import numpy as np
@@ -29,7 +29,6 @@ from gguf.quants import quantize
 from transformers import MistralConfig, MistralModel
 
 from invokeai.backend.model_manager.configs.mistral_encoder import MistralEncoder_GGUF_Config
-from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCache
 from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.torch_module_autocast import (
     apply_custom_layers_to_model,
 )
@@ -38,6 +37,7 @@ from invokeai.backend.model_manager.taxonomy import MistralVariantType
 from invokeai.backend.quantization.gguf import loaders as gguf_loaders
 from invokeai.backend.quantization.gguf.ggml_tensor import HOST_DEQUANT_PEAK_COPIES as PEAK_COPIES
 from invokeai.backend.quantization.gguf.ggml_tensor import GGMLTensor
+from tests.fixtures.loader_seams import admission_cache
 
 _Q8_0 = gguf.GGMLQuantizationType.Q8_0
 
@@ -226,7 +226,7 @@ def _load(tmp_path: Path, monkeypatch, gguf_path: Path, variant=MistralVariantTy
     config = MistralEncoder_GGUF_Config.model_construct(path=str(gguf_path), variant=variant, name="tiny")
     loader = object.__new__(MistralEncoderGGUFLoader)
     loader._logger = MagicMock()
-    loader._ram_cache = ram_cache if ram_cache is not None else create_autospec(ModelCache, instance=True)
+    loader._ram_cache = ram_cache if ram_cache is not None else admission_cache()
     monkeypatch.setattr(
         "invokeai.backend.model_manager.load.model_loaders.mistral_encoder.TorchDevice.choose_torch_device",
         lambda: torch.device("cpu"),
@@ -277,7 +277,7 @@ def test_embedding_reservation_covers_live_model_and_checkpoint(tmp_path, monkey
     packed_bytes = sum(int(tensor.n_bytes) for tensor in reader.tensors)
     del reader
     monkeypatch.setattr(gguf_loaders, "_UNPACK_CHUNK_ELEMENTS", 3 * _HIDDEN)
-    ram_cache = create_autospec(ModelCache, instance=True)
+    ram_cache = admission_cache()
     model_buffer_bytes = []
     real_load = MistralModel.load_state_dict
 
@@ -292,9 +292,9 @@ def test_embedding_reservation_covers_live_model_and_checkpoint(tmp_path, monkey
 
     output_bytes = _VOCAB * _HIDDEN * torch.float32.itemsize
     chunk_bytes = 3 * _HIDDEN * torch.float32.itemsize
-    assert ram_cache.make_room.call_args_list == [
-        call(packed_bytes + model_buffer_bytes[0] + output_bytes + PEAK_COPIES * chunk_bytes)
-    ]
+    reservation = ram_cache.make_room.call_args
+    assert reservation.args == (packed_bytes + model_buffer_bytes[0] + output_bytes + PEAK_COPIES * chunk_bytes,)
+    assert reservation.kwargs["host_bytes_needed"] == output_bytes + PEAK_COPIES * chunk_bytes
     assert torch.allclose(model.embed_tokens(torch.tensor([[0, 63]])), torch.full((1, 2, _HIDDEN), _FILL), atol=1e-3)
 
 

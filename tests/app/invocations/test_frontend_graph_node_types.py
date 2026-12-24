@@ -1,4 +1,4 @@
-"""The graphs webv2 compiles must be buildable from the invocations this backend registers.
+"""The graphs the frontend compiles must be buildable from the invocations this backend registers.
 
 The frontend builds generation graphs from its own per-base tables and never imports a backend
 schema, so a node type or field that moves, is renamed, or loses its module import fails at
@@ -6,11 +6,14 @@ schema, so a node type or field that moves, is renamed, or loses its module impo
 suite sees that on its own: the frontend only knows the strings it emits, and the backend only knows
 the invocations it has.
 
-The contracts in between are `generateGraphNodeTypes.json`, `videoGraphNodeTypes.json` and
-`upscaleGraphNodeTypes.json`, written by `graphCoverage.test.ts`, `videoGraphCoverage.test.ts` and
-`upscaleGraphCoverage.test.ts` (regenerate with `vitest -u`). Each records every node type, every
-edge field, and every *literal* input value — the ones webv2 writes straight onto a node, with no
-edge to record them — that its compiler produces for every supported architecture. This module
+The contracts in between are `generateGraphNodeTypes.json`, `videoGraphNodeTypes.json`,
+`upscaleGraphNodeTypes.json` and `utilityGraphNodeTypes.json`, written by `graphCoverage.test.ts`,
+`videoGraphCoverage.test.ts`, `upscaleGraphCoverage.test.ts` and `utilityGraphCoverage.test.ts`
+(regenerate with `vitest -u`). Each records every node type, every edge field, and every *literal*
+input value — the ones the frontend writes straight onto a node, with no edge to record them — that its
+compiler produces for every supported architecture. The utility contract covers the graphs Canvas
+and the gallery run outside any panel (Select Object, control filters and detection, transform
+resampling, PBR maps) and indexes them by operation instead of architecture. This module
 checks all of them against the real registry.
 
 The literal values are checked against the field's own annotation, not merely against its name. That
@@ -30,12 +33,14 @@ from invokeai.app.invocations.baseinvocation import BaseInvocation, InvocationRe
 from invokeai.app.services.shared.graph import *  # noqa: F401 F403 -- imports all invocations, populating the registry
 from invokeai.app.services.shared.graph import are_connection_types_compatible
 
-_WEBV2 = Path(__file__).parents[3] / "invokeai" / "frontend" / "webv2" / "src" / "features"
+_WEB_SRC = Path(__file__).parents[3] / "invokeai" / "frontend" / "web" / "src"
+_FEATURES = _WEB_SRC / "features"
 
 CONTRACT_PATHS = {
-    "generate": _WEBV2 / "generation" / "core" / "__snapshots__" / "generateGraphNodeTypes.json",
-    "video": _WEBV2 / "video" / "core" / "__snapshots__" / "videoGraphNodeTypes.json",
-    "upscale": _WEBV2 / "upscale" / "core" / "__snapshots__" / "upscaleGraphNodeTypes.json",
+    "generate": _FEATURES / "generation" / "core" / "__snapshots__" / "generateGraphNodeTypes.json",
+    "video": _FEATURES / "video" / "core" / "__snapshots__" / "videoGraphNodeTypes.json",
+    "upscale": _FEATURES / "upscale" / "core" / "__snapshots__" / "upscaleGraphNodeTypes.json",
+    "utility": _WEB_SRC / "workbench" / "__snapshots__" / "utilityGraphNodeTypes.json",
 }
 
 CONTRACTS: dict[str, dict[str, Any]] = {
@@ -57,7 +62,7 @@ def _fields(contract: str, node_type: str) -> dict[str, Any]:
 def _invocation(node_type: str) -> type[BaseInvocation]:
     cls = InvocationRegistry.get_invocations_map().get(node_type)
     assert cls is not None, (
-        f"webv2 compiles '{node_type}' into a generation graph but no invocation is registered under "
+        f"The frontend compiles '{node_type}' into a generation graph but no invocation is registered under "
         f"that type. Either the node was renamed, or its module is no longer imported — see "
         f"tests/app/invocations/test_node_discovery.py."
     )
@@ -84,34 +89,35 @@ def test_every_connection_the_panel_compiles_is_one_the_queue_will_accept(contra
     destination = _invocation(destination_type)
 
     assert source_field in source_output.model_fields, (
-        f"webv2 reads '{source_field}' off a '{source_type}' node, which its output does not have."
+        f"The frontend reads '{source_field}' off a '{source_type}' node, which its output does not have."
     )
     assert destination_field in destination.model_fields, (
-        f"webv2 wires into '{destination_type}.{destination_field}', which that node does not have."
+        f"The frontend wires into '{destination_type}.{destination_field}', which that node does not have."
     )
 
     from_annotation = source_output.model_fields[source_field].annotation
     to_annotation = destination.model_fields[destination_field].annotation
 
     assert are_connection_types_compatible(from_annotation, to_annotation), (
-        f"webv2 connects {source_type}.{source_field} ({from_annotation}) into "
+        f"The frontend connects {source_type}.{source_field} ({from_annotation}) into "
         f"{destination_type}.{destination_field} ({to_annotation}), which the queue refuses as an "
         f"invalid edge at enqueue."
     )
 
 
-# The number of architectures each panel supports. A contract that silently stopped being
-# regenerated would make every assertion below vacuous, so the count is pinned: a new architecture
-# updates this number and the fixture in the same commit.
-SUPPORTED_BASE_COUNTS = {"generate": 17, "video": 3, "upscale": 9}
+# The number of architectures each panel supports (for utility: operations, i.e. Select Object visual and
+# prompt, one per control filter, PBR maps, transform resampling). A contract that silently stopped
+# being regenerated would make every assertion below vacuous, so the count is pinned: a new
+# architecture updates this number and the fixture in the same commit.
+SUPPORTED_BASE_COUNTS = {"generate": 18, "video": 3, "upscale": 9, "utility": 22}
 
 # Floors separating "the fixture records literals" from "it records a fraction of them". Set just
 # under the current numbers (generate: 83 node types carrying 400 scalar values; video: 25 carrying
-# 142; upscale: 62 carrying 258) rather than far below them: a recording bug that dropped most of the
-# values while keeping the names would otherwise leave every annotation check below passing over a
-# short list. They are not per-architecture expectations, so removing an architecture means lowering
-# them deliberately.
-LITERAL_FLOORS = {"generate": (80, 385), "video": (23, 135), "upscale": (60, 245)}
+# 142; upscale: 62 carrying 258; utility: 31 carrying 191) rather than far below them: a recording
+# bug that dropped most of the values while keeping the names would otherwise leave every annotation
+# check below passing over a short list. They are not per-architecture expectations, so removing an
+# architecture means lowering them deliberately.
+LITERAL_FLOORS = {"generate": (80, 385), "video": (23, 135), "upscale": (60, 245), "utility": (29, 185)}
 
 
 @pytest.mark.parametrize("contract", sorted(CONTRACTS), ids=lambda contract: contract)
@@ -123,7 +129,7 @@ def test_the_contract_covers_every_supported_base(contract: str) -> None:
 
 
 @pytest.mark.parametrize("contract", sorted(CONTRACTS), ids=lambda contract: contract)
-def test_the_contract_records_the_values_webv2_writes_onto_nodes(contract: str) -> None:
+def test_the_contract_records_the_values_the_frontend_writes_onto_nodes(contract: str) -> None:
     """The literal section going vacuous is the failure mode the edge-only contract already had.
 
     A recording bug that dropped the values while keeping the names would leave every annotation
@@ -147,7 +153,7 @@ def test_every_node_type_a_base_compiles_is_registered(contract: str, base: str)
         for node_type in CONTRACTS[contract]["byBase"][base]["nodeTypes"]
         if node_type not in InvocationRegistry.get_invocations_map()
     ]
-    assert missing == [], f"webv2's '{base}' graph uses unregistered node types: {missing}"
+    assert missing == [], f"The frontend's '{base}' graph uses unregistered node types: {missing}"
 
 
 @pytest.mark.parametrize(("contract", "node_type"), NODE_CASES, ids=lambda value: value)
@@ -155,7 +161,7 @@ def test_edge_destination_fields_are_real_invocation_fields(contract: str, node_
     """An edge into a field the invocation does not have is rejected when the graph is enqueued."""
     cls = _invocation(node_type)
     unknown = sorted(set(_fields(contract, node_type)["inputs"]) - set(cls.model_fields))
-    assert unknown == [], f"webv2 wires edges into unknown inputs on '{node_type}': {unknown}"
+    assert unknown == [], f"The frontend wires edges into unknown inputs on '{node_type}': {unknown}"
 
 
 @pytest.mark.parametrize(("contract", "node_type"), NODE_CASES, ids=lambda value: value)
@@ -164,7 +170,7 @@ def test_edge_source_fields_are_real_output_fields(contract: str, node_type: str
     cls = _invocation(node_type)
     output_fields = set(cls.get_output_annotation().model_fields)
     unknown = sorted(set(_fields(contract, node_type)["outputs"]) - output_fields)
-    assert unknown == [], f"webv2 wires edges out of unknown outputs on '{node_type}': {unknown}"
+    assert unknown == [], f"The frontend wires edges out of unknown outputs on '{node_type}': {unknown}"
 
 
 def _annotation(cls: type[BaseInvocation], field_name: str) -> Any:
@@ -180,13 +186,13 @@ def _annotation(cls: type[BaseInvocation], field_name: str) -> Any:
 
 SILENTLY_IGNORED: dict[str, dict[str, set[str]]] = {
     "generate": {
-        # `flux_ip_adapter` has no `method`: the FLUX adapter applies the whole image. webv2 shares
+        # `flux_ip_adapter` has no `method`: the FLUX adapter applies the whole image. The frontend shares
         # the SD reference-image card with FLUX, so its Full/Style/Composition mode is offered there
         # and sent, and changes nothing.
         "flux_ip_adapter": {"method"},
     },
 }
-"""Inputs webv2 writes that the invocation does not declare, per contract.
+"""Inputs the frontend writes that the invocation does not declare, per contract.
 
 Not an exemption list: the assertion below is an equality, so a new mismatch fails here and so does
 fixing one of these — the entry has to be deleted with the fix. Each is a silent no-op today,
@@ -196,7 +202,7 @@ because `BaseInvocation` does not forbid extra fields.
 
 @pytest.mark.parametrize(("contract", "node_type"), NODE_CASES, ids=lambda value: value)
 def test_literal_inputs_are_real_invocation_fields(contract: str, node_type: str) -> None:
-    """The half no edge records: a field webv2 sets directly, with no edge to point at it."""
+    """The half no edge records: a field the frontend sets directly, with no edge to point at it."""
     cls = _invocation(node_type)
     if cls.model_config.get("extra") == "allow":
         # `CoreMetadataInvocation` is an open bag by design — `invoke` dumps whatever was set on it
@@ -205,7 +211,7 @@ def test_literal_inputs_are_real_invocation_fields(contract: str, node_type: str
 
     unknown = sorted(set(_fields(contract, node_type)["literalInputs"]) - set(cls.model_fields))
     assert unknown == sorted(SILENTLY_IGNORED.get(contract, {}).get(node_type, set())), (
-        f"webv2 sets inputs '{node_type}' does not declare: {unknown}. They are ignored rather than "
+        f"The frontend sets inputs '{node_type}' does not declare: {unknown}. They are ignored rather than "
         f"rejected, so whatever they were meant to do silently does not happen."
     )
 
@@ -214,7 +220,7 @@ def test_literal_inputs_are_real_invocation_fields(contract: str, node_type: str
 def test_literal_input_values_satisfy_the_field_they_are_written_to(contract: str, node_type: str) -> None:
     """A name that still exists but no longer accepts the value is the same enqueue failure.
 
-    The scheduler fields are the motivating case: webv2 offers its own option list per base, the
+    The scheduler fields are the motivating case: the frontend offers its own option list per base, the
     node declares a `Literal`, and until the two are compared here an option the node never accepted
     reaches the user as a validation error after they press Invoke.
     """
@@ -231,4 +237,4 @@ def test_literal_input_values_satisfy_the_field_they_are_written_to(contract: st
             except ValidationError as error:
                 rejected.append(f"{field_name}={value!r}: {error.errors()[0]['msg']}")
 
-    assert rejected == [], f"webv2 writes values '{node_type}' rejects: {'; '.join(rejected)}"
+    assert rejected == [], f"The frontend writes values '{node_type}' rejects: {'; '.join(rejected)}"

@@ -2,11 +2,11 @@
 title: Project Files (.invk)
 ---
 
-Workbench projects export to a portable `.invk` archive. The feature lives in `invokeai/frontend/webv2/src/workbench/projects/` and is exposed as **Import…** on the Launchpad's Home and Projects pages, **Open project…** in the editor's tab bar, and **Export** in the project switcher and each project card's action menu.
+Workbench projects export to a portable `.invk` archive. The feature lives in `invokeai/frontend/web/src/workbench/projects/` and is exposed as **Import…** on the Launchpad's Home and Projects pages, **Open project…** in the editor's tab bar, and **Export** in the project switcher and each project card's action menu.
 
-Import also accepts the `.invokeproject.json` envelope shipped by earlier webv2 builds. New exports use `.invk`; the JSON path remains read-only compatibility.
+Import also accepts the `.invokeproject.json` envelope shipped by earlier Workbench builds. New exports use `.invk`; the JSON path remains read-only compatibility.
 
-`.invk` is shared with the previous frontend's [canvas projects](/development/front-end/canvas-projects/), which write version 1 of the same container. Workbench projects write version 3, and still read version 2. The two are deliberately not interchangeable — see [Versions](#versions).
+Workbench exports version 3 of the `.invk` format and reads versions 2 and 3. Older canvas-only archives use version 1 and cannot be imported. See [Versions](#versions).
 
 ## Project ids
 
@@ -98,7 +98,7 @@ Each half indexes the media it names separately (`project` and `project_workspac
 
 ## Custom fonts
 
-Webv2 exports font dependencies in the manifest's optional `fonts` array. Each dependency records a SHA-256 content hash, readable family and face labels, source reference IDs, and an optional `fonts/<hash>.<extension>` entry. The Canvas schema compatibility floor protects the newer editable text fields. Fonts are matched against the canvas of each half the archive carries, the workspace's staging area included.
+Workbench exports font dependencies in the manifest's optional `fonts` array. Each dependency records a SHA-256 content hash, readable family and face labels, source reference IDs, and an optional `fonts/<hash>.<extension>` entry. The Canvas schema compatibility floor protects the newer editable text fields. Fonts are matched against the canvas of each half the archive carries, the workspace's staging area included.
 
 **Include font files** is unchecked by default. When selected, export authenticates and verifies every required font download, bundles each original file once, and fails if a requested font is missing or changed. Variable fonts travel as their original files, preserving editable axes. Export does not infer redistribution rights from metadata.
 
@@ -113,7 +113,7 @@ Import verifies dependency paths and hashes before any mutation, preflights font
 | `manifest.json`       | yes      | Archive version, app version, creation timestamp, project name, `documentSchemaVersion` (v3), and optionally the canvas floor, the source project id and the cover entry's path. |
 | `project.json`        | yes      | The project content (document schema 4) — the same payload the backend stores as the project record's `data`. In a v2 archive, the whole document. |
 | `workspace.json`      | no       | The exporter's workspace (v3 only): layout, widgets and their generation settings, prompt history, selection and staging. |
-| `board.json`          | yes\*    | Every board of the project as the exporting server enumerated them: `{version: 2, boards: [{name, isInbox, archived, items: [{kind, category, name, starred}]}]}`, the inbox first. Version 1 (the inbox alone, as `{version: 1, items}`) is still read. |
+| `board.json`          | yes\*    | Every board of the project as the exporting server enumerated them: `{version: 2, boards: [{name, isInbox, archived, items: [{kind, category, name, starred, createdAt?}]}]}`, the inbox first. `createdAt` is optional: when the source created the item, ISO 8601 in UTC (`…Z`); an item without a valid time is written without one. Version 1 (the inbox alone, as `{version: 1, items}`, and no times) is still read. |
 | `cover.<ext>`         | no       | Thumbnail of the project's newest result. The extension varies by what the server served, so the entry path is recorded in the manifest. |
 | `images/<image_name>` | no       | Image bytes, keyed by the exact `image_name` the exporting server used.                                                                  |
 | `videos/<video_name>` | no       | Video bytes, keyed the same way.                                                                                                         |
@@ -134,7 +134,7 @@ The manifest is written indented and the document compact: the manifest is the o
 
 A project's media comes from two places that overlap, and the difference between them decides everything about how a transfer treats an item.
 
-**Board membership** is what the project's gallery shows: everything it has produced, including results the canvas never used, on every board of the project — the inbox and the boards made inside it. It comes from `GET /projects/{id}/board-snapshot` and is written to `board.json`, board by board. Enumerating it is fatal if it fails — an archive whose `board.json` silently said "empty" would be a lie the reader has no way to detect.
+**Board membership** is what the project's gallery shows: everything it has produced, including results the canvas never used, on every board of the project — the inbox and the boards made inside it. It comes from `GET /projects/{id}/board-snapshot`, whose items carry the server's `created_at` (`null` for a stored time the server cannot read), and is written to `board.json`, board by board. Enumerating it is fatal if it fails — an archive whose `board.json` silently said "empty" would be a lie the reader has no way to detect.
 
 **Document references** are the pixels the project draws with. They come from `collectLiveAssetRefs()`, exactly as they always did.
 
@@ -142,7 +142,7 @@ An item can be either or both, and the union is fetched once. What travels in `b
 
 Which document references is decided by `collectLiveAssetRefs()` in `projects/projectAssets.ts`. It walks the document collecting every string found under `imageName` and `image_name` as an image, and under `video_name` as a video — the only keys in the document that hold an asset name. Collecting by key rather than by path is what makes it complete: a new control-adapter kind or node field is picked up without touching the collector.
 
-`video_name` reaches a document through an imported workflow whose node value was authored elsewhere (`VideoField` in the backend's `fields.py`, consumed by `video_frame_extract` and friends). webv2 cannot author one yet — `VideoField` is absent from `STATEFUL_FIELD_TYPE_NAMES` — but it round-trips one verbatim, so a project file has to carry it.
+`video_name` reaches a document through an imported workflow whose node value was authored elsewhere (`VideoField` in the backend's `fields.py`, consumed by `video_frame_extract` and friends). The editor cannot author one yet — `VideoField` is absent from `STATEFUL_FIELD_TYPE_NAMES` — but it round-trips one verbatim, so a project file has to carry it.
 
 **Installation state is excluded.** `stripInstallationState()` removes the gallery's `projectBoardId` and `selectedBoardId` along with its selection, at any depth, before the document is serialized. Both describe *this install*: the board ids mean nothing elsewhere, and the receiving server assigns its own.
 
@@ -166,7 +166,7 @@ The legacy JSON path follows the same fresh-identity validation and canonicaliza
 
 ### Board media always gets a fresh identity
 
-`board_images` has `PRIMARY KEY (image_name)`: an image sits on exactly one board. A restore that saw its own name already on the destination and reused it would not be restoring the project's board — it would be *moving* somebody else's image onto it, and deleting either project's board would then take that image from both. So every board item is uploaded (or, when duplicating, copied) unconditionally, with no existence check, and the document is rewritten to the new name. Uploads share one pool of 5 across all the boards, so an archive of many small boards restores as quickly as one with a single large board; duplication copies board by board, each board in one batched request. Its archived category and starring are restored: the category on upload, the starring through the same `POST /images/star` the gallery uses, so import and duplication share one starring path.
+`board_images` has `PRIMARY KEY (image_name)`: an image sits on exactly one board. A restore that saw its own name already on the destination and reused it would not be restoring the project's board — it would be *moving* somebody else's image onto it, and deleting either project's board would then take that image from both. So every board item is uploaded (or, when duplicating, copied) unconditionally, with no existence check, and the document is rewritten to the new name. Uploads share one pool of 5 across all the boards, so an archive of many small boards restores as quickly as one with a single large board; duplication copies board by board, each board in one batched request. Its archived category, creation time and starring are restored: the category and the time on upload (the `image_category` or `video_category` and `created_at` query parameters, so the gallery, which sorts by starring and then creation time, shows the copy in the source's order rather than in the order the concurrent uploads happened to finish), the starring through the same `POST /images/star` the gallery uses, so import and duplication share one starring path. The server stores the time in UTC, reads one without a zone as UTC, clamps one in the future to now (so imported media cannot sit above everything generated since; the clamp is per request, so when the exporting machine's clock is ahead of the importing server's, every item newer than the server's now is stamped at its own arrival and those items order by upload completion again, still above everything older) and refuses one before 1970 or on an intermediate upload with `422`. Under the `date` subfolder strategy the file lands in the folder of that UTC date, as the record says, so the move planner finds nothing to move. A reader refuses a `createdAt` that is not a real UTC timestamp from 1970 on as damaged. The exporter leaves out the time of an item that would fail that (a legacy row from before 1970, say) or that the snapshot answers without one, so one odd item loses its place in the order rather than aborting the export. An item without a time is stamped when it uploads.
 
 Document references outside the board keep the v2 behaviour: an identity the destination already has satisfies them, so nothing is uploaded twice. That is what makes re-importing your own export nearly free.
 
@@ -176,11 +176,11 @@ Restoration checks which referenced assets the server already has, uploads only 
 
 The existence check is the one place the two kinds are not symmetric. Images have a bulk `POST /images/images_by_names`; videos have no equivalent, so that check fans out one `GET /videos/i/{name}` per name behind the same concurrency limit of 5. For video lookup, only `403` and `404` mean the asset is absent; every other non-success status aborts the import rather than being mistaken for a missing video. This is what `hydrateVideoRefs` in the gallery's data layer already does for the same reason. A project with no video references never issues the video check at all.
 
-Restored assets upload with the category `'other'`, the canvas's private category: they appear in no gallery view and no board count. The previous frontend used `general`, which empties a stranger's project into your gallery.
+Restored assets upload with the category `'other'`, the canvas's private category: they appear in no gallery view and no board count.
 
 ### Duplication
 
-Duplicating a project is the same restore with the bytes taking a shortcut. Both projects live on one server, so `POST /images/copy` and `POST /videos/copy` mint the new identities in place: no bytes reach the browser, and a 2 GiB board costs no traffic rather than 4 GiB and two requests per item. Everything else — the planning, the remapping, the forced-dangling rule, the issue reporting, the rollback ledger — is the code import uses; only the materialization step differs. Document-only references are not copied at all, because the identities they name already exist here.
+Duplicating a project is the same restore with the bytes taking a shortcut. Both projects live on one server, so `POST /images/copy` and `POST /videos/copy` mint the new identities in place: no bytes reach the browser, and a 2 GiB board costs no traffic rather than 4 GiB and two requests per item. Everything else — the planning, the remapping, the forced-dangling rule, the issue reporting, the rollback ledger — is the code import uses; only the materialization step differs. A copy keeps the creation time of its source, normalised as an upload's is and filed under that date by the `date` subfolder strategy, so the duplicate sorts as the original does; a source whose time those rules refuse (from before 1970) is copied as created now. Document-only references are not copied at all, because the identities they name already exist here.
 
 An open project is flushed to the server before it is read, and a failed flush aborts the duplication: copying what the server last acknowledged would silently drop everything the person can still see.
 
@@ -226,17 +226,15 @@ On import the cover prefers an image the restore already put on this server — 
 
 ## Versions
 
-Adding `board.json` did **not** bump the manifest version. A version tells a reader what it may assume about a file *somebody else wrote*, and webv2 has not shipped — no archive exists anywhere that predates the entry except the ones dev builds produced, and those are read exactly as what they are: an archive that names no board, whose import restores document references and lets the server create the new project an empty board. Inventing an empty board for such a file would claim knowledge it does not contain, which is why "absent" and "empty" stay distinguishable in the reader.
+The manifest version does not require `board.json`. When the entry is absent, import restores document references and lets the server create an empty board for the project. An explicitly empty board and an absent entry remain distinguishable.
 
 The v2 and v3 manifests may carry `minimumCanvasSchemaVersion`. This is the source project's monotonic compatibility floor, not merely the version of its live canvas. It may conservatively retain a higher requirement inherited from a legacy server record whose queue history is removed during canonical export. Export copies the acknowledged server floor, and import creates the new project with the greater of that floor and the requirement derived from the canonical imported document. An archive above this client's maximum is refused as soon as its manifest is read, before any other entry is parsed and before a staging board or any media upload exists. Older v2 archives omit the field and continue to derive their requirement from their document.
 
-A malformed `board.json` is a different matter and is refused as `damaged`: half an enumeration is not a board. The entry carries its own `version: 1`, which is the *file's* version and not the API's — the snapshot endpoint returns `{items}` and nothing else, so neither format is pinned to the other.
+A malformed `board.json` is a different matter and is refused as `damaged`: half an enumeration is not a board. The entry carries its own version (currently 2), which is the *file's* version and not the API's — the snapshot endpoint is unversioned, so neither format is pinned to the other. The entry and its board objects are strict, so a field added there would make older readers refuse the file; the item objects are not, so an optional item field such as `createdAt` is compatible: a build that predates it imports the file without the times. That is the item-level case only. A change to what a reader may assume about the file as a whole still takes a new version, and a reader that meets one it does not know reports it as newer than the app.
 
 Manifests parse through a zod discriminated union on `version`, so a version 1 archive is recognized and refused _as what it is_ — `InvkFormatError` carries a `reason` (`legacy-canvas-project`, `unsupported-version`, `not-a-project`, `damaged`, `too-large`) that `describeProjectFileError()` maps to a translated string. There is no translation layer from legacy canvas state to `CanvasStateContractV3`.
 
-The legacy reader is the mirror image: it pins `version: 1` and refuses everything this app writes.
-
-Version 3 is such a member: it carries `documentSchemaVersion` and the optional `workspace.json`, and version 2 stays readable as it was. Future format changes should add another member rather than widen an existing one, so that every version this app has ever written can be named precisely when refused.
+Version 3 carries `documentSchemaVersion` and the optional `workspace.json`, and version 2 stays readable as it was. Future format changes should add another member rather than widen an existing one, so that every version this app has ever written can be named precisely when refused.
 
 ## Guards
 
@@ -258,7 +256,7 @@ This verifies the request and persistence contracts, including server-assigned a
 
 ## Compatibility notes
 
-Earlier webv2 builds exported `*.invokeproject.json` files containing a version 1 `invokeai-project` envelope. Import detects that exact extension, validates the envelope, mints a fresh identity, canonicalizes the embedded document and creates it without attempting media restoration. The picker offers both `.invk` and `.invokeproject.json`.
+Earlier Workbench builds exported `*.invokeproject.json` files containing a version 1 `invokeai-project` envelope. Import detects that exact extension, validates the envelope, mints a fresh identity, canonicalizes the embedded document and creates it without attempting media restoration. The picker offers both `.invk` and `.invokeproject.json`.
 
 The archive stores references to models, LoRAs and other generation resources, not the model files themselves. Loading a project on another install restores its canvas and images, but missing models still need to be installed or replaced.
 
