@@ -135,7 +135,7 @@ def _project_graphs(client: Client, project_id: str):
 
 
 def _portable(doc: dict) -> dict:
-    # Mirror webv2's workflowJson.ts; never copy a project, editor identity or library write target.
+    # Mirror workflowJson.ts; never copy a project, editor identity or library write target.
     nodes = []
     for node in doc["nodes"]:
         data = {**node["data"], "id": node["id"]}

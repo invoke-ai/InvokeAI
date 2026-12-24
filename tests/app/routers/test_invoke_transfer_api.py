@@ -67,7 +67,7 @@ def test_transfer_respects_private_boundaries_and_preserves_project_call_on_retr
     invoke, client, admin_token, user1_token, user2_token, monkeypatch
 ):
     schema_source = (
-        Path(__file__).resolve().parents[3] / "invokeai/frontend/webv2/src/workbench/projects/documentSchemaVersion.ts"
+        Path(__file__).resolve().parents[3] / "invokeai/frontend/web/src/workbench/projects/documentSchemaVersion.ts"
     )
     schema_match = re.search(
         r"PROJECT_SPLIT_DOCUMENT_SCHEMA_VERSION = (\d+)", schema_source.read_text(encoding="utf-8")
