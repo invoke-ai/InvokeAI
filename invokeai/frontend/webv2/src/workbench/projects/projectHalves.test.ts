@@ -9,6 +9,7 @@ import type { ProjectWithWorkspaceDTO } from './api';
 import { serializeProjectDocumentV3, serializeProjectDocumentV3Json } from './projectDocument';
 import {
   findRepeatedWorkflowItem,
+  findWorkflowKeepingProjectWhole,
   joinProjectDocument,
   PROJECT_DOCUMENT_HALVES,
   splitProjectDocument,
@@ -77,6 +78,7 @@ describe('splitting a project into content and workspace', () => {
       floatingWidgets: { gallery: { ...geometry, zIndex: 1 } },
       lastFloatingGeometry: { gallery: geometry },
       presetWorkingLayouts: [{ presetId: project.layout.presetId, layout: project.layout }],
+      sequence: { schemaVersion: 1 },
     } as unknown as Project;
     const document = serializeProjectDocumentV3(optional);
     const { content, workspace } = splitProjectDocument(document);
@@ -206,6 +208,16 @@ describe('joining a project for a member', () => {
       findRepeatedWorkflowItem(repeating({ form: { elements: { a: element, b: element }, rootElementId: 'a' } }))
     ).toBe(first!.document.id);
     expect(findRepeatedWorkflowItem(content.workflows.entries)).toBeNull();
+  });
+
+  it('names the workflow that keeps a project whole, so the timeline can say which one to delete', () => {
+    const { content } = splitProjectDocument(serializeProjectDocumentV3(workedOnProject()));
+    const [first, ...rest] = content.workflows.entries;
+    const node = { id: 'node-1', type: 'notes' };
+    const repeated = { ...first!, document: { ...first!.document, name: 'Old upscale', nodes: [node, node] } };
+
+    expect(findWorkflowKeepingProjectWhole([...rest, repeated] as typeof rest)).toBe('Old upscale');
+    expect(findWorkflowKeepingProjectWhole(content.workflows.entries)).toBeNull();
   });
 
   it('refuses a workspace of another document schema', () => {

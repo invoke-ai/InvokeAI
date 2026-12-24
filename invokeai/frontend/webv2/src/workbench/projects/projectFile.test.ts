@@ -263,6 +263,8 @@ describe('exportLibraryProject', () => {
 
     api.getProject.mockResolvedValue({
       data: document,
+      minimum_canvas_schema_version: 3,
+      minimum_document_schema_version: 5,
       name: 'Future',
       project_id: 'p1',
       revision: 3,
@@ -276,6 +278,29 @@ describe('exportLibraryProject', () => {
     const entries = await readArchive(new Uint8Array(await blob.arrayBuffer()));
 
     expect(JSON.parse(readEntryText(entries.get('project.json')!))).toEqual(document);
+  });
+
+  it('stamps a recovery export with the server floor when it is above the content format', async () => {
+    const document = { documentSchemaVersion: 4, futureField: { value: 42 }, id: 'future', name: 'Future' };
+
+    api.getProject.mockResolvedValue({
+      data: document,
+      minimum_canvas_schema_version: 3,
+      minimum_document_schema_version: 6,
+      name: 'Future',
+      project_id: 'p1',
+      revision: 3,
+      workspace: null,
+    });
+
+    await projectFile.exportLibraryProject('p1');
+
+    const { readArchive, readEntryText } = await import('./invk/archive');
+    const [blob] = downloads.downloadBlob.mock.calls.at(-1)! as [Blob];
+    const entries = await readArchive(new Uint8Array(await blob.arrayBuffer()));
+
+    expect(JSON.parse(readEntryText(entries.get('project.json')!))).toEqual(document);
+    expect(JSON.parse(readEntryText(entries.get('manifest.json')!))).toMatchObject({ documentSchemaVersion: 6 });
   });
 
   /** Flush open projects before export to include unacknowledged edits. */
@@ -554,6 +579,30 @@ describe('importProjectFile', () => {
     };
 
     expect(createRequest.data.id).toBe(createRequest.project_id);
+  });
+
+  it('carries a sequence and its clip media through export and import at document schema 5', async () => {
+    const sequence = { clips: [{ id: 'clip', source: { in: 0, out: 1, stream: 'video', videoName: 'cut.mp4' } }] };
+    const project = { ...createDraftProject([]), name: 'Cut', sequence };
+
+    acceptCreate();
+    await projectFile.exportOpenProject(project);
+    const { readArchive, readEntryText } = await import('./invk/archive');
+    const entries = await readArchive(new Uint8Array(await capturedArchive().arrayBuffer()));
+    expect(JSON.parse(readEntryText(entries.get('manifest.json')!))).toMatchObject({ documentSchemaVersion: 5 });
+    expect(transport.fetchVideoBytes).toHaveBeenCalledWith('cut.mp4', expect.anything());
+
+    await projectFile.importProjectFile(capturedArchive());
+
+    const createRequest = api.createProjectSettled.mock.calls[0]![0] as {
+      data: { sequence: typeof sequence };
+      minimum_document_schema_version: number;
+    };
+    expect(createRequest.minimum_document_schema_version).toBe(5);
+    expect(createRequest.data.sequence.clips[0]!.source).toEqual({
+      ...sequence.clips[0]!.source,
+      videoName: 'server-cut.mp4',
+    });
   });
 
   it('carries a noise adjustment through export and import at canvas schema 5', async () => {
@@ -957,11 +1006,11 @@ describe('the exporter’s workspace in a project file', () => {
     const entries = await entriesOf(capturedArchive());
     const manifest = await jsonEntry(capturedArchive(), 'manifest.json');
     const rewritten = new Map([...entries].map(([path, bytes]) => [path, binaryEntry(bytes)]));
-    rewritten.set('manifest.json', textEntry(JSON.stringify({ ...manifest, documentSchemaVersion: 5 })));
+    rewritten.set('manifest.json', textEntry(JSON.stringify({ ...manifest, documentSchemaVersion: 6 })));
 
     await expect(
       projectFile.importProjectFile(new File([await writeArchive(rewritten)], 'newer.invk'))
-    ).rejects.toMatchObject({ message: 'Project requires document schema 5.', reason: 'unsupported-version' });
+    ).rejects.toMatchObject({ message: 'Project requires document schema 6.', reason: 'unsupported-version' });
     expect(transport.createStagingBoard).not.toHaveBeenCalled();
     expect(api.createProjectSettled).not.toHaveBeenCalled();
   });

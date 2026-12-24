@@ -27,6 +27,7 @@ from invokeai.app.services.model_records.model_records_base import UnknownModelE
 from invokeai.app.services.users.users_common import UserCreateRequest
 from invokeai.app.services.video_records.video_records_common import VideoRecordNotFoundException
 from invokeai.app.services.videos.videos_common import VideoDTO
+from invokeai.app.util.video_ingest import MediaProbe
 from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelType
 
 MP4_BYTES = b"\x00\x00\x00\x18ftypmp42" + b"\x00" * 12
@@ -787,9 +788,7 @@ def _create_board(invoker: Invoker, owner_id: str, visibility: BoardVisibility) 
 @pytest.fixture
 def upload_ready(monkeypatch: Any, invoker: Invoker) -> MagicMock:
     """Stub the ffmpeg-backed probes; returns the `videos.create` mock."""
-    monkeypatch.setattr(
-        videos, "probe_media_streams", lambda path: SimpleNamespace(video_codec="h264", audio_codec="aac")
-    )
+    monkeypatch.setattr(videos, "probe_media_streams", lambda path: MediaProbe(video_codec="h264", audio_codec="aac"))
     monkeypatch.setattr(videos, "_probe_decodable_video", lambda path: ((832, 480, 5.0, 16.0), None))
     create = invoker.services.videos.create  # type: ignore[attr-defined]
     create.return_value = _video_dto("uploaded.mp4")
@@ -817,6 +816,8 @@ class TestUploadedVideoPlacement:
         assert created["board_id"] == board_id
         assert created["video_category"] == ImageCategory.GENERAL
         assert created["is_intermediate"] is False
+        # The file is kept as uploaded, so the router's probe answers for it and create() need not probe again.
+        assert created["has_audio"] is True
         events = invoker.services.events.events  # type: ignore[attr-defined]
         uploaded = [event for event in events if isinstance(event, VideoUploadedEvent)]
         assert [event.video_name for event in uploaded] == ["uploaded.mp4"]

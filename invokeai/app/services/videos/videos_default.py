@@ -41,6 +41,7 @@ from invokeai.app.services.video_records.video_records_common import (
 )
 from invokeai.app.services.videos.videos_base import VideoServiceABC
 from invokeai.app.services.videos.videos_common import VideoDTO, video_record_to_dto
+from invokeai.app.util.video_ingest import probe_media_streams
 
 
 class VideoService(VideoServiceABC):
@@ -76,11 +77,15 @@ class VideoService(VideoServiceABC):
         move_source: bool = True,
         project_id: Optional[str] = None,
         created_at: Optional[datetime] = None,
+        has_audio: Optional[bool] = None,
     ) -> VideoDTO:
         if video_origin not in ResourceOrigin:
             raise InvalidOriginException
         if video_category not in ImageCategory:
             raise InvalidImageCategoryException
+
+        if has_audio is None:
+            has_audio = self._probe_has_audio(source_path)
 
         video_name = self.__invoker.services.names.create_video_name()
 
@@ -114,6 +119,7 @@ class VideoService(VideoServiceABC):
                 video_subfolder=video_subfolder,
                 project_id=project_id,
                 created_at=stated_created_at,
+                has_audio=has_audio,
             )
             record_saved = True
             if board_id is not None:
@@ -186,6 +192,13 @@ class VideoService(VideoServiceABC):
                 self.__invoker.services.logger.error(f"Problem saving video record and file: {str(e)}")
             raise
 
+    def _probe_has_audio(self, source_path: Path) -> Optional[bool]:
+        try:
+            return probe_media_streams(source_path).has_audio
+        except Exception as e:
+            self.__invoker.services.logger.warning(f"Could not tell whether {source_path.name} has sound: {e}")
+            return None
+
     def _record_file_size(self, video_name: str, video_subfolder: str) -> None:
         """Best-effort size accounting; an unmeasured row reads as unknown, never zero."""
         try:
@@ -235,6 +248,8 @@ class VideoService(VideoServiceABC):
             move_source=False,
             # The copy sorts where the source did.
             created_at=source_created_at(record.created_at),
+            # Unknown (None) probes the copy, filling in what an older record lacks.
+            has_audio=record.has_audio,
         )
 
         if board_id is not None and created.board_id != board_id:

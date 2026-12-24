@@ -532,6 +532,10 @@ const createCommands = (
       setConnectionStatus: command('setBackendConnectionStatus'),
       setStatus: command('setQueueItemStatus'),
     },
+    sequence: {
+      /** Stores the timeline's sequence in the project it was loaded from; the same object again changes nothing. */
+      set: command('setProjectSequence', (projectId: string, sequence: unknown) => ({ projectId, sequence })),
+    },
     widgets: {
       dockFloating: command('dockFloatingWidget', (instanceId: string) => ({ instanceId })),
       closeFloating: command('closeFloatingWidget', (instanceId: string) => ({ instanceId })),

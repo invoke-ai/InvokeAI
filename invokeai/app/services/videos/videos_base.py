@@ -66,6 +66,7 @@ class VideoServiceABC(ABC):
         move_source: bool = True,
         project_id: Optional[str] = None,
         created_at: Optional[datetime] = None,
+        has_audio: Optional[bool] = None,
     ) -> VideoDTO:
         """Creates a video by moving the file at `source_path` into storage and recording it.
 
@@ -75,6 +76,9 @@ class VideoServiceABC(ABC):
 
         ``source_path`` is consumed unless ``move_source=False``. Every caller that hands over a
         temp file wants the default; a caller copying a video the server already owns must not.
+
+        ``has_audio`` is the caller's answer when it already probed the file; otherwise ``source_path`` is
+        probed here, and a probe that fails records the answer as unknown (None) without failing the create.
         """
         pass
 

@@ -87,6 +87,11 @@ class VideoRecord(BaseModelExcludeNull):
     file_size_bytes: Optional[int] = Field(
         default=None, description="Bytes the video, its thumbnail and sidecar occupy on disk; null until measured."
     )
+    has_audio: Optional[bool] = Field(
+        default=None,
+        description="Whether the video has a sound track; null when it was not checked (videos saved before this "
+        "was recorded).",
+    )
     media_origin: Optional[str] = Field(
         default=None,
         description="How this video entered the gallery, if it was marked: 'audio_upload' for an uploaded audio "
@@ -125,6 +130,7 @@ def deserialize_video_record(video_dict: dict) -> VideoRecord:
     media_origin = coerce_media_origin(video_dict.get("media_origin", None))
     project_id = video_dict.get("project_id", None)
     file_size_bytes = video_dict.get("file_size_bytes", None)
+    has_audio_raw = video_dict.get("has_audio", None)
 
     return VideoRecord(
         video_name=video_name,
@@ -146,6 +152,7 @@ def deserialize_video_record(video_dict: dict) -> VideoRecord:
         media_origin=media_origin,
         project_id=project_id,
         file_size_bytes=file_size_bytes,
+        has_audio=bool(has_audio_raw) if has_audio_raw is not None else None,
     )
 
 

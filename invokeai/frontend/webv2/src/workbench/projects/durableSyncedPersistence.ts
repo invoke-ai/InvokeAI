@@ -65,7 +65,7 @@ import {
   updateProject,
 } from './api';
 import { recordProjectCover } from './covers';
-import { PROJECT_DOCUMENT_SCHEMA_VERSION, PROJECT_SPLIT_DOCUMENT_SCHEMA_VERSION } from './documentSchemaVersion';
+import { MAX_SUPPORTED_DOCUMENT_SCHEMA_VERSION, PROJECT_DOCUMENT_SCHEMA_VERSION } from './documentSchemaVersion';
 import {
   getUtf8ByteSize,
   getCopySourceProjectName,
@@ -90,7 +90,12 @@ import {
   type ProjectDocumentV3,
 } from './projectDocument';
 import { assertProjectFlushed, ProjectFlushError } from './projectFlush';
-import { findRepeatedWorkflowItem, splitProjectDocument, toProjectCreation } from './projectHalves';
+import {
+  findRepeatedWorkflowItem,
+  getProjectDocumentSchemaRequirement,
+  splitProjectDocument,
+  toProjectCreation,
+} from './projectHalves';
 import { deserializeProjectDocument, deserializeProjectRecord, isSplitProjectRecord } from './projectHydration';
 import { acquireProjectMutationLock, withSingleTabFallback } from './projectLifecycleLocks';
 import { fetchSessionBlobStrict, serializeSessionBlob, SESSION_STATE_KEY } from './session';
@@ -323,6 +328,8 @@ interface DurableSyncedPersistenceDependencies {
 /** The content and the caller's workspace are acknowledged separately, each with its own pushed copy. */
 interface SyncEntry {
   minimumCanvasSchemaVersion: number;
+  /** The server's document floor, which a save may raise but never lower. */
+  minimumDocumentSchemaVersion: number;
   /** '' unless the server is known to hold one whole document: the cheap "nothing to save" test must never lie. */
   pushedDoc: string;
   revision: number;
@@ -378,6 +385,7 @@ const toSyncEntry = (record: ProjectWithWorkspaceDTO, project: Project): SyncEnt
   const isSplit = isSplitProjectRecord(record);
   return {
     minimumCanvasSchemaVersion: record.minimum_canvas_schema_version,
+    minimumDocumentSchemaVersion: record.minimum_document_schema_version,
     pushedContent: isSplit ? halves.contentJson : null,
     pushedDoc: documentJson,
     pushedWorkspace: isSplit && workspace ? halves.workspaceJson : null,
@@ -396,7 +404,7 @@ const toDocumentSchemaRefusal = (
 ): Extract<ProjectSchemaRefusal, { kind: 'document' }> => ({
   documentSchemaVersion,
   kind: 'document',
-  maxDocumentSchemaVersion: PROJECT_SPLIT_DOCUMENT_SCHEMA_VERSION,
+  maxDocumentSchemaVersion: MAX_SUPPORTED_DOCUMENT_SCHEMA_VERSION,
 });
 
 const toSchemaRefusal = (error: unknown): ProjectSchemaRefusal | null => {
@@ -459,6 +467,10 @@ const getRaisedCanvasSchemaFloor = (
   const required = getProjectCanvasSchemaRequirement(document);
   return required > retainedMinimumCanvasSchemaVersion ? required : undefined;
 };
+
+/** Split content's floor: what it needs, and never below what the server holds (it refuses a downgrade). */
+const getSplitDocumentSchemaFloor = (document: Record<string, unknown>, base: SyncEntry | undefined): number =>
+  Math.max(getProjectDocumentSchemaRequirement(document), base?.minimumDocumentSchemaVersion ?? 0);
 
 export class WorkbenchBackendUnavailableError extends Error {
   constructor(cause?: unknown) {
@@ -1489,6 +1501,7 @@ export const createDurableSyncedWorkbenchPersistence = (
         pendingBoardAssignments.set(project.id, { boardId: created.board_id, projectId: project.id });
         return record({
           minimumCanvasSchemaVersion: created.minimum_canvas_schema_version,
+          minimumDocumentSchemaVersion: created.minimum_document_schema_version,
           pushedContent: null,
           pushedWorkspace: null,
           revision: created.revision,
@@ -1514,6 +1527,7 @@ export const createDurableSyncedWorkbenchPersistence = (
         return record({
           ...base,
           minimumCanvasSchemaVersion: updated.minimum_canvas_schema_version,
+          minimumDocumentSchemaVersion: updated.minimum_document_schema_version,
           pushedContent: null,
           pushedWorkspace: null,
           revision: updated.revision,
@@ -1528,7 +1542,7 @@ export const createDurableSyncedWorkbenchPersistence = (
           {
             data: halves.content as unknown as Record<string, unknown>,
             minimum_canvas_schema_version: getProjectCanvasSchemaRequirement(document),
-            minimum_document_schema_version: PROJECT_SPLIT_DOCUMENT_SCHEMA_VERSION,
+            minimum_document_schema_version: getSplitDocumentSchemaFloor(document, base),
             name: project.name,
             project_id: project.id,
             workspace: halves.workspace as unknown as Record<string, unknown>,
@@ -1556,6 +1570,7 @@ export const createDurableSyncedWorkbenchPersistence = (
         }
         acknowledged = record({
           minimumCanvasSchemaVersion: created.minimum_canvas_schema_version,
+          minimumDocumentSchemaVersion: created.minimum_document_schema_version,
           pushedContent: halves.contentJson,
           pushedWorkspace: workspaceStored ? halves.workspaceJson : null,
           revision: created.revision,
@@ -1577,7 +1592,7 @@ export const createDurableSyncedWorkbenchPersistence = (
             data: halves.content as unknown as Record<string, unknown>,
             expected_revision: base.revision,
             ...(raisedFloor === undefined ? {} : { minimum_canvas_schema_version: raisedFloor }),
-            minimum_document_schema_version: PROJECT_SPLIT_DOCUMENT_SCHEMA_VERSION,
+            minimum_document_schema_version: getSplitDocumentSchemaFloor(document, base),
             name: project.name,
             workspace: {
               data: halves.workspace as unknown as Record<string, unknown>,
@@ -1594,6 +1609,7 @@ export const createDurableSyncedWorkbenchPersistence = (
         }
         acknowledged = record({
           minimumCanvasSchemaVersion: updated.minimum_canvas_schema_version,
+          minimumDocumentSchemaVersion: updated.minimum_document_schema_version,
           pushedContent: halves.contentJson,
           pushedWorkspace: updated.workspace ? halves.workspaceJson : null,
           revision: updated.revision,
@@ -1618,8 +1634,8 @@ export const createDurableSyncedWorkbenchPersistence = (
             data: halves.content as unknown as Record<string, unknown>,
             expected_revision: base.revision,
             ...(raisedFloor === undefined ? {} : { minimum_canvas_schema_version: raisedFloor }),
-            // Idempotent on a split project.
-            minimum_document_schema_version: PROJECT_SPLIT_DOCUMENT_SCHEMA_VERSION,
+            // Idempotent unless the content now needs more.
+            minimum_document_schema_version: getSplitDocumentSchemaFloor(document, base),
             name: project.name,
           },
           owner.signal
@@ -1630,6 +1646,7 @@ export const createDurableSyncedWorkbenchPersistence = (
         acknowledged = record({
           ...base,
           minimumCanvasSchemaVersion: updated.minimum_canvas_schema_version,
+          minimumDocumentSchemaVersion: updated.minimum_document_schema_version,
           pushedContent: halves.contentJson,
           revision: updated.revision,
         });
@@ -1721,6 +1738,7 @@ export const createDurableSyncedWorkbenchPersistence = (
       }
       const reconciledEntry = {
         minimumCanvasSchemaVersion: latest.minimum_canvas_schema_version,
+        minimumDocumentSchemaVersion: latest.minimum_document_schema_version,
         pushedContent: split ? (contentHeld ? halves.contentJson : serverHalves.contentJson) : null,
         pushedWorkspace: latest.workspace ? (workspaceHeld ? halves.workspaceJson : serverHalves.workspaceJson) : null,
         revision: latest.revision,
@@ -3068,7 +3086,7 @@ export const createDurableSyncedWorkbenchPersistence = (
                   maxCanvasSchemaVersion: MAX_SUPPORTED_CANVAS_SCHEMA_VERSION,
                   minimumCanvasSchemaVersion: summary.minimum_canvas_schema_version,
                 }
-              : summary.minimum_document_schema_version > PROJECT_SPLIT_DOCUMENT_SCHEMA_VERSION
+              : summary.minimum_document_schema_version > MAX_SUPPORTED_DOCUMENT_SCHEMA_VERSION
                 ? toDocumentSchemaRefusal(summary.minimum_document_schema_version)
                 : null;
           let record: ProjectWithWorkspaceDTO | null = null;

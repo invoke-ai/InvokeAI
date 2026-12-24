@@ -104,6 +104,7 @@ interface BackendVideoDTO {
   created_at: string;
   duration: number;
   fps?: number | null;
+  has_audio?: boolean | null;
   has_workflow?: boolean;
   height: number;
   is_intermediate: boolean;
@@ -303,6 +304,7 @@ const mapVideo = (video: BackendVideoDTO): GalleryVideoItem => {
     durationSeconds: video.duration,
     ...(video.fps === null || video.fps === undefined ? {} : { fps: video.fps }),
     fullUrl: absolutizeApiUrl(video.video_url),
+    ...(typeof video.has_audio === 'boolean' ? { hasAudio: video.has_audio } : {}),
     ...(video.has_workflow === undefined ? {} : { hasWorkflow: video.has_workflow }),
     height: video.height,
     isIntermediate: video.is_intermediate,

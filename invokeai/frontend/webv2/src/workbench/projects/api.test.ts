@@ -47,7 +47,7 @@ describe('getProjectWithinSize', () => {
     );
     await expect(getProjectWithinSize('p-1', 1000)).resolves.toEqual(record);
     expect(transport.apiFetch).toHaveBeenCalledWith(
-      '/api/v1/projects/p-1?max_canvas_schema_version=8&max_document_schema_version=4',
+      '/api/v1/projects/p-1?max_canvas_schema_version=8&max_document_schema_version=5',
       { signal: undefined }
     );
 
@@ -96,7 +96,7 @@ describe('createProjectSettled', () => {
     body: JSON.stringify({
       ...request,
       max_canvas_schema_version: 8,
-      max_document_schema_version: 4,
+      max_document_schema_version: 5,
       minimum_canvas_schema_version: 3,
     }),
     method: 'POST',
@@ -124,7 +124,7 @@ describe('createProjectSettled', () => {
     expect(transport.apiFetchJson).toHaveBeenNthCalledWith(2, '/api/v1/projects/', post());
     expect(transport.apiFetchJson).toHaveBeenNthCalledWith(
       3,
-      '/api/v1/projects/project-1?max_canvas_schema_version=8&max_document_schema_version=4',
+      '/api/v1/projects/project-1?max_canvas_schema_version=8&max_document_schema_version=5',
       expect.anything()
     );
   });
@@ -210,7 +210,7 @@ describe('canvas schema compatibility declarations', () => {
     await getProject('project/one');
 
     expect(transport.apiFetchJson).toHaveBeenCalledWith(
-      '/api/v1/projects/project%2Fone?max_canvas_schema_version=8&max_document_schema_version=4',
+      '/api/v1/projects/project%2Fone?max_canvas_schema_version=8&max_document_schema_version=5',
       { signal: expect.any(AbortSignal) }
     );
   });
@@ -226,7 +226,7 @@ describe('canvas schema compatibility declarations', () => {
         minimum_document_schema_version: 4,
         name: 'Project',
         max_canvas_schema_version: 8,
-        max_document_schema_version: 4,
+        max_document_schema_version: 5,
         minimum_canvas_schema_version: 3,
       }),
       method: 'POST',
@@ -359,7 +359,7 @@ describe('project workspaces', () => {
         data: { layout: {} },
         expected_revision: 1,
         max_canvas_schema_version: 8,
-        max_document_schema_version: 4,
+        max_document_schema_version: 5,
       }),
       method: 'PUT',
       signal: expect.any(AbortSignal),
@@ -405,7 +405,7 @@ describe('project workspaces', () => {
         name: 'Project',
         workspace: { layout: {} },
         max_canvas_schema_version: 8,
-        max_document_schema_version: 4,
+        max_document_schema_version: 5,
         minimum_canvas_schema_version: 3,
       }),
       method: 'POST',

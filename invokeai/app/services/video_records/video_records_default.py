@@ -128,6 +128,7 @@ class VideoRecordStorage(VideoRecordStorageBase):
         video_subfolder: str = "",
         project_id: Optional[str] = None,
         created_at: Optional[datetime] = None,
+        has_audio: Optional[bool] = None,
     ) -> datetime:
         created_text = timestamp_text(created_at) if created_at is not None else None
 
@@ -150,6 +151,7 @@ class VideoRecordStorage(VideoRecordStorageBase):
                 video_subfolder=video_subfolder,
                 project_id=project_id,
                 created_at=created_text,
+                has_audio=has_audio,
             )
             # Read back: a video of that name that exists already keeps its row, and its time is the one returned.
             return q.videos.created_at(video_name)

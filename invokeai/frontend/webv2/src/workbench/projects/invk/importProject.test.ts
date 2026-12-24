@@ -122,10 +122,10 @@ describe('readInvkArchive', () => {
       readInvkArchive(
         await validArchive({
           ...unreadable,
-          'manifest.json': JSON.stringify(manifest({ documentSchemaVersion: 5, version: 3 })),
+          'manifest.json': JSON.stringify(manifest({ documentSchemaVersion: 6, version: 3 })),
         })
       )
-    ).rejects.toMatchObject({ message: 'Project requires document schema 5.', reason: 'unsupported-version' });
+    ).rejects.toMatchObject({ message: 'Project requires document schema 6.', reason: 'unsupported-version' });
     await expect(
       readInvkArchive(
         await validArchive({

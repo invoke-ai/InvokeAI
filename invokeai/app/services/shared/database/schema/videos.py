@@ -36,6 +36,7 @@ videos = table(
     Column("deleted_at", Timestamp()),  # unused
     Column("project_id", Key()),
     Column("file_size_bytes", BigInt()),
+    Column("has_audio", Boolean()),  # NULL: not probed (saved before the column existed)
 )
 
 Index("idx_videos_created_at", videos.c.created_at)
