@@ -182,7 +182,7 @@ covered, but it neither rates nor caps a line (`Line.caps`), since a line held t
 app runs, whose demand grows less per pixel.
 
 - A tile: the upscale tab's smallest, `UPSCALE_TILE_SIZE_MIN` in
-  `invokeai/frontend/webv2/src/features/upscale/core/settings.ts`, and the size the nodes' default resolves to for
+  `invokeai/frontend/web/src/features/upscale/core/settings.ts`, and the size the nodes' default resolves to for
   FLUX.1 and FLUX.2 (1024 px for SD). A smaller one is set by hand in the workflow editor only.
 - An untiled image of fewer pixels than a square of this side: the model cache reserves at least the 3 GiB default
   `device_working_mem_gb`, and every shipped estimate stays below that up to 384 px a side (at 256 px, the smallest

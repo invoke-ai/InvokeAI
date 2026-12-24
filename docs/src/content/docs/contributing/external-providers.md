@@ -58,7 +58,7 @@ dialog shows.
 
 Two models also need an entry in the web UI, which does not read the catalog: an OpenAI `gpt_image` model must be listed
 in `OPENAI_GPT_IMAGE_MODEL_IDS` and a Seedream `batch` model must match `SEEDREAM_BATCH_MODEL_PREFIXES`, both in
-`invokeai/frontend/webv2/src/features/generation/core/externalProvider.ts`.
+`invokeai/frontend/web/src/features/generation/core/externalProvider.ts`.
 
 ### File format
 
@@ -148,8 +148,8 @@ A provider needs all of the following, even when an existing protocol speaks its
    and `generate()`, and register it in `PROTOCOLS` (`protocols/__init__.py`).
 5. An invocation node for the provider in `invokeai/app/invocations/external_image_generation.py`.
 6. The web UI: the provider's node type in the map in
-   `invokeai/frontend/webv2/src/features/generation/core/baseGenerationPolicies.ts`, and its key card in
-   `invokeai/frontend/webv2/src/features/models/ui/credentials/ExternalProviderKeyCards.tsx`.
+   `invokeai/frontend/web/src/features/generation/core/baseGenerationPolicies.ts`, and its key card in
+   `invokeai/frontend/web/src/features/models/ui/credentials/ExternalProviderKeyCards.tsx`.
 7. Regenerated API types, since the provider list and invocation schema are part of the generated API contract
    (see `invokeai/frontend/api/AGENTS.md`).
 
