@@ -201,9 +201,14 @@ const withFormat = (doc: SequenceDocument, media: MediaFormat): SequenceDocument
   return (
     fps && {
       ...doc,
-      // Sound under half a frame (a sliver left by a split or trim) snaps to nothing and would collide; it goes.
+      // Sound whose start and end snap to one frame (a sliver of at most about a frame, left by a split or trim) would
+      // collide with its neighbour, so it goes; on a locked track it stays and the edit reports what it overlaps.
       clips: doc.clips
-        .filter((clip) => snapToFrame(clipEnd(clip), fps) > snapToFrame(clip.start, fps))
+        .filter(
+          (clip) =>
+            snapToFrame(clipEnd(clip), fps) > snapToFrame(clip.start, fps) ||
+            doc.tracks.some((track) => track.id === clip.trackId && track.locked)
+        )
         .map((clip) => snapClip(clip, fps)),
       format: { fps, height: media.height, width: media.width },
     }
