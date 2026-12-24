@@ -546,8 +546,8 @@ describe('sequence monitor', () => {
       await vi.waitFor(() => expect(playhead()).toBeGreaterThan(left + 0.2 * SECOND), { interval: 10 });
       await act(() => button('Take 2, seed 1').click());
       await vi.waitFor(() => expect(sound.paused).toBe(false), { interval: 10, timeout: 3000 });
-      // Not at once on a busy machine, but well before the next correction is due.
-      await vi.waitFor(() => expect(Math.abs(behind())).toBeLessThan(0.15), { interval: 10, timeout: 500 });
+      // Not at once on a busy machine, but before the next correction is due (2 s after the last).
+      await vi.waitFor(() => expect(Math.abs(behind())).toBeLessThan(0.15), { interval: 10, timeout: 1500 });
 
       loads.mockClear();
       await act(() => store.edit((doc) => acceptCandidate(doc, 'r', 'r-seg0', 'b', SECOND)));

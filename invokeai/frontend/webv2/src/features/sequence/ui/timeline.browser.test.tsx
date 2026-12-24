@@ -1456,9 +1456,11 @@ describe('generation regions', () => {
     const submit = vi.fn();
     type Claim = Parameters<SequenceGenerationPort['claimInvoke']>[0];
     let claim: Claim | null = null;
+    let claims = 0;
     generation = stubGenerationPort({
       claimInvoke: (next: Claim) => {
         claim = next;
+        claims += 1;
         return () => {
           if (claim === next) {
             claim = null;
@@ -1470,9 +1472,21 @@ describe('generation regions', () => {
       submit,
       videoValues: { ...createDefaultVideoWidgetValues([WAN]), positivePrompt: 'a fox runs' },
     });
+    const show = (value: SequenceGenerationPort) =>
+      act(() =>
+        root?.render(
+          <Harness>
+            <SequenceGenerationProvider value={value}>
+              <TimelineStoreProvider value={store}>
+                <TimelineEditor runtime={runtime} />
+              </TimelineStoreProvider>
+            </SequenceGenerationProvider>
+          </Harness>
+        )
+      );
     const regionId = withRegion();
     store.select(regionId);
-    await render();
+    await show(generation);
 
     await vi.waitFor(() => expect(claim).not.toBeNull());
     const held = claim as Claim | null;
@@ -1491,6 +1505,13 @@ describe('generation regions', () => {
       ],
       true,
     ]);
+
+    // The same words keep the claim; other words publish a new one in its place.
+    await show({ ...generation });
+    expect(claims).toBe(1);
+    await show({ ...generation, videoValues: { ...generation.videoValues!, batchCount: 2 } });
+    expect(claims).toBe(2);
+    expect((claim as Claim | null)?.description).toContain('Generate 2 video takes');
 
     await act(() => store.select(null));
     expect(claim).not.toBeNull();
