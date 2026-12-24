@@ -30,6 +30,7 @@ from invokeai.backend.quantization.int8_convrot import (
     CONVROT_GROUP_SIZE,
     Int8ConvrotLinear,
 )
+from invokeai.backend.util.devices import TorchDevice
 from tests.fixtures.loader_seams import Seam, SeamRun, prepare
 from tests.fixtures.quantized_payloads import comfy_quant_marker, quantize_convrot, quantize_scaled_fp8
 
@@ -488,3 +489,16 @@ def test_a_missing_bias_on_a_quantized_layer_is_refused(monkeypatch, tmp_path) -
 
     with pytest.raises(ValueError, match="layers.0.adaln_modulation"):
         _load(monkeypatch, tmp_path, state_dict, keep_fp8=False, geometry=INT8_CONFIG)
+
+
+def test_a_bf16_checkpoint_load_keeps_the_rotary_frequencies_in_float32(monkeypatch, tmp_path) -> None:
+    state_dict, _ = _checkpoint(())
+    run, model_config = _driver(monkeypatch, tmp_path, state_dict, keep_fp8=False)
+    monkeypatch.setattr(TorchDevice, "choose_bfloat16_safe_dtype", staticmethod(lambda _device: torch.bfloat16))
+
+    model = run.load(model_config, SubModelType.Transformer)
+
+    expected = Ideogram4Transformer(TINY_CONFIG).rotary_emb.inv_freq
+    assert model.input_proj.weight.dtype == torch.bfloat16
+    assert model.rotary_emb.inv_freq.dtype == torch.float32
+    torch.testing.assert_close(model.rotary_emb.inv_freq, expected, rtol=0, atol=0)
