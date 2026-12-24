@@ -24,6 +24,7 @@ vi.mock('@features/models/data/api', async (importOriginal) => ({
   reidentifyModel: api.reidentifyModel,
 }));
 vi.mock('react-i18next', () => ({
+  Trans: ({ i18nKey }: { i18nKey: string }) => i18nKey,
   useTranslation: () => ({
     t: (key: string, options?: { name?: string; scale?: number }) =>
       `${key}${options?.name ?? ''}${options?.scale ?? ''}`,

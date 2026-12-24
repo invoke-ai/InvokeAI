@@ -94,10 +94,10 @@ Model Manager, administrators के लिए है: [multi-user मोड](/c
 | एक सर्च शब्द | `flux` | कोई नहीं | Starter models को filter करता है। |
 | एक डाउनलोड URL | `https://civitai.com/api/download/models/…` | **Pull** | फ़ाइल डाउनलोड और इंस्टॉल करता है। फ़ील्ड के बगल का key बटन इस डाउनलोड के साथ एक बार का access token जोड़ता है। |
 | एक HuggingFace repo ID | `stabilityai/sdxl-turbo` | **Pull** | Diffusers repo पूरा इंस्टॉल होता है और एक model फ़ाइल वाले repo से वह फ़ाइल इंस्टॉल होती है। कई फ़ाइलों वाला repo उन्हें सूचीबद्ध करता है ताकि आप एक या सभी इंस्टॉल कर सकें। |
-| server पर कोई फ़ाइल, absolute path से | `/data/loras/style.safetensors` | **Pull** | फ़ाइल इंस्टॉल करता है। |
-| server पर कोई फ़ोल्डर, absolute path से | `/data/loras/` | **Scan** | फ़ोल्डर की model फ़ाइलें और उनमें से कौन सी इंस्टॉल हैं, सूचीबद्ध करता है, ताकि एक या सभी इंस्टॉल किए जा सकें। **Stop** धीमे scan को रद्द करता है। |
+| server पर कोई model फ़ाइल, absolute path से | `/data/loras/style.safetensors` | **Pull** | फ़ाइल इंस्टॉल करता है। Path तभी फ़ाइल माना जाता है जब वह model फ़ाइल extension (`.safetensors`, `.ckpt`, `.pt`, `.pth`, `.bin`, `.gguf`, `.onnx`) पर खत्म हो। |
+| server पर कोई फ़ोल्डर, absolute path से | `/data/loras/Illustrious v1.0` | **Scan** | जो absolute path model फ़ाइल extension पर खत्म नहीं होता, वह फ़ोल्डर है, नाम में बिंदु हो तब भी। फ़ोल्डर की model फ़ाइलें और उनमें से कौन सी इंस्टॉल हैं, सूचीबद्ध करता है, ताकि एक या सभी इंस्टॉल किए जा सकें। **Stop** धीमे scan को रद्द करता है। |
 
-`./` या `../` से शुरू होने वाले, या `.safetensors` जैसे model फ़ाइल extension पर खत्म होने वाले टेक्स्ट को सर्च शब्द माना जाता है, जब तक वह absolute path या URL न हो। `owner/name` जैसे आकार वाले दूसरे टेक्स्ट को HuggingFace repo ID माना जाता है, इसलिए लोकल फ़ाइलों के लिए absolute paths का उपयोग करें। इंस्टॉल से पहले दो विकल्प दिखते हैं:
+`./` या `../` से शुरू होने वाले, या `.safetensors` जैसे model फ़ाइल extension पर खत्म होने वाले टेक्स्ट को सर्च शब्द माना जाता है, जब तक वह absolute path या URL न हो। `owner/name` जैसे आकार वाले दूसरे टेक्स्ट को HuggingFace repo ID माना जाता है, इसलिए लोकल फ़ाइलों के लिए absolute paths का उपयोग करें। Quotes में लिपटे paths, जैसे Windows Explorer का **Copy as path** देता है, काम करते हैं, और अगर Invoke Windows पर चलता है तो `\\server\share` network paths भी। इंस्टॉल से पहले दो विकल्प दिखते हैं:
 
 - **Install in place** (लोकल फ़ाइलें): फ़ाइल को जहाँ है वहीं रजिस्टर करता है। यह डिफ़ॉल्ट रूप से चालू रहता है और models फ़ोल्डर के अंदर हमेशा चालू रहता है। इसे बंद करने पर, Invoke फ़ाइल को अपने models फ़ोल्डर में ले जाता है।
 - **FP8 storage**: VRAM उपयोग को लगभग आधा करने के लिए weights को FP8 में सहेजता है, जहाँ model का loader इसे सपोर्ट करता है।

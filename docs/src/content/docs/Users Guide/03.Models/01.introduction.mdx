@@ -94,10 +94,10 @@ Paste a source into **Search or add**. The field recognizes what you typed and o
 | A search term | `flux` | None | Filters the starter models. |
 | A download URL | `https://civitai.com/api/download/models/…` | **Pull** | Downloads and installs the file. A key button beside the field attaches a one-off access token to this download. |
 | A HuggingFace repo ID | `stabilityai/sdxl-turbo` | **Pull** | A diffusers repo installs whole and a repo with one model file installs that file. A repo with several files lists them so you can install one or all. |
-| A file on the server, by absolute path | `/data/loras/style.safetensors` | **Pull** | Installs the file. |
-| A folder on the server, by absolute path | `/data/loras/` | **Scan** | Lists the model files in the folder and which are installed, to install one or all. **Stop** cancels a slow scan. |
+| A model file on the server, by absolute path | `/data/loras/style.safetensors` | **Pull** | Installs the file. A path counts as a file only when it ends in a model file extension (`.safetensors`, `.ckpt`, `.pt`, `.pth`, `.bin`, `.gguf`, `.onnx`). |
+| A folder on the server, by absolute path | `/data/loras/Illustrious v1.0` | **Scan** | Any absolute path that does not end in a model file extension is a folder, even with a dot in its name. Lists the model files in the folder and which are installed, to install one or all. **Stop** cancels a slow scan. |
 
-Text starting with `./` or `../`, or ending in a model file extension such as `.safetensors`, is treated as a search term unless it is an absolute path or URL. Other text shaped like `owner/name` is taken as a HuggingFace repo ID, so use absolute paths for local files. Two options appear before an install:
+Text starting with `./` or `../`, or ending in a model file extension such as `.safetensors`, is treated as a search term unless it is an absolute path or URL. Other text shaped like `owner/name` is taken as a HuggingFace repo ID, so use absolute paths for local files. Paths in quotes, as Windows Explorer's **Copy as path** gives them, work, and so do `\\server\share` network paths when Invoke runs on Windows. Two options appear before an install:
 
 - **Install in place** (local files): registers the file where it is. It is on by default and always on inside the models folder. Turned off, Invoke moves the file into its models folder.
 - **FP8 storage**: stores the weights in FP8 to roughly halve VRAM use, where the model's loader supports it.

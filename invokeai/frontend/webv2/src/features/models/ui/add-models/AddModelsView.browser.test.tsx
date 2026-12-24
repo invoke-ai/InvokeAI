@@ -12,7 +12,7 @@ import { system } from '@theme/system';
 import { act, StrictMode, useMemo } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { userEvent } from 'vitest/browser';
+import { page, userEvent } from 'vitest/browser';
 
 import { AddModelsView } from './AddModelsView';
 
@@ -21,6 +21,7 @@ vi.mock('react-i18next', () => ({
     t: (key: string, values?: { reason?: string }) =>
       key === 'models.scanFailedDescription' ? `${key}: ${values?.reason ?? ''}` : key,
   }),
+  Trans: ({ i18nKey, values }: { i18nKey: string; values?: { path?: string } }) => `${i18nKey}: ${values?.path}`,
 }));
 
 const INSTALLED_STARTERS = [
@@ -276,12 +277,12 @@ describe('AddModelsView models folder scan', () => {
     );
 
     const inside = `${modelsDir}/loras/inside.safetensors`;
-    await act(() => userEvent.fill(searchBox, inside));
+    const inplaceCheckbox = page.getByRole('checkbox', { name: 'models.installInPlace' });
+    // Explorer's "Copy as path" quotes the path; the install still gets it bare.
+    await act(() => userEvent.fill(searchBox, `"${inside}"`));
     expect(inplaceInput().checked).toBe(true);
     expect(inplaceInput().disabled).toBe(true);
-    expect(document.getElementById(inplaceInput().getAttribute('aria-describedby')!)?.textContent).toBe(
-      'models.installInPlaceLockedTooltip'
-    );
+    await expect.element(inplaceCheckbox).toHaveAccessibleDescription(`models.installInPlaceLocked: ${modelsDir}`);
     await act(() => userEvent.click(buttonNamed('models.pull')!));
     expect(installActions.install).toHaveBeenLastCalledWith(expect.objectContaining({ inplace: true, source: inside }));
 
@@ -289,6 +290,7 @@ describe('AddModelsView models folder scan', () => {
     await act(() => userEvent.fill(searchBox, outside));
     expect(inplaceInput().checked).toBe(false);
     expect(inplaceInput().disabled).toBe(false);
+    await expect.element(inplaceCheckbox).toHaveAccessibleDescription('');
 
     await act(() =>
       updateModelsUi({
@@ -307,6 +309,21 @@ describe('AddModelsView models folder scan', () => {
 
     const [requests] = installActions.installMany.mock.lastCall as [{ inplace?: boolean }[]];
     expect(requests.map((request) => request.inplace)).toEqual([true, true]);
+  });
+
+  it('scans a quoted folder path without its quotes', async () => {
+    vi.mocked(scanFolderForModels).mockResolvedValueOnce([]);
+    await mount();
+
+    await act(() =>
+      userEvent.fill(
+        document.querySelector<HTMLInputElement>('input[aria-label="models.searchOrAdd"]')!,
+        '"U:\\models\\Illustrious v1.0"'
+      )
+    );
+    await act(() => userEvent.click(buttonNamed('models.scan')!));
+
+    expect(scanFolderForModels).toHaveBeenCalledWith('U:\\models\\Illustrious v1.0', expect.anything());
   });
 
   it('stops a models folder scan without reporting a failure, and can scan again', async () => {

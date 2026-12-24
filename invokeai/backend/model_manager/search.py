@@ -26,6 +26,19 @@ from typing import Callable, Optional
 
 from invokeai.backend.util.logging import InvokeAILogger
 
+# A folder holding any of these files is one model, whatever else is in it. Identification refuses every other
+# folder that matched no config class, so the two agree on what a model folder is.
+MODEL_FOLDER_MARKER_FILES = frozenset(
+    {
+        "config.json",
+        "model_index.json",
+        "modular_model_index.json",
+        "learned_embeds.bin",
+        "pytorch_lora_weights.bin",
+        "image_encoder.txt",
+    }
+)
+
 
 @dataclass
 class SearchStats:
@@ -119,17 +132,7 @@ class ModelSearch:
         entries = [entry for entry in entries if not entry.name.startswith(".")]
         dirs = [entry for entry in entries if entry.is_dir()]
         file_names = [entry.name for entry in entries if entry.is_file()]
-        if any(
-            x in file_names
-            for x in [
-                "config.json",
-                "model_index.json",
-                "modular_model_index.json",
-                "learned_embeds.bin",
-                "pytorch_lora_weights.bin",
-                "image_encoder.txt",
-            ]
-        ):
+        if MODEL_FOLDER_MARKER_FILES.intersection(file_names):
             try:
                 self.model_found(absolute_path)
                 return

@@ -43,6 +43,7 @@ vi.mock('@features/models/data/relationshipsApi', () => ({
   removeModelRelationship: pending,
 }));
 vi.mock('react-i18next', () => ({
+  Trans: ({ i18nKey }: { i18nKey: string }) => i18nKey,
   useTranslation: () => ({
     t: (key: string, values?: Record<string, unknown>) =>
       values ? `${key}:${Object.values(values).map(String).join(',')}` : key,
