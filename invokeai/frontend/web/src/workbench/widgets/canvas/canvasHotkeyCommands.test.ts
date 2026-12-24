@@ -97,6 +97,10 @@ const createEngine = (interaction: Partial<CanvasInteractionState> = {}) => {
       beginTransform: vi.fn((): BeginTransformResult => 'started'),
       mergeLayerDown: vi.fn((): Promise<MergeDownResult> => Promise.resolve('merged')),
       nudgeSelectedLayer: vi.fn(() => ({ status: 'committed' as const })),
+      vectorEdit: {
+        copySelectedPaths: vi.fn(() => false),
+        pastePaths: vi.fn(() => false),
+      },
     },
     selection: {
       deselect: vi.fn(),
@@ -477,23 +481,27 @@ describe('registration tables', () => {
     const catalogDefaults = Object.fromEntries(
       firstPartyHotkeyCatalog
         .filter((hotkey) => hotkey.category === 'canvas')
-        .map((hotkey) => [hotkey.id, { defaultKeys: hotkey.defaultKeys, ignoreRepeat: hotkey.ignoreRepeat }])
+        .map(({ id, defaultKeys, ignoreRepeat, overrides }) => [id, { defaultKeys, ignoreRepeat, overrides }])
     );
     const registeredDefaults = Object.fromEntries(
       (allEntries as readonly HotkeyTableEntry[]).map(([id, , keys, options]) => [
         id,
-        { defaultKeys: [...keys], ignoreRepeat: options?.ignoreRepeat },
+        { defaultKeys: [...keys], ignoreRepeat: options?.ignoreRepeat, overrides: options?.overrides },
       ])
     );
 
     expect(registeredDefaults).toEqual(catalogDefaults);
   });
 
-  it('never gives two entries the same id or default chord', () => {
+  it('uses unique ids and shares E only between Extrude and Eraser', () => {
     const ids = allEntries.map(([id]) => id);
     const chords = allEntries.flatMap(([, , keys]) => keys);
     expect(new Set(ids).size).toBe(ids.length);
-    expect(chords.filter((chord, index) => chords.indexOf(chord) !== index)).toEqual([]);
+    expect(chords.filter((chord, index) => chords.indexOf(chord) !== index)).toEqual(['e']);
+    expect(allEntries.filter(([, , keys]) => (keys as readonly string[]).includes('e')).map(([id]) => id)).toEqual([
+      'canvas.tool.eraser',
+      'canvas.extrudePath',
+    ]);
     expect(chords).toEqual(expect.arrayContaining(['mod+1', 'mod+2', 'mod+3', 'mod+4', 'mod+z', 'shift+t']));
   });
 });

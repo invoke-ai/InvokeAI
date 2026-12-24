@@ -196,6 +196,8 @@ export interface WidgetHotkeyContribution {
   preventDefault?: boolean;
   allowInEditable?: boolean;
   ignoreRepeat?: boolean;
+  when?: () => boolean;
+  overrides?: string;
 }
 
 export interface WidgetCommandPaletteApi {

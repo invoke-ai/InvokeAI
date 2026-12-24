@@ -99,6 +99,9 @@ const shadows = (narrow: HotkeyDefinition, broad: HotkeyDefinition): boolean =>
   (broad.scope.kind === 'global' || broad.scope.kind === 'focused-region');
 
 const canScopesOverlap = (left: HotkeyDefinition, right: HotkeyDefinition): boolean => {
+  if (left.overrides === right.id || right.overrides === left.id) {
+    return false;
+  }
   if (getScopeRank(left) !== getScopeRank(right)) {
     return false;
   }
@@ -327,6 +330,8 @@ const HotkeyListRow = ({
     .flatMap((key) => conflictMap.get(key) ?? [])
     .filter((entry) => entry.hotkey.id !== hotkey.id);
   const conflict = sameKey.find((entry) => canScopesOverlap(hotkey, entry.hotkey));
+  const sharesEraserBinding =
+    hotkey.id === 'canvas.extrudePath' && sameKey.some((entry) => entry.hotkey.id === hotkey.overrides);
   const shadowed = sameKey.find((entry) => shadows(hotkey, entry.hotkey));
   const shadowedBy = sameKey.find((entry) => shadows(entry.hotkey, hotkey));
   const canSave = !hasDuplicate && !conflict && (isDirty || isEditing);
@@ -398,6 +403,10 @@ const HotkeyListRow = ({
         ) : hasDuplicate ? (
           <Text color="fg.error" fontSize="xs">
             {t('hotkeys.duplicateBinding')}
+          </Text>
+        ) : sharesEraserBinding ? (
+          <Text color="fg.warning" fontSize="xs">
+            {t('hotkeys.extrudeOverridesEraser')}
           </Text>
         ) : shadowed ? (
           <Text color="fg.warning" fontSize="xs">

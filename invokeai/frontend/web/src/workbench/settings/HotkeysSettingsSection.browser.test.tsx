@@ -63,6 +63,21 @@ afterEach(async () => {
 });
 
 describe('HotkeysSettingsSection conflicts', () => {
+  it('lets Extrude keep the shared E default and saves a replacement independently of Eraser', async () => {
+    await render();
+    await act(() => search().fill('extrude path'));
+    await expect.element(page.getByText('Extrude Path', { exact: true })).toBeVisible();
+    const sharedKeyHint = page.getByText(i18n.t('hotkeys.extrudeOverridesEraser'), { exact: true });
+    await expect.element(sharedKeyHint).toBeVisible();
+    await expect.element(conflictText('Select Eraser Tool')).not.toBeInTheDocument();
+    await act(() => page.getByRole('button', { name: /^e$/i }).click());
+    await act(() => userEvent.keyboard('r'));
+    await act(() => page.getByRole('button', { name: i18n.t('hotkeys.saveEdit'), exact: true }).click());
+    expect(getWorkbenchPreferences().customHotkeys['canvas.extrudePath']).toEqual(['r']);
+    expect(getWorkbenchPreferences().customHotkeys['canvas.tool.eraser']).toBeUndefined();
+    await expect.element(sharedKeyHint).not.toBeInTheDocument();
+  });
+
   it('rejects the stock Shift+N collision and saves an available New Raster Layer shortcut', async () => {
     await render();
     await act(() => search().fill('new raster layer'));

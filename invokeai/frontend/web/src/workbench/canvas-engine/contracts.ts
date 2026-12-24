@@ -299,6 +299,8 @@ export interface CanvasBezierPointContract {
   inHandle: { x: number; y: number } | null;
   outHandle: { x: number; y: number } | null;
   type: 'corner' | 'smooth' | 'symmetric';
+  disableTaper?: boolean;
+  taperMarked?: boolean;
 }
 
 export interface CanvasBezierPathContract {
@@ -323,6 +325,11 @@ export interface CanvasVectorLayerContract extends CanvasLayerBaseContract {
   strokeEnabled?: boolean;
   traceTaperEnds?: boolean;
   traceTaper?: number;
+
+  traceTaperLengthUnit?: 'percent' | 'width';
+  traceTaperMode?: 'off' | 'all' | 'marked';
+  traceTaperWidth?: number;
+  traceTaperMinWidth?: number;
   isHidden?: boolean;
 }
 

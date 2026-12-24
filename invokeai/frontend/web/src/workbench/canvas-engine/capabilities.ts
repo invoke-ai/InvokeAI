@@ -684,10 +684,15 @@ export interface CanvasVectorEditCapability {
   targetContextMenu(screenPoint: Vec2): boolean;
   deletePath(): void;
   nudge(dx: number, dy: number): void;
+  setPointTaperMarked(marked: boolean): void;
   setPointType(type: 'corner' | 'smooth' | 'symmetric'): void;
   smooth(selectedOnly: boolean): void;
   deleteSelection(): void;
   copyPath(): void;
+  copySelectedPaths(): boolean;
+  pastePaths(): boolean;
+  extrude(): void;
+  canExtrude(): boolean;
   split(): void;
   join(): void;
   canSplit(): boolean;

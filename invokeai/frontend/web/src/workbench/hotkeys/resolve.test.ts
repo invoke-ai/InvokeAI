@@ -21,6 +21,37 @@ const base = {
 } as const;
 
 describe('resolveHotkey', () => {
+  it('lets an available Extrude take only the binding it shares with Eraser', () => {
+    let canExtrude = false;
+    const scope = { kind: 'widget', typeIds: ['canvas'] } as const;
+    const eraser = {
+      ...base,
+      commandId: 'canvas.tool.eraser',
+      id: 'canvas.tool.eraser',
+      title: 'Eraser',
+      scope,
+    } satisfies RegisteredHotkey;
+    const extrude = {
+      ...eraser,
+      id: 'canvas.extrudePath',
+      commandId: 'canvas.extrudePath',
+      title: 'Extrude Path',
+      overrides: eraser.id,
+      when: () => canExtrude,
+    };
+    const press = (matchedKey: string, custom: Record<string, string[]> = {}) =>
+      resolveHotkey({
+        context: { ...context, activeWidgetTypeId: 'canvas' },
+        event,
+        hotkeys: [eraser, extrude].map((hotkey) => applyCustomHotkeys({ ...hotkey, defaultKeys: ['e'] }, custom)),
+        matchedKey,
+      })?.id;
+    expect(press('e')).toBe(eraser.id);
+    canExtrude = true;
+    expect(press('e', { [eraser.id]: ['e'] })).toBe(extrude.id);
+    expect(press('e', { [extrude.id]: ['y'] })).toBe(eraser.id);
+    expect(press('y', { [extrude.id]: ['y'] })).toBe(extrude.id);
+  });
   it('treats mod and the platform key it stands for as one press, leaving the choice to scope', () => {
     expect(toPlatformHotkey('mod+arrowup', false)).toBe('ctrl+arrowup');
     expect(toPlatformHotkey('shift+mod+a', true)).toBe('meta+shift+a');

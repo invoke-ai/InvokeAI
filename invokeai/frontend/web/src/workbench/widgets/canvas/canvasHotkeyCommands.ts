@@ -45,6 +45,12 @@ import {
 /** Keys that act only while the Canvas itself holds focus; rows and fields own them elsewhere. */
 export const CANVAS_ONLY_HOTKEYS = [
   ...CANVAS_HISTORY_HOTKEYS,
+  [
+    'canvas.extrudePath',
+    'widgets.canvas.commands.extrudePath',
+    ['e'],
+    { ignoreRepeat: true, overrides: 'canvas.tool.eraser' },
+  ],
   // With several results staged or generating `alt+[` / `alt+]` step through them; otherwise they walk the layers.
   ['canvas.prevEntity', 'widgets.canvas.commands.previousEntity', ['alt+[']],
   ['canvas.nextEntity', 'widgets.canvas.commands.nextEntity', ['alt+]']],
@@ -167,6 +173,10 @@ export interface CanvasHotkeyContext extends Omit<CanvasToolCommandContext, 'eng
 
 export const executeCanvasHotkeyCommand = (commandId: string, ctx: CanvasHotkeyContext): void => {
   const { dispatch, document, engine, t } = ctx;
+  if (commandId === 'canvas.extrudePath') {
+    engine?.layers.vectorEdit.extrude();
+    return;
+  }
   if (commandId === 'canvas.deleteSelected' && engine?.interaction.get('vectorEditSession')) {
     engine.layers.vectorEdit.deleteSelection();
     return;

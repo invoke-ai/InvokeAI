@@ -15,6 +15,6 @@ export interface VectorEditSession {
   selectedPoints: VectorPointRef[];
   canSplit: boolean;
   canJoin: boolean;
-  pathTransform: { pathId: string; rect: Rect; transform: LayerTransform } | null;
+  pathTransform: { rect: Rect; transform: LayerTransform } | null;
   selectionRect: Rect | null;
 }

@@ -29,7 +29,7 @@ A tool that cannot change the selected layer says so instead of doing nothing: t
 | **Transform** | **Shift+T** | Scale and rotate the selected layer with handles. See [Transforming layers](#transforming-layers). |
 | **Generation frame** | **C** | Move and resize the generation frame. Tap **C** to switch to it, or hold **C** to use it briefly. |
 | **Brush** | **B** | Paint on the selected raster layer, or paint a mask or region on the selected inpaint mask or regional guidance layer. **Shift**-click draws a straight line from the end of the last stroke on that layer. |
-| **Eraser** | **E** | Erase paint or mask. **Shift**-click erases a straight line, as with the Brush. |
+| **Eraser** | **E** | Erase paint or mask. **Shift**-click erases a straight line, as with the Brush. In Spline Edit, **Extrude path** takes the shared key when an endpoint is selected. |
 | **Shape** | **U** | Draw a rectangle, ellipse, triangle, star, polygon or freehand shape on a raster layer, or add a shaped area to the selected inpaint mask or regional guidance layer. On a vector layer, draw editable paths instead of pixels. Press **U** again to cycle through the shapes. |
 | **Spline Edit** | **S** | Edit points, curves and individual paths on the selected vector layer. See [Vector layers and splines](#vector-layers-and-splines). |
 | **Gradient** | **G** | Create a linear or radial gradient. |
@@ -61,7 +61,12 @@ The Brush, Eraser, Shape and Text options are remembered for your account, so th
 
 Create a **Vector layer** from the **+** menu in the Layers panel, select it, then use **Shape** to draw paths. Vector paths are guides, not image pixels. You can change their **Guide color** in the layer's Properties if desired.
 
-Choose **Spline Edit** (**S**) from the Canvas toolbar and click a path or one of its control points to edit it. Drag a control point to move it, or drag its handles to reshape the curve on either side. **Shift**-click a curve to add a control point. **Ctrl**-click (**Cmd** on macOS) or drag a selection box to select multiple control points.
+Choose **Spline Edit** (**S**) from the Canvas toolbar and click a path or one of its control points. **Ctrl**-click (**Cmd**-click on macOS) a point to add it to the selection, or drag a selection box to select several points. Use the same modifier on a curve segment to add its entire path. Click outside the group to clear it.
+
+* **Drag a point** to move the selected points. **Drag a curve** to move its path or the group of fully selected paths. Drag a handle to reshape a curve. **Shift**-click a curve to insert a point along it.
+* **Extrude path** extends an open path from its selected endpoint. Press **E**, move the new point with the pointer, and click to place it. **Escape** cancels placement. You can reassign Extrude in **Settings → Hotkeys**. If it shares a key with Eraser, Extrude takes that key while it is available.
+* **Snap to grid** aligns the active point during a drag or Extrude placement. For a group drag, the last selected point snaps and the rest of the group follows by the same amount. Hold **Ctrl** to temporarily invert **Snap to grid**, or **Shift** to snap to whole pixels even when grid snapping is off. **Ctrl** takes precedence if both are held. Handles and arrow-key nudges move freely.
+* **Ctrl+C** copies the active path or fully selected paths to the Canvas clipboard. **Ctrl+V** pastes them into the active vector layer at the same positions on the canvas. You can switch to another vector layer before pasting. The copies are selected immediately for dragging or nudging with the arrow keys. Use **Cmd+C** and **Cmd+V** on macOS.
 
 In the tool's Properties, **Corner**, **Smooth** and **Symmetric** apply to the selected control points:
 
@@ -71,13 +76,17 @@ In the tool's Properties, **Corner**, **Smooth** and **Symmetric** apply to the 
 
 **Split** breaks a path at the selected control point; **Join** connects compatible selected endpoints. Under **Path**, the smoothing controls let you smooth the whole active path or only its selected control points. The remaining actions copy the active path, extract a copy to a new vector layer, or delete the path.
 
-Right-click an individual path on the selected vector layer, or select a path and press **Shift+F10** with the canvas focused, to access **Transform Path**, **Trace Path**, and **Fill Path** (closed paths only). These operations affect only the selected path, not the entire vector layer.
+Right-click a path, or select it and press **Shift+F10** with the canvas focused, to open the path menu. **Transform Path** opens a frame around the active path or around all fully selected paths if you have selected several. Use the shared frame to move, rotate, or scale the group with the paths still separate. Each completed gesture is one undo step.
 
 To render the entire vector layer, choose **Trace/Fill** in the vector layer's Properties. **Fill** and **Stroke** determine whether this renders filled regions, traced lines, or both. **Trace Path** always traces the individual path; **Fill Path** fills the individual closed path.
 
 Both individual path operations and whole-layer rendering use the fill color, stroke color, **Stroke width**, and optional taper settings in the vector layer's Properties. These settings, along with the **Fill** and **Stroke** switches, are stored independently for each vector layer. Changing them does not change the Brush tool or other vector layers.
 
 Rendering creates a raster layer for generation and export while keeping the original vector paths editable.
+
+**Taper** controls where the stroke narrows. **Off** disables narrowing, **Ends** tapers the endpoints of open paths, and **Marked** tapers only marked points, including interior points. In **Spline Edit**, select points and use **Taper** in **Points** to toggle their marks. A dot in the center of a point marker shows a manual mark.
+
+With **Taper length**, choose **%** to measure along the path as a percentage of its full length, or **×** to measure in multiples of the stroke width. In **Ends** mode, each taper reaches at most halfway along the path. **Min width** sets the narrowest width as a percentage of **Stroke width**.
 
 ### Fonts
 
@@ -239,6 +248,8 @@ The canvas belongs to its project and is saved with it automatically. To keep a 
 * **Ctrl+V** pastes an image from the clipboard as a new raster layer, centered on the generation frame. An image exactly the size of the area the visible raster layers cover is placed over that area instead, so an image saved with **Save Canvas to Gallery** and edited elsewhere at the same size pastes back in line.
 * **Ctrl+J** duplicates the selected layer, or copies the selected pixels to a new layer.
 
+With **Spline Edit** active, **Ctrl+C** copies paths and **Ctrl+V** pastes them into the active vector layer when there are paths in the Canvas clipboard. See [Vector layers and splines](#vector-layers-and-splines).
+
 ## Keyboard shortcuts
 
 These shortcuts work while the canvas has focus; then they take the key from a workbench shortcut that shares it, such as **T** and **G** for the side panels, as **Settings → Hotkeys** notes. On macOS, use **Cmd** in place of **Ctrl**. The canvas's shortcut hints show the gestures of the active tool.
@@ -249,7 +260,8 @@ To create a raster layer from the keyboard, assign a shortcut to **New raster la
 
 | Shortcut | Action |
 |---|---|
-| **H**, **V**, **Shift+T**, **C**, **B**, **E**, **U**, **S**, **G**, **T**, **M**, **L**, **I** | Select a tool (see [Tools](#tools)) |
+| **H**, **V**, **Shift+T**, **C**, **B**, **U**, **S**, **G**, **T**, **M**, **L**, **I** | Select a tool (see [Tools](#tools)) |
+| **E** | Select Eraser or extend the selected open endpoint in Spline Edit |
 | **Shift+F10** | Open the active spline path menu while the canvas has focus |
 | Hold **Space** | Pan temporarily |
 | Hold **Alt** | Pick a color (with tools that do not use **Alt** themselves) |
@@ -261,7 +273,7 @@ To create a raster layer from the keyboard, assign a shortcut to **New raster la
 | **Ctrl+C** / **Ctrl+X** / **Ctrl+V** | Copy / cut / paste |
 | **Delete** | Erase the selection, or delete the selected layer |
 | **Shift+C** | Clear the selected mask |
-| Arrow keys (**Shift**: 10 px) | Nudge the selected layer |
+| Arrow keys (**Shift**: 10 px) | Nudge the selected layer, or the selected points or paths in Spline Edit |
 | **Ctrl+J** / **Ctrl+E** | Duplicate layer / merge layer down |
 | **Ctrl+G** / **Ctrl+Shift+G** | Group / ungroup layers. With layers of one group selected, **Ctrl+Shift+G** moves them out of the group |
 | **Ctrl+]** / **Ctrl+[** (add **Shift** for front / back) | Move layer forward / backward |

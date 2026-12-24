@@ -262,6 +262,8 @@ const zCanvasLayer = z.discriminatedUnion('type', [
             inHandle: zCoordinate.nullable(),
             outHandle: zCoordinate.nullable(),
             type: z.enum(['corner', 'smooth', 'symmetric']),
+            taperMarked: z.boolean().optional().catch(undefined),
+            disableTaper: z.boolean().optional().catch(undefined),
           })
         ),
       })
@@ -282,7 +284,11 @@ const zCanvasLayer = z.discriminatedUnion('type', [
     strokeWidth: z.number().int().min(1).max(600),
     strokeEnabled: z.boolean().optional().catch(undefined),
     traceTaperEnds: z.boolean().optional().catch(undefined),
-    traceTaper: z.number().int().min(1).max(500).optional().catch(undefined),
+    traceTaper: z.number().int().min(0).max(500).optional().catch(undefined),
+    traceTaperLengthUnit: z.enum(['percent', 'width']).optional().catch(undefined),
+    traceTaperMode: z.enum(['off', 'all', 'marked']).optional().catch(undefined),
+    traceTaperWidth: z.number().int().min(1).max(100).optional().catch(undefined),
+    traceTaperMinWidth: z.number().int().min(0).max(100).optional().catch(undefined),
   }),
   zLayerBase.extend({
     // A pre-stack adjustments OBJECT is dropped rather than failing the document.

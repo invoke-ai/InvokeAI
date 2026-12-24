@@ -43,7 +43,7 @@ import { createInstance } from 'i18next';
 import { act, useSyncExternalStore } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { I18nextProvider, initReactI18next } from 'react-i18next';
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { commands, page, userEvent } from 'vitest/browser';
 
 import type * as EngineStoreHooks from './engineStoreHooks';
@@ -189,6 +189,7 @@ const renderView = async (
   status: QueueItem['status'],
   {
     beforeRender,
+    canvasValues,
     domRaster = false,
     hostWidth = 1000,
     hotkeys = false,
@@ -197,6 +198,7 @@ const renderView = async (
     staged = true,
   }: {
     beforeRender?: (engine: CanvasEngine) => void;
+    canvasValues?: Record<string, unknown>;
     domRaster?: boolean;
     hostWidth?: number;
     hotkeys?: boolean;
@@ -236,6 +238,9 @@ const renderView = async (
     status,
   } as unknown as QueueItem;
   const store = createWorkbenchStore({ ...initial, projects: [{ ...base, queue: { items: [batch] } }] });
+  if (canvasValues) {
+    store.commands.widgets.patchValues('canvas', canvasValues);
+  }
   const projectId = store.getState().activeProjectId;
   if (staged) {
     store.commands.canvas.appendStagingCandidate({ candidate, projectId });
@@ -318,7 +323,348 @@ const renderView = async (
   };
 };
 
+const attachPointerSurface = async () => {
+  const engine = harness.engine!;
+  const target = host!.querySelector<HTMLElement>('[data-hotkey-widget-instance-id="canvas"]')!;
+  const screen = document.createElement('canvas');
+  const overlay = document.createElement('canvas');
+  for (const canvas of [screen, overlay]) {
+    Object.assign(canvas.style, {
+      height: '300px',
+      left: '0',
+      position: 'fixed',
+      top: '0',
+      width: '300px',
+      zIndex: '100',
+    });
+    target.append(canvas);
+  }
+  overlay.tabIndex = -1;
+  await act(() => {
+    engine.surface.attach(screen, overlay);
+    engine.surface.resize(300, 300, 1);
+    overlay.focus();
+  });
+  const pointer = (
+    type: string,
+    x: number,
+    y: number,
+    buttons = 0,
+    modifiers?: Pick<PointerEventInit, 'ctrlKey' | 'shiftKey'>
+  ) =>
+    overlay.dispatchEvent(
+      new PointerEvent(type, {
+        bubbles: true,
+        buttons,
+        clientX: x,
+        clientY: y,
+        pointerId: 1,
+        pointerType: 'mouse',
+        ...modifiers,
+      })
+    );
+  const click = (x: number, y: number) => {
+    pointer('pointerdown', x, y, 1);
+    pointer('pointerup', x, y);
+  };
+  const drag = (fromX: number, fromY: number, toX: number, toY: number) => {
+    pointer('pointerdown', fromX, fromY, 1);
+    pointer('pointermove', toX, toY, 1);
+    pointer('pointerup', toX, toY);
+  };
+  return { engine, pointer, click, drag };
+};
+
 describe('mounted Canvas hotkeys', () => {
+  it('opens one Transform Path frame from a selected curve and transforms the group', async () => {
+    accountLifecycle.activate('canvas-transform-path-group-test');
+    const layer = createVectorLayer({ id: 'group-layer', name: 'Group transform test' });
+    layer.paths = [80, 160, 260].map((y) => ({
+      id: `group-${y}`,
+      name: null,
+      isClosed: false,
+      points: [60, 160].map((x) => ({ anchor: { x, y }, inHandle: null, outHandle: null, type: 'corner' })),
+    }));
+    await renderView('completed', { hotkeys: true, staged: false, domRaster: true, selectedLayer: layer });
+    const { engine, drag } = await attachPointerSurface();
+    const session = () => engine.interaction.get('vectorEditSession')!;
+    const anchors = () => session().paths.map((path) => path.points.map(({ anchor }) => [anchor.x, anchor.y]));
+    await act(() => userEvent.keyboard('s'));
+    await act(() => drag(30, 45, 185, 190));
+    expect(session().activePathId).toBe('group-160');
+    const owner = host!.querySelector<HTMLElement>('[data-canvas-context-menu-owner]')!;
+    const { left, top } = owner.getBoundingClientRect();
+    await act(() => {
+      owner.dispatchEvent(
+        new MouseEvent('contextmenu', {
+          bubbles: true,
+          cancelable: true,
+          button: 2,
+          clientX: left + 110,
+          clientY: top + 80,
+        })
+      );
+    });
+    await act(() => page.getByRole('menuitem', { name: 'Transform Path', exact: true }).click());
+    expect(session().pathTransform?.rect).toEqual({ x: 60, y: 80, width: 100, height: 80 });
+    await page.screenshot({ path: '../../../../artifacts/canvas/transform-path-group.png' });
+    await act(() => drag(160, 160, 210, 200));
+    await act(() => drag(135, 140, 145, 150));
+    expect(anchors()).toEqual([
+      [
+        [70, 90],
+        [220, 90],
+      ],
+      [
+        [70, 210],
+        [220, 210],
+      ],
+      [
+        [60, 260],
+        [160, 260],
+      ],
+    ]);
+    await act(() => drag(145, 72, 223, 150));
+    const rotated = anchors();
+    expect(rotated[0]![0]![0]).toBeCloseTo(205);
+    expect(rotated[0]![0]![1]).toBeCloseTo(75);
+    expect(rotated[1]![1]![0]).toBeCloseTo(85);
+    expect(rotated[1]![1]![1]).toBeCloseTo(225);
+    expect(rotated[2]).toEqual([
+      [60, 260],
+      [160, 260],
+    ]);
+    expect(engine.history.getEntries().past).toEqual(Array(3).fill('Edit vector paths'));
+  });
+
+  it('uses the last box-selected node as the snap anchor even when another node is dragged', async () => {
+    accountLifecycle.activate('canvas-spline-snap-test');
+    const layer = createVectorLayer({ id: 'snap-layer', name: 'Spline snap test' });
+    layer.paths = [
+      {
+        id: 'snap-path',
+        name: null,
+        isClosed: false,
+        points: [62, 157].map((x) => ({
+          anchor: { x, y: 93 },
+          inHandle: null,
+          outHandle: null,
+          type: 'corner',
+        })),
+      },
+    ];
+    const { store } = await renderView('completed', {
+      hotkeys: true,
+      staged: false,
+      domRaster: true,
+      selectedLayer: layer,
+      canvasValues: { snapToGrid: true, showGrid: true },
+    });
+    const { engine, drag, pointer } = await attachPointerSurface();
+    await act(() => engine.viewport.setBboxGrid(8));
+    const session = () => engine.interaction.get('vectorEditSession')!;
+    const anchors = () => session().paths[0]!.points.map(({ anchor }) => anchor);
+    await act(() => userEvent.keyboard('s'));
+    await act(() => drag(30, 50, 190, 120));
+    expect(session().selectedPoints.at(-1)?.pointIndex).toBe(1);
+    await act(() => drag(62, 93, 70, 97));
+    expect(anchors()).toEqual([
+      { x: 73, y: 96 },
+      { x: 168, y: 96 },
+    ]);
+    expect(session().selectedPoints.at(-1)?.pointIndex).toBe(1);
+    await page.screenshot({ path: '../../../../artifacts/canvas/spline-grid-snap.png' });
+    await act(() => {
+      pointer('pointerdown', 73, 96, 1, { ctrlKey: true });
+      pointer('pointermove', 80, 101, 1, { ctrlKey: true });
+      pointer('pointerup', 80, 101, 0, { ctrlKey: true });
+    });
+    expect(anchors()).toEqual([
+      { x: 80, y: 101 },
+      { x: 175, y: 101 },
+    ]);
+    await act(() => {
+      pointer('pointerdown', 80, 101, 1, { shiftKey: true });
+      pointer('pointermove', 83, 104, 1, { shiftKey: true });
+      pointer('pointerup', 83, 104, 0, { shiftKey: true });
+    });
+    expect(anchors()).toEqual([
+      { x: 83, y: 104 },
+      { x: 178, y: 104 },
+    ]);
+    await act(() => store.commands.widgets.patchValues('canvas', { snapToGrid: false }));
+    await act(() => drag(83, 104, 90, 109));
+    expect(anchors()).toEqual([
+      { x: 90, y: 109 },
+      { x: 185, y: 109 },
+    ]);
+    await act(() => {
+      pointer('pointerdown', 137, 109, 1, { shiftKey: true });
+      pointer('pointerup', 137, 109, 0, { shiftKey: true });
+    });
+    expect(anchors()).toHaveLength(3);
+  });
+
+  it('adds a contour with Ctrl-click, copies the group in place, and drags the overlapping copies', async () => {
+    const read = vi.spyOn(navigator.clipboard, 'read').mockResolvedValue([]);
+    const write = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined);
+    onTestFinished(() => {
+      read.mockRestore();
+      write.mockRestore();
+    });
+    accountLifecycle.activate('canvas-vector-clipboard-test');
+    const layer = createVectorLayer({ id: 'vector-layer', name: 'Vector clipboard test' });
+    layer.paths = [80, 160].map((y) => ({
+      id: `path-${y}`,
+      name: null,
+      isClosed: false,
+      points: (y === 80 ? [60, 160] : [60, 160, 230]).map((x) => ({
+        anchor: { x, y },
+        inHandle: null,
+        outHandle: null,
+        type: 'corner',
+      })),
+    }));
+    const { commandHandlers } = await renderView('completed', {
+      hotkeys: true,
+      staged: false,
+      domRaster: true,
+      selectedLayer: layer,
+      canvasValues: { snapToGrid: false },
+    });
+    const { engine, click, drag, pointer } = await attachPointerSurface();
+    const session = () => engine.interaction.get('vectorEditSession')!;
+    const anchors = () => session().paths.map((path) => path.points.map(({ anchor }) => [anchor.x, anchor.y]));
+    const original = [
+      [
+        [60, 80],
+        [160, 80],
+      ],
+      [
+        [60, 160],
+        [160, 160],
+        [230, 160],
+      ],
+    ];
+    await act(() => userEvent.keyboard('s'));
+    await act(() => click(110, 80));
+    expect(session().activePathId).toBe('path-80');
+    await act(() => {
+      pointer('pointerdown', 110, 160, 1, { ctrlKey: true });
+      pointer('pointerup', 110, 160, 0, { ctrlKey: true });
+    });
+    const selected = [
+      { pathId: 'path-80', pointIndex: 0 },
+      { pathId: 'path-80', pointIndex: 1 },
+      { pathId: 'path-160', pointIndex: 0 },
+      { pathId: 'path-160', pointIndex: 1 },
+      { pathId: 'path-160', pointIndex: 2 },
+    ];
+    expect(session().selectedPoints).toEqual(selected);
+    expect(session().activePathId).toBe('path-160');
+    await act(() => {
+      pointer('pointerdown', 110, 80, 1, { ctrlKey: true });
+      pointer('pointerup', 110, 80, 0, { ctrlKey: true });
+    });
+    expect(session().selectedPoints).toEqual(selected);
+    expect(session().activePathId).toBe('path-160');
+    const mod = navigator.platform.startsWith('Mac') ? 'Meta' : 'Control';
+    await act(() => userEvent.keyboard(`{${mod}>}c{/${mod}}`));
+    expect(engine.history.getEntries().past).toEqual([]);
+    await act(() => userEvent.keyboard(`{${mod}>}v{/${mod}}`));
+    await expect.poll(anchors).toEqual([...original, ...original]);
+    const copies = session()
+      .paths.slice(2)
+      .map(({ id }) => id);
+    expect(new Set(session().paths.map(({ id }) => id)).size).toBe(4);
+    expect(copies).toContain(session().activePathId);
+    expect(engine.history.getEntries().past).toEqual(['Edit vector paths']);
+    await act(() => click(110, 80));
+    expect(new Set(session().selectedPoints.map(({ pathId }) => pathId))).toEqual(new Set(copies));
+    await act(() => drag(110, 80, 130, 110));
+    await act(() => userEvent.keyboard('{ArrowRight}'));
+    expect(anchors()).toEqual([
+      ...original,
+      [
+        [81, 110],
+        [181, 110],
+      ],
+      [
+        [81, 190],
+        [181, 190],
+        [251, 190],
+      ],
+    ]);
+    await page.screenshot({ path: '../../../../artifacts/canvas/copied-contours.png' });
+    await act(() => click(245, 245));
+    expect(session().activePathId).toBeNull();
+    expect(session().selectedPoints).toEqual([]);
+    const bitmap = document.createElement('canvas');
+    bitmap.width = bitmap.height = 2;
+    bitmap.getContext('2d')!.fillRect(0, 0, 2, 2);
+    const png = await new Promise<Blob>((resolve) => {
+      bitmap.toBlob((blob) => resolve(blob!));
+    });
+    read.mockResolvedValue([new ClipboardItem({ 'image/png': png })]);
+    const rasterCount = engine.document.getDocument()!.stacks.raster.length;
+    await act(() => commandHandlers.get('canvas.pasteImage')!());
+    await expect.poll(() => engine.document.getDocument()!.stacks.raster.length).toBe(rasterCount + 1);
+    const vector = engine.document.getDocument()!.stacks.vector?.[0];
+    expect(vector?.type === 'vector' ? vector.paths : []).toHaveLength(4);
+  });
+
+  it('resolves Extrude and Eraser by endpoint selection and the configured bindings', async () => {
+    accountLifecycle.activate('canvas-extrude-hotkey-test');
+    const layer = createVectorLayer({ id: 'extrude-layer', name: 'Extrude test' });
+    layer.paths = [
+      {
+        id: 'open-path',
+        name: null,
+        isClosed: false,
+        points: [60, 160].map((x) => ({
+          anchor: { x, y: 120 },
+          inHandle: null,
+          outHandle: null,
+          type: 'corner',
+        })),
+      },
+    ];
+    await renderView('completed', {
+      hotkeys: true,
+      staged: false,
+      domRaster: true,
+      selectedLayer: layer,
+      canvasValues: { snapToGrid: false },
+    });
+    const { engine, pointer, click } = await attachPointerSurface();
+    const anchors = () => engine.interaction.get('vectorEditSession')?.paths[0]?.points.map(({ anchor }) => anchor);
+
+    await act(() => userEvent.keyboard('se'));
+    expect(engine.interaction.get('activeTool')).toBe('eraser');
+    await act(() => userEvent.keyboard('s'));
+    await act(() => {
+      click(160, 120);
+      pointer('pointermove', 220, 150);
+    });
+    await act(() => userEvent.keyboard('e'));
+    expect(engine.interaction.get('activeTool')).toBe('spline');
+    expect(anchors()?.at(-1)).toEqual({ x: 220, y: 150 });
+    await act(() => pointer('pointermove', 250, 190));
+    expect(anchors()?.at(-1)).toEqual({ x: 250, y: 190 });
+    expect(engine.history.getEntries().past).toEqual([]);
+    await page.screenshot({ path: '../../../../artifacts/canvas/extrude-preview.png' });
+    await act(() => click(250, 190));
+    expect(engine.history.getEntries().past).toEqual(['Edit vector paths']);
+
+    await act(() => patchWorkbenchPreferences({ customHotkeys: { 'canvas.extrudePath': ['r'] } }));
+    await act(() => userEvent.keyboard('r'));
+    expect(anchors()).toHaveLength(4);
+    await act(() => userEvent.keyboard('{Escape}'));
+    expect(anchors()).toHaveLength(3);
+    await act(() => userEvent.keyboard('e'));
+    expect(engine.interaction.get('activeTool')).toBe('eraser');
+  });
+
   it('creates one layer and undo step per press, suppresses held repeats, and keeps nudges repeating', async () => {
     accountLifecycle.activate('canvas-hotkeys-test');
     await patchWorkbenchPreferences({
@@ -470,10 +816,10 @@ describe('Canvas spline context menu', () => {
       await vi.waitFor(() => expect(document.activeElement).toBe(owner));
       await act(() => userEvent.keyboard(keys));
       await expect.element(page.getByRole('menuitem', { name: 'Trace Path', exact: true })).toBeVisible();
-      // Copy Path is immediately before Delete Path; navigate the actual menu without a pointer.
+      // Duplicate path is immediately before Delete Path; navigate the actual menu without a pointer.
       await userEvent.keyboard('{End}{ArrowUp}');
       await expect
-        .element(page.getByRole('menuitem', { name: 'Copy Path', exact: true }))
+        .element(page.getByRole('menuitem', { name: 'Duplicate path', exact: true }))
         .toHaveAttribute('data-highlighted');
       await act(() => userEvent.keyboard('{Enter}'));
       await vi.waitFor(() => expect(engine.interaction.get('vectorEditSession')?.paths).toHaveLength(3));

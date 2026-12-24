@@ -11,6 +11,7 @@ export interface SegmentedControlOption {
   label: ReactNode;
   /** Makes the segment icon-only. */
   icon?: ElementType;
+  tooltip?: ReactNode;
   value: string;
 }
 
@@ -63,22 +64,28 @@ export const SegmentedControl = ({
           px={option.icon ? '0' : undefined}
           value={option.value}
         >
-          {option.icon ? (
+          {option.icon || option.tooltip ? (
             // The tip's trigger is inside the item, never the item itself: a trigger's data attributes would replace
             // the item's checked state. Focus on the radio inside it still reaches the trigger. Arrow keys check the
             // next radio with a click, which must not close its tip; a pointer press still does.
-            <Tooltip closeOnClick={false} content={option.label}>
+            <Tooltip closeOnClick={false} content={option.tooltip ?? option.label}>
               <chakra.span alignItems="center" alignSelf="stretch" display="flex" flex="1" justifyContent="center">
                 <SegmentGroup.ItemHiddenInput />
-                <Icon as={option.icon} aria-hidden boxSize="3.5" />
+                {option.icon ? (
+                  <Icon as={option.icon} aria-hidden boxSize="3.5" />
+                ) : (
+                  <SegmentGroup.ItemText fontSize="xs">{option.label}</SegmentGroup.ItemText>
+                )}
               </chakra.span>
             </Tooltip>
           ) : (
             <SegmentGroup.ItemHiddenInput />
           )}
-          <SegmentGroup.ItemText fontSize="xs" srOnly={option.icon ? true : undefined}>
-            {option.label}
-          </SegmentGroup.ItemText>
+          {(option.icon || !option.tooltip) && (
+            <SegmentGroup.ItemText fontSize="xs" srOnly={option.icon ? true : undefined}>
+              {option.label}
+            </SegmentGroup.ItemText>
+          )}
         </SegmentGroup.Item>
       ))}
     </SegmentGroup.Root>

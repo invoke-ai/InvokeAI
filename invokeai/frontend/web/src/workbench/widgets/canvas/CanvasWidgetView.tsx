@@ -8,7 +8,7 @@ import { Box } from '@chakra-ui/react';
 import { useDndMonitor, type DragEndEvent } from '@dnd-kit/core';
 import { classifyGalleryUpload } from '@features/gallery/contracts';
 import { useQueueItemProgressImage } from '@features/queue/react';
-import { ClipboardUnavailableError, copyImage } from '@platform/browser/clipboard';
+import { ClipboardUnavailableError, copyImage, copyText } from '@platform/browser/clipboard';
 import { useMountEffect } from '@platform/react/useMountEffect';
 import { useNativeFileDrag } from '@platform/react/useNativeFileDrag';
 import { useQueryClient } from '@tanstack/react-query';
@@ -127,9 +127,15 @@ const CanvasHotkeyRegistration = ({
   commands,
   hotkeys,
   execute,
+  engine,
   t,
-}: Pick<WidgetRuntimeApi, 'commands' | 'hotkeys'> & { execute: (commandId: string) => void; t: TFunction }) => {
+}: Pick<WidgetRuntimeApi, 'commands' | 'hotkeys'> & {
+  execute: (commandId: string) => void;
+  engine: CanvasEngineHandle | null;
+  t: TFunction;
+}) => {
   const executeCommand = useEffectEvent(execute);
+  const canExtrude = useEffectEvent(() => engine?.layers.vectorEdit.canExtrude() ?? false);
   // useMountEffect is the repository's mount/unmount effect boundary.
   /* eslint-disable react-hooks/rules-of-hooks */
   useMountEffect(() => {
@@ -145,6 +151,7 @@ const CanvasHotkeyRegistration = ({
           id,
           title,
           ...options,
+          ...(id === 'canvas.extrudePath' ? { when: () => canExtrude() } : {}),
         }),
       ];
     });
@@ -374,6 +381,11 @@ export const CanvasWidgetView = ({ runtime, instance }: WidgetViewProps) => {
       if (!mountedEngine) {
         return;
       }
+      if (!cut && mountedEngine.layers.vectorEdit.copySelectedPaths()) {
+        // Replace a previous system image so the most recent Canvas copy wins. Geometry stays in the Canvas clipboard.
+        void copyText('InvokeAI vector paths').catch(() => undefined);
+        return;
+      }
       void (async () => {
         try {
           await copyCanvasSelection(mountedEngine.selection, cut, copyImage);
@@ -389,7 +401,7 @@ export const CanvasWidgetView = ({ runtime, instance }: WidgetViewProps) => {
     [engine, notifications, t]
   );
 
-  /** Pastes an image off the system clipboard as a new layer. */
+  /** A system clipboard image takes precedence over the Canvas clipboard. */
   const pasteFromClipboard = useCallback(() => {
     const mountedEngine = engine;
     if (!mountedEngine) {
@@ -400,6 +412,9 @@ export const CanvasWidgetView = ({ runtime, instance }: WidgetViewProps) => {
       try {
         blob = await readClipboardImage();
       } catch (error) {
+        if (mountedEngine.layers.vectorEdit.pastePaths()) {
+          return;
+        }
         // A missing clipboard API (plain HTTP) gets its reason; an item that fails to yield its image does not.
         notifications.add({
           kind: 'error',
@@ -409,6 +424,7 @@ export const CanvasWidgetView = ({ runtime, instance }: WidgetViewProps) => {
         return;
       }
       if (!blob) {
+        mountedEngine.layers.vectorEdit.pastePaths();
         return;
       }
       const pixels = await decodeImageBlob(blob);
@@ -515,6 +531,7 @@ export const CanvasWidgetView = ({ runtime, instance }: WidgetViewProps) => {
         commands={runtime.commands}
         hotkeys={runtime.hotkeys}
         execute={executeCanvasHotkey}
+        engine={engine}
         t={t}
       />
       {engine ? (

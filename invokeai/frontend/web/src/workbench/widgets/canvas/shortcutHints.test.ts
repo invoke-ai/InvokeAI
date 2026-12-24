@@ -39,6 +39,7 @@ describe('Canvas gesture guidance', () => {
   it('keeps one registered source through tool changes, caches equal inputs and releases all notifications', () => {
     const stores = createEngineStores('brush');
     const engine = {
+      layers: { vectorEdit: { canExtrude: () => false } },
       interaction: {
         get: (key: keyof CanvasInteractionState) => stores[key].get(),
         subscribe: (key: keyof CanvasInteractionState, listener: () => void) => stores[key].subscribe(listener),

@@ -444,7 +444,7 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
         onDeactivate: (ctx, options) => vectorRuntime.editor.onDeactivate(ctx, options),
         onPointerDown: (ctx, input) => vectorRuntime.editor.onPointerDown(ctx, input),
         onPointerMove: (ctx, input) => vectorRuntime.editor.onPointerMove(ctx, input),
-        onPointerUp: () => vectorRuntime.editor.onPointerUp(),
+        onPointerUp: (ctx, input) => vectorRuntime.editor.onPointerUp(ctx, input),
         onPointerCancel: () => vectorRuntime.editor.onPointerCancel(),
         onKeyCommand: (ctx, command) => vectorRuntime.editor.onKeyCommand(ctx, command),
       },
@@ -3065,6 +3065,7 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
             input.name || vectorRuntime.nextLayerName(getDocumentIndex(document).nodes.map((entry) => entry.node.name)),
         });
       },
+      setPointTaperMarked: vectorRuntime.editor.setPointTaperMarked,
       setPointType: (type) => vectorRuntime.editor.setPointType(type),
       targetContextMenu: (point) => vectorRuntime.editor.targetContextMenu(point),
       deletePath: () => vectorRuntime.editor.deletePath(),
@@ -3072,6 +3073,15 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
       smooth: (selectedOnly) => vectorRuntime.editor.smooth(selectedOnly),
       deleteSelection: () => vectorRuntime.editor.deleteSelection(),
       copyPath: () => vectorRuntime.editor.copyPath(),
+      copySelectedPaths: vectorRuntime.editor.copySelectedPaths,
+      pastePaths: vectorRuntime.editor.pastePaths,
+      canExtrude: vectorRuntime.editor.canExtrude,
+      extrude: () => {
+        const pointer = pipeline.hoverPoint();
+        if (pointer) {
+          vectorRuntime.editor.extrude(toolContext, viewport.screenToDocument(pointer));
+        }
+      },
       extractPath: () => vectorRuntime.editor.extractPath(),
       transformPath: () => vectorRuntime.editor.transformPath(),
       split: () => vectorRuntime.editor.split(),

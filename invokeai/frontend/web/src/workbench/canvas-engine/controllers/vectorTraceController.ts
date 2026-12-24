@@ -1,24 +1,22 @@
 import type { VectorTraceResult } from '@workbench/canvas-engine/capabilities';
-import type { CanvasDocumentContractV3 } from '@workbench/canvas-engine/contracts';
+import type { CanvasBezierPathContract, CanvasDocumentContractV3 } from '@workbench/canvas-engine/contracts';
 import type { CanvasNodeInsertionAnchor } from '@workbench/canvas-engine/document/insertionAnchors';
 import type { RasterBackend } from '@workbench/canvas-engine/render/raster';
 import type { Rect, Vec2 } from '@workbench/canvas-engine/types';
 
 import { lookupDocumentLeaf } from '@workbench/canvas-engine/document-model/documentModel';
-import { approximateBezierPath } from '@workbench/canvas-engine/math/bezierPath';
-import { polygonBounds, roundOut, union } from '@workbench/canvas-engine/math/rect';
+import { approximateBezierPath, transformBezierPath } from '@workbench/canvas-engine/math/bezierPath';
+import { expand, getBezierPathBounds, polygonBounds, roundOut, union } from '@workbench/canvas-engine/math/rect';
 import {
   findVectorFillRegionsAsync,
   VectorFillLimitError,
   VECTOR_FILL_LIMITS,
 } from '@workbench/canvas-engine/math/vectorFillRegions';
 import {
-  buildTaperedTracePoints,
+  buildTaperedTracePath,
   buildTraceLinePath,
-  buildTraceOutlinePath,
-  getTraceLineBounds,
+  sampleTaperedTrace,
 } from '@workbench/canvas-engine/math/vectorTrace';
-import { getStroke } from 'perfect-freehand';
 
 import type { CanvasMutationContext } from './mutationContext';
 
@@ -68,6 +66,8 @@ export const traceVectorLayer = async (o: Options): Promise<VectorTraceResult> =
   if (!fill && !stroke) {
     return { status: 'empty' };
   }
+  const mode = layer.traceTaperMode ?? (layer.traceTaperEnds ? 'all' : 'off');
+  const taperEnabled = mode !== 'off';
   const width = Math.max(1, Math.min(600, Math.round(layer.strokeWidth)));
   const color = layer.strokeColor;
   const paths = o.pathId === undefined ? layer.paths : layer.paths.filter((path) => path.id === o.pathId);
@@ -80,33 +80,61 @@ export const traceVectorLayer = async (o: Options): Promise<VectorTraceResult> =
   }
   const createPath = o.createPath ?? ((data?: string) => (data ? new Path2D(data) : new Path2D()));
   try {
-    const traces: { coordinates: Vec2[]; closed: boolean; outline: number[][] | null; bounds: Rect }[] = [];
-    for (const path of paths) {
+    const legacyLength = layer.traceTaperMode === undefined && layer.traceTaperLengthUnit === undefined;
+    const lengthUnit = legacyLength ? 'width' : (layer.traceTaperLengthUnit ?? 'percent');
+    const taper = legacyLength
+      ? (layer.traceTaper ?? 100) * 0.6
+      : Math.min(100, layer.traceTaper ?? (lengthUnit === 'width' ? 60 : 100));
+    const traces: {
+      path: CanvasBezierPathContract;
+      coordinates: Vec2[];
+      ribbon: NonNullable<ReturnType<typeof sampleTaperedTrace>> | null;
+    }[] = [];
+    let taperBudget = 200_000;
+    for (const source of paths) {
       o.signal?.throwIfAborted();
-      const coordinates = approximateBezierPath(path.points, path.isClosed);
-      if (coordinates.length < 2) {
+      if (source.points.length < 2) {
         continue;
       }
-      const outline =
-        stroke && layer.traceTaperEnds && !path.isClosed
-          ? getStroke(buildTaperedTracePoints(coordinates, width, layer.traceTaper ?? 100), {
-              size: width / 2,
-              simulatePressure: false,
-              last: true,
-              thinning: 1,
-            })
-          : null;
-      const bounds = outline
-        ? polygonBounds(outline.map((point) => ({ x: point[0]!, y: point[1]! })))
-        : stroke
-          ? getTraceLineBounds(coordinates)
-          : polygonBounds(coordinates);
-      traces.push({ coordinates, closed: path.isClosed, outline, bounds });
+      const path = transformBezierPath(source, leaf.worldTransform);
+      let ribbon = null;
+      if (stroke && taperEnabled && taper > 0 && layer.traceTaperMinWidth !== 100) {
+        const last = path.points.length - 1;
+        const marked = new Set<number>();
+        if (mode === 'marked') {
+          path.points.forEach((point, index) => {
+            if (point.taperMarked) {
+              marked.add(index);
+            }
+          });
+          if (path.isClosed && marked.has(0)) {
+            marked.add(last + 1);
+          }
+        } else if (!path.isClosed) {
+          if (layer.traceTaperMode || !path.points[0]?.disableTaper) {
+            marked.add(0);
+          }
+          if (layer.traceTaperMode || !path.points[last]?.disableTaper) {
+            marked.add(last);
+          }
+        }
+        if (marked.size > 0) {
+          const points = path.isClosed ? [...path.points, path.points[0]!] : path.points;
+          ribbon = sampleTaperedTrace(points, taperBudget, marked, o.signal);
+          if (!ribbon) {
+            return { status: 'too-complex' };
+          }
+          taperBudget -= ribbon.length;
+        }
+      }
+      traces.push({ path, coordinates: fill ? approximateBezierPath(path.points, path.isClosed) : [], ribbon });
     }
     const regions = !fill
       ? []
       : o.fillOnly
-        ? traces.filter((trace) => trace.closed && trace.coordinates.length >= 3).map((trace) => trace.coordinates)
+        ? traces
+            .filter((trace) => trace.path.isClosed && trace.coordinates.length >= 3)
+            .map((trace) => trace.coordinates)
         : await findVectorFillRegionsAsync(
             traces.map((trace) => trace.coordinates),
             { signal: o.signal }
@@ -115,25 +143,21 @@ export const traceVectorLayer = async (o: Options): Promise<VectorTraceResult> =
       return { status: o.signal?.aborted ? 'aborted' : 'stale' };
     }
     let bounds: Rect | null = null;
+    const include = (rect: Rect) => {
+      bounds = bounds ? union(bounds, rect) : rect;
+    };
     for (const region of regions) {
-      bounds = bounds ? union(bounds, polygonBounds(region)) : polygonBounds(region);
+      include(expand(polygonBounds(region), 2));
     }
     if (stroke) {
-      for (const trace of traces) {
-        bounds = bounds ? union(bounds, trace.bounds) : trace.bounds;
+      for (const { path } of traces) {
+        include(expand(getBezierPathBounds(path.points, path.isClosed), width / 2 + 2));
       }
     }
     if (!bounds) {
       return { status: 'empty' };
     }
-    // Control-point hulls bound all tension curves; actual pressure outlines bound taper. Include stroke + AA.
-    const padding = stroke ? width / 2 + 2 : 2;
-    const rect = roundOut({
-      x: bounds.x - padding,
-      y: bounds.y - padding,
-      width: bounds.width + padding * 2,
-      height: bounds.height + padding * 2,
-    });
+    const rect = roundOut(bounds);
     const txn = o.ctx.begin({ historyBytes: addedLayerHistoryBytes(rect) });
     if (!('publish' in txn)) {
       return txn;
@@ -168,10 +192,26 @@ export const traceVectorLayer = async (o: Options): Promise<VectorTraceResult> =
       }
       if (stroke) {
         for (const trace of traces) {
-          if (trace.outline) {
-            draw.fill(buildTraceOutlinePath(trace.outline, createPath));
+          if (trace.ribbon) {
+            draw.fill(
+              buildTaperedTracePath(
+                trace.ribbon,
+                width,
+                {
+                  length: taper,
+                  lengthUnit,
+                  minWidth: (layer.traceTaperMinWidth ?? 0) / 100,
+                  closed: trace.path.isClosed,
+                  taperBothEnds:
+                    mode === 'all' &&
+                    (layer.traceTaperMode === 'all' ||
+                      (!trace.path.points[0]?.disableTaper && !trace.path.points.at(-1)?.disableTaper)),
+                },
+                createPath
+              )
+            );
           } else {
-            draw.stroke(buildTraceLinePath(trace.coordinates, createPath));
+            draw.stroke(buildTraceLinePath(trace.path, createPath));
           }
         }
       }
@@ -180,7 +220,6 @@ export const traceVectorLayer = async (o: Options): Promise<VectorTraceResult> =
         `${layer.name} ${o.fillOnly ? 'Fill' : o.appearance ? 'Trace-Fill' : 'Trace'}`,
         rect
       );
-      raster.transform = { ...layer.transform };
       const result = publishAddedRasterLayer(o.ctx, txn, {
         label: o.fillOnly ? 'Fill vector path' : o.appearance ? 'Trace/Fill vector paths' : 'Trace vector paths',
         layer: raster,

@@ -3,6 +3,7 @@ import type { ToolFormProps } from '@workbench/widgets/canvas/tool-presentation/
 import { Box, Grid, Stack, Text } from '@chakra-ui/react';
 import { Button } from '@platform/ui/Button';
 import { SegmentedControl } from '@platform/ui/SegmentedControl';
+import { Tooltip } from '@platform/ui/Tooltip';
 import { useVectorEditSession } from '@workbench/widgets/canvas/engineStoreHooks';
 import { PropertyControlRow } from '@workbench/widgets/canvas/tool-presentation/PropertyPrimitives';
 import { useCallback, useMemo, type ReactNode } from 'react';
@@ -58,6 +59,7 @@ export const SplineSettings = ({ engine }: ToolFormProps) => {
       (['corner', 'smooth', 'symmetric'] as const).map((type) => ({
         value: type,
         label: t(`widgets.layers.vector.${type}`),
+        tooltip: t(`widgets.layers.vector.${type}HandlesHint`),
       })),
     [t]
   );
@@ -70,6 +72,13 @@ export const SplineSettings = ({ engine }: ToolFormProps) => {
   const selected = !!editing && editing.selectedPoints.length > 0;
   const paths = editing?.paths ?? [];
   const active = paths.find((path) => path.id === editing?.activePathId);
+  const selectedNodes =
+    editing?.selectedPoints.flatMap(({ pathId, pointIndex }) => {
+      const point = paths.find(({ id }) => id === pathId)?.points[pointIndex];
+      return point ? [point] : [];
+    }) ?? [];
+  const allMarked = selectedNodes.length > 0 && selectedNodes.every((point) => point.taperMarked);
+  const toggleTaper = useCallback(() => api.setPointTaperMarked(!allMarked), [api, allMarked]);
   const pointTypes = new Set(
     editing?.selectedPoints.flatMap((ref) => {
       const point = paths.find((path) => path.id === ref.pathId)?.points[ref.pointIndex];
@@ -83,20 +92,39 @@ export const SplineSettings = ({ engine }: ToolFormProps) => {
           {label('selectVectorLayerHint')}
         </Text>
       ) : null}
-      <SegmentedControl
-        ariaLabel={label('pointsTitle')}
-        disabled={!selected}
-        options={pointTypeOptions}
-        value={pointTypes.size === 1 ? ([...pointTypes][0] ?? null) : null}
-        onChange={setPointType}
-      />
+      <Stack direction="row" align="center" gap="2">
+        <Box flex="1" minW="0">
+          <SegmentedControl
+            ariaLabel={label('pointsTitle')}
+            disabled={!selected}
+            options={pointTypeOptions}
+            value={pointTypes.size === 1 ? ([...pointTypes][0] ?? null) : null}
+            onChange={setPointType}
+          />
+        </Box>
+        <Tooltip content={label('toggleTaperHint')}>
+          <Button
+            aria-pressed={allMarked}
+            disabled={selectedNodes.length === 0}
+            size="sm"
+            variant={allMarked ? 'subtle' : 'outline'}
+            onClick={toggleTaper}
+          >
+            {label('taper')}
+          </Button>
+        </Tooltip>
+      </Stack>
       <SplineActionRow label={label('pointsTitle')}>
-        <Button colorPalette="gray" disabled={!editing?.canSplit} size="sm" variant="ghost" onClick={api.split}>
-          {label('split')}
-        </Button>
-        <Button colorPalette="gray" disabled={!editing?.canJoin} size="sm" variant="ghost" onClick={api.join}>
-          {label('join')}
-        </Button>
+        <Tooltip content={label('splitHint')}>
+          <Button colorPalette="gray" disabled={!editing?.canSplit} size="sm" variant="ghost" onClick={api.split}>
+            {label('split')}
+          </Button>
+        </Tooltip>
+        <Tooltip content={label('joinHint')}>
+          <Button colorPalette="gray" disabled={!editing?.canJoin} size="sm" variant="ghost" onClick={api.join}>
+            {label('join')}
+          </Button>
+        </Tooltip>
       </SplineActionRow>
       <Stack
         borderColor="border.subtle"
@@ -113,25 +141,35 @@ export const SplineSettings = ({ engine }: ToolFormProps) => {
         <PropertyControlRow label={label('smooth')}>
           <Box gridColumn="2 / -1" minW="0">
             <SplineActionRow label={label('smooth')}>
-              <Button colorPalette="gray" disabled={!active} size="sm" variant="ghost" onClick={smoothPath}>
-                {label('pathPropertiesTitle')}
-              </Button>
-              <Button colorPalette="gray" disabled={!selected} size="sm" variant="ghost" onClick={smoothPoints}>
-                {label('pointsTitle')}
-              </Button>
+              <Tooltip content={label('smoothPathHint')}>
+                <Button colorPalette="gray" disabled={!active} size="sm" variant="ghost" onClick={smoothPath}>
+                  {label('pathPropertiesTitle')}
+                </Button>
+              </Tooltip>
+              <Tooltip content={label('smoothPointsHint')}>
+                <Button colorPalette="gray" disabled={!selected} size="sm" variant="ghost" onClick={smoothPoints}>
+                  {label('pointsTitle')}
+                </Button>
+              </Tooltip>
             </SplineActionRow>
           </Box>
         </PropertyControlRow>
         <SplineActionRow columns={3} label={label('pathPropertiesTitle')}>
-          <Button colorPalette="gray" disabled={!active} size="sm" variant="ghost" onClick={api.copyPath}>
-            {label('copyPathButton')}
-          </Button>
-          <Button colorPalette="gray" disabled={!active} size="sm" variant="ghost" onClick={api.extractPath}>
-            {label('extract')}
-          </Button>
-          <Button colorPalette="gray" disabled={!active} size="sm" variant="ghost" onClick={api.deletePath}>
-            {label('deletePathButton')}
-          </Button>
+          <Tooltip content={label('duplicatePathHint')}>
+            <Button colorPalette="gray" disabled={!active} size="sm" variant="ghost" onClick={api.copyPath}>
+              {label('copyPathButton')}
+            </Button>
+          </Tooltip>
+          <Tooltip content={label('extractPathHint')}>
+            <Button colorPalette="gray" disabled={!active} size="sm" variant="ghost" onClick={api.extractPath}>
+              {label('extract')}
+            </Button>
+          </Tooltip>
+          <Tooltip content={label('deletePathHint')}>
+            <Button colorPalette="gray" disabled={!active} size="sm" variant="ghost" onClick={api.deletePath}>
+              {label('deletePathButton')}
+            </Button>
+          </Tooltip>
         </SplineActionRow>
       </Stack>
     </Stack>

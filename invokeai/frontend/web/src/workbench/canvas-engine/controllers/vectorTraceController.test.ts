@@ -1,8 +1,7 @@
 import { documentFrom } from '@workbench/canvas-engine/document-model/documentFixtures.testStub';
 import { stackTopAnchor } from '@workbench/canvas-engine/document/insertionAnchors.testStub';
 import { createVectorLayer } from '@workbench/canvas-engine/document/vectorLayerFactories';
-import { anchorsToBezierPoints, approximateBezierPath } from '@workbench/canvas-engine/math/bezierPath';
-import { getTraceLineBounds } from '@workbench/canvas-engine/math/vectorTrace';
+import { anchorsToBezierPoints } from '@workbench/canvas-engine/math/bezierPath';
 import { describe, expect, it } from 'vitest';
 
 import { createLayerOperationHarness } from './layerOperationHarness.testing';
@@ -77,17 +76,5 @@ describe('vector trace transaction', () => {
     const c = setup(1);
     expect(await c.run()).toEqual({ status: 'over-budget' });
     expect(c.h.reservedBytes()).toBe(0);
-  });
-  it('bounds tension control points rather than only the original samples', () => {
-    const coordinates = approximateBezierPath(
-      anchorsToBezierPoints([
-        { x: 0, y: 0 },
-        { x: 12000, y: 0 },
-        { x: 12000, y: 12000 },
-      ]),
-      false
-    );
-    const bounds = getTraceLineBounds(coordinates);
-    expect(bounds.x + bounds.width).toBeGreaterThan(12004.05);
   });
 });

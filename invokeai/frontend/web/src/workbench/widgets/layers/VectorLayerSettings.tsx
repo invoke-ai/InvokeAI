@@ -1,12 +1,15 @@
+/* oxlint-disable react-perf/jsx-no-new-array-as-prop, react-perf/jsx-no-new-function-as-prop -- The point-in-time slider handlers capture each field's config key. */
 import type { CanvasLayerContract } from '@workbench/canvas-engine/api';
 import type { CanvasEngineHandle } from '@workbench/canvas-operations/react';
 
-import { Stack, Text } from '@chakra-ui/react';
+import { HStack, Stack, Text } from '@chakra-ui/react';
 import { Button, ToggleIconButton } from '@platform/ui/Button';
 import { ColorPicker } from '@platform/ui/ColorPicker';
 import { ScrubberField } from '@platform/ui/ScrubberField';
+import { SegmentedControl } from '@platform/ui/SegmentedControl';
+import { Tooltip } from '@platform/ui/Tooltip';
 import { DEFAULT_VECTOR_GUIDE_COLOR, DEFAULT_VECTOR_STROKE_WIDTH } from '@workbench/canvas-engine/api';
-import { PropertyControlRow, PropertySwitchRow } from '@workbench/widgets/canvas/tool-presentation/PropertyPrimitives';
+import { PropertyControlRow } from '@workbench/widgets/canvas/tool-presentation/PropertyPrimitives';
 import { useColorSampler } from '@workbench/widgets/canvas/useColorSampler';
 import {
   baselineConfig,
@@ -18,9 +21,9 @@ import { useCallback, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 type Engine = Pick<CanvasEngineHandle, 'document' | 'layers' | 'tools'>;
-const TAPER_MARKS = [1, 100, 250, 500];
 const formatPixels = (value: number) => `${value}px`;
 const formatPercent = (value: number) => `${value}%`;
+const formatStrokeWidths = (value: number) => `${Number(value.toFixed(2))}×`;
 
 /** Layer appearance lives here; point commands belong to the Spline tool form. */
 export const VectorLayerSettings = ({
@@ -93,17 +96,19 @@ const VectorTraceSettings = ({
   const [failure, setFailure] = useState<string | null>(null);
   const [running, setRunning] = useState(false);
   const { preview, commit } = useStructuralPreview(engine);
-  const taperEnds = layer.traceTaperEnds ?? false;
-  const taper = layer.traceTaper ?? 100;
+  const taperMode = layer.traceTaperMode ?? (layer.traceTaperEnds ? 'all' : 'off');
+  const taperEnabled = taperMode !== 'off';
+  const legacyLength =
+    layer.traceTaperEnds && layer.traceTaperMode === undefined && layer.traceTaperLengthUnit === undefined;
+  const taperLengthUnit = layer.traceTaperLengthUnit ?? (legacyLength ? 'width' : 'percent');
   const label = (key: string) => t(`widgets.layers.vector.${key}`);
-  const clampTaper = useCallback(
-    (value: number) => Math.round(Math.min(500, Math.max(1, Number.isFinite(value) ? value : taper))),
-    [taper]
-  );
   const commitSettings = useCallback(
     (patch: {
       traceTaperEnds?: boolean;
+      traceTaperLengthUnit?: 'percent' | 'width';
+      traceTaperMode?: 'off' | 'all' | 'marked';
       traceTaper?: number;
+      traceTaperMinWidth?: number;
       fillColor?: string;
       strokeColor?: string;
       strokeWidth?: number;
@@ -154,22 +159,19 @@ const VectorTraceSettings = ({
     (value: number) => commitSettings({ strokeWidth: clampStrokeWidth(value) }),
     [commitSettings, clampStrokeWidth]
   );
-  const commitTaperEnds = useCallback(
-    (traceTaperEnds: boolean) => commitSettings({ traceTaperEnds }),
-    [commitSettings]
-  );
-  const previewTaper = useCallback(
-    (value: number) =>
-      preview({
-        id: layer.id,
-        type: 'updateCanvasLayerConfig',
-        config: { layerType: 'vector', traceTaper: clampTaper(value) },
-      }),
-    [preview, layer.id, clampTaper]
-  );
-  const commitTaper = useCallback(
-    (value: number) => commitSettings({ traceTaper: clampTaper(value) }),
-    [commitSettings, clampTaper]
+  const commitTaperEnabled = useCallback(
+    (traceTaperMode: string | null) => {
+      if (traceTaperMode === 'off' || traceTaperMode === 'all' || traceTaperMode === 'marked') {
+        commitSettings({
+          traceTaperMode,
+          ...(legacyLength && {
+            traceTaperLengthUnit: 'width',
+            traceTaper: Math.min(100, (layer.traceTaper ?? 100) * 0.6),
+          }),
+        });
+      }
+    },
+    [commitSettings, layer.traceTaper, legacyLength]
   );
   const trace = useCallback(async () => {
     if (running) {
@@ -239,25 +241,95 @@ const VectorTraceSettings = ({
         onChange={previewStrokeWidth}
         onChangeEnd={commitStrokeWidth}
       />
-      <PropertySwitchRow
-        label={label('taperEnds')}
-        disabled={disabled || layer.strokeEnabled === false}
-        checked={taperEnds}
-        onCheckedChange={commitTaperEnds}
-      />
-      <ScrubberField
-        label={label('taper')}
-        disabled={disabled || layer.strokeEnabled === false || !taperEnds}
-        value={taper}
-        min={1}
-        max={500}
-        step={10}
-        defaultValue={100}
-        marks={TAPER_MARKS}
-        formatValue={formatPercent}
-        onChange={previewTaper}
-        onChangeEnd={commitTaper}
-      />
+      <PropertyControlRow label={label('taper')}>
+        <SegmentedControl
+          ariaLabel={label('taper')}
+          disabled={disabled || layer.strokeEnabled === false}
+          value={taperMode}
+          options={[
+            { value: 'off', label: label('taperOff') },
+            { value: 'all', label: label('taperEndsMode'), tooltip: label('taperEndsHint') },
+            { value: 'marked', label: label('taperMarked'), tooltip: label('taperMarkedHint') },
+          ]}
+          onChange={commitTaperEnabled}
+        />
+      </PropertyControlRow>
+      {(
+        [
+          { key: 'traceTaper', labelKey: 'taperLength', min: 0, defaultValue: 100 },
+          { key: 'traceTaperMinWidth', labelKey: 'taperMinWidth', min: 0, defaultValue: 0 },
+        ] as const
+      ).map(({ key, labelKey, min, defaultValue }) => {
+        const asMultiplier = key === 'traceTaper' && taperLengthUnit === 'width';
+        const defaultAmount = asMultiplier ? 60 : defaultValue;
+        const value = Math.min(
+          100,
+          key === 'traceTaper' && legacyLength ? (layer.traceTaper ?? 100) * 0.6 : (layer[key] ?? defaultAmount)
+        );
+        const toDisplay = (amount: number) => (asMultiplier ? amount / 10 : amount);
+        const toConfig = (next: number) => {
+          const amount = asMultiplier ? next * 10 : next;
+          return Math.round(Math.max(min, Math.min(100, Number.isFinite(amount) ? amount : value)));
+        };
+        return (
+          <HStack key={key} w="full" gap="2">
+            <ScrubberField
+              flex="1"
+              label={label(labelKey)}
+              disabled={disabled || layer.strokeEnabled === false || !taperEnabled}
+              value={toDisplay(value)}
+              defaultValue={toDisplay(defaultAmount)}
+              min={min}
+              max={toDisplay(100)}
+              step={asMultiplier ? 0.1 : 1}
+              formatValue={asMultiplier ? formatStrokeWidths : formatPercent}
+              onChange={(next) =>
+                preview({
+                  id: layer.id,
+                  type: 'updateCanvasLayerConfig',
+                  config: {
+                    layerType: 'vector',
+                    [key]: toConfig(next),
+                    ...(key === 'traceTaper' && { traceTaperLengthUnit: taperLengthUnit }),
+                  },
+                })
+              }
+              onChangeEnd={(next) =>
+                commitSettings({
+                  [key]: toConfig(next),
+                  ...(key === 'traceTaper' && { traceTaperLengthUnit: taperLengthUnit }),
+                })
+              }
+            />
+            {key === 'traceTaper' && (
+              <HStack gap="0" flexShrink={0} role="group" aria-label={label('taperLengthUnit')}>
+                {(['percent', 'width'] as const).map((unit) => {
+                  const hint = label(unit === 'percent' ? 'taperLengthPercent' : 'taperLengthWidth');
+                  const active = taperLengthUnit === unit;
+                  return (
+                    <Tooltip key={unit} content={hint}>
+                      <Button
+                        aria-label={hint}
+                        aria-pressed={active}
+                        disabled={disabled || layer.strokeEnabled === false || !taperEnabled}
+                        size="xs"
+                        variant={active ? 'subtle' : 'outline'}
+                        onClick={() => {
+                          if (!active) {
+                            commitSettings({ traceTaperLengthUnit: unit });
+                          }
+                        }}
+                      >
+                        {unit === 'percent' ? '%' : '×'}
+                      </Button>
+                    </Tooltip>
+                  );
+                })}
+              </HStack>
+            )}
+          </HStack>
+        );
+      })}
       <Button
         size="sm"
         disabled={

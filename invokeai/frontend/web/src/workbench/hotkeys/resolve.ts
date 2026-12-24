@@ -84,14 +84,16 @@ export const resolveHotkey = ({
   // A focused text field, radio group or slider keeps the press unless the binding opts into editable targets.
   const isOwnedByTarget = isEditableHotkeyTarget(event.target) || isNativeControlKeyPress(event);
 
+  const candidates = hotkeys
+    .filter((hotkey) => hotkey.keys.some((key) => toPlatformHotkey(key) === pressed))
+    .filter((hotkey) => hotkey.allowInEditable || !isOwnedByTarget)
+    .filter((hotkey) => isClaimedTarget(hotkey, event.target))
+    .filter((hotkey) => hotkey.allowInModal || !context.isModalPresent)
+    .map((hotkey) => ({ hotkey, priority: getScopePriority(hotkey, context) }))
+    .filter(({ priority, hotkey }) => priority >= 0 && (hotkey.when?.() ?? true));
   return (
-    hotkeys
-      .filter((hotkey) => hotkey.keys.some((key) => toPlatformHotkey(key) === pressed))
-      .filter((hotkey) => hotkey.allowInEditable || !isOwnedByTarget)
-      .filter((hotkey) => isClaimedTarget(hotkey, event.target))
-      .filter((hotkey) => hotkey.allowInModal || !context.isModalPresent)
-      .map((hotkey) => ({ hotkey, priority: getScopePriority(hotkey, context) }))
-      .filter(({ priority }) => priority >= 0)
+    candidates
+      .filter(({ hotkey }) => !candidates.some(({ hotkey: other }) => other.overrides === hotkey.id))
       .sort(
         (left, right) => right.priority - left.priority || customizedRank(right.hotkey) - customizedRank(left.hotkey)
       )[0]?.hotkey ?? null

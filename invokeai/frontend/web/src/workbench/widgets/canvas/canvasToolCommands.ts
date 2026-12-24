@@ -35,7 +35,7 @@ export type HotkeyTableEntry = readonly [
   id: string,
   titleKey: string,
   defaultKeys: readonly string[],
-  options?: Pick<WidgetHotkeyContribution, 'ignoreRepeat'>,
+  options?: Pick<WidgetHotkeyContribution, 'ignoreRepeat' | 'overrides'>,
 ];
 
 /** The same layer operation is available from the Canvas and the Layers widget. */

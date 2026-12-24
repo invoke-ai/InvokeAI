@@ -61,7 +61,18 @@ export const drawVectorEditOverlay = (
       const isActive = active?.pathId === path.id && active.pointIndex === pointIndex;
       const p = applyToPoint(matrix, point.anchor);
       ctx.beginPath();
-      ctx.arc(p.x, p.y, 4, 0, Math.PI * 2);
+      const endpoint = !path.isClosed && (pointIndex === 0 || pointIndex === path.points.length - 1);
+      if (endpoint || point.type === 'corner') {
+        ctx.moveTo(p.x, p.y - 6);
+        ctx.lineTo(p.x + 6, p.y);
+        ctx.lineTo(p.x, p.y + 6);
+        ctx.lineTo(p.x - 6, p.y);
+        ctx.closePath();
+      } else if (point.type === 'symmetric') {
+        ctx.rect(p.x - 5, p.y - 5, 10, 10);
+      } else {
+        ctx.arc(p.x, p.y, 5, 0, Math.PI * 2);
+      }
       ctx.lineWidth = 2;
       ctx.fillStyle = isActive
         ? 'rgba(90, 175, 255, 1)'
@@ -71,6 +82,12 @@ export const drawVectorEditOverlay = (
       ctx.strokeStyle = isActive ? '#3ed684' : isSelected ? 'rgba(255, 255, 255, 0.9)' : 'rgba(90, 175, 255, 1)';
       ctx.fill();
       ctx.stroke();
+      if (point.taperMarked) {
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, 1.75, 0, Math.PI * 2);
+        ctx.fillStyle = '#102335';
+        ctx.fill();
+      }
     });
   }
   ctx.globalAlpha = 1;

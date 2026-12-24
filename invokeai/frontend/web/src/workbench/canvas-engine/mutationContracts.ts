@@ -58,6 +58,11 @@ export type CanvasLayerConfigPatch =
       strokeEnabled?: boolean;
       traceTaperEnds?: boolean;
       traceTaper?: number;
+
+      traceTaperLengthUnit?: 'percent' | 'width';
+      traceTaperMode?: 'off' | 'all' | 'marked';
+      traceTaperWidth?: number;
+      traceTaperMinWidth?: number;
     }
   | {
       layerType: 'raster';

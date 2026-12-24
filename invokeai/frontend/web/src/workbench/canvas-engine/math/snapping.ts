@@ -17,6 +17,11 @@ export const snapToGrid = (value: number, grid: number): number => {
   return Math.round(value / grid) * grid;
 };
 
+export const snapPointToGrid = ({ x, y }: Vec2, grid: number): Vec2 => ({
+  x: snapToGrid(x, grid),
+  y: snapToGrid(y, grid),
+});
+
 /**
  * Snap the resulting absolute position so off-grid origins align. Preserve axes with zero delta, avoiding unintended
  * movement on locked axes.
