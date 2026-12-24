@@ -9,6 +9,8 @@ sidebar:
 
 Ideogram 4 एक open-weight text-to-image model है जिसकी पहचान उसका **structured JSON prompt** है: एक वाक्य की जगह, model को पूरे दृश्य के विवरण के साथ regions की एक सूची पढ़ने के लिए train किया गया है, जिसमें हर region का एक bounding box और अपना text होता है। Invoke यह JSON आपके लिए तैयार करता है।
 
+Reference images से इमेज एडिट करना चाहते हैं? वह [Ideogram 4.6](/users-guide/models/local-models/ideogram-4-6/) है, अपने पेज वाला एक अलग model।
+
 ### लाइसेंस
 
 Ideogram 4 **Ideogram 4 Non-Commercial License** के तहत जारी किया गया है। Weights का commercial इस्तेमाल नहीं किया जा सकता, और outputs का इस्तेमाल प्रतिस्पर्धी models बनाने के लिए नहीं किया जा सकता। आपकी जनरेट की गई इमेज पर Ideogram कोई अधिकार नहीं जताता, लेकिन license उनके commercial इस्तेमाल की स्पष्ट अनुमति नहीं देता। ideogram-ai repositories gated हैं; Comfy-Org copy gated नहीं है, लेकिन वही license लागू होता है।
@@ -117,7 +119,7 @@ split attention projections, जिन्हें Invoke fuse करता ह�
 flattened फ़ाइल `input_proj`, `final_layer` या दूसरे top-level modules को भी train करती है, वह पहचानी नहीं जाती।
 DoRA फ़ाइलें, और ऐसी layers वाली फ़ाइलें जो किसी Ideogram 4
 transformer module से मेल नहीं खातीं, इंस्टॉल करते समय अस्वीकार की जाती हैं; LoHA फ़ाइलें पहचानी नहीं जातीं। इन्हें किसी भी दूसरे concept की तरह **Guidance**
-सेक्शन में जोड़ें।
+सेक्शन में जोड़ें। [Ideogram 4.6](/users-guide/models/local-models/ideogram-4-6/#lora) के लिए train की गई LoRA उसी model की होती है और Ideogram 4 के साथ काम नहीं करती; वहाँ का पेज बताता है कि InvokeAI दोनों में फ़र्क़ कैसे करता है।
 
 - **दोनों branches.** हर प्रकाशित Ideogram 4 LoRA, conditional model पर train किए गए weights का एक set है। Invoke
   इसे unconditional branch पर भी लागू करता है, उसी तरह जैसे ai-toolkit sample करता है: सिर्फ़ conditional branch पर लागू करने पर,

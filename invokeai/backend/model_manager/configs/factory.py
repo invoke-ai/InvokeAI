@@ -1,5 +1,6 @@
 import json
 import logging
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import (
@@ -67,6 +68,7 @@ from invokeai.backend.model_manager.configs.lora import (
     LoRA_Diffusers_Flux3_Config,
     LoRA_Diffusers_FLUX_Config,
     LoRA_Diffusers_Ideogram4_Config,
+    LoRA_Diffusers_Ideogram46_Config,
     LoRA_Diffusers_MossImage_Config,
     LoRA_Diffusers_SD1_Config,
     LoRA_Diffusers_SD2_Config,
@@ -79,6 +81,7 @@ from invokeai.backend.model_manager.configs.lora import (
     LoRA_LyCORIS_Flux3_Config,
     LoRA_LyCORIS_FLUX_Config,
     LoRA_LyCORIS_Ideogram4_Config,
+    LoRA_LyCORIS_Ideogram46_Config,
     LoRA_LyCORIS_Krea2_Config,
     LoRA_LyCORIS_LTX2_Config,
     LoRA_LyCORIS_MiniMaxH3_Config,
@@ -105,6 +108,7 @@ from invokeai.backend.model_manager.configs.main import (
     Main_Checkpoint_Flux3_Config,
     Main_Checkpoint_FLUX_Config,
     Main_Checkpoint_Ideogram4_Config,
+    Main_Checkpoint_Ideogram46_Config,
     Main_Checkpoint_Krea2_Config,
     Main_Checkpoint_LTX2_Config,
     Main_Checkpoint_MiniMaxH3_Config,
@@ -125,6 +129,7 @@ from invokeai.backend.model_manager.configs.main import (
     Main_Diffusers_Flux3_Config,
     Main_Diffusers_FLUX_Config,
     Main_Diffusers_Ideogram4_Config,
+    Main_Diffusers_Ideogram46_Config,
     Main_Diffusers_Krea2_Config,
     Main_Diffusers_LTX2_Config,
     Main_Diffusers_MiniMaxH3_Config,
@@ -273,7 +278,44 @@ _BUNDLED_COMPONENT_KEY_PREFIXES = ("cond_stage_model.", "conditioner.", "first_s
 # Where a diffusers folder keeps its denoiser. A single-component folder (a ControlNet) keeps it at the root.
 _DENOISER_SUBFOLDERS = frozenset({"transformer", "unet"})
 
+# Diffusers folders whose loader keeps a quantized build as it is -- float8 as row-wise `Fp8Linear`, nf4 as packed
+# payloads -- whatever the record says, beside a bf16 build of the same base that takes the cast as an opt-in. The
+# setting has nothing to do on a quantized build, so identification neither sets it there nor stores a request for it:
+# a record would claim storage its loader cannot apply, key the cache as layerwise, and log a notice at every load for
+# a default nobody chose.
+_DIFFUSERS_FOLDERS_THAT_KEEP_QUANTIZED = frozenset({BaseModelType.Ideogram46})
+
 SettingsT = TypeVar("SettingsT", bound=BaseModel)
+
+
+def _denoiser_headers(mod: ModelOnDisk, looking_for: str) -> Iterator[dict[str, Any]]:
+    """The safetensors header of each of the model's denoiser files, without what a checkpoint bundles beside it.
+
+    Only headers are read, a few KB each. A header that cannot be read is skipped: identification did not need that
+    file, and picking a default setting is no reason to fail an install.
+    """
+    if mod.path.is_file():
+        candidates = [mod.path]
+    else:
+        candidates = [
+            path
+            for path in mod.weight_files()
+            if path.parent == mod.path or path.relative_to(mod.path).parts[0] in _DENOISER_SUBFOLDERS
+        ]
+    for path in candidates:
+        if path.suffix != ".safetensors":
+            continue
+        try:
+            header = read_safetensors_header(path)
+        except (OSError, ValueError) as e:
+            logger.debug(f"Could not read the safetensors header of {path} to look for {looking_for}: {e}")
+            continue
+        yield {key: info for key, info in header.items() if not key.startswith(_BUNDLED_COMPONENT_KEY_PREFIXES)}
+
+
+def _denoiser_stores_nf4_weights(mod: ModelOnDisk) -> bool:
+    """Whether the denoiser's Linears are stored as bitsandbytes nf4: packed payloads that carry their `absmax`."""
+    return any(key.endswith(".absmax") for denoiser in _denoiser_headers(mod, "nf4 weights") for key in denoiser)
 
 
 def _denoiser_stores_float8_weights(mod: ModelOnDisk, *, mxfp8_is_lossy: bool = True) -> bool:
@@ -301,26 +343,9 @@ def _denoiser_stores_float8_weights(mod: ModelOnDisk, *, mxfp8_is_lossy: bool = 
     model then holds fp8 weights and the cast is skipped, so the MX layers are never re-encoded. `mxfp8_is_lossy` is
     False for Wan, whose loader never re-encodes a layer it unpacked with its scale.
     """
-    if mod.path.is_file():
-        candidates = [mod.path]
-    else:
-        candidates = [
-            path
-            for path in mod.weight_files()
-            if path.parent == mod.path or path.relative_to(mod.path).parts[0] in _DENOISER_SUBFOLDERS
-        ]
-
     stores_float8 = False
     denoiser_header: dict[str, Any] = {}
-    for path in candidates:
-        if path.suffix != ".safetensors":
-            continue
-        try:
-            header = read_safetensors_header(path)
-        except (OSError, ValueError) as e:
-            logger.debug(f"Could not read the safetensors header of {path} to look for float8 weights: {e}")
-            continue
-        denoiser = {key: info for key, info in header.items() if not key.startswith(_BUNDLED_COMPONENT_KEY_PREFIXES)}
+    for denoiser in _denoiser_headers(mod, "float8 weights"):
         denoiser_header.update(denoiser)
         stores_float8 = stores_float8 or any(
             isinstance(info, dict) and info.get("dtype") in _FP8_SAFETENSORS_DTYPES
@@ -364,7 +389,11 @@ def _identified_default_settings(
     # a cycle. Identification runs long after import time, and the import is a `sys.modules` hit after the first.
     from invokeai.backend.model_manager.load.fp8_capability import fp8_storage_verdict
 
-    if not fp8_storage_verdict(config.base, config.type, config.format).supported:
+    if not fp8_storage_verdict(config.base, config.type, config.format).supported or (
+        config.format is ModelFormat.Diffusers
+        and config.base in _DIFFUSERS_FOLDERS_THAT_KEEP_QUANTIZED
+        and (_denoiser_stores_float8_weights(mod) or _denoiser_stores_nf4_weights(mod))
+    ):
         update.pop("fp8_storage", None)
     elif "fp8_storage" not in update and _denoiser_stores_float8_weights(
         # Wan is lossless: `_load_from_singlefile` in load/model_loaders/wan.py passes a `skip=` that keeps every scaled
@@ -494,6 +523,7 @@ AnyModelConfig = Annotated[
         Annotated[Main_Diffusers_ZImage_Config, Main_Diffusers_ZImage_Config.get_tag()],
         Annotated[Main_Diffusers_ErnieImage_Config, Main_Diffusers_ErnieImage_Config.get_tag()],
         Annotated[Main_Diffusers_Ideogram4_Config, Main_Diffusers_Ideogram4_Config.get_tag()],
+        Annotated[Main_Diffusers_Ideogram46_Config, Main_Diffusers_Ideogram46_Config.get_tag()],
         Annotated[Main_Diffusers_Krea2_Config, Main_Diffusers_Krea2_Config.get_tag()],
         Annotated[Main_Diffusers_Flux3_Config, Main_Diffusers_Flux3_Config.get_tag()],
         Annotated[Main_Diffusers_MiniMaxH3_Config, Main_Diffusers_MiniMaxH3_Config.get_tag()],
@@ -515,6 +545,7 @@ AnyModelConfig = Annotated[
         Annotated[Main_Checkpoint_ZImage_Config, Main_Checkpoint_ZImage_Config.get_tag()],
         Annotated[Main_Checkpoint_ErnieImage_Config, Main_Checkpoint_ErnieImage_Config.get_tag()],
         Annotated[Main_Checkpoint_Ideogram4_Config, Main_Checkpoint_Ideogram4_Config.get_tag()],
+        Annotated[Main_Checkpoint_Ideogram46_Config, Main_Checkpoint_Ideogram46_Config.get_tag()],
         Annotated[Main_Checkpoint_Krea2_Config, Main_Checkpoint_Krea2_Config.get_tag()],
         Annotated[Main_Checkpoint_Flux3_Config, Main_Checkpoint_Flux3_Config.get_tag()],
         Annotated[Main_Checkpoint_Anima_Config, Main_Checkpoint_Anima_Config.get_tag()],
@@ -623,6 +654,7 @@ AnyModelConfig = Annotated[
         Annotated[LoRA_LyCORIS_MossImage_Config, LoRA_LyCORIS_MossImage_Config.get_tag()],
         Annotated[LoRA_LyCORIS_ErnieImage_Config, LoRA_LyCORIS_ErnieImage_Config.get_tag()],
         Annotated[LoRA_LyCORIS_Ideogram4_Config, LoRA_LyCORIS_Ideogram4_Config.get_tag()],
+        Annotated[LoRA_LyCORIS_Ideogram46_Config, LoRA_LyCORIS_Ideogram46_Config.get_tag()],
         Annotated[LoRA_LyCORIS_SD3_Config, LoRA_LyCORIS_SD3_Config.get_tag()],
         Annotated[LoRA_LyCORIS_Wan_Config, LoRA_LyCORIS_Wan_Config.get_tag()],
         Annotated[LoRA_LyCORIS_Anima_Config, LoRA_LyCORIS_Anima_Config.get_tag()],
@@ -639,6 +671,7 @@ AnyModelConfig = Annotated[
         Annotated[LoRA_Diffusers_Flux3_Config, LoRA_Diffusers_Flux3_Config.get_tag()],
         Annotated[LoRA_Diffusers_MossImage_Config, LoRA_Diffusers_MossImage_Config.get_tag()],
         Annotated[LoRA_Diffusers_Ideogram4_Config, LoRA_Diffusers_Ideogram4_Config.get_tag()],
+        Annotated[LoRA_Diffusers_Ideogram46_Config, LoRA_Diffusers_Ideogram46_Config.get_tag()],
         Annotated[LoRA_Diffusers_ZImage_Config, LoRA_Diffusers_ZImage_Config.get_tag()],
         # ControlLoRA - LyCORIS format
         Annotated[ControlLoRA_LyCORIS_FLUX_Config, ControlLoRA_LyCORIS_FLUX_Config.get_tag()],

@@ -53,6 +53,8 @@ IDEAL_SIZE_AT_NODE_DEFAULTS: dict[BaseModelType, tuple[int, int]] = {
     BaseModelType.Flux2: (1360, 768),
     BaseModelType.Flux3: (1360, 768),
     BaseModelType.Ideogram4: (1360, 768),
+    # Declared 1024x1024 on a 16 grid, like Ideogram 4: height 768, width 1365.3 -> 1365 -> 1360.
+    BaseModelType.Ideogram46: (1360, 768),
     BaseModelType.Krea2: (1360, 768),
     # Declared 1248x704 (non-square, like H3): 878592 px at 1.7778 -> height sqrt(494208) = 703.0
     # -> 703 -> 672 on the 32 grid; width 1249.9 -> 1249 -> 1248.

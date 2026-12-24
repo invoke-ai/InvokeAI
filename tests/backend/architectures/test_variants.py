@@ -227,9 +227,14 @@ def test_the_cases_that_motivate_the_model_type_dimension(
 
 
 def test_an_architecture_without_variants_declares_nothing() -> None:
-    # CogView4, ERNIE-Image and Ideogram 4 model no variants at all. An empty facet would be
+    # CogView4, ERNIE-Image, Ideogram 4 and Ideogram 4.6 model no variants at all. An empty facet would be
     # indistinguishable from an absent one, so they omit it.
-    for base in (BaseModelType.CogView4, BaseModelType.ErnieImage, BaseModelType.Ideogram4):
+    for base in (
+        BaseModelType.CogView4,
+        BaseModelType.ErnieImage,
+        BaseModelType.Ideogram4,
+        BaseModelType.Ideogram46,
+    ):
         assert get_variant_enum(base, ModelType.Main) is None
 
 

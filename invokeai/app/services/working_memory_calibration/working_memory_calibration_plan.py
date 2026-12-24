@@ -92,6 +92,9 @@ DECODE_LINES: Final[Mapping[BaseModelType, DecodeLines]] = {
     BaseModelType.Flux2: _FLUX2,
     # Decodes with the FLUX.2 VAE; shares its lines, but generates from structured prompts the plan does not write.
     BaseModelType.Ideogram4: _FLUX2,
+    # Ideogram 4.6 decodes with `flux2_vae_decode`, so it prices on the same lines. No calibration case has been run
+    # on it, so none plans it (`PLANNABLE_BASES`).
+    BaseModelType.Ideogram46: _FLUX2,
     # The CogView4 loader forces bf16.
     BaseModelType.CogView4: DecodeLines("vae.cogview4", ("bf16",)),
 }
@@ -106,10 +109,12 @@ FORCE_TILED_BASES: Final = frozenset(
         BaseModelType.Flux,
         BaseModelType.ZImage,
         BaseModelType.Flux2,
+        BaseModelType.Ideogram46,
     }
 )
 """Bases whose decode node tiles every decode under `force_tiled_decode` (`latents_to_image`, `flux_vae_decode`,
-`z_image_latents_to_image`, `flux2_vae_decode`). The SD3, CogView4 and Ideogram 4 nodes ignore the setting."""
+`z_image_latents_to_image`, `flux2_vae_decode`, which Ideogram 4.6 decodes with). The SD3, CogView4 and Ideogram 4 nodes
+ignore the setting."""
 
 PLANNABLE_BASES: Final = frozenset(
     {
@@ -123,8 +128,9 @@ PLANNABLE_BASES: Final = frozenset(
         BaseModelType.CogView4,
     }
 )
-"""Bases whose main models a text-to-image case can calibrate. The SDXL refiner generates from no text, and Ideogram 4
-from structured prompts only."""
+"""Bases whose main models a text-to-image case can calibrate. The SDXL refiner generates from no text, Ideogram 4
+from structured prompts only, and no calibration case has been run on Ideogram 4.6 (its denoise has a shipped
+estimator, `denoise.ideogram46`, which no user calibration moves; its decode prices on FLUX.2's lines)."""
 
 VAE_SLOT_BASES: Final = frozenset(
     {BaseModelType.Flux, BaseModelType.Flux2, BaseModelType.StableDiffusion3, BaseModelType.ZImage}
@@ -715,8 +721,9 @@ def build_plan(
     elif target.base not in PLANNABLE_BASES:
         return _unsupported(
             target,
-            "This model shares its decode with others but cannot generate from a plain text prompt; calibrate one of "
-            "the models listed as sharing it.",
+            "This model shares its decode with others, but no plain text prompt case can run its generation (the SDXL "
+            "refiner generates from no text, Ideogram 4 from structured prompts, no calibration case has been "
+            "run on Ideogram 4.6); calibrate one of the models listed as sharing it.",
             device_class,
             estimators,
         )

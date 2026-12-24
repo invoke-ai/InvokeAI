@@ -272,6 +272,59 @@ describe('architecture policy, read from the backend capability table', () => {
     expect(getGenerationUiPolicy({ ...externalModel, capabilities: { supports_seed: true } }).seedVisible).toBe(true);
   });
 
+  describe('Ideogram 4.6 sizes', () => {
+    const ideogram = createModel('ideogram-4-6', { format: 'diffusers' });
+    const reasons = (overrides: Partial<GenerateSettings>) =>
+      getGenerationValidationReasons(ideogram, createSettings(ideogram, overrides)).filter((reason) =>
+        /Ideogram 4\.6|Reference image/.test(reason)
+      );
+    const reference = (id: string, width: number, height: number): GenerateReferenceImage => ({
+      config: {
+        image: { original: { image: { height, image_name: `${id}.png`, width } } },
+        type: 'flux2_reference_image',
+      },
+      id,
+      isEnabled: true,
+    });
+
+    it('refuses an output under 256 on a side or past 6:1, and takes both limits themselves', () => {
+      expect(reasons({ height: 128, width: 128 })).toHaveLength(1);
+      expect(reasons({ height: 1024, width: 240 })).toHaveLength(1);
+      expect(reasons({ height: 256, width: 1552 })).toHaveLength(1);
+      expect(reasons({ height: 256, width: 256 })).toEqual([]);
+      expect(reasons({ height: 256, width: 1536 })).toEqual([]);
+      expect(reasons({ height: 1024, width: 4096 })).toEqual([]);
+    });
+
+    it('refuses references that snap under 256 on a side or past 6:1', () => {
+      // 200 snaps down to 192, 288 to 288, and 1600x256 is 6.25:1.
+      expect(reasons({ referenceImages: [reference('icon', 200, 200)] })).toHaveLength(1);
+      expect(reasons({ referenceImages: [reference('ok', 288, 288)] })).toEqual([]);
+      expect(reasons({ referenceImages: [reference('strip', 1600, 256)] })).toHaveLength(1);
+      expect(reasons({ referenceImages: [reference('strip', 1536, 256)] })).toEqual([]);
+    });
+
+    it('holds a reference to the 8192 px side limit after the snap', () => {
+      // 12000x2700 scales to the 4096² area and snaps to 8608x1920; 9000x1600 snaps to 8992x1600.
+      expect(reasons({ referenceImages: [reference('a', 12000, 2700)] })).toHaveLength(1);
+      expect(reasons({ referenceImages: [reference('b', 9000, 1600)] })).toHaveLength(1);
+      expect(reasons({ referenceImages: [reference('c', 16000, 3000)] })).toHaveLength(1);
+      expect(reasons({ referenceImages: [reference('d', 8192, 2048)] })).toEqual([]);
+      expect(reasons({ referenceImages: [reference('e', 8192, 1376)] })).toEqual([]);
+      // The limit applies to the snapped size: 12000x9000 scales to the 4096² area and snaps to 4704x3520 (`snap_reference_size`).
+      expect(reasons({ referenceImages: [reference('f', 12000, 9000)] })).toEqual([]);
+    });
+
+    it('refuses references past 20480 tokens of 32 px, counted after snapping', () => {
+      // 4032x3024 snaps to 4032x3008 = 126 x 94 = 11844 tokens: one fits, two make 23688.
+      const phone = (id: string) => reference(id, 4032, 3024);
+
+      expect(reasons({ referenceImages: [phone('a')] })).toEqual([]);
+      expect(reasons({ referenceImages: [phone('a'), phone('b')] })).toHaveLength(1);
+      expect(reasons({ referenceImages: [phone('a'), { ...phone('b'), isEnabled: false }] })).toEqual([]);
+    });
+  });
+
   describe('MiniMax-H3-Image', () => {
     const h3Image = createModel('minimax-h3-image', { format: 'diffusers', submodels: { text_encoder: {} } });
 

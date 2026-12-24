@@ -309,3 +309,57 @@ def test_an_explicit_install_request_is_dropped_for_such_a_model_too(tmp_path: P
     assert result.config.default_settings is not None
     assert result.config.default_settings.fp8_storage is None
     assert result.config.default_settings.preprocessor == "canny_edge_detection"
+
+
+def _ideogram46_folder(root: Path, weights: dict[str, torch.Tensor]) -> Path:
+    """A pipeline folder whose transformer holds `weights`; the header is all identification reads."""
+    (root / "transformer").mkdir(parents=True)
+    (root / "model_index.json").write_text('{"_class_name": "Ideogram46Pipeline"}')
+    save_file(weights, str(root / "transformer" / "diffusion_pytorch_model.safetensors"))
+    return root
+
+
+_IDEOGRAM46_BUILDS = {
+    "bf16": {"layers.0.attention.to_q.weight": torch.zeros(4, 4, dtype=torch.bfloat16)},
+    "fp8": {"layers.0.attention.to_q.weight": torch.zeros(4, 4).to(torch.float8_e4m3fn)},
+    # bitsandbytes nf4: the packed payload with the quantization state stored as extra tensors beside it.
+    "nf4": {
+        "layers.0.attention.to_q.weight": torch.zeros(8, 1, dtype=torch.uint8),
+        "layers.0.attention.to_q.weight.absmax": torch.zeros(1),
+        "layers.0.attention.to_q.weight.quant_map": torch.zeros(16),
+    },
+}
+
+
+def _identify_folder(path: Path, override_fields: dict | None = None):
+    from invokeai.backend.model_manager.configs.main import Main_Diffusers_Ideogram46_Config
+
+    result = ModelConfigFactory.from_model_on_disk(path, override_fields, allow_unknown=False)
+    assert isinstance(result.config, Main_Diffusers_Ideogram46_Config), result.details
+    return result.config
+
+
+@pytest.mark.parametrize("build", ["fp8", "nf4"])
+def test_a_quantized_ideogram_4_6_folder_is_not_given_fp8_storage_its_loader_cannot_apply(
+    tmp_path: Path, build: str
+) -> None:
+    """The loader keeps these builds' quantized layers as they are, so a stored `true` would claim storage nothing
+    applies, key the cache as layerwise, and log a notice at every load for a default nobody chose. Neither a default
+    nor a request is stored."""
+    folder = _ideogram46_folder(tmp_path / build, _IDEOGRAM46_BUILDS[build])
+
+    default = _identify_folder(folder)
+    requested = _identify_folder(folder, {"default_settings": {"fp8_storage": True}})
+
+    assert default.default_settings is None or default.default_settings.fp8_storage is None
+    assert requested.default_settings is None or requested.default_settings.fp8_storage is None
+
+
+def test_the_ideogram_4_6_bf16_folder_keeps_fp8_storage_as_an_opt_in(tmp_path: Path) -> None:
+    folder = _ideogram46_folder(tmp_path / "bf16", _IDEOGRAM46_BUILDS["bf16"])
+
+    default = _identify_folder(folder)
+    requested = _identify_folder(folder, {"default_settings": {"fp8_storage": True}})
+
+    assert default.default_settings is None or default.default_settings.fp8_storage is None
+    assert requested.default_settings is not None and requested.default_settings.fp8_storage is True

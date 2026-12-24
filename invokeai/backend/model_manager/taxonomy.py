@@ -59,6 +59,9 @@ class BaseModelType(str, Enum):
     """Indicates the model is associated with Baidu ERNIE-Image, including ERNIE-Image-Turbo."""
     Ideogram4 = "ideogram-4"
     """Indicates the model is associated with the Ideogram 4 text-to-image model architecture."""
+    Ideogram46 = "ideogram-4-6"
+    """Indicates the model is associated with Ideogram 4.6 dev: a single-transformer, guidance-free successor of
+    Ideogram 4 that also edits from reference images. Not interchangeable with `Ideogram4`."""
     External = "external"
     """Indicates the model is hosted by an external provider."""
     QwenImage = "qwen-image"
@@ -335,8 +338,8 @@ class Qwen3VLVariantType(str, Enum):
     """Qwen3-VL 4B (hidden_size=2560, 36 layers). The encoder Krea-2 conditions on."""
 
     Qwen3VL_8B = "qwen3_vl_8b"
-    """Qwen3-VL 8B (hidden_size=4096, 36 layers). The encoder Ideogram 4 conditions on, tapping 13
-    of its layers for a 53248-wide feature vector."""
+    """Qwen3-VL 8B (hidden_size=4096, 36 layers). The encoder Ideogram 4 and Ideogram 4.6 condition on, tapping
+    13 of its layers for a 53248-wide feature vector."""
 
 
 class Qwen35VariantType(str, Enum):

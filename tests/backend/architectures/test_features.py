@@ -19,6 +19,7 @@ DENOISE_NODE = {
     BaseModelType.ZImage: "z_image_denoise",
     BaseModelType.ErnieImage: "ernie_image_denoise",
     BaseModelType.Ideogram4: "ideogram4_denoise",
+    BaseModelType.Ideogram46: "ideogram46_denoise",
     BaseModelType.QwenImage: "qwen_image_denoise",
     BaseModelType.Anima: "anima_denoise",
     BaseModelType.Krea2: "krea2_denoise",
@@ -104,6 +105,7 @@ def test_reference_images_and_the_conditions_on_them() -> None:
         "anima",
         "qwen-image-2-1",
         "minimax-h3-image",
+        "ideogram-4-6",
     }
 
     needs_tower = {
@@ -181,6 +183,7 @@ def test_the_negative_prompt_policy_follows_the_guidance_model() -> None:
         "ernie-image",
         "ltx-2",
         "moss-image",
+        "ideogram-4-6",
     }
     # Nothing declares a visible box it never uses, or an invisible one it does.
     for base in generative_bases():

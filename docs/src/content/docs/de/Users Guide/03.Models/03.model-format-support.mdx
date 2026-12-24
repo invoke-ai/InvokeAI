@@ -46,6 +46,7 @@ Fehler des Lesers abgelehnt; ist die Datei unvollständig oder beschädigt, lade
 | [Anima](/users-guide/models/local-models/anima/) | – | ✓ | ✓ | ✓ | L | ✗ | ✓ | ✓ | ✗ | ✗ |
 | [Krea-2](/users-guide/models/local-models/krea-2/) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ |
 | [Ideogram 4](/users-guide/models/local-models/ideogram4/) | ✓ | ✓ | ✓ | ✓ | R | R | ✓ | ✓ | ✗ | im Diffusers-Ordner |
+| [Ideogram 4.6](/users-guide/models/local-models/ideogram-4-6/) | ✓ | ✓ | ✓ | ✓ | R | R | ✓ | R | ✗ | im Diffusers-Ordner |
 | [ERNIE-Image](/users-guide/models/local-models/ernie-image/) | ✓ | ✓ | L | L | L | L | ✗ | ✓ | ✗ | ✗ |
 | [MOSS-Image](/users-guide/models/local-models/moss-image/) | ✓ | ✓ | torchao-Build von unsloth ✓, andere R | ✓ | R | R | R | ✓ | ✗ | ✗ |
 | [Wan 2.2](/users-guide/video-generation/wan-22/) | ✓ | ✓ | ✓ | ✓ | R | L | ✓ | ✓ | ✗ | ✗ |
@@ -62,8 +63,8 @@ Fehler des Lesers abgelehnt; ist die Datei unvollständig oder beschädigt, lade
   (fp8-Gewichte mit einer Skala pro Ausgabezeile; bei FLUX.3 unter den Schlüsselnamen von diffusers) als fp8 scaled geladen; andere torchao-Layouts,
   etwa fp8 pro Tensor oder blockweise sowie INT8-Builds, werden bei der Installation abgelehnt. Darüber hinaus
   lädt MOSS-Image den int8-Build von Comfy-Org und GGUFs; seine rohen und ComfyUI-skalierten fp8-, nvfp4- und w4a8-Transformer werden bei der
-  Installation abgelehnt. Ideogram 4 lehnt die torchao-Exporte ab, die es erkennt; ein Export, der auch die Projektionen quantisiert hat, an denen Ideogram 4
-  erkannt wird, wird gar nicht als Ideogram 4 installiert. Die anderen Low-Bit-Layouts von ComfyUI (`w4a8`, `w6a8`, SVDQuant)
+  Installation abgelehnt. Ideogram 4 und Ideogram 4.6 lehnen die torchao-Exporte ab, die sie erkennen; ein Export, der auch die Projektionen quantisiert hat, an denen sie
+  erkannt werden, wird gar nicht als eines von beiden installiert. Die anderen Low-Bit-Layouts von ComfyUI (`w4a8`, `w6a8`, SVDQuant)
   werden nicht unterstützt; Krea-2, Qwen-Image und Wan 2.2 lehnen sie bei der Installation ab.
 - **Speicherbedarf von int8.** int8-Gewichte bleiben im Speicher int8, außer in Normen, Embeddings und Schichten, die
   ein Modell in höherer Genauigkeit benötigt. MiniMax H3 erweitert die Schichten, die es in höherer Genauigkeit
@@ -91,7 +92,7 @@ Fehler des Lesers abgelehnt; ist die Datei unvollständig oder beschädigt, lade
 | T5-XXL | FLUX.1, SD 3 | ✓ | ✓ | ✓ | R | R | ✓ | ✓ (und bitsandbytes int8) |
 | CLIP-L / CLIP-G | SD, SDXL, FLUX.1, SD 3 | ✓ | ✓ | R | R | – | ✗ | CLIP-L innerhalb einer FLUX.1-SDNQ-Pipeline |
 | Qwen3 0.6B / 4B / 8B | Z-Image (4B), FLUX.2 Klein (4B, 8B), Anima (0.6B) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Qwen3-VL 4B / 8B | Krea-2, FLUX.3, Ideogram 4, Qwen-Image-2.1 (8B) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ |
+| Qwen3-VL 4B / 8B | Krea-2, FLUX.3, Ideogram 4, Ideogram 4.6, Qwen-Image-2.1 (8B) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ |
 | Qwen3-VL 32B (gekürzt) | MiniMax H3, MiniMax-H3-Image | im Diffusers-Ordner | ✓ | L | ✓ | L | ✗ | ✗ |
 | Qwen3.5 4B | Anima 3.8B | ✗ | ✓ | R | – | R | ✗ | ✗ |
 | Qwen3.5 9B | MOSS-Image | im Diffusers-Ordner | ✓ | R | ✓ | R | ✗ | ✗ |
@@ -196,7 +197,7 @@ nachtrainierter Qwen3-0.6B-Ordner konditioniert anders.
 
 | VAE | Einzeldatei | Diffusers | Verwendet von |
 |---|---|---|---|
-| SD 1.x, SDXL, SD 3, FLUX.1, FLUX.2 | ✓ | ✓ | der eigenen Familie; das von FLUX.1 auch von Z-Image, das von FLUX.2 auch von FLUX.3, Ideogram 4, ERNIE-Image und MOSS-Image |
+| SD 1.x, SDXL, SD 3, FLUX.1, FLUX.2 | ✓ | ✓ | der eigenen Familie; das von FLUX.1 auch von Z-Image, das von FLUX.2 auch von FLUX.3, Ideogram 4, Ideogram 4.6, ERNIE-Image und MOSS-Image |
 | SD 2.x | ✓ | ✗ | SD 2.x |
 | Wan (16 und 48 Kanäle) | ✓ | ✓ | Wan 2.2; das Wan-2.1-VAE auch von Anima |
 | Qwen-Image | ✓ | ✗ | Qwen-Image, Krea-2 |
@@ -206,7 +207,7 @@ nachtrainierter Qwen3-0.6B-Ordner konditioniert anders.
 Ein eigenständiges Einzeldatei-VAE von LTX-2 oder MiniMax H3, für Video oder Audio, wird nicht identifiziert und bleibt Unknown.
 
 Quantisierte VAE-Dateien (fp8, int8, nvfp4) werden nicht unterstützt; verwenden Sie das unquantisierte VAE. Die VAEs von SD 3, FLUX.2, Qwen-Image,
-Qwen-Image-2.1, Wan, Anima und Ideogram 4 schlagen beim Laden mit einer Meldung fehl. Die Einzeldatei-VAEs von FLUX.1 und SD 1.x / SDXL prüfen
+Qwen-Image-2.1, Wan, Anima, Ideogram 4 und Ideogram 4.6 schlagen beim Laden mit einer Meldung fehl. Die Einzeldatei-VAEs von FLUX.1 und SD 1.x / SDXL prüfen
 nicht, daher schlägt eine quantisierte Datei dort mit einem unklaren Fehler fehl oder dekodiert falsch.
 
 ## Vorschau-Decoder (Tiny AutoEncoders)
@@ -220,7 +221,7 @@ und nichts anderes. Jeder ist eine einzelne Datei, eine `.safetensors`, `.pth` o
 | TAESDXL | `taesdxl_decoder.safetensors` | SDXL | SDXL, SDXL Refiner |
 | TAESD3 | `diffusion_pytorch_model.safetensors` aus `madebyollin/taesd3` | SD 3 | SD 3 |
 | TAEF1 | `diffusion_pytorch_model.safetensors` aus `madebyollin/taef1` | FLUX.1 | FLUX.1, Z-Image |
-| TAEF2 | `taef2.safetensors` | FLUX.2 | FLUX.2, FLUX.3, ERNIE-Image, Ideogram 4, MOSS-Image |
+| TAEF2 | `taef2.safetensors` | FLUX.2 | FLUX.2, FLUX.3, ERNIE-Image, Ideogram 4, Ideogram 4.6, MOSS-Image |
 | TAEQI2.1 | `taeqi2_1.safetensors` | Qwen-Image-2.1 | Qwen-Image-2.1 |
 | TAEW2.1 | `taew2_1.safetensors` | Wan 2.2 | Wan 2.2 A14B, Qwen-Image, Krea-2, Anima |
 | TAEW2.2 | `taew2_2.safetensors` | Wan 2.2 | Wan 2.2 TI2V-5B |
@@ -263,7 +264,7 @@ Starter-Modelle tun, braucht keinen Namen. TAEF2, TAEQI2.1 und TAEW2.2 werden al
 | LTX-2, MiniMax H3, MiniMax-H3-Image | ✓ (einfaches Low-Rank; LoKR, LoHA und DoRA werden abgelehnt) | ✗ | |
 | ERNIE-Image | ✓ (ai-toolkit/ComfyUI, diffusers/PEFT; auch LoKR und LoHA, DoRA wird abgelehnt) | ✗ | |
 | SD 3 / 3.5 | ✓ (diffusers, PEFT, SimpleTuner LyCORIS, kohya; auch CLIP-L/G; DoRA wird abgelehnt; auf Hauptmodellen in Diffusers, nativen safetensors und GGUF) | ✗ | |
-| Ideogram 4 | ✓ (Dateien von ai-toolkit/ComfyUI, kohya und diffusers sowie Diffusers-Ordner, auch LoKR; DoRA wird abgelehnt, LoHA wird nicht erkannt) | ✗ | |
+| Ideogram 4, Ideogram 4.6 | ✓ (Dateien von ai-toolkit/ComfyUI, kohya und diffusers sowie Diffusers-Ordner, auch LoKR; DoRA wird abgelehnt, LoHA wird nicht erkannt; Ideogram 4.6 lehnt außerdem ein LoKR über der fusionierten Attention-Projektion ab). Beide teilen sich die Schichtnamen: Eine Datei gehört zu Ideogram 4.6, wenn sie `ref_latent_proj` trainiert oder ihr Header oder Name es sagt, sonst zu Ideogram 4, außer dass ein LoKR über getrennten q/k/v-Projektionen ohne solche Belege abgelehnt wird, wie auf der Seite [Ideogram 4.6](/users-guide/models/local-models/ideogram-4-6/#lora) beschrieben | ✗ | |
 | MOSS-Image | ✓ (Dateien von diffusers/PEFT, ComfyUI/ai-toolkit und kohya sowie Diffusers-Ordner; auch LyCORIS LoKr und LoHa sowie DoRA, wie auf der Familienseite vermerkt) | ✗ | |
 | CogView4 | ✗ | ✗ | |
 

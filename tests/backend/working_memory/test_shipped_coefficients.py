@@ -84,6 +84,7 @@ OUT_OF_FIT = {
         "demand_peak",
     ): 5,
     ((), "AMD Radeon Pro W7900 Dual Slot (gfx1100)", "demand_peak"): 1,
+    ((), "NVIDIA GeForce RTX 4090", "device_peak"): 2,
     ((("allocator", "native"), ("conv_backend", "cudnn")), "NVIDIA GeForce RTX 4090", "demand_peak"): 16 + 40 + 35,
     ((("allocator", "cudaMallocAsync"), ("conv_backend", "cudnn")), "NVIDIA GeForce RTX 4090", "demand_peak"): 15
     + 40
@@ -122,6 +123,9 @@ which check that the SDPA lines cover a SageAttention denoise.
 
 The Qwen-Image checks are, per platform, the real model's forwards (the 2511 Q4_K_M GGUF on every card, the fp8 build
 on the RTX 4090), their long captions, the random-weight long captions and the 4-block forward.
+
+The Ideogram 4.6 checks are the two small-image forwards with a 2048-token prompt on the RTX 4090, where the prompt's
+conditioning decides instead of the token line, which holds the estimate from below only.
 
 A point that leaves the fit needs an edit here."""
 

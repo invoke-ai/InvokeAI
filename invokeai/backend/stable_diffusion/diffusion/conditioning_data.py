@@ -118,6 +118,25 @@ class Ideogram4ConditioningInfo:
 
 
 @dataclass
+class Ideogram46ConditioningInfo:
+    """Ideogram 4.6 text conditioning from the Qwen3-VL 8B encoder.
+
+    prompt_embeds is the concatenation of hidden states from 13 Qwen3-VL layers, one row per prompt token.
+    Shape: (seq_len, 53248) where 53248 = 4096 * 13.
+    """
+
+    prompt_embeds: torch.Tensor
+
+    with_reference_images: bool = False
+    """Whether the prompt was templated for an edit. The assistant turn is left open only without reference
+    images, so conditioning built for one case is wrong in the other and the denoise node refuses the mismatch."""
+
+    def to(self, device: torch.device | None = None, dtype: torch.dtype | None = None):
+        self.prompt_embeds = self.prompt_embeds.to(device=device, dtype=dtype)
+        return self
+
+
+@dataclass
 class QwenImageConditioningInfo:
     """Qwen Image Edit conditioning information from Qwen2.5-VL encoder."""
 
@@ -384,6 +403,7 @@ class ConditioningFieldData:
         | List[ZImageConditioningInfo]
         | List[ErnieImageConditioningInfo]
         | List[Ideogram4ConditioningInfo]
+        | List[Ideogram46ConditioningInfo]
         | List[QwenImageConditioningInfo]
         | List[Krea2ConditioningInfo]
         | List[QwenImage21ConditioningInfo]

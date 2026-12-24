@@ -16,6 +16,7 @@ Single files -- safetensors or GGUF -- hold one branch each; their loaders retur
 
 import itertools
 import json
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Optional
 
@@ -28,11 +29,13 @@ from invokeai.backend.model_manager.configs.main import (
     Main_Checkpoint_Ideogram4_Config,
     Main_Diffusers_Ideogram4_Config,
     Main_GGUF_Ideogram4_Config,
+    _strip_comfyui_key_prefix,
 )
 from invokeai.backend.model_manager.load.fp8_capability import NotApplicable
 from invokeai.backend.model_manager.load.load_default import ModelLoader, _model_declared_skip_patterns
 from invokeai.backend.model_manager.load.model_loader_registry import ModelLoaderRegistry
 from invokeai.backend.model_manager.load.model_util import TOKENIZER_RUNTIME_OVERHEAD_BYTES, TokenizerSizing
+from invokeai.backend.model_manager.model_on_disk import read_safetensors_header
 from invokeai.backend.model_manager.taxonomy import (
     AnyModel,
     BaseModelType,
@@ -52,7 +55,7 @@ from invokeai.backend.quantization.fp8_scaled import (
     reject_quantized_side_channel,
     safetensors_backend,
 )
-from invokeai.backend.quantization.gguf.loaders import gguf_sd_loader, unpack_ggml_at_load
+from invokeai.backend.quantization.gguf.loaders import gguf_sd_loader, gguf_tensor_bytes, unpack_ggml_at_load
 from invokeai.backend.quantization.int8_convrot import reject_int8_layers_a_plain_fold_cannot_decode
 from invokeai.backend.quantization.single_file_checkpoint import SingleFileCheckpoint
 from invokeai.backend.util.devices import TorchDevice
@@ -405,6 +408,10 @@ class Ideogram4CheckpointModel(ModelLoader):
         from invokeai.backend.ideogram4.modeling_ideogram4 import Ideogram4Config, Ideogram4Transformer
 
         model_path = Path(config.path)
+        # An Ideogram 4.6 file that an earlier release installed as Ideogram 4 (its fingerprint matched). Say so,
+        # instead of failing the strict load below with a list of keys this model does not have.
+        if _has_reference_projection(read_safetensors_header(model_path)):
+            raise _installed_as_ideogram_4_by_mistake(config.name)
         source_tensors_mapped = safetensors_backend(model_path) == "mmap"
         _keep, model_dtype = self._storage_format(config, SubModelType.Transformer)
 
@@ -491,6 +498,20 @@ class Ideogram4CheckpointModel(ModelLoader):
         return self._apply_fp8_layerwise_casting(model, config, SubModelType.Transformer)
 
 
+def _has_reference_projection(names: Iterable[str]) -> bool:
+    """Whether tensor names include 4.6's reference-image projection, as identification reads them: through a ComfyUI
+    `model.diffusion_model.` prefix."""
+    return any(_strip_comfyui_key_prefix(name) == "ref_latent_proj.weight" for name in names)
+
+
+def _installed_as_ideogram_4_by_mistake(name: str) -> ValueError:
+    return ValueError(
+        f"'{name}' is an Ideogram 4.6 model, not Ideogram 4: it carries the reference-image projection "
+        "`ref_latent_proj`. It was installed as Ideogram 4 by an older version; re-identify it in the Model "
+        "Manager (or remove and install it again) so it is registered as Ideogram 4.6."
+    )
+
+
 @ModelLoaderRegistry.register(base=BaseModelType.Ideogram4, type=ModelType.Main, format=ModelFormat.GGUFQuantized)
 class Ideogram4GGUFModel(ModelLoader):
     """Loads ONE branch of Ideogram 4's dual-branch transformer from a GGUF file.
@@ -521,6 +542,11 @@ class Ideogram4GGUFModel(ModelLoader):
             )
 
         from invokeai.backend.ideogram4.modeling_ideogram4 import Ideogram4Config, Ideogram4Transformer
+
+        # A 4.6 GGUF that an earlier release installed as Ideogram 4 (its fingerprint matched): named from the header,
+        # as for the safetensors file, instead of the strict key error below.
+        if _has_reference_projection(gguf_tensor_bytes(Path(config.path))):
+            raise _installed_as_ideogram_4_by_mistake(config.name)
 
         target_device = TorchDevice.choose_torch_device()
         compute_dtype = TorchDevice.choose_bfloat16_safe_dtype(target_device)

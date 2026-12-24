@@ -26,6 +26,7 @@ from invokeai.backend.model_manager.configs.main import (
     Main_Checkpoint_Anima_Config,
     Main_Checkpoint_ErnieImage_Config,
     Main_Checkpoint_Ideogram4_Config,
+    Main_Checkpoint_Ideogram46_Config,
     Main_Checkpoint_Krea2_Config,
     Main_Checkpoint_QwenImage21_Config,
     Main_Checkpoint_QwenImage_Config,
@@ -53,6 +54,7 @@ from invokeai.backend.model_manager.load.model_loaders.flux import (
 )
 from invokeai.backend.model_manager.load.model_loaders.flux3 import Flux3DiffusersModel
 from invokeai.backend.model_manager.load.model_loaders.ideogram4 import Ideogram4CheckpointModel
+from invokeai.backend.model_manager.load.model_loaders.ideogram46 import Ideogram46CheckpointModel
 from invokeai.backend.model_manager.load.model_loaders.krea2 import Krea2CheckpointModel, Krea2DiffusersModel
 from invokeai.backend.model_manager.load.model_loaders.minimax_h3 import MiniMaxH3TextEncoderCheckpointModel
 from invokeai.backend.model_manager.load.model_loaders.mistral_encoder import MistralEncoderCheckpointLoader
@@ -233,6 +235,7 @@ def cold_loader(monkeypatch, tmp_path):
         (CLIPSingleFileLoader, CLIPEmbed_Checkpoint_L_Config, SubModelType.TextEncoder, "auto"),
         (ErnieImageCheckpointModel, Main_Checkpoint_ErnieImage_Config, SubModelType.Transformer, "auto"),
         (Ideogram4CheckpointModel, Main_Checkpoint_Ideogram4_Config, SubModelType.Transformer, "auto"),
+        (Ideogram46CheckpointModel, Main_Checkpoint_Ideogram46_Config, SubModelType.Transformer, "auto"),
         (Krea2CheckpointModel, Main_Checkpoint_Krea2_Config, SubModelType.Transformer, "auto"),
         (
             MiniMaxH3TextEncoderCheckpointModel,

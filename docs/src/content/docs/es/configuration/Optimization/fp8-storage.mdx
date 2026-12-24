@@ -73,6 +73,7 @@ Las filas describen archivos de precisión completa, salvo que una fila indique 
 | FLUX.3 | Sí |
 | Z-Image, Anima, Krea-2, Qwen-Image, Qwen-Image-2.1, ERNIE-Image, MOSS-Image | Sí |
 | Ideogram 4, safetensors de un solo archivo | Sí, para el archivo de cada rama del transformer |
+| Ideogram 4.6, carpeta Diffusers bf16 y archivo único bf16 | Sí |
 | LTX-2 | Sí |
 | Wan (checkpoint y Diffusers) | Sí |
 | ControlNet (SD1, SD2, SDXL), T2I-Adapter | Sí |
@@ -82,7 +83,11 @@ Las filas describen archivos de precisión completa, salvo que una fila indique 
 | ControlNets de FLUX.1, FLUX.2, Z-Image y Qwen-Image | No: todavía no implementado |
 | MiniMax H3 | No: todavía no implementado |
 | Ideogram 4, carpeta Diffusers | No: solo se publica como nf4 o fp8 |
+| Ideogram 4.6, carpeta fp8 | No: ya almacena float8 |
+| Ideogram 4.6, carpeta nf4 y archivo único int8 | No: conservan sus capas cuantizadas tal como están guardadas |
 | LoRA, ControlLoRA | No: se aplican al modelo base, no se ejecutan por separado |
+
+El Model Manager ofrece el ajuste en todos los modelos Ideogram 4.6, una excepción a la regla anterior de mostrarlo solo donde cambia algo. En las carpetas fp8 y nf4 y en el archivo único int8 no hace nada: conservan sus capas cuantizadas tal como están guardadas, y las carpetas registran `FP8 Storage skipped for <model> - this quantized build keeps its quantized layers as stored …` cuando está activado.
 
 <details>
 <summary>Qué capas de un modelo permanecen con precisión completa</summary>

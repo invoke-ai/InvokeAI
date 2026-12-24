@@ -66,6 +66,7 @@ DECLARED_LATENT_SPACES: dict[BaseModelType, tuple[LatentSpace, ...]] = {
     # FLUX2_LATENT_RGB_FACTORS and FLUX2_LATENT_RGB_BIAS at 8x. Folding that copy in is what gives
     # Ideogram 4 a row at all.
     BaseModelType.Ideogram4: (FLUX2_32,),
+    BaseModelType.Ideogram46: (FLUX2_32,),
     BaseModelType.Krea2: (WAN21_16,),
     BaseModelType.LTX2: (LTX2_128,),
     BaseModelType.MiniMaxH3: (MINIMAX_H3_24,),

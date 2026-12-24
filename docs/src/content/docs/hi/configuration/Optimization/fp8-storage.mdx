@@ -73,6 +73,7 @@ full-precision फ़ाइल की तरह, `FP8 layerwise casting enabled 
 | FLUX.3 | हाँ |
 | Z-Image, Anima, Krea-2, Qwen-Image, Qwen-Image-2.1, ERNIE-Image, MOSS-Image | हाँ |
 | Ideogram 4, single-file safetensors | हाँ, हर transformer branch की फ़ाइल के लिए |
+| Ideogram 4.6, bf16 Diffusers फ़ोल्डर और bf16 single file | हाँ |
 | LTX-2 | हाँ |
 | Wan (checkpoint और Diffusers) | हाँ |
 | ControlNet (SD1, SD2, SDXL), T2I-Adapter | हाँ |
@@ -82,7 +83,11 @@ full-precision फ़ाइल की तरह, `FP8 layerwise casting enabled 
 | FLUX.1, FLUX.2, Z-Image और Qwen-Image ControlNets | नहीं: अभी लागू नहीं किया गया |
 | MiniMax H3 | नहीं: अभी लागू नहीं किया गया |
 | Ideogram 4, Diffusers फ़ोल्डर | नहीं: सिर्फ़ nf4 या fp8 के रूप में प्रकाशित |
+| Ideogram 4.6, fp8 फ़ोल्डर | नहीं: पहले से float8 स्टोर करता है |
+| Ideogram 4.6, nf4 फ़ोल्डर और int8 single file | नहीं: वे अपनी quantized layers जैसी स्टोर हैं वैसी ही रखते हैं |
 | LoRA, ControlLoRA | नहीं: base model में patch किए जाते हैं, अकेले नहीं चलते |
+
+Model Manager यह सेटिंग हर Ideogram 4.6 model पर देता है, जो ऊपर के नियम (सिर्फ़ वहीं दिखाना जहाँ यह कुछ बदलती है) का अपवाद है। fp8 और nf4 फ़ोल्डरों और int8 single file पर यह कुछ नहीं करती: वे अपनी quantized layers जैसी स्टोर हैं वैसी ही रखते हैं, और चालू होने पर फ़ोल्डर `FP8 Storage skipped for <model> - this quantized build keeps its quantized layers as stored …` log करते हैं।
 
 <details>
 <summary>Model के अंदर कौन-से layers full precision पर रहते हैं</summary>

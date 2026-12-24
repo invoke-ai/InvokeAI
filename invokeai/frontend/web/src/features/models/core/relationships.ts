@@ -29,8 +29,8 @@ export const NULL_BASE_ALLOWANCES: Readonly<Partial<Record<ModelTaxonomyType, Re
   mistral_encoder: new Set(['flux2']),
   /** anima_model_loader, flux2_klein_model_loader, z_image_model_loader. */
   qwen3_encoder: new Set(['anima', 'flux2', 'z-image']),
-  /** krea2_model_loader, qwen_image_2_1_model_loader, flux3_model_loader. */
-  qwen3_vl_encoder: new Set(['flux3', 'krea-2', 'qwen-image-2-1']),
+  /** krea2_model_loader, qwen_image_2_1_model_loader, flux3_model_loader, ideogram46_model_loader. */
+  qwen3_vl_encoder: new Set(['flux3', 'ideogram-4-6', 'krea-2', 'qwen-image-2-1']),
   /** qwen_image_2_1_model_loader (mmproj of a GGUF 8B encoder), krea2_model_loader (4B). */
   qwen3_vl_vision_tower: new Set(['krea-2', 'qwen-image-2-1']),
   /** anima_model_loader (Anima-3.8B's semantic connector), moss_image_model_loader. */

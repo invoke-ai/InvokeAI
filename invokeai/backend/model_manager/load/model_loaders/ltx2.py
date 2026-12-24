@@ -289,7 +289,7 @@ class _LTX2ComponentLoading:
         )
 
     def _load_vocoder(self, path: Path) -> AnyModel:
-        from diffusers.pipelines.ltx2.vocoder import LTX2VocoderWithBWE
+        from diffusers import LTX2VocoderWithBWE
 
         # fp32 for the same reason as the audio VAE. The anti-aliasing resampler filter is a
         # non-persistent buffer the constructor computes; buffers are real even under the meta
@@ -667,13 +667,13 @@ class LTX2Gemma4EncoderModel(ModelLoader):
             case SubModelType.Tokenizer:
                 from transformers import AutoTokenizer
 
-                # ``fix_mistral_regex=False``: transformers' Mistral-regex heuristic short-circuits on
-                # the sibling ``config.json``'s ``transformers_version``, which the release does not
-                # carry, so it advises the fix for this folder whatever the model is. Taking the advice
+                # ``fix_mistral_regex=False``: the release's ``config.json`` carries no
+                # ``transformers_version``, so transformers' Mistral-regex heuristic cannot rule this
+                # folder out by version, and transformers 5.10 advised the fix for it. Taking the advice
                 # prepends the Tekken split regex to Gemma's pre-tokenizer and shatters words
                 # ("inconsistent" becomes "in" + "consistent"), which would mis-tokenize every prompt.
                 # Passing it explicitly keeps the released pre-tokenizer -- what the reference
-                # pipelines encode with -- and states the decision instead of repeating the advice.
+                # pipelines encode with -- whatever the heuristic decides.
                 return AutoTokenizer.from_pretrained(root, local_files_only=True, fix_mistral_regex=False)
             case SubModelType.TextEncoder:
                 return self._load_text_encoder(root / config.weight_file, root / "config.json")

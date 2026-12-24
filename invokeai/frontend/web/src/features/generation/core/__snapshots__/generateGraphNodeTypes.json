@@ -311,6 +311,30 @@
         "string"
       ]
     },
+    "ideogram-4-6": {
+      "componentsFilled": {
+        "diffusers": [],
+        "standalone-components": [
+          "qwen3VLEncoderModel",
+          "vae"
+        ]
+      },
+      "nodeTypes": [
+        "collect",
+        "core_metadata",
+        "flux2_vae_decode",
+        "flux_kontext",
+        "ideogram46_denoise",
+        "ideogram46_lora_collection_loader",
+        "ideogram46_model_loader",
+        "ideogram46_text_encoder",
+        "img_nsfw",
+        "img_watermark",
+        "integer",
+        "lora_selector",
+        "string"
+      ]
+    },
     "krea-2": {
       "componentsFilled": {
         "diffusers": [],
@@ -814,6 +838,7 @@
           "flux2_txt2img",
           "flux3_txt2img",
           "ideogram4_txt2img",
+          "ideogram46_txt2img",
           "krea2_txt2img",
           "minimax_h3_image_txt2img",
           "moss_image_txt2img",
@@ -950,6 +975,7 @@
           false
         ],
         "steps": [
+          12,
           16,
           28,
           30,
@@ -1846,6 +1872,103 @@
           true
         ],
         "use_cache": [
+          true
+        ]
+      },
+      "outputs": [
+        "conditioning"
+      ]
+    },
+    "ideogram46_denoise": {
+      "inputs": [
+        "negative_conditioning",
+        "positive_conditioning",
+        "reference_images",
+        "seed",
+        "transformer",
+        "vae"
+      ],
+      "literalInputs": {
+        "denoising_end": [
+          1
+        ],
+        "denoising_start": [
+          0
+        ],
+        "guidance_scale": [
+          1,
+          3
+        ],
+        "height": [
+          1024
+        ],
+        "is_intermediate": [
+          true
+        ],
+        "steps": [
+          12
+        ],
+        "use_cache": [
+          true
+        ],
+        "width": [
+          1024
+        ]
+      },
+      "outputs": [
+        "latents"
+      ]
+    },
+    "ideogram46_lora_collection_loader": {
+      "inputs": [
+        "loras",
+        "transformer"
+      ],
+      "literalInputs": {
+        "is_intermediate": [
+          true
+        ],
+        "use_cache": [
+          true
+        ]
+      },
+      "outputs": [
+        "transformer"
+      ]
+    },
+    "ideogram46_model_loader": {
+      "inputs": [],
+      "literalInputs": {
+        "is_intermediate": [
+          true
+        ],
+        "model": [],
+        "qwen3_vl_encoder_model": [],
+        "use_cache": [
+          true
+        ],
+        "vae_model": []
+      },
+      "outputs": [
+        "qwen3_vl_encoder",
+        "transformer",
+        "vae"
+      ]
+    },
+    "ideogram46_text_encoder": {
+      "inputs": [
+        "prompt",
+        "qwen3_vl_encoder"
+      ],
+      "literalInputs": {
+        "is_intermediate": [
+          true
+        ],
+        "use_cache": [
+          true
+        ],
+        "with_reference_images": [
+          false,
           true
         ]
       },
