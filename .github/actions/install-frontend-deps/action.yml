@@ -4,7 +4,7 @@ inputs:
   working-directory:
     description: Directory to install dependencies in
     required: false
-    default: invokeai/frontend/webv2
+    default: invokeai/frontend/web
   node-version-file:
     description: Node version file relative to the workspace
     required: false
