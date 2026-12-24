@@ -28,6 +28,7 @@ from invokeai.backend.util.vae_working_memory import (
     plan_vae_decode_tiling,
     vae_compute_dtype,
 )
+from invokeai.backend.working_memory import probe
 from invokeai.backend.working_memory.estimate import WorkingMemoryEstimate
 
 
@@ -119,6 +120,8 @@ class Flux2VaeDecodeInvocation(BaseInvocation, WithMetadata, WithBoard):
                 )
                 # The traceback pins the failed attempt's activations; see the FLUX.1 decode node.
                 e.__traceback__ = None
+                # The window the lock opened measures the pass that failed; the retry's tiles are a different one.
+                probe.plan_changed()
                 MemoryManager.reclaim_unused_memory(collect_cycles=False)
                 # 0, not `self.tile_size`: the field may hold a size left over from a run where `tiled` was off. It may
                 # cover the frame, or be the size that just failed.

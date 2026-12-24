@@ -113,7 +113,8 @@ def test_a_tiled_decode_applies_the_calibrated_geometry_and_restores_it():
     decode has to run at that geometry -- and hand the cached module back unchanged."""
     vae = _build_tiny_vae()
     before = _tiling_state(vae)
-    context = _build_context(vae, torch.zeros(1, 16, 8, 8))
+    # 768px: a frame whose tiles need less than the whole pass, so the node tiles it when the room is short.
+    context = _build_context(vae, torch.zeros(1, 16, 96, 96))
 
     real_decode = vae.decode
     during: list[tuple] = []

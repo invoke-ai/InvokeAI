@@ -14,6 +14,7 @@ from invokeai.backend.util.attention import sdpa_score_matrix_bytes
 from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.logging import InvokeAILogger
 from invokeai.backend.util.vae_tiling_scope import diffusers_tile, scoped_vae_tile
+from invokeai.backend.working_memory import probe
 from invokeai.backend.working_memory.estimate import FeatureValue, WorkingMemoryEstimate, WorkingMemoryTerm
 from invokeai.backend.working_memory.fit import SHIPPED_MARGIN, convolution_line
 from invokeai.backend.working_memory.platform import platform_for
@@ -75,7 +76,11 @@ def note_smaller_pass_after_lock(needed_bytes: int, limit_bytes: int, instead: s
     """Log that a pass planned on the room before the model cache's lock runs as `instead`: it was planned to need
     `needed_bytes`, and the room read after the lock (`LoadedModelWithoutConfig.pass_limit_after_lock_bytes`) is
     `limit_bytes`. Whatever made it less (weights offloaded in segments that live tensors share, another program, the
-    cache's `max_cache_vram_gb`), the pass is judged by that figure."""
+    cache's `max_cache_vram_gb`), the pass is judged by that figure.
+
+    The model_on_device window a calibration scope opened at the lock measures the pass that was planned, not this one,
+    so it is voided here: every node that changes its plan after the lock reports it through this function."""
+    probe.plan_changed()
     InvokeAILogger.get_logger(__name__).info(
         f"The VAE pass was planned to need ~{needed_bytes / 2**30:.1f} GiB, but the room read after the lock is "
         f"{limit_bytes / 2**30:.1f} GiB on this GPU: it runs {instead} instead."

@@ -24,6 +24,7 @@ from invokeai.backend.util.vae_working_memory import (
     plan_vae_decode_tiling,
     vae_compute_dtype,
 )
+from invokeai.backend.working_memory import probe
 from invokeai.backend.working_memory.estimate import WorkingMemoryEstimate
 
 
@@ -134,6 +135,8 @@ class FluxVaeDecodeInvocation(BaseInvocation, WithMetadata, WithBoard):
                 # and a retry that fails with it and succeeds without. Same reasoning as
                 # `ModelConfigFactory._detach_traceback`.
                 e.__traceback__ = None
+                # The window the lock opened measures the pass that failed; the retry's tiles are a different one.
+                probe.plan_changed()
                 MemoryManager.reclaim_unused_memory(collect_cycles=False)
                 with scoped_vae_tiling(vae, 0):
                     img = decode()

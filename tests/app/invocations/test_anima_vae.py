@@ -335,7 +335,8 @@ class TestAnimaLatentsToImageOomFallback:
         vae.enable_tiling.assert_not_called()
 
     def test_oom_while_already_tiled_reraises(self):
-        vae, _, context = _build_decode_mocks(latents=torch.zeros(1, 16, 32, 32), decoded=torch.zeros(1, 3, 1, 64, 64))
+        # 768px: the frame whose tiles need less than the whole pass, so the forced tiling takes effect.
+        vae, _, context = _build_decode_mocks(latents=torch.zeros(1, 16, 96, 96), decoded=torch.zeros(1, 3, 1, 64, 64))
         vae.decode.side_effect = torch.cuda.OutOfMemoryError("CUDA out of memory")
 
         with (
@@ -374,11 +375,10 @@ class TestAnimaPretiling:
         whatever `auto_tiled_decode` says: tiling here is what makes a decode that size fast (~1s against 7s+ with
         the transformer evicted), not a way around an out-of-memory error."""
         decoded = torch.zeros(1, 3, 1, 64, 64)
-        vae, vae_info, context = _build_decode_mocks(latents=torch.zeros(1, 16, 32, 32), decoded=decoded)
+        latents = torch.zeros(1, 16, 96, 96)  # 768px: its tiles need less than the whole pass
+        vae, vae_info, context = _build_decode_mocks(latents=latents, decoded=decoded)
         context.config.get.return_value.auto_tiled_decode = auto
-        full = estimate_vae_working_memory_anima(
-            operation="decode", image_tensor=torch.zeros(1, 16, 32, 32), vae=vae, tile_size=None
-        )
+        full = estimate_vae_working_memory_anima(operation="decode", image_tensor=latents, vae=vae, tile_size=None)
         vae_info.untiled_pass_limit_bytes = lambda pass_bytes, vram_fraction: (
             full - missing if (pass_bytes, vram_fraction) == (full, ANIMA_PRETILE_VRAM_FRACTION) else None
         )
@@ -415,6 +415,31 @@ class TestAnimaPretiling:
             _build_l2i_invocation().invoke(context)
 
         assert vae.enable_tiling.called is tiled
+        vae_info.model_on_device.assert_called_once_with(working_mem_bytes=full)
+
+    @pytest.mark.parametrize("room_short", ["before-the-lock", "after-the-lock"])
+    def test_a_frame_whose_tiles_need_more_keeps_its_single_pass_whenever_the_room_turns_short(self, room_short):
+        """A 512x576 fp32 frame needs 3.19 GiB whole and 3.54 GiB in tiles (the overlap costs more than the split
+        saves), and the room for it is 3 GiB. Whether that room is read before the lock or only after it, the node
+        must not trade the pass for one that reserves more: a larger reservation evicts weights, and tiling can change
+        the image."""
+        latents = torch.zeros(1, 16, 64, 72)
+        vae, vae_info, context = _build_decode_mocks(latents=latents, decoded=torch.zeros(1, 3, 1, 64, 64))
+        full = estimate_vae_working_memory_anima(operation="decode", image_tensor=latents, vae=vae, tile_size=None)
+        tiled = estimate_vae_working_memory_anima(
+            operation="decode", image_tensor=latents, vae=vae, tile_size=ANIMA_VAE_TILE_SIZE
+        )
+        assert tiled > full
+        room, roomy = 3 * 2**30, 8 * 2**30
+        assert full > room
+        before, after = (room, roomy) if room_short == "before-the-lock" else (roomy, room)
+        vae_info.untiled_pass_limit_bytes = lambda pass_bytes, vram_fraction: before
+        vae_info.pass_limit_after_lock_bytes = lambda vram_fraction: after
+
+        with patch.object(TorchDevice, "choose_torch_device", return_value=torch.device("cpu")):
+            _build_l2i_invocation().invoke(context)
+
+        assert not vae.enable_tiling.called
         vae_info.model_on_device.assert_called_once_with(working_mem_bytes=full)
 
 

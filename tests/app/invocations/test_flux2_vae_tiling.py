@@ -9,6 +9,7 @@ tile, so the default 512px tile has to be smaller than the image for a "tiled" c
 tiled path; neither side is a multiple of any tile used here, so the assembly has partial edge tiles.
 """
 
+from contextlib import contextmanager
 from unittest.mock import MagicMock, patch
 
 import numpy as np
@@ -20,6 +21,8 @@ from invokeai.app.invocations.vae.flux2_vae_decode import Flux2VaeDecodeInvocati
 from invokeai.app.invocations.vae.flux2_vae_encode import Flux2VaeEncodeInvocation
 from invokeai.backend.util.vae_tiling_scope import DEFAULT_TILE_SAMPLE_MIN_SIZE, MIN_TILE_SAMPLE_SIZE
 from invokeai.backend.util.vae_working_memory import VAE_PRETILE_VRAM_FRACTION, estimate_vae_working_memory_flux2
+from invokeai.backend.working_memory import counters, probe
+from invokeai.backend.working_memory.counters import CounterReading
 from invokeai.backend.working_memory.estimate import WorkingMemoryEstimate
 
 ENCODE_MODULE = "invokeai.app.invocations.vae.flux2_vae_encode"
@@ -30,6 +33,53 @@ LATENT_SHAPE = (1, 32, 66, 98)
 # A 1024x1024 frame: the saved tile size below covers it, and tiles of the default size reserve less than one pass.
 LARGE_LATENT_SHAPE = (1, 32, 128, 128)
 PRETILE = "invokeai.backend.util.vae_working_memory.should_pretile_vae_decode"
+
+
+class _SteadyCounters:
+    """Device counters that read the same memory throughout: the window's demand is not what these tests look at."""
+
+    def __init__(self, device: torch.device):
+        pass
+
+    def read(self) -> CounterReading:
+        return CounterReading(1, 1, 1, 1, 0, 0, 1, None, 0, None, "torch-only")
+
+    def reset_peaks(self) -> None:
+        pass
+
+    def synchronize(self) -> None:
+        pass
+
+    def close(self) -> None:
+        pass
+
+
+def _decode_in_calibration_scope(context, vae: AutoencoderKLFlux2) -> probe.ProbeScope:
+    """Run the decode node with its VAE lock opening a real calibration window, as `model_on_device` does for a
+    calibration run; the scope holds the windows that closed."""
+    vae_info = context.models.load.return_value
+    record = MagicMock()
+    record.key = "vae"
+    record.cached_model.compute_device = CPU
+    record.cached_model.total_bytes.return_value = record.cached_model.cur_vram_bytes.return_value = 1
+    record.cached_model.get_cpu_state_dict.return_value = None
+    record.cached_model.model = vae
+    cache = MagicMock()
+    cache.locks_held.return_value = 0
+
+    @contextmanager
+    def model_on_device(*, working_memory):
+        window = probe.current_scope().open_window(cache, record, working_memory, working_memory.reservation_bytes)
+        try:
+            yield None, vae
+        finally:
+            window.close(None)
+
+    vae_info.model_on_device.side_effect = model_on_device
+    with patch.object(counters, "DeviceCounters", _SteadyCounters):
+        with probe.calibration_scope(run_id="run", queue_item_id=1, node_id="l2i", node_type="l2i") as scope:
+            _decode(context)
+    return scope
 
 
 def _tiling_state(vae: AutoencoderKLFlux2) -> tuple:
@@ -313,6 +363,50 @@ class TestDecodeTiling:
         assert _reservations(context) == [untiled]
         assert vae.tiled_decode.call_count == 1
         assert vae.seen_tiling[0][1] == DEFAULT_TILE_SAMPLE_MIN_SIZE
+
+    def test_an_out_of_memory_retry_in_tiles_is_not_an_untiled_calibration_point(self, vae, latents):
+        """An out-of-memory error that torch's allocator never counted (cuDNN's workspace, matched by its message)
+        leaves the allocator's counters alone, so only the node's own report voids the window of the failed pass."""
+        passthrough = vae.decode.side_effect
+        calls = []
+
+        def fail_first_without_a_counted_oom(*args, **kwargs):
+            calls.append(None)
+            result = passthrough(*args, **kwargs)
+            if len(calls) == 1:
+                raise RuntimeError("CUDNN_STATUS_ALLOC_FAILED")
+            return result
+
+        vae.decode.side_effect = fail_first_without_a_counted_oom
+        context = _context(vae, latents=latents)
+
+        scope = _decode_in_calibration_scope(context, vae)
+
+        (window,) = scope.windows
+        assert [state[0] for state in vae.seen_tiling] == [False, True]
+        assert window.features["tile"] is None
+        assert (window.valid, window.reasons) == (False, ["plan_changed"])
+
+    @pytest.mark.parametrize("room_after_lock", [None, "short"], ids=["room-kept", "room-dropped"])
+    def test_a_decode_that_went_to_tiles_after_the_lock_is_not_an_untiled_calibration_point(
+        self, vae, large_latents, room_after_lock
+    ):
+        """The calibration window opens at the lock with the estimate of the planned pass. Where the room left by the
+        lock moves the decode to tiles, that window measured a pass its estimate (`tile=None`) does not describe, and
+        fitted to the untiled line it would lower later untiled reservations."""
+        context = _context(vae, latents=large_latents)
+        untiled = _expected_reservation("decode", large_latents, vae, None)
+        vae_info = context.models.load.return_value
+        vae_info.untiled_pass_limit_bytes.return_value = untiled.reservation_bytes
+        vae_info.pass_limit_after_lock_bytes.return_value = (
+            untiled.reservation_bytes - 1 if room_after_lock else untiled.reservation_bytes
+        )
+        scope = _decode_in_calibration_scope(context, vae)
+
+        (window,) = scope.windows
+        assert window.features["tile"] is None
+        assert vae.tiled_decode.call_count == (1 if room_after_lock else 0)
+        assert (window.valid, window.reasons) == ((False, ["plan_changed"]) if room_after_lock else (True, []))
 
     def test_a_saved_tile_size_that_covers_the_frame_does_not_stop_the_up_front_tiling(self, vae, large_latents):
         """`tiled` off and a saved field of 1024 on a 1024x1024 image: tiles of that size are the whole frame, one
