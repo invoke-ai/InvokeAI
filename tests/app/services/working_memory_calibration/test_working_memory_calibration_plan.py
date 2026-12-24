@@ -479,6 +479,33 @@ def test_a_model_whose_generations_decode_on_a_cpu_vae_is_calibrated_through_a_g
     assert "b-gpu-vae" in sharing_with_other and "main" not in sharing_with_other
 
 
+def test_a_case_picks_the_gpu_vae_generate_fills_in_so_it_measures_the_line_the_generations_price_with() -> None:
+    """Where an accepted VAE runs on the CPU, a case of a model without a default VAE picks one on the GPU. While the
+    VAE Generate fills in runs on the GPU, the case picks that one: here it runs the whole pass where the VAE first by
+    name runs in strips, and the plan, the model's own lines and the other models' sharing all read the whole pass."""
+    main = _model("main", BaseModelType.Flux2, format="gguf_quantized", variant=Flux2VariantType.Klein4B)
+    # Generate fills in the first VAE the model accepts in `models`' order, the GELU one; by name the stock one is first.
+    vaes = [
+        _model("z-gelu", BaseModelType.Flux2, ModelType.VAE),
+        _model("a-stock", BaseModelType.Flux2, ModelType.VAE),
+        _model("cpu", BaseModelType.Flux2, ModelType.VAE, cpu_only=True),
+    ]
+    models = [main, *vaes, QWEN3_4B]
+    whole_pass = frozenset({"z-gelu"})
+
+    def sharing(default_vae: str) -> set[str]:
+        # A model of the same base whose cases decode with `default_vae`.
+        other = SimpleNamespace(**{**vars(main), "key": "other", "default_settings": SimpleNamespace(vae=default_vae)})
+        return {model.key for model in _plan(other, models, whole_pass=whole_pass).shared_with}
+
+    plan = _plan(main, models[1:], whole_pass=whole_pass)
+
+    assert (plan.supported, plan.estimators) == (True, ["vae.flux2"])
+    assert {tuple(case.components.items()) for case in plan.cases} == {(("vae", "z-gelu"),)}
+    assert decode_lines_of(main, "auto", GPU_VAE_DTYPES, models, CUDNN, whole_pass) == [("vae.flux2", "decode_bf16")]
+    assert "main" in sharing("z-gelu") and "main" not in sharing("a-stock")
+
+
 def _shipped_untiled_decode(estimator: str, height: int, width: int, dtype: str) -> int:
     return vae_working_memory.estimate_untiled_vae_decode(estimator, height, width, dtype, GPU).reservation_bytes
 

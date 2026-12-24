@@ -123,7 +123,8 @@ def decoder_key(model: ModelConfig, models: Sequence[ModelConfig]) -> Optional[s
     takes the first VAE it accepts. None: no VAE is installed for it, or its graph sends none (a Diffusers Ideogram 4
     pipeline without a default VAE decodes with its own autoencoder).
 
-    The same rule without a case's pick is what a generation decodes with (`_generated_decoder_key`)."""
+    The same rule without a case's pick is what a generation decodes with (`_generated_decoder_key`). The two name
+    different VAEs only where that one runs on the CPU (`generation_decodes_on_cpu`)."""
     if _is_vae(model):
         return model.key
     if pick := _gpu_vae_pick(model, models):
@@ -728,9 +729,10 @@ def _decodes_on_the_gpu(main: ModelConfig, models: Sequence[ModelConfig]) -> boo
 
 def _gpu_vae_pick(main: ModelConfig, models: Sequence[ModelConfig]) -> dict[str, str]:
     """A `vae` pick where the main model's default VAE runs on the CPU, or where Generate's own fill could land on a VAE
-    that does: the first GPU VAE the main model accepts. None needed where the default VAE runs on the GPU, where every
-    accepted VAE does, where the base has no VAE slot, or where a pipeline's own VAE decodes (`vae_source`), so Generate
-    fills none."""
+    that does: the first GPU VAE the main model accepts, in `models`' order, the one Generate fills from (`decoder_key`).
+    Where Generate's own fill runs on the GPU, that is the fill, so a case decodes with the VAE the model's generations
+    do. None needed where the default VAE runs on the GPU, where every accepted VAE does, where the base has no VAE
+    slot, or where a pipeline's own VAE decodes (`vae_source`), so Generate fills none."""
     if main.base not in VAE_SLOT_BASES or vae_source(main, models) is not None:
         return {}
     default = default_vae(main, models)
@@ -740,8 +742,7 @@ def _gpu_vae_pick(main: ModelConfig, models: Sequence[ModelConfig]) -> dict[str,
             return {}
     elif all(_runs_on_gpu(vae) for vae in accepted):
         return {}
-    gpu = sorted((vae for vae in accepted if _runs_on_gpu(vae)), key=lambda vae: (vae.name, vae.key))
-    return {"vae": gpu[0].key} if gpu else {}
+    return next(({"vae": vae.key} for vae in accepted if _runs_on_gpu(vae)), {})
 
 
 def _unsupported(
