@@ -393,8 +393,7 @@ def reload_custom_nodes(current_admin: AdminUserOrDefault) -> dict[str, str]:
     This re-scans the nodes directory and loads any new node packs.
     Already loaded packs are skipped.
     """
-    config = get_config()
-    custom_nodes_path = config.custom_nodes_path
+    custom_nodes_path = _get_custom_nodes_path()
 
     if not custom_nodes_path.exists():
         return {"status": "No custom nodes directory found."}
