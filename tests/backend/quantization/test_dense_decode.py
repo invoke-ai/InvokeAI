@@ -9,20 +9,14 @@ from invokeai.backend.quantization.dense_decode import (
 )
 
 
-@pytest.mark.parametrize(
-    "layout",
-    [
-        "wide-row",
-        "non-contiguous-rank-2",
-    ],
-    ids=["wide-row", "non-contiguous-rank-2"],
-)
+@pytest.mark.parametrize("layout", ["wide-row", "transposed", "strided"])
 def test_finite_validation_covers_large_nonfinite_views_with_bounded_copies(layout: str, monkeypatch) -> None:
-    weight = (
-        torch.ones((1, (1 << 20) + 1), dtype=torch.bfloat16)
-        if layout == "wide-row"
-        else torch.ones((2, (1 << 19) + 1), dtype=torch.bfloat16).t()
-    )
+    if layout == "wide-row":
+        weight = torch.ones((1, (1 << 20) + 1), dtype=torch.bfloat16)
+    elif layout == "transposed":
+        weight = torch.ones((2, (1 << 19) + 1), dtype=torch.bfloat16).t()
+    else:
+        weight = torch.ones((2, 2 * ((1 << 19) + 1)), dtype=torch.bfloat16)[:, ::2]
     weight[-1, -1] = float("nan")
     real_aminmax = torch.aminmax
     inspected: list[torch.Tensor] = []
@@ -76,17 +70,23 @@ def test_finite_check_scratch_reservation_is_fixed_and_accounts_for_empty_weight
 @pytest.mark.parametrize(
     "weight",
     [
-        (1536, 6144, torch.float32, False),
-        (2053, 1027, torch.bfloat16, True),
-        (1, FINITE_CHECK_FLOAT8_MAX_ELEMENTS + 1, torch.float8_e4m3fn, False),
+        (1536, 6144, torch.float32, "contiguous"),
+        (2053, 1027, torch.bfloat16, "transposed"),
+        (2053, 2054, torch.bfloat16, "strided"),
+        (1, FINITE_CHECK_FLOAT8_MAX_ELEMENTS + 1, torch.float8_e4m3fn, "contiguous"),
     ],
-    ids=["contiguous-wide", "non-contiguous", "float8-fallback"],
+    ids=["contiguous-wide", "transposed", "strided", "float8-fallback"],
 )
 def test_cpu_finite_check_scratch_stays_within_reserved_bytes(weight) -> None:
-    rows, columns, dtype, transpose = weight
+    # torch's transposed copy allocates a 60x60 block buffer (7,200 B for bf16) on top of the slab it copies.
+    # This per-event metric shows that buffer on macOS only: on x86 the operation allocates and frees it
+    # within one event. The aminmax test below covers that case on every platform.
+    rows, columns, dtype, layout = weight
     tensor = torch.ones((rows, columns), dtype=dtype)
-    if transpose:
+    if layout == "transposed":
         tensor = tensor.t()
+    elif layout == "strided":
+        tensor = tensor[:, ::2]
     if dtype is torch.float8_e4m3fn:
         tensor[0, 0] = float("nan")
     allowance = finite_check_scratch_bytes(tensor.shape)
@@ -100,6 +100,56 @@ def test_cpu_finite_check_scratch_stays_within_reserved_bytes(weight) -> None:
 
     largest_operation = max(abs(event.cpu_memory_usage) for event in profiler.events())
     assert largest_operation <= allowance
+
+
+def _float8_transposed_view() -> torch.Tensor:
+    return torch.ones((2048, 1025), dtype=torch.float8_e4m3fn)[:, :1024].t()
+
+
+def _float8_strided_transposed_view() -> torch.Tensor:
+    return torch.ones((2048, 1025), dtype=torch.float8_e4m3fn)[:, ::2].t()
+
+
+@pytest.mark.parametrize(
+    ("make_weight", "read_in_place"),
+    [
+        (lambda: torch.ones(3, 4).t(), True),
+        (lambda: torch.ones(3, 4, 5).permute(2, 0, 1), True),
+        (lambda: torch.ones(3, 4, 5).permute(1, 2, 0), True),
+        (_float8_transposed_view, False),
+        (_float8_strided_transposed_view, False),
+    ],
+    ids=["transposed", "cyclic-3d", "cyclic-3d-reverse", "float8-transposed-in-wider-row", "float8-strided-transposed"],
+)
+def test_the_finite_check_reads_through_row_major_views_never_a_transposed_copy(
+    make_weight, read_in_place, monkeypatch
+) -> None:
+    """Min and max do not depend on element order, so a weight that is contiguous under some order of its
+    dimensions is read in place, through the view in memory order. Any other layout is checked in slabs
+    that are row-major: ``aminmax`` must never receive a column-major tensor, because it copies one
+    internally through torch's transposed copy, which allocates a block buffer on top of the slab."""
+    weight = make_weight()
+    assert not weight.is_contiguous()
+    real_aminmax = torch.aminmax
+    inspected: list[torch.Tensor] = []
+
+    def inspect_slab(slab: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        inspected.append(slab)
+        return real_aminmax(slab)
+
+    monkeypatch.setattr(torch, "aminmax", inspect_slab)
+    bad = float("nan") if weight.dtype is torch.float8_e4m3fn else float("inf")
+
+    require_finite_dense_weight(weight, architecture="test", path="linear", source="int8", dtype=weight.dtype)
+    weight[(-1,) * weight.dim()] = bad
+    with pytest.raises(ValueError, match="does not decode to finite dense values"):
+        require_finite_dense_weight(weight, architecture="test", path="linear", source="int8", dtype=weight.dtype)
+
+    assert inspected
+    assert all(slab.is_contiguous() for slab in inspected)
+    if read_in_place:
+        storage = weight.untyped_storage().data_ptr()
+        assert all(slab.untyped_storage().data_ptr() == storage for slab in inspected)
 
 
 def test_finite_check_out_of_memory_propagates(monkeypatch) -> None:

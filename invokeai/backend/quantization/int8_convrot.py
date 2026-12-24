@@ -350,7 +350,9 @@ def dequantize_convrot_weight(
 
     A 2-D weight taller than `DEQUANTIZE_ROWS_PER_PASS` is decoded that many rows at a time into the result, which
     bounds the float32 intermediates. Scale, int4 packing and rotation all act within a row, so the passes decode the
-    rows one pass would.
+    rows one pass would, bit for bit where the derotation is exact. Where it is inexact, a short last pass can take
+    another BLAS kernel than a full one and differ in the last bits (measured on x86 with MKL at 512 columns: about
+    450 of the fp32 elements of a last pass of 1, 3 or 5 rows after 16384 rows; the count depends on the width).
     """
     scale = as_column_scale(weight_q, weight_scale)
     rows = weight_q.shape[0] if weight_q.dim() == 2 else 0
@@ -442,19 +444,29 @@ def quantize_dense_to_int8convrot(
 ) -> Int8ConvrotPayload:
     """Encode one eligible dense linear weight ``W[N, K]`` into the int8 convrot payload this scheme stores.
 
-    The numbers are the independent reference encoder of the project checklist's runnable reference
-    (``encode_int8``), byte for byte for every input whose fp32 rotation stays finite: the normalized
-    regular Hadamard rotated in groups of 256 along K, one fp32 scale per rotated output row --
-    ``max(abs(row).max(), 1e-8) / 127`` -- codes rounded to nearest even and clamped to [-127, 127],
-    IEEE fp32 throughout with autocast off. The reference's own fp32 arithmetic overflows the same
-    way on extreme finite magnitudes (fp32 near 2e38, or bf16's max) and emits a non-finite scale
-    with undefined codes there; the encoder refuses such weights instead.
+    The numbers are those of the independent reference encoder of the project checklist's runnable
+    reference (``encode_int8``): the normalized regular Hadamard rotated in groups of 256 along K, one
+    fp32 scale per rotated output row -- ``max(abs(row).max(), 1e-8) / 127`` -- codes rounded to
+    nearest even and clamped to [-127, 127], IEEE fp32 throughout with autocast off. They match the
+    reference byte for byte wherever the fp32 rotation is exact. The rotation is an fp32 BLAS matmul,
+    and where it is inexact its last bit follows the BLAS's summation order, which depends on the
+    library (torch on x86 uses MKL, the reference's numpy uses OpenBLAS), the CPU, the thread count and
+    the row chunk. A code within a few ulps of a rounding tie can then differ by one, and a scale by a
+    few ulps. Measured on x86 (AMD Zen 4), torch with MKL against numpy with OpenBLAS, on fp32 randn
+    weights up to 512x4096: up to 29 of 2,097,152 codes off by one at near-ties and scales up to 12
+    ulps apart; changing the row chunk alone moved scales by up to 6 ulps. These are observations,
+    not bounds.
 
     Rows are processed in chunks of ``row_chunk`` so a whole layer never holds an fp32 copy at once.
-    The codes never depend on that chunk size -- the rotation is row-independent and every chunk runs
-    the same arithmetic -- while the scales can drift by a few ulps where a chunk size switches the
-    BLAS kernel regime (measured: at most 10 ulps across the chunkings the tests pin; the codes
-    never differ).
+    The rotation is row-independent, but a chunk's shape can select another BLAS kernel, so the chunk
+    size is one of the inputs of an inexact rotation's last bit: byte comparisons across runs need the
+    same chunk size.
+
+    Extreme finite magnitudes (fp32 near 2e38, or bf16's max) overflow the fp32 rotation, as they do
+    the reference's, which emits a non-finite scale with undefined codes there; the encoder refuses
+    such weights instead. The refusal triggers when the fp32 rotation overflows: always when an exact
+    rotated value leaves fp32's range, and for some summation orders already when only a partial sum
+    does.
 
     ``K`` must be a positive multiple of 256 -- the rotation group divides no other width -- and the
     weight must be a 2-D fp32/bf16/fp16 tensor of finite values. Anything else is refused naming
@@ -665,8 +677,9 @@ def _dequantize_fp16_rows(
     row's scale: a constant row of 1e-6 has the scale 1e-6/127 ~ 7.9e-9, below fp16's smallest
     subnormal (5.96e-8), so the widened codes times that scale flush to zero and the round trip decodes
     zeros. Here the codes are widened in fp32, scaled and derotated in fp32, and each row chunk cast to
-    fp16 once -- the fp32 decode's numbers with the result's single final cast, which is what the
-    checklist's fp16 boundary cases pin.
+    fp16 once -- the fp32 decode's arithmetic, cast once per chunk instead of once for the weight,
+    which is what the checklist's fp16 boundary cases pin. A row chunk can take another BLAS kernel
+    than the whole-weight fp32 decode, so where the derotation is inexact the last bits can differ.
 
     Autocast is off around it: the model cache forwards under autocast, and autocast recasts the
     decode's fp32 matmuls -- CPU to bf16, CUDA to fp16 (measured: the decoded weight then differs

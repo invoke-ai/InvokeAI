@@ -35,6 +35,18 @@ def finite_check_scratch_bytes(shape: torch.Size | tuple[int, ...]) -> int:
     return FINITE_CHECK_SCRATCH_BYTES if elements else 0
 
 
+def _in_memory_order(weight: torch.Tensor) -> torch.Tensor:
+    """A view of the weight with its dimensions permuted into memory order (largest stride first).
+
+    Min and max do not depend on element order. A weight that is contiguous under some order of its dimensions
+    (a transpose, say) is then read without a copy, and the slabs of any other layout are row-major, so neither
+    a slab copy nor ``aminmax`` goes through torch's transposed copy and its block buffer.
+    """
+    if weight.is_contiguous():
+        return weight
+    return weight.permute(sorted(range(weight.dim()), key=weight.stride, reverse=True))
+
+
 def _finite_check_slabs(weight: torch.Tensor, max_elements: int) -> Iterator[torch.Tensor]:
     """Yield bounded views without flattening a possibly non-contiguous tensor."""
     if weight.is_contiguous():
@@ -86,6 +98,7 @@ def require_finite_dense_weight(weight: Any, *, architecture: str, path: str, so
         return
     if weight.dtype is torch.bool:
         return
+    weight = _in_memory_order(weight)
     max_elements = (
         FINITE_CHECK_MAX_ELEMENTS
         if weight.is_contiguous()
