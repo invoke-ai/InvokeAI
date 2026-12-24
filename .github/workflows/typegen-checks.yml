@@ -74,9 +74,8 @@ jobs:
               - '.github/actions/install-frontend-deps/**'
               - 'scripts/generate_openapi_schema.py'
               - 'invokeai/**'
-              # Shared contracts are generated from Python; neither UI package owns these artifacts.
-              - '!invokeai/frontend/webv1/**'
-              - '!invokeai/frontend/webv2/**'
+              # Shared contracts are generated from Python; the web package does not own these artifacts.
+              - '!invokeai/frontend/web/**'
 
       - name: setup uv
         if: ${{ steps.changed-files.outputs.src_any_changed == 'true' || inputs.always_run == true }}
