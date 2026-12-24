@@ -2,7 +2,7 @@
 import { Checkbox, HStack, Text, VisuallyHidden } from '@chakra-ui/react';
 import { Tooltip } from '@platform/ui';
 import { useId } from 'react';
-import { Trans, useTranslation } from 'react-i18next';
+import { useTranslation } from 'react-i18next';
 
 /**
  * Choices applied to the next install from a source. FP8 storage is an opt-in only: identification already turns it on
@@ -58,15 +58,15 @@ export const InstallOptions = ({
       </Tooltip>
       <VisuallyHidden id={fp8StorageDescriptionId}>{t('models.installFp8StorageTooltip')}</VisuallyHidden>
       {inplaceLocked && inplace !== undefined ? (
-        <Text color="fg.muted" flexBasis="100%" fontSize="xs" id={inplaceLockedDescriptionId} minW="0">
-          <Trans
-            // oxlint-disable-next-line react-perf/jsx-no-jsx-as-prop, react-perf/jsx-no-new-object-as-prop -- the path sits inside the sentence.
-            components={{ path: <Text as="span" fontFamily="mono" overflowWrap="anywhere" /> }}
-            i18nKey="models.installInPlaceLocked"
-            t={t}
-            // oxlint-disable-next-line react-perf/jsx-no-new-object-as-prop -- shown only while locked.
-            values={{ path: inplaceLockedIn }}
-          />
+        <Text
+          color="fg.muted"
+          flexBasis="100%"
+          fontSize="xs"
+          id={inplaceLockedDescriptionId}
+          minW="0"
+          overflowWrap="anywhere"
+        >
+          {t('models.installInPlaceLocked', { path: inplaceLockedIn })}
         </Text>
       ) : null}
     </HStack>

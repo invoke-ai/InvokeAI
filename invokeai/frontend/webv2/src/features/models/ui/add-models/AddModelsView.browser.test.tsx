@@ -18,10 +18,13 @@ import { AddModelsView } from './AddModelsView';
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
-    t: (key: string, values?: { reason?: string }) =>
-      key === 'models.scanFailedDescription' ? `${key}: ${values?.reason ?? ''}` : key,
+    t: (key: string, values?: { reason?: string; path?: string }) =>
+      key === 'models.scanFailedDescription'
+        ? `${key}: ${values?.reason ?? ''}`
+        : key === 'models.installInPlaceLocked'
+          ? `${key}: ${values?.path ?? ''}`
+          : key,
   }),
-  Trans: ({ i18nKey, values }: { i18nKey: string; values?: { path?: string } }) => `${i18nKey}: ${values?.path}`,
 }));
 
 const INSTALLED_STARTERS = [
