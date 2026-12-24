@@ -7,7 +7,7 @@ import types
 import typing
 import warnings
 from abc import ABC, abstractmethod
-from contextlib import AbstractContextManager, contextmanager
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from copy import copy
 from enum import Enum
 from functools import lru_cache
@@ -129,15 +129,25 @@ class _RevisionScopedInvocationCache:
         return getattr(self._cache, name)
 
 
-def _revision_scoped_services(services: "InvocationServices") -> tuple["InvocationServices", Any | None]:
-    cache = services.invocation_cache
-    if not callable(getattr(type(cache), "stable_revision", None)):
-        return services, None
-    if isinstance(cache, _RevisionScopedInvocationCache):
-        return services, cache
+def _revision_scoped_cache(services: "InvocationServices") -> _RevisionScopedInvocationCache | None:
+    """The revision-scoped view of the services' invocation cache.
 
+    None when there is no revision-aware cache (a missing cache, or one whose type has no
+    ``stable_revision``): callers then behave exactly as without revision scoping.
+    """
+    cache = getattr(services, "invocation_cache", None)
+    if not callable(getattr(type(cache), "stable_revision", None)):
+        return None
+    if isinstance(cache, _RevisionScopedInvocationCache):
+        return cache
     with cache.stable_revision() as revision:
-        scoped_cache = _RevisionScopedInvocationCache(cache, revision)
+        return _RevisionScopedInvocationCache(cache, revision)
+
+
+def _revision_scoped_services(services: "InvocationServices") -> tuple["InvocationServices", Any | None]:
+    scoped_cache = _revision_scoped_cache(services)
+    if scoped_cache is None or scoped_cache is services.invocation_cache:
+        return services, scoped_cache
     scoped_services = copy(services)
     scoped_services.invocation_cache = scoped_cache
     return scoped_services, scoped_cache
@@ -379,12 +389,13 @@ class BaseInvocation(ABC, BaseModel):
         output: BaseInvocationOutput
         if self.use_cache:
             cache = services.invocation_cache
-            if not isinstance(cache, _RevisionScopedInvocationCache):
-                _, scoped_cache = _revision_scoped_services(services)
-                if scoped_cache is not None:
-                    cache = scoped_cache
+            revision_hold: AbstractContextManager[Any] = nullcontext()
+            scoped_cache = _revision_scoped_cache(services)
+            if scoped_cache is not None:
+                cache = scoped_cache
+                revision_hold = scoped_cache.stable_revision()
             key = cache.create_key(self)
-            with cache.stable_revision():
+            with revision_hold:
                 cached_value = cache.get(key)
                 if cached_value is not None:
                     references = extract_media_references(cached_value.model_dump(mode="json"))
