@@ -34,5 +34,7 @@ class HeadlessQwen2_5_VLForConditionalGeneration(Qwen2_5_VLForConditionalGenerat
 
 
 # transformers picks the key conversion for the legacy checkpoint layout (`model.layers.*`, `visual.*`) by class name,
-# so under its own name this class would load none of those weights.
+# so under its own name this class would load none of those weights. transformers 5.24 also skips the conversion for
+# any class defined outside its own package (custom code), so the class presents transformers' module too.
 HeadlessQwen2_5_VLForConditionalGeneration.__name__ = Qwen2_5_VLForConditionalGeneration.__name__
+HeadlessQwen2_5_VLForConditionalGeneration.__module__ = Qwen2_5_VLForConditionalGeneration.__module__
