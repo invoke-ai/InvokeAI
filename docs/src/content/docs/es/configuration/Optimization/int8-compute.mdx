@@ -1,7 +1,7 @@
 ---
 title: int8 Compute
 description: Ejecuta las versiones int8 de ComfyUI en los tensor cores int8 de las GPU NVIDIA RTX serie 30 y posteriores, hasta el doble de rápido.
-lastUpdated: 2026-10-26
+lastUpdated: 2026-12-23
 sidebar:
   order: 6
 ---
@@ -18,7 +18,7 @@ de precisión completa.
 **cuantizadas con convrot**: el marcador `comfy_quant` de cada capa indica `"convrot": true`, como en las versiones publicadas. Cada
 capa rota entonces su entrada y la cuantiza a int8 por token, y multiplica int8 por int8.
 
-Este ajuste está desactivado de forma predeterminada y no cambia la elección de [Weight Storage](/configuration/optimization/fp8-storage/) del modelo. Los casos indicados con RTX 4090 son los únicos con mediciones de rendimiento y calidad. No se han medido de forma exhaustiva otros dispositivos, compilaciones ni familias int8. Las LoRA conservan la precisión de cómputo. La escala de activación por token es independiente de otras muestras del lote.
+Este ajuste está desactivado de forma predeterminada y no cambia la elección de [Weight Storage](/configuration/optimization/fp8-storage/) del modelo. Solo los casos indicados con RTX 4090 tienen mediciones de rendimiento y calidad. La copia INT8 guardada de Krea-2 Turbo en una GB10, en [Configuraciones medidas](/configuration/optimization/fp8-storage/#measured-configurations), solo tiene cifras de tiempo y memoria. No se han medido de forma exhaustiva otros dispositivos, compilaciones ni familias int8. Las LoRA conservan la precisión de cómputo. La escala de activación por token es independiente de otras muestras del lote.
 
 <BenchmarkChart title="Tiempo de eliminación de ruido en una RTX 4090, BF16, versiones int8 convrot enteras en VRAM" setting="int8_compute">
   <BenchmarkRow label="Z-Image Turbo, 8 pasos, 1024²" before={5.04} after={2.93} />
@@ -45,7 +45,7 @@ de bytes que el peso desempaquetado, y se calcula exactamente igual que una resi
 Otras familias int8 usan las mismas capas, pero no se han medido. Un codificador de texto int8 convrot
 (`qwen_3_8b_int8_convrot` con FLUX.2 Klein 9B) también funciona con él; su velocidad no se ha medido.
 
-Es **opcional** porque cuantizar las entradas cambia los números: las imágenes hechas con `int8_compute` no son
+Las copias INT8 rotadas que escribe **Save quantized copy** usan las mismas capas y este interruptor. Es **opcional** porque cuantizar las entradas cambia los números: las imágenes hechas con `int8_compute` no son
 idénticas píxel a píxel a las de la ruta predeterminada con la misma semilla. En las mediciones de Z-Image, FLUX.1 y Krea-2 anteriores eran
 visualmente equivalentes (PSNR de 30–46dB frente a la ruta predeterminada). FLUX.3 Klein se comparó en cambio con bf16: un PSNR medio de
 34.5dB con `int8_compute` y de 33.2dB sin él. Cada ruta es idéntica bit a bit de una ejecución a otra, y la parte del modelo que está
@@ -80,8 +80,9 @@ int8 compute: rotated int8_tensorwise layers on cuda:0 run on the int8 tensor co
 
 Si un dispositivo no puede usarlo, el registro indica el motivo una vez (por ejemplo, que falta Triton:
 `int8_compute is enabled, but not used on <device>: <reason>. int8 layers there dequantize.`), y ese dispositivo mantiene la
-ruta predeterminada. Cuando un modelo se carga con capas que no cubre, el registro las cuenta, por ejemplo
-`int8_compute: 2 of 264 int8 layer(s) keep dequantizing per forward (2 marked full_precision_matrix_mult, 0 not rotated in groups of 256).`
+ruta predeterminada. Una carga en frío desde disco, o que otra GPU adopte pesos ya cargados, registra además un informe de cómputo (no en un acierto de caché), `<load name>: <sentence>`, que cuenta las capas empaquetadas aptas e indica por qué las demás no lo son, por ejemplo
+`int8_compute is on and cuda:0 passes the static INT8 checks: 262 of 264 packed layer(s) are eligible for native execution with float16 or bfloat16 activations once the first-use validation succeeds; 2 decode per forward (2 marked full_precision_matrix_mult).`
+Apta no significa ejecutada: el informe nunca dice que una capa se ejecute de forma nativa. Solo el mensaje `int8 compute: … run on the int8 tensor cores.` de arriba confirma que los kernels se ejecutaron, y la comprobación del primer uso aún puede devolver una capa a la ruta predeterminada. Consulta [Leer el registro de carga](/configuration/optimization/fp8-storage/#reading-the-load-log).
 
 :::note[La primera imagen se detiene un momento]
 Los kernels se ajustan una vez por forma de capa y por grupo de número de tokens. La primera imagen después de activarlo tarda unos

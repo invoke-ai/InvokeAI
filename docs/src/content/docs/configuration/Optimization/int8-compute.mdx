@@ -1,7 +1,7 @@
 ---
 title: int8 Compute
 description: Run ComfyUI int8 builds on the int8 tensor cores of RTX 30-series and newer NVIDIA GPUs, up to twice as fast.
-lastUpdated: 2026-11-19
+lastUpdated: 2026-12-23
 sidebar:
   order: 6
 ---
@@ -19,8 +19,9 @@ full-precision one.
 layer then rotates and quantizes its input to int8 per token and multiplies int8 by int8.
 
 This switch defaults to `false` and does not change the model's [Weight Storage](/configuration/optimization/fp8-storage/)
-choice. Only the listed RTX 4090 cases have timing and quality measurements here. Other devices, builds and int8 model
-families are not comprehensively measured. LoRAs remain in the compute dtype, and per-token activation scaling keeps
+choice. Only the listed RTX 4090 cases have timing and quality measurements. The saved INT8 Krea-2 Turbo copy on a GB10, under
+[Measured configurations](/configuration/optimization/fp8-storage/#measured-configurations), has timing and memory
+figures only. Other devices, builds and int8 model families are not comprehensively measured. LoRAs remain in the compute dtype, and per-token activation scaling keeps
 one token's scale independent of other batch items.
 
 <BenchmarkChart title="Denoising time on an RTX 4090, BF16, int8 convrot builds fully in VRAM" setting="int8_compute">
@@ -48,7 +49,7 @@ the bytes of the unpacked weight, and computed exactly like a resident one. With
 Other int8 families use the same layers but have not been measured. A convrot int8 text encoder
 (`qwen_3_8b_int8_convrot` with FLUX.2 Klein 9B) works with it as well; its speed has not been measured.
 
-It is **opt-in** because quantizing the inputs changes the numbers: images made with `int8_compute` are not
+Rotated INT8 copies written by **Save quantized copy** use the same layers and this switch. It is **opt-in** because quantizing the inputs changes the numbers: images made with `int8_compute` are not
 pixel-identical to the default path at the same seed. In the Z-Image, FLUX.1 and Krea-2 measurements above they were
 visually equivalent (PSNR 30–46dB against the default path). FLUX.3 Klein was compared with bf16 instead: a mean PSNR of
 34.5dB with `int8_compute` and 33.2dB without. Each path is bit-identical from run to run, and how much of the model is
@@ -83,8 +84,12 @@ int8 compute: rotated int8_tensorwise layers on cuda:0 run on the int8 tensor co
 
 If a device can't use it, the log says why, once (for example that Triton is missing:
 `int8_compute is enabled, but not used on <device>: <reason>. int8 layers there dequantize.`), and that device keeps the
-default path. When a model loads with layers it does not cover, the log counts them, for example
-`int8_compute: 2 of 264 int8 layer(s) keep dequantizing per forward (2 marked full_precision_matrix_mult, 0 not rotated in groups of 256).`
+default path. A cold load from disk, or another GPU adopting already loaded weights, also logs a compute report (not a cache hit), `<load name>: <sentence>`, that counts the packed layers that
+are eligible and says why the others are not, for example
+`int8_compute is on and cuda:0 passes the static INT8 checks: 262 of 264 packed layer(s) are eligible for native execution with float16 or bfloat16 activations once the first-use validation succeeds; 2 decode per forward (2 marked full_precision_matrix_mult).`
+Eligible does not mean executed: the report never says a layer runs natively. Only the `int8 compute: … run on the int8
+tensor cores.` message above confirms that the kernels ran, and the first-use check can still send a layer back to the
+default path. See [Reading the load log](/configuration/optimization/fp8-storage/#reading-the-load-log).
 
 :::note[The first image pauses]
 The kernels are tuned once per layer shape and token-count bucket. The first image after turning it on takes about

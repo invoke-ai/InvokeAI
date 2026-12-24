@@ -1,7 +1,7 @@
 ---
 title: NVFP4 गणना
 description: योग्य हार्डवेयर पर समर्थित NVFP4 layers को native FP4 matrix multiplication से चलाएँ।
-lastUpdated: 2026-12-19
+lastUpdated: 2026-12-23
 sidebar:
   order: 8
 ---
@@ -31,7 +31,7 @@ configurations में से किसी एक पर native multiplication
 | Windows ARM64 | NVIDIA RTX Spark N1X | `2.14.0+cu134` | 13.4 | 621.47 |
 
 बाकी configurations में, असमर्थित layout होने पर या जाँच के लिए तय memory सीमा से अधिक की ज़रूरत होने पर
-weights decode होते हैं। Checkpoint में किसी layer पर `full_precision_matrix_mult` का संकेत हो,
+weights decode होते हैं। Discrete RTX 50-series cards, RTX 4090 और multi-GPU systems qualified नहीं हैं और decoded weights इस्तेमाल करते हैं। Checkpoint में किसी layer पर `full_precision_matrix_mult` का संकेत हो,
 तो उस layer के weights हमेशा decode होते हैं, भले ही `fp8_compute_full_precision_hints: false` हो।
 
 Partial loading से native गणना नहीं बदलती। InvokeAI ज़रूरत के अनुसार RAM से packed weights और scales ट्रांसफ़र करता है।
@@ -41,17 +41,27 @@ Activation scale और rows के समूह वही रहते है�
 
 InvokeAI पहले GPU पर एक छोटा multiplication आज़माता है। फिर shape, layout और packing विधि के हर नए संयोजन के पहले
 वास्तविक परिणाम के कुछ हिस्सों की तुलना स्वतंत्र गणना से करता है। इस जाँच और वैकल्पिक Triton compilation से नए आकार
-की पहली generation में देर हो सकती है। Log में `Native NVFP4 scaled_mm is active` देखें। केवल load के समय layers की गिनती या सफल
-GPU जाँच से native execution या गति बढ़ने की पुष्टि नहीं होती।
+की पहली generation में देर हो सकती है। केवल runtime संदेश `Native NVFP4 scaled_mm is active on <device>.`, जो पहली सफल native call के बाद प्रति device एक बार लिखा जाता है, पुष्टि करता है कि native code चला। Load के समय का compute report, उदाहरण के लिए `nvfp4_compute is on and cuda:0 passes the static NVFP4 checks: 440 of 448 packed layer(s) are eligible for native execution with bfloat16 activations once the first-use validation succeeds; 8 decode per forward (6 marked full_precision_matrix_mult, 2 over the validation workspace).`, केवल योग्य layers गिनता है। न यह गिनती और न अकेली सफल GPU जाँच native execution या गति बढ़ने की पुष्टि करती है। [Load log पढ़ना](/configuration/optimization/fp8-storage/#reading-the-load-log) देखें।
 
 - GPU जाँच की अस्थायी विफलता पर InvokeAI अगली बार model load होने पर फिर जाँचता है। असमर्थित shape या scales के
   असुरक्षित गुणनफल पर केवल प्रभावित inputs के लिए weights decode होते हैं।
 - वैकल्पिक Triton activation packer की जाँच विफल हो तो InvokeAI आंशिक परिणाम हटाकर पूरी layer को PyTorch के
   सामान्य packer से फिर चलाता है।
-- Native multiplication की जाँच विफल हो या backend में कोई ज्ञात सुधार योग्य त्रुटि हो, तो InvokeAI एक बार चेतावनी देता है।
+- Native multiplication की जाँच विफल हो या backend में कोई ज्ञात सुधार योग्य त्रुटि हो, तो InvokeAI एक बार चेतावनी देता है (`Native NVFP4 scaled_mm disabled on <device> until restart.`)।
   उस GPU पर अगले restart तक native NVFP4 multiplication बंद रहता है और मूल input व decoded weights से layer की गणना
   फिर होती है। अन्य formats उपलब्ध रहते हैं।
 - Memory की कमी, cancellation, अमान्य data, गंभीर GPU त्रुटि या अनपेक्षित त्रुटि होने पर काम रुक जाता है।
+
+## मापे गए परिणाम
+
+ये बताए गए hardware पर अलग-अलग runs हैं, अन्य systems, models या settings के लिए गारंटी नहीं। LTX-2.5 Dev, 512x320, नौ frames, 30 steps, केवल denoising:
+
+| System | BF16 | Native NVFP4 |
+| --- | --- | --- |
+| Linux aarch64, NVIDIA GB10 | 49.43 s | 56.92 s |
+| Windows ARM64, NVIDIA RTX Spark N1X | 54.51 s | 210.09 s |
+
+Packed weights दोनों systems पर transformer का storage 35.37 GiB से घटाकर 10.57 GiB कर देते हैं। इस model के लिए native NVFP4 दोनों पर BF16 से धीमा था। Windows Spark पर यह फ़िलहाल काफ़ी धीमा है; कारण अज्ञात है और जाँच जारी है। जब तक यह हल नहीं होता, वहाँ `nvfp4_compute` बंद रखें: packed weights फिर भी memory बचाते हैं और InvokeAI उन्हें हर forward पर decode करता है। GB10 पर सेव की गई NVFP4 copy वाला Krea-2 Turbo [Weight Storage के मापों](/configuration/optimization/fp8-storage/#measured-configurations) में BF16 से तेज़ था। Z-Image की पूरी तुलनाएँ बाकी हैं।
 
 ## Scales, adapters और batches
 

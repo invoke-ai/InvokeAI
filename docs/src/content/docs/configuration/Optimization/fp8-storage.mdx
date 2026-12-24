@@ -1,7 +1,7 @@
 ---
 title: Weight Storage
 description: Choose how supported model weights are retained or converted when loaded.
-lastUpdated: 2026-12-20
+lastUpdated: 2026-12-23
 sidebar:
   order: 3
 ---
@@ -25,7 +25,7 @@ For eligible loads with BF16 source weights and BF16 compute precision, set the 
 
 For **INT8**, InvokeAI can also convert BF16 weights on the GPU with the two configurations listed above. Windows N1X requires driver 621.47, and Linux GB10 requires driver 580.178.04. Conversion is automatic with BF16 compute, full-precision FP32 cuBLAS, and supported dimensions for every eligible layer. Both configurations were tested with LTX-2.5 Dev.
 
-If GPU conversion is unavailable or staging does not fit, InvokeAI uses the CPU if the CPU plan fits. For INT8, this decision applies to the whole model. A failure during conversion stops the load. These storage choices do not enable FP8 or INT8 compute. **Save quantized copy** still runs on the CPU.
+If GPU conversion is unavailable or staging does not fit, InvokeAI uses the CPU if the CPU plan fits. For INT8, this decision applies to the whole model. A failure during conversion stops the load. These storage choices do not enable FP8, INT8 or NVFP4 compute. **Save quantized copy** still runs on the CPU.
 
 **Weight storage for BF16 models.** Try conversion on load first to check memory use and output quality. Repeated generations reuse loaded weights while the model stays in memory.
 
@@ -58,6 +58,11 @@ On migrated loaders, **Default retains supported published FP8 weights and their
 can use native FP8 matmul. **Dense** explicitly expands supported published FP8 weights once at load and can use
 substantially more memory. The model's checkpoint file remains unchanged.
 
+On loaders without the selector, such as FLUX, Ideogram 4 and Wan, `fp8_compute` also decides what stays packed. A
+published FP8 checkpoint stays FP8 if `fp8_compute` is on and the device passes the FP8 matmul check, or if the legacy
+**FP8 storage** toggle is on and supported. With neither, InvokeAI folds the weights to the compute dtype at load, which
+takes about twice the memory.
+
 FP8 compute and storage are separate choices. Enabling FP8 compute does not cause dense weights to be converted. The
 legacy `fp8` selection remains the earlier unscaled cast, with its existing exclusions, and is not a synonym for
 scaled `fp8_scaled` storage. See [FP8 Compute](/configuration/optimization/fp8-compute/) for activation, residency
@@ -71,12 +76,52 @@ the model. NVFP4 conversion at load applies to the main transformer in Krea-2 an
 
 FP8 and NVFP4 activation scales can depend on the complete logical input. For those formats, changing the other samples
 in a batch can change an otherwise unchanged sample's result. INT8 activation scaling is per token. LoRAs are applied
-in the compute dtype and are not included in packed stored weights.
+in the compute dtype and are not included in packed stored weights. A fixed activation scale supplied by a checkpoint
+does not adapt to a LoRA, which can cause clipping; see
+[Scales, adapters, and batches](/configuration/optimization/nvfp4-compute/#scales-adapters-and-batches).
 
-With partial loading, FP8 compute can depend on which weights fit on the GPU. Native NVFP4 uses the same math for
-streamed and resident weights. See [FP8 Compute](/configuration/optimization/fp8-compute/),
+To keep NVFP4 weights packed and compute in BF16, leave `nvfp4_compute: false`.
+
+With partial loading, the FP8 compute path depends on which weights fit on the GPU, so FP8 results are repeatable only
+when the model is fully resident. Native NVFP4 and INT8 compute use the same math for streamed and resident weights. See [FP8 Compute](/configuration/optimization/fp8-compute/),
 [INT8 Compute](/configuration/optimization/int8-compute/) and
 [NVFP4 Compute](/configuration/optimization/nvfp4-compute/) for execution details.
+
+## Measured configurations
+
+The figures below are individual runs on the stated hardware, not guarantees for other GPUs, drivers, PyTorch builds,
+models or batch sizes. Native NVFP4 is limited to the two exact configurations listed under
+[Native eligibility](/configuration/optimization/nvfp4-compute/#native-eligibility). Discrete RTX 50-series cards,
+RTX 4090 and multi-GPU systems are not qualified for native NVFP4 and use decoded weights. Full Z-Image comparisons are
+outstanding.
+
+Krea-2 Turbo on Linux aarch64 with an NVIDIA GB10, 1024x1024, 8 steps, batch size 1, median of five warm images, so the times exclude the loading that the first image includes. Peak memory is sampled GPU process memory. Each
+saved copy ran with its own compute switch on.
+
+| Checkpoint | Compute switch | Time | Peak GPU process memory |
+| --- | --- | --- | --- |
+| BF16 original | none | 16.86 s | 37.25 GiB |
+| Saved scaled FP8 | `fp8_compute` | 20.66 s | 25.68 GiB |
+| Saved INT8 | `int8_compute` | 13.59 s | 25.68 GiB |
+| Saved NVFP4 | `nvfp4_compute` | 12.12 s | 20.50 GiB |
+
+On this hardware the scaled FP8 copy was slower than BF16 and the INT8 and NVFP4 copies were faster. All three copies
+used less memory than BF16. For LTX-2.5 results, see
+[NVFP4 Compute](/configuration/optimization/nvfp4-compute/#measured-results). INT8 timings on an RTX 4090 are under
+[INT8 Compute](/configuration/optimization/int8-compute/).
+
+## Reading the load log
+
+A load logs two kinds of line. The storage line says what Invoke installed: what it kept, converted or decoded, and
+why. For example, `Krea-2: kept 380 of 400 marked int8/int4 layer(s) packed (int8_tensorwise checkpoint; 0 int4, 380
+int8); decoded 20 to bfloat16 (protected module paths).` For packed NVFP4 and INT8 layers the storage line makes no claim about compute.
+
+For packed NVFP4, INT8 and INT4 layers, a cold load from disk, or another GPU adopting already loaded weights, also logs a compute report (not a cache hit), `<load name>: <sentence>`, one sentence
+per packed format. It says what the compute switch requested, whether the device passes the static checks, and how many
+layers are eligible and why the others are not. INT4 layers always decode, because INT4 has no native compute path.
+The report states eligibility only. A first-use validation can still refuse a layer, and only the runtime messages
+confirm that native code ran. See [NVFP4 Compute](/configuration/optimization/nvfp4-compute/#first-use-and-fallback)
+and [INT8 Compute](/configuration/optimization/int8-compute/#turning-it-on).
 
 ## Legacy storage on other loaders
 

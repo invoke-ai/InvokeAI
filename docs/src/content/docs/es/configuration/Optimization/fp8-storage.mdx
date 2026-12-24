@@ -1,7 +1,7 @@
 ---
 title: Almacenamiento de pesos
 description: Elige cómo se conservan o convierten los pesos compatibles al cargar un modelo.
-lastUpdated: 2026-12-20
+lastUpdated: 2026-12-23
 sidebar:
   order: 3
 ---
@@ -23,7 +23,7 @@ En cargas aptas con pesos de origen BF16 y precisión de cálculo BF16, seleccio
 
 Para **INT8**, InvokeAI también puede convertir pesos BF16 en la GPU con las dos configuraciones indicadas arriba. Windows N1X requiere el controlador 621.47 y Linux GB10, el 580.178.04. La conversión es automática con cálculo BF16, precisión FP32 completa de cuBLAS y dimensiones compatibles en todas las capas aptas. Ambas configuraciones se probaron con LTX-2.5 Dev.
 
-Si la conversión en GPU no está disponible o la preparación no cabe en memoria, InvokeAI usa la CPU si el plan de CPU cabe en memoria. Para INT8, esta decisión se aplica a todo el modelo. Si la conversión falla, la carga se detiene. Estas opciones de almacenamiento no activan el cálculo FP8 ni INT8. **Save quantized copy** sigue ejecutándose en la CPU.
+Si la conversión en GPU no está disponible o la preparación no cabe en memoria, InvokeAI usa la CPU si el plan de CPU cabe en memoria. Para INT8, esta decisión se aplica a todo el modelo. Si la conversión falla, la carga se detiene. Estas opciones de almacenamiento no activan el cálculo FP8, INT8 ni NVFP4. **Save quantized copy** sigue ejecutándose en la CPU.
 
 **Weight storage para modelos BF16.** En LTX-2.5 Dev y Distilled, prueba primero la conversión de capas BF16 aptas al cargar para comprobar el uso de memoria y la calidad de salida. Para modelos compatibles de Krea-2, Z-Image y LTX-2.5, [**Save quantized copy**](/users-guide/models/introduction/#save-a-quantized-copy) crea un archivo reutilizable en FP8 (scaled), INT8 o NVFP4. En LTX-2.5 guarda un transformer independiente de archivo individual que conserva Dev o Distilled. No se guardan componentes. Para usos repetidos, elige un archivo compatible ya guardado y deja **Weight Storage** en **Default**. El almacenamiento es independiente del cálculo nativo. **FP8 (legacy)** es solo una opción de carga y no se puede guardar como copia cuantizada.
 
@@ -44,15 +44,41 @@ MXFP8 y otros formatos de checkpoint no compatibles mantienen el tratamiento act
 
 En los cargadores migrados, **Default conserva los pesos FP8 publicados compatibles y las escalas del checkpoint**. Con `fp8_compute` desactivado, las capas aptas usan la ruta decodificada en cada pasada. Activado, las capas cualificadas pueden usar multiplicación matricial FP8 nativa. **Dense** expande expresamente una vez al cargar los pesos FP8 publicados compatibles y puede requerir mucha más memoria. El archivo del checkpoint no se modifica.
 
+En los cargadores sin el selector, como FLUX, Ideogram 4 y Wan, `fp8_compute` también decide qué permanece empaquetado. Un checkpoint FP8 publicado sigue en FP8 si `fp8_compute` está activado y el dispositivo supera la comprobación de multiplicación FP8, o si el interruptor heredado **FP8 storage** está activado y es compatible. Si no se da ninguno, InvokeAI pliega los pesos al dtype de cómputo al cargar, lo que ocupa aproximadamente el doble de memoria.
+
 FP8 Compute y Storage son opciones independientes. Activar FP8 Compute no convierte pesos densos. La selección heredada `fp8` conserva la conversión anterior sin escala y sus exclusiones, y no equivale al almacenamiento escalado `fp8_scaled`. Consulta [FP8 Compute](/configuration/optimization/fp8-compute/) sobre activaciones, residencia y reproducibilidad.
 
 ## Cobertura y compatibilidad
 
 Las opciones aparecen solo cuando el cargador puede realizar la conversión de forma segura. Dense está disponible si todos los pesos cuantizados pertinentes se pueden decodificar. Una solicitud no compatible falla con una explicación, sin modificar parcialmente el modelo. Al cargar archivos individuales de Krea-2 y Z-Image, la conversión a NVFP4 se aplica al transformer principal. En [LTX-2.5](/users-guide/video-generation/ltx-2/) Dev y Distilled, la conversión se aplica a capas BF16 aptas del transformer en un archivo `.safetensors` individual o en una carpeta con la estructura oficial que contenga un transformer. Save quantized copy guarda un transformer independiente de archivo individual y conserva la variante. Estas conversiones no se aplican a carpetas que solo contienen componentes ni a archivos GGUF. El codificador de texto y los demás componentes conservan sus propios ajustes. Las versiones publicadas en INT8 y NVFP4 mantienen sus pesos originales. Los interruptores de cálculo nativo son independientes y están desactivados de forma predeterminada.
 
-Las escalas de activación FP8 y NVFP4 pueden depender de toda la entrada lógica. Cambiar otras muestras del lote puede cambiar el resultado de una muestra que no haya cambiado. INT8 escala las activaciones por token. Las LoRA se aplican con la precisión de cómputo y no forman parte de los pesos empaquetados.
+Las escalas de activación FP8 y NVFP4 pueden depender de toda la entrada lógica. Cambiar otras muestras del lote puede cambiar el resultado de una muestra que no haya cambiado. INT8 escala las activaciones por token. Las LoRA se aplican con la precisión de cómputo y no forman parte de los pesos empaquetados. Una escala de activación fija aportada por un checkpoint no se adapta a una LoRA, lo que puede provocar recortes (clipping); consulta [Escalas, adaptadores y lotes](/configuration/optimization/nvfp4-compute/#scales-adapters-and-batches).
 
-Con carga parcial, el cálculo FP8 puede depender de qué pesos caben en la GPU. NVFP4 nativo usa el mismo cálculo para los pesos transferidos y los que ya están en la GPU. Consulta [FP8 Compute](/configuration/optimization/fp8-compute/), [INT8 Compute](/configuration/optimization/int8-compute/) y [NVFP4 Compute](/configuration/optimization/nvfp4-compute/).
+Para mantener los pesos NVFP4 empaquetados y calcular en BF16, deja `nvfp4_compute: false`.
+
+Con carga parcial, la ruta de cálculo FP8 depende de qué pesos caben en la GPU, así que los resultados FP8 solo son repetibles con el modelo totalmente residente. El cálculo NVFP4 nativo y el INT8 son iguales para los pesos transferidos y los que ya están en la GPU. Consulta [FP8 Compute](/configuration/optimization/fp8-compute/), [INT8 Compute](/configuration/optimization/int8-compute/) y [NVFP4 Compute](/configuration/optimization/nvfp4-compute/).
+
+## Configuraciones medidas
+
+Las cifras siguientes son ejecuciones individuales en el hardware indicado, no garantías para otras GPU, controladores, compilaciones de PyTorch, modelos o tamaños de lote. NVFP4 nativo se limita a las dos configuraciones exactas de [Elegibilidad nativa](/configuration/optimization/nvfp4-compute/#native-eligibility). Las RTX de la serie 50 discretas, la RTX 4090 y los sistemas con varias GPU no están cualificados para NVFP4 nativo y usan pesos decodificados. Faltan las comparaciones completas de Z-Image.
+
+Krea-2 Turbo en Linux aarch64 con una NVIDIA GB10, 1024x1024, 8 pasos, tamaño de lote 1, mediana de cinco imágenes en caliente, así que los tiempos no incluyen la carga que sí incluye la primera imagen. La memoria máxima es la memoria muestreada del proceso en GPU. Cada copia guardada se ejecutó con su propio interruptor de cómputo activado.
+
+| Checkpoint | Interruptor de cómputo | Tiempo | Memoria máxima del proceso en GPU |
+| --- | --- | --- | --- |
+| Original BF16 | ninguno | 16,86 s | 37,25 GiB |
+| FP8 escalado guardado | `fp8_compute` | 20,66 s | 25,68 GiB |
+| INT8 guardado | `int8_compute` | 13,59 s | 25,68 GiB |
+| NVFP4 guardado | `nvfp4_compute` | 12,12 s | 20,50 GiB |
+
+En este hardware la copia FP8 escalada fue más lenta que BF16, y las copias INT8 y NVFP4 fueron más rápidas. Las tres copias usaron menos memoria que BF16. Los resultados de LTX-2.5 están en [NVFP4 Compute](/configuration/optimization/nvfp4-compute/#measured-results). Los tiempos de INT8 en una RTX 4090 están en [INT8 Compute](/configuration/optimization/int8-compute/).
+
+
+## Leer el registro de carga
+
+Una carga registra dos tipos de línea. La línea de almacenamiento indica qué instaló Invoke: qué conservó, convirtió o decodificó, y por qué. Por ejemplo, `Krea-2: kept 380 of 400 marked int8/int4 layer(s) packed (int8_tensorwise checkpoint; 0 int4, 380 int8); decoded 20 to bfloat16 (protected module paths).` En las capas NVFP4 e INT8 empaquetadas, la línea de almacenamiento no afirma nada sobre el cómputo.
+
+Para capas empaquetadas NVFP4, INT8 e INT4, una carga en frío desde disco, o que otra GPU adopte pesos ya cargados, registra además un informe de cómputo (no en un acierto de caché), `<load name>: <sentence>`, una frase por formato empaquetado. Indica qué solicita el interruptor de cómputo, si el dispositivo supera las comprobaciones estáticas y cuántas capas son aptas y por qué las demás no. Las capas INT4 siempre se decodifican, porque INT4 no tiene ruta de cómputo nativa. El informe solo indica aptitud. La validación del primer uso aún puede rechazar una capa, y solo los mensajes en tiempo de ejecución confirman que se ejecutó código nativo. Consulta [NVFP4 Compute](/configuration/optimization/nvfp4-compute/#first-use-and-fallback) e [INT8 Compute](/configuration/optimization/int8-compute/#turning-it-on).
 
 ## Almacenamiento heredado en otros cargadores
 

@@ -1,12 +1,12 @@
 ---
 title: FP8 Compute
 description: In FP8 veröffentlichte Checkpoints auf den FP8-Tensor-Cores von GPUs der RTX-40-Serie und neuer ausführen, und was das für reproduzierbare Bilder bedeutet.
-lastUpdated: 2026-10-26
+lastUpdated: 2026-12-23
 sidebar:
   order: 7
 ---
 
-Die per Modell gewählte [Weight Storage](/configuration/optimization/fp8-storage/) bestimmt die installierte Darstellung. `fp8_compute` ist eine separate globale Einstellung, standardmäßig `false`, die FP8-Matmul für geeignete FP8-Gewichte anfordert, die der Loader bereits beibehält. Sie konvertiert keine dichten Gewichte und bestimmt nicht, was ein Loader beibehält.
+Die per Modell gewählte [Weight Storage](/configuration/optimization/fp8-storage/) bestimmt die installierte Darstellung. `fp8_compute` ist eine separate globale Einstellung, standardmäßig `false`, die FP8-Matmul für geeignete FP8-Gewichte anfordert, die der Loader bereits beibehält. Sie konvertiert keine dichten Gewichte. Bei Loadern mit der Weight-Storage-Auswahl bestimmt sie auch nicht, was beibehalten wird; bei anderen FP8-Loadern entscheidet sie zusätzlich, ob ein veröffentlichter FP8-Checkpoint gepackt bleibt, siehe [Checkpoints, die bereits FP8 sind](/configuration/optimization/fp8-storage/#checkpoints-that-are-already-fp8).
 
 Sie gilt für unterstützte veröffentlichte FP8-Schichten und geeignete Gewichte in skalierter FP8-Darstellung. Ist die Einstellung aus, werden beibehaltene FP8-Gewichte dekodiert ausgeführt. Ist sie an, können qualifizierte Schichten auf FP8-Tensor-Cores laufen. Die int8-Builds von ComfyUI haben ein eigenes Gegenstück,
 [int8 Compute](/configuration/optimization/int8-compute/).
@@ -22,7 +22,7 @@ Sie gilt für unterstützte veröffentlichte FP8-Schichten und geeignete Gewicht
 InvokeAI prüft die Karte beim ersten Bedarf, indem es eine kleine FP8-Matrixmultiplikation ausführt, statt sich nach dem
 Namen der Karte zu richten. So nimmt eine Karte, die das nicht kann, stillschweigend den normalen Weg, statt mitten in einer
 Generierung fehlzuschlagen. Intel-GPUs, Apple Silicon und die CPU nehmen immer den normalen Weg. Schichten, deren Eingabe- oder Ausgabegröße nicht
-durch 16 teilbar ist, nehmen ihn ebenfalls.
+durch 16 teilbar ist, nehmen ihn ebenfalls. Die Prüfung läuft einmal pro Gerät und das Ergebnis wird zwischengespeichert. Bei Loadern ohne die Weight-Storage-Auswahl läuft sie während des Modell-Ladevorgangs, und eine Prüfung, die nicht ausgeführt werden konnte, wird beim nächsten Laden wiederholt. Bei Loadern mit der Auswahl läuft sie erstmals beim ersten FP8-Schichtaufruf und kann diese erste Nutzung verzögern.
 
 ## Einschalten
 
@@ -33,7 +33,9 @@ fp8_compute: true
 ```
 
 Die Ladezeile des Modells meldet dann die Schichten, die es für die Tensor-Cores beibehalten hat, zum Beispiel
-`Ideogram 4: kept 208 layer(s) in fp8 (scaled fp8 checkpoint, kept for fp8_compute, on the fp8 tensor cores)`.
+`Ideogram 4: kept 208 layer(s) in fp8 (scaled fp8 checkpoint, kept for fp8_compute, so eligible layers can run on the fp8 tensor cores)`.
+
+Hält stattdessen das Legacy-FP8-Storage die Gewichte, lautet der Grund `FP8 Storage, dequantized per forward`. Ist keiner der beiden Schalter an, gibt es keine solche Zeile: Die Gewichte werden beim Laden in den Compute-Dtype gefaltet. Loader mit der Weight-Storage-Auswahl nennen den Grund als `<choice> selection preserved published FP8 storage; fp8_compute selects execution independently`. FP8-Ladevorgänge protokollieren keinen eigenen Compute-Bericht; siehe [Das Lade-Log lesen](/configuration/optimization/fp8-storage/#reading-the-load-log).
 
 :::danger[Derselbe Seed reproduziert nur dann dasselbe Bild, wenn das Modell vollständig im VRAM liegt]
 FP8-Berechnungen finden nur für die Teile des Modells statt, die sich auf der GPU befinden. Alles, was noch im System-RAM liegt, nimmt
@@ -57,13 +59,15 @@ in FP8 quantisiert werden.
 Die Aktivierungsnormalisierung für FP8-Matmul verarbeitet FP16- und BF16-Eingaben jetzt bis zur Skalierung und Begrenzung in FP32. Ergebnisse mit
 plain und skaliertem FP8 können sich daher bei gleichem Seed im Vergleich zu früheren InvokeAI-Versionen ändern, besonders bei sehr kleinen Aktivierungen.
 
-Leistungs- und Reproduzierbarkeitswerte auf dieser Seite beziehen sich auf die jeweils genannten Hardware- und Modellfälle. Sie sind keine Garantie für andere GPUs, Treiber, PyTorch-Builds, Modelle oder Batch-Größen.
+Aktivierungsskalen umfassen die gesamte logische Eingabe, daher können andere Elemente eines Batches das Ergebnis eines Beispiels verändern. Kalibrierte Skalen passen sich nicht an LoRAs an und können Werte abschneiden. Siehe [Weight Storage](/configuration/optimization/fp8-storage/) und [Skalen, Adapter und Batches](/configuration/optimization/nvfp4-compute/#scales-adapters-and-batches).
+
+Leistungs- und Reproduzierbarkeitswerte auf dieser Seite beziehen sich auf die jeweils genannten Hardware- und Modellfälle. Sie sind keine Garantie für andere GPUs, Treiber, PyTorch-Builds, Modelle oder Batch-Größen. FP8-Compute mit einer gespeicherten skalierten FP8-Kopie von Krea-2 Turbo auf einer GB10 war im einen gemessenen Fall langsamer als BF16; siehe [Gemessene Konfigurationen](/configuration/optimization/fp8-storage/#measured-configurations).
 
 ## Wenn das Modell volle Präzision verlangt
 
 Manche FP8-Checkpoints markieren Schichten, die keine FP8-Berechnung verwenden sollen (`full_precision_matrix_mult`). InvokeAI folgt diesen
 Markierungen standardmäßig, sodass diese Schichten auf dem langsameren Weg laufen; bei einem Modell, das viele Schichten markiert, kann das den größten Teil der
-Beschleunigung aufzehren.
+Beschleunigung aufzehren. Die Einstellung ist standardmäßig `true` und betrifft nur FP8. INT8 und NVFP4 lassen eine mit `full_precision_matrix_mult` markierte Schicht immer auf dem dekodierten Weg.
 
 ```yaml
 fp8_compute_full_precision_hints: false

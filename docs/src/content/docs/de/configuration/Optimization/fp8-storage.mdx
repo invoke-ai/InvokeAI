@@ -1,7 +1,7 @@
 ---
 title: Gewichtsspeicherung
 description: Legen Sie fest, wie unterstützte Modellgewichte beim Laden gespeichert oder konvertiert werden.
-lastUpdated: 2026-12-20
+lastUpdated: 2026-12-23
 sidebar:
   order: 3
 ---
@@ -23,7 +23,7 @@ Bei geeigneten Ladevorgängen mit BF16-Ausgangsgewichten und BF16-Rechengenauigk
 
 Für **INT8** kann InvokeAI BF16-Gewichte auch mit den beiden oben aufgeführten Konfigurationen auf der GPU konvertieren. Für Windows N1X ist Treiber 621.47 erforderlich, für Linux GB10 Treiber 580.178.04. Bei BF16-Berechnung, vollständiger FP32-cuBLAS-Präzision und unterstützten Dimensionen aller geeigneten Schichten erfolgt die Konvertierung automatisch. Beide Konfigurationen wurden mit LTX-2.5 Dev getestet.
 
-Wenn GPU-Konvertierung nicht verfügbar ist oder das Staging nicht in den Speicher passt, verwendet InvokeAI die CPU, sofern der CPU-Plan in den Speicher passt. Bei INT8 gilt diese Entscheidung für das gesamte Modell. Ein Fehler während der Konvertierung bricht das Laden ab. Diese Speicheroptionen aktivieren weder FP8- noch INT8-Berechnung. **Save quantized copy** läuft weiterhin auf der CPU.
+Wenn GPU-Konvertierung nicht verfügbar ist oder das Staging nicht in den Speicher passt, verwendet InvokeAI die CPU, sofern der CPU-Plan in den Speicher passt. Bei INT8 gilt diese Entscheidung für das gesamte Modell. Ein Fehler während der Konvertierung bricht das Laden ab. Diese Speicheroptionen aktivieren weder FP8-, INT8- noch NVFP4-Berechnung. **Save quantized copy** läuft weiterhin auf der CPU.
 
 **Weight storage für BF16-Modelle.** Probiere bei LTX-2.5 Dev und Distilled die Konvertierung geeigneter BF16-Transformerschichten beim Laden zuerst aus, um Speicherbedarf und Ausgabequalität zu prüfen. Für geeignete Modelle von Krea-2, Z-Image und LTX-2.5 erstellt [**Save quantized copy**](/users-guide/models/introduction/#save-a-quantized-copy) eine wiederverwendbare Datei in FP8 (scaled), INT8 oder NVFP4. Bei LTX-2.5 wird ein unabhängiger Transformer als Einzeldatei gespeichert, der Dev oder Distilled beibehält. Komponenten werden nicht gespeichert. Für wiederholte Nutzung wähle eine kompatible gespeicherte Datei und lasse **Weight Storage** auf **Default**. Die Speicherung ist unabhängig von nativer Berechnung. **FP8 (legacy)** ist nur eine Ladeoption und lässt sich nicht als quantisierte Kopie speichern.
 
@@ -44,15 +44,41 @@ MXFP8 und andere nicht unterstützte Checkpoint-Layouts behalten die bisherige B
 
 Bei migrierten Loadern behält **Default unterstützte veröffentlichte FP8-Gewichte und ihre Checkpoint-Skalen** bei. Ist `fp8_compute` deaktiviert, laufen geeignete Schichten pro Forward im dekodierten Pfad. Ist es aktiviert, können qualifizierte geeignete Schichten native FP8-Matmul verwenden. **Dense** erweitert unterstützte veröffentlichte FP8-Gewichte ausdrücklich einmal beim Laden und kann erheblich mehr Speicher benötigen. Die Checkpoint-Datei bleibt unverändert.
 
+Bei Loadern ohne die Auswahl, etwa FLUX, Ideogram 4 und Wan, entscheidet `fp8_compute` auch, was gepackt bleibt. Ein veröffentlichter FP8-Checkpoint bleibt FP8, wenn `fp8_compute` an ist und das Gerät die FP8-Matmul-Prüfung besteht, oder wenn der Legacy-Schalter **FP8 storage** an und unterstützt ist. Ist beides nicht der Fall, faltet InvokeAI die Gewichte beim Laden in den Compute-Dtype, was etwa doppelt so viel Speicher braucht.
+
 FP8 Compute und Storage sind getrennte Optionen. FP8 Compute konvertiert keine dichten Gewichte. Die Legacy-Auswahl `fp8` behält den früheren unskalierten Cast und dessen Ausschlüsse bei und ist kein Synonym für skaliertes `fp8_scaled`. Siehe [FP8 Compute](/configuration/optimization/fp8-compute/) zu Aktivierungen, Speicherresidenz und Reproduzierbarkeit.
 
 ## Abdeckung und Kompatibilität
 
 Eine Auswahl erscheint nur, wenn der Loader die Konvertierung sicher durchführen kann. Dense ist verfügbar, wenn alle betreffenden quantisierten Gewichte sicher dekodiert werden können. Nicht unterstützte Anforderungen schlagen mit einer Erklärung fehl, statt das Modell teilweise zu ändern. Beim Laden von Krea-2 und Z-Image als Einzeldatei gilt die NVFP4-Konvertierung für den Haupt-Transformer. Bei [LTX-2.5](/users-guide/video-generation/ltx-2/) Dev und Distilled gilt die Konvertierung für geeignete BF16-Transformerschichten in einer einzelnen `.safetensors`-Datei oder in einem offiziellen Modellordner mit Transformer. Save quantized copy speichert einen unabhängigen Transformer als Einzeldatei und behält die Variante bei. Diese Konvertierungen gelten nicht für Ordner nur mit Komponenten oder GGUF-Dateien. Text-Encoder und andere Komponenten behalten ihre eigenen Einstellungen. Veröffentlichte INT8- und NVFP4-Builds behalten ihre ursprünglichen Gewichte. Native Compute-Schalter sind getrennt und standardmäßig deaktiviert.
 
-FP8- und NVFP4-Aktivierungsskalierungen können von der gesamten logischen Eingabe abhängen. Wenn sich andere Beispiele im Batch ändern, kann sich das Ergebnis eines unveränderten Beispiels ändern. INT8 skaliert Aktivierungen pro Token. LoRAs werden in der Compute-Präzision angewendet und sind nicht Teil der gepackten Gewichte.
+FP8- und NVFP4-Aktivierungsskalierungen können von der gesamten logischen Eingabe abhängen. Wenn sich andere Beispiele im Batch ändern, kann sich das Ergebnis eines unveränderten Beispiels ändern. INT8 skaliert Aktivierungen pro Token. LoRAs werden in der Compute-Präzision angewendet und sind nicht Teil der gepackten Gewichte. Eine feste Aktivierungsskalierung aus einem Checkpoint passt sich nicht an eine LoRA an, was zu Clipping führen kann; siehe [Skalierungen, Adapter und Batches](/configuration/optimization/nvfp4-compute/#scales-adapters-and-batches).
 
-Beim partiellen Laden kann die FP8-Berechnung davon abhängen, welche Gewichte auf die GPU passen. Die native NVFP4-Berechnung ist für gestreamte und bereits auf der GPU liegende Gewichte gleich. Siehe [FP8 Compute](/configuration/optimization/fp8-compute/), [INT8 Compute](/configuration/optimization/int8-compute/) und [NVFP4 Compute](/configuration/optimization/nvfp4-compute/).
+Um NVFP4-Gewichte gepackt zu halten und in BF16 zu rechnen, lasse `nvfp4_compute: false`.
+
+Beim partiellen Laden hängt der FP8-Rechenpfad davon ab, welche Gewichte auf die GPU passen; FP8-Ergebnisse sind daher nur wiederholbar, wenn das Modell vollständig geladen ist. Die native NVFP4- und die INT8-Berechnung sind für gestreamte und bereits auf der GPU liegende Gewichte gleich. Siehe [FP8 Compute](/configuration/optimization/fp8-compute/), [INT8 Compute](/configuration/optimization/int8-compute/) und [NVFP4 Compute](/configuration/optimization/nvfp4-compute/).
+
+## Gemessene Konfigurationen
+
+Die folgenden Werte stammen aus einzelnen Läufen auf der genannten Hardware und sind keine Zusagen für andere GPUs, Treiber, PyTorch-Builds, Modelle oder Batch-Größen. Natives NVFP4 ist auf die beiden genauen Konfigurationen unter [Native Eignung](/configuration/optimization/nvfp4-compute/#native-eligibility) beschränkt. Diskrete RTX-50-Karten, RTX 4090 und Mehr-GPU-Systeme sind dafür nicht qualifiziert und verwenden dekodierte Gewichte. Vollständige Z-Image-Vergleiche stehen noch aus.
+
+Krea-2 Turbo auf Linux aarch64 mit einer NVIDIA GB10, 1024x1024, 8 Schritte, Batch-Größe 1, Median aus fünf warmen Bildern, die Zeiten enthalten also nicht das Laden, das beim ersten Bild mitläuft. Der Spitzenspeicher ist der gemessene GPU-Prozessspeicher. Jede gespeicherte Kopie lief mit eingeschaltetem eigenem Compute-Schalter.
+
+| Checkpoint | Compute-Schalter | Zeit | Spitzen-GPU-Prozessspeicher |
+| --- | --- | --- | --- |
+| BF16-Original | keiner | 16,86 s | 37,25 GiB |
+| Gespeichertes skaliertes FP8 | `fp8_compute` | 20,66 s | 25,68 GiB |
+| Gespeichertes INT8 | `int8_compute` | 13,59 s | 25,68 GiB |
+| Gespeichertes NVFP4 | `nvfp4_compute` | 12,12 s | 20,50 GiB |
+
+Auf dieser Hardware war die skalierte FP8-Kopie langsamer als BF16, die INT8- und NVFP4-Kopien waren schneller. Alle drei Kopien brauchten weniger Speicher als BF16. Ergebnisse für LTX-2.5 stehen unter [NVFP4 Compute](/configuration/optimization/nvfp4-compute/#measured-results). INT8-Zeiten auf einer RTX 4090 stehen unter [INT8 Compute](/configuration/optimization/int8-compute/).
+
+
+## Das Lade-Log lesen
+
+Ein Ladevorgang protokolliert zwei Arten von Zeilen. Die Speicherzeile sagt, was Invoke installiert hat: was beibehalten, konvertiert oder dekodiert wurde und warum. Zum Beispiel `Krea-2: kept 380 of 400 marked int8/int4 layer(s) packed (int8_tensorwise checkpoint; 0 int4, 380 int8); decoded 20 to bfloat16 (protected module paths).` Bei gepackten NVFP4- und INT8-Schichten enthält die Speicherzeile keine Aussage zur Berechnung.
+
+Für gepackte NVFP4-, INT8- und INT4-Schichten protokolliert ein Kaltstart von der Festplatte oder die Übernahme bereits geladener Gewichte durch eine andere GPU außerdem einen Compute-Bericht (nicht bei einem Cache-Treffer), `<load name>: <sentence>`, einen Satz pro gepacktem Format. Er sagt, was der Compute-Schalter anfordert, ob das Gerät die statischen Prüfungen besteht und wie viele Schichten geeignet sind und warum die übrigen nicht. INT4-Schichten werden immer dekodiert, weil INT4 keinen nativen Compute-Pfad hat. Der Bericht nennt nur die Eignung. Die Prüfung bei der ersten Nutzung kann eine Schicht trotzdem ablehnen, und nur die Laufzeitmeldungen bestätigen, dass nativer Code lief. Siehe [NVFP4 Compute](/configuration/optimization/nvfp4-compute/#first-use-and-fallback) und [INT8 Compute](/configuration/optimization/int8-compute/#turning-it-on).
 
 ## Legacy-Speicherung bei anderen Loadern
 

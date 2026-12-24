@@ -617,7 +617,7 @@
     {
       "category": "CACHE",
       "default": false,
-      "description": "Whether to request FP8 tensor-core matmuls for eligible FP8 weights already retained by the loader. Defaults to false. This changes activation precision and can change images at a fixed seed. Unsupported devices or ineligible layers use the decoded path. Native FP8 requires a successful device matmul check. Partially resident FP8 weights can use different paths depending on residency, so repeatable results require full residency. Does not select weight storage or convert dense weights.",
+      "description": "Whether to request FP8 tensor-core matmuls for eligible published or scaled FP8 weights. Defaults to false. On loaders with the Weight Storage selector (Krea-2 and Z-Image single-file transformers, LTX-2 transformers), the storage choice decides what stays FP8 and this switch only selects how retained weights execute. On other FP8 loaders the switch also decides whether a published FP8 checkpoint stays packed: with it on and a device that passes the matmul check it does; with it off and legacy FP8 Storage off, the weights are folded to the compute dtype at load, which takes about twice the memory. Where the device or layer does not qualify, retained FP8 weights use the decoded path. The device matmul check runs once per device and can delay the first use. Native FP8 changes activation precision and can change images at a fixed seed. Partially resident FP8 weights can use different paths depending on residency, so repeatable results require full residency. Does not convert dense weights or select weight storage.",
       "env_var": "INVOKEAI_FP8_COMPUTE",
       "literal_values": [],
       "name": "fp8_compute",
@@ -628,7 +628,7 @@
     {
       "category": "CACHE",
       "default": true,
-      "description": "Whether to honor checkpoint `full_precision_matrix_mult` hints for FP8 compute. Defaults to true, leaving hinted layers on the decoded path. Set false to ignore those hints and request FP8 matmul for otherwise eligible layers, with possible quality impact. Applies only when `fp8_compute` is enabled.",
+      "description": "Whether to honor checkpoint `full_precision_matrix_mult` hints for FP8 compute. Defaults to true, leaving hinted layers on the decoded path. Set false to ignore those hints and request FP8 matmul for otherwise eligible layers, with possible quality impact. Applies only to FP8 and only when `fp8_compute` is enabled. INT8 and NVFP4 always keep a layer marked `full_precision_matrix_mult` on the decoded path, whatever this setting says.",
       "env_var": "INVOKEAI_FP8_COMPUTE_FULL_PRECISION_HINTS",
       "literal_values": [],
       "name": "fp8_compute_full_precision_hints",
@@ -639,7 +639,7 @@
     {
       "category": "CACHE",
       "default": false,
-      "description": "Whether to request INT8 tensor-core matmuls for eligible rotated ComfyUI `int8_tensorwise` layers. Defaults to false. Requires a supported NVIDIA GPU and Triton. Other devices and ineligible layers use the decoded path. Activation quantization can change images at a fixed seed. First use tunes kernels by layer shape and token-count bucket, which can pause generation; results are cached on disk across restarts. Does not select weight storage or convert dense weights.",
+      "description": "Whether to request INT8 tensor-core matmuls for eligible rotated ComfyUI `int8_tensorwise` layers (convrot, group size 256, not marked `full_precision_matrix_mult`), including rotated INT8 copies saved by Invoke. Defaults to false. Requires an NVIDIA GPU with compute capability 8.0 or newer, Triton and BF16 or FP16 activations. Other devices and ineligible layers use the decoded path. Activation quantization is per token and can change images at a fixed seed. First use tunes kernels by layer shape and token-count bucket, which can pause generation; results are cached on disk across restarts. Does not select weight storage or convert dense weights.",
       "env_var": "INVOKEAI_INT8_COMPUTE",
       "literal_values": [],
       "name": "int8_compute",
@@ -650,7 +650,7 @@
     {
       "category": "CACHE",
       "default": false,
-      "description": "Whether to request native NVFP4 matmuls for eligible NVFP4 layers already installed by the loader. Defaults to false. Requires a qualified NVIDIA Blackwell device and PyTorch NVFP4 scaled-mm support. The setting falls back automatically to decoded BF16/FP16 execution on unsupported devices. Quantized arithmetic can change images at a fixed seed. Activation scaling spans the logical batch. Does not select weight storage or convert dense weights.",
+      "description": "Whether to request native NVFP4 matmuls for eligible NVFP4 layers already installed by the loader. Defaults to false. Only BF16 inference on the default CUDA stream with one visible GPU qualifies, on Linux aarch64 with NVIDIA GB10 or Windows ARM64 with NVIDIA RTX Spark N1X, each with its tested PyTorch build and driver. Other devices, unsupported layers and layers marked `full_precision_matrix_mult` use decoded BF16/FP16 weights. Quantized arithmetic can change images at a fixed seed. Activation scaling spans the logical batch. First use runs a device check and validates the first result for each new shape, and optional Triton compilation can add to that, which can pause generation. Does not select weight storage or convert dense weights.",
       "env_var": "INVOKEAI_NVFP4_COMPUTE",
       "literal_values": [],
       "name": "nvfp4_compute",
