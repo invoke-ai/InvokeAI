@@ -18,7 +18,7 @@ VAE_RATE = 16000
 
 def _vocoder(hop_length: int = 80, out_channels: int = 2) -> SimpleNamespace:
     """A vocoder whose filters carry recognisable values, as a checkpoint-loaded one would."""
-    from diffusers.pipelines.ltx2.vocoder import MelSTFT
+    from diffusers.models.autoencoders.vocoder_ltx2 import MelSTFT
 
     mel_stft = MelSTFT(
         filter_length=FILTER_LENGTH, hop_length=hop_length, window_length=FILTER_LENGTH, num_mel_channels=MEL_CHANNELS
@@ -68,7 +68,7 @@ class _AudioVaeStub:
 def test_a_rebuilt_mel_transform_carries_the_checkpoints_filters_rather_than_zeros() -> None:
     """Both bases are persistent buffers a checkpoint fills; a fresh module registers them as
     zeros, which emits the log floor for every input. Re-striding must copy, not reconstruct."""
-    from diffusers.pipelines.ltx2.vocoder import MelSTFT
+    from diffusers.models.autoencoders.vocoder_ltx2 import MelSTFT
 
     source = _vocoder(hop_length=320)
     fresh = MelSTFT(

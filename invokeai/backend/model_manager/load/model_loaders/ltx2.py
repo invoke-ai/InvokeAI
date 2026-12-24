@@ -289,7 +289,7 @@ class _LTX2ComponentLoading:
         )
 
     def _load_vocoder(self, path: Path) -> AnyModel:
-        from diffusers.pipelines.ltx2.vocoder import LTX2VocoderWithBWE
+        from diffusers import LTX2VocoderWithBWE
 
         # fp32 for the same reason as the audio VAE. The anti-aliasing resampler filter is a
         # non-persistent buffer the constructor computes; buffers are real even under the meta
