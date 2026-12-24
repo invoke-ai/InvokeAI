@@ -1,11 +1,33 @@
 ---
 title: MiniMax H3
-lastUpdated: 2026-09-29
+lastUpdated: 2026-11-24
 alsoListedIn:
   - users-guide/models/local-models
 sidebar:
    order: 2
 ---
+
+import { Image } from 'astro:assets';
+import hostedGallery from '../assets/minimax-h3-api-gallery.png';
+
+## Generar con la API alojada
+
+Con tu cuenta de MiniMax puedes generar clips en la pestaña **Video** sin instalar los pesos de H3.
+
+1. En **Model Manager → API Keys**, elige la región donde se emitió tu clave de MiniMax, introdúcela y guárdala. En instalaciones compartidas, pide al administrador que configure el proveedor. El servidor envía el prompt y las imágenes elegidas a esa región.
+2. En **Video**, selecciona la API de MiniMax y elige un modelo. Ambas regiones ofrecen H3, Highspeed, Lite y Max. El servicio internacional también ofrece Max-Turbo, MG y NC. El panel muestra las resoluciones y duraciones disponibles.
+3. Escribe el prompt y elige la duración, la resolución y el sonido. Selecciona en la galería el fotograma inicial o final, o hasta nueve imágenes en el modo de referencia. Son dos modos independientes.
+4. Elige el tablero de destino e inicia la generación. Invoke pone la solicitud en cola y guarda el resultado en la galería, donde podrás reproducirlo incluso después de que caduque el enlace de descarga.
+
+<Image src={hostedGallery} alt="La pestaña Video con MiniMax H3-Lite seleccionado y un clip de un barco de papel abierto desde la bandeja de entrada del proyecto." />
+
+Mientras Invoke espera a MiniMax, la tarea ocupa una plaza de generación del servidor. Si solo hay una, las demás tareas quedan en cola.
+
+Cada solicitud puede generar cargos. Cancelar en Invoke interrumpe la espera. MiniMax puede completar y cobrar una tarea ya enviada. Si se corta la conexión al enviar la solicitud, comprueba el historial de MiniMax antes de repetirla.
+
+Consulta las opciones actuales en la [referencia de la API internacional](https://platform.minimax.io/docs/api-reference/video-generation-v2-create) o en la [referencia de la API para China continental](https://platform.minimax.cn/docs/api-reference/video-generation-v2-create).
+
+## Generar con pesos locales
 
 MiniMax H3 crea videos de alta calidad con sonido a una velocidad fija
 de 24 fps y una duración de hasta ~15s. La variante FL2VA admite prompts

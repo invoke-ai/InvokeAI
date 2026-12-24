@@ -1717,6 +1717,26 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
         }
       }
 
+      if (method === 'GET' && path === '/api/v1/app/external_providers/status') {
+        return json(
+          200,
+          [...state.externalProviders.values()].map((config) => ({
+            provider_id: config.provider_id,
+            configured: config.api_key_configured,
+            message: null,
+            ...(config.provider_id === 'minimax'
+              ? {
+                  region:
+                    !config.base_url || config.base_url === 'https://api.minimax.io'
+                      ? 'global'
+                      : config.base_url === 'https://api.minimax.cn'
+                        ? 'cn'
+                        : null,
+                }
+              : {}),
+          }))
+        );
+      }
       if (method === 'GET' && path === '/api/v1/app/external_providers/config') {
         return json(200, [...state.externalProviders.values()].map(clone));
       }

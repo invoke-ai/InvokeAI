@@ -11,13 +11,15 @@ import {
 } from '@features/generation/settings';
 import { SEED_MAX } from '@platform/core/seed';
 
-import type { VideoWidgetValues } from './types';
+import type { HostedH3Status, VideoWidgetValues } from './types';
 
 import { normalizeVideoWidgetValues } from './settings';
 import {
   getAcceleratorLoraChangeResult,
   getAcceleratorToggleResult,
   getEffectiveVideoModel,
+  getHostedH3InputIssue,
+  getHostedH3ProviderIssue,
   getDefaultVideoSettings,
   getVideoComponentSectionPolicy,
   getVideoIssueSections,
@@ -48,6 +50,9 @@ export const syncVideoWidgetValuesWithModels = (
   values: VideoWidgetValues,
   models: readonly ModelConfig[]
 ): VideoWidgetValues => {
+  if (values.hostedH3) {
+    return values;
+  }
   // Promote only installed H3 checkpoint overrides before other reconciliation; retain the old Diffusers main as
   // components and drop invalid overrides without evicting it.
   if (values.model?.base === 'minimax-h3' && values.model.format === 'diffusers' && values.h3TransformerModel) {
@@ -267,6 +272,10 @@ export const getVideoWidgetValidationIssues = (
   values: VideoWidgetValues,
   models?: readonly ModelConfig[]
 ): VideoValidationIssue[] => {
+  if (values.hostedH3) {
+    const message = getHostedH3InputIssue(values, values.hostedH3);
+    return message ? [{ fields: [], message }] : [];
+  }
   // The model picker fixes it, and it sits in no section.
   if (!values.model) {
     return [{ fields: [], message: 'Video needs a Wan 2.2, MiniMax H3 or LTX-2 main model.' }];
@@ -306,8 +315,16 @@ export const getVideoWidgetValidationReasons = (values: VideoWidgetValues, model
   getVideoWidgetValidationIssues(values, models).map((issue) => issue.message);
 
 /** Invoke's reasons for stored values, judged as resolved; without a model list, as stored, the way Generate is. */
-export const getVideoReadinessReasons = (storedValues: unknown, models: readonly ModelConfig[] | undefined): string[] =>
-  getVideoWidgetValidationReasons(resolveVideoWidgetValues(storedValues, models), models);
+export const getVideoReadinessReasons = (
+  storedValues: unknown,
+  models: readonly ModelConfig[] | undefined,
+  miniMaxStatus?: HostedH3Status | null
+): string[] => {
+  const values = resolveVideoWidgetValues(storedValues, models);
+  const providerIssue = values.hostedH3 && getHostedH3ProviderIssue(values.hostedH3, miniMaxStatus);
+  const reasons = getVideoWidgetValidationReasons(values, models);
+  return providerIssue ? [providerIssue, ...reasons] : reasons;
+};
 
 export const resolveVideoSeed = (values: Pick<VideoWidgetValues, 'seed' | 'seedMode'>): number =>
   values.seedMode === 'random' ? Math.floor(Math.random() * SEED_MAX) : values.seed;

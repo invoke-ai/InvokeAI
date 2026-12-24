@@ -1,11 +1,33 @@
 ---
 title: MiniMax H3
-lastUpdated: 2026-09-29
+lastUpdated: 2026-11-24
 alsoListedIn:
   - users-guide/models/local-models
 sidebar:
    order: 2
 ---
+
+import { Image } from 'astro:assets';
+import hostedGallery from '../assets/minimax-h3-api-gallery.png';
+
+## Videos mit der gehosteten API erzeugen
+
+Mit einem MiniMax-Konto kannst du im Tab **Video** Clips ohne lokale H3-Modellgewichte erzeugen.
+
+1. Wähle in **Model Manager → API Keys** die Region deines MiniMax-Schlüssels aus und speichere den Schlüssel. Bei einer gemeinsam genutzten Installation übernimmt das der Administrator. Text und ausgewählte Bilder werden an diese Region übermittelt.
+2. Wähle unter **Video** die MiniMax-API und ein Modell. Beide Regionen bieten H3, Highspeed, Lite und Max an, der internationale Dienst zusätzlich Max-Turbo, MG und NC. Das Panel zeigt die verfügbaren Auflösungen und Laufzeiten.
+3. Gib einen Prompt ein und wähle Dauer, Auflösung und Ton. Verwende aus der Galerie ein Start- oder Endbild oder im Referenzmodus bis zu neun Bilder. Die beiden Modi sind getrennt.
+4. Wähle das Zielboard und starte die Generierung. Invoke stellt den Auftrag in die Warteschlange und speichert das Ergebnis in der Galerie. Dort bleibt es auch nach Ablauf des Downloadlinks abspielbar.
+
+<Image src={hostedGallery} alt="Der Tab Video mit MiniMax H3-Lite und einem Clip eines Papierboots aus dem Projekteingang." />
+
+Während Invoke auf MiniMax wartet, belegt der Auftrag einen Generierungsplatz auf dem Server. Bei nur einem Platz müssen andere Aufträge warten.
+
+Für jede Anfrage können Kosten anfallen. Ein Abbruch in Invoke beendet das Warten. MiniMax kann einen bereits eingereichten Auftrag trotzdem abschließen und berechnen. Prüfe bei einem Verbindungsabbruch vor dem erneuten Senden den Auftragsverlauf bei MiniMax.
+
+Aktuelle Modelloptionen findest du in der [internationalen API-Referenz](https://platform.minimax.io/docs/api-reference/video-generation-v2-create) oder in der [API-Referenz für Festlandchina](https://platform.minimax.cn/docs/api-reference/video-generation-v2-create).
+
+## Videos mit lokalen Modellgewichten erzeugen
 
 MiniMax H3 erstellt hochwertige Videos mit Ton bei einer festen Bildrate
 von 24 fps und einer Dauer von bis zu ~15 s. Die Variante FL2VA unterstützt reines

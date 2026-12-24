@@ -31,7 +31,7 @@ import {
   sanitizeBatchCount,
 } from '@features/generation/settings';
 import { getUpscaleReadinessReasons, readsUpscalePrompt } from '@features/upscale';
-import { getVideoReadinessReasons, normalizeVideoWidgetValues } from '@features/video';
+import { getVideoReadinessReasons, normalizeVideoWidgetValues, type HostedH3Status } from '@features/video';
 import { getProjectGraphReadiness } from '@features/workflow/graph';
 import { getInvocationTemplatesSnapshot } from '@features/workflow/react';
 import { localizeWorkflowReadinessReason, type WorkflowFieldContext } from '@features/workflow/utility';
@@ -358,7 +358,8 @@ export const resolveInvocationRoute = (
   route: InvocationRoute = project.invocation,
   models?: readonly ModelConfig[],
   workflowDocument?: ProjectGraphState,
-  templates?: Readonly<InvocationTemplatesSnapshot>
+  templates?: Readonly<InvocationTemplatesSnapshot>,
+  miniMaxStatus?: HostedH3Status | null
 ): ResolvedInvocationRoute =>
   resolveInvocationRouteInput(
     workflowDocument
@@ -368,7 +369,8 @@ export const resolveInvocationRoute = (
     mode,
     route,
     models,
-    templates
+    templates,
+    miniMaxStatus
   );
 
 export const resolveInvocationRouteInput = (
@@ -377,7 +379,8 @@ export const resolveInvocationRouteInput = (
   mode: InvocationMode = 'global',
   route: InvocationRoute = input.invocation,
   models?: readonly ModelConfig[],
-  templates?: Readonly<InvocationTemplatesSnapshot>
+  templates?: Readonly<InvocationTemplatesSnapshot>,
+  miniMaxStatus?: HostedH3Status | null
 ): ResolvedInvocationRoute => {
   const sourceId = route.sourceId;
   const destination = route.destination;
@@ -406,8 +409,12 @@ export const resolveInvocationRouteInput = (
     validationReasons.push(...getUpscaleReadinessReasons(input.upscaleValues, models));
   }
 
+  let expectedMiniMaxRegion: NonNullable<HostedH3Status['region']> | undefined;
   if (sourceId === 'video') {
-    validationReasons.push(...getVideoReadinessReasons(input.videoValues, models));
+    if (input.videoValues.hostedH3) {
+      expectedMiniMaxRegion = miniMaxStatus?.region ?? undefined;
+    }
+    validationReasons.push(...getVideoReadinessReasons(input.videoValues, models, miniMaxStatus));
   }
 
   if (sourceId === 'canvas') {
@@ -457,6 +464,7 @@ export const resolveInvocationRouteInput = (
     mode,
     sourceId,
     sourceValid,
+    ...(expectedMiniMaxRegion ? { expectedMiniMaxRegion } : {}),
     validationMessage: validationReasons[0],
     validationReasons,
     ...(projectGraphReadiness?.batch ? { workflowBatch: projectGraphReadiness.batch } : {}),

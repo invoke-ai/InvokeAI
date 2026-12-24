@@ -2,6 +2,7 @@ import type { ModelConfig } from '@features/models';
 import type { AccountScope } from '@platform/state/accountLifecycle';
 
 import { flushGenerateDrafts } from '@features/generation/react';
+import { getMiniMaxStatus } from '@features/models';
 import { isNamedAutoBoard } from '@features/workflow/utility';
 import {
   assertAccountScopeCurrent,
@@ -101,7 +102,10 @@ export const submitActiveInvocation = async (
     { hasAutoBoard: isNamedAutoBoard(getCachedAutoBoardId(snapshot)) },
     sourceId ? 'dialog' : 'global',
     invocation,
-    models
+    models,
+    undefined,
+    undefined,
+    invocation.sourceId === 'video' ? getMiniMaxStatus() : undefined
   );
 
   if (!isInvocationRouteValid(route) || snapshot.backendConnection.status !== 'connected') {
