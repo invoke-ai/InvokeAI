@@ -1509,7 +1509,14 @@ describe('generation regions', () => {
     // The same words keep the claim; other words publish a new one in its place.
     await show({ ...generation });
     expect(claims).toBe(1);
-    await show({ ...generation, videoValues: { ...generation.videoValues!, batchCount: 2 } });
+    // The run saved the panel's values on the region, so its own batch count now names its Generate.
+    const region = doc().regions.find((candidate) => candidate.id === regionId)!;
+    expect(region.settings).toMatchObject({ batchCount: 1 });
+    await act(() =>
+      store.edit((current) =>
+        setRegionSettings(current, regionId, { ...(region.settings as object), batchCount: 2 }, region.prompt)
+      )
+    );
     expect(claims).toBe(2);
     expect((claim as Claim | null)?.description).toContain('Generate 2 video takes');
 
