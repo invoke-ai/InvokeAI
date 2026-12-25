@@ -767,16 +767,17 @@ describe('Canvas hotkey registration lifetime', () => {
 });
 
 describe('Canvas spline context menu', () => {
-  const renderSpline = async (selectPath = true) => {
+  const renderSpline = async (selectPath = true, closed = false) => {
     const layer = createVectorLayer({ id: 'vector', name: 'Guides' });
     layer.paths = [
       {
         id: 'selected-path',
         name: null,
-        isClosed: false,
+        isClosed: closed,
         points: [
           { anchor: { x: 300, y: 300 }, inHandle: null, outHandle: null, type: 'corner' },
           { anchor: { x: 400, y: 300 }, inHandle: null, outHandle: null, type: 'corner' },
+          ...(closed ? [{ anchor: { x: 400, y: 380 }, inHandle: null, outHandle: null, type: 'corner' as const }] : []),
         ],
       },
       {
@@ -792,6 +793,7 @@ describe('Canvas spline context menu', () => {
     await renderView('completed', {
       selectedLayer: layer,
       staged: false,
+      domRaster: closed,
     });
     await act(() => {
       harness.engine!.tools.setTool('spline');
@@ -804,6 +806,29 @@ describe('Canvas spline context menu', () => {
     owner.focus();
     return { engine: harness.engine!, owner };
   };
+
+  it('creates a Canvas selection from the closed path menu', async () => {
+    const { engine } = await renderSpline(true, true);
+    await act(() => userEvent.keyboard('{Shift>}{F10}{/Shift}'));
+    await act(() => page.getByRole('menuitem', { name: 'Create selection', exact: true }).click());
+    expect(engine.selection.getSelectionBounds()).toEqual({ x: 300, y: 300, width: 100, height: 80 });
+    expect(engine.interaction.get('vectorEditSession')?.paths).toHaveLength(2);
+  });
+
+  it('creates an undoable inpaint mask from the closed path menu', async () => {
+    const { engine } = await renderSpline(true, true);
+    await act(() => userEvent.keyboard('{Shift>}{F10}{/Shift}'));
+    await act(() => page.getByRole('menuitem', { name: 'Create mask', exact: true }).click());
+    const document = () => engine.document.getDocument()!;
+    const masks = () => document().stacks.inpaint_mask;
+    await expect.poll(() => masks().length).toBe(1);
+    expect(masks()[0]).toMatchObject({ type: 'inpaint_mask', name: 'Guides Mask' });
+    expect(document().selectedLayerId).toBe(masks()[0]?.id);
+    expect(document().stacks.vector).toHaveLength(1);
+    await act(() => engine.history.undo());
+    expect(masks()).toEqual([]);
+    expect(document().selectedLayerId).toBe('vector');
+  });
 
   it.each(['{Shift>}{F10}{/Shift}', '{ContextMenu}'])(
     'opens the active path away from the corner with %s and executes an action with keys',

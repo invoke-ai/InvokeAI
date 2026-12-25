@@ -3,7 +3,15 @@ import type { CanvasEngineHandle } from '@workbench/canvas-operations/react';
 import { Menu, Portal } from '@chakra-ui/react';
 import { MenuActionItem, MenuContent } from '@platform/ui/Menu';
 import { useNotify } from '@workbench/useNotify';
-import { CopyIcon, PaintBucketIcon, ScanIcon, SquareArrowOutUpRightIcon, Trash2Icon, WavesIcon } from 'lucide-react';
+import {
+  CopyIcon,
+  PaintBucketIcon,
+  ScanIcon,
+  SquareArrowOutUpRightIcon,
+  SquareDashedIcon,
+  Trash2Icon,
+  WavesIcon,
+} from 'lucide-react';
 import { useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -49,6 +57,9 @@ export const VectorPathContextMenu = ({
     return null;
   }
   const api = engine.layers.vectorEdit;
+  const canFillPath = session.paths.some(
+    ({ id, isClosed, points }) => id === target.pathId && isClosed && points.length >= 3
+  );
   const label = (key: string) => t(`widgets.layers.vector.${key}`);
   const run = (action: () => void) => () => {
     const live = engine.interaction.get('vectorEditSession');
@@ -88,12 +99,31 @@ export const VectorPathContextMenu = ({
                 value="fill-path"
                 icon={PaintBucketIcon}
                 label={label('fillPath')}
-                disabled={
-                  !session.paths.some((path) => path.id === target.pathId && path.isClosed && path.points.length >= 3)
-                }
+                disabled={!canFillPath}
                 onSelect={run(async () => {
                   const errorKey = vectorTraceErrorKey(
                     await engine.layers.fillVectorPath(target.layerId, target.pathId)
+                  );
+                  if (errorKey) {
+                    notify.error(label(errorKey));
+                  }
+                })}
+              />
+              <MenuActionItem
+                value="create-selection"
+                icon={SquareDashedIcon}
+                label={label('createSelectionFromPath')}
+                disabled={!canFillPath}
+                onSelect={run(api.createSelectionFromPath)}
+              />
+              <MenuActionItem
+                value="create-mask"
+                icon={PaintBucketIcon}
+                label={label('createMaskFromPath')}
+                disabled={!canFillPath}
+                onSelect={run(async () => {
+                  const errorKey = vectorTraceErrorKey(
+                    await engine.layers.createMaskFromVectorPath(target.layerId, target.pathId)
                   );
                   if (errorKey) {
                     notify.error(label(errorKey));

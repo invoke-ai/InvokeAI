@@ -681,6 +681,7 @@ export interface CanvasVectorEditCapability {
   createLayer(input: { id: string; name?: string }): CanvasVectorLayerContract | null;
   transformPath(): void;
   extractPath(): void;
+  createSelectionFromPath(): void;
   targetContextMenu(screenPoint: Vec2): boolean;
   deletePath(): void;
   nudge(dx: number, dy: number): void;
@@ -718,6 +719,7 @@ export interface CanvasEngineLayerCapability extends CanvasLayerCapability {
   traceVectorLayer(layerId: string, pathId?: string): Promise<VectorTraceResult>;
   traceFillVectorLayer(layerId: string): Promise<VectorTraceResult>;
   fillVectorPath(layerId: string, pathId: string): Promise<VectorTraceResult>;
+  createMaskFromVectorPath(layerId: string, pathId: string): Promise<VectorTraceResult>;
   cancelVectorTrace(): void;
   readonly vectorEdit: CanvasVectorEditCapability;
   applyTransform(): void;

@@ -3019,7 +3019,7 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
     requestColorSample: () => colorSamples.requestSample(),
     setColorSampleRouter: (router) => colorSamples.setRouter(router),
   };
-  const runVectorTrace = async (layerId: string, mode: 'trace' | 'fill' | 'appearance', pathId?: string) => {
+  const runVectorTrace = async (layerId: string, mode: 'trace' | 'fill' | 'appearance' | 'mask', pathId?: string) => {
     vectorTraceAbort?.abort();
     const controller = new AbortController();
     vectorTraceAbort = controller;
@@ -3033,11 +3033,12 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
         layerId,
         pathId,
         appearance: mode === 'appearance',
-        fillOnly: mode === 'fill',
+        fillOnly: mode === 'fill' || mode === 'mask',
+        asMask: mode === 'mask',
         ctx: mutationContext,
         backend,
         id: createLayerId(),
-        anchor: captureInsertionAnchor('raster', null),
+        anchor: captureInsertionAnchor(mode === 'mask' ? 'inpaint_mask' : 'raster', null),
         signal: controller.signal,
         isCurrent: () => !disposed && mirror.getDocument() === document,
       });
@@ -3051,6 +3052,7 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
     ...layerController.layers,
     traceVectorLayer: (layerId, pathId) => runVectorTrace(layerId, 'trace', pathId),
     fillVectorPath: (layerId, pathId) => runVectorTrace(layerId, 'fill', pathId),
+    createMaskFromVectorPath: (layerId, pathId) => runVectorTrace(layerId, 'mask', pathId),
     traceFillVectorLayer: (layerId) => runVectorTrace(layerId, 'appearance'),
     cancelVectorTrace: () => vectorTraceAbort?.abort(),
     vectorEdit: {
@@ -3083,6 +3085,7 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
         }
       },
       extractPath: () => vectorRuntime.editor.extractPath(),
+      createSelectionFromPath: () => vectorRuntime.editor.createSelectionFromPath(toolContext),
       transformPath: () => vectorRuntime.editor.transformPath(),
       split: () => vectorRuntime.editor.split(),
       join: () => vectorRuntime.editor.join(),

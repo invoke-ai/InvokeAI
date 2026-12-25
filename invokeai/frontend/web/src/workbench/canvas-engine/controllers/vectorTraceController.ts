@@ -5,6 +5,12 @@ import type { RasterBackend } from '@workbench/canvas-engine/render/raster';
 import type { Rect, Vec2 } from '@workbench/canvas-engine/types';
 
 import { lookupDocumentLeaf } from '@workbench/canvas-engine/document-model/documentModel';
+import { getDocumentLeaves } from '@workbench/canvas-engine/document/documentIndex';
+import {
+  advanceMaskFillColors,
+  DEFAULT_INPAINT_MASK_FILL,
+  nextMaskFillColor,
+} from '@workbench/canvas-engine/document/layerFactories';
 import { approximateBezierPath, transformBezierPath } from '@workbench/canvas-engine/math/bezierPath';
 import { expand, getBezierPathBounds, polygonBounds, roundOut, union } from '@workbench/canvas-engine/math/rect';
 import {
@@ -14,7 +20,7 @@ import {
 } from '@workbench/canvas-engine/math/vectorFillRegions';
 import {
   buildTaperedTracePath,
-  buildTraceLinePath,
+  buildBezierPath2D,
   sampleTaperedTrace,
 } from '@workbench/canvas-engine/math/vectorTrace';
 
@@ -28,6 +34,7 @@ type Options = {
   pathId?: string;
   appearance?: boolean;
   fillOnly?: boolean;
+  asMask?: boolean;
   ctx: CanvasMutationContext;
   backend: RasterBackend;
   id: string;
@@ -97,6 +104,9 @@ export const traceVectorLayer = async (o: Options): Promise<VectorTraceResult> =
         continue;
       }
       const path = transformBezierPath(source, leaf.worldTransform);
+      if (o.asMask && (!path.isClosed || path.points.length < 3)) {
+        continue;
+      }
       let ribbon = null;
       if (stroke && taperEnabled && taper > 0 && layer.traceTaperMinWidth !== 100) {
         const last = path.points.length - 1;
@@ -127,7 +137,11 @@ export const traceVectorLayer = async (o: Options): Promise<VectorTraceResult> =
           taperBudget -= ribbon.length;
         }
       }
-      traces.push({ path, coordinates: fill ? approximateBezierPath(path.points, path.isClosed) : [], ribbon });
+      traces.push({
+        path,
+        coordinates: fill && !o.asMask ? approximateBezierPath(path.points, path.isClosed) : [],
+        ribbon,
+      });
     }
     const regions = !fill
       ? []
@@ -148,6 +162,14 @@ export const traceVectorLayer = async (o: Options): Promise<VectorTraceResult> =
     };
     for (const region of regions) {
       include(expand(polygonBounds(region), 2));
+    }
+    if (o.asMask) {
+      for (const { path } of traces) {
+        const extent = getBezierPathBounds(path.points, true);
+        if (extent.width > 0 && extent.height > 0) {
+          include(expand(extent, 2));
+        }
+      }
     }
     if (stroke) {
       for (const { path } of traces) {
@@ -177,6 +199,12 @@ export const traceVectorLayer = async (o: Options): Promise<VectorTraceResult> =
       draw.lineWidth = width;
       draw.lineCap = 'round';
       draw.lineJoin = 'round';
+      if (o.asMask) {
+        draw.fillStyle = '#ffffff';
+        for (const { path } of traces) {
+          draw.fill(buildBezierPath2D(path, createPath));
+        }
+      }
       if (regions.length > 0) {
         const regionPath = createPath();
         for (const region of regions) {
@@ -211,7 +239,7 @@ export const traceVectorLayer = async (o: Options): Promise<VectorTraceResult> =
               )
             );
           } else {
-            draw.stroke(buildTraceLinePath(trace.path, createPath));
+            draw.stroke(buildBezierPath2D(trace.path, createPath));
           }
         }
       }
@@ -221,14 +249,42 @@ export const traceVectorLayer = async (o: Options): Promise<VectorTraceResult> =
         rect
       );
       const result = publishAddedRasterLayer(o.ctx, txn, {
-        label: o.fillOnly ? 'Fill vector path' : o.appearance ? 'Trace/Fill vector paths' : 'Trace vector paths',
-        layer: raster,
+        label: o.asMask
+          ? 'Create mask from vector path'
+          : o.fillOnly
+            ? 'Fill vector path'
+            : o.appearance
+              ? 'Trace/Fill vector paths'
+              : 'Trace vector paths',
+        layer: o.asMask
+          ? {
+              type: 'inpaint_mask',
+              id: o.id,
+              name: `${layer.name} Mask`,
+              isEnabled: true,
+              isLocked: false,
+              opacity: 1,
+              blendMode: 'normal',
+              transform: raster.transform,
+              mask: {
+                bitmap: null,
+                offset: { x: rect.x, y: rect.y },
+                fill: {
+                  ...DEFAULT_INPAINT_MASK_FILL,
+                  color: nextMaskFillColor('inpaint_mask', 0, getDocumentLeaves(o.document)),
+                },
+              },
+            }
+          : raster,
         rect,
         pixels,
         anchor: o.anchor,
-        preserveSelection: true,
+        preserveSelection: !o.asMask,
         selectedLayerId: o.document.selectedLayerId,
       });
+      if (o.asMask && result.status === 'committed') {
+        advanceMaskFillColors('inpaint_mask');
+      }
       return {
         status:
           result.status === 'committed' ? 'committed' : result.status === 'over-budget' ? 'over-budget' : 'failed',

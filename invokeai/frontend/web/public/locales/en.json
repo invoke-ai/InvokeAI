@@ -6049,6 +6049,8 @@
         "guideColor": "Guide color",
         "traceFill": "Trace/Fill",
         "fillPath": "Fill Path",
+        "createSelectionFromPath": "Create selection",
+        "createMaskFromPath": "Create mask",
         "fillTitle": "Fill",
         "fillColor": "Fill color",
         "fillAll": "Fill closed paths",

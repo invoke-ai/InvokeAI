@@ -3,7 +3,7 @@ import type { Vec2 } from '@workbench/canvas-engine/types';
 
 import { evaluateBezierSegment } from './rect';
 
-export const buildTraceLinePath = (
+export const buildBezierPath2D = (
   { points, isClosed }: CanvasBezierPathContract,
   createPath: (data?: string) => Path2D
 ): Path2D => {

@@ -38,6 +38,7 @@ import {
   joinVectorPathEndpoints,
   splitVectorPathAtPoints,
 } from '@workbench/canvas-engine/math/vectorPathTopology';
+import { buildBezierPath2D } from '@workbench/canvas-engine/math/vectorTrace';
 import { positionGrid } from '@workbench/canvas-engine/tools/gridSnap';
 import {
   applyMove,
@@ -494,6 +495,21 @@ export class VectorEditingController implements Tool {
       activePathId: paths.some((path) => path.id === state.activePathId) ? state.activePathId : null,
     });
     this.record();
+  };
+  createSelectionFromPath = (ctx: ToolContext): void => {
+    if (!this.actionReady() || !ctx.commitSelection) {
+      return;
+    }
+    const state = this.options.session.get()!;
+    const path = state.paths.find(({ id }) => id === state.activePathId);
+    if (!path?.isClosed || path.points.length < 3) {
+      return;
+    }
+    const projected = transformBezierPath(path, this.matrix());
+    const bounds = getBezierPathBounds(projected.points, true);
+    if (bounds.width > 0 && bounds.height > 0) {
+      ctx.commitSelection({ bounds, op: 'replace', path: buildBezierPath2D(projected, ctx.createPath2D) });
+    }
   };
   extractPath = (): void => {
     if (!this.actionReady() || !this.base) {

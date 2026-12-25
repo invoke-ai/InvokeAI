@@ -80,6 +80,13 @@ Right-click a path, or select it and press **Shift+F10** with the canvas focused
 
 To render the entire vector layer, choose **Trace/Fill** in the vector layer's Properties. **Fill** and **Stroke** determine whether this renders filled regions, traced lines, or both. **Trace Path** always traces the individual path; **Fill Path** fills the individual closed path.
 
+Right-click a closed path in **Spline Edit** to use its interior in either of these ways:
+
+* **Create selection** replaces the current Canvas selection with the area inside the path.
+* **Create mask** fills that area on a new **Inpaint Mask** layer and selects the new layer. One undo removes the mask and reselects the vector layer.
+
+The original path stays editable after either action.
+
 Both individual path operations and whole-layer rendering use the fill color, stroke color, **Stroke width**, and optional taper settings in the vector layer's Properties. These settings, along with the **Fill** and **Stroke** switches, are stored independently for each vector layer. Changing them does not change the Brush tool or other vector layers.
 
 Rendering creates a raster layer for generation and export while keeping the original vector paths editable.
