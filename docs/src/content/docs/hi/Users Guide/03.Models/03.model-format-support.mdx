@@ -266,6 +266,23 @@ starter models करते हैं, उसे किसी नाम की �
 | MOSS-Image | ✓ (diffusers/PEFT, ComfyUI/ai-toolkit और kohya फ़ाइलें और Diffusers फ़ोल्डर; LyCORIS LoKr और LoHa और DoRA भी, जैसा family पेज पर बताया गया है) | ✗ | |
 | CogView4 | ✗ | ✗ | |
 
+टेक्स्चुअल इन्वर्शन फ़ोल्डर Hugging Face का concepts लेआउट है (उदाहरण के लिए `sd-concepts-library` रिपॉज़िटरी): फ़ोल्डर
+के शीर्ष स्तर पर `learned_embeds.bin` और उसमें कोई अन्य वेट फ़ाइल नहीं, सबफ़ोल्डर में भी नहीं। `.bin` के बगल में
+`learned_embeds.safetensors` की प्रति ठीक है। जिस फ़ोल्डर में `learned_embeds.bin` के साथ कोई और वेट फ़ाइल हो, उसे
+अस्वीकार कर दिया जाता है (जब तक वह किसी अन्य प्रकार का मॉडल, जैसे diffusers pipeline, न हो), और संदेश अतिरिक्त फ़ाइलें
+सूचीबद्ध करता है: `learned_embeds.bin` को अकेले इंस्टॉल करें, या बाकी फ़ाइलें एक-एक करके। मॉडल के लिए फ़ोल्डर स्कैन करने
+पर `learned_embeds.bin` वाले फ़ोल्डर की फ़ाइलें सुझाई नहीं जातीं, इसलिए `learned_embeds.bin` (या कोई अन्य एम्बेडिंग) को
+उसके फ़ाइल पथ से इंस्टॉल करें। जिस फ़ोल्डर में केवल `learned_embeds.safetensors` हो, या जिसकी एकमात्र वेट फ़ाइल का नाम
+अलग हो, वह एम्बेडिंग फ़ोल्डर नहीं है; उस फ़ाइल को इसके बजाय उसके पथ से इंस्टॉल करें।
+
+किसी एकल एम्बेडिंग फ़ाइल का बेस उसके वेक्टरों की चौड़ाई से तय होता है: SD 1.x के लिए 768, SD 2.x के लिए 1024, SDXL के लिए 1280।
+इसमें A1111 और kohya फ़ाइलें, `clip_l` और `clip_g` वाली SDXL फ़ाइलें, और diffusers की टेक्स्चुअल इन्वर्शन ट्रेनिंग जो लिखती है वह
+(`learned_embeds.safetensors`, या `.bin`: एक टोकन जिसे उसके वेक्टर सौंपे गए हों) शामिल हैं। diffusers की SDXL ट्रेनिंग इसके बजाय
+प्रति टेक्स्ट एन्कोडर एक फ़ाइल लिखती है: उसकी `learned_embeds.safetensors` (768) SD 1.x एम्बेडिंग के रूप में इंस्टॉल होती है, और
+`learned_embeds_2.safetensors` (1280) SDXL एम्बेडिंग के रूप में, जो Generate पैनल में विफल होती है, क्योंकि Generate पैनल प्रॉम्प्ट को
+SDXL के 768-चौड़ाई वाले एन्कोडर से भी गुज़ारता है। इसे इस्तेमाल करने के लिए, इसका trigger किसी workflow के **Prompt - SDXL** node के **Style** फ़ील्ड में रखें और
+**Prompt** फ़ील्ड में न रखें।
+
 FLUX.1 और FLUX.2 ऐसे ComfyUI/OneTrainer PEFT LoRAs भी स्वीकार करते हैं जिनके module नाम `diffusion_model.` से शुरू होते हैं।
 इन `diffusion_model.` फ़ाइलों में per-layer `.alpha` values LoRA scale सेट करती हैं।
 

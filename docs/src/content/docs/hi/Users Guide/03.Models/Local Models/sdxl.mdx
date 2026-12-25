@@ -130,7 +130,8 @@ Inpainting variant वाले SDXL models अपने-आप पहचान�
 - SDXL के लिए **LoRAs**, LyCORIS variants समेत, supported हैं। उन्हें Generate पैनल के LoRA सेक्शन में
   जोड़ें। किसी दूसरी model family के लिए बने LoRAs लागू नहीं होते।
 - SDXL के लिए **Textual-inversion embeddings** positive और negative prompts में supported हैं। अपने इंस्टॉल किए गए compatible embeddings
-  में से चुनने के लिए prompt box में `<` type करें।
+  में से चुनने के लिए prompt box में `<` type करें। सिर्फ़ 1280-चौड़ाई वाले वेक्टरों वाला embedding, जैसे diffusers की SDXL ट्रेनिंग से बनी
+  `learned_embeds_2.safetensors`, इन prompts में विफल होता है; देखें [Model फ़ॉर्मैट सपोर्ट](/users-guide/models/model-format-support/#loras-and-adapters)।
 
 ## Control layers का इस्तेमाल
 

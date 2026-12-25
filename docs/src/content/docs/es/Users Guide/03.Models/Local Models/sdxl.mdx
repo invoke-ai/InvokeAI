@@ -130,7 +130,9 @@ y ampliar imágenes en el Canvas. No hay ningún modelo de inpainting de SDXL en
 - Se admiten **LoRA** para SDXL, incluidas las variantes LyCORIS. Añádelos en la sección LoRA del
   panel Generate. Los LoRA creados para otra familia de modelos no se aplican.
 - Se admiten **embeddings de textual inversion** para SDXL en los prompts positivo y negativo. Escribe `<`
-  en un cuadro de prompt para elegir entre los embeddings compatibles que tengas instalados.
+  en un cuadro de prompt para elegir entre los embeddings compatibles que tengas instalados. Un embedding que solo tiene
+  vectores de 1280 de ancho, como el `learned_embeds_2.safetensors` que escribe el entrenamiento SDXL de diffusers, falla
+  en estos prompts; consulta [Compatibilidad de formatos de modelo](/users-guide/models/model-format-support/#loras-and-adapters).
 
 ## Capas de control
 

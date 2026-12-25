@@ -267,6 +267,25 @@ Starter-Modelle tun, braucht keinen Namen. TAEF2, TAEQI2.1 und TAEW2.2 werden al
 | MOSS-Image | ✓ (Dateien von diffusers/PEFT, ComfyUI/ai-toolkit und kohya sowie Diffusers-Ordner; auch LyCORIS LoKr und LoHa sowie DoRA, wie auf der Familienseite vermerkt) | ✗ | |
 | CogView4 | ✗ | ✗ | |
 
+Ein Textual-Inversion-Ordner ist das Hugging-Face-Konzeptlayout (zum Beispiel Repositorys der `sd-concepts-library`):
+`learned_embeds.bin` auf der obersten Ebene des Ordners und keine weitere Gewichtsdatei darin, auch nicht in
+Unterordnern. Eine `learned_embeds.safetensors`-Kopie neben der `.bin` ist in Ordnung. Ein Ordner mit
+`learned_embeds.bin` und einer weiteren Gewichtsdatei wird abgelehnt (es sei denn, es ist ein anderes Modell, etwa eine
+Diffusers-Pipeline), und die Meldung nennt die zusätzlichen Dateien: Installieren Sie `learned_embeds.bin` selbst oder
+die anderen Dateien einzeln. Das Durchsuchen eines Ordners nach Modellen bietet die Dateien in einem Ordner mit
+`learned_embeds.bin` nicht an; installieren Sie `learned_embeds.bin` (oder ein anderes Embedding) daher über seinen
+Dateipfad. Ein Ordner, der nur `learned_embeds.safetensors` enthält oder dessen einzige Gewichtsdatei anders heißt, ist
+kein Embedding-Ordner; installieren Sie diese Datei stattdessen über ihren Pfad.
+
+Eine einzelne Embedding-Datei bekommt ihre Basis über die Breite ihrer Vektoren: 768 für SD 1.x, 1024 für SD 2.x,
+1280 für SDXL. Das gilt für A1111- und kohya-Dateien, für SDXL-Dateien mit `clip_l` und `clip_g` und für die Ausgabe des
+Textual-Inversion-Trainings von diffusers (`learned_embeds.safetensors` oder `.bin`, ein Token mit seinen Vektoren). Das
+SDXL-Training von diffusers schreibt für jeden Text-Encoder eine eigene Datei: `learned_embeds.safetensors` (768) wird
+als SD-1.x-Embedding installiert, `learned_embeds_2.safetensors` (1280) als SDXL-Embedding. Das SDXL-Embedding scheitert
+im Generate-Panel mit einem Fehler zur Token-Dimension, weil das Generate-Panel den Prompt auch durch den 768 breiten
+Encoder von SDXL schickt. Nutzbar ist es nur, wenn sein Trigger im Feld **Style** eines **Prompt - SDXL**-Nodes in einem
+Workflow steht und nicht im Feld **Prompt**.
+
 FLUX.1 und FLUX.2 akzeptieren außerdem ComfyUI/OneTrainer-PEFT-LoRAs, deren Modulnamen mit `diffusion_model.` beginnen.
 `.alpha`-Werte pro Schicht in diesen `diffusion_model.`-Dateien legen die LoRA-Skala fest.
 
