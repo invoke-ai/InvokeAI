@@ -2952,6 +2952,9 @@ describe('range spans in regions', () => {
   it('stops the runs queued for a removed region by the time it is removed, for actions that ran past their render', async () => {
     const regionId = withRegionAt5();
     const segmentId = doc().regions[0]!.segments[0]!.id;
+    const queue: { queueItemId: string; segmentId: string }[] = [];
+    const cancel = vi.fn();
+    generation = stubGenerationPort({ cancel, readPending: () => queue });
     // Kept from the first render, as an action that awaited frames or the gallery still holds it.
     let removingEdit: ReturnType<typeof useRegionRemovingEdit> | null = null;
     const Capture = () => {
@@ -2967,10 +2970,8 @@ describe('range spans in regions', () => {
       </Harness>
     );
     await act(() => root?.render(tree()));
-    // Queued meanwhile.
-    const cancel = vi.fn();
-    generation = stubGenerationPort({ cancel, pending: [{ queueItemId: 'late', segmentId }] });
-    await act(() => root?.render(tree()));
+    // Queued meanwhile, before any render.
+    queue.push({ queueItemId: 'late', segmentId });
 
     await act(() => void removingEdit!((current) => removeRegion(current, regionId)));
     expect(doc().regions).toEqual([]);
