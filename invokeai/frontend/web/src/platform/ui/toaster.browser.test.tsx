@@ -170,6 +170,7 @@ describe('AppToaster', () => {
     expect(getComputedStyle(back).overflowY).toBe('hidden');
     expect([...back.children].every((child) => getComputedStyle(child).opacity === '0')).toBe(true);
 
+    await expect.poll(() => front.hasAttribute('data-mounted')).toBe(true);
     await settleAnimations(front);
     await act(() => userEvent.hover(front));
 
