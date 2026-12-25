@@ -132,6 +132,8 @@ export interface Case {
   format: 'diffusers' | 'checkpoint';
   targetResolution?: VideoTargetResolution;
   autoDuration?: true;
+  /** The extend source's rate, where it is not the fixture clip's 24 fps. */
+  sourceFps?: number;
   label: string;
 }
 
@@ -202,6 +204,11 @@ export const AUTO_DURATION_CASES: Case[] = cases
   )
   .map((testCase) => ({ ...testCase, autoDuration: true, label: `${testCase.label} / auto duration` }));
 
+/** A phone clip's rate (30000/1001, probed as 29.97): a non-integer source rate must not reach an integer field. */
+export const NTSC_SOURCE_CASES: Case[] = cases
+  .filter((testCase) => testCase.mode === 'extend')
+  .map((testCase) => ({ ...testCase, label: `${testCase.label} / 29.97 fps source`, sourceFps: 29.97 }));
+
 /** The case's mode inputs and preset over the model defaults, with only its required components filled. */
 export const satisfiedSettingsForCase = (
   testCase: Case
@@ -218,6 +225,7 @@ export const satisfiedSettingsForCase = (
       seedMode: 'fixed',
       ...(testCase.targetResolution ? { targetResolution: testCase.targetResolution } : {}),
       ...(testCase.autoDuration ? { autoDuration: true, ltx2DurationHeadModel: DURATION_HEAD as never } : {}),
+      ...(testCase.sourceFps ? { sourceVideo: { ...CLIP, fps: testCase.sourceFps } } : {}),
     }),
   };
 };

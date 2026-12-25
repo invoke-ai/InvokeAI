@@ -208,7 +208,8 @@
         "first_frame_image": [],
         "fps": [
           16,
-          24
+          24,
+          30
         ],
         "generation_mode": [
           "ltx2_a2v",

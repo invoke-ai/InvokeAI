@@ -289,7 +289,8 @@ describe('compileVideoGraph — Wan 2.2', () => {
     ).toBe(false);
 
     expect(nodeOfType(backendGraph, 'core_metadata')).toMatchObject({
-      fps: 29.97,
+      // core_metadata.fps is an integer field; the join itself keeps the exact rate.
+      fps: 30,
       generation_mode: 'wan_extend_video',
       source_video: { video_name: 'clip.mp4' },
     });

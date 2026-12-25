@@ -403,8 +403,8 @@ const buildWanVideoGraph = (settings: VideoSettings, model: MainModelConfig): Ba
   const metadata = addVideoMetadata({
     extras: {
       cfg_scale: settings.cfgScale,
-      // Record delivered fps: the source's rate for extension, panel fps otherwise.
-      fps: extendParts && settings.sourceVideo ? settings.sourceVideo.fps : settings.fps,
+      // Record delivered fps: the source's rate for extension (rounded: the field is an integer), panel fps otherwise.
+      fps: extendParts && settings.sourceVideo ? Math.round(settings.sourceVideo.fps) : settings.fps,
       ...(policy.ui.cfgLowNoiseVisible && settings.cfgScaleLowNoise !== null
         ? { wan_guidance_scale_low_noise: settings.cfgScaleLowNoise }
         : {}),
