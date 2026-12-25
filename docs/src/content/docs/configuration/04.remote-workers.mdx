@@ -1,7 +1,7 @@
 ---
 title: Remote Workers
 description: Configure other InvokeAI instances on your network to render alongside, or instead of, the primary server.
-lastUpdated: 2026-12-23
+lastUpdated: 2026-12-25
 ---
 
 Remote Workers let one InvokeAI instance (the **primary**) dispatch generation work to other InvokeAI instances (the **workers**) on your network. You can use remote GPUs alongside the primary GPU(s), or reserve a queue item exclusively for remote execution. Jobs remain in the primary's normal queue, and completed media is imported back into the primary.
@@ -196,6 +196,10 @@ Workers may already have the required models installed. Automatic model transfer
 - Concurrent jobs needing the same model on the same worker share one download, including requests from separate primary instances. Canceling one generation does not cancel another primary's request. The originating primary may keep serving the model until the shared transfer finishes or reaches its configured deadline. If the originating primary becomes unavailable or its deadline expires before the download finishes, dependent requests can fail and must be retried. Completed request records are retained for at least 120 seconds; new transfer requests can be rejected temporarily when the bounded registry is full.
 - Other eligible work can proceed on available generation slots while a model transfer is in progress.
 
+With compatible updated builds, Remote Only jobs automatically retry temporary model transfer admission failures (such as a full request registry, concurrent transfer limits or disk pressure from other active transfers) after a short backoff. No new submission is required. A permanent rejection, such as insufficient disk space without active transfer reservations, rules out that worker for the job; the job fails with an explanation if no eligible worker remains. Distributed jobs can fall back to local execution. Older receivers do not distinguish reservation-related disk pressure from standalone disk shortages, so an updated primary treats their generic disk shortage rejection as permanent.
+
+The internal transfer protocol uses opaque arbitrary-precision integer request handles (128 bits on updated receivers). The Python primary preserves them exactly; ordinary JavaScript numbers and fixed-width 64-bit integers cannot represent them accurately. Do not convert them to those types. Updated receivers use a new random namespace at startup to prevent stale polling and cancellation handles from targeting unrelated transfers after a restart, barring a negligible namespace collision. Updating only the primary does not protect against identifier reuse on an older receiver.
+
 In Restricted mode, approve the primary's advertised transfer host on **each receiving worker**. The transfer source allowlist is separate from the worker URL allowlist. For example:
 
 ```yaml
@@ -225,7 +229,7 @@ Results follow the destination selected when the job was submitted:
 
 Automatic dispatch settings (worker addresses, labels and transfer host) are omitted from newly saved portable media provenance. Other non-admin accounts see a generic remote device label in shared queue views.
 
-Video saves still use the normal metadata sidecar fallback when embedding fails and retaining the original tags is safe. If initial MP4 metadata inspection raises an error, the save fails instead of publishing a video that may contain private dispatch settings. This protection also applies when Remote Workers is disabled, including to local video saves; an unreadable source is not assumed to be safe.
+Video saves still use the normal metadata sidecar fallback when embedding fails and retaining the original tags is safe. If initial MP4 metadata inspection raises an `OSError`, it is retried once in strict mode. If that retry fails (or inspection raises another error), the save fails instead of publishing a video that may contain private dispatch settings. This protection also applies when Remote Workers is disabled, including to local video saves; an unreadable source is not assumed to be safe.
 
 Remote cancellation is coordinated through the original primary queue item. Cancel the generation from the primary; it will attempt to cancel the corresponding worker job and any associated in-progress model transfer.
 

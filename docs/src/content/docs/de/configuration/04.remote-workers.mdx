@@ -1,7 +1,7 @@
 ---
 title: Remote Workers
 description: Konfigurieren Sie weitere InvokeAI-Instanzen in Ihrem Netzwerk, die gemeinsam mit dem primären Server oder an seiner Stelle rendern.
-lastUpdated: 2026-12-23
+lastUpdated: 2026-12-25
 ---
 
 Mit Remote Workers kann eine InvokeAI-Instanz (die **primäre Instanz**) Generierungsaufträge an andere InvokeAI-Instanzen (die **Worker**) in Ihrem Netzwerk verteilen. Sie können Remote-GPUs zusätzlich zu den GPUs der primären Instanz nutzen oder einen Warteschlangeneintrag ausschließlich für die Remote-Ausführung reservieren. Die Aufträge bleiben in der normalen Warteschlange der primären Instanz, und die fertigen Medien werden zurück in diese Instanz importiert.
@@ -196,6 +196,10 @@ Die benötigten Modelle können bereits auf den Workern installiert sein. Automa
 - Gleichzeitige Aufträge, die dasselbe Modell auf demselben Worker benötigen, nutzen einen gemeinsamen Download, auch bei Anfragen von verschiedenen primären Instanzen. Der Abbruch einer Generierung bricht nicht die Anfrage einer anderen primären Instanz ab. Die ursprüngliche primäre Instanz kann das Modell weiter bereitstellen, bis die gemeinsame Übertragung abgeschlossen ist oder ihr konfiguriertes Zeitlimit erreicht. Fällt die ursprüngliche primäre Instanz aus oder läuft ihr Zeitlimit vor Abschluss des Downloads ab, können abhängige Anfragen fehlschlagen und müssen erneut versucht werden. Abgeschlossene Anfragen werden mindestens 120 Sekunden gespeichert; bei voller begrenzter Registrierung können neue Transferanfragen vorübergehend abgelehnt werden.
 - Andere geeignete Aufträge können während einer Modellübertragung auf verfügbaren Generierungsplätzen weiterlaufen.
 
+Bei kompatiblen aktualisierten Versionen versuchen Remote-Only-Aufträge nach einer kurzen Wartezeit automatisch erneut, eine vorübergehend abgelehnte Modellübertragung zu starten (etwa bei voller Anfrageregistrierung, ausgeschöpften Limits für gleichzeitige Übertragungen oder knappem Speicherplatz durch andere aktive Übertragungen). Eine neue Auftragseinreichung ist nicht erforderlich. Eine dauerhafte Ablehnung, etwa wegen unzureichenden Speicherplatzes ohne aktive Übertragungsreservierungen, schließt diesen Worker für den Auftrag aus. Sind keine geeigneten Worker mehr verfügbar, schlägt der Auftrag mit einer Erklärung fehl. Distributed-Aufträge können lokal ausgeführt werden. Ältere Empfänger unterscheiden nicht zwischen Speicherplatzmangel durch Reservierungen und allgemeinem Speicherplatzmangel. Eine aktualisierte primäre Instanz behandelt deren allgemeine Ablehnung wegen Speicherplatzmangels daher als dauerhaft.
+
+Das interne Übertragungsprotokoll verwendet opake ganzzahlige Anfragekennungen mit beliebiger Genauigkeit (128 Bit bei aktualisierten Empfängern). Die primäre Python-Instanz erhält sie exakt; gewöhnliche JavaScript-Zahlen und Ganzzahlen mit fester Breite von 64 Bit können sie nicht exakt darstellen. Wandeln Sie die Kennungen nicht in diese Typen um. Aktualisierte Empfänger verwenden beim Start einen neuen zufälligen Namensraum, damit veraltete Abfrage- und Abbruchkennungen nach einem Neustart keine fremden Übertragungen betreffen, abgesehen von der vernachlässigbaren Wahrscheinlichkeit einer Namensraumkollision. Eine Aktualisierung nur der primären Instanz schützt nicht vor der Wiederverwendung von Kennungen bei älteren Empfängern.
+
 Im Restricted mode muss **jeder empfangende Worker** den angekündigten Übertragungshost der primären Instanz erlauben. Die Liste der Übertragungsquellen ist von der Worker-URL-Liste getrennt. Beispiel:
 
 ```yaml
@@ -225,7 +229,7 @@ Die Ergebnisse folgen dem beim Einreichen des Auftrags ausgewählten Ziel:
 
 Automatische Verteilungseinstellungen (Worker-Adressen, Namen und Transfer-Host) werden aus den portablen Herkunftsdaten neu gespeicherter Medien entfernt. Andere Konten ohne Administratorrechte sehen in gemeinsam genutzten Warteschlangen eine allgemeine Remote-Gerätebezeichnung.
 
-Beim Speichern von Videos wird weiterhin die normale Metadaten-Sidecar-Datei als Ausweichlösung verwendet, wenn das Einbetten fehlschlägt und die ursprünglichen Tags gefahrlos erhalten bleiben können. Tritt bei der anfänglichen Prüfung der MP4-Metadaten ein Fehler auf, schlägt das Speichern fehl, statt ein Video zu veröffentlichen, das private Verteilungseinstellungen enthalten könnte. Dieser Schutz gilt auch bei deaktivierten Remote Workers und für lokal gespeicherte Videos; eine nicht lesbare Quelle gilt nicht als sicher.
+Beim Speichern von Videos wird weiterhin die normale Metadaten-Sidecar-Datei als Ausweichlösung verwendet, wenn das Einbetten fehlschlägt und die ursprünglichen Tags gefahrlos erhalten bleiben können. Tritt bei der anfänglichen Prüfung der MP4-Metadaten ein `OSError` auf, wird die Prüfung einmal im strikten Modus wiederholt. Schlägt dieser Versuch fehl (oder tritt bei der Prüfung ein anderer Fehler auf), schlägt das Speichern fehl, statt ein Video zu veröffentlichen, das private Verteilungseinstellungen enthalten könnte. Dieser Schutz gilt auch bei deaktivierten Remote Workers und für lokal gespeicherte Videos; eine nicht lesbare Quelle gilt nicht als sicher.
 
 Der Remote-Abbruch wird über den ursprünglichen Warteschlangeneintrag der primären Instanz koordiniert. Brechen Sie die Generierung auf der primären Instanz ab; sie versucht, den zugehörigen Worker-Auftrag und jede damit verbundene laufende Modellübertragung abzubrechen.
 

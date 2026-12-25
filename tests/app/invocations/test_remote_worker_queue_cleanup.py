@@ -10,6 +10,7 @@ from invokeai.app.invocations.remote_worker import remote_nodes, worker_pool
 from invokeai.app.invocations.remote_worker.remote_client import (
     RemoteInvokeClient,
     RemoteInvokeError,
+    RemoteModelTransferCapacityError,
     RemoteModelUnavailableError,
 )
 from invokeai.app.services.session_queue.session_queue_common import SessionQueueItemNotFoundError
@@ -1105,6 +1106,8 @@ def test_worker_lane_continues_after_job_failure(
             321,
             "failed",
             ("in_progress",),
+            queue_item=items[321],
+            expected_status_sequence=0,
             error_type="RemoteModelUnavailableError",
             error_message=(
                 f"{env.worker.name}: Simulated job failure. "
@@ -2296,6 +2299,125 @@ def test_failed_last_lane_recovers_without_new_submission(alternate_worker_envir
         worker_pool.stop_remote_worker_pools(env.services)
 
 
+@pytest.mark.parametrize("outcome", ["admission", "capacity", "model", "uncertain", "conflict"])
+@pytest.mark.parametrize("committed", [False, True])
+def test_lane_reconciles_failed_settlement_before_releasing_claim(
+    alternate_worker_environment, monkeypatch, outcome, committed
+):
+    from copy import copy
+    from dataclasses import replace
+
+    from invokeai.app.invocations.remote_worker.remote_client import (
+        RemoteHTTPError,
+        RemoteOutcomeUncertainError,
+        RemoteQueueAdmissionRejectedError,
+    )
+
+    env = alternate_worker_environment
+    instance = env.instance
+    item = env.item
+    item.queue_id = "default"
+    item.device = None
+    item.status_sequence = 0
+    settings = replace(env.settings, workers=(env.first,))
+    monkeypatch.setattr(worker_pool, "_settings_for_queue_item", lambda _: settings)
+    monkeypatch.setattr(worker_pool, "_POOLS", {(id(env.queue), "default", "user-1"): instance})
+    monkeypatch.setattr(worker_pool, "_SCHEDULERS", {})
+    start_scheduler = Mock(side_effect=[True])
+    monkeypatch.setattr(worker_pool, "_start_pool_scheduler_locked", start_scheduler)
+    monkeypatch.setattr(worker_pool, "_ADMISSION_RETRY_SECONDS", 0)
+    monkeypatch.setattr(worker_pool, "_LANE_THREAD_BUDGET", worker_pool._LaneThreadBudget())
+    monkeypatch.setattr(worker_pool, "_EXECUTION_SLOTS", worker_pool._RemoteExecutionSlots())
+    # Fail deterministically instead of hanging if recovery never settles.
+    sleeps = Mock(side_effect=[None] * 20)
+    monkeypatch.setattr(worker_pool.time, "sleep", sleeps)
+    retryable = outcome in {"admission", "capacity"}
+    target = "waiting" if retryable else "failed"
+    error = {
+        "admission": RemoteQueueAdmissionRejectedError("Queue full"),
+        "capacity": RemoteModelTransferCapacityError("Too many simultaneous model transfer requests"),
+        "model": RemoteModelUnavailableError("Missing model"),
+        "uncertain": RemoteOutcomeUncertainError("Remote outcome unknown"),
+        "conflict": RemoteHTTPError(409, "/enqueue_batch", "Unknown conflict"),
+    }[outcome]
+    settlement_attempts = []
+    reads_after_error = []
+    lost_response = False
+
+    def read(_item_id):
+        if lost_response and not reads_after_error:
+            # A transient read failure must not cause the lane to abandon its claim.
+            assert item.item_id in instance._active_item_ids
+            reads_after_error.append(True)
+            raise RuntimeError("Temporary settlement read failure")
+        return copy(item)
+
+    def transition(item_id, status, expected, **kwargs):
+        nonlocal lost_response
+        assert item_id == item.item_id
+        if item.status not in expected or kwargs["expected_status_sequence"] != item.status_sequence:
+            return None
+        if status == target:
+            assert item.item_id in instance._active_item_ids
+            settlement_attempts.append(kwargs["expected_status_sequence"])
+            if not lost_response and not committed:
+                lost_response = True
+                raise RuntimeError("Write failed before commit")
+        item.status = status
+        item.status_sequence += 1
+        if status == "in_progress":
+            item.device = kwargs["device"]
+        candidate = kwargs["queue_item"]
+        candidate.status = item.status
+        candidate.status_sequence = item.status_sequence
+        candidate.device = item.device
+        if status == target and not lost_response:
+            # Include mutation of the caller's snapshot before the exception.
+            lost_response = True
+            raise RuntimeError("Write committed but acknowledgement lost")
+        return candidate
+
+    env.queue.get_queue_item.side_effect = read
+    env.queue.transition_queue_item_if_status.side_effect = transition
+    attempts = []
+
+    def run_job(_services, candidate, _settings, worker):
+        attempts.append((candidate.item_id, worker))
+        if len(attempts) == 1:
+            raise error
+        assert retryable, "An uncertain or terminal failure must not replay"
+        item.status = "completed"
+        item.status_sequence += 1
+        return "completed"
+
+    monkeypatch.setattr(worker_pool, "_run_remote_job", run_job)
+    instance._run_lane(env.first)
+    assert lost_response and reads_after_error == [True]
+    assert settlement_attempts == ([1] if committed else [1, 1])
+    assert item.status == target
+    assert item.status_sequence == 2
+    assert attempts == [(item.item_id, env.first)]
+    assert not instance._active_item_ids
+
+    if retryable:
+        scheduler = worker_pool._SCHEDULERS[id(env.queue)]
+        assert list(scheduler.pending) == [(item.item_id, worker_pool._worker_key(env.first.url))]
+        start_scheduler.assert_called_once_with(env.services, scheduler)
+        # Consume the actual scheduler wakeup, without creating a background thread.
+        monkeypatch.setattr(instance, "ensure_workers", lambda workers: instance._run_lane(workers[0]))
+        worker_pool._run_pool_scheduler(env.services, scheduler)
+        assert item.status == "completed"
+        assert attempts == [(item.item_id, env.first)] * 2
+    else:
+        start_scheduler.assert_not_called()
+        instance._run_lane(env.first)
+        assert attempts == [(item.item_id, env.first)]
+    assert not worker_pool._SCHEDULERS
+    assert not instance._active_item_ids
+    assert not instance._permanent_failures
+    assert not instance._transient_handoffs
+
+
 @pytest.mark.parametrize("boundary", ["eligible", "claim", "defer"])
 @pytest.mark.parametrize("deleted", [False, True])
 def test_queue_item_scan_distinguishes_missing_items_from_read_failures(
@@ -2789,3 +2911,114 @@ def test_transient_rejection_wakes_retired_alternate(alternate_worker_environmen
             retry_delay=worker_pool._ADMISSION_RETRY_SECONDS,
         ),
     ]
+
+
+@pytest.mark.parametrize("mode", ["Remote Only", "Distributed"])
+@pytest.mark.parametrize("rejection", ["capacity", "storage", "untrusted"])
+def test_model_transfer_rejection_settles_or_retries_without_submission(
+    alternate_worker_environment, monkeypatch, mode, rejection
+):
+    import io
+    import json
+    import urllib.error
+    from dataclasses import replace
+
+    from invokeai.app.invocations.remote_worker.remote_client import RemoteConfig
+
+    env = alternate_worker_environment
+    instance = env.instance
+    item = env.item
+    item.queue_id = "default"
+    item.status = "waiting" if mode == "Remote Only" else "pending"
+    settings = replace(env.settings, mode=mode, workers=(env.first,), auto_transfer_missing_models=True)
+    monkeypatch.setattr(worker_pool, "_settings_for_queue_item", lambda _: settings)
+    monkeypatch.setattr(worker_pool, "_POOLS", {(id(env.queue), "default", "user-1"): instance})
+    monkeypatch.setattr(worker_pool, "_SCHEDULERS", {})
+    monkeypatch.setattr(worker_pool, "_LANE_THREAD_BUDGET", worker_pool._LaneThreadBudget())
+    monkeypatch.setattr(worker_pool, "_EXECUTION_SLOTS", worker_pool._RemoteExecutionSlots())
+    start_scheduler = Mock(side_effect=[True])
+    monkeypatch.setattr(worker_pool, "_start_pool_scheduler_locked", start_scheduler)
+    clock = [100.0]
+    monkeypatch.setattr(worker_pool, "time", SimpleNamespace(monotonic=lambda: clock[0], sleep=Mock()))
+    temporary = rejection == "capacity"
+    reason = {
+        "capacity": "Too many simultaneous model transfer requests",
+        "storage": "Insufficient free disk space for model transfer staging and installation",
+        "untrusted": (
+            "Authorization: Bearer synthetic-bearer; password=synthetic-password; http://primary/other-capability"
+        ),
+    }[rejection]
+    client = RemoteInvokeClient(RemoteConfig(base_url=env.first.url))
+    monkeypatch.setattr(client, "_ensure_auth_mode", Mock())
+    capacity_available = False
+
+    def submit(*_args, **_kwargs):
+        if not capacity_available:
+            raise urllib.error.HTTPError(
+                env.first.url, 422, "Rejected", {}, io.BytesIO(json.dumps({"detail": reason}).encode())
+            )
+        return b'{"id":7,"status":"completed"}'
+
+    raw = Mock(side_effect=submit)
+    monkeypatch.setattr(client, "_request_raw", raw)
+    attempts = []
+
+    def run_job(_services, candidate, _settings, worker):
+        attempts.append(worker)
+        client.install_model_transfer({"kind": "file"})
+        candidate.status = "completed"
+        return "completed"
+
+    monkeypatch.setattr(worker_pool, "_run_remote_job", run_job)
+    instance._run_lane(env.first)
+    assert attempts == [env.first]
+    raw.assert_called_once()
+    assert not instance._active_item_ids
+    if mode == "Distributed":
+        assert item.status == "pending"
+        start_scheduler.assert_not_called()
+    elif not temporary:
+        assert item.status == "failed"
+        message = env.queue.transition_queue_item_if_status.call_args.kwargs["error_message"]
+        if rejection == "untrusted":
+            assert message == f"{env.first.name}: Model transfer rejected (HTTP 422)."
+        else:
+            assert reason in message
+        start_scheduler.assert_not_called()
+    else:
+        assert item.status == "waiting"
+        scheduler = worker_pool._SCHEDULERS[id(env.queue)]
+        key = (item.item_id, worker_pool._worker_key(env.first.url))
+        due = clock[0] + worker_pool._ADMISSION_RETRY_SECONDS
+        assert scheduler.pending == {key: due}
+        start_scheduler.assert_called_once_with(env.services, scheduler)
+        assert due > clock[0]
+        # Capacity becomes available, with no new scheduling request. Drain
+        # the already queued retry at its real backoff deadline.
+        capacity_available = True
+        clock[0] = due
+        monkeypatch.setattr(instance, "ensure_workers", lambda workers: instance._run_lane(workers[0]))
+        worker_pool._run_pool_scheduler(env.services, scheduler)
+        assert item.status == "completed"
+        assert attempts == [env.first, env.first]
+        assert raw.call_count == 2
+    if rejection == "untrusted":
+        for secret in ("synthetic-bearer", "synthetic-password", "other-capability"):
+            assert secret not in str(env.queue.transition_queue_item_if_status.call_args_list)
+            assert secret not in str(env.services.logger.warning.call_args_list)
+    assert not worker_pool._SCHEDULERS
+    assert not instance._active_item_ids
+    assert not instance._permanent_failures
+    assert not instance._transient_handoffs
+
+
+def test_post_admission_transfer_capacity_error_does_not_allow_replay(pool_environment, monkeypatch):
+    from invokeai.app.invocations.remote_worker.remote_client import RemoteOutcomeUncertainError
+
+    env = pool_environment
+    monitor = Mock(side_effect=RemoteModelTransferCapacityError("Too many simultaneous model transfer requests"))
+    monkeypatch.setattr(worker_pool, "_monitor_admitted_remote_job", monitor)
+    with pytest.raises(RemoteOutcomeUncertainError, match="accepted but its outcome could not be settled"):
+        env.run()
+    env.dispatch.assert_called_once()
+    monitor.assert_called_once()

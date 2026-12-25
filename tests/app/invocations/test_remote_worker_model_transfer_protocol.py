@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 import threading
+import traceback
 import urllib.error
 from pathlib import Path
 from types import SimpleNamespace
@@ -21,6 +22,7 @@ from invokeai.app.invocations.remote_worker.remote_client import (
     RemoteConfig,
     RemoteInvokeClient,
     RemoteInvokeError,
+    RemoteModelTransferCapacityError,
     RemoteModelUnavailableError,
 )
 
@@ -161,19 +163,22 @@ def test_single_file_submission_passes_kind_to_shared_job(tmp_path, remote_recei
     assert thread.call_count == 1
 
 
-def test_client_uses_secured_submission_and_existing_job_endpoints(monkeypatch):
+@pytest.mark.parametrize("job_id", [7, (1 << 127) + 123])
+def test_client_uses_secured_submission_and_existing_job_endpoints(monkeypatch, job_id):
     client = object.__new__(RemoteInvokeClient)
-    request_json = Mock(return_value={"id": 7})
+    request_json = Mock(return_value=json.loads(json.dumps({"id": job_id})))
     request = Mock()
     monkeypatch.setattr(client, "_request_json", request_json)
     monkeypatch.setattr(client, "_request", request)
     manifest = {"kind": "file"}
-    assert client.install_model_transfer(manifest) == {"id": 7}
+    job = client.install_model_transfer(manifest)
+    assert job == {"id": job_id}
+    assert int(job["id"]) == job_id
     request_json.assert_called_once_with("POST", "/api/v1/remote_workers/models/transfer", payload=manifest)
-    client.get_model_transfer_job(7)
-    request_json.assert_called_with("GET", "/api/v1/remote_workers/diffusers/install/7")
-    client.cancel_model_transfer(7)
-    request.assert_called_once_with("DELETE", "/api/v1/remote_workers/diffusers/install/7")
+    client.get_model_transfer_job(int(job["id"]))
+    request_json.assert_called_with("GET", f"/api/v1/remote_workers/diffusers/install/{job_id}")
+    client.cancel_model_transfer(int(job["id"]))
+    request.assert_called_once_with("DELETE", f"/api/v1/remote_workers/diffusers/install/{job_id}")
     request_json.reset_mock()
     request_json.side_effect = RemoteInvokeError("HTTP 404")
     with pytest.raises(RemoteInvokeError, match="HTTP 404"):
@@ -223,4 +228,134 @@ def test_admin_denial_on_other_endpoint_is_not_missing_model(monkeypatch):
     monkeypatch.setattr(client, "_request_raw", Mock(side_effect=error))
     with pytest.raises(RemoteInvokeError, match="HTTP 403") as caught:
         client.get_current_item()
+    assert type(caught.value) is RemoteInvokeError
+
+
+@pytest.mark.parametrize(
+    ("detail", "expected_error", "message"),
+    [
+        ("Too many simultaneous model transfer requests", RemoteModelTransferCapacityError, "Too many simultaneous"),
+        ("Too many simultaneous directory transfers", RemoteModelTransferCapacityError, "Too many simultaneous"),
+        (
+            "Previous transfer cancellation is still being cleaned up; retry shortly",
+            RemoteModelTransferCapacityError,
+            "Previous transfer cancellation",
+        ),
+        ("Aggregate model transfer size limit exceeded", RemoteModelTransferCapacityError, "Aggregate model transfer"),
+        (
+            "Insufficient free disk space while other model transfers reserve storage",
+            RemoteModelTransferCapacityError,
+            "other model transfers reserve storage",
+        ),
+        (
+            "Insufficient free disk space for model transfer staging and installation",
+            RemoteModelUnavailableError,
+            "Insufficient free disk space",
+        ),
+        ("Invalid model file hash", RemoteModelUnavailableError, "Invalid model file hash"),
+        (
+            "Invalid temporary model transfer port or token path.",
+            RemoteModelUnavailableError,
+            "Invalid temporary model transfer port or token path",
+        ),
+        (
+            "Remote Worker destination is not authorized by the administrator.",
+            RemoteModelUnavailableError,
+            "not authorized by the administrator",
+        ),
+        (
+            "Remote Worker destination is not authorized in Trusted LAN mode.",
+            RemoteModelUnavailableError,
+            "not authorized in Trusted LAN mode",
+        ),
+        ("Model exceeds transfer size limit", RemoteModelUnavailableError, "Model exceeds transfer size limit"),
+        (
+            "An incompatible model transfer is already active",
+            RemoteModelUnavailableError,
+            "incompatible model transfer",
+        ),
+        (
+            "Could not determine available model transfer storage",
+            RemoteModelUnavailableError,
+            "Could not determine available model transfer storage",
+        ),
+        (
+            "Invalid manifest: Too many simultaneous model transfer requests",
+            RemoteModelUnavailableError,
+            "HTTP 422",
+        ),
+        (
+            [{"input": "secret-transfer-capability", "msg": "Invalid manifest"}],
+            RemoteModelUnavailableError,
+            "HTTP 422",
+        ),
+        (None, RemoteModelUnavailableError, "HTTP 422"),
+    ],
+)
+def test_transfer_validation_rejection_preserves_retry_classification(monkeypatch, detail, expected_error, message):
+    client = RemoteInvokeClient(RemoteConfig(base_url="http://worker.test"))
+    monkeypatch.setattr(client, "_ensure_auth_mode", Mock())
+    body = json.dumps({"detail": detail}).encode() if detail is not None else b"not JSON"
+    error = urllib.error.HTTPError(client.config.base_url, 422, "Rejected", {}, io.BytesIO(body))
+    raw = Mock(side_effect=error)
+    monkeypatch.setattr(client, "_request_raw", raw)
+
+    with pytest.raises(expected_error, match=message) as caught:
+        client.install_model_transfer({"kind": "file"})
+
+    assert type(caught.value) is expected_error
+    assert caught.value.__cause__ is None
+    assert caught.value.__suppress_context__
+    assert "secret-transfer-capability" not in str(caught.value)
+    if expected_error is RemoteModelTransferCapacityError:
+        assert str(caught.value) == detail
+    # Do not loop on submission or retain the source server for a capacity wait.
+    raw.assert_called_once()
+    assert error.fp.closed
+
+
+@pytest.mark.parametrize(
+    "prefix",
+    ["Rejected", "Too many simultaneous model transfer requests", "Invalid model file hash"],
+)
+def test_transfer_rejection_does_not_expose_untrusted_diagnostics(monkeypatch, prefix):
+    client = RemoteInvokeClient(RemoteConfig(base_url="http://worker.test"))
+    monkeypatch.setattr(client, "_ensure_auth_mode", Mock())
+    secrets = ("synthetic-bearer", "synthetic-password", "synthetic-other-capability")
+    diagnostic = f"{prefix}; Authorization: Bearer {secrets[0]}; password={secrets[1]}; http://primary/{secrets[2]}"
+    body = json.dumps({"detail": diagnostic}).encode()
+    # The HTTP reason itself can also be untrusted. It must not appear in the
+    # formatted traceback of the sanitized exception.
+    error = urllib.error.HTTPError(client.config.base_url, 422, diagnostic, {}, io.BytesIO(body))
+    raw = Mock(side_effect=error)
+    monkeypatch.setattr(client, "_request_raw", raw)
+
+    with pytest.raises(RemoteModelUnavailableError) as caught:
+        client.install_model_transfer({"kind": "file"})
+
+    assert type(caught.value) is RemoteModelUnavailableError
+    assert str(caught.value) == "Model transfer rejected (HTTP 422)."
+    assert caught.value.__cause__ is None
+    assert caught.value.__suppress_context__
+    formatted = "".join(traceback.format_exception(caught.value))
+    assert all(secret not in formatted for secret in secrets)
+    raw.assert_called_once()
+    assert error.fp.closed
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "status"),
+    [
+        ("GET", "/api/v1/remote_workers/diffusers/install/7", 422),
+        ("POST", "/api/v1/remote_workers/models/transfer", 503),
+    ],
+)
+def test_capacity_reason_is_not_retryable_outside_transfer_admission(monkeypatch, method, path, status):
+    client = RemoteInvokeClient(RemoteConfig(base_url="http://worker.test"))
+    monkeypatch.setattr(client, "_ensure_auth_mode", Mock())
+    body = b'{"detail":"Too many simultaneous model transfer requests"}'
+    error = urllib.error.HTTPError(client.config.base_url, status, "Rejected", {}, io.BytesIO(body))
+    monkeypatch.setattr(client, "_request_raw", Mock(side_effect=error))
+    with pytest.raises(RemoteInvokeError, match=f"HTTP {status}") as caught:
+        client._request(method, path)
     assert type(caught.value) is RemoteInvokeError

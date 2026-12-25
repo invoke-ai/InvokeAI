@@ -1,7 +1,7 @@
 ---
 title: Remote Workers
 description: अपने नेटवर्क पर अन्य InvokeAI instances कॉन्फ़िगर करें, ताकि वे मुख्य server के साथ या उसकी जगह render कर सकें।
-lastUpdated: 2026-12-23
+lastUpdated: 2026-12-25
 ---
 
 Remote Workers की मदद से एक InvokeAI instance (**मुख्य instance**) आपके नेटवर्क पर अन्य InvokeAI instances (**workers**) को generation के काम भेज सकता है। आप मुख्य instance के GPU के साथ remote GPU का उपयोग कर सकते हैं, या किसी queue item को केवल remote execution के लिए आरक्षित कर सकते हैं। Jobs मुख्य instance की सामान्य queue में बने रहते हैं और तैयार media वापस मुख्य instance में import किया जाता है।
@@ -196,6 +196,10 @@ Workers पर आवश्यक models पहले से स्थापि�
 - एक ही worker पर एक ही model की आवश्यकता वाले concurrent jobs एक download साझा करते हैं, भले ही वे अलग-अलग मुख्य instances से आए हों। किसी एक generation को cancel करने से दूसरे मुख्य instance का request cancel नहीं होता। मूल मुख्य instance साझा transfer पूरा होने तक या उसकी निर्धारित समय सीमा तक model उपलब्ध करा सकता है। यदि download पूरा होने से पहले मूल मुख्य instance उपलब्ध न रहे या उसकी समय सीमा समाप्त हो जाए, तो निर्भर requests विफल हो सकते हैं और उन्हें फिर से चलाना होगा। पूरे हुए requests के records कम से कम 120 सेकंड तक रखे जाते हैं; सीमित registry भरने पर नए transfer requests अस्थायी रूप से अस्वीकार किए जा सकते हैं।
 - Model transfer चलने के दौरान अन्य पात्र jobs उपलब्ध generation slots पर आगे बढ़ सकते हैं।
 
+संगत updated builds में Remote Only jobs अस्थायी रूप से अस्वीकार किए गए model transfer requests को थोड़े समय बाद अपने आप फिर से आज़माते हैं (जैसे request registry भरने, concurrent transfer limit पूरी होने या अन्य सक्रिय transfers के कारण disk space कम होने पर)। नया job submit करने की आवश्यकता नहीं है। स्थायी अस्वीकृति, जैसे सक्रिय transfer reservations के बिना अपर्याप्त disk space, उस job के लिए संबंधित worker को अयोग्य बनाती है; यदि कोई पात्र worker नहीं बचता, तो job कारण बताते हुए विफल होता है। Distributed jobs स्थानीय execution पर लौट सकते हैं। पुराने receivers reservations के कारण कम disk space और सामान्य disk space की कमी में अंतर नहीं करते, इसलिए updated मुख्य instance उनके सामान्य disk shortage rejection को स्थायी मानता है।
+
+आंतरिक transfer protocol में request handles अपारदर्शी, arbitrary-precision integers होते हैं (updated receivers पर 128-bit)। Python मुख्य instance इन्हें बिना precision खोए रखता है; सामान्य JavaScript numbers और fixed-width 64-bit integers इन्हें सटीक रूप से दर्शा नहीं सकते। इन्हें उन types में convert न करें। Updated receivers startup पर नया random namespace उपयोग करते हैं, ताकि restart के बाद पुराने polling या cancellation handles किसी असंबंधित transfer पर असर न डालें, सिवाय namespace collision की नगण्य संभावना के। केवल मुख्य instance को update करने से पुराने receiver पर identifiers के दोबारा उपयोग से सुरक्षा नहीं मिलती।
+
 Restricted mode में **हर प्राप्तकर्ता worker** पर मुख्य instance के घोषित transfer host को मंज़ूरी दें। Transfer source allowlist, worker URL allowlist से अलग है। उदाहरण:
 
 ```yaml
@@ -225,7 +229,7 @@ Remote jobs मुख्य instance के अपने queue items बना�
 
 Automatic dispatch settings (worker addresses, names और transfer host) नए सहेजे गए media के portable provenance में शामिल नहीं होते। साझा queue views में अन्य non-admin accounts को सामान्य remote device label दिखाई देता है।
 
-वीडियो सहेजते समय embedding विफल होने पर सामान्य metadata sidecar fallback का उपयोग अब भी होता है, बशर्ते मूल tags को बनाए रखना सुरक्षित हो। MP4 metadata की शुरुआती जाँच में error आने पर वीडियो सहेजना विफल होता है, ताकि निजी dispatch settings वाला वीडियो प्रकाशित न हो। यह सुरक्षा Remote Workers बंद होने पर और स्थानीय वीडियो सहेजते समय भी लागू रहती है; न पढ़े जा सकने वाले source को सुरक्षित नहीं माना जाता।
+वीडियो सहेजते समय embedding विफल होने पर सामान्य metadata sidecar fallback का उपयोग अब भी होता है, बशर्ते मूल tags को बनाए रखना सुरक्षित हो। MP4 metadata की शुरुआती जाँच में `OSError` आने पर strict mode में एक बार फिर जाँच की जाती है। यदि यह प्रयास विफल होता है (या जाँच में कोई अन्य error आता है), तो वीडियो सहेजना विफल होता है, ताकि निजी dispatch settings वाला वीडियो प्रकाशित न हो। यह सुरक्षा Remote Workers बंद होने पर और स्थानीय वीडियो सहेजते समय भी लागू रहती है; न पढ़े जा सकने वाले source को सुरक्षित नहीं माना जाता।
 
 Remote cancellation का समन्वय मुख्य instance के मूल queue item के ज़रिए किया जाता है। मुख्य instance से generation cancel करें; वह संबंधित worker job और उससे जुड़े किसी भी चल रहे model transfer को cancel करने का प्रयास करेगा।
 

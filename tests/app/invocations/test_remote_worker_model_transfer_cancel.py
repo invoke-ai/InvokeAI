@@ -1,6 +1,9 @@
 """Focused regression coverage for Remote Worker model-transfer cancellation."""
 
+import io
+import json
 import threading
+import urllib.error
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -10,6 +13,11 @@ from invokeai.app.invocations.remote_worker import diffusers_transfer as receive
 from invokeai.app.invocations.remote_worker import model_transfer as sender
 from invokeai.app.invocations.remote_worker import model_transfer_state as transfer_state
 from invokeai.app.invocations.remote_worker import remote_nodes as nodes
+from invokeai.app.invocations.remote_worker.remote_client import (
+    RemoteConfig,
+    RemoteInvokeClient,
+    RemoteModelUnavailableError,
+)
 from invokeai.app.services.session_queue.session_queue_common import SessionQueueItemNotFoundError
 
 pytestmark = pytest.mark.usefixtures("remote_transfer_enabled")
@@ -161,7 +169,7 @@ def test_native_queue_cancellation_respects_worker_install_ownership(
 
 
 @pytest.mark.parametrize("directory", [False, True])
-@pytest.mark.parametrize("stage", ["enqueue", "poll"])
+@pytest.mark.parametrize("stage", ["enqueue", "poll", "terminal_rejection", "untrusted_rejection"])
 def test_transfer_failure_redacts_token(remote_sender_transfer_registry, monkeypatch, tmp_path, directory, stage):
     source = tmp_path / "model"
     if directory:
@@ -209,11 +217,27 @@ def test_transfer_failure_redacts_token(remote_sender_transfer_registry, monkeyp
     poll = client.get_model_transfer_job
     if stage == "enqueue":
         install.side_effect = nodes.RemoteInvokeError(detail)
+    elif stage == "terminal_rejection":
+        install.side_effect = RemoteModelUnavailableError(detail)
+    elif stage == "untrusted_rejection":
+        detail += (
+            "; Authorization: Bearer synthetic-bearer; password=synthetic-password; http://primary/other-capability"
+        )
+        real_client = RemoteInvokeClient(RemoteConfig(base_url="http://worker"))
+        monkeypatch.setattr(real_client, "_ensure_auth_mode", Mock())
+        error = urllib.error.HTTPError(
+            real_client.config.base_url, 422, detail, {}, io.BytesIO(json.dumps({"detail": detail}).encode())
+        )
+        monkeypatch.setattr(real_client, "_request_raw", Mock(side_effect=error))
+        install.side_effect = real_client.install_model_transfer
     else:
         install.return_value = {"id": 14, "status": "downloading"}
         poll.return_value = {"status": "error", "error": detail}
 
-    with pytest.raises(nodes.RemoteInvokeError, match="HTTP 403") as caught:
+    terminal = stage in {"terminal_rejection", "untrusted_rejection"}
+    expected_error = RemoteModelUnavailableError if terminal else nodes.RemoteInvokeError
+    expected_message = "HTTP 422" if stage == "untrusted_rejection" else "HTTP 403"
+    with pytest.raises(expected_error, match=expected_message) as caught:
         nodes._transfer_missing_model_to_remote(
             context=context,
             invocation=object(),
@@ -230,7 +254,14 @@ def test_transfer_failure_redacts_token(remote_sender_transfer_registry, monkeyp
     assert token not in str(context.logger.mock_calls)
     errors = [call.kwargs["error"] for call in progress.call_args_list if call.kwargs.get("error")]
     assert errors
-    assert all(token not in error and "HTTP 403" in error for error in errors)
+    assert all(token not in error and expected_message in error for error in errors)
+    if stage == "untrusted_rejection":
+        assert str(caught.value) == "Model transfer rejected (HTTP 422)."
+        assert errors == [str(caught.value)]
+        for secret in ("synthetic-bearer", "synthetic-password", "other-capability"):
+            assert secret not in str(caught.value)
+            assert secret not in str(context.logger.mock_calls)
+            assert all(secret not in error for error in errors)
     assert progress.call_count >= 2
     attempt_ids = {call.kwargs["transfer_attempt_id"] for call in progress.call_args_list}
     assert len(attempt_ids) == 1

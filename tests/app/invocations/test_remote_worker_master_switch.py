@@ -1,5 +1,6 @@
 """Administrator master switch at the HTTP API boundary."""
 
+import threading
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -148,6 +149,33 @@ def test_transfer_switch_keeps_existing_job_poll_and_cancel_available(remote_api
         assert response.json() == job
     poll.assert_called_once_with(7)
     cancel.assert_called_once_with(7)
+
+
+def test_transfer_endpoints_preserve_large_handles_and_reject_stale_ids(remote_api, remote_receiver_job_registry):
+    config, client = remote_api
+    config.remote_workers_enabled = True
+    with diffusers_transfer._JOB_LOCK:
+        job_id = diffusers_transfer._reserve_job_id_locked()
+        job = {"id": job_id, "status": "waiting"}
+        event = threading.Event()
+        diffusers_transfer._JOBS[job_id] = job
+        diffusers_transfer._CANCEL_EVENTS[job_id] = event
+        diffusers_transfer._ACTIVE_HASHES["hash"] = job_id
+    assert job_id > 2**53
+    path = "/api/v1/remote_workers/diffusers/install/"
+    # A legacy ID and a handle from a different namespace are both stale.
+    for stale in (1, job_id ^ (1 << 32)):
+        for method in ("GET", "DELETE"):
+            response = client.request(method, f"{path}{stale}")
+            assert response.status_code == 404
+        assert not event.is_set()
+    response = client.get(f"{path}{job_id}")
+    assert response.status_code == 200
+    assert response.json() == job
+    response = client.delete(f"{path}{job_id}")
+    assert response.status_code == 200
+    assert response.json()["id"] == job_id
+    assert event.is_set()
 
 
 @pytest.mark.parametrize("allowed", [False, True])

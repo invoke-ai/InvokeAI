@@ -25,6 +25,7 @@ from invokeai.app.invocations.remote_worker.remote_client import (
     RemoteHTTPError,
     RemoteInvokeClient,
     RemoteInvokeError,
+    RemoteModelTransferCapacityError,
     RemoteModelUnavailableError,
     RemoteOutcomeUncertainError,
     RemoteQueueAdmissionRejectedError,
@@ -730,13 +731,76 @@ def _has_eligible_item(
     return False
 
 
+def _settle_remote_claim(
+    services: Any,
+    queue_item: Any,
+    target: Literal["pending", "waiting", "failed"],
+    *,
+    error_type: str | None = None,
+    error_message: str | None = None,
+) -> bool:
+    """Confirm an error settlement without releasing or replaying the active claim.
+
+    A write may fail before commit or after the database has accepted it. Keep
+    the original ownership fence even if the queue service mutates its snapshot
+    before raising. Only retry the same claim; a newer execution owns its state.
+    """
+    from invokeai.app.services.session_queue.session_queue_common import SessionQueueItemNotFoundError
+
+    queue = services.session_queue
+    item_id = int(queue_item.item_id)
+    sequence = getattr(queue_item, "status_sequence", None) or 0
+    queue_id = getattr(queue_item, "queue_id", None)
+    user_id = getattr(queue_item, "user_id", None)
+    device = getattr(queue_item, "device", None)
+    delay = _DEFERRED_LANE_RETRY_SECONDS
+    recovering = False
+    while not recovering or not _remote_shutdown_requested(services):
+        try:
+            if recovering:
+                queue_item = queue.get_queue_item(item_id)
+                if queue_item.queue_id != queue_id or queue_item.user_id != user_id:
+                    return False
+                current_sequence = queue_item.status_sequence or 0
+                if queue_item.status == target and current_sequence == sequence + 1:
+                    # A committed requeue still needs its normal handoff/wakeup.
+                    return True
+                if queue_item.status != "in_progress" or current_sequence != sequence or queue_item.device != device:
+                    return False
+            return (
+                queue.transition_queue_item_if_status(
+                    item_id,
+                    target,
+                    ("in_progress",),
+                    queue_item=queue_item,
+                    expected_status_sequence=sequence,
+                    error_type=error_type,
+                    error_message=error_message,
+                    error_traceback="" if target == "failed" else None,
+                )
+                is not None
+            )
+        except SessionQueueItemNotFoundError:
+            return False
+        except Exception:
+            if not recovering:
+                services.logger.warning(
+                    f"Remote Workers: could not confirm {target} settlement for item {item_id}; "
+                    "reconciling persisted ownership before releasing the lane"
+                )
+            recovering = True
+            # Reuse this bounded lane, not another scheduler or execution.
+            # Do not hold the pool claim guard during database recovery.
+            if not _remote_shutdown_requested(services):
+                time.sleep(delay)
+                delay = min(delay * 2, 2.0)
+    return False
+
+
 def _requeue(services: Any, queue_item: Any, settings: PoolSettings, reason: str) -> bool:
     item_id = int(queue_item.item_id)
     target = "waiting" if settings.mode == "Remote Only" else "pending"
-    transitioned = services.session_queue.transition_queue_item_if_status(
-        item_id, target, ("in_progress",), queue_item=queue_item
-    )
-    if transitioned is not None:
+    if _settle_remote_claim(services, queue_item, target):
         services.logger.warning(f"Remote Workers: returned local item {item_id} to {target}: {reason}")
         return True
     return False
@@ -2300,13 +2364,12 @@ class _RemoteWorkerPool:
                             f"Remote Workers [{job_worker.name}]: automatic replay refused "
                             f"for local item {queue_item.item_id} on worker {job_worker.url}: {exc}"
                         )
-                        self.services.session_queue.transition_queue_item_if_status(
-                            int(queue_item.item_id),
+                        _settle_remote_claim(
+                            self.services,
+                            queue_item,
                             "failed",
-                            ("in_progress",),
                             error_type=type(exc).__name__,
                             error_message=f"{job_worker.name}: {exc}",
-                            error_traceback="",
                         )
                         continue
                     permanent_failure = isinstance(exc, RemoteModelUnavailableError) or (
@@ -2338,17 +2401,16 @@ class _RemoteWorkerPool:
                                     ". Install the required model on the worker or enable permitted model transfers."
                                 )
 
-                            self.services.session_queue.transition_queue_item_if_status(
-                                item_id,
+                            _settle_remote_claim(
+                                self.services,
+                                queue_item,
                                 "failed",
-                                ("in_progress",),
                                 error_type=type(exc).__name__,
                                 error_message=message,
-                                error_traceback="",
                             )
                             continue
                     elif settings.mode == "Remote Only" and (
-                        isinstance(exc, RemoteQueueAdmissionRejectedError)
+                        isinstance(exc, (RemoteQueueAdmissionRejectedError, RemoteModelTransferCapacityError))
                         or (isinstance(exc, RemoteHTTPError) and exc.status_code == 429)
                     ):
                         retry_admission = True
@@ -2475,7 +2537,7 @@ def ensure_remote_worker_pool(services: Any, item_id: int, *, worker_key: str | 
                 and (submitted.workers or disabled or saved_workflow_call)
                 and getattr(item, "root_item_id", None) in (None, item.item_id)
             ):
-                services.session_queue.transition_queue_item_if_status(
+                transitioned = services.session_queue.transition_queue_item_if_status(
                     item.item_id,
                     "failed",
                     (item.status,),
@@ -2494,6 +2556,11 @@ def ensure_remote_worker_pool(services: Any, item_id: int, *, worker_key: str | 
                     require_unstarted=getattr(item, "started_at", None) is None,
                     expected_status_sequence=getattr(item, "status_sequence", None) or 0,
                 )
+                if transitioned is None:
+                    # Native dequeue may have parked this root after our read.
+                    # Re-read and revalidate on a fresh bounded scheduler hint;
+                    # never fail a newer claim or a resumed primary snapshot.
+                    _enqueue_pool_requests([item.item_id], services, retry_delay=_DEFERRED_LANE_RETRY_SECONDS)
         return False
 
     if _cancel_if_owner_revoked(services, item):

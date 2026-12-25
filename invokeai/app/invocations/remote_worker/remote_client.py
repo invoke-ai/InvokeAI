@@ -50,6 +50,56 @@ class RemoteModelUnavailableError(RemoteInvokeError):
     """A required model could not be resolved on this worker."""
 
 
+class RemoteModelTransferCapacityError(RemoteInvokeError):
+    """The receiver explicitly rejected a transfer due to temporary capacity."""
+
+
+# The transfer endpoint uses HTTP 422 with a plain detail string. Only known
+# pre-admission capacity reasons are safe to retry. Keep legacy receiver
+# messages supported; do not infer retryability from substrings or other APIs.
+_MODEL_TRANSFER_CAPACITY_REASONS = frozenset(
+    {
+        "Too many simultaneous model transfer requests",
+        "Too many simultaneous directory transfers",
+        "Previous transfer cancellation is still being cleaned up; retry shortly",
+        "Aggregate model transfer size limit exceeded",
+        "Insufficient free disk space while other model transfers reserve storage",
+    }
+)
+
+
+# Only fixed receiver messages are safe to display. Never propagate arbitrary
+# response text (including validation input, credentials or capability URLs).
+_MODEL_TRANSFER_PERMANENT_REASONS = frozenset(
+    {
+        "Explicit model transfer kind required",
+        "Invalid model transfer kind",
+        "Invalid model transfer URL",
+        "Invalid model transfer host",
+        "Invalid model transfer URL path",
+        "Invalid model name",
+        "Invalid model hash",
+        "Invalid model file count",
+        "Invalid model file",
+        "Invalid model file path",
+        "Control character in model file path",
+        "Unsafe model file path",
+        "Invalid model file size or path",
+        "Invalid model file hash",
+        "Duplicate model path",
+        "Model exceeds transfer size limit",
+        "Conflicting model staging paths",
+        "Single-file transfers require exactly one non-empty top-level file",
+        "An incompatible model transfer is already active",
+        "Could not determine available model transfer storage",
+        "Insufficient free disk space for model transfer staging and installation",
+        "Invalid temporary model transfer port or token path.",
+        "Remote Worker destination is not authorized by the administrator.",
+        "Remote Worker destination is not authorized in Trusted LAN mode.",
+    }
+)
+
+
 # Keep ordinary API payloads small, while allowing large generated media.
 _JSON_RESPONSE_LIMIT = 32 * 1024**2
 _IMAGE_RESPONSE_LIMIT = 128 * 1024**2
@@ -430,14 +480,23 @@ class RemoteInvokeClient:
                 except urllib.error.HTTPError as retry_exc:
                     exc = retry_exc
             detail = _read_error_detail(exc)
-            if exc.code == 403 and method.upper() == "POST" and path == "/api/v1/remote_workers/models/transfer":
-                # Only explicit receiver policy/role denials are terminal missing-model failures.
-                # Preserve generic HTTP errors for unknown responses and other endpoints.
+            if exc.code in {403, 422} and method.upper() == "POST" and path == "/api/v1/remote_workers/models/transfer":
                 try:
                     response = json.loads(detail)
                 except json.JSONDecodeError:
                     response = None
                 reason = response.get("detail") if isinstance(response, dict) else None
+                if exc.code == 422:
+                    if isinstance(reason, str):
+                        if reason in _MODEL_TRANSFER_CAPACITY_REASONS:
+                            raise RemoteModelTransferCapacityError(reason) from None
+                        if reason in _MODEL_TRANSFER_PERMANENT_REASONS:
+                            raise RemoteModelUnavailableError(f"Model transfer rejected: {reason}") from None
+                    # Unknown strings and structured validation input may carry
+                    # secrets. Suppress the raw HTTP exception in tracebacks too.
+                    raise RemoteModelUnavailableError("Model transfer rejected (HTTP 422).") from None
+                # Only explicit receiver policy/role denials are terminal missing-model failures.
+                # Preserve generic HTTP errors for unknown responses and other endpoints.
                 code = reason.get("code") if isinstance(reason, dict) else None
                 if code == "remote_worker_model_transfers_disabled":
                     raise RemoteModelUnavailableError(
@@ -509,19 +568,8 @@ class RemoteInvokeClient:
             raise
 
     def install_model_transfer(self, manifest: dict[str, Any]) -> dict[str, Any]:
-        """Wait briefly if the previous cancelled transfer is still cleaning up."""
-        deadline = time.monotonic() + 20
-        while True:
-            try:
-                return self._request_json("POST", "/api/v1/remote_workers/models/transfer", payload=manifest)
-            except RemoteInvokeError as exc:
-                if (
-                    "HTTP 422" not in str(exc)
-                    or "Previous transfer cancellation is still being cleaned up" not in str(exc)
-                    or time.monotonic() >= deadline
-                ):
-                    raise
-                time.sleep(0.25)
+        """Submit once; explicit capacity rejections use the queue scheduler's backoff."""
+        return self._request_json("POST", "/api/v1/remote_workers/models/transfer", payload=manifest)
 
     def get_model_transfer_job(self, job_id: int) -> dict[str, Any]:
         return self._request_json("GET", f"/api/v1/remote_workers/diffusers/install/{int(job_id)}")

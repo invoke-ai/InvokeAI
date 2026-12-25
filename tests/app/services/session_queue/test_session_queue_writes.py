@@ -2167,7 +2167,13 @@ def test_revoked_remote_job_failure_does_not_overwrite_newer_waiting_sequence(
         assert queue.transition_queue_item_if_status(item_id, "waiting", ("in_progress",))
         return settings
 
-    services = SimpleNamespace(session_queue=queue)
+    services = SimpleNamespace(session_queue=queue, logger=Mock())
+    monkeypatch.setattr(worker_pool, "_POOLS", {})
+    monkeypatch.setattr(worker_pool, "_SCHEDULERS", {})
+    monkeypatch.setattr(worker_pool, "_DEFERRED_LANE_RETRY_SECONDS", 0)
+    # Keep the real scheduler queue, but control when its work is processed.
+    start_scheduler = Mock(side_effect=[True])
+    monkeypatch.setattr(worker_pool, "_start_pool_scheduler_locked", start_scheduler)
     with monkeypatch.context() as patch:
         patch.setattr(worker_pool, "_settings_for_queue_item", claim_and_requeue)
         assert not worker_pool.ensure_remote_worker_pool(services, item_id)
@@ -2176,8 +2182,22 @@ def test_revoked_remote_job_failure_does_not_overwrite_newer_waiting_sequence(
     assert item.status == "waiting"
     assert item.status_sequence > observed_sequence
     assert item.error_type is None
-    assert not worker_pool.ensure_remote_worker_pool(services, item_id)
-    assert queue.get_queue_item(item_id).status == "failed"
+    scheduler = worker_pool._SCHEDULERS[id(queue)]
+    assert list(scheduler.pending) == [item_id]
+    start_scheduler.assert_called_once_with(services, scheduler)
+
+    # The race injection has been removed; consume the actual recovery hint.
+    worker_pool._run_pool_scheduler(services, scheduler)
+
+    failed = queue.get_queue_item(item_id)
+    assert failed.status == "failed"
+    assert failed.status_sequence == item.status_sequence + 1
+    assert failed.error_type == "RemoteWorkerConfigurationError"
+    assert "no longer authorized" in failed.error_message
+    assert not scheduler.pending
+    assert not worker_pool._SCHEDULERS
+    assert not worker_pool._POOLS
+    start_scheduler.assert_called_once_with(services, scheduler)
 
 
 @pytest.mark.parametrize("mode", ["Distributed", "Remote Only"])
@@ -2600,6 +2620,109 @@ def test_remote_claim_recovery_respects_persisted_status(
     assert queue.get_queue_item(item_id).status_sequence == sequence + (2 if committed else 1)
     if not committed:
         queue.cancel_queue_item(item_id)
+
+
+@pytest.mark.usefixtures("approved_remote_worker")
+@pytest.mark.parametrize("target", ["waiting", "pending", "failed"])
+@pytest.mark.parametrize("committed", [False, True])
+def test_remote_error_settlement_recovers_exact_persisted_claim(
+    queue: SessionQueue, monkeypatch: pytest.MonkeyPatch, target: str, committed: bool
+) -> None:
+    from unittest.mock import Mock
+
+    from invokeai.app.invocations.remote_worker import worker_pool
+
+    monkeypatch.setattr(worker_pool, "schedule_remote_worker_pools", Mock())
+    mode = "Distributed" if target == "pending" else "Remote Only"
+    [item_id] = asyncio.run(queue.enqueue_batch(QUEUE, _remote_worker_batch(mode), False, "alice")).item_ids
+    item = queue.get_queue_item(item_id)
+    claimed = queue.transition_queue_item_if_status(item_id, "in_progress", (item.status,), device="remote:Worker")
+    assert claimed is not None
+    sequence = claimed.status_sequence or 0
+    original_transition = SessionQueueQueries.guarded_transition
+    attempts = []
+
+    def lose_settlement(self, item_id, status, expected_statuses, **kwargs):
+        assert status == target
+        attempts.append(kwargs["expected_status_sequence"])
+        if len(attempts) == 1:
+            if committed:
+                assert original_transition(self, item_id, status, expected_statuses, **kwargs) is not None
+            raise RuntimeError("Settlement acknowledgement unavailable")
+        return original_transition(self, item_id, status, expected_statuses, **kwargs)
+
+    services = SimpleNamespace(session_queue=queue, logger=Mock())
+    with monkeypatch.context() as patch:
+        patch.setattr(SessionQueueQueries, "guarded_transition", lose_settlement)
+        patch.setattr(worker_pool.time, "sleep", Mock(side_effect=[None]))
+        if target == "failed":
+            assert worker_pool._settle_remote_claim(
+                services, claimed, target, error_type="RemoteModelUnavailableError", error_message="Missing model"
+            )
+        else:
+            settings = worker_pool._settings_for_queue_item(claimed)
+            assert settings is not None
+            assert worker_pool._requeue(services, claimed, settings, "Definitive pre-admission rejection")
+
+    persisted = queue.get_queue_item(item_id)
+    assert persisted.status == target
+    assert persisted.status_sequence == sequence + 1
+    assert attempts == ([sequence] if committed else [sequence, sequence])
+    if target == "failed":
+        assert persisted.error_type == "RemoteModelUnavailableError"
+        assert persisted.error_message == "Missing model"
+        assert item_id not in queue.get_recoverable_remote_worker_item_ids()
+    else:
+        assert item_id in queue.get_recoverable_remote_worker_item_ids()
+        queue.cancel_queue_item(item_id)
+
+
+@pytest.mark.usefixtures("approved_remote_worker")
+@pytest.mark.parametrize("target", ["waiting", "failed"])
+@pytest.mark.parametrize("winner", ["canceled", "new_claim"])
+def test_remote_error_settlement_does_not_overwrite_concurrent_transition(
+    queue: SessionQueue, monkeypatch: pytest.MonkeyPatch, target: str, winner: str
+) -> None:
+    from unittest.mock import Mock
+
+    from invokeai.app.invocations.remote_worker import worker_pool
+
+    monkeypatch.setattr(worker_pool, "schedule_remote_worker_pools", Mock())
+    [item_id] = asyncio.run(queue.enqueue_batch(QUEUE, _remote_worker_batch("Remote Only"), False, "alice")).item_ids
+    item = queue.get_queue_item(item_id)
+    claimed = queue.transition_queue_item_if_status(item_id, "in_progress", (item.status,), device="remote:Worker")
+    assert claimed is not None
+    sequence = claimed.status_sequence or 0
+    original_transition = SessionQueueQueries.guarded_transition
+    attempts = []
+
+    def lose_settlement(self, item_id, status, expected_statuses, **kwargs):
+        assert status == target
+        attempts.append(kwargs["expected_status_sequence"])
+        if winner == "canceled":
+            assert original_transition(self, item_id, "canceled", ("in_progress",)) is not None
+        else:
+            assert original_transition(self, item_id, "waiting", ("in_progress",)) is not None
+            assert original_transition(self, item_id, "in_progress", ("waiting",), device="remote:Other") is not None
+        raise RuntimeError("Settlement lost ownership before commit")
+
+    services = SimpleNamespace(session_queue=queue, logger=Mock())
+    with monkeypatch.context() as patch:
+        patch.setattr(SessionQueueQueries, "guarded_transition", lose_settlement)
+        patch.setattr(worker_pool.time, "sleep", Mock(side_effect=[None]))
+        assert not worker_pool._settle_remote_claim(services, claimed, target)
+
+    persisted = queue.get_queue_item(item_id)
+    assert attempts == [sequence]
+    if winner == "canceled":
+        assert persisted.status == "canceled"
+        assert persisted.status_sequence == sequence + 1
+    else:
+        assert persisted.status == "in_progress"
+        assert persisted.device == "remote:Other"
+        assert persisted.status_sequence == sequence + 2
+        queue.cancel_queue_item(item_id)
+    assert persisted.error_type is None
 
 
 @pytest.mark.usefixtures("approved_remote_worker")

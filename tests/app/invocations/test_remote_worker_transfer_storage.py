@@ -43,7 +43,7 @@ def request(model_hash="hash", size=30, kind="file"):
 def test_storage_requires_staging_copy_and_headroom(storage, kind):
     services, usage, factory = storage
     usage.return_value.free = 69
-    with pytest.raises(ValueError, match="Insufficient free disk space"):
+    with pytest.raises(ValueError, match="^Insufficient free disk space for model transfer staging and installation$"):
         receiver.start_directory_install(request(kind=kind), services)
     assert not receiver._JOBS and not receiver._ACTIVE_HASHES and not receiver._CANCEL_EVENTS
     factory.assert_not_called()
@@ -188,3 +188,75 @@ def test_thread_start_failure_settles_concurrent_follower(storage):
     assert first["status"] == "error"
     assert receiver.get_directory_install_job(follower) == {**first, "id": follower}
     assert not receiver._ACTIVE_HASHES and not receiver._CANCEL_EVENTS
+
+
+def test_storage_pressure_is_rechecked_after_other_reservation_releases(storage):
+    services, usage, factory = storage
+    first = receiver.start_directory_install(request(), services)
+    with pytest.raises(ValueError, match="^Insufficient free disk space while other model transfers reserve storage$"):
+        receiver.start_directory_install(request("other"), services)
+    factory.assert_called_once()
+    with receiver._JOB_LOCK:
+        receiver._JOBS[first["id"]].update(status="completed")
+        receiver._finish_job_locked(first["id"], "hash")
+    # A finished installation may still have consumed the available storage.
+    # Once no reservations remain, a genuine shortage becomes terminal.
+    usage.return_value.free = 69
+    with pytest.raises(ValueError, match="^Insufficient free disk space for model transfer staging and installation$"):
+        receiver.start_directory_install(request("other"), services)
+    usage.return_value.free = 70
+    assert receiver.start_directory_install(request("other"), services)["status"] == "waiting"
+    assert factory.call_count == 2
+
+
+@pytest.mark.parametrize("kind", ["file", "directory"])
+def test_stale_transfer_handles_cannot_affect_new_receiver_jobs(storage, monkeypatch, kind):
+    services, _, factory = storage
+    monkeypatch.setattr(receiver, "_JOB_ID_NAMESPACE", 1 << 95)
+    source, follower = [receiver.start_directory_install(request(kind=kind), services)["id"] for _ in range(2)]
+    assert source != follower
+    assert source > 2**53 and follower > 2**53
+
+    # Simulate a fresh receiver process: all live records are gone and the
+    # sequence starts again, but the startup namespace is different.
+    monkeypatch.setattr(receiver, "_JOBS", {})
+    monkeypatch.setattr(receiver, "_ACTIVE_HASHES", {})
+    monkeypatch.setattr(receiver, "_CANCEL_EVENTS", {})
+    monkeypatch.setattr(receiver, "_NEXT_JOB_ID", 0)
+    monkeypatch.setattr(receiver, "_JOB_ID_NAMESPACE", (1 << 95) + 1)
+    new_source, new_follower = [
+        receiver.start_directory_install(request("other", kind=kind), services)["id"] for _ in range(2)
+    ]
+    assert len({source, follower, new_source, new_follower}) == 4
+    assert factory.call_count == 2  # One physical download per receiver.
+    event = receiver._CANCEL_EVENTS[new_source]
+    before = {job: receiver.get_directory_install_job(job) for job in (new_source, new_follower)}
+    # Legacy sequential handles must not alias new jobs, either.
+    for stale in (source, follower, 1, 2):
+        assert receiver.get_directory_install_job(stale) is None
+        assert receiver.cancel_directory_install_job(stale) is None
+    assert not event.is_set()
+    assert receiver._ACTIVE_HASHES == {"other": new_source}
+    assert {job: receiver.get_directory_install_job(job) for job in before} == before
+
+    # Current handles still support independent cancellation and physical
+    # transfer cancellation once every logical request has been canceled.
+    assert receiver.cancel_directory_install_job(new_follower)["status"] == "cancelled"
+    assert not event.is_set()
+    assert receiver.get_directory_install_job(new_source)["status"] == "waiting"
+    receiver.cancel_directory_install_job(new_source)
+    assert event.is_set()
+
+
+def test_transfer_handle_sequence_never_wraps(storage, monkeypatch):
+    services, _, factory = storage
+    monkeypatch.setattr(receiver, "_NEXT_JOB_ID", receiver._JOB_ID_SEQUENCE_LIMIT - 2)
+    last = receiver.start_directory_install(request(), services)["id"]
+    assert last == (receiver._JOB_ID_NAMESPACE << 32) | (receiver._JOB_ID_SEQUENCE_LIMIT - 1)
+    before = dict(receiver._JOBS)
+    with pytest.raises(ValueError, match="Model transfer job identifier space exhausted"):
+        receiver.start_directory_install(request(), services)
+    assert receiver._JOBS == before
+    assert receiver._ACTIVE_HASHES == {"hash": last}
+    assert not receiver._CANCEL_EVENTS[last].is_set()
+    factory.assert_called_once()

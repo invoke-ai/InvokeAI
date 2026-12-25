@@ -49,6 +49,12 @@ _JOB_LOCK = threading.Lock()
 _JOBS: dict[int, dict[str, Any]] = {}
 _CANCEL_EVENTS: dict[int, threading.Event] = {}
 _ACTIVE_HASHES: dict[str, int] = {}
+# Handles are opaque integers, not queue item IDs. A fresh 95-bit random
+# namespace on receiver startup separates this process from earlier receivers,
+# including legacy small sequential IDs. The low 32 bits never repeat within
+# this namespace, even after terminal job records have been evicted.
+_JOB_ID_NAMESPACE = (1 << 95) | secrets.randbits(95)
+_JOB_ID_SEQUENCE_LIMIT = 1 << 32
 _NEXT_JOB_ID = 0
 _MAX_JOB_RECORDS = 256
 _TERMINAL_JOB_RETENTION_SECONDS = 120.0
@@ -443,6 +449,9 @@ def _finish_job_locked(job_id: int, model_hash: str) -> None:
 
 def _reserve_job_id_locked() -> int:
     global _NEXT_JOB_ID
+    if _NEXT_JOB_ID >= _JOB_ID_SEQUENCE_LIMIT - 1:
+        # Never wrap into a handle that a primary may still be holding.
+        raise ValueError("Model transfer job identifier space exhausted")
     if len(_JOBS) >= _MAX_JOB_RECORDS:
         expired_before = time.monotonic() - _TERMINAL_JOB_RETENTION_SECONDS
         for old_id, job in list(_JOBS.items()):
@@ -460,7 +469,7 @@ def _reserve_job_id_locked() -> int:
         if len(_JOBS) >= _MAX_JOB_RECORDS:
             raise ValueError("Too many simultaneous model transfer requests")
     _NEXT_JOB_ID += 1
-    return _NEXT_JOB_ID
+    return (_JOB_ID_NAMESPACE << 32) | _NEXT_JOB_ID
 
 
 def _transfer_destination(base_url: str, config: Any) -> WorkerDestination:
@@ -643,6 +652,11 @@ def _check_storage_budget(models_path: Path, incoming_bytes: int) -> None:
     except OSError as exc:
         raise ValueError("Could not determine available model transfer storage") from exc
     if free_bytes < required:
+        if active_bytes:
+            # Other reservations may release staging space on completion.
+            # Recheck admission after they settle; a standalone shortage
+            # remains an actionable failure rather than an endless retry.
+            raise ValueError("Insufficient free disk space while other model transfers reserve storage")
         raise ValueError("Insufficient free disk space for model transfer staging and installation")
 
 

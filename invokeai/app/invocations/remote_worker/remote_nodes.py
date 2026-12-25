@@ -166,6 +166,7 @@ def _transfer_missing_model_to_remote(
         register_model_transfer,
         unregister_model_transfer,
     )
+    from invokeai.app.invocations.remote_worker.remote_client import RemoteModelUnavailableError
 
     try:
         _require_transfer_server_enabled()
@@ -459,6 +460,10 @@ def _transfer_missing_model_to_remote(
             error=detail,
         )
         if detail != str(exc):
+            # Preserve the terminal classification while dropping the original
+            # exception chain, which may contain the transfer capability URL.
+            if isinstance(exc, RemoteModelUnavailableError):
+                raise RemoteModelUnavailableError(detail) from None
             raise RemoteInvokeError(detail) from None
         if isinstance(exc, ModelTransferError):
             raise RemoteInvokeError(detail) from exc

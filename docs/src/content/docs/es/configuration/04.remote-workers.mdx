@@ -1,7 +1,7 @@
 ---
 title: Remote Workers
 description: Configura otras instancias de InvokeAI en tu red para renderizar junto al servidor principal o en su lugar.
-lastUpdated: 2026-12-23
+lastUpdated: 2026-12-25
 ---
 
 Remote Workers permite que una instancia de InvokeAI (la **principal**) distribuya trabajos de generación a otras instancias de InvokeAI (los **workers**) de tu red. Puedes usar GPU remotas junto con las GPU de la instancia principal o reservar un elemento de la cola exclusivamente para su ejecución remota. Los trabajos permanecen en la cola habitual de la instancia principal y los archivos multimedia generados se importan de vuelta a ella.
@@ -196,6 +196,10 @@ Es posible que los workers ya tengan los modelos necesarios. La transferencia au
 - Los trabajos simultáneos que necesitan el mismo modelo en el mismo worker comparten una descarga, incluso si provienen de instancias principales distintas. Cancelar una generación no cancela la solicitud de otra instancia principal. La instancia principal de origen puede seguir sirviendo el modelo hasta que termine la transferencia compartida o alcance el tiempo límite configurado. Si la instancia principal de origen deja de estar disponible o vence su plazo antes de terminar la descarga, las solicitudes dependientes pueden fallar y deben reintentarse. Los registros de solicitudes finalizadas se conservan al menos 120 segundos; si el registro limitado está lleno, las nuevas solicitudes de transferencia pueden rechazarse temporalmente.
 - Otros trabajos aptos pueden continuar en los slots de generación disponibles mientras se transfiere un modelo.
 
+Con versiones actualizadas compatibles, los trabajos Remote Only reintentan automáticamente, tras una breve espera, las solicitudes de transferencia de modelos rechazadas temporalmente (por ejemplo, por un registro de solicitudes lleno, límites de transferencias simultáneas o falta de espacio debida a otras transferencias activas). No es necesario enviar un trabajo nuevo. Un rechazo permanente, como la falta de espacio en disco sin reservas de transferencias activas, descarta ese worker para el trabajo; si no quedan workers aptos, el trabajo falla con una explicación. Los trabajos Distributed pueden recurrir a la ejecución local. Los receptores antiguos no distinguen la falta de espacio debida a reservas de una falta de espacio independiente de ellas, por lo que una instancia principal actualizada trata su rechazo genérico por falta de espacio como permanente.
+
+El protocolo interno de transferencia utiliza identificadores opacos de solicitud que son enteros de precisión arbitraria (128 bits en receptores actualizados). La instancia principal en Python los conserva exactamente; los números habituales de JavaScript y los enteros de ancho fijo de 64 bits no pueden representarlos con exactitud. No los conviertas a esos tipos. Los receptores actualizados utilizan un espacio de nombres aleatorio nuevo al arrancar para impedir que identificadores antiguos de consulta o cancelación afecten a transferencias ajenas tras un reinicio, salvo una colisión de probabilidad insignificante. Actualizar solo la instancia principal no protege contra la reutilización de identificadores en un receptor antiguo.
+
 En Restricted mode, aprueba el host de transferencia anunciado por la principal en **cada worker receptor**. La lista de orígenes de transferencia es independiente de la lista de URL de workers. Por ejemplo:
 
 ```yaml
@@ -225,7 +229,7 @@ Los resultados siguen el destino seleccionado al enviar el trabajo:
 
 Los ajustes de distribución automática (direcciones y nombres de los workers y host de transferencia) se omiten de la procedencia portable de los nuevos archivos multimedia guardados. Otras cuentas sin permisos de administrador ven una etiqueta genérica de dispositivo remoto en las vistas compartidas de la cola.
 
-Al guardar vídeos se sigue usando el archivo auxiliar de metadatos habitual cuando falla la incrustación y es seguro conservar las etiquetas originales. Si la inspección inicial de los metadatos MP4 produce un error, no se guarda el vídeo en lugar de publicar un archivo que pueda contener ajustes privados de distribución. Esta protección también se aplica con Remote Workers desactivado, incluso al guardar vídeos locales; no se presupone que una fuente ilegible sea segura.
+Al guardar vídeos se sigue usando el archivo auxiliar de metadatos habitual cuando falla la incrustación y es seguro conservar las etiquetas originales. Si la inspección inicial de los metadatos MP4 produce un `OSError`, se repite una vez en modo estricto. Si ese intento falla (o la inspección produce otro error), no se guarda el vídeo en lugar de publicar un archivo que pueda contener ajustes privados de distribución. Esta protección también se aplica con Remote Workers desactivado, incluso al guardar vídeos locales; no se presupone que una fuente ilegible sea segura.
 
 La cancelación remota se coordina a través del elemento original de la cola de la instancia principal. Cancela la generación desde la instancia principal; esta intentará cancelar el trabajo correspondiente del worker y cualquier transferencia de modelo asociada que esté en curso.
 
