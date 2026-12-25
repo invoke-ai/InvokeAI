@@ -1,0 +1,3115 @@
+from contextlib import contextmanager
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+import pytest
+import torch
+from transformers import CLIPTextModel, CLIPTokenizer
+
+from invokeai.app.invocations.fields import (
+    AnimaConditioningField,
+    CogView4ConditioningField,
+    ConditioningField,
+    ErnieImageConditioningField,
+    Flux3ConditioningField,
+    FluxConditioningField,
+    Ideogram4ConditioningField,
+    Krea2ConditioningField,
+    LatentsField,
+    LoRAMetadataField,
+    LTX2ConditioningField,
+    MetadataField,
+    MiniMaxH3ConditioningField,
+    ModelIdentifierField,
+    MossImageConditioningField,
+    QwenImage21ConditioningField,
+    QwenImageConditioningField,
+    SD3ConditioningField,
+    TensorField,
+    WanConditioningField,
+    ZImageConditioningField,
+)
+from invokeai.app.invocations.krea2.krea2_conditioning_rebalance import (
+    _NUM_TEXT_LAYERS,
+    Krea2ConditioningRebalanceInvocation,
+)
+from invokeai.app.invocations.krea2.krea2_denoise import Krea2DenoiseInvocation
+from invokeai.app.invocations.krea2.krea2_seed_variance import Krea2SeedVarianceInvocation
+from invokeai.app.invocations.ltx2.ltx2_denoise import LTX2DenoiseInvocation
+from invokeai.app.invocations.metadata import (
+    extract_conditioning_metadata,
+    extract_encoder_model,
+    extract_loras_metadata,
+    serialize_lora_metadata,
+)
+from invokeai.app.invocations.metadata_linked import MetadataToStringCollectionInvocation
+from invokeai.app.invocations.model import (
+    CLIPField,
+    GlmEncoderField,
+    LoRAField,
+    LTX2TextEncoderField,
+    LTX2TransformerField,
+    MiniMaxH3TextEncoderField,
+    Mistral3EncoderField,
+    MistralEncoderField,
+    Qwen3EncoderField,
+    Qwen3VLEncoderField,
+    Qwen35EncoderField,
+    QwenVLEncoderField,
+    T5EncoderField,
+    TransformerField,
+    UNetField,
+    WanT5EncoderField,
+)
+from invokeai.app.invocations.sd.denoise_latents import DenoiseLatentsInvocation
+from invokeai.app.invocations.text_encoder.anima_text_encoder import AnimaTextEncoderInvocation
+from invokeai.app.invocations.text_encoder.cogview4_text_encoder import CogView4TextEncoderInvocation
+from invokeai.app.invocations.text_encoder.compel import (
+    CompelInvocation,
+    SDXLCompelPromptInvocation,
+    SDXLPromptInvocationBase,
+    SDXLRefinerCompelPromptInvocation,
+)
+from invokeai.app.invocations.text_encoder.ernie_image_text_encoder import ErnieImageTextEncoderInvocation
+from invokeai.app.invocations.text_encoder.flux2_dev_text_encoder import Flux2DevTextEncoderInvocation
+from invokeai.app.invocations.text_encoder.flux2_klein_text_encoder import Flux2KleinTextEncoderInvocation
+from invokeai.app.invocations.text_encoder.flux3_text_encoder import Flux3TextEncoderInvocation
+from invokeai.app.invocations.text_encoder.flux_text_encoder import FluxTextEncoderInvocation
+from invokeai.app.invocations.text_encoder.ideogram4_text_encoder import Ideogram4TextEncoderInvocation
+from invokeai.app.invocations.text_encoder.krea2_text_encoder import Krea2TextEncoderInvocation
+from invokeai.app.invocations.text_encoder.lora_tracking import record_candidate_lora, track_patch_candidates
+from invokeai.app.invocations.text_encoder.ltx2_text_encoder import LTX2TextEncoderInvocation
+from invokeai.app.invocations.text_encoder.minimax_h3_text_encoder import MiniMaxH3TextEncoderInvocation
+from invokeai.app.invocations.text_encoder.moss_image_text_encoder import MossImageTextEncoderInvocation
+from invokeai.app.invocations.text_encoder.qwen_image_2_1_text_encoder import QwenImage21TextEncoderInvocation
+from invokeai.app.invocations.text_encoder.qwen_image_text_encoder import QwenImageTextEncoderInvocation
+from invokeai.app.invocations.text_encoder.sd3_text_encoder import Sd3TextEncoderInvocation
+from invokeai.app.invocations.text_encoder.wan_text_encoder import WanTextEncoderInvocation
+from invokeai.app.invocations.text_encoder.z_image_text_encoder import ZImageTextEncoderInvocation
+from invokeai.app.invocations.z_image.z_image_denoise import ZImageDenoiseInvocation
+from invokeai.app.invocations.z_image.z_image_seed_variance_enhancer import ZImageSeedVarianceEnhancerInvocation
+from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelType, SubModelType
+from invokeai.backend.patches.model_patch_raw import ModelPatchRaw
+from invokeai.backend.stable_diffusion.diffusion.conditioning_data import (
+    ConditioningFieldData,
+    Krea2ConditioningInfo,
+    ZImageConditioningInfo,
+)
+
+
+def _record_stub_loras(loras) -> None:
+    """Simulate LayerPatcher applying all yielded LoRAs inside a monkeypatched encoder helper."""
+    if not loras:
+        return
+    with track_patch_candidates() as on_patch_applied:
+        for idx, lora in enumerate(loras):
+            record_candidate_lora(lora)
+            if on_patch_applied is not None:
+                on_patch_applied(idx)
+
+
+def _make_model_id(
+    key: str = "model-key-1",
+    name: str = "test-model",
+    base: BaseModelType = BaseModelType.Flux,
+    model_type: ModelType = ModelType.Main,
+    submodel_type: SubModelType | None = SubModelType.Transformer,
+) -> ModelIdentifierField:
+    return ModelIdentifierField(
+        key=key,
+        hash="blake3:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        name=name,
+        base=base,
+        type=model_type,
+        submodel_type=submodel_type,
+    )
+
+
+def _mock_context(saved_names: list[str] | None = None) -> SimpleNamespace:
+    storage: dict[str, ConditioningFieldData] = {}
+    names = saved_names if saved_names is not None else []
+
+    def _save(data: ConditioningFieldData) -> str:
+        name = f"cond_{len(names)}"
+        names.append(name)
+        storage[name] = data
+        return name
+
+    def _load(name: str) -> ConditioningFieldData:
+        return storage[name]
+
+    @contextmanager
+    def _model_on_device(*args, **kwargs):
+        mock_text_encoder = MagicMock(spec=CLIPTextModel)
+        mock_text_encoder.dtype = torch.float32
+        yield ({}, mock_text_encoder)
+
+    def _load_model(model_id):
+        mock_loaded = MagicMock()
+        mock_loaded.config = SimpleNamespace(base=BaseModelType.StableDiffusion1)
+        mock_loaded.model = MagicMock(spec=ModelPatchRaw)
+        mock_loaded.compute_device = torch.device("cpu")
+        mock_loaded.model_in_ram.return_value = False
+        mock_loaded.model_on_device = _model_on_device
+        mock_loaded.__enter__.return_value = MagicMock(spec=CLIPTokenizer)
+        return mock_loaded
+
+    return SimpleNamespace(
+        conditioning=SimpleNamespace(save=_save, load=_load, _storage=storage),
+        util=SimpleNamespace(signal_progress=lambda *_: None),
+        models=SimpleNamespace(load=_load_model),
+        config=SimpleNamespace(get=lambda: SimpleNamespace(log_tokenization=False)),
+    )
+
+
+# -------------------------------------------------------------------------------------------------
+# 1. Text Encoder Output Metadata
+# -------------------------------------------------------------------------------------------------
+
+
+def test_compel_output_metadata(monkeypatch) -> None:
+    clip_id = _make_model_id(
+        key="clip-sd1", name="CLIP SD1", base=BaseModelType.StableDiffusion1, model_type=ModelType.CLIPEmbed
+    )
+    lora_id = _make_model_id(key="lora-1", name="LoRA 1", model_type=ModelType.LoRA, submodel_type=None)
+    lora_field = LoRAField(lora=lora_id, weight=0.85)
+
+    node = CompelInvocation(
+        prompt="a mystical forest at dusk",
+        clip=CLIPField(
+            tokenizer=_make_model_id(key="tok", model_type=ModelType.Main),
+            text_encoder=clip_id,
+            skipped_layers=2,
+            loras=[lora_field],
+        ),
+    )
+
+    mock_compel_instance = MagicMock()
+    mock_compel_instance.build_conditioning_tensor_for_conjunction.return_value = (torch.zeros(1, 77, 768), None)
+    mock_compel_cls = MagicMock(return_value=mock_compel_instance)
+    mock_compel_cls.parse_prompt_string.return_value = MagicMock()
+    monkeypatch.setattr("invokeai.app.invocations.text_encoder.compel.Compel", mock_compel_cls)
+
+    @contextmanager
+    def _dummy_load_ti(*args, **kwargs):
+        yield []
+
+    monkeypatch.setattr("invokeai.app.invocations.text_encoder.compel.load_textual_inversions", _dummy_load_ti)
+
+    @contextmanager
+    def _dummy_ctx(*args, **kwargs):
+        yield
+
+    @contextmanager
+    def _consume_patches(model, patches, *args, **kwargs):
+        on_patch_applied = kwargs.get("on_patch_applied")
+        for idx, _patch_spec in enumerate(patches):
+            if on_patch_applied is not None:
+                on_patch_applied(idx)
+        yield
+
+    @contextmanager
+    def _dummy_ti(*args, **kwargs):
+        yield (MagicMock(), MagicMock())
+
+    monkeypatch.setattr(
+        "invokeai.app.invocations.text_encoder.compel.LayerPatcher.apply_smart_model_patches", _consume_patches
+    )
+    monkeypatch.setattr("invokeai.app.invocations.text_encoder.compel.ModelPatcher.apply_clip_skip", _dummy_ctx)
+    monkeypatch.setattr("invokeai.app.invocations.text_encoder.compel.ModelPatcher.apply_ti", _dummy_ti)
+
+    ctx = _mock_context()
+    output = node.invoke(ctx)
+
+    cond = output.conditioning
+    assert isinstance(cond, ConditioningField)
+    assert cond.prompt == "a mystical forest at dusk"
+    assert cond.skipped_layers == 2
+    assert cond.loras is not None
+    assert len(cond.loras) == 1
+    assert cond.loras[0].model.key == "lora-1"
+    assert cond.loras[0].weight == 0.85
+
+
+def test_sdxl_compel_prompt_output_metadata(monkeypatch) -> None:
+    clip1_id = _make_model_id(
+        key="clip-l", name="CLIP-L", base=BaseModelType.StableDiffusionXL, model_type=ModelType.CLIPEmbed
+    )
+    clip2_id = _make_model_id(
+        key="clip-g", name="CLIP-G", base=BaseModelType.StableDiffusionXL, model_type=ModelType.CLIPEmbed
+    )
+    lora1 = LoRAField(lora=_make_model_id(key="lora-sdxl-1", model_type=ModelType.LoRA, submodel_type=None), weight=0.6)
+    lora2 = LoRAField(lora=_make_model_id(key="lora-sdxl-2", model_type=ModelType.LoRA, submodel_type=None), weight=0.4)
+
+    node = SDXLCompelPromptInvocation(
+        prompt="snowy mountain peak",
+        style="cinematic photograph, sharp focus",
+        clip=CLIPField(
+            tokenizer=_make_model_id(key="tok1", model_type=ModelType.Main),
+            text_encoder=clip1_id,
+            skipped_layers=1,
+            loras=[lora1],
+        ),
+        clip2=CLIPField(
+            tokenizer=_make_model_id(key="tok2", model_type=ModelType.Main),
+            text_encoder=clip2_id,
+            skipped_layers=0,
+            loras=[lora2],
+        ),
+    )
+
+    def _fake_sdxl_compel(_self, _ctx, _clip, _prompt, _is_style, _empty_style, zero_on_empty=False):
+        _record_stub_loras(_clip.loras)
+        return (torch.zeros(1, 77, 768), torch.zeros(1, 1280))
+
+    monkeypatch.setattr(SDXLPromptInvocationBase, "run_clip_compel", _fake_sdxl_compel)
+
+    ctx = _mock_context()
+    output = node.invoke(ctx)
+
+    cond = output.conditioning
+    assert isinstance(cond, ConditioningField)
+    assert cond.prompt == "snowy mountain peak"
+    assert cond.style_prompt == "cinematic photograph, sharp focus"
+    assert cond.skipped_layers == 1
+    assert cond.loras is not None
+    assert len(cond.loras) == 2
+    assert cond.loras[0].model.key == "lora-sdxl-1"
+    assert cond.loras[0].weight == 0.6
+    assert cond.loras[1].model.key == "lora-sdxl-2"
+    assert cond.loras[1].weight == 0.4
+
+
+def test_sdxl_refiner_compel_prompt_output_metadata(monkeypatch) -> None:
+    clip2_id = _make_model_id(
+        key="clip-g-refiner",
+        name="CLIP-G Refiner",
+        base=BaseModelType.StableDiffusionXLRefiner,
+        model_type=ModelType.CLIPEmbed,
+    )
+    lora1 = LoRAField(
+        lora=_make_model_id(key="lora-refiner", model_type=ModelType.LoRA, submodel_type=None), weight=0.7
+    )
+
+    node = SDXLRefinerCompelPromptInvocation(
+        style="hyperrealistic portrait",
+        aesthetic_score=7.8,
+        clip2=CLIPField(
+            tokenizer=_make_model_id(key="tok-ref", model_type=ModelType.Main),
+            text_encoder=clip2_id,
+            skipped_layers=0,
+            loras=[lora1],
+        ),
+    )
+
+    def _fake_refiner_compel(_self, _ctx, _clip, _prompt, _is_style, _empty_style, zero_on_empty=False):
+        _record_stub_loras(_clip.loras)
+        return (torch.zeros(1, 77, 1280), torch.zeros(1, 1280))
+
+    monkeypatch.setattr(SDXLPromptInvocationBase, "run_clip_compel", _fake_refiner_compel)
+
+    ctx = _mock_context()
+    output = node.invoke(ctx)
+
+    cond = output.conditioning
+    assert isinstance(cond, ConditioningField)
+    assert cond.style_prompt == "hyperrealistic portrait"
+    assert cond.aesthetic_score == 7.8
+    assert cond.loras is not None
+    assert len(cond.loras) == 1
+    assert cond.loras[0].model.key == "lora-refiner"
+    assert cond.loras[0].weight == 0.7
+
+
+def test_ideogram4_text_encoder_output_metadata(monkeypatch) -> None:
+    encoder_id = _make_model_id(
+        key="ideo-qwen", name="Qwen3 4B", base=BaseModelType.Ideogram4, model_type=ModelType.CLIPEmbed
+    )
+    lora1 = LoRAField(lora=_make_model_id(key="lora-ideo", model_type=ModelType.LoRA, submodel_type=None), weight=0.9)
+
+    node = Ideogram4TextEncoderInvocation(
+        prompt="sunset beach with neon clouds",
+        qwen3_encoder=Qwen3EncoderField(
+            tokenizer=_make_model_id(key="tok", model_type=ModelType.Main),
+            text_encoder=encoder_id,
+            loras=[lora1],
+        ),
+    )
+
+    monkeypatch.setattr(
+        "invokeai.app.invocations.text_encoder.ideogram4_text_encoder.peak_dequant_transient_bytes",
+        lambda *args, **kwargs: 0,
+    )
+    monkeypatch.setattr(
+        "invokeai.app.invocations.text_encoder.ideogram4_text_encoder.encode_qwen3vl_prompt",
+        lambda *args, **kwargs: torch.zeros(1, 128, 4096),
+    )
+
+    ctx = _mock_context()
+    output = node.invoke(ctx)
+
+    cond = output.conditioning
+    assert isinstance(cond, Ideogram4ConditioningField)
+    assert cond.prompt == "sunset beach with neon clouds"
+    assert cond.qwen3_vl_encoder == encoder_id
+    assert cond.loras is None
+
+    # Verify color_palette attribute preservation and extraction (list[str])
+    cond_with_palette = cond.model_copy(update={"color_palette": ["#ff7f50", "#008080", "#ffbf00"]})
+    extracted = extract_conditioning_metadata(cond_with_palette)
+    assert extracted["positive_prompt"] == "sunset beach with neon clouds"
+    assert extracted["ideogram4_color_palette"] == ["#ff7f50", "#008080", "#ffbf00"]
+
+
+def test_flux3_text_encoder_output_metadata(monkeypatch) -> None:
+    encoder_id = _make_model_id(
+        key="flux3-qwen-vl", name="Qwen3-VL 4B", base=BaseModelType.Flux3, model_type=ModelType.CLIPVision
+    )
+    lora1 = LoRAField(lora=_make_model_id(key="lora-flux3", model_type=ModelType.LoRA, submodel_type=None), weight=0.5)
+
+    node = Flux3TextEncoderInvocation(
+        prompt="isometric room filled with plants",
+        qwen3_vl_encoder=Qwen3VLEncoderField(
+            tokenizer=_make_model_id(key="tok", model_type=ModelType.Main),
+            text_encoder=encoder_id,
+            loras=[lora1],
+        ),
+    )
+
+    monkeypatch.setattr(
+        "invokeai.app.invocations.text_encoder.flux3_text_encoder.peak_dequant_transient_bytes",
+        lambda *args, **kwargs: 0,
+    )
+    monkeypatch.setattr(
+        "invokeai.app.invocations.text_encoder.flux3_text_encoder.encode_flux3_prompt",
+        lambda *args, **kwargs: torch.zeros(1, 256, 4096),
+    )
+
+    ctx = _mock_context()
+    output = node.invoke(ctx)
+
+    cond = output.conditioning
+    assert isinstance(cond, Flux3ConditioningField)
+    assert cond.prompt == "isometric room filled with plants"
+    assert cond.qwen3_vl_encoder == encoder_id
+    assert cond.loras is None
+
+    # Verify flux3_caption attribute preservation and extraction
+    cond_with_caption = cond.model_copy(update={"flux3_caption": "Detailed spatial layout of plants"})
+    extracted = extract_conditioning_metadata(cond_with_caption)
+    assert extracted["positive_prompt"] == "isometric room filled with plants"
+    assert extracted["flux3_caption"] == "Detailed spatial layout of plants"
+
+
+def test_moss_image_text_encoder_output_metadata(monkeypatch) -> None:
+    encoder_id = _make_model_id(
+        key="moss-qwen-35", name="Qwen3.5 9B", base=BaseModelType.MossImage, model_type=ModelType.CLIPEmbed
+    )
+    lora1 = LoRAField(lora=_make_model_id(key="lora-moss", model_type=ModelType.LoRA, submodel_type=None), weight=0.65)
+
+    node = MossImageTextEncoderInvocation(
+        prompt="cyberpunk alleyway",
+        qwen3_5_encoder=Qwen35EncoderField(
+            tokenizer=_make_model_id(key="tok", model_type=ModelType.Main),
+            text_encoder=encoder_id,
+            loras=[lora1],
+        ),
+    )
+
+    monkeypatch.setattr(MossImageTextEncoderInvocation, "_encode", lambda *args, **kwargs: torch.zeros(1, 128, 4096))
+
+    ctx = _mock_context()
+    output = node.invoke(ctx)
+
+    cond = output.conditioning
+    assert isinstance(cond, MossImageConditioningField)
+    assert cond.prompt == "cyberpunk alleyway"
+    assert cond.qwen3_5_encoder == encoder_id
+    assert cond.loras is None
+
+    # Verify layout_prompt and loras attribute preservation and extraction
+    lora_meta = LoRAMetadataField(
+        model=_make_model_id(key="lora-moss", model_type=ModelType.LoRA, submodel_type=None), weight=0.65
+    )
+    cond_with_layout = cond.model_copy(
+        update={
+            "layout_prompt": "left: neon ramen sign, right: vending machine",
+            "loras": [lora_meta],
+        }
+    )
+    extracted = extract_conditioning_metadata(cond_with_layout)
+    assert extracted["positive_prompt"] == "cyberpunk alleyway"
+    assert extracted["moss_image_layout_prompt"] == "left: neon ramen sign, right: vending machine"
+    assert extracted["loras"] is not None
+    assert extracted["loras"][0]["weight"] == 0.65
+    assert extracted["loras"][0]["model"]["key"] == "lora-moss"
+
+
+def test_qwen_image_text_encoder_output_metadata(monkeypatch) -> None:
+    encoder_id = _make_model_id(
+        key="qwen-vl", name="Qwen-VL", base=BaseModelType.QwenImage, model_type=ModelType.QwenVLEncoder
+    )
+    source_id = _make_model_id(
+        key="qwen-src", name="Qwen Base", base=BaseModelType.QwenImage, model_type=ModelType.Main
+    )
+
+    node = QwenImageTextEncoderInvocation(
+        prompt="origami bird taking flight",
+        quantization="int8",
+        qwen_vl_encoder=QwenVLEncoderField(
+            tokenizer=encoder_id,
+            text_encoder=encoder_id,
+        ),
+    )
+
+    monkeypatch.setattr(
+        QwenImageTextEncoderInvocation,
+        "_encode",
+        lambda *args, **kwargs: (torch.zeros(1, 100, 3584), torch.ones(1, 100)),
+    )
+
+    ctx = _mock_context()
+    output = node.invoke(ctx)
+
+    cond = output.conditioning
+    assert isinstance(cond, QwenImageConditioningField)
+    assert cond.prompt == "origami bird taking flight"
+    assert cond.quantization == "int8"
+    assert cond.qwen_image_qwen_vl_encoder == encoder_id
+    assert cond.qwen_image_component_source is None
+
+    # Verify qwen_image_component_source preservation and extraction (never bare keys)
+    cond_with_src = cond.model_copy(update={"qwen_image_component_source": source_id})
+    assert cond_with_src.qwen_image_component_source == source_id
+    extracted = extract_conditioning_metadata(cond_with_src)
+    assert extracted["positive_prompt"] == "origami bird taking flight"
+    assert extracted["qwen_image_quantization"] == "int8"
+    assert extracted["qwen_image_qwen_vl_encoder"].key == "qwen-vl"
+    assert extracted["qwen_image_component_source"].key == "qwen-src"
+    assert "qwen_vl_encoder" not in extracted
+    assert "component_source" not in extracted
+
+
+def test_all_text_encoder_invocations_output_metadata(monkeypatch) -> None:
+    """Verify each remaining standalone text encoder populates prompt, encoders, and LoRAs."""
+    ctx = _mock_context()
+
+    # 1. AnimaTextEncoderInvocation
+    qwen3_id = _make_model_id(key="anima-qwen3", base=BaseModelType.Anima, model_type=ModelType.CLIPEmbed)
+    qwen35_id = _make_model_id(key="anima-qwen35", base=BaseModelType.Anima, model_type=ModelType.CLIPEmbed)
+    lora_a = LoRAField(lora=_make_model_id(key="lora-a", model_type=ModelType.LoRA, submodel_type=None), weight=0.5)
+    anima_node = AnimaTextEncoderInvocation(
+        prompt="anima character",
+        qwen3_encoder=Qwen3EncoderField(
+            tokenizer=_make_model_id(key="tok1", model_type=ModelType.Main),
+            text_encoder=qwen3_id,
+            loras=[lora_a],
+        ),
+        qwen3_5_encoder=Qwen35EncoderField(
+            tokenizer=_make_model_id(key="tok2", model_type=ModelType.Main),
+            text_encoder=qwen35_id,
+        ),
+    )
+
+    def _fake_anima_encode(*args, **kwargs):
+        _record_stub_loras(anima_node.qwen3_encoder.loras)
+        return (torch.zeros(1, 64, 4096), torch.zeros(1, 10, dtype=torch.long), None)
+
+    monkeypatch.setattr(AnimaTextEncoderInvocation, "_encode_prompt", _fake_anima_encode)
+    monkeypatch.setattr(AnimaTextEncoderInvocation, "_encode_qwen3_5", lambda *args, **kwargs: (None, None))
+    anima_out = anima_node.invoke(ctx)
+    assert isinstance(anima_out.conditioning, AnimaConditioningField)
+    assert anima_out.conditioning.prompt == "anima character"
+    assert anima_out.conditioning.qwen3_encoder == qwen3_id
+    assert anima_out.conditioning.qwen3_5_encoder == qwen35_id
+    assert anima_out.conditioning.loras is not None
+
+    # 2. CogView4TextEncoderInvocation
+    glm_id = _make_model_id(key="cog-glm", base=BaseModelType.CogView4, model_type=ModelType.CLIPEmbed)
+    cog_node = CogView4TextEncoderInvocation(
+        prompt="cogview landscape",
+        glm_encoder=GlmEncoderField(
+            tokenizer=_make_model_id(key="tok", model_type=ModelType.Main),
+            text_encoder=glm_id,
+        ),
+    )
+    monkeypatch.setattr(CogView4TextEncoderInvocation, "_glm_encode", lambda *args, **kwargs: torch.zeros(1, 64, 4096))
+    cog_out = cog_node.invoke(ctx)
+    assert isinstance(cog_out.conditioning, CogView4ConditioningField)
+    assert cog_out.conditioning.prompt == "cogview landscape"
+    assert cog_out.conditioning.glm_encoder == glm_id
+
+    # 3. ErnieImageTextEncoderInvocation
+    mistral_id = _make_model_id(key="ernie-mistral", base=BaseModelType.ErnieImage, model_type=ModelType.CLIPEmbed)
+    ernie_node = ErnieImageTextEncoderInvocation(
+        prompt="ernie ancient pagoda",
+        text_encoder=Mistral3EncoderField(
+            tokenizer=_make_model_id(key="tok", model_type=ModelType.Main),
+            text_encoder=mistral_id,
+        ),
+    )
+    monkeypatch.setattr(
+        ErnieImageTextEncoderInvocation, "_encode_prompt", lambda *args, **kwargs: torch.zeros(1, 64, 4096)
+    )
+    ernie_out = ernie_node.invoke(ctx)
+    assert isinstance(ernie_out.conditioning, ErnieImageConditioningField)
+    assert ernie_out.conditioning.prompt == "ernie ancient pagoda"
+    assert ernie_out.conditioning.mistral_encoder == mistral_id
+
+    # 4. FluxTextEncoderInvocation
+    t5_id = _make_model_id(key="flux-t5", base=BaseModelType.Flux, model_type=ModelType.T5Encoder)
+    clip_id = _make_model_id(key="flux-clip", base=BaseModelType.Flux, model_type=ModelType.CLIPEmbed)
+    lora_flux = LoRAField(
+        lora=_make_model_id(key="lora-flux", model_type=ModelType.LoRA, submodel_type=None), weight=0.8
+    )
+    flux_node = FluxTextEncoderInvocation(
+        prompt="flux futuristic car",
+        t5_encoder=T5EncoderField(
+            tokenizer=_make_model_id(key="tok1", model_type=ModelType.Main),
+            text_encoder=t5_id,
+            loras=[lora_flux],
+        ),
+        clip=CLIPField(
+            tokenizer=_make_model_id(key="tok2", model_type=ModelType.Main),
+            text_encoder=clip_id,
+            skipped_layers=0,
+            loras=[],
+        ),
+    )
+
+    def _fake_flux_t5_encode(*args, **kwargs):
+        _record_stub_loras(flux_node.t5_encoder.loras)
+        return torch.zeros(1, 256, 4096)
+
+    monkeypatch.setattr(FluxTextEncoderInvocation, "_clip_encode", lambda *args, **kwargs: torch.zeros(1, 768))
+    monkeypatch.setattr(FluxTextEncoderInvocation, "_t5_encode", _fake_flux_t5_encode)
+    flux_out = flux_node.invoke(ctx)
+    assert isinstance(flux_out.conditioning, FluxConditioningField)
+    assert flux_out.conditioning.prompt == "flux futuristic car"
+    assert flux_out.conditioning.t5_encoder == t5_id
+    assert flux_out.conditioning.clip_embed_model == clip_id
+    assert flux_out.conditioning.loras is not None
+
+    # 5. Flux2DevTextEncoderInvocation
+    f2_dev_id = _make_model_id(key="f2-dev-mistral", base=BaseModelType.Flux2, model_type=ModelType.CLIPEmbed)
+    f2_dev_node = Flux2DevTextEncoderInvocation(
+        prompt="flux2 dev portrait",
+        mistral_encoder=MistralEncoderField(
+            tokenizer=_make_model_id(key="tok", model_type=ModelType.Main),
+            text_encoder=f2_dev_id,
+            loras=[lora_flux],
+        ),
+    )
+
+    def _fake_f2_dev_encode(*args, **kwargs):
+        _record_stub_loras(f2_dev_node.mistral_encoder.loras)
+        return torch.zeros(1, 128, 4096)
+
+    monkeypatch.setattr(Flux2DevTextEncoderInvocation, "_encode_prompt", _fake_f2_dev_encode)
+    f2_dev_out = f2_dev_node.invoke(ctx)
+    assert isinstance(f2_dev_out.conditioning, FluxConditioningField)
+    assert f2_dev_out.conditioning.prompt == "flux2 dev portrait"
+    assert f2_dev_out.conditioning.mistral_encoder == f2_dev_id
+    assert f2_dev_out.conditioning.loras is not None
+
+    # 6. Flux2KleinTextEncoderInvocation
+    f2_klein_id = _make_model_id(key="f2-klein-qwen", base=BaseModelType.Flux2, model_type=ModelType.CLIPEmbed)
+    f2_klein_node = Flux2KleinTextEncoderInvocation(
+        prompt="flux2 klein scene",
+        qwen3_encoder=Qwen3EncoderField(
+            tokenizer=_make_model_id(key="tok", model_type=ModelType.Main),
+            text_encoder=f2_klein_id,
+            loras=[lora_flux],
+        ),
+    )
+
+    def _fake_f2_klein_encode(*args, **kwargs):
+        _record_stub_loras(f2_klein_node.qwen3_encoder.loras)
+        return (torch.zeros(1, 128, 4096), torch.ones(1, 128, dtype=torch.bool))
+
+    monkeypatch.setattr(Flux2KleinTextEncoderInvocation, "_encode_prompt", _fake_f2_klein_encode)
+    f2_klein_out = f2_klein_node.invoke(ctx)
+    assert isinstance(f2_klein_out.conditioning, FluxConditioningField)
+    assert f2_klein_out.conditioning.prompt == "flux2 klein scene"
+    assert f2_klein_out.conditioning.qwen3_encoder == f2_klein_id
+
+    # 7. LTX2TextEncoderInvocation
+    ltx2_enc_id = _make_model_id(key="ltx2-enc", base=BaseModelType.LTX2, model_type=ModelType.T5Encoder)
+    ltx2_conn_id = _make_model_id(key="ltx2-conn", base=BaseModelType.LTX2, model_type=ModelType.Main)
+    ltx2_src_id = _make_model_id(key="ltx2-src", base=BaseModelType.LTX2, model_type=ModelType.Main)
+    ltx2_node = LTX2TextEncoderInvocation(
+        prompt="ltx2 cinematic river",
+        negative_prompt="blurry",
+        text_encoder=LTX2TextEncoderField(
+            tokenizer=_make_model_id(key="tok", model_type=ModelType.Main),
+            text_encoder=ltx2_enc_id,
+            connectors=ltx2_conn_id,
+        ),
+        ltx2_component_source=ltx2_src_id,
+    )
+    monkeypatch.setattr(
+        LTX2TextEncoderInvocation,
+        "_encode_with_tower",
+        lambda *args, **kwargs: [torch.zeros(1, 128, 2048), torch.zeros(1, 32, 2048)],
+    )
+    monkeypatch.setattr(
+        "invokeai.app.invocations.text_encoder.ltx2_text_encoder.estimate_connector_working_memory",
+        lambda *args, **kwargs: 0,
+    )
+    monkeypatch.setattr(
+        "invokeai.app.invocations.text_encoder.ltx2_text_encoder.apply_connectors",
+        lambda *args, **kwargs: MagicMock(),
+    )
+    ltx2_out = ltx2_node.invoke(ctx)
+    assert isinstance(ltx2_out.conditioning, LTX2ConditioningField)
+    assert ltx2_out.conditioning.prompt == "ltx2 cinematic river"
+    assert ltx2_out.conditioning.ltx2_text_encoder_model == ltx2_enc_id
+    ltx2_with_src = ltx2_out.conditioning.model_copy(update={"ltx2_component_source": ltx2_src_id})
+    assert ltx2_with_src.ltx2_component_source == ltx2_src_id
+    assert ltx2_out.negative_conditioning is not None
+    assert ltx2_out.negative_conditioning.prompt == "blurry"
+
+    # 8. MiniMaxH3TextEncoderInvocation
+    h3_enc_id = _make_model_id(key="h3-enc", base=BaseModelType.MiniMaxH3, model_type=ModelType.T5Encoder)
+    h3_proc_id = _make_model_id(key="h3-proc", base=BaseModelType.MiniMaxH3, model_type=ModelType.Main)
+    h3_src_id = _make_model_id(key="h3-src", base=BaseModelType.MiniMaxH3, model_type=ModelType.Main)
+    h3_node = MiniMaxH3TextEncoderInvocation(
+        prompt="minimax animated dragon",
+        text_encoder=MiniMaxH3TextEncoderField(
+            tokenizer=_make_model_id(key="tok", model_type=ModelType.Main),
+            processor=h3_proc_id,
+            text_encoder=h3_enc_id,
+        ),
+        minimax_h3_component_source=h3_src_id,
+    )
+    monkeypatch.setattr(
+        "invokeai.app.invocations.text_encoder.minimax_h3_text_encoder.encode_prompt",
+        lambda *args, **kwargs: (torch.zeros(1, 128, 4096), torch.zeros(1, 128, dtype=torch.long)),
+    )
+    h3_out = h3_node.invoke(ctx)
+    assert isinstance(h3_out.conditioning, MiniMaxH3ConditioningField)
+    assert h3_out.conditioning.prompt == "minimax animated dragon"
+    assert h3_out.conditioning.minimax_h3_text_encoder_model == h3_enc_id
+    h3_with_src = h3_out.conditioning.model_copy(update={"minimax_h3_component_source": h3_src_id})
+    assert h3_with_src.minimax_h3_component_source == h3_src_id
+
+    # 9. QwenImage21TextEncoderInvocation
+    qwen21_id = _make_model_id(key="qwen21-enc", base=BaseModelType.QwenImage21, model_type=ModelType.CLIPVision)
+    qwen21_node = QwenImage21TextEncoderInvocation(
+        prompt="qwen 2.1 high tech city",
+        qwen3_vl_encoder=Qwen3VLEncoderField(
+            tokenizer=_make_model_id(key="tok", model_type=ModelType.Main),
+            text_encoder=qwen21_id,
+        ),
+    )
+    monkeypatch.setattr(
+        "invokeai.app.invocations.text_encoder.qwen_image_2_1_text_encoder.sequence_length",
+        lambda *args, **kwargs: 10,
+    )
+    monkeypatch.setattr(
+        "invokeai.app.invocations.text_encoder.qwen_image_2_1_text_encoder.peak_dequant_transient_bytes",
+        lambda *args, **kwargs: 0,
+    )
+    monkeypatch.setattr(
+        "invokeai.app.invocations.text_encoder.qwen_image_2_1_text_encoder.working_memory_bytes",
+        lambda *args, **kwargs: 0,
+    )
+    monkeypatch.setattr(
+        "invokeai.app.invocations.text_encoder.qwen_image_2_1_text_encoder.encode_prompt",
+        lambda *args, **kwargs: SimpleNamespace(
+            embeds=torch.zeros(1, 64, 2048), image_pad_mask=None, reference_grids=[]
+        ),
+    )
+    qwen21_out = qwen21_node.invoke(ctx)
+    assert isinstance(qwen21_out.conditioning, QwenImage21ConditioningField)
+    assert qwen21_out.conditioning.prompt == "qwen 2.1 high tech city"
+    assert qwen21_out.conditioning.qwen3_vl_encoder == qwen21_id
+
+    # 10. Sd3TextEncoderInvocation
+    sd3_t5_id = _make_model_id(key="sd3-t5", base=BaseModelType.StableDiffusion3, model_type=ModelType.T5Encoder)
+    sd3_l_id = _make_model_id(key="sd3-l", base=BaseModelType.StableDiffusion3, model_type=ModelType.CLIPEmbed)
+    sd3_g_id = _make_model_id(key="sd3-g", base=BaseModelType.StableDiffusion3, model_type=ModelType.CLIPEmbed)
+    sd3_node = Sd3TextEncoderInvocation(
+        prompt="sd3 crystal palace",
+        clip_l=CLIPField(
+            tokenizer=_make_model_id(key="tok1", model_type=ModelType.Main),
+            text_encoder=sd3_l_id,
+            skipped_layers=0,
+            loras=[],
+        ),
+        clip_g=CLIPField(
+            tokenizer=_make_model_id(key="tok2", model_type=ModelType.Main),
+            text_encoder=sd3_g_id,
+            skipped_layers=0,
+            loras=[],
+        ),
+        t5_encoder=T5EncoderField(
+            tokenizer=_make_model_id(key="tok3", model_type=ModelType.Main),
+            text_encoder=sd3_t5_id,
+            loras=[lora_flux],
+        ),
+    )
+    monkeypatch.setattr(
+        Sd3TextEncoderInvocation, "_clip_encode", lambda *args, **kwargs: (torch.zeros(1, 77, 768), torch.zeros(1, 768))
+    )
+    monkeypatch.setattr(Sd3TextEncoderInvocation, "_t5_encode", lambda *args, **kwargs: torch.zeros(1, 256, 4096))
+    sd3_out = sd3_node.invoke(ctx)
+    assert isinstance(sd3_out.conditioning, SD3ConditioningField)
+    assert sd3_out.conditioning.prompt == "sd3 crystal palace"
+    assert sd3_out.conditioning.t5_encoder == sd3_t5_id
+    assert sd3_out.conditioning.clip_l_model == sd3_l_id
+    assert sd3_out.conditioning.clip_g_model == sd3_g_id
+    assert sd3_out.conditioning.loras is None
+
+    # 11. WanTextEncoderInvocation
+    wan_t5_id = _make_model_id(key="wan-t5", base=BaseModelType.Wan, model_type=ModelType.WanT5Encoder)
+    wan_src_id = _make_model_id(key="wan-src", base=BaseModelType.Wan, model_type=ModelType.Main)
+    wan_node = WanTextEncoderInvocation(
+        prompt="wan flowing river",
+        wan_t5_encoder=WanT5EncoderField(
+            tokenizer=_make_model_id(key="tok", model_type=ModelType.Main),
+            text_encoder=wan_t5_id,
+        ),
+        wan_component_source=wan_src_id,
+    )
+    monkeypatch.setattr(WanTextEncoderInvocation, "_encode", lambda *args, **kwargs: (torch.zeros(1, 128, 4096), None))
+    wan_out = wan_node.invoke(ctx)
+    assert isinstance(wan_out.conditioning, WanConditioningField)
+    assert wan_out.conditioning.prompt == "wan flowing river"
+    assert wan_out.conditioning.wan_t5_encoder_model == wan_t5_id
+    wan_with_src = wan_out.conditioning.model_copy(update={"wan_component_source": wan_src_id})
+    assert wan_with_src.wan_component_source == wan_src_id
+
+    # 12. ZImageTextEncoderInvocation
+    z_qwen_id = _make_model_id(key="z-qwen", base=BaseModelType.ZImage, model_type=ModelType.CLIPEmbed)
+    z_node = ZImageTextEncoderInvocation(
+        prompt="z-image celestial warrior",
+        qwen3_encoder=Qwen3EncoderField(
+            tokenizer=_make_model_id(key="tok", model_type=ModelType.Main),
+            text_encoder=z_qwen_id,
+            loras=[lora_a],
+        ),
+    )
+
+    def _fake_z_all_encode(*args, **kwargs):
+        _record_stub_loras(z_node.qwen3_encoder.loras)
+        return torch.zeros(1, 128, 2560)
+
+    monkeypatch.setattr(ZImageTextEncoderInvocation, "_encode_prompt", _fake_z_all_encode)
+    z_out = z_node.invoke(ctx)
+    assert isinstance(z_out.conditioning, ZImageConditioningField)
+    assert z_out.conditioning.prompt == "z-image celestial warrior"
+    assert z_out.conditioning.qwen3_encoder == z_qwen_id
+    assert z_out.conditioning.loras is not None
+
+
+# -------------------------------------------------------------------------------------------------
+# 2. Modifier Chaining & Preservation
+# -------------------------------------------------------------------------------------------------
+
+
+def test_krea2_conditioning_rebalance_active_and_bypass() -> None:
+    from invokeai.app.invocations.metadata_linked import MetadataToStringInvocation
+
+    encoder_id = _make_model_id(key="krea-vlm", base=BaseModelType.Krea2, model_type=ModelType.Qwen3VLEncoder)
+    tf_id = _make_model_id(key="krea-tf", base=BaseModelType.Krea2, model_type=ModelType.Main)
+    lora_meta = LoRAMetadataField(
+        model=_make_model_id(key="lora-krea", model_type=ModelType.LoRA, submodel_type=None), weight=0.75
+    )
+    regional_mask = TensorField(tensor_name="test_mask")
+
+    ctx = _mock_context()
+    base_embeds = torch.arange(1, 1 + 4 * _NUM_TEXT_LAYERS * 8, dtype=torch.float32).reshape(1, 4, _NUM_TEXT_LAYERS, 8)
+    dummy_data = ConditioningFieldData(
+        conditionings=[
+            Krea2ConditioningInfo(
+                prompt_embeds=base_embeds.clone(),
+                prompt_embeds_mask=torch.ones(1, 4, dtype=torch.bool),
+            )
+        ]
+    )
+    initial_name = ctx.conditioning.save(dummy_data)
+
+    upstream_cond = Krea2ConditioningField(
+        conditioning_name=initial_name,
+        mask=regional_mask,
+        prompt="cyberpunk street scene",
+        qwen3_vl_encoder=encoder_id,
+        loras=[lora_meta],
+    )
+
+    weights = [1.0, 1.2, 0.8, 1.5, 0.5, 2.0, 1.0, 2.5, 5.0, 1.1, 4.0, 0.75]
+    assert len(weights) == _NUM_TEXT_LAYERS
+    per_layer = ",".join(str(w) for w in weights)
+    gains = torch.tensor(weights, dtype=torch.float32).view(1, 1, _NUM_TEXT_LAYERS, 1)
+
+    for multiplier in (0.0, -1.0, 4.0):
+        out = (
+            Krea2ConditioningRebalanceInvocation(
+                conditioning=upstream_cond,
+                multiplier=multiplier,
+                per_layer_weights=per_layer,
+            )
+            .invoke(ctx)
+            .conditioning
+        )
+
+        assert out.conditioning_name != initial_name
+        assert out.prompt == "cyberpunk street scene"
+        assert out.qwen3_vl_encoder == encoder_id
+        assert out.loras == [lora_meta]
+        assert out.mask == regional_mask
+        assert out.rebalance_enabled is True
+        assert out.rebalance_multiplier == multiplier
+        assert isinstance(out.rebalance_weights, str)
+        assert out.rebalance_weights == per_layer
+
+        saved_info = ctx.conditioning.load(out.conditioning_name).conditionings[0]
+        expected_embeds = base_embeds * gains * multiplier
+        assert torch.allclose(saved_info.prompt_embeds, expected_embeds)
+        if multiplier == 0.0:
+            assert torch.equal(saved_info.prompt_embeds, torch.zeros_like(base_embeds))
+
+        # Masked regional conditioning must not leak rebalance modifiers into global denoise metadata.
+        masked_md = Krea2DenoiseInvocation.model_construct(
+            transformer=TransformerField(transformer=tf_id, loras=[]),
+            positive_conditioning=out,
+            steps=8,
+            cfg_scale=1.0,
+        )._build_metadata()
+        assert "krea2_rebalance_enabled" not in masked_md.root
+
+        # Verify MetadataToStringInvocation round-trips the full comma-separated weights string for global conditioning.
+        md = Krea2DenoiseInvocation.model_construct(
+            transformer=TransformerField(transformer=tf_id, loras=[]),
+            positive_conditioning=out.model_copy(update={"mask": None}),
+            steps=8,
+            cfg_scale=1.0,
+        )._build_metadata()
+        assert md.root["krea2_rebalance_enabled"] is True
+        assert md.root["krea2_rebalance_multiplier"] == multiplier
+        assert md.root["krea2_rebalance_weights"] == per_layer
+        restored = MetadataToStringInvocation(
+            id=f"restore-krea2-{multiplier}",
+            label="krea2_rebalance_weights",
+            default_value="",
+            metadata=md,
+        ).invoke(ctx)
+        assert restored.value == per_layer
+
+
+def test_krea2_seed_variance_active_and_bypass() -> None:
+    encoder_id = _make_model_id(key="krea-vlm", base=BaseModelType.Krea2, model_type=ModelType.Qwen3VLEncoder)
+    tf_id = _make_model_id(key="krea-tf", base=BaseModelType.Krea2, model_type=ModelType.Main)
+    ctx = _mock_context()
+    dummy_data = ConditioningFieldData(
+        conditionings=[
+            Krea2ConditioningInfo(
+                prompt_embeds=torch.randn(1, 10, _NUM_TEXT_LAYERS, 64),
+                prompt_embeds_mask=torch.ones(1, 10, dtype=torch.bool),
+            )
+        ]
+    )
+    initial_name = ctx.conditioning.save(dummy_data)
+
+    upstream_cond = Krea2ConditioningField(
+        conditioning_name=initial_name,
+        prompt="steampunk mechanical owl",
+        qwen3_vl_encoder=encoder_id,
+        rebalance_enabled=True,
+        rebalance_multiplier=1.1,
+    )
+
+    # Active variance with fractional randomize_percent
+    active_node = Krea2SeedVarianceInvocation(
+        conditioning=upstream_cond,
+        seed=42,
+        strength=0.35,
+        randomize_percent=0.5,
+    )
+    active_out = active_node.invoke(ctx).conditioning
+    assert active_out.conditioning_name != initial_name
+    assert active_out.prompt == "steampunk mechanical owl"
+    assert active_out.qwen3_vl_encoder == encoder_id
+    assert active_out.rebalance_enabled is True
+    assert active_out.rebalance_multiplier == 1.1
+    assert active_out.seed_variance_enabled is True
+    assert active_out.seed_variance_strength == 0.35
+    assert isinstance(active_out.seed_variance_randomize_percent, float)
+    assert active_out.seed_variance_randomize_percent == 0.5
+
+    active_md = (
+        Krea2DenoiseInvocation.model_construct(
+            transformer=TransformerField(transformer=tf_id, loras=[]),
+            positive_conditioning=active_out,
+            steps=8,
+            cfg_scale=1.0,
+        )
+        ._build_metadata()
+        .root
+    )
+    assert isinstance(active_md["krea2_seed_variance_randomize_percent"], float)
+    assert active_md["krea2_seed_variance_randomize_percent"] == 0.5
+
+    # Bypass (strength = 0.0) preserves fractional randomize_percent
+    bypass_node = Krea2SeedVarianceInvocation(
+        conditioning=upstream_cond,
+        seed=42,
+        strength=0.0,
+        randomize_percent=0.5,
+    )
+    bypass_out = bypass_node.invoke(ctx).conditioning
+    assert bypass_out.conditioning_name == initial_name  # preserved without re-saving
+    assert bypass_out.prompt == "steampunk mechanical owl"
+    assert bypass_out.qwen3_vl_encoder == encoder_id
+    assert bypass_out.seed_variance_enabled is False
+    assert bypass_out.seed_variance_strength == 0.0
+    assert isinstance(bypass_out.seed_variance_randomize_percent, float)
+    assert bypass_out.seed_variance_randomize_percent == 0.5
+
+    bypass_md = (
+        Krea2DenoiseInvocation.model_construct(
+            transformer=TransformerField(transformer=tf_id, loras=[]),
+            positive_conditioning=bypass_out,
+            steps=8,
+            cfg_scale=1.0,
+        )
+        ._build_metadata()
+        .root
+    )
+    assert isinstance(bypass_md["krea2_seed_variance_randomize_percent"], float)
+    assert bypass_md["krea2_seed_variance_randomize_percent"] == 0.5
+
+
+def test_z_image_seed_variance_enhancer_active_and_bypass() -> None:
+    encoder_id = _make_model_id(key="z-qwen", base=BaseModelType.ZImage, model_type=ModelType.Qwen3Encoder)
+    tf_id = _make_model_id(key="z-tf", base=BaseModelType.ZImage, model_type=ModelType.Main)
+    ctx = _mock_context()
+    dummy_data = ConditioningFieldData(conditionings=[ZImageConditioningInfo(prompt_embeds=torch.randn(1, 20, 2560))])
+    initial_name = ctx.conditioning.save(dummy_data)
+
+    upstream_cond = ZImageConditioningField(
+        conditioning_name=initial_name,
+        prompt="glowing crystals inside cavern",
+        qwen3_encoder=encoder_id,
+    )
+
+    # Active enhancer with fractional randomize_percent
+    active_node = ZImageSeedVarianceEnhancerInvocation(
+        conditioning=upstream_cond,
+        seed=99,
+        strength=0.45,
+        randomize_percent=12.5,
+    )
+    active_out = active_node.invoke(ctx).conditioning
+    assert active_out.conditioning_name != initial_name
+    assert active_out.prompt == "glowing crystals inside cavern"
+    assert active_out.qwen3_encoder == encoder_id
+    assert active_out.seed_variance_enabled is True
+    assert active_out.seed_variance_strength == 0.45
+    assert isinstance(active_out.seed_variance_randomize_percent, float)
+    assert active_out.seed_variance_randomize_percent == 12.5
+
+    active_md = (
+        ZImageDenoiseInvocation.model_construct(
+            transformer=TransformerField(transformer=tf_id, loras=[]),
+            positive_conditioning=active_out,
+            steps=8,
+            guidance=1.0,
+        )
+        ._build_metadata()
+        .root
+    )
+    assert isinstance(active_md["z_image_seed_variance_randomize_percent"], float)
+    assert active_md["z_image_seed_variance_randomize_percent"] == 12.5
+
+    # Bypass (strength = 0.0) preserves fractional randomize_percent
+    bypass_node = ZImageSeedVarianceEnhancerInvocation(
+        conditioning=upstream_cond,
+        seed=99,
+        strength=0.0,
+        randomize_percent=12.5,
+    )
+    bypass_out = bypass_node.invoke(ctx).conditioning
+    assert bypass_out.conditioning_name == initial_name
+    assert bypass_out.prompt == "glowing crystals inside cavern"
+    assert bypass_out.qwen3_encoder == encoder_id
+    assert bypass_out.seed_variance_enabled is False
+    assert bypass_out.seed_variance_strength == 0.0
+    assert isinstance(bypass_out.seed_variance_randomize_percent, float)
+    assert bypass_out.seed_variance_randomize_percent == 12.5
+
+    bypass_md = (
+        ZImageDenoiseInvocation.model_construct(
+            transformer=TransformerField(transformer=tf_id, loras=[]),
+            positive_conditioning=bypass_out,
+            steps=8,
+            guidance=1.0,
+        )
+        ._build_metadata()
+        .root
+    )
+    assert isinstance(bypass_md["z_image_seed_variance_randomize_percent"], float)
+    assert bypass_md["z_image_seed_variance_randomize_percent"] == 12.5
+
+
+def test_krea2_end_to_end_chain(monkeypatch) -> None:
+    """End-to-End Chain: Krea2TextEncoder -> Rebalance -> Seed Variance -> Krea2DenoiseInvocation._build_metadata()"""
+    encoder_id = _make_model_id(key="krea-vlm", base=BaseModelType.Krea2, model_type=ModelType.CLIPVision)
+    lora1 = LoRAField(lora=_make_model_id(key="lora-krea-1", model_type=ModelType.LoRA, submodel_type=None), weight=0.8)
+    tf_id = _make_model_id(key="krea-transformer", base=BaseModelType.Krea2, model_type=ModelType.Main)
+
+    ctx = _mock_context()
+
+    # Step 1: Text Encoder
+    text_encoder_node = Krea2TextEncoderInvocation(
+        prompt="majestic cyber phoenix rising",
+        qwen3_vl_encoder=Qwen3VLEncoderField(
+            tokenizer=_make_model_id(key="tok", model_type=ModelType.Main),
+            text_encoder=encoder_id,
+            loras=[lora1],
+        ),
+    )
+
+    def _fake_krea2_encode(*args, **kwargs):
+        _record_stub_loras(text_encoder_node.qwen3_vl_encoder.loras)
+        return (torch.randn(1, 16, _NUM_TEXT_LAYERS, 64), torch.ones(1, 16, dtype=torch.bool))
+
+    monkeypatch.setattr(Krea2TextEncoderInvocation, "_encode", _fake_krea2_encode)
+    encoded_cond = text_encoder_node.invoke(ctx).conditioning
+
+    # Step 2: Rebalance
+    per_layer = ",".join("1.0" for _ in range(_NUM_TEXT_LAYERS))
+    rebalance_node = Krea2ConditioningRebalanceInvocation(
+        conditioning=encoded_cond,
+        multiplier=1.15,
+        per_layer_weights=per_layer,
+    )
+    rebalanced_cond = rebalance_node.invoke(ctx).conditioning
+
+    # Step 3: Seed Variance
+    variance_node = Krea2SeedVarianceInvocation(
+        conditioning=rebalanced_cond,
+        seed=1234,
+        strength=0.2,
+        randomize_percent=15.0,
+    )
+    final_cond = variance_node.invoke(ctx).conditioning
+
+    # Step 4: Denoise _build_metadata()
+    denoise_node = Krea2DenoiseInvocation.model_construct(
+        transformer=TransformerField(transformer=tf_id, loras=[]),
+        positive_conditioning=final_cond,
+        steps=25,
+        cfg_scale=4.5,
+    )
+
+    md = denoise_node._build_metadata().root
+    assert md["positive_prompt"] == "majestic cyber phoenix rising"
+    assert md["qwen3_vl_encoder"] == encoder_id
+    assert len(md["loras"]) == 1
+    assert md["loras"][0]["model"]["key"] == "lora-krea-1"
+    assert md["krea2_rebalance_enabled"] is True
+    assert md["krea2_rebalance_multiplier"] == 1.15
+    assert md["krea2_rebalance_weights"] == per_layer
+    assert md["krea2_seed_variance_enabled"] is True
+    assert md["krea2_seed_variance_strength"] == 0.2
+    assert isinstance(md["krea2_seed_variance_randomize_percent"], float)
+    assert md["krea2_seed_variance_randomize_percent"] == 15.0
+
+
+def test_z_image_end_to_end_chain(monkeypatch) -> None:
+    """End-to-End Chain for Z-Image: ZImageTextEncoder -> Seed Variance -> ZImageDenoiseInvocation._build_metadata()"""
+    encoder_id = _make_model_id(key="z-qwen", base=BaseModelType.ZImage, model_type=ModelType.CLIPEmbed)
+    lora1 = LoRAField(lora=_make_model_id(key="lora-z-1", model_type=ModelType.LoRA, submodel_type=None), weight=0.7)
+    tf_id = _make_model_id(key="z-transformer", base=BaseModelType.ZImage, model_type=ModelType.Main)
+
+    ctx = _mock_context()
+
+    # Step 1: Text Encoder
+    text_encoder_node = ZImageTextEncoderInvocation(
+        prompt="mythical water spirit in lotus pond",
+        qwen3_encoder=Qwen3EncoderField(
+            tokenizer=_make_model_id(key="tok", model_type=ModelType.Main),
+            text_encoder=encoder_id,
+            loras=[lora1],
+        ),
+    )
+
+    def _fake_z_encode(*args, **kwargs):
+        _record_stub_loras(text_encoder_node.qwen3_encoder.loras)
+        return torch.randn(1, 24, 2560)
+
+    monkeypatch.setattr(ZImageTextEncoderInvocation, "_encode_prompt", _fake_z_encode)
+    encoded_cond = text_encoder_node.invoke(ctx).conditioning
+
+    # Step 2: Seed Variance Enhancer
+    variance_node = ZImageSeedVarianceEnhancerInvocation(
+        conditioning=encoded_cond,
+        seed=5678,
+        strength=0.3,
+        randomize_percent=20.0,
+    )
+    final_cond = variance_node.invoke(ctx).conditioning
+
+    # Step 3: Denoise _build_metadata()
+    denoise_node = ZImageDenoiseInvocation.model_construct(
+        transformer=TransformerField(transformer=tf_id, loras=[]),
+        positive_conditioning=final_cond,
+        steps=30,
+        guidance=3.5,
+    )
+
+    md = denoise_node._build_metadata().root
+    assert md["positive_prompt"] == "mythical water spirit in lotus pond"
+    assert md["qwen3_encoder"] == encoder_id
+    assert len(md["loras"]) == 1
+    assert md["loras"][0]["model"]["key"] == "lora-z-1"
+    assert md["z_image_seed_variance_enabled"] is True
+    assert md["z_image_seed_variance_strength"] == 0.3
+    assert md["z_image_seed_variance_randomize_percent"] == 20
+
+
+# -------------------------------------------------------------------------------------------------
+# 3. Conditioning Collections & Multi-Prompt Handling
+# -------------------------------------------------------------------------------------------------
+
+
+def test_single_conditioning_positive_and_negative() -> None:
+    pos = ConditioningField(conditioning_name="c1", prompt="a solitary lighthouse")
+    neg = ConditioningField(conditioning_name="c2", prompt="foggy, blurry")
+
+    extracted = extract_conditioning_metadata(positive_conditioning=pos, negative_conditioning=neg)
+
+    assert extracted["positive_prompt"] == "a solitary lighthouse"
+    assert extracted["negative_prompt"] == "foggy, blurry"
+    assert "positive_prompts" not in extracted
+    assert "negative_prompts" not in extracted
+    assert "regions" not in extracted
+
+
+def test_conditioning_collection_unmasked_primary_and_raw_lists() -> None:
+    mask1 = TensorField(tensor_name="m1")
+    mask2 = TensorField(tensor_name="m2")
+
+    pos1 = ConditioningField(conditioning_name="c1", prompt="left side: cherry blossoms", mask=mask1)
+    pos2 = ConditioningField(conditioning_name="c2", prompt="central park panorama", mask=None)  # unmasked primary!
+    pos3 = ConditioningField(conditioning_name="c3", prompt="right side: pond with koi", mask=mask2)
+
+    neg1 = ConditioningField(conditioning_name="n1", prompt="overexposed")
+    neg2 = ConditioningField(conditioning_name="n2", prompt="watermark, text")
+
+    extracted = extract_conditioning_metadata(
+        positive_conditioning=[pos1, pos2, pos3], negative_conditioning=[neg1, neg2]
+    )
+
+    # Primary unmasked prompt
+    assert extracted["positive_prompt"] == "central park panorama"
+    # Exact raw lists
+    assert extracted["positive_prompts"] == [
+        "left side: cherry blossoms",
+        "central park panorama",
+        "right side: pond with koi",
+    ]
+    assert extracted["negative_prompt"] == "overexposed, watermark, text"
+    assert extracted["negative_prompts"] == ["overexposed", "watermark, text"]
+    # v7 structured regions (masked items only)
+    assert extracted["regions"] == [
+        {"positive_prompt": "left side: cherry blossoms"},
+        {"positive_prompt": "right side: pond with koi"},
+    ]
+
+
+def test_conditioning_collection_all_masked_joins_non_empty_prompts() -> None:
+    mask1 = TensorField(tensor_name="m1")
+    mask2 = TensorField(tensor_name="m2")
+
+    pos1 = ConditioningField(conditioning_name="c1", prompt="upper region: aurora borealis", mask=mask1)
+    pos2 = ConditioningField(conditioning_name="c2", prompt="lower region: snowy cabin", mask=mask2)
+
+    extracted = extract_conditioning_metadata(positive_conditioning=[pos1, pos2])
+
+    assert extracted["positive_prompt"] == "upper region: aurora borealis, lower region: snowy cabin"
+    assert extracted["positive_prompts"] == [
+        "upper region: aurora borealis",
+        "lower region: snowy cabin",
+    ]
+    assert len(extracted["regions"]) == 2
+
+
+def test_conditioning_collection_unmasked_concatenates_without_regions() -> None:
+    pos1 = ConditioningField(conditioning_name="c1", prompt="a medieval castle", mask=None)
+    pos2 = ConditioningField(conditioning_name="c2", prompt="dramatic sunset", mask=None)
+    neg1 = ConditioningField(conditioning_name="n1", prompt="blurry", mask=None)
+    neg2 = ConditioningField(conditioning_name="n2", prompt="low quality", mask=None)
+
+    extracted = extract_conditioning_metadata(
+        positive_conditioning=[pos1, pos2],
+        negative_conditioning=[neg1, neg2],
+    )
+
+    assert extracted["positive_prompt"] == "a medieval castle, dramatic sunset"
+    assert extracted["negative_prompt"] == "blurry, low quality"
+    assert extracted["positive_prompts"] == ["a medieval castle", "dramatic sunset"]
+    assert extracted["negative_prompts"] == ["blurry", "low quality"]
+    assert "regions" not in extracted
+
+
+def test_conditioning_collection_mixed_unmasked_and_masked_prompts() -> None:
+    mask1 = TensorField(tensor_name="m1")
+    mask2 = TensorField(tensor_name="m2")
+
+    # 2 unmasked + 1 masked: joins only unmasked prompts and emits regions
+    two_unmasked = extract_conditioning_metadata(
+        positive_conditioning=[
+            ConditioningField(conditioning_name="c1", prompt="stormy sky", mask=None),
+            ConditioningField(conditioning_name="c2", prompt="red lighthouse", mask=mask1),
+            ConditioningField(conditioning_name="c3", prompt="crashing waves", mask=None),
+        ]
+    )
+    assert two_unmasked["positive_prompt"] == "stormy sky, crashing waves"
+    assert two_unmasked["positive_prompts"] == ["stormy sky", "red lighthouse", "crashing waves"]
+    assert two_unmasked["regions"] == [
+        {"positive_prompt": "red lighthouse"},
+    ]
+
+    # 1 unmasked + 2 masked: preserves single unmasked prompt without leaking masked ones
+    one_unmasked = extract_conditioning_metadata(
+        positive_conditioning=[
+            ConditioningField(conditioning_name="c1", prompt="left flower", mask=mask1),
+            ConditioningField(conditioning_name="c2", prompt="sunny garden", mask=None),
+            ConditioningField(conditioning_name="c3", prompt="right fountain", mask=mask2),
+        ]
+    )
+    assert one_unmasked["positive_prompt"] == "sunny garden"
+    assert one_unmasked["positive_prompts"] == ["left flower", "sunny garden", "right fountain"]
+    assert one_unmasked["regions"] == [
+        {"positive_prompt": "left flower"},
+        {"positive_prompt": "right fountain"},
+    ]
+
+
+def test_conditioning_collection_skips_empty_and_whitespace_unmasked_prompts() -> None:
+    extracted = extract_conditioning_metadata(
+        positive_conditioning=[
+            ConditioningField(conditioning_name="c1", prompt="", mask=None),
+            ConditioningField(conditioning_name="c2", prompt="   ", mask=None),
+            ConditioningField(conditioning_name="c3", prompt="majestic lion", mask=None),
+        ]
+    )
+
+    assert extracted["positive_prompt"] == "majestic lion"
+    assert extracted["positive_prompts"] == ["", "   ", "majestic lion"]
+    assert "regions" not in extracted
+
+    all_blank = extract_conditioning_metadata(
+        positive_conditioning=[
+            ConditioningField(conditioning_name="c1", prompt="", mask=None),
+            ConditioningField(conditioning_name="c2", prompt="   ", mask=None),
+        ]
+    )
+    assert all_blank["positive_prompt"] == ""
+    assert "regions" not in all_blank
+
+
+def test_conditioning_collection_unmasked_none_prompt_does_not_promote_masked_prompt() -> None:
+    extracted = extract_conditioning_metadata(
+        positive_conditioning=[
+            ConditioningField(conditioning_name="c1", prompt=None, mask=None),
+            ConditioningField(conditioning_name="c2", prompt="masked sky", mask=TensorField(tensor_name="m2")),
+        ]
+    )
+
+    assert "positive_prompt" not in extracted
+    assert extracted["positive_prompts"] == ["masked sky"]
+    assert extracted["regions"] == [{"positive_prompt": "masked sky"}]
+
+
+def test_prompts_containing_pipe_delimiter_are_not_mangled() -> None:
+    pipe_prompt = "portrait of an astronaut | hyperrealistic | 35mm lens, f/1.8 | octane render"
+    pos = ConditioningField(conditioning_name="c1", prompt=pipe_prompt)
+
+    extracted = extract_conditioning_metadata(positive_conditioning=pos)
+    assert extracted["positive_prompt"] == pipe_prompt
+
+    # In a collection
+    pos2 = ConditioningField(conditioning_name="c2", prompt="background: deep space nebula | stars | dark void")
+    extracted_col = extract_conditioning_metadata(positive_conditioning=[pos, pos2])
+    assert extracted_col["positive_prompt"] == (f"{pipe_prompt}, background: deep space nebula | stars | dark void")
+    assert extracted_col["positive_prompts"] == [
+        pipe_prompt,
+        "background: deep space nebula | stars | dark void",
+    ]
+    assert "regions" not in extracted_col
+
+
+# -------------------------------------------------------------------------------------------------
+# 4. LoRA Merging & Deduplication
+# -------------------------------------------------------------------------------------------------
+
+
+def test_lora_merging_text_encoder_and_transformer() -> None:
+    lora_a = _make_model_id(key="lora-a", name="LoRA A", model_type=ModelType.LoRA, submodel_type=None)
+    lora_b = _make_model_id(key="lora-b", name="LoRA B", model_type=ModelType.LoRA, submodel_type=None)
+    tf_id = _make_model_id(key="transformer", base=BaseModelType.Flux, model_type=ModelType.Main)
+
+    pos_cond = FluxConditioningField(
+        conditioning_name="c1",
+        prompt="a futuristic hovercar",
+        loras=[LoRAMetadataField(model=lora_a, weight=0.75)],
+    )
+
+    denoise_node = Krea2DenoiseInvocation.model_construct(
+        transformer=TransformerField(transformer=tf_id, loras=[LoRAField(lora=lora_b, weight=0.5)]),
+        positive_conditioning=pos_cond,
+    )
+
+    md = denoise_node._build_metadata().root
+    assert "loras" in md
+    assert len(md["loras"]) == 2
+    keys = [item["model"]["key"] for item in md["loras"]]
+    weights = [item["weight"] for item in md["loras"]]
+    assert "lora-a" in keys
+    assert "lora-b" in keys
+    assert 0.75 in weights
+    assert 0.5 in weights
+
+
+def test_lora_deduplication_identical_text_encoder_and_transformer() -> None:
+    lora_a = _make_model_id(key="lora-shared", name="Shared LoRA", model_type=ModelType.LoRA, submodel_type=None)
+    tf_id = _make_model_id(key="transformer", base=BaseModelType.Flux, model_type=ModelType.Main)
+
+    pos_cond = FluxConditioningField(
+        conditioning_name="c1",
+        prompt="a beautiful landscape",
+        loras=[LoRAMetadataField(model=lora_a, weight=0.8)],
+    )
+
+    denoise_node = Krea2DenoiseInvocation.model_construct(
+        transformer=TransformerField(transformer=tf_id, loras=[LoRAField(lora=lora_a, weight=0.8)]),
+        positive_conditioning=pos_cond,
+    )
+
+    md = denoise_node._build_metadata().root
+    assert "loras" in md
+    assert len(md["loras"]) == 1
+    assert md["loras"][0]["model"]["key"] == "lora-shared"
+    assert md["loras"][0]["weight"] == 0.8
+
+
+def test_lora_same_key_different_weight_preserved() -> None:
+    lora_a = _make_model_id(key="lora-scaled", name="Scaled LoRA", model_type=ModelType.LoRA, submodel_type=None)
+
+    list1 = [LoRAField(lora=lora_a, weight=0.8)]
+    list2 = [LoRAMetadataField(model=lora_a, weight=0.4)]
+
+    merged = serialize_lora_metadata(list1, list2)
+    assert len(merged) == 2
+    assert merged[0]["weight"] == 0.8
+    assert merged[1]["weight"] == 0.4
+
+
+# -------------------------------------------------------------------------------------------------
+# 5. Workflow Extraction Invocations (MetadataToStringCollectionInvocation)
+# -------------------------------------------------------------------------------------------------
+
+
+def test_metadata_to_string_collection_positive_prompts() -> None:
+    ctx = MagicMock()
+    md = MetadataField.model_validate(
+        {
+            "positive_prompts": ["a medieval castle", "dragon in background", "dramatic sunset"],
+        }
+    )
+
+    node = MetadataToStringCollectionInvocation(
+        metadata=md,
+        label="positive_prompts",
+    )
+    output = node.invoke(ctx)
+    assert output.collection == ["a medieval castle", "dragon in background", "dramatic sunset"]
+
+
+def test_metadata_to_string_collection_fallback_single_prompt() -> None:
+    ctx = MagicMock()
+    md = MetadataField.model_validate(
+        {
+            "positive_prompt": "a solitary wanderer",
+        }
+    )
+
+    # When querying positive_prompts but only positive_prompt is present:
+    node = MetadataToStringCollectionInvocation(
+        metadata=md,
+        label="positive_prompt",
+    )
+    output = node.invoke(ctx)
+    # String automatically wrapped in single-element list
+    assert output.collection == ["a solitary wanderer"]
+
+
+def test_metadata_to_string_collection_default_fallback_when_absent() -> None:
+    ctx = MagicMock()
+    md = MetadataField.model_validate({})
+
+    node = MetadataToStringCollectionInvocation(
+        metadata=md,
+        label="positive_prompts",
+        default_value=["default fallback prompt"],
+    )
+    output = node.invoke(ctx)
+    assert output.collection == ["default fallback prompt"]
+
+
+# -------------------------------------------------------------------------------------------------
+# 6. Multi-Pass Denoise Metadata
+# -------------------------------------------------------------------------------------------------
+
+
+def test_sdxl_refiner_multi_pass_denoise_metadata() -> None:
+    base_model = _make_model_id(
+        key="sdxl-base", name="SDXL Base", base=BaseModelType.StableDiffusionXL, model_type=ModelType.Main
+    )
+    refiner_model = _make_model_id(
+        key="sdxl-refiner",
+        name="SDXL Refiner",
+        base=BaseModelType.StableDiffusionXLRefiner,
+        model_type=ModelType.Main,
+    )
+    scheduler_model = _make_model_id(key="euler", model_type=ModelType.Main)
+
+    base_md = MetadataField.model_validate(
+        {
+            "model": base_model.model_dump(),
+            "cfg_scale": 7.5,
+            "steps": 40,
+            "scheduler": "euler",
+            "denoising_start": 0.0,
+            "denoising_end": 0.8,
+            "positive_prompt": "an ancient Greek temple on cliff",
+            "negative_prompt": "modern buildings",
+            "positive_style_prompt": "cinematic, dramatic lighting",
+            "negative_style_prompt": "oversaturated, ugly",
+        }
+    )
+
+    refiner_pos_cond = ConditioningField(
+        conditioning_name="ref_pos",
+        prompt="refiner specific prompt override",
+        style_prompt="painterly oil style",
+        aesthetic_score=7.0,
+    )
+    refiner_neg_cond = ConditioningField(
+        conditioning_name="ref_neg",
+        prompt="refiner negative override",
+        style_prompt="flat lighting",
+        aesthetic_score=2.5,
+    )
+
+    refiner_node = DenoiseLatentsInvocation.model_construct(
+        unet=UNetField(unet=refiner_model, scheduler=scheduler_model, scheduler_options=None, loras=[]),
+        positive_conditioning=refiner_pos_cond,
+        negative_conditioning=refiner_neg_cond,
+        steps=20,
+        cfg_scale=6.0,
+        scheduler="dpmpp_2m",
+        denoising_start=0.7,
+        denoising_end=1.0,
+        metadata=base_md,
+    )
+
+    md = refiner_node._build_metadata(width=1024, height=1024).root
+
+    # Base values must be strictly preserved
+    assert md["model"] == base_model.model_dump()
+    assert md["cfg_scale"] == 7.5
+    assert md["steps"] == 40
+    assert md["scheduler"] == "euler"
+    assert md["denoising_start"] == 0.0
+    assert md["denoising_end"] == 0.8
+    assert md["positive_prompt"] == "an ancient Greek temple on cliff"
+    assert md["negative_prompt"] == "modern buildings"
+    assert md["positive_style_prompt"] == "cinematic, dramatic lighting"
+    assert md["negative_style_prompt"] == "oversaturated, ugly"
+
+    # Refiner pass recorded without collision
+    assert md["refiner_model"] == refiner_model
+    assert md["refiner_cfg_scale"] == 6.0
+    assert md["refiner_steps"] == 20
+    assert md["refiner_scheduler"] == "dpmpp_2m"
+    assert md["refiner_start"] == 0.7
+    assert md["refiner_positive_aesthetic_score"] == 7.0
+    assert md["refiner_negative_aesthetic_score"] == 2.5
+    assert md["refiner_positive_style_prompt"] == "painterly oil style"
+    assert md["refiner_negative_style_prompt"] == "flat lighting"
+
+
+def test_ltx2_two_stage_multi_pass_metadata() -> None:
+    ltx_tf = _make_model_id(key="ltx2-tf", base=BaseModelType.LTX2)
+    stage1_md = MetadataField.model_validate(
+        {
+            "width": 768,
+            "height": 512,
+            "num_frames": 97,
+            "fps": 24,
+            "positive_prompt": "a stormy ocean with giant waves",
+        }
+    )
+
+    pos_cond = SimpleNamespace(prompt="a stormy ocean with giant waves")
+
+    # Second pass with larger dimensions and input latents connected -> two-stage
+    two_stage_node = LTX2DenoiseInvocation.model_construct(
+        transformer=LTX2TransformerField(transformer=ltx_tf, loras=[]),
+        positive_conditioning=pos_cond,
+        width=1280,
+        height=768,
+        num_frames=97,
+        fps=24.0,
+        steps=30,
+        cfg_scale=3.0,
+        latents=LatentsField(latents_name="stage1_latents"),
+        metadata=stage1_md,
+    )
+
+    md = two_stage_node._build_metadata().root
+    assert md["width"] == 1280
+    assert md["height"] == 768
+    assert md["ltx2_two_stage"] is True
+    assert md["ltx2_base_width"] == 768
+    assert md["ltx2_base_height"] == 512
+    assert md["positive_prompt"] == "a stormy ocean with giant waves"
+
+    # Single pass (same dimensions) -> ltx2_two_stage not set
+    single_pass_node = LTX2DenoiseInvocation.model_construct(
+        transformer=LTX2TransformerField(transformer=ltx_tf, loras=[]),
+        positive_conditioning=pos_cond,
+        width=768,
+        height=512,
+        num_frames=97,
+        fps=24.0,
+        steps=30,
+        cfg_scale=3.0,
+        latents=LatentsField(latents_name="stage1_latents"),
+        metadata=stage1_md,
+    )
+
+    single_md = single_pass_node._build_metadata().root
+    assert "ltx2_two_stage" not in single_md
+
+
+def test_text_encoders_tolerate_mock_inputs_without_pydantic_validation_error(monkeypatch) -> None:
+    """Construct text encoders with MagicMock() inputs and verify invoke() outputs fields with None
+    rather than raising ValidationError."""
+    context = MagicMock()
+    context.conditioning.save.return_value = "cond-id"
+
+    # 1. WanTextEncoderInvocation
+    wan_node = WanTextEncoderInvocation.model_construct(prompt="test", wan_t5_encoder=MagicMock())
+    monkeypatch.setattr(wan_node, "_encode", lambda *args, **kwargs: (torch.zeros(1, 2, 4), None))
+    out = wan_node.invoke(context)
+    assert out.conditioning.wan_t5_encoder_model is None
+
+    # 2. Sd3TextEncoderInvocation
+    sd3_node = Sd3TextEncoderInvocation.model_construct(
+        prompt="test", clip_l=MagicMock(), clip_g=MagicMock(), t5_encoder=MagicMock()
+    )
+    monkeypatch.setattr(sd3_node, "_clip_encode", lambda *args, **kwargs: (torch.zeros(1, 2, 4), torch.zeros(1, 4)))
+    monkeypatch.setattr(sd3_node, "_t5_encode", lambda *args, **kwargs: torch.zeros(1, 2, 4))
+    out = sd3_node.invoke(context)
+    assert out.conditioning.clip_l_model is None
+    assert out.conditioning.clip_g_model is None
+    assert out.conditioning.t5_encoder is None
+    assert out.conditioning.loras is None
+
+    # 3. FluxTextEncoderInvocation
+    flux_node = FluxTextEncoderInvocation.model_construct(prompt="test", clip=MagicMock(), t5_encoder=MagicMock())
+    monkeypatch.setattr(flux_node, "_clip_encode", lambda *args, **kwargs: torch.zeros(1, 4))
+    monkeypatch.setattr(flux_node, "_t5_encode", lambda *args, **kwargs: torch.zeros(1, 2, 4))
+    out = flux_node.invoke(context)
+    assert out.conditioning.clip_embed_model is None
+    assert out.conditioning.t5_encoder is None
+    assert out.conditioning.loras is None
+
+    # 4. Flux2KleinTextEncoderInvocation
+    klein_node = Flux2KleinTextEncoderInvocation.model_construct(prompt="test", qwen3_encoder=MagicMock())
+    monkeypatch.setattr(klein_node, "_encode_prompt", lambda *args, **kwargs: (torch.zeros(1, 2, 4), torch.zeros(1, 4)))
+    out = klein_node.invoke(context)
+    assert out.conditioning.qwen3_encoder is None
+    assert out.conditioning.loras is None
+
+    # 5. Flux2DevTextEncoderInvocation
+    dev_node = Flux2DevTextEncoderInvocation.model_construct(prompt="test", mistral_encoder=MagicMock())
+    monkeypatch.setattr(dev_node, "_encode_prompt", lambda *args, **kwargs: torch.zeros(1, 2, 4))
+    out = dev_node.invoke(context)
+    assert out.conditioning.mistral_encoder is None
+    assert out.conditioning.loras is None
+
+    # 6. ZImageTextEncoderInvocation
+    z_node = ZImageTextEncoderInvocation.model_construct(prompt="test", qwen3_encoder=MagicMock())
+    monkeypatch.setattr(z_node, "_encode_prompt", lambda *args, **kwargs: torch.zeros(1, 2, 4))
+    out = z_node.invoke(context)
+    assert out.conditioning.qwen3_encoder is None
+    assert out.conditioning.loras is None
+
+    # 7. Krea2TextEncoderInvocation
+    krea_node = Krea2TextEncoderInvocation.model_construct(
+        prompt="test", qwen3_vl_encoder=MagicMock(), reference_images=[]
+    )
+    monkeypatch.setattr(krea_node, "_encode", lambda *args, **kwargs: (torch.zeros(1, 2, 4), None))
+    out = krea_node.invoke(context)
+    assert out.conditioning.qwen3_vl_encoder is None
+    assert out.conditioning.loras is None
+
+    # 8. Ideogram4TextEncoderInvocation
+    import invokeai.app.invocations.text_encoder.ideogram4_text_encoder as ideogram4_module
+
+    ideo_node = Ideogram4TextEncoderInvocation.model_construct(prompt="test", qwen3_encoder=MagicMock())
+    context.models.load.return_value.model_on_device.return_value.__enter__.return_value = (None, MagicMock())
+    monkeypatch.setattr(ideogram4_module, "encode_qwen3vl_prompt", lambda *args, **kwargs: torch.zeros(1, 2, 4))
+    out = ideo_node.invoke(context)
+    assert out.conditioning.qwen3_vl_encoder is None
+    assert out.conditioning.loras is None
+
+    # 9. ErnieImageTextEncoderInvocation
+    ernie_node = ErnieImageTextEncoderInvocation.model_construct(prompt="test", text_encoder=MagicMock())
+    monkeypatch.setattr(ernie_node, "_encode_prompt", lambda *args, **kwargs: torch.zeros(1, 2, 4))
+    out = ernie_node.invoke(context)
+    assert out.conditioning.mistral_encoder is None
+
+    # 10. MossImageTextEncoderInvocation
+    moss_node = MossImageTextEncoderInvocation.model_construct(prompt="test", qwen3_5_encoder=MagicMock())
+    monkeypatch.setattr(moss_node, "_encode", lambda *args, **kwargs: torch.zeros(1, 2, 4))
+    out = moss_node.invoke(context)
+    assert out.conditioning.qwen3_5_encoder is None
+    assert out.conditioning.loras is None
+
+
+def test_text_encoders_tolerate_mock_lora_strings() -> None:
+    """Verify mock LoRA objects with string models don't crash."""
+    # 1. extract_loras_metadata ignores string lora models and mock objects without ModelIdentifierField
+    mock_strings = [
+        SimpleNamespace(lora="mock-lora-string", weight=0.75),
+        MagicMock(lora=MagicMock(), weight=1.0),
+    ]
+    assert extract_loras_metadata(mock_strings) is None
+
+    # 2. Valid ModelIdentifierField and dict-based keys are preserved
+    valid_id = _make_model_id(key="lora-valid-1")
+    valid_dict = _make_model_id(key="lora-valid-2").model_dump()
+    mixed = [
+        SimpleNamespace(lora=valid_id, weight=0.6),
+        SimpleNamespace(lora="skip-me-string", weight=1.0),
+        SimpleNamespace(lora=valid_dict, weight=0.9),
+        MagicMock(lora="another-string", weight=0.5),
+    ]
+    extracted = extract_loras_metadata(mixed)
+    assert extracted is not None
+    assert len(extracted) == 2
+    assert extracted[0].model == valid_id
+    assert extracted[0].weight == 0.6
+    assert extracted[1].model.key == "lora-valid-2"
+    assert extracted[1].weight == 0.9
+
+    # 3. Invocation level test with mock string LoRA
+    context = MagicMock()
+    context.conditioning.save.return_value = "cond-id"
+    flux_node = FluxTextEncoderInvocation.model_construct(
+        prompt="test",
+        clip=MagicMock(loras=[SimpleNamespace(lora="mock-lora-string", weight=1.0)]),
+        t5_encoder=MagicMock(loras=[]),
+    )
+    flux_node._clip_encode = MagicMock(return_value=torch.zeros(1, 4))
+    flux_node._t5_encode = MagicMock(return_value=torch.zeros(1, 2, 4))
+    out = flux_node.invoke(context)
+    assert out.conditioning.loras is None
+
+    # 4. extract_encoder_model tolerates mocks/strings and rejects ModelType.Main by default
+    standalone_id = _make_model_id(key="t5-enc", model_type=ModelType.T5Encoder)
+    assert extract_encoder_model(None) is None
+    assert extract_encoder_model("string-not-model") is None
+    assert extract_encoder_model(MagicMock()) is None
+    assert extract_encoder_model(SimpleNamespace(text_encoder=MagicMock())) is None
+    assert extract_encoder_model(valid_id) is None  # ModelType.Main rejected by default
+    assert extract_encoder_model(SimpleNamespace(text_encoder=valid_id)) is None
+    assert extract_encoder_model(valid_id, expected_types=frozenset({ModelType.Main})) == valid_id
+    assert extract_encoder_model(standalone_id) == standalone_id
+    assert extract_encoder_model(SimpleNamespace(text_encoder=standalone_id)) == standalone_id
+    assert extract_encoder_model({"key": "invalid-incomplete-dict"}) is None
+    dict_model = extract_encoder_model(_make_model_id(key="test-key", model_type=ModelType.T5Encoder).model_dump())
+    assert dict_model is not None
+    assert dict_model.key == "test-key"
+
+
+def test_build_denoise_metadata_clears_stale_prompt_collections_and_regions() -> None:
+    """Verify build_denoise_metadata clears stale multi-prompt and regional metadata
+    when transitioning to single-prompt / non-regional workflows."""
+    from invokeai.app.invocations.metadata import build_denoise_metadata
+
+    existing = MetadataField.model_validate(
+        {
+            "positive_prompt": "old single",
+            "positive_prompts": ["old 1", "old 2"],
+            "negative_prompts": ["neg 1"],
+            "regions": [{"positive_prompt": "old 1"}],
+        }
+    )
+    updates = {"positive_prompt": "new single", "negative_prompt": "new neg"}
+    result = build_denoise_metadata(existing, updates)
+
+    assert result.root["positive_prompt"] == "new single"
+    assert result.root["negative_prompt"] == "new neg"
+    assert "positive_prompts" not in result.root
+    assert "negative_prompts" not in result.root
+    assert "regions" not in result.root
+
+    # When updates explicitly provides positive_prompts, it is preserved
+    updates_with_prompts = {
+        "positive_prompt": "new single",
+        "positive_prompts": ["new 1", "new 2"],
+    }
+    result_multi = build_denoise_metadata(existing, updates_with_prompts)
+    assert result_multi.root["positive_prompts"] == ["new 1", "new 2"]
+    assert "regions" not in result_multi.root
+
+
+def test_unwrap_metadata_value_stage2_core_model_labels() -> None:
+    """Finding A: Verify unwrap_metadata_value unwraps submodel wrappers with LoRAs
+    when passed labels in CORE_MODEL_LABELS, returning the inner ModelIdentifierField."""
+    from invokeai.app.invocations.metadata import CORE_MODEL_LABELS, CUSTOM_LABEL, unwrap_metadata_value
+
+    model_id = _make_model_id(key="encoder-submodel-key")
+    lora_id = _make_model_id(key="lora-test-key", model_type=ModelType.LoRA)
+    lora_entry = LoRAField(lora=lora_id, weight=0.75)
+
+    test_labels = (
+        "wan_t5_encoder_model",
+        "qwen_vl_encoder",
+        "qwen_image_qwen_vl_encoder",
+        "ltx2_text_encoder_model",
+        "minimax_h3_text_encoder_model",
+        "glm_encoder",
+    )
+
+    for label in test_labels:
+        assert label in CORE_MODEL_LABELS
+
+    # 1. WanT5EncoderField with LoRAs
+    wan_field = WanT5EncoderField.model_construct(
+        tokenizer=model_id,
+        text_encoder=model_id,
+        loras=[lora_entry],
+    )
+    unwrapped_wan = unwrap_metadata_value(wan_field, label="wan_t5_encoder_model")
+    assert isinstance(unwrapped_wan, ModelIdentifierField)
+    assert unwrapped_wan.key == "encoder-submodel-key"
+
+    custom_wan = unwrap_metadata_value(wan_field, label=CUSTOM_LABEL)
+    assert isinstance(custom_wan, WanT5EncoderField)
+    assert len(custom_wan.loras) == 1
+
+    # 2. QwenVLEncoderField with LoRAs
+    qwen_field = QwenVLEncoderField.model_construct(
+        tokenizer=model_id,
+        text_encoder=model_id,
+        loras=[lora_entry],
+    )
+    for q_label in ("qwen_vl_encoder", "qwen_image_qwen_vl_encoder"):
+        unwrapped_qwen = unwrap_metadata_value(qwen_field, label=q_label)
+        assert isinstance(unwrapped_qwen, ModelIdentifierField)
+        assert unwrapped_qwen.key == "encoder-submodel-key"
+
+    custom_qwen = unwrap_metadata_value(qwen_field, label="custom_qwen_label")
+    assert isinstance(custom_qwen, QwenVLEncoderField)
+    assert len(custom_qwen.loras) == 1
+
+    # 3. LTX2TextEncoderField (or dict with loras)
+    ltx2_dict = {
+        "text_encoder": model_id.model_dump(),
+        "tokenizer": model_id.model_dump(),
+        "loras": [{"lora": lora_id.model_dump(), "weight": 0.5}],
+    }
+    unwrapped_ltx2 = unwrap_metadata_value(ltx2_dict, label="ltx2_text_encoder_model")
+    assert isinstance(unwrapped_ltx2, dict)
+    assert unwrapped_ltx2["key"] == "encoder-submodel-key"
+
+    custom_ltx2 = unwrap_metadata_value(ltx2_dict, label=CUSTOM_LABEL)
+    assert "loras" in custom_ltx2
+
+    # 4. MiniMaxH3TextEncoderField and GlmEncoderField
+    minimax_field = MiniMaxH3TextEncoderField.model_construct(
+        tokenizer=model_id,
+        processor=model_id,
+        text_encoder=model_id,
+    )
+    unwrapped_minimax = unwrap_metadata_value(minimax_field, label="minimax_h3_text_encoder_model")
+    assert isinstance(unwrapped_minimax, ModelIdentifierField)
+    assert unwrapped_minimax.key == "encoder-submodel-key"
+
+    glm_field = GlmEncoderField.model_construct(
+        tokenizer=model_id,
+        text_encoder=model_id,
+    )
+    unwrapped_glm = unwrap_metadata_value(glm_field, label="glm_encoder")
+    assert isinstance(unwrapped_glm, ModelIdentifierField)
+    assert unwrapped_glm.key == "encoder-submodel-key"
+
+
+def test_qwen_image_encoder_lora_applied_and_deduplicated(monkeypatch) -> None:
+    """Item 3: Real _lora_iterator tracks applied encoder LoRAs into QwenImageDenoiseInvocation._build_metadata(),
+    deduplicates shared encoder+transformer LoRAs, and emits only qwen_image_-prefixed encoder/source keys."""
+    from invokeai.app.invocations.qwen_image.qwen_image_denoise import QwenImageDenoiseInvocation
+
+    standalone_enc = _make_model_id(key="qwen-vl-enc", base=BaseModelType.QwenImage, model_type=ModelType.QwenVLEncoder)
+    main_src = _make_model_id(key="qwen-main-src", base=BaseModelType.QwenImage, model_type=ModelType.Main)
+    tf_id = _make_model_id(key="qwen-tf", base=BaseModelType.QwenImage, model_type=ModelType.Main)
+    enc_lora = LoRAField(
+        lora=_make_model_id(key="lora-enc-only", base=BaseModelType.QwenImage, model_type=ModelType.LoRA),
+        weight=0.65,
+    )
+    shared_lora = LoRAField(
+        lora=_make_model_id(key="lora-shared", base=BaseModelType.QwenImage, model_type=ModelType.LoRA),
+        weight=0.8,
+    )
+
+    storage: dict[str, ConditioningFieldData] = {}
+
+    def _save(data: ConditioningFieldData) -> str:
+        name = f"cond_{len(storage)}"
+        storage[name] = data
+        return name
+
+    def _load_model(model_id: ModelIdentifierField):
+        if model_id.type == ModelType.LoRA:
+            info = MagicMock()
+            info.model = MagicMock(spec=ModelPatchRaw)
+            info.model_in_ram.return_value = False
+            return info
+        loaded = MagicMock()
+        loaded.compute_device = torch.device("cpu")
+        loaded.model = MagicMock()
+
+        @contextmanager
+        def _on_device(*args, **kwargs):
+            yield ({}, loaded.model)
+
+        loaded.model_on_device = _on_device
+        return loaded
+
+    @contextmanager
+    def _consume_patches(model, patches, *args, **kwargs):
+        # Exhaust the real _lora_iterator generator and notify on_patch_applied like LayerPatcher does.
+        on_patch_applied = kwargs.get("on_patch_applied")
+        for idx, _patch_spec in enumerate(patches):
+            if on_patch_applied is not None:
+                on_patch_applied(idx)
+        yield
+
+    monkeypatch.setattr(
+        "transformers.Qwen2_5_VLForConditionalGeneration",
+        object,
+    )
+    monkeypatch.setattr(
+        "invokeai.app.invocations.text_encoder.qwen_image_text_encoder.LayerPatcher.apply_smart_model_patches",
+        _consume_patches,
+    )
+    monkeypatch.setattr(
+        "invokeai.app.invocations.text_encoder.qwen_image_text_encoder.peak_dequant_transient_bytes",
+        lambda *args, **kwargs: 0,
+    )
+    monkeypatch.setattr(
+        "invokeai.app.invocations.text_encoder.qwen_image_text_encoder.requires_sidecar_patching",
+        lambda *args, **kwargs: False,
+    )
+    monkeypatch.setattr(
+        QwenImageTextEncoderInvocation,
+        "_build_processor",
+        lambda *args, **kwargs: lambda **kw: SimpleNamespace(to=lambda **tk: {}),
+    )
+    monkeypatch.setattr(
+        QwenImageTextEncoderInvocation,
+        "_run_encoder",
+        lambda *args, **kwargs: (torch.zeros(1, 8, 3584), torch.ones(1, 8, dtype=torch.bool)),
+    )
+
+    ctx = SimpleNamespace(
+        conditioning=SimpleNamespace(save=_save, load=lambda n: storage[n]),
+        util=SimpleNamespace(signal_progress=lambda *_: None),
+        models=SimpleNamespace(
+            load=_load_model,
+            get_config=lambda _id: SimpleNamespace(format=None),
+            get_absolute_path=lambda _cfg: "/fake/path",
+        ),
+    )
+
+    # (a) Encoder-only LoRA with standalone encoder
+    enc_only_cond = (
+        QwenImageTextEncoderInvocation(
+            prompt="a ceramic teacup",
+            qwen_vl_encoder=QwenVLEncoderField(
+                tokenizer=standalone_enc,
+                text_encoder=standalone_enc,
+                loras=[enc_lora],
+            ),
+        )
+        .invoke(ctx)
+        .conditioning
+    )
+    md_enc_only = (
+        QwenImageDenoiseInvocation.model_construct(
+            transformer=TransformerField(transformer=tf_id, loras=[]),
+            positive_conditioning=enc_only_cond,
+            width=1024,
+            height=1024,
+            steps=20,
+            cfg_scale=4.0,
+            denoising_start=0.0,
+            denoising_end=1.0,
+            seed=1,
+            shift=None,
+            vae=None,
+            control=None,
+            metadata=None,
+        )
+        ._build_metadata()
+        .root
+    )
+    assert len(md_enc_only["loras"]) == 1
+    assert md_enc_only["loras"][0]["model"]["key"] == "lora-enc-only"
+    assert md_enc_only["loras"][0]["weight"] == 0.65
+    assert md_enc_only["qwen_image_qwen_vl_encoder"] == standalone_enc
+    assert "qwen_image_component_source" not in md_enc_only
+    assert "qwen_vl_encoder" not in md_enc_only
+    assert "component_source" not in md_enc_only
+
+    # (b) Shared encoder + transformer LoRA deduplicates to 1 entry; Main routes to qwen_image_component_source
+    shared_cond = (
+        QwenImageTextEncoderInvocation(
+            prompt="a brass compass",
+            qwen_vl_encoder=QwenVLEncoderField(
+                tokenizer=main_src,
+                text_encoder=main_src,
+                loras=[shared_lora],
+            ),
+        )
+        .invoke(ctx)
+        .conditioning
+    )
+    md_shared = (
+        QwenImageDenoiseInvocation.model_construct(
+            transformer=TransformerField(transformer=tf_id, loras=[shared_lora]),
+            positive_conditioning=shared_cond,
+            width=1024,
+            height=1024,
+            steps=20,
+            cfg_scale=4.0,
+            denoising_start=0.0,
+            denoising_end=1.0,
+            seed=2,
+            shift=None,
+            vae=None,
+            control=None,
+            metadata=None,
+        )
+        ._build_metadata()
+        .root
+    )
+    assert len(md_shared["loras"]) == 1
+    assert md_shared["loras"][0]["model"]["key"] == "lora-shared"
+    assert md_shared["loras"][0]["weight"] == 0.8
+    assert md_shared["qwen_image_component_source"] == main_src
+    assert "qwen_image_qwen_vl_encoder" not in md_shared
+    assert "qwen_vl_encoder" not in md_shared
+    assert "component_source" not in md_shared
+
+
+def test_standalone_encoder_vs_component_source_routing(monkeypatch) -> None:
+    """Item 4: Standalone encoders route to their encoder key and ModelType.Main NEVER lands in an encoder key."""
+    from invokeai.app.invocations.flux2.flux2_denoise import Flux2DenoiseInvocation
+    from invokeai.app.invocations.metadata import extract_standalone_encoder_and_source
+    from invokeai.app.invocations.minimax_h3.minimax_h3_denoise import MiniMaxH3DenoiseInvocation
+    from invokeai.app.invocations.minimax_h3_image.minimax_h3_image_denoise import MiniMaxH3ImageDenoiseInvocation
+    from invokeai.app.invocations.qwen_image.qwen_image_denoise import QwenImageDenoiseInvocation
+    from invokeai.app.invocations.text_encoder.minimax_h3_image_text_encoder import MiniMaxH3ImageTextEncoderInvocation
+    from invokeai.app.invocations.wan.wan_denoise import WanDenoiseInvocation
+    from invokeai.backend.model_manager.taxonomy import ModelType
+
+    tok = _make_model_id(key="tok-enc", model_type=ModelType.Qwen3VLEncoder)
+    proc = _make_model_id(key="proc-enc", model_type=ModelType.Qwen3VLEncoder)
+    conn = _make_model_id(key="conn-enc", model_type=ModelType.Gemma4Encoder)
+
+    # Direct helper checks across every standalone encoder model type
+    standalone_types = (
+        ModelType.T5Encoder,
+        ModelType.WanT5Encoder,
+        ModelType.Qwen3Encoder,
+        ModelType.Qwen3VLEncoder,
+        ModelType.MistralEncoder,
+        ModelType.QwenVLEncoder,
+    )
+    for mtype in standalone_types:
+        enc_id = _make_model_id(key=f"enc-{mtype.value}", base=BaseModelType.Any, model_type=mtype)
+        got_enc, got_src = extract_standalone_encoder_and_source(SimpleNamespace(text_encoder=enc_id))
+        assert got_enc == enc_id
+        assert got_src is None
+
+    main_id = _make_model_id(key="diffusers-main", base=BaseModelType.Any, model_type=ModelType.Main)
+    got_enc, got_src = extract_standalone_encoder_and_source(SimpleNamespace(text_encoder=main_id))
+    assert got_enc is None
+    assert got_src == main_id
+
+    # End-to-end encoder -> denoise checks for all 8 families
+    ctx = _mock_context()
+    monkeypatch.setattr(WanTextEncoderInvocation, "_encode", lambda *a, **k: (torch.zeros(1, 4, 8), None))
+    monkeypatch.setattr(ZImageTextEncoderInvocation, "_encode_prompt", lambda *a, **k: torch.zeros(1, 4, 8))
+    monkeypatch.setattr(Flux2DevTextEncoderInvocation, "_encode_prompt", lambda *a, **k: torch.zeros(1, 4, 8))
+    monkeypatch.setattr(
+        Flux2KleinTextEncoderInvocation, "_encode_prompt", lambda *a, **k: (torch.zeros(1, 4, 8), torch.ones(1, 4))
+    )
+    monkeypatch.setattr(
+        QwenImageTextEncoderInvocation, "_encode", lambda *a, **k: (torch.zeros(1, 4, 8), torch.ones(1, 4))
+    )
+    monkeypatch.setattr(LTX2TextEncoderInvocation, "_encode_with_tower", lambda *a, **k: [torch.zeros(1, 4, 8)])
+    monkeypatch.setattr(
+        "invokeai.app.invocations.text_encoder.ltx2_text_encoder.estimate_connector_working_memory",
+        lambda *a, **k: 0,
+    )
+    monkeypatch.setattr(
+        "invokeai.app.invocations.text_encoder.ltx2_text_encoder.apply_connectors",
+        lambda *a, **k: MagicMock(),
+    )
+    monkeypatch.setattr(
+        "invokeai.app.invocations.text_encoder.minimax_h3_text_encoder.encode_prompt",
+        lambda *a, **k: (torch.zeros(1, 4, 8), torch.zeros(1, 4, dtype=torch.long)),
+    )
+    monkeypatch.setattr(
+        "invokeai.app.invocations.text_encoder.minimax_h3_image_text_encoder.peak_dequant_transient_bytes",
+        lambda *a, **k: 0,
+    )
+    monkeypatch.setattr(
+        "invokeai.app.invocations.text_encoder.minimax_h3_image_text_encoder.estimate_conditioner_working_memory",
+        lambda *a, **k: 0,
+    )
+    monkeypatch.setattr(
+        "invokeai.app.invocations.text_encoder.minimax_h3_image_text_encoder.build_request_presentation",
+        lambda *a, **k: SimpleNamespace(token_ids=[1, 2], num_vision_patches=0),
+    )
+    monkeypatch.setattr(
+        "invokeai.app.invocations.text_encoder.minimax_h3_image_text_encoder.encode_presentation",
+        lambda *a, **k: (torch.zeros(1, 4, 8), torch.zeros(1, 4, dtype=torch.long)),
+    )
+
+    from invokeai.app.invocations.model import MiniMaxH3TransformerField, WanTransformerField
+
+    families = [
+        (
+            "wan",
+            BaseModelType.Wan,
+            ModelType.WanT5Encoder,
+            "wan_t5_encoder_model",
+            "wan_component_source",
+            lambda mid: WanTextEncoderInvocation(
+                prompt="wan", wan_t5_encoder=WanT5EncoderField(tokenizer=mid, text_encoder=mid)
+            )
+            .invoke(ctx)
+            .conditioning,
+            lambda cond: WanDenoiseInvocation.model_construct(
+                transformer=WanTransformerField(
+                    transformer=_make_model_id(key="wan-tf", base=BaseModelType.Wan), loras=[]
+                ),
+                positive_conditioning=cond,
+                width=512,
+                height=512,
+                num_frames=1,
+                steps=4,
+                cfg_scale=1.0,
+                seed=1,
+            )
+            ._build_metadata()
+            .root,
+        ),
+        (
+            "z_image",
+            BaseModelType.ZImage,
+            ModelType.Qwen3Encoder,
+            "qwen3_encoder",
+            "qwen3_source",
+            lambda mid: ZImageTextEncoderInvocation(
+                prompt="z", qwen3_encoder=Qwen3EncoderField(tokenizer=mid, text_encoder=mid)
+            )
+            .invoke(ctx)
+            .conditioning,
+            lambda cond: ZImageDenoiseInvocation.model_construct(
+                transformer=TransformerField(
+                    transformer=_make_model_id(key="z-tf", base=BaseModelType.ZImage), loras=[]
+                ),
+                positive_conditioning=cond,
+                width=512,
+                height=512,
+                steps=4,
+                guidance_scale=1.0,
+                seed=1,
+            )
+            ._build_metadata()
+            .root,
+        ),
+        (
+            "flux2_dev",
+            BaseModelType.Flux2,
+            ModelType.MistralEncoder,
+            "mistral_encoder",
+            "mistral_source",
+            lambda mid: Flux2DevTextEncoderInvocation(
+                prompt="f2d", mistral_encoder=MistralEncoderField(tokenizer=mid, text_encoder=mid)
+            )
+            .invoke(ctx)
+            .conditioning,
+            lambda cond: Flux2DenoiseInvocation.model_construct(
+                transformer=TransformerField(
+                    transformer=_make_model_id(key="f2d-tf", base=BaseModelType.Flux2), loras=[]
+                ),
+                positive_text_conditioning=cond,
+                width=512,
+                height=512,
+                num_steps=4,
+                guidance=1.0,
+                cfg_scale=1.0,
+                seed=1,
+            )
+            ._build_metadata()
+            .root,
+        ),
+        (
+            "flux2_klein",
+            BaseModelType.Flux2,
+            ModelType.Qwen3Encoder,
+            "qwen3_encoder",
+            "qwen3_source",
+            lambda mid: Flux2KleinTextEncoderInvocation(
+                prompt="f2k", qwen3_encoder=Qwen3EncoderField(tokenizer=mid, text_encoder=mid)
+            )
+            .invoke(ctx)
+            .conditioning,
+            lambda cond: Flux2DenoiseInvocation.model_construct(
+                transformer=TransformerField(
+                    transformer=_make_model_id(key="f2k-tf", base=BaseModelType.Flux2), loras=[]
+                ),
+                positive_text_conditioning=cond,
+                width=512,
+                height=512,
+                num_steps=4,
+                guidance=1.0,
+                cfg_scale=1.0,
+                seed=1,
+            )
+            ._build_metadata()
+            .root,
+        ),
+        (
+            "qwen_image",
+            BaseModelType.QwenImage,
+            ModelType.QwenVLEncoder,
+            "qwen_image_qwen_vl_encoder",
+            "qwen_image_component_source",
+            lambda mid: QwenImageTextEncoderInvocation(
+                prompt="qi", qwen_vl_encoder=QwenVLEncoderField(tokenizer=mid, text_encoder=mid)
+            )
+            .invoke(ctx)
+            .conditioning,
+            lambda cond: QwenImageDenoiseInvocation.model_construct(
+                transformer=TransformerField(
+                    transformer=_make_model_id(key="qi-tf", base=BaseModelType.QwenImage), loras=[]
+                ),
+                positive_conditioning=cond,
+                width=512,
+                height=512,
+                steps=4,
+                cfg_scale=1.0,
+                denoising_start=0.0,
+                denoising_end=1.0,
+                seed=1,
+                shift=None,
+                vae=None,
+                control=None,
+                metadata=None,
+            )
+            ._build_metadata()
+            .root,
+        ),
+        (
+            "ltx2",
+            BaseModelType.LTX2,
+            ModelType.Gemma4Encoder,
+            "ltx2_text_encoder_model",
+            "ltx2_component_source",
+            lambda mid: LTX2TextEncoderInvocation(
+                prompt="ltx", text_encoder=LTX2TextEncoderField(tokenizer=tok, text_encoder=mid, connectors=conn)
+            )
+            .invoke(ctx)
+            .conditioning,
+            lambda cond: LTX2DenoiseInvocation.model_construct(
+                transformer=LTX2TransformerField(
+                    transformer=_make_model_id(key="ltx-tf", base=BaseModelType.LTX2), loras=[]
+                ),
+                positive_conditioning=cond,
+                width=512,
+                height=512,
+                num_frames=9,
+                fps=24.0,
+                steps=4,
+                cfg_scale=3.0,
+                seed=1,
+            )
+            ._build_metadata()
+            .root,
+        ),
+        (
+            "minimax_h3",
+            BaseModelType.MiniMaxH3,
+            ModelType.Qwen3VLEncoder,
+            "minimax_h3_text_encoder_model",
+            "minimax_h3_component_source",
+            lambda mid: MiniMaxH3TextEncoderInvocation(
+                prompt="h3",
+                text_encoder=MiniMaxH3TextEncoderField(tokenizer=tok, processor=proc, text_encoder=mid),
+            )
+            .invoke(ctx)
+            .conditioning,
+            lambda cond: MiniMaxH3DenoiseInvocation.model_construct(
+                transformer=MiniMaxH3TransformerField(
+                    transformer=_make_model_id(key="h3-tf", base=BaseModelType.MiniMaxH3), loras=[]
+                ),
+                positive_conditioning=cond,
+                width=512,
+                height=512,
+                num_frames=9,
+                steps=4,
+                seed=1,
+            )
+            ._build_metadata()
+            .root,
+        ),
+        (
+            "minimax_h3_image",
+            BaseModelType.MiniMaxH3,
+            ModelType.Qwen3VLEncoder,
+            "qwen3_vl_encoder",
+            "minimax_h3_image_component_source",
+            lambda mid: MiniMaxH3ImageTextEncoderInvocation(
+                prompt="h3img",
+                text_encoder=MiniMaxH3TextEncoderField(tokenizer=tok, processor=proc, text_encoder=mid),
+            )
+            .invoke(ctx)
+            .conditioning,
+            lambda cond: MiniMaxH3ImageDenoiseInvocation.model_construct(
+                transformer=TransformerField(
+                    transformer=_make_model_id(key="h3i-tf", base=BaseModelType.MiniMaxH3), loras=[]
+                ),
+                positive_conditioning=cond,
+                width=512,
+                height=512,
+                denoising_start=0.0,
+                denoising_end=1.0,
+                latents=None,
+                denoise_mask=None,
+                seed=1,
+            )
+            ._build_metadata()
+            .root,
+        ),
+    ]
+
+    for family, base, enc_type, enc_key, src_key, encode_fn, denoise_fn in families:
+        standalone_id = _make_model_id(key=f"{family}-standalone", base=base, model_type=enc_type)
+        main_src_id = _make_model_id(key=f"{family}-main-source", base=base, model_type=ModelType.Main)
+
+        standalone_md = denoise_fn(encode_fn(standalone_id))
+        assert standalone_md[enc_key] == standalone_id, f"{family}: expected {enc_key}"
+        assert src_key not in standalone_md, f"{family}: unexpected {src_key} for standalone encoder"
+
+        if family == "ltx2":
+            # LTX-2 text_encoder is always standalone Gemma4Encoder; Diffusers component source rides on connectors.
+            ext_src = _make_model_id(key="ltx-ext-src", base=base, model_type=ModelType.Main)
+            bundled_src = _make_model_id(key="ltx-tf", base=base, model_type=ModelType.Main)
+            ext_cond = (
+                LTX2TextEncoderInvocation(
+                    prompt="ltx",
+                    text_encoder=LTX2TextEncoderField(tokenizer=tok, text_encoder=standalone_id, connectors=ext_src),
+                )
+                .invoke(ctx)
+                .conditioning
+            )
+            ext_md = denoise_fn(ext_cond)
+            assert ext_md[enc_key] == standalone_id
+            assert ext_md[src_key] == ext_src
+
+            bundled_cond = (
+                LTX2TextEncoderInvocation(
+                    prompt="ltx",
+                    text_encoder=LTX2TextEncoderField(
+                        tokenizer=tok, text_encoder=standalone_id, connectors=bundled_src
+                    ),
+                )
+                .invoke(ctx)
+                .conditioning
+            )
+            bundled_md = denoise_fn(bundled_cond)
+            assert bundled_md[enc_key] == standalone_id
+            assert src_key not in bundled_md
+            continue
+
+        source_md = denoise_fn(encode_fn(main_src_id))
+        assert source_md[src_key] == main_src_id, f"{family}: expected {src_key}"
+        assert enc_key not in source_md, f"{family}: ModelType.Main leaked into {enc_key}"
+
+        if family in ("minimax_h3", "minimax_h3_image"):
+            # Composite H3 wrappers with standalone Qwen3VLEncoder carry Diffusers source on tokenizer/processor.
+            tf_key = "h3-tf" if family == "minimax_h3" else "h3i-tf"
+            ext_src = _make_model_id(key=f"{family}-ext-src", base=base, model_type=ModelType.Main)
+            bundled_src = _make_model_id(key=tf_key, base=base, model_type=ModelType.Main)
+            inv_cls = MiniMaxH3TextEncoderInvocation if family == "minimax_h3" else MiniMaxH3ImageTextEncoderInvocation
+            ext_cond = (
+                inv_cls(
+                    prompt="h3",
+                    text_encoder=MiniMaxH3TextEncoderField(
+                        tokenizer=ext_src, processor=ext_src, text_encoder=standalone_id
+                    ),
+                )
+                .invoke(ctx)
+                .conditioning
+            )
+            ext_md = denoise_fn(ext_cond)
+            assert ext_md[enc_key] == standalone_id
+            assert ext_md[src_key] == ext_src
+
+            bundled_cond = (
+                inv_cls(
+                    prompt="h3",
+                    text_encoder=MiniMaxH3TextEncoderField(
+                        tokenizer=bundled_src, processor=bundled_src, text_encoder=standalone_id
+                    ),
+                )
+                .invoke(ctx)
+                .conditioning
+            )
+            bundled_md = denoise_fn(bundled_cond)
+            assert bundled_md[enc_key] == standalone_id
+            assert src_key not in bundled_md
+
+
+def test_layout_and_caption_builders_to_denoise_metadata(monkeypatch) -> None:
+    """Item 5: Real Flux3/MossImage/Ideogram4 layout & caption builders -> encoders -> denoise metadata."""
+    from invokeai.app.invocations.flux3.flux3_denoise import Flux3DenoiseInvocation
+    from invokeai.app.invocations.flux3.flux3_layout_prompt import Flux3LayoutPromptInvocation
+    from invokeai.app.invocations.ideogram4.ideogram4_caption import Ideogram4CaptionBuilderInvocation, Ideogram4Region
+    from invokeai.app.invocations.ideogram4.ideogram4_denoise import Ideogram4DenoiseInvocation
+    from invokeai.app.invocations.moss_image.moss_image_denoise import MossImageDenoiseInvocation
+    from invokeai.app.invocations.moss_image.moss_image_layout_prompt import MossImageLayoutPromptInvocation
+    from invokeai.backend.flux3.layout import Flux3LayoutRegion
+    from invokeai.backend.moss_image.layout import MossImageLayoutRegion
+
+    ctx = _mock_context()
+    tok = _make_model_id(key="tok", model_type=ModelType.Main)
+    monkeypatch.setattr(
+        "invokeai.app.invocations.text_encoder.flux3_text_encoder.peak_dequant_transient_bytes",
+        lambda *a, **k: 0,
+    )
+    monkeypatch.setattr(
+        "invokeai.app.invocations.text_encoder.flux3_text_encoder.encode_flux3_prompt",
+        lambda *a, **k: torch.zeros(1, 4, 8),
+    )
+    monkeypatch.setattr(MossImageTextEncoderInvocation, "_encode", lambda *a, **k: torch.zeros(1, 4, 8))
+    monkeypatch.setattr(
+        "invokeai.app.invocations.text_encoder.ideogram4_text_encoder.peak_dequant_transient_bytes",
+        lambda *a, **k: 0,
+    )
+    monkeypatch.setattr(
+        "invokeai.app.invocations.text_encoder.ideogram4_text_encoder.encode_qwen3vl_prompt",
+        lambda *a, **k: torch.zeros(1, 4, 8),
+    )
+
+    # 1. FLUX.3
+    flux3_prompt = (
+        Flux3LayoutPromptInvocation(
+            prompt="a sunlit studio",
+            regions=[Flux3LayoutRegion(desc="wooden easel", bbox=[100, 100, 800, 500])],
+        )
+        .invoke(ctx)
+        .value
+    )
+    flux3_cond = (
+        Flux3TextEncoderInvocation(
+            prompt=flux3_prompt,
+            qwen3_vl_encoder=Qwen3VLEncoderField(
+                tokenizer=tok,
+                text_encoder=_make_model_id(
+                    key="f3-enc", base=BaseModelType.Flux3, model_type=ModelType.Qwen3VLEncoder
+                ),
+            ),
+        )
+        .invoke(ctx)
+        .conditioning
+    )
+    from invokeai.app.invocations.model import VAEField
+
+    flux3_md = (
+        Flux3DenoiseInvocation.model_construct(
+            transformer=TransformerField(transformer=_make_model_id(key="f3-tf", base=BaseModelType.Flux3), loras=[]),
+            vae=VAEField(vae=_make_model_id(key="f3-vae", base=BaseModelType.Flux3, model_type=ModelType.VAE)),
+            positive_conditioning=flux3_cond,
+            width=1024,
+            height=1024,
+            steps=16,
+            cfg_scale=3.5,
+            denoising_start=0.0,
+            denoising_end=1.0,
+            add_noise=True,
+            seed=1,
+            metadata=MetadataField.model_validate({"positive_prompt": "a sunlit studio"}),
+        )
+        ._build_metadata()
+        .root
+    )
+    assert flux3_md["flux3_caption"] == flux3_prompt
+    assert flux3_md["positive_prompt"] == "a sunlit studio"  # existing typed prompt NOT overwritten
+
+    # 2. MOSS-Image
+    moss_prompt = (
+        MossImageLayoutPromptInvocation(
+            prompt="a bookshop interior",
+            regions=[MossImageLayoutRegion(kind="object", caption="oak bookshelf", bbox=[0, 0, 500, 800])],
+            width=1024,
+            height=1024,
+        )
+        .invoke(ctx)
+        .value
+    )
+    moss_cond = (
+        MossImageTextEncoderInvocation(
+            prompt=moss_prompt,
+            qwen3_5_encoder=Qwen35EncoderField(
+                tokenizer=tok,
+                text_encoder=_make_model_id(
+                    key="moss-enc", base=BaseModelType.MossImage, model_type=ModelType.Qwen35Encoder
+                ),
+            ),
+        )
+        .invoke(ctx)
+        .conditioning
+    )
+    moss_md = (
+        MossImageDenoiseInvocation.model_construct(
+            transformer=TransformerField(
+                transformer=_make_model_id(key="moss-tf", base=BaseModelType.MossImage), loras=[]
+            ),
+            positive_conditioning=moss_cond,
+            width=1024,
+            height=1024,
+            steps=16,
+            cfg_scale=1.5,
+            denoising_start=0.0,
+            denoising_end=1.0,
+            uncond_skip_layers=[22],
+            seed=2,
+            metadata=MetadataField.model_validate({"positive_prompt": "a bookshop interior"}),
+        )
+        ._build_metadata()
+        .root
+    )
+    assert moss_md["moss_image_layout_prompt"] == moss_prompt
+    assert moss_md["positive_prompt"] == "a bookshop interior"  # existing typed prompt NOT overwritten
+
+    # 3. Ideogram 4 (both with existing typed positive_prompt AND direct Denoise->Decode)
+    ideo_caption = (
+        Ideogram4CaptionBuilderInvocation(
+            prompt="a vibrant coral reef",
+            regions=[Ideogram4Region(prompt="clownfish", bbox=[200, 300, 600, 700])],
+            color_palette=["#FF7F50", "#008080"],
+        )
+        .invoke(ctx)
+        .value
+    )
+    ideo_cond = (
+        Ideogram4TextEncoderInvocation(
+            prompt=ideo_caption,
+            qwen3_encoder=Qwen3EncoderField(
+                tokenizer=tok,
+                text_encoder=_make_model_id(
+                    key="ideo-enc", base=BaseModelType.Ideogram4, model_type=ModelType.Qwen3VLEncoder
+                ),
+            ),
+        )
+        .invoke(ctx)
+        .conditioning
+    )
+
+    ideo_with_existing = (
+        Ideogram4DenoiseInvocation.model_construct(
+            transformer=TransformerField(
+                transformer=_make_model_id(key="ideo-tf", base=BaseModelType.Ideogram4), loras=[]
+            ),
+            positive_conditioning=ideo_cond,
+            sampler_preset="V4_DEFAULT_20",
+            steps=None,
+            guidance_scale=None,
+            mu=None,
+            width=1024,
+            height=1024,
+            seed=3,
+            metadata=MetadataField.model_validate({"positive_prompt": "user typed reef prompt"}),
+        )
+        ._build_metadata()
+        .root
+    )
+    assert ideo_with_existing["ideogram4_caption"] == ideo_caption
+    assert ideo_with_existing["positive_prompt"] == "user typed reef prompt"
+    assert isinstance(ideo_with_existing["ideogram4_color_palette"], list)
+    assert len(ideo_with_existing["ideogram4_color_palette"]) == 2
+    assert all(c.startswith("#") for c in ideo_with_existing["ideogram4_color_palette"])
+
+    # Direct Denoise->Decode (no incoming positive_prompt)
+    ideo_direct = (
+        Ideogram4DenoiseInvocation.model_construct(
+            transformer=TransformerField(
+                transformer=_make_model_id(key="ideo-tf", base=BaseModelType.Ideogram4), loras=[]
+            ),
+            positive_conditioning=ideo_cond,
+            sampler_preset="V4_DEFAULT_20",
+            steps=None,
+            guidance_scale=None,
+            mu=None,
+            width=1024,
+            height=1024,
+            seed=4,
+            metadata=None,
+        )
+        ._build_metadata()
+        .root
+    )
+    assert ideo_direct["positive_prompt"] == "a vibrant coral reef"
+    assert ideo_direct["ideogram4_caption"] == ideo_caption
+    assert ideo_direct["ideogram4_color_palette"] == ideo_with_existing["ideogram4_color_palette"]
+
+
+def test_regional_prompts_polarity_order_and_sdxl_primary() -> None:
+    """Item 6: SDXL style/clip_skip/aesthetic come from first unmasked item in both orders,
+    and negative-only regions survive build_denoise_metadata()."""
+    from invokeai.app.invocations.metadata import build_denoise_metadata
+
+    m1 = TensorField(tensor_name="m1")
+    m2 = TensorField(tensor_name="m2")
+    pos_masked = ConditioningField(
+        conditioning_name="pm",
+        prompt="left lantern",
+        style_prompt="MASKED STYLE",
+        skipped_layers=9,
+        aesthetic_score=1.0,
+        mask=m1,
+    )
+    pos_global = ConditioningField(
+        conditioning_name="pg",
+        prompt="night market",
+        style_prompt="GLOBAL STYLE",
+        skipped_layers=2,
+        aesthetic_score=6.8,
+        mask=None,
+    )
+    neg_masked = ConditioningField(
+        conditioning_name="nm",
+        prompt="blurry crowd",
+        style_prompt="MASKED NEG STYLE",
+        aesthetic_score=9.0,
+        mask=m2,
+    )
+    neg_global = ConditioningField(
+        conditioning_name="ng",
+        prompt="watermark",
+        style_prompt="GLOBAL NEG STYLE",
+        aesthetic_score=2.2,
+        mask=None,
+    )
+
+    for pos_order, neg_order in (
+        ([pos_masked, pos_global], [neg_masked, neg_global]),
+        ([pos_global, pos_masked], [neg_global, neg_masked]),
+    ):
+        extracted = extract_conditioning_metadata(pos_order, neg_order)
+        assert extracted["positive_prompt"] == "night market"
+        assert extracted["negative_prompt"] == "watermark"
+        assert extracted["positive_style_prompt"] == "GLOBAL STYLE"
+        assert extracted["clip_skip"] == 2
+        assert extracted["positive_aesthetic_score"] == 6.8
+        assert extracted["negative_style_prompt"] == "GLOBAL NEG STYLE"
+        assert extracted["negative_aesthetic_score"] == 2.2
+        assert extracted["regions"] == [
+            {"positive_prompt": "left lantern"},
+            {"negative_prompt": "blurry crowd"},
+        ]
+
+    # Negative-only regions must NOT be wiped by build_denoise_metadata()
+    neg_only_updates = extract_conditioning_metadata(
+        positive_conditioning=pos_global,
+        negative_conditioning=[neg_masked],
+    )
+    md = build_denoise_metadata(MetadataField.model_validate({}), neg_only_updates).root
+    assert md["positive_prompt"] == "night market"
+    assert md["negative_prompt"] == "blurry crowd"
+    assert md["regions"] == [{"negative_prompt": "blurry crowd"}]
+
+
+def test_minimax_h3_image_and_gguf_vision_tower_metadata(monkeypatch) -> None:
+    """Item 9: MiniMax-H3-Image direct metadata and Krea-2/Qwen-Image-2.1 GGUF vision_tower preservation."""
+    from invokeai.app.invocations.minimax_h3_image.minimax_h3_image_denoise import MiniMaxH3ImageDenoiseInvocation
+    from invokeai.app.invocations.qwen_image_2_1.qwen_image_2_1_denoise import QwenImage21DenoiseInvocation
+    from invokeai.app.invocations.text_encoder.minimax_h3_image_text_encoder import MiniMaxH3ImageTextEncoderInvocation
+
+    ctx = _mock_context()
+    tok = _make_model_id(key="tok", model_type=ModelType.Main)
+    tower_id = _make_model_id(
+        key="qwen3-vl-mmproj", base=BaseModelType.Any, model_type=ModelType.Qwen3VLVisionTower, submodel_type=None
+    )
+
+    # 1. MiniMax-H3-Image direct Denoise->Decode
+    monkeypatch.setattr(
+        "invokeai.app.invocations.text_encoder.minimax_h3_image_text_encoder.peak_dequant_transient_bytes",
+        lambda *a, **k: 0,
+    )
+    monkeypatch.setattr(
+        "invokeai.app.invocations.text_encoder.minimax_h3_image_text_encoder.estimate_conditioner_working_memory",
+        lambda *a, **k: 0,
+    )
+    monkeypatch.setattr(
+        "invokeai.app.invocations.text_encoder.minimax_h3_image_text_encoder.build_request_presentation",
+        lambda *a, **k: SimpleNamespace(token_ids=[1, 2], num_vision_patches=0),
+    )
+    monkeypatch.setattr(
+        "invokeai.app.invocations.text_encoder.minimax_h3_image_text_encoder.encode_presentation",
+        lambda *a, **k: (torch.zeros(1, 4, 8), torch.zeros(1, 4, dtype=torch.long)),
+    )
+    h3_enc = _make_model_id(key="h3-qwen3vl", base=BaseModelType.MiniMaxH3, model_type=ModelType.Qwen3VLEncoder)
+    h3_src = _make_model_id(key="h3-main", base=BaseModelType.MiniMaxH3, model_type=ModelType.Main)
+    for model_in, expected_enc, expected_src in ((h3_enc, h3_enc, None), (h3_src, None, h3_src)):
+        cond = (
+            MiniMaxH3ImageTextEncoderInvocation(
+                prompt="minimax h3 image prompt",
+                text_encoder=MiniMaxH3TextEncoderField(tokenizer=model_in, processor=model_in, text_encoder=model_in),
+            )
+            .invoke(ctx)
+            .conditioning
+        )
+        md = (
+            MiniMaxH3ImageDenoiseInvocation.model_construct(
+                transformer=TransformerField(
+                    transformer=_make_model_id(key="h3i-tf", base=BaseModelType.MiniMaxH3), loras=[]
+                ),
+                positive_conditioning=cond,
+                width=1024,
+                height=1024,
+                denoising_start=0.0,
+                denoising_end=1.0,
+                latents=None,
+                denoise_mask=None,
+                seed=7,
+            )
+            ._build_metadata()
+            .root
+        )
+        assert md["positive_prompt"] == "minimax h3 image prompt"
+        assert md.get("qwen3_vl_encoder") == expected_enc
+        assert md.get("minimax_h3_image_component_source") == expected_src
+
+    # 2. Krea-2 GGUF encoder + separate vision_tower
+    krea_gguf = _make_model_id(key="krea-gguf-enc", base=BaseModelType.Krea2, model_type=ModelType.Qwen3VLEncoder)
+    monkeypatch.setattr(
+        Krea2TextEncoderInvocation,
+        "_encode",
+        lambda *a, **k: (torch.zeros(1, 4, _NUM_TEXT_LAYERS, 8), torch.ones(1, 4, dtype=torch.bool)),
+    )
+    krea_cond = (
+        Krea2TextEncoderInvocation(
+            prompt="krea gguf edit",
+            qwen3_vl_encoder=Qwen3VLEncoderField(tokenizer=tok, text_encoder=krea_gguf, vision_tower=tower_id),
+        )
+        .invoke(ctx)
+        .conditioning
+    )
+    krea_md = (
+        Krea2DenoiseInvocation.model_construct(
+            transformer=TransformerField(transformer=_make_model_id(key="krea-tf", base=BaseModelType.Krea2), loras=[]),
+            positive_conditioning=krea_cond,
+            steps=8,
+            cfg_scale=1.0,
+        )
+        ._build_metadata()
+        .root
+    )
+    assert krea_md["qwen3_vl_encoder"] == krea_gguf
+    assert krea_md["qwen3_vl_vision_tower"] == tower_id
+
+    # 3. Qwen-Image-2.1 GGUF encoder + separate vision_tower
+    q21_gguf = _make_model_id(key="q21-gguf-enc", base=BaseModelType.QwenImage21, model_type=ModelType.Qwen3VLEncoder)
+    monkeypatch.setattr(
+        "invokeai.app.invocations.text_encoder.qwen_image_2_1_text_encoder.sequence_length", lambda *a, **k: 4
+    )
+    monkeypatch.setattr(
+        "invokeai.app.invocations.text_encoder.qwen_image_2_1_text_encoder.peak_dequant_transient_bytes",
+        lambda *a, **k: 0,
+    )
+    monkeypatch.setattr(
+        "invokeai.app.invocations.text_encoder.qwen_image_2_1_text_encoder.working_memory_bytes", lambda *a, **k: 0
+    )
+    monkeypatch.setattr(
+        "invokeai.app.invocations.text_encoder.qwen_image_2_1_text_encoder.encode_prompt",
+        lambda *a, **k: SimpleNamespace(embeds=torch.zeros(1, 4, 8), image_pad_mask=None, reference_grids=[]),
+    )
+    q21_cond = (
+        QwenImage21TextEncoderInvocation(
+            prompt="qwen21 gguf edit",
+            qwen3_vl_encoder=Qwen3VLEncoderField(tokenizer=tok, text_encoder=q21_gguf, vision_tower=tower_id),
+        )
+        .invoke(ctx)
+        .conditioning
+    )
+    q21_md = (
+        QwenImage21DenoiseInvocation.model_construct(
+            transformer=TransformerField(
+                transformer=_make_model_id(key="q21-tf", base=BaseModelType.QwenImage21), loras=[]
+            ),
+            positive_conditioning=q21_cond,
+            width=1024,
+            height=1024,
+            steps=8,
+            cfg_scale=1.0,
+            denoising_start=0.0,
+            denoising_end=1.0,
+            seed=9,
+        )
+        ._build_metadata()
+        .root
+    )
+    assert q21_md["qwen3_vl_encoder"] == q21_gguf
+    assert q21_md["qwen3_vl_vision_tower"] == tower_id
+
+
+def test_sd3_records_only_applied_clip_loras(monkeypatch) -> None:
+    """Item 13: Sd3TextEncoderInvocation records applied clip_l/clip_g LoRAs and excludes unapplied T5 LoRAs."""
+    tok = _make_model_id(key="tok", model_type=ModelType.Main)
+    clip_l_lora = LoRAField(lora=_make_model_id(key="lora-clip-l", model_type=ModelType.LoRA), weight=0.6)
+    clip_g_lora = LoRAField(lora=_make_model_id(key="lora-clip-g", model_type=ModelType.LoRA), weight=0.4)
+    t5_lora = LoRAField(lora=_make_model_id(key="lora-t5-unapplied", model_type=ModelType.LoRA), weight=0.9)
+
+    def _fake_sd3_clip_encode(_self, _ctx, clip, _prefix):
+        _record_stub_loras(clip.loras)
+        return (torch.zeros(1, 77, 768), torch.zeros(1, 768))
+
+    monkeypatch.setattr(Sd3TextEncoderInvocation, "_clip_encode", _fake_sd3_clip_encode)
+    monkeypatch.setattr(Sd3TextEncoderInvocation, "_t5_encode", lambda *a, **k: torch.zeros(1, 64, 4096))
+
+    out = (
+        Sd3TextEncoderInvocation(
+            prompt="sd3 clockwork tower",
+            clip_l=CLIPField(
+                tokenizer=tok,
+                text_encoder=_make_model_id(
+                    key="sd3-l", base=BaseModelType.StableDiffusion3, model_type=ModelType.CLIPEmbed
+                ),
+                skipped_layers=0,
+                loras=[clip_l_lora],
+            ),
+            clip_g=CLIPField(
+                tokenizer=tok,
+                text_encoder=_make_model_id(
+                    key="sd3-g", base=BaseModelType.StableDiffusion3, model_type=ModelType.CLIPEmbed
+                ),
+                skipped_layers=0,
+                loras=[clip_g_lora],
+            ),
+            t5_encoder=T5EncoderField(
+                tokenizer=tok,
+                text_encoder=_make_model_id(
+                    key="sd3-t5", base=BaseModelType.StableDiffusion3, model_type=ModelType.T5Encoder
+                ),
+                loras=[t5_lora],
+            ),
+        )
+        .invoke(_mock_context())
+        .conditioning
+    )
+
+    assert out.loras is not None
+    assert [(item.model.key, item.weight) for item in out.loras] == [
+        ("lora-clip-l", 0.6),
+        ("lora-clip-g", 0.4),
+    ]
+    assert all(item.target == "text_encoder" for item in out.loras)
+
+
+def test_extract_encoder_model_rejects_main_and_routes_to_component_source(monkeypatch) -> None:
+    """Bundled ModelType.Main checkpoints must not populate standalone encoder slots."""
+    from invokeai.app.invocations.metadata import build_denoise_metadata, extract_standalone_encoder_and_source
+
+    main_id = _make_model_id(key="qwen21-main", base=BaseModelType.QwenImage21, model_type=ModelType.Main)
+    tok_id = _make_model_id(key="tok", base=BaseModelType.QwenImage21, model_type=ModelType.Main)
+    wrapper = Qwen3VLEncoderField(tokenizer=tok_id, text_encoder=main_id)
+
+    assert extract_encoder_model(main_id) is None
+    assert extract_encoder_model(wrapper) is None
+    assert extract_standalone_encoder_and_source(wrapper) == (None, main_id)
+
+    monkeypatch.setattr(
+        "invokeai.app.invocations.text_encoder.qwen_image_2_1_text_encoder.sequence_length", lambda *a, **k: 4
+    )
+    monkeypatch.setattr(
+        "invokeai.app.invocations.text_encoder.qwen_image_2_1_text_encoder.peak_dequant_transient_bytes",
+        lambda *a, **k: 0,
+    )
+    monkeypatch.setattr(
+        "invokeai.app.invocations.text_encoder.qwen_image_2_1_text_encoder.working_memory_bytes", lambda *a, **k: 0
+    )
+    monkeypatch.setattr(
+        "invokeai.app.invocations.text_encoder.qwen_image_2_1_text_encoder.encode_prompt",
+        lambda *a, **k: SimpleNamespace(embeds=torch.zeros(1, 4, 8), image_pad_mask=None, reference_grids=[]),
+    )
+    cond = (
+        QwenImage21TextEncoderInvocation(prompt="bundled qwen21", qwen3_vl_encoder=wrapper)
+        .invoke(_mock_context())
+        .conditioning
+    )
+    assert cond.qwen3_vl_encoder is None
+    md = build_denoise_metadata(None, {}, positive_conditioning=cond).root
+    assert "qwen3_vl_encoder" not in md
+
+
+@pytest.mark.parametrize(
+    ("attr", "metadata_key", "caption_value"),
+    [
+        ("flux3_caption", "flux3_caption", "negative flux3 layout"),
+        ("layout_prompt", "moss_image_layout_prompt", "negative moss layout"),
+        ("ideogram4_caption", "ideogram4_caption", "negative ideogram caption"),
+    ],
+)
+def test_negative_layout_caption_does_not_leak_or_preserve_stale_positive_prompt(
+    attr: str, metadata_key: str, caption_value: str
+) -> None:
+    """Compiled caption/layout fields come strictly from pos_list so negative conditioning cannot keep stale prompts."""
+    from invokeai.app.invocations.metadata import build_denoise_metadata, extract_conditioning_metadata
+
+    existing = MetadataField.model_validate({"positive_prompt": "stale upstream prompt"})
+    pos = SimpleNamespace(prompt="fresh positive prompt")
+    neg = SimpleNamespace(prompt="negative prompt", **{attr: caption_value})
+
+    updates = extract_conditioning_metadata(positive_conditioning=pos, negative_conditioning=neg)
+    assert metadata_key not in updates
+
+    md = build_denoise_metadata(existing, {}, positive_conditioning=pos, negative_conditioning=neg).root
+    assert metadata_key not in md
+    assert md["positive_prompt"] == "fresh positive prompt"
+
+
+def test_bypassed_second_seed_variance_modifier_preserves_upstream_active_state() -> None:
+    """A zero-strength downstream seed variance modifier must keep upstream active metadata intact."""
+    ctx = _mock_context()
+
+    # Krea-2
+    krea_initial = ctx.conditioning.save(
+        ConditioningFieldData(
+            conditionings=[
+                Krea2ConditioningInfo(
+                    prompt_embeds=torch.randn(1, 8, _NUM_TEXT_LAYERS, 16),
+                    prompt_embeds_mask=torch.ones(1, 8, dtype=torch.bool),
+                )
+            ]
+        )
+    )
+    krea_base = Krea2ConditioningField(conditioning_name=krea_initial, prompt="owl")
+    krea_active = (
+        Krea2SeedVarianceInvocation(conditioning=krea_base, variance_seed=7, strength=0.5, randomize_percent=12.5)
+        .invoke(ctx)
+        .conditioning
+    )
+    krea_bypassed = (
+        Krea2SeedVarianceInvocation(conditioning=krea_active, variance_seed=9, strength=0.0, randomize_percent=0.0)
+        .invoke(ctx)
+        .conditioning
+    )
+    assert krea_bypassed.conditioning_name == krea_active.conditioning_name
+    assert krea_bypassed.seed_variance_enabled is True
+    assert krea_bypassed.seed_variance_strength == 0.5
+    assert krea_bypassed.seed_variance_randomize_percent == 12.5
+    assert krea_bypassed.seed_variance_seed == 7
+
+    # Z-Image
+    z_initial = ctx.conditioning.save(
+        ConditioningFieldData(conditionings=[ZImageConditioningInfo(prompt_embeds=torch.randn(1, 8, 64))])
+    )
+    z_base = ZImageConditioningField(conditioning_name=z_initial, prompt="cavern")
+    z_active = (
+        ZImageSeedVarianceEnhancerInvocation(conditioning=z_base, seed=7, strength=0.5, randomize_percent=12.5)
+        .invoke(ctx)
+        .conditioning
+    )
+    z_bypassed = (
+        ZImageSeedVarianceEnhancerInvocation(conditioning=z_active, seed=9, strength=0.0, randomize_percent=50.0)
+        .invoke(ctx)
+        .conditioning
+    )
+    assert z_bypassed.conditioning_name == z_active.conditioning_name
+    assert z_bypassed.seed_variance_enabled is True
+    assert z_bypassed.seed_variance_strength == 0.5
+    assert z_bypassed.seed_variance_randomize_percent == 12.5
+    assert z_bypassed.seed_variance_seed == 7
+
+
+@pytest.mark.parametrize("masked_first", [False, True])
+def test_regional_modifiers_do_not_leak_into_global_settings(masked_first: bool) -> None:
+    """Masked regional conditionings must never leak modifier parameters into global metadata in either order."""
+    region_mask = TensorField(tensor_name="region-mask-1")
+    global_unmodified = Krea2ConditioningField(conditioning_name="k-global", prompt="global scene")
+    masked_region = Krea2ConditioningField(
+        conditioning_name="k-region",
+        prompt="masked detail",
+        mask=region_mask,
+        rebalance_enabled=True,
+        rebalance_multiplier=-1.0,
+        rebalance_weights="1.0,0.0",
+        seed_variance_enabled=True,
+        seed_variance_strength=0.9,
+        seed_variance_randomize_percent=30.0,
+        seed_variance_seed=77,
+    )
+    pos_list = [masked_region, global_unmodified] if masked_first else [global_unmodified, masked_region]
+    extracted = extract_conditioning_metadata(positive_conditioning=pos_list)
+    assert extracted["positive_prompt"] == "global scene"
+    assert extracted["regions"] == [{"positive_prompt": "masked detail"}]
+    for leaked in (
+        "krea2_rebalance_enabled",
+        "krea2_rebalance_multiplier",
+        "krea2_rebalance_weights",
+        "krea2_seed_variance_enabled",
+        "krea2_seed_variance_strength",
+        "krea2_seed_variance_randomize_percent",
+        "krea2_seed_variance_seed",
+    ):
+        assert leaked not in extracted
+
+    # Verify non-Krea modifiers (Z-Image, Ideogram 4, Qwen Image) on masked dicts also stay isolated.
+    other_masked = {
+        "prompt": "masked other",
+        "mask": region_mask,
+        "qwen3_source": None,
+        "seed_variance_enabled": True,
+        "seed_variance_strength": 0.5,
+        "seed_variance_randomize_percent": 20.0,
+        "seed_variance_seed": 99,
+        "color_palette": ["#ff0000"],
+        "quantization": "int8",
+    }
+    other_global = {"prompt": "global other"}
+    other_list = [other_masked, other_global] if masked_first else [other_global, other_masked]
+    other_extracted = extract_conditioning_metadata(positive_conditioning=other_list)
+    assert other_extracted["positive_prompt"] == "global other"
+    for leaked in (
+        "z_image_seed_variance_enabled",
+        "z_image_seed_variance_strength",
+        "z_image_seed_variance_randomize_percent",
+        "z_image_seed_variance_seed",
+        "ideogram4_color_palette",
+        "qwen_image_quantization",
+    ):
+        assert leaked not in other_extracted
+
+
+def test_independent_seed_variance_seed_recorded_when_differing_from_denoise_seed() -> None:
+    """Variance seed is kept when it differs from the denoise seed and omitted when it matches (including 0)."""
+    ctx = _mock_context()
+    krea_tf = _make_model_id(key="krea-tf", base=BaseModelType.Krea2, model_type=ModelType.Main)
+    z_tf = _make_model_id(key="z-tf", base=BaseModelType.ZImage, model_type=ModelType.Main)
+
+    krea_initial = ctx.conditioning.save(
+        ConditioningFieldData(
+            conditionings=[
+                Krea2ConditioningInfo(
+                    prompt_embeds=torch.randn(1, 8, _NUM_TEXT_LAYERS, 16),
+                    prompt_embeds_mask=torch.ones(1, 8, dtype=torch.bool),
+                )
+            ]
+        )
+    )
+    krea_base = Krea2ConditioningField(conditioning_name=krea_initial, prompt="owl")
+
+    def _krea_md(var_seed: int, denoise_seed: int, existing: MetadataField | None = None) -> dict:
+        cond = (
+            Krea2SeedVarianceInvocation(conditioning=krea_base, variance_seed=var_seed, strength=0.4)
+            .invoke(ctx)
+            .conditioning
+        )
+        return (
+            Krea2DenoiseInvocation.model_construct(
+                transformer=TransformerField(transformer=krea_tf, loras=[]),
+                positive_conditioning=cond,
+                width=512,
+                height=512,
+                steps=8,
+                cfg_scale=1.0,
+                denoising_start=0.0,
+                denoising_end=1.0,
+                seed=denoise_seed,
+                metadata=existing,
+            )
+            ._build_metadata()
+            .root
+        )
+
+    k7 = _krea_md(7, 123)
+    k9 = _krea_md(9, 123)
+    assert k7["krea2_seed_variance_seed"] == 7
+    assert k9["krea2_seed_variance_seed"] == 9
+    assert k7 != k9
+    assert "krea2_seed_variance_seed" not in _krea_md(
+        123, 123, existing=MetadataField.model_validate({"krea2_seed_variance_seed": 7})
+    )
+    assert _krea_md(0, 123)["krea2_seed_variance_seed"] == 0
+    assert "krea2_seed_variance_seed" not in _krea_md(0, 0)
+
+    z_initial = ctx.conditioning.save(
+        ConditioningFieldData(conditionings=[ZImageConditioningInfo(prompt_embeds=torch.randn(1, 8, 64))])
+    )
+    z_base = ZImageConditioningField(conditioning_name=z_initial, prompt="cavern")
+
+    def _z_md(var_seed: int, denoise_seed: int) -> dict:
+        cond = (
+            ZImageSeedVarianceEnhancerInvocation(conditioning=z_base, seed=var_seed, strength=0.4)
+            .invoke(ctx)
+            .conditioning
+        )
+        return (
+            ZImageDenoiseInvocation.model_construct(
+                transformer=TransformerField(transformer=z_tf, loras=[]),
+                positive_conditioning=cond,
+                vae=None,
+                control=None,
+                noise=None,
+                latents=None,
+                width=512,
+                height=512,
+                steps=8,
+                guidance_scale=1.0,
+                shift=None,
+                scheduler="euler",
+                denoising_start=0.0,
+                denoising_end=1.0,
+                add_noise=True,
+                seed=denoise_seed,
+            )
+            ._build_metadata()
+            .root
+        )
+
+    z7 = _z_md(7, 123)
+    z9 = _z_md(9, 123)
+    assert z7["z_image_seed_variance_seed"] == 7
+    assert z9["z_image_seed_variance_seed"] == 9
+    assert z7 != z9
+    assert "z_image_seed_variance_seed" not in _z_md(123, 123)
+    assert _z_md(0, 123)["z_image_seed_variance_seed"] == 0
+    assert "z_image_seed_variance_seed" not in _z_md(0, 0)

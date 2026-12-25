@@ -137,6 +137,7 @@ export const parsePreviewMetadata = (
     'z_image_seed_variance_enabled',
     'z_image_seed_variance_strength',
     'z_image_seed_variance_randomize_percent',
+    'z_image_seed_variance_seed',
     'z_image_shift',
     'qwen_image_quantization',
     'qwen_image_shift',
@@ -144,6 +145,7 @@ export const parsePreviewMetadata = (
     'krea2_seed_variance_enabled',
     'krea2_seed_variance_strength',
     'krea2_seed_variance_randomize_percent',
+    'krea2_seed_variance_seed',
     'krea2_rebalance_enabled',
     'krea2_rebalance_multiplier',
     'krea2_rebalance_weights',
@@ -332,6 +334,7 @@ export const parsePreviewMetadata = (
       const asset = isRecord(image) ? image : null;
       const original =
         asset && isRecord(asset.original) && isRecord(asset.original.image) ? asset.original.image : asset;
+      const negativePrompt = getString(config, 'negativePrompt') ?? getString(config, 'negative_prompt');
       const parts = [
         // A Generate reference the user named leads with its name.
         key === 'ref_images' && !showLegacyReferences ? (normalizeReferenceImageName(entry.name) ?? null) : null,
@@ -345,7 +348,8 @@ export const parsePreviewMetadata = (
                 .flatMap((image) => (isRecord(image) ? (getString(image, 'image_name') ?? []) : []))
                 .join(', ')
             : null),
-        getString(config, 'positivePrompt'),
+        getString(config, 'positivePrompt') ?? getString(config, 'positive_prompt'),
+        negativePrompt !== null ? `${t('common.negative')}: ${negativePrompt}` : null,
         // A layout family's region, which holds its box and a description instead of a mask and prompts.
         getString(config, 'desc'),
         getString(config, 'clip_vision_model') ?? getString(config, 'clipVisionModel'),

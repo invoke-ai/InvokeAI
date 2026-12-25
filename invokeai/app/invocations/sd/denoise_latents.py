@@ -36,6 +36,7 @@ from invokeai.app.invocations.fields import (
 from invokeai.app.invocations.metadata import (
     LatentsMetaOutput,
     build_denoise_metadata,
+    extract_conditioning_metadata,
     serialize_adapter_metadata,
     serialize_ip_adapter_ref_images,
     serialize_lora_metadata,
@@ -155,7 +156,7 @@ def get_scheduler(
     title="Denoise - SD1.5, SDXL",
     tags=["latents", "denoise", "txt2img", "t2i", "t2l", "img2img", "i2i", "l2l"],
     category="latents",
-    version="1.9.0",
+    version="1.10.0",
 )
 class DenoiseLatentsInvocation(BaseInvocation, WithMetadata):
     """Denoises noisy latents to decodable images"""
@@ -986,7 +987,43 @@ class DenoiseLatentsInvocation(BaseInvocation, WithMetadata):
         elif self.latents and self.latents.seed is not None:
             updates["seed"] = self.latents.seed
 
-        return build_denoise_metadata(getattr(self, "metadata", None), updates)
+        cond_updates = extract_conditioning_metadata(
+            self.positive_conditioning, getattr(self, "negative_conditioning", None)
+        )
+        existing_md = getattr(self, "metadata", None)
+        existing_root = existing_md.root if existing_md is not None else {}
+        if getattr(self.unet.unet, "base", None) == BaseModelType.StableDiffusionXLRefiner:
+            updates["refiner_model"] = self.unet.unet
+            updates["refiner_cfg_scale"] = self.cfg_scale
+            updates["refiner_steps"] = self.steps
+            updates["refiner_scheduler"] = self.scheduler
+            updates["refiner_start"] = self.denoising_start
+            updates.pop("model", None)
+            updates.pop("cfg_scale", None)
+            updates.pop("steps", None)
+            updates.pop("scheduler", None)
+            updates.pop("denoising_start", None)
+            updates.pop("denoising_end", None)
+            if "positive_aesthetic_score" in cond_updates:
+                updates["refiner_positive_aesthetic_score"] = cond_updates.pop("positive_aesthetic_score")
+            if "negative_aesthetic_score" in cond_updates:
+                updates["refiner_negative_aesthetic_score"] = cond_updates.pop("negative_aesthetic_score")
+            if "positive_style_prompt" in cond_updates:
+                updates["refiner_positive_style_prompt"] = cond_updates.pop("positive_style_prompt")
+            if "negative_style_prompt" in cond_updates:
+                updates["refiner_negative_style_prompt"] = cond_updates.pop("negative_style_prompt")
+            has_base_pos = "positive_prompt" in existing_root or "positive_prompts" in existing_root
+            has_base_neg = "negative_prompt" in existing_root or "negative_prompts" in existing_root
+            if has_base_pos or "regions" in existing_root:
+                cond_updates.pop("positive_prompt", None)
+                cond_updates.pop("positive_prompts", None)
+            if has_base_neg:
+                cond_updates.pop("negative_prompt", None)
+                cond_updates.pop("negative_prompts", None)
+            if has_base_pos or has_base_neg or "regions" in existing_root:
+                cond_updates.pop("regions", None)
+
+        return build_denoise_metadata(existing_md, updates, cond_updates=cond_updates)
 
     def invoke(self, context: InvocationContext) -> LatentsMetaOutput:
         self.validate_hidiffusion_ratio_order()

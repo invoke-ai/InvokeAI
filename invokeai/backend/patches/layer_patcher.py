@@ -2,7 +2,7 @@ import re
 from collections import Counter
 from contextlib import AbstractContextManager, ExitStack, contextmanager
 from itertools import chain
-from typing import Dict, Iterable, Optional, Tuple
+from typing import Callable, Dict, Iterable, Optional, Tuple
 
 import torch
 from transformers import CLIPTextModel
@@ -39,6 +39,7 @@ class LayerPatcher:
         exclusive_model_load_lock: bool = False,
         *,
         shared_original_weights: OriginalWeightsStorage | None = None,
+        on_patch_applied: Optional[Callable[[int], None]] = None,
     ):
         """Apply 'smart' model patching that chooses whether to use direct patching or a sidecar wrapper for each
         module. When ``admission_device`` is provided, patch allocations are serialized with model moves on that CUDA
@@ -87,9 +88,9 @@ class LayerPatcher:
             # patching on different devices may overlap; only construction is exclusive. The lock
             # is released before the yield — patched inference must not block model loads.
             with patch_transfer_lock(admission_device, exclusive=exclusive_model_load_lock):
-                for patch_spec in patches:
+                for idx, patch_spec in enumerate(patches):
                     patch, patch_weight = patch_spec[:2]
-                    LayerPatcher.apply_smart_model_patch(
+                    applied = LayerPatcher.apply_smart_model_patch(
                         model=model,
                         prefix=prefix,
                         patch=patch,
@@ -103,6 +104,8 @@ class LayerPatcher:
                         suppress_warning_layers=suppress_warning_layers,
                         shared_storage=shared_storage,
                     )
+                    if applied and on_patch_applied is not None:
+                        on_patch_applied(idx)
 
             yield
         finally:
@@ -146,12 +149,14 @@ class LayerPatcher:
         force_sidecar_patching: bool,
         suppress_warning_layers: Optional[re.Pattern] = None,
         shared_storage: Optional[set[int]] = None,
-    ):
+    ) -> bool:
         """Apply a single LoRA patch to a model using the 'smart' patching strategy that chooses whether to use direct
         patching or a sidecar wrapper for each module.
+
+        Returns True if at least one layer patch was actually applied to the model, False otherwise.
         """
         if patch_weight == 0:
-            return
+            return False
 
         # `shared_storage` is a snapshot taken before the first patch of the scope; it is computed here when the
         # caller has none. Sidecar patching never writes into a weight.
@@ -210,6 +215,7 @@ class LayerPatcher:
             else:
                 layers[layer_key] = layer
 
+        applied = False
         for layer_key, layer in layers.items():
             if not layer_key.startswith(prefix):
                 continue
@@ -249,15 +255,19 @@ class LayerPatcher:
                     patch_placements=patch_placements,
                     dtype=dtype,
                 )
+                applied = True
             else:
-                LayerPatcher._apply_model_layer_patch(
+                if LayerPatcher._apply_model_layer_patch(
                     module_to_patch=module,
                     module_to_patch_key=module_key,
                     patch=layer,
                     patch_weight=patch_weight,
                     original_weights=original_weights,
                     shared_storage=shared_storage,
-                )
+                ):
+                    applied = True
+
+        return applied
 
     @staticmethod
     def _uses_sidecar(module: torch.nn.Module, force_direct: bool, force_sidecar: bool) -> bool:
@@ -334,7 +344,7 @@ class LayerPatcher:
         patch_weight: float,
         original_weights: OriginalWeightsStorage,
         shared_storage: set[int],
-    ):
+    ) -> bool:
         # All of the LoRA weight calculations will be done on the same device as the module weight.
         # (Performance will be best if this is a CUDA device.)
         first_param = next(module_to_patch.parameters())
@@ -360,8 +370,9 @@ class LayerPatcher:
             if not params_dict:
                 logger = InvokeAILogger.get_logger(LayerPatcher.__name__)
                 logger.warning(f"LoRA patch returned no parameters for module: {module_to_patch_key}")
-                return
+                return False
 
+            applied = False
             for param_name, param_weight in params_dict.items():
                 param_key = module_to_patch_key + "." + param_name
                 module_param = module_to_patch.get_parameter(param_name)
@@ -406,6 +417,8 @@ class LayerPatcher:
                     module_param.data.add_(param_weight_converted)
                 else:
                     module_param.data = module_param.data + param_weight_converted
+                applied = True
+            return applied
         finally:
             LayerPatcher.restore_tensors(dict(enumerate(original_tensors)))
 

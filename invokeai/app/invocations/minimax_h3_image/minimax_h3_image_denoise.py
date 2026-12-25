@@ -91,7 +91,7 @@ def downscale_preview_latent(latents: torch.Tensor) -> torch.Tensor:
     title="Denoise - MiniMax-H3-Image",
     tags=["latents", "image", "minimax"],
     category="latents",
-    version="1.0.0",
+    version="1.1.0",
     classification=Classification.Prototype,
 )
 class MiniMaxH3ImageDenoiseInvocation(BaseInvocation, WithMetadata):
@@ -155,7 +155,7 @@ class MiniMaxH3ImageDenoiseInvocation(BaseInvocation, WithMetadata):
         if incoming is None or not {"width", "height"} <= incoming.root.keys():
             updates["width"] = self.width
             updates["height"] = self.height
-        return build_denoise_metadata(incoming, updates)
+        return build_denoise_metadata(incoming, updates, positive_conditioning=self.positive_conditioning)
 
     def _validate(self) -> range:
         """Check everything that needs no model or tensor; returns the absolute step indices to run."""

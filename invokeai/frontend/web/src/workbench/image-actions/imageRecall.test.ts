@@ -920,6 +920,76 @@ describe('image recall', () => {
       ]);
       expect(loraWeights(recalled.backendGraph)).toEqual(loraWeights(generated));
     });
+
+    it('skips encoder-only LoRAs and recalls untargeted and denoiser-only LoRAs through graph compilation', () => {
+      const { model, settings } = satisfiedSettingsFor('sdxl', {
+        label: 'diffusers',
+        overrides: { format: 'diffusers' },
+      });
+      const loraWeights = (backendGraph: { nodes: Record<string, Record<string, unknown>> }) =>
+        Object.values(backendGraph.nodes)
+          .filter((node) => node.type === 'lora_selector')
+          .map((node) => [(node.lora as { key: string }).key, node.weight]);
+      const result = buildImageRecallSettings({
+        mayBeWorkflowRun: false,
+        currentValues: { ...settings, loras: [{ isEnabled: true, model: staleLora, weight: 0.9 }], model },
+        image,
+        kind: 'all',
+        metadata: {
+          generation_mode: 'sdxl_txt2img',
+          loras: [
+            { model: inkLora, target: 'text_encoder', weight: 0.7 },
+            { model: grainLora, weight: 0.4 },
+            { model: inkLora, target: 'unet', weight: 0.8 },
+          ],
+          model,
+        },
+        models: [model, inkLora, grainLora, staleLora],
+        supportedModels: [model],
+        vaeModels: [],
+      });
+
+      expect(result?.skipped).toEqual([{ name: 'Ink', reason: 'unsupportedTarget', subject: 'concept' }]);
+      expect(result?.values.loras).toEqual([
+        { isEnabled: true, model: grainLora, weight: 0.4 },
+        { isEnabled: true, model: inkLora, weight: 0.8 },
+      ]);
+
+      const recalled = compileGenerateGraph(result!.values, result!.values.model, 'gallery', {
+        useCpuNoise: true,
+        useNsfwChecker: false,
+        useWatermark: false,
+      });
+
+      expect(loraWeights(recalled.backendGraph)).toEqual([
+        [grainLora.key, 0.4],
+        [inkLora.key, 0.8],
+      ]);
+
+      const encoderOnly = buildImageRecallSettings({
+        mayBeWorkflowRun: false,
+        currentValues: { ...settings, loras: [{ isEnabled: true, model: staleLora, weight: 0.9 }], model },
+        image,
+        kind: 'all',
+        metadata: {
+          generation_mode: 'sdxl_txt2img',
+          loras: [{ model: inkLora, target: 'text_encoder', weight: 0.7 }],
+          model,
+        },
+        models: [model, inkLora, staleLora],
+        supportedModels: [model],
+        vaeModels: [],
+      });
+
+      expect(encoderOnly?.values.loras).toEqual([]);
+      expect(encoderOnly?.skipped).toEqual([{ name: 'Ink', reason: 'unsupportedTarget', subject: 'concept' }]);
+      const encoderOnlyGraph = compileGenerateGraph(encoderOnly!.values, encoderOnly!.values.model, 'gallery', {
+        useCpuNoise: true,
+        useNsfwChecker: false,
+        useWatermark: false,
+      });
+      expect(loraWeights(encoderOnlyGraph.backendGraph)).toEqual([]);
+    });
   });
 
   describe('external provider options', () => {
@@ -2371,6 +2441,7 @@ describe('Diffusers main that supplied its own VAE', () => {
     ['qwen-image-2-1', {}, ['qwen3VLEncoderModel', 'vae']],
     ['ernie-image', {}, ['mistralEncoderModel', 'vae']],
     ['ideogram-4', {}, ['ideogram4UnconditionalModel', 'qwen3VLEncoderModel', 'vae']],
+    ['minimax-h3-image', { submodels: { text_encoder: {} } }, ['qwen3VLEncoderModel']],
   ] as const;
 
   it.each(BUNDLED_CASES)(
@@ -2462,6 +2533,55 @@ describe('Diffusers main that supplied its own VAE', () => {
     expect(coreMetadata(original.backendGraph)).not.toHaveProperty('vae');
     expect(result?.values.vae).toBeNull();
     expect(coreMetadata(recalled.backendGraph)).not.toHaveProperty('vae');
+  });
+});
+
+describe('MiniMax-H3-Image recall', () => {
+  it('restores a standalone Qwen3-VL encoder alongside a distinct component source', () => {
+    const singleFile: MainModelConfig = {
+      base: 'minimax-h3-image',
+      format: 'checkpoint',
+      key: 'h3-image-single-file',
+      name: 'MiniMax-H3-Image INT8',
+      type: 'main',
+    };
+    const componentSource: MainModelConfig = {
+      base: 'minimax-h3-image',
+      format: 'diffusers',
+      key: 'h3-image-components',
+      name: 'MiniMax-H3-Image Components',
+      submodels: {},
+      type: 'main',
+    };
+    const h3Encoder: ComponentModelConfig = {
+      base: 'minimax-h3',
+      key: 'h3-encoder',
+      name: 'MiniMax H3 Text Encoder',
+      type: 'qwen3_vl_encoder',
+    };
+    const result = buildImageRecallSettings({
+      mayBeWorkflowRun: false,
+      currentValues: createValues({ model: sdxlModel, modelKey: sdxlModel.key }),
+      image,
+      kind: 'all',
+      metadata: {
+        generation_mode: 'minimax_h3_image_txt2img',
+        height: 2048,
+        minimax_h3_image_component_source: { key: componentSource.key },
+        model: { key: singleFile.key },
+        positive_prompt: 'a recalled prompt',
+        qwen3_vl_encoder: { key: h3Encoder.key },
+        width: 2048,
+      },
+      models: [singleFile, componentSource, h3Encoder],
+      supportedModels: [singleFile, componentSource],
+      vaeModels: [],
+    });
+
+    expect(result?.values.model).toBe(singleFile);
+    expect(result?.values.componentSourceModel).toBe(componentSource);
+    expect(result?.values.qwen3VLEncoderModel).toBe(h3Encoder);
+    expect(result?.cleared).toEqual([]);
   });
 });
 
@@ -3278,6 +3398,197 @@ describe('recall onto a panel holding unused standalone components', () => {
       expect(recallOnto(model, panel, source).qwenVLEncoderModel).toBeNull();
       expect(upscaled).toMatchObject({ generation_mode: source.generation_mode, model: source.model });
       expect(componentsOf(recallOnto(model, panel, upscaled))).toEqual(componentsOf(panel));
+    });
+  });
+
+  describe('Krea-2 rebalance and fractional seed variance recall', () => {
+    const zImageModel: MainModelConfig = { base: 'z-image', key: 'z-model', name: 'Z-Image', type: 'main' };
+
+    it.each([0, -1, 4])(
+      'restores the full comma-separated rebalance weights string and multiplier %s',
+      (multiplier) => {
+        const weights = '1.0,1.2,0.8,1.5,0.5,2.0,1.0,2.5,5.0,1.1,4.0,0.75';
+        const result = buildImageRecallSettings({
+          mayBeWorkflowRun: false,
+          currentValues: createValues({
+            krea2RebalanceEnabled: false,
+            krea2RebalanceMultiplier: 2,
+            krea2RebalanceWeights: '1,1,1,1,1,1,1,1,1,1,1,1',
+            model: krea2Model,
+            modelKey: krea2Model.key,
+          }),
+          image,
+          kind: 'all',
+          metadata: {
+            generation_mode: 'krea2_txt2img',
+            krea2_rebalance_enabled: true,
+            krea2_rebalance_multiplier: multiplier,
+            krea2_rebalance_weights: weights,
+            model: { key: krea2Model.key },
+          },
+          models: [krea2Model],
+          supportedModels: [krea2Model],
+          vaeModels: [],
+        });
+
+        expect(result?.values).toMatchObject({
+          krea2RebalanceEnabled: true,
+          krea2RebalanceMultiplier: multiplier,
+          krea2RebalanceWeights: weights,
+        });
+        expect(result?.fields).toContain('krea2Rebalance');
+      }
+    );
+
+    it('preserves fractional seed variance randomize percentages for Krea-2 and Z-Image', () => {
+      const kreaResult = buildImageRecallSettings({
+        mayBeWorkflowRun: false,
+        currentValues: createValues({ model: krea2Model, modelKey: krea2Model.key }),
+        image,
+        kind: 'all',
+        metadata: {
+          generation_mode: 'krea2_txt2img',
+          krea2_seed_variance_enabled: true,
+          krea2_seed_variance_randomize_percent: 0.5,
+          krea2_seed_variance_strength: 0.2,
+          model: { key: krea2Model.key },
+        },
+        models: [krea2Model],
+        supportedModels: [krea2Model],
+        vaeModels: [],
+      });
+      expect(kreaResult?.values.krea2SeedVarianceRandomizePercent).toBe(0.5);
+
+      const zResult = buildImageRecallSettings({
+        mayBeWorkflowRun: false,
+        currentValues: createValues({ model: zImageModel, modelKey: zImageModel.key }),
+        image,
+        kind: 'all',
+        metadata: {
+          generation_mode: 'z_image_txt2img',
+          model: { key: zImageModel.key },
+          z_image_seed_variance_enabled: true,
+          z_image_seed_variance_randomize_percent: 12.5,
+          z_image_seed_variance_strength: 0.3,
+        },
+        models: [zImageModel],
+        supportedModels: [zImageModel],
+        vaeModels: [],
+      });
+      expect(zResult?.values.zImageSeedVarianceRandomizePercent).toBe(12.5);
+    });
+
+    it.each([
+      {
+        label: 'Krea-2 differing variance seed',
+        model: krea2Model,
+        metadata: {
+          generation_mode: 'krea2_txt2img',
+          krea2_seed_variance_enabled: true,
+          krea2_seed_variance_seed: 999,
+          seed: 42,
+        },
+        expected: [{ name: '999', reason: 'unsupported', subject: 'seedVarianceSeed' }],
+      },
+      {
+        label: 'Krea-2 zero variance seed differing from denoise seed',
+        model: krea2Model,
+        metadata: {
+          generation_mode: 'krea2_txt2img',
+          krea2_seed_variance_enabled: true,
+          krea2_seed_variance_seed: 0,
+          seed: 42,
+        },
+        expected: [{ name: '0', reason: 'unsupported', subject: 'seedVarianceSeed' }],
+      },
+      {
+        label: 'Krea-2 matching variance seed',
+        model: krea2Model,
+        metadata: {
+          generation_mode: 'krea2_txt2img',
+          krea2_seed_variance_enabled: true,
+          krea2_seed_variance_seed: 42,
+          seed: 42,
+        },
+        expected: [],
+      },
+      {
+        label: 'Krea-2 omitted variance seed',
+        model: krea2Model,
+        metadata: {
+          generation_mode: 'krea2_txt2img',
+          krea2_seed_variance_enabled: true,
+          seed: 42,
+        },
+        expected: [],
+      },
+      {
+        label: 'Krea-2 disabled variance with differing seed',
+        model: krea2Model,
+        metadata: {
+          generation_mode: 'krea2_txt2img',
+          krea2_seed_variance_enabled: false,
+          krea2_seed_variance_seed: 999,
+          seed: 42,
+        },
+        expected: [],
+      },
+      {
+        label: 'Z-Image differing variance seed',
+        model: zImageModel,
+        metadata: {
+          generation_mode: 'z_image_txt2img',
+          seed: 42,
+          z_image_seed_variance_enabled: true,
+          z_image_seed_variance_seed: 123,
+        },
+        expected: [{ name: '123', reason: 'unsupported', subject: 'seedVarianceSeed' }],
+      },
+      {
+        label: 'Z-Image matching zero variance seed',
+        model: zImageModel,
+        metadata: {
+          generation_mode: 'z_image_txt2img',
+          seed: 0,
+          z_image_seed_variance_enabled: true,
+          z_image_seed_variance_seed: 0,
+        },
+        expected: [],
+      },
+      {
+        label: 'Z-Image omitted variance seed',
+        model: zImageModel,
+        metadata: {
+          generation_mode: 'z_image_txt2img',
+          seed: 42,
+          z_image_seed_variance_enabled: true,
+        },
+        expected: [],
+      },
+      {
+        label: 'Z-Image non-integer variance seed',
+        model: zImageModel,
+        metadata: {
+          generation_mode: 'z_image_txt2img',
+          seed: 42,
+          z_image_seed_variance_enabled: true,
+          z_image_seed_variance_seed: 12.5,
+        },
+        expected: [],
+      },
+    ])('reports independent variance seed limitation: $label', ({ expected, metadata, model }) => {
+      const result = buildImageRecallSettings({
+        mayBeWorkflowRun: false,
+        currentValues: createValues({ model, modelKey: model.key }),
+        image,
+        kind: 'all',
+        metadata: { ...metadata, model: { key: model.key } },
+        models: [model],
+        supportedModels: [model],
+        vaeModels: [],
+      });
+
+      expect(result?.skipped).toEqual(expected);
     });
   });
 });

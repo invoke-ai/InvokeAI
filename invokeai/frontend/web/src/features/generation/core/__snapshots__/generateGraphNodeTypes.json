@@ -1699,6 +1699,9 @@
         "qwen3_vl_encoder"
       ],
       "literalInputs": {
+        "is_compiled_caption": [
+          true
+        ],
         "is_intermediate": [
           true
         ],

@@ -93,7 +93,7 @@ def _explicit_shift(shift: float | None) -> float | None:
     title="Denoise - Qwen Image",
     tags=["image", "qwen_image"],
     category="image",
-    version="1.2.1",
+    version="1.3.0",
     classification=Classification.Prototype,
 )
 class QwenImageDenoiseInvocation(BaseInvocation, WithMetadata):
@@ -172,7 +172,14 @@ class QwenImageDenoiseInvocation(BaseInvocation, WithMetadata):
         updates["loras"] = serialize_lora_metadata(getattr(self.transformer, "loras", None))
         updates["controlnets"] = serialize_adapter_metadata(self.control)
 
-        return build_denoise_metadata(getattr(self, "metadata", None), updates)
+        cfg_scale = getattr(self, "cfg_scale", 1.0)
+        any_cfg_above_one = any(v > 1.0 for v in cfg_scale) if isinstance(cfg_scale, list) else cfg_scale > 1.0
+        return build_denoise_metadata(
+            getattr(self, "metadata", None),
+            updates,
+            positive_conditioning=self.positive_conditioning,
+            negative_conditioning=getattr(self, "negative_conditioning", None) if any_cfg_above_one else None,
+        )
 
     @torch.no_grad()
     def invoke(self, context: InvocationContext) -> LatentsMetaOutput:

@@ -23,7 +23,6 @@ from invokeai.app.invocations.metadata import (
     LatentsMetaOutput,
     build_denoise_metadata,
     serialize_adapter_metadata,
-    serialize_ip_adapter_ref_images,
     serialize_lora_metadata,
 )
 from invokeai.app.invocations.model import UNetField
@@ -68,7 +67,7 @@ def crop_controlnet_data(control_data: ControlNetData, latent_region: TBLR) -> C
     title="Tiled Multi-Diffusion Denoise - SD1.5, SDXL",
     tags=["upscale", "denoise"],
     category="latents",
-    version="1.1.0",
+    version="1.2.0",
 )
 class TiledMultiDiffusionDenoiseLatents(BaseInvocation, WithMetadata):
     """Tiled Multi-Diffusion denoising.
@@ -176,11 +175,7 @@ class TiledMultiDiffusionDenoiseLatents(BaseInvocation, WithMetadata):
         )
 
     def _build_metadata(self, width: int, height: int, context: Optional[InvocationContext] = None) -> MetadataField:
-        suffix = (
-            "inpaint"
-            if getattr(self, "denoise_mask", None) is not None
-            else ("img2img" if getattr(self, "latents", None) is not None else "txt2img")
-        )
+        suffix = "img2img" if getattr(self, "latents", None) is not None else "txt2img"
         prefix = "sdxl_" if getattr(self.unet.unet, "base", None) == BaseModelType.StableDiffusionXL else ""
         updates: dict[str, Any] = {
             "generation_mode": f"{prefix}{suffix}",
@@ -207,16 +202,19 @@ class TiledMultiDiffusionDenoiseLatents(BaseInvocation, WithMetadata):
 
         updates["loras"] = serialize_lora_metadata(getattr(self.unet, "loras", None))
         updates["controlnets"] = serialize_adapter_metadata(self.control)
-        updates["ref_images"] = serialize_ip_adapter_ref_images(
-            getattr(self, "ip_adapter", None), context=context, default_width=width, default_height=height
-        )
+        updates["ref_images"] = []
 
         if self.noise and self.noise.seed is not None:
             updates["seed"] = self.noise.seed
         elif self.latents and self.latents.seed is not None:
             updates["seed"] = self.latents.seed
 
-        return build_denoise_metadata(getattr(self, "metadata", None), updates)
+        return build_denoise_metadata(
+            getattr(self, "metadata", None),
+            updates,
+            positive_conditioning=self.positive_conditioning,
+            negative_conditioning=getattr(self, "negative_conditioning", None),
+        )
 
     @torch.no_grad()
     def invoke(self, context: InvocationContext) -> LatentsMetaOutput:

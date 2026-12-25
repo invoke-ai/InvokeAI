@@ -163,14 +163,21 @@ export type ImageRecallSkipReason =
   | 'incompatible'
   | 'invalid'
   | 'modelUnavailable'
-  | 'unresolved';
+  | 'unresolved'
+  | 'unsupportedTarget';
 
 /** `name` is the best label the record or catalog offers. */
-export interface ImageRecallSkip {
-  name: string | null;
-  reason: ImageRecallSkipReason;
-  subject: 'concept' | 'refiner';
-}
+export type ImageRecallSkip =
+  | {
+      name: string | null;
+      reason: ImageRecallSkipReason;
+      subject: 'concept' | 'refiner';
+    }
+  | {
+      name: string;
+      reason: 'unsupported';
+      subject: 'seedVarianceSeed';
+    };
 
 export interface ImageRecallResult {
   /** The component settings recall set from the image, an explicit empty one included; a pick it rejected is not. */
@@ -598,6 +605,30 @@ const getMetadataKrea2SeedVariance = (
 
 const hasKrea2SeedVariance = (metadata: unknown, model: GenerateModelConfig | undefined): boolean =>
   Object.keys(getMetadataKrea2SeedVariance(metadata, model)).length > 0;
+
+/** Generate reuses the denoise seed for variance noise; report a recorded variance seed that differs from it. */
+const getSkippedSeedVarianceSeed = (
+  metadata: unknown,
+  model: GenerateModelConfig,
+  recalledSeed: number
+): ImageRecallSkip | null => {
+  if (model.base !== 'krea-2' && model.base !== 'z-image') {
+    return null;
+  }
+
+  const enabledKey = model.base === 'krea-2' ? 'krea2_seed_variance_enabled' : 'z_image_seed_variance_enabled';
+  const seedKey = model.base === 'krea-2' ? 'krea2_seed_variance_seed' : 'z_image_seed_variance_seed';
+
+  if (getBoolean(metadata, enabledKey) === false) {
+    return null;
+  }
+
+  const varianceSeed = getInteger(metadata, seedKey);
+
+  return varianceSeed !== null && varianceSeed !== recalledSeed
+    ? { name: String(varianceSeed), reason: 'unsupported', subject: 'seedVarianceSeed' }
+    : null;
+};
 
 /** An empty list is a recorded choice; a list naming a block MOSS-Image lacks keeps the current setting. */
 const getMetadataMossImageSkipLayers = (
@@ -1268,6 +1299,11 @@ const getMetadataConcepts = (
       });
     } else if (!isLoraCompatibleWithModel(installed, model)) {
       skipped.push({ name: installed.name, reason: 'incompatible', subject: 'concept' });
+    } else if (isRecord(entry) && entry.target === 'text_encoder') {
+      // Generate wires every recalled LoRA to both denoiser and encoder, so an encoder-only entry cannot be
+      // reproduced without adding denoiser patches. Denoiser-only targets (`'transformer' | 'unet'`) stay recallable
+      // because encoder patching is a no-op for denoiser-only weights.
+      skipped.push({ name: installed.name, reason: 'unsupportedTarget', subject: 'concept' });
     } else {
       const targetFields = isRecord(entry) ? readMetadataLoraTarget(entry, weight) : {};
       const entryEnabled =
@@ -1922,6 +1958,14 @@ export const buildImageRecallSettings = ({
     if (seed !== null) {
       values = { ...values, seed, seedMode: 'fixed' };
       fields.push('seed');
+
+      if (kind === 'all') {
+        const skippedSeedVarianceSeed = getSkippedSeedVarianceSeed(metadata, values.model, seed);
+
+        if (skippedSeedVarianceSeed) {
+          skipped.push(skippedSeedVarianceSeed);
+        }
+      }
     }
   } else if (kind === 'remix') {
     values = withRemixSeedMode(values);

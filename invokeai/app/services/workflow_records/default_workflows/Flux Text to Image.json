@@ -40,7 +40,7 @@
       "data": {
         "id": "0940bc54-21fb-4346-bc68-fca5724c2747",
         "type": "flux_denoise",
-        "version": "3.0.0",
+        "version": "4.8.0",
         "label": "",
         "notes": "",
         "isOpen": true,
@@ -106,6 +106,80 @@
             "name": "seed",
             "label": "",
             "value": 0
+          },
+          "noise": {
+            "name": "noise",
+            "label": ""
+          },
+          "add_noise": {
+            "name": "add_noise",
+            "label": "",
+            "value": true
+          },
+          "control_lora": {
+            "name": "control_lora",
+            "label": ""
+          },
+          "negative_text_conditioning": {
+            "name": "negative_text_conditioning",
+            "label": ""
+          },
+          "redux_conditioning": {
+            "name": "redux_conditioning",
+            "label": ""
+          },
+          "fill_conditioning": {
+            "name": "fill_conditioning",
+            "label": ""
+          },
+          "cfg_scale": {
+            "name": "cfg_scale",
+            "label": "",
+            "value": 1.0
+          },
+          "cfg_scale_start_step": {
+            "name": "cfg_scale_start_step",
+            "label": "",
+            "value": 0
+          },
+          "cfg_scale_end_step": {
+            "name": "cfg_scale_end_step",
+            "label": "",
+            "value": -1
+          },
+          "scheduler": {
+            "name": "scheduler",
+            "label": "",
+            "value": "euler"
+          },
+          "control": {
+            "name": "control",
+            "label": ""
+          },
+          "controlnet_vae": {
+            "name": "controlnet_vae",
+            "label": ""
+          },
+          "ip_adapter": {
+            "name": "ip_adapter",
+            "label": ""
+          },
+          "kontext_conditioning": {
+            "name": "kontext_conditioning",
+            "label": ""
+          },
+          "dype_preset": {
+            "name": "dype_preset",
+            "label": "",
+            "value": "off"
+          },
+          "dype_scale": {
+            "name": "dype_scale",
+            "label": ""
+          },
+          "dype_exponent": {
+            "name": "dype_exponent",
+            "label": ""
           }
         }
       },
@@ -120,7 +194,7 @@
       "data": {
         "id": "7e5172eb-48c1-44db-a770-8fd83e1435d1",
         "type": "flux_vae_decode",
-        "version": "1.0.0",
+        "version": "1.1.0",
         "label": "",
         "notes": "",
         "isOpen": true,
@@ -142,6 +216,16 @@
           "vae": {
             "name": "vae",
             "label": ""
+          },
+          "tiled": {
+            "name": "tiled",
+            "label": "",
+            "value": false
+          },
+          "tile_size": {
+            "name": "tile_size",
+            "label": "",
+            "value": 0
           }
         }
       },
@@ -156,7 +240,7 @@
       "data": {
         "id": "f8d9d7c8-9ed7-4bd7-9e42-ab0e89bfac90",
         "type": "flux_model_loader",
-        "version": "1.0.4",
+        "version": "1.1.0",
         "label": "",
         "notes": "",
         "isOpen": true,
@@ -192,7 +276,7 @@
       "data": {
         "id": "01f674f8-b3d1-4df1-acac-6cb8e0bfb63c",
         "type": "flux_text_encoder",
-        "version": "1.0.0",
+        "version": "1.2.0",
         "label": "",
         "notes": "",
         "isOpen": true,
@@ -216,6 +300,10 @@
             "name": "prompt",
             "label": "",
             "value": "a cat"
+          },
+          "mask": {
+            "name": "mask",
+            "label": ""
           }
         }
       },

@@ -19,10 +19,14 @@ from invokeai.app.invocations.fields import (
     InputField,
     LatentsField,
     MetadataField,
+    ModelIdentifierField,
     OutputField,
     TensorField,
     UIType,
     VideoField,
+)
+from invokeai.app.invocations.fields import (
+    LoRAMetadataField as LoRAMetadataField,
 )
 from invokeai.app.invocations.metadata_constants import (
     CORE_MODEL_LABELS as CORE_MODEL_LABELS,
@@ -31,7 +35,6 @@ from invokeai.app.invocations.metadata_constants import (
     CUSTOM_LABEL as CUSTOM_LABEL,
 )
 from invokeai.app.invocations.model import (
-    ModelIdentifierField,
     PiDDecoderField,
     TransformerField,
     UNetField,
@@ -41,27 +44,13 @@ from invokeai.app.invocations.model import (
 from invokeai.app.invocations.primitives import LatentsOutput, StringOutput
 from invokeai.app.services.shared.invocation_context import InvocationContext
 from invokeai.app.util.controlnet_utils import CONTROLNET_MODE_VALUES, CONTROLNET_RESIZE_VALUES
+from invokeai.backend.model_manager.taxonomy import ModelType
 from invokeai.version.invokeai_version import __version__
 
 
 class MetadataItemField(BaseModel):
     label: str = Field(description=FieldDescriptions.metadata_item_label)
     value: Any = Field(description=FieldDescriptions.metadata_item_value)
-
-
-class LoRAMetadataField(BaseModel):
-    """LoRA Metadata Field"""
-
-    model: ModelIdentifierField = Field(description=FieldDescriptions.lora_model)
-    weight: float = Field(description=FieldDescriptions.lora_weight)
-    target: Optional[Literal["high", "low", "both"]] = Field(
-        default=None,
-        description="Target expert for dual-expert models (e.g., Wan 2.2 A14B): 'high', 'low', or 'both'",
-    )
-    low_noise_weight: Optional[float] = Field(
-        default=None,
-        description="Weight for the low-noise expert when target is 'both' and it differs from the high-noise weight",
-    )
 
 
 class IPAdapterMetadataField(BaseModel):
@@ -437,13 +426,16 @@ class MiniMaxH3ReferenceMetadataField(BaseModel):
 # other 1.x, ignoring unknown keys); a major bump renames, removes or retypes one. A record
 # without the key predates versioning and is read with the same rules. Documented, with the
 # field table, in docs/development/Architecture/media-metadata.
-CORE_METADATA_VERSION = "1.5.0"
+CORE_METADATA_VERSION = "1.6.0"
+
+
+_DENOISER_COMPONENT_TARGETS = (None, "transformer", "unet")
 
 
 def _serialize_lora_entry(
     lora_model: Any,
     weight: float,
-    target: Optional[Literal["high", "low", "both"]] = None,
+    target: Optional[Literal["high", "low", "both", "transformer", "unet", "text_encoder"]] = None,
     low_noise_weight: Optional[float] = None,
 ) -> dict[str, Any]:
     if isinstance(lora_model, ModelIdentifierField):
@@ -475,19 +467,60 @@ def _lora_dedup_key(lora: Any) -> Any:
 
 
 def serialize_lora_metadata(*lora_lists: Optional[Sequence[Any]]) -> list[dict[str, Any]]:
-    """Serialize and deduplicate LoRA field sequences into metadata dictionaries."""
-    seen: set[tuple[Any, float]] = set()
+    """Serialize and deduplicate LoRA field sequences into metadata dictionaries.
+
+    When the same ``(model_key, weight)`` appears from both a denoiser (untargeted ``None``,
+    ``"transformer"``, or ``"unet"``) and a text encoder (``"text_encoder"``), collapse them to a
+    single untargeted entry (``target=None``). Wan expert targets (``"high"``, ``"low"``,
+    ``"both"``) keep their exact entries unchanged."""
+    seen: set[tuple[Any, ...]] = set()
+    # Track first slot and seen component kinds for non-Wan (key, weight) pairs so denoiser + encoder collapse.
+    component_slots: dict[tuple[Any, Any], tuple[int, bool, bool]] = {}
     result: list[dict[str, Any]] = []
     for lora_list in lora_lists:
         if not lora_list:
             continue
         for item in lora_list:
-            key = _lora_dedup_key(item.lora)
-            ident = (key, item.weight)
+            if isinstance(item, dict):
+                model_val = item.get("model")
+                weight = float(item.get("weight", 1.0))
+                target = item.get("target")
+                low_noise_weight = item.get("low_noise_weight")
+                entry: dict[str, Any] = item
+            else:
+                model_val = getattr(item, "model", None) or getattr(item, "lora", None)
+                weight = float(getattr(item, "weight", 1.0))
+                target = getattr(item, "target", None)
+                low_noise_weight = getattr(item, "low_noise_weight", None)
+                entry = _serialize_lora_entry(model_val, weight, target=target, low_noise_weight=low_noise_weight)
+
+            key = _lora_dedup_key(model_val)
+            ident = (key, weight, target, low_noise_weight)
             if ident in seen:
                 continue
             seen.add(ident)
-            result.append(_serialize_lora_entry(item.lora, item.weight))
+
+            is_encoder = target == "text_encoder"
+            is_denoiser = target in _DENOISER_COMPONENT_TARGETS
+            if low_noise_weight is None and (is_encoder or is_denoiser):
+                pair_key = (key, weight)
+                existing_slot = component_slots.get(pair_key)
+                if existing_slot is not None:
+                    slot_idx, has_denoiser, has_encoder = existing_slot
+                    new_has_denoiser = has_denoiser or is_denoiser
+                    new_has_encoder = has_encoder or is_encoder
+                    if new_has_denoiser and new_has_encoder:
+                        if not (has_denoiser and has_encoder):
+                            collapsed = dict(result[slot_idx])
+                            collapsed.pop("target", None)
+                            result[slot_idx] = collapsed
+                        component_slots[pair_key] = (slot_idx, True, True)
+                        continue
+                    component_slots[pair_key] = (slot_idx, new_has_denoiser, new_has_encoder)
+                else:
+                    component_slots[pair_key] = (len(result), is_denoiser, is_encoder)
+
+            result.append(entry)
     return result
 
 
@@ -707,19 +740,388 @@ def _ref_image_dedup_key(entry: Any) -> Optional[tuple[Any, Any, Any]]:
     return (cfg_type, image_name, model_key)
 
 
-def build_denoise_metadata(existing: Optional[MetadataField], updates: dict[str, Any]) -> MetadataField:
-    """Build a new MetadataField by copying existing metadata and merging denoise updates without mutating input."""
+def _extract_model_identifier(field: Any) -> Optional[ModelIdentifierField]:
+    """Safely extract ModelIdentifierField from an encoder wrapper or submodel field,
+    ignoring test mocks (MagicMock), strings, and non-model objects."""
+    if field is None:
+        return None
+    val = getattr(field, "text_encoder", field)
+    if isinstance(val, ModelIdentifierField):
+        return val
+    if isinstance(val, dict) and "key" in val:
+        try:
+            return ModelIdentifierField.model_validate(val)
+        except Exception:
+            return None
+    return None
+
+
+def extract_encoder_model(
+    field: Any,
+    *,
+    expected_types: Optional[frozenset[ModelType]] = None,
+) -> Optional[ModelIdentifierField]:
+    """Safely extract a standalone encoder ModelIdentifierField from an encoder wrapper or submodel field,
+    ignoring test mocks (MagicMock), strings, and non-model objects.
+
+    When ``expected_types`` is omitted, ``ModelType.Main`` is rejected so bundled checkpoints are never
+    written into standalone encoder slots. Pass ``expected_types`` explicitly to restrict or allow types."""
+    model = _extract_model_identifier(field)
+    if model is None:
+        return None
+    if expected_types is None:
+        if model.type == ModelType.Main:
+            return None
+    elif model.type not in expected_types:
+        return None
+    return model
+
+
+def extract_component_source(field: Any) -> Optional[ModelIdentifierField]:
+    """Safely extract a component source ModelIdentifierField from a direct field or wrapper."""
+    return _extract_model_identifier(field)
+
+
+def extract_standalone_encoder_and_source(
+    field: Any,
+    expected_encoder_types: Optional[frozenset[ModelType]] = None,
+) -> tuple[Optional[ModelIdentifierField], Optional[ModelIdentifierField]]:
+    """Split an encoder field into ``(standalone_encoder, component_source)``.
+
+    A ``ModelIdentifierField`` with ``type == ModelType.Main`` is routed to ``component_source``
+    rather than misclassified as a standalone encoder. For composite wrappers where a standalone
+    encoder pairs with a ``Main`` Diffusers source on ``connectors``, ``tokenizer``, or ``processor``
+    (LTX-2, MiniMax H3, MiniMax-H3-Image), both ``(standalone_encoder, source)`` are returned.
+    ``build_denoise_metadata()`` drops ``*_component_source`` when it matches the denoise main model."""
+    model = _extract_model_identifier(field)
+    if model is None:
+        return None, None
+    if model.type == ModelType.Main:
+        return None, model
+    standalone = None if (expected_encoder_types is not None and model.type not in expected_encoder_types) else model
+    source: Optional[ModelIdentifierField] = None
+    for attr in ("connectors", "tokenizer", "processor"):
+        candidate = _extract_model_identifier(getattr(field, attr, None))
+        if candidate is not None and candidate.type == ModelType.Main:
+            source = candidate
+            break
+    return standalone, source
+
+
+def extract_loras_metadata(
+    loras: Any,
+    *,
+    target: Optional[Literal["high", "low", "both", "transformer", "unet", "text_encoder"]] = None,
+) -> Optional[list[LoRAMetadataField]]:
+    """Safely extract LoRAMetadataField list, tolerating mock lora strings/objects from tests."""
+    if not loras:
+        return None
+    res: list[LoRAMetadataField] = []
+    for item in loras:
+        model = getattr(item, "lora", None)
+        weight = getattr(item, "weight", 1.0)
+        if isinstance(model, ModelIdentifierField):
+            res.append(LoRAMetadataField(model=model, weight=weight, target=target))
+        elif isinstance(model, dict) and "key" in model:
+            try:
+                res.append(
+                    LoRAMetadataField(model=ModelIdentifierField.model_validate(model), weight=weight, target=target)
+                )
+            except Exception:
+                pass
+    return res or None
+
+
+def extract_conditioning_metadata(
+    positive_conditioning: Union[Any, list[Any], None] = None,
+    negative_conditioning: Union[Any, list[Any], None] = None,
+) -> dict[str, Any]:
+    """Extract prompt strings, standalone text encoders, SDXL styles, modifier parameters,
+    and LoRAs from positive and negative conditioning fields into metadata update dict."""
+    updates: dict[str, Any] = {}
+
+    pos_list: list[Any] = (
+        positive_conditioning
+        if isinstance(positive_conditioning, list)
+        else ([positive_conditioning] if positive_conditioning is not None else [])
+    )
+    neg_list: list[Any] = (
+        negative_conditioning
+        if isinstance(negative_conditioning, list)
+        else ([negative_conditioning] if negative_conditioning is not None else [])
+    )
+
+    def _get(item: Any, key: str) -> Any:
+        if isinstance(item, dict):
+            return item.get(key)
+        return getattr(item, key, None)
+
+    def _select_prompt(items: Sequence[Any]) -> Optional[str]:
+        if not items:
+            return None
+        if len(items) == 1:
+            return _get(items[0], "prompt")
+        unmasked = [p for item in items if _get(item, "mask") is None and (p := _get(item, "prompt")) is not None]
+        if unmasked:
+            candidates = unmasked
+        elif all(_get(item, "mask") is not None for item in items):
+            candidates = [p for item in items if (p := _get(item, "prompt")) is not None]
+        else:
+            return None
+        if not candidates:
+            return None
+        non_empty = [p for p in candidates if isinstance(p, str) and p.strip()]
+        return ", ".join(non_empty) if non_empty else candidates[0]
+
+    def _first_unmasked(items: Sequence[Any]) -> Optional[Any]:
+        if not items:
+            return None
+        for item in items:
+            if _get(item, "mask") is None:
+                return item
+        return items[0]
+
+    # Single vs. Multi-Prompt: Positive & Negative
+    for prefix, items in (("positive", pos_list), ("negative", neg_list)):
+        prompt = _select_prompt(items)
+        if prompt is not None:
+            updates[f"{prefix}_prompt"] = prompt
+        if len(items) > 1:
+            prompts = [p for item in items if (p := _get(item, "prompt")) is not None]
+            if prompts:
+                updates[f"{prefix}_prompts"] = prompts
+
+    regions: list[dict[str, str]] = []
+    for item in pos_list:
+        if _get(item, "mask") is not None and (p := _get(item, "prompt")) is not None:
+            regions.append({"positive_prompt": p})
+    for item in neg_list:
+        if _get(item, "mask") is not None and (p := _get(item, "prompt")) is not None:
+            regions.append({"negative_prompt": p})
+    if regions:
+        updates["regions"] = regions
+
+    # SDXL style prompts & clip skip
+    pos_primary = _first_unmasked(pos_list)
+    if pos_primary is not None:
+        style_prompt = _get(pos_primary, "style_prompt")
+        if style_prompt is not None:
+            updates["positive_style_prompt"] = style_prompt
+        skipped_layers = _get(pos_primary, "skipped_layers")
+        if skipped_layers is not None:
+            updates["clip_skip"] = skipped_layers
+        aesthetic_score = _get(pos_primary, "aesthetic_score")
+        if aesthetic_score is not None:
+            updates["positive_aesthetic_score"] = aesthetic_score
+
+    neg_primary = _first_unmasked(neg_list)
+    if neg_primary is not None:
+        style_prompt = _get(neg_primary, "style_prompt")
+        if style_prompt is not None:
+            updates["negative_style_prompt"] = style_prompt
+        aesthetic_score = _get(neg_primary, "aesthetic_score")
+        if aesthetic_score is not None:
+            updates["negative_aesthetic_score"] = aesthetic_score
+
+    # Standalone Text Encoder Submodels
+    standalone_attrs = (
+        "t5_encoder",
+        "clip_embed_model",
+        "clip_l_model",
+        "clip_g_model",
+        "mistral_encoder",
+        "mistral_source",
+        "qwen3_encoder",
+        "qwen3_source",
+        "qwen3_5_encoder",
+        "qwen3_vl_encoder",
+        "qwen3_vl_vision_tower",
+        "qwen_vl_encoder",
+        "qwen_image_qwen_vl_encoder",
+        "qwen_image_component_source",
+        "glm_encoder",
+        "wan_t5_encoder_model",
+        "wan_component_source",
+        "ltx2_text_encoder_model",
+        "ltx2_component_source",
+        "minimax_h3_text_encoder_model",
+        "minimax_h3_component_source",
+        "minimax_h3_image_component_source",
+    )
+    for item in (*pos_list, *neg_list):
+        for attr in standalone_attrs:
+            val = _get(item, attr)
+            if val is not None and attr not in updates:
+                updates[attr] = unwrap_metadata_value(val, label=attr)
+
+    # Modifier Parameters (global only — masked regional conditionings must not leak into global settings)
+    unmasked_pos = [item for item in pos_list if _get(item, "mask") is None]
+    for item in unmasked_pos:
+        cls_name = type(item).__name__
+        has_krea_attrs = (
+            "Krea2" in cls_name
+            or hasattr(item, "rebalance_enabled")
+            or hasattr(item, "rebalance_multiplier")
+            or hasattr(item, "rebalance_weights")
+        )
+        has_z_attrs = "ZImage" in cls_name or hasattr(item, "qwen3_source") or hasattr(item, "seed_variance_enabled")
+        if has_krea_attrs:
+            krea_fields = (
+                "rebalance_enabled",
+                "rebalance_multiplier",
+                "rebalance_weights",
+                "seed_variance_enabled",
+                "seed_variance_strength",
+                "seed_variance_randomize_percent",
+                "seed_variance_seed",
+            )
+            for k in krea_fields:
+                val = _get(item, k)
+                if val is not None and f"krea2_{k}" not in updates:
+                    updates[f"krea2_{k}"] = val
+        elif has_z_attrs:
+            z_fields = (
+                "seed_variance_enabled",
+                "seed_variance_strength",
+                "seed_variance_randomize_percent",
+                "seed_variance_seed",
+            )
+            for k in z_fields:
+                val = _get(item, k)
+                if val is not None and f"z_image_{k}" not in updates:
+                    updates[f"z_image_{k}"] = val
+
+        color_palette = _get(item, "color_palette")
+        if color_palette is not None and "ideogram4_color_palette" not in updates:
+            updates["ideogram4_color_palette"] = color_palette
+
+        quantization = _get(item, "quantization")
+        if quantization is not None and "qwen_image_quantization" not in updates:
+            updates["qwen_image_quantization"] = quantization
+
+    # Compiled caption / layout prompts belong strictly to positive conditioning; extracting them from
+    # negative conditioning would make build_denoise_metadata() preserve a stale positive_prompt.
+    for item in pos_list:
+        ideogram4_caption = _get(item, "ideogram4_caption")
+        if ideogram4_caption is not None and "ideogram4_caption" not in updates:
+            updates["ideogram4_caption"] = ideogram4_caption
+
+        flux3_caption = _get(item, "flux3_caption")
+        if flux3_caption is not None and "flux3_caption" not in updates:
+            updates["flux3_caption"] = flux3_caption
+
+        layout_prompt = _get(item, "layout_prompt")
+        if layout_prompt is not None and "moss_image_layout_prompt" not in updates:
+            updates["moss_image_layout_prompt"] = layout_prompt
+
+    # LoRAs
+    lora_sequences = []
+    for item in (*pos_list, *neg_list):
+        item_loras = _get(item, "loras")
+        if item_loras:
+            lora_sequences.append(item_loras)
+    if lora_sequences:
+        merged_loras = serialize_lora_metadata(*lora_sequences)
+        if merged_loras:
+            updates["loras"] = merged_loras
+
+    return updates
+
+
+def build_denoise_metadata(
+    existing: Optional[MetadataField],
+    updates: dict[str, Any],
+    *,
+    positive_conditioning: Union[Any, list[Any], None] = None,
+    negative_conditioning: Union[Any, list[Any], None] = None,
+    cond_updates: Optional[dict[str, Any]] = None,
+) -> MetadataField:
+    """Build a new MetadataField by copying existing metadata and merging denoise updates without mutating input.
+
+    When ``cond_updates`` is provided (e.g. after family-specific remapping such as SDXL refiner) or
+    ``positive_conditioning`` / ``negative_conditioning`` are passed, conditioning LoRAs are merged and
+    deduplicated with ``updates["loras"]`` and non-overridden conditioning keys fill into a copy of ``updates``."""
+    merged_updates = dict(updates)
+    resolved_cond_updates: Optional[dict[str, Any]] = None
+    if cond_updates is not None:
+        resolved_cond_updates = cond_updates
+    elif positive_conditioning is not None or negative_conditioning is not None:
+        resolved_cond_updates = extract_conditioning_metadata(positive_conditioning, negative_conditioning)
+
+    if resolved_cond_updates:
+        if "loras" in resolved_cond_updates and "loras" in merged_updates:
+            merged_updates["loras"] = serialize_lora_metadata(
+                merged_updates.get("loras"), resolved_cond_updates.get("loras")
+            )
+        for k, v in resolved_cond_updates.items():
+            if k not in merged_updates:
+                merged_updates[k] = v
+
+    # Drop redundant *_component_source / *_source keys when they merely point at the active main model.
+    main_keys: set[str] = set()
+    for mk in ("model", "minimax_h3_hybrid_base_model"):
+        mv = merged_updates.get(mk)
+        key = mv.get("key") if isinstance(mv, dict) else getattr(mv, "key", None)
+        if isinstance(key, str) and key:
+            main_keys.add(key)
+    if main_keys:
+        for src_key in (
+            "ltx2_component_source",
+            "minimax_h3_component_source",
+            "minimax_h3_image_component_source",
+            "wan_component_source",
+            "qwen_image_component_source",
+            "qwen3_source",
+            "mistral_source",
+        ):
+            sv = merged_updates.get(src_key)
+            s_key = sv.get("key") if isinstance(sv, dict) else getattr(sv, "key", None)
+            if isinstance(s_key, str) and s_key in main_keys:
+                merged_updates.pop(src_key, None)
+
     md: dict[str, Any] = {} if existing is None else existing.root.copy()
     existing_gen_mode = md.get("generation_mode")
-    md.update(updates)
-    if existing_gen_mode is not None and "generation_mode" in updates:
+    existing_pos_prompt = md.get("positive_prompt")
+    has_compiled_caption = any(
+        k in merged_updates for k in ("flux3_caption", "moss_image_layout_prompt", "ideogram4_caption")
+    )
+    md.update(merged_updates)
+    if existing_gen_mode is not None and "generation_mode" in merged_updates:
         md["generation_mode"] = existing_gen_mode
+    # Keep the user's typed positive_prompt when a caption/layout builder supplied the encoded string.
+    if (
+        has_compiled_caption
+        and isinstance(existing_pos_prompt, str)
+        and existing_pos_prompt.strip()
+        and "positive_prompt" in (resolved_cond_updates or {})
+        and "positive_prompt" not in updates
+    ):
+        md["positive_prompt"] = existing_pos_prompt
+
+    # Clear stale regional, multi-prompt, and compiled-caption fields when switching to plain/non-regional
+    if "positive_prompt" in merged_updates:
+        if "positive_prompts" not in merged_updates:
+            md.pop("positive_prompts", None)
+        if "regions" not in merged_updates:
+            md.pop("regions", None)
+        for caption_key in ("flux3_caption", "moss_image_layout_prompt", "ideogram4_caption"):
+            if caption_key not in merged_updates:
+                md.pop(caption_key, None)
+    if "negative_prompt" in merged_updates and "negative_prompts" not in merged_updates:
+        md.pop("negative_prompts", None)
+
+    # Omit redundant seed-variance seeds when they equal the denoise seed so standard Generate records stay clean.
+    denoise_seed = md.get("seed")
+    if denoise_seed is not None:
+        for var_seed_key in ("krea2_seed_variance_seed", "z_image_seed_variance_seed"):
+            if var_seed_key in merged_updates and md.get(var_seed_key) == denoise_seed:
+                md.pop(var_seed_key, None)
 
     # Denoise execution lists must be authoritative to the executing denoise node.
     authoritative_lists = ("loras", "controlnets", "t2iAdapters", "ref_images")
     for key in authoritative_lists:
-        if key in updates:
-            md[key] = updates[key]
+        if key in merged_updates:
+            md[key] = merged_updates[key]
             if key == "controlnets":
                 md.pop("control_layers", None)
             elif key == "ref_images":
@@ -735,7 +1137,7 @@ def build_denoise_metadata(existing: Optional[MetadataField], updates: dict[str,
     title="Core Metadata",
     tags=["metadata"],
     category="metadata",
-    version="2.12.0",
+    version="2.13.0",
     classification=Classification.Internal,
 )
 class CoreMetadataInvocation(BaseInvocation):
@@ -970,6 +1372,16 @@ class CoreMetadataInvocation(BaseInvocation):
     refiner_start: Optional[float] = InputField(
         default=None,
         description="The start value used for refiner denoising",
+    )
+
+    # Independent seed variance seeds (omitted when equal to generation seed)
+    krea2_seed_variance_seed: Optional[int] = InputField(
+        default=None,
+        description="Independent seed used for Krea-2 seed variance noise, when it differs from the generation seed.",
+    )
+    z_image_seed_variance_seed: Optional[int] = InputField(
+        default=None,
+        description="Independent seed used for Z-Image seed variance noise, when it differs from the generation seed.",
     )
 
     def invoke(self, context: InvocationContext) -> MetadataOutput:

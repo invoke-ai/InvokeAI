@@ -167,7 +167,7 @@ def dequant_reservation_bytes(transformer: AnyModel) -> int:
     title="Denoise - MiniMax H3",
     tags=["latents", "video", "audio", "minimax"],
     category="latents",
-    version="1.5.0",
+    version="1.6.0",
     classification=Classification.Prototype,
 )
 class MiniMaxH3DenoiseInvocation(BaseInvocation, WithMetadata):
@@ -347,7 +347,11 @@ class MiniMaxH3DenoiseInvocation(BaseInvocation, WithMetadata):
 
         updates["loras"] = serialize_lora_metadata(getattr(self.transformer, "loras", None))
 
-        return build_denoise_metadata(getattr(self, "metadata", None), updates)
+        return build_denoise_metadata(
+            getattr(self, "metadata", None),
+            updates,
+            positive_conditioning=self.positive_conditioning,
+        )
 
     @torch.no_grad()
     def invoke(self, context: InvocationContext) -> MiniMaxH3DenoiseOutput:

@@ -244,7 +244,7 @@ def get_model(
     title="Metadata Item Linked",
     tags=["metadata"],
     category="metadata",
-    version="1.1.0",
+    version="1.2.0",
     classification=Classification.Beta,
 )
 class MetadataItemLinkedInvocation(BaseInvocation, WithMetadata):
@@ -393,7 +393,7 @@ def _extract_collection_metadata(
     title="Metadata To String",
     tags=["metadata"],
     category="metadata",
-    version="1.1.0",
+    version="1.2.0",
     classification=Classification.Beta,
 )
 class MetadataToStringInvocation(BaseInvocation, WithMetadata):
@@ -426,7 +426,7 @@ class MetadataToStringInvocation(BaseInvocation, WithMetadata):
     title="Metadata To Integer",
     tags=["metadata"],
     category="metadata",
-    version="1.1.0",
+    version="1.2.0",
     classification=Classification.Beta,
 )
 class MetadataToIntegerInvocation(BaseInvocation, WithMetadata):
@@ -459,7 +459,7 @@ class MetadataToIntegerInvocation(BaseInvocation, WithMetadata):
     title="Metadata To Float",
     tags=["metadata"],
     category="metadata",
-    version="1.2.0",
+    version="1.3.0",
     classification=Classification.Beta,
 )
 class MetadataToFloatInvocation(BaseInvocation, WithMetadata):
@@ -706,7 +706,7 @@ class MetadataToSDXLModelInvocation(BaseInvocation, WithMetadata):
     title=f"{DenoiseLatentsInvocation.UIConfig.title} + Metadata",
     tags=["latents", "denoise", "txt2img", "t2i", "t2l", "img2img", "i2i", "l2l"],
     category="metadata",
-    version="1.6.0",
+    version="1.7.0",
     classification=Classification.Deprecated,
 )
 class DenoiseLatentsMetaInvocation(DenoiseLatentsInvocation):
@@ -726,7 +726,7 @@ class DenoiseLatentsMetaInvocation(DenoiseLatentsInvocation):
     title=f"{FluxDenoiseInvocation.UIConfig.title} + Metadata",
     tags=["flux", "latents", "denoise", "txt2img", "t2i", "t2l", "img2img", "i2i", "l2l"],
     category="metadata",
-    version="1.2.0",
+    version="1.3.0",
     classification=Classification.Deprecated,
 )
 class FluxDenoiseLatentsMetaInvocation(FluxDenoiseInvocation):
@@ -748,7 +748,7 @@ class FluxDenoiseLatentsMetaInvocation(FluxDenoiseInvocation):
     title=f"{ZImageDenoiseInvocation.UIConfig.title} + Metadata",
     tags=["z-image", "latents", "denoise", "txt2img", "t2i", "t2l", "img2img", "i2i", "l2l"],
     category="metadata",
-    version="1.2.1",
+    version="1.3.0",
     classification=Classification.Deprecated,
 )
 class ZImageDenoiseMetaInvocation(ZImageDenoiseInvocation):
@@ -770,7 +770,7 @@ class ZImageDenoiseMetaInvocation(ZImageDenoiseInvocation):
     title=f"{AnimaDenoiseInvocation.UIConfig.title} + Metadata",
     tags=["anima", "latents", "denoise", "txt2img", "t2i", "t2l", "img2img", "i2i", "l2l"],
     category="metadata",
-    version="1.2.0",
+    version="1.3.0",
     classification=Classification.Deprecated,
 )
 class AnimaDenoiseMetaInvocation(AnimaDenoiseInvocation):
@@ -1665,7 +1665,7 @@ class MetadataToT2IAdaptersInvocation(BaseInvocation, WithMetadata):
     title="Metadata To String Collection",
     tags=["metadata"],
     category="metadata",
-    version="1.1.0",
+    version="1.2.0",
     classification=Classification.Beta,
 )
 class MetadataToStringCollectionInvocation(BaseInvocation, WithMetadata):
@@ -1700,7 +1700,7 @@ class MetadataToStringCollectionInvocation(BaseInvocation, WithMetadata):
     title="Metadata To Integer Collection",
     tags=["metadata"],
     category="metadata",
-    version="1.1.0",
+    version="1.2.0",
     classification=Classification.Beta,
 )
 class MetadataToIntegerCollectionInvocation(BaseInvocation, WithMetadata):
@@ -1733,7 +1733,7 @@ class MetadataToIntegerCollectionInvocation(BaseInvocation, WithMetadata):
     title="Metadata To Float Collection",
     tags=["metadata"],
     category="metadata",
-    version="1.1.0",
+    version="1.2.0",
     classification=Classification.Beta,
 )
 class MetadataToFloatCollectionInvocation(BaseInvocation, WithMetadata):

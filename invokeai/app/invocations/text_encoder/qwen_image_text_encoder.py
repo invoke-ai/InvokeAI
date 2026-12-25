@@ -13,10 +13,17 @@ from invokeai.app.invocations.fields import (
     ImageField,
     Input,
     InputField,
+    QwenImageConditioningField,
     UIComponent,
 )
+from invokeai.app.invocations.metadata import extract_loras_metadata, extract_standalone_encoder_and_source
 from invokeai.app.invocations.model import QwenVLEncoderField
 from invokeai.app.invocations.primitives import QwenImageConditioningOutput
+from invokeai.app.invocations.text_encoder.lora_tracking import (
+    record_candidate_lora,
+    track_applied_loras,
+    track_patch_candidates,
+)
 from invokeai.app.services.shared.invocation_context import InvocationContext
 from invokeai.backend.model_manager.load.model_cache.memory_manager import MB
 from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.torch_module_autocast import (
@@ -144,7 +151,7 @@ def _build_prompt(user_prompt: str, num_images: int) -> str:
     title="Prompt - Qwen Image",
     tags=["prompt", "conditioning", "qwen_image"],
     category="conditioning",
-    version="1.2.0",
+    version="1.3.0",
     classification=Classification.Prototype,
     idle_gpu_offloadable=True,
 )
@@ -200,7 +207,8 @@ class QwenImageTextEncoderInvocation(BaseInvocation):
             pil_img = self._resize_for_vl_encoder(pil_img.convert("RGB"))
             pil_images.append(pil_img)
 
-        prompt_embeds, prompt_mask = self._encode(context, pil_images)
+        with track_applied_loras() as applied_loras:
+            prompt_embeds, prompt_mask = self._encode(context, pil_images)
         prompt_embeds = prompt_embeds.detach().to("cpu")
         prompt_mask = prompt_mask.detach().to("cpu") if prompt_mask is not None else None
 
@@ -208,7 +216,17 @@ class QwenImageTextEncoderInvocation(BaseInvocation):
             conditionings=[QwenImageConditioningInfo(prompt_embeds=prompt_embeds, prompt_embeds_mask=prompt_mask)]
         )
         conditioning_name = context.conditioning.save(conditioning_data)
-        return QwenImageConditioningOutput.build(conditioning_name)
+        qwen_vl_encoder_model, component_source = extract_standalone_encoder_and_source(self.qwen_vl_encoder)
+        return QwenImageConditioningOutput(
+            conditioning=QwenImageConditioningField(
+                conditioning_name=conditioning_name,
+                prompt=self.prompt,
+                quantization=self.quantization,
+                qwen_image_qwen_vl_encoder=qwen_vl_encoder_model,
+                qwen_image_component_source=component_source,
+                loras=extract_loras_metadata(applied_loras, target="text_encoder"),
+            )
+        )
 
     def _raise_if_encoder_cannot_see_images(self, context: InvocationContext) -> None:
         """Refuse reference images for an encoder without a vision tower, before anything is loaded.
@@ -447,6 +465,7 @@ class QwenImageTextEncoderInvocation(BaseInvocation):
                 raise TypeError(
                     f"Expected ModelPatchRaw for LoRA '{lora.lora.key}', got {type(lora_info.model).__name__}."
                 )
+            record_candidate_lora(lora)
             yield (lora_info.model, lora.weight, lora_info.model_in_ram())
 
     def _apply_lora_patches(
@@ -462,18 +481,20 @@ class QwenImageTextEncoderInvocation(BaseInvocation):
     ) -> None:
         """Patch the encoder with the connected LoRAs until `stack` closes. The caller says whether the layers are
         quantized (`force_sidecar_patching`): the patcher does not detect that itself."""
-        stack.enter_context(
-            LayerPatcher.apply_smart_model_patches(
-                model=text_encoder,
-                patches=self._lora_iterator(context),
-                prefix=QWEN_IMAGE_LORA_QWEN_VL_PREFIX,
-                dtype=TorchDevice.choose_bfloat16_safe_dtype(device),
-                cached_weights=cached_weights,
-                force_sidecar_patching=force_sidecar_patching,
-                admission_device=device,
-                exclusive_model_load_lock=exclusive_model_load_lock,
+        with track_patch_candidates() as on_patch_applied:
+            stack.enter_context(
+                LayerPatcher.apply_smart_model_patches(
+                    model=text_encoder,
+                    patches=self._lora_iterator(context),
+                    prefix=QWEN_IMAGE_LORA_QWEN_VL_PREFIX,
+                    dtype=TorchDevice.choose_bfloat16_safe_dtype(device),
+                    cached_weights=cached_weights,
+                    force_sidecar_patching=force_sidecar_patching,
+                    admission_device=device,
+                    exclusive_model_load_lock=exclusive_model_load_lock,
+                    on_patch_applied=on_patch_applied,
+                )
             )
-        )
 
     def _load_quantized_encoder(self, context: InvocationContext) -> _LoadedEncoder:
         """Load the text encoder with BitsAndBytes quantization, bypassing the model cache.

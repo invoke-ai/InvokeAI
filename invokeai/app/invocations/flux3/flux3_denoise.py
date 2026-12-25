@@ -54,7 +54,7 @@ from invokeai.backend.util.devices import TorchDevice
     title="Denoise - FLUX.3",
     tags=["image", "flux3", "flux", "denoise"],
     category="latents",
-    version="1.1.0",
+    version="1.2.0",
     classification=Classification.Prototype,
 )
 class Flux3DenoiseInvocation(BaseInvocation, WithMetadata):
@@ -130,7 +130,14 @@ class Flux3DenoiseInvocation(BaseInvocation, WithMetadata):
             "vae": self.vae.vae,
         }
         updates["loras"] = serialize_lora_metadata(getattr(self.transformer, "loras", None))
-        return build_denoise_metadata(getattr(self, "metadata", None), updates)
+
+        use_cfg = getattr(self, "cfg_scale", 1.0) > 1.0
+        return build_denoise_metadata(
+            getattr(self, "metadata", None),
+            updates,
+            positive_conditioning=self.positive_conditioning,
+            negative_conditioning=getattr(self, "negative_conditioning", None) if use_cfg else None,
+        )
 
     @torch.no_grad()
     def invoke(self, context: InvocationContext) -> LatentsMetaOutput:

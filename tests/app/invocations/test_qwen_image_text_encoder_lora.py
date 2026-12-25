@@ -410,3 +410,60 @@ def test_quantized_single_file_fallback_patches_once(monkeypatch: pytest.MonkeyP
     _encode(_node([_lora_field(1.0)], "int8"), context)
 
     assert calls == ["lora_qwen_vl-"]
+
+
+@pytest.mark.usefixtures("_tiny_encoder_class")
+def test_invoke_records_only_applied_loras_through_real_layer_patcher(tmp_path: Path) -> None:
+    """Only LoRAs that LayerPatcher actually applies reach conditioning.loras."""
+    encoder = _encoder_module()
+    apply_custom_layers_to_model(encoder)
+    down, up = _lora_weights()
+    patches_by_key = {
+        "lora-unmatched": lora_model_from_qwen_image_state_dict(
+            {
+                "text_encoder.model.language_model.layers.0.mlp.missing_proj.lora_A.weight": down,
+                "text_encoder.model.language_model.layers.0.mlp.missing_proj.lora_B.weight": up,
+            }
+        ),
+        "lora-zero": lora_model_from_qwen_image_state_dict(
+            {
+                f"text_encoder.{_PROJ_PATH}.lora_A.weight": down,
+                f"text_encoder.{_PROJ_PATH}.lora_B.weight": up,
+            }
+        ),
+        "lora-applied": lora_model_from_qwen_image_state_dict(
+            {
+                f"text_encoder.{_PROJ_PATH}.lora_A.weight": down,
+                f"text_encoder.{_PROJ_PATH}.lora_B.weight": up,
+            }
+        ),
+    }
+
+    context = MagicMock()
+    context.models.get_absolute_path.return_value = tmp_path
+    context.models.get_config.return_value = SimpleNamespace(format=ModelFormat.Diffusers)
+    context.conditioning.save.return_value = "cond-0"
+    enc_info = _cached_info(encoder, [])
+
+    def load(identifier: ModelIdentifierField):
+        if identifier.type == ModelType.LoRA:
+            return SimpleNamespace(model=patches_by_key[identifier.key], model_in_ram=lambda: _PIN)
+        if identifier.submodel_type is None:
+            return enc_info
+        return SimpleNamespace(model=MagicMock())
+
+    context.models.load.side_effect = load
+    loras = [
+        LoRAField(lora=_identifier("lora-unmatched", ModelType.LoRA), weight=0.7),
+        LoRAField(lora=_identifier("lora-zero", ModelType.LoRA), weight=0.0),
+        LoRAField(lora=_identifier("lora-applied", ModelType.LoRA), weight=0.5),
+    ]
+    node = _node(loras)
+
+    with patch.object(QwenImageTextEncoderInvocation, "_build_processor", return_value=_processor()):
+        output = node.invoke(context)
+
+    assert output.conditioning.loras is not None
+    assert [(entry.model.key, entry.weight, entry.target) for entry in output.conditioning.loras] == [
+        ("lora-applied", 0.5, "text_encoder")
+    ]

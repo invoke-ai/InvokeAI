@@ -199,7 +199,7 @@ class AnimaInpaintExtension(RectifiedFlowInpaintExtension):
     title="Denoise - Anima",
     tags=["image", "anima"],
     category="image",
-    version="1.10.0",
+    version="1.11.0",
     classification=Classification.Prototype,
 )
 class AnimaDenoiseInvocation(BaseInvocation, WithMetadata):
@@ -309,7 +309,13 @@ class AnimaDenoiseInvocation(BaseInvocation, WithMetadata):
         elif self.latents and self.latents.seed is not None:
             updates["seed"] = self.latents.seed
 
-        return build_denoise_metadata(getattr(self, "metadata", None), updates)
+        do_cfg = not math.isclose(getattr(self, "guidance_scale", 1.0), 1.0)
+        return build_denoise_metadata(
+            getattr(self, "metadata", None),
+            updates,
+            positive_conditioning=self.positive_conditioning,
+            negative_conditioning=getattr(self, "negative_conditioning", None) if do_cfg else None,
+        )
 
     @torch.no_grad()
     def invoke(self, context: InvocationContext) -> LatentsMetaOutput:

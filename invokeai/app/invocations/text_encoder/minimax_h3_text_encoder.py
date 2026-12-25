@@ -6,9 +6,11 @@ from invokeai.app.invocations.fields import (
     ImageField,
     Input,
     InputField,
+    MiniMaxH3ConditioningField,
     MiniMaxH3ReferenceMediaField,
     UIComponent,
 )
+from invokeai.app.invocations.metadata import extract_standalone_encoder_and_source
 from invokeai.app.invocations.minimax_h3.minimax_h3_reference import (
     _ResolvedVideoRange,
     load_reference_video_frames,
@@ -43,7 +45,7 @@ from invokeai.backend.stable_diffusion.diffusion.conditioning_data import (
     title="Prompt - MiniMax H3",
     tags=["prompt", "conditioning", "minimax", "video"],
     category="conditioning",
-    version="1.1.0",
+    version="1.2.0",
     classification=Classification.Prototype,
     idle_gpu_offloadable=True,
 )
@@ -202,4 +204,12 @@ class MiniMaxH3TextEncoderInvocation(BaseInvocation):
             ]
         )
         conditioning_name = context.conditioning.save(conditioning_data)
-        return MiniMaxH3ConditioningOutput.build(conditioning_name)
+        encoder_model, component_source = extract_standalone_encoder_and_source(self.text_encoder)
+        return MiniMaxH3ConditioningOutput(
+            conditioning=MiniMaxH3ConditioningField(
+                conditioning_name=conditioning_name,
+                prompt=self.prompt,
+                minimax_h3_text_encoder_model=encoder_model,
+                minimax_h3_component_source=component_source,
+            )
+        )

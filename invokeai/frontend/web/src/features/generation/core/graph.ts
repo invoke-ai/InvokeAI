@@ -2251,7 +2251,11 @@ const buildFlux3Graph = (
         upsampler_model: toModelIdentifier(upsamplerModel),
       })
     : addNode(graph, { id: 'layout_prompt', type: 'flux3_layout_prompt' });
-  const posCond = addNode(graph, { id: 'pos_cond', type: 'flux3_text_encoder' });
+  const posCond = addNode(graph, {
+    id: 'pos_cond',
+    ...(upsamplerModel ? { is_compiled_caption: true } : {}),
+    type: 'flux3_text_encoder',
+  });
   const negCond = useCfg ? addNode(graph, { id: 'neg_cond', type: 'flux3_text_encoder' }) : null;
   const denoiseSize = getDenoiseSize(settings, model);
   const denoise = addNode(graph, {

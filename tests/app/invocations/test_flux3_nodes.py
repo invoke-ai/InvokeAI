@@ -295,3 +295,52 @@ def test_a_dora_lora_runs_on_a_quantized_layer(monkeypatch: pytest.MonkeyPatch) 
     updated = torch.full((4, 8), 0.125) + _UP @ _DOWN
     expected = (magnitude[:, None] * updated / updated.norm(dim=1, keepdim=True)) @ torch.ones(8)
     torch.testing.assert_close(seen["out"][0], expected)
+
+
+def test_flux3_text_encoder_sets_flux3_caption_for_compiled_plain_text_prompt(monkeypatch: pytest.MonkeyPatch) -> None:
+    from invokeai.app.invocations.model import Qwen3VLEncoderField
+    from invokeai.app.invocations.text_encoder.flux3_text_encoder import Flux3TextEncoderInvocation
+
+    encoder_id = ModelIdentifierField(
+        key="f3-enc", hash="h", name="Qwen3-VL 4B", base=BaseModelType.Flux3, type=ModelType.Qwen3VLEncoder
+    )
+    tokenizer_id = ModelIdentifierField(
+        key="f3-tok", hash="h", name="tok", base=BaseModelType.Flux3, type=ModelType.Main
+    )
+
+    @contextmanager
+    def _model_on_device(working_mem_bytes=None):
+        yield ({}, torch.nn.Identity())
+
+    def _load(identifier: ModelIdentifierField):
+        if identifier.key == "f3-tok":
+            return nullcontext(MagicMock())
+        return SimpleNamespace(
+            model=torch.nn.Identity(), compute_device=torch.device("cpu"), model_on_device=_model_on_device
+        )
+
+    ctx = MagicMock()
+    ctx.models.load.side_effect = _load
+    ctx.conditioning.save.return_value = "cond-0"
+    monkeypatch.setattr(
+        "invokeai.app.invocations.text_encoder.flux3_text_encoder.peak_dequant_transient_bytes",
+        lambda *args, **kwargs: 0,
+    )
+    monkeypatch.setattr(
+        "invokeai.app.invocations.text_encoder.flux3_text_encoder.encode_flux3_prompt",
+        lambda *args, **kwargs: torch.zeros(1, 4, 8),
+    )
+
+    plain_prompt = "a sunlit ceramic vase resting on a weathered oak table"
+    default_out = Flux3TextEncoderInvocation(
+        prompt=plain_prompt,
+        qwen3_vl_encoder=Qwen3VLEncoderField(tokenizer=tokenizer_id, text_encoder=encoder_id),
+    ).invoke(ctx)
+    compiled_out = Flux3TextEncoderInvocation(
+        prompt=plain_prompt,
+        qwen3_vl_encoder=Qwen3VLEncoderField(tokenizer=tokenizer_id, text_encoder=encoder_id),
+        is_compiled_caption=True,
+    ).invoke(ctx)
+
+    assert default_out.conditioning.flux3_caption is None
+    assert compiled_out.conditioning.flux3_caption == plain_prompt

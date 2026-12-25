@@ -21,7 +21,7 @@ from invokeai.backend.util.devices import TorchDevice
     title="Seed Variance Enhancer - Z-Image",
     tags=["conditioning", "z-image", "variance", "seed"],
     category="prompt",
-    version="1.0.0",
+    version="1.1.0",
     classification=Classification.Prototype,
 )
 class ZImageSeedVarianceEnhancerInvocation(BaseInvocation):
@@ -69,7 +69,17 @@ class ZImageSeedVarianceEnhancerInvocation(BaseInvocation):
 
         # Early return if strength is zero (no modification needed)
         if self.strength == 0:
-            return ZImageConditioningOutput(conditioning=self.conditioning)
+            if getattr(self.conditioning, "seed_variance_enabled", False):
+                return ZImageConditioningOutput(conditioning=self.conditioning.model_copy())
+            return ZImageConditioningOutput(
+                conditioning=self.conditioning.model_copy(
+                    update={
+                        "seed_variance_enabled": False,
+                        "seed_variance_strength": 0.0,
+                        "seed_variance_randomize_percent": self.randomize_percent,
+                    }
+                )
+            )
 
         # Clone embeddings to avoid modifying the original
         prompt_embeds = z_image_conditioning.prompt_embeds.clone()
@@ -107,8 +117,13 @@ class ZImageSeedVarianceEnhancerInvocation(BaseInvocation):
         conditioning_name = context.conditioning.save(conditioning_data)
 
         return ZImageConditioningOutput(
-            conditioning=ZImageConditioningField(
-                conditioning_name=conditioning_name,
-                mask=self.conditioning.mask,
+            conditioning=self.conditioning.model_copy(
+                update={
+                    "conditioning_name": conditioning_name,
+                    "seed_variance_enabled": True,
+                    "seed_variance_strength": self.strength,
+                    "seed_variance_randomize_percent": self.randomize_percent,
+                    "seed_variance_seed": self.seed,
+                }
             )
         )

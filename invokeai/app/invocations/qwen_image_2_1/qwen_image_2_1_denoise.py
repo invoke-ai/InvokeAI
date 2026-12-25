@@ -200,7 +200,7 @@ def unpack_latents(latents: torch.Tensor, height: int, width: int) -> torch.Tens
     title="Denoise - Qwen-Image-2.1",
     tags=["image", "qwen_image_2_1", "qwen-image-2.1"],
     category="image",
-    version="1.3.0",
+    version="1.4.0",
     classification=Classification.Prototype,
 )
 class QwenImage21DenoiseInvocation(BaseInvocation, WithMetadata):
@@ -251,7 +251,12 @@ class QwenImage21DenoiseInvocation(BaseInvocation, WithMetadata):
             raise ValueError("cfg_scale values must be finite.")
         return value
 
-    def _build_metadata(self, *, used_prefix_cache: Optional[bool] = None) -> MetadataField:
+    def _build_metadata(
+        self,
+        *,
+        used_prefix_cache: Optional[bool] = None,
+        used_negative_conditioning: Optional[bool] = None,
+    ) -> MetadataField:
         updates: dict[str, Any] = {
             "generation_mode": (
                 "qwen_image_2_1_inpaint"
@@ -273,11 +278,22 @@ class QwenImage21DenoiseInvocation(BaseInvocation, WithMetadata):
             updates[PREFIX_CACHE_METADATA_KEY] = used_prefix_cache
         updates["loras"] = serialize_lora_metadata(getattr(self.transformer, "loras", None))
 
-        return build_denoise_metadata(getattr(self, "metadata", None), updates)
+        if used_negative_conditioning is None:
+            cfg_scale = getattr(self, "cfg_scale", 1.0)
+            used_negative_conditioning = (
+                any(value > 1.0 for value in cfg_scale) if isinstance(cfg_scale, list) else cfg_scale > 1.0
+            )
+        return build_denoise_metadata(
+            getattr(self, "metadata", None),
+            updates,
+            positive_conditioning=self.positive_conditioning,
+            negative_conditioning=getattr(self, "negative_conditioning", None) if used_negative_conditioning else None,
+        )
 
     @torch.no_grad()
     def invoke(self, context: InvocationContext) -> LatentsMetaOutput:
-        latents, used_prefix_cache = self._run_diffusion(context)
+        metadata_state: dict[str, bool] = {}
+        latents, used_prefix_cache = self._run_diffusion(context, metadata_state=metadata_state)
         name = context.tensors.save(tensor=latents.detach().to("cpu"))
         # The two modes sample visibly differently in bf16, and which one runs depends on the card's memory: the
         # image's metadata has to say, or nothing tells why one graph and seed give another image on another card.
@@ -287,7 +303,10 @@ class QwenImage21DenoiseInvocation(BaseInvocation, WithMetadata):
             latents=LatentsField(latents_name=name, seed=self.seed),
             width=self.width,
             height=self.height,
-            metadata=self._build_metadata(used_prefix_cache=used_prefix_cache),
+            metadata=self._build_metadata(
+                used_prefix_cache=used_prefix_cache,
+                used_negative_conditioning=metadata_state.get("used_negative_conditioning"),
+            ),
         )
 
     def _load_conditioning(
@@ -339,7 +358,12 @@ class QwenImage21DenoiseInvocation(BaseInvocation, WithMetadata):
         )
         return mask.to(device=latents.device, dtype=latents.dtype)
 
-    def _run_diffusion(self, context: InvocationContext) -> tuple[torch.Tensor, bool]:
+    def _run_diffusion(
+        self,
+        context: InvocationContext,
+        *,
+        metadata_state: Optional[dict[str, bool]] = None,
+    ) -> tuple[torch.Tensor, bool]:
         """The denoised latents, and whether the prefix KV cache ran (rather than the prefix being recomputed)."""
         from diffusers.models.transformers.transformer_qwenimage21 import QwenImage21KVCache
 
@@ -368,6 +392,8 @@ class QwenImage21DenoiseInvocation(BaseInvocation, WithMetadata):
 
         pos = self._load_conditioning(context, self.positive_conditioning, dtype, device)
         do_cfg = self.negative_conditioning is not None and any(value > 1.0 for value in cfg_scale)
+        if metadata_state is not None:
+            metadata_state["used_negative_conditioning"] = do_cfg
         neg = (
             self._load_conditioning(context, self.negative_conditioning, dtype, device)
             if do_cfg and self.negative_conditioning is not None
