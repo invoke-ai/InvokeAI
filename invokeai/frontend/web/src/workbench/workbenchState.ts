@@ -171,7 +171,7 @@ import {
   sanitizeSampleSeed,
   syncGenerateWidgetValuesWithModels,
 } from '@features/generation/settings';
-import { getQueueSourceResultSelection, MAX_QUEUE_BATCH_ITEMS } from '@features/queue';
+import { prepareRemoteWorkerSubmission, getQueueSourceResultSelection, MAX_QUEUE_BATCH_ITEMS } from '@features/queue';
 import {
   getAutoSwitchFollowedLive,
   getQueueItemSnapshotLabel,
@@ -451,7 +451,7 @@ type WorkbenchReducerAction =
     } & Partial<ExpandedPositivePrompts>)
   | {
       type: 'submitModelOnlyUpscale';
-      runtime: Pick<InvocationRuntimeInputs, 'boardDestinationIds'>;
+      runtime: Pick<InvocationRuntimeInputs, 'boardDestinationIds' | 'remoteWorkers'>;
       projectId: string;
       image: ImageWithDims;
       upscaleModel: SpandrelModelConfig;
@@ -586,7 +586,7 @@ type WorkbenchReducerAction =
   | { type: 'commitCanvasEdit'; projectId: string; intent: CanvasEditIntent }
   | ({
       type: 'submitCanvasInvocationSnapshot';
-      runtime: Pick<InvocationRuntimeInputs, 'boardDestinationIds'>;
+      runtime: Pick<InvocationRuntimeInputs, 'boardDestinationIds' | 'remoteWorkers'>;
       backendSupportsCancellation: boolean;
       canvas: CanvasStateContractV3;
       destination: ResultDestination;
@@ -4068,7 +4068,7 @@ const enqueueCompiledSnapshot = (
   project: Project,
   defaults: ScopedDefaults,
   route: InvocationRoute,
-  runtime: Pick<InvocationRuntimeInputs, 'boardDestinationIds'>,
+  runtime: Pick<InvocationRuntimeInputs, 'boardDestinationIds' | 'remoteWorkers'>,
   compiled: Partial<ExpandedPositivePrompts> & {
     generate?: QueueGenerateSnapshot;
     graph: GraphContract;
@@ -4158,6 +4158,12 @@ const enqueueCompiledSnapshot = (
           applyWidgetDefaults(widgetStates.gallery?.values ?? {}, 'gallery', defaults),
           (boardId: string) => runtime.boardDestinationIds.includes(boardId)
         );
+  const preparedBackendSubmission = prepareRemoteWorkerSubmission(
+    backendSubmission,
+    galleryBoardId,
+    route.destination,
+    runtime.remoteWorkers
+  );
   const generatePresentationSettings = normalizeGenerateSettings(widgetStates.generate?.values);
   const videoPresentationDimensions =
     route.sourceId === 'video' && videoSettings?.model ? getVideoDimensions(videoSettings.model, videoSettings) : null;
@@ -4200,7 +4206,7 @@ const enqueueCompiledSnapshot = (
     id: queueItemId,
     localRecoveryState: 'local-only',
     snapshot: {
-      backendSubmission,
+      backendSubmission: preparedBackendSubmission,
       canvas: {
         document: {
           bbox: { ...submittedCanvas.document.bbox },

@@ -1158,6 +1158,9 @@ class _DummySessionQueue:
     def get_queue_status(self, queue_id: str):
         return SimpleNamespace(pending=self.pending_count)
 
+    def get_admission_backlog_count(self, queue_id: str) -> int:
+        return self.pending_count
+
     def dequeue(self):
         pending_item_ids = sorted(item_id for item_id, item in self.items.items() if item.status == "pending")
         if not pending_item_ids:

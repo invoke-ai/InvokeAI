@@ -11,7 +11,8 @@
     "MODEL INSTALL": "मॉडल इंस्टॉलेशन",
     "MULTIUSER": "मल्टी-यूज़र मोड",
     "IMAGE INDEX": "इमेज इंडेक्स",
-    "EXTERNAL PROVIDERS": "बाहरी प्रदाता"
+    "EXTERNAL PROVIDERS": "बाहरी प्रदाता",
+    "REMOTE WORKERS": "Remote Workers"
   },
   "descriptions": {
     "host": "वह IP पता जिस पर सर्वर कनेक्शन स्वीकार करेगा। सर्वर को अपने स्थानीय नेटवर्क पर उपलब्ध कराने के लिए `0.0.0.0` का उपयोग करें।",
@@ -120,6 +121,14 @@
     "external_gemini_base_url": "Gemini से इमेज जनरेट करने के लिए वैकल्पिक बेस URL।",
     "external_openai_base_url": "OpenAI से इमेज जनरेट करने के लिए वैकल्पिक बेस URL।",
     "external_seedream_api_key": "Seedream से इमेज जनरेट करने की API कुंजी।",
-    "external_seedream_base_url": "Seedream से इमेज जनरेट करने के लिए वैकल्पिक बेस URL।"
+    "external_seedream_base_url": "Seedream से इमेज जनरेट करने के लिए वैकल्पिक बेस URL।",
+    "remote_workers_enabled": "इस instance पर Remote Workers चालू करता है। Default रूप से बंद; authentication और destination policy से स्वतंत्र।",
+    "remote_worker_auto_transfer_enabled": "इस instance से और इस तक automatic model transfers की अनुमति देता है। remote_workers_enabled आवश्यक है। Default रूप से बंद।",
+    "remote_worker_security_mode": "Restricted में स्पष्ट allowlist आवश्यक है। Trusted LAN खाली allowlist होने पर private LAN workers की अनुमति देता है; केवल विश्वसनीय installations में चालू करें।",
+    "remote_worker_allowed_urls": "Administrator द्वारा स्वीकृत सटीक worker base URLs। खाली सूची restricted में सभी destinations रोकती है और trusted_lan में पात्र LAN destinations की अनुमति देती है।",
+    "remote_worker_hostname_addresses": "स्वीकृत worker hostnames के लिए स्पष्ट IP address pins।",
+    "remote_worker_max_concurrent_lanes": "इस मुख्य instance पर एक साथ चलने वाली remote execution lanes की अधिकतम संख्या।",
+    "remote_worker_allowed_transfer_hosts": "Incoming temporary model transfers के लिए स्वीकृत मुख्य hosts। खाली सूची restricted में transfers रोकती है; Trusted LAN पात्र private hosts की अनुमति देता है।",
+    "remote_worker_model_transfer_host": "Administrator द्वारा निर्धारित घोषित model transfer host; खाली होने पर automatic IPv4 routing का उपयोग होता है।"
   }
 }

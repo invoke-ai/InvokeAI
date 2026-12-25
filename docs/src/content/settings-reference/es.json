@@ -11,7 +11,8 @@
     "MODEL INSTALL": "Instalación de modelos",
     "MULTIUSER": "Modo multiusuario",
     "IMAGE INDEX": "Índice de imágenes",
-    "EXTERNAL PROVIDERS": "Proveedores externos"
+    "EXTERNAL PROVIDERS": "Proveedores externos",
+    "REMOTE WORKERS": "Remote Workers"
   },
   "descriptions": {
     "host": "Dirección IP en la que escucha el servidor. Usa `0.0.0.0` para que esté disponible en tu red local.",
@@ -120,6 +121,14 @@
     "external_gemini_base_url": "URL base alternativa para generar imágenes con Gemini.",
     "external_openai_base_url": "URL base alternativa para generar imágenes con OpenAI.",
     "external_seedream_api_key": "Clave de API para generar imágenes con Seedream.",
-    "external_seedream_base_url": "URL base alternativa para generar imágenes con Seedream."
+    "external_seedream_base_url": "URL base alternativa para generar imágenes con Seedream.",
+    "remote_workers_enabled": "Activa Remote Workers en esta instancia. Desactivado de forma predeterminada; independiente de la autenticación y la política de destino.",
+    "remote_worker_auto_transfer_enabled": "Permite transferencias automáticas de modelos hacia y desde esta instancia. Requiere remote_workers_enabled. Desactivado de forma predeterminada.",
+    "remote_worker_security_mode": "Restricted requiere una lista explícita de permitidos. Trusted LAN permite workers de la LAN privada cuando la lista está vacía; úsalo solo en instalaciones de confianza.",
+    "remote_worker_allowed_urls": "URLs base exactas de workers aprobadas por el administrador. Una lista vacía deniega todos los destinos en restricted y permite destinos LAN aptos en trusted_lan.",
+    "remote_worker_hostname_addresses": "Direcciones IP fijadas explícitamente para nombres de host de workers aprobados.",
+    "remote_worker_max_concurrent_lanes": "Número máximo de vías de ejecución remota simultáneas en esta instancia principal.",
+    "remote_worker_allowed_transfer_hosts": "Hosts principales aprobados para transferencias temporales de modelos entrantes. Una lista vacía deniega las transferencias en restricted; Trusted LAN permite hosts privados aptos.",
+    "remote_worker_model_transfer_host": "Host anunciado para transferencias de modelos controlado por el administrador; vacío utiliza el enrutamiento IPv4 automático."
   }
 }

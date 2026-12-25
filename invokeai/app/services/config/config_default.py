@@ -15,11 +15,12 @@ from pathlib import Path
 from typing import Any, Literal, Optional, Union
 
 import yaml
-from pydantic import BaseModel, Field, PrivateAttr, field_validator
+from pydantic import BaseModel, Field, PrivateAttr, field_validator, model_validator
 from pydantic_settings import BaseSettings, PydanticBaseSettingsSource, SettingsConfigDict
 
 import invokeai.configs as model_configs
 from invokeai.app.services.files.files_common import DEFAULT_FILE_LIBRARY_MAX_BYTES, DEFAULT_FILE_UPLOAD_MAX_BYTES
+from invokeai.app.util.remote_worker_security import RemoteWorkerSecurityMode
 from invokeai.backend.model_hash.model_hash import HASHING_ALGORITHMS
 from invokeai.frontend.cli.arg_parser import InvokeAIArgs
 
@@ -81,6 +82,14 @@ class InvokeAIAppConfig(BaseSettings):
     Typically, you won't need to interact with this class directly. Instead, use the `get_config` function from `invokeai.app.services.config` to get a singleton config object.
 
     Attributes:
+        remote_workers_enabled: Enable Remote Workers on this instance (disabled by default).
+        remote_worker_auto_transfer_enabled: Permit automatic Remote Worker model transfers on this instance.
+        remote_worker_security_mode: Administrator-selected Remote Worker destination policy, independent of authentication.
+        remote_worker_allowed_transfer_hosts: Administrator-approved incoming model transfer source hosts.
+        remote_worker_model_transfer_host: Administrator-controlled advertised model transfer host.
+        remote_worker_allowed_urls: Exact administrator-approved Remote Worker base URLs.
+        remote_worker_hostname_addresses: Explicit IP address pins for approved Remote Worker hostnames.
+        remote_worker_max_concurrent_lanes: Maximum number of concurrent remote execution lanes on this primary server.
         host: IP address to bind to. Use `0.0.0.0` to serve to your local network.
         port: Port to bind to.
         allow_origins: Allowed CORS origins.
@@ -309,6 +318,30 @@ class InvokeAIAppConfig(BaseSettings):
     unsafe_disable_picklescan:     bool = Field(default=False,              description="UNSAFE. Disable the picklescan security check during model installation. Recommended only for development and testing purposes. This will allow arbitrary code execution during model installation, so should never be used in production.")
     allow_unknown_models:          bool = Field(default=True,              description="Allow installation of models that we are unable to identify. If enabled, models will be marked as `unknown` in the database, and will not have any metadata associated with them. If disabled, unknown models will be rejected during installation.")
 
+    # REMOTE WORKERS
+    remote_workers_enabled: bool = Field(
+        default=False, description="Enable Remote Workers on this instance. Disabled by default; applies independently of authentication and destination policy."
+    )
+    remote_worker_auto_transfer_enabled: bool = Field(
+        default=False, description="Permit automatic Remote Worker model transfers to and from this instance. Requires remote_workers_enabled. Disabled by default."
+    )
+    remote_worker_security_mode: RemoteWorkerSecurityMode = Field(
+        default="restricted",
+        description="Restricted requires an explicit allowlist. Trusted LAN permits private LAN workers when the allowlist is empty; enable only on trusted installations.",
+    )
+    remote_worker_allowed_urls: list[str] = Field(default_factory=list, description="Exact administrator-approved Remote Worker base URLs. Empty denies all destinations in restricted mode and permits eligible LAN destinations in trusted_lan mode.")
+    remote_worker_hostname_addresses: dict[str, list[str]] = Field(default_factory=dict, description="Explicit IP address pins for approved Remote Worker hostnames.")
+    remote_worker_max_concurrent_lanes: int = Field(default=16, ge=1, description="Maximum number of concurrent remote execution lanes on this primary server.")
+
+    remote_worker_allowed_transfer_hosts: list[str] = Field(
+        default_factory=list,
+        description="Approved primary hosts for incoming temporary Remote Worker model transfers. Empty denies transfers in restricted mode; Trusted LAN permits eligible private hosts.",
+    )
+
+    remote_worker_model_transfer_host: str = Field(
+        default="", description="Administrator-controlled advertised model transfer host; empty uses automatic IPv4 routing."
+    )
+
     # MULTIUSER
     multiuser:                     bool = Field(default=True,               description="Enable multiuser support (the default). Requires user authentication and authorization; the first visitor creates the administrator account. Set to false for single-user mode, which uses a default system account with administrator privileges and no sign-in: anyone who can reach the server then has full control of it. Single-user mode is deprecated.")
     strict_password_checking:      bool = Field(default=False,              description="Enforce strict password requirements. When True, passwords must contain uppercase, lowercase, and numbers. When False (default), any password is accepted but its strength (weak/moderate/strong) is reported to the user.")
@@ -352,6 +385,32 @@ class InvokeAIAppConfig(BaseSettings):
     # fmt: on
 
     model_config = SettingsConfigDict(env_prefix="INVOKEAI_", env_ignore_empty=True)
+
+    @model_validator(mode="after")
+    def validate_remote_worker_policy(self) -> "InvokeAIAppConfig":
+        if not self.remote_workers_enabled:
+            return self
+
+        from invokeai.app.util.remote_worker_security import (
+            TransferSourcePolicy,
+            WorkerDestinationPolicy,
+            canonical_model_transfer_host,
+        )
+
+        WorkerDestinationPolicy(
+            self.remote_worker_allowed_urls,
+            self.remote_worker_hostname_addresses,
+            mode=self.remote_worker_security_mode,
+        )
+        TransferSourcePolicy(
+            self.remote_worker_allowed_transfer_hosts,
+            self.remote_worker_hostname_addresses,
+            mode=self.remote_worker_security_mode,
+        )
+        host = canonical_model_transfer_host(self.remote_worker_model_transfer_host)
+        if host != self.remote_worker_model_transfer_host:
+            self.remote_worker_model_transfer_host = host
+        return self
 
     @field_validator("generation_devices")
     @classmethod
@@ -415,15 +474,38 @@ class InvokeAIAppConfig(BaseSettings):
         """
 
         if isinstance(config, dict):
-            new_config = DefaultInvokeAIAppConfig.model_validate(config)
+            new_config = _ConfigFileFragment.model_validate(config)
         else:
             new_config = config
 
-        for field_name in new_config.model_fields_set:
-            if field_name in self.model_fields_set and not clobber:
-                continue
-
-            setattr(self, field_name, getattr(new_config, field_name))
+        updates = {
+            field_name: getattr(new_config, field_name)
+            for field_name in new_config.model_fields_set
+            if clobber or field_name not in self.model_fields_set
+        }
+        if (
+            updates.get("remote_workers_enabled", self.remote_workers_enabled)
+            and {
+                "remote_workers_enabled",
+                "remote_worker_allowed_urls",
+                "remote_worker_hostname_addresses",
+                "remote_worker_security_mode",
+                "remote_worker_allowed_transfer_hosts",
+                "remote_worker_model_transfer_host",
+            }
+            & updates.keys()
+        ):
+            # Validate the effective policy before mutating the config, including activation and environment overrides.
+            candidate = self.model_copy(update=updates)
+            # A persisted file fragment can defer validation until it is merged into the runtime config.
+            InvokeAIAppConfig.validate_remote_worker_policy(candidate)
+            if (
+                "remote_worker_model_transfer_host" in updates
+                or candidate.remote_worker_model_transfer_host != self.remote_worker_model_transfer_host
+            ):
+                updates["remote_worker_model_transfer_host"] = candidate.remote_worker_model_transfer_host
+        for field_name, value in updates.items():
+            setattr(self, field_name, value)
 
     def write_file(self, dest_path: Path, as_example: bool = False) -> None:
         """Write the current configuration to file. This will overwrite the existing file.
@@ -589,6 +671,14 @@ class DefaultInvokeAIAppConfig(InvokeAIAppConfig):
         return (init_settings,)
 
 
+class _ConfigFileFragment(DefaultInvokeAIAppConfig):
+    """Type-check partial settings; validate the remote policy only after the effective config is assembled."""
+
+    @model_validator(mode="after")
+    def validate_remote_worker_policy(self) -> "InvokeAIAppConfig":
+        return self
+
+
 def migrate_v3_config_dict(config_dict: dict[str, Any]) -> dict[str, Any]:
     """Migrate a v3 config dictionary to a v4.0.0.
 
@@ -681,11 +771,13 @@ def migrate_v4_0_2_to_4_0_3_config_dict(config_dict: dict[str, Any]) -> dict[str
     return parsed_config_dict
 
 
-def load_and_migrate_config(config_path: Path) -> DefaultInvokeAIAppConfig:
+def load_and_migrate_config(config_path: Path, *, defer_remote_policy: bool = False) -> DefaultInvokeAIAppConfig:
     """Load and migrate a config file to the latest version, without applying environment overrides.
 
     Args:
         config_path: Path to the config file.
+        defer_remote_policy: Read persisted settings for a merge or edit without validating an inactive policy.
+            The effective enabled runtime policy must be validated before use.
 
     Returns:
         An instance of `InvokeAIAppConfig` with the loaded and migrated settings.
@@ -714,7 +806,8 @@ def load_and_migrate_config(config_path: Path) -> DefaultInvokeAIAppConfig:
         shutil.copy(config_path, config_path.with_suffix(".yaml.bak"))
 
     try:
-        config = DefaultInvokeAIAppConfig.model_validate(loaded_config_dict)
+        config_type = _ConfigFileFragment if defer_remote_policy else DefaultInvokeAIAppConfig
+        config = config_type.model_validate(loaded_config_dict)
         assert config.schema_version == CONFIG_SCHEMA_VERSION, (
             f"Invalid schema version, expected {CONFIG_SCHEMA_VERSION}: {config.schema_version}"
         )
@@ -807,7 +900,8 @@ def load_config_from_root(root: Path, config_file: Optional[Path] = None) -> Inv
     path = config.config_file_path
     if config_file is None and not path.exists():
         return config
-    config.update_config(load_and_migrate_config(path), clobber=False)
+    defer_remote_policy = "remote_workers_enabled" in config.model_fields_set and not config.remote_workers_enabled
+    config.update_config(load_and_migrate_config(path, defer_remote_policy=defer_remote_policy), clobber=False)
     return config
 
 
@@ -909,7 +1003,8 @@ def get_config() -> InvokeAIAppConfig:
             p.chmod(dest_mode)
 
     if config.config_file_path.exists():
-        config_from_file = load_and_migrate_config(config.config_file_path)
+        defer_remote_policy = "remote_workers_enabled" in env_fields_set and not config.remote_workers_enabled
+        config_from_file = load_and_migrate_config(config.config_file_path, defer_remote_policy=defer_remote_policy)
         _state_multiuser_in_config_file(config.config_file_path, config_from_file.multiuser)
         # Clobbering here will overwrite any settings that were set via environment variables
         config.update_config(config_from_file, clobber=False)

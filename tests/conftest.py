@@ -63,6 +63,15 @@ from tests.fixtures.database import (  # noqa: F401
 )
 from tests.fixtures.model_offload import offload_race  # noqa: F401
 from tests.fixtures.races import lost_races  # noqa: F401
+
+# Register opt-in Remote Workers fixtures at the test root so mixed file selections can resolve them.
+from tests.fixtures.remote_workers import (  # noqa: F401
+    remote_receiver_job_registry,
+    remote_scheduler_services,
+    remote_scheduler_wait_idle,
+    remote_sender_transfer_registry,
+    remote_transfer_enabled,
+)
 from tests.fixtures.sqlite_database import create_mock_sqlite_database  # noqa: F401
 from tests.test_nodes import TestEventService
 

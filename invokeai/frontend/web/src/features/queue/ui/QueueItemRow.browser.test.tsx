@@ -2,6 +2,7 @@
 import type { QueueItemReadModel } from '@features/queue/core/types';
 
 import { ChakraProvider } from '@chakra-ui/react';
+import { setServerRemoteWorkersEnabled } from '@features/identity/data/api';
 import { buildQueueItemOrigin } from '@features/queue/data/events';
 import { createMenuPartLoader, MenuActionItem } from '@platform/ui/Menu';
 import { system } from '@theme/system';
@@ -75,6 +76,7 @@ beforeEach(() => {
 afterEach(async () => {
   await act(() => root.unmount());
   host.remove();
+  setServerRemoteWorkersEnabled(undefined);
 });
 
 const render = async (ui: QueueUiAdapter, ...queueItems: QueueItemReadModel[]) => {
@@ -153,7 +155,10 @@ describe('QueueItemRow', () => {
 
   it('lets a waiting workflow-call parent be canceled from its own row', async () => {
     commands.cancelItem.mockClear();
-    await render(adapter(), item({ id: 11, status: 'waiting' }));
+    await render(
+      adapter(),
+      item({ id: 11, status: 'waiting', device: null, startedAt: '2026-06-27T00:00:01Z', hydration: 'full' })
+    );
 
     const cancel = host.querySelector<HTMLButtonElement>('button[aria-label="widgets.queue.cancelItem"]')!;
 
@@ -165,6 +170,53 @@ describe('QueueItemRow', () => {
     );
     await act(() => cancel.click());
     expect(commands.cancelItem).toHaveBeenCalledWith(11);
+  });
+
+  it('distinguishes fresh and requeued remote waits from an ambiguous status event', async () => {
+    await render(
+      adapter(),
+      item({ id: 21, status: 'waiting', device: null, startedAt: null, hydration: 'summary' }),
+      item({
+        id: 22,
+        status: 'waiting',
+        device: 'remote:Remote',
+        startedAt: '2026-06-27T00:00:01Z',
+        hydration: 'full',
+      }),
+      item({ id: 23, status: 'waiting', device: null, startedAt: '2026-06-27T00:00:01Z' })
+    );
+
+    const rows = [...host.querySelectorAll<HTMLElement>('[role="listitem"]')];
+    expect(rows).toHaveLength(3);
+    for (const row of rows.slice(0, 2)) {
+      expect(row.textContent).toContain('widgets.queue.waitingForWorker');
+      expect(row.textContent).not.toContain('widgets.queue.waitingOnCall');
+      expect(row.querySelector('[role="img"]')?.getAttribute('aria-label')).toBe(
+        'widgets.queue.waitingForRemoteWorker'
+      );
+    }
+    expect(rows[2]?.querySelector('[role="img"]')?.getAttribute('aria-label')).toBe('widgets.queue.waiting');
+  });
+
+  it('preserves native waiting labels before hydration when Remote Workers is disabled', async () => {
+    setServerRemoteWorkersEnabled(false);
+    await render(
+      adapter(),
+      item({ id: 31, status: 'waiting' }),
+      item({ id: 32, status: 'waiting', device: null, startedAt: '2026-06-27T00:00:01Z', hydration: 'full' }),
+      item({ id: 33, status: 'waiting', device: 'remote:Remote', startedAt: '2026-06-27T00:00:01Z', hydration: 'full' })
+    );
+    const rows = [...host.querySelectorAll<HTMLElement>('[role="listitem"]')];
+    expect(rows).toHaveLength(3);
+    for (const row of rows.slice(0, 2)) {
+      expect(row.textContent).toContain('widgets.queue.waitingOnCall');
+      expect(row.querySelector('[role="img"]')?.getAttribute('aria-label')).toBe(
+        'widgets.queue.waitingOnCalledWorkflow'
+      );
+    }
+    expect(rows[2]?.querySelector('[role="img"]')?.getAttribute('aria-label')).toBe(
+      'widgets.queue.waitingForRemoteWorker'
+    );
   });
 
   it('offers retry on a failed root item and reports the retried id', async () => {

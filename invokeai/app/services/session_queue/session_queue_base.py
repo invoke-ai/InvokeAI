@@ -127,8 +127,13 @@ class SessionQueueBase(ABC):
         pass
 
     @abstractmethod
+    def get_admission_backlog_count(self, queue_id: str) -> int:
+        """Count work occupying queue admission capacity, excluding active execution and history."""
+        pass
+
+    @abstractmethod
     def is_full(self, queue_id: str) -> IsFullResult:
-        """Checks if the queue is empty"""
+        """Check the native queue record limit, or admission capacity when remote execution is enabled."""
         pass
 
     @abstractmethod
@@ -309,6 +314,31 @@ class SessionQueueBase(ABC):
         If owner_id is provided, only returns items for that user. If limit is provided, returns only the first
         `limit` ids of that order. total_count is the number of ids in item_ids, which equals the number of
         matching items only when no limit is given."""
+        pass
+
+    @abstractmethod
+    def get_root_queue_item_ids(
+        self, queue_id: str, user_id: str, statuses: tuple[QUEUE_ITEM_STATUS, ...]
+    ) -> list[int]:
+        """List user-owned root items eligible for additional queue execution lanes."""
+        pass
+
+    @abstractmethod
+    def transition_queue_item_if_status(
+        self,
+        item_id: int,
+        status: QUEUE_ITEM_STATUS,
+        expected_statuses: tuple[QUEUE_ITEM_STATUS, ...],
+        device: Optional[str] = None,
+        queue_item: Optional[SessionQueueItem] = None,
+        *,
+        error_type: Optional[str] = None,
+        error_message: Optional[str] = None,
+        error_traceback: Optional[str] = None,
+        require_unstarted: bool = False,
+        expected_status_sequence: int | None = None,
+    ) -> Optional[SessionQueueItem]:
+        """Atomically transition from an allowed status and optional status sequence."""
         pass
 
     @abstractmethod

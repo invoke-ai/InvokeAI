@@ -11,7 +11,8 @@
     "MODEL INSTALL": "Modellinstallation",
     "MULTIUSER": "Mehrbenutzerbetrieb",
     "IMAGE INDEX": "Bildindex",
-    "EXTERNAL PROVIDERS": "Externe Anbieter"
+    "EXTERNAL PROVIDERS": "Externe Anbieter",
+    "REMOTE WORKERS": "Remote Workers"
   },
   "descriptions": {
     "host": "IP-Adresse, an die der Server gebunden wird. Verwenden Sie `0.0.0.0`, um ihn im lokalen Netzwerk verfügbar zu machen.",
@@ -120,6 +121,14 @@
     "external_gemini_base_url": "Abweichende Basis-URL für die Bildgenerierung mit Gemini.",
     "external_openai_base_url": "Abweichende Basis-URL für die Bildgenerierung mit OpenAI.",
     "external_seedream_api_key": "API-Schlüssel für die Bildgenerierung mit Seedream.",
-    "external_seedream_base_url": "Abweichende Basis-URL für die Bildgenerierung mit Seedream."
+    "external_seedream_base_url": "Abweichende Basis-URL für die Bildgenerierung mit Seedream.",
+    "remote_workers_enabled": "Aktiviert Remote Workers auf dieser Instanz. Standardmäßig deaktiviert; unabhängig von Authentifizierung und Zielrichtlinie.",
+    "remote_worker_auto_transfer_enabled": "Erlaubt automatische Modellübertragungen zu und von dieser Instanz. Erfordert remote_workers_enabled. Standardmäßig deaktiviert.",
+    "remote_worker_security_mode": "Restricted erfordert eine explizite Allowlist. Trusted LAN erlaubt private LAN-Worker bei leerer Allowlist; nur in vertrauenswürdigen Installationen aktivieren.",
+    "remote_worker_allowed_urls": "Exakte vom Administrator genehmigte Worker-Basis-URLs. Eine leere Liste sperrt in restricted alle Ziele und erlaubt in trusted_lan geeignete LAN-Ziele.",
+    "remote_worker_hostname_addresses": "Explizite IP-Adressbindungen für genehmigte Worker-Hostnamen.",
+    "remote_worker_max_concurrent_lanes": "Maximale Anzahl paralleler Remote-Ausführungsspuren auf dieser primären Instanz.",
+    "remote_worker_allowed_transfer_hosts": "Genehmigte primäre Hosts für eingehende temporäre Modellübertragungen. Eine leere Liste sperrt Übertragungen in restricted; Trusted LAN erlaubt geeignete private Hosts.",
+    "remote_worker_model_transfer_host": "Vom Administrator festgelegter angekündigter Modellübertragungshost; leer verwendet automatische IPv4-Routenauswahl."
   }
 }

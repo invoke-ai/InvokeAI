@@ -326,6 +326,194 @@ def test_save_falls_back_to_a_sidecar_when_embedding_fails(
 
 
 @pytest.mark.ffmpeg
+@pytest.mark.parametrize(
+    "key,strict_provenance",
+    [
+        ("invokeai_graph", True),
+        ("invokeai_workflow", True),
+        ("invokeai_metadata", True),
+        ("invokeai_graph", False),
+        ("invokeai_workflow", False),
+    ],
+)
+@pytest.mark.parametrize("failure", [None, "remux", "verification"])
+def test_conflicting_embedded_provenance_must_be_replaced_before_publication(
+    storage: DiskVideoFileStorage,
+    real_source: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    key,
+    strict_provenance,
+    failure,
+):
+    import json
+    import shutil
+
+    from invokeai.app.invocations.remote_worker.early_dispatch import AUTOMATIC_REMOTE_WORKER_NODE_TYPE
+    from invokeai.app.util.mp4_metadata import Mp4MetadataError, write_mp4_tags
+    from invokeai.app.util.remote_worker_privacy import portable_media_provenance
+
+    if key == "invokeai_metadata":
+        # An old worker-side input name must not survive a successful primary save.
+        previous = json.dumps({"first_frame": {"image_name": "worker.png"}})
+        clean = json.dumps({"first_frame": {"image_name": "primary.png"}})
+    else:
+        helper = {"id": "dispatch", "type": AUTOMATIC_REMOTE_WORKER_NODE_TYPE, "remote_url": "http://private.test"}
+        ordinary = {"id": "output", "type": "ordinary"}
+        nodes = {"dispatch": helper, "output": ordinary} if key == "invokeai_graph" else [helper, ordinary]
+        previous = json.dumps({"nodes": nodes, "edges": []})
+        clean = portable_media_provenance(previous)
+    assert clean is not None and clean != previous
+    tagged = tmp_path / "tagged.mp4"
+    write_mp4_tags(real_source, tagged, {key: previous})
+    original = tagged.read_bytes()
+    destination = storage.get_path(VIDEO_NAME)
+    published_during_remux = []
+
+    def observe_write(src, dst, tags):
+        published_during_remux.append(destination.exists())
+        assert not destination.exists(), "video with conflicting tags was published before remux"
+        if failure == "remux":
+            raise Mp4MetadataError("simulated remux failure")
+        if failure == "verification":
+            shutil.copyfile(src, dst)  # A nominal success that leaves the old tags intact.
+            return
+        write_mp4_tags(src, dst, tags)
+
+    monkeypatch.setattr("invokeai.app.services.video_files.video_files_disk.write_mp4_tags", observe_write)
+    kwargs = {key.removeprefix("invokeai_"): clean, "strict_provenance": strict_provenance}
+    if failure is not None:
+        with pytest.raises(VideoFileSaveException):
+            storage.save(source_path=tagged, video_name=VIDEO_NAME, move_source=False, **kwargs)
+        assert _all_files(destination.parent) == []
+    else:
+        storage.save(source_path=tagged, video_name=VIDEO_NAME, move_source=False, **kwargs)
+        assert read_mp4_tags(destination, keys=[key]) == {key: clean}
+        assert _sidecars(storage) == []
+        assert not list(destination.parent.glob(".embed_*.mp4"))
+    assert published_during_remux == [False]
+    assert tagged.read_bytes() == original
+
+
+@pytest.mark.ffmpeg
+@pytest.mark.parametrize("unreadable_stage", ["source", "replacement"])
+def test_strict_import_never_publishes_incompletely_inspected_tags(
+    storage, real_source, tmp_path, monkeypatch, unreadable_stage
+):
+    from invokeai.app.util.mp4_metadata import write_mp4_tags
+
+    tagged = tmp_path / "tagged.mp4"
+    # A permissive read of the oversized graph returns {}, just like a clean video.
+    oversized = '{"private": "' + "x" * 100 + '"}'
+    write_mp4_tags(real_source, tagged, {"invokeai_graph": oversized if unreadable_stage == "source" else "{}"})
+    monkeypatch.setattr("invokeai.app.util.mp4_metadata.MAX_TAG_BYTES", 32)
+    destination = storage.get_path(VIDEO_NAME)
+    if unreadable_stage == "replacement":
+
+        def incomplete_replacement(src, dst, tags):
+            assert not destination.exists()
+            write_mp4_tags(src, dst, {"invokeai_graph": oversized})
+            assert read_mp4_tags(dst, keys=["invokeai_graph"]) == {}
+
+        monkeypatch.setattr("invokeai.app.services.video_files.video_files_disk.write_mp4_tags", incomplete_replacement)
+    else:
+        assert read_mp4_tags(tagged, keys=["invokeai_graph"]) == {}
+
+    original = tagged.read_bytes()
+    with pytest.raises(VideoFileSaveException):
+        storage.save(source_path=tagged, video_name=VIDEO_NAME, move_source=False, strict_provenance=True)
+    assert tagged.read_bytes() == original
+    assert _all_files(destination.parent) == []
+
+
+@pytest.mark.ffmpeg
+def test_native_conflicting_metadata_retains_upstream_sidecar_fallback(storage, real_source, tmp_path, monkeypatch):
+    from invokeai.app.util.mp4_metadata import Mp4MetadataError, write_mp4_tags
+
+    tagged = tmp_path / "tagged.mp4"
+    previous = '{"seed": 7}'
+    desired = '{"seed": 8}'
+    write_mp4_tags(real_source, tagged, {"invokeai_metadata": previous})
+    original = tagged.read_bytes()
+    destination = storage.get_path(VIDEO_NAME)
+
+    def broken_write(src, dst, tags):
+        # Unlike remote import, native save follows the original direct publication path.
+        assert src == destination and destination.exists()
+        raise Mp4MetadataError("simulated remux failure")
+
+    monkeypatch.setattr("invokeai.app.services.video_files.video_files_disk.write_mp4_tags", broken_write)
+
+    storage.save(source_path=tagged, video_name=VIDEO_NAME, metadata=desired)
+
+    assert destination.read_bytes() == original
+    assert len(_sidecars(storage)) == 1
+    assert not list(destination.parent.glob(".embed_*.mp4"))
+
+
+@pytest.mark.ffmpeg
+def test_matching_embedded_tags_allow_sidecar_for_missing_tags(storage, real_source, tmp_path, monkeypatch):
+    from invokeai.app.util.mp4_metadata import Mp4MetadataError, write_mp4_tags
+
+    tagged = tmp_path / "tagged.mp4"
+    metadata = '{"seed": 7}'
+    graph = '{"nodes": {}, "edges": []}'
+    write_mp4_tags(real_source, tagged, {"invokeai_metadata": metadata})
+    original = tagged.read_bytes()
+    monkeypatch.setattr(
+        "invokeai.app.services.video_files.video_files_disk.write_mp4_tags",
+        MagicMock(side_effect=Mp4MetadataError("simulated remux failure")),
+    )
+
+    storage.save(source_path=tagged, video_name=VIDEO_NAME, metadata=metadata, graph=graph)
+
+    assert storage.get_path(VIDEO_NAME).read_bytes() == original
+    assert storage.get_graph(VIDEO_NAME) == graph
+    assert len(_sidecars(storage)) == 1
+
+
+@pytest.mark.ffmpeg
+def test_native_transient_metadata_read_retains_sidecar_fallback(storage, real_source, monkeypatch):
+    from invokeai.app.util.mp4_metadata import Mp4MetadataError
+
+    original = real_source.read_bytes()
+    inspected = read_mp4_tags(real_source, strict=True)
+    assert not inspected.keys() & {"invokeai_metadata", "invokeai_graph", "invokeai_workflow"}
+
+    def read_once(path, **kwargs):
+        if inspect.call_count == 1:
+            raise OSError("transient read failure")
+        return read_mp4_tags(path, **kwargs)
+
+    inspect = MagicMock(side_effect=read_once)
+    monkeypatch.setattr("invokeai.app.services.video_files.video_files_disk.read_mp4_tags", inspect)
+    monkeypatch.setattr(
+        "invokeai.app.services.video_files.video_files_disk.write_mp4_tags",
+        MagicMock(side_effect=Mp4MetadataError("simulated remux failure")),
+    )
+
+    storage.save(source_path=real_source, video_name=VIDEO_NAME, metadata='{"seed": 8}', move_source=False)
+
+    assert inspect.call_count == 2
+    assert inspect.call_args.kwargs["strict"] is True
+    assert storage.get_path(VIDEO_NAME).read_bytes() == original
+    assert len(_sidecars(storage)) == 1
+    assert real_source.read_bytes() == original
+
+
+def test_unreadable_source_provenance_cannot_be_published(storage, tmp_path, monkeypatch):
+    source = _make_source(tmp_path)
+    monkeypatch.setattr(
+        "invokeai.app.services.video_files.video_files_disk.read_mp4_tags",
+        MagicMock(side_effect=OSError("read failed")),
+    )
+    with pytest.raises(VideoFileSaveException):
+        storage.save(source_path=source, video_name=VIDEO_NAME, move_source=False)
+    assert source.exists()
+    assert _all_files(storage.get_path(VIDEO_NAME).parent) == []
+
+
+@pytest.mark.ffmpeg
 def test_legacy_sidecar_is_still_read_for_an_untagged_video(storage: DiskVideoFileStorage, real_source: Path):
     storage.save(source_path=real_source, video_name=VIDEO_NAME)
     sidecar_dir = storage.get_path(VIDEO_NAME).parent / "sidecars"

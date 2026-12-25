@@ -21,6 +21,7 @@ from invokeai.app.services.video_files.video_files_common import (
 )
 from invokeai.app.services.video_records.video_records_common import VideoRecordNotFoundException
 from invokeai.app.util.mp4_metadata import read_mp4_tags, write_mp4_tags
+from invokeai.app.util.remote_worker_privacy import portable_media_provenance
 from invokeai.app.util.thumbnails import make_thumbnail
 from invokeai.app.util.video_thumbnails import extract_representative_video_frame, get_video_thumbnail_name
 from invokeai.backend.util.logging import InvokeAILogger
@@ -75,33 +76,67 @@ class DiskVideoFileStorage(VideoFileStorageBase):
         move_source: bool = True,
         duration: Optional[float] = None,
         fps: Optional[float] = None,
+        *,
+        strict_provenance: bool = False,
     ) -> None:
         logger = InvokeAILogger.get_logger()
+        stage_path: Optional[Path] = None
         try:
             self.__validate_storage_folders()
             video_path = self.get_path(video_name, video_subfolder=video_subfolder)
             video_path.parent.mkdir(parents=True, exist_ok=True)
-
-            if move_source:
-                # Move if the source is on the same filesystem; otherwise copy then unlink.
-                try:
-                    shutil.move(str(source_path), str(video_path))
-                except Exception:
-                    shutil.copy2(str(source_path), str(video_path))
-                    try:
-                        Path(source_path).unlink(missing_ok=True)
-                    except Exception:
-                        pass
-            else:
-                shutil.copy2(str(source_path), str(video_path))
-            logger.info(f"Video file written: {video_path}")
 
             tags = {
                 key: value
                 for key, value in ((METADATA_KEY, metadata), (WORKFLOW_KEY, workflow), (GRAPH_KEY, graph))
                 if value is not None
             }
-            embedded = self.__embed_tags(video_path, tags)
+            if any(portable_media_provenance(tags.get(key)) != tags.get(key) for key in (GRAPH_KEY, WORKFLOW_KEY)):
+                raise ValueError("Private Remote Worker provenance must not be saved")
+
+            # Inspect the caller-owned source before publication. Native media without private
+            # provenance uses the original storage path and best-effort metadata embedding.
+            # Foreign results and legacy files with private tags must instead stay staged
+            # until replacement succeeds, even if Remote Workers is currently disabled.
+            existing = None
+            if not strict_provenance:
+                try:
+                    existing = read_mp4_tags(source_path, keys=EMBEDDED_METADATA_KEYS)
+                except OSError:
+                    # Retry a transient source read before deciding whether native best-effort
+                    # embedding is safe. Unknown provenance must never be published on failure.
+                    existing = read_mp4_tags(source_path, keys=EMBEDDED_METADATA_KEYS, strict=True)
+                strict_provenance = any(
+                    portable_media_provenance(existing.get(key)) != existing.get(key)
+                    for key in (GRAPH_KEY, WORKFLOW_KEY)
+                )
+            destination = video_path
+            if strict_provenance:
+                fd, stage_name = tempfile.mkstemp(prefix=_EMBED_TEMP_PREFIX, suffix=".mp4", dir=video_path.parent)
+                stage_path = Path(stage_name)
+                os.close(fd)
+                destination = stage_path
+            if move_source:
+                # Move if the source is on the same filesystem; otherwise copy then unlink.
+                try:
+                    shutil.move(str(source_path), str(destination))
+                except Exception:
+                    shutil.copy2(str(source_path), str(destination))
+                    try:
+                        Path(source_path).unlink(missing_ok=True)
+                    except Exception:
+                        pass
+            else:
+                shutil.copy2(str(source_path), str(destination))
+
+            if stage_path is not None:
+                # Verify the actual staged bytes, not a prior read of the source.
+                existing = read_mp4_tags(stage_path, keys=EMBEDDED_METADATA_KEYS, strict=True)
+            assert existing is not None
+            embedded = self.__embed_tags(destination, tags, existing, strict_provenance=strict_provenance)
+            if stage_path is not None:
+                os.replace(stage_path, video_path)
+            logger.info(f"Video file written: {video_path}")
 
             thumbnail_name = get_video_thumbnail_name(video_name)
             thumbnail_path = self.get_path(thumbnail_name, thumbnail=True, video_subfolder=video_subfolder)
@@ -152,6 +187,9 @@ class DiskVideoFileStorage(VideoFileStorageBase):
             except Exception as cleanup_err:
                 logger.error(f"Failed to clean up partially saved files for {video_name}: {cleanup_err}")
             raise VideoFileSaveException from e
+        finally:
+            if stage_path is not None:
+                stage_path.unlink(missing_ok=True)
 
     def delete(self, video_name: str, video_subfolder: str = "") -> None:
         token = self.stage_delete(video_name, video_subfolder)
@@ -315,27 +353,35 @@ class DiskVideoFileStorage(VideoFileStorageBase):
     def get_graph(self, video_name: str, video_subfolder: str = "") -> Optional[str]:
         return self.__read_embedded_or_sidecar(video_name, GRAPH_KEY, video_subfolder)
 
-    def __embed_tags(self, video_path: Path, tags: dict[str, str]) -> bool:
-        """Make ``video_path``'s keyed metadata carry exactly ``tags`` — the record being saved, which
-        may be empty. False (and a warning) on any failure, leaving the original file untouched so the
-        caller can fall back to a sidecar."""
+    def __embed_tags(
+        self, video_path: Path, tags: dict[str, str], existing: dict[str, str], *, strict_provenance: bool
+    ) -> bool:
+        """Replace keyed metadata, preserving native fallback unless foreign provenance must be removed."""
         logger = InvokeAILogger.get_logger()
         tmp_path: Optional[Path] = None
+        # A stale embedded tag would override the corrected record on download or recall.
+        requires_rewrite = strict_provenance and any(tags.get(key) != value for key, value in existing.items())
         try:
             # A file that already carries exactly this record (a re-uploaded InvokeAI download, or an
             # untagged file saved without one) needs no rewrite. A file carrying a key the record lacks
             # — an upload whose embedded workflow failed validation — is rewritten so the rejected value
             # cannot be read back as the record.
-            if read_mp4_tags(video_path, keys=EMBEDDED_METADATA_KEYS) == tags:
+            if existing == tags:
                 return True
             # Same directory, so the final os.replace is an atomic rename and never a cross-device copy.
             fd, tmp_name = tempfile.mkstemp(prefix=_EMBED_TEMP_PREFIX, suffix=".mp4", dir=video_path.parent)
             os.close(fd)
             tmp_path = Path(tmp_name)
             write_mp4_tags(video_path, tmp_path, tags)
+            if strict_provenance and read_mp4_tags(tmp_path, keys=EMBEDDED_METADATA_KEYS, strict=True) != tags:
+                raise ValueError("Could not verify replacement of conflicting video provenance")
             os.replace(tmp_path, video_path)
             return True
         except Exception as e:
+            if requires_rewrite:
+                # A sidecar cannot hide the original MP4 tags from a download or from the
+                # embedded-first reader. Leave the source staged and let save roll back.
+                raise VideoFileSaveException("Cannot safely publish video provenance") from e
             logger.warning(f"Could not embed metadata in {video_path.name}; writing a sidecar instead: {e}")
             return False
         finally:

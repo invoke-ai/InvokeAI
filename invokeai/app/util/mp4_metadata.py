@@ -34,6 +34,8 @@ MAX_TAG_BYTES = 8 * 1024 * 1024
 # ``keys`` is a table of short names; a hostile count or name length is refused, not read.
 _MAX_KEYS = 4096
 _MAX_KEY_NAME_BYTES = 1024
+# Bound strict walks of metadata containers, including duplicate/unknown boxes.
+_MAX_METADATA_BOXES = 4096
 # A real file has a dozen top-level boxes at most, and ``moov`` precedes every fragment in a
 # fragmented file, so a raw upload padded with tiny top-level boxes is given up on rather than
 # walked. Children of ``moov`` are bounded by ``moov``'s own size.
@@ -49,15 +51,18 @@ _FFMETADATA_HEADER = ";FFMETADATA1\n"
 
 
 class Mp4MetadataError(RuntimeError):
-    """The MP4 could not be rewritten with the requested tags."""
+    """The MP4 metadata could not be inspected or rewritten safely."""
 
 
-def iter_boxes(fh: BinaryIO, start: int, end: int, max_boxes: Optional[int] = None) -> Iterator[tuple[bytes, int, int]]:
+def iter_boxes(
+    fh: BinaryIO, start: int, end: int, max_boxes: Optional[int] = None, *, strict: bool = False
+) -> Iterator[tuple[bytes, int, int]]:
     """Yield ``(type, payload_start, payload_end)`` for each box in ``[start, end)``.
 
     Stops silently at the first structurally impossible box (size smaller than its own
     header, or one that overruns ``end``), which is how a truncated or non-MP4 file reads as
     "no tags" rather than raising. ``max_boxes`` stops the walk after that many boxes.
+    Strict walks reject incomplete inspection instead of returning a partial result.
     """
     position = start
     seen = 0
@@ -66,6 +71,8 @@ def iter_boxes(fh: BinaryIO, start: int, end: int, max_boxes: Optional[int] = No
         fh.seek(position)
         header = fh.read(8)
         if len(header) < 8:
+            if strict:
+                raise Mp4MetadataError("Truncated MP4 box header")
             return
         size = int.from_bytes(header[:4], "big")
         box_type = header[4:8]
@@ -73,6 +80,8 @@ def iter_boxes(fh: BinaryIO, start: int, end: int, max_boxes: Optional[int] = No
         if size == 1:
             extended = fh.read(8)
             if len(extended) < 8:
+                if strict:
+                    raise Mp4MetadataError("Truncated extended MP4 box header")
                 return
             size = int.from_bytes(extended, "big")
             header_size = 16
@@ -80,18 +89,27 @@ def iter_boxes(fh: BinaryIO, start: int, end: int, max_boxes: Optional[int] = No
             # "Extends to end of file" — legal only for the last top-level box.
             size = end - position
         if size < header_size or position + size > end:
+            if strict:
+                raise Mp4MetadataError("Invalid MP4 box size")
             return
         yield box_type, position + header_size, position + size
         position += size
+    if strict and position != end:
+        raise Mp4MetadataError("Incomplete MP4 box walk")
 
 
 def find_box(
-    fh: BinaryIO, start: int, end: int, box_type: bytes, max_boxes: Optional[int] = None
+    fh: BinaryIO, start: int, end: int, box_type: bytes, max_boxes: Optional[int] = None, *, strict: bool = False
 ) -> Optional[tuple[int, int]]:
-    for found_type, payload_start, payload_end in iter_boxes(fh, start, end, max_boxes):
+    result = None
+    for found_type, payload_start, payload_end in iter_boxes(fh, start, end, max_boxes, strict=strict):
         if found_type == box_type:
-            return payload_start, payload_end
-    return None
+            if not strict:
+                return payload_start, payload_end
+            if result is not None:
+                raise Mp4MetadataError("Ambiguous MP4 metadata box")
+            result = (payload_start, payload_end)
+    return result
 
 
 def read_mp4_movie_duration(path: Path) -> Optional[float]:
@@ -143,83 +161,140 @@ def _meta_payload_start(fh: BinaryIO, start: int, end: int) -> int:
     return start + 4
 
 
-def _read_keys(fh: BinaryIO, start: int, end: int) -> dict[int, str]:
+def _read_keys(fh: BinaryIO, start: int, end: int, *, strict: bool = False) -> dict[int, str]:
     """The ``keys`` table: 1-based index → key name, ``mdta`` namespace only."""
     if start + 8 > end:
+        if strict:
+            raise Mp4MetadataError("Truncated MP4 metadata keys")
         return {}
     fh.seek(start)
     _version_flags, count = struct.unpack(">II", fh.read(8))
     if count > _MAX_KEYS:
+        if strict:
+            raise Mp4MetadataError("MP4 metadata key count exceeds inspection limit")
         return {}
     keys: dict[int, str] = {}
     position = start + 8
     for index in range(1, count + 1):
         if position + 8 > end:
+            if strict:
+                raise Mp4MetadataError("Truncated MP4 metadata key")
             break
         fh.seek(position)
         size, namespace = struct.unpack(">I4s", fh.read(8))
         if size < 8 or position + size > end:
+            if strict:
+                raise Mp4MetadataError("Invalid MP4 metadata key size")
             break
         if namespace == b"mdta" and size - 8 <= _MAX_KEY_NAME_BYTES:
             name = fh.read(size - 8)
             try:
                 keys[index] = name.decode("utf-8")
             except UnicodeDecodeError:
-                pass
+                if strict:
+                    raise Mp4MetadataError("Invalid UTF-8 MP4 metadata key") from None
+        elif strict:
+            raise Mp4MetadataError("Unsupported or oversized MP4 metadata key")
         position += size
+    if strict and position != end:
+        raise Mp4MetadataError("Incomplete MP4 metadata key table")
     return keys
 
 
-def _read_utf8_data(fh: BinaryIO, start: int, end: int) -> Optional[str]:
+def _read_utf8_data(fh: BinaryIO, start: int, end: int, *, strict: bool = False) -> Optional[str]:
     """The first UTF-8 ``data`` atom of an ``ilst`` item, or None."""
-    for box_type, payload_start, payload_end in iter_boxes(fh, start, end):
+    result = None
+    for box_type, payload_start, payload_end in iter_boxes(
+        fh, start, end, _MAX_METADATA_BOXES if strict else None, strict=strict
+    ):
         if box_type != b"data" or payload_end - payload_start < 8:
+            if strict:
+                raise Mp4MetadataError("Invalid MP4 metadata value box")
             continue
         fh.seek(payload_start)
         type_indicator, _locale = struct.unpack(">II", fh.read(8))
         if type_indicator != _UTF8_TYPE_INDICATOR:
+            if strict:
+                raise Mp4MetadataError("Unsupported MP4 metadata value encoding")
             continue
         length = payload_end - payload_start - 8
         if length > MAX_TAG_BYTES:
+            if strict:
+                raise Mp4MetadataError("MP4 metadata value exceeds inspection limit")
             return None
+        data = fh.read(length)
+        if strict and len(data) != length:
+            raise Mp4MetadataError("Truncated MP4 metadata value")
         try:
-            return fh.read(length).decode("utf-8")
+            value = data.decode("utf-8")
         except UnicodeDecodeError:
+            if strict:
+                raise Mp4MetadataError("Invalid UTF-8 MP4 metadata value") from None
             return None
-    return None
+        if not strict:
+            return value
+        if result is not None:
+            raise Mp4MetadataError("Ambiguous MP4 metadata value")
+        result = value
+    if strict and result is None:
+        raise Mp4MetadataError("Missing MP4 metadata value")
+    return result
 
 
-def read_mp4_tags(path: Path, keys: Optional[Collection[str]] = None) -> dict[str, str]:
+def read_mp4_tags(path: Path, keys: Optional[Collection[str]] = None, *, strict: bool = False) -> dict[str, str]:
     """Return the file's ``mdta`` keyed metadata as ``{key: value}`` for UTF-8 values.
 
-    ``keys`` restricts the result (and the bytes read) to the named tags. A file that is not
-    an MP4, has no keyed metadata, or is truncated yields ``{}``; only I/O errors propagate.
+    ``keys`` restricts the result (and the bytes read) to the named tags. By default a file
+    without readable keyed metadata yields ``{}``; only I/O errors propagate. Strict mode
+    raises Mp4MetadataError for incomplete or ambiguous inspection of the keyed metadata
+    layout, including a missing movie box, rather than treating unreadable tags as absent.
     """
     wanted = set(keys) if keys is not None else None
     result: dict[str, str] = {}
     with open(path, "rb") as fh:
         fh.seek(0, 2)
         file_size = fh.tell()
-        moov = find_box(fh, 0, file_size, b"moov", max_boxes=_MAX_TOP_LEVEL_BOXES)
+        moov = find_box(fh, 0, file_size, b"moov", max_boxes=_MAX_TOP_LEVEL_BOXES, strict=strict)
         if moov is None:
+            if strict:
+                raise Mp4MetadataError("Missing MP4 movie box")
             return result
-        udta = find_box(fh, *moov, b"udta")
+        limit = _MAX_METADATA_BOXES if strict else None
+        if strict and find_box(fh, *moov, b"meta", limit, strict=True) is not None:
+            raise Mp4MetadataError("Unsupported MP4 metadata layout")
+        udta = find_box(fh, *moov, b"udta", limit, strict=strict)
         if udta is None:
             return result
-        meta = find_box(fh, *udta, b"meta")
+        meta = find_box(fh, *udta, b"meta", limit, strict=strict)
         if meta is None:
             return result
         meta_start = _meta_payload_start(fh, *meta)
-        keys_box = find_box(fh, meta_start, meta[1], b"keys")
-        ilst = find_box(fh, meta_start, meta[1], b"ilst")
+        keys_box = find_box(fh, meta_start, meta[1], b"keys", limit, strict=strict)
+        ilst = find_box(fh, meta_start, meta[1], b"ilst", limit, strict=strict)
         if keys_box is None or ilst is None:
+            if strict:
+                # Standard non-keyed (mdir) metadata, e.g. an encoder tag, has no
+                # mdta key table. Do not confuse it with an incomplete keyed layout.
+                hdlr = find_box(fh, meta_start, meta[1], b"hdlr", limit, strict=True)
+                handler = None
+                if hdlr is not None and hdlr[1] - hdlr[0] >= 12:
+                    fh.seek(hdlr[0] + 8)
+                    handler = fh.read(4)
+                if keys_box is not None or handler != b"mdir":
+                    raise Mp4MetadataError("Incomplete MP4 keyed metadata layout")
             return result
-        names = _read_keys(fh, *keys_box)
-        for item_type, item_start, item_end in iter_boxes(fh, *ilst):
+        names = _read_keys(fh, *keys_box, strict=strict)
+        for item_type, item_start, item_end in iter_boxes(fh, *ilst, limit, strict=strict):
             name = names.get(int.from_bytes(item_type, "big"))
-            if name is None or (wanted is not None and name not in wanted):
+            if name is None:
+                if strict:
+                    raise Mp4MetadataError("Unknown MP4 metadata key index")
                 continue
-            value = _read_utf8_data(fh, item_start, item_end)
+            if wanted is not None and name not in wanted:
+                continue
+            if strict and name in result:
+                raise Mp4MetadataError("Duplicate MP4 metadata tag")
+            value = _read_utf8_data(fh, item_start, item_end, strict=strict)
             if value is not None:
                 result[name] = value
     return result

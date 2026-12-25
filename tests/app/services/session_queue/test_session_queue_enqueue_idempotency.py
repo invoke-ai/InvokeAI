@@ -495,3 +495,322 @@ def test_enqueued_items_carry_their_project(session_queue: SessionQueue, mock_in
     items = session_queue.list_all_queue_items("default")
     assert sorted(item.project_id for item in items if item.project_id is not None) == ["project-1", "project-1"]
     assert [item.project_id for item in items].count(None) == 2
+
+
+@pytest.mark.parametrize("accepted_before_loss", [True, False])
+def test_remote_enqueue_recovers_lost_response(
+    session_queue: SessionQueue,
+    monkeypatch: pytest.MonkeyPatch,
+    accepted_before_loss: bool,
+) -> None:
+    import json
+    from io import BytesIO
+    from urllib.error import HTTPError
+    from urllib.parse import parse_qs, urlsplit
+
+    from invokeai.app.invocations.remote_worker.remote_client import (
+        RemoteConfig,
+        RemoteInvokeClient,
+        RemoteInvokeError,
+    )
+
+    client = RemoteInvokeClient(RemoteConfig(base_url="http://worker.test", user_id="user-1"))
+
+    enqueue_payloads: list[dict[str, Any]] = []
+    queue_id = "default"
+    user_id = "user-1"
+
+    def request_raw(
+        method: str,
+        path: str,
+        body: Any = None,
+        **kwargs: Any,
+    ) -> bytes:
+        url = urlsplit(path)
+
+        if method == "GET" and url.path == "/api/v1/auth/status":
+            return b'{"multiuser_enabled": false}'
+
+        if method == "GET" and url.path.endswith("/enqueue_batch/receipt"):
+            key = parse_qs(url.query)["idempotency_key"][0]
+            receipt = session_queue.get_enqueue_receipt(queue_id, key, user_id)
+            if receipt is None:
+                raise HTTPError(
+                    path,
+                    404,
+                    "Not Found",
+                    {},
+                    BytesIO(b'{"detail":"Enqueue receipt not found"}'),
+                )
+            return receipt.model_dump_json().encode("utf-8")
+
+        if method == "POST" and url.path.endswith("/enqueue_batch"):
+            payload = json.loads(body)
+            enqueue_payloads.append(payload)
+            first_request = len(enqueue_payloads) == 1
+
+            if first_request and not accepted_before_loss:
+                raise RemoteInvokeError("Simulated lost HTTP request")
+
+            batch = Batch.model_validate(payload["batch"])
+            result = asyncio.run(
+                session_queue.enqueue_batch(
+                    queue_id,
+                    batch,
+                    payload.get("prepend", False),
+                    user_id,
+                )
+            )
+
+            if first_request:
+                raise RemoteInvokeError("Simulated lost HTTP response")
+
+            return result.model_dump_json().encode("utf-8")
+
+        if method == "POST" and url.path.endswith("/enqueue_batch/acknowledge"):
+            payload = json.loads(body)
+            session_queue.acknowledge_enqueue(queue_id, payload["idempotency_key"], user_id)
+            return b""
+
+        raise AssertionError(f"Unexpected HTTP request: {method} {path}")
+
+    monkeypatch.setattr(client, "_request_raw", request_raw)
+
+    graph = _batch(runs=1).graph.model_dump(mode="json")
+
+    item_id = client.enqueue_graph(graph, queue_id=queue_id)
+
+    items = session_queue.list_all_queue_items(queue_id)
+
+    assert len(items) == 1
+    assert items[0].item_id == item_id
+
+    key = enqueue_payloads[0]["batch"]["idempotency_key"]
+    assert key
+
+    receipt = session_queue.get_enqueue_receipt(queue_id, key, user_id)
+    assert receipt is not None
+    assert receipt.item_ids == [item_id]
+
+    assert all(payload == enqueue_payloads[0] for payload in enqueue_payloads)
+
+
+def test_remote_client_acknowledgement_releases_receipt_allowance(
+    session_queue: SessionQueue,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import json
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from invokeai.app.invocations.remote_worker import worker_pool
+    from invokeai.app.invocations.remote_worker.remote_client import (
+        RemoteConfig,
+        RemoteInvokeClient,
+        RemoteInvokeError,
+    )
+
+    monkeypatch.setattr(
+        session_queue_default,
+        "MAX_UNACKNOWLEDGED_ENQUEUE_RECEIPTS_PER_OWNER",
+        1,
+    )
+
+    key = "remote-worker:test-attempt"
+    queue_id = "default"
+    user_id = "user-1"
+
+    first = asyncio.run(
+        session_queue.enqueue_batch(
+            queue_id,
+            _batch(idempotency_key=key, runs=1),
+            False,
+            user_id,
+        )
+    )
+
+    with pytest.raises(EnqueueReceiptLimitError):
+        asyncio.run(
+            session_queue.enqueue_batch(
+                queue_id,
+                _batch(idempotency_key="second", runs=1),
+                False,
+                user_id,
+            )
+        )
+
+    client = RemoteInvokeClient(RemoteConfig(base_url="http://worker.test", user_id=user_id))
+
+    attempts = 0
+
+    def request_raw(method, path, body=None, **kwargs):
+        nonlocal attempts
+        if method == "GET" and path == "/api/v1/auth/status":
+            return b'{"multiuser_enabled": false}'
+
+        assert method == "POST"
+        assert path == "/api/v1/queue/default/enqueue_batch/acknowledge"
+
+        payload = json.loads(body)
+        assert payload == {"idempotency_key": key}
+
+        attempts += 1
+
+        if attempts <= 2:
+            raise RemoteInvokeError("Temporary acknowledgement failure")
+
+        session_queue.acknowledge_enqueue(
+            queue_id,
+            payload["idempotency_key"],
+            user_id,
+        )
+        return b""
+
+    monkeypatch.setattr(client, "_request_raw", request_raw)
+
+    monkeypatch.setattr(worker_pool.time, "sleep", lambda *_: None)
+
+    worker_pool._acknowledge_remote_enqueue(
+        SimpleNamespace(logger=Mock()),
+        client,
+        worker_pool.WorkerSpec("http://worker.test", "Worker", 1),
+        first.item_ids[0],
+        key,
+    )
+
+    assert attempts == 3
+
+    second = asyncio.run(
+        session_queue.enqueue_batch(
+            queue_id,
+            _batch(idempotency_key="second", runs=1),
+            False,
+            user_id,
+        )
+    )
+
+    assert second.enqueued == 1
+    assert second.item_ids != first.item_ids
+
+    receipt = session_queue.get_enqueue_receipt(queue_id, key, user_id)
+    assert receipt is not None
+    assert receipt.item_ids == first.item_ids
+
+
+@pytest.mark.parametrize("accepted_during_reconciliation", [True, False])
+def test_remote_enqueue_delayed_admission_after_cancellation(
+    session_queue: SessionQueue,
+    monkeypatch: pytest.MonkeyPatch,
+    accepted_during_reconciliation: bool,
+) -> None:
+    import json
+    from io import BytesIO
+    from urllib.error import HTTPError
+    from urllib.parse import parse_qs, urlsplit
+
+    from invokeai.app.invocations.remote_worker.remote_client import (
+        RemoteConfig,
+        RemoteEnqueueUncertainError,
+        RemoteInvokeClient,
+        RemoteInvokeError,
+    )
+
+    queue_id = "default"
+    user_id = "user-1"
+    key = "remote-worker:delayed-admission"
+
+    client = RemoteInvokeClient(RemoteConfig(base_url="http://worker.test", user_id=user_id))
+
+    submissions = []
+    receipt_lookups = 0
+    canceled = False
+
+    def accept_original_submission():
+        assert len(submissions) == 1
+        payload = submissions[0]
+
+        return asyncio.run(
+            session_queue.enqueue_batch(
+                queue_id,
+                Batch.model_validate(payload["batch"]),
+                payload.get("prepend", False),
+                user_id,
+            )
+        )
+
+    def request_raw(method, path, body=None, **kwargs):
+        nonlocal receipt_lookups, canceled
+
+        url = urlsplit(path)
+
+        if method == "GET" and url.path == "/api/v1/auth/status":
+            return b'{"multiuser_enabled": false}'
+
+        if method == "POST" and url.path.endswith("/enqueue_batch"):
+            submissions.append(json.loads(body))
+            assert len(submissions) == 1, "Unexpected submission replay"
+            canceled = True
+            raise RemoteInvokeError("Original submission response lost")
+
+        if method == "GET" and url.path.endswith("/enqueue_batch/receipt"):
+            receipt_lookups += 1
+
+            assert parse_qs(url.query)["idempotency_key"] == [key]
+
+            if accepted_during_reconciliation and receipt_lookups == 3:
+                accept_original_submission()
+
+            receipt = session_queue.get_enqueue_receipt(queue_id, key, user_id)
+
+            if receipt is None:
+                raise HTTPError(
+                    path,
+                    404,
+                    "Not Found",
+                    {},
+                    BytesIO(b'{"detail":"Enqueue receipt not found"}'),
+                )
+
+            return receipt.model_dump_json().encode("utf-8")
+
+        raise AssertionError(f"Unexpected request: {method} {path}")
+
+    monkeypatch.setattr(client, "_request_raw", request_raw)
+
+    graph = _batch(runs=1).graph.model_dump(mode="json")
+
+    if accepted_during_reconciliation:
+        item_id = client.enqueue_graph(
+            graph,
+            queue_id=queue_id,
+            idempotency_key=key,
+            is_canceled=lambda: canceled,
+        )
+    else:
+        with pytest.raises(RemoteEnqueueUncertainError) as error:
+            client.enqueue_graph(
+                graph,
+                queue_id=queue_id,
+                idempotency_key=key,
+                is_canceled=lambda: canceled,
+            )
+
+        assert key in str(error.value)
+        assert not session_queue.list_all_queue_items(queue_id)
+
+        # The original transaction may still commit after the
+        # primary has exhausted its reconciliation attempts.
+        result = accept_original_submission()
+        item_id = result.item_ids[0]
+
+    assert canceled
+    assert len(submissions) == 1
+    assert receipt_lookups == 3
+
+    items = session_queue.list_all_queue_items(queue_id)
+    assert len(items) == 1
+    assert items[0].item_id == item_id
+
+    receipt = session_queue.get_enqueue_receipt(queue_id, key, user_id)
+    assert receipt is not None
+    assert receipt.item_ids == [item_id]

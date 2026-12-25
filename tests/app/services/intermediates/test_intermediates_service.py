@@ -1105,6 +1105,93 @@ def test_browser_hold_protects_unsaved_and_undo_references(invoker: Invoker, ser
     assert available.impact.delete_images == 1
 
 
+@pytest.mark.parametrize("remote", [False, True], ids=["local", "remote"])
+def test_canvas_candidates_follow_native_hold_promotion_and_cleanup(
+    invoker: Invoker, service: IntermediatesService, remote: bool
+) -> None:
+    from types import SimpleNamespace
+
+    from invokeai.app.invocations.remote_worker.remote_media import save_local_image
+    from invokeai.app.services.intermediates.intermediates_common import IntermediatesBrowserHoldRequest
+    from invokeai.app.services.names.names_default import SimpleNameService
+    from invokeai.app.services.shared.graph import Graph, GraphExecutionState
+    from invokeai.app.services.shared.invocation_context import ImagesInterface
+    from invokeai.app.services.urls.urls_default import LocalUrlService
+    from tests.test_nodes import AnyTypeTestInvocation
+
+    services = invoker.services
+    services.names = SimpleNameService()
+    services.urls = LocalUrlService()
+
+    def save(*, canvas: bool):
+        graph = Graph()
+        graph.add_node(AnyTypeTestInvocation(id="canvas_output", value=42, is_intermediate=canvas))
+        session = GraphExecutionState(graph=graph)
+        node = session.next()
+        assert node is not None
+        # Simulate a settled render: the browser hold, not an active queue item, protects its candidate.
+        item = SimpleNamespace(
+            user_id=ALICE.user_id,
+            project_id=None,
+            session_id=None,
+            session=session,
+            workflow=None,
+            root_item_id=None,
+            _workflow_json_loaded=False,
+            _workflow_json_snapshot=None,
+        )
+        with Image.new("RGB", (8, 8)) as image:
+            if remote:
+                dto = save_local_image(
+                    services=services,
+                    queue_item=item,
+                    invocation=node,
+                    image=image,
+                    metadata=None,
+                    board_id="",
+                    result_destination="canvas" if canvas else "gallery",
+                    source_node_id="canvas_output",
+                )
+            else:
+                dto = ImagesInterface(services, SimpleNamespace(queue_item=item, invocation=node), MagicMock()).save(
+                    image
+                )
+        assert dto.is_intermediate is canvas
+        assert services.image_records.get(dto.image_name).is_intermediate is canvas
+        # End the recency grace without sleeping, just as the other cleanup tests do.
+        with sqlite_cursor_of(services.session_queue) as cursor:
+            cursor.execute(
+                "UPDATE images SET created_at = '2020-01-01 00:00:00.000' WHERE image_name = ?;",
+                (dto.image_name,),
+            )
+        return dto.image_name
+
+    discarded = save(canvas=True)
+    promoted = save(canvas=True)
+    gallery = save(canvas=False)
+    paths = {name: Path(services.images.get_path(name)) for name in (discarded, promoted, gallery)}
+    thumbnails = {name: Path(services.images.get_path(name, thumbnail=True)) for name in paths}
+    assert len(paths) == 3
+    assert all(path.exists() for path in (*paths.values(), *thumbnails.values()))
+
+    service.replace_browser_hold(ALICE, "canvas-tab", IntermediatesBrowserHoldRequest(images=[discarded, promoted]))
+    held = service.create_preview(IntermediatesPreviewRequest(mode="safe", scope=_owner("alice")), ALICE)
+    assert held.impact.keep_active_images == 2
+    assert held.impact.delete_images == 0
+
+    services.images.update(promoted, ImageRecordChanges(is_intermediate=False, image_category=ImageCategory.GENERAL))
+    service.release_browser_hold(ALICE, "canvas-tab")
+    preview, operation = _run(service, ALICE, _owner("alice"))
+    assert preview.impact.delete_images == 1
+    assert operation.status == "completed"
+    assert operation.progress.deleted_images == 1
+    assert not _exists(invoker, discarded)
+    assert not paths[discarded].exists() and not thumbnails[discarded].exists()
+    for name in (promoted, gallery):
+        assert services.image_records.get(name).is_intermediate is False
+        assert paths[name].exists() and thumbnails[name].exists()
+
+
 def test_one_account_cannot_fill_the_cleanup_queue(
     invoker: Invoker, service: IntermediatesService, monkeypatch: pytest.MonkeyPatch
 ) -> None:

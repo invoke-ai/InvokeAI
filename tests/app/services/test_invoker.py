@@ -287,3 +287,29 @@ def test_a_worker_still_in_its_node_after_the_stop_keeps_a_new_processor_from_st
     restarted = DefaultSessionProcessor(session_runner=restarted_runner)
     _start_invoker(restarted, []).stop()
     assert [w.thread is not None and not w.thread.is_alive() for w in restarted._workers] == [True]
+
+
+def test_remote_pools_stop_before_supporting_services() -> None:
+    calls: list[str] = []
+
+    class Service:
+        def __init__(self, name: str) -> None:
+            self.name = name
+
+        def stop(self, invoker: Invoker) -> None:
+            calls.append(self.name)
+
+    class QueueService(Service):
+        def stop_remote_worker_pools(self) -> None:
+            calls.append("remote_worker_pools")
+
+    names = inspect.signature(InvocationServices).parameters
+    services = InvocationServices(
+        **{name: QueueService(name) if name == "session_queue" else Service(name) for name in names}
+    )
+
+    invoker = Invoker(services)
+    invoker.stop()
+
+    assert calls[:2] == ["session_processor", "remote_worker_pools"]
+    assert sorted(calls[2:]) == sorted(name for name in names if name != "session_processor")

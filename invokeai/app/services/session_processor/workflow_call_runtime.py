@@ -76,8 +76,9 @@ class WorkflowCallCoordinator:
         workflow_inputs: dict[str, Any] | None = None,
         dependency_id: str | None = None,
     ) -> SessionQueueItem:
-        queue_status = self._session_runner._services.session_queue.get_queue_status(queue_item.queue_id)
-        remaining_queue_capacity = self._session_runner._services.configuration.max_queue_size - queue_status.pending
+        services = self._session_runner._services
+        backlog = services.session_queue.get_admission_backlog_count(queue_item.queue_id)
+        remaining_queue_capacity = services.configuration.max_queue_size - backlog
         if remaining_queue_capacity <= 0:
             raise ValueError("call_saved_workflow exceeds remaining queue capacity for child workflow executions")
 

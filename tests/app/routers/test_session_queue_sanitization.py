@@ -422,6 +422,18 @@ def test_sanitize_queue_item_summary_for_different_user(sample_session_queue_ite
     assert result.parent_item_id is None
 
 
+@pytest.mark.parametrize("summary", [False, True])
+@pytest.mark.parametrize("viewer,is_admin", [("different_user", False), ("user_123", False), ("admin", True)])
+def test_remote_device_label_is_private(sample_session_queue_item, summary, viewer, is_admin):
+    item = sample_session_queue_item.model_copy(update={"device": "remote:Alice private LAN"})
+    if summary:
+        item = SessionQueueItemSummary(**item.model_dump())
+    visible = sanitize_queue_item_for_user(item, current_user_id=viewer, is_admin=is_admin)
+    expected = "remote:Remote" if viewer == "different_user" else "remote:Alice private LAN"
+    assert visible.device == expected
+    assert item.device == "remote:Alice private LAN"
+
+
 def test_summary_and_full_item_redact_shared_fields_identically(sample_session_queue_item: SessionQueueItem) -> None:
     """The list summary and the full item are two projections of the same row.
 

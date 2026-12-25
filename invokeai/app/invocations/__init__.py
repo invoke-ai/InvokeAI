@@ -24,6 +24,18 @@ from types import ModuleType
 from invokeai.app.invocations._legacy_module_compatibility import LEGACY_MODULE_MAP
 from invokeai.backend.util.module_discovery import discover_modules
 
+# These modules implement the optional Remote Workers runtime; none declares an invocation.
+# Keep the dispatch node registered even when the feature is disabled so persisted graphs remain readable.
+_REMOTE_RUNTIME_MODULES = {
+    f"{__name__}.remote_worker.credential_vault",
+    f"{__name__}.remote_worker.diffusers_transfer",
+    f"{__name__}.remote_worker.model_transfer",
+    f"{__name__}.remote_worker.model_transfer_state",
+    f"{__name__}.remote_worker.remote_client",
+    f"{__name__}.remote_worker.remote_media",
+    f"{__name__}.remote_worker.worker_pool",
+}
+
 
 def load_all_modules() -> dict[str, ModuleType]:
     """Import every node module in this package, registering the invocations it declares.
@@ -36,6 +48,6 @@ def load_all_modules() -> dict[str, ModuleType]:
         for name in discover_modules(
             Path(__file__).parent,
             f"{__name__}.",
-            excluded_modules=LEGACY_MODULE_MAP,
+            excluded_modules=set(LEGACY_MODULE_MAP) | _REMOTE_RUNTIME_MODULES,
         )
     }

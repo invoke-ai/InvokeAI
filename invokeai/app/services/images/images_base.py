@@ -62,8 +62,14 @@ class ImageServiceABC(ABC):
         project_id: Optional[str] = None,
         resolved_inputs: Optional[str] = None,
         created_at: Optional[datetime] = None,
+        *,
+        authorize_board: bool = False,
     ) -> ImageDTO:
-        """Creates an image, storing its metadata and optional per-image resolved-input Graph JSON."""
+        """Creates an image, storing its metadata and optional per-image resolved-input Graph JSON.
+
+        `authorize_board` makes the record and board association one authorized database write;
+        only a deleted destination is allowed to fall back to no board.
+        """
         pass
 
     @abstractmethod

@@ -458,6 +458,34 @@ def test_saving_generation_settings_preserves_the_authentication_choice_in_yaml(
     assert load_config_from_root(tmp_path).multiuser is file_choice
 
 
+def test_native_runtime_config_update_preserves_disabled_remote_policy(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    mock_invoker: Invoker,
+    client: TestClient,
+) -> None:
+    config_path = tmp_path / "invokeai.yaml"
+    settings = {
+        "schema_version": "4.0.3",
+        "remote_workers_enabled": True,
+        "remote_worker_allowed_urls": ["https://worker.example"],
+        "remote_worker_model_transfer_host": "http://primary.example",
+        "multiuser": False,
+    }
+    config_path.write_text(yaml.safe_dump(settings))
+    monkeypatch.setenv("INVOKEAI_REMOTE_WORKERS_ENABLED", "false")
+    runtime_config = load_config_from_root(tmp_path)
+    monkeypatch.setattr(mock_invoker.services, "configuration", runtime_config)
+    monkeypatch.setattr(app_info, "get_config", lambda: runtime_config)
+    monkeypatch.setattr("invokeai.app.api.auth_dependencies.ApiDependencies", MockApiDependencies(mock_invoker))
+
+    response = client.patch("/api/v1/app/runtime_config", json={"max_queue_history": 12})
+
+    assert response.status_code == 200
+    assert response.json()["config"]["remote_workers_enabled"] is False
+    assert yaml.safe_load(config_path.read_text()) == {**settings, "max_queue_history": 12}
+
+
 def test_update_runtime_config_rejects_invalid_generation_device(
     monkeypatch: Any, mock_invoker: Invoker, client: TestClient
 ) -> None:
@@ -574,10 +602,10 @@ def test_update_runtime_config_reads_and_writes_yaml_under_config_lock(
     original_load_and_migrate_config = app_info.load_and_migrate_config
     original_write_file = app_info.InvokeAIAppConfig.write_file
 
-    def load_and_migrate_config_with_lock_assertion(config_path: Path) -> Any:
+    def load_and_migrate_config_with_lock_assertion(config_path: Path, **kwargs: Any) -> Any:
         assert tracking_lock.is_locked
         tracking_lock.load_seen = True
-        return original_load_and_migrate_config(config_path)
+        return original_load_and_migrate_config(config_path, **kwargs)
 
     def write_file_with_lock_assertion(
         config: app_info.InvokeAIAppConfig, dest_path: Path, as_example: bool = False

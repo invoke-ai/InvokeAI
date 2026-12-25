@@ -483,6 +483,18 @@
     }
   },
   "widgets": {
+    "remoteWorkers": {
+      "workers": {
+        "saveError": "Worker-Adressen konnten nicht gespeichert werden. Prüfen Sie die Adressen und Administratorberechtigungen und versuchen Sie es erneut.",
+        "invalidAddresses": "Geben Sie gültige HTTP- oder HTTPS-Basis-URLs ohne Zugangsdaten, Abfrageparameter oder Fragmente ein.",
+        "addressSaveUnavailable": "Die Remote-Worker-Einstellungen sind nicht verfügbar oder Adressen werden bereits gespeichert.",
+        "addressSaveCancelled": "Das Speichern der Worker-Adressen wurde abgebrochen.",
+        "precedingSaveFailed": "Die vorherigen Einstellungen konnten nicht gespeichert werden. Versuchen Sie die Adressänderung erneut."
+      },
+      "errors": {
+        "settingsSaveFailed": "Remote-Worker-Einstellungen konnten nicht gespeichert werden. Prüfen Sie die Einstellungen und versuchen Sie es erneut."
+      }
+    },
     "properties": {
       "groups": {
         "settings": "Einstellungen",

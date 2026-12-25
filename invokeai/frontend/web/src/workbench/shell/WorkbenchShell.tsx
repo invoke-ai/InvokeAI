@@ -11,6 +11,7 @@ import {
 import { restrictToWindowEdges } from '@dnd-kit/modifiers';
 import { sortableKeyboardCoordinates } from '@dnd-kit/sortable';
 import { GalleryDragCursor, GalleryDragScope } from '@features/gallery/utility';
+import { remoteWorkersAvailabilityStore } from '@features/queue';
 import { useMountEffect } from '@platform/react/useMountEffect';
 import { useWorkbenchFocus } from '@workbench/focusRegions';
 import { WidgetIcon } from '@workbench/iconResolver';
@@ -87,6 +88,8 @@ export const WorkbenchShell = () => {
     (manifest: Parameters<typeof resolveWidgetLabel>[0]) => resolveWidgetLabel(manifest, t),
     [t]
   );
+  // Filter the displayed placements, not the saved project layout. Unknown is hidden until the server opts in.
+  const remoteWorkersAvailable = remoteWorkersAvailabilityStore.useSelector((state) => state.status === 'enabled');
   const leftRegionViewModel = useMemo(
     () =>
       createWidgetRegionViewModelFromState({
@@ -94,10 +97,12 @@ export const WorkbenchShell = () => {
         region: 'left',
         regionState: leftRegion,
         widgetInstances: placementProject.widgetInstances,
-        widgets: getWidgetsForRegion('left'),
+        widgets: getWidgetsForRegion('left').filter(
+          (widget) => remoteWorkersAvailable || widget.manifest.id !== 'remote-workers'
+        ),
         getWidgetLabel,
       }),
-    [floatingPlacements, getWidgetLabel, leftRegion, placementProject.widgetInstances]
+    [floatingPlacements, getWidgetLabel, leftRegion, placementProject.widgetInstances, remoteWorkersAvailable]
   );
   const rightRegionViewModel = useMemo(
     () =>
@@ -106,10 +111,12 @@ export const WorkbenchShell = () => {
         region: 'right',
         regionState: rightRegion,
         widgetInstances: placementProject.widgetInstances,
-        widgets: getWidgetsForRegion('right'),
+        widgets: getWidgetsForRegion('right').filter(
+          (widget) => remoteWorkersAvailable || widget.manifest.id !== 'remote-workers'
+        ),
         getWidgetLabel,
       }),
-    [floatingPlacements, getWidgetLabel, placementProject.widgetInstances, rightRegion]
+    [floatingPlacements, getWidgetLabel, placementProject.widgetInstances, remoteWorkersAvailable, rightRegion]
   );
   const leftMenuItems = useMemo(() => getWidgetRegionItems(leftRegionViewModel), [leftRegionViewModel]);
   const rightMenuItems = useMemo(() => getWidgetRegionItems(rightRegionViewModel), [rightRegionViewModel]);
