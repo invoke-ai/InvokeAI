@@ -153,6 +153,21 @@ class ZImageFunControl(FunControl):
         the refiner projections (2.0's are all zero). Anything that is not one of the published layouts is refused by
         name rather than loaded into a control that would run and produce noise.
         """
+        return cls._assigned(sd, attention_head_dim, read_values=True).to(dtype=dtype).eval()
+
+    @classmethod
+    def check_layout(cls, sd: Mapping[str, torch.Tensor]) -> None:
+        """Raise what ``from_state_dict`` would for a checkpoint that is not a published layout, from names and shapes.
+
+        Model identification reads only the safetensors header, so the refiner projections have no values to tell 2.0
+        from 2.1. The two share keys and shapes, so the file is held to the 2.1 build, which a 2.0 file matches.
+        """
+        cls._assigned(sd, Z_IMAGE_ATTENTION_HEAD_DIM, read_values=False)
+
+    @classmethod
+    def _assigned(
+        cls, sd: Mapping[str, torch.Tensor], attention_head_dim: int, *, read_values: bool
+    ) -> "ZImageFunControl":
         weight = sd.get(_EMBEDDER_WEIGHT)
         if weight is None or weight.dim() != 2:
             raise ValueError(f"Not a Z-Image Fun-ControlNet checkpoint: `{_EMBEDDER_WEIGHT}` is missing.")
@@ -161,11 +176,14 @@ class ZImageFunControl(FunControl):
             raise ValueError(
                 f"A {hidden_size}-wide control cannot be split into {attention_head_dim}-wide attention heads."
             )
-        variant = _variant_of(sd, in_features)
+        variant = _variant_of(sd, in_features, read_values=read_values)
         if variant.refiner_chain == "main":
             sd = {key: tensor for key, tensor in sd.items() if not key.startswith("control_noise_refiner.")}
 
-        with accelerate.init_empty_weights():
+        # `init_empty_weights` patches `nn.Module` for the whole process, so only the loader, which builds under
+        # `MODEL_LOAD_LOCK`, may use it. Identification takes no lock and can run beside a generation; the device
+        # context affects this thread alone.
+        with accelerate.init_empty_weights() if read_values else torch.device("meta"):
             control = cls(variant, hidden_size=hidden_size, num_attention_heads=hidden_size // attention_head_dim)
         missing, unexpected = control.load_state_dict(dict(sd), strict=False, assign=True)
         if missing or unexpected:
@@ -173,7 +191,7 @@ class ZImageFunControl(FunControl):
                 f"This checkpoint does not match the Z-Image Fun-ControlNet {variant.name} layout: "
                 f"missing {sorted(missing)[:5]}, unexpected {sorted(unexpected)[:5]}."
             )
-        return control.to(dtype=dtype).eval()
+        return control
 
     @property
     def hidden_size(self) -> int:
@@ -297,7 +315,7 @@ def _beside_the_caption(carry: list[torch.Tensor], unified: torch.Tensor) -> tor
     return torch.cat([carried, unified[:, carried.shape[1] :].to(carried.dtype)], dim=1)
 
 
-def _variant_of(sd: Mapping[str, torch.Tensor], in_features: int) -> ZImageFunControlVariant:
+def _variant_of(sd: Mapping[str, torch.Tensor], in_features: int, *, read_values: bool) -> ZImageFunControlVariant:
     num_blocks = 1 + max(
         (int(parts[1]) for key in sd if (parts := key.split("."))[0] == "control_layers" and parts[1].isdigit()),
         default=-1,
@@ -307,6 +325,8 @@ def _variant_of(sd: Mapping[str, torch.Tensor], in_features: int) -> ZImageFunCo
         refiner = "absent"
     elif len(projections) < len(_REFINER_PROJECTIONS):
         refiner = "incomplete"
+    elif not read_values:
+        refiner = "trained"
     else:
         refiner = "trained" if any(bool(tensor.any()) for tensor in projections) else "untrained"
     variant = _LAYOUTS.get((in_features, num_blocks, refiner))
