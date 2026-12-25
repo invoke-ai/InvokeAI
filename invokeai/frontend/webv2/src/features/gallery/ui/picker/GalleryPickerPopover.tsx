@@ -33,6 +33,9 @@ export interface GalleryPickerPopoverProps {
   ids?: { trigger: string };
   /** The dialog's accessible name, e.g. "Choose image". */
   label: string;
+  /** Opens and closes it from elsewhere, such as a menu item; absent, its trigger does. */
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
   /**
    * The board and view each opening starts at, read once per opening: a host showing one item opens where that item
    * lives. Absent, the picker opens at the Gallery widget's board and view.
@@ -51,15 +54,19 @@ export const GalleryPickerPopover = ({
   children,
   ids,
   label,
+  open,
   openingScope,
   selection = SINGLE_SELECTION,
+  onOpenChange,
   onPick,
 }: GalleryPickerPopoverProps) => {
-  const [isOpen, setIsOpen] = useState(false);
+  const [ownOpen, setOwnOpen] = useState(false);
+  const isOpen = open ?? ownOpen;
+  const setIsOpen = onOpenChange ?? setOwnOpen;
   const searchInputRef = useRef<HTMLInputElement>(null);
 
-  const handleOpenChange = useCallback(({ open }: { open: boolean }) => setIsOpen(open), []);
-  const close = useCallback(() => setIsOpen(false), []);
+  const handleOpenChange = useCallback((details: { open: boolean }) => setIsOpen(details.open), [setIsOpen]);
+  const close = useCallback(() => setIsOpen(false), [setIsOpen]);
   // Null until the lazy view has mounted; the view then focuses the field itself.
   const getInitialFocusEl = useCallback(() => searchInputRef.current, []);
 

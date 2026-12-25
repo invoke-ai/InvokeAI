@@ -4,7 +4,7 @@ import type { VideoReferenceItem, VideoWidgetValues } from '@features/video/core
 
 import { ChakraProvider } from '@chakra-ui/react';
 import { DndContext } from '@dnd-kit/core';
-import { VideoUiProvider } from '@features/video/ui/VideoUiContext';
+import { type VideoUiAdapter, VideoUiProvider } from '@features/video/ui/VideoUiContext';
 import { ApiError } from '@platform/transport/http';
 import { system } from '@theme/system';
 import { createInstance } from 'i18next';
@@ -66,19 +66,27 @@ afterEach(() => {
   container.remove();
 });
 
-const uploadImage = async (): Promise<void> => {
+const uploadImage = async ({
+  done = () => expect(reportError).toHaveBeenCalledTimes(1),
+  onChange = (_update: unknown, _target?: unknown): unknown => undefined,
+  ui = adapter as VideoUiAdapter,
+}: {
+  done?: () => void;
+  onChange?: (update: unknown, target?: unknown) => unknown;
+  ui?: VideoUiAdapter;
+} = {}): Promise<void> => {
   act(() => {
     root.render(
       <I18nextProvider i18n={i18n}>
         <ChakraProvider value={system}>
-          <VideoUiProvider adapter={adapter}>
+          <VideoUiProvider adapter={ui}>
             <DndContext>
               <VideoReferenceListField
                 maxImages={9}
                 maxVideos={3}
                 references={NO_REFERENCES}
                 targetArea={null}
-                onChange={() => undefined}
+                onChange={onChange}
               />
             </DndContext>
           </VideoUiProvider>
@@ -100,7 +108,7 @@ const uploadImage = async (): Promise<void> => {
   await act(async () => {
     Object.defineProperty(imageInput!, 'files', { configurable: true, value: transfer.files });
     imageInput!.dispatchEvent(new Event('change', { bubbles: true }));
-    await vi.waitFor(() => expect(reportError).toHaveBeenCalledTimes(1));
+    await vi.waitFor(done);
   });
 };
 
@@ -122,5 +130,24 @@ describe('an upload the board refuses', () => {
     expect(refreshBoardDestinations).toHaveBeenCalledTimes(refreshes);
     expect(touchGalleryImages).not.toHaveBeenCalled();
     expect(reportError).toHaveBeenCalledWith(error.message);
+  });
+});
+
+describe('an upload for a region', () => {
+  it('lands where it was started, and says so when that target is gone by the time it finishes', async () => {
+    galleryMocks.upload.mockResolvedValue({ height: 1, imageName: 'up.png', width: 1 });
+    const started = { patchValues: () => false, readValues: () => ({}) };
+    const pinTarget = vi.fn(() => started);
+    const onChange = vi.fn((_update: unknown, _target?: unknown) => false);
+
+    await uploadImage({
+      done: () => expect(onChange).toHaveBeenCalled(),
+      onChange,
+      ui: { ...adapter, pinTarget } as VideoUiAdapter,
+    });
+
+    expect(pinTarget).toHaveBeenCalledOnce();
+    expect(onChange).toHaveBeenCalledWith(expect.any(Function), started);
+    await vi.waitFor(() => expect(container.textContent).toContain('widgets.video.referenceTargetGone'));
   });
 });

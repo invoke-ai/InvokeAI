@@ -17,16 +17,21 @@ import {
   getVideoWidgetValidationReasons,
   normalizeVideoWidgetValues,
   syncVideoWidgetValuesWithModels,
+  type VideoRegionBinding,
+  VideoRegionBindingContext,
 } from '@features/video';
 import { captureAccountScope, isAccountScopeCurrent } from '@platform/state/accountLifecycle';
+import { createExternalStoreCore, type ExternalStoreCore } from '@platform/state/externalStoreCore';
 import { claimVideoInvoke, getCachedAutoBoardId } from '@workbench/invocationPreparation';
 import { findWorkflowKeepingProjectWhole } from '@workbench/projects/projectHalves';
 import { getProjectWidgetValues, getResolvedProjectWidgetValues } from '@workbench/widgetState';
 import { useActiveProjectId, useActiveProjectSelector, useWorkbenchInternalStore } from '@workbench/WorkbenchContext';
-import { useDeferredValue, useMemo } from 'react';
+import { useDeferredValue, useMemo, useState } from 'react';
 
 // The walk covers every workflow item and the port asks on each store notification: walk each collection once.
 const blockingWorkflows = new WeakMap<object, string | null>();
+
+type PanelBinding = { binding: VideoRegionBinding | null; projectId: string | null };
 
 /** The active project's sequence, bound to that project so a late write never lands in the next one. */
 export const SequenceUiAdapterProvider = ({ children }: { children: ReactNode }) => {
@@ -92,12 +97,15 @@ export const SequenceUiAdapterProvider = ({ children }: { children: ReactNode })
     [projectId, store]
   );
 
-  const generationPort = useSequenceGenerationPort(projectId);
+  const [bindings] = useState(() => createExternalStoreCore<PanelBinding>({ binding: null, projectId: null }));
+  const generationPort = useSequenceGenerationPort(projectId, bindings);
 
   return (
     <SequenceProjectProvider value={port}>
       <SequenceRenderProvider value={renderPort}>
-        <SequenceGenerationProvider value={generationPort}>{children}</SequenceGenerationProvider>
+        <SequenceGenerationProvider value={generationPort}>
+          <VideoRegionBindingContext value={bindings}>{children}</VideoRegionBindingContext>
+        </SequenceGenerationProvider>
       </SequenceRenderProvider>
     </SequenceProjectProvider>
   );
@@ -179,7 +187,10 @@ const createRunProgress = (store: WorkbenchInternalStore, projectId: string): Se
 };
 
 /** Region runs read the Video panel's values and queue through the same reducer path as its Invoke. */
-const useSequenceGenerationPort = (projectId: string): SequenceGenerationPort => {
+const useSequenceGenerationPort = (
+  projectId: string,
+  bindings: ExternalStoreCore<PanelBinding>
+): SequenceGenerationPort => {
   const store = useWorkbenchInternalStore();
   // Deferred: each keystroke in the Video panel re-renders every region's Generate, which typing need not wait for.
   const rawVideoValues = useDeferredValue(
@@ -215,8 +226,15 @@ const useSequenceGenerationPort = (projectId: string): SequenceGenerationPort =>
       return synced?.model ? synced : null;
     };
     return {
+      // A timeline closing after another project's opened leaves that one's binding alone.
+      bindPanel: (binding) => {
+        if (binding || bindings.getSnapshot().projectId === projectId) {
+          bindings.setSnapshot({ binding, projectId });
+        }
+      },
       ...runs,
       claimInvoke: claimVideoInvoke,
+      models,
       pending,
       readVideoValues: () => {
         const project = store.queries.getProject(projectId);
@@ -232,5 +250,5 @@ const useSequenceGenerationPort = (projectId: string): SequenceGenerationPort =>
       validate: (candidate) => getVideoWidgetValidationReasons(candidate, models),
       videoValues: toPortValues(rawVideoValues),
     };
-  }, [models, pending, projectId, rawVideoValues, runs, store]);
+  }, [bindings, models, pending, projectId, rawVideoValues, runs, store]);
 };

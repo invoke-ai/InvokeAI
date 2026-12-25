@@ -1,5 +1,4 @@
 import type { ModelConfig } from '@features/models';
-import type { VideoWidgetValues } from '@features/video';
 import type { Project } from '@workbench/projectContracts';
 import type { WorkbenchInternalStore } from '@workbench/workbenchStore';
 
@@ -7,8 +6,16 @@ import { ChakraProvider } from '@chakra-ui/react';
 import { GenerationUiProvider, type GenerationUiAdapter } from '@features/generation/ui/GenerationUiContext';
 import { seedArchitectureCapabilities } from '@features/models/core/architectureCapabilities.testing';
 import { setModelsSnapshotForTests } from '@features/models/data/modelsStore';
-import { getDefaultVideoSettings } from '@features/video';
+import {
+  getDefaultVideoSettings,
+  type VideoRegionBinding,
+  VideoRegionBindingContext,
+  type VideoRegionView,
+  type VideoWidgetValues,
+} from '@features/video';
+import { VideoHeaderActions } from '@features/video/ui/VideoHeaderActions';
 import { VideoWidgetView } from '@features/video/ui/VideoWidgetView';
+import { createExternalStoreCore } from '@platform/state/externalStoreCore';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { system } from '@theme/system';
 import { getProjectWidgetValues, getResolvedProjectWidgetValues } from '@workbench/widgetState';
@@ -57,7 +64,7 @@ const catalog = [
   filmGrain,
 ];
 
-const { modelStore, notify, pickerIds } = vi.hoisted(() => {
+const { mediaSlots, modelStore, notify, pickerIds } = vi.hoisted(() => {
   let snapshot: { models: readonly unknown[]; status: string } = { models: [], status: 'loaded' };
   const listeners = new Set<() => void>();
 
@@ -73,6 +80,8 @@ const { modelStore, notify, pickerIds } = vi.hoisted(() => {
         return () => void listeners.delete(listener);
       },
     },
+    /** The props each gallery media slot rendered with, by drop id. */
+    mediaSlots: new Map<string, Record<string, unknown>>(),
     notify: vi.fn(),
     /** The id each main-model picker rendered with; it keys the picker's remembered view and filter. */
     pickerIds: [] as (string | undefined)[],
@@ -138,7 +147,10 @@ vi.mock('@features/models/react', async (importOriginal) => ({
 }));
 vi.mock('@features/gallery/mediaSlot', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  GalleryMediaSlot: () => null,
+  GalleryMediaSlot: (props: { dropId: string }) => {
+    mediaSlots.set(props.dropId, props);
+    return null;
+  },
 }));
 vi.mock('@features/generation/components', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
@@ -205,6 +217,29 @@ const waitForDialogToClose = () => vi.waitFor(() => expect(dialog()).toBeNull())
 /** The dialog arms its focus trap a frame after opening; a person cannot answer it sooner. */
 const waitForDialogFocus = () => vi.waitFor(() => expect(dialog()?.contains(document.activeElement)).toBe(true));
 
+type Bindings = ReturnType<
+  typeof createExternalStoreCore<{ binding: VideoRegionBinding | null; projectId: string | null }>
+>;
+const renderView = (bindings?: Bindings) =>
+  act(() =>
+    root.render(
+      <I18nextProvider i18n={i18n}>
+        <QueryClientProvider client={new QueryClient()}>
+          <ChakraProvider value={system}>
+            <GenerationUiProvider adapter={generationAdapter}>
+              <VideoRegionBindingContext value={bindings ?? null}>
+                <VideoUiAdapterProvider>
+                  {bindings ? <VideoHeaderActions /> : null}
+                  <VideoWidgetView />
+                </VideoUiAdapterProvider>
+              </VideoRegionBindingContext>
+            </GenerationUiProvider>
+          </ChakraProvider>
+        </QueryClientProvider>
+      </I18nextProvider>
+    )
+  );
+
 /** An extend setup on LTX-2 Dev with tuned sampling: an initial video trimmed to frames 8-72, an end frame, a LoRA. */
 const render = async () => {
   store.commands.widgets.patchValues('video', {
@@ -219,21 +254,7 @@ const render = async () => {
     sourceVideo: SOURCE_VIDEO,
     steps: 37,
   });
-  await act(() =>
-    root.render(
-      <I18nextProvider i18n={i18n}>
-        <QueryClientProvider client={new QueryClient()}>
-          <ChakraProvider value={system}>
-            <GenerationUiProvider adapter={generationAdapter}>
-              <VideoUiAdapterProvider>
-                <VideoWidgetView />
-              </VideoUiAdapterProvider>
-            </GenerationUiProvider>
-          </ChakraProvider>
-        </QueryClientProvider>
-      </I18nextProvider>
-    )
-  );
+  await renderView();
 };
 
 const choose = async (key: string) => {
@@ -257,6 +278,7 @@ beforeEach(() => {
   document.body.append(host);
   root = createRoot(host);
   notify.mockClear();
+  mediaSlots.clear();
   pickerIds.length = 0;
 });
 
@@ -536,5 +558,164 @@ describe('video model field without a model', () => {
     await renderEmpty();
 
     expect(host.textContent).toContain('Select a Wan 2.2, LTX-2 or MiniMax H3 model.');
+  });
+});
+
+describe('a timeline region bound to the panel', () => {
+  const regionValues = () =>
+    ({
+      ...getDefaultVideoSettings(ltxDev as never, catalog as never),
+      firstFrameImage: null,
+      lastFrameImage: LAST_FRAME,
+      model: ltxDev,
+      modelKey: ltxDev.key,
+      numFrames: 49,
+      positivePrompt: 'a harbor at dusk',
+    }) as VideoWidgetValues;
+  /** Binds a region shown as `view` says; `gone` empties it later. */
+  const bindRegion = async (view: Partial<VideoRegionView> = {}) => {
+    const write = vi.fn();
+    let region: VideoRegionView | null = {
+      locked: false,
+      lost: [],
+      modelMissing: false,
+      name: '',
+      values: regionValues(),
+      ...view,
+    };
+    const binding: VideoRegionBinding = { read: () => region, regionId: 'r', release: vi.fn(), write };
+    store.commands.widgets.patchValues('video', { model: ltxDev, modelKey: ltxDev.key, positivePrompt: 'mine' });
+    const bindings: Bindings = createExternalStoreCore<{
+      binding: VideoRegionBinding | null;
+      projectId: string | null;
+    }>({ binding, projectId: store.getSnapshot().activeProject.id });
+    await renderView(bindings);
+    return {
+      gone: () => {
+        region = null;
+      },
+      write,
+    };
+  };
+  const slider = (label: string) =>
+    [...host.querySelectorAll<HTMLElement>('[role="slider"]')].find(
+      (candidate) => document.getElementById(candidate.getAttribute('aria-labelledby') ?? '')?.textContent === label
+    )!;
+  const step = (label: string) =>
+    act(() => {
+      slider(label).dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'ArrowRight' }));
+    });
+
+  it('shows its keyframes read-only, greys the media its runs leave out, and resizes it from Frames', async () => {
+    const { write } = await bindRegion();
+
+    // Unnamed, the notice names it as the timeline does.
+    expect(host.textContent).toContain('Editing the timeline region “Generation region”');
+    expect(mediaSlots.get('video-last-frame')).toMatchObject({
+      disabledReason: "The region's keyframes: drop images on it on the timeline",
+      readOnly: true,
+      value: expect.objectContaining({ name: LAST_FRAME.image_name }),
+    });
+    expect(mediaSlots.get('video-source-clip')).toMatchObject({
+      disabled: true,
+      disabledReason: 'To extend a clip, choose Continue this clip on its menu on the timeline',
+    });
+    expect(mediaSlots.get('video-conditioning-clip')).toMatchObject({
+      disabled: true,
+      disabledReason: 'Runs from the timeline leave out a conditioning clip',
+    });
+
+    expect(slider('Frames').getAttribute('aria-valuenow')).toBe('49');
+    await step('Frames');
+    expect(write).toHaveBeenLastCalledWith(expect.objectContaining({ numFrames: 57 }), ['numFrames']);
+  });
+
+  it('keeps its length through a wider patch that sets frames, and a reset to model defaults', async () => {
+    const { write } = await bindRegion({ values: { ...regionValues(), steps: 7 } });
+
+    await act(() => {
+      host.querySelector<HTMLButtonElement>(`button[aria-label="Reset all settings to the model's defaults"]`)?.click();
+    });
+    expect(write).toHaveBeenCalledOnce();
+    expect(write.mock.calls[0]![1]).not.toContain('numFrames');
+    expect(write.mock.calls[0]![1]).toContain('steps');
+  });
+
+  it('drops a write once its region is gone, never landing it in the panel’s own values', async () => {
+    const { gone, write } = await bindRegion();
+    const before = stored();
+
+    gone();
+    await step('Frames');
+    expect(write).not.toHaveBeenCalled();
+    expect(stored()).toBe(before);
+  });
+
+  it('shows a locked region, or one its missing model would strip, read-only with the reason', async () => {
+    const { write } = await bindRegion({ locked: true });
+    expect(host.textContent).toContain('Its track is locked: unlock it on the timeline to edit these settings.');
+    expect(slider('Frames').closest('[inert]')).not.toBeNull();
+    await step('Frames');
+    expect(write).not.toHaveBeenCalled();
+
+    await bindRegion({ lost: [{ count: 2, key: 'references' }], modelMissing: true });
+    expect(host.textContent).toContain("the panel's model would drop its 2 references");
+    expect(slider('Frames').closest('[inert]')).not.toBeNull();
+  });
+
+  it('asks to remove a region’s keyframes on the timeline before an H3 mode switch', async () => {
+    const h3 = model('h3', 'minimax-h3', 'main', 'MiniMax H3', { format: 'checkpoint', variant: 'fl2va' });
+    modelStore.set([...catalog, h3]);
+    const { write } = await bindRegion({ values: { ...regionValues(), model: h3 as never, modelKey: h3.key } });
+
+    const label = [...host.querySelectorAll('label')].find((item) => item.textContent?.includes('Switch mode'))!;
+    await act(() => label.querySelector<HTMLInputElement>('input')!.click());
+    expect(notify).toHaveBeenCalledWith(
+      expect.objectContaining({ description: "Remove the region's keyframes on the timeline first." })
+    );
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  it('lands a frame drop begun on the panel’s own values there, even once a region is bound', async () => {
+    store.commands.widgets.patchValues('video', { model: ltxDev, modelKey: ltxDev.key, lastFrameImage: null });
+    const bindings: Bindings = createExternalStoreCore<{
+      binding: VideoRegionBinding | null;
+      projectId: string | null;
+    }>({ binding: null, projectId: store.getSnapshot().activeProject.id });
+    await renderView(bindings);
+    // The slot keeps the handler of the render the drop began in until the gallery answers.
+    const drop = mediaSlots.get('video-last-frame')!.onChange as (item: unknown) => void;
+    const write = vi.fn();
+    const region: VideoRegionView = { locked: false, lost: [], modelMissing: false, name: '', values: regionValues() };
+    await act(() =>
+      bindings.patchSnapshot({ binding: { read: () => region, regionId: 'r', release: vi.fn(), write } })
+    );
+
+    await act(() => drop({ height: 8, kind: 'image', name: 'dropped.png', width: 8 }));
+    expect(stored().lastFrameImage).toMatchObject({ image_name: 'dropped.png' });
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  it('switches its model without counting its keyframes as lost', async () => {
+    const { write } = await bindRegion();
+
+    await choose(wanT2v.key);
+    expect(dialog()).toBeNull();
+    expect(write).toHaveBeenLastCalledWith(expect.objectContaining({ modelKey: wanT2v.key }), expect.anything());
+  });
+
+  it('says when the panel’s own values change unseen while it shows a region', async () => {
+    await bindRegion();
+    expect(host.textContent).not.toContain('Your own Video settings changed');
+
+    await act(() => store.commands.widgets.patchValues('video', { positivePromptHeightPx: 300 }));
+    expect(host.textContent).not.toContain('Your own Video settings changed');
+    // The model sync writing the catalog's copy of the model it already showed is no change.
+    await act(() =>
+      store.commands.widgets.patchValues('video', { model: { ...ltxDev } as never }, undefined, 'system')
+    );
+    expect(host.textContent).not.toContain('Your own Video settings changed');
+    await act(() => store.commands.widgets.patchValues('video', { seed: 99 }));
+    expect(host.textContent).toContain('Your own Video settings changed meanwhile.');
   });
 });

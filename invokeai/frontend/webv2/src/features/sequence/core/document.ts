@@ -94,8 +94,11 @@ const zRegion = z.strictObject({
   // Absent, accepting a take places its sound, if any.
   keepsSound: z.literal(true).optional(),
   kind: z.enum(['free', 'extend', 'bridge']),
+  // The positive prompt the region's runs take, and its name on the timeline.
   prompt: z.string(),
   segments: z.array(zSegment),
+  // The Video panel's other values for the region's runs, read by the timeline as the panel reads its own; null (or
+  // anything it cannot read) takes the panel's.
   settings: z.unknown(),
   start: zTicks,
   trackId: zId,

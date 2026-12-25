@@ -37,6 +37,8 @@ export interface DynamicPromptsFieldConfig extends DynamicPromptsConfig {
   /** A fixed seed applies to every image, so per-image sharing has nothing left to decide. */
   isSeedFixed: boolean;
   onChange: (patch: Partial<DynamicPromptsConfig>) => void;
+  /** Why dynamic prompts cannot be used here; shown off and greyed out. */
+  disabledReason?: string;
 }
 
 export const DynamicPromptsPanel = ({
@@ -99,18 +101,20 @@ export const DynamicPromptsPanel = ({
 
   const enabledSwitch = (
     <GenerateToggleSwitch
-      checked={config.enabled}
+      checked={config.enabled && !config.disabledReason}
+      disabled={Boolean(config.disabledReason)}
       helpText={
-        config.enabled
+        config.disabledReason ??
+        (config.enabled
           ? t('widgets.generate.dynamicPrompts.enabledHelp')
-          : t('widgets.generate.dynamicPrompts.disabledHelp')
+          : t('widgets.generate.dynamicPrompts.disabledHelp'))
       }
       label={t('widgets.generate.dynamicPrompts.enabled')}
       onCheckedChange={handleEnabledChange}
     />
   );
 
-  if (!config.enabled) {
+  if (!config.enabled || config.disabledReason) {
     return (
       <Stack gap="2.5">
         <PromptPanelHeader label={t('widgets.generate.dynamicPrompts.title')} />

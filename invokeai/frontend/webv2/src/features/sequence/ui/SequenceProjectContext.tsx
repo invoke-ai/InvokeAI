@@ -1,7 +1,7 @@
 import type { SegmentTarget } from '@features/sequence/core/document';
 import type { SequenceProjectPort } from '@features/sequence/core/projectSync';
 import type { SequenceRenderPort } from '@features/sequence/core/render';
-import type { VideoWidgetValues } from '@features/video';
+import type { syncVideoWidgetValuesWithModels, VideoRegionBinding, VideoWidgetValues } from '@features/video';
 import type { ReactNode } from 'react';
 
 import { createContext, use, useCallback, useMemo, useSyncExternalStore } from 'react';
@@ -31,7 +31,7 @@ export const useSequenceRender = (): SequenceRenderPort => {
   return port;
 };
 
-/** One segment's run: Video panel values with the region's prompt, frames and length. */
+/** One segment's run: the region's Video panel values with its frames and length. */
 export interface SegmentRequest {
   target: SegmentTarget;
   values: VideoWidgetValues;
@@ -52,10 +52,17 @@ export interface RunProgressSource {
   subscribe(listener: () => void): () => void;
 }
 
+/** The model catalog the Video panel's values are synced with. */
+export type VideoModelCatalog = Parameters<typeof syncVideoWidgetValuesWithModels>[1];
+
 /** The Video panel and queue as region generation sees them; App supplies the active project's. */
 export interface SequenceGenerationPort {
-  /** The Video panel's values, synced with the model catalog; null while it has none or no model. */
+  /** The Video panel's own values (a new run's), synced with the model catalog; null while it has none or no model. */
   videoValues: VideoWidgetValues | null;
+  /** The installed models, once loaded. */
+  models: VideoModelCatalog | undefined;
+  /** Hands the Video panel the selected region to edit, or null to give it back its own values. */
+  bindPanel(binding: VideoRegionBinding | null): void;
   /** The Video panel's values now, for a run to read as it starts: `videoValues` trails typing while it renders. */
   readVideoValues(): VideoWidgetValues | null;
   /** Why the Video panel would refuse to run `values`; empty when it would run them. */

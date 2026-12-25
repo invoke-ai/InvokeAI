@@ -13,11 +13,13 @@ import { useCallback, useEffectEvent, useId, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import {
-  panelMediaIgnored,
+  mediaLeftOut,
+  regionValues,
   useOneAtATime,
   usePlayTake,
   useNewRegionInvoke,
   useRegionGenerate,
+  useRegionPanelBinding,
   useSoundtrackGenerate,
   useTakeLookup,
 } from './regionGeneration';
@@ -52,6 +54,7 @@ const StagingStrip = ({ children, name }: { children: ReactNode; name?: string }
  */
 export const RegionStaging = () => {
   const { t } = useTranslation();
+  useRegionPanelBinding();
   const hasTakes = useTimeline(
     ({ document }) => document.regions.length > 0 || document.clips.some((clip) => clip.soundtrack)
   );
@@ -109,17 +112,34 @@ export const RefusedInvokeClaim = ({ reason }: { reason: string }) => (
   <InvokeClaim description={reason} run={refuse} unavailableReason={reason} />
 );
 
+/** `key`'s notice naming the media a run leaves out, or null when it leaves out none. */
+const useLeftOutText = (
+  key: 'newRegionMediaLeftOut' | 'panelMediaLeftOut' | 'regionMediaLeftOut',
+  items: ReturnType<typeof mediaLeftOut>
+) => {
+  const { i18n, t } = useTranslation();
+  const named = items.map((item) => t(`widgets.timeline.region.media.${item}`));
+  return named.length > 0
+    ? t(`widgets.timeline.region.${key}`, {
+        items: new Intl.ListFormat(i18n.language, { type: 'conjunction' }).format(named),
+      })
+    : null;
+};
+
 /** With no region selected, the main Invoke into the Video editor adds one at the playhead and generates into it. */
 const NewRegionInvokeClaim = () => {
   const { t } = useTranslation();
   const { run, unavailableReason } = useNewRegionInvoke();
   const { videoValues } = useSequenceGeneration();
-  // The panel's first and last frames become the region's keyframes; the rest of its media is left out.
-  const ignored = panelMediaIgnored(videoValues && { ...videoValues, firstFrameImage: null, lastFrameImage: null });
+  // The panel's first and last frames become the region's keyframes, and the references its model takes stay with it.
+  const ignored = useLeftOutText(
+    'newRegionMediaLeftOut',
+    mediaLeftOut(videoValues, { frames: true, references: true })
+  );
   const description = t('widgets.timeline.region.invokeNewTarget');
   return (
     <InvokeClaim
-      description={ignored ? `${description} ${t('widgets.timeline.region.newRegionMediaIgnored')}` : description}
+      description={ignored ? `${description} ${ignored}` : description}
       run={run}
       unavailableReason={unavailableReason}
     />
@@ -129,15 +149,12 @@ const NewRegionInvokeClaim = () => {
 type Segment = Region['segments'][number];
 
 /** Said in a staging bar while the Video panel holds media its runs from the timeline leave out. */
-const PanelMediaNote = () => {
-  const { t } = useTranslation();
-  const port = useSequenceGeneration();
-  return panelMediaIgnored(port.videoValues) ? (
+const PanelMediaNote = ({ text }: { text: string | null }) =>
+  text ? (
     <Text color="fg.muted" flex="none" fontSize="sm">
-      {t('widgets.timeline.region.panelMediaIgnored')}
+      {text}
     </Text>
   ) : null;
-};
 
 const SoundtrackStagingBar = ({ clip, segment }: { clip: Clip; segment: Segment }) => {
   const { t } = useTranslation();
@@ -147,6 +164,7 @@ const SoundtrackStagingBar = ({ clip, segment }: { clip: Clip; segment: Segment 
   const unavailableReason = soundtrack.blocker(doc, clip) ?? undefined;
   const run = useCallback(() => void soundtrack.run(clip.id), [clip.id, soundtrack]);
   const regenerate = useCallback(() => soundtrack.run(clip.id), [clip.id, soundtrack]);
+  const leftOut = useLeftOutText('panelMediaLeftOut', mediaLeftOut(port.videoValues));
 
   return (
     <StagingStrip name={clip.source.videoName}>
@@ -160,7 +178,7 @@ const SoundtrackStagingBar = ({ clip, segment }: { clip: Clip; segment: Segment 
         regionId={clip.id}
         segment={segment}
       />
-      <PanelMediaNote />
+      <PanelMediaNote text={leftOut} />
     </StagingStrip>
   );
 };
@@ -169,8 +187,11 @@ const RegionStagingBar = ({ region }: { region: Region }) => {
   const { t } = useTranslation();
   const generate = useRegionGenerate(region.id);
   const run = useCallback(() => void generate.run(), [generate]);
-  const { videoValues } = useSequenceGeneration();
-  const ignored = panelMediaIgnored(videoValues);
+  const port = useSequenceGeneration();
+  const doc = useTimeline((state) => state.document, Object.is);
+  const values = regionValues(port, doc, region);
+  // The region's first and last frames are its keyframes, which its runs take.
+  const ignored = useLeftOutText('regionMediaLeftOut', mediaLeftOut(values, { frames: true, references: true }));
   const invokeTarget = t('widgets.timeline.region.invokeTarget', { label: generate.label });
   const invoke = useCallback((prepend: boolean) => generate.run(undefined, prepend), [generate]);
 
@@ -178,7 +199,7 @@ const RegionStagingBar = ({ region }: { region: Region }) => {
     <StagingStrip name={region.prompt.trim() || t('widgets.timeline.region.label')}>
       {/* While this region is selected, the main Invoke runs its Generate. */}
       <InvokeClaim
-        description={ignored ? `${invokeTarget} ${t('widgets.timeline.region.panelMediaIgnored')}` : invokeTarget}
+        description={ignored ? `${invokeTarget} ${ignored}` : invokeTarget}
         run={invoke}
         unavailableReason={generate.unavailableReason}
       />
@@ -202,7 +223,7 @@ const RegionStagingBar = ({ region }: { region: Region }) => {
           segment={segment}
         />
       ))}
-      <PanelMediaNote />
+      <PanelMediaNote text={ignored} />
     </StagingStrip>
   );
 };
