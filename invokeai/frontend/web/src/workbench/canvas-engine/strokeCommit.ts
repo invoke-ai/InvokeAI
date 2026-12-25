@@ -3,6 +3,7 @@ import type { CanvasMutationContext, EditRefusal } from '@workbench/canvas-engin
 import type { CanvasNodeInsertionAnchor } from '@workbench/canvas-engine/document/insertionAnchors';
 import type { HistoryEntry } from '@workbench/canvas-engine/history/history';
 import type { ImagePatchApply } from '@workbench/canvas-engine/history/imagePatch';
+import type { CanvasProjectMutation } from '@workbench/canvas-engine/mutationContracts';
 import type { LayerCacheStore } from '@workbench/canvas-engine/render/layerCache';
 import type { StrokeCommittedEvent, StrokeEdit } from '@workbench/canvas-engine/tools/tool';
 
@@ -24,11 +25,42 @@ export interface CreateStrokeEditsDeps {
 const STROKE_COMMIT_LABELS: Record<StrokeCommittedEvent['tool'], string> = {
   brush: 'Brush stroke',
   eraser: 'Eraser stroke',
+  'lasso-mask': 'Draw inpaint mask',
+  'lasso-mask-cutout': 'Erase inpaint mask',
   shape: 'Draw shape',
   'shape-cutout': 'Cut out shape',
 };
 
 export const strokeCommitLabel = (tool: StrokeCommittedEvent['tool']): string => STROKE_COMMIT_LABELS[tool];
+
+/**
+ * Installs a mask created by a completed lasso before its first stroke publishes. The fresh empty cache fences
+ * rasterization; cancellation removes both the provisional layer and its cache and restores the prior selection.
+ * Successful publication composes layer creation into the stroke's existing history entry.
+ */
+export const installCreatedStrokeLayer = (
+  deps: {
+    dispatch: (mutation: CanvasProjectMutation) => void;
+    layerCache: LayerCacheStore;
+    previousSelectedLayerId: string | null;
+  },
+  created: NonNullable<StrokeCommittedEvent['createdLayer']>
+): (() => void) => {
+  const { dispatch, layerCache, previousSelectedLayerId } = deps;
+  const cancel = (): void => {
+    layerCache.delete(created.layer.id);
+    dispatch({ ids: [created.layer.id], type: 'removeCanvasLayers' });
+    dispatch({ id: previousSelectedLayerId, type: 'setCanvasSelectedLayer' });
+  };
+  dispatch({ ...created, type: 'addCanvasLayer' });
+  try {
+    layerCache.getOrCreateRect(created.layer.id, { height: 0, width: 0, x: 0, y: 0 }).stale = false;
+  } catch (error) {
+    cancel();
+    throw error;
+  }
+  return cancel;
+};
 
 export interface StrokeEdits {
   /**

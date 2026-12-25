@@ -131,6 +131,7 @@ export const CANVAS_COMPANION_HOTKEYS = [
   ['canvas.tool.brush', 'widgets.canvas.commands.selectBrushTool', ['b']],
   ['canvas.tool.eraser', 'widgets.canvas.commands.selectEraserTool', ['e']],
   ['canvas.tool.lasso', 'widgets.canvas.commands.selectLassoTool', ['l']],
+  ['canvas.tool.maskLasso', 'widgets.canvas.commands.selectMaskLassoTool', ['shift+l']],
   // M and U as in other image editors: Marquee, then the Shape tool family.
   ['canvas.tool.marquee', 'widgets.canvas.commands.selectMarqueeTool', ['m']],
   ['canvas.tool.shape', 'widgets.canvas.commands.selectShapeTool', ['u']],
@@ -255,17 +256,19 @@ export const executeCanvasToolCommand = (commandId: CanvasToolCommandId, ctx: Ca
       engine.tools.setTool('eraser');
       return;
     case 'canvas.tool.lasso':
-      // Repeating the active tool shortcut cycles its shape.
-      if (engine.interaction.get('activeTool') === 'lasso') {
+    case 'canvas.tool.maskLasso': {
+      const tool = commandId === 'canvas.tool.maskLasso' ? 'maskLasso' : 'lasso';
+      if (engine.interaction.get('activeTool') === tool) {
         const lasso = engine.interaction.get('lassoOptions');
         engine.interaction.set('lassoOptions', {
           ...lasso,
           shape: lasso.shape === 'freehand' ? 'polygon' : 'freehand',
         });
       } else {
-        engine.tools.setTool('lasso');
+        engine.tools.setTool(tool);
       }
       return;
+    }
     case 'canvas.tool.marquee':
       if (engine.interaction.get('activeTool') === 'marquee') {
         const marquee = engine.interaction.get('marqueeOptions');

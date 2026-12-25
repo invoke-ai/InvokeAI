@@ -38,6 +38,7 @@ export type ToolId =
   | 'shape'
   | 'gradient'
   | 'lasso'
+  | 'maskLasso'
   | 'marquee'
   | 'move'
   | 'spline'

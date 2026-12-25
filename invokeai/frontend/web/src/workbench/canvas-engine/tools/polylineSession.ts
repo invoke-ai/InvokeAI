@@ -22,6 +22,49 @@ const DOUBLE_CLICK_PX = 4;
 
 const distance = (a: Vec2, b: Vec2): number => Math.hypot(a.x - b.x, a.y - b.y);
 
+const SNAP_DIRECTIONS = [
+  { x: 1, y: 0 },
+  { x: 1, y: 1 },
+  { x: 0, y: 1 },
+  { x: -1, y: 1 },
+  { x: -1, y: 0 },
+  { x: -1, y: -1 },
+  { x: 0, y: -1 },
+  { x: 1, y: -1 },
+];
+
+const snapVertex = (ctx: ToolContext, session: PolylineSession, point: Vec2): Vec2 => {
+  const first = session.points[0]!;
+  const last = session.points[session.points.length - 1]!;
+  const dx = point.x - last.x;
+  const dy = point.y - last.y;
+  const octant = Math.round(Math.atan2(dy, dx) / (Math.PI / 4));
+  const direction = SNAP_DIRECTIONS[(octant + 8) % 8]!;
+  const along = (dx * direction.x + dy * direction.y) / (direction.x ** 2 + direction.y ** 2);
+  const at = (step: number): Vec2 => ({ x: last.x + step * direction.x, y: last.y + step * direction.y });
+  const projected = at(along);
+  const screen = ctx.viewport.documentToScreen(projected);
+  let closest = projected;
+  let gap = POLYLINE_CLOSE_HIT_PX;
+  // Intersect the snapped ray with the first vertex's axes without losing the edge angle.
+  for (const axis of ['x', 'y'] as const) {
+    if (direction[axis] === 0) {
+      continue;
+    }
+    const step = (first[axis] - last[axis]) / direction[axis];
+    if (step <= 0) {
+      continue;
+    }
+    const candidate = at(step);
+    const candidateGap = distance(ctx.viewport.documentToScreen(candidate), screen);
+    if (candidateGap <= gap) {
+      closest = candidate;
+      gap = candidateGap;
+    }
+  }
+  return closest;
+};
+
 export interface PolylineSession {
   points: Vec2[];
   /** The rubber-band endpoint (the last cursor position), or `null` before any move. */
@@ -52,23 +95,33 @@ export const isOnFirstVertex = (ctx: ToolContext, session: PolylineSession, scre
   return distance(ctx.viewport.documentToScreen(first), screenPoint) <= POLYLINE_CLOSE_HIT_PX;
 };
 
-export const pressPolyline = (ctx: ToolContext, session: PolylineSession, input: PointerInput): 'close' | 'place' => {
+export const pressPolyline = (
+  ctx: ToolContext,
+  session: PolylineSession,
+  input: PointerInput,
+  snap = false
+): 'close' | 'place' => {
   const isDoubleClick =
     input.timeStamp - session.lastPressAt <= POLYLINE_DOUBLE_CLICK_MS &&
     distance(session.lastPressScreen, input.screenPoint) <= DOUBLE_CLICK_PX;
   if (isDoubleClick || isOnFirstVertex(ctx, session, input.screenPoint)) {
     return 'close';
   }
-  session.points.push({ x: input.documentPoint.x, y: input.documentPoint.y });
+  session.points.push(snap ? snapVertex(ctx, session, input.documentPoint) : { ...input.documentPoint });
   session.lastPressAt = input.timeStamp;
   session.lastPressScreen = input.screenPoint;
   return 'place';
 };
 
 /** Tracks the rubber band and the close cue; true when the cue flipped (the cursor should refresh). */
-export const movePolyline = (ctx: ToolContext, session: PolylineSession, input: PointerInput): boolean => {
-  session.cursor = { x: input.documentPoint.x, y: input.documentPoint.y };
+export const movePolyline = (
+  ctx: ToolContext,
+  session: PolylineSession,
+  input: PointerInput,
+  snap = false
+): boolean => {
   const closeArmed = isOnFirstVertex(ctx, session, input.screenPoint);
+  session.cursor = snap && !closeArmed ? snapVertex(ctx, session, input.documentPoint) : { ...input.documentPoint };
   if (closeArmed === session.closeArmed) {
     return false;
   }

@@ -25,7 +25,7 @@ import {
   TypeIcon,
   SplinePointerIcon,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, type ElementType, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useMemo, type ElementType, type ReactNode, type SVGProps } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { SHAPE_KIND_ORDER, SHAPE_KIND_PRESENTATION } from './canvasToolCommands';
@@ -34,6 +34,58 @@ import { recordSelectFamilyTool, useSelectFamilyTool, type SelectFamilyTool } fr
 import { ToolFamilyButton, type ToolFlyoutItem } from './ToolStripFlyout';
 
 type ToolStripEngine = CanvasCoreStoreCapability & { readonly tools: CanvasToolCapability };
+
+const MASK_LASSO_SPOT = 'M12 14Q13 10 17 12Q20 11 22 15Q24 19 20 21Q16 24 12 21Q8 18 12 14Z';
+const MASK_LASSO_LOOP = 'M3.704 14.467a10 8 0 1 1 3.115 2.375';
+const MASK_LASSO_TAIL = 'M7 22a5 5 0 0 1-2-3.994';
+// Match Lucide's 2-unit outline on a 24-unit viewBox.
+const MASK_LASSO_STROKE = 2;
+const MASK_LASSO_SCALE = 0.95;
+
+const MaskLassoIcon = (props: SVGProps<SVGSVGElement>) => {
+  const id = useId();
+  const spot = `${id}-spot`;
+  const cut = `${id}-cut`;
+  return (
+    <svg
+      {...props}
+      aria-hidden="true"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={MASK_LASSO_STROKE}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <defs>
+        <clipPath id={spot}>
+          <path d={MASK_LASSO_SPOT} />
+        </clipPath>
+        <mask id={cut} maskUnits="userSpaceOnUse" x="0" y="0" width="24" height="24">
+          <rect width="24" height="24" fill="white" stroke="none" />
+          <g transform={`scale(${MASK_LASSO_SCALE})`} stroke="black" strokeWidth="4" fill="none">
+            <path d={MASK_LASSO_LOOP} />
+            <path d={MASK_LASSO_TAIL} />
+            <circle cx="5" cy="16" r="2" fill="black" />
+          </g>
+        </mask>
+      </defs>
+      <g mask={`url(#${cut})`} fill="none">
+        <path d={MASK_LASSO_SPOT} />
+        <path
+          clipPath={`url(#${spot})`}
+          strokeWidth={MASK_LASSO_STROKE * 0.8}
+          d="M3 10l14 14 M7 10l14 14 M11 10l14 14 M15 10l14 14 M19 10l14 14 M23 10l14 14"
+        />
+      </g>
+      <g transform={`scale(${MASK_LASSO_SCALE})`} strokeWidth={MASK_LASSO_STROKE / MASK_LASSO_SCALE} fill="none">
+        <path d={MASK_LASSO_LOOP} />
+        <path d={MASK_LASSO_TAIL} />
+        <circle cx="5" cy="16" r="2" />
+      </g>
+    </svg>
+  );
+};
 
 interface ToolStripButtonProps {
   engine: ToolStripEngine;
@@ -251,6 +303,14 @@ const ToolStripRoot = ({ engine }: { engine: ToolStripEngine }) => {
           toolId="text"
         />
         <SelectFamilyButton engine={engine} />
+        <ToolStripButton
+          description={t('widgets.canvas.tools.maskLassoHelp')}
+          engine={engine}
+          hotkey={hotkeyFor('canvas.tool.maskLasso')}
+          icon={MaskLassoIcon}
+          label={t('widgets.canvas.tools.maskLasso')}
+          toolId="maskLasso"
+        />
         <ToolStripButton
           engine={engine}
           hotkey={hotkeyFor('canvas.tool.spline')}

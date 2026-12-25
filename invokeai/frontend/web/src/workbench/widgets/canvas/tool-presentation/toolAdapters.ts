@@ -5,7 +5,7 @@ import { bboxForm, moveForm, transformForm } from '@workbench/widgets/canvas/too
 import { gradientForm } from '@workbench/widgets/canvas/tool-options/GradientOptions';
 import { brushForm, eraserForm } from '@workbench/widgets/canvas/tool-options/paintForm';
 import { selectObjectOperationForm } from '@workbench/widgets/canvas/tool-options/SamOptions';
-import { lassoForm, marqueeForm } from '@workbench/widgets/canvas/tool-options/selectionForm';
+import { lassoForm, marqueeForm, maskLassoForm } from '@workbench/widgets/canvas/tool-options/selectionForm';
 import { shapeForm } from '@workbench/widgets/canvas/tool-options/ShapeOptions';
 import { SplineSettings } from '@workbench/widgets/canvas/tool-options/SplineOptions';
 import { textForm } from '@workbench/widgets/canvas/tool-options/textForm';
@@ -24,6 +24,7 @@ export const TOOL_PRESENTATION_ADAPTERS: Readonly<Record<ToolId, ToolPropertyFor
   eraser: eraserForm,
   gradient: gradientForm,
   lasso: lassoForm,
+  maskLasso: maskLassoForm,
   marquee: marqueeForm,
   move: moveForm,
   sam: { groups: [], id: 'sam' },

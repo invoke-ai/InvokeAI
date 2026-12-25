@@ -453,6 +453,7 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
     ['bbox', createBboxTool()],
     ['colorPicker', createColorPickerTool()],
     ['lasso', createLassoTool()],
+    ['maskLasso', createLassoTool('maskLasso')],
     ['marquee', createMarqueeTool()],
     ['shape', createShapeTool({ getVectorTool: () => vectorRuntime.shape })],
     ['gradient', createGradientTool()],
