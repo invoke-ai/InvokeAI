@@ -926,19 +926,49 @@ class TorchDevice:
         return NAME_TO_PRECISION[config.precision]
 
     @classmethod
+    def choose_float16_on_pre_ampere_dtype(cls, device: Optional[torch.device] = None) -> torch.dtype:
+        """`choose_bfloat16_safe_dtype`, except float16 on NVIDIA GPUs older than Ampere.
+
+        Those GPUs accept bfloat16 tensors but emulate bfloat16 math through float32, which is much slower
+        than their float16 path. Many families overflow or fail in float16, so this is opt-in per family: only a family
+        whose float16 output has been checked may ask it, and its loader, nodes and working-memory estimate
+        must all ask it, so they agree on one dtype. ROCm also uses the CUDA API, but its capability numbers
+        are not NVIDIA compute capabilities, so it keeps the default.
+        """
+        device = device or cls.choose_torch_device()
+        if (
+            device.type == "cuda"
+            and torch.version.hip is None
+            and torch.cuda.is_available()
+            and torch.cuda.get_device_capability(device)[0] < 8
+        ):
+            return torch.float16
+        return cls.choose_bfloat16_safe_dtype(device)
+
+    @classmethod
     def choose_krea2_transformer_dtype(cls, is_gguf: bool, device: Optional[torch.device] = None) -> torch.dtype:
         """Choose the dtype a Krea-2 transformer runs in. Its loader and the denoise step must agree.
 
         GGUF on MPS runs in float32: with bfloat16 it produces noise there. The GGUF compute dtype is
         not only the dequantization target -- on MPS every GGUF Linear casts its input to it, so the
         whole transformer, and therefore the latents, conditioning and LoRA sidecar weights fed to it,
-        must use the same dtype. Everything else keeps the bfloat16-safe default. ``config.precision``
-        is deliberately not consulted, since the Krea-2 text encoder and other loaders ignore it too.
+        must use the same dtype. Everything else runs in float16 on pre-Ampere NVIDIA GPUs (checked for
+        Krea-2) and otherwise keeps the bfloat16-safe default. ``config.precision`` is deliberately not
+        consulted, since the Krea-2 text encoder and other loaders ignore it too.
         """
         device = device or cls.choose_torch_device()
         if is_gguf and device.type == "mps":
             return torch.float32
-        return cls.choose_bfloat16_safe_dtype(device)
+        return cls.choose_float16_on_pre_ampere_dtype(device)
+
+    @classmethod
+    def choose_krea2_text_encoder_dtype(cls, device: Optional[torch.device] = None) -> torch.dtype:
+        """The Krea-2 encoder and vision tower's dtype, including standalone Qwen3-VL models.
+
+        Standalone loaders select this policy for the Krea-2 consumer and partition cached weights by
+        effective dtype, keeping other families on the shared bfloat16-safe policy.
+        """
+        return cls.choose_float16_on_pre_ampere_dtype(device)
 
 
 _PEER_AWARE_SENTINEL = "_invokeai_peer_aware"

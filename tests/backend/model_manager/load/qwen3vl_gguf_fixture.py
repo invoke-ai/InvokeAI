@@ -133,6 +133,7 @@ def load_tiny_gguf_encoder(monkeypatch, tmp_path: Path, *, num_hidden_layers: in
         path=str(gguf_path), variant=Qwen3VLVariantType.Qwen3VL_4B, name="tiny"
     )
     loader = object.__new__(Qwen3VLEncoderGGUFLoader)
+    loader._torch_device = torch.device("cpu")
     loader._logger = MagicMock()
     loader._ram_cache = MagicMock() if ram_cache is None else ram_cache
 

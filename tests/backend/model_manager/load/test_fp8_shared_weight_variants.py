@@ -145,6 +145,9 @@ def _checkpoint_case(family, monkeypatch, tmp_path):
     """Use a tiny real checkpoint and model geometry with the production reader and loader bodies."""
     import diffusers
 
+    # The simulated GPUs are Ampere or newer; a real machine cannot describe the ones it lacks.
+    monkeypatch.setattr(torch.cuda, "get_device_capability", lambda _device=None: (8, 0))
+
     from invokeai.backend.ideogram4 import modeling_ideogram4
     from invokeai.backend.model_manager.configs.main import (
         Main_Checkpoint_Ideogram4_Config,
