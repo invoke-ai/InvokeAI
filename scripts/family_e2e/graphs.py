@@ -1,6 +1,6 @@
-"""Graphs for the cases: the exporter request, the webv2 exporter call, and the runner's batch policy.
+"""Graphs for the cases: the exporter request, the web exporter call, and the runner's batch policy.
 
-The webv2 exporter builds each case's batch with the real frontend graph builders (contract 1 in
+The web exporter builds each case's batch with the real frontend graph builders (contract 1 in
 `.scratch/agents/family-e2e/contract.md`). The runner then disables the invocation cache on every node, so repeated
 runs really execute, and hashes the result so a frontend graph change shows up against the reference.
 """
@@ -26,7 +26,7 @@ from scripts.family_e2e.server import TerminationError, spawn_in_job, terminate
 logger = logging.getLogger("family_e2e")
 
 EXPORT_VERSION = 1
-WEBV2_DIR = TOOL_CHECKOUT / "invokeai" / "frontend" / "webv2"
+WEB_DIR = TOOL_CHECKOUT / "invokeai" / "frontend" / "web"
 EXPORT_TIMEOUT_S = 600
 EXPORT_REQUEST_FILE = "export-request.json"
 """In the exporter's work directory; holds every model config of the server, paths included."""
@@ -111,12 +111,12 @@ def build_export_request(
 
 
 def run_pnpm_exporter(request: dict[str, Any], work_dir: Path) -> dict[str, Any]:
-    """Runs `pnpm graphs:export` in the tool checkout's webv2 package. Per-case errors stay in the response."""
+    """Runs `pnpm graphs:export` in the tool checkout's web package. Per-case errors stay in the response."""
     pnpm = shutil.which("pnpm")
     if pnpm is None:
-        raise ExportError("pnpm is not on PATH; the graph exporter runs with pnpm from invokeai/frontend/webv2")
+        raise ExportError("pnpm is not on PATH; the graph exporter runs with pnpm from invokeai/frontend/web")
     work_dir.mkdir(parents=True, exist_ok=True)
-    # Absolute: pnpm runs the exporter from the webv2 package directory.
+    # Absolute: pnpm runs the exporter from the web package directory.
     request_path = (work_dir / EXPORT_REQUEST_FILE).resolve()
     response_path = (work_dir / "export-response.json").resolve()
     request_path.write_text(json.dumps(request), encoding="utf-8")
@@ -124,7 +124,7 @@ def run_pnpm_exporter(request: dict[str, Any], work_dir: Path) -> dict[str, Any]
     # pnpm is a shim (pnpm.cmd on Windows) around node: a timeout must kill the whole tree, not just the shim.
     process, job = spawn_in_job(
         [pnpm, "graphs:export", str(request_path), str(response_path)],
-        cwd=WEBV2_DIR,
+        cwd=WEB_DIR,
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -153,7 +153,7 @@ def model_identifiers(value: Any) -> Iterator[dict[str, Any]]:
     """Every model config anywhere in a value: a mapping with a string key, a base and a type, such as a graph's
     ModelIdentifierField {"key", "hash", "name", "base", "type", ...} or an export request's model list.
 
-    The webv2 builders put the model's whole config in a graph's identifiers, path and source included. Broad on
+    The web builders put the model's whole config in a graph's identifiers, path and source included. Broad on
     purpose: the bundle scrubs every config this finds. `graph_model_keys` is the server's narrower reading.
     """
     if isinstance(value, dict):

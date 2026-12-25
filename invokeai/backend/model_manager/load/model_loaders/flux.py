@@ -1,6 +1,5 @@
 """Class for Flux model loading in InvokeAI."""
 
-import json
 import math
 from collections.abc import Iterable, Mapping
 from functools import reduce
@@ -90,7 +89,11 @@ from invokeai.backend.model_manager.load.model_util import (
     held_tensor_bytes,
 )
 from invokeai.backend.model_manager.load.quantized_embedding import materialize_quantized_embedding
-from invokeai.backend.model_manager.model_on_disk import read_safetensors_header, safetensors_payload_bytes
+from invokeai.backend.model_manager.model_on_disk import (
+    read_safetensors_header,
+    read_shard_index_weight_map,
+    safetensors_payload_bytes,
+)
 from invokeai.backend.model_manager.taxonomy import (
     AnyModel,
     BaseModelType,
@@ -584,7 +587,7 @@ class T5EncoderCheckpointModel(_T5DtypeByDevice):
             folder = model_path / "text_encoder_2"
             index = folder / "model.safetensors.index.json"
             if index.is_file():
-                shards = sorted(set(json.loads(index.read_text(encoding="utf-8"))["weight_map"].values()))
+                shards = sorted(set(read_shard_index_weight_map(index).values()))
             else:
                 shards = ["model.safetensors"]
             if all((folder / shard).is_file() for shard in shards):

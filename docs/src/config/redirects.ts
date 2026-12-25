@@ -142,7 +142,7 @@ const redirects: RedirectsConfig = {
 
   // MkDocs: contributing and other.
   '/contributing/ARCHITECTURE': '/development/architecture/overview',
-  '/contributing/CANVAS_PROJECTS/CANVAS_PROJECTS': '/development/front-end/canvas-projects',
+  '/contributing/CANVAS_PROJECTS/CANVAS_PROJECTS': '/development/front-end/project-files#versions',
   '/contributing/CONTRIBUTING': '/contributing',
   '/contributing/DOWNLOAD_QUEUE': '/development/architecture/model-manager',
   '/contributing/HOTKEYS': '/users-guide/workbench/hotkeys',
@@ -165,16 +165,19 @@ const redirects: RedirectsConfig = {
   '/contributing/dev-environment': '/development/setup/dev-environment',
   '/contributing/frontend': '/development/front-end',
   '/contributing/frontend/OVERVIEW': '/development/front-end',
-  '/contributing/frontend/STATE_MGMT': '/development/front-end/state-management',
+  '/contributing/frontend/STATE_MGMT': '/development/front-end#code-conventions',
   '/contributing/frontend/WORKFLOWS': '/development/front-end/workflows',
-  '/contributing/frontend/canvas-text-tool': '/development/front-end/text-tool',
-  '/contributing/frontend/state-management': '/development/front-end/state-management',
+  '/contributing/frontend/canvas-text-tool': '/users-guide/canvas/canvas-guide#tool-options',
+  '/contributing/frontend/state-management': '/development/front-end#code-conventions',
   '/contributing/frontend/workflows': '/development/front-end/workflows',
   '/other/CONTRIBUTORS': '/contributing/contributors',
   '/other/README-CompViz': '/users-guide/models/local-models/stable-diffusion-1-2',
   '/other/TRANSLATION': '/contributing/translations',
 
   // Starlight site (v6).
+  '/development/front-end/canvas-projects': '/development/front-end/project-files#versions',
+  '/development/front-end/state-management': '/development/front-end#code-conventions',
+  '/development/front-end/text-tool': '/users-guide/canvas/canvas-guide#tool-options',
   '/concepts/diffusion': '/users-guide/image-generation/advanced-topics/diffusion',
   '/concepts/dynamic-prompting': '/users-guide/image-generation/prompting-guide#dynamic-prompts',
   '/concepts/image-generation': '/users-guide/image-generation/image-generation',
