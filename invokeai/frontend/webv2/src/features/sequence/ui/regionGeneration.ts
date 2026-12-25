@@ -15,7 +15,7 @@ import {
   isVideoModeSupported,
   MINIMAX_H3_FPS,
   snapVideoNumFrames,
-  WAN_FPS_DEFAULT,
+  wanMotionFps,
 } from '@features/video';
 import { toaster } from '@platform/ui/toaster';
 import { useCallback, useRef } from 'react';
@@ -64,7 +64,11 @@ export const resampledFrameCount = (frames: number, inFps: number, outFps: numbe
  * the source frames before its take starts, the new frames the join takes, and the frames a run of `model` frames adds
  * to the video. The video is the source, then the new clip, crossfaded over the new clip's opening frames.
  */
-const extendTiming = (base: string | undefined, source: VideoSourceClip, contextFrames: number) => {
+/** The model an extension runs: its family, and for Wan its variant, which sets the rate it makes motion for. */
+export type ExtendModel = { base: string; variant?: string | null } | undefined;
+
+const extendTiming = (model: ExtendModel, source: VideoSourceClip, contextFrames: number) => {
+  const base = model?.base;
   const frames = source.endFrame - source.startFrame + 1;
   const asMade = (model: number) => model;
   if (base === 'ltx-2') {
@@ -75,12 +79,12 @@ const extendTiming = (base: string | undefined, source: VideoSourceClip, context
     // H3 always plays at 24 fps; its clip opens on the source's last frame and the take starts on the second blend frame.
     return { added: asMade, fps: MINIMAX_H3_FPS, inFrames: frames - 1, loss: 1 };
   }
-  // Wan: as H3, but at the source's rate: the new clip, made at Wan's own rate, is resampled to it before the join. The
+  // Wan: as H3, but at the source's rate: the new clip, made at its variant's rate, is resampled to it before the join. The
   // node resamples to the rate the server probed, which it reports to two decimals (29.97 for 30000/1001), as the
   // gallery does; rounding the same way keeps an exact rate from tipping the count over a half.
   const probed = Math.round(source.fps * 100) / 100;
   return {
-    added: (model: number) => resampledFrameCount(model, WAN_FPS_DEFAULT, probed),
+    added: (made: number) => resampledFrameCount(made, wanMotionFps(model?.variant), probed),
     fps: source.fps,
     inFrames: frames - 1,
     loss: 1,
@@ -92,12 +96,12 @@ const extendTiming = (base: string | undefined, source: VideoSourceClip, context
  * an extend region fits to.
  */
 export const extendGrid = (
-  base: string | undefined,
+  model: ExtendModel,
   grid: ModelFrameGrid,
   source: VideoSourceClip,
   contextFrames: number
 ): ModelFrameGrid => {
-  const { added, fps, loss } = extendTiming(base, source, contextFrames);
+  const { added, fps, loss } = extendTiming(model, source, contextFrames);
   // The model count nearest a count of new frames: they scale by the ratio `added` resamples at.
   const perModelFrame = added(grid.maxFrames) / grid.maxFrames;
   return {
@@ -109,14 +113,14 @@ export const extendGrid = (
 
 /** The frames an extend run asks for, so its new frames fill `duration` ticks, and where its take starts (`in`). */
 export const extendRun = (
-  base: string | undefined,
+  model: ExtendModel,
   grid: ModelFrameGrid,
   source: VideoSourceClip,
   contextFrames: number,
   duration: number,
   sequenceFps: FrameRate
 ): { in: number; numFrames: number } => {
-  const { added, fps, inFrames, loss } = extendTiming(base, source, contextFrames);
+  const { added, fps, inFrames, loss } = extendTiming(model, source, contextFrames);
   // The nearest sequence frame to the seam; the video must then last `duration` past it, which may be past the seam.
   const start = snapToFrame((inFrames / fps) * TICKS_PER_SECOND, sequenceFps);
   // The new frames the video needs past the take's start.
@@ -180,7 +184,8 @@ export const extensionOf = (
   if (!media.fps || !Number.isFinite(media.fps) || media.fps <= 0) {
     return { problem: 'sourceUnknownFps' };
   }
-  const base = getEffectiveVideoModel(values.model, values)?.base;
+  const model = getEffectiveVideoModel(values.model, values);
+  const base = model?.base;
   const contextFrames = values.ltx2ExtendContextFrames;
   // The join needs its crossfade's frames from the source.
   const source = extendSource(clip, createVideoSourceClip(media), base === 'ltx-2' ? contextFrames : 2);
@@ -188,9 +193,9 @@ export const extensionOf = (
     return { problem: 'sourceTooShort' };
   }
   return {
-    grid: extendGrid(base, modelGrid(values), source, contextFrames),
+    grid: extendGrid(model, modelGrid(values), source, contextFrames),
     run: (duration: number, sequenceFps: FrameRate) =>
-      extendRun(base, modelGrid(values), source, contextFrames, duration, sequenceFps),
+      extendRun(model, modelGrid(values), source, contextFrames, duration, sequenceFps),
     source,
     sourceOut: clip.source.out,
   };

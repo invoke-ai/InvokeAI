@@ -27,7 +27,7 @@ import type {
 } from './types';
 import type { SupportedVideoBase } from './videoPolicies';
 
-import { getLtx2StageCanvases, isLtx2TwoStage, MINIMAX_H3_FPS } from './dimensions';
+import { getLtx2StageCanvases, isLtx2TwoStage, MINIMAX_H3_FPS, wanMotionFps } from './dimensions';
 import { MINIMAX_H3_HYBRID_BLOCK_RANGE, resolveVideoMode } from './settings';
 import {
   getEffectiveVideoModel,
@@ -354,7 +354,7 @@ const buildWanVideoGraph = (settings: VideoSettings, model: MainModelConfig): Ba
     // Wan moves at its own rate whatever the panel says, so the new clip is written at it and then resampled (frames
     // repeated or dropped, motion speed kept) to the source's exact rate; the join inherits that rate from the source.
     const newClip = addNode(graph, {
-      fps: policy.fps.defaultValue,
+      fps: wanMotionFps(model.variant),
       id: 'extension_clip',
       is_intermediate: true,
       type: 'wan_l2v',

@@ -299,6 +299,12 @@ describe('compileVideoGraph — Wan 2.2', () => {
     expect(hasEdge(backendGraph, 'source_last_frame', 'image', 'core_metadata', 'first_frame_image')).toBe(true);
   });
 
+  it('makes a TI2V-5B extension at 24 fps, the rate its motion is for', () => {
+    const model = wanModel('ti2v_5b');
+    const { backendGraph } = compileVideoGraph(settingsFor(model, { sourceVideo: SOURCE_VIDEO }), model);
+    expect(nodeOfType(backendGraph, 'wan_l2v')).toMatchObject({ fps: 24, id: 'extension_clip' });
+  });
+
   it('refuses to compile invalid settings', () => {
     const t2v = wanModel('t2v_a14b');
 

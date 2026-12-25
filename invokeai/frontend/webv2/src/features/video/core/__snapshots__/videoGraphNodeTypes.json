@@ -926,7 +926,8 @@
       ],
       "literalInputs": {
         "fps": [
-          16
+          16,
+          24
         ],
         "is_intermediate": [
           false,

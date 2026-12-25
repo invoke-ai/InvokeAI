@@ -30,11 +30,12 @@ const source = (fps: number, startFrame: number, endFrame: number) => ({
   width: 1280,
 });
 const FPS_30 = { den: 1, num: 30 };
+const WAN = { base: 'wan', variant: 'i2v_a14b' };
 
 describe('extendRun', () => {
   it('Wan: made at 16 fps and resampled to the source rate; the take starts on the second blend frame', () => {
     // 90 source frames at 30 fps; the joined video is 90 + M - 2 frames, M the N new frames resampled, the take from 89.
-    const run = extendRun('wan', gridOf(16, 5, 4, 81), source(30, 0, 89), 17, 2 * SECOND, FPS_30);
+    const run = extendRun(WAN, gridOf(16, 5, 4, 81), source(30, 0, 89), 17, 2 * SECOND, FPS_30);
     // 60 new frames after the take starts need M - 1 >= 60, M = floor(N × 30 / 16 + 0.5): N = 33 (4 × 7 + 1) gives 62;
     // 29 gives 54.
     expect(run).toEqual({ in: (89 / 30) * SECOND, numFrames: 33 });
@@ -42,19 +43,22 @@ describe('extendRun', () => {
 
   it('Wan at a 16 fps source: no resampling, the counts of a plain join', () => {
     // 80 frames at 16 fps; the take from frame 79; 32 new frames need N - 1 >= 32: 33.
-    const run = extendRun('wan', gridOf(16, 5, 4, 81), source(16, 0, 79), 17, 2 * SECOND, { den: 1, num: 16 });
+    const run = extendRun(WAN, gridOf(16, 5, 4, 81), source(16, 0, 79), 17, 2 * SECOND, { den: 1, num: 16 });
     expect(run).toEqual({ in: (79 / 16) * SECOND, numFrames: 33 });
   });
 
   it('LTX-2: plays at the source rate; the context frames replay the source and the take starts after them', () => {
     // 72 source frames at 24 fps from frame 24; 17 context frames crossfade into the source's last 17.
-    const run = extendRun('ltx-2', gridOf(24, 9, 8, 257), source(24, 24, 95), 17, 2 * SECOND, { den: 1, num: 24 });
+    const run = extendRun({ base: 'ltx-2' }, gridOf(24, 9, 8, 257), source(24, 24, 95), 17, 2 * SECOND, {
+      den: 1,
+      num: 24,
+    });
     // 48 new frames need N - 17 >= 48: 65 is 8 × 8 + 1.
     expect(run).toEqual({ in: 3 * SECOND, numFrames: 65 });
   });
 
   it('H3: plays at 24 fps whatever the source; the shortest run is longer than needed', () => {
-    const run = extendRun('minimax-h3', gridOf(24, 90, 17, 345), source(30, 0, 89), 17, 2 * SECOND, FPS_30);
+    const run = extendRun({ base: 'minimax-h3' }, gridOf(24, 90, 17, 345), source(30, 0, 89), 17, 2 * SECOND, FPS_30);
     // The take starts 89 frames in at 24 fps, 3.708 s, nearest sequence frame 3.7 s; 49 frames rounds up to 90.
     expect(run).toEqual({ in: 3.7 * SECOND, numFrames: 90 });
   });
@@ -77,7 +81,7 @@ describe('Wan extension of a 29.97 fps clip', () => {
 
   it('a 5 s region: the take covers it to its last sequence frame', () => {
     const duration = 150 * FRAME;
-    const run = extendRun('wan', gridOf(16, 5, 4, 81), clip2997, 17, duration, NTSC);
+    const run = extendRun(WAN, gridOf(16, 5, 4, 81), clip2997, 17, duration, NTSC);
     // The take starts on source frame 149, 149 / 29.97 s = 149.0002 sequence frames -> 149.
     expect(run.in).toBe(149 * FRAME);
     // The region ends 299 sequence frames in, 298.9997 frames at 29.97 -> 299, 150 past the take: M - 1 >= 150 needs
@@ -88,7 +92,7 @@ describe('Wan extension of a 29.97 fps clip', () => {
   });
 
   it('a region fits to the resampled frames at the source rate, not to Wan frames retimed', () => {
-    const grid = extendGrid('wan', gridOf(16, 5, 4, 81), clip2997, 17);
+    const grid = extendGrid(WAN, gridOf(16, 5, 4, 81), clip2997, 17);
     // 81 Wan frames resample to 152, one spent by the join: 151 frames at 29.97, 5.04 s, so a 5 s region fits.
     expect(grid).toMatchObject({ fps: 29.97, maxFrames: 151 });
     // Achievable lengths near 60: 29 -> 54 - 1 = 53, 33 -> 62 - 1 = 61.
@@ -97,11 +101,31 @@ describe('Wan extension of a 29.97 fps clip', () => {
   });
 });
 
+describe('Wan TI2V-5B extension', () => {
+  it('is made at 24 fps, the rate its motion is for, and resampled from there', () => {
+    // The same 90-frame 30 fps source and 2 s region as A14B's 33 frames: 60 new frames need M - 1 >= 60 with
+    // M = floor(N × 30 / 24 + 0.5); N = 49 (4 × 11 + 1) gives floor(61.75) = 61, 45 gives floor(56.75) = 56.
+    const run = extendRun(
+      { base: 'wan', variant: 'ti2v_5b' },
+      gridOf(16, 5, 4, 81),
+      source(30, 0, 89),
+      17,
+      2 * SECOND,
+      FPS_30
+    );
+    expect(run).toEqual({ in: (89 / 30) * SECOND, numFrames: 49 });
+    // 81 frames at 24 fps resample to floor(81 × 1.25 + 0.5) = 101, one spent by the join.
+    expect(extendGrid({ base: 'wan', variant: 'ti2v_5b' }, gridOf(16, 5, 4, 81), source(30, 0, 89), 17).maxFrames).toBe(
+      100
+    );
+  });
+});
+
 describe('extendRun at another rate than the sequence', () => {
   it.each([2, 3, 62, 63])('a %i-frame source: the take plays the whole region from its snapped start', (frames) => {
     // A 24 fps sequence, 30 fps media, a 16-frame region; the take's start rounds to a sequence frame.
     const duration = (16 / 24) * SECOND;
-    const run = extendRun('wan', gridOf(16, 5, 4, 81), source(30, 0, frames - 1), 17, duration, { den: 1, num: 24 });
+    const run = extendRun(WAN, gridOf(16, 5, 4, 81), source(30, 0, frames - 1), 17, duration, { den: 1, num: 24 });
     // Wan's video is the source and the resampled new frames less the two the join blends: it must last to the region's
     // end. Each needs 21 new frames past the take (e.g. 2 frames: take at 1/24 s, region to 17/24 s = 21.25 frames at
     // 30): N = 13 resamples to floor(13 × 30 / 16 + 0.5) = 24 frames, of which 23 follow the take.
@@ -208,7 +232,7 @@ describe('extendSource', () => {
     // Wan on 0-3 s at 30 fps: frames 86-89 joined, the take 3 frames in (0.1 s), 2 s of new frames (60) need 33 at 16
     // fps, resampled to 62.
     const tail = extendSource(clip(0, 3), media, 2)!;
-    expect(extendRun('wan', gridOf(16, 5, 4, 81), tail, 17, 2 * SECOND, FPS_30)).toEqual({
+    expect(extendRun(WAN, gridOf(16, 5, 4, 81), tail, 17, 2 * SECOND, FPS_30)).toEqual({
       in: 0.1 * SECOND,
       numFrames: 33,
     });
