@@ -136,6 +136,7 @@ from invokeai.backend.quantization.sdnq.loaders import (
     raise_on_incomplete_sdnq_load,
     sdnq_sd_loader,
 )
+from invokeai.backend.quantization.sdnq.row_ops import can_cat_rows, cat_rows, cat_rows_nbytes
 from invokeai.backend.quantization.sdnq.sdnq_tensor import SDNQTensor
 from invokeai.backend.quantization.single_file_checkpoint import KeyConversion, SingleFileCheckpoint
 from invokeai.backend.t5.t5_encoder import (
@@ -1907,9 +1908,13 @@ _is_sdnq_folder = is_sdnq_folder
 
 
 def _sdnq_fusion_peak_bytes(groups: Iterable[tuple[torch.Tensor, ...]]) -> int:
-    """Completed projections stay live while the next group decodes and concatenates."""
+    """Completed projections stay live while the next group is joined: packed, or decoded and concatenated."""
     completed = peak = 0
     for group in groups:
+        if can_cat_rows(group):
+            completed += cat_rows_nbytes(group)
+            peak = max(peak, completed)
+            continue
         decoded = 0
         dtypes = []
         for tensor in group:
@@ -2025,7 +2030,8 @@ class FluxSDNQDiffusersModel(ModelLoader):
     def _convert_diffusers_sd_to_bfl(self, source: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
         """Convert a Flux transformer state dict from diffusers format to BFL format.
 
-        Plan every concatenation before decoding. Other layers retain their quantization.
+        Plan every concatenation before decoding. Projections that share a layout are joined while packed.
+        Mixed ones are decoded. Other layers retain their quantization.
         """
         sd = source.copy()
         new_sd: dict[str, torch.Tensor] = {}
@@ -2179,6 +2185,8 @@ class FluxSDNQDiffusersModel(ModelLoader):
         for key, group in fusions.items():
             if len(group) == 1:
                 new_sd[key] = _swap_scale_shift_halves(group[0])
+            elif can_cat_rows(group):
+                new_sd[key] = cat_rows(group)
             else:
                 new_sd[key] = torch.cat([maybe_dequantize(t) for t in group], dim=0)
 

@@ -361,3 +361,30 @@ def apply_svd_correction(
         svd_correction = svd_up.to(dtype) @ svd_down.to(dtype)
         return dequantized + svd_correction
     return dequantized
+
+
+def apply_svd_correction_by_block(
+    dequantized: torch.Tensor,
+    svd_up: torch.Tensor,
+    svd_down: torch.Tensor,
+    blocks: tuple[tuple[int, int], ...],
+    dtype: torch.dtype = torch.float32,
+) -> torch.Tensor:
+    """Apply the SVD correction of each part of a fused weight to that part's rows, in place.
+
+    Args:
+        dequantized: Dequantized fused weight. The caller gives it up; it is overwritten.
+        svd_up: The parts' up matrices, each flattened, one after another.
+        svd_down: The parts' down matrices, stacked along the rank dimension.
+        blocks: (rows, rank) of each part. A rank of 0 marks a part without a correction.
+        dtype: Dtype to compute the corrections in.
+    """
+    row = value = rank_offset = 0
+    for rows, rank in blocks:
+        if rank:
+            part = dequantized[row : row + rows]
+            up = svd_up[value : value + rows * rank].view(rows, rank)
+            down = svd_down[rank_offset : rank_offset + rank]
+            part.copy_(apply_svd_correction(part, up, down, dtype))
+        row, value, rank_offset = row + rows, value + rows * rank, rank_offset + rank
+    return dequantized

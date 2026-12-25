@@ -1,4 +1,4 @@
-"""FLUX.1 reconstructs dense BFL projections from packed SDNQ Diffusers weights."""
+"""FLUX.1 fuses SDNQ Diffusers projections into BFL ones: packed when they share a layout, else dense."""
 
 from dataclasses import replace
 from types import SimpleNamespace
@@ -13,8 +13,8 @@ from invokeai.backend.quantization.sdnq.sdnq_tensor import SDNQTensor
 from tests.fixtures.loader_seams import admission_cache
 
 
-@pytest.mark.parametrize("packed_mlp", [True, False], ids=["decode-peak", "promoted-concat-peak"])
-def test_sdnq_fusion_checks_the_peak_before_decode_and_retries_at_exact_fit(tmp_path, monkeypatch, packed_mlp):
+@pytest.mark.parametrize("mlp", ["same layout", "other layout", "plain"])
+def test_sdnq_fusion_checks_the_peak_before_decode_and_retries_at_exact_fit(tmp_path, monkeypatch, mlp):
     params = replace(
         flux.get_flux_transformers_params(FluxVariantType.Dev),
         hidden_size=4,
@@ -44,18 +44,25 @@ def test_sdnq_fusion_checks_the_peak_before_decode_and_retries_at_exact_fit(tmp_
         key = f"single_transformer_blocks.0.{part}"
         rows = 16 if part == "proj_mlp" else 4
         sd[f"{key}.bias"] = torch.full((rows,), i, dtype=torch.bfloat16)
-        if part == "proj_mlp" and not packed_mlp:
+        if part == "proj_mlp" and mlp == "plain":
             sd[f"{key}.weight"] = torch.full((rows, 4), i, dtype=torch.float16)
         else:
             sd[f"{key}.weight"] = torch.full((rows, 4), 2 * i, dtype=torch.int8)
-            sd[f"{key}.scale"] = torch.tensor([0.5])
+            other = part == "proj_mlp" and mlp == "other layout"
+            sd[f"{key}.scale"] = torch.tensor([0.5], dtype=torch.float16 if other else torch.float32)
     (tmp_path / "transformer").mkdir()
     save_file(sd, tmp_path / "transformer/model.safetensors")
     config = flux.Main_SDNQ_Diffusers_FLUX_Config.model_construct(path=str(tmp_path), variant=FluxVariantType.Dev)
     # Live BF16 outputs: swapped bias, both double-block QKVs and single-block bias. QKV decodes
-    # coexist with either the six-copy MLP decode peak or a promoted FP32 concatenation.
+    # coexist with either the six-copy MLP decode peak or a promoted FP32 concatenation. A packed
+    # fusion needs only its int8 rows and one FP32 scale per row.
     prior = (8 + 6 * (4 + 16) + 28) * 2
-    peak = prior + 3 * 16 * 2 + (6 * 16 * 4 * 2 if packed_mlp else 28 * 4 * 4)
+    extra = {
+        "same layout": 28 * 4 + 28 * 4,
+        "other layout": 3 * 16 * 2 + 6 * 16 * 4 * 2,
+        "plain": 3 * 16 * 2 + 28 * 4 * 4,
+    }[mlp]
+    peak = prior + extra
     available = peak - 1
 
     def make_room(cache_bytes, *, host_bytes_needed):
@@ -75,5 +82,8 @@ def test_sdnq_fusion_checks_the_peak_before_decode_and_retries_at_exact_fit(tmp_
     assert loaded.double_blocks[0].txt_attn.qkv.weight[:, 0].tolist() == [0] * 4 + [1] * 4 + [2] * 4
     assert loaded.double_blocks[0].img_attn.qkv.bias.tolist() == [3] * 4 + [4] * 4 + [5] * 4
     fused = loaded.single_blocks[0].linear1.weight
-    assert fused.dtype == (torch.bfloat16 if packed_mlp else torch.float32)
+    assert isinstance(fused, SDNQTensor) == (mlp == "same layout")
+    if mlp == "same layout":
+        fused = fused.get_dequantized_tensor()
+    assert fused.dtype == (torch.float32 if mlp == "plain" else torch.bfloat16)
     assert fused[:, 0].tolist() == [1] * 4 + [2] * 4 + [3] * 4 + [4] * 16
