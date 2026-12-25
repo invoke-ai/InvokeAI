@@ -24,3 +24,5 @@ pnpm-workspace.yaml  @lstein @blessedcoolant @joshistoast
 /scripts/tag_release.sh     @lstein @blessedcoolant @joshistoast
 /docker/Dockerfile          @lstein @blessedcoolant @joshistoast
 /docker/docker-entrypoint.sh  @lstein @blessedcoolant @joshistoast
+# Decides which required checks in the merge queue skip their tests.
+/scripts/reusable_test_results.py  @lstein @blessedcoolant @joshistoast
