@@ -778,7 +778,10 @@ export type paths = {
          * @description Delete model record from database.
          *
          *     The configuration record will be removed. The corresponding weights files will be
-         *     deleted as well if they reside within the InvokeAI "models" directory.
+         *     deleted as well if they reside within the InvokeAI "models" directory. They are kept
+         *     when another model record uses them or contains them, for the models directory
+         *     itself, and for an unidentified folder that was not downloaded from a URL or
+         *     Hugging Face; only the record is removed.
          */
         delete: operations["delete_model"];
         options?: never;
@@ -880,7 +883,10 @@ export type paths = {
          * @description Delete multiple model records from database.
          *
          *     The configuration records will be removed. The corresponding weights files will be
-         *     deleted as well if they reside within the InvokeAI "models" directory.
+         *     deleted as well if they reside within the InvokeAI "models" directory. They are kept
+         *     when another model record uses them or contains them, for the models directory
+         *     itself, and for an unidentified folder that was not downloaded from a URL or
+         *     Hugging Face; only the record is removed.
          *     Returns a list of successfully deleted keys and failed deletions with error messages.
          */
         post: operations["bulk_delete_models"];

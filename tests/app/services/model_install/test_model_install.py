@@ -2159,6 +2159,226 @@ def test_delete_register(
         store.get_model(key)
 
 
+def _install_diffusers_folder(installer: ModelInstallServiceBase, diffusers_dir: Path, config: InvokeAIAppConfig):
+    """Install the diffusers fixture into the models directory; return its key and its folder there."""
+    key = installer.install_path(diffusers_dir)  # non in-place install: the folder is moved
+    folder = config.models_path / installer.record_store.get_model(key).path
+    assert folder.is_dir()
+    assert installer.record_store.get_model(key).type == ModelType.Main
+    return key, folder
+
+
+def test_delete_removes_a_recognized_folder_nothing_else_uses(
+    mm2_installer: ModelInstallServiceBase, diffusers_dir: Path, mm2_app_config: InvokeAIAppConfig
+) -> None:
+    key, folder = _install_diffusers_folder(mm2_installer, diffusers_dir, mm2_app_config)
+    gc.collect()
+
+    mm2_installer.delete(key)
+
+    assert not folder.exists()
+    with pytest.raises(UnknownModelException):
+        mm2_installer.record_store.get_model(key)
+
+
+def test_delete_keeps_a_folder_holding_another_models_file(
+    mm2_installer: ModelInstallServiceBase,
+    diffusers_dir: Path,
+    embedding_file: Path,
+    mm2_app_config: InvokeAIAppConfig,
+) -> None:
+    key, folder = _install_diffusers_folder(mm2_installer, diffusers_dir, mm2_app_config)
+    inner_file = folder / "inner_embedding.safetensors"
+    shutil.copy(embedding_file, inner_file)
+    inner_key = mm2_installer.register_path(inner_file)  # in place
+
+    mm2_installer.delete(key)
+
+    with pytest.raises(UnknownModelException):
+        mm2_installer.record_store.get_model(key)
+    assert mm2_installer.record_store.get_model(inner_key).type == ModelType.TextualInversion
+    assert inner_file.exists()
+    assert (folder / "model_index.json").exists()
+    assert (folder / "unet" / "diffusion_pytorch_model.safetensors").exists()
+
+
+def test_delete_keeps_a_folder_a_record_that_no_longer_validates_uses(
+    mm2_installer: ModelInstallServiceBase,
+    diffusers_dir: Path,
+    embedding_file: Path,
+    mm2_app_config: InvokeAIAppConfig,
+) -> None:
+    key, folder = _install_diffusers_folder(mm2_installer, diffusers_dir, mm2_app_config)
+    inner_file = folder / "inner_embedding.safetensors"
+    shutil.copy(embedding_file, inner_file)
+    store = mm2_installer.record_store
+    inner = store.get_model(mm2_installer.register_path(inner_file))
+    store.del_model(inner.key)
+    # A record of a model type this version does not know, as after going back to an older version.
+    future = inner.model_dump(mode="json") | {"key": "from_the_future", "type": "from_the_future"}
+    store._queries.models.insert("from_the_future", json.dumps(future))
+
+    mm2_installer.delete(key)
+
+    assert inner_file.exists()
+    assert (folder / "model_index.json").exists()
+    assert store.get_model_paths() == [inner.path]
+    with pytest.raises(UnknownModelException):
+        store.get_model(key)
+
+
+def _unidentified_folder(tmp_path: Path) -> Path:
+    # A recognized root config without weights: accepted for installing, but no model config matches it.
+    source = tmp_path / "loose_stuff"
+    source.mkdir()
+    (source / "config.json").write_text('{"model_type": "bert"}')
+    (source / "notes.txt").write_text("not a model")
+    return source
+
+
+def test_delete_keeps_an_unidentified_folder_and_its_files(
+    mm2_installer: ModelInstallServiceBase, mm2_app_config: InvokeAIAppConfig, tmp_path: Path
+) -> None:
+    mm2_app_config.allow_unknown_models = True
+    source = _unidentified_folder(tmp_path)
+
+    key = mm2_installer.install_path(source)  # non in-place install: the folder is moved
+    record = mm2_installer.record_store.get_model(key)
+    assert record.type == ModelType.Unknown
+    folder = mm2_app_config.models_path / record.path
+    assert folder.is_dir()
+    assert not any(source.iterdir())  # the contents moved into the models directory
+
+    mm2_installer.delete(key)
+
+    with pytest.raises(UnknownModelException):
+        mm2_installer.record_store.get_model(key)
+    assert (folder / "config.json").read_text() == '{"model_type": "bert"}'
+    assert (folder / "notes.txt").read_text() == "not a model"
+
+
+@pytest.mark.parametrize("source_type", [ModelSourceType.Url, ModelSourceType.HFRepoID])
+def test_delete_removes_an_unidentified_folder_that_was_downloaded(
+    mm2_installer: ModelInstallServiceBase,
+    mm2_app_config: InvokeAIAppConfig,
+    tmp_path: Path,
+    source_type: ModelSourceType,
+) -> None:
+    mm2_app_config.allow_unknown_models = True
+    key = mm2_installer.install_path(_unidentified_folder(tmp_path), ModelRecordChanges(source_type=source_type))
+    record = mm2_installer.record_store.get_model(key)
+    assert (record.type, record.source_type) == (ModelType.Unknown, source_type)
+    folder = mm2_app_config.models_path / record.path
+    assert folder.is_dir()
+
+    mm2_installer.delete(key)
+
+    assert not folder.exists()
+    with pytest.raises(UnknownModelException):
+        mm2_installer.record_store.get_model(key)
+
+
+@pytest.mark.parametrize("inner", ["vae", "inner_embedding.safetensors"])
+def test_delete_keeps_the_files_of_a_model_registered_inside_another(
+    mm2_installer: ModelInstallServiceBase,
+    diffusers_dir: Path,
+    embedding_file: Path,
+    mm2_app_config: InvokeAIAppConfig,
+    inner: str,
+) -> None:
+    key, folder = _install_diffusers_folder(mm2_installer, diffusers_dir, mm2_app_config)
+    inner_path = folder / inner
+    if inner.endswith(".safetensors"):
+        shutil.copy(embedding_file, inner_path)
+    inner_key = mm2_installer.register_path(inner_path)  # in place
+    files_before = sorted(p.relative_to(folder) for p in folder.rglob("*"))
+
+    mm2_installer.delete(inner_key)
+
+    with pytest.raises(UnknownModelException):
+        mm2_installer.record_store.get_model(inner_key)
+    assert mm2_installer.record_store.get_model(key).path == folder.name
+    assert sorted(p.relative_to(folder) for p in folder.rglob("*")) == files_before
+
+
+def test_delete_keeps_a_directory_a_record_path_leads_out_to(
+    mm2_installer: ModelInstallServiceBase,
+    embedding_file: Path,
+    mm2_app_config: InvokeAIAppConfig,
+) -> None:
+    outside = mm2_app_config.models_path.parent / "outside_dir"
+    outside.mkdir()
+    (outside / "precious.txt").write_text("keep me")
+    key = mm2_installer.install_path(embedding_file)
+    # What an edit of the model's path through the API stores
+    mm2_installer.record_store.update_model(key, ModelRecordChanges(path="../outside_dir"))
+
+    mm2_installer.delete(key)
+
+    with pytest.raises(UnknownModelException):
+        mm2_installer.record_store.get_model(key)
+    assert (outside / "precious.txt").read_text() == "keep me"
+
+
+@pytest.mark.parametrize("spelling", ["{key}/..", "nonexistent/.."])
+def test_delete_keeps_the_models_directory_a_record_path_leads_back_to(
+    mm2_installer: ModelInstallServiceBase,
+    embedding_file: Path,
+    mm2_app_config: InvokeAIAppConfig,
+    spelling: str,
+) -> None:
+    sentinel = mm2_app_config.models_path / "sentinel.txt"
+    sentinel.write_text("keep me")
+    key = mm2_installer.install_path(embedding_file)
+    mm2_installer.record_store.update_model(key, ModelRecordChanges(path=spelling.format(key=key)))
+
+    mm2_installer.delete(key)
+
+    with pytest.raises(UnknownModelException):
+        mm2_installer.record_store.get_model(key)
+    assert mm2_app_config.models_path.is_dir()
+    assert sentinel.read_text() == "keep me"
+
+
+def test_delete_keeps_a_folder_another_record_names_with_a_trailing_dot(
+    mm2_installer: ModelInstallServiceBase,
+    diffusers_dir: Path,
+    embedding_file: Path,
+    mm2_app_config: InvokeAIAppConfig,
+) -> None:
+    # Windows drops the trailing dot of a path segment, so `<key>.` names the model's folder there.
+    key_a, folder = _install_diffusers_folder(mm2_installer, diffusers_dir, mm2_app_config)
+    files_before = sorted(p.relative_to(folder) for p in folder.rglob("*"))
+    key_b = mm2_installer.register_path(embedding_file)
+    mm2_installer.record_store.update_model(key_b, ModelRecordChanges(path=f"{key_a}."))
+
+    mm2_installer.delete(key_b)
+
+    with pytest.raises(UnknownModelException):
+        mm2_installer.record_store.get_model(key_b)
+    assert sorted(p.relative_to(folder) for p in folder.rglob("*")) == files_before
+
+
+@pytest.mark.parametrize("container", [".", "parent"])
+def test_delete_ignores_a_record_at_or_above_the_models_directory(
+    mm2_installer: ModelInstallServiceBase,
+    diffusers_dir: Path,
+    embedding_file: Path,
+    mm2_app_config: InvokeAIAppConfig,
+    container: str,
+) -> None:
+    key, folder = _install_diffusers_folder(mm2_installer, diffusers_dir, mm2_app_config)
+    other_key = mm2_installer.register_path(embedding_file)  # in place
+    path = "." if container == "." else str(mm2_app_config.models_path.parent)
+    mm2_installer.record_store.update_model(other_key, ModelRecordChanges(path=path))
+    gc.collect()
+
+    mm2_installer.delete(key)
+
+    assert not folder.exists()
+    assert mm2_installer.record_store.get_model(other_key).path == path
+
+
 @pytest.mark.timeout(timeout=10, method="thread")
 def test_simple_download(mm2_installer: ModelInstallServiceBase, mm2_app_config: InvokeAIAppConfig) -> None:
     source = URLModelSource(url=Url("https://www.test.foo/download/test_embedding.safetensors"))
