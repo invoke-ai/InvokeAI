@@ -1,11 +1,11 @@
-"""PatchMatch Infill node behavior, with the native PatchMatch library replaced by a recording stand-in."""
+"""Infill node behavior, with the native PatchMatch library replaced by a recording stand-in."""
 
 import pytest
 from PIL import Image, ImageChops
 
 from invokeai.app.invocations import infill as infill_module
-from invokeai.app.invocations.fields import ImageField
-from invokeai.app.invocations.infill import InfillPatchMatchInvocation
+from invokeai.app.invocations.fields import ColorField, ImageField
+from invokeai.app.invocations.infill import InfillColorInvocation, InfillPatchMatchInvocation
 from invokeai.backend.image_util.infill_methods.patchmatch import PatchMatch
 
 FILL_COLOR = (200, 10, 10)
@@ -67,3 +67,22 @@ def test_patchmatch_returns_the_original_image_when_patchmatch_is_unavailable(
 
     assert result.size == image.size
     assert ImageChops.difference(result, image).getbbox() is None
+
+
+@pytest.mark.parametrize(
+    ("pixel", "expected"),
+    [
+        ((255, 255, 255, 128), (128, 128, 128, 255)),
+        ((255, 255, 255, 255), (255, 255, 255, 255)),
+        ((255, 255, 255, 0), (0, 0, 0, 255)),
+    ],
+    ids=["semi-transparent", "opaque", "transparent"],
+)
+def test_solid_color_infill_blends_each_pixel_over_the_color_once(
+    pixel: tuple[int, int, int, int], expected: tuple[int, int, int, int]
+) -> None:
+    node = InfillColorInvocation(image=ImageField(image_name="unused"), color=ColorField(r=0, g=0, b=0, a=255))
+
+    result = node.infill(Image.new("RGBA", (1, 1), pixel))
+
+    assert result.getpixel((0, 0)) == expected
