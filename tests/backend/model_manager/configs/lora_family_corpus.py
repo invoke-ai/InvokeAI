@@ -916,6 +916,12 @@ def _built_cases() -> list[Case]:
             },
             z_image,
         ),
+        # Bare diffusers paths do not make a file Z-Image's, but beside a prefixed layer they are read as the module's.
+        Case(
+            "z-image-with-bare-module",
+            _keys("z_image_lora_aitoolkit_format") | _pair("layers.1.attention.to_q", 3840, 3840, rank=16),
+            z_image,
+        ),
         Case("z-image-kohya-with-alpha", {**_kohya_z_image(), "lora_unet__layers_0_attention_to_q.alpha": []}, z_image),
         Case(
             "z-image-ai-toolkit-dora",
@@ -964,8 +970,13 @@ def _built_cases() -> list[Case]:
                 ),
                 (
                     "no-prefix",
-                    _pair("layers.1.attention.to_q", 3840, 3840, rank=16),
+                    _pair("layers.1.attention.qkv", 11520, 3840, rank=16),
                     "are not under a prefix Z-Image LoRAs use",
+                ),
+                (
+                    "layer-bare-and-prefixed",
+                    _pair("layers.0.attention.to_q", 3840, 3840, rank=16),
+                    "name one layer more than once",
                 ),
                 (
                     "norm-weight",

@@ -160,9 +160,9 @@ File की हर key को Z-Image के transformer या उसके Qwe
 `alpha` और वैकल्पिक DoRA magnitude वाले पूरे low-rank pair के हिस्से के रूप में। अन्य keys वाली file install पर अस्वीकार की
 जाती है, और install queue कारण बताती है: किसी भी रूप में LoKr, LoHa या full-diff layers, किसी block की attention का fused (`attention.qkv`) और split (`attention.to_q`, ...) दोनों रूपों में नाम, `attention.qkv` पर प्रति input column `dora_scale`
 (PEFT का `lora_magnitude_vector`, ai-toolkit का `.magnitude` और LyCORIS का shape `(out, 1)` या `(out,)` वाला `dora_scale` rows के अनुसार बाँटे जाते हैं और काम करते हैं), ऐसे prefix के बिना keys जिन्हें Z-Image LoRAs
-उपयोग करते हैं, आधा pair, ऐसी layer जिसकी shape उसकी बताई Linear से मेल नहीं खाती, या ऐसे tensors जो LoRA parameters नहीं
-हैं (पूरा weight, bias, norm)। केवल ऐसी layers वाली file Z-Image LoRA के रूप में नहीं पहचानी जाती। पहले install किया गया Z-Image LoRA, जो अब अस्वीकार होता है, उसी कारण के साथ
-विफल होता है जब कोई generation उसे उपयोग करता है। जिस file में कोई layer Z-Image के transformer या encoder की सही shape वाली Linear का नाम नहीं लेती, वह Z-Image LoRA के रूप में लागू नहीं होती (इनमें Lumina 2 की files भी हैं, जिनकी layers संकरी हैं)।
+उपयोग करते हैं और जो diffusers transformer के किसी module का नाम नहीं लेतीं, आधा pair, ऐसी layer जिसकी shape उसकी बताई Linear से मेल नहीं खाती, या ऐसे tensors जो LoRA parameters नहीं
+हैं (पूरा weight, bias, norm)। केवल ऐसी layers वाली file Z-Image LoRA के रूप में नहीं पहचानी जाती। केवल बिना prefix वाली keys (`layers.0.attention.to_q`) की file भी नहीं पहचानी जाती; हाथ से Z-Image LoRA के रूप में दर्ज करने पर वह लागू होती है। पहले से install किया गया Z-Image LoRA, जो install पर अस्वीकार होता, जब कोई generation उसे
+उपयोग करता है तो जो layers फिट होती हैं उन्हें लागू करता है, और log कारण एक उदाहरण key के साथ बताता है। जिस file में कोई layer Z-Image के transformer या encoder की सही shape वाली Linear का नाम नहीं लेती, वह Z-Image LoRA के रूप में लागू नहीं होती (इनमें Lumina 2 की files भी हैं, जिनकी layers संकरी हैं)।
 जो Z-Image LoRA पहले अज्ञात model के रूप में install हुआ था, जैसे musubi-tuner की file, वह Model Manager में **Re-identify model** के बाद Z-Image LoRA के रूप में पहचानी जाती है।
 
 DoRA LoRAs अपने magnitudes के साथ `lora_A`/`lora_B` layout (LyCORIS `dora_scale`, PEFT

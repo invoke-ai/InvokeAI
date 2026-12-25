@@ -1,6 +1,7 @@
 """Which keys a Z-Image LoRA maps onto, held against the real models and through the conversion."""
 
 import functools
+import logging
 
 import accelerate
 import pytest
@@ -9,10 +10,16 @@ from diffusers import ZImageTransformer2DModel
 from transformers import Qwen3Config, Qwen3ForCausalLM, Qwen3Model
 
 from invokeai.backend.model_manager.load.model_loaders.z_image import _convert_z_image_gguf_to_diffusers
+from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelFormat, ModelType
 from invokeai.backend.patches.layer_patcher import LayerPatcher
 from invokeai.backend.patches.layers.utils import any_lora_layer_from_state_dict
 from invokeai.backend.patches.lora_conversions import z_image_lora_constants as constants
+from invokeai.backend.patches.lora_conversions import z_image_lora_conversion_utils as conversion_utils
+from invokeai.backend.patches.lora_conversions.lora_families import LoRALoad, lora_family_for
 from invokeai.backend.patches.lora_conversions.z_image_lora_conversion_utils import lora_model_from_z_image_state_dict
+from invokeai.backend.util.logging import InvokeAILogger
+
+conversion_logger = InvokeAILogger.get_logger(conversion_utils.__name__)
 
 TRANSFORMER = constants.Z_IMAGE_LORA_TRANSFORMER_PREFIX
 QWEN3 = constants.Z_IMAGE_LORA_QWEN3_PREFIX
@@ -93,7 +100,7 @@ def test_every_key_of_a_mixed_file_lands_in_exactly_one_place() -> None:
         "diffusion_model.layers.2.attention.to_q.lora_A.weight": torch.zeros(4, 3840),
         "diffusion_model.layers.3.attention.qkv.lora_A.weight": torch.zeros(4, 3840),
         "diffusion_model.layers.5.attention.q_norm.lora_A.weight": torch.zeros(4, 128),
-        "layers.4.attention.to_q.lora_A.weight": torch.zeros(4, 3840),
+        "layers.4.attention.qkv.lora_A.weight": torch.zeros(4, 3840),
         "bundle_emb.emb_params.string_to_param.*": torch.zeros(1, 2560),
         7: torch.zeros(1),
     }
@@ -108,16 +115,28 @@ def test_every_key_of_a_mixed_file_lands_in_exactly_one_place() -> None:
     assert keys.refused["diffusion_model.layers.2.attention.to_q.lora_A.weight"] == constants.NOT_ONE_LAYER
     assert keys.refused["diffusion_model.layers.3.attention.qkv.lora_A.weight"] == constants.NOT_ONE_LAYER
     assert keys.refused["diffusion_model.layers.5.attention.q_norm.lora_A.weight"] == constants.NO_Z_IMAGE_LINEAR
-    assert keys.refused["layers.4.attention.to_q.lora_A.weight"] == constants.NO_KNOWN_PREFIX
+    assert keys.refused["layers.4.attention.qkv.lora_A.weight"] == constants.NO_KNOWN_PREFIX
     assert keys.refused["7"] == constants.NOT_A_LORA_PARAMETER
 
 
-def test_a_layer_of_the_wrong_width_is_not_converted() -> None:
-    state_dict = _pair("transformer.layers.0.attention.to_q", 18, 20)
+def test_a_layer_of_the_wrong_width_is_left_out_with_a_warning(caplog: pytest.LogCaptureFixture) -> None:
+    state_dict = {
+        **_pair("transformer.layers.0.attention.to_q", 18, 20),
+        **_pair("transformer.layers.0.attention.to_k", 3840, 3840),
+    }
 
     assert constants.read_z_image_lora_keys(state_dict).refused
-    with pytest.raises(ValueError, match=r"^LoRA 'mine': .*do not update a weight of the shape"):
-        lora_model_from_z_image_state_dict(state_dict, name="mine")
+    with caplog.at_level(logging.WARNING, logger=conversion_logger.name):
+        patch = lora_model_from_z_image_state_dict(state_dict, name="mine")
+
+    assert set(patch.layers) == {f"{TRANSFORMER}layers.0.attention.to_k"}
+    (record,) = caplog.records
+    message = record.getMessage()
+    assert record.levelno == logging.WARNING
+    assert "'mine'" in message
+    assert "do not update a weight of the shape" in message
+    assert "transformer.layers.0.attention.to_q.lora_A.weight" in message
+    assert "Only the 1 layer(s) that fit are applied" in message
 
 
 @functools.cache
@@ -151,14 +170,79 @@ def test_text_encoder_keys_resolve_on_both_qwen3_encoders(prefix: str, encoder: 
     assert module is dict(model.named_modules())[module_key]
 
 
-def test_a_file_that_would_apply_only_in_part_is_not_converted() -> None:
+def test_a_file_installed_earlier_that_would_apply_only_in_part_loads_what_fits(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # Identification refuses the file at install; the converter is reached only by one installed before that, and
+    # applies the layers it can map.
     state_dict = {
         **_pair("diffusion_model.layers.0.feed_forward.w1", 10240, 3840),
         **_pair("diffusion_model.layers.0.attention.q_norm", 128, 128),
     }
+    family = lora_family_for(ModelType.LoRA, BaseModelType.ZImage)
+    assert family is not None
+    load = LoRALoad(name="installed-earlier", base=BaseModelType.ZImage, format=ModelFormat.LyCORIS, read_metadata=dict)
 
-    with pytest.raises(ValueError, match=r"does not apply in full.*name no Linear layer.*attention\.q_norm"):
-        lora_model_from_z_image_state_dict(state_dict)
+    with caplog.at_level(logging.WARNING, logger=conversion_logger.name):
+        patch = family.convert(state_dict, load)
+
+    assert set(patch.layers) == {f"{TRANSFORMER}layers.0.feed_forward.w1"}
+    (record,) = caplog.records
+    message = record.getMessage()
+    assert "'installed-earlier'" in message
+    assert "name no Linear layer" in message
+    assert "diffusion_model.layers.0.attention.q_norm" in message
+
+
+def test_a_file_with_no_fitting_layer_loads_empty_with_a_warning(caplog: pytest.LogCaptureFixture) -> None:
+    with caplog.at_level(logging.WARNING, logger=conversion_logger.name):
+        patch = lora_model_from_z_image_state_dict(_pair("diffusion_model.layers.0.attention.q_norm", 128, 128))
+
+    assert not patch.layers
+    (record,) = caplog.records
+    assert record.levelno == logging.WARNING
+    assert "no effect" in record.getMessage()
+
+
+def test_keys_with_no_prefix_apply_where_they_name_a_diffusers_module(caplog: pytest.LogCaptureFixture) -> None:
+    # A file filed as a Z-Image LoRA by hand: identification does not recognize bare paths, the conversion applies them.
+    state_dict = {
+        **_pair("layers.0.attention.to_q", 3840, 3840),
+        **_pair("noise_refiner.1.feed_forward.w2", 3840, 10240),
+        **_pair("all_final_layer.2-1.linear", 64, 3840),
+    }
+
+    with caplog.at_level(logging.WARNING, logger=conversion_logger.name):
+        patch = lora_model_from_z_image_state_dict(state_dict)
+
+    assert not caplog.records
+    assert set(patch.layers) == {
+        f"{TRANSFORMER}layers.0.attention.to_q",
+        f"{TRANSFORMER}noise_refiner.1.feed_forward.w2",
+        f"{TRANSFORMER}all_final_layer.2-1.linear",
+    }
+
+
+def test_bare_keys_that_name_no_diffusers_module_stay_refused() -> None:
+    keys = constants.read_z_image_lora_keys(
+        {**_pair("layers.0.attention.qkv", 11520, 3840), **_pair("layers.30.attention.to_q", 3840, 3840)}
+    )
+
+    assert not keys.layers
+    assert set(keys.refused.values()) == {constants.NO_KNOWN_PREFIX}
+
+
+def test_one_layer_named_bare_and_prefixed_is_refused() -> None:
+    state_dict = {
+        **_pair("layers.0.attention.to_q", 3840, 3840),
+        **_pair("diffusion_model.layers.0.attention.to_q", 3840, 3840),
+    }
+
+    keys = constants.read_z_image_lora_keys(state_dict)
+
+    assert not keys.layers
+    assert set(keys.refused) == set(state_dict)
+    assert set(keys.refused.values()) == {constants.NAMED_TWICE}
 
 
 # --- Z-Image's original (ComfyUI) names ----------------------------------------------------------------------------
@@ -325,7 +409,9 @@ def test_a_fused_qkv_dora_with_a_magnitude_per_row_updates_the_weight_as_one_lay
 
 
 @pytest.mark.parametrize("scale_shape", [(1, 3840), (3840,)])
-def test_a_fused_qkv_dora_scale_per_input_column_is_refused_with_its_reason(scale_shape: tuple) -> None:
+def test_a_fused_qkv_dora_scale_per_input_column_is_refused_with_its_reason(
+    scale_shape: tuple, caplog: pytest.LogCaptureFixture
+) -> None:
     state_dict = {
         **_pair("diffusion_model.layers.0.attention.qkv", 11520, 3840, kind=("lora_down", "lora_up")),
         "diffusion_model.layers.0.attention.qkv.dora_scale": torch.zeros(scale_shape),
@@ -339,8 +425,11 @@ def test_a_fused_qkv_dora_scale_per_input_column_is_refused_with_its_reason(scal
         "diffusion_model.layers.0.attention.qkv.lora_up.weight",
         "diffusion_model.layers.0.attention.qkv.dora_scale",
     }
-    with pytest.raises(ValueError, match="one entry per input column"):
-        lora_model_from_z_image_state_dict(state_dict)
+    with caplog.at_level(logging.WARNING, logger=conversion_logger.name):
+        patch = lora_model_from_z_image_state_dict(state_dict)
+    assert set(patch.layers) == {f"{TRANSFORMER}layers.0.feed_forward.w1"}
+    (record,) = caplog.records
+    assert "one entry per input column" in record.getMessage()
 
 
 @pytest.mark.parametrize("module", ["layers.0.attention.qkv", "layers.0.attention.to_q"])

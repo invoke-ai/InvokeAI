@@ -12,12 +12,14 @@ Z-Image LoRAs patch the S3-DiT transformer, and sometimes its Qwen3 text encoder
 - kohya's `lora_unet__` and musubi-tuner's `lora_unet_` + the module path with its dots written as underscores, in
   either spelling (`lora_unet__layers_0_attention_to_q`, `lora_unet_layers_0_attention_qkv`);
 - the text encoder under `text_encoder.` (or `base_model.model.text_encoder.`), with or without the `model.` its
-  module paths start with in `Qwen3ForCausalLM` (`text_encoder.layers.0...` is `text_encoder.model.layers.0...`).
+  module paths start with in `Qwen3ForCausalLM` (`text_encoder.layers.0...` is `text_encoder.model.layers.0...`);
+- the transformer's diffusers module paths with no prefix at all (`layers.0.attention.to_q`), which a file carries only
+  when it was filed as a Z-Image LoRA by hand: they name no family, so identification does not recognize them.
 
 Every key of a file is a layer of one of these, a key that is known and harmless (`bundle_emb`), or a reason to refuse
 the file: applying the rest would make a partial LoRA that passes for a whole one. LoKr/LoHa/diff layers in any
 spelling, a fused `attention.qkv` with a `dora_scale` per input column (which does not split by rows), a layer named
-both fused and split, and keys under no prefix Z-Image LoRAs use are refused.
+both fused and split, and other keys under no prefix are refused.
 
 Every layer is also held to the shape of the weight it updates in the released models, by identification and by the
 conversion alike: a layer of another width is refused, not applied in part.
@@ -197,7 +199,10 @@ NO_Z_IMAGE_LINEAR = (
     "name no Linear layer of Z-Image's transformer or its Qwen3 text encoder (another model's, a norm's, "
     "or a block they do not have)"
 )
-NO_KNOWN_PREFIX = "are not under a prefix Z-Image LoRAs use (diffusion_model., transformer., text_encoder., lora_unet_)"
+NO_KNOWN_PREFIX = (
+    "are not under a prefix Z-Image LoRAs use (diffusion_model., transformer., text_encoder., lora_unet_) and do not "
+    "name a module of the diffusers transformer"
+)
 NAMED_TWICE = (
     "name one layer more than once (under two prefixes or spellings, as both lora_A/B and lora_down/up, or as both "
     "the fused attention.qkv and attention.to_q/to_k/to_v)"
@@ -241,6 +246,8 @@ def _target(name: str) -> _Target | str:
         module = _SPELLINGS.get(module)
     elif (flat := _without_prefix(name, _KOHYA_PREFIXES)) is not None:
         module = _KOHYA_SPELLINGS.get(flat)
+    elif name in Z_IMAGE_TRANSFORMER_LINEARS:
+        module = name
     else:
         return NO_KNOWN_PREFIX
     if module is None:
@@ -281,11 +288,12 @@ def read_z_image_lora_keys(state_dict: Mapping[str | int, Any]) -> LoRAKeys:
     """Sort a Z-Image LoRA's keys into layers, ignored keys and the keys that keep it from applying in full.
 
     A key is refused when it is no LoRA parameter or belongs to another adapter kind, names a module this transformer
-    and text encoder have no Linear for, sits under no prefix Z-Image LoRAs use, names its layer as another key does
-    under another prefix or spelling (a block's attention as both `qkv` and `to_q` too), or belongs to a layer that is
-    not exactly one complete low-rank layer with an optional alpha and DoRA magnitude, or whose update, DoRA magnitude
-    or alpha does not fit the weight of the Linear it names (a refused layer is not a mapped one). A fused
-    `attention.qkv` is one layer of 3 x 3840 rows, cut into its three Linears by the conversion.
+    and text encoder have no Linear for, sits under no prefix Z-Image LoRAs use and names no module of the transformer,
+    names its layer as another key does under another prefix or spelling (a block's attention as both `qkv` and `to_q`
+    too), or belongs to a layer that is not exactly one complete low-rank layer with an optional alpha and DoRA
+    magnitude, or whose update, DoRA magnitude or alpha does not fit the weight of the Linear it names (a refused layer
+    is not a mapped one). A fused `attention.qkv` is one layer of 3 x 3840 rows, cut into its three Linears by the
+    conversion.
     """
     refused: dict[str, str] = {}
     ignored: dict[str, str] = {}

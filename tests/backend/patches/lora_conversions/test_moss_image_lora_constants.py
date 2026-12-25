@@ -98,6 +98,28 @@ def test_a_full_update_of_another_shape_is_refused_for_each_linear(released_tran
             assert set(constants.unsupported_keys(wrong).values()) == {constants.WRONG_SHAPE}
 
 
+@pytest.mark.parametrize(
+    ("magnitude", "applies"), [((3 * 3072, 1), True), ((3 * 3072,), False)], ids=["out-by-1", "1-D"]
+)
+def test_a_fused_qkv_layer_keeps_only_a_per_row_dora_magnitude_in_two_dimensions(
+    magnitude: tuple[int, ...], applies: bool
+) -> None:
+    """The fused weight is cut into q, k and v by rows, and a magnitude with one entry per row survives that cut only
+    as (out, 1): a bare (out,) is ambiguous with a per-column one on a square weight, so the cut layer refuses it."""
+    layer = "diffusion_model.layers.0.proj.qkv"
+    state_dict = {
+        f"{layer}.lora_down.weight": torch.empty(16, 3072, device="meta"),
+        f"{layer}.lora_up.weight": torch.empty(3 * 3072, 16, device="meta"),
+        f"{layer}.dora_scale": torch.empty(magnitude, device="meta"),
+    }
+
+    refused = constants.unsupported_keys(state_dict)
+
+    assert (refused == {}) is applies
+    if not applies:
+        assert set(refused.values()) == {constants.WRONG_SHAPE}
+
+
 def test_every_norm_of_the_released_transformer_is_a_module_a_lora_cannot_patch(released_transformer) -> None:
     """Named, so a norm `diff` is refused as a norm and not as a module the table does not know."""
     norms = {path for path, module in released_transformer.named_modules() if isinstance(module, _RMSNorm)}
