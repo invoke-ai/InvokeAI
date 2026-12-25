@@ -3169,7 +3169,7 @@ class ModelInstallService(ModelInstallServiceBase):
         This used to be more useful, but the number of supported model
         sources has been reduced to HuggingFace alone.
         """
-        if re.match(r"^https?://huggingface.co/[^/]+/[^/]+/?$", url.lower()):
+        if re.match(r"^https?://huggingface.co/[^/]+/[^/]+(/tree/[^/]+)?/?$", url.lower()):
             return HuggingFaceMetadataFetch
         raise ValueError(f"Unsupported model source: '{url}'")
 
