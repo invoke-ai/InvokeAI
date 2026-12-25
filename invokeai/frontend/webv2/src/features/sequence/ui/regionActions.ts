@@ -19,7 +19,7 @@ import {
 import { acceptedSegments, modelSpanTicks } from '@features/sequence/core/regions';
 import { snapToFrame, TICKS_PER_SECOND } from '@features/sequence/core/ticks';
 import { frameTicks, spanItem } from '@features/sequence/core/timelineGesture';
-import { getEffectiveVideoModel, isVideoModeSupported } from '@features/video';
+import { getEffectiveVideoModel, getVideoPlaybackFps, isVideoModeSupported } from '@features/video';
 import { createItemId } from '@platform/browser/randomUuid';
 import { type AccountScope, captureAccountScope, isAccountScopeCurrent } from '@platform/state/accountLifecycle';
 import { toaster } from '@platform/ui/toaster';
@@ -227,7 +227,8 @@ export const useExtendClip = () => {
         }
         const { grid } = extension;
         const length = modelSpanTicks(
-          (values.numFrames / modelGrid({ ...values, model: values.model }).fps) * TICKS_PER_SECOND,
+          (values.numFrames / getVideoPlaybackFps(values.model, { ...values, sourceVideo: extension.source })) *
+            TICKS_PER_SECOND,
           roomAt(doc, clip.trackId, clipEnd(clip)),
           grid,
           doc.format.fps

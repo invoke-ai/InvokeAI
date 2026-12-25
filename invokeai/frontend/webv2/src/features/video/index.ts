@@ -80,6 +80,7 @@ export {
   getVideoAspectRatioOptions,
   getVideoDimensions,
   getVideoModelPolicy,
+  getVideoPlaybackFps,
   getVideoModelSelectionResult,
   getVideoTargetResolutionOptions,
   getWanExpertWiringWarning,
