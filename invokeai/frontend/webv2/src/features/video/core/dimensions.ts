@@ -322,6 +322,13 @@ export const WAN_FPS_MIN = 1;
 export const WAN_FPS_MAX = 120;
 export const WAN_FPS_DEFAULT = 16;
 
+/**
+ * The rate a Wan variant's motion is made for: TI2V-5B 24 fps, the A14B experts (and unknown variants) 16. An extension
+ * generates at it and is resampled to its source's rate; the panel's own fps only labels a fresh clip.
+ */
+export const wanMotionFps = (variant: string | null | undefined): number =>
+  variant === 'ti2v_5b' ? 24 : WAN_FPS_DEFAULT;
+
 export const isValidWanNumFrames = (numFrames: number): boolean =>
   Number.isInteger(numFrames) && numFrames >= WAN_NUM_FRAMES_MIN && (numFrames - 1) % WAN_NUM_FRAMES_STEP === 0;
 

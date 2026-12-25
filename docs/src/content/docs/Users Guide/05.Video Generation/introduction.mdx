@@ -97,7 +97,7 @@ Drop or upload an existing video to **extend** it. The section shows the clip wi
 * **Start Frame / End Frame sliders** to trim the kept range — small thumbnails show the exact frames at both bounds while you drag.
 * The new segment continues from the trimmed clip's end frame and is joined on with a smooth cross-fade.
 * Add a **Last Frame** image alongside the initial video to steer where the continuation lands (not available on TI2V‑5B).
-* On Wan and LTX-2, the extension **inherits the source clip's frame rate** and the FPS field locks accordingly. MiniMax H3 always generates at its fixed 24 fps.
+* On Wan and LTX-2, the extension **inherits the source clip's frame rate** and the FPS field locks accordingly. Wan makes the new footage at its own 16 fps and then converts it to the source's rate by repeating or dropping frames, so its motion keeps its speed. MiniMax H3 always generates at its fixed 24 fps.
 * On LTX-2 a **Context Frames** control appears under the clip: how many of the source's closing frames — picture *and* sound — the continuation is given, and how long the cross-fade is. Its help text shows how much new material the run will add. See [extending with LTX-2](/users-guide/video-generation/ltx-2/#extending-with-ltx-2).
 
 Run extend repeatedly — each output can be the next run's initial video — to grow a clip well past a single generation's length. See [making longer videos](#making-longer-videos).

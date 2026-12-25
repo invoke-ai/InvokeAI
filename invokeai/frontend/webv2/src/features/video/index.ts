@@ -63,6 +63,7 @@ export {
   WAN_NUM_FRAMES_DEFAULT,
   WAN_NUM_FRAMES_MAX,
   WAN_NUM_FRAMES_MIN,
+  wanMotionFps,
   WAN_NUM_FRAMES_STEP,
   type VideoDimensions,
 } from './core/dimensions';
@@ -79,6 +80,7 @@ export {
   getVideoAspectRatioOptions,
   getVideoDimensions,
   getVideoModelPolicy,
+  getVideoPlaybackFps,
   getVideoModelSelectionResult,
   getVideoTargetResolutionOptions,
   getWanExpertWiringWarning,

@@ -117,6 +117,8 @@ class Keyframe(_Model):
 class Candidate(_Model):
     id: str
     videoName: Optional[str] = Field(default=None, min_length=1)
+    # Ticks into the video where the take starts: an extension's video holds its source first.
+    in_: int = Field(default=0, alias="in", ge=0, le=MAX_TICKS)
 
 
 class Segment(_Model):
@@ -147,7 +149,8 @@ class SequenceDocument(_Model):
 
 
 def _region_clips(doc: SequenceDocument) -> list[Clip]:
-    """Each accepted segment as a clip on its region's track that plays its video from 0 for the segment's length.
+    """Each accepted segment as a clip on its region's track that plays its video from its take's ``in`` for the
+    segment's length.
 
     Segment ``i`` covers region ticks between keyframes ``i`` and ``i + 1`` when the region has two or more,
     else the whole region. A segment whose accepted candidate is missing or has no video is a gap.
@@ -159,9 +162,11 @@ def _region_clips(doc: SequenceDocument) -> list[Clip]:
         if len(region.segments) != len(ats) - 1:
             raise ValueError(f"Region {region.id} needs {len(ats) - 1} segments")
         for a, b, segment in zip(ats, ats[1:], region.segments, strict=False):
-            name = next((c.videoName for c in segment.candidates if c.id == segment.acceptedCandidateId), None)
-            if name is not None:
-                source = Source.model_validate({"videoName": name, "stream": "video", "in": 0, "out": b - a})
+            take = next((c for c in segment.candidates if c.id == segment.acceptedCandidateId), None)
+            if take is not None and take.videoName is not None:
+                source = Source.model_validate(
+                    {"videoName": take.videoName, "stream": "video", "in": take.in_, "out": take.in_ + b - a}
+                )
                 clips.append(Clip(id=segment.id, trackId=region.trackId, start=region.start + a, source=source))
     return clips
 
@@ -256,9 +261,8 @@ def parse_sequence(text: str) -> ParsedSequence:
 
     joins: list[Join] = []
     for transition in doc.transitions:
-        if transition.type == "generate":
-            raise ValueError("Generated transitions cannot be rendered yet")
-        if transition.type == "cut" or transition.duration == 0:
+        # A generated transition's clips do not overlap: its bridge region renders between them, or a gap.
+        if transition.type in ("cut", "generate") or transition.duration == 0:
             continue
         a, b = clips.get(transition.fromClipId), clips.get(transition.toClipId)
         # A take is shortened to its picture after parsing, which would leave the join stale.
@@ -308,7 +312,7 @@ def place_regions(parsed: ParsedSequence, picture_ends: dict[str, int]) -> Parse
         picture_end = picture_ends.get(clip.source.videoName)
         if clip.id in parsed.region_clip_ids and picture_end is not None:
             out = min(clip.source.out, picture_end // frame * frame)
-            if out <= 0:
+            if out <= clip.source.in_:
                 continue
             clip = clip.model_copy(update={"source": clip.source.model_copy(update={"out": out})})
         clips.append(clip)

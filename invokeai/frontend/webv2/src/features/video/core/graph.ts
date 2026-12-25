@@ -27,7 +27,7 @@ import type {
 } from './types';
 import type { SupportedVideoBase } from './videoPolicies';
 
-import { getLtx2StageCanvases, isLtx2TwoStage, MINIMAX_H3_FPS } from './dimensions';
+import { getLtx2StageCanvases, isLtx2TwoStage, MINIMAX_H3_FPS, wanMotionFps } from './dimensions';
 import { MINIMAX_H3_HYBRID_BLOCK_RANGE, resolveVideoMode } from './settings';
 import {
   getEffectiveVideoModel,
@@ -158,11 +158,14 @@ const addSourceJoin = (
   newClip: BackendInvocationContract,
   options: { extractFps?: number } = {}
 ) => {
+  // Both bounds convert together: a tail-relative end with an absolute start would make the length (and the timeline's
+  // `in`, counted from it) depend on the frame-count estimate.
+  const endFrame = toTailAwareIndex(sourceVideo.endFrame, sourceVideo.numFrames);
   const extract = addNode(graph, {
-    end_frame: toTailAwareIndex(sourceVideo.endFrame, sourceVideo.numFrames),
+    end_frame: endFrame,
     id: 'source_video',
     is_intermediate: true,
-    start_frame: toTailAwareIndex(sourceVideo.startFrame, sourceVideo.numFrames),
+    start_frame: toReferenceStartIndex(sourceVideo, endFrame),
     type: 'extract_video_range',
     use_cache: false,
     video: { video_name: sourceVideo.video_name },
@@ -348,22 +351,28 @@ const buildWanVideoGraph = (settings: VideoSettings, model: MainModelConfig): Ba
     const refEncoder = addRefEncoder(
       settings.lastFrameImage ? { end_image: toImageField(settings.lastFrameImage) } : {}
     );
+    // Wan moves at its own rate whatever the panel says, so the new clip is written at it and then resampled (frames
+    // repeated or dropped, motion speed kept) to the source's exact rate; the join inherits that rate from the source.
     const newClip = addNode(graph, {
+      fps: wanMotionFps(model.variant),
       id: 'extension_clip',
       is_intermediate: true,
       type: 'wan_l2v',
       use_cache: false,
     });
-    const { concat, extract, lastFrame } = addExtendScaffolding(graph, settings.sourceVideo, newClip);
-    // Inherit source fps so the extension and original play at one speed.
-    const fpsToInt = addNode(graph, { id: 'source_fps', method: 'Nearest', multiple: 1, type: 'float_to_int' });
+    const resampled = addNode(graph, {
+      id: 'extension_clip_resampled',
+      is_intermediate: true,
+      type: 'video_resample',
+      use_cache: false,
+    });
+    const { concat, extract, lastFrame } = addExtendScaffolding(graph, settings.sourceVideo, resampled);
 
     addEdge(graph, lastFrame, 'image', refEncoder, 'image');
     addEdge(graph, modelLoader, 'vae', newClip, 'vae');
     addEdge(graph, denoise, 'latents', newClip, 'latents');
-    addEdge(graph, extract, 'fps', fpsToInt, 'value');
-    addEdge(graph, fpsToInt, 'value', newClip, 'fps');
-    addEdge(graph, fpsToInt, 'value', concat, 'fps');
+    addEdge(graph, newClip, 'video', resampled, 'video');
+    addEdge(graph, extract, 'fps', resampled, 'fps');
     output = concat;
     extendParts = { lastFrame, newClip };
   } else {
@@ -394,7 +403,7 @@ const buildWanVideoGraph = (settings: VideoSettings, model: MainModelConfig): Ba
   const metadata = addVideoMetadata({
     extras: {
       cfg_scale: settings.cfgScale,
-      // Record delivered fps: rounded source rate for extension, panel fps otherwise.
+      // Record delivered fps: the source's rate for extension (rounded: the field is an integer), panel fps otherwise.
       fps: extendParts && settings.sourceVideo ? Math.round(settings.sourceVideo.fps) : settings.fps,
       ...(policy.ui.cfgLowNoiseVisible && settings.cfgScaleLowNoise !== null
         ? { wan_guidance_scale_low_noise: settings.cfgScaleLowNoise }

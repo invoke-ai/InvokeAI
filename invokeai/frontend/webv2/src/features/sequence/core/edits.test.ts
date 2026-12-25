@@ -387,7 +387,7 @@ describe('edits on linked, attached and removed items', () => {
     expect(removed.regions[0]!.keyframes[0]).toMatchObject({
       image: { imageName: 'k.png' },
       link: null,
-      sourceChanged: false,
+      sourceChanged: true,
     });
   });
 

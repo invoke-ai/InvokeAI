@@ -5,6 +5,7 @@ import type { TimelineState, TimelineStore } from '@features/sequence/core/timel
 import {
   PAST_LONGEST_RENDER,
   SLIDE_BACK_BLOCKED,
+  TRANSITION_APART,
   TAKE_SOUND_BLOCKED,
   TAKE_TOO_SHORT,
 } from '@features/sequence/core/edits';
@@ -54,7 +55,23 @@ export const useTimelineEdit = () => {
 
   return useCallback(
     (command: (document: SequenceDocument) => EditResult): EditError | null => {
-      const error = store.edit(command);
+      let blockedRegionIds: string[] = [];
+      const error = store.edit((document) => {
+        const result = command(document);
+        blockedRegionIds = result.ok ? result.blockedRegionIds : [];
+        return result;
+      });
+      const blocked = store
+        .getSnapshot()
+        .document.regions.filter((region) => blockedRegionIds.includes(region.id))
+        .map((region) => region.prompt.trim() || t('widgets.timeline.region.label'));
+      if (blocked.length > 0) {
+        toaster.create({
+          description: t('widgets.timeline.notices.regionBlockedDescription', { names: blocked.join(', ') }),
+          title: t('widgets.timeline.notices.regionBlocked', { count: blocked.length }),
+          type: 'warning',
+        });
+      }
       if (error?.code === 'locked') {
         const track = store.getSnapshot().document.tracks.find((candidate) => candidate.id === error.trackId);
         toaster.create({ title: t('widgets.timeline.notices.locked', { track: track?.name ?? '' }), type: 'warning' });
@@ -77,9 +94,11 @@ export const useTimelineEdit = () => {
         }
         const reason = error.issues.some((issue) => issue.startsWith(SLIDE_BACK_BLOCKED))
           ? 'slideBackDescription'
-          : error.issues.some((issue) => issue.startsWith('transition '))
-            ? 'transitionDescription'
-            : 'invalidDescription';
+          : error.issues.some((issue) => issue.startsWith(TRANSITION_APART))
+            ? 'transitionApartDescription'
+            : error.issues.some((issue) => issue.startsWith('transition '))
+              ? 'transitionDescription'
+              : 'invalidDescription';
         toaster.create({
           description: t(`widgets.timeline.notices.${reason}`),
           title: t('widgets.timeline.notices.invalid'),

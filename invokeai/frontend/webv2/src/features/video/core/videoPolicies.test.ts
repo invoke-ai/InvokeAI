@@ -12,6 +12,7 @@ import {
   getAcceleratorToggleResult,
   getH3ModeSwitchSettings,
   getDefaultVideoSettings,
+  getVideoPlaybackFps,
   getVideoSettingsWithModelDefaults,
   getEffectiveVideoTiming,
   getVideoComponentSectionPolicy,
@@ -83,6 +84,27 @@ const settingsFor = (model?: MainModelConfig, overrides: Partial<VideoSettings> 
 });
 
 const lossKeys = (result: { losses: readonly { key: string }[] }) => result.losses.map((loss) => loss.key);
+
+describe('getVideoPlaybackFps', () => {
+  const phoneClip = { ...SOURCE_VIDEO, fps: 29.97 };
+
+  it('counts a Wan extension at the rate its variant makes motion for, not the source rate it is resampled to', () => {
+    // 81 frames: 81 / 16 = 5.06 s for A14B and 81 / 24 = 3.375 s for TI2V-5B, not 81 / 29.97 = 2.7 s.
+    expect(
+      getVideoPlaybackFps(wanModel('i2v_a14b'), settingsFor(wanModel('i2v_a14b'), { sourceVideo: phoneClip }))
+    ).toBe(16);
+    expect(getVideoPlaybackFps(wanModel('ti2v_5b'), settingsFor(wanModel('ti2v_5b'), { sourceVideo: phoneClip }))).toBe(
+      24
+    );
+  });
+
+  it('keeps the panel rate for a fresh Wan clip, the source rate for LTX-2, and H3 at its fixed 24', () => {
+    expect(getVideoPlaybackFps(wanModel('ti2v_5b'), settingsFor(wanModel('ti2v_5b'), { fps: 20 }))).toBe(20);
+    const ltx = ltx2('ltx2_dev');
+    expect(getVideoPlaybackFps(ltx, settingsFor(ltx, { sourceVideo: phoneClip }))).toBe(29.97);
+    expect(getVideoPlaybackFps(h3Model(), settingsFor(h3Model(), { sourceVideo: phoneClip }))).toBe(24);
+  });
+});
 
 describe('isSupportedVideoModel', () => {
   it('accepts Wan mains in any format', () => {

@@ -49996,6 +49996,9 @@
                   "$ref": "#/components/schemas/VideoInvocation"
                 },
                 {
+                  "$ref": "#/components/schemas/VideoResampleInvocation"
+                },
+                {
                   "$ref": "#/components/schemas/WanDenoiseInvocation"
                 },
                 {
@@ -60991,6 +60994,9 @@
                 "$ref": "#/components/schemas/VideoInvocation"
               },
               {
+                "$ref": "#/components/schemas/VideoResampleInvocation"
+              },
+              {
                 "$ref": "#/components/schemas/WanDenoiseInvocation"
               },
               {
@@ -62780,6 +62786,9 @@
                 "$ref": "#/components/schemas/VideoInvocation"
               },
               {
+                "$ref": "#/components/schemas/VideoResampleInvocation"
+              },
+              {
                 "$ref": "#/components/schemas/WanDenoiseInvocation"
               },
               {
@@ -64030,6 +64039,9 @@
           "video_frame_extract": {
             "$ref": "#/components/schemas/ImageOutput"
           },
+          "video_resample": {
+            "$ref": "#/components/schemas/VideoOutput"
+          },
           "wan_denoise": {
             "$ref": "#/components/schemas/LatentsMetaOutput"
           },
@@ -64472,6 +64484,7 @@
           "video",
           "video_concat",
           "video_frame_extract",
+          "video_resample",
           "wan_denoise",
           "wan_i2l",
           "wan_i2v_ideal_dimensions",
@@ -65648,6 +65661,9 @@
               },
               {
                 "$ref": "#/components/schemas/VideoInvocation"
+              },
+              {
+                "$ref": "#/components/schemas/VideoResampleInvocation"
               },
               {
                 "$ref": "#/components/schemas/WanDenoiseInvocation"
@@ -67004,6 +67020,9 @@
               },
               {
                 "$ref": "#/components/schemas/VideoInvocation"
+              },
+              {
+                "$ref": "#/components/schemas/VideoResampleInvocation"
               },
               {
                 "$ref": "#/components/schemas/WanDenoiseInvocation"
@@ -133391,6 +133410,119 @@
         "type": "object",
         "required": ["kind", "video_name"],
         "title": "VideoReferenceParameter"
+      },
+      "VideoResampleInvocation": {
+        "category": "video",
+        "class": "invocation",
+        "classification": "prototype",
+        "description": "Convert a video to a new frame rate by repeating or dropping frames, keeping its duration.\n\nA clip of N frames at rate R becomes ``floor(N * fps / R + 0.5)`` frames (at least one) at\n``fps``; output frame j shows the input frame nearest its time, ``floor(j * R / fps + 0.5)``.\nMotion keeps its speed, unlike the fps inputs of Frame Range from Video and Concatenate\nVideos, which retime. A video already at ``fps`` is returned as it is. A soundtrack is carried\nover unchanged, trimmed or padded with silence to the output's length.",
+        "node_pack": "invokeai",
+        "properties": {
+          "board": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BoardField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The board to save the image to",
+            "field_kind": "internal",
+            "input": "direct",
+            "orig_required": false,
+            "ui_hidden": false
+          },
+          "metadata": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MetadataField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional metadata to be saved with the image",
+            "field_kind": "internal",
+            "input": "connection",
+            "orig_required": false,
+            "ui_hidden": false
+          },
+          "id": {
+            "description": "The id of this instance of an invocation. Must be unique among all instances of invocations.",
+            "field_kind": "node_attribute",
+            "title": "Id",
+            "type": "string"
+          },
+          "is_intermediate": {
+            "default": false,
+            "description": "Whether or not this is an intermediate invocation.",
+            "field_kind": "node_attribute",
+            "input": "direct",
+            "orig_required": true,
+            "title": "Is Intermediate",
+            "type": "boolean",
+            "ui_hidden": false,
+            "ui_type": "IsIntermediate"
+          },
+          "use_cache": {
+            "default": true,
+            "description": "Whether or not to use the cache",
+            "field_kind": "node_attribute",
+            "title": "Use Cache",
+            "type": "boolean"
+          },
+          "video": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VideoField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The video to resample.",
+            "field_kind": "input",
+            "input": "any",
+            "orig_required": true
+          },
+          "fps": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 120,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Output frame rate.",
+            "field_kind": "input",
+            "input": "any",
+            "orig_required": true,
+            "title": "Fps"
+          },
+          "type": {
+            "const": "video_resample",
+            "default": "video_resample",
+            "field_kind": "node_attribute",
+            "title": "type",
+            "type": "string"
+          }
+        },
+        "required": ["type", "id"],
+        "tags": ["video", "fps", "frame rate", "resample"],
+        "title": "Resample Video Frame Rate",
+        "type": "object",
+        "version": "1.0.0",
+        "output": {
+          "$ref": "#/components/schemas/VideoOutput"
+        }
       },
       "VideoUploadedEvent": {
         "description": "Event model for video_uploaded",
