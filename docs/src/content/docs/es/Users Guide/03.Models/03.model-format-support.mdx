@@ -266,6 +266,16 @@ modelos iniciales, no necesita nombre. TAEF2, TAEQI2.1 y TAEW2.2 se reconocen so
 | MOSS-Image | ✓ (archivos de diffusers/PEFT, ComfyUI/ai-toolkit y kohya y carpetas Diffusers; también LyCORIS LoKr y LoHa y DoRA, como se indica en la página de la familia) | ✗ | |
 | CogView4 | ✗ | ✗ | |
 
+Una carpeta de inversión textual es el diseño de conceptos de Hugging Face (por ejemplo, los repositorios de
+`sd-concepts-library`): `learned_embeds.bin` en el nivel superior de la carpeta y ningún otro archivo de pesos dentro,
+ni siquiera en subcarpetas. Una copia `learned_embeds.safetensors` junto al `.bin` no supone problema. Una carpeta con
+`learned_embeds.bin` y cualquier otro archivo de pesos se rechaza (a menos que sea otro tipo de modelo, como un pipeline
+de diffusers), y el mensaje enumera los archivos adicionales: instala `learned_embeds.bin` por sí solo, o los demás
+archivos uno por uno. El análisis de una carpeta en busca de modelos no ofrece los archivos dentro de una carpeta que
+contiene `learned_embeds.bin`, así que instala `learned_embeds.bin` (u otro embedding) mediante la ruta de su archivo.
+Una carpeta con solo `learned_embeds.safetensors`, o cuyo único archivo de pesos tiene otro nombre, no es una carpeta de
+embedding; instala ese archivo mediante su ruta en su lugar.
+
 FLUX.1 y FLUX.2 también aceptan LoRAs PEFT de ComfyUI/OneTrainer cuyos nombres de módulo empiezan por `diffusion_model.`.
 Los valores `.alpha` por capa de estos archivos `diffusion_model.` definen la escala del LoRA.
 

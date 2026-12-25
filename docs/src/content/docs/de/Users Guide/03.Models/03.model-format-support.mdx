@@ -267,6 +267,16 @@ Starter-Modelle tun, braucht keinen Namen. TAEF2, TAEQI2.1 und TAEW2.2 werden al
 | MOSS-Image | ✓ (Dateien von diffusers/PEFT, ComfyUI/ai-toolkit und kohya sowie Diffusers-Ordner; auch LyCORIS LoKr und LoHa sowie DoRA, wie auf der Familienseite vermerkt) | ✗ | |
 | CogView4 | ✗ | ✗ | |
 
+Ein Textual-Inversion-Ordner ist das Hugging-Face-Konzeptlayout (zum Beispiel Repositorys der `sd-concepts-library`):
+`learned_embeds.bin` auf der obersten Ebene des Ordners und keine weitere Gewichtsdatei darin, auch nicht in
+Unterordnern. Eine `learned_embeds.safetensors`-Kopie neben der `.bin` ist in Ordnung. Ein Ordner mit
+`learned_embeds.bin` und einer weiteren Gewichtsdatei wird abgelehnt (es sei denn, es ist ein anderes Modell, etwa eine
+Diffusers-Pipeline), und die Meldung nennt die zusätzlichen Dateien: Installieren Sie `learned_embeds.bin` selbst oder
+die anderen Dateien einzeln. Das Durchsuchen eines Ordners nach Modellen bietet die Dateien in einem Ordner mit
+`learned_embeds.bin` nicht an; installieren Sie `learned_embeds.bin` (oder ein anderes Embedding) daher über seinen
+Dateipfad. Ein Ordner, der nur `learned_embeds.safetensors` enthält oder dessen einzige Gewichtsdatei anders heißt, ist
+kein Embedding-Ordner; installieren Sie diese Datei stattdessen über ihren Pfad.
+
 FLUX.1 und FLUX.2 akzeptieren außerdem ComfyUI/OneTrainer-PEFT-LoRAs, deren Modulnamen mit `diffusion_model.` beginnen.
 `.alpha`-Werte pro Schicht in diesen `diffusion_model.`-Dateien legen die LoRA-Skala fest.
 
