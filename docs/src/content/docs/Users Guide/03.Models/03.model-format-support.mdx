@@ -300,6 +300,14 @@ the files inside a folder that holds `learned_embeds.bin`, so install `learned_e
 file path. A folder with only `learned_embeds.safetensors`, or whose only weight file has another name, is not an
 embedding folder; install that file by its path instead.
 
+A single embedding file gets its base from the width of its vectors: 768 for SD 1.x, 1024 for SD 2.x, 1280 for SDXL.
+That covers A1111 and kohya files, SDXL files with `clip_l` and `clip_g`, and the output of diffusers' textual-inversion
+training (`learned_embeds.safetensors` or `.bin`, one token mapped to its vectors). diffusers' SDXL training writes a
+separate file for each text encoder: `learned_embeds.safetensors` (768) installs as an SD 1.x embedding and
+`learned_embeds_2.safetensors` (1280) as an SDXL embedding. The SDXL one fails in the Generate panel with a token
+dimension error, because the Generate panel also passes the prompt through SDXL's 768-wide encoder. To use it, put its
+trigger in the **Style** field of a workflow's **Prompt - SDXL** node and leave it out of the **Prompt** field.
+
 FLUX.1 and FLUX.2 also accept ComfyUI/OneTrainer PEFT LoRAs whose module names start with `diffusion_model.`.
 Per-layer `.alpha` values in these `diffusion_model.` files set the LoRA scale.
 

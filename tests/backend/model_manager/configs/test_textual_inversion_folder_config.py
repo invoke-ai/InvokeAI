@@ -37,10 +37,11 @@ def _assert_not_embedding_folder(folder: Path) -> None:
     ("embedding", "base"),
     [
         ({"<cat-toy>": torch.zeros(768)}, BaseModelType.StableDiffusion1),
+        ({"<cat-toy>": torch.zeros(3, 768)}, BaseModelType.StableDiffusion1),
         ({"<cat-toy>": torch.zeros(1024)}, BaseModelType.StableDiffusion2),
         ({"clip_g": torch.zeros(1, 1280), "clip_l": torch.zeros(1, 768)}, BaseModelType.StableDiffusionXL),
     ],
-    ids=["sd1", "sd2", "sdxl"],
+    ids=["sd1", "sd1-vectors", "sd2", "sdxl"],
 )
 def test_sd_concepts_layout_is_embedding_folder(
     tmp_path: Path, embedding: dict[str, torch.Tensor], base: BaseModelType
@@ -93,8 +94,9 @@ def test_single_embedding_not_named_learned_embeds_is_not_embedding_folder(tmp_p
     _assert_not_embedding_folder(tmp_path)
 
 
-def test_learned_embeds_safetensors_alone_is_not_embedding_folder(tmp_path: Path) -> None:
-    save_file({"<cat-toy>": torch.zeros(768)}, tmp_path / "learned_embeds.safetensors")
+@pytest.mark.parametrize("vectors", [torch.zeros(768), torch.zeros(3, 768)], ids=["one-dim", "two-dim"])
+def test_learned_embeds_safetensors_alone_is_not_embedding_folder(tmp_path: Path, vectors: torch.Tensor) -> None:
+    save_file({"<cat-toy>": vectors}, tmp_path / "learned_embeds.safetensors")
 
     _assert_not_embedding_folder(tmp_path)
 

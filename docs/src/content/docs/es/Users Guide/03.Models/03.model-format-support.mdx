@@ -276,6 +276,15 @@ contiene `learned_embeds.bin`, así que instala `learned_embeds.bin` (u otro emb
 Una carpeta con solo `learned_embeds.safetensors`, o cuyo único archivo de pesos tiene otro nombre, no es una carpeta de
 embedding; instala ese archivo mediante su ruta en su lugar.
 
+Un archivo de embedding suelto toma su base del ancho de sus vectores: 768 para SD 1.x, 1024 para SD 2.x y 1280 para
+SDXL. Eso incluye los archivos de A1111 y kohya, los archivos SDXL con `clip_l` y `clip_g`, y lo que genera el
+entrenamiento de inversión textual de diffusers (`learned_embeds.safetensors` o `.bin`, un token con sus vectores). El
+entrenamiento SDXL de diffusers escribe un archivo aparte para cada codificador de texto: `learned_embeds.safetensors`
+(768) se instala como embedding de SD 1.x y `learned_embeds_2.safetensors` (1280) como embedding de SDXL. El de SDXL
+falla en el panel Generate con un error de dimensión de token, porque el panel Generate también pasa el prompt por el
+codificador de 768 de ancho de SDXL. Para usarlo, pon su trigger en el campo **Style** de un nodo **Prompt - SDXL** de un
+workflow y déjalo fuera del campo **Prompt**.
+
 FLUX.1 y FLUX.2 también aceptan LoRAs PEFT de ComfyUI/OneTrainer cuyos nombres de módulo empiezan por `diffusion_model.`.
 Los valores `.alpha` por capa de estos archivos `diffusion_model.` definen la escala del LoRA.
 

@@ -77,7 +77,20 @@ class TI_Config_Base(ABC, BaseModel):
             elif "clip_g" in state_dict:
                 token_dim = state_dict["clip_g"].shape[-1]
             else:
-                token_dim = list(state_dict.values())[0].shape[0]
+                # diffusers layout: a placeholder token mapped to its vectors, `[dim]` from older training scripts
+                # or `[n, dim]`, which the loader reads as rows. `[n, dim]` counts only as the file's one entry, the
+                # only form diffusers reads, so a small checkpoint's first weight is not taken for vectors. A `[dim]`
+                # first tensor keeps the older rule, which does not count entries.
+                vectors = list(state_dict.values())[0]
+                if vectors.ndim == 1:
+                    token_dim = vectors.shape[0]
+                elif vectors.ndim == 2 and len(state_dict) == 1:
+                    token_dim = vectors.shape[1]
+                else:
+                    raise ValueError(
+                        f"first of {len(state_dict)} tensors has shape {tuple(vectors.shape)}; "
+                        "expected [dim] or a lone [n, dim]"
+                    )
         except Exception as e:
             raise NotAMatchError(f"unable to determine token dimension from state dict in {p}: {e}") from e
 
