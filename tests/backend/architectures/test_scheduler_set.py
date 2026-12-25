@@ -1,6 +1,6 @@
 """The scheduler family a variant is offered, where it differs from its architecture's.
 
-webv2 used to special-case Z-Image Base in two places to drop LCM, against a `flow-no-lcm` set id the
+The frontend used to special-case Z-Image Base in two places to drop LCM, against a `flow-no-lcm` set id the
 backend never served. The rule is the node's -- `z_image_denoise` documents LCM as Turbo-only -- so
 it is declared here, served on the variant row, and the frontend has no case of its own.
 """

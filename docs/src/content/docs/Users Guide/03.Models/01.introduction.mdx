@@ -225,6 +225,8 @@ Invoke identifies a model from its files, and falls back to its name only where 
 
 Fields you haven't set are left out. On import, top-level fields Invoke doesn't recognize are skipped, a field the model doesn't have is skipped and named in a notice, and the rest is applied. A default setting the receiving version doesn't know makes that model's import fail. A file is rejected if `source_url` is not an `http://` or `https://` URL or `cover_image` is not an image data URL.
 
+To copy model weights between Invoke installations, use [Invoke Transfer](/users-guide/workflows/invoke-transfer/). You can include the workflows that use them in the same ZIP.
+
 ## Formats and families
 
 <LinkCard title="Model Formats and Families" description="Checkpoint and diffusers formats, quantized builds, the parts a model is made of, and every supported family with its license." href="/users-guide/models/model-families/" />

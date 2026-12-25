@@ -1,5 +1,5 @@
 // The Gallery tour demo's sample data and the pure rules it shows them by, after the app's gallery
-// (`invokeai/frontend/webv2/src/features/gallery/ui/galleryBoardGroups.ts`, `GalleryBoardsPanel.tsx` and
+// (`invokeai/frontend/web/src/features/gallery/ui/galleryBoardGroups.ts`, `GalleryBoardsPanel.tsx` and
 // `GalleryWidgetView.tsx`). `GalleryDemo.astro` renders the initial state from these and its script applies them on
 // every change, so the page without JavaScript and the page with it agree.
 
