@@ -8,16 +8,14 @@
     "core_metadata metadata minimax_h3_latents_to_video metadata",
     "core_metadata metadata video_concat metadata",
     "core_metadata metadata wan_l2v metadata",
-    "extract_video_range fps float_to_int value",
     "extract_video_range fps ltx2_denoise fps",
     "extract_video_range fps ltx2_duration fps",
     "extract_video_range fps ltx2_extend_conditioning fps",
     "extract_video_range fps ltx2_latents_to_video fps",
+    "extract_video_range fps video_resample fps",
     "extract_video_range video collect item",
     "extract_video_range video ltx2_extend_conditioning video",
     "extract_video_range video video_frame_extract video",
-    "float_to_int value video_concat fps",
-    "float_to_int value wan_l2v fps",
     "integer value core_metadata seed",
     "integer value ltx2_denoise seed",
     "integer value minimax_h3_denoise seed",
@@ -83,7 +81,8 @@
     "video_frame_extract image minimax_h3_frame_conditioning first_image",
     "video_frame_extract image minimax_h3_text_encoder first_image",
     "video_frame_extract image wan_ref_image_encoder image",
-    "wan_l2v video collect item",
+    "video_resample video collect item",
+    "wan_l2v video video_resample video",
     "wan_model_loader transformer wan_video_denoise transformer",
     "wan_model_loader vae wan_l2v vae",
     "wan_model_loader vae wan_ref_image_encoder vae",
@@ -161,11 +160,11 @@
         "collect",
         "core_metadata",
         "extract_video_range",
-        "float_to_int",
         "integer",
         "string",
         "video_concat",
         "video_frame_extract",
+        "video_resample",
         "wan_l2v",
         "wan_model_loader",
         "wan_ref_image_encoder",
@@ -337,28 +336,6 @@
       "outputs": [
         "fps",
         "video"
-      ]
-    },
-    "float_to_int": {
-      "inputs": [
-        "value"
-      ],
-      "literalInputs": {
-        "is_intermediate": [
-          true
-        ],
-        "method": [
-          "Nearest"
-        ],
-        "multiple": [
-          1
-        ],
-        "use_cache": [
-          true
-        ]
-      },
-      "outputs": [
-        "value"
       ]
     },
     "integer": {
@@ -881,7 +858,6 @@
     },
     "video_concat": {
       "inputs": [
-        "fps",
         "metadata",
         "transition_frames",
         "videos"
@@ -924,9 +900,25 @@
         "image"
       ]
     },
-    "wan_l2v": {
+    "video_resample": {
       "inputs": [
         "fps",
+        "video"
+      ],
+      "literalInputs": {
+        "is_intermediate": [
+          true
+        ],
+        "use_cache": [
+          false
+        ]
+      },
+      "outputs": [
+        "video"
+      ]
+    },
+    "wan_l2v": {
+      "inputs": [
         "latents",
         "metadata",
         "vae"

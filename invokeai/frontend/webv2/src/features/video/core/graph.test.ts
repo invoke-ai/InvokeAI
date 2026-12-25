@@ -244,9 +244,10 @@ describe('compileVideoGraph — Wan 2.2', () => {
     ).toMatchObject({ end_frame: 50, start_frame: 30 });
   });
 
-  it('builds the extend graph: trim, last-frame conditioning, concat at the source fps', () => {
+  it('builds the extend graph: trim, last-frame conditioning, new clip resampled to the source rate, then joined', () => {
     const model = wanModel('i2v_a14b');
-    const settings = settingsFor(model, { sourceVideo: SOURCE_VIDEO });
+    // A 29.97 fps phone clip, and a panel fps the extension must not use.
+    const settings = settingsFor(model, { fps: 24, sourceVideo: { ...SOURCE_VIDEO, fps: 29.97 } });
     const { backendGraph } = compileVideoGraph(settings, model);
 
     expect(nodeOfType(backendGraph, 'extract_video_range')).toMatchObject({
@@ -259,7 +260,12 @@ describe('compileVideoGraph — Wan 2.2', () => {
     expect(hasEdge(backendGraph, 'source_last_frame', 'image', 'ref_image_encoder', 'image')).toBe(true);
     expect(nodeOfType(backendGraph, 'wan_ref_image_encoder').image).toBeUndefined();
 
-    expect(nodeOfType(backendGraph, 'wan_l2v')).toMatchObject({ id: 'extension_clip', is_intermediate: true });
+    // Wan's motion is for 16 fps: written at that rate whatever the panel's fps, not retimed to the source's.
+    expect(nodeOfType(backendGraph, 'wan_l2v')).toMatchObject({ fps: 16, id: 'extension_clip', is_intermediate: true });
+    expect(nodeOfType(backendGraph, 'video_resample')).toMatchObject({
+      id: 'extension_clip_resampled',
+      is_intermediate: true,
+    });
     expect(nodeOfType(backendGraph, 'video_concat')).toMatchObject({
       id: 'video_output',
       is_intermediate: false,
@@ -270,14 +276,20 @@ describe('compileVideoGraph — Wan 2.2', () => {
 
     expect(hasEdge(backendGraph, 'source_video', 'video', 'source_clip_collect', 'item')).toBe(true);
     expect(hasEdge(backendGraph, 'source_clip_collect', 'collection', 'clips_to_join', 'collection')).toBe(true);
-    expect(hasEdge(backendGraph, 'extension_clip', 'video', 'clips_to_join', 'item')).toBe(true);
+    expect(hasEdge(backendGraph, 'extension_clip', 'video', 'extension_clip_resampled', 'video')).toBe(true);
+    expect(hasEdge(backendGraph, 'extension_clip_resampled', 'video', 'clips_to_join', 'item')).toBe(true);
     expect(hasEdge(backendGraph, 'clips_to_join', 'collection', 'video_output', 'videos')).toBe(true);
 
-    expect(hasEdge(backendGraph, 'source_video', 'fps', 'source_fps', 'value')).toBe(true);
-    expect(hasEdge(backendGraph, 'source_fps', 'value', 'extension_clip', 'fps')).toBe(true);
-    expect(hasEdge(backendGraph, 'source_fps', 'value', 'video_output', 'fps')).toBe(true);
+    // The source's exact rate, read at run time; the join inherits it from its first input, so it takes no fps.
+    expect(hasEdge(backendGraph, 'source_video', 'fps', 'extension_clip_resampled', 'fps')).toBe(true);
+    expect(nodesOfType(backendGraph, 'float_to_int')).toHaveLength(0);
+    expect(nodeOfType(backendGraph, 'video_concat')).not.toHaveProperty('fps');
+    expect(
+      backendGraph.edges.some((edge) => edge.destination.field === 'fps' && edge.destination.node_id === 'video_output')
+    ).toBe(false);
 
     expect(nodeOfType(backendGraph, 'core_metadata')).toMatchObject({
+      fps: 29.97,
       generation_mode: 'wan_extend_video',
       source_video: { video_name: 'clip.mp4' },
     });

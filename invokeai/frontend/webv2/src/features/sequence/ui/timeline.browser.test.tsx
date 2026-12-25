@@ -2094,10 +2094,11 @@ describe('extending a clip', () => {
     await userEvent.click(await anyMenuItem('Continue this clip'));
     await vi.waitFor(() => expect(doc().regions).toHaveLength(1));
     const region = doc().regions[0]!;
-    // The panel's 81 frames at 16 fps, 5.06 s, to the nearest a 24 fps run can fill: 120 new frames.
+    // The panel's 81 frames at 16 fps, 5.06 s, to the nearest length a run resampled to the media's 24 fps fills: 81
+    // frames resample to floor(81 × 24 / 16 + 0.5) = 122, one spent by the join, so 121 frames (5.04 s).
     expect(region).toMatchObject({
       attach: { clipId: fox.id, edge: 'end' },
-      duration: 5 * SECOND,
+      duration: (121 / 24) * SECOND,
       keyframes: [],
       kind: 'extend',
       start: 3 * SECOND,
@@ -2125,8 +2126,8 @@ describe('extending a clip', () => {
         },
         values: expect.objectContaining({
           firstFrameImage: null,
-          // Wan runs at the source's 24 fps; one frame more than the 120 for the one the join spends on the source.
-          numFrames: 121,
+          // Wan runs at 16 fps: 121 new frames at 24 fps past the take need 81, resampled to 122.
+          numFrames: 81,
           // 3 s of 24 fps media shows frames 0-71; the join reads the last 2 and the run keeps 2 more.
           sourceVideo: expect.objectContaining({ endFrame: 71, startFrame: 68, video_name: 'fox.mp4' }),
         }),

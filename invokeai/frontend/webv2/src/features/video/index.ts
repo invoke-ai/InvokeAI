@@ -63,6 +63,7 @@ export {
   WAN_NUM_FRAMES_DEFAULT,
   WAN_NUM_FRAMES_MAX,
   WAN_NUM_FRAMES_MIN,
+  WAN_FPS_DEFAULT,
   WAN_NUM_FRAMES_STEP,
   type VideoDimensions,
 } from './core/dimensions';

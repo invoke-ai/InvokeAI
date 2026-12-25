@@ -351,22 +351,28 @@ const buildWanVideoGraph = (settings: VideoSettings, model: MainModelConfig): Ba
     const refEncoder = addRefEncoder(
       settings.lastFrameImage ? { end_image: toImageField(settings.lastFrameImage) } : {}
     );
+    // Wan moves at its own rate whatever the panel says, so the new clip is written at it and then resampled (frames
+    // repeated or dropped, motion speed kept) to the source's exact rate; the join inherits that rate from the source.
     const newClip = addNode(graph, {
+      fps: policy.fps.defaultValue,
       id: 'extension_clip',
       is_intermediate: true,
       type: 'wan_l2v',
       use_cache: false,
     });
-    const { concat, extract, lastFrame } = addExtendScaffolding(graph, settings.sourceVideo, newClip);
-    // Inherit source fps so the extension and original play at one speed.
-    const fpsToInt = addNode(graph, { id: 'source_fps', method: 'Nearest', multiple: 1, type: 'float_to_int' });
+    const resampled = addNode(graph, {
+      id: 'extension_clip_resampled',
+      is_intermediate: true,
+      type: 'video_resample',
+      use_cache: false,
+    });
+    const { concat, extract, lastFrame } = addExtendScaffolding(graph, settings.sourceVideo, resampled);
 
     addEdge(graph, lastFrame, 'image', refEncoder, 'image');
     addEdge(graph, modelLoader, 'vae', newClip, 'vae');
     addEdge(graph, denoise, 'latents', newClip, 'latents');
-    addEdge(graph, extract, 'fps', fpsToInt, 'value');
-    addEdge(graph, fpsToInt, 'value', newClip, 'fps');
-    addEdge(graph, fpsToInt, 'value', concat, 'fps');
+    addEdge(graph, newClip, 'video', resampled, 'video');
+    addEdge(graph, extract, 'fps', resampled, 'fps');
     output = concat;
     extendParts = { lastFrame, newClip };
   } else {
@@ -397,8 +403,8 @@ const buildWanVideoGraph = (settings: VideoSettings, model: MainModelConfig): Ba
   const metadata = addVideoMetadata({
     extras: {
       cfg_scale: settings.cfgScale,
-      // Record delivered fps: rounded source rate for extension, panel fps otherwise.
-      fps: extendParts && settings.sourceVideo ? Math.round(settings.sourceVideo.fps) : settings.fps,
+      // Record delivered fps: the source's rate for extension, panel fps otherwise.
+      fps: extendParts && settings.sourceVideo ? settings.sourceVideo.fps : settings.fps,
       ...(policy.ui.cfgLowNoiseVisible && settings.cfgScaleLowNoise !== null
         ? { wan_guidance_scale_low_noise: settings.cfgScaleLowNoise }
         : {}),

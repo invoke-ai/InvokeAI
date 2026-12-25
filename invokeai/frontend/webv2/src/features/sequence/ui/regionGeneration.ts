@@ -15,6 +15,7 @@ import {
   isVideoModeSupported,
   MINIMAX_H3_FPS,
   snapVideoNumFrames,
+  WAN_FPS_DEFAULT,
 } from '@features/video';
 import { toaster } from '@platform/ui/toaster';
 import { useCallback, useRef } from 'react';
@@ -51,30 +52,59 @@ const extendedClip = (doc: SequenceDocument, region: Region): Clip | undefined =
   region.kind === 'extend' ? doc.clips.find((clip) => clip.id === region.attach?.clipId) : undefined;
 
 /**
+ * The frames a clip of `frames` at `inFps` has once resampled to `outFps` (frames repeated or dropped, duration kept):
+ * the count whose duration is nearest. Mirrors the backend `video_resample` node's formula, operation for operation, so
+ * both get the same count from the same rates.
+ */
+export const resampledFrameCount = (frames: number, inFps: number, outFps: number): number =>
+  Math.max(1, Math.floor((frames * outFps) / inFps + 0.5));
+
+/**
  * How an extension's video lines up with the timeline, by family (features/video/core/graph.ts): the rate it plays at,
- * the source frames before its take starts, and the new frames the join takes. The video is the source, then the new
- * clip, crossfaded over the new clip's opening frames.
+ * the source frames before its take starts, the new frames the join takes, and the frames a run of `model` frames adds
+ * to the video. The video is the source, then the new clip, crossfaded over the new clip's opening frames.
  */
 const extendTiming = (base: string | undefined, source: VideoSourceClip, contextFrames: number) => {
   const frames = source.endFrame - source.startFrame + 1;
+  const asMade = (model: number) => model;
   if (base === 'ltx-2') {
     // The new clip opens by replaying the source's last `contextFrames`, which the join crossfades into the source.
-    return { fps: source.fps, inFrames: frames, loss: contextFrames };
+    return { added: asMade, fps: source.fps, inFrames: frames, loss: contextFrames };
   }
-  // Wan and H3: the new clip opens on the source's last frame and two frames crossfade, so the take starts on the second
-  // blend frame, two thirds the new clip's second. Wan plays at the source's rate rounded, H3 always at 24 fps.
-  return { fps: base === 'minimax-h3' ? MINIMAX_H3_FPS : Math.round(source.fps), inFrames: frames - 1, loss: 1 };
+  if (base === 'minimax-h3') {
+    // H3 always plays at 24 fps; its clip opens on the source's last frame and the take starts on the second blend frame.
+    return { added: asMade, fps: MINIMAX_H3_FPS, inFrames: frames - 1, loss: 1 };
+  }
+  // Wan: as H3, but at the source's rate: the new clip, made at Wan's own rate, is resampled to it before the join. The
+  // node resamples to the rate the server probed, which it reports to two decimals (29.97 for 30000/1001), as the
+  // gallery does; rounding the same way keeps an exact rate from tipping the count over a half.
+  const probed = Math.round(source.fps * 100) / 100;
+  return {
+    added: (model: number) => resampledFrameCount(model, WAN_FPS_DEFAULT, probed),
+    fps: source.fps,
+    inFrames: frames - 1,
+    loss: 1,
+  };
 };
 
-/** The model's frame rule counted in an extension's new frames after its take starts: what an extend region fits to. */
+/**
+ * The model's frame rule counted in an extension's new frames after its take starts, at the rate the video plays: what
+ * an extend region fits to.
+ */
 export const extendGrid = (
   base: string | undefined,
   grid: ModelFrameGrid,
   source: VideoSourceClip,
   contextFrames: number
 ): ModelFrameGrid => {
-  const { fps, loss } = extendTiming(base, source, contextFrames);
-  return { fps, maxFrames: grid.maxFrames - loss, snap: (count) => grid.snap(count + loss) - loss };
+  const { added, fps, loss } = extendTiming(base, source, contextFrames);
+  // The model count nearest a count of new frames: they scale by the ratio `added` resamples at.
+  const perModelFrame = added(grid.maxFrames) / grid.maxFrames;
+  return {
+    fps,
+    maxFrames: added(grid.maxFrames) - loss,
+    snap: (count) => added(grid.snap((count + loss) / perModelFrame)) - loss,
+  };
 };
 
 /** The frames an extend run asks for, so its new frames fill `duration` ticks, and where its take starts (`in`). */
@@ -86,14 +116,15 @@ export const extendRun = (
   duration: number,
   sequenceFps: FrameRate
 ): { in: number; numFrames: number } => {
-  const { fps, inFrames, loss } = extendTiming(base, source, contextFrames);
+  const { added, fps, inFrames, loss } = extendTiming(base, source, contextFrames);
   // The nearest sequence frame to the seam; the video must then last `duration` past it, which may be past the seam.
   const start = snapToFrame((inFrames / fps) * TICKS_PER_SECOND, sequenceFps);
-  // The least the model accepts that is at least the frames needed; its longest when none is.
-  const needed = Math.ceil(((start + duration) / TICKS_PER_SECOND) * fps - 1e-9) - inFrames + loss;
+  // The new frames the video needs past the take's start.
+  const needed = Math.ceil(((start + duration) / TICKS_PER_SECOND) * fps - 1e-9) - inFrames;
+  // The least the model accepts that adds at least those; its longest when none does.
   let numFrames = grid.maxFrames;
-  for (let count = needed; count <= grid.maxFrames; count += 1) {
-    if (grid.snap(count) >= needed) {
+  for (let count = 1; count <= grid.maxFrames; count += 1) {
+    if (added(grid.snap(count)) - loss >= needed) {
       numFrames = grid.snap(count);
       break;
     }
