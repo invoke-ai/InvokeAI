@@ -10,7 +10,7 @@ import type { ModelConfig } from '@features/models';
 import type { ComposeForGenerationOptions, ComposeForGenerationResult } from '@workbench/canvas-operations/api';
 import type { CanvasInputIssue, ControlLayerVerdict, RegionalLayerVerdict } from '@workbench/canvasGenerationInputs';
 import type { ControlModelMemory } from '@workbench/controlModelResolution';
-import type { ExpandedPositivePrompts, ResultDestination } from '@workbench/invocationContracts';
+import type { ExpandedPositivePrompts, OutputDestination } from '@workbench/invocationContracts';
 import type { CanvasCompositingSettings } from '@workbench/widgets/canvas/invoke/canvasCompositing';
 import type { WorkbenchCommands, WorkbenchNotificationCommands } from '@workbench/workbenchStore';
 
@@ -45,7 +45,7 @@ export interface RunCanvasInvocationDeps {
   /** The active project id (also the in-flight guard key). */
   projectId: string;
   /** Drives the output node's `is_intermediate` and the snapshot's destination, so Canvas can target Gallery. */
-  destination: ResultDestination;
+  destination: OutputDestination;
   /** Capture and upload generation composites, releasing pixel resources on success or failure. */
   composeForGeneration: (options: ComposeForGenerationOptions) => Promise<ComposeForGenerationResult>;
   /** Expanded by the caller before submitting. */
@@ -232,7 +232,7 @@ registerAccountOwnedResource({
 export interface PrepareCanvasInvocationArgs {
   projectId: string;
   /** The resolved result destination (Canvas staging vs. a durable Gallery image). */
-  destination: ResultDestination;
+  destination: OutputDestination;
   generateValues: Record<string, unknown>;
   models?: readonly ModelConfig[];
   /** Caller-captured identity lifetime; direct synchronous callers may omit it. */

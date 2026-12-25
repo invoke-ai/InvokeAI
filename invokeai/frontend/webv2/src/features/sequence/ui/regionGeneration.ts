@@ -5,7 +5,7 @@ import type { VideoSourceClip, VideoWidgetValues } from '@features/video';
 import type { TFunction } from 'i18next';
 
 import { galleryImages, galleryItems } from '@features/gallery';
-import { addSoundtrack, fitRegion } from '@features/sequence/core/edits';
+import { addInvokeRegion, addSoundtrack, fitRegion } from '@features/sequence/core/edits';
 import { highlightedTake, regionMode, segmentBounds, segmentFrameCounts } from '@features/sequence/core/regions';
 import { type FrameRate, snapToFrame, TICKS_PER_SECOND } from '@features/sequence/core/ticks';
 import {
@@ -18,6 +18,8 @@ import {
   MINIMAX_H3_FPS,
   snapVideoNumFrames,
 } from '@features/video';
+import { createItemId } from '@platform/browser/randomUuid';
+import { useMountEffect } from '@platform/react/useMountEffect';
 import { captureAccountScope, isAccountScopeCurrent } from '@platform/state/accountLifecycle';
 import { toaster } from '@platform/ui/toaster';
 import { useCallback, useRef } from 'react';
@@ -569,7 +571,8 @@ export const useGenerateNewRegion = () => {
   const store = useTimelineStore();
   const start = useRegionRun();
   return useCallback(
-    async (regionId: string) => {
+    /** `prepend` queues ahead of the user's other pending work (Invoke Front). */
+    async (regionId: string, prepend = false) => {
       const doc = store.getSnapshot().document;
       const region = doc.regions.find((candidate) => candidate.id === regionId);
       const reason = region ? blocker(port, doc, region) : null;
@@ -582,11 +585,126 @@ export const useGenerateNewRegion = () => {
         return;
       }
       if (region) {
-        await start(regionId);
+        await start(regionId, undefined, prepend);
       }
     },
     [port, start, store, t]
   );
+};
+
+/** Invoke's new region (`addInvokeRegion`) for the Video panel's `values`; null without a format to give it. */
+const placeInvokeRegion = (doc: SequenceDocument, values: VideoValues, regionId: string, at: number) => {
+  const model = doc.format
+    ? { fps: doc.format.fps.num / doc.format.fps.den, height: doc.format.height, width: doc.format.width }
+    : modelFormat(values);
+  return (
+    model &&
+    addInvokeRegion(
+      doc,
+      regionId,
+      at,
+      { grid: modelGrid(values), model, numFrames: values.numFrames },
+      { first: values.firstFrameImage?.image_name ?? null, last: values.lastFrameImage?.image_name ?? null }
+    )
+  );
+};
+
+const PROBE_REGION_ID = 'invoke-probe';
+
+/**
+ * The main Invoke into the Video editor with no region selected: why it cannot run (undefined when it can), and the
+ * run, which adds a region at the playhead for the Video panel's run (`addInvokeRegion`), selects it and generates
+ * into it as its Generate would.
+ */
+export const useNewRegionInvoke = () => {
+  const { t } = useTranslation();
+  const port = useSequenceGeneration();
+  const store = useTimelineStore();
+  const edit = useTimelineEdit();
+  const generate = useGenerateNewRegion();
+  const doc = useTimeline((state) => state.document, Object.is);
+  const values = withModel(port);
+  // Judged on the region it would add; where it starts changes nothing a run checks.
+  const probe = values && placeInvokeRegion(doc, values, PROBE_REGION_ID, 0);
+  const region = probe?.ok ? probe.document.regions.find((candidate) => candidate.id === PROBE_REGION_ID) : undefined;
+  const unavailableReason = blockerText(
+    t,
+    !values
+      ? 'needsModel'
+      : probe?.ok && region
+        ? blocker(port, probe.document, region)
+        : // No grid to start an empty sequence on; any other refusal says its own reason.
+          !doc.format && !modelFormat(values)
+          ? t('widgets.timeline.region.noFormat')
+          : t('widgets.timeline.region.cannotGenerate'),
+    region
+  );
+  // A session swapped or closed during the lookup holds a store nothing saves or shows. Not the claim's release: a claim
+  // is also published anew when its words change, which must not drop a run already under way.
+  const mounted = useRef(true);
+  useMountEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  });
+  const run = useCallback(
+    async (prepend: boolean) => {
+      const owner = captureAccountScope();
+      // Read now: Invoke runs this in the same turn it flushes the panel's prompt draft.
+      const fresh = withModel(port, true);
+      if (!fresh) {
+        return;
+      }
+      // The frames that become its keyframes are read, and the run checked at their sizes, before the region is added,
+      // so a refusal leaves the timeline as it was.
+      const names = [fresh.firstFrameImage?.image_name, fresh.lastFrameImage?.image_name].filter(
+        (name): name is string => name !== undefined
+      );
+      const images = await Promise.all(names.map((name) => galleryImages.resolve(name).catch(() => null)));
+      if (!isAccountScopeCurrent(owner) || !mounted.current) {
+        return;
+      }
+      if (images.some((image) => image === null)) {
+        toaster.create({ title: t('widgets.timeline.region.keyframeMissing'), type: 'error' });
+        return;
+      }
+      const byName = new Map(images.map((image) => [image!.imageName, image!]));
+      const regionId = createItemId('region');
+      const { document, playhead } = store.getSnapshot();
+      const placed = placeInvokeRegion(document, fresh, regionId, playhead);
+      const made = placed?.ok ? placed.document.regions.find((candidate) => candidate.id === regionId) : undefined;
+      if (!placed?.ok || !made) {
+        return;
+      }
+      const reason =
+        blocker(port, placed.document, made) ??
+        segmentValues(
+          fresh,
+          made,
+          (name) => {
+            const image = byName.get(name)!;
+            return { height: image.height, image_name: name, width: image.width };
+          },
+          null
+        ).flatMap((segment) => port.validate(segment))[0];
+      if (reason) {
+        toaster.create({
+          description: blockerText(t, reason, made),
+          title: t('widgets.timeline.region.cannotGenerate'),
+          type: 'warning',
+        });
+        return;
+      }
+      if (edit((current) => placeInvokeRegion(current, fresh, regionId, playhead) ?? placed)) {
+        return;
+      }
+      store.select(regionId);
+      await generate(regionId, prepend);
+    },
+    [edit, generate, port, store, t]
+  );
+  return { run, unavailableReason };
 };
 
 /**

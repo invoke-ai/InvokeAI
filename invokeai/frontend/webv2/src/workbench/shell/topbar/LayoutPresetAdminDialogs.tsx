@@ -2,7 +2,7 @@ import type { LayoutPreset } from '@workbench/layoutContracts';
 
 import { useExitRetainedValue } from '@platform/react/useExitRetainedValue';
 import { ConfirmDialog } from '@platform/ui/ConfirmDialog';
-import { getLayoutPresetSourceOptions } from '@workbench/layoutPresetRouting';
+import { getLayoutPresetSourceOptions, placesTimeline } from '@workbench/layoutPresetRouting';
 import { getLayoutPresetLabel, layoutPresets } from '@workbench/layoutPresets';
 import { resolveSavedLayoutPreset } from '@workbench/layoutPresetSnapshots';
 import { useWorkbenchCommands, useWorkbenchSelector } from '@workbench/WorkbenchContext';
@@ -66,6 +66,7 @@ export const LayoutPresetAdminDialogs = () => {
           name={getLayoutPresetLabel(editTarget, t)}
           sourceOptions={sourceOptions}
           submitLabel={t('topbar.presets.save')}
+          timelinePlaced={placesTimeline(editTarget)}
           title={t('topbar.presets.edit')}
           onClose={closeLayoutPresetAdmin}
           onExitComplete={editDialog.release}

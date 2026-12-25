@@ -4,9 +4,13 @@ import type { CanvasInputIssue } from '@workbench/canvasGenerationInputs';
 
 export type InvocationSourceId = 'generate' | 'workflow' | 'upscale' | 'video' | 'canvas';
 
+/** Where outputs are stored and recorded: a Video editor run's takes are gallery videos staged into its region. */
+export type OutputDestination = Exclude<ResultDestination, 'timeline'>;
+
 export type InvocationMode = 'global' | 'dialog';
 
-export type ResultDestination = 'canvas' | 'gallery';
+/** `timeline`: Video runs into a region of the Timeline widget (the Video editor); its takes are gallery videos too. */
+export type ResultDestination = 'canvas' | 'gallery' | 'timeline';
 
 /** The prompt and settings an expansion was computed from. The sample seed travels on its own: it may rotate. */
 export interface DynamicPromptsExpansionSource {
@@ -57,6 +61,10 @@ export type RouteIssue =
   | { kind: 'sourceNotMounted'; sourceId: InvocationSourceId }
   /** Canvas staging takes images only. */
   | { kind: 'videoNeedsGallery' }
+  /** The Video editor takes Video runs only. */
+  | { kind: 'timelineNeedsVideo' }
+  /** The Video editor destination needs the Timeline widget in this project. */
+  | { kind: 'timelineNotMounted' }
   | { kind: 'emptyCanvasFrame' };
 
 export interface RouteValidationReason {

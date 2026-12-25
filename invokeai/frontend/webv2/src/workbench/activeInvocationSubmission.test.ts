@@ -130,6 +130,32 @@ const createWorkflowState = () => {
   return { ...state, backendConnection: { status: 'connected' as const } };
 };
 
+const videoModel = {
+  key: 'wan-model',
+  name: 'Wan',
+  type: 'main' as const,
+  base: 'wan' as const,
+  format: 'diffusers',
+  variant: 't2v_a14b' as const,
+  file_size: 1,
+  hash: 'wan-hash',
+  path: 'wan',
+  source: 'wan',
+  source_type: 'path' as const,
+};
+
+/** A runnable Video panel in the layout, with the Timeline widget placed beside it. */
+const createVideoState = () => {
+  let state: ReturnType<typeof createInitialWorkbenchState> = createGenerateState();
+  state = workbenchReducer(state, { region: 'left', type: 'toggleRegionWidget', widgetId: 'video' });
+  state = workbenchReducer(state, { region: 'bottom', type: 'toggleRegionWidget', widgetId: 'timeline' });
+  return workbenchReducer(state, {
+    type: 'patchWidgetValues',
+    widgetId: 'video',
+    values: { model: videoModel, positivePrompt: 'a fox' },
+  });
+};
+
 describe('active invocation submission', () => {
   it('forwards Invoke Front to the submission and omits it otherwise', async () => {
     const prepends: (boolean | undefined)[] = [];
@@ -175,27 +201,33 @@ describe('active invocation submission', () => {
     expect(onStarted).toHaveBeenCalledTimes(1);
   });
 
-  it('runs the Video preview to Gallery without changing the locked top-bar Canvas route', async () => {
-    const videoModel = {
-      key: 'wan-model',
-      name: 'Wan',
-      type: 'main' as const,
-      base: 'wan' as const,
-      format: 'diffusers',
-      variant: 't2v_a14b' as const,
-      file_size: 1,
-      hash: 'wan-hash',
-      path: 'wan',
-      source: 'wan',
-      source_type: 'path' as const,
+  it("runs another source's preview to that source's destination while the route sends Video to the Video editor", async () => {
+    const destinations: string[] = [];
+    const runtime: ActiveInvocationSubmissionRuntime = {
+      assertCurrent: () => undefined,
+      capture: () => owner,
+      flushDrafts: () => undefined,
+      isCurrent: () => true,
+      loadPrepareCanvasInvocation: () => Promise.reject(new Error('Only Canvas loads the Canvas chunk')),
+      submit: ({ route }) => {
+        destinations.push(route.destination);
+      },
     };
-    let state: ReturnType<typeof createInitialWorkbenchState> = createGenerateState();
-    state = workbenchReducer(state, { region: 'left', type: 'toggleRegionWidget', widgetId: 'video' });
-    state = workbenchReducer(state, {
-      type: 'patchWidgetValues',
-      widgetId: 'video',
-      values: { model: videoModel, positivePrompt: 'a fox' },
-    });
+    const state = createGenerateState();
+    state.projects[0]!.invocation = {
+      destination: 'timeline',
+      destinationLocked: false,
+      sourceId: 'video',
+      sourceLocked: false,
+    };
+
+    await submitActiveInvocation({ ...createArgs(state), sourceId: 'generate' }, runtime);
+
+    expect(destinations).toEqual(['gallery']);
+  });
+
+  it('runs the Video preview to Gallery without changing the locked top-bar Canvas route', async () => {
+    const state = createVideoState();
     state.projects[0]!.invocation = {
       sourceId: 'generate',
       sourceLocked: true,
@@ -225,7 +257,7 @@ describe('active invocation submission', () => {
     });
   });
 
-  it('runs a claimed run instead on the Video route only, and only while it is ready and held', async () => {
+  it('runs the timeline claim on the Video editor route only, and only while it is ready and held', async () => {
     const submit = vi.fn();
     const runtime: ActiveInvocationSubmissionRuntime = {
       assertCurrent: () => undefined,
@@ -236,7 +268,10 @@ describe('active invocation submission', () => {
       submit,
     };
     const generateState = createGenerateState();
-    const videoState = workbenchReducer(generateState, { sourceId: 'video', type: 'setInvocationSource' });
+    const videoState = workbenchReducer(
+      workbenchReducer(generateState, { sourceId: 'video', type: 'setInvocationSource' }),
+      { destination: 'timeline', type: 'setInvocationDestination' }
+    );
     const run = vi.fn(() => Promise.resolve());
     const onStarted = vi.fn();
     const release = claimVideoInvoke({ description: 'region', run, unavailableReason: undefined });
@@ -267,6 +302,42 @@ describe('active invocation submission', () => {
     await submitActiveInvocation(createArgs(videoState), runtime);
     expect(run).toHaveBeenCalledTimes(1);
     expect(submit).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends a Video run to the Gallery past a claim when Gallery is chosen, and never without a claim', async () => {
+    const submit = vi.fn();
+    const runtime: ActiveInvocationSubmissionRuntime = {
+      assertCurrent: () => undefined,
+      capture: () => owner,
+      flushDrafts: () => undefined,
+      isCurrent: () => true,
+      loadPrepareCanvasInvocation: () => Promise.reject(new Error('No Canvas here')),
+      submit,
+    };
+    const toVideo = (destination: 'gallery' | 'timeline') => {
+      const state = createVideoState();
+      state.projects[0]!.invocation = {
+        destination,
+        destinationLocked: false,
+        sourceId: 'video',
+        sourceLocked: false,
+      };
+      return { ...createArgs(state), getModels: () => [videoModel] };
+    };
+    const run = vi.fn(() => Promise.resolve());
+
+    // The timeline placed but not on screen: Invoke into it does nothing rather than run to the Gallery.
+    await submitActiveInvocation(toVideo('timeline'), runtime);
+    expect(submit).not.toHaveBeenCalled();
+
+    const release = claimVideoInvoke({ description: 'region', run, unavailableReason: undefined });
+    await submitActiveInvocation(toVideo('gallery'), runtime);
+    release();
+
+    expect(run).not.toHaveBeenCalled();
+    expect(submit).toHaveBeenCalledWith(
+      expect.objectContaining({ route: expect.objectContaining({ destination: 'gallery', sourceId: 'video' }) })
+    );
   });
 
   it('single-flights a canvas submission before its lazy module loads and until preparation settles', async () => {

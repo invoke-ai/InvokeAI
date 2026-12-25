@@ -113,6 +113,8 @@ const getLabelHidden = (): boolean => matchLabelHidden().matches;
 
 const selectPresetWorkingLayouts = (project: Project) => project.presetWorkingLayouts;
 
+const selectTimelinePlaced = (project: Project) => getPlacedWidgetTypeIds(project).has('timeline');
+
 const selectPlacedGraphWidgetSources = (project: Project) => {
   const placedTypeIds = getPlacedWidgetTypeIds(project);
 
@@ -131,6 +133,7 @@ export const LayoutPresetStrip = () => {
   const invocation = useActiveProjectSelector((project) => project.invocation);
   const presetWorkingLayouts = useActiveProjectSelector(selectPresetWorkingLayouts, Object.is);
   const sourceOptions = useActiveProjectSelector(selectPlacedGraphWidgetSources);
+  const timelinePlaced = useActiveProjectSelector(selectTimelinePlaced);
   // Labels as shown: a built-in preset not renamed by the account reads in the current language.
   const presets = useMemo(
     () => getOrderedLayoutPresets(account).map((preset) => ({ ...preset, label: getLayoutPresetLabel(preset, t) })),
@@ -394,6 +397,7 @@ export const LayoutPresetStrip = () => {
           name={`${activePreset.label} copy`}
           sourceOptions={sourceOptions}
           submitLabel={t('topbar.presets.save')}
+          timelinePlaced={timelinePlaced}
           title={t('topbar.presets.saveAs')}
           onClose={closeSaveAsDialog}
           onExitComplete={saveAsDialog.release}

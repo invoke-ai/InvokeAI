@@ -1186,6 +1186,13 @@ describe('timeline', () => {
 
   it('keeps a sequence it cannot read out of reach, saying why', async () => {
     const project = storedProject({ schemaVersion: 2, tracks: 'newer' });
+    let claimed: string | undefined;
+    generation = stubGenerationPort({
+      claimInvoke: (claim) => {
+        claimed = claim.unavailableReason;
+        return () => {};
+      },
+    });
     await act(() =>
       root?.render(
         <Harness>
@@ -1200,6 +1207,8 @@ describe('timeline', () => {
     expect(host!.querySelector('[data-timeline-lane]')).toBeNull();
     expect(commandHandlers.size).toBe(0);
     expect(project.port.read()).toEqual({ schemaVersion: 2, tracks: 'newer' });
+    // Invoke into the Video editor says why it cannot run, not that the Timeline is hidden.
+    expect(claimed).toContain('This sequence needs a newer version of Invoke');
   });
 
   it('names the workflow that keeps the project from holding a sequence', async () => {
@@ -1398,7 +1407,192 @@ describe('generation regions', () => {
     expect((claim as Claim | null)?.description).toContain('Generate 2 video takes');
 
     await act(() => store.select(null));
-    expect(claim).toBeNull();
+    expect(claim).not.toBeNull();
+    expect((claim as Claim | null)?.description).not.toBe(held!.description);
+  });
+
+  it('with nothing selected, lends the main Invoke a new region at the playhead, on a new video track', async () => {
+    const submit = vi.fn();
+    type Claim = Parameters<SequenceGenerationPort['claimInvoke']>[0];
+    let claim: Claim | null = null;
+    generation = stubGenerationPort({
+      claimInvoke: (next: Claim) => {
+        claim = next;
+        return () => {
+          if (claim === next) {
+            claim = null;
+          }
+        };
+      },
+      submit,
+      videoValues: { ...createDefaultVideoWidgetValues([WAN]), positivePrompt: 'a fox runs' },
+    });
+    // V1 holds the fox, so no video track is empty.
+    withFox();
+    store.setPlayhead(SECOND + 20_000);
+    await render();
+
+    await vi.waitFor(() => expect(claim).not.toBeNull());
+    const held = claim as Claim | null;
+    expect(held).toMatchObject({
+      description: 'Invoke adds a timeline region at the playhead and generates into it.',
+      unavailableReason: undefined,
+    });
+    await act(() => held!.run(true));
+
+    await vi.waitFor(() => expect(submit).toHaveBeenCalledOnce());
+    const [region] = doc().regions;
+    // On the 24 fps grid: 1 s and 20 000 ticks is nearest frame 25.
+    expect(region).toMatchObject({ keyframes: [], kind: 'free', start: 25 * 30_000 });
+    // After the last video track, above the sound.
+    expect(doc().tracks.map((track) => track.name)).toEqual(['V1', 'V2', 'A1']);
+    expect(doc().tracks[1]).toMatchObject({ id: region!.trackId, kind: 'video' });
+    expect(store.getSnapshot().selectedId).toBe(region!.id);
+    expect(submit.mock.calls[0]).toEqual([
+      [
+        expect.objectContaining({
+          target: expect.objectContaining({ regionId: region!.id }),
+          values: expect.objectContaining({ positivePrompt: 'a fox runs' }),
+        }),
+      ],
+      true,
+    ]);
+    // The track and the region came in one edit.
+    await act(() => store.undo());
+    expect(doc().regions).toHaveLength(0);
+    expect(doc().tracks.map((track) => track.name)).not.toContain('V2');
+  });
+
+  it('leaves the timeline as it was when a start image for the new region is gone', async () => {
+    const notice = vi.spyOn(toaster, 'create');
+    const submit = vi.fn();
+    type Claim = Parameters<SequenceGenerationPort['claimInvoke']>[0];
+    let claim: Claim | null = null;
+    generation = stubGenerationPort({
+      claimInvoke: (next: Claim) => {
+        claim = next;
+        return () => {};
+      },
+      submit,
+      videoValues: {
+        ...createDefaultVideoWidgetValues([WAN]),
+        firstFrameImage: { height: 720, image_name: 'gone.png', width: 1280 },
+      },
+    });
+    withFox();
+    const before = doc();
+    const gone = Promise.reject(new Error('gone'));
+    gone.catch(() => {});
+    imageGate.wait = gone;
+    await render();
+
+    await vi.waitFor(() => expect(claim).not.toBeNull());
+    await act(() => (claim as Claim | null)!.run(false));
+
+    expect(notice).toHaveBeenCalledWith(
+      expect.objectContaining({ title: 'A keyframe image is no longer in the gallery' })
+    );
+    expect(doc()).toBe(before);
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it('publishes its claim anew only when its words change, on the latest panel, without dropping a run under way', async () => {
+    const submit = vi.fn();
+    const claims: Parameters<SequenceGenerationPort['claimInvoke']>[0][] = [];
+    const released: string[] = [];
+    const WAN_I2V_ONLY = { ...WAN, key: 'wan-i2v', variant: 'i2v_a14b' } as ModelConfig;
+    const panel = (positivePrompt: string, model = WAN_I2V_ONLY) => ({
+      ...createDefaultVideoWidgetValues([model]),
+      firstFrameImage: { height: 720, image_name: 'start.png', width: 1280 },
+      positivePrompt,
+    });
+    const port = (prompt: string, overrides: Partial<SequenceGenerationPort> = {}) =>
+      stubGenerationPort({
+        claimInvoke,
+        submit,
+        videoValues: panel(prompt),
+        ...overrides,
+      });
+    const claimInvoke: SequenceGenerationPort['claimInvoke'] = (next) => {
+      claims.push(next);
+      return () => released.push(next.description);
+    };
+    const show = (value: SequenceGenerationPort) =>
+      act(() =>
+        root?.render(
+          <Harness>
+            <SequenceGenerationProvider value={value}>
+              <TimelineStoreProvider value={store}>
+                <TimelineEditor runtime={runtime} />
+              </TimelineStoreProvider>
+            </SequenceGenerationProvider>
+          </Harness>
+        )
+      );
+    withFox();
+    await show(port('a fox runs'));
+    await vi.waitFor(() => expect(claims).toHaveLength(1));
+
+    // The same words: the claim held runs what the panel holds now.
+    await show(port('a fox jumps'));
+    expect(claims).toHaveLength(1);
+    let release = () => {};
+    imageGate.wait = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const running = claims[0]!.run(false);
+
+    // Other words while its start image is looked up: a new claim, and the run goes on.
+    await show(port('a fox jumps', { validate: () => ['no'] }));
+    expect(claims).toHaveLength(2);
+    expect(claims[1]!.unavailableReason).toBeDefined();
+    await show(port('a fox jumps'));
+    expect(claims).toHaveLength(3);
+    expect(released).toHaveLength(2);
+    await act(async () => {
+      release();
+      await running;
+    });
+    await vi.waitFor(() => expect(submit).toHaveBeenCalledOnce());
+    expect(submit.mock.calls[0]![0][0].values.positivePrompt).toBe('a fox jumps');
+
+    await act(() => root?.render(<div />));
+    expect(released).toHaveLength(claims.length);
+  });
+
+  it('adds and queues nothing when the timeline closes while the new region’s start image is looked up', async () => {
+    const submit = vi.fn();
+    type Claim = Parameters<SequenceGenerationPort['claimInvoke']>[0];
+    let claim: Claim | null = null;
+    generation = stubGenerationPort({
+      claimInvoke: (next: Claim) => {
+        claim = next;
+        return () => {};
+      },
+      submit,
+      videoValues: {
+        ...createDefaultVideoWidgetValues([{ ...WAN, key: 'wan-i2v', variant: 'i2v_a14b' } as ModelConfig]),
+        firstFrameImage: { height: 720, image_name: 'start.png', width: 1280 },
+      },
+    });
+    withFox();
+    const before = doc();
+    let release = () => {};
+    imageGate.wait = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await render();
+    await vi.waitFor(() => expect(claim).not.toBeNull());
+
+    const running = (claim as Claim | null)!.run(false);
+    await act(() => root?.render(<div />));
+    await act(async () => {
+      release();
+      await running;
+    });
+
+    expect(doc()).toBe(before);
+    expect(submit).not.toHaveBeenCalled();
   });
 
   it('stages a routed take, accepts it with its sound, and discards it again', async () => {

@@ -3,7 +3,7 @@ import type { InvocationSourceId, ResultDestination } from '@workbench/invocatio
 import { HStack, Icon, Kbd, Popover, SegmentGroup, Separator, Stack, Text } from '@chakra-ui/react';
 import { Button, IconButton } from '@platform/ui/Button';
 import { WidgetIcon } from '@workbench/iconResolver';
-import { isRoutingLocked, ROUTE_LABEL_KEYS } from '@workbench/invocation';
+import { getSourceDestinations, isRoutingLocked, ROUTE_LABEL_KEYS } from '@workbench/invocation';
 import { getWidgetById } from '@workbench/widgetRegistry';
 import { useWorkbenchCommands } from '@workbench/WorkbenchContext';
 import { CircleAlertIcon, LockKeyholeIcon, UnlockKeyholeIcon, WifiOffIcon } from 'lucide-react';
@@ -181,16 +181,13 @@ const InvokeRoute = ({ state }: { state: InvocationState }) => {
         <HStack minH="5">
           <Text {...ROUTE_LABEL_PROPS}>{t('topbar.routing.destination')}</Text>
         </HStack>
-        {invocation.sourceId === 'video' ? (
-          <Text {...ROUTE_VALUE_PROPS}>{t(ROUTE_LABEL_KEYS.gallery)}</Text>
-        ) : (
-          <RoutingDestinationSegments
-            ariaLabel={t('topbar.routing.destination')}
-            size="xs"
-            value={invocation.destination}
-            onChange={handleDestinationChange}
-          />
-        )}
+        <RoutingDestinationSegments
+          ariaLabel={t('topbar.routing.destination')}
+          options={getSourceDestinations(invocation.sourceId)}
+          size="xs"
+          value={invocation.destination}
+          onChange={handleDestinationChange}
+        />
       </Stack>
     </Stack>
   );
@@ -209,9 +206,7 @@ const FixedRoute = ({ state }: { state: InvocationState }) => {
       </Stack>
       <Stack align="start" gap="1">
         <Text {...ROUTE_LABEL_PROPS}>{t('topbar.routing.destination')}</Text>
-        <Text {...ROUTE_VALUE_PROPS}>
-          {t(ROUTE_LABEL_KEYS[invocation.sourceId === 'video' ? 'gallery' : invocation.destination])}
-        </Text>
+        <Text {...ROUTE_VALUE_PROPS}>{t(ROUTE_LABEL_KEYS[invocation.destination])}</Text>
       </Stack>
     </Stack>
   );

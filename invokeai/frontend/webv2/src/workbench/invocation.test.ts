@@ -789,4 +789,26 @@ describe('resolveInvocationRoute — video destination compatibility', () => {
         .destinationValid
     ).toBe(true);
   });
+  it('takes the Video editor for Video runs only, and only with the Timeline widget placed', () => {
+    const state = createInitialWorkbenchState();
+    const project = state.projects.find((candidate) => candidate.id === state.activeProjectId)!;
+    const input = getInvocationRouteInput(project);
+    const withTimeline = { ...input, mountedWidgetIds: [...input.mountedWidgetIds, 'timeline' as const] };
+    const timelineRoute: InvocationRoute = {
+      destination: 'timeline',
+      destinationLocked: false,
+      sourceId: 'video',
+      sourceLocked: false,
+    };
+    const resolve = (routeInput: typeof input, route: InvocationRoute) =>
+      resolveInvocationRouteInput(routeInput, { hasAutoBoard: false }, 'global', route);
+
+    expect(resolve(withTimeline, timelineRoute).destinationValid).toBe(true);
+    expect(resolve(input, timelineRoute).validationReasons).toContainEqual({
+      routeIssue: { kind: 'timelineNotMounted' },
+    });
+    const imageRun = resolve(withTimeline, { ...timelineRoute, sourceId: 'generate' });
+    expect(imageRun.destinationValid).toBe(false);
+    expect(imageRun.validationReasons).toContainEqual({ routeIssue: { kind: 'timelineNeedsVideo' } });
+  });
 });

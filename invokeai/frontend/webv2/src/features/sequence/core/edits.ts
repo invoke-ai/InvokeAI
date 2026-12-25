@@ -16,6 +16,7 @@ import { clipEnd, contentEnd, isBlending, parseSequenceDocument, segmentCount } 
 import {
   acceptedSegments,
   fitRegionToModel,
+  modelSpanTicks,
   placeSoundtrack,
   segmentBounds,
   segmentPlayTicks,
@@ -338,6 +339,52 @@ export const addRegion = (doc: SequenceDocument, region: Region, model: MediaFor
     start: at(region.start),
   };
   return commit(base, { ...base, regions: [...base.regions, added] });
+};
+
+/**
+ * The region the main Invoke makes in the Video editor with nothing selected, in one edit: free, on the first video
+ * track holding nothing (passing over locked and hidden ones), else on a new video track after the last one; from `at`, as long
+ * as the model's run of `numFrames` frames; `images` (the Video panel's start and end frames) become keyframes at its
+ * ends. `model` sets the format when the region is the sequence's first item.
+ */
+export const addInvokeRegion = (
+  doc: SequenceDocument,
+  regionId: string,
+  at: number,
+  run: { grid: ModelFrameGrid; model: MediaFormat; numFrames: number },
+  images: { first: string | null; last: string | null }
+): EditResult => {
+  const fps = doc.format?.fps ?? nearestAllowedFps(run.model.fps);
+  const duration = fps && modelSpanTicks((run.numFrames / run.grid.fps) * TICKS_PER_SECOND, Infinity, run.grid, fps);
+  if (!duration) {
+    return invalid(`frame rate ${run.model.fps} is not usable`);
+  }
+  const isEmpty = (trackId: string) =>
+    !doc.clips.some((clip) => clip.trackId === trackId) && !doc.regions.some((region) => region.trackId === trackId);
+  let trackId = doc.tracks.find(
+    (track) => track.kind === 'video' && !track.locked && !track.off && isEmpty(track.id)
+  )?.id;
+  let current = doc;
+  if (trackId === undefined) {
+    trackId = createItemId('track');
+    const added = addTrack(doc, 'video', trackId, doc.tracks.map((track) => track.kind).lastIndexOf('video') + 1);
+    if (!added.ok) {
+      return added;
+    }
+    current = added.document;
+  }
+  const keyframe = (offset: number, imageName: string): Keyframe => ({
+    at: offset,
+    id: createItemId('keyframe'),
+    image: { imageName },
+    link: null,
+    sourceChanged: false,
+  });
+  const keyframes = [
+    ...(images.first ? [keyframe(0, images.first)] : []),
+    ...(images.last ? [keyframe(duration, images.last)] : []),
+  ];
+  return addRegion(current, { ...createFreeRegion(trackId, at, duration, keyframes), id: regionId }, run.model);
 };
 
 /** Moves a clip (optionally to another track); its linked partner moves by the same amount on its own track. */

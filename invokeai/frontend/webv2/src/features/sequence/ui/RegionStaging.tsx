@@ -16,6 +16,7 @@ import {
   panelMediaIgnored,
   useOneAtATime,
   usePlayTake,
+  useNewRegionInvoke,
   useRegionGenerate,
   useSoundtrackGenerate,
   useTakeLookup,
@@ -65,16 +66,64 @@ export const RegionStaging = () => {
   if (region) {
     return <RegionStagingBar region={region} />;
   }
-  if (soundtracked?.soundtrack) {
-    return <SoundtrackStagingBar clip={soundtracked} segment={soundtracked.soundtrack} />;
-  }
-  return hasTakes ? (
-    <StagingStrip>
-      <Text color="fg.muted" flex="none" fontSize="sm">
-        {t('widgets.timeline.region.selectHint')}
-      </Text>
-    </StagingStrip>
-  ) : null;
+  return (
+    <>
+      <NewRegionInvokeClaim />
+      {soundtracked?.soundtrack ? (
+        <SoundtrackStagingBar clip={soundtracked} segment={soundtracked.soundtrack} />
+      ) : hasTakes ? (
+        <StagingStrip>
+          <Text color="fg.muted" flex="none" fontSize="sm">
+            {t('widgets.timeline.region.selectHint')}
+          </Text>
+        </StagingStrip>
+      ) : null}
+    </>
+  );
+};
+
+interface InvokeClaimProps {
+  description: string;
+  /** Read as Invoke is pressed, so a new one does not publish the claim again. */
+  run: (prepend: boolean) => Promise<void>;
+  unavailableReason: string | undefined;
+}
+
+/** Takes the Video editor's Invoke while mounted. What Invoke says is its identity: other words are another claim. */
+const InvokeClaim = (props: InvokeClaimProps) => (
+  <PublishedInvokeClaim key={JSON.stringify([props.description, props.unavailableReason])} {...props} />
+);
+
+const PublishedInvokeClaim = ({ description, run, unavailableReason }: InvokeClaimProps) => {
+  const { claimInvoke } = useSequenceGeneration();
+  const runLatest = useEffectEvent(run);
+  // eslint-disable-next-line react-hooks/rules-of-hooks -- useMountEffect is the repository's explicit useEffect wrapper
+  useMountEffect(() => claimInvoke({ description, run: (prepend) => runLatest(prepend), unavailableReason }));
+  return null;
+};
+
+const refuse = () => Promise.resolve();
+
+/** A timeline that cannot show its sequence still takes the Video editor's Invoke, to say why it cannot run. */
+export const RefusedInvokeClaim = ({ reason }: { reason: string }) => (
+  <InvokeClaim description={reason} run={refuse} unavailableReason={reason} />
+);
+
+/** With no region selected, the main Invoke into the Video editor adds one at the playhead and generates into it. */
+const NewRegionInvokeClaim = () => {
+  const { t } = useTranslation();
+  const { run, unavailableReason } = useNewRegionInvoke();
+  const { videoValues } = useSequenceGeneration();
+  // The panel's first and last frames become the region's keyframes; the rest of its media is left out.
+  const ignored = panelMediaIgnored(videoValues && { ...videoValues, firstFrameImage: null, lastFrameImage: null });
+  const description = t('widgets.timeline.region.invokeNewTarget');
+  return (
+    <InvokeClaim
+      description={ignored ? `${description} ${t('widgets.timeline.region.newRegionMediaIgnored')}` : description}
+      run={run}
+      unavailableReason={unavailableReason}
+    />
+  );
 };
 
 type Segment = Region['segments'][number];
@@ -114,26 +163,6 @@ const SoundtrackStagingBar = ({ clip, segment }: { clip: Clip; segment: Segment 
       <PanelMediaNote />
     </StagingStrip>
   );
-};
-
-interface InvokeClaimProps {
-  description: string;
-  /** Read as Invoke is pressed, so a new one does not publish the claim again. */
-  run: (prepend: boolean) => Promise<void>;
-  unavailableReason: string | undefined;
-}
-
-/** Takes the Video editor's Invoke while mounted. What Invoke says is its identity: other words are another claim. */
-const InvokeClaim = (props: InvokeClaimProps) => (
-  <PublishedInvokeClaim key={JSON.stringify([props.description, props.unavailableReason])} {...props} />
-);
-
-const PublishedInvokeClaim = ({ description, run, unavailableReason }: InvokeClaimProps) => {
-  const { claimInvoke } = useSequenceGeneration();
-  const runLatest = useEffectEvent(run);
-  // eslint-disable-next-line react-hooks/rules-of-hooks -- useMountEffect is the repository's explicit useEffect wrapper
-  useMountEffect(() => claimInvoke({ description, run: (prepend) => runLatest(prepend), unavailableReason }));
-  return null;
 };
 
 const RegionStagingBar = ({ region }: { region: Region }) => {

@@ -216,6 +216,18 @@ describe('useInvokeIssueActions', () => {
     expect(project().invocation.destination).toBe('gallery');
   });
 
+  it('adds the Timeline the Video editor needs, or sends to the Gallery instead', async () => {
+    const issue: InvocationIssue = {
+      message: 'The Timeline is not in this layout.',
+      target: { destination: 'gallery', kind: 'destination', open: { action: 'add', widgetId: 'timeline' } },
+    };
+
+    expect(actionsFor(issue).map(({ id }) => id)).toEqual(['add', 'destination']);
+    await run(issue, 'add');
+
+    expect(isPlaced('timeline')).toBe(true);
+  });
+
   it('opens the canvas and its Layers for a layer issue, and the source widget for the rest', async () => {
     await run({ message: 'Choose a model.', target: { kind: 'layer', layerId: 'control-1' } }, 'show');
     expect(isPlaced('layers')).toBe(true);

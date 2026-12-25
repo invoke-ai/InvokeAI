@@ -16,7 +16,8 @@ export const getInitialLayoutPresetIconId = (iconId: unknown): string =>
 
 export const getInitialLayoutPresetRoute = (
   defaultRoute: LayoutPresetRoute | undefined,
-  sourceOptions: readonly GraphWidgetSource[]
+  sourceOptions: readonly GraphWidgetSource[],
+  timelinePlaced: boolean
 ): LayoutPresetRoute | undefined => {
   if (defaultRoute && sourceOptions.some((source) => source.sourceId === defaultRoute.sourceId)) {
     return { ...defaultRoute };
@@ -24,5 +25,5 @@ export const getInitialLayoutPresetRoute = (
 
   const sourceId = sourceOptions[0]?.sourceId;
 
-  return sourceId ? { destination: getNaturalDestination(sourceId), sourceId } : undefined;
+  return sourceId ? { destination: getNaturalDestination(sourceId, timelinePlaced), sourceId } : undefined;
 };

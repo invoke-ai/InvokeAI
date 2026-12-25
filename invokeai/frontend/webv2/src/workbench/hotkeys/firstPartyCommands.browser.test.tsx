@@ -32,6 +32,7 @@ const submitActiveInvocation = vi.hoisted(() =>
 const workbench = vi.hoisted(() => ({
   commands: { layout: {}, notifications: {}, queue: {}, widgets: {} } as Record<string, unknown>,
   generateValues: {} as Record<string, unknown>,
+  invocation: { sourceId: 'generate' } as Record<string, unknown>,
   queryClient: null as unknown,
 }));
 const recallFixtures = vi.hoisted(() => ({
@@ -56,7 +57,8 @@ vi.mock('@features/gallery/data/backend', async (importOriginal) => ({
 vi.mock('@workbench/WorkbenchContext', async (importOriginal) => {
   const getProject = () => ({
     id: 'project-1',
-    invocation: { sourceId: 'generate' },
+    invocation: workbench.invocation,
+    widgetRegions: {},
     widgetInstances: {
       generate: { state: { id: 'generate', label: 'generate', values: workbench.generateValues, version: 1 } },
     },
@@ -133,6 +135,24 @@ afterEach(async () => {
   recallFixtures.item = null;
   workbench.commands = { layout: {}, notifications: {}, queue: {}, widgets: {} };
   workbench.generateValues = {};
+  workbench.invocation = { sourceId: 'generate' };
+});
+
+it('says why Invoke To Other Destination cannot go to a Video editor with no timeline, queuing nothing', async () => {
+  const add = vi.fn();
+  workbench.commands = { ...workbench.commands, notifications: { add } };
+  workbench.invocation = { destination: 'gallery', sourceId: 'video' };
+  await renderCommands();
+
+  await act(() => handlers.get('app.invokeToOtherDestination')!());
+
+  expect(submitActiveInvocation).not.toHaveBeenCalled();
+  expect(add).toHaveBeenCalledWith(
+    expect.objectContaining({
+      message: 'The Timeline widget is not in this layout. Add it to generate into it.',
+      title: 'Not queued',
+    })
+  );
 });
 
 it('recalls from hotkeys on top of recalls and edits committed while the image record loaded', async () => {
