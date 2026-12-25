@@ -13,6 +13,11 @@ from pathlib import Path
 from typing import BinaryIO
 from zipfile import ZIP_STORED, ZipFile
 
+if __package__:
+    from invokeai.app.util.transfer.shard_index import validate_shard_index_weight_map
+else:
+    from shard_index import validate_shard_index_weight_map
+
 _FORMAT = "invoke-transfer/1"
 _MAX_MEMBERS = 10000
 _MAX_METADATA = 4 << 20
@@ -68,8 +73,8 @@ def _copy(source: BinaryIO, target: BinaryIO) -> str:
     return digest.hexdigest()
 
 
-def _safe_name(name: str) -> None:
-    if (
+def _is_safe_name(name: str) -> bool:
+    return not (
         not name
         or len(name.encode()) > 255
         or not name.isprintable()
@@ -80,7 +85,11 @@ def _safe_name(name: str) -> None:
             r"CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|CLOCK\$|CONFIG\$|KEYBD\$|SCREEN\$|(?:COM|LPT)[0-9¹²³]",
             name.split(".", 1)[0].rstrip().upper(),
         )
-    ):
+    )
+
+
+def _safe_name(name: str) -> None:
+    if not _is_safe_name(name):
         raise ValueError(f"Unsafe model filename {name!r}")
 
 
@@ -288,17 +297,15 @@ def _check_index(path: Path, files: dict, relative: str) -> None:
     if path.stat().st_size > _MAX_METADATA:
         raise ValueError("Model index exceeds the 4 MiB limit")
     index = json.loads(path.read_bytes(), object_pairs_hook=_object)
-    if not isinstance(index, dict):
-        raise ValueError("Invalid model index")
     if path.name.endswith(".safetensors.index.json"):
-        weights = index.get("weight_map")
-        if not isinstance(weights, dict) or not weights:
-            raise ValueError("Invalid shard index")
+        weights = validate_shard_index_weight_map(path, index, _is_safe_name)
         folder = relative.removesuffix(path.name)
         for name in weights.values():
-            if not isinstance(name, str) or not name.endswith(".safetensors") or folder + name not in files:
+            if not name.endswith(".safetensors") or folder + name not in files:
                 raise ValueError("Shard index must refer to weights in the selected model")
     else:
+        if not isinstance(index, dict):
+            raise ValueError("Invalid model index")
         for name in index:
             _safe_name(name)
 

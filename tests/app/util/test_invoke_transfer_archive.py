@@ -295,19 +295,35 @@ def test_rejects_oversized_manifest_before_json_decoding(tmp_path: Path):
         read_archive(path)
 
 
-def test_staging_refuses_a_shard_index_pointing_outside_the_model(tmp_path: Path):
+@pytest.mark.parametrize(
+    ("declared", "error"),
+    [
+        ("shards/model-00001.safetensors", None),
+        ("shards/missing.safetensors", "selected model"),
+        ("../../external.safetensors", "relative path inside the model folder"),
+    ],
+    ids=["nested-shard", "missing-shard", "escaping-shard"],
+)
+def test_staging_checks_shard_indexes_against_verified_files(tmp_path: Path, declared: str, error: str | None):
     folder = tmp_path / "model"
     folder.mkdir()
-    (folder / "weights.safetensors").write_bytes(b"w")
-    (folder / "model.safetensors.index.json").write_text('{"weight_map":{"tensor":"../../external.safetensors"}}')
+    shard_folder = folder / "shards"
+    shard_folder.mkdir()
+    shard = shard_folder / "model-00001.safetensors"
+    shard.write_bytes(b"w")
+    (folder / "model.safetensors.index.json").write_text(json.dumps({"weight_map": {"tensor": declared}}))
     path = tmp_path / "transfer.zip"
     write_archive(path, [_model(folder)], print)
     stage = tmp_path / "stage"
     stage.mkdir()
     selected = read_archive(path)
-    with pytest.raises(ValueError):
+    if error:
+        with pytest.raises(ValueError, match=error):
+            stage_archive(path, selected, stage, print)
+        assert "path" not in selected[0]
+    else:
         stage_archive(path, selected, stage, print)
-    assert "path" not in selected[0]
+        assert (selected[0]["path"] / "shards" / shard.name).read_bytes() == b"w"
 
 
 def test_export_refuses_writing_the_zip_into_the_selected_model(tmp_path: Path):
