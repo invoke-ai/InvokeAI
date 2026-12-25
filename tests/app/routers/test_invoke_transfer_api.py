@@ -126,7 +126,9 @@ def test_transfer_respects_private_boundaries_and_preserves_project_call_on_retr
     owner.login("user1@test.com", "TestPass123")
     assert {item["origin"] for item in transfer.catalog(owner, print)} == {"My library"}
     choices = transfer.catalog(invoke, print)
-    assert sorted(item["name"] for item in choices) == ["My edits", "Older", "Pending edits", "Public"]
+    assert sorted(item["name"] for item in choices) == ["My edits", "Older", "Pending edits", "Public"], (
+        f"Check that _project_graphs supports document schema version {schema_version}"
+    )
     selected = [item for item in choices if item["name"] != "Older"]
     with pytest.raises(ValueError, match="Reopen Pending edits"):
         transfer.prepare_export(invoke, selected)
