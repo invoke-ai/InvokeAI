@@ -16,7 +16,12 @@ import type { WorkbenchCommands, WorkbenchQueries } from './workbenchStore';
 
 import { createDeferredResource } from './deferredResource';
 import { isInvocationRouteValid, resolveInvocationRoute } from './invocation';
-import { beginInvocationPreparation, endInvocationPreparation, getCachedAutoBoardId } from './invocationPreparation';
+import {
+  beginInvocationPreparation,
+  endInvocationPreparation,
+  getCachedAutoBoardId,
+  getVideoInvokeClaim,
+} from './invocationPreparation';
 import { submitResolvedInvocation } from './invocationSubmit';
 
 export interface ActiveInvocationSubmissionArgs {
@@ -95,6 +100,26 @@ export const submitActiveInvocation = async (
     ...(sourceId ? { sourceId, sourceLocked: true } : {}),
     ...(sourceId === 'video' ? { destination: 'gallery' as const } : {}),
   };
+  // A widget's claimed run (the timeline's selected region) replaces the Video panel's own; a graph preview never.
+  const claim = sourceId ? null : getVideoInvokeClaim();
+  if (claim && invocation.sourceId === 'video') {
+    if (claim.unavailableReason !== undefined || snapshot.backendConnection.status !== 'connected') {
+      return;
+    }
+    // The lease the Invoke button waits on: a shortcut must not start a run beside one being prepared.
+    const lease = beginInvocationPreparation(snapshot.activeProject.id);
+    if (!lease) {
+      return;
+    }
+    onStarted?.();
+    try {
+      await claim.run(prepend === true);
+    } finally {
+      endInvocationPreparation(lease);
+    }
+    return;
+  }
+
   const models = getModels();
   const route = resolveInvocationRoute(
     snapshot.activeProject,

@@ -15,7 +15,7 @@ import { useTranslation } from 'react-i18next';
 import { useGenerateTransition } from './regionActions';
 import { useRegionRemovingEdit } from './regionGeneration';
 import { useTimeline, useTimelineEdit, useTimelineStore } from './TimelineContext';
-import { TIMELINE_ORIGIN_ATTRIBUTE } from './timelineDnd';
+import { TIMELINE_ITEM_ATTRIBUTE, TIMELINE_ORIGIN_ATTRIBUTE } from './timelineDnd';
 
 const CHIP_CSS = {
   // A diagonal across the chip marks the blend.
@@ -72,7 +72,7 @@ export const TimelineTransition = ({
   );
   const handleKeyDown = useCallback(
     (event: KeyboardEvent<HTMLDivElement>) => {
-      if (event.key === 'Enter' || event.key === ' ') {
+      if (event.key === 'Enter') {
         event.preventDefault();
         select();
       }
@@ -117,6 +117,7 @@ export const TimelineTransition = ({
         position="absolute"
         px="1"
         role="button"
+        {...{ [TIMELINE_ITEM_ATTRIBUTE]: '' }}
         rounded="sm"
         style={style}
         tabIndex={0}

@@ -25,7 +25,7 @@ vi.mock('@features/gallery/data/backend', async (importOriginal) => ({
 }));
 
 import { galleryVideoMetadataOptions } from '@features/gallery/queries';
-import { createDefaultVideoWidgetValues } from '@features/video';
+import { createDefaultVideoWidgetValues, type VideoWidgetValues } from '@features/video';
 
 import { applyVideoRecallMetadata, executeVideoRecall } from './executeVideoRecall';
 
@@ -730,6 +730,22 @@ describe('the LTX-2 conditioning clip on recall', () => {
     });
 
     expect(written).toMatchObject({ firstFrameImage: null, references: [], sourceVideo: null });
+  });
+
+  it('restores the frames a soundtrack run was conditioned on, inside the clip as it is now', async () => {
+    const recorded = { ltx2_conditioning_end_frame: 47, ltx2_conditioning_start_frame: 8 };
+    const trimOf = async (role: string, overrides = {}) =>
+      ((await recallConditioningClip(role, { recorded: { ...recorded, ...overrides } }))!
+        .conditioningClip as VideoWidgetValues['conditioningClip'])!.trim;
+
+    expect(await trimOf('video')).toEqual({ endFrame: 47, startFrame: 8 });
+    // The gallery's clip is 96 frames long.
+    expect(await trimOf('video', { ltx2_conditioning_end_frame: 120 })).toEqual({ endFrame: 95, startFrame: 8 });
+    expect(await trimOf('audio')).toBeUndefined();
+    expect(
+      await trimOf('video', { ltx2_conditioning_end_frame: 8, ltx2_conditioning_start_frame: 47 })
+    ).toBeUndefined();
+    expect(await trimOf('video', { ltx2_conditioning_start_frame: -1 })).toBeUndefined();
   });
 
   it("restores the frames that anchored a soundtrack's picture, and only for a soundtrack", async () => {

@@ -50,25 +50,28 @@ export const EdgeFields = ({ top }: { top: number }) => {
     [edit, store]
   );
 
-  if (!edges || !fps) {
+  // Where there are regions the row stays, so selecting one does not move it from under a double-click.
+  const hasRegions = useTimeline((state) => state.document.regions.length > 0);
+  if (!fps || !(edges || hasRegions)) {
     return null;
   }
   return (
     <Flex bg="bg.panel" h="8" position="sticky" top={`${top}px`} zIndex="3">
       <Box bg="bg.panel" flex="none" left="0" position="sticky" w={`${TRACK_HEADER_WIDTH}px`} zIndex="1" />
       <Box flex="1" position="relative">
-        {(['start', 'end'] as const).map((edge) => (
-          <TimecodeField
-            key={edge}
-            edge={edge}
-            fps={fps}
-            label={t(`widgets.timeline.edges.${edges.target.kind}.${edge}`)}
-            left={ticksToPx(edges[edge], pps)}
-            target={edges.target}
-            ticks={edges[edge]}
-            onCommit={commit}
-          />
-        ))}
+        {edges &&
+          (['start', 'end'] as const).map((edge) => (
+            <TimecodeField
+              key={edge}
+              edge={edge}
+              fps={fps}
+              label={t(`widgets.timeline.edges.${edges.target.kind}.${edge}`)}
+              left={ticksToPx(edges[edge], pps)}
+              target={edges.target}
+              ticks={edges[edge]}
+              onCommit={commit}
+            />
+          ))}
       </Box>
     </Flex>
   );

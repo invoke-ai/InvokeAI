@@ -2,9 +2,17 @@ import type { ModelFrameGrid } from '@features/sequence/core/regions';
 
 import { withCandidates } from '@features/sequence/core/document';
 import { makeClip, makeDocument, makeRegion, SECOND } from '@features/sequence/core/sequence.testing';
+import { createDefaultVideoWidgetValues, resolveVideoMode } from '@features/video';
 import { describe, expect, it } from 'vitest';
 
-import { clipShownFrames, extendRun, extendSource, runOnce, sameRegionTakes } from './regionGeneration';
+import {
+  clipShownFrames,
+  extendRun,
+  extendSource,
+  runOnce,
+  sameRegionTakes,
+  soundtrackValues,
+} from './regionGeneration';
 
 /** Accepted counts nearest a request, as the families' rules: Wan 4n + 1 up to 81, LTX-2 8n + 1 up to 257, H3 17n + 90. */
 const gridOf = (fps: number, min: number, step: number, max: number): ModelFrameGrid => ({
@@ -157,5 +165,42 @@ describe('extendSource', () => {
       in: 0.1 * SECOND,
       numFrames: 61,
     });
+  });
+});
+
+describe('soundtrackValues', () => {
+  it('conditions on the frames the clip shows in the video role, leaving out the panel’s own media', () => {
+    const model = {
+      base: 'ltx-2',
+      format: 'checkpoint',
+      key: 'ltx2',
+      name: 'LTX-2',
+      type: 'main',
+      variant: 'ltx2_dev',
+    };
+    const panel = { ...createDefaultVideoWidgetValues([model as never]), model: model as never };
+    const clip = makeClip('c', {
+      source: { in: SECOND, out: 3 * SECOND, stream: 'video', videoName: 'fox.mp4' },
+    });
+    const values = soundtrackValues(
+      { ...panel, firstFrameImage: { height: 1, image_name: 'a.png', width: 1 }, positivePrompt: 'rain' },
+      clip,
+      { durationSeconds: 10, fps: 30, height: 720, name: 'fox.mp4', width: 1280 }
+    );
+
+    expect(values.conditioningClip).toMatchObject({
+      clip: { video_name: 'fox.mp4' },
+      role: 'video',
+      trim: { endFrame: 89, startFrame: 30 },
+    });
+    expect(values).toMatchObject({ firstFrameImage: null, positivePrompt: 'rain', references: [], sourceVideo: null });
+    expect(resolveVideoMode(values)).toBe('video-to-audio');
+    // A whole 5.042 s clip at 24 fps: 121 frames by the gallery's count, the trim ends on the last.
+    const whole = soundtrackValues(
+      panel,
+      makeClip('w', { source: { in: 0, out: 5.042 * SECOND, stream: 'video', videoName: 'fox.mp4' } }),
+      { durationSeconds: 5.042, fps: 24, height: 720, name: 'fox.mp4', width: 1280 }
+    );
+    expect(whole.conditioningClip).toMatchObject({ clip: { numFrames: 121 }, trim: { endFrame: 120, startFrame: 0 } });
   });
 });

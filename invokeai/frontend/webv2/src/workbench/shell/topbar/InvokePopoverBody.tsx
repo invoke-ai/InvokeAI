@@ -79,7 +79,7 @@ export const InvokePopoverBody = ({
       </HStack>
       {isRouteFixed ? <FixedRoute state={state} /> : <InvokeRoute state={state} />}
       <Text color="fg.muted" fontSize="xs">
-        {summary}
+        {state.invokeTarget ?? summary}
       </Text>
       <Separator borderColor="border.subtle" />
       {isPreparing ? (

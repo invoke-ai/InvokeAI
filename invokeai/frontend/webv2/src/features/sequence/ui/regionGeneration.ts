@@ -2,12 +2,14 @@ import type { Clip, Region, SequenceDocument } from '@features/sequence/core/doc
 import type { EditResult } from '@features/sequence/core/edits';
 import type { ModelFrameGrid } from '@features/sequence/core/regions';
 import type { VideoSourceClip, VideoWidgetValues } from '@features/video';
+import type { TFunction } from 'i18next';
 
 import { galleryImages, galleryItems } from '@features/gallery';
-import { fitRegion } from '@features/sequence/core/edits';
-import { regionMode, segmentBounds, segmentFrameCounts } from '@features/sequence/core/regions';
+import { addSoundtrack, fitRegion } from '@features/sequence/core/edits';
+import { highlightedTake, regionMode, segmentBounds, segmentFrameCounts } from '@features/sequence/core/regions';
 import { type FrameRate, snapToFrame, TICKS_PER_SECOND } from '@features/sequence/core/ticks';
 import {
+  createVideoConditioningClip,
   createVideoSourceClip,
   getEffectiveVideoModel,
   getVideoDimensions,
@@ -16,6 +18,7 @@ import {
   MINIMAX_H3_FPS,
   snapVideoNumFrames,
 } from '@features/video';
+import { captureAccountScope, isAccountScopeCurrent } from '@platform/state/accountLifecycle';
 import { toaster } from '@platform/ui/toaster';
 import { useCallback, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -210,10 +213,62 @@ const segmentValues = (
   }));
 };
 
-const withModel = (port: SequenceGenerationPort) => {
-  const values = port.videoValues;
+/** Whether the Video panel holds media that runs from the timeline leave out (`segmentValues`, `soundtrackValues`). */
+export const panelMediaIgnored = (values: VideoWidgetValues | null) =>
+  values !== null &&
+  (values.conditioningClip !== null ||
+    values.references.length > 0 ||
+    values.firstFrameImage !== null ||
+    values.lastFrameImage !== null ||
+    values.sourceVideo !== null);
+
+/**
+ * The Video panel values for a clip's soundtrack: the panel's prompt and model, conditioned on the frames the clip
+ * shows (the video role, which keeps the picture and generates sound); the panel's other conditioning is dropped.
+ */
+export const soundtrackValues = (values: VideoValues, clip: Clip, media: GalleryVideo): VideoWidgetValues => {
+  return {
+    ...values,
+    autoDuration: false,
+    conditioningClip: {
+      ...createVideoConditioningClip(media),
+      role: 'video',
+      trim: clipShownFrames(clip, createVideoSourceClip(media)),
+    },
+    dynamicPromptsEnabled: false,
+    firstFrameImage: null,
+    lastFrameImage: null,
+    references: [],
+    sourceVideo: null,
+  };
+};
+
+/** The panel's values with a model, or null; `fresh` reads them now, as a run must, rather than as last rendered. */
+const withModel = (port: SequenceGenerationPort, fresh = false) => {
+  const values = fresh ? port.readVideoValues() : port.videoValues;
   return values?.model ? (values as VideoWidgetValues & { model: VideoModel }) : null;
 };
+
+/**
+ * `command`, with the region it makes (found by `regionIdOf`) fitted to the Video panel model in the same edit: the run
+ * started on it then fits nothing, so the region and its fit are one undo step.
+ */
+export const withRegionFit =
+  (
+    port: SequenceGenerationPort,
+    command: (document: SequenceDocument) => EditResult,
+    regionIdOf: (document: SequenceDocument) => string | undefined
+  ) =>
+  (document: SequenceDocument): EditResult => {
+    const made = command(document);
+    const values = withModel(port, true);
+    const regionId = made.ok ? regionIdOf(made.document) : undefined;
+    if (!made.ok || !values || regionId === undefined) {
+      return made;
+    }
+    const fitted = fitRegion(made.document, regionId, modelGrid(values));
+    return fitted.ok ? { ...fitted, blockedRegionIds: [...made.blockedRegionIds, ...fitted.blockedRegionIds] } : made;
+  };
 
 /** Why a region cannot generate now; null when it can. Keyframe sizes stand in as the sequence's until submit. */
 const blocker = (port: SequenceGenerationPort, doc: SequenceDocument, region: Region): string | null => {
@@ -314,6 +369,52 @@ export const useOneAtATime = () => {
   }, []);
 };
 
+/**
+ * A take's length in ticks, remembered for the timeline, and whether it has sound, from the gallery; null, said in a
+ * toast, when it cannot be read.
+ */
+export const useTakeLookup = () => {
+  const { t } = useTranslation();
+  const store = useTimelineStore();
+  return useCallback(
+    async (videoName: string) => {
+      const video = await galleryItems.resolve({ kind: 'video', name: videoName }).catch(() => null);
+      if (video?.kind !== 'video') {
+        toaster.create({ title: t('widgets.timeline.region.takeMissing'), type: 'error' });
+        return null;
+      }
+      const ticks = Math.round(video.durationSeconds * TICKS_PER_SECOND);
+      // As when a video is placed: sound the gallery has not ruled out is kept.
+      const hasSound = video.hasAudio !== false;
+      store.rememberMedia(videoName, ticks, hasSound);
+      return { hasSound, ticks };
+    },
+    [store, t]
+  );
+};
+
+/** Plays a segment's highlighted take in the monitor, or the one given; a segment without a video plays nothing. */
+export const usePlayTake = () => {
+  const store = useTimelineStore();
+  const lookUp = useTakeLookup();
+  return useCallback(
+    async (itemId: string, segment: Region['segments'][number], candidateId?: string) => {
+      const take = highlightedTake(segment, candidateId ?? store.getSnapshot().chosenTakes[segment.id]);
+      const request = take?.videoName && store.requestAudition({ candidateId: take.id, itemId, segmentId: segment.id });
+      if (!take?.videoName || !request) {
+        return;
+      }
+      const media = await lookUp(take.videoName);
+      if (media) {
+        store.startAudition(request, media.hasSound);
+      } else if (store.getSnapshot().audition === request) {
+        store.endAudition();
+      }
+    },
+    [lookUp, store]
+  );
+};
+
 // What a run is built from: takes arriving and how the region draws (its hidden name) do not count.
 const withoutCandidates = (region: Region | undefined) =>
   region && { ...region, hideName: undefined, segments: region.segments.map(({ id }) => id) };
@@ -330,35 +431,27 @@ export const sameRegionTakes = (before: Region, after: Region | undefined) => {
   return after !== undefined && JSON.stringify(accepted(after)) === JSON.stringify(accepted(before));
 };
 
-/** The region's Generate: what it queues, why it cannot, and the action, which fits the region to the model first. */
-export const useRegionGenerate = (regionId: string) => {
+/** A blocker as the Generate button and its notices say it. */
+const blockerText = (t: TFunction, reason: string | null, region: Region | undefined) =>
+  reason === 'needsModel' || reason === 'modeUnsupported' || reason === 'needsSource'
+    ? t(`widgets.timeline.region.${reason}`, { mode: region ? regionMode(region) : '' })
+    : (reason ?? undefined);
+
+/**
+ * Queues a region's run, every part or only `segmentId`'s, as its Generate does, one request per region at a time: the region is fitted to the model
+ * first, and what stops the run on the way (a missing source or keyframe, an edit meanwhile, a refusal) is a notice.
+ */
+const useRegionRun = () => {
   const { t } = useTranslation();
   const port = useSequenceGeneration();
   const store = useTimelineStore();
   const edit = useTimelineEdit();
-  const region = useTimeline(
-    (state) => state.document.regions.find((candidate) => candidate.id === regionId),
-    Object.is
-  );
-  const doc = useTimeline((state) => state.document, Object.is);
-  const reason = region ? blocker(port, doc, region) : 'needsModel';
-  const unavailableReason =
-    reason === 'needsModel' || reason === 'modeUnsupported' || reason === 'needsSource'
-      ? t(`widgets.timeline.region.${reason}`, { mode: region ? regionMode(region) : '' })
-      : (reason ?? undefined);
-  const segments = region?.segments.length ?? 1;
-  const count = port.videoValues?.batchCount ?? 1;
-  const label =
-    segments > 1
-      ? t('widgets.timeline.region.generateSegments', { count, segments })
-      : t('widgets.timeline.region.generate', { count });
-
-  const once = useOneAtATime();
-  /** Generates every part, or only `segmentId`'s. */
-  const run = useCallback(
-    (segmentId?: string) =>
-      once(async () => {
-        const values = withModel(port);
+  return useCallback(
+    // One lookup per region on the timeline: its Generate and an action's automatic run cannot queue it twice.
+    (regionId: string, segmentId?: string, prepend = false) =>
+      runOnce(store, `run:${regionId}`, async () => {
+        // Read now: Invoke from the Video panel runs this in the same turn its prompt draft is flushed.
+        const values = withModel(port, true);
         const unfitted = store.getSnapshot().document;
         const region = unfitted.regions.find((candidate) => candidate.id === regionId);
         if (!values || !region || !unfitted.format) {
@@ -428,11 +521,156 @@ export const useRegionGenerate = (regionId: string) => {
               },
               values: segment,
             }))
-            .filter(({ target }) => segmentId === undefined || target.segmentId === segmentId)
+            .filter(({ target }) => segmentId === undefined || target.segmentId === segmentId),
+          prepend
         );
       }),
-    [edit, once, port, regionId, store, t]
+    [edit, port, store, t]
+  );
+};
+
+/** The region's Generate: what it queues, why it cannot, and the action, which fits the region to the model first. */
+export const useRegionGenerate = (regionId: string) => {
+  const { t } = useTranslation();
+  const port = useSequenceGeneration();
+  const region = useTimeline(
+    (state) => state.document.regions.find((candidate) => candidate.id === regionId),
+    Object.is
+  );
+  const doc = useTimeline((state) => state.document, Object.is);
+  const unavailableReason = blockerText(t, region ? blocker(port, doc, region) : 'needsModel', region);
+  const segments = region?.segments.length ?? 1;
+  const count = port.videoValues?.batchCount ?? 1;
+  const label =
+    segments > 1
+      ? t('widgets.timeline.region.generateSegments', { count, segments })
+      : t('widgets.timeline.region.generate', { count });
+
+  const start = useRegionRun();
+  /** Generates every part, or only `segmentId`'s; `prepend` queues ahead of other pending work (Invoke Front). */
+  const run = useCallback(
+    (segmentId?: string, prepend?: boolean) => start(regionId, segmentId, prepend),
+    [regionId, start]
   );
 
   return { label, run, unavailableReason };
+};
+
+/**
+ * Starts a region just made by an action (Regenerate selection, a generated transition) on its run, as its Generate
+ * would; a blocker is a notice, and the region stays for the strip's Generate once it is cleared.
+ */
+export const useGenerateNewRegion = () => {
+  const { t } = useTranslation();
+  const port = useSequenceGeneration();
+  const store = useTimelineStore();
+  const start = useRegionRun();
+  return useCallback(
+    async (regionId: string) => {
+      const doc = store.getSnapshot().document;
+      const region = doc.regions.find((candidate) => candidate.id === regionId);
+      const reason = region ? blocker(port, doc, region) : null;
+      if (reason) {
+        toaster.create({
+          description: blockerText(t, reason, region),
+          title: t('widgets.timeline.region.cannotGenerate'),
+          type: 'warning',
+        });
+        return;
+      }
+      if (region) {
+        await start(regionId);
+      }
+    },
+    [port, start, store, t]
+  );
+};
+
+/**
+ * Generate soundtrack on a video clip: why it cannot (null when it can), and the action, which gives the clip a
+ * soundtrack segment and queues the panel's batch for it; its takes then stage as a region's do.
+ */
+export const useSoundtrackGenerate = () => {
+  const { t } = useTranslation();
+  const port = useSequenceGeneration();
+  const store = useTimelineStore();
+  const edit = useTimelineEdit();
+  const blocker = useCallback(
+    (doc: SequenceDocument, clip: Clip): string | null => {
+      const track = doc.tracks.find((candidate) => candidate.id === clip.trackId);
+      if (track?.locked) {
+        return t('widgets.timeline.notices.locked', { track: track.name });
+      }
+      const values = withModel(port);
+      if (!values) {
+        return t('widgets.timeline.region.needsModel');
+      }
+      if (!isVideoModeSupported(getEffectiveVideoModel(values.model, values), 'video-to-audio')) {
+        return t('widgets.timeline.clipMenu.soundtrackNoModel');
+      }
+      // The model's own refusal, such as a clip too short or too long for one run.
+      return port.validate(soundtrackValues(values, clip, stubMedia(doc, clip)))[0] ?? null;
+    },
+    [port, t]
+  );
+  // shortcut: runs for a clip deleted meanwhile are not cancelled; their results find no segment and are dropped.
+  const run = useCallback(
+    (clipId: string) =>
+      runOnce(store, `soundtrack:${clipId}`, async () => {
+        const owner = captureAccountScope();
+        // The panel as it was at the click, as a region's Generate takes it.
+        const values = withModel(port, true);
+        const clip = store.getSnapshot().document.clips.find((candidate) => candidate.id === clipId);
+        if (!values || !clip || blocker(store.getSnapshot().document, clip)) {
+          return;
+        }
+        const media = await galleryItems.resolve({ kind: 'video', name: clip.source.videoName }).catch(() => null);
+        if (!isAccountScopeCurrent(owner)) {
+          return;
+        }
+        if (media?.kind !== 'video') {
+          toaster.create({ title: t('widgets.timeline.region.sourceMissing'), type: 'error' });
+          return;
+        }
+        // The trim is in frames of the clip's media; a guessed rate would condition on other frames.
+        if (!media.fps) {
+          toaster.create({ title: t('widgets.timeline.region.sourceFpsUnknown'), type: 'error' });
+          return;
+        }
+        const now = store.getSnapshot().document.clips.find((candidate) => candidate.id === clipId);
+        const asRun = (shown: Clip | undefined) => shown && JSON.stringify({ ...shown, soundtrack: undefined });
+        if (asRun(now) !== asRun(clip)) {
+          toaster.create({ title: t('widgets.timeline.region.changedDuringGrab'), type: 'warning' });
+          return;
+        }
+        const segment = soundtrackValues(values, clip, media);
+        const refusal = port.validate(segment)[0];
+        if (refusal) {
+          toaster.create({ description: refusal, title: t('widgets.timeline.region.cannotGenerate'), type: 'warning' });
+          return;
+        }
+        if (edit((doc) => addSoundtrack(doc, clipId))) {
+          return;
+        }
+        store.select(clipId);
+        const { document } = store.getSnapshot();
+        const segmentId = document.clips.find((candidate) => candidate.id === clipId)?.soundtrack?.id;
+        if (segmentId) {
+          port.submit([
+            {
+              target: {
+                regionId: clipId,
+                segmentId,
+                sequenceId: document.id,
+                sourceIn: clip.source.in,
+                sourceOut: clip.source.out,
+              },
+              values: segment,
+            },
+          ]);
+        }
+      }),
+    [blocker, edit, port, store, t]
+  );
+  return { blocker, run };
 };

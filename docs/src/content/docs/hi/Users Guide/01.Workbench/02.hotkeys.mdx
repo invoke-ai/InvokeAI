@@ -18,7 +18,7 @@ Invoke के ज़्यादातर commands का एक कीबोर
 - जब आप किसी text फ़ील्ड में टाइप करते हैं, तो एक-key वाले शॉर्टकट कुछ नहीं करते, ताकि आपकी टाइपिंग कभी न रुके। जो शॉर्टकट prompt लिखते समय मायने रखते हैं, वे वहाँ भी काम करते हैं: Invoke, Invoke Front, Invoke To Other Destination, Focus Prompt, prompt history और prompt weight keys, Open Project Switcher, Open Settings, command palette, और region तथा widget फ़ोकस keys।
 - जब कोई dialog खुला हो, तो सिर्फ़ command palette का शॉर्टकट काम करता है।
 - खुला मेनू या सूची अपनी arrow keys, <kbd>Enter</kbd>, <kbd>Esc</kbd>, <kbd>Space</kbd> और अक्षर keys अपने पास रखती है।
-- फ़ोकस वाले बटन या tile पर सिर्फ़ <kbd>Space</kbd> या <kbd>Enter</kbd> दबाने से वह हमेशा दबता है, शॉर्टकट कुछ भी हो। इसी तरह फ़ोकस वाला slider या radio group अपनी arrow keys, <kbd>Home</kbd> और <kbd>End</kbd> अपने पास रखता है।
+- फ़ोकस वाले बटन या tile पर सिर्फ़ <kbd>Space</kbd> या <kbd>Enter</kbd> दबाने से वह हमेशा दबता है, शॉर्टकट कुछ भी हो। इसी तरह फ़ोकस वाला slider, radio group या resize handle अपनी arrow keys, <kbd>Home</kbd> और <kbd>End</kbd> अपने पास रखता है।
 - कुछ शॉर्टकट, जैसे Canvas का <kbd>Mod</kbd>+<kbd>1</kbd> zoom, browser शॉर्टकट भी हैं। ये सिर्फ़ तब काम करते हैं जब browser keys को पेज तक पहुँचने देता है।
 
 Status bar में **Shortcuts** chip, जिस चीज़ पर फ़ोकस है उसकी keys दिखाता है, जिनमें Canvas के pointer gestures और ऐसी hold keys भी शामिल हैं जिन्हें बदला नहीं जा सकता, जैसे frame tool के लिए <kbd>C</kbd> दबाए रखना।
@@ -187,7 +187,7 @@ Invoke हर बदलाव को सेव करने से पहले 
 | <kbd>C</kbd> | Swap comparison images | तुलना की जा रही दोनों इमेज की जगह आपस में बदलता है |
 | <kbd>M</kbd> | Next comparison mode | तुलना करते समय अगले comparison mode पर बदलता है |
 | <kbd>Esc</kbd> | Cancel or exit compare | जब **Select for compare** दूसरी इमेज का इंतज़ार कर रहा हो तो उसे रद्द करता है, या तुलना बंद करता है |
-| <kbd>R</kbd> | Remix | Seed को छोड़कर इमेज की सेटिंग्स वापस लाता है |
+| <kbd>R</kbd> | Remix | Seed को छोड़कर इमेज की सेटिंग्स वापस लाता है, और seed mode को Random पर सेट करता है |
 | <kbd>A</kbd> | Recall All | इमेज की सभी सेटिंग्स वापस लाता है |
 | <kbd>S</kbd> | Recall Seed | Seed वापस लाता है |
 | <kbd>P</kbd> | Recall Prompts | Prompts वापस लाता है |
@@ -203,9 +203,9 @@ Invoke हर बदलाव को सेव करने से पहले 
 | Arrow keys, या <kbd>Alt</kbd>+arrow keys | Gallery navigation up, right, down, left | अगले item पर जाता है और उसे चुनता है |
 | <kbd>Shift</kbd>+arrow keys | Extend gallery selection up, right, down, left | Selection को बढ़ाता है |
 | <kbd>Mod</kbd>+arrow keys | Move gallery focus up, right, down, left without selecting | Selection बदले बिना फ़ोकस खिसकाता है |
-| <kbd>Mod</kbd>+<kbd>A</kbd> | Select all gallery images on page | पेज के हर item को चुनता है |
+| <kbd>Mod</kbd>+<kbd>A</kbd> | Select all gallery items | मौजूदा view के हर item को चुनता है, जो अभी load नहीं हुए वे भी, 10,000 तक |
 | <kbd>Delete</kbd> या <kbd>Backspace</kbd> | Delete gallery selection | चुने गए items को डिलीट करता है |
-| <kbd>R</kbd> | Remix | Seed को छोड़कर चुनी गई इमेज की सेटिंग्स वापस लाता है |
+| <kbd>R</kbd> | Remix | Seed को छोड़कर चुनी गई इमेज की सेटिंग्स वापस लाता है, और seed mode को Random पर सेट करता है |
 | <kbd>.</kbd> | Toggle gallery image star | चुने गए items को star या unstar करता है |
 | <kbd>Esc</kbd> | Cancel or exit compare | जब **Select for compare** दूसरी इमेज का इंतज़ार कर रहा हो तो उसे रद्द करता है, या तुलना बंद करता है |
 
@@ -221,26 +221,36 @@ Invoke हर बदलाव को सेव करने से पहले 
 
 ## Timeline
 
-These work while a key press is aimed at the Timeline. You can change them in Settings, where they are listed under **App** with names starting "Timeline:".
+ये तब काम करते हैं जब कोई key press Timeline पर जाता है। आप इन्हें Settings में बदल सकते हैं, जहाँ ये **App** के अंदर "Timeline:" से शुरू होने वाले नामों के साथ दिखते हैं।
 
-| Keys | What it does |
+| Keys | यह क्या करता है |
 | --- | --- |
-| <kbd>S</kbd> | Splits the selected clip, and its linked clip, at the playhead |
-| <kbd>Delete</kbd> or <kbd>Backspace</kbd> | Deletes the selected clip and its linked clip |
-| <kbd>Mod</kbd>+<kbd>Z</kbd> | Undoes the last timeline edit |
-| <kbd>Mod</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> or <kbd>Mod</kbd>+<kbd>Y</kbd> | Redoes the last timeline edit |
+| <kbd>S</kbd> | चुने गए clip और उसके linked clip को playhead पर दो हिस्सों में बाँटता है |
+| <kbd>R</kbd> | Range tool चालू या बंद करता है। जिसे फिर से generate करना है उसे चुनने के लिए किसी video clip या region पर drag करें, या in से out mark करने के लिए ruler या track के खाली हिस्से पर drag करें |
+| <kbd>Delete</kbd> या <kbd>Backspace</kbd> | चुने गए clip और उसके linked clip को, या चुने गए generation region को हटाता है |
+| <kbd>Mod</kbd>+<kbd>Z</kbd> | Timeline का आख़िरी edit undo करता है |
+| <kbd>Mod</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> या <kbd>Mod</kbd>+<kbd>Y</kbd> | Timeline का आख़िरी edit redo करता है |
+| <kbd>Space</kbd> | Monitor में sequence चलाता या रोकता है, या in से out mark होने पर सिर्फ़ in से out; दबाए रखने पर एक बार ही काम करता है |
+| <kbd>K</kbd> | Sequence को रोकता है |
+| <kbd>Home</kbd> या <kbd>End</kbd> | Playhead को sequence की शुरुआत या अंत पर ले जाता है |
+| <kbd>I</kbd> या <kbd>O</kbd> | Playhead पर in या out mark करता है; दोनों ही बार range में playhead वाला frame शामिल रहता है, इसलिए बिना हिलाए <kbd>I</kbd> और फिर <kbd>O</kbd> दबाने से वही एक frame mark होता है। यह sequence के साथ save होता है और Render का "In to out" इसे इस्तेमाल करता है। दूसरा सिरा न हो, या वह गलत तरफ़ हो, तो in sequence के अंत तक और out उसकी शुरुआत से चलता है |
+| <kbd>Alt</kbd>+<kbd>X</kbd> | In से out को हटाता है |
+| <kbd>Shift</kbd>+<kbd>L</kbd> | Loop playback चालू या बंद करता है: यह in से out दोहराता है, या mark न होने पर पूरी sequence |
 
-These act on the focused clip or the ruler and cannot be changed:
+ये focus वाले clip या generation region पर, या ruler पर काम करते हैं और बदले नहीं जा सकते:
 
-| Keys | What it does |
+| Keys | यह क्या करता है |
 | --- | --- |
-| <kbd>Enter</kbd> | Selects the focused clip |
-| <kbd>←</kbd> or <kbd>→</kbd> | Moves the focused clip, and its linked clip, one frame earlier or later |
-| <kbd>Alt</kbd>+<kbd>←</kbd> or <kbd>Alt</kbd>+<kbd>→</kbd> | Trims the start of the focused clip by one frame |
-| <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>←</kbd> or <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>→</kbd> | Trims the end of the focused clip by one frame |
-| <kbd>Alt</kbd>+<kbd>↑</kbd> or <kbd>Alt</kbd>+<kbd>↓</kbd> | Moves the focused clip to the track of its kind above or below |
-| <kbd>Esc</kbd> | Cancels a clip drag in progress |
-| <kbd>←</kbd> or <kbd>→</kbd> on the ruler | Moves the playhead one frame; with <kbd>Shift</kbd>, one second |
-| <kbd>Home</kbd> or <kbd>End</kbd> on the ruler | Moves the playhead to the start or the end of the sequence |
+| <kbd>Enter</kbd> | Focus वाले clip या region को चुनता है |
+| <kbd>Space</kbd> | Sequence चलाता या रोकता है, जैसे Timeline में कहीं भी |
+| <kbd>←</kbd> या <kbd>→</kbd> | Focus वाले clip को उसके linked clip के साथ, या focus वाले region को एक frame पहले या बाद में ले जाता है |
+| <kbd>Alt</kbd>+<kbd>←</kbd> या <kbd>Alt</kbd>+<kbd>→</kbd> | Focus वाले clip की शुरुआत को एक frame trim करता है |
+| <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>←</kbd> या <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>→</kbd> | Focus वाले clip या region के अंत को एक frame trim करता है |
+| <kbd>Alt</kbd>+<kbd>↑</kbd> या <kbd>Alt</kbd>+<kbd>↓</kbd> | Focus वाले clip को ऊपर या नीचे उसी तरह के track पर ले जाता है |
+| <kbd>Esc</kbd> | चल रहा clip drag रद्द करता है |
+| Ruler पर <kbd>←</kbd> या <kbd>→</kbd> | Playhead को एक frame हिलाता है; <kbd>Shift</kbd> के साथ एक second |
+| Ruler पर <kbd>Home</kbd> या <kbd>End</kbd> | Playhead को sequence की शुरुआत या अंत पर ले जाता है |
+| In या out handle पर <kbd>←</kbd> या <kbd>→</kbd> | उस सिरे को एक frame हिलाता है; <kbd>Shift</kbd> के साथ एक second |
+| <kbd>Esc</kbd> | चल रहा in या out handle drag रद्द करता है |
 
-With the mouse: click the ruler or an empty part of a track to move the playhead there. Hold <kbd>Mod</kbd> and scroll the wheel, or pinch on a trackpad, to zoom about the pointer. Drag with the middle button anywhere, or with the left button on the empty area below the tracks, to pan.
+Mouse से: playhead को वहाँ ले जाने के लिए ruler या track के खाली हिस्से पर click करें। Range tool चालू हो तो वहाँ drag करने से in से out mark होता है; <kbd>Esc</kbd> drag रद्द करता है। किसी take को monitor में चलाने के लिए Select tool से generation region पर, या tracks के नीचे की पट्टी में take पर double-click करें; <kbd>Esc</kbd> वापस sequence पर ले जाता है। Pointer के आसपास zoom करने के लिए <kbd>Mod</kbd> दबाकर wheel घुमाएँ, या trackpad पर pinch करें। Pan करने के लिए middle button से कहीं भी, या left button से tracks के नीचे के खाली हिस्से में drag करें।

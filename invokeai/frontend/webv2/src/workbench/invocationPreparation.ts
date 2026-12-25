@@ -5,6 +5,7 @@ import { getInvocationTemplatesSnapshot } from '@features/workflow/react';
 import { registerAccountOwnedResource } from '@platform/state/accountLifecycle';
 import { createExternalStoreCore } from '@platform/state/externalStoreCore';
 import { useExternalStoreSelector } from '@platform/state/selectors';
+import { useSyncExternalStore } from 'react';
 
 import type { InvocationRuntimeInputs, InvocationSourceId } from './invocationContracts';
 import type { WorkbenchSnapshot } from './workbenchStore';
@@ -85,3 +86,30 @@ export const captureInvocationRuntimeInputs = (sourceId: InvocationSourceId): In
     sourceId === 'workflow' ? getInvocationTemplatesSnapshot() : { error: null, status: 'idle', templates: {} },
   boardDestinationIds: getGalleryBoardDestinationIds(),
 });
+
+/** A widget's own run that the Video route's Invoke (button and shortcut) performs instead of the panel's. */
+export interface VideoInvokeClaim {
+  /** What Invoke will do, said where Invoke describes its route. */
+  description: string;
+  /** Why the claimed run cannot start now; undefined when it can. */
+  unavailableReason: string | undefined;
+  /** `prepend`: Invoke Front, ahead of the user's other pending work. */
+  run: (prepend: boolean) => Promise<void>;
+}
+
+const claimStore = createExternalStoreCore<{ claim: VideoInvokeClaim | null }>({ claim: null });
+
+/** Takes Video's Invoke until the returned release; a later claim replaces it, and an earlier release leaves it. */
+export const claimVideoInvoke = (claim: VideoInvokeClaim): (() => void) => {
+  claimStore.setSnapshot({ claim });
+  return () => {
+    if (claimStore.getSnapshot().claim === claim) {
+      claimStore.setSnapshot({ claim: null });
+    }
+  };
+};
+
+export const getVideoInvokeClaim = (): VideoInvokeClaim | null => claimStore.getSnapshot().claim;
+
+export const useVideoInvokeClaim = (): VideoInvokeClaim | null =>
+  useSyncExternalStore(claimStore.subscribe, getVideoInvokeClaim, getVideoInvokeClaim);

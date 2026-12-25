@@ -202,6 +202,8 @@ type VideoComponentValuesKey = (typeof VIDEO_COMPONENT_METADATA_KEYS)[number][1]
 export interface VideoRecallConditioningClip {
   name: string;
   role: VideoConditioningRole;
+  /** The frames a picture-role run was conditioned on; null is the whole clip. */
+  trim: { endFrame: number; startFrame: number } | null;
 }
 
 export interface VideoRecallMediaNames {
@@ -270,7 +272,21 @@ const getConditioningClip = (metadata: Record<string, unknown>): VideoRecallCond
   const name = getVideoName(metadata, 'ltx2_conditioning_video');
   const role = metadata.ltx2_conditioning_role;
 
-  return name !== null && (role === 'audio' || role === 'video') ? { name, role } : null;
+  if (name === null || (role !== 'audio' && role !== 'video')) {
+    return null;
+  }
+  const startFrame = getInteger(metadata, 'ltx2_conditioning_start_frame');
+  const endFrame = getInteger(metadata, 'ltx2_conditioning_end_frame');
+
+  return {
+    name,
+    role,
+    // Our graph never records a reversed or negative range; recall drops one rather than clamping it into another.
+    trim:
+      role === 'video' && startFrame !== null && endFrame !== null && startFrame >= 0 && startFrame <= endFrame
+        ? { endFrame, startFrame }
+        : null,
+  };
 };
 
 const getLoras = (
