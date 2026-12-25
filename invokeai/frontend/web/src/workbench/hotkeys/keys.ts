@@ -25,8 +25,11 @@ const TINY_KEY_ALIASES: Record<string, string> = {
   space: 'Space',
 };
 
-/** Symbols a binding names by character, with their US positions, which a chord also matches. */
+/** Punctuation bindings store US glyphs and match only their physical codes. */
 const SYMBOL_CODES = new Map([
+  ['`', 'Backquote'],
+  ["'", 'Quote'],
+  [';', 'Semicolon'],
   ['[', 'BracketLeft'],
   [']', 'BracketRight'],
   ['.', 'Period'],
@@ -36,6 +39,8 @@ const SYMBOL_CODES = new Map([
   ['-', 'Minus'],
   ['=', 'Equal'],
 ]);
+
+const SYMBOL_KEYS = new Map(Array.from(SYMBOL_CODES, ([key, code]) => [code, key]));
 
 const TINY_MODIFIER_ALIASES: Record<string, string> = {
   alt: 'Alt',
@@ -75,52 +80,16 @@ const isLatinKey = (key: string): boolean => /^[a-z0-9]$/i.test(key);
 /** The physical key of a Latin letter or digit (`KeyN`, `Digit1`). */
 const toPhysicalKeyCode = (key: string): string => (/^[0-9]$/.test(key) ? `Digit${key}` : `Key${key.toUpperCase()}`);
 
-/** tinykeys' AltGr platform split: on Windows, AltGr also reports Ctrl and Alt. */
-const IS_WINDOWS = typeof navigator !== 'undefined' && navigator.platform === 'Win32';
+// Some layouts report real Ctrl+Alt as AltGraph too. Only accept that chord with both flags.
+const isAltGraphTyping = (event: KeyboardEvent): boolean =>
+  event.getModifierState?.('AltGraph') === true && !(event.ctrlKey && event.altKey);
 
-const HELD_MODIFIER_ORDER = ['ctrl', 'meta', 'shift', 'alt'] as const;
-type HeldModifier = (typeof HELD_MODIFIER_ORDER)[number];
-
-/**
- * Held modifiers, less the Shift and AltGr (macOS: Option) that typed `symbol` away from its US position. At that
- * position the symbol is unmodified, so every modifier there is a chord (Windows may report AltGr for Ctrl+Alt).
- */
-const pressModifiers = (
-  event: KeyboardEvent,
-  symbol: string | undefined,
-  isMacOs: boolean,
-  isWindows: boolean
-): Set<HeldModifier> => {
-  const flags: Record<HeldModifier, boolean> = {
-    alt: event.altKey,
-    ctrl: event.ctrlKey,
-    meta: event.metaKey,
-    shift: event.shiftKey,
-  };
-  const held = new Set(HELD_MODIFIER_ORDER.filter((modifier) => flags[modifier]));
-
-  if (symbol !== undefined && event.key === symbol && event.code !== SYMBOL_CODES.get(symbol)) {
-    held.delete('shift');
-    if (event.getModifierState?.('AltGraph') === true || (isMacOs && event.altKey)) {
-      held.delete('alt');
-      if (isWindows) {
-        held.delete('ctrl');
-      }
-    }
-  }
-
-  return held;
-};
-
-const toBindingModifiers = (held: ReadonlySet<HeldModifier>, isMacOs: boolean): string[] => [
-  ...(held.has(isMacOs ? 'meta' : 'ctrl') ? ['mod'] : []),
-  ...(held.has(isMacOs ? 'ctrl' : 'meta') ? [isMacOs ? 'ctrl' : 'meta'] : []),
-  ...(held.has('shift') ? ['shift'] : []),
-  ...(held.has('alt') ? ['alt'] : []),
-];
+/** Leave AltGr and standalone macOS Option available for typing. */
+const allowsPosition = (event: KeyboardEvent, isMacOs: boolean): boolean =>
+  event.getModifierState?.('AltGraph') !== true && !(isMacOs && event.altKey && !event.ctrlKey && !event.metaKey);
 
 /** `mod` is the platform's primary modifier (Cmd on macOS, Ctrl elsewhere); the other one, when held too, is kept. */
-export const eventToHotkeyString = (event: KeyboardEvent, isMacOs = IS_MAC_OS, isWindows = IS_WINDOWS): string => {
+export const eventToHotkeyString = (event: KeyboardEvent, isMacOs = IS_MAC_OS): string => {
   if (
     event.isComposing ||
     event.keyCode === 229 ||
@@ -129,112 +98,59 @@ export const eventToHotkeyString = (event: KeyboardEvent, isMacOs = IS_MAC_OS, i
     return '';
   }
 
-  const held = pressModifiers(event, undefined, isMacOs, isWindows);
-  const modifiers = toBindingModifiers(held, isMacOs);
+  const modifiers = [
+    ...((isMacOs ? event.metaKey : event.ctrlKey) ? ['mod'] : []),
+    ...((isMacOs ? event.ctrlKey : event.metaKey) ? [isMacOs ? 'ctrl' : 'meta'] : []),
+    ...(event.shiftKey ? ['shift'] : []),
+    ...(event.altKey ? ['alt'] : []),
+  ];
+  const symbol = SYMBOL_KEYS.get(event.code);
+  if (symbol) {
+    if (isAltGraphTyping(event)) {
+      return '';
+    }
+    return normalizeHotkeyString([...modifiers, symbol].join('+'));
+  }
 
-  // A key is recorded as typed, so the binding keeps its meaning on any layout.
-  const fallsBackToPosition =
-    event.altKey &&
-    modifiers.some((modifier) => modifier !== 'shift' && modifier !== 'alt') &&
-    event.getModifierState?.('AltGraph') !== true;
   const physical =
-    fallsBackToPosition && !isLatinKey(event.key) ? /^(?:Key([A-Z])|Digit([0-9]))$/.exec(event.code ?? '') : null;
+    allowsPosition(event, isMacOs) && !isLatinKey(event.key)
+      ? /^(?:Key([A-Z])|Digit([0-9]))$/.exec(event.code ?? '')
+      : null;
 
   if (physical) {
     return normalizeHotkeyString([...modifiers, (physical[1] ?? physical[2]!).toLowerCase()].join('+'));
   }
 
-  // A symbol records as `acceptsHotkeyPress` matches it, without the Shift or AltGr that typed it.
-  const typed = SYMBOL_CODES.has(event.key) ? pressModifiers(event, event.key, isMacOs, isWindows) : held;
-  return normalizeHotkeyString([...toBindingModifiers(typed, isMacOs), event.key].join('+'));
+  return SYMBOL_CODES.has(event.key) ? '' : normalizeHotkeyString([...modifiers, event.key].join('+'));
 };
-
-/** Alt chords with Cmd/Ctrl/Meta type no character, so they match by position (macOS Option alters `key`). */
-const hasPositionFallback = (parts: readonly string[]): boolean => {
-  const key = parts.at(-1) ?? '';
-
-  return (
-    parts.includes('alt') &&
-    (parts.includes('mod') || parts.includes('ctrl') || parts.includes('meta')) &&
-    isLatinKey(key) &&
-    key.length === 1
-  );
-};
-
-const escapeRegExp = (text: string): string => text.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&');
 
 export const toTinykeysBinding = (hotkey: string): string => {
   const normalized = normalizeHotkeyString(hotkey);
   const parts = normalized.split('+').filter(Boolean);
   const key = parts.at(-1) ?? '';
-  const symbolCode = SYMBOL_CODES.get(key);
-
-  if (symbolCode !== undefined) {
-    const modifiers = parts.slice(0, -1).map((part) => TINY_MODIFIER_ALIASES[part] ?? part);
-    // tinykeys counts the Shift or AltGr (Alt; Windows: Ctrl+Alt) that typed the symbol; `acceptsHotkeyPress` decides.
-    const typing = [
-      ...(parts.includes('shift') ? [] : ['[Shift]']),
-      ...(parts.includes('alt')
-        ? []
-        : ['[Alt]', ...(parts.includes('mod') || parts.includes('ctrl') ? [] : ['[Control]'])]),
-    ];
-    const pattern = modifiers.length > 0 ? `${escapeRegExp(key)}|${symbolCode}` : escapeRegExp(key);
-
-    return [...modifiers, ...typing, `(${pattern})`].join('+');
-  }
-
-  // The character, or its position (tinykeys tests a `(…)` pattern against both the key and the code);
-  // `acceptsHotkeyPress` admits the position only when the press typed no Latin character.
-  const positional = hasPositionFallback(parts) ? `(${key}|${toPhysicalKeyCode(key)})` : null;
+  // tinykeys tests patterns against both the typed key and its physical code.
+  const positional = isLatinKey(key) ? `(${key}|${toPhysicalKeyCode(key)})` : null;
 
   return parts
     .map((part, index) =>
       index === parts.length - 1 && positional
         ? positional
-        : (TINY_MODIFIER_ALIASES[part] ?? TINY_KEY_ALIASES[part] ?? part)
+        : (TINY_MODIFIER_ALIASES[part] ?? TINY_KEY_ALIASES[part] ?? SYMBOL_CODES.get(part) ?? part)
     )
     .join('+');
 };
 
-const toModifierKey = (modifiers: Iterable<string>): string => {
-  const set = new Set(modifiers);
-  return HELD_MODIFIER_ORDER.filter((modifier) => set.has(modifier)).join('+');
-};
-
-/**
- * A symbol matches by character with exact `pressModifiers`, never from the numpad; a chord also matches its US position,
- * which is the only way to reach it where AltGr types the symbol and Windows reports AltGr as Ctrl+Alt.
- * A letter's positional match requires no typed Latin character and no AltGr, so other layouts keep their letters.
- */
-export const acceptsHotkeyPress = (
-  event: KeyboardEvent,
-  hotkey: string,
-  isMacOs = IS_MAC_OS,
-  isWindows = IS_WINDOWS
-): boolean => {
+export const acceptsHotkeyPress = (event: KeyboardEvent, hotkey: string, isMacOs = IS_MAC_OS): boolean => {
   const parts = normalizeHotkeyString(hotkey).split('+').filter(Boolean);
   const key = parts.at(-1) ?? '';
-  const symbolCode = SYMBOL_CODES.get(key);
-
-  if (symbolCode !== undefined) {
-    if ((event.code ?? '').startsWith('Numpad')) {
-      return false;
-    }
-    const wanted = parts.slice(0, -1).map((part) => (part === 'mod' ? (isMacOs ? 'meta' : 'ctrl') : part));
-
-    return (
-      toModifierKey(pressModifiers(event, key, isMacOs, isWindows)) === toModifierKey(wanted) &&
-      (event.key === key || (wanted.length > 0 && event.code === symbolCode))
-    );
+  if (event.isComposing || event.keyCode === 229 || (SYMBOL_KEYS.has(event.code) && isAltGraphTyping(event))) {
+    return false;
+  }
+  if (SYMBOL_CODES.has(key)) {
+    return event.code === SYMBOL_CODES.get(key);
   }
 
-  if (!hasPositionFallback(parts) || event.key.toLowerCase() === key) {
-    return true;
-  }
-
-  return (
-    !isLatinKey(event.key) && event.code === toPhysicalKeyCode(key) && event.getModifierState?.('AltGraph') !== true
-  );
+  return !isLatinKey(key) || event.key.toLowerCase() === key || allowsPosition(event, isMacOs);
 };
 
 const toPress = (hotkey: string) => {
@@ -243,37 +159,43 @@ const toPress = (hotkey: string) => {
 };
 
 /** Matches exactly as the runtime's tinykeys listener does, so local handlers and the runtime agree. */
-export const isHotkeyPress = (
-  event: KeyboardEvent,
-  hotkey: string,
-  isMacOs = IS_MAC_OS,
-  isWindows = IS_WINDOWS
-): boolean => {
+export const isHotkeyPress = (event: KeyboardEvent, hotkey: string, isMacOs = IS_MAC_OS): boolean => {
   const press = toPress(hotkey);
-  return (
-    press !== undefined && matchKeybindingPress(event, press) && acceptsHotkeyPress(event, hotkey, isMacOs, isWindows)
-  );
+  return press !== undefined && matchKeybindingPress(event, press) && acceptsHotkeyPress(event, hotkey, isMacOs);
 };
 
-/** tinykeys runs only the first binding it matches, so every binding resolves the press to the key that accepts it. */
-export const toTinykeysBindings = (
-  hotkeys: readonly string[],
-  onPress: (event: KeyboardEvent, hotkey: string) => void
-): Record<string, (event: KeyboardEvent) => void> => {
-  const presses = hotkeys.map((hotkey) => ({
+/** Local menus and the workbench prefer physical punctuation, then typed letters over their positions. */
+export const createHotkeyMatcher = (hotkeys: readonly string[]) => {
+  const presses = [...new Set(hotkeys)].map((hotkey) => ({
     hotkey,
     key: normalizeHotkeyString(hotkey).split('+').at(-1),
     press: toPress(hotkey),
   }));
-  const handler = (event: KeyboardEvent): void => {
+  return (event: KeyboardEvent): string[] => {
     const accepted = presses.filter(
       ({ hotkey, press }) =>
         press !== undefined && matchKeybindingPress(event, press) && acceptsHotkeyPress(event, hotkey)
     );
-    // A character match beats a position match.
-    const match = accepted.find(({ key }) => key === event.key.toLowerCase()) ?? accepted[0];
-    if (match) {
-      onPress(event, match.hotkey);
+    const preferred = SYMBOL_KEYS.get(event.code) ?? event.key.toLowerCase();
+    const index = accepted.findIndex(({ key }) => key === preferred);
+    if (index > 0) {
+      accepted.unshift(...accepted.splice(index, 1));
+    }
+    return accepted.map(({ hotkey }) => hotkey);
+  };
+};
+
+/** Return false only when the preferred binding is out of scope and another match may handle the press. */
+export const toTinykeysBindings = (
+  hotkeys: readonly string[],
+  onPress: (event: KeyboardEvent, hotkey: string) => void | false
+): Record<string, (event: KeyboardEvent) => void> => {
+  const match = createHotkeyMatcher(hotkeys);
+  const handler = (event: KeyboardEvent): void => {
+    for (const hotkey of match(event)) {
+      if (onPress(event, hotkey) !== false) {
+        return;
+      }
     }
   };
 

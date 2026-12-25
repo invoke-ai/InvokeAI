@@ -44,16 +44,16 @@ describe('hotkey keys', () => {
 
   it('converts normalized keys to tinykeys syntax', () => {
     expect(toTinykeysBinding('mod+enter')).toBe('$mod+Enter');
-    expect(toTinykeysBinding('alt+]')).toBe('Alt+[Shift]+(\\]|BracketRight)');
-    expect(toTinykeysBinding('.')).toBe('[Shift]+[Alt]+[Control]+(\\.)');
+    expect(toTinykeysBinding('alt+]')).toBe('Alt+BracketRight');
+    expect(toTinykeysBinding('.')).toBe('Period');
   });
 
-  it('names an Alt chord with Cmd, Ctrl or Meta by its character or its position, every other binding by character', () => {
+  it('matches letters and digits by character or physical position', () => {
     expect(toTinykeysBinding('mod+alt+n')).toBe('$mod+Alt+(n|KeyN)');
     expect(toTinykeysBinding('ctrl+alt+1')).toBe('Control+Alt+(1|Digit1)');
-    expect(toTinykeysBinding('alt+a')).toBe('Alt+a');
-    expect(toTinykeysBinding('alt+1')).toBe('Alt+1');
-    expect(toTinykeysBinding('mod+n')).toBe('$mod+n');
+    expect(toTinykeysBinding('alt+a')).toBe('Alt+(a|KeyA)');
+    expect(toTinykeysBinding('alt+1')).toBe('Alt+(1|Digit1)');
+    expect(toTinykeysBinding('mod+n')).toBe('$mod+(n|KeyN)');
   });
 
   it('fires Cmd+Option+N on macOS, where Option turns the key into a dead key', () => {
@@ -63,18 +63,36 @@ describe('hotkey keys', () => {
   });
 
   it('leaves Option+A to type å: an Alt chord alone matches only its character', () => {
-    expect(isHotkeyPress(press({ altKey: true, code: 'KeyA', key: 'å' }), 'alt+a')).toBe(false);
+    expect(isHotkeyPress(press({ altKey: true, code: 'KeyA', key: 'å' }), 'alt+a', true)).toBe(false);
     expect(isHotkeyPress(press({ altKey: true, code: 'KeyA', key: 'a' }), 'alt+a')).toBe(true);
   });
 
-  it('keeps a letter on the key that types it on other layouts', () => {
-    // AZERTY: the key labelled A sits where QWERTY has Q.
-    expect(isHotkeyPress(press({ altKey: true, code: 'KeyQ', key: 'a' }), 'alt+a')).toBe(true);
-    expect(isHotkeyPress(press({ altKey: true, code: 'KeyA', key: 'q' }), 'alt+a')).toBe(false);
-    // Dvorak: the key at QWERTY N types b; with Cmd+Alt it is still b, not n.
-    expect(isHotkeyPress(press({ altKey: true, code: 'KeyN', key: 'b', metaKey: true }), 'meta+alt+n')).toBe(false);
-    // On a Cyrillic layout, the key at N's position types т: the plain `n` binding is not it.
-    expect(isHotkeyPress(press({ code: 'KeyN', key: 'т' }), 'n')).toBe(false);
+  it.each([
+    { code: 'KeyS', key: 'ы', binding: 's' },
+    { code: 'KeyS', key: 'Ы', shiftKey: true, binding: 'shift+s' },
+    { code: 'KeyZ', key: 'я', ctrlKey: true, binding: 'ctrl+z' },
+    { code: 'KeyV', key: 'м', ctrlKey: true, binding: 'ctrl+v' },
+    { code: 'Digit1', key: '&', binding: '1' },
+  ])('matches and records $key by position', ({ binding, ...init }) => {
+    const event = press(init);
+    expect(isHotkeyPress(event, binding)).toBe(true);
+    expect(eventToHotkeyString(event, false)).toBe(binding.replace('ctrl+', 'mod+'));
+    expect(isHotkeyPress({ ...event, isComposing: true } as KeyboardEvent, binding)).toBe(false);
+  });
+
+  it('prefers a typed shortcut when it competes with the physical letter', () => {
+    const fired: string[] = [];
+    const handler = createKeybindingsHandler(
+      toTinykeysBindings(['q', 'a', 's', 'ы'], (_event, key) => {
+        fired.push(key);
+      })
+    );
+    const azerty = press({ code: 'KeyQ', key: 'a' });
+    expect(isHotkeyPress(azerty, 'q')).toBe(true);
+    expect(eventToHotkeyString(azerty)).toBe('a');
+    handler(azerty);
+    handler(press({ code: 'KeyS', key: 'ы' }));
+    expect(fired).toEqual(['a', 'ы']);
   });
 
   it('reads AltGr as Alt, as tinykeys does, except for a press matched by position', () => {
@@ -102,71 +120,79 @@ describe('hotkey keys', () => {
   });
 
   describe('symbol bindings', () => {
-    const SYMBOL_BINDINGS = ['[', 'alt+[', 'mod+[', 'mod+shift+['];
-    const firing = (event: KeyboardEvent, { isMacOs = false, isWindows = false } = {}) =>
-      SYMBOL_BINDINGS.filter((hotkey) => isHotkeyPress(event, hotkey, isMacOs, isWindows));
-    // Finnish types [ with AltGr+8; Windows reports AltGr as Ctrl+Alt.
-    const altGr8 = (init: { ctrlKey?: boolean } = {}) =>
-      ({
-        ...press({ altKey: true, code: 'Digit8', key: '[' }),
-        ctrlKey: init.ctrlKey === true,
-        getModifierState: (modifier: string) =>
-          modifier === 'AltGraph' || modifier === 'Alt' || (modifier === 'Control' && init.ctrlKey === true),
-      }) as unknown as KeyboardEvent;
-
-    it('matches the typed character, not counting the Shift or AltGr that typed it', () => {
-      // AZERTY types . with Shift.
-      expect(isHotkeyPress(press({ code: 'Comma', key: '.', shiftKey: true }), '.', false, false)).toBe(true);
-      expect(firing(altGr8())).toEqual(['[']);
-      expect(firing(altGr8({ ctrlKey: true }))).toEqual(['mod+[']);
-      expect(firing(altGr8({ ctrlKey: true }), { isWindows: true })).toEqual(['[']);
-      expect(firing(press({ altKey: true, code: 'Digit5', key: '[' }), { isMacOs: true })).toEqual(['[']);
+    it('leaves AltGraph punctuation to typing and keeps Ctrl+Alt shortcuts', () => {
+      const typing = {
+        ...press({ code: 'BracketLeft', key: '«' }),
+        getModifierState: (name: string) => name === 'AltGraph',
+      } as KeyboardEvent;
+      expect(eventToHotkeyString(typing)).toBe('');
+      expect(isHotkeyPress(typing, '[')).toBe(false);
+      expect(isHotkeyPress(typing, 'alt+[')).toBe(false);
+      const chord = {
+        ...press({ code: 'BracketLeft', key: '«', ctrlKey: true, altKey: true }),
+        getModifierState: (name: string) => ['AltGraph', 'Alt', 'Control'].includes(name),
+      } as KeyboardEvent;
+      expect(eventToHotkeyString(chord, false)).toBe('mod+alt+[');
+      expect(isHotkeyPress(chord, 'ctrl+alt+[')).toBe(true);
     });
 
-    it('matches a chord, never a bare symbol, by its US position', () => {
-      // Finnish: the key at US [ types å.
-      expect(firing(press({ code: 'BracketLeft', key: 'å' }))).toEqual([]);
-      expect(firing(press({ code: 'BracketLeft', ctrlKey: true, key: 'å' }))).toEqual(['mod+[']);
-      // German: ] is AltGr+9, so Ctrl+] is reached at the US ] key, which types +.
-      expect(isHotkeyPress(press({ code: 'BracketRight', ctrlKey: true, key: '+' }), 'mod+]', false, false)).toBe(true);
-      expect(isHotkeyPress(press({ code: 'NumpadDecimal', key: '.' }), '.', false, false)).toBe(false);
+    it('ignores a symbol typed on a different physical key', () => {
+      const altGr = {
+        ...press({ altKey: true, ctrlKey: true, code: 'Digit8', key: '[' }),
+        getModifierState: (name: string) => ['AltGraph', 'Alt', 'Control'].includes(name),
+      } as KeyboardEvent;
+      expect(isHotkeyPress(altGr, '[')).toBe(false);
+      expect(eventToHotkeyString(altGr)).toBe('');
+      expect(isHotkeyPress(press({ code: 'NumpadDecimal', key: '.' }), '.')).toBe(false);
+      const slash = press({ code: 'Slash', key: '.' });
+      expect(isHotkeyPress(slash, '.')).toBe(false);
+      const fired: string[] = [];
+      createKeybindingsHandler(
+        toTinykeysBindings(['.', '/'], (_event, hotkey) => {
+          fired.push(hotkey);
+        })
+      )(slash);
+      expect(fired).toEqual(['/']);
     });
 
-    it('fires only the binding whose modifiers are held on a US layout', () => {
-      expect(firing(press({ code: 'BracketLeft', key: '[' }))).toEqual(['[']);
-      expect(firing(press({ altKey: true, code: 'BracketLeft', key: '[' }))).toEqual(['alt+[']);
-      expect(firing(press({ code: 'BracketLeft', ctrlKey: true, key: '[' }))).toEqual(['mod+[']);
-      expect(firing(press({ code: 'BracketLeft', ctrlKey: true, key: '{', shiftKey: true }))).toEqual(['mod+shift+[']);
-      // macOS reports Cmd+Shift+[ un-shifted.
-      const cmdShift = press({ code: 'BracketLeft', key: '[', metaKey: true, shiftKey: true });
-      expect(acceptsHotkeyPress(cmdShift, 'mod+shift+[', true)).toBe(true);
-      expect(acceptsHotkeyPress(cmdShift, 'mod+[', true)).toBe(false);
-      // Windows can report AltGr for a real Ctrl+Alt.
-      const ctrlAlt = {
-        ...press({ altKey: true, code: 'BracketLeft', ctrlKey: true, key: '[' }),
-        getModifierState: (modifier: string) => ['Alt', 'AltGraph', 'Control'].includes(modifier),
-      } as unknown as KeyboardEvent;
-      expect(isHotkeyPress(ctrlAlt, 'mod+alt+[', false, true)).toBe(true);
-      expect(isHotkeyPress(ctrlAlt, '[', false, true)).toBe(false);
-      expect(eventToHotkeyString(ctrlAlt, false, true)).toBe('mod+alt+[');
+    it('prefers a physical bracket shortcut over the letter typed on that key', () => {
+      const fired: string[] = [];
+      const handler = createKeybindingsHandler(
+        toTinykeysBindings(['х', '['], (_event, hotkey) => {
+          fired.push(hotkey);
+        })
+      );
+      handler(press({ code: 'BracketLeft', key: 'х' }));
+      expect(fired).toEqual(['[']);
     });
 
-    it('dispatches to the accepting binding, by character before position, though tinykeys runs its first match', () => {
-      const dispatch = (hotkeys: string[], event: KeyboardEvent) => {
-        const fired: string[] = [];
-        createKeybindingsHandler(toTinykeysBindings(hotkeys, (_event, hotkey) => fired.push(hotkey)))(event);
-        return fired;
-      };
-
-      expect(dispatch(SYMBOL_BINDINGS, press({ altKey: true, code: 'BracketLeft', key: '[' }))).toEqual(['alt+[']);
-      // German: - sits at US /.
-      expect(dispatch(['mod+/', 'mod+-'], press({ code: 'Slash', ctrlKey: true, key: '-' }))).toEqual(['mod+-']);
+    it.each([
+      ['BracketLeft', 'х', '['],
+      ['BracketRight', '+', ']'],
+      ['Backquote', 'ё', '`'],
+      ['Quote', 'э', "'"],
+      ['Semicolon', 'ж', ';'],
+      ['Comma', 'б', ','],
+      ['Period', 'ю', '.'],
+      ['Slash', '.', '/'],
+      ['Backslash', '#', '\\'],
+      ['Minus', 'ß', '-'],
+      ['Equal', 'Dead', '='],
+    ])('records and matches %s by position', (code, key, binding) => {
+      const event = press({ code, key });
+      expect(eventToHotkeyString(event)).toBe(binding);
+      expect(isHotkeyPress(event, binding)).toBe(true);
+      const shifted = press({ code, key, shiftKey: true });
+      expect(eventToHotkeyString(shifted)).toBe(`shift+${binding}`);
+      expect(isHotkeyPress(shifted, `shift+${binding}`)).toBe(true);
+      expect(isHotkeyPress(shifted, binding)).toBe(false);
     });
 
-    it('records a symbol typed through AltGr without it', () => {
-      expect(eventToHotkeyString(press({ code: 'AltRight', key: 'AltGraph' }), false)).toBe('');
-      expect(eventToHotkeyString(altGr8({ ctrlKey: true }), false, true)).toBe('[');
-      expect(eventToHotkeyString(altGr8({ ctrlKey: true }), false, false)).toBe('mod+[');
+    it('keeps chord modifiers on a localized bracket key', () => {
+      const event = press({ code: 'BracketLeft', key: 'Х', ctrlKey: true, shiftKey: true });
+      expect(isHotkeyPress(event, 'ctrl+shift+[')).toBe(true);
+      expect(isHotkeyPress(event, 'ctrl+[')).toBe(false);
+      expect(eventToHotkeyString(event, false)).toBe('mod+shift+[');
     });
   });
 

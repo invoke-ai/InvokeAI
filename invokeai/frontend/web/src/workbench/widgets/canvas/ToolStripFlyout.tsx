@@ -6,7 +6,7 @@ import { IconButton } from '@platform/ui/Button';
 import { MenuContent } from '@platform/ui/Menu';
 import { Tooltip, useTooltipTriggerIds } from '@platform/ui/Tooltip';
 import { ShortcutKeycaps } from '@workbench/hotkeys/keyGlyphs';
-import { formatHotkeyForPlatform, formatHotkeyLabel, isHotkeyPress } from '@workbench/hotkeys/keys';
+import { createHotkeyMatcher, formatHotkeyForPlatform, formatHotkeyLabel } from '@workbench/hotkeys/keys';
 import { useCallback, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -191,6 +191,7 @@ export const ToolFamilyButton = ({
     },
     [openFromKeyboard]
   );
+  const matchHotkeys = useMemo(() => createHotkeyMatcher(items.flatMap((item) => item.hotkeys ?? [])), [items]);
   const onMenuKeyDown = useCallback(
     (event: KeyboardEvent<HTMLDivElement>) => {
       // The menu opens rightward from the strip, so ArrowLeft goes back to it.
@@ -201,9 +202,8 @@ export const ToolFamilyButton = ({
       }
       // An open menu keeps unmodified keys from the workbench hotkeys, so the keycaps an entry shows are honoured here:
       // the entry's binding chooses it, as a click would, instead of moving the typeahead highlight.
-      const item = items.find((candidate) =>
-        candidate.hotkeys?.some((hotkey) => isHotkeyPress(event.nativeEvent, hotkey))
-      );
+      const [binding] = matchHotkeys(event.nativeEvent);
+      const item = binding && items.find((candidate) => candidate.hotkeys?.includes(binding));
       if (item) {
         event.preventDefault();
         // A modified binding also resolves as a workbench hotkey on window; the menu has already handled it.
@@ -212,7 +212,7 @@ export const ToolFamilyButton = ({
         menu.setOpen(false);
       }
     },
-    [items, menu, onSelectSubtool]
+    [items, matchHotkeys, menu, onSelectSubtool]
   );
 
   // The title names the slot with the current subtool's first effective binding; its help line follows.
