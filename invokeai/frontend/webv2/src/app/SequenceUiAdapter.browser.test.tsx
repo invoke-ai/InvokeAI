@@ -35,6 +35,7 @@ vi.mock('@features/sequence', async (importOriginal) => ({
   },
 }));
 const project = {
+  id: 'project-1',
   widgetInstances: {
     'gallery-1': { state: { values: { autoAddBoardId: 'shared', projectBoardId: 'inbox' } }, typeId: 'gallery' },
   },
@@ -58,11 +59,13 @@ vi.mock('@workbench/WorkbenchContext', () => ({
   useActiveProjectSelector: <Selected,>(selector: (value: never) => Selected) => selector(project as never),
   useWorkbenchInternalStore: () => ({
     commands: { generation: { submitPrebuiltGraph } },
-    getSnapshot: () => ({ scopedDefaults: {} }),
+    getSnapshot: () => ({ activeProject: snapshotProject.current, scopedDefaults: {} }),
     queries: { getProject: () => project },
     subscribe: () => () => {},
   }),
 }));
+
+const snapshotProject: { current: { id: string } } = { current: project };
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 let host: HTMLDivElement;
@@ -158,5 +161,36 @@ describe('runProgress', () => {
     expect(progress().get('run-1')).toBe(progress().get('run-1'));
     unsubscribe();
     itemProgressStore.clearAll();
+  });
+});
+
+describe('readPending', () => {
+  it('reads the queue as it is now, without a render', () => {
+    const read = generationPort.readPending;
+    expect(read()).toEqual([
+      { queueItemId: 'run-1', segmentId: 's1' },
+      { queueItemId: 'run-2', segmentId: 's2' },
+    ]);
+    const added = {
+      backendItemIds: [],
+      id: 'run-4',
+      snapshot: { sequenceTarget: { segmentId: 's4' } },
+      status: 'pending',
+    };
+    project.queue.items.push(added);
+    try {
+      expect(read()).toContainEqual({ queueItemId: 'run-4', segmentId: 's4' });
+    } finally {
+      project.queue.items.pop();
+    }
+  });
+
+  it('reads nothing once another project is active', () => {
+    snapshotProject.current = { id: 'project-2' };
+    try {
+      expect(generationPort.readPending()).toEqual([]);
+    } finally {
+      snapshotProject.current = project;
+    }
   });
 });
