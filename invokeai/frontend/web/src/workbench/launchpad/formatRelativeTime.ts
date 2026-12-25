@@ -36,7 +36,8 @@ export const formatRelativeTime = (timestamp: string): string => {
   let duration = (date.getTime() - Date.now()) / 1000;
 
   for (const division of DIVISIONS) {
-    if (Math.abs(duration) < division.amount) {
+    // Check the rounded value too: 59.6 seconds would otherwise print "60 seconds ago" instead of "1 minute ago".
+    if (Math.abs(duration) < division.amount && Math.round(Math.abs(duration)) < division.amount) {
       return formatter.format(Math.round(duration), division.unit);
     }
 
