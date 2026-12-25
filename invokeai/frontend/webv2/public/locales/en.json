@@ -7210,6 +7210,7 @@
       "span": {
         "label": "Selected range",
         "regenerate": "Regenerate selection",
+        "title": "Selection",
         "edge": "Leave at least a frame of the clip on each side",
         "transition": "Keep the selection clear of the clip's transitions",
         "bothEnds": "This clip blends into the clips on both sides; remove one of those transitions first, so its sound can stay with one piece",
@@ -7369,6 +7370,25 @@
         "remove": "Remove transition",
         "generateNoRoom": "There is no room to move the next clip on"
       },
+      "inspector": {
+        "toggle": "Inspector",
+        "clip": "Clip",
+        "transition": "Transition",
+        "region": "Region",
+        "noSound": "This clip has no sound.",
+        "linkedSound": "Sets the sound of its linked audio clip.",
+        "gain": "Gain",
+        "gainValue": "{{value}} dB",
+        "fadeIn": "Fade in",
+        "fadeOut": "Fade out",
+        "fadeByTransition": "Set by the transition",
+        "type": "Type",
+        "duration": "Duration",
+        "start": "Start",
+        "end": "End",
+        "selection": { "start": "From", "end": "To" },
+        "generatedDuration": "Lasts {{duration}}, the length of its bridge region."
+      },
       "notices": {
         "locked": "{{track}} is locked",
         "invalid": "That edit does not fit the sequence",
@@ -7403,6 +7423,8 @@
         "generateSound_one": "Generate a sound take",
         "generateSound_other": "Generate {{count}} sound takes",
         "generateSegments": "Generate {{segments}} segments × {{count}} video takes",
+        "generateWhole_one": "Generate a take of the whole region",
+        "generateWhole_other": "Generate {{count}} takes of the whole region",
         "keyframeMissing": "A keyframe image is no longer in the gallery",
         "cannotGenerate": "This region cannot generate yet",
         "panelMediaIgnored": "Runs here leave out the Video panel's first and last frames, video to extend, conditioning clip and references",

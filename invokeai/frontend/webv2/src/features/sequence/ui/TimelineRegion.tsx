@@ -1,4 +1,5 @@
 import type { Keyframe, Region } from '@features/sequence/core/document';
+import type { TimelineState } from '@features/sequence/core/timelineStore';
 import type { FormEvent, KeyboardEvent, MouseEvent, PointerEvent } from 'react';
 
 import {
@@ -18,6 +19,7 @@ import {
 } from '@chakra-ui/react';
 import { galleryItems } from '@features/gallery';
 import { galleryImageUrls, isSingleGalleryImageDragData, useGalleryItemDroppable } from '@features/gallery/utility';
+import { clipFrameTiles } from '@features/sequence/core/clipFrames';
 import {
   convertRegionToClips,
   detachRegion,
@@ -31,7 +33,7 @@ import {
   setRegionPrompt,
   unlinkKeyframe,
 } from '@features/sequence/core/edits';
-import { acceptedSegments, segmentBounds } from '@features/sequence/core/regions';
+import { acceptedSegments, segmentBounds, segmentPlayTicks } from '@features/sequence/core/regions';
 import { TICKS_PER_SECOND } from '@features/sequence/core/ticks';
 import { DRAG_THRESHOLD_PX, frameTicks, spanBetween, spanItem } from '@features/sequence/core/timelineGesture';
 import { formatTimecode, pxToTicks, ticksToPx } from '@features/sequence/core/timelineScale';
@@ -75,6 +77,42 @@ const HANDLE_PX = 6;
 const KEYFRAME_THUMB = { height: 27, width: 48 };
 /** Keyframes closer than this to a neighbour draw as diamonds, so thumbnails never overlap. */
 const KEYFRAME_THUMB_MIN_GAP_PX = 78;
+
+/** A take's picture in a region: `left` in px from the region's left edge. */
+interface TakeTile {
+  at: number;
+  left: number;
+  videoName: string;
+}
+
+const sameTakeTiles = (a: TakeTile[], b: TakeTile[]) =>
+  a.length === b.length &&
+  a.every(
+    (tile, index) => tile.at === b[index]!.at && tile.left === b[index]!.left && tile.videoName === b[index]!.videoName
+  );
+
+/** The pictures the accepted takes draw where the viewport shows them, in the timeline's Frames mode, as clips do. */
+const takeTiles = (state: TimelineState, region: Region, collapsed: boolean, tilePx: number): TakeTile[] => {
+  if (collapsed || state.clipFrames === 'none') {
+    return [];
+  }
+  const frame = frameTicks(state.document);
+  const regionLeft = ticksToPx(region.start, state.pps);
+  return acceptedSegments(region).flatMap((segment) => {
+    const length = segmentPlayTicks(segment, state.mediaTicks[segment.videoName], frame);
+    const left = ticksToPx(segment.start - region.start, state.pps);
+    return clipFrameTiles(state.clipFrames, {
+      frame,
+      in: segment.in,
+      out: segment.in + length,
+      pps: state.pps,
+      tilePx,
+      visibleLeft: state.viewport.left - regionLeft - left,
+      visibleRight: state.viewport.left + state.viewport.width - regionLeft - left,
+      widthPx: ticksToPx(length, state.pps),
+    }).map((tile) => ({ at: tile.at, left: left + tile.left, videoName: segment.videoName }));
+  });
+};
 const KEYFRAME_PREVIEW_POSITIONING = { placement: 'top' } as const;
 
 const REGION_CSS = {
@@ -156,6 +194,7 @@ export const TimelineRegion = ({
   // The last part follows a resize drag.
   const bounds = [...segmentBounds(region).slice(0, -1), duration];
   const tilePx = Math.round(FRAME_TILE_HEIGHT * (format ? format.width / format.height : 16 / 9));
+  const tiles = useTimeline((state) => takeTiles(state, region, collapsed, tilePx), sameTakeTiles);
 
   const handlePointerDown = useCallback(
     (event: PointerEvent<HTMLDivElement>) => {
@@ -330,19 +369,17 @@ export const TimelineRegion = ({
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
       >
-        {collapsed
-          ? null
-          : acceptedSegments(region).map((segment) => (
-              <ClipFrame
-                key={segment.segmentId + segment.videoName}
-                at={segment.in}
-                frame={frame}
-                left={ticksToPx(segment.start - region.start, pps)}
-                request={drag === null}
-                tilePx={tilePx}
-                videoName={segment.videoName}
-              />
-            ))}
+        {tiles.map((tile) => (
+          <ClipFrame
+            key={`${tile.videoName}:${tile.left}:${tile.at}`}
+            at={tile.at}
+            frame={frame}
+            left={tile.left}
+            request={drag === null}
+            tilePx={tilePx}
+            videoName={tile.videoName}
+          />
+        ))}
         {region.segments.map((segment, index) => (
           <SegmentFill
             key={segment.id}

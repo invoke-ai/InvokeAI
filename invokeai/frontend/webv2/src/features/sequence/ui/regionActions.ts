@@ -1,4 +1,5 @@
 import type { Clip, Keyframe, SequenceDocument } from '@features/sequence/core/document';
+import type { EditResult } from '@features/sequence/core/edits';
 import type { TimelineSpan } from '@features/sequence/core/timelineStore';
 
 import { galleryItems, galleryTransfers } from '@features/gallery';
@@ -13,6 +14,7 @@ import {
   regenerateSpan,
   regenerateSpanProblem,
   roomAt,
+  setRegionPrompt,
   spanOnClips,
   updateKeyframeFromSource,
 } from '@features/sequence/core/edits';
@@ -514,7 +516,15 @@ export const useRegenerateSpan = () => {
             ? regenerateSpan(latest, span.itemId, span.start, planned.end, { after, before })
             : regenerateSpan(fresh.document, fresh.clipId, span.start, planned.end, { after, before });
         };
-        const cut = withRegionFit(port, uncut, regenerated);
+        // The new region starts on the prompt of the region it was cut from, else on the Video panel's.
+        const prompt = region?.prompt.trim();
+        const prompted = (latest: SequenceDocument): EditResult => {
+          const made = uncut(latest);
+          const regionId = made.ok ? regenerated(made.document) : undefined;
+          const named = made.ok && prompt && regionId ? setRegionPrompt(made.document, regionId, prompt) : made;
+          return named.ok && made.ok ? { ...named, blockedRegionIds: made.blockedRegionIds } : made;
+        };
+        const cut = withRegionFit(port, prompted, regenerated);
         if (!(region ? removingEdit(cut) : edit(cut))) {
           const regionId = regenerated(store.getSnapshot().document);
           store.setSpan(null);

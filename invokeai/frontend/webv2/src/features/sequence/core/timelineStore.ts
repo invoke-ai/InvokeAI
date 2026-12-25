@@ -64,6 +64,10 @@ export interface TimelineState {
   snap: boolean;
   /** Pictures drawn in video clips; view state, not saved. */
   clipFrames: ClipFramesMode;
+  /** The panel that edits the selected item is shown; view state, not saved. */
+  inspector: boolean;
+  /** Counts `load`s, so a draft typed before one is not committed onto the document it brought. */
+  loads: number;
   /** The lanes' scrolled-into-view span in px from time zero, so clips draw pictures only where they can be seen. */
   viewport: { left: number; width: number };
   /** Off: a linked clip is moved, trimmed and deleted without its partner, which stays linked; a split still cuts both. */
@@ -188,6 +192,8 @@ export const createTimelineStore = (document: SequenceDocument = createEmptySequ
     collapsedTrackIds: [],
     document,
     future: [],
+    inspector: true,
+    loads: 0,
     linkedSelection: true,
     loop: false,
     marking: null,
@@ -293,6 +299,7 @@ export const createTimelineStore = (document: SequenceDocument = createEmptySequ
         chosenTakes: {},
         document: next,
         future: [],
+        loads: store.getSnapshot().loads + 1,
         marking: null,
         past: [],
         preview: null,
@@ -376,6 +383,7 @@ export const createTimelineStore = (document: SequenceDocument = createEmptySequ
     setPps: (pps: number) => patch({ pps: clampPps(pps) }),
     setPreview: (preview: ClipPreview | null) => patch({ preview }),
     setClipFrames: (clipFrames: ClipFramesMode) => patch({ clipFrames }),
+    setInspector: (inspector: boolean) => patch({ inspector }),
     setSnap: (snap: boolean) => patch({ snap }),
     setSpan: (span: TimelineSpan | null) => patch({ span }),
     setTool: (tool: TimelineTool) => patch({ marking: null, span: null, tool }),

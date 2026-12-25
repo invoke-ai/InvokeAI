@@ -224,7 +224,6 @@ const TransitionMenu = ({
               value="type:generate"
               onSelect={transition.type === 'generate' ? noop : runGenerate}
             />
-            {/* shortcut: duration is always the default; a duration field belongs here once users need to set it. */}
             <Menu.Separator />
             <MenuActionItem
               icon={Trash2Icon}
