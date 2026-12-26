@@ -7,14 +7,12 @@ a diffusers folder load as Ideogram 4's do: through InvokeAI's own nf4 and fp8 l
 bitsandbytes integration of transformers, because the model cache can only move InvokeAI's own layers between devices.
 """
 
-import json
 from pathlib import Path
 from typing import Any, Optional
 
 import accelerate
 import torch
 
-from invokeai.app.util.path_safety import is_plain_filename
 from invokeai.backend.ideogram46.state_dict import (
     convert_ideogram46_layer_paths,
     convert_ideogram46_state_dict,
@@ -28,6 +26,7 @@ from invokeai.backend.model_manager.configs.main import (
 from invokeai.backend.model_manager.load.load_default import ModelLoader, _model_declared_skip_patterns
 from invokeai.backend.model_manager.load.model_loader_registry import ModelLoaderRegistry
 from invokeai.backend.model_manager.load.model_loaders.ideogram4 import Ideogram4DiffusersModel
+from invokeai.backend.model_manager.model_on_disk import read_shard_index_weight_map
 from invokeai.backend.model_manager.taxonomy import AnyModel, BaseModelType, ModelFormat, ModelType, SubModelType
 from invokeai.backend.quantization.fp8_scaled import (
     full_precision_hints_respected,
@@ -80,12 +79,7 @@ def _read_transformer_state_dict(folder: Path) -> dict[str, torch.Tensor]:
     """
     index = folder / "diffusion_pytorch_model.safetensors.index.json"
     if index.exists():
-        names = json.loads(index.read_text(encoding="utf-8"))["weight_map"].values()
-        # The index is a file on disk like any other; a name that is not a bare filename would read outside the folder.
-        for name in names:
-            if not isinstance(name, str) or not is_plain_filename(name):
-                raise ValueError(f"{index} names {name!r} as a shard, which is not a file in {folder}.")
-        shards = sorted(set(names))
+        shards = sorted(set(read_shard_index_weight_map(index).values()))
     else:
         shards = ["diffusion_pytorch_model.safetensors"]
     state_dict: dict[str, torch.Tensor] = {}

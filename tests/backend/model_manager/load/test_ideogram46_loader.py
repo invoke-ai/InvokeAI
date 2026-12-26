@@ -525,7 +525,7 @@ def test_a_shard_name_outside_the_folder_is_refused_before_anything_is_read(tmp_
 
     with pytest.MonkeyPatch.context() as patch:
         log = record_reads(patch)
-        with pytest.raises(ValueError, match="not a file in"):
+        with pytest.raises(ValueError, match="not a relative path inside the model folder"):
             loader_module._read_transformer_state_dict(folder)
 
     assert log.backends == []
