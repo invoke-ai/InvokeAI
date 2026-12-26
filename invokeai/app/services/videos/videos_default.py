@@ -95,7 +95,7 @@ class VideoService(VideoServiceABC):
         )
 
         record_saved = False
-        board_attached = False
+        attached_board_id: Optional[str] = None
         try:
             self.__invoker.services.video_records.save(
                 video_name=video_name,
@@ -127,7 +127,7 @@ class VideoService(VideoServiceABC):
                     self.__invoker.services.board_video_records.add_video_to_board(
                         board_id=board_id, video_name=video_name
                     )
-                    board_attached = True
+                    attached_board_id = board_id
                 except Exception as e:
                     self.__invoker.services.logger.warning(f"Failed to add video to board {board_id}: {str(e)}")
 
@@ -156,9 +156,11 @@ class VideoService(VideoServiceABC):
             # ghost record whose file endpoints 404. Most commonly triggered by
             # VideoFileSaveException (disk save or sidecar write failure), but we also
             # need to unwind on any unexpected post-record failure.
-            if board_attached:
+            if attached_board_id is not None:
                 try:
-                    self.__invoker.services.board_video_records.remove_video_from_board(video_name=video_name)
+                    self.__invoker.services.board_video_records.remove_video_from_board(
+                        video_name=video_name, board_id=attached_board_id
+                    )
                 except Exception as rollback_err:
                     self.__invoker.services.logger.error(
                         f"Failed to roll back board attachment for {video_name}: {str(rollback_err)}"

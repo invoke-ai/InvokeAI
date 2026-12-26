@@ -13,8 +13,12 @@ class BoardVideoRecordStorageBase(ABC):
         pass
 
     @abstractmethod
-    def remove_video_from_board(self, video_name: str) -> None:
-        """Removes a video from a board."""
+    def remove_video_from_board(self, video_name: str, board_id: str) -> bool:
+        """Removes a video from this board. False means it was not on it, and nothing was changed.
+
+        Scoped to the board so that a caller authorized against it cannot take the video off another board it
+        was moved to in the meantime.
+        """
         pass
 
     @abstractmethod

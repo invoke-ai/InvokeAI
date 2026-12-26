@@ -195,7 +195,9 @@ class TestCreateRollback:
 
         # Both the DB record AND the board association must be unwound — otherwise the
         # gallery would show a ghost video whose file endpoints 404.
-        invoker.services.board_video_records.remove_video_from_board.assert_called_once_with(video_name="ghost.mp4")
+        invoker.services.board_video_records.remove_video_from_board.assert_called_once_with(
+            video_name="ghost.mp4", board_id="some-board"
+        )
         invoker.services.video_records.delete.assert_called_once_with("ghost.mp4")
 
     def test_record_rolled_back_when_no_board_and_file_save_fails(self, video_service: VideoService, tmp_path):
