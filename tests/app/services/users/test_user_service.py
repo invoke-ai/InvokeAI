@@ -258,7 +258,7 @@ def test_authenticate_valid_credentials(user_service: UserService):
     user_service.create(user_data)
     verified = user_service.verify_credentials("test@example.com", "TestPassword123")
     assert verified is not None
-    authenticated_user = user_service.record_login(verified.user_id)
+    authenticated_user = user_service.record_login(verified)
 
     assert authenticated_user.email == "test@example.com"
     assert authenticated_user.last_login_at is not None
@@ -270,7 +270,7 @@ def test_a_login_is_recorded_on_that_account_only(user_service: UserService):
 
     verified = user_service.verify_credentials("first@example.com", "TestPassword123")
     assert verified is not None
-    logged_in = user_service.record_login(verified.user_id)
+    logged_in = user_service.record_login(verified)
 
     first = user_service.get(logged_in.user_id)
     assert first is not None and first.last_login_at == logged_in.last_login_at

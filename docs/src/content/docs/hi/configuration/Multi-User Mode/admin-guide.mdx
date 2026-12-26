@@ -344,6 +344,8 @@ Username "System", किसी भी capitalization में, Invoke के �
 
 जब कोई छोड़कर जाता है, तो पहले उसका account deactivate करें, दूसरों को जिस चीज़ की ज़रूरत है वह सौंप दें, और उसे बाद में डिलीट करें, या कभी नहीं: deactivate किया गया account सब कुछ रखता है और sign in नहीं कर सकता।
 
+[Proxy sign-in](#external-sign-in) और `proxy_auth_auto_create: true` के साथ, account डिलीट करने से व्यक्ति बाहर नहीं रहता: उसकी अगली visit एक नया account बना देती है। इसकी जगह account को deactivate करें, या पहले identity provider पर उस व्यक्ति को हटाएँ।
+
 पीछे छूटी इमेज की समीक्षा Gallery से की जा सकती है और उन्हें वहीं से डिलीट किया जा सकता है। जो इमेज फ़ाइलें और records अब मेल नहीं खाते, उन्हें साफ़ करने के लिए [Gallery maintenance](/users-guide/gallery/image-storage-maintenance/#gallery-maintenance) देखें।
 
 ## साझा queue
@@ -388,7 +390,7 @@ InvokeAI के सामने का proxy व्यक्ति को authen
 
 जब proxy के पास ऐसी ID हो जो कभी नहीं बदलती, तो ID mode को प्राथमिकता दें: किसी का email बदलने पर भी यह काम करता रहता है। Email mode में linking नहीं चाहिए, लेकिन identity provider पर जिसके पास किसी email address का नियंत्रण है, उसी के पास उस address वाले account का नियंत्रण है।
 
-`proxy_auth_name_header` उस header का नाम देता है जिसमें नए accounts के लिए नाम होता है। यह नाम नए account का username बन जाता है, अगर वह मान्य username है और छोटे-बड़े अक्षरों के भेद के बिना किसी दूसरे account के पास नहीं है: 1 से 64 अक्षर, `@` नहीं, कोई control या अदृश्य अक्षर नहीं। नहीं तो account का कोई username नहीं होता और उसकी पहचान उसके email से होती है। नाम सिर्फ़ account बनते समय पढ़ा जाता है; बाद के sign-in कभी username नहीं बदलते। User header और email header एक ही header हो सकते हैं, ऐसे proxy के लिए जो email address जैसा एक ही मान भेजता है।
+`proxy_auth_name_header` उस header का नाम देता है जिसमें नए accounts के लिए नाम होता है। यह नाम नए account का username बन जाता है, अगर वह मान्य username है और छोटे-बड़े अक्षरों के भेद के बिना किसी दूसरे account के पास नहीं है: 1 से 64 अक्षर, `@` नहीं, कोई control या अदृश्य अक्षर नहीं। नहीं तो account का कोई username नहीं होता और उसकी पहचान उसके email से होती है। ID mode में, अगर उस नाम वाले account का password है और कोई linked proxy ID नहीं है, तो इसकी जगह sign-in अस्वीकार कर दिया जाता है; [पहला sign-in](#first-sign-in) देखें। नाम सिर्फ़ account बनते समय पढ़ा जाता है; बाद के sign-in कभी username नहीं बदलते। User header और email header एक ही header हो सकते हैं, ऐसे proxy के लिए जो email address जैसा एक ही मान भेजता है।
 
 **Email mode में email ही sign-in की key है।** जब identity provider पर किसी व्यक्ति का address बदलता है, तो InvokeAI में account का email उसी समय बदलें, **Users** में या `invoke-usermod --new-email` से। अगर provider पहले बदलता है, तो अगला sign-in एक नया, खाली account बनाता है (auto-create चालू) या इनकार कर दिया जाता है (auto-create बंद)। इसे ठीक करने के लिए, अगर नया account बना हो तो उसे डिलीट करें (`invoke-userdel`), फिर पुराने account का email बदलें। Proxy से sign in किया हुआ कोई भी व्यक्ति web interface में अपना email ऐसा नहीं बदल या हटा सकता कि वह proxy के भेजे email से न मिले; administrator यह किसी दूसरे account के लिए कर सकता है, और command line किसी के भी लिए।
 
@@ -457,6 +459,8 @@ networks:
 #### पहला sign-in
 
 जो व्यक्ति `proxy_auth_auto_create: true` (default) के साथ पहली बार sign in करता है, उसे बिना password और बिना administrator अधिकार का नया account मिलता है; वह तब तक सिर्फ़ proxy के ज़रिए sign in करता है जब तक administrator password सेट न कर दे। ID mode में, account बनाने के लिए proxy से एक email (`proxy_auth_email_header`) या ऐसा नाम (`proxy_auth_name_header`) चाहिए जो उसका username बन सके (ऊपर देखें)। दोनों न हों तो sign-in अस्वीकार कर दिया जाता है और sign-in स्क्रीन बताती है कि proxy को email या नाम भेजना होगा; व्यक्ति फिर भी identity को अपने किसी account से [link कर सकता है](#link-and-repair-accounts)। अगर उस email वाला account पहले से मौजूद है, तो दूसरा account बनाने या उस account को अपने हाथ में लेने की जगह sign-in अस्वीकार कर दिया जाता है: व्यक्ति [identity को link करता है](#link-and-repair-accounts) मौजूदा account से।
+
+**ID mode में मौजूदा accounts।** ऐसा account जिसका password है और कोई linked proxy ID नहीं है, और जिसका username (बड़े-छोटे अक्षरों का फ़र्क अनदेखा करके) proxy की भेजी ID या नाम है, बहुत संभवतः उसी व्यक्ति का proxy से पहले का account है। दूसरा खाली account बनाने की जगह InvokeAI sign-in अस्वीकार कर देता है, और व्यक्ति उस account के password से [identity को link करता है](#link-and-repair-accounts)। अगर वह संयोग से उसी नाम वाला कोई और व्यक्ति है, तो उसके लिए account बनाएँ और उसकी ID उससे link करें। जो मौजूदा account न email से मिलता है न username से, वह पहचाना नहीं जाता, इसलिए ऐसे accounts पहले link करें, या `proxy_auth_auto_create: false` से शुरू करें।
 
 `proxy_auth_auto_create: false` के साथ, सिर्फ़ मौजूदा account वाले लोग sign in कर सकते हैं। Email mode में, पहले उनका account उनके proxy email से बनाएँ। ID mode में, पहले उनकी ID link करें ([Accounts को link और repair करना](#link-and-repair-accounts) देखें)। बाकी सबको अस्वीकार किया जाता है, और sign-in स्क्रीन बताती है कि उनके लिए कोई account मौजूद नहीं है।
 
@@ -606,7 +610,7 @@ InvokeAI किसी external identity को मौजूदा account से
 | --- | --- |
 | [Proxy sign-in](#security-requirements-for-proxy-sign-in) | सिर्फ़ proxy के सटीक address पर भरोसा करें, और proxy से हर request पर identity headers सेट या हटवाएँ। |
 | [Passwords](#passwords) | मज़बूत passwords अनिवार्य करने के लिए `strict_password_checking` चालू करें। |
-| [Sessions](#sessions) | Sign-in आखिरी बदलाव के 24 घंटे बाद तक, या एक हफ़्ते तक चलता है। Password बदलने से account के दूसरे sessions खत्म हो जाते हैं। |
+| [Sessions](#sessions) | Sign-in आखिरी बदलाव के 24 घंटे बाद तक, या एक हफ़्ते तक चलता है। Password या email बदलने से account के दूसरे sessions खत्म हो जाते हैं। |
 | [Signing key](#signing-key) | Database की copy वाला कोई भी व्यक्ति किसी भी user के रूप में sign in कर सकता है। Backups को सुरक्षित रखें। |
 | [Model downloads](#model-downloads) | Server private-network addresses से डाउनलोड करने से इनकार करता है। |
 | [Node filesystem access](#node-filesystem-access) | फ़ाइलें पढ़ने या लिखने वाले nodes आपकी तय की गई डायरेक्टरियों के अंदर रहते हैं। **Prompts from File** सिर्फ़ administrators के लिए है। |
@@ -629,6 +633,7 @@ Sign out करने से token उस browser से हट जाता ह
 | Promote या demote | Administrator access मिलता या खोता है। User signed in रहता है | अगली request |
 | Deactivate या delete | Requests अस्वीकार की जाती हैं और खुले connections बंद किए जाते हैं। Running jobs cancel होते हैं: वे अगले step या node पर रुकते हैं, और pending jobs queue के आगे पहुँचने पर हटा दिए जाते हैं। पूरा हुआ काम रहता है | तुरंत |
 | Password बदलना या रीसेट करना | उस account का हर दूसरा session signed out होता है, चुराए गए token सहित। बदलाव करने वाला session signed in रहता है | तुरंत |
+| किसी account का email बदलना | उस account का हर दूसरा session signed out होता है। अगर आपने अपना email बदला है, तो बदलाव करने वाला session signed in रहता है | तुरंत |
 | Sign out | सिर्फ़ उस browser से token हटाता है | तुरंत |
 | Signing key rotate करना | सभी signed out होते हैं | Restart पर |
 
@@ -733,7 +738,7 @@ server {
 Proxy उसी मशीन पर होने पर, InvokeAI का default `host: 127.0.0.1` रखें ताकि वह सिर्फ़ proxy के ज़रिए पहुँचने योग्य हो।
 
 :::danger[InvokeAI को internet पर खोलना]
-InvokeAI का कोई security audit नहीं हुआ है और इसमें कोई login rate limiting या lockout नहीं है। VPN को प्राथमिकता दें। अगर आपको इसे खोलना ही है, तो आप ऐसा अपने जोखिम पर करते हैं: इसे HTTPS पर serve करें, access को विश्वसनीय networks और addresses तक सीमित करें, और proxy पर `POST /api/v1/auth/login` को rate-limit करें। Router और firewall सेटअप इस गाइड के दायरे से बाहर है।
+InvokeAI का कोई security audit नहीं हुआ है और इसमें कोई login rate limiting या lockout नहीं है। VPN को प्राथमिकता दें। अगर आपको इसे खोलना ही है, तो आप ऐसा अपने जोखिम पर करते हैं: इसे HTTPS पर serve करें, access को विश्वसनीय networks और addresses तक सीमित करें, और proxy पर `POST /api/v1/auth/login` को, तथा proxy sign-in के साथ `POST /api/v1/auth/external/link` को भी (वह भी password जाँचता है), rate-limit करें। Router और firewall सेटअप इस गाइड के दायरे से बाहर है।
 :::
 
 ## बैकअप

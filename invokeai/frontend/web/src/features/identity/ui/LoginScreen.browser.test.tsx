@@ -314,6 +314,19 @@ describe('login screen', () => {
       await expect.element(page.getByRole('button', { name: i18n.t('auth.external.linkAndSignIn') })).toBeVisible();
     });
 
+    it('says an account has the reported name, and offers to link it', async () => {
+      await act(() =>
+        sessionStore.patchSnapshot({
+          externalRefusal: { canLink: true, code: 'username_conflict', identity: identityInfo },
+          proxyAuthEnabled: true,
+        })
+      );
+      await render('/login');
+
+      await expect.element(page.getByText(i18n.t('auth.external.usernameConflict'))).toBeVisible();
+      await expect.element(page.getByRole('button', { name: i18n.t('auth.external.linkAndSignIn') })).toBeVisible();
+    });
+
     it('shows a refusal that cannot be linked without a password form, and retries the exchange on request', async () => {
       await act(() =>
         sessionStore.patchSnapshot({

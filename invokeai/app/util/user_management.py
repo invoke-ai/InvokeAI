@@ -857,9 +857,9 @@ def _modify_user_cli(
         updated_user = user
         revokes_sessions = False
         if link_proxy_id is not None:
-            from invokeai.app.services.users.users_common import PROXY_PROVIDER
+            from invokeai.app.services.users.users_common import PROXY_PROVIDER, trim_identity_value
 
-            linked = user_service.link_identity(user.user_id, PROXY_PROVIDER, link_proxy_id.strip())
+            linked = user_service.link_identity(user.user_id, PROXY_PROVIDER, trim_identity_value(link_proxy_id))
             applied.append(f"linked proxy ID '{linked.subject}' (identity {linked.identity_id})")
         if username is not None or password is not None or is_admin is not None or new_email is not None:
             changes = UserUpdateRequest(email=new_email, username=username, password=password, is_admin=is_admin)
@@ -1013,6 +1013,8 @@ def usermod() -> None:
     account = _account_option(parser, args)
     if args.username is not None and not args.username.strip():
         parser.error("--username cannot be blank")
+    if args.new_email is not None and not args.new_email.strip():
+        parser.error("--new-email cannot be blank")
     moves_work = args.transfer_single_user_work or args.return_to_single_user
     if args.password_stdin and not account:
         parser.error("--password-stdin requires --user")

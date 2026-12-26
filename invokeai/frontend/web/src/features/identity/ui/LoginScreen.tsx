@@ -63,6 +63,8 @@ const describeExternalCode = (t: TFunction, code: string | null, fallback: strin
       return t('auth.external.emailUnverified');
     case 'email_conflict':
       return canLink ? t('auth.external.emailConflictLinkable') : t('auth.external.emailConflict');
+    case 'username_conflict':
+      return t('auth.external.usernameConflict');
     case 'inactive':
       return t('auth.external.inactive');
     case 'identity_mismatch':

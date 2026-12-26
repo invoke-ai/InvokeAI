@@ -129,6 +129,8 @@ _SIGN_IN_MESSAGES: dict[str, str] = {
     "(it is invalid or already taken).",
     "email_unverified": "The email address of this sign-in is not verified.",
     "email_conflict": "An account with this email exists that this sign-in is not linked to.",
+    "username_conflict": "An account whose username is this sign-in's name or ID exists that this sign-in is not "
+    "linked to.",
     "inactive": "This account is disabled.",
 }
 

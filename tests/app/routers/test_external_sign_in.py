@@ -841,3 +841,31 @@ def test_requests_without_origin_and_fetch_metadata_pass_and_fetch_metadata_deci
     assert post().status_code != 403
     assert post(**{"Sec-Fetch-Site": "same-origin", "Origin": "https://evil.example"}).status_code != 403
     assert post(**{"Sec-Fetch-Site": "cross-site", "Origin": "http://testserver"}).status_code == 403
+
+
+def test_linking_an_id_by_hand_keeps_its_unicode_spaces(env: Env) -> None:
+    env.configure("id")
+    env.account("admin@example.com", "AdminPass123", admin=True)
+    person = env.account("person@example.com")
+    admin_token = env.login_token("admin@example.com", "AdminPass123")
+
+    r = TestClient(app).post(
+        f"/api/v1/auth/users/{person.user_id}/identities",
+        json={"subject": " \talice\u00a0 "},
+        headers=bearer(admin_token),
+    )
+
+    assert r.status_code == 201, r.text
+    assert r.json()["subject"] == "alice\u00a0"
+    assert env.users.identity_owner(PROXY_PROVIDER, "alice") is None
+
+
+def test_an_id_that_names_an_existing_password_account_is_username_conflict(env: Env) -> None:
+    env.configure("id")
+    env.account("admin@example.com", admin=True)
+    env.users.create(UserCreateRequest(username="Alice", password="UserPass123"))
+
+    detail = refusal(session(env.client(), id_headers("alice", "a@example.com")))
+
+    assert (detail["code"], detail["can_link"]) == ("username_conflict", True)
+    assert "username" in detail["message"]

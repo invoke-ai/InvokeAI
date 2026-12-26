@@ -85,7 +85,13 @@ class UserServiceBase(ABC):
         pass
 
     @abstractmethod
-    def update(self, user_id: str, changes: UserUpdateRequest, strict_password_checking: bool = True) -> UserDTO:
+    def update(
+        self,
+        user_id: str,
+        changes: UserUpdateRequest,
+        strict_password_checking: bool = True,
+        expected_token_epoch: int | None = None,
+    ) -> UserDTO:
         """Update user.
 
         A username or email that `changes` clears is removed, if the account keeps the other.
@@ -95,6 +101,8 @@ class UserServiceBase(ABC):
             changes: Fields to update
             strict_password_checking: If True (default), passwords must meet strength requirements.
                 If False, any non-empty password is accepted.
+            expected_token_epoch: The account's token epoch when the caller checked its credentials; the change is
+                refused if a password or email change has raised it since
 
         A new email is normalized, and raises the account's token epoch like a new password.
 
@@ -106,6 +114,7 @@ class UserServiceBase(ABC):
                 a username or email another account has, or (when strict) password is weak
             LastAdministratorError: If demoting or deactivating this user would leave the
                 instance with no active administrator
+            CredentialsChangedError: If the account's token epoch is not `expected_token_epoch`
         """
         pass
 
@@ -138,14 +147,15 @@ class UserServiceBase(ABC):
         pass
 
     @abstractmethod
-    def record_login(self, user_id: str) -> UserDTO:
+    def record_login(self, user: UserDTO) -> UserDTO:
         """Record a sign-in of the account now.
 
-        Returns:
-            The account with its new `last_login_at`
+        Args:
+            user: The account as `verify_credentials` returned it
 
-        Raises:
-            UserNotFoundError: If there is no such account
+        Returns:
+            `user` with its new `last_login_at`; nothing else is read again, so that a session minted from it does not
+            outlive a password reset that committed during the check
         """
         pass
 

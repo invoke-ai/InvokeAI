@@ -12,6 +12,9 @@ import { Link2OffIcon } from 'lucide-react';
 import { useCallback, useState, type ChangeEvent, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 
+/** Spaces and tabs only, as the server trims a proxy ID: any other space is part of it. */
+const trimSubject = (subject: string): string => subject.replace(/^[ \t]+|[ \t]+$/g, '');
+
 const formatLastSignIn = (value: string | null | undefined, neverLabel: string): string => {
   const date = value ? new Date(value) : null;
 
@@ -137,7 +140,7 @@ export const ManagedSignIns = ({ proxyAuthEnabled, userId }: { proxyAuthEnabled:
     setError(null);
 
     try {
-      await linkUserIdentity(userId, subject.trim());
+      await linkUserIdentity(userId, trimSubject(subject));
       setSubject('');
       setError(null);
       await refresh();
@@ -152,7 +155,7 @@ export const ManagedSignIns = ({ proxyAuthEnabled, userId }: { proxyAuthEnabled:
     (event: FormEvent<HTMLFormElement>) => {
       event.preventDefault();
 
-      if (subject.trim() !== '') {
+      if (trimSubject(subject) !== '') {
         void link();
       }
     },
@@ -205,7 +208,7 @@ export const ManagedSignIns = ({ proxyAuthEnabled, userId }: { proxyAuthEnabled:
           <Field error={error} helpText={t('users.signIns.linkHelp')} label={t('users.signIns.linkLabel')}>
             <HStack gap="2">
               <Input autoComplete="off" flex="1" value={subject} onChange={handleSubjectChange} />
-              <Button disabled={subject.trim() === ''} loading={isLinking} type="submit" variant="outline">
+              <Button disabled={trimSubject(subject) === ''} loading={isLinking} type="submit" variant="outline">
                 {t('users.signIns.link')}
               </Button>
             </HStack>

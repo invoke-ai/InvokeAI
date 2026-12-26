@@ -344,6 +344,8 @@ Um die Arbeit einer Person zu behalten, verschieben oder teilen Sie sie, bevor S
 
 Wenn jemand geht, deaktivieren Sie zuerst sein Konto, übergeben Sie alles, was andere benötigen, und löschen Sie es später oder nie: Ein deaktiviertes Konto behält alles und kann sich nicht anmelden.
 
+Bei der [Proxy-Anmeldung](#external-sign-in) mit `proxy_auth_auto_create: true` sperrt das Löschen eines Kontos die Person nicht aus: Ihr nächster Besuch legt ein neues an. Deaktivieren Sie stattdessen das Konto, oder entfernen Sie die Person zuerst beim Identitätsanbieter.
+
 Zurückgelassene Bilder können in der Galerie geprüft und gelöscht werden. Um Bilddateien und Datensätze aufzuräumen, die nicht mehr zusammenpassen, siehe [Galeriewartung](/users-guide/gallery/image-storage-maintenance/#gallery-maintenance).
 
 ## Die gemeinsame Warteschlange
@@ -388,7 +390,7 @@ Jeder, der diese Header an InvokeAI senden kann, kann sich als beliebige Person 
 
 Bevorzugen Sie den ID-Modus, wenn der Proxy eine ID hat, die sich nie ändert: Er funktioniert weiter, wenn sich die E-Mail-Adresse einer Person ändert. Der E-Mail-Modus braucht kein Verknüpfen, aber wer beim Identitätsanbieter eine E-Mail-Adresse kontrolliert, kontrolliert das Konto mit dieser Adresse.
 
-`proxy_auth_name_header` nennt einen Header mit einem Namen für neue Konten. Der Name wird der Benutzername des neuen Kontos, wenn er ein gültiger Benutzername ist, den kein anderes Konto hat (ohne Beachtung der Groß- und Kleinschreibung): 1 bis 64 Zeichen, kein `@`, keine Steuer- oder unsichtbaren Zeichen. Andernfalls hat das Konto keinen Benutzernamen und wird über seine E-Mail-Adresse identifiziert. Der Name wird nur beim Anlegen des Kontos gelesen; spätere Anmeldungen ändern einen Benutzernamen nie. Der Benutzer-Header und der E-Mail-Header dürfen derselbe Header sein, für einen Proxy, der nur einen Wert wie eine E-Mail-Adresse sendet.
+`proxy_auth_name_header` nennt einen Header mit einem Namen für neue Konten. Der Name wird der Benutzername des neuen Kontos, wenn er ein gültiger Benutzername ist, den kein anderes Konto hat (ohne Beachtung der Groß- und Kleinschreibung): 1 bis 64 Zeichen, kein `@`, keine Steuer- oder unsichtbaren Zeichen. Andernfalls hat das Konto keinen Benutzernamen und wird über seine E-Mail-Adresse identifiziert. Hat im ID-Modus das Konto mit diesem Namen ein Passwort und keine verknüpfte Proxy-ID, wird die Anmeldung stattdessen abgelehnt; siehe [Erste Anmeldung](#first-sign-in). Der Name wird nur beim Anlegen des Kontos gelesen; spätere Anmeldungen ändern einen Benutzernamen nie. Der Benutzer-Header und der E-Mail-Header dürfen derselbe Header sein, für einen Proxy, der nur einen Wert wie eine E-Mail-Adresse sendet.
 
 **Im E-Mail-Modus ist die E-Mail-Adresse der Anmeldeschlüssel.** Ändert sich die Adresse einer Person beim Identitätsanbieter, ändern Sie gleichzeitig die E-Mail-Adresse des Kontos in InvokeAI, unter **Users** oder mit `invoke-usermod --new-email`. Ändert zuerst der Anbieter, legt die nächste Anmeldung ein neues, leeres Konto an (automatisches Anlegen an) oder wird abgelehnt (automatisches Anlegen aus). Zur Reparatur löschen Sie das neue Konto, falls eines angelegt wurde (`invoke-userdel`), und ändern dann die E-Mail-Adresse des alten Kontos. Wer über den Proxy angemeldet ist, kann die eigene E-Mail-Adresse in der Weboberfläche nicht so ändern oder löschen, dass sie nicht mehr mit dem übereinstimmt, was der Proxy sendet; ein Administrator kann das für ein anderes Konto, die Befehlszeile für jedes.
 
@@ -457,6 +459,8 @@ In diesem Aufbau erreicht der Proxy InvokeAI über seinen Dienstnamen (`http://i
 #### Erste Anmeldung
 
 Eine Person, die sich mit `proxy_auth_auto_create: true` (Standard) zum ersten Mal anmeldet, erhält ein neues Konto ohne Passwort und ohne Administratorrechte; es meldet sich nur über den Proxy an, bis ein Administrator ein Passwort setzt. Im ID-Modus braucht das Anlegen des Kontos eine E-Mail-Adresse vom Proxy (`proxy_auth_email_header`) oder einen Namen (`proxy_auth_name_header`), der sein Benutzername sein kann (siehe oben). Ohne beides wird die Anmeldung abgelehnt, und der Anmeldebildschirm sagt, dass der Proxy eine E-Mail-Adresse oder einen Namen senden muss; die Person kann die Identität trotzdem [mit einem Konto von ihr verknüpfen](#link-and-repair-accounts). Hat bereits ein Konto diese E-Mail-Adresse, wird die Anmeldung abgelehnt, statt ein zweites Konto anzulegen oder das Konto zu übernehmen: Die Person [verknüpft die Identität](#link-and-repair-accounts) mit dem vorhandenen Konto.
+
+**Vorhandene Konten im ID-Modus.** Ein Konto mit Passwort und ohne verknüpfte Proxy-ID, dessen Benutzername (ohne Beachtung der Groß- und Kleinschreibung) die ID oder der Name ist, den der Proxy sendet, gehört höchstwahrscheinlich der Person selbst aus der Zeit vor dem Proxy. Statt ein leeres zweites Konto anzulegen, lehnt InvokeAI die Anmeldung ab, und die Person [verknüpft die Identität](#link-and-repair-accounts) mit dem Passwort dieses Kontos. Ist es jemand anderes mit zufällig demselben Namen, legen Sie ein Konto für diese Person an und verknüpfen Sie ihre ID damit. Ein vorhandenes Konto, das weder mit seiner E-Mail-Adresse noch mit seinem Benutzernamen passt, wird nicht erkannt. Verknüpfen Sie solche Konten deshalb vorher, oder beginnen Sie mit `proxy_auth_auto_create: false`.
 
 Mit `proxy_auth_auto_create: false` können sich nur Personen mit einem vorhandenen Konto anmelden. Legen Sie im E-Mail-Modus zuerst ihr Konto mit ihrer Proxy-E-Mail-Adresse an. Verknüpfen Sie im ID-Modus zuerst ihre ID (siehe [Konten verknüpfen und reparieren](#link-and-repair-accounts)). Alle anderen werden abgelehnt, und der Anmeldebildschirm sagt, dass für sie kein Konto existiert.
 
@@ -606,7 +610,7 @@ InvokeAI verknüpft nie von sich aus eine externe Identität mit einem vorhanden
 | --- | --- |
 | [Proxy-Anmeldung](#security-requirements-for-proxy-sign-in) | Vertrauen Sie nur der exakten Adresse des Proxys und lassen Sie den Proxy die Identitäts-Header bei jeder Anfrage setzen oder entfernen. |
 | [Passwörter](#passwords) | Schalten Sie `strict_password_checking` ein, um starke Passwörter zu verlangen. |
-| [Sitzungen](#sessions) | Eine Anmeldung gilt 24 Stunden nach der letzten Änderung oder eine Woche. Eine Passwortänderung beendet die anderen Sitzungen des Kontos. |
+| [Sitzungen](#sessions) | Eine Anmeldung gilt 24 Stunden nach der letzten Änderung oder eine Woche. Eine Änderung des Passworts oder der E-Mail-Adresse beendet die anderen Sitzungen des Kontos. |
 | [Signaturschlüssel](#signing-key) | Jeder mit einer Kopie der Datenbank kann sich als beliebiger Benutzer anmelden. Schützen Sie Sicherungen. |
 | [Modell-Downloads](#model-downloads) | Der Server verweigert Downloads von Adressen in privaten Netzwerken. |
 | [Dateisystemzugriff von Nodes](#node-filesystem-access) | Nodes, die Dateien lesen oder schreiben, bleiben innerhalb der von Ihnen festgelegten Verzeichnisse. **Prompts from File** ist nur für Administratoren. |
@@ -629,6 +633,7 @@ Das Abmelden löscht das Token aus diesem Browser, aber der Server widerruft es 
 | Befördern oder herabstufen | Erhält oder verliert Administratorzugriff. Der Benutzer bleibt angemeldet | Nächste Anfrage |
 | Deaktivieren oder löschen | Anfragen werden abgelehnt und offene Verbindungen geschlossen. Laufende Jobs werden abgebrochen: Sie halten beim nächsten Schritt oder Node an, und ausstehende werden verworfen, wenn sie an die Spitze der Warteschlange gelangen. Abgeschlossene Arbeit bleibt erhalten | Sofort |
 | Passwort ändern oder zurücksetzen | Jede andere Sitzung dieses Kontos wird abgemeldet, einschließlich eines gestohlenen Tokens. Die Sitzung, die die Änderung vorgenommen hat, bleibt angemeldet | Sofort |
+| E-Mail-Adresse eines Kontos ändern | Jede andere Sitzung dieses Kontos wird abgemeldet. Wenn Sie Ihre eigene geändert haben, bleibt die Sitzung, die die Änderung vorgenommen hat, angemeldet | Sofort |
 | Abmelden | Entfernt das Token nur aus diesem Browser | Sofort |
 | Signaturschlüssel wechseln | Alle werden abgemeldet | Beim Neustart |
 
@@ -733,7 +738,7 @@ server {
 Mit dem Proxy auf demselben Rechner belassen Sie InvokeAI auf dem Standard `host: 127.0.0.1`, sodass es nur über den Proxy erreichbar ist.
 
 :::danger[InvokeAI ins Internet stellen]
-InvokeAI wurde keinem Sicherheitsaudit unterzogen und hat weder eine Begrenzung der Anmeldeversuche noch eine Kontosperre. Ziehen Sie ein VPN vor. Wenn Sie es dennoch freigeben müssen, tun Sie dies auf eigenes Risiko: Stellen Sie es über HTTPS bereit, beschränken Sie den Zugriff auf vertrauenswürdige Netzwerke und Adressen und begrenzen Sie die Rate von `POST /api/v1/auth/login` am Proxy. Die Einrichtung von Router und Firewall geht über dieses Handbuch hinaus.
+InvokeAI wurde keinem Sicherheitsaudit unterzogen und hat weder eine Begrenzung der Anmeldeversuche noch eine Kontosperre. Ziehen Sie ein VPN vor. Wenn Sie es dennoch freigeben müssen, tun Sie dies auf eigenes Risiko: Stellen Sie es über HTTPS bereit, beschränken Sie den Zugriff auf vertrauenswürdige Netzwerke und Adressen und begrenzen Sie am Proxy die Rate von `POST /api/v1/auth/login` und, bei der Proxy-Anmeldung, von `POST /api/v1/auth/external/link`, das ebenfalls ein Passwort prüft. Die Einrichtung von Router und Firewall geht über dieses Handbuch hinaus.
 :::
 
 ## Sicherungen

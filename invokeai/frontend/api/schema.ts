@@ -14626,7 +14626,7 @@ export type components = {
              * @description Machine-readable reason
              * @enum {string}
              */
-            code: "not_linked" | "no_account" | "email_missing" | "no_identifier" | "email_unverified" | "email_conflict" | "inactive";
+            code: "not_linked" | "no_account" | "email_missing" | "no_identifier" | "email_unverified" | "email_conflict" | "username_conflict" | "inactive";
             /**
              * Message
              * @description English sentence for logs and API users

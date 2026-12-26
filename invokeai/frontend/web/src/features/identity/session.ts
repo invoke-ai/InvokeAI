@@ -233,8 +233,7 @@ const forgetStoredToken = (token: string | null): void => {
 /** Replace the token within the current lifetime: no remount, no account-owned cleanup. */
 const replaceHeldToken = (token: string, persist: boolean, origin?: TokenOrigin): void => {
   bindHeldToken(token);
-  // A credential that was renewed or adopted works again, so a request to sign in through the proxy is moot.
-  store.patchSnapshot({ proxySignInRequired: false });
+  clearProxySignInRequest();
 
   if (persist) {
     persistToken(token, origin);
@@ -517,9 +516,23 @@ const PROXY_PROBE_COOLDOWN_MS = 10_000;
 let proxyProbeInFlight = false;
 let lastProxyProbeAt = Number.NEGATIVE_INFINITY;
 
+/**
+ * "Not now" holds while requests keep failing the same way. A credential that works again (renewed, adopted or a new
+ * sign-in) or an explicit attempt to sign in ends it.
+ */
+let proxyNoticeDismissed = false;
+
 /** Asks the person to sign in again through the proxy; the notice reloads the page only when they agree. */
 const requireProxySignIn = (): void => {
-  store.patchSnapshot({ proxySignInRequired: true });
+  if (!proxyNoticeDismissed) {
+    store.patchSnapshot({ proxySignInRequired: true });
+  }
+};
+
+/** A credential works, so a request to sign in through the proxy is moot, and a dismissal of one is spent. */
+const clearProxySignInRequest = (): void => {
+  proxyNoticeDismissed = false;
+  store.patchSnapshot({ proxySignInRequired: false });
 };
 
 /** Reloading navigates through the proxy to its sign-in; it discards whatever is not saved, so only the person triggers it. */
@@ -528,6 +541,7 @@ export const reloadForProxySignIn = (): void => {
 };
 
 export const dismissProxySignInNotice = (): void => {
+  proxyNoticeDismissed = true;
   store.patchSnapshot({ proxySignInRequired: false });
 };
 
@@ -678,7 +692,7 @@ const activateAccount = (user: UserDTO, token: string): number => {
   bindHeldToken(token);
   setActiveUserScope(user);
   noteMediaCookieIssued();
-  store.patchSnapshot({ proxySignInRequired: false });
+  clearProxySignInRequest();
 
   return epoch;
 };
@@ -1157,6 +1171,9 @@ const signInWith = async (
     throw new AuthSessionUnavailableError();
   }
 
+  // The person asked to sign in, so an earlier "Not now" does not answer what this attempt runs into.
+  proxyNoticeDismissed = false;
+
   const attempt = beginTransition();
 
   // Invalidate the old epoch first; storage stays until success so a mistyped password signs out no other tab.
@@ -1314,11 +1331,11 @@ const setSessionUser = (user: UserDTO, expectedAccountEpoch: number): void => {
   store.patchSnapshot({ user });
 };
 
-/** A password change keeps this tab signed in with the replacement token. */
+/** A password or email change revokes the held token; this tab stays signed in with the replacement. */
 export const updateOwnProfile = async (changes: ProfileUpdateRequest): Promise<UserDTO> => {
   const { accountEpoch } = store.getSnapshot();
   const { user } =
-    changes.new_password === undefined
+    changes.new_password === undefined && changes.email === undefined
       ? await updateCurrentUser(changes)
       : await rotateOwnCredential((signal) => updateCurrentUser(changes, signal));
 

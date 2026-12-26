@@ -21,6 +21,7 @@ from invokeai.app.services.users.users_common import (
     SYSTEM_USER_ID,
     SYSTEM_USER_PROTECTED_DETAIL,
     ClientStateTransfer,
+    CredentialsChangedError,
     ExternalIdentity,
     ExternalLinkRefused,
     ExternalSignInCode,
@@ -169,12 +170,20 @@ class UserService(UserServiceBase):
             return None
         return self._queries.users.get_by_username(username)
 
-    def update(self, user_id: str, changes: UserUpdateRequest, strict_password_checking: bool = True) -> UserDTO:
+    def update(
+        self,
+        user_id: str,
+        changes: UserUpdateRequest,
+        strict_password_checking: bool = True,
+        expected_token_epoch: int | None = None,
+    ) -> UserDTO:
         """Update user."""
         # Check if user exists
         user = self.get(user_id)
         if user is None:
             raise ValueError(f"User {user_id} not found")
+        if expected_token_epoch is not None and user.token_epoch != expected_token_epoch:
+            raise CredentialsChangedError()
 
         self._assert_system_user_protected(
             user_id,
@@ -213,11 +222,17 @@ class UserService(UserServiceBase):
             if changes.is_admin is not None or changes.is_active is not None:
                 q.locks.acquire(DatabaseLock.ADMIN_ACCOUNTS)
                 self._assert_not_last_admin(q, user_id, is_admin=changes.is_admin, is_active=changes.is_active)
-            if sets_username or sets_email:
-                # What the account keeps is decided from its row: two requests that each clear one of its two
-                # identifiers must not both pass.
+            if expected_token_epoch is not None or sets_username or sets_email:
+                # Decided from the locked row: a password reset either committed before this or waits for us, and two
+                # requests that each clear one of the account's two identifiers cannot both pass.
                 q.users.lock(user_id)
-                self._assert_identifiers(q, user_id, changes)
+                current = q.users.get(user_id)
+                if current is None:
+                    raise ValueError(f"User {user_id} not found")
+                if expected_token_epoch is not None and current.token_epoch != expected_token_epoch:
+                    raise CredentialsChangedError()
+                if sets_username or sets_email:
+                    self._assert_identifiers(q, current, changes)
             try:
                 q.users.update(
                     user_id,
@@ -237,11 +252,9 @@ class UserService(UserServiceBase):
         return updated_user
 
     @staticmethod
-    def _assert_identifiers(q: Queries, user_id: str, changes: UserUpdateRequest) -> None:
+    def _assert_identifiers(q: Queries, current: UserDTO, changes: UserUpdateRequest) -> None:
         """Reject a change that leaves the account without a username and an email, or takes one another account has."""
-        current = q.users.get(user_id)
-        if current is None:
-            raise ValueError(f"User {user_id} not found")
+        user_id = current.user_id
         username = None if changes.clear_username else changes.username or current.username
         email = None if changes.clear_email else changes.email or current.email
         if username is None and email is None:
@@ -280,14 +293,13 @@ class UserService(UserServiceBase):
 
         self._queries.run(delete_user)
 
-    def record_login(self, user_id: str) -> UserDTO:
+    def record_login(self, user: UserDTO) -> UserDTO:
         """Record a sign-in of the account now."""
         at = datetime.now(timezone.utc)
-        self._queries.users.record_login(user_id, at)
-        user = self._queries.users.get(user_id)
-        if user is None:
-            raise UserNotFoundError(f"User {user_id} not found")
-        return user
+        self._queries.users.record_login(user.user_id, at)
+        # The account as the caller verified it, never read again: a password reset since then has raised the token
+        # epoch, and a session for these credentials must carry the old one.
+        return user.model_copy(update={"last_login_at": at})
 
     def verify_password(self, user_id: str, password: str) -> bool:
         """Whether this is the account's password. Looks the account up by id and records no login."""
@@ -464,7 +476,18 @@ class UserService(UserServiceBase):
             # A concurrent first sign-in inserted a row after we read that none existed. Of the same person, the
             # account or the identity is there now and resolves. Of another person who took the name first, the
             # second run finds the name taken: the account is made without it (or, with no email either, refused).
-            return self._sign_in_external(identity, auto_create)
+            pass
+        except ExternalSignInRefused as e:
+            # A first sign-in of the same person that committed between our reads: the account it made looked like
+            # somebody else's (its email, or its username).
+            looked_taken = e.code in ("email_conflict", "username_conflict", "no_identifier")
+            if (
+                identity.by_email
+                or not looked_taken
+                or self.identity_owner(identity.provider, identity.subject) is None
+            ):
+                raise
+        return self._sign_in_external(identity, auto_create)
 
     def _sign_in_external(self, identity: ExternalIdentity, auto_create: bool) -> UserDTO:
         def refused(code: ExternalSignInCode) -> ExternalSignInRefused:
@@ -486,21 +509,24 @@ class UserService(UserServiceBase):
         linked = self._queries.user_identities.get_by_subject(identity.provider, identity.subject)
         if linked is not None:
             user = self._queries.users.get(linked.user_id)
-            if user is None:
+            # The link again, after the account: an unlink removes the link and raises the token epoch together, so an
+            # account read after it must not be paired with the link read before it.
+            if user is None or self.identity_owner(identity.provider, identity.subject) != user.user_id:
                 raise refused("not_linked")
             return self._complete_sign_in(identity, user, linked.identity_id)
         if not auto_create:
             raise refused("not_linked")
         username = self._new_username(identity)
-        if identity.email is None:
-            # A name alone names the account: without a usable one there is nothing to sign in to it by.
-            if username is None:
-                raise refused("no_identifier")
-        else:
+        if identity.email is not None:
             if not identity.email_verified:
                 raise refused("email_unverified")
             if self._candidates(identity.email):
                 raise refused("email_conflict")
+        if self._names_a_password_account(identity):
+            raise refused("username_conflict")
+        # A name alone names the account: without a usable one there is nothing to sign in to it by.
+        if identity.email is None and username is None:
+            raise refused("no_identifier")
         return self._create_external_account(identity, identity.email, username, link=True)
 
     def _new_username(self, identity: ExternalIdentity) -> str | None:
@@ -513,6 +539,21 @@ class UserService(UserServiceBase):
         except ValueError:
             return None
         return None if self._queries.users.get_by_username(username) is not None else username
+
+    def _names_a_password_account(self, identity: ExternalIdentity) -> bool:
+        """Whether the provider's id or name is the username of an account that has a password and no identity of this
+        provider: most likely the person's own from before the provider, which a new account would leave behind.
+        Accounts the provider already signs in to are other people who happen to share the name."""
+        for name in (identity.subject, identity.name):
+            holder = None if name is None else self.get_by_username(name)
+            if (
+                holder is not None
+                and holder.has_password
+                and holder.user_id != SYSTEM_USER_ID
+                and all(linked.provider != identity.provider for linked in self.list_identities(holder.user_id))
+            ):
+                return True
+        return False
 
     def _candidates(self, email: str) -> list[UserDTO]:
         """The accounts whose email equals this one ignoring ASCII case, on every backend."""
@@ -567,6 +608,14 @@ class UserService(UserServiceBase):
         at = datetime.now(timezone.utc)
 
         def link(q: Queries) -> None:
+            # The password check takes long enough for a reset or a deactivation to commit meanwhile; under the row's
+            # lock none can until the link is written.
+            q.users.lock(user.user_id)
+            current = q.users.get(user.user_id)
+            if current is None or current.token_epoch != user.token_epoch:
+                raise ExternalLinkRefused("invalid_credentials")
+            if not current.is_active:
+                raise ExternalLinkRefused("inactive")
             owner = q.user_identities.owner(identity.provider, identity.subject)
             if owner is None:
                 self._link_in_transaction(q, user.user_id, identity, at)
@@ -642,6 +691,8 @@ class UserService(UserServiceBase):
         """Remove one of the account's external identities, and revoke its tokens."""
 
         def unlink(q: Queries) -> None:
+            # The account's row first, then its identities, the order a sign-in and a link lock them in.
+            q.users.lock(user_id)
             if not q.user_identities.delete(identity_id, user_id):
                 raise IdentityNotFoundError(f"User {user_id} has no identity {identity_id}")
             q.users.raise_token_epoch(user_id)

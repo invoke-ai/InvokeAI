@@ -477,3 +477,28 @@ def test_uvicorn_does_not_wrap_its_own_forwarded_header_handling_around_the_iden
     assert "x-auth-user" not in body["headers"]
     genuine = asyncio.run(request(PROXY, {"x-auth-user": "u-1"}))
     assert genuine["identity"]["subject"] == "u-1"
+
+
+def test_only_http_whitespace_is_trimmed_from_an_id():
+    """`alice` and `alice` plus a no-break space are two ids: trimming Unicode spaces would merge two people."""
+    middleware = ProxyIdentityMiddleware(
+        None, user_header="x-user", email_header=None, name_header=None, trusted_networks=["127.0.0.1"]
+    )
+
+    def subject(value: str) -> str:
+        identity = middleware._read_identity([(b"x-user", value.encode("utf-8"))])
+        assert identity is not None
+        return identity.subject
+
+    assert subject(" \talice ") == "alice"
+    assert subject("alice\u00a0") == "alice\u00a0"
+    assert subject("\u3000alice") == "\u3000alice"
+
+
+@pytest.mark.parametrize("value", ["\u00a0", "\u3000 \u2003"])
+def test_an_id_of_unicode_spaces_alone_is_no_identity(value: str) -> None:
+    middleware = ProxyIdentityMiddleware(
+        None, user_header="x-user", email_header=None, name_header=None, trusted_networks=["127.0.0.1"]
+    )
+
+    assert middleware._read_identity([(b"x-user", value.encode("utf-8"))]) is None

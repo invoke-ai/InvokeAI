@@ -344,6 +344,8 @@ To keep someone's work, move it or share it before you delete them. To remove it
 
 When someone leaves, deactivate their account first, hand over anything others need, and delete it later, or never: a deactivated account keeps everything and cannot sign in.
 
+With [proxy sign-in](#external-sign-in) and `proxy_auth_auto_create: true`, deleting an account does not keep the person out: their next visit creates a new one. Deactivate the account instead, or remove the person at the identity provider first.
+
 Images left behind can be reviewed and deleted from the Gallery. To clean up image files and records that no longer match, see [Gallery maintenance](/users-guide/gallery/image-storage-maintenance/#gallery-maintenance).
 
 ## The shared queue
@@ -388,7 +390,7 @@ Anyone who can send these headers to InvokeAI can sign in as anyone. See [Securi
 
 Prefer ID mode when the proxy has an ID that never changes: it keeps working when someone's email changes. Email mode needs no linking, but whoever controls an email address at the identity provider controls the account with that address.
 
-`proxy_auth_name_header` names a header with a name for new accounts. The name becomes the new account's username if it is a valid username that no other account has, ignoring case: 1 to 64 characters, no `@`, no control or invisible characters. Otherwise the account has no username and is identified by its email. The name is only read when the account is created; later sign-ins never change a username. The user header and the email header may be the same header, for a proxy that sends one value such as an email address.
+`proxy_auth_name_header` names a header with a name for new accounts. The name becomes the new account's username if it is a valid username that no other account has, ignoring case: 1 to 64 characters, no `@`, no control or invisible characters. Otherwise the account has no username and is identified by its email. In ID mode, if the account holding the name has a password and no linked proxy ID, the sign-in is refused instead; see [First sign-in](#first-sign-in). The name is only read when the account is created; later sign-ins never change a username. The user header and the email header may be the same header, for a proxy that sends one value such as an email address.
 
 **In email mode the email is the sign-in key.** When a person's address changes at the identity provider, change the account's email in InvokeAI at the same time, in **Users** or with `invoke-usermod --new-email`. If the provider changes first, the next sign-in creates a new, empty account (auto-create on) or is refused (auto-create off). To repair it, delete the new account if one was created (`invoke-userdel`), then change the old account's email. Nobody signed in through the proxy can change or clear their own email in the web interface so that it no longer matches what the proxy sends; an administrator can do it for another account, and the command line can do it for any.
 
@@ -457,6 +459,8 @@ In this layout the proxy reaches InvokeAI by its service name (`http://invokeai:
 #### First sign-in
 
 A person who signs in for the first time with `proxy_auth_auto_create: true` (the default) gets a new account without a password and without administrator rights; it signs in only through the proxy, until an administrator sets a password. In ID mode, creating the account needs an email from the proxy (`proxy_auth_email_header`) or a name (`proxy_auth_name_header`) that can be its username (see above). With neither, the sign-in is refused and the sign-in screen says that the proxy must send an email or a name; the person can still [link the identity](#link-and-repair-accounts) to an account of theirs. If an account already has that email, the sign-in is refused instead of creating a second one or taking the account over: the person [links the identity](#link-and-repair-accounts) to the existing account.
+
+**Existing accounts in ID mode.** An account that has a password and no linked proxy ID, and whose username is, ignoring case, the ID or the name the proxy sends, is most likely the person's own from before the proxy. Instead of creating an empty second account, InvokeAI refuses the sign-in, and the person [links the identity](#link-and-repair-accounts) with that account's password. If it is somebody else who happens to have the same name, create an account for them and link their ID to it. An existing account that matches in neither its email nor its username is not noticed, so link such accounts first, or start with `proxy_auth_auto_create: false`.
 
 With `proxy_auth_auto_create: false`, only people with an existing account can sign in. In email mode, create their account first with their proxy email. In ID mode, link their ID first (see [Link and repair accounts](#link-and-repair-accounts)). Anyone else is refused, and the sign-in screen says that no account exists for them.
 
@@ -606,7 +610,7 @@ InvokeAI never links an external identity to an existing account on its own: a m
 | --- | --- |
 | [Proxy sign-in](#security-requirements-for-proxy-sign-in) | Trust only the proxy's exact address, and make the proxy set or remove the identity headers on every request. |
 | [Passwords](#passwords) | Turn on `strict_password_checking` to require strong passwords. |
-| [Sessions](#sessions) | A sign-in lasts 24 hours after the last change, or a week. Changing a password ends the account's other sessions. |
+| [Sessions](#sessions) | A sign-in lasts 24 hours after the last change, or a week. Changing a password or an email ends the account's other sessions. |
 | [Signing key](#signing-key) | Anyone with a copy of the database can sign in as any user. Protect backups. |
 | [Model downloads](#model-downloads) | The server refuses to download from private-network addresses. |
 | [Node filesystem access](#node-filesystem-access) | Nodes that read or write files stay inside directories you designate. **Prompts from File** is for administrators only. |
@@ -629,6 +633,7 @@ Signing out deletes the token from that browser, but the server does not revoke 
 | Promote or demote | Gains or loses administrator access. The user stays signed in | Next request |
 | Deactivate or delete | Requests are refused and open connections closed. Running jobs are canceled: they stop at the next step or node, and pending ones are dropped when they reach the front of the queue. Finished work stays | Immediately |
 | Change or reset a password | Every other session of that account is signed out, including a stolen token. The session that made the change stays signed in | Immediately |
+| Change an account's email | Every other session of that account is signed out. If you changed your own, the session that made the change stays signed in | Immediately |
 | Sign out | Removes the token from that browser only | Immediately |
 | Rotate the signing key | Everyone is signed out | At restart |
 
@@ -733,7 +738,7 @@ server {
 With the proxy on the same machine, keep InvokeAI's default `host: 127.0.0.1` so it is reachable only through the proxy.
 
 :::danger[Exposing InvokeAI to the internet]
-InvokeAI has had no security audit and has no login rate limiting or lockout. Prefer a VPN. If you must expose it, you do so at your own risk: serve it over HTTPS, limit access to trusted networks and addresses, and rate-limit `POST /api/v1/auth/login` at the proxy. Router and firewall setup is beyond this guide.
+InvokeAI has had no security audit and has no login rate limiting or lockout. Prefer a VPN. If you must expose it, you do so at your own risk: serve it over HTTPS, limit access to trusted networks and addresses, and rate-limit `POST /api/v1/auth/login` and, with proxy sign-in, `POST /api/v1/auth/external/link`, which checks a password too, at the proxy. Router and firewall setup is beyond this guide.
 :::
 
 ## Backups

@@ -176,6 +176,17 @@ describe('UserFormDialog', () => {
     await expect.element(page.getByText('carol', { exact: true })).toBeVisible();
   });
 
+  it('trims only spaces and tabs from a typed ID, since any other space is part of it', async () => {
+    mocks.proxyAuthEnabled = true;
+    await renderDialog({ mode: 'edit', user: userFor('bob', 'bob@example.com') });
+    mocks.linkUserIdentity.mockResolvedValueOnce({ identity_id: 'identity-new', subject: 'alice\u00a0' });
+
+    await userEvent.fill(page.getByRole('textbox', { name: 'users.signIns.linkLabel' }), '  alice\u00a0 ');
+    await userEvent.click(page.getByRole('button', { name: 'users.signIns.link', exact: true }));
+
+    await expect.poll(() => mocks.linkUserIdentity.mock.calls).toEqual([['bob', 'alice\u00a0']]);
+  });
+
   it('says so when the linked sign-ins cannot be loaded, and links with Enter', async () => {
     mocks.proxyAuthEnabled = true;
     mocks.listFails = true;

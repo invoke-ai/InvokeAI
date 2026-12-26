@@ -89,7 +89,7 @@ const ARCHITECTURE_CAPABILITIES = JSON.parse(
  *
  * `proxyAuth` simulates a trusted auth proxy and turns multi-user auth on: `off` (default), `signed-in` (the exchange
  * signs in), `no-identity`, the sign-in refusals `not_linked`, `no_account`, `email_missing`, `no_identifier`, `email_unverified`,
- * `email_conflict`, `inactive`, `cross_site`, and `setup-id` / `setup-email` (no administrator yet; the status carries
+ * `email_conflict`, `username_conflict`, `inactive`, `cross_site`, and `setup-id` / `setup-email` (no administrator yet; the status carries
  * the identity). A refusal with a link form (`can_link`) becomes `signed-in` once /auth/external/link succeeds with any
  * password but "wrong"; setup becomes `signed-in` after /auth/setup. `proxyLogoutUrl` (string or null) sets where
  * sign-out sends the browser.
@@ -110,6 +110,7 @@ const PROXY_AUTH_FAULTS = new Set([
   'no_identifier',
   'email_unverified',
   'email_conflict',
+  'username_conflict',
   'inactive',
   'cross_site',
   'setup-id',
@@ -122,6 +123,7 @@ const PROXY_REFUSAL_FAULTS = new Set([
   'no_identifier',
   'email_unverified',
   'email_conflict',
+  'username_conflict',
   'inactive',
 ]);
 const PROXY_IDENTITY_BY_ID = { name: 'Alice', email: 'alice@example.com', provider: 'proxy', subject: 'alice' };
@@ -140,6 +142,8 @@ const PROXY_REFUSAL_MESSAGES = {
     'The sign-in proxy sent no valid email address, and its name cannot be used as a username (it is invalid or already taken).',
   no_account: 'There is no account for this email.',
   not_linked: 'This sign-in is not linked to an account.',
+  username_conflict:
+    "An account whose username is this sign-in's name or ID exists that this sign-in is not linked to.",
 };
 /** The mock's own admin when a proxy fault is on: the person signing in through the proxy. */
 const proxyIdentityOf = (faults) =>

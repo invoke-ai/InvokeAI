@@ -355,6 +355,22 @@ describe('identity account transitions', () => {
     expect(testState.getToken()).toBe('token-a-refreshed');
   });
 
+  it('stays signed in when the revoked token is rejected while an own email change is in flight', async () => {
+    await resolveSignedOutMultiuserSession();
+    await session.loginWithCredentials(user.username, 'password', true);
+    const update = createDeferred<{ refreshedToken: string | null; user: typeof user }>();
+    api.updateCurrentUser.mockReturnValueOnce(update.promise);
+
+    const change = session.updateOwnProfile({ current_password: 'password', email: 'moved@example.com' });
+    await Promise.resolve();
+    rejectHeldCredential();
+    update.resolve({ refreshedToken: 'token-b', user: { ...user, email: 'moved@example.com' } });
+    await change;
+
+    expect(session.getAuthSession()).toMatchObject({ sessionExpired: false, user: { email: 'moved@example.com' } });
+    expect(heldToken()).toBe('token-b');
+  });
+
   it('rejects a profile completion owned by an expired account epoch', async () => {
     await resolveSignedOutMultiuserSession();
     await session.loginWithCredentials(user.username, 'password', true);
@@ -1185,6 +1201,66 @@ describe('trusted proxy sign-in', () => {
       expect(session.getAuthSession().proxySignInRequired).toBe(false);
     });
 
+    it('stays dismissed while requests keep failing, and asks again after the session worked once more', async () => {
+      await signedInThroughProxy();
+      api.probeProxyLoginRedirect.mockResolvedValue(true);
+      networkFailure();
+      await flush();
+      dismissProxySignInNotice();
+
+      at('12:00:11');
+      networkFailure();
+      await flush();
+      expect(session.getAuthSession().proxySignInRequired).toBe(false);
+
+      // The server answered with a renewed token, so the proxy let a request through.
+      session.identityTransportAuthAdapter.onRefreshedToken(
+        session.identityTransportAuthAdapter.capture(),
+        tokenFor(user.user_id, 'renewed')
+      );
+      at('12:00:22');
+      networkFailure();
+      await flush();
+      expect(session.getAuthSession().proxySignInRequired).toBe(true);
+    });
+
+    it('asks again after a dismissal when the person chooses to continue with single sign-on', async () => {
+      await signedInThroughProxy();
+      api.probeProxyLoginRedirect.mockResolvedValue(true);
+      networkFailure();
+      await flush();
+      dismissProxySignInNotice();
+      api.exchangeExternalSession.mockRejectedValue(new ApiError('Unauthorized', 401, new Headers()));
+
+      await expect(session.continueWithExternalSignIn()).rejects.toThrow();
+
+      expect(session.getAuthSession().proxySignInRequired).toBe(true);
+    });
+
+    it.each([
+      ['Continue', () => session.continueWithExternalSignIn(), api.exchangeExternalSession],
+      ['a password login', () => session.loginWithCredentials(user.username, 'password', false), api.login],
+    ])('asks again after a dismissal when %s runs into the redirect', async (_way, signIn, request) => {
+      await signedInThroughProxy();
+      api.probeProxyLoginRedirect.mockResolvedValue(true);
+      networkFailure();
+      await flush();
+      dismissProxySignInNotice();
+      await session.logoutSession();
+
+      // A redirect to another origin reaches the page as a network failure, not as an answer.
+      request.mockImplementationOnce(() => {
+        networkFailure();
+        return Promise.reject(new TypeError('Failed to fetch'));
+      });
+      at('12:00:11');
+
+      await expect(signIn()).rejects.toThrow('Failed to fetch');
+      await flush();
+
+      expect(session.getAuthSession().proxySignInRequired).toBe(true);
+    });
+
     it('never probes without the proxy enabled', async () => {
       api.getAuthStatus.mockResolvedValue({ ...proxyStatus, proxy_auth_enabled: false });
       await resolveSignedOutMultiuserSession();
@@ -1241,15 +1317,16 @@ describe('trusted proxy sign-in', () => {
         expect(session.getAuthSession().proxySignInRequired).toBe(false);
       });
 
-      it('asks again when the retry after ten seconds is blocked by the proxy again', async () => {
+      it('retries after ten seconds without reopening the dismissed notice', async () => {
         await blocked();
         dismissProxySignInNotice();
         at('12:00:11');
 
         rejectHeldCredential();
-        await vi.waitFor(() => expect(session.getAuthSession().proxySignInRequired).toBe(true));
+        await flush();
 
         expect(api.exchangeExternalSession).toHaveBeenCalledTimes(3);
+        expect(session.getAuthSession().proxySignInRequired).toBe(false);
         expect(session.getAuthSession().user?.user_id).toBe(user.user_id);
       });
 

@@ -12,6 +12,7 @@ from invokeai.app.services.shared.database.queries.user_identities import UserId
 from invokeai.app.services.shared.database.queries.users import UserQueries
 from invokeai.app.services.shared.database.schema.users import user_identities
 from invokeai.app.services.shared.database.schema.users import users as users_table
+from invokeai.app.services.users import users_default
 from invokeai.app.services.users.users_common import (
     PROXY_PROVIDER,
     SYSTEM_USER_ID,
@@ -345,7 +346,7 @@ def test_id_mode_without_an_email_creates_an_account_with_the_name_as_its_userna
 def test_id_mode_without_an_email_and_without_a_usable_name_is_refused(
     service: UserService, database: Database, name: str | None
 ) -> None:
-    service.create(UserCreateRequest(username="Taken", password=PASSWORD))
+    service.create(UserCreateRequest(username="Taken"))
 
     refused = _refusal(service, _by_id(email=None, name=name))
 
@@ -366,16 +367,29 @@ def _rival_takes_the_name_after_we_checked(
         found = real(self, username)
         if not raced and username == name:
             raced.append(True)
-            UserService(database).create(UserCreateRequest(username=name, password=PASSWORD, **rival))
+            UserService(database).create(UserCreateRequest(username=name, **{"password": PASSWORD, **rival}))
         return found
 
     monkeypatch.setattr(UserQueries, "get_by_username", lookup_then_lose_the_race)
 
 
+@pytest.mark.parametrize("email", ["alice@example.com", None], ids=["with-email", "name-only"])
+def test_a_password_account_taking_the_name_while_the_account_is_made_is_username_conflict(
+    service: UserService, database: Database, monkeypatch: pytest.MonkeyPatch, email: str | None
+) -> None:
+    _rival_takes_the_name_after_we_checked(monkeypatch, database, "Alice")
+
+    refused = _refusal(service, _by_id(email=email))
+
+    assert refused.code == "username_conflict"
+    assert _count(database, user_identities) == 0
+    assert _count(database, users_table) == 2  # `system` and the rival
+
+
 def test_a_username_taken_while_the_account_is_made_falls_back_to_the_email(
     service: UserService, database: Database, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _rival_takes_the_name_after_we_checked(monkeypatch, database, "Alice")
+    _rival_takes_the_name_after_we_checked(monkeypatch, database, "Alice", password=None)
 
     created = service.sign_in_external(_by_id(), auto_create=True)
 
@@ -388,7 +402,7 @@ def test_a_username_taken_while_the_account_is_made_falls_back_to_the_email(
 def test_a_username_taken_while_the_account_is_made_refuses_an_identity_without_an_email(
     service: UserService, database: Database, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _rival_takes_the_name_after_we_checked(monkeypatch, database, "Alice")
+    _rival_takes_the_name_after_we_checked(monkeypatch, database, "Alice", password=None)
 
     refused = _refusal(service, _by_id(email=None))
 
@@ -718,11 +732,9 @@ def test_verify_credentials_records_no_login_and_record_login_does(service: User
 
     assert verified is not None and verified.user_id == alice.user_id
     assert service.get(alice.user_id).last_login_at is None  # type: ignore[union-attr]
-    recorded = service.record_login(alice.user_id)
+    recorded = service.record_login(verified)
     assert recorded.last_login_at is not None
     assert service.get(alice.user_id).last_login_at == recorded.last_login_at  # type: ignore[union-attr]
-    with pytest.raises(UserNotFoundError):
-        service.record_login("nobody")
 
 
 @pytest.mark.parametrize("password", ["", "anything"])
@@ -730,3 +742,123 @@ def test_verify_credentials_refuses_a_passwordless_account(service: UserService,
     service.create(UserCreateRequest(email="alice@example.com"))
 
     assert service.verify_credentials("alice@example.com", password) is None
+
+
+# --- what changes while a password is checked, or between two reads -----------------------------------------------------
+
+
+def _during_the_password_check(monkeypatch: pytest.MonkeyPatch, change: Callable[[], object]) -> None:
+    """`change` commits while the (slow) password check of the request under test runs."""
+    real = users_default.verify_password
+
+    def check_then_change(password: str, password_hash: str) -> bool:
+        matches = real(password, password_hash)
+        monkeypatch.setattr(users_default, "verify_password", real)
+        change()
+        return matches
+
+    monkeypatch.setattr(users_default, "verify_password", check_then_change)
+
+
+@pytest.mark.parametrize(
+    ("change", "code"),
+    [
+        (UserUpdateRequest(password="AnotherPassword123"), "invalid_credentials"),
+        (UserUpdateRequest(email="moved@example.com"), "invalid_credentials"),
+        (UserUpdateRequest(is_active=False), "inactive"),
+    ],
+    ids=["password-reset", "email-changed", "deactivated"],
+)
+def test_link_external_links_nothing_when_the_account_changes_during_the_password_check(
+    service: UserService, database: Database, monkeypatch: pytest.MonkeyPatch, change: UserUpdateRequest, code: str
+) -> None:
+    alice = _account(service)
+    _during_the_password_check(monkeypatch, lambda: UserService(database).update(alice.user_id, change))
+
+    with pytest.raises(ExternalLinkRefused) as refused:
+        service.link_external(_by_id(), "alice@example.com", PASSWORD)
+
+    assert refused.value.code == code
+    assert service.list_identities(alice.user_id) == []
+
+
+def test_an_unlink_during_a_sign_in_does_not_sign_the_identity_in(
+    service: UserService, database: Database, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    alice = _account(service)
+    identity_id = service.link_identity(alice.user_id, PROXY_PROVIDER, "u-1").identity_id
+    real = UserIdentityQueries.get_by_subject
+
+    def read_then_lose_the_link(self: UserIdentityQueries, provider: str, subject: str) -> Any:
+        found = real(self, provider, subject)
+        monkeypatch.setattr(UserIdentityQueries, "get_by_subject", real)
+        UserService(database).unlink_identity(alice.user_id, identity_id)
+        return found
+
+    monkeypatch.setattr(UserIdentityQueries, "get_by_subject", read_then_lose_the_link)
+
+    assert _refusal(service, _by_id(), auto_create=False).code == "not_linked"
+
+
+# --- an existing account the proxy names by its username ----------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("subject", "name", "email"),
+    [
+        ("alice", None, "proxy@example.com"),
+        ("u-1", "ALICE", "proxy@example.com"),
+        ("u-1", "alice", None),
+        ("Alice", "Alice Liddell", "proxy@example.com"),
+    ],
+    ids=["by-id", "by-name", "without-email", "by-id-with-another-name"],
+)
+def test_an_identity_that_names_an_existing_password_account_is_refused_until_linked(
+    service: UserService, database: Database, subject: str, name: str | None, email: str | None
+) -> None:
+    alice = service.create(UserCreateRequest(username="Alice", email="alice@example.com", password=PASSWORD))
+    identity = _by_id(subject, email, name=name)
+
+    refused = _refusal(service, identity)
+
+    assert (refused.code, refused.can_link) == ("username_conflict", True)
+    assert _count(database, users_table) == 2  # `system` and Alice
+    assert service.link_external(identity, "alice", PASSWORD).user_id == alice.user_id
+    assert service.sign_in_external(identity, auto_create=True).user_id == alice.user_id
+
+
+@pytest.mark.parametrize("linked", [True, False], ids=["already-linked", "without-password"])
+def test_a_name_shared_with_an_account_of_the_proxys_does_not_refuse_a_new_person(
+    service: UserService, linked: bool
+) -> None:
+    holder = service.create(UserCreateRequest(username="Alice", password=PASSWORD if linked else None))
+    if linked:
+        service.link_identity(holder.user_id, PROXY_PROVIDER, "u-0")
+
+    created = service.sign_in_external(_by_id(), auto_create=True)
+
+    assert created.user_id != holder.user_id
+    assert (created.username, created.email) == (None, "alice@example.com")
+
+
+# --- two first sign-ins of one person ------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("email", ["alice@example.com", None], ids=["with-email", "name-only"])
+def test_a_first_sign_in_that_loses_to_the_same_persons_resolves_to_that_account(
+    service: UserService, database: Database, monkeypatch: pytest.MonkeyPatch, email: str | None
+) -> None:
+    identity = _by_id(email=email)
+    real = UserIdentityQueries.get_by_subject
+    winner: list[UserDTO] = []
+
+    def other_request_wins_after_our_read(self: UserIdentityQueries, provider: str, subject: str) -> Any:
+        found = real(self, provider, subject)
+        monkeypatch.setattr(UserIdentityQueries, "get_by_subject", real)
+        winner.append(UserService(database).sign_in_external(identity, auto_create=True))
+        return found
+
+    monkeypatch.setattr(UserIdentityQueries, "get_by_subject", other_request_wins_after_our_read)
+
+    assert service.sign_in_external(identity, auto_create=True).user_id == winner[0].user_id
+    assert _count(database, users_table) == 2  # `system` and the one account

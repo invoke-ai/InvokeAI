@@ -31,6 +31,7 @@ const SIGN_IN_REFUSAL_CODES: Record<SignInRefusalCode, true> = {
   no_account: true,
   no_identifier: true,
   not_linked: true,
+  username_conflict: true,
 };
 
 export const EXTERNAL_REFUSAL_CODES: ReadonlySet<string> = new Set<string>([

@@ -344,6 +344,8 @@ Para conservar el trabajo de alguien, muévelo o compártelo antes de eliminar a
 
 Cuando alguien se va, desactiva primero su cuenta, transfiere lo que otros necesiten y elimínala más adelante, o nunca: una cuenta desactivada lo conserva todo y no puede iniciar sesión.
 
+Con el [inicio de sesión mediante proxy](#external-sign-in) y `proxy_auth_auto_create: true`, eliminar una cuenta no deja fuera a la persona: su siguiente visita crea una nueva. Desactiva la cuenta en su lugar, o quita antes a la persona en el proveedor de identidad.
+
 Las imágenes que queden se pueden revisar y eliminar desde la galería. Para limpiar los archivos de imagen y los registros que ya no coinciden, consulta [Mantenimiento de la galería](/users-guide/gallery/image-storage-maintenance/#gallery-maintenance).
 
 ## La cola compartida
@@ -388,7 +390,7 @@ Cualquiera que pueda enviar estas cabeceras a InvokeAI puede iniciar sesión com
 
 Prefiere el modo ID cuando el proxy tenga un ID que nunca cambia: sigue funcionando cuando cambia el correo de alguien. El modo email no necesita vinculación, pero quien controle una dirección de correo en el proveedor de identidad controla la cuenta con esa dirección.
 
-`proxy_auth_name_header` indica una cabecera con un nombre para las cuentas nuevas. El nombre pasa a ser el nombre de usuario de la cuenta nueva si es un nombre de usuario válido que ninguna otra cuenta tiene, sin distinguir mayúsculas de minúsculas: de 1 a 64 caracteres, sin `@`, sin caracteres de control ni invisibles. Si no, la cuenta no tiene nombre de usuario y se identifica por su correo. El nombre solo se lee al crear la cuenta; los inicios de sesión posteriores nunca cambian un nombre de usuario. La cabecera de usuario y la de correo pueden ser la misma, para un proxy que envía un solo valor, como una dirección de correo.
+`proxy_auth_name_header` indica una cabecera con un nombre para las cuentas nuevas. El nombre pasa a ser el nombre de usuario de la cuenta nueva si es un nombre de usuario válido que ninguna otra cuenta tiene, sin distinguir mayúsculas de minúsculas: de 1 a 64 caracteres, sin `@`, sin caracteres de control ni invisibles. Si no, la cuenta no tiene nombre de usuario y se identifica por su correo. En el modo ID, si la cuenta que tiene el nombre tiene contraseña y ningún ID de proxy vinculado, el inicio de sesión se rechaza; consulta [Primer inicio de sesión](#first-sign-in). El nombre solo se lee al crear la cuenta; los inicios de sesión posteriores nunca cambian un nombre de usuario. La cabecera de usuario y la de correo pueden ser la misma, para un proxy que envía un solo valor, como una dirección de correo.
 
 **En el modo email, el correo es la clave de inicio de sesión.** Cuando la dirección de una persona cambia en el proveedor de identidad, cambia a la vez el correo de la cuenta en InvokeAI, en **Users** o con `invoke-usermod --new-email`. Si el proveedor cambia primero, el siguiente inicio de sesión crea una cuenta nueva y vacía (con la creación automática activada) o se rechaza (con ella desactivada). Para repararlo, elimina la cuenta nueva si se creó una (`invoke-userdel`) y después cambia el correo de la cuenta anterior. Quien haya iniciado sesión a través del proxy no puede cambiar ni borrar su propio correo en la interfaz web de modo que deje de coincidir con lo que envía el proxy; un administrador puede hacerlo en otra cuenta, y la línea de comandos en cualquiera.
 
@@ -457,6 +459,8 @@ En esta disposición el proxy llega a InvokeAI por el nombre de su servicio (`ht
 #### Primer inicio de sesión
 
 Una persona que inicia sesión por primera vez con `proxy_auth_auto_create: true` (el valor predeterminado) recibe una cuenta nueva sin contraseña y sin derechos de administrador; inicia sesión solo a través del proxy, hasta que un administrador ponga una contraseña. En el modo ID, crear la cuenta necesita un correo del proxy (`proxy_auth_email_header`) o un nombre (`proxy_auth_name_header`) que pueda ser su nombre de usuario (véase arriba). Sin ninguno de los dos, el inicio de sesión se rechaza y la pantalla de inicio de sesión dice que el proxy debe enviar un correo o un nombre; la persona aún puede [vincular la identidad](#link-and-repair-accounts) a una cuenta suya. Si una cuenta ya tiene ese correo, el inicio de sesión se rechaza en lugar de crear una segunda o de apoderarse de la cuenta: la persona [vincula la identidad](#link-and-repair-accounts) a la cuenta existente.
+
+**Cuentas existentes en el modo ID.** Una cuenta que tiene contraseña y ningún ID de proxy vinculado, y cuyo nombre de usuario es, sin distinguir mayúsculas, el ID o el nombre que envía el proxy, es muy probablemente la de la propia persona, de antes del proxy. En lugar de crear una segunda cuenta vacía, InvokeAI rechaza el inicio de sesión, y la persona [vincula la identidad](#link-and-repair-accounts) con la contraseña de esa cuenta. Si es otra persona que casualmente tiene el mismo nombre, crea una cuenta para ella y vincula su ID. Una cuenta existente que no coincide ni por su correo ni por su nombre de usuario no se detecta, así que vincula antes esas cuentas o empieza con `proxy_auth_auto_create: false`.
 
 Con `proxy_auth_auto_create: false`, solo pueden iniciar sesión las personas que ya tienen una cuenta. En el modo email, crea primero su cuenta con su correo del proxy. En el modo ID, vincula primero su ID (consulta [Vincular y reparar cuentas](#link-and-repair-accounts)). Cualquier otra persona se rechaza, y la pantalla de inicio de sesión indica que no existe ninguna cuenta para ella.
 
@@ -606,7 +610,7 @@ InvokeAI nunca vincula por su cuenta una identidad externa a una cuenta existent
 | --- | --- |
 | [Inicio de sesión mediante proxy](#security-requirements-for-proxy-sign-in) | Confía solo en la dirección exacta del proxy y haz que el proxy establezca o elimine las cabeceras de identidad en cada solicitud. |
 | [Contraseñas](#passwords) | Activa `strict_password_checking` para exigir contraseñas seguras. |
-| [Sesiones](#sessions) | Un inicio de sesión dura 24 horas desde el último cambio, o una semana. Cambiar una contraseña cierra las demás sesiones de la cuenta. |
+| [Sesiones](#sessions) | Un inicio de sesión dura 24 horas desde el último cambio, o una semana. Cambiar una contraseña o un correo cierra las demás sesiones de la cuenta. |
 | [Clave de firma](#signing-key) | Cualquiera con una copia de la base de datos puede iniciar sesión como cualquier usuario. Protege las copias de seguridad. |
 | [Descargas de modelos](#model-downloads) | El servidor se niega a descargar desde direcciones de redes privadas. |
 | [Acceso de los nodos al sistema de archivos](#node-filesystem-access) | Los nodos que leen o escriben archivos se quedan dentro de los directorios que designes. **Prompts from File** es solo para administradores. |
@@ -629,6 +633,7 @@ Cerrar sesión borra el token de ese navegador, pero el servidor no lo revoca: p
 | Ascender o degradar | Obtiene o pierde el acceso de administrador. El usuario sigue con la sesión iniciada | En la siguiente solicitud |
 | Desactivar o eliminar | Las solicitudes se rechazan y las conexiones abiertas se cierran. Los trabajos en ejecución se cancelan: se detienen en el siguiente paso o nodo, y los pendientes se descartan cuando llegan al principio de la cola. El trabajo terminado se conserva | De inmediato |
 | Cambiar o restablecer una contraseña | Se cierran todas las demás sesiones de esa cuenta, incluido un token robado. La sesión que hizo el cambio sigue iniciada | De inmediato |
+| Cambiar el correo de una cuenta | Se cierran todas las demás sesiones de esa cuenta. Si cambiaste el tuyo, la sesión que hizo el cambio sigue iniciada | De inmediato |
 | Cerrar sesión | Elimina el token solo de ese navegador | De inmediato |
 | Rotar la clave de firma | Se cierra la sesión de todos | Al reiniciar |
 
@@ -733,7 +738,7 @@ server {
 Con el proxy en la misma máquina, mantén el valor predeterminado `host: 127.0.0.1` de InvokeAI para que solo se pueda acceder a él a través del proxy.
 
 :::danger[Exponer InvokeAI a internet]
-InvokeAI no ha pasado ninguna auditoría de seguridad y no tiene limitación de la frecuencia de inicios de sesión ni bloqueo de cuentas. Es preferible una VPN. Si tienes que exponerlo, lo haces bajo tu propia responsabilidad: sírvelo por HTTPS, limita el acceso a redes y direcciones de confianza y limita la frecuencia de `POST /api/v1/auth/login` en el proxy. La configuración del router y del cortafuegos queda fuera del alcance de esta guía.
+InvokeAI no ha pasado ninguna auditoría de seguridad y no tiene limitación de la frecuencia de inicios de sesión ni bloqueo de cuentas. Es preferible una VPN. Si tienes que exponerlo, lo haces bajo tu propia responsabilidad: sírvelo por HTTPS, limita el acceso a redes y direcciones de confianza y limita en el proxy la frecuencia de `POST /api/v1/auth/login` y, con el inicio de sesión mediante proxy, la de `POST /api/v1/auth/external/link`, que también comprueba una contraseña. La configuración del router y del cortafuegos queda fuera del alcance de esta guía.
 :::
 
 ## Copias de seguridad

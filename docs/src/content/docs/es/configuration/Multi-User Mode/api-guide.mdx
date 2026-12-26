@@ -754,7 +754,7 @@ Estos sirven a la interfaz web cuando el servidor usa el [inicio de sesión medi
 
 | Endpoint | Finalidad |
 | --- | --- |
-| `POST /api/v1/auth/external/session` (cuerpo `{}`) | Inicia la sesión de la identidad de proxy de la solicitud y devuelve la misma respuesta que `login`. Rechazos: `401` `no_identity`; `409` `setup_required`; `403` con el código `not_linked`, `no_account`, `email_missing`, `no_identifier`, `email_unverified`, `email_conflict` o `inactive`, la identidad y si se puede vincular. |
+| `POST /api/v1/auth/external/session` (cuerpo `{}`) | Inicia la sesión de la identidad de proxy de la solicitud y devuelve la misma respuesta que `login`. Rechazos: `401` `no_identity`; `409` `setup_required`; `403` con el código `not_linked`, `no_account`, `email_missing`, `no_identifier`, `email_unverified`, `email_conflict`, `username_conflict` o `inactive`, la identidad y si se puede vincular. |
 | `POST /api/v1/auth/external/link` (`identifier`, `password`) | Vincula la identidad de la solicitud a la cuenta que abren esas credenciales y después inicia sesión. Rechazos: `401` `no_identity` o `invalid_credentials`; `400` `not_linkable`; `403` `inactive`; `409` `already_linked`. |
 
 Ambas rutas responden `403` `cross_site` a una solicitud cuya cabecera `Sec-Fetch-Site` no es `same-origin` ni `none`. `GET /api/v1/auth/status` también informa de `proxy_auth_enabled` y `proxy_logout_url` y, mientras se requiere la configuración inicial y la solicitud lleva una identidad, de `setup_identity`. `POST /api/v1/auth/setup` vincula esa identidad al nuevo administrador en el modo ID y rechaza otro correo en el modo email con `403` `identity_mismatch`.

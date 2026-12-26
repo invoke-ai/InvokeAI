@@ -39042,6 +39042,7 @@
               "no_identifier",
               "email_unverified",
               "email_conflict",
+              "username_conflict",
               "inactive"
             ],
             "title": "Code",

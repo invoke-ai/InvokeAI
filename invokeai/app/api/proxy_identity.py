@@ -18,6 +18,7 @@ from invokeai.app.services.users.users_common import (
     ExternalIdentity,
     UserDTO,
     emails_equal_ignoring_ascii_case,
+    trim_identity_value,
     validate_email_with_special_domains,
 )
 from invokeai.backend.util.logging import InvokeAILogger
@@ -176,7 +177,7 @@ def _decode_value(raw: bytes, *, decode_words: bool) -> str:
                 raise ValueError
         except Exception:
             raise _BadValue("holds an undecodable encoded-word") from None
-    text = text.strip()
+    text = trim_identity_value(text)
     if len(text) > MAX_HEADER_VALUE_LENGTH:
         raise _BadValue(f"is longer than {MAX_HEADER_VALUE_LENGTH} characters")
     if any(unicodedata.category(c) == "Cc" for c in text):
@@ -272,7 +273,9 @@ class ProxyIdentityMiddleware:
             # A display name is cosmetic: a bad one is dropped rather than locking the person out.
             lenient = name == self._name and self._name_decoded_leniently
             try:
-                decoded[name] = _decode_value(occurrences[0], decode_words=lenient) or None
+                value = _decode_value(occurrences[0], decode_words=lenient)
+                # Spaces of any kind alone name nobody.
+                decoded[name] = value if value.strip() else None
             except _BadValue as e:
                 if not lenient:
                     raise _InvalidProxyHeader(name, e.reason) from None

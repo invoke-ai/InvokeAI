@@ -380,6 +380,7 @@
       "linkIntro": "Enter the username or email and the password of your InvokeAI account to link it to this sign-in. You only need to do this once.",
       "noAccount": "There is no InvokeAI account for this sign-in. Ask your administrator to create one.",
       "unavailable": "Single sign-on could not be reached. Try again.",
+      "usernameConflict": "An InvokeAI account whose username is your name or ID already exists, but this sign-in is not linked to it. If it is yours, enter that username and its password below; otherwise ask your administrator.",
       "orPassword": "or sign in with a password",
       "noAccountYet": "No InvokeAI account yet? Ask your administrator.",
       "noIdentifier": "Your single sign-on sent no valid email address, and its name cannot be used as a username (it is invalid or already taken), so InvokeAI cannot create your account. Ask an administrator to link this sign-in to an account, or to have the proxy send an email address.",
@@ -406,7 +407,7 @@
       "weak": "Weak"
     },
     "proxySignInRequiredAction": "Sign in again",
-    "proxySignInRequiredBody": "Signing in again reloads the page. Anything not saved in a project, such as text in an open dialog or undo history, is lost.",
+    "proxySignInRequiredBody": "Signing in again reloads the page. Anything not saved in a project, such as text in an open dialog or undo history, is lost. If you choose Not now, reload the page when you are ready.",
     "proxySignInRequiredLater": "Not now",
     "proxySignInRequiredTitle": "Your sign-in has ended",
     "sessionExpired": "Your session expired. Sign in again to pick up where you left off.",
