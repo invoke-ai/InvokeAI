@@ -13,6 +13,7 @@ import {
   type LocalAttempt,
   type WorkingMemoryPlan,
   type WorkingMemoryRunCreated,
+  type WorkingMemoryStatus,
   type WorkingMemorySummary,
 } from '@features/models/core/workingMemory';
 import { createUuid } from '@platform/browser/randomUuid';
@@ -27,7 +28,7 @@ import { createExternalStore } from '@platform/state/externalStore';
 import { ApiError, getApiErrorCode, getApiErrorMessage, sleep } from '@platform/transport/http';
 import { socketHub } from '@platform/transport/socketHub';
 
-import { listModelsWithAvailability } from './modelsStore';
+import { getModelsSnapshot, listModelsWithAvailability, subscribeModels } from './modelsStore';
 import {
   acknowledgeCalibrationEnqueue,
   calibrateWorkingMemory,
@@ -36,6 +37,7 @@ import {
   type CalibrateRequest,
 } from './workingMemoryApi';
 import {
+  hasRunningRun,
   workingMemoryKeys,
   workingMemoryPlanQueryOptions,
   workingMemoryStatusQueryOptions,
@@ -346,9 +348,38 @@ export const resetCalibration = async ({
   await invalidateAfterChange(queryClient, owner);
 };
 
-/** A reconnect refreshes everything, since events during the gap were lost; polling covers time without a socket. */
+/** Whether this tab knows of a run: one it is still queuing, or one its cached status or a shown summary lists. */
+const isCalibrationActive = (queryClient: QueryClient, owner: AccountScope): boolean =>
+  [...attemptsStore.getSnapshot().byModel.values()].some((attempt) => attempt.submitting) ||
+  (queryClient
+    .getQueryData<WorkingMemoryStatus>(workingMemoryKeys.status(owner))
+    ?.device_classes.some((entry) => entry.runs.some((run) => run.status === 'running')) ??
+    false) ||
+  // Shown summaries only: a hidden one is not read again, so it could list a finished run for as long as it is cached.
+  queryClient
+    .getQueriesData<WorkingMemorySummary | null>({ queryKey: workingMemoryKeys.summaries(owner), type: 'active' })
+    .some(([, summary]) => hasRunningRun(summary));
+
+/**
+ * A reconnect (events during the gap were lost) refreshes everything. So does a changed library, except while a run is
+ * active: then summaries and status are read at once and plans are only marked stale, as after a calibration event.
+ * Polling covers time without a socket.
+ */
 export const attachWorkingMemoryRealtime = (queryClient: QueryClient): (() => void) => {
   const owner = captureAccountScope();
+
+  // Which VAE decodes, and on which device, comes from the model records, whatever changed them.
+  let { models } = getModelsSnapshot();
+  const detachLibrary = subscribeModels(() => {
+    const next = getModelsSnapshot().models;
+
+    if (next !== models && isAccountScopeCurrent(owner)) {
+      void (isCalibrationActive(queryClient, owner)
+        ? invalidateAfterChange(queryClient, owner)
+        : queryClient.invalidateQueries({ queryKey: workingMemoryKeys.forAccount(owner) }));
+    }
+    models = next;
+  });
 
   const detachStatus = socketHub.on('queue_item_status_changed', (payload: never) => {
     const origin = (payload as { origin?: unknown } | null)?.origin;
@@ -370,6 +401,7 @@ export const attachWorkingMemoryRealtime = (queryClient: QueryClient): (() => vo
   });
 
   return () => {
+    detachLibrary();
     detachStatus();
     detachConnection();
   };

@@ -55,6 +55,7 @@ vi.mock('./api', async (importOriginal) => ({
 const { attachWorkingMemoryRealtime, compileWorkingMemoryPlan, startCalibration } =
   await import('./workingMemoryCalibration');
 const { workingMemoryKeys } = await import('./workingMemoryQueries');
+const { setModelsSnapshotForTests } = await import('./modelsStore');
 const { calibrationRunOrigin } = await import('@features/models/core/workingMemory');
 const { accountLifecycle, captureAccountScope } = await import('@platform/state/accountLifecycle');
 const { ApiError } = await import('@platform/transport/http');
@@ -97,6 +98,51 @@ it("marks every model's plan stale when a calibration item changes status, witho
   for (const stop of unsubscribe) {
     stop();
   }
+});
+
+/** Shows a plan, a summary and the status, as an open section does, and counts their reads. */
+const showWorkingMemory = (status: object = { device_classes: [] }) => {
+  const owner = captureAccountScope();
+  const shown = [
+    { data: { supported: true }, key: workingMemoryKeys.plan(owner, 'sdxl') },
+    { data: { runs: [] }, key: workingMemoryKeys.summary(owner, 'sdxl') },
+    { data: status, key: workingMemoryKeys.status(owner) },
+  ].map(({ data, key }) => {
+    const read = vi.fn(() => Promise.resolve(data));
+    queryClient.setQueryData(key, data);
+    const stop = new QueryObserver(queryClient, { queryFn: read, queryKey: key, staleTime: Infinity }).subscribe(
+      () => undefined
+    );
+
+    return { key, read, stop };
+  });
+
+  return {
+    isPlanStale: () => queryClient.getQueryState(shown[0]!.key)?.isInvalidated,
+    reads: () => shown.map(({ read }) => read.mock.calls.length),
+    stop: () => shown.forEach(({ stop }) => stop()),
+  };
+};
+
+const changeLibrary = () => setModelsSnapshotForTests({ models: [] });
+
+it('reads plans, summaries and status again when the model library changes', async () => {
+  const shown = showWorkingMemory();
+
+  changeLibrary();
+
+  await vi.waitFor(() => expect(shown.reads()).toEqual([1, 1, 1]));
+  shown.stop();
+});
+
+it('leaves a plan stale and unread when the library changes while the status lists a running run', async () => {
+  const shown = showWorkingMemory({ device_classes: [{ is_current: true, runs: [{ status: 'running' }] }] });
+
+  changeLibrary();
+
+  await vi.waitFor(() => expect(shown.reads()).toEqual([0, 1, 1]));
+  expect(shown.isPlanStale()).toBe(true);
+  shown.stop();
 });
 
 describe('posting the steps of a calibration', () => {
@@ -154,6 +200,18 @@ describe('posting the steps of a calibration', () => {
   };
 
   const postedKeys = () => api.calibrateWorkingMemory.mock.calls.map(([, request]) => request.idempotencyKey);
+
+  it('leaves a plan unread when the library changes while this tab is still queuing a run', async () => {
+    const shown = showWorkingMemory();
+    api.calibrateWorkingMemory.mockImplementation(() => new Promise(() => {}));
+    void startCalibration({ graphs, modelKey: MODEL_KEY, plan: PLAN, queryClient });
+
+    changeLibrary();
+
+    await vi.waitFor(() => expect(shown.reads()).toEqual([0, 1, 1]));
+    expect(shown.isPlanStale()).toBe(true);
+    shown.stop();
+  });
 
   it('names the attempt and the step count it plans on every step, so the server can tell an aborted attempt', async () => {
     serve(new ApiError('{"detail":"unused"}', 503), 0);

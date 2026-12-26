@@ -19,7 +19,6 @@ import {
 } from '@features/models/core/taxonomy';
 import { supportsWorkingMemoryCalibration } from '@features/models/core/workingMemory';
 import { useModelsSelector, type ModelsSnapshot } from '@features/models/data/modelsStore';
-import { workingMemoryKeys } from '@features/models/data/workingMemoryQueries';
 import {
   discardModelDraft,
   openModelIdentityDraft,
@@ -31,11 +30,9 @@ import { ModelActionMenuItems, type PendingModelAction } from '@features/models/
 import { useNotify } from '@features/models/ui/useModelsNotify';
 import { formatBytes } from '@platform/i18n/languages';
 import { useExitPresence } from '@platform/react/useExitRetainedValue';
-import { captureAccountScope } from '@platform/state/accountLifecycle';
 import { areArraysEqual } from '@platform/state/selectors';
 import { Button, IconButton, MenuContent } from '@platform/ui';
 import { HuggingFaceIcon } from '@platform/ui/VendoredIcon';
-import { useQueryClient } from '@tanstack/react-query';
 import { ExternalLinkIcon, MoreHorizontalIcon, PencilIcon } from 'lucide-react';
 import { memo, useCallback, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -474,7 +471,6 @@ const ExternalModelSectionContainer = memo(function ExternalModelSectionContaine
 const CpuOnlySettingContainer = memo(function CpuOnlySettingContainer({ modelKey }: { modelKey: string }) {
   const notify = useNotify();
   const { t } = useTranslation();
-  const queryClient = useQueryClient();
   const model = useModelsSelector((snapshot) => selectCpuOnlyModel(snapshot, modelKey));
 
   if (!model || !supportsCpuOnlySetting(model)) {
@@ -485,11 +481,7 @@ const CpuOnlySettingContainer = memo(function CpuOnlySettingContainer({ modelKey
     <CpuOnlySetting
       model={model}
       onError={(message) => notify.error(t('models.failedToSaveCpuSetting'), message)}
-      onSaved={() => {
-        notify.success(t('models.cpuSettingSaved'), model.name);
-        // Where a VAE runs decides which decodes are calibrated, this model's and those of every model it decodes for.
-        void queryClient.invalidateQueries({ queryKey: workingMemoryKeys.forAccount(captureAccountScope()) });
-      }}
+      onSaved={() => notify.success(t('models.cpuSettingSaved'), model.name)}
     />
   );
 });
