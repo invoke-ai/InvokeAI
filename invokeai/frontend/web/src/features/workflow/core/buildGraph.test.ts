@@ -575,6 +575,11 @@ describe('seed inputs', () => {
     // The title is what a user edits; the name and range are what the backend declared.
     expect(isSeedInputField(seed({ title: 'Noise seed' }))).toBe(true);
   });
+
+  it('recognises a seed that declares no upper bound, but not one with a tighter bound', () => {
+    expect(isSeedInputField(seed({ maximum: null, minimum: null }))).toBe(true);
+    expect(isSeedInputField(seed({ maximum: 100 }))).toBe(false);
+  });
 });
 
 describe('integer Literal enum values in the compiled graph', () => {
