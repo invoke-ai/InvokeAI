@@ -8,7 +8,7 @@ This is not `ExternalModelCapabilities`, and deliberately not a subclass of it. 
 external provider's model — aspect ratios, resolution presets, mask format, per-request image
 limits — and is stored on each such record. This describes an architecture, is the same for every
 model of that architecture, and is not stored anywhere. Merging them would put fifteen irrelevant
-fields on a schema webv2 already consumes.
+fields on a schema the frontend already consumes.
 
 Also deliberately not a computed field on `AnyModelConfig`: that would add these fields to all 115
 config schemas and risk them being persisted into model records.
@@ -51,6 +51,7 @@ class ArchitectureFeatures(BaseModel):
     dimension_grid: int = Field(
         description="Width and height must be a multiple of this. A variant row may carry its own."
     )
+    max_dimension: int = Field(description="Largest width or height in pixels the denoise node accepts.")
     guidance_label: str = Field(description="What to call the guidance slider: 'CFG' or 'Guidance'.")
     guidance_min: float = Field(
         description=(
@@ -134,6 +135,7 @@ def _features_of(facet: FeaturesFacet, variant: AnyVariant | None = None) -> Arc
             usage=facet.negative_prompt.usage,
         ),
         dimension_grid=facet.resolve_dimension_grid(variant),
+        max_dimension=facet.max_dimension,
         guidance_label=facet.guidance_label,
         guidance_min=facet.guidance_min,
         guidance_max=facet.guidance_max,

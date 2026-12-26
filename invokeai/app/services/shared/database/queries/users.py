@@ -3,6 +3,7 @@
 import itertools
 from collections.abc import Collection, Sequence
 from datetime import datetime
+from enum import Enum
 from typing import Any, Optional
 
 from sqlalchemy import (
@@ -24,8 +25,8 @@ from sqlalchemy import (
 )
 
 from invokeai.app.services.fonts.fonts_common import FontScope, FontSource
-from invokeai.app.services.shared.database.dialect import fixed_limit
-from invokeai.app.services.shared.database.queries.base import IN_CHUNK, QueryModule, mapped, read, write
+from invokeai.app.services.shared.database.dialect import fixed_limit, fold_case
+from invokeai.app.services.shared.database.queries.base import IN_CHUNK, QueryModule, locking, mapped, read, write
 from invokeai.app.services.shared.database.schema.boards import board_members, boards
 from invokeai.app.services.shared.database.schema.client_state import client_state
 from invokeai.app.services.shared.database.schema.fonts import fonts
@@ -57,7 +58,7 @@ from invokeai.app.services.workflow_records.workflow_records_common import Workf
 _USER_COLUMNS = (
     users.c.user_id,
     users.c.email,
-    users.c.display_name,
+    users.c.username,
     users.c.is_admin,
     users.c.is_active,
     users.c.created_at,
@@ -70,16 +71,22 @@ _IS_ACTIVE_ADMIN = (users.c.is_admin == true(), users.c.is_active == true())
 _GET = select(*_USER_COLUMNS).where(users.c.user_id == bindparam("user_id"))
 _GET_MANY = select(*_USER_COLUMNS).where(users.c.user_id.in_(bindparam("user_ids", expanding=True)))
 _GET_BY_EMAIL = select(*_USER_COLUMNS).where(users.c.email == bindparam("email"))
+_GET_BY_USERNAME = select(*_USER_COLUMNS).where(users.c.username_key == bindparam("username_key"))
+_GET_PASSWORD_HASH = select(users.c.password_hash).where(users.c.user_id == bindparam("user_id"))
 _GET_CREDENTIALS = select(*_USER_COLUMNS, users.c.password_hash).where(users.c.email == bindparam("email"))
+_GET_CREDENTIALS_BY_USERNAME = select(*_USER_COLUMNS, users.c.password_hash).where(
+    users.c.username_key == bindparam("username_key")
+)
 _PAGE = (
     select(*_USER_COLUMNS)
     .order_by(users.c.created_at.desc(), users.c.user_id)
     .limit(bindparam("limit"))
     .offset(bindparam("offset"))
 )
+_LOCK = select(users.c.user_id).where(users.c.user_id == bindparam("user_id")).with_for_update()
 _COUNT_ACTIVE_ADMINS = select(func.count()).select_from(users).where(*_IS_ACTIVE_ADMIN)
-_FIRST_ACTIVE_ADMIN_EMAIL = (
-    select(users.c.email).where(*_IS_ACTIVE_ADMIN).order_by(users.c.created_at, users.c.user_id).limit(fixed_limit(1))
+_FIRST_ACTIVE_ADMIN = (
+    select(*_USER_COLUMNS).where(*_IS_ACTIVE_ADMIN).order_by(users.c.created_at, users.c.user_id).limit(fixed_limit(1))
 )
 # --- Work an account owns, as a transfer to another account moves it ------------------------------------------------
 #
@@ -262,6 +269,14 @@ _MOVE_CLIENT_STATE = (
     .values(user_id=_TO),
 )
 
+
+class Unchanged(Enum):
+    UNCHANGED = "unchanged"
+
+
+# Passed for a `username` or `email` that stays as it is, since None clears it.
+UNCHANGED = Unchanged.UNCHANGED
+
 _INSERT = insert(users)
 # An UPDATE reserves bind names that equal column names for its SET clause.
 _RECORD_LOGIN = update(users).where(users.c.user_id == bindparam("target_user_id"))
@@ -270,11 +285,11 @@ _DELETE = delete(users).where(users.c.user_id == bindparam("user_id"))
 
 def _user(row: Sequence[Any]) -> UserDTO:
     # Unpacked rather than read by name: a lookup by name on a row costs ten times one by position.
-    user_id, email, display_name, is_admin, is_active, created_at, updated_at, last_login_at, token_epoch = row
+    user_id, email, username, is_admin, is_active, created_at, updated_at, last_login_at, token_epoch = row
     return UserDTO(
         user_id=user_id,
         email=email,
-        display_name=display_name,
+        username=username,
         is_admin=is_admin,
         is_active=is_active,
         created_at=datetime.fromisoformat(created_at),
@@ -320,11 +335,32 @@ class UserQueries(QueryModule):
     def get_by_email(self, conn: Connection, email: str) -> Optional[Row[Any]]:
         return conn.execute(_GET_BY_EMAIL, {"email": email}).first()
 
+    @mapped(_user_or_none)
+    @read
+    def get_by_username(self, conn: Connection, username: str) -> Optional[Row[Any]]:
+        """The account with this username, ignoring case."""
+        return conn.execute(_GET_BY_USERNAME, {"username_key": fold_case(username)}).first()
+
+    @read
+    def get_password_hash(self, conn: Connection, user_id: str) -> Optional[str]:
+        return conn.execute(_GET_PASSWORD_HASH, {"user_id": user_id}).scalar_one_or_none()
+
+    @mapped(_credentials)
+    @read
+    def get_credentials_by_username(self, conn: Connection, username: str) -> Optional[Row[Any]]:
+        """The account with this username, ignoring case, and its password hash."""
+        return conn.execute(_GET_CREDENTIALS_BY_USERNAME, {"username_key": fold_case(username)}).first()
+
     @mapped(_credentials)
     @read
     def get_credentials(self, conn: Connection, email: str) -> Optional[Row[Any]]:
         """The account with this email and its password hash."""
         return conn.execute(_GET_CREDENTIALS, {"email": email}).first()
+
+    @locking
+    def lock(self, conn: Connection, user_id: str) -> None:
+        """Locks the account's row until the transaction ends, for a change that reads the account to decide."""
+        conn.execute(_LOCK, {"user_id": user_id}).all()
 
     @mapped(_users)
     @read
@@ -336,9 +372,10 @@ class UserQueries(QueryModule):
     def count_active_admins(self, conn: Connection) -> int:
         return conn.execute(_COUNT_ACTIVE_ADMINS).scalar_one()
 
+    @mapped(_user_or_none)
     @read
-    def first_active_admin_email(self, conn: Connection) -> Optional[str]:
-        return conn.execute(_FIRST_ACTIVE_ADMIN_EMAIL).scalar_one_or_none()
+    def first_active_admin(self, conn: Connection) -> Optional[Row[Any]]:
+        return conn.execute(_FIRST_ACTIVE_ADMIN).first()
 
     @mapped(lambda row: SingleUserWork(**dict(zip(SingleUserWork.model_fields, row, strict=True))))
     @read
@@ -401,8 +438,8 @@ class UserQueries(QueryModule):
         conn: Connection,
         *,
         user_id: str,
-        email: str,
-        display_name: Optional[str],
+        email: Optional[str],
+        username: Optional[str],
         password_hash: str,
         is_admin: bool,
     ) -> None:
@@ -411,7 +448,8 @@ class UserQueries(QueryModule):
             {
                 "user_id": user_id,
                 "email": email,
-                "display_name": display_name,
+                "username": username,
+                "username_key": fold_case(username) if username is not None else None,
                 "password_hash": password_hash,
                 "is_admin": is_admin,
             },
@@ -423,16 +461,21 @@ class UserQueries(QueryModule):
         conn: Connection,
         user_id: str,
         *,
-        display_name: Optional[str] = None,
+        username: str | None | Unchanged = UNCHANGED,
+        email: str | None | Unchanged = UNCHANGED,
         password_hash: Optional[str] = None,
         is_admin: Optional[bool] = None,
         is_active: Optional[bool] = None,
     ) -> None:
-        """Changes the given fields; None leaves a field as it is. A new password hash also raises the account's
-        token epoch, which revokes every token issued before it."""
+        """Changes the given fields; None leaves a field as it is, but for `username` and `email`, which None clears
+        and `UNCHANGED` leaves. A new password hash also raises the account's token epoch, which revokes every token
+        issued before it."""
         changes: dict[str, Any] = {}
-        if display_name is not None:
-            changes["display_name"] = display_name
+        if username is not UNCHANGED:
+            changes["username"] = username
+            changes["username_key"] = fold_case(username) if username is not None else None
+        if email is not UNCHANGED:
+            changes["email"] = email
         if password_hash is not None:
             changes["password_hash"] = password_hash
             # In SQL, so concurrent changes cannot read, increment and write over each other.

@@ -20,7 +20,7 @@ from invokeai.app.invocations.model import VAEField
 from invokeai.app.invocations.primitives import ImageOutput
 from invokeai.app.services.shared.invocation_context import InvocationContext
 from invokeai.backend.model_manager.load.load_base import LoadedModel
-from invokeai.backend.util.devices import TorchDevice
+from invokeai.backend.model_manager.load.model_cache.memory_manager import MemoryManager
 from invokeai.backend.util.oom import is_oom_error
 from invokeai.backend.util.vae_tiling_scope import MIN_TILE_SAMPLE_SIZE, scoped_vae_tiling
 from invokeai.backend.util.vae_working_memory import (
@@ -119,15 +119,17 @@ class Flux2VaeDecodeInvocation(BaseInvocation, WithMetadata, WithBoard):
                 )
                 # The traceback pins the failed attempt's activations; see the FLUX.1 decode node.
                 e.__traceback__ = None
-                TorchDevice.empty_cache()
+                MemoryManager.reclaim_unused_memory(collect_cycles=False)
                 # 0, not `self.tile_size`: the field may hold a size left over from a run where `tiled` was off.
                 with scoped_vae_tiling(vae, 0):
                     decoded = decode()
 
-        # Convert from [-1, 1] to [0, 1] then to [0, 255] PIL image
-        img = (decoded / 2 + 0.5).clamp(0, 1)
-        img = rearrange(img[0], "c h w -> h w c")
-        img_np = (img * 255).byte().cpu().numpy()
+        # [-1, 1] -> [0, 255], widened to float32 first and rounded to the nearest level: `.byte()` truncates, which
+        # left roughly 40% of a random bf16 decode's values one level dark and none brighter. In place after the
+        # widening copy (`decoded` is not used again; for a float32 VAE `.float()` is `decoded` itself), so the peak is
+        # no higher than the bf16 arithmetic it replaces.
+        img = decoded[0].float().div_(2).add_(0.5).clamp_(0, 1).mul_(255).round_()
+        img_np = rearrange(img, "c h w -> h w c").byte().cpu().numpy()
         # Explicitly create RGB image (not grayscale)
         img_pil = Image.fromarray(img_np, mode="RGB")
         return img_pil
@@ -154,6 +156,6 @@ class Flux2VaeDecodeInvocation(BaseInvocation, WithMetadata, WithBoard):
         context.util.signal_progress("Running VAE")
         image = self._vae_decode(context=context, vae_info=vae_info, latents=latents)
 
-        TorchDevice.empty_cache()
+        MemoryManager.reclaim_unused_memory(collect_cycles=False)
         image_dto = context.images.save(image=image)
         return ImageOutput.build(image_dto)

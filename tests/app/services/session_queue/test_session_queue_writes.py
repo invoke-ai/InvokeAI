@@ -48,7 +48,7 @@ def accounts(database: Database) -> None:
         conn.execute(
             insert(users),
             [
-                {"user_id": user, "email": f"{user}@example.com", "display_name": user.title(), "password_hash": "-"}
+                {"user_id": user, "email": f"{user}@example.com", "username": user.title(), "password_hash": "-"}
                 for user in ("alice", "bob", "carol")
             ],
         )
