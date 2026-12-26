@@ -386,7 +386,10 @@ Setzen Sie `strict_password_checking: true`, um mindestens 8 Zeichen mit einem G
 
 Eine Anmeldung gilt 24 Stunden ab der letzten Änderung, die ein Benutzer vornimmt, oder standardmäßig 30 Tage mit **Keep me signed in for 30 days**. Die Sitzung ist ein signiertes Token (JWT), das im Browser gespeichert wird. Jede Aktion, die etwas ändert, erneuert es; bloßes Durchsehen nicht.
 
-Mit `remember_me_token_days` (1–3650) ändern Sie die Dauer von „Keep me signed in“; das Kontrollkästchen zeigt die eingestellte Anzahl Tage. Der neue Wert gilt nach einem Neustart, und bestehende Sitzungen übernehmen ihn bei ihrer nächsten Erneuerung. Weil jede Änderung die Sitzung erneuert, meldet sich ein aktiver Benutzer bei einem großen Wert praktisch nie wieder an.
+Mit `remember_me_token_days` (1–3650) ändern Sie die Dauer von „Keep me signed in“; das Kontrollkästchen zeigt die eingestellte Anzahl Tage. Der neue Wert gilt nach einem Neustart. Weil jede Änderung die Sitzung erneuert, meldet sich ein aktiver Benutzer bei einem großen Wert praktisch nie wieder an.
+
+- Auch bestehende Sitzungen mit „Keep me signed in“ wechseln bei ihrer nächsten Erneuerung zur neuen Dauer, nicht nur neue Anmeldungen. Das gilt auch für Sitzungen aus Versionen mit der festen Dauer von 7 Tagen; `remember_me_token_days: 7` behält dieses Verhalten bei.
+- Ein niedrigerer Wert verkürzt bereits ausgestellte Tokens nicht. Jedes bleibt gültig, bis es abläuft oder sich das Passwort des Kontos ändert.
 
 Das Abmelden löscht das Token aus diesem Browser, aber der Server widerruft es nicht: Um jede Sitzung eines Kontos zu beenden, ändern Sie sein Passwort. Jede Anfrage prüft das Konto in der Datenbank, daher gelten die folgenden Änderungen, ohne dass auf den Ablauf des Tokens gewartet werden muss.
 

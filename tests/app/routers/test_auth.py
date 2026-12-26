@@ -152,40 +152,45 @@ def test_login_with_remember_me_honors_configured_lifetime(
     from invokeai.app.services.auth.token_service import ALGORITHM, get_jwt_secret
 
     monkeypatch.setattr("invokeai.app.api.routers.auth.ApiDependencies", MockApiDependencies(mock_invoker))
-    mock_invoker.services.configuration.remember_me_token_days = 30
-    setup_test_user(mock_invoker, "remember30@example.com", "TestPass123")
+    mock_invoker.services.configuration.remember_me_token_days = 14
+    setup_test_user(mock_invoker, "remember14@example.com", "TestPass123")
 
     before = time.time()
     response = client.post(
         "/api/v1/auth/login",
-        json={"email": "remember30@example.com", "password": "TestPass123", "remember_me": True},
+        json={"email": "remember14@example.com", "password": "TestPass123", "remember_me": True},
     )
     after = time.time()
 
     assert response.status_code == 200
-    thirty_days = 30 * 86400
+    fourteen_days = 14 * 86400
     token = response.json()["token"]
-    assert response.json()["expires_in"] == thirty_days
+    assert response.json()["expires_in"] == fourteen_days
     exp = jwt.decode(token, get_jwt_secret(), algorithms=[ALGORITHM])["exp"]
-    assert before + thirty_days - 1 <= exp <= after + thirty_days + 1
-    assert f"Max-Age={thirty_days}" in response.headers["set-cookie"]
+    assert before + fourteen_days - 1 <= exp <= after + fourteen_days + 1
+    assert f"Max-Age={fourteen_days}" in response.headers["set-cookie"]
 
 
-def test_password_change_replacement_token_keeps_configured_remember_me_lifetime(
-    monkeypatch: Any, mock_invoker: Invoker, client: TestClient
+@pytest.mark.parametrize(
+    ("remember_me", "expected_seconds"),
+    [(True, 14 * 86400), (False, 86400)],
+    ids=["remember-me", "24-hour"],
+)
+def test_password_change_replacement_token_keeps_session_lifetime(
+    monkeypatch: Any, mock_invoker: Invoker, client: TestClient, remember_me: bool, expected_seconds: int
 ) -> None:
-    """The token handed back after a password change keeps the configured remember-me lifetime."""
+    """The token handed back after a password change keeps the lifetime the session signed in with."""
     import jwt
 
     from invokeai.app.services.auth.token_service import ALGORITHM, get_jwt_secret
 
     monkeypatch.setattr("invokeai.app.api.routers.auth.ApiDependencies", MockApiDependencies(mock_invoker))
     monkeypatch.setattr("invokeai.app.api.auth_dependencies.ApiDependencies", MockApiDependencies(mock_invoker))
-    mock_invoker.services.configuration.remember_me_token_days = 30
-    setup_test_user(mock_invoker, "rotate30@example.com", "TestPass123")
+    mock_invoker.services.configuration.remember_me_token_days = 14
+    setup_test_user(mock_invoker, "rotate@example.com", "TestPass123")
     login = client.post(
         "/api/v1/auth/login",
-        json={"email": "rotate30@example.com", "password": "TestPass123", "remember_me": True},
+        json={"email": "rotate@example.com", "password": "TestPass123", "remember_me": remember_me},
     )
     assert login.status_code == 200
 
@@ -198,10 +203,9 @@ def test_password_change_replacement_token_keeps_configured_remember_me_lifetime
     after = time.time()
 
     assert response.status_code == 200
-    thirty_days = 2592000
     exp = jwt.decode(response.headers["X-Refreshed-Token"], get_jwt_secret(), algorithms=[ALGORITHM])["exp"]
-    assert before + thirty_days - 1 <= exp <= after + thirty_days + 1
-    assert f"Max-Age={thirty_days}" in response.headers["set-cookie"]
+    assert before + expected_seconds - 1 <= exp <= after + expected_seconds + 1
+    assert f"Max-Age={expected_seconds}" in response.headers["set-cookie"]
 
 
 @pytest.mark.parametrize("multiuser", [True, False], ids=["multiuser", "single-user"])
@@ -211,12 +215,12 @@ def test_status_reports_configured_remember_me_lifetime(
     """The login screen reads the remember-me lifetime before anyone is signed in."""
     monkeypatch.setattr("invokeai.app.api.routers.auth.ApiDependencies", MockApiDependencies(mock_invoker))
     mock_invoker.services.configuration.multiuser = multiuser
-    mock_invoker.services.configuration.remember_me_token_days = 30
+    mock_invoker.services.configuration.remember_me_token_days = 14
 
     response = client.get("/api/v1/auth/status")
 
     assert response.status_code == 200
-    assert response.json()["remember_me_days"] == 30
+    assert response.json()["remember_me_days"] == 14
 
 
 def test_login_invalid_password(monkeypatch: Any, mock_invoker: Invoker, client: TestClient) -> None:

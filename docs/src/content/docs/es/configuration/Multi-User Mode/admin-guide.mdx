@@ -386,7 +386,10 @@ Configura `strict_password_checking: true` para exigir al menos 8 caracteres con
 
 Un inicio de sesión dura 24 horas desde el último cambio que hace un usuario, o 30 días por defecto con **Keep me signed in for 30 days**. La sesión es un token firmado (JWT) que se guarda en el navegador. Cada acción que cambia algo lo renueva; navegar sin más no.
 
-Establece `remember_me_token_days` (1–3650) para cambiar la duración de "Keep me signed in"; la casilla muestra el número de días configurado. El nuevo valor se aplica tras reiniciar, y las sesiones existentes lo adoptan en su siguiente renovación. Como cada cambio renueva la sesión, con un valor grande un usuario activo prácticamente nunca vuelve a iniciar sesión.
+Establece `remember_me_token_days` (1–3650) para cambiar la duración de "Keep me signed in"; la casilla muestra el número de días configurado. El nuevo valor se aplica tras reiniciar. Como cada cambio renueva la sesión, con un valor grande un usuario activo prácticamente nunca vuelve a iniciar sesión.
+
+- Las sesiones existentes con "Keep me signed in" también pasan a la nueva duración en su siguiente renovación, no solo los nuevos inicios de sesión. Esto incluye las sesiones de versiones en las que la duración era fija, de 7 días; `remember_me_token_days: 7` mantiene ese comportamiento.
+- Bajar el valor no acorta los tokens ya emitidos. Cada uno sigue siendo válido hasta que caduca o cambia la contraseña de la cuenta.
 
 Cerrar sesión borra el token de ese navegador, pero el servidor no lo revoca: para cerrar todas las sesiones de una cuenta, cambia su contraseña. Cada solicitud comprueba la cuenta en la base de datos, así que los cambios siguientes se aplican sin esperar a que caduque el token.
 

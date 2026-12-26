@@ -410,13 +410,13 @@ describe('identity account transitions', () => {
       admin_email: null,
       has_single_user_work: false,
       multiuser_enabled: true,
-      remember_me_days: 30,
+      remember_me_days: 14,
       setup_required: false,
       strict_password_checking: false,
     });
     session.configureIdentityAccountLifecycle(createObservedLifecycle().port);
 
-    expect(await session.ensureAuthSession()).toMatchObject({ phase: 'ready', rememberMeDays: 30 });
+    expect(await session.ensureAuthSession()).toMatchObject({ phase: 'ready', rememberMeDays: 14 });
   });
 
   it('never sends a restored token whose principal could not be resolved', async () => {

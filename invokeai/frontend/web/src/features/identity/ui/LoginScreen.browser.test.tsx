@@ -231,10 +231,10 @@ describe('login screen', () => {
   });
 
   it('names the configured remember-me lifetime on the keep-signed-in checkbox', async () => {
-    sessionStore.patchSnapshot({ rememberMeDays: 30 });
+    sessionStore.patchSnapshot({ rememberMeDays: 14 });
     await render('/login');
 
-    await expect.element(page.getByRole('checkbox', { name: 'Keep me signed in for 30 days' })).toBeInTheDocument();
+    await expect.element(page.getByRole('checkbox', { name: 'Keep me signed in for 14 days' })).toBeInTheDocument();
   });
 
   it('accepts only in-app ways back', () => {

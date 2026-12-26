@@ -386,7 +386,10 @@ Administrator के रूप में, queue सबके jobs पूरे �
 
 Sign-in user के आखिरी बदलाव से 24 घंटे तक चलता है, या डिफ़ॉल्ट रूप से **Keep me signed in for 30 days** के साथ 30 दिन। Session browser में रखा गया एक signed token (JWT) है। कुछ बदलने वाला हर action इसे renew करता है; सिर्फ़ browse करने से नहीं।
 
-"Keep me signed in" की अवधि बदलने के लिए `remember_me_token_days` (1–3650) सेट करें; checkbox कॉन्फ़िगर किए गए दिनों की संख्या दिखाता है। नया मान restart के बाद लागू होता है, और मौजूदा sessions इसे अपने अगले renewal पर अपना लेते हैं। हर बदलाव session को renew करता है, इसलिए बड़े मान पर सक्रिय user को व्यावहारिक रूप से दोबारा sign in नहीं करना पड़ता।
+"Keep me signed in" की अवधि बदलने के लिए `remember_me_token_days` (1–3650) सेट करें; checkbox कॉन्फ़िगर किए गए दिनों की संख्या दिखाता है। नया मान restart के बाद लागू होता है। हर बदलाव session को renew करता है, इसलिए बड़े मान पर सक्रिय user को व्यावहारिक रूप से दोबारा sign in नहीं करना पड़ता।
+
+- सिर्फ़ नए sign-ins ही नहीं, मौजूदा "Keep me signed in" sessions भी अपने अगले renewal पर नई अवधि अपना लेते हैं। इसमें उन versions के sessions भी शामिल हैं जिनमें अवधि 7 दिन पर तय थी; `remember_me_token_days: 7` वही व्यवहार बनाए रखता है।
+- मान घटाने से पहले जारी किए गए tokens की अवधि कम नहीं होती। हर token तब तक valid रहता है जब तक वह expire न हो जाए या account का password न बदल जाए।
 
 Sign out करने से token उस browser से हट जाता है, लेकिन server उसे revoke नहीं करता: किसी account के हर session को खत्म करने के लिए, उसका password बदलें। हर request database में account की जाँच करती है, इसलिए नीचे के बदलाव token के expire होने का इंतज़ार किए बिना लागू होते हैं।
 
