@@ -174,5 +174,8 @@ class PiDUpscaleInvocation(BaseInvocation, WithMetadata, WithBoard):
 
         img = einops.rearrange(x0[0].clamp(-1, 1), "c h w -> h w c")
         img_pil = Image.fromarray((127.5 * (img + 1.0)).byte().cpu().numpy())
+        # The sampler's last poll is behind us: a canceled session must not put an image in the gallery.
+        if context.util.is_canceled():
+            raise CanceledException
         image_dto = context.images.save(image=img_pil)
         return ImageOutput.build(image_dto)
