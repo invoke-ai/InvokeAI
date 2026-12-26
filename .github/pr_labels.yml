@@ -10,8 +10,7 @@ python:
 - changed-files:
   - all-globs-to-any-file: 
     - 'invokeai/**'
-    - '!invokeai/frontend/webv1/**'
-    - '!invokeai/frontend/webv2/**'
+    - '!invokeai/frontend/web/**'
 
 python-tests:
 - changed-files:
@@ -58,5 +57,4 @@ frontend-deps:
 frontend:
 - changed-files:
   - any-glob-to-any-file:
-    - 'invokeai/frontend/webv1/**'
-    - 'invokeai/frontend/webv2/**'
+    - 'invokeai/frontend/web/**'

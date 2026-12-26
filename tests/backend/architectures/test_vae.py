@@ -1,7 +1,7 @@
 """Which VAEs each architecture accepts.
 
 The facts here were duplicated three times before -- once per loader as `ui_model_base`, once in
-webv2's VAE picker, once more in its related-models linker -- and all three disagreed. Anima's
+the frontend's VAE picker, once more in its related-models linker -- and all three disagreed. Anima's
 loader declared nothing at all while its description named three families; FLUX.2 Klein's offered
 FLUX VAEs that crash in `decode()`. The loaders now derive `ui_model_base` from the facet through
 `accepted_vae_bases`.
