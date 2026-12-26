@@ -189,6 +189,7 @@ const line = (
 const summary = (overrides: Partial<WorkingMemorySummary> = {}): WorkingMemorySummary => ({
   current_env_id: 'env',
   decode_lines: [],
+  decodes_on_cpu: false,
   device_class_id: DEVICE.id,
   excluded_windows: 0,
   lines: [],
@@ -627,6 +628,27 @@ describe('WorkingMemorySection', () => {
     await renderSection();
 
     await vi.waitFor(() => expect(sectionText()).toContain(help));
+  });
+
+  it('says a VAE switched to run on the CPU is why its calibration is no longer used', async () => {
+    serveSummary(summary({ decode_lines: ['decode_fp16'], lines: [line('in_use')] }));
+    await renderSection();
+    await vi.waitFor(() => expect(sectionText()).toContain('models.workingMemory.helpInUse'));
+
+    // What the server answers once the VAE is `cpu_only`: no decode line, every stored line unused, this GPU's and
+    // an older environment's alike.
+    serveSummary(
+      summary({
+        decodes_on_cpu: true,
+        lines: [line('unusable'), line('unusable', ['torch'], { env_id: 'old-env', line: 'decode_fp32' })],
+      })
+    );
+    await refreshSummary();
+
+    await vi.waitFor(() => expect(sectionText().split('models.workingMemory.helpUnusableCpu').length - 1).toBe(2));
+    expect(sectionText()).not.toContain('models.workingMemory.helpUnusableEstimator');
+    expect(sectionText()).not.toContain('models.workingMemory.helpUnusable(');
+    expect(english.models.workingMemory.helpUnusableCpu).toContain('CPU');
   });
 
   it('says a line of a precision the decode no longer runs in is history, and whose measurements set the status', async () => {

@@ -6,27 +6,35 @@ import type {
 } from '@features/models/core/workingMemory';
 import type { ConnectionListener } from '@platform/transport/socketHub';
 
-import { QueryClient, QueryObserver } from '@tanstack/react-query';
+import { environmentManager, QueryClient, QueryObserver } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type * as ModelsApi from './api';
 import type { CalibrateRequest } from './workingMemoryApi';
 
-const hub = vi.hoisted(() => ({ statusChanged: null as ((payload: unknown) => void) | null }));
+const hub = vi.hoisted(() => ({
+  connection: null as ConnectionListener | null,
+  statusChanged: null as ((payload: unknown) => void) | null,
+  subscriptions: 0,
+}));
 
 vi.mock('@platform/transport/socketHub', () => ({
   socketHub: {
     on: (event: string, listener: (payload: unknown) => void) => {
       if (event === 'queue_item_status_changed') {
         hub.statusChanged = listener;
+        hub.subscriptions += 1;
       }
       return () => {
         hub.statusChanged = null;
       };
     },
     onConnectionChange: (listener: ConnectionListener) => {
+      hub.connection = listener;
       listener('connected');
-      return () => undefined;
+      return () => {
+        hub.connection = null;
+      };
     },
   },
 }));
@@ -52,27 +60,39 @@ vi.mock('./api', async (importOriginal) => ({
   listModels: () => Promise.resolve(library.models),
 }));
 
-const { attachWorkingMemoryRealtime, compileWorkingMemoryPlan, startCalibration } =
-  await import('./workingMemoryCalibration');
-const { workingMemoryKeys } = await import('./workingMemoryQueries');
+const {
+  calibrationOnGpuNow,
+  compileWorkingMemoryPlan,
+  fetchCurrentWorkingMemoryPlan,
+  refreshWorkingMemoryPlan,
+  startCalibration,
+  watchWorkingMemory,
+} = await import('./workingMemoryCalibration');
+const {
+  workingMemoryKeys,
+  workingMemoryPlanQueryOptions,
+  workingMemoryStatusQueryOptions,
+  workingMemorySummaryQueryOptions,
+} = await import('./workingMemoryQueries');
+const { setModelsSnapshotForTests } = await import('./modelsStore');
 const { calibrationRunOrigin } = await import('@features/models/core/workingMemory');
 const { accountLifecycle, captureAccountScope } = await import('@platform/state/accountLifecycle');
-const { ApiError } = await import('@platform/transport/http');
+const { ApiError, sleep } = await import('@platform/transport/http');
 
 let queryClient: QueryClient;
-let detach: () => void;
 
 beforeEach(() => {
+  hub.subscriptions = 0;
   accountLifecycle.activate('wm-realtime-test', ':user:wm-realtime-test');
   queryClient = new QueryClient();
-  detach = attachWorkingMemoryRealtime(queryClient);
+  watchWorkingMemory(queryClient);
 });
 
 afterEach(() => {
-  detach();
   queryClient.clear();
   accountLifecycle.invalidate();
   vi.useRealTimers();
+  environmentManager.setIsServer(() => typeof window === 'undefined');
   vi.clearAllMocks();
 });
 
@@ -97,6 +117,397 @@ it("marks every model's plan stale when a calibration item changes status, witho
   for (const stop of unsubscribe) {
     stop();
   }
+});
+
+/** What the fake server answers: `told` names the state it was asked in. */
+const server = { isPlanBroken: false, isStatusBroken: false, running: [] as string[], told: 'before' };
+const held: { reject: (error: Error) => void; resolve: () => void }[] = [];
+
+const answerOf = {
+  plan: () => ({ told: server.told }),
+  status: () => ({
+    device_classes: [{ runs: server.running.map((run_id) => ({ run_id, status: 'running' })) }],
+    told: server.told,
+  }),
+  summary: () => ({ runs: [], told: server.told }),
+};
+const reads = {
+  plan: api.getWorkingMemoryPlan,
+  status: api.getWorkingMemoryStatus,
+  summary: api.getWorkingMemorySummary,
+};
+type Read = keyof typeof reads;
+
+const serve = (read: Read) =>
+  reads[read].mockImplementation(() => {
+    // Stops answering a read that repeats without bound, so that the test fails instead of the worker hanging.
+    if (reads[read].mock.calls.length > 30) {
+      return new Promise(() => {});
+    }
+    return (read === 'plan' && server.isPlanBroken) || (read === 'status' && server.isStatusBroken)
+      ? Promise.reject(new ApiError('{"detail":"away"}', 503))
+      : Promise.resolve(answerOf[read]());
+  });
+/** Answers with the state at the time of the request, once the test releases it. */
+const hold = (read: Read) =>
+  reads[read].mockImplementation(() => {
+    const answer = answerOf[read]();
+
+    return new Promise((resolve, reject) => {
+      held.push({ reject, resolve: () => resolve(answer) });
+    });
+  });
+
+beforeEach(() => {
+  Object.assign(server, { isPlanBroken: false, isStatusBroken: false, running: [], told: 'before' });
+  held.length = 0;
+  serve('plan');
+  serve('status');
+  serve('summary');
+});
+
+const optionsOf = (read: Read, isConnected = true) =>
+  read === 'plan'
+    ? workingMemoryPlanQueryOptions('sdxl')
+    : read === 'status'
+      ? workingMemoryStatusQueryOptions({ isConnected })
+      : workingMemorySummaryQueryOptions('sdxl', { isConnected, isSubmitting: false });
+
+/** Observes queries as an open section does. */
+const show = (shown: readonly Read[] = ['plan', 'summary', 'status'], isConnected = true) => {
+  const observers = shown.map((read) => new QueryObserver(queryClient, optionsOf(read, isConnected) as never));
+  const stops = observers.map((observer) => observer.subscribe(() => undefined));
+
+  return {
+    stop: () => stops.forEach((stop) => stop()),
+    told: () => observers.map((observer) => (observer.getCurrentResult().data as { told?: string })?.told),
+  };
+};
+
+const settle = async () => {
+  for (let round = 0; round < 3; round += 1) {
+    await sleep(0);
+    await vi.waitFor(() => expect(queryClient.isFetching()).toBe(0));
+  }
+};
+/** Requests since the last call, as [plan, summary, status]. */
+const requests = () => {
+  const counts = [reads.plan, reads.summary, reads.status].map((read) => read.mock.calls.length);
+
+  Object.values(reads).forEach((read) => read.mockClear());
+  return counts;
+};
+const changeLibrary = () => setModelsSnapshotForTests({ models: [] });
+const reconnect = () => {
+  hub.connection?.('disconnected');
+  hub.connection?.('connected');
+};
+
+it('sends one request per query for a library change, and one for a reopened plan', async () => {
+  const shown = show();
+  await settle();
+  requests();
+
+  changeLibrary();
+  await settle();
+  expect(requests()).toEqual([1, 1, 1]);
+
+  await refreshWorkingMemoryPlan(queryClient, 'sdxl');
+  await settle();
+  expect(requests()).toEqual([1, 0, 0]);
+  shown.stop();
+});
+
+it.each([
+  { change: changeLibrary, trigger: 'a library change' },
+  { change: reconnect, trigger: 'a reconnect' },
+])('defers the plan during a run and reads it outside one, after $trigger', async ({ change }) => {
+  server.running = ['run-1'];
+  const shown = show();
+  await settle();
+  requests();
+
+  change();
+  await settle();
+  expect(requests()).toEqual([0, 1, 1]);
+
+  server.running = [];
+  await queryClient.refetchQueries(optionsOf('status'));
+  await settle();
+  requests();
+  change();
+  await settle();
+  expect(requests()).toEqual([1, 1, 1]);
+  shown.stop();
+});
+
+it('does not read a plan before the status has been read since the change', async () => {
+  const shown = show(['plan', 'status']);
+  await settle();
+  requests();
+
+  server.running = ['run-1'];
+  hold('status');
+  hub.statusChanged?.({ origin: calibrationRunOrigin('run-1') });
+  await sleep(0);
+  expect(reads.plan).not.toHaveBeenCalled();
+
+  held[0]!.resolve();
+  await settle();
+  expect(reads.plan).not.toHaveBeenCalled();
+  shown.stop();
+});
+
+it('asks again when the library changes before the first reads are answered, for every waiting reader', async () => {
+  hold('plan');
+  hold('summary');
+  const shown = show(['summary']);
+  const plan = fetchCurrentWorkingMemoryPlan(queryClient, 'sdxl');
+
+  server.told = 'after';
+  for (let change = 0; change < 20; change += 1) {
+    changeLibrary();
+  }
+  serve('plan');
+  serve('summary');
+  held.forEach(({ resolve }) => resolve());
+
+  expect(await plan).toEqual({ told: 'after' });
+  await settle();
+  expect(shown.told()).toEqual(['after']);
+  expect(requests()).toEqual([2, 2, 0]);
+  shown.stop();
+});
+
+it('asks again when the request that a change overtook fails, for a waiting reader too', async () => {
+  hold('plan');
+  const plan = fetchCurrentWorkingMemoryPlan(queryClient, 'sdxl');
+
+  server.told = 'after';
+  changeLibrary();
+  serve('plan');
+  held[0]!.reject(new ApiError('{"detail":"gone"}', 503));
+
+  expect(await plan).toEqual({ told: 'after' });
+});
+
+it.each([1, 2, 3, 4])(
+  'replaces an answer that arrived %i microtasks before a change, with and without cached data',
+  async (ticks) => {
+    for (const cached of [false, true]) {
+      queryClient.removeQueries();
+      held.length = 0;
+      server.told = 'before';
+      if (cached) {
+        serve('plan');
+        serve('summary');
+      } else {
+        hold('plan');
+        hold('summary');
+      }
+      const shown = show();
+      if (cached) {
+        await settle();
+        hold('plan');
+        hold('summary');
+        void queryClient.refetchQueries(optionsOf('plan'));
+        void queryClient.refetchQueries(optionsOf('summary'));
+      }
+
+      held.forEach(({ resolve }) => resolve());
+      for (let tick = 0; tick < ticks; tick += 1) {
+        await Promise.resolve();
+      }
+      server.told = 'after';
+      serve('plan');
+      serve('summary');
+      changeLibrary();
+      held.forEach(({ resolve }) => resolve());
+      await settle();
+
+      expect(shown.told()).toEqual(['after', 'after', 'after']);
+      shown.stop();
+    }
+  }
+);
+
+it.each([
+  { abandoned: 'never answers', answers: false },
+  { abandoned: 'answers all the same', answers: true },
+])(
+  'reads again what a section left behind with a change it had not seen, when its request $abandoned',
+  async ({ answers }) => {
+    server.running = ['run-1'];
+    show().stop();
+    await settle();
+    const first = show();
+    await settle();
+    first.stop();
+
+    hold('status');
+    void calibrationOnGpuNow(queryClient).catch(() => undefined);
+    server.running = [];
+    server.told = 'after';
+    hub.statusChanged?.({ origin: calibrationRunOrigin('run-1') });
+    // Attaching to the request under way and leaving it restores the query as it was before that request.
+    show(['status']).stop();
+    serve('status');
+    if (answers) {
+      held[0]!.resolve();
+      await settle();
+    }
+
+    const shown = show();
+    await settle();
+    expect(shown.told()).toEqual(['after', 'after', 'after']);
+    shown.stop();
+  }
+);
+
+it.each([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14])(
+  'keeps no restored answer as current when a section leaves %i microtasks after the repeated one',
+  async (ticks) => {
+    const first = show(['status']);
+    await settle();
+    first.stop();
+    hold('status');
+    void calibrationOnGpuNow(queryClient).catch(() => undefined);
+    server.told = 'after';
+    changeLibrary();
+    const left = show(['status']);
+    held[0]!.resolve();
+    await vi.waitFor(() => expect(held).toHaveLength(2));
+    held[1]!.resolve();
+    for (let tick = 0; tick < ticks; tick += 1) {
+      await Promise.resolve();
+    }
+    left.stop();
+    serve('status');
+    await settle();
+
+    const shown = show(['status']);
+    await settle();
+    expect(shown.told()).toEqual(['after']);
+    shown.stop();
+  }
+);
+
+it.each([
+  { answer: 'an answer', fails: false },
+  { answer: 'a failure', fails: true },
+])('does not repeat an abandoned request that ends in $answer', async ({ fails }) => {
+  hold('summary');
+  show(['summary']).stop();
+  changeLibrary();
+  if (fails) {
+    held[0]!.reject(new ApiError('{"detail":"gone"}', 503));
+  } else {
+    held[0]!.resolve();
+  }
+  await settle();
+
+  expect(reads.summary).toHaveBeenCalledTimes(1);
+});
+
+it('treats a run that ended as a change, though another one has started since', async () => {
+  server.running = ['run-b'];
+  const shown = show();
+  await settle();
+  changeLibrary();
+  await settle();
+  requests();
+
+  server.running = ['run-c'];
+  server.told = 'after';
+  hold('status');
+  void queryClient.refetchQueries(optionsOf('status'));
+  serve('status');
+  held[0]!.resolve();
+  await settle();
+  expect(shown.told()).toEqual(['before', 'after', 'after']);
+  expect(reads.plan).not.toHaveBeenCalled();
+
+  server.running = [];
+  await queryClient.refetchQueries(optionsOf('status'));
+  await settle();
+  expect(shown.told()).toEqual(['after', 'after', 'after']);
+  expect(reads.plan).toHaveBeenCalledTimes(1);
+  shown.stop();
+});
+
+it('reads no plan while the last status read has failed', async () => {
+  const shown = show(['plan', 'status']);
+  await settle();
+  requests();
+
+  server.isStatusBroken = true;
+  changeLibrary();
+  await settle();
+
+  expect(reads.plan).not.toHaveBeenCalled();
+  shown.stop();
+});
+
+it.each([
+  { change: changeLibrary, trigger: 'a library change' },
+  { change: reconnect, trigger: 'a reconnect' },
+])('reads a failed plan again, once, after $trigger', async ({ change }) => {
+  server.isPlanBroken = true;
+  const shown = show();
+  await settle();
+  requests();
+
+  change();
+  await settle();
+  expect(requests()).toEqual([1, 1, 1]);
+  change();
+  await settle();
+  expect(requests()).toEqual([1, 1, 1]);
+
+  server.isPlanBroken = false;
+  server.told = 'after';
+  change();
+  await settle();
+  expect(shown.told()).toEqual(['after', 'after', 'after']);
+  shown.stop();
+});
+
+it.each([
+  { end: 'its queue event', isConnected: true },
+  { end: 'a status poll alone, without a socket', isConnected: false },
+])('reads summaries and plan once a run has ended: $end', async ({ isConnected }) => {
+  // Outside a browser TanStack Query runs no poll; its interval is stepped rather than waited out.
+  environmentManager.setIsServer(() => false);
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  server.running = ['run-1'];
+  const shown = show(['plan', 'summary', 'status'], isConnected);
+  await settle();
+  changeLibrary();
+  await settle();
+  requests();
+
+  server.running = [];
+  server.told = 'after';
+  if (isConnected) {
+    hub.statusChanged?.({ origin: calibrationRunOrigin('run-1') });
+  } else {
+    await vi.advanceTimersByTimeAsync(2_000);
+  }
+  await settle();
+
+  expect(shown.told()).toEqual(['after', 'after', 'after']);
+  expect(reads.plan).toHaveBeenCalledTimes(1);
+  shown.stop();
+});
+
+it('listens once per query client, and not at all after the account changed', () => {
+  watchWorkingMemory(queryClient);
+  expect(hub.subscriptions).toBe(1);
+
+  accountLifecycle.invalidate();
+
+  expect(hub.statusChanged).toBeNull();
+  expect(hub.connection).toBeNull();
 });
 
 describe('posting the steps of a calibration', () => {
@@ -133,7 +544,7 @@ describe('posting the steps of a calibration', () => {
   };
   const graphs = PLAN.cases.map((item) => ({ caseId: item.id, data: [], graph: { id: item.id }, models: {} }));
 
-  const serve = (failure: InstanceType<typeof ApiError>, times = 1) => {
+  const failFirstStep = (failure: InstanceType<typeof ApiError>, times = 1) => {
     const queued = new Map<string, WorkingMemoryRunCreated>();
     let firstKeyRequests = 0;
     api.calibrateWorkingMemory.mockImplementation((_modelKey, request) => {
@@ -155,8 +566,22 @@ describe('posting the steps of a calibration', () => {
 
   const postedKeys = () => api.calibrateWorkingMemory.mock.calls.map(([, request]) => request.idempotencyKey);
 
+  it('leaves a plan unread when the library changes while this tab is still queuing a run', async () => {
+    const shown = show();
+    await settle();
+    requests();
+    api.calibrateWorkingMemory.mockImplementation(() => new Promise(() => {}));
+    void startCalibration({ graphs, modelKey: MODEL_KEY, plan: PLAN, queryClient });
+
+    changeLibrary();
+    await settle();
+
+    expect(requests()).toEqual([0, 1, 1]);
+    shown.stop();
+  });
+
   it('names the attempt and the step count it plans on every step, so the server can tell an aborted attempt', async () => {
-    serve(new ApiError('{"detail":"unused"}', 503), 0);
+    failFirstStep(new ApiError('{"detail":"unused"}', 503), 0);
 
     await startCalibration({ graphs, modelKey: MODEL_KEY, plan: PLAN, queryClient });
 
@@ -167,7 +592,7 @@ describe('posting the steps of a calibration', () => {
   });
 
   it('posts the identities of the records the graphs compiled over, not of a later read', async () => {
-    serve(new ApiError('{"detail":"unused"}', 503), 0);
+    failFirstStep(new ApiError('{"detail":"unused"}', 503), 0);
     const record = (variant: string) =>
       ({
         base: 'flux2',
@@ -206,7 +631,7 @@ describe('posting the steps of a calibration', () => {
 
   it('repeats a step the server answered with 503 after queuing it, with the same key, then posts the later steps', async () => {
     vi.useFakeTimers();
-    const queued = serve(new ApiError('{"detail":"The calibration store is locked"}', 503));
+    const queued = failFirstStep(new ApiError('{"detail":"The calibration store is locked"}', 503));
 
     const started = startCalibration({ graphs, modelKey: MODEL_KEY, plan: PLAN, queryClient });
     await vi.runAllTimersAsync();
@@ -222,7 +647,7 @@ describe('posting the steps of a calibration', () => {
 
   it('gives up on a step the server keeps answering with 503 after three requests, posting no later step', async () => {
     vi.useFakeTimers();
-    serve(new ApiError('{"detail":"The calibration store is locked"}', 503), Infinity);
+    failFirstStep(new ApiError('{"detail":"The calibration store is locked"}', 503), Infinity);
 
     const started = startCalibration({ graphs, modelKey: MODEL_KEY, plan: PLAN, queryClient });
     await vi.runAllTimersAsync();
@@ -236,7 +661,7 @@ describe('posting the steps of a calibration', () => {
 
   it('stops at any other answer of the server without repeating it or posting the later steps', async () => {
     vi.useFakeTimers();
-    serve(new ApiError('{"detail":"The queue has no room for the run"}', 409));
+    failFirstStep(new ApiError('{"detail":"The queue has no room for the run"}', 409));
 
     const started = startCalibration({ graphs, modelKey: MODEL_KEY, plan: PLAN, queryClient });
     await vi.runAllTimersAsync();

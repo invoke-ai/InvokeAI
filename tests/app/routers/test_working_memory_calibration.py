@@ -71,7 +71,7 @@ def calibration(
         return model if key == "model-key" else other
 
     services.model_manager.store.get_model.side_effect = get_model
-    services.model_manager.store.all_models.return_value = [model]
+    services.model_manager.store.search_by_attr.return_value = [model]
     _DEVICES[:] = [GPU]
     service = calibration_service(tmp_path, devices=lambda: list(_DEVICES))
     service.start(mock_invoker)

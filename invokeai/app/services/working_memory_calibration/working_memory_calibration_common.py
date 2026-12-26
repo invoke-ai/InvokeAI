@@ -762,6 +762,11 @@ class WorkingMemoryCalibrationModelSummary(BaseModel):
         "with in the current environment. Empty without a current environment, or for a model whose decode no GPU "
         "calibration covers. A current decode line outside these is historical: the decode no longer runs in that dtype here",
     )
+    decodes_on_cpu: bool = Field(
+        description="The model's generations decode on the CPU (a `cpu_only` VAE), so no GPU line prices its decode: "
+        "every line is unusable for that reason, and calibrating again through a GPU VAE does not change it. False "
+        "where nothing is stored for the device class"
+    )
 
 
 # endregion
