@@ -229,6 +229,7 @@ class TestLoading:
             ("empty_vocab", "no list of artists"),
             ("two_dimensional", r"must be \[artists, tokens, dim\], not \[6, 4096\]"),
             ("row_mismatch", "has 5 rows for 6 artists"),
+            ("zero_tokens", r"is \[6, 0, 4096\], zero tokens per artist"),
             ("wrong_width", "is 2560 wide, not the 4096"),
             ("integer_table", "not a floating-point table"),
         ],
@@ -251,6 +252,8 @@ class TestLoading:
             tensors = {"weight": torch.ones(len(ARTISTS), DIM, dtype=torch.bfloat16)}
         elif case == "row_mismatch":
             tensors = {"weight": engram_rows(5)}
+        elif case == "zero_tokens":
+            tensors = {"weight": engram_rows(k=0)}
         elif case == "wrong_width":
             tensors = {"weight": torch.ones(len(ARTISTS), 2, 2560, dtype=torch.bfloat16)}
         elif case == "integer_table":

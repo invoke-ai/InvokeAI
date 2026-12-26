@@ -146,8 +146,8 @@ def read_engram_header(
     """Locate and check a file's engram table from its tensors' shapes and dtypes and its metadata.
 
     `tensors` may be `meta` tensors: no values are read. Raises ValueError, naming `what`, if the file has no table,
-    no `vocab_json`, a table that is not `[N, K, D]` with one row per artist, a table whose rows are not
-    `ENGRAM_TEXT_DIM` wide, or a table that is not stored as floats.
+    no `vocab_json`, a table that is not `[N, K, D]` with one row per artist, a table with no vectors per artist
+    (`K == 0`), a table whose vectors are not `ENGRAM_TEXT_DIM` wide, or a table that is not stored as floats.
     """
     key = engram_tensor_key(list(tensors), metadata)
     if key is None:
@@ -166,6 +166,9 @@ def read_engram_header(
         raise ValueError(f"{what}: the engram table {key!r} must be [artists, tokens, dim], not {list(shape)}.")
     if shape[0] != len(artists):
         raise ValueError(f"{what}: the engram table {key!r} has {shape[0]} rows for {len(artists)} artists.")
+    if shape[1] == 0:
+        # Nothing to put in front of a prompt: its artist triggers would be cut out and nothing applied.
+        raise ValueError(f"{what}: the engram table {key!r} is {list(shape)}, zero tokens per artist.")
     if shape[2] != ENGRAM_TEXT_DIM:
         raise ValueError(
             f"{what}: the engram table {key!r} is {shape[2]} wide, not the {ENGRAM_TEXT_DIM} MOSS-Image reads."

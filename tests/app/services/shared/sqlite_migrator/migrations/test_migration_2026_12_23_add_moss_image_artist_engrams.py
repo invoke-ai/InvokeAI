@@ -111,6 +111,13 @@ def test_checkpoints_get_the_flag_their_header_decides(
                     {"vocab_json": VOCAB},
                 )
             ),
+            "zero-tokens": _record(
+                _checkpoint(
+                    tmp_path / "zero-tokens.safetensors",
+                    {"moss_engrams.weight": torch.zeros(1, 0, 4096, dtype=torch.float16)},
+                    {"vocab_json": VOCAB},
+                )
+            ),
             "bad-vocab": _record(
                 _checkpoint(tmp_path / "bad-vocab.safetensors", {"moss_engrams.weight": weight}, {"vocab_json": "[1]"})
             ),
@@ -130,6 +137,7 @@ def test_checkpoints_get_the_flag_their_header_decides(
         "malformed": False,
         "rows-mismatch": False,
         "flat": False,
+        "zero-tokens": False,
         "bad-vocab": False,
         "missing": False,
         "not-safetensors": False,

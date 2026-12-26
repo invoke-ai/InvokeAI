@@ -34,7 +34,7 @@ _MODELS = table("models", column("id"), column("config"))
 
 
 def _carries_engram_table(path: Path) -> bool:
-    """Whether the header holds a float table `[len(artists), K, 4096]` and a `vocab_json` naming its artists."""
+    """Whether the header holds a float table `[len(artists), K > 0, 4096]` and a `vocab_json` naming its artists."""
     with safe_open(path, framework="pt", device="cpu") as checkpoint:
         metadata = checkpoint.metadata() or {}
         keys = set(checkpoint.keys())
@@ -55,6 +55,7 @@ def _carries_engram_table(path: Path) -> bool:
         and dtype in _FLOAT_DTYPES
         and len(shape) == 3
         and shape[0] == len(artists)
+        and shape[1] > 0
         and shape[2] == _TABLE_WIDTH
     )
 
