@@ -170,6 +170,8 @@ class InvokeAIAppConfig(BaseSettings):
         external_atlascloud_api_key: API key for Atlas Cloud image generation.
         external_atlascloud_base_url: Base URL override for Atlas Cloud image generation.
         external_gemini_api_key: API key for Gemini image generation.
+        external_minimax_api_key: API key for MiniMax image generation.
+        external_minimax_base_url: Base URL override for MiniMax image generation.
         external_openai_api_key: API key for OpenAI image generation.
         external_gemini_base_url: Base URL override for Gemini image generation.
         external_openai_base_url: Base URL override for OpenAI image generation.
@@ -330,6 +332,10 @@ class InvokeAIAppConfig(BaseSettings):
         default=None, description="Base URL override for Atlas Cloud image generation."
     )
     external_gemini_api_key: Optional[str] = Field(default=None, description="API key for Gemini image generation.")
+    external_minimax_api_key: Optional[str] = Field(default=None, description="API key for MiniMax image generation.")
+    external_minimax_base_url: Optional[str] = Field(
+        default=None, description="Base URL override for MiniMax image generation."
+    )
     external_openai_api_key: Optional[str] = Field(default=None, description="API key for OpenAI image generation.")
     external_gemini_base_url: Optional[str] = Field(
         default=None, description="Base URL override for Gemini image generation."
@@ -358,7 +364,22 @@ class InvokeAIAppConfig(BaseSettings):
 
     # fmt: on
 
-    model_config = SettingsConfigDict(env_prefix="INVOKEAI_", env_ignore_empty=True)
+    # A validation error must not repeat its input: several settings hold secrets (API keys, access tokens, the database
+    # URL), and a mistyped one can be of any shape or under any name, while the error reaches the log and tracebacks.
+    model_config = SettingsConfigDict(env_prefix="INVOKEAI_", env_ignore_empty=True, hide_input_in_errors=True)
+
+    @field_validator("external_providers", mode="before")
+    @classmethod
+    def drop_empty_external_providers(cls, value: Any) -> Any:
+        """An entry with nothing under it (`gemini:` in YAML) holds no credential and must not stop startup."""
+        if value is None:
+            return {}
+        if not isinstance(value, dict):
+            return value
+        for provider_id, entry in value.items():
+            if entry is None:
+                logger.warning("Ignoring the empty entry 'external_providers.%s'", provider_id)
+        return {provider_id: entry for provider_id, entry in value.items() if entry is not None}
 
     @field_validator("external_models_catalog_url")
     @classmethod

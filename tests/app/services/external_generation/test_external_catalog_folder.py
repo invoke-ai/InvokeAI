@@ -1,6 +1,9 @@
 import hashlib
 import json
 import logging
+import os
+import stat
+import sys
 from pathlib import Path
 
 import pytest
@@ -9,6 +12,7 @@ from invokeai.app.services.config.config_default import InvokeAIAppConfig
 from invokeai.app.services.external_generation.external_catalog_folder import (
     MANIFEST_NAME,
     CatalogFileState,
+    bundled_providers,
     catalog_file_states,
     install_official_file,
     load_external_catalog,
@@ -619,3 +623,54 @@ def test_an_own_file_does_not_need_a_revision(bundled: Path, tmp_path: Path) -> 
     catalog = load_external_catalog(config, LOGGER, bundled)
 
     assert catalog.errors == [] and "mine" in catalog.providers
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no POSIX file modes")
+def test_catalog_files_get_the_usual_mode_and_keep_the_one_they_have(bundled: Path, folder: Path) -> None:
+    previous = os.umask(0o022)
+    try:
+        sync_official_catalog_files(bundled, folder, LOGGER, online_url=CATALOG_URL)
+        assert stat.S_IMODE((folder / "alpha.json").stat().st_mode) == 0o644
+
+        (folder / "alpha.json").chmod(0o664)
+        (bundled / "alpha.json").write_text(_provider_file("alpha", ("m1", "m2"), revision=2), encoding="utf-8")
+        sync_official_catalog_files(bundled, folder, LOGGER, online_url=CATALOG_URL)
+
+        assert "m2" in (folder / "alpha.json").read_text(encoding="utf-8")
+        assert stat.S_IMODE((folder / "alpha.json").stat().st_mode) == 0o664
+    finally:
+        os.umask(previous)
+
+
+def test_a_read_only_official_file_leaves_no_temporary_files(bundled: Path, folder: Path) -> None:
+    sync_official_catalog_files(bundled, folder, LOGGER, online_url=CATALOG_URL)
+    target = folder / "alpha.json"
+    target.chmod(stat.S_IREAD)
+    (bundled / "alpha.json").write_text(_provider_file("alpha", ("m1", "m2"), revision=2), encoding="utf-8")
+    try:
+        failures = sync_official_catalog_files(bundled, folder, LOGGER, online_url=CATALOG_URL)
+
+        assert list(folder.glob("*.tmp")) + list(folder.glob(".*.tmp")) == []
+        # Windows refuses to replace a read-only file; elsewhere the folder's permissions decide.
+        assert bool(failures) == (sys.platform == "win32")
+    finally:
+        target.chmod(stat.S_IREAD | stat.S_IWRITE)
+
+
+def test_a_manifest_saved_with_a_byte_order_mark_still_remembers_a_deleted_file(bundled: Path, folder: Path) -> None:
+    sync_official_catalog_files(bundled, folder, LOGGER, online_url=CATALOG_URL)
+    (folder / "beta.json").unlink()
+    sync_official_catalog_files(bundled, folder, LOGGER, online_url=CATALOG_URL)
+    manifest = folder / MANIFEST_NAME
+    manifest.write_bytes(b"\xef\xbb\xbf" + manifest.read_bytes())
+
+    sync_official_catalog_files(bundled, folder, LOGGER, online_url=CATALOG_URL)
+
+    assert not (folder / "beta.json").exists()
+
+
+def test_a_shipped_file_with_a_byte_order_mark_still_names_its_provider(bundled: Path) -> None:
+    path = bundled / "alpha.json"
+    path.write_bytes(b"\xef\xbb\xbf" + path.read_bytes())
+
+    assert bundled_providers(bundled) == {"alpha.json": "alpha", "beta.json": "beta"}

@@ -167,6 +167,15 @@ Un archivo también puede definir un proveedor completo, por ejemplo un servidor
 
 Un modelo externo instalado se asocia a su entrada de la carpeta mediante su ID de proveedor y su ID de modelo. Si ya ninguna entrada lo define (borró el archivo o la entrada tiene un error), el modelo se queda en la biblioteca pero se marca como **Falta la definición**. Está bloqueado: no se ofrece al generar, y una ejecución que lo alcance falla con un error claro antes de enviar nada al proveedor. Restaurar el archivo o corregir la entrada lo desbloquea. Un modelo que necesita un Invoke más reciente se bloquea del mismo modo.
 
+Esto también se aplica a un modelo que añadió por su ID en Invoke 7.0 (mediante la API de instalación) y que ningún archivo de la carpeta define. Para desbloquearlo, descríbalo en un archivo propio, como en [Añadir sus propios modelos y proveedores](#adding-your-own-models-and-providers):
+
+1. Ponga al archivo el nombre del proveedor, por ejemplo `openai-mine.json`, y en `provider_id` indique el proveedor del modelo.
+2. Copie la entrada del modelo más parecido del archivo oficial del proveedor (por ejemplo `openai.json`), para que ajustes como `protocol_profile` y `options` vengan incluidos.
+3. En `provider_model_id` indique el ID de su modelo, y cambie `name` y `description`.
+4. Reinicie Invoke. El modelo instalado queda desbloqueado.
+
+El error de una ejecución fallida indica ambos ID.
+
 ### Los modelos borrados siguen borrados
 
 Invoke añade los modelos de cada proveedor con clave al iniciarse y cada vez que guarda una clave. Un modelo que borra queda anotado, así que no vuelve. Para recuperarlo, instálelo de nuevo desde los modelos iniciales. Al borrar la clave de un proveedor, sus modelos se eliminan sin anotarlos y vuelven cuando vuelve a definir la clave.

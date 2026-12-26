@@ -167,6 +167,15 @@ A file can also define a whole provider, for example a local OpenAI-compatible s
 
 An installed external model is matched to its entry in the folder by its provider ID and model ID. If no entry defines it any more (you deleted the file, or the entry has an error), the model stays in the library but is marked **Definition missing**. It is locked: it is not offered when you generate, and a run that reaches it fails with a clear error before anything is sent to the provider. Restoring the file or fixing the entry unlocks it. A model that needs a newer Invoke is locked the same way.
 
+This also applies to a model you added by its ID in Invoke 7.0 (through the install API) that no file in the folder defines. To unlock it, describe it in a file of your own, as under [Adding your own models and providers](#adding-your-own-models-and-providers):
+
+1. Name the file after the provider, for example `openai-mine.json`, and set `provider_id` to the provider of the model.
+2. Copy the entry of the most similar model from the provider's official file (for example `openai.json`), so that settings such as `protocol_profile` and `options` come with it.
+3. Set `provider_model_id` to the ID of your model, and change its `name` and `description`.
+4. Restart Invoke. The installed model is unlocked.
+
+The error of a failed run names both IDs.
+
 ### Deleted models stay deleted
 
 Invoke adds the models of every provider with a key at startup and whenever you save a key. A model you delete is remembered, so it does not come back. To get it back, install it again from the starter models. Clearing a provider's key removes its models without remembering them, so they return when you set the key again.

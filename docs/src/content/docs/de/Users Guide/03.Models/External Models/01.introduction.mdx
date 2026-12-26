@@ -167,6 +167,15 @@ Eine Datei kann auch einen ganzen Anbieter definieren, zum Beispiel einen lokale
 
 Ein installiertes externes Modell wird über seine Anbieter-ID und Modell-ID seinem Eintrag im Ordner zugeordnet. Definiert es kein Eintrag mehr (Sie haben die Datei gelöscht, oder der Eintrag hat einen Fehler), bleibt das Modell in der Bibliothek, wird aber als **Definition fehlt** markiert. Es ist gesperrt: Es wird beim Generieren nicht angeboten, und ein Lauf, der es erreicht, schlägt mit einer klaren Fehlermeldung fehl, bevor etwas an den Anbieter gesendet wird. Das Wiederherstellen der Datei oder das Beheben des Eintrags entsperrt es. Ein Modell, das ein neueres Invoke braucht, ist genauso gesperrt.
 
+Das gilt auch für ein Modell, das Sie in Invoke 7.0 anhand seiner ID hinzugefügt haben (über die Installations-API) und das keine Datei im Ordner definiert. Um es zu entsperren, beschreiben Sie es in einer eigenen Datei, wie unter [Eigene Modelle und Anbieter hinzufügen](#adding-your-own-models-and-providers):
+
+1. Benennen Sie die Datei nach dem Anbieter, zum Beispiel `openai-mine.json`, und setzen Sie `provider_id` auf den Anbieter des Modells.
+2. Kopieren Sie den Eintrag des ähnlichsten Modells aus der offiziellen Datei des Anbieters (zum Beispiel `openai.json`), damit Einstellungen wie `protocol_profile` und `options` mitkommen.
+3. Setzen Sie `provider_model_id` auf die ID Ihres Modells und passen Sie `name` und `description` an.
+4. Starten Sie Invoke neu. Das installierte Modell ist entsperrt.
+
+Die Fehlermeldung eines fehlgeschlagenen Laufs nennt beide IDs.
+
 ### Gelöschte Modelle bleiben gelöscht
 
 Invoke fügt beim Start und bei jedem Speichern eines Schlüssels die Modelle jedes Anbieters mit Schlüssel hinzu. Ein Modell, das Sie löschen, wird vermerkt und kommt deshalb nicht zurück. Um es zurückzubekommen, installieren Sie es erneut aus den Starter-Modellen. Löschen Sie den Schlüssel eines Anbieters, werden seine Modelle ohne Vermerk entfernt und kehren zurück, sobald Sie den Schlüssel wieder setzen.

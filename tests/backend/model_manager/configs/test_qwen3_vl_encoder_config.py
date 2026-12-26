@@ -622,6 +622,27 @@ class TestQwen3VLEncoderDirectoryConfig:
 
         assert config.type is ModelType.Qwen3VLEncoder
 
+    def test_accepts_shards_that_are_links_to_a_blob_store(self, tmp_path: Path) -> None:
+        # A HuggingFace cache snapshot links every shard to `../../blobs/<hash>`.
+        snapshot = tmp_path / "snapshot"
+        snapshot.mkdir()
+        self._write_config(snapshot / "config.json")
+        blob = tmp_path / "blobs" / "abc123"
+        blob.parent.mkdir()
+        blob.touch()
+        try:
+            (snapshot / "model-00001-of-00001.safetensors").symlink_to(blob)
+        except OSError:
+            pytest.skip("this environment may not create symlinks")
+        (snapshot / "model.safetensors.index.json").write_text(
+            json.dumps({"weight_map": {"language_model.layers.0.weight": "model-00001-of-00001.safetensors"}})
+        )
+        (snapshot / "tokenizer.json").touch()
+
+        config = Qwen3VLEncoder_Qwen3VLEncoder_Config.from_model_on_disk(ModelOnDisk(snapshot), self._fields(snapshot))
+
+        assert config.type is ModelType.Qwen3VLEncoder
+
     @pytest.mark.parametrize("bad_filename", [7, "../outside.safetensors", "/tmp/outside.safetensors"])
     def test_rejects_unsafe_or_non_string_shard_names(self, tmp_path: Path, bad_filename: object) -> None:
         self._write_config(tmp_path / "config.json")

@@ -4,6 +4,9 @@ import base64
 import io
 import json
 import logging
+import threading
+from collections.abc import Iterator
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
@@ -478,3 +481,61 @@ def test_a_base_url_that_breaks_the_rule_is_reported_without_repeating_it(tmp_pa
     assert problem is not None and "secret" not in problem
     assert base_url_problem(config, "good") is None
     assert base_url_problem(config, "unset") is None
+
+
+class _Recorder(BaseHTTPRequestHandler):
+    """Answers as `server.answer(path)` says and records the headers of every request."""
+
+    def do_GET(self) -> None:
+        self.server.seen.append((self.path, dict(self.headers)))
+        status, location = self.server.answer(self.path)
+        self.send_response(status)
+        if location:
+            self.send_header("Location", location)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def do_POST(self) -> None:
+        self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        self.do_GET()
+
+    def log_message(self, *args: Any) -> None:
+        return None
+
+
+@pytest.fixture
+def two_hosts(monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[ThreadingHTTPServer, ThreadingHTTPServer]]:
+    """Two servers on this machine; their ports make them two origins."""
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    servers = [ThreadingHTTPServer(("127.0.0.1", 0), _Recorder) for _ in range(2)]
+    for server in servers:
+        server.seen = []
+        server.answer = lambda path: (200, None)
+        threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
+    yield servers[0], servers[1]
+    for server in servers:
+        server.shutdown()
+        server.server_close()
+
+
+def _url(server: ThreadingHTTPServer) -> str:
+    return f"http://127.0.0.1:{server.server_address[1]}"
+
+
+@pytest.mark.parametrize(("method", "status"), [("get", 302), ("post", 307)])
+def test_fixed_headers_do_not_follow_a_redirect_to_another_host(
+    tmp_path: Path, two_hosts: tuple[ThreadingHTTPServer, ThreadingHTTPServer], method: str, status: int
+) -> None:
+    provider_host, other_host = two_hosts
+    # One redirect within the provider's origin, then one that leaves it.
+    provider_host.answer = lambda path: (status, "/moved" if path == "/start" else f"{_url(other_host)}/end")
+    provider = _provider(tmp_path, base_url=_url(provider_host), extra_headers={"X-Team-Token": "team-secret"})
+    send = getattr(provider, f"_{method}")
+
+    send(f"{_url(provider_host)}/start", timeout=10)
+
+    assert [(path, headers.get("X-Team-Token")) for path, headers in provider_host.seen] == [
+        ("/start", "team-secret"),
+        ("/moved", "team-secret"),
+    ]
+    assert [(path, headers.get("X-Team-Token")) for path, headers in other_host.seen] == [("/end", None)]

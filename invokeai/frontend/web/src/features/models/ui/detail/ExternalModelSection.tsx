@@ -104,7 +104,13 @@ const DEFAULT_FIELDS: readonly { key: OptionalNumberKey; labelKey: string }[] = 
 ];
 
 /** Why the catalog does not define this record as the official file does, or not at all. */
-const ExternalDefinitionNotices = ({ model }: { model: ExternalModelSettingsModel }) => {
+const ExternalDefinitionNotices = ({
+  isProviderMissing,
+  model,
+}: {
+  isProviderMissing: boolean;
+  model: ExternalModelSettingsModel;
+}) => {
   const { t } = useTranslation();
   const notices: { isLock: boolean; text: string }[] = [];
 
@@ -117,7 +123,10 @@ const ExternalDefinitionNotices = ({ model }: { model: ExternalModelSettingsMode
       isLock: true,
       text: model.definition_error
         ? t('models.externalLock.definitionMissingWithError', { error: model.definition_error })
-        : t('models.externalLock.definitionMissingDetail'),
+        : t(`models.externalLock.${isProviderMissing ? 'providerMissingDetail' : 'definitionMissingDetail'}`, {
+            modelId: model.provider_model_id,
+            providerId: model.provider_id,
+          }),
     });
   }
 
@@ -372,7 +381,13 @@ export const ExternalModelSection = ({
         </HStack>
       </HStack>
       {hasModelDraftConflict(saved, draft) ? <DraftConflictNotice /> : null}
-      <ExternalDefinitionNotices model={model} />
+      <ExternalDefinitionNotices
+        // Only a loaded provider list can say a provider is gone; it stays unknown to users the list is refused to.
+        isProviderMissing={
+          providerConfigs !== null && !providerConfigs.some((config) => config.provider_id === model.provider_id)
+        }
+        model={model}
+      />
       {starters === null ? (
         <Panel gap="2" p="2.5" tone="surface">
           {/* The status region stays mounted so a retry's "loading" is announced as a change; the alert mounts afresh

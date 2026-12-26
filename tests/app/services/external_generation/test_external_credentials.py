@@ -1,4 +1,7 @@
+import errno
 import os
+import re
+import traceback
 from argparse import Namespace
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -8,6 +11,7 @@ import yaml
 
 from invokeai.app.services.config.config_default import InvokeAIAppConfig, get_config
 from invokeai.app.services.config.external_api_keys import ExternalProviderCredentials, read_env_credentials
+from invokeai.app.services.external_generation import credentials
 from invokeai.app.services.external_generation.credentials import UNCHANGED, get_credentials, save_credentials
 from invokeai.frontend.cli.arg_parser import InvokeAIArgs
 
@@ -239,3 +243,186 @@ def test_an_external_providers_entry_in_invokeai_yaml_is_the_lowest_layer_and_mo
         "seedream": {"api_key": "s", "base_url": None},
     }
     assert "external_providers" not in (tmp_path / "root" / "invokeai.yaml").read_text()
+
+
+# Every credential setting of earlier releases, read from the config model itself: a setting that is added there and
+# not migrated fails the tests below.
+_EARLIER_FIELDS = sorted(
+    name for name in InvokeAIAppConfig.model_fields if re.fullmatch(r"external_.+_(api_key|base_url)", name)
+)
+
+
+@pytest.mark.parametrize("file", ["api_keys_yaml", "invokeai_yaml"])
+def test_every_earlier_credential_setting_survives_the_first_save(load_config: ConfigLoader, file: str) -> None:
+    old = {name: f"https://{name.replace('_', '-')}.test" for name in _EARLIER_FIELDS}
+    config = load_config(**{file: old})
+
+    save_credentials(config, "a-provider-of-my-own", api_key="new")
+
+    reloaded = load_config()
+    migrated = {}
+    for name in _EARLIER_FIELDS:
+        provider, kind = re.fullmatch(r"external_(.+)_(api_key|base_url)", name).groups()
+        migrated[name] = getattr(get_credentials(reloaded, provider), kind)
+    assert migrated == old
+
+
+@pytest.mark.parametrize("source", ["api_keys_yaml", "invokeai_yaml", "env"])
+def test_a_minimax_key_and_base_url_of_an_earlier_release_are_read_and_survive_a_save(
+    load_config: ConfigLoader, source: str
+) -> None:
+    old = {"external_minimax_api_key": "mm", "external_minimax_base_url": "https://minimax.test"}
+    values = {
+        "env": {f"INVOKEAI_{name.upper()}": value for name, value in old.items()},
+        "api_keys_yaml": old,
+        "invokeai_yaml": old,
+    }
+    expected = ExternalProviderCredentials(api_key="mm", base_url="https://minimax.test")
+
+    config = load_config(**{source: values[source]})
+
+    assert get_credentials(config, "minimax") == expected
+    # Settled with the other providers, not only reachable through the earlier fields.
+    assert config.external_providers["minimax"] == expected
+
+    save_credentials(config, "gemini", api_key="g")
+
+    assert get_credentials(load_config(), "minimax") == expected
+
+
+def test_keys_in_the_earlier_fields_are_settled_into_external_providers(load_config: ConfigLoader) -> None:
+    config = load_config(api_keys_yaml={"external_gemini_api_key": "g", "external_openai_api_key": "o"})
+
+    assert {provider: entry.api_key for provider, entry in config.external_providers.items()} == {
+        "gemini": "g",
+        "openai": "o",
+    }
+
+
+_FAKE_KEY = "sk-FAKE0123456789"
+# Named, so that the source lines of a traceback do not show the digits.
+_FAKE_NUMBER = 8675309
+_MALFORMED = [
+    {"external_providers": {"gemini": _FAKE_KEY}},
+    {"external_providers": _FAKE_KEY},
+    {"external_providers": {"gemini": {"api_key": [_FAKE_KEY]}}},
+    {"external_gemini_api_key": [_FAKE_KEY]},
+    # A mistyped setting name, which the config refuses as unknown.
+    {"external_gemni_api_key": _FAKE_KEY},
+]
+
+
+def _everything_reported(raised: pytest.ExceptionInfo[BaseException], caplog: pytest.LogCaptureFixture) -> str:
+    """The message, the traceback with its causes, and the log."""
+    return "".join(traceback.format_exception(raised.value)) + caplog.text
+
+
+@pytest.mark.parametrize("settings", _MALFORMED)
+def test_a_malformed_credential_in_invokeai_yaml_is_not_repeated_in_the_error(
+    load_config: ConfigLoader, caplog: pytest.LogCaptureFixture, settings: dict
+) -> None:
+    with pytest.raises(RuntimeError, match="Failed to load") as raised:
+        load_config(invokeai_yaml=settings)
+
+    assert "external_" in str(raised.value)
+    assert _FAKE_KEY not in _everything_reported(raised, caplog)
+
+
+def test_a_numeric_key_is_not_repeated_in_the_error(
+    load_config: ConfigLoader, caplog: pytest.LogCaptureFixture
+) -> None:
+    with pytest.raises(RuntimeError) as raised:
+        load_config(invokeai_yaml={"external_providers": {"gemini": {"api_key": _FAKE_NUMBER}}})
+
+    assert str(_FAKE_NUMBER) not in _everything_reported(raised, caplog)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        f'{{"gemini": "{_FAKE_KEY}"}}',
+        f'"{_FAKE_KEY}"',
+        f'{{"gemini": {{"api_key": ["{_FAKE_KEY}"]}}}}',
+        f"{{not json {_FAKE_KEY}",
+    ],
+)
+def test_a_malformed_credential_in_the_environment_is_not_repeated_in_the_error(
+    load_config: ConfigLoader, caplog: pytest.LogCaptureFixture, value: str
+) -> None:
+    with pytest.raises(ValueError) as raised:
+        load_config(env={"INVOKEAI_EXTERNAL_PROVIDERS": value})
+
+    assert "external_providers" in str(raised.value)
+    assert _FAKE_KEY not in _everything_reported(raised, caplog)
+
+
+@pytest.mark.parametrize("file", ["api_keys_yaml", "invokeai_yaml"])
+def test_a_provider_entry_with_nothing_under_it_is_ignored(load_config: ConfigLoader, file: str) -> None:
+    config = load_config(**{file: {"external_providers": {"gemini": None, "openai": {"api_key": "k"}}}})
+
+    assert get_credentials(config, "gemini").is_empty()
+    assert get_credentials(config, "openai").api_key == "k"
+
+
+def test_an_external_providers_setting_with_nothing_under_it_does_not_stop_startup(load_config: ConfigLoader) -> None:
+    assert load_config(invokeai_yaml={"external_providers": None}).external_providers == {}
+
+
+def _behave_like_a_mount_point(monkeypatch: pytest.MonkeyPatch, path: Path) -> None:
+    """Linux refuses to rename over, or unlink, a file that is a mount point (a Docker bind mount of the file)."""
+    replace, unlink = os.replace, Path.unlink
+
+    def busy_replace(source: str, target: str) -> None:
+        if Path(target) == path:
+            raise OSError(errno.EBUSY, "Device or resource busy")
+        replace(source, target)
+
+    def busy_unlink(self: Path, missing_ok: bool = False) -> None:
+        if self == path:
+            raise OSError(errno.EBUSY, "Device or resource busy")
+        unlink(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(os, "replace", busy_replace)
+    monkeypatch.setattr(Path, "unlink", busy_unlink)
+
+
+def test_a_bind_mounted_keys_file_is_written_in_place(
+    load_config: ConfigLoader, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = load_config(api_keys_yaml={"external_providers": {"gemini": {"api_key": "old"}}})
+    path = config.api_keys_file_path
+    _behave_like_a_mount_point(monkeypatch, path)
+
+    save_credentials(config, "gemini", api_key="new")
+
+    assert yaml.safe_load(path.read_text())["external_providers"]["gemini"]["api_key"] == "new"
+    assert list(path.parent.glob("*.tmp")) == []
+
+    save_credentials(config, "gemini", api_key=None)
+
+    assert path.read_text() == ""
+    assert get_credentials(load_config(), "gemini").api_key is None
+
+
+def test_a_failed_write_to_a_bind_mounted_keys_file_keeps_the_complete_copy(
+    load_config: ConfigLoader, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = load_config(api_keys_yaml={"external_providers": {"gemini": {"api_key": "old"}}})
+    path = config.api_keys_file_path
+    _behave_like_a_mount_point(monkeypatch, path)
+
+    def disk_full(target: Path, content: str) -> None:
+        target.write_text("")  # truncated before the write failed
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(credentials, "_write_in_place", disk_full)
+
+    with pytest.raises(OSError) as raised:
+        save_credentials(config, "openai", api_key="new")
+
+    [kept] = path.parent.glob("*.tmp")
+    assert str(kept) in str(raised.value)
+    assert yaml.safe_load(kept.read_text())["external_providers"] == {
+        "gemini": {"api_key": "old", "base_url": None},
+        "openai": {"api_key": "new", "base_url": None},
+    }

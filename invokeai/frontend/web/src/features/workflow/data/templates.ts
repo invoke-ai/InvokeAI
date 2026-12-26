@@ -197,6 +197,22 @@ const getEnumValues = (property: JsonObject): unknown[] | null => {
   return null;
 };
 
+/** The property's enum choices, or `[]` when they are not all plain scalars; null when it is no enum. */
+const getScalarEnumOptions = (property: JsonObject): unknown[] | null => {
+  const enumValues = getEnumValues(property);
+
+  if (!enumValues) {
+    return null;
+  }
+
+  return enumValues.every(
+    (value) =>
+      typeof value === 'string' || (typeof value === 'number' && Number.isFinite(value)) || typeof value === 'boolean'
+  )
+    ? enumValues
+    : [];
+};
+
 const getDefaultValueForType = (type: FieldType, options: unknown[] | null): unknown => {
   if (type.cardinality === 'COLLECTION') {
     return undefined;
@@ -240,20 +256,10 @@ const buildInputTemplate = (
   type: FieldType,
   fieldKind: FieldInputTemplate['fieldKind']
 ): FieldInputTemplate => {
-  const enumValues = getEnumValues(property);
   const arraySchema = type.cardinality === 'COLLECTION' ? getArraySchema(property) : null;
   // pydantic places a list's item constraints on `items`; scalar constraints stay on the property.
   const constraints = arraySchema && isJsonObject(arraySchema.items) ? arraySchema.items : property;
-  const options = enumValues
-    ? enumValues.every(
-        (value) =>
-          typeof value === 'string' ||
-          (typeof value === 'number' && Number.isFinite(value)) ||
-          typeof value === 'boolean'
-      )
-      ? enumValues
-      : []
-    : null;
+  const options = getScalarEnumOptions(property);
   const input = property.input === 'connection' || property.input === 'direct' ? property.input : 'any';
   const uiChoiceLabels = isJsonObject(property.ui_choice_labels)
     ? Object.fromEntries(
@@ -399,9 +405,12 @@ const parseInvocationSchema = (schema: JsonObject, schemas: JsonObject): Invocat
       fieldType.batch = true;
     }
 
+    const outputOptions = getScalarEnumOptions(rawProperty);
+
     outputs[name] = {
       description: typeof rawProperty.description === 'string' ? rawProperty.description : '',
       name,
+      ...(outputOptions ? { options: outputOptions } : {}),
       outputScope:
         rawProperty.output_scope === 'iteration' || rawProperty.output_scope === 'final'
           ? rawProperty.output_scope

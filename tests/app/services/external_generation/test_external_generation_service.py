@@ -1,6 +1,7 @@
 import dataclasses
 import json
 import logging
+import re
 from fractions import Fraction
 from pathlib import Path
 
@@ -14,7 +15,11 @@ from invokeai.app.services.external_generation.errors import (
     ExternalProviderNotConfiguredError,
     ExternalProviderNotFoundError,
 )
-from invokeai.app.services.external_generation.external_catalog import ExternalCatalog
+from invokeai.app.services.external_generation.external_catalog import BUNDLED_CATALOG_DIR, ExternalCatalog
+from invokeai.app.services.external_generation.external_catalog_folder import (
+    load_external_catalog,
+    restore_official_file,
+)
 from invokeai.app.services.external_generation.external_generation_base import ExternalProvider
 from invokeai.app.services.external_generation.external_generation_common import (
     ExternalGeneratedImage,
@@ -497,6 +502,70 @@ def test_a_model_whose_catalog_entry_failed_to_load_names_the_error(tmp_path: Pa
         service.generate(_build_request(model=_build_model(ExternalModelCapabilities(modes=["txt2img"]))))
 
     assert provider.last_request is None
+
+
+def _refusal(service: ExternalGenerationService, model: ExternalApiModelConfig) -> str:
+    with pytest.raises(ExternalModelDefinitionMissingError) as raised:
+        service.generate(_build_request(model=model))
+    return str(raised.value)
+
+
+def test_following_the_advice_for_a_missing_definition_unlocks_the_model(tmp_path: Path) -> None:
+    app_config = InvokeAIAppConfig()
+    app_config._root = tmp_path
+    logger = logging.getLogger("test")
+    result = ExternalGenerationResult(images=[ExternalGeneratedImage(image=_make_image())])
+    provider = DummyProvider("openai", configured=True, result=result)
+    service = ExternalGenerationService({"openai": provider}, logger, catalog=load_external_catalog(app_config, logger))
+    model = _build_model(ExternalModelCapabilities(modes=["txt2img"]))
+    model = model.model_copy(update={"provider_model_id": "my-own-model"})
+
+    message = _refusal(service, model)
+
+    assert "#models-that-lose-their-definition" in message
+    # Everything below comes from the message: which IDs, what kind of file, which folder.
+    model_id, provider_id = re.search(r"provider_model_id '([^']+)' for provider '([^']+)'", message).groups()
+    kind, folder = re.search(r"to a (\w+) file of your own in the (\w+) folder", message).groups()
+    assert "copying the nearest entry of the provider's official file" in message
+    official = json.loads((BUNDLED_CATALOG_DIR / f"{provider_id}.json").read_text(encoding="utf-8"))
+    nearest = next(entry for entry in official["models"] if entry["provider_model_id"] == "gpt-image-1")
+    document = {
+        "schema_version": 1,
+        "provider_id": provider_id,
+        "models": [{**nearest, "provider_model_id": model_id, "name": "Mine"}],
+    }
+    (tmp_path / folder / f"mine.{kind.lower()}").write_text(json.dumps(document), encoding="utf-8")
+    service.reload(load_external_catalog(app_config, logger), {"openai": provider})
+
+    assert service.generate(_build_request(model=model)).images == result.images
+    # The copied entry brings the request format of its model along.
+    assert provider.last_request is not None
+    assert provider.last_request.protocol_profile == OpenAIImagesProfile(api_family="gpt_image")
+
+
+def test_following_the_advice_for_a_deleted_provider_file_unlocks_the_model(tmp_path: Path) -> None:
+    app_config = InvokeAIAppConfig()
+    app_config._root = tmp_path
+    logger = logging.getLogger("test")
+    result = ExternalGenerationResult(images=[ExternalGeneratedImage(image=_make_image())])
+    provider = DummyProvider("openai", configured=True, result=result)
+    load_external_catalog(app_config, logger)
+    (app_config.external_models_path / "openai.json").unlink()
+    service = ExternalGenerationService({}, logger, catalog=load_external_catalog(app_config, logger))
+    model = _build_model(ExternalModelCapabilities(modes=["txt2img"]))
+
+    message = _refusal(service, model)
+
+    # An entry for the model alone would not load without its provider.
+    assert "Add an entry" not in message
+    assert "provider 'openai' is not in the catalog" in message
+    assert "Restore that provider's file" in message
+    restore_official_file(
+        BUNDLED_CATALOG_DIR, app_config.external_models_path, "openai.json", logger, expected_sha256=None
+    )
+    service.reload(load_external_catalog(app_config, logger), {"openai": provider})
+
+    assert service.generate(_build_request(model=model)).images == result.images
 
 
 def test_catalog_capabilities_win_over_a_stale_stored_record() -> None:

@@ -159,7 +159,7 @@ def bundled_providers(bundled_dir: Path) -> dict[str, str]:
     providers: dict[str, str] = {}
     for name, path in bundled_files(bundled_dir).items():
         try:
-            provider_id = json.loads(path.read_text(encoding="utf-8"))["provider"]["id"]
+            provider_id = json.loads(path.read_text(encoding="utf-8-sig"))["provider"]["id"]
         except (OSError, ValueError, KeyError, TypeError):
             continue
         if isinstance(provider_id, str):
@@ -172,7 +172,7 @@ def _read_manifest(folder: Path, logger: Logger) -> dict[str, _ManifestEntry] | 
     next replaces it). Raises `ManifestUnreadable` when it exists but cannot be read."""
     path = folder / MANIFEST_NAME
     try:
-        text = path.read_text(encoding="utf-8")
+        text = path.read_text(encoding="utf-8-sig")
     except FileNotFoundError:
         return None
     except UnicodeDecodeError as exc:
