@@ -336,7 +336,7 @@ const WorkflowSeedInput = ({
 
 const SWITCH_CHECKED_PROPS = { bg: 'accent.solid' };
 
-const BooleanInput = ({ id, invalid, onChange, template, value }: WorkflowFieldInputProps) => {
+const BooleanInput = ({ disabled, id, invalid, onChange, template, value }: WorkflowFieldInputProps) => {
   const onCheckedChange = useCallback((event: { checked: boolean }) => onChange(event.checked), [onChange]);
   // Through zag's id map: the root is a `<label for>` at zag's hidden input, so an element `id` makes the switch inert.
   const switchIds = useMemo(() => (id ? { hiddenInput: `${id}-switch-input` } : undefined), [id]);
@@ -345,6 +345,7 @@ const BooleanInput = ({ id, invalid, onChange, template, value }: WorkflowFieldI
     <Switch.Root
       checked={value === true}
       className="nodrag"
+      disabled={disabled}
       ids={switchIds}
       invalid={invalid}
       onCheckedChange={onCheckedChange}

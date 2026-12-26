@@ -280,9 +280,9 @@ export const buildLayerWorkflowGraph = (options: BuildLayerWorkflowGraphOptions)
     throw new Error('Workflow compilation did not produce a backend graph.');
   }
 
-  for (const graphNode of Object.values(graph.nodes)) {
-    graphNode.is_intermediate = true;
-  }
+  // The run keeps nothing in the Gallery: the server runs every node of this graph, and of every workflow it calls,
+  // as intermediate, whatever a node's own flag or an edge into `is_intermediate` says.
+  graph.intermediate_only = true;
 
   if (isConnectionOnly) {
     const sourceNodeId = allocateNodeId(graph, SOURCE_NODE_ID);

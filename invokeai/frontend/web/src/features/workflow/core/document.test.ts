@@ -439,3 +439,73 @@ describe('node updates', () => {
     expect(value('off-grid')).toBe('124');
   });
 });
+
+describe('node settings in the form', () => {
+  const findElement = (doc: ProjectGraphState, nodeId: string, fieldName: string) =>
+    Object.values(doc.form.elements).find(
+      (element) =>
+        element.type === 'node-field' &&
+        element.data.fieldIdentifier.nodeId === nodeId &&
+        element.data.fieldIdentifier.fieldName === fieldName
+    );
+
+  it('join the form by field name, carry their label on the element, and go with their node', () => {
+    const { doc, nodeBId } = createDocWithNodes();
+    let next = projectGraphReducer(doc, {
+      fieldIdentifier: { fieldName: 'use_cache', nodeId: nodeBId },
+      type: 'exposeField',
+    });
+    const element = findElement(next, nodeBId, 'use_cache');
+
+    expect(element?.type).toBe('node-field');
+    expect(isFieldExposed(next.form, { fieldName: 'use_cache', nodeId: nodeBId })).toBe(true);
+
+    next = projectGraphReducer(next, { elementId: element!.id, label: 'Reuse results', type: 'setNodeFieldLabel' });
+    expect(findElement(next, nodeBId, 'use_cache')).toMatchObject({ data: { label: 'Reuse results' } });
+
+    next = projectGraphReducer(next, { elementId: element!.id, label: '', type: 'setNodeFieldLabel' });
+    expect(findElement(next, nodeBId, 'use_cache')).not.toHaveProperty('data.label');
+
+    next = projectGraphReducer(next, { nodeIds: [nodeBId], type: 'removeNodes' });
+    expect(findElement(next, nodeBId, 'use_cache')).toBeUndefined();
+    expect(getProjectGraphUndoEntry({ elementId: 'e', label: 'x', type: 'setNodeFieldLabel' })).toEqual({
+      label: 'Rename workflow form field',
+      mergeKey: 'setNodeFieldLabel:e',
+    });
+  });
+
+  it('stay in the form, with their edges, when the node is updated to a newer template', () => {
+    const node: WorkflowInvocationNode = { ...buildInvocationNode(template, { x: 0, y: 0 }), id: 'add-1' };
+    const source: WorkflowInvocationNode = {
+      ...buildInvocationNode({ ...template, type: 'src' }, { x: 0, y: 0 }),
+      id: 'src',
+    };
+    let doc: ProjectGraphState = {
+      ...createProjectGraph('update-settings'),
+      edges: [
+        {
+          id: 'e-cache',
+          source: 'src',
+          sourceHandle: 'value',
+          target: 'add-1',
+          targetHandle: 'use_cache',
+          type: 'default',
+        },
+      ],
+      nodes: [source, { ...node, data: { ...node.data, version: '1.0.0' } }],
+    };
+
+    doc = projectGraphReducer(doc, {
+      fieldIdentifier: { fieldName: 'use_cache', nodeId: 'add-1' },
+      type: 'exposeField',
+    });
+
+    const update = updateWorkflowNodes(doc, { add: { ...template, version: '1.1.0' } });
+
+    expect(update.updatedNodeIds).toEqual(['add-1']);
+    expect(update.droppedEdgeIds).toEqual([]);
+    expect(update.droppedFormElementIds).toEqual([]);
+    expect(update.document.edges.map((edge) => edge.id)).toEqual(['e-cache']);
+    expect(isFieldExposed(update.document.form, { fieldName: 'use_cache', nodeId: 'add-1' })).toBe(true);
+  });
+});

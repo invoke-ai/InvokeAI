@@ -123,6 +123,19 @@ describe('Call Saved Workflow dynamic fields', () => {
     expect(fields[0]?.fieldTemplate.input).toBe('any');
   });
 
+  it('leaves the node settings in the child form out of the dynamic inputs', () => {
+    let child = buildChildWorkflow();
+
+    for (const fieldName of ['use_cache', 'is_intermediate']) {
+      child = projectGraphReducer(child, { fieldIdentifier: { fieldName, nodeId: 'node-1' }, type: 'exposeField' });
+    }
+
+    expect(getSavedWorkflowDynamicFields(child, templates).map((item) => item.fieldName)).toEqual([
+      dynamicFieldName('a'),
+      dynamicFieldName('b'),
+    ]);
+  });
+
   it('uses the child description after clearing a parent description', () => {
     const child = projectGraphReducer(buildChildWorkflow(), {
       description: '',

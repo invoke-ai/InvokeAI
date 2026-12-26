@@ -51,9 +51,11 @@ Cuando el workflow no puede ejecutarse, al pasar el cursor por **Invoke** o hace
 
 Solo los nodos que tienen marcada la casilla **Save to Gallery**, en la parte inferior de los nodos que producen imágenes, envían sus imágenes a la galería. Las imágenes de los demás nodos son resultados intermedios que se usan y después se descartan. Los nodos nuevos empiezan con **Save to Gallery** desactivado, así que márcalo en el nodo que crea tu imagen final.
 
-El campo **Board** de un nodo de imagen elige adónde van sus imágenes guardadas. **Auto**, el valor predeterminado, usa el destino de la galería, el tablero indicado en **Saving to** (consulta [Elegir adónde van los nuevos archivos](/users-guide/gallery/introduction/#choosing-where-new-media-goes)). **None** guarda en Uncategorized, y también puedes elegir un tablero concreto. Las imágenes de los nodos que no tienen campo Board van a Uncategorized.
+El campo **Board** de un nodo de imagen elige adónde van sus imágenes guardadas. **Auto**, el valor predeterminado, usa el destino de la galería, el tablero indicado en **Saving to** (consulta [Elegir adónde van los nuevos archivos](/users-guide/gallery/introduction/#choosing-where-new-media-goes)). **None** guarda en Uncategorized, y también puedes elegir un tablero concreto. Un nodo que exige un tablero no puede guardar en Uncategorized: elige un tablero, o usa **Auto** mientras **Saving to** indique uno. Las imágenes de los nodos que no tienen campo Board van a Uncategorized.
 
 A su lado, **Use cache** permite a InvokeAI reutilizar el resultado anterior de un nodo cuando sus entradas no han cambiado, lo que acelera las ejecuciones repetidas. En una instalación multiusuario, solo los administradores ven esta opción.
+
+Ambas opciones son filas como cualquier otra entrada. Apunta a una y haz clic en **+** para añadirla al formulario del workflow, o conecta una salida booleana al punto de su borde izquierdo para que decida otro nodo. Una opción conectada no tiene casilla. **Save to Gallery** se guarda al revés, como *intermediate*: un **true** conectado mantiene la imagen *fuera* de la galería, y la fila lo indica. En una instalación multiusuario, solo los administradores pueden conectar **Use cache** o verla en el formulario; una conexión existente se conserva.
 
 ### Tus workflows
 

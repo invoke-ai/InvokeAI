@@ -756,6 +756,8 @@
           "source:src/features/workflow/core/formFieldSettings.ts",
           "source:src/features/workflow/core/graphIndex.ts",
           "source:src/features/workflow/core/inputTemplates.ts",
+          "source:src/features/workflow/core/nodeSettings.ts",
+          "source:src/features/workflow/core/nodeTypes.ts",
           "source:src/features/workflow/core/readinessIssues.ts",
           "source:src/features/workflow/core/types.ts",
           "source:src/features/workflow/core/validation.ts",

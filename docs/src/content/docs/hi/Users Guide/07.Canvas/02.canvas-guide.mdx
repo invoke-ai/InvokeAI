@@ -171,7 +171,7 @@ Properties में filter और उसकी सेटिंग्स चु�
 * **Workflow image output** — वह node जिसकी इमेज परिणाम है।
 * **Destination** — **Canvas staging**, **Replace layer**, **Copy as raster layer**, या **Gallery**।
 
-फिर **Run** पर क्लिक करें। अगर workflow में ऐसा इमेज input और output नहीं है जिसे यह जोड़ सके, तो dialog यह बताता है। Layer enabled, unlocked और गैर-खाली होनी चाहिए।
+फिर **Run** पर क्लिक करें। अगर workflow में ऐसा इमेज input और output नहीं है जिसे यह जोड़ सके, तो dialog यह बताता है। Layer enabled, unlocked और गैर-खाली होनी चाहिए। केवल परिणाम ही destination तक पहुँचता है: इस run की कोई और इमेज Gallery में नहीं जाती, उस node की भी नहीं जिस पर **Save to Gallery** चेक है, और न ही उस saved workflow की जिसे यह call करता है। ऐसे run की किसी इमेज का workflow **Load workflow** से खोलने पर हर node पर **Save to Gallery** बंद रहता है; जिन saved workflows को यह call करता है, वे अपनी setting रखते हैं।
 
 ## Staging area
 

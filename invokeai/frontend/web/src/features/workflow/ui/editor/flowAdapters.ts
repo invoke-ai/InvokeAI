@@ -15,7 +15,6 @@ import type {
 import type { Edge as FlowEdge, Node as FlowNode } from '@xyflow/react';
 import type { CSSProperties } from 'react';
 
-import { isExecutableInvocationType } from '@features/workflow/graph';
 import { LOOP_LINKAGE_STROKE } from '@features/workflow/ui/loopLinkage';
 import {
   CONNECTOR_INPUT_HANDLE,
@@ -43,6 +42,8 @@ export type InvocationFlowNode = FlowNode<
     documentNode: WorkflowInvocationNode;
     connectedSourceHandles: string[];
     connectedTargetHandles: readonly string[];
+    /** Every input a stored edge targets, even one the compiler resolves to nothing: those handles stay mounted. */
+    edgedTargetHandles: readonly string[];
     exposedFieldNames: string[];
     /** Null without a template. */
     fieldStates: WorkflowNodeFieldStates | null;
@@ -71,9 +72,7 @@ const sameNames = (a: readonly string[], b: readonly string[]): boolean =>
   a.length === b.length && a.every((name, i) => name === b[i]);
 
 export interface InvocationNodeTemplateView {
-  hasImageOutput: boolean;
   inputTemplates: FieldInputTemplate[];
-  isExecutable: boolean;
   outputTemplates: FieldOutputTemplate[];
   template: InvocationTemplate;
 }
@@ -81,16 +80,11 @@ export interface InvocationNodeTemplateView {
 const sortByUiOrder = <T extends { uiOrder?: number | null }>(templates: T[]): T[] =>
   [...templates].sort((a, b) => (a.uiOrder ?? Number.MAX_SAFE_INTEGER) - (b.uiOrder ?? Number.MAX_SAFE_INTEGER));
 
-const hasImageOutput = (template: InvocationTemplate): boolean =>
-  template.type !== 'image' && Object.values(template.outputs).some((output) => output.type.name === 'ImageField');
-
 const createInvocationNodeTemplateView = (
   template: InvocationTemplate,
   inputs: FieldInputTemplate[] = Object.values(template.inputs)
 ): InvocationNodeTemplateView => ({
-  hasImageOutput: hasImageOutput(template),
   inputTemplates: sortByUiOrder(inputs.filter((input) => !input.uiHidden)),
-  isExecutable: isExecutableInvocationType(template.type),
   outputTemplates: Object.values(template.outputs),
   template,
 });
@@ -175,6 +169,30 @@ const getConnectedSourceHandlesByNode = (document: ProjectGraphState): Map<strin
   return byNode;
 };
 
+const getEdgedTargetHandlesByNode = (document: ProjectGraphState): Map<string, string[]> => {
+  const byNode = new Map<string, string[]>();
+
+  for (const edge of document.edges) {
+    if (!edge.targetHandle) {
+      continue;
+    }
+
+    const names = byNode.get(edge.target);
+
+    if (!names) {
+      byNode.set(edge.target, [edge.targetHandle]);
+    } else if (!names.includes(edge.targetHandle)) {
+      names.push(edge.targetHandle);
+    }
+  }
+
+  for (const names of byNode.values()) {
+    names.sort();
+  }
+
+  return byNode;
+};
+
 const getExposedFieldsByNode = (document: ProjectGraphState): Map<string, string[]> => {
   const byNode = new Map<string, string[]>();
 
@@ -216,6 +234,7 @@ export const toFlowNodes = (
   const previousById = new Map(previousNodes.map((node) => [node.id, node]));
   const judgement = judgeWorkflowFields(document, templates ?? NO_TEMPLATES, { hasAutoBoard });
   const connectedSourcesByNode = getConnectedSourceHandlesByNode(document);
+  const edgedHandlesByNode = getEdgedTargetHandlesByNode(document);
   const exposedByNode = getExposedFieldsByNode(document);
   const templateViews = getInvocationNodeTemplateViews(templates);
 
@@ -228,6 +247,7 @@ export const toFlowNodes = (
     if (documentNode.type === 'invocation') {
       const connectedSourceHandles = connectedSourcesByNode.get(documentNode.id) ?? EMPTY_NAMES;
       const connectedTargetHandles = judgement.connectedInputs.get(documentNode.id) ?? EMPTY_NAMES;
+      const edgedTargetHandles = edgedHandlesByNode.get(documentNode.id) ?? EMPTY_NAMES;
       const exposedFieldNames = exposedByNode.get(documentNode.id) ?? EMPTY_NAMES;
       const baseTemplate = templateViews.get(documentNode.data.type);
       const template = baseTemplate ? getInvocationNodeTemplateView(baseTemplate, documentNode) : null;
@@ -243,6 +263,7 @@ export const toFlowNodes = (
         previous.data.templateStatus === templateStatus &&
         sameNames(previous.data.connectedSourceHandles, connectedSourceHandles) &&
         sameNames(previous.data.connectedTargetHandles, connectedTargetHandles) &&
+        sameNames(previous.data.edgedTargetHandles, edgedTargetHandles) &&
         sameNames(previous.data.exposedFieldNames, exposedFieldNames)
       ) {
         return previous;
@@ -254,6 +275,7 @@ export const toFlowNodes = (
           connectedSourceHandles,
           connectedTargetHandles,
           documentNode,
+          edgedTargetHandles,
           exposedFieldNames,
           fieldStates,
           isCompact,

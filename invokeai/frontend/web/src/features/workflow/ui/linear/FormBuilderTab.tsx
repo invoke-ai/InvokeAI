@@ -26,6 +26,7 @@ import {
   type DragMoveEvent,
   type DragStartEvent,
 } from '@dnd-kit/core';
+import { isInvocationNode } from '@features/workflow/contracts';
 import { isSeedInputField } from '@features/workflow/graph';
 import { useInvocationTemplatesSelector, type InvocationTemplatesSnapshot } from '@features/workflow/react';
 import { requestNodeSelection, workflowSelectionStore } from '@features/workflow/ui/editor/selectionStore';
@@ -36,7 +37,9 @@ import { useWorkflowHostCommands, useWorkflowProjectSelector } from '@features/w
 import {
   getFormChildren,
   isNamedAutoBoard,
+  isNodeSettingName,
   isShuffleableField,
+  nodeOffersSetting,
   judgeWorkflowFields,
   type WorkflowFieldContext,
 } from '@features/workflow/utility';
@@ -435,33 +438,37 @@ const BuilderElementBase = ({
                   <Icon as={CrosshairIcon} boxSize="3" />
                 </IconButton>
               </Tooltip>
-              <FieldDescriptionAction element={element} projectGraph={projectGraph} />
-              <NodeFieldSettingsPopover element={element} projectGraph={projectGraph} />
-              <ShuffleToggleAction element={element} projectGraph={projectGraph} />
-              <Tooltip
-                content={
-                  element.data.showDescription
-                    ? t('widgets.workflow.formBuilder.hideDescription')
-                    : t('widgets.workflow.formBuilder.showDescription')
-                }
-              >
-                <IconButton
-                  aria-label={t('widgets.workflow.formBuilder.showDescription')}
-                  aria-pressed={element.data.showDescription}
-                  color={element.data.showDescription ? 'accent.solid' : undefined}
-                  size="sm"
-                  variant="ghost"
-                  onClick={() =>
-                    editGraph({
-                      elementId: element.id,
-                      showDescription: !element.data.showDescription,
-                      type: 'setNodeFieldShowDescription',
-                    })
-                  }
-                >
-                  <Icon as={InfoIcon} boxSize="3" />
-                </IconButton>
-              </Tooltip>
+              {isNodeSettingName(element.data.fieldIdentifier.fieldName) ? null : (
+                <>
+                  <FieldDescriptionAction element={element} projectGraph={projectGraph} />
+                  <NodeFieldSettingsPopover element={element} projectGraph={projectGraph} />
+                  <ShuffleToggleAction element={element} projectGraph={projectGraph} />
+                  <Tooltip
+                    content={
+                      element.data.showDescription
+                        ? t('widgets.workflow.formBuilder.hideDescription')
+                        : t('widgets.workflow.formBuilder.showDescription')
+                    }
+                  >
+                    <IconButton
+                      aria-label={t('widgets.workflow.formBuilder.showDescription')}
+                      aria-pressed={element.data.showDescription}
+                      color={element.data.showDescription ? 'accent.solid' : undefined}
+                      size="sm"
+                      variant="ghost"
+                      onClick={() =>
+                        editGraph({
+                          elementId: element.id,
+                          showDescription: !element.data.showDescription,
+                          type: 'setNodeFieldShowDescription',
+                        })
+                      }
+                    >
+                      <Icon as={InfoIcon} boxSize="3" />
+                    </IconButton>
+                  </Tooltip>
+                </>
+              )}
             </>
           }
           isHovered={isHovered}
@@ -581,6 +588,18 @@ export const getInvalidNodeFieldElementIds = (
     }
 
     const { fieldName, nodeId } = element.data.fieldIdentifier;
+
+    // A node setting is never judged; its card is invalid only once the node no longer offers it.
+    if (isNodeSettingName(fieldName)) {
+      const node = projectGraph.nodes.find((candidate) => candidate.id === nodeId);
+
+      if (!node || !isInvocationNode(node) || !nodeOffersSetting(templates[node.data.type], fieldName)) {
+        invalidElementIds.add(element.id);
+      }
+
+      continue;
+    }
+
     const state = judgement.nodes.get(nodeId)?.fields.get(fieldName);
 
     if (!state || state.issue !== null) {

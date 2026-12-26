@@ -1,3 +1,5 @@
+import pytest
+
 from tests.app.services import workflow_call_test_utils as workflow_call_tests
 
 
@@ -31,3 +33,12 @@ def test_run_supports_generator_backed_image_batched_child_workflow(monkeypatch)
 
 def test_run_rejects_non_generator_connected_batched_child_workflow(monkeypatch) -> None:
     workflow_call_tests.test_run_rejects_non_generator_connected_batched_child_workflow(monkeypatch)
+
+
+@pytest.mark.parametrize(("intermediate_only", "expected"), [(True, True), (False, False)])
+def test_run_batched_child_workflow_inherits_the_intermediate_only_rule(
+    monkeypatch, intermediate_only, expected
+) -> None:
+    workflow_call_tests.test_run_batched_child_workflow_inherits_the_intermediate_only_rule(
+        monkeypatch, intermediate_only, expected
+    )

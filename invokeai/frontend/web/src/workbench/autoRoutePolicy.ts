@@ -88,6 +88,7 @@ const GRAPH_EDIT_CONFIDENCE = {
   setFieldValue: true,
   setFormElementContent: false,
   setMetadata: false,
+  setNodeFieldLabel: false,
   setNodeFieldSettings: false,
   setNodeFieldShowDescription: false,
   setNodeFieldShowShuffle: false,

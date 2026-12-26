@@ -178,6 +178,8 @@ export interface NodeFieldFormElement {
     fieldIdentifier: FieldIdentifier;
     showDescription: boolean;
     showShuffle: boolean;
+    /** A node setting (Use cache, Save to Gallery) has no field instance to carry a label; absent means the default. */
+    label?: string;
     /** The legacy editor's per-element settings, preserved verbatim; `showShuffle` is mirrored into it. */
     settings?: Record<string, unknown>;
   };

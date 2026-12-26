@@ -19857,6 +19857,12 @@ export type components = {
              * @description The connections between nodes and their fields in this graph
              */
             edges?: components["schemas"]["Edge"][];
+            /**
+             * Intermediate Only
+             * @description Run every node as intermediate, whatever its own is_intermediate or an edge into it says. Workflows called from this graph inherit it.
+             * @default false
+             */
+            intermediate_only?: boolean;
         };
         /**
          * GraphExecutionState

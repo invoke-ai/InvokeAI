@@ -8,6 +8,7 @@ from invokeai.app.services.shared.workflow_graph_builder import (
     InvalidWorkflowInputError,
     UnsupportedWorkflowNodeError,
     build_graph_from_workflow,
+    get_exposed_workflow_input_names,
 )
 
 
@@ -146,6 +147,32 @@ def test_build_graph_from_workflow_converts_invocation_nodes():
     assert graph.nodes["add-1"].a == 1
     assert graph.nodes["add-1"].b == 2
     assert graph.nodes["return-1"].get_type() == "workflow_return"
+
+
+@pytest.mark.parametrize("field", ["use_cache", "is_intermediate"])
+def test_build_graph_from_workflow_keeps_edges_into_node_settings(field: str):
+    workflow = _build_workflow(
+        nodes=[
+            _build_workflow_node("flag-1", "boolean", {"value": True}),
+            _build_workflow_node("add-1", "add", {"a": 1, "b": 2}),
+            _build_workflow_node("return-1", "workflow_return", {"values": []}),
+        ],
+        edges=[
+            {
+                "id": "edge-flag",
+                "type": "default",
+                "source": "flag-1",
+                "sourceHandle": "value",
+                "target": "add-1",
+                "targetHandle": field,
+            }
+        ],
+    )
+
+    graph = build_graph_from_workflow(workflow)
+
+    graph.validate_self()
+    assert [(edge.destination.node_id, edge.destination.field) for edge in graph.edges] == [("add-1", field)]
 
 
 def test_build_graph_from_workflow_preserves_loop_linkage_edges():
@@ -540,3 +567,38 @@ def test_build_graph_from_workflow_rejects_workflows_with_multiple_workflow_retu
 
     with pytest.raises(UnsupportedWorkflowNodeError, match="exactly one workflow_return"):
         build_graph_from_workflow(workflow)
+
+
+def _form_with_node_fields(*fields: tuple[str, str]) -> dict:
+    elements: dict[str, object] = {
+        f"field-{index}": {
+            "id": f"field-{index}",
+            "type": "node-field",
+            "data": {"fieldIdentifier": {"nodeId": node_id, "fieldName": field_name}},
+        }
+        for index, (node_id, field_name) in enumerate(fields)
+    }
+    elements["root"] = {"id": "root", "type": "container", "data": {"layout": "column", "children": list(elements)}}
+    return {"rootElementId": "root", "elements": elements}
+
+
+def test_exposed_inputs_exclude_the_node_settings_a_form_can_hold():
+    workflow = _build_workflow(nodes=[], edges=[])
+    workflow["form"] = _form_with_node_fields(("add-1", "a"), ("add-1", "use_cache"), ("add-1", "is_intermediate"))
+
+    assert get_exposed_workflow_input_names(workflow) == {"saved_workflow_input::add-1::a"}
+
+
+def test_a_form_holding_only_node_settings_falls_back_like_a_form_without_entries():
+    workflow = _build_workflow(nodes=[], edges=[])
+    workflow["exposedFields"] = [
+        {"nodeId": "add-1", "fieldName": "b"},
+        {"nodeId": "add-1", "fieldName": "use_cache"},
+    ]
+
+    without_entries = get_exposed_workflow_input_names({**workflow, "form": _form_with_node_fields()})
+    settings_only = get_exposed_workflow_input_names(
+        {**workflow, "form": _form_with_node_fields(("add-1", "use_cache"), ("add-1", "is_intermediate"))}
+    )
+
+    assert settings_only == without_entries == {"saved_workflow_input::add-1::b"}

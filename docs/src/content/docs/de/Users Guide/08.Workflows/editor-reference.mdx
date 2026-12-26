@@ -51,9 +51,11 @@ Wenn der Workflow nicht laufen kann, listet das Darüberfahren oder Klicken auf 
 
 Nur Nodes, bei denen das Kästchen **Save to Gallery** unten an bilderzeugenden Nodes angehakt ist, senden ihre Bilder in die Galerie. Die Bilder anderer Nodes sind Zwischenergebnisse, die verwendet und dann verworfen werden. Neue Nodes beginnen mit ausgeschaltetem **Save to Gallery**, haken Sie es daher an dem Node an, der Ihr endgültiges Bild erzeugt.
 
-Das Feld **Board** eines Bild-Nodes legt fest, wohin seine gespeicherten Bilder gehen. **Auto**, der Standard, verwendet das Ziel der Galerie, also das unter **Saving to** genannte Board (siehe [Festlegen, wohin neue Medien gehen](/users-guide/gallery/introduction/#choosing-where-new-media-goes)). **None** speichert in Uncategorized, und Sie können auch ein bestimmtes Board auswählen. Bilder von Nodes ohne Board-Feld gehen nach Uncategorized.
+Das Feld **Board** eines Bild-Nodes legt fest, wohin seine gespeicherten Bilder gehen. **Auto**, der Standard, verwendet das Ziel der Galerie, also das unter **Saving to** genannte Board (siehe [Festlegen, wohin neue Medien gehen](/users-guide/gallery/introduction/#choosing-where-new-media-goes)). **None** speichert in Uncategorized, und Sie können auch ein bestimmtes Board auswählen. Ein Node, der ein Board verlangt, kann nicht in Uncategorized speichern: Wählen Sie ein Board aus, oder verwenden Sie **Auto**, solange **Saving to** eines nennt. Bilder von Nodes ohne Board-Feld gehen nach Uncategorized.
 
 Daneben lässt **Use cache** InvokeAI das vorherige Ergebnis eines Nodes wiederverwenden, wenn sich seine Eingaben nicht geändert haben, was wiederholte Läufe beschleunigt. Bei einer Mehrbenutzer-Installation sehen nur Administratoren diese Option.
+
+Beide Optionen sind Zeilen wie jede andere Eingabe. Zeigen Sie auf eine davon und klicken Sie auf **+**, um sie zum Formular des Workflows hinzuzufügen, oder verbinden Sie eine boolesche Ausgabe mit dem Punkt am linken Rand, damit ein anderer Node entscheidet. Eine verbundene Option hat kein Kontrollkästchen. **Save to Gallery** wird umgekehrt gespeichert, als *intermediate*: Ein verbundenes **true** hält das Bild *aus* der Galerie heraus, und die Zeile weist darauf hin. Bei einer Mehrbenutzer-Installation können nur Administratoren **Use cache** verbinden oder im Formular sehen; eine bestehende Verbindung bleibt erhalten.
 
 ### Ihre Workflows
 

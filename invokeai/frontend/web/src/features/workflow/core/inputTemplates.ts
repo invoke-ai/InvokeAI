@@ -1,6 +1,11 @@
 import type { FieldInputTemplate, InvocationTemplate, WorkflowInvocationNode } from './types';
 
-/** A Call Saved Workflow dynamic input overrides the template; own keys only, so `constructor` reads no prototype. */
+import { getNodeSettingTemplate, nodeOffersSetting } from './nodeSettings';
+
+/**
+ * A Call Saved Workflow dynamic input overrides the template; own keys only, so `constructor` reads no prototype.
+ * A footer setting the node offers resolves last, to its boolean template: it is connectable but never an instance.
+ */
 export const getNodeInputTemplate = (
   node: WorkflowInvocationNode,
   nodeTemplate: InvocationTemplate | undefined,
@@ -12,7 +17,11 @@ export const getNodeInputTemplate = (
     return dynamic[name];
   }
 
-  return nodeTemplate && Object.hasOwn(nodeTemplate.inputs, name) ? nodeTemplate.inputs[name] : undefined;
+  if (nodeTemplate && Object.hasOwn(nodeTemplate.inputs, name)) {
+    return nodeTemplate.inputs[name];
+  }
+
+  return nodeOffersSetting(nodeTemplate, name) ? getNodeSettingTemplate(name) : undefined;
 };
 
 /** Template inputs in declaration order, then dynamic ones. */

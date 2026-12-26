@@ -1,6 +1,7 @@
 import type {
   InvocationTemplate,
   ProjectGraphState,
+  WorkflowConnectorNode,
   WorkflowEdge,
   WorkflowInvocationNode,
 } from '@features/workflow/contracts';
@@ -1414,6 +1415,227 @@ describe('InvocationFlowNode collapsed ports', () => {
     expect(status.getAttribute('role')).toBe('img');
     expect(status.getAttribute('aria-label')).toBe('Status: Completed');
     expect(status.closest('button, [data-scope="tooltip"]')).toBeNull();
+  });
+});
+
+describe('InvocationFlowNode node settings', () => {
+  let host: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(() => {
+    host = document.createElement('div');
+    host.style.cssText = 'width: 1000px; height: 520px;';
+    document.body.append(host);
+    root = createRoot(host);
+  });
+
+  afterEach(async () => {
+    await act(() => root.unmount());
+    host.remove();
+  });
+
+  const pictureTemplate: InvocationTemplate = {
+    ...template,
+    inputs: {},
+    outputs: {
+      image: {
+        description: '',
+        name: 'image',
+        title: 'Image',
+        type: { batch: false, cardinality: 'SINGLE', name: 'ImageField' },
+      },
+    },
+    title: 'Picture',
+    type: 'picture',
+  };
+  const flagTemplate: InvocationTemplate = {
+    ...template,
+    inputs: {},
+    outputs: {
+      value: {
+        description: '',
+        name: 'value',
+        title: 'Value',
+        type: { batch: false, cardinality: 'SINGLE', name: 'BooleanField' },
+      },
+    },
+    title: 'Flag',
+    type: 'flag',
+  };
+  const settingTemplates = { flag: flagTemplate, picture: pictureTemplate };
+  const picture = (isOpen = true): WorkflowInvocationNode => ({
+    ...documentNode,
+    data: { ...documentNode.data, isIntermediate: true, isOpen, type: 'picture' },
+    id: 'picture',
+    position: { x: 320, y: 20 },
+  });
+  const flag: WorkflowInvocationNode = {
+    ...documentNode,
+    data: { ...documentNode.data, type: 'flag' },
+    id: 'flag',
+    position: { x: 20, y: 20 },
+  };
+  const feed = (targetHandle: string): WorkflowEdge => ({
+    id: `feed-${targetHandle}`,
+    source: 'flag',
+    sourceHandle: 'value',
+    target: 'picture',
+    targetHandle,
+    type: 'default',
+  });
+  const graphOf = (isOpen: boolean, ...handles: string[]): ProjectGraphState => ({
+    ...projectGraph,
+    edges: handles.map(feed),
+    nodes: [flag, picture(isOpen)],
+  });
+  const render = async (
+    graph: ProjectGraphState,
+    { canUseCache = true, compact = false, exporting = false, zoom = 1 } = {}
+  ) => {
+    const adapter = createAdapter(createExecutionPort().port, projectSnapshotFor(graph));
+    adapter.capabilities = { getSnapshot: () => ({ canUseCache }), subscribe: () => () => {} } as never;
+    await act(() =>
+      root.render(
+        <ChakraProvider value={system}>
+          <WorkflowImageExportProvider isExporting={exporting}>
+            <WorkflowUiProvider adapter={adapter}>
+              <Box css={flowThemeCss} h="full" w="full">
+                <ReactFlow
+                  defaultViewport={{ x: 0, y: 0, zoom }}
+                  edges={toFlowEdges(graph, [], 'default', undefined, settingTemplates)}
+                  edgeTypes={{ default: WorkflowEdgeComponent }}
+                  minZoom={0.1}
+                  nodes={toFlowNodes(graph, [], settingTemplates, undefined, compact, canUseCache)}
+                  nodeTypes={nodeTypes}
+                />
+              </Box>
+            </WorkflowUiProvider>
+          </WorkflowImageExportProvider>
+        </ChakraProvider>
+      )
+    );
+    await vi.waitFor(() =>
+      expect(
+        [...host.querySelectorAll<HTMLElement>('.react-flow__node')].every(
+          (element) => getComputedStyle(element).visibility === 'visible'
+        )
+      ).toBe(true)
+    );
+
+    return adapter;
+  };
+  const picture$ = () => host.querySelector<HTMLElement>('.react-flow__node[data-id="picture"]')!;
+  const handle = (name: string) =>
+    picture$().querySelector<HTMLElement>(`.react-flow__handle[data-handleid="${name}"]`);
+  const row = (name: string) => picture$().querySelector<HTMLElement>(`[data-node-setting="${name}"]`);
+
+  it('puts each setting in a footer row with a handle, a switch and an add-to-form button, inverting Save to Gallery', async () => {
+    const adapter = await render(graphOf(true));
+
+    expect(row('use_cache')!.querySelector('input[type="checkbox"]')).toHaveProperty('checked', true);
+    // The node is intermediate, so Save to Gallery shows off.
+    expect(row('is_intermediate')!.querySelector('input[type="checkbox"]')).toHaveProperty('checked', false);
+    expect(row('is_intermediate')!.textContent).not.toContain('Intermediate: true');
+    expect(handle('use_cache')).not.toBeNull();
+    expect(handle('is_intermediate')!.classList.contains('connectable')).toBe(true);
+
+    await act(() => row('is_intermediate')!.querySelector<HTMLElement>('label')!.click());
+    expect(adapter.commands.editGraph).toHaveBeenCalledWith({
+      isIntermediate: false,
+      nodeId: 'picture',
+      type: 'setNodeIsIntermediate',
+    });
+
+    await act(() => userEvent.hover(row('is_intermediate')!));
+    await act(() =>
+      row('is_intermediate')!.querySelector<HTMLElement>('[aria-label="Add Save to Gallery to the form"]')!.click()
+    );
+    expect(adapter.commands.editGraph).toHaveBeenCalledWith({
+      fieldIdentifier: { fieldName: 'is_intermediate', nodeId: 'picture' },
+      type: 'exposeField',
+    });
+  });
+
+  it('shows a connected setting as provided by its connection, and says what true means for Save to Gallery', async () => {
+    await render(graphOf(true, 'is_intermediate'));
+
+    expect(row('is_intermediate')!.querySelector('input[type="checkbox"]')).toBeNull();
+    expect(row('is_intermediate')!.textContent).toContain('Provided by connection.');
+    expect(row('is_intermediate')!.textContent).toContain('Intermediate: true keeps the image out of the Gallery.');
+    expect(row('use_cache')!.querySelector('input[type="checkbox"]')).not.toBeNull();
+  });
+
+  it.each([
+    ['open', graphOf(true, 'is_intermediate'), {}],
+    ['collapsed', graphOf(false, 'is_intermediate'), {}],
+    ['compact', graphOf(true, 'is_intermediate'), { compact: true }],
+    ['zoomed out', graphOf(true, 'is_intermediate'), { zoom: 0.2 }],
+    ['exported', graphOf(true, 'is_intermediate'), { exporting: true }],
+  ] as const)(
+    'keeps the handle an edge into a setting attaches to when the node is %s',
+    async (_mode, graph, options) => {
+      await render(graph, options);
+
+      expect(handle('is_intermediate')).not.toBeNull();
+    }
+  );
+
+  describe.each([
+    ['compact', { compact: true }, true],
+    ['collapsed and compact', { compact: true }, false],
+    ['exported', { exporting: true }, true],
+  ] as const)('an edge from a connector into Use cache when the node is %s', (_mode, options, isOpen) => {
+    const connector: WorkflowConnectorNode = {
+      data: { label: '' },
+      id: 'conn',
+      position: { x: 170, y: 20 },
+      type: 'connector',
+    };
+    const link = (id: string, source: string, sourceHandle: string, target: string, targetHandle: string) => ({
+      id,
+      source,
+      sourceHandle,
+      target,
+      targetHandle,
+      type: 'default' as const,
+    });
+    const withEdges = (...edges: WorkflowEdge[]): ProjectGraphState => ({
+      ...projectGraph,
+      edges,
+      nodes: [flag, connector, picture(isOpen)],
+    });
+    const fed = withEdges(
+      link('into', 'flag', 'value', 'conn', 'in'),
+      link('feeds', 'conn', 'out', 'picture', 'use_cache')
+    );
+    const unfed = withEdges(link('feeds', 'conn', 'out', 'picture', 'use_cache'));
+    const edgePath = (id: string) =>
+      host.querySelector<SVGPathElement>(`.react-flow__edge[data-id="${id}"] .react-flow__edge-path`);
+
+    it.each([true, false])(
+      'stays drawn after the Boolean feeding the connector is removed (admin %s)',
+      async (canUseCache) => {
+        await render(fed, { ...options, canUseCache });
+        await vi.waitFor(() => expect(edgePath('feeds')?.getAttribute('d')).toBeTruthy());
+
+        await render(unfed, { ...options, canUseCache });
+        await vi.waitFor(() => expect(edgePath('feeds')?.getAttribute('d')).toBeTruthy());
+        expect(handle('use_cache')).not.toBeNull();
+      }
+    );
+  });
+
+  it('shows Use cache to administrators only, keeping the anchor of an edge that already feeds it', async () => {
+    await render(graphOf(true), { canUseCache: false });
+
+    expect(row('use_cache')).toBeNull();
+    expect(handle('use_cache')).toBeNull();
+    expect(row('is_intermediate')).not.toBeNull();
+
+    await render(graphOf(true, 'use_cache'), { canUseCache: false });
+
+    expect(row('use_cache')!.querySelector('input[type="checkbox"]')).toBeNull();
+    expect(handle('use_cache')!.classList.contains('connectable')).toBe(false);
   });
 });
 

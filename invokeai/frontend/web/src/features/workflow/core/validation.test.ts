@@ -14,9 +14,11 @@ import type {
 import {
   getCompatibleInputTemplate,
   getCompatibleOutputTemplate,
+  getEditorConnectionRefusal,
   getWorkflowSourceFieldType,
   getWorkflowTargetFieldType,
   validateConnection,
+  type ValidateConnectionOptions,
   validateConnectionTypes,
   wouldCreateCycle,
 } from './validation';
@@ -421,5 +423,201 @@ describe('validateConnection', () => {
         stringTemplates
       )
     ).toMatch(/StringField cannot connect to IntegerField/);
+  });
+});
+
+describe('validateConnection into node settings', () => {
+  const makeFlag = (id: string) => makeNode(id, 'boolean');
+  const document: Pick<ProjectGraphState, 'edges' | 'nodes'> = {
+    edges: [],
+    nodes: [makeFlag('flag'), makeFlag('other'), makeNode('image', 'blank_image'), makeNode('text', 'string')],
+  };
+  const connect = (
+    targetHandle: string,
+    options?: Parameters<typeof validateConnection>[3],
+    sourceNodeId = 'flag',
+    targetNodeId = 'image',
+    from: Pick<ProjectGraphState, 'edges' | 'nodes'> = document
+  ) =>
+    validateConnection(
+      { sourceHandle: 'value', sourceNodeId, targetHandle, targetNodeId },
+      from,
+      loopTemplates,
+      options
+    );
+
+  it('accepts a boolean into either setting of a node that offers them', () => {
+    expect(connect('use_cache')).toBeNull();
+    expect(connect('is_intermediate')).toBeNull();
+    expect(getWorkflowTargetFieldType(document, loopTemplates, 'image', 'is_intermediate')).toEqual(
+      single('BooleanField')
+    );
+  });
+
+  it('refuses a node without an image output, and a source that is not boolean', () => {
+    expect(connect('use_cache', undefined, 'flag', 'other')).toMatch(/no known definition/);
+    expect(connect('is_intermediate', undefined, 'text')).toMatch(/StringField cannot connect to BooleanField/);
+  });
+
+  it('resolves the type a connector must carry to feed a setting', () => {
+    const throughConnector = {
+      edges: [
+        {
+          id: 'c-out',
+          source: 'conn',
+          sourceHandle: 'out',
+          target: 'image',
+          targetHandle: 'is_intermediate',
+          type: 'default' as const,
+        },
+      ],
+      nodes: [...document.nodes, makeConnector('conn')],
+    };
+
+    expect(getWorkflowTargetFieldType(throughConnector, loopTemplates, 'conn', 'in')).toEqual(single('BooleanField'));
+    expect(connect('in', undefined, 'text', 'conn', throughConnector)).toMatch(
+      /StringField cannot connect to BooleanField/
+    );
+  });
+
+  it('keeps one inbound edge per setting', () => {
+    const connected = {
+      ...document,
+      edges: [
+        {
+          id: 'e1',
+          source: 'flag',
+          sourceHandle: 'value',
+          target: 'image',
+          targetHandle: 'is_intermediate',
+          type: 'default' as const,
+        },
+      ],
+    };
+
+    expect(connect('is_intermediate', undefined, 'other', 'image', connected)).toMatch(/already has a connection/);
+    expect(connect('use_cache', undefined, 'other', 'image', connected)).toBeNull();
+  });
+
+  const edgeOf = (id: string, source: string, sourceHandle: string, target: string, targetHandle: string) => ({
+    id,
+    source,
+    sourceHandle,
+    target,
+    targetHandle,
+    type: 'default' as const,
+  });
+  const nonAdmin = { canUseCache: false };
+
+  it('refuses a new connection into Use cache without the right, and any change to an existing one', () => {
+    const connected = { ...document, edges: [edgeOf('e1', 'flag', 'value', 'image', 'use_cache')] };
+
+    expect(connect('use_cache', nonAdmin)).toMatch(/administrator/);
+    expect(connect('is_intermediate', nonAdmin)).toBeNull();
+    expect(connect('use_cache', { canUseCache: true, ignoredEdgeId: 'e1' }, 'other', 'image', connected)).toBeNull();
+    // Swapping the source of the edge that feeds Use cache is a new connection.
+    expect(connect('use_cache', { ...nonAdmin, ignoredEdgeId: 'e1' }, 'other', 'image', connected)).toMatch(
+      /administrator/
+    );
+    // Dropping the dragged end back on the same two ends changes nothing.
+    expect(connect('use_cache', { ...nonAdmin, ignoredEdgeId: 'e1' }, 'flag', 'image', connected)).toBeNull();
+  });
+
+  describe('through connectors', () => {
+    const chain = (settingHandle: string, depth: number) => {
+      const ids = Array.from({ length: depth }, (_, index) => `conn${index}`);
+      const edges = [
+        ...ids.slice(0, -1).map((id, index) => edgeOf(`link${index}`, id, 'out', ids[index + 1]!, 'in')),
+        edgeOf('c-out', ids.at(-1)!, 'out', 'image', settingHandle),
+      ];
+
+      return { edges, nodes: [...document.nodes, ...ids.map(makeConnector)] };
+    };
+
+    it.each([1, 2])('refuses a boolean into an empty chain of %i connector(s) that feeds Use cache', (depth) => {
+      const fed = chain('use_cache', depth);
+
+      expect(connect('in', nonAdmin, 'flag', 'conn0', fed)).toMatch(/administrator/);
+      expect(connect('in', { canUseCache: true }, 'flag', 'conn0', fed)).toBeNull();
+      expect(connect('in', undefined, 'flag', 'conn0', fed)).toBeNull();
+    });
+
+    it('lets a non-admin feed Save to Gallery through a connector', () => {
+      expect(connect('in', nonAdmin, 'flag', 'conn0', chain('is_intermediate', 2))).toBeNull();
+    });
+
+    it('refuses moving the source of an edge into a feeding connector, and accepts leaving it', () => {
+      const { nodes, edges } = chain('use_cache', 1);
+      const fed = { edges: [...edges, edgeOf('in-edge', 'flag', 'value', 'conn0', 'in')], nodes };
+
+      expect(connect('in', { ...nonAdmin, ignoredEdgeId: 'in-edge' }, 'other', 'conn0', fed)).toMatch(/administrator/);
+      expect(connect('in', { ...nonAdmin, ignoredEdgeId: 'in-edge' }, 'flag', 'conn0', fed)).toBeNull();
+    });
+  });
+
+  describe.each([true, false])('the editor decision with Validate connections %s', (validateConnections) => {
+    const refusal = (
+      candidate: { sourceNodeId: string; targetNodeId: string; targetHandle: string },
+      from: Pick<ProjectGraphState, 'edges' | 'nodes'>,
+      options: ValidateConnectionOptions = nonAdmin
+    ) =>
+      getEditorConnectionRefusal({ sourceHandle: 'value', ...candidate }, from, loopTemplates, {
+        ...options,
+        validateConnections,
+      });
+
+    it('refuses a non-admin swapping the source of an existing Use cache edge, and allows an admin', () => {
+      const connected = { ...document, edges: [edgeOf('e1', 'flag', 'value', 'image', 'use_cache')] };
+      const swap = { sourceNodeId: 'other', targetHandle: 'use_cache', targetNodeId: 'image' };
+
+      expect(refusal(swap, connected, { ...nonAdmin, ignoredEdgeId: 'e1' })).toMatch(/administrator/);
+      expect(refusal(swap, connected, { canUseCache: true, ignoredEdgeId: 'e1' })).toBeNull();
+    });
+
+    it('refuses a non-admin moving the target of a Use cache edge, and allows an admin', () => {
+      const connected = { ...document, edges: [edgeOf('e1', 'flag', 'value', 'image', 'use_cache')] };
+      const options = { ...nonAdmin, ignoredEdgeId: 'e1' };
+      const moveTo = (targetNodeId: string, targetHandle: string) => ({
+        sourceNodeId: 'flag',
+        targetHandle,
+        targetNodeId,
+      });
+
+      expect(refusal(moveTo('image', 'is_intermediate'), connected, options)).toMatch(/administrator/);
+      expect(refusal(moveTo('text', 'value'), connected, options)).toMatch(/administrator/);
+      expect(refusal(moveTo('image', 'use_cache'), connected, options)).toBeNull();
+      expect(refusal(moveTo('image', 'is_intermediate'), connected, { ...options, canUseCache: true })).toBeNull();
+      expect(refusal(moveTo('text', 'value'), connected, { ...options, canUseCache: true }) ?? '').not.toMatch(
+        /administrator/
+      );
+    });
+
+    it('refuses a non-admin moving an edge away from a connector that feeds Use cache, and allows an admin', () => {
+      const fed = {
+        edges: [
+          edgeOf('c-out', 'conn0', 'out', 'image', 'use_cache'),
+          edgeOf('in-edge', 'flag', 'value', 'conn0', 'in'),
+        ],
+        nodes: [...document.nodes, makeConnector('conn0'), makeConnector('conn1')],
+      };
+      const options = { ...nonAdmin, ignoredEdgeId: 'in-edge' };
+      const away = { sourceNodeId: 'flag', targetHandle: 'in', targetNodeId: 'conn1' };
+      const same = { sourceNodeId: 'flag', targetHandle: 'in', targetNodeId: 'conn0' };
+
+      expect(refusal(away, fed, options)).toMatch(/administrator/);
+      expect(refusal(same, fed, options)).toBeNull();
+      expect(refusal(away, fed, { ...options, canUseCache: true })).toBeNull();
+    });
+
+    it('refuses a non-admin connecting a Boolean into an empty connector that feeds Use cache, and allows an admin', () => {
+      const fed = {
+        edges: [edgeOf('c-out', 'conn0', 'out', 'image', 'use_cache')],
+        nodes: [...document.nodes, makeConnector('conn0')],
+      };
+      const into = { sourceNodeId: 'flag', targetHandle: 'in', targetNodeId: 'conn0' };
+
+      expect(refusal(into, fed)).toMatch(/administrator/);
+      expect(refusal(into, fed, { canUseCache: true })).toBeNull();
+    });
   });
 });

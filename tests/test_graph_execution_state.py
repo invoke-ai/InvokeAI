@@ -3,7 +3,7 @@ from collections import defaultdict, deque
 from collections.abc import Iterator
 from types import SimpleNamespace
 from typing import Any, Optional
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import pytest
 from pydantic import BaseModel, TypeAdapter
@@ -5916,3 +5916,74 @@ def test_are_connection_types_compatible_accepts_subclass_to_base():
         pass
 
     assert are_connection_types_compatible(Child, Base) is True
+
+
+def _run_with_invocation_cache(graph: Graph, cache: MemoryInvocationCache) -> list[BaseInvocation]:
+    """Executes the graph the way the session processor does: each node through `invoke_internal` and its cache."""
+    services = SimpleNamespace(
+        configuration=SimpleNamespace(node_cache_size=10), invocation_cache=cache, logger=Mock(), intermediates=Mock()
+    )
+    state = GraphExecutionState(graph=graph)
+    handed_out: list[BaseInvocation] = []
+    node = state.next()
+    while node is not None:
+        state.complete(node.id, node.invoke_internal(Mock(InvocationContext), services))
+        handed_out.append(node)
+        node = state.next()
+    return handed_out
+
+
+def _graph_with_node_setting_edge(field: str, value: bool) -> Graph:
+    graph = Graph()
+    graph.add_node(BooleanInvocation(id="flag", value=value))
+    graph.add_node(AddInvocation(id="add", a=1, b=2))
+    graph.add_edge(create_edge("flag", "value", "add", field))
+    return graph
+
+
+@pytest.mark.parametrize(("flag", "expected_runs"), [(False, 2), (True, 1)])
+def test_a_connected_use_cache_decides_whether_the_invocation_cache_serves_the_node(flag: bool, expected_runs: int):
+    cache = MemoryInvocationCache(max_cache_size=10)
+
+    with patch.object(AddInvocation, "invoke", autospec=True, side_effect=AddInvocation.invoke) as invoke:
+        for _ in range(2):
+            _run_with_invocation_cache(_graph_with_node_setting_edge("use_cache", flag), cache)
+
+    assert invoke.call_count == expected_runs
+
+
+@pytest.mark.parametrize(("field", "value"), [("use_cache", False), ("is_intermediate", True)])
+def test_a_connected_node_setting_is_on_the_node_handed_out_for_execution(field: str, value: bool):
+    # The node's own default is the opposite, so the value can only come from the edge; `is_intermediate` is what the
+    # invocation context stamps on the images the node saves.
+    handed_out = _run_with_invocation_cache(
+        _graph_with_node_setting_edge(field, value), MemoryInvocationCache(max_cache_size=10)
+    )
+
+    [add] = [node for node in handed_out if isinstance(node, AddInvocation)]
+    assert getattr(add, field) is value
+
+
+def test_an_intermediate_only_graph_runs_every_node_intermediate_whatever_an_edge_says():
+    # `edge` has its own `true` but an edge feeds it `false`; `own` has its own `false`; `flag` is a plain node.
+    # Without the rule the edge value is what `edge` runs with.
+    def handed_out(intermediate_only: bool) -> dict[str, bool]:
+        graph = Graph(intermediate_only=intermediate_only)
+        graph.add_node(BooleanInvocation(id="flag", value=False))
+        graph.add_node(AddInvocation(id="edge", a=1, b=2, is_intermediate=True))
+        graph.add_node(AddInvocation(id="own", a=1, b=2, is_intermediate=False))
+        graph.add_edge(create_edge("flag", "value", "edge", "is_intermediate"))
+        services = SimpleNamespace(
+            configuration=SimpleNamespace(node_cache_size=0), invocation_cache=None, logger=Mock(), intermediates=Mock()
+        )
+        state = GraphExecutionState(graph=graph)
+        nodes: dict[str, bool] = {}
+        node = state.next()
+        while node is not None:
+            nodes[state.prepared_source_mapping[node.id]] = node.is_intermediate
+            state.complete(node.id, node.invoke_internal(Mock(InvocationContext), services))
+            node = state.next()
+        return nodes
+
+    assert handed_out(True) == {"flag": True, "edge": True, "own": True}
+    assert handed_out(False) == {"flag": False, "edge": False, "own": False}

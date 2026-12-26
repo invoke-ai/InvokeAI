@@ -24,13 +24,14 @@ import {
   buildConnectorNode,
   createWorkflowGraphIndex,
   createWorkflowId,
+  getEditorConnectionRefusal,
   getNodeUpdateStatus,
   getUpdatableNodeIds,
+  getUseCacheConnectionRefusal,
   getWorkflowSourceFieldType,
   getWorkflowTargetFieldType,
   isNamedAutoBoard,
   LOOP_LINKAGE_FIELD,
-  validateConnection,
 } from '@features/workflow/utility';
 import { useModifierHeld } from '@platform/react/useModifierHeld';
 import { useMountEffect } from '@platform/react/useMountEffect';
@@ -993,25 +994,22 @@ const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
         return false;
       }
 
-      if (!workflowValidateConnections) {
-        return true;
-      }
+      const candidate = {
+        sourceHandle: connection.sourceHandle,
+        sourceNodeId: connection.source,
+        targetHandle: connection.targetHandle,
+        targetNodeId: connection.target,
+      };
 
       return (
-        validateConnection(
-          {
-            sourceHandle: connection.sourceHandle,
-            sourceNodeId: connection.source,
-            targetHandle: connection.targetHandle,
-            targetNodeId: connection.target,
-          },
-          projectGraph,
-          templates,
-          { ignoredEdgeId: reconnectingEdgeRef.current?.edgeId }
-        ) === null
+        getEditorConnectionRefusal(candidate, projectGraph, templates, {
+          canUseCache,
+          ignoredEdgeId: reconnectingEdgeRef.current?.edgeId,
+          validateConnections: workflowValidateConnections,
+        }) === null
       );
     },
-    [projectGraph, templates, workflowValidateConnections]
+    [canUseCache, projectGraph, templates, workflowValidateConnections]
   );
 
   const onConnect = useCallback(
@@ -1137,7 +1135,16 @@ const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
       if (handle.type === 'target') {
         const targetType = getWorkflowTargetFieldType(projectGraph, templates, nodeId, handleId);
 
-        if (targetType === undefined) {
+        // The picked node would feed this input, bypassing isValidConnection.
+        if (
+          targetType === undefined ||
+          getUseCacheConnectionRefusal(
+            { sourceHandle: '', sourceNodeId: '', targetHandle: handleId, targetNodeId: nodeId },
+            projectGraph,
+            templates,
+            { canUseCache }
+          )
+        ) {
           return;
         }
 
@@ -1149,7 +1156,7 @@ const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
         });
       }
     },
-    [flowInstance, projectGraph, templates]
+    [canUseCache, flowInstance, projectGraph, templates]
   );
 
   const onNodeContextMenu = useCallback((event: ReactMouseEvent, node: WorkflowFlowNode) => {

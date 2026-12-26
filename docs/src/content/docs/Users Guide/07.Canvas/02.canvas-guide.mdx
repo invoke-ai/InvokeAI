@@ -171,7 +171,7 @@ Choose a filter and its settings in Properties, click **Process** (or turn on **
 * **Workflow image output** — the node whose image is the result.
 * **Destination** — **Canvas staging**, **Replace layer**, **Copy as raster layer**, or **Gallery**.
 
-Then click **Run**. If the workflow has no image input and output it can connect, the dialog says so. The layer must be enabled, unlocked and not empty.
+Then click **Run**. If the workflow has no image input and output it can connect, the dialog says so. The layer must be enabled, unlocked and not empty. Only the result reaches the destination: no other image of the run goes to the Gallery, not even from a node with **Save to Gallery** checked or from a saved workflow it calls. If you open the workflow of an image from such a run with **Load workflow**, every node has **Save to Gallery** turned off; saved workflows it calls keep their own setting.
 
 ## The staging area
 

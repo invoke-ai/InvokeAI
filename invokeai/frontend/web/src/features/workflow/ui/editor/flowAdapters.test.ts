@@ -172,6 +172,37 @@ describe('flowAdapters identity preservation', () => {
     expect(target?.type === 'invocation' ? target.data.connectedSourceHandles : []).toEqual([]);
   });
 
+  it('keeps a Use cache edge visible to a non-admin, direct or through a connector nothing feeds', () => {
+    const edged = (document: ProjectGraphState) =>
+      toFlowNodes(document, [], createTemplates(), undefined, false, false).map((node) =>
+        node.type === 'invocation' ? node.data.edgedTargetHandles : null
+      );
+    const document = createDoc({
+      edges: [
+        createEdge('direct', 'a', 'b', 'value', 'use_cache'),
+        createEdge('via', 'c', 'd', 'out', 'use_cache'),
+        createEdge('other', 'a', 'd', 'value', 'is_intermediate'),
+        createEdge('plain', 'a', 'b', 'value', 'a'),
+      ],
+      nodes: [createNode('a'), createNode('b'), createConnector('c'), createNode('d')],
+    });
+
+    expect(edged(document)).toEqual([[], ['a', 'use_cache'], null, ['is_intermediate', 'use_cache']]);
+
+    const withoutEdges = toFlowNodes({ ...document, edges: [] }, toFlowNodes(document));
+    expect(withoutEdges.map((node) => (node.type === 'invocation' ? node.data.edgedTargetHandles : null))).toEqual([
+      [],
+      [],
+      null,
+      [],
+    ]);
+    // A connector with no input resolves to no edge: the value shown stays the node's own.
+    const emptyConnector = toFlowNodes(document)[3];
+    expect(emptyConnector?.type === 'invocation' && emptyConnector.data.connectedTargetHandles).toEqual([
+      'is_intermediate',
+    ]);
+  });
+
   it('precomputes exposed field names onto invocation node data', () => {
     const doc = createDoc();
     const exposed = {

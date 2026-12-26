@@ -344,6 +344,61 @@ describe('parseWorkflowJson tolerance', () => {
     });
   });
 
+  it('keeps a node setting entry with its label, and reads a label of the wrong kind as none', () => {
+    const parse = (labels: unknown[]) =>
+      parseWorkflowJson({
+        edges: [],
+        form: {
+          elements: {
+            root: {
+              data: { children: labels.map((_, i) => `f${i}`), layout: 'column' },
+              id: 'root',
+              type: 'container',
+            },
+            ...Object.fromEntries(
+              labels.map((label, i) => [
+                `f${i}`,
+                {
+                  data: { fieldIdentifier: { fieldName: 'is_intermediate', nodeId: 'n1' }, label },
+                  id: `f${i}`,
+                  parentId: 'root',
+                  type: 'node-field',
+                },
+              ])
+            ),
+          },
+          rootElementId: 'root',
+        },
+        name: 'Settings',
+        nodes: [
+          {
+            data: { id: 'n1', inputs: {}, type: 'noise' },
+            id: 'n1',
+            position: { x: 0, y: 0 },
+            type: 'invocation',
+          },
+        ],
+        version: '1.0.0',
+      });
+    const { document, warnings } = parse(['Keep out of gallery', 7, '']);
+    const dataOf = (id: string) => {
+      const element = document.form.elements[id];
+
+      return element?.type === 'node-field' ? element.data : null;
+    };
+
+    expect(warnings).toEqual([]);
+    expect(dataOf('f0')).toMatchObject({
+      fieldIdentifier: { fieldName: 'is_intermediate' },
+      label: 'Keep out of gallery',
+    });
+    expect(dataOf('f1')).not.toHaveProperty('label');
+    expect(dataOf('f2')).not.toHaveProperty('label');
+    expect(serializeWorkflowJson(document)).toMatchObject({
+      form: { elements: { f0: { data: { label: 'Keep out of gallery' } } } },
+    });
+  });
+
   it('migrates pre-form exposedFields into form elements', () => {
     const { document, warnings } = parseWorkflowJson({
       edges: [],

@@ -350,3 +350,50 @@ describe('previewGraphToDocument', () => {
     ]);
   });
 });
+
+describe('previewGraphToDocument node settings', () => {
+  const output = (type: string) => ({
+    description: '',
+    name: 'value',
+    title: 'Value',
+    type: { batch: false, cardinality: 'SINGLE' as const, name: type },
+  });
+  const settingsTemplates = {
+    flag: { ...template('flag', {}), outputs: { value: output('BooleanField') } },
+    picture: { ...template('picture', {}), outputs: { value: output('ImageField') } },
+    plain: { ...template('plain', {}), outputs: { value: output('IntegerField') } },
+  };
+  const edgeInto = (targetNodeId: string, targetField: string) => ({
+    id: `${targetNodeId}-${targetField}`,
+    sourceField: 'value',
+    sourceNodeId: 'flag',
+    targetField,
+    targetNodeId,
+  });
+
+  it('keeps edges into the settings of nodes that offer them and compiles them back', () => {
+    const { document } = previewGraphToDocument(
+      {
+        edges: [
+          edgeInto('picture', 'use_cache'),
+          edgeInto('picture', 'is_intermediate'),
+          edgeInto('plain', 'use_cache'),
+        ],
+        nodes: [
+          { id: 'flag', inputs: {}, type: 'flag' },
+          { id: 'picture', inputs: { is_intermediate: true, use_cache: true }, type: 'picture' },
+          { id: 'plain', inputs: {}, type: 'plain' },
+        ],
+      },
+      settingsTemplates
+    );
+
+    expect(document.edges.map(({ target, targetHandle }) => `${target}.${targetHandle}`).sort()).toEqual([
+      'picture.is_intermediate',
+      'picture.use_cache',
+    ]);
+    expect(
+      compileProjectGraph(document, settingsTemplates).backendGraph.edges.map(({ destination }) => destination.field)
+    ).toEqual(['use_cache', 'is_intermediate']);
+  });
+});

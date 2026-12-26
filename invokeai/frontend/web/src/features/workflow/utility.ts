@@ -8,6 +8,8 @@ export * from './core/fields';
 export * from './core/fieldState';
 export * from './core/graphIndex';
 export * from './core/inputTemplates';
+export * from './core/nodeTypes';
+export * from './core/nodeSettings';
 export * from './core/outputFields';
 export * from './core/readinessIssues';
 export * from './core/validation';
