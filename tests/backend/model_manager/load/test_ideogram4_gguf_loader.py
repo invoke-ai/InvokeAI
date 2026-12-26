@@ -157,3 +157,22 @@ def test_the_load_reserves_the_model_as_it_will_be_held(monkeypatch, tmp_path, p
     )
 
     assert run.reserved == [sum(held.values()) + in_flight]
+
+
+def test_the_gguf_branch_keeps_the_rotary_frequencies_in_float32(monkeypatch, tmp_path) -> None:
+    path = tmp_path / "ideogram4-transformer-q8_0.gguf"
+    write_ideogram4_gguf(path, packs_block_linears, qtype=gguf.GGMLQuantizationType.Q8_0)
+    config = Main_GGUF_Ideogram4_Config.model_construct(path=str(path), name="ideogram4", branch="conditional")
+    run = prepare(
+        Seam(**{**SEAM.__dict__, "compute_dtype": torch.bfloat16}),
+        monkeypatch,
+        geometry=lambda patch: patch.setattr(
+            "invokeai.backend.ideogram4.modeling_ideogram4.Ideogram4Config", lambda: TINY_CONFIG
+        ),
+    )
+
+    model = run.load(config, SubModelType.Transformer)
+
+    expected = Ideogram4Transformer(TINY_CONFIG).rotary_emb.inv_freq
+    assert model.rotary_emb.inv_freq.dtype == torch.float32
+    torch.testing.assert_close(model.rotary_emb.inv_freq, expected, rtol=0, atol=0)

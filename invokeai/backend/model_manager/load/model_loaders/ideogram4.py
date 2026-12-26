@@ -106,6 +106,28 @@ def _verify_encoder_fully_materialized(model: torch.nn.Module, *, context: str) 
         )
 
 
+# Non-persistent rotary frequency tables: `inv_freq` on the transformer's MRoPE, plus the
+# `original_inv_freq` copy transformers keeps on its rotary embeddings. They are built in float32 and no checkpoint
+# carries them, so a whole-model cast to bf16/fp16 rounds them. The models read them back as float32, so the rounding
+# is a wrong angle per position, not just noise: it shifts the relative phase between text and image tokens (image
+# positions start at 65536) in the transformer, and between distant tokens of a long prompt in the encoder.
+_ROPE_FREQUENCY_BUFFERS = frozenset({"inv_freq", "original_inv_freq"})
+
+
+def _to_compute_dtype(model: torch.nn.Module, dtype: torch.dtype) -> torch.nn.Module:
+    """``model.to(dtype)`` that leaves the rotary frequency tables at the precision they were built in."""
+    frequencies = [
+        (module, name, buffer)
+        for module in model.modules()
+        for name, buffer in module._buffers.items()
+        if buffer is not None and name in _ROPE_FREQUENCY_BUFFERS
+    ]
+    model.to(dtype)
+    for module, name, buffer in frequencies:
+        module._buffers[name] = buffer
+    return model
+
+
 @ModelLoaderRegistry.register(
     base=BaseModelType.Ideogram4,
     type=ModelType.Main,
@@ -223,8 +245,6 @@ class Ideogram4DiffusersModel(ModelLoader):
             # Weight-only fp8 (e4m3): dequantizes to compute dtype at forward time; runs on any device.
             with accelerate.init_empty_weights():
                 model = Ideogram4Transformer(Ideogram4Config())
-                # RoPE buffers are absent from the checkpoint and need the compute dtype before assignment.
-                model.to(dtype=compute_dtype)
             with accelerate.init_empty_weights(include_buffers=True):
                 swap_linears_to_fp8(model, sd, compute_dtype=compute_dtype)
             for key in raw_fp8_tensors:
@@ -240,7 +260,7 @@ class Ideogram4DiffusersModel(ModelLoader):
         with accelerate.init_empty_weights():
             model = Ideogram4Transformer(Ideogram4Config())
         load_state_dict_ignoring_extras(model, sd, source="Ideogram 4 transformer", assign=True)
-        return model.to(compute_dtype)
+        return _to_compute_dtype(model, compute_dtype)
 
     def _load_text_encoder(self, model_path: Path) -> AnyModel:
         import accelerate
@@ -332,7 +352,7 @@ class Ideogram4DiffusersModel(ModelLoader):
         log_unexpected_keys("Ideogram 4 text encoder", unexpected)
         _verify_encoder_fully_materialized(model, context="Ideogram 4 text encoder")
         if not is_bnb_nf4:
-            model = model.to(compute_dtype)
+            model = _to_compute_dtype(model, compute_dtype)
         model.eval()
         return model
 
