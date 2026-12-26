@@ -318,6 +318,9 @@ model family clears the pick like any other component; the switch setting is kep
 LLM that reads images, but the system prompts are the ones the Black Forest Labs upsampler was trained with, so pick
 **FLUX.3 Prompt Upsampler** or **FLUX.3 Prompt Upsampler (int8)**. The switch works in Generate and on the Canvas.
 
+A single-file Qwen3-VL encoder that reads images is listed too. Picking the file the generation already uses as its
+text encoder saves no memory: it is loaded a second time, as a Text LLM with its vision tower.
+
 Only the positive prompt is rewritten. The negative prompt of Klein Base with CFG is encoded as you wrote it.
 
 ### What the upsampler sees

@@ -661,7 +661,7 @@ def _run_image_to_prompt(
         temporary_host_allocation=model_manager.load.ram_cache.memory_manager.temporary_host_allocation,
     )
     if not isinstance(processor, LlavaOnevisionProcessor):
-        raise TypeError(f"Expected LlavaOnevisionProcessor, got {type(processor).__name__}")
+        raise ValueError(f"Expected LlavaOnevisionProcessor, got {type(processor).__name__}")
 
     # Outside the session queue: take an idle GPU (and its lock) for the load and the run. The borrow is
     # taken once the load lock is ours, so a request queued behind another's load holds no GPU meanwhile;
@@ -723,7 +723,7 @@ async def image_to_prompt(current_user: CurrentUserOrDefault, body: ImageToPromp
         if body.task_id is not None:
             events.emit_llm_task_error(task_id=body.task_id, user_id=current_user.user_id, error="Image not found")
         raise HTTPException(status_code=404, detail=f"Image '{body.image_name}' not found")
-    except (ValueError, TypeError) as e:
+    except ValueError as e:
         if body.task_id is not None:
             events.emit_llm_task_error(task_id=body.task_id, user_id=current_user.user_id, error=str(e))
         raise HTTPException(status_code=422, detail=str(e))

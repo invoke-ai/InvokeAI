@@ -13,6 +13,7 @@ import pytest
 import torch
 from safetensors.torch import save_file
 
+from invokeai.backend.model_manager.configs import qwen3_vl_encoder
 from invokeai.backend.model_manager.configs.base import ModelRole
 from invokeai.backend.model_manager.configs.identification_utils import InvalidMatchError, NotAMatchError
 from invokeai.backend.model_manager.configs.qwen3_vl_encoder import (
@@ -594,6 +595,32 @@ class TestQwen3VLEncoderTextLLMReadsImages:
         tower[f"model.visual.{_QKV}.weight_scale"] = ([], "F32")
 
         assert self._reads_images(tmp_path, Qwen3VLVariantType.Qwen3VL_4B, tower) is True
+
+    @pytest.mark.parametrize("scale_name", ["weight_scale", "scale_weight"])
+    def test_an_mxfp8_tower_layer_leaves_the_text_llm_text_only(self, tmp_path: Path, scale_name: str) -> None:
+        """The tower loader folds weight scales and refuses an MX exponent grid, which the language model decodes."""
+        tower = self._tower(Qwen3VLVariantType.Qwen3VL_4B)
+        shape, _ = tower[f"model.visual.{_QKV}.weight"]
+        tower[f"model.visual.{_QKV}.weight"] = (shape, "F8_E4M3")
+        tower[f"model.visual.{_QKV}.{scale_name}"] = ([shape[0], shape[1] // 32], "U8")
+
+        assert self._reads_images(tmp_path, Qwen3VLVariantType.Qwen3VL_4B, tower) is False
+
+    def test_a_tower_check_that_fails_leaves_the_text_llm_text_only_and_says_so(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """The check decides one flag, so its failure must not fail the install of the encoder."""
+
+        def broken_config(_variant: Qwen3VLVariantType) -> None:
+            raise TypeError("unexpected keyword argument")
+
+        monkeypatch.setattr(qwen3_vl_encoder, "_vision_tower_shapes", broken_config)
+
+        assert (
+            self._reads_images(tmp_path, Qwen3VLVariantType.Qwen3VL_4B, self._tower(Qwen3VLVariantType.Qwen3VL_4B))
+            is False
+        )
+        assert "Could not check the vision tower" in caplog.text
 
     def test_an_int8_tower_layer_reads_images_when_its_marker_claims_it(self, tmp_path: Path) -> None:
         tower = self._tower(Qwen3VLVariantType.Qwen3VL_4B)

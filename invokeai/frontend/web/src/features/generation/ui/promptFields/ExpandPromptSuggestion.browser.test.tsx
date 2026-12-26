@@ -545,6 +545,13 @@ it('starts Image to Prompt from LLaVA OneVision when nothing is picked, over a T
   expect(imageToPrompt).toHaveBeenCalledWith(expect.objectContaining({ model_key: 'llava-a' }));
 });
 
+it('starts Image to Prompt from the Text LLM the picker lists first, not the first by name', async () => {
+  catalog = [ROLE_ENHANCER, { ...ENHANCER, key: 'zeta', name: 'Zeta VL' }];
+  await renderAndOpen(null, savedModels(), 'widgets.generate.imageToPrompt');
+
+  expect(select('text llm')?.value).toBe('zeta');
+});
+
 it('runs Image to Prompt and writes its prompt', async () => {
   catalog = [VISION_A];
   const run = pendingRun();

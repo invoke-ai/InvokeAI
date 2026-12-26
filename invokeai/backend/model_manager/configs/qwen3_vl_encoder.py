@@ -29,7 +29,13 @@ from invokeai.backend.model_manager.util.qwen3_vl import (
     qwen3vl_target_key,
     qwen3vl_token_embedding,
 )
-from invokeai.backend.quantization.fp8_scaled import COMFY_QUANT_SUFFIX, parse_quantization_metadata
+from invokeai.backend.quantization.fp8_scaled import (
+    COMFY_QUANT_SUFFIX,
+    FP8_WEIGHT_DTYPES,
+    iter_weight_scale_pairs,
+    parse_quantization_metadata,
+    reject_undecoded_mx_scale,
+)
 from invokeai.backend.quantization.int8_convrot import (
     INT8_TENSORWISE_FORMAT,
     read_comfy_quant_markers,
@@ -40,6 +46,9 @@ from invokeai.backend.qwen3_vl.qwen3_vl_assets import (
     load_bundled_qwen3_vl_config_dict,
     qwen3_vl_ties_word_embeddings,
 )
+from invokeai.backend.util.logging import InvokeAILogger
+
+logger = InvokeAILogger.get_logger(__name__)
 
 # The two Qwen3-VL encoders v7 can build, by language-model width. Both have 36 layers, so the
 # width alone identifies the variant. Anything else -- including MiniMax H3's truncated
@@ -158,9 +167,9 @@ def _vision_tower_refusal(
 
     Read from the header's meta tensors and the file's markers, by the loader's own rules where they read no tensor
     data: one key per tower weight across both spellings, every weight the variant's tower has, at its shape unless
-    packed, every int8 weight claimed by an ``int8_tensorwise`` marker, and nvfp4 layers the loader decodes. The Text
-    LLM view loads the tower with its language model, so a tower that would fail this way would take the text side
-    down with it; such a file serves as a text-only Text LLM instead.
+    packed, no fp8 weight scaled by an MX exponent grid, every int8 weight claimed by an ``int8_tensorwise`` marker,
+    and nvfp4 layers the loader decodes. The Text LLM view loads the tower with its language model, so a tower that
+    would fail this way would take the text side down with it; such a file serves as a text-only Text LLM instead.
     """
     tower = {key: value for key, value in state_dict.items() if is_qwen3vl_visual_key(key)}
     by_name: dict[str, Any] = {}
@@ -182,6 +191,14 @@ def _vision_tower_refusal(
     )
     if misshapen:
         return f"its vision tower has {len(misshapen)} weight(s) of another shape, e.g. {misshapen[:3]}"
+
+    # The tower loader folds its weight scales without decoding MX grids, so it refuses them; the header has the dtype.
+    for weight_key, scale_key in iter_weight_scale_pairs(tower):
+        if tower[weight_key].dtype in FP8_WEIGHT_DTYPES:
+            try:
+                reject_undecoded_mx_scale(weight_key.removesuffix(".weight"), tower[scale_key])
+            except NotImplementedError as e:
+                return str(e)
 
     markers: dict[str, Any] = {}
     if any(isinstance(key, str) and key.endswith(COMFY_QUANT_SUFFIX) for key in tower):
@@ -326,6 +343,21 @@ class Qwen3VLEncoder_Checkpoint_Config(Checkpoint_Config_Base, Config_Base):
         return cls(**override_fields, variant=variant, roles=_text_llm_roles(mod, state_dict, variant))
 
 
+def _vision_tower_loads(mod: ModelOnDisk, state_dict: dict[str | int, Any], variant: Qwen3VLVariantType) -> bool:
+    """Whether `_vision_tower_refusal` finds nothing to refuse. The answer is one flag of one role, so a check that
+    fails itself (a tower the rules did not foresee, a config the installed transformers no longer builds) counts as
+    no, rather than failing the install of a working encoder."""
+    try:
+        return _vision_tower_refusal(mod, state_dict, variant) is None
+    except (AttributeError, IndexError, KeyError, RuntimeError, TypeError, ValueError):
+        logger.warning(
+            f"Could not check the vision tower of {mod.path.name}; its Text LLM role reads text only. "
+            "Re-identify the model to check again.",
+            exc_info=True,
+        )
+        return False
+
+
 def _text_llm_roles(mod: ModelOnDisk, state_dict: dict[str | int, Any], variant: Qwen3VLVariantType) -> list[ModelRole]:
     """The Text LLM role of a single file that is a whole Qwen3-VL Instruct chat model.
 
@@ -333,7 +365,7 @@ def _text_llm_roles(mod: ModelOnDisk, state_dict: dict[str | int, Any], variant:
     whose config ties it to the token embedding (the 4B) has one in every file. Otherwise the file must carry one the
     Text LLM view widens on load, by the rule its loader applies (`qwen3vl_lm_head_refusal`); a file without one stays
     an encoder only. The role names the view's format (`TextLLM_Qwen3VLEncoder_Config`), and whether the view reads
-    images: when the file's vision tower loads (`_vision_tower_refusal`).
+    images: when the file's vision tower loads (`_vision_tower_loads`).
 
     Whether the head ties is a property of the tensors, so the geometry decides it. The variant a user overrode the
     record with is only the fallback for a file whose shapes name none.
@@ -354,7 +386,7 @@ def _text_llm_roles(mod: ModelOnDisk, state_dict: dict[str | int, Any], variant:
             type=ModelType.TextLLM,
             format=ModelFormat.Qwen3VLEncoder,
             variant=variant,
-            supports_images=_vision_tower_refusal(mod, state_dict, variant) is None,
+            supports_images=_vision_tower_loads(mod, state_dict, variant),
         )
     ]
 

@@ -92,13 +92,19 @@ export interface SavedPromptModels extends SavedPromptModelKeys {
   onChange: (patch: Partial<SavedPromptModelKeys>) => void;
 }
 
-/** The picker lists these single-base model types by name, so the first listed is the first by name. */
-const getFirstModelByName = (models: readonly ModelConfig[]): ModelConfig | null =>
-  models.reduce<ModelConfig | null>(
-    (first, model) =>
-      first === null || model.name.localeCompare(first.name, undefined, { sensitivity: 'base' }) < 0 ? model : first,
-    null
-  );
+/** Records that serve only through a role, such as an encoder's file that is also a Text LLM. */
+const servesByRoleOnly = (model: ModelConfig): boolean => model.type !== 'text_llm' && model.type !== 'llava_onevision';
+
+/**
+ * The first model the picker lists among these single-base types: those filed as a prompt model lead the ones that
+ * only serve as one, each group by name.
+ */
+const getFirstListedModel = (models: readonly ModelConfig[]): ModelConfig | null =>
+  [...models].sort(
+    (a, b) =>
+      Number(servesByRoleOnly(a)) - Number(servesByRoleOnly(b)) ||
+      a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })
+  )[0] ?? null;
 
 /** Picked if still installed, else suggested, else first listed; saved only when it differs from the saved pick. */
 const usePromptModelPick = ({
@@ -115,7 +121,7 @@ const usePromptModelPick = ({
   const [sessionKey, setSessionKey] = useState<string | null>(null);
   const pickedKey = onSave ? (savedKey ?? null) : sessionKey;
   const findModel = (key: string | null) => (key ? (candidates.find((model) => model.key === key) ?? null) : null);
-  const model = findModel(pickedKey) ?? findModel(suggestedKey) ?? getFirstModelByName(candidates);
+  const model = findModel(pickedKey) ?? findModel(suggestedKey) ?? getFirstListedModel(candidates);
   const pick = useCallback(
     (next: ModelConfig | null) => {
       if (!next) {
@@ -892,7 +898,7 @@ const ImageToPromptButton = memo(function ImageToPromptButton({
   });
   const visionModels = useMemo(() => models.filter(isImageToPromptModel), [models]);
   // Without a pick, LLaVA OneVision: a fraction of the size of the Text LLMs that read images.
-  const suggestedModelKey = getFirstModelByName(visionModels.filter((model) => model.type === 'llava_onevision'))?.key;
+  const suggestedModelKey = getFirstListedModel(visionModels.filter((model) => model.type === 'llava_onevision'))?.key;
   const onSaveModelKey = savedPromptModels?.onChange;
   const saveModelKey = useMemo(
     () => (onSaveModelKey ? (key: string) => onSaveModelKey({ imageToPromptModelKey: key }) : undefined),

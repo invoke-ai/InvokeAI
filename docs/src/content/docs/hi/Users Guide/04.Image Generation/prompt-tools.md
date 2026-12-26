@@ -71,11 +71,16 @@ Qwen3 या DeepSeek-R1 distills जैसे reasoning models आमतौर 
 
 1. Gallery या Preview में कोई इमेज चुनें, या Gallery से किसी इमेज को prompt box पर खींचकर छोड़ें (**Describe this image**), जो आपके लिए टूल खोल देता है
 2. अगर टूल पहले से खुला नहीं है, तो prompt toolbar में **Image to prompt** पर क्लिक करें
-3. Dropdown से एक LLaVA OneVision model चुनें
+3. Dropdown से एक LLaVA OneVision model या इमेज पढ़ने वाला कोई Text LLM चुनें
 4. **Generate Prompt** पर क्लिक करें
 5. जनरेट किया गया विवरण आपके prompt की जगह ले लेता है
 
-**Compatible models:** LLaVA OneVision models (जिन्हें InvokeAI पहले से सपोर्ट करता है)।
+**Compatible models:** LLaVA OneVision models, और इमेज पढ़ने वाला हर Text LLM: अपनी processor फ़ाइलों वाले Gemma-4 और
+Qwen3.5 folders, Qwen3.5 9B single files जैसे FLUX.3 prompt upsampler (Qwen3.5 encoder के रूप में इंस्टॉल होने पर भी), और
+अपने vision tower वाले single-file Qwen3-VL encoders। Text LLM को निर्देश के साथ इमेज मिलती है और वह सिर्फ़ prompt लौटाता है।
+जो Qwen3-VL encoder तब इंस्टॉल हुआ था जब उसका Text LLM role यह दर्ज नहीं करता था कि वह इमेज पढ़ता है, वह दोबारा identify
+होने पर दिखता है (Model Manager में **Re-identify**)। देखें
+[Model Format Support](/users-guide/models/model-format-support/#text-llms)।
 
 ## अपने prompt को बदलना
 
@@ -124,6 +129,6 @@ Workflow editor, automated pipelines के लिए **Text LLM** और **Text
 
 जब model, prompt, सेटिंग्स, हार्डवेयर और software संस्करण वही रहते हैं, तो वही seed इस्तेमाल करने से sampling दोहराई जाती है। अलग-अलग डिवाइसों या software संस्करणों पर नतीजे अलग हो सकते हैं। Prompt area का **Expand Prompt** टूल हर request के लिए एक नया seed चुनता है, ताकि बार-बार किए गए विस्तार अलग हो सकें।
 
-API callers, **Expand Prompt** को एक वैकल्पिक seed दे सकते हैं; response दोबारा चलाने के लिए असल में इस्तेमाल हुआ seed लौटाता है। वे किसी स्टोर की गई इमेज के आधार पर दोबारा लिखवाने के लिए `image_name` भी दे सकते हैं, जिसके लिए ऐसा Text LLM चाहिए जिसका `supports_images` true हो।
+API callers, **Expand Prompt** को एक वैकल्पिक seed दे सकते हैं; response दोबारा चलाने के लिए असल में इस्तेमाल हुआ seed लौटाता है। वे किसी स्टोर की गई इमेज के आधार पर दोबारा लिखवाने के लिए `image_name` भी दे सकते हैं, जिसके लिए ऐसा model चाहिए जो Text LLM के रूप में इमेज पढ़ता हो: उसके Text LLM record या Text LLM role में `supports_images` true हो। **Image to Prompt** कोई LLaVA OneVision model या ऐसा Text LLM लेता है।
 
 जब कोई सेव किया गया `1.0.0` Text LLM workflow migrate होता है, तो उसका नया seed डिफ़ॉल्ट रूप से `0` होता है, इसलिए बार-बार चलाने पर नतीजे deterministic हो जाते हैं। अगर workflow को हर run में अलग होना चाहिए, तो random integer node का output **seed** input से जोड़ें।

@@ -300,7 +300,8 @@ geladen wird.
 
 Die beiden Einzeldateien von ComfyUI dienen auch als Qwen3.5-9B-Encoder, daher listet die Encoder-Auswahl von MOSS-Image sie auf. MOSS-Image
 wurde mit dem Standard-Encoder trainiert, verwenden Sie dafür also die MOSS-Image-Encoder-Datei von Comfy-Org. Eine Upsampler-Datei, die als
-Qwen3.5 Encoder installiert ist, dient auch als Text LLM, sobald sie erneut identifiziert wurde (**Re-identify** im Model Manager).
+Qwen3.5 Encoder installiert ist, dient auch als Text LLM, in Expand Prompt, Image to Prompt und im
+[Prompt-Upsampler während der Generierung](#prompt-upsampler-in-generation), sobald sie erneut identifiziert wurde (**Re-identify** im Model Manager).
 
 ## Prompt-Upsampler bei der Generierung
 
@@ -314,6 +315,9 @@ erforderlich, solange der Schalter eingeschaltet ist: Invoke ist blockiert, bis 
 Modellfamilie wählen, wird die Auswahl wie bei jeder anderen Komponente geleert; die Schalterstellung bleibt erhalten. Das Feld listet jedes installierte Text
 LLM auf, das Bilder liest, aber die System-Prompts sind diejenigen, mit denen der Upsampler von Black Forest Labs trainiert wurde, wählen Sie also
 **FLUX.3 Prompt Upsampler** oder **FLUX.3 Prompt Upsampler (int8)**. Der Schalter funktioniert in Generate und auf dem Canvas.
+
+Auch ein Qwen3-VL-Encoder als Einzeldatei, der Bilder liest, wird aufgeführt. Die Datei zu wählen, die die Generierung schon als
+Text-Encoder verwendet, spart keinen Speicher: Sie wird ein zweites Mal geladen, als Text LLM samt Vision Tower.
 
 Nur der positive Prompt wird umgeschrieben. Der negative Prompt von Klein Base mit CFG wird so kodiert, wie Sie ihn geschrieben haben.
 

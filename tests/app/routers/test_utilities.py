@@ -636,3 +636,21 @@ def test_image_to_prompt_refuses_a_model_that_cannot_read_images_before_loading(
     assert r.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
     assert detail in r.json()["detail"]
     assert generation.loads == []
+
+
+def test_image_to_prompt_reports_an_internal_type_error_as_a_server_error(
+    client: TestClient, user1_token: str, mock_invoker: Invoker, monkeypatch: pytest.MonkeyPatch
+):
+    from invokeai.app.api.routers import utilities
+    from tests.fixtures.model_roles import qwen3_vl_encoder_file
+
+    _Generation(monkeypatch, mock_invoker)
+
+    def broken_run(*_args: Any, **_kwargs: Any) -> str:
+        raise TypeError("got an unexpected keyword argument")
+
+    monkeypatch.setattr(utilities.TextLLMPipeline, "run", broken_run)
+
+    r = _image_to_prompt(client, user1_token, mock_invoker, qwen3_vl_encoder_file("vl", reads_images=True))
+
+    assert r.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
