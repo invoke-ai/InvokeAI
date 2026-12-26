@@ -2,17 +2,23 @@
 and converts, and the request body each protocol writes for them. Models come from the bundled catalog."""
 
 import dataclasses
+import io
+import json
 import logging
+from pathlib import Path
 from typing import Any
 
 import pytest
+import requests
 from PIL import Image
 
 from invokeai.app.services.config.config_default import InvokeAIAppConfig
 from invokeai.app.services.external_generation.errors import (
     ExternalProviderCapabilityError,
+    ExternalProviderRateLimitError,
     ExternalProviderRequestError,
 )
+from invokeai.app.services.external_generation.external_catalog import ExternalCatalog
 from invokeai.app.services.external_generation.external_generation_common import (
     ExternalGenerationRequest,
     ExternalReferenceImage,
@@ -691,3 +697,218 @@ def test_a_429_without_a_json_message_shows_a_bounded_slice_of_the_body(monkeypa
 
     assert str(caught.value).endswith("x" * 500)
     assert "x" * 501 not in str(caught.value)
+
+
+# ---- a job the provider has accepted is never submitted again ----
+
+_JOB_PROTOCOLS = ["atlascloud", "alibabacloud"]
+
+
+class _Status:
+    def __init__(self, status_code: int, payload: dict[str, Any], headers: dict[str, str] | None = None) -> None:
+        self.status_code = status_code
+        self.ok = status_code < 400
+        self.text = json.dumps(payload)
+        self.headers = headers or {}
+        self._payload = payload
+
+    def json(self) -> dict[str, Any]:
+        return self._payload
+
+
+class _ImageDownload(_Status):
+    def __init__(self) -> None:
+        super().__init__(200, {})
+
+    def __enter__(self) -> "_ImageDownload":
+        return self
+
+    def __exit__(self, *_args: object) -> None:
+        pass
+
+    def iter_content(self, chunk_size: int) -> list[bytes]:
+        buffer = io.BytesIO()
+        Image.new("RGB", (8, 8), "green").save(buffer, format="PNG")
+        return [buffer.getvalue()]
+
+
+@dataclasses.dataclass
+class _Jobs:
+    """A provider that accepts a job and then answers its status requests from `answers`, the last one repeating.
+    Time passes only when something sleeps."""
+
+    service: ExternalGenerationService
+    request: ExternalGenerationRequest
+    job_id: str
+    answers: list[_Status | Exception] = dataclasses.field(default_factory=list)
+    submissions: int = 0
+    now: float = 0.0
+    sleeps: list[float] = dataclasses.field(default_factory=list)
+
+    def install(self, monkeypatch: pytest.MonkeyPatch, accepted: dict[str, Any]) -> None:
+        def post(url: str, **_kwargs: Any) -> _Status:
+            self.submissions += 1
+            return _Status(200, accepted)
+
+        def get(url: str, **_kwargs: Any) -> _Status:
+            assert url.endswith(self.job_id)
+            answer = self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+
+        def sleep(seconds: float) -> None:
+            self.sleeps.append(seconds)
+            self.now += seconds
+
+        monkeypatch.setattr("requests.post", post)
+        monkeypatch.setattr("requests.get", get)
+        monkeypatch.setattr("requests.Session.get", lambda _session, url, **_kwargs: _ImageDownload())
+        monkeypatch.setattr("time.sleep", sleep)
+        monkeypatch.setattr("time.monotonic", lambda: self.now)
+
+
+def _jobs(provider_id: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> tuple[_Jobs, _Status]:
+    """The fake provider behind the real service, and the status answer of its finished job."""
+    if provider_id == "atlascloud":
+        jobs = _Jobs(_service("atlascloud"), _request("atlascloud", "black-forest-labs/flux-dev"), "job-7")
+        jobs.install(monkeypatch, {"code": 200, "data": {"id": "job-7"}})
+        done = {"status": "completed", "outputs": ["https://cdn.example.test/out.png"]}
+        return jobs, _Status(200, {"code": 200, "data": done})
+
+    # No bundled DashScope model uses the task endpoint, so one of an own catalog does.
+    bundled = CATALOG.providers["alibabacloud"]
+    document = {
+        "schema_version": 2,
+        "provider": {
+            "id": "alibabacloud",
+            "name": "A",
+            "protocol": bundled.protocol,
+            "base_url": bundled.base_url,
+        },
+        "models": [
+            {
+                "provider_model_id": "own-async",
+                "name": "Own async",
+                "description": "A test model.",
+                "capabilities": {"modes": ["txt2img"]},
+                "protocol_profile": {"endpoint": "async"},
+            }
+        ],
+    }
+    (tmp_path / "alibabacloud.json").write_text(json.dumps(document), encoding="utf-8")
+    catalog = ExternalCatalog.load(tmp_path, LOGGER)
+    providers = catalog.build_providers(InvokeAIAppConfig(external_alibabacloud_api_key="key"), LOGGER)
+    model = ExternalApiModelConfig(
+        key="own",
+        name="Own async",
+        provider_id="alibabacloud",
+        provider_model_id="own-async",
+        capabilities=catalog.models[0].capabilities,
+    )
+    request = dataclasses.replace(_request("alibabacloud", "qwen-image-2.0"), model=model)
+    jobs = _Jobs(ExternalGenerationService(providers, LOGGER, catalog=catalog), request, "job-7")
+    jobs.install(monkeypatch, {"output": {"task_id": "job-7"}})
+    done = {"task_status": "SUCCEEDED", "results": [{"b64_image": _png()}]}
+    return jobs, _Status(200, {"output": done})
+
+
+@pytest.mark.parametrize("provider_id", _JOB_PROTOCOLS)
+def test_failing_status_requests_only_delay_the_poll_of_a_submitted_job(
+    provider_id: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    jobs, done = _jobs(provider_id, monkeypatch, tmp_path)
+    limited = _Status(429, {"message": "slow down"}, {"Retry-After": "7"})
+    jobs.answers = [limited] * 4 + [_Status(503, {}), requests.ConnectionError("reset"), done]
+
+    result = jobs.service.generate(jobs.request)
+
+    assert len(result.images) == 1
+    assert jobs.submissions == 1
+    assert jobs.sleeps[:4] == [7, 7, 7, 7]
+
+
+@pytest.mark.parametrize("provider_id", _JOB_PROTOCOLS)
+@pytest.mark.parametrize(
+    "failure",
+    [_Status(429, {"message": "slow down"}), _Status(502, {}), requests.Timeout("no answer")],
+    ids=["429", "502", "timeout"],
+)
+def test_a_job_whose_status_stays_unreadable_is_given_up_by_its_id_without_a_second_submission(
+    provider_id: str, failure: _Status | Exception, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    jobs, _done = _jobs(provider_id, monkeypatch, tmp_path)
+    jobs.answers = [failure]
+
+    with pytest.raises(ExternalProviderRequestError, match="job-7 timed out") as error:
+        jobs.service.generate(jobs.request)
+
+    assert not isinstance(error.value, ExternalProviderRateLimitError)
+    assert jobs.submissions == 1
+    assert jobs.now == pytest.approx(300)
+
+
+@pytest.mark.parametrize("provider_id", _JOB_PROTOCOLS)
+def test_a_refused_status_request_ends_the_job_naming_it(
+    provider_id: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    jobs, _done = _jobs(provider_id, monkeypatch, tmp_path)
+    jobs.answers = [_Status(401, {"message": "key revoked"})]
+
+    with pytest.raises(ExternalProviderRequestError, match="job-7.*401"):
+        jobs.service.generate(jobs.request)
+
+    assert jobs.submissions == 1
+
+
+@pytest.mark.parametrize("provider_id", _JOB_PROTOCOLS)
+def test_a_finished_job_whose_image_cannot_be_downloaded_is_named_by_its_id(
+    provider_id: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    jobs, done = _jobs(provider_id, monkeypatch, tmp_path)
+    if provider_id == "alibabacloud":
+        results = [{"url": "https://cdn.example.test/out.png"}]
+        done = _Status(200, {"output": {"task_status": "SUCCEEDED", "results": results}})
+    jobs.answers = [done]
+
+    class _Unavailable(_ImageDownload):
+        def __init__(self) -> None:
+            _Status.__init__(self, 503, {})
+
+    monkeypatch.setattr("requests.Session.get", lambda _session, url, **_kwargs: _Unavailable())
+
+    with pytest.raises(ExternalProviderRequestError, match="job-7: Failed to download.*503"):
+        jobs.service.generate(jobs.request)
+
+    assert jobs.submissions == 1
+
+
+def test_a_finished_dashscope_task_with_an_undecodable_image_is_named_by_its_id(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    jobs, _done = _jobs("alibabacloud", monkeypatch, tmp_path)
+    results = [{"b64_image": "bm90IGFuIGltYWdl"}]
+    jobs.answers = [_Status(200, {"output": {"task_status": "SUCCEEDED", "results": results}})]
+
+    with pytest.raises(ExternalProviderRequestError, match="job-7: output was not a valid image"):
+        jobs.service.generate(jobs.request)
+
+
+@pytest.mark.parametrize("result_url", ["abc", "ftp://cdn.example.test/status", "https://"])
+def test_an_unusable_status_url_ends_the_job_at_once(result_url: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    sleeps: list[float] = []
+    now = [0.0]
+
+    def sleep(seconds: float) -> None:
+        sleeps.append(seconds)
+        now[0] += seconds
+
+    accepted = {"code": 200, "data": {"id": "job-7", "urls": {"result": result_url}}}
+    monkeypatch.setattr("requests.post", lambda url, **_kwargs: _Status(200, accepted))
+    monkeypatch.setattr("time.sleep", sleep)
+    monkeypatch.setattr("time.monotonic", lambda: now[0])
+
+    with pytest.raises(ExternalProviderRequestError, match="job-7: invalid status URL"):
+        _service("atlascloud").generate(_request("atlascloud", "black-forest-labs/flux-dev"))
+
+    assert sleeps == []

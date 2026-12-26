@@ -381,6 +381,23 @@ service with a debug log. The range of `steps`, `guidance` and `strength` is the
 of the model's `steps`, `guidance` or `strength` control in `panel_schema.generation`; the service rejects a value
 outside it, and the web UI shows the control with that range. Defaults go in `default_settings`.
 
+A protocol sends only some mask formats and sampling fields, and the loader refuses a model that declares one of these
+that its protocol would leave out:
+
+| Protocol | `mask_format` | `supports_negative_prompt` | `supports_steps`, `supports_guidance`, `supports_strength` |
+| --- | --- | --- | --- |
+| `openai_images` | `alpha` | no | no |
+| `gemini_generate_content` | `binary` | no | no |
+| `dashscope` | none | yes | no |
+| `atlas_predictions` | none | yes | yes |
+| `seedream`, `minimax_images` | none | no | no |
+
+A `dashscope` model with the `async` endpoint also takes no input images, so it has only `txt2img`.
+
+`supports_seed` is not checked, so declare it only for a protocol that sends the seed. `gemini_generate_content`,
+`openai_images` and `minimax_images` never send one, although the bundled Gemini models declare `supports_seed`.
+`seedream` sends none for `batch` models, and `atlas_predictions` none for a profile with `supports_seed: false`.
+
 Other capabilities that shape a request:
 
 - `max_reference_images` bounds the init image and the reference images together; `min_input_images` is the fewest a

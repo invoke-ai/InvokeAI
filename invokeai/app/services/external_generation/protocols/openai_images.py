@@ -32,6 +32,7 @@ class OpenAIImagesProfile(ExternalProtocolProfile):
 class OpenAIImagesProtocol(ExternalProtocol):
     protocol_id = "openai_images"
     Profile = OpenAIImagesProfile
+    mask_formats = frozenset({"alpha"})
 
     def generate(self, request: ExternalGenerationRequest) -> ExternalGenerationResult:
         self._ensure_configured("OpenAI")

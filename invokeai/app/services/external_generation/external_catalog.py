@@ -688,6 +688,11 @@ class ExternalCatalog:
             except ValidationError as exc:
                 self._fail_validation(path, exc, f"{prefix}.protocol_profile", ids)
                 return
+        unsupported = protocol.unsupported_capabilities(model.capabilities, profile)
+        if unsupported:
+            message = f"the '{protocol.protocol_id}' protocol does not send: {', '.join(unsupported)}"
+            self._fail(path, f"{prefix}.capabilities", message, ids)
+            return
         options = self._resolve_options(path, f"{prefix}.options", provider, model.options, ids)
         if options is None:
             return

@@ -1009,6 +1009,51 @@ def test_a_model_with_impossible_capabilities_is_refused_by_name(
 
 def test_inpaint_with_a_mask_format_and_a_consistent_input_range_load(tmp_path: Path) -> None:
     capabilities = {"modes": ["inpaint"], "mask_format": "binary", "min_input_images": 1, "max_reference_images": 1}
-    _write(tmp_path, "atlascloud", models=[_model("ok", capabilities=capabilities)])
+    _write(
+        tmp_path,
+        "gemini",
+        provider={"id": "gemini", "name": "G", "protocol": "gemini_generate_content", "base_url": "https://g.test"},
+        models=[_model("ok", capabilities=capabilities)],
+    )
 
     assert _load(tmp_path).errors == []
+
+
+_INPAINT_ALPHA = {"modes": ["inpaint"], "mask_format": "alpha"}
+_INPAINT_BINARY = {"modes": ["inpaint"], "mask_format": "binary"}
+
+
+@pytest.mark.parametrize(
+    ("protocol", "capabilities", "profile", "named"),
+    [
+        ("atlas_predictions", _INPAINT_BINARY, None, "mask_format 'binary'"),
+        ("dashscope", _INPAINT_BINARY, {"endpoint": "sync"}, "mask_format 'binary'"),
+        ("seedream", _INPAINT_ALPHA, None, "mask_format 'alpha'"),
+        ("minimax_images", _INPAINT_ALPHA, None, "mask_format 'alpha'"),
+        ("gemini_generate_content", _INPAINT_ALPHA, None, "mask_format 'alpha'"),
+        ("openai_images", _INPAINT_BINARY, None, "mask_format 'binary'"),
+        ("openai_images", {"supports_negative_prompt": True}, None, "supports_negative_prompt"),
+        ("dashscope", {"supports_steps": True}, {"endpoint": "sync"}, "supports_steps"),
+        ("gemini_generate_content", {"supports_guidance": True}, None, "supports_guidance"),
+        ("seedream", {"supports_strength": True}, None, "supports_strength"),
+        ("dashscope", {"modes": ["txt2img", "img2img"]}, {"endpoint": "async"}, "mode 'img2img'"),
+        ("dashscope", {"supports_reference_images": True}, {"endpoint": "async"}, "supports_reference_images"),
+    ],
+)
+def test_a_model_declaring_what_its_protocol_does_not_send_is_refused(
+    tmp_path: Path, protocol: str, capabilities: dict[str, Any], profile: dict[str, Any] | None, named: str
+) -> None:
+    extra = {} if profile is None else {"protocol_profile": profile}
+    good = {"protocol_profile": {"endpoint": "sync"}} if protocol == "dashscope" else {}
+    _write(
+        tmp_path,
+        "own",
+        provider={"id": "own", "name": "Own", "protocol": protocol, "base_url": "https://own.test"},
+        models=[_model("good", **good), _model("bad", capabilities=capabilities, **extra)],
+    )
+
+    catalog = _load(tmp_path)
+
+    assert [m.provider_model_id for m in catalog.models] == ["good"]
+    assert [(e.provider_model_id, e.location) for e in catalog.errors] == [("bad", "models[1].capabilities")]
+    assert named in catalog.errors[0].message

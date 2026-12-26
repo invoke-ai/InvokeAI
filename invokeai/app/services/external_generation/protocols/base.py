@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import functools
+import time
 from collections.abc import Callable
 from logging import Logger
 from typing import Any, ClassVar
@@ -22,6 +23,7 @@ from invokeai.app.services.external_generation.external_generation_common import
     ExternalProviderStatus,
 )
 from invokeai.app.util.ssrf import build_guarded_session
+from invokeai.backend.model_manager.configs.external_api import ExternalMaskFormat, ExternalModelCapabilities
 
 _DEFAULT_PORTS = {"http": 80, "https": 443}
 
@@ -48,14 +50,19 @@ def _provider_message(response: requests.Response) -> str:
     return (response.text or "").strip()[:_RATE_LIMIT_DETAIL_CHARS]
 
 
+def _retry_after(response: requests.Response) -> float | None:
+    """The seconds of a `Retry-After` header; None without one, or for the date form."""
+    header = response.headers.get("Retry-After") or response.headers.get("retry-after")
+    try:
+        return float(header) if header else None
+    except ValueError:
+        return None
+
+
 def rate_limit_error(label: str, response: requests.Response) -> ExternalProviderRateLimitError:
     """The error for an HTTP 429: the provider's own reason (a paused model or a spent quota is not a wait-and-retry
     case) and its `Retry-After`. The protocol's `generate` wrapper scrubs the API key from the message."""
-    header = response.headers.get("Retry-After") or response.headers.get("retry-after")
-    try:
-        retry_after = float(header) if header else None
-    except ValueError:
-        retry_after = None
+    retry_after = _retry_after(response)
     message = f"{label} rate limit exceeded."
     message += f" Retry after {retry_after:.0f}s." if retry_after else " Please try again later."
     detail = _provider_message(response)
@@ -108,6 +115,26 @@ class ExternalProtocol(ExternalProvider):
     Profile: ClassVar[type[ExternalProtocolProfile]] = ExternalProtocolProfile
     # How the key is sent when the provider file does not say: `bearer`, `header:<Name>`, `query:<Name>` or `none`.
     default_auth: ClassVar[str] = "bearer"
+    # What this protocol can put on the wire: the `mask_format`s it sends, and which of `negative_prompt`, `steps`,
+    # `guidance` and `strength`.
+    mask_formats: ClassVar[frozenset[ExternalMaskFormat]] = frozenset()
+    sampling_fields: ClassVar[frozenset[str]] = frozenset()
+
+    @classmethod
+    def unsupported_capabilities(
+        cls, capabilities: ExternalModelCapabilities, profile: ExternalProtocolProfile | None
+    ) -> list[str]:
+        """The mask format and sampling fields of a catalog entry that this protocol would leave out of the request. The
+        loader refuses such an entry: a mask that is not sent, say, lets the provider edit the whole image.
+        `supports_seed` is not checked, although not every protocol sends a seed."""
+        unsupported = [
+            f"supports_{name}"
+            for name in ("negative_prompt", "steps", "guidance", "strength")
+            if getattr(capabilities, f"supports_{name}") and name not in cls.sampling_fields
+        ]
+        if capabilities.mask_format != "none" and capabilities.mask_format not in cls.mask_formats:
+            unsupported.append(f"mask_format '{capabilities.mask_format}'")
+        return unsupported
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
         super().__init_subclass__(**kwargs)
@@ -231,6 +258,46 @@ class ExternalProtocol(ExternalProvider):
             return response
         with build_guarded_session() as session:
             return session.get(url, timeout=timeout, **auth)
+
+    def _get_job_status(
+        self,
+        url: str,
+        *,
+        job: str,
+        headers: dict[str, str],
+        timeout: float,
+        interval: float,
+        deadline: float,
+    ) -> requests.Response:
+        """One status answer about a job the provider has accepted, and will bill. A 429, a 5xx or a transport error
+        only delays the next attempt, until `deadline` (on `time.monotonic`). This never raises
+        `ExternalProviderRateLimitError`: the generation service answers that by submitting the job again. `job` names
+        the provider's job ID in every error."""
+        while True:
+            delay = interval
+            try:
+                response = self._get(url, headers=headers, timeout=timeout)
+            except (
+                requests.exceptions.MissingSchema,
+                requests.exceptions.InvalidSchema,
+                requests.exceptions.InvalidURL,
+            ) as exc:
+                # The URL itself is unusable, so asking again cannot help.
+                raise ExternalProviderRequestError(f"{job}: invalid status URL: {self._scrub(exc)}") from None
+            except requests.RequestException as exc:
+                problem = self._scrub(exc)
+            except ExternalProviderRequestError as exc:
+                raise ExternalProviderRequestError(f"{job}: {exc}") from None
+            else:
+                if response.status_code != 429 and response.status_code < 500:
+                    return response
+                problem = f"status {response.status_code} {_provider_message(response)}".rstrip()
+                delay = max(interval, _retry_after(response) or 0)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise ExternalProviderRequestError(f"{job} timed out; the last status request failed: {problem}")
+            self._logger.warning("%s: status request failed, asking again: %s", job, self._scrub(problem))
+            time.sleep(min(delay, remaining))
 
     def _profile(self, request: ExternalGenerationRequest) -> Any:
         """The model's catalog profile (an instance of this protocol's `Profile`), or the defaults for a model without one."""

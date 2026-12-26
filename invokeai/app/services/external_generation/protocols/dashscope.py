@@ -21,6 +21,7 @@ from invokeai.app.services.external_generation.protocols.base import (
     rate_limit_error,
 )
 from invokeai.app.util.ssrf import UnsafeDownloadURLException, build_guarded_session
+from invokeai.backend.model_manager.configs.external_api import ExternalModelCapabilities
 
 
 class DashScopeProfile(ExternalProtocolProfile):
@@ -45,6 +46,19 @@ _RETRY_BACKOFF_BASE = 2.0  # seconds
 class DashScopeProtocol(ExternalProtocol):
     protocol_id = "dashscope"
     Profile = DashScopeProfile
+    sampling_fields = frozenset({"negative_prompt"})
+
+    @classmethod
+    def unsupported_capabilities(
+        cls, capabilities: ExternalModelCapabilities, profile: ExternalProtocolProfile | None
+    ) -> list[str]:
+        unsupported = super().unsupported_capabilities(capabilities, profile)
+        # The task endpoint takes a prompt only; input images would be left out.
+        if isinstance(profile, DashScopeProfile) and profile.endpoint == "async":
+            unsupported.extend(f"mode '{mode}' (async endpoint)" for mode in capabilities.modes if mode != "txt2img")
+            if capabilities.supports_reference_images:
+                unsupported.append("supports_reference_images (async endpoint)")
+        return unsupported
 
     def generate(self, request: ExternalGenerationRequest) -> ExternalGenerationResult:
         self._ensure_configured("Alibaba Cloud DashScope")
@@ -189,13 +203,23 @@ class DashScopeProtocol(ExternalProtocol):
             if elapsed > _TASK_POLL_TIMEOUT:
                 raise ExternalProviderRequestError(f"DashScope task {task_id} timed out after {_TASK_POLL_TIMEOUT}s")
 
-            response = self._get_with_retry(task_url, headers={}, timeout=30, label="DashScope task poll")
+            response = self._get_job_status(
+                task_url,
+                job=f"DashScope task {task_id}",
+                headers={},
+                timeout=30,
+                interval=_TASK_POLL_INTERVAL,
+                deadline=start_time + _TASK_POLL_TIMEOUT,
+            )
             if not response.ok:
                 raise ExternalProviderRequestError(
-                    f"DashScope task poll failed with status {response.status_code}: {response.text}"
+                    f"DashScope task {task_id} poll failed with status {response.status_code}: {response.text}"
                 )
 
-            data = response.json()
+            try:
+                data = response.json()
+            except ValueError:
+                raise ExternalProviderRequestError(f"DashScope task {task_id} poll returned invalid JSON") from None
             output = data.get("output", {})
             status = output.get("task_status")
 
@@ -204,7 +228,15 @@ class DashScopeProtocol(ExternalProtocol):
                 first_poll = False
 
             if status == "SUCCEEDED":
-                return self._parse_async_response(output, request, request_id)
+                # The task is done and billed; its ID is how the user finds the image at DashScope.
+                try:
+                    return self._parse_async_response(output, request, request_id)
+                except ExternalProviderRequestError as exc:
+                    raise ExternalProviderRequestError(f"DashScope task {task_id}: {exc}") from exc
+                except (OSError, ValueError, Image.DecompressionBombError) as exc:
+                    raise ExternalProviderRequestError(
+                        f"DashScope task {task_id}: output was not a valid image"
+                    ) from exc
             if status in ("FAILED", "UNKNOWN"):
                 message = output.get("message", "Unknown error")
                 raise ExternalProviderRequestError(f"DashScope task {task_id} failed: {message}")
@@ -338,41 +370,15 @@ class DashScopeProtocol(ExternalProtocol):
         timeout: int,
         label: str,
     ) -> requests.Response:
-        return self._request_with_retry("POST", url, headers=headers, json=json, timeout=timeout, label=label)
+        """Submit a request with limited retries on transient failures (5xx, network errors).
 
-    def _get_with_retry(
-        self,
-        url: str,
-        *,
-        headers: dict[str, str],
-        timeout: int,
-        label: str,
-    ) -> requests.Response:
-        return self._request_with_retry("GET", url, headers=headers, timeout=timeout, label=label)
-
-    def _request_with_retry(
-        self,
-        method: str,
-        url: str,
-        *,
-        headers: dict[str, str],
-        timeout: int,
-        label: str,
-        json: dict | None = None,
-    ) -> requests.Response:
-        """Issue a request with limited retries on transient failures (429/5xx, network errors).
-
-        Honors `Retry-After` for 429 responses when present. Non-retryable errors
-        (4xx other than 429, parse failures) are returned to the caller, which is
+        Non-retryable errors (4xx other than 429, parse failures) are returned to the caller, which is
         responsible for raising a meaningful ExternalProviderRequestError.
         """
         last_exc: Exception | None = None
         for attempt in range(_MAX_RETRIES + 1):
             try:
-                if method == "POST":
-                    response = requests.post(url, json=json, timeout=timeout, **self._auth_for(url, headers))
-                else:
-                    response = requests.get(url, timeout=timeout, **self._auth_for(url, headers))
+                response = requests.post(url, json=json, timeout=timeout, **self._auth_for(url, headers))
             except requests.RequestException as exc:
                 last_exc = exc
                 if attempt >= _MAX_RETRIES:
@@ -390,11 +396,8 @@ class DashScopeProtocol(ExternalProtocol):
                 continue
 
             self._refuse_redirect(response)
-            # A rate-limited submit is raised at once for the generation service to retry; a rate-limited task
-            # poll is retried here, since a service retry would submit (and bill) a second task.
-            retryable = response.status_code in _RETRY_STATUS_CODES and not (
-                method == "POST" and response.status_code == 429
-            )
+            # A rate-limited submit is raised at once for the generation service to retry.
+            retryable = response.status_code in _RETRY_STATUS_CODES and response.status_code != 429
             if retryable and attempt < _MAX_RETRIES:
                 delay = self._retry_delay(response, attempt)
                 self._logger.warning(

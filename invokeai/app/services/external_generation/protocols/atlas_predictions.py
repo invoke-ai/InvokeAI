@@ -77,6 +77,7 @@ class AtlasPredictionsProfile(ExternalProtocolProfile):
 class AtlasPredictionsProtocol(ExternalProtocol):
     protocol_id = "atlas_predictions"
     Profile = AtlasPredictionsProfile
+    sampling_fields = frozenset({"negative_prompt", "steps", "guidance", "strength"})
 
     def generate(self, request: ExternalGenerationRequest) -> ExternalGenerationResult:
         self._ensure_configured("Atlas Cloud")
@@ -102,17 +103,11 @@ class AtlasPredictionsProtocol(ExternalProtocol):
 
         poll_url = self._get_poll_url(prediction, base_url, prediction_id)
         completed = self._poll_prediction(poll_url, headers, prediction_id)
-        output_urls = completed.get("output", completed.get("outputs"))
-        if not isinstance(output_urls, list):
-            raise ExternalProviderRequestError("Atlas Cloud completed prediction contained no image outputs")
-
-        images: list[ExternalGeneratedImage] = []
-        for output_url in output_urls:
-            if isinstance(output_url, str) and output_url:
-                images.append(ExternalGeneratedImage(image=self._download_image(output_url), seed=request.seed))
-
-        if not images:
-            raise ExternalProviderRequestError("Atlas Cloud completed prediction contained no downloadable images")
+        try:
+            images = self._collect_images(completed, request.seed)
+        except ExternalProviderRequestError as exc:
+            # The job is done and billed; its ID is how the user finds the image at Atlas Cloud.
+            raise ExternalProviderRequestError(f"Atlas Cloud prediction {prediction_id}: {exc}") from exc
 
         return ExternalGenerationResult(
             images=images,
@@ -123,6 +118,21 @@ class AtlasPredictionsProtocol(ExternalProtocol):
                 "status": str(completed.get("status", "succeeded")),
             },
         )
+
+    def _collect_images(self, completed: dict[str, Any], seed: int | None) -> list[ExternalGeneratedImage]:
+        """Download the outputs of a completed prediction."""
+        output_urls = completed.get("output", completed.get("outputs"))
+        if not isinstance(output_urls, list):
+            raise ExternalProviderRequestError("Atlas Cloud completed prediction contained no image outputs")
+
+        images: list[ExternalGeneratedImage] = []
+        for output_url in output_urls:
+            if isinstance(output_url, str) and output_url:
+                images.append(ExternalGeneratedImage(image=self._download_image(output_url), seed=seed))
+
+        if not images:
+            raise ExternalProviderRequestError("Atlas Cloud completed prediction contained no downloadable images")
+        return images
 
     def _build_payload(self, request: ExternalGenerationRequest) -> dict[str, object]:
         """Build a submission payload using the request fields the target model accepts."""
@@ -210,25 +220,28 @@ class AtlasPredictionsProtocol(ExternalProtocol):
         headers: dict[str, str],
         prediction_id: str,
     ) -> dict[str, Any]:
-        started_at = time.monotonic()
+        job = f"Atlas Cloud prediction {prediction_id}"
+        operation = f"polling of prediction {prediction_id}"
+        deadline = time.monotonic() + _POLL_TIMEOUT
 
         while True:
-            if time.monotonic() - started_at > _POLL_TIMEOUT:
-                raise ExternalProviderRequestError(
-                    f"Atlas Cloud prediction {prediction_id} timed out after {_POLL_TIMEOUT:.0f}s"
-                )
+            if time.monotonic() > deadline:
+                raise ExternalProviderRequestError(f"{job} timed out after {_POLL_TIMEOUT:.0f}s")
 
             try:
-                response = self._get(poll_url, headers=headers, timeout=_REQUEST_TIMEOUT)
+                response = self._get_job_status(
+                    poll_url,
+                    job=job,
+                    headers=headers,
+                    timeout=_REQUEST_TIMEOUT,
+                    interval=_POLL_INTERVAL,
+                    deadline=deadline,
+                )
             except UnsafeDownloadURLException as exc:
-                raise ExternalProviderRequestError("Atlas Cloud returned an unsafe prediction URL") from exc
-            except requests.RequestException as exc:
-                raise ExternalProviderRequestError(
-                    f"Atlas Cloud prediction polling failed: {self._scrub(exc)}"
-                ) from None
+                raise ExternalProviderRequestError(f"{job}: Atlas Cloud returned an unsafe prediction URL") from exc
 
-            self._raise_for_error(response, "prediction polling")
-            prediction = self._response_data(response, "prediction polling")
+            self._raise_for_error(response, operation)
+            prediction = self._response_data(response, operation)
             status = str(prediction.get("status", "")).lower()
 
             if status in _SUCCESS_STATUSES:

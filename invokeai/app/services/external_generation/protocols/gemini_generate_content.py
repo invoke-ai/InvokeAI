@@ -26,6 +26,7 @@ def _image_part(image: PILImageType, reference_type: str | None = None) -> dict[
 class GeminiGenerateContentProtocol(ExternalProtocol):
     protocol_id = "gemini_generate_content"
     default_auth = "header:x-goog-api-key"
+    mask_formats = frozenset({"binary"})
     _SYSTEM_INSTRUCTION = (
         "You are an image generation model. Always respond with an image based on the user's prompt. "
         "Do not return text-only responses. If the user input is not an edit instruction, "

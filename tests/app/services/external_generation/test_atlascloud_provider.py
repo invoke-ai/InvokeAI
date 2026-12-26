@@ -298,13 +298,17 @@ def test_atlascloud_refuses_non_public_result_url(monkeypatch: pytest.MonkeyPatc
     )
 
     try:
-        with pytest.raises(ExternalProviderRequestError, match="^Atlas Cloud returned an unsafe image URL$") as error:
+        with pytest.raises(
+            ExternalProviderRequestError,
+            match="^Atlas Cloud prediction prediction-4: Atlas Cloud returned an unsafe image URL$",
+        ) as error:
             provider.generate(_request())
     finally:
         server.shutdown()
         server.server_close()
 
-    assert isinstance(error.value.__cause__, UnsafeDownloadURLException)
+    assert error.value.__cause__ is not None
+    assert isinstance(error.value.__cause__.__cause__, UnsafeDownloadURLException)
     assert _ImageHandler.requests_served == 0
 
 
