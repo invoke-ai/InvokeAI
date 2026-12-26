@@ -159,6 +159,23 @@ describe('graph export', () => {
     expect(exportOne(zImage, withDefault(true, true)).components.qwen3EncoderModel).toBe('qwen3-4b');
   });
 
+  // The working-memory planner sizes the decode by this pick: the first that fits, in the order the models are listed.
+  it.each([
+    ['a-vae', 'z-vae'],
+    ['z-vae', 'a-vae'],
+  ])('fills a tied VAE name with %s, listed before %s', (first, second) => {
+    const vae = (key: string) => model(key, 'flux2', 'vae', { format: 'diffusers', name: 'AE' });
+    const { batch } = exportOne(sdxlCase('klein', { model_key: 'klein', negative_prompt: '' }), [
+      model('klein', 'flux2', 'main', { format: 'gguf_quantized', variant: 'klein_4b' }),
+      model('qwen3-4b', 'any', 'qwen3_encoder', { format: 'checkpoint', variant: 'qwen3_4b' }),
+      vae(first),
+      vae(second),
+    ]);
+    const [loader] = nodesOfType(batch.graph, 'flux2_klein_model_loader');
+
+    expect(loader?.vae_model).toMatchObject({ key: first });
+  });
+
   it('fills required components from the installed models and keeps explicit picks', () => {
     const zImage = { ...sdxlCase('z-image'), model_key: 'z-image-gguf' };
 

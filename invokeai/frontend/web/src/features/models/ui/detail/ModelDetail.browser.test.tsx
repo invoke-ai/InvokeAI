@@ -2,8 +2,10 @@ import type { ModelConfig } from '@features/models/core/types';
 
 import { ChakraProvider } from '@chakra-ui/react';
 import { setModelsSnapshotForTests } from '@features/models/data/modelsStore';
+import { workingMemoryKeys } from '@features/models/data/workingMemoryQueries';
 import { type ModelsUiAdapter, ModelsUiProvider, NO_DEFAULTS_RULES } from '@features/models/ui/ModelsUiContext';
-import { accountLifecycle } from '@platform/state/accountLifecycle';
+import { accountLifecycle, captureAccountScope } from '@platform/state/accountLifecycle';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { system } from '@theme/system';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -84,8 +86,10 @@ const MANAGER: ModelsUiAdapter = {
 describe('ModelDetail', () => {
   let host: HTMLDivElement;
   let root: Root;
+  let queryClient: QueryClient;
 
   beforeEach(() => {
+    queryClient = new QueryClient();
     accountLifecycle.activate('model-detail-test', ':user:model-detail-test');
     setModelsSnapshotForTests({ models: [MAIN], status: 'loaded' });
     host = document.createElement('div');
@@ -106,9 +110,11 @@ describe('ModelDetail', () => {
     act(() =>
       root.render(
         <ChakraProvider value={system}>
-          <ModelsUiProvider adapter={MANAGER}>
-            <ModelDetail key={modelKey} modelKey={modelKey} onRequestConfirm={ignoreConfirm} />
-          </ModelsUiProvider>
+          <QueryClientProvider client={queryClient}>
+            <ModelsUiProvider adapter={MANAGER}>
+              <ModelDetail key={modelKey} modelKey={modelKey} onRequestConfirm={ignoreConfirm} />
+            </ModelsUiProvider>
+          </QueryClientProvider>
         </ChakraProvider>
       )
     );
@@ -204,6 +210,22 @@ describe('ModelDetail', () => {
 
     await renderDetail(QWEN3_VL_ENCODER_WITHOUT_CPU_ONLY.key);
     expect(hasCpuSwitch()).toBe(false);
+  });
+
+  it('marks the working-memory reads stale once a CPU-only change is saved: where a VAE runs decides them', async () => {
+    setModelsSnapshotForTests({ models: [GEMMA4_ENCODER], status: 'loaded' });
+    updateModel.mockResolvedValue({ ...GEMMA4_ENCODER, cpu_only: true });
+    const summaryKey = workingMemoryKeys.summary(captureAccountScope(), 'a-model-it-decodes-for');
+    queryClient.setQueryData(summaryKey, null);
+    await renderDetail(GEMMA4_ENCODER.key);
+    const cpuSwitch = [...host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].find(
+      (input) => input.labels?.[0]?.textContent === 'models.runOnCpu'
+    )!;
+
+    expect(queryClient.getQueryState(summaryKey)?.isInvalidated).toBe(false);
+    await act(() => cpuSwitch.click());
+
+    await vi.waitFor(() => expect(queryClient.getQueryState(summaryKey)?.isInvalidated).toBe(true));
   });
 
   it('offers trigger phrases when the config carries trigger_phrases, except on Control LoRAs', async () => {

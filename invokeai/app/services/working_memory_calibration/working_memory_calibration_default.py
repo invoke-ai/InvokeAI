@@ -21,7 +21,7 @@ import torch
 from invokeai.app.invocations.call_saved_workflow import CallSavedWorkflowInvocation
 from invokeai.app.invocations.fields import WithBoard
 from invokeai.app.invocations.model import is_self_contained_sdnq_pipeline
-from invokeai.app.services.model_records import UnknownModelException
+from invokeai.app.services.model_records import ModelRecordOrderBy, UnknownModelException
 from invokeai.app.services.model_records.missing_models import is_model_missing
 from invokeai.app.services.session_queue.session_queue_common import (
     DEFAULT_QUEUE_ID,
@@ -1908,12 +1908,14 @@ class WorkingMemoryCalibrationService(WorkingMemoryCalibrationServiceBase):
         )
 
     def _available_models(self) -> list[AnyModelConfig]:
-        """The registered models whose files are on disk: Generate skips the others as default components and as
-        fallbacks, so a plan that counted them (a Z-Image source whose directory is gone) would size another graph."""
+        """The registered models whose files are on disk, listed as Generate reads them (`GET /api/v2/models/`, ordered
+        by name, then key): it fills a slot with the first that fits. Generate skips the others as default components
+        and as fallbacks, so a plan that counted them (a Z-Image source whose directory is gone) would size another
+        graph."""
         models_path = self._services.configuration.models_path
         return [
             model
-            for model in self._services.model_manager.store.all_models()
+            for model in self._services.model_manager.store.search_by_attr(order_by=ModelRecordOrderBy.Name)
             if not self._is_model_missing(model, models_path)
         ]
 
@@ -2010,6 +2012,7 @@ class WorkingMemoryCalibrationService(WorkingMemoryCalibrationServiceBase):
             excluded_windows=0,
             runs=[],
             decode_lines=[],
+            decodes_on_cpu=False,
         )
         if read is None or read.file is None:
             return summary
@@ -2033,6 +2036,7 @@ class WorkingMemoryCalibrationService(WorkingMemoryCalibrationServiceBase):
 
         available = self._available_models()
         covered = getattr(target, "base", None) in DECODE_LINES
+        decodes_on_cpu = covered and generation_decodes_on_cpu(target, available)
         # Only the VAE that decodes the target decides its lines: no other model's files are read.
         decoder = decoder_key(target, available) if covered else None
         priced_on = decode_lines_of(
@@ -2052,7 +2056,7 @@ class WorkingMemoryCalibrationService(WorkingMemoryCalibrationServiceBase):
             priced_on=priced_on,
             name_of=name_of,
             held_back=held_back,
-            decodes_on_cpu=covered and generation_decodes_on_cpu(target, available),
+            decodes_on_cpu=decodes_on_cpu,
         )
         points_per_run: dict[str, int] = {}
         valid_points_per_run: dict[str, int] = {}
@@ -2086,6 +2090,7 @@ class WorkingMemoryCalibrationService(WorkingMemoryCalibrationServiceBase):
                 "lines": lines,
                 "excluded_windows": excluded,
                 "runs": model_runs,
+                "decodes_on_cpu": decodes_on_cpu,
                 "decode_lines": sorted({suffix for _, suffix in priced_on}) if present is not None else [],
             }
         )

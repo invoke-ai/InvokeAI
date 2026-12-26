@@ -62830,6 +62830,11 @@ export type components = {
              * @description The `line` names (<operation>_<dtype>, such as decode_fp32) the model's untiled decode prices with in the current environment. Empty without a current environment, or for a model whose decode no GPU calibration covers. A current decode line outside these is historical: the decode no longer runs in that dtype here
              */
             decode_lines: string[];
+            /**
+             * Decodes On Cpu
+             * @description The model's generations decode on the CPU (a `cpu_only` VAE), so no GPU line prices its decode: every line is unusable for that reason, and calibrating again through a GPU VAE does not change it. False where nothing is stored for the device class
+             */
+            decodes_on_cpu: boolean;
         };
         /** WorkingMemoryCalibrationPixelRange */
         WorkingMemoryCalibrationPixelRange: {

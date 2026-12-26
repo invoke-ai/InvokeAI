@@ -138,34 +138,39 @@ const useFactLabel = () => {
 const LineStateHelp = ({
   currentEnvId,
   decodeLines,
+  decodesOnCpu,
   line,
 }: {
   currentEnvId: string | null;
   decodeLines: readonly string[];
+  decodesOnCpu: boolean;
   line: WorkingMemoryLine;
 }) => {
   const { t } = useTranslation();
   const factLabel = useFactLabel();
   const facts = line.changed_facts.map(factLabel).join(', ');
   // The server explains a line only stopped attempts measured in English; this says the same in the user's language.
+  // A decode on the CPU outranks the other reasons a line is unused: no new measurement would change it.
   const text =
-    lineDisplayState(line) === 'interrupted'
-      ? t('models.workingMemory.helpInterrupted')
-      : line.state === 'in_use'
-        ? t('models.workingMemory.helpInUse')
-        : line.state === 'stale'
-          ? t('models.workingMemory.helpStale', { facts })
-          : line.state === 'unusable'
-            ? facts
-              ? t('models.workingMemory.helpUnusable', { facts })
-              : line.env_id === currentEnvId
-                ? t(
-                    isHistoricalLine(line, decodeLines)
-                      ? 'models.workingMemory.helpUnusableDtype'
-                      : 'models.workingMemory.helpUnusableEstimator'
-                  )
-                : t('models.workingMemory.helpUnusableNoFacts')
-            : (line.problem ?? t('models.workingMemory.helpInsufficient'));
+    decodesOnCpu && line.state === 'unusable'
+      ? t('models.workingMemory.helpUnusableCpu')
+      : lineDisplayState(line) === 'interrupted'
+        ? t('models.workingMemory.helpInterrupted')
+        : line.state === 'in_use'
+          ? t('models.workingMemory.helpInUse')
+          : line.state === 'stale'
+            ? t('models.workingMemory.helpStale', { facts })
+            : line.state === 'unusable'
+              ? facts
+                ? t('models.workingMemory.helpUnusable', { facts })
+                : line.env_id === currentEnvId
+                  ? t(
+                      isHistoricalLine(line, decodeLines)
+                        ? 'models.workingMemory.helpUnusableDtype'
+                        : 'models.workingMemory.helpUnusableEstimator'
+                    )
+                  : t('models.workingMemory.helpUnusableNoFacts')
+              : (line.problem ?? t('models.workingMemory.helpInsufficient'));
 
   return (
     <Text color="fg.muted" fontSize="xs">
@@ -256,11 +261,13 @@ const useNotCountedLabel = () => {
 export const LineMeasurements = ({
   currentEnvId,
   decodeLines,
+  decodesOnCpu,
   line,
   modelKey,
 }: {
   currentEnvId: string | null;
   decodeLines: readonly string[];
+  decodesOnCpu: boolean;
   line: WorkingMemoryLine;
   modelKey: string;
 }) => {
@@ -280,7 +287,7 @@ export const LineMeasurements = ({
         </Text>
         <LineStateBadge state={lineDisplayState(line)} />
       </HStack>
-      <LineStateHelp currentEnvId={currentEnvId} decodeLines={decodeLines} line={line} />
+      <LineStateHelp currentEnvId={currentEnvId} decodeLines={decodeLines} decodesOnCpu={decodesOnCpu} line={line} />
       {isShared ? (
         <Text color="fg.muted" fontSize="xs" overflowWrap="anywhere">
           {t('models.workingMemory.measuredBy', { models: contributors })}

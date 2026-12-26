@@ -3,6 +3,7 @@
 import importlib
 import inspect
 import json
+import logging
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -16,7 +17,9 @@ from safetensors.torch import save_file
 
 from invokeai.app.services.config import get_config
 from invokeai.app.services.invoker import Invoker
+from invokeai.app.services.model_records import ModelRecordServiceSQL
 from invokeai.app.services.model_records.missing_models import is_model_missing
+from invokeai.app.services.shared.database.database import Database
 from invokeai.app.services.working_memory_calibration.working_memory_calibration_default import _vae_dtypes
 from invokeai.app.services.working_memory_calibration.working_memory_calibration_plan import (
     DECODE_LINES,
@@ -33,6 +36,10 @@ from invokeai.app.services.working_memory_calibration.working_memory_calibration
     vae_source,
 )
 from invokeai.backend.model_manager.configs.base import ModelRole
+from invokeai.backend.model_manager.configs.default_settings import MainModelDefaultSettings
+from invokeai.backend.model_manager.configs.main import Main_GGUF_Flux2_Config
+from invokeai.backend.model_manager.configs.qwen3_encoder import Qwen3Encoder_Qwen3Encoder_Config
+from invokeai.backend.model_manager.configs.vae import VAE_Checkpoint_Flux2_Config, VAE_Diffusers_Flux2_Config
 from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCache
 from invokeai.backend.model_manager.load.model_loaders.flux import (
     Flux2DiffusersModel,
@@ -47,6 +54,7 @@ from invokeai.backend.model_manager.taxonomy import (
     FluxVariantType,
     MistralVariantType,
     ModelFormat,
+    ModelSourceType,
     ModelType,
     ModelVariantType,
     Qwen3VariantType,
@@ -838,7 +846,7 @@ def _plan_with_cache(tmp_path: Path, mock_invoker: Invoker, device: torch.device
     sdxl = _model("sdxl", BaseModelType.StableDiffusionXL)
     model_manager = MagicMock()
     model_manager.store.get_model.return_value = sdxl
-    model_manager.store.all_models.return_value = [sdxl]
+    model_manager.store.search_by_attr.return_value = [sdxl]
     model_manager.load.ram_caches = {str(device): cache}
     mock_invoker.services.model_manager = model_manager
     service = calibration_service(
@@ -1232,7 +1240,7 @@ def test_a_machine_that_cannot_calibrate_says_why_in_the_plan(
     flux = _model("flux", BaseModelType.Flux)
     model_manager = MagicMock()
     model_manager.store.get_model.return_value = flux
-    model_manager.store.all_models.return_value = [flux]
+    model_manager.store.search_by_attr.return_value = [flux]
     mock_invoker.services.model_manager = model_manager
     service = calibration_service(tmp_path, devices=lambda: devices)
     service.start(mock_invoker)
@@ -1262,7 +1270,7 @@ def _flux2_vae_service(tmp_path: Path, mock_invoker: Invoker, models: list, **fi
     """A started service over `models`, with the models folder `tmp_path / "models"`."""
     model_manager = MagicMock()
     model_manager.store.get_model.side_effect = lambda key: next(model for model in models if model.key == key)
-    model_manager.store.all_models.return_value = models
+    model_manager.store.search_by_attr.return_value = models
     mock_invoker.services.model_manager = model_manager
     mock_invoker.services.configuration.models_dir = tmp_path / "models"
     service = calibration_service(
@@ -1563,13 +1571,99 @@ def test_the_vae_that_decodes_a_model_is_the_one_every_reader_of_the_plan_names(
     assert "stock-main" not in shared
 
 
+# Two VAEs of one name: Generate fills the `vae` slot with the first of `GET /api/v2/models/`, whose default order is
+# by name, then key.
+
+
+@pytest.mark.parametrize(
+    "stock_key, gelu_key, gelu_cpu_only, decodes_with, estimator",
+    [
+        ("z-stock", "a-gelu", False, "a-gelu", "vae.flux2"),
+        ("a-stock", "z-gelu", False, "a-stock", "vae.strips"),
+        ("z-stock", "a-gelu", True, "z-stock", "vae.strips"),
+    ],
+    ids=["gelu-listed-first", "stock-listed-first", "cpu-only-gelu-listed-first"],
+)
+def test_vaes_of_one_name_are_taken_in_the_order_generate_lists_them(
+    tmp_path: Path,
+    mock_invoker: Invoker,
+    mock_sqlite_database: Database,
+    stock_key: str,
+    gelu_key: str,
+    gelu_cpu_only: bool,
+    decodes_with: str,
+    estimator: str,
+) -> None:
+    """A stock VAE checkpoint and a GELU Diffusers VAE, whose decode is the whole pass, both named `AE`. The plan and
+    the lines it shares go by the VAE listed first, or, where that one runs on the CPU, by the GPU VAE a case picks."""
+    models_dir = tmp_path / "models"
+    _write_json(models_dir, f"{gelu_key}/config.json", {"_class_name": "AutoencoderKLFlux2", "act_fn": "gelu"})
+    (models_dir / "qwen3").mkdir()
+    for file in (f"{stock_key}.safetensors", "klein.gguf", "gelu-main.gguf", "stock-main.gguf"):
+        (models_dir / file).touch()
+
+    def record(config_class, key: str, path: str, **fields):
+        return config_class(
+            key=key,
+            path=path,
+            hash=key,
+            file_size=1,
+            source=path,
+            source_type=ModelSourceType.Path,
+            **{"name": key, **fields},
+        )
+
+    def main(key: str, default_vae: str | None = None):
+        return record(
+            Main_GGUF_Flux2_Config,
+            key,
+            f"{key}.gguf",
+            variant=Flux2VariantType.Klein4B,
+            default_settings=MainModelDefaultSettings(vae=default_vae),
+        )
+
+    store = ModelRecordServiceSQL(mock_sqlite_database, logging.getLogger())
+    for config in (
+        main("klein"),
+        main("gelu-main", default_vae=gelu_key),
+        main("stock-main", default_vae=stock_key),
+        record(VAE_Checkpoint_Flux2_Config, stock_key, f"{stock_key}.safetensors", name="AE"),
+        record(VAE_Diffusers_Flux2_Config, gelu_key, gelu_key, name="AE", cpu_only=gelu_cpu_only),
+        record(Qwen3Encoder_Qwen3Encoder_Config, "qwen3", "qwen3", variant=Qwen3VariantType.Qwen3_4B),
+    ):
+        store.add_model(config)
+    mock_invoker.services.model_manager = SimpleNamespace(store=store)
+    mock_invoker.services.configuration.models_dir = models_dir
+    service = calibration_service(
+        tmp_path,
+        untiled_decode_reservation=lambda estimator, h, w, dtype, device: 1000 * h * w,
+        is_model_missing=is_model_missing,
+    )
+    service.start(mock_invoker)
+    try:
+        plan = service.get_plan("klein")
+        sharing_main = "gelu-main" if decodes_with == gelu_key else "stock-main"
+        main_plan = service.get_plan(sharing_main)
+    finally:
+        service.stop(mock_invoker)
+
+    assert plan.supported
+    # A case names a VAE only where Generate's own fill would run on the CPU.
+    assert {(case.estimator, case.components.get("vae")) for case in plan.cases} == {
+        (estimator, decodes_with if gelu_cpu_only else None)
+    }
+    assert {model.key for model in plan.shared_with} == {sharing_main, decodes_with}
+    # Where Generate fills the CPU VAE, the model's own generations price with no GPU line: it shares none back.
+    assert ("klein" in {model.key for model in main_plan.shared_with}) is not gelu_cpu_only
+
+
 # `force_tiled_decode` and a decode with no VAE on the GPU: runs that would measure no decode line.
 
 
 def _service_plan(tmp_path: Path, mock_invoker: Invoker, target, models=(), **config):
     model_manager = MagicMock()
     model_manager.store.get_model.return_value = target
-    model_manager.store.all_models.return_value = [target, *models]
+    model_manager.store.search_by_attr.return_value = [target, *models]
     mock_invoker.services.model_manager = model_manager
     for name, value in config.items():
         setattr(mock_invoker.services.configuration, name, value)
@@ -1955,7 +2049,7 @@ def test_a_z_image_default_source_whose_files_are_gone_sizes_no_case(tmp_path: P
     def get_plan(models: list):
         model_manager = MagicMock()
         model_manager.store.get_model.return_value = gguf
-        model_manager.store.all_models.return_value = [gguf, *models]
+        model_manager.store.search_by_attr.return_value = [gguf, *models]
         mock_invoker.services.model_manager = model_manager
         mock_invoker.services.configuration.models_dir = models_dir
         service = calibration_service(

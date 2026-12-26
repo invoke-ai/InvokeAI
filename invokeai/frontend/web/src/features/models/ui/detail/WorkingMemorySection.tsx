@@ -499,6 +499,7 @@ const WorkingMemoryBody = ({
             <LineMeasurements
               currentEnvId={summary?.current_env_id ?? null}
               decodeLines={summary?.decode_lines ?? NO_DECODE_LINES}
+              decodesOnCpu={summary?.decodes_on_cpu ?? false}
               key={`${line.estimator}\u0000${line.version}\u0000${line.line}\u0000${line.env_id}`}
               line={line}
               modelKey={modelKey}

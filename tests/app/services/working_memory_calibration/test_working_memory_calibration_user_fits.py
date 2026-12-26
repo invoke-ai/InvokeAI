@@ -127,7 +127,7 @@ def queue(mock_invoker: Invoker, mock_sqlite_database: Database) -> SessionQueue
     mock_invoker.services.session_queue = queue
     model_manager = MagicMock()
     model_manager.store.get_model.side_effect = _get_model
-    model_manager.store.all_models.return_value = list(MODELS.values())
+    model_manager.store.search_by_attr.return_value = list(MODELS.values())
     mock_invoker.services.model_manager = model_manager
     queue.start(mock_invoker)
     return queue
@@ -2696,7 +2696,7 @@ def test_a_flux2_vae_of_other_layers_counts_the_whole_pass_windows_as_its_own_li
         ),
     )
     monkeypatch.setattr(mock_invoker.services.configuration, "models_dir", models_dir)
-    mock_invoker.services.model_manager.store.all_models.return_value = list(MODELS.values())
+    mock_invoker.services.model_manager.store.search_by_attr.return_value = list(MODELS.values())
     service = started(tmp_path)
     states = {}
     for key in (*layers, "gguf"):
@@ -2804,7 +2804,7 @@ def test_a_decode_on_a_cpu_only_vae_prices_with_no_line_a_gpu_calibration_measur
             default_settings=SimpleNamespace(vae="vae", components=None),
         ),
     )
-    mock_invoker.services.model_manager.store.all_models.return_value = list(MODELS.values())
+    mock_invoker.services.model_manager.store.search_by_attr.return_value = list(MODELS.values())
     service = started(tmp_path)
     run_id = _create(service, "flux2-b")
     service.record_windows(
@@ -2828,3 +2828,6 @@ def test_a_decode_on_a_cpu_only_vae_prices_with_no_line_a_gpu_calibration_measur
     assert state(on_cpu["ideogram"]) == ([], [])
     cpu = "This model decodes with a VAE that runs on the CPU (cpu_only): no GPU line prices its decode."
     assert state(on_cpu["flux2-b"]) == ([("vae.strips", "decode_bf16", "unusable", 3, cpu)], [])
+    # The reason as a flag, for a UI that says it in the user's language.
+    assert {key: summary.decodes_on_cpu for key, summary in on_gpu.items()} == {"ideogram": False, "flux2-b": False}
+    assert {key: summary.decodes_on_cpu for key, summary in on_cpu.items()} == {"ideogram": True, "flux2-b": True}
