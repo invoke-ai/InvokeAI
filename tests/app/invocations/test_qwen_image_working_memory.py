@@ -96,6 +96,36 @@ class TestQwenImageWorkingMemoryEstimate:
         # The whole point: tiling has to shrink the reservation, not just bound the VAE.
         assert tiled < untiled / 4
 
+    @pytest.mark.parametrize("height, width", [(512, 2048), (2048, 512)], ids=["wide", "tall"])
+    def test_a_tiled_decode_of_a_narrow_frame_reserves_the_tile_the_frame_cuts(self, height, width):
+        """1024px tiles on a frame 512px on one side are 512x1024. A square tile reserves about twice that, more than
+        the single pass the tiles are there to avoid."""
+        latents = torch.zeros(1, 16, 1, height // 8, width // 8)
+
+        with patch("torch.version.hip", None):
+            tiled = estimate_vae_working_memory_qwen_image(
+                operation="decode", image_tensor=latents, vae=self._mock_fp16_vae(), tile_size=1024
+            )
+
+        one_tile = 512 * 1024 * 2 * 2900 * 1.25
+        five_rgb_images = 5 * 3 * 512 * 2048 * 2
+        assert tiled == int(one_tile + five_rgb_images)
+
+    @pytest.mark.parametrize("height, width", [(512, 2048), (2048, 512)], ids=["wide", "tall"])
+    def test_a_tiled_encode_of_a_narrow_frame_reserves_the_tile_the_frame_cuts(self, height, width):
+        """The encode slices its tiles from the frame as the decode does from the latents. A square 1024px tile would
+        reserve more here than the single pass."""
+        image = torch.zeros(1, 3, 1, height, width)
+
+        with patch("torch.version.hip", None):
+            tiled = estimate_vae_working_memory_qwen_image(
+                operation="encode", image_tensor=image, vae=self._mock_fp16_vae(), tile_size=1024
+            )
+
+        one_tile = 512 * 1024 * 2 * 1600 * 1.25
+        one_rgb_image = 3 * 512 * 2048 * 2
+        assert tiled == int(one_tile + one_rgb_image)
+
     def test_tiled_estimate_grows_with_the_tile_not_the_image(self):
         """Reserved memory scales with tile_size^2 and is otherwise flat in resolution.
 

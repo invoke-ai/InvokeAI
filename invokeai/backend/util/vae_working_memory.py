@@ -1472,8 +1472,9 @@ def estimate_vae_working_memory_qwen_image(
     Without tiling, peak working memory scales with the full spatial extent. With tiling it is
     bounded by a single tile instead, so the estimate must follow suit — otherwise the cache keeps
     reserving the full-frame figure (~11.8 GB for a 2560x1440 encode on CUDA) and tiling buys
-    nothing. Mirrors ``estimate_vae_working_memory_wan``: one tile plus 25% for the tile overlap,
-    plus the pixel-space buffers, which stay resident on the execution device either way.
+    nothing. A tiled operation is priced as one tile, cut by the frame as diffusers slices it, plus 25%
+    for the tile overlap, plus the pixel-space buffers, which stay resident on the execution device
+    either way. (``estimate_vae_working_memory_wan`` has the same shape but prices a square tile.)
 
     ``tile_size`` is the resolved tile size (the nodes' 0 sentinel already substituted), and assumes
     the 4:3 tile-to-stride ratio applied by ``patch_qwen_image_vae_tiling``. ``device`` is where the
@@ -1528,8 +1529,10 @@ def estimate_vae_working_memory_qwen_image(
     scaling_constant = _QWEN_VAE_RESERVATION_CONSTANTS["rocm" if is_rocm else "cuda"][operation]
 
     if tile_size is not None and tile_size > 0:
-        # Bounded by one tile (plus overlap) rather than the full frame.
-        working_memory = tile_size * tile_size * element_size * scaling_constant * _QWEN_VAE_TILE_OVERLAP_FACTOR
+        # Bounded by one tile (plus overlap) rather than the full frame. A side of the frame shorter than the tile cuts
+        # it, in the encode as in the decode.
+        tile_area = min(tile_size, h) * min(tile_size, w)
+        working_memory = tile_area * element_size * scaling_constant * _QWEN_VAE_TILE_OVERLAP_FACTOR
         # The full RGB image is the encode input / decode output and stays resident regardless. Unlike
         # the per-tile term this scales with the output area, so it is the term that decides whether the
         # estimate still holds at the resolutions tiling exists for.
