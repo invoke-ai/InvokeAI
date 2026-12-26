@@ -16,7 +16,7 @@ import re
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Optional
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 import httpx
 import requests
@@ -39,7 +39,8 @@ from invokeai.backend.model_manager.metadata.metadata_base import (
 )
 from invokeai.backend.model_manager.taxonomy import ModelRepoVariant
 
-HF_MODEL_RE = r"https?://huggingface.co/([\w\-.]+/[\w\-.]+)"
+# A repo page, or its "Files and versions" page at a revision: `https://huggingface.co/<org>/<repo>/tree/<revision>`.
+HF_MODEL_RE = r"https?://huggingface.co/([\w\-.]+/[\w\-.]+)(?:/tree/([^/?#]+))?"
 
 
 class HuggingFaceMetadataFetch(ModelMetadataFetchBase):
@@ -110,7 +111,7 @@ class HuggingFaceMetadataFetch(ModelMetadataFetchBase):
         except (requests.RequestException, httpx.TransportError, ConnectionError) as e:
             raise ModelMetadataUnavailableError(f"Could not fetch Hugging Face metadata for '{repo_id}'") from e
         except RepositoryNotFoundError as excp:
-            raise UnknownMetadataException(f"'{repo_id}' not found. See trace for details.") from excp
+            raise UnknownMetadataException(f"'{repo_id}' was not found on Hugging Face.") from excp
         except RevisionNotFoundError:
             raise
         except HfHubHTTPError as e:
@@ -130,7 +131,8 @@ class HuggingFaceMetadataFetch(ModelMetadataFetchBase):
         Without `revision`, the files come from the branch named by `variant` if the repo has one, else from the
         default branch, and their URLs name that branch, as users and model records know them. `pin_to_commit`
         makes the URLs name the commit the branch points to now instead, so a download resumed later cannot mix in
-        files from a newer commit. With `revision`, the files and URLs come from that revision.
+        files from a newer commit. With `revision`, the files come from that revision, and so do the URLs unless
+        `pin_to_commit` names its commit in them.
         """
         # Handling for our special syntax - we only want the base HF `org/repo` here.
         repo_id = id.split("::")[0] or id
@@ -140,7 +142,7 @@ class HuggingFaceMetadataFetch(ModelMetadataFetchBase):
                 model_info = self._model_info(repo_id, revision)
             except RevisionNotFoundError as e:
                 raise ModelRevisionUnavailableError(revision_unavailable_message(repo_id, revision)) from e
-            url_revision = revision
+            url_revision = (getattr(model_info, "sha", None) or revision) if pin_to_commit else revision
         else:
             # Try the revision named by the selected variant; if the repo has none, fall back to the default branch.
             try:
@@ -212,6 +214,9 @@ class HuggingFaceMetadataFetch(ModelMetadataFetchBase):
         """
         if match := re.match(HF_MODEL_RE, str(url), re.IGNORECASE):
             repo_id = match.group(1)
+            if revision is None and match.group(2):
+                # The page URL encodes a revision with slashes, such as `refs%2Fpr%2F1`.
+                revision = unquote(match.group(2))
             return self.from_id(repo_id, revision=revision, pin_to_commit=pin_to_commit)
         else:
             raise UnknownMetadataException(f"'{url}' does not look like a HuggingFace model page")

@@ -24,6 +24,10 @@ class InvalidModelConfigException(Exception):
     pass
 
 
+class InvalidModelSourceError(ValueError):
+    """The text given as a model source names nothing the installer can install."""
+
+
 class InstallCancellationConflictError(RuntimeError):
     """The install cannot be cancelled safely in its current state."""
 

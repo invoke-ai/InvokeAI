@@ -1,12 +1,18 @@
+import html
 import logging
 import os
+from functools import partial
 from pathlib import Path
-from typing import Any
+from typing import Any, get_args
 
 import pytest
+import requests
 from fastapi.testclient import TestClient
 from PIL import Image
+from requests.adapters import HTTPAdapter
+from requests_testadapter import TestAdapter
 
+from invokeai.app.api.auth_dependencies import AdminUserOrDefault
 from invokeai.app.api.dependencies import ApiDependencies
 from invokeai.app.api_app import app
 from invokeai.backend.model_manager.configs.external_api import (
@@ -15,6 +21,11 @@ from invokeai.backend.model_manager.configs.external_api import (
     ExternalModelPanelSchema,
 )
 from invokeai.backend.model_manager.configs.textual_inversion import TI_File_SD1_Config
+from invokeai.backend.model_manager.metadata import (
+    HuggingFaceMetadataFetch,
+    ModelMetadataUnavailableError,
+    UnknownMetadataException,
+)
 from invokeai.backend.model_manager.taxonomy import ModelSourceType, ModelType
 
 
@@ -1737,3 +1748,166 @@ def test_the_orphan_routes_scan_with_the_model_records(
     assert deleted.status_code == 200, deleted.text
     assert deleted.json() == {"deleted": ["unregistered"], "errors": {}}
     assert (models_path / "registered").exists() and not (models_path / "unregistered").exists()
+
+
+class _TimingOutAdapter(HTTPAdapter):
+    def send(self, request: Any, **kwargs: Any) -> Any:
+        raise requests.Timeout("timed out")
+
+
+@pytest.fixture
+def hf_routes(monkeypatch: Any, model_record_routes: Any, mm2_session: Any) -> Any:
+    """The Hugging Face routes over a real installer and metadata fetcher whose hub is the `mm2_session` stub.
+
+    Repositories the stub does not know answer 404; `org/flaky` times out. Returns the installer."""
+    mm2_session.mount("https://huggingface.co/api/models/org/no-such-repo", TestAdapter(b"", status=404))
+    mm2_session.mount(
+        "https://huggingface.co/api/models/stabilityai/sdxl-turbo/revision/mian", TestAdapter(b"", status=404)
+    )
+    mm2_session.mount("https://huggingface.co/api/models/org/flaky", _TimingOutAdapter())
+    monkeypatch.setattr(
+        "invokeai.app.api.routers.model_manager.HuggingFaceMetadataFetch",
+        partial(HuggingFaceMetadataFetch, mm2_session),
+    )
+    # The route needs an administrator; the fixture's default (no-auth) mode leaves the dependency answering 401.
+    dep = get_args(AdminUserOrDefault)[1].dependency
+    monkeypatch.setitem(app.dependency_overrides, dep, lambda: None)
+    return model_record_routes.install
+
+
+@pytest.mark.parametrize(
+    ("source", "status", "expected_in_detail", "forbidden_in_detail"),
+    [
+        ("https://huggingface.co/org/no-such-repo", 400, ["org/no-such-repo"], ["trace"]),
+        ("org/no-such-repo", 400, ["org/no-such-repo"], ["trace"]),
+        (
+            "https://huggingface.co/stabilityai/sdxl-turbo/tree/mian",
+            400,
+            ["https://huggingface.co/stabilityai/sdxl-turbo/tree/mian", "does not exist"],
+            ["changed after this download started"],
+        ),
+        ("https://huggingface.co/org/flaky", 503, ["org/flaky"], []),
+        ("bad name/repo", 400, ["'bad name/repo' is not a valid Hugging Face repo ID"], ["validation error"]),
+        ("too/many/parts", 400, ["Unsupported model source: 'too/many/parts'"], []),
+        ("http://[bad/model.safetensors", 400, ["'http://[bad/model.safetensors' is not a valid URL"], ["validation"]),
+    ],
+)
+def test_install_model_answers_a_hugging_face_metadata_failure_with_its_reason(
+    client: TestClient,
+    hf_routes: Any,
+    source: str,
+    status: int,
+    expected_in_detail: list[str],
+    forbidden_in_detail: list[str],
+) -> None:
+    response = client.post("/api/v2/models/install", params={"source": source}, json={})
+
+    assert response.status_code == status
+    for text in expected_in_detail:
+        assert text in response.json()["detail"]
+    for text in forbidden_in_detail:
+        assert text not in response.json()["detail"]
+    assert hf_routes.list_jobs() == []
+
+
+@pytest.mark.parametrize(
+    ("repo", "status", "named_repo"),
+    [
+        ("org/no-such-repo", 400, "org/no-such-repo"),
+        ("org/no-such-repo:fp16", 400, "org/no-such-repo"),
+        ("org/flaky", 503, "org/flaky"),
+    ],
+)
+def test_hugging_face_lookup_answers_failures_with_a_client_or_retry_status(
+    client: TestClient, hf_routes: Any, repo: str, status: int, named_repo: str
+) -> None:
+    response = client.get("/api/v2/models/hugging_face", params={"hugging_face_repo": repo})
+
+    assert response.status_code == status
+    assert named_repo in response.json()["detail"]
+
+
+@pytest.mark.parametrize("repo", ["too/many/parts", "bad name/repo"])
+def test_hugging_face_lookup_rejects_a_malformed_repo_id(
+    client: TestClient, hf_routes: Any, monkeypatch: Any, repo: str
+) -> None:
+    # huggingface_hub validates the ID before any request, so the real fetcher needs no network here.
+    monkeypatch.setattr("invokeai.app.api.routers.model_manager.HuggingFaceMetadataFetch", HuggingFaceMetadataFetch)
+
+    response = client.get("/api/v2/models/hugging_face", params={"hugging_face_repo": repo})
+
+    assert response.status_code == 400
+    assert repo in response.json()["detail"]
+
+
+@pytest.mark.parametrize("typed", ["stabilityai/sdxl-turbo:fp16", "stabilityai/sdxl-turbo::vae"])
+def test_hugging_face_lookup_ignores_the_install_qualifiers_of_a_typed_source(
+    client: TestClient, hf_routes: Any, typed: str
+) -> None:
+    bare = client.get("/api/v2/models/hugging_face", params={"hugging_face_repo": "stabilityai/sdxl-turbo"})
+    assert bare.status_code == 200
+
+    response = client.get("/api/v2/models/hugging_face", params={"hugging_face_repo": typed})
+
+    assert response.status_code == 200
+    assert response.json() == bare.json()
+
+
+def test_hugging_face_lookup_requires_the_repo(client: TestClient, hf_routes: Any) -> None:
+    assert client.get("/api/v2/models/hugging_face").status_code == 422
+
+
+@pytest.mark.parametrize(
+    ("source", "status"), [("org/no-such-repo", 400), ("org/no-such-repo:fp16", 400), ("org/flaky", 503)]
+)
+def test_install_hugging_face_page_answers_a_lookup_failure_with_a_client_or_retry_status(
+    client: TestClient, hf_routes: Any, source: str, status: int
+) -> None:
+    response = client.get("/api/v2/models/install/huggingface", params={"source": source})
+
+    assert response.status_code == status
+    assert response.headers["content-type"].startswith("text/html")
+    assert hf_routes.list_jobs() == []
+
+
+def test_install_hugging_face_page_rejects_a_source_the_installer_cannot_use(
+    client: TestClient, hf_routes: Any
+) -> None:
+    response = client.get(
+        "/api/v2/models/install/huggingface", params={"source": "stabilityai/sdxl-turbo:nosuchvariant"}
+    )
+
+    assert response.status_code == 400
+    assert hf_routes.list_jobs() == []
+
+
+@pytest.mark.parametrize("source", ["bad name/repo", "<script>alert(1)</script>/x"])
+def test_install_hugging_face_page_rejects_a_malformed_repo_id_without_reflecting_markup(
+    client: TestClient, hf_routes: Any, monkeypatch: Any, source: str
+) -> None:
+    # huggingface_hub validates the ID before any request, so the real fetcher needs no network here.
+    monkeypatch.setattr("invokeai.app.api.routers.model_manager.HuggingFaceMetadataFetch", HuggingFaceMetadataFetch)
+
+    response = client.get("/api/v2/models/install/huggingface", params={"source": source})
+
+    assert response.status_code == 400
+    assert "not a Hugging Face repo ID" in response.text
+    assert "<script>" not in response.text
+    assert html.escape(source) in response.text
+
+
+@pytest.mark.parametrize(
+    ("error", "status"),
+    [(ModelMetadataUnavailableError("hub down"), 503), (UnknownMetadataException("gone"), 400)],
+)
+def test_install_hugging_face_page_answers_a_failure_of_the_install_lookup(
+    client: TestClient, hf_routes: Any, monkeypatch: Any, error: Exception, status: int
+) -> None:
+    def fail(**kwargs: Any) -> None:
+        raise error
+
+    monkeypatch.setattr(hf_routes, "heuristic_import", fail)
+
+    response = client.get("/api/v2/models/install/huggingface", params={"source": "stabilityai/sdxl-turbo"})
+
+    assert response.status_code == status
