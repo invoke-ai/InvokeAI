@@ -1169,8 +1169,14 @@ def test_an_sdnq_vae_is_priced_in_its_packed_weights_compute_dtype_not_an_fp32_b
 
 def test_every_stand_in_slope_is_at_least_the_pre_dtype_figure() -> None:
     """A stand-in is a declared conservative value on a measured platform. Its slope never falls below the pre-dtype
-    figure; Qwen-Image-2.1's are also held to their sources in `tests/backend/qwen_image_2_1/test_vae.py`."""
-    stand_ins = [entry for data in shipped_data().values() for entry in data.coefficients if entry.stand_ins]
+    figure; Qwen-Image-2.1's are also held to their sources in `tests/backend/qwen_image_2_1/test_vae.py`. Only the VAE
+    estimators are checked here: the floor is keyed by VAE operations and their `k_<operation>_<dtype>` names."""
+    stand_ins = [
+        entry
+        for data in shipped_data().values()
+        for entry in data.coefficients
+        if entry.stand_ins and entry.estimator.startswith("vae.")
+    ]
     assert stand_ins, "the shipped data declares no stand-ins -- the check is broken"
     for entry in stand_ins:
         for name in entry.stand_ins:

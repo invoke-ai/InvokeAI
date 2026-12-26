@@ -2,7 +2,13 @@ import type { BackendGraphEdgeContract } from '@workbench/graphContracts';
 
 import { describe, expect, it } from 'vitest';
 
-import { buildSamGraph, documentToExportLocalSamInput, isSamDocumentInputValid, isSamInputValid } from './samGraph';
+import {
+  buildSamGraph,
+  documentToExportLocalSamInput,
+  isSamDocumentInputValid,
+  isSamInputValid,
+  pickDefaultBirefnetModel,
+} from './samGraph';
 
 const edge = (
   sourceNodeId: string,
@@ -136,6 +142,42 @@ describe('buildSamGraph', () => {
     expect(graph.nodes['sam-segment']).not.toHaveProperty('point_lists');
   });
 
+  it('builds a single BiRefNet node at the model own resolution as the output', () => {
+    const model = { base: 'any', hash: 'h1', key: 'bg-1', name: 'BiRefNet General', type: 'birefnet' as const };
+    const built = buildSamGraph({
+      applyPolygonRefinement: false,
+      imageName: 'source.png',
+      input: { model, type: 'automatic' },
+      invert: false,
+      model: 'segment-anything-2-large',
+    });
+
+    expect(built.outputNodeId).toBe('birefnet-output');
+    expect(built.graph.nodes['birefnet-output']).toMatchObject({
+      model,
+      resolution: 0,
+      type: 'birefnet_remove_background',
+    });
+    expect(Object.keys(built.graph.nodes)).toEqual(['birefnet-source', 'birefnet-output']);
+    expect(built.graph.edges).toHaveLength(1);
+  });
+
+  it('rejects automatic input without a model or with invert instead of ignoring it', () => {
+    const base = { applyPolygonRefinement: false, imageName: 'source.png', model: 'segment-anything-2-large' } as const;
+
+    expect(() => buildSamGraph({ ...base, input: { model: null, type: 'automatic' }, invert: false })).toThrow();
+    expect(() =>
+      buildSamGraph({
+        ...base,
+        input: {
+          model: { base: 'any', hash: 'h1', key: 'bg-1', name: 'BiRefNet General', type: 'birefnet' as const },
+          type: 'automatic',
+        },
+        invert: true,
+      })
+    ).toThrow();
+  });
+
   it('aligns point and bbox lists for a combined visual graph', () => {
     const { graph } = buildSamGraph({
       applyPolygonRefinement: true,
@@ -245,6 +287,23 @@ describe('buildSamGraph', () => {
         type: 'visual',
       })
     ).toBe(false);
+  });
+});
+
+describe('pickDefaultBirefnetModel', () => {
+  it('takes the first BiRefNet model by code-point name order and ignores other types', () => {
+    const entry = (key: string, name: string, type = 'birefnet') => ({
+      base: 'any',
+      hash: `h-${key}`,
+      key,
+      name,
+      type,
+    });
+
+    expect(
+      pickDefaultBirefnetModel([entry('a', 'b'), entry('c', 'Z'), entry('d', 'A', 'main'), entry('e', 'a')])
+    ).toEqual({ base: 'any', hash: 'h-c', key: 'c', name: 'Z', type: 'birefnet' });
+    expect(pickDefaultBirefnetModel([entry('d', 'A', 'main')])).toBeNull();
   });
 });
 

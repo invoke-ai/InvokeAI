@@ -19,6 +19,7 @@ import type {
   ComposeForGenerationResult,
 } from '@workbench/canvas-operations/generationComposite';
 import type {
+  BirefnetModelIdentifier,
   ControlDetectionStatus,
   ControlLayerIntent,
   ControlLayerIntentResult,
@@ -52,7 +53,7 @@ export type SaveSelectObjectSessionResult =
   | ReplaceSelectionFromImageResult;
 export interface SelectObjectSessionUpdate {
   input?: SamInput;
-  /** Switch between visual and prompt input; each type keeps its last input until Reset. */
+  /** Switch between visual, prompt and automatic input; each type keeps its last input until Reset. */
   inputType?: SamInput['type'];
   pointLabel?: 'include' | 'exclude';
   model?: SamModel;
@@ -73,7 +74,8 @@ export interface CanvasOperationCapability {
   subscribeFilterSession(listener: () => void): () => void;
   getSamSessionState(): SamSessionSnapshot | null;
   subscribeSamSession(listener: () => void): () => void;
-  startSelectObject(layerId: string): StartSelectObjectSessionResult;
+  /** `inputType` starts the session in that mode instead of the default visual one. */
+  startSelectObject(layerId: string, inputType?: SamInput['type']): StartSelectObjectSessionResult;
   startFilterOperation(layerId: string): StartFilterOperationResult;
   updateFilterOperation(draft: LayerFilterSettings): CanvasOperationMutationResult;
   setFilterOperationAutoProcess(value: boolean): CanvasOperationMutationResult;
@@ -208,6 +210,10 @@ export interface CanvasSelectObjectCoordinatorDeps {
   readonly projectId: string;
   /** Reads the account's auto-update preference when a session starts; absent starts from the account default. */
   readAutoUpdatePreference?(): boolean;
+  /** The BiRefNet model a session starts with (or switches to automatic mode with): the first installed one by name. */
+  defaultBirefnetModel?(): BirefnetModelIdentifier | null;
+  /** Fires when the model library changes, so a session that found no BiRefNet model picks one up once it loads. */
+  subscribeModels?(listener: () => void): () => void;
   prepareStart(layerId: string): SelectObjectStartContext;
   selectLayer(layerId: string): void;
   clearOtherOperation(): void;
@@ -222,6 +228,7 @@ export interface CanvasSelectObjectCoordinatorDeps {
   runGraph(options: {
     graph: BackendGraphContract;
     outputNodeId?: string;
+    prepend?: boolean;
     signal?: AbortSignal;
   }): Promise<CanvasUtilityGraphResult>;
   decodePreview(result: SelectObjectReadyResult, signal: AbortSignal): Promise<RasterSurface>;
@@ -245,7 +252,7 @@ export interface CanvasSelectObjectCoordinatorDeps {
 }
 
 export interface CanvasSelectObjectOperationCoordinator {
-  start(layerId: string): StartSelectObjectSessionResult;
+  start(layerId: string, inputType?: SamInput['type']): StartSelectObjectSessionResult;
   update(changes: SelectObjectSessionUpdate): CanvasOperationMutationResult;
   process(): Promise<SelectObjectSessionProcessResult>;
   apply(makeImageDurable: (imageName: string) => Promise<void>): Promise<CommitGeneratedImageResult>;
@@ -386,6 +393,7 @@ export interface CreateSelectObjectSessionOptions<T> {
     runGraph(options: {
       graph: BackendGraphContract;
       outputNodeId?: string;
+      prepend?: boolean;
       signal?: AbortSignal;
     }): Promise<CanvasUtilityGraphResult>;
     decodePreview(result: SelectObjectReadyResult, signal: AbortSignal): Promise<T>;
