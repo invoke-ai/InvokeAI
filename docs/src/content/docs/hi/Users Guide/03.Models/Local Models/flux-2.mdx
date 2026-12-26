@@ -160,6 +160,11 @@ Generate टैब या Canvas पर जोड़ें और prompt मे�
 Workflow editor में, हर इमेज को **Kontext Conditioning - FLUX** node में रखें और उसे (या उनके
 collection को) **FLUX2 Denoise** के **Reference Images** input से जोड़ें।
 
+Reference इमेज उन जगहों पर बिना tiling के encode होती हैं जहाँ VAE की attention fused चलती है (CUDA) और encode उपलब्ध memory में
+समा जाता है। इसलिए पहले के versions की तुलना में, जो उन्हें हमेशा 512 px tiles में encode करते थे, वही seed थोड़ा अलग नतीजा दे सकता है।
+वे अब भी तीन मामलों में tiles में encode होती हैं: ROCm पर हमेशा, क्योंकि Invoke वहाँ VAE के 512-wide attention head को unfused math kernel पर भेजता है, और Apple Silicon पर हमेशा, क्योंकि torch वहाँ नहीं बताता कि attention fused चल रही है या नहीं;
+किसी भी device पर, जब बिना tiling का encode समाता नहीं (GPU की memory का आधा, CPU पर खाली system memory का आधा); और `force_tiled_decode` सेट होने पर। बिना tiling का जो encode memory से बाहर हो जाए, उसे tiling के साथ दोबारा चलाया जाता है।
+
 ## ControlNet
 
 **FLUX.2 [dev] ControlNet Union** starter model, FLUX.2 [dev] के लिए alibaba-pai का *Fun-ControlNet-Union* है
