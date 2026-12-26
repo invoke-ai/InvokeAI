@@ -459,11 +459,42 @@ def test_a_vae_naming_its_blocks_by_diffusers_aliases_loads(tmp_path: Path) -> N
     assert isinstance(_diffusers_loader()._load_model(_install(folder), SubModelType.VAE), AutoencoderKL)
 
 
-def test_a_folder_without_a_vae_installs_and_names_what_to_connect(tmp_path: Path) -> None:
+def _file_instead_of_the_vae_folder(vae: Path) -> None:
+    shutil.rmtree(vae)
+    vae.write_bytes(b"")
+
+
+def _emptied(vae: Path) -> None:
+    shutil.rmtree(vae)
+    vae.mkdir()
+
+
+@pytest.mark.parametrize(
+    ("damage", "message"),
+    [
+        (shutil.rmtree, "the folder is incomplete: it has no vae folder"),
+        (_file_instead_of_the_vae_folder, "the folder is incomplete: it has no vae folder"),
+        (_emptied, "there is no vae/config.json"),
+    ],
+    ids=["missing", "a file", "empty"],
+)
+def test_a_folder_without_its_vae_is_refused_as_incomplete(tmp_path: Path, damage: Callable, message: str) -> None:
+    folder = write_pipeline(tmp_path)
+    damage(folder / "vae")
+
+    result = ModelConfigFactory.from_model_on_disk(ModelOnDisk(folder), {"hash": "blake3:test"}, allow_unknown=True)
+
+    assert result.config is None
+    assert [message in str(e) for e in result.invalid_matches] == [True]
+
+
+def test_a_record_installed_without_a_vae_still_loads_its_transformer_and_names_what_to_connect(
+    tmp_path: Path,
+) -> None:
+    """Such folders installed before they were refused."""
     folder = write_pipeline(tmp_path)
     shutil.rmtree(folder / "vae")
-    config = _install(folder)
-    assert isinstance(config, KandinskyImageSR_Diffusers_Config)
+    config = KandinskyImageSR_Diffusers_Config.model_construct(key="older", path=str(folder), name="tiny")
 
     assert isinstance(
         _diffusers_loader()._load_model(config, SubModelType.Transformer), KandinskyImageSRBakedTransformer3DModel

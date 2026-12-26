@@ -274,8 +274,8 @@ Starter-Modelle tun, braucht keinen Namen. TAEF2, TAEQI2.1 und TAEW2.2 werden al
   abgelehnt (**R**), auch im VAE des Diffusers-Ordners. Die Prüfung läuft beim Laden des Modells erneut.
   Dieses VAE muss aus unquantisierten Safetensors-Gewichten bestehen, die genau zu seiner Konfiguration passen, ohne
   fehlende oder zusätzliche Tensoren, und die Konfiguration muss `act_fn`, `norm_num_groups` und die Blocktypen des FLUX.1-VAE behalten;
-  `.bin`-Gewichte werden abgelehnt (**R**). Ein Ordner ohne `vae` wird installiert und braucht ein am Knoten
-  angeschlossenes FLUX.1-VAE.
+  `.bin`-Gewichte werden abgelehnt (**R**). Ein Pipeline-Ordner ohne seinen `vae`-Ordner wird als
+  unvollständig abgelehnt (**R**).
 
 ## LoRAs und Adapter
 
