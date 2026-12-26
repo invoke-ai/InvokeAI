@@ -154,6 +154,21 @@ def test_admin_can_import_csv_without_blocking_parser(client: TestClient, admin_
     assert any(p.name == "Imported" for p in mock_invoker.services.style_preset_records.get_many(user_id=admin_id))
 
 
+def test_import_csv_with_utf8_bom(client: TestClient, admin_token: str, mock_invoker: Invoker):
+    # Excel's "CSV UTF-8" format starts the file with a BOM.
+    r = client.post(
+        "/api/v1/style_presets/import",
+        files={"file": ("presets.csv", b"\xef\xbb\xbfname,prompt,negative_prompt\r\nImported,p,n\r\n", "text/csv")},
+        headers=_auth(admin_token),
+    )
+    assert r.status_code == status.HTTP_200_OK, r.text
+    admin_id = _user_id(mock_invoker, "admin@test.com")
+    presets = mock_invoker.services.style_preset_records.get_many(user_id=admin_id, type=PresetType.User)
+    assert [(p.name, p.preset_data.positive_prompt, p.preset_data.negative_prompt) for p in presets] == [
+        ("Imported", "p", "n")
+    ]
+
+
 # ----------------------------- Bug B regression: JSONDecodeError → 400 -----------------------------
 
 
