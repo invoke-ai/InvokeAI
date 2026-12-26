@@ -33,6 +33,7 @@ from invokeai.backend.model_manager.load.fp8_capability import NotApplicable
 from invokeai.backend.model_manager.load.load_default import ModelLoader, _model_declared_skip_patterns
 from invokeai.backend.model_manager.load.model_loader_registry import ModelLoaderRegistry
 from invokeai.backend.model_manager.load.model_util import TOKENIZER_RUNTIME_OVERHEAD_BYTES, TokenizerSizing
+from invokeai.backend.model_manager.model_on_disk import read_shard_index_weight_map
 from invokeai.backend.model_manager.taxonomy import (
     AnyModel,
     BaseModelType,
@@ -64,8 +65,7 @@ def _load_local_state_dict(folder: Path, basename: str) -> dict[str, torch.Tenso
     """Load a (possibly sharded) safetensors checkpoint from a local diffusers component folder."""
     index_path = folder / f"{basename}.safetensors.index.json"
     if index_path.exists():
-        with open(index_path) as f:
-            weight_map: dict[str, str] = json.load(f)["weight_map"]
+        weight_map = read_shard_index_weight_map(index_path)
         sd: dict[str, torch.Tensor] = {}
         for shard in sorted(set(weight_map.values())):
             sd.update(load_file(folder / shard))

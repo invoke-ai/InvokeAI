@@ -313,6 +313,14 @@ class ClientStateTransfer(NamedTuple):
     skipped: int
 
 
+class CredentialsChangedError(ValueError):
+    """Raised when an account's password or email changed between the check of its credentials and a change that
+    relies on that check."""
+
+    def __init__(self) -> None:
+        super().__init__("Your password or email was changed meanwhile; nothing was saved. Sign in again.")
+
+
 class UserNotFoundError(ValueError):
     """Raised when an operation names an account that does not exist.
 
@@ -345,6 +353,12 @@ class SystemUserProtectedError(ValueError):
 PROXY_PROVIDER = "proxy"
 
 
+def trim_identity_value(value: str) -> str:
+    """A provider's value as typed or sent, without surrounding spaces and tabs, HTTP's optional whitespace. Every
+    other space is part of the value: `str.strip()` would make two ids one."""
+    return value.strip(" \t")
+
+
 class ExternalIdentity(BaseModel):
     """Who an external sign-in provider says the person is."""
 
@@ -365,7 +379,14 @@ ExternalAuthorize = Callable[[str | None, str | None], None]
 `user_id` is None for an account that is about to be created. Raises to refuse the sign-in."""
 
 ExternalSignInCode = Literal[
-    "not_linked", "no_account", "email_missing", "no_identifier", "email_unverified", "email_conflict", "inactive"
+    "not_linked",
+    "no_account",
+    "email_missing",
+    "no_identifier",
+    "email_unverified",
+    "email_conflict",
+    "username_conflict",
+    "inactive",
 ]
 
 

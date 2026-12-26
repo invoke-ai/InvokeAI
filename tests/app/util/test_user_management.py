@@ -1384,3 +1384,25 @@ def test_usermod_failure_names_what_was_applied_first(
     assert "Already applied before the failure" in out and "pid" in out
     assert users.get(taken.user_id).email == "taken@test.com"  # type: ignore[union-attr]
     assert _run(monkeypatch, user_management.usermod, "-u", "taken@test.com", "--link-proxy-id", "pid") == 1
+
+
+@pytest.mark.parametrize("value", ["", "  "])
+def test_usermod_refuses_a_blank_new_email(
+    monkeypatch: pytest.MonkeyPatch, work_fixture, capsys: pytest.CaptureFixture[str], value: str
+) -> None:
+    _db, users = work_fixture
+    person = users.create(UserCreateRequest(email="blank@test.com", password="BlankPass123"))
+    capsys.readouterr()
+
+    assert _run(monkeypatch, user_management.usermod, "-u", "blank@test.com", "--new-email", value) == 2
+    assert "--new-email cannot be blank" in capsys.readouterr().err
+    assert users.get(person.user_id) == person
+
+
+def test_usermod_links_an_id_with_its_unicode_spaces(monkeypatch: pytest.MonkeyPatch, work_fixture) -> None:
+    _db, users = work_fixture
+    person = users.create(UserCreateRequest(email="nbsp@test.com", password="NbspPass123"))
+
+    assert _run(monkeypatch, user_management.usermod, "-u", "nbsp@test.com", "--link-proxy-id", " alice\u00a0\t") == 0
+
+    assert [identity.subject for identity in users.list_identities(person.user_id)] == ["alice\u00a0"]

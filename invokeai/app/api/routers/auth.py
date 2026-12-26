@@ -52,6 +52,7 @@ from invokeai.app.services.users.users_common import (
     UserNotFoundError,
     UserUpdateRequest,
     emails_equal_ignoring_ascii_case,
+    trim_identity_value,
 )
 
 auth_router = APIRouter(prefix="/v1/auth", tags=["authentication"])
@@ -388,7 +389,7 @@ def login(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="User account is disabled")
 
     check_identity_binding(request, user.user_id, user.email)
-    user = user_service.record_login(user.user_id)
+    user = user_service.record_login(user)
     clear_ticket_cookie(config, response)
     return mint_session(request, response, user, remember_me=login_request.remember_me)
 
@@ -831,7 +832,14 @@ def update_user(
             is_admin=request.is_admin,
             is_active=request.is_active,
         )
-        updated = user_service.update(user_id, changes, strict_password_checking=config.strict_password_checking)
+        # For one's own account, refused if the token's epoch is no longer the account's: a reset since the request
+        # was authenticated must neither be overwritten nor answered with a token of the new epoch.
+        updated = user_service.update(
+            user_id,
+            changes,
+            strict_password_checking=config.strict_password_checking,
+            expected_token_epoch=current_user.token_epoch if user_id == current_user.user_id else None,
+        )
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from e
 
@@ -858,11 +866,7 @@ def update_user(
     # An admin who deactivated themselves in the same request gets nothing: the token
     # would be rejected on its next use anyway, and setting the media cookie for an
     # account this request just disabled advertises a session that does not exist.
-    if (
-        (request.password is not None or "email" in request.model_fields_set)
-        and updated.user_id == current_user.user_id
-        and updated.is_active
-    ):
+    if updated.token_epoch != before.token_epoch and updated.user_id == current_user.user_id and updated.is_active:
         _issue_replacement_token(http_request, response, updated, current_user.remember_me)
 
     return updated
@@ -978,7 +982,7 @@ def link_user_proxy_identity(
     """
     user_service = ApiDependencies.invoker.services.users
     try:
-        return user_service.link_identity(user_id, PROXY_PROVIDER, request.subject.strip())
+        return user_service.link_identity(user_id, PROXY_PROVIDER, trim_identity_value(request.subject))
     except UserNotFoundError as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found") from e
     except IdentityAlreadyLinkedError as e:
@@ -1097,8 +1101,13 @@ def update_current_user(
 
     try:
         changes = UserUpdateRequest(**identifier_changes, password=request.new_password)
+        # Refused if the password or email changed since `user` was read: the check of the current password above
+        # would no longer hold, and the replacement token below would outlive a reset.
         updated = user_service.update(
-            current_user.user_id, changes, strict_password_checking=config.strict_password_checking
+            current_user.user_id,
+            changes,
+            strict_password_checking=config.strict_password_checking,
+            expected_token_epoch=user.token_epoch,
         )
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from e
