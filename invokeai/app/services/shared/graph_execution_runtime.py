@@ -199,14 +199,19 @@ class _ExecutionRuntime:
     def _set_node_inputs(
         self, node: BaseInvocation, input_edges: list[Edge], allowed_fields: Optional[set[str]] = None
     ) -> None:
+        dynamic_edges: list[Edge] = []
         for edge in input_edges:
             if allowed_fields is not None and edge.destination.field not in allowed_fields:
                 continue
-            if node.accepts_dynamic_input(edge.destination.field):
+            if node.is_dynamic_input(edge.destination.field):
                 if node.applies_dynamic_inputs:
-                    node.set_dynamic_input(edge.destination.field, self._get_copied_result_value(edge))
+                    dynamic_edges.append(edge)
                 continue
             setattr(node, edge.destination.field, self._get_copied_result_value(edge))
+        # After the fields: a dynamic input may write into one (an option into `provider_options`) and then wins,
+        # whatever the order of the edges.
+        for edge in dynamic_edges:
+            node.set_dynamic_input(edge.destination.field, self._get_copied_result_value(edge))
 
     def _prepare_collect_inputs(self, node: "CollectInvocation", input_edges: list[Edge]) -> None:
         node.collection = self._build_collect_collection(input_edges)

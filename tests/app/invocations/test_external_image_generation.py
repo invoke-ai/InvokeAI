@@ -6,7 +6,13 @@ from unittest.mock import MagicMock
 import pytest
 from PIL import Image
 
-from invokeai.app.invocations.baseinvocation import Classification
+from invokeai.app.invocations.baseinvocation import (
+    BaseInvocation,
+    BaseInvocationOutput,
+    Classification,
+    invocation,
+    invocation_output,
+)
 from invokeai.app.invocations.external_image_generation import (
     AlibabaCloudImageGenerationInvocation,
     AtlasCloudImageGenerationInvocation,
@@ -15,7 +21,7 @@ from invokeai.app.invocations.external_image_generation import (
     OpenAIImageGenerationInvocation,
     SeedreamImageGenerationInvocation,
 )
-from invokeai.app.invocations.fields import ImageField
+from invokeai.app.invocations.fields import ImageField, InputField
 from invokeai.app.invocations.model import ModelIdentifierField
 from invokeai.app.services.external_generation.errors import ExternalProviderCapabilityError
 from invokeai.app.services.external_generation.external_generation_base import ExternalProvider
@@ -26,8 +32,29 @@ from invokeai.app.services.external_generation.external_generation_common import
 )
 from invokeai.app.services.external_generation.external_generation_default import ExternalGenerationService
 from invokeai.app.services.shared.graph import Graph, GraphExecutionState
+from invokeai.app.services.shared.invocation_context import InvocationContext
 from invokeai.backend.model_manager.configs.external_api import ExternalApiModelConfig, ExternalModelCapabilities
 from tests.fixtures.external_catalog import CATALOG, catalog_starter
+from tests.test_nodes import AnyTypeTestInvocation
+
+
+@invocation_output("greedy_dynamic_input_test_output")
+class GreedyDynamicInputTestOutput(BaseInvocationOutput):
+    pass
+
+
+@invocation("greedy_dynamic_input_test", version="1.0.0")
+class GreedyDynamicInputTestInvocation(BaseInvocation):
+    """A node whose dynamic input hook also claims its real field."""
+
+    number: int = InputField(default=0)
+
+    @classmethod
+    def accepts_dynamic_input(cls, field_name: str) -> bool:
+        return True
+
+    def invoke(self, context: InvocationContext) -> GreedyDynamicInputTestOutput:
+        return GreedyDynamicInputTestOutput()
 
 
 def _build_model() -> ExternalApiModelConfig:
@@ -518,3 +545,62 @@ def test_a_provider_node_does_not_warn_when_the_model_declares_its_options(caplo
         _run_through_service(OpenAIImageGenerationInvocation, "openai", "gpt-image-1")
 
     assert [r for r in caplog.records if r.levelno == logging.WARNING] == []
+
+
+@pytest.mark.parametrize("option_edge_first", [True, False])
+def test_a_connected_option_wins_over_connected_provider_options_in_either_edge_order(option_edge_first: bool) -> None:
+    from invokeai.app.invocations.primitives import FloatInvocation
+    from invokeai.app.services.shared.graph import Edge, EdgeConnection
+
+    model_config = _catalog_model("gemini", "gemini-2.5-flash-image")
+    provider = _RecordingProvider("gemini")
+    context = _build_context(model_config, Image.new("RGB", (16, 16)))
+    context._services.external_generation = ExternalGenerationService(
+        {"gemini": provider}, logging.getLogger("test"), catalog=CATALOG
+    )
+    context.logger = logging.getLogger("test")
+
+    graph = Graph()
+    graph.add_node(AnyTypeTestInvocation(id="options", value={"temperature": 0.5}))
+    graph.add_node(FloatInvocation(id="temperature", value=1.5))
+    graph.add_node(
+        ExternalImageGenerationInvocation(
+            id="node", model=ModelIdentifierField.from_config(model_config), prompt="a prompt"
+        )
+    )
+    edges = [
+        Edge(
+            source=EdgeConnection(node_id="temperature", field="value"),
+            destination=EdgeConnection(node_id="node", field="external_option::temperature"),
+        ),
+        Edge(
+            source=EdgeConnection(node_id="options", field="value"),
+            destination=EdgeConnection(node_id="node", field="provider_options"),
+        ),
+    ]
+    for edge in edges if option_edge_first else reversed(edges):
+        graph.add_edge(edge)
+
+    session = GraphExecutionState(graph=graph)
+    while (node := session.next()) is not None:
+        session.complete(node.id, node.invoke(context))
+
+    assert provider.requests[0].provider_options["temperature"] == 1.5
+
+
+def test_the_dynamic_input_hook_does_not_skip_the_checks_of_a_real_field() -> None:
+    from invokeai.app.invocations.primitives import StringInvocation
+    from invokeai.app.services.shared.graph import Edge, EdgeConnection
+    from invokeai.app.services.shared.graph_validation import InvalidEdgeError
+
+    graph = Graph()
+    graph.add_node(StringInvocation(id="src", value="not a number"))
+    graph.add_node(GreedyDynamicInputTestInvocation(id="node"))
+
+    with pytest.raises(InvalidEdgeError):
+        graph.add_edge(
+            Edge(
+                source=EdgeConnection(node_id="src", field="value"),
+                destination=EdgeConnection(node_id="node", field="number"),
+            )
+        )

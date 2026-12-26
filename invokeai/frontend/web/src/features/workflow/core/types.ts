@@ -276,6 +276,19 @@ export interface InvocationTemplatesSnapshot {
 /** Prefix of the per-node inputs of `external_image_generation` derived from the selected model's catalog options. */
 export const EXTERNAL_OPTION_FIELD_PREFIX = 'external_option::';
 
+/** Batch node types and the input holding each one's items; the batch planner is in `batch.ts`. */
+export const BATCH_COLLECTION_FIELDS = {
+  float_batch: 'floats',
+  image_batch: 'images',
+  integer_batch: 'integers',
+  string_batch: 'strings',
+} as const;
+
+export type WorkflowBatchNodeType = keyof typeof BATCH_COLLECTION_FIELDS;
+
+export const isWorkflowBatchNodeType = (type: string): type is WorkflowBatchNodeType =>
+  Object.hasOwn(BATCH_COLLECTION_FIELDS, type);
+
 export const isInvocationNode = (node: WorkflowNode): node is WorkflowInvocationNode => node.type === 'invocation';
 
 export const isNotesNode = (node: WorkflowNode): node is WorkflowNotesNode => node.type === 'notes';

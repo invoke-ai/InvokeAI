@@ -253,7 +253,7 @@ export interface ModelConfig {
   provider_id?: string;
   provider_model_id?: string;
   capabilities?: ExternalModelCapabilities | null;
-  /** Catalog-declared request options; null or absent when the model declares none. */
+  /** Catalog-declared request options. Null or absent when the model has no catalog definition: they are unknown. */
   options?: ExternalModelOption[] | null;
   [key: string]: unknown;
 }

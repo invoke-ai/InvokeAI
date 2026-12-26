@@ -380,6 +380,11 @@ class BaseInvocation(ABC, BaseModel):
         """
         return False
 
+    @classmethod
+    def is_dynamic_input(cls, field_name: str) -> bool:
+        """Whether `field_name` is a dynamic input of this node. A model field never is, whatever the hook says."""
+        return field_name not in cls.model_fields and cls.accepts_dynamic_input(field_name)
+
     applies_dynamic_inputs: ClassVar[bool] = False
     """Whether the runtime hands connected dynamic values to `set_dynamic_input` before `invoke`. Such inputs count
     as `Any` in the iterator/collector type inference of graph validation, so an Iterate item or Collect output may

@@ -6,6 +6,7 @@ import { getModelsSnapshot, subscribeModels } from '@features/models';
 import { getInvocationTemplatesSnapshot, subscribeInvocationTemplates } from '@features/workflow/data/templates';
 import { useWorkflowUi } from '@features/workflow/ui/WorkflowUiContext';
 import {
+  areExternalOptionInputsStale,
   EXTERNAL_IMAGE_GENERATION_NODE_TYPE,
   getExternalOptionEdgeIdsToRemove,
   getExternalOptionFields,
@@ -59,8 +60,14 @@ export const ExternalOptionSyncRuntime = () => {
         continue;
       }
 
+      // So does an external model without a catalog definition, as its options are unknown, not none (`[]`). Inputs
+      // left over from another model go: the server would refuse their options.
+      if (model?.type === 'external_image_generator' && !model.options && !areExternalOptionInputsStale(node)) {
+        continue;
+      }
+
       const options: readonly ExternalModelOption[] =
-        model?.type === 'external_image_generator' ? (model.options ?? []) : [];
+        (model?.type === 'external_image_generator' && model.options) || [];
       const fields = getExternalOptionFields(options, {
         getTexts: (option) => getExternalOptionTexts(option, i18n.resolvedLanguage),
         providerDefaultLabel: i18n.t('widgets.generate.providerOptions.providerDefault'),

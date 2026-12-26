@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import type { FieldInputTemplate, InvocationTemplates, WorkflowInvocationNode } from './types';
 
 import { compileProjectGraph } from './buildGraph';
-import { CONNECTOR_OUTPUT_HANDLE } from './connectorHandles';
+import { CONNECTOR_INPUT_HANDLE, CONNECTOR_OUTPUT_HANDLE } from './connectorHandles';
 import { buildConnectorNode, buildInvocationNode, createProjectGraph, projectGraphReducer } from './document';
 import {
   EXTERNAL_IMAGE_GENERATION_NODE_TYPE,
@@ -427,6 +427,89 @@ describe('external image generation option inputs', () => {
       expect(check('tier-1', 'external_option::input_fidelity')).toMatch(/does not accept every value/);
       expect(check('string-1', 'external_option::quality')).toBeNull();
       expect(check('iterate_item-1', 'external_option::quality')).toBeNull();
+    });
+
+    it('judges an enum source through connectors, in whichever order the two halves are wired', () => {
+      const [toFirst, toSecond] = [buildConnectorNode({ x: 0, y: 0 }), buildConnectorNode({ x: 0, y: 0 })];
+      const base = ['scheduler', 'tier'].reduce(addSource, withNode([QUALITY]));
+      const chain = { ...base, nodes: [...base.nodes, toFirst, toSecond] };
+      const wire = (source: string, sourceHandle: string, target: string, targetHandle: string) => ({
+        id: `${source}-${target}-${targetHandle}`,
+        source,
+        sourceHandle,
+        target,
+        targetHandle,
+        type: 'default' as const,
+      });
+      const between = wire(toFirst.id, CONNECTOR_OUTPUT_HANDLE, toSecond.id, CONNECTOR_INPUT_HANDLE);
+      const intoOption = wire(toSecond.id, CONNECTOR_OUTPUT_HANDLE, 'external-1', 'external_option::quality');
+      const check = (edges: (typeof between)[], source: string, sourceHandle: string, target: string, handle: string) =>
+        validateConnection(
+          { sourceHandle, sourceNodeId: source, targetHandle: handle, targetNodeId: target },
+          { ...chain, edges },
+          templates
+        );
+
+      for (const [sourceId, reason] of [
+        ['scheduler-1', /does not accept every value/],
+        ['tier-1', null],
+      ] as const) {
+        const intoConnector = wire(sourceId, 'value', toFirst.id, CONNECTOR_INPUT_HANDLE);
+        const results = [
+          // The source is wired first, the option last.
+          check(
+            [intoConnector, between],
+            toSecond.id,
+            CONNECTOR_OUTPUT_HANDLE,
+            'external-1',
+            'external_option::quality'
+          ),
+          // The option is wired first, the source last.
+          check([between, intoOption], sourceId, 'value', toFirst.id, CONNECTOR_INPUT_HANDLE),
+        ];
+
+        for (const result of results) {
+          if (reason) {
+            expect(result).toMatch(reason);
+          } else {
+            expect(result).toBeNull();
+          }
+        }
+      }
+    });
+
+    it('rejects a batch node as the source of an option, directly or through a connector', () => {
+      const batchTemplates = { ...templates, float_batch: primitive('float_batch', 'FloatField') };
+      const batch = buildInvocationNode(batchTemplates.float_batch, { x: 0, y: 0 });
+      const connector = buildConnectorNode({ x: 0, y: 0 });
+      const base = withNode([TEMPERATURE]);
+      const document = {
+        ...base,
+        edges: [
+          {
+            id: 'batch-connector',
+            source: batch.id,
+            sourceHandle: 'value',
+            target: connector.id,
+            targetHandle: CONNECTOR_INPUT_HANDLE,
+            type: 'default' as const,
+          },
+        ],
+        nodes: [...base.nodes, batch, connector],
+      };
+
+      for (const [sourceNodeId, sourceHandle] of [
+        [batch.id, 'value'],
+        [connector.id, CONNECTOR_OUTPUT_HANDLE],
+      ] as const) {
+        expect(
+          validateConnection(
+            { sourceHandle, sourceNodeId, targetHandle: 'external_option::temperature', targetNodeId: 'external-1' },
+            document,
+            batchTemplates
+          )
+        ).toMatch(/batch node/);
+      }
     });
 
     it('leaves ordinary enum inputs alone: an enum output still connects to one with fewer choices', () => {

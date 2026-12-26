@@ -194,6 +194,27 @@ export const isExternalOptionNodeCurrent = (
   );
 };
 
+const getModelKey = (value: unknown): unknown => (isRecord(value) ? value.key : undefined);
+
+/**
+ * The node as a pick of another model leaves it until the sync runs: its option inputs belong to the old model, which
+ * empty templates record. The values stay for the sync to keep where the new model accepts them.
+ */
+export const markExternalOptionInputsStale = (
+  node: WorkflowInvocationNode,
+  nextModel: unknown
+): WorkflowInvocationNode =>
+  getModelKey(node.data.inputs.model?.value) === getModelKey(nextModel)
+    ? node
+    : { ...node, data: { ...node.data, dynamicInputTemplates: {} } };
+
+/**
+ * Whether the sync may replace the option inputs although the model's options are unknown (no catalog definition):
+ * only when they are not the model's own. A node never synced, or synced to this model, keeps what it holds.
+ */
+export const areExternalOptionInputsStale = (node: WorkflowInvocationNode): boolean =>
+  node.data.dynamicInputTemplates !== undefined && Object.keys(node.data.dynamicInputTemplates).length === 0;
+
 /**
  * An option the node's `provider_options` input holds (a node recalled from a Generate image, or a saved document)
  * as the value of its option input, when it is valid for the declaration.

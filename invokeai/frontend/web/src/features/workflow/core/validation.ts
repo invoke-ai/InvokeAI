@@ -16,10 +16,11 @@ import {
   resolveConnectorSourceIndexed,
   resolveConnectorTargetsIndexed,
   resolveLoopLinkagePath,
+  type ResolvedConnectorSource,
 } from './connectors';
 import { createWorkflowGraphIndex, type WorkflowGraphIndex } from './graphIndex';
 import { getNodeInputTemplate } from './inputTemplates';
-import { EXTERNAL_OPTION_FIELD_PREFIX, isConnectorNode, isInvocationNode } from './types';
+import { EXTERNAL_OPTION_FIELD_PREFIX, isConnectorNode, isInvocationNode, isWorkflowBatchNodeType } from './types';
 
 export const LOOP_LINKAGE_FIELD = 'loop_linkage';
 
@@ -101,6 +102,31 @@ export const areOutputChoicesAccepted = (
   }
 
   return sourceChoices.every((choice) => targetChoices.includes(choice));
+};
+
+/**
+ * Why the output cannot drive the external option input, beyond its type: a batch node is substituted per session into
+ * a node's own fields, which an option is not, and an enum source may only send the option's choices.
+ */
+const getExternalOptionSourceReason = (
+  source: ResolvedConnectorSource,
+  target: FieldInputTemplate,
+  index: WorkflowGraphIndex,
+  templates: InvocationTemplates
+): string | null => {
+  const node = index.nodesById.get(source.nodeId);
+
+  if (!node || !isInvocationNode(node)) {
+    return null;
+  }
+
+  if (isWorkflowBatchNodeType(node.data.type)) {
+    return `${target.title} cannot be driven by a batch node.`;
+  }
+
+  return areOutputChoicesAccepted(templates[node.data.type]?.outputs[source.fieldName], target)
+    ? null
+    : `${target.title} does not accept every value ${source.type?.name ?? 'the source'} can output.`;
 };
 
 /**
@@ -635,6 +661,22 @@ export interface ValidateConnectionOptions {
   ignoredEdgeId?: string;
 }
 
+/** The invocation output behind a source handle, looking through connectors; null when nothing is wired upstream. */
+const resolveOutputSource = (
+  node: WorkflowNode,
+  handle: string,
+  index: WorkflowGraphIndex,
+  templates: InvocationTemplates
+): ResolvedConnectorSource | null => {
+  if (isConnectorNode(node)) {
+    return resolveConnectorSourceIndexed(node.id, index, templates);
+  }
+
+  return isInvocationNode(node)
+    ? { fieldName: handle, nodeId: node.id, type: templates[node.data.type]?.outputs[handle]?.type ?? null }
+    : null;
+};
+
 /** Returns a human-readable rejection reason, or null when the connection is valid. */
 export const validateConnection = (
   candidate: ConnectionCandidate,
@@ -718,6 +760,24 @@ export const validateConnection = (
       }
     }
 
+    // The connector may already feed option inputs, which judge the source beyond its type.
+    const source = resolveOutputSource(sourceNode, sourceHandle, index, templates);
+
+    for (const target of source ? resolveConnectorTargetsIndexed(targetNodeId, index, templates) : []) {
+      const node = index.nodesById.get(target.nodeId);
+
+      if (!node || !isInvocationNode(node) || !target.fieldName.startsWith(EXTERNAL_OPTION_FIELD_PREFIX)) {
+        continue;
+      }
+
+      const template = getNodeInputTemplate(node, templates[node.data.type], target.fieldName);
+      const reason = template && getExternalOptionSourceReason(source!, template, index, templates);
+
+      if (reason) {
+        return reason;
+      }
+    }
+
     if (wouldCreateCycle(sourceNodeId, targetNodeId, effectiveEdges, index, effectiveIgnoredEdgeId)) {
       return 'This connection would create a cycle.';
     }
@@ -768,12 +828,13 @@ export const validateConnection = (
     return `${sourceFieldType.name} cannot connect to ${targetField.type.name}.`;
   }
 
-  if (
-    isInvocationNode(sourceNode) &&
-    targetHandle.startsWith(EXTERNAL_OPTION_FIELD_PREFIX) &&
-    !areOutputChoicesAccepted(templates[sourceNode.data.type]?.outputs[sourceHandle], targetField)
-  ) {
-    return `${targetField.title} does not accept every value ${sourceFieldType?.name ?? 'the source'} can output.`;
+  if (targetHandle.startsWith(EXTERNAL_OPTION_FIELD_PREFIX)) {
+    const source = resolveOutputSource(sourceNode, sourceHandle, index, templates);
+    const reason = source && getExternalOptionSourceReason(source, targetField, index, templates);
+
+    if (reason) {
+      return reason;
+    }
   }
 
   if (wouldCreateCycle(sourceNodeId, targetNodeId, effectiveEdges, index, effectiveIgnoredEdgeId)) {
