@@ -116,10 +116,15 @@ def _lora_field(weight: float) -> LoRAField:
 
 
 def _context(
-    model_root: Path, text_encoder_info: object | None = None, model_format: ModelFormat = ModelFormat.Diffusers
+    model_root: Path,
+    text_encoder_info: object | None = None,
+    model_format: ModelFormat = ModelFormat.Diffusers,
+    *,
+    context: MagicMock | None = None,
 ):
     """A context whose model loads serve the LoRA, the tokenizer (opaque to the node) and the cached encoder."""
-    context = MagicMock()
+    if context is None:
+        context = MagicMock()
     context.models.get_absolute_path.return_value = model_root
     context.models.get_config.return_value = SimpleNamespace(format=model_format)
 
@@ -263,11 +268,12 @@ def test_cached_path_undoes_patches_and_releases_the_lock_when_the_forward_raise
     assert events == ["lock", ("release", 0)]
 
 
-def _quantized_context(tmp_path: Path) -> MagicMock:
+@pytest.fixture
+def quantized_context(tmp_path: Path, uncached_model_context: MagicMock) -> MagicMock:
     model_root = tmp_path / "qwen-vl"
     (model_root / "text_encoder").mkdir(parents=True, exist_ok=True)
     Qwen2_5_VLConfig().save_pretrained(model_root / "text_encoder")
-    return _context(model_root)
+    return _context(model_root, context=uncached_model_context)
 
 
 @contextmanager
@@ -280,10 +286,10 @@ def _quantized_load(handoff: list):
         yield
 
 
-def test_quantized_path_without_loras_leaves_the_layers_unwrapped(tmp_path: Path) -> None:
+def test_quantized_path_without_loras_leaves_the_layers_unwrapped(quantized_context: MagicMock) -> None:
     encoder = _encoder_module()
     with _quantized_load([encoder]):
-        loaded, _, cleanup = _node([], "int8")._load_quantized_encoder(_quantized_context(tmp_path))
+        loaded, _, cleanup = _node([], "int8")._load_quantized_encoder(quantized_context)
 
     assert loaded is encoder
     assert type(encoder.proj) is torch.nn.Linear
@@ -292,7 +298,7 @@ def test_quantized_path_without_loras_leaves_the_layers_unwrapped(tmp_path: Path
 
 @pytest.mark.parametrize("failure", [None, "forward", "patching"], ids=["encoded", "forward_raises", "patching_raises"])
 def test_quantized_path_frees_the_patched_encoder_before_the_cache_is_emptied(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, failure: str | None
+    monkeypatch: pytest.MonkeyPatch, failure: str | None, quantized_context: MagicMock
 ) -> None:
     """The patcher's generator frames hold the model, so the patches must be closed before cleanup empties the cache
     (see `_encode`): otherwise the encoder's VRAM stays reserved by torch. A failure while patching releases it too."""
@@ -316,30 +322,39 @@ def test_quantized_path_frees_the_patched_encoder_before_the_cache_is_emptied(
         node = _node([_lora_field(0.5)], "int8")
         if failure:
             with pytest.raises(RuntimeError, match="simulated"):
-                _encode(node, _quantized_context(tmp_path))
+                _encode(node, quantized_context)
         else:
-            _encode(node, _quantized_context(tmp_path))
+            _encode(node, quantized_context)
 
     assert freed_at_empty_cache == [True]
 
 
 def test_an_oom_while_patching_is_not_reported_as_the_encoder_not_fitting(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch, quantized_context: MagicMock
 ) -> None:
     def oom(**_kwargs):
         raise torch.OutOfMemoryError("oom while moving the LoRA")
 
-    monkeypatch.setattr(LayerPatcher, "apply_smart_model_patches", oom)
+    # Fail inside the real patch context's __enter__, after the LoRA has been pinned.
+    monkeypatch.setattr(LayerPatcher, "apply_smart_model_patch", oom)
+    handoff = [_encoder_module()]
+    encoder_ref = weakref.ref(handoff[0])
+    freed_at_release: list[bool] = []
 
-    with _quantized_load([_encoder_module()]), pytest.raises(torch.OutOfMemoryError) as excinfo:
-        _node([_lora_field(0.5)], "int8")._load_quantized_encoder(_quantized_context(tmp_path))
+    with (
+        _quantized_load(handoff),
+        patch.object(TorchDevice, "empty_cache", side_effect=lambda: freed_at_release.append(encoder_ref() is None)),
+        pytest.raises(torch.OutOfMemoryError) as excinfo,
+    ):
+        _node([_lora_field(0.5)], "int8")._load_quantized_encoder(quantized_context)
 
     assert str(excinfo.value) == "oom while moving the LoRA"
+    assert freed_at_release == [True]
 
 
 @pytest.mark.parametrize("integrated", [False, True], ids=["dedicated", "integrated"])
 def test_quantized_path_uses_exclusive_lock_only_on_integrated_cuda(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, integrated: bool
+    monkeypatch: pytest.MonkeyPatch, integrated: bool, quantized_context: MagicMock
 ) -> None:
     seen: dict = {}
 
@@ -351,14 +366,14 @@ def test_quantized_path_uses_exclusive_lock_only_on_integrated_cuda(
 
     with (
         _quantized_load([_encoder_module()]),
-        patch.object(TorchDevice, "choose_torch_device", return_value=torch.device("cuda:0")),
+        patch.object(quantized_context.cache, "_execution_device", torch.device("cuda:0")),
         patch(
-            "invokeai.app.invocations.text_encoder.qwen_image_text_encoder.device_is_integrated_cuda",
+            "invokeai.backend.model_manager.load.model_cache.memory_manager.device_is_integrated_cuda",
             return_value=integrated,
         ),
         pytest.raises(_RecordedPatching),
     ):
-        _node([_lora_field(0.5)], "int8")._load_quantized_encoder(_quantized_context(tmp_path))
+        _node([_lora_field(0.5)], "int8")._load_quantized_encoder(quantized_context)
 
     assert seen["prefix"] == "lora_qwen_vl-"
     assert seen["force_sidecar_patching"] is True
@@ -366,11 +381,11 @@ def test_quantized_path_uses_exclusive_lock_only_on_integrated_cuda(
     assert seen["exclusive_model_load_lock"] is integrated
 
 
-def test_quantized_path_changes_the_output_by_the_lora_contribution(tmp_path: Path) -> None:
+def test_quantized_path_changes_the_output_by_the_lora_contribution(quantized_context: MagicMock) -> None:
     results = []
     for loras in ([], [_lora_field(0.5)]):
         with _quantized_load([_encoder_module()]):
-            results.append(_encode(_node(loras, "int8"), _quantized_context(tmp_path)))
+            results.append(_encode(_node(loras, "int8"), quantized_context))
 
     torch.testing.assert_close((results[1] - results[0]).float(), _expected_shift(0.5), atol=0.1, rtol=0.05)
 

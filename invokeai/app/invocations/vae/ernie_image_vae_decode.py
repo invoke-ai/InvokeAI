@@ -24,7 +24,7 @@ from invokeai.app.invocations.primitives import ImageOutput
 from invokeai.app.invocations.vae.precise_io import precise_signed_decode_raster, save_decoded_image
 from invokeai.app.services.shared.invocation_context import InvocationContext
 from invokeai.backend.ernie_image.sampling_utils import unpatchify_latents, vae_denormalize
-from invokeai.backend.util.devices import TorchDevice
+from invokeai.backend.model_manager.load.model_cache.memory_manager import MemoryManager
 from invokeai.backend.util.oom import is_oom_error
 from invokeai.backend.util.vae_tiling_scope import scoped_vae_tiling
 from invokeai.backend.util.vae_working_memory import estimate_vae_working_memory_flux2, should_pretile_vae_decode
@@ -112,7 +112,7 @@ class ErnieImageVaeDecodeInvocation(BaseInvocation, WithMetadata, WithBoard):
                     "spread over the image rather than confined to the seams."
                 )
                 e.__traceback__ = None
-                TorchDevice.empty_cache()
+                MemoryManager.reclaim_unused_memory(collect_cycles=False)
                 with scoped_vae_tiling(vae, 0):
                     decoded = decode()
 
@@ -125,7 +125,7 @@ class ErnieImageVaeDecodeInvocation(BaseInvocation, WithMetadata, WithBoard):
         del decoded, img
         # Hand the decode's activations back to the device, as the other FLUX.2-VAE decodes do: the next session
         # may need the room for the transformer this reservation pushed out.
-        TorchDevice.empty_cache()
+        MemoryManager.reclaim_unused_memory(collect_cycles=False)
 
         image_dto = save_decoded_image(context, img_pil, raster)
         return ImageOutput.build(image_dto)

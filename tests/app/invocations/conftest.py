@@ -1,7 +1,7 @@
-"""Shared fixtures for the VAE invocation tests."""
+"""Shared fixtures for invocation tests."""
 
 import itertools
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -18,7 +18,7 @@ from invokeai.app.services.image_records.image_records_common import ImageCatego
 from invokeai.app.services.image_records.image_records_default import ImageRecordStorage
 from invokeai.app.services.images.images_default import ImageService
 from invokeai.app.services.shared.database.startup import init_database
-from invokeai.app.services.shared.invocation_context import ImagesInterface
+from invokeai.app.services.shared.invocation_context import ImagesInterface, ModelsInterface
 from invokeai.backend.image_util.raster.descriptor import (
     AlphaMode,
     ColorEncoding,
@@ -27,6 +27,7 @@ from invokeai.backend.image_util.raster.descriptor import (
     ValueRange,
 )
 from invokeai.backend.image_util.raster.raster import RasterImage
+from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCache
 from invokeai.backend.util.logging import InvokeAILogger
 from invokeai.backend.working_memory.estimate import WorkingMemoryEstimate, WorkingMemoryTerm
 
@@ -185,3 +186,29 @@ def precise_world(tmp_path: Path, srgb_descriptor):
         vae_holder=vae_holder,
         use_vae=lambda info: vae_holder.__setitem__("info", info),
     )
+
+
+@pytest.fixture
+def uncached_model_context() -> Iterator[MagicMock]:
+    """Exercise uncached construction through the real worker cache, with model records and files supplied by tests."""
+    cache = ModelCache(
+        execution_device_working_mem_gb=0,
+        enable_partial_loading=False,
+        keep_ram_copy_of_weights=True,
+        execution_device="cpu",
+        storage_device="cpu",
+    )
+    context = MagicMock()
+    context.cache = cache
+    services = SimpleNamespace(
+        model_manager=SimpleNamespace(load=SimpleNamespace(ram_cache=cache)), logger=context.logger
+    )
+    models = ModelsInterface(services=services, data=None, util=context.util)
+    context.models = models
+    context.models.get_absolute_path = MagicMock()
+    context.models.get_config = MagicMock()
+    context.models.load = MagicMock()
+    try:
+        yield context
+    finally:
+        cache.shutdown()

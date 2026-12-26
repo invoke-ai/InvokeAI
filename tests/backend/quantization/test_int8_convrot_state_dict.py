@@ -14,6 +14,7 @@ import pytest
 import torch
 from safetensors.torch import save_file
 
+from invokeai.backend.quantization import int8_convrot
 from invokeai.backend.quantization.int8_convrot import (
     CONVROT_GROUP_SIZE,
     DEQUANTIZE_ROWS_PER_PASS,
@@ -32,6 +33,7 @@ from invokeai.backend.quantization.int8_convrot import (
     split_int8_convrot_layers,
     swap_in_int8_linears,
 )
+from tests.fixtures.device_allocations import PeakDeviceBytes
 from tests.fixtures.quantized_payloads import (
     comfy_quant_marker,
     convrot_w4a4_marker,
@@ -40,6 +42,10 @@ from tests.fixtures.quantized_payloads import (
 )
 
 MARKER = {"format": "int8_tensorwise", "convrot": True, "convrot_groupsize": CONVROT_GROUP_SIZE}
+
+# What decoding a 256-wide rotation allocates for its matrix: the 4x4 float64 seed, two 256x256 float64 tensors and
+# the float32 result.
+HADAMARD_BUILD_BYTES = 4 * 4 * 8 + 2 * 256 * 256 * 8 + 256 * 256 * 4
 
 
 class TestWhichLayersAreClaimed:
@@ -214,6 +220,58 @@ class TestWhichMarkedLayersMayStayInt8:
 
         assert surviving == {}
         assert torch.allclose(sd["norm.weight"], torch.full((CONVROT_GROUP_SIZE,), 0.25))
+
+    def test_the_rotation_matrices_are_admitted_before_the_split_builds_them(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The first matrix stays cached while the second is built, so both count. The layers are one row each, to
+        leave no slack that would hide a missing matrix."""
+        monkeypatch.setattr(int8_convrot, "_HADAMARD_CACHE", {})
+        model = torch.nn.Module()
+        sd: dict[str, Any] = {}
+        markers = {}
+        for name, group_size in (("first", 64), ("second", 256)):
+            setattr(model, name, torch.nn.Linear(256, 1, bias=False))
+            sd[f"{name}.weight"] = torch.ones(1, 256, dtype=torch.int8)
+            sd[f"{name}.weight_scale"] = torch.ones(1, 1)
+            markers[name] = dict(MARKER, convrot_groupsize=group_size)
+        admitted: list[int] = []
+
+        with PeakDeviceBytes(torch.device("cpu")) as allocations:
+            install_int8_convrot_layers(
+                model,
+                sd,
+                markers,
+                torch.float32,
+                architecture="MiniMax H3",
+                reserve=lambda _bytes, *, host_bytes_needed: admitted.append(host_bytes_needed),
+                skip_patterns=("first", "second"),
+                source_tensors_mapped=True,
+            )
+
+        assert {size for size, _device, _dtype in int8_convrot._HADAMARD_CACHE} == {256, 64}
+        assert allocations.peak <= admitted[0]
+
+    @pytest.mark.parametrize("group_size", [512, 100], ids=["not-a-power-of-4", "does-not-divide"])
+    def test_an_impossible_rotation_is_refused_before_anything_is_reserved(self, group_size: int) -> None:
+        """Its matrix would be charged like a real one, and the refusal would then blame the host's memory."""
+        model = torch.nn.Module()
+        model.head = torch.nn.Linear(1024, 4, bias=False)
+        sd = {"head.weight": torch.ones(4, 1024, dtype=torch.int8), "head.weight_scale": torch.ones(4, 1)}
+        reserved: list[int] = []
+
+        with pytest.raises(ValueError, match=f"'head' is rotated in groups of {group_size}"):
+            install_int8_convrot_layers(
+                model,
+                sd,
+                {"head": dict(MARKER, convrot_groupsize=group_size)},
+                torch.float32,
+                architecture="test",
+                reserve=lambda amount, **_kwargs: reserved.append(amount),
+                skip_patterns=("head",),
+            )
+
+        assert reserved == []
 
     def test_a_one_dimensional_weight_marked_convrot_is_refused_by_name(self) -> None:
         """The rotation is defined over a weight's input dimension. A 1-D weight claiming it is a
@@ -627,7 +685,7 @@ class TestTheSharedInstall:
 
         expected_output = 4 * CONVROT_GROUP_SIZE * torch.float32.itemsize
         expected_peak = 2 * expected_output
-        assert asked == [(expected_output, {"host_bytes_needed": expected_peak})]
+        assert asked == [(expected_output, {"host_bytes_needed": expected_peak + HADAMARD_BUILD_BYTES})]
 
     def test_one_dimensional_norm_weight_is_admitted_and_decoded(self) -> None:
         model = torch.nn.Module()
@@ -791,7 +849,7 @@ class TestTheSharedInstall:
         intermediate_peak = 2 * 4 * CONVROT_GROUP_SIZE * torch.float32.itemsize
         net_growth_before_second = 4 * CONVROT_GROUP_SIZE * 4 - 4 * CONVROT_GROUP_SIZE - 4 * 4
         expected_host = intermediate_peak + net_growth_before_second
-        assert asked == [(final_bytes, {"host_bytes_needed": expected_host})]
+        assert asked == [(final_bytes, {"host_bytes_needed": expected_host + HADAMARD_BUILD_BYTES})]
 
     def test_mapped_sources_charge_all_decoded_outputs_and_dense_cast(self) -> None:
         model = self._model()
@@ -826,7 +884,7 @@ class TestTheSharedInstall:
         decode_scratch = 2 * 4 * CONVROT_GROUP_SIZE * torch.float32.itemsize
         dense_cast = dense_elements * torch.bfloat16.itemsize
         expected_host = max(2 * output_bytes + decode_scratch, decoded_outputs + dense_cast + 2048)
-        assert asked == [(decoded_outputs + dense_cast, {"host_bytes_needed": expected_host})]
+        assert asked == [(decoded_outputs + dense_cast, {"host_bytes_needed": expected_host + HADAMARD_BUILD_BYTES})]
 
     def test_mixed_mapped_sources_keep_mapped_decode_output_in_cast_peak(self) -> None:
         """A mapped decode and an owned decode share one admission; mapped source bytes are not an owned baseline."""
@@ -859,7 +917,7 @@ class TestTheSharedInstall:
 
         # Anonymous input is the owned widens payload (1040 B) plus dense fp32 (400000 B). The mapped
         # keeps decode contributes 2048 B to the live output, so the dense cast peak needs 203056 B headroom.
-        assert asked == [(204096, {"host_bytes_needed": 203056})]
+        assert asked == [(204096, {"host_bytes_needed": 203056 + HADAMARD_BUILD_BYTES})]
 
     def test_mapped_int8_weight_with_owned_scale_keeps_scale_in_decode_peak(self) -> None:
         model = self._model()
@@ -882,7 +940,7 @@ class TestTheSharedInstall:
         )
 
         # The mapped code bytes are reclaimable, but the owned scale remains live throughout decode.
-        assert asked == [(4 * CONVROT_GROUP_SIZE * 4, {"host_bytes_needed": 9216})]
+        assert asked == [(4 * CONVROT_GROUP_SIZE * 4, {"host_bytes_needed": 9216 + HADAMARD_BUILD_BYTES})]
 
     def test_owned_int8_weight_with_mapped_scale_keeps_mapped_sidecar_in_decode_peak(self) -> None:
         model = self._model()
@@ -905,7 +963,7 @@ class TestTheSharedInstall:
         )
 
         # The mapped scale remains resident while the owned int8 weight is decoded.
-        assert asked == [(4 * CONVROT_GROUP_SIZE * 4, {"host_bytes_needed": 8208})]
+        assert asked == [(4 * CONVROT_GROUP_SIZE * 4, {"host_bytes_needed": 8208 + HADAMARD_BUILD_BYTES})]
 
     def test_owned_int8_source_is_released_before_dense_cast(self, monkeypatch: pytest.MonkeyPatch) -> None:
         import weakref
@@ -944,7 +1002,7 @@ class TestTheSharedInstall:
         )
 
         # Dense cast and int8 decode overlap; the mapped scale is still live in the output phase.
-        assert asked == [(202_048, {"host_bytes_needed": 201_024})]
+        assert asked == [(202_048, {"host_bytes_needed": 201_024 + HADAMARD_BUILD_BYTES})]
 
     def test_mapped_decode_keeps_follow_on_install_outputs_live(self) -> None:
         model = self._model()
@@ -968,7 +1026,7 @@ class TestTheSharedInstall:
         )
 
         # The decoded bf16 output remains live while the next quantized family installs its payloads.
-        assert asked == [(2_048, {"host_bytes_needed": 102_048})]
+        assert asked == [(2_048, {"host_bytes_needed": 102_048 + HADAMARD_BUILD_BYTES})]
 
     def test_dense_cast_outputs_overlap_follow_on_install(self) -> None:
         model = self._model()
@@ -993,7 +1051,7 @@ class TestTheSharedInstall:
         )
 
         # The owned dense source is released before the follow-on phase; the earlier cast peak still dominates.
-        assert asked == [(202_048, {"host_bytes_needed": 201_024})]
+        assert asked == [(202_048, {"host_bytes_needed": 201_024 + HADAMARD_BUILD_BYTES})]
 
     def test_mapped_dense_cast_output_overlaps_follow_on_install(self) -> None:
         model = self._model()
@@ -1018,7 +1076,7 @@ class TestTheSharedInstall:
         )
 
         # Mapped dense input is reclaimable, so its private bf16 output remains live with decode output and scratch.
-        assert asked == [(202_048, {"host_bytes_needed": 302_048})]
+        assert asked == [(202_048, {"host_bytes_needed": 302_048 + HADAMARD_BUILD_BYTES})]
 
     def test_mapped_decode_peak_keeps_owned_dense_sources_live(self) -> None:
         """Mapped int8 decode scratch is additional to unrelated pread tensors still held by the state dict."""
@@ -1046,7 +1104,12 @@ class TestTheSharedInstall:
         )
 
         # The dense fp32 source remains live while the mapped layer allocates its 8192-byte fp32 decode peak.
-        assert asked == [(4 * CONVROT_GROUP_SIZE * 4 + 16 * CONVROT_GROUP_SIZE * 4, {"host_bytes_needed": 8192})]
+        assert asked == [
+            (
+                4 * CONVROT_GROUP_SIZE * 4 + 16 * CONVROT_GROUP_SIZE * 4,
+                {"host_bytes_needed": 8192 + HADAMARD_BUILD_BYTES},
+            )
+        ]
 
     def test_a_mixed_int8_and_int4_file_installs_each_layer_in_its_own_storage(self) -> None:
         """The published int4 builds are all mixed: some layers int8, the sensitive ones kept wider. Each layer is
@@ -1093,7 +1156,7 @@ class TestTheSharedInstall:
 
         assert surviving == {}
         expected_output = 4 * CONVROT_GROUP_SIZE * 4
-        assert reserved == [(expected_output, {"host_bytes_needed": 3 * expected_output})]
+        assert reserved == [(expected_output, {"host_bytes_needed": 3 * expected_output + HADAMARD_BUILD_BYTES})]
         assert torch.allclose(sd["widens.weight"], int4.dequantized, atol=1e-5)
 
     @pytest.mark.parametrize(
@@ -1123,7 +1186,8 @@ class TestTheSharedInstall:
         )
 
         output_bytes = 4 * CONVROT_GROUP_SIZE * torch.bfloat16.itemsize
-        assert asked == [(output_bytes, {"host_bytes_needed": expected_multiplier * output_bytes})]
+        expected_host = expected_multiplier * output_bytes + (HADAMARD_BUILD_BYTES if marker["convrot"] else 0)
+        assert asked == [(output_bytes, {"host_bytes_needed": expected_host})]
 
     def test_tall_int8_decode_charges_full_result_plus_one_chunk_scratch(self) -> None:
         rows = DEQUANTIZE_ROWS_PER_PASS + 1
@@ -1151,7 +1215,7 @@ class TestTheSharedInstall:
 
         full_output = rows * columns * torch.bfloat16.itemsize
         chunk_float = DEQUANTIZE_ROWS_PER_PASS * columns * torch.float32.itemsize
-        assert asked == [(full_output, {"host_bytes_needed": full_output + 2 * chunk_float})]
+        assert asked == [(full_output, {"host_bytes_needed": full_output + 2 * chunk_float + HADAMARD_BUILD_BYTES})]
 
     def test_a_header_read_never_holds_more_than_the_reservation(self) -> None:
         """A loader that hands over the file's header has each payload read after the reservation, which charges a

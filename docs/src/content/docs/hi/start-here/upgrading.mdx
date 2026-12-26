@@ -15,6 +15,19 @@ import { Tabs, TabItem, Steps } from '@astrojs/starlight/components'
 
 InvokeAI को अब डिफ़ॉल्ट रूप से साइन-इन की ज़रूरत होती है, localhost पर भी। अगर आप पहले बिना अकाउंट के काम करते थे, तो **मोड बदलने से पहले** queue में लगे jobs पूरे करें और वे Workbench projects, wildcards, private prompt templates और private fonts सहेज लें जिन्हें आप अपने नए अकाउंट के साथ उपयोग करना चाहते हैं। पहला administrator तब बनाएँ जब केवल आप ही server तक पहुँच सकते हों: जब तक वह मौजूद नहीं है, जो भी server तक पहुँच सकता है उसे **Set up Invoke** दिखता है और वह अकाउंट पर दावा कर सकता है। `invokeai.yaml` में `host: 0.0.0.0` होने पर, इसमें आपके नेटवर्क का हर व्यक्ति शामिल है, इसलिए पहले इसे `127.0.0.1` पर सेट करें। [Single-user अपग्रेड निर्देश](/configuration/multi-user-mode/admin-guide/#upgrading-from-single-user-mode) export, निजी सेटअप और import को कवर करते हैं। अगर आप पहले ही अपग्रेड कर चुके हैं, तो अपना पिछला काम लाने के लिए [इन steps](/configuration/multi-user-mode/admin-guide/#if-you-have-already-upgraded) का पालन करें।
 
+## Multi-user इंस्टॉलेशन को अपग्रेड करना
+
+इस release के साथ पहली बार start होने पर हर account का display name उसका username बन जाता है, यानी वह नाम जिससे वह sign in करता है। जो नाम छोटे-बड़े अक्षरों के भेद के बिना दोहराया गया हो (सबसे पुराना account उसे रखता है) या मान्य username न हो, उसे छोड़ दिया जाता है, और server हर account के लिए एक warning log करता है। ऐसे accounts तब तक अपने email से sign in करते हैं जब तक administrator **Users** पेज पर username सेट न कर दे। [Username के नियम](/configuration/multi-user-mode/admin-guide/#usernames) administrator guide में हैं।
+
+Scripts और API clients के लिए:
+
+- `display_name` अब `username` है; पुराने फ़ील्ड पर `422` मिलता है।
+- Queue और intermediates का `user_display_name` अब `user_username` है।
+- `email` `null` हो सकता है, क्योंकि account को username, email या दोनों चाहिए।
+- Login `identifier` भेजता है, यानी username या email; `email` वाली body अब भी स्वीकार की जाती है।
+
+Command line पर `invoke-usermod` और `invoke-userdel` `--user` लेते हैं; `--email` अब भी स्वीकार है।
+
 ## Docker Compose नेटवर्क एक्सेस
 
 Compose फ़ाइलें अपडेट करने के बाद, दूसरे devices अब Invoke से कनेक्ट नहीं कर सकते। इसे फिर से साझा करने के लिए, [Container चलाएँ](/configuration/docker/#run-the-container) देखें।

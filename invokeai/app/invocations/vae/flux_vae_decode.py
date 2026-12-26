@@ -18,7 +18,7 @@ from invokeai.app.invocations.vae.precise_io import precise_signed_decode_raster
 from invokeai.app.services.shared.invocation_context import InvocationContext
 from invokeai.backend.image_util.raster.raster import RasterImage
 from invokeai.backend.model_manager.load.load_base import LoadedModel
-from invokeai.backend.util.devices import TorchDevice
+from invokeai.backend.model_manager.load.model_cache.memory_manager import MemoryManager
 from invokeai.backend.util.oom import is_oom_error
 from invokeai.backend.util.vae_tiling_scope import MIN_TILE_SAMPLE_SIZE, scoped_vae_tiling
 from invokeai.backend.util.vae_working_memory import (
@@ -143,7 +143,7 @@ class FluxVaeDecodeInvocation(BaseInvocation, WithMetadata, WithBoard):
                 # and a retry that fails with it and succeeds without. Same reasoning as
                 # `ModelConfigFactory._detach_traceback`.
                 e.__traceback__ = None
-                TorchDevice.empty_cache()
+                MemoryManager.reclaim_unused_memory(collect_cycles=False)
                 with scoped_vae_tiling(vae, 0):
                     img = decode()
 
@@ -164,6 +164,6 @@ class FluxVaeDecodeInvocation(BaseInvocation, WithMetadata, WithBoard):
         context.util.signal_progress("Running VAE")
         image, raster = self._vae_decode(context=context, vae_info=vae_info, latents=latents)
 
-        TorchDevice.empty_cache()
+        MemoryManager.reclaim_unused_memory(collect_cycles=False)
         image_dto = save_decoded_image(context, image, raster)
         return ImageOutput.build(image_dto)

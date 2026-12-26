@@ -57,13 +57,15 @@ def parse_database_url(url: str) -> URL:
     return parsed
 
 
-# Query parameters PyMySQL takes as the password: SQLAlchemy passes the query on as connection arguments.
-_PASSWORD_QUERY_KEYS = ("password", "passwd")
+def is_credential_option(key: str) -> bool:
+    """Whether a URL query parameter holds a secret. SQLAlchemy passes the query on as connection arguments, and
+    PyMySQL's secret keywords are `password`, `passwd` and `ssl_key_password`."""
+    return "pass" in key.lower()
 
 
 def redacted_url(url: URL) -> str:
     """The URL as text for logs and the runtime config, with its password masked, also when the query carries it."""
-    masked = [key for key in url.query if key in _PASSWORD_QUERY_KEYS]
+    masked = [key for key in url.query if is_credential_option(key)]
     rest = url.difference_update_query(masked)
     text = rest.render_as_string(hide_password=True)
     # Appended rather than set in the query, which would percent-encode the mask.

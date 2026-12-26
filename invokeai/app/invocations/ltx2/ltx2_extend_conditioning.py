@@ -199,13 +199,10 @@ class LTX2ExtendConditioningInvocation(BaseInvocation):
         vocoder_info = context.models.load(self.vocoder.vocoder)
         context.util.signal_progress("Encoding the clip's closing sound for LTX-2 extension")
 
+        working_memory = estimate_audio_working_memory_ltx2(int(wanted / sample_rate * LTX2_AUDIO_LATENTS_PER_SECOND))
         with (
-            audio_vae_info.model_on_device(
-                working_mem_bytes=estimate_audio_working_memory_ltx2(
-                    int(wanted / sample_rate * LTX2_AUDIO_LATENTS_PER_SECOND)
-                )
-            ) as (_, audio_vae),
-            vocoder_info.model_on_device() as (_, vocoder),
+            audio_vae_info.model_on_device(working_mem_bytes=working_memory) as (_, audio_vae),
+            vocoder_info.model_on_device(working_mem_bytes=working_memory) as (_, vocoder),
         ):
             # The clip's TAIL, which is the part the continuation opens on.
             latents = encode_audio_latents(

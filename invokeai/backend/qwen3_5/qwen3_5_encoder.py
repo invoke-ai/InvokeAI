@@ -177,7 +177,9 @@ class Qwen35Encoder(nn.Module):
         layer: Qwen3_5DecoderLayer, hidden_states: torch.Tensor, position_embeddings: tuple[torch.Tensor, torch.Tensor]
     ) -> torch.Tensor:
         normed = layer.input_layernorm(hidden_states)
-        if layer.layer_type == "linear_attention":
-            return layer.linear_attn(hidden_states=normed, cache_params=None, attention_mask=None)
+        # Dispatch on the module the layer owns, not on the attribute that names its kind: transformers 5.10 calls
+        # it `layer_type`, 5.24 `block_type`. The cache argument stays at its default, since 5.24 renamed it too.
+        if hasattr(layer, "linear_attn"):
+            return layer.linear_attn(hidden_states=normed, attention_mask=None)
         mixed, _ = layer.self_attn(hidden_states=normed, position_embeddings=position_embeddings, attention_mask=None)
         return mixed

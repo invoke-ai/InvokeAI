@@ -4,7 +4,7 @@ import json
 import logging
 import os
 import stat
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from fnmatch import fnmatch
 from pathlib import Path
@@ -24,6 +24,8 @@ from invokeai.backend.ip_adapter.ip_adapter import IPAdapter
 from invokeai.backend.model_manager.taxonomy import AnyModel
 from invokeai.backend.onnx.onnx_runtime import IAIOnnxRuntimeModel
 from invokeai.backend.patches.model_patch_raw import ModelPatchRaw
+from invokeai.backend.quantization.gguf.ggml_tensor import GGMLTensor
+from invokeai.backend.quantization.sdnq.sdnq_tensor import SDNQTensor
 from invokeai.backend.spandrel_image_to_image_model import SpandrelImageToImageModel
 from invokeai.backend.textual_inversion import TextualInversionModelRaw
 from invokeai.backend.util.calc_tensor_size import calc_tensor_size
@@ -67,6 +69,8 @@ def calc_model_size_by_data(logger: logging.Logger, model: AnyModel) -> int:
         return _calc_pipeline_by_data(model)
     elif isinstance(model, torch.nn.Module):
         return calc_module_size(model)
+    elif isinstance(model, dict):
+        return held_tensor_bytes(_checkpoint_tensors(model))
     elif isinstance(model, IAIOnnxRuntimeModel):
         return _calc_onnx_model_by_data(model)
     elif isinstance(model, SchedulerMixin):
@@ -123,6 +127,49 @@ def calc_model_size_by_data(logger: logging.Logger, model: AnyModel) -> int:
             "having size 0."
         )
         return 0
+
+
+def _checkpoint_tensors(checkpoint: dict) -> Iterator[torch.Tensor]:
+    """Walk raw checkpoint containers once, including repeated or cyclic metadata."""
+    pending: list[object] = [checkpoint]
+    seen: set[int] = set()
+    while pending:
+        value = pending.pop()
+        if isinstance(value, torch.Tensor):
+            yield value
+        elif isinstance(value, (dict, list, tuple)) and id(value) not in seen:
+            seen.add(id(value))
+            pending.extend(value.values() if isinstance(value, dict) else value)
+
+
+def held_tensor_bytes(tensors: Iterable[torch.Tensor | None]) -> int:
+    """Live backing storage, including quantized payloads and storage retained by tensor views."""
+    seen: set[torch.UntypedStorage] = set()
+    total = 0
+    for tensor in tensors:
+        if tensor is None:
+            continue
+        if isinstance(tensor, SDNQTensor):
+            payloads = tensor.storage_tensors()
+        elif isinstance(tensor, GGMLTensor):
+            payloads = (tensor.quantized_data,)
+        elif tensor.is_sparse:
+            # COO public accessors require coalescing, which would allocate and change the stored size.
+            payloads = (tensor._indices(), tensor._values())
+        elif tensor.layout in (torch.sparse_csr, torch.sparse_bsr):
+            payloads = (tensor.crow_indices(), tensor.col_indices(), tensor.values())
+        elif tensor.layout in (torch.sparse_csc, torch.sparse_bsc):
+            payloads = (tensor.ccol_indices(), tensor.row_indices(), tensor.values())
+        else:
+            payloads = (tensor,)
+        for payload in payloads:
+            if payload.is_meta:
+                continue
+            storage = payload.untyped_storage()
+            if storage not in seen:
+                seen.add(storage)
+                total += storage.nbytes()
+    return total
 
 
 def _calc_pipeline_by_data(pipeline: DiffusionPipeline) -> int:

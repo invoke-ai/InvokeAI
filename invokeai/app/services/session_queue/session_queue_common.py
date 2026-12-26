@@ -373,8 +373,8 @@ class SessionQueueItem(BaseModel):
     project_id: Optional[str] = Field(
         default=None, description="The project this queue item was enqueued for, if any; its outputs inherit it"
     )
-    user_display_name: Optional[str] = Field(
-        default=None, description="The display name of the user who created this queue item, if available"
+    user_username: Optional[str] = Field(
+        default=None, description="The username of the user who created this queue item, if available"
     )
     user_email: Optional[str] = Field(
         default=None, description="The email of the user who created this queue item, if available"
@@ -461,7 +461,7 @@ class SessionQueueItemSummary(BaseModel):
     destination: str | None = Field(description="The destination of this queue item")
     batch_id: str = Field(description="The ID of the batch associated with this queue item")
     user_id: str = Field(description="The ID of the user who created this queue item")
-    user_display_name: Optional[str] = Field(description="The display name of the user who created this queue item")
+    user_username: Optional[str] = Field(description="The username of the user who created this queue item")
     user_email: Optional[str] = Field(description="The email of the user who created this queue item")
     field_values: Optional[list[NodeFieldValue]] = Field(description="The batch field values used for this queue item")
     # Carried because the list rows decide from it whether to offer a retry: a child item of a

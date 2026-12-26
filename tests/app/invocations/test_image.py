@@ -1,4 +1,8 @@
+import errno
 import importlib.util
+import threading
+import weakref
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -7,17 +11,24 @@ import numpy
 import pytest
 import torch
 from PIL import Image, ImageFilter
+from transformers import BatchFeature
 
+import invokeai.backend.image_util.safety_checker as safety
 from invokeai.app.invocations.image import (
     ImageChannelMultiplyInvocation,
     ImageChannelOffsetInvocation,
     ImageField,
     ImageHueAdjustmentInvocation,
+    ImageNSFWBlurInvocation,
+    ImagePasteInvocation,
     MaskFromAlphaInvocation,
     OklabUnsharpMaskInvocation,
     OklchImageHueAdjustmentInvocation,
 )
 from invokeai.app.invocations.primitives import ImageCollectionInvocation
+from invokeai.app.services.model_load import ModelLoadService
+from invokeai.app.services.session_processor.session_processor_common import CanceledException
+from invokeai.app.services.shared.invocation_context import ModelsInterface
 from invokeai.backend.image_util.color_conversion import (
     linear_srgb_from_oklab,
     linear_srgb_from_oklch,
@@ -29,6 +40,8 @@ from invokeai.backend.image_util.color_conversion import (
     srgb_from_linear_srgb,
     srgb_from_okhsl,
 )
+from invokeai.backend.model_manager.load.model_cache.model_cache import MODEL_LOAD_LOCK, ModelCache
+from invokeai.backend.util.devices import TorchDevice
 
 _COMPOSITION_NODES_SPEC = importlib.util.spec_from_file_location(
     "invokeai.app.invocations.composition_nodes",
@@ -51,6 +64,127 @@ def _build_context(input_image: Image.Image) -> MagicMock:
         image_name="out", width=image.width, height=image.height
     )
     return context
+
+
+@pytest.mark.parametrize("error", [CanceledException, torch.OutOfMemoryError])
+def test_nsfw_invocation_does_not_save_an_unchecked_image_on_cancellation_or_refused_admission(
+    error, mm2_app_config, monkeypatch
+):
+    (mm2_app_config.models_path / safety.CHECKER_PATH).mkdir(parents=True)
+    monkeypatch.setattr(safety, "get_config", lambda: mm2_app_config)
+    monkeypatch.setattr(safety.SafetyChecker, "feature_extractor", object())
+    context = _build_context(Image.new("RGB", (16, 16)))
+    context.models.load_local_model.side_effect = error
+    with pytest.raises(error):
+        ImageNSFWBlurInvocation(image=ImageField(image_name="in")).invoke(context)
+    context.images.save.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "component, error, expected",
+    [
+        (safety.AutoImageProcessor, OSError(errno.ENOMEM, "allocation failed"), MemoryError),
+        (safety.StableDiffusionSafetyChecker, MemoryError("allocation failed"), torch.OutOfMemoryError),
+        (safety.StableDiffusionSafetyChecker, torch.OutOfMemoryError("allocation failed"), torch.OutOfMemoryError),
+    ],
+)
+def test_nsfw_invocation_does_not_save_an_unchecked_image_on_allocation_failure(
+    component, error, expected, mm2_app_config, mm2_loader, monkeypatch
+):
+    (mm2_app_config.models_path / safety.CHECKER_PATH).mkdir(parents=True)
+    monkeypatch.setattr(safety, "get_config", lambda: mm2_app_config)
+    monkeypatch.setattr(safety.SafetyChecker, "feature_extractor", None)
+    monkeypatch.setattr(safety.AutoImageProcessor, "from_pretrained", lambda path: object())
+    monkeypatch.setattr(component, "from_pretrained", MagicMock(side_effect=error))
+    context = _build_context(Image.new("RGB", (16, 16)))
+    services = SimpleNamespace(model_manager=SimpleNamespace(load=mm2_loader))
+    context.models = ModelsInterface(services, None, context.util)
+    with pytest.raises(expected, match="allocation failed"):
+        ImageNSFWBlurInvocation(image=ImageField(image_name="in")).invoke(context)
+    context.images.save.assert_not_called()
+
+
+@pytest.mark.parametrize("save_fails", [False, True])
+def test_nsfw_invocation_protects_each_workers_checker_through_inference(
+    mm2_app_config, monkeypatch, tmp_path, save_fails
+):
+    model_path = mm2_app_config.models_path / safety.CHECKER_PATH
+    downloads = []
+    checkers = []
+    checking = threading.Barrier(2)
+
+    def download(repo):
+        assert not MODEL_LOAD_LOCK.write_lock_held_by_current_thread()
+        downloads.append(repo)
+        return str(tmp_path)
+
+    class Processor:
+        def __call__(self, images, return_tensors):
+            return BatchFeature({"pixel_values": torch.tensor([images[0].getpixel((0, 0))[0]])})
+
+        def save_pretrained(self, path):
+            (path / "preprocessor_config.json").touch()
+
+    class Checker(torch.nn.Module):
+        def __init__(self, path):
+            super().__init__()
+            assert MODEL_LOAD_LOCK.write_lock_held_by_current_thread()
+            self.register_buffer("weight", torch.ones(1))
+            checkers.append(weakref.ref(self))
+
+        def save_pretrained(self, path):
+            if save_fails:
+                raise OSError("disk full")
+            (path / "model.safetensors").touch()
+
+        def forward(self, images, clip_input):
+            cache = loader.ram_cache
+            assert cache.get(str(model_path)).cached_model.model is self
+            assert cache.clear_unlocked().models_cleared == 0
+            checking.wait(timeout=10)
+            return images, [bool((self.weight * clip_input).item())]
+
+    monkeypatch.setattr(safety, "get_config", lambda: mm2_app_config)
+    monkeypatch.setattr(safety, "snapshot_download", download)
+    monkeypatch.setattr(safety.AutoImageProcessor, "from_pretrained", lambda path: Processor())
+    monkeypatch.setattr(safety.StableDiffusionSafetyChecker, "from_pretrained", Checker)
+    monkeypatch.setattr(safety.SafetyChecker, "feature_extractor", None)
+    monkeypatch.setattr(safety.SafetyChecker, "safety_checker", None)
+    monkeypatch.setattr(safety.SafetyChecker, "_fallback_path", None)
+    caches = {
+        key: ModelCache(0, False, False, execution_device="cpu", shared_cpu_weights=None) for key in ("cpu:0", "cpu:1")
+    }
+    loader = ModelLoadService(mm2_app_config, caches["cpu:0"], ram_caches=caches)
+    services = SimpleNamespace(model_manager=SimpleNamespace(load=loader))
+
+    def invoke(key):
+        TorchDevice.set_session_device(key)
+        try:
+            flagged = key == "cpu:0"
+            image = Image.new("RGB", (16, 16), "white" if flagged else "black")
+            context = _build_context(image)
+            context.models = ModelsInterface(services, None, context.util)
+            ImageNSFWBlurInvocation(image=ImageField(image_name="in")).invoke(context)
+            assert (context.images.save.call_args.kwargs["image"] is not image) == flagged
+        finally:
+            TorchDevice.clear_session_device()
+
+    try:
+        with ThreadPoolExecutor(2) as pool:
+            list(pool.map(invoke, caches))
+            list(pool.map(invoke, caches))
+        assert downloads == [safety.repo_id]
+        if save_fails:
+            assert not list(model_path.parent.iterdir())
+        else:
+            assert (model_path / "model.safetensors").exists()
+        assert len(checkers) == 2
+        for cache in caches.values():
+            assert cache.clear_unlocked().models_cleared == 1
+        assert all(ref() is None for ref in checkers)
+    finally:
+        for cache in caches.values():
+            cache.shutdown()
 
 
 def _max_abs_diff_uint8(left: Image.Image, right: Image.Image) -> int:
@@ -130,6 +264,96 @@ def test_mask_from_alpha_uses_palette_transparency() -> None:
     palette_image.info["transparency"] = 0
 
     assert _invoke_mask_from_alpha(palette_image) == [0, 255, 0]
+
+
+def _invoke_image_paste(
+    base: Image.Image, image: Image.Image, mask: Image.Image | None, x: int = 1, y: int = 1
+) -> numpy.ndarray:
+    images = {"base": base, "image": image}
+    if mask is not None:
+        images["mask"] = mask
+    context = MagicMock()
+    context.images.get_pil.side_effect = lambda image_name, mode=None: images[image_name].convert(mode)
+    context.images.save.side_effect = lambda image: SimpleNamespace(
+        image_name="out", width=image.width, height=image.height
+    )
+
+    ImagePasteInvocation(
+        base_image=ImageField(image_name="base"),
+        image=ImageField(image_name="image"),
+        mask=ImageField(image_name="mask") if mask is not None else None,
+        x=x,
+        y=y,
+    ).invoke(context)
+    return numpy.asarray(context.images.save.call_args.kwargs["image"], dtype=numpy.int16)
+
+
+@pytest.mark.parametrize(
+    ("base_color", "expected"),
+    [
+        # Half-strength red over opaque white is pink, not a darkened red.
+        ((255, 255, 255, 255), (255, 128, 128, 255)),
+        # Over a transparent base the pasted color stays red; only its alpha follows the mask.
+        ((0, 0, 0, 0), (255, 0, 0, 127)),
+    ],
+)
+def test_image_paste_soft_mask_blends_without_darkening(
+    base_color: tuple[int, int, int, int], expected: tuple[int, int, int, int]
+) -> None:
+    result = _invoke_image_paste(
+        Image.new("RGBA", (4, 4), base_color),
+        Image.new("RGBA", (2, 2), (255, 0, 0, 255)),
+        # The node inverts the mask: 128 pastes the image at 127/255 strength.
+        Image.new("L", (2, 2), 128),
+    )
+
+    pasted = result[1:3, 1:3].reshape(-1, 4)
+    assert numpy.abs(pasted - numpy.array(expected)).max() <= 1
+    # Pixels outside the pasted image keep the base color.
+    assert tuple(result[0, 0]) == base_color
+
+
+def test_image_paste_soft_mask_scales_the_pasted_image_alpha() -> None:
+    # A half-transparent source under a half-strength mask ends up at a quarter alpha, still pure red.
+    result = _invoke_image_paste(
+        Image.new("RGBA", (4, 4), (0, 0, 0, 0)),
+        Image.new("RGBA", (2, 2), (255, 0, 0, 128)),
+        Image.new("L", (2, 2), 128),
+    )
+
+    pasted = result[1:3, 1:3].reshape(-1, 4)
+    assert numpy.abs(pasted - numpy.array((255, 0, 0, 64))).max() <= 1
+
+
+@pytest.mark.parametrize(
+    ("mask_value", "expected"),
+    [
+        # Black keeps the pasted image as is, including its own alpha.
+        (0, (255, 0, 0, 255)),
+        # White leaves the base untouched.
+        (255, (0, 0, 255, 255)),
+    ],
+)
+def test_image_paste_hard_mask_values_paste_fully_or_not_at_all(
+    mask_value: int, expected: tuple[int, int, int, int]
+) -> None:
+    result = _invoke_image_paste(
+        Image.new("RGBA", (4, 4), (0, 0, 255, 255)),
+        Image.new("RGBA", (2, 2), (255, 0, 0, 255)),
+        Image.new("L", (2, 2), mask_value),
+    )
+
+    assert (result[1:3, 1:3].reshape(-1, 4) == numpy.array(expected)).all()
+
+
+@pytest.mark.parametrize("mask_size", [(3, 3), (1, 1), (2, 3)])
+def test_image_paste_rejects_a_mask_that_does_not_match_the_image_size(mask_size: tuple[int, int]) -> None:
+    with pytest.raises(ValueError, match="does not match image size"):
+        _invoke_image_paste(
+            Image.new("RGBA", (4, 4), (0, 0, 255, 255)),
+            Image.new("RGBA", (2, 2), (255, 0, 0, 255)),
+            Image.new("L", mask_size, 0),
+        )
 
 
 def test_image_collection_invocation_preserves_existing_collection_values() -> None:

@@ -1,6 +1,6 @@
-"""The MOSS-Image layout canvas graphs webv2 compiles are graphs this backend accepts, and lay out what was drawn.
+"""The MOSS-Image layout canvas graphs the frontend compiles are graphs this backend accepts, and lay out what was drawn.
 
-`mossImageLayoutCanvasGraphs.json` is written by webv2's `compileCanvasGraph.test.ts` (regenerate with `vitest -u`)
+`mossImageLayoutCanvasGraphs.json` is written by the frontend's `compileCanvasGraph.test.ts` (regenerate with `vitest -u`)
 from the real canvas compiler: a txt2img and an inpaint submission on a 768x1024 canvas with three Regional Guidance
 layers, one of each layout kind (a text region whose text has a line break, a character, an object touching the
 right and bottom edges). pydantic validates every node against its invocation, the regions against
@@ -22,7 +22,7 @@ FIXTURE_PATH = (
     Path(__file__).parents[3]
     / "invokeai"
     / "frontend"
-    / "webv2"
+    / "web"
     / "src"
     / "features"
     / "generation"

@@ -28,8 +28,8 @@ from invokeai.app.invocations.model import VAEField
 from invokeai.app.invocations.primitives import ImageOutput
 from invokeai.app.invocations.vae.precise_io import precise_signed_decode_raster, save_decoded_image
 from invokeai.app.services.shared.invocation_context import InvocationContext
+from invokeai.backend.model_manager.load.model_cache.memory_manager import MemoryManager
 from invokeai.backend.model_manager.load.model_cache.utils import get_effective_device
-from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.vae_working_memory import estimate_vae_working_memory_wan
 
 
@@ -88,7 +88,7 @@ class WanLatentsToImageInvocation(BaseInvocation, WithMetadata, WithBoard):
             vae_dtype = next(iter(vae.parameters())).dtype
             latents = latents.to(device=get_effective_device(vae), dtype=vae_dtype)
 
-            TorchDevice.empty_cache()
+            MemoryManager.reclaim_unused_memory(collect_cycles=False)
 
             with torch.inference_mode():
                 # Re-add the temporal dim if upstream squeezed it out.
@@ -118,7 +118,7 @@ class WanLatentsToImageInvocation(BaseInvocation, WithMetadata, WithBoard):
             img = rearrange(img[0], "c h w -> h w c")
             img_pil = Image.fromarray((127.5 * (img + 1.0)).byte().cpu().numpy())
 
-        TorchDevice.empty_cache()
+        MemoryManager.reclaim_unused_memory(collect_cycles=False)
 
         image_dto = save_decoded_image(context, img_pil, raster)
         return ImageOutput.build(image_dto)

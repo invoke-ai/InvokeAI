@@ -1,7 +1,7 @@
 ---
 title: Low-VRAM mode
 description: How Invoke runs models larger than your GPU's memory, the invokeai.yaml settings that tune it, and what to do when you still run out of memory.
-lastUpdated: 2026-11-19
+lastUpdated: 2026-12-12
 sidebar:
   order: 2
 ---
@@ -93,7 +93,7 @@ none of them.
 | `enable_partial_loading` | `true` | Every model you use fits in VRAM and you want them loaded whole. | Off, a model larger than free VRAM runs out of memory. |
 | `device_working_mem_gb` | `3` | You get out-of-memory errors during generation. | More working memory leaves less VRAM for model layers, so more of them stream from RAM. |
 | `reserve_vram_gb` | `0` | Another GPU program needs VRAM that Invoke should leave alone. | Models are offloaded or partially loaded sooner. |
-| `max_cache_vram_gb` | unset: measured | You want Invoke to use less VRAM than it could. | Invoke stops measuring the GPU, so VRAM other programs use is not seen. |
+| `max_cache_vram_gb` | unset: measured | You want Invoke to use less VRAM than it could. | On a dedicated GPU, the cache can miss memory pressure from other programs. |
 | `max_cache_ram_gb` | unset: half your RAM minus 2 GB, within limits; Spark uses its shared pool | You want more model weights cached, or Invoke to use less system RAM. | More can keep models warm longer, but uses more RAM - on an integrated GPU like Spark, that is the same memory the GPU uses. |
 | `model_cache_keep_alive_min` | `0` (keep models indefinitely) | You want Invoke to release cached models while it is idle, e.g. so another app can use the memory. | After the timeout, the next model use reloads its weights. |
 | `keep_ram_copy_of_weights` | automatic: omit the key or set it to `null` (`false` on integrated CUDA, `true` elsewhere) | You want a speed-for-memory choice on an integrated CUDA GPU. | `true` keeps a duplicate CPU shadow and speeds switching and LoRA patching; `false` lowers shared-memory pressure. |
@@ -133,18 +133,16 @@ you still run out of memory, raise it:
 device_working_mem_gb: 4
 ```
 
-Some operations know their needs in advance and ask for more. A VAE decode, which turns the generation's output into
-an image, can need more than 3GB for a large image: Invoke calculates how much, and the model cache moves model layers
-out of VRAM until that much is free. The larger reservation lasts only for that operation. `device_working_mem_gb` is
-the floor: an operation never gets less.
+A large VAE decode can need more than 3 GiB. For each operation, Invoke budgets the larger of its estimate and
+`device_working_mem_gb`, then adds `reserve_vram_gb`. Actual free memory can still fall short.
 
 </details>
 
 <details>
 <summary><span>`reserve_vram_gb`: VRAM kept outside the model cache</span></summary>
 
-Keeps this much VRAM away from the model cache, for other GPU workloads the cache does not manage. It comes on top of
-`device_working_mem_gb` and any operation's own request. To reserve 1GB:
+This reserve leaves VRAM available for other GPU workloads. The example sets aside 1 GiB in addition to the
+working memory budget.
 
 ```yaml
 reserve_vram_gb: 1
@@ -155,7 +153,9 @@ reserve_vram_gb: 1
 <details>
 <summary><span>`max_cache_vram_gb` and `max_cache_ram_gb`: cache sizes</span></summary>
 
-Invoke caches models in RAM and VRAM so it rarely loads them from disk, and sizes both caches itself.
+All GPUs in one Invoke process share the `max_cache_ram_gb` budget. Shared CPU weights count once.
+`max_cache_vram_gb` applies separately to each GPU. Both settings govern the model cache. Other allocations
+can take total memory use above these budgets.
 
 - **VRAM**: unless you set `max_cache_vram_gb`, Invoke measures the free VRAM before each load, taking into account
   what other programs use (with a ROCm build on Windows, the budget Windows grants Invoke).
@@ -383,15 +383,15 @@ The measurements are stored next to the database in `working_memory/<device clas
 
 ## The VRAM budget
 
-Most users should leave `max_cache_vram_gb` unset. If you set it, it caps everything the model cache plans for on the
-GPU, and the cache subtracts the working memory and the reserve from it before loading any model:
+Most users should leave `max_cache_vram_gb` unset. An explicit value, including zero, sets the GPU cache budget.
+Invoke subtracts working memory and the reserve before deciding how many model weights can stay on the GPU.
 
 <VramBudget title="What the model cache may fill with a 12GB cap and default settings" cap={12} working={3} reserve={0} />
 
-- Set it no higher than the VRAM Invoke can actually use. A cap replaces the measurement of free VRAM, so memory other
-  programs take is no longer accounted for.
-- A cap at or below `device_working_mem_gb` plus `reserve_vram_gb` leaves no room for models, which forces aggressive
-  offloading. With `device_working_mem_gb: 4` and `reserve_vram_gb: 1`, a 12GB cap leaves 7GB for models.
+- On a dedicated GPU, a cap replaces the free VRAM measurement for cache placement. Leave room for other programs.
+  On integrated NVIDIA CUDA, Invoke also checks live shared-memory limits even with a cap.
+- With a 12 GiB cap, a 4 GiB working-memory floor and a 1 GiB reserve, at most 7 GiB remain for weights.
+  A 6 GiB operation estimate reduces that to 5 GiB, before accounting for resident weights and streaming overhead.
 - Most people who set it want Invoke to use much less VRAM, and set it well below their GPU's VRAM.
 
 ## Tiled VAE decode and encode

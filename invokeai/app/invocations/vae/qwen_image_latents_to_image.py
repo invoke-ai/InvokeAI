@@ -15,8 +15,8 @@ from invokeai.app.invocations.model import VAEField
 from invokeai.app.invocations.primitives import ImageOutput
 from invokeai.app.invocations.vae.precise_io import precise_signed_decode_raster, save_decoded_image
 from invokeai.app.services.shared.invocation_context import InvocationContext
+from invokeai.backend.model_manager.load.model_cache.memory_manager import MemoryManager
 from invokeai.backend.stable_diffusion.extensions.seamless import SeamlessExt
-from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.qwen_image_vae import (
     QWEN_IMAGE_VAE_MIN_TILE_SIZE,
     as_qwen_image_vae,
@@ -120,7 +120,7 @@ class QwenImageLatentsToImageInvocation(BaseInvocation, WithMetadata, WithBoard)
                 # and is shared with later invocations (and with the Anima decode node).
                 tiling_context = patch_qwen_image_vae_tiling(vae, effective_tile_size)
 
-                TorchDevice.empty_cache()
+                MemoryManager.reclaim_unused_memory(collect_cycles=False)
 
                 with torch.inference_mode(), tiling_context:
                     # The Qwen Image VAE uses per-channel latents_mean / latents_std
@@ -144,7 +144,7 @@ class QwenImageLatentsToImageInvocation(BaseInvocation, WithMetadata, WithBoard)
                 img = rearrange(img[0], "c h w -> h w c")
                 img_pil = Image.fromarray((127.5 * (img + 1.0)).byte().cpu().numpy())
 
-        TorchDevice.empty_cache()
+        MemoryManager.reclaim_unused_memory(collect_cycles=False)
 
         image_dto = save_decoded_image(context, img_pil, raster)
 

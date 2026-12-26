@@ -1,7 +1,7 @@
 ---
 title: Leitfaden für den Mehrbenutzermodus
 description: Melden Sie sich bei einem gemeinsam genutzten InvokeAI-Server an, teilen Sie Boards und Workflows und arbeiten Sie neben anderen Benutzern.
-lastUpdated: 2026-11-20
+lastUpdated: 2026-12-14
 sidebar:
   order: 3
 ---
@@ -14,7 +14,7 @@ Im Mehrbenutzermodus teilen sich mehrere Personen einen InvokeAI-Server. Jeder m
 
 ## Anmelden
 
-Ihr Administrator gibt Ihnen eine E-Mail-Adresse und ein Passwort. Öffnen Sie die Adresse des Servers in Ihrem Browser und geben Sie beides auf **Welcome to Invoke** ein. Wählen Sie **Keep me signed in for a week** auf einem Computer, den nur Sie verwenden.
+Ihr Administrator gibt Ihnen einen Benutzernamen oder eine E-Mail-Adresse und ein Passwort. Öffnen Sie die Adresse des Servers in Ihrem Browser und geben Sie auf **Welcome to Invoke** den Benutzernamen oder die E-Mail-Adresse bei **Username or email** und das Passwort ein. Wählen Sie **Keep me signed in for a week** auf einem Computer, den nur Sie verwenden.
 
 Sie bleiben 24 Stunden nach Ihrer letzten Änderung angemeldet, mit **Keep me signed in for a week** eine Woche. Jede Änderung, die Sie vornehmen, verlängert die Sitzung, und fünf Minuten bevor eine inaktive Sitzung endet, zeigt Invoke **Your session ends soon** mit der Uhrzeit an. Wenn Sie sich mit demselben Konto wieder anmelden, kehren Sie zu der Seite zurück, auf der Sie waren, mit Ihren geöffneten Projekten; wenn Sie sich als jemand anderes anmelden, beginnen Sie bei Home. Sie können sich in mehreren Browsern und auf mehreren Geräten gleichzeitig anmelden.
 
@@ -22,7 +22,7 @@ Sie bleiben 24 Stunden nach Ihrer letzten Änderung angemeldet, mit **Keep me si
 
 Öffnen Sie das Kontomenü: Ihr Name unten in der Seitenleiste des Launchpads (nur Ihre Initialen, wenn die Seitenleiste schmal ist). Gehen Sie aus einem Projekt heraus zuerst zum Launchpad: Öffnen Sie das App-Menü (das Invoke-Logo oben links) und wählen Sie **Launchpad**. Das Menü enthält:
 
-- **Account settings**: Ändern Sie Ihren Anzeigenamen, den andere Benutzer anstelle Ihrer E-Mail-Adresse sehen, und Ihr Passwort. Für die Änderung des Passworts benötigen Sie Ihr aktuelles Passwort, und Ihre anderen Browser und Geräte werden dabei abgemeldet. Ihre E-Mail-Adresse kann nicht geändert werden.
+- **Account settings**: Ändern Sie Ihren Benutzernamen, den andere Benutzer sehen, Ihre E-Mail-Adresse (optional) und Ihr Passwort. Ein Konto behält einen Benutzernamen oder eine E-Mail-Adresse. Für die Änderung des Passworts benötigen Sie Ihr aktuelles Passwort, und Ihre anderen Browser und Geräte werden dabei abgemeldet. Wenn Sie Ihren Benutzernamen oder Ihre E-Mail-Adresse ändern, werden Sie nach Ihrem aktuellen Passwort gefragt.
 - **Manage users**: Wird nur Administratoren angezeigt, die außerdem ein Badge **Admin** unter ihrem Namen sehen.
 - **Sign out**.
 
@@ -100,13 +100,13 @@ Ihre eigenen Jobs sehen Sie vollständig und können sie abbrechen. Die Jobs and
 
 ### Zwischen Einzelbenutzer- und Mehrbenutzermodus wechseln
 
-Der erste Administrator erhält die im Einzelbenutzermodus erstellte Arbeit; vor dem Zurückwechseln gibt ein Administrator sie mit `invoke-usermod --email <their email> --return-to-single-user` zurück. Abgesehen davon ändert ein Moduswechsel nicht, wem was gehört, aber er ändert, wer es sehen kann. Der Administratorleitfaden listet auf, [was mit vorhandenen Daten geschieht](/configuration/multi-user-mode/admin-guide/#what-happens-to-existing-data).
+Der erste Administrator erhält die im Einzelbenutzermodus erstellte Arbeit; vor dem Zurückwechseln gibt ein Administrator sie mit `invoke-usermod --user <their username or email> --return-to-single-user` zurück. Abgesehen davon ändert ein Moduswechsel nicht, wem was gehört, aber er ändert, wer es sehen kann. Der Administratorleitfaden listet auf, [was mit vorhandenen Daten geschieht](/configuration/multi-user-mode/admin-guide/#what-happens-to-existing-data).
 
 ## Fehlerbehebung
 
 | Symptom | Lösung |
 | --- | --- |
-| „Incorrect email or password“ | Prüfen Sie die E-Mail-Adresse und die Feststelltaste. Wenn Sie Ihr Passwort vergessen haben, bitten Sie einen Administrator, es zurückzusetzen; der Anmeldebildschirm weist unter dem Formular darauf hin. |
+| „Incorrect username, email or password“ | Prüfen Sie Benutzernamen oder E-Mail-Adresse und die Feststelltaste. Wenn Sie Ihr Passwort vergessen haben, bitten Sie einen Administrator, es zurückzusetzen; der Anmeldebildschirm weist unter dem Formular darauf hin. |
 | „User account is disabled“ | Ein Administrator hat Ihr Konto deaktiviert. Bitten Sie einen Administrator, es wieder zu aktivieren. |
 | „Your session expired. Sign in again to pick up where you left off.“ | Sie waren 24 Stunden inaktiv (eine Woche mit **Keep me signed in for a week**), Ihr Passwort wurde geändert, oder Ihr Konto wurde deaktiviert oder gelöscht. Melden Sie sich erneut an; ein deaktiviertes Konto zeigt „User account is disabled“. |
 | Keine **Models**, **Nodes** oder **Users** im Launchpad | Diese sind für Administratoren. Sie können trotzdem mit jedem installierten Modell generieren; bitten Sie einen Administrator, ein Modell zu installieren oder zu ändern. Ein Link zu einer dieser Seiten öffnet **Projects** mit dem Hinweis, dass dafür eine Berechtigung nötig ist, die Sie nicht haben. Solange keine Modelle installiert sind, fordert **Home** Sie auf, einen Administrator zu fragen, und die Kacheln unter **Start something** weisen darauf hin, dass zum Generieren ein Modell nötig ist. |

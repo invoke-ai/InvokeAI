@@ -18,9 +18,9 @@ from invokeai.app.invocations.model import VAEField
 from invokeai.app.invocations.primitives import ImageOutput
 from invokeai.app.invocations.vae.precise_io import precise_decode_raster, save_decoded_image
 from invokeai.app.services.shared.invocation_context import InvocationContext
+from invokeai.backend.model_manager.load.model_cache.memory_manager import MemoryManager
 from invokeai.backend.stable_diffusion.extensions.seamless import SeamlessExt
 from invokeai.backend.stable_diffusion.vae_tiling import patch_vae_tiling_params
-from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.vae_working_memory import (
     SD_VAE_TILE_OVERLAP_FACTOR,
     estimate_vae_working_memory_sd15_sdxl,
@@ -102,7 +102,7 @@ class LatentsToImageInvocation(BaseInvocation, WithMetadata, WithBoard):
                 )
 
             # clear memory as vae decode can request a lot
-            TorchDevice.empty_cache()
+            MemoryManager.reclaim_unused_memory(collect_cycles=False)
 
             with torch.inference_mode(), tiling_context:
                 # copied from diffusers pipeline
@@ -117,7 +117,7 @@ class LatentsToImageInvocation(BaseInvocation, WithMetadata, WithBoard):
                 # Nothing from the decode stays on the device past the model block (the cache empties below).
                 del image, unit_image, latents, np_image
 
-        TorchDevice.empty_cache()
+        MemoryManager.reclaim_unused_memory(collect_cycles=False)
 
         image_dto = save_decoded_image(context, legacy, raster)
 
