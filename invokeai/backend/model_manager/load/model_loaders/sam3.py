@@ -12,7 +12,7 @@ from torch import nn
 from transformers import Sam3Model, Sam3Processor
 
 from invokeai.backend.model_manager.configs.factory import AnyModelConfig
-from invokeai.backend.model_manager.configs.sam3 import SAM3_Diffusers_Config, stored_detector_shapes
+from invokeai.backend.model_manager.configs.sam3 import SAM3_Diffusers_Config, stored_detector_tensors
 from invokeai.backend.model_manager.load.load_default import ModelLoader
 from invokeai.backend.model_manager.load.model_loader_registry import ModelLoaderRegistry
 from invokeai.backend.model_manager.model_on_disk import ModelOnDisk
@@ -56,9 +56,9 @@ class SAM3Loader(ModelLoader):
             return 0
         # The model as it will be held: the detector's tensors in the loaded dtype, not the file with the video
         # tracker that is never loaded.
-        shapes = stored_detector_shapes(ModelOnDisk(model_path))
+        tensors = stored_detector_tensors(ModelOnDisk(model_path))
         itemsize = self._decision(config, submodel_type).dtype.itemsize
-        return sum(torch.Size(shape).numel() for shape in shapes.values()) * itemsize
+        return sum(tensor.numel() for tensor in tensors.values()) * itemsize
 
     def _get_execution_device(
         self, config: AnyModelConfig, submodel_type: Optional[SubModelType] = None
@@ -89,6 +89,7 @@ class SAM3Loader(ModelLoader):
                 model, info = Sam3Model.from_pretrained(
                     model_path,
                     local_files_only=True,
+                    use_safetensors=True,
                     dtype=self._decision(config, submodel_type).dtype,
                     output_loading_info=True,
                 )

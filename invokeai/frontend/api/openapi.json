@@ -116622,7 +116622,7 @@
               }
             ],
             "default": null,
-            "description": "Exemplar boxes: instances that look like what a box shows are segmented. Pixels of the image; the part of a box outside the image is ignored.",
+            "description": "Exemplar boxes: instances that look like what a box shows are segmented. Pixels of the image; the part of a box outside the image is ignored. Where the model runs in bfloat16, coordinates are rounded, which can move a box's center by up to 8 px on a 4096 px image.",
             "field_kind": "input",
             "input": "any",
             "orig_default": null,
@@ -116642,7 +116642,7 @@
               }
             ],
             "default": null,
-            "description": "Exemplar boxes: instances that look like what a box shows are left out. Used together with a prompt or positive boxes; alone they ask for nothing.",
+            "description": "Exemplar boxes: instances that look like what a box shows are left out. Used together with a prompt or positive boxes; alone they ask for nothing. Rounded like the positive boxes.",
             "field_kind": "input",
             "input": "any",
             "orig_default": null,

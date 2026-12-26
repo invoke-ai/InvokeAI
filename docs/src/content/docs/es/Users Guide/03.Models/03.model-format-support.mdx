@@ -257,10 +257,10 @@ modelos iniciales, no necesita nombre. TAEF2, TAEQI2.1 y TAEW2.2 se reconocen so
 SAM 3 es el único modelo de segmentación que se instala desde el Model Manager; las herramientas de Segment Anything 1 y 2 y Grounding
 DINO descargan sus modelos la primera vez que se usan. El nodo **Segment Anything 3** del editor de workflows usa SAM 3. Una
 carpeta de SAM 3 se reconoce por su `config.json` (un `Sam3VideoModel` o `Sam3Model`) y se instala solo si también
-contiene sus archivos de procesador y tokenizador y un archivo safetensors con todos los tensores del detector. Los tensores del
-rastreador de vídeo del mismo archivo se ignoran. Una carpeta sin pesos, como el repositorio `facebook/sam3.1`, que solo incluye un
+contiene sus archivos de procesador y tokenizador y todos los tensores del detector, sin cuantizar, en `model.safetensors` o en los
+fragmentos que enumera `model.safetensors.index.json`. Los tensores del rastreador de vídeo de los mismos archivos se ignoran. Una carpeta sin pesos, como el repositorio `facebook/sam3.1`, que solo incluye un
 checkpoint `.pt`, se rechaza al instalarla con un mensaje que remite a `facebook/sam3`. El archivo `sam3.pt` de
-`facebook/sam3` no se descarga. El modelo tiene acceso restringido: solicita acceso en su página de Hugging Face, espera la aprobación
+`facebook/sam3` no se descarga. El modelo se publica bajo la [SAM License](https://github.com/facebookresearch/sam3/blob/main/LICENSE) de Meta y tiene acceso restringido: solicita acceso en su página de Hugging Face, espera la aprobación
 de Meta y añade después tu token de HuggingFace en **API Keys**, en el Model Manager.
 
 ## LoRAs y adaptadores

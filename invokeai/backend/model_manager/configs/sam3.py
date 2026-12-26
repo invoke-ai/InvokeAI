@@ -3,8 +3,9 @@
 `facebook/sam3` ships a `Sam3VideoModel` (detector and video tracker); the loader builds the detector alone as a
 `Sam3Model`, which `from_pretrained` fills from the folder's `detector_model.*` weights and leaves the tracker's out.
 A folder is claimed when its config names one of those two classes, and then held to what the loader needs: its
-processor files, and every tensor of the detector in its safetensors headers. `from_pretrained` would initialize a
-missing tensor at random without a word, so a folder that lacks one is refused here. Only headers are read.
+processor files, and every tensor of the detector, unquantized, in the safetensors files `from_pretrained` opens.
+`from_pretrained` would initialize a missing tensor at random and convert integer weights to floats without a word, so
+a folder with either is refused here. Only headers are read.
 """
 
 import json
@@ -34,7 +35,10 @@ SAM3_ARCHITECTURES = frozenset({"Sam3VideoModel", "Sam3Model"})
 DETECTOR_PREFIX = f"{Sam3Model.base_model_prefix}."
 
 _PROCESSOR_CONFIG_FILES = ("processor_config.json", "preprocessor_config.json")
+_SAFETENSORS_WEIGHTS = "model.safetensors"
 _SAFETENSORS_INDEX = "model.safetensors.index.json"
+# What the detector's floating point tensors may be stored as. Anything else is a quantized or packed format.
+_WEIGHT_DTYPES = frozenset({torch.float16, torch.bfloat16, torch.float32, torch.float64})
 
 
 class SAM3_Diffusers_Config(Diffusers_Config_Base, Config_Base):
@@ -56,9 +60,11 @@ class SAM3_Diffusers_Config(Diffusers_Config_Base, Config_Base):
             raise NotAMatchError("not a SAM 3 config")
 
         name = mod.path.name
+        if config.get("quantization_config") is not None or (mod.path / "quantization_config.json").is_file():
+            raise InvalidMatchError(f"{name} is a quantized SAM 3 folder, which is not supported")
         _raise_for_missing_processor_files(name, mod.path)
         try:
-            _raise_for_missing_tensors(mod)
+            _raise_for_unusable_tensors(mod)
         except ValueError as e:
             raise InvalidMatchError(f"{name} is a SAM 3 folder, but {e}") from None
 
@@ -86,19 +92,23 @@ def _raise_for_missing_processor_files(name: str, folder: Path) -> None:
         )
 
 
-def _raise_for_missing_tensors(mod: ModelOnDisk) -> None:
-    """Raise `ValueError` unless the folder's weights hold every tensor of the detector, in its shape."""
-    expected = _detector_shapes(mod.path)
-    stored = stored_detector_shapes(mod)
+def _raise_for_unusable_tensors(mod: ModelOnDisk) -> None:
+    """Raise `ValueError` unless the folder's weights hold every tensor of the detector, unquantized, in its shape."""
+    expected = _detector_tensors(mod.path)
+    stored = stored_detector_tensors(mod)
     missing = sorted(expected.keys() - stored.keys())
     if missing:
         raise ValueError(f"{len(missing)} of its {len(expected)} detector tensors are missing (e.g. {missing[:2]})")
-    for key, shape in expected.items():
-        if stored[key] != shape:
-            raise ValueError(f"{key!r} is {stored[key]}, its config describes {shape}")
+    for key, tensor in expected.items():
+        found = stored[key]
+        if tensor.is_floating_point() and found.dtype not in _WEIGHT_DTYPES:
+            stored_as = str(found.dtype).removeprefix("torch.")
+            raise ValueError(f"{key!r} is stored as {stored_as}: quantized weights are not supported")
+        if found.shape != tensor.shape:
+            raise ValueError(f"{key!r} is {tuple(found.shape)}, its config describes {tuple(tensor.shape)}")
 
 
-def _detector_shapes(folder: Path) -> dict[str, tuple[int, ...]]:
+def _detector_tensors(folder: Path) -> dict[str, torch.Tensor]:
     """The tensors `Sam3Model` has for the folder's config, built on the meta device.
 
     `torch.device("meta")` is thread-local. `accelerate.init_empty_weights` would patch `nn.Module.register_parameter`
@@ -110,30 +120,33 @@ def _detector_shapes(folder: Path) -> dict[str, tuple[int, ...]]:
             model = Sam3Model(model_config)
     except Exception as e:
         raise ValueError(f"its config cannot be built ({type(e).__name__}: {e})") from None
-    return {key: tuple(tensor.shape) for key, tensor in model.state_dict().items()}
+    return dict(model.state_dict())
 
 
-def stored_detector_shapes(mod: ModelOnDisk) -> dict[str, tuple[int, ...]]:
+def stored_detector_tensors(mod: ModelOnDisk) -> dict[str, torch.Tensor]:
     """The detector's tensors in the folder's safetensors headers, under the names `Sam3Model` gives them.
 
     A video checkpoint holds them under `detector_model.`, beside the tracker's tensors, which are left out. A file
     without that prefix is a standalone `Sam3Model`."""
-    shapes: dict[str, tuple[int, ...]] = {}
+    tensors: dict[str, torch.Tensor] = {}
     for file in _weight_files(mod.path):
         try:
             state_dict = mod.load_state_dict(file)
         except (OSError, ValueError) as e:
             raise ValueError(f"{file.name} cannot be read ({e})") from None
-        shapes.update({str(key): tuple(tensor.shape) for key, tensor in state_dict.items()})
+        tensors.update({str(key): tensor for key, tensor in state_dict.items()})
     prefixed = {
-        key.removeprefix(DETECTOR_PREFIX): shape for key, shape in shapes.items() if key.startswith(DETECTOR_PREFIX)
+        key.removeprefix(DETECTOR_PREFIX): tensor for key, tensor in tensors.items() if key.startswith(DETECTOR_PREFIX)
     }
-    return prefixed or shapes
+    return prefixed or tensors
 
 
 def _weight_files(folder: Path) -> list[Path]:
-    """The safetensors files that hold the weights: the shards a sharded checkpoint's index lists, or the files of
-    the folder."""
+    """The safetensors files `from_pretrained` opens, in its order of preference: `model.safetensors`, else the shards
+    that its index lists. Other safetensors files are never loaded."""
+    single = folder / _SAFETENSORS_WEIGHTS
+    if single.is_file():
+        return [single]
     index = folder / _SAFETENSORS_INDEX
     if index.is_file():
         try:
@@ -146,10 +159,11 @@ def _weight_files(folder: Path) -> list[Path]:
         if absent:
             raise ValueError(f"the shard {absent[0]} is missing")
         return files
-    files = sorted(folder.glob("*.safetensors"))
-    if not files:
+    if any(folder.glob("*.safetensors")):
         raise ValueError(
-            "it holds no safetensors weights. SAM 3.1 (facebook/sam3.1) ships only a .pt checkpoint, which is not "
-            "supported: install facebook/sam3 instead"
+            f"it has neither {_SAFETENSORS_WEIGHTS} nor {_SAFETENSORS_INDEX}, the only safetensors weights that are loaded"
         )
-    return files
+    raise ValueError(
+        "it holds no safetensors weights. SAM 3.1 (facebook/sam3.1) ships only a .pt checkpoint, which is not "
+        "supported: install facebook/sam3 instead"
+    )

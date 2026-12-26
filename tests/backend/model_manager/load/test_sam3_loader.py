@@ -5,6 +5,7 @@ from unittest.mock import patch
 
 import pytest
 import torch
+from safetensors.torch import load_file
 from transformers import Sam3Model
 
 from invokeai.backend.model_manager.configs.sam3 import SAM3_Diffusers_Config
@@ -46,6 +47,15 @@ def test_a_folder_the_config_accepts_loads_with_every_tensor_from_the_file(tmp_p
 def test_a_folder_that_lacks_a_tensor_is_not_loaded(tmp_path: Path, video: bool) -> None:
     folder = write_sam3_folder(tmp_path / "sam3", video=video, drop_tensor="text_projection.bias")
     with pytest.raises(ValueError, match="text_projection.bias"):
+        loader()._load_model(config(folder))
+
+
+def test_only_safetensors_weights_are_loaded(tmp_path: Path) -> None:
+    """Without this, `from_pretrained` would fall back to unpickling a `pytorch_model.bin`."""
+    weights = load_file(write_sam3_folder(tmp_path / "source") / "model.safetensors")
+    folder = write_sam3_folder(tmp_path / "sam3", weights=False)
+    torch.save(weights, folder / "pytorch_model.bin")
+    with pytest.raises(OSError, match="model.safetensors"):
         loader()._load_model(config(folder))
 
 

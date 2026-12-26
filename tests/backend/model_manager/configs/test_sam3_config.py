@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 import pytest
 import torch
-from safetensors.torch import save_file
+from safetensors.torch import load_file, save_file
 
 from invokeai.backend.model_manager.configs import sam3 as sam3_config
 from invokeai.backend.model_manager.configs.factory import ModelConfigFactory
@@ -75,6 +75,67 @@ def test_a_folder_missing_a_shard_is_refused(tmp_path: Path) -> None:
     folder = write_sam3_folder(tmp_path / "sam3", shards=True)
     (folder / "model-00002-of-00002.safetensors").unlink()
     with pytest.raises(InvalidMatchError, match="shard"):
+        match(folder)
+
+
+@pytest.mark.parametrize("name", ["model.fp16.safetensors", "sam3.safetensors"])
+def test_weights_under_a_name_the_loader_does_not_open_are_refused(tmp_path: Path, name: str) -> None:
+    folder = write_sam3_folder(tmp_path / "sam3", weight_name=name)
+    with pytest.raises(InvalidMatchError, match="neither model.safetensors"):
+        match(folder)
+
+
+def test_shards_without_their_index_are_refused(tmp_path: Path) -> None:
+    folder = write_sam3_folder(tmp_path / "sam3", shards=True)
+    (folder / "model.safetensors.index.json").unlink()
+    with pytest.raises(InvalidMatchError, match="neither model.safetensors"):
+        match(folder)
+
+
+def test_model_safetensors_is_checked_before_an_index_as_the_loader_opens_it_first(tmp_path: Path) -> None:
+    folder = write_sam3_folder(tmp_path / "sam3", shards=True)
+    save_file({"detector_model.w": torch.zeros(1)}, folder / "model.safetensors")
+    with pytest.raises(InvalidMatchError, match="missing"):
+        match(folder)
+
+
+@pytest.mark.parametrize("dtype", [torch.float16, torch.bfloat16], ids=["fp16", "bf16"])
+def test_half_precision_weights_are_claimed(tmp_path: Path, dtype: torch.dtype) -> None:
+    match(write_sam3_folder(tmp_path / "sam3", dtype=dtype))
+
+
+@pytest.mark.parametrize("dtype", [torch.int8, torch.uint8, torch.float8_e4m3fn], ids=["int8", "uint8", "fp8"])
+def test_quantized_weights_are_refused(tmp_path: Path, dtype: torch.dtype) -> None:
+    folder = write_sam3_folder(tmp_path / "sam3", dtype=dtype)
+    with pytest.raises(InvalidMatchError, match="quantized"):
+        match(folder)
+
+
+def test_int8_weights_with_scales_beside_them_are_refused(tmp_path: Path) -> None:
+    """A weight with a scale beside it is read as SDNQ, another path than a plain integer tensor takes."""
+    folder = write_sam3_folder(tmp_path / "sam3")
+    tensors = load_file(folder / "model.safetensors")
+    key = "detector_model.text_projection.weight"
+    tensors[key] = tensors[key].to(torch.int8)
+    tensors[key.removesuffix("weight") + "scale"] = torch.ones(tensors[key].shape[0], 1)
+    save_file(tensors, folder / "model.safetensors")
+    with pytest.raises(InvalidMatchError, match="quantized"):
+        match(folder)
+
+
+def test_a_folder_whose_config_names_a_quantization_is_refused(tmp_path: Path) -> None:
+    folder = write_sam3_folder(tmp_path / "sam3")
+    config = json.loads((folder / "config.json").read_text(encoding="utf-8"))
+    config["quantization_config"] = {"quant_method": "bitsandbytes", "load_in_8bit": True}
+    (folder / "config.json").write_text(json.dumps(config), encoding="utf-8")
+    with pytest.raises(InvalidMatchError, match="quantized"):
+        match(folder)
+
+
+def test_a_folder_with_a_quantization_config_file_is_refused(tmp_path: Path) -> None:
+    folder = write_sam3_folder(tmp_path / "sam3")
+    (folder / "quantization_config.json").write_text('{"quant_method": "sdnq"}', encoding="utf-8")
+    with pytest.raises(InvalidMatchError, match="quantized"):
         match(folder)
 
 

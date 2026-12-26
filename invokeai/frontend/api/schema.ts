@@ -50944,13 +50944,13 @@ export type components = {
             prompt?: string;
             /**
              * Positive Boxes
-             * @description Exemplar boxes: instances that look like what a box shows are segmented. Pixels of the image; the part of a box outside the image is ignored.
+             * @description Exemplar boxes: instances that look like what a box shows are segmented. Pixels of the image; the part of a box outside the image is ignored. Where the model runs in bfloat16, coordinates are rounded, which can move a box's center by up to 8 px on a 4096 px image.
              * @default null
              */
             positive_boxes?: components["schemas"]["BoundingBoxField"][] | null;
             /**
              * Negative Boxes
-             * @description Exemplar boxes: instances that look like what a box shows are left out. Used together with a prompt or positive boxes; alone they ask for nothing.
+             * @description Exemplar boxes: instances that look like what a box shows are left out. Used together with a prompt or positive boxes; alone they ask for nothing. Rounded like the positive boxes.
              * @default null
              */
             negative_boxes?: components["schemas"]["BoundingBoxField"][] | null;

@@ -45,12 +45,13 @@ class SAM3SegmentInvocation(BaseInvocation):
     positive_boxes: list[BoundingBoxField] | None = InputField(
         default=None,
         description="Exemplar boxes: instances that look like what a box shows are segmented. Pixels of the image; "
-        "the part of a box outside the image is ignored.",
+        "the part of a box outside the image is ignored. Where the model runs in bfloat16, coordinates are rounded, "
+        "which can move a box's center by up to 8 px on a 4096 px image.",
     )
     negative_boxes: list[BoundingBoxField] | None = InputField(
         default=None,
         description="Exemplar boxes: instances that look like what a box shows are left out. Used together with a "
-        "prompt or positive boxes; alone they ask for nothing.",
+        "prompt or positive boxes; alone they ask for nothing. Rounded like the positive boxes.",
     )
     score_threshold: float = InputField(
         default=0.5, ge=0.0, le=1.0, description="The score an instance needs to be kept."
@@ -139,7 +140,7 @@ def _to_box(box: BoundingBoxField) -> BoundingBox:
 def _refine(mask: torch.Tensor) -> torch.Tensor:
     """The mask as its largest polygon: smooths the edges, removes small pieces and holes.
 
-    An empty mask has no polygon (`mask_to_polygon` raises), and stays empty."""
+    An empty mask has no polygon, and stays empty."""
     np_mask = mask.numpy().astype(np.uint8)
     if not np_mask.any():
         return mask
