@@ -4,8 +4,13 @@ import type * as ModelsApi from '@features/models/data/api';
 
 import { ChakraProvider } from '@chakra-ui/react';
 import { setModelsSnapshotForTests } from '@features/models/data/modelsStore';
-import { type ModelsUiAdapter, ModelsUiProvider } from '@features/models/ui/ModelsUiContext';
+import {
+  CalibrationGraphCompilerProvider,
+  type ModelsUiAdapter,
+  ModelsUiProvider,
+} from '@features/models/ui/ModelsUiContext';
 import { accountLifecycle } from '@platform/state/accountLifecycle';
+import { socketHub } from '@platform/transport/socketHub';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { system } from '@theme/system';
 import { act } from 'react';
@@ -16,6 +21,8 @@ import { userEvent } from 'vitest/browser';
 import { ModelDetail } from './ModelDetail';
 
 const library = vi.hoisted(() => ({ models: [] as Record<string, unknown>[] }));
+/** `update` holds back the next save, `running` is a calibration of another model. */
+const server = vi.hoisted(() => ({ running: false, summaryReads: 0, update: null as Promise<void> | null }));
 
 vi.mock('@features/models/data/api', async (importOriginal) => ({
   ...(await importOriginal<typeof ModelsApi>()),
@@ -23,46 +30,60 @@ vi.mock('@features/models/data/api', async (importOriginal) => ({
   getModelsDir: () => Promise.resolve(''),
   listMissingModels: () => Promise.resolve([]),
   listModels: () => Promise.resolve(library.models),
-  updateModel: (key: string, changes: object) => {
+  updateModel: async (key: string, changes: object) => {
+    await server.update;
     library.models = library.models.map((model) => (model.key === key ? { ...model, ...changes } : model));
-    return Promise.resolve(library.models.find((model) => model.key === key));
+    return library.models.find((model) => model.key === key);
   },
 }));
 
 // The server's side of it: a VAE decodes on the CPU while it is `cpu_only`, a main model while its default VAE is, and
 // then neither reads the lines measured on the GPU.
+const onCpu = vi.hoisted(() => (key: string): boolean => {
+  const model = library.models.find((entry) => entry.key === key)!;
+  const vaeKey = model.type === 'main' ? (model.default_settings as { vae: string }).vae : key;
+
+  return library.models.find((entry) => entry.key === vaeKey)?.cpu_only === true;
+});
+
 const api = vi.hoisted(() => ({
-  getWorkingMemoryPlan: () =>
+  getWorkingMemoryPlan: (key: string) =>
     Promise.resolve({
       calibrated_through: null,
       cases: [],
       device_class: { id: 'gpu', name: 'Fixture GPU' },
       estimated_seconds: 0,
       estimators: [],
-      model_key: 'main-1',
+      model_key: key,
       not_covered: [],
-      reason: null,
+      reason: onCpu(key) ? 'The VAE runs on the CPU.' : null,
       repetitions: { measured: 2, warm_up: 1 },
       shared_with: [],
-      supported: true,
+      supported: !onCpu(key),
     }),
   getWorkingMemoryStatus: () =>
     Promise.resolve({
       available: true,
       current_device_class_id: 'gpu',
       current_env_id: 'env',
-      device_classes: [],
+      device_classes: server.running
+        ? [
+            {
+              is_current: true,
+              runs: [{ attempt_id: 'other', model_key: 'other', run_id: 'run-1', status: 'running' }],
+            },
+          ]
+        : [],
       unavailable_reason: null,
     }),
   getWorkingMemorySummary: (key: string): Promise<WorkingMemorySummary> => {
-    const main = library.models.find((model) => model.key === 'main-1')!;
-    const vaeKey = key === 'main-1' ? (main.default_settings as { vae: string }).vae : key;
-    const onCpu = library.models.find((model) => model.key === vaeKey)?.cpu_only === true;
+    const cpu = onCpu(key);
+    server.summaryReads += 1;
 
     return Promise.resolve({
       current_env_id: 'env',
-      decode_lines: onCpu ? [] : ['decode_fp16'],
-      decodes_on_cpu: onCpu,
+      decode_lines: cpu ? [] : ['decode_fp16'],
+      decodes_on_cpu: cpu,
       device_class_id: 'gpu',
       excluded_windows: 0,
       lines: [
@@ -79,7 +100,7 @@ const api = vi.hoisted(() => ({
           sizes: [],
           slope_bytes_per_pixel: 1,
           own_windows: 0,
-          state: onCpu ? 'unusable' : 'in_use',
+          state: cpu ? 'unusable' : 'in_use',
           version: 1,
         },
       ],
@@ -140,13 +161,17 @@ const MANAGER: ModelsUiAdapter = {
 describe('ModelDetail working memory', () => {
   let host: HTMLDivElement;
   let root: Root;
+  let queryClient: QueryClient;
 
   beforeEach(() => {
+    Object.assign(server, { running: false, summaryReads: 0, update: null });
+    queryClient = new QueryClient();
     accountLifecycle.activate('model-detail-wm-test', ':user:model-detail-wm-test');
     library.models = [
       record('main-1', 'Main Model', 'main', { default_settings: { vae: 'cpu-vae' } }),
       record('cpu-vae', 'CPU VAE', 'vae', { cpu_only: true }),
       record('gpu-vae', 'GPU VAE', 'vae', { cpu_only: null }),
+      record('lora-1', 'A LoRA', 'lora', {}),
     ];
     setModelsSnapshotForTests({ models: library.models as unknown as ModelConfig[], status: 'loaded' });
     host = document.createElement('div');
@@ -156,6 +181,7 @@ describe('ModelDetail working memory', () => {
   });
 
   afterEach(async () => {
+    vi.restoreAllMocks();
     await act(() => root.unmount());
     host.remove();
     setModelsSnapshotForTests({ models: [], status: 'idle' });
@@ -179,20 +205,32 @@ describe('ModelDetail working memory', () => {
 
   const shown = () => host.textContent;
 
-  const openWorkingMemory = async (modelKey: string) => {
-    await act(() =>
+  const showDetails = (modelKey: string) =>
+    act(() =>
       root.render(
         <ChakraProvider value={system}>
-          <QueryClientProvider client={new QueryClient()}>
-            <ModelsUiProvider adapter={MANAGER}>
-              <ModelDetail modelKey={modelKey} onRequestConfirm={vi.fn()} />
-            </ModelsUiProvider>
+          <QueryClientProvider client={queryClient}>
+            <CalibrationGraphCompilerProvider compile={vi.fn()}>
+              <ModelsUiProvider adapter={MANAGER}>
+                <ModelDetail key={modelKey} modelKey={modelKey} onRequestConfirm={vi.fn()} />
+              </ModelsUiProvider>
+            </CalibrationGraphCompilerProvider>
           </QueryClientProvider>
         </ChakraProvider>
       )
     );
+
+  const openWorkingMemory = async (modelKey: string) => {
+    await showDetails(modelKey);
     await act(() => userEvent.click(host.querySelector<HTMLButtonElement>('h3 button')!));
   };
+
+  const toggleRunVaeOnCpu = () =>
+    act(() =>
+      [...host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')]
+        .find((input) => input.labels?.[0]?.textContent === 'models.runVaeOnCpu')!
+        .click()
+    );
 
   it('follows a saved default VAE between the CPU and the GPU while it stays open', async () => {
     await openWorkingMemory('main-1');
@@ -216,12 +254,51 @@ describe('ModelDetail working memory', () => {
     await openWorkingMemory('cpu-vae');
     await expect.poll(shown).toContain('models.workingMemory.helpUnusableCpu');
 
-    const cpuSwitch = [...host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].find(
-      (input) => input.labels?.[0]?.textContent === 'models.runVaeOnCpu'
-    )!;
-    await act(() => cpuSwitch.click());
+    await toggleRunVaeOnCpu();
 
     await expect.poll(shown).toContain('models.workingMemory.helpInUse');
     expect(shown()).not.toContain('models.workingMemory.helpUnusableCpu');
+  });
+
+  it('shows a save that finished while a model without the section was open', async () => {
+    await openWorkingMemory('cpu-vae');
+    await expect.poll(shown).toContain('models.workingMemory.helpUnusableCpu');
+
+    let finishSave: () => void = () => {};
+    server.update = new Promise((resolve) => {
+      finishSave = resolve;
+    });
+    await toggleRunVaeOnCpu();
+    // The optimistic switch has the summary read again, before the server has the change.
+    await expect.poll(() => server.summaryReads).toBe(2);
+    await showDetails('lora-1');
+    await act(async () => {
+      finishSave();
+      await server.update;
+    });
+    await openWorkingMemory('cpu-vae');
+
+    await expect.poll(shown).toContain('models.workingMemory.helpInUse');
+    expect(shown()).not.toContain('models.workingMemory.helpUnusableCpu');
+  });
+
+  it('makes Calibrate available once the run that was active during a VAE CPU switch has ended', async () => {
+    const on = vi.spyOn(socketHub, 'on');
+    server.running = true;
+    await openWorkingMemory('cpu-vae');
+    const calibrate = () => button('models.workingMemory.calibrate');
+    await expect.poll(calibrate).toBeDefined();
+    expect(calibrate().disabled).toBe(true);
+
+    await toggleRunVaeOnCpu();
+    await expect.poll(shown).toContain('models.workingMemory.helpInUse');
+    expect(calibrate().disabled).toBe(true);
+
+    server.running = false;
+    const [, calibrationEvent] = on.mock.calls.find(([event]) => event === 'queue_item_status_changed')!;
+    await act(() => calibrationEvent({ origin: 'invokeai:wm-calibration:run-1' } as never));
+
+    await expect.poll(() => calibrate().disabled).toBe(false);
+    expect(shown()).not.toContain('The VAE runs on the CPU.');
   });
 });

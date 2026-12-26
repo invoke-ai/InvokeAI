@@ -23,7 +23,7 @@ import {
 } from '@features/models/core/workingMemory';
 import { useModelsSelector } from '@features/models/data/modelsStore';
 import {
-  attachWorkingMemoryRealtime,
+  watchWorkingMemory,
   compileWorkingMemoryPlan,
   fetchCurrentWorkingMemoryPlan,
   calibrationOnGpuNow,
@@ -77,10 +77,10 @@ export const WorkingMemorySection = ({ modelKey }: { modelKey: string }) => {
   const summary = useQuery(
     workingMemorySummaryQueryOptions(modelKey, { isConnected, isSubmitting: local?.submitting ?? false })
   );
-  const status = useQuery(workingMemoryStatusQueryOptions());
+  const status = useQuery(workingMemoryStatusQueryOptions({ isConnected }));
   const activityCaption = useActivityCaption();
 
-  useMountEffect(() => attachWorkingMemoryRealtime(queryClient));
+  useMountEffect(() => watchWorkingMemory(queryClient));
 
   const progress = deriveCalibrationProgress({
     local,

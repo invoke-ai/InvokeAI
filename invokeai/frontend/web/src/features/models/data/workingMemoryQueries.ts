@@ -1,8 +1,8 @@
-import type { WorkingMemorySummary } from '@features/models/core/workingMemory';
+import type { WorkingMemoryStatus, WorkingMemorySummary } from '@features/models/core/workingMemory';
 
 import { assertAccountScopeCurrent, captureAccountScope, type AccountScope } from '@platform/state/accountLifecycle';
 import { ApiError } from '@platform/transport/http';
-import { queryOptions } from '@tanstack/react-query';
+import { type Query, type QueryFunctionContext, queryOptions } from '@tanstack/react-query';
 
 import { getWorkingMemoryPlan, getWorkingMemoryStatus, getWorkingMemorySummary } from './workingMemoryApi';
 
@@ -13,9 +13,12 @@ export const WORKING_MEMORY_FALLBACK_POLL_MS = 30_000;
 
 const accountKey = (owner: AccountScope) => ({ accountId: owner.accountId, epoch: owner.epoch });
 
+/** The second part of every key below; no other query has it there. */
+export const WORKING_MEMORY_SCOPE = 'workingMemory';
+
 /** Keys carry the account so a sign-out never serves one account's calibration to the next. */
 export const workingMemoryKeys = {
-  forAccount: (owner: AccountScope) => ['models', 'workingMemory', accountKey(owner)] as const,
+  forAccount: (owner: AccountScope) => ['models', WORKING_MEMORY_SCOPE, accountKey(owner)] as const,
   plan: (owner: AccountScope, modelKey: string) => [...workingMemoryKeys.plans(owner), modelKey] as const,
   plans: (owner: AccountScope) => [...workingMemoryKeys.forAccount(owner), 'plan'] as const,
   status: (owner: AccountScope) => [...workingMemoryKeys.forAccount(owner), 'status'] as const,
@@ -23,24 +26,86 @@ export const workingMemoryKeys = {
   summary: (owner: AccountScope, modelKey: string) => [...workingMemoryKeys.summaries(owner), modelKey] as const,
 };
 
-const fenced = <T>(owner: AccountScope, request: (signal: AbortSignal) => Promise<T>, signal: AbortSignal) =>
-  request(AbortSignal.any([signal, owner.signal])).then((result) => {
-    assertAccountScopeCurrent(owner);
-    return result;
-  });
+/**
+ * The one record of whether a cached answer is out of date: `changes` counts what may have changed the server's answers,
+ * and `askedAt` holds that count as it was when the answer, or failure, a query holds was requested. It is taken over
+ * only once TanStack Query stores the answer (`markWorkingMemoryAnswerStored`), so data a cancelled request restores
+ * keeps its own count. An answer asked for before the last change is outdated, whatever TanStack Query's
+ * `isInvalidated` says: a success clears that flag even for an answer older than the change, and a cancelled request
+ * restores the flag of before it.
+ */
+let changes = 0;
+const askedAt = new WeakMap<Query, number>();
+/** The count at which each query's latest answer was requested, until it is stored. */
+const answeredAt = new WeakMap<Query, number>();
+
+/**
+ * What the server answers may have changed. A request under way repeats itself once per change that arrives while it
+ * runs, so it sends at most one request more than there were changes.
+ */
+export const markWorkingMemoryChanged = (): void => {
+  changes += 1;
+};
+
+export const markWorkingMemoryAnswerStored = (query: Query): void => {
+  askedAt.set(query, answeredAt.get(query) ?? changes);
+};
+
+export const isWorkingMemoryOutdated = (query: Query): boolean => (askedAt.get(query) ?? changes) < changes;
+
+/**
+ * Repeats a request that a change overtook, so that whoever waits for it gets a current answer: TanStack Query hands a
+ * refetch the pending request of a query with no data yet. Each repeat needs a new change during the request before it,
+ * so there are at most changes + 1 requests. An abandoned request is not repeated.
+ */
+const fenced = async <T>(
+  owner: AccountScope,
+  { client, queryKey, signal }: Pick<QueryFunctionContext, 'client' | 'queryKey' | 'signal'>,
+  request: (signal: AbortSignal) => Promise<T>
+) => {
+  const query = client.getQueryCache().find({ exact: true, queryKey })!;
+  const abort = AbortSignal.any([signal, owner.signal]);
+
+  for (;;) {
+    const requestedAt = changes;
+
+    try {
+      const result = await request(abort);
+
+      assertAccountScopeCurrent(owner);
+      if (abort.aborted || requestedAt === changes) {
+        answeredAt.set(query, requestedAt);
+        return result;
+      }
+    } catch (error) {
+      if (abort.aborted || requestedAt === changes) {
+        answeredAt.set(query, requestedAt);
+        throw error;
+      }
+    }
+  }
+};
 
 export const hasRunningRun = (summary: WorkingMemorySummary | null | undefined): boolean =>
   summary?.runs.some((run) => run.status === 'running') ?? false;
 
+export const runningDeviceRunIds = (status: WorkingMemoryStatus | undefined): string[] =>
+  status?.device_classes.flatMap((entry) =>
+    entry.runs.filter((run) => run.status === 'running').map((run) => run.run_id)
+  ) ?? [];
+
+const runPollMs = (isConnected: boolean): number =>
+  isConnected ? WORKING_MEMORY_FALLBACK_POLL_MS : WORKING_MEMORY_POLL_MS;
+
 /**
  * The plan sizes its cases for the GPU memory free on the server when it is read and for the measurements stored by
  * then. It is read again whenever the section opens and right before a calibration starts (`refreshWorkingMemoryPlan`,
- * `fetchCurrentWorkingMemoryPlan`), when the socket reconnects, and when the model library changes with no run active
- * (during a run a library change only marks it stale).
+ * `fetchCurrentWorkingMemoryPlan`). A change (`watchWorkingMemory`) does not read it at once: a shown plan is read once
+ * no run is active.
  */
 export const workingMemoryPlanQueryOptions = (modelKey: string, owner = captureAccountScope()) =>
   queryOptions({
-    queryFn: ({ signal }) => fenced(owner, (fencedSignal) => getWorkingMemoryPlan(modelKey, fencedSignal), signal),
+    queryFn: (context) => fenced(owner, context, (signal) => getWorkingMemoryPlan(modelKey, signal)),
     queryKey: workingMemoryKeys.plan(owner, modelKey),
     staleTime: 60_000,
   });
@@ -52,31 +117,28 @@ export const workingMemorySummaryQueryOptions = (
   owner = captureAccountScope()
 ) =>
   queryOptions({
-    queryFn: ({ signal }) =>
-      fenced(
-        owner,
-        (fencedSignal) =>
-          getWorkingMemorySummary(modelKey, fencedSignal).catch((error: unknown) => {
-            if (error instanceof ApiError && error.status === 409) {
-              return null;
-            }
-            throw error;
-          }),
-        signal
+    queryFn: (context) =>
+      fenced(owner, context, (signal) =>
+        getWorkingMemorySummary(modelKey, signal).catch((error: unknown) => {
+          if (error instanceof ApiError && error.status === 409) {
+            return null;
+          }
+          throw error;
+        })
       ),
     queryKey: workingMemoryKeys.summary(owner, modelKey),
-    refetchInterval: (query) =>
-      isSubmitting || hasRunningRun(query.state.data)
-        ? isConnected
-          ? WORKING_MEMORY_FALLBACK_POLL_MS
-          : WORKING_MEMORY_POLL_MS
-        : false,
+    refetchInterval: (query) => (isSubmitting || hasRunningRun(query.state.data) ? runPollMs(isConnected) : false),
     staleTime: 5_000,
   });
 
-export const workingMemoryStatusQueryOptions = (owner = captureAccountScope()) =>
+/** Polls while it lists a running run, so that a run's end is seen without the socket event. */
+export const workingMemoryStatusQueryOptions = (
+  { isConnected }: { isConnected: boolean } = { isConnected: true },
+  owner = captureAccountScope()
+) =>
   queryOptions({
-    queryFn: ({ signal }) => fenced(owner, (fencedSignal) => getWorkingMemoryStatus(fencedSignal), signal),
+    queryFn: (context) => fenced(owner, context, (signal) => getWorkingMemoryStatus(signal)),
     queryKey: workingMemoryKeys.status(owner),
+    refetchInterval: (query) => (runningDeviceRunIds(query.state.data).length > 0 ? runPollMs(isConnected) : false),
     staleTime: 15_000,
   });
