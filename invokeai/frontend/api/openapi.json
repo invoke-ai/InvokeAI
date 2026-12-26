@@ -101080,6 +101080,9 @@
                     "$ref": "#/components/schemas/Main_Diffusers_MiniMaxH3_Config"
                   },
                   {
+                    "$ref": "#/components/schemas/Main_Diffusers_MiniMaxH3Image_Config"
+                  },
+                  {
                     "$ref": "#/components/schemas/Main_Diffusers_LTX2_Config"
                   },
                   {
@@ -101134,6 +101137,9 @@
                     "$ref": "#/components/schemas/Main_Checkpoint_MiniMaxH3_Config"
                   },
                   {
+                    "$ref": "#/components/schemas/Main_Checkpoint_MiniMaxH3Image_Config"
+                  },
+                  {
                     "$ref": "#/components/schemas/Main_Checkpoint_LTX2_Config"
                   },
                   {
@@ -101180,6 +101186,9 @@
                   },
                   {
                     "$ref": "#/components/schemas/Main_GGUF_Anima_Config"
+                  },
+                  {
+                    "$ref": "#/components/schemas/Main_Checkpoint_SD3_Config"
                   },
                   {
                     "$ref": "#/components/schemas/Main_GGUF_SD3_Config"
@@ -101354,6 +101363,9 @@
                   },
                   {
                     "$ref": "#/components/schemas/LoRA_LyCORIS_MiniMaxH3_Config"
+                  },
+                  {
+                    "$ref": "#/components/schemas/LoRA_LyCORIS_MiniMaxH3Image_Config"
                   },
                   {
                     "$ref": "#/components/schemas/LoRA_LyCORIS_MossImage_Config"
@@ -101579,6 +101591,9 @@
                   },
                   {
                     "$ref": "#/components/schemas/TextLLM_Checkpoint_Config"
+                  },
+                  {
+                    "$ref": "#/components/schemas/TextLLM_Qwen3VLEncoder_Config"
                   },
                   {
                     "$ref": "#/components/schemas/ExternalApiModelConfig"
