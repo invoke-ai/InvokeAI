@@ -458,9 +458,9 @@ class Qwen3VLEncoder_Checkpoint_MiniMaxH3_Config(Checkpoint_Config_Base, Config_
     fallback covers metadata-stripped re-uploads. ``Qwen3VLEncoder_Checkpoint_Config`` accepts only
     the two widths it can build (2560 and 4096), so neither config can claim the other's files.
 
-    The nvfp4 repacks share this layout and are accepted here, but the loader rejects their
-    quantization format early (header-only check) with a clear error - mirroring how the H3
-    transformer checkpoint config treats fp8_scaled files.
+    The nvfp4 repacks share this layout and are supported by ``MiniMaxH3TextEncoderCheckpointModel``
+    via ``SingleFileCheckpoint`` (keeping packed ``NVFP4Linear`` layers resident and widening an
+    ``int8_tensorwise`` embedding to the compute dtype on load).
     """
 
     base: Literal[BaseModelType.MiniMaxH3] = Field(default=BaseModelType.MiniMaxH3)

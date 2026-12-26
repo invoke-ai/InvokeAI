@@ -391,20 +391,22 @@ class MiniMaxH3CheckpointModel(ModelLoader):
 )
 class MiniMaxH3TextEncoderCheckpointModel(ModelLoader):
     """Loader for MiniMax H3's truncated Qwen3-VL-32B conditioning-encoder single files
-    (Comfy-Org ``qwen3vl_32b_minimax_h3_bf16/int8_convrot`` and mirrors).
+    (Comfy-Org ``qwen3vl_32b_minimax_h3_bf16/int8_convrot/nvfp4`` and mirrors).
 
     The file holds a 50-layer truncation of the language stack (H3 conditions on the
     UNNORMALIZED hidden state after layer 50 and never runs the final norm or LM head, so
     neither is stored) plus the full bf16 vision tower. Quantized files keep their int8
-    weights + per-channel scales resident (``Int8ConvrotLinear``); the tokenizer and processor
-    still come from the H3 diffusers folder selected as the main model.
+    weights + per-channel scales resident (``Int8ConvrotLinear``) or their packed 4-bit
+    weights resident (``NVFP4Linear``); the tokenizer and processor still come from the H3
+    diffusers folder selected as the main model.
 
-    Like the H3 transformer checkpoints, quantized layers are not autocast-wrapped, so
-    residency is all-or-nothing: the int8 file needs ~26 GiB free VRAM while encoding (it
-    idle-offloads afterwards); graceful partial-load degradation is the folder encoder's job.
+    Both quantized linear types are wrapped as ``CustomDequantizingLinear`` subclasses by the
+    model cache, so partial-load weight streaming works on GPUs smaller than the full encoder
+    (e.g. ``nvfp4`` repacks at ~15 GiB resident on 16 GiB GPUs).
     """
 
     _safetensors_readers = {SubModelType.TextEncoder: "mmap"}
+    _bfloat16_safe = True
 
     def _load_model(
         self,
@@ -434,22 +436,55 @@ class MiniMaxH3TextEncoderCheckpointModel(ModelLoader):
 
         from invokeai.backend.minimax_h3.text_conditioning import MINIMAX_H3_TEXT_ENCODER_LAYER
         from invokeai.backend.model_manager.load.model_loaders.minimax_h3_state_dict_utils import (
-            convert_minimax_h3_text_encoder_checkpoint,
+            minimax_h3_text_encoder_key_conversion,
         )
-        from invokeai.backend.quantization.int8_convrot import swap_in_int8_linears
+        from invokeai.backend.quantization.compute_report import packed_storage_line
+        from invokeai.backend.quantization.dense_decode import require_finite_dense_weight
+        from invokeai.backend.quantization.int8_convrot import INT8_TENSORWISE_FORMAT
+        from invokeai.backend.quantization.nvfp4 import NVFP4_FORMAT
+        from invokeai.backend.quantization.single_file_checkpoint import SingleFileCheckpoint
 
         model_path = Path(config.path)
+        supported_note = (
+            "Only unquantized, Comfy 'int8_tensorwise' (int8/int8-convrot), and Comfy 'nvfp4' "
+            "single files are supported."
+        )
 
-        header_layers = _reject_formats_declared_in_the_header(model_path, "MiniMax H3 text encoder", self._logger)
+        header_layers = reject_formats_declared_in_the_header(
+            model_path,
+            "MiniMax H3 text encoder",
+            self._logger,
+            {INT8_TENSORWISE_FORMAT, NVFP4_FORMAT},
+            supported_note,
+        )
+        # Always read with mmap to stay consistent with `_safetensors_readers` and the admission
+        # policy; undeclared float8 weights are rejected before any tensor is widened or installed.
         sd = load_file(model_path)
-        _reject_float8_weights(sd, "MiniMax H3 text encoder", model_path)
-        sd, quant_markers = convert_minimax_h3_text_encoder_checkpoint(sd, header_layers=header_layers)
+        # Check for undeclared float8 weights before recover() so scaled-fp8 files are diagnosed as
+        # float8 rather than hitting recover()'s generic side-channel refusal. Exclude nvfp4's
+        # float8_e4m3fn block scales (`<layer>.weight_scale` paired with `<layer>.weight_scale_2`);
+        # recover() validates those payloads strictly.
+        non_nvfp4_sd = {k: v for k, v in sd.items() if not (k.endswith(".weight_scale") and f"{k}_2" in sd)}
+        reject_float8_weights(non_nvfp4_sd, "MiniMax H3 text encoder", model_path, supported_note)
 
-        reserved_bytes = sum(t.nelement() * t.element_size() for t in sd.values())
-        self._ram_cache.memory_manager.admit_construction(reserved_bytes, host_bytes_needed=0)
+        checkpoint = SingleFileCheckpoint.recover(
+            sd,
+            what="MiniMax H3 text encoder",
+            header_layers=header_layers,
+            int8_in_header=False,
+            int8=True,
+            accept_int4=False,
+            nvfp4=True,
+            scaled_fp8=False,
+            convert=minimax_h3_text_encoder_key_conversion(),
+            reserve=self._ram_cache.memory_manager.admit_construction,
+        )
 
         layer_prefix = "model.language_model.layers."
-        num_layers = 1 + max(int(k.removeprefix(layer_prefix).split(".")[0]) for k in sd if k.startswith(layer_prefix))
+        all_keys = (*checkpoint.state_dict.keys(), *checkpoint.nvfp4_payloads.keys())
+        num_layers = 1 + max(
+            int(k.removeprefix(layer_prefix).split(".")[0]) for k in all_keys if k.startswith(layer_prefix)
+        )
         if num_layers != MINIMAX_H3_TEXT_ENCODER_LAYER:
             raise ValueError(
                 f"MiniMax H3 conditions on the unnormalized hidden state after layer "
@@ -478,21 +513,68 @@ class MiniMaxH3TextEncoderCheckpointModel(ModelLoader):
         # for this Identity before accepting a truncated encoder.
         model.model.language_model.norm = torch.nn.Identity()
 
-        # Shared helper, not a second copy: it applies the scale-layout check and reads each
-        # marker's own `convrot_groupsize` rather than assuming 256.
-        swap_in_int8_linears(model, sd, quant_markers)
+        embed_path = "model.language_model.embed_tokens"
+        int8_embed = embed_path in checkpoint.int8_layers
+        model_dtype = self._decision(config, SubModelType.TextEncoder).dtype
 
-        missing, unexpected = model.load_state_dict(sd, strict=False, assign=True)
-        if unexpected:
-            raise RuntimeError(f"Unexpected keys loading MiniMax H3 text encoder: {sorted(unexpected)[:5]}...")
-        if set(missing) != {"lm_head.weight"}:
-            raise RuntimeError(
-                f"Missing keys loading MiniMax H3 text encoder (expected only the tied lm_head): {sorted(missing)[:5]}"
+        def load(state_dict: dict[str, Any]) -> None:
+            missing, unexpected = model.load_state_dict(state_dict, strict=False, assign=True)
+            if unexpected:
+                raise RuntimeError(f"Unexpected keys loading MiniMax H3 text encoder: {sorted(unexpected)[:5]}...")
+            if set(missing) != {"lm_head.weight"}:
+                raise RuntimeError(
+                    f"Missing keys loading MiniMax H3 text encoder (expected only the tied lm_head): {sorted(missing)[:5]}"
+                )
+
+        installed = checkpoint.install(
+            model,
+            model_dtype,
+            keep_fp8=False,
+            reserve=self._ram_cache.memory_manager.admit_construction,
+            load=load,
+            logger=self._logger,
+            skip_patterns=(),
+            source_tensors_mapped=True,
+        )
+
+        # The shared INT8 decoder only checks finiteness when `dense=True`. In mixed checkpoints,
+        # `embed_tokens` is widened to `model_dtype` while projections stay packed, so validate the
+        # decoded embedding here to reject NaN/inf/overflowing scales before the model can run.
+        if int8_embed:
+            require_finite_dense_weight(
+                model.model.language_model.embed_tokens.weight,
+                architecture="MiniMax H3 text encoder",
+                path=embed_path,
+                source="int8",
+                dtype=model_dtype,
             )
+
         # Re-tie now that embed_tokens holds the loaded tensor (assign=True replaced the meta
         # parameter the original tie pointed at). The head is never run; tying keeps the module
         # free of meta tensors and adds no RAM (aliased storage), and the model cache keeps the
         # alias on the compute device too (see `tensor_aliases`).
         model.tie_weights()
+
+        if installed.nvfp4_marked:
+            self._logger.info(
+                packed_storage_line(
+                    "MiniMax H3 text encoder",
+                    "nvfp4",
+                    kept=installed.nvfp4_packed,
+                    marked=installed.nvfp4_marked,
+                    dtype=model_dtype,
+                )
+            )
+        if installed.int8_marked:
+            self._logger.info(
+                packed_storage_line(
+                    "MiniMax H3 text encoder",
+                    "int8",
+                    kept=len(installed.int8_layers),
+                    marked=installed.int8_marked,
+                    dtype=model_dtype,
+                    decoded_reason="non-linear layers",
+                )
+            )
 
         return model

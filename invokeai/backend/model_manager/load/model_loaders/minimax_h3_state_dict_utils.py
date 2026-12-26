@@ -324,6 +324,20 @@ def _rename_text_encoder_key(key: str) -> str:
     return key
 
 
+def minimax_h3_text_encoder_key_conversion() -> KeyConversion:
+    """The text encoder checkpoint's conversion for ``SingleFileCheckpoint.recover(..., convert=...)``.
+
+    Renames ``visual.*`` -> ``model.visual.*`` and ``model.*`` -> ``model.language_model.*`` across the state dict,
+    header entries, and popped nvfp4 payloads, leaving ``.comfy_quant`` and ``.weight_scale`` intact in the state
+    dict so ``SingleFileCheckpoint.recover`` extracts int8 markers and header precision hints.
+    """
+    return KeyConversion(
+        state_dict=lambda sd: {_rename_text_encoder_key(key): tensor for key, tensor in sd.items()},
+        layers=lambda entries: {_rename_text_encoder_key(path): entry for path, entry in entries.items()},
+        payloads=lambda payloads: {_rename_text_encoder_key(path): payload for path, payload in payloads.items()},
+    )
+
+
 def convert_minimax_h3_text_encoder_checkpoint(
     state_dict: dict[str, torch.Tensor],
     *,
