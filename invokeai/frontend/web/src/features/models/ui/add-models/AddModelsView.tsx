@@ -149,6 +149,7 @@ export const AddModelsView = () => {
   const deferredTrimmed = useDeferredValue(trimmed);
   const hasResults = hfLookup !== null || scan !== null;
   const kind = useMemo(() => classifySource(trimmed), [trimmed]);
+  const source = kind.isInstallable ? kind.source : trimmed;
   const searchIcon = (kind.labelKey ? SOURCE_KIND_ICONS[kind.labelKey] : undefined) ?? SearchIcon;
   const token = accessToken.trim() === '' ? undefined : accessToken.trim();
   const installConfig = fp8Storage ? FP8_STORAGE_INSTALL_CONFIG : undefined;
@@ -279,14 +280,14 @@ export const AddModelsView = () => {
     await runPull(
       async (owner) => {
         if (kind.looksRepo) {
-          const lookup = await getHuggingFaceModels(trimmed, owner.signal);
+          const lookup = await getHuggingFaceModels(source, owner.signal);
 
           assertAccountScopeCurrent(owner);
           if (lookup.is_diffusers) {
             updateModelsUi({ hfLookup: null });
 
             if (
-              (await install({ accessToken: token, config: installConfig, source: trimmed })) &&
+              (await install({ accessToken: token, config: installConfig, source })) &&
               isAccountScopeCurrent(owner)
             ) {
               setAddModelsQuery('');
@@ -317,7 +318,7 @@ export const AddModelsView = () => {
             return;
           }
 
-          updateModelsUi({ hfLookup: { repo: trimmed, urls: lookup.urls } });
+          updateModelsUi({ hfLookup: { repo: source, urls: lookup.urls } });
 
           return;
         }
@@ -326,8 +327,8 @@ export const AddModelsView = () => {
           (await install({
             accessToken: token,
             config: installConfig,
-            inplace: kind.looksLocal ? inplaceFor(trimmed) : undefined,
-            source: trimmed,
+            inplace: kind.looksLocal ? inplaceFor(source) : undefined,
+            source,
           })) &&
           isAccountScopeCurrent(owner)
         ) {
@@ -393,7 +394,7 @@ export const AddModelsView = () => {
 
                 if (canScan) {
                   event.preventDefault();
-                  void handleScan(trimmed, 'field');
+                  void handleScan(source, 'field');
                 } else if (canPull) {
                   event.preventDefault();
                   void handlePull();
@@ -417,7 +418,7 @@ export const AddModelsView = () => {
             </Button>
           ) : canScan ? (
             <Tooltip content={t('models.scanFolderTooltip')}>
-              <Button disabled={isScanning} size="lg" variant="solid" onClick={() => void handleScan(trimmed, 'field')}>
+              <Button disabled={isScanning} size="lg" variant="solid" onClick={() => void handleScan(source, 'field')}>
                 <Icon as={FolderSearchIcon} boxSize="3.5" />
                 {t('models.scan')}
               </Button>
@@ -455,7 +456,7 @@ export const AddModelsView = () => {
               <InstallOptions
                 fp8Storage={fp8Storage}
                 inplace={kind.localKind === 'file' ? inplace : undefined}
-                inplaceLocked={kind.localKind === 'file' && isInModelsDir(trimmed, modelsDir)}
+                inplaceLockedIn={kind.localKind === 'file' && isInModelsDir(source, modelsDir) ? modelsDir : null}
                 onSetFp8Storage={setFp8Storage}
                 onSetInplace={setInplace}
               />
@@ -535,8 +536,10 @@ export const AddModelsView = () => {
                 fp8Storage={fp8Storage}
                 inplace={inplace}
                 // Results carry resolved paths, so a symlinked spelling of the folder still locks.
-                inplaceLocked={
+                inplaceLockedIn={
                   scan.results.length > 0 && scan.results.every((result) => isInModelsDir(result.path, modelsDir))
+                    ? modelsDir
+                    : null
                 }
                 pendingSources={pendingSources}
                 scan={scan}
@@ -555,7 +558,7 @@ export const AddModelsView = () => {
             {!hasResults ? (
               <StarterList
                 configuredExternalProviders={configuredExternalProviders}
-                isInstallable={kind.isInstallable}
+                canPull={canPull}
                 loadError={loadError}
                 models={filteredModels}
                 pendingSources={pendingSources}

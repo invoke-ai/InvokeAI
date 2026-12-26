@@ -36,11 +36,11 @@ export const ResultsListHeader = ({
 
   return (
     <Stack gap="1.5">
-      <HStack gap="2" justify="space-between" wrap="wrap">
+      <HStack align="flex-start" gap="2" justify="space-between" wrap="wrap">
         <Text color="fg.muted" fontSize="xs">
           {summary}
         </Text>
-        <HStack gap="3">
+        <HStack align="flex-start" gap="3">
           {extra}
           <IconButton aria-label={t('models.dismissResults')} size="sm" variant="ghost" onClick={onClear}>
             <Icon as={XIcon} boxSize="3" />

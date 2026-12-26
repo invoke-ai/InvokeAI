@@ -36,6 +36,11 @@ describe('classifySource', () => {
     ['/models/checkpoints/', 'folder'],
     ['C:/models/checkpoints', 'folder'],
     ['/models/no-extension', 'folder'],
+    ['/models/gguf/model.GGUF', 'file'],
+    ['/models/ae.sft', 'file'],
+    ['U:\\models\\checkpoints\\Illustrious v1.0', 'folder'],
+    ['\\\\nas\\models\\Pony.V6', 'folder'],
+    ['\\\\nas\\models\\sdxl.safetensors', 'file'],
   ])('classifies %s as a local %s', (value, localKind) => {
     expect(classifySource(value)).toMatchObject({
       isInstallable: true,
@@ -43,6 +48,17 @@ describe('classifySource', () => {
       localKind,
       looksLocal: true,
     });
+  });
+
+  it.each([
+    ['"U:\\models\\Illustrious v1.0"', 'U:\\models\\Illustrious v1.0', 'folder'],
+    ["'/models/sdxl.safetensors'", '/models/sdxl.safetensors', 'file'],
+  ])('uses %s without its quotes', (value, source, localKind) => {
+    expect(classifySource(value)).toMatchObject({ isInstallable: true, localKind, source });
+  });
+
+  it('does not unquote two quoted paths pasted together', () => {
+    expect(classifySource('"C:\\a.safetensors""C:\\b.safetensors"')).toMatchObject({ isInstallable: false });
   });
 
   it.each(['juggernaut', 'flux dev', 'owner/repo with spaces', ''])('treats %j as a search term', (value) => {
