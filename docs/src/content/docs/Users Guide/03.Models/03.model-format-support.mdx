@@ -291,6 +291,15 @@ For supported Diffusers LoRA folders, InvokeAI uses `pytorch_lora_weights.safete
 and loading. If that file is absent, it uses `pytorch_lora_weights.bin`. Both names refer to files at the top level
 of the folder. Copied weights in `checkpoint-*/` subfolders are ignored.
 
+A textual-inversion folder is the Hugging Face concepts layout (for example `sd-concepts-library` repositories):
+`learned_embeds.bin` at the top level of the folder, and no other weight file anywhere in it, including subfolders. A
+`learned_embeds.safetensors` copy next to the `.bin` is fine. A folder with `learned_embeds.bin` and any other weight
+file is refused (unless it is another kind of model, such as a diffusers pipeline), and the message lists the extra
+files: install `learned_embeds.bin` itself, or the other files one by one. Scanning a folder for models does not offer
+the files inside a folder that holds `learned_embeds.bin`, so install `learned_embeds.bin` (or another embedding) by its
+file path. A folder with only `learned_embeds.safetensors`, or whose only weight file has another name, is not an
+embedding folder; install that file by its path instead.
+
 FLUX.1 and FLUX.2 also accept ComfyUI/OneTrainer PEFT LoRAs whose module names start with `diffusion_model.`.
 Per-layer `.alpha` values in these `diffusion_model.` files set the LoRA scale.
 

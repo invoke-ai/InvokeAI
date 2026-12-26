@@ -11,6 +11,7 @@ from typing_extensions import Any
 
 from invokeai.backend.model_manager.configs.base import Config_Base
 from invokeai.backend.model_manager.configs.identification_utils import (
+    InvalidMatchError,
     NotAMatchError,
     raise_for_override_fields,
     raise_if_not_dir,
@@ -44,9 +45,6 @@ class TI_Config_Base(ABC, BaseModel):
 
             if p.is_dir():
                 return False
-
-            if p.name in [f"learned_embeds.{s}" for s in mod.weight_files()]:
-                return True
 
             state_dict = mod.load_state_dict(p)
 
@@ -136,12 +134,26 @@ class TI_Folder_Config_Base(TI_Config_Base):
 
         raise_for_override_fields(cls, override_fields)
 
-        for p in mod.weight_files():
-            if cls._file_looks_like_embedding(mod, p):
-                cls._validate_base(mod, p)
-                return cls(**override_fields)
+        # The loader reads only learned_embeds.bin, and an install takes the whole folder, so every other weight
+        # file in it would be installed as part of this embedding without ever being loadable.
+        embeds = mod.path / "learned_embeds.bin"
+        if not embeds.is_file():
+            raise NotAMatchError("folder has no learned_embeds.bin at its root")
 
-        raise NotAMatchError("model does not look like a textual inversion embedding folder")
+        # SFconvert copies of the same embedding sit next to the .bin in several sd-concepts repos.
+        twin = mod.path / "learned_embeds.safetensors"
+        if other := sorted(p.relative_to(mod.path).as_posix() for p in mod.weight_files() if p not in (embeds, twin)):
+            shown = ", ".join(other[:5]) + (f" and {len(other) - 5} more" if len(other) > 5 else "")
+            raise InvalidMatchError(
+                f"it holds other weight files next to learned_embeds.bin ({shown}); an embedding folder holds only "
+                "learned_embeds.bin. Install learned_embeds.bin itself, or the other files one by one."
+            )
+
+        if not cls._file_looks_like_embedding(mod, embeds):
+            raise NotAMatchError("learned_embeds.bin does not look like a textual inversion embedding")
+
+        cls._validate_base(mod, embeds)
+        return cls(**override_fields)
 
 
 class TI_Folder_SD1_Config(TI_Folder_Config_Base, Config_Base):
