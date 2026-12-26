@@ -70,6 +70,7 @@ from invokeai.backend.model_manager.util.llamacpp_keys import (
     is_llamacpp_decoder_state_dict,
     undo_llamacpp_qk_permutation,
 )
+from invokeai.backend.quantization.compute_report import packed_storage_line
 from invokeai.backend.quantization.fp8_scaled import (
     TRANSFORMER_KEY_PREFIXES,
     Fp8ScaledLayer,
@@ -1459,7 +1460,16 @@ class MistralEncoderCheckpointLoader(_MistralEncoderLoader):
 
         if nvfp4_payloads:
             packed = install_nvfp4_layers(model, sd, nvfp4_payloads, model_dtype, skip_patterns)
-            logger.info(f"Mistral encoder: kept {packed} of {len(nvfp4_payloads)} nvfp4 layer(s) packed.")
+            logger.info(
+                packed_storage_line(
+                    "Mistral encoder",
+                    "nvfp4",
+                    kept=packed,
+                    marked=len(nvfp4_payloads),
+                    dtype=model_dtype,
+                    decoded_reason="protected module paths",
+                )
+            )
 
         missing, unexpected = model.load_state_dict(sd, strict=False, assign=True)
         log_unexpected_keys("Mistral encoder checkpoint", unexpected)

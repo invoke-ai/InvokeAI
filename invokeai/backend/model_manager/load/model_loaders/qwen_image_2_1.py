@@ -25,6 +25,7 @@ from invokeai.backend.model_manager.load.model_util import (
 from invokeai.backend.model_manager.model_on_disk import read_shard_index_weight_map
 from invokeai.backend.model_manager.taxonomy import AnyModel, BaseModelType, ModelFormat, ModelType, SubModelType
 from invokeai.backend.model_manager.util.qwen3_vl import drop_qwen3vl_visual_tower
+from invokeai.backend.quantization.compute_report import packed_storage_line
 from invokeai.backend.quantization.fp8_scaled import (
     load_safetensors_checkpoint,
     parse_quantization_metadata,
@@ -267,8 +268,15 @@ class QwenImage21CheckpointModel(ModelLoader):
 
         if installed.int8_marked:
             self._logger.info(
-                f"Qwen-Image-2.1: kept {len(installed.int8_layers)} of {installed.int8_marked} layer(s) in int8 "
-                "(int8_tensorwise checkpoint, dequantized per forward)"
+                packed_storage_line(
+                    "Qwen-Image-2.1",
+                    "int8",
+                    kept=len(installed.int8_layers),
+                    marked=installed.int8_marked,
+                    dtype=model_dtype,
+                    details=("int8_tensorwise checkpoint",),
+                    decoded_reason="protected module paths",
+                )
             )
         if installed.fp8_layers:
             self._logger.info(

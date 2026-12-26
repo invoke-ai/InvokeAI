@@ -239,7 +239,8 @@ def convert_flux3_nvfp4_payloads(payloads: Mapping[str, NVFP4Payload]) -> dict[s
     converting: a fused ``qkv`` splits into thirds and the output adaLN swaps its halves, both on whole 128-row bands
     (``split_nvfp4_rows``). The codes stay as stored, and so does the grid, in either of its layouts: a band of
     ComfyUI's cuBLAS tiles is a band of rows, as it is of ModelOpt's row-major grid, which can therefore be re-laid out
-    after this as well as before.
+    after this as well as before. A layer's activation scale and full-precision flag describe the whole layer, so every
+    part and the rebuilt adaLN carry them unchanged.
     """
     converted: dict[str, NVFP4Payload] = {}
     for path, payload in payloads.items():
@@ -254,6 +255,8 @@ def convert_flux3_nvfp4_payloads(payloads: Mapping[str, NVFP4Payload]) -> dict[s
                 weight_scale=grid.view(payload.weight_scale.dtype),
                 weight_scale_2=payload.weight_scale_2,
                 modelopt_layout=payload.modelopt_layout,
+                input_scale=payload.input_scale,
+                full_precision_matmul=payload.full_precision_matmul,
             )
         targets = flux3_native_module_to_diffusers(path)
         parts = split_nvfp4_rows(path, payload, len(targets)) if len(targets) > 1 else [payload]

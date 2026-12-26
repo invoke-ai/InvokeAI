@@ -73,9 +73,8 @@ las GPU NVIDIA más antiguas, AMD, Intel, Apple silicon, la CPU y Windows en ARM
 0.75–0.97× la velocidad de la precisión completa. No hay nada que activar.
 </MemoryOption>
 <MemoryOption id="already-quantized" title="Tu modelo ya está cuantizado">
-Los archivos GGUF, SDNQ y nvfp4 en todos los dispositivos, y NF4 en las GPU NVIDIA y AMD, se mantienen empaquetados en memoria y se desempaquetan
-capa por capa, así que no hay nada adicional que activar: FP8 Storage no se aplica a ellos. En una GPU, el modo Low-VRAM sigue
-transmitiéndolos si no caben.
+Los pesos GGUF, SDNQ y NVFP4 se mantienen empaquetados en todos los dispositivos, al igual que los pesos NF4 en GPU
+NVIDIA y AMD. De forma predeterminada, InvokeAI los desempaqueta capa por capa. El modo Low-VRAM sigue transfiriendo los pesos que no caben en la GPU.
 </MemoryOption>
 <MemoryOption id="quantized-build" title="Considera una versión más pequeña del modelo">
 Con un modelo de precisión completa en una GPU de 12GB o menos, o en Apple silicon o la CPU: un modelo de la clase de FLUX necesita mucha
@@ -116,7 +115,7 @@ VRAM y en la RAM.
 | fp8, fp8 escalado | 8 | Aproximadamente la mitad, con FP8 Storage (activado tras la instalación) | Sí | Desempaquetado por capa; más rápido con [FP8 Compute](/configuration/optimization/fp8-compute/) en RTX 40 y posteriores | Todos los dispositivos; desempaquetado a BF16 en la CPU y Apple silicon | Sí; con FP8 Compute solo mientras está completo en la VRAM |
 | MXFP8 | 8.25 | Tamaño completo: desempaquetado al cargar | Sí | Referencia | Todos los dispositivos | Sí |
 | int8 (`int8_convrot`) | 8 | Aproximadamente la mitad | Sí | 0.75–0.97×; 1.3–2× con [int8 Compute](/configuration/optimization/int8-compute/) en RTX 30 y posteriores | Todos los dispositivos | Sí |
-| nvfp4 | 4.5 | Aproximadamente el 28% | Sí | Desempaquetado por capa; sin cálculos en FP4 | Todos los dispositivos | Sí |
+| nvfp4 | 4.5 | Aproximadamente el 28% | Sí | Desempaquetado por capa por defecto. [NVFP4 nativo](/configuration/optimization/nvfp4-compute/) es opcional en sistemas compatibles. | Todos los dispositivos | Sí por defecto. Con cómputo nativo, mantén el mismo lote. |
 | GGUF | 4.5 (Q4_K) a 8.5 (Q8_0) | Aproximadamente el 28–53% | Sí | Desempaquetado por capa | Todos los dispositivos | Sí |
 | [SDNQ](/configuration/optimization/sdnq-quantization/) | 4–5, más la corrección SVD | Aproximadamente un tercio | Sí | Desempaquetado por capa | Todos los dispositivos | Sí |
 | NF4 (bitsandbytes) | 4, más las escalas por bloque | Aproximadamente el 28% | Sí, excepto DoRA | Desempaquetado por capa | GPU NVIDIA y AMD; no en macOS; sin probar en GPU Intel y la CPU | Sí |

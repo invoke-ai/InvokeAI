@@ -31,6 +31,7 @@ def _build_model() -> ExternalApiModelConfig:
 
 def _build_context(model_config: ExternalApiModelConfig, generated_image: Image.Image) -> MagicMock:
     context = MagicMock()
+    context._skip_invocation_cache = False
     context.models.get_config.return_value = model_config
     context.images.get_pil.return_value = generated_image
     context.images.save.return_value = SimpleNamespace(image_name="result.png")
@@ -140,4 +141,34 @@ def test_external_invocation_cache_is_scoped_to_the_queueing_user_in_multiuser()
 
     context._data.queue_item.user_id = "bob"
     run()
+    assert generate.call_count == 2
+
+
+def test_external_invocation_cache_uses_current_model_revision() -> None:
+    from invokeai.app.services.invocation_cache.invocation_cache_memory import MemoryInvocationCache
+
+    model_config = _build_model()
+    context = _build_context(model_config, Image.new("RGB", (16, 16), color="black"))
+    cache = MemoryInvocationCache(max_cache_size=5)
+    services = SimpleNamespace(
+        configuration=SimpleNamespace(node_cache_size=5, multiuser=False),
+        invocation_cache=cache,
+        intermediates=MagicMock(),
+        logger=MagicMock(),
+    )
+
+    def run() -> None:
+        OpenAIImageGenerationInvocation(
+            id="external_node", model=ModelIdentifierField.from_config(model_config), mode="txt2img", prompt="p"
+        ).invoke_internal(context, services)  # type: ignore[arg-type]
+
+    generate = context._services.external_generation.generate
+    run()
+    run()
+    assert generate.call_count == 1
+
+    cache.begin_update()
+    cache.end_update(changed=True)
+    run()
+
     assert generate.call_count == 2

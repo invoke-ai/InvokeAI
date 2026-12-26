@@ -178,13 +178,23 @@ class ModelRecordServiceBase(ABC):
     """Abstract base class for storage and retrieval of model configs."""
 
     @abstractmethod
-    def add_model(self, config: AnyModelConfig) -> AnyModelConfig:
+    def add_model(self, config: AnyModelConfig, *, require_unique_name: bool = False) -> AnyModelConfig:
         """
         Add a model to the database; the config's key becomes the record's key.
 
         :param config: Model configuration record.
+        :param require_unique_name: Reject a case-insensitive duplicate name when required by the caller.
 
         Raises DuplicateModelException when a model with the same path or key is installed.
+        """
+        pass
+
+    @abstractmethod
+    def assert_unique_name_for_registration(self, name: str) -> None:
+        """Raise DuplicateModelException when a trimmed, case-insensitive model name already exists.
+
+        This read-only check is for early feedback. A later add_model call must repeat it transactionally when name
+        uniqueness is required.
         """
         pass
 

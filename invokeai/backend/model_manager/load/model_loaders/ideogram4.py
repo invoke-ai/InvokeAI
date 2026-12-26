@@ -45,6 +45,7 @@ from invokeai.backend.model_manager.util.qwen3_vl import (
     drop_qwen3vl_visual_tower,
     drop_qwen3vl_visual_tower_keys,
 )
+from invokeai.backend.quantization.compute_report import packed_storage_line
 from invokeai.backend.quantization.fp8_scaled import (
     full_precision_hints_respected,
     load_safetensors_checkpoint,
@@ -378,8 +379,8 @@ class Ideogram4CheckpointModel(ModelLoader):
       the compute dtype only when neither does. Kept, the 8.6 GiB file is 8.7 GiB resident; folded,
       it is 17.3 GiB. The same trade every other single-file loader here makes;
     - ComfyUI ``int8_tensorwise`` + ``convrot`` (int8 weight + per-output-channel ``.weight_scale``),
-      kept in ``Int8ConvrotLinear`` and dequantized per forward, so the file's size is the resident
-      size with no setting to enable and no dependence on the device.
+      kept in ``Int8ConvrotLinear``, so the file's size is the resident size with no setting to enable and no
+      dependence on the device. Its layers decode per forward unless ``int8_compute`` is on and covers them.
 
     nvfp4 is refused at identification, not here.
     """
@@ -446,11 +447,18 @@ class Ideogram4CheckpointModel(ModelLoader):
         )
 
         if installed.int8_marked:
-            # `Int8ConvrotLinear` holds the stored codes and dequantizes per forward, so an 8.9 GiB file stays
-            # 8.9 GiB resident on every device. What it does not get is int8 *compute*.
+            # `Int8ConvrotLinear` holds the stored codes, so an 8.9 GiB file stays 8.9 GiB resident on every
+            # device. Whether its layers use int8 kernels or decode is `packed_compute_summary`'s to report.
             self._logger.info(
-                f"Ideogram 4: kept {len(installed.int8_layers)} layer(s) in int8 (int8_tensorwise checkpoint, "
-                "dequantized per forward)"
+                packed_storage_line(
+                    "Ideogram 4",
+                    "int8",
+                    kept=len(installed.int8_layers),
+                    marked=installed.int8_marked,
+                    dtype=model_dtype,
+                    details=("int8_tensorwise checkpoint",),
+                    decoded_reason="protected module paths",
+                )
             )
             return model
 

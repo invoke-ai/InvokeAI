@@ -10,6 +10,7 @@ from invokeai.backend.patches.layers.flux_control_lora_layer import FluxControlL
 from invokeai.backend.patches.layers.lora_layer import LoRALayer
 from invokeai.backend.quantization.fp8_scaled import (
     FP8_DTYPE,
+    dequantize_generated_fp8_weight,
     dequantize_weight,
     device_supports_fp8_matmul,
     is_fp8_matmul_enabled,
@@ -90,6 +91,36 @@ def autocast_linear_forward_sidecar_patches(
 
 
 class CustomLinear(torch.nn.Linear, CustomModuleMixin):
+    def _generated_fp8_weight_scale(self) -> torch.Tensor:
+        scale = self._buffers.get("weight_scale")
+        if (
+            scale is None
+            or scale.dtype is not torch.float32
+            or scale.numel() != 1
+            or "weight_scale" not in self._non_persistent_buffers_set
+        ):
+            raise RuntimeError("A generated scaled fp8 Linear must retain its non-persistent FP32 scalar scale.")
+        if getattr(self, "input_scale", None) is not None:
+            raise RuntimeError("A generated scaled fp8 Linear cannot have a calibrated input_scale.")
+        return scale
+
+    def _apply(self, fn, recurse=True):
+        if not getattr(self, "_fp8_generated", False):
+            return super()._apply(fn, recurse=recurse)
+
+        weight = self.weight.detach()
+        if weight.dtype is not FP8_DTYPE:
+            raise RuntimeError("A generated scaled fp8 Linear must retain its FP8 weight storage.")
+        scale = self._generated_fp8_weight_scale()
+
+        result = super()._apply(fn, recurse=recurse)
+        if self.weight.dtype is not FP8_DTYPE:
+            self.weight.data = weight.to(device=self.weight.device)
+        current_scale = self._buffers["weight_scale"]
+        if current_scale.dtype is not torch.float32:
+            self._buffers["weight_scale"] = scale.to(device=current_scale.device, dtype=torch.float32)
+        return result
+
     def _cast_tensor_for_input(self, tensor: torch.Tensor | None, input: torch.Tensor) -> torch.Tensor | None:
         tensor = cast_to_device(tensor, input.device)
         if (
@@ -105,7 +136,13 @@ class CustomLinear(torch.nn.Linear, CustomModuleMixin):
     def _cast_weight_bias_for_input(self, input: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor | None]:
         weight = cast_to_device(self.weight, input.device)
         assert weight is not None
-        if weight.dtype == FP8_DTYPE:
+        generated = getattr(self, "_fp8_generated", False)
+        if generated:
+            if weight.dtype is not FP8_DTYPE:
+                raise RuntimeError("A generated scaled fp8 Linear lost its FP8 weight storage.")
+            scale = cast_to_device(self._generated_fp8_weight_scale(), input.device)
+            weight = dequantize_generated_fp8_weight(weight, scale, input.dtype)
+        elif weight.dtype == FP8_DTYPE:
             # A scaled fp8 weight must never be cast with a plain `.to(dtype)`: that drops the
             # scale and yields a wrongly-scaled weight. `weight_scale` is None for fp8 weights that
             # carry no scale (e.g. produced by fp8_storage layerwise casting), where a plain cast
@@ -125,8 +162,8 @@ class CustomLinear(torch.nn.Linear, CustomModuleMixin):
         """Whether this forward may run on the fp8 tensor cores.
 
         Every condition is a hard requirement of `torch._scaled_mm` or an explicit instruction from
-        the checkpoint producer; failing any of them falls back to the dequantized path rather than
-        raising, because a mid-generation failure is far worse than losing the speedup.
+        the checkpoint producer. Device or shape misses fall back to dequantization. A broken
+        generated scale contract raises because its weight cannot be decoded safely.
         """
         if not is_fp8_matmul_enabled():
             return False
@@ -140,18 +177,28 @@ class CustomLinear(torch.nn.Linear, CustomModuleMixin):
         if self.in_features % 16 != 0 or self.out_features % 16 != 0:
             return False
         # Partial loading may leave the weight on the CPU; _scaled_mm needs both operands co-located.
-        return self.weight.device == input.device
+        if self.weight.device != input.device:
+            return False
+        if getattr(self, "_fp8_generated", False):
+            self._generated_fp8_weight_scale()
+        return True
 
     def _maybe_fp8_forward(self, input: torch.Tensor) -> torch.Tensor | None:
         """Run the fp8 matmul if this module and input allow it, else None so callers fall back."""
         if not self._can_use_fp8_matmul(input):
             return None
+        input_scale = cast_to_device(getattr(self, "input_scale", None), input.device)
         return scaled_mm_linear(
             input,
             self.weight,
             self._fp8_weight_scale(input.device),
             cast_to_device(self.bias, input.device),
-            input_scale=cast_to_device(getattr(self, "input_scale", None), input.device),
+            input_scale=input_scale,
+            input_scale_validated=(
+                getattr(self, "_fp8_input_scale_validated", False)
+                and input_scale is not None
+                and input_scale.dtype is torch.float32
+            ),
         )
 
     def _autocast_forward_with_patches(self, input: torch.Tensor) -> torch.Tensor:

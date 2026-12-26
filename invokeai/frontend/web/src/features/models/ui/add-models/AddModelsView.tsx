@@ -1,5 +1,5 @@
 /* eslint-disable react-perf/jsx-no-jsx-as-prop, react-perf/jsx-no-new-array-as-prop, react-perf/jsx-no-new-function-as-prop, react-perf/jsx-no-new-object-as-prop */
-import type { ModelRecordChanges, StarterModel } from '@features/models/core/types';
+import type { ModelRecordChanges, StarterModel, WeightStorage } from '@features/models/core/types';
 import type { ElementType } from 'react';
 
 import { Box, Flex, HStack, Icon, Input, InputGroup, Spinner, Stack, Text } from '@chakra-ui/react';
@@ -17,6 +17,12 @@ import {
   ensureExternalProvidersLoaded,
   useExternalProvidersSelector,
 } from '@features/models/data/externalProvidersStore';
+import {
+  ensureFp8StorageSupportLoaded,
+  getInstallWeightStorageOptions,
+  getWeightStorageOptions,
+  useFp8StorageSupportSelector,
+} from '@features/models/data/fp8StorageSupportStore';
 import { useModelsSelector } from '@features/models/data/modelsStore';
 import { ensureStartersLoaded, useStartersSelector } from '@features/models/data/startersStore';
 import { useModelsUi } from '@features/models/ui/ModelsUiContext';
@@ -104,6 +110,10 @@ export const AddModelsView = () => {
   // managed folder within it.
   const inplaceFor = (source: string) => inplace || isInModelsDir(source, modelsDir);
   const [fp8Storage, setFp8Storage] = useState(false);
+  const [weightStorage, setWeightStorage] = useState<WeightStorage | undefined>();
+  const [storageBySource, setStorageBySource] = useState<Record<string, WeightStorage | undefined>>({});
+  const storageSupport = useFp8StorageSupportSelector((snapshot) => snapshot);
+  const weightStorageOptions = getInstallWeightStorageOptions(storageSupport);
   const { isBusy: isPulling, run: runPull } = useScopedAction();
   const { isBusy: isScanning, run: runScan } = useScopedAction();
   const scanAbortRef = useRef<AbortController | null>(null);
@@ -127,6 +137,7 @@ export const AddModelsView = () => {
   });
 
   useMountEffect(() => {
+    void ensureFp8StorageSupportLoaded();
     // One-shot: a type seed only ever fills the view it was opened with.
     clearAddModelsTypeSeed();
     ensureStartersLoaded();
@@ -151,7 +162,23 @@ export const AddModelsView = () => {
   const kind = useMemo(() => classifySource(trimmed), [trimmed]);
   const searchIcon = (kind.labelKey ? SOURCE_KIND_ICONS[kind.labelKey] : undefined) ?? SearchIcon;
   const token = accessToken.trim() === '' ? undefined : accessToken.trim();
-  const installConfig = fp8Storage ? FP8_STORAGE_INSTALL_CONFIG : undefined;
+  const installConfig: ModelRecordChanges | undefined = weightStorage
+    ? { default_settings: { weight_storage: weightStorage } }
+    : fp8Storage
+      ? FP8_STORAGE_INSTALL_CONFIG
+      : undefined;
+  const setLegacyFp8Storage = (enabled: boolean) => {
+    setFp8Storage(enabled);
+    if (enabled) {
+      setWeightStorage(undefined);
+    }
+  };
+  const setModernWeightStorage = (selection: WeightStorage | undefined) => {
+    setWeightStorage(selection);
+    if (selection !== undefined) {
+      setFp8Storage(false);
+    }
+  };
   // Folders scan; files, URLs, and repos install. Access tokens apply only to URLs.
   const canScan = kind.localKind === 'folder';
   const canPull = kind.isInstallable && !canScan;
@@ -221,11 +248,15 @@ export const AddModelsView = () => {
     focusIfUnclaimed(starterFilterMenuRef.current);
   };
 
-  const installStarter = async (model: StarterModel) => {
+  const installStarter = async (model: StarterModel, selectedStorage?: WeightStorage) => {
     const owner = captureAccountScope();
-    const queued = await installMany(
-      getStarterModelInstallSources(model, { dependencySourcesToSkip: selectedBundleSources })
+    const sources = getStarterModelInstallSources(model, { dependencySourcesToSkip: selectedBundleSources }).map(
+      (entry) =>
+        selectedStorage !== undefined && entry.source === model.source
+          ? { ...entry, config: { ...entry.config, default_settings: { weight_storage: selectedStorage } } }
+          : entry
     );
+    const queued = await installMany(sources);
 
     if (queued > 0 && isAccountScopeCurrent(owner)) {
       notify.success(
@@ -246,7 +277,33 @@ export const AddModelsView = () => {
     setInstallingBundle(bundle.name);
 
     try {
-      const queued = await installMany(getStarterBundleInstallSources(bundle));
+      const modelBySource = new Map(bundle.models.map((model) => [model.source, model]));
+      const sources = getStarterBundleInstallSources(bundle).map((entry) => {
+        const model = modelBySource.get(entry.source);
+        const selection = storageBySource[entry.source];
+
+        if (model?.type !== 'main' || selection === undefined) {
+          return entry;
+        }
+
+        const options = getWeightStorageOptions(storageSupport, {
+          ...model,
+          format: model.format ?? 'checkpoint',
+        });
+
+        if (selection === 'fp8' || !options?.includes('dense') || !options.includes(selection)) {
+          return entry;
+        }
+
+        return {
+          ...entry,
+          config: {
+            ...entry.config,
+            default_settings: { ...entry.config.default_settings, weight_storage: selection },
+          },
+        };
+      });
+      const queued = await installMany(sources);
 
       if (queued > 0 && isAccountScopeCurrent(owner)) {
         notify.success(
@@ -454,9 +511,12 @@ export const AddModelsView = () => {
             {canPull ? (
               <InstallOptions
                 fp8Storage={fp8Storage}
+                weightStorage={weightStorage}
+                weightStorageOptions={weightStorageOptions}
+                onSetWeightStorage={setModernWeightStorage}
                 inplace={kind.localKind === 'file' ? inplace : undefined}
                 inplaceLocked={kind.localKind === 'file' && isInModelsDir(trimmed, modelsDir)}
-                onSetFp8Storage={setFp8Storage}
+                onSetFp8Storage={setLegacyFp8Storage}
                 onSetInplace={setInplace}
               />
             ) : null}
@@ -517,6 +577,9 @@ export const AddModelsView = () => {
             {hfLookup ? (
               <HuggingFaceFiles
                 fp8Storage={fp8Storage}
+                weightStorage={weightStorage}
+                weightStorageOptions={weightStorageOptions}
+                onSetWeightStorage={setModernWeightStorage}
                 lookup={hfLookup}
                 pendingSources={pendingSources}
                 onClear={() => updateModelsUi({ hfLookup: null })}
@@ -526,13 +589,16 @@ export const AddModelsView = () => {
                     urls.map((url) => ({ accessToken: token, config: installConfig, source: url }))
                   )
                 }
-                onSetFp8Storage={setFp8Storage}
+                onSetFp8Storage={setLegacyFp8Storage}
               />
             ) : null}
 
             {scan ? (
               <ScanResults
                 fp8Storage={fp8Storage}
+                weightStorage={weightStorage}
+                weightStorageOptions={weightStorageOptions}
+                onSetWeightStorage={setModernWeightStorage}
                 inplace={inplace}
                 // Results carry resolved paths, so a symlinked spelling of the folder still locks.
                 inplaceLocked={
@@ -547,7 +613,7 @@ export const AddModelsView = () => {
                     paths.map((path) => ({ config: installConfig, inplace: inplaceFor(path), source: path }))
                   )
                 }
-                onSetFp8Storage={setFp8Storage}
+                onSetFp8Storage={setLegacyFp8Storage}
                 onSetInplace={setInplace}
               />
             ) : null}
@@ -561,9 +627,11 @@ export const AddModelsView = () => {
                 pendingSources={pendingSources}
                 response={response}
                 selectedBundleSources={selectedBundleSources}
+                storageBySource={storageBySource}
+                setStorageBySource={setStorageBySource}
                 status={status}
                 onConfigureExternalProvider={openExternalProviderKeys}
-                onInstall={(model) => void installStarter(model)}
+                onInstall={(model, selectedStorage) => void installStarter(model, selectedStorage)}
               />
             ) : null}
           </Stack>

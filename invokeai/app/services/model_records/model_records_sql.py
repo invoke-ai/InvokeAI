@@ -49,7 +49,11 @@ from invokeai.app.services.shared.database.queries import Queries
 from invokeai.app.services.shared.database.queries.models import MAX_KEY_LENGTH, MAX_PATH_LENGTH
 from invokeai.app.services.shared.pagination import SQLiteDirection
 from invokeai.backend.model_manager.configs.base import Checkpoint_Config_Base, Config_Base
-from invokeai.backend.model_manager.configs.default_settings import MainModelDefaultSettings
+from invokeai.backend.model_manager.configs.default_settings import (
+    LEGACY_FP8_SWITCH_CHOICES,
+    MainModelDefaultSettings,
+    resolve_weight_storage,
+)
 from invokeai.backend.model_manager.configs.factory import (
     SINGLE_FILE_MODEL_SUFFIXES,
     AnyModelConfig,
@@ -105,26 +109,71 @@ def _check_path_length(path: str) -> None:
 def _changed_value(changes: ModelRecordChanges, field_name: str, record: AnyModelConfig) -> object:
     """The value `changes` sets for `field_name`.
 
-    Main-model default settings that do not mention `components` leave the stored ones alone: a client that predates
-    the field posts the whole settings object back and would otherwise erase them. An explicit `null` or empty map
-    still clears them.
+    Omitted nested fields leave the stored values alone, so a client that cannot see a choice never clobbers it. A
+    legacy FP8 switch updates the selector only when its effective storage choice changes.
     """
     value = getattr(changes, field_name)
     stored = getattr(record, field_name, None)
-    if (
-        field_name == "default_settings"
-        and isinstance(value, MainModelDefaultSettings)
-        and isinstance(stored, MainModelDefaultSettings)
-        and "components" not in value.model_fields_set
-    ):
-        return value.model_copy(update={"components": stored.components})
+    if field_name == "default_settings" and isinstance(value, MainModelDefaultSettings):
+        if not isinstance(stored, MainModelDefaultSettings):
+            stored = MainModelDefaultSettings()
+
+        fields = value.model_fields_set
+        updates = {
+            field: getattr(stored, field) for field in MainModelDefaultSettings.model_fields if field not in fields
+        }
+
+        if "weight_storage" in fields:
+            choice = value.weight_storage
+            updates["weight_storage"] = choice
+            updates["fp8_storage"] = True if choice == "fp8" else None
+        elif "fp8_storage" in fields:
+            current = resolve_weight_storage(stored)
+            if value.fp8_storage is True:
+                if current not in LEGACY_FP8_SWITCH_CHOICES:
+                    # Let the old switch express legacy FP8 when no selector was sent.
+                    updates.update(weight_storage=None, fp8_storage=True)
+                else:
+                    updates["fp8_storage"] = True if current == "fp8" else None
+            elif current in LEGACY_FP8_SWITCH_CHOICES:
+                updates.update(weight_storage="default", fp8_storage=None)
+            else:
+                updates["fp8_storage"] = None
+
+        return value.model_copy(update=updates) if updates else value
     return value
+
+
+def _storage_state(record: AnyModelConfig) -> tuple[str, tuple[str, ...]]:
+    """The record's storage choice and the choices its class and contents offer."""
+    from invokeai.backend.model_manager.load.fp8_capability import weight_storage_options_for_config
+
+    return resolve_weight_storage(getattr(record, "default_settings", None)), weight_storage_options_for_config(record)
+
+
+def _validate_new_weight_storage(record: AnyModelConfig, previous: tuple[str, tuple[str, ...]]) -> None:
+    """Refuse a choice the updated record does not offer.
+
+    The choice is checked when it changed or when the record's options changed, so a class change cannot carry a
+    converted choice into a class that cannot honour it. An unrelated edit of a record whose stored choice is no longer
+    offered stays allowed. The decision follows the updated record, not the request shape: a record whose choice is the
+    legacy FP8 switch (`fp8` without a stored `weight_storage`) is checked against its loader's FP8 verdict, any other
+    choice against the record's options.
+    """
+    if _storage_state(record) == previous:
+        return
+
+    from invokeai.backend.model_manager.load.fp8_capability import weight_storage_refusal
+
+    if (reason := weight_storage_refusal(record)) is not None:
+        raise ValueError(reason)
 
 
 def _stored_json(config: AnyModelConfig) -> str:
     """The JSON a record is stored as. Empty roles are left out: a config with `extra="forbid"` would make an older
-    build, which has no `roles` field, drop the record."""
-    return config.model_dump_json(exclude=None if config.roles else {"roles"})
+    build, which has no `roles` field, drop the record. The response-only `weight_storage_options` is never stored."""
+    excluded = {"weight_storage_options"} if config.roles else {"roles", "weight_storage_options"}
+    return config.model_dump_json(exclude=excluded)
 
 
 def _parse(config: str) -> AnyModelConfig:
@@ -139,11 +188,17 @@ class ModelRecordServiceSQL(ModelRecordServiceBase):
         self._queries = database.queries
         self._logger = logger
 
-    def add_model(self, config: AnyModelConfig) -> AnyModelConfig:
+    def assert_unique_name_for_registration(self, name: str) -> None:
+        """Raise DuplicateModelException when another model already uses this normalized name."""
+        if self._queries.models.has_conflicting_name(name):
+            raise DuplicateModelException(f"A model with name '{name}' is already installed")
+
+    def add_model(self, config: AnyModelConfig, *, require_unique_name: bool = False) -> AnyModelConfig:
         """
         Add a model to the database.
 
         :param config: Model configuration record; its key becomes the record's key.
+        :param require_unique_name: Reject another model with the same trimmed, case-insensitive name.
 
         Raises DuplicateModelException when a model with the same path or key is installed, and ValueError when
         its key or path is longer than a record holds.
@@ -153,7 +208,17 @@ class ModelRecordServiceSQL(ModelRecordServiceBase):
         _check_path_length(config.path)
         stored = _stored_json(config)
         try:
-            self._queries.models.insert(config.key, stored)
+            if require_unique_name:
+
+                def insert_and_check_name(q: Queries) -> None:
+                    # The insert makes competing same-name registrations contend in the locking current read below.
+                    q.models.insert(config.key, stored)
+                    if q.models.has_conflicting_name_for_registration(config.key, config.name):
+                        raise DuplicateModelException(f"A model with name '{config.name}' is already installed")
+
+                self._queries.run(insert_and_check_name)
+            else:
+                self._queries.models.insert(config.key, stored)
         except UniqueViolation as error:
             if self._queries.models.at_path(str(config.path)):
                 raise DuplicateModelException(f"A model with path '{config.path}' is already installed") from error
@@ -183,6 +248,7 @@ class ModelRecordServiceSQL(ModelRecordServiceBase):
             if stored is None:
                 raise UnknownModelException("model not found")
             record = _parse(stored)
+            previous = _storage_state(record)
 
             if allow_class_change:
                 # The changes may cause the model config class to change. To handle this, we need to construct the new
@@ -241,6 +307,8 @@ class ModelRecordServiceSQL(ModelRecordServiceBase):
                 # place. If the changes are invalid for the existing class, an exception will be raised by pydantic.
                 for field_name in changes.model_fields_set:
                     setattr(record, field_name, _changed_value(changes, field_name, record))
+
+            _validate_new_weight_storage(record, previous)
 
             # If we get this far, the updated model config is valid, so we can save it to the database.
             if "path" in changes.model_fields_set:

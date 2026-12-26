@@ -261,7 +261,7 @@ def estimate_flux3_denoise_working_memory(
             # SDPA, including to a forced `math` backend.
             via_diffusers_dispatch=True,
         ),
-        "dequant_transient_bytes": peak_dequant_transient_bytes(transformer, dtype),
+        "dequant_transient_bytes": peak_dequant_transient_bytes(transformer, dtype, include_streamed_weights=False),
         "fp8_cast_transient_bytes": peak_fp8_cast_transient_bytes(transformer, dtype),
         "lora_sidecar_bytes": _lora_sidecar_bytes(transformer, loras, model_format, tokens, batch_size, dtype),
     }

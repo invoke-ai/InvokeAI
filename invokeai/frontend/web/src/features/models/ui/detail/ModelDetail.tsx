@@ -1,5 +1,6 @@
 /* eslint-disable react-perf/jsx-no-jsx-as-prop, react-perf/jsx-no-new-array-as-prop, react-perf/jsx-no-new-function-as-prop, react-perf/jsx-no-new-object-as-prop */
 import type { ModelConfig } from '@features/models/core/types';
+import type { QuantizedCopyChoice, QuantizedCopyWeightStorage } from '@features/models/data/api';
 import type { ReactNode } from 'react';
 
 import { chakra, DataList, HStack, Icon, Menu, Portal, Separator, Stack, Text } from '@chakra-ui/react';
@@ -18,6 +19,8 @@ import {
   getUnrecordedModelFact,
 } from '@features/models/core/taxonomy';
 import { supportsWorkingMemoryCalibration } from '@features/models/core/workingMemory';
+import { getQuantizedCopyOptions, saveQuantizedCopy } from '@features/models/data/api';
+import { addInstallJob } from '@features/models/data/installsStore';
 import { useModelsSelector, type ModelsSnapshot } from '@features/models/data/modelsStore';
 import {
   discardModelDraft,
@@ -30,10 +33,18 @@ import { ModelActionMenuItems, type PendingModelAction } from '@features/models/
 import { useNotify } from '@features/models/ui/useModelsNotify';
 import { formatBytes } from '@platform/i18n/languages';
 import { useExitPresence } from '@platform/react/useExitRetainedValue';
+import { useMountEffect } from '@platform/react/useMountEffect';
+import { useScopedAction } from '@platform/react/useScopedAction';
+import {
+  assertAccountScopeCurrent,
+  captureAccountScope,
+  isAccountScopeCurrent,
+} from '@platform/state/accountLifecycle';
 import { areArraysEqual } from '@platform/state/selectors';
+import { ApiError, getApiErrorMessage } from '@platform/transport/http';
 import { Button, IconButton, MenuContent } from '@platform/ui';
 import { HuggingFaceIcon } from '@platform/ui/VendoredIcon';
-import { ExternalLinkIcon, MoreHorizontalIcon, PencilIcon } from 'lucide-react';
+import { CopyIcon, ExternalLinkIcon, MoreHorizontalIcon, PencilIcon } from 'lucide-react';
 import { memo, useCallback, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -46,6 +57,7 @@ import { ModelEditForm } from './ModelEditForm';
 import { ModelImageUpload } from './ModelImageUpload';
 import { ModelSettingsImportInput, ModelSettingsMenuItems } from './ModelSettingsMenuItems';
 import { RelatedModelsSection } from './RelatedModelsSection';
+import { SaveQuantizedCopyDialog } from './SaveQuantizedCopyDialog';
 import { MemoizedTriggerPhrasesEditor } from './TriggerPhrasesEditor';
 import { UnrecordedFactNotice } from './UnrecordedFactNotice';
 import { UpdatePathDialog } from './UpdatePathDialog';
@@ -85,6 +97,7 @@ type ModelIdentityModel = Pick<
   | 'source_urls'
   | 'type'
   | 'variant'
+  | 'weight_storage_options'
 >;
 
 const isIdentityEditorOpen = (draft: ModelDraft | undefined): boolean => draft?.identity !== undefined;
@@ -138,6 +151,7 @@ const selectModelIdentity = (snapshot: ModelsSnapshot, modelKey: string): ModelI
         source_urls: model.source_urls,
         type: model.type,
         variant: model.variant,
+        weight_storage_options: model.weight_storage_options,
       }
     : null;
 };
@@ -147,7 +161,8 @@ const selectDefaultSettingsModel = (snapshot: ModelsSnapshot, modelKey: string):
 
   // `base` and `format` are projected too: together with the type they are the loader key the backend answers the FP8
   // Storage question on, and all three parts change the answer. `variant` joins them for Generate's scheduler rules,
-  // which differ by variant within a base; `name` and `submodels` join them for its component rules.
+  // which differ by variant within a base; `name` and `submodels` join them for its component rules. The record's own
+  // `weight_storage_options` are the selector's choices.
   return model
     ? {
         base: model.base,
@@ -158,6 +173,7 @@ const selectDefaultSettingsModel = (snapshot: ModelsSnapshot, modelKey: string):
         submodels: model.submodels,
         type: model.type,
         variant: model.variant,
+        weight_storage_options: model.weight_storage_options,
       }
     : null;
 };
@@ -340,6 +356,7 @@ const ModelIdentitySection = memo(function ModelIdentitySection({
         </Stack>
         <ModelDetailActions
           isEditing={isEditing}
+          isMissing={isMissing}
           model={model}
           onRequestConfirm={onRequestConfirm}
           onToggleEditing={() =>
@@ -369,21 +386,204 @@ const ModelIdentitySection = memo(function ModelIdentitySection({
   );
 });
 
+/** Storage choices "Save quantized copy" can write; the record type forces a new schema value to be classified here. */
+const QUANTIZED_COPY_STORAGES: Readonly<Record<QuantizedCopyWeightStorage, true>> = {
+  fp8_invokeai: true,
+  int8: true,
+  nvfp4: true,
+};
+const offersQuantizedCopy = (options: readonly string[] | null | undefined): boolean =>
+  Boolean(options?.some((option) => option in QUANTIZED_COPY_STORAGES));
+
 const ModelDetailActions = ({
+  isMissing,
   isEditing,
   model,
   onRequestConfirm,
   onToggleEditing,
 }: {
+  isMissing: boolean;
   isEditing: boolean;
   model: ModelIdentityModel;
   onRequestConfirm: RequestModelActionConfirm;
   onToggleEditing: () => void;
 }) => {
   const { t } = useTranslation();
+  const notify = useNotify();
+  const { canManageModels } = useModelsUi();
   const [isActionBusy, setIsActionBusy] = useState(false);
   const [isImportBusy, setIsImportBusy] = useState(false);
+  const [isCopyDialogOpen, setIsCopyDialogOpen] = useState(false);
+  const [copyDialogValidationToken, setCopyDialogValidationToken] = useState(0);
+  const [copyOptions, setCopyOptions] = useState<readonly QuantizedCopyChoice[] | null>(null);
+  const [copyOptionsError, setCopyOptionsError] = useState<string | null>(null);
+  const [copyError, setCopyError] = useState<string | null>(null);
+  const [copyName, setCopyName] = useState('');
+  const [copyStorage, setCopyStorage] = useState<QuantizedCopyWeightStorage | null>(null);
+  const [isLoadingCopyOptions, setIsLoadingCopyOptions] = useState(false);
+  const [isSavingCopy, setIsSavingCopy] = useState(false);
+  const [isCopyPostUncertain, setIsCopyPostUncertain] = useState(false);
+  const isCopyPostUncertainRef = useRef(false);
+  const copyDialogOpenRef = useRef(false);
+  const copyDialogActiveRef = useRef(true);
+  const { isBusy: isCopyActionBusy, run: runCopyAction } = useScopedAction();
   const importInputRef = useRef<HTMLInputElement>(null);
+  const actionsTriggerRef = useRef<HTMLButtonElement>(null);
+  const optionsControllerRef = useRef<AbortController | null>(null);
+  const optionsRequestGenerationRef = useRef(0);
+  const copyPostStartedRef = useRef(false);
+  const canSaveQuantizedCopy =
+    canManageModels && !isMissing && model.type === 'main' && offersQuantizedCopy(model.weight_storage_options);
+
+  const invalidateCopyOptions = useCallback(() => {
+    optionsRequestGenerationRef.current += 1;
+    optionsControllerRef.current?.abort();
+    optionsControllerRef.current = null;
+  }, []);
+
+  const closeCopyDialog = useCallback(() => {
+    copyDialogOpenRef.current = false;
+    invalidateCopyOptions();
+    setIsLoadingCopyOptions(false);
+    setIsSavingCopy(false);
+    setIsCopyDialogOpen(false);
+  }, [invalidateCopyOptions]);
+  const updateCopyPostUncertainty = useCallback((uncertain: boolean) => {
+    isCopyPostUncertainRef.current = uncertain;
+    setIsCopyPostUncertain(uncertain);
+  }, []);
+
+  useMountEffect(() => {
+    copyDialogActiveRef.current = true;
+    return () => {
+      copyDialogActiveRef.current = false;
+    };
+  });
+
+  const loadCopyOptions = useCallback(() => {
+    optionsControllerRef.current?.abort();
+    const controller = new AbortController();
+    const requestGeneration = optionsRequestGenerationRef.current + 1;
+    optionsRequestGenerationRef.current = requestGeneration;
+    optionsControllerRef.current = controller;
+    const owner = captureAccountScope();
+
+    setCopyOptions(null);
+    setCopyStorage(null);
+    setCopyOptionsError(null);
+    setCopyError(null);
+    setIsLoadingCopyOptions(true);
+    const signal = AbortSignal.any([owner.signal, controller.signal]);
+
+    void getQuantizedCopyOptions(model.key, signal)
+      .then((response) => {
+        if (
+          requestGeneration !== optionsRequestGenerationRef.current ||
+          controller.signal.aborted ||
+          !isAccountScopeCurrent(owner)
+        ) {
+          return;
+        }
+
+        assertAccountScopeCurrent(owner);
+        setCopyOptions(response.choices);
+        setCopyStorage(response.choices.find((choice) => choice.available)?.weight_storage ?? null);
+      })
+      .catch((error: unknown) => {
+        if (
+          requestGeneration === optionsRequestGenerationRef.current &&
+          !controller.signal.aborted &&
+          isAccountScopeCurrent(owner)
+        ) {
+          setCopyOptionsError(getApiErrorMessage(error, t('common.unknownError')));
+        }
+      })
+      .finally(() => {
+        if (requestGeneration === optionsRequestGenerationRef.current) {
+          optionsControllerRef.current = null;
+          setIsLoadingCopyOptions(false);
+        }
+      });
+  }, [model.key, t]);
+
+  const openQuantizedCopy = useCallback(() => {
+    copyDialogOpenRef.current = true;
+    setCopyDialogValidationToken((current) => current + 1);
+    setIsCopyDialogOpen(true);
+    if (!isCopyActionBusy && !isCopyPostUncertain) {
+      setCopyName('');
+      setCopyStorage(null);
+      setCopyError(null);
+      setCopyOptionsError(null);
+      void loadCopyOptions();
+    }
+  }, [isCopyActionBusy, isCopyPostUncertain, loadCopyOptions]);
+
+  const handleSaveQuantizedCopy = useCallback(() => {
+    const name = copyName.trim();
+
+    if (
+      isCopyActionBusy ||
+      copyPostStartedRef.current ||
+      isCopyPostUncertainRef.current ||
+      !name ||
+      !copyStorage ||
+      !copyOptions?.some((choice) => choice.available && choice.weight_storage === copyStorage)
+    ) {
+      return;
+    }
+
+    copyPostStartedRef.current = true;
+    setCopyError(null);
+    setIsSavingCopy(true);
+    void runCopyAction(
+      async (owner) => {
+        try {
+          const job = await saveQuantizedCopy(model.key, { name, weight_storage: copyStorage }, owner.signal);
+
+          assertAccountScopeCurrent(owner);
+          addInstallJob(job);
+          notify.success(t('models.quantizedCopyQueued'), name);
+          updateCopyPostUncertainty(false);
+          setCopyError(null);
+          setCopyName('');
+          setCopyStorage(null);
+          copyDialogOpenRef.current = false;
+          setIsCopyDialogOpen(false);
+        } finally {
+          copyPostStartedRef.current = false;
+          if (isAccountScopeCurrent(owner)) {
+            setIsSavingCopy(false);
+          }
+        }
+      },
+      (message, error) => {
+        setIsSavingCopy(false);
+        const isDefiniteRejection =
+          error instanceof ApiError && error.status < 500 && error.status !== 408 && error.status !== 429;
+        const displayMessage = isDefiniteRejection
+          ? message
+          : t('models.quantizedCopyRequestUncertain', { error: message });
+        setCopyError(displayMessage);
+        if (!copyDialogOpenRef.current || !copyDialogActiveRef.current) {
+          notify.error(t('models.saveQuantizedCopy'), displayMessage);
+        }
+        updateCopyPostUncertainty(!isDefiniteRejection);
+      }
+    );
+  }, [
+    copyName,
+    copyOptions,
+    copyStorage,
+    isCopyActionBusy,
+    model.key,
+    notify,
+    runCopyAction,
+    t,
+    updateCopyPostUncertainty,
+  ]);
+
+  const getCopyDialogFinalFocus = useCallback(() => actionsTriggerRef.current, []);
 
   return (
     <HStack flexShrink={0} gap="1" justify="flex-end" ms="auto" wrap="wrap">
@@ -403,6 +603,7 @@ const ModelDetailActions = ({
             aria-label={t('models.actions')}
             data-model-actions-trigger=""
             loading={isActionBusy || isImportBusy}
+            ref={actionsTriggerRef}
             variant="ghost"
           >
             <Icon as={MoreHorizontalIcon} boxSize="4" />
@@ -413,7 +614,15 @@ const ModelDetailActions = ({
             <MenuContent minW="12rem">
               <ModelActionMenuItems
                 extraItems={
-                  <ModelSettingsMenuItems modelKey={model.key} onImport={() => importInputRef.current?.click()} />
+                  <>
+                    {canSaveQuantizedCopy ? (
+                      <Menu.Item value="save-quantized-copy" onClick={openQuantizedCopy}>
+                        <Icon as={CopyIcon} boxSize="3.5" />
+                        <Menu.ItemText fontSize="md">{t('models.saveQuantizedCopy')}</Menu.ItemText>
+                      </Menu.Item>
+                    ) : null}
+                    <ModelSettingsMenuItems modelKey={model.key} onImport={() => importInputRef.current?.click()} />
+                  </>
                 }
                 model={model}
                 onBusyChange={setIsActionBusy}
@@ -424,6 +633,34 @@ const ModelDetailActions = ({
         </Portal>
       </Menu.Root>
       <ModelSettingsImportInput modelKey={model.key} ref={importInputRef} onBusyChange={setIsImportBusy} />
+      {canSaveQuantizedCopy ? (
+        <SaveQuantizedCopyDialog
+          error={copyOptions === null ? copyOptionsError : copyError}
+          isLoading={isLoadingCopyOptions}
+          isOpen={isCopyDialogOpen}
+          isPostPending={isCopyActionBusy}
+          isPostUncertain={isCopyPostUncertain}
+          isSaving={isSavingCopy}
+          name={copyName}
+          onClose={closeCopyDialog}
+          onNameChange={(value) => {
+            setCopyName(value);
+            setCopyError(null);
+            updateCopyPostUncertainty(false);
+          }}
+          onReloadOptions={loadCopyOptions}
+          onSave={handleSaveQuantizedCopy}
+          onStorageChange={(value) => {
+            setCopyStorage(value);
+            setCopyError(null);
+            updateCopyPostUncertainty(false);
+          }}
+          options={copyOptions}
+          storage={copyStorage}
+          finalFocusEl={getCopyDialogFinalFocus}
+          validationToken={copyDialogValidationToken}
+        />
+      ) : null}
     </HStack>
   );
 };

@@ -1,0 +1,75 @@
+---
+title: Cómputo NVFP4
+description: Ejecuta capas NVFP4 compatibles con multiplicación matricial FP4 nativa cuando haya hardware cualificado.
+lastUpdated: 2026-12-23
+sidebar:
+  order: 8
+---
+
+`nvfp4_compute` controla cómo se ejecutan los pesos NVFP4 ya instalados. De forma predeterminada es `false` y se usa
+la ejecución decodificada BF16 o FP16. Cámbialo a `true` en [`invokeai.yaml`](/configuration/invokeai-yaml/) para
+solicitar multiplicación matricial NVFP4 nativa en dispositivos que superen la cualificación de ejecución. El ajuste
+no convierte pesos densos ni cambia la elección de Weight Storage.
+
+```yaml
+nvfp4_compute: true
+```
+
+Para mantener los pesos NVFP4 empaquetados y calcular en BF16, deja `nvfp4_compute: false` y usa entradas BF16.
+InvokeAI decodifica cada capa para esa llamada y después libera los pesos temporales. Las entradas FP16 y FP32
+conservan su precisión. Para volver a este comportamiento tras probar el cómputo nativo, cambia el ajuste a `false`
+y reinicia InvokeAI. El cómputo nativo puede cambiar las imágenes con la misma semilla.
+
+## Requisitos para la ejecución nativa
+
+InvokeAI solo intenta la multiplicación nativa en inferencia BF16 con el flujo predeterminado de CUDA, una sola GPU
+visible y una de estas configuraciones exactas.
+
+| Sistema | GPU | PyTorch | CUDA | Controlador NVIDIA |
+| --- | --- | --- | --- | --- |
+| Linux aarch64 | NVIDIA GB10 | `2.14.1+cu130` | 13.0 | 580.178.04 |
+| Windows ARM64 | NVIDIA RTX Spark N1X | `2.14.0+cu134` | 13.4 | 621.47 |
+
+Si la configuración o la disposición no son compatibles o la validación supera el límite de memoria previsto,
+se decodifican los pesos. Las RTX de la serie 50 discretas, la RTX 4090 y los sistemas con varias GPU no están cualificados y usan pesos decodificados. La marca `full_precision_matrix_mult` del checkpoint siempre
+hace que se decodifiquen los pesos de esa capa, incluso con `fp8_compute_full_precision_hints: false`.
+
+La carga parcial mantiene el mismo cálculo nativo. InvokeAI transfiere los pesos empaquetados y las escalas desde la
+RAM según sea necesario y usa la misma escala de activación y los mismos grupos de filas que si los pesos ya estuvieran en la GPU.
+
+## Primer uso y gestión de fallos
+
+InvokeAI prueba una pequeña multiplicación en la GPU. Para cada combinación nueva de dimensiones, disposición y
+método de empaquetado, compara muestras del primer resultado real con un cálculo independiente. La validación y la
+compilación opcional de Triton pueden demorar la primera generación con un tamaño nuevo. Solo el mensaje en tiempo de ejecución `Native NVFP4 scaled_mm is active on <device>.`, que se registra una vez por dispositivo tras la primera llamada nativa correcta, confirma que se ejecutó código nativo. El informe de cómputo al cargar, por ejemplo `nvfp4_compute is on and cuda:0 passes the static NVFP4 checks: 440 of 448 packed layer(s) are eligible for native execution with bfloat16 activations once the first-use validation succeeds; 8 decode per forward (6 marked full_precision_matrix_mult, 2 over the validation workspace).`, solo cuenta capas aptas. Ni ese recuento ni una prueba de GPU satisfactoria por sí solos confirman la ejecución nativa ni una mejora de velocidad. Consulta [Leer el registro de carga](/configuration/optimization/fp8-storage/#reading-the-load-log).
+
+- Si la prueba de GPU falla temporalmente, InvokeAI espera a la siguiente carga del modelo para repetirla. Si las
+  dimensiones no son compatibles o el producto de las escalas es inseguro, decodifica los pesos solo para las entradas afectadas.
+- Si el empaquetador opcional de activaciones de Triton falla una comprobación, InvokeAI descarta el resultado
+  parcial y repite toda la capa con el empaquetador estándar de PyTorch.
+- Si la multiplicación nativa falla la validación o se produce un fallo recuperable conocido del backend, InvokeAI
+  avisa una vez (`Native NVFP4 scaled_mm disabled on <device> until restart.`), desactiva la multiplicación NVFP4 nativa en esa GPU hasta el reinicio y recalcula la capa con la
+  entrada original y los pesos decodificados. Los demás formatos siguen disponibles.
+- La falta de memoria, la cancelación, los datos no válidos, los fallos graves de GPU y los errores inesperados detienen la operación.
+
+## Resultados medidos
+
+Son ejecuciones individuales en el hardware indicado, no garantías para otros sistemas, modelos o ajustes. LTX-2.5 Dev, 512x320, nueve fotogramas, 30 pasos, solo eliminación de ruido:
+
+| Sistema | BF16 | NVFP4 nativo |
+| --- | --- | --- |
+| Linux aarch64, NVIDIA GB10 | 49,43 s | 56,92 s |
+| Windows ARM64, NVIDIA RTX Spark N1X | 54,51 s | 210,09 s |
+
+Los pesos empaquetados reducen el almacenamiento del transformer de 35,37 GiB a 10,57 GiB en ambos sistemas. Para este modelo, NVFP4 nativo fue más lento que BF16 en ambos. En Windows Spark es actualmente mucho más lento; la causa no está explicada y se está investigando. Mientras no se resuelva, deja `nvfp4_compute` desactivado allí: los pesos empaquetados siguen ahorrando memoria e InvokeAI los decodifica en cada pasada. Krea-2 Turbo con una copia NVFP4 guardada fue más rápido que BF16 en la GB10 en las [mediciones de Weight Storage](/configuration/optimization/fp8-storage/#measured-configurations). Faltan las comparaciones completas de Z-Image.
+
+## Escalas, adaptadores y lotes
+
+Para los pesos que convierte a NVFP4, InvokeAI calcula una escala de activación dinámica a partir del mayor valor
+absoluto de toda la entrada. Cambiar otra muestra del lote puede cambiar tu imagen. Los checkpoints compatibles
+pueden proporcionar una escala de calibración fija. Si falta o tiene el valor provisional `1.0`, se usa la escala dinámica.
+Los [metadatos del checkpoint](/users-guide/models/model-format-support/#main-models) no válidos o contradictorios impiden la carga.
+
+Una escala calibrada refleja las entradas de calibración del productor. Una LoRA u otro adaptador aplicado antes en el modelo puede cambiar las activaciones mientras la escala permanece fija. Esto puede aumentar el recorte y cambiar la calidad. La escala no se adapta al adaptador. Compara el mismo prompt y semilla con y sin cada adaptador, y evalúa el recorte de activaciones y la calidad de imagen. Los adaptadores se aplican con la precisión de cómputo y no se incluyen en los pesos empaquetados.
+
+Consulta [Weight Storage](/configuration/optimization/fp8-storage/) para ver las opciones de almacenamiento y los cargadores compatibles.

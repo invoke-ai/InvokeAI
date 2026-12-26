@@ -6,13 +6,19 @@ const api = vi.hoisted(() => ({ getFp8StorageSupport: vi.fn() }));
 
 vi.mock('./api', () => api);
 
-const row = (base: string, type: string, format: string, supported: boolean) => ({ base, format, supported, type });
+const row = (base: string, type: string, format: string, supported: boolean, weight_storage?: string[]) => ({
+  base,
+  format,
+  supported,
+  type,
+  ...(weight_storage ? { weight_storage } : {}),
+});
 
 const model = (base: string, type: string, format: string) =>
   ({ base, format, type }) as Pick<ModelConfig, 'base' | 'format' | 'type'>;
 
 const WAN_ROWS = [
-  row('wan', 'main', 'checkpoint', true),
+  row('wan', 'main', 'checkpoint', true, ['default', 'dense', 'nvfp4']),
   row('wan', 'main', 'gguf_quantized', false),
   row('flux', 'controlnet', 'checkpoint', false),
 ];
@@ -32,12 +38,18 @@ describe('fp8 storage support store', () => {
 
     expect(snapshot.status).toBe('loaded');
     expect(store.isFp8StorageSupported(snapshot, model('wan', 'main', 'checkpoint'))).toBe(true);
+    expect(store.getWeightStorageOptions(snapshot, model('wan', 'main', 'checkpoint'))).toEqual([
+      'default',
+      'dense',
+      'nvfp4',
+    ]);
+    expect(store.getInstallWeightStorageOptions(snapshot)).toEqual(['default', 'dense', 'nvfp4']);
     expect(store.isFp8StorageSupported(snapshot, model('wan', 'main', 'gguf_quantized'))).toBe(false);
     expect(store.isFp8StorageSupported(snapshot, model('flux', 'controlnet', 'checkpoint'))).toBe(false);
   });
 
   it('resolves a wildcard row the way the backend resolves a wildcard loader', async () => {
-    api.getFp8StorageSupport.mockResolvedValue([row('any', 't2i_adapter', 'diffusers', true)]);
+    api.getFp8StorageSupport.mockResolvedValue([row('any', 't2i_adapter', 'diffusers', true, ['default', 'fp8'])]);
     const store = await import('./fp8StorageSupportStore');
 
     await store.ensureFp8StorageSupportLoaded();
@@ -50,9 +62,26 @@ describe('fp8 storage support store', () => {
     expect(store.isFp8StorageSupported(snapshot, model('sd-1', 'main', 'diffusers'))).toBe(false);
   });
 
+  it('keeps legacy FP8 out of source-install selector choices', async () => {
+    api.getFp8StorageSupport.mockResolvedValue([
+      row('any', 'main', 'checkpoint', true, ['default', 'fp8']),
+      row('krea-2', 'main', 'checkpoint', true, ['default', 'dense', 'fp8_invokeai', 'fp8', 'nvfp4']),
+    ]);
+    const store = await import('./fp8StorageSupportStore');
+
+    await store.ensureFp8StorageSupportLoaded();
+
+    expect(store.getInstallWeightStorageOptions(store.getFp8StorageSupportSnapshot())).toEqual([
+      'default',
+      'dense',
+      'fp8_invokeai',
+      'nvfp4',
+    ]);
+  });
+
   it('prefers an exact row over the wildcard', async () => {
     api.getFp8StorageSupport.mockResolvedValue([
-      row('any', 't2i_adapter', 'diffusers', true),
+      row('any', 't2i_adapter', 'diffusers', true, ['default', 'fp8']),
       row('flux', 't2i_adapter', 'diffusers', false),
     ]);
     const store = await import('./fp8StorageSupportStore');
@@ -61,6 +90,10 @@ describe('fp8 storage support store', () => {
     const snapshot = store.getFp8StorageSupportSnapshot();
 
     expect(store.isFp8StorageSupported(snapshot, model('flux', 't2i_adapter', 'diffusers'))).toBe(false);
+    expect(store.getWeightStorageOptions(snapshot, model('sdxl', 't2i_adapter', 'diffusers'))).toEqual([
+      'default',
+      'fp8',
+    ]);
     expect(store.isFp8StorageSupported(snapshot, model('sd-1', 't2i_adapter', 'diffusers'))).toBe(true);
   });
 

@@ -1,3 +1,5 @@
+import type { ModelInstallJob } from '@features/models/core/types';
+
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const deferred = <T>(): { promise: Promise<T>; resolve: (value: T) => void } => {
@@ -28,6 +30,134 @@ beforeEach(() => {
 });
 
 describe('model install event interpretation', () => {
+  const completedCopy: ModelInstallJob = {
+    config_in: { name: 'Krea NVFP4' },
+    id: 0,
+    operation: 'quantized_copy',
+    progress: 1,
+    quantized_copy_weight_storage: 'nvfp4',
+    source: { path: '/models/krea.safetensors', type: 'local' },
+    stage: 'registering',
+    status: 'completed',
+  };
+
+  it('refreshes the catalog when a completed copy first arrives from the creation response', async () => {
+    const store = await import('./installsStore');
+    store.addInstallJob(completedCopy);
+
+    await vi.advanceTimersByTimeAsync(250);
+
+    expect(store.getInstallsSnapshot().jobs).toEqual([completedCopy]);
+    expect(dependencies.refreshModels).toHaveBeenCalledTimes(1);
+    expect(dependencies.refreshStartersIfLoaded).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps a completed copy and its status fence over a late pending creation response', async () => {
+    const stale = deferred<ModelInstallJob[]>();
+    dependencies.listModelInstalls.mockReset().mockReturnValueOnce(stale.promise);
+
+    const store = await import('./installsStore');
+    const refresh = store.refreshInstalls();
+    store.addInstallJob(completedCopy);
+    store.addInstallJob({ ...completedCopy, progress: 0, stage: 'waiting', status: 'waiting' });
+    stale.resolve([{ ...completedCopy, progress: 0, stage: 'waiting', status: 'waiting' }]);
+    await refresh;
+
+    expect(store.getInstallsSnapshot().jobs).toEqual([completedCopy]);
+  });
+
+  it('refreshes the catalog when a cancellation follow-up returns the completed copy', async () => {
+    const store = await import('./installsStore');
+    store.addInstallJob({ ...completedCopy, progress: 0.5, stage: 'verifying', status: 'running' });
+    store.replaceInstallJob(completedCopy);
+
+    await vi.advanceTimersByTimeAsync(250);
+
+    expect(store.getInstallsSnapshot().jobs).toEqual([completedCopy]);
+    expect(dependencies.refreshModels).toHaveBeenCalledTimes(1);
+    expect(dependencies.refreshStartersIfLoaded).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not refresh the catalog again for unchanged completed copy list results', async () => {
+    dependencies.listModelInstalls.mockReset().mockResolvedValue([completedCopy]);
+    const store = await import('./installsStore');
+
+    await store.refreshInstalls();
+    await vi.advanceTimersByTimeAsync(250);
+    expect(dependencies.refreshModels).toHaveBeenCalledTimes(1);
+
+    await store.refreshInstalls();
+    await vi.advanceTimersByTimeAsync(250);
+
+    expect(dependencies.refreshModels).toHaveBeenCalledTimes(1);
+  });
+
+  it('refreshes all pending quantized copies through one scoped queue timer and stops after completion', async () => {
+    const pendingCopy: ModelInstallJob = {
+      config_in: { name: 'Krea FP8' },
+      id: 0,
+      operation: 'quantized_copy',
+      progress: 0.4,
+      source: { path: '/models/krea.safetensors', type: 'local' },
+      stage: 'encoding',
+      status: 'running',
+    };
+    dependencies.listModelInstalls
+      .mockReset()
+      .mockResolvedValueOnce([pendingCopy])
+      .mockResolvedValueOnce([{ ...pendingCopy, progress: 1, stage: 'registering', status: 'completed' }]);
+
+    const store = await import('./installsStore');
+    store.addInstallJob(pendingCopy);
+
+    await vi.advanceTimersByTimeAsync(999);
+    expect(dependencies.listModelInstalls).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(dependencies.listModelInstalls).toHaveBeenCalledTimes(1);
+    expect(store.getInstallsSnapshot().jobs[0]).toMatchObject({ id: 0, progress: 0.4, stage: 'encoding' });
+
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(dependencies.listModelInstalls).toHaveBeenCalledTimes(2);
+    expect(store.getInstallsSnapshot().jobs[0]).toMatchObject({ id: 0, progress: 1, status: 'completed' });
+
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(dependencies.listModelInstalls).toHaveBeenCalledTimes(2);
+    expect(dependencies.refreshModels).toHaveBeenCalledTimes(1);
+  });
+
+  it('stops the copy refresh timer immediately when a copy is cancelled', async () => {
+    const store = await import('./installsStore');
+    store.addInstallJob({
+      id: 0,
+      operation: 'quantized_copy',
+      source: '/models/source.safetensors',
+      status: 'waiting',
+    });
+
+    store.projectInstallCancelled(0);
+    expect(store.getInstallsSnapshot().jobs[0]?.status).toBe('cancelled');
+
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(dependencies.listModelInstalls).not.toHaveBeenCalled();
+  });
+
+  it('cancels a pending copy refresh timer when the account scope is cleared', async () => {
+    const store = await import('./installsStore');
+    const { accountLifecycle } = await import('@platform/state/accountLifecycle');
+    store.addInstallJob({
+      id: 0,
+      operation: 'quantized_copy',
+      source: '/models/source.safetensors',
+      status: 'waiting',
+    });
+
+    accountLifecycle.invalidate();
+    await vi.advanceTimersByTimeAsync(2000);
+
+    expect(dependencies.listModelInstalls).not.toHaveBeenCalled();
+    expect(store.getInstallsSnapshot().jobs).toEqual([]);
+  });
+
   it("prunes a job's transient progress when it settles", async () => {
     const store = await import('./installsStore');
 

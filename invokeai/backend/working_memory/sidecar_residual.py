@@ -30,7 +30,9 @@ _RESIDUAL_BYTES_PER_ELEMENT: Final = torch.float32.itemsize
 
 def transient_bytes(module: torch.nn.Module, dtype: torch.dtype) -> int:
     """The dequantization and fp8 cast transients of one leaf layer's forward."""
-    return peak_dequant_transient_bytes(module, dtype) + peak_fp8_cast_transient_bytes(module, dtype)
+    return peak_dequant_transient_bytes(module, dtype, include_streamed_weights=False) + peak_fp8_cast_transient_bytes(
+        module, dtype
+    )
 
 
 def sidecar_residual_bytes(
@@ -46,7 +48,9 @@ def sidecar_residual_bytes(
     such a patch. For the largest layer such a patch targets: the layer's streamed copy (unless resident), its
     dequantization or fp8 cast transient, and its weight's elements at float32 plus the compute dtype. Once, since the
     layers run one after another. A packed nvfp4 weight counts half its logical elements, so the residual reads low
-    there; its dequantization transient covers that in practice. Layer keys start with `prefix` and are resolved as
+    there; its dequantization transient covers that gap for fp32 compute and, at bf16/fp16 compute, for layers up to
+    about 1024 rows — wider nvfp4 sidecar layers are not covered yet (the seam is measured at the DoRA working-memory
+    milestone). Layer keys start with `prefix` and are resolved as
     `LayerPatcher` resolves them. A caller can supply row counts for selected DoRA linears. On those modules,
     the dense sidecar workspace includes one sidecar output and uses the logical weight dimensions.
     """
@@ -69,7 +73,12 @@ def sidecar_residual_bytes(
         weight = getattr(module, "weight", None)
         if not isinstance(weight, torch.Tensor):
             continue
-        transient = transient_bytes(module, dtype)
+        # Weight-reading patches decode again after the base forward has released its native workspace.
+        transient = (
+            module.dequant_transient_bytes(dtype)
+            if isinstance(module, DequantizingLinear)
+            else transient_bytes(module, dtype)
+        )
         if weights_resident and not transient:
             # A resident dense layer is patched directly: its weight changes once, not per forward.
             continue

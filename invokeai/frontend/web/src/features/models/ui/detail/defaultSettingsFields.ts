@@ -1,12 +1,18 @@
-import type { AnyModelDefaultSettings, ModelConfig, ModelTaxonomyType } from '@features/models/core/types';
+import type {
+  AnyModelDefaultSettings,
+  KnownWeightStorage,
+  ModelConfig,
+  ModelTaxonomyType,
+} from '@features/models/core/types';
 import type { ModelSchedulerPolicy, SchedulerChoice } from '@features/models/ui/ModelsUiContext';
 import type { TFunction } from 'i18next';
 
 import { loraDefaultSettingsSchema, mainDefaultSettingsSchema } from '@features/models/core/schemas';
+import { isModernWeightStorage } from '@features/models/data/fp8StorageSupportStore';
 
 export type DefaultSettingsModel = Pick<
   ModelConfig,
-  'base' | 'default_settings' | 'format' | 'key' | 'name' | 'submodels' | 'type' | 'variant'
+  'base' | 'default_settings' | 'format' | 'key' | 'name' | 'submodels' | 'type' | 'variant' | 'weight_storage_options'
 >;
 
 const CONTROL_ADAPTER_TYPES = new Set(['controlnet', 't2i_adapter', 'control_lora']);
@@ -33,7 +39,7 @@ const PREPROCESSORS = [
 /** How the section renders a field's value; the component maps kind -> widget. */
 export type DefaultSettingsControl =
   | { kind: 'number'; max?: number; min?: number; step?: number }
-  | { kind: 'select'; options: readonly string[] }
+  | { kind: 'select'; options: readonly string[]; optionLabelKeys?: Readonly<Record<string, string>> }
   | { kind: 'combobox'; options: readonly SchedulerChoice[] }
   | {
       kind: 'model';
@@ -58,6 +64,8 @@ export interface FieldSpec {
   inheritLabelKey: string;
   /** The rules this row's choices come from are still loading or failed: it shows, disabled, without them. */
   pending?: 'loading' | 'unavailable';
+  helpTextKey?: string;
+  unsupportedSelection?: boolean;
 }
 
 /** Generate's rules for a main model's scheduler, or why they are not here yet. */
@@ -72,6 +80,45 @@ const FP8_STORAGE_FIELD: FieldSpec = {
   inheritLabelKey: 'models.defaultFieldInherited.fp8Storage',
   key: 'fp8_storage',
   labelKey: 'models.defaultFields.fp8Storage',
+};
+
+const WEIGHT_STORAGE_LABEL_KEYS: Readonly<Record<KnownWeightStorage, string>> = {
+  default: 'models.weightStorageOption.default',
+  dense: 'models.weightStorageOption.dense',
+  fp8: 'models.weightStorageOption.legacyFp8',
+  fp8_invokeai: 'models.weightStorageOption.fp8_invokeai',
+  int8: 'models.weightStorageOption.int8',
+  nvfp4: 'models.weightStorageOption.nvfp4',
+};
+
+const weightStorageField = (
+  base: ModelConfig['base'],
+  options: readonly string[] | null,
+  selected: string | null
+): FieldSpec => {
+  const allowed = new Set(['default', ...(options ?? [])]);
+  const values = new Set(['default', ...(options ?? []), ...(selected === null ? [] : [selected])]);
+
+  return {
+    control: { kind: 'select', optionLabelKeys: WEIGHT_STORAGE_LABEL_KEYS, options: [...values] },
+    defaultValue: 'default',
+    helpTextKey:
+      base === 'ltx-2' && options?.includes('nvfp4') ? 'models.ltx2WeightStorageHelp' : 'models.weightStorageHelp',
+    inheritLabelKey: 'models.defaultFieldInherited.weightStorage',
+    key: 'weight_storage',
+    labelKey: 'models.defaultFields.weightStorage',
+    unsupportedSelection: selected !== null && !allowed.has(selected) && !(selected === 'fp8' && options !== null),
+  };
+};
+
+const selectedWeightStorage = (model: Pick<ModelConfig, 'default_settings'>): string | null => {
+  const saved = model.default_settings;
+
+  if (typeof saved?.weight_storage === 'string') {
+    return saved.weight_storage;
+  }
+
+  return saved?.fp8_storage === true ? 'fp8' : null;
 };
 
 const VAE_FIELD: FieldSpec = {
@@ -198,27 +245,38 @@ const CONTROL_ADAPTER_FIELDS: FieldSpec[] = [
  * they fail the row shows disabled, so it neither jumps in later nor silently disappears.
  */
 export const getFieldsForModel = (
-  model: Pick<ModelConfig, 'default_settings' | 'type'>,
+  model: Pick<ModelConfig, 'base' | 'default_settings' | 'type'>,
   fp8StorageSupported: boolean,
-  schedulerRules: SchedulerFieldRules | null
+  schedulerRules: SchedulerFieldRules | null,
+  weightStorageOptions: readonly string[] | null = null
 ): FieldSpec[] => {
-  const fp8Fields = fp8StorageSupported ? [FP8_STORAGE_FIELD] : [];
+  const selected = selectedWeightStorage(model);
+  const hasSavedSelector = typeof model.default_settings?.weight_storage === 'string';
+  const hasModernStorage = weightStorageOptions?.some((option) => isModernWeightStorage(option));
+  const showWeightStorage = hasModernStorage || (hasSavedSelector && selected !== 'fp8');
 
   if (model.type === 'main') {
+    const storageFields = showWeightStorage
+      ? [weightStorageField(model.base, weightStorageOptions, selected)]
+      : fp8StorageSupported
+        ? [FP8_STORAGE_FIELD]
+        : selected !== null
+          ? [weightStorageField(model.base, weightStorageOptions, selected)]
+          : [];
     const storedScheduler = model.default_settings?.scheduler ?? null;
     const schedulerFields =
       schedulerRules &&
       (typeof schedulerRules === 'string' || schedulerRules.appliesToGraph || storedScheduler !== null)
         ? [getSchedulerField(schedulerRules, storedScheduler)]
         : [];
-    return [VAE_FIELD, ...schedulerFields, ...MAIN_FIELDS, ...fp8Fields];
+    return [VAE_FIELD, ...schedulerFields, ...MAIN_FIELDS, ...storageFields];
   }
 
   if (model.type === 'lora') {
     return LORA_FIELDS;
   }
 
-  return [...CONTROL_ADAPTER_FIELDS, ...fp8Fields];
+  return [...CONTROL_ADAPTER_FIELDS, ...(fp8StorageSupported ? [FP8_STORAGE_FIELD] : [])];
 };
 
 export const validateDefaults = (

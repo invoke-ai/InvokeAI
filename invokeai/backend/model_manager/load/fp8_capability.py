@@ -28,18 +28,26 @@ and is deliberately the last thing `_should_use_fp8` asks, so the probe never ru
 install thread. It is an environment fact rather than a fact about the model, and folding it in would
 put a device probe behind an HTTP handler.
 
-**Not here: `fp8_compute`.** Keeping a checkpoint's weights packed for `_scaled_mm` is a second axis,
-and nothing offers it as a control -- `should_keep_fp8_weights` reads the device. A served field
-nobody reads is a contract nobody checks, so it is left until something asks.
+**Not here: the compute switches.** Weight Storage is chosen per model and decides what a loader installs.
+`fp8_compute`, `int8_compute` and `nvfp4_compute` are global and default off. They let layers that are already
+packed run natively where the device and layer qualify, and never convert dense weights. Loaders with the Weight
+Storage selector keep published scaled FP8 by the model's storage choice whatever `fp8_compute` says; loaders
+without it still let `fp8_compute` (through `should_keep_fp8_weights`) decide whether published FP8 stays packed.
+`fp8_compute_full_precision_hints` (default on) affects FP8 only. A served field nobody reads is a contract nobody
+checks, so none of this is offered through the storage verdict.
 """
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+from functools import cache
 from types import MappingProxyType
 from typing import TypeAlias
 
 from pydantic import BaseModel, Field
 
+from invokeai.backend.model_manager.configs.default_settings import WEIGHT_STORAGE, resolve_weight_storage
+from invokeai.backend.model_manager.configs.factory import AnyModelConfig
+from invokeai.backend.model_manager.configs.main import Main_Config_Base
 from invokeai.backend.model_manager.taxonomy import (
     QUANTIZED_MODEL_FORMATS,
     BaseModelType,
@@ -115,6 +123,11 @@ class Fp8StorageSupport(BaseModel):
     type: ModelType
     format: ModelFormat
     supported: bool = Field(description="Whether FP8 Storage changes anything for a model of this kind.")
+    weight_storage: tuple[WEIGHT_STORAGE, ...] | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="Storage actions selectable by a versioned client.",
+    )
 
 
 _declared: dict[tuple[BaseModelType, ModelType, ModelFormat], Fp8StorageDeclaration] = {}
@@ -210,7 +223,65 @@ def fp8_storage_verdict(base: BaseModelType, type: ModelType, format: ModelForma
     )
 
 
-def fp8_storage_support() -> list[Fp8StorageSupport]:
+@cache
+def _declared_weight_storage_options() -> Mapping[
+    tuple[BaseModelType, ModelType, ModelFormat], tuple[WEIGHT_STORAGE, ...]
+]:
+    """The choices main config classes declare, by the loader key their instances are served under."""
+    declared: dict[tuple[BaseModelType, ModelType, ModelFormat], tuple[WEIGHT_STORAGE, ...]] = {}
+    pending = list(Main_Config_Base.__subclasses__())
+    while pending:
+        config_class = pending.pop()
+        pending.extend(config_class.__subclasses__())
+        options = config_class.WEIGHT_STORAGE_OPTIONS
+        if options is not None:
+            fields = config_class.model_fields
+            declared[(fields["base"].default, fields["type"].default, fields["format"].default)] = options
+    return MappingProxyType(declared)
+
+
+def weight_storage_options(base: BaseModelType, type: ModelType, format: ModelFormat) -> tuple[WEIGHT_STORAGE, ...]:
+    """The storage choices of the config class served under a loader key.
+
+    A class declares them as `WEIGHT_STORAGE_OPTIONS`. Without a declaration the key offers `fp8` where the loader
+    registered FP8 Storage support and nothing else. This is what a client reads for a model that is not yet
+    identified; `weight_storage_options_for_config` narrows it once a record exists.
+    """
+    declared = _declared_weight_storage_options().get((base, type, format))
+    if declared is not None:
+        return declared
+    if fp8_storage_verdict(base, type, format).supported:
+        return ("default", "fp8")
+    return ("default",)
+
+
+def weight_storage_options_for_config(config: AnyModelConfig) -> tuple[WEIGHT_STORAGE, ...]:
+    """The class choices narrowed by what identification found in this record."""
+    choices = weight_storage_options(config.base, config.type, config.format)
+    if isinstance(config, Main_Config_Base):
+        return config.narrow_weight_storage_options(choices)
+    return choices
+
+
+def weight_storage_refusal(config: AnyModelConfig) -> str | None:
+    """Why this record cannot honour its stored storage choice, or None when it can.
+
+    A resolved `fp8` without a stored `weight_storage` is the legacy switch: it is refused only when its loader has no
+    FP8 Storage support. Every other choice must be among the record's options.
+    """
+    default_settings = getattr(config, "default_settings", None)
+    choice = resolve_weight_storage(default_settings)
+    where = f"{config.base.value}/{config.type.value}/{config.format.value}"
+    if choice == "fp8" and getattr(default_settings, "weight_storage", None) is None:
+        verdict = fp8_storage_verdict(config.base, config.type, config.format)
+        return None if verdict.supported else f"FP8 Storage is unavailable for {where}. {verdict.reason}"
+    options = weight_storage_options_for_config(config)
+    if choice in options:
+        return None
+    return f"Weight storage choice {choice!r} is unavailable for {where}. Supported choices are: {', '.join(options)}."
+
+
+def fp8_storage_support(*, weight_storage_api: int = 0) -> list[Fp8StorageSupport]:
     """The table a client joins against its model records, sorted so the response is diffable.
 
     Only the three types that can carry the setting get a row; for anything else the answer is no
@@ -229,6 +300,11 @@ def fp8_storage_support() -> list[Fp8StorageSupport]:
             type=type,
             format=format,
             supported=fp8_storage_verdict(base, type, format).supported,
+            weight_storage=(
+                weight_storage_options(base, type, format)
+                if weight_storage_api == 2 and type is ModelType.Main
+                else None
+            ),
         )
         for (base, type, format) in _declared
         if type in FP8_STORAGE_MODEL_TYPES

@@ -35,7 +35,7 @@ license पढ़ें।
 | bf16 (Diffusers या single file) | ≈ 10.3 GiB   | reference quality                       |
 | int8 (starter model)        | ≈ 5.4 GiB        | हर GPU पर int8 ही रहता है                 |
 | fp8r (Black Forest Labs)    | ≈ 5.8 GiB        | FP8 Storage (इंस्टॉल के समय चालू होता है) या `fp8_compute` के साथ; वरना ≈ 10.3 GiB |
-| nvfp4 (starter model, या Black Forest Labs) | ≈ 4.9 GiB | 4-bit weights, हर step पर decode होते हैं |
+| nvfp4 (starter model, या Black Forest Labs) | ≈ 4.9 GiB | 4-bit weights, डिफ़ॉल्ट रूप से हर step पर decode होते हैं |
 | GGUF Q8_0 (starter model)   | ≈ 5.6 GiB        | bf16 के करीब                           |
 | GGUF Q4_K_M (starter model) | ≈ 3.1 GiB        | सबसे कम VRAM; बारीक detail, bf16 से अलग होती है |
 
@@ -113,7 +113,7 @@ Comfy-Org starter model को प्राथमिकता दें: InvokeA
 
 - **int8** अपने quantized layers को हर GPU पर int8 में रखता है और उन्हें हर step पर decode करता है। RTX 30-series या
   नए GPU पर, [int8 Compute](/configuration/optimization/int8-compute/) इसके बजाय उन्हें int8 में गुणा करता है।
-- **nvfp4**, 43 में से 33 transformer blocks को 4 bits में रखता है और उन्हें हर GPU पर, हर step पर decode करता है।
+- [**nvfp4**](/users-guide/models/model-format-support/#main-models), 43 में से 33 transformer blocks को 4 bits में रखता है और उन्हें डिफ़ॉल्ट रूप से हर GPU पर हर step पर decode करता है।
 - **fp8r**, प्रति row एक scale के साथ fp8 weights स्टोर करता है। [FP8 Storage](/configuration/optimization/fp8-storage/) के साथ, जिसे
   इसे इंस्टॉल करना चालू कर देता है, या `fp8_compute` के साथ, weights fp8 ही रहते हैं; वरना model लोड होते समय वे bf16 में
   फैला दिए जाते हैं।

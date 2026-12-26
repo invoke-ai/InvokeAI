@@ -205,7 +205,10 @@ def test_one_reservation_counts_the_nvfp4_layers_as_they_are_held(loaded) -> Non
     # Packed mmap payloads are installed zero-copy, so they belong to the retained reservation but not to incremental
     # host demand. The dense path's decode/cast peak is therefore below the final reservation as well.
     if loaded.neighbour == "dense":
-        decoded_peak = 128 * 64 * (2 + COMPUTE_DTYPE.itemsize) + (128 * 64 // 16) * COMPUTE_DTYPE.itemsize
+        # The decoded weight, the FP32 block-scale grid (four bytes per 16-element block), and the decode's
+        # one-chunk scratch: int32 byte index (two per element) beside FP32 E2M1 values (four per element).
+        # The layer is one 128-row chunk, so the scratch covers the whole layer.
+        decoded_peak = 128 * 64 * COMPUTE_DTYPE.itemsize + (128 * 64 // 16) * 4 + 128 * 64 * (2 + 4)
         assert call.kwargs["host_bytes_needed"] == dense + neighbour + decoded_peak
     else:
         assert 0 < call.kwargs["host_bytes_needed"] < call.args[0]

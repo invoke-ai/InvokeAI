@@ -1,7 +1,7 @@
 """Installed models: each one's config, a JSON document whose members the other columns are generated from."""
 
 import functools
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from typing import Any, Optional
 
 from sqlalchemy import ColumnElement, Connection, Select, bindparam, delete, insert, literal, select, update
@@ -24,6 +24,8 @@ _AT_PATH = select(_M.config).where(_M.path == bindparam("path"))
 # ties: the route that recalls a model by its hash takes the first.
 _WITH_HASH = select(_M.config).where(_M.hash == bindparam("hash")).order_by(_M.created_at, _M.id)
 _PATHS = select(_M.path)
+_NAMES = select(_M.name)
+_LOCKED_NAMES_EXCEPT_KEY = select(_M.name).where(_M.id != bindparam("key")).with_for_update()
 _INSERT = insert(models)
 _SAVE = update(models).where(_M.id == bindparam("key")).values(config=bindparam("config"))
 _DELETE = delete(models).where(_M.id == bindparam("key"))
@@ -48,6 +50,11 @@ _NAME_KEYS = {
     "default": lambda row: (row[2], row[3], fold_case(row[4]), row[5], row[1]),
     "name": lambda row: (fold_case(row[4]), row[1]),
 }
+
+
+def _has_conflicting_name(names: Iterable[str], name: str) -> bool:
+    normalized_name = fold_case(name.strip())
+    return any(fold_case(existing_name.strip()) == normalized_name for existing_name in names)
 
 
 @functools.cache
@@ -131,6 +138,20 @@ class ModelQueries(QueryModule):
     def paths(self, conn: Connection) -> list[str]:
         """The path of every model, also of one whose config no longer validates."""
         return list(conn.execute(_PATHS).scalars().all())
+
+    @read
+    def has_conflicting_name(self, conn: Connection, name: str) -> bool:
+        """Whether this trimmed, case-insensitive name is already registered, for submission preflight."""
+        return _has_conflicting_name(conn.execute(_NAMES).scalars(), name)
+
+    @locking
+    def has_conflicting_name_for_registration(self, conn: Connection, key: str, name: str) -> bool:
+        """Whether another model has this trimmed, case-insensitive name, locking names through commit.
+
+        Copy registration is infrequent, so read and lock only the name column rather than approximating the shared
+        Python normalization with a dialect-specific SQL comparison.
+        """
+        return _has_conflicting_name(conn.execute(_LOCKED_NAMES_EXCEPT_KEY, {"key": key}).scalars(), name)
 
     @write
     def insert(self, conn: Connection, key: str, config: str) -> None:

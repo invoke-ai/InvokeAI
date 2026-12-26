@@ -4,10 +4,11 @@ per-device caches that hold them."""
 from pathlib import Path
 from typing import Any, Iterable, Optional, TypeVar
 
+from invokeai.backend.model_manager.configs.default_settings import MainModelDefaultSettings, resolve_weight_storage
 from invokeai.backend.model_manager.configs.factory import AnyModelConfig
 from invokeai.backend.model_manager.configs.qwen_image_variant import names_qwen_image_edit_2511
 
-_LOAD_AFFECTING_SETTINGS: tuple[str, ...] = ("fp8_storage", "cpu_only")
+_LOAD_AFFECTING_SETTINGS: tuple[str, ...] = ("cpu_only",)
 _MODEL_METADATA_FIELDS: tuple[str, ...] = (
     "name",
     "description",
@@ -43,11 +44,19 @@ def _model_load_fingerprint(config: AnyModelConfig, models_path: Optional[Path])
         fingerprint["path"] = (models_path / fingerprint["path"]).resolve()
 
     default_settings = fingerprint.pop("default_settings", None)
-    fingerprint["default_settings"] = {
-        field: default_settings.get(field)
+    get_setting = (
+        default_settings.get
         if isinstance(default_settings, dict)
-        else getattr(default_settings, field, None)
-        for field in _LOAD_AFFECTING_SETTINGS
+        else lambda field: getattr(default_settings, field, None)
+    )
+    normalized_settings = None
+    if default_settings is not None:
+        normalized_settings = MainModelDefaultSettings.model_construct(
+            fp8_storage=get_setting("fp8_storage"), weight_storage=get_setting("weight_storage")
+        )
+    fingerprint["default_settings"] = {
+        **{field: get_setting(field) for field in _LOAD_AFFECTING_SETTINGS},
+        "weight_storage": resolve_weight_storage(normalized_settings),
     }
     return fingerprint
 

@@ -38,6 +38,7 @@ from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.torch
 from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelFormat, ModelType, SubModelType
 from invokeai.backend.quantization.int8_convrot import Int4ConvrotLinear, Int8ConvrotLinear
 from invokeai.backend.quantization.nvfp4 import NVFP4Linear
+from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.fp8 import FP8_COMPUTE_DTYPE_ATTR
 from tests.fixtures.loader_seams import FP8_STORAGE_SKIPPED
 from tests.fixtures.quantized_payloads import nvfp4_codes, nvfp4_tensors
@@ -200,6 +201,124 @@ def test_should_use_fp8_excludes_prompt_enhancer(submodel_type: SubModelType):
         # Sanity: the same config *does* opt the transformer in, so the assertion above is about the
         # submodel exclusion and not about the config failing to enable fp8 at all.
         assert loader._should_use_fp8(config, SubModelType.Transformer) is True
+
+
+@pytest.mark.parametrize("base", [BaseModelType.Krea2, BaseModelType.ZImage])
+@pytest.mark.parametrize("weight_storage", ["default", "dense", "fp8", "fp8_invokeai", "int8", "nvfp4"])
+def test_migrated_checkpoint_storage_decision_uses_storage_capability_without_matmul_probe(
+    base: BaseModelType, weight_storage: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(TorchDevice, "choose_bfloat16_safe_dtype", staticmethod(lambda _device: torch.float32))
+    loader = _make_loader("cuda:0")
+    loader._fp8_checkpoint_submodels = frozenset({SubModelType.Transformer})
+    loader._nvfp4_storage_supported = True
+    config = SimpleNamespace(
+        base=base,
+        type=ModelType.Main,
+        format=ModelFormat.Checkpoint,
+        name="test",
+        default_settings=SimpleNamespace(weight_storage=weight_storage, fp8_storage=None),
+    )
+    supports_storage = patch(_STORAGE_PROBE, return_value=True)
+    compute_probe = patch("invokeai.backend.model_manager.load.load_default.should_keep_fp8_weights")
+    with supports_storage as storage_probe, compute_probe as matmul_probe:
+        decision = loader._decision(config, SubModelType.Transformer)
+        variant = loader._cache_key_variant(config, SubModelType.Transformer)
+
+    matmul_probe.assert_not_called()
+    assert decision.weight_storage == weight_storage
+    assert decision.fp8_compute is False
+    assert decision.keep_checkpoint_fp8 is (weight_storage != "dense")
+    assert decision.nvfp4_storage is (weight_storage == "nvfp4")
+    assert decision.int8_storage is (weight_storage == "int8")
+    assert decision.scaled_fp8_storage is (weight_storage == "fp8_invokeai")
+    assert decision.layerwise_storage is (weight_storage == "fp8")
+    assert ("fp8" in variant) is (weight_storage != "dense")
+    if weight_storage == "dense":
+        storage_probe.assert_not_called()
+        assert "weights-dense-unused" in variant
+    else:
+        storage_probe.assert_called_once()
+        assert f"weights-{weight_storage}-fp8" in variant
+
+
+def test_scaled_fp8_storage_is_disabled_when_the_device_cannot_store_float8(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(TorchDevice, "choose_bfloat16_safe_dtype", staticmethod(lambda _device: torch.float32))
+    loader = _make_loader("cuda:0")
+    loader._fp8_checkpoint_submodels = frozenset({SubModelType.Transformer})
+    config = SimpleNamespace(
+        base=BaseModelType.ZImage,
+        type=ModelType.Main,
+        format=ModelFormat.Checkpoint,
+        name="z-image",
+        default_settings=SimpleNamespace(weight_storage="fp8_invokeai", fp8_storage=None),
+    )
+    with (
+        patch(_STORAGE_PROBE, return_value=False) as storage_probe,
+        patch("invokeai.backend.model_manager.load.load_default.should_keep_fp8_weights") as matmul_probe,
+    ):
+        decision = loader._decision(config, SubModelType.Transformer)
+
+    storage_probe.assert_called_once()
+    matmul_probe.assert_not_called()
+    assert decision.weight_storage == "fp8_invokeai"
+    assert decision.storage_supported is False
+    assert decision.scaled_fp8_storage is False
+    assert decision.int8_storage is False
+    assert decision.layerwise_storage is False
+    assert decision.keep_checkpoint_fp8 is False
+
+
+def test_int8_storage_does_not_depend_on_fp8_or_compute_capability(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(TorchDevice, "choose_bfloat16_safe_dtype", staticmethod(lambda _device: torch.float32))
+    loader = _make_loader("cuda:0")
+    loader._fp8_checkpoint_submodels = frozenset({SubModelType.Transformer})
+    config = SimpleNamespace(
+        base=BaseModelType.Krea2,
+        type=ModelType.Main,
+        format=ModelFormat.Checkpoint,
+        name="krea-2",
+        default_settings=SimpleNamespace(weight_storage="int8", fp8_storage=None),
+    )
+    with (
+        patch(_STORAGE_PROBE, return_value=False) as storage_probe,
+        patch("invokeai.backend.model_manager.load.load_default.should_keep_fp8_weights") as matmul_probe,
+    ):
+        decision = loader._decision(config, SubModelType.Transformer)
+
+    storage_probe.assert_called_once()
+    matmul_probe.assert_not_called()
+    assert decision.int8_storage is True
+    assert decision.fp8_compute is False
+    assert decision.weight_storage == "int8"
+    assert decision.storage_supported is False
+    assert decision.keep_checkpoint_fp8 is False
+    assert decision.layerwise_storage is False
+    assert "weights-int8-no-fp8-" in loader._cache_key_variant(config, SubModelType.Transformer)
+
+
+def test_dense_storage_is_rejected_only_for_unsupported_transformer_loads() -> None:
+    loader = _make_loader("cpu")
+    loader._fp8_checkpoint_submodels = frozenset({SubModelType.Transformer})
+    unsupported = SimpleNamespace(
+        base=BaseModelType.Flux,
+        type=ModelType.Main,
+        format=ModelFormat.Checkpoint,
+        name="unsupported",
+        default_settings=SimpleNamespace(weight_storage="dense", fp8_storage=None),
+    )
+    with pytest.raises(ValueError, match="does not support dense weight storage"):
+        loader._decision(unsupported, SubModelType.Transformer)
+
+    migrated = SimpleNamespace(
+        base=BaseModelType.ZImage,
+        type=ModelType.Main,
+        format=ModelFormat.Checkpoint,
+        name="migrated",
+        default_settings=SimpleNamespace(weight_storage="dense", fp8_storage=None),
+    )
+    # The setting is transformer-only, so an unrelated component never probes its capabilities.
+    assert loader._decision(migrated, SubModelType.TextEncoder).weight_storage == "dense"
 
 
 class _RaisingModule(torch.nn.Module):

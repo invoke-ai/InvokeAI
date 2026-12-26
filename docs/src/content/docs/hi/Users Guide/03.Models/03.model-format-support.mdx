@@ -1,7 +1,7 @@
 ---
 title: Model फ़ॉर्मैट सपोर्ट
 description: InvokeAI हर model family, text encoder, VAE और adapter के लिए कौन-से फ़ाइल फ़ॉर्मैट और quantization लोड करता है।
-lastUpdated: 2026-11-18
+lastUpdated: 2026-12-19
 sidebar:
   order: 3
 ---
@@ -72,6 +72,13 @@ torchao exports नहीं हैं, MiniMax H3 के GGUF builds, और Mi
   full builds में timestep embedder भी। जिस फ़ाइल का `comfy_quant` marker किसी layer को int8 बताता है लेकिन उसका
   weight किसी और type में रखा है, उसे मॉडल लोड होते समय अस्वीकार कर दिया जाता है, क्योंकि बचा हुआ int8 scale लगाने से
   weight खराब हो जाएगा। मॉडल का कोई दूसरा build इस्तेमाल करें।
+- **NVFP4** फ़ाइल इंस्टॉल होने के बाद भी लोड होने में विफल हो सकती है, भले ही native compute बंद हो। हर layer
+  के लिए एक धनात्मक, परिमित FP32 scalar `weight_scale_2` और परिमित, गैर-ऋणात्मक E4M3FN block scales (`weight_scale`)
+  ज़रूरी हैं। वैकल्पिक activation scale (`input_scale` या `scale_input`) एक धनात्मक, परिमित floating-point scalar होना चाहिए।
+  दोनों नाम हों तो उनके मान समान होने चाहिए। अगर त्रुटि किसी layer में अमान्य scales या परस्पर विरोधी formats बताए,
+  तो सही checkpoint इस्तेमाल करें।
+- **INT8 और NVFP4** में `full_precision_matrix_mult` का मान boolean होना चाहिए। अगर layer marker या checkpoint header
+  में से किसी में भी यह `true` है, तो InvokeAI native compute चालू होने पर भी उस layer को decode करता है.
 - **GGUF** में llama.cpp types (Q4_0 से Q8_0 तक, K-quants, BF16) आते हैं। ComfyUI-GGUF की `Q8_CR` (int8) और
   `Q4_CR` (int4) फ़ाइलें सिर्फ़ Krea-2 के लिए लोड होती हैं; GGUF सपोर्ट वाले हर दूसरे model के लिए इंस्टॉल विफल होता है, जैसे
   ComfyUI-GGUF के retired W4A16 kind की `Q4_CR` फ़ाइलों के लिए होता है।
@@ -79,6 +86,7 @@ torchao exports नहीं हैं, MiniMax H3 के GGUF builds, और Mi
   CLIP-G और VAE को अलग से चुनें, भले ही वे फ़ाइल में शामिल हों।
 - **SD 3 GGUF** में city96 के transformer-only builds और stable-diffusion.cpp के conversions आते हैं, जिनका bundled VAE
   इस्तेमाल नहीं होता।
+- **LTX-2.5** में NVFP4 column प्रकाशित checkpoints को दर्शाता है। [Weight Storage](/configuration/optimization/fp8-storage/) Dev और Distilled transformers की योग्य BF16 layers को load पर FP8 (scaled), INT8 या NVFP4 में convert करता है। Save quantized copy स्वतंत्र single-file transformer सेव करता है और variant बनाए रखता है। ये conversions component-only folders या GGUF files पर लागू नहीं होते, और मनमाने third-party FP8 checkpoints का समर्थन नहीं जोड़ते।
 - LTX-2.0/2.3 फ़ाइलें, GGUF builds सहित, संदेश के साथ इंस्टॉल होने में विफल होती हैं। Wan 2.1, Wan Animate, S2V, Fun-Control
   और VACE की single files और GGUFs Wan 2.2 के रूप में नहीं पहचाने जाते और unknown models के रूप में इंस्टॉल होते हैं; Wan 2.1 Diffusers
   फ़ोल्डर भी पहचाना नहीं जाता और सपोर्टेड नहीं है।

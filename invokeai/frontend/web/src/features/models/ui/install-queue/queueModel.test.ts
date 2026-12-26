@@ -31,6 +31,33 @@ describe('install row status', () => {
     expect(getInstallRowStatus(job({ id: 1, status: 'completed' }))).toBe('installed');
   });
 
+  it('uses the requested copy name and keeps copy errors out of install retry states', () => {
+    const copy = job({
+      config_in: { name: 'Krea FP8' },
+      config_out: { name: 'Krea source', type: 'main' } as ModelInstallJob['config_out'],
+      error: '401 Client Error: Unauthorized for url',
+      id: 0,
+      operation: 'quantized_copy',
+      status: 'error',
+    });
+
+    expect(getInstallJobDisplayName(copy)).toBe('Krea FP8');
+    expect(getInstallRowStatus(copy)).toBe('failed');
+    expect(
+      getProblemDownloadParts({
+        ...copy,
+        download_parts: [{ bytes: 0, source: 'https://example/weights.safetensors', total_bytes: 1 }],
+      })
+    ).toEqual([]);
+    expect(
+      canRestartFailedParts({
+        ...copy,
+        download_parts: [{ bytes: 0, source: 'https://example/weights.safetensors', total_bytes: 1 }],
+      })
+    ).toBe(false);
+    expect(canResumeInstall({ ...copy, status: 'paused' })).toBe(false);
+  });
+
   it('recognises credential failures from the reason, message, or traceback', () => {
     expect(
       getInstallRowStatus(job({ error: 'boom', error_reason: 'DuplicateModelException', id: 1, status: 'error' }))

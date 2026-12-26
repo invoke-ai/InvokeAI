@@ -1,32 +1,66 @@
-import type { ModelConfig } from '@features/models/core/types';
+import type { ModelConfig, ModelInstallJob } from '@features/models/core/types';
+import type { QuantizedCopyOptions } from '@features/models/data/api';
 
 import { ChakraProvider } from '@chakra-ui/react';
-import { setModelsSnapshotForTests } from '@features/models/data/modelsStore';
+import { getInstallsSnapshot } from '@features/models/data/installsStore';
+import { getModelsSnapshot, setModelsSnapshotForTests } from '@features/models/data/modelsStore';
 import { type ModelsUiAdapter, ModelsUiProvider, NO_DEFAULTS_RULES } from '@features/models/ui/ModelsUiContext';
+import { auditAccessibility } from '@platform/browser/auditAccessibility.testing';
 import { accountLifecycle } from '@platform/state/accountLifecycle';
+import { ApiError } from '@platform/transport/http';
 import { system } from '@theme/system';
-import { act } from 'react';
+import { act, Activity, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { page, userEvent } from 'vitest/browser';
 
 import { ModelDetail } from './ModelDetail';
 
 const { section } = vi.hoisted(() => ({
   section: (name: string) => () => <section data-section={name} />,
 }));
+const notify = vi.hoisted(() => ({ error: vi.fn(), info: vi.fn(), success: vi.fn() }));
 
 vi.mock('./DefaultSettingsSection', () => ({ DefaultSettingsSection: section('default-settings') }));
 vi.mock('./RelatedModelsSection', () => ({ RelatedModelsSection: section('related-models') }));
 vi.mock('./TriggerPhrasesEditor', () => ({ MemoizedTriggerPhrasesEditor: section('trigger-phrases') }));
 vi.mock('./WorkingMemorySection', () => ({ WorkingMemorySection: section('working-memory') }));
-const { updateModel } = vi.hoisted(() => ({ updateModel: vi.fn() }));
+const { getQuantizedCopyOptions, saveQuantizedCopy, updateModel } = vi.hoisted(() => ({
+  getQuantizedCopyOptions: vi.fn(),
+  saveQuantizedCopy: vi.fn(),
+  updateModel: vi.fn(),
+}));
 vi.mock('@features/models/data/api', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
+  getQuantizedCopyOptions,
+  saveQuantizedCopy,
   updateModel,
 }));
+vi.mock('@features/models/ui/useModelsNotify', () => ({ useNotify: () => notify }));
 vi.mock('react-i18next', () => ({
-  useTranslation: () => ({ i18n: { resolvedLanguage: 'en' }, t: (key: string) => key }),
+  useTranslation: () => ({
+    i18n: { resolvedLanguage: 'en' },
+    t: (key: string, values?: { error?: string }) => (values?.error ? `${key}: ${values.error}` : key),
+  }),
 }));
+
+const ActivityModelDetail = ({ modelKey }: { modelKey: string }) => {
+  const [visible, setVisible] = useState(true);
+
+  return (
+    <>
+      <button type="button" data-activity-hide="" onClick={() => setVisible(false)}>
+        Hide detail
+      </button>
+      <button type="button" data-activity-show="" onClick={() => setVisible(true)}>
+        Show detail
+      </button>
+      <Activity mode={visible ? 'visible' : 'hidden'}>
+        <ModelDetail modelKey={modelKey} onRequestConfirm={ignoreConfirm} />
+      </Activity>
+    </>
+  );
+};
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -46,7 +80,6 @@ const MAIN = {
   type: 'main',
   variant: 'normal',
 } as unknown as ModelConfig;
-
 // The backend serializes `cpu_only` and `trigger_phrases` only on configs that store them, whatever the type.
 const config = (key: string, type: string, fields: Partial<ModelConfig>) =>
   ({
@@ -63,6 +96,25 @@ const config = (key: string, type: string, fields: Partial<ModelConfig>) =>
     ...fields,
   }) as unknown as ModelConfig;
 
+// The server computes each record's storage choices; the panel offers a copy exactly when one of them is a copy format.
+const COPY_OPTIONS = ['default', 'dense', 'fp8_invokeai', 'int8', 'nvfp4'];
+const KREA2_MAIN = config('krea2-main', 'main', {
+  base: 'krea-2',
+  format: 'checkpoint',
+  weight_storage_options: COPY_OPTIONS,
+});
+const Z_IMAGE_MAIN = config('z-image-main', 'main', {
+  base: 'z-image',
+  format: 'checkpoint',
+  weight_storage_options: COPY_OPTIONS,
+});
+const LTX25_CHECKPOINT = config('ltx25-main', 'main', {
+  base: 'ltx-2',
+  format: 'checkpoint',
+  generation: '2.5',
+  weight_storage_options: ['default', 'fp8', 'fp8_invokeai', 'int8', 'nvfp4'],
+});
+
 const GEMMA4_ENCODER = config('gemma4-encoder', 'gemma4_encoder', { cpu_only: null });
 const QWEN3_VL_ENCODER_WITHOUT_CPU_ONLY = config('qwen3-vl-encoder', 'qwen3_vl_encoder', {});
 const LORA = config('lora-1', 'lora', { trigger_phrases: null });
@@ -70,6 +122,23 @@ const EMBEDDING = config('embedding-1', 'embedding', {});
 const CONTROL_LORA = config('control-lora-1', 'control_lora', { trigger_phrases: null });
 
 const ignoreConfirm = () => undefined;
+
+const QUANTIZED_COPY_CHOICES = [
+  { available: false, reason: 'FP8 is unavailable for this source.', weight_storage: 'fp8_invokeai' },
+  { available: true, reason: null, weight_storage: 'int8' },
+  { available: true, reason: null, weight_storage: 'nvfp4' },
+] as const;
+
+const queuedCopy = (sourceModelKey: string): ModelInstallJob => ({
+  config_in: { name: 'Compact copy' },
+  id: 0,
+  operation: 'quantized_copy',
+  progress: 0,
+  source: `/models/${sourceModelKey}.safetensors`,
+  source_model_key: sourceModelKey,
+  stage: 'waiting',
+  status: 'waiting',
+});
 
 const MANAGER: ModelsUiAdapter = {
   canManageModels: true,
@@ -80,6 +149,7 @@ const MANAGER: ModelsUiAdapter = {
   defaultsRules: NO_DEFAULTS_RULES,
   setInstallInPlace: () => undefined,
 };
+const NON_ADMIN_MANAGER: ModelsUiAdapter = { ...MANAGER, canManageModels: false };
 
 describe('ModelDetail', () => {
   let host: HTMLDivElement;
@@ -91,23 +161,41 @@ describe('ModelDetail', () => {
     host = document.createElement('div');
     document.body.append(host);
     root = createRoot(host);
+    getQuantizedCopyOptions.mockReset().mockResolvedValue({ choices: QUANTIZED_COPY_CHOICES });
+    saveQuantizedCopy.mockReset().mockResolvedValue(queuedCopy(KREA2_MAIN.key));
+    notify.error.mockReset();
+    notify.info.mockReset();
+    notify.success.mockReset();
   });
 
   afterEach(async () => {
     vi.restoreAllMocks();
     updateModel.mockReset();
+    getQuantizedCopyOptions.mockReset();
+    saveQuantizedCopy.mockReset();
     await act(() => root.unmount());
     host.remove();
     setModelsSnapshotForTests({ models: [], status: 'idle' });
     accountLifecycle.invalidate();
   });
 
-  const renderDetail = (modelKey: string) =>
+  const renderDetail = (modelKey: string, canManageModels = true) =>
+    act(() =>
+      root.render(
+        <ChakraProvider value={system}>
+          <ModelsUiProvider adapter={canManageModels ? MANAGER : NON_ADMIN_MANAGER}>
+            <ModelDetail key={modelKey} modelKey={modelKey} onRequestConfirm={ignoreConfirm} />
+          </ModelsUiProvider>
+        </ChakraProvider>
+      )
+    );
+
+  const renderDetailInActivity = (modelKey: string) =>
     act(() =>
       root.render(
         <ChakraProvider value={system}>
           <ModelsUiProvider adapter={MANAGER}>
-            <ModelDetail key={modelKey} modelKey={modelKey} onRequestConfirm={ignoreConfirm} />
+            <ActivityModelDetail modelKey={modelKey} />
           </ModelsUiProvider>
         </ChakraProvider>
       )
@@ -269,5 +357,401 @@ describe('ModelDetail', () => {
     expect(trigger()?.disabled).toBe(true);
     finishUpdate();
     await vi.waitFor(() => expect(trigger()?.disabled).toBe(false));
+  });
+
+  it('offers a source-backed copy choice, validates the name, queues ID zero, and leaves source settings alone', async () => {
+    const source = { ...KREA2_MAIN, default_settings: { weight_storage: 'fp8_invokeai' } };
+    setModelsSnapshotForTests({ models: [source], status: 'loaded' });
+    saveQuantizedCopy.mockResolvedValue(queuedCopy(source.key));
+    await renderDetail(source.key);
+
+    await userEvent.click(page.getByRole('button', { name: 'models.actions' }));
+    await userEvent.click(page.getByRole('menuitem', { name: 'models.saveQuantizedCopy' }));
+    await vi.waitFor(() => expect(getQuantizedCopyOptions).toHaveBeenCalledWith(source.key, expect.any(AbortSignal)));
+
+    const dialog = page.getByRole('dialog');
+    const unavailableFp8 = dialog.getByRole('radio', { name: 'models.weightStorageOption.fp8_invokeai' });
+    expect(unavailableFp8).toBeDisabled();
+    const reasonId = unavailableFp8.element().getAttribute('aria-describedby');
+    expect(reasonId).not.toBeNull();
+    expect(document.getElementById(reasonId!)?.textContent).toBe('FP8 is unavailable for this source.');
+    expect(dialog.element().textContent).toContain('FP8 is unavailable for this source.');
+    expect(await auditAccessibility(dialog.element())).toEqual([]);
+
+    const submit = dialog.getByRole('button', { name: 'models.saveQuantizedCopy' });
+    await userEvent.click(submit);
+    expect(dialog.element().textContent).toContain('models.quantizedCopyNameRequired');
+    expect(saveQuantizedCopy).not.toHaveBeenCalled();
+
+    await userEvent.fill(dialog.getByRole('textbox', { name: 'models.quantizedCopyName' }), 'Compact copy');
+    await userEvent.click(dialog.getByText('models.weightStorageOption.nvfp4'));
+    await userEvent.click(dialog.getByRole('textbox', { name: 'models.quantizedCopyName' }));
+    await userEvent.keyboard('{Enter}');
+
+    await vi.waitFor(() =>
+      expect(saveQuantizedCopy).toHaveBeenCalledWith(
+        source.key,
+        { name: 'Compact copy', weight_storage: 'nvfp4' },
+        expect.any(AbortSignal)
+      )
+    );
+    expect(getInstallsSnapshot().jobs).toContainEqual(queuedCopy(source.key));
+    expect(updateModel).not.toHaveBeenCalled();
+    expect(getModelsSnapshot().modelsByKey.get(source.key)?.default_settings).toEqual({
+      weight_storage: 'fp8_invokeai',
+    });
+
+    await userEvent.click(page.getByRole('button', { name: 'models.actions' }));
+    await userEvent.click(page.getByRole('menuitem', { name: 'models.saveQuantizedCopy' }));
+    await vi.waitFor(() => expect(getQuantizedCopyOptions).toHaveBeenCalledTimes(2));
+    expect(page.getByRole('dialog').element().textContent).not.toContain('models.quantizedCopyNameRequired');
+  });
+
+  it('keeps unsupported format reasons visible and prevents queuing when no source format is eligible', async () => {
+    getQuantizedCopyOptions.mockResolvedValue({
+      choices: QUANTIZED_COPY_CHOICES.map((choice) => ({
+        ...choice,
+        available: false,
+        reason:
+          choice.weight_storage === 'fp8_invokeai'
+            ? null
+            : `${choice.weight_storage} cannot be created from this source.`,
+      })),
+    });
+    setModelsSnapshotForTests({ models: [Z_IMAGE_MAIN], status: 'loaded' });
+    await renderDetail(Z_IMAGE_MAIN.key);
+
+    await userEvent.click(page.getByRole('button', { name: 'models.actions' }));
+    await userEvent.click(page.getByRole('menuitem', { name: 'models.saveQuantizedCopy' }));
+    await vi.waitFor(() => expect(getQuantizedCopyOptions).toHaveBeenCalled());
+
+    const dialog = page.getByRole('dialog');
+    expect(dialog.element().textContent).toContain('models.quantizedCopyNoFormats');
+    expect(dialog.element().textContent).toContain('nvfp4 cannot be created from this source.');
+    const unsupportedFp8 = dialog.getByRole('radio', { name: 'models.weightStorageOption.fp8_invokeai' });
+    const reasonId = unsupportedFp8.element().getAttribute('aria-describedby');
+    expect(document.getElementById(reasonId!)?.textContent).toBe('models.quantizedCopyFormatUnavailable');
+    expect(dialog.getByRole('button', { name: 'models.saveQuantizedCopy' })).toBeDisabled();
+    expect(saveQuantizedCopy).not.toHaveBeenCalled();
+  });
+
+  it('keeps server validation errors in the open dialog', async () => {
+    const errorMessage = 'This checkpoint cannot be encoded with the selected format.';
+    saveQuantizedCopy.mockRejectedValue(new ApiError(errorMessage, 422));
+    setModelsSnapshotForTests({ models: [KREA2_MAIN], status: 'loaded' });
+    await renderDetail(KREA2_MAIN.key);
+
+    await userEvent.click(page.getByRole('button', { name: 'models.actions' }));
+    await userEvent.click(page.getByRole('menuitem', { name: 'models.saveQuantizedCopy' }));
+    await vi.waitFor(() => expect(getQuantizedCopyOptions).toHaveBeenCalled());
+
+    const dialog = page.getByRole('dialog');
+    const name = dialog.getByRole('textbox', { name: 'models.quantizedCopyName' });
+    await userEvent.fill(name, 'Compact copy');
+    await userEvent.keyboard('{Enter}');
+
+    await vi.waitFor(() => expect(dialog.getByRole('alert').element().textContent).toContain(errorMessage));
+    await expect.element(page.getByRole('dialog')).toBeVisible();
+    expect(name).toBeEnabled();
+    expect(dialog.getByRole('button', { name: 'models.saveQuantizedCopy' })).toBeEnabled();
+  });
+
+  it('warns before retrying an uncertain POST and recovers after the user edits', async () => {
+    saveQuantizedCopy
+      .mockRejectedValueOnce(new Error('connection lost'))
+      .mockResolvedValueOnce(queuedCopy(KREA2_MAIN.key));
+    setModelsSnapshotForTests({ models: [KREA2_MAIN], status: 'loaded' });
+    await renderDetail(KREA2_MAIN.key);
+
+    await userEvent.click(page.getByRole('button', { name: 'models.actions' }));
+    await userEvent.click(page.getByRole('menuitem', { name: 'models.saveQuantizedCopy' }));
+    await vi.waitFor(() => expect(getQuantizedCopyOptions).toHaveBeenCalled());
+
+    const dialog = page.getByRole('dialog');
+    const name = dialog.getByRole('textbox', { name: 'models.quantizedCopyName' });
+    await userEvent.fill(name, 'Compact copy');
+    const save = dialog.getByRole('button', { name: 'models.saveQuantizedCopy' });
+    await userEvent.click(save);
+    await vi.waitFor(() =>
+      expect(dialog.getByRole('alert').element().textContent).toContain('models.quantizedCopyRequestUncertain')
+    );
+    expect(save).toBeDisabled();
+
+    await userEvent.fill(name, 'Compact copy after queue check');
+    expect(dialog.getByRole('alert').elements()).toHaveLength(0);
+    expect(save).toBeEnabled();
+    await userEvent.click(save);
+
+    await vi.waitFor(() => expect(saveQuantizedCopy).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(getInstallsSnapshot().jobs).toContainEqual(queuedCopy(KREA2_MAIN.key)));
+  });
+
+  it('aborts a dismissed options read, restores trigger focus, and ignores its late response', async () => {
+    let finishFirstRead: ((value: QuantizedCopyOptions) => void) | undefined;
+    getQuantizedCopyOptions.mockReturnValueOnce(
+      new Promise<QuantizedCopyOptions>((resolve) => {
+        finishFirstRead = resolve;
+      })
+    );
+    setModelsSnapshotForTests({ models: [KREA2_MAIN], status: 'loaded' });
+    await renderDetail(KREA2_MAIN.key);
+
+    const trigger = () => host.querySelector<HTMLButtonElement>('[data-model-actions-trigger]');
+    await userEvent.click(page.getByRole('button', { name: 'models.actions' }));
+    await userEvent.click(page.getByRole('menuitem', { name: 'models.saveQuantizedCopy' }));
+    await vi.waitFor(() => expect(getQuantizedCopyOptions).toHaveBeenCalledTimes(1));
+    const firstSignal = getQuantizedCopyOptions.mock.calls[0]?.[1] as AbortSignal;
+
+    await userEvent.keyboard('{Escape}');
+    await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
+    expect(firstSignal.aborted).toBe(true);
+    expect(document.activeElement).toBe(trigger());
+    expect(trigger()?.disabled).toBe(false);
+
+    await userEvent.click(page.getByRole('button', { name: 'models.actions' }));
+    await userEvent.click(page.getByRole('menuitem', { name: 'models.saveQuantizedCopy' }));
+    await vi.waitFor(() => expect(getQuantizedCopyOptions).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(page.getByRole('radio', { name: 'models.weightStorageOption.nvfp4' })).toBeEnabled());
+
+    await act(async () => {
+      finishFirstRead?.({
+        choices: QUANTIZED_COPY_CHOICES.map((choice) => ({
+          ...choice,
+          available: false,
+          reason: 'stale response from the closed dialog',
+        })),
+      });
+      await Promise.resolve();
+    });
+
+    expect(page.getByRole('dialog').element().textContent).not.toContain('stale response');
+    expect(page.getByRole('radio', { name: 'models.weightStorageOption.nvfp4' })).toBeEnabled();
+  });
+
+  it('completes a scoped options read while Activity is hidden and can reopen the dialog afterward', async () => {
+    let finishRead: ((value: QuantizedCopyOptions) => void) | undefined;
+    getQuantizedCopyOptions.mockReturnValueOnce(
+      new Promise<QuantizedCopyOptions>((resolve) => {
+        finishRead = resolve;
+      })
+    );
+    setModelsSnapshotForTests({ models: [KREA2_MAIN], status: 'loaded' });
+    await renderDetailInActivity(KREA2_MAIN.key);
+
+    await userEvent.click(page.getByRole('button', { name: 'models.actions' }));
+    await userEvent.click(page.getByRole('menuitem', { name: 'models.saveQuantizedCopy' }));
+    await vi.waitFor(() => expect(getQuantizedCopyOptions).toHaveBeenCalledTimes(1));
+    const signal = getQuantizedCopyOptions.mock.calls[0]?.[1] as AbortSignal;
+
+    await act(() => host.querySelector<HTMLButtonElement>('[data-activity-hide]')!.click());
+    expect(signal.aborted).toBe(false);
+    await act(async () => {
+      finishRead?.({ choices: QUANTIZED_COPY_CHOICES.map((choice) => ({ ...choice })) });
+      await Promise.resolve();
+    });
+    await act(() => host.querySelector<HTMLButtonElement>('[data-activity-show]')!.click());
+
+    await vi.waitFor(() => expect(page.getByRole('radio', { name: 'models.weightStorageOption.nvfp4' })).toBeEnabled());
+    await userEvent.keyboard('{Escape}');
+    await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
+    await userEvent.click(page.getByRole('button', { name: 'models.actions' }));
+    await userEvent.click(page.getByRole('menuitem', { name: 'models.saveQuantizedCopy' }));
+    await vi.waitFor(() => expect(getQuantizedCopyOptions).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(page.getByRole('radio', { name: 'models.weightStorageOption.nvfp4' })).toBeEnabled());
+  });
+
+  it('keeps a dismissed POST active, prevents duplicate submission, and adds its late job', async () => {
+    let finishSave: ((job: ModelInstallJob) => void) | undefined;
+    let postSignal: AbortSignal | undefined;
+    saveQuantizedCopy.mockImplementation(
+      (_key: string, _request: object, signal: AbortSignal) =>
+        new Promise<ModelInstallJob>((resolve) => {
+          finishSave = resolve;
+          postSignal = signal;
+        })
+    );
+    setModelsSnapshotForTests({ models: [KREA2_MAIN], status: 'loaded' });
+    await renderDetail(KREA2_MAIN.key);
+
+    const trigger = () => host.querySelector<HTMLButtonElement>('[data-model-actions-trigger]');
+    const openDialog = async () => {
+      await userEvent.click(page.getByRole('button', { name: 'models.actions' }));
+      await userEvent.click(page.getByRole('menuitem', { name: 'models.saveQuantizedCopy' }));
+    };
+    await openDialog();
+    await vi.waitFor(() => expect(getQuantizedCopyOptions).toHaveBeenCalled());
+    const dialog = page.getByRole('dialog');
+    await userEvent.fill(dialog.getByRole('textbox', { name: 'models.quantizedCopyName' }), 'Compact copy');
+    await userEvent.click(dialog.getByRole('button', { name: 'models.saveQuantizedCopy' }));
+    await vi.waitFor(() => expect(saveQuantizedCopy).toHaveBeenCalledTimes(1));
+    expect(dialog.getByRole('textbox', { name: 'models.quantizedCopyName' })).toBeDisabled();
+    expect(dialog.getByRole('button', { name: 'models.closeQuantizedCopy' })).toBeEnabled();
+
+    await userEvent.click(dialog.getByRole('button', { name: 'models.closeQuantizedCopy' }));
+    await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
+    expect(postSignal?.aborted).toBe(false);
+    expect(document.activeElement).toBe(trigger());
+
+    await openDialog();
+    const reopened = page.getByRole('dialog');
+    expect(reopened.getByRole('status').element().textContent).toContain('models.quantizedCopyRequestPending');
+    expect(reopened.getByRole('textbox', { name: 'models.quantizedCopyName' })).toBeDisabled();
+    expect(reopened.getByRole('button', { name: 'models.saveQuantizedCopy' })).toBeDisabled();
+    expect(saveQuantizedCopy).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      finishSave?.(queuedCopy(KREA2_MAIN.key));
+      await Promise.resolve();
+    });
+    await vi.waitFor(() => expect(getInstallsSnapshot().jobs).toContainEqual(queuedCopy(KREA2_MAIN.key)));
+    await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
+    expect(postSignal?.aborted).toBe(false);
+    expect(saveQuantizedCopy).toHaveBeenCalledTimes(1);
+  });
+
+  it('notifies the same account when a dismissed POST is later refused by the server', async () => {
+    let rejectSave: ((error: ApiError) => void) | undefined;
+    saveQuantizedCopy.mockImplementationOnce(
+      () =>
+        new Promise<ModelInstallJob>((_resolve, reject) => {
+          rejectSave = reject;
+        })
+    );
+    setModelsSnapshotForTests({ models: [KREA2_MAIN], status: 'loaded' });
+    await renderDetail(KREA2_MAIN.key);
+
+    const openDialog = async () => {
+      await userEvent.click(page.getByRole('button', { name: 'models.actions' }));
+      await userEvent.click(page.getByRole('menuitem', { name: 'models.saveQuantizedCopy' }));
+    };
+    await openDialog();
+    await vi.waitFor(() => expect(getQuantizedCopyOptions).toHaveBeenCalled());
+    const dialog = page.getByRole('dialog');
+    await userEvent.fill(dialog.getByRole('textbox', { name: 'models.quantizedCopyName' }), 'Compact copy');
+    await userEvent.click(dialog.getByRole('button', { name: 'models.saveQuantizedCopy' }));
+    await vi.waitFor(() => expect(saveQuantizedCopy).toHaveBeenCalledTimes(1));
+    await userEvent.click(dialog.getByRole('button', { name: 'models.closeQuantizedCopy' }));
+    await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
+
+    const rejection = new ApiError('The copy conflicts with an existing model.', 409);
+    await act(async () => {
+      rejectSave?.(rejection);
+      await Promise.resolve();
+    });
+    await vi.waitFor(() => expect(notify.error).toHaveBeenCalledWith('models.saveQuantizedCopy', rejection.message));
+
+    await openDialog();
+    await vi.waitFor(() => expect(getQuantizedCopyOptions).toHaveBeenCalledTimes(2));
+    const reopened = page.getByRole('dialog');
+    const name = reopened.getByRole('textbox', { name: 'models.quantizedCopyName' });
+    await userEvent.fill(name, 'Renamed copy');
+    await userEvent.click(reopened.getByRole('button', { name: 'models.saveQuantizedCopy' }));
+    await vi.waitFor(() => expect(saveQuantizedCopy).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(getInstallsSnapshot().jobs).toContainEqual(queuedCopy(KREA2_MAIN.key)));
+  });
+
+  it('notifies the same account when a POST is rejected after ModelDetail unmounts', async () => {
+    let rejectSave: ((error: Error) => void) | undefined;
+    saveQuantizedCopy.mockImplementationOnce(
+      () =>
+        new Promise<ModelInstallJob>((_resolve, reject) => {
+          rejectSave = reject;
+        })
+    );
+    setModelsSnapshotForTests({ models: [KREA2_MAIN], status: 'loaded' });
+    await renderDetail(KREA2_MAIN.key);
+
+    await userEvent.click(page.getByRole('button', { name: 'models.actions' }));
+    await userEvent.click(page.getByRole('menuitem', { name: 'models.saveQuantizedCopy' }));
+    await vi.waitFor(() => expect(getQuantizedCopyOptions).toHaveBeenCalled());
+    const dialog = page.getByRole('dialog');
+    await userEvent.fill(dialog.getByRole('textbox', { name: 'models.quantizedCopyName' }), 'Compact copy');
+    await userEvent.click(dialog.getByRole('button', { name: 'models.saveQuantizedCopy' }));
+    await vi.waitFor(() => expect(saveQuantizedCopy).toHaveBeenCalledTimes(1));
+    await act(() => root.render(null));
+
+    const rejection = new Error('The connection was lost.');
+    await act(async () => {
+      rejectSave?.(rejection);
+      await Promise.resolve();
+    });
+    await vi.waitFor(() => expect(notify.error).toHaveBeenCalledWith('models.saveQuantizedCopy', expect.any(String)));
+    expect(notify.error.mock.calls[0]?.[1]).toContain(rejection.message);
+    expect(getInstallsSnapshot().jobs).toEqual([]);
+  });
+
+  it.each([
+    ['non-admin', { model: KREA2_MAIN, canManageModels: false, missing: false }],
+    ['unsupported architecture', { model: MAIN, canManageModels: true, missing: false }],
+    ['missing checkpoint', { model: Z_IMAGE_MAIN, canManageModels: true, missing: true }],
+  ])('hides the copy action for a %s model', async (_case, { model, canManageModels, missing }) => {
+    setModelsSnapshotForTests({
+      models: [model],
+      missingModelKeys: missing ? new Set([model.key]) : new Set(),
+      status: 'loaded',
+    });
+    await renderDetail(model.key, canManageModels);
+
+    await userEvent.click(page.getByRole('button', { name: 'models.actions' }));
+
+    expect(
+      [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].some((item) =>
+        item.textContent?.includes('models.saveQuantizedCopy')
+      )
+    ).toBe(false);
+    expect(getQuantizedCopyOptions).not.toHaveBeenCalled();
+  });
+
+  it('shows the copy action for a record that offers a copy format', async () => {
+    setModelsSnapshotForTests({ models: [LTX25_CHECKPOINT], status: 'loaded' });
+    await renderDetail(LTX25_CHECKPOINT.key);
+
+    await userEvent.click(page.getByRole('button', { name: 'models.actions' }));
+
+    await expect.element(page.getByRole('menuitem', { name: 'models.saveQuantizedCopy' })).toBeVisible();
+  });
+
+  it.each([
+    ['legacy FP8 only', ['default', 'fp8']],
+    ['dense conversion only', ['default', 'dense']],
+    ['no options', undefined],
+  ])('hides the copy action for a record with %s', async (_case, weight_storage_options) => {
+    const model = config('ltx-no-copy', 'main', {
+      base: 'ltx-2',
+      format: 'checkpoint',
+      generation: '2.3',
+      weight_storage_options,
+    });
+    setModelsSnapshotForTests({ models: [model], status: 'loaded' });
+    await renderDetail(model.key);
+    await userEvent.click(page.getByRole('button', { name: 'models.actions' }));
+    await expect.element(page.getByRole('menu')).toBeVisible();
+
+    await expect.element(page.getByRole('menuitem', { name: 'models.saveQuantizedCopy' })).not.toBeInTheDocument();
+  });
+
+  it('drops a copy result after the account changes while the request is pending', async () => {
+    let finishSave: (job: ModelInstallJob) => void = () => undefined;
+    saveQuantizedCopy.mockReturnValue(
+      new Promise<ModelInstallJob>((resolve) => {
+        finishSave = resolve;
+      })
+    );
+    setModelsSnapshotForTests({ models: [KREA2_MAIN], status: 'loaded' });
+    await renderDetail(KREA2_MAIN.key);
+
+    await userEvent.click(page.getByRole('button', { name: 'models.actions' }));
+    await userEvent.click(page.getByRole('menuitem', { name: 'models.saveQuantizedCopy' }));
+    await vi.waitFor(() => expect(getQuantizedCopyOptions).toHaveBeenCalled());
+    const dialog = page.getByRole('dialog');
+    await userEvent.fill(dialog.getByRole('textbox', { name: 'models.quantizedCopyName' }), 'Compact copy');
+    await userEvent.click(dialog.getByRole('button', { name: 'models.saveQuantizedCopy' }));
+    await vi.waitFor(() => expect(saveQuantizedCopy).toHaveBeenCalled());
+
+    accountLifecycle.activate('another-account');
+    finishSave(queuedCopy(KREA2_MAIN.key));
+    await act(() => Promise.resolve());
+
+    expect(getInstallsSnapshot().jobs).toEqual([]);
   });
 });

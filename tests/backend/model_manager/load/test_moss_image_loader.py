@@ -63,20 +63,6 @@ from tests.fixtures.safetensors_files import (
     tensors_reading_the_file,
 )
 
-
-@pytest.fixture(autouse=True)
-def _stubbed_checkpoints_are_owned(monkeypatch):
-    backend = loader_module.safetensors_backend
-
-    def backend_or_owned(path):
-        try:
-            return backend(path)
-        except Exception:
-            return "pread"
-
-    monkeypatch.setattr(loader_module, "safetensors_backend", backend_or_owned)
-
-
 # `OpenMOSS-Team/MOSS-Image-Base`'s `transformer/config.json` at 1ceede80badddd6a7812069619edaa5633587192, verbatim
 # but for `rope_base`, which no tensor records. A literal, so this fails when the detection drifts rather than agreeing
 # with whatever the loader computes.
@@ -358,6 +344,33 @@ class TestDiffusersLoader:
 
         _assert_loaded(model, reference)
 
+    def test_a_global_int8_precision_hint_follows_the_selected_shards(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        directory = self._transformer_dir(tmp_path)
+        reference = tiny_reference()
+        sd = _tiny_state_dict(reference)
+        stored, _ = int8_convrot_state_dict(reference)
+        projections = {key: t for key, t in stored.items() if key.startswith(("layers.0.proj.o.", "layers.1.proj.o."))}
+        for key in projections:
+            sd.pop(key, None)
+        for name, tensors, hinted in (
+            ("a.safetensors", sd, "layers.0.proj.o"),
+            ("b.safetensors", projections, None),
+            ("stale.safetensors", projections, "layers.1.proj.o"),
+        ):
+            layers = {hinted: {"full_precision_matrix_mult": True}} if hinted else {}
+            save_file(tensors, directory / name, metadata={"_quantization_metadata": json.dumps({"layers": layers})})
+        _write_index(
+            directory / "model.safetensors.index.json", {"a.safetensors": list(sd), "b.safetensors": list(projections)}
+        )
+
+        loader = _loader(MossImageDiffusersModel, monkeypatch)
+        model = loader._load_model(self._config(tmp_path), SubModelType.Transformer)
+
+        assert model.layers[0].proj["o"].full_precision_matmul
+        assert not model.layers[1].proj["o"].full_precision_matmul
+
     def test_shards_without_an_index_are_refused(self, tmp_path: Path) -> None:
         for name in ("model-00001-of-00002.safetensors", "model-00002-of-00002.safetensors"):
             save_file({"weight": torch.zeros(1)}, str(tmp_path / name))
@@ -533,7 +546,8 @@ class TestFusedAndInt8Checkpoints:
     ) -> None:
         stored, meant = int8_convrot_state_dict(tiny_reference())
         path = tmp_path / "moss_image_base_int8_convrot.safetensors"
-        save_file(stored, str(path))
+        layers = {"model.diffusion_model.layers.1.proj.qkv": {"full_precision_matrix_mult": True}}
+        save_file(stored, str(path), metadata={"_quantization_metadata": json.dumps({"layers": layers})})
         seen: dict[str, bool] = {}
         from invokeai.backend.quantization import single_file_checkpoint
 
@@ -553,6 +567,7 @@ class TestFusedAndInt8Checkpoints:
         # `proj` is a ModuleDict: the swap has to land in it, not on a stray attribute.
         for name in ("k", "v", "o", "ffn_up_gate", "ffn_down"):
             assert isinstance(block[name], Int8ConvrotLinear), name
+            assert block[name].full_precision_matmul == (name in ("k", "v"))
         # What the forward reads the dtype of: dense, though the file holds it int8.
         assert type(block["q"]) is torch.nn.Linear
         assert block["q"].weight.dtype is torch.float32
@@ -920,7 +935,7 @@ def test_a_float8_shard_read_by_its_index_does_not_pin_the_file(tmp_path: Path) 
     )
     _write_index(tmp_path / "diffusion_pytorch_model.safetensors.index.json", {shard.name: ["blocks.0.norm.weight"]})
 
-    sd = loader_module._read_component_state_dict(tmp_path)
+    sd, _, _ = loader_module._read_transformer_shards(moss_image_component_shards(tmp_path))
 
     assert list(sd) == ["blocks.0.norm.weight"]
     assert tensors_reading_the_file(sd, shard) == []
@@ -942,7 +957,7 @@ def _float8_file(path: Path) -> Path:
 def test_an_unsharded_float8_component_does_not_pin_the_file(tmp_path: Path) -> None:
     path = _float8_file(tmp_path / "diffusion_pytorch_model.safetensors")
 
-    sd = loader_module._read_component_state_dict(tmp_path)
+    sd, _, _ = loader_module._read_transformer_shards(moss_image_component_shards(tmp_path))
 
     assert tensors_reading_the_file(sd, path) == []
 

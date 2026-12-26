@@ -1,7 +1,7 @@
 ---
 title: Model Format Support
 description: Which file formats and quantizations InvokeAI loads for every model family, text encoder, VAE and adapter.
-lastUpdated: 2026-11-18
+lastUpdated: 2026-12-19
 sidebar:
   order: 3
 ---
@@ -71,6 +71,12 @@ reader's error; if the file is incomplete or corrupt, download it again.
   pruned builds add the AdaLN projections and the output norm, full builds the timestep embedder. A file whose
   `comfy_quant` marker calls a layer int8 but whose weight is stored in another type is refused when the model loads,
   because applying the leftover int8 scale would corrupt the weight. Use another build of the model.
+- An **NVFP4** file can install but fail to load even with native compute off. Each layer needs a positive finite
+  FP32 scalar `weight_scale_2` and finite, nonnegative E4M3FN block scales (`weight_scale`). An optional activation
+  scale (`input_scale` or `scale_input`) must be a positive finite floating-point scalar. If both names appear, their
+  values must agree. Use an intact checkpoint if the error names a layer with invalid scales or conflicting formats.
+- For **INT8 and NVFP4**, `full_precision_matrix_mult` must be a boolean. If either the layer marker or the checkpoint
+  header sets it to `true`, InvokeAI decodes that layer even when native compute is on.
 - **GGUF** covers the llama.cpp types (Q4_0 through Q8_0, the K-quants, BF16). ComfyUI-GGUF's `Q8_CR` (int8) and
   `Q4_CR` (int4) files load for Krea-2 only; for every other model with GGUF support the install fails, as it does
   for `Q4_CR` files of ComfyUI-GGUF's retired W4A16 kind.
@@ -78,6 +84,7 @@ reader's error; if the file is incomplete or corrupt, download it again.
   CLIP-G and a VAE separately, including when the file bundles them.
 - **SD 3 GGUF** covers city96's transformer-only builds and stable-diffusion.cpp's conversions, whose bundled VAE is
   not used.
+- For **LTX-2.5**, the NVFP4 column covers published checkpoints. [Weight Storage](/configuration/optimization/fp8-storage/) converts eligible BF16 transformer layers in Dev and Distilled to FP8 (scaled), INT8 or NVFP4 at load. Save quantized copy saves an independent single-file transformer and preserves the variant. These conversions do not apply to component-only folders or GGUF files, and they do not enable arbitrary third-party FP8 checkpoints.
 - LTX-2.0/2.3 files, GGUF builds included, fail to install with a message. Wan 2.1, Wan Animate, S2V, Fun-Control
   and VACE single files and GGUFs are not recognized as Wan 2.2 and install as unknown models; a Wan 2.1 Diffusers
   folder is not detected and is not supported either.

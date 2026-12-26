@@ -159,6 +159,14 @@ Haz clic en un modelo de la biblioteca para abrirlo. Su menú **⋯**, y el clic
 | Eliminar | **Delete model** en el menú y después confirma | Quita el modelo de Invoke. Sus archivos solo se eliminan si están dentro de la carpeta de modelos de Invoke, donde va todo lo que el Model Manager descarga o mueve; un modelo instalado en su lugar en otra ubicación conserva sus archivos. |
 | Actuar sobre varios modelos | Marca sus filas o **Select all**, y después **Re-identify** o **Delete** | Pide confirmación una sola vez para todos. Los modelos que fallan siguen seleccionados, y un aviso indica los recuentos y el primer error. |
 
+### Guardar una copia cuantizada
+
+Los administradores pueden elegir **Save quantized copy** en el menú de detalles de checkpoints safetensors de un solo archivo compatibles de Krea-2 o Z-Image. Para LTX-2.5 Dev y Distilled, la acción también admite el transformer BF16 de un archivo `.safetensors` individual o de una carpeta de modelo con la estructura oficial. Elige **FP8 (scaled)**, **INT8** o **NVFP4** e introduce un nombre para el modelo nuevo. Los formatos disponibles dependen del modelo y sus pesos densos. El nuevo transformer es un archivo individual independiente y conserva Dev o Distilled. No se guardan componentes. No se convierten checkpoints mixtos ni ya cuantizados.
+
+Invoke lee el checkpoint original y escribe una copia safetensors independiente. El archivo de origen, el registro del modelo, sus ajustes predeterminados y las preferencias de carga no cambian. La copia guarda el formato de pesos elegido, por lo que al cargarla no se repite la conversión. El formato es independiente de los interruptores globales de cómputo y no cambia la elección de almacenamiento al cargar.
+
+La operación está reservada a administradores. El progreso aparece en la cola de operaciones, donde se puede cancelar el trabajo. Invoke verifica la copia temporal antes de añadirla a la biblioteca. Si falla la conversión, la verificación o el registro, se muestra el error y se limpian los archivos incompletos. La copia necesita espacio adicional en disco mientras se escribe. Asegúrate de que la carpeta de modelos tenga sitio para otro checkpoint.
+
 **Source URL** registra de dónde procede un modelo, como su página de Civitai o HuggingFace, y se muestra como enlace en los detalles del modelo. No afecta a la carga ni a las actualizaciones.
 
 :::caution[Re-identify restablece los ajustes]

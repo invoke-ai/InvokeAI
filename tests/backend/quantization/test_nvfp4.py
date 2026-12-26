@@ -23,7 +23,7 @@ from invokeai.backend.patches.layer_patcher import LayerPatcher
 from invokeai.backend.patches.layers.full_layer import FullLayer
 from invokeai.backend.patches.layers.lora_layer import LoRALayer
 from invokeai.backend.patches.model_patch_raw import ModelPatchRaw
-from invokeai.backend.quantization.dequantizing_linear import peak_dequant_transient_bytes, requires_sidecar_patching
+from invokeai.backend.quantization.dequantizing_linear import requires_sidecar_patching
 from invokeai.backend.quantization.nvfp4 import (
     NVFP4Linear,
     NVFP4Payload,
@@ -60,6 +60,16 @@ def _zero_layer(path: str, rows: int = 128) -> dict[str, torch.Tensor]:
 def _signed_layer(path: str, positive: torch.Tensor) -> dict[str, torch.Tensor]:
     """Codes 2 and 10 are +1.0 and -1.0; with a block scale of 2 and a global scale of 0.25 the weight is +-0.5."""
     return _nvfp4_tensors(path, torch.where(positive, 2, 10).to(torch.uint8), block_scale=2.0, global_scale=0.25)
+
+
+def _layer_with_input_scale(
+    path: str, scale: torch.Tensor | None, *, spelling: str = ".input_scale", rows: int = 128
+) -> dict[str, torch.Tensor]:
+    """One zero layer with an activation scale beside it, under either checkpoint spelling."""
+    layer = _zero_layer(path, rows=rows)
+    if scale is not None:
+        layer[f"{path}{spelling}"] = scale
+    return layer
 
 
 def _packed_linear(tensors: dict[str, torch.Tensor], path: str, bias: torch.Tensor | None = None) -> NVFP4Linear:
@@ -211,6 +221,10 @@ def test_popped_layers_keep_their_tensors_as_stored_and_leave_the_rest_for_the_f
     assert list(payloads) == ["blocks.0.mlp"]
     assert payloads["blocks.0.mlp"].weight is weight
     assert payloads["blocks.0.mlp"].weight_scale is scale
+    # The activation scale is read before the strip: 1.0 here is the producer's uncalibrated
+    # placeholder, so nothing is retained -- and no header entry named a full-precision layer either.
+    assert payloads["blocks.0.mlp"].input_scale is None
+    assert payloads["blocks.0.mlp"].full_precision_matmul is False
     # The bias is an ordinary tensor the loader casts; everything else of the layer is gone.
     assert sorted(sd) == [
         "blocks.0.attn.comfy_quant",
@@ -224,6 +238,273 @@ def test_popped_layers_keep_their_tensors_as_stored_and_leave_the_rest_for_the_f
     assert sd["blocks.0.attn.weight_scale"] is fp8_scale
     assert sd["blocks.0.attn.comfy_quant"] is fp8_marker
     assert sd["tekken_model"] is tekken
+
+
+@pytest.mark.parametrize("spelling", [".input_scale", ".scale_input"])
+def test_a_calibrated_input_scale_is_captured_before_the_side_channel_is_stripped(spelling: str) -> None:
+    """Both spellings occur: ComfyUI normalizes ``.scale_input`` to ``.input_scale`` on load (comfy/utils.py,
+    convert_old_quants), so checkpoints carry either. The scale is read out of ``sd`` before the pop strips the
+    layer's side channel -- the payload holds the copy, and the key is gone from ``sd`` either way."""
+    sd = _layer_with_input_scale("blocks.0.mlp", torch.tensor(0.5), spelling=spelling)
+
+    payloads = pop_nvfp4_layers(sd)
+
+    assert torch.equal(payloads["blocks.0.mlp"].input_scale, torch.tensor(0.5))
+    assert f"blocks.0.mlp{spelling}" not in sd
+
+
+def test_matching_input_scale_aliases_produce_one_calibrated_scale() -> None:
+    sd = _layer_with_input_scale("layer", torch.tensor(0.5))
+    sd["layer.scale_input"] = torch.tensor([0.5], dtype=torch.float16)
+
+    payload = pop_nvfp4_layers(sd)["layer"]
+
+    assert torch.equal(payload.input_scale, torch.tensor(0.5))
+    assert not sd
+
+
+@pytest.mark.parametrize("scale", [None, torch.tensor(1.0)], ids=["absent", "placeholder"])
+def test_an_uncalibrated_input_scale_selects_dynamic_scaling(scale: torch.Tensor | None) -> None:
+    sd = _layer_with_input_scale("layer", scale)
+
+    assert pop_nvfp4_layers(sd)["layer"].input_scale is None
+
+
+def test_a_non_fp32_input_scale_is_widened_to_float32_the_way_fp8_widens_it() -> None:
+    """fp8 keeps a non-fp32 scalar by widening it (``.float()``), pinned by
+    ``test_admits_normalized_weight_and_input_scales_before_extraction``; nvfp4 mirrors that exactly,
+    widened copy and all -- the host bytes fp8's extraction reservation counts for it."""
+    sd = _layer_with_input_scale("layer", torch.tensor(0.5, dtype=torch.float16))
+
+    payload = pop_nvfp4_layers(sd)["layer"]
+
+    assert payload.input_scale is not None
+    assert payload.input_scale.dtype is torch.float32
+    assert payload.input_scale.item() == pytest.approx(0.5)
+
+
+@pytest.mark.parametrize(
+    "scale",
+    [torch.tensor(v) for v in (0.0, -2.0, float("inf"), float("nan"), 2)] + [torch.ones(16), torch.empty(0)],
+    ids=["zero", "negative", "infinite", "nan", "integer", "multiple", "empty"],
+)
+def test_invalid_input_scale_refuses_the_entire_extraction(scale: torch.Tensor) -> None:
+    sd = {**_zero_layer("a"), **_layer_with_input_scale("b", scale, spelling=".scale_input")}
+    keys = set(sd)
+
+    with pytest.raises(ValueError, match="nvfp4 layer 'b': scale_input"):
+        pop_nvfp4_layers(sd)
+    assert set(sd) == keys
+
+
+@pytest.mark.parametrize("alias", [0.25, 1.0])
+def test_conflicting_activation_scale_aliases_are_refused_even_for_a_placeholder(alias: float) -> None:
+    sd = _layer_with_input_scale("layer", torch.tensor(0.5))
+    sd["layer.scale_input"] = torch.tensor(alias)
+
+    with pytest.raises(ValueError, match="layer.*conflicting input_scale and scale_input"):
+        pop_nvfp4_layers(sd)
+
+
+@pytest.mark.parametrize(
+    "marker,header,required",
+    [
+        ({"full_precision_matrix_mult": True}, {}, True),
+        ({"full_precision_matrix_mult": False}, {"full_precision_matrix_mult": True}, True),
+        ({"full_precision_matrix_mult": True}, {"full_precision_matrix_mult": False}, True),
+        ({}, {"full_precision_matrix_mult": False}, False),
+    ],
+)
+def test_either_full_precision_hint_requires_decoded_compute(marker: dict, header: dict, required: bool) -> None:
+    sd = _zero_layer("layer")
+    sd["layer.comfy_quant"] = comfy_quant_marker({"format": "nvfp4", **marker}, pad=4)
+
+    payload = pop_nvfp4_layers(sd, header_layers={"layer": {"format": "nvfp4", **header}})["layer"]
+
+    assert payload.full_precision_matmul is required
+
+
+@pytest.mark.parametrize("blob", [b"{not json", b"[1, 2]", b'{"full_precision_matrix_mult":0}'])
+def test_bad_nvfp4_marker_is_refused_even_with_a_valid_header(blob: bytes) -> None:
+    sd = _zero_layer("layer")
+    sd["layer.comfy_quant"] = torch.tensor(list(blob), dtype=torch.uint8)
+
+    with pytest.raises(ValueError, match="layer.*(comfy_quant|full_precision_matrix_mult)"):
+        pop_nvfp4_layers(sd, header_layers={"layer": {"format": "nvfp4"}})
+
+
+@pytest.mark.parametrize(
+    "header", [None, {"format": "float8_e4m3fn"}, {"format": "nvfp4", "full_precision_matrix_mult": "false"}]
+)
+def test_bad_nvfp4_header_is_refused_even_with_a_valid_marker(header: dict | None) -> None:
+    with pytest.raises(ValueError, match="layer.*(header|marked|full_precision_matrix_mult)"):
+        pop_nvfp4_layers(_zero_layer("layer"), header_layers={"layer": header})
+
+
+@pytest.mark.parametrize("bad_byte", [0x7F, 0xB8, 0xFF], ids=["nan", "negative", "negative_nan"])
+def test_invalid_block_scale_is_refused_before_popping_packed_bytes(bad_byte: int) -> None:
+    sd = _zero_layer("proj")
+    sd["proj.weight_scale"].view(torch.uint8)[-1, -1] = bad_byte
+
+    with pytest.raises(ValueError, match="proj.*weight_scale.*nonnegative"):
+        pop_nvfp4_layers(sd)
+    assert "proj.weight" in sd
+
+
+def test_zero_block_scale_preserves_the_published_zero_block() -> None:
+    sd = _zero_layer("proj")
+    sd["proj.weight_scale"].view(torch.uint8)[0, 0] = 0
+    payload = pop_nvfp4_layers(sd)["proj"]
+
+    assert payload.weight_scale.view(torch.uint8)[0, 0].item() == 0
+
+
+def test_a_split_part_carries_the_layer_s_input_scale_and_flag() -> None:
+    """A per-layer activation scale and the producer's full-precision flag describe the whole fused layer, so
+    every part of a QKV split inherits them unchanged -- exactly as the global scale does."""
+    sd = _layer_with_input_scale("fused", torch.tensor(2.0), spelling=".scale_input", rows=256)
+    payload = pop_nvfp4_layers(sd, header_layers={"fused": {"format": "nvfp4", "full_precision_matrix_mult": True}})[
+        "fused"
+    ]
+
+    parts = split_nvfp4_rows("fused", payload, 2)
+
+    assert len(parts) == 2
+    for part in parts:
+        assert part.input_scale is payload.input_scale
+        assert part.full_precision_matmul is True
+
+
+def test_relaying_out_a_modelopt_layer_keeps_the_shared_input_scale_and_flag() -> None:
+    """The re-layout copies bytes; the activation scale is a per-layer scalar that passes through unchanged --
+    the same object, not a copy -- and the flag travels with it."""
+    payload = NVFP4Payload(
+        torch.zeros(128, 32, dtype=torch.uint8),
+        torch.zeros(128, 4).to(torch.float8_e4m3fn),
+        torch.tensor(0.25),
+        modelopt_layout=True,
+        input_scale=torch.tensor(2.0),
+        full_precision_matmul=True,
+    )
+
+    relaid = in_comfyui_layout(payload)
+
+    assert relaid.input_scale is payload.input_scale
+    assert relaid.full_precision_matmul is True
+
+
+def test_a_packed_install_registers_the_input_scale_without_persisting_it() -> None:
+    """The retained scale rides on the module as a non-persistent buffer under the checkpoint's own name, on the
+    weight's device -- the fp8 precedent: a re-save of a loaded model must not re-emit it, or the next load
+    would scale activations twice. The flag is a plain attribute, named after int8's. Neither may reach
+    ``state_dict()``, or the strict load that follows the install would look for keys the module does not hold."""
+    sd = _layer_with_input_scale("proj", torch.tensor(0.5))
+    payloads = pop_nvfp4_layers(sd, header_layers={"proj": {"format": "nvfp4", "full_precision_matrix_mult": True}})
+    model = torch.nn.Module()
+    model.proj = torch.nn.Linear(64, 128, bias=False)
+
+    packed = install_nvfp4_layers(model, sd, payloads, torch.float32)
+
+    assert packed == 1
+    module = model.proj
+    assert isinstance(module, NVFP4Linear)
+    assert torch.equal(module.input_scale, torch.tensor(0.5))
+    assert module.input_scale.device == module.weight.device
+    assert module.full_precision_matmul is True
+    assert "input_scale" not in module.state_dict()
+    assert "proj.input_scale" not in model.state_dict()
+    # The strict load that follows the install finds exactly what the module holds.
+    model.load_state_dict(sd, strict=True)
+
+
+def test_a_decoded_layer_leaves_its_input_scale_and_flag_behind() -> None:
+    """A layer outside the packed path decodes to a dense weight and stays an ordinary Linear: there is no fp4
+    compute to scale activations for and no packed compute to skip, so the captured scale and flag go with the
+    dropped payload. Recorded reading of the decoded branch: the data is dropped, not refused."""
+    sd = _layer_with_input_scale("proj", torch.tensor(0.5))
+    payloads = pop_nvfp4_layers(sd, header_layers={"proj": {"format": "nvfp4", "full_precision_matrix_mult": True}})
+    model = torch.nn.Module()
+    model.proj = torch.nn.Linear(64, 128, bias=False)
+
+    packed = install_nvfp4_layers(model, sd, payloads, torch.float32, skip_patterns=("proj",))
+
+    assert packed == 0
+    assert type(model.proj) is torch.nn.Linear
+    assert sd["proj.weight"].shape == (128, 64)
+    assert not any("input_scale" in key for key in sd)
+
+
+def test_nbytes_counts_a_retained_input_scale() -> None:
+    payload = pop_nvfp4_layers(_layer_with_input_scale("layer", torch.tensor(0.5)))["layer"]
+
+    assert payload.nbytes() - dataclasses.replace(payload, input_scale=None).nbytes() == torch.float32.itemsize
+
+
+def test_the_install_prediction_counts_the_retained_scale_only_where_it_is_kept() -> None:
+    """A packed layer keeps the scale resident with its module, so the prediction counts it; a decoded one drops
+    it, so its dense byte count is all there is."""
+    sd = _layer_with_input_scale("proj", torch.tensor(0.5))
+    payload = pop_nvfp4_layers(sd)["proj"]
+    model = torch.nn.Module()
+    model.proj = torch.nn.Linear(64, 128, bias=False)
+
+    packed = predict_nvfp4_install_size(model, {"proj": payload}, torch.float32)
+    bare = predict_nvfp4_install_size(model, {"proj": dataclasses.replace(payload, input_scale=None)}, torch.float32)
+    decoded = predict_nvfp4_install_size(model, {"proj": payload}, torch.float32, skip_patterns=("proj",))
+
+    assert packed == bare + torch.float32.itemsize
+    assert decoded == 128 * 64 * torch.float32.itemsize
+
+
+def test_the_host_peak_is_unchanged_by_the_shared_scale() -> None:
+    """Install never copies the activation scale -- the payload and the module share one tensor, and the ModelOpt
+    re-layout copies bytes only -- so a retained scale adds no host demand of its own."""
+    payload = pop_nvfp4_layers(_layer_with_input_scale("lin", torch.tensor(0.5)))["lin"]
+    modelopt = dataclasses.replace(payload, modelopt_layout=True)
+    bare = dataclasses.replace(payload, input_scale=None)
+    bare_modelopt = dataclasses.replace(modelopt, input_scale=None)
+    model = torch.nn.Module()
+    model.lin = torch.nn.Linear(64, 128, bias=False)
+
+    assert predict_nvfp4_install_host_size(model, {"lin": payload}, torch.bfloat16) == predict_nvfp4_install_host_size(
+        model, {"lin": bare}, torch.bfloat16
+    )
+    assert predict_nvfp4_install_host_size(model, {"lin": modelopt}, torch.bfloat16) == predict_nvfp4_install_host_size(
+        model, {"lin": bare_modelopt}, torch.bfloat16
+    )
+
+
+def test_the_captured_scale_and_flag_leave_the_decode_path_unchanged() -> None:
+    """The decode path ignores both captured fields: the decoded weight is identical with or without them,
+    and a flagged layer's forward computes exactly what an unflagged one does on this configuration
+    (compute off -- the native path never runs). The flag's honoring is b2's dispatch
+    (``test_nvfp4_matmul.py::test_a_full_precision_hint_decodes_silently``); the buffer's only consumer is
+    the native launch body, which this configuration does not reach."""
+    torch.manual_seed(5)
+    positive = torch.randint(0, 2, (128, 64), dtype=torch.bool)
+    tensors = _signed_layer("proj", positive)
+    plain = NVFP4Linear(tensors["proj.weight"], tensors["proj.weight_scale"], tensors["proj.weight_scale_2"])
+    flagged = NVFP4Linear(
+        tensors["proj.weight"],
+        tensors["proj.weight_scale"],
+        tensors["proj.weight_scale_2"],
+        input_scale=torch.tensor(0.5),
+        full_precision_matmul=True,
+    )
+    x = torch.randn(3, 64)
+    # float32 activations: the decode fallback runs on every configuration, and a CPU bf16 GEMM faults on part
+    # of the hosted windows fleet (tests/AGENTS.md).
+    reference = torch.nn.functional.linear(x, plain._dequantized_weight(torch.device("cpu"), torch.float32))
+
+    assert torch.equal(
+        flagged._dequantized_weight(torch.device("cpu"), torch.float32),
+        plain._dequantized_weight(torch.device("cpu"), torch.float32),
+    )
+    assert torch.equal(flagged(x), plain(x))
+    assert torch.equal(flagged(x), reference)
+    # The buffer is inert: overwriting it changes no output the forward produces.
+    flagged.input_scale = torch.full_like(flagged.input_scale, 7.0)
+    assert torch.equal(flagged(x), reference)
 
 
 def test_a_layer_only_the_safetensors_header_names_is_read() -> None:
@@ -265,6 +546,35 @@ def test_a_marker_naming_no_format_does_not_name_a_packed_layer(marker: dict, so
 
 def test_markers_passed_in_stand_for_the_marker_tensors() -> None:
     sd = _zero_layer("layer")
+    sd["layer.comfy_quant"] = torch.empty(0, dtype=torch.uint8, device="meta")
+
+    assert find_nvfp4_layers(sd, None, markers={"layer": {"format": "nvfp4"}}) == ["layer"]
+
+
+@pytest.mark.parametrize("scale", [0.0, -1.0, float("nan"), float("inf")])
+def test_invalid_global_scale_is_refused_before_packed_payload_is_popped(scale: float) -> None:
+    sd = _zero_layer("layer")
+    sd["layer.weight_scale_2"] = torch.tensor(scale)
+
+    with pytest.raises(ValueError, match=r"nvfp4 layer 'layer': weight_scale_2 must be positive and finite"):
+        pop_nvfp4_layers(sd)
+    assert "layer.weight" in sd and "layer.weight_scale_2" in sd
+
+
+@pytest.mark.parametrize("bad_scale", [torch.ones(2), torch.tensor(0.5, dtype=torch.float16)])
+def test_identification_refuses_invalid_global_scale_layout(bad_scale: torch.Tensor) -> None:
+    sd = _zero_layer("layer")
+    sd["layer.weight_scale_2"] = bad_scale.to("meta")
+
+    with pytest.raises(ValueError, match="layer.*scalar weight_scale_2.*float32"):
+        find_nvfp4_layers(sd, None)
+
+
+def test_meta_global_scale_still_allows_structural_identification() -> None:
+    sd = _zero_layer("layer")
+    sd["layer.weight"] = sd["layer.weight"].to(device="meta")
+    sd["layer.weight_scale"] = sd["layer.weight_scale"].to(device="meta")
+    sd["layer.weight_scale_2"] = torch.empty((), device="meta")
     sd["layer.comfy_quant"] = torch.empty(0, dtype=torch.uint8, device="meta")
 
     assert find_nvfp4_layers(sd, None, markers={"layer": {"format": "nvfp4"}}) == ["layer"]
@@ -354,6 +664,29 @@ def test_a_layer_the_built_model_cannot_hold_is_refused_at_load(
         install_nvfp4_layers(model, sd, payloads, torch.float32)
 
 
+@pytest.mark.parametrize(
+    ("dtype", "value"),
+    [
+        (torch.bfloat16, float("nan")),
+        (torch.float16, float("inf")),
+        (torch.float32, float("-inf")),
+        (torch.float8_e4m3fn, float("nan")),
+    ],
+)
+def test_nonfinite_bias_is_refused_before_replacing_the_meta_linear(dtype: torch.dtype, value: float) -> None:
+    model = torch.nn.Module()
+    model.proj = torch.nn.Linear(64, 128, device="meta")
+    bias = torch.zeros(128)
+    bias[-1] = value
+    sd = {**_zero_layer("proj"), "proj.bias": bias.to(dtype)}
+    payloads = pop_nvfp4_layers(sd)
+
+    with pytest.raises(ValueError, match="nvfp4 bias must be finite"):
+        install_nvfp4_layers(model, sd, payloads, torch.bfloat16)
+
+    assert isinstance(model.proj, torch.nn.Linear)
+
+
 def test_a_fused_layer_splits_on_whole_tile_rows_and_each_part_keeps_its_own_scales() -> None:
     sd = _nvfp4_tensors("fused", torch.full((256, 64), 2, dtype=torch.uint8), block_scale=1.0, global_scale=0.5)
     # One scale per tile row reads the same tiled as row by row, so each part's scale is known without the layout.
@@ -426,7 +759,7 @@ def test_the_transient_estimate_covers_what_the_per_forward_decode_allocates(dty
     torch.cuda.synchronize()
 
     measured = torch.cuda.memory_stats()["requested_bytes.all.peak"] - baseline
-    estimate = peak_dequant_transient_bytes(model, dtype)
+    estimate = model.proj.dequant_transient_bytes(dtype)
     assert weight.dtype is dtype
     assert 0.95 * estimate <= measured <= estimate
 

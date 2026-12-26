@@ -549,6 +549,48 @@ def test_ineligible_tensors_fall_back_to_the_synchronous_copy(streaming):
     assert not weight.is_pinned()
 
 
+@pytest.mark.slow
+@requires_cuda
+@torch.no_grad()
+def test_native_nvfp4_consumes_streamed_buffers_before_reuse_and_release(streaming):
+    from invokeai.backend.quantization import nvfp4_capability as caps
+    from invokeai.backend.quantization.nvfp4 import NVFP4Linear, quantize_dense_to_nvfp4
+    from invokeai.backend.quantization.nvfp4_matmul import set_nvfp4_compute_enabled
+
+    x = _input()
+    if not caps.check_launch(caps._capability_key(x)):
+        pytest.skip("Requires a qualified single-device NVFP4 build on the default CUDA stream")
+
+    # Equal shapes and distinct contents expose premature reuse of the first layer's copy.
+    generator = torch.Generator().manual_seed(51)
+    model = torch.nn.Sequential()
+    for _ in range(2):
+        payload = quantize_dense_to_nvfp4(torch.randn(DIM, DIM, generator=generator), "streamed")
+        bias = torch.randn(DIM, generator=generator).bfloat16()
+        model.append(NVFP4Linear(payload.weight, payload.weight_scale, payload.weight_scale_2, bias=bias))
+    apply_custom_layers_to_model(model)
+    cached = CachedModelWithPartialLoad(model=model, compute_device=DEVICE, keep_ram_copy=True)
+    set_nvfp4_compute_enabled(True)
+    try:
+        _settle(cached, 0)
+        reference = _forward(model, streaming=False, x=x)
+        assert _stats().streamed_tensors == 0
+        with torch.profiler.profile(activities=[torch.profiler.ProfilerActivity.CPU]) as trace:
+            first = model(x)
+            second = model(x)
+        stats = _stats()
+        assert stats.streamed_tensors == 2 * len(model.state_dict())
+        assert stats.max_inflight_bytes >= model[0].weight.nbytes
+        assert sum(event.name == "aten::_scaled_mm_v2" for event in trace.events()) == 4
+    finally:
+        set_nvfp4_compute_enabled(None)
+        cached.release_pinned_weights()
+
+    assert not streaming.registry.holds_registrations()
+    for output in (first, second):
+        assert torch.equal(output.view(torch.int16), reference.view(torch.int16))
+
+
 @requires_cuda
 def test_a_gguf_layer_loads_and_runs_with_streaming_on(streaming):
     """GGMLTensor has no storage of its own to page-lock; its layer keeps its own transfer."""

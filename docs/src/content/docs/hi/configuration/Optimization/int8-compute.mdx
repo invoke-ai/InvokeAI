@@ -1,7 +1,7 @@
 ---
 title: int8 Compute
 description: ComfyUI के int8 builds को RTX 30-series और नए NVIDIA GPUs के int8 tensor cores पर, दोगुनी तक तेज़ी से चलाएँ।
-lastUpdated: 2026-10-26
+lastUpdated: 2026-12-23
 sidebar:
   order: 6
 ---
@@ -17,6 +17,8 @@ layer की तुलना में 0.75–0.97× की गति से च
 `int8_compute` एक global सेटिंग है जो **गणना** भी int8 में करती है, GPU के int8 tensor cores पर, उन int8 builds के लिए
 जो **convrot से quantize किए गए हों**: हर layer का `comfy_quant` marker `"convrot": true` बताता है, जैसा कि प्रकाशित builds में है। फिर हर
 layer अपने input को per token घुमाता (rotate) और int8 में quantize करता है, और int8 को int8 से गुणा करता है।
+
+यह setting default रूप से `false` है और model का [Weight Storage](/configuration/optimization/fp8-storage/) चयन नहीं बदलती। performance और quality माप केवल यहाँ बताए RTX 4090 मामलों के लिए उपलब्ध हैं। GB10 पर सेव की गई INT8 Krea-2 Turbo copy ([मापी गई configurations](/configuration/optimization/fp8-storage/#measured-configurations) में) के केवल समय और memory आँकड़े हैं। अन्य devices, builds और int8 model families का व्यापक मापन नहीं हुआ है। LoRAs compute precision में रहते हैं। प्रति-token activation scaling batch के अन्य samples से स्वतंत्र है।
 
 <BenchmarkChart title="RTX 4090 पर denoising समय, BF16, int8 convrot builds पूरी तरह VRAM में" setting="int8_compute">
   <BenchmarkRow label="Z-Image Turbo, 8 steps, 1024²" before={5.04} after={2.93} />
@@ -43,7 +45,7 @@ weight के आधे bytes, और उसकी गणना ठीक VRAM �
 दूसरी int8 families भी यही layers इस्तेमाल करती हैं, लेकिन उन्हें मापा नहीं गया है। एक convrot int8 text encoder
 (FLUX.2 Klein 9B के साथ `qwen_3_8b_int8_convrot`) भी इसके साथ काम करता है; उसकी गति मापी नहीं गई है।
 
-यह **opt-in** है, क्योंकि inputs को quantize करने से संख्याएँ बदल जाती हैं: `int8_compute` से बनी इमेज, उसी seed पर डिफ़ॉल्ट path से
+**Save quantized copy** से लिखी rotated INT8 copies उन्हीं layers और इसी switch का इस्तेमाल करती हैं। यह **opt-in** है, क्योंकि inputs को quantize करने से संख्याएँ बदल जाती हैं: `int8_compute` से बनी इमेज, उसी seed पर डिफ़ॉल्ट path से
 pixel-identical नहीं होतीं। ऊपर के Z-Image, FLUX.1 और Krea-2 मापों में वे
 दिखने में बराबर थीं (डिफ़ॉल्ट path के मुकाबले PSNR 30–46dB)। FLUX.3 Klein की तुलना इसके बजाय bf16 से की गई: `int8_compute` के साथ
 औसत PSNR 34.5dB और उसके बिना 33.2dB। हर path एक run से दूसरे run तक bit-identical है, और model का कितना हिस्सा
@@ -78,8 +80,9 @@ int8 compute: rotated int8_tensorwise layers on cuda:0 run on the int8 tensor co
 
 अगर कोई डिवाइस इसका उपयोग नहीं कर सकता, तो log एक बार इसका कारण बताता है (उदाहरण के लिए कि Triton गायब है:
 `int8_compute is enabled, but not used on <device>: <reason>. int8 layers there dequantize.`), और वह डिवाइस
-डिफ़ॉल्ट path पर ही रहता है। जब कोई model ऐसे layers के साथ लोड होता है जिन्हें यह कवर नहीं करता, तो log उनकी गिनती करता है, उदाहरण के लिए
-`int8_compute: 2 of 264 int8 layer(s) keep dequantizing per forward (2 marked full_precision_matrix_mult, 0 not rotated in groups of 256).`
+डिफ़ॉल्ट path पर ही रहता है। disk से cold load, या किसी अन्य GPU द्वारा पहले से लोड weights अपनाने पर, एक compute report भी लिखा जाता है (cache hit पर नहीं), `<load name>: <sentence>`, जो योग्य packed layers गिनता है और बताता है कि बाकी क्यों नहीं हैं, उदाहरण के लिए
+`int8_compute is on and cuda:0 passes the static INT8 checks: 262 of 264 packed layer(s) are eligible for native execution with float16 or bfloat16 activations once the first-use validation succeeds; 2 decode per forward (2 marked full_precision_matrix_mult).`
+योग्य का मतलब चला हुआ नहीं है: report कभी नहीं कहता कि कोई layer native चलती है। केवल ऊपर का `int8 compute: … run on the int8 tensor cores.` संदेश पुष्टि करता है कि kernels चले, और पहले इस्तेमाल की जाँच फिर भी किसी layer को डिफ़ॉल्ट path पर लौटा सकती है। [Load log पढ़ना](/configuration/optimization/fp8-storage/#reading-the-load-log) देखें।
 
 :::note[पहली इमेज पर रुकावट]
 Kernels हर layer shape और token-count bucket के लिए एक बार tune किए जाते हैं। इसे चालू करने के बाद पहली इमेज में लगभग
@@ -95,7 +98,7 @@ sizes के लिए यह फिर से नहीं करनी पड�
 | Layer | क्यों |
 | --- | --- |
 | Convrot के बिना quantize किए गए | Rotation के बिना, एक outlier channel पूरे token का scale तय कर देता है, और यहीं per-token quantization सबसे ज़्यादा नुकसान करता है। ऐसा कोई build मापा नहीं गया है। |
-| Checkpoint द्वारा full precision के रूप में चिह्नित (`full_precision_matrix_mult`) | Model के लेखक ने इसे संवेदनशील के रूप में चिह्नित किया है। |
+| Checkpoint द्वारा full precision के रूप में चिह्नित (`full_precision_matrix_mult`) | Layer marker या checkpoint header में से किसी में भी `true` हो तो उसे प्राथमिकता मिलती है। `fp8_compute_full_precision_hints` केवल FP8 पर लागू होता है। |
 | 256 के अलावा किसी और आकार के groups में rotated | Kernels 256 के लिए बने हैं, जिसका उपयोग हर प्रकाशित build करता है। |
 | FP32 में चलने वाले | Kernels सिर्फ़ BF16 और FP16 में चलते हैं। |
 

@@ -1,4 +1,4 @@
-from typing import TYPE_CHECKING, Any, ClassVar, Literal
+from typing import Any, ClassVar, Literal
 
 from invokeai.app.invocations.baseinvocation import BaseInvocation, BaseInvocationOutput, invocation
 from invokeai.app.invocations.fields import (
@@ -21,9 +21,6 @@ from invokeai.app.services.shared.invocation_context import InvocationContext
 from invokeai.backend.model_manager.configs.external_api import ExternalApiModelConfig, ExternalGenerationMode
 from invokeai.backend.model_manager.starter_models.external import MINIMAX_MAX_INPUT_IMAGES
 from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelFormat, ModelType
-
-if TYPE_CHECKING:
-    from invokeai.app.services.invocation_services import InvocationServices
 
 
 class BaseExternalImageGenerationInvocation(BaseInvocation, WithMetadata, WithBoard):
@@ -104,27 +101,8 @@ class BaseExternalImageGenerationInvocation(BaseInvocation, WithMetadata, WithBo
 
         return ImageCollectionOutput(collection=outputs)
 
-    def invoke_internal(self, context: InvocationContext, services: "InvocationServices") -> BaseInvocationOutput:
-        """Override default cache behavior so cache hits produce new gallery entries.
-
-        The standard invocation cache returns the cached output (with stale image_name
-        references) without re-running invoke(), which means no new images are saved
-        to the gallery on repeat invokes. For external API nodes — where the API call
-        is the expensive part — we want cache hits to skip the API call but still
-        produce fresh gallery entries by copying the cached images.
-        """
-        if services.configuration.node_cache_size == 0 or not self.use_cache:
-            return super().invoke_internal(context, services)
-
-        key = services.invocation_cache.create_key(self)
-        cached_value = services.invocation_cache.get(key)
-        if cached_value is None:
-            services.logger.debug(f'Invocation cache miss for type "{self.get_type()}": {self.id}')
-            output = self.invoke(context)
-            services.invocation_cache.save(key, output)
-            return output
-
-        services.logger.debug(f'Invocation cache hit for type "{self.get_type()}": {self.id}, duplicating images')
+    def _on_cache_hit(self, context: InvocationContext, cached_value: BaseInvocationOutput) -> BaseInvocationOutput:
+        """Duplicate cached gallery images without issuing another external request."""
         if not isinstance(cached_value, ImageCollectionOutput):
             return cached_value
 

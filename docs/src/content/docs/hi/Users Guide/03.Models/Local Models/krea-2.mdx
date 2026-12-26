@@ -39,14 +39,14 @@ Krea-2 एक बड़ा model है। विवरण के लिए [स
 
 | Transformer build                        | Transformer साइज़ | टिप्पणियाँ                                                                                |
 | ---------------------------------------- | ---------------- | ------------------------------------------------------------------------------------ |
-| NVFP4 (starter model)                    | ≈ 7.2 GiB        | packed रहता है, किसी भी GPU पर हर layer के लिए unpack होता है                                          |
+| [NVFP4 (starter model)](/users-guide/models/model-format-support/#main-models) | ≈ 7.2 GiB | packed रहता है, डिफ़ॉल्ट रूप से हर layer के लिए unpack होता है |
 | GGUF Q4_K_M (starter model)              | ≈ 7 GB           | packed रहता है, हर layer के लिए unpack होता है                                                     |
 | GGUF Q8_0 (starter model)                | ≈ 13 GB          | लगभग पूरी क्वालिटी                                                                    |
 | int8 (`int8_convrot`, starter model)     | ≈ 12.6 GiB       | हर device पर int8 रहता है, FP8 सेटिंग की ज़रूरत नहीं                                    |
 | int4 (`convrot_w4a4`, `int4_tensorwise`) | ≈ 6.4–9.6 GiB    | हर device पर packed रहता है; ज़्यादातर builds कुछ layers को int8 रखते हैं, जिससे साइज़ तय होता है |
 | GGUF Q8_CR (ComfyUI-GGUF)                | ≈ 12.8 GiB       | `.gguf` के अंदर वही int8, हर device पर int8 रहता है                           |
 | GGUF Q4_CR (ComfyUI-GGUF)                | ≈ 7.0 GiB        | `.gguf` के अंदर वही int4                                                       |
-| fp8 / `fp8_scaled` (starter model)       | ≈ 12.2 GiB       | FP8 Storage (इंस्टॉल के समय चालू) या `fp8_compute` के साथ                           |
+| fp8 / `fp8_scaled` (starter model)       | ≈ 12.2 GiB       | Default storage में रखा जाता है, या स्पष्ट FP8 Storage / `fp8_compute` से           |
 | MXFP8                                    | ≈ 24 GB          | लोड के समय BF16 में unpack होता है; fp8, NVFP4 या GGUF build को प्राथमिकता दें                        |
 
 Qwen3-VL encoder और छोटा VAE इन साइज़ के ऊपर आते हैं। Encoder, bf16 के रूप में लगभग 8.5 GB लेता है

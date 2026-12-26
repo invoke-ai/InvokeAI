@@ -260,7 +260,11 @@ from invokeai.backend.model_manager.taxonomy import (
     ModelType,
     variant_type_adapter,
 )
-from invokeai.backend.quantization.fp8_scaled import header_is_mxfp8
+from invokeai.backend.quantization.fp8_scaled import (
+    INVOKEAI_GENERATED_FP8_HINT,
+    header_is_mxfp8,
+    parse_quantization_metadata,
+)
 from invokeai.backend.quantization.gguf.loaders import COMFY_QUANT_KEY_PREFIX, parse_gguf_convrot_markers
 
 logger = logging.getLogger(__name__)
@@ -276,7 +280,9 @@ _DENOISER_SUBFOLDERS = frozenset({"transformer", "unet"})
 SettingsT = TypeVar("SettingsT", bound=BaseModel)
 
 
-def _denoiser_stores_float8_weights(mod: ModelOnDisk, *, mxfp8_is_lossy: bool = True) -> bool:
+def _denoiser_stores_float8_weights(
+    mod: ModelOnDisk, *, mxfp8_is_lossy: bool = True, skip_generated_fp8_default: bool = False
+) -> bool:
     """Whether the denoiser's weights are stored in a float8 the storage cast can reproduce, judged by the safetensors
     headers and never by a file name.
 
@@ -311,6 +317,7 @@ def _denoiser_stores_float8_weights(mod: ModelOnDisk, *, mxfp8_is_lossy: bool = 
         ]
 
     stores_float8 = False
+    stores_invoke_scaled_fp8 = False
     denoiser_header: dict[str, Any] = {}
     for path in candidates:
         if path.suffix != ".safetensors":
@@ -322,12 +329,17 @@ def _denoiser_stores_float8_weights(mod: ModelOnDisk, *, mxfp8_is_lossy: bool = 
             continue
         denoiser = {key: info for key, info in header.items() if not key.startswith(_BUNDLED_COMPONENT_KEY_PREFIXES)}
         denoiser_header.update(denoiser)
+        if skip_generated_fp8_default:
+            stores_invoke_scaled_fp8 = stores_invoke_scaled_fp8 or any(
+                isinstance(hint, dict) and hint.get(INVOKEAI_GENERATED_FP8_HINT) is True
+                for hint in parse_quantization_metadata(mod.metadata(path)).values()
+            )
         stores_float8 = stores_float8 or any(
             isinstance(info, dict) and info.get("dtype") in _FP8_SAFETENSORS_DTYPES
             for key, info in denoiser.items()
             if not key.endswith("_scale")
         )
-    return stores_float8 and not (mxfp8_is_lossy and header_is_mxfp8(denoiser_header))
+    return stores_float8 and not stores_invoke_scaled_fp8 and not (mxfp8_is_lossy and header_is_mxfp8(denoiser_header))
 
 
 def _identified_default_settings(
@@ -340,7 +352,7 @@ def _identified_default_settings(
     # class does (enforced by `__pydantic_init_subclass__`).
     config: "AnyModelConfig",
 ) -> SettingsT | None:
-    """Layer the settings sent with an install, and FP8 Storage for a float8 denoiser, over the recommended defaults.
+    """Layer install settings and applicable storage defaults over the model's recommendations.
 
     An install setting wins over detection in both directions. Fields the settings class does not have (a main-model
     field sent along with a LoRA install) are dropped, since nothing would read them.
@@ -362,15 +374,56 @@ def _identified_default_settings(
 
     # Imported here, not at module scope: `model_loader_registry` imports this module, so the reverse edge would close
     # a cycle. Identification runs long after import time, and the import is a `sys.modules` hit after the first.
-    from invokeai.backend.model_manager.load.fp8_capability import fp8_storage_verdict
+    from invokeai.backend.model_manager.load.fp8_capability import (
+        fp8_storage_verdict,
+        weight_storage_options_for_config,
+    )
+
+    options = weight_storage_options_for_config(config)
+    migrated = "dense" in options
+    selector_requested = "weight_storage" in requested
+    selector_reset = selector_requested and requested["weight_storage"] is None
+    selector_supported = "weight_storage" in settings_cls.model_fields
+
+    if selector_requested and not selector_reset:
+        choice = requested["weight_storage"]
+        if choice != "default" and choice not in options:
+            available = ", ".join(options)
+            raise ValueError(
+                f"Weight storage choice {choice!r} is unavailable for {config.base.value}/{config.type.value}/"
+                f"{config.format.value}. Supported choices are: {available}."
+            )
+        if choice == "default":
+            # Some model types have no selector field. Default is still a valid neutral install choice for them.
+            if selector_supported:
+                update["weight_storage"] = choice
+            update.pop("fp8_storage", None)
+        elif selector_supported:
+            update["weight_storage"] = choice
+            # The old switch remains true only when it itself expresses the legacy FP8 choice.
+            update["fp8_storage"] = True if choice == "fp8" else None
+        else:
+            # Non-selector settings can still honor the legacy FP8 action where their loader supports it.
+            update["fp8_storage"] = True
+    elif selector_reset:
+        # An explicit selector reset wins over a conflicting compatibility switch.
+        update.pop("fp8_storage", None)
 
     if not fp8_storage_verdict(config.base, config.type, config.format).supported:
         update.pop("fp8_storage", None)
-    elif "fp8_storage" not in update and _denoiser_stores_float8_weights(
-        # Wan is lossless: `_load_from_singlefile` in load/model_loaders/wan.py passes a `skip=` that keeps every scaled
-        # layer out of the cast.
-        mod,
-        mxfp8_is_lossy=config.base != BaseModelType.Wan,
+    elif (
+        not selector_requested
+        and "fp8_storage" not in update
+        and not migrated
+        and _denoiser_stores_float8_weights(
+            # Wan is lossless: `_load_from_singlefile` in load/model_loaders/wan.py passes a `skip=` that keeps every scaled
+            # layer out of the cast.
+            mod,
+            mxfp8_is_lossy=config.base != BaseModelType.Wan,
+            skip_generated_fp8_default=(
+                config.base is BaseModelType.LTX2 and getattr(config, "generation", None) == "2.5"
+            ),
+        )
     ):
         logger.info(f"{mod.name}: denoiser weights are stored in float8, enabling FP8 Storage by default")
         update["fp8_storage"] = True
@@ -379,6 +432,26 @@ def _identified_default_settings(
         return recommended
     current = recommended.model_dump() if recommended is not None else {}
     return settings_cls.model_validate({**current, **update})
+
+
+def _validate_weight_storage_choice(config: "AnyModelConfig", override_fields: dict[str, Any] | None) -> None:
+    requested = (override_fields or {}).get("default_settings") or {}
+    if not isinstance(requested, dict) or "weight_storage" not in requested:
+        return
+
+    choice = requested["weight_storage"]
+    if choice is None or choice == "default":
+        return
+
+    from invokeai.backend.model_manager.load.fp8_capability import weight_storage_options_for_config
+
+    options = weight_storage_options_for_config(config)
+    if choice not in options:
+        available = ", ".join(options)
+        raise ValueError(
+            f"Weight storage choice {choice!r} is unavailable for {config.base.value}/{config.type.value}/"
+            f"{config.format.value}. Supported choices are: {available}."
+        )
 
 
 app_config = get_config()
@@ -1116,11 +1189,14 @@ class ModelConfigFactory:
                 # Fall back to Unknown_Config
                 # This should always succeed as Unknown_Config.from_model_on_disk never raises NotAMatch
                 config = Unknown_Config.from_model_on_disk(mod, fields)
+                _validate_weight_storage_choice(config, override_fields)
                 details[Unknown_Config.__name__] = config
                 return ModelClassificationResult(config=config, details=details)
 
         matches.sort(key=ModelConfigFactory.matches_sort_key)
         config = matches[0]
+
+        _validate_weight_storage_choice(config, override_fields)
 
         # Now do any post-processing needed for specific model types/bases/etc.
         match config.type:

@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Optional
 
 import torch
-from safetensors.torch import load_file as safetensors_load_file
+from safetensors import safe_open
 
 from invokeai.backend.model_manager.configs.factory import AnyModelConfig
 from invokeai.backend.model_manager.load.load_default import ModelLoader
@@ -20,19 +20,23 @@ from invokeai.backend.model_manager.load.model_loader_registry import ModelLoade
 from invokeai.backend.model_manager.taxonomy import AnyModel, BaseModelType, ModelFormat, ModelType, SubModelType
 from invokeai.backend.pid.decode import load_pid_decoder
 from invokeai.backend.pid.state_dict_utils import strip_net_prefix
+from invokeai.backend.quantization.fp8_scaled import parse_quantization_metadata
+from invokeai.backend.quantization.int8_convrot import int8_precision_hints
 
 
-def _load_raw_checkpoint(path: Path) -> dict[str, torch.Tensor]:
+def _load_raw_checkpoint(path: Path) -> tuple[dict[str, torch.Tensor], dict[str, dict[str, bool]]]:
     suffix = path.suffix.lower()
     if suffix == ".safetensors":
-        return safetensors_load_file(str(path))
+        with safe_open(path, framework="pt", device="cpu") as f:
+            hints = int8_precision_hints(parse_quantization_metadata(f.metadata()))
+            return f.get_tensors(), hints
     if suffix in {".pth", ".pt", ".ckpt", ".bin"}:
         # NVIDIA's PiD `.pth` checkpoints are plain tensor dicts (verified
         # against the released res2k_sr4x_official_flux checkpoint).
         sd = torch.load(str(path), map_location="cpu", weights_only=True)
         if isinstance(sd, dict) and "state_dict" in sd and isinstance(sd["state_dict"], dict):
             sd = sd["state_dict"]
-        return sd  # type: ignore[return-value]
+        return sd, {}  # type: ignore[return-value]
     raise ValueError(f"Unrecognised PiD decoder checkpoint extension: {suffix!r}")
 
 
@@ -60,11 +64,12 @@ class PiDDecoderLoader(ModelLoader):
         # PiDDecoder_Checkpoint_*_Config when the user added the model.
         backbone: BaseModelType = config.base
 
-        raw_sd = strip_net_prefix(_load_raw_checkpoint(Path(config.path)))
+        raw_sd, hints = _load_raw_checkpoint(Path(config.path))
+        raw_sd = strip_net_prefix(raw_sd)
 
         # Build the live PidNet on CPU and pour the checkpoint in — then drop
         # the dict so we don't hold two copies in RAM at once.
-        pid_net = load_pid_decoder(raw_sd, backbone)
+        pid_net = load_pid_decoder(raw_sd, backbone, header_layers=strip_net_prefix(hints))
         del raw_sd
 
         # We deliberately keep PidNet's parameters in float32 here. PiD

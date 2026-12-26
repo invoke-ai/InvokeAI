@@ -1,4 +1,5 @@
 /* eslint-disable react-perf/jsx-no-jsx-as-prop, react-perf/jsx-no-new-array-as-prop, react-perf/jsx-no-new-function-as-prop, react-perf/jsx-no-new-object-as-prop */
+import type { WeightStorage } from '@features/models/core/types';
 import type { HFLookupState } from '@features/models/ui/uiStore';
 
 import { Stack } from '@chakra-ui/react';
@@ -20,20 +21,26 @@ const urlOf = (url: string): string => url;
 
 export const HuggingFaceFiles = ({
   fp8Storage,
+  weightStorage,
+  weightStorageOptions,
   lookup,
   onClear,
   onInstall,
   onInstallAll,
   onSetFp8Storage,
+  onSetWeightStorage,
   pendingSources,
 }: {
   fp8Storage: boolean;
+  weightStorage?: WeightStorage;
+  weightStorageOptions?: readonly string[] | null;
   lookup: HFLookupState;
   onClear: () => void;
   onInstall: (url: string) => void;
   /** Bulk path: the parent queues silently and emits one summary toast. */
   onInstallAll: (urls: string[]) => void;
   onSetFp8Storage: (fp8Storage: boolean) => void;
+  onSetWeightStorage?: (weightStorage: WeightStorage | undefined) => void;
   pendingSources: ReadonlySet<string>;
 }) => {
   const { t } = useTranslation();
@@ -54,7 +61,15 @@ export const HuggingFaceFiles = ({
   return (
     <Stack gap="1.5">
       <ResultsListHeader
-        extra={<InstallOptions fp8Storage={fp8Storage} onSetFp8Storage={onSetFp8Storage} />}
+        extra={
+          <InstallOptions
+            fp8Storage={fp8Storage}
+            weightStorage={weightStorage}
+            weightStorageOptions={weightStorageOptions}
+            onSetFp8Storage={onSetFp8Storage}
+            onSetWeightStorage={onSetWeightStorage}
+          />
+        }
         installAllDisabled={filteredUrls.length === 0}
         installAllLabel={t('models.installAllCount', { count: filteredUrls.length })}
         searchPlaceholder={t('models.filterFiles')}

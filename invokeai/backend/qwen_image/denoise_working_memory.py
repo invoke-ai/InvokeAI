@@ -201,7 +201,7 @@ def estimate_qwen_image_denoise_working_memory(
         ),
         "control_hint_bytes": control_hint_bytes(control_model, image_seq_len, dtype.itemsize),
         "streamed_layer_bytes": 0 if weights_resident else largest_module_bytes(transformer),
-        "dequant_transient_bytes": peak_dequant_transient_bytes(transformer, dtype),
+        "dequant_transient_bytes": peak_dequant_transient_bytes(transformer, dtype, include_streamed_weights=False),
         "fp8_cast_transient_bytes": peak_fp8_cast_transient_bytes(transformer, dtype),
         "sidecar_residual_bytes": sidecar_residual_bytes(
             transformer,

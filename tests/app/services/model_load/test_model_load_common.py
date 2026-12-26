@@ -1,6 +1,6 @@
 """Tests for `load_settings_changed` — the predicate that decides both whether a model record change evicts
 cached model entries and whether a load that read the record before that change may still be admitted to the
-cache. Load-affecting values (e.g. `fp8_storage`, `cpu_only`, loader identity) are baked into the loaded
+cache. Load-affecting values (e.g. effective weight storage, `cpu_only`, loader identity) are baked into the loaded
 nn.Module at load time, so changing them silently has no effect until the cached entry is evicted. The
 predicate must catch those changes while ignoring ones that don't affect how the model loads (e.g. name,
 description).
@@ -22,10 +22,10 @@ from invokeai.backend.model_manager.taxonomy import ModelType, Qwen35VariantType
 from tests.fixtures.model_roles import text_llm_file
 
 
-def _config(*, fp8: bool | None = None, cpu_only: bool | None = None, **fields):
+def _config(*, fp8: bool | None = None, weight_storage: str | None = None, cpu_only: bool | None = None, **fields):
     return SimpleNamespace(
         cpu_only=cpu_only,
-        default_settings=SimpleNamespace(fp8_storage=fp8),
+        default_settings=SimpleNamespace(fp8_storage=fp8, weight_storage=weight_storage),
         **fields,
     )
 
@@ -42,6 +42,7 @@ def test_fp8_storage_toggle_returns_true():
     assert load_settings_changed(_config(fp8=True), _config(fp8=False)) is True
     assert load_settings_changed(_config(fp8=None), _config(fp8=True)) is True
     assert load_settings_changed(_config(fp8=True), _config(fp8=None)) is True
+    assert load_settings_changed(_config(fp8=False), _config(fp8=None)) is False
 
 
 def test_cpu_only_toggle_returns_true():
@@ -114,6 +115,17 @@ def test_a_role_view_differs_from_its_record_but_not_from_the_view_of_an_unchang
     assert not load_settings_changed(view, view_as(record, ModelType.Qwen35Encoder))
     assert load_settings_changed(
         view, view_as(text_llm_file("llm", Qwen35VariantType.Qwen35_4B), ModelType.Qwen35Encoder)
+    )
+
+
+def test_weight_storage_changes_invalidate_loads():
+    assert load_settings_changed(_config(weight_storage="nvfp4"), _config(weight_storage="default"))
+
+
+def test_storage_aliases_with_the_same_effective_choice_do_not_invalidate_loads():
+    assert not load_settings_changed(_config(fp8=True), _config(fp8=True, weight_storage="fp8"))
+    assert not load_settings_changed(
+        _config(fp8=True, weight_storage="nvfp4"), _config(fp8=None, weight_storage="nvfp4")
     )
 
 

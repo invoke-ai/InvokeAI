@@ -73,9 +73,8 @@ int8-Builds bleiben auf jedem Gerät im Speicher in int8, daher belegen sie etwa
 0,75–0,97× der Geschwindigkeit voller Präzision. Nichts einzuschalten.
 </MemoryOption>
 <MemoryOption id="already-quantized" title="Ihr Modell ist bereits quantisiert">
-GGUF-, SDNQ- und nvfp4-Dateien auf jedem Gerät sowie NF4 auf NVIDIA- und AMD-GPUs bleiben im Speicher gepackt und werden
-Schicht für Schicht entpackt, daher müssen Sie nichts zusätzlich einschalten: FP8 Storage gilt für sie nicht. Auf einer GPU streamt der Low-VRAM-Modus
-sie weiterhin, wenn sie nicht passen.
+GGUF-, SDNQ- und NVFP4-Gewichte bleiben auf jedem Gerät gepackt, NF4-Gewichte auf NVIDIA- und AMD-GPUs.
+Standardmäßig entpackt InvokeAI sie schichtweise. Der Low-VRAM-Modus streamt weiterhin Gewichte, die nicht auf die GPU passen.
 </MemoryOption>
 <MemoryOption id="quantized-build" title="Einen kleineren Build des Modells in Betracht ziehen">
 Mit einem Modell in voller Präzision auf einer GPU mit 12 GB oder weniger oder auf Apple Silicon oder der CPU: Ein Modell der FLUX-Klasse benötigt weit
@@ -116,7 +115,7 @@ im RAM.
 | fp8, skaliertes fp8 | 8 | Etwa die Hälfte, mit FP8 Storage (nach der Installation eingeschaltet) | Ja | Pro Schicht entpackt; schneller mit [FP8 Compute](/configuration/optimization/fp8-compute/) auf RTX 40 und neuer | Jedem Gerät; auf CPU und Apple Silicon nach BF16 entpackt | Ja; mit FP8 Compute nur, solange vollständig im VRAM |
 | MXFP8 | 8,25 | Volle Größe: beim Laden entpackt | Ja | Basiswert | Jedem Gerät | Ja |
 | int8 (`int8_convrot`) | 8 | Etwa die Hälfte | Ja | 0,75–0,97×; 1,3–2× mit [int8 Compute](/configuration/optimization/int8-compute/) auf RTX 30 und neuer | Jedem Gerät | Ja |
-| nvfp4 | 4,5 | Etwa 28 % | Ja | Pro Schicht entpackt; keine FP4-Berechnung | Jedem Gerät | Ja |
+| nvfp4 | 4,5 | Etwa 28 % | Ja | Standardmäßig pro Schicht entpackt. [Native NVFP4-Berechnung](/configuration/optimization/nvfp4-compute/) ist auf unterstützten Systemen optional. | Jedem Gerät | Standardmäßig ja. Bei nativer Berechnung den Batch unverändert lassen. |
 | GGUF | 4,5 (Q4_K) bis 8,5 (Q8_0) | Etwa 28–53 % | Ja | Pro Schicht entpackt | Jedem Gerät | Ja |
 | [SDNQ](/configuration/optimization/sdnq-quantization/) | 4–5, plus die SVD-Korrektur | Etwa ein Drittel | Ja | Pro Schicht entpackt | Jedem Gerät | Ja |
 | NF4 (bitsandbytes) | 4, plus Blockskalen | Etwa 28 % | Ja, außer DoRA | Pro Schicht entpackt | NVIDIA- und AMD-GPUs; nicht macOS; ungetestet auf Intel-GPUs und der CPU | Ja |

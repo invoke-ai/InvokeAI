@@ -476,10 +476,9 @@ class TestSidecarResidual:
         model = _transformer(**({"time_mod_proj": layer} if path == "time_mod_proj" else {"text_fusion": text_fusion}))
         features = _features(model, image=256, text=3072, loras=[_patch((path, dora))])
 
-        # The previous rule charges the NVFP4 dequantization transient and 6 bytes per packed element.
-        assert _terms(features)["sidecar_patch_residual"] == peak_dequant_transient_bytes(layer, torch.bfloat16) + (
-            layer.weight.numel() * 6
-        )
+        # Only the second decode and the legacy six bytes per packed element belong to the sidecar.
+        decode = 128 * 64 * (2 + 6) + 128 * 4 * 4
+        assert _terms(features)["sidecar_patch_residual"] == decode + layer.weight.numel() * 6
 
     def test_a_plain_lora_layer_adds_no_residual(self) -> None:
         lora = LoRALayer(

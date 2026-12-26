@@ -39,14 +39,14 @@ LoRA). Con menos VRAM, usa una versión más pequeña del transformer:
 
 | Versión del transformer                  | Tamaño del transformer | Notas                                                                          |
 | ---------------------------------------- | ---------------- | ------------------------------------------------------------------------------------ |
-| NVFP4 (modelo inicial)                   | ≈ 7.2 GiB        | se mantiene empaquetado y se desempaqueta por capa en cualquier GPU                  |
+| [NVFP4 (modelo inicial)](/users-guide/models/model-format-support/#main-models) | ≈ 7.2 GiB | se mantiene empaquetado y se desempaqueta por capa de forma predeterminada |
 | GGUF Q4_K_M (modelo inicial)             | ≈ 7 GB           | se mantiene empaquetado y se desempaqueta por capa                                   |
 | GGUF Q8_0 (modelo inicial)               | ≈ 13 GB          | calidad casi completa                                                                |
 | int8 (`int8_convrot`, modelo inicial)    | ≈ 12.6 GiB       | se mantiene en int8 en cualquier dispositivo, sin necesidad del ajuste FP8           |
 | int4 (`convrot_w4a4`, `int4_tensorwise`) | ≈ 6.4–9.6 GiB    | se mantiene empaquetado en cualquier dispositivo; la mayoría de las versiones conservan algunas capas en int8, lo que determina el tamaño |
 | GGUF Q8_CR (ComfyUI-GGUF)                | ≈ 12.8 GiB       | el mismo int8 dentro de un `.gguf`, se mantiene en int8 en cualquier dispositivo     |
 | GGUF Q4_CR (ComfyUI-GGUF)                | ≈ 7.0 GiB        | el mismo int4 dentro de un `.gguf`                                                   |
-| fp8 / `fp8_scaled` (modelo inicial)      | ≈ 12.2 GiB       | con FP8 Storage (se activa al instalar) o `fp8_compute`                              |
+| fp8 / `fp8_scaled` (modelo inicial)      | ≈ 12.2 GiB       | conservado por Default o con FP8 Storage explícito / `fp8_compute`                   |
 | MXFP8                                    | ≈ 24 GB          | se desempaqueta a BF16 al cargarse; es preferible la versión fp8, NVFP4 o GGUF       |
 
 El codificador Qwen3-VL y el pequeño VAE se suman a estos tamaños. El codificador ocupa unos 8.5 GB en bf16

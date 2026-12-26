@@ -84,7 +84,9 @@ def served_checkpoint(state_dict: Mapping[str, torch.Tensor]) -> Callable[..., d
     the tensors it never selects are never handed over.
     """
 
-    def load(_path, *, select=None, owned: bool = False) -> dict[str, torch.Tensor]:
+    def load(
+        _path, *, select=None, owned: bool = False, metadata_out: dict[str, str] | None = None
+    ) -> dict[str, torch.Tensor]:
         if select is None:
             return state_dict  # type: ignore[return-value]  # the very dict, as a loader that clears it is tested on
         return {key: state_dict[key] for key in select({key: key for key in state_dict}).values()}
@@ -107,8 +109,8 @@ def record_reads(monkeypatch: pytest.MonkeyPatch) -> ReadLog:
 
     The handle is the real one, so the loader gets what it would have got; only its ``get_tensor`` is watched.
     It patches the ``safetensors`` package attribute, so it sees only code that imports ``safe_open`` when it runs,
-    as `load_safetensors_checkpoint` does. A module that imports it at module level (`moss_image.py`,
-    `qwen3_5_encoder.py`) keeps the original and is not recorded.
+    as `load_safetensors_checkpoint` does. A module that imports it at module level (e.g. `qwen3_5_encoder.py`)
+    keeps the original and is not recorded.
     """
     log = ReadLog()
 

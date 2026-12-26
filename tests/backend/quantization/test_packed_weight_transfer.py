@@ -41,7 +41,10 @@ class _CudaCopies(TorchFunctionMode):
             else:
                 self.casts.add(src.untyped_storage())
             return src.to(dtype=dtype, copy=True).as_subclass(_DeviceTensor)
-        if func in (torch.empty_like, torch.empty) and kwargs.get("device") == _DEVICE:
+        if (
+            func in (torch.empty_like, torch.empty, torch.tensor, torch.zeros, torch.ones)
+            and kwargs.get("device") == _DEVICE
+        ):
             return func(*args, **{**kwargs, "device": "cpu"}).as_subclass(_DeviceTensor)
         if func is torch.Tensor.copy_ and isinstance(args[0], _DeviceTensor) and args[1].device.type == "cpu":
             self.sources.add(args[1].untyped_storage())
@@ -100,3 +103,65 @@ def test_streamed_packed_buffers_do_not_reach_the_driver(
         assert copies.casts == {layer.bias.untyped_storage()}
     assert copies.sources
     assert not {mapped[s] for s in copies.sources if s in mapped}
+
+
+@pytest.mark.parametrize("streaming", [False, True])
+def test_native_nvfp4_streams_registered_bytes_and_stages_unregistered_mappings(tmp_path, monkeypatch, streaming):
+    from invokeai.backend.model_manager.load.model_cache.torch_module_autocast import weight_streaming
+    from invokeai.backend.quantization import nvfp4_health, nvfp4_matmul
+
+    path = tmp_path / "packed.safetensors"
+    save_file(
+        {
+            "weight": torch.zeros(128, 32, dtype=torch.uint8),
+            "weight_scale": torch.ones(128, 4, dtype=torch.float8_e4m3fn),
+            "weight_scale_2": torch.tensor(0.25),
+            "input_scale": torch.tensor(0.5),
+            "bias": torch.arange(128, dtype=torch.float16),
+        },
+        path,
+    )
+    layer = nvfp4.NVFP4Linear(**load_file(path))
+    sources = {t.untyped_storage(): name for name, t in layer.named_buffers()}
+    streamed = []
+    launches = []
+
+    def copy(t):
+        # The cache registers persistent buffers only. An integrated GPU has no pinned staging pool.
+        name = sources[t.untyped_storage()]
+        if name == "input_scale":
+            return None
+        streamed.append((name, t.dtype))
+        return t.clone().as_subclass(_DeviceTensor)
+
+    def multiply(packed, grid, g, weight, weight_scale, weight_scale_2, bias, dtype):
+        assert all(t.device == _DEVICE for t in (packed, grid, g, weight, weight_scale, weight_scale_2, bias))
+        assert weight.dtype == weight_scale.dtype == torch.uint8
+        assert g.dtype == weight_scale_2.dtype == bias.dtype == dtype == torch.float32
+        assert g.item() == 0.5 and weight_scale_2.item() == 0.25
+        launches.append(len(packed))
+        return bias.expand(len(packed), -1).clone()
+
+    monkeypatch.setattr(torch.version, "hip", None)
+    monkeypatch.setattr(torch.cuda, "get_device_properties", lambda index: SimpleNamespace(is_integrated=index == 1))
+    monkeypatch.setattr(torch.cuda, "current_stream", lambda device: SimpleNamespace(synchronize=lambda: None))
+    monkeypatch.setattr(weight_streaming, "_override", streaming)
+    monkeypatch.setattr(weight_streaming, "_streamer_for", lambda device: SimpleNamespace(device=device, copy=copy))
+    monkeypatch.setattr(weight_streaming, "_is_capturing", lambda device: False)
+    monkeypatch.setattr(nvfp4, "_e2m1_positive_values_on", nvfp4._e2m1_positive_values_on.__wrapped__)
+    monkeypatch.setattr(nvfp4, "_e4m3_values_on", nvfp4._e4m3_values_on.__wrapped__)
+    monkeypatch.setattr(nvfp4_matmul, "_nvfp4_compute_override", True)
+    monkeypatch.setattr(nvfp4_matmul, "_NATIVE_DTYPES", (torch.float32,))
+    monkeypatch.setattr(nvfp4_matmul.caps, "_native_compute_available", lambda key: True)
+    monkeypatch.setattr(nvfp4_matmul.caps, "check_launch", lambda key: True)
+    monkeypatch.setattr(nvfp4_health, "matmul_health", nvfp4_health.NVFP4MatmulHealth())
+    monkeypatch.setattr(nvfp4_matmul, "_scaled_mm", multiply)
+    x = torch.ones(3, 64).as_subclass(_DeviceTensor)
+    with _CudaCopies() as copies:
+        actual = layer(x)
+    assert torch.equal(actual.as_subclass(torch.Tensor), layer.bias.float().expand(3, -1))
+    assert launches == [16]
+    expected = [(name, t.dtype) for name, t in layer.state_dict().items()] if streaming else []
+    assert sorted(streamed) == sorted(expected)
+    assert not (copies.sources | copies.casts) & sources.keys()
+    assert sources == {t.untyped_storage(): name for name, t in layer.named_buffers()}

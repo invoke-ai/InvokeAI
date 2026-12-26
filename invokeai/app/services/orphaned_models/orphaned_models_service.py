@@ -219,6 +219,9 @@ class OrphanedModelsService:
                     results[rel_path] = "error: path is reserved by an active install or install recovery"
                     continue
                 with claim:
+                    if self._contains_registered_model(claim_root.resolve(), models_path):
+                        results[rel_path] = "error: path is registered or contains a registered model"
+                        continue
                     shutil.rmtree(full_path)
                     results[rel_path] = "deleted"
 
@@ -227,23 +230,23 @@ class OrphanedModelsService:
 
         return results
 
-    def _get_registered_model_directories(self, models_dir: Path) -> Set[Path]:
-        """Get the set of all model directories from the database."""
-        model_directories = set()
-
-        # Every record's path, also of a record whose config no longer validates: its files are not orphans.
+    def _get_registered_model_paths(self, models_dir: Path) -> Set[Path]:
+        """Get every registered model path, also one whose config no longer validates."""
+        model_paths = set()
         for path_str in self._store.get_model_paths():
             if not path_str:
                 continue
             path = Path(path_str)
-
-            # If the path is relative, resolve it relative to models_dir
             if not path.is_absolute():
-                full_path = (models_dir / path).resolve()
-            else:
-                full_path = path.resolve()
+                path = models_dir / path
+            model_paths.add(path.resolve())
+        return model_paths
 
-            # Extract the top-level directory under models_dir
+    def _get_registered_model_directories(self, models_dir: Path) -> Set[Path]:
+        """Get the set of top-level model directories from the database."""
+        model_directories = set()
+
+        for full_path in self._get_registered_model_paths(models_dir):
             try:
                 rel_path = full_path.relative_to(models_dir)
                 if rel_path.parts:
@@ -254,6 +257,13 @@ class OrphanedModelsService:
                 model_directories.add(full_path)
 
         return model_directories
+
+    def _contains_registered_model(self, path: Path, models_dir: Path) -> bool:
+        """Whether a path contains, or is inside, a registered model path."""
+        return any(
+            path.is_relative_to(model_path) or model_path.is_relative_to(path)
+            for model_path in self._get_registered_model_paths(models_dir)
+        )
 
     def _get_all_model_files(self, models_path: Path) -> Set[Path]:
         """Get all model files in the models directory."""

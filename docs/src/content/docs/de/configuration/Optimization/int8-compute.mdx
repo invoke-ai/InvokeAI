@@ -1,7 +1,7 @@
 ---
 title: int8 Compute
 description: Führen Sie int8-Builds von ComfyUI auf den int8-Tensor-Cores von NVIDIA-GPUs ab der RTX-30-Serie aus, bis zu doppelt so schnell.
-lastUpdated: 2026-10-26
+lastUpdated: 2026-12-23
 sidebar:
   order: 6
 ---
@@ -17,6 +17,8 @@ Schicht in voller Präzision.
 `int8_compute` ist eine globale Einstellung, die auch die **Berechnungen** in int8 ausführt, auf den int8-Tensor-Cores der GPU, für int8-Builds,
 die **mit convrot quantisiert** sind: Die `comfy_quant`-Markierung jeder Schicht lautet `"convrot": true`, wie bei den veröffentlichten Builds. Jede
 Schicht rotiert und quantisiert dann ihre Eingabe pro Token nach int8 und multipliziert int8 mit int8.
+
+Die Einstellung ist standardmäßig `false` und ändert nicht die [Weight-Storage-Auswahl](/configuration/optimization/fp8-storage/) des Modells. Nur die hier genannten RTX-4090-Fälle haben Leistungs- und Qualitätsmessungen. Die gespeicherte INT8-Kopie von Krea-2 Turbo auf einer GB10 unter [Gemessene Konfigurationen](/configuration/optimization/fp8-storage/#measured-configurations) hat nur Zeit- und Speicherwerte. Andere Geräte, Builds und int8-Modellfamilien wurden nicht umfassend gemessen. LoRAs bleiben in der Compute-Präzision. Die Aktivierungsskalierung pro Token ist unabhängig von anderen Batch-Beispielen.
 
 <BenchmarkChart title="Denoising-Zeit auf einer RTX 4090, BF16, int8-convrot-Builds vollständig im VRAM" setting="int8_compute">
   <BenchmarkRow label="Z-Image Turbo, 8 Schritte, 1024²" before={5.04} after={2.93} />
@@ -43,7 +45,7 @@ Bytes wie das entpackte Gewicht, und genau wie eine residente Schicht berechnet.
 Andere int8-Familien verwenden dieselben Schichten, wurden aber nicht gemessen. Ein convrot-int8-Text-Encoder
 (`qwen_3_8b_int8_convrot` mit FLUX.2 Klein 9B) funktioniert damit ebenfalls; seine Geschwindigkeit wurde nicht gemessen.
 
-Die Einstellung muss **ausdrücklich aktiviert** werden, weil die Quantisierung der Eingaben die Zahlen verändert: Mit `int8_compute` erstellte Bilder sind beim selben Seed nicht
+Rotierte INT8-Kopien, die **Save quantized copy** schreibt, verwenden dieselben Schichten und diesen Schalter. Die Einstellung muss **ausdrücklich aktiviert** werden, weil die Quantisierung der Eingaben die Zahlen verändert: Mit `int8_compute` erstellte Bilder sind beim selben Seed nicht
 pixelidentisch mit denen des Standardpfads. In den obigen Messungen mit Z-Image, FLUX.1 und Krea-2 waren sie
 visuell gleichwertig (PSNR 30–46dB gegenüber dem Standardpfad). FLUX.3 Klein wurde stattdessen mit bf16 verglichen: ein mittlerer PSNR von
 34.5dB mit `int8_compute` und 33.2dB ohne. Jeder Pfad ist von Lauf zu Lauf bitidentisch, und wie viel des Modells
@@ -78,8 +80,9 @@ int8 compute: rotated int8_tensorwise layers on cuda:0 run on the int8 tensor co
 
 Wenn ein Gerät sie nicht verwenden kann, nennt das Log einmal den Grund (zum Beispiel, dass Triton fehlt:
 `int8_compute is enabled, but not used on <device>: <reason>. int8 layers there dequantize.`), und dieses Gerät bleibt beim
-Standardpfad. Wenn ein Modell mit Schichten geladen wird, die die Einstellung nicht abdeckt, zählt das Log sie, zum Beispiel
-`int8_compute: 2 of 264 int8 layer(s) keep dequantizing per forward (2 marked full_precision_matrix_mult, 0 not rotated in groups of 256).`
+Standardpfad. Ein Kaltstart von der Festplatte oder die Übernahme bereits geladener Gewichte durch eine andere GPU protokolliert außerdem einen Compute-Bericht (nicht bei einem Cache-Treffer), `<load name>: <sentence>`, der die geeigneten gepackten Schichten zählt und nennt, warum die übrigen es nicht sind, zum Beispiel
+`int8_compute is on and cuda:0 passes the static INT8 checks: 262 of 264 packed layer(s) are eligible for native execution with float16 or bfloat16 activations once the first-use validation succeeds; 2 decode per forward (2 marked full_precision_matrix_mult).`
+Geeignet heißt nicht ausgeführt: Der Bericht sagt nie, dass eine Schicht nativ läuft. Nur die obige Meldung `int8 compute: … run on the int8 tensor cores.` bestätigt, dass die Kernel liefen, und die Prüfung bei der ersten Nutzung kann eine Schicht trotzdem zurück auf den Standardpfad schicken. Siehe [Das Lade-Log lesen](/configuration/optimization/fp8-storage/#reading-the-load-log).
 
 :::note[Das erste Bild pausiert]
 Die Kernel werden einmal pro Schichtform und Token-Anzahl-Bereich abgestimmt. Das erste Bild nach dem Einschalten dauert etwa
@@ -95,7 +98,7 @@ Größen im selben Bereich sie nicht erneut bezahlen.
 | Schicht | Grund |
 | --- | --- |
 | Ohne convrot quantisiert | Ohne die Rotation bestimmt ein einzelner Ausreißerkanal den Skalierungsfaktor für ein ganzes Token, wo die Quantisierung pro Token am meisten verliert. Kein solcher Build wurde gemessen. |
-| Vom Checkpoint als volle Präzision markiert (`full_precision_matrix_mult`) | Der Autor des Modells hat sie als empfindlich gekennzeichnet. |
+| Vom Checkpoint als volle Präzision markiert (`full_precision_matrix_mult`) | `true` in der Schichtmarkierung oder im Checkpoint-Header hat Vorrang. Die Einstellung `fp8_compute_full_precision_hints` gilt nur für FP8. |
 | In anderen Gruppen als 256 rotiert | Die Kernel sind für 256 gebaut, was jeder veröffentlichte Build verwendet. |
 | Läuft in FP32 | Die Kernel laufen nur in BF16 und FP16. |
 

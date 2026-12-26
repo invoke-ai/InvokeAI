@@ -14,6 +14,8 @@ export type InstallRowStatus =
   | 'unauthorized'
   | 'cancelled';
 
+export const isQuantizedCopyJob = (job: ModelInstallJob): boolean => job.operation === 'quantized_copy';
+
 export const STATUS_PRESENTATION: Record<InstallRowStatus, { labelKey: string; palette: string }> = {
   cancelled: { labelKey: 'models.statusCancelled', palette: 'gray' },
   downloading: { labelKey: 'models.statusDownloading', palette: 'blue' },
@@ -84,7 +86,7 @@ export const getInstallRowStatus = (job: ModelInstallJob): InstallRowStatus => {
     case 'cancelled':
       return 'cancelled';
     case 'error':
-      return isUnauthorizedFailure(job) ? 'unauthorized' : 'failed';
+      return !isQuantizedCopyJob(job) && isUnauthorizedFailure(job) ? 'unauthorized' : 'failed';
     default:
       return 'queued';
   }
@@ -131,7 +133,9 @@ export const getInstallJobSourceLabel = (job: ModelInstallJob): string => {
 
 /** Configured name first, then the file or folder the source points at. */
 export const getInstallJobDisplayName = (job: ModelInstallJob): string => {
-  const configured = job.config_out?.name ?? job.config_in?.name;
+  const configured = isQuantizedCopyJob(job)
+    ? (job.config_in?.name ?? job.config_out?.name)
+    : (job.config_out?.name ?? job.config_in?.name);
 
   if (configured) {
     return configured;
@@ -171,7 +175,7 @@ const describePartError = (part: ModelInstallDownloadPart): string | null =>
 
 /** Parts the backend could not resume or that errored. */
 export const getProblemDownloadParts = (job: ModelInstallJob): ProblemDownloadPart[] =>
-  (job.download_parts ?? [])
+  (isQuantizedCopyJob(job) ? [] : (job.download_parts ?? []))
     .filter((part) => part.resume_required === true || part.status === 'error')
     .map((part) => ({
       fileName: partFileName(part),
@@ -186,14 +190,16 @@ export const getProblemDownloadParts = (job: ModelInstallJob): ProblemDownloadPa
  * it and anything else must be resubmitted. Restarting discards every incomplete part's partial file.
  */
 export const canRestartFailedParts = (job: ModelInstallJob): boolean =>
-  job.status !== 'cancelled' && getProblemDownloadParts(job).length > 0;
+  !isQuantizedCopyJob(job) && job.status !== 'cancelled' && getProblemDownloadParts(job).length > 0;
 
 /**
  * Resume keeps partial files and re-requests the rest by range, which also recovers parts that failed transiently. Only
  * a part whose server refused the range needs a restart instead.
  */
 export const canResumeInstall = (job: ModelInstallJob): boolean =>
-  job.status === 'paused' && !(job.download_parts ?? []).some((part) => part.resume_required === true);
+  !isQuantizedCopyJob(job) &&
+  job.status === 'paused' &&
+  !(job.download_parts ?? []).some((part) => part.resume_required === true);
 
 /** A one-off token saved with the source wins over the stored provider key. */
 export const getInstallJobAccessToken = (job: ModelInstallJob): string | undefined =>

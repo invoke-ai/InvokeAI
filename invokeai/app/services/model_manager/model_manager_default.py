@@ -22,9 +22,10 @@ from invokeai.app.services.model_records.model_records_base import (
     ModelRecordChanges,
     ModelRecordServiceBase,
 )
-from invokeai.backend.model_manager.configs.default_settings import MainModelDefaultSettings
+from invokeai.backend.model_manager.configs.default_settings import MainModelDefaultSettings, resolve_weight_storage
 from invokeai.backend.model_manager.configs.factory import AnyModelConfig, ModelConfigFactory
 from invokeai.backend.model_manager.configs.qwen3_5_encoder import Qwen35Encoder_Checkpoint_Config
+from invokeai.backend.model_manager.load.fp8_capability import weight_storage_refusal
 from invokeai.backend.model_manager.load.model_cache.memory_manager import GB, MemoryManager
 from invokeai.backend.model_manager.load.model_cache.memory_policy import (
     calc_global_ram_budget,
@@ -42,7 +43,7 @@ from invokeai.backend.util.logging import InvokeAILogger
 # Default settings a user chooses, which identification cannot derive and so must not replace on re-identify. The load
 # preferences always carry over. The default VAE and component models name models of the base they were chosen for, so
 # they carry over only while the base is unchanged. The rest are the architecture's recommendations.
-_USER_CURATED_LOAD_SETTINGS = ("cpu_only", "fp8_storage")
+_USER_CURATED_LOAD_SETTINGS = ("cpu_only", "fp8_storage", "weight_storage")
 _USER_CURATED_BASE_BOUND_SETTINGS = ("vae", "components")
 
 
@@ -143,12 +144,26 @@ class ModelManagerService(ModelManagerServiceBase):
             for field in carried:
                 if hasattr(previous_settings, field) and hasattr(updated_settings, field):
                     setattr(updated_settings, field, getattr(previous_settings, field))
+            if (
+                isinstance(previous_settings, MainModelDefaultSettings)
+                and isinstance(updated_settings, MainModelDefaultSettings)
+                and previous_settings.weight_storage is not None
+            ):
+                updated_settings.fp8_storage = True if resolve_weight_storage(previous_settings) == "fp8" else None
+            if hasattr(updated_settings, "fp8_storage") and weight_storage_refusal(identified):
+                # The re-identified class cannot honour the carried choice. Reidentify must still succeed, so the
+                # record falls back to the class default instead of keeping a choice that fails at load. Control
+                # adapters carry only the legacy switch.
+                updated_settings.fp8_storage = None
+                if hasattr(updated_settings, "weight_storage"):
+                    updated_settings.weight_storage = None
 
         # The probe can change the config class or reset load-affecting settings.
         return self._load.apply_record_change(config.key, lambda: self._store.replace_model(config.key, identified))
 
     def start(self, invoker: Invoker) -> None:
-        for service in [self._store, self._install, self._load]:
+        # The installer can mutate records during startup recovery, so its edit fence must be initialized first.
+        for service in [self._load, self._store, self._install]:
             if hasattr(service, "start"):
                 service.start(invoker)
 

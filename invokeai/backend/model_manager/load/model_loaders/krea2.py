@@ -9,9 +9,9 @@ import accelerate
 import torch
 from transformers import AutoConfig, AutoTokenizer
 
-from invokeai.backend.model_manager.checkpoint_prefix import CheckpointPrefix
+from invokeai.backend.model_manager.checkpoint_prefix import FLUX_BUNDLED_COMPONENT_PREFIXES, CheckpointPrefix
 from invokeai.backend.model_manager.configs.base import Checkpoint_Config_Base, Diffusers_Config_Base
-from invokeai.backend.model_manager.configs.factory import AnyModelConfig
+from invokeai.backend.model_manager.configs.factory import _BUNDLED_COMPONENT_KEY_PREFIXES, AnyModelConfig
 from invokeai.backend.model_manager.configs.main import (
     KREA2_DISCARDED_NATIVE_FINAL_LAYERS,
     Main_Checkpoint_Krea2_Config,
@@ -25,6 +25,7 @@ from invokeai.backend.model_manager.configs.qwen3_vl_encoder import (
 from invokeai.backend.model_manager.load.load_default import (
     ModelLoader,
     _model_declared_skip_patterns,
+    dense_skip_patterns,
 )
 from invokeai.backend.model_manager.load.model_loader_registry import ModelLoaderRegistry
 from invokeai.backend.model_manager.load.model_loaders.generic_diffusers import GenericDiffusersLoader
@@ -48,6 +49,8 @@ from invokeai.backend.model_manager.util.qwen3_vl import (
     qwen3vl_visual_tower_nbytes,
     read_qwen3vl_visual_tower_tensors,
 )
+from invokeai.backend.quantization.compute_report import packed_storage_line
+from invokeai.backend.quantization.dense_weights import DenseWeightsRecipe
 from invokeai.backend.quantization.fp8_scaled import (
     FP8_WEIGHT_DTYPES,
     INPUT_SCALE_SUFFIXES,
@@ -67,6 +70,8 @@ from invokeai.backend.quantization.gguf.ggml_tensor import GGMLTensor
 from invokeai.backend.quantization.gguf.loaders import gguf_sd_loader
 from invokeai.backend.quantization.int8_convrot import (
     extract_int8_convrot_markers,
+    full_precision_matmul_hint,
+    int8_precision_hints,
     marker_layout,
     reject_unmarked_int8_weights,
     resolve_quantized_module_paths,
@@ -90,6 +95,9 @@ from invokeai.backend.util.ram import HostMemoryReserver
 from invokeai.backend.util.state_dict_loading import load_state_dict_ignoring_extras, reject_incomplete_load
 
 logger = InvokeAILogger.get_logger(__name__)
+
+_KREA2_BUNDLED_COMPONENT_PREFIXES = (*FLUX_BUNDLED_COMPONENT_PREFIXES, *_BUNDLED_COMPONENT_KEY_PREFIXES)
+KREA2_DENSE_TARGETS = frozenset({"attn", "ff", "ff_context"})
 
 # Kept as a module-level alias: this helper moved to model_manager.util.qwen3_vl so the MiniMax H3
 # loader can share it without importing across family loaders.
@@ -219,6 +227,43 @@ def _drop_discarded_native_final_layers(sd: dict[str, Any]) -> dict[str, Any]:
     if not doomed & set(sd):
         return sd
     return {k: v for k, v in sd.items() if k not in doomed}
+
+
+def _select_krea2_transformer_weights(names: dict[str, str]) -> dict[str, str]:
+    """Select transformer tensors with the same wrapper and bundled-component rules as the loader."""
+    prefix = CheckpointPrefix.detect(names)
+    normalized = prefix.strip(names)
+    if len(normalized) != len(names):
+        normalized_sources: dict[str, str] = {}
+        for key in names:
+            if not isinstance(key, str):
+                continue
+            normalized_key = key.removeprefix(prefix.prefix) if prefix.prefix else key
+            if normalized_key.startswith(_KREA2_BUNDLED_COMPONENT_PREFIXES):
+                continue
+            if normalized_key in normalized_sources:
+                raise ValueError(
+                    f"Krea-2 checkpoint has ambiguous wrapped and bare transformer keys "
+                    f"{normalized_sources[normalized_key]!r} and {key!r}, both normalizing to "
+                    f"{normalized_key!r}."
+                )
+            normalized_sources[normalized_key] = key
+    if any(isinstance(key, str) and key.startswith(_KREA2_BUNDLED_COMPONENT_PREFIXES) for key in normalized):
+        normalized = {
+            key: value
+            for key, value in normalized.items()
+            if not isinstance(key, str) or not key.startswith(_KREA2_BUNDLED_COMPONENT_PREFIXES)
+        }
+    # The decoder cannot read the scale layout used for these discarded native final projections.
+    return _drop_discarded_native_final_layers(normalized)
+
+
+def _build_krea2_transformer() -> torch.nn.Module:
+    """Build the checkpoint loader's architecture on meta tensors."""
+    from diffusers import Krea2Transformer2DModel
+
+    with accelerate.init_empty_weights():
+        return Krea2Transformer2DModel(**KREA2_TRANSFORMER_CONFIG)
 
 
 def _convert_krea2_native_to_diffusers(sd: dict[str, Any], *, key_map: dict[str, str] | None = None) -> dict[str, Any]:
@@ -363,6 +408,17 @@ def _native_conversion(logger: Logger) -> KeyConversion:
     )
 
 
+def _krea2_dense_conversion(logger: Logger):
+    """Use Krea-2's native key conversion only for native checkpoint names."""
+
+    def convert(state_dict: dict[str, Any]) -> dict[str, Any]:
+        if _is_native_krea2_format(state_dict):
+            return _native_conversion(logger).state_dict(state_dict)
+        return state_dict
+
+    return convert
+
+
 # Default Krea2Transformer2DModel config (from the Krea-2-Turbo transformer/config.json). Used when
 # loading a bare single-file checkpoint that has no accompanying config.json.
 KREA2_TRANSFORMER_CONFIG = {
@@ -433,10 +489,27 @@ def _load_qwen3vl_visual_tower(
         )
     # Each header names its layers in the key space `sd` is still in. Identification ignores the tower, so this is
     # where an undecodable tower layer is refused.
-    header_layers: dict[str, Any] = {}
-    for path in files:
-        header_layers.update(parse_quantization_metadata(read_safetensors_metadata(path)))
+    header_layers: dict[str, dict[str, Any]] = {}
     try:
+        for path in files:
+            for key, entry in parse_quantization_metadata(read_safetensors_metadata(path)).items():
+                # The weight and its scales can live in different shards. Only packed tower layers need hints.
+                if (
+                    f"{key}{WEIGHT_SCALE_2_SUFFIX}" not in sd
+                    and getattr(sd.get(f"{key}.weight"), "dtype", None) is not torch.int8
+                ):
+                    continue
+                if not isinstance(entry, dict):
+                    raise ValueError(f"Layer '{key}': invalid quantization header entry")
+                merged = header_layers.setdefault(key, {})
+                if "format" in entry:
+                    if "format" in merged and merged["format"] != entry["format"]:
+                        raise ValueError(
+                            f"Layer '{key}': conflicting formats {merged['format']!r} and {entry['format']!r}"
+                        )
+                    merged["format"] = entry["format"]
+                merged["full_precision_matrix_mult"] = full_precision_matmul_hint(key, merged, entry)
+        int8_hints = int8_precision_hints(header_layers)
         # What `recover`'s nvfp4 pop would refuse, refused here first so the message names the tower.
         find_nvfp4_layers(sd, header_layers)
     except ValueError as e:
@@ -455,9 +528,11 @@ def _load_qwen3vl_visual_tower(
         nvfp4=True,
         scaled_fp8=True,
         reserve=reserve,
-        # No header hints: every scaled layer is folded.
+        # Scaled FP8 is always folded. Only marked INT8 layers still need their precision hints.
         convert=KeyConversion(
-            state_dict=_remap_qwen3vl_tower_keys, layers=lambda _entries: {}, payloads=_remap_qwen3vl_tower_keys
+            state_dict=_remap_qwen3vl_tower_keys,
+            layers=lambda _entries: _remap_qwen3vl_tower_keys(int8_hints),
+            payloads=_remap_qwen3vl_tower_keys,
         ),
     )
 
@@ -588,16 +663,29 @@ class Krea2CheckpointModel(ModelLoader):
     full precision.
 
     The int8 build stays int8-resident: `swap_in_int8_linears` installs `Int8ConvrotLinear`, which
-    holds the stored codes and dequantizes per forward, so a 12.0 GiB checkpoint stays 12.0 GiB.
-    What it does not get is int8 *compute* -- that needs a kernel InvokeAI does not have yet -- so
-    the saving here is resident memory, not speed. The packed int4 builds (`convrot_w4a4`,
+    holds the stored codes, so a 12.0 GiB checkpoint stays 12.0 GiB. A layer decodes per forward unless the
+    global `int8_compute` switch is on and the device and layer qualify for the native kernels. The packed
+    int4 builds (`convrot_w4a4`,
     `int4_tensorwise`), usually mixed with int8 layers, stay packed the same way as
     `Int4ConvrotLinear`; some name their layers only in the safetensors header. ComfyUI's 'nvfp4'
     build, whose layers the header names too, stays packed as `NVFP4Linear`.
     """
 
     _safetensors_readers = {SubModelType.Transformer: "auto"}
+    _nvfp4_storage_supported = True
     _fp8_checkpoint_submodels = frozenset({SubModelType.Transformer})
+
+    @classmethod
+    def dense_weights_recipe(
+        cls, config: AnyModelConfig, source_path: Path | None, logger: Logger
+    ) -> DenseWeightsRecipe:
+        return DenseWeightsRecipe(
+            build_model=_build_krea2_transformer,
+            targets=KREA2_DENSE_TARGETS,
+            select=_select_krea2_transformer_weights,
+            convert=lambda: _krea2_dense_conversion(logger),
+            output_config_type=Main_Checkpoint_Krea2_Config,
+        )
 
     def _load_model(
         self,
@@ -614,28 +702,55 @@ class Krea2CheckpointModel(ModelLoader):
         return self._load_from_singlefile(config)
 
     def _load_from_singlefile(self, config: AnyModelConfig) -> AnyModel:
-        from diffusers import Krea2Transformer2DModel
-
         if not isinstance(config, Main_Checkpoint_Krea2_Config):
             raise TypeError(f"Expected Main_Checkpoint_Krea2_Config, got {type(config).__name__}.")
         model_path = Path(config.path)
         source_tensors_mapped = safetensors_backend(model_path) == "mmap"
 
-        keep_fp8, model_dtype = self._storage_format(config, SubModelType.Transformer)
+        decision = self._decision(config, SubModelType.Transformer)
+        keep_fp8, model_dtype = decision.keep_checkpoint_fp8, decision.dtype
 
-        # Discard what the key conversion below would discard anyway, before anything is spent on
-        # it: not even read. One repack quantizes `last.up` with a blockwise scale grid this decode does not
-        # implement; refusing a tensor that is on its way to the bin would be an odd way to fail.
-        sd = load_safetensors_checkpoint(
-            model_path,
-            select=lambda names: _drop_discarded_native_final_layers(CheckpointPrefix.detect(names).strip(names)),
-        )
-        metadata = read_safetensors_metadata(model_path, self._logger)
-        sd = CheckpointPrefix.detect(sd).strip(sd)
+        recipe = self.dense_weights_recipe(config, model_path, self._logger)
+        model = recipe.build_model()
 
-        # The header names its layers in the checkpoint's own scheme, prefix included: Comfy's nvfp4 build names every
-        # nvfp4 layer there, and the Starnodes converter writes its int4 and int8 builds with header entries alone.
-        header_layers = strip_layer_path_prefix(parse_quantization_metadata(metadata))
+        dense_payloads = {}
+        generated_fp8 = frozenset()
+        generated_int8 = 0
+        dense_read = None
+        if decision.nvfp4_storage or decision.scaled_fp8_storage or decision.int8_storage:
+            from invokeai.backend.quantization.dense_weights import read_dense_weights
+
+            dense_read = read_dense_weights(
+                model_path,
+                model,
+                model_dtype,
+                storage=decision.weight_storage,
+                device=decision.device,
+                targets=recipe.targets,
+                skip_patterns=dense_skip_patterns(model, recipe),
+                reserve=self._ram_cache.memory_manager.admit_construction,
+                select=recipe.select,
+                convert=recipe.convert(),
+            )
+
+        if dense_read is None:
+            if decision.nvfp4_storage or decision.scaled_fp8_storage or decision.int8_storage:
+                self._admit_cold_load(config, model_path, SubModelType.Transformer)
+            # The normal reader keeps its established backend and conversion behavior on every non-dense path.
+            sd = load_safetensors_checkpoint(model_path, select=_select_krea2_transformer_weights)
+            metadata = read_safetensors_metadata(model_path, self._logger)
+            sd = CheckpointPrefix.detect(sd).strip(sd)
+            header_layers = strip_layer_path_prefix(parse_quantization_metadata(metadata))
+            conversion = _native_conversion(self._logger) if _is_native_krea2_format(sd) else None
+        else:
+            sd = dense_read.state_dict
+            dense_payloads = dense_read.nvfp4_payloads
+            generated_fp8 = dense_read.generated_fp8
+            generated_int8 = sum(key.endswith(".comfy_quant") for key in dense_read.state_dict)
+            header_layers = {}
+            conversion = None
+            source_tensors_mapped = False
+
         checkpoint = SingleFileCheckpoint.recover(
             sd,
             what="Krea-2",
@@ -645,12 +760,15 @@ class Krea2CheckpointModel(ModelLoader):
             accept_int4=True,
             nvfp4=True,
             scaled_fp8=True,
-            convert=_native_conversion(self._logger) if _is_native_krea2_format(sd) else None,
+            convert=conversion,
             reserve=self._ram_cache.memory_manager.admit_construction,
         )
-
-        with accelerate.init_empty_weights():
-            model = Krea2Transformer2DModel(**KREA2_TRANSFORMER_CONFIG)
+        # Keep the source schemes before install consumes its side channels. The legacy cast is a
+        # remainder policy, so protected-only or force-folded INT8/INT4/FP8 still governs its dense layers.
+        legacy_fp8_remainder_blockers = (
+            checkpoint.legacy_fp8_remainder_blockers(consumed_by=model) if decision.layerwise_storage else ()
+        )
+        checkpoint.nvfp4_payloads.update(dense_payloads)
         # A merged file's bundled submodels are not this model's: their dense weights fall to `strict=False` below,
         # and their packed layers go the same way instead of naming no module.
         modules = {name for name, _ in model.named_children()}
@@ -672,6 +790,8 @@ class Krea2CheckpointModel(ModelLoader):
             model,
             model_dtype,
             keep_fp8=keep_fp8,
+            dense=decision.weight_storage == "dense",
+            generated_fp8=generated_fp8,
             reserve=self._ram_cache.memory_manager.admit_construction,
             source_tensors_mapped=source_tensors_mapped,
             load=load,
@@ -684,12 +804,31 @@ class Krea2CheckpointModel(ModelLoader):
 
         if installed.int8_marked:
             self._logger.info(
-                f"Krea-2: kept {len(installed.int8_layers)} of {installed.int8_marked} layer(s) quantized "
-                f"({_int4_int8_split(installed.int8_layers)}; dequantized per forward)"
+                packed_storage_line(
+                    "Krea-2",
+                    "int8/int4",
+                    kept=len(installed.int8_layers),
+                    marked=installed.int8_marked,
+                    dtype=model_dtype,
+                    details=(
+                        "rotated int8_tensorwise" if generated_int8 else "int8_tensorwise checkpoint",
+                        _int4_int8_split(installed.int8_layers) if installed.int8_layers else "",
+                    ),
+                    converted=generated_int8,
+                    decoded_reason="Dense storage" if decision.weight_storage == "dense" else "protected module paths",
+                )
             )
         if installed.nvfp4_marked:
             self._logger.info(
-                f"Krea-2: kept {installed.nvfp4_packed} of {installed.nvfp4_marked} nvfp4 layer(s) packed."
+                packed_storage_line(
+                    "Krea-2",
+                    "nvfp4",
+                    kept=installed.nvfp4_packed,
+                    marked=installed.nvfp4_marked,
+                    dtype=model_dtype,
+                    converted=len(dense_payloads),
+                    decoded_reason="Dense storage" if decision.weight_storage == "dense" else "protected module paths",
+                )
             )
 
         if installed.fp8_kept and not installed.fp8_layers:
@@ -697,14 +836,21 @@ class Krea2CheckpointModel(ModelLoader):
             # and the only other fp8 log line (the scaled one below) never fires for this checkpoint.
             self._logger.info(
                 f"Krea-2: kept {installed.fp8_kept} raw fp8 weight(s) quantized (no weight_scale in the checkpoint); "
-                "they will run on the fp8 tensor cores with unit scaling."
+                "they can run on the fp8 tensor cores with unit scaling."
             )
 
         fp8_layers = installed.fp8_layers
         if fp8_layers:
+            generated_count = len(generated_fp8)
+            published_count = installed.fp8_attached - generated_count
+            retained_descriptions = []
+            if generated_count:
+                retained_descriptions.append(f"{generated_count} generated from dense weights")
+            if published_count:
+                retained_descriptions.append(f"{published_count} published from checkpoint")
             self._logger.info(
-                f"Krea-2: kept {installed.fp8_attached} layer(s) in fp8 (scaled fp8 checkpoint, kept for "
-                f"{self._fp8_kept_reason()})"
+                f"Krea-2: retained scaled FP8 weights ({', '.join(retained_descriptions)}); "
+                f"storage policy: {self._fp8_kept_reason()}."
             )
             # Marked layers dequantize on every forward instead of using the tensor cores, which is
             # the single biggest lever on how much fp8_compute actually buys for a given checkpoint.
@@ -723,13 +869,11 @@ class Krea2CheckpointModel(ModelLoader):
                         f"Krea-2: ignoring the full_precision_matrix_mult marker on {marked} layer(s) "
                         "(fp8_compute_full_precision_hints=false)."
                     )
-            # `fp8_storage` exists to *create* fp8 weights from full-precision ones. Here they are
-            # already fp8 -- kept either by the matmul or by that setting itself -- so the cast has
+            # The FP8 storage selection is already satisfied by the checkpoint, so the layerwise cast has
             # nothing to add. Say so, otherwise a user who enabled it cannot tell whether it took.
-            default_settings = getattr(config, "default_settings", None)
-            if default_settings is not None and getattr(default_settings, "fp8_storage", None):
+            if decision.weight_storage == "fp8":
                 self._logger.info(
-                    "Krea-2: fp8_storage is satisfied by the checkpoint itself - its weights are already "
+                    "Krea-2: FP8 storage is satisfied by the checkpoint itself - its weights are already "
                     "fp8 and are kept that way, so the layerwise cast is skipped."
                 )
             # The layerwise-casting path exists to *produce* fp8 weights from full-precision ones. The
@@ -740,7 +884,20 @@ class Krea2CheckpointModel(ModelLoader):
 
         _keep_rms_norms_in_fp32(model)
         # Honor the fp8-storage setting (re-quantizes the dequantized weights to fp8-resident on CUDA).
-        model = self._apply_fp8_layerwise_casting(model, config, SubModelType.Transformer)
+        if (
+            legacy_fp8_remainder_blockers
+            and decision.layerwise_storage
+            and not installed.int8_layers
+            and not installed.fp8_layers
+            and not installed.fp8_kept
+        ):
+            schemes = ", ".join(legacy_fp8_remainder_blockers)
+            self._logger.info(
+                f"Krea-2: FP8 storage skipped for the dense remainder of a {schemes} checkpoint; "
+                "the checkpoint's remaining weights stay at their shipped precision."
+            )
+        else:
+            model = self._apply_fp8_layerwise_casting(model, config, SubModelType.Transformer)
         return model
 
 
@@ -812,8 +969,15 @@ class Krea2GGUFCheckpointModel(ModelLoader):
             )
             swap_in_int8_linears(model, sd, quantized)
             self._logger.info(
-                f"Krea-2: kept {len(quantized)} of {len(int8_markers)} layer(s) quantized "
-                f"(ComfyUI-GGUF Q8_CR/Q4_CR, {_int4_int8_split(quantized)}; dequantized per forward)"
+                packed_storage_line(
+                    "Krea-2",
+                    "int8/int4",
+                    kept=len(quantized),
+                    marked=len(int8_markers),
+                    dtype=compute_dtype,
+                    details=("ComfyUI-GGUF Q8_CR/Q4_CR", _int4_int8_split(quantized) if quantized else ""),
+                    decoded_reason="protected module paths",
+                )
             )
 
         load_state_dict_ignoring_extras(model, sd, source="Krea-2 GGUF checkpoint", assign=True, allow_missing=True)
@@ -1031,7 +1195,7 @@ class Qwen3VLEncoderCheckpointLoader(_Qwen3VLEncoderSingleFileLoader[Qwen3VLEnco
     The checkpoint bundles the language model + visual tower; the tower is dropped on the way in, with the
     LM head (see ``drop_qwen3vl_unloaded_keys``). ComfyUI 'scaled fp8' weights are kept for the fp8 matmul or fp8
     storage where the device has either, and folded into the compute dtype otherwise. ``int8_tensorwise``
-    layers stay int8 and Comfy's ``nvfp4`` layers stay packed, both dequantized per forward.
+    layers stay int8 and Comfy's ``nvfp4`` layers stay packed; the global compute switches decide whether they run natively.
     """
 
     CONFIG_CLASS = Qwen3VLEncoder_Checkpoint_Config
@@ -1116,7 +1280,7 @@ class Qwen3VLEncoderCheckpointLoader(_Qwen3VLEncoderSingleFileLoader[Qwen3VLEnco
             use_fp8_storage = source_is_fp8 and decision.storage_supported
             # The storage pass re-quantizes to fp8 anyway, so widening the raw fp8 Linears here would double the
             # reservation and the host-RAM peak (~4.4 -> ~8.9 GiB on the 4B encoder) for a value-exact round trip.
-            keep_fp8 = decision.fp8_compute or use_fp8_storage
+            keep_fp8 = source_is_fp8 and decision.keep_checkpoint_fp8
 
         # Every layer that arrived scaled, before the split folds the ones the matmul cannot take. The storage
         # pass below must leave those alone: cast again, they would be re-quantized *without* their scale.
@@ -1149,13 +1313,26 @@ class Qwen3VLEncoderCheckpointLoader(_Qwen3VLEncoderSingleFileLoader[Qwen3VLEnco
         )
         if installed.int8_marked:
             self._logger.info(
-                f"Qwen3-VL encoder: kept {len(installed.int8_layers)} of {installed.int8_marked} layer(s) in int8 "
-                "(int8_tensorwise checkpoint, dequantized per forward)"
+                packed_storage_line(
+                    "Qwen3-VL encoder",
+                    "int8",
+                    kept=len(installed.int8_layers),
+                    marked=installed.int8_marked,
+                    dtype=model_dtype,
+                    details=("int8_tensorwise checkpoint",),
+                    decoded_reason="protected module paths",
+                )
             )
         if installed.nvfp4_marked:
             self._logger.info(
-                f"Qwen3-VL encoder '{config.name}': kept {installed.nvfp4_packed} of {installed.nvfp4_marked} nvfp4 "
-                "layer(s) packed."
+                packed_storage_line(
+                    f"Qwen3-VL encoder '{config.name}'",
+                    "nvfp4",
+                    kept=installed.nvfp4_packed,
+                    marked=installed.nvfp4_marked,
+                    dtype=model_dtype,
+                    decoded_reason="protected module paths",
+                )
             )
 
         if installed.fp8_layers:

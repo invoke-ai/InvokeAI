@@ -483,6 +483,59 @@ class TestTheSharedInstall:
             f"{path}.weight_scale": torch.ones(4, 1),
         }
 
+    @pytest.mark.parametrize("keep_fp8", [False, True], ids=["fold-fp8", "retain-fp8"])
+    def test_mixed_plain_fp8_weight_obeys_retention_and_admission(self, keep_fp8: bool) -> None:
+        model = self._model()
+        raw_fp8 = torch.randn(4, CONVROT_GROUP_SIZE).to(torch.float8_e4m3fn)
+        sd = {**self._int8_layer("keeps"), "widens.weight": raw_fp8}
+        expected = predict_int8_cast_size(
+            sd,
+            torch.bfloat16,
+            {"keeps": MARKER},
+            model=model,
+            keep_fp8=keep_fp8,
+        )
+        asked: list[tuple[int, dict[str, int]]] = []
+
+        def reserve(bytes_needed: int, **kwargs: int) -> None:
+            asked.append((bytes_needed, kwargs))
+
+        surviving = install_int8_convrot_layers(
+            model,
+            sd,
+            {"keeps": MARKER},
+            torch.bfloat16,
+            architecture="mixed FP8/int8",
+            reserve=reserve,
+            keep_fp8=keep_fp8,
+        )
+
+        assert set(surviving) == {"keeps"}
+        assert isinstance(model.keeps, Int8ConvrotLinear)
+        assert sd["widens.weight"].dtype is (torch.float8_e4m3fn if keep_fp8 else torch.bfloat16)
+        assert asked[0][0] == expected
+
+    @pytest.mark.parametrize("dense", [False, True], ids=["default", "dense"])
+    def test_unrotated_tensorwise_int8_norm_decodes_a_vector(self, dense: bool) -> None:
+        model = torch.nn.Module()
+        model.norm = torch.nn.LayerNorm(16, bias=False)
+        codes = torch.arange(-8, 8, dtype=torch.int8)
+        sd = {"norm.weight": codes.clone(), "norm.weight_scale": torch.tensor(0.5)}
+        marker = {"format": "int8_tensorwise", "convrot": False}
+
+        install_int8_convrot_layers(
+            model,
+            sd,
+            {"norm": marker},
+            torch.float32,
+            architecture="unrotated norm",
+            reserve=lambda _bytes, **_kwargs: None,
+            dense=dense,
+        )
+
+        assert sd["norm.weight"].dtype is torch.float32
+        torch.testing.assert_close(sd["norm.weight"], codes.float() * 0.5)
+
     def test_empty_mapped_storage_collection_matches_owned_source_accounting(self) -> None:
         sd = {
             f"layer_{index}.{suffix}": tensor
@@ -763,7 +816,10 @@ class TestTheSharedInstall:
         sd = {"first.weight": torch.zeros(64), "second.weight": torch.zeros(64)}
         refs = {key: weakref.ref(value) for key, value in sd.items()}
 
-        def cast_and_check(state_dict: dict[str, torch.Tensor], dtype: torch.dtype, quantized: dict) -> None:
+        def cast_and_check(
+            state_dict: dict[str, torch.Tensor], dtype: torch.dtype, quantized: dict, **kwargs: Any
+        ) -> None:
+            assert not kwargs.get("dense", False)
             state_dict["first.weight"] = state_dict["first.weight"].to(dtype)
             assert refs["first.weight"]() is None
             state_dict["second.weight"] = state_dict["second.weight"].to(dtype)
@@ -790,10 +846,13 @@ class TestTheSharedInstall:
         refs = {key: weakref.ref(value) for key, value in sd.items()}
         original_cast = int8_module.cast_unquantized
 
-        def cast_and_check(state_dict: dict[str, torch.Tensor], dtype: torch.dtype, quantized: dict) -> None:
+        def cast_and_check(
+            state_dict: dict[str, torch.Tensor], dtype: torch.dtype, quantized: dict, **kwargs: Any
+        ) -> None:
+            assert not kwargs.get("dense", False)
             assert refs["widens.weight"]() is None
             assert refs["widens.weight_scale"]() is None
-            original_cast(state_dict, dtype, quantized)
+            original_cast(state_dict, dtype, quantized, **kwargs)
 
         monkeypatch.setattr(int8_module, "cast_unquantized", cast_and_check)
         install_int8_convrot_layers(
@@ -984,9 +1043,12 @@ class TestTheSharedInstall:
 
         original_cast = int8_module.cast_unquantized
 
-        def cast_and_check(state_dict: dict[str, torch.Tensor], dtype: torch.dtype, quantized: dict) -> None:
+        def cast_and_check(
+            state_dict: dict[str, torch.Tensor], dtype: torch.dtype, quantized: dict, **kwargs: Any
+        ) -> None:
+            assert not kwargs.get("dense", False)
             assert source_ref() is None
-            original_cast(state_dict, dtype, quantized)
+            original_cast(state_dict, dtype, quantized, **kwargs)
 
         monkeypatch.setattr(int8_module, "cast_unquantized", cast_and_check)
 

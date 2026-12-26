@@ -137,6 +137,22 @@ def _unavailable_reason(device: torch.device) -> tuple[str, int] | None:
     return (kernels, logging.WARNING) if isinstance(kernels, str) else None
 
 
+def static_refusal_reason(device: torch.device) -> str | None:
+    """Why the int8 kernels cannot run on ``device``, or None where the static checks pass.
+
+    Read-only, for reporting at load time: it does not record the verdict in ``_available`` and never logs. It imports
+    Triton, so ask only where int8 compute is on. A retired device reports its retirement; the health store is keyed
+    by indexed devices, so an index-less CUDA device is normalized for that lookup.
+    """
+    from invokeai.backend.util.devices import TorchDevice
+
+    if (reason := _unavailable_reason(device)) is not None:
+        return reason[0]
+    if _health.is_retired(TorchDevice.normalize(device)):
+        return "int8 compute was disabled on this device after a failure"
+    return None
+
+
 def _kernels_available(device: torch.device) -> bool:
     available = _available.get(device)
     if available is None:

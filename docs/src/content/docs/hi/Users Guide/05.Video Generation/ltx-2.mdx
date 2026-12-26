@@ -1,6 +1,6 @@
 ---
 title: LTX-2
-lastUpdated: 2026-11-02
+lastUpdated: 2026-12-19
 alsoListedIn:
   - users-guide/models/local-models
 sidebar:
@@ -127,9 +127,15 @@ Starter models की सूची में अलग से उपलब्ध
 * **LTX-2.5 Dev Transformer (bf16)** (~38 GB) और **LTX-2.5 Text Encoder (Gemma-4 12B, bf16)** (~24 GB) — unquantized builds, 48 GB+ card या partial loading के लिए।
 * **LTX-2.5 Dev Transformer (GGUF Q4_K_M)** और **LTX-2.5 Distilled Transformer (GGUF Q4_K_M)** (हर एक ~15.7 GB) — community [GGUF builds](#installing-ltx-2) जो card पर ~12.5 GiB लेते हैं, int8 के ~18 GiB के मुकाबले।
 * **LTX-2.5 Text Encoder (Gemma-4 12B, GGUF Q4_K_M)** (~9.2 GB) — **Gemma-4 encoder** slot के लिए encoder का एक community GGUF build, int8 से हल्का और unquantized encoder से ज़्यादा दूर (नीचे GGUF text encoders वाला नोट देखें)।
-* **LTX-2.5 Distilled Transformer (NVFP4)** (~18.7 GB) — Distilled transformer का Lightricks का आधिकारिक 4-bit build, उसी आठ-step schedule के साथ int8 वाले का एक विकल्प। Disk पर यह int8 build से मुश्किल से छोटा है (आखिरी छह transformer blocks और कुछ projections bf16 में रखे गए हैं), इसलिए 16 GB card पर यह फिर भी partially loaded चलता है — लेकिन इसका बड़ा हिस्सा card पर आ जाता है, जिससे वहाँ यह तेज़ विकल्प है: RTX 5060 Ti (16 GB) पर 512×512×161 frames पर यह 6.5 s/step पर चला, int8 build के 9.8 s/step के मुकाबले। 4-bit weights layer दर layer unpack होते हैं, इसलिए कोई भी GPU इसे चला सकता है; किसी भी build को पूरी तरह रखने लायक VRAM होने पर, speed में कोई फ़ायदा न मानें। License-gated: ऐसा Hugging Face token चाहिए जिसके account ने LTX-2.5 license स्वीकार किया हो। Dev transformer का कोई NVFP4 build नहीं है।
+* [**LTX-2.5 Distilled Transformer (NVFP4)**](/users-guide/models/model-format-support/#main-models) (~18.7 GB) — Distilled transformer का Lightricks का आधिकारिक 4-bit build, उसी आठ-step schedule के साथ int8 वाले का एक विकल्प। Disk पर यह int8 build से मुश्किल से छोटा है (आखिरी छह transformer blocks और कुछ projections bf16 में रखे गए हैं), इसलिए 16 GB card पर यह फिर भी partially loaded चलता है — लेकिन इसका बड़ा हिस्सा card पर आ जाता है, जिससे वहाँ यह तेज़ विकल्प है: RTX 5060 Ti (16 GB) पर 512×512×161 frames पर यह 6.5 s/step पर चला, int8 build के 9.8 s/step के मुकाबले। डिफ़ॉल्ट रूप से 4-bit weights layer दर layer unpack होते हैं, इसलिए कोई भी GPU इसे चला सकता है; किसी भी build को पूरी तरह रखने लायक VRAM होने पर, speed में कोई फ़ायदा न मानें। License-gated: ऐसा Hugging Face token चाहिए जिसके account ने LTX-2.5 license स्वीकार किया हो। Lightricks यह NVFP4 build सिर्फ़ Distilled के लिए प्रकाशित करता है।
 * **LTX-2.5 Duration Head** (3.6 MB) — [Auto duration](#auto-duration) सक्षम करता है। License-gated: ऐसा Hugging Face token चाहिए जिसके account ने LTX-2.5 license स्वीकार किया हो।
 * **LTX-2.5 Prompt Enhancer (Gemma-4 E2B)** (~10 GB) — [prompt enhancement](#prompt-enhancement) सक्षम करता है।
+
+**BF16 models के लिए Weight storage।** Model Manager में इंस्टॉल किया गया LTX-2.5 Dev या Distilled model खोलें। **Default Settings** में [Weight storage](/configuration/optimization/fp8-storage/) चालू करें, **FP8 (scaled)**, **INT8** या **NVFP4** चुनें और **Save Defaults** पर क्लिक करें। अगली बार लोड होने पर InvokeAI BF16 transformer की योग्य layers को convert करता है। यह single-file transformer या आधिकारिक संरचना वाले model folder में transformer के साथ काम करता है। **Save quantized copy** चुने गए format में दोबारा उपयोग योग्य single-file बनाता है और Dev या Distilled variant बनाए रखता है। मूल फ़ाइल नहीं बदलती। ये conversions component-only folders या GGUF files पर लागू नहीं होते। Native compute switches अलग हैं और default रूप से बंद हैं।
+
+**Save Defaults** केवल आपकी preference सहेजता है। InvokeAI transformer को disk से हर बार reload करने पर weights convert करता है। Distilled का नियमित उपयोग हो तो यह conversion बचाने के लिए ऊपर दिया गया published NVFP4 build चुनें। इसका schedule Dev से अलग है।
+
+प्रकाशित INT8 और NVFP4 builds के लिए **Default** रहने दें। InvokeAI उनकी मौजूदा quantization बनाए रखता है। डिफ़ॉल्ट रूप से InvokeAI NVFP4 weights को layer दर layer unpack करता है। [Native NVFP4 compute](/configuration/optimization/nvfp4-compute/) के लिए `nvfp4_compute: true` ज़रूरी है। यह सिर्फ़ समर्थित hardware पर योग्य layers के लिए चलता है।
 
 **GGUF builds.** LTX-2.5 transformer के community GGUF conversions, जैसे `vantagewithai/LTX-2.5-GGUF` (Dev और Distilled; इसके Q4_K_M builds starter models की सूची में हैं), `Abiray/LTX-2.5-Distilled-GGUF` या `realrebelai/LTX-2.5_GGUFs`, int8 single files की तरह चलते हैं: Video पैनल में किसी एक को चुनें, **Model components** slot में LTX-2.5 Components और उसके slot में Gemma-4 encoder के साथ। हर build transformer के साथ जो text connectors रखता है, वे इस्तेमाल नहीं होते; components फ़ोल्डर उन्हें देता है। Dev या Distilled फ़ाइल के नाम से पढ़ा जाता है, इसलिए प्रकाशित नाम ही रखें, या फ़ाइल का नाम बदलने के बाद model के **Edit** view में **Variant** सेट करें।
 

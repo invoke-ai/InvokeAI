@@ -1,0 +1,76 @@
+---
+title: NVFP4-Berechnung
+description: Unterstützte NVFP4-Schichten mit nativer FP4-Matrixmultiplikation ausführen, wenn qualifizierte Hardware verfügbar ist.
+lastUpdated: 2026-12-23
+sidebar:
+  order: 8
+---
+
+`nvfp4_compute` bestimmt, wie bereits installierte NVFP4-Gewichte ausgeführt werden. Standardmäßig ist die Einstellung
+`false`; die Gewichte werden als BF16 oder FP16 dekodiert. Setze sie in [`invokeai.yaml`](/configuration/invokeai-yaml/)
+auf `true`, um native NVFP4-Matrixmultiplikation auf Geräten anzufordern, die die Laufzeitqualifizierung bestehen.
+Die Einstellung konvertiert keine dichten Gewichte und ändert nicht die Auswahl unter Weight Storage.
+
+```yaml
+nvfp4_compute: true
+```
+
+Für gepackte NVFP4-Gewichte mit BF16-Berechnung lass `nvfp4_compute: false` eingestellt und verwende BF16-Eingaben.
+InvokeAI dekodiert jede Schicht für den jeweiligen Aufruf und gibt die temporären Gewichte danach frei. FP16- und
+FP32-Eingaben behalten ihre jeweilige Präzision. Um nach einem Test zur Dekodierung zurückzukehren, setze den
+Schalter auf `false` und starte InvokeAI neu. Native Berechnung kann Bilder bei gleichem Seed verändern.
+
+## Voraussetzungen für native Ausführung
+
+InvokeAI versucht die native Multiplikation nur bei BF16-Inferenz im CUDA-Standardstream mit genau einer sichtbaren
+GPU und einer der folgenden exakten Konfigurationen.
+
+| System | GPU | PyTorch | CUDA | NVIDIA-Treiber |
+| --- | --- | --- | --- | --- |
+| Linux aarch64 | NVIDIA GB10 | `2.14.1+cu130` | 13.0 | 580.178.04 |
+| Windows ARM64 | NVIDIA RTX Spark N1X | `2.14.0+cu134` | 13.4 | 621.47 |
+
+Bei anderen Konfigurationen, ungeeigneten Layouts oder zu hohem Speicherbedarf für die Prüfung dekodiert
+InvokeAI die Gewichte. Diskrete RTX-50-Karten, RTX 4090 und Mehr-GPU-Systeme sind nicht qualifiziert und verwenden dekodierte Gewichte. Die Markierung `full_precision_matrix_mult` im
+Checkpoint erzwingt für die jeweilige Schicht immer die Dekodierung, auch bei `fp8_compute_full_precision_hints: false`.
+
+Partielles Laden ändert die native Berechnung nicht. InvokeAI überträgt bei Bedarf gepackte Gewichte und Skalen
+aus dem RAM und verwendet dieselbe Aktivierungsskala und dieselben Zeilengruppen wie bei Gewichten auf der GPU.
+
+## Erste Nutzung und Fehlerbehandlung
+
+InvokeAI testet eine kleine Multiplikation auf der GPU. Für jede neue Kombination aus Form, Layout und Packverfahren
+prüft es dann Stichproben des ersten echten Ergebnisses anhand einer unabhängigen Berechnung. Diese Prüfung und die
+optionale Triton-Kompilierung können bei einer neuen Größe die erste Generierung verzögern. Nur die Laufzeitmeldung `Native NVFP4 scaled_mm is active on <device>.`, einmal pro Gerät nach dem ersten erfolgreichen nativen Aufruf protokolliert, bestätigt, dass nativer Code lief. Der Compute-Bericht beim Laden, zum Beispiel `nvfp4_compute is on and cuda:0 passes the static NVFP4 checks: 440 of 448 packed layer(s) are eligible for native execution with bfloat16 activations once the first-use validation succeeds; 8 decode per forward (6 marked full_precision_matrix_mult, 2 over the validation workspace).`, zählt nur geeignete Schichten. Weder diese Zahl noch ein erfolgreicher GPU-Test allein belegt native Ausführung oder einen Geschwindigkeitsvorteil. Siehe [Das Lade-Log lesen](/configuration/optimization/fp8-storage/#reading-the-load-log).
+
+- Scheitert der GPU-Test vorübergehend, wiederholt ihn InvokeAI erst beim nächsten Laden des Modells. Bei
+  nicht unterstützten Formen und unsicheren Skalenprodukten dekodiert es die Gewichte nur für die betroffenen Eingaben.
+- Besteht der optionale Triton-Packer für Aktivierungen eine Prüfung nicht, verwirft InvokeAI das Teilergebnis und
+  wiederholt die gesamte Schicht mit dem Standard-Packer von PyTorch.
+- Bei einem Prüffehler der nativen Multiplikation oder einem bekannten behebbaren Backend-Fehler warnt InvokeAI
+  einmal (`Native NVFP4 scaled_mm disabled on <device> until restart.`), deaktiviert die native NVFP4-Multiplikation auf dieser GPU bis zum Neustart und berechnet die Schicht
+  aus der ursprünglichen Eingabe mit dekodierten Gewichten neu. Andere Formate bleiben verfügbar.
+- Speichermangel, Abbruch, ungültige Daten, fatale GPU-Fehler und unerwartete Fehler stoppen die Ausführung.
+
+## Gemessene Ergebnisse
+
+Dies sind einzelne Läufe auf der genannten Hardware und keine Zusagen für andere Systeme, Modelle oder Einstellungen. LTX-2.5 Dev, 512x320, neun Frames, 30 Schritte, nur Denoising:
+
+| System | BF16 | Natives NVFP4 |
+| --- | --- | --- |
+| Linux aarch64, NVIDIA GB10 | 49,43 s | 56,92 s |
+| Windows ARM64, NVIDIA RTX Spark N1X | 54,51 s | 210,09 s |
+
+Gepackte Gewichte senken den Speicherbedarf des Transformers auf beiden Systemen von 35,37 GiB auf 10,57 GiB. Für dieses Modell war natives NVFP4 auf beiden Systemen langsamer als BF16. Auf Windows Spark ist es derzeit deutlich langsamer, die Ursache ist ungeklärt und wird untersucht. Lasse `nvfp4_compute` dort aus, bis das geklärt ist: Die gepackten Gewichte sparen weiterhin Speicher, und InvokeAI dekodiert sie pro Forward. Krea-2 Turbo mit einer gespeicherten NVFP4-Kopie lief auf der GB10 in den [Messungen unter Weight Storage](/configuration/optimization/fp8-storage/#measured-configurations) schneller als BF16. Vollständige Z-Image-Vergleiche stehen noch aus.
+
+## Skalen, Adapter und Batches
+
+Für Gewichte, die InvokeAI in NVFP4 umwandelt, bestimmt der größte Absolutwert der gesamten Eingabe die dynamische
+Aktivierungsskala. Ein anderes Beispiel im Batch kann daher dein Bild verändern. Unterstützte Checkpoints können
+eine feste kalibrierte Skala vorgeben. Fehlt die Skala oder enthält sie den Platzhalter `1.0`, gilt dynamische
+Skalierung. Ungültige oder widersprüchliche [Checkpoint-Metadaten](/users-guide/models/model-format-support/#main-models)
+verhindern das Laden.
+
+Eine kalibrierte Skala entspricht den Kalibrierungseingaben des Produzenten. Eine LoRA oder ein anderer früher im Modell angewendeter Adapter kann die Aktivierungen verändern, während die Skala fest bleibt. Das kann Clipping erhöhen und die Bildqualität ändern. Die Skala passt sich nicht an den Adapter an. Vergleiche Prompt und Seed mit und ohne jeden Adapter und prüfe Clipping sowie Bildqualität. Adapter bleiben in der Compute-Präzision und sind nicht Teil der gepackten Gewichte.
+
+Speicheroptionen und unterstützte Loader findest du unter [Weight Storage](/configuration/optimization/fp8-storage/).

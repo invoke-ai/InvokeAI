@@ -257,39 +257,70 @@ class ModelLoadService(ModelLoadServiceBase):
         return loader.load_model(model_config, submodel_type)
 
     def apply_record_change(self, key: str, write: Callable[[], AnyModelConfig]) -> AnyModelConfig:
+        updated = self._apply_record_mutation(key, write)
+        if updated is None:
+            raise RuntimeError(f"Model record {key} was unexpectedly deleted during an update")
+        return updated
+
+    def apply_record_deletion(self, key: str, delete: Callable[[], None]) -> None:
+        """Delete an existing record under the same load fence as an update."""
+
+        def delete_record() -> None:
+            delete()
+            return None
+
+        self._apply_record_mutation(key, delete_record)
+
+    def _apply_record_mutation(
+        self, key: str, write: Callable[[], Optional[AnyModelConfig]]
+    ) -> Optional[AnyModelConfig]:
         # Lock order: the bracket opens before MODEL_LOAD_LOCK is taken and closes after it is released, so a
         # load rejected under the lock waits for the whole change, its invalidation included.
         store = self._invoker.services.model_manager.store
-        with self._record_edits.edit(key) as edit:
-            previous = store.get_model(key)
-            try:
-                updated = write()
-            except Exception:
-                # The write may have committed before it failed, so judge it by the record as stored. An
-                # interrupt (KeyboardInterrupt, SystemExit) skips this: dropping waits for MODEL_LOAD_LOCK, which a
-                # construction may hold for a long time. Overlapping loads are still re-checked.
+        invocation_cache = self._invoker.services.invocation_cache
+        invocation_cache.begin_update()
+        changed = False
+        edit: Optional[_RecordEdit] = None
+        try:
+            with self._record_edits.edit(key) as edit:
+                previous = store.get_model(key)
                 try:
-                    stored: Optional[AnyModelConfig] = store.get_model(key)
-                except UnknownModelException:
-                    # Deleted meanwhile (installs, syncs and prunes delete records outside this bracket): the
-                    # cached entries belong to a model that is gone.
-                    self._logger.debug(f"Model {key} was deleted during a failed write; dropping its cached entries.")
-                    stored = None
+                    updated = write()
                 except Exception:
-                    self._logger.warning(
-                        f"Could not read back the record of model {key} after a failed write; dropping its cached "
-                        "entries.",
-                        exc_info=True,
-                    )
-                    stored = None
-                self._settle_record_change(edit, key, previous, stored)
-                raise
-            self._settle_record_change(edit, key, previous, updated)
+                    # A write may commit before raising, so use the record as stored.
+                    try:
+                        stored: Optional[AnyModelConfig] = store.get_model(key)
+                    except UnknownModelException:
+                        stored = None
+                    except Exception:
+                        self._logger.warning(
+                            f"Could not read back the record of model {key}; dropping its cached entries.",
+                            exc_info=True,
+                        )
+                        stored = None
+                    changed = self._settle_record_change(edit, key, previous, stored)
+                    raise
+                if updated is None:
+                    try:
+                        stored = store.get_model(key)
+                    except UnknownModelException:
+                        stored = None
+                    except Exception:
+                        self._logger.warning(
+                            f"Could not read back the record of model {key}; dropping its cached entries.",
+                            exc_info=True,
+                        )
+                        stored = None
+                else:
+                    stored = updated
+                changed = self._settle_record_change(edit, key, previous, stored)
+        finally:
+            invocation_cache.end_update(changed or (edit is not None and edit.load_affecting))
         return updated
 
     def _settle_record_change(
         self, edit: _RecordEdit, key: str, previous: AnyModelConfig, stored: Optional[AnyModelConfig]
-    ) -> None:
+    ) -> bool:
         """Record on `edit` whether the change made `key` load differently, and if so drop its cached entries.
         `stored` is None when the record could not be read back or is gone; the change then counts as
         load-affecting."""
@@ -301,6 +332,7 @@ class ModelLoadService(ModelLoadServiceBase):
                     f"Dropped {dropped} cached entr{'y' if dropped == 1 else 'ies'} for model {key} after "
                     "settings change."
                 )
+        return edit.load_affecting
 
     def drop_cached_models(self, keys: Iterable[str]) -> int:
         keys = list(keys)
@@ -367,8 +399,8 @@ class ModelLoadService(ModelLoadServiceBase):
         try:
             current = self._invoker.services.model_manager.store.get_model(config.key)
         except UnknownModelException:
-            # Nothing newer to load instead, and the key can no longer be requested.
-            return True
+            # A config read from storage is no longer valid once its key has been deleted.
+            return False
         try:
             current = self._as_role_of(config, current)
         except ModelRoleError:

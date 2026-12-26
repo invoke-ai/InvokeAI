@@ -1,0 +1,91 @@
+---
+title: NVFP4 Compute
+description: Run supported NVFP4 transformer layers with native FP4 matrix multiplication when qualified hardware is available.
+lastUpdated: 2026-12-23
+sidebar:
+  order: 8
+---
+
+`nvfp4_compute` controls how already-installed NVFP4 weights execute. It defaults to `false`, preserving decoded BF16
+or FP16 execution. Set it to `true` in [`invokeai.yaml`](/configuration/invokeai-yaml/) to request native NVFP4
+matrix multiplication where the device and PyTorch build pass runtime qualification. The switch does not convert
+dense weights or change the model's Weight Storage choice.
+
+```yaml
+nvfp4_compute: true
+```
+
+To keep NVFP4 weights packed and compute in BF16, leave `nvfp4_compute: false` and use BF16 inputs. InvokeAI
+decodes each layer for the current call, then releases the temporary weights. FP16 and FP32 inputs keep their
+respective precision. To return to this behavior after trying native compute, set the switch to `false` and
+restart InvokeAI. Native compute can change images at the same seed.
+
+## Native eligibility
+
+InvokeAI tries native multiplication only for BF16 inference on the default CUDA stream with one visible GPU
+and one of these exact configurations.
+
+| System | GPU | PyTorch | CUDA | NVIDIA driver |
+| --- | --- | --- | --- | --- |
+| Linux aarch64 | NVIDIA GB10 | `2.14.1+cu130` | 13.0 | 580.178.04 |
+| Windows ARM64 | NVIDIA RTX Spark N1X | `2.14.0+cu134` | 13.4 | 621.47 |
+
+Other configurations, unsupported layouts and layers that exceed the validation memory budget use decoded
+weights. Discrete RTX 50-series cards, RTX 4090 and multi-GPU systems are not qualified and use decoded weights. A checkpoint's `full_precision_matrix_mult` hint always keeps that
+layer on the decoded path, even with `fp8_compute_full_precision_hints: false`.
+
+Partial loading keeps the same native computation. InvokeAI transfers packed weights and scales from RAM as needed
+and uses the same activation scale and row groups as when the weights are already on the GPU.
+
+## First use and fallback
+
+InvokeAI tests a small multiplication on the GPU, then checks samples from the first real result for each new
+combination of shape, layout and packing method against an independent calculation. Validation and optional Triton
+compilation can pause the first generation at a new size. Only the runtime message `Native NVFP4 scaled_mm is active on <device>.`,
+logged once per device after the first successful native call, confirms that native code ran. The compute report at
+load, for example `nvfp4_compute is on and cuda:0 passes the static NVFP4 checks: 440 of 448 packed layer(s) are
+eligible for native execution with bfloat16 activations once the first-use validation succeeds; 8 decode per forward (6 marked
+full_precision_matrix_mult, 2 over the validation workspace).`, counts eligible layers only. Neither that count nor a
+successful GPU test alone confirms native execution or a speedup. See
+[Reading the load log](/configuration/optimization/fp8-storage/#reading-the-load-log).
+
+- A temporary GPU test failure defers another test until the next model load. Unsupported shapes and unsafe
+  scale products use decoded weights without disabling other inputs.
+- If the optional Triton activation packer fails a check, InvokeAI discards the partial result and retries the
+  whole layer with the standard PyTorch packer.
+- If native multiplication fails validation or encounters a known recoverable backend fault, InvokeAI warns once (`Native NVFP4 scaled_mm disabled on <device> until restart.`),
+  disables native NVFP4 multiplication on that GPU until restart and recomputes the layer from the original input
+  with decoded weights. Other formats remain available.
+- Out-of-memory errors, cancellation, invalid data, fatal GPU faults and unexpected errors stop the operation.
+
+## Measured results
+
+These are single runs on the stated hardware, not guarantees for other systems, models or settings. LTX-2.5 Dev,
+512x320, nine frames, 30 steps, denoising only:
+
+| System | BF16 | Native NVFP4 |
+| --- | --- | --- |
+| Linux aarch64, NVIDIA GB10 | 49.43 s | 56.92 s |
+| Windows ARM64, NVIDIA RTX Spark N1X | 54.51 s | 210.09 s |
+
+Packed weights cut the transformer's storage from 35.37 GiB to 10.57 GiB on both systems. For this model, native
+NVFP4 was slower than BF16 on both. On Windows Spark it is currently much slower, and the cause is unexplained and under
+investigation. Until that is resolved, leave `nvfp4_compute` off there: the packed weights still save memory, and
+InvokeAI decodes them per forward. Krea-2 Turbo with a saved NVFP4 copy on the GB10 ran faster than BF16 in the
+[measurements under Weight Storage](/configuration/optimization/fp8-storage/#measured-configurations). Full Z-Image
+comparisons are outstanding.
+
+## Scales, adapters, and batches
+
+Weights converted to NVFP4 by InvokeAI use a dynamic activation scale based on the largest absolute value across
+the whole input. Changing another sample in the batch can therefore change your image. Supported checkpoints
+can supply a fixed calibration scale. A missing scale or the placeholder `1.0` selects dynamic scaling.
+Invalid or conflicting [checkpoint metadata](/users-guide/models/model-format-support/#main-models) prevents loading.
+
+A calibrated scale reflects the producer's calibration inputs. A LoRA or other adapter applied earlier in the model
+can change the activations while the scale remains fixed, which can increase clipping and alter output quality. The
+scale does not adapt to the adapter. Compare the same prompt and seed with and without each adapter, and assess
+activation clipping and image quality before relying on a calibrated scale. Adapters remain applied in the compute
+dtype and are not included in packed weights.
+
+For storage choices and loader coverage, see [Weight Storage](/configuration/optimization/fp8-storage/).

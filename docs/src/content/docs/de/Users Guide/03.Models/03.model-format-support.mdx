@@ -1,7 +1,7 @@
 ---
 title: Unterstützte Modellformate
 description: Welche Dateiformate und Quantisierungen InvokeAI für jede Modellfamilie, jeden Text-Encoder, jedes VAE und jeden Adapter lädt.
-lastUpdated: 2026-11-18
+lastUpdated: 2026-12-19
 sidebar:
   order: 3
 ---
@@ -73,6 +73,13 @@ Fehler des Lesers abgelehnt; ist die Datei unvollständig oder beschädigt, lade
   Schicht als int8 ausweist, deren Gewicht aber in einem anderen Typ gespeichert ist, wird beim Laden des Modells
   abgelehnt, weil die übrig gebliebene int8-Skalierung das Gewicht verfälschen würde. Verwenden Sie einen anderen
   Build des Modells.
+- Eine **NVFP4**-Datei kann sich installieren lassen und trotzdem beim Laden scheitern, auch bei deaktivierter
+  nativer Berechnung. Jede Schicht benötigt einen positiven, endlichen FP32-Skalar `weight_scale_2` und endliche,
+  nichtnegative E4M3FN-Blockskalen (`weight_scale`). Die optionale Aktivierungsskala (`input_scale` oder `scale_input`)
+  muss ein positiver, endlicher Gleitkommaskalar sein. Sind beide Namen vorhanden, müssen die Werte übereinstimmen.
+  Meldet der Fehler ungültige Skalen oder widersprüchliche Formate einer Schicht, verwenden Sie einen intakten Checkpoint.
+- Bei **INT8 und NVFP4** muss `full_precision_matrix_mult` ein boolescher Wert sein. Ist er in der Schichtmarkierung
+  oder im Checkpoint-Header `true`, dekodiert InvokeAI diese Schicht auch bei aktivierter nativer Berechnung.
 - **GGUF** umfasst die llama.cpp-Typen (Q4_0 bis Q8_0, die K-Quants, BF16). Die Dateien `Q8_CR` (int8) und
   `Q4_CR` (int4) von ComfyUI-GGUF werden nur für Krea-2 geladen; für jedes andere Modell mit GGUF-Unterstützung schlägt die Installation fehl, ebenso
   wie für `Q4_CR`-Dateien der eingestellten W4A16-Art von ComfyUI-GGUF.
@@ -80,6 +87,7 @@ Fehler des Lesers abgelehnt; ist die Datei unvollständig oder beschädigt, lade
   CLIP-G und ein VAE separat aus, auch wenn sie in der Datei enthalten sind.
 - **SD 3 GGUF** umfasst die reinen Transformer-Builds von city96 und die Konvertierungen von stable-diffusion.cpp, deren mitgeliefertes VAE
   nicht verwendet wird.
+- Bei **LTX-2.5** steht die NVFP4-Spalte für veröffentlichte Checkpoints. [Weight Storage](/configuration/optimization/fp8-storage/) konvertiert geeignete BF16-Transformerschichten der Dev- und Distilled-Modelle beim Laden in FP8 (scaled), INT8 oder NVFP4. Save quantized copy speichert einen unabhängigen Transformer als Einzeldatei und behält die Variante bei. Diese Konvertierungen gelten nicht für Ordner nur mit Komponenten oder GGUF-Dateien und unterstützen keine beliebigen FP8-Checkpoints von Drittanbietern.
 - LTX-2.0/2.3-Dateien, GGUF-Builds eingeschlossen, lassen sich nicht installieren und melden dies. Einzeldateien und GGUFs von Wan 2.1, Wan Animate, S2V, Fun-Control
   und VACE werden nicht als Wan 2.2 erkannt und als unbekannte Modelle installiert; ein Wan-2.1-Diffusers-Ordner
   wird nicht erkannt und ebenfalls nicht unterstützt.

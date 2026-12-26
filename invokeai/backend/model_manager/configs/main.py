@@ -41,6 +41,9 @@ from invokeai.backend.model_manager.configs.default_settings import (  # noqa: E
     DEFAULTS_PRECISION as DEFAULTS_PRECISION,
 )
 from invokeai.backend.model_manager.configs.default_settings import (
+    WEIGHT_STORAGE,
+)
+from invokeai.backend.model_manager.configs.default_settings import (
     MainModelDefaultSettings as MainModelDefaultSettings,
 )
 from invokeai.backend.model_manager.configs.flux2_variant import (
@@ -115,6 +118,23 @@ class Main_Config_Base(ABC, BaseModel):
         default=None,
         description="Default settings for this model",
     )
+    weight_storage_options: tuple[WEIGHT_STORAGE, ...] | None = Field(
+        default=None,
+        # Left out of a dump while unset, like `default_settings.components`: the field is filled in on the way out.
+        exclude_if=lambda value: value is None,
+        description=(
+            "The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored."
+        ),
+    )
+
+    # The selector choices of this config class, first entry `default`. `None` offers `default` and, where the loader
+    # registered FP8 Storage support, `fp8`. A family that converts dense weights declares its choices here and its
+    # recipe on the loader (`ModelLoader.dense_weights_recipe`).
+    WEIGHT_STORAGE_OPTIONS: ClassVar[tuple[WEIGHT_STORAGE, ...] | None] = None
+
+    def narrow_weight_storage_options(self, options: tuple[WEIGHT_STORAGE, ...]) -> tuple[WEIGHT_STORAGE, ...]:
+        """Remove the class choices this record cannot honour, once identification knows what it holds."""
+        return options
 
 
 def _has_bnb_nf4_keys(state_dict: dict[str | int, Any]) -> bool:
@@ -1586,6 +1606,14 @@ class Main_Diffusers_ZImage_Config(Diffusers_Config_Base, Main_Config_Base, Conf
 class Main_Checkpoint_ZImage_Config(Checkpoint_Config_Base, Main_Config_Base, Config_Base):
     """Model config for Z-Image single-file checkpoint models (safetensors, etc)."""
 
+    WEIGHT_STORAGE_OPTIONS: ClassVar[tuple[WEIGHT_STORAGE, ...] | None] = (
+        "default",
+        "dense",
+        "fp8_invokeai",
+        "int8",
+        "nvfp4",
+    )
+
     base: Literal[BaseModelType.ZImage] = Field(default=BaseModelType.ZImage)
     format: Literal[ModelFormat.Checkpoint] = Field(default=ModelFormat.Checkpoint)
     variant: ZImageVariantType = Field()
@@ -2510,6 +2538,14 @@ class Main_Diffusers_LTX2_Config(Diffusers_Config_Base, Main_Config_Base, Config
     folder that carries it, so the loader never re-classifies at generation time.
     """
 
+    WEIGHT_STORAGE_OPTIONS: ClassVar[tuple[WEIGHT_STORAGE, ...] | None] = (
+        "default",
+        "fp8",
+        "fp8_invokeai",
+        "int8",
+        "nvfp4",
+    )
+
     base: Literal[BaseModelType.LTX2] = Field(BaseModelType.LTX2)
     variant: LTX2VariantType = Field()
     generation: str = Field(description="The LTX-2 generation the folder's files belong to, e.g. '2.5'.")
@@ -2517,12 +2553,19 @@ class Main_Diffusers_LTX2_Config(Diffusers_Config_Base, Main_Config_Base, Config
         default_factory=dict,
         description="Component role -> weight file name inside the folder.",
     )
+
     components_only: bool = Field(
         default=False,
         description="Whether the folder holds only the shared components (VAEs, vocoder, connectors, "
         "upsamplers) without a transformer - the transformer must then be supplied as a single-file "
         "selection at generation time.",
     )
+
+    def narrow_weight_storage_options(self, options: tuple[WEIGHT_STORAGE, ...]) -> tuple[WEIGHT_STORAGE, ...]:
+        # Conversions apply to the LTX-2.5 transformer, which a component-only folder does not carry.
+        if self.generation != "2.5" or self.components_only or not self.components.get(ltx2_layout.ROLE_TRANSFORMER):
+            return tuple(option for option in options if option in ("default", "fp8"))
+        return options
 
     @classmethod
     def from_model_on_disk(cls, mod: ModelOnDisk, override_fields: dict[str, Any]) -> Self:
@@ -2605,10 +2648,24 @@ class Main_Checkpoint_LTX2_Config(Checkpoint_Config_Base, Main_Config_Base, Conf
     Distilled are told apart by the filename.
     """
 
+    WEIGHT_STORAGE_OPTIONS: ClassVar[tuple[WEIGHT_STORAGE, ...] | None] = (
+        "default",
+        "fp8",
+        "fp8_invokeai",
+        "int8",
+        "nvfp4",
+    )
+
     base: Literal[BaseModelType.LTX2] = Field(default=BaseModelType.LTX2)
     format: Literal[ModelFormat.Checkpoint] = Field(default=ModelFormat.Checkpoint)
     variant: LTX2VariantType = Field()
     generation: str = Field(description="The LTX-2 generation the transformer belongs to, e.g. '2.5'.")
+
+    def narrow_weight_storage_options(self, options: tuple[WEIGHT_STORAGE, ...]) -> tuple[WEIGHT_STORAGE, ...]:
+        # Conversions apply to LTX-2.5 transformers only.
+        if self.generation != "2.5":
+            return tuple(option for option in options if option in ("default", "fp8"))
+        return options
 
     @classmethod
     def from_model_on_disk(cls, mod: ModelOnDisk, override_fields: dict[str, Any]) -> Self:
@@ -2688,6 +2745,14 @@ KREA2_DISCARDED_NATIVE_FINAL_LAYERS = ("last.down", "last.up")
 
 class Main_Checkpoint_Krea2_Config(Checkpoint_Config_Base, Main_Config_Base, Config_Base):
     """Model config for Krea-2 single-file checkpoint models (safetensors, etc)."""
+
+    WEIGHT_STORAGE_OPTIONS: ClassVar[tuple[WEIGHT_STORAGE, ...] | None] = (
+        "default",
+        "dense",
+        "fp8_invokeai",
+        "int8",
+        "nvfp4",
+    )
 
     base: Literal[BaseModelType.Krea2] = Field(default=BaseModelType.Krea2)
     format: Literal[ModelFormat.Checkpoint] = Field(default=ModelFormat.Checkpoint)

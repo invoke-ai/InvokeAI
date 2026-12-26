@@ -10,7 +10,7 @@ from invokeai.backend.model_manager.configs.default_settings import MainModelDef
 from invokeai.backend.model_manager.load import load_default
 from invokeai.backend.model_manager.load.model_cache.ram_budget import RamBudget
 from invokeai.backend.model_manager.load.model_cache.shared_cpu_weights import SharedCpuWeightsStore
-from invokeai.backend.model_manager.taxonomy import SubModelType
+from invokeai.backend.model_manager.taxonomy import LTX2VariantType, SubModelType
 from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.fp8 import FP8_COMPUTE_DTYPE_ATTR
 from tests.backend.model_manager.load.test_fp8_shared_weight_variants import FP8, _checkpoint_case, _loader
@@ -180,8 +180,13 @@ def _native_dtype_case(family, monkeypatch, tmp_path):
         cls, config_cls = ltx2.LTX2CheckpointModel, main.Main_Checkpoint_LTX2_Config
 
     def config():
+        ltx_identity = {"variant": LTX2VariantType.Dev, "generation": "2.5"} if family == "ltx2" else {}
         return config_cls.model_construct(
-            key="dtype", name="dtype", path=str(path), default_settings=MainModelDefaultSettings(fp8_storage=True)
+            key="dtype",
+            name="dtype",
+            path=str(path),
+            default_settings=MainModelDefaultSettings(fp8_storage=True),
+            **ltx_identity,
         )
 
     return cls, config

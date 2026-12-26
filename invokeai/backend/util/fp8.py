@@ -80,30 +80,57 @@ def get_model_compute_dtype(model: torch.nn.Module) -> torch.dtype:
 def peak_fp8_cast_transient_bytes(model: torch.nn.Module, compute_dtype: torch.dtype) -> int:
     """Peak bytes one forward transiently needs to run this model's float8-stored weights in `compute_dtype`.
 
-    Two paths keep weights in float8 and widen them per forward, and both leave the stored tensors resident:
+    FP8 Storage and published checkpoint weights widen FP8 tensors per forward, leaving stored tensors resident:
 
     - FP8 Storage (`ModelLoader._wrap_forward_with_fp8_cast`): a layer's hooks widen its params to the compute
       dtype when its forward starts and put the stored ones back when it ends, so the widened copies die with the
       layer's forward.
-    - float8 weights a checkpoint ships and the loader keeps packed (`fp8_scaled.should_keep_fp8_weights`, or FP8
-      Storage on a scaled-fp8 checkpoint): `CustomLinear` dequantizes them per forward with `dequantize_weight`,
-      which holds the widened weight and its product with the `weight_scale` at once, two compute-dtype copies.
+    - Published float8 weights the loader keeps packed (`fp8_scaled.should_keep_fp8_weights`, or FP8 Storage on a
+      scaled-fp8 checkpoint): `CustomLinear` dequantizes them per forward with `dequantize_weight`, which holds the
+      widened weight and its product with the `weight_scale` at once, two compute-dtype copies.
 
-    The hooked layers are leaf modules and run one after another, each freeing its copies before the next widens, so
-    the peak is the largest single layer's: its float8 params at the compute dtype, twice for one with a
-    `weight_scale`. Zero for a model that holds no float8 parameter. A quantized payload in a tensor subclass (SDNQ,
-    GGUF) is its scheme's to dequantize, not one of these casts, and is not counted.
+    Generated scaled-fp8 weights decode in bounded FP32 row slabs. Their transient includes the decoded
+    compute-dtype weight, both FP32 slab arrays, and, for a CPU-resident source, one streamed FP8 copy. Hooked layers
+    run one after another and free their widened copies before the next, so the peak is the largest layer's transient.
+    Zero for a model that holds no float8 parameter. A quantized payload in a tensor subclass (SDNQ, GGUF) is its
+    scheme's to dequantize, not one of these casts, and is not counted.
 
     Assumes the layers widen to `compute_dtype`, the dtype the forward runs in, as the loaders record it
     (`get_model_compute_dtype`); a model widened to another dtype would be cast again per layer, which this does not
     count. Counts every kept checkpoint weight, also where `torch._scaled_mm` multiplies it in float8 without widening
     it: whether it does is decided per forward (the fp8 matmul setting, the device, alignment, a producer's
-    full-precision hint, the weight's device under partial loading), and the miss over-reserves one layer. Does not
-    count the host-to-device copy of a layer that partial loading left on the CPU, which every partially loaded weight
-    costs, whatever its dtype.
+    full-precision hint, the weight's device under partial loading), and the miss over-reserves one layer. For
+    generated weights it also counts the CPU-to-device FP8 source copy so the bound covers streamed fallback.
     """
     peak = 0
     for module in model.modules():
+        if getattr(module, "_fp8_generated", False):
+            weight = getattr(module, "weight", None)
+            scale = getattr(module, "weight_scale", None)
+            if (
+                not isinstance(weight, torch.Tensor)
+                or weight.dtype is not torch.float8_e4m3fn
+                or not isinstance(scale, torch.Tensor)
+                or scale.dtype is not torch.float32
+                or scale.numel() != 1
+            ):
+                raise ValueError("A generated scaled fp8 Linear must retain its FP8 weight and FP32 scalar scale.")
+            # Imported here to keep this storage helper independent of quantization at import time.
+            from invokeai.backend.quantization.fp8_scaled import (
+                _GENERATED_FP8_DECODE_SLAB_ELEMENTS,
+                fold_transient_bytes,
+            )
+
+            transient = weight.numel() * compute_dtype.itemsize + fold_transient_bytes(
+                weight, scale, slab_elements=_GENERATED_FP8_DECODE_SLAB_ELEMENTS
+            )
+            if weight.device.type == "cpu":
+                transient += weight.numel() * weight.element_size()
+            if scale.device.type == "cpu":
+                transient += scale.numel() * scale.element_size()
+            peak = max(peak, transient)
+            continue
+
         stored = sum(
             param.numel()
             for param in module.parameters(recurse=False)

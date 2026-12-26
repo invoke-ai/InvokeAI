@@ -982,6 +982,46 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/models/i/{key}/quantized-copy/options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Quantized Copy Options
+         * @description Return per-format export support without reading model weights on the API event loop.
+         */
+        get: operations["get_quantized_copy_options"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/models/i/{key}/quantized-copy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Save Quantized Copy
+         * @description Queue a copy of the source checkpoint without changing its settings or installed files.
+         */
+        post: operations["save_quantized_copy"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/models/install/huggingface": {
         parameters: {
             query?: never;
@@ -18660,6 +18700,11 @@ export type components = {
              * @description Whether FP8 Storage changes anything for a model of this kind.
              */
             supported: boolean;
+            /**
+             * Weight Storage
+             * @description Storage actions selectable by a versioned client.
+             */
+            weight_storage?: ("default" | "dense" | "fp8" | "fp8_invokeai" | "int8" | "nvfp4")[] | null;
         };
         /**
          * FreeUConfig
@@ -25734,9 +25779,10 @@ export type components = {
          *         keep_ram_copy_of_weights: Whether to keep a full RAM copy of a model's weights when the model is loaded in VRAM. If unset, Invoke disables the duplicate copy on integrated CUDA and keeps it on other devices. Keeping a RAM copy increases average RAM usage, but speeds up model switching and LoRA patching.
          *         offload_on_architecture_switch: When a session uses main models of another architecture than the previous one on the same GPU, move every model it does not use from VRAM to RAM before it runs. Models both sessions use stay. Switching back reloads the moved models from RAM, which costs a few seconds per switch when both architectures would have fit in VRAM together; turn this off if you alternate between such models.
          *         clear_vram_after_session: After every queue item (each image of a batch), move models held in separate VRAM to RAM and return the freed memory to the GPU driver. Integrated CUDA can also unload the duplicate CUDA copy when keep_ram_copy_of_weights is enabled; the physical-memory effect is hardware-dependent and unverified. With no retained copy, or on CPU, MPS and integrated XPU, there is no separate device pool to free. The models stay cached in RAM; the next item reloads them from there, which costs a few seconds (more with keep_ram_copy_of_weights off). Turn this on if a generation that runs fine the first time runs out of memory, or slows down sharply because memory pressure rises when it is repeated.
-         *         fp8_compute: Keep ComfyUI 'scaled fp8' checkpoints quantized instead of dequantizing them at load, and run their matmuls on the fp8 tensor cores (requires an Ada/SM 8.9 or newer NVIDIA GPU, or a ROCm GPU that passes an fp8 matmul probe; falls back automatically otherwise). Speeds up denoising and keeps the transformer at fp8 size - FP8 Storage alone also keeps it at that size, without the speedup - but quantizes activations as well, so images will differ from previous versions at the same seed. Reproducibility also requires the model to be FULLY resident in VRAM: a layer whose weights are still in RAM falls back to the dequantized path, and since which layers are resident shifts from run to run, the same seed then yields visibly different images. For repeatable output, ensure the model loads at 100% (e.g. enable_partial_loading=false with enough free VRAM).
-         *         fp8_compute_full_precision_hints: Honor the per-layer 'full_precision_matrix_mult' flags that some scaled-fp8 checkpoints ship. Those layers then dequantize on every forward instead of using the fp8 tensor cores, which can cost a large part of the fp8_compute speedup - on checkpoints that mark many layers, most of it. Set to false to run every quantized layer on the fp8 tensor cores, ignoring the producer's instruction; faster, but the marked layers were flagged as numerically sensitive, so quality may suffer. Only has an effect when fp8_compute is enabled.
-         *         int8_compute: Run the matmuls of ComfyUI int8 builds quantized with convrot ('int8_tensorwise' with 'convrot') on the int8 tensor cores instead of dequantizing their weights on every forward (requires an NVIDIA GPU with compute capability 8.0 or newer and Triton; falls back automatically otherwise, including on AMD, Apple and Intel GPUs and the CPU). Speeds up denoising with these builds, but quantizes activations per token as well, so images will differ from the dequantized path at the same seed. The kernels are tuned once per layer shape and token-count bucket: about 35 seconds for the first image after enabling it, about 1-5 seconds for a later size in a new token-count bucket, cached on disk across restarts.
+         *         fp8_compute: Whether to request FP8 tensor-core matmuls for eligible published or scaled FP8 weights. Defaults to false. On loaders with the Weight Storage selector (Krea-2 and Z-Image single-file transformers, LTX-2 transformers), the storage choice decides what stays FP8 and this switch only selects how retained weights execute. On other FP8 loaders the switch also decides whether a published FP8 checkpoint stays packed: with it on and a device that passes the matmul check it does; with it off and legacy FP8 Storage off, the weights are folded to the compute dtype at load, which takes about twice the memory. Where the device or layer does not qualify, retained FP8 weights use the decoded path. The device matmul check runs once per device and can delay the first use. Native FP8 changes activation precision and can change images at a fixed seed. Partially resident FP8 weights can use different paths depending on residency, so repeatable results require full residency. Does not convert dense weights or select weight storage.
+         *         fp8_compute_full_precision_hints: Whether to honor checkpoint `full_precision_matrix_mult` hints for FP8 compute. Defaults to true, leaving hinted layers on the decoded path. Set false to ignore those hints and request FP8 matmul for otherwise eligible layers, with possible quality impact. Applies only to FP8 and only when `fp8_compute` is enabled. INT8 and NVFP4 always keep a layer marked `full_precision_matrix_mult` on the decoded path, whatever this setting says.
+         *         int8_compute: Whether to request INT8 tensor-core matmuls for eligible rotated ComfyUI `int8_tensorwise` layers (convrot, group size 256, not marked `full_precision_matrix_mult`), including rotated INT8 copies saved by Invoke. Defaults to false. Requires an NVIDIA GPU with compute capability 8.0 or newer, Triton and BF16 or FP16 activations. Other devices and ineligible layers use the decoded path. Activation quantization is per token and can change images at a fixed seed. First use tunes kernels by layer shape and token-count bucket, which can pause generation; results are cached on disk across restarts. Does not select weight storage or convert dense weights.
+         *         nvfp4_compute: Whether to request native NVFP4 matmuls for eligible NVFP4 layers already installed by the loader. Defaults to false. Only BF16 inference on the default CUDA stream with one visible GPU qualifies, on Linux aarch64 with NVIDIA GB10 or Windows ARM64 with NVIDIA RTX Spark N1X, each with its tested PyTorch build and driver. The setting falls back automatically to decoded BF16/FP16 execution on other devices, for unsupported layers and for layers marked `full_precision_matrix_mult`. Quantized arithmetic can change images at a fixed seed. Activation scaling spans the logical batch. First use runs a device check and validates the first result for each new shape, and optional Triton compilation can add to that, which can pause generation. Does not select weight storage or convert dense weights.
          *         async_weight_streaming: When a model is only partially loaded into VRAM, copy the weights it streams from RAM to the GPU asynchronously from page-locked RAM on a separate stream, overlapping with the computation, instead of one blocking copy per layer. Speeds up partially loaded models; images stay identical. Requires an NVIDIA or AMD (ROCm) GPU and keep_ram_copy_of_weights; falls back to the blocking copy automatically otherwise (Apple and Intel GPUs, the CPU, and GGUF or other specially quantized weights, which gain nothing from it). Copies in flight take up to about 384MB of VRAM; the model cache keeps that much free for them, so slightly less of such a model stays in VRAM. The RAM copy of the streamed weights is page-locked and stays locked while the model is in the cache, so models taking turns in VRAM lock it once (not swappable; at most 40% of physical RAM, where the weights of models not running are unlocked first); weights loaded from a file mapping are read into RAM when they are first locked. Has no effect on models that fit fully in VRAM.
          *         ram: DEPRECATED: This setting is no longer used. It has been replaced by `max_cache_ram_gb`, but most users will not need to use this config since automatic cache size limits should work well in most cases. This config setting will be removed once the new model cache behavior is stable.
          *         vram: DEPRECATED: This setting is no longer used. It has been replaced by `max_cache_vram_gb`, but most users will not need to use this config since automatic cache size limits should work well in most cases. This config setting will be removed once the new model cache behavior is stable.
@@ -26140,22 +26186,28 @@ export type components = {
             clear_vram_after_session?: boolean;
             /**
              * Fp8 Compute
-             * @description Keep ComfyUI 'scaled fp8' checkpoints quantized instead of dequantizing them at load, and run their matmuls on the fp8 tensor cores (requires an Ada/SM 8.9 or newer NVIDIA GPU, or a ROCm GPU that passes an fp8 matmul probe; falls back automatically otherwise). Speeds up denoising and keeps the transformer at fp8 size - FP8 Storage alone also keeps it at that size, without the speedup - but quantizes activations as well, so images will differ from previous versions at the same seed. Reproducibility also requires the model to be FULLY resident in VRAM: a layer whose weights are still in RAM falls back to the dequantized path, and since which layers are resident shifts from run to run, the same seed then yields visibly different images. For repeatable output, ensure the model loads at 100% (e.g. enable_partial_loading=false with enough free VRAM).
+             * @description Whether to request FP8 tensor-core matmuls for eligible published or scaled FP8 weights. Defaults to false. On loaders with the Weight Storage selector (Krea-2 and Z-Image single-file transformers, LTX-2 transformers), the storage choice decides what stays FP8 and this switch only selects how retained weights execute. On other FP8 loaders the switch also decides whether a published FP8 checkpoint stays packed: with it on and a device that passes the matmul check it does; with it off and legacy FP8 Storage off, the weights are folded to the compute dtype at load, which takes about twice the memory. Where the device or layer does not qualify, retained FP8 weights use the decoded path. The device matmul check runs once per device and can delay the first use. Native FP8 changes activation precision and can change images at a fixed seed. Partially resident FP8 weights can use different paths depending on residency, so repeatable results require full residency. Does not convert dense weights or select weight storage.
              * @default false
              */
             fp8_compute?: boolean;
             /**
              * Fp8 Compute Full Precision Hints
-             * @description Honor the per-layer 'full_precision_matrix_mult' flags that some scaled-fp8 checkpoints ship. Those layers then dequantize on every forward instead of using the fp8 tensor cores, which can cost a large part of the fp8_compute speedup - on checkpoints that mark many layers, most of it. Set to false to run every quantized layer on the fp8 tensor cores, ignoring the producer's instruction; faster, but the marked layers were flagged as numerically sensitive, so quality may suffer. Only has an effect when fp8_compute is enabled.
+             * @description Whether to honor checkpoint `full_precision_matrix_mult` hints for FP8 compute. Defaults to true, leaving hinted layers on the decoded path. Set false to ignore those hints and request FP8 matmul for otherwise eligible layers, with possible quality impact. Applies only to FP8 and only when `fp8_compute` is enabled. INT8 and NVFP4 always keep a layer marked `full_precision_matrix_mult` on the decoded path, whatever this setting says.
              * @default true
              */
             fp8_compute_full_precision_hints?: boolean;
             /**
              * Int8 Compute
-             * @description Run the matmuls of ComfyUI int8 builds quantized with convrot ('int8_tensorwise' with 'convrot') on the int8 tensor cores instead of dequantizing their weights on every forward (requires an NVIDIA GPU with compute capability 8.0 or newer and Triton; falls back automatically otherwise, including on AMD, Apple and Intel GPUs and the CPU). Speeds up denoising with these builds, but quantizes activations per token as well, so images will differ from the dequantized path at the same seed. The kernels are tuned once per layer shape and token-count bucket: about 35 seconds for the first image after enabling it, about 1-5 seconds for a later size in a new token-count bucket, cached on disk across restarts.
+             * @description Whether to request INT8 tensor-core matmuls for eligible rotated ComfyUI `int8_tensorwise` layers (convrot, group size 256, not marked `full_precision_matrix_mult`), including rotated INT8 copies saved by Invoke. Defaults to false. Requires an NVIDIA GPU with compute capability 8.0 or newer, Triton and BF16 or FP16 activations. Other devices and ineligible layers use the decoded path. Activation quantization is per token and can change images at a fixed seed. First use tunes kernels by layer shape and token-count bucket, which can pause generation; results are cached on disk across restarts. Does not select weight storage or convert dense weights.
              * @default false
              */
             int8_compute?: boolean;
+            /**
+             * Nvfp4 Compute
+             * @description Whether to request native NVFP4 matmuls for eligible NVFP4 layers already installed by the loader. Defaults to false. Only BF16 inference on the default CUDA stream with one visible GPU qualifies, on Linux aarch64 with NVIDIA GB10 or Windows ARM64 with NVIDIA RTX Spark N1X, each with its tested PyTorch build and driver. The setting falls back automatically to decoded BF16/FP16 execution on other devices, for unsupported layers and for layers marked `full_precision_matrix_mult`. Quantized arithmetic can change images at a fixed seed. Activation scaling spans the logical batch. First use runs a device check and validates the first result for each new shape, and optional Triton compilation can add to that, which can pause generation. Does not select weight storage or convert dense weights.
+             * @default false
+             */
+            nvfp4_compute?: boolean;
             /**
              * Async Weight Streaming
              * @description When a model is only partially loaded into VRAM, copy the weights it streams from RAM to the GPU asynchronously from page-locked RAM on a separate stream, overlapping with the computation, instead of one blocking copy per layer. Speeds up partially loaded models; images stay identical. Requires an NVIDIA or AMD (ROCm) GPU and keep_ram_copy_of_weights; falls back to the blocking copy automatically otherwise (Apple and Intel GPUs, the CPU, and GGUF or other specially quantized weights, which gain nothing from it). Copies in flight take up to about 384MB of VRAM; the model cache keeps that much free for them, so slightly less of such a model stays in VRAM. The RAM copy of the streamed weights is page-locked and stays locked while the model is in the cache, so models taking turns in VRAM lock it once (not swappable; at most 40% of physical RAM, where the weights of models not running are unlocked first); weights loaded from a file mapping are read into RAM when they are first locked. Has no effect on models that fit fully in VRAM.
@@ -33651,6 +33703,11 @@ export type components = {
              */
             fp8_storage?: boolean | null;
             /**
+             * Weight Storage
+             * @description How this model's weights should be stored: `default` keeps the loader's default representation, `dense` requests dense weights, `fp8_invokeai`, `int8` and `nvfp4` request their matching representation, and `fp8` preserves the legacy FP8 cast. An explicit choice - `default` included - overrides the legacy `fp8_storage` switch; when unset, that switch decides: True -> `fp8`, otherwise `default`.
+             */
+            weight_storage?: ("default" | "dense" | "fp8" | "fp8_invokeai" | "int8" | "nvfp4") | null;
+            /**
              * Components
              * @description Default component models for this main model, keyed by the component slot name Generate reads, e.g. `t5_encoder`, `qwen3_encoder` or `component_source` (the component source of Qwen Image, Wan and similar families, which graphs record under their own metadata names); values are model keys. The default VAE lives in `vae`.
              */
@@ -33773,6 +33830,11 @@ export type components = {
             /** @description Default settings for this model */
             default_settings: components["schemas"]["MainModelDefaultSettings"] | null;
             /**
+             * Weight Storage Options
+             * @description The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored.
+             */
+            weight_storage_options?: ("default" | "dense" | "fp8" | "fp8_invokeai" | "int8" | "nvfp4")[] | null;
+            /**
              * Config Path
              * @description Path to the config for this model, if any.
              */
@@ -33874,6 +33936,11 @@ export type components = {
             trigger_phrases: string[] | null;
             /** @description Default settings for this model */
             default_settings: components["schemas"]["MainModelDefaultSettings"] | null;
+            /**
+             * Weight Storage Options
+             * @description The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored.
+             */
+            weight_storage_options?: ("default" | "dense" | "fp8" | "fp8_invokeai" | "int8" | "nvfp4")[] | null;
             /**
              * Config Path
              * @description Path to the config for this model, if any.
@@ -33979,6 +34046,11 @@ export type components = {
             /** @description Default settings for this model */
             default_settings: components["schemas"]["MainModelDefaultSettings"] | null;
             /**
+             * Weight Storage Options
+             * @description The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored.
+             */
+            weight_storage_options?: ("default" | "dense" | "fp8" | "fp8_invokeai" | "int8" | "nvfp4")[] | null;
+            /**
              * Config Path
              * @description Path to the config for this model, if any.
              */
@@ -34076,6 +34148,11 @@ export type components = {
             trigger_phrases: string[] | null;
             /** @description Default settings for this model */
             default_settings: components["schemas"]["MainModelDefaultSettings"] | null;
+            /**
+             * Weight Storage Options
+             * @description The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored.
+             */
+            weight_storage_options?: ("default" | "dense" | "fp8" | "fp8_invokeai" | "int8" | "nvfp4")[] | null;
             /**
              * Config Path
              * @description Path to the config for this model, if any.
@@ -34175,6 +34252,11 @@ export type components = {
             trigger_phrases: string[] | null;
             /** @description Default settings for this model */
             default_settings: components["schemas"]["MainModelDefaultSettings"] | null;
+            /**
+             * Weight Storage Options
+             * @description The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored.
+             */
+            weight_storage_options?: ("default" | "dense" | "fp8" | "fp8_invokeai" | "int8" | "nvfp4")[] | null;
             /**
              * Config Path
              * @description Path to the config for this model, if any.
@@ -34279,6 +34361,11 @@ export type components = {
             trigger_phrases: string[] | null;
             /** @description Default settings for this model */
             default_settings: components["schemas"]["MainModelDefaultSettings"] | null;
+            /**
+             * Weight Storage Options
+             * @description The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored.
+             */
+            weight_storage_options?: ("default" | "dense" | "fp8" | "fp8_invokeai" | "int8" | "nvfp4")[] | null;
             /**
              * Config Path
              * @description Path to the config for this model, if any.
@@ -34388,6 +34475,11 @@ export type components = {
             /** @description Default settings for this model */
             default_settings: components["schemas"]["MainModelDefaultSettings"] | null;
             /**
+             * Weight Storage Options
+             * @description The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored.
+             */
+            weight_storage_options?: ("default" | "dense" | "fp8" | "fp8_invokeai" | "int8" | "nvfp4")[] | null;
+            /**
              * Config Path
              * @description Path to the config for this model, if any.
              */
@@ -34491,6 +34583,11 @@ export type components = {
             trigger_phrases: string[] | null;
             /** @description Default settings for this model */
             default_settings: components["schemas"]["MainModelDefaultSettings"] | null;
+            /**
+             * Weight Storage Options
+             * @description The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored.
+             */
+            weight_storage_options?: ("default" | "dense" | "fp8" | "fp8_invokeai" | "int8" | "nvfp4")[] | null;
             /**
              * Config Path
              * @description Path to the config for this model, if any.
@@ -34596,6 +34693,11 @@ export type components = {
             trigger_phrases: string[] | null;
             /** @description Default settings for this model */
             default_settings: components["schemas"]["MainModelDefaultSettings"] | null;
+            /**
+             * Weight Storage Options
+             * @description The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored.
+             */
+            weight_storage_options?: ("default" | "dense" | "fp8" | "fp8_invokeai" | "int8" | "nvfp4")[] | null;
             /**
              * Config Path
              * @description Path to the config for this model, if any.
@@ -34704,6 +34806,11 @@ export type components = {
             trigger_phrases: string[] | null;
             /** @description Default settings for this model */
             default_settings: components["schemas"]["MainModelDefaultSettings"] | null;
+            /**
+             * Weight Storage Options
+             * @description The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored.
+             */
+            weight_storage_options?: ("default" | "dense" | "fp8" | "fp8_invokeai" | "int8" | "nvfp4")[] | null;
             /**
              * Config Path
              * @description Path to the config for this model, if any.
@@ -34815,6 +34922,11 @@ export type components = {
             /** @description Default settings for this model */
             default_settings: components["schemas"]["MainModelDefaultSettings"] | null;
             /**
+             * Weight Storage Options
+             * @description The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored.
+             */
+            weight_storage_options?: ("default" | "dense" | "fp8" | "fp8_invokeai" | "int8" | "nvfp4")[] | null;
+            /**
              * Config Path
              * @description Path to the config for this model, if any.
              */
@@ -34925,6 +35037,11 @@ export type components = {
             /** @description Default settings for this model */
             default_settings: components["schemas"]["MainModelDefaultSettings"] | null;
             /**
+             * Weight Storage Options
+             * @description The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored.
+             */
+            weight_storage_options?: ("default" | "dense" | "fp8" | "fp8_invokeai" | "int8" | "nvfp4")[] | null;
+            /**
              * Config Path
              * @description Path to the config for this model, if any.
              */
@@ -35022,6 +35139,11 @@ export type components = {
             trigger_phrases: string[] | null;
             /** @description Default settings for this model */
             default_settings: components["schemas"]["MainModelDefaultSettings"] | null;
+            /**
+             * Weight Storage Options
+             * @description The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored.
+             */
+            weight_storage_options?: ("default" | "dense" | "fp8" | "fp8_invokeai" | "int8" | "nvfp4")[] | null;
             /**
              * Config Path
              * @description Path to the config for this model, if any.
@@ -35128,6 +35250,11 @@ export type components = {
             /** @description Default settings for this model */
             default_settings: components["schemas"]["MainModelDefaultSettings"] | null;
             /**
+             * Weight Storage Options
+             * @description The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored.
+             */
+            weight_storage_options?: ("default" | "dense" | "fp8" | "fp8_invokeai" | "int8" | "nvfp4")[] | null;
+            /**
              * Config Path
              * @description Path to the config for this model, if any.
              */
@@ -35223,6 +35350,11 @@ export type components = {
             trigger_phrases: string[] | null;
             /** @description Default settings for this model */
             default_settings: components["schemas"]["MainModelDefaultSettings"] | null;
+            /**
+             * Weight Storage Options
+             * @description The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored.
+             */
+            weight_storage_options?: ("default" | "dense" | "fp8" | "fp8_invokeai" | "int8" | "nvfp4")[] | null;
             /**
              * Config Path
              * @description Path to the config for this model, if any.
@@ -35320,6 +35452,11 @@ export type components = {
             trigger_phrases: string[] | null;
             /** @description Default settings for this model */
             default_settings: components["schemas"]["MainModelDefaultSettings"] | null;
+            /**
+             * Weight Storage Options
+             * @description The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored.
+             */
+            weight_storage_options?: ("default" | "dense" | "fp8" | "fp8_invokeai" | "int8" | "nvfp4")[] | null;
             /**
              * Config Path
              * @description Path to the config for this model, if any.
@@ -35421,6 +35558,11 @@ export type components = {
             /** @description Default settings for this model */
             default_settings: components["schemas"]["MainModelDefaultSettings"] | null;
             /**
+             * Weight Storage Options
+             * @description The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored.
+             */
+            weight_storage_options?: ("default" | "dense" | "fp8" | "fp8_invokeai" | "int8" | "nvfp4")[] | null;
+            /**
              * Config Path
              * @description Path to the config for this model, if any.
              */
@@ -35516,6 +35658,11 @@ export type components = {
             trigger_phrases: string[] | null;
             /** @description Default settings for this model */
             default_settings: components["schemas"]["MainModelDefaultSettings"] | null;
+            /**
+             * Weight Storage Options
+             * @description The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored.
+             */
+            weight_storage_options?: ("default" | "dense" | "fp8" | "fp8_invokeai" | "int8" | "nvfp4")[] | null;
             /**
              * Config Path
              * @description Path to the config for this model, if any.
@@ -35613,6 +35760,11 @@ export type components = {
             trigger_phrases: string[] | null;
             /** @description Default settings for this model */
             default_settings: components["schemas"]["MainModelDefaultSettings"] | null;
+            /**
+             * Weight Storage Options
+             * @description The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored.
+             */
+            weight_storage_options?: ("default" | "dense" | "fp8" | "fp8_invokeai" | "int8" | "nvfp4")[] | null;
             /**
              * Config Path
              * @description Path to the config for this model, if any.
@@ -35726,6 +35878,11 @@ export type components = {
             /** @description Default settings for this model */
             default_settings: components["schemas"]["MainModelDefaultSettings"] | null;
             /**
+             * Weight Storage Options
+             * @description The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored.
+             */
+            weight_storage_options?: ("default" | "dense" | "fp8" | "fp8_invokeai" | "int8" | "nvfp4")[] | null;
+            /**
              * Config Path
              * @description Path to the config for this model, if any.
              */
@@ -35832,6 +35989,11 @@ export type components = {
             /** @description Default settings for this model */
             default_settings: components["schemas"]["MainModelDefaultSettings"] | null;
             /**
+             * Weight Storage Options
+             * @description The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored.
+             */
+            weight_storage_options?: ("default" | "dense" | "fp8" | "fp8_invokeai" | "int8" | "nvfp4")[] | null;
+            /**
              * Config Path
              * @description Path to the config for this model, if any.
              */
@@ -35928,6 +36090,11 @@ export type components = {
             /** @description Default settings for this model */
             default_settings: components["schemas"]["MainModelDefaultSettings"] | null;
             /**
+             * Weight Storage Options
+             * @description The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored.
+             */
+            weight_storage_options?: ("default" | "dense" | "fp8" | "fp8_invokeai" | "int8" | "nvfp4")[] | null;
+            /**
              * Format
              * @default diffusers
              * @constant
@@ -36022,6 +36189,11 @@ export type components = {
             trigger_phrases: string[] | null;
             /** @description Default settings for this model */
             default_settings: components["schemas"]["MainModelDefaultSettings"] | null;
+            /**
+             * Weight Storage Options
+             * @description The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored.
+             */
+            weight_storage_options?: ("default" | "dense" | "fp8" | "fp8_invokeai" | "int8" | "nvfp4")[] | null;
             /**
              * Format
              * @default diffusers
@@ -36118,6 +36290,11 @@ export type components = {
             /** @description Default settings for this model */
             default_settings: components["schemas"]["MainModelDefaultSettings"] | null;
             /**
+             * Weight Storage Options
+             * @description The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored.
+             */
+            weight_storage_options?: ("default" | "dense" | "fp8" | "fp8_invokeai" | "int8" | "nvfp4")[] | null;
+            /**
              * Format
              * @default diffusers
              * @constant
@@ -36213,6 +36390,11 @@ export type components = {
             trigger_phrases: string[] | null;
             /** @description Default settings for this model */
             default_settings: components["schemas"]["MainModelDefaultSettings"] | null;
+            /**
+             * Weight Storage Options
+             * @description The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored.
+             */
+            weight_storage_options?: ("default" | "dense" | "fp8" | "fp8_invokeai" | "int8" | "nvfp4")[] | null;
             /**
              * Format
              * @default diffusers
@@ -36313,6 +36495,11 @@ export type components = {
             trigger_phrases: string[] | null;
             /** @description Default settings for this model */
             default_settings: components["schemas"]["MainModelDefaultSettings"] | null;
+            /**
+             * Weight Storage Options
+             * @description The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored.
+             */
+            weight_storage_options?: ("default" | "dense" | "fp8" | "fp8_invokeai" | "int8" | "nvfp4")[] | null;
             /**
              * Format
              * @default diffusers
@@ -36415,6 +36602,11 @@ export type components = {
             /** @description Default settings for this model */
             default_settings: components["schemas"]["MainModelDefaultSettings"] | null;
             /**
+             * Weight Storage Options
+             * @description The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored.
+             */
+            weight_storage_options?: ("default" | "dense" | "fp8" | "fp8_invokeai" | "int8" | "nvfp4")[] | null;
+            /**
              * Format
              * @default diffusers
              * @constant
@@ -36509,6 +36701,11 @@ export type components = {
             trigger_phrases: string[] | null;
             /** @description Default settings for this model */
             default_settings: components["schemas"]["MainModelDefaultSettings"] | null;
+            /**
+             * Weight Storage Options
+             * @description The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored.
+             */
+            weight_storage_options?: ("default" | "dense" | "fp8" | "fp8_invokeai" | "int8" | "nvfp4")[] | null;
             /**
              * Format
              * @default diffusers
@@ -36618,6 +36815,11 @@ export type components = {
             trigger_phrases: string[] | null;
             /** @description Default settings for this model */
             default_settings: components["schemas"]["MainModelDefaultSettings"] | null;
+            /**
+             * Weight Storage Options
+             * @description The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored.
+             */
+            weight_storage_options?: ("default" | "dense" | "fp8" | "fp8_invokeai" | "int8" | "nvfp4")[] | null;
             /**
              * Format
              * @default diffusers
@@ -36742,6 +36944,11 @@ export type components = {
             /** @description Default settings for this model */
             default_settings: components["schemas"]["MainModelDefaultSettings"] | null;
             /**
+             * Weight Storage Options
+             * @description The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored.
+             */
+            weight_storage_options?: ("default" | "dense" | "fp8" | "fp8_invokeai" | "int8" | "nvfp4")[] | null;
+            /**
              * Format
              * @default diffusers
              * @constant
@@ -36850,6 +37057,11 @@ export type components = {
             /** @description Default settings for this model */
             default_settings: components["schemas"]["MainModelDefaultSettings"] | null;
             /**
+             * Weight Storage Options
+             * @description The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored.
+             */
+            weight_storage_options?: ("default" | "dense" | "fp8" | "fp8_invokeai" | "int8" | "nvfp4")[] | null;
+            /**
              * Format
              * @default diffusers
              * @constant
@@ -36955,6 +37167,11 @@ export type components = {
             /** @description Default settings for this model */
             default_settings: components["schemas"]["MainModelDefaultSettings"] | null;
             /**
+             * Weight Storage Options
+             * @description The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored.
+             */
+            weight_storage_options?: ("default" | "dense" | "fp8" | "fp8_invokeai" | "int8" | "nvfp4")[] | null;
+            /**
              * Format
              * @default diffusers
              * @constant
@@ -37049,6 +37266,11 @@ export type components = {
             trigger_phrases: string[] | null;
             /** @description Default settings for this model */
             default_settings: components["schemas"]["MainModelDefaultSettings"] | null;
+            /**
+             * Weight Storage Options
+             * @description The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored.
+             */
+            weight_storage_options?: ("default" | "dense" | "fp8" | "fp8_invokeai" | "int8" | "nvfp4")[] | null;
             /**
              * Format
              * @default diffusers
@@ -37146,6 +37368,11 @@ export type components = {
             /** @description Default settings for this model */
             default_settings: components["schemas"]["MainModelDefaultSettings"] | null;
             /**
+             * Weight Storage Options
+             * @description The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored.
+             */
+            weight_storage_options?: ("default" | "dense" | "fp8" | "fp8_invokeai" | "int8" | "nvfp4")[] | null;
+            /**
              * Format
              * @default diffusers
              * @constant
@@ -37238,6 +37465,11 @@ export type components = {
             trigger_phrases: string[] | null;
             /** @description Default settings for this model */
             default_settings: components["schemas"]["MainModelDefaultSettings"] | null;
+            /**
+             * Weight Storage Options
+             * @description The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored.
+             */
+            weight_storage_options?: ("default" | "dense" | "fp8" | "fp8_invokeai" | "int8" | "nvfp4")[] | null;
             /**
              * Format
              * @default diffusers
@@ -37333,6 +37565,11 @@ export type components = {
             /** @description Default settings for this model */
             default_settings: components["schemas"]["MainModelDefaultSettings"] | null;
             /**
+             * Weight Storage Options
+             * @description The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored.
+             */
+            weight_storage_options?: ("default" | "dense" | "fp8" | "fp8_invokeai" | "int8" | "nvfp4")[] | null;
+            /**
              * Format
              * @default diffusers
              * @constant
@@ -37426,6 +37663,11 @@ export type components = {
             trigger_phrases: string[] | null;
             /** @description Default settings for this model */
             default_settings: components["schemas"]["MainModelDefaultSettings"] | null;
+            /**
+             * Weight Storage Options
+             * @description The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored.
+             */
+            weight_storage_options?: ("default" | "dense" | "fp8" | "fp8_invokeai" | "int8" | "nvfp4")[] | null;
             /**
              * Format
              * @default diffusers
@@ -37527,6 +37769,11 @@ export type components = {
             /** @description Default settings for this model */
             default_settings: components["schemas"]["MainModelDefaultSettings"] | null;
             /**
+             * Weight Storage Options
+             * @description The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored.
+             */
+            weight_storage_options?: ("default" | "dense" | "fp8" | "fp8_invokeai" | "int8" | "nvfp4")[] | null;
+            /**
              * Format
              * @default diffusers
              * @constant
@@ -37620,6 +37867,11 @@ export type components = {
             trigger_phrases: string[] | null;
             /** @description Default settings for this model */
             default_settings: components["schemas"]["MainModelDefaultSettings"] | null;
+            /**
+             * Weight Storage Options
+             * @description The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored.
+             */
+            weight_storage_options?: ("default" | "dense" | "fp8" | "fp8_invokeai" | "int8" | "nvfp4")[] | null;
             /**
              * Format
              * @default diffusers
@@ -37721,6 +37973,11 @@ export type components = {
             trigger_phrases: string[] | null;
             /** @description Default settings for this model */
             default_settings: components["schemas"]["MainModelDefaultSettings"] | null;
+            /**
+             * Weight Storage Options
+             * @description The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored.
+             */
+            weight_storage_options?: ("default" | "dense" | "fp8" | "fp8_invokeai" | "int8" | "nvfp4")[] | null;
             /**
              * Format
              * @default diffusers
@@ -37829,6 +38086,11 @@ export type components = {
             /** @description Default settings for this model */
             default_settings: components["schemas"]["MainModelDefaultSettings"] | null;
             /**
+             * Weight Storage Options
+             * @description The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored.
+             */
+            weight_storage_options?: ("default" | "dense" | "fp8" | "fp8_invokeai" | "int8" | "nvfp4")[] | null;
+            /**
              * Format
              * @default diffusers
              * @constant
@@ -37929,6 +38191,11 @@ export type components = {
             trigger_phrases: string[] | null;
             /** @description Default settings for this model */
             default_settings: components["schemas"]["MainModelDefaultSettings"] | null;
+            /**
+             * Weight Storage Options
+             * @description The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored.
+             */
+            weight_storage_options?: ("default" | "dense" | "fp8" | "fp8_invokeai" | "int8" | "nvfp4")[] | null;
             /**
              * Config Path
              * @description Path to the config for this model, if any.
@@ -38035,6 +38302,11 @@ export type components = {
             /** @description Default settings for this model */
             default_settings: components["schemas"]["MainModelDefaultSettings"] | null;
             /**
+             * Weight Storage Options
+             * @description The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored.
+             */
+            weight_storage_options?: ("default" | "dense" | "fp8" | "fp8_invokeai" | "int8" | "nvfp4")[] | null;
+            /**
              * Config Path
              * @description Path to the config for this model, if any.
              */
@@ -38132,6 +38404,11 @@ export type components = {
             trigger_phrases: string[] | null;
             /** @description Default settings for this model */
             default_settings: components["schemas"]["MainModelDefaultSettings"] | null;
+            /**
+             * Weight Storage Options
+             * @description The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored.
+             */
+            weight_storage_options?: ("default" | "dense" | "fp8" | "fp8_invokeai" | "int8" | "nvfp4")[] | null;
             /**
              * Config Path
              * @description Path to the config for this model, if any.
@@ -38232,6 +38509,11 @@ export type components = {
             /** @description Default settings for this model */
             default_settings: components["schemas"]["MainModelDefaultSettings"] | null;
             /**
+             * Weight Storage Options
+             * @description The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored.
+             */
+            weight_storage_options?: ("default" | "dense" | "fp8" | "fp8_invokeai" | "int8" | "nvfp4")[] | null;
+            /**
              * Config Path
              * @description Path to the config for this model, if any.
              */
@@ -38330,6 +38612,11 @@ export type components = {
             trigger_phrases: string[] | null;
             /** @description Default settings for this model */
             default_settings: components["schemas"]["MainModelDefaultSettings"] | null;
+            /**
+             * Weight Storage Options
+             * @description The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored.
+             */
+            weight_storage_options?: ("default" | "dense" | "fp8" | "fp8_invokeai" | "int8" | "nvfp4")[] | null;
             /**
              * Config Path
              * @description Path to the config for this model, if any.
@@ -38435,6 +38722,11 @@ export type components = {
             /** @description Default settings for this model */
             default_settings: components["schemas"]["MainModelDefaultSettings"] | null;
             /**
+             * Weight Storage Options
+             * @description The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored.
+             */
+            weight_storage_options?: ("default" | "dense" | "fp8" | "fp8_invokeai" | "int8" | "nvfp4")[] | null;
+            /**
              * Config Path
              * @description Path to the config for this model, if any.
              */
@@ -38538,6 +38830,11 @@ export type components = {
             trigger_phrases: string[] | null;
             /** @description Default settings for this model */
             default_settings: components["schemas"]["MainModelDefaultSettings"] | null;
+            /**
+             * Weight Storage Options
+             * @description The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored.
+             */
+            weight_storage_options?: ("default" | "dense" | "fp8" | "fp8_invokeai" | "int8" | "nvfp4")[] | null;
             /**
              * Config Path
              * @description Path to the config for this model, if any.
@@ -38644,6 +38941,11 @@ export type components = {
             trigger_phrases: string[] | null;
             /** @description Default settings for this model */
             default_settings: components["schemas"]["MainModelDefaultSettings"] | null;
+            /**
+             * Weight Storage Options
+             * @description The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored.
+             */
+            weight_storage_options?: ("default" | "dense" | "fp8" | "fp8_invokeai" | "int8" | "nvfp4")[] | null;
             /**
              * Config Path
              * @description Path to the config for this model, if any.
@@ -38754,6 +39056,11 @@ export type components = {
             /** @description Default settings for this model */
             default_settings: components["schemas"]["MainModelDefaultSettings"] | null;
             /**
+             * Weight Storage Options
+             * @description The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored.
+             */
+            weight_storage_options?: ("default" | "dense" | "fp8" | "fp8_invokeai" | "int8" | "nvfp4")[] | null;
+            /**
              * Config Path
              * @description Path to the config for this model, if any.
              */
@@ -38851,6 +39158,11 @@ export type components = {
             trigger_phrases: string[] | null;
             /** @description Default settings for this model */
             default_settings: components["schemas"]["MainModelDefaultSettings"] | null;
+            /**
+             * Weight Storage Options
+             * @description The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored.
+             */
+            weight_storage_options?: ("default" | "dense" | "fp8" | "fp8_invokeai" | "int8" | "nvfp4")[] | null;
             /**
              * Config Path
              * @description Path to the config for this model, if any.
@@ -38950,6 +39262,11 @@ export type components = {
             trigger_phrases: string[] | null;
             /** @description Default settings for this model */
             default_settings: components["schemas"]["MainModelDefaultSettings"] | null;
+            /**
+             * Weight Storage Options
+             * @description The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored.
+             */
+            weight_storage_options?: ("default" | "dense" | "fp8" | "fp8_invokeai" | "int8" | "nvfp4")[] | null;
             /**
              * Config Path
              * @description Path to the config for this model, if any.
@@ -39057,6 +39374,11 @@ export type components = {
             /** @description Default settings for this model */
             default_settings: components["schemas"]["MainModelDefaultSettings"] | null;
             /**
+             * Weight Storage Options
+             * @description The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored.
+             */
+            weight_storage_options?: ("default" | "dense" | "fp8" | "fp8_invokeai" | "int8" | "nvfp4")[] | null;
+            /**
              * Config Path
              * @description Path to the config for this model, if any.
              */
@@ -39159,6 +39481,11 @@ export type components = {
             trigger_phrases: string[] | null;
             /** @description Default settings for this model */
             default_settings: components["schemas"]["MainModelDefaultSettings"] | null;
+            /**
+             * Weight Storage Options
+             * @description The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored.
+             */
+            weight_storage_options?: ("default" | "dense" | "fp8" | "fp8_invokeai" | "int8" | "nvfp4")[] | null;
             /**
              * Config Path
              * @description Path to the config for this model, if any.
@@ -39266,6 +39593,11 @@ export type components = {
             /** @description Default settings for this model */
             default_settings: components["schemas"]["MainModelDefaultSettings"] | null;
             /**
+             * Weight Storage Options
+             * @description The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored.
+             */
+            weight_storage_options?: ("default" | "dense" | "fp8" | "fp8_invokeai" | "int8" | "nvfp4")[] | null;
+            /**
              * Config Path
              * @description Path to the config for this model, if any.
              */
@@ -39364,6 +39696,11 @@ export type components = {
             trigger_phrases: string[] | null;
             /** @description Default settings for this model */
             default_settings: components["schemas"]["MainModelDefaultSettings"] | null;
+            /**
+             * Weight Storage Options
+             * @description The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored.
+             */
+            weight_storage_options?: ("default" | "dense" | "fp8" | "fp8_invokeai" | "int8" | "nvfp4")[] | null;
             /**
              * Base
              * @default flux
@@ -39469,6 +39806,11 @@ export type components = {
             /** @description Default settings for this model */
             default_settings: components["schemas"]["MainModelDefaultSettings"] | null;
             /**
+             * Weight Storage Options
+             * @description The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored.
+             */
+            weight_storage_options?: ("default" | "dense" | "fp8" | "fp8_invokeai" | "int8" | "nvfp4")[] | null;
+            /**
              * Base
              * @default flux2
              * @constant
@@ -39571,6 +39913,11 @@ export type components = {
             trigger_phrases: string[] | null;
             /** @description Default settings for this model */
             default_settings: components["schemas"]["MainModelDefaultSettings"] | null;
+            /**
+             * Weight Storage Options
+             * @description The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored.
+             */
+            weight_storage_options?: ("default" | "dense" | "fp8" | "fp8_invokeai" | "int8" | "nvfp4")[] | null;
             /**
              * Base
              * @default z-image
@@ -39675,6 +40022,11 @@ export type components = {
             /** @description Default settings for this model */
             default_settings: components["schemas"]["MainModelDefaultSettings"] | null;
             /**
+             * Weight Storage Options
+             * @description The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored.
+             */
+            weight_storage_options?: ("default" | "dense" | "fp8" | "fp8_invokeai" | "int8" | "nvfp4")[] | null;
+            /**
              * Config Path
              * @description Path to the config for this model, if any.
              */
@@ -39774,6 +40126,11 @@ export type components = {
             /** @description Default settings for this model */
             default_settings: components["schemas"]["MainModelDefaultSettings"] | null;
             /**
+             * Weight Storage Options
+             * @description The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored.
+             */
+            weight_storage_options?: ("default" | "dense" | "fp8" | "fp8_invokeai" | "int8" | "nvfp4")[] | null;
+            /**
              * Config Path
              * @description Path to the config for this model, if any.
              */
@@ -39872,6 +40229,11 @@ export type components = {
             trigger_phrases: string[] | null;
             /** @description Default settings for this model */
             default_settings: components["schemas"]["MainModelDefaultSettings"] | null;
+            /**
+             * Weight Storage Options
+             * @description The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored.
+             */
+            weight_storage_options?: ("default" | "dense" | "fp8" | "fp8_invokeai" | "int8" | "nvfp4")[] | null;
             /**
              * Config Path
              * @description Path to the config for this model, if any.
@@ -44163,6 +44525,33 @@ export type components = {
              */
             id: number;
             /**
+             * Operation
+             * @description The kind of model operation represented by this job.
+             * @default install
+             * @enum {string}
+             */
+            operation?: "install" | "quantized_copy";
+            /**
+             * Stage
+             * @description Current stage of a quantized-copy job.
+             */
+            stage?: ("waiting" | "encoding" | "probing" | "verifying" | "registering") | null;
+            /**
+             * Progress
+             * @description Progress within the current quantized-copy stage, when measurable.
+             */
+            progress?: number | null;
+            /**
+             * Source Model Key
+             * @description Source model key for a quantized-copy job.
+             */
+            source_model_key?: string | null;
+            /**
+             * Quantized Copy Weight Storage
+             * @description Requested storage format for a quantized-copy job.
+             */
+            quantized_copy_weight_storage?: ("fp8_invokeai" | "int8" | "nvfp4") | null;
+            /**
              * @description Current status of install process
              * @default waiting
              */
@@ -47173,6 +47562,33 @@ export type components = {
              * @description Number of queue items deleted
              */
             deleted: number;
+        };
+        /** QuantizedCopyChoice */
+        QuantizedCopyChoice: {
+            /**
+             * Weight Storage
+             * @enum {string}
+             */
+            weight_storage: "fp8_invokeai" | "int8" | "nvfp4";
+            /** Available */
+            available: boolean;
+            /** Reason */
+            reason: string | null;
+        };
+        /** QuantizedCopyOptions */
+        QuantizedCopyOptions: {
+            /** Choices */
+            choices: components["schemas"]["QuantizedCopyChoice"][];
+        };
+        /** QuantizedCopyRequest */
+        QuantizedCopyRequest: {
+            /** Name */
+            name: string;
+            /**
+             * Weight Storage
+             * @enum {string}
+             */
+            weight_storage: "fp8_invokeai" | "int8" | "nvfp4";
         };
         /**
          * QueueClearedEvent
@@ -64830,7 +65246,10 @@ export interface operations {
     };
     list_fp8_storage_support: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Weight storage client API version. Omitted: the 7.0 dialect, which hides `weight_storage` and projects `fp8_storage`. 2: stored `weight_storage` values and `weight_storage_options`. */
+                weight_storage_api?: number | null;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -64844,6 +65263,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Fp8StorageSupport"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -64863,6 +65291,8 @@ export interface operations {
                 order_by?: components["schemas"]["ModelRecordOrderBy"];
                 /** @description The direction to order by */
                 direction?: components["schemas"]["SQLiteDirection"];
+                /** @description Weight storage client API version. Omitted: the 7.0 dialect, which hides `weight_storage` and projects `fp8_storage`. 2: stored `weight_storage` values and `weight_storage_options`. */
+                weight_storage_api?: number | null;
             };
             header?: never;
             path?: never;
@@ -64892,7 +65322,10 @@ export interface operations {
     };
     list_missing_models: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Weight storage client API version. Omitted: the 7.0 dialect, which hides `weight_storage` and projects `fp8_storage`. 2: stored `weight_storage` values and `weight_storage_options`. */
+                weight_storage_api?: number | null;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -64906,6 +65339,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ModelsList"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -64939,6 +65381,8 @@ export interface operations {
                 type: components["schemas"]["ModelType"];
                 /** @description The base model of the model */
                 base: components["schemas"]["BaseModelType"];
+                /** @description Weight storage client API version. Omitted: the 7.0 dialect, which hides `weight_storage` and projects `fp8_storage`. 2: stored `weight_storage` values and `weight_storage_options`. */
+                weight_storage_api?: number | null;
             };
             header?: never;
             path?: never;
@@ -64971,6 +65415,8 @@ export interface operations {
             query: {
                 /** @description The hash of the model */
                 hash: string;
+                /** @description Weight storage client API version. Omitted: the 7.0 dialect, which hides `weight_storage` and projects `fp8_storage`. 2: stored `weight_storage` values and `weight_storage_options`. */
+                weight_storage_api?: number | null;
             };
             header?: never;
             path?: never;
@@ -65000,7 +65446,10 @@ export interface operations {
     };
     get_model_record: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Weight storage client API version. Omitted: the 7.0 dialect, which hides `weight_storage` and projects `fp8_storage`. 2: stored `weight_storage` values and `weight_storage_options`. */
+                weight_storage_api?: number | null;
+            };
             header?: never;
             path: {
                 /** @description Key of the model record to fetch. */
@@ -65109,7 +65558,10 @@ export interface operations {
     };
     update_model_record: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Weight storage client API version. Omitted: the 7.0 dialect, which hides `weight_storage` and projects `fp8_storage`. 2: stored `weight_storage` values and `weight_storage_options`. */
+                weight_storage_api?: number | null;
+            };
             header?: never;
             path: {
                 /** @description Unique key of model */
@@ -65185,7 +65637,10 @@ export interface operations {
     };
     reidentify_model: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Weight storage client API version. Omitted: the 7.0 dialect, which hides `weight_storage` and projects `fp8_storage`. 2: stored `weight_storage` values and `weight_storage_options`. */
+                weight_storage_api?: number | null;
+            };
             header?: never;
             path: {
                 /** @description Key of the model to reidentify. */
@@ -65548,7 +66003,10 @@ export interface operations {
     };
     list_model_installs: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Weight storage client API version. Omitted: the 7.0 dialect, which hides `weight_storage` and projects `fp8_storage`. 2: stored `weight_storage` values and `weight_storage_options`. */
+                weight_storage_api?: number | null;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -65564,6 +66022,15 @@ export interface operations {
                     "application/json": components["schemas"]["ModelInstallJob"][];
                 };
             };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
         };
     };
     install_model: {
@@ -65575,6 +66042,8 @@ export interface operations {
                 inplace?: boolean | null;
                 /** @description access token for the remote resource */
                 access_token?: string | null;
+                /** @description Weight storage client API version. Omitted: the 7.0 dialect, which hides `weight_storage` and projects `fp8_storage`. 2: stored `weight_storage` values and `weight_storage_options`. */
+                weight_storage_api?: number | null;
             };
             header?: {
                 /** @description access token for the remote resource */
@@ -65657,6 +66126,102 @@ export interface operations {
             };
         };
     };
+    get_quantized_copy_options: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Key of the installed model to copy. */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Available quantized-copy formats for this model */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuantizedCopyOptions"];
+                };
+            };
+            /** @description Model not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    save_quantized_copy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Key of the installed model to copy. */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QuantizedCopyRequest"];
+            };
+        };
+        responses: {
+            /** @description The quantized copy job was created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelInstallJob"];
+                };
+            };
+            /** @description The requested copy is invalid or unsupported */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Model not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description A model operation or name/path collision prevents this copy */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     install_hugging_face_model: {
         parameters: {
             query: {
@@ -65705,7 +66270,10 @@ export interface operations {
     };
     get_model_install_job: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Weight storage client API version. Omitted: the 7.0 dialect, which hides `weight_storage` and projects `fp8_storage`. 2: stored `weight_storage` values and `weight_storage_options`. */
+                weight_storage_api?: number | null;
+            };
             header?: never;
             path: {
                 /** @description Model install id */
@@ -65790,7 +66358,10 @@ export interface operations {
     };
     pause_model_install_job: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Weight storage client API version. Omitted: the 7.0 dialect, which hides `weight_storage` and projects `fp8_storage`. 2: stored `weight_storage` values and `weight_storage_options`. */
+                weight_storage_api?: number | null;
+            };
             header?: never;
             path: {
                 /** @description Model install job ID */
@@ -65836,7 +66407,10 @@ export interface operations {
     };
     resume_model_install_job: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Weight storage client API version. Omitted: the 7.0 dialect, which hides `weight_storage` and projects `fp8_storage`. 2: stored `weight_storage` values and `weight_storage_options`. */
+                weight_storage_api?: number | null;
+            };
             header?: never;
             path: {
                 /** @description Model install job ID */
@@ -65882,7 +66456,10 @@ export interface operations {
     };
     restart_failed_model_install_job: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Weight storage client API version. Omitted: the 7.0 dialect, which hides `weight_storage` and projects `fp8_storage`. 2: stored `weight_storage` values and `weight_storage_options`. */
+                weight_storage_api?: number | null;
+            };
             header?: never;
             path: {
                 /** @description Model install job ID */
@@ -65928,7 +66505,10 @@ export interface operations {
     };
     restart_model_install_file: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Weight storage client API version. Omitted: the 7.0 dialect, which hides `weight_storage` and projects `fp8_storage`. 2: stored `weight_storage` values and `weight_storage_options`. */
+                weight_storage_api?: number | null;
+            };
             header?: never;
             path: {
                 /** @description Model install job ID */
@@ -65978,7 +66558,10 @@ export interface operations {
     };
     convert_model: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Weight storage client API version. Omitted: the 7.0 dialect, which hides `weight_storage` and projects `fp8_storage`. 2: stored `weight_storage` values and `weight_storage_options`. */
+                weight_storage_api?: number | null;
+            };
             header?: never;
             path: {
                 /** @description Unique key of the safetensors main model to convert to diffusers format. */

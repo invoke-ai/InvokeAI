@@ -4,6 +4,7 @@ from unittest.mock import MagicMock
 import pytest
 import torch
 
+from invokeai.backend.model_manager.configs.default_settings import MainModelDefaultSettings
 from invokeai.backend.model_manager.configs.main import (
     Main_Checkpoint_Krea2_Config,
     Main_Diffusers_Krea2_Config,
@@ -186,6 +187,13 @@ def test_single_file_loader_decodes_an_int8_convrot_checkpoint(monkeypatch, tmp_
     # 12 GB checkpoint at 12 GB instead of the ~24 GB a dense decode would produce.
     assert isinstance(model.proj, Int8ConvrotLinear)
     assert model.proj.weight.dtype is torch.int8
+    logs = [call.args[0] for call in loader._logger.info.call_args_list]
+    # The storage line states what was installed and says nothing about compute.
+    assert (
+        "Krea-2: kept 1 of 1 marked int8/int4 layer(s) packed (int8_tensorwise checkpoint; 0 int4, 1 int8); "
+        "decoded 0 to float32."
+    ) in logs
+    assert not any("per forward" in line or "int8_compute" in line for line in logs)
 
     # And it still computes the un-rotated weight, which the fp8 path alone would never produce.
     dequantized = model.proj._dequantized_weight(torch.device("cpu"), torch.float32).flatten()
@@ -727,7 +735,8 @@ def test_a_precision_sensitive_layer_is_not_left_int8(monkeypatch, tmp_path) -> 
     assert model.proj.weight.dtype is torch.int8
 
 
-def test_a_checkpoint_mixing_int8_and_fp8_is_refused(monkeypatch, tmp_path) -> None:
+@pytest.mark.parametrize("weight_storage", ["default", "dense"])
+def test_a_checkpoint_mixing_int8_and_fp8_is_refused(monkeypatch, tmp_path, weight_storage) -> None:
     """The int8 branch skips the whole fp8 pipeline, so a layer belonging to the other scheme is
     cast to the compute dtype without its scale while its orphaned `weight_scale` is swallowed by
     `strict=False`. With a scale of 4.0 that weight loads a factor 4 low, in silence. The
@@ -751,6 +760,7 @@ def test_a_checkpoint_mixing_int8_and_fp8_is_refused(monkeypatch, tmp_path) -> N
         "fp8_proj.comfy_quant": torch.frombuffer(bytearray(b'{"format": "float8_e4m3fn"}'), dtype=torch.uint8).clone(),
     }
     loader, config = _int8_transformer_driver(monkeypatch, tmp_path, _TinyMixedKrea2, state_dict)
+    config.default_settings = MainModelDefaultSettings(weight_storage=weight_storage)
 
     with pytest.raises(ValueError, match=r"weight scale\(s\) that no int8 or int4 convrot marker claims"):
         loader._load_from_singlefile(config)

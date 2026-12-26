@@ -1,4 +1,5 @@
 from abc import ABC, abstractmethod
+from contextlib import AbstractContextManager
 from typing import Optional, Union
 
 from invokeai.app.invocations.baseinvocation import BaseInvocation, BaseInvocationOutput
@@ -24,6 +25,19 @@ class InvocationCacheBase(ABC):
     @abstractmethod
     def get(self, key: Union[int, str]) -> Optional[BaseInvocationOutput]:
         """Retrieves an invocation output from the cache"""
+        pass
+
+    @abstractmethod
+    def stable_revision(self) -> AbstractContextManager[int]:
+        """Hold output lookup/save stable against record edits."""
+        pass
+
+    @abstractmethod
+    def begin_update(self) -> None:
+        pass
+
+    @abstractmethod
+    def end_update(self, changed: bool) -> None:
         pass
 
     @abstractmethod

@@ -1,5 +1,6 @@
 # pyright: reportPrivateUsage=false
 from contextlib import suppress
+from threading import Event, Thread
 from types import SimpleNamespace
 from typing import ClassVar
 from unittest.mock import MagicMock
@@ -72,6 +73,209 @@ def test_invocation_cache_memory_is_lru():
     assert list(cache._cache.keys()) == [2, 3]
     cache.get(2)
     assert list(cache._cache.keys()) == [3, 2]
+
+
+def test_record_update_advances_output_revision_after_stable_read_finishes():
+    cache = MemoryInvocationCache()
+    read_started = Event()
+    release_read = Event()
+    update_started = Event()
+    update_finished = Event()
+
+    def read_output() -> None:
+        with cache.stable_revision() as revision:
+            assert revision == 0
+            read_started.set()
+            assert release_read.wait(2)
+
+    def update_record() -> None:
+        update_started.set()
+        cache.begin_update()
+        cache.end_update(changed=True)
+        update_finished.set()
+
+    reader = Thread(target=read_output)
+    writer = Thread(target=update_record)
+    reader.start()
+    assert read_started.wait(2)
+    writer.start()
+    assert update_started.wait(2)
+    assert not update_finished.is_set()
+    release_read.set()
+    reader.join(2)
+    writer.join(2)
+
+    assert update_finished.is_set()
+    with cache.stable_revision() as revision:
+        assert revision == 1
+
+
+def test_invocation_finishing_after_record_update_does_not_save_old_output(monkeypatch: pytest.MonkeyPatch):
+    cache = MemoryInvocationCache(max_cache_size=4)
+    entered = Event()
+    release = Event()
+    calls = 0
+    original_invoke = PromptTestInvocation.invoke
+
+    def invoke(invocation: PromptTestInvocation, context: InvocationContext) -> PromptTestInvocationOutput:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            entered.set()
+            assert release.wait(2)
+        return original_invoke(invocation, context)
+
+    monkeypatch.setattr(PromptTestInvocation, "invoke", invoke)
+    services = SimpleNamespace(
+        configuration=SimpleNamespace(node_cache_size=4),
+        invocation_cache=cache,
+        intermediates=SimpleNamespace(),
+        logger=MagicMock(),
+    )
+    invocation = PromptTestInvocation(prompt="storage A")
+    result: list[PromptTestInvocationOutput] = []
+    worker = Thread(target=lambda: result.append(invocation.invoke_internal(SimpleNamespace(), services)))
+    worker.start()
+    assert entered.wait(2)
+
+    cache.begin_update()
+    cache.end_update(changed=True)
+    release.set()
+    worker.join(2)
+    assert not worker.is_alive()
+    assert result == [PromptTestInvocationOutput(prompt="storage A")]
+
+    invocation.invoke_internal(SimpleNamespace(), services)
+    invocation.invoke_internal(SimpleNamespace(), services)
+    assert calls == 2
+
+
+def test_media_validation_keeps_cached_hit_stable_until_hold_finishes():
+    cache = MemoryInvocationCache(max_cache_size=4)
+    invocation = PromptTestInvocation(prompt="cached")
+    cached_output = ImageOutput(image=ImageField(image_name="cached.png"), width=512, height=512)
+    cache.save(hash((0, cache.create_key(invocation))), cached_output)
+    hold_started = Event()
+    release_hold = Event()
+    update_started = Event()
+    update_finished = Event()
+
+    def hold_cached_media(session_id: str, references) -> bool:
+        assert session_id == "session"
+        assert references.images == {"cached.png"}
+        hold_started.set()
+        assert release_hold.wait(2)
+        return True
+
+    services = SimpleNamespace(
+        configuration=SimpleNamespace(node_cache_size=4),
+        invocation_cache=cache,
+        intermediates=SimpleNamespace(hold_cached_media=hold_cached_media),
+        logger=MagicMock(),
+    )
+    context = SimpleNamespace(_data=SimpleNamespace(queue_item=SimpleNamespace(session_id="session")))
+    result: list[object] = []
+    reader = Thread(target=lambda: result.append(invocation.invoke_internal(context, services)))
+
+    def update() -> None:
+        update_started.set()
+        cache.begin_update()
+        cache.end_update(changed=True)
+        update_finished.set()
+
+    reader.start()
+    assert hold_started.wait(2)
+    writer = Thread(target=update)
+    writer.start()
+    assert update_started.wait(2)
+    with cache._settings:
+        assert cache._settings.wait_for(lambda: cache._writers == 1, timeout=2)
+    assert not update_finished.is_set()
+    release_hold.set()
+    reader.join(2)
+    writer.join(2)
+
+    assert result == [cached_output]
+    assert update_finished.is_set()
+
+
+def test_overlapping_record_updates_keep_output_reads_blocked_until_both_finish():
+    cache = MemoryInvocationCache()
+    updates_started = [Event(), Event()]
+    release_updates = [Event(), Event()]
+    reader_started = Event()
+    reader_finished = Event()
+
+    def update(index: int) -> None:
+        cache.begin_update()
+        updates_started[index].set()
+        assert release_updates[index].wait(2)
+        cache.end_update(changed=True)
+
+    def read() -> None:
+        with cache.stable_revision():
+            reader_started.set()
+        reader_finished.set()
+
+    writers = [Thread(target=update, args=(index,)) for index in range(2)]
+    for writer in writers:
+        writer.start()
+    assert all(event.wait(2) for event in updates_started)
+    reader = Thread(target=read)
+    reader.start()
+    assert not reader_started.is_set()
+    release_updates[0].set()
+    assert not reader_started.is_set()
+    release_updates[1].set()
+    for writer in writers:
+        writer.join(2)
+    reader.join(2)
+
+    assert reader_finished.is_set()
+    with cache.stable_revision() as revision:
+        assert revision == 2
+
+
+def test_nested_stable_read_can_finish_while_a_writer_waits():
+    cache = MemoryInvocationCache()
+    outer_read_started = Event()
+    nested_read_finished = Event()
+    release_outer_read = Event()
+    writer_started = Event()
+    writer_finished = Event()
+
+    def read() -> None:
+        with cache.stable_revision() as revision:
+            assert revision == 0
+            outer_read_started.set()
+            assert writer_started.wait(2)
+            with cache.stable_revision() as nested_revision:
+                assert nested_revision == revision
+            nested_read_finished.set()
+            assert release_outer_read.wait(2)
+
+    def update() -> None:
+        writer_started.set()
+        cache.begin_update()
+        cache.end_update(changed=True)
+        writer_finished.set()
+
+    reader = Thread(target=read)
+    reader.start()
+    assert outer_read_started.wait(2)
+    writer = Thread(target=update)
+    writer.start()
+    with cache._settings:
+        assert cache._settings.wait_for(lambda: cache._writers == 1, timeout=2)
+    assert nested_read_finished.wait(2)
+    assert not writer_finished.is_set()
+    release_outer_read.set()
+    reader.join(2)
+    writer.join(2)
+
+    assert writer_finished.is_set()
+    with cache.stable_revision() as revision:
+        assert revision == 1
 
 
 def test_invocation_cache_memory_disables_and_enables():
@@ -310,6 +514,61 @@ def test_multiuser_cache_still_hits_for_the_same_user(node_class: type[CacheScop
     assert _run(services, "alice", "s1", node_class) == "p for alice"
     assert _run(services, "alice", "s2", node_class) == "p for alice"
     assert CacheScopeRecorderInvocation.calls == ["alice"]
+
+
+@pytest.mark.parametrize("node_class", CACHE_SCOPE_NODE_CLASSES)
+def test_record_update_invalidates_cached_outputs_for_each_user(node_class: type[CacheScopeRecorderInvocation]):
+    services = _cache_services(multiuser=True)
+
+    assert _run(services, "alice", node_class=node_class) == "p for alice"
+    assert _run(services, "bob", node_class=node_class) == "p for bob"
+    services.invocation_cache.begin_update()
+    services.invocation_cache.end_update(changed=True)
+    assert _run(services, "alice", node_class=node_class) == "p for alice"
+    assert _run(services, "bob", node_class=node_class) == "p for bob"
+    assert CacheScopeRecorderInvocation.calls == ["alice", "bob", "alice", "bob"]
+
+
+@pytest.mark.parametrize(
+    "node_class", [CacheScopeCustomOverrideInvocation, CacheScopeContextServicesOverrideInvocation]
+)
+def test_custom_override_does_not_save_output_started_before_record_update(
+    node_class: type[CacheScopeRecorderInvocation],
+    monkeypatch: pytest.MonkeyPatch,
+):
+    services = _cache_services(multiuser=True)
+    entered_invoke = Event()
+    release_invoke = Event()
+    original_invoke = CacheScopeRecorderInvocation.invoke
+
+    def pause_invoke(
+        invocation: CacheScopeRecorderInvocation, context: InvocationContext
+    ) -> PromptTestInvocationOutput:
+        if not entered_invoke.is_set():
+            entered_invoke.set()
+            assert release_invoke.wait(2)
+        return original_invoke(invocation, context)
+
+    monkeypatch.setattr(CacheScopeRecorderInvocation, "invoke", pause_invoke)
+    result: list[str] = []
+    worker = Thread(target=lambda: result.append(_run(services, "alice", node_class=node_class)))
+    try:
+        worker.start()
+        assert entered_invoke.wait(2)
+        services.invocation_cache.begin_update()
+        services.invocation_cache.end_update(changed=True)
+        release_invoke.set()
+        worker.join(2)
+        assert not worker.is_alive()
+        assert result == ["p for alice"]
+
+        _run(services, "alice", node_class=node_class)
+        _run(services, "alice", node_class=node_class)
+        assert CacheScopeRecorderInvocation.calls == ["alice", "alice"]
+    finally:
+        release_invoke.set()
+        if worker.ident is not None:
+            worker.join(2)
 
 
 @pytest.mark.parametrize("node_class", CACHE_SCOPE_NODE_CLASSES)

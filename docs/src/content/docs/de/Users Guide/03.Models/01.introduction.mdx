@@ -159,6 +159,14 @@ Klicken Sie in der Bibliothek auf ein Modell, um es zu öffnen. Sein Menü **⋯
 | Löschen | **Delete model** im Menü, dann bestätigen | Entfernt das Modell aus Invoke. Seine Dateien werden nur gelöscht, wenn sie im Modellordner von Invoke liegen, wohin alles gelangt, was der Model Manager herunterlädt oder verschiebt; ein an anderer Stelle an Ort und Stelle installiertes Modell behält seine Dateien. |
 | Mehrere Modelle bearbeiten | Haken Sie ihre Zeilen an oder wählen Sie **Select all**, dann **Re-identify** oder **Delete** | Fragt einmal für alle nach. Fehlgeschlagene Modelle bleiben ausgewählt, und ein Hinweis nennt die Anzahl und den ersten Fehler. |
 
+### Eine quantisierte Kopie speichern
+
+Administratoren können **Save quantized copy** im Detailmenü geeigneter Krea-2- oder Z-Image-Safetensors-Checkpoints mit einer einzelnen Datei wählen. Bei LTX-2.5 Dev und Distilled unterstützt die Aktion außerdem den BF16-Transformer aus einer einzelnen `.safetensors`-Datei oder einem offiziellen Modellordner. Wählen Sie **FP8 (scaled)**, **INT8** oder **NVFP4** und geben Sie einen Namen für das neue Modell ein. Die unterstützten Formate hängen vom Modell und seinen dichten Gewichten ab. Der neue Transformer bleibt eine unabhängige Einzeldatei und behält Dev oder Distilled bei. Komponenten werden nicht gespeichert. Gemischte oder bereits quantisierte Checkpoints werden nicht konvertiert.
+
+Invoke liest den ursprünglichen Checkpoint und schreibt eine separate Safetensors-Kopie. Quelldatei, Modelle Eintrag, Modellstandards und Ladeeinstellungen bleiben unverändert. Die Kopie speichert ihr gewähltes Gewichtsformat, sodass das Laden die Konvertierung nicht wiederholt. Das Format ist unabhängig von globalen Compute-Schaltern und ändert nicht die Speicherwahl beim Laden.
+
+Der Vorgang ist Administratoren vorbehalten. Der Fortschritt wird in der Vorgangswarteschlange angezeigt, wo der Auftrag abgebrochen werden kann. Invoke überprüft die bereitgestellte Kopie, bevor sie der Bibliothek hinzugefügt wird. Schlägt Konvertierung, Überprüfung oder Registrierung fehl, wird der Fehler angezeigt und unvollständige Ausgabe bereinigt. Während des Schreibens benötigt die Kopie zusätzlichen Speicherplatz. Stellen Sie sicher, dass der Modellordner Platz für einen weiteren Checkpoint bietet.
+
 **Source URL** hält fest, woher ein Modell stammt, etwa seine Civitai- oder HuggingFace-Seite, und wird in den Details des Modells als Link angezeigt. Sie beeinflusst weder das Laden noch Updates.
 
 :::caution[Re-identify setzt Einstellungen zurück]

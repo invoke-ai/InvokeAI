@@ -1,11 +1,17 @@
-import type { ModelConfig, StarterModel } from '@features/models/core/types';
+import type { ModelConfig, StarterModel, WeightStorage } from '@features/models/core/types';
 /* eslint-disable react-perf/jsx-no-jsx-as-prop, react-perf/jsx-no-new-array-as-prop, react-perf/jsx-no-new-function-as-prop, react-perf/jsx-no-new-object-as-prop */
 import type { StartersSnapshot } from '@features/models/data/startersStore';
 import type { ListContextMenuAnchor } from '@platform/ui/list/ListItem';
+import type { Dispatch, SetStateAction } from 'react';
 
 import { Badge, Flex, Icon, Spinner, Stack, Text } from '@chakra-ui/react';
 import { getModelBaseColorPalette, getModelBaseLabel } from '@features/models/core/baseIdentity';
 import { getModelTypeLabel } from '@features/models/core/taxonomy';
+import {
+  getWeightStorageOptions,
+  type Fp8StorageSupportSnapshot,
+  useFp8StorageSupportSelector,
+} from '@features/models/data/fp8StorageSupportStore';
 import { useModelsSelector } from '@features/models/data/modelsStore';
 import {
   InstallSourceContextMenu,
@@ -14,13 +20,14 @@ import {
 } from '@features/models/ui/shared/InstallSourceMenu';
 import { InstallSourceRow } from '@features/models/ui/shared/InstallSourceRow';
 import { findInstalledStarterModelKey, useInstalledSourceKeys } from '@features/models/ui/shared/useInstalledSources';
-import { Button } from '@platform/ui';
+import { Button, Tooltip } from '@platform/ui';
 import { ListItem } from '@platform/ui/list/ListItem';
 import { ListStack } from '@platform/ui/list/ListStack';
 import { KeyRoundIcon } from 'lucide-react';
 import { memo } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { WeightStorageSelect } from './InstallOptions';
 import { StarterSourceLinks } from './StarterSourceLinks';
 
 const getExternalProviderId = (source: string): string | null => {
@@ -33,6 +40,23 @@ const getExternalProviderId = (source: string): string | null => {
 
 const selectModels = (snapshot: { models: readonly ModelConfig[] }): readonly ModelConfig[] => snapshot.models;
 
+const getStarterWeightStorageOptions = (
+  snapshot: Fp8StorageSupportSnapshot,
+  model: StarterModel
+): readonly string[] | null => {
+  if (model.type !== 'main') {
+    return null;
+  }
+
+  const options = getWeightStorageOptions(snapshot, { ...model, format: model.format ?? 'checkpoint' });
+
+  if (!options?.includes('dense')) {
+    return null;
+  }
+
+  return options.includes('fp8') ? options.filter((option) => option !== 'fp8') : options;
+};
+
 export const StarterList = ({
   configuredExternalProviders,
   isInstallable,
@@ -43,6 +67,8 @@ export const StarterList = ({
   pendingSources,
   response,
   selectedBundleSources,
+  storageBySource,
+  setStorageBySource,
   status,
 }: {
   configuredExternalProviders: ReadonlySet<string>;
@@ -50,10 +76,12 @@ export const StarterList = ({
   loadError: string | null;
   models: StarterModel[];
   onConfigureExternalProvider: (providerId: string) => void;
-  onInstall: (model: StarterModel) => void;
+  onInstall: (model: StarterModel, weightStorage?: WeightStorage) => void;
   pendingSources: ReadonlySet<string>;
   response: StartersSnapshot['response'];
   selectedBundleSources: ReadonlySet<string> | undefined;
+  storageBySource: Record<string, WeightStorage | undefined>;
+  setStorageBySource: Dispatch<SetStateAction<Record<string, WeightStorage | undefined>>>;
   status: StartersSnapshot['status'];
 }) => {
   const { t } = useTranslation();
@@ -65,6 +93,7 @@ export const StarterList = ({
     isPending: pendingSources.has(model.source),
   });
   const menu = useInstallSourceMenu();
+  const storageSupport = useFp8StorageSupportSelector((snapshot) => snapshot);
   // External-provider rows have no menu, so only an installable source can be the target.
   const menuModel = menu.shown ? models.find((model) => model.source === menu.shown?.source) : undefined;
 
@@ -118,6 +147,9 @@ export const StarterList = ({
                 isMenuOpen={menuModel === model}
                 model={model}
                 source={model.source}
+                storageBySource={storageBySource}
+                storageOptions={getStarterWeightStorageOptions(storageSupport, model)}
+                setStorageBySource={setStorageBySource}
                 onInstall={onInstall}
                 onOpenMenu={menu.open}
               />
@@ -157,7 +189,7 @@ export const StarterList = ({
         onExitComplete={menu.release}
         onInstall={() => {
           if (menuModel) {
-            onInstall(menuModel);
+            onInstall(menuModel, storageBySource[menuModel.source]);
           }
         }}
       />
@@ -188,24 +220,47 @@ const StarterSourceRow = memo(function StarterSourceRow({
   description,
   model,
   onInstall,
+  storageBySource,
+  storageOptions,
+  setStorageBySource,
   ...row
 }: InstallSourceStatus & {
   description: string;
   isMenuOpen: boolean;
   model: StarterModel;
-  onInstall: (model: StarterModel) => void;
+  onInstall: (model: StarterModel, weightStorage?: WeightStorage) => void;
   onOpenMenu: (source: string, anchor: ListContextMenuAnchor) => void;
   source: string;
+  storageBySource: Record<string, WeightStorage | undefined>;
+  storageOptions: readonly string[] | null;
+  setStorageBySource: Dispatch<SetStateAction<Record<string, WeightStorage | undefined>>>;
 }) {
+  const { t } = useTranslation();
+  const weightStorage = storageBySource[model.source];
+
   return (
     <InstallSourceRow
       {...row}
-      actions={<StarterSourceLinks name={model.name} urls={model.source_urls} />}
+      actions={
+        <>
+          {storageOptions ? (
+            <Tooltip content={t('models.installWeightStorageTooltip')}>
+              <WeightStorageSelect
+                label={t('models.installWeightStorageFor', { name: model.name })}
+                options={storageOptions}
+                value={weightStorage}
+                onChange={(selection) => setStorageBySource((current) => ({ ...current, [model.source]: selection }))}
+              />
+            </Tooltip>
+          ) : null}
+          <StarterSourceLinks name={model.name} urls={model.source_urls} />
+        </>
+      }
       badges={<StarterBadges model={model} />}
       description={<StarterDescription text={description} />}
       name={model.name}
       title={model.name}
-      onInstall={() => onInstall(model)}
+      onInstall={() => onInstall(model, weightStorage)}
     />
   );
 });

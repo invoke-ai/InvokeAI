@@ -67,6 +67,8 @@ describe('starter row source context menus', () => {
             pendingSources={new Set()}
             response={response}
             selectedBundleSources={undefined}
+            storageBySource={{}}
+            setStorageBySource={vi.fn()}
             status="loaded"
           />
         </ChakraProvider>

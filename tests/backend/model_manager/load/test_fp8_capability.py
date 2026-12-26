@@ -21,6 +21,7 @@ import pytest
 import invokeai.backend.model_manager.load  # noqa: F401  (registers every loader)
 from invokeai.backend.model_manager.configs.base import Config_Base
 from invokeai.backend.model_manager.configs.factory import AnyModelConfig  # noqa: F401  (builds every config class)
+from invokeai.backend.model_manager.configs.main import Main_Config_Base
 from invokeai.backend.model_manager.load import fp8_capability
 from invokeai.backend.model_manager.load.fp8_capability import (
     FP8_STORAGE_MODEL_TYPES,
@@ -30,6 +31,7 @@ from invokeai.backend.model_manager.load.fp8_capability import (
     declared_fp8_storage,
     fp8_storage_support,
     fp8_storage_verdict,
+    weight_storage_options,
 )
 from invokeai.backend.model_manager.load.load_base import ModelLoaderBase
 from invokeai.backend.model_manager.load.load_default import ModelLoader
@@ -373,6 +375,37 @@ class TestTheServedTable:
         assert rows[(BaseModelType.Wan, ModelType.Main, ModelFormat.Checkpoint)] is True
         assert rows[(BaseModelType.Wan, ModelType.Main, ModelFormat.GGUFQuantized)] is False
 
+    def test_weight_storage_options_keep_legacy_and_modern_choices_separate(self) -> None:
+        krea = (BaseModelType.Krea2, ModelType.Main, ModelFormat.Checkpoint)
+        z_image = (BaseModelType.ZImage, ModelType.Main, ModelFormat.Checkpoint)
+        assert weight_storage_options(*krea) == ("default", "dense", "fp8_invokeai", "int8", "nvfp4")
+        assert weight_storage_options(*z_image) == ("default", "dense", "fp8_invokeai", "int8", "nvfp4")
+        assert weight_storage_options(BaseModelType.Flux, ModelType.Main, ModelFormat.Checkpoint) == (
+            "default",
+            "fp8",
+        )
+
+    def test_selector_capabilities_are_served_only_to_api_2(self) -> None:
+        krea_key = (BaseModelType.Krea2, ModelType.Main, ModelFormat.Checkpoint)
+        legacy = {(row.base, row.type, row.format): row for row in fp8_storage_support()}
+        api2 = {(row.base, row.type, row.format): row for row in fp8_storage_support(weight_storage_api=2)}
+
+        assert "weight_storage" not in legacy[krea_key].model_dump(mode="json")
+        assert api2[krea_key].weight_storage == ("default", "dense", "fp8_invokeai", "int8", "nvfp4")
+        for format_ in (ModelFormat.Checkpoint, ModelFormat.Diffusers):
+            key = (BaseModelType.LTX2, ModelType.Main, format_)
+            assert "weight_storage" not in legacy[key].model_dump(mode="json")
+            assert api2[key].weight_storage == ("default", "fp8", "fp8_invokeai", "int8", "nvfp4")
+        assert api2[(BaseModelType.LTX2, ModelType.Main, ModelFormat.GGUFQuantized)].weight_storage == ("default",)
+        assert api2[(BaseModelType.Flux, ModelType.Main, ModelFormat.Checkpoint)].weight_storage == ("default", "fp8")
+        for key in (
+            (BaseModelType.Flux, ModelType.ControlNet, ModelFormat.Checkpoint),
+            (BaseModelType.Any, ModelType.T2IAdapter, ModelFormat.Diffusers),
+        ):
+            assert api2[key].weight_storage is None
+            assert "weight_storage" not in api2[key].model_dump(mode="json")
+        assert api2[(BaseModelType.Any, ModelType.T2IAdapter, ModelFormat.Diffusers)].supported is True
+
     def test_every_loader_of_those_types_gets_exactly_one_row(self) -> None:
         """Counted against the registry rather than rebuilt from the table's own comprehension, which
         would only restate it. A client builds a map from this, so a duplicate would pick a winner in
@@ -384,3 +417,54 @@ class TestTheServedTable:
         assert len(keys) == sum(
             1 for _base, type_, _format in declared_fp8_storage() if type_ in FP8_STORAGE_MODEL_TYPES
         )
+
+
+def _main_config_classes() -> list[type[Main_Config_Base]]:
+    return [config_class for config_class in Config_Base.CONFIG_CLASSES if issubclass(config_class, Main_Config_Base)]
+
+
+def _loader_key(config_class: type[Main_Config_Base]) -> tuple[BaseModelType, ModelType, ModelFormat] | None:
+    """The loader key a config class is served under; None for an intermediate class that fixes no base or format."""
+    fields = config_class.model_fields
+    if not {"base", "type", "format"} <= fields.keys():
+        return None
+    key = (fields["base"].default, fields["type"].default, fields["format"].default)
+    return key if all(isinstance(part, (BaseModelType, ModelType, ModelFormat)) for part in key) else None
+
+
+def _declaring_config_classes() -> list[type[Main_Config_Base]]:
+    return [config_class for config_class in _main_config_classes() if config_class.WEIGHT_STORAGE_OPTIONS is not None]
+
+
+class TestDeclaredWeightStorageOptions:
+    """The selector choices are declared on config classes, so a declaration must agree with the loader serving it."""
+
+    def test_a_class_that_declares_fp8_is_served_by_a_loader_that_supports_fp8_storage(self) -> None:
+        """Otherwise `load_default._decision` silently ignores the request the class offers."""
+        for config_class in _declaring_config_classes():
+            if "fp8" in config_class.WEIGHT_STORAGE_OPTIONS:
+                key = _loader_key(config_class)
+                assert key is not None
+                verdict = fp8_storage_verdict(*key)
+                assert verdict.supported, f"{config_class.__name__} declares fp8 but its loader says: {verdict.reason}"
+
+    def test_every_declaring_class_has_an_exact_loader_registration(self) -> None:
+        registered = set(declared_fp8_storage())
+        for config_class in _declaring_config_classes():
+            assert _loader_key(config_class) in registered, config_class.__name__
+
+    def test_classes_sharing_a_loader_key_declare_the_same_choices(self) -> None:
+        declared_by_key: dict[tuple[BaseModelType, ModelType, ModelFormat], set[object]] = {}
+        for config_class in _main_config_classes():
+            if (key := _loader_key(config_class)) is not None:
+                declared_by_key.setdefault(key, set()).add(config_class.WEIGHT_STORAGE_OPTIONS)
+        for config_class in _declaring_config_classes():
+            key = _loader_key(config_class)
+            assert key is not None
+            assert declared_by_key[key] == {config_class.WEIGHT_STORAGE_OPTIONS}, config_class.__name__
+
+    def test_every_declaration_starts_with_default(self) -> None:
+        for config_class in _declaring_config_classes():
+            assert config_class.WEIGHT_STORAGE_OPTIONS and config_class.WEIGHT_STORAGE_OPTIONS[0] == "default", (
+                config_class.__name__
+            )
