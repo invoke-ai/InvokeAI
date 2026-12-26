@@ -150,9 +150,9 @@ class TI_File_MossImage_Config(TI_Config_Base, Config_Base):
         # Only the table: a MOSS-TARD checkpoint also carries one, and is a main model.
         if len(state_dict) != 1:
             raise NotAMatchError("an engram table file holds one tensor")
-        shapes = {key: tuple(tensor.shape) for key, tensor in state_dict.items() if isinstance(key, str)}
+        tensors = {key: tensor for key, tensor in state_dict.items() if isinstance(key, str)}
         try:
-            read_engram_header(shapes, mod.metadata(), mod.path.name)
+            read_engram_header(tensors, mod.metadata(), mod.path.name)
         except ValueError as e:
             raise NotAMatchError(f"not a MOSS-TARD engram table: {e}") from e
 

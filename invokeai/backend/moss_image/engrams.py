@@ -28,6 +28,7 @@ from typing import Any
 import torch
 from safetensors import safe_open
 
+from invokeai.backend.model_manager.model_on_disk import safetensors_meta_state_dict
 from invokeai.backend.moss_image.engram_triggers import FuzzyEngramIndex, ResolvedEngram
 from invokeai.backend.raw_model import RawModel
 from invokeai.backend.util.calc_tensor_size import calc_tensor_size
@@ -51,6 +52,11 @@ LENGTH_REFERENCE_TOKENS = 64
 LENGTH_BIAS_CAP = 0.85
 
 _BIAS_EPSILON = 1e-6
+
+_TABLE_DTYPES = frozenset(
+    {torch.float64, torch.float32, torch.float16, torch.bfloat16, torch.float8_e4m3fn, torch.float8_e5m2}
+)
+"""The dtypes an engram table may be stored in."""
 
 logger = InvokeAILogger.get_logger(__name__)
 
@@ -135,14 +141,15 @@ def parse_engram_vocab(vocab_json: str, what: str) -> tuple[list[str], dict[str,
 
 
 def read_engram_header(
-    keys_and_shapes: Mapping[str, Sequence[int]], metadata: Mapping[str, str], what: str
+    tensors: Mapping[str, torch.Tensor], metadata: Mapping[str, str], what: str
 ) -> EngramTableHeader:
-    """Locate and check a file's engram table from its tensor shapes and metadata.
+    """Locate and check a file's engram table from its tensors' shapes and dtypes and its metadata.
 
-    Raises ValueError, naming `what`, if the file has no table, no `vocab_json`, a table that is not
-    `[N, K, D]` with one row per artist, or a table whose rows are not `ENGRAM_TEXT_DIM` wide.
+    `tensors` may be `meta` tensors: no values are read. Raises ValueError, naming `what`, if the file has no table,
+    no `vocab_json`, a table that is not `[N, K, D]` with one row per artist, a table whose rows are not
+    `ENGRAM_TEXT_DIM` wide, or a table that is not stored as floats.
     """
-    key = engram_tensor_key(list(keys_and_shapes), metadata)
+    key = engram_tensor_key(list(tensors), metadata)
     if key is None:
         raise ValueError(
             f"{what} has no engram table: none of {ENGRAM_TENSOR_KEY_METADATA}, {EMBEDDED_ENGRAM_KEY!r} or "
@@ -154,7 +161,7 @@ def read_engram_header(
             f"{what} has an engram table but no {ENGRAM_VOCAB_METADATA} in its metadata to name the artists."
         )
     artists, counts = parse_engram_vocab(vocab_json, what)
-    shape = tuple(int(extent) for extent in keys_and_shapes[key])
+    shape = tuple(tensors[key].shape)
     if len(shape) != 3:
         raise ValueError(f"{what}: the engram table {key!r} must be [artists, tokens, dim], not {list(shape)}.")
     if shape[0] != len(artists):
@@ -163,11 +170,9 @@ def read_engram_header(
         raise ValueError(
             f"{what}: the engram table {key!r} is {shape[2]} wide, not the {ENGRAM_TEXT_DIM} MOSS-Image reads."
         )
+    if tensors[key].dtype not in _TABLE_DTYPES:
+        raise ValueError(f"{what}: the engram table {key!r} is {tensors[key].dtype}, not a floating-point table.")
     return EngramTableHeader(key=key, artists=artists, counts=counts)
-
-
-_FLOAT_DTYPE_BYTES = {"F64": 8, "F32": 4, "F16": 2, "BF16": 2, "F8_E4M3": 1, "F8_E5M2": 1}
-"""The floating-point dtypes a safetensors header names, with their element sizes."""
 
 
 def engram_table_key(path: Path) -> str | None:
@@ -178,15 +183,8 @@ def engram_table_key(path: Path) -> str | None:
 
 def engram_table_bytes(path: Path) -> int:
     """The bytes of the engram table a safetensors file holds, from its header; 0 if it has none."""
-    with safe_open(path, framework="pt", device="cpu") as f:
-        key = engram_tensor_key(list(f.keys()), dict(f.metadata() or {}))
-        if key is None:
-            return 0
-        table = f.get_slice(key)
-        element_bytes = _FLOAT_DTYPE_BYTES.get(table.get_dtype())
-        if element_bytes is None:
-            raise ValueError(f"Engram file {path.name}: the engram table {key!r} is {table.get_dtype()}, not floats.")
-        return math.prod(table.get_shape()) * element_bytes
+    key = engram_table_key(path)
+    return 0 if key is None else calc_tensor_size(safetensors_meta_state_dict(path)[key])
 
 
 def load_artist_engram_table(path: Path) -> ArtistEngramTable:
@@ -197,11 +195,7 @@ def load_artist_engram_table(path: Path) -> ArtistEngramTable:
     what = f"Engram file {path.name}"
     with safe_open(path, framework="pt", device="cpu", backend="pread") as f:
         metadata = dict(f.metadata() or {})
-        shapes = {key: f.get_slice(key).get_shape() for key in f.keys()}
-        header = read_engram_header(shapes, metadata, what)
-        dtype = f.get_slice(header.key).get_dtype()
-        if dtype not in _FLOAT_DTYPE_BYTES:
-            raise ValueError(f"{what}: the engram table {header.key!r} is {dtype}, not a floating-point table.")
+        header = read_engram_header(safetensors_meta_state_dict(path), metadata, what)
         weight = f.get_tensor(header.key)
     return ArtistEngramTable(weight, header.artists, header.counts)
 

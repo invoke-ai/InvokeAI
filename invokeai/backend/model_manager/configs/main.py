@@ -5135,9 +5135,9 @@ def _has_moss_image_keys(state_dict: dict[str | int, Any]) -> bool:
 
 def _engram_table_header(mod: ModelOnDisk, state_dict: dict[str | int, Any]) -> EngramTableHeader | None:
     """The MOSS-TARD engram table a file carries, or None if it has none or a malformed one."""
-    shapes = {key: tuple(tensor.shape) for key, tensor in state_dict.items() if isinstance(key, str)}
+    tensors = {key: tensor for key, tensor in state_dict.items() if isinstance(key, str)}
     try:
-        return read_engram_header(shapes, mod.metadata(), mod.path.name)
+        return read_engram_header(tensors, mod.metadata(), mod.path.name)
     except ValueError:
         return None
 

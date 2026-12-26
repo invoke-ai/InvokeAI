@@ -535,6 +535,19 @@ def test_a_table_with_a_row_missing_is_not_offered(tmp_path: Path) -> None:
     assert _identify(path).config.has_artist_engrams is False
 
 
+@pytest.mark.parametrize("dtype", [torch.int16, torch.int32])
+def test_an_integer_table_is_not_offered_but_the_checkpoint_still_installs(tmp_path: Path, dtype: torch.dtype) -> None:
+    path = write_shrunk_safetensors(tmp_path / "moss.safetensors", fuse_qkv_keys(_dit()))
+    tensors = load_file(path)
+    tensors["moss_engrams.weight"] = engram_rows().to(dtype)
+    save_file(tensors, str(path), metadata=_MOSS_TARD_METADATA)
+
+    result = _identify(path)
+
+    assert type(result.config) is Main_Checkpoint_MossImage_Config
+    assert result.config.has_artist_engrams is False
+
+
 @pytest.mark.parametrize("override", [True, False])
 def test_an_override_of_the_engram_flag_wins_over_the_header(tmp_path: Path, override: bool) -> None:
     path = write_shrunk_safetensors(tmp_path / "moss.safetensors", fuse_qkv_keys(_dit()))
@@ -573,7 +586,7 @@ def test_the_stable_diffusion_embedding_configs_refuse_an_engram_table(tmp_path:
 
 @pytest.mark.parametrize(
     "case",
-    ["no-vocab", "other-width", "two-dimensional", "extra-tensor", "row-mismatch"],
+    ["no-vocab", "other-width", "two-dimensional", "extra-tensor", "row-mismatch", "integer-table"],
 )
 def test_a_file_that_is_not_an_engram_table_is_not_a_moss_image_embedding(tmp_path: Path, case: str) -> None:
     path = tmp_path / "table.safetensors"
@@ -589,6 +602,8 @@ def test_a_file_that_is_not_an_engram_table_is_not_a_moss_image_embedding(tmp_pa
         tensors["other"] = torch.ones(2)
     elif case == "row-mismatch":
         tensors = {"weight": engram_rows(len(ARTISTS) + 1)}
+    elif case == "integer-table":
+        tensors = {"weight": engram_rows().to(torch.int32)}
     save_file(tensors, str(path), metadata=metadata)
 
     with pytest.raises(NotAMatchError):
