@@ -34,6 +34,7 @@ from invokeai.app.invocations.fields import (
 from invokeai.app.invocations.model import Gemma2EncoderField, PiDDecoderField, VAEField
 from invokeai.app.invocations.pid._caption import encode_pid_caption
 from invokeai.app.invocations.primitives import ImageOutput
+from invokeai.app.services.session_processor.session_processor_common import CanceledException
 from invokeai.app.services.shared.invocation_context import InvocationContext
 from invokeai.backend.flux2.latent_norm import load_vae_bn_stats
 from invokeai.backend.model_manager.load.model_cache.memory_manager import MemoryManager
@@ -154,11 +155,15 @@ class Flux2PiDDecodeInvocation(BaseInvocation, WithMetadata, WithBoard):
                     seed=self.seed,
                     pid_memory_optimization=pid_memory_optimization,
                 ),
+                is_canceled=context.util.is_canceled,
             )
 
         MemoryManager.reclaim_unused_memory(collect_cycles=False)
 
         img = rearrange(x0[0].clamp(-1, 1), "c h w -> h w c")
         img_pil = Image.fromarray((127.5 * (img + 1.0)).byte().cpu().numpy())
+        # The sampler's last poll is behind us: a canceled session must not put an image in the gallery.
+        if context.util.is_canceled():
+            raise CanceledException
         image_dto = context.images.save(image=img_pil)
         return ImageOutput.build(image_dto)

@@ -8,9 +8,9 @@ from unittest.mock import patch
 import pytest
 import torch
 
+from invokeai.app.services.session_processor.session_processor_common import CanceledException
 from invokeai.backend.model_manager.taxonomy import BaseModelType
 from invokeai.backend.pid import decode as pid_decode_module
-from invokeai.backend.pid._src.networks.pid_net import PidNet
 from invokeai.backend.pid._src.networks.pixeldit_official import PiTBlock
 from invokeai.backend.pid.decode import (
     _PER_BACKBONE,
@@ -25,6 +25,7 @@ from invokeai.backend.pid.decode import (
     load_pid_decoder,
     required_pid_net_shapes,
 )
+from tests.fixtures.tiny_pid_net import TINY_PID_CAPTION_WIDTH, TINY_PID_LATENT_CHANNELS, tiny_pid_net
 
 _CPU = torch.device("cpu")
 
@@ -117,31 +118,7 @@ def test_student_sample_loop_passes_per_call_activation_chunk_size(
 
 
 def test_pid_decoder_decode_reaches_chunked_pixel_path(monkeypatch: pytest.MonkeyPatch) -> None:
-    net = PidNet(
-        in_channels=3,
-        num_groups=2,
-        hidden_size=8,
-        pixel_hidden_size=4,
-        pixel_attn_hidden_size=8,
-        pixel_num_groups=2,
-        patch_depth=1,
-        pixel_depth=1,
-        num_text_blocks=1,
-        patch_size=2,
-        txt_embed_dim=6,
-        txt_max_length=4,
-        rope_mode="original",
-        rope_ref_h=4,
-        rope_ref_w=4,
-        lq_in_channels=0,
-        lq_latent_channels=2,
-        lq_hidden_dim=4,
-        lq_num_res_blocks=1,
-        lq_interval=1,
-        sr_scale=1,
-        latent_spatial_down_factor=8,
-    ).eval()
-    decoder = PiDDecoder(net, backbone=BaseModelType.Flux)
+    decoder = PiDDecoder(tiny_pid_net(), backbone=BaseModelType.Flux)
     calls: list[int] = []
     original_forward_chunked = PiTBlock._forward_chunked
 
@@ -153,13 +130,40 @@ def test_pid_decoder_decode_reaches_chunked_pixel_path(monkeypatch: pytest.Monke
     monkeypatch.setattr(pid_decode_module, "_PID_ACTIVATION_CHUNK_SIZE", 1)
 
     output = decoder.decode(
-        latent=torch.randn(1, 2, 2, 2),
-        caption_embs=torch.randn(1, 4, 6),
+        latent=torch.randn(1, TINY_PID_LATENT_CHANNELS, 2, 2),
+        caption_embs=torch.randn(1, 4, TINY_PID_CAPTION_WIDTH),
         config=PiDDecodeConfig(num_inference_steps=1, pid_memory_optimization=True, seed=0),
     )
 
     assert output.shape == (1, 3, 16, 16)
     assert calls
+
+
+@pytest.mark.parametrize("canceled_after_steps", range(5))
+def test_canceled_decode_runs_no_further_step_and_returns_no_image(canceled_after_steps: int) -> None:
+    """A cancel that arrives during step k stops the 4-step sampler before step k+1.
+
+    One that arrives during the last step raises as well: returning the finished image would have the
+    node save it for a session the user canceled.
+    """
+    net = tiny_pid_net()
+    forwards = 0
+
+    def count_forward(*_: object) -> None:
+        nonlocal forwards
+        forwards += 1
+
+    net.register_forward_hook(count_forward)
+
+    with pytest.raises(CanceledException):
+        PiDDecoder(net, backbone=BaseModelType.Flux).decode(
+            latent=torch.randn(1, TINY_PID_LATENT_CHANNELS, 2, 2),
+            caption_embs=torch.randn(1, 4, TINY_PID_CAPTION_WIDTH),
+            config=PiDDecodeConfig(num_inference_steps=4, seed=0),
+            is_canceled=lambda: forwards >= canceled_after_steps,
+        )
+
+    assert forwards == canceled_after_steps
 
 
 def test_pid_memory_optimization_defaults_to_disabled() -> None:
