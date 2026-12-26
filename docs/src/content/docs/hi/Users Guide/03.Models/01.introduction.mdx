@@ -225,6 +225,8 @@ Invoke किसी model को उसकी फ़ाइलों से प�
 
 जो फ़ील्ड आपने सेट नहीं किए, वे छोड़ दिए जाते हैं। Import पर, top-level फ़ील्ड जिन्हें Invoke नहीं पहचानता, छोड़ दिए जाते हैं, जो फ़ील्ड model में नहीं है वह छोड़ दिया जाता है और एक सूचना में उसका नाम बताया जाता है, और बाकी लागू किया जाता है। कोई डिफ़ॉल्ट सेटिंग जिसे प्राप्त करने वाला वर्ज़न नहीं जानता, उस model के import को विफल कर देती है। अगर `source_url` कोई `http://` या `https://` URL नहीं है या `cover_image` कोई इमेज data URL नहीं है, तो फ़ाइल अस्वीकार कर दी जाती है।
 
+एक Invoke इंस्टॉलेशन से दूसरे में model weights कॉपी करने के लिए [Invoke Transfer](/users-guide/workflows/invoke-transfer/) का इस्तेमाल करें। उसी ZIP में आप उन weights का इस्तेमाल करने वाले workflows भी शामिल कर सकते हैं।
+
 ## Formats और परिवार
 
 <LinkCard title="Model formats और परिवार" description="Checkpoint और diffusers formats, quantized builds, वे हिस्से जिनसे model बनता है, और हर सपोर्टेड परिवार उसके लाइसेंस के साथ।" href="/users-guide/models/model-families/" />

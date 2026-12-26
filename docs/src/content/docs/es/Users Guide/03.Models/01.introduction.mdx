@@ -225,6 +225,8 @@ Invoke identifica un modelo por sus archivos, y solo recurre a su nombre cuando 
 
 Los campos que no has establecido se omiten. Al importar, los campos de nivel superior que Invoke no reconoce se omiten, un campo que el modelo no tiene se omite y se indica en un aviso, y el resto se aplica. Un ajuste predeterminado que la versión receptora no conoce hace que falle la importación de ese modelo. Un archivo se rechaza si `source_url` no es una URL `http://` o `https://` o si `cover_image` no es una data URL de imagen.
 
+Para copiar los pesos de los modelos entre instalaciones de Invoke, usa [Invoke Transfer](/users-guide/workflows/invoke-transfer/). Puedes incluir los workflows que los usan en el mismo ZIP.
+
 ## Formatos y familias
 
 <LinkCard title="Formatos y familias de modelos" description="Formatos checkpoint y diffusers, versiones cuantizadas, las partes de las que se compone un modelo y todas las familias compatibles con su licencia." href="/users-guide/models/model-families/" />
