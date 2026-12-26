@@ -109,7 +109,10 @@ Each option has:
 
 A nullable number option is shown as a toggle; switching it on starts at the midpoint of `min` and `max`, snapped to
 `step`. That toggle and the hiding of `requires_image_inputs` options are Generate-panel behavior; the workflow editor
-shows every option of the selected model and does not use `step`. `step` is a suggestion everywhere, never a validity rule: the server accepts any value inside `min` and `max`. A parent workflow cannot override the model of a called child's `external_image_generation` node, since the child's options depend on it.
+shows every option of the selected model and does not use `step`. `step` is a suggestion everywhere, never a validity rule: the server accepts any value inside `min` and `max`. A parent workflow cannot override the model of a called child's `external_image_generation` node, since the child's options depend on it. It also offers none of the node's option inputs: the child runs with the values saved in it.
+
+The generic node runs an `init_image` as `img2img` when its `mode` is still `txt2img`, so a model without `img2img`
+refuses the request instead of generating without the image.
 
 A request's values are checked before the provider is called. An unknown key, a value of the wrong type, outside the
 enum or the range (or a number that is not finite), or a null on a non-nullable option fails the request with an error naming the option and the model.
@@ -191,10 +194,12 @@ These flags directly control UI visibility and request payload fields:
 
 An installed model is tied to the catalog in two ways. Keep both stable:
 
-- The capabilities, default settings, panel schema and options overlay is matched by the record's `source`, parsed as
+- The capabilities, default settings and panel schema overlay is matched by the record's `source`, parsed as
   `external://<provider_id>/<provider_model_id>` (derived from the IDs when the source is empty). A record whose source
   names no catalog model keeps its own data.
-- The protocol profile is matched by the record's `provider_id` and `provider_model_id`, whatever its source says.
+- The protocol profile and the options are matched by the record's `provider_id` and `provider_model_id`, whatever its
+  source says. A model the catalog does not describe by those takes only the options the provider's API accepts for any
+  model (the protocol's `uncatalogued_options`); the API serves them for it, so the editors show them.
 
 Starter-model installation detection and the model manager's External Provider section use the source as well: a
 record whose `source` matches a catalog model is catalog-managed there and shows its routing, capabilities and

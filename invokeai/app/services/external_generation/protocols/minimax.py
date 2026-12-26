@@ -16,6 +16,7 @@ from invokeai.app.services.external_generation.external_generation_common import
     ExternalGenerationRequest,
     ExternalGenerationResult,
 )
+from invokeai.app.services.external_generation.external_options import write_request_options
 from invokeai.app.services.external_generation.image_utils import decode_image_base64, encode_image_base64
 from invokeai.app.services.external_generation.protocols.base import ExternalProtocol
 
@@ -100,6 +101,7 @@ class MiniMaxImagesProtocol(ExternalProtocol):
         }
         if inputs:
             payload["images"] = self._encode_inputs(inputs)
+        write_request_options(payload, request.declared_options, request.provider_options)
 
         body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         if inputs and len(body) > _MAX_EDIT_BODY_BYTES:

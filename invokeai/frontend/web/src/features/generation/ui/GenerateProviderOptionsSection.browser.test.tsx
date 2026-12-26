@@ -157,7 +157,10 @@ describe('GenerateProviderOptionsSection', () => {
   });
 
   it('toggles boolean options, counts overrides, and resets them from the section menu', async () => {
-    const onCommit = await render(external('seedream', SEEDREAM_OPTIONS), { externalOptions: { watermark: true } });
+    // `quality` is another model's value: this model does not show it, so its reset keeps it.
+    const onCommit = await render(external('seedream', SEEDREAM_OPTIONS), {
+      externalOptions: { quality: 'low', watermark: true },
+    });
     const labelOf = (input: HTMLInputElement | undefined) =>
       document.getElementById(input?.getAttribute('aria-labelledby') ?? '');
     const [watermark, optimizePrompt] = switches();
@@ -168,7 +171,9 @@ describe('GenerateProviderOptionsSection', () => {
     expect(labelOf(optimizePrompt)?.textContent).toBe('Optimize prompt');
 
     await act(() => userEvent.click(labelOf(optimizePrompt)!));
-    expect(onCommit).toHaveBeenLastCalledWith({ externalOptions: { optimize_prompt: true, watermark: true } });
+    expect(onCommit).toHaveBeenLastCalledWith({
+      externalOptions: { optimize_prompt: true, quality: 'low', watermark: true },
+    });
 
     await act(() => {
       title().dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
@@ -177,7 +182,7 @@ describe('GenerateProviderOptionsSection', () => {
       userEvent.click(page.getByRole('menuitem', { name: 'widgets.generate.sectionMenu.resetProviderOptions' }))
     );
 
-    expect(onCommit).toHaveBeenLastCalledWith({ externalOptions: {} });
+    expect(onCommit).toHaveBeenLastCalledWith({ externalOptions: { quality: 'low' } });
     expect(host?.textContent).not.toContain('override');
   });
 });

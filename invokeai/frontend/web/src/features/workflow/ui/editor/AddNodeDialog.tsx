@@ -513,7 +513,8 @@ const AddNodeDialogContent = ({
       for (const template of Object.values(templates)) {
         if (
           template.classification === 'internal' ||
-          template.classification === 'deprecated' ||
+          // Only the per-provider external nodes, which the generic one replaces; other deprecated nodes stay.
+          (template.classification === 'deprecated' && template.tags.includes('external')) ||
           !isCompatibleConnectionTemplate(template, connectionFilter)
         ) {
           continue;

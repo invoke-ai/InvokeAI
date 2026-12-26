@@ -14,6 +14,27 @@ from invokeai.app.services.external_generation.external_generation_common import
 from invokeai.app.services.external_generation.external_options import write_request_options
 from invokeai.app.services.external_generation.image_utils import decode_image_base64, encode_image_base64
 from invokeai.app.services.external_generation.protocols.base import ExternalProtocol, ExternalProtocolProfile
+from invokeai.backend.model_manager.configs.external_api import ExternalModelOption
+
+_UNCATALOGUED_OPTIONS = (
+    ExternalModelOption(
+        key="watermark",
+        type="boolean",
+        default=False,
+        request_field="watermark",
+        label="Watermark",
+        description="Adds the provider's small watermark to the output.",
+    ),
+    ExternalModelOption(
+        key="optimize_prompt",
+        type="boolean",
+        default=False,
+        omit_values=[False],
+        request_field="optimize_prompt_options.optimize_prompt",
+        label="Optimize prompt",
+        description="Lets the provider rewrite the prompt before generating. Turn off to keep the exact wording.",
+    ),
+)
 
 # The batch rule for a model whose profile does not say (`batch` unset), which covers installs without a catalog
 # entry; catalog models state `batch` themselves.
@@ -37,6 +58,8 @@ class SeedreamProfile(ExternalProtocolProfile):
 class SeedreamProtocol(ExternalProtocol):
     protocol_id = "seedream"
     Profile = SeedreamProfile
+
+    uncatalogued_options = _UNCATALOGUED_OPTIONS
 
     def generate(self, request: ExternalGenerationRequest) -> ExternalGenerationResult:
         api_key = self._api_key()
