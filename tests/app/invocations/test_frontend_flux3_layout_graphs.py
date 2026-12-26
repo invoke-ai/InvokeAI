@@ -1,6 +1,6 @@
-"""The FLUX.3 layout canvas graphs webv2 compiles are graphs this backend accepts, and box what was drawn.
+"""The FLUX.3 layout canvas graphs the frontend compiles are graphs this backend accepts, and box what was drawn.
 
-`flux3LayoutCanvasGraphs.json` is written by webv2's `compileCanvasGraph.test.ts` (regenerate with `vitest -u`) from
+`flux3LayoutCanvasGraphs.json` is written by the frontend's `compileCanvasGraph.test.ts` (regenerate with `vitest -u`) from
 the real canvas compiler: a txt2img, an inpaint, and a txt2img edit of a reference image, each on a 768x1024 canvas
 with two Regional Guidance layers, one inside the frame with quotes and non-ASCII text in its prompt, and one ending on
 the frame's right and bottom edges. pydantic validates every node against its invocation, the regions against
@@ -27,7 +27,7 @@ FIXTURE_PATH = (
     Path(__file__).parents[3]
     / "invokeai"
     / "frontend"
-    / "webv2"
+    / "web"
     / "src"
     / "features"
     / "generation"
