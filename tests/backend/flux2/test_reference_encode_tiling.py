@@ -302,6 +302,34 @@ def test_a_cpu_encode_is_untiled_only_within_the_free_host_memory(
     assert torch.allclose(latents, expected[kind], atol=1e-5)
 
 
+def test_a_cpu_encode_is_tiled_when_the_free_host_memory_cannot_be_read(
+    vae, image, expected, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def unreadable() -> int:
+        raise FileNotFoundError("/proc/meminfo")
+
+    monkeypatch.setattr(ref_image_extension, "flux2_vae_attention_materializes", lambda *_: False)
+    monkeypatch.setattr(MemoryManager, "host_memory_available", staticmethod(unreadable))
+    real_encode = vae.encode
+    calls: list[bool] = []
+
+    def encode(*args, **kwargs):
+        calls.append(vae.use_tiling)
+        return real_encode(*args, **kwargs)
+
+    monkeypatch.setattr(vae, "encode", encode)
+
+    latents, loaded = _extension_latents(vae, image, force_tiled_decode=False)
+
+    pixels = (T.ToTensor()(image) * 2.0 - 1.0).unsqueeze(0)
+    tiled_reservation = estimate_vae_working_memory_flux2(
+        operation="encode", image_tensor=pixels, vae=vae, tile_size=REF_ENCODE_TILE_SIZE, device=torch.device("cpu")
+    )
+    assert calls == [True]
+    assert torch.allclose(latents, pack_flux2(expected["tiled"]), atol=1e-5)
+    assert loaded.working_memory == tiled_reservation
+
+
 def _failing_untiled_encode(vae: AutoencoderKLFlux2, monkeypatch: pytest.MonkeyPatch, error: Exception) -> list[bool]:
     """Make an untiled `vae.encode` raise `error`; returns the `use_tiling` of every call."""
     real_encode = vae.encode

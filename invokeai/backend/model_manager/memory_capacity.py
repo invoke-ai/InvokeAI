@@ -22,7 +22,7 @@ def execution_capacity_bytes(
     even for a prefix cache that normally tolerates an unknown card size. The XPU device
     total bounds a full pass, but on integrated XPU it is a share of host RAM and does not
     constrain the choice of tile size or whether to keep the prefix. A CPU reference encode is bounded by the
-    live free host memory.
+    live free host memory, which counts as zero if the OS cannot report it.
     """
     if device.type == "cuda":
         if device_is_integrated_cuda(device):
@@ -40,7 +40,11 @@ def execution_capacity_bytes(
         # The cache places nothing for a CPU VAE, so the live free host memory is the only bound on the encode.
         from invokeai.backend.model_manager.load.model_cache.memory_manager import MemoryManager
 
-        return MemoryManager.host_memory_available()
+        try:
+            return MemoryManager.host_memory_available()
+        except OSError:
+            # None would allow an untiled encode of any size.
+            return 0
     else:
         return None
     return None if purpose == "prefix_cache" and total == 0 else total
