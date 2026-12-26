@@ -1,6 +1,6 @@
 ---
 title: MiniMax H3
-lastUpdated: 2026-09-29
+lastUpdated: 2026-11-24
 alsoListedIn:
   - users-guide/models/local-models
 sidebar:
@@ -86,6 +86,21 @@ Wenn Sie in einer Ref2VA-Generierung Referenzbilder und -videos verwenden,
 können Sie im Prompt mit &lt;Picture 1&gt;, &lt;Video
 1&gt; usw. auf sie verweisen. Diese Bezeichnungen erscheinen neben dem
 Referenzbild bzw. -video.
+
+#### Einen Textprompt mit H3 Context-IR erweitern
+
+Im Workflow-Editor erstellt **MiniMax H3 Context-IR (API)** aus einer Szenenbeschreibung einen strukturierten H3-Prompt. Der Knoten sendet Text, Dauer und Seitenverhältnis an MiniMax. Die Verarbeitung wird dem eingerichteten Konto in Rechnung gestellt.
+
+Trage auf dem Invoke-Server den Schlüssel deiner Region in `api_keys.yaml` neben `invokeai.yaml` ein und starte Invoke neu. Der internationale Endpunkt ist standardmäßig `https://api.minimax.io`. Für einen Schlüssel aus Festlandchina verwende diese Einstellungen.
+
+```yaml
+external_minimax_api_key: "your-mainland-china-api-key"
+external_minimax_base_url: "https://api.minimax.cn"
+```
+
+Füge **MiniMax H3 Context-IR (API)** zum Workflow hinzu und gib Szene, Dauer (4–15 Sekunden) und Seitenverhältnis an. Verbinde **Value** mit dem Eingang **Prompt** von **Prompt - MiniMax H3** für die lokale Videogenerierung. Um den Text vorher zu bearbeiten, führe Context-IR in einem reinen Textworkflow aus und kopiere **Value** aus **Node Inspector → Outputs** in den lokalen H3-Prompt.
+
+![MiniMax H3 Context-IR mit Szenenbeschreibung, fünf Sekunden Dauer, Seitenverhältnis 16:9 und dem Ausgang Value.](../assets/minimax-h3-context-ir.png)
 
 #### Lizenz
 
