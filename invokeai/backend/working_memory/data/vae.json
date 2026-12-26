@@ -20,12 +20,26 @@
         "k_assembled_decode_fp16": 43,
         "b_assembled_decode_fp16": 287309824,
         "k_assembled_decode_fp32": 92,
-        "b_assembled_decode_fp32": 946864128
+        "b_assembled_decode_fp32": 946864128,
+        "k_tiled_decode_bf16": 14,
+        "b_tiled_decode_bf16": 8388608,
+        "k_tiled_encode_bf16": 15,
+        "b_tiled_encode_bf16": 26214400,
+        "k_assembled_decode_bf16": 92,
+        "b_assembled_decode_bf16": 946864128
       },
       "values_from": {
         "estimator": "vae.sd3",
         "version": 2
       },
+      "stand_ins": [
+        "k_tiled_decode_bf16",
+        "b_tiled_decode_bf16",
+        "k_tiled_encode_bf16",
+        "b_tiled_encode_bf16",
+        "k_assembled_decode_bf16",
+        "b_assembled_decode_bf16"
+      ],
       "unmeasured_floor": {
         "k_tiled_decode_fp16": 15,
         "b_tiled_decode_fp16": 858783744,
@@ -38,9 +52,15 @@
         "k_assembled_decode_fp16": 60,
         "b_assembled_decode_fp16": 1092616192,
         "k_assembled_decode_fp32": 92,
-        "b_assembled_decode_fp32": 1685061632
+        "b_assembled_decode_fp32": 1685061632,
+        "k_tiled_decode_bf16": 30,
+        "b_tiled_decode_bf16": 1062207488,
+        "k_tiled_encode_bf16": 29,
+        "b_tiled_encode_bf16": 532676608,
+        "k_assembled_decode_bf16": 92,
+        "b_assembled_decode_bf16": 1685061632
       },
-      "provenance": "Borrows the untiled lines of its dtypes from vae.sd3, so its untiled points bound them and join their fit: the SD1/SDXL VAE runs the same diffusers AutoencoderKL convolution stack. Carries its own tiled lines, `tiled_<operation>_<dtype>`: what a tiled SD1/SDXL operation needs above the untiled line at its tile, per image pixel and a base; and its decode's assembly lines, `assembled_decode_<dtype>`: what a tiled decode needs once it assembles the image from its tiles, per image pixel and a base that may be negative, reserved where that phase is the larger. Fitted lines are working_memory/fit.py's: fp16 and fp32 on the RTX 4090 (torch 2.13+cu130, Windows) tiled points of scripts/calibrate_vae_tiling_working_memory.py (2026-10-19: image sides 1024 to 12288 px with 512 and 1024 px tiles, 2048 to 12288 px with a 1536 px tile, and 2048 to 8192 px with 256 and 768 px tiles, the 256 px ones as lower bounds only), the tiled lines fitted on what they measured above the untiled demand these runs measured at their tile, and rated with the shipped untiled line there, the decode's together with its assembly line (`fit.two_phase_envelope`), each plus 5%. Where this entry prices a platform nothing is measured on (MPS, XPU, CPU, or another allocator on this backend), each tiled and assembly value is floored at its largest over the measured platforms."
+      "provenance": "Borrows the untiled lines of its dtypes from vae.sd3, so its untiled points bound them and join their fit: the SD1/SDXL VAE runs the same diffusers AutoencoderKL convolution stack. Carries its own tiled lines, `tiled_<operation>_<dtype>`: what a tiled SD1/SDXL operation needs above the untiled line at its tile, per image pixel and a base; and its decode's assembly lines, `assembled_decode_<dtype>`: what a tiled decode needs once it assembles the image from its tiles, per image pixel and a base that may be negative, reserved where that phase is the larger. Fitted lines are working_memory/fit.py's: fp16 and fp32 on the RTX 4090 (torch 2.13+cu130, Windows) tiled points of scripts/calibrate_vae_tiling_working_memory.py (2026-10-19: image sides 1024 to 12288 px with 512 and 1024 px tiles, 2048 to 12288 px with a 1536 px tile, and 2048 to 8192 px with 256 and 768 px tiles, the 256 px ones as lower bounds only), the tiled lines fitted on what they measured above the untiled demand these runs measured at their tile, and rated with the shipped untiled line there, the decode's together with its assembly line (`fit.two_phase_envelope`), each plus 5%. Where this entry prices a platform nothing is measured on (MPS, XPU, CPU, or another allocator on this backend), each tiled and assembly value is floored at its largest over the measured platforms. Its bf16 lines: the untiled ones are the lender's, measured on the SD3 VAE (the same convolution stack); the tiled and assembly lines are declared stand-ins, no SD bf16 point being measured: each value is the larger of the entry's fp16 and fp32 ones (and likewise each unmeasured floor)."
     },
     {
       "estimator": "vae.sd3",
@@ -227,13 +247,27 @@
         "k_assembled_decode_fp16": 38,
         "b_assembled_decode_fp16": 53477376,
         "k_assembled_decode_fp32": 72,
-        "b_assembled_decode_fp32": 147849216
+        "b_assembled_decode_fp32": 147849216,
+        "k_tiled_decode_bf16": 30,
+        "b_tiled_decode_bf16": 427819008,
+        "k_tiled_encode_bf16": 29,
+        "b_tiled_encode_bf16": 130023424,
+        "k_assembled_decode_bf16": 72,
+        "b_assembled_decode_bf16": 147849216
       },
       "values_from": {
         "estimator": "vae.sd3",
         "version": 2
       },
-      "provenance": "Borrows the untiled lines of its dtypes from vae.sd3, so its untiled points bound them and join their fit: the SD1/SDXL VAE runs the same diffusers AutoencoderKL convolution stack. Carries its own tiled lines, `tiled_<operation>_<dtype>`: what a tiled SD1/SDXL operation needs above the untiled line at its tile, per image pixel and a base; and its decode's assembly lines, `assembled_decode_<dtype>`: what a tiled decode needs once it assembles the image from its tiles, per image pixel and a base that may be negative, reserved where that phase is the larger. Fitted lines are working_memory/fit.py's: fp16 and fp32 on the RTX 4090 (torch 2.13+cu130, Windows, backend:cudaMallocAsync) tiled points of scripts/calibrate_vae_tiling_working_memory.py (2026-10-19: image sides 1024 to 12288 px with 512 and 1024 px tiles, 2048 to 12288 px with a 1536 px tile, and 2048 to 8192 px with 256 and 768 px tiles, the 256 px ones as lower bounds only), the tiled lines fitted on what they measured above the untiled demand these runs measured at their tile, and rated with the shipped untiled line there, the decode's together with its assembly line (`fit.two_phase_envelope`), each plus 5%."
+      "stand_ins": [
+        "k_tiled_decode_bf16",
+        "b_tiled_decode_bf16",
+        "k_tiled_encode_bf16",
+        "b_tiled_encode_bf16",
+        "k_assembled_decode_bf16",
+        "b_assembled_decode_bf16"
+      ],
+      "provenance": "Borrows the untiled lines of its dtypes from vae.sd3, so its untiled points bound them and join their fit: the SD1/SDXL VAE runs the same diffusers AutoencoderKL convolution stack. Carries its own tiled lines, `tiled_<operation>_<dtype>`: what a tiled SD1/SDXL operation needs above the untiled line at its tile, per image pixel and a base; and its decode's assembly lines, `assembled_decode_<dtype>`: what a tiled decode needs once it assembles the image from its tiles, per image pixel and a base that may be negative, reserved where that phase is the larger. Fitted lines are working_memory/fit.py's: fp16 and fp32 on the RTX 4090 (torch 2.13+cu130, Windows, backend:cudaMallocAsync) tiled points of scripts/calibrate_vae_tiling_working_memory.py (2026-10-19: image sides 1024 to 12288 px with 512 and 1024 px tiles, 2048 to 12288 px with a 1536 px tile, and 2048 to 8192 px with 256 and 768 px tiles, the 256 px ones as lower bounds only), the tiled lines fitted on what they measured above the untiled demand these runs measured at their tile, and rated with the shipped untiled line there, the decode's together with its assembly line (`fit.two_phase_envelope`), each plus 5%. Its bf16 lines: the untiled ones are the lender's, measured on the SD3 VAE (the same convolution stack); the tiled and assembly lines are declared stand-ins, no SD bf16 point being measured: each value is the larger of the entry's fp16 and fp32 ones (and likewise each unmeasured floor)."
     },
     {
       "estimator": "vae.sd3",
@@ -374,7 +408,13 @@
         "k_assembled_decode_fp16": 60,
         "b_assembled_decode_fp16": 1092616192,
         "k_assembled_decode_fp32": 92,
-        "b_assembled_decode_fp32": 1685061632
+        "b_assembled_decode_fp32": 1685061632,
+        "k_tiled_decode_bf16": 30,
+        "b_tiled_decode_bf16": 1062207488,
+        "k_tiled_encode_bf16": 29,
+        "b_tiled_encode_bf16": 532676608,
+        "k_assembled_decode_bf16": 92,
+        "b_assembled_decode_bf16": 1685061632
       },
       "values_from": {
         "estimator": "vae.sd3",
@@ -392,7 +432,13 @@
         "k_assembled_decode_fp16",
         "b_assembled_decode_fp16",
         "k_assembled_decode_fp32",
-        "b_assembled_decode_fp32"
+        "b_assembled_decode_fp32",
+        "k_tiled_decode_bf16",
+        "b_tiled_decode_bf16",
+        "k_tiled_encode_bf16",
+        "b_tiled_encode_bf16",
+        "k_assembled_decode_bf16",
+        "b_assembled_decode_bf16"
       ],
       "unmeasured_floor": {
         "k_tiled_decode_fp16": 15,
@@ -406,9 +452,15 @@
         "k_assembled_decode_fp16": 60,
         "b_assembled_decode_fp16": 1092616192,
         "k_assembled_decode_fp32": 92,
-        "b_assembled_decode_fp32": 1685061632
+        "b_assembled_decode_fp32": 1685061632,
+        "k_tiled_decode_bf16": 30,
+        "b_tiled_decode_bf16": 1062207488,
+        "k_tiled_encode_bf16": 29,
+        "b_tiled_encode_bf16": 532676608,
+        "k_assembled_decode_bf16": 92,
+        "b_assembled_decode_bf16": 1685061632
       },
-      "provenance": "Borrows the untiled lines of its dtypes from vae.sd3, so its untiled points bound them and join their fit: the SD1/SDXL VAE runs the same diffusers AutoencoderKL convolution stack. Carries its own tiled lines, `tiled_<operation>_<dtype>`: what a tiled SD1/SDXL operation needs above the untiled line at its tile, per image pixel and a base; and its decode's assembly lines, `assembled_decode_<dtype>`: what a tiled decode needs once it assembles the image from its tiles, per image pixel and a base that may be negative, reserved where that phase is the larger. Every OS but Windows, which has its own entry. No tiled point measures this platform: every tiled and assembly line is a stand-in at its unmeasured floor, the largest of each value over the measured platforms (RTX 4090 native and cudaMallocAsync, RX 9060 XT native and expandable segments on Windows), as the untiled stand-ins here take the conservative figure. The same floors apply where this entry prices a platform nothing is measured on."
+      "provenance": "Borrows the untiled lines of its dtypes from vae.sd3, so its untiled points bound them and join their fit: the SD1/SDXL VAE runs the same diffusers AutoencoderKL convolution stack. Carries its own tiled lines, `tiled_<operation>_<dtype>`: what a tiled SD1/SDXL operation needs above the untiled line at its tile, per image pixel and a base; and its decode's assembly lines, `assembled_decode_<dtype>`: what a tiled decode needs once it assembles the image from its tiles, per image pixel and a base that may be negative, reserved where that phase is the larger. Every OS but Windows, which has its own entry. No tiled point measures this platform: every tiled and assembly line is a stand-in at its unmeasured floor, the largest of each value over the measured platforms (RTX 4090 native and cudaMallocAsync, RX 9060 XT native and expandable segments on Windows), as the untiled stand-ins here take the conservative figure. The same floors apply where this entry prices a platform nothing is measured on. Its bf16 lines: the untiled ones are the lender's, measured on the SD3 VAE (the same convolution stack); the tiled and assembly lines are declared stand-ins, no SD bf16 point being measured: each value is the larger of the entry's fp16 and fp32 ones (and likewise each unmeasured floor)."
     },
     {
       "estimator": "vae.sd3",
@@ -656,12 +708,26 @@
         "k_assembled_decode_fp16": 60,
         "b_assembled_decode_fp16": 1092616192,
         "k_assembled_decode_fp32": 80,
-        "b_assembled_decode_fp32": 1470103552
+        "b_assembled_decode_fp32": 1470103552,
+        "k_tiled_decode_bf16": 0,
+        "b_tiled_decode_bf16": 1062207488,
+        "k_tiled_encode_bf16": 14,
+        "b_tiled_encode_bf16": 532676608,
+        "k_assembled_decode_bf16": 80,
+        "b_assembled_decode_bf16": 1470103552
       },
       "values_from": {
         "estimator": "vae.sd3",
         "version": 2
       },
+      "stand_ins": [
+        "k_tiled_decode_bf16",
+        "b_tiled_decode_bf16",
+        "k_tiled_encode_bf16",
+        "b_tiled_encode_bf16",
+        "k_assembled_decode_bf16",
+        "b_assembled_decode_bf16"
+      ],
       "unmeasured_floor": {
         "k_tiled_decode_fp16": 15,
         "b_tiled_decode_fp16": 858783744,
@@ -674,9 +740,15 @@
         "k_assembled_decode_fp16": 60,
         "b_assembled_decode_fp16": 1092616192,
         "k_assembled_decode_fp32": 92,
-        "b_assembled_decode_fp32": 1685061632
+        "b_assembled_decode_fp32": 1685061632,
+        "k_tiled_decode_bf16": 30,
+        "b_tiled_decode_bf16": 1062207488,
+        "k_tiled_encode_bf16": 29,
+        "b_tiled_encode_bf16": 532676608,
+        "k_assembled_decode_bf16": 92,
+        "b_assembled_decode_bf16": 1685061632
       },
-      "provenance": "Borrows the untiled lines of its dtypes from vae.sd3's Windows entry, so its untiled points bound them and join their fit: the SD1/SDXL VAE runs the same diffusers AutoencoderKL convolution stack. Carries its own tiled lines, `tiled_<operation>_<dtype>`: what a tiled SD1/SDXL operation needs above the untiled line at its tile, per image pixel and a base; and its decode's assembly lines, `assembled_decode_<dtype>`: what a tiled decode needs once it assembles the image from its tiles, per image pixel and a base that may be negative, reserved where that phase is the larger. Fitted lines are working_memory/fit.py's: fp16 and fp32 on the RX 9060 XT (gfx1200, torch 2.13+rocm10, Windows, expandable segments off) tiled points of scripts/calibrate_vae_tiling_working_memory.py (2026-10-19: image sides 1024 to 12288 px with 512 and 1024 px tiles, and 2048 to 8192 px with 256 and 768 px tiles, the 256 px ones as lower bounds only), the tiled lines fitted on what they measured above the untiled demand these runs measured at their tile, and rated with the shipped untiled line there, the decode's together with its assembly line (`fit.two_phase_envelope`), each plus 5%. Where this entry prices a platform nothing is measured on (MPS, XPU, CPU, or another allocator on this backend), each tiled and assembly value is floored at its largest over the measured platforms."
+      "provenance": "Borrows the untiled lines of its dtypes from vae.sd3's Windows entry, so its untiled points bound them and join their fit: the SD1/SDXL VAE runs the same diffusers AutoencoderKL convolution stack. Carries its own tiled lines, `tiled_<operation>_<dtype>`: what a tiled SD1/SDXL operation needs above the untiled line at its tile, per image pixel and a base; and its decode's assembly lines, `assembled_decode_<dtype>`: what a tiled decode needs once it assembles the image from its tiles, per image pixel and a base that may be negative, reserved where that phase is the larger. Fitted lines are working_memory/fit.py's: fp16 and fp32 on the RX 9060 XT (gfx1200, torch 2.13+rocm10, Windows, expandable segments off) tiled points of scripts/calibrate_vae_tiling_working_memory.py (2026-10-19: image sides 1024 to 12288 px with 512 and 1024 px tiles, and 2048 to 8192 px with 256 and 768 px tiles, the 256 px ones as lower bounds only), the tiled lines fitted on what they measured above the untiled demand these runs measured at their tile, and rated with the shipped untiled line there, the decode's together with its assembly line (`fit.two_phase_envelope`), each plus 5%. Where this entry prices a platform nothing is measured on (MPS, XPU, CPU, or another allocator on this backend), each tiled and assembly value is floored at its largest over the measured platforms. Its bf16 lines: the untiled ones are the lender's, measured on the SD3 VAE (the same convolution stack); the tiled and assembly lines are declared stand-ins, no SD bf16 point being measured: each value is the larger of the entry's fp16 and fp32 ones (and likewise each unmeasured floor)."
     },
     {
       "estimator": "vae.flux",
@@ -836,13 +908,27 @@
         "k_assembled_decode_fp16": 0,
         "b_assembled_decode_fp16": 0,
         "k_assembled_decode_fp32": 51,
-        "b_assembled_decode_fp32": 1685061632
+        "b_assembled_decode_fp32": 1685061632,
+        "k_tiled_decode_bf16": 20,
+        "b_tiled_decode_bf16": 112197632,
+        "k_tiled_encode_bf16": 15,
+        "b_tiled_encode_bf16": 115343360,
+        "k_assembled_decode_bf16": 51,
+        "b_assembled_decode_bf16": 1685061632
       },
       "values_from": {
         "estimator": "vae.sd3",
         "version": 2
       },
-      "provenance": "Borrows the untiled lines of its dtypes from vae.sd3's Windows entry, so its untiled points bound them and join their fit: the SD1/SDXL VAE runs the same diffusers AutoencoderKL convolution stack. Carries its own tiled lines, `tiled_<operation>_<dtype>`: what a tiled SD1/SDXL operation needs above the untiled line at its tile, per image pixel and a base; and its decode's assembly lines, `assembled_decode_<dtype>`: what a tiled decode needs once it assembles the image from its tiles, per image pixel and a base that may be negative, reserved where that phase is the larger. Fitted lines are working_memory/fit.py's: fp16 and fp32 on the RX 9060 XT (gfx1200, torch 2.13+rocm10, Windows, expandable segments) tiled points of scripts/calibrate_vae_tiling_working_memory.py (2026-10-19: image sides 1024 to 12288 px with 512 and 1024 px tiles, and 2048 to 8192 px with 256 and 768 px tiles, the 256 px ones as lower bounds only), the tiled lines fitted on what they measured above the untiled demand these runs measured at their tile, and rated with the shipped untiled line there, the decode's together with its assembly line (`fit.two_phase_envelope`), each plus 5%. Refitted on its points by scripts/working_memory/build_shipped.py."
+      "stand_ins": [
+        "k_tiled_decode_bf16",
+        "b_tiled_decode_bf16",
+        "k_tiled_encode_bf16",
+        "b_tiled_encode_bf16",
+        "k_assembled_decode_bf16",
+        "b_assembled_decode_bf16"
+      ],
+      "provenance": "Borrows the untiled lines of its dtypes from vae.sd3's Windows entry, so its untiled points bound them and join their fit: the SD1/SDXL VAE runs the same diffusers AutoencoderKL convolution stack. Carries its own tiled lines, `tiled_<operation>_<dtype>`: what a tiled SD1/SDXL operation needs above the untiled line at its tile, per image pixel and a base; and its decode's assembly lines, `assembled_decode_<dtype>`: what a tiled decode needs once it assembles the image from its tiles, per image pixel and a base that may be negative, reserved where that phase is the larger. Fitted lines are working_memory/fit.py's: fp16 and fp32 on the RX 9060 XT (gfx1200, torch 2.13+rocm10, Windows, expandable segments) tiled points of scripts/calibrate_vae_tiling_working_memory.py (2026-10-19: image sides 1024 to 12288 px with 512 and 1024 px tiles, and 2048 to 8192 px with 256 and 768 px tiles, the 256 px ones as lower bounds only), the tiled lines fitted on what they measured above the untiled demand these runs measured at their tile, and rated with the shipped untiled line there, the decode's together with its assembly line (`fit.two_phase_envelope`), each plus 5%. Refitted on its points by scripts/working_memory/build_shipped.py. Its bf16 lines: the untiled ones are the lender's, measured on the SD3 VAE (the same convolution stack); the tiled and assembly lines are declared stand-ins, no SD bf16 point being measured: each value is the larger of the entry's fp16 and fp32 ones (and likewise each unmeasured floor)."
     },
     {
       "estimator": "vae.sd3",

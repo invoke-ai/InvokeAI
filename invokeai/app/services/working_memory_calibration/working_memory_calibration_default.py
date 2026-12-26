@@ -78,6 +78,7 @@ from invokeai.app.services.working_memory_calibration.working_memory_calibration
     calibration_origin,
     calibration_run_id,
     graph_model_identifiers,
+    sd_decoders,
 )
 from invokeai.app.services.working_memory_calibration.working_memory_calibration_fits import (
     HeldBack,
@@ -99,6 +100,7 @@ from invokeai.app.services.working_memory_calibration.working_memory_calibration
 from invokeai.app.util.misc import uuid_string
 from invokeai.backend.model_manager.configs.factory import AnyModelConfig
 from invokeai.backend.util.devices import TorchDevice
+from invokeai.backend.util.sd_vae_precision import sd_vae_run_dtype
 from invokeai.backend.util.vae_working_memory import dtype_name, estimate_untiled_vae_decode
 from invokeai.backend.working_memory import fingerprint, user_fit
 from invokeai.backend.working_memory.counters import Backend, backend_for, driver_method, method_verified, read_counters
@@ -215,6 +217,7 @@ def _vae_dtypes(device: torch.device) -> VaeDtypes:
     return VaeDtypes(
         standalone_flux=dtype_name(TorchDevice.dtype_avoiding_float16(TorchDevice.choose_torch_dtype(device), device)),
         z_image_pipeline=dtype_name(TorchDevice.choose_bfloat16_safe_dtype(device)),
+        sd_decode_dtype=lambda vae_key: dtype_name(sd_vae_run_dtype("decode", False, device, vae_key)),
     )
 
 
@@ -936,6 +939,7 @@ class WorkingMemoryCalibrationService(WorkingMemoryCalibrationServiceBase):
             env_id=env.id,
             attempt_id=request.attempt_id,
             attempt_steps=request.attempt_steps,
+            planned_decode=request.planned_decode,
             soft=env.soft,
             model_identity=run_identity,
             graph_models=graph_models,
@@ -1189,6 +1193,20 @@ class WorkingMemoryCalibrationService(WorkingMemoryCalibrationServiceBase):
                 ),
             )
             return changed
+        if (stale := self._stale_planned_decode(run, queue_item, device)) is not None:
+            # The code makes the client stop the attempt and plan again, as for a changed model.
+            self._observe(
+                run_id,
+                queue_item.item_id,
+                ObservedItem(
+                    status="failed",
+                    error_message=stale,
+                    error_code=MODEL_CHANGED,
+                    retried_from_item_id=queue_item.retried_from_item_id,
+                    observed_at=_now(),
+                ),
+            )
+            return stale
         self._observe(
             run_id,
             queue_item.item_id,
@@ -1196,6 +1214,56 @@ class WorkingMemoryCalibrationService(WorkingMemoryCalibrationServiceBase):
                 status="in_progress", retried_from_item_id=queue_item.retried_from_item_id, observed_at=_now()
             ),
         )
+        return None
+
+    def _stale_planned_decode(
+        self, run: CalibrationRun, queue_item: SessionQueueItem, device: torch.device
+    ) -> Optional[str]:
+        """Why the SD decode nodes of the item's graph would not run on the GPU in the dtype their case was sized for, or
+        None.
+
+        A standalone VAE set to `cpu_only` since runs on the CPU, whose decode no window measures: its node's dtype
+        would be fp32 whatever the case asks, so both of its cases are refused.
+
+        A case is sized for the dtype its VAE decodes in when it is planned (`WorkingMemoryCalibrationPlannedDecode`).
+        What runs is read from the graph: each `l2i` node decodes in fp32 when it asks for it, else in what the plan's
+        own rule gives for the VAE that feeds it (`VaeDtypes.sd_decode_dtype`, which reads `sd_vae_run_dtype`). That
+        moves with the memo (a VAE caught overflowing in float16 since, which a calibration's own decode does too),
+        with `sd_vae_half_precision`, with the device, and with the VAE the graph decodes with (the default VAE may
+        have changed between the plan and the compiled graph). Queue items outlive a restart, so a run planned before
+        a switch to bfloat16 meets it here. A run that sent no `planned_decode`, which a client before it queued, has
+        no dtype to compare, and its graph is refused as stale: the budget it was sized for is not known."""
+        session = getattr(queue_item, "session", None)
+        decoders = sd_decoders(session.graph) if session is not None else []
+        planned = run.planned_decode
+        for decoder in decoders:
+            if decoder.fp32 is None or (decoder.vae_key is None and not decoder.fp32):
+                return (
+                    f"The graph's decode node {decoder.node_id} takes its precision or its VAE from a node or edge "
+                    "this calibration does not know, so the dtype it decodes in is not known. Plan the calibration "
+                    "again."
+                )
+            if decoder.vae_key is not None:
+                vae = self._services.model_manager.store.get_model(decoder.vae_key)
+                # The rule the loader reads: only a standalone VAE's config has `cpu_only`.
+                if getattr(vae, "cpu_only", None) is True:
+                    return (
+                        f"The graph's decode node {decoder.node_id} decodes with the VAE {decoder.vae_key}, which now "
+                        "runs on the CPU (cpu_only): a decode there measures no GPU memory. Plan the calibration again."
+                    )
+            current = "fp32" if decoder.fp32 else self._vae_dtypes_on(device).sd_decode_dtype(str(decoder.vae_key))
+            if planned is None:
+                return (
+                    f"This calibration was queued without the dtype its decode was sized for, and its graph decodes "
+                    f"in {current} (VAE {decoder.vae_key}). Plan the calibration again."
+                )
+            if current != planned.dtype:
+                return (
+                    f"This calibration sized its decode for {planned.dtype}, and its graph decodes with the VAE "
+                    f"{decoder.vae_key} in {current} (the default VAE changed, it overflowed in float16 since, or "
+                    "sd_vae_half_precision changed): its memory use differs from what the case was planned for. "
+                    "Plan the calibration again."
+                )
         return None
 
     def _model_changed_since(self, run: CalibrationRun, queue_item: SessionQueueItem) -> Optional[str]:

@@ -2,26 +2,40 @@
 
 SD1/SDXL, SD3, FLUX.1 and FLUX.2 share measured lines per operation, dtype and platform (convolution backend,
 allocator, and on MIOpen's native allocator the OS); CogView4 carries its own. The selection is invisible on whichever
-machine runs the suite -- on the RX 9060 XT an fp16 SDXL decode costs a third of a bf16 one, and the SD nodes run fp16
-whatever dtype the cached VAE holds -- so it is pinned here rather than left to the card.
+machine runs the suite -- on the RX 9060 XT an fp16 SDXL decode costs a third of a bf16 one, and the SD nodes run the
+dtype their estimate priced whatever dtype the cached VAE holds -- so it is pinned here rather than left to the card.
 """
 
+import copy
+import gc
 import itertools
 import logging
+import sys
+import weakref
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+import numpy as np
 import pytest
 import torch
 from diffusers.models.autoencoders.autoencoder_kl import AutoencoderKL
 from diffusers.models.autoencoders.autoencoder_kl_flux2 import AutoencoderKLFlux2
 from diffusers.models.autoencoders.autoencoder_tiny import AutoencoderTiny
+from PIL import Image
 
+from invokeai.app.invocations.sd.create_denoise_mask import CreateDenoiseMaskInvocation
+from invokeai.app.invocations.sd.create_gradient_mask import CreateGradientMaskInvocation
 from invokeai.app.invocations.vae.image_to_latents import ImageToLatentsInvocation
 from invokeai.app.invocations.vae.latents_to_image import LatentsToImageInvocation
+from invokeai.app.services.config.config_default import InvokeAIAppConfig
 from invokeai.backend.model_manager.load.load_base import LoadedModel
 from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCache
+from invokeai.backend.model_manager.taxonomy import ModelType, ModelVariantType
 from invokeai.backend.quantization.sdnq.sdnq_tensor import SDNQTensor
 from invokeai.backend.quantization.sdnq.utils import SDNQQuantizationType
+from invokeai.backend.util import sd_vae_precision
+from invokeai.backend.util.devices import TorchDevice
+from invokeai.backend.util.sd_vae_precision import Float16OverflowDuringCalibration, sd_vae_run_dtype
 from invokeai.backend.util.vae_tiling_scope import scoped_vae_tiling
 from invokeai.backend.util.vae_working_memory import (
     VAE_COGVIEW4_SPEC,
@@ -35,9 +49,9 @@ from invokeai.backend.util.vae_working_memory import (
     estimate_vae_working_memory_flux2,
     estimate_vae_working_memory_sd3,
     estimate_vae_working_memory_sd15_sdxl,
-    sd_vae_run_dtype,
 )
 from invokeai.backend.working_memory import platform as platform_module
+from invokeai.backend.working_memory import probe
 from invokeai.backend.working_memory.bounds import (
     bound_violation,
     evaluate_point,
@@ -120,10 +134,12 @@ LATENTS_1024 = torch.zeros(1, 16, 128, 128)
 @pytest.mark.parametrize(
     "spec, estimate, vae_dtype, run_dtype",
     [
-        # The SD nodes cast the VAE to fp16 for every GPU run that does not ask for fp32: bf16 never runs.
+        # The SD nodes price the dtype they cast the VAE to, whatever the cached VAE holds.
         pytest.param(
             VAE_SD_SPEC,
-            lambda device, vae: estimate_vae_working_memory_sd15_sdxl("decode", LATENTS_1024, vae, None, False, device),
+            lambda device, vae: estimate_vae_working_memory_sd15_sdxl(
+                "decode", LATENTS_1024, vae, None, torch.float16, device
+            ),
             torch.bfloat16,
             "fp16",
             id="sd",
@@ -175,7 +191,7 @@ def test_the_platforms_differ_where_the_measurements_do(on) -> None:
     prices."""
     decodes = {
         platform: estimate_vae_working_memory_sd15_sdxl(
-            "decode", LATENTS_1024, _vae(), None, False, on(platform)
+            "decode", LATENTS_1024, _vae(), None, torch.float16, on(platform)
         ).reservation_bytes
         for platform in MEASURED
     }
@@ -212,7 +228,7 @@ def test_the_sd_estimate_prices_the_dtype_the_node_casts_to_not_the_cached_one(
     on(Platform("cudnn", "native", "linux"))
     assert sd_vae_run_dtype(operation, fp32, device) == run_dtype
     image = LATENTS_1024[:, :4] if operation == "decode" else torch.zeros(1, 3, 1024, 1024)
-    result = estimate_vae_working_memory_sd15_sdxl(operation, image, _vae(dtype=vae_dtype), None, fp32, device)
+    result = estimate_vae_working_memory_sd15_sdxl(operation, image, _vae(dtype=vae_dtype), None, run_dtype, device)
     assert result.features["dtype"] == {torch.float16: "fp16", torch.float32: "fp32"}[run_dtype]
 
 
@@ -233,13 +249,13 @@ def cached_vae():
     memory is recorded."""
     caches: list[ModelCache] = []
 
-    def load(vae: AutoencoderKL, estimates: list) -> LoadedModel:
+    def load(vae: AutoencoderKL, estimates: list, keep_ram_copy: bool = True) -> LoadedModel:
         logger = MagicMock()
         logger.getEffectiveLevel.return_value = logging.INFO
         cache = ModelCache(
             execution_device_working_mem_gb=1.0,
             enable_partial_loading=True,
-            keep_ram_copy_of_weights=True,
+            keep_ram_copy_of_weights=keep_ram_copy,
             execution_device="cpu",
             storage_device="cpu",
             logger=logger,
@@ -338,10 +354,15 @@ def test_an_sd_upcast_reserves_what_the_cast_adds_to_the_weights(on, vae_dtype, 
     platform = Platform("cudnn", "native", "linux")
     device = on(platform)
     result = estimate_vae_working_memory_sd15_sdxl(
-        "decode", LATENTS_1024[:, :4], _vae(dtype=vae_dtype, numel=1000), None, fp32, device
+        "decode",
+        LATENTS_1024[:, :4],
+        _vae(dtype=vae_dtype, numel=1000),
+        None,
+        torch.float32 if fp32 else torch.float16,
+        device,
     )
-    run_dtype = "fp32" if fp32 else "fp16"
-    assert result.reservation_bytes == int(_line(VAE_SD_SPEC, platform, "decode", run_dtype, 1024 * 1024) + growth)
+    line = "fp32" if fp32 else "fp16"
+    assert result.reservation_bytes == int(_line(VAE_SD_SPEC, platform, "decode", line, 1024 * 1024) + growth)
 
 
 def _tiled_line(spec, platform: Platform, operation: str, dtype: str, pixels: int) -> float:
@@ -371,7 +392,9 @@ def _image(operation: str, height: int, width: int, channels: int) -> torch.Tens
 TILED = [
     pytest.param(
         VAE_SD_SPEC,
-        lambda op, image, vae, tile, device: estimate_vae_working_memory_sd15_sdxl(op, image, vae, tile, True, device),
+        lambda op, image, vae, tile, device: estimate_vae_working_memory_sd15_sdxl(
+            op, image, vae, tile, torch.float32, device
+        ),
         AutoencoderKL,
         4,
         "fp32",
@@ -380,7 +403,9 @@ TILED = [
     ),
     pytest.param(
         VAE_SD_SPEC,
-        lambda op, image, vae, tile, device: estimate_vae_working_memory_sd15_sdxl(op, image, vae, tile, False, device),
+        lambda op, image, vae, tile, device: estimate_vae_working_memory_sd15_sdxl(
+            op, image, vae, tile, torch.float16, device
+        ),
         AutoencoderKL,
         4,
         "fp16",
@@ -438,7 +463,9 @@ def test_the_4090_native_sd_fp32_decode_at_a_512px_tile_on_an_8192px_image_reser
     measured = 5307891712
     device = on(Platform("cudnn", "native", "windows"))
     vae = _vae(dtype=torch.float32)
-    result = estimate_vae_working_memory_sd15_sdxl("decode", _image("decode", 8192, 8192, 4), vae, 512, True, device)
+    result = estimate_vae_working_memory_sd15_sdxl(
+        "decode", _image("decode", 8192, 8192, 4), vae, 512, torch.float32, device
+    )
 
     assert result.features["dtype"] == "fp32"
     assert any(term.included and term.name == "assembled" for term in result.terms)
@@ -483,7 +510,7 @@ def test_an_sd_tile_field_of_0_or_below_takes_the_tile_the_vae_carries(on, field
     vae = _vae()
     vae.tile_sample_min_size = 1024
     result = estimate_vae_working_memory_sd15_sdxl(
-        "encode", _image("encode", 2048, 2048, 3), vae, field, False, on(Platform("cudnn", "native", "linux"))
+        "encode", _image("encode", 2048, 2048, 3), vae, field, torch.float16, on(Platform("cudnn", "native", "linux"))
     )
     assert result.features["tile"] == 1024
 
@@ -628,7 +655,7 @@ def test_a_tiled_tiny_autoencoder_is_priced_on_the_lines_without_a_score_matrix(
     platform = Platform("cudnn", "native", "linux")
     vae = _vae(AutoencoderTiny)
     result = estimate_vae_working_memory_sd15_sdxl(
-        "decode", _image("decode", side, side, 4), vae, 512, False, on(platform)
+        "decode", _image("decode", side, side, 4), vae, 512, torch.float16, on(platform)
     )
 
     assert result.features["vae_class"] == "AutoencoderTiny" and "score_matrix_bytes" not in result.features
@@ -758,7 +785,7 @@ FLOOR_ESTIMATES = [
     pytest.param(
         VAE_SD_SPEC,
         lambda operation, image, vae, device: estimate_vae_working_memory_sd15_sdxl(
-            operation, image, vae, 512, False, device
+            operation, image, vae, 512, torch.float16, device
         ),
         id="sd",
     ),
@@ -922,7 +949,7 @@ def test_the_sd_estimate_counts_the_buffers_of_the_tile_and_dtype_its_node_runs(
     vae.tile_sample_min_size = 512
     image = _image(operation, 2056, 3080, 4)
     result = estimate_vae_working_memory_sd15_sdxl(
-        operation, image, vae, field, fp32, on(Platform("cudnn", "native", "linux"))
+        operation, image, vae, field, torch.float32 if fp32 else torch.float16, on(Platform("cudnn", "native", "linux"))
     )
 
     assert result.features["tile"] == tile
@@ -1055,7 +1082,7 @@ def test_a_point_its_floor_over_reserves_breaks_its_upper_bound() -> None:
 ESTIMATES = [
     pytest.param(
         lambda operation, image, vae, tile, device: estimate_vae_working_memory_sd15_sdxl(
-            operation, image, vae, tile, False, device
+            operation, image, vae, tile, torch.float16, device
         ),
         16,
         id="sd",
@@ -1102,7 +1129,7 @@ def test_an_sd_field_above_0_is_priced_at_the_overlap_the_node_patches_not_the_v
     """The SD nodes patch the overlap to 0.25 along with the tile for a field above 0, so the VAE's own does not run."""
     device = on(Platform("cudnn", "native", "linux"))
     image = _image(operation, 2048, 2048, 4)
-    result = estimate_vae_working_memory_sd15_sdxl(operation, image, _vae_at_half_overlap(), 512, False, device)
+    result = estimate_vae_working_memory_sd15_sdxl(operation, image, _vae_at_half_overlap(), 512, torch.float16, device)
 
     assert result.features["tile"] == 512
 
@@ -1124,7 +1151,9 @@ def test_the_tiny_autoencoder_is_priced_whatever_overlap_it_tiles_at(on, operati
     device = on(Platform("cudnn", "native", "linux"))
     vae = _tiny_autoencoder()
     assert vae.tile_overlap_factor == 0.125
-    result = estimate_vae_working_memory_sd15_sdxl(operation, _image(operation, 2048, 2048, 4), vae, 0, False, device)
+    result = estimate_vae_working_memory_sd15_sdxl(
+        operation, _image(operation, 2048, 2048, 4), vae, 0, torch.float16, device
+    )
 
     assert result.features["tile"] == 512
 
@@ -1271,10 +1300,10 @@ def test_expandable_segments_off_windows_are_priced_as_the_native_allocator_ther
     """Measured on Windows only, where they are Invoke's ROCm default. On Linux they are a user override nobody
     measured: an SDXL fp16 decode there must not take the Windows 2.5 GiB at 1024px, nor go under the pre-dtype 7200 MiB."""
     linux = estimate_vae_working_memory_sd15_sdxl(
-        "decode", LATENTS_1024[:, :4], _vae(), None, False, on(Platform("miopen", "expandable", "linux"))
+        "decode", LATENTS_1024[:, :4], _vae(), None, torch.float16, on(Platform("miopen", "expandable", "linux"))
     )
     native = estimate_vae_working_memory_sd15_sdxl(
-        "decode", LATENTS_1024[:, :4], _vae(), None, False, on(Platform("miopen", "native", "linux"))
+        "decode", LATENTS_1024[:, :4], _vae(), None, torch.float16, on(Platform("miopen", "native", "linux"))
     )
     assert linux.reservation_bytes == native.reservation_bytes >= 3600 * 2 * 1024 * 1024
     assert "priced as conv_backend=miopen,allocator=native" in linux.source
@@ -1285,7 +1314,9 @@ def test_expandable_segments_off_windows_are_priced_as_the_native_allocator_ther
     [
         pytest.param(
             VAE_SD_SPEC,
-            lambda device, vae: estimate_vae_working_memory_sd15_sdxl("decode", LATENTS_1024, vae, None, False, device),
+            lambda device, vae: estimate_vae_working_memory_sd15_sdxl(
+                "decode", LATENTS_1024, vae, None, torch.float16, device
+            ),
             torch.float16,
             "fp16",
             id="sd",
@@ -1383,7 +1414,7 @@ def test_a_batch_reserves_its_samples_on_the_shipped_lines_and_a_single_sample_i
     [
         (
             lambda image, vae, tile, device: estimate_vae_working_memory_sd15_sdxl(
-                "decode", image, vae, tile, False, device
+                "decode", image, vae, tile, torch.float16, device
             ),
             AutoencoderKL,
         ),
@@ -1428,3 +1459,491 @@ def test_the_sd_decode_node_decodes_and_prices_only_the_first_sample_of_a_batch(
     assert [latents.shape[0] for latents in seen] == [1, 1]
     assert torch.equal(seen[0], seen[1])
     assert batch_estimate == single_estimate
+
+
+# --- half precision of the SD VAE nodes: the setting, the float16-unsafe memo and the fallback rerun -----------------
+
+
+@pytest.fixture
+def fresh_memo(monkeypatch):
+    """The float16-unsafe memo is process-wide: start every test with none and leave none behind. Returns the logger the
+    warning goes to."""
+    monkeypatch.setattr(sd_vae_precision, "_float16_unsafe", set())
+    logger = MagicMock()
+    monkeypatch.setattr(sd_vae_precision, "logger", logger)
+    return logger
+
+
+@pytest.fixture
+def half_precision(monkeypatch):
+    def set_setting(value: str) -> None:
+        monkeypatch.delenv("INVOKEAI_SD_VAE_HALF_PRECISION", raising=False)
+        config = InvokeAIAppConfig(sd_vae_half_precision=value)
+        monkeypatch.setattr(sd_vae_precision, "get_config", lambda: config)
+
+    return set_setting
+
+
+def _fallback_in(monkeypatch, dtype: torch.dtype) -> None:
+    """A GPU whose `TorchDevice.dtype_avoiding_float16` gives `dtype` (bf16, or fp32 without bfloat16); needs no GPU."""
+    monkeypatch.setattr(TorchDevice, "dtype_avoiding_float16", classmethod(lambda cls, _dtype, device: dtype))
+    monkeypatch.setattr(torch.cuda, "get_device_capability", lambda device: (8, 6))
+
+
+GPU = torch.device("cuda", 0)
+
+
+@pytest.mark.parametrize(
+    "setting, unsafe, operation, fp32, device, expected",
+    [
+        ("float16", False, "decode", False, GPU, torch.float16),
+        ("bfloat16", False, "decode", False, GPU, torch.bfloat16),
+        ("bfloat16", False, "encode", False, GPU, torch.bfloat16),
+        ("float16", True, "decode", False, GPU, torch.bfloat16),
+        ("float16", True, "encode", False, GPU, torch.bfloat16),
+        # The node's fp32 request is exact fp32, whatever the setting or the memo say.
+        ("bfloat16", True, "decode", True, GPU, torch.float32),
+        ("float16", True, "encode", True, GPU, torch.float32),
+        # The CPU runs fp32 instead of an emulated bf16.
+        ("bfloat16", False, "decode", False, torch.device("cpu"), torch.float32),
+        ("bfloat16", False, "encode", False, torch.device("cpu"), torch.float32),
+        ("float16", True, "encode", False, torch.device("cpu"), torch.float32),
+    ],
+)
+def test_the_sd_vae_run_dtype_follows_the_setting_the_memo_and_the_nodes_fp32_request(
+    fresh_memo, half_precision, monkeypatch, setting, unsafe, operation, fp32, device, expected
+) -> None:
+    _fallback_in(monkeypatch, torch.bfloat16)
+    half_precision(setting)
+    if unsafe:
+        sd_vae_precision._float16_unsafe.add("vae")
+
+    assert sd_vae_run_dtype(operation, fp32, device, "vae") == expected
+
+
+@pytest.mark.parametrize(
+    "device, expected",
+    [
+        (torch.device("cuda", 0), torch.bfloat16),
+        (torch.device("cuda", 1), torch.float32),
+        (torch.device("cpu"), torch.float32),
+    ],
+    ids=["ampere", "pre-ampere", "cpu"],
+)
+def test_the_fallback_is_bf16_only_where_the_gpu_has_it(monkeypatch, device, expected) -> None:
+    """`dtype_avoiding_float16` says bf16 on every CUDA device; a pre-Ampere GPU only emulates it. The check is per
+    device: cuda:0 is an Ampere card, cuda:1 a Turing one."""
+    _fallback_in(monkeypatch, torch.bfloat16)
+    capabilities = {0: (8, 6), 1: (7, 5)}
+    monkeypatch.setattr(torch.cuda, "get_device_capability", lambda device: capabilities[torch.device(device).index])
+
+    assert sd_vae_precision.float16_fallback_dtype(device) == expected
+
+
+def test_the_memo_is_per_vae_and_a_vae_without_a_key_has_none(fresh_memo, half_precision, monkeypatch) -> None:
+    _fallback_in(monkeypatch, torch.bfloat16)
+    half_precision("float16")
+    sd_vae_precision._float16_unsafe.add("overflowing")
+
+    assert sd_vae_run_dtype("decode", False, GPU, "overflowing") == torch.bfloat16
+    assert sd_vae_run_dtype("decode", False, GPU, "fine") == torch.float16
+    assert sd_vae_run_dtype("decode", False, GPU) == torch.float16
+
+
+@pytest.mark.parametrize("operation", ["decode", "encode"])
+@pytest.mark.parametrize("platform", MEASURED, ids=str)
+def test_a_bf16_sd_vae_is_priced_on_bf16_lines_the_estimate_labels_as_bf16(on, platform, operation) -> None:
+    """The untiled bf16 line is the measured one the SD entry borrows from the SD3 VAE, whatever the platform: not the
+    fp16 or fp32 line of the same size, which MIOpen's bf16 workspaces can exceed. The tiled add-ons are declared
+    stand-ins, never below either dtype's."""
+    device = on(platform)
+    values = shipped_coefficients(VAE_SD_SPEC, platform).values
+    image = _image(operation, 4096, 4096, 4)
+
+    untiled = estimate_vae_working_memory_sd15_sdxl(operation, image, _vae(), None, torch.bfloat16, device)
+    tiled = estimate_vae_working_memory_sd15_sdxl(operation, image, _vae(), 512, torch.bfloat16, device)
+
+    assert untiled.features["dtype"] == tiled.features["dtype"] == "bf16"
+    assert untiled.reservation_bytes == int(_line(VAE_SD_SPEC, platform, operation, "bf16", 4096 * 4096))
+    for line in ("tiled_decode", "tiled_encode", "assembled_decode"):
+        for part in "kb":
+            assert values[f"{part}_{line}_bf16"] == max(values[f"{part}_{line}_fp16"], values[f"{part}_{line}_fp32"])
+
+
+def test_the_estimate_prices_the_dtype_it_is_given_so_a_fp32_fallback_reserves_more_than_fp16(on) -> None:
+    device = on(MEASURED[0])
+    estimate = {
+        dtype: estimate_vae_working_memory_sd15_sdxl("decode", LATENTS_1024[:, :4], _vae(), None, dtype, device)
+        for dtype in (torch.float16, torch.float32)
+    }
+
+    assert (estimate[torch.float16].features["dtype"], estimate[torch.float32].features["dtype"]) == ("fp16", "fp32")
+    assert estimate[torch.float32].reservation_bytes > estimate[torch.float16].reservation_bytes
+
+
+def _overflowing_sd_vae() -> AutoencoderKL:
+    """A tiny VAE whose output exceeds float16's range but not float32's or bfloat16's."""
+    vae = _tiny_sd_vae().to(torch.bfloat16)
+    torch.manual_seed(0)
+    with torch.no_grad():
+        for conv in (vae.decoder.conv_out, vae.encoder.conv_out):
+            conv.weight.mul_(1e6)
+    return vae
+
+
+def _key(vae_info: LoadedModel, key: str = "vae-key", type=ModelType.VAE) -> LoadedModel:
+    vae_info.config = SimpleNamespace(key=key, name="Overflowing VAE", type=type)
+    return vae_info
+
+
+def _spy(vae: AutoencoderKL, method: str) -> list[tuple[torch.dtype, bool]]:
+    """For each call of the VAE's `method`: the dtype the VAE held, and whether its raw output was finite."""
+    seen: list[tuple[torch.dtype, bool]] = []
+    real = getattr(vae, method)
+
+    def record(*args, **kwargs):
+        dtype = next(vae.parameters()).dtype
+        result = real(*args, **kwargs)
+        output = result[0] if method == "decode" else result.latent_dist.mode()
+        seen.append((dtype, bool(torch.isfinite(output).all())))
+        return result
+
+    setattr(vae, method, record)
+    return seen
+
+
+def _encode(vae_info: LoadedModel, fp32: bool = False) -> torch.Tensor:
+    return ImageToLatentsInvocation.vae_encode(vae_info, fp32, False, torch.rand(1, 3, 16, 16))
+
+
+def test_an_encode_that_overflows_in_fp16_reruns_in_the_fallback_and_remembers_the_vae(cached_vae, fresh_memo) -> None:
+    vae, estimates = _overflowing_sd_vae(), []
+    encoded_in = _spy(vae, "encode")
+
+    latents = _encode(_key(cached_vae(vae, estimates)))
+
+    assert encoded_in == [(torch.float16, False), (torch.float32, True)]
+    assert [estimate.features["dtype"] for estimate in estimates] == ["fp16", "fp32"]
+    assert torch.isfinite(latents).all()
+    assert latents.dtype == torch.bfloat16
+    assert sd_vae_precision._float16_unsafe == {"vae-key"}
+    fresh_memo.warning.assert_called_once()
+    assert "The VAE 'Overflowing VAE'" in fresh_memo.warning.call_args.args[0]
+    assert "sd_vae_half_precision" in fresh_memo.warning.call_args.args[0]
+
+
+def test_the_warning_for_a_main_models_vae_names_the_main_model(cached_vae, fresh_memo) -> None:
+    _encode(_key(cached_vae(_overflowing_sd_vae(), []), type=ModelType.Main))
+
+    assert "The VAE of 'Overflowing VAE'" in fresh_memo.warning.call_args.args[0]
+
+
+def test_a_memoized_vae_starts_in_the_fallback_without_another_warning(cached_vae, fresh_memo) -> None:
+    vae, estimates = _overflowing_sd_vae(), []
+    encoded_in = _spy(vae, "encode")
+    vae_info = _key(cached_vae(vae, estimates))
+
+    _encode(vae_info)
+    encoded_in.clear()
+    _encode(vae_info)
+
+    assert encoded_in == [(torch.float32, True)]
+    fresh_memo.warning.assert_called_once()
+
+
+def test_an_encode_that_stays_finite_in_fp16_never_reruns(cached_vae, fresh_memo) -> None:
+    vae, estimates = _tiny_sd_vae().to(torch.bfloat16), []
+    encoded_in = _spy(vae, "encode")
+
+    latents = _encode(_key(cached_vae(vae, estimates)))
+
+    assert encoded_in == [(torch.float16, True)]
+    assert torch.isfinite(latents).all()
+    assert not sd_vae_precision._float16_unsafe
+    fresh_memo.warning.assert_not_called()
+
+
+def test_an_fp32_encode_of_an_overflowing_vae_is_left_alone(cached_vae, fresh_memo) -> None:
+    """The node's fp32 input is exact fp32: no check, no rerun, no memo."""
+    vae, estimates = _overflowing_sd_vae(), []
+    encoded_in = _spy(vae, "encode")
+
+    _encode(_key(cached_vae(vae, estimates)), fp32=True)
+
+    assert encoded_in == [(torch.float32, True)]
+    assert not sd_vae_precision._float16_unsafe
+    fresh_memo.warning.assert_not_called()
+
+
+def test_a_vae_without_a_config_key_reruns_but_has_no_memo(cached_vae, fresh_memo) -> None:
+    vae, estimates = _overflowing_sd_vae(), []
+    encoded_in = _spy(vae, "encode")
+
+    latents = _encode(cached_vae(vae, estimates))
+
+    assert encoded_in == [(torch.float16, False), (torch.float32, True)]
+    assert torch.isfinite(latents).all()
+    assert not sd_vae_precision._float16_unsafe
+    assert "not remembered" in fresh_memo.warning.call_args.args[0]
+
+
+def test_the_rerun_starts_after_the_failed_attempt_is_unwound(cached_vae, fresh_memo) -> None:
+    """A rerun inside the `except` block would keep the failed attempt's frames, and their GPU tensors, alive, and chain
+    its own error to the overflow."""
+    vae = _overflowing_sd_vae()
+    real = vae.encode
+    states: list[tuple[object, object]] = []
+
+    def encode(*args, **kwargs):
+        states.append(sys.exc_info()[:2])
+        return real(*args, **kwargs)
+
+    vae.encode = encode
+
+    _encode(_key(cached_vae(vae, [])))
+
+    assert states == [(None, None), (None, None)]
+
+
+def _decode(
+    vae_info: LoadedModel | list[LoadedModel], fp32: bool = False, latents: torch.Tensor | None = None
+) -> MagicMock:
+    """Run `l2i` on a loaded VAE and return the context, whose `images.save` got the image. A list gives the VAE each
+    `context.models.load` returns, in turn."""
+    context = MagicMock()
+    context.tensors.load.return_value = torch.randn(1, 4, 8, 8) if latents is None else latents
+    context.config.get.return_value.force_tiled_decode = False
+    if isinstance(vae_info, list):
+        context.models.load.side_effect = list(vae_info)
+    else:
+        context.models.load.return_value = vae_info
+    context.images.save.return_value = MagicMock(image_name="x.png", width=8, height=8)
+    node = LatentsToImageInvocation.model_construct(
+        latents=MagicMock(latents_name="x"), vae=MagicMock(seamless_axes=[]), tiled=False, tile_size=0, fp32=fp32
+    )
+    node.invoke(context)
+    return context
+
+
+@pytest.fixture
+def gpu_decode_policy(monkeypatch):
+    """A CPU decode always runs fp32, so it never shows the fp16 path. Let the dtype policy see a GPU without bfloat16
+    (the fallback is fp32), and leave the VAE, the convolutions and the cache to run on the CPU."""
+    real = sd_vae_run_dtype
+    monkeypatch.setattr(
+        sd_vae_precision, "sd_vae_run_dtype", lambda op, fp32, device, key=None: real(op, fp32, GPU, key)
+    )
+    monkeypatch.setattr(sd_vae_precision, "float16_fallback_dtype", lambda device: torch.float32)
+
+
+def test_a_decode_that_overflows_in_fp16_reruns_in_the_fallback_and_prices_it(
+    cached_vae, fresh_memo, gpu_decode_policy
+) -> None:
+    vae, estimates = _overflowing_sd_vae(), []
+    decoded_in = _spy(vae, "decode")
+
+    context = _decode(_key(cached_vae(vae, estimates)))
+
+    assert decoded_in == [(torch.float16, False), (torch.float32, True)]
+    assert [estimate.features["dtype"] for estimate in estimates] == ["fp16", "fp32"]
+    context.images.save.assert_called_once()
+    assert sd_vae_precision._float16_unsafe == {"vae-key"}
+    fresh_memo.warning.assert_called_once()
+
+
+def test_a_memoized_vae_decodes_in_the_fallback_at_once(cached_vae, fresh_memo, gpu_decode_policy) -> None:
+    vae, estimates = _overflowing_sd_vae(), []
+    decoded_in = _spy(vae, "decode")
+    vae_info = _key(cached_vae(vae, estimates))
+
+    _decode(vae_info)
+    decoded_in.clear()
+    _decode(vae_info)
+
+    assert decoded_in == [(torch.float32, True)]
+    fresh_memo.warning.assert_called_once()
+
+
+def test_an_fp32_decode_of_an_overflowing_vae_is_left_alone(cached_vae, fresh_memo, gpu_decode_policy) -> None:
+    vae, estimates = _overflowing_sd_vae(), []
+    decoded_in = _spy(vae, "decode")
+
+    _decode(_key(cached_vae(vae, estimates)), fp32=True)
+
+    assert decoded_in == [(torch.float32, True)]
+    assert not sd_vae_precision._float16_unsafe
+    fresh_memo.warning.assert_not_called()
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf")])
+def test_non_finite_input_latents_neither_rerun_nor_blame_the_vae(
+    cached_vae, fresh_memo, gpu_decode_policy, bad
+) -> None:
+    """A NaN from the denoise gives a black image in any dtype: the VAE is not at fault, so it is not remembered as
+    overflowing, nothing is rerun, and the warning names the latents."""
+    vae, estimates = _tiny_sd_vae().to(torch.bfloat16), []
+    decoded_in = _spy(vae, "decode")
+    latents = torch.randn(1, 4, 8, 8)
+    latents[0, 0, 0, 0] = bad
+    context = _decode(_key(cached_vae(vae, estimates)), latents=latents)
+
+    assert decoded_in == [(torch.float16, False)]
+    assert not sd_vae_precision._float16_unsafe
+    fresh_memo.warning.assert_not_called()
+    assert "latents" in context.logger.warning.call_args.args[0]
+
+
+def test_an_fp16_overflow_inside_a_calibration_scope_is_not_rerun_but_remembered(cached_vae, fresh_memo) -> None:
+    """A calibration case is sized for the dtype it starts in, and the fallback can need far more memory: no rerun, no
+    measurement of one. The VAE is remembered, so the next plan sizes it in the fallback."""
+    vae, estimates = _overflowing_sd_vae(), []
+    encoded_in = _spy(vae, "encode")
+
+    with probe.calibration_scope(run_id="run", queue_item_id=1, node_id="i2l", node_type="i2l"):
+        with pytest.raises(Float16OverflowDuringCalibration, match="Plan the calibration again"):
+            _encode(_key(cached_vae(vae, estimates)))
+
+    assert encoded_in == [(torch.float16, False)]
+    assert [estimate.features["dtype"] for estimate in estimates] == ["fp16"]
+    assert sd_vae_precision._float16_unsafe == {"vae-key"}
+
+
+def test_the_rerun_loads_the_vae_afresh_when_its_first_attempt_dropped_it_from_the_cache(
+    cached_vae, fresh_memo
+) -> None:
+    """Without a RAM copy, the fp16 attempt on an fp32-cached VAE leaves rounded weights, and the cache drops the model
+    at its unlock. The rerun must not reuse that model: it reloads the VAE, and runs on the original weights."""
+    original = _overflowing_sd_vae().float()
+    reference = {name: weight.clone() for name, weight in original.state_dict().items()}
+    stale, estimates = copy.deepcopy(original), []
+    reloaded = copy.deepcopy(original)
+    seen_by_the_rerun: list[bool] = []
+    encode = reloaded.encode
+
+    def spy(*args, **kwargs):
+        seen_by_the_rerun.append(all(torch.equal(w, reference[n]) for n, w in reloaded.state_dict().items()))
+        return encode(*args, **kwargs)
+
+    reloaded.encode = spy
+    loads = iter([stale, reloaded])
+
+    latents = ImageToLatentsInvocation.vae_encode_from(
+        lambda: _key(cached_vae(next(loads), estimates, keep_ram_copy=False)), False, False, torch.rand(1, 3, 16, 16)
+    )
+
+    assert seen_by_the_rerun == [True]
+    assert torch.isfinite(latents).all()
+
+
+def test_the_first_attempts_model_is_released_before_the_rerun_loads_the_vae_again(fresh_memo) -> None:
+    """On a discrete GPU the dropped record's copy stays in VRAM, uncounted, while its model is referenced: the rerun's
+    load must find the first attempt's model gone."""
+
+    class Loaded:
+        config = SimpleNamespace(key="vae-key", name="VAE", type=ModelType.VAE)
+        compute_device = torch.device("cpu")
+
+    first_models: list[weakref.ref] = []
+    alive_at_load: list[bool] = []
+
+    def load() -> Loaded:
+        gc.collect()
+        alive_at_load.append(bool(first_models) and first_models[0]() is not None)
+        model = Loaded()
+        first_models.append(weakref.ref(model))
+        return model
+
+    def attempt(vae_info, run_dtype: torch.dtype) -> str:
+        if run_dtype == torch.float16:
+            raise sd_vae_precision.Float16Overflow
+        return "rerun"
+
+    result = sd_vae_precision.run_with_float16_fallback(load, "encode", False, attempt)  # type: ignore[arg-type]
+
+    assert result == "rerun"
+
+    assert len(alive_at_load) == 2 and alive_at_load[1] is False
+
+
+def test_l2i_loads_the_vae_again_for_the_rerun(cached_vae, fresh_memo, gpu_decode_policy) -> None:
+    first = _key(cached_vae(_overflowing_sd_vae(), []))
+    second = _key(cached_vae(_overflowing_sd_vae(), []))
+
+    context = _decode([first, second])
+
+    assert context.models.load.call_count == 2
+    context.images.save.assert_called_once()
+
+
+def test_i2l_loads_the_vae_again_for_the_rerun(cached_vae, fresh_memo) -> None:
+    first = _key(cached_vae(_overflowing_sd_vae(), []))
+    second = _key(cached_vae(_overflowing_sd_vae(), []))
+    context = MagicMock()
+    context.images.get_pil.return_value = Image.new("RGB", (16, 16))
+    context.config.get.return_value.force_tiled_decode = False
+    context.models.load.side_effect = [first, second]
+    context.tensors.save.return_value = "latents"
+    node = ImageToLatentsInvocation.model_construct(
+        image=MagicMock(image_name="x"),
+        vae=MagicMock(),
+        tiled=False,
+        tile_size=0,
+        fp32=False,
+        color_compensation="None",
+    )
+
+    node.invoke(context)
+
+    assert context.models.load.call_count == 2
+
+
+def _mask_context(first: LoadedModel, second: LoadedModel) -> MagicMock:
+    """A context for the mask nodes: white images, and the two loads of an SD VAE whose fp16 encode overflows."""
+    context = MagicMock()
+    noise = np.random.default_rng(0).integers(0, 255, (64, 64, 3), dtype=np.uint8)
+
+    def get_pil(name: str, mode: str | None = None) -> Image.Image:
+        # A white mask over an image with content: a flat image encodes to zeros, which cannot overflow.
+        image = Image.new("RGB", (64, 64), (255, 255, 255)) if name == "mask" else Image.fromarray(noise)
+        return image.convert(mode) if mode else image
+
+    context.images.get_pil.side_effect = get_pil
+    context.images.save.return_value = MagicMock(image_name="expanded.png")
+    context.models.load.side_effect = [first, second]
+    context.tensors.save.return_value = "tensor"
+    return context
+
+
+def test_create_denoise_mask_loads_the_vae_again_for_the_rerun(cached_vae, fresh_memo) -> None:
+    context = _mask_context(_key(cached_vae(_overflowing_sd_vae(), [])), _key(cached_vae(_overflowing_sd_vae(), [])))
+    node = CreateDenoiseMaskInvocation.model_construct(
+        vae=MagicMock(),
+        image=MagicMock(image_name="image"),
+        mask=MagicMock(image_name="mask"),
+        tiled=False,
+        fp32=False,
+    )
+
+    node.invoke(context)
+
+    assert context.models.load.call_count == 2
+
+
+def test_create_gradient_mask_loads_the_vae_again_for_the_rerun(cached_vae, fresh_memo) -> None:
+    context = _mask_context(_key(cached_vae(_overflowing_sd_vae(), [])), _key(cached_vae(_overflowing_sd_vae(), [])))
+    context.models.get_config.return_value = SimpleNamespace(type=ModelType.Main, variant=ModelVariantType.Inpaint)
+    node = CreateGradientMaskInvocation.model_construct(
+        mask=MagicMock(image_name="mask"),
+        edge_radius=0,
+        coherence_mode="Gaussian Blur",
+        minimum_denoise=0.0,
+        image=MagicMock(image_name="image"),
+        unet=MagicMock(),
+        vae=MagicMock(),
+        tiled=False,
+        fp32=False,
+    )
+
+    node.invoke(context)
+
+    assert context.models.load.call_count == 2

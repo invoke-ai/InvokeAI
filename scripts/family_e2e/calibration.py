@@ -30,6 +30,10 @@ from scripts.family_e2e.server import SCRATCH_PATHS
 CALIBRATION_DIR = "calibration"
 STATUS_PATH = "/api/v2/models/working_memory/status"
 EXPORT_PATH = "/api/v2/models/working_memory/export"
+PLAN_PATH = "/api/v2/models/i/{key}/working_memory/plan"
+RUNTIME_CONFIG_PATH = "/api/v1/app/runtime_config"
+# The nodes an SD1/SDXL VAE comes from, with the field that names its model; `seamless` passes it on.
+VAE_SOURCES = {"vae_loader": "vae_model", "main_model_loader": "model", "sdxl_model_loader": "model"}
 # The store's directory under the root's db_dir (invokeai/app/api/dependencies.py) and its file names
 # (working_memory_calibration_store.py). Copied, not imported: the tool must not import invokeai, which imports torch.
 STORE_DIR = "working_memory"
@@ -56,13 +60,69 @@ def check_available(client: InvokeClient) -> None:
         raise CalibrationError(f"the server cannot calibrate: {status.get('unavailable_reason')}")
 
 
+Plans = dict[str, dict[str, Any]]
+"""The calibration plan of each model asked for one, by model key. It holds what the server's VAEs decoded in then: drop a
+model's plan once one of its items did not complete, since its VAE may have overflowed in float16."""
+
+
+def _half_dtype(client: InvokeClient, model_key: str, vae_key: str, plans: Plans) -> str:
+    """The dtype the VAE `vae_key` decodes in when the node does not ask for fp32.
+
+    From the model's calibration plan, which names what the server runs (the setting, a VAE that overflowed in float16,
+    a device without bf16). The plan names only the model's own or default VAE, and nothing when it is unsupported: then
+    the server's `sd_vae_half_precision` alone decides here.
+    """
+    if (plan := plans.get(model_key)) is None:
+        plan = plans[model_key] = client.get(PLAN_PATH.format(key=quote(model_key, safe="")))
+    measured = {
+        decode["dtype"]
+        for case in plan["cases"]
+        if (decode := case.get("planned_decode")) and decode["vae_key"] == vae_key
+    }
+    if measured:
+        # With the dtypes no case measures (`decode_<dtype>: ...`), every dtype the VAE decodes in: fp32 alone where the
+        # half precision is fp32 itself.
+        dtypes = measured | {note.split(":")[0].removeprefix("decode_") for note in plan["not_covered"]}
+        return next((dtype for dtype in ("bf16", "fp16") if dtype in dtypes), "fp32")
+    setting = client.get(RUNTIME_CONFIG_PATH)["config"]["sd_vae_half_precision"]
+    return "bf16" if setting == "bfloat16" else "fp16"
+
+
+def planned_decode(client: InvokeClient, model_key: str, graph: dict[str, Any], plans: Plans) -> dict[str, str] | None:
+    """The `planned_decode` of a graph with an SD1/SDXL decode node (`l2i`): the VAE that feeds it and the dtype it
+    decodes in. The server refuses such a run without it, and once its VAE would decode in another dtype.
+
+    None for a graph without an `l2i`, or whose VAE comes from a node this does not know: the server says why it
+    refuses.
+    """
+    nodes = graph["nodes"]
+    sources = {
+        edge["destination"]["node_id"]: edge["source"]["node_id"]
+        for edge in graph["edges"]
+        if edge["destination"]["field"] == "vae"
+    }
+    for node_id, node in nodes.items():
+        if node["type"] != "l2i":
+            continue
+        source = sources.get(node_id)
+        while source is not None and nodes[source]["type"] == "seamless":
+            source = sources.get(source)
+        if source is None or (field := VAE_SOURCES.get(nodes[source]["type"])) is None:
+            return None
+        vae_key = nodes[source][field]["key"]
+        dtype = "fp32" if node.get("fp32") else _half_dtype(client, model_key, vae_key, plans)
+        return {"vae_key": vae_key, "dtype": dtype}
+    return None
+
+
 def submit(
-    client: InvokeClient, model_key: str, batch: dict[str, Any], models: Iterable[ModelIdentity]
+    client: InvokeClient, model_key: str, batch: dict[str, Any], models: Iterable[ModelIdentity], plans: Plans
 ) -> tuple[int, CalibrationSubmission]:
     """Starts a calibration run of the batch's graph and data; returns its one queue item and the run.
 
     `models` are the graph's models as the configs it was compiled from have them (`RunInfo.case_models`): the server
     refuses the run when a model's record differs from that now, so the graph measures what was compiled.
+    `plans` holds the server's plans asked for so far (`Plans`); pass one mapping per server lifetime.
     A refusal raises `CaseRefused` for a `CASE_REFUSALS` status and CalibrationError for any other error response.
     Each server lifetime has a fresh queue and store and the tool submits each attempt once, so it sends no retry key.
     """
@@ -80,6 +140,8 @@ def submit(
     if batch.get("data"):
         body["data"] = batch["data"]
     try:
+        if decode := planned_decode(client, model_key, batch["graph"], plans):
+            body["planned_decode"] = decode
         created = client.post(f"/api/v2/models/i/{quote(model_key, safe='')}/working_memory/calibrate", body)
     except ApiError as e:
         refused = CaseRefused if e.status_code in CASE_REFUSALS else CalibrationError

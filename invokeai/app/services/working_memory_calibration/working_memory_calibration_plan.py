@@ -7,7 +7,7 @@ pipeline and ends in an untiled decode; image-to-image would add an encode, whic
 """
 
 import math
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from functools import partial
 from typing import Any, Final, Optional
@@ -18,6 +18,7 @@ from invokeai.app.services.working_memory_calibration.working_memory_calibration
     WorkingMemoryCalibrationCase,
     WorkingMemoryCalibrationDeviceClassRef,
     WorkingMemoryCalibrationPlan,
+    WorkingMemoryCalibrationPlannedDecode,
     WorkingMemoryCalibrationRepetitions,
     WorkingMemoryCalibrationSharedModel,
 )
@@ -67,6 +68,11 @@ class VaeDtypes:
     (`TorchDevice.dtype_avoiding_float16`). A configured fp32 stays fp32."""
     z_image_pipeline: str
     """The VAE of a Z-Image Diffusers or SDNQ pipeline: `TorchDevice.choose_bfloat16_safe_dtype`."""
+    sd_decode_dtype: Callable[[str], str]
+    """The dtype an SD1/SDXL decode of the VAE with this model-config key runs in when its node is not asked for fp32,
+    named as the lines are: `sd_vae_precision.sd_vae_run_dtype`, the rule the node, its estimate and the service's
+    admission use (the server's `sd_vae_half_precision`, the float16-unsafe memo, the device). The node's "fp16" case
+    runs in it, so the plan names and sizes it so."""
 
 
 FLUX_PIPELINE_VAE_DTYPE: Final = "bf16"
@@ -130,8 +136,8 @@ VAE_SLOT_BASES: Final = frozenset(
     {BaseModelType.Flux, BaseModelType.Flux2, BaseModelType.StableDiffusion3, BaseModelType.ZImage}
 )
 """Bases whose Generate widget has a `vae` component slot. The SD bases pick a VAE through a setting a case cannot
-override, and CogView4 has none: their standalone VAEs are calibrated through a main model's own VAE, which prices on
-the same lines."""
+override, and CogView4 has none: their standalone VAEs are calibrated through a main model's own VAE, which may decode
+in another dtype than the target's."""
 
 NOT_TEXT_TO_IMAGE_VARIANTS: Final = frozenset(
     {ModelVariantType.Inpaint.value, ModelVariantType.Depth.value, FluxVariantType.DevFill.value}
@@ -408,13 +414,33 @@ def own_vae_dtype(pipeline: ModelConfig, vae: VaeDtypes) -> str:
     return vae.z_image_pipeline if pipeline.base == BaseModelType.ZImage else FLUX_PIPELINE_VAE_DTYPE
 
 
-def decode_dtypes(model: ModelConfig, precision: str, vae: VaeDtypes, models: Sequence[ModelConfig]) -> tuple[str, ...]:
+def decoding_vae_key(model: ModelConfig, models: Sequence[ModelConfig]) -> str:
+    """The key of the VAE an SD1/SDXL decode of `model` loads, which the float16-unsafe memo is keyed by: a main model's
+    default VAE (`default_vae`) or its own, and a standalone VAE itself. SD cases pick no VAE (`VAE_SLOT_BASES`), so a
+    case of an SD VAE target decodes with its main model's VAE, not the target: the plan asks about that main model."""
+    return model.key if _is_vae(model) else (default_vae(model, models) or model).key
+
+
+def decode_dtypes(
+    model: ModelConfig,
+    precision: str,
+    vae: VaeDtypes,
+    models: Sequence[ModelConfig],
+    vae_key: Optional[str] = None,
+) -> tuple[str, ...]:
     """The dtypes the decode of `model` (a main model or a VAE of a covered base, among the installed `models`) runs
     in: fixed per base, the `precision` setting for SD3, else the dtype the VAE that decodes loads in, a standalone one
     or a pipeline's own (`vae_source`)."""
     lines = DECODE_LINES[model.base]
     if lines.dtypes:
-        return lines.dtypes
+        # The node's fp16 case runs in the half precision of the VAE that decodes, which a flagged VAE takes from the
+        # fallback. Without bf16 the half precision is fp32 too: one case, not two with one id.
+        half = "fp16"
+        if lines.precision_setting:
+            half = vae.sd_decode_dtype(vae_key if vae_key is not None else decoding_vae_key(model, models))
+        return tuple(
+            dict.fromkeys(half if lines.precision_setting and dtype == "fp16" else dtype for dtype in lines.dtypes)
+        )
     if model.base == BaseModelType.StableDiffusion3:
         return (sd3_dtype(precision),)
     source = vae_source(model, models)
@@ -525,6 +551,13 @@ def estimated_seconds(cases: Sequence[WorkingMemoryCalibrationCase]) -> int:
     return math.ceil(seconds)
 
 
+def _carrier(model: ModelConfig, platform: Platform, specs: Mapping[str, EstimatorSpec]) -> Optional[EntryKey]:
+    """The shipped entry that carries the values a model's decode prices with on `platform`."""
+    estimator = DECODE_LINES[model.base].estimator
+    spec = specs.get(estimator)
+    return user_fit.carrier_key(estimator, spec.version, platform) if spec is not None else None
+
+
 def _lines(
     model: ModelConfig,
     precision: str,
@@ -534,9 +567,7 @@ def _lines(
     specs: Mapping[str, EstimatorSpec],
 ) -> set[tuple[EntryKey, str]]:
     """The lines a model's decode prices with on `platform`."""
-    estimator = DECODE_LINES[model.base].estimator
-    spec = specs.get(estimator)
-    carrier = user_fit.carrier_key(estimator, spec.version, platform) if spec is not None else None
+    carrier = _carrier(model, platform, specs)
     if carrier is None:
         return set()
     return {(carrier, f"decode_{dtype}") for dtype in decode_dtypes(model, precision, vae, models)}
@@ -544,16 +575,19 @@ def _lines(
 
 def shared_with(
     target: ModelConfig,
+    measured_lines: Collection[str],
     models: Sequence[ModelConfig],
     precision: str,
     vae: VaeDtypes,
     platform: Platform,
     specs: Mapping[str, EstimatorSpec],
 ) -> list[WorkingMemoryCalibrationSharedModel]:
-    """The other installed main models and GPU VAEs of a covered base whose decode prices with a line the target's
-    does, on this platform: a line is the shipped entry that carries the values (one estimator may borrow another's)
-    and the operation and dtype."""
-    mine = _lines(target, precision, vae, models, platform, specs)
+    """The other installed main models and GPU VAEs of a covered base whose decode prices with a line the plan's cases
+    measure (`measured_lines`, `decode_<dtype>`), on this platform: a line is the shipped entry that carries the values
+    (one estimator may borrow another's) and the operation and dtype. The target's own lines do not decide it: a
+    standalone SD VAE is measured through a main model's VAE, which may run another dtype."""
+    carrier = _carrier(target, platform, specs)
+    mine = {(carrier, line) for line in measured_lines} if carrier is not None else set()
     shared = []
     for model in models:
         if model.key == target.key or model.base not in DECODE_LINES:
@@ -703,14 +737,22 @@ def build_plan(
                 device_class,
                 estimators,
             )
-        # Prefer a runnable graph that decodes on the GPU. Otherwise the first candidate supplies the reason.
+        # Prefer a runnable graph that decodes on the GPU, and among those one whose VAE decodes in the dtypes the target
+        # does (an SD case decodes with the main model's VAE, not the target). Otherwise the first candidate supplies
+        # the reason.
+        runnable = [
+            model
+            for model in candidates
+            if _main_model_blocker(model, models) is None and _decodes_on_the_gpu(model, models)
+        ]
+        wanted = set(decode_dtypes(target, precision, vae_dtypes, models))
         main = next(
             (
                 model
-                for model in candidates
-                if _main_model_blocker(model, models) is None and _decodes_on_the_gpu(model, models)
+                for model in runnable
+                if wanted <= set(decode_dtypes(target, precision, vae_dtypes, models, decoding_vae_key(model, models)))
             ),
-            candidates[0],
+            runnable[0] if runnable else candidates[0],
         )
     elif target.base not in PLANNABLE_BASES:
         return _unsupported(
@@ -776,7 +818,10 @@ def build_plan(
     cases: list[WorkingMemoryCalibrationCase] = []
     # A standalone VAE target decodes as itself; a main model with a pipeline's own VAE, or what fills its slot.
     decoding = target if _is_vae(target) else main
-    for dtype in decode_dtypes(decoding, precision, vae_dtypes, models):
+    # The dtype each case runs in follows the VAE its graph decodes with: the main model's default VAE, else its own
+    # (SD cases pick none).
+    vae_key = decoding_vae_key(main, models)
+    for dtype in decode_dtypes(decoding, precision, vae_dtypes, models, vae_key):
         sides = case_sides(partial(_square, reservation, lines.estimator, dtype), budget, working_memory_floor_bytes)
         for side in sides:
             cases.append(
@@ -790,9 +835,14 @@ def build_plan(
                     seed=CASE_SEED,
                     positive_prompt=CASE_PROMPT,
                     negative_prompt="",
-                    settings={"vaePrecision": dtype} if lines.precision_setting else {},
+                    settings={"vaePrecision": "fp32" if dtype == "fp32" else "fp16"} if lines.precision_setting else {},
                     estimator=lines.estimator,
                     line=f"decode_{dtype}",
+                    planned_decode=(
+                        WorkingMemoryCalibrationPlannedDecode(vae_key=vae_key, dtype=dtype)
+                        if lines.precision_setting
+                        else None
+                    ),
                 )
             )
     if not cases:
@@ -804,6 +854,35 @@ def build_plan(
             estimators,
         )
 
+    measured = list(dict.fromkeys(case.line for case in cases))
+    wanted_dtypes = decode_dtypes(target, precision, vae_dtypes, models)
+    if not any(f"decode_{dtype}" in measured for dtype in wanted_dtypes):
+        # Only an SD VAE measured through another VAE gets here, and no run would move an estimate of it: its fp32 decode
+        # fits no size, and the main model's VAE runs another half precision than it does.
+        half = wanted_dtypes[0]
+        through = f"{main.name}, through which it would be measured, decodes in {measured[0].removeprefix('decode_')} with another VAE"
+        if half == "fp32":
+            reason = (
+                f"{target.name} decodes in fp32 only, which does not fit the memory free on the GPU now, and {through}."
+            )
+        elif case_sides(partial(_square, reservation, lines.estimator, half), budget, working_memory_floor_bytes):
+            reason = (
+                f"{target.name} decodes in {half} or fp32. fp32 does not fit the memory free on the GPU now, and "
+                f"{through}. To measure its {half} decode, set {target.name} as the default VAE of {main.name}."
+            )
+        else:
+            reason = (
+                f"{target.name} decodes in {half} or fp32, and neither fits the memory free on the GPU now. {through}."
+            )
+        return _unsupported(target, reason, device_class, estimators)
+    # What the target decodes in, which the cases miss where they measure through another VAE's dtype (a standalone SD
+    # VAE), or where no size of a dtype fits the card.
+    uncovered = [
+        f"decode_{dtype}: {target.name} decodes in {dtype}, and this calibration does not measure it "
+        f"({', '.join(measured)}: measured" + (f" through {main.name}" if main is not target else "") + ")"
+        for dtype in wanted_dtypes
+        if f"decode_{dtype}" not in measured
+    ]
     return WorkingMemoryCalibrationPlan(
         model_key=target.key,
         supported=True,
@@ -814,6 +893,6 @@ def build_plan(
         cases=cases,
         repetitions=REPETITIONS,
         estimated_seconds=estimated_seconds(cases),
-        shared_with=shared_with(target, models, precision, vae_dtypes, platform, specs),
-        not_covered=[ENCODE_NOT_COVERED],
+        shared_with=shared_with(target, measured, models, precision, vae_dtypes, platform, specs),
+        not_covered=[ENCODE_NOT_COVERED, *uncovered],
     )

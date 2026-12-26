@@ -23,7 +23,14 @@ from pydantic import (
     model_validator,
 )
 
-from invokeai.app.invocations.model import ModelIdentifierField
+from invokeai.app.invocations.model import (
+    MainModelLoaderInvocation,
+    ModelIdentifierField,
+    SeamlessModeInvocation,
+    VAELoaderInvocation,
+)
+from invokeai.app.invocations.sd.sdxl import SDXLModelLoaderInvocation
+from invokeai.app.invocations.vae.latents_to_image import LatentsToImageInvocation
 from invokeai.app.services.session_queue.session_queue_common import QUEUE_ITEM_STATUS, BatchDataCollection
 from invokeai.app.services.shared.graph import Graph
 from invokeai.backend.working_memory.counters import Backend
@@ -74,6 +81,62 @@ def graph_model_identifiers(graph: Graph) -> Iterator[ModelIdentifierField]:
     for node in graph.nodes.values():
         for _, value in node:
             yield from within(value)
+
+
+@dataclass(frozen=True)
+class SdDecoder:
+    """An SD1/SDXL decode node of a graph, as the node runs it."""
+
+    node_id: str
+    fp32: Optional[bool]
+    """Whether the node asks for fp32; None where an edge feeds the field, so the graph does not say."""
+    vae_key: Optional[str]
+    """The model-config key of the VAE that feeds it, which the float16-unsafe memo is keyed by; None where the graph
+    does not say: a node this does not know passes the VAE on, or an edge feeds the model field of the loader."""
+
+
+def sd_decoders(graph: Graph) -> list[SdDecoder]:
+    """The SD1/SDXL decode nodes (`l2i`) of a graph, each with the VAE its `vae` input comes from: a VAE loader's model,
+    or a main model loader's own VAE, through any Apply Seamless nodes. A value an edge feeds is not the node's own
+    field, so a decoder whose `fp32` or whose VAE's model arrives by edge reports it as unknown (None)."""
+
+    def fed(node_id: str, field: str) -> bool:
+        return any(edge.destination.node_id == node_id and edge.destination.field == field for edge in graph.edges)
+
+    def vae_source(node_id: str) -> Optional[str]:
+        """The node whose output feeds the `vae` input of `node_id`."""
+        return next(
+            (
+                edge.source.node_id
+                for edge in graph.edges
+                if edge.type == "default" and edge.destination.node_id == node_id and edge.destination.field == "vae"
+            ),
+            None,
+        )
+
+    def vae_of(node_id: str, seen: frozenset[str]) -> Optional[str]:
+        node = graph.nodes.get(node_id)
+        if isinstance(node, VAELoaderInvocation):
+            return None if fed(node_id, "vae_model") else node.vae_model.key
+        if isinstance(node, (MainModelLoaderInvocation, SDXLModelLoaderInvocation)):
+            return None if fed(node_id, "model") else node.model.key
+        if isinstance(node, SeamlessModeInvocation) and node_id not in seen:
+            upstream = vae_source(node_id)
+            return vae_of(upstream, seen | {node_id}) if upstream is not None else None
+        return None
+
+    decoders = []
+    for node_id, node in graph.nodes.items():
+        if isinstance(node, LatentsToImageInvocation):
+            source = vae_source(node_id)
+            decoders.append(
+                SdDecoder(
+                    node_id=node_id,
+                    fp32=None if fed(node_id, "fp32") else node.fp32,
+                    vae_key=vae_of(source, frozenset()) if source else None,
+                )
+            )
+    return decoders
 
 
 def is_reserved_origin(origin: Optional[str]) -> bool:
@@ -217,6 +280,17 @@ class CalibrationCompiledModel(CalibrationGraphModel):
     variant: Optional[str] = Field(description="The model's variant; null for a record without one")
 
 
+class WorkingMemoryCalibrationPlannedDecode(BaseModel):
+    """The dtype a planned SD1/SDXL decode case runs its VAE in, and the VAE it decodes with. The client sends it back
+    with the case's run: the server refuses the run once the VAE would run in another dtype, because the case was sized
+    for this one (`sd_vae_precision.sd_vae_run_dtype`)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    vae_key: str = Field(description="The model-config key of the VAE the case's graph decodes with")
+    dtype: Literal["fp16", "bf16", "fp32"] = Field(description="The dtype the plan sized the decode for")
+
+
 class CalibrationRun(_StoreModel):
     run_id: str
     model_key: str
@@ -250,6 +324,12 @@ class CalibrationRun(_StoreModel):
         default=None,
         description="The model as it was when the run was created; an item fails at admission once it changed. Absent "
         "in runs stored before it was recorded, which compare the hash alone",
+    )
+    planned_decode: Optional[WorkingMemoryCalibrationPlannedDecode] = Field(
+        default=None,
+        description="The decode dtype and VAE the run's case was sized for, as its request sent them; an item fails at "
+        "admission once the VAE would decode in another dtype. Absent in runs created without it, which are refused "
+        "at admission when their graph has an SD (l2i) decode node",
     )
     graph_models: dict[str, CalibrationGraphModel] = Field(
         default_factory=dict,
@@ -287,7 +367,7 @@ class CalibrationRun(_StoreModel):
     def _omit_absent_fields(self, handler: SerializerFunctionWrapHandler) -> dict:
         # Written only when set: a run without them stays readable by a version that forbids the unknown fields.
         data = handler(self)
-        for name in ("attempt_id", "attempt_steps", "soft", "model_identity", "retried_at"):
+        for name in ("attempt_id", "attempt_steps", "soft", "model_identity", "retried_at", "planned_decode"):
             if data.get(name) is None:
                 data.pop(name, None)
         if not data.get("graph_models"):
@@ -449,6 +529,13 @@ class WorkingMemoryCalibrationRequest(BaseModel):
     attempt_steps: Optional[int] = Field(
         default=None, ge=1, le=ATTEMPT_STEPS_MAX, description=ATTEMPT_STEPS_DESCRIPTION
     )
+    planned_decode: Optional[WorkingMemoryCalibrationPlannedDecode] = Field(
+        default=None,
+        description="The case's `planned_decode` from the plan. An item of the run fails at admission once its VAE "
+        "would decode in another dtype than the one the case was sized for (error_code model_changed: plan again). "
+        "Required for a graph with an SD1/SDXL decode node (l2i): without it every item of the run is refused at "
+        "admission",
+    )
 
     @model_validator(mode="after")
     def _attempt_comes_with_its_steps(self) -> "WorkingMemoryCalibrationRequest":
@@ -598,6 +685,11 @@ class WorkingMemoryCalibrationCase(BaseModel):
     )
     estimator: str = Field(description="The working-memory estimator of the operation the case measures")
     line: str = Field(description="The estimator line the case measures, `<operation>_<dtype>`")
+    planned_decode: Optional[WorkingMemoryCalibrationPlannedDecode] = Field(
+        default=None,
+        description="Where the decode node casts the VAE (SD1/SDXL): the dtype this case was sized for and the VAE it "
+        "decodes with. Send it with the case's run as `planned_decode`",
+    )
 
 
 class WorkingMemoryCalibrationRepetitions(BaseModel):
@@ -610,7 +702,9 @@ class WorkingMemoryCalibrationSharedModel(BaseModel):
     name: str
     base: str
     type: str
-    lines: list[str] = Field(description="The lines it shares with the planned model, `<operation>_<dtype>`")
+    lines: list[str] = Field(
+        description="The lines it shares with the plan's cases, `<operation>_<dtype>`: the ones the cases measure"
+    )
 
 
 class WorkingMemoryCalibrationPlan(BaseModel):
@@ -632,10 +726,13 @@ class WorkingMemoryCalibrationPlan(BaseModel):
         description="A rough order of magnitude for all cases and repetitions, model load included; not a measurement"
     )
     shared_with: list[WorkingMemoryCalibrationSharedModel] = Field(
-        description="Other installed models whose operations price with the same lines on this GPU, so a calibration "
-        "changes their estimates too"
+        description="Other installed models whose operations price with a line the plan's cases measure on this GPU, so a "
+        "calibration changes their estimates too"
     )
-    not_covered: list[str] = Field(description="Operations of the model a calibration does not measure, and why")
+    not_covered: list[str] = Field(
+        description="What a calibration does not measure of the model, one entry each: the key (`encode`, or the line "
+        "`decode_<dtype>`), a colon, then an English reason. Clients localize by the key"
+    )
 
 
 CalibrationLineState = Literal["in_use", "stale", "unusable", "insufficient"]

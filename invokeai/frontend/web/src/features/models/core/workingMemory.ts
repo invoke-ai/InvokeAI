@@ -18,6 +18,8 @@ export type WorkingMemoryLineState = WorkingMemoryLine['state'];
 export type WorkingMemoryLineContributor = Schemas['WorkingMemoryCalibrationLineContributor'];
 /** As the compiled-over record has it; the server compares it with the model's record (`graph_models`). */
 export type CalibrationCompiledModel = Schemas['CalibrationCompiledModel'];
+/** The dtype an SD1/SDXL decode case was sized for and the VAE it decodes with; the server checks it per step. */
+export type WorkingMemoryPlannedDecode = Schemas['WorkingMemoryCalibrationPlannedDecode'];
 
 /** The server reserves this origin prefix for calibration queue items; the run id follows it. */
 export const CALIBRATION_ORIGIN_PREFIX = 'invokeai:wm-calibration:';
@@ -464,6 +466,13 @@ export const splitLine = (line: string): { dtype: string | null; operation: stri
     ? { dtype: null, operation: line }
     : { dtype: line.slice(separator + 1), operation: line.slice(0, separator) };
 };
+
+/**
+ * The decode lines (`decode_<dtype>`) a plan says it does not measure. Each `not_covered` entry starts with the key of
+ * what is not measured, then a colon and an English reason that clients do not show.
+ */
+export const uncoveredDecodeLines = (plan: Pick<WorkingMemoryPlan, 'not_covered'>): string[] =>
+  plan.not_covered.map((entry) => entry.split(':', 1)[0]!).filter((key) => key.startsWith('decode_'));
 
 export type TranslatedFact = 'allocator' | 'driver' | 'invokeai' | 'osBuild' | 'sdpaGuard' | 'torchBuild';
 

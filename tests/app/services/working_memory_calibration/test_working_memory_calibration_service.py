@@ -8,16 +8,26 @@ import stat
 import threading
 import time
 from contextlib import contextmanager
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Callable, Optional
 from unittest.mock import MagicMock
 
 import pytest
+import torch
 
 from invokeai.app.invocations.math import AddInvocation
-from invokeai.app.invocations.model import ModelIdentifierField
+from invokeai.app.invocations.model import (
+    ModelIdentifierField,
+    ModelIdentifierInvocation,
+    SeamlessModeInvocation,
+    VAELoaderInvocation,
+)
+from invokeai.app.invocations.primitives import BooleanInvocation
 from invokeai.app.invocations.sd.sdxl import SDXLModelLoaderInvocation
+from invokeai.app.invocations.vae.latents_to_image import LatentsToImageInvocation
+from invokeai.app.services.config.config_default import InvokeAIAppConfig
 from invokeai.app.services.invoker import Invoker
 from invokeai.app.services.model_records import UnknownModelException
 from invokeai.app.services.session_queue.session_queue_common import (
@@ -28,7 +38,7 @@ from invokeai.app.services.session_queue.session_queue_common import (
 )
 from invokeai.app.services.session_queue.session_queue_default import SessionQueue
 from invokeai.app.services.shared.database.database import Database
-from invokeai.app.services.shared.graph import Graph
+from invokeai.app.services.shared.graph import Edge, EdgeConnection, Graph
 from invokeai.app.services.working_memory_calibration import working_memory_calibration_store
 from invokeai.app.services.working_memory_calibration.working_memory_calibration_common import (
     CALIBRATION_ORIGIN_PREFIX,
@@ -38,6 +48,7 @@ from invokeai.app.services.working_memory_calibration.working_memory_calibration
     CalibrationRunNotFoundError,
     CalibrationStoreError,
     CalibrationStoreUnusableError,
+    WorkingMemoryCalibrationPlannedDecode,
     WorkingMemoryCalibrationRequest,
     WorkingMemoryCalibrationRunCreated,
     WorkingMemoryCalibrationStatus,
@@ -49,9 +60,12 @@ from invokeai.app.services.working_memory_calibration.working_memory_calibration
 )
 from invokeai.app.services.working_memory_calibration.working_memory_calibration_store import CalibrationStore
 from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelType
+from invokeai.backend.util import sd_vae_precision
+from invokeai.backend.util.devices import TorchDevice
 from tests.fixtures.sqlite_database import sqlite_cursor
 from tests.fixtures.working_memory_calibration import (
     GPU_CLASS,
+    GPU_VAE_DTYPES,
     OTHER_CLASS,
     HeldEnqueue,
     calibration_service,
@@ -1436,3 +1450,346 @@ def test_a_repeat_stating_other_identities_than_its_run_recorded_is_refused(
     record.variant = "dev"
     repeat = asyncio.run(service.create_run("model-a", compiled(), "system"))
     assert repeat.run_id == first.run_id and _calibration_item_ids(queue) == repeat.item_ids != []
+
+
+def _planned_request(
+    vae_key: str, dtype: str, *, standalone_vae: Optional[str] = None, send_planned: bool = True
+) -> WorkingMemoryCalibrationRequest:
+    """A two-item run whose case was planned for an SD decode in `dtype` with the VAE `vae_key`. Its `l2i` decodes with
+    the main model `vae_key`, or with the standalone VAE `standalone_vae` when given. `send_planned=False` leaves
+    `planned_decode` out, as a client before the field queued it."""
+    named = ModelIdentifierField(
+        key=vae_key, hash=f"blake3:{vae_key}", name=vae_key, base=BaseModelType.StableDiffusionXL, type=ModelType.Main
+    )
+    graph = Graph()
+    graph.add_node(AddInvocation(id="add", a=1, b=2))
+    graph.add_node(SDXLModelLoaderInvocation(id="loader", model=named))
+    graph.add_node(LatentsToImageInvocation(id="l2i", fp32=dtype == "fp32"))
+    identity = {"hash": named.hash, "base": "sdxl", "type": "main", "format": None, "variant": None}
+    graph_models = {vae_key: identity}
+    decoder = "loader"
+    if standalone_vae is not None:
+        vae = ModelIdentifierField(
+            key=standalone_vae,
+            hash=f"blake3:{standalone_vae}",
+            name=standalone_vae,
+            base=BaseModelType.StableDiffusionXL,
+            type=ModelType.VAE,
+        )
+        graph.add_node(VAELoaderInvocation(id="vae", vae_model=vae))
+        graph_models[standalone_vae] = {**identity, "hash": vae.hash, "type": "vae"}
+        decoder = "vae"
+    graph.add_edge(
+        Edge(
+            source=EdgeConnection(node_id=decoder, field="vae"), destination=EdgeConnection(node_id="l2i", field="vae")
+        )
+    )
+    data = [[BatchDatum(node_path="add", field_name="a", items=[1, 2])]]
+    sent = {"vae_key": vae_key, "dtype": dtype} if send_planned else None
+    return WorkingMemoryCalibrationRequest(graph_models=graph_models, graph=graph, data=data, planned_decode=sent)
+
+
+@pytest.fixture
+def decode_service(tmp_path: Path, mock_invoker: Invoker, queue: SessionQueue, monkeypatch: pytest.MonkeyPatch):
+    """A service on a GPU with bf16 that reads the SD decode rule as the server does (`vae_dtypes` not injected), and an
+    empty float16-unsafe memo."""
+    monkeypatch.setattr(sd_vae_precision, "_float16_unsafe", set())
+    monkeypatch.setattr(sd_vae_precision, "float16_fallback_dtype", lambda device: torch.bfloat16)
+    mock_invoker.services.model_manager.store.get_model.side_effect = lambda key: SimpleNamespace(
+        key=key,
+        hash=f"blake3:{key}",
+        base=BaseModelType.StableDiffusionXL,
+        type=ModelType.VAE if key == "standalone" else ModelType.Main,
+        format=None,
+        variant=None,
+    )
+    # What the loaders' dtype rules read from a CUDA device, which this machine need not have.
+    monkeypatch.setattr(TorchDevice, "choose_torch_dtype", classmethod(lambda cls, device=None: torch.float16))
+    monkeypatch.setattr(
+        TorchDevice,
+        "dtype_avoiding_float16",
+        classmethod(lambda cls, dtype, device: torch.bfloat16 if dtype == torch.float16 else dtype),
+    )
+    monkeypatch.setattr(TorchDevice, "choose_bfloat16_safe_dtype", classmethod(lambda cls, device=None: torch.bfloat16))
+    return _service(tmp_path, mock_invoker, vae_dtypes=None)
+
+
+def _admit_both(service: WorkingMemoryCalibrationService, queue: SessionQueue, request) -> list[Optional[str]]:
+    created = asyncio.run(service.create_run("sdxl", request, "system"))
+    first, second = (queue.dequeue(), queue.dequeue())
+    assert first is not None and second is not None
+    return [service.admit(first, created.run_id), service.admit(second, created.run_id)]
+
+
+def test_a_run_planned_for_fp16_is_refused_once_its_vae_overflowed_and_decodes_in_bf16(
+    decode_service, queue: SessionQueue
+) -> None:
+    """The case was sized for fp16. Once a calibration's own decode flagged the VAE (`Float16OverflowDuringCalibration`
+    marks the memo), the rest of the run would decode in bf16, about three times the reservation on MIOpen under
+    Windows: its items fail at admission, as for a changed model, and the client plans again."""
+    created = asyncio.run(decode_service.create_run("sdxl", _planned_request("vae", "fp16"), "system"))
+    first, second = queue.dequeue(), queue.dequeue()
+    assert first is not None and second is not None
+    assert decode_service.admit(first, created.run_id) is None
+
+    sd_vae_precision._float16_unsafe.add("vae")
+    refusal = decode_service.admit(second, created.run_id)
+
+    assert refusal is not None and "Plan the calibration again" in refusal and "bf16" in refusal
+    queue.complete_queue_item(first.item_id)
+    decode_service.observe(first, created.run_id)
+    # As the session processor settles a refused item.
+    queue.fail_queue_item(second.item_id, "WorkingMemoryCalibrationError", refusal, refusal)
+    decode_service.observe(second, created.run_id)
+    assert _run_status(decode_service.get_status(), created.run_id).error_code == "model_changed"
+
+
+def test_a_run_planned_for_fp16_is_refused_after_a_switch_to_bfloat16_and_a_restart(
+    decode_service, queue: SessionQueue, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Queue items outlive the server: `sd_vae_half_precision: bfloat16` set meanwhile makes the plain case decode in
+    bf16, against a plan sized for fp16."""
+    config = InvokeAIAppConfig(sd_vae_half_precision="bfloat16")
+    monkeypatch.setattr(sd_vae_precision, "get_config", lambda: config)
+
+    refusals = _admit_both(decode_service, queue, _planned_request("vae", "fp16"))
+
+    assert all(refusal is not None and "bf16" in refusal for refusal in refusals)
+
+
+def test_a_run_planned_in_the_dtype_its_vae_decodes_in_runs(decode_service, queue: SessionQueue) -> None:
+    sd_vae_precision._float16_unsafe.add("vae")
+
+    assert _admit_both(decode_service, queue, _planned_request("vae", "bf16")) == [None, None]
+
+
+@pytest.mark.parametrize("dtype", ["fp16", "fp32"])
+def test_a_queued_run_whose_vae_moved_to_the_cpu_is_refused(
+    decode_service, queue: SessionQueue, mock_invoker: Invoker, dtype: str
+) -> None:
+    """`cpu_only` set on the standalone VAE while the run waits: the loader decodes on the CPU, in fp32 whatever the
+    case asks, and no window measures it. An fp32 case's dtype is unchanged, so the device alone refuses it."""
+    store = mock_invoker.services.model_manager.store
+    record = store.get_model("standalone")
+    record.cpu_only = False
+    registered = store.get_model.side_effect
+    store.get_model.side_effect = lambda key: record if key == "standalone" else registered(key)
+    request = _planned_request("sdxl", dtype, standalone_vae="standalone")
+    created = asyncio.run(decode_service.create_run("sdxl", request, "system"))
+    first, second = queue.dequeue(), queue.dequeue()
+    assert first is not None and second is not None
+    assert decode_service.admit(first, created.run_id) is None
+
+    record.cpu_only = True
+    refusal = decode_service.admit(second, created.run_id)
+
+    assert refusal is not None and "cpu_only" in refusal and "Plan the calibration again" in refusal
+    queue.complete_queue_item(first.item_id)
+    decode_service.observe(first, created.run_id)
+    queue.fail_queue_item(second.item_id, "WorkingMemoryCalibrationError", refusal, refusal)
+    decode_service.observe(second, created.run_id)
+    assert _run_status(decode_service.get_status(), created.run_id).error_code == "model_changed"
+
+
+def test_a_flagged_main_model_does_not_block_a_run_that_decodes_with_another_vae(
+    decode_service, queue: SessionQueue
+) -> None:
+    """The memo is keyed by the VAE the case decodes with, not by every model its graph names."""
+    sd_vae_precision._float16_unsafe.add("sdxl")
+
+    assert _admit_both(decode_service, queue, _planned_request("fixed-vae", "fp16")) == [None, None]
+
+
+def test_an_fp32_case_is_never_stale(decode_service, queue: SessionQueue, monkeypatch: pytest.MonkeyPatch) -> None:
+    config = InvokeAIAppConfig(sd_vae_half_precision="bfloat16")
+    monkeypatch.setattr(sd_vae_precision, "get_config", lambda: config)
+    sd_vae_precision._float16_unsafe.add("vae")
+
+    assert _admit_both(decode_service, queue, _planned_request("vae", "fp32")) == [None, None]
+
+
+def test_a_run_is_checked_against_the_vae_that_feeds_its_decoder_not_one_the_graph_merely_names(
+    decode_service, queue: SessionQueue
+) -> None:
+    """The default VAE changed between the plan and the compiled graph: the plan named the main model's own VAE in fp16,
+    and the graph decodes with a standalone VAE flagged float16-unsafe, which runs in bf16."""
+    sd_vae_precision._float16_unsafe.add("standalone")
+    stale = _planned_request("sdxl", "fp16", standalone_vae="standalone")
+
+    refusals = _admit_both(decode_service, queue, stale)
+
+    assert all(
+        refusal is not None and "Plan the calibration again" in refusal and "standalone" in refusal
+        for refusal in refusals
+    )
+    assert _admit_both(decode_service, queue, _planned_request("sdxl", "bf16", standalone_vae="standalone")) == [
+        None,
+        None,
+    ]
+
+
+def test_a_queued_run_without_a_planned_decode_is_refused_when_it_decodes_with_an_sd_vae(
+    decode_service, queue: SessionQueue
+) -> None:
+    """A case queued before the plan sent its dtype has none to compare, whichever VAE decodes."""
+    sd_vae_precision._float16_unsafe.add("standalone")
+
+    refusals = _admit_both(
+        decode_service, queue, _planned_request("sdxl", "fp16", standalone_vae="standalone", send_planned=False)
+    )
+
+    assert all(refusal is not None and "Plan the calibration again" in refusal for refusal in refusals)
+
+
+def test_a_graph_that_decodes_in_another_dtype_than_planned_is_refused(decode_service, queue: SessionQueue) -> None:
+    """The node's own `fp32` counts: a case planned for fp32 whose node does not ask for it decodes in fp16."""
+    request = _planned_request("sdxl", "fp32")
+    request.graph.nodes["l2i"].fp32 = False
+
+    assert all(refusal is not None for refusal in _admit_both(decode_service, queue, request))
+
+
+def _feed(request: WorkingMemoryCalibrationRequest, source: str, destination: str, field: str, node) -> None:
+    """Adds `node` to the request's graph and connects its output `source` to `destination.field` by an edge."""
+    request.graph.add_node(node)
+    request.graph.add_edge(
+        Edge(
+            source=EdgeConnection(node_id=node.id, field=source),
+            destination=EdgeConnection(node_id=destination, field=field),
+        )
+    )
+
+
+def test_a_decoder_whose_fp32_arrives_by_edge_is_refused(decode_service, queue: SessionQueue) -> None:
+    """The node's own `fp32` is False, but a Boolean node feeds True at run time: the graph decodes in fp32, which the
+    fp16 plan did not size for."""
+    request = _planned_request("sdxl", "fp16")
+    _feed(request, "value", "l2i", "fp32", BooleanInvocation(id="flag", value=True))
+
+    refusals = _admit_both(decode_service, queue, request)
+
+    assert all(refusal is not None and "Plan the calibration again" in refusal for refusal in refusals)
+
+
+def test_a_vae_loader_whose_model_arrives_by_edge_is_refused_as_an_unknown_source(
+    decode_service, queue: SessionQueue
+) -> None:
+    """Which VAE decodes is not known, so neither is its dtype: the item is refused with the plan-again message, not
+    failed by an exception while it is read."""
+    request = _planned_request("sdxl", "fp16", standalone_vae="standalone")
+    _feed(
+        request,
+        "model",
+        "vae",
+        "vae_model",
+        ModelIdentifierInvocation(id="chosen", model=request.graph.nodes["vae"].vae_model),
+    )
+
+    refusals = _admit_both(decode_service, queue, request)
+
+    assert all(refusal is not None and "Plan the calibration again" in refusal for refusal in refusals)
+
+
+def test_the_vae_behind_an_apply_seamless_node_is_the_one_that_is_checked(decode_service, queue: SessionQueue) -> None:
+    """Apply Seamless passes the VAE on: the flagged main model's VAE decodes in bf16 against a plan for fp16."""
+    sd_vae_precision._float16_unsafe.add("sdxl")
+    request = _planned_request("sdxl", "fp16")
+    request.graph.add_node(SeamlessModeInvocation(id="seamless"))
+    request.graph.edges = [e for e in request.graph.edges if e.destination.node_id != "l2i"]
+    request.graph.add_edge(
+        Edge(
+            source=EdgeConnection(node_id="loader", field="vae"),
+            destination=EdgeConnection(node_id="seamless", field="vae"),
+        )
+    )
+    request.graph.add_edge(
+        Edge(
+            source=EdgeConnection(node_id="seamless", field="vae"),
+            destination=EdgeConnection(node_id="l2i", field="vae"),
+        )
+    )
+
+    refusals = _admit_both(decode_service, queue, request)
+
+    assert all(refusal is not None and "bf16" in refusal for refusal in refusals)
+
+
+def test_a_run_without_a_planned_decode_is_stored_without_the_field(
+    decode_service, queue: SessionQueue, tmp_path
+) -> None:
+    """A version that forbids unknown fields reads the file after a downgrade: the key is written only when set."""
+    plain = _create(decode_service)
+    planned = asyncio.run(decode_service.create_run("sdxl", _planned_request("vae", "fp16"), "system"))
+
+    runs = {run["run_id"]: run for run in json.loads(_store_path(tmp_path).read_bytes())["runs"]}
+
+    assert "planned_decode" not in runs[plain.run_id]
+    assert runs[planned.run_id]["planned_decode"] == {"vae_key": "vae", "dtype": "fp16"}
+
+
+def test_the_service_plans_and_admits_a_flagged_vae_in_the_dtype_its_gpu_can_run(
+    tmp_path: Path, mock_invoker: Invoker, queue: SessionQueue, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """On a GPU before Ampere the fallback of a flagged VAE is float32. The plan reads the same rule admission checks
+    (`sd_vae_run_dtype`), so what it plans is admitted, whichever dtype that is."""
+    model = SimpleNamespace(
+        key="sdxl",
+        name="SDXL",
+        base=BaseModelType.StableDiffusionXL,
+        type=ModelType.Main,
+        hash="blake3:sdxl",
+        format=None,
+        variant=None,
+    )
+    mock_invoker.services.model_manager.store.get_model.side_effect = lambda key: model
+    mock_invoker.services.model_manager.store.all_models.return_value = [model]
+    monkeypatch.setattr(sd_vae_precision, "_float16_unsafe", {"sdxl"})
+    monkeypatch.setattr(torch.cuda, "get_device_capability", lambda device: (7, 5))
+    # What the loaders' dtype rules read from a CUDA device, which this machine need not have.
+    monkeypatch.setattr(TorchDevice, "choose_torch_dtype", classmethod(lambda cls, device=None: torch.float16))
+    monkeypatch.setattr(
+        TorchDevice,
+        "dtype_avoiding_float16",
+        classmethod(lambda cls, dtype, device: torch.bfloat16 if dtype == torch.float16 else dtype),
+    )
+    monkeypatch.setattr(TorchDevice, "choose_bfloat16_safe_dtype", classmethod(lambda cls, device=None: torch.bfloat16))
+    service = _service(
+        tmp_path,
+        mock_invoker,
+        vae_dtypes=None,
+        untiled_decode_reservation=lambda estimator, height, width, dtype, device: 1000 * height * width,
+    )
+
+    plan = service.get_plan("sdxl")
+    case = plan.cases[0]
+    request = _planned_request("sdxl", case.planned_decode.dtype)
+
+    assert {case.line for case in plan.cases} == {"decode_fp32"}
+    assert case.planned_decode.dtype == "fp32"
+    assert _admit_both(service, queue, request) == [None, None]
+
+
+def test_a_planned_decode_refuses_unknown_fields_like_the_other_store_models() -> None:
+    with pytest.raises(ValueError, match="extra"):
+        WorkingMemoryCalibrationPlannedDecode(vae_key="vae", dtype="fp16", note="x")  # type: ignore[call-arg]
+
+
+def test_admission_reads_the_decode_rule_the_plan_reads(
+    tmp_path: Path, mock_invoker: Invoker, queue: SessionQueue
+) -> None:
+    """Both go through the service's `vae_dtypes`: a rule that says bf16 for the VAE refuses a case planned for fp16,
+    and never one planned for fp32."""
+    mock_invoker.services.model_manager.store.get_model.side_effect = lambda key: SimpleNamespace(
+        key=key,
+        hash=f"blake3:{key}",
+        base=BaseModelType.StableDiffusionXL,
+        type=ModelType.Main,
+        format=None,
+        variant=None,
+    )
+    service = _service(tmp_path, mock_invoker, vae_dtypes=replace(GPU_VAE_DTYPES, sd_decode_dtype=lambda key: "bf16"))
+
+    fp16 = _admit_both(service, queue, _planned_request("vae", "fp16"))
+    fp32 = _admit_both(service, queue, _planned_request("vae", "fp32"))
+
+    assert all(refusal is not None for refusal in fp16) and fp32 == [None, None]

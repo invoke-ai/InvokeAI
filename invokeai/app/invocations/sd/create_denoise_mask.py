@@ -55,13 +55,13 @@ class CreateDenoiseMaskInvocation(BaseInvocation):
         )
 
         if image_tensor is not None:
-            vae_info = context.models.load(self.vae.vae)
-
             img_mask = tv_resize(mask, image_tensor.shape[-2:], T.InterpolationMode.BILINEAR, antialias=False)
             masked_image = image_tensor * torch.where(img_mask < 0.5, 0.0, 1.0)
             # TODO:
             context.util.signal_progress("Running VAE encoder")
-            masked_latents = ImageToLatentsInvocation.vae_encode(vae_info, self.fp32, self.tiled, masked_image.clone())
+            masked_latents = ImageToLatentsInvocation.vae_encode_from(
+                lambda: context.models.load(self.vae.vae), self.fp32, self.tiled, masked_image.clone()
+            )
 
             masked_latents_name = context.tensors.save(tensor=masked_latents)
         else:

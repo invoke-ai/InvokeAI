@@ -772,6 +772,7 @@ class _Session:
         # Per server lifetime: the device classes its calibration runs were created for, and whether their stores
         # were saved through the export route.
         self.device_class_ids: set[str] = set()
+        self.calibration_plans: calibration.Plans = {}
         self.store_saved = False
         # Further processes of this lifetime's server that outlived terminate's wait, and why a kill failed without
         # naming any; both are cleared only once their exit is confirmed (`holds_server`).
@@ -879,6 +880,7 @@ class _Session:
         root = scratch_root(self.manifest.data_dir, self.info.run_id, self.arm)
         log_path = self.run_dir / f"server-{self.arm}.log"
         self.device_class_ids, self.store_saved = set(), False
+        self.calibration_plans = {}
         stopping = False
         survivors = "its stop did not finish"
         try:
@@ -1275,7 +1277,11 @@ class _Session:
             if self.info.calibrate:
                 try:
                     item_id, fields["calibration"] = calibration.submit(
-                        client, self.cases[step.case_key].spec.model, graph.batch, self.info.case_models[step.case_key]
+                        client,
+                        self.cases[step.case_key].spec.model,
+                        graph.batch,
+                        self.info.case_models[step.case_key],
+                        self.calibration_plans,
                     )
                 except calibration.CaseRefused as e:
                     fields.update(error=str(e), invalid_reasons=[str(e)])
@@ -1311,6 +1317,9 @@ class _Session:
         fields.update(timing=timing, memory=memory, residency=residency)
 
         completed = status == "completed"
+        if not completed:
+            # A VAE that overflowed in float16 fails its item and decodes in another dtype from now on.
+            self.calibration_plans.pop(self.cases[step.case_key].spec.model, None)
         valid_timing = valid_memory = valid_psnr = completed
         if completed:
             try:

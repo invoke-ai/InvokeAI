@@ -1,6 +1,7 @@
 import type {
   CalibrationCompiledModel,
   WorkingMemoryPlan,
+  WorkingMemoryPlannedDecode,
   WorkingMemoryRunCreated,
   WorkingMemoryStatus,
   WorkingMemorySummary,
@@ -45,12 +46,17 @@ export interface CalibrateRequest {
   graphModels: Readonly<Record<string, CalibrationCompiledModel>>;
   data: unknown;
   idempotencyKey: string;
+  /**
+   * The case's `planned_decode` from the plan (SD1/SDXL cases only): the dtype it was sized for and the VAE it decodes
+   * with. The server refuses the step as `model_changed` once that VAE would decode in another dtype.
+   */
+  plannedDecode?: WorkingMemoryPlannedDecode | null;
 }
 
 /** Enqueues one queue item as one server run. Resending with the same key returns that run and enqueues nothing. */
 export const calibrateWorkingMemory = (
   key: string,
-  { attemptId, attemptSteps, data, graph, graphModels, idempotencyKey }: CalibrateRequest,
+  { attemptId, attemptSteps, data, graph, graphModels, idempotencyKey, plannedDecode }: CalibrateRequest,
   signal?: AbortSignal
 ): Promise<WorkingMemoryRunCreated> =>
   requestJson<WorkingMemoryRunCreated>(`${modelPath(key)}/calibrate`, {
@@ -61,6 +67,7 @@ export const calibrateWorkingMemory = (
       graph,
       graph_models: graphModels,
       idempotency_key: idempotencyKey,
+      planned_decode: plannedDecode ?? undefined,
     }),
     method: 'POST',
     signal,

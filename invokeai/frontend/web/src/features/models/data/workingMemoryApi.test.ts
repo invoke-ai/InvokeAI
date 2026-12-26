@@ -14,7 +14,7 @@ vi.mock('./transport', () => ({
 
 const { calibrateWorkingMemory } = await import('./workingMemoryApi');
 
-it('sends the attempt id with its step count and the compiled model identities, in the server field names', async () => {
+it('sends the attempt id with its step count, the compiled model identities and the planned decode, in the server field names', async () => {
   await calibrateWorkingMemory('sdxl main', {
     attemptId: 'attempt-1',
     attemptSteps: 18,
@@ -22,6 +22,7 @@ it('sends the attempt id with its step count and the compiled model identities, 
     graph: { id: 'case' },
     graphModels: { sdxl: { base: 'sdxl', format: 'diffusers', hash: 'blake3:sdxl', type: 'main', variant: null } },
     idempotencyKey: 'key-0',
+    plannedDecode: { dtype: 'bf16', vae_key: 'sdxl-vae' },
   });
 
   const [path, init] = requestJson.mock.calls[0]!;
@@ -34,5 +35,6 @@ it('sends the attempt id with its step count and the compiled model identities, 
     graph: { id: 'case' },
     graph_models: { sdxl: { base: 'sdxl', format: 'diffusers', hash: 'blake3:sdxl', type: 'main', variant: null } },
     idempotency_key: 'key-0',
+    planned_decode: { dtype: 'bf16', vae_key: 'sdxl-vae' },
   });
 });

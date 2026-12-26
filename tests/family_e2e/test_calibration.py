@@ -1,17 +1,39 @@
 """Calibration runs against the fake server: the calibrate route instead of enqueue_batch, refusals per case or for
 the run, and the store of every server lifetime saved into the run."""
 
+import asyncio
 import json
+from dataclasses import dataclass
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import psutil
 import pytest
+import torch
 
 import scripts.family_e2e.__main__ as cli
+from invokeai.app.services.config.config_default import InvokeAIAppConfig
+from invokeai.app.services.invoker import Invoker
+from invokeai.app.services.session_queue.session_queue_default import SessionQueue
+from invokeai.app.services.shared.database.database import Database
+from invokeai.app.services.working_memory_calibration.working_memory_calibration_common import (
+    WorkingMemoryCalibrationRequest,
+)
+from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelType
+from invokeai.backend.util import sd_vae_precision
+from invokeai.backend.util.devices import TorchDevice
 from scripts.family_e2e import calibration, runner, server
 from scripts.family_e2e.__main__ import main
 from scripts.family_e2e.calibration import PROBE_REASON, CalibrationError
-from scripts.family_e2e.records import Record, load_records, load_run_info, remaining_steps, write_run_info
+from scripts.family_e2e.records import (
+    ModelIdentity,
+    Record,
+    load_records,
+    load_run_info,
+    remaining_steps,
+    write_run_info,
+)
 from tests.family_e2e.test_flow import (
     FOREIGN_PID,
     MODEL,
@@ -20,6 +42,7 @@ from tests.family_e2e.test_flow import (
     isolated_runner,  # noqa: F401 - fixture
     setup,  # noqa: F401 - fixture
 )
+from tests.fixtures.working_memory_calibration import calibration_service
 
 DEVICE_CLASS_ID = "0123456789abcdef"
 
@@ -394,3 +417,172 @@ def test_a_server_that_may_outlive_its_kill_keeps_its_scratch_root_and_store_unt
     finally:
         if launched is not None:
             launched.stop()
+
+
+class _ServiceClient:
+    """The routes `calibration.submit` calls, answered by a real calibration service: the plan, and the request
+    validated as the calibrate route validates it, and the run queued."""
+
+    def __init__(self, service, config: InvokeAIAppConfig) -> None:
+        self.service, self.config, self.requested = service, config, []
+
+    def get(self, path: str) -> dict:
+        self.requested.append(path)
+        if path == calibration.RUNTIME_CONFIG_PATH:
+            return {"config": self.config.model_dump(mode="json"), "set_fields": []}
+        model_key = path.split("/")[-3]
+        assert path == calibration.PLAN_PATH.format(key=model_key)
+        return self.service.get_plan(model_key).model_dump(mode="json")
+
+    def post(self, path: str, body: dict) -> dict:
+        model_key = path.split("/")[-3]
+        request = WorkingMemoryCalibrationRequest.model_validate(body)
+        return asyncio.run(self.service.create_run(model_key, request, "system")).model_dump(mode="json")
+
+
+def _model_field(key: str, type: str) -> dict:
+    return {"key": key, "hash": f"blake3:{key}", "name": key, "base": "sdxl", "type": type}
+
+
+def _edge(source: str, destination: str) -> dict:
+    return {"source": {"node_id": source, "field": "vae"}, "destination": {"node_id": destination, "field": "vae"}}
+
+
+@dataclass
+class _Sdxl:
+    """A calibration service with one SDXL main model and a standalone VAE, on a CUDA device with bf16 unless
+    `fallback` says what a device without it falls back to."""
+
+    client: _ServiceClient
+    queue: SessionQueue
+
+    def submit(self, vae: str, fp32: bool = False, plans: calibration.Plans | None = None):
+        """Submits a graph decoding with the model's own VAE (`sdxl`) or the standalone one behind a seamless node;
+        returns the queue item and the run."""
+        nodes = {
+            "loader": {"id": "loader", "type": "sdxl_model_loader", "model": _model_field("sdxl", "main")},
+            "l2i": {"id": "l2i", "type": "l2i", "fp32": fp32},
+        }
+        edges = [_edge("loader", "l2i")]
+        keys = ["sdxl"]
+        if vae != "sdxl":
+            nodes["vae"] = {"id": "vae", "type": "vae_loader", "vae_model": _model_field(vae, "vae")}
+            nodes["seamless"] = {"id": "seamless", "type": "seamless"}
+            edges = [_edge("vae", "seamless"), _edge("seamless", "l2i")]
+            keys.append(vae)
+        batch = {"graph": {"id": "graph", "nodes": nodes, "edges": edges}}
+        models = [
+            ModelIdentity(
+                key=key,
+                name=key,
+                base="sdxl",
+                type="main" if key == "sdxl" else "vae",
+                format=None,
+                variant=None,
+                hash=f"blake3:{key}",
+                source=None,
+            )
+            for key in keys
+        ]
+        item_id, submission = calibration.submit(self.client, "sdxl", batch, models, {} if plans is None else plans)
+        item = self.queue.dequeue()
+        assert item is not None and item.item_id == item_id
+        return item, submission.run_id
+
+    def admit(self, submitted) -> str | None:
+        return self.client.service.admit(*submitted)
+
+
+@pytest.fixture
+def sdxl(tmp_path: Path, mock_invoker: Invoker, mock_sqlite_database: Database, monkeypatch: pytest.MonkeyPatch):
+    def build(setting: str = "float16", fallback: torch.dtype = torch.bfloat16, **service_args) -> _Sdxl:
+        config = InvokeAIAppConfig(sd_vae_half_precision=setting)
+        monkeypatch.setattr(sd_vae_precision, "get_config", lambda: config)
+        monkeypatch.setattr(sd_vae_precision, "_float16_unsafe", set())
+        monkeypatch.setattr(sd_vae_precision, "float16_fallback_dtype", lambda device: fallback)
+        # What the loaders' dtype rules read from a CUDA device, which this machine need not have.
+        monkeypatch.setattr(TorchDevice, "choose_torch_dtype", classmethod(lambda cls, device=None: torch.float16))
+        monkeypatch.setattr(TorchDevice, "dtype_avoiding_float16", classmethod(lambda cls, dtype, device: dtype))
+        monkeypatch.setattr(
+            TorchDevice, "choose_bfloat16_safe_dtype", classmethod(lambda cls, device=None: torch.bfloat16)
+        )
+        queue = SessionQueue(mock_sqlite_database)
+        mock_invoker.services.session_queue = queue
+        records = {
+            key: SimpleNamespace(
+                key=key,
+                name=key,
+                hash=f"blake3:{key}",
+                base=BaseModelType.StableDiffusionXL,
+                type=ModelType.Main if key == "sdxl" else ModelType.VAE,
+                format=None,
+                variant=None,
+                path=key,
+            )
+            for key in ("sdxl", "fixed-vae")
+        }
+        model_manager = MagicMock()
+        model_manager.store.get_model.side_effect = records.__getitem__
+        model_manager.store.all_models.return_value = list(records.values())
+        mock_invoker.services.model_manager = model_manager
+        queue.start(mock_invoker)
+        service = calibration_service(
+            tmp_path, vae_dtypes=None, **{"untiled_decode_reservation": lambda *args: 2**30, **service_args}
+        )
+        service.start(mock_invoker)
+        return _Sdxl(_ServiceClient(service, config), queue)
+
+    return build
+
+
+@pytest.mark.parametrize("vae", ["sdxl", "fixed-vae"])
+@pytest.mark.parametrize(
+    "setting, fp32, planned",
+    [("float16", False, "fp16"), ("float16", True, "fp32"), ("bfloat16", False, "bf16")],
+)
+def test_a_submitted_sd_decode_passes_the_servers_admission(
+    vae: str, setting: str, fp32: bool, planned: str, sdxl
+) -> None:
+    server = sdxl(setting)
+
+    submitted = server.submit(vae, fp32)
+
+    assert server.admit(submitted) is None
+    # The stale-plan check stays: once the VAE that feeds the decode overflowed in float16, the same request is stale.
+    sd_vae_precision._float16_unsafe.add(vae)
+    assert (server.admit(submitted) is None) == (planned != "fp16")
+
+
+@pytest.mark.parametrize(
+    "setting, fallback, overflowed",
+    [("float16", torch.bfloat16, True), ("bfloat16", torch.float32, False)],
+    ids=["overflowed in float16", "a device without bf16"],
+)
+def test_the_submitted_dtype_is_the_one_the_servers_plan_names(
+    setting: str, fallback: torch.dtype, overflowed: bool, sdxl
+) -> None:
+    """The setting alone would give fp16 for an overflowed VAE, and bf16 where `bfloat16` decodes in fp32."""
+    server = sdxl(setting, fallback)
+    if overflowed:
+        sd_vae_precision._float16_unsafe.add("sdxl")
+    plans: calibration.Plans = {}
+
+    first = server.submit("sdxl", plans=plans)
+    second = server.submit("sdxl", plans=plans)
+
+    assert server.admit(first) is None and server.admit(second) is None
+    assert server.client.requested == [calibration.PLAN_PATH.format(key="sdxl")]
+
+
+def test_a_vae_the_plan_does_not_name_is_sent_in_the_settings_dtype(sdxl) -> None:
+    """The plan names the model's own VAE, here flagged and in bf16; the graph decodes with another, in fp16."""
+    server = sdxl()
+    sd_vae_precision._float16_unsafe.add("sdxl")
+
+    assert server.admit(server.submit("fixed-vae")) is None
+
+
+def test_a_model_with_no_plan_cases_is_sent_in_the_settings_dtype(sdxl) -> None:
+    server = sdxl("bfloat16", untiled_decode_reservation=lambda *args: 2**50)
+
+    assert server.admit(server.submit("sdxl")) is None
