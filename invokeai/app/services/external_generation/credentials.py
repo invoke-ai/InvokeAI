@@ -8,6 +8,7 @@ it. The whole read-modify-write runs under one lock, shared with the other write
 
 from __future__ import annotations
 
+import errno
 import locale
 import os
 import tempfile
@@ -142,18 +143,50 @@ def _fill(entries: dict[str, ExternalProviderCredentials], legacy_name: str, val
 
 
 def _write_api_keys_file(path: Path, providers: dict[str, ExternalProviderCredentials]) -> None:
-    """Replace the file with the providers' credentials; remove it when there are none."""
+    """Replace the file with the providers' credentials; remove it when there are none.
+
+    A file that is itself a mount point (a Docker bind mount of `api_keys.yaml`) can be neither replaced nor removed
+    (`EBUSY`): it is written in place, and left empty when there are no credentials.
+    """
     if not providers:
-        path.unlink(missing_ok=True)
+        try:
+            path.unlink(missing_ok=True)
+        except OSError as exc:
+            if exc.errno != errno.EBUSY:
+                raise
+            _write_in_place(path, "")
         return
     path.parent.mkdir(parents=True, exist_ok=True)
     handle, temp_name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    keep_temp = False
     try:
         with os.fdopen(handle, "w", encoding=locale.getpreferredencoding()) as temp:
             temp.write(dump_api_keys_file(providers))
             temp.flush()
             os.fsync(temp.fileno())
-        os.replace(temp_name, path)
+        try:
+            os.replace(temp_name, path)
+        except OSError as exc:
+            if exc.errno != errno.EBUSY:
+                raise
+            try:
+                _write_in_place(path, dump_api_keys_file(providers))
+            except OSError as write_error:
+                # The file may be truncated now, so the complete copy is all that is left of the keys.
+                keep_temp = True
+                raise OSError(
+                    write_error.errno,
+                    f"{write_error.strerror}; {path.name} may be incomplete, its full content is in {temp_name}",
+                ) from write_error
+            Path(temp_name).unlink(missing_ok=True)
     except BaseException:
-        Path(temp_name).unlink(missing_ok=True)
+        if not keep_temp:
+            Path(temp_name).unlink(missing_ok=True)
         raise
+
+
+def _write_in_place(path: Path, content: str) -> None:
+    with open(path, "w", encoding=locale.getpreferredencoding()) as file:
+        file.write(content)
+        file.flush()
+        os.fsync(file.fileno())

@@ -323,11 +323,14 @@ every request with `_auth_for`, `_post` or `_get`, and check `_ensure_configured
 The web UI builds its key cards from the catalog; a provider ID with no icon of its own gets a generic one. No
 invocation node is needed: every external model runs through `external_image_generation`.
 
-## 4) Optional Manual Installation
+## 4) Installing a Model
 
-You can also install external models directly via:
+A model with a catalog entry needs no install call: Invoke installs it for every configured provider at startup and when a
+key is saved, and the starter models dialog lists it. A model the admin deleted earlier is installed again from that
+dialog, or with:
 
 `POST /api/v2/models/install?source=external://<provider_id>/<provider_model_id>`
 
-If omitted, `path`, `source`, and `hash` are auto-populated for external model configs.
-Set capabilities conservatively; the external generation service enforces capability checks at runtime.
+The call does not define a model. For an ID that no catalog file describes it still creates a record, but that record is
+`definition_missing` and cannot generate. To use a model Invoke does not list, add an entry for it first (section 1, in
+a file of your own in the external models folder) and restart. A `dashscope` model needs `protocol_profile.endpoint`.

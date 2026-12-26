@@ -17,7 +17,8 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import tempfile
+import secrets
+import stat
 from dataclasses import dataclass
 from logging import Logger
 from pathlib import Path
@@ -86,7 +87,7 @@ def bundled_providers(bundled_dir: Path) -> dict[str, str]:
     providers: dict[str, str] = {}
     for name, path in _bundled_files(bundled_dir).items():
         try:
-            provider_id = json.loads(path.read_text(encoding="utf-8"))["provider"]["id"]
+            provider_id = json.loads(path.read_text(encoding="utf-8-sig"))["provider"]["id"]
         except (OSError, ValueError, KeyError, TypeError):
             continue
         if isinstance(provider_id, str):
@@ -98,7 +99,7 @@ def _read_manifest(folder: Path, logger: Logger) -> dict[str, _ManifestEntry] | 
     """The manifest's entries, or None when it is missing or unusable."""
     path = folder / MANIFEST_NAME
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
+        raw = json.loads(path.read_text(encoding="utf-8-sig"))
         if raw["version"] != _MANIFEST_VERSION:
             raise ValueError(f"unknown manifest version {raw['version']!r}")
         entries = {
@@ -116,15 +117,22 @@ def _read_manifest(folder: Path, logger: Logger) -> dict[str, _ManifestEntry] | 
 
 
 def _write_atomically(path: Path, data: bytes) -> None:
-    handle, temp_name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    """Replace `path`. The file keeps its mode; a new one gets the mode of any new file (these files hold no secret,
+    so not the owner-only mode of `tempfile`)."""
+    temp_path = path.parent / f".{path.name}.{secrets.token_hex(8)}.tmp"
     try:
-        with os.fdopen(handle, "wb") as temp:
+        with open(temp_path, "xb") as temp:
             temp.write(data)
             temp.flush()
             os.fsync(temp.fileno())
-        os.replace(temp_name, path)
+        if path.is_file():
+            temp_path.chmod(stat.S_IMODE(path.stat().st_mode))
+        os.replace(temp_path, path)
     except BaseException:
-        Path(temp_name).unlink(missing_ok=True)
+        # Windows refuses to delete a read-only file, and the copied mode can have made this one read-only.
+        if temp_path.is_file():
+            temp_path.chmod(stat.S_IREAD | stat.S_IWRITE)
+        temp_path.unlink(missing_ok=True)
         raise
 
 

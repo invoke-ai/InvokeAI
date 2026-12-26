@@ -28,6 +28,12 @@ Für Skripte und API-Clients:
 
 In der Befehlszeile nehmen `invoke-usermod` und `invoke-userdel` `--user`; `--email` wird weiterhin akzeptiert.
 
+## Anhand ihrer ID hinzugefügte externe Modelle
+
+Invoke 7.0 nahm über die Installations-API jede Modell-ID eines externen Anbieters an, auch eine, die es nicht auflistete. Ab Invoke 7.1 generiert ein externes Modell nur, wenn eine Datei im [Ordner für externe Modelle](/users-guide/models/external-models/introduction/#the-external-models-folder) es definiert. Ein Modell, das keine Datei definiert, bleibt nach dem Upgrade installiert, ist als **Definition fehlt** markiert und kann erst generieren, wenn Sie [einen Eintrag dafür hinzufügen](/users-guide/models/external-models/introduction/#models-that-lose-their-definition).
+
+Dasselbe gilt für ein Modell, das Invoke 7.0 aufgelistet hat und eine neuere Version nicht mehr, etwa `qwen-image-edit-max` von Alibaba Cloud: Es ist gesperrt, und Sie können es löschen. Ihre API-Schlüssel funktionieren weiterhin; [API-Schlüssel konfigurieren](/users-guide/models/external-models/introduction/#configuring-api-keys) beschreibt das neue Format, in dem sie gespeichert werden, und was ein Downgrade auf 7.0 für sie bedeutet.
+
 ## Netzwerkzugriff mit Docker Compose
 
 Nachdem Sie die Compose-Dateien aktualisiert haben, können andere Geräte keine Verbindung mehr zu Invoke herstellen. Wie Sie Invoke wieder freigeben, lesen Sie unter [Den Container ausführen](/configuration/docker/#run-the-container).

@@ -11,6 +11,7 @@ read. This module only parses and serializes; resolving a provider's credentials
 """
 
 import locale
+import logging
 import os
 import re
 from collections.abc import Mapping
@@ -21,23 +22,11 @@ from typing import Any
 import yaml
 from pydantic import BaseModel, Field
 
-# The credential fields of releases before provider files, one pair per provider.
-LEGACY_CONFIG_FIELDS = (
-    "external_alibabacloud_api_key",
-    "external_alibabacloud_base_url",
-    "external_atlascloud_api_key",
-    "external_atlascloud_base_url",
-    "external_gemini_api_key",
-    "external_gemini_base_url",
-    "external_openai_api_key",
-    "external_openai_base_url",
-    "external_seedream_api_key",
-    "external_seedream_base_url",
-)
+logger = logging.getLogger(__name__)
 
-LEGACY_PROVIDER_IDS = tuple(
-    sorted({re.sub(r"^external_(.+)_(?:api_key|base_url)$", r"", name) for name in LEGACY_CONFIG_FIELDS})
-)
+# The providers that had credential fields before provider files, one pair each. Providers added since have none.
+LEGACY_PROVIDER_IDS = ("alibabacloud", "atlascloud", "gemini", "minimax", "openai", "seedream")
+LEGACY_CONFIG_FIELDS = tuple(f"external_{p}_{kind}" for p in LEGACY_PROVIDER_IDS for kind in ("api_key", "base_url"))
 _ENV_PATTERN = re.compile(
     r"^INVOKEAI_EXTERNAL_PROVIDERS__(?P<provider>.+?)__(?P<kind>API_KEY|BASE_URL)$", re.IGNORECASE
 )
@@ -109,6 +98,10 @@ def read_api_keys_file(path: Path) -> ApiKeysFile:
         if not isinstance(declared, dict):
             raise RuntimeError(f"Failed to load api keys file {path}: 'external_providers' must be a mapping")
         for provider_id, entry in declared.items():
+            if entry is None:
+                # `gemini:` with nothing under it holds no credential, so skipping it loses nothing.
+                logger.warning("Ignoring the empty entry 'external_providers.%s' of %s", provider_id, path)
+                continue
             if not isinstance(entry, dict):
                 raise RuntimeError(
                     f"Failed to load api keys file {path}: 'external_providers.{provider_id}' must be a mapping"

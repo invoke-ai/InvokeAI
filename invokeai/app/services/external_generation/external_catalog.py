@@ -119,6 +119,23 @@ class ExternalCatalogModel:
         )
 
 
+def _is_unicode(value: object) -> bool:
+    """Whether every string in a parsed JSON value can be written as UTF-8. JSON allows an unpaired surrogate escape,
+    which the database, the API and YAML cannot carry."""
+    try:
+        json.dumps(value, ensure_ascii=False).encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
+def _printable(text: str) -> str:
+    return text.encode("utf-8", "backslashreplace").decode("utf-8")
+
+
+_SURROGATE_ERROR = "holds an unpaired surrogate (a broken \\u escape)"
+
+
 def _location(loc: tuple[int | str, ...], prefix: str) -> str:
     return prefix + "".join(f"[{part}]" if isinstance(part, int) else f".{part}" for part in loc)
 
@@ -306,7 +323,13 @@ class ExternalCatalog:
         *,
         provider_level: bool = False,
     ) -> None:
-        self.errors.append(CatalogLoadError(path.name, location, message, *model, provider_level=provider_level))
+        # Errors quote the file, and are served by the API.
+        model = tuple(None if value is None else _printable(value) for value in model)
+        self.errors.append(
+            CatalogLoadError(
+                path.name, _printable(location), _printable(message), *model, provider_level=provider_level
+            )
+        )
 
     def _fail_validation(
         self,
@@ -362,9 +385,11 @@ class ExternalCatalog:
     ) -> _FileContent | None:
         """Read a file and register its provider. Its models are loaded once every file's provider is known."""
         try:
-            raw = json.loads(path.read_text(encoding="utf-8"))
+            raw = json.loads(path.read_text(encoding="utf-8-sig"))
         except (OSError, ValueError) as exc:
-            self._fail_provider(path, "$", f"cannot read file: {exc}", None)
+            # An `OSError` names the server path; its `strerror` does not.
+            reason = (exc.strerror or type(exc).__name__) if isinstance(exc, OSError) else exc
+            self._fail_provider(path, "$", f"cannot read file: {reason}", None)
             return None
         if not isinstance(raw, dict):
             self._fail_provider(path, "$", "expected a JSON object", None)
@@ -398,6 +423,10 @@ class ExternalCatalog:
             self._fail_provider(path, "provider", "expected an object", None)
             return None
         named = provider_raw.get("id") if isinstance(provider_raw.get("id"), str) else None
+        # Each option set is checked by the models that use it, so a broken one takes down only those.
+        if not _is_unicode({key: value for key, value in provider_raw.items() if key != "option_sets"}):
+            self._fail_provider(path, "provider", _SURROGATE_ERROR, named)
+            return None
 
         # A provider that needs a newer Invoke may use keys and formats this one does not know, so its lock
         # is checked before anything else of the file is.
@@ -583,6 +612,9 @@ class ExternalCatalog:
             raw, source = sets[declared], f"provider.option_sets.{declared}"
         else:
             raw, source = declared, location
+        if not _is_unicode(raw):
+            self._fail(path, source, _SURROGATE_ERROR, model)
+            return None
         try:
             options = _OPTION_LIST.validate_python(raw)
         except ValidationError as exc:
@@ -633,6 +665,9 @@ class ExternalCatalog:
             return
         model_id = model_raw.get("provider_model_id")
         ids = (provider_id, model_id if isinstance(model_id, str) else None)
+        if not _is_unicode(model_raw):
+            self._fail(path, prefix, _SURROGATE_ERROR, ids)
+            return
 
         if provider_id in self._locked_providers:
             self._lock(content, prefix, provider_id, model_raw, self._locked_providers[provider_id])

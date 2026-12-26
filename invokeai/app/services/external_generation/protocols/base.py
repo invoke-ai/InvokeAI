@@ -4,7 +4,7 @@ import functools
 from collections.abc import Callable
 from logging import Logger
 from typing import Any, ClassVar
-from urllib.parse import quote, quote_plus, urlsplit
+from urllib.parse import quote, quote_plus, urljoin, urlsplit
 
 import requests
 from pydantic import BaseModel, ConfigDict
@@ -35,6 +35,18 @@ def _origin(url: str) -> tuple[str, str, int | None]:
         return scheme, (parts.hostname or "").lower(), parts.port or _DEFAULT_PORTS.get(scheme)
     except ValueError:
         return "", "", None
+
+
+def _drop_on_leaving(names: tuple[str, ...], origin: tuple[str, str, int | None]) -> Callable[..., None]:
+    """A `requests` response hook that removes the headers `names` before a redirect leaves `origin`. `requests` drops
+    only `Authorization` there. It runs for every hop, before the next request is copied from this one."""
+
+    def hook(response: requests.Response, **_: Any) -> None:
+        if response.is_redirect and _origin(urljoin(response.url, response.headers["location"])) != origin:
+            for name in names:
+                response.request.headers.pop(name, None)
+
+    return hook
 
 
 def _scrubbed(generate: Callable[..., Any]) -> Callable[..., Any]:
@@ -104,20 +116,24 @@ class ExternalProtocol(ExternalProvider):
             raise ExternalProviderRequestError(f"{label} API key is not configured")
 
     def _auth_for(self, url: str, headers: dict[str, str] | None = None) -> dict[str, Any]:
-        """Keyword arguments (`headers` and `params`, each only when there are any) for a request to `url`.
+        """Keyword arguments (`headers`, `params` and `hooks`, each only when there are any) for a request to `url`.
 
         The provider's fixed headers and query parameters and its API key are added only when `url` has the scheme,
         host and port of the effective base URL. For any other URL (a result or poll URL the provider's response
         named, say) nothing of the provider's is sent, only `headers`.
 
         A key in a custom header or the query would travel on with a redirect to another host (`requests` drops only
-        `Authorization` there), so those requests do not follow redirects.
+        `Authorization` there), so those requests do not follow redirects. The fixed headers are removed from a
+        redirect that leaves the origin.
         """
         merged = dict(headers or {})
         params: dict[str, str] = {}
         extra: dict[str, Any] = {}
-        if _origin(url) == _origin(self._effective_base_url()):
+        origin = _origin(self._effective_base_url())
+        if _origin(url) == origin:
             merged.update(self._provider.extra_headers or {})
+            if self._provider.extra_headers:
+                extra["hooks"] = {"response": _drop_on_leaving(tuple(self._provider.extra_headers), origin)}
             params.update(self._provider.extra_query or {})
             key = self._api_key()
             if key and self._auth != "none":
