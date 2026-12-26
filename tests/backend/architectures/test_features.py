@@ -42,8 +42,8 @@ def test_the_dimension_grid_matches_the_node_that_enforces_it() -> None:
     """The declared grid and the node's `multiple_of` are the same number, or the UI offers
     dimensions the graph will reject.
 
-    Two independent sources today: the node's field constraint, and webv2's own `dimensions.grid`.
-    They agree for all thirteen bases webv2 knows; this pins the declaration to the node, which is
+    Two independent sources today: the node's field constraint, and the frontend's own `dimensions.grid`.
+    They agree for all thirteen bases the frontend knows; this pins the declaration to the node, which is
     the one that actually enforces it.
     """
     widths = {
@@ -81,7 +81,7 @@ def test_the_sd_family_grid_is_the_vae_compression() -> None:
     ],
 )
 def test_control_kinds_match_the_frontend_policy(kind: ControlKind, expected: set[str]) -> None:
-    """Lifted from webv2's `isControlKindSupportedForBase`, which is four nested conditionals."""
+    """Lifted from the frontend's `isControlKindSupportedForBase`, which is four nested conditionals."""
     declared = {
         b.value for b in generative_bases() if (f := get(b, FeaturesFacet)) is not None and kind in f.control_kinds
     }
@@ -134,7 +134,7 @@ def test_reference_images_and_the_conditions_on_them() -> None:
 
 
 def test_regional_guidance_and_its_negative_subset() -> None:
-    """Both are served, and webv2 builds its regional graph from them: `supports_regional_guidance`
+    """Both are served, and the frontend builds its regional graph from them: `supports_regional_guidance`
     decides whether a region reaches the graph at all, `regional_negative` whether its negative
     prompt and auto-negative do. A wrong declaration here is a region silently applied globally.
 
@@ -203,7 +203,7 @@ def test_the_flux_family_labels_its_slider_guidance() -> None:
 
 
 def test_clip_skip_is_an_sd_1_and_2_feature_only() -> None:
-    """SDXL has no `clipSkipMax` in webv2 at all, and legacy's 24 for it was never reachable."""
+    """The frontend offers no clip skip setting for SDXL."""
     with_clip_skip = {
         b.value: (f := get(b, FeaturesFacet)) and f.clip_skip_max
         for b in generative_bases()
@@ -273,7 +273,14 @@ def test_cfg_rescale_is_declared_where_the_denoise_node_reads_it() -> None:
         cls.get_type(): "cfg_rescale_multiplier" in cls.model_json_schema()["properties"]
         for cls in InvocationRegistry.get_invocation_classes()
     }
-    denoise_nodes = {**DENOISE_NODE, **dict.fromkeys(SD_BASES, "denoise_latents")}
+    denoise_nodes = {
+        **DENOISE_NODE,
+        **dict.fromkeys(SD_BASES, "denoise_latents"),
+        BaseModelType.LTX2: "ltx2_denoise",
+    }
+    # The refiner pass also runs `denoise_latents`, but from the refiner's own settings, which have no CFG rescale.
+    exempt = {BaseModelType.StableDiffusionXLRefiner}
+    assert set(denoise_nodes) | exempt == set(generative_bases()), "map a new base to its denoise node or exempt it"
 
     disagreements = []
     for base, node_type in sorted(denoise_nodes.items(), key=lambda item: item[0].value):
