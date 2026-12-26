@@ -18,6 +18,7 @@ from invokeai.app.services.external_generation.external_generation_common import
     ExternalGenerationRequest,
     ExternalGenerationResult,
 )
+from invokeai.app.services.external_generation.external_options import write_request_options
 from invokeai.app.services.external_generation.image_utils import encode_image_base64
 from invokeai.app.services.external_generation.protocols.base import (
     ExternalProtocol,
@@ -173,6 +174,7 @@ class AtlasPredictionsProtocol(ExternalProtocol):
             payload["strength"] = request.strength
 
         self._write_image_inputs(payload, request, schema)
+        write_request_options(payload, request.declared_options, request.provider_options)
         return payload
 
     def _write_image_inputs(

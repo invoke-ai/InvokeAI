@@ -2,7 +2,7 @@
 
 import type { ExternalModelOption, ExternalModelOptionValue } from '@features/models';
 
-import type { ExternalOptionValues, GenerateModelConfig } from './types';
+import type { ExternalOptionValues } from './types';
 
 type OptionModel = { type: string; options?: ExternalModelOption[] | null } | null | undefined;
 
@@ -106,19 +106,6 @@ export const resolveExternalOptionValues = (
       option.key,
       getEffectiveExternalOptionValue(option, stored),
     ])
-  );
-
-/** On a model switch, values valid for the new model's declarations stay; the rest fall back to its defaults. */
-export const reconcileExternalOptions = (
-  model: GenerateModelConfig,
-  stored: ExternalOptionValues
-): ExternalOptionValues =>
-  Object.fromEntries(
-    getExternalModelOptions(model).flatMap((option) =>
-      Object.hasOwn(stored, option.key) && isValidExternalOptionValue(option, stored[option.key])
-        ? [[option.key, stored[option.key]]]
-        : []
-    )
   );
 
 /** Metadata records decisions only: nulls (provider decides) and an empty set leave the key out. */

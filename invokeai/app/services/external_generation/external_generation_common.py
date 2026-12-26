@@ -55,6 +55,8 @@ class ExternalGenerationRequest:
     # Callers that predate declared options (the provider-specific nodes) send options a model may not declare;
     # those are ignored instead of rejected.
     ignore_unknown_options: bool = False
+    # `mode` is "img2img" only because an init image arrived in mode "txt2img"; a refusal then says so.
+    mode_from_init_image: bool = False
     # The model's catalog `protocol_profile`, validated by its protocol, and its declared options; the service
     # attaches both, and replaces `provider_options` with the validated effective values.
     protocol_profile: BaseModel | None = None

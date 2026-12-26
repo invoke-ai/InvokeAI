@@ -35,6 +35,7 @@ import { getConnectorDeletionSpliceConnections } from './connectors';
 import {
   EXTERNAL_IMAGE_GENERATION_NODE_TYPE,
   type ExternalOptionField,
+  markExternalOptionInputsStale,
   syncExternalOptionFields,
 } from './externalImageOptions';
 import { isHiDiffusionNode, isHiDiffusionRatioField, normalizeHiDiffusionInputs } from './fields';
@@ -661,7 +662,7 @@ export type ProjectGraphAction =
       edgeIdsToRemove: string[];
       status?: 'loading' | 'ready' | 'error';
     }
-  | { type: 'syncExternalOptionFields'; nodeId: string; fields: ExternalOptionField[] }
+  | { type: 'syncExternalOptionFields'; nodeId: string; fields: ExternalOptionField[]; edgeIdsToRemove: string[] }
   | { type: 'setCallSavedWorkflowStatus'; nodeId: string; status: 'loading' | 'ready' | 'error' }
   | { type: 'retryCallSavedWorkflow'; nodeId: string }
   | { type: 'setFieldLabel'; nodeId: string; fieldName: string; label: string }
@@ -1027,11 +1028,23 @@ const applyProjectGraphAction = (document: ProjectGraphState, action: ProjectGra
         node.data.inputs.workflow_id?.value !== action.value;
       // A cleared call exposes nothing, so its dynamic inputs and their connections go now. A newly selected workflow
       // keeps them until its signature arrives; the sync then keeps only the connections that signature accepts.
-      const nextDocument = !isCallRetarget
-        ? document
-        : typeof action.value === 'string' && action.value.trim()
-          ? beginCallSavedWorkflowSwitch(document, action.nodeId, action.value)
-          : clearSavedWorkflowDynamicFields(document, action.nodeId);
+      const isExternalModelPick =
+        action.fieldName === 'model' &&
+        node !== undefined &&
+        isInvocationNode(node) &&
+        node.data.type === EXTERNAL_IMAGE_GENERATION_NODE_TYPE;
+      const nextDocument = isExternalModelPick
+        ? {
+            ...document,
+            nodes: document.nodes.map((candidate) =>
+              candidate === node ? markExternalOptionInputsStale(node, action.value) : candidate
+            ),
+          }
+        : !isCallRetarget
+          ? document
+          : typeof action.value === 'string' && action.value.trim()
+            ? beginCallSavedWorkflowSwitch(document, action.nodeId, action.value)
+            : clearSavedWorkflowDynamicFields(document, action.nodeId);
 
       return setFieldInstance(nextDocument, action.nodeId, action.fieldName, (instance) => ({
         ...instance,
@@ -1049,7 +1062,7 @@ const applyProjectGraphAction = (document: ProjectGraphState, action: ProjectGra
       return syncCallSavedWorkflowFields(document, action.nodeId, action.fields, action.edgeIdsToRemove, action.status);
     }
     case 'syncExternalOptionFields': {
-      return syncExternalOptionFields(document, action.nodeId, action.fields);
+      return syncExternalOptionFields(document, action.nodeId, action.fields, action.edgeIdsToRemove);
     }
     case 'setCallSavedWorkflowStatus': {
       return setCallSavedWorkflowStatus(document, action.nodeId, action.status);

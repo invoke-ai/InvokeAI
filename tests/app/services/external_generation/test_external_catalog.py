@@ -1057,3 +1057,89 @@ def test_a_model_declaring_what_its_protocol_does_not_send_is_refused(
     assert [m.provider_model_id for m in catalog.models] == ["good"]
     assert [(e.provider_model_id, e.location) for e in catalog.errors] == [("bad", "models[1].capabilities")]
     assert named in catalog.errors[0].message
+
+
+_BROKEN_TEXT = "x\ud800"
+
+
+# Fields that pydantic itself does not refuse (description), and an ID that reaches the errors the API serves.
+@pytest.mark.parametrize("model", [_model("bad", description=_BROKEN_TEXT), _model(_BROKEN_TEXT)])
+def test_a_model_with_an_unpaired_surrogate_is_skipped_and_reportable(tmp_path: Path, model: dict[str, Any]) -> None:
+    _write(tmp_path, models=[_model("good"), model])
+
+    catalog = _load(tmp_path)
+
+    assert [entry.provider_model_id for entry in catalog.models] == ["good"]
+    assert catalog.errors
+    # The errors are served by the API, so every text of them must encode.
+    for error in catalog.errors:
+        f"{error}{error.provider_id}{error.provider_model_id}".encode()
+
+
+def test_a_provider_with_an_unpaired_surrogate_is_skipped(tmp_path: Path) -> None:
+    provider = {
+        "id": "local",
+        "name": "Local",
+        "description": _BROKEN_TEXT,
+        "protocol": "openai_images",
+        "base_url": "https://api.example.test",
+    }
+    _write(tmp_path, "local", provider=provider)
+
+    catalog = _load(tmp_path)
+
+    assert catalog.providers == {}
+    assert catalog.errors[0].location == "provider"
+    assert {(error.file, error.provider_id) for error in catalog.errors} == {("local.json", "local")}
+
+
+def test_a_file_with_a_byte_order_mark_is_read(tmp_path: Path) -> None:
+    path = _write(tmp_path)
+    path.write_bytes(b"\xef\xbb\xbf" + path.read_bytes())
+
+    catalog = _load(tmp_path)
+
+    assert catalog.errors == []
+    assert [entry.provider_model_id for entry in catalog.models] == ["vendor/model"]
+
+
+def test_an_unreadable_file_is_reported_without_its_server_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _write(tmp_path)
+
+    def refuse(self: Path, *args: Any, **kwargs: Any) -> str:
+        raise PermissionError(13, "Permission denied", str(self))
+
+    monkeypatch.setattr(Path, "read_text", refuse)
+
+    errors = _load(tmp_path).errors
+
+    assert [error.message for error in errors] == ["cannot read file: Permission denied"]
+
+
+def test_a_shared_option_set_with_an_unpaired_surrogate_takes_only_its_models_down(tmp_path: Path) -> None:
+    provider = {
+        "id": "local",
+        "name": "Local",
+        "protocol": "openai_images",
+        "base_url": "https://api.example.test",
+        "option_sets": {
+            "broken": [
+                {
+                    "key": "q",
+                    "type": "boolean",
+                    "default": False,
+                    "request_field": "q",
+                    "label": "Q",
+                    "description": _BROKEN_TEXT,
+                }
+            ]
+        },
+    }
+    _write(tmp_path, "local", provider=provider, models=[_model("plain"), _model("optioned", options="broken")])
+
+    catalog = _load(tmp_path)
+
+    assert [entry.provider_model_id for entry in catalog.models] == ["plain"]
+    assert [error.provider_model_id for error in catalog.errors] == ["optioned"]

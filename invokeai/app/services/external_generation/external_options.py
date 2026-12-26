@@ -3,6 +3,7 @@ the result into a provider request body. See `ExternalModelOption` for the decla
 
 from __future__ import annotations
 
+import math
 from collections.abc import Iterable, Mapping, MutableMapping
 from typing import Any
 
@@ -35,6 +36,9 @@ def resolve_provider_options(
     resolved: dict[str, Any] = {}
     for option in options:
         value = provided[option.key] if option.key in provided else option.default
+        if option.type == "string" and _is_finite_number(value):
+            # A connected number is a valid string input in the editor, so it is accepted here too.
+            value = str(value)
         if value is None:
             if not option.nullable:
                 raise ExternalProviderCapabilityError(f"Option '{option.key}' of {model_name} cannot be null")
@@ -50,6 +54,13 @@ def resolve_provider_options(
             value = float(value)
         resolved[option.key] = value
     return resolved
+
+
+def _is_finite_number(value: Any) -> bool:
+    # Any int has a text form; `math.isfinite` would overflow on one too large for a float.
+    if isinstance(value, bool):
+        return False
+    return isinstance(value, int) or (isinstance(value, float) and math.isfinite(value))
 
 
 def _is_omitted(value: Any, omitted: Any) -> bool:

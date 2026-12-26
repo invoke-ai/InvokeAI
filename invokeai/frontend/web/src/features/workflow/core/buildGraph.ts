@@ -21,11 +21,7 @@ import {
 } from './batch';
 import { CALL_SAVED_WORKFLOW_DYNAMIC_FIELD_PREFIX, getCallSavedWorkflowGate } from './callSavedWorkflow';
 import { createWorkflowId, nodeAcceptsExtraInputs } from './document';
-import {
-  EXTERNAL_IMAGE_GENERATION_NODE_TYPE,
-  EXTERNAL_OPTION_FIELD_PREFIX,
-  getWorkflowNodeProviderOptions,
-} from './externalImageOptions';
+import { EXTERNAL_IMAGE_GENERATION_NODE_TYPE, getWorkflowNodeProviderOptions } from './externalImageOptions';
 import {
   isDirectInputField,
   isNamedAutoBoard,
@@ -48,7 +44,7 @@ import {
   type WorkflowReadinessIssueKind,
   type WorkflowReadinessReason,
 } from './readinessIssues';
-import { isInvocationNode } from './types';
+import { EXTERNAL_OPTION_FIELD_PREFIX, isInvocationNode } from './types';
 
 /** Batch and generator nodes never reach the backend graph; the batch planner turns them into batch groups. */
 
@@ -370,6 +366,17 @@ export const compileProjectGraph = (
 
         if (workflowInputs && typeof workflowInputs === 'object') {
           delete (workflowInputs as Record<string, unknown>)[edge.destination.field];
+        }
+      } else if (
+        targetNode.type === EXTERNAL_IMAGE_GENERATION_NODE_TYPE &&
+        edge.destination.field.startsWith(EXTERNAL_OPTION_FIELD_PREFIX)
+      ) {
+        const providerOptions = targetNode.provider_options;
+
+        if (providerOptions && typeof providerOptions === 'object') {
+          delete (providerOptions as Record<string, unknown>)[
+            edge.destination.field.slice(EXTERNAL_OPTION_FIELD_PREFIX.length)
+          ];
         }
       } else {
         delete targetNode[edge.destination.field];

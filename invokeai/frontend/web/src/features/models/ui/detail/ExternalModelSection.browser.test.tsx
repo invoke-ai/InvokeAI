@@ -139,6 +139,16 @@ describe('ExternalModelSection', () => {
     accountLifecycle.invalidate();
   });
 
+  it('tells a missing model entry from a missing provider', async () => {
+    await render({ ...gptImage, definition_missing: true });
+    await vi.waitFor(() => expect(host.textContent).toContain('models.externalLock.definitionMissingDetail'));
+    expect(host.textContent).not.toContain('models.externalLock.providerMissingDetail');
+
+    await render({ ...gptImage, definition_missing: true, provider_id: 'gone' });
+    await vi.waitFor(() => expect(host.textContent).toContain('models.externalLock.providerMissingDetail'));
+    expect(host.textContent).not.toContain('models.externalLock.definitionMissingDetail');
+  });
+
   it('shows the record and keeps Save disabled until something changes', async () => {
     await render(gptImage);
 

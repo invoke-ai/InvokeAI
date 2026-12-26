@@ -13,7 +13,7 @@ import {
 import { EXTERNAL_IMAGE_GENERATION_NODE_TYPE } from './externalImageOptions';
 import { isHiDiffusionNode, normalizeHiDiffusionInputs } from './fields';
 import { getLayeredPositions } from './graphLayout';
-import { isInvocationNode } from './types';
+import { EXTERNAL_OPTION_FIELD_PREFIX, isInvocationNode } from './types';
 
 /** Use a structural preview shape so core does not import UI contracts. */
 export interface PreviewGraphLike {
@@ -122,9 +122,16 @@ export const previewGraphToDocument = (
     const targetNode = nodes.find((node) => node.id === graphEdge.targetNodeId);
     const targetTemplate = targetNode ? templates[targetNode.data.type] : undefined;
 
+    // Option inputs exist only once the node's model is known; the sync keeps or drops these edges then.
+    const isExternalOption =
+      targetNode?.data.type === EXTERNAL_IMAGE_GENERATION_NODE_TYPE &&
+      graphEdge.targetField.startsWith(EXTERNAL_OPTION_FIELD_PREFIX);
+
     if (
       !targetTemplate ||
-      (!Object.hasOwn(targetTemplate.inputs, graphEdge.targetField) && !nodeAcceptsExtraInputs(targetTemplate.type))
+      (!isExternalOption &&
+        !Object.hasOwn(targetTemplate.inputs, graphEdge.targetField) &&
+        !nodeAcceptsExtraInputs(targetTemplate.type))
     ) {
       continue;
     }

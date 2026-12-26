@@ -10,7 +10,8 @@ from __future__ import annotations
 import json
 import os
 import re
-import tempfile
+import secrets
+import stat
 from datetime import datetime
 from pathlib import Path
 from threading import Lock
@@ -38,15 +39,22 @@ class CatalogFetchError(Exception):
 
 
 def write_atomically(path: Path, data: bytes) -> None:
-    handle, temp_name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    """Replace `path`. The file keeps its mode; a new one gets the mode of any new file (these files hold no secret,
+    so not the owner-only mode of `tempfile`)."""
+    temp_path = path.parent / f".{path.name}.{secrets.token_hex(8)}.tmp"
     try:
-        with os.fdopen(handle, "wb") as temp:
+        with open(temp_path, "xb") as temp:
             temp.write(data)
             temp.flush()
             os.fsync(temp.fileno())
-        os.replace(temp_name, path)
+        if path.is_file():
+            temp_path.chmod(stat.S_IMODE(path.stat().st_mode))
+        os.replace(temp_path, path)
     except BaseException:
-        Path(temp_name).unlink(missing_ok=True)
+        # Windows refuses to delete a read-only file, and the copied mode can have made this one read-only.
+        if temp_path.is_file():
+            temp_path.chmod(stat.S_IREAD | stat.S_IWRITE)
+        temp_path.unlink(missing_ok=True)
         raise
 
 

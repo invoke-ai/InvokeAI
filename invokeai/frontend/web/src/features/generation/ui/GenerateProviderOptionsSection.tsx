@@ -174,7 +174,14 @@ export const GenerateProviderOptionsSection = ({
       sectionId="providerOptions"
       summary={overrideCount > 0 ? [t('widgets.generate.overridesCount', { count: overrideCount })] : undefined}
       resetLabel={t('widgets.generate.sectionMenu.resetProviderOptions')}
-      onReset={() => onCommit({ externalOptions: {} })}
+      onReset={() =>
+        // Values span models: reset the ones shown here, not what another model keeps.
+        onCommit({
+          externalOptions: Object.fromEntries(
+            Object.entries(settings.externalOptions).filter(([key]) => !options.some((option) => option.key === key))
+          ),
+        })
+      }
     >
       <Stack gap="2.5">
         {options.map((option) => (

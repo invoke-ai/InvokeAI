@@ -14,6 +14,7 @@ from invokeai.app.services.external_generation.external_generation_common import
     ExternalGenerationRequest,
     ExternalGenerationResult,
 )
+from invokeai.app.services.external_generation.external_options import write_request_options
 from invokeai.app.services.external_generation.image_utils import decode_image_base64, encode_image_base64
 from invokeai.app.services.external_generation.protocols.base import (
     ExternalProtocol,
@@ -126,6 +127,7 @@ class DashScopeProtocol(ExternalProtocol):
             },
             "parameters": parameters,
         }
+        write_request_options(payload, request.declared_options, request.provider_options)
 
         response = self._post_with_retry(endpoint, headers=headers, json=payload, timeout=120, label="DashScope sync")
         if not response.ok:
@@ -167,6 +169,7 @@ class DashScopeProtocol(ExternalProtocol):
             "input": input_data,
             "parameters": parameters,
         }
+        write_request_options(payload, request.declared_options, request.provider_options)
 
         response = self._post_with_retry(
             endpoint, headers=async_headers, json=payload, timeout=60, label="DashScope async submit"

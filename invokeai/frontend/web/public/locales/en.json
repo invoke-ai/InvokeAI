@@ -1841,9 +1841,10 @@
     },
     "externalLock": {
       "definitionMissing": "Definition missing",
-      "definitionMissingDetail": "Definition missing: no loaded catalog file defines this model, so it cannot generate. Check the external models folder for errors.",
-      "definitionMissingWithError": "Definition missing: the file that defines this model failed to load. {{error}}",
+      "definitionMissingDetail": "Definition missing: no loaded catalog file defines this model, so it cannot generate. Add an entry for model {{modelId}} of provider {{providerId}} to a JSON file of your own in the external_models folder of your Invoke root, copying the nearest entry of the provider’s official file, then restart Invoke. See “Models that lose their definition” in the documentation on external models. If you already added a file, check the external models folder notice under API Keys.",
+      "definitionMissingWithError": "Definition missing: the file that defines this model failed to load. Fix it and restart Invoke. {{error}}",
       "overriddenBy": "Overridden by {{file}}",
+      "providerMissingDetail": "Definition missing: the provider {{providerId}} of this model is not in the catalog, so it cannot generate. Restore that provider’s file under API Keys, or put your own provider file back into the external_models folder of your Invoke root and restart Invoke. If you already added a file, check the external models folder notice under API Keys.",
       "requiresVersion": "Needs Invoke {{version}}",
       "requiresVersionDetail": "Requires Invoke {{version}} or newer. It cannot generate until you update."
     },
@@ -2244,6 +2245,8 @@
     "savedWorkflowUpdating": "Updating saved workflows…",
     "savedWorkflowDroppedEdges_one": "Removed {{count}} connection the selected workflow doesn't accept.",
     "savedWorkflowDroppedEdges_other": "Removed {{count}} connections the selected workflow doesn't accept.",
+    "externalOptionDroppedEdges_one": "Removed {{count}} connection the selected model doesn't accept.",
+    "externalOptionDroppedEdges_other": "Removed {{count}} connections the selected model doesn't accept.",
     "noMatchingWorkflows": "No matching saved workflows",
     "iterationOutputs": "Iteration outputs",
     "finalOutputs": "Final outputs",

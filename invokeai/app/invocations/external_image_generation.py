@@ -24,6 +24,9 @@ if TYPE_CHECKING:
     from invokeai.app.services.invocation_services import InvocationServices
 
 
+EXTERNAL_OPTION_FIELD_PREFIX = "external_option::"
+
+
 class BaseExternalImageGenerationInvocation(BaseInvocation, WithMetadata, WithBoard):
     """Generate images using an external provider."""
 
@@ -31,6 +34,9 @@ class BaseExternalImageGenerationInvocation(BaseInvocation, WithMetadata, WithBo
     # The provider-specific nodes send options a model may not declare (they predate declared options); the service
     # ignores those instead of rejecting the request.
     ignore_unknown_options: ClassVar[bool] = False
+    # An init image in the default "txt2img" mode asks for img2img: some providers ignore the image in "txt2img", and
+    # the user would pay for an unrelated result.
+    init_image_implies_img2img: ClassVar[bool] = False
 
     model: ModelIdentifierField = InputField(
         description=FieldDescriptions.main_model,
@@ -92,9 +98,14 @@ class BaseExternalImageGenerationInvocation(BaseInvocation, WithMetadata, WithBo
             reference_image = context.images.get_pil(image_field.image_name, mode="RGB")
             reference_images.append(ExternalReferenceImage(image=reference_image))
 
+        mode_from_init_image = (
+            self.init_image_implies_img2img and self.mode == "txt2img" and self.init_image is not None
+        )
+
         request = ExternalGenerationRequest(
             model=model_config,
-            mode=self.mode,
+            mode="img2img" if mode_from_init_image else self.mode,
+            mode_from_init_image=mode_from_init_image,
             prompt=self.prompt,
             seed=self.seed,
             num_images=self.num_images,
@@ -205,6 +216,12 @@ class BaseExternalImageGenerationInvocation(BaseInvocation, WithMetadata, WithBo
         return {}
 
 
+def _sent_options(prefix: str, effective_options: dict[str, Any] | None) -> dict[str, Any]:
+    """The `<prefix>_<option>` metadata fields of a provider node: only options the request used, so one the model
+    does not take, or one left to the provider, is not recorded."""
+    return {f"{prefix}_{key}": value for key, value in (effective_options or {}).items() if value is not None}
+
+
 @invocation(
     "external_image_generation",
     title="External Image Generation",
@@ -214,6 +231,8 @@ class BaseExternalImageGenerationInvocation(BaseInvocation, WithMetadata, WithBo
 )
 class ExternalImageGenerationInvocation(BaseExternalImageGenerationInvocation):
     """Generate images using any external model. The model's catalog entry declares which options it takes."""
+
+    init_image_implies_img2img = True
 
     negative_prompt: str | None = InputField(
         default=None, description="What the image should not show. Dropped for a model that takes none."
@@ -229,11 +248,24 @@ class ExternalImageGenerationInvocation(BaseExternalImageGenerationInvocation):
         description="Denoising strength of img2img and inpaint. Dropped for a model that takes none, and when "
         "there is no init image.",
     )
+
     provider_options: dict[str, Any] = InputField(
         default={},
         description="Values of the model's declared options, keyed by option key; managed by the editor UI.",
         ui_hidden=True,
     )
+
+    applies_dynamic_inputs = True
+
+    @classmethod
+    def accepts_dynamic_input(cls, field_name: str) -> bool:
+        return field_name.startswith(EXTERNAL_OPTION_FIELD_PREFIX) and len(field_name) > len(
+            EXTERNAL_OPTION_FIELD_PREFIX
+        )
+
+    def set_dynamic_input(self, field_name: str, value: Any) -> None:
+        # Replace the dict rather than mutating it: the default `{}` and direct values may be shared with the graph.
+        self.provider_options = {**self.provider_options, field_name.removeprefix(EXTERNAL_OPTION_FIELD_PREFIX): value}
 
     def _build_sampling_fields(self) -> dict[str, Any]:
         return {
@@ -264,6 +296,7 @@ class OpenAIImageGenerationInvocation(BaseExternalImageGenerationInvocation):
 
     provider_id = "openai"
     ignore_unknown_options = True
+    init_image_implies_img2img = True
 
     model: ModelIdentifierField = InputField(
         description=FieldDescriptions.main_model,
@@ -301,13 +334,7 @@ class OpenAIImageGenerationInvocation(BaseExternalImageGenerationInvocation):
         return options
 
     def _build_output_provider_metadata(self, effective_options: dict[str, Any] | None) -> dict[str, Any]:
-        metadata: dict[str, Any] = {
-            "openai_quality": self.quality,
-            "openai_background": self.background,
-        }
-        if self.input_fidelity is not None:
-            metadata["openai_input_fidelity"] = self.input_fidelity
-        return metadata
+        return _sent_options("openai", effective_options)
 
 
 @invocation(
@@ -354,12 +381,7 @@ class GeminiImageGenerationInvocation(BaseExternalImageGenerationInvocation):
         return options or None
 
     def _build_output_provider_metadata(self, effective_options: dict[str, Any] | None) -> dict[str, Any]:
-        metadata: dict[str, Any] = {}
-        if self.temperature is not None:
-            metadata["gemini_temperature"] = self.temperature
-        if self.thinking_level is not None:
-            metadata["gemini_thinking_level"] = self.thinking_level
-        return metadata
+        return _sent_options("gemini", effective_options)
 
 
 @invocation(
@@ -400,10 +422,7 @@ class SeedreamImageGenerationInvocation(BaseExternalImageGenerationInvocation):
         }
 
     def _build_output_provider_metadata(self, effective_options: dict[str, Any] | None) -> dict[str, Any]:
-        return {
-            "seedream_watermark": self.watermark,
-            "seedream_optimize_prompt": self.optimize_prompt,
-        }
+        return _sent_options("seedream", effective_options)
 
 
 @invocation(

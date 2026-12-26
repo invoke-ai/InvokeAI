@@ -39,6 +39,9 @@ if TYPE_CHECKING:
 
 
 _MAX_PROVIDER_SEED = 2**31 - 1
+_DEFINITION_DOCS = (
+    "https://invoke.ai/users-guide/models/external-models/introduction/#models-that-lose-their-definition"
+)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -157,6 +160,16 @@ class ExternalGenerationService(ExternalGenerationServiceBase):
         )
 
         if request.mode not in capabilities.modes:
+            if request.mode_from_init_image:
+                remedy = (
+                    "Pass the image in reference_images instead"
+                    if capabilities.supports_reference_images
+                    else "Remove the init_image"
+                )
+                raise ExternalProviderCapabilityError(
+                    f"{request.model.name} does not take an init image (an init_image in mode 'txt2img' runs as "
+                    f"img2img, which the model does not support). {remedy}."
+                )
             raise ExternalProviderCapabilityError(f"Mode '{request.mode}' is not supported by {request.model.name}")
 
         if request.reference_images and not capabilities.supports_reference_images:
@@ -322,9 +335,28 @@ class ExternalGenerationService(ExternalGenerationServiceBase):
         entry = catalog.get_model(model.provider_id, model.provider_model_id)
         if entry is None:
             error = catalog.error_for(model.provider_id, model.provider_model_id)
-            reason = f" ({error})" if error is not None else ""
+            if error is not None:
+                advice = (
+                    f" ({error}). Fix that file in the external_models folder of the Invoke root and restart Invoke."
+                )
+            else:
+                if model.provider_id not in catalog.providers:
+                    # An entry for the model alone would fail with "unknown provider".
+                    advice = (
+                        f", because its provider '{model.provider_id}' is not in the catalog. Restore that provider's "
+                        "file (Model Manager, API Keys), or put your own provider file back into the external_models "
+                        "folder of the Invoke root and restart Invoke."
+                    )
+                else:
+                    advice = (
+                        f", so it cannot generate. Add an entry with provider_model_id '{model.provider_model_id}' for "
+                        f"provider '{model.provider_id}' to a JSON file of your own in the external_models folder of "
+                        "the Invoke root, copying the nearest entry of the provider's official file, then restart "
+                        f"Invoke. See {_DEFINITION_DOCS}"
+                    )
+                advice += " If you already added a file, the Model Manager (API Keys) and the log say what could not be loaded."
             raise ExternalModelDefinitionMissingError(
-                f"{model.name} has no definition in the external model catalog{reason}"
+                f"{model.name} has no definition in the external model catalog{advice}"
             )
         return entry
 

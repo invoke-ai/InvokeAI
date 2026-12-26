@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
+import { getDefaultGenerateSettings, getGenerateModelSelectionResult } from './baseGenerationPolicies';
 import {
   getExternalOptionStartValue,
   getExternalOptionTexts,
   normalizeExternalOptions,
-  reconcileExternalOptions,
   resolveExternalOptionValues,
 } from './externalOptions';
 import {
@@ -30,13 +30,21 @@ describe('external model options', () => {
     expect(resolveExternalOptionValues(externalModelWithOptions('openai', null), { quality: 'low' }, true)).toEqual({});
   });
 
-  it('keeps values valid for the new model on a switch and drops the rest', () => {
+  it('keeps stored values across model switches and sends only those the selected model accepts', () => {
+    const openai = externalModelWithOptions('openai', GPT_IMAGE_OPTIONS);
     const gemini = externalModelWithOptions('gemini', GEMINI_IMAGE_OPTIONS);
+    const models = [openai, gemini];
+    const first = getGenerateModelSelectionResult({
+      currentValues: { ...getDefaultGenerateSettings(openai), externalOptions: { quality: 'high' } },
+      model: gemini,
+      models,
+    }).settings;
 
-    expect(reconcileExternalOptions(gemini, { quality: 'low', temperature: 0.4, thinking_level: 'extreme' })).toEqual({
-      temperature: 0.4,
-    });
-    expect(reconcileExternalOptions(gemini, { temperature: 9 })).toEqual({});
+    expect(resolveExternalOptionValues(gemini, first.externalOptions, false)).not.toHaveProperty('quality');
+
+    const back = getGenerateModelSelectionResult({ currentValues: first, model: openai, models }).settings;
+
+    expect(resolveExternalOptionValues(openai, back.externalOptions, false)).toMatchObject({ quality: 'high' });
   });
 
   it('starts a nullable number at the middle of its range snapped to its step', () => {

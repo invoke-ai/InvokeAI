@@ -110,7 +110,10 @@ Each option has:
 
 A nullable number option is shown as a toggle; switching it on starts at the midpoint of `min` and `max`, snapped to
 `step`. That toggle and the hiding of `requires_image_inputs` options are Generate-panel behavior; the workflow editor
-shows every option of the selected model and does not use `step`. `step` is a suggestion everywhere, never a validity rule: the server accepts any value inside `min` and `max`. A parent workflow cannot override the model of a called child's `external_image_generation` node, since the child's options depend on it.
+shows every option of the selected model and does not use `step`. There each option is an input of the generic node that takes a value directly or a connection from another node: a Float or Integer for a number option, a String, an Iterate item or an enum output for an enum option (an enum output connects only when every one of its choices is one of the option's; a String or Iterate item cannot be checked in the editor, so the server checks the value against the choices and fails the run with an error naming the option otherwise). The server converts a Float or Integer given for a string option, connected or set directly, to text. A batch node cannot drive an option: batches substitute a node's own fields, which options are not. A connected value replaces a direct one, passes the same server checks, and is recorded with the other options. Changing the model drops the connections to options the new model does not declare or whose source type no longer fits, and connecting the model input removes all option connections. The options of a model whose definition is missing or needs a newer Invoke are unknown. If the selected model's definition goes missing (a broken or missing catalog file), the node keeps its option inputs, values and connections. Choosing such a model instead of another one removes the previous model's option inputs and their connections; the model itself cannot generate (see [source string stability](#source-string-stability)). Choosing a catalog model again brings its inputs back with their defaults. `step` is a suggestion everywhere, never a validity rule: the server accepts any value inside `min` and `max`. A parent workflow cannot override the model of a called child's `external_image_generation` node, since the child's options depend on it. It also offers none of the node's option inputs: the child runs with the values saved in it.
+
+The generic node runs an `init_image` as `img2img` when its `mode` is still `txt2img`, so a model without `img2img`
+refuses the request instead of generating without the image.
 
 A request's values are checked before the provider is called. An unknown key, a value of the wrong type, outside the
 enum or the range (or a number that is not finite), or a null on a non-nullable option fails the request with an error naming the option and the model.
@@ -474,11 +477,14 @@ every request with `_auth_for`, `_post` or `_get`, and check `_ensure_configured
 The web UI builds its key cards from the catalog; a provider ID with no icon of its own gets a generic one. No
 invocation node is needed: every external model runs through `external_image_generation`.
 
-## 4) Optional Manual Installation
+## 4) Installing a Model
 
-You can also install external models directly via:
+A model with a catalog entry needs no install call: Invoke installs it for every configured provider at startup and when a
+key is saved, and the starter models dialog lists it. A model the admin deleted earlier is installed again from that
+dialog, or with:
 
 `POST /api/v2/models/install?source=external://<provider_id>/<provider_model_id>`
 
-If omitted, `path`, `source`, and `hash` are auto-populated for external model configs.
-Set capabilities conservatively; the external generation service enforces capability checks at runtime.
+The call does not define a model. For an ID that no catalog file describes it still creates a record, but that record is
+`definition_missing` and cannot generate. To use a model Invoke does not list, add an entry for it first (section 1, in
+a file of your own in the external models folder) and restart. A `dashscope` model needs `protocol_profile.endpoint`.

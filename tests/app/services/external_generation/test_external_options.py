@@ -12,7 +12,10 @@ from pydantic import ValidationError
 
 from invokeai.app.services.config.config_default import InvokeAIAppConfig
 from invokeai.app.services.config.external_api_keys import ExternalProviderCredentials
-from invokeai.app.services.external_generation.errors import ExternalProviderCapabilityError
+from invokeai.app.services.external_generation.errors import (
+    ExternalProviderCapabilityError,
+    ExternalProviderRequestError,
+)
 from invokeai.app.services.external_generation.external_catalog import ExternalCatalog
 from invokeai.app.services.external_generation.external_generation_base import ExternalProvider
 from invokeai.app.services.external_generation.external_generation_common import (
@@ -32,7 +35,7 @@ from invokeai.backend.model_manager.configs.external_api import (
     ExternalModelCapabilities,
     ExternalModelOption,
 )
-from tests.fixtures.external_catalog import CATALOG, build_provider, catalog_starter
+from tests.fixtures.external_catalog import CATALOG, build_provider, catalog_profile, catalog_starter
 
 LOGGER = logging.getLogger("test")
 
@@ -234,6 +237,30 @@ def test_the_overlay_carries_options_and_the_total_image_limit_but_stored_record
     assert stored.options is None
 
 
+@pytest.mark.parametrize(
+    ("source", "provider_model_id", "options"),
+    [
+        ("external://custom/mine", "gpt-image-2", ["quality", "background"]),
+        ("external://openai/gpt-image-2", "not-in-catalog", None),
+    ],
+)
+def test_the_overlaid_options_follow_the_ids_generation_uses_not_the_source(
+    source: str, provider_model_id: str, options: list[str] | None
+) -> None:
+    stored = ExternalApiModelConfig(
+        key="edited",
+        name="Edited",
+        source=source,
+        provider_id="openai",
+        provider_model_id=provider_model_id,
+        capabilities=ExternalModelCapabilities(),
+    )
+
+    overlaid = CATALOG.apply_to_config(stored)
+
+    assert ([option.key for option in overlaid.options] if overlaid.options is not None else None) == options
+
+
 def test_a_model_without_a_catalog_entry_has_no_options() -> None:
     custom = ExternalApiModelConfig(
         key="custom",
@@ -314,7 +341,7 @@ def test_options_that_need_an_image_are_dropped_without_one_and_kept_with_one() 
         ({"strength": 1.5}, "must be at most 1"),
         ({"strength": "high"}, "a number"),
         ({"fast": 1}, "a boolean"),
-        ({"tag": 3}, "a string"),
+        ({"tag": ["x"]}, "a string"),
         ({"fidelity": "yes"}, "a boolean"),
     ],
 )
@@ -337,6 +364,17 @@ def test_number_options_are_sent_as_floats_and_integer_options_stay_integers() -
     assert resolved["strength"] == 1.0
     assert isinstance(resolved["strength"], float)
     assert isinstance(resolved["steps"], int)
+
+
+@pytest.mark.parametrize(("value", "expected"), [(7, "7"), (0.5, "0.5"), (10**400, str(10**400))])
+def test_string_options_take_numbers_as_their_text(value: float, expected: str) -> None:
+    assert _resolve({"tag": value})["tag"] == expected
+
+
+@pytest.mark.parametrize("value", [True, float("nan"), float("inf")])
+def test_string_options_still_reject_booleans_and_non_finite_numbers(value: Any) -> None:
+    with pytest.raises(ExternalProviderCapabilityError, match="expected a string"):
+        _resolve({"tag": value})
 
 
 def test_unknown_keys_can_be_ignored_for_legacy_callers() -> None:
@@ -619,6 +657,46 @@ def test_an_invalid_option_never_reaches_the_provider(monkeypatch: pytest.Monkey
         _service("openai").generate(_request("openai", "gpt-image-2", {"guidance_scale": 3}))
 
     assert calls == []
+
+
+@pytest.mark.parametrize(
+    ("provider_id", "model_id"),
+    [
+        ("alibabacloud", "qwen-image-2.0"),
+        ("alibabacloud", "wan2.6-t2i"),
+        ("atlascloud", "black-forest-labs/flux-schnell"),
+        ("minimax", "MiniMax-H3-Image"),
+    ],
+)
+def test_every_protocol_sends_a_declared_option(
+    monkeypatch: pytest.MonkeyPatch, provider_id: str, model_id: str
+) -> None:
+    """The result reports declared options as used, so a protocol must not leave one out of its request."""
+    calls: list[dict[str, Any]] = []
+
+    class _Refused(_Response):
+        ok = False
+        status_code = 400
+
+    def fake_post(url: str, **kwargs: Any) -> _Response:
+        calls.append(kwargs)
+        return _Refused({})
+
+    monkeypatch.setattr("requests.post", fake_post)
+    provider = build_provider(provider_id, InvokeAIAppConfig(**{f"external_{provider_id}_api_key": "key"}), LOGGER)
+    request = _request(
+        provider_id,
+        model_id,
+        {"style": "b"},
+        declared_options=(ExternalModelOption.model_validate(_option(request_field="extra.style")),),
+        protocol_profile=catalog_profile(provider_id, model_id),
+    )
+
+    with pytest.raises(ExternalProviderRequestError):
+        provider.generate(request)
+
+    body = calls[0]["json"] if "json" in calls[0] else json.loads(calls[0]["data"])
+    assert body["extra"] == {"style": "b"}
 
 
 # ---- max_total_images for every protocol ----
