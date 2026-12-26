@@ -912,7 +912,9 @@ def test_reinstalled_encoder_keeping_its_key_embeds_with_the_new_weights(
         expected = (expected / expected.norm()).numpy()
         stored = index_records.get_embeddings([item], replacement.hash)[1][0]
         assert not np.allclose(expected, retired_embedding, atol=1e-3), "the two encoders must disagree"
-        np.testing.assert_allclose(stored, expected, atol=1e-4)
+        # Embeddings are stored as float16, so each element is off by up to 2**-11 of its own magnitude
+        # before any kernel difference; the retired encoder differs by far more than this.
+        np.testing.assert_allclose(stored, expected, rtol=2**-10, atol=1e-4)
         cosine = float(np.dot(stored.astype(np.float64), expected.astype(np.float64)))
         assert 1.0 - cosine <= 1e-6
     finally:
