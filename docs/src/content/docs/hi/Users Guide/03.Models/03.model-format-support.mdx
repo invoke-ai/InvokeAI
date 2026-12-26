@@ -272,6 +272,12 @@ starter models करते हैं, उसे किसी नाम की �
   अस्वीकार किए जाते हैं (**R**)।
 - केवल baked releases लोड होते हैं: जिस transformer की config baked नहीं है (`baked_visual_modulation` false या
   अनुपस्थित), वह अस्वीकार किया जाता है (**R**), और TorchAO-quantized भी, ऐसे संदेश के साथ जो quantization का नाम बताता है।
+- Tensors FP16, BF16 या FP32 में stored होने चाहिए; अपवाद हैं INT8 build के int8 weights और उनके markers, तथा GGUF के
+  block-quantized types। बाकी सब, FP64, FP8 और plain integers सहित, अस्वीकार किया जाता है (**R**), Diffusers फ़ोल्डर के
+  VAE में भी। Model लोड होते समय यह जाँच दोबारा चलती है।
+  वह VAE unquantized safetensors weights होने चाहिए जो उसकी config से ठीक-ठीक मेल खाएँ, कोई tensor न कम हो न ज़्यादा, और
+  config में FLUX.1 VAE के `act_fn`, `norm_num_groups` और block types बने रहें; `.bin` weights अस्वीकार किए जाते हैं (**R**)। बिना `vae`
+  वाला फ़ोल्डर install हो जाता है, और उसे node से जुड़ा FLUX.1 VAE चाहिए।
 
 ## LoRAs और adapters
 

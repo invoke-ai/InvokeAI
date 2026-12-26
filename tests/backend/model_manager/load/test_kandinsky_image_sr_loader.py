@@ -1,25 +1,37 @@
 """The Kandinsky ImageSR single-file loaders on tiny real GGUF, INT8 ConvRot and FP8 files in the builds' layouts."""
 
+import json
+import re
+import shutil
+from collections.abc import Callable
 from pathlib import Path
 from unittest.mock import MagicMock
 
 import gguf
+import numpy as np
 import pytest
 import torch
+from diffusers import AutoencoderKL
+from gguf.quants import quantize
 from safetensors.torch import load_file, save_file
 
+from invokeai.app.services.config.config_default import InvokeAIAppConfig
 from invokeai.backend.kandinsky_image_sr.checkpoint import keeps_float32
 from invokeai.backend.kandinsky_image_sr.transformer import KandinskyImageSRBakedTransformer3DModel
+from invokeai.backend.model_manager import model_on_disk
+from invokeai.backend.model_manager.configs import kandinsky_image_sr as config_module
 from invokeai.backend.model_manager.configs.factory import ModelConfigFactory
 from invokeai.backend.model_manager.configs.kandinsky_image_sr import (
     KandinskyImageSR_Checkpoint_Config,
     KandinskyImageSR_Diffusers_Config,
+    KandinskyImageSR_GGUF_Config,
 )
 from invokeai.backend.model_manager.load import load_default
 from invokeai.backend.model_manager.load.model_loaders import kandinsky_image_sr as loader_module
 from invokeai.backend.model_manager.load.model_loaders.kandinsky_image_sr import (
     KandinskyImageSRCheckpointLoader,
     KandinskyImageSRDiffusersLoader,
+    KandinskyImageSRGGUFLoader,
 )
 from invokeai.backend.model_manager.model_on_disk import ModelOnDisk
 from invokeai.backend.model_manager.taxonomy import SubModelType
@@ -35,6 +47,7 @@ from tests.backend.kandinsky_image_sr.checkpoint_fixtures import (
     quantizable_weights,
     rewrite_pipeline_weights,
     shard_pipeline,
+    tiny_state_dict,
     write_gguf,
     write_int8,
     write_pipeline,
@@ -96,10 +109,10 @@ def test_int8_convrot_installs_int8_linears_and_keeps_the_float32_tables(tmp_pat
 def test_int8_weight_without_a_marker_is_refused(tmp_path: Path) -> None:
     tensors = int8_state_dict()
     unmarked = sorted(quantizable_weights())[0].removesuffix(".weight")
-    del tensors[f"{unmarked}.comfy_quant"]
+    del tensors[f"{unmarked}.comfy_quant"], tensors[f"{unmarked}.weight_scale"]
     path = tmp_path / "unmarked.safetensors"
     write_int8(path, tensors)
-    with pytest.raises(ValueError, match="no readable int8_tensorwise marker"):
+    with pytest.raises(ValueError, match="carry no readable marker"):
         load_transformer(path)
 
 
@@ -280,6 +293,519 @@ def test_a_sharded_folder_whose_shard_lost_a_table_the_index_still_lists_is_refu
         loader._load_model(config, SubModelType.Transformer)
 
 
+QUERY = "visual_transformer_blocks.0.self_attention.to_query"
+# Marked in these tests, so that its sidecars are beside a float32 weight too.
+OUT_LAYER = "out_layer.modulation.out_layer"
+NOT_DENSE = [torch.int8, torch.int32, torch.int64, torch.bool, torch.float64, torch.uint8, torch.float8_e4m3fn]
+
+
+def _refused_dense(key: str, dtype: torch.dtype) -> str:
+    return f"{re.escape(repr(key))} is stored as {re.escape(str(dtype))}, not float16, bfloat16 or float32"
+
+
+def assert_refused_at_install_and_on_a_cold_load(path: Path, config, load: Callable, damage: Callable, message: str):
+    """`damage` rewrites the installed model at `path`; identification of the result and a cold load with `config`,
+    saved from the sound one, must both refuse it with `message`."""
+    damage()
+    result = ModelConfigFactory.from_model_on_disk(ModelOnDisk(path), {"hash": "blake3:test"}, allow_unknown=True)
+    assert result.config is None
+    assert len(result.invalid_matches) == 1
+    assert re.search(message, str(result.invalid_matches[0])), result.invalid_matches[0]
+    with pytest.raises(ValueError, match=f"no longer matches what was installed.*{message}"):
+        load(config)
+
+
+def _install(path: Path):
+    config = ModelConfigFactory.from_model_on_disk(ModelOnDisk(path), {"hash": "blake3:test"}).config
+    assert config is not None
+    return config
+
+
+def _single_file_loader(cls: type):
+    loader = object.__new__(cls)
+    loader._logger = MagicMock()
+    loader._ram_cache = admission_cache()
+    return lambda config: loader._load_model(config, SubModelType.Transformer)
+
+
+def _zeros(tensors: dict[str, torch.Tensor], key: str, dtype: torch.dtype) -> torch.Tensor:
+    return torch.zeros(tensors[key].shape, dtype=dtype)
+
+
+def _retype(file: Path, key: str, dtype: torch.dtype) -> None:
+    tensors = load_file(file)
+    save_file({**tensors, key: _zeros(tensors, key, dtype)}, str(file), metadata={"format": "pt"})
+
+
+# Every refused dtype on one key; the other keys with one dtype, as the rule is one membership test.
+@pytest.mark.parametrize(
+    ("key", "dtype"),
+    [
+        *[("time_embed_table", dtype) for dtype in NOT_DENSE],
+        # INT8 on a `.weight`: a folder has no markers that could explain it.
+        (f"{QUERY}.weight", torch.int8),
+        (f"{QUERY}.bias", torch.int32),
+        ("visual_transformer_blocks.0.self_attention.query_norm.weight", torch.int32),
+        ("visual_transformer_blocks.1.visual_modulation_table", torch.int32),
+        ("visual_transformer_blocks.1.xattn_bias_table", torch.int32),
+        ("out_layer.modulation.out_layer.weight", torch.int32),
+    ],
+    ids=str,
+)
+def test_a_folder_tensor_in_another_dtype_is_refused_not_cast(tmp_path: Path, key: str, dtype: torch.dtype) -> None:
+    """diffusers casts whatever a tensor holds to the model's dtype, so integer codes would load unscaled."""
+    folder = write_pipeline(tmp_path)
+    file = folder / "transformer" / "diffusion_pytorch_model.safetensors"
+    loader = _diffusers_loader()
+    assert_refused_at_install_and_on_a_cold_load(
+        folder,
+        _install(folder),
+        lambda config: loader._load_model(config, SubModelType.Transformer),
+        lambda: _retype(file, key, dtype),
+        _refused_dense(key, dtype),
+    )
+
+
+@pytest.mark.parametrize("shard", ["part-1.safetensors", "part-2.safetensors"])
+def test_a_tensor_of_either_shard_in_another_dtype_is_refused(tmp_path: Path, shard: str) -> None:
+    folder = write_pipeline(tmp_path)
+    weight_map = shard_pipeline(folder)
+    key = next(key for key, held_by in sorted(weight_map.items()) if held_by == shard)
+    loader = _diffusers_loader()
+    assert_refused_at_install_and_on_a_cold_load(
+        folder,
+        _install(folder),
+        lambda config: loader._load_model(config, SubModelType.Transformer),
+        lambda: _retype(folder / "transformer" / shard, key, torch.int32),
+        _refused_dense(key, torch.int32),
+    )
+
+
+VAE_FILE = "diffusion_pytorch_model.safetensors"
+
+
+def _read_owned(file: Path) -> dict[str, torch.Tensor]:
+    """The file's tensors as copies, so that the file can be rewritten (Windows refuses that while it is mapped)."""
+    return {key: tensor.clone() for key, tensor in load_file(file).items()}
+
+
+@pytest.mark.parametrize(
+    ("key", "edit", "message"),
+    [
+        (
+            "decoder.conv_in.weight",
+            lambda tensors, key: tensors.pop(key),
+            "does not hold the VAE.*1 missing.*decoder.conv_in.weight",
+        ),
+        (
+            "encoder.conv_in.bias",
+            lambda tensors, key: tensors.update({key: torch.zeros(3)}),
+            r"'encoder.conv_in.bias' is \(3,\), the config describes \(32,\)",
+        ),
+        (
+            "decoder.conv_in.weight",
+            lambda tensors, key: tensors.update({key: _zeros(tensors, key, torch.int8)}),
+            _refused_dense("decoder.conv_in.weight", torch.int8),
+        ),
+    ],
+    ids=["missing tensor", "wrong shape", "int8"],
+)
+@pytest.mark.parametrize("sharded", [False, True], ids=["one file", "second shard"])
+def test_a_vae_that_is_not_its_configs_state_dict_is_refused(
+    tmp_path: Path, sharded: bool, key: str, edit: Callable, message: str
+) -> None:
+    """diffusers only warns about a missing tensor and leaves its parameter uninitialized."""
+    folder = write_pipeline(tmp_path)
+    vae = folder / "vae"
+    index = vae / "diffusion_pytorch_model.safetensors.index.json"
+    name = VAE_FILE
+    if sharded:
+        # The tensor to damage alone in the second shard, so that a check which ignores the index never sees it.
+        name = "part-2.safetensors"
+        weights = _read_owned(vae / VAE_FILE)
+        (vae / VAE_FILE).unlink()
+        save_file({k: v for k, v in weights.items() if k != key}, str(vae / "part-1.safetensors"))
+        save_file({key: weights[key]}, str(vae / name))
+        weight_map = {k: name if k == key else "part-1.safetensors" for k in weights}
+        index.write_text(json.dumps({"metadata": {}, "weight_map": weight_map}))
+
+    def damage() -> None:
+        tensors = _read_owned(vae / name)
+        edit(tensors, key)
+        save_file(tensors, str(vae / name), metadata={"format": "pt"})
+        if sharded and key not in tensors:
+            listed = json.loads(index.read_text())
+            del listed["weight_map"][key]
+            index.write_text(json.dumps(listed))
+
+    loader = _diffusers_loader()
+    assert_refused_at_install_and_on_a_cold_load(
+        folder, _install(folder), lambda config: loader._load_model(config, SubModelType.VAE), damage, message
+    )
+
+
+def _add_tensors(folder: Path, added: Callable[[dict[str, torch.Tensor]], dict[str, torch.Tensor]]) -> None:
+    vae = folder / "vae" / VAE_FILE
+    weights = _read_owned(vae)
+    save_file({**weights, **added(weights)}, str(vae), metadata={"format": "pt"})
+
+
+def _edit_vae_config(folder: Path, changes: dict) -> None:
+    config = folder / "vae" / "config.json"
+    config.write_text(json.dumps({**json.loads(config.read_text()), **changes}))
+
+
+UNEXPECTED = "does not hold the VAE.*0 missing.*unexpected"
+LEGACY_QUERY = "decoder.mid_block.attentions.0.query.weight"
+
+
+@pytest.mark.parametrize(
+    ("damage", "message"),
+    [
+        (
+            lambda folder: _add_tensors(folder, lambda _: {"quant_conv.weight": torch.zeros(2)}),
+            "1 unexpected.*quant_conv",
+        ),
+        # Both names of one weight: diffusers' rename would load the legacy one over the other, unreported.
+        (
+            lambda folder: _add_tensors(
+                folder, lambda held: {LEGACY_QUERY: held["decoder.mid_block.attentions.0.to_q.weight"] + 1}
+            ),
+            f"1 unexpected.*{LEGACY_QUERY}",
+        ),
+        # A config describing less than the weights hold, which diffusers would load in part.
+        (lambda folder: _edit_vae_config(folder, {"layers_per_block": 1}), UNEXPECTED),
+        (lambda folder: _edit_vae_config(folder, {"_use_default_values": ["layers_per_block"]}), UNEXPECTED),
+        (lambda folder: _edit_vae_config(folder, {"mid_block_add_attention": False}), UNEXPECTED),
+        # Fields no tensor's shape depends on.
+        (lambda folder: _edit_vae_config(folder, {"norm_num_groups": 16}), "norm_num_groups 16, the FLUX.1 VAE has 32"),
+        (lambda folder: _edit_vae_config(folder, {"act_fn": "relu"}), "act_fn 'relu', the FLUX.1 VAE has 'silu'"),
+        (lambda folder: _edit_vae_config(folder, {"norm_num_groups": 32.0}), "norm_num_groups 32.0, the FLUX.1"),
+        # Blocks that hold the same tensors.
+        (
+            lambda folder: _edit_vae_config(folder, {"down_block_types": ["DownBlock2D"] + ["DownEncoderBlock2D"] * 3}),
+            "its vae config has down_block_types",
+        ),
+        (
+            lambda folder: _edit_vae_config(folder, {"up_block_types": ["UpDecoderBlock2D"] * 3 + ["UpBlock2D"]}),
+            "its vae config has up_block_types",
+        ),
+        (
+            lambda folder: _edit_vae_config(folder, {"quantization_config": {"quant_method": "torchao"}}),
+            "the VAE is quantized",
+        ),
+    ],
+    ids=[
+        "extra tensor",
+        "both attention names",
+        "fewer layers",
+        "layers left to the default",
+        "no attention",
+        "norm groups",
+        "activation",
+        "float norm groups",
+        "down block type",
+        "up block type",
+        "quantized",
+    ],
+)
+def test_a_vae_that_would_load_as_another_model_is_refused(tmp_path: Path, damage: Callable, message: str) -> None:
+    folder = write_pipeline(tmp_path)
+    loader = _diffusers_loader()
+    assert_refused_at_install_and_on_a_cold_load(
+        folder,
+        _install(folder),
+        lambda config: loader._load_model(config, SubModelType.VAE),
+        lambda: damage(folder),
+        message,
+    )
+
+
+def test_a_vae_naming_its_blocks_by_diffusers_aliases_loads(tmp_path: Path) -> None:
+    folder = write_pipeline(tmp_path)
+    _edit_vae_config(folder, {"down_block_types": ["UNetResDownEncoderBlock2D"] * 4})
+
+    assert isinstance(_diffusers_loader()._load_model(_install(folder), SubModelType.VAE), AutoencoderKL)
+
+
+def test_a_folder_without_a_vae_installs_and_names_what_to_connect(tmp_path: Path) -> None:
+    folder = write_pipeline(tmp_path)
+    shutil.rmtree(folder / "vae")
+    config = _install(folder)
+    assert isinstance(config, KandinskyImageSR_Diffusers_Config)
+
+    assert isinstance(
+        _diffusers_loader()._load_model(config, SubModelType.Transformer), KandinskyImageSRBakedTransformer3DModel
+    )
+    loader = KandinskyImageSRDiffusersLoader(InvokeAIAppConfig(), MagicMock(), admission_cache())
+    with pytest.raises(ValueError, match="has no vae folder. Connect a FLUX.1 VAE"):
+        loader.load_model(config, SubModelType.VAE)
+
+
+def test_a_vae_folder_with_only_pickled_weights_is_refused(tmp_path: Path) -> None:
+    """A pickle has no header to check."""
+    folder = write_pipeline(tmp_path)
+    vae = folder / "vae"
+    torch.save(load_file(vae / VAE_FILE), vae / "diffusion_pytorch_model.bin")
+    (vae / VAE_FILE).unlink()
+
+    result = ModelConfigFactory.from_model_on_disk(ModelOnDisk(folder), {"hash": "blake3:test"}, allow_unknown=True)
+
+    assert result.config is None
+    assert [f"the vae folder has no {VAE_FILE}" in str(e) for e in result.invalid_matches] == [True]
+
+
+@pytest.mark.parametrize(
+    ("key", "dtype"),
+    [
+        *[("time_embed_table", dtype) for dtype in NOT_DENSE],
+        (f"{QUERY}.bias", torch.int32),
+        ("visual_transformer_blocks.0.self_attention.query_norm.weight", torch.int32),
+        ("visual_transformer_blocks.1.visual_modulation_table", torch.int32),
+        ("visual_transformer_blocks.1.xattn_bias_table", torch.int32),
+        ("out_layer.modulation.out_layer.bias", torch.int32),
+        # An unmarked int8 `.weight` is explained by the marker check, in its own words.
+        ("out_layer.out_layer.weight", torch.int8),
+        (f"{QUERY}.weight_scale", torch.int32),
+        (f"{OUT_LAYER}.weight_scale", torch.int32),
+    ],
+    ids=str,
+)
+def test_an_int8_file_tensor_in_another_dtype_is_refused_not_cast(tmp_path: Path, key: str, dtype: torch.dtype) -> None:
+    """The loader casts every dense tensor and scale, so integer codes would load unscaled."""
+    tensors = int8_state_dict()
+    mark_layer(tensors, OUT_LAYER, UNROTATED)
+    path = tmp_path / "tiny.safetensors"
+    write_int8(path, tensors)
+    unmarked_int8 = dtype is torch.int8 and key.endswith(".weight")
+    assert_refused_at_install_and_on_a_cold_load(
+        path,
+        _install(path),
+        _single_file_loader(KandinskyImageSRCheckpointLoader),
+        lambda: write_int8(path, {**tensors, key: _zeros(tensors, key, dtype)}),
+        f"carry no readable marker.*{re.escape(key)}" if unmarked_int8 else _refused_dense(key, dtype),
+    )
+
+
+@pytest.mark.parametrize(
+    ("layer", "dtype"),
+    [
+        *[(QUERY, d) for d in [torch.int32, torch.int64, torch.bool, torch.float32, torch.float64, torch.uint8]],
+        (OUT_LAYER, torch.float32),
+    ],
+    ids=str,
+)
+def test_int8_codes_in_another_dtype_are_refused(tmp_path: Path, layer: str, dtype: torch.dtype) -> None:
+    tensors = int8_state_dict()
+    mark_layer(tensors, OUT_LAYER, UNROTATED)
+    path = tmp_path / "tiny.safetensors"
+    write_int8(path, tensors)
+    key = f"{layer}.weight"
+    assert_refused_at_install_and_on_a_cold_load(
+        path,
+        _install(path),
+        _single_file_loader(KandinskyImageSRCheckpointLoader),
+        lambda: write_int8(path, {**tensors, key: _zeros(tensors, key, dtype)}),
+        f"{re.escape(repr(key))} has a quantization marker but is {re.escape(str(dtype))}, not int8",
+    )
+
+
+@pytest.mark.parametrize("dtype", [torch.int8, torch.int32], ids=str)
+def test_a_marker_in_another_dtype_is_refused(tmp_path: Path, dtype: torch.dtype) -> None:
+    tensors = int8_state_dict()
+    path = tmp_path / "tiny.safetensors"
+    write_int8(path, tensors)
+    key = f"{QUERY}.comfy_quant"
+    assert_refused_at_install_and_on_a_cold_load(
+        path,
+        _install(path),
+        _single_file_loader(KandinskyImageSRCheckpointLoader),
+        lambda: write_int8(path, {**tensors, key: tensors[key].to(dtype)}),
+        f"the marker {re.escape(repr(key))} is stored as {re.escape(str(dtype))}, not uint8",
+    )
+
+
+def test_a_marker_without_its_weight_is_refused(tmp_path: Path) -> None:
+    """Its scale and marker would otherwise be left over for the strict load to fail on."""
+    tensors = int8_state_dict()
+    path = tmp_path / "tiny.safetensors"
+    write_int8(path, tensors)
+    marker = {"format": "float8_e4m3fn"}
+    orphan = {
+        "foo.comfy_quant": torch.tensor(list(json.dumps(marker).encode()), dtype=torch.uint8),
+        "foo.weight_scale": torch.ones(1),
+    }
+    assert_refused_at_install_and_on_a_cold_load(
+        path,
+        _install(path),
+        _single_file_loader(KandinskyImageSRCheckpointLoader),
+        lambda: write_int8(path, {**tensors, **orphan}),
+        "a marked layer lacks its 'foo.weight'",
+    )
+
+
+def test_an_int8_layout_that_changed_after_install_is_refused_on_a_cold_load(tmp_path: Path) -> None:
+    """The cold load applies identification's whole rule, not only its dtypes."""
+    tensors = int8_state_dict()
+    path = tmp_path / "tiny.safetensors"
+    write_int8(path, tensors)
+    assert_refused_at_install_and_on_a_cold_load(
+        path,
+        _install(path),
+        _single_file_loader(KandinskyImageSRCheckpointLoader),
+        lambda: write_int8(path, {**tensors, f"{QUERY}.weight_scale": torch.ones(2, 2)}),
+        r"has a \(2, 2\) scale for a \(64, 64\) weight",
+    )
+
+
+def _denied(*_args, **_kwargs):
+    raise PermissionError("access denied")
+
+
+def _deny_first(real: Callable) -> Callable:
+    calls = []
+
+    def opened(*args, **kwargs):
+        calls.append(args)
+        return _denied() if len(calls) == 1 else real(*args, **kwargs)
+
+    return opened
+
+
+@pytest.mark.parametrize("reader", ["header", "metadata", "metadata, once", "markers"])
+def test_a_file_that_cannot_be_read_is_not_reported_as_changed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reader: str
+) -> None:
+    """The reinstall advice would cost a download of several gigabytes for a passing error."""
+    path = tmp_path / "tiny.safetensors"
+    write_int8(path)
+    config = _install(path)
+
+    if reader == "header":
+        monkeypatch.setattr(model_on_disk, "read_safetensors_header", _denied)
+    elif reader == "markers":
+        monkeypatch.setattr(ModelOnDisk, "comfy_quant_markers", _denied)
+    else:
+        # Both modules open the file for its metadata; "once" fails only the first of them to do so.
+        opened = _denied if reader == "metadata" else _deny_first(config_module.safe_open)
+        monkeypatch.setattr(model_on_disk, "safe_open", opened)
+        monkeypatch.setattr(config_module, "safe_open", opened)
+
+    with pytest.raises(PermissionError, match="access denied"):
+        _single_file_loader(KandinskyImageSRCheckpointLoader)(config)
+    if reader == "header":
+        # At identification the error is the reason, rather than an unknown model registered without one.
+        result = ModelConfigFactory.from_model_on_disk(ModelOnDisk(path), {"hash": "blake3:test"}, allow_unknown=True)
+        assert result.config is None
+        assert ["access denied" in str(e) for e in result.invalid_matches] == [True]
+
+
+@pytest.mark.parametrize(
+    ("submodel", "reader"),
+    [
+        (SubModelType.Transformer, "header"),
+        (SubModelType.Transformer, "config"),
+        (SubModelType.VAE, "header"),
+        (SubModelType.VAE, "config"),
+    ],
+    ids=["transformer weights", "transformer config", "vae weights", "vae config"],
+)
+def test_a_folder_that_cannot_be_read_is_not_reported_as_changed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, submodel: SubModelType, reader: str
+) -> None:
+    """Identification gives the error as its reason, rather than registering an unknown model."""
+    folder = write_pipeline(tmp_path)
+    config = _install(folder)
+    component = "transformer" if submodel is SubModelType.Transformer else "vae"
+    if reader == "header":
+        real = model_on_disk.read_safetensors_header
+
+        def read(path: Path, *args, **kwargs):
+            return _denied() if path.parent.name == component else real(path, *args, **kwargs)
+
+        monkeypatch.setattr(model_on_disk, "read_safetensors_header", read)
+    else:
+        real_text = Path.read_text
+
+        def read_text(path: Path, *args, **kwargs):
+            return _denied() if path == folder / component / "config.json" else real_text(path, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "read_text", read_text)
+
+    with pytest.raises(PermissionError, match="access denied"):
+        _diffusers_loader()._load_model(config, submodel)
+    result = ModelConfigFactory.from_model_on_disk(ModelOnDisk(folder), {"hash": "blake3:test"}, allow_unknown=True)
+    assert result.config is None
+    assert ["access denied" in str(e) for e in result.invalid_matches] == [True]
+
+
+def test_a_truncated_file_is_refused_with_the_reinstall_advice(tmp_path: Path) -> None:
+    """A broken download keeps its header whole."""
+    path = tmp_path / "tiny.safetensors"
+    write_int8(path)
+    config = _install(path)
+    path.write_bytes(path.read_bytes()[:-100])
+
+    with pytest.raises(
+        ValueError, match="no longer matches.*tiny.safetensors is not a complete safetensors.*Reinstall"
+    ):
+        _single_file_loader(KandinskyImageSRCheckpointLoader)(config)
+
+
+GGML = gguf.GGMLQuantizationType
+
+
+@pytest.mark.parametrize(
+    ("key", "qtype", "array"),
+    [
+        ("time_embed_table", GGML.I8, np.int8),
+        ("time_embed_table", GGML.I16, np.int16),
+        ("time_embed_table", GGML.I32, np.int32),
+        ("time_embed_table", GGML.I64, np.int64),
+        ("time_embed_table", GGML.F64, np.float64),
+        (f"{QUERY}.weight", GGML.I8, np.int8),
+        (f"{QUERY}.bias", GGML.I32, np.int32),
+        ("visual_transformer_blocks.1.visual_modulation_table", GGML.I32, np.int32),
+    ],
+    ids=lambda value: getattr(value, "name", None),
+)
+def test_a_gguf_tensor_in_an_unquantized_integer_or_float64_type_is_refused(
+    tmp_path: Path, key: str, qtype: gguf.GGMLQuantizationType, array: type
+) -> None:
+    path = tmp_path / "tiny.gguf"
+    write_gguf(path)
+    assert_refused_at_install_and_on_a_cold_load(
+        path,
+        _install(path),
+        _single_file_loader(KandinskyImageSRGGUFLoader),
+        lambda: write_gguf(path, replace={key: (np.zeros(tiny_state_dict()[key].shape, dtype=array), qtype)}),
+        f"{re.escape(repr(key))} is stored as {qtype.name}, not F32, F16, BF16 or a block quantization",
+    )
+
+
+@pytest.mark.parametrize("dtype", [torch.float16, torch.bfloat16, torch.float32], ids=str)
+def test_every_floating_width_the_dense_tensors_and_scales_may_have_loads(tmp_path: Path, dtype: torch.dtype) -> None:
+    tensors = {
+        key: tensor.to(dtype) if tensor.is_floating_point() else tensor for key, tensor in int8_state_dict().items()
+    }
+    path = tmp_path / "tiny.safetensors"
+    write_int8(path, tensors)
+    assert_transformer_dtypes(_single_file_loader(KandinskyImageSRCheckpointLoader)(_install(path)))
+
+    qtype = {torch.float16: GGML.F16, torch.bfloat16: GGML.BF16, torch.float32: GGML.F32}[dtype]
+    gguf_path = tmp_path / "tiny.gguf"
+    write_gguf(
+        gguf_path,
+        replace={key: (quantize(value.numpy(), qtype), qtype) for key, value in tiny_state_dict().items()},
+    )
+    assert_transformer_dtypes(_single_file_loader(KandinskyImageSRGGUFLoader)(_install(gguf_path)))
+
+    folder = write_pipeline(tmp_path / "folder")
+    rewrite_pipeline_weights(folder, lambda held: held.update({key: value.to(dtype) for key, value in held.items()}))
+    model = _diffusers_loader()._load_model(_install(folder), SubModelType.Transformer)
+    assert isinstance(model, KandinskyImageSRBakedTransformer3DModel)
+
+
 def test_a_refused_admission_stops_the_load_before_a_marked_float32_layer_is_decoded(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -321,3 +847,59 @@ def test_a_folder_that_lost_its_config_after_install_is_refused_with_the_loaders
     (folder / "transformer" / "config.json").unlink()
     with pytest.raises(ValueError, match="no longer matches what was installed.*Reinstall or re-download"):
         loader._load_model(config, SubModelType.Transformer)
+
+
+def test_an_int8_table_outside_the_modules_is_refused_on_a_cold_load_not_cast_unscaled(tmp_path: Path) -> None:
+    """`time_embed_table` is a top-level buffer, absent from `named_modules()`; its codes would load as raw values."""
+    tensors = int8_state_dict()
+    tensors["time_embed_table"] = torch.randint(-127, 128, tensors["time_embed_table"].shape, dtype=torch.int8)
+    path = tmp_path / "int8_table.safetensors"
+    write_int8(path, tensors)
+    with pytest.raises(ValueError, match="time_embed_table"):
+        load_transformer(path)
+
+
+def _gguf_loader_asking(requests: list, path: Path):
+    def record(cache_bytes: int, **kwargs) -> None:
+        requests.append((cache_bytes, kwargs.get("host_bytes_needed")))
+        raise MemoryError("no room")
+
+    loader = object.__new__(KandinskyImageSRGGUFLoader)
+    loader._logger = MagicMock()
+    loader._ram_cache = admission_cache(make_room=record)
+    return loader, KandinskyImageSR_GGUF_Config.model_construct(path=str(path), name="tiny")
+
+
+def test_a_refused_admission_stops_a_gguf_load_before_a_quantized_float32_weight_is_decoded(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Only the Q8_0 weight is decoded into a new allocation, so only it is asked for: its float32 result plus the
+    decode kernels' temporaries, six times that result."""
+    path = tmp_path / "tiny.gguf"
+    stored = write_gguf(path)
+    requests: list = []
+    decode = MagicMock()
+    monkeypatch.setattr(GGMLTensor, "get_dequantized_tensor", decode)
+    loader, config = _gguf_loader_asking(requests, path)
+
+    with pytest.raises(MemoryError, match="no room"):
+        loader._load_model(config, SubModelType.Transformer)
+
+    decode.assert_not_called()
+    result = stored[QUANTIZED_FLOAT32_WEIGHT].nelement() * 4
+    assert requests == [(0, result + 6 * result)]
+
+
+def test_the_released_gguf_layout_asks_for_no_decode_room(tmp_path: Path) -> None:
+    """The release keeps its float32 tensors as F32, which decode to float32 as views: nothing is allocated, so
+    nothing is asked for before the unpack's own admission."""
+    path = tmp_path / "release.gguf"
+    write_gguf(path, quantize_float32=False)
+    requests: list = []
+    loader, config = _gguf_loader_asking(requests, path)
+
+    with pytest.raises(MemoryError, match="no room"):
+        loader._load_model(config, SubModelType.Transformer)
+
+    # The one request is `unpack_ggml_at_load`'s, with a cache reservation; none is the decode's `(0, ...)`.
+    assert requests and all(cache_bytes != 0 for cache_bytes, _ in requests)

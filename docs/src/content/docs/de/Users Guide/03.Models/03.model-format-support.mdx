@@ -276,6 +276,13 @@ Starter-Modelle tun, braucht keinen Namen. TAEF2, TAEQI2.1 und TAEW2.2 werden al
 - Es laden nur die eingebackenen Veröffentlichungen: Ein Transformer, dessen Konfiguration nicht eingebacken ist
   (`baked_visual_modulation` false oder fehlend), wird abgelehnt (**R**), ebenso ein TorchAO-quantisierter, mit einer
   Meldung, die die Quantisierung nennt.
+- Tensoren müssen als FP16, BF16 oder FP32 gespeichert sein, ausgenommen die int8-Gewichte des INT8-Builds samt ihren
+  Markern und die blockquantisierten Typen des GGUF. Alles andere, auch FP64, FP8 und unquantisierte Ganzzahlen, wird
+  abgelehnt (**R**), auch im VAE des Diffusers-Ordners. Die Prüfung läuft beim Laden des Modells erneut.
+  Dieses VAE muss aus unquantisierten Safetensors-Gewichten bestehen, die genau zu seiner Konfiguration passen, ohne
+  fehlende oder zusätzliche Tensoren, und die Konfiguration muss `act_fn`, `norm_num_groups` und die Blocktypen des FLUX.1-VAE behalten;
+  `.bin`-Gewichte werden abgelehnt (**R**). Ein Ordner ohne `vae` wird installiert und braucht ein am Knoten
+  angeschlossenes FLUX.1-VAE.
 
 ## LoRAs und Adapter
 

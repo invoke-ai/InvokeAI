@@ -243,11 +243,17 @@ def expected_state_dict_shapes(config: Mapping[str, Any], file_keys: Iterable[An
     meta device once the file's tensor names (`file_keys`) hold as many blocks as it declares.
 
     Raises:
-        ValueError: The file holds another number of blocks.
+        ValueError: The file holds another number of blocks, or no transformer can be built from the config.
     """
     raise_for_block_count(config, file_keys)
-    with torch.device("meta"):
-        model = KandinskyImageSRBakedTransformer3DModel.from_config(dict(config))
+    try:
+        with torch.device("meta"):
+            model = KandinskyImageSRBakedTransformer3DModel.from_config(dict(config))
+    except Exception as e:
+        # A width no tensor can have raises torch's own `RuntimeError` or `TypeError`. Only the first line: torch can
+        # append a C++ stack trace.
+        reason = str(e).partition("\n")[0]
+        raise ValueError(f"its config does not build the transformer ({reason})") from None
     return {key: tuple(tensor.shape) for key, tensor in model.state_dict().items()}
 
 
