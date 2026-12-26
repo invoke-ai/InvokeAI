@@ -41,9 +41,14 @@ from invokeai.app.services.working_memory_calibration.working_memory_calibration
 )
 from invokeai.backend.model_manager.configs.base import ModelRole
 from invokeai.backend.model_manager.configs.default_settings import MainModelDefaultSettings
-from invokeai.backend.model_manager.configs.main import Main_GGUF_Flux2_Config
+from invokeai.backend.model_manager.configs.main import Main_GGUF_Flux2_Config, Main_GGUF_ZImage_Config
 from invokeai.backend.model_manager.configs.qwen3_encoder import Qwen3Encoder_Qwen3Encoder_Config
-from invokeai.backend.model_manager.configs.vae import VAE_Checkpoint_Flux2_Config, VAE_Diffusers_Flux2_Config
+from invokeai.backend.model_manager.configs.vae import (
+    VAE_Checkpoint_Flux2_Config,
+    VAE_Checkpoint_FLUX_Config,
+    VAE_Diffusers_Flux2_Config,
+    VAE_Diffusers_FLUX_Config,
+)
 from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCache
 from invokeai.backend.model_manager.load.model_loaders.flux import (
     Flux2DiffusersModel,
@@ -63,6 +68,7 @@ from invokeai.backend.model_manager.taxonomy import (
     ModelVariantType,
     Qwen3VariantType,
     SubModelType,
+    ZImageVariantType,
 )
 from invokeai.backend.util import devices, vae_working_memory
 from invokeai.backend.util.devices import TorchDevice
@@ -2015,6 +2021,90 @@ def test_vaes_of_one_name_are_taken_in_the_order_generate_lists_them(
     assert {model.key for model in plan.shared_with} == {sharing_main, decodes_with}
     # Where Generate fills the CPU VAE, the model's own generations price with no GPU line: it shares none back.
     assert ("klein" in {model.key for model in main_plan.shared_with}) is not gelu_cpu_only
+
+
+@pytest.mark.parametrize(
+    "stock_key, narrow_key, narrow_cpu_only, decodes_with, estimator",
+    [
+        ("z-stock", "a-narrow", False, "a-narrow", "vae.flux"),
+        ("a-stock", "z-narrow", False, "a-stock", "vae.strips"),
+        ("z-stock", "a-narrow", True, "z-stock", "vae.strips"),
+    ],
+    ids=["narrow-listed-first", "stock-listed-first", "cpu-only-narrow-listed-first"],
+)
+def test_flux1_vaes_of_one_name_are_taken_in_the_order_generate_lists_them(
+    tmp_path: Path,
+    mock_invoker: Invoker,
+    mock_sqlite_database: Database,
+    stock_key: str,
+    narrow_key: str,
+    narrow_cpu_only: bool,
+    decodes_with: str,
+    estimator: str,
+) -> None:
+    """A stock FLUX.1 VAE checkpoint and a Diffusers one of two levels, which the strips do not run, both named `AE`: a
+    Z-Image model's plan and the lines it shares go by the VAE listed first, or, where that one runs on the CPU, by the
+    GPU VAE a case picks."""
+    models_dir = tmp_path / "models"
+    config = {"_class_name": "AutoencoderKL", "block_out_channels": [128, 256]}
+    _write_json(models_dir, f"{narrow_key}/config.json", config)
+    (models_dir / "qwen3").mkdir()
+    for file in (f"{stock_key}.safetensors", "turbo.gguf", "narrow-main.gguf", "stock-main.gguf"):
+        (models_dir / file).touch()
+
+    def record(config_class, key: str, path: str, **fields):
+        return config_class(
+            key=key,
+            path=path,
+            hash=key,
+            file_size=1,
+            source=path,
+            source_type=ModelSourceType.Path,
+            **{"name": key, **fields},
+        )
+
+    def main(key: str, default_vae: str | None = None):
+        return record(
+            Main_GGUF_ZImage_Config,
+            key,
+            f"{key}.gguf",
+            variant=ZImageVariantType.Turbo,
+            default_settings=MainModelDefaultSettings(vae=default_vae),
+        )
+
+    store = ModelRecordServiceSQL(mock_sqlite_database, logging.getLogger())
+    for config in (
+        main("turbo"),
+        main("narrow-main", default_vae=narrow_key),
+        main("stock-main", default_vae=stock_key),
+        record(VAE_Checkpoint_FLUX_Config, stock_key, f"{stock_key}.safetensors", name="AE"),
+        record(VAE_Diffusers_FLUX_Config, narrow_key, narrow_key, name="AE", cpu_only=narrow_cpu_only),
+        record(Qwen3Encoder_Qwen3Encoder_Config, "qwen3", "qwen3", variant=Qwen3VariantType.Qwen3_4B),
+    ):
+        store.add_model(config)
+    mock_invoker.services.model_manager = SimpleNamespace(store=store)
+    mock_invoker.services.configuration.models_dir = models_dir
+    service = calibration_service(
+        tmp_path,
+        untiled_decode_reservation=lambda estimator, h, w, dtype, device: 1000 * h * w,
+        is_model_missing=is_model_missing,
+    )
+    service.start(mock_invoker)
+    try:
+        plan = service.get_plan("turbo")
+        sharing_main = "narrow-main" if decodes_with == narrow_key else "stock-main"
+        main_plan = service.get_plan(sharing_main)
+    finally:
+        service.stop(mock_invoker)
+
+    assert plan.supported
+    # A case names a VAE only where Generate's own fill would run on the CPU.
+    assert {(case.estimator, case.components.get("vae")) for case in plan.cases} == {
+        (estimator, decodes_with if narrow_cpu_only else None)
+    }
+    assert {model.key for model in plan.shared_with} == {sharing_main, decodes_with}
+    # Where Generate fills the CPU VAE, the model's own generations price with no GPU line: it shares none back.
+    assert ("turbo" in {model.key for model in main_plan.shared_with}) is not narrow_cpu_only
 
 
 # `force_tiled_decode` and a decode with no VAE on the GPU: runs that would measure no decode line.

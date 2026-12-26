@@ -2773,7 +2773,7 @@ def test_an_sd_model_whose_vae_runs_the_whole_pass_counts_the_whole_pass_windows
         ),
     )
     monkeypatch.setattr(mock_invoker.services.configuration, "models_dir", models_dir)
-    mock_invoker.services.model_manager.store.all_models.return_value = list(MODELS.values())
+    mock_invoker.services.model_manager.store.search_by_attr.return_value = list(MODELS.values())
     service = started(tmp_path)
     states = {}
     for key in ("pipe-tiny", "pipe-stock", "vae-tiny", "vae-stock", "stock-with-tiny-default"):
@@ -2909,3 +2909,77 @@ def test_a_decode_on_a_cpu_only_vae_prices_with_no_line_a_gpu_calibration_measur
     # The reason as a flag, for a UI that says it in the user's language.
     assert {key: summary.decodes_on_cpu for key, summary in on_gpu.items()} == {"ideogram": False, "flux2-b": False}
     assert {key: summary.decodes_on_cpu for key, summary in on_cpu.items()} == {"ideogram": True, "flux2-b": True}
+
+
+@pytest.mark.parametrize(
+    "base, vae_base, dtype",
+    [
+        (BaseModelType.StableDiffusion1, BaseModelType.StableDiffusion1, "fp16"),
+        (BaseModelType.StableDiffusionXL, BaseModelType.StableDiffusionXL, "fp16"),
+        (BaseModelType.StableDiffusion3, BaseModelType.StableDiffusion3, "fp16"),
+        (BaseModelType.Flux, BaseModelType.Flux, "bf16"),
+        (BaseModelType.ZImage, BaseModelType.Flux, "bf16"),
+    ],
+    ids=["sd1", "sdxl", "sd3", "flux1", "z-image"],
+)
+def test_a_cpu_only_default_vae_of_any_base_says_why_its_strips_line_goes_unused(
+    tmp_path: Path,
+    started,
+    mock_invoker: Invoker,
+    monkeypatch: pytest.MonkeyPatch,
+    base: BaseModelType,
+    vae_base: BaseModelType,
+    dtype: str,
+) -> None:
+    vae = SimpleNamespace(
+        key="vae",
+        name="VAE",
+        hash=None,
+        base=vae_base,
+        type=ModelType.VAE,
+        format=ModelFormat.Checkpoint,
+        path="vae",
+        cpu_only=False,
+    )
+    monkeypatch.setitem(MODELS, "vae", vae)
+    monkeypatch.setitem(
+        MODELS,
+        "main",
+        SimpleNamespace(
+            key="main",
+            name="MAIN",
+            hash=None,
+            base=base,
+            type=ModelType.Main,
+            format=ModelFormat.Checkpoint,
+            path="main",
+            default_settings=SimpleNamespace(vae="vae", components=None),
+        ),
+    )
+    mock_invoker.services.model_manager.store.search_by_attr.return_value = list(MODELS.values())
+    service = started(tmp_path)
+    run_id = _create(service, "main")
+    service.record_windows(
+        run_id,
+        [
+            _flux2_window(run_id, VAE_STRIPS_SPEC, side, 900 * side**2 + 240 * MIB, "main:vae", dtype)
+            for side in (1024, 1408, 2048)
+        ],
+    )
+
+    def state() -> list[tuple]:
+        summaries = [service.get_model_summary(key) for key in ("main", "vae")]
+        return [(s.decodes_on_cpu, [(line.line, line.state, line.problem) for line in s.lines]) for s in summaries]
+
+    on_gpu = state()
+    vae.cpu_only = True
+    on_cpu = state()
+
+    line = f"decode_{dtype}"
+    cpu = "This model decodes with a VAE that runs on the CPU (cpu_only): no GPU line prices its decode."
+    assert [(flag, [entry for entry in lines if entry[0] == line]) for flag, lines in on_gpu] == [
+        (False, [(line, "in_use", None)]),
+        (False, [(line, "in_use", None)]),
+    ]
+    # The VAE was never calibrated itself: it shows no line of its own, and says where it decodes all the same.
+    assert on_cpu == [(True, [(line, "unusable", cpu)]), (True, [])]
