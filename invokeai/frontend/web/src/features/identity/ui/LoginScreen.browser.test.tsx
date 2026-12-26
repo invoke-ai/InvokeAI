@@ -564,6 +564,33 @@ describe('login screen', () => {
       expect(identity.continueWithExternalSignIn).not.toHaveBeenCalled();
     });
 
+    it('names the login name an account has, offers to link it, and retry starts single sign-on', async () => {
+      await act(() =>
+        sessionStore.patchSnapshot({
+          externalRefusal: {
+            canLink: true,
+            code: 'username_conflict',
+            identity: { ...identityInfo, loginName: 'alice' },
+            viaOidc: true,
+          },
+          oidc: { displayName: 'Authelia' },
+        })
+      );
+      await render('/login');
+
+      await expect.element(page.getByText(i18n.t('auth.external.usernameConflict'))).toBeVisible();
+      await expect
+        .element(page.getByText(i18n.t('auth.external.identityLoginName', { name: 'alice' }), { exact: false }))
+        .toBeVisible();
+      await expect.element(page.getByRole('textbox', { name: i18n.t('auth.usernameOrEmail') })).toHaveFocus();
+      await expect.element(page.getByRole('button', { name: i18n.t('auth.external.linkAndSignIn') })).toBeVisible();
+
+      await userEvent.click(page.getByRole('button', { name: i18n.t('auth.external.retry') }));
+
+      expect(identity.beginOidcSignIn).toHaveBeenCalledOnce();
+      expect(identity.continueWithExternalSignIn).not.toHaveBeenCalled();
+    });
+
     it('shows a refusal that cannot be linked without a password form, and retry starts single sign-on', async () => {
       await act(() =>
         sessionStore.patchSnapshot({

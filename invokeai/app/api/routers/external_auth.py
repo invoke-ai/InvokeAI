@@ -60,6 +60,9 @@ class ExternalIdentityInfo(BaseModel):
     subject: str
     email: str | None = None
     name: str | None = None
+    login_name: str | None = Field(
+        default=None, description="The name the person signs in to the OpenID Connect provider with, if it says one"
+    )
 
 
 class ExternalSignInRefusalDetail(BaseModel):
@@ -210,8 +213,8 @@ _SIGN_IN_MESSAGES: dict[str, str] = {
     "(it is invalid or already taken).",
     "email_unverified": "The email address of this sign-in is not verified.",
     "email_conflict": "An account with this email exists that this sign-in is not linked to.",
-    "username_conflict": "An account whose username is this sign-in's name or ID exists that this sign-in is not "
-    "linked to.",
+    "username_conflict": "An account whose username is this sign-in's name, login name or ID exists that this "
+    "sign-in is not linked to.",
     "inactive": "This account is disabled.",
 }
 
@@ -227,6 +230,8 @@ def _refusal(code: ExternalSignInCode, identity: ExternalIdentity, can_link: boo
                 "subject": identity.subject,
                 "email": identity.email,
                 "name": identity.name,
+                # Only where there is one: a proxy reports none.
+                **({} if identity.login_name is None else {"login_name": identity.login_name}),
             },
             "can_link": can_link,
         },

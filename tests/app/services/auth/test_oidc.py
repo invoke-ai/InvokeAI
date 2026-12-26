@@ -663,6 +663,30 @@ def test_userinfo_supplies_email_and_name_the_token_lacks(service: OidcService, 
     assert idp.last("/userinfo").headers["Authorization"] == "Bearer access-1"
 
 
+def test_userinfo_supplies_the_name_and_login_name_the_token_lacks(service: OidcService, idp: FakeOidcProvider) -> None:
+    idp.userinfo_body = {
+        "sub": "user-1",
+        "email": "bob@example.com",
+        "name": "Bob Builder",
+        "preferred_username": "bob",
+    }
+
+    identity = sign_in(service, idp, email=None, email_verified=None, name=None)
+
+    assert (identity.name, identity.login_name) == ("Bob Builder", "bob")
+
+
+def test_a_failing_userinfo_asked_for_the_login_name_does_not_fail_the_sign_in(
+    service: OidcService, idp: FakeOidcProvider
+) -> None:
+    idp.userinfo_status, idp.userinfo_body = 500, {}
+
+    identity = sign_in(service, idp)
+
+    assert idp.count("/userinfo") == 1
+    assert (identity.email, identity.name, identity.login_name) == ("alice@example.com", "Alice", None)
+
+
 def test_userinfo_with_another_subject_is_ignored(service: OidcService, idp: FakeOidcProvider) -> None:
     idp.userinfo_body = {"sub": "somebody-else", "email": "mallory@example.com", "email_verified": True}
     identity = sign_in(service, idp, email=None, email_verified=None, name=None)
@@ -671,7 +695,7 @@ def test_userinfo_with_another_subject_is_ignored(service: OidcService, idp: Fak
 
 
 def test_userinfo_is_not_asked_when_the_token_is_complete(service: OidcService, idp: FakeOidcProvider) -> None:
-    sign_in(service, idp)
+    sign_in(service, idp, preferred_username="alice")
     assert idp.count("/userinfo") == 0
 
 
@@ -728,6 +752,50 @@ def test_preferred_username_names_the_account_when_there_is_no_name(
     service: OidcService, idp: FakeOidcProvider
 ) -> None:
     assert sign_in(service, idp, name=None, preferred_username="alice").name == "alice"
+
+
+def test_the_login_name_is_the_preferred_username_beside_the_name(service: OidcService, idp: FakeOidcProvider) -> None:
+    identity = sign_in(service, idp, name="Alice Liddell", preferred_username="alice")
+
+    assert (identity.name, identity.login_name) == ("Alice Liddell", "alice")
+
+
+def test_names_and_email_lose_surrounding_spaces_and_tabs_and_the_subject_stays_as_sent(
+    service: OidcService, idp: FakeOidcProvider
+) -> None:
+    identity = sign_in(
+        service,
+        idp,
+        sub=" \tuser-1\u00a0 ",
+        email="\talice@example.com ",
+        name=" \talice\u00a0 ",
+        preferred_username="\u3000al\t ",
+    )
+
+    assert identity.subject == " \tuser-1\u00a0 "
+    assert identity.email == "alice@example.com"
+    assert identity.name == "alice\u00a0"
+    assert identity.login_name == "\u3000al"
+
+
+def test_a_claim_of_unicode_spaces_alone_names_nobody(service: OidcService, idp: FakeOidcProvider) -> None:
+    identity = sign_in(service, idp, name="\u00a0", preferred_username="\u3000 ")
+
+    assert (identity.name, identity.login_name) == (None, None)
+
+
+def test_an_email_with_a_unicode_space_is_no_email(service: OidcService, idp: FakeOidcProvider) -> None:
+    identity = sign_in(service, idp, email="alice@example.com\u00a0")
+
+    assert (identity.email, identity.email_verified) == (None, False)
+
+
+@pytest.mark.parametrize("subject", [" \t", "\u00a0"], ids=["spaces-and-tabs", "unicode-space"])
+def test_a_blank_subject_is_refused(service: OidcService, idp: FakeOidcProvider, subject: str) -> None:
+    with pytest.raises(OidcError) as error:
+        sign_in(service, idp, sub=subject)
+
+    assert error.value.code == "invalid_id_token"
 
 
 # --- tickets ----------------------------------------------------------------------------------------------------

@@ -38680,6 +38680,18 @@
               }
             ],
             "title": "Name"
+          },
+          "login_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Login Name",
+            "description": "The name the person signs in to the OpenID Connect provider with, if it says one"
           }
         },
         "type": "object",

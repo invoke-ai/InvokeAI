@@ -6,6 +6,7 @@ import logging
 import os
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
@@ -21,7 +22,14 @@ from invokeai.app.services.auth import token_service
 from invokeai.app.services.auth.oidc import OidcService
 from invokeai.app.services.auth.token_service import TokenData, create_access_token, set_jwt_secret, verify_token
 from invokeai.app.services.invoker import Invoker
-from invokeai.app.services.users.users_common import PROXY_PROVIDER, ExternalIdentity, UserCreateRequest
+from invokeai.app.services.shared.database.queries.user_identities import UserIdentityQueries
+from invokeai.app.services.users import users_default
+from invokeai.app.services.users.users_common import (
+    PROXY_PROVIDER,
+    ExternalIdentity,
+    UserCreateRequest,
+    UserUpdateRequest,
+)
 from tests.fixtures.fake_oidc_provider import ISSUER, FakeOidcProvider
 
 BASE = "https://invoke.example"
@@ -482,7 +490,7 @@ def test_an_expired_ticket_is_no_identity(env: Env) -> None:
 def test_auto_create_gives_no_username_for_a_name_that_is_taken_or_not_a_username(env: Env) -> None:
     env.configure(auto_create=True)
     env.account("admin@example.com", admin=True)
-    env.users.create(UserCreateRequest(username="Newcomer", password="UserPass123"))
+    env.users.create(UserCreateRequest(username="Newcomer"))
     env.sign_in(sub="taken", email="a@example.com", name="NEWCOMER")
     taken = exchange(env.client).json()["user"]
     env.sign_in(sub="invalid", email="b@example.com", name="b@example.com")
@@ -882,3 +890,249 @@ def test_oidc_alone_still_requires_a_password_for_new_accounts(env: Env) -> None
 
     refused = env.client.post("/api/v1/auth/users", json={"email": "p@example.com"}, headers=headers)
     assert refused.status_code == 400
+
+
+# --- what changes while an exchange or a link is in flight ------------------------------------------------------
+
+
+def _once(monkeypatch: pytest.MonkeyPatch, target: Any, name: str, change: Callable[[], object]) -> None:
+    """`change` commits right after the next call of `target.name` has read what it reads."""
+    real = getattr(target, name)
+
+    def read_then_change(*args: Any, **kwargs: Any) -> Any:
+        found = real(*args, **kwargs)
+        monkeypatch.setattr(target, name, real)
+        change()
+        return found
+
+    monkeypatch.setattr(target, name, read_then_change)
+
+
+def _linked(env: Env) -> Any:
+    env.account("admin@example.com", admin=True)
+    person = env.account("alice@example.com")
+    env.users.link_identity(person.user_id, ISSUER, "user-1")
+    env.sign_in()
+    return person
+
+
+def test_a_password_reset_during_an_exchange_leaves_its_session_dead(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
+    person = _linked(env)
+    # The second look at the link comes after the account was read.
+    _once(
+        monkeypatch,
+        env.users,
+        "identity_owner",
+        lambda: env.users.update(person.user_id, UserUpdateRequest(password="ResetPass123")),
+    )
+
+    response = exchange(env.client)
+
+    assert response.status_code == 200, response.text
+    token = response.json()["token"]
+    env.client.cookies.clear()
+    assert env.client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {token}"}).status_code == 401
+
+
+def test_an_unlink_during_an_exchange_does_not_sign_the_identity_in(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
+    person = _linked(env)
+    identity_id = env.users.list_identities(person.user_id)[0].identity_id
+    _once(
+        monkeypatch,
+        UserIdentityQueries,
+        "get_by_subject",
+        lambda: env.users.unlink_identity(person.user_id, identity_id),
+    )
+
+    response = exchange(env.client)
+
+    assert refusal(response)["code"] == "not_linked"
+
+
+@pytest.mark.parametrize(
+    ("change", "status", "code"),
+    [
+        (UserUpdateRequest(password="AnotherPass123"), 401, "invalid_credentials"),
+        (UserUpdateRequest(is_active=False), 403, "inactive"),
+    ],
+    ids=["password-reset", "deactivated"],
+)
+def test_an_account_changed_during_the_password_check_is_not_linked(
+    env: Env, monkeypatch: pytest.MonkeyPatch, change: UserUpdateRequest, status: int, code: str
+) -> None:
+    env.account("admin@example.com", admin=True)
+    person = env.account("alice@example.com")
+    env.sign_in()
+    _once(monkeypatch, users_default, "verify_password", lambda: env.users.update(person.user_id, change))
+
+    response = env.client.post(
+        "/api/v1/auth/external/link",
+        json={"source": "oidc", "identifier": "alice@example.com", "password": "UserPass123"},
+    )
+
+    assert (response.status_code, response.json()["detail"]["code"]) == (status, code), response.text
+    assert env.users.list_identities(person.user_id) == []
+
+
+def _identity_of_the_token() -> ExternalIdentity:
+    """What the provider's default claims say, for another request of the same person."""
+    return ExternalIdentity(
+        provider=ISSUER, subject="user-1", email="alice@example.com", email_verified=True, name="Alice"
+    )
+
+
+def test_a_first_exchange_that_loses_to_another_of_the_same_person_resolves_to_that_account(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env.configure(auto_create=True)
+    env.account("admin@example.com", admin=True)
+    env.sign_in()
+    winner: list[Any] = []
+    _once(
+        monkeypatch,
+        UserIdentityQueries,
+        "get_by_subject",
+        lambda: winner.append(env.users.sign_in_external(_identity_of_the_token(), auto_create=True)),
+    )
+
+    response = exchange(env.client)
+
+    assert response.status_code == 200, response.text
+    assert response.json()["user"]["user_id"] == winner[0].user_id
+
+
+def test_a_first_exchange_overtaken_by_a_link_signs_in_to_the_linked_account(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env.configure(auto_create=True)
+    env.account("admin@example.com", admin=True)
+    person = env.account("person@example.com")
+    env.sign_in()
+    _once(
+        monkeypatch,
+        UserIdentityQueries,
+        "get_by_subject",
+        lambda: env.users.link_external(_identity_of_the_token(), "person@example.com", "UserPass123"),
+    )
+
+    response = exchange(env.client)
+
+    assert response.status_code == 200, response.text
+    assert response.json()["user"]["user_id"] == person.user_id
+    assert env.users.get_by_email("alice@example.com") is None
+
+
+def test_the_retry_after_a_lost_first_exchange_checks_the_proxy_again(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env.configure(auto_create=True)
+    env.account("admin@example.com", admin=True)
+    env.account("other@example.com")
+    client = env.proxied(by_email=True)
+    env.sign_in(client)
+    _once(
+        monkeypatch,
+        UserIdentityQueries,
+        "get_by_subject",
+        lambda: env.users.sign_in_external(_identity_of_the_token(), auto_create=True),
+    )
+
+    response = exchange(client, headers={"x-auth-email": "other@example.com"})
+
+    assert refusal(response)["code"] == "identity_mismatch"
+    assert env.users.identity_owner(ISSUER, "user-1") is not None  # the other exchange did run
+
+
+@pytest.mark.parametrize(
+    ("username", "claims"),
+    [
+        ("alice", {"name": "Alice Liddell", "preferred_username": "alice"}),
+        ("Alice Liddell", {"name": "Alice Liddell"}),
+        ("user-1", {"name": "Alice Liddell"}),
+    ],
+    ids=["by-login-name", "by-name", "by-subject"],
+)
+def test_a_name_of_an_existing_password_account_is_username_conflict_until_linked(
+    env: Env, username: str, claims: dict[str, str]
+) -> None:
+    env.configure(auto_create=True)
+    env.account("admin@example.com", admin=True)
+    existing = env.users.create(UserCreateRequest(username=username, password="UserPass123"))
+    env.sign_in(**claims)
+
+    detail = refusal(exchange(env.client))
+
+    assert (detail["code"], detail["can_link"]) == ("username_conflict", True)
+    assert env.users.get_by_email("alice@example.com") is None
+    linked = env.client.post(
+        "/api/v1/auth/external/link", json={"source": "oidc", "identifier": username, "password": "UserPass123"}
+    )
+    assert linked.status_code == 200, linked.text
+    assert linked.json()["user"]["user_id"] == existing.user_id
+
+
+@pytest.mark.parametrize("auto_create", [False, True], ids=["link-only", "auto-create"])
+def test_a_subject_with_a_trailing_space_is_another_identity(env: Env, auto_create: bool) -> None:
+    env.configure(auto_create=auto_create)
+    env.account("admin@example.com", admin=True)
+    linked = env.account("victim@example.com")
+    env.users.link_identity(linked.user_id, ISSUER, "user-1")
+    env.sign_in(sub="user-1 ", email="other@example.com", name="Other")
+
+    response = exchange(env.client)
+
+    if auto_create:
+        assert response.status_code == 200, response.text
+        assert response.json()["user"]["user_id"] != linked.user_id
+    else:
+        assert refusal(response)["code"] == "not_linked"
+
+
+def test_a_login_name_only_userinfo_carries_still_finds_the_password_account(env: Env) -> None:
+    env.configure(auto_create=True)
+    env.account("admin@example.com", admin=True)
+    env.users.create(UserCreateRequest(username="alice", password="UserPass123"))
+    env.idp.userinfo_body = {"sub": "user-1", "preferred_username": "alice"}
+    env.sign_in(name="Alice Liddell")
+
+    detail = refusal(exchange(env.client))
+
+    assert detail["code"] == "username_conflict"
+    assert detail["identity"]["login_name"] == "alice"
+    assert env.users.get_by_email("alice@example.com") is None
+
+
+def test_one_person_can_use_the_proxy_and_oidc_on_one_account(env: Env) -> None:
+    env.configure(auto_create=True)
+    env.account("admin@example.com", admin=True)
+    person = env.users.create(UserCreateRequest(username="alice", password="UserPass123"))
+    env.users.link_identity(person.user_id, PROXY_PROVIDER, "proxy-alice")
+    env.sign_in(name="Alice")
+
+    assert refusal(exchange(env.client))["code"] == "username_conflict"
+    linked = env.client.post(
+        "/api/v1/auth/external/link", json={"source": "oidc", "identifier": "alice", "password": "UserPass123"}
+    )
+    assert linked.status_code == 200, linked.text
+    assert {i.provider for i in env.users.list_identities(person.user_id)} == {PROXY_PROVIDER, ISSUER}
+    env.sign_in(name="Alice")
+    again = exchange(env.client)
+    assert again.status_code == 200, again.text
+    assert again.json()["user"]["user_id"] == person.user_id
+
+
+@pytest.mark.parametrize("linked", [True, False], ids=["already-linked", "without-password"])
+def test_a_login_name_held_by_an_account_of_the_providers_or_without_a_password_is_no_conflict(
+    env: Env, linked: bool
+) -> None:
+    env.configure(auto_create=True)
+    env.account("admin@example.com", admin=True)
+    holder = env.users.create(UserCreateRequest(username="alice", password="UserPass123" if linked else None))
+    if linked:
+        env.users.link_identity(holder.user_id, ISSUER, "somebody-else")
+    env.sign_in(name="Alice Liddell", preferred_username="alice")
+
+    response = exchange(env.client)
+
+    assert response.status_code == 200, response.text
+    assert response.json()["user"]["user_id"] != holder.user_id

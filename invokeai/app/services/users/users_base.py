@@ -293,7 +293,8 @@ class UserServiceBase(ABC):
         none otherwise; a later sign-in never changes it. An ID-mode identity with neither a usable email nor such
         a name is refused (`no_identifier`); an email-mode one without a usable email, `email_missing`. An ID-mode
         identity with an email is refused when the email is not verified (`email_unverified`) or an account has it
-        (`email_conflict`).
+        (`email_conflict`). Such an identity is refused with `username_conflict` when its subject, name or login name is
+        the username of an account that has a password and no identity of this provider.
 
         `authorize` runs once the account is resolved (or before it is created) and before anything is written; what it
         raises propagates and nothing is recorded.

@@ -22,6 +22,22 @@ describe('readExternalRefusal', () => {
     });
   });
 
+  it('reads the login name an OpenID Connect refusal reports', () => {
+    const error = refusal({
+      can_link: true,
+      code: 'username_conflict',
+      identity: {
+        email: null,
+        login_name: 'alice',
+        name: 'Alice Liddell',
+        provider: 'https://sso.example.com',
+        subject: 's',
+      },
+    });
+
+    expect(readExternalRefusal(error)?.identity?.loginName).toBe('alice');
+  });
+
   it('reads a refusal that names no identity, and ignores other errors and unknown codes', () => {
     expect(readExternalRefusal(refusal({ code: 'identity_mismatch', message: 'x' }))).toEqual({
       canLink: false,

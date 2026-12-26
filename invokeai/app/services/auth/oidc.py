@@ -13,6 +13,7 @@ import secrets
 import threading
 import time
 from collections import OrderedDict
+from collections.abc import Iterable
 from dataclasses import dataclass
 from http.cookiejar import DefaultCookiePolicy
 from typing import TYPE_CHECKING, Any, Callable, Generic, TypeVar
@@ -23,7 +24,11 @@ import requests
 from cryptography.hazmat.primitives.asymmetric import ec, rsa
 
 from invokeai.app.services.config.config_default import is_loopback_host
-from invokeai.app.services.users.users_common import ExternalIdentity, validate_email_with_special_domains
+from invokeai.app.services.users.users_common import (
+    ExternalIdentity,
+    trim_identity_value,
+    validate_email_with_special_domains,
+)
 from invokeai.backend.util.logging import InvokeAILogger
 
 if TYPE_CHECKING:
@@ -596,7 +601,7 @@ class OidcService:
         if isinstance(audience, list) and len(audience) > 1 and authorized_party is None:
             raise invalid("The ID token has several audiences and no authorized party")
         subject = claims["sub"]
-        if not isinstance(subject, str) or not subject or len(subject) > MAX_SUBJECT_LENGTH:
+        if not isinstance(subject, str) or not subject.strip() or len(subject) > MAX_SUBJECT_LENGTH:
             raise invalid("The ID token has no usable subject")
         return claims
 
@@ -605,24 +610,33 @@ class OidcService:
     def _identity(self, metadata: _Metadata, claims: dict[str, Any], access_token: str | None) -> ExternalIdentity:
         subject: str = claims["sub"]
         info: dict[str, Any] | None = None
+        # The login name is asked for too: without it, an existing account named after it would go unnoticed.
         if (
             metadata.userinfo_endpoint is not None
             and access_token is not None
-            and (not claims.get("email") or not (claims.get("name") or claims.get("preferred_username")))
+            and (not claims.get("email") or self._first_value([claims.get("preferred_username")]) is None)
         ):
             info = self._userinfo(metadata.userinfo_endpoint, access_token, subject)
 
         # The verified flag belongs to the email it was sent with: both come from the same source.
         email_source = claims if claims.get("email") or info is None else info
         email = self._normalized_email(email_source.get("email"))
-        names = [source.get(claim) for source in (claims, info or {}) for claim in ("name", "preferred_username")]
+        sources = (claims, info or {})
         return ExternalIdentity(
             provider=self._issuer,
+            # As sent: OpenID Connect compares `sub` code point by code point.
             subject=subject,
             email=email,
             email_verified=email is not None and email_source.get("email_verified") is True,
-            name=next((n.strip() for n in names if isinstance(n, str) and n.strip()), None),
+            name=self._first_value(source.get(c) for source in sources for c in ("name", "preferred_username")),
+            login_name=self._first_value(source.get("preferred_username") for source in sources),
         )
+
+    @staticmethod
+    def _first_value(values: Iterable[Any]) -> str | None:
+        """The first claim that names something, without surrounding spaces and tabs. Spaces of any kind alone name
+        nobody."""
+        return next((trim_identity_value(v) for v in values if isinstance(v, str) and v.strip()), None)
 
     def _userinfo(self, endpoint: str, access_token: str, subject: str) -> dict[str, Any] | None:
         try:
@@ -640,6 +654,6 @@ class OidcService:
         if not isinstance(raw, str):
             return None
         try:
-            return validate_email_with_special_domains(raw)
+            return validate_email_with_special_domains(trim_identity_value(raw))
         except ValueError:
             return None

@@ -344,7 +344,7 @@ To keep someone's work, move it or share it before you delete them. To remove it
 
 When someone leaves, deactivate their account first, hand over anything others need, and delete it later, or never: a deactivated account keeps everything and cannot sign in.
 
-With [proxy sign-in](#external-sign-in) and `proxy_auth_auto_create: true`, deleting an account does not keep the person out: their next visit creates a new one. Deactivate the account instead, or remove the person at the identity provider first.
+With [proxy sign-in](#external-sign-in) and `proxy_auth_auto_create: true`, or with [OIDC](#openid-connect-sign-in) and `oidc_auto_create: true`, deleting an account does not keep the person out: their next sign-in creates a new one. Deactivate the account instead, or remove the person at the identity provider first.
 
 Images left behind can be reviewed and deleted from the Gallery. To clean up image files and records that no longer match, see [Gallery maintenance](/users-guide/gallery/image-storage-maintenance/#gallery-maintenance).
 
@@ -629,7 +629,7 @@ Copy the client ID and secret into the settings above. If the provider's certifi
 Notes for common providers. Names and menus change between versions, so check the provider's own documentation.
 
 - **authentik:** Create an OAuth2/OpenID provider and an application for it. authentik marks emails as unverified by default, which blocks `oidc_auto_create` until a scope mapping sets `email_verified`. Check authentik's documentation for the mapping.
-- **Authelia:** Add InvokeAI under `identity_providers.oidc.clients`. Since Authelia 4.39, email and name come from the userinfo endpoint instead of the ID token. InvokeAI reads userinfo when the ID token lacks them. Check Authelia's documentation for the current client options.
+- **Authelia:** Add InvokeAI under `identity_providers.oidc.clients`. Since Authelia 4.39, email and name come from the userinfo endpoint instead of the ID token. InvokeAI reads userinfo when the ID token lacks an email or a `preferred_username`. Check Authelia's documentation for the current client options.
 - **Keycloak:** The issuer is the realm URL, `https://<host>/realms/<realm>`.
 - **Google:** The issuer is `https://accounts.google.com`.
 
@@ -638,6 +638,7 @@ Notes for common providers. Names and menus change between versions, so check th
 InvokeAI identifies a person by the provider's issuer and the person's `sub` claim, not by email. It never links a sign-in to an existing account on its own.
 
 - **Auto-create is off by default.** With `oidc_auto_create: true`, a person's first sign-in creates an account. With an email, it must be one the provider reports as verified and no account has; otherwise the sign-in is refused, and the person can link it. The provider's name becomes the account's username if it is a valid username that no other account has (1 to 64 characters, no `@`); otherwise the account has no username. Without an email, a usable name alone creates the account; with neither, the sign-in is refused. The name is the ID token's `name`, else its `preferred_username`, else the same two claims from the userinfo endpoint, and is only read when the account is created. The account has no password and is never an administrator. Promote it in **Users** or with `invoke-usermod --admin`.
+- **An existing account with the person's name.** With auto-create on, an account that has a password and no link to this provider, and whose username is, ignoring case, the person's `sub`, name or `preferred_username`, is most likely their own from before single sign-on. Instead of creating a second account, InvokeAI refuses the sign-in with `username_conflict`, and they link it with that account's password in the link form. If it is somebody else who happens to have the same name, create an account with a password for them under another username; they link it the same way. The `preferred_username` is the login name; InvokeAI takes it from the ID token, otherwise from userinfo. If the provider sends it in neither, or userinfo cannot be read, only the name and the `sub` are checked.
 - **Without auto-create, link existing accounts.** A person with an account signs in with the SSO button once. InvokeAI refuses with "not linked" and shows the link form, where they enter the account's username or email, and its password, once. From then on the SSO button signs them in. See [Link and repair accounts](#link-and-repair-accounts).
 - **The first administrator links the same way.** Setup itself uses a password, so after setup the administrator signs in with the SSO button once and links through the form.
 
@@ -806,7 +807,7 @@ server {
 With the proxy on the same machine, keep InvokeAI's default `host: 127.0.0.1` so it is reachable only through the proxy.
 
 :::danger[Exposing InvokeAI to the internet]
-InvokeAI has had no security audit and has no login rate limiting or lockout. Prefer a VPN. If you must expose it, you do so at your own risk: serve it over HTTPS, limit access to trusted networks and addresses, and rate-limit `POST /api/v1/auth/login` and, with proxy sign-in, `POST /api/v1/auth/external/link`, which checks a password too, at the proxy. Router and firewall setup is beyond this guide.
+InvokeAI has had no security audit and has no login rate limiting or lockout. Prefer a VPN. If you must expose it, you do so at your own risk: serve it over HTTPS, limit access to trusted networks and addresses, and rate-limit `POST /api/v1/auth/login` and, with proxy or OIDC sign-in, `POST /api/v1/auth/external/link`, which checks a password too, at the proxy. Router and firewall setup is beyond this guide.
 :::
 
 ## Backups
@@ -838,6 +839,7 @@ To restore a **manual backup**, stop InvokeAI and keep all writers stopped throu
 | SSO sign-in is refused with `not_linked` | This identity is not linked to an account (auto-create is off). Create the account, enable `oidc_auto_create`, or have the person link it with the link form. |
 | SSO sign-in is refused with `email_unverified` | The provider did not report the email as verified, which auto-create requires. Mark it verified at the provider (authentik needs a scope mapping), or create the account and link it instead. |
 | SSO sign-in is refused with `email_conflict` | With auto-create on, an account with the provider's email already exists. The person links it with that account's username or email and password, or an administrator removes the other account. |
+| SSO sign-in is refused with `username_conflict` | With auto-create on, an account with a password and no link to the provider already has the person's name, `preferred_username` or `sub` as its username. If it is theirs, they link it with its password. Otherwise create an account with a password for them under another username, and they link that one. |
 | SSO sign-in is refused with `no_identifier` | With auto-create on, the provider sent no valid email address, and its name cannot be used as a username (it is invalid or already taken). Have the provider send an email address (the `email` scope) or a name, or create the account and let the person link it with the link form. |
 | InvokeAI does not start and names an OIDC setting | The configuration is incomplete: issuer, client ID and redirect URL go together, `multiuser` must be on, URLs must be https (except loopback), and the redirect path must match `base_url`. |
 | "Database is locked" | InvokeAI already uses write-ahead logging and waits 5 seconds for a lock. Another program is holding the database: an open `sqlite3` shell, a backup or sync tool. Find it with `fuser databases/invokeai.db` on Linux. Keep the database on a local disk: write-ahead logging may not engage on network file systems. |

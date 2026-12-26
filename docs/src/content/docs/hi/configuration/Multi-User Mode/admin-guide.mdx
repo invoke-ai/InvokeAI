@@ -344,7 +344,7 @@ Username "System", किसी भी capitalization में, Invoke के �
 
 जब कोई छोड़कर जाता है, तो पहले उसका account deactivate करें, दूसरों को जिस चीज़ की ज़रूरत है वह सौंप दें, और उसे बाद में डिलीट करें, या कभी नहीं: deactivate किया गया account सब कुछ रखता है और sign in नहीं कर सकता।
 
-[Proxy sign-in](#external-sign-in) और `proxy_auth_auto_create: true` के साथ, account डिलीट करने से व्यक्ति बाहर नहीं रहता: उसकी अगली visit एक नया account बना देती है। इसकी जगह account को deactivate करें, या पहले identity provider पर उस व्यक्ति को हटाएँ।
+[Proxy sign-in](#external-sign-in) और `proxy_auth_auto_create: true` के साथ, या [OIDC](#openid-connect-sign-in) और `oidc_auto_create: true` के साथ, account डिलीट करने से व्यक्ति बाहर नहीं रहता: उसका अगला sign-in एक नया account बना देता है। इसकी जगह account को deactivate करें, या पहले identity provider पर उस व्यक्ति को हटाएँ।
 
 पीछे छूटी इमेज की समीक्षा Gallery से की जा सकती है और उन्हें वहीं से डिलीट किया जा सकता है। जो इमेज फ़ाइलें और records अब मेल नहीं खाते, उन्हें साफ़ करने के लिए [Gallery maintenance](/users-guide/gallery/image-storage-maintenance/#gallery-maintenance) देखें।
 
@@ -629,7 +629,7 @@ Client ID और secret ऊपर की settings में कॉपी कर�
 आम providers के लिए नोट्स। Version के साथ नाम और menus बदलते हैं, इसलिए provider का अपना documentation देखें।
 
 - **authentik:** एक OAuth2/OpenID provider और उसके लिए एक application बनाएँ। authentik emails को डिफ़ॉल्ट रूप से unverified मानता है, जिससे `oidc_auto_create` तब तक रुका रहता है जब तक कोई scope mapping `email_verified` सेट न करे। Mapping के लिए authentik का documentation देखें।
-- **Authelia:** InvokeAI को `identity_providers.oidc.clients` के तहत जोड़ें। Authelia 4.39 से email और नाम ID token के बजाय userinfo endpoint से आते हैं। ID token में ये न हों तो InvokeAI userinfo पढ़ता है। मौजूदा client options के लिए Authelia का documentation देखें।
+- **Authelia:** InvokeAI को `identity_providers.oidc.clients` के तहत जोड़ें। Authelia 4.39 से email और नाम ID token के बजाय userinfo endpoint से आते हैं। ID token में email या `preferred_username` न हो तो InvokeAI userinfo पढ़ता है। मौजूदा client options के लिए Authelia का documentation देखें।
 - **Keycloak:** Issuer realm URL है, `https://<host>/realms/<realm>`।
 - **Google:** Issuer `https://accounts.google.com` है।
 
@@ -638,6 +638,7 @@ Client ID और secret ऊपर की settings में कॉपी कर�
 InvokeAI व्यक्ति को provider के issuer और व्यक्ति के `sub` claim से पहचानता है, email से नहीं। यह किसी sign-in को मौजूदा account से अपने आप कभी link नहीं करता।
 
 - **Auto-create डिफ़ॉल्ट रूप से बंद है।** `oidc_auto_create: true` के साथ, व्यक्ति का पहला sign-in account बनाता है। Email होने पर वह ऐसा होना चाहिए जिसे provider verified बताए और जो किसी account के पास न हो; नहीं तो sign-in अस्वीकार हो जाता है और व्यक्ति उसे link कर सकता है। Provider का नाम account का username बन जाता है, अगर वह मान्य username है और किसी दूसरे account के पास नहीं है (1 से 64 अक्षर, `@` नहीं); नहीं तो account का कोई username नहीं होता। Email न हो तो इस्तेमाल लायक नाम अकेला account बना देता है; दोनों न हों तो sign-in अस्वीकार हो जाता है। नाम ID token का `name` है, नहीं तो उसका `preferred_username`, नहीं तो userinfo endpoint के वही दो claims, और वह सिर्फ़ account बनते समय पढ़ा जाता है। Account में password नहीं होता और वह कभी administrator नहीं होता। उसे **Users** में या `invoke-usermod --admin` से promote करें।
+- **व्यक्ति के नाम वाला मौजूदा account।** Auto-create चालू होने पर, ऐसा account जिसका password है और इस provider से कोई link नहीं है, और जिसका username (बड़े-छोटे अक्षरों का फ़र्क अनदेखा करके) व्यक्ति का `sub`, नाम या `preferred_username` है, बहुत संभवतः single sign-on से पहले का उसी का account है। दूसरा account बनाने की जगह InvokeAI `username_conflict` के साथ sign-in अस्वीकार कर देता है, और व्यक्ति link form में उस account के password से उसे link करता है। अगर वह संयोग से उसी नाम वाला कोई और व्यक्ति है, तो उसके लिए दूसरे username से password वाला account बनाएँ; वह उसे इसी तरह link करता है। `preferred_username` login name है; InvokeAI उसे ID token से लेता है, नहीं तो userinfo से। अगर provider उसे दोनों में से किसी में न भेजे, या userinfo पढ़ा न जा सके, तो सिर्फ़ नाम और `sub` जाँचे जाते हैं।
 - **Auto-create के बिना, मौजूदा accounts link करें।** Account वाला व्यक्ति एक बार SSO बटन से sign in करता है। InvokeAI "not linked" के साथ मना करता है और link form दिखाता है, जहाँ वे account का username या email और password एक बार दर्ज करते हैं। उसके बाद SSO बटन उन्हें sign in करा देता है। [Accounts को link और repair करना](#link-and-repair-accounts) देखें।
 - **पहला administrator भी इसी तरह link होता है।** Setup खुद password इस्तेमाल करता है, इसलिए setup के बाद administrator एक बार SSO बटन से sign in करता है और form से link करता है।
 
@@ -806,7 +807,7 @@ server {
 Proxy उसी मशीन पर होने पर, InvokeAI का default `host: 127.0.0.1` रखें ताकि वह सिर्फ़ proxy के ज़रिए पहुँचने योग्य हो।
 
 :::danger[InvokeAI को internet पर खोलना]
-InvokeAI का कोई security audit नहीं हुआ है और इसमें कोई login rate limiting या lockout नहीं है। VPN को प्राथमिकता दें। अगर आपको इसे खोलना ही है, तो आप ऐसा अपने जोखिम पर करते हैं: इसे HTTPS पर serve करें, access को विश्वसनीय networks और addresses तक सीमित करें, और proxy पर `POST /api/v1/auth/login` को, तथा proxy sign-in के साथ `POST /api/v1/auth/external/link` को भी (वह भी password जाँचता है), rate-limit करें। Router और firewall सेटअप इस गाइड के दायरे से बाहर है।
+InvokeAI का कोई security audit नहीं हुआ है और इसमें कोई login rate limiting या lockout नहीं है। VPN को प्राथमिकता दें। अगर आपको इसे खोलना ही है, तो आप ऐसा अपने जोखिम पर करते हैं: इसे HTTPS पर serve करें, access को विश्वसनीय networks और addresses तक सीमित करें, और proxy पर `POST /api/v1/auth/login` को, तथा proxy या OIDC sign-in के साथ `POST /api/v1/auth/external/link` को भी (वह भी password जाँचता है), rate-limit करें। Router और firewall सेटअप इस गाइड के दायरे से बाहर है।
 :::
 
 ## बैकअप
@@ -838,6 +839,7 @@ SQLite database update से पहले, InvokeAI `db_dir` में `invokea
 | SSO sign-in `not_linked` के साथ अस्वीकार होता है | यह identity किसी account से link नहीं है (auto-create बंद है)। Account बनाएँ, `oidc_auto_create` चालू करें, या व्यक्ति से link form से उसे link कराएँ। |
 | SSO sign-in `email_unverified` के साथ अस्वीकार होता है | Provider ने email को verified नहीं बताया, जो auto-create के लिए ज़रूरी है। Provider पर उसे verified चिह्नित करें (authentik में scope mapping चाहिए), या account बनाएँ और उसे link करें। |
 | SSO sign-in `email_conflict` के साथ अस्वीकार होता है | Auto-create चालू होने पर, provider के email वाला account पहले से मौजूद है। व्यक्ति उसे उस account के username या email और password से link करता है, या administrator दूसरा account हटा देता है। |
+| SSO sign-in `username_conflict` के साथ अस्वीकार होता है | Auto-create चालू होने पर, password वाले और provider से बिना link वाले किसी account का username पहले से व्यक्ति का नाम, `preferred_username` या `sub` है। अगर account उसी का है, तो वह उसके password से उसे link करे। नहीं तो उसके लिए दूसरे username से password वाला account बनाएँ, और वह उसे link करे। |
 | SSO sign-in `no_identifier` के साथ अस्वीकार होता है | Auto-create चालू होने पर provider ने कोई मान्य email address नहीं भेजा और उसका नाम username के रूप में इस्तेमाल नहीं हो सकता (वह अमान्य है या पहले से लिया जा चुका है)। Provider से email address (`email` scope) या नाम भिजवाएँ, या account बना दें और व्यक्ति को link form से उसे link करने दें। |
 | InvokeAI शुरू नहीं होता और किसी OIDC setting का नाम बताता है | Configuration अधूरी है: issuer, client ID और redirect URL साथ चलते हैं, `multiuser` चालू होना चाहिए, URLs https होने चाहिए (loopback को छोड़कर), और redirect path `base_url` से मेल खाना चाहिए। |
 | "Database is locked" | InvokeAI पहले से write-ahead logging इस्तेमाल करता है और lock के लिए 5 सेकंड इंतज़ार करता है। कोई दूसरा program database को पकड़े हुए है: एक खुला `sqlite3` shell, कोई backup या sync tool। Linux पर इसे `fuser databases/invokeai.db` से ढूँढें। Database को local disk पर रखें: network फ़ाइल systems पर write-ahead logging शायद काम न करे। |

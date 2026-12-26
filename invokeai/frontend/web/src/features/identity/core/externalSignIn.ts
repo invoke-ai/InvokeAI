@@ -19,6 +19,8 @@ export type ExternalRefusalCode =
 
 export interface ExternalIdentityInfo {
   name: string | null;
+  /** The name the person signs in to the single sign-on provider with; only OpenID Connect reports one. */
+  loginName?: string;
   email: string | null;
   provider: string;
   subject: string;

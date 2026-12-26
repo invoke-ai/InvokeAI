@@ -551,10 +551,10 @@ class UserService(UserServiceBase):
         return None if self._queries.users.get_by_username(username) is not None else username
 
     def _names_a_password_account(self, identity: ExternalIdentity) -> bool:
-        """Whether the provider's id or name is the username of an account that has a password and no identity of this
-        provider: most likely the person's own from before the provider, which a new account would leave behind.
-        Accounts the provider already signs in to are other people who happen to share the name."""
-        for name in (identity.subject, identity.name):
+        """Whether the provider's id, name or login name is the username of an account that has a password and no
+        identity of this provider: most likely the person's own from before the provider, which a new account would
+        leave behind. Accounts the provider already signs in to are other people who happen to share the name."""
+        for name in (identity.subject, identity.name, identity.login_name):
             holder = None if name is None else self.get_by_username(name)
             if (
                 holder is not None

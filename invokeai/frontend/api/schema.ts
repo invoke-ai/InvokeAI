@@ -14456,6 +14456,11 @@ export type components = {
             email?: string | null;
             /** Name */
             name?: string | null;
+            /**
+             * Login Name
+             * @description The name the person signs in to the OpenID Connect provider with, if it says one
+             */
+            login_name?: string | null;
         };
         /** ExternalImageSize */
         ExternalImageSize: {

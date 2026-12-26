@@ -24,10 +24,16 @@ import { useTranslation } from 'react-i18next';
 import { AuthFormAlert, AuthScreen } from './AuthScreen';
 import { PasswordInput } from './PasswordInput';
 
-/** Name, email and the ID the administrator links by; the ID is dropped only where it is the email. */
+/**
+ * Name, login name where it says something else, email and the ID the administrator links by; the ID is dropped only
+ * where it is the email.
+ */
 const describeIdentity = (t: TFunction, identity: ExternalIdentityInfo): string =>
   [
     identity.name,
+    identity.loginName === undefined || identity.loginName === identity.name
+      ? null
+      : t('auth.external.identityLoginName', { name: identity.loginName }),
     identity.email,
     identity.subject === identity.email ? null : t('auth.external.identityId', { id: identity.subject }),
   ]

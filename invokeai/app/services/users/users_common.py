@@ -371,6 +371,9 @@ class ExternalIdentity(BaseModel):
     name: str | None = Field(
         default=None, description="The name the provider reports; the new account's username if it is a free, valid one"
     )
+    login_name: str | None = Field(
+        default=None, description="The name the person signs in to the provider with, if it says one apart from `name`"
+    )
     by_email: bool = Field(default=False, description="The email names the account; there is no identity row")
 
 
