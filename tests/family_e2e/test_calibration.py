@@ -372,7 +372,7 @@ def test_a_server_that_may_outlive_its_kill_keeps_its_scratch_root_and_store_unt
         # What names the server for `stop` and `resume`.
         heartbeat = runner.read_heartbeat(run_dir)
         for role in runner.SERVER_ROLES:
-            assert heartbeat[role] == identities[role]
+            assert runner.same_process(heartbeat[role], identities[role]), (heartbeat[role], identities[role])
             assert runner.is_alive(heartbeat[role]), (role, heartbeat[role], launched.end_status())
         # The store the export saved while the server ran, if it got that far; the root that holds the store stays,
         # and nothing is copied from it.
