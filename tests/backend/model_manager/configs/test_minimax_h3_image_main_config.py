@@ -314,6 +314,17 @@ def test_a_truncated_shard_index_is_refused(tmp_path: Path) -> None:
         _probe_folder(root)
 
 
+def test_a_shard_index_naming_a_file_outside_the_folder_is_refused_even_when_it_exists(tmp_path: Path) -> None:
+    root = _folder(tmp_path)
+    (tmp_path / "outside.safetensors").touch()
+    _write_json(
+        root / "transformer_diffusers" / "weights.safetensors.index.json",
+        {"weight_map": {"a": "../../outside.safetensors"}},
+    )
+    with pytest.raises(InvalidMatchError, match="cannot be read.*outside.safetensors"):
+        _probe_folder(root)
+
+
 def test_a_shard_index_without_any_shards_is_a_slim_install(tmp_path: Path) -> None:
     root = _folder(tmp_path, transformer_weights=False, text_encoder_weights=False)
     for subfolder in ("transformer_diffusers", "text_encoder"):

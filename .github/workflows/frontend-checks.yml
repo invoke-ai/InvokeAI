@@ -43,37 +43,39 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  frontend-webv2-checks:
+  frontend-web-checks:
+    # Keep the status name required by branch protection.
+    name: frontend-webv2-checks
     runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 10 # expected run time: <2 min
     defaults:
       run:
-        working-directory: invokeai/frontend/webv2
+        working-directory: invokeai/frontend/web
     steps:
       - uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a # v1.8.1
 
-      - name: check for changed webv2 files
+      - name: check for changed web files
         if: ${{ inputs.always_run != true }}
         id: changed-files
         uses: tj-actions/changed-files@9426d40962ed5378910ee2e21d5f8c6fcbf2dd96
         with:
           files_yaml: |
-            webv2:
+            web:
               - '.github/workflows/frontend-checks.yml'
               - '.github/workflows/frontend-tests.yml'
               - '.nvmrc'
               - '.github/actions/install-frontend-deps/**'
-              - 'invokeai/frontend/webv2/**'
+              - 'invokeai/frontend/web/**'
               # The type check reads the generated API types, the recall contract's declared-key gate included.
               - 'invokeai/frontend/api/schema.ts'
 
       - name: install dependencies
-        if: ${{ steps.changed-files.outputs.webv2_any_changed == 'true' || inputs.always_run == true }}
+        if: ${{ steps.changed-files.outputs.web_any_changed == 'true' || inputs.always_run == true }}
         uses: ./.github/actions/install-frontend-deps
         with:
-          working-directory: invokeai/frontend/webv2
+          working-directory: invokeai/frontend/web
 
       - name: lint
-        if: ${{ steps.changed-files.outputs.webv2_any_changed == 'true' || inputs.always_run == true }}
+        if: ${{ steps.changed-files.outputs.web_any_changed == 'true' || inputs.always_run == true }}
         run: 'pnpm run lint:code'
         shell: bash
