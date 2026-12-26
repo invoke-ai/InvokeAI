@@ -131,6 +131,14 @@ Shift es el desplazamiento exponencial e^mu, no mu como en Krea-2: unos 3.72 rep
 
 El **prompt negativo** solo se usa cuando CFG Scale es superior a 1; con CFG 1 se ignora.
 
+**Normalize CFG** es una opción del nodo **Denoise - Qwen Image** en el editor de workflows; Generate y Canvas no tienen ningún
+ajuste para ella, así que nunca normalizan. Está desactivada por defecto. Al activarla, cada token guiado se reescala a la norma de
+la predicción condicional, como en la pipeline de diffusers para Qwen Image, lo que evita que un CFG Scale alto infle la
+predicción. El reescalado solo se ejecuta en los pasos cuyo CFG Scale es superior a 1 y solo con un prompt negativo conectado; con
+una lista de CFG Scale en la que al menos una escala sea superior a 1, los pasos con escala 1 o inferior siguen guiados, pero no se
+reescalan. Para reproducir un resultado, carga el workflow incrustado en la imagen: conserva el ajuste, mientras que recuperar los
+parámetros en Generate no lo restaura.
+
 ## LoRA Lightning (4 y 8 pasos)
 
 Los LoRA iniciales *Qwen Image Lightning* y *Qwen Image Edit Lightning* son LoRA de destilación que reducen
@@ -241,7 +249,7 @@ Decoder Qwen-Image (2K to 4K)* (incluida una versión int8 de este último) son 
 | ------------------------------------------- | ------------------------------------------------------------------- |
 | **Main Model - Qwen Image**                 | Carga el transformer, el VAE y el codificador Qwen VL (o un component source) |
 | **Prompt - Qwen Image**                     | Codifica el prompt y las imágenes de referencia                     |
-| **Denoise - Qwen Image**                    | Ejecuta el muestreo; acepta latentes de referencia, latentes de img2img, máscaras y un ControlNet |
+| **Denoise - Qwen Image**                    | Ejecuta el muestreo, con normalización de CFG opcional; acepta latentes de referencia, latentes de img2img, máscaras y un ControlNet |
 | **Qwen Image ControlNet**                   | Configura cualquiera de los ControlNet Union: imagen de control y/o imagen de inpainting con máscara (solo Fun), escala, rango de pasos |
 | **Image to Latents - Qwen Image**           | Codificación con el VAE                                             |
 | **Latents to Image - Qwen Image**           | Decodificación con el VAE                                           |

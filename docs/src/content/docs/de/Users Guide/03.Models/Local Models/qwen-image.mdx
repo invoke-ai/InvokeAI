@@ -126,6 +126,14 @@ ist Shift der exponentielle Shift e^mu, nicht mu wie bei Krea-2: Etwa 3.72 repro
 
 Der **negative Prompt** wird nur verwendet, wenn CFG Scale über 1 liegt; bei CFG 1 wird er ignoriert.
 
+**Normalize CFG** ist eine Option des Nodes **Denoise - Qwen Image** im Workflow-Editor; Generate und Canvas haben dafür keine
+Einstellung und normalisieren daher nie. Die Option ist standardmäßig aus. Ist sie an, wird jedes geführte Token auf die Norm der
+konditionalen Vorhersage zurückskaliert, wie in der diffusers-Pipeline für Qwen Image; das verhindert, dass ein hoher CFG Scale die
+Vorhersage aufbläht. Die Skalierung läuft nur in Schritten, deren CFG Scale über 1 liegt, und nur mit angeschlossenem negativem
+Prompt; bei einer CFG-Scale-Liste, in der mindestens ein Wert über 1 liegt, werden Schritte mit Scale 1 oder darunter weiter
+geführt, aber nicht skaliert. Um ein Ergebnis zu reproduzieren, laden Sie den im Bild eingebetteten Workflow: Er behält die
+Einstellung, während das Zurückrufen der Parameter in Generate sie nicht wiederherstellt.
+
 ## Lightning-LoRAs (4 und 8 Schritte)
 
 Die Starter-LoRAs *Qwen Image Lightning* und *Qwen Image Edit Lightning* sind Destillations-LoRAs, die die
@@ -231,7 +239,7 @@ Decoder Qwen-Image (2K to 4K)* (einschließlich eines int8-Builds des letzteren)
 | ------------------------------------------- | ------------------------------------------------------------------- |
 | **Main Model - Qwen Image**                 | Lädt Transformer, VAE und Qwen-VL-Encoder (oder eine Komponentenquelle) |
 | **Prompt - Qwen Image**                     | Kodiert den Prompt und eventuelle Referenzbilder                    |
-| **Denoise - Qwen Image**                    | Führt das Sampling aus; akzeptiert Referenz-Latents, img2img-Latents, Masken und ein ControlNet |
+| **Denoise - Qwen Image**                    | Führt das Sampling aus, mit optionaler CFG-Normalisierung; akzeptiert Referenz-Latents, img2img-Latents, Masken und ein ControlNet |
 | **Qwen Image ControlNet**                   | Konfiguriert eine der beiden ControlNet Unions: Kontrollbild und/oder Inpaint-Bild mit Maske (nur Fun), Skala, Schrittbereich |
 | **Image to Latents - Qwen Image**           | VAE-Kodierung                                                       |
 | **Latents to Image - Qwen Image**           | VAE-Dekodierung                                                     |
