@@ -1219,7 +1219,11 @@ class WorkingMemoryCalibrationService(WorkingMemoryCalibrationServiceBase):
     def _stale_planned_decode(
         self, run: CalibrationRun, queue_item: SessionQueueItem, device: torch.device
     ) -> Optional[str]:
-        """Why the SD decode nodes of the item's graph would not run in the dtype their case was sized for, or None.
+        """Why the SD decode nodes of the item's graph would not run on the GPU in the dtype their case was sized for, or
+        None.
+
+        A standalone VAE set to `cpu_only` since runs on the CPU, whose decode no window measures: its node's dtype
+        would be fp32 whatever the case asks, so both of its cases are refused.
 
         A case is sized for the dtype its VAE decodes in when it is planned (`WorkingMemoryCalibrationPlannedDecode`).
         What runs is read from the graph: each `l2i` node decodes in fp32 when it asks for it, else in what the plan's
@@ -1239,6 +1243,14 @@ class WorkingMemoryCalibrationService(WorkingMemoryCalibrationServiceBase):
                     "this calibration does not know, so the dtype it decodes in is not known. Plan the calibration "
                     "again."
                 )
+            if decoder.vae_key is not None:
+                vae = self._services.model_manager.store.get_model(decoder.vae_key)
+                # The rule the loader reads: only a standalone VAE's config has `cpu_only`.
+                if getattr(vae, "cpu_only", None) is True:
+                    return (
+                        f"The graph's decode node {decoder.node_id} decodes with the VAE {decoder.vae_key}, which now "
+                        "runs on the CPU (cpu_only): a decode there measures no GPU memory. Plan the calibration again."
+                    )
             current = "fp32" if decoder.fp32 else self._vae_dtypes_on(device).sd_decode_dtype(str(decoder.vae_key))
             if planned is None:
                 return (

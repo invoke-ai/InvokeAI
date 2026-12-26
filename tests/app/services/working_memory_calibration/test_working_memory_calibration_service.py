@@ -1563,6 +1563,34 @@ def test_a_run_planned_in_the_dtype_its_vae_decodes_in_runs(decode_service, queu
     assert _admit_both(decode_service, queue, _planned_request("vae", "bf16")) == [None, None]
 
 
+@pytest.mark.parametrize("dtype", ["fp16", "fp32"])
+def test_a_queued_run_whose_vae_moved_to_the_cpu_is_refused(
+    decode_service, queue: SessionQueue, mock_invoker: Invoker, dtype: str
+) -> None:
+    """`cpu_only` set on the standalone VAE while the run waits: the loader decodes on the CPU, in fp32 whatever the
+    case asks, and no window measures it. An fp32 case's dtype is unchanged, so the device alone refuses it."""
+    store = mock_invoker.services.model_manager.store
+    record = store.get_model("standalone")
+    record.cpu_only = False
+    registered = store.get_model.side_effect
+    store.get_model.side_effect = lambda key: record if key == "standalone" else registered(key)
+    request = _planned_request("sdxl", dtype, standalone_vae="standalone")
+    created = asyncio.run(decode_service.create_run("sdxl", request, "system"))
+    first, second = queue.dequeue(), queue.dequeue()
+    assert first is not None and second is not None
+    assert decode_service.admit(first, created.run_id) is None
+
+    record.cpu_only = True
+    refusal = decode_service.admit(second, created.run_id)
+
+    assert refusal is not None and "cpu_only" in refusal and "Plan the calibration again" in refusal
+    queue.complete_queue_item(first.item_id)
+    decode_service.observe(first, created.run_id)
+    queue.fail_queue_item(second.item_id, "WorkingMemoryCalibrationError", refusal, refusal)
+    decode_service.observe(second, created.run_id)
+    assert _run_status(decode_service.get_status(), created.run_id).error_code == "model_changed"
+
+
 def test_a_flagged_main_model_does_not_block_a_run_that_decodes_with_another_vae(
     decode_service, queue: SessionQueue
 ) -> None:

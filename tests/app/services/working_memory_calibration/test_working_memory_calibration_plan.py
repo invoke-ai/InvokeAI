@@ -737,6 +737,52 @@ def test_a_main_model_whose_fp32_decode_fits_no_size_reports_the_line_as_not_mea
     assert "this calibration does not measure it" in plan.not_covered[1]
 
 
+def test_a_plan_that_measures_none_of_the_targets_dtypes_is_unsupported(miopen_windows) -> None:
+    """Only the standalone VAE is flagged: it decodes in bf16 and fp32, neither of which fits the 3 GiB, and the main
+    model's own VAE would measure fp16 alone, which no estimate of the target reads."""
+    target = _model("sdxl-vae", BaseModelType.StableDiffusionXL, ModelType.VAE)
+    main = _model("sdxl", BaseModelType.StableDiffusionXL)
+
+    plan = _plan(
+        target,
+        [main],
+        device_class=CARD_16,
+        reservation=_shipped_untiled_decode,
+        capacity_bytes=3 * GIB,
+        vae_dtypes=_sd_dtypes(flagged={"sdxl-vae"}),
+    )
+
+    assert not plan.supported and plan.cases == [] and plan.shared_with == []
+    assert "neither fits the memory free on the GPU now" in (plan.reason or "")
+    assert "default VAE" not in (plan.reason or "")
+
+
+@pytest.mark.parametrize("flagged, target_half, main_half", [("sdxl-vae", "bf16", "fp16"), ("sdxl", "fp16", "bf16")])
+def test_an_unsupported_vae_plan_names_the_fp32_size_and_the_other_vae_and_its_way_out_works(
+    flagged: str, target_half: str, main_half: str
+) -> None:
+    """A card where an fp16 and a bf16 decode cost the same and an fp32 one fits no size: the standalone VAE's half
+    decode would fit, but the only main model decodes with its own VAE in the other half precision. Making the VAE that
+    model's default VAE, as the reason says, measures it."""
+    target = _model("sdxl-vae", BaseModelType.StableDiffusionXL, ModelType.VAE)
+    main = _model("sdxl", BaseModelType.StableDiffusionXL)
+    dtypes = _sd_dtypes(flagged={flagged})
+
+    def reservation(estimator: str, height: int, width: int, dtype: str) -> int:
+        return (100_000 if dtype == "fp32" else 1000) * height * width
+
+    plan = _plan(target, [main], reservation=reservation, vae_dtypes=dtypes)
+
+    assert not plan.supported
+    assert f"decodes in {target_half} or fp32. fp32 does not fit" in (plan.reason or "")
+    assert f"SDXL, through which it would be measured, decodes in {main_half} with another VAE" in plan.reason
+    assert "set SDXL-VAE as the default VAE of SDXL" in plan.reason
+
+    advised = _plan(target, [_with_default_vae(main, "sdxl-vae")], reservation=reservation, vae_dtypes=dtypes)
+
+    assert advised.supported and {case.line for case in advised.cases} == {f"decode_{target_half}"}
+
+
 def test_a_standalone_vae_is_calibrated_through_a_compatible_main_model() -> None:
     flux_vae = _model("ae", BaseModelType.Flux, ModelType.VAE)
     z_image = _model("z-image", BaseModelType.ZImage)

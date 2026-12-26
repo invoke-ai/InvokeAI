@@ -855,12 +855,32 @@ def build_plan(
         )
 
     measured = list(dict.fromkeys(case.line for case in cases))
+    wanted_dtypes = decode_dtypes(target, precision, vae_dtypes, models)
+    if not any(f"decode_{dtype}" in measured for dtype in wanted_dtypes):
+        # Only an SD VAE measured through another VAE gets here, and no run would move an estimate of it: its fp32 decode
+        # fits no size, and the main model's VAE runs another half precision than it does.
+        half = wanted_dtypes[0]
+        through = f"{main.name}, through which it would be measured, decodes in {measured[0].removeprefix('decode_')} with another VAE"
+        if half == "fp32":
+            reason = (
+                f"{target.name} decodes in fp32 only, which does not fit the memory free on the GPU now, and {through}."
+            )
+        elif case_sides(partial(_square, reservation, lines.estimator, half), budget, working_memory_floor_bytes):
+            reason = (
+                f"{target.name} decodes in {half} or fp32. fp32 does not fit the memory free on the GPU now, and "
+                f"{through}. To measure its {half} decode, set {target.name} as the default VAE of {main.name}."
+            )
+        else:
+            reason = (
+                f"{target.name} decodes in {half} or fp32, and neither fits the memory free on the GPU now. {through}."
+            )
+        return _unsupported(target, reason, device_class, estimators)
     # What the target decodes in, which the cases miss where they measure through another VAE's dtype (a standalone SD
     # VAE), or where no size of a dtype fits the card.
     uncovered = [
         f"decode_{dtype}: {target.name} decodes in {dtype}, and this calibration does not measure it "
         f"({', '.join(measured)}: measured" + (f" through {main.name}" if main is not target else "") + ")"
-        for dtype in decode_dtypes(target, precision, vae_dtypes, models)
+        for dtype in wanted_dtypes
         if f"decode_{dtype}" not in measured
     ]
     return WorkingMemoryCalibrationPlan(
