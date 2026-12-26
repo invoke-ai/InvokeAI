@@ -1,8 +1,10 @@
 """`esrgan` with precise image storage: a tiny real RRDBNet (random weights) through the real RealESRGAN code on CPU.
 
-Only the model download is replaced; the network, padding, tiling and rounding are the shipped code."""
+Only the model download and cache are replaced; the network, checkpoint load, padding, tiling and rounding are the
+shipped code."""
 
 from contextlib import contextmanager
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -13,6 +15,7 @@ from PIL import Image
 
 from invokeai.app.invocations import upscale
 from invokeai.app.invocations.upscale import ESRGANInvocation
+from invokeai.app.services.config.config_default import InvokeAIAppConfig
 from invokeai.backend.image_util.basicsr.rrdbnet_arch import RRDBNet
 from invokeai.backend.image_util.raster.descriptor import RasterChannels
 from invokeai.backend.image_util.realesrgan.realesrgan import RealESRGAN
@@ -30,21 +33,30 @@ def _tiny_net(**_kwargs) -> RRDBNet:
 
 
 @pytest.fixture
-def esrgan(precise_world, monkeypatch):
+def esrgan(precise_world, monkeypatch, tmp_path):
     """Runs the node on an image; `inputs` collects what reached the network (the padded NCHW tensors)."""
     monkeypatch.setattr(upscale, "RRDBNet", _tiny_net)
-    monkeypatch.setattr(
-        "invokeai.backend.image_util.realesrgan.realesrgan.TorchDevice.choose_torch_device",
-        staticmethod(lambda: torch.device("cpu")),
-    )
     state = {"params": _tiny_net().state_dict()}
+    checkpoint = tmp_path / "weights.pth"
 
-    @contextmanager
-    def loaded(**_kwargs):
-        yield state
+    def download_and_cache_model(source):
+        torch.save(state, checkpoint)
+        return checkpoint
+
+    def load_local_model(path: Path, loader, **_kwargs):
+        model = loader(path)
+
+        @contextmanager
+        def model_on_device():
+            yield None, model
+
+        return SimpleNamespace(model_on_device=model_on_device, compute_device=torch.device("cpu"))
 
     context = precise_world.context
-    context.models = SimpleNamespace(load_remote_model=loaded)
+    context.models = SimpleNamespace(
+        download_and_cache_model=download_and_cache_model, load_local_model=load_local_model
+    )
+    context.config = SimpleNamespace(get=lambda: InvokeAIAppConfig(use_memory_db=True))
     context.logger = MagicMock()
     inputs: list[torch.Tensor] = []
     real_forward = RRDBNet.forward
@@ -74,7 +86,7 @@ def _rgb8(height: int = 12, width: int = 17, seed: int = 3) -> np.ndarray:
 def _legacy_upscale(rgb8: np.ndarray, tile_size: int) -> np.ndarray:
     """What the node produced before this change: the vendored `upscale` on the BGR uint8 image (an independent call
     of the unchanged legacy function)."""
-    scaler = RealESRGAN(scale=SCALE, loadnet={"params": _tiny_net().state_dict()}, model=_tiny_net(), tile=tile_size)
+    scaler = RealESRGAN(model=_tiny_net().eval(), device=torch.device("cpu"), tile=tile_size)
     bgr = np.ascontiguousarray(rgb8[:, :, ::-1])
     return np.asarray(Image.fromarray(scaler.upscale(bgr)[:, :, ::-1]).convert("RGBA"))
 

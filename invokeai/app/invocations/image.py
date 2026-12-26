@@ -282,8 +282,8 @@ class ImagePasteInvocation(BaseInvocation, WithMetadata, WithBoard):
     crop: bool = InputField(default=False, description="Crop to base image dimensions")
 
     def _invoke_precise(self, context: InvocationContext) -> ImageOutput:
-        """The legacy composite in float: the image, scaled per channel (alpha included) by the inverted mask, is placed
-        on a transparent layer and alpha-composited over the base."""
+        """The legacy composite in float: the image, its alpha scaled by the inverted mask, is alpha-composited over the
+        base."""
         base_dto = context.images.get_dto(self.base_image.image_name)
         image_dto = context.images.get_dto(self.image.image_name)
         min_x, min_y = min(0, self.x), min(0, self.y)

@@ -497,9 +497,9 @@ def test_no_decoder_output_tensor_outlives_the_model_block(precise_world, monkey
 
     monkeypatch.setattr(l2i_module, "save_decoded_image", spy_save)
     monkeypatch.setattr(
-        l2i_module.TorchDevice,
-        "empty_cache",
-        staticmethod(lambda: alive.__setitem__("empty_cache", [ref() is not None for ref in tracked])),
+        l2i_module.MemoryManager,
+        "reclaim_unused_memory",
+        staticmethod(lambda **_: alive.__setitem__("empty_cache", [ref() is not None for ref in tracked])),
     )
     precise_world.configuration.precise_image_storage = precise
 

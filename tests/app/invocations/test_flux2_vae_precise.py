@@ -94,9 +94,15 @@ def _run_decode(precise_world, vae: AutoencoderKLFlux2, latents: torch.Tensor) -
 
 
 def _legacy(decoded: torch.Tensor) -> Image.Image:
-    """The pre-change quantizer: `decoded / 2 + 0.5` clamped to [0, 1] in the decode dtype, `* 255`, `.byte()`."""
-    chw = (decoded[0] / 2 + 0.5).clamp(0, 1)
-    return Image.fromarray((chw.permute(1, 2, 0) * 255).byte().numpy())
+    """The node's 8-bit quantizer without precise storage: widened to float32, `/ 2 + 0.5` clamped to [0, 1], `* 255`,
+    rounded to the nearest level."""
+    chw = (decoded[0].float() / 2 + 0.5).clamp(0, 1)
+    return Image.fromarray((chw.permute(1, 2, 0) * 255).round().byte().numpy())
+
+
+def _truncated(decoded: torch.Tensor) -> np.ndarray:
+    chw = (decoded[0].float() / 2 + 0.5).clamp(0, 1)
+    return (chw.permute(1, 2, 0) * 255).byte().numpy()
 
 
 def _png_of(precise_world, image: Image.Image) -> bytes:
@@ -113,7 +119,7 @@ def _png_of(precise_world, image: Image.Image) -> bytes:
 
 
 @pytest.mark.parametrize("overshoot", [1.0, 8.0])
-def test_decode_with_precise_storage_disabled_saves_the_truncating_legacy_png(
+def test_decode_with_precise_storage_disabled_saves_the_rounded_8_bit_png(
     flux2_vae, precise_world, monkeypatch, overshoot
 ) -> None:
     vae = flux2_vae(overshoot)
@@ -125,15 +131,16 @@ def test_decode_with_precise_storage_disabled_saves_the_truncating_legacy_png(
     name = _run_decode(precise_world, vae, _latents())
 
     legacy = _legacy(spy.outputs[0])
-    # Truncation, not rounding: a rounding quantizer would differ from `.byte()` somewhere in a random image.
-    unit = (spy.outputs[0][0] / 2 + 0.5).clamp(0, 1).permute(1, 2, 0) * 255
-    assert (np.asarray(legacy) != unit.round().byte().numpy()).any()
+    # Rounding, not truncation: the two differ somewhere in a random image.
+    assert (np.asarray(legacy) != _truncated(spy.outputs[0])).any()
     assert calls == []
     assert precise_world.stored_bytes(name) == _png_of(precise_world, legacy)
     assert precise_world.images.get_raster(name).dtype == np.uint8
 
 
-def test_precise_decode_keeps_the_unclamped_output_and_the_gallery_png_stays_legacy(flux2_vae, precise_world) -> None:
+def test_precise_decode_keeps_the_unclamped_output_and_the_gallery_png_matches_the_8_bit_save(
+    flux2_vae, precise_world
+) -> None:
     vae = flux2_vae(overshoot=8.0)
     spy = _DecodeSpy(vae)
 
@@ -152,7 +159,7 @@ def test_precise_decode_keeps_the_unclamped_output_and_the_gallery_png_stays_leg
 
 
 @pytest.mark.parametrize("precise", [False, True])
-def test_a_bf16_decode_keeps_the_legacy_png_and_widens_the_raster(flux2_vae, precise_world, precise: bool) -> None:
+def test_a_bf16_decode_keeps_the_8_bit_png_and_widens_the_raster(flux2_vae, precise_world, precise: bool) -> None:
     vae = flux2_vae(overshoot=4.0)
     spy = _DecodeSpy(vae, torch.bfloat16)
     precise_world.configuration.precise_image_storage = precise
@@ -162,11 +169,7 @@ def test_a_bf16_decode_keeps_the_legacy_png_and_widens_the_raster(flux2_vae, pre
     decoded = spy.outputs[0]
     assert decoded.dtype == torch.bfloat16
     legacy = _legacy(decoded)
-    # The legacy quantizer runs in bf16. Deriving the PNG from the float32 unit tensor would differ, so this pins it.
-    from_float32_unit = Image.fromarray(
-        (((decoded[0].float() + 1.0) / 2).clamp(0, 1).permute(1, 2, 0) * 255).byte().numpy()
-    )
-    assert np.asarray(legacy).tolist() != np.asarray(from_float32_unit).tolist()
+    assert (np.asarray(legacy) != _truncated(decoded)).any()
     assert precise_world.stored_bytes(name) == _png_of(precise_world, legacy)
     if not precise:
         assert precise_world.images.get_raster(name).dtype == np.uint8

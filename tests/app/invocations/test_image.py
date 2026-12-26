@@ -273,6 +273,7 @@ def _invoke_image_paste(
     if mask is not None:
         images["mask"] = mask
     context = MagicMock()
+    context.images.has_precise_asset.return_value = False
     context.images.get_pil.side_effect = lambda image_name, mode=None: images[image_name].convert(mode)
     context.images.save.side_effect = lambda image: SimpleNamespace(
         image_name="out", width=image.width, height=image.height

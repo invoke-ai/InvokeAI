@@ -130,12 +130,15 @@ def test_paste_blend_in_place_writes_the_destination_and_matches_the_copying_for
     np.testing.assert_array_equal(destination, expected)
 
 
-def test_composite_layer_matches_pasting_a_scaled_layer_then_alpha_compositing() -> None:
+def test_composite_layer_scales_only_the_layer_alpha_by_the_coverage() -> None:
     base = np.random.default_rng(10).random((9, 11, 4), dtype=np.float32)
     layer = np.random.default_rng(11).random((4, 5, 4), dtype=np.float32)
     coverage = np.random.default_rng(12).random((4, 5), dtype=np.float32)
     # Row blocks of one row, so the blocking is exercised on a small image.
-    expected = alpha_composite(base, paste_blend(np.zeros_like(base), layer, 2, 3, coverage))
+    scaled = layer.copy()
+    scaled[:, :, 3] *= coverage
+    expected = alpha_composite(base, paste_blend(np.zeros_like(base), scaled, 2, 3))
+    untouched = layer.copy()
 
     canvas = base.copy()
     with pytest.MonkeyPatch.context() as patch:
@@ -143,6 +146,7 @@ def test_composite_layer_matches_pasting_a_scaled_layer_then_alpha_compositing()
         composite_layer(canvas, layer, 2, 3, coverage)
 
     np.testing.assert_allclose(canvas, expected, atol=1e-6)
+    np.testing.assert_array_equal(layer, untouched)  # the caller's layer is not scaled in place
 
 
 def test_a_sub_visible_top_alpha_keeps_the_base_including_its_hidden_color() -> None:

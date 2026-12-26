@@ -116,10 +116,10 @@ def alpha_composite(base: np.ndarray, top: np.ndarray, out: np.ndarray | None = 
 def composite_layer(
     canvas: np.ndarray, layer: np.ndarray, left: int, top: int, coverage: np.ndarray | None = None
 ) -> None:
-    """Alpha-composites `layer`, scaled per channel (alpha included) by `coverage`, over `canvas` at (left, top), in
-    place and only over the region the layer covers. Both are straight-alpha RGBA.
+    """Alpha-composites `layer`, its alpha scaled by `coverage`, over `canvas` at (left, top), in place and only over
+    the region the layer covers. Both are straight-alpha RGBA.
 
-    This is a layer pasted with a mask onto a transparent image and then alpha-composited, without building the
+    This is what Paste Image does (the mask scales the pasted image's alpha, not its color), without building the
     full-size layer.
     """
     x0, y0, x1, y1 = _clip_to(canvas.shape, layer.shape, left, top)
@@ -130,6 +130,7 @@ def composite_layer(
         stop = min(start + rows, y1)
         block = layer[start - top : stop - top, x0 - left : x1 - left]
         if coverage is not None:
-            block = block * coverage[start - top : stop - top, x0 - left : x1 - left, np.newaxis]
+            block = block.copy()
+            block[:, :, 3] *= coverage[start - top : stop - top, x0 - left : x1 - left]
         view = canvas[start:stop, x0:x1]
         alpha_composite(view, block, out=view)

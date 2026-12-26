@@ -85,6 +85,7 @@ def test_pid_releases_only_the_finished_caption_encoder_before_decode(
     context.tensors.load.return_value = torch.zeros(1, 16, 4, 4)
     context.config.get.return_value.pid_memory_optimization = True
     context.images.save.return_value = SimpleNamespace(image_name="decoded", width=4, height=4)
+    context.images.precise_storage_enabled = False
     invocation = sd3_pid_decode.SD3PiDDecodeInvocation.model_construct(
         prompt="a moon",
         latents=SimpleNamespace(latents_name="latents"),
@@ -114,6 +115,7 @@ def test_pid_releases_only_the_finished_caption_encoder_before_decode(
 def test_pid_drops_the_previous_vae_before_loading_gemma(flux_shaped_vae, upscale: bool) -> None:
     context = MagicMock()
     context.models.get_config.return_value.base = BaseModelType.Flux if upscale else BaseModelType.Flux2
+    context.images.has_precise_asset.return_value = False
     context.images.get_pil.return_value = Image.new("RGB", (64, 64))
     context.tensors.load.return_value = torch.zeros(1, 32, 4, 4)
     references = []

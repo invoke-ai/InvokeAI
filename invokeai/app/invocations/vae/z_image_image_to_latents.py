@@ -16,7 +16,7 @@ from invokeai.app.invocations.primitives import LatentsOutput
 from invokeai.app.invocations.vae.precise_io import load_image_as_grid_tensor
 from invokeai.app.services.shared.invocation_context import InvocationContext
 from invokeai.backend.model_manager.load.load_base import LoadedModel
-from invokeai.backend.util.devices import TorchDevice
+from invokeai.backend.model_manager.load.model_cache.memory_manager import MemoryManager
 from invokeai.backend.util.oom import is_oom_error
 from invokeai.backend.util.vae_tiling_scope import MIN_TILE_SAMPLE_SIZE, scoped_vae_tiling
 from invokeai.backend.util.vae_working_memory import estimate_vae_working_memory_flux, vae_compute_dtype
@@ -136,7 +136,7 @@ class ZImageImageToLatentsInvocation(BaseInvocation, WithMetadata, WithBoard):
                 "spread over the latent rather than confined to the seams."
             )
             e.__traceback__ = None
-            TorchDevice.empty_cache()
+            MemoryManager.reclaim_unused_memory(collect_cycles=False)
             return cls.vae_encode(vae_info=vae_info, image_tensor=image_tensor, tiled=True, tile_size=0)
 
     @torch.no_grad()

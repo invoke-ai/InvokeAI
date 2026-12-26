@@ -62,6 +62,11 @@ def _assert_matches_pil(world, precise_name: str, legacy_name: str, tolerance: f
     assert np.abs(result - expected).max() <= tolerance
 
 
+def _premultiplied(rgba: np.ndarray) -> np.ndarray:
+    """RGBA in 0-255 units with the color scaled by its alpha."""
+    return np.concatenate([rgba[:, :, :3] * rgba[:, :, 3:] / 255, rgba[:, :, 3:]], axis=2)
+
+
 def _mask_png(world, coverage_u8: np.ndarray) -> str:
     return world.store_png(coverage_u8[:, :, np.newaxis], "L")
 
@@ -95,8 +100,13 @@ def test_paste_matches_pillow_for_every_mask_offset_and_crop(precise_world) -> N
                         ),
                     )
                     assert precise_world.images.has_precise_asset(precise)
-                    # Two Pillow roundings stack here (the masked paste, then the fixed-point alpha composite).
-                    _assert_matches_pil(precise_world, precise, legacy, tolerance=2.0)
+                    # Two Pillow roundings stack here (the masked alpha, then the fixed-point alpha composite). Color
+                    # is compared as it shows, weighted by alpha: at a low alpha a one-level alpha rounding moves
+                    # the straight color by several levels.
+                    expected = _premultiplied(_in_8bit_steps(precise_world, legacy))
+                    result = _premultiplied(np.clip(_in_8bit_steps(precise_world, precise), 0, 255))
+                    assert result.shape == expected.shape
+                    assert np.abs(result - expected).max() <= 2.0
 
 
 def test_paste_scales_the_pasted_image_by_the_inverted_mask_then_composites(precise_world) -> None:
@@ -119,14 +129,13 @@ def test_paste_scales_the_pasted_image_by_the_inverted_mask_then_composites(prec
         ),
     )
 
-    # The layer is the image times the coverage (alpha too), composited straight over the opaque base.
-    coverage = np.array([1.0, 0.8, 0.0])
-    layer_alpha = coverage
+    # The coverage scales the layer's alpha only; its color is composited unscaled over the opaque base.
+    layer_alpha = np.array([1.0, 0.8, 0.0])
     expected_alpha = layer_alpha + 1.0 * (1 - layer_alpha)
     for column in range(3):
         a = layer_alpha[column]
         for channel in range(3):
-            layer_color = image[0, column, channel] * coverage[column]
+            layer_color = image[0, column, channel]
             expected = (layer_color * a + base[0, column, channel] * 1.0 * (1 - a)) / expected_alpha[column]
             assert out[0, column, channel] == pytest.approx(expected, abs=1e-6)
     np.testing.assert_allclose(out[0, :, 3], expected_alpha, atol=1e-6)
@@ -539,8 +548,10 @@ def _legacy_paste(base: Image.Image, image: Image.Image, mask: Image.Image, x: i
     size = (max(base.width, image.width + x) - min_x, max(base.height, image.height + y) - min_y)
     canvas = Image.new("RGBA", size, (0, 0, 0, 0))
     canvas.paste(base, (abs(min_x), abs(min_y)))
+    image = image.copy()
+    image.putalpha(ImageChops.multiply(image.getchannel("A"), mask))
     layer = Image.new("RGBA", size)
-    layer.paste(image, (max(0, x), max(0, y)), mask=mask)
+    layer.paste(image, (max(0, x), max(0, y)))
     return Image.alpha_composite(canvas, layer)
 
 
