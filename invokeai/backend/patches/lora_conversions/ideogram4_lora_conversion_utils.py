@@ -12,6 +12,7 @@ row-wise concatenation of the three, and so is the product -- and it keeps the p
 the sidecar of every quantized build applies in activation space instead of materializing a 13824 x 4608 delta.
 """
 
+from collections.abc import Mapping
 from typing import Dict
 
 import torch
@@ -25,21 +26,35 @@ from invokeai.backend.patches.lora_conversions.ideogram4_lora_constants import (
     ideogram4_lora_refusal,
     strip_ideogram4_prefix,
 )
+from invokeai.backend.patches.lora_conversions.peft_adapter_utils import peft_scale
 from invokeai.backend.patches.model_patch_raw import ModelPatchRaw
 
 _SPLIT_PROJECTIONS = ("to_q", "to_k", "to_v")
 
 
-def lora_model_from_ideogram4_state_dict(state_dict: Dict[str, torch.Tensor]) -> ModelPatchRaw:
-    """Convert an Ideogram 4 LoRA state dict into a ``ModelPatchRaw`` over the vendored transformer's modules."""
+def lora_model_from_ideogram4_state_dict(
+    state_dict: Dict[str, torch.Tensor], metadata: Mapping[str, str] | None = None
+) -> ModelPatchRaw:
+    """Convert an Ideogram 4 LoRA state dict into a ``ModelPatchRaw`` over the vendored transformer's modules.
+
+    ``metadata`` is the file's safetensors header. A layer's ``alpha`` tensor sets its scale. A low-rank layer without
+    one takes the scale PEFT gives it where the header holds diffusers' PEFT config (``peft_scale``),
+    and 1 otherwise (its alpha is its rank).
+    """
     # The probe refuses these at install; this covers a state dict that reaches the conversion another way.
     refusal = ideogram4_lora_refusal(state_dict)
     if refusal is not None:
         raise ValueError(f"Ideogram 4 LoRA cannot be applied: {refusal}")
 
+    scale = peft_scale(metadata, family="Ideogram 4")
+
     grouped: dict[str, dict[str, torch.Tensor]] = {}
     for layer_path, values in group_ideogram4_lora_layers(state_dict).items():
-        grouped[strip_ideogram4_prefix(layer_path)] = _normalize_lora_param_names(values)
+        values = _normalize_lora_param_names(values)
+        if scale is not None and "alpha" not in values and "lora_down.weight" in values:
+            # The layer classes scale by alpha / rank; the fused qkv below reads the same entry.
+            values = {**values, "alpha": torch.tensor(scale * values["lora_down.weight"].shape[0])}
+        grouped[strip_ideogram4_prefix(layer_path)] = values
 
     layers: dict[str, BaseLayerPatch] = {}
     split_attention: dict[str, dict[str, dict[str, torch.Tensor]]] = {}

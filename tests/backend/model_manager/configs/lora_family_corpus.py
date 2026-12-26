@@ -739,6 +739,14 @@ def _built_cases() -> list[Case]:
             refused(B.Ideogram4, "text_encoders"),
         ),
         Case(
+            "ideogram4-header-with-per-module-alpha",
+            _keys("ideogram4_lora_diffusers_format"),
+            refused(B.Ideogram4, "This Ideogram 4 LoRA sets its rank or alpha per module"),
+            {
+                "lora_adapter_metadata": '{"transformer.r": 4, "transformer.alpha_pattern": {"layers.0.attention.to_q": 2}}'
+            },
+        ),
+        Case(
             "ideogram4-checkpoint",
             {
                 "layers.0.attention.qkv.weight": [13824, 4608],

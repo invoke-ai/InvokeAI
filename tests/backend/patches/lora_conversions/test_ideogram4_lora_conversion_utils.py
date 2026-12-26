@@ -7,12 +7,19 @@ real work -- its split q/k/v are fused into the vendored `attention.qkv` -- so t
 and against diffusers' own converter in the other direction.
 """
 
+import json
 import re
+from pathlib import Path
+from unittest.mock import MagicMock
 
 import pytest
 import torch
+from safetensors.torch import save_file
 
 from invokeai.backend.ideogram4.modeling_ideogram4 import Ideogram4Config, Ideogram4Transformer
+from invokeai.backend.model_manager.configs.factory import ModelConfigFactory
+from invokeai.backend.model_manager.configs.lora import LoRA_LyCORIS_Ideogram4_Config
+from invokeai.backend.model_manager.load.model_loaders.lora import LoRALoader
 from invokeai.backend.patches.layers.lokr_layer import LoKRLayer
 from invokeai.backend.patches.layers.lora_layer import LoRALayer
 from invokeai.backend.patches.lora_conversions.ideogram4_lora_constants import (
@@ -213,3 +220,106 @@ def test_a_kohya_flattened_file_converts_like_the_same_layers_under_their_dotted
     for key in from_dotted.layers:
         module = key.removeprefix(IDEOGRAM4_LORA_TRANSFORMER_PREFIX)
         torch.testing.assert_close(_delta(from_flattened, module), _delta(from_dotted, module), msg=key)
+
+
+_RANK, _HIDDEN = 4, 48
+
+
+def _diffusers_toy(*, with_alpha_tensor: bool = False) -> dict[str, torch.Tensor]:
+    """A diffusers-format layer pair on `attention.to_q` and `to_v` (fused into `qkv`) and on `feed_forward.w1`."""
+    generator = torch.Generator().manual_seed(7)
+    state_dict: dict[str, torch.Tensor] = {}
+    for module in ("attention.to_q", "attention.to_v", "feed_forward.w1"):
+        state_dict[f"transformer.layers.0.{module}.lora_A.weight"] = torch.randn(_RANK, _HIDDEN, generator=generator)
+        state_dict[f"transformer.layers.0.{module}.lora_B.weight"] = torch.randn(_HIDDEN, _RANK, generator=generator)
+        if with_alpha_tensor:
+            state_dict[f"transformer.layers.0.{module}.alpha"] = torch.tensor(2.0)
+    return state_dict
+
+
+def _header(**fields) -> dict[str, str]:
+    return {"lora_adapter_metadata": json.dumps({f"transformer.{name}": value for name, value in fields.items()})}
+
+
+def _expected_delta(state_dict: dict[str, torch.Tensor], module: str, scale: float) -> torch.Tensor:
+    up = state_dict[f"transformer.layers.0.{module}.lora_B.weight"]
+    down = state_dict[f"transformer.layers.0.{module}.lora_A.weight"]
+    return scale * (up @ down)
+
+
+def _assert_scaled(patch, state_dict: dict[str, torch.Tensor], scale: float) -> None:
+    """The plain layer and each projection of the fused `qkv` carry `scale`; the untrained `to_k` rows stay zero."""
+    torch.testing.assert_close(
+        _delta(patch, "layers.0.feed_forward.w1"), _expected_delta(state_dict, "feed_forward.w1", scale)
+    )
+    q_rows, k_rows, v_rows = _delta(patch, "layers.0.attention.qkv").split(_HIDDEN)
+    torch.testing.assert_close(q_rows, _expected_delta(state_dict, "attention.to_q", scale))
+    torch.testing.assert_close(v_rows, _expected_delta(state_dict, "attention.to_v", scale))
+    assert not k_rows.any()
+
+
+@pytest.mark.parametrize(
+    ("metadata", "scale"),
+    [
+        # What diffusers applies: lora_alpha / r = 8 / 4, not the 1.0 a header-blind conversion gives.
+        (_header(r=_RANK, lora_alpha=8), 2.0),
+        # No header: the layer's alpha is its rank, as before.
+        (None, 1.0),
+    ],
+    ids=["header-alpha-twice-rank", "no-header"],
+)
+def test_a_diffusers_header_scales_plain_and_fused_layers(metadata, scale: float) -> None:
+    state_dict = _diffusers_toy()
+
+    _assert_scaled(lora_model_from_ideogram4_state_dict(state_dict, metadata=metadata), state_dict, scale)
+
+
+def test_a_layers_own_alpha_wins_over_the_header() -> None:
+    state_dict = _diffusers_toy(with_alpha_tensor=True)
+
+    patch = lora_model_from_ideogram4_state_dict(state_dict, metadata=_header(r=_RANK, lora_alpha=16))
+
+    _assert_scaled(patch, state_dict, 2.0 / _RANK)
+
+
+def test_a_header_whose_scale_cannot_be_applied_is_refused_when_the_lora_is_applied() -> None:
+    """Identification refuses such a header, but a LoRA installed before it did still reaches the conversion."""
+    with pytest.raises(ValueError, match="This Ideogram 4 LoRA sets its rank or alpha per module"):
+        lora_model_from_ideogram4_state_dict(
+            _diffusers_toy(), metadata=_header(r=_RANK, alpha_pattern={"layers.0.attention.to_q": 2})
+        )
+
+
+def test_a_diffusers_file_installs_and_loads_as_an_ideogram4_lora_scaled_by_its_header(tmp_path: Path) -> None:
+    """Through identification and the LoRA loader, as an install and a generation reach a file: a released-shape
+    diffusers LoRA with `lora_alpha` twice its rank is an Ideogram 4 one, and the loader hands the converter the header."""
+    rank, wide = 4, 12288
+    generator = torch.Generator().manual_seed(3)
+    tensors = {
+        f"transformer.layers.0.{module}.lora_{ab}.weight": torch.randn(*shape, generator=generator)
+        for module, (out, in_) in {
+            "attention.to_q": (4608, 4608),
+            "attention.to_v": (4608, 4608),
+            "feed_forward.w1": (wide, 4608),
+        }.items()
+        for ab, shape in (("A", (rank, in_)), ("B", (out, rank)))
+    }
+    path = tmp_path / "ideogram4_lora.safetensors"
+    save_file(tensors, path, metadata=_header(r=rank, lora_alpha=2 * rank))
+
+    config = ModelConfigFactory.from_model_on_disk(path, allow_unknown=False).config
+    assert isinstance(config, LoRA_LyCORIS_Ideogram4_Config)
+    patch = LoRALoader(
+        app_config=MagicMock(models_path=tmp_path), logger=MagicMock(), ram_cache=MagicMock()
+    )._load_model(config)
+
+    assert patch.layers[f"{IDEOGRAM4_LORA_TRANSFORMER_PREFIX}layers.0.feed_forward.w1"].scale() == 2.0
+    # The fused layer bakes each projection's scale into its block of `up`, which is block diagonal. The loader casts
+    # to the device's dtype, float16 on CUDA and MPS.
+    fused = patch.layers[f"{IDEOGRAM4_LORA_TRANSFORMER_PREFIX}layers.0.attention.qkv"]
+    torch.testing.assert_close(
+        fused.up[:4608, :rank], 2.0 * tensors["transformer.layers.0.attention.to_q.lora_B.weight"], check_dtype=False
+    )
+    torch.testing.assert_close(
+        fused.up[9216:, rank:], 2.0 * tensors["transformer.layers.0.attention.to_v.lora_B.weight"], check_dtype=False
+    )

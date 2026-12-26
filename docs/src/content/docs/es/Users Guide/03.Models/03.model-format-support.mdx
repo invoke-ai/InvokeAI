@@ -262,7 +262,7 @@ modelos iniciales, no necesita nombre. TAEF2, TAEQI2.1 y TAEW2.2 se reconocen so
 | LTX-2, MiniMax H3, MiniMax-H3-Image | ✓ (low-rank simple; LoKR, LoHA y DoRA se rechazan) | ✗ | |
 | ERNIE-Image | ✓ (ai-toolkit/ComfyUI, diffusers/PEFT; también LoKR y LoHA; DoRA se rechaza) | ✗ | |
 | SD 3 / 3.5 | ✓ (diffusers, PEFT, SimpleTuner LyCORIS, kohya; también CLIP-L/G; DoRA se rechaza; en modelos principales Diffusers, safetensors nativos y GGUF) | ✗ | |
-| Ideogram 4 | ✓ (archivos de ai-toolkit/ComfyUI, kohya y diffusers y carpetas Diffusers, también LoKR; DoRA se rechaza, LoHA no se reconoce) | ✗ | |
+| Ideogram 4 | ✓ (archivos de ai-toolkit/ComfyUI, kohya y diffusers y carpetas Diffusers, también LoKR; DoRA se rechaza, LoHA no se reconoce; se aplica la escala de la cabecera de un archivo de diffusers, y se rechazan las cabeceras con `rank_pattern`/`alpha_pattern`, un `peft_type` que no sea LoRA o JSON mal formado) | ✗ | |
 | MOSS-Image | ✓ (archivos de diffusers/PEFT, ComfyUI/ai-toolkit y kohya y carpetas Diffusers; también LyCORIS LoKr y LoHa y DoRA, como se indica en la página de la familia) | ✗ | |
 | CogView4 | ✗ | ✗ | |
 

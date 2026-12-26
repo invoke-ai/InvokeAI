@@ -120,6 +120,8 @@ DoRA files, and files with layers that match no Ideogram 4
 transformer module, are refused when you install them; LoHA files are not recognized. Add them in the **Guidance**
 section like any other concept.
 
+A diffusers file's layers without a per-layer `.alpha` take the scale PEFT gives them from the PEFT settings in the file's header: `lora_alpha` divided by the rank, or by the rank's square root with rsLoRA. A file whose header sets the rank or alpha per layer (`rank_pattern`, `alpha_pattern`), describes an adapter other than a LoRA (`peft_type`) or is not valid JSON is refused when you install it.
+
 - **Both branches.** Every published Ideogram 4 LoRA is one set of weights trained on the conditional model. Invoke
   applies it to the unconditional branch as well, the way ai-toolkit samples: applied to the conditional branch alone,
   guidance amplifies the LoRA's effect, and style LoRAs come out oversaturated. In a workflow, connect the LoRA loader
