@@ -12,7 +12,8 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from PIL import Image
+import torch
+from PIL import Image, ImageChops
 
 from invokeai.app.invocations.primitives import ImageOutput
 from invokeai.app.services.config.config_default import InvokeAIAppConfig
@@ -24,15 +25,18 @@ from invokeai.app.services.external_generation.external_generation_common import
 )
 from invokeai.app.services.external_generation.external_generation_default import ExternalGenerationService
 from invokeai.app.services.image_files.image_files_disk import DiskImageFileStorage
+from invokeai.app.services.image_records.image_records_common import ImageCategory, ResourceOrigin
 from invokeai.app.services.invoker import Invoker
 from invokeai.app.services.model_records.model_records_sql import ModelRecordServiceSQL
 from invokeai.app.services.names.names_default import SimpleNameService
+from invokeai.app.services.object_serializer.object_serializer_disk import ObjectSerializerDisk
 from invokeai.app.services.session_queue.session_queue_common import SessionQueueItem
 from invokeai.app.services.shared.database.database import Database
 from invokeai.app.services.shared.graph import EdgeConnection, Graph, GraphExecutionState
 from invokeai.app.services.shared.invocation_context import InvocationContextData, build_invocation_context
 from invokeai.app.services.urls.urls_default import LocalUrlService
 from invokeai.backend.model_manager.configs.external_api import ExternalApiModelConfig, ExternalModelCapabilities
+from tests.fixtures.external_catalog import CATALOG
 
 FIXTURE_PATH = (
     Path(__file__).parents[3]
@@ -43,16 +47,16 @@ GRAPHS: dict[str, Any] = {
 }
 
 
-# The Canvas bbox is 640x512; GPT Image 1's size table answers its 5:4 frame with the 3:2 size 1536x1024.
+# The Canvas bbox is 640x512; GPT Image 2's size table answers its 5:4 frame with the 4:3 size 1280x960.
 BBOX = (640, 512)
-PROVIDER_SIZE = (1536, 1024)
+PROVIDER_SIZE = (1280, 960)
 
 
 def _sources(graph: Graph) -> dict[tuple[str, str], EdgeConnection]:
     return {(edge.destination.node_id, edge.destination.field): edge.source for edge in graph.edges}
 
 
-@pytest.mark.parametrize("mode", ["txt2img", "img2img"])
+@pytest.mark.parametrize("mode", ["txt2img", "img2img", "inpaint", "outpaint"])
 def test_hosted_canvas_graph_is_valid_for_the_backend(mode: str) -> None:
     graph = Graph.model_validate(GRAPHS[mode])
     graph.validate_self()
@@ -66,7 +70,8 @@ def test_hosted_canvas_graph_is_valid_for_the_backend(mode: str) -> None:
             assert not unknown, f"{raw['type']} has no field(s) {sorted(unknown)}"
 
     provider = graph.nodes["canvas_processing_output"]
-    assert provider.mode == mode
+    # Outpaint reaches the provider as an inpaint: the mask covers the transparent area.
+    assert provider.mode == ("inpaint" if mode == "outpaint" else mode)
     assert provider.num_images == 1
     assert provider.is_intermediate
     # The provider is asked for a size from its own table, so the backend has nothing to re-bucket.
@@ -84,9 +89,9 @@ def test_text_to_image_covers_then_center_crops_the_provider_image_to_the_bbox()
     assert (output.width, output.height) == BBOX
     cover = graph.nodes[sources[("canvas_output", "image")].node_id]
     assert cover.get_type() == "img_resize"
-    # 1536x1024 scaled by max(640/1536, 512/1024) = 0.5 covers the bbox; the 128 px overflow is split evenly.
-    assert (cover.width, cover.height) == (768, 512)
-    assert (output.x, output.y) == (64, 0)
+    # 1280x960 scaled by max(640/1280, 512/960) = 0.5333 covers the bbox at 683x512; the 43 px overflow is split.
+    assert (cover.width, cover.height) == (683, 512)
+    assert (output.x, output.y) == (21, 0)
     assert sources[(cover.id, "image")] == EdgeConnection(node_id="canvas_provider_image", field="item")
 
 
@@ -123,6 +128,51 @@ def test_canvas_output_retains_the_provider_output_metadata(mode: str) -> None:
     assert (provider_metadata.width, provider_metadata.height) == BBOX
 
 
+def _upstream(graph: Graph, node_id: str, field: str) -> list[str]:
+    """The node types along the chain that feeds `field` of `node_id`, nearest first, following each node's
+    `image` / `mask` input."""
+    sources = _sources(graph)
+    chain: list[str] = []
+    source = sources[(node_id, field)]
+    while True:
+        node = graph.nodes[source.node_id]
+        chain.append(node.get_type())
+        following = next((name for name in ("image", "mask") if (node.id, name) in sources), None)
+        if following is None:
+            return chain
+        source = sources[(node.id, following)]
+
+
+@pytest.mark.parametrize("mode", ["inpaint", "outpaint"])
+def test_the_provider_receives_the_keep_mask_and_its_metadata_reaches_the_final_blend(mode: str) -> None:
+    graph = Graph.model_validate(GRAPHS[mode])
+    sources = _sources(graph)
+
+    # The provider's output metadata is what the blended canvas image carries.
+    metadata_reader = graph.nodes[sources[("canvas_output", "metadata")].node_id]
+    assert metadata_reader.get_type() == "metadata_from_image"
+    assert sources[(metadata_reader.id, "image")] == EdgeConnection(node_id="canvas_provider_image", field="item")
+    assert graph.nodes["canvas_output"].get_type() == "invokeai_img_blend"
+
+    # The node takes Invoke's keep-mask (black regenerates): the canvas mask tensor (white = regenerate) is inverted
+    # once on its way, and nothing after the inversion flips it again.
+    mask_chain = _upstream(graph, "canvas_processing_output", "mask_image")
+    assert mask_chain[:3] == ["img_resize", "tensor_mask_to_image", "invert_tensor_mask"]
+    assert mask_chain.count("invert_tensor_mask") == 1
+    # The blend uses that same keep-mask to paste the provider result back.
+    assert sources[("expand_mask", "mask")] == sources[("canvas_resize_mask_to_request", "image")]
+    assert sources[("canvas_output", "mask")] == EdgeConnection(node_id="expand_mask", field="image")
+
+
+def test_outpaint_sends_the_infilled_image_as_the_init_image() -> None:
+    graph = Graph.model_validate(GRAPHS["outpaint"])
+
+    assert _upstream(graph, "canvas_processing_output", "init_image")[:2] == ["img_resize", "infill_lama"]
+    assert "infill_lama" not in _upstream(graph, "canvas_processing_output", "mask_image")
+    # The mask is built from the transparent area, not taken from the infill.
+    assert _upstream(graph, "canvas_processing_output", "mask_image")[-1] == "tomask"
+
+
 PROVIDER_COLORS = [(200, 30, 30), (30, 200, 30)]
 
 
@@ -150,20 +200,32 @@ class _FakeOpenAIProvider(ExternalProvider):
         )
 
 
-@pytest.mark.parametrize("num_images", [1, 2])
-def test_each_provider_image_reaches_the_canvas_at_bbox_size_with_its_own_metadata(
-    num_images: int, mock_invoker: Invoker, mock_sqlite_database: Database, tmp_path: Path
-) -> None:
+def _run_canvas_graph(
+    raw_graph: dict[str, Any],
+    mock_invoker: Invoker,
+    mock_sqlite_database: Database,
+    tmp_path: Path,
+    inputs: dict[str, Image.Image] | None = None,
+) -> tuple[GraphExecutionState, _FakeOpenAIProvider, list[str]]:
+    """Run a Canvas graph with real nodes and image storage and the fake provider. `inputs` are the images the graph
+    names."""
     services = mock_invoker.services
     services.image_files = DiskImageFileStorage(tmp_path / "images")
     services.names = SimpleNameService()
+    services.tensors = ObjectSerializerDisk[torch.Tensor](tmp_path / "tensors", safe_globals=[torch.Tensor])
     services.urls = LocalUrlService()
     provider = _FakeOpenAIProvider(services.configuration, logging.getLogger())
-    services.external_generation = ExternalGenerationService({"openai": provider}, logging.getLogger())
+    services.external_generation = ExternalGenerationService({"openai": provider}, logging.getLogger(), catalog=CATALOG)
     services.image_files.start(mock_invoker)
     services.images.start(mock_invoker)
+    text = json.dumps(raw_graph)
+    for name, image in (inputs or {}).items():
+        stored = services.images.create(
+            image=image, image_origin=ResourceOrigin.INTERNAL, image_category=ImageCategory.GENERAL
+        )
+        text = text.replace(f'"{name}"', f'"{stored.image_name}"')
+    raw_graph = json.loads(text)
 
-    raw_graph = GRAPHS["txt2img"]
     raw_model = raw_graph["nodes"]["canvas_processing_output"]["model"]
     store = ModelRecordServiceSQL(mock_sqlite_database, logging.getLogger())
     store.add_model(
@@ -177,9 +239,7 @@ def test_each_provider_image_reaches_the_canvas_at_bbox_size_with_its_own_metada
     )
     services.model_manager = SimpleNamespace(store=store)  # type: ignore[assignment]
 
-    raw_nodes = {**raw_graph["nodes"]}
-    raw_nodes["canvas_processing_output"] = {**raw_nodes["canvas_processing_output"], "num_images": num_images}
-    session = GraphExecutionState(graph=Graph.model_validate({**raw_graph, "nodes": raw_nodes}))
+    session = GraphExecutionState(graph=Graph.model_validate(raw_graph))
     queue_item = SessionQueueItem(
         item_id=1,
         batch_id="batch-1",
@@ -202,6 +262,21 @@ def test_each_provider_image_reaches_the_canvas_at_bbox_size_with_its_own_metada
         )
         session.complete(invocation.id, invocation.invoke(context))
         executed_sources.append(source_id)
+
+    return session, provider, executed_sources
+
+
+@pytest.mark.parametrize("num_images", [1, 2])
+def test_each_provider_image_reaches_the_canvas_at_bbox_size_with_its_own_metadata(
+    num_images: int, mock_invoker: Invoker, mock_sqlite_database: Database, tmp_path: Path
+) -> None:
+    raw_graph = GRAPHS["txt2img"]
+    raw_nodes = {**raw_graph["nodes"]}
+    raw_nodes["canvas_processing_output"] = {**raw_nodes["canvas_processing_output"], "num_images": num_images}
+    session, provider, executed_sources = _run_canvas_graph(
+        {**raw_graph, "nodes": raw_nodes}, mock_invoker, mock_sqlite_database, tmp_path
+    )
+    services = mock_invoker.services
 
     assert not session.has_error()
     assert [(request.width, request.height) for request in provider.requests] == [PROVIDER_SIZE]
@@ -231,3 +306,54 @@ def test_each_provider_image_reaches_the_canvas_at_bbox_size_with_its_own_metada
         assert metadata.root["external_provider_metadata"] == {"revised_prompt": "canvas"}
         output_seeds.append(metadata.root["external_seed"])
     assert sorted(output_seeds) == sorted(seeds_by_color.values())
+
+
+def test_inpaint_pastes_only_the_painted_area_of_the_provider_image_into_the_canvas(
+    mock_invoker: Invoker, mock_sqlite_database: Database, tmp_path: Path
+) -> None:
+    # A gradient, so that a shifted or resampled paste-back would show.
+    ramp = Image.linear_gradient("L")
+    original = Image.merge("RGB", (ramp.rotate(90).resize(BBOX), ramp.resize(BBOX), Image.new("L", BBOX, 180)))
+    # The Canvas mask: the painted (black) rectangle is regenerated.
+    mask = Image.new("L", BBOX, 255)
+    mask.paste(0, (200, 160, 440, 360))
+
+    # The fixture's model declares an option (`input_fidelity`) the bundled GPT Image 2 has not; the options play no
+    # part here.
+    raw_nodes = {**GRAPHS["inpaint"]["nodes"]}
+    raw_nodes["canvas_processing_output"] = {**raw_nodes["canvas_processing_output"], "provider_options": {}}
+
+    session, provider, _ = _run_canvas_graph(
+        {**GRAPHS["inpaint"], "nodes": raw_nodes},
+        mock_invoker,
+        mock_sqlite_database,
+        tmp_path,
+        inputs={"bbox.png": original, "mask.png": mask},
+    )
+
+    assert not session.has_error()
+    (request,) = provider.requests
+    assert request.mask_image is not None
+    # GPT Image takes the mask as alpha, at the provider size (twice the bbox): transparent where it regenerates.
+    assert request.mask_image.getchannel("A").getpixel((640, 520)) == 0
+    assert request.mask_image.getchannel("A").getpixel((100, 100)) == 255
+
+    (output,) = [
+        session.results[node_id]
+        for node_id, source_id in session.prepared_source_mapping.items()
+        if source_id == "canvas_output"
+    ]
+    assert isinstance(output, ImageOutput)
+    result = mock_invoker.services.images.get_pil_image(output.image.image_name).convert("RGB")
+    assert result.size == BBOX
+
+    def differs(expected: Image.Image, box: tuple[int, int, int, int]) -> int:
+        difference = ImageChops.difference(result.crop(box), expected.crop(box))
+        return max(high for _low, high in difference.getextrema())
+
+    generated = Image.new("RGB", BBOX, PROVIDER_COLORS[0])
+    # Inside the painted rectangle: the provider's pixels.
+    assert differs(generated, (200, 160, 440, 360)) <= 2
+    # Away from it (past the 8 bbox pixels of fade around it): the canvas pixels, on all four sides.
+    for box in [(0, 0, 640, 140), (0, 380, 640, 512), (0, 0, 180, 512), (460, 0, 640, 512)]:
+        assert differs(original, box) <= 2, box

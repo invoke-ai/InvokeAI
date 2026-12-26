@@ -12,13 +12,15 @@ import type {
 import {
   CONNECTOR_INPUT_HANDLE,
   CONNECTOR_OUTPUT_HANDLE,
+  getResolvedWorkflowEdges,
   resolveConnectorSourceIndexed,
   resolveConnectorTargetsIndexed,
   resolveLoopLinkagePath,
+  type ResolvedConnectorSource,
 } from './connectors';
 import { createWorkflowGraphIndex, type WorkflowGraphIndex } from './graphIndex';
 import { getNodeInputTemplate } from './inputTemplates';
-import { isConnectorNode, isInvocationNode } from './types';
+import { EXTERNAL_OPTION_FIELD_PREFIX, isConnectorNode, isInvocationNode, isWorkflowBatchNodeType } from './types';
 
 export const LOOP_LINKAGE_FIELD = 'loop_linkage';
 
@@ -81,6 +83,102 @@ export const validateConnectionTypes = (sourceType: FieldType, targetType: Field
     isTargetAnyType ||
     isSourceAnyType
   );
+};
+
+/**
+ * Whether an output with known choices (an enum) fits an external option input: every value the output can
+ * take must be one the option accepts. Other enum inputs keep connecting to any enum output. An output whose values are not known in advance is not judged here; the server
+ * checks the value when the node runs.
+ */
+export const areOutputChoicesAccepted = (
+  source: Pick<FieldOutputTemplate, 'options'> | undefined,
+  target: Pick<FieldInputTemplate, 'options'>
+): boolean => {
+  const sourceChoices = source?.options;
+  const targetChoices = target.options;
+
+  if (!sourceChoices?.length || !targetChoices?.length) {
+    return true;
+  }
+
+  return sourceChoices.every((choice) => targetChoices.includes(choice));
+};
+
+/**
+ * Why the output cannot drive the external option input, beyond its type: a batch node is substituted per session into
+ * a node's own fields, which an option is not, and an enum source may only send the option's choices.
+ */
+const getExternalOptionSourceReason = (
+  source: ResolvedConnectorSource,
+  target: FieldInputTemplate,
+  index: WorkflowGraphIndex,
+  templates: InvocationTemplates
+): string | null => {
+  const node = index.nodesById.get(source.nodeId);
+
+  if (!node || !isInvocationNode(node)) {
+    return null;
+  }
+
+  if (isWorkflowBatchNodeType(node.data.type)) {
+    return `${target.title} cannot be driven by a batch node.`;
+  }
+
+  return areOutputChoicesAccepted(templates[node.data.type]?.outputs[source.fieldName], target)
+    ? null
+    : `${target.title} does not accept every value ${source.type?.name ?? 'the source'} can output.`;
+};
+
+/**
+ * Edges into the node's dynamic inputs (handles `isDynamicHandle` accepts) that the next templates cannot take: into
+ * an input they lack or that is direct-only, or from a source type they refuse. An edge from a connector with nothing
+ * upstream has no type, so it stays while its input does.
+ */
+export const getDynamicInputEdgeIdsToRemove = (
+  document: Pick<ProjectGraphState, 'edges' | 'nodes'>,
+  nodeId: string,
+  isDynamicHandle: (handle: string) => boolean,
+  nextTemplates: ReadonlyMap<string, FieldInputTemplate>,
+  templates: InvocationTemplates,
+  { checkChoices = false }: { checkChoices?: boolean } = {}
+): string[] => {
+  const candidates = document.edges.filter(
+    (edge) => edge.type === 'default' && edge.target === nodeId && isDynamicHandle(edge.targetHandle)
+  );
+
+  // The sync runs on every document change; resolving all edges only pays when a dynamic input is connected.
+  if (candidates.length === 0) {
+    return [];
+  }
+
+  const resolvedEdges = new Map(
+    getResolvedWorkflowEdges(document.nodes, document.edges, templates).map((edge) => [edge.id, edge])
+  );
+
+  return candidates.flatMap((edge) => {
+    const targetTemplate = nextTemplates.get(edge.targetHandle);
+
+    if (!targetTemplate || targetTemplate.input === 'direct') {
+      return [edge.id];
+    }
+
+    const resolved = resolvedEdges.get(edge.id);
+
+    if (!resolved) {
+      return [];
+    }
+
+    const sourceNode = document.nodes.find((node) => node.id === resolved.source);
+    const sourceTemplate = sourceNode && isInvocationNode(sourceNode) ? templates[sourceNode.data.type] : undefined;
+    const sourceField = sourceTemplate?.outputs[resolved.sourceHandle];
+
+    // A source whose type is unknown (a missing node pack, a renamed output) is not judged.
+    return !sourceField ||
+      (validateConnectionTypes(sourceField.type, targetTemplate.type) &&
+        (!checkChoices || areOutputChoicesAccepted(sourceField, targetTemplate)))
+      ? []
+      : [edge.id];
+  });
 };
 
 const edgesBySourceCache = new WeakMap<WorkflowEdge[], Map<string, WorkflowEdge[]>>();
@@ -563,6 +661,22 @@ export interface ValidateConnectionOptions {
   ignoredEdgeId?: string;
 }
 
+/** The invocation output behind a source handle, looking through connectors; null when nothing is wired upstream. */
+const resolveOutputSource = (
+  node: WorkflowNode,
+  handle: string,
+  index: WorkflowGraphIndex,
+  templates: InvocationTemplates
+): ResolvedConnectorSource | null => {
+  if (isConnectorNode(node)) {
+    return resolveConnectorSourceIndexed(node.id, index, templates);
+  }
+
+  return isInvocationNode(node)
+    ? { fieldName: handle, nodeId: node.id, type: templates[node.data.type]?.outputs[handle]?.type ?? null }
+    : null;
+};
+
 /** Returns a human-readable rejection reason, or null when the connection is valid. */
 export const validateConnection = (
   candidate: ConnectionCandidate,
@@ -646,6 +760,24 @@ export const validateConnection = (
       }
     }
 
+    // The connector may already feed option inputs, which judge the source beyond its type.
+    const source = resolveOutputSource(sourceNode, sourceHandle, index, templates);
+
+    for (const target of source ? resolveConnectorTargetsIndexed(targetNodeId, index, templates) : []) {
+      const node = index.nodesById.get(target.nodeId);
+
+      if (!node || !isInvocationNode(node) || !target.fieldName.startsWith(EXTERNAL_OPTION_FIELD_PREFIX)) {
+        continue;
+      }
+
+      const template = getNodeInputTemplate(node, templates[node.data.type], target.fieldName);
+      const reason = template && getExternalOptionSourceReason(source!, template, index, templates);
+
+      if (reason) {
+        return reason;
+      }
+    }
+
     if (wouldCreateCycle(sourceNodeId, targetNodeId, effectiveEdges, index, effectiveIgnoredEdgeId)) {
       return 'This connection would create a cycle.';
     }
@@ -694,6 +826,15 @@ export const validateConnection = (
 
   if (sourceFieldType && !validateConnectionTypes(sourceFieldType, targetField.type)) {
     return `${sourceFieldType.name} cannot connect to ${targetField.type.name}.`;
+  }
+
+  if (targetHandle.startsWith(EXTERNAL_OPTION_FIELD_PREFIX)) {
+    const source = resolveOutputSource(sourceNode, sourceHandle, index, templates);
+    const reason = source && getExternalOptionSourceReason(source, targetField, index, templates);
+
+    if (reason) {
+      return reason;
+    }
   }
 
   if (wouldCreateCycle(sourceNodeId, targetNodeId, effectiveEdges, index, effectiveIgnoredEdgeId)) {

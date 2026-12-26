@@ -16,30 +16,33 @@ Invoke BytePlus Ark API के ज़रिए BytePlus के **Seedream** इ�
 
 ## कॉन्फ़िगरेशन
 
-अपनी key को अपनी Invoke root डायरेक्टरी में `api_keys.yaml` में जोड़ें:
+अपनी कुंजी मॉडल मैनेजर में **API कुंजियाँ** के अंतर्गत दर्ज करें, या उसे अपनी Invoke रूट डायरेक्टरी की `api_keys.yaml` में जोड़ें:
 
 ```yaml
-external_seedream_api_key: "your-seedream-api-key"
-
-# Optional — change only if you need a different regional endpoint
-external_seedream_base_url: "https://ark.ap-southeast.bytepluses.com"
+external_providers:
+  seedream:
+    api_key: "your-seedream-api-key"
+    # Optional — change only if you need a different regional endpoint
+    base_url: "https://ark.ap-southeast.bytepluses.com"
 ```
 
-बदलाव लागू करने के लिए Invoke को रीस्टार्ट करें।
+फ़ाइल को हाथ से संपादित करने के बाद Invoke को रीस्टार्ट करें। [बाहरी मॉडल का उपयोग](/users-guide/models/external-models/introduction/) में एनवायरनमेंट वेरिएबल और सेटिंग्स लागू होने का क्रम बताया गया है।
 
 ## उपलब्ध Models
 
 | Model | Modes | Reference Images | Batch | Native Size |
 | --- | --- | --- | --- | --- |
+| **Seedream 5.5** | txt2img, img2img | 10 तक | 1 | 2K |
+| **Seedream 5.0 Pro** | txt2img, img2img | 10 तक | 1 | 2K |
+| **Seedream 5.0 Flash** | txt2img, img2img | 10 तक | 1 | 2K |
 | **Seedream 5.0** | txt2img, img2img | 14 तक | 15 तक | 2K |
-| **Seedream 5.0 Lite** | txt2img, img2img | 14 तक | 15 तक | 2K |
 | **Seedream 4.5** | txt2img, img2img | 14 तक | 15 तक | 2K |
-| **Seedream 4.0** | txt2img, img2img | 14 तक | 15 तक | 2K |
+| **Seedream 4.0** (दो dated versions) | txt2img, img2img | 14 तक | 15 तक | 2K |
 
-4.x / 5.x models batch-capable हैं और हर request में 14 तक reference इमेज स्वीकार करते हैं।
+Seedream 5.0, 4.5 और 4.0 batch-capable हैं और हर request में 14 तक reference इमेज स्वीकार करते हैं। 5.5, 5.0 Pro और 5.0 Flash हर request में एक इमेज बनाते हैं (वे sequential generation नहीं लेते) और 10 तक reference इमेज स्वीकार करते हैं। Seedream 5.0 Lite अब provider की सूची में नहीं है, और Invoke की सूची में भी नहीं।
 
 :::note[Model IDs]
-BytePlus date-stamped model IDs इस्तेमाल करता है (उदाहरण के लिए `seedream-5-0-260128`)। जब BytePlus कोई नया dated revision release करता है, तो Invoke में starter model IDs को अपडेट करना पड़ता है। Seedream 3.0 T2I (`seedream-3-0-t2i-250415`) को BytePlus ने deprecate कर दिया और उसकी जगह Seedream 4.0 ने ले ली।
+BytePlus date-stamped model IDs इस्तेमाल करता है (उदाहरण के लिए `seedream-5-0-260128`)। जब BytePlus कोई नया dated revision release करता है, तो catalog में नई entry जुड़ती है। Seedream 3.0 T2I (`seedream-3-0-t2i-250415`) को BytePlus ने deprecate कर दिया और उसकी जगह Seedream 4.0 ने ले ली।
 :::
 
 ### समर्थित Aspect Ratios
@@ -63,12 +66,12 @@ Seedream models `img2img` advertise करते हैं, इसलिए व�
 
 ## रेफ़रेंस इमेज
 
-4.x और 5.x Seedream models prompt के साथ 14 तक reference इमेज स्वीकार करते हैं। Invoke का standard reference-image पैनल इस्तेमाल होता है — इमेज को अंदर drag करें, और वे base64 PNGs के रूप में API को भेज दी जाती हैं।
+4.x और 5.x Seedream मॉडल prompt के साथ reference इमेज स्वीकार करते हैं (14 तक, या 5.5, 5.0 Pro और 5.0 Flash में 10 तक)। init इमेज एक गिनी जाती है। Invoke का standard reference-image panel इस्तेमाल होता है — इमेज खींचकर डालें, और वे base64 PNG के रूप में API को भेजी जाती हैं।
 
 ## सुझाव
 
 <Steps>
 1. Multi-image composition (उदाहरण के लिए character + product) के लिए, Seedream 4.5 एक अच्छा default है।
-2. बड़े batches चलाते समय (4.x / 5.x पर `num_images > 1`), Invoke `sequential_image_generation` API flag इस्तेमाल करता है — हर इमेज पूरी होते ही लौटा दी जाती है।
+2. बड़े batches चलाते समय (4.0, 4.5 और 5.0 पर `num_images > 1`), Invoke `sequential_image_generation` API flag इस्तेमाल करता है — हर इमेज पूरी होते ही लौटा दी जाती है।
 3. अगर आपको region-specific Ark endpoint के ज़रिए route करना है तो `external_seedream_base_url` सेट करें।
 </Steps>

@@ -230,8 +230,20 @@ const EXTERNAL_PROVIDERS_BASE = '/api/v1/app/external_providers';
 
 export interface ExternalProviderConfig {
   provider_id: string;
+  name: string;
+  /** Null when a provider file gives none. */
+  description: string | null;
+  /** False for a provider that authenticates with nothing (a local server): the card has no key field. */
+  requires_api_key: boolean;
   api_key_configured: boolean;
+  /** The admin's override; null when the provider's own URL is used. */
   base_url: string | null;
+  /** Null for a provider without a shared endpoint; see `requires_base_url`. */
+  default_base_url: string | null;
+  /** True when the provider has no default URL: the admin must set one before it can be used. */
+  requires_base_url: boolean;
+  /** Why the stored override is not used (it breaks the base-URL rule); null when it is fine or unset. */
+  base_url_error: string | null;
 }
 
 export const getExternalProviderConfigs = (signal?: AbortSignal): Promise<ExternalProviderConfig[]> =>
@@ -254,5 +266,110 @@ export const resetExternalProviderConfig = (
 ): Promise<ExternalProviderConfig> =>
   requestJson<ExternalProviderConfig>(`${EXTERNAL_PROVIDERS_BASE}/config/${encodeURIComponent(providerId)}`, {
     method: 'DELETE',
+    signal,
+  });
+
+/** The external models folder: its files, and the models they define. */
+
+export type ExternalCatalogFileKind = 'official' | 'official_modified' | 'official_removed' | 'user' | 'online';
+
+export type ExternalCatalogFileStatus =
+  | 'current'
+  | 'update_available'
+  | 'modified'
+  | 'modified_update_available'
+  | 'needs_newer_invoke'
+  | 'new'
+  | 'removed'
+  | 'removed_online'
+  | 'broken'
+  | 'own';
+
+export interface ExternalCatalogFile {
+  name: string;
+  kind: ExternalCatalogFileKind;
+  status: ExternalCatalogFileStatus;
+  /** A newer revision exists, bundled or online, that this Invoke can apply. */
+  update_available: boolean;
+  local_revision?: number | null;
+  online_revision?: number | null;
+  /** Where the newer revision comes from: this Invoke release, or the online catalog. */
+  update_source?: 'bundled' | 'online' | null;
+  /** The revision that applying `update_source` would install; null when there is no such action. */
+  update_revision?: number | null;
+  /** The revision a restore would install; null when no restore is possible. */
+  restore_revision?: number | null;
+  /** The revision the file is recorded at; a restore of a lower `restore_revision` replaces it with an older one. */
+  installed_revision?: number | null;
+  /** With `needs_newer_invoke`: the Invoke version the online file asks for. */
+  required_version?: string | null;
+  errors: { location: string; message: string }[];
+}
+
+export interface ExternalCatalogStatus {
+  /** Why the folder is unusable (the shipped catalog runs read-only instead); null when it works. */
+  folder_error?: string | null;
+  files: ExternalCatalogFile[];
+  /** When the online catalog was last read successfully. */
+  online_checked_at?: string | null;
+  /** When the latest online check ran, successful or not. */
+  online_attempted_at?: string | null;
+  /** Why the latest online check failed. */
+  online_error?: string | null;
+}
+
+export interface ExternalCatalogUpdateResult {
+  name: string;
+  outcome: 'updated' | 'added' | 'skipped' | 'failed';
+  message: string;
+  /** The revision written. */
+  revision?: number | null;
+  /** Set when a restore installed an older revision: the revision it replaced. */
+  replaced_revision?: number | null;
+}
+
+export interface ExternalCatalogUpdate {
+  results: ExternalCatalogUpdateResult[];
+  status: ExternalCatalogStatus;
+}
+
+const EXTERNAL_CATALOG_BASE = '/api/v1/app/external_models/catalog';
+
+export const getExternalCatalogStatus = (signal?: AbortSignal): Promise<ExternalCatalogStatus> =>
+  requestJson<ExternalCatalogStatus>(EXTERNAL_CATALOG_BASE, { signal });
+
+/**
+ * Writes the newest usable version of an official file over the folder's copy; the backend reloads the catalog. Only
+ * with `allowOlder` (the admin confirmed it) may that be the shipped file at a lower revision than the installed one.
+ */
+export const restoreExternalCatalogFile = (
+  fileName: string,
+  allowOlder = false,
+  signal?: AbortSignal
+): Promise<ExternalCatalogUpdate> =>
+  requestJson<ExternalCatalogUpdate>(
+    `${EXTERNAL_CATALOG_BASE}/files/${encodeURIComponent(fileName)}/restore${allowOlder ? '?allow_older=true' : ''}`,
+    { method: 'POST', signal }
+  );
+
+/** Reads the online catalog's index (the only network access); a network failure still answers 200 with `online_error`. */
+export const checkExternalCatalog = (signal?: AbortSignal): Promise<ExternalCatalogStatus> =>
+  requestJson<ExternalCatalogStatus>(`${EXTERNAL_CATALOG_BASE}/check`, { method: 'POST', signal });
+
+/** `files: null` applies every untouched official file with an update; names also add and restore. */
+export const updateExternalCatalog = (
+  request: { files: string[] | null; overwrite_modified: string[] },
+  signal?: AbortSignal
+): Promise<ExternalCatalogUpdate> =>
+  requestJson<ExternalCatalogUpdate>(`${EXTERNAL_CATALOG_BASE}/update`, {
+    body: JSON.stringify(request),
+    method: 'POST',
+    signal,
+  });
+
+/** Deletes a file the online catalog added and no longer lists. */
+export const removeExternalCatalogFile = (fileName: string, signal?: AbortSignal): Promise<ExternalCatalogStatus> =>
+  requestJson<ExternalCatalogStatus>(`${EXTERNAL_CATALOG_BASE}/files/${encodeURIComponent(fileName)}/remove`, {
+    method: 'POST',
     signal,
   });

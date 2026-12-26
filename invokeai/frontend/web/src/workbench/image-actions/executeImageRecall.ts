@@ -16,6 +16,7 @@ import { fetchGalleryImageMetadata, fetchGalleryImageWorkflow } from '@features/
 import {
   getCompatibleReferenceImages,
   getDefaultGenerateSettings,
+  normalizeExternalOptions,
   getEffectiveReferenceImage,
   getModelDefaultFills,
   isSupportedGenerateModel,
@@ -322,6 +323,7 @@ export const getCurrentGenerateValues = ({
   const initial = {
     ...getDefaultGenerateSettings(fallbackModel),
     ...generateValues,
+    externalOptions: normalizeExternalOptions(generateValues),
     model: fallbackModel,
     modelKey: fallbackModel.key,
   } as GenerateWidgetValues;

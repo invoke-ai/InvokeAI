@@ -1,18 +1,63 @@
+import logging
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
 from PIL import Image
 
-from invokeai.app.invocations.external_image_generation import OpenAIImageGenerationInvocation
-from invokeai.app.invocations.fields import ImageField
+from invokeai.app.invocations.baseinvocation import (
+    BaseInvocation,
+    BaseInvocationOutput,
+    Classification,
+    invocation,
+    invocation_output,
+)
+from invokeai.app.invocations.external_image_generation import (
+    AlibabaCloudImageGenerationInvocation,
+    AtlasCloudImageGenerationInvocation,
+    ExternalImageGenerationInvocation,
+    GeminiImageGenerationInvocation,
+    OpenAIImageGenerationInvocation,
+    SeedreamImageGenerationInvocation,
+)
+from invokeai.app.invocations.fields import ImageField, InputField
 from invokeai.app.invocations.model import ModelIdentifierField
+from invokeai.app.services.config.config_default import InvokeAIAppConfig
+from invokeai.app.services.external_generation.errors import ExternalProviderCapabilityError
+from invokeai.app.services.external_generation.external_catalog import ExternalCatalog
+from invokeai.app.services.external_generation.external_generation_base import ExternalProvider
 from invokeai.app.services.external_generation.external_generation_common import (
     ExternalGeneratedImage,
+    ExternalGenerationRequest,
     ExternalGenerationResult,
 )
+from invokeai.app.services.external_generation.external_generation_default import ExternalGenerationService
+from invokeai.app.services.external_generation.image_utils import encode_image_base64
 from invokeai.app.services.shared.graph import Graph, GraphExecutionState
+from invokeai.app.services.shared.invocation_context import InvocationContext
 from invokeai.backend.model_manager.configs.external_api import ExternalApiModelConfig, ExternalModelCapabilities
+from tests.fixtures.external_catalog import CATALOG, build_provider, catalog_for, catalog_starter
+from tests.test_nodes import AnyTypeTestInvocation
+
+
+@invocation_output("greedy_dynamic_input_test_output")
+class GreedyDynamicInputTestOutput(BaseInvocationOutput):
+    pass
+
+
+@invocation("greedy_dynamic_input_test", version="1.0.0")
+class GreedyDynamicInputTestInvocation(BaseInvocation):
+    """A node whose dynamic input hook also claims its real field."""
+
+    number: int = InputField(default=0)
+
+    @classmethod
+    def accepts_dynamic_input(cls, field_name: str) -> bool:
+        return True
+
+    def invoke(self, context: InvocationContext) -> GreedyDynamicInputTestOutput:
+        return GreedyDynamicInputTestOutput()
 
 
 def _build_model() -> ExternalApiModelConfig:
@@ -20,7 +65,7 @@ def _build_model() -> ExternalApiModelConfig:
         key="external_test",
         name="External Test",
         provider_id="openai",
-        provider_model_id="gpt-image-1",
+        provider_model_id="gpt-image-2",
         capabilities=ExternalModelCapabilities(
             modes=["txt2img"],
             supports_reference_images=True,
@@ -67,6 +112,33 @@ def test_external_invocation_builds_request_and_outputs() -> None:
     assert request.seed == 123
     assert len(request.reference_images) == 1
     assert output.collection[0].image_name == "result.png"
+
+
+def test_generic_node_refuses_too_many_inputs_before_loading_any_image() -> None:
+    model_config = ExternalApiModelConfig(
+        key="minimax_test",
+        name="MiniMax H3-Image",
+        provider_id="minimax",
+        provider_model_id="MiniMax-H3-Image",
+        capabilities=ExternalModelCapabilities(modes=["txt2img", "img2img"], supports_reference_images=True),
+    )
+    context = _build_context(model_config, Image.new("RGB", (16, 16)))
+    context._services.external_generation = ExternalGenerationService({}, logging.getLogger("test"), catalog=CATALOG)
+    context.images.get_pil.side_effect = AssertionError("An oversized request must not load images")
+
+    invocation = ExternalImageGenerationInvocation(
+        id="external_node",
+        model=ModelIdentifierField.from_config(model_config),
+        mode="img2img",
+        prompt="A prompt",
+        init_image=ImageField(image_name="init.png"),
+        reference_images=[ImageField(image_name=f"ref-{index}.png") for index in range(16)],
+    )
+
+    with pytest.raises(ExternalProviderCapabilityError, match="at most 16 inputs"):
+        invocation.invoke(context)
+
+    context.images.get_pil.assert_not_called()
 
 
 def test_provider_specific_external_invocation_rejects_wrong_provider() -> None:
@@ -141,3 +213,553 @@ def test_external_invocation_cache_is_scoped_to_the_queueing_user_in_multiuser()
     context._data.queue_item.user_id = "bob"
     run()
     assert generate.call_count == 2
+
+
+class _RecordingProvider(ExternalProvider):
+    """Stands in for a provider's HTTP client behind the real service, so option handling runs for real."""
+
+    def __init__(self, provider_id: str) -> None:
+        from invokeai.app.services.config.config_default import InvokeAIAppConfig
+
+        super().__init__(InvokeAIAppConfig(), logging.getLogger("test"))
+        self.provider_id = provider_id
+        self.requests: list[ExternalGenerationRequest] = []
+
+    def is_configured(self) -> bool:
+        return True
+
+    def generate(self, request: ExternalGenerationRequest) -> ExternalGenerationResult:
+        self.requests.append(request)
+        return ExternalGenerationResult(
+            images=[ExternalGeneratedImage(image=Image.new("RGB", (16, 16)), seed=7)], provider_request_id="req-1"
+        )
+
+
+def _catalog_model(provider_id: str, provider_model_id: str) -> ExternalApiModelConfig:
+    return ExternalApiModelConfig(
+        key=f"{provider_id}_model",
+        name=provider_model_id,
+        provider_id=provider_id,
+        provider_model_id=provider_model_id,
+        capabilities=catalog_starter(f"external://{provider_id}/{provider_model_id}").capabilities,
+    )
+
+
+def _run_through_service(
+    invocation_type: type, provider_id: str, provider_model_id: str, **fields: Any
+) -> tuple[_RecordingProvider, dict[str, Any]]:
+    """Runs a node against the real service and the bundled catalog; returns the provider and the saved metadata."""
+    model_config = _catalog_model(provider_id, provider_model_id)
+    provider = _RecordingProvider(provider_id)
+    context = _build_context(model_config, Image.new("RGB", (16, 16)))
+    context._services.external_generation = ExternalGenerationService(
+        {provider_id: provider}, logging.getLogger("test"), catalog=CATALOG
+    )
+    context.logger = logging.getLogger("test")
+    invocation_type(
+        id="node", model=ModelIdentifierField.from_config(model_config), prompt="a prompt", **fields
+    ).invoke(context)
+    return provider, context.images.save.call_args.kwargs["metadata"].root
+
+
+def test_generic_node_validates_defaults_and_records_the_effective_options() -> None:
+    provider, metadata = _run_through_service(
+        ExternalImageGenerationInvocation,
+        "openai",
+        "gpt-image-2",
+        provider_options={"quality": "high"},
+    )
+
+    assert provider.requests[0].provider_options == {"quality": "high", "background": "auto"}
+    assert metadata["external_options"] == {"quality": "high", "background": "auto"}
+    assert metadata["external_provider"] == "openai"
+    assert metadata["external_model_id"] == "gpt-image-2"
+    assert "openai_quality" not in metadata
+
+
+def test_generic_node_leaves_unset_nullable_options_out_of_the_metadata() -> None:
+    _, metadata = _run_through_service(
+        ExternalImageGenerationInvocation, "gemini", "gemini-2.5-flash-image", provider_options={"temperature": 0.5}
+    )
+
+    assert metadata["external_options"] == {"temperature": 0.5}
+
+
+def test_generic_node_records_no_options_for_a_model_that_declares_none() -> None:
+    _, metadata = _run_through_service(ExternalImageGenerationInvocation, "alibabacloud", "qwen-image-2.0")
+
+    assert "external_options" not in metadata
+
+
+def test_generic_node_rejects_an_option_the_model_does_not_declare() -> None:
+    with pytest.raises(ExternalProviderCapabilityError, match="Unknown option 'quality' for qwen-image-2.0"):
+        _run_through_service(
+            ExternalImageGenerationInvocation, "alibabacloud", "qwen-image-2.0", provider_options={"quality": "high"}
+        )
+
+
+def _run_connected_option_graph(
+    provider_model_id: str, option_edges: dict[str, Any], direct_options: dict[str, Any] | None = None
+) -> tuple[_RecordingProvider, dict[str, Any]]:
+    """Runs the generic node in a real graph whose option inputs are fed by primitive nodes through edges."""
+    from invokeai.app.invocations.primitives import FloatInvocation, StringInvocation
+    from invokeai.app.services.shared.graph import Edge, EdgeConnection
+
+    provider_id = "openai" if provider_model_id.startswith(("gpt", "dall")) else "gemini"
+    model_config = _catalog_model(provider_id, provider_model_id)
+    provider = _RecordingProvider(provider_id)
+    context = _build_context(model_config, Image.new("RGB", (16, 16)))
+    context._services.external_generation = ExternalGenerationService(
+        {provider_id: provider}, logging.getLogger("test"), catalog=CATALOG
+    )
+    context.logger = logging.getLogger("test")
+
+    graph = Graph()
+    graph.add_node(
+        ExternalImageGenerationInvocation(
+            id="node",
+            model=ModelIdentifierField.from_config(model_config),
+            prompt="a prompt",
+            provider_options=direct_options or {},
+        )
+    )
+    for option, value in option_edges.items():
+        source = (
+            FloatInvocation(id=f"src_{option}", value=value)
+            if isinstance(value, float)
+            else StringInvocation(id=f"src_{option}", value=value)
+        )
+        graph.add_node(source)
+        graph.add_edge(
+            Edge(
+                source=EdgeConnection(node_id=source.id, field="value"),
+                destination=EdgeConnection(node_id="node", field=f"external_option::{option}"),
+            )
+        )
+
+    session = GraphExecutionState(graph=graph)
+    while (node := session.next()) is not None:
+        session.complete(node.id, node.invoke(context))
+    return provider, context.images.save.call_args.kwargs["metadata"].root
+
+
+def test_a_connected_option_reaches_the_request_and_the_metadata() -> None:
+    provider, metadata = _run_connected_option_graph("gpt-image-2", {"quality": "high"})
+
+    assert provider.requests[0].provider_options == {"quality": "high", "background": "auto"}
+    assert metadata["external_options"] == {"quality": "high", "background": "auto"}
+
+
+def test_a_connected_option_overrides_a_direct_value_for_the_same_key() -> None:
+    provider, metadata = _run_connected_option_graph(
+        "gemini-2.5-flash-image", {"temperature": 1.5}, direct_options={"temperature": 0.5}
+    )
+
+    assert provider.requests[0].provider_options == {"temperature": 1.5, "thinking_level": None}
+    assert metadata["external_options"] == {"temperature": 1.5}
+
+
+def test_a_connected_option_the_model_does_not_declare_fails_with_the_unknown_option_error() -> None:
+    with pytest.raises(ExternalProviderCapabilityError, match="Unknown option 'input_fidelity' for gpt-image-2"):
+        _run_connected_option_graph("gpt-image-2", {"input_fidelity": "high"})
+
+
+def test_an_iterated_option_runs_once_per_value_with_its_own_options() -> None:
+    from invokeai.app.invocations.primitives import StringCollectionInvocation
+    from invokeai.app.services.shared.graph import CollectInvocation, Edge, EdgeConnection, IterateInvocation
+
+    model_config = _catalog_model("openai", "gpt-image-2")
+    provider = _RecordingProvider("openai")
+    context = _build_context(model_config, Image.new("RGB", (16, 16)))
+    context._services.external_generation = ExternalGenerationService(
+        {"openai": provider}, logging.getLogger("test"), catalog=CATALOG
+    )
+    context.logger = logging.getLogger("test")
+
+    graph = Graph()
+    graph.add_node(StringCollectionInvocation(id="values", collection=["low", "high"]))
+    graph.add_node(IterateInvocation(id="iterate"))
+    graph.add_node(
+        ExternalImageGenerationInvocation(
+            id="node", model=ModelIdentifierField.from_config(model_config), prompt="a prompt"
+        )
+    )
+    graph.add_node(CollectInvocation(id="collect"))
+    graph.add_edge(
+        Edge(
+            source=EdgeConnection(node_id="values", field="collection"),
+            destination=EdgeConnection(node_id="iterate", field="collection"),
+        )
+    )
+    graph.add_edge(
+        Edge(
+            source=EdgeConnection(node_id="iterate", field="item"),
+            destination=EdgeConnection(node_id="node", field="external_option::quality"),
+        )
+    )
+    graph.add_edge(
+        Edge(
+            source=EdgeConnection(node_id="node", field="collection"),
+            destination=EdgeConnection(node_id="collect", field="item"),
+        )
+    )
+    graph.validate_self()
+
+    saved_options: list[dict[str, Any]] = []
+    context.images.save.side_effect = lambda **kwargs: (
+        saved_options.append(kwargs["metadata"].root["external_options"]) or SimpleNamespace(image_name="r.png")
+    )
+    session = GraphExecutionState(graph=graph)
+    while (node := session.next()) is not None:
+        session.complete(node.id, node.invoke(context))
+
+    assert [r.provider_options["quality"] for r in provider.requests] == ["low", "high"]
+    assert [o["quality"] for o in saved_options] == ["low", "high"]
+
+
+def test_a_connected_option_value_is_part_of_the_invocation_cache_key() -> None:
+    from invokeai.app.services.invocation_cache.invocation_cache_memory import MemoryInvocationCache
+
+    model = ModelIdentifierField.from_config(_catalog_model("openai", "gpt-image-2"))
+    low = ExternalImageGenerationInvocation(id="a", model=model, prompt="p")
+    high = ExternalImageGenerationInvocation(id="b", model=model, prompt="p")
+    low.set_dynamic_input("external_option::quality", "low")
+    high.set_dynamic_input("external_option::quality", "high")
+
+    assert MemoryInvocationCache.create_key(low) != MemoryInvocationCache.create_key(high)
+
+
+def test_only_the_generic_node_accepts_option_inputs() -> None:
+    assert ExternalImageGenerationInvocation.accepts_dynamic_input("external_option::quality")
+    assert not ExternalImageGenerationInvocation.accepts_dynamic_input("external_option::")
+    assert not ExternalImageGenerationInvocation.accepts_dynamic_input("quality")
+    assert not OpenAIImageGenerationInvocation.accepts_dynamic_input("external_option::quality")
+
+
+def test_a_dynamic_edge_to_a_node_that_does_not_accept_it_is_rejected() -> None:
+    from invokeai.app.invocations.primitives import StringInvocation
+    from invokeai.app.services.shared.graph import Edge, EdgeConnection
+    from invokeai.app.services.shared.graph_validation import InvalidEdgeError
+
+    graph = Graph()
+    graph.add_node(StringInvocation(id="src", value="high"))
+    graph.add_node(
+        OpenAIImageGenerationInvocation(id="node", model=ModelIdentifierField.from_config(_build_model()), prompt="p")
+    )
+    with pytest.raises(InvalidEdgeError):
+        graph.add_edge(
+            Edge(
+                source=EdgeConnection(node_id="src", field="value"),
+                destination=EdgeConnection(node_id="node", field="external_option::quality"),
+            )
+        )
+
+
+@pytest.mark.parametrize(
+    "node",
+    [
+        OpenAIImageGenerationInvocation,
+        GeminiImageGenerationInvocation,
+        SeedreamImageGenerationInvocation,
+        AlibabaCloudImageGenerationInvocation,
+        AtlasCloudImageGenerationInvocation,
+    ],
+)
+def test_the_provider_nodes_are_deprecated_but_keep_their_type_and_version(node: type) -> None:
+    assert node.UIConfig.classification == Classification.Deprecated
+    assert node.UIConfig.version == ("1.1.0" if node is SeedreamImageGenerationInvocation else "1.0.0")
+    assert "provider_options" not in node.model_fields
+
+
+def test_the_openai_node_sends_its_fields_as_options_and_keeps_its_metadata() -> None:
+    provider, metadata = _run_through_service(
+        OpenAIImageGenerationInvocation,
+        "openai",
+        "gpt-image-2",
+        quality="low",
+        background="opaque",
+        input_fidelity="high",
+        reference_images=[ImageField(image_name="ref.png")],
+    )
+
+    # `gpt-image-2` declares no input fidelity, so the node's value is neither sent nor recorded.
+    assert provider.requests[0].provider_options == {"quality": "low", "background": "opaque"}
+    assert (metadata["openai_quality"], metadata["openai_background"]) == ("low", "opaque")
+    assert "openai_input_fidelity" not in metadata
+    assert "external_options" not in metadata
+
+
+def test_the_openai_node_records_no_option_it_did_not_send() -> None:
+    provider, metadata = _run_through_service(
+        OpenAIImageGenerationInvocation, "openai", "gpt-image-2", input_fidelity="high"
+    )
+
+    assert provider.requests[0].provider_options == {"quality": "auto", "background": "auto"}
+    assert "openai_input_fidelity" not in metadata
+    assert metadata["openai_quality"] == "auto"
+
+
+def test_the_gemini_node_sends_only_the_options_it_was_given() -> None:
+    provider, metadata = _run_through_service(
+        GeminiImageGenerationInvocation, "gemini", "gemini-2.5-flash-image", temperature=0.4, thinking_level="minimal"
+    )
+
+    assert provider.requests[0].provider_options == {"temperature": 0.4, "thinking_level": "minimal"}
+    assert (metadata["gemini_temperature"], metadata["gemini_thinking_level"]) == (0.4, "minimal")
+
+    provider, metadata = _run_through_service(GeminiImageGenerationInvocation, "gemini", "gemini-2.5-flash-image")
+
+    assert provider.requests[0].provider_options == {"temperature": None, "thinking_level": None}
+    assert not [key for key in metadata if key.startswith("gemini_")]
+
+
+def test_the_seedream_node_sends_both_flags_and_records_them() -> None:
+    provider, metadata = _run_through_service(
+        SeedreamImageGenerationInvocation, "seedream", "seedream-5-0-260128", watermark=True
+    )
+
+    assert provider.requests[0].provider_options == {"watermark": True, "optimize_prompt": False}
+    assert (metadata["seedream_watermark"], metadata["seedream_optimize_prompt"]) == (True, False)
+
+
+def test_the_provider_nodes_without_options_send_none() -> None:
+    provider, metadata = _run_through_service(AlibabaCloudImageGenerationInvocation, "alibabacloud", "qwen-image-2.0")
+
+    assert provider.requests[0].provider_options == {}
+    assert not [key for key in metadata if key.startswith(("openai_", "gemini_", "seedream_", "external_options"))]
+
+
+def test_a_provider_node_warns_once_about_options_the_model_does_not_declare(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    with caplog.at_level(logging.WARNING, logger="test"):
+        _run_through_service(OpenAIImageGenerationInvocation, "openai", "gpt-image-2", input_fidelity="high")
+
+    warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    assert warnings == ["openai_image_generation: ignoring options that gpt-image-2 does not declare: input_fidelity"]
+    assert "high" not in warnings[0]
+
+
+def test_a_provider_node_does_not_warn_when_the_model_declares_its_options(caplog: pytest.LogCaptureFixture) -> None:
+    with caplog.at_level(logging.WARNING, logger="test"):
+        _run_through_service(OpenAIImageGenerationInvocation, "openai", "gpt-image-2")
+
+    assert [r for r in caplog.records if r.levelno == logging.WARNING] == []
+
+
+def test_the_generic_node_passes_the_sampling_fields_through_the_service() -> None:
+    provider, _ = _run_through_service(
+        ExternalImageGenerationInvocation,
+        "atlascloud",
+        "black-forest-labs/flux-dev",
+        negative_prompt="blurry",
+        steps=30,
+        guidance=4.0,
+    )
+
+    request = provider.requests[0]
+    # Flux dev takes steps and guidance but no negative prompt, which the service drops.
+    assert (request.negative_prompt, request.steps, request.guidance, request.strength) == (None, 30, 4.0, None)
+
+
+def test_the_provider_nodes_have_no_sampling_fields() -> None:
+    for node in (OpenAIImageGenerationInvocation, AtlasCloudImageGenerationInvocation):
+        assert not {"negative_prompt", "steps", "guidance", "strength"} & set(node.model_fields)
+
+
+def test_the_seedream_node_with_an_init_image_reaches_the_protocol_as_img2img() -> None:
+    provider, _ = _run_through_service(
+        SeedreamImageGenerationInvocation,
+        "seedream",
+        "seedream-5-0-260128",
+        init_image=ImageField(image_name="init.png"),
+    )
+
+    request = provider.requests[0]
+    assert request.mode == "img2img"
+    assert request.init_image is not None
+
+
+def test_the_generic_node_with_an_init_image_on_an_edit_only_model_passes_its_minimum() -> None:
+    provider, _ = _run_through_service(
+        ExternalImageGenerationInvocation,
+        "atlascloud",
+        "black-forest-labs/flux-2-pro/edit",
+        init_image=ImageField(image_name="init.png"),
+    )
+
+    assert provider.requests[0].mode == "img2img"
+
+
+@pytest.mark.parametrize("option_edge_first", [True, False])
+def test_a_connected_option_wins_over_connected_provider_options_in_either_edge_order(option_edge_first: bool) -> None:
+    from invokeai.app.invocations.primitives import FloatInvocation
+    from invokeai.app.services.shared.graph import Edge, EdgeConnection
+
+    model_config = _catalog_model("gemini", "gemini-2.5-flash-image")
+    provider = _RecordingProvider("gemini")
+    context = _build_context(model_config, Image.new("RGB", (16, 16)))
+    context._services.external_generation = ExternalGenerationService(
+        {"gemini": provider}, logging.getLogger("test"), catalog=CATALOG
+    )
+    context.logger = logging.getLogger("test")
+
+    graph = Graph()
+    graph.add_node(AnyTypeTestInvocation(id="options", value={"temperature": 0.5}))
+    graph.add_node(FloatInvocation(id="temperature", value=1.5))
+    graph.add_node(
+        ExternalImageGenerationInvocation(
+            id="node", model=ModelIdentifierField.from_config(model_config), prompt="a prompt"
+        )
+    )
+    edges = [
+        Edge(
+            source=EdgeConnection(node_id="temperature", field="value"),
+            destination=EdgeConnection(node_id="node", field="external_option::temperature"),
+        ),
+        Edge(
+            source=EdgeConnection(node_id="options", field="value"),
+            destination=EdgeConnection(node_id="node", field="provider_options"),
+        ),
+    ]
+    for edge in edges if option_edge_first else reversed(edges):
+        graph.add_edge(edge)
+
+    session = GraphExecutionState(graph=graph)
+    while (node := session.next()) is not None:
+        session.complete(node.id, node.invoke(context))
+
+    assert provider.requests[0].provider_options["temperature"] == 1.5
+
+
+def test_the_dynamic_input_hook_does_not_skip_the_checks_of_a_real_field() -> None:
+    from invokeai.app.invocations.primitives import StringInvocation
+    from invokeai.app.services.shared.graph import Edge, EdgeConnection
+    from invokeai.app.services.shared.graph_validation import InvalidEdgeError
+
+    graph = Graph()
+    graph.add_node(StringInvocation(id="src", value="not a number"))
+    graph.add_node(GreedyDynamicInputTestInvocation(id="node"))
+
+    with pytest.raises(InvalidEdgeError):
+        graph.add_edge(
+            Edge(
+                source=EdgeConnection(node_id="src", field="value"),
+                destination=EdgeConnection(node_id="node", field="number"),
+            )
+        )
+
+
+class _Accepted:
+    ok = True
+    status_code = 200
+    text = ""
+    headers: dict[str, str] = {}
+
+    def __init__(self, payload: dict[str, Any]) -> None:
+        self._payload = payload
+
+    def json(self) -> dict[str, Any]:
+        return self._payload
+
+
+def _run_over_http(
+    monkeypatch: pytest.MonkeyPatch,
+    invocation_type: type,
+    provider_id: str,
+    model: ExternalApiModelConfig,
+    catalog: ExternalCatalog = CATALOG,
+    **fields: Any,
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Runs a node against the real service and protocol; returns the HTTP requests and the saved metadata."""
+    encoded = encode_image_base64(Image.new("RGB", (8, 8)))
+    responses = {
+        "openai": {"data": [{"b64_json": encoded}]},
+        "seedream": {"data": [{"b64_json": encoded}]},
+        "gemini": {"candidates": [{"content": {"parts": [{"inlineData": {"data": encoded}}]}}]},
+    }
+    calls: list[dict[str, Any]] = []
+
+    def fake_post(url: str, **kwargs: Any) -> _Accepted:
+        calls.append({"url": url, **kwargs})
+        return _Accepted(responses[provider_id])
+
+    monkeypatch.setattr("requests.post", fake_post)
+    config = InvokeAIAppConfig(**{f"external_{provider_id}_api_key": "key"})
+    context = _build_context(model, Image.new("RGB", (16, 16)))
+    context._services.external_generation = ExternalGenerationService(
+        {provider_id: build_provider(provider_id, config, logging.getLogger("test"))},
+        logging.getLogger("test"),
+        catalog=catalog,
+    )
+    context.logger = logging.getLogger("test")
+    invocation_type(id="node", model=ModelIdentifierField.from_config(model), prompt="a prompt", **fields).invoke(
+        context
+    )
+    metadata = context.images.save.call_args.kwargs["metadata"].root if context.images.save.called else {}
+    return calls, metadata
+
+
+@pytest.mark.parametrize("node", [ExternalImageGenerationInvocation, OpenAIImageGenerationInvocation])
+def test_an_init_image_in_the_default_mode_is_edited(monkeypatch: pytest.MonkeyPatch, node: type) -> None:
+    fields: dict[str, Any] = (
+        {"background": "opaque"}
+        if node is OpenAIImageGenerationInvocation
+        else {"provider_options": {"background": "opaque"}}
+    )
+
+    calls, _ = _run_over_http(
+        monkeypatch,
+        node,
+        "openai",
+        _catalog_model("openai", "gpt-image-2"),
+        init_image=ImageField(image_name="init.png"),
+        **fields,
+    )
+
+    assert calls[0]["url"].endswith("/v1/images/edits")
+    assert [name for name, _ in calls[0]["files"]] == ["image"]
+    assert calls[0]["data"]["background"] == "opaque"
+
+
+@pytest.mark.parametrize(
+    ("provider_id", "model_id", "takes_references", "remedy"),
+    [
+        ("atlascloud", "black-forest-labs/flux-2-pro/text-to-image", False, "Remove the init_image"),
+        # No shipped model takes references without img2img, so an admin's entry stands in.
+        ("gemini", "references-only", True, "Pass the image in reference_images instead"),
+    ],
+)
+def test_the_generic_node_refuses_an_init_image_for_a_model_without_img2img(
+    monkeypatch: pytest.MonkeyPatch, provider_id: str, model_id: str, takes_references: bool, remedy: str
+) -> None:
+    model = ExternalApiModelConfig(
+        key="no_img2img",
+        name=model_id,
+        provider_id=provider_id,
+        provider_model_id=model_id,
+        capabilities=ExternalModelCapabilities(modes=["txt2img"], supports_reference_images=takes_references),
+    )
+
+    with pytest.raises(ExternalProviderCapabilityError, match=f"does not take an init image .* {remedy}"):
+        _run_over_http(
+            monkeypatch,
+            ExternalImageGenerationInvocation,
+            provider_id,
+            model,
+            catalog=catalog_for(model),
+            init_image=ImageField(image_name="init.png"),
+        )
+
+
+def test_an_explicit_img2img_keeps_the_plain_mode_refusal(monkeypatch: pytest.MonkeyPatch) -> None:
+    model_id = "black-forest-labs/flux-2-pro/text-to-image"
+    with pytest.raises(ExternalProviderCapabilityError, match=f"Mode 'img2img' is not supported by {model_id}"):
+        _run_over_http(
+            monkeypatch,
+            ExternalImageGenerationInvocation,
+            "atlascloud",
+            _catalog_model("atlascloud", model_id),
+            mode="img2img",
+            init_image=ImageField(image_name="init.png"),
+        )

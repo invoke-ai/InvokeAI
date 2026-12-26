@@ -11,16 +11,18 @@ from invokeai.app.services.external_generation.errors import (
     ExternalProviderCapabilityError,
     ExternalProviderRequestError,
 )
-from invokeai.app.services.external_generation.external_generation_base import ExternalProvider
 from invokeai.app.services.external_generation.external_generation_common import (
     ExternalGeneratedImage,
     ExternalGenerationRequest,
     ExternalGenerationResult,
 )
+from invokeai.app.services.external_generation.external_options import write_request_options
 from invokeai.app.services.external_generation.image_utils import decode_image_base64, encode_image_base64
-from invokeai.backend.model_manager.starter_models.external import MINIMAX_MAX_INPUT_IMAGES
+from invokeai.app.services.external_generation.protocols.base import ExternalProtocol
 
-_DEFAULT_BASE_URL = "https://api.minimax.io"
+# The most inputs (init image plus references) one MiniMax image edit accepts. The catalog's `max_reference_images`
+# and `max_input_images` follow it; the protocol checks again because an admin may edit the catalog.
+MINIMAX_MAX_INPUT_IMAGES = 16
 _REQUEST_TIMEOUT = (10, 660)
 _MAX_EDIT_BODY_BYTES = 64 * 1024 * 1024
 _MAX_JPEG_RESPONSE_PIXELS = 80_000_000
@@ -73,17 +75,14 @@ def _http_error_message(response: requests.Response) -> str:
     return f"{fallback}: {reason}" if reason else fallback
 
 
-class MiniMaxProvider(ExternalProvider):
-    provider_id = "minimax"
-
-    def is_configured(self) -> bool:
-        return bool(self._app_config.external_minimax_api_key)
+class MiniMaxImagesProtocol(ExternalProtocol):
+    protocol_id = "minimax_images"
 
     def generate(self, request: ExternalGenerationRequest) -> ExternalGenerationResult:
-        api_key = self._app_config.external_minimax_api_key
-        base_url = (self._app_config.external_minimax_base_url or _DEFAULT_BASE_URL).rstrip("/")
-        if not api_key:
-            raise ExternalProviderRequestError("MiniMax API key is not configured")
+        self._ensure_configured("MiniMax")
+        # The URL and the credentials are fixed before the inputs are encoded, which can take long enough for an
+        # admin to change them.
+        base_url = self._base_url()
 
         inputs = [reference.image for reference in request.reference_images]
         if request.init_image is not None:
@@ -100,24 +99,22 @@ class MiniMaxProvider(ExternalProvider):
             "output_compression": 100,
             "response_format": "b64_json",
         }
+        endpoint = "edits" if inputs else "generations"
+        url = f"{base_url}/v1/images/{endpoint}"
+        auth = {"allow_redirects": False, **self._auth_for(url, {"Content-Type": "application/json"})}
         if inputs:
             payload["images"] = self._encode_inputs(inputs)
+        write_request_options(payload, request.declared_options, request.provider_options)
 
         body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         if inputs and len(body) > _MAX_EDIT_BODY_BYTES:
             raise ExternalProviderCapabilityError("MiniMax image edits are limited to a 64 MiB request body")
 
-        endpoint = "edits" if inputs else "generations"
-
         # Keep the read timeout above MiniMax's 600s server wait to avoid losing billed images.
         try:
-            response = requests.post(
-                f"{base_url}/v1/images/{endpoint}",
-                headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-                data=body,
-                timeout=_REQUEST_TIMEOUT,
-                allow_redirects=False,
-            )
+            # Not `_post`: its transport-error text would replace this protocol's timeout message. A redirect is
+            # never followed, and its status falls into the HTTP error mapping below.
+            response = requests.post(url, data=body, timeout=_REQUEST_TIMEOUT, **auth)
         except requests.Timeout:
             raise ExternalProviderRequestError("MiniMax image request timed out") from None
         except requests.RequestException:
