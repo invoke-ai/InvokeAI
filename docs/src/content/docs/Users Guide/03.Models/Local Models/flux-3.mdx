@@ -301,7 +301,9 @@ loads.
 
 The two ComfyUI single files also serve as a Qwen3.5 9B encoder, so MOSS-Image's encoder picker lists them. MOSS-Image
 was trained on the stock encoder, so use Comfy-Org's MOSS-Image encoder file for it. An upsampler file installed as a
-Qwen3.5 Encoder also serves as a Text LLM once it is re-identified (**Re-identify** in the Model Manager).
+Qwen3.5 Encoder also serves as a Text LLM, in Expand Prompt, Image to Prompt and the
+[prompt upsampler in generation](#prompt-upsampler-in-generation), once it is re-identified (**Re-identify** in the
+Model Manager).
 
 ## Prompt upsampler in generation
 
@@ -315,6 +317,9 @@ only while the switch is on: Invoke is blocked until you pick a Text LLM that re
 model family clears the pick like any other component; the switch setting is kept. The slot lists every installed Text
 LLM that reads images, but the system prompts are the ones the Black Forest Labs upsampler was trained with, so pick
 **FLUX.3 Prompt Upsampler** or **FLUX.3 Prompt Upsampler (int8)**. The switch works in Generate and on the Canvas.
+
+A single-file Qwen3-VL encoder that reads images is listed too. Picking the file the generation already uses as its
+text encoder saves no memory: it is loaded a second time, as a Text LLM with its vision tower.
 
 Only the positive prompt is rewritten. The negative prompt of Klein Base with CFG is encoded as you wrote it.
 

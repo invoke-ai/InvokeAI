@@ -300,7 +300,8 @@ upsampler का GGUF पहचाना नहीं जाता; [Model Forma
 
 ComfyUI की दोनों single files, Qwen3.5 9B encoder के रूप में भी काम करती हैं, इसलिए MOSS-Image का encoder picker उन्हें दिखाता है। MOSS-Image
 को stock encoder पर train किया गया था, इसलिए इसके लिए Comfy-Org की MOSS-Image encoder फ़ाइल इस्तेमाल करें। Qwen3.5 Encoder के रूप में
-इंस्टॉल की गई upsampler फ़ाइल, re-identify होने के बाद (Model Manager में **Re-identify**) Text LLM के रूप में भी काम करती है।
+इंस्टॉल की गई upsampler फ़ाइल, re-identify होने के बाद (Model Manager में **Re-identify**) Text LLM के रूप में भी काम करती है: Expand Prompt, Image to Prompt और
+[generation के दौरान prompt upsampler](#prompt-upsampler-in-generation) में।
 
 ## जनरेशन में prompt upsampler
 
@@ -314,6 +315,9 @@ switch चालू होने पर ज़रूरी होता है: 
 model family चुनने पर, किसी भी दूसरे component की तरह, चुनाव हट जाता है; switch की सेटिंग बनी रहती है। Slot हर इंस्टॉल किए गए ऐसे Text
 LLM को दिखाता है जो इमेज पढ़ता है, लेकिन system prompts वही हैं जिनके साथ Black Forest Labs upsampler को train किया गया था, इसलिए
 **FLUX.3 Prompt Upsampler** या **FLUX.3 Prompt Upsampler (int8)** चुनें। Switch, Generate में और Canvas पर काम करता है।
+
+इमेज पढ़ने वाला single-file Qwen3-VL encoder भी सूची में दिखता है। वही फ़ाइल चुनने से, जिसे generation पहले से text encoder
+के रूप में इस्तेमाल करता है, कोई memory नहीं बचती: वह दूसरी बार लोड होती है, अपने vision tower के साथ Text LLM के रूप में।
 
 सिर्फ़ positive prompt दोबारा लिखा जाता है। CFG के साथ Klein Base का negative prompt वैसे ही encode होता है जैसा आपने लिखा।
 
