@@ -28,14 +28,19 @@ from invokeai.backend.minimax_h3.reference_conditioning import (
 )
 from invokeai.backend.minimax_h3.text_conditioning import (
     MiniMaxH3TextReference,
-    encode_prompt,
-    encode_prompt_ref2va,
+    build_ref2va_request_presentation,
+    build_request_presentation,
+    encode_presentation,
+    estimate_conditioner_working_memory,
+    validate_text_encoder_depth,
 )
 from invokeai.backend.model_manager.load.model_cache.utils import get_effective_device
+from invokeai.backend.quantization.dequantizing_linear import peak_dequant_transient_bytes
 from invokeai.backend.stable_diffusion.diffusion.conditioning_data import (
     ConditioningFieldData,
     MiniMaxH3ConditioningInfo,
 )
+from invokeai.backend.util.devices import TorchDevice
 
 
 @invocation(
@@ -161,31 +166,20 @@ class MiniMaxH3TextEncoderInvocation(BaseInvocation):
         text_encoder_info = context.models.load(self.text_encoder.text_encoder)
         tokenizer_info = context.models.load(self.text_encoder.tokenizer)
         processor_info = context.models.load(self.text_encoder.processor)
-        with (
-            tokenizer_info.model_on_device() as (_, tokenizer),
-            processor_info.model_on_device() as (_, processor),
-            text_encoder_info.model_on_device() as (_, text_encoder),
-        ):
-            device = get_effective_device(text_encoder)
-            context.util.signal_progress("Running Qwen3-VL text encoder")
+        with tokenizer_info.model_on_device() as (_, tokenizer), processor_info.model_on_device() as (_, processor):
             if text_references:
-                prompt_embeds, text_token_tags = encode_prompt_ref2va(
-                    text_encoder=text_encoder,
-                    tokenizer=tokenizer,
-                    processor=processor,
-                    prompt=self.prompt,
-                    references=text_references,
-                    device=device,
-                )
+                presentation = build_ref2va_request_presentation(tokenizer, processor, self.prompt, text_references)
             else:
-                prompt_embeds, text_token_tags = encode_prompt(
-                    text_encoder=text_encoder,
-                    tokenizer=tokenizer,
-                    processor=processor,
-                    prompt=self.prompt,
-                    keyframe_images=keyframes,
-                    device=device,
-                )
+                presentation = build_request_presentation(tokenizer, processor, self.prompt, keyframes)
+
+            working_mem_bytes = peak_dequant_transient_bytes(
+                text_encoder_info.model, TorchDevice.choose_bfloat16_safe_dtype(text_encoder_info.compute_device)
+            ) + estimate_conditioner_working_memory(len(presentation.token_ids), presentation.num_vision_patches)
+            with text_encoder_info.model_on_device(working_mem_bytes=working_mem_bytes) as (_, text_encoder):
+                device = get_effective_device(text_encoder)
+                context.util.signal_progress("Running Qwen3-VL text encoder")
+                validate_text_encoder_depth(text_encoder)
+                prompt_embeds, text_token_tags = encode_presentation(text_encoder, processor, presentation, device)
 
         # Persist on CPU; required by the idle-GPU-offload contract of this node.
         conditioning_data = ConditioningFieldData(

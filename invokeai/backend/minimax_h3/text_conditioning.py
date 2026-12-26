@@ -125,24 +125,36 @@ def encode_prompt(
     keyframe_images: list | None = None,
     device: torch.device | None = None,
 ) -> tuple[torch.Tensor, torch.Tensor]:
-    """Build MiniMax H3's presentation of a request and encode it.
-
-    Args:
-        text_encoder: A ``Qwen3VLForConditionalGeneration`` (the full released checkpoint).
-        tokenizer: The Qwen2 fast tokenizer.
-        processor: The ``Qwen3VLProcessor`` (needed even for text-only requests: it derives
-            the token-type ids Qwen3-VL's 3D rotary layout keys off).
-        prompt: The prompt, a single string (H3 packs one request into one sequence).
-        keyframe_images: The keyframes already prepared onto the target canvas, in packed
-            order (None or empty for text-to-video).
-        device: The device to run the conditioner on.
-
-    Returns:
-        ``(prompt_embeds, text_token_tags)``: the ``(1, num_text_tokens, text_dim)`` hidden
-        states and the per-row modality tags (vision-block rows are tagged as video).
-    """
+    """Encode a prompt and optional keyframes in packed order."""
     validate_text_encoder_depth(text_encoder)
+    presentation = build_request_presentation(tokenizer, processor, prompt, keyframe_images)
+    return encode_presentation(text_encoder, processor, presentation, device)
 
+
+@dataclass(frozen=True)
+class Presentation:
+    """A tokenized Qwen3-VL request and its CPU vision inputs."""
+
+    token_ids: list[int]
+    token_tags: list[int]
+    vision_inputs: dict[str, torch.Tensor] | None
+    num_vision_patches: int
+    """Total image and video grid rows before spatial merging."""
+
+
+def encode_presentation(
+    text_encoder, processor, presentation: Presentation, device: torch.device | None = None
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Return the unnormalized layer-50 hidden states and CPU tags from a validated encoder."""
+    prompt_embeds = run_text_conditioner(
+        text_encoder, processor, presentation.token_ids, presentation.vision_inputs, device
+    )
+    return prompt_embeds, torch.tensor(presentation.token_tags, dtype=torch.long)
+
+
+def build_request_presentation(tokenizer, processor, prompt: str, keyframe_images: list | None = None) -> Presentation:
+    """Prepare a text-only or keyframe request before acquiring the text encoder."""
+    num_vision_patches = 0
     pixel_values, image_grid_thw = None, None
     token_ids: list[int] = []
     token_tags: list[int] = []
@@ -151,7 +163,9 @@ def encode_prompt(
         pixel_values, image_grid_thw = vision["pixel_values"], vision["image_grid_thw"]
         merge_size = processor.image_processor.merge_size**2
         for index in range(len(keyframe_images)):
-            num_image_tokens = int(image_grid_thw[index].prod()) // merge_size
+            num_patches = int(image_grid_thw[index].prod())
+            num_vision_patches += num_patches
+            num_image_tokens = num_patches // merge_size
             label_ids = tokenizer(f"<Picture {index + 1}>: ", add_special_tokens=False)["input_ids"]
             vision_ids = (
                 [tokenizer.convert_tokens_to_ids("<|vision_start|>")]
@@ -165,8 +179,7 @@ def encode_prompt(
     token_tags += [MINIMAX_H3_TEXT_TAG] * len(prompt_ids)
 
     vision_inputs = None if pixel_values is None else {"pixel_values": pixel_values, "image_grid_thw": image_grid_thw}
-    prompt_embeds = run_text_conditioner(text_encoder, processor, token_ids, vision_inputs, device)
-    return prompt_embeds, torch.tensor(token_tags, dtype=torch.long)
+    return Presentation(token_ids, token_tags, vision_inputs, num_vision_patches)
 
 
 @dataclass
@@ -262,17 +275,23 @@ def encode_prompt_ref2va(
     references: list[MiniMaxH3TextReference],
     device: torch.device | None = None,
 ) -> tuple[torch.Tensor, torch.Tensor]:
-    """Build MiniMax H3's `ref2va` presentation and encode it in one conditioner call.
-
-    The vision tensors are batched PER MODALITY while the presentation is tokenized in
-    request order; the two agree because relative order is preserved within each modality and
-    Qwen3-VL fills the n-th pad *run* of a modality with the n-th entry of that modality's
-    batch. Audio contributes nothing beyond its label.
-    """
+    """Encode a Ref2VA request in one conditioner call."""
     validate_text_encoder_depth(text_encoder)
+    presentation = build_ref2va_request_presentation(tokenizer, processor, prompt, references)
+    return encode_presentation(text_encoder, processor, presentation, device)
 
+
+def build_ref2va_request_presentation(
+    tokenizer, processor, prompt: str, references: list[MiniMaxH3TextReference]
+) -> Presentation:
+    """Prepare a Ref2VA request before acquiring the text encoder.
+
+    Vision tensors are batched per modality. Qwen3-VL fills each modality's pad runs from
+    its batch in order, so tokenization can still follow the original request order.
+    """
     merge_size = processor.image_processor.merge_size**2
     vision_inputs: dict[str, torch.Tensor] = {}
+    num_vision_patches = 0
 
     image_token_counts: list[int] = []
     images = [reference.image for reference in references if reference.kind == "image"]
@@ -282,7 +301,9 @@ def encode_prompt_ref2va(
         image_features = processor.image_processor(images=images, return_tensors="pt")
         vision_inputs["pixel_values"] = image_features["pixel_values"]
         vision_inputs["image_grid_thw"] = image_features["image_grid_thw"]
-        image_token_counts = [int(grid.prod()) // merge_size for grid in image_features["image_grid_thw"]]
+        image_patches = image_features["image_grid_thw"].prod(dim=1).tolist()
+        num_vision_patches += sum(image_patches)
+        image_token_counts = [patches // merge_size for patches in image_patches]
 
     video_block_token_counts: list[int] = []
     video_block_timestamps: list[list[float]] = []
@@ -302,6 +323,7 @@ def encode_prompt_ref2va(
         )
         vision_inputs["pixel_values_videos"] = video_features["pixel_values_videos"]
         vision_inputs["video_grid_thw"] = video_features["video_grid_thw"]
+        num_vision_patches += int(video_features["video_grid_thw"].prod(dim=1).sum())
         video_block_token_counts = [
             int(grid[1]) * int(grid[2]) // merge_size for grid in video_features["video_grid_thw"]
         ]
@@ -316,5 +338,4 @@ def encode_prompt_ref2va(
         tokenizer, prompt, references, image_token_counts, video_block_token_counts, video_block_timestamps
     )
 
-    prompt_embeds = run_text_conditioner(text_encoder, processor, token_ids, vision_inputs, device)
-    return prompt_embeds, torch.tensor(token_tags, dtype=torch.long)
+    return Presentation(token_ids, token_tags, vision_inputs, num_vision_patches)
