@@ -277,6 +277,12 @@ de paso de tiempo, texto y guidance, `norm_out` y el `proj_out` final; estos arc
 Un archivo de kohya que solo contiene esas capas, sin ningún bloque del transformer ni capa del codificador de texto, no se reconoce como FLUX,
 porque Qwen-Image y SD 3 nombran algunas de ellas igual. En FLUX.2, el embebedor de guidance solo existe en FLUX.2 [dev].
 
+Los LoRAs Diffusers/PEFT de FLUX.1 que entrenan solo las capas de atención, como los objetivos por defecto del script DreamBooth
+de diffusers (`to_q`, `to_k`, `to_v`, `to_out.0`), se reconocen como FLUX.1. Un LoRA que entrena solo algunas de las proyecciones
+query, key y value de un bloque (por ejemplo `to_q` y `to_v`) se aplica; las no entrenadas quedan sin cambios. Un archivo que
+nombra un bloque doble más allá del 19.º o uno simple más allá del 38.º, como puede hacerlo un LoRA de HunyuanVideo (20 bloques
+dobles y 40 simples), no se reconoce como FLUX.1.
+
 El entrenamiento LyCORIS de SimpleTuner escribe sus capas con los propios nombres de módulo del modelo aplanados tras un prefijo
 `lycoris_` (por ejemplo, `lycoris_single_transformer_blocks_0_attn_to_k.lokr_w1`). Los archivos con este formato se reconocen
 en FLUX.1 (con las grafías `lycoris_` y `lycoris__`), FLUX.2, SDXL, Z-Image y Wan, como ya ocurría en

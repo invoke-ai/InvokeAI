@@ -16,6 +16,9 @@ from invokeai.backend.patches.lora_conversions.flux_lora_constants import (
 from tests.backend.patches.lora_conversions.lora_state_dicts.flux_dora_onetrainer_format import (
     state_dict_keys as flux_onetrainer_state_dict_keys,
 )
+from tests.backend.patches.lora_conversions.lora_state_dicts.flux_lora_diffusers_attention_only_format import (
+    state_dict_keys as flux_diffusers_attention_only_state_dict_keys,
+)
 from tests.backend.patches.lora_conversions.lora_state_dicts.flux_lora_diffusers_base_model_format import (
     state_dict_keys as flux_diffusers_base_model_state_dict_keys,
 )
@@ -37,6 +40,7 @@ from tests.backend.patches.lora_conversions.lora_state_dicts.utils import keys_t
         flux_diffusers_state_dict_keys,
         flux_diffusers_no_proj_mlp_state_dict_keys,
         flux_diffusers_base_model_state_dict_keys,
+        flux_diffusers_attention_only_state_dict_keys,
     ],
 )
 def test_is_state_dict_likely_in_flux_diffusers_format_true(sd_keys: dict[str, list[int]]):
@@ -58,12 +62,68 @@ def test_is_state_dict_likely_in_flux_diffusers_format_false(sd_keys: dict[str, 
     assert not is_state_dict_likely_in_flux_diffusers_format(state_dict)
 
 
+@pytest.mark.parametrize("prefix", ["transformer.", "base_model.model."])
+@pytest.mark.parametrize("extra_layer", ["transformer_blocks.19.attn.to_q", "single_transformer_blocks.38.attn.to_q"])
+def test_is_state_dict_likely_in_flux_diffusers_format_refuses_blocks_beyond_flux1(prefix: str, extra_layer: str):
+    """FLUX.1 has 19 double and 38 single blocks; HunyuanVideo's transformer has the same names and width with 20 and
+    40, and the converter would leave the extra blocks unprocessed.
+    """
+    sd_keys = {
+        k.replace("transformer.", prefix, 1): v for k, v in flux_diffusers_attention_only_state_dict_keys.items()
+    }
+    sd_keys[f"{prefix}{extra_layer}.lora_A.weight"] = [4, 3072]
+    sd_keys[f"{prefix}{extra_layer}.lora_B.weight"] = [3072, 4]
+
+    assert not is_state_dict_likely_in_flux_diffusers_format(keys_to_mock_state_dict(sd_keys))
+
+
+def test_flux_diffusers_attention_only_lora_without_key_projections_is_identified_and_loads():
+    """Training only the query and value projections of every attention layer still leaves a loadable FLUX.1 file."""
+    sd_keys = {k: v for k, v in flux_diffusers_attention_only_state_dict_keys.items() if ".to_k." not in k}
+    state_dict = keys_to_mock_state_dict(sd_keys)
+
+    assert is_state_dict_likely_in_flux_diffusers_format(state_dict)
+    model = lora_model_from_flux_diffusers_state_dict(state_dict, alpha=None)
+    assert f"{FLUX_LORA_TRANSFORMER_PREFIX}double_blocks.0.img_attn.qkv" in model.layers
+    assert f"{FLUX_LORA_TRANSFORMER_PREFIX}single_blocks.0.linear1" in model.layers
+
+
+@pytest.mark.parametrize("projections", [("to_q", "to_v"), ("add_q_proj", "add_v_proj")])
+@torch.no_grad()
+def test_lora_model_from_flux_diffusers_state_dict_double_block_with_untrained_key(projections: tuple[str, str]):
+    """A LoRA that trains only the query and value of a double block's attention changes those rows of the BFL qkv
+    weight and leaves the key rows as they are.
+    """
+    torch.manual_seed(0)
+    hidden, rank = 3072, 4
+    stream = "img_attn" if projections[0] == "to_q" else "txt_attn"
+    state_dict: dict[str, torch.Tensor] = {}
+    for projection in projections:
+        layer = f"transformer.transformer_blocks.0.attn.{projection}"
+        state_dict[f"{layer}.lora_A.weight"] = torch.randn(rank, hidden)
+        state_dict[f"{layer}.lora_B.weight"] = torch.randn(hidden, rank)
+
+    model = lora_model_from_flux_diffusers_state_dict(state_dict, alpha=None)
+
+    patch = model.layers[f"{FLUX_LORA_TRANSFORMER_PREFIX}double_blocks.0.{stream}.qkv"]
+    delta = patch.get_parameters({"weight": torch.zeros(3 * hidden, hidden)}, 1.0)["weight"]
+    q_layer = f"transformer.transformer_blocks.0.attn.{projections[0]}"
+    v_layer = f"transformer.transformer_blocks.0.attn.{projections[1]}"
+    # alpha=None scales by 1.
+    expected_q = state_dict[f"{q_layer}.lora_B.weight"] @ state_dict[f"{q_layer}.lora_A.weight"]
+    expected_v = state_dict[f"{v_layer}.lora_B.weight"] @ state_dict[f"{v_layer}.lora_A.weight"]
+    assert torch.allclose(delta[:hidden], expected_q, atol=1e-4)
+    assert torch.equal(delta[hidden : 2 * hidden], torch.zeros(hidden, hidden))
+    assert torch.allclose(delta[2 * hidden :], expected_v, atol=1e-4)
+
+
 @pytest.mark.parametrize(
     "sd_keys",
     [
         flux_diffusers_state_dict_keys,
         flux_diffusers_no_proj_mlp_state_dict_keys,
         flux_diffusers_base_model_state_dict_keys,
+        flux_diffusers_attention_only_state_dict_keys,
     ],
 )
 def test_lora_model_from_flux_diffusers_state_dict(sd_keys: dict[str, list[int]]):

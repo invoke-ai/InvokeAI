@@ -1,3 +1,4 @@
+import re
 from typing import Dict
 
 import torch
@@ -12,6 +13,23 @@ from invokeai.backend.patches.lora_conversions.flux_lora_constants import (
     FLUX_LORA_TRANSFORMER_PREFIX,
 )
 from invokeai.backend.patches.model_patch_raw import ModelPatchRaw
+
+FLUX_NUM_DOUBLE_BLOCKS = 19
+FLUX_NUM_SINGLE_BLOCKS = 38
+
+_BLOCK_INDEX_RE = re.compile(r"(single_transformer_blocks|transformer_blocks)\.(\d+)\.")
+
+
+def _has_only_flux1_block_indices(state_dict: dict[str | int, torch.Tensor], prefix: str) -> bool:
+    """Whether every block a key under `prefix` names is one of FLUX.1's, the blocks the conversion reads.
+    HunyuanVideo's transformer shares FLUX.1's block names and width, but has 20 double and 40 single blocks."""
+    limits = {"transformer_blocks": FLUX_NUM_DOUBLE_BLOCKS, "single_transformer_blocks": FLUX_NUM_SINGLE_BLOCKS}
+    for key in state_dict:
+        if isinstance(key, str) and key.startswith(prefix):
+            match = _BLOCK_INDEX_RE.match(key, len(prefix))
+            if match and int(match.group(2)) >= limits[match.group(1)]:
+                return False
+    return True
 
 
 def is_state_dict_likely_in_flux_diffusers_format(state_dict: dict[str | int, torch.Tensor]) -> bool:
@@ -31,26 +49,22 @@ def is_state_dict_likely_in_flux_diffusers_format(state_dict: dict[str | int, to
         return False
 
     # --- Flux.1 diffusers key patterns (separate Q/K/V, ff.net.0.proj) ---
-    # Check if keys use transformer prefix
-    flux1_transformer_keys = [
-        "transformer.single_transformer_blocks.0.attn.to_q.lora_A.weight",
-        "transformer.single_transformer_blocks.0.attn.to_q.lora_B.weight",
-        "transformer.transformer_blocks.0.attn.add_q_proj.lora_A.weight",
-        "transformer.transformer_blocks.0.attn.add_q_proj.lora_B.weight",
-    ]
-    flux1_transformer_present = all(k in state_dict for k in flux1_transformer_keys)
-
-    # Check if keys use base_model.model prefix
-    flux1_base_model_keys = [
-        "base_model.model.single_transformer_blocks.0.attn.to_q.lora_A.weight",
-        "base_model.model.single_transformer_blocks.0.attn.to_q.lora_B.weight",
-        "base_model.model.transformer_blocks.0.attn.add_q_proj.lora_A.weight",
-        "base_model.model.transformer_blocks.0.attn.add_q_proj.lora_B.weight",
-    ]
-    flux1_base_model_present = all(k in state_dict for k in flux1_base_model_keys)
-
-    if flux1_transformer_present or flux1_base_model_present:
-        return True
+    # A single-stream block with separate attn.to_q, and a double-stream block (`transformer_blocks`) whose attention
+    # is trained on either stream: attn.add_q_proj (text) or attn.to_q (image). The DreamBooth script's default targets
+    # (to_k, to_q, to_v, to_out.0) leave the text-stream add_* projections untrained, so only to_q is present. The
+    # single-stream requirement keeps this apart from the families that also name transformer_blocks.N.attn.to_q
+    # (FLUX.2, Qwen-Image, SD 3) and from AuraFlow/FLUX.3, whose double blocks are not called transformer_blocks.
+    # HunyuanVideo shares all of these names, and is told apart by its block count.
+    for prefix in ("transformer.", "base_model.model."):
+        single_present = all(
+            f"{prefix}single_transformer_blocks.0.attn.to_q.{ab}.weight" in state_dict for ab in ("lora_A", "lora_B")
+        )
+        double_present = any(
+            all(f"{prefix}transformer_blocks.0.attn.{q}.{ab}.weight" in state_dict for ab in ("lora_A", "lora_B"))
+            for q in ("add_q_proj", "to_q")
+        )
+        if single_present and double_present and _has_only_flux1_block_indices(state_dict, prefix):
+            return True
 
     # --- Flux2 Klein diffusers key patterns (fused QKV+MLP, ff.linear_in) ---
     # These use Flux2Transformer2DModel naming which differs from Flux.1.
@@ -134,8 +148,6 @@ def lora_layers_from_flux_diffusers_grouped_state_dict(
         grouped_state_dict = {k.replace("transformer.", ""): v for k, v in grouped_state_dict.items()}
 
     # Constants for FLUX.1
-    num_double_layers = 19
-    num_single_layers = 38
     hidden_size = 3072
     mlp_ratio = 4.0
     mlp_hidden_dim = int(hidden_size * mlp_ratio)
@@ -215,7 +227,7 @@ def lora_layers_from_flux_diffusers_grouped_state_dict(
     add_lora_layer_if_present("x_embedder", "img_in")
 
     # Double transformer blocks.
-    for i in range(num_double_layers):
+    for i in range(FLUX_NUM_DOUBLE_BLOCKS):
         # norms.
         add_lora_layer_if_present(f"transformer_blocks.{i}.norm1.linear", f"double_blocks.{i}.img_mod.lin")
         add_lora_layer_if_present(f"transformer_blocks.{i}.norm1_context.linear", f"double_blocks.{i}.txt_mod.lin")
@@ -229,6 +241,7 @@ def lora_layers_from_flux_diffusers_grouped_state_dict(
             ],
             [(hidden_size, hidden_size), (hidden_size, hidden_size), (hidden_size, hidden_size)],
             f"double_blocks.{i}.img_attn.qkv",
+            allow_missing_keys=True,
         )
         add_qkv_lora_layer_if_present(
             [
@@ -238,6 +251,7 @@ def lora_layers_from_flux_diffusers_grouped_state_dict(
             ],
             [(hidden_size, hidden_size), (hidden_size, hidden_size), (hidden_size, hidden_size)],
             f"double_blocks.{i}.txt_attn.qkv",
+            allow_missing_keys=True,
         )
 
         # ff img_mlp
@@ -271,7 +285,7 @@ def lora_layers_from_flux_diffusers_grouped_state_dict(
         )
 
     # Single transformer blocks.
-    for i in range(num_single_layers):
+    for i in range(FLUX_NUM_SINGLE_BLOCKS):
         # norms
         add_lora_layer_if_present(
             f"single_transformer_blocks.{i}.norm.linear",

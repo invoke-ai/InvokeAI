@@ -167,6 +167,9 @@ CLIP और T5 encoders को भी। Supported layouts में LyCORIS, Di
 LoRA scale सेट करती हैं। kohya और OneTrainer LoRAs जो transformer blocks के बाहर की layers (`img_in`, `txt_in`,
 time, vector और guidance embedders, last layer) को train करते हैं, वे भी supported हैं, बशर्ते वे कम से कम एक
 block भी train करें (OneTrainer फ़ाइलें: कम से कम एक single-block layer)।
+Diffusers/PEFT layout के जो FLUX.1 LoRAs सिर्फ़ attention train करते हैं (DreamBooth के default targets `to_q`, `to_k`,
+`to_v`, `to_out.0`), वे पहचाने जाते हैं, और जो LoRA किसी block की query, key और value projections में से सिर्फ़ कुछ train
+करता है (जैसे `to_q` और `to_v`), वह लागू होता है; बिना train की गई projections अपरिवर्तित रहती हैं।
 
 ## PiD से सुपर-रिज़ॉल्यूशन डिकोडिंग
 

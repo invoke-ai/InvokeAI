@@ -278,6 +278,12 @@ Timestep-, Text- und Guidance-Embedder, `norm_out` und das abschließende `proj_
 Eine kohya-Datei, die nur solche Schichten enthält, ohne Transformer-Block oder Text-Encoder-Schichten, wird nicht als FLUX erkannt,
 weil Qwen-Image und SD 3 einige davon gleich benennen. Bei FLUX.2 existiert der Guidance-Embedder nur in FLUX.2 [dev].
 
+FLUX.1-Diffusers/PEFT-LoRAs, die nur die Attention-Schichten trainieren, etwa die Standardziele des DreamBooth-Skripts von
+diffusers (`to_q`, `to_k`, `to_v`, `to_out.0`), werden als FLUX.1 erkannt. Eine LoRA, die nur einen Teil der Query-, Key- und
+Value-Projektionen eines Blocks trainiert (etwa `to_q` und `to_v`), wird angewendet; die nicht trainierten bleiben unverändert.
+Eine Datei, die einen Double-Block nach dem 19. oder einen Single-Block nach dem 38. benennt, wie es eine HunyuanVideo-LoRA kann
+(20 Double- und 40 Single-Blöcke), wird nicht als FLUX.1 erkannt.
+
 Das LyCORIS-Training von SimpleTuner schreibt seine Schichten mit den eigenen Modulnamen des Modells, abgeflacht hinter einem
 `lycoris_`-Präfix (zum Beispiel `lycoris_single_transformer_blocks_0_attn_to_k.lokr_w1`). Dateien in diesem Layout werden erkannt
 für FLUX.1 (sowohl in der Schreibweise `lycoris_` als auch `lycoris__`), FLUX.2, SDXL, Z-Image und Wan, wie bereits für

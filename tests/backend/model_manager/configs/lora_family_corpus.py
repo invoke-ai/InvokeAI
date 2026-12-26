@@ -383,6 +383,16 @@ def _flux2_klein_native() -> Keys:
     }
 
 
+def _hunyuan_video_attention(double_stream_query: str) -> Keys:
+    """HunyuanVideo's transformer (20 double and 40 single blocks) shares FLUX.1's diffusers names and width."""
+    keys: Keys = {}
+    for block in range(20):
+        keys |= _pair(f"transformer.transformer_blocks.{block}.attn.{double_stream_query}", 3072, 3072)
+    for block in range(40):
+        keys |= _pair(f"transformer.single_transformer_blocks.{block}.attn.to_q", 3072, 3072)
+    return keys
+
+
 def _auraflow() -> Keys:
     """AuraFlow's single blocks share FLUX.3's diffusers attention names and width."""
     keys: Keys = {}
@@ -1080,6 +1090,9 @@ def _built_cases() -> list[Case]:
         Case("flux3-ai-toolkit-without-header", _keys("flux3_lora_aitoolkit_format"), lora(B.Flux3)),
         # Only FLUX.3's single-block MLP is its own; the attention alone could be AuraFlow's.
         Case("auraflow-single-block-attention", _auraflow(), UNCLAIMED),
+        # FLUX.1 has 19 double and 38 single blocks; a LoRA on 20 and 40 is HunyuanVideo's, which FLUX.1 cannot load.
+        Case("hunyuan-video-attention-to-q", _hunyuan_video_attention("to_q"), UNCLAIMED),
+        Case("hunyuan-video-attention-add-q-proj", _hunyuan_video_attention("add_q_proj"), UNCLAIMED),
         Case("flux3-checkpoint", flux3_klein_keys.state_dict_keys, UNCLAIMED),
         Case("sd3-onetrainer-legacy-with-top-level-layers", _sd3_onetrainer_legacy(), UNCLAIMED),
         Case("flux3-folder", _keys("flux3_lora_diffusers_format"), folder_lora(B.Flux3), folder=True),
