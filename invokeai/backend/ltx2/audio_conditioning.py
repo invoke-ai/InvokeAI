@@ -41,7 +41,7 @@ def build_mel_transform(vocoder: torch.nn.Module, *, hop_length: int) -> torch.n
     every input. They are copied here rather than recomputed: a filterbank fitted to the model is
     not something to re-derive from a formula and hope the conventions match.
     """
-    from diffusers.pipelines.ltx2.vocoder import MelSTFT
+    from diffusers.models.autoencoders.vocoder_ltx2 import MelSTFT
 
     source = vocoder.mel_stft
     transform = MelSTFT(
