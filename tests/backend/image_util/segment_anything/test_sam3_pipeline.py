@@ -99,6 +99,30 @@ def test_a_filter_keeps_the_instance_it_names(model: Sam3Model, processor: Sam3P
     assert torch.equal(largest.probabilities[0], everything.probabilities[areas.argmax()])
 
 
+@pytest.mark.parametrize(("mask_threshold", "chosen_score"), [(0.3, 0.7), (0.7, 0.9)])
+def test_the_largest_instance_is_counted_at_the_mask_threshold(
+    processor: Sam3Processor, mask_threshold: float, chosen_score: float
+) -> None:
+    # The first instance covers more pixels faintly, the second fewer pixels surely.
+    probabilities = torch.full((2, 4, 4), 0.01)
+    probabilities[0, :3] = 0.4
+    probabilities[0, 3, 0] = 0.8
+    probabilities[1, :2] = 0.8
+    outputs = SimpleNamespace(
+        pred_logits=torch.logit(torch.tensor([[0.7, 0.9]])),
+        pred_masks=torch.logit(probabilities)[None],
+        presence_logits=None,
+    )
+    instances = find(
+        lambda **_: outputs,
+        processor,
+        Image.new("RGB", (8, 8)),
+        mask_threshold=mask_threshold,
+        mask_filter="largest",
+    )
+    assert instances.scores.tolist() == pytest.approx([chosen_score])
+
+
 def test_a_long_prompt_is_cut_to_what_the_text_encoder_takes(model: Sam3Model, processor: Sam3Processor) -> None:
     prompt = " ".join(["red car parked near the old stone house"] * 6)
     assert len(processor.tokenizer(prompt)["input_ids"]) > TEXT_TOKEN_LIMIT

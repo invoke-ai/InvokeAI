@@ -33,7 +33,7 @@ Invoke generiert mit Modellen: lokalen Modellen, die auf Ihrer eigenen Hardware 
   </Card>
 </CardGrid>
 
-**SAM 3** (Segmentierung per Textprompt) wird hier wie jedes andere Modell installiert. Der Node **Segment Anything 3** im Workflow-Editor verwendet es. Segment Anything 1 und 2 sowie Grounding DINO werden nicht hier installiert: Sie werden heruntergeladen, wenn ein Werkzeug sie zum ersten Mal verwendet. SAM 3 ist zugangsbeschränkt: Beantragen Sie den Zugang auf der Hugging-Face-Seite des Modells, warten Sie die Freigabe durch Meta ab und fügen Sie dann im Model Manager unter **API Keys** Ihr HuggingFace-Token hinzu.
+**SAM 3** (Segmentierung per Textprompt) wird hier wie jedes andere Modell installiert. Der Node **Segment Anything 3** im Workflow-Editor verwendet es. Segment Anything 1 und 2 sowie Grounding DINO werden nicht hier installiert: Sie werden heruntergeladen, wenn ein Werkzeug sie zum ersten Mal verwendet. SAM 3 steht unter Metas [SAM License](https://github.com/facebookresearch/sam3/blob/main/LICENSE) und ist zugangsbeschränkt: Beantragen Sie den Zugang auf der Hugging-Face-Seite des Modells, warten Sie die Freigabe durch Meta ab und fügen Sie dann im Model Manager unter **API Keys** Ihr HuggingFace-Token hinzu.
 
 ## Lokal oder extern
 
@@ -224,6 +224,8 @@ Invoke identifiziert ein Modell anhand seiner Dateien und greift nur dort auf se
 | `cover_image` | Das Titelbild, eingebettet als Data-URL. |
 
 Felder, die Sie nicht gesetzt haben, werden weggelassen. Beim Import werden Felder der obersten Ebene, die Invoke nicht erkennt, übersprungen, ein Feld, das das Modell nicht hat, wird übersprungen und in einem Hinweis genannt, und der Rest wird angewendet. Eine Standardeinstellung, die die empfangende Version nicht kennt, lässt den Import dieses Modells fehlschlagen. Eine Datei wird abgelehnt, wenn `source_url` keine `http://`- oder `https://`-URL ist oder `cover_image` keine Bild-Data-URL.
+
+Mit [Invoke Transfer](/users-guide/workflows/invoke-transfer/) können Sie Modellgewichte zwischen Invoke-Installationen kopieren. Die zugehörigen Workflows können Sie in dieselbe ZIP-Datei aufnehmen.
 
 ## Formate und Familien
 

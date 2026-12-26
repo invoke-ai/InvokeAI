@@ -22,8 +22,8 @@ SCORES_PER_ELEMENT = 17
 VISION_SCORES = 16 * 5184**2 * SCORES_PER_ELEMENT
 
 
-def reservation(conv_backend: str, allocator: str) -> int:
-    platform = Platform(conv_backend, allocator, "windows")  # type: ignore[arg-type]
+def reservation(conv_backend: str, allocator: str, os: str = "windows") -> int:
+    platform = Platform(conv_backend, allocator, os)  # type: ignore[arg-type]
     values = shipped_coefficients(SAM3_FORWARD_SPEC, platform)
     return SAM3_FORWARD_SPEC.evaluate({"images": 1, "score_matrix_bytes": 0}, values).reservation_bytes
 
@@ -39,6 +39,10 @@ def test_the_forward_on_a_fused_kernel_reserves_what_was_measured_with_the_margi
     assert reservation("cudnn", "native") == 546 * MIB
     assert reservation("miopen", "native") == 609 * MIB
     assert reservation("miopen", "expandable") == reservation("miopen", "native")
+    # Off Windows the native allocator demanded 912 MiB on a Radeon Pro W7900, and expandable segments there are
+    # priced as it.
+    assert reservation("miopen", "native", os="linux") == 958 * MIB
+    assert reservation("miopen", "expandable", os="linux") == 958 * MIB
     assert reservation("cudnn", "cudaMallocAsync") == reservation("cudnn", "native")
 
 

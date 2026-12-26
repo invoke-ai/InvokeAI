@@ -77,10 +77,13 @@ def write_sam3_folder(
     processor_config: bool = True,
     tokenizer: bool = True,
     tokenizer_config: bool = True,
+    weight_name: str = "model.safetensors",
+    dtype: torch.dtype = torch.float32,
 ) -> Path:
     """Write a tiny SAM 3 folder. `video` is `facebook/sam3`'s layout (`Sam3VideoModel`, prefixed tensors); otherwise
     a standalone `Sam3Model`. `drop_tensor` leaves one detector tensor out, `reshape_tensor` doubles one's first
-    dimension. `shards` splits the weights over two files with an index."""
+    dimension. `shards` splits the weights over two files with an index; otherwise they are in `weight_name`, the
+    detector's in `dtype`."""
     folder.mkdir(parents=True, exist_ok=True)
     config = (
         Sam3VideoConfig(detector_config=_DETECTOR, architectures=["Sam3VideoModel"])
@@ -104,13 +107,13 @@ def write_sam3_folder(
     if reshape_tensor is not None:
         shapes[reshape_tensor] = (shapes[reshape_tensor][0] * 2, *shapes[reshape_tensor][1:])
     prefix = "detector_model." if video else ""
-    tensors = {f"{prefix}{key}": torch.zeros(shape) for key, shape in shapes.items()}
+    tensors = {f"{prefix}{key}": torch.zeros(shape, dtype=dtype) for key, shape in shapes.items()}
     if video:
         tensors["tracker_model.memory_attention.weight"] = torch.zeros(2, 2)
         tensors["tracker_neck.conv.weight"] = torch.zeros(2, 2)
 
     if not shards:
-        save_file(tensors, folder / "model.safetensors")
+        save_file(tensors, folder / weight_name)
         return folder
     names = sorted(tensors)
     halves = {"model-00001-of-00002.safetensors": names[::2], "model-00002-of-00002.safetensors": names[1::2]}

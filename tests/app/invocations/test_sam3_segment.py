@@ -151,6 +151,14 @@ def test_the_instances_are_merged() -> None:
     assert torch.equal(saved_mask(ctx), square(1, 1, 3) | square(6, 9, 4))
 
 
+@pytest.mark.parametrize(("mask_threshold", "expected"), [(0.4, True), (0.6, False)])
+def test_the_masks_are_cut_at_the_mask_threshold(mask_threshold: float, expected: bool) -> None:
+    probabilities = square(2, 2, 4).float() * 0.55
+    found = Sam3Instances(probabilities=probabilities[None], scores=torch.tensor([0.9]))
+    _, ctx, _ = run(node(prompt="cat", mask_threshold=mask_threshold, apply_polygon_refinement=False), found)
+    assert torch.equal(saved_mask(ctx), square(2, 2, 4) & expected)
+
+
 def test_refinement_fills_holes_and_keeps_an_empty_instance_among_the_hits() -> None:
     ring = square(1, 1, 8)
     ring[3:6, 3:6] = False

@@ -33,7 +33,7 @@ Invoke generates with models: local models that run on your own hardware, and ex
   </Card>
 </CardGrid>
 
-**SAM 3** (text-prompted segmentation) is installed here like any other model. The **Segment Anything 3** node in the workflow editor uses it. Segment Anything 1 and 2 and Grounding DINO are not installed here: they download the first time a tool uses them. SAM 3 is gated: request access on its Hugging Face page, wait for Meta's approval, then add your HuggingFace token under **API Keys** in the Model Manager.
+**SAM 3** (text-prompted segmentation) is installed here like any other model. The **Segment Anything 3** node in the workflow editor uses it. Segment Anything 1 and 2 and Grounding DINO are not installed here: they download the first time a tool uses them. SAM 3 is released under Meta's [SAM License](https://github.com/facebookresearch/sam3/blob/main/LICENSE) and is gated: request access on its Hugging Face page, wait for Meta's approval, then add your HuggingFace token under **API Keys** in the Model Manager.
 
 ## Local or external
 
@@ -224,6 +224,8 @@ Invoke identifies a model from its files, and falls back to its name only where 
 | `cover_image` | The cover image, embedded as a data URL. |
 
 Fields you haven't set are left out. On import, top-level fields Invoke doesn't recognize are skipped, a field the model doesn't have is skipped and named in a notice, and the rest is applied. A default setting the receiving version doesn't know makes that model's import fail. A file is rejected if `source_url` is not an `http://` or `https://` URL or `cover_image` is not an image data URL.
+
+To copy model weights between Invoke installations, use [Invoke Transfer](/users-guide/workflows/invoke-transfer/). You can include the workflows that use them in the same ZIP.
 
 ## Formats and families
 
