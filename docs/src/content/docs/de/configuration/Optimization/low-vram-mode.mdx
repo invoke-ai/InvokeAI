@@ -453,19 +453,55 @@ Derselbe Seed reproduziert ein ungekacheltes Ergebnis jedoch nicht exakt.
 | Die Generierung ist sehr langsam, und der Task-Manager zeigt belegten gemeinsam genutzten GPU-Speicher an (Windows) | Deaktivieren Sie den Sysmem-Fallback bei diskreten NVIDIA-GPUs. Schließen Sie bei AMD andere GPU-Programme und lesen Sie die AMD-Hinweise. Beides finden Sie unter [Plattformhinweise](#platform-notes). |
 | Der Wechsel etwa zwischen SDXL und FLUX.1 dauert jedes Mal einige Sekunden | Wenn beide gemeinsam in den VRAM passen, `offload_on_architecture_switch: false`. |
 | Die RAM-Nutzung ist dauerhaft hoch | `keep_ram_copy_of_weights: false` oder ein niedrigerer Wert für `max_cache_ram_gb`. |
-| Invoke beendet sich unter Windows mit dem Fehlercode `3221225477` oder stürzt mit `0xc0000005` in `eventvwr.msc` ab | Die Windows-Auslagerungsdatei ist voll: siehe unten. |
+| Invoke beendet sich unter Windows mit dem Fehlercode `3221225477`, stürzt mit `0xc0000005` in `eventvwr.msc` ab oder bricht mit „Windows cannot provide enough virtual memory to read …“ ab | Windows hat keinen zugesicherten Speicher mehr (RAM plus Auslagerungsdatei): siehe unten. |
 
 ### Windows-Auslagerungsdatei
 
-Invoke benötigt viel virtuellen Speicher (auch zugesicherter Speicher, Committed Memory, genannt). Unter Windows kann dies die Größenbeschränkung der Auslagerungsdatei
-erreichen, und Invoke stürzt ab; [Issue #7563](https://github.com/invoke-ai/InvokeAI/issues/7563) enthält die technischen Details.
-Der Absturz geht meist mit dem Windows-Fehlercode `3221225477` einher oder erfolgt ganz ohne Fehlermeldung mit einem Fehler `0xc0000005` (derselbe
-Code in Hexadezimalschreibweise) in `eventvwr.msc`.
+Invoke benötigt viel virtuellen Speicher (auch zugesicherter Speicher, Committed Memory, genannt: RAM plus Auslagerungsdatei). Unter Windows kann dies die
+Commit-Grenze erreichen; [Issue #7563](https://github.com/invoke-ai/InvokeAI/issues/7563) enthält die technischen Details.
 
-- Stellen Sie sicher, dass auf dem Datenträger Platz zum Wachsen der Auslagerungsdatei ist. Beobachten Sie die Datenträgerauslastung, während Invoke läuft: Wenn sie
+Zwei Dinge verbrauchen davon mehr, als man erwartet:
+
+- Invoke liest die meisten großen Einzeldatei-Modelle (eine `.safetensors`-Datei) über eine Dateizuordnung (File Mapping). Beim Lesen rechnet Windows kurzzeitig
+  etwa die doppelte Dateigröße dem zugesicherten Speicher an, danach etwa die Dateigröße. Das Lesen des 25,3 GiB großen MiniMax-H3-Text-Encoders erreichte
+  eine Spitze von etwa 52 GiB.
+- Unter Windows zählt auch der VRAM, den PyTorch belegt, zum zugesicherten Speicher.
+
+Um einen Absturz zu vermeiden, prüft Invoke unter Windows vor einem solchen Lesevorgang, ob Windows den benötigten Speicher zusichern kann. Wenn nicht,
+gibt Invoke den GPU-Speicher frei, den PyTorch zwischengespeichert hält, und entlädt inaktive zwischengespeicherte Modelle, auch inaktive, die für eine andere GPU zwischengespeichert sind,
+und gibt danach noch einmal frei, was möglich ist. Gesperrte oder in Benutzung befindliche Modelle werden nie entladen. Nur wenn das immer noch nicht reicht,
+bricht die Generierung mit diesem Fehler ab (englischer Originaltext):
+
+```text
+Windows cannot provide enough virtual memory to read '<file>': reading it needs about N GiB of committed memory (RAM plus page file), and only about M GiB is available. Close other programs or enlarge the Windows page file: https://invoke.ai/configuration/optimization/low-vram-mode/#windows-page-file
+```
+
+Der Teil „and only about M GiB is available“ erscheint nur, wenn Windows weniger meldet, als das Lesen braucht. Die Oberfläche zeigt die Meldung mit dem Präfix
+`Loading model '<name>' failed:`. Auf integrierten GPUs (zum Beispiel RTX Spark) lehnt stattdessen eine ältere Host-Speicher-Prüfung solche Ladevorgänge ab, mit
+„Insufficient host memory for a mapped safetensors load …“.
+
+Die Prüfung gilt für die großen Einzeldatei-Modelle, die Invoke selbst liest, etwa FLUX, Qwen-Image, Krea-2, MiniMax-H3 und LTX-2, sowie deren Text-Encoder. Sie gilt nicht
+für SD-1.5- und SDXL-Einzeldatei-Checkpoints, die diffusers liest, und auch nicht für SDNQ-quantisierte Modelle, ControlNets, IP-Adapter, LoRAs oder die meisten als Ordner gespeicherten Modelle. Auch bei geprüften Lesevorgängen kann ein anderes Programm
+oder eine Generierung auf einer anderen GPU Speicher belegen, während Invoke liest. Der zugesicherte Speicher kann dann trotzdem ausgehen, und der Prozess endet mit dem Windows-Fehlercode `3221225477`
+oder ganz ohne Fehlermeldung mit einem Fehler `0xc0000005` (derselbe Code in Hexadezimalschreibweise) in `eventvwr.msc`.
+
+Typisches Muster: Die erste Generierung funktioniert, eine spätere schlägt fehl oder stürzt ab, weil eine große Komponente erneut gelesen werden muss, etwa nach einer
+Änderung des Prompts. Der RAM-Cache war zu klein, um sie zu behalten, also liest Invoke sie noch einmal. Auf einer 16-GB-GPU beträgt der Standard-RAM-Cache höchstens etwa 13 GB und ist damit kleiner als
+der 27 GB große Text-Encoder und der 21 GB große Transformer von MiniMax-H3-Image, sodass beide bei jedem neuen Prompt erneut gelesen werden. Bei 2048×2048 mit MiniMax-H3-Image int8 auf einer auf 16 GB
+begrenzten RTX 4090 (damit sie sich wie eine 16-GB-Karte verhält) erreichte der zugesicherte Speicher von Invoke bei der ersten Generierung etwa 54 GiB und bei späteren etwa 62 GiB.
+
+Als Faustregel gilt: RAM plus Auslagerungsdatei müssen die Spitze von Invoke und alles andere, was läuft, abdecken. Die Spitze von Invoke beträgt etwa
+das Doppelte der größten einzelnen gelesenen Modelldatei, plus die im RAM gehaltenen Modelle, plus den belegten VRAM.
+
+- Stellen Sie sicher, dass auf dem Laufwerk mit der Auslagerungsdatei Platz zum Wachsen ist. Beobachten Sie die Datenträgerauslastung, während Invoke läuft: Wenn sie
   vor dem Absturz auf nahezu 100 % steigt, ist dies sehr wahrscheinlich die Ursache. Geben Sie Speicherplatz frei.
-- Lassen Sie die Auslagerungsdatei auf **System managed** (Standard), damit Windows sie bei Bedarf vergrößern kann.
-  Große CUDA-Zuweisungen auf RTX Spark können trotzdem die Commit-Grenze erreichen.
+- Eine vom System verwaltete Auslagerungsdatei (**System managed**, Standard) ist in Ordnung, solange auf dem Laufwerk Platz ist: Windows vergrößert sie, wenn der zugesicherte Speicher steigt,
+  aber möglicherweise nicht rechtzeitig für einen großen Lesevorgang. Große CUDA-Zuweisungen auf RTX Spark können trotzdem die Commit-Grenze erreichen; siehe den Hinweis unten.
+- Tritt der Fehler oder der Absturz trotzdem auf, legen Sie eine benutzerdefinierte Größe fest: Systemeigenschaften > Erweitert > Leistung > Einstellungen > Erweitert > Virtueller Arbeitsspeicher > Ändern.
+  Deaktivieren Sie „Auslagerungsdateigröße für alle Laufwerke automatisch verwalten“, wählen Sie das Laufwerk und dann „Benutzerdefinierte Größe“. Prüfen Sie vor dem Start von Invoke, was bereits zugesichert ist:
+  Task-Manager > Leistung > Arbeitsspeicher > „Zugesichert“. Setzen Sie die Anfangsgröße auf mindestens die Spitze von Invoke plus diesen Wert, abzüglich Ihres RAM, und die Maximalgröße auf mindestens die Anfangsgröße
+  (eine größere Maximalgröße lässt sie weiter wachsen). Beispiel: MiniMax-H3-Image auf einer 16-GB-Karte erreicht etwa 62 GiB. Bei 64 GB RAM und 15 GB bereits zugesichert sind das etwa 13 GB, also großzügig aufrunden,
+  zum Beispiel 32 GB Anfangsgröße. Mit gesetzter Anfangsgröße muss Windows die Auslagerungsdatei nicht mitten in einem Lesevorgang vergrößern. Klicken Sie auf „Festlegen“, dann auf „OK“, und starten Sie Windows neu.
 
 :::note[Windows auf ARM64 (RTX Spark)]
 Windows kann die Grenze für zugesicherten Speicher erreichen, bevor das GPU-Budget von Spark erschöpft ist.

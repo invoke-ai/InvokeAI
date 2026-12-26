@@ -95,4 +95,4 @@ Diffusers transformer के साथ काम करती हैं।
 
 - models लोड होने के बाद 2048×2048 की text-to-image generation में लगभग 4 s प्रति step लगता है, 6 steps के लिए करीब 25 s। transformer आंशिक रूप से offload होकर चलता है, लगभग 75% VRAM में रहता है।
 - दो reference इमेज के साथ editing में लगभग 8 s प्रति step लगता है।
-- transformer (~21 GB) और text encoder (~27 GB) दोनों RAM में बड़े हैं। लगभग 48 GB से छोटे RAM cache के साथ InvokeAI हर generation पर उनमें से एक को फिर से load करता है। यह धीमा है, error नहीं।
+- transformer (~21 GB) और text encoder (~27 GB) दोनों RAM में बड़े हैं। लगभग 48 GB से छोटे RAM cache के साथ InvokeAI हर generation पर उनमें से एक को फिर से load करता है। यह धीमा है, error नहीं, बशर्ते Windows के पास हर बार पढ़ने के लिए पर्याप्त RAM और पेज फ़ाइल हो: [Windows पेज फ़ाइल](/configuration/optimization/low-vram-mode/#windows-page-file) देखें।

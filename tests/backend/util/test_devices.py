@@ -3,7 +3,9 @@ Test abstract device class.
 """
 
 import ctypes
+import sys
 import threading
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -1639,3 +1641,81 @@ def test_forced_empty_cache_the_backend_refuses_raises(refusing_backend):
 
     assert refusing_backend.calls == 1
     assert refusing_backend.observer.calls == ["before", "after:False"]
+
+
+_win32_only = pytest.mark.skipif(sys.platform != "win32", reason="VirtualAlloc exists only on Windows")
+
+_CAPPED_PROBE_SCRIPT = """
+import ctypes, ctypes.wintypes as wt, psutil
+from invokeai.backend.util.devices import windows_can_commit
+
+class Basic(ctypes.Structure):
+    _fields_ = [("a", ctypes.c_longlong), ("b", ctypes.c_longlong), ("LimitFlags", wt.DWORD),
+                ("c", ctypes.c_size_t), ("d", ctypes.c_size_t), ("e", wt.DWORD), ("f", ctypes.c_size_t),
+                ("g", wt.DWORD), ("h", wt.DWORD)]
+
+class Extended(ctypes.Structure):
+    _fields_ = [("Basic", Basic), ("io", ctypes.c_ulonglong * 6), ("ProcessMemoryLimit", ctypes.c_size_t),
+                ("JobMemoryLimit", ctypes.c_size_t), ("PeakProcess", ctypes.c_size_t), ("PeakJob", ctypes.c_size_t)]
+
+k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+k32.CreateJobObjectW.restype = wt.HANDLE
+k32.GetCurrentProcess.restype = wt.HANDLE
+k32.AssignProcessToJobObject.argtypes = [wt.HANDLE, wt.HANDLE]
+k32.AssignProcessToJobObject.restype = wt.BOOL
+k32.SetInformationJobObject.argtypes = [wt.HANDLE, ctypes.c_int, ctypes.c_void_p, wt.DWORD]
+k32.SetInformationJobObject.restype = wt.BOOL
+job = k32.CreateJobObjectW(None, None)
+info = Extended()
+info.Basic.LimitFlags = 0x100  # JOB_OBJECT_LIMIT_PROCESS_MEMORY
+# Commit already held (torch is loaded) plus 512 MiB of room.
+info.ProcessMemoryLimit = psutil.Process().memory_info().private + 512 * 2**20
+assert k32.SetInformationJobObject(job, 9, ctypes.byref(info), ctypes.sizeof(info)), "SetInformationJobObject"
+if not k32.AssignProcessToJobObject(job, k32.GetCurrentProcess()):
+    print("NO_JOB", ctypes.get_last_error())
+    raise SystemExit(0)
+print(windows_can_commit(2 * 2**30), windows_can_commit(64 * 2**20))
+"""
+
+
+@_win32_only
+def test_windows_can_commit_answers_for_a_real_allocation():
+    assert devices_module.windows_can_commit(0) is True
+    assert devices_module.windows_can_commit(1 << 20) is True
+    assert devices_module.windows_can_commit(1 << 60) is False
+
+
+@_win32_only
+def test_windows_can_commit_releases_what_it_probed():
+    import psutil
+
+    process = psutil.Process()
+    before = process.memory_info().private
+    for _ in range(8):
+        assert devices_module.windows_can_commit(256 * 2**20) is True
+    # Eight leaked probes would hold 2 GiB of commit.
+    assert process.memory_info().private - before < 256 * 2**20
+
+
+@_win32_only
+def test_windows_can_commit_is_a_commit_and_not_a_reservation():
+    import subprocess
+
+    repo_root = Path(__file__).resolve().parents[3]
+    result = subprocess.run(
+        [sys.executable, "-c", _CAPPED_PROBE_SCRIPT],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert result.returncode == 0, result.stderr
+    if result.stdout.startswith("NO_JOB"):
+        pytest.skip(f"this process cannot be put under a job object (Windows error {result.stdout.split()[1]})")
+    # With 512 MiB of commit room left, a reserve-only probe of 2 GiB would still succeed.
+    assert result.stdout.split() == ["False", "True"]
+
+
+def test_windows_can_commit_has_no_answer_off_windows(monkeypatch):
+    monkeypatch.setattr(devices_module, "sys", SimpleNamespace(platform="linux"))
+    assert devices_module.windows_can_commit(1 << 20) is None

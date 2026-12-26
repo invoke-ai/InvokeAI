@@ -452,6 +452,8 @@ Loaders turn a config into an in-memory model. Every module in this folder is im
 
    Community single-file checkpoints often use key names that differ from diffusers, for example fused projections. Verify the conversion numerically against the diffusers module on a small config.
 
+   **Declare `_safetensors_readers` for a submodel the loader reads through a mapping.** On Windows, a mapped read of a large `.safetensors` file briefly charges about twice the file's size to committed memory (RAM plus page file). Before such a read, the model manager checks that Windows can commit that much, and unloads idle cached models or stops with an error instead of crashing the process. The check only covers submodels whose loader declares how it reads: set `_safetensors_readers` to `"mmap"` for a loader that reads with `safetensors.torch.load_file`, or to `"auto"` for one that reads with `load_safetensors_checkpoint` without `owned=True` or `component=True` (it picks `pread` for float8 files by itself). Do not declare it for a loader whose read does not map the file (reads with `pread`, `owned=True`, or `component=True` for a partial selection): the check would demand about twice the file's size, where the read itself needs about the file's size once, and refuse loads that fit. A test over the loader registry in `tests/backend/model_manager/load/test_loader_makes_room_before_reading.py` covers every registered loader except the formats left outside the check by scope (folder formats such as diffusers, whose shards are read one at a time and mostly are not covered, GGUF, ONNX and embeddings), and fails when a loader neither declares `_safetensors_readers` nor appears in its allowlist with a reason. See [Windows page file](/configuration/optimization/low-vram-mode/#windows-page-file).
+
    **Read structural hyperparameters from the checkpoint.** A loader that hard-codes the depth or a width and loads with `strict=False` builds the wrong model without an error when a finetune changes them: it fills the first N blocks of a deeper checkpoint and drops the rest as unexpected keys, which `log_unexpected_keys` reports at DEBUG only. `reject_incomplete_load` does not catch this either -- nothing is *missing*. Anima's loader took Anima-2.9B's first 28 of 40 blocks this way and generated degraded images. Count blocks from the state dict (`count_anima_dit_blocks`), refuse gaps, and read further hyperparameters from the safetensors header where the checkpoint records them (`read_safetensors_metadata`).
 
 3. **VAE loader (only for a new VAE)**
@@ -469,6 +471,7 @@ Loaders turn a config into an in-memory model. Every module in this folder is im
 - [ ] Depth and other structural hyperparameters read from the checkpoint, not hard-coded
 - [ ] Quantized formats via the existing `invokeai/backend/quantization/` helpers
 - [ ] FP8 Storage: the loader casts, or declares `Unimplemented` / `NotApplicable` at registration
+- [ ] `_safetensors_readers` declared (`"mmap"` or `"auto"`) for every submodel the loader reads through a mapping, and for none whose read does not map the file (`pread`, `owned=True`, partial `component=True`)
 - [ ] VAE and encoder loaders (if new)
 - [ ] [Model Format Support](/users-guide/models/model-format-support/) updated for every format the loaders accept or refuse
 :::

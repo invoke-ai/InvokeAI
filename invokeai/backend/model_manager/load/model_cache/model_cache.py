@@ -1,3 +1,4 @@
+import gc
 import logging
 import queue
 import threading
@@ -2364,6 +2365,24 @@ class ModelCache:
         return self.memory_manager.make_room(
             bytes_needed, check_host_memory=not force, host_bytes_needed=host_bytes_needed
         )
+
+    @synchronized
+    def evict_unlocked_until(self, is_satisfied: Callable[[], bool], reason: str) -> int:
+        """Drop idle entries in LRU order until `is_satisfied()` holds, and report the eviction like any other.
+
+        Entries that are locked, held or being admitted stay, as for `make_room`, which this synchronous sweep matches
+        in ignoring the unclaimed put() grace.
+        """
+        models_cleared, bytes_freed = self.memory_manager.evict_unlocked(
+            is_satisfied, reason, honor_first_use_grace=False
+        )
+        if models_cleared:
+            self._notify_models_cleared(
+                models_cleared=models_cleared, bytes_requested=0, bytes_freed=bytes_freed, cumulative_stats=True
+            )
+            gc.collect()
+        self._sync_current_stats()
+        return models_cleared
 
     def evict_unlocked_for_peer(
         self,

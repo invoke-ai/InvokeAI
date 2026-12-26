@@ -70,6 +70,43 @@ def _windows_commit_available() -> int | None:
         return None
 
 
+_MEM_COMMIT_AND_RESERVE = 0x3000
+_MEM_RELEASE = 0x8000
+_PAGE_READWRITE = 0x04
+
+
+def windows_can_commit(nbytes: int) -> bool | None:
+    """Whether this process can commit `nbytes` of virtual memory right now, or None when that cannot be asked.
+
+    Reserves and commits the range, then releases it without touching a page, so nothing becomes resident. The
+    range is committed like any allocation of that size, so the answer includes the job and per-process limits that
+    `_windows_commit_available` cannot see.
+    """
+    if sys.platform != "win32":
+        return None
+    if nbytes <= 0:
+        return True
+    try:
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        virtual_alloc = kernel32.VirtualAlloc
+        virtual_alloc.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_uint32, ctypes.c_uint32]
+        virtual_alloc.restype = ctypes.c_void_p
+        virtual_free = kernel32.VirtualFree
+        virtual_free.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_uint32]
+        virtual_free.restype = ctypes.c_int
+        address = virtual_alloc(None, nbytes, _MEM_COMMIT_AND_RESERVE, _PAGE_READWRITE)
+        if not address:
+            return False
+        if not virtual_free(address, 0, _MEM_RELEASE):
+            # The probe size stays committed until the process ends.
+            InvokeAILogger.get_logger("devices").warning(
+                f"Could not release a {nbytes} byte commit probe (Windows error {ctypes.get_last_error()})."
+            )
+        return True
+    except (AttributeError, OSError):
+        return None
+
+
 def _host_memory_available() -> int:
     """Return conservative host headroom for CPU allocations, including cgroup and Windows commit limits."""
     available = int(psutil.virtual_memory().available)

@@ -464,19 +464,63 @@ But the same seed will not reproduce an untiled result exactly.
 | Generation is very slow and Task Manager shows shared GPU memory in use (Windows) | Discrete NVIDIA GPUs: turn off the sysmem fallback. AMD: close other programs using the GPU and see the AMD notes. Both under [Platform notes](#platform-notes). |
 | Switching between, say, SDXL and FLUX.1 takes a few seconds every time | If both fit in VRAM together, `offload_on_architecture_switch: false`. |
 | RAM use is consistently high | `keep_ram_copy_of_weights: false`, or a lower `max_cache_ram_gb`. |
-| Invoke exits with error code `3221225477` on Windows, or crashes with `0xc0000005` in `eventvwr.msc` | The Windows page file ran out: see below. |
+| Invoke exits with error code `3221225477` on Windows, crashes with `0xc0000005` in `eventvwr.msc`, or stops with "Windows cannot provide enough virtual memory to read …" | Windows ran out of committed memory (RAM plus page file): see below. |
 
 ### Windows page file
 
-Invoke needs a lot of virtual memory (also called committed memory). On Windows this can hit the page file's size
-limit, and Invoke crashes; [issue #7563](https://github.com/invoke-ai/InvokeAI/issues/7563) has the technical details.
-The crash usually comes with Windows error code `3221225477`, or with no error at all and an error `0xc0000005` (the same
-code in hex) in `eventvwr.msc`.
+Invoke needs a lot of virtual memory (also called committed memory: RAM plus page file). On Windows this can hit the
+commit limit; [issue #7563](https://github.com/invoke-ai/InvokeAI/issues/7563) has the technical details.
 
-- Make sure the disk has room for the page file to grow. Watch disk usage while Invoke runs: if it climbs to near 100%
-  before the crash, this is very likely the cause. Free up disk space.
-- Keep the page file **System managed** (the default) so Windows can grow it as needed. Large CUDA allocations on RTX Spark
-  can still hit the commit limit; see the note below.
+Two things use it up faster than you might expect:
+
+- Invoke reads most large single-file models (one `.safetensors` file) through a file mapping. While it reads, Windows
+  briefly charges about twice the file's size to committed memory, and about the file's size afterwards. Reading the
+  25.3 GiB MiniMax H3 text encoder peaked at about 52 GiB.
+- On Windows, the VRAM that PyTorch holds also counts toward committed memory.
+
+To avoid a crash, Invoke checks before such a read on Windows that Windows can commit what the read needs. If it cannot,
+Invoke releases the GPU memory PyTorch keeps cached and unloads idle cached models, including idle ones cached for
+another GPU, then frees what it can once more. Models that are locked or in use are never unloaded. Only if that is
+still not enough does the generation stop with this error:
+
+```text
+Windows cannot provide enough virtual memory to read '<file>': reading it needs about N GiB of committed memory (RAM plus page file), and only about M GiB is available. Close other programs or enlarge the Windows page file: https://invoke.ai/configuration/optimization/low-vram-mode/#windows-page-file
+```
+
+The "and only about M GiB is available" part appears only when Windows reports less than the read needs. The UI shows
+the message prefixed with `Loading model '<name>' failed:`. On integrated GPUs (for example RTX Spark) an older
+host-memory check refuses such loads instead, with "Insufficient host memory for a mapped safetensors load …".
+
+The check covers the large single-file models Invoke reads itself, such as FLUX, Qwen-Image, Krea-2, MiniMax-H3 and
+LTX-2, and their text encoders. It does not cover SD 1.5 and SDXL single-file checkpoints (diffusers reads those),
+SDNQ-quantized models, ControlNets, IP-Adapters, LoRAs, or most models stored as folders. Even for covered reads,
+another program, or a generation running on another GPU, can take memory while Invoke reads. Committed memory can then
+still run out, and the process ends with Windows error code `3221225477`, or with no error at all and an error
+`0xc0000005` (the same code in hex) in `eventvwr.msc`.
+
+A typical pattern: the first generation works, and a later one fails or crashes when a large component has to be read
+again, for example after you change the prompt. The RAM cache was too small to keep it, so Invoke reads it again. On a
+16 GB GPU the default RAM cache is at most about 13 GB, smaller than MiniMax-H3-Image's 27 GB text encoder and 21 GB
+transformer, so both are read again for each new prompt. At 2048×2048 with MiniMax-H3-Image int8 on an RTX 4090 limited
+to 16 GB (to behave like a 16 GB card), Invoke's committed memory peaked at about 54 GiB on the first generation and
+about 62 GiB on later ones.
+
+As a rule of thumb, RAM plus page file must cover Invoke's peak and everything else that is running. Invoke's peak is
+about twice the largest single model file it reads, plus the models it holds in RAM, plus the VRAM in use.
+
+- Make sure the drive that holds the page file has free space for it to grow. Watch disk usage while Invoke runs: if it
+  climbs to near 100% before the crash, this is very likely the cause. Free up disk space.
+- A **System managed** page file (the default) is fine while the drive has room: Windows grows it as commit rises, but
+  it may not grow it in time for one large read. Large CUDA allocations on RTX Spark can still hit the commit limit; see
+  the note below.
+- If the error or the crash still happens, set a custom size: System Properties > Advanced > Performance Settings >
+  Advanced > Virtual memory > Change. Untick "Automatically manage paging file size for all drives", choose the drive
+  and select Custom size. Before you start Invoke, check what is already committed: Task Manager > Performance > Memory
+  > "Committed". Set the initial size to at least Invoke's peak plus that value, minus your RAM, and the maximum to at
+  least the initial size (a larger maximum lets it grow further). For example, MiniMax-H3-Image on a 16 GB card peaks at
+  about 62 GiB. With 64 GB RAM and 15 GB already committed, that is about 13 GB, so round up generously, for example
+  32 GB initial. With the initial size set, Windows does not have to grow the page file in the middle of a read. Click
+  Set, then OK, and restart Windows.
 
 :::note[Windows on ARM64 (RTX Spark)]
 Windows can run out of system commit before CUDA exhausts the Spark GPU memory budget. A [reply on NVIDIA's Developer Forum](https://forums.developer.nvidia.com/t/rtx-spark-on-windows-cuda-allocations-consume-system-commit-even-with-96-gib-dedicated-gpu-memory/386453/6)

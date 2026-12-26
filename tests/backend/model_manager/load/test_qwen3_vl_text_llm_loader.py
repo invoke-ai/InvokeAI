@@ -31,6 +31,7 @@ from invokeai.backend.util.devices import TorchDevice
 from tests.fixtures.loader_seams import Seam, SeamRun, prepare
 from tests.fixtures.model_roles import qwen3_vl_encoder_file
 from tests.fixtures.quantized_payloads import comfy_quant_marker, mxfp8_tensors, quantize_scaled_fp8
+from tests.fixtures.safetensors_files import needs_mapping_that_shows_file_writes, tensors_reading_the_file
 
 # Whole MXFP8 tiles (128 rows, 4 blocks of 32) for the head, so one geometry serves every case.
 HIDDEN = 128
@@ -430,3 +431,23 @@ def test_the_text_side_is_its_own_tokenizer_stopping_at_the_end_of_the_turn_and_
     assert model.generation_config.pad_token_id == end_of_text
     with pytest.raises(ValueError, match="cannot read images"):
         run.load(view, SubModelType.Processor)
+
+
+@needs_mapping_that_shows_file_writes
+def test_the_lm_head_is_read_into_storage_of_its_own_beside_the_mapped_language_model(tmp_path: Path) -> None:
+    from invokeai.backend.model_manager.util.qwen3_vl import read_qwen3vl_lm_head_tensors
+
+    path = tmp_path / "qwen3vl.safetensors"
+    save_file(
+        {
+            "model.language_model.embed_tokens.weight": torch.ones(8, 4, dtype=torch.bfloat16),
+            "lm_head.weight": torch.full((8, 4), 2.0, dtype=torch.bfloat16),
+        },
+        str(path),
+    )
+
+    head = read_qwen3vl_lm_head_tensors(path)
+
+    assert set(head) == {"lm_head.weight"}
+    # A view of the file's mapping would charge the file's commit a second time while the language model's lives.
+    assert tensors_reading_the_file(head, path) == []
