@@ -511,7 +511,12 @@ const AddNodeDialogContent = ({
       const byCategory = new Map<string, NodeRow[]>();
 
       for (const template of Object.values(templates)) {
-        if (template.classification === 'internal' || !isCompatibleConnectionTemplate(template, connectionFilter)) {
+        if (
+          template.classification === 'internal' ||
+          // Only the per-provider external nodes, which the generic one replaces; other deprecated nodes stay.
+          (template.classification === 'deprecated' && template.tags.includes('external')) ||
+          !isCompatibleConnectionTemplate(template, connectionFilter)
+        ) {
           continue;
         }
 
