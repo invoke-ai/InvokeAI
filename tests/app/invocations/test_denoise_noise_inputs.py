@@ -505,6 +505,25 @@ def test_flux_metadata_ignores_external_noise_seed_when_noise_not_used():
     assert result.metadata.root["seed"] == 999
 
 
+@pytest.mark.parametrize(("add_noise", "expected_seed"), [(True, 123), (False, 999)])
+def test_flux2_metadata_records_the_noise_seed_only_when_img2img_uses_the_noise(add_noise: bool, expected_seed: int):
+    invocation = Flux2DenoiseInvocation.model_construct(
+        width=64,
+        height=64,
+        num_steps=4,
+        denoising_start=0.0,
+        denoising_end=1.0,
+        latents=MagicMock(latents_name="latents"),
+        transformer=MagicMock(transformer="transformer", loras=[]),
+        vae=None,
+        noise=MagicMock(seed=123),
+        seed=999,
+        add_noise=add_noise,
+    )
+
+    assert invocation._build_metadata().root["seed"] == expected_seed
+
+
 def test_z_image_metadata_ignores_external_noise_seed_when_noise_not_used():
     invocation = ZImageDenoiseMetaInvocation.model_construct(
         width=64,
