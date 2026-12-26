@@ -1,0 +1,15 @@
+title: PixelDojo
+author: blovett80
+repo: https://github.com/blovett80/InvokeAI-PixelDojo
+summary: Generate images, edit a photo, and animate a still with the paid PixelDojo API.
+description: >-
+  Set `PIXELDOJO_API_KEY` on the InvokeAI server. The nodes send prompts and connected images to PixelDojo.
+  All users of that server share the same API credits.
+categories: [image-effects, video-3d]
+nodes:
+  - name: PixelDojo Generate Image
+    description: Create a still from a prompt and aspect ratio.
+  - name: PixelDojo Edit Image
+    description: Change a connected image with a text instruction.
+  - name: PixelDojo Animate Image
+    description: Animate a start frame and return a video at 720p or 1080p.
