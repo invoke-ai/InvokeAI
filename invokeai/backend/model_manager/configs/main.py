@@ -60,7 +60,7 @@ from invokeai.backend.model_manager.configs.identification_utils import (
     state_dict_has_any_keys_starting_with,
 )
 from invokeai.backend.model_manager.configs.qwen3_encoder import _SDNQ_LOADABLE_QWEN_ARCHITECTURES
-from invokeai.backend.model_manager.model_on_disk import ModelOnDisk
+from invokeai.backend.model_manager.model_on_disk import ModelOnDisk, read_shard_index_weight_map
 from invokeai.backend.model_manager.qwen_image_controlnet_keys import is_qwen_image_instantx_controlnet
 from invokeai.backend.model_manager.taxonomy import (
     AnimaVariantType,
@@ -2186,11 +2186,10 @@ def _missing_weight_shards(folder: Path) -> list[str]:
             missing.update(name for name in names if not (folder / name).is_file())
     for index_path in folder.glob("*.safetensors.index.json"):
         try:
-            weight_map = get_config_dict_or_raise(index_path).get("weight_map")
-        except NotAMatchError as e:
+            weight_map = read_shard_index_weight_map(index_path)
+        except (OSError, ValueError) as e:
             raise InvalidMatchError(f"the shard index '{folder.name}/{index_path.name}' cannot be read ({e}).") from e
-        if isinstance(weight_map, dict):
-            missing.update(str(shard) for shard in weight_map.values() if not (folder / str(shard)).is_file())
+        missing.update(shard for shard in weight_map.values() if not (folder / shard).is_file())
     return sorted(missing)
 
 

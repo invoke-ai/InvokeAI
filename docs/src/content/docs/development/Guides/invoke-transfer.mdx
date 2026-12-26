@@ -1,0 +1,22 @@
+---
+title: Run and package Invoke Transfer
+description: Run Invoke Transfer from source or build a portable Python application.
+---
+
+For instructions on selecting workflows, including dependencies and importing a ZIP, see [Transfer workflows and models](/users-guide/workflows/invoke-transfer/).
+
+Invoke installs `invoke-transfer` alongside `invoke-db-copy` and `invoke-userlist`. To run the tool from a checkout, start Invoke locally and run this command from the InvokeAI repository root.
+
+```sh
+python -m invokeai.app.util.transfer
+```
+
+## Build a portable copy
+
+To use the tool on a computer without the installed command, package the same source as a single Python application. From the repository root, run the following command.
+
+```sh
+python -m zipapp invokeai/app/util/transfer -o invoke-transfer.pyz
+```
+
+Copy `invoke-transfer.pyz` to the computer running Invoke and run `python invoke-transfer.pyz` there with Python 3.11 or newer. The portable tool uses only the standard library. The `.pyz` file runs the tool. It creates a separate `.zip` file for the workflows and models.
