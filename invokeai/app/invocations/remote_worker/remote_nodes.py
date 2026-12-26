@@ -1,6 +1,6 @@
 import json
 import time
-from http.client import HTTPException
+from itertools import count
 from typing import TYPE_CHECKING, Any, Literal
 from urllib.error import HTTPError
 from uuid import uuid4
@@ -9,7 +9,12 @@ from invokeai.app.invocations.remote_worker.early_dispatch import (
     AUTOMATIC_REMOTE_WORKER_NODE_TYPE,
     strip_automatic_remote_worker_nodes,
 )
-from invokeai.app.invocations.remote_worker.errors import RemoteInvokeError
+from invokeai.app.invocations.remote_worker.errors import (
+    RemoteInvokeError,
+    RemoteLocalPreparationError,
+    RemoteRetryableError,
+    is_transient_remote_error,
+)
 from invokeai.app.services.session_processor.session_processor_common import CanceledException
 from invokeai.invocation_api import (
     BaseInvocation,
@@ -25,6 +30,10 @@ if TYPE_CHECKING:
     from invokeai.app.invocations.remote_worker.remote_client import RemoteInvokeClient
 
 
+_PREPARATION_CANCEL_POLL_INTERVAL = 0.25
+_TRANSFER_ATTEMPT_SEQUENCE = count(1)
+
+
 def _remote_client(remote_url: str, user_id: str = "") -> "RemoteInvokeClient":
     from invokeai.app.invocations.remote_worker.remote_client import RemoteConfig, RemoteInvokeClient
 
@@ -34,6 +43,8 @@ def _remote_client(remote_url: str, user_id: str = "") -> "RemoteInvokeClient":
 def _emit_model_transfer_progress(
     *,
     transfer_attempt_id: str,
+    claim_sequence: int,
+    attempt_sequence: int,
     context: InvocationContext,
     invocation: Any,
     remote_index: int,
@@ -52,6 +63,8 @@ def _emit_model_transfer_progress(
     payload = {
         "backend_item_id": backend_item_id,
         "transfer_attempt_id": transfer_attempt_id,
+        "claim_sequence": claim_sequence,
+        "attempt_sequence": attempt_sequence,
         "remote_index": remote_index,
         "model_hash": model.hash,
         "name": model.name,
@@ -166,7 +179,10 @@ def _transfer_missing_model_to_remote(
         register_model_transfer,
         unregister_model_transfer,
     )
-    from invokeai.app.invocations.remote_worker.remote_client import RemoteModelUnavailableError
+    from invokeai.app.invocations.remote_worker.remote_client import (
+        RemoteModelTransferCapacityError,
+        RemoteModelUnavailableError,
+    )
 
     try:
         _require_transfer_server_enabled()
@@ -180,6 +196,9 @@ def _transfer_missing_model_to_remote(
 
     transfer_id, transfer = register_model_transfer(remote_client.config.base_url, model.hash)
     transfer_attempt_id = uuid4().hex
+    # The persisted claim version orders attempts across restarts; the local sequence orders models within a claim.
+    claim_sequence = getattr(context._data.queue_item, "status_sequence", None) or 0
+    attempt_sequence = next(_TRANSFER_ATTEMPT_SEQUENCE)
     is_directory = model.path.is_dir()
     job_id: int | None = None
     status = ""
@@ -190,6 +209,7 @@ def _transfer_missing_model_to_remote(
     cancel_error_logged = False
     lock_acquired = False
     transfer_url = ""
+    next_preparation_poll: float | None = None
 
     def cancelled() -> bool:
         from invokeai.app.services.session_queue.session_queue_common import SessionQueueItemNotFoundError
@@ -215,6 +235,8 @@ def _transfer_missing_model_to_remote(
         cancel_notified = True
         _emit_model_transfer_progress(
             transfer_attempt_id=transfer_attempt_id,
+            claim_sequence=claim_sequence,
+            attempt_sequence=attempt_sequence,
             context=context,
             invocation=invocation,
             remote_index=remote_index,
@@ -224,6 +246,14 @@ def _transfer_missing_model_to_remote(
         )
 
     def preparation_should_cancel() -> bool:
+        nonlocal next_preparation_poll
+        # Hashing checks cancellation for every chunk. Only poll the persisted
+        # queue at intervals; the cancellation event and shared ownership remain live.
+        if not transfer.cancel_requested.is_set():
+            now = time.monotonic()
+            if next_preparation_poll is not None and now < next_preparation_poll:
+                return False
+            next_preparation_poll = now + _PREPARATION_CANCEL_POLL_INTERVAL
         if not cancelled():
             return False
         notify_cancelled()
@@ -284,7 +314,8 @@ def _transfer_missing_model_to_remote(
             raise RemoteModelTransferCancelled("Remote model transfer cancellation not confirmed")
 
     def report_install_progress(job: dict[str, Any]) -> None:
-        if cancelled():
+        if cancelled() or status in {"error", "canceled", "cancelled"}:
+            # The exception boundary below decides whether to retry or report a terminal result.
             return
         phase = {
             "waiting": "waiting",
@@ -293,12 +324,11 @@ def _transfer_missing_model_to_remote(
             "running": "installing",
             "installing": "installing",
             "completed": "verifying",
-            "error": "failed",
-            "cancelled": "cancelled",
-            "canceled": "cancelled",
         }.get(status, "waiting")
         _emit_model_transfer_progress(
             transfer_attempt_id=transfer_attempt_id,
+            claim_sequence=claim_sequence,
+            attempt_sequence=attempt_sequence,
             context=context,
             invocation=invocation,
             remote_index=remote_index,
@@ -306,7 +336,6 @@ def _transfer_missing_model_to_remote(
             directory=is_directory,
             phase=phase,
             job=job,
-            error=redact_transfer_error(str(job.get("error") or ""), transfer_url) if phase == "failed" else "",
         )
 
     try:
@@ -321,6 +350,8 @@ def _transfer_missing_model_to_remote(
         check_cancellation()
         _emit_model_transfer_progress(
             transfer_attempt_id=transfer_attempt_id,
+            claim_sequence=claim_sequence,
+            attempt_sequence=attempt_sequence,
             context=context,
             invocation=invocation,
             remote_index=remote_index,
@@ -385,20 +416,30 @@ def _transfer_missing_model_to_remote(
                     if cancelled() and cancel_sent and "HTTP 404" in str(exc):
                         raise RemoteModelTransferCancelled("Remote model transfer cancelled") from exc
                     cause = exc.__cause__
-                    transient = (
-                        cause.code in {408, 429, 500, 502, 503, 504}
-                        if isinstance(cause, HTTPError)
-                        else isinstance(cause, (OSError, HTTPException))
-                    )
-                    poll_failures += 1
-                    if not transient or poll_failures >= 3 or time.monotonic() >= deadline:
+                    if isinstance(cause, HTTPError) and cause.code == 404:
+                        # The receiver may have restarted or evicted the handle.
+                        # A new preparation checks for an installed model first.
+                        raise RemoteRetryableError(
+                            "Remote model transfer handle is no longer available; recheck the worker model."
+                        ) from None
+                    # This operation only polls receiver status, so a socket
+                    # OSError without a specific errno is also retryable here.
+                    transient = is_transient_remote_error(exc) or (type(cause) is OSError and cause.errno is None)
+                    if not transient:
                         raise
+                    poll_failures += 1
+                    if poll_failures >= 3 or time.monotonic() >= deadline:
+                        raise RemoteRetryableError(
+                            "Remote model transfer polling interrupted; retry after reconnecting."
+                        ) from None
                     # A brief loss of status polling need not destroy the
                     # temporary source used by other primaries. Retry reads
                     # only, within the existing transfer deadline.
                     time.sleep(min(1.0, max(0.0, deadline - time.monotonic())))
                     if time.monotonic() >= deadline:
-                        raise
+                        raise RemoteRetryableError(
+                            "Remote model transfer polling interrupted; retry after reconnecting."
+                        ) from None
                     continue
                 poll_failures = 0
                 status = str(job.get("status") or "").lower()
@@ -408,8 +449,14 @@ def _transfer_missing_model_to_remote(
                 if status == "completed":
                     break
                 if status in {"error", "canceled", "cancelled"}:
+                    # Older receivers omit retryable. Treat unclassified terminal
+                    # failures conservatively, without guessing from their text.
+                    if status == "error" and job.get("retryable") is True:
+                        raise RemoteRetryableError("Remote model download interrupted; retry model preparation.")
                     detail = job.get("error") or job.get("error_type") or "unknown installation error"
-                    raise RemoteInvokeError(f"Remote model install job {job_id} ended with status '{status}': {detail}")
+                    raise RemoteModelUnavailableError(
+                        f"Remote model install job {job_id} ended with status '{status}': {detail}"
+                    )
                 if time.monotonic() >= deadline:
                     raise RemoteInvokeError(
                         f"Remote model install job {job_id} timed out after {timeout_seconds:g} seconds"
@@ -421,12 +468,14 @@ def _transfer_missing_model_to_remote(
         installed = _find_compatible_remote_model(remote_client, model)
         check_cancellation()
         if installed is None:
-            raise RemoteInvokeError(
+            raise RemoteModelUnavailableError(
                 f"Remote #{remote_index}: '{model.name}' finished installing but hash {model.hash} "
                 "was not found in the remote model manager"
             )
         _emit_model_transfer_progress(
             transfer_attempt_id=transfer_attempt_id,
+            claim_sequence=claim_sequence,
+            attempt_sequence=attempt_sequence,
             context=context,
             invocation=invocation,
             remote_index=remote_index,
@@ -449,21 +498,28 @@ def _transfer_missing_model_to_remote(
             if detail != str(exc):
                 raise RemoteModelTransferCancelled("Remote model transfer cancelled") from None
             raise RemoteModelTransferCancelled("Remote model transfer cancelled") from exc
+        retrying = isinstance(exc, RemoteModelTransferCapacityError) or is_transient_remote_error(exc)
         _emit_model_transfer_progress(
             transfer_attempt_id=transfer_attempt_id,
+            claim_sequence=claim_sequence,
+            attempt_sequence=attempt_sequence,
             context=context,
             invocation=invocation,
             remote_index=remote_index,
             model=model,
             directory=is_directory,
-            phase="failed",
-            error=detail,
+            phase="retrying" if retrying else "failed",
+            error="" if retrying else detail,
         )
         if detail != str(exc):
             # Preserve the terminal classification while dropping the original
             # exception chain, which may contain the transfer capability URL.
             if isinstance(exc, RemoteModelUnavailableError):
                 raise RemoteModelUnavailableError(detail) from None
+            if isinstance(exc, RemoteModelTransferCapacityError):
+                raise RemoteModelTransferCapacityError(detail) from None
+            if is_transient_remote_error(exc):
+                raise RemoteRetryableError(detail) from None
             raise RemoteInvokeError(detail) from None
         if isinstance(exc, ModelTransferError):
             raise RemoteInvokeError(detail) from exc
@@ -569,7 +625,7 @@ def _transfer_source_videos_to_remote(
             # InvocationContext performs the authenticated queue owner's read-access check.
             local_path = context.videos.get_path(local_name)
         except Exception as exc:
-            raise RemoteInvokeError(
+            raise RemoteLocalPreparationError(
                 f"Remote #{remote_index}: cannot read primary source video '{local_name}': {exc}"
             ) from exc
         try:
@@ -605,7 +661,7 @@ def _transfer_source_images_to_remote(
             # InvocationContext checks access for the authenticated queue owner.
             local_image = context.images.get_pil(local_name)
         except Exception as exc:
-            raise RemoteInvokeError(
+            raise RemoteLocalPreparationError(
                 f"Remote #{remote_index}: cannot read primary source image '{local_name}': {exc}"
             ) from exc
         try:

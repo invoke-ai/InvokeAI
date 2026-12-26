@@ -1,5 +1,6 @@
 """Focused regression coverage for Remote Worker model-transfer cancellation."""
 
+import hashlib
 import io
 import json
 import threading
@@ -21,6 +22,180 @@ from invokeai.app.invocations.remote_worker.remote_client import (
 from invokeai.app.services.session_queue.session_queue_common import SessionQueueItemNotFoundError
 
 pytestmark = pytest.mark.usefixtures("remote_transfer_enabled")
+
+
+@pytest.mark.parametrize("directory", [False, True], ids=["file", "directory"])
+@pytest.mark.parametrize(
+    "scenario",
+    [
+        "fast",
+        "elapsed",
+        "persisted",
+        "deleted",
+        "event",
+        "before_install",
+        "shared",
+        "shared_cancelled",
+        "lookup_error",
+    ],
+)
+def test_model_transfer_preparation_bounds_queue_reads(
+    remote_sender_transfer_registry, monkeypatch, tmp_path, directory, scenario
+):
+    """Bound persisted reads while preserving live cancellation during real model preparation."""
+    payload = b"checkpoint" * (8 * 1024 * 1024 // len(b"checkpoint"))
+    # Exactly eight MiB, so the file path performs eight reads and one EOF check.
+    payload = payload.ljust(8 * 1024 * 1024, b"\0")
+    source = tmp_path / ("directory_model" if directory else "model.safetensors")
+    expected_files = {"model.safetensors": payload}
+    if directory:
+        source.mkdir()
+        expected_files["model_index.json"] = b"{}"
+        for name, data in expected_files.items():
+            (source / name).write_bytes(data)
+    else:
+        source.write_bytes(payload)
+
+    model = SimpleNamespace(path=source, hash="hash", name="model")
+    queue_item = SimpleNamespace(item_id=298108, user_id="alice", origin="webv2:queue", status="in_progress")
+    clock = [0.0]
+    poll_times = []
+    checks = []
+    preparing = False
+    follower_id = None
+    follower = None
+
+    def read_queue_item(item_id):
+        assert item_id == queue_item.item_id
+        if preparing:
+            poll_times.append(clock[0])
+            if scenario == "lookup_error" and len(poll_times) == 1:
+                raise RuntimeError("temporary queue read failure")
+        if scenario == "deleted" and queue_item.status == "canceled":
+            raise SessionQueueItemNotFoundError("Queue item deleted")
+        return queue_item
+
+    get_queue_item = Mock(side_effect=read_queue_item)
+    context = SimpleNamespace(
+        _data=SimpleNamespace(queue_item=queue_item),
+        _services=SimpleNamespace(session_queue=SimpleNamespace(get_queue_item=get_queue_item)),
+        logger=Mock(),
+    )
+    # Control time independently of runner speed; the hashing and file I/O remain real.
+    monkeypatch.setattr(nodes, "time", SimpleNamespace(monotonic=lambda: clock[0], sleep=Mock()))
+    monkeypatch.setattr(sender, "resolve_local_model_file", lambda *_: model)
+    events = Mock()
+    monkeypatch.setattr(nodes, "_emit_model_transfer_progress", events)
+    monkeypatch.setattr(nodes, "_find_compatible_remote_model", Mock(side_effect=[None, None, {"key": "installed"}]))
+    for module in (sender, receiver):
+        monkeypatch.setattr(module, "_bind_transfer_server", lambda _: Mock(server_port=40000))
+        monkeypatch.setattr(module, "_route_local_ip", lambda _: "127.0.0.1")
+
+    original_manifest = sender.TemporaryModelServer.manifest
+    original_inventory = receiver.inventory_directory
+
+    def observe(should_cancel):
+        nonlocal follower_id, follower
+        check_number = len(checks) + 1
+        if scenario in {"elapsed", "persisted", "deleted", "lookup_error"}:
+            clock[0] = (check_number - 1) * 0.125
+        if check_number == 2:
+            if scenario in {"persisted", "deleted", "lookup_error"}:
+                queue_item.status = "canceled"
+            if scenario in {"event", "shared", "shared_cancelled"}:
+                task = next(iter(transfer_state._TRANSFER_TASKS.values()))
+                if scenario in {"shared", "shared_cancelled"}:
+                    follower_id, follower = transfer_state.register_model_transfer("http://worker", model.hash)
+                    assert follower.shared_lock is task.shared_lock
+                task.cancel_requested.set()
+        if check_number == 3 and scenario == "shared_cancelled":
+            assert follower is not None
+            follower.cancel_requested.set()
+        result = should_cancel()
+        checks.append(result)
+        return result
+
+    def measured_preparation(operation, should_cancel):
+        nonlocal preparing
+        preparing = True
+        try:
+            result = operation(lambda: observe(should_cancel))
+        finally:
+            preparing = False
+        if scenario == "before_install":
+            queue_item.status = "canceled"
+        return result
+
+    def measured_manifest(server, *, should_cancel):
+        return measured_preparation(lambda callback: original_manifest(server, should_cancel=callback), should_cancel)
+
+    def measured_inventory(path, should_cancel):
+        return measured_preparation(lambda callback: original_inventory(path, callback), should_cancel)
+
+    monkeypatch.setattr(sender.TemporaryModelServer, "manifest", measured_manifest)
+    monkeypatch.setattr(receiver, "inventory_directory", measured_inventory)
+    client = Mock()
+    client.config.base_url = "http://worker"
+    client.install_model_transfer.return_value = {"id": 14, "status": "downloading"}
+    client.get_model_transfer_job.return_value = {"status": "completed"}
+
+    def transfer():
+        nodes._transfer_missing_model_to_remote(
+            context=context,
+            invocation=object(),
+            remote_client=client,
+            remote_index=2,
+            identifier={"key": "key"},
+            transfer_host="",
+            timeout_seconds=120,
+        )
+
+    try:
+        if scenario in {"fast", "elapsed"}:
+            transfer()
+        else:
+            with pytest.raises(nodes.RemoteModelTransferCancelled):
+                transfer()
+            assert sum(call.kwargs["phase"] == "cancelled" for call in events.call_args_list) == 1
+        # The source registration is released without removing another generation's request.
+        assert set(transfer_state._TRANSFER_TASKS) == ({follower_id} if follower_id is not None else set())
+        if follower is not None:
+            assert follower.cancel_requested.is_set() == (scenario == "shared_cancelled")
+            assert not follower.shared_lock.locked()
+    finally:
+        if follower_id is not None:
+            transfer_state.unregister_model_transfer(follower_id)
+
+    client.cancel_model_transfer.assert_not_called()
+    if scenario in {"fast", "elapsed", "shared"}:
+        client.install_model_transfer.assert_called_once()
+        manifest = client.install_model_transfer.call_args.args[0]
+        assert manifest["kind"] == ("directory" if directory else "file")
+        assert {entry["path"]: (entry["size"], entry["sha256"]) for entry in manifest["files"]} == {
+            name: (len(data), hashlib.sha256(data).hexdigest()) for name, data in expected_files.items()
+        }
+    else:
+        client.install_model_transfer.assert_not_called()
+
+    assert transfer_state._TRANSFER_TASKS == {}
+    if scenario == "elapsed":
+        # One read per 250 ms, even across directory entries and EOF checks.
+        assert len(checks) >= 9
+        assert poll_times == [index * 0.125 for index in range(0, len(checks), 2)]
+        assert not any(checks)
+    elif scenario in {"persisted", "deleted", "lookup_error"}:
+        assert checks == [False, False, True]
+        assert poll_times == [0.0, 0.25]
+    elif scenario == "event":
+        assert checks == [False, True]
+        assert poll_times == [0.0]
+    elif scenario == "shared_cancelled":
+        assert checks == [False, False, True]
+        assert poll_times == [0.0]
+    else:
+        assert len(checks) >= 9
+        assert not any(checks)
+        assert poll_times == [0.0], f"Preparation loaded the full queue item {len(poll_times)} times"
 
 
 def test_other_generation_keeps_shared_directory_alive(remote_sender_transfer_registry):

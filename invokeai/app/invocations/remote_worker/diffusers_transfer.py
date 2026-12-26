@@ -26,6 +26,7 @@ from typing import Any
 from urllib.error import HTTPError
 from urllib.request import HTTPRedirectHandler, OpenerDirector, ProxyHandler, Request, build_opener
 
+from invokeai.app.invocations.remote_worker.errors import is_transient_transport_error
 from invokeai.app.invocations.remote_worker.model_transfer import (
     ModelTransferError,
     TransferFileIdentity,
@@ -498,6 +499,10 @@ def _directory_download_session(destination: WorkerDestination) -> OpenerDirecto
     )
 
 
+class DirectoryDownloadInterrupted(RuntimeError):
+    """A receiver download exhausted its immediate network retries."""
+
+
 def _download_file(
     base_url: str,
     file: DirectoryFile,
@@ -525,7 +530,13 @@ def _download_file(
             except HTTPError as exc:
                 # Close the error body and never follow a redirect.
                 exc.close()
+                if is_transient_transport_error(exc):
+                    raise DirectoryDownloadInterrupted("Model download interrupted by the source server.") from None
                 raise ValueError(f"Unexpected HTTP status {exc.code} for {file.path}") from exc
+            except (OSError, http.client.HTTPException) as exc:
+                if is_transient_transport_error(exc):
+                    raise DirectoryDownloadInterrupted("Model download connection interrupted.") from None
+                raise
             with response:
                 if response.status not in {200, 206}:
                     raise ValueError(f"Unexpected HTTP status {response.status} for {file.path}")
@@ -534,10 +545,17 @@ def _download_file(
                     offset = 0
                 if offset and response.headers.get("Content-Range", "").split("-", 1)[0] != f"bytes {offset}":
                     raise ValueError(f"Bad resumed response for {file.path}")
+                length = getattr(response, "length", None)
+                received = 0
                 with part.open("ab" if offset else "wb") as target:
                     while True:
                         _check_cancel(job_id)
-                        chunk = response.read(_CHUNK)
+                        try:
+                            chunk = response.read(_CHUNK)
+                        except (OSError, http.client.HTTPException) as exc:
+                            if is_transient_transport_error(exc):
+                                raise DirectoryDownloadInterrupted("Model download connection interrupted.") from None
+                            raise
                         if not chunk:
                             break
                         _check_cancel(job_id)
@@ -545,7 +563,10 @@ def _download_file(
                         if target.tell() + len(chunk) > file.size:
                             raise ValueError(f"Oversized model file: {file.path}")
                         target.write(chunk)
+                        received += len(chunk)
                         _set_job(job_id, bytes=completed_bytes + target.tell())
+                if type(length) is int and received < length:
+                    raise DirectoryDownloadInterrupted("Model download response was incomplete.")
             _check_cancel(job_id)
             if part.stat().st_size != file.size or _sha256_file(part) != file.sha256:
                 part.unlink(missing_ok=True)
@@ -554,6 +575,10 @@ def _download_file(
             return
         except RemoteWorkerPolicyError:
             raise
+        except DirectoryDownloadInterrupted:
+            if attempt == 2:
+                raise
+            time.sleep(0.5 * (attempt + 1))
         except (OSError, ValueError, http.client.HTTPException) as exc:
             if attempt == 2:
                 raise RuntimeError(f"Download failed for {file.path}: {exc}") from exc
@@ -623,7 +648,9 @@ def _run_install(
     except Exception as exc:
         detail = redact_transfer_error(str(exc), base_url)
         services.logger.error(f"Remote directory transfer job {job_id}: {detail}")
-        _set_job(job_id, status="error", error=detail)
+        # Additive status field; older primaries ignore it. Only the download
+        # I/O boundary can mark a failure retryable, never installation or hashing.
+        _set_job(job_id, status="error", error=detail, retryable=isinstance(exc, DirectoryDownloadInterrupted))
     finally:
         with _JOB_LOCK:
             if was_cancelled:

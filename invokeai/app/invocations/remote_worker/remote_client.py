@@ -16,6 +16,11 @@ from typing import Any, BinaryIO, Callable
 from PIL import Image
 
 from invokeai.app.invocations.remote_worker.errors import RemoteInvokeError as RemoteInvokeError
+from invokeai.app.invocations.remote_worker.errors import (
+    RemoteLocalPreparationError,
+    RemoteRetryableError,
+    RemoteWorkerAuthenticationError,
+)
 from invokeai.app.util.remote_worker_security import RemoteWorkerPolicyError, WorkerDestinationPolicy
 from invokeai.app.util.remote_worker_transport import (
     ApprovedHTTPHandler,
@@ -155,7 +160,7 @@ def _read_response(
         else:
             output.write(chunk)
     if type(length) is int and received != length:
-        raise RemoteInvokeError("Remote InvokeAI returned an incomplete response.")
+        raise RemoteRetryableError("Remote InvokeAI returned an incomplete response.")
     return bytes(result)
 
 
@@ -231,14 +236,14 @@ class RemoteInvokeClient:
 
     def _load_credentials(self) -> RemoteCredentials:
         if not self.config.user_id:
-            raise RemoteInvokeError("A local user identity is required for remote worker authentication.")
+            raise RemoteWorkerAuthenticationError("A local user identity is required for remote worker authentication.")
 
         from invokeai.app.invocations.remote_worker.credential_vault import get_saved_credentials
 
         # A token can outlive edits to the vault, but a new login must use its current credentials.
         entry = get_saved_credentials(self.config.user_id, self.config.base_url)
         if entry is None:
-            raise RemoteInvokeError(
+            raise RemoteWorkerAuthenticationError(
                 f"Remote InvokeAI at {self.config.base_url} requires login. "
                 "Open Remote Workers, enter this worker's email and password, and save them."
             )
@@ -427,7 +432,7 @@ class RemoteInvokeClient:
 
         self._multiuser = bool(status.get("multiuser_enabled"))
         if self._multiuser and bool(status.get("setup_required")):
-            raise RemoteInvokeError(
+            raise RemoteWorkerAuthenticationError(
                 f"Remote InvokeAI at {self.config.base_url} has multi-user mode enabled but initial admin setup is still required"
             )
         self._auth_checked = True
@@ -1037,7 +1042,7 @@ class RemoteInvokeClient:
         try:
             image.save(png, format="PNG")
         except Exception as exc:
-            raise RemoteInvokeError(f"Could not encode source image as PNG: {exc}") from exc
+            raise RemoteLocalPreparationError(f"Could not encode source image as PNG: {exc}") from exc
         boundary = f"irw-{secrets.token_hex(16)}"
         prefix = (
             f"--{boundary}\r\n"
@@ -1063,7 +1068,7 @@ class RemoteInvokeClient:
         try:
             file_size = path.stat().st_size
         except OSError as exc:
-            raise RemoteInvokeError(f"Could not read source video '{path}': {exc}") from exc
+            raise RemoteLocalPreparationError(f"Could not read source video '{path}': {exc}") from exc
 
         boundary = f"irw-{secrets.token_hex(16)}"
         prefix = (
@@ -1081,7 +1086,7 @@ class RemoteInvokeClient:
                         while chunk := source.read(1024 * 1024):
                             yield chunk
                 except OSError as exc:
-                    raise RemoteInvokeError(f"Could not read source video '{path}': {exc}") from exc
+                    raise RemoteLocalPreparationError(f"Could not read source video '{path}': {exc}") from exc
                 yield suffix
 
         query = urllib.parse.urlencode({"video_category": "user", "is_intermediate": "true"})

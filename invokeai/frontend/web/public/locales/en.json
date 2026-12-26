@@ -3223,6 +3223,7 @@
         "preparingDirectory": "Preparing model directory and file checksums…",
         "preparingFile": "Preparing single-file model transfer…",
         "waiting": "Waiting for the remote model installer…",
+        "retrying": "Waiting to retry the model transfer…",
         "downloading": "Transferring {{percent}}% · {{bytes}} / {{total}}",
         "downloadingUnknown": "Transferred {{bytes}}",
         "installing": "Installing and registering model on remote worker…",
@@ -3230,7 +3231,8 @@
         "completed": "Model transferred, installed and verified.",
         "failedWithDetail": "Model transfer failed: {{error}}",
         "failed": "Model transfer failed.",
-        "cancelled": "Model transfer cancelled for this queue item."
+        "cancelled": "Model transfer cancelled for this queue item.",
+        "reconciliationUnavailable": "Some model transfer notifications could not be verified. Check the queue for current status."
       },
       "errors": {
         "settingsLoadTitle": "Remote Workers settings could not be loaded",

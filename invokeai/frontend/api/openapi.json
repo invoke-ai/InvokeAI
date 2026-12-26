@@ -67850,6 +67850,19 @@
             "default": null,
             "description": "The visible parent Call Saved Workflow source node for a called-workflow child event",
             "title": "Workflow Call Parent Source Id"
+          },
+          "status_sequence": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The queue claim version at the start of this invocation",
+            "title": "Status Sequence"
           }
         },
         "required": [
@@ -67865,7 +67878,8 @@
           "invocation_source_id",
           "parent_item_id",
           "root_item_id",
-          "workflow_call_parent_source_id"
+          "workflow_call_parent_source_id",
+          "status_sequence"
         ],
         "title": "InvocationStartedEvent",
         "type": "object"

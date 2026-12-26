@@ -8,6 +8,7 @@ import uuid
 from copy import deepcopy
 from dataclasses import dataclass, replace
 from typing import Any, Callable, Collection, Literal
+from urllib.error import HTTPError
 from weakref import WeakSet, WeakValueDictionary
 
 from invokeai.app.invocations.primitives import ImageOutput, VideoOutput
@@ -19,7 +20,11 @@ from invokeai.app.invocations.remote_worker.early_dispatch import (
     invocation_type,
     iter_queued_remote_only_items,
 )
-from invokeai.app.invocations.remote_worker.errors import RemoteWorkerConfigurationError
+from invokeai.app.invocations.remote_worker.errors import (
+    RemoteWorkerAuthenticationError,
+    RemoteWorkerConfigurationError,
+    is_transient_remote_error,
+)
 from invokeai.app.invocations.remote_worker.remote_client import (
     RemoteEnqueueUncertainError,
     RemoteHTTPError,
@@ -2285,23 +2290,48 @@ class _RemoteWorkerPool:
                     retry_delay = 0.05
                     continue
 
-                # Do not claim the real local row until this remote is reachable.
+                # An unreachable worker must not claim a row. A definitive
+                # authorization rejection uses the normal guarded claim and
+                # per-worker failure settlement, without executing the graph.
+                probe_rejection: RemoteWorkerAuthenticationError | RemoteWorkerPolicyError | None = None
                 try:
                     _authorized_remote_client(self.services, worker.url, self.user_id).get_current_item()
                 except RemoteOwnerRevokedError:
                     _cancel_revoked_remote_only_items(self.services, self.queue_id, self.user_id)
                     return
+                except RemoteWorkerAuthenticationError as exc:
+                    probe_rejection = exc
                 except Exception as exc:
-                    now = time.monotonic()
-                    if last_unavailable_log == 0.0 or now - last_unavailable_log >= 30.0:
-                        self.services.logger.warning(
-                            f"Remote Workers [{worker.name}]: unavailable; "
-                            f"will retry while eligible work remains: {exc}"
+                    cause = exc.__cause__ if type(exc) is RemoteInvokeError else exc
+                    if isinstance(cause, RemoteWorkersDisabledError):
+                        # Global disablement belongs to persisted-root policy recovery,
+                        # not the failure history of an individual worker.
+                        raise _RemoteQueueRecoveryError(
+                            "Remote Workers were disabled during availability checking"
+                        ) from None
+                    if isinstance(cause, RemoteWorkerPolicyError):
+                        probe_rejection = RemoteWorkerPolicyError(
+                            "Worker connection rejected by the administrator's destination policy. "
+                            "Check the approved worker URL and address policy."
                         )
-                        last_unavailable_log = now
-                    blocked = True
-                    retry_delay = 2.0
-                    continue
+                    elif isinstance(cause, HTTPError) and cause.code in {401, 403}:
+                        # The client has already attempted its token refresh.
+                        # Do not persist arbitrary authentication response text.
+                        probe_rejection = RemoteWorkerAuthenticationError(
+                            f"Worker rejected authentication or authorization (HTTP {cause.code}). "
+                            "Check the worker credentials and permissions."
+                        )
+                    else:
+                        now = time.monotonic()
+                        if last_unavailable_log == 0.0 or now - last_unavailable_log >= 30.0:
+                            self.services.logger.warning(
+                                f"Remote Workers [{worker.name}]: unavailable; "
+                                f"will retry while eligible work remains: {exc}"
+                            )
+                            last_unavailable_log = now
+                        blocked = True
+                        retry_delay = 2.0
+                        continue
 
                 # Availability may have been checked during Pause, revocation or shutdown.
                 if self._is_stopping():
@@ -2332,6 +2362,13 @@ class _RemoteWorkerPool:
                     if claimed is not None:
                         self._active_item_ids.add(int(claimed[0].item_id))
                 if claimed is None:
+                    if isinstance(probe_rejection, RemoteWorkerPolicyError):
+                        # A URL revoked since the probe began cannot be claimed.
+                        # Let persisted-root recovery settle it or wake authorized alternatives.
+                        try:
+                            _destination_policy().authorize(worker.url)
+                        except RemoteWorkerPolicyError:
+                            raise _RemoteQueueRecoveryError("Worker destination policy changed before claim") from None
                     blocked = True
                     retry_delay = 0.05
                     continue
@@ -2342,6 +2379,10 @@ class _RemoteWorkerPool:
                 requeued = False
                 retry_admission = False
                 try:
+                    if probe_rejection is not None:
+                        if _cancel_if_owner_revoked(self.services, queue_item):
+                            continue
+                        raise probe_rejection
                     outcome = _run_remote_job(
                         self.services,
                         queue_item,
@@ -2372,11 +2413,16 @@ class _RemoteWorkerPool:
                             error_message=f"{job_worker.name}: {exc}",
                         )
                         continue
-                    permanent_failure = isinstance(exc, RemoteModelUnavailableError) or (
-                        isinstance(exc, RemoteHTTPError) and exc.status_code == 422
+                    # Admission is known not to have happened here. Keep a wakeup
+                    # for recoverable transport failures; unknown failures must
+                    # not strand Remote Only roots after the last lane retires.
+                    retryable_failure = not isinstance(exc, RemoteModelUnavailableError) and (
+                        isinstance(exc, (RemoteQueueAdmissionRejectedError, RemoteModelTransferCapacityError))
+                        or (isinstance(exc, RemoteHTTPError) and exc.status_code == 429)
+                        or is_transient_remote_error(exc)
                     )
 
-                    if permanent_failure and settings.mode == "Remote Only":
+                    if settings.mode == "Remote Only" and not retryable_failure and not self._is_stopping():
                         item_id = int(queue_item.item_id)
 
                         with self._claim_guard:
@@ -2409,10 +2455,7 @@ class _RemoteWorkerPool:
                                 error_message=message,
                             )
                             continue
-                    elif settings.mode == "Remote Only" and (
-                        isinstance(exc, (RemoteQueueAdmissionRejectedError, RemoteModelTransferCapacityError))
-                        or (isinstance(exc, RemoteHTTPError) and exc.status_code == 429)
-                    ):
+                    elif settings.mode == "Remote Only" and retryable_failure and not self._is_stopping():
                         retry_admission = True
                         item_id = int(queue_item.item_id)
                         with self._claim_guard:

@@ -878,7 +878,16 @@ class SessionQueue(SessionQueueBase):
         scope = Scope(queue_id, user_id=user_id)
         self._cancel_in_progress(scope)
         deleted = self._queries.session_queue.delete_scope(scope)
-        self.__invoker.services.events.emit_queue_cleared(queue_id, user_id)
+        try:
+            self.__invoker.services.events.emit_queue_cleared(queue_id, user_id)
+        finally:
+            if self._remote_worker_runtime_used or self.__invoker.services.configuration.remote_workers_enabled:
+                # A waiting transfer has no running invocation to emit cancellation. Use the
+                # exact committed deletion set, not the queue-wide clear signal, to retire it.
+                try:
+                    self._emit_queue_items_canceled(queue_id, deleted)
+                except Exception as exc:
+                    self.__invoker.services.logger.warning(f"Could not notify deleted queue items: {exc}")
         return ClearResult(deleted=sum(len(item_ids) for item_ids in deleted.values()))
 
     def delete_queue_items_by_id(self, item_ids: list[int]) -> None:

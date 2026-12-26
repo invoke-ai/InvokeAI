@@ -25930,6 +25930,12 @@ export type components = {
              * @default null
              */
             workflow_call_parent_source_id: string | null;
+            /**
+             * Status Sequence
+             * @description The queue claim version at the start of this invocation
+             * @default null
+             */
+            status_sequence: number | null;
         };
         /**
          * InvokeAIAppConfig
