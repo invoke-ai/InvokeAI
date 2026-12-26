@@ -144,7 +144,7 @@ FLUX2_TRANSFORMER_MODULE_TEMPLATES = (
     "single_transformer_blocks.{i}.attn.to_out",
 )
 
-# Z-Image's S3-DiT keeps its blocks under `layers`, `context_refiner` and `noise_refiner` (`z_image_lora_conversion_utils`).
+# Z-Image's S3-DiT keeps its blocks under `layers`, `context_refiner` and `noise_refiner` (`z_image_lora_constants`).
 _Z_IMAGE_BLOCK_GROUPS = ("layers", "context_refiner", "noise_refiner")
 Z_IMAGE_TRANSFORMER_MODULE_TEMPLATES = tuple(
     f"{group}.{{i}}.{tail}"

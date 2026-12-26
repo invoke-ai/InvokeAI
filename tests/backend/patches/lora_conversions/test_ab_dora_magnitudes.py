@@ -15,19 +15,32 @@ from invokeai.backend.patches.lora_conversions.qwen_image_lora_conversion_utils 
 )
 from invokeai.backend.patches.lora_conversions.z_image_lora_conversion_utils import lora_model_from_z_image_state_dict
 
-OUT_FEATURES = 6
-IN_FEATURES = 4
+# Z-Image's `all_x_embedder.2-1`: its converter holds a layer to the weight it updates.
+OUT_FEATURES = 3840
+IN_FEATURES = 64
 RANK = 2
 FILE_ALPHA = 1.0
 
-# family -> (converter, module path inside the transformer, prefixes the family accepts on a transformer layer)
+# family -> (converter, module path inside the transformer, prefixes the family accepts on a transformer layer, the
+# patch layer key every prefix must end on)
 FAMILIES = {
-    "z-image": (lora_model_from_z_image_state_dict, "layers.0.attention.to_q", ("diffusion_model.", "transformer.")),
-    "anima": (lora_model_from_anima_state_dict, "blocks.0.self_attn.q_proj", ("diffusion_model.", "transformer.")),
+    "z-image": (
+        lora_model_from_z_image_state_dict,
+        "all_x_embedder.2-1",
+        ("diffusion_model.", "transformer."),
+        "lora_transformer-all_x_embedder.2-1",
+    ),
+    "anima": (
+        lora_model_from_anima_state_dict,
+        "blocks.0.self_attn.q_proj",
+        ("diffusion_model.", "transformer."),
+        "lora_transformer-blocks.0.self_attn.q_proj",
+    ),
     "qwen-image": (
         lora_model_from_qwen_image_state_dict,
         "transformer_blocks.0.attn.to_q",
         ("", "transformer.", "diffusion_model.", "base_model.model."),
+        "lora_transformer-transformer_blocks.0.attn.to_q",
     ),
 }
 
@@ -42,7 +55,7 @@ MAGNITUDE_KEYS = {
 
 CASES = [
     pytest.param(family, prefixes[0], magnitude, id=f"{family}-{magnitude}")
-    for family, (_, _, prefixes) in FAMILIES.items()
+    for family, (_, _, prefixes, _) in FAMILIES.items()
     for magnitude in MAGNITUDE_KEYS
 ]
 
@@ -69,7 +82,7 @@ def _expected_patch(
 
 @pytest.mark.parametrize(("family", "prefix", "magnitude_case"), CASES)
 def test_ab_dora_magnitude_becomes_a_dora_layer_that_applies_it(family: str, prefix: str, magnitude_case: str):
-    convert, module, _ = FAMILIES[family]
+    convert, module, _, _ = FAMILIES[family]
     suffix, shape, out_axis = MAGNITUDE_KEYS[magnitude_case]
     generator = torch.Generator().manual_seed(0)
     values = _layer_values(generator)
@@ -94,26 +107,25 @@ def test_ab_dora_magnitude_becomes_a_dora_layer_that_applies_it(family: str, pre
     ("family", "prefix"),
     [
         pytest.param(family, prefix, id=f"{family}-{prefix or 'bare'}")
-        for family, (_, _, p) in FAMILIES.items()
+        for family, (_, _, p, _) in FAMILIES.items()
         for prefix in p
     ],
 )
 def test_every_key_prefix_is_stripped_to_the_same_dora_layer_key(family: str, prefix: str):
-    convert, module, _ = FAMILIES[family]
+    convert, module, _, expected_key = FAMILIES[family]
     generator = torch.Generator().manual_seed(2)
     state_dict = {f"{prefix}{module}.{name}": tensor for name, tensor in _layer_values(generator).items()}
     state_dict[f"{prefix}{module}.magnitude"] = torch.ones(OUT_FEATURES, dtype=torch.float64)
-    bare = {key.removeprefix(prefix): value for key, value in state_dict.items()}
 
     layers = convert(state_dict, alpha=None).layers
 
     assert isinstance(next(iter(layers.values())), DoRALayer)
-    assert layers.keys() == convert(bare, alpha=None).layers.keys()
+    assert set(layers) == {expected_key}
 
 
 @pytest.mark.parametrize("family", FAMILIES)
 def test_caller_alpha_applies_to_a_dora_layer_without_a_file_alpha(family: str):
-    convert, module, (prefix, *_) = FAMILIES[family]
+    convert, module, (prefix, *_), _ = FAMILIES[family]
     generator = torch.Generator().manual_seed(1)
     values = _layer_values(generator)
     del values["alpha"]
@@ -129,7 +141,7 @@ def test_caller_alpha_applies_to_a_dora_layer_without_a_file_alpha(family: str):
 @pytest.mark.parametrize(
     ("convert", "layer_name"),
     [
-        (lora_model_from_z_image_state_dict, "lora_unet__layers_0_attention_to_q"),
+        (lora_model_from_z_image_state_dict, "lora_unet__all_x_embedder_2-1"),
         (lora_model_from_anima_state_dict, "lora_unet_blocks_0_self_attn_q_proj"),
         (lora_model_from_qwen_image_state_dict, "lora_unet_transformer_blocks_0_attn_to_q"),
     ],

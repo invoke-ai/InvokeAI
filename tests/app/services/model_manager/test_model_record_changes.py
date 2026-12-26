@@ -30,6 +30,7 @@ from invokeai.backend.model_manager.configs.clip_embed import CLIPEmbed_Checkpoi
 from invokeai.backend.model_manager.configs.default_settings import MainModelDefaultSettings
 from invokeai.backend.model_manager.configs.factory import AnyModelConfig, ModelConfigFactory
 from invokeai.backend.model_manager.configs.ip_adapter import IPAdapter_InvokeAI_SD1_Config
+from invokeai.backend.model_manager.configs.lora import LoRA_LyCORIS_ZImage_Config
 from invokeai.backend.model_manager.configs.main import Main_Checkpoint_SD1_Config, Main_Checkpoint_SDXL_Config
 from invokeai.backend.model_manager.configs.qwen3_5_encoder import Qwen35Encoder_Checkpoint_Config
 from invokeai.backend.model_manager.configs.roles import ModelRoleError, view_as
@@ -469,6 +470,40 @@ def test_reidentify_of_a_file_the_probes_refuse_says_why_and_keeps_the_record(
         harness.manager.reidentify_model(KEY)
 
     assert harness.store.get_model(KEY) == record
+
+
+def test_reidentify_of_a_z_image_lora_in_original_names_keeps_it_a_z_image_lora(
+    harness: _Harness, test_hash_for_reidentify: None
+) -> None:
+    """Only Z-Image's original (ComfyUI) names: the file is identified as the Z-Image LoRA it was installed as, and
+    keeps its trigger phrases, instead of becoming an unknown model."""
+    path = "z-image/lora/original-names.safetensors"
+    (harness.models_path / path).parent.mkdir(parents=True, exist_ok=True)
+    write_header_only_safetensors(
+        harness.models_path / path,
+        {
+            "diffusion_model.layers.0.attention.qkv.lora_A.weight": ([16, 3840], "F32"),
+            "diffusion_model.layers.0.attention.qkv.lora_B.weight": ([3 * 3840, 16], "F32"),
+            "diffusion_model.layers.0.attention.out.lora_A.weight": ([16, 3840], "F32"),
+            "diffusion_model.layers.0.attention.out.lora_B.weight": ([3840, 16], "F32"),
+        },
+    )
+    record = LoRA_LyCORIS_ZImage_Config(
+        key=KEY,
+        path=path,
+        name="lora",
+        hash="hash",
+        file_size=1,
+        source="local-source",
+        source_type=ModelSourceType.Path,
+        trigger_phrases={"zimg"},
+    )
+    harness.store.add_model(record)
+
+    updated = harness.manager.reidentify_model(KEY)
+
+    assert isinstance(updated, LoRA_LyCORIS_ZImage_Config)
+    assert updated.trigger_phrases == {"zimg"}
 
 
 def test_reidentify_while_a_load_of_the_old_record_is_queued_rebuilds_it_from_the_new_record(
