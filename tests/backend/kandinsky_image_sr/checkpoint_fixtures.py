@@ -19,9 +19,11 @@ from unittest.mock import MagicMock
 import gguf
 import numpy as np
 import torch
+from diffusers import AutoencoderKL
 from gguf.quants import dequantize, quantize
 from safetensors.torch import load_file, save_file
 
+from invokeai.backend.flux.util import get_flux_vae_diffusers_config
 from invokeai.backend.kandinsky_image_sr.checkpoint import (
     GGUF_ARCHITECTURE,
     TRANSFORMER_CONFIG_KEY,
@@ -100,16 +102,27 @@ def tiny_state_dict(config: dict = TINY_CONFIG, seed: int = 0) -> dict[str, torc
 
 
 def write_gguf(
-    path: Path, config: dict = TINY_CONFIG, *, architecture: str = GGUF_ARCHITECTURE
+    path: Path,
+    config: dict = TINY_CONFIG,
+    *,
+    architecture: str = GGUF_ARCHITECTURE,
+    quantize_float32: bool = True,
+    replace: dict[str, tuple[np.ndarray, gguf.GGMLQuantizationType]] | None = None,
 ) -> dict[str, torch.Tensor]:
-    """Write a GGUF the way the release is packed; return what each tensor holds once read back, in float32."""
+    """Write a GGUF the way the release is packed; return what each tensor holds once read back, in float32. A tensor
+    in `replace` is written as that array and type instead, and left out of the result."""
     quantized = quantizable_weights(config)
     writer = gguf.GGUFWriter(str(path), architecture)
     writer.add_string(TRANSFORMER_CONFIG_KEY, embedded_config(config))
     stored: dict[str, torch.Tensor] = {}
     for name, tensor in tiny_state_dict(config).items():
         data = tensor.numpy()
-        if name in quantized or name == QUANTIZED_FLOAT32_WEIGHT:
+        if replace and name in replace:
+            array, qtype = replace[name]
+            raw_shape = array.shape if array.dtype == np.uint8 else None
+            writer.add_tensor(name, array, raw_shape=raw_shape, raw_dtype=qtype)
+            continue
+        if name in quantized or (quantize_float32 and name == QUANTIZED_FLOAT32_WEIGHT):
             raw = quantize(data, gguf.GGMLQuantizationType.Q8_0)
             writer.add_tensor(name, raw, raw_shape=raw.shape, raw_dtype=gguf.GGMLQuantizationType.Q8_0)
             held = dequantize(raw, gguf.GGMLQuantizationType.Q8_0)
@@ -171,12 +184,20 @@ def write_int8(
     return tensors
 
 
+def tiny_vae() -> AutoencoderKL:
+    """The FLUX.1 VAE's architecture at a width of 32 channels, the least its 32 norm groups take."""
+    with torch.random.fork_rng():
+        torch.manual_seed(3)
+        return AutoencoderKL(**{**get_flux_vae_diffusers_config(), "block_out_channels": [32] * 4})
+
+
 def write_pipeline(root: Path, config: dict = TINY_CONFIG) -> Path:
-    """A Diffusers pipeline folder as the release is laid out, its transformer saved by `save_pretrained` (the VAE is
-    not part of what identification and the transformer loader read). Returns `root`."""
+    """A Diffusers pipeline folder as the release is laid out, its transformer and a tiny FLUX.1-shaped VAE saved by
+    `save_pretrained`. Returns `root`."""
     model = KandinskyImageSRBakedTransformer3DModel.from_config(config)
     model.load_state_dict(tiny_state_dict(config), assign=True)
     model.save_pretrained(root / "transformer", safe_serialization=True)
+    tiny_vae().save_pretrained(root / "vae", safe_serialization=True)
     (root / "model_index.json").write_text(
         json.dumps({"_class_name": "KandinskyImageSRPipeline", "transformer": ["kandinsky_image_sr", "X"]})
     )

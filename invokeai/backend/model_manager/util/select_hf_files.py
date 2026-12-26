@@ -205,10 +205,10 @@ def _filter_by_variant(files: List[Path], variant: ModelRepoVariant) -> Set[Path
             pattern = r"^(.*?)-\d+-of-\d+(\.\w+)$"
             match = re.match(pattern, highest_score_candidate.path.as_posix())
             if match:
+                # Compare the whole name: "model" is also a prefix of the "model.fp16" shards.
                 for candidate in candidate_list:
-                    if candidate.path.as_posix().startswith(match.group(1)) and candidate.path.as_posix().endswith(
-                        match.group(2)
-                    ):
+                    candidate_match = re.match(pattern, candidate.path.as_posix())
+                    if candidate_match and candidate_match.groups() == match.groups():
                         result.add(candidate.path)
             else:
                 result.add(highest_score_candidate.path)

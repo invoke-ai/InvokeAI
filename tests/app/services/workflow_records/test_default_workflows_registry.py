@@ -99,15 +99,7 @@ def test_bundled_workflow_edges_are_ones_the_queue_will_accept(workflow_path: Pa
 
 @pytest.mark.parametrize("workflow_path", WAN_WORKFLOWS, ids=lambda p: p.stem)
 def test_every_exposed_field_has_a_value_instance_on_its_node(workflow_path: Path) -> None:
-    """An exposed field with no `data.inputs` entry is silently dropped, and its value never runs.
-
-    Legacy web rebuilds the linear form from `exposedFields` when the stored form is empty and
-    DELETES every rebuilt element whose node carries no matching input instance, so the control
-    never appears; `buildNodesGraph` separately reduces over `data.inputs` alone, so the field is
-    also absent from the enqueued graph. A workflow exposing a required field it stores no instance
-    for therefore loads with warnings, shows no control for it, and cannot be invoked at all -- the
-    failure this catches, which node versions and edge types both look past.
-    """
+    """Every exposed field needs a stored input instance for the workflow to supply its value."""
     workflow = json.loads(workflow_path.read_text(encoding="utf-8"))
     instances = {node["data"]["id"]: set(node["data"].get("inputs", {})) for node in workflow["nodes"]}
 
@@ -139,7 +131,7 @@ def test_core_metadata_workflows_are_found() -> None:
 def test_bundled_core_metadata_lists_every_field_the_invocation_declares(workflow_path: Path) -> None:
     """An embed at the current version skips the editor's node migration, so a declared field it lists no input for
     has no value instance and renders as a "Missing field" row. A field an edge feeds is exempt only because bundled
-    workflows already leave such fields unlisted (the six MiniMax H3 ones); the legacy editor does not look at edges."""
+    workflows already leave such fields unlisted (the six MiniMax H3 ones)."""
     cls = InvocationRegistry.get_invocations_map()["core_metadata"]
     declared = [
         name

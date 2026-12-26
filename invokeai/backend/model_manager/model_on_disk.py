@@ -11,6 +11,8 @@ from picklescan.scanner import scan_file_path
 from safetensors import safe_open
 
 from invokeai.app.services.config.config_default import get_config
+from invokeai.app.util.path_safety import is_contained_filename
+from invokeai.app.util.transfer.shard_index import validate_shard_index_weight_map
 from invokeai.backend.model_hash.model_hash import HASHING_ALGORITHMS, ModelHash
 from invokeai.backend.model_manager.taxonomy import ModelRepoVariant
 from invokeai.backend.patches.lora_conversions.peft_adapter_utils import normalize_peft_adapter_names
@@ -100,6 +102,28 @@ def read_safetensors_header(path: Path, *, max_header_bytes: int | None = None) 
         ):
             raise ValueError(f"{not_safetensors}: its header entry '{key}' is not a tensor's dtype, shape and offsets")
     return header
+
+
+def read_shard_index_weight_map(index_path: Path) -> dict[str, str]:
+    """Read a sharded checkpoint's index (``*.index.json``) and return its tensor-to-shard mapping.
+
+    The index is a file on disk like any other, so the shard names in it are untrusted. A name is a path relative to
+    the model folder, which is how transformers reads it, so a subfolder (``weights/model-00001.safetensors``) is
+    fine; an absolute, drive-qualified or ``..`` name would read outside the folder and is refused. The check is
+    textual (each component of the name, parsed as a Windows path so ``\\`` and drive shapes split on posix too,
+    passes `is_contained_filename`): nothing is resolved, because links inside the folder are the folder's own
+    business, and a HuggingFace cache snapshot links every shard to ``../../blobs/...``. Callers join the names onto
+    the folder they load from. It does not check that the shards exist.
+
+    Raises:
+        OSError: The file could not be read.
+        ValueError: The file is not a JSON object with a non-empty shard mapping of str -> relative path in the folder.
+    """
+    try:
+        index = json.loads(index_path.read_text(encoding="utf-8"))
+    except ValueError as e:  # JSONDecodeError and UnicodeDecodeError
+        raise ValueError(f"{index_path} is not valid JSON ({e})") from e
+    return validate_shard_index_weight_map(index_path, index, is_contained_filename)
 
 
 def safetensors_payload_bytes(path: Path, entries: Mapping[str, Any]) -> int:
@@ -318,16 +342,19 @@ class ModelOnDisk:
                 return ModelRepoVariant.ONNX
         return ModelRepoVariant.Default
 
-    def safetensors_shapes(self, path: Path) -> dict[str, tuple[int, ...]]:
-        """The tensor names and shapes of a safetensors file, from its header alone.
+    def header_state_dict(self, path: Optional[Path] = None) -> StateDict:
+        """A safetensors or GGUF file's tensor names, shapes and dtypes, from its header alone.
 
-        Unlike `load_state_dict`, a header that cannot be parsed is an error here, never a reason to read the whole
-        file, and a dtype this build does not know is no matter.
+        Unlike `load_state_dict`, a safetensors header that cannot be read, or that names a dtype this build does not
+        know, is an error here, never a reason to read the whole file.
 
         Raises:
-            ValueError: The file is not safetensors. OSError: It could not be read.
+            ValueError: The header could not be parsed. OSError: The file could not be read.
         """
-        return {key: tuple(info["shape"]) for key, info in read_safetensors_header(path).items()}
+        path = self.resolve_weight_file(path)
+        if path.suffix.lower() == ".gguf":
+            return self.load_state_dict(path)
+        return safetensors_meta_state_dict(path)
 
     def load_state_dict(self, path: Optional[Path] = None) -> StateDict:
         path = self.resolve_weight_file(path)

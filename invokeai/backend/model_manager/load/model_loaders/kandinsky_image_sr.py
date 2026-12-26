@@ -10,9 +10,11 @@ time and cross-attention tables), as diffusers' `_keep_in_fp32_modules` does for
 only under bf16 autocast, so no other dtype would run.
 """
 
+from collections.abc import Callable
 from pathlib import Path
-from typing import Optional
+from typing import Optional, TypeVar
 
+import gguf
 import torch
 from diffusers import AutoencoderKL
 
@@ -20,7 +22,6 @@ from invokeai.backend.kandinsky_image_sr.checkpoint import (
     build_empty_transformer,
     check_marked_layer,
     keeps_float32,
-    transformer_config_from_metadata,
 )
 from invokeai.backend.kandinsky_image_sr.transformer import KandinskyImageSRBakedTransformer3DModel
 from invokeai.backend.model_manager.configs.factory import AnyModelConfig
@@ -28,26 +29,28 @@ from invokeai.backend.model_manager.configs.kandinsky_image_sr import (
     KandinskyImageSR_Checkpoint_Config,
     KandinskyImageSR_Diffusers_Config,
     KandinskyImageSR_GGUF_Config,
+    raise_for_unloadable_transformer_file,
     raise_for_unloadable_transformer_folder,
+    raise_for_unloadable_vae_folder,
 )
 from invokeai.backend.model_manager.load.load_default import ModelLoader, _model_declared_skip_patterns
 from invokeai.backend.model_manager.load.model_loader_registry import ModelLoaderRegistry
 from invokeai.backend.model_manager.model_on_disk import ModelOnDisk
 from invokeai.backend.model_manager.taxonomy import AnyModel, BaseModelType, ModelFormat, ModelType, SubModelType
 from invokeai.backend.quantization.fp8_scaled import load_safetensors_checkpoint, safetensors_backend
-from invokeai.backend.quantization.gguf.ggml_tensor import GGMLTensor
-from invokeai.backend.quantization.gguf.loaders import gguf_sd_loader, unpack_ggml_at_load
+from invokeai.backend.quantization.gguf.ggml_tensor import HOST_DEQUANT_PEAK_COPIES, GGMLTensor
+from invokeai.backend.quantization.gguf.loaders import UNQUANTIZED_GGML_TYPES, gguf_sd_loader, unpack_ggml_at_load
 from invokeai.backend.quantization.int8_convrot import (
     dequantize_convrot_host_bytes,
     dequantize_convrot_weight,
     extract_int8_convrot_markers,
     install_int8_convrot_layers,
-    reject_unmarked_int8_weights,
 )
 from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.ram import HostMemoryReserver
 
 _ARCHITECTURE = "Kandinsky ImageSR"
+_T = TypeVar("_T")
 
 
 class _KandinskyImageSRLoader(ModelLoader):
@@ -77,19 +80,18 @@ class KandinskyImageSRDiffusersLoader(_KandinskyImageSRLoader):
         match submodel_type:
             case SubModelType.Transformer:
                 # Files change after install, and `from_pretrained` neither fails on a missing table (a persistent
-                # buffer, left at zeros) nor on a tensor a shard holds beyond what the index assigns to it.
-                transformer_folder = model_path / "transformer"
-                try:
-                    raise_for_unloadable_transformer_folder(ModelOnDisk(model_path))
-                except ValueError as e:
-                    raise ValueError(
-                        f"{transformer_folder} no longer matches what was installed as a Kandinsky ImageSR "
-                        f"transformer: {e}. Reinstall or re-download the model."
-                    ) from None
+                # buffer, left at zeros), nor on a tensor a shard holds beyond what the index assigns to it, nor on
+                # integer codes, which it casts.
+                _raise_if_changed(model_path / "transformer", model_path, raise_for_unloadable_transformer_folder)
                 return KandinskyImageSRBakedTransformer3DModel.from_pretrained(
-                    transformer_folder, torch_dtype=dtype, local_files_only=True
+                    model_path / "transformer", torch_dtype=dtype, local_files_only=True
                 )
             case SubModelType.VAE:
+                if not (model_path / "vae").is_dir():
+                    raise ValueError(
+                        f"{config.name} has no vae folder. Connect a FLUX.1 VAE to the Kandinsky ImageSR Upscale node."
+                    )
+                _raise_if_changed(model_path / "vae", model_path, raise_for_unloadable_vae_folder)
                 return AutoencoderKL.from_pretrained(model_path / "vae", torch_dtype=dtype, local_files_only=True)
             case _:
                 raise ValueError(
@@ -109,14 +111,27 @@ class KandinskyImageSRGGUFLoader(_KandinskyImageSRLoader):
             raise ValueError(f"Unexpected config type {type(config).__name__} for the Kandinsky ImageSR GGUF loader.")
         _raise_unless_transformer(submodel_type)
         model_path = Path(config.path)
-        model_config = transformer_config_from_metadata(ModelOnDisk(model_path).metadata())
+        model_config = _raise_if_changed(model_path, model_path, raise_for_unloadable_transformer_file)
         sd = gguf_sd_loader(model_path, compute_dtype=torch.bfloat16)
         model = build_empty_transformer(model_config, sd.keys())
-        # Decoded to float32 before the unpack below, which would round them through bf16.
-        for key in [key for key in sd if keeps_float32(key)]:
+        # Decoded to float32 before the unpack below, which would round them through bf16. F32 comes back as a view;
+        # anything else allocates its result, a quantized type with the kernels' temporaries beside it. The room is
+        # asked before that allocation.
+        to_decode = [key for key in sd if keeps_float32(key) and isinstance(sd[key], GGMLTensor)]
+        results = transient = 0
+        for key in to_decode:
             value = sd[key]
-            if isinstance(value, GGMLTensor):
-                sd[key] = value.get_dequantized_tensor(torch.float32)
+            qtype = value._ggml_quantization_type
+            if qtype is gguf.GGMLQuantizationType.F32:
+                continue
+            output = value.tensor_shape.numel() * 4
+            results += output
+            if qtype not in UNQUANTIZED_GGML_TYPES:
+                transient = max(transient, HOST_DEQUANT_PEAK_COPIES * output)
+        if results:
+            self._ram_cache.memory_manager.admit_construction(0, host_bytes_needed=results + transient)
+        for key in to_decode:
+            sd[key] = sd[key].get_dequantized_tensor(torch.float32)
         unpack_ggml_at_load(
             sd, model, _model_declared_skip_patterns(model), self._ram_cache.memory_manager.admit_construction
         )
@@ -141,12 +156,11 @@ class KandinskyImageSRCheckpointLoader(_KandinskyImageSRLoader):
             )
         _raise_unless_transformer(submodel_type)
         model_path = Path(config.path)
+        model_config = _raise_if_changed(model_path, model_path, raise_for_unloadable_transformer_file)
         source_tensors_mapped = safetensors_backend(model_path) == "mmap"
-        model_config = transformer_config_from_metadata(ModelOnDisk(model_path).metadata())
         sd = load_safetensors_checkpoint(model_path)
         model = build_empty_transformer(model_config, sd.keys())
         markers = extract_int8_convrot_markers(sd)
-        reject_unmarked_int8_weights(sd, markers, _ARCHITECTURE, model)
         # `install_int8_convrot_layers` casts every dense tensor to bf16; these keep their float32. That includes a
         # marked layer of those modules (the published build leaves them dense, a repack may not): decoded to float32
         # here, since the install would widen it to bf16.
@@ -167,6 +181,18 @@ class KandinskyImageSRCheckpointLoader(_KandinskyImageSRLoader):
         sd.update({key: tensor.to(torch.float32) for key, tensor in float32.items()})
         model.load_state_dict(sd, strict=True, assign=True)
         return model
+
+
+def _raise_if_changed(what: Path, model_path: Path, check: Callable[[ModelOnDisk], _T]) -> _T:
+    """Run identification's `check` again before anything is read or cast, as files change after install. A read error
+    is not a change, so an `OSError` propagates as itself."""
+    try:
+        return check(ModelOnDisk(model_path))
+    except ValueError as e:
+        raise ValueError(
+            f"{what} no longer matches what was installed as a Kandinsky ImageSR model: {e}. "
+            "Reinstall or re-download the model."
+        ) from None
 
 
 def _decode_to_float32(sd: dict[str, torch.Tensor], layer: str, marker: dict, admit: HostMemoryReserver) -> None:
