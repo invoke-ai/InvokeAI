@@ -3962,7 +3962,7 @@
       "delete": {
         "tags": ["model_manager"],
         "summary": "Delete Model",
-        "description": "Delete model record from database.\n\nThe configuration record will be removed. The corresponding weights files will be\ndeleted as well if they reside within the InvokeAI \"models\" directory.",
+        "description": "Delete model record from database.\n\nThe configuration record will be removed. The corresponding weights files will be\ndeleted as well if they reside within the InvokeAI \"models\" directory. They are kept\nwhen another model record uses them or contains them, for the models directory\nitself, and for an unidentified folder that was not downloaded from a URL or\nHugging Face; only the record is removed.",
         "operationId": "delete_model",
         "security": [
           {
@@ -4915,7 +4915,7 @@
       "post": {
         "tags": ["model_manager"],
         "summary": "Bulk Delete Models",
-        "description": "Delete multiple model records from database.\n\nThe configuration records will be removed. The corresponding weights files will be\ndeleted as well if they reside within the InvokeAI \"models\" directory.\nReturns a list of successfully deleted keys and failed deletions with error messages.",
+        "description": "Delete multiple model records from database.\n\nThe configuration records will be removed. The corresponding weights files will be\ndeleted as well if they reside within the InvokeAI \"models\" directory. They are kept\nwhen another model record uses them or contains them, for the models directory\nitself, and for an unidentified folder that was not downloaded from a URL or\nHugging Face; only the record is removed.\nReturns a list of successfully deleted keys and failed deletions with error messages.",
         "operationId": "bulk_delete_models",
         "requestBody": {
           "content": {

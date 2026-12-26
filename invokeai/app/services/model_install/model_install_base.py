@@ -82,7 +82,12 @@ class ModelInstallServiceBase(ABC):
 
     @abstractmethod
     def delete(self, key: str) -> None:
-        """Remove model with indicated key from the database. Delete its files only if they are within our models directory."""
+        """
+        Remove model with indicated key from the database. Delete its files only if they are within our models
+        directory. The files stay (only the record is removed, with a warning) when another record uses them or
+        contains them, when the path is the models directory itself, and for an unidentified (`unknown`) folder that
+        was not downloaded from a URL or Hugging Face.
+        """
 
     @abstractmethod
     def unconditionally_delete(self, key: str) -> None:

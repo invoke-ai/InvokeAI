@@ -1739,20 +1739,85 @@ class ModelInstallService(ModelInstallServiceBase):
         self.record_store.del_model(key)
 
     def delete(self, key: str) -> None:  # noqa D102
-        """Unregister the model. Delete its files only if they are within our models directory."""
-        model = self.record_store.get_model(key)
-        model_path = self.app_config.models_path / model.path
+        """Unregister the model. Delete its files only if they are within our models directory.
 
-        if model_path.is_relative_to(self.app_config.models_path):
-            # If the models is in the Invoke-managed models dir, we delete it
-            self.unconditionally_delete(key)
-        else:
-            # Else we only unregister it, leaving the file in place
+        Only unregister it when its path is the models directory itself, when another record's path equals this one,
+        lies inside it or contains it, or when it is a folder Invoke could not identify and did not download: such a
+        folder may hold more than this model.
+        """
+        model = self.record_store.get_model(key)
+        models_path = self._lexical_path(self.app_config.models_path)
+        model_path = self._lexical_path(models_path / model.path)
+
+        if not model_path.is_relative_to(models_path):
+            # Not in the Invoke-managed models dir: we only unregister it, leaving the file in place
             self.unregister(key)
+            return
+
+        if model_path == models_path:
+            # A path such as `<key>/..` that leads back to the models directory: never delete that
+            self._warn_kept(model, model_path, "it is the models folder itself.", models_dir_itself=True)
+            self.unregister(key)
+            return
+
+        if model_path.exists():
+            reason = None
+            if other := self._other_record_path(models_path, model_path):
+                reason = f"the model at {other} uses it or files in it."
+            elif (
+                model.type == ModelType.Unknown
+                and model.source_type not in (ModelSourceType.Url, ModelSourceType.HFRepoID)
+                and model_path.is_dir()
+            ):
+                reason = "Invoke could not identify this folder, so it may hold more than this model."
+            if reason:
+                self._warn_kept(model, model_path, reason)
+                self.unregister(key)
+                return
+
+        self.unconditionally_delete(key)
+
+    def _warn_kept(self, model: AnyModelConfig, model_path: Path, reason: str, models_dir_itself: bool = False) -> None:
+        self._logger.warning(
+            f"Removed model {model.name!r} from the Model Manager but kept {model_path}: {reason}"
+            + (
+                ""
+                if models_dir_itself
+                else ' If it holds model files, "Clean up orphaned models" in the Model Manager lists it once no '
+                "model uses it."
+            )
+        )
+
+    @staticmethod
+    def _lexical_path(path: Path) -> Path:
+        # Never `resolve()` a record's path: it touches the file system, and a path on an unreachable share hangs.
+        # Paths are compared as stored: registration stores resolved paths, a path edited through the API is stored as
+        # given, so a spelling through a link or junction is not matched. `abspath` is purely lexical too, and on
+        # Windows applies its own rules (a trailing dot is dropped); every input is under the absolute models path, so
+        # the working directory plays no part.
+        return Path(os.path.abspath(path))
+
+    def _other_record_path(self, models_path: Path, model_path: Path) -> Optional[Path]:
+        """The path of a record other than the one at `model_path` that has that path, one inside it or one containing
+        it inside the models directory, or None."""
+        matches: list[Path] = []
+        for path_str in self.record_store.get_model_paths():
+            if not path_str:
+                continue
+            path = self._lexical_path(models_path / path_str)  # an absolute path_str replaces models_path
+            contains = path != models_path and path.is_relative_to(models_path) and model_path.is_relative_to(path)
+            if path.is_relative_to(model_path) or contains:
+                matches.append(path)
+        # The list has no keys; the record being deleted is in it once (paths are unique): drop that one.
+        if model_path in matches:
+            matches.remove(model_path)
+        return matches[0] if matches else None
 
     def unconditionally_delete(self, key: str) -> None:  # noqa D102
         model = self.record_store.get_model(key)
-        model_path = self.app_config.models_path / model.path
+        models_path = self._lexical_path(self.app_config.models_path)
+        # The same normalized path `delete()` checked: a raw `<key>/..` would otherwise name the models directory.
+        model_path = self._lexical_path(models_path / model.path)
         # Models are stored in a directory named by their key. To delete the model on disk, we delete the entire
         # directory. However, the path we store in the model record may be either a file within the key directory,
         # or the directory itself. So we have to handle both cases.
@@ -1761,12 +1826,12 @@ class ModelInstallService(ModelInstallServiceBase):
             # Other unrelated files may exist in the same directory.
             model_path.unlink()
             # Clean up the parent directory only if it is now empty
-            if model_path.parent != self.app_config.models_path and not any(model_path.parent.iterdir()):
+            if model_path.parent != models_path and not any(model_path.parent.iterdir()):
                 model_path.parent.rmdir()
         elif model_path.is_dir():
             # Sanity check - folder models should be in their own directory under the models dir. The path should
             # not be the Invoke models dir itself!
-            assert model_path != self.app_config.models_path
+            assert model_path != models_path
             rmtree(model_path)
         self.unregister(key)
 

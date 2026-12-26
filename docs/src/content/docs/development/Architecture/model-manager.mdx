@@ -611,7 +611,7 @@ This will remove the model config record for the model at key, and is equivalent
 
 #### installer.delete(key)
 
-This is similar to `unregister()` but has the additional effect of conditionally deleting the underlying model file(s) if they reside within the InvokeAI models directory
+This is similar to `unregister()` but has the additional effect of conditionally deleting the underlying model file(s) if they reside within the InvokeAI models directory. It only unregisters the record, and logs a warning naming the kept path, when another record's path equals this one, lies inside it or contains it, or when the model is an `unknown` directory that was not downloaded from a URL or Hugging Face: such a folder may hold more than this model, and installing it from a local path moved the only copy into the models directory. Paths are compared lexically, as stored, so a delete never touches the drives of other records; registration stores resolved paths, while a path edited through the API is compared as given, so a spelling through a link or junction is not matched. A path that normalizes to the models directory itself is only unregistered, and a record at or above the models directory never counts as containing another.
 
 #### installer.unconditionally_delete(key)
 

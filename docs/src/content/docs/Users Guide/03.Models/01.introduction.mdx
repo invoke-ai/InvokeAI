@@ -156,7 +156,7 @@ Click a model in the library to open it. Its **⋯** menu, and right-clicking it
 | Moved file | **Update path** beside the path (models installed in place outside the models folder, or whose files are missing) | Points Invoke at the file's new location. Nothing is moved or copied. |
 | Convert to diffusers | **Convert to diffusers** (checkpoint main models of supported families) | Replaces the checkpoint file with a diffusers folder. |
 | Re-identify | **Re-identify model** in the menu | Re-reads the files to detect base, type, format, variant and roles again. |
-| Delete | **Delete model** in the menu, then confirm | Removes the model from Invoke. Its files are deleted only if they are inside Invoke's models folder, where everything the Model Manager downloads or moves goes; a model installed in place elsewhere keeps its files. |
+| Delete | **Delete model** in the menu, then confirm | Removes the model from Invoke. Its files are deleted only if they are inside Invoke's models folder, where everything the Model Manager downloads or moves goes; a model installed in place elsewhere keeps its files. A model whose files overlap another model's, one inside the other, keeps its files, and so does a folder Invoke could not identify and did not download; if a kept folder holds model files, **Clean up orphaned models…** lists it once no model uses it. |
 | Act on several models | Tick their rows or **Select all**, then **Re-identify** or **Delete** | Asks once for all of them. Models that fail stay selected, and a notice gives the counts and the first error. |
 
 **Source URL** records where a model came from, such as its Civitai or HuggingFace page, and shows as a link in the model's details. It doesn't affect loading or updates.
