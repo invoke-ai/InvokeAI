@@ -277,8 +277,8 @@ starter models करते हैं, उसे किसी नाम की �
   plain integers सहित, अस्वीकार किया जाता है (**R**), Diffusers फ़ोल्डर के VAE में भी। Model लोड होते समय यह जाँच दोबारा
   चलती है।
   वह VAE unquantized safetensors weights होने चाहिए जो उसकी config से ठीक-ठीक मेल खाएँ, कोई tensor न कम हो न ज़्यादा, और
-  config में FLUX.1 VAE के `act_fn`, `norm_num_groups` और block types बने रहें; `.bin` weights अस्वीकार किए जाते हैं (**R**)। बिना `vae`
-  वाला फ़ोल्डर install हो जाता है, और उसे node से जुड़ा FLUX.1 VAE चाहिए।
+  config में FLUX.1 VAE के `act_fn`, `norm_num_groups` और block types बने रहें; `.bin` weights अस्वीकार किए जाते हैं (**R**)। अपने `vae`
+  फ़ोल्डर के बिना pipeline फ़ोल्डर अधूरा मानकर अस्वीकार किया जाता है (**R**)।
 
 ## LoRAs और adapters
 

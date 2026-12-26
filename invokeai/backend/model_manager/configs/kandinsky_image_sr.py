@@ -105,9 +105,7 @@ class KandinskyImageSR_Diffusers_Config(Diffusers_Config_Base, KandinskyImageSR_
 
         try:
             raise_for_unloadable_transformer_folder(mod)
-            # Without a `vae` folder the model installs, and takes a FLUX.1 VAE connected to the node.
-            if (mod.path / "vae").is_dir():
-                raise_for_unloadable_vae_folder(mod)
+            raise_for_unloadable_vae_folder(mod)
         except (OSError, ValueError) as e:
             # A read error too: left to propagate, the folder would be registered as an unknown model, without it.
             raise InvalidMatchError(f"{mod.path.name}: the model cannot be loaded: {e}") from None
@@ -190,13 +188,18 @@ def raise_for_unloadable_transformer_folder(mod: ModelOnDisk) -> None:
 
 
 def raise_for_unloadable_vae_folder(mod: ModelOnDisk) -> None:
-    """Raise `ValueError` unless the pipeline folder's `vae` folder holds, as safetensors, exactly the tensors of the
-    `AutoencoderKL` its config builds, in floating point. Identification and the loader share it. Headers only.
+    """Raise `ValueError` unless the pipeline folder has a `vae` folder holding, as safetensors, exactly the tensors of
+    the `AutoencoderKL` its config builds, in floating point. Identification and the loader share it. Headers only.
 
     `from_pretrained` only warns about a missing tensor, leaving its parameter uninitialized, and about one the model
     does not have, so that a config describing a smaller model than the weights decodes wrong. It casts whatever a
     tensor holds. This VAE is the FLUX.1 VAE, so the fields no weight can contradict are held to its values."""
     folder = mod.path / "vae"
+    # The pipeline always includes its VAE, so a folder without it is an incomplete copy.
+    if not folder.is_dir():
+        raise ValueError(
+            "the folder is incomplete: it has no vae folder, which the Kandinsky ImageSR pipeline includes"
+        )
     config = _json_object(folder / "config.json")
     if config.get("quantization_config") is not None:
         raise ValueError("the VAE is quantized, which is not supported")

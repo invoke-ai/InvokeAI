@@ -279,7 +279,7 @@ modelos iniciales, no necesita nombre. TAEF2, TAEQI2.1 y TAEW2.2 se reconocen so
   carpeta Diffusers. La comprobación se repite al cargar el modelo.
   Ese VAE debe constar de pesos safetensors sin cuantizar que coincidan exactamente con su configuración, sin tensores
   de menos ni de más, y la configuración debe conservar `act_fn`, `norm_num_groups` y los tipos de bloque del VAE de FLUX.1; los pesos `.bin`
-  se rechazan (**R**). Una carpeta sin `vae` se instala y necesita un VAE de FLUX.1 conectado al nodo.
+  se rechazan (**R**). Una carpeta de pipeline sin su carpeta `vae` se rechaza por incompleta (**R**).
 
 ## LoRAs y adaptadores
 
