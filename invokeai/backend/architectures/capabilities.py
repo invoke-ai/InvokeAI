@@ -8,7 +8,7 @@ This is not `ExternalModelCapabilities`, and deliberately not a subclass of it. 
 external provider's model — aspect ratios, resolution presets, mask format, per-request image
 limits — and is stored on each such record. This describes an architecture, is the same for every
 model of that architecture, and is not stored anywhere. Merging them would put fifteen irrelevant
-fields on a schema webv2 already consumes.
+fields on a schema the frontend already consumes.
 
 Also deliberately not a computed field on `AnyModelConfig`: that would add these fields to all 115
 config schemas and risk them being persisted into model records.
