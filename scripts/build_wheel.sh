@@ -46,18 +46,16 @@ echo
 
 # ---------------------- FRONTEND ----------------------
 
-for frontend in webv2 webv1; do
-    pushd "../invokeai/frontend/$frontend" >/dev/null
-    echo "Installing $frontend dependencies..."
-    pnpm install --frozen-lockfile
-    if [[ ! -z ${CI} ]]; then
-        # CI validates webv2 separately; distribution builds only bundle the legacy fallback.
-        pnpm exec vite build
-    else
-        pnpm build
-    fi
-    popd
-done
+pushd ../invokeai/frontend/web >/dev/null
+echo "Installing frontend dependencies..."
+pnpm install --frozen-lockfile
+if [[ -n ${CI} ]]; then
+    # CI runs lint and architecture checks separately.
+    pnpm exec vite build
+else
+    pnpm build
+fi
+popd
 
 # ---------------------- BACKEND ----------------------
 
@@ -81,7 +79,7 @@ echo -e "${BGREEN}Built PyPi distribution: ./dist${RESET}"
 if [[ -z ${CI} ]]; then
     echo
     echo "Cleaning up intermediate build files..."
-    rm -rf InvokeAI-Installer tmp ../invokeai/frontend/webv2/dist/ ../invokeai/frontend/webv1/dist/
+    rm -rf InvokeAI-Installer tmp ../invokeai/frontend/web/dist/
 fi
 
 if [[ ! -z ${CI} ]]; then
