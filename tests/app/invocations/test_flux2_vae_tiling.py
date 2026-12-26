@@ -1,4 +1,4 @@
-"""Tiling on the FLUX.2 image-to-latents and latents-to-image nodes, and the OOM fallbacks.
+"""Tiling on the FLUX.2 image-to-latents and latents-to-image nodes, the OOM fallbacks, and the decode node's pixels.
 
 The VAE is a real, tiny `AutoencoderKLFlux2` on the CPU: four blocks, so the same 8x compression
 `scoped_vae_tiling` derives its geometry from, and the genuine `_tiled_encode`/`tiled_decode`. The
@@ -14,6 +14,7 @@ from unittest.mock import MagicMock, patch
 import numpy as np
 import pytest
 import torch
+from diffusers.image_processor import VaeImageProcessor
 from diffusers.models.autoencoders.autoencoder_kl_flux2 import AutoencoderKLFlux2
 
 from invokeai.app.invocations.vae.flux2_vae_decode import Flux2VaeDecodeInvocation
@@ -285,3 +286,39 @@ class TestDecodeTiling:
             pretile.assert_not_called()
             assert vae.tiled_decode.call_count == 0
             assert _reservations(context) == [untiled_estimate]
+
+
+class TestDecodeRounding:
+    """The decoder's [-1, 1] output becomes 8-bit pixels by rounding to the nearest level. `.byte()` alone truncates:
+    roughly 40% of a random bf16 decode's values came out one level dark, none brighter.
+
+    The oracle is exact float32 rounding, taken from diffusers' image processor run on the decoder output already
+    widened to float32. The node does not copy diffusers' own bf16 pipeline, which denormalizes in bf16 before widening.
+    """
+
+    @staticmethod
+    def _decoder_output(dtype: torch.dtype) -> torch.Tensor:
+        """Spread over and past [-1, 1], so most values fall between two levels and some are clamped."""
+        generator = torch.Generator().manual_seed(0)
+        return (torch.rand(1, 3, 16, 24, generator=generator) * 2.4 - 1.2).to(dtype)
+
+    @pytest.mark.parametrize("dtype", [torch.float32, torch.bfloat16, torch.float16], ids=["fp32", "bf16", "fp16"])
+    def test_decoded_values_round_to_the_nearest_level(self, vae, latents, dtype):
+        decoded = self._decoder_output(dtype)
+        expected = np.asarray(VaeImageProcessor().postprocess(decoded.float(), output_type="pil")[0])
+        vae.decode = MagicMock(side_effect=lambda *_args, **_kwargs: (decoded.clone(),))
+
+        saved = _decode(_context(vae, latents=latents))
+
+        assert saved.shape == (16, 24, 3)
+        np.testing.assert_array_equal(saved, expected)
+
+    def test_a_value_between_two_levels_goes_to_the_nearer_one(self, vae, latents):
+        # 0.6 / 2 + 0.5 = 0.8, which is level 204 exactly; 0.4 of a level either side must still be 204.
+        offset = 0.4 * 2 / 255
+        decoded = torch.tensor([[[[0.6 + offset, 0.6 - offset]]]]).expand(1, 3, 1, 2).contiguous()
+        vae.decode = MagicMock(side_effect=lambda *_args, **_kwargs: (decoded.clone(),))
+
+        saved = _decode(_context(vae, latents=latents))
+
+        np.testing.assert_array_equal(saved, np.full((1, 2, 3), 204, dtype=np.uint8))

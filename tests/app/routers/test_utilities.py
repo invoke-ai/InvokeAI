@@ -11,14 +11,12 @@ Covers:
 """
 
 import shutil
-from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
-import torch
 from fastapi import status
 from fastapi.testclient import TestClient
 from fontTools.ttLib import TTFont
@@ -44,9 +42,7 @@ def _save_image(mock_invoker: Invoker, image_name: str, user_id: str) -> None:
 def _create_extra_user(mock_invoker: Invoker, email: str) -> str:
     from invokeai.app.services.users.users_common import UserCreateRequest
 
-    user = mock_invoker.services.users.create(
-        UserCreateRequest(email=email, display_name=email, password="TestPass123", is_admin=False)
-    )
+    user = mock_invoker.services.users.create(UserCreateRequest(email=email, password="TestPass123", is_admin=False))
     return user.user_id
 
 
@@ -500,19 +496,8 @@ class _Generation:
         mock_invoker.services.model_manager.load.load_model = MagicMock(side_effect=self._load)
 
     def _load(self, config: Any, submodel: Any = None, user_id: str | None = None) -> Any:
-        from transformers import LlavaOnevisionForConditionalGeneration
-
         self.loads.append((config, submodel))
-        model = torch.nn.Linear(1, 1)
-        if getattr(config, "type", None) == "llava_onevision":
-            model = MagicMock(spec=LlavaOnevisionForConditionalGeneration)
-            model.parameters.side_effect = lambda: iter([torch.zeros(1)])
-
-        @contextmanager
-        def on_device() -> Iterator[tuple[None, Any]]:
-            yield None, model
-
-        return MagicMock(model_on_device=on_device)
+        return MagicMock()
 
 
 def _image_to_prompt(client: TestClient, token: str, mock_invoker: Invoker, record: Any) -> Any:
@@ -574,7 +559,7 @@ def test_image_to_prompt_still_runs_llava_onevision_on_its_own_pipeline(
 
     generation = _Generation(monkeypatch, mock_invoker)
     monkeypatch.setattr(
-        utilities.AutoProcessor, "from_pretrained", lambda *_args, **_kwargs: MagicMock(spec=LlavaOnevisionProcessor)
+        utilities, "load_llava_processor", lambda *_args, **_kwargs: MagicMock(spec=LlavaOnevisionProcessor)
     )
 
     r = _image_to_prompt(

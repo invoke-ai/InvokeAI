@@ -12,7 +12,6 @@ separate model-cache entry, and lends it to the text encoder for the forwards th
 guarantees the tower that is lent back is exactly the one that was dropped.
 """
 
-import json
 from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
@@ -20,7 +19,13 @@ from typing import Any
 
 import torch
 
-from invokeai.backend.quantization.fp8_scaled import FP8_WEIGHT_DTYPES, MXFP8_FORMAT, parse_quantization_metadata
+from invokeai.backend.quantization.fp8_scaled import (
+    FP8_WEIGHT_DTYPES,
+    MXFP8_FORMAT,
+    float_scale_layout_problem,
+    mx_scale_layout_problem,
+    parse_quantization_metadata,
+)
 from invokeai.backend.quantization.int8_convrot import read_comfy_quant_markers
 
 
@@ -134,7 +139,9 @@ def qwen3vl_visual_tower_files(folder: Path) -> list[Path]:
     """
     index = folder / "model.safetensors.index.json"
     if index.is_file():
-        weight_map: dict[str, str] = json.loads(index.read_text(encoding="utf-8"))["weight_map"]
+        from invokeai.backend.model_manager.model_on_disk import read_shard_index_weight_map
+
+        weight_map = read_shard_index_weight_map(index)
         return sorted({folder / name for key, name in weight_map.items() if is_qwen3vl_visual_key(key)})
     # Assumes one weight set per folder: no Krea-2/Qwen3-VL folder ships variant duplicates (``*.fp16.safetensors``).
     return sorted(folder.glob("*.safetensors"))
@@ -162,23 +169,22 @@ def read_qwen3vl_visual_tower_tensors(
 ) -> dict[str, torch.Tensor]:
     """Read only the visual tower's tensors from `files`, keyed as the checkpoint spells them.
 
-    Filtered by key before anything is read, so the peak is the tower's size and not the encoder's: the
-    language tower of a 4B single file is ten times larger and is never touched.
+    A dense shard shared with the language tower is read into owned component storage, so the separately
+    cached vision tower cannot retain the entire encoder mapping. A vision-only shard stays mapped. FP8
+    shards use the shared reader's established pread policy.
     """
-    from safetensors import safe_open
-
-    from invokeai.backend.quantization.fp8_scaled import safetensors_backend
+    from invokeai.backend.quantization.fp8_scaled import load_safetensors_checkpoint
 
     tensors: dict[str, torch.Tensor] = {}
     for path in files:
-        backend = safetensors_backend(path)
-        with safe_open(str(path), framework="pt", device="cpu", backend=backend) as handle:
-            for key in handle.keys():
-                if is_qwen3vl_visual_key(key):
-                    tensor = handle.get_tensor(key)
-                    tensors[key] = tensor
-                    if mapped_storage_ids is not None and backend == "mmap":
-                        mapped_storage_ids.add(tensor.untyped_storage().data_ptr())
+        tensors.update(
+            load_safetensors_checkpoint(
+                path,
+                select=lambda names: {key: key for key in names if is_qwen3vl_visual_key(key)},
+                component=True,
+                mapped_storage_ids=mapped_storage_ids,
+            )
+        )
     return tensors
 
 
@@ -330,6 +336,11 @@ def qwen3vl_lm_head_refusal(head: Mapping[str, Any], hints: Mapping[str, Any], e
     embedding_shape = tuple(getattr(embedding, "shape", ()))
     if tuple(weight.shape) != embedding_shape:
         return f"its LM head is {tuple(weight.shape)}, but its token embedding is {embedding_shape}"
+    if weight.dtype.itemsize == 1 and weight.dtype not in FP8_WEIGHT_DTYPES:
+        return (
+            f"its LM head is stored as {weight.dtype}, an fp8 format whose scale the loader does not read; only "
+            "float8_e4m3fn and float8_e5m2 load as a Text LLM"
+        )
     unread = sorted(set(head) - {"weight"} - _LM_HEAD_SIDECARS)
     if unread:
         return f"its LM head carries {', '.join(f'lm_head.{suffix}' for suffix in unread)}, which is not read"
@@ -344,4 +355,13 @@ def qwen3vl_lm_head_refusal(head: Mapping[str, Any], hints: Mapping[str, Any], e
             f"its fp8 LM head has a {scale.dtype} scale, an MX exponent grid that neither its comfy_quant marker nor "
             f"the _quantization_metadata header names '{MXFP8_FORMAT}'"
         )
+    if weight.dtype in FP8_WEIGHT_DTYPES and isinstance(scale, torch.Tensor):
+        # The fold would raise on the same layouts, but only after the whole language model was decoded and reserved.
+        layout = (
+            float_scale_layout_problem(weight, scale)
+            if scale.dtype in _PLAIN_SCALE_DTYPES
+            else mx_scale_layout_problem(weight, scale, hints)
+        )
+        if layout is not None:
+            return f"its fp8 LM head's scale does not fit it: {layout}"
     return None

@@ -15,6 +15,7 @@ from invokeai.app.services.shared.sqlite_migrator.migration_loader import Migrat
 from invokeai.app.services.shared.sqlite_migrator.sqlite_migrator_common import MigrationBase
 from invokeai.app.services.shared.sqlite_migrator.sqlite_migrator_impl import Migrator
 from tests.fixtures.database import migrate_to_newest
+from tests.fixtures.migration_state import migrations_before
 
 MIGRATION_ID = "2026_11_23_add_case_folded_name_keys"
 WORKFLOW_NAMES = ["ÅLAND Trip", "zebra", "Ångström"]
@@ -46,7 +47,7 @@ def test_existing_names_get_their_folded_keys(tmp_path: Path) -> None:
     config._root = tmp_path
     migrations = build_migrations(MigrationBuildContext(app_config=config, logger=logger, image_files=MagicMock()))
     db = Database.open_sqlite(None, logger)
-    assert _run(db, [migration for migration in migrations if migration.id != MIGRATION_ID])
+    assert _run(db, migrations_before(migrations, MIGRATION_ID))
     assert "name_key" not in _columns(db, "workflow_library")
     assert not {"family_key", "label_key"} & _columns(db, "fonts")
     with db.begin(write=True) as conn:

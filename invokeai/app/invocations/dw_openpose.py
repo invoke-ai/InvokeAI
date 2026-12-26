@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import onnxruntime as ort
 
 from invokeai.app.invocations.baseinvocation import BaseInvocation, invocation
@@ -28,12 +30,11 @@ class DWOpenposeDetectionInvocation(BaseInvocation, WithMetadata, WithBoard):
         onnx_det_path = context.models.download_and_cache_model(DWOpenposeDetector.get_model_url_det())
         onnx_pose_path = context.models.download_and_cache_model(DWOpenposeDetector.get_model_url_pose())
 
-        loaded_session_det = context.models.load_local_model(
-            onnx_det_path, DWOpenposeDetector.create_onnx_inference_session
-        )
-        loaded_session_pose = context.models.load_local_model(
-            onnx_pose_path, DWOpenposeDetector.create_onnx_inference_session
-        )
+        def load_session(model_path: Path) -> ort.InferenceSession:
+            return DWOpenposeDetector.create_onnx_inference_session(model_path, context.models.execution_device)
+
+        loaded_session_det = context.models.load_local_model(onnx_det_path, load_session)
+        loaded_session_pose = context.models.load_local_model(onnx_pose_path, load_session)
 
         with loaded_session_det as session_det, loaded_session_pose as session_pose:
             assert isinstance(session_det, ort.InferenceSession)

@@ -1,6 +1,5 @@
 """Loaders for Qwen-Image-2.1 main models: diffusers pipelines, single-file and GGUF transformers."""
 
-import json
 import math
 from pathlib import Path
 from typing import Any, Optional
@@ -23,6 +22,7 @@ from invokeai.backend.model_manager.load.model_util import (
     TOKENIZER_RUNTIME_OVERHEAD_BYTES,
     TokenizerSizing,
 )
+from invokeai.backend.model_manager.model_on_disk import read_shard_index_weight_map
 from invokeai.backend.model_manager.taxonomy import AnyModel, BaseModelType, ModelFormat, ModelType, SubModelType
 from invokeai.backend.model_manager.util.qwen3_vl import drop_qwen3vl_visual_tower
 from invokeai.backend.quantization.fp8_scaled import (
@@ -153,7 +153,7 @@ def _vision_tower_tensors(folder: Path) -> list[tuple[Path, str, list[int]]]:
 
     index = folder / "model.safetensors.index.json"
     if index.exists():
-        weight_map: dict[str, str] = json.loads(index.read_text(encoding="utf-8"))["weight_map"]
+        weight_map = read_shard_index_weight_map(index)
         shards = sorted({folder / shard for key, shard in weight_map.items() if key.startswith(_VISION_TOWER_PREFIXES)})
     else:
         shards = sorted(folder.glob("*.safetensors"))
@@ -206,6 +206,7 @@ class QwenImage21CheckpointModel(ModelLoader):
     split before any quantization side channel is read, so every quantized layer names a diffusers Linear.
     """
 
+    _safetensors_readers = {SubModelType.Transformer: "auto"}
     _fp8_checkpoint_submodels = frozenset({SubModelType.Transformer})
 
     def _load_model(self, config: AnyModelConfig, submodel_type: Optional[SubModelType] = None) -> AnyModel:
@@ -233,7 +234,7 @@ class QwenImage21CheckpointModel(ModelLoader):
         # The fused `img_mlp.gate_up` is split with its sidecars, so every quantized layer names a diffusers Linear.
         checkpoint = SingleFileCheckpoint.recover(
             sd,
-            reserve=self._ram_cache.make_room,
+            reserve=self._ram_cache.memory_manager.admit_construction,
             what="Qwen-Image-2.1",
             header_layers=header_layers,
             int8_in_header=False,
@@ -258,7 +259,7 @@ class QwenImage21CheckpointModel(ModelLoader):
             model_dtype,
             source_tensors_mapped=source_tensors_mapped,
             keep_fp8=keep_fp8,
-            reserve=self._ram_cache.make_room,
+            reserve=self._ram_cache.memory_manager.admit_construction,
             load=load,
             logger=self._logger,
             skip_patterns=_model_declared_skip_patterns(model),
@@ -307,7 +308,9 @@ class QwenImage21GGUFCheckpointModel(ModelLoader):
         model = _build_transformer(sd)
         # What the model reads outside a matmul (the norms, `txt_in.text_norm` among them) and what the GGUF stores
         # unquantized cannot, or need not, stay packed.
-        unpack_ggml_at_load(sd, model, _model_declared_skip_patterns(model), self._ram_cache.make_room)
+        unpack_ggml_at_load(
+            sd, model, _model_declared_skip_patterns(model), self._ram_cache.memory_manager.admit_construction
+        )
 
         load_state_dict_ignoring_extras(
             model, sd, source="Qwen-Image-2.1 GGUF checkpoint", assign=True, allow_missing=True

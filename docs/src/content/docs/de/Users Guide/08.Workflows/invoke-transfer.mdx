@@ -1,0 +1,64 @@
+---
+title: Workflows und Modelle übertragen
+description: Kopieren Sie mit Invoke Transfer gespeicherte Workflows, die von ihnen aufgerufenen Workflows und lokale Modelle in einer ZIP-Datei zwischen Invoke-Installationen.
+---
+
+Mit `invoke-transfer` übertragen Sie gespeicherte Workflows, lokale Modelle oder beides in eine andere Invoke-Installation. Sie wählen aus, was in die ZIP-Datei kommt und was Sie auf dem anderen Computer importieren. Importierte Workflows finden Sie unter **My library**. Ihre Projekte bleiben unverändert.
+
+## Tool starten
+
+Starten Sie auf jedem Computer Invoke v7, öffnen Sie ein Terminal in der Python-Umgebung von Invoke und führen Sie `invoke-transfer` aus. Das Tool verbindet sich mit dem lokalen Server unter `127.0.0.1`. Falls der Befehl fehlt, können Sie mit Python 3.11 oder neuer eine [portable Version](/development/guides/invoke-transfer/) ausführen.
+
+Für die Übertragung von Modellen benötigen Sie Administratorrechte. Das Tool und Invoke müssen über dieselben lokalen Pfade auf die Dateien zugreifen können.
+
+## Exportieren
+
+1. Wählen Sie **E**, geben Sie den lokalen Port von Invoke ein (Standard `9090`) und melden Sie sich bei Bedarf an. Wählen Sie einen neuen Pfad für die ZIP-Datei (Standard `invoke-transfer.zip`).
+2. Wählen Sie Workflows aus **My library**, **Shared** oder einzelnen Projekten. Mitgelieferte Vorlagen, damit verknüpfte Projektkopien und Projekt-Workflows ohne Nodes erscheinen nicht in der Liste.
+3. Wählen Sie die gewünschten Modelle und drücken Sie **Enter**. Geben Sie bei jeder Frage mit `[y/N]` entweder `y` oder `yes` ein, um die Einträge hinzuzufügen. Mit **Enter** überspringen Sie sie.
+4. Wenn Nodes vom Typ **Call Saved Workflow** auf weitere gespeicherte Workflows verweisen, können Sie diese ebenfalls aufnehmen. Das Tool folgt verschachtelten Aufrufen und fügt jeden für Sie zugänglichen Workflow einmal hinzu. Mitgelieferte Vorlagen überspringt es.
+5. Als Administrator können Sie auch die verwendeten Modelle hinzufügen. Die Suche berücksichtigt Modelle aus verschachtelten Aufrufen, selbst wenn Sie die aufgerufenen Workflows übersprungen haben.
+6. Prüfen Sie die Liste und alle Warnungen zu nicht verfügbaren Workflows, fehlenden oder mehrdeutigen Modellen, nicht unterstützten Modellen oder ungültigen Workflows. Nicht unterstützte Modelle und ungültige Workflows werden übersprungen, gültige Einträge bleiben im Export. Die Suche endet nach 256 weiteren Workflows. Geben Sie `yes` ein, um die ZIP-Datei zu erstellen.
+
+Für die Auswahl beim Export und Import gelten dieselben Eingaben.
+
+| Eingabe | Aktion |
+| --- | --- |
+| `1,3-6` | Auswahl für Eintrag 1 und die Einträge 3 bis 6 umschalten |
+| `/text` oder `/` | Liste filtern oder Filter entfernen |
+| `n` oder `p` | Nächste oder vorherige Seite anzeigen |
+| `all` oder `clear` | Alle Treffer auswählen oder die gesamte Auswahl aufheben |
+| `q` | Abbrechen |
+
+:::caution
+Die ZIP-Datei ist unverschlüsselt. Prüfen Sie Prompts, Notizen und andere Workflow-Eingaben vor der Weitergabe auf private Informationen. Importieren Sie nur ZIP-Dateien aus vertrauenswürdigen Quellen. Prüfsummen erkennen beschädigte Daten, können aber die Identität des Absenders nicht bestätigen.
+:::
+
+## Importieren
+
+1. Kopieren Sie die ZIP-Datei auf den Zielcomputer und starten Sie dort `invoke-transfer`. Wählen Sie **I**, geben Sie den lokalen Port ein, melden Sie sich bei Bedarf an und geben Sie den Pfad zur ZIP-Datei ein.
+2. Wählen Sie die Workflows, die von ihnen aufgerufenen gespeicherten Workflows und die benötigten Modelle aus. Mit `all` wählen Sie in der ungefilterten Liste alles aus. Drücken Sie **Enter** und prüfen Sie die geplanten Änderungen und Warnungen. Für Modelle benötigen Sie genug freien Speicherplatz und Schreibrechte, um neben dem Modellordner von Invoke einen privaten temporären Ordner anzulegen.
+3. Geben Sie `yes` ein, um fortzufahren. Nach der Dateiprüfung installiert Invoke Transfer zuerst die Modelle und fügt dann die Workflows zu **My library** hinzu. Modelle stehen auf dem gesamten Server zur Verfügung. Bei Installationen mit mehreren Benutzern sind Ihre Workflow-Kopien privat.
+
+Nodes vom Typ **Call Saved Workflow** verweisen anhand der ID auf die importierte Kopie, auch bei gleichen Namen. Lassen Sie einen aufgerufenen Workflow aus, warnt Sie das Tool vor der Verwendung einer früher importierten Kopie, deren Inhalt es nicht prüfen kann. Fehlt die Kopie, meldet es das. Aufrufe mitgelieferter Vorlagen behalten ihre IDs.
+
+Ein identischer Import verwendet dieselben Workflow-Kopien erneut. Wurde eine Kopie geändert, stoppt der Import, damit Ihre Änderungen erhalten bleiben.
+
+Bricht die Übertragung ab, bleiben bereits importierte Einträge in Invoke erhalten. Prüfen Sie vor einem erneuten Versuch den Model Manager und die Workflow-Bibliothek. Ist der Abschluss einer Installation unklar und zeigt das Tool den Pfad eines temporären Ordners an, behalten Sie diesen Ordner, bis Invoke ihn nicht mehr benötigt.
+
+### Wenn ein Modell bereits installiert ist
+
+Prüfen Sie vor dem Bestätigen, ob die Vorschau **Reuse model** (wiederverwenden) oder **Install model** (installieren) anzeigt. Für jeden ausgewählten Modelleintrag bleibt das installierte Modell unverändert. Importierte Workflows werden mit seinem lokalen Namen und Schlüssel verknüpft, auch wenn das Modell in der ZIP-Datei anders heißt. Die Vorschau zeigt den Modellnamen aus der ZIP-Datei und das Zielmodell, mit dem der Workflow verknüpft wird. Ein Administrator kann Modelle einmal installieren; andere Konten können anschließend ausgewählte Workflows aus derselben ZIP-Datei importieren und mit diesen installierten Modellen verknüpfen. Übertragungs-IDs ermöglichen dies auch bei unterschiedlichen Hash-Einstellungen. Stimmen mehrere ausgewählte Einträge nach einer der beiden folgenden Regeln überein, installiert das Tool das Modell nur einmal.
+
+- **Erneute Übertragung.** Aus den relativen Dateipfaden und Prüfsummen des Modells ergibt sich eine feste Übertragungs-ID. So erkennt das Tool einen früheren Import auch dann, wenn die beiden Installationen unterschiedliche Hash-Einstellungen verwenden.
+- **Abgleich per Hash.** Ohne bekannte Übertragungs-ID sucht das Tool nach genau einem Modell mit gleichem Invoke-Hash, Basismodell und Typ. Der gesuchte Typ kann auch als unterstützte Rolle des Modells aufgeführt sein. Der Name allein reicht nicht aus.
+
+Bei zufälligen Hashwerten oder unterschiedlichen Hash-Verfahren ist kein Vergleich möglich. Hat das Modell auch einen anderen Namen und keine bekannte Übertragungs-ID, schlägt das Tool möglicherweise eine Neuinstallation vor. Der Import stoppt, wenn mehrere Modelle infrage kommen, Dateien eines früheren Imports fehlen oder ein anderes Modell mit demselben Basismodell und Typ bereits den Namen verwendet.
+
+## Inhalt und Grenzen der ZIP-Datei
+
+- **Modelle.** Die ZIP-Datei enthält Namen, Gewichte im Format `.safetensors` oder `.gguf` sowie unterstützte Konfigurations- und Tokenizer-Dateien einschließlich Chat-Vorlagen. Änderungen an Beschreibungen, Trigger-Phrasen, Standardeinstellungen und Vorschaubildern im Model Manager bleiben auf dem Quellcomputer. Invoke kann einige Metadaten aus den Gewichten auslesen.
+- **Ausgeschlossene Dateien.** Das Tool überspringt externe Anbieter und über symbolische Links eingebundene Modelle. Sichtbare symbolische Links, Python-Quelldateien und mit Pickle gespeicherte Gewichte in einem Modellordner führen zu einer Warnung und das betroffene Modell wird übersprungen. Andere Begleitdateien werden stillschweigend ignoriert.
+- **Medien und eigene Nodes.** Beides fehlt in der ZIP-Datei. Installieren Sie eigene Nodes separat und verbinden Sie fehlende Eingaben, bevor Sie den Workflow ausführen. Ein ganzes Projekt mit Medien übertragen Sie per [Projektexport und -import](/users-guide/projects/introduction/#exporting-and-importing) als `.invk`-Datei.
+
+Das Tool akzeptiert nur ZIP-Dateien von Invoke Transfer. Eine ZIP-Datei darf bis zu 10.000 Dateien einschließlich Manifest und insgesamt bis zu 32 MiB Workflow-JSON enthalten. Für das Manifest und das zentrale Verzeichnis der ZIP-Datei gilt jeweils eine Grenze von 4 MiB. Teilen Sie größere Auswahlen auf mehrere ZIP-Dateien auf.

@@ -1,4 +1,4 @@
-"""webv2's Ideogram 4 controls are bounded by the same numbers the denoise node validates.
+"""The frontend's Ideogram 4 controls are bounded by the same numbers the denoise node validates.
 
 These three bounds are not served: they belong to controls only Ideogram 4 has, and the shared
 guidance slider never reaches the field (see `NO_GUIDANCE_SLIDER` in
@@ -16,7 +16,7 @@ import pytest
 from invokeai.app.invocations.ideogram4.ideogram4_denoise import Ideogram4DenoiseInvocation
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-SETTINGS_TS = REPO_ROOT / "invokeai/frontend/webv2/src/features/generation/core/settings.ts"
+SETTINGS_TS = REPO_ROOT / "invokeai/frontend/web/src/features/generation/core/settings.ts"
 
 
 def _frontend_constant(name: str) -> float:

@@ -264,6 +264,27 @@ def test_an_mxfp8_head_named_only_in_the_header_is_decoded(monkeypatch: pytest.M
         pytest.param(
             mxfp8_tensors("lm_head", torch.full((VOCAB, HIDDEN // 32), 127))[0], None, "mxfp8", id="unnamed-mx-grid"
         ),
+        pytest.param(
+            {"lm_head.weight": torch.zeros(VOCAB, HIDDEN, dtype=torch.float8_e4m3fnuz)}, None, "fnuz", id="fnuz"
+        ),
+        pytest.param(
+            {
+                "lm_head.weight": torch.zeros(VOCAB, HIDDEN, dtype=torch.float8_e4m3fn),
+                "lm_head.weight_scale": torch.ones(VOCAB + 3),
+            },
+            None,
+            "neither per-tensor nor per-output-channel",
+            id="scale-fits-no-layout",
+        ),
+        pytest.param(
+            {
+                **mxfp8_tensors("lm_head", torch.full((VOCAB, HIDDEN // 32), 127))[0],
+                "lm_head.weight_scale": torch.zeros(VOCAB, HIDDEN // 16, dtype=torch.uint8),
+            },
+            _MX_HEADER,
+            "does not describe",
+            id="mx-grid-of-the-wrong-block-width",
+        ),
     ],
 )
 def test_an_lm_head_the_loader_cannot_widen_is_refused_before_room_is_reserved(
