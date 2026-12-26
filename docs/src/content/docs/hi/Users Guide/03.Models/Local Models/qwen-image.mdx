@@ -131,7 +131,7 @@ Shift, exponential shift e^mu है, mu नहीं जैसा Krea-2 पर
 
 **Negative prompt** का उपयोग केवल तब होता है जब CFG Scale 1 से ज़्यादा हो; CFG 1 पर इसे अनदेखा किया जाता है।
 
-**Normalize CFG** workflow editor में **Denoise - Qwen Image** node का एक विकल्प है; Generate और Canvas में इसके लिए कोई सेटिंग नहीं है, इसलिए वे कभी normalize नहीं करते। यह डिफ़ॉल्ट रूप से बंद रहता है। चालू होने पर हर guided token को conditional prediction के norm पर rescale किया जाता है, जैसा diffusers की Qwen Image pipeline में होता है; इससे ऊँचा CFG Scale prediction को फुलाता नहीं। Rescale केवल उन steps में चलता है जिनका CFG Scale 1 से ज़्यादा है और जिनमें negative prompt जुड़ा है; CFG Scale की list में scale 1 या उससे कम वाले steps पर guidance तो चलती है, पर rescale नहीं होता। नतीजा दोहराने के लिए image में embedded workflow लोड करें: वह सेटिंग सहेजता है, जबकि Generate में parameters recall करने से वह बहाल नहीं होती।
+**Normalize CFG** workflow editor में **Denoise - Qwen Image** node का एक विकल्प है; Generate और Canvas में इसके लिए कोई सेटिंग नहीं है, इसलिए वे कभी normalize नहीं करते। यह डिफ़ॉल्ट रूप से बंद रहता है। चालू होने पर हर guided token को conditional prediction के norm पर rescale किया जाता है, जैसा diffusers की Qwen Image pipeline में होता है; इससे ऊँचा CFG Scale prediction को फुलाता नहीं। Rescale केवल उन steps में चलता है जिनका CFG Scale 1 से ज़्यादा है और जिनमें negative prompt जुड़ा है; ऐसी CFG Scale list में, जिसका कम से कम एक scale 1 से ज़्यादा हो, scale 1 या उससे कम वाले steps पर guidance तो चलती है, पर rescale नहीं होता। नतीजा दोहराने के लिए image में embedded workflow लोड करें: वह सेटिंग सहेजता है, जबकि Generate में parameters recall करने से वह बहाल नहीं होती।
 
 ## Lightning LoRAs (4 और 8 steps)
 

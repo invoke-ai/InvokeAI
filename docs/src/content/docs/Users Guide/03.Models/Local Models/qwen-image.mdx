@@ -139,9 +139,10 @@ The **negative prompt** is used only when CFG Scale is above 1; at CFG 1 it is i
 **Normalize CFG** is an option of the **Denoise - Qwen Image** node in the workflow editor; Generate and Canvas have no
 setting for it, so they never normalize. It is off by default. When on, each guided token is rescaled to the norm of the
 conditional prediction, as in the diffusers Qwen Image pipeline, which keeps a high CFG Scale from inflating the
-prediction. The rescale runs only on steps whose CFG Scale is above 1, and only with a negative prompt connected; with
-a CFG Scale list, steps at or below scale 1 are still guided but not rescaled. To reproduce a result, load the workflow embedded in
-the image: it keeps the setting, while recalling the parameters in Generate does not restore it.
+prediction. The rescale runs only on steps whose CFG Scale is above 1, and only with a negative prompt connected; with a
+CFG Scale list in which at least one scale exceeds 1, steps at or below scale 1 are still guided but not rescaled. To
+reproduce a result, load the workflow embedded in the image: it keeps the setting, while recalling the parameters in
+Generate does not restore it.
 
 ## Lightning LoRAs (4 and 8 steps)
 

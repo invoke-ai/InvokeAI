@@ -129,10 +129,10 @@ Der **negative Prompt** wird nur verwendet, wenn CFG Scale über 1 liegt; bei CF
 **Normalize CFG** ist eine Option des Nodes **Denoise - Qwen Image** im Workflow-Editor; Generate und Canvas haben dafür keine
 Einstellung und normalisieren daher nie. Die Option ist standardmäßig aus. Ist sie an, wird jedes geführte Token auf die Norm der
 konditionalen Vorhersage zurückskaliert, wie in der diffusers-Pipeline für Qwen Image; das verhindert, dass ein hoher CFG Scale die
-Vorhersage aufbläht. Die Skalierung läuft nur in Schritten, deren CFG Scale über 1 liegt, und nur mit angeschlossenem
-negativem Prompt; bei einer CFG-Scale-Liste werden Schritte mit Scale 1 oder darunter weiter geführt, aber nicht skaliert. Um ein Ergebnis zu
-reproduzieren, laden Sie den im Bild eingebetteten Workflow: Er behält die Einstellung, während das Zurückrufen der Parameter in
-Generate sie nicht wiederherstellt.
+Vorhersage aufbläht. Die Skalierung läuft nur in Schritten, deren CFG Scale über 1 liegt, und nur mit angeschlossenem negativem
+Prompt; bei einer CFG-Scale-Liste, in der mindestens ein Wert über 1 liegt, werden Schritte mit Scale 1 oder darunter weiter
+geführt, aber nicht skaliert. Um ein Ergebnis zu reproduzieren, laden Sie den im Bild eingebetteten Workflow: Er behält die
+Einstellung, während das Zurückrufen der Parameter in Generate sie nicht wiederherstellt.
 
 ## Lightning-LoRAs (4 und 8 Schritte)
 
