@@ -28,6 +28,12 @@ Scripts और API clients के लिए:
 
 Command line पर `invoke-usermod` और `invoke-userdel` `--user` लेते हैं; `--email` अब भी स्वीकार है।
 
+## ID से जोड़े गए बाहरी मॉडल
+
+Invoke 7.0 इंस्टॉल API के ज़रिए किसी बाहरी प्रदाता की कोई भी मॉडल ID स्वीकार करता था, वह भी जो उसकी सूची में नहीं थी। Invoke 7.1 से कोई बाहरी मॉडल तभी जनरेट करता है जब [बाहरी मॉडल फ़ोल्डर](/users-guide/models/external-models/introduction/#the-external-models-folder) की कोई फ़ाइल उसे परिभाषित करे। जिस मॉडल को कोई फ़ाइल परिभाषित नहीं करती, वह अपग्रेड के बाद इंस्टॉल रहता है, **परिभाषा गायब है** के रूप में चिह्नित होता है, और तब तक जनरेट नहीं कर सकता जब तक आप [उसकी प्रविष्टि न जोड़ें](/users-guide/models/external-models/introduction/#models-that-lose-their-definition)।
+
+यही बात उस मॉडल पर लागू होती है जो Invoke 7.0 की सूची में था पर नए संस्करण की सूची में नहीं है, जैसे Alibaba Cloud का `qwen-image-edit-max`: वह लॉक हो जाता है, और आप उसे हटा सकते हैं। आपकी API कुंजियाँ काम करती रहती हैं; [API कुंजियाँ कॉन्फ़िगर करना](/users-guide/models/external-models/introduction/#configuring-api-keys) बताता है कि वे किस नए फ़ॉर्मेट में सहेजी जाती हैं और 7.0 पर लौटने का उनके लिए क्या मतलब है।
+
 ## Docker Compose नेटवर्क एक्सेस
 
 Compose फ़ाइलें अपडेट करने के बाद, दूसरे devices अब Invoke से कनेक्ट नहीं कर सकते। इसे फिर से साझा करने के लिए, [Container चलाएँ](/configuration/docker/#run-the-container) देखें।

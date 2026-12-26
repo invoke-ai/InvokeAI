@@ -120,6 +120,7 @@
     "external_gemini_base_url": "URL base alternativa para generar imágenes con Gemini.",
     "external_openai_base_url": "URL base alternativa para generar imágenes con OpenAI.",
     "external_seedream_api_key": "Clave de API para generar imágenes con Seedream.",
-    "external_seedream_base_url": "URL base alternativa para generar imágenes con Seedream."
+    "external_seedream_base_url": "URL base alternativa para generar imágenes con Seedream.",
+    "external_providers": "Credenciales de los proveedores externos de imágenes por ID de proveedor: `api_key` y, opcionalmente, una `base_url` alternativa. Se escribe en `api_keys.yaml` cuando un administrador define una clave en la aplicación; los ajustes `external_<proveedor>_api_key` y `external_<proveedor>_base_url` de arriba se siguen leyendo."
   }
 }

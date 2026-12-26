@@ -15,7 +15,12 @@ import {
   SUPPORTED_GENERATE_BASES,
   type SupportedGenerateBase,
 } from '@features/generation/core/supportedBases';
-import { getArchitectureFeatures, hasArchitectureCapabilities, isFluxFillModel } from '@features/models/architectures';
+import {
+  getArchitectureFeatures,
+  hasArchitectureCapabilities,
+  isFluxFillModel,
+  isLockedExternalModel,
+} from '@features/models/architectures';
 import { areJsonValuesStructurallyEqual } from '@platform/core/json';
 import { SEED_MAX } from '@platform/core/seed';
 
@@ -87,14 +92,12 @@ import {
   getExternalAspectRatioSizes,
   getExternalReferenceImages,
   getExternalResolutionPresets,
-  isMiniMaxImageModel,
-  isSeedreamBatchModel,
-  MINIMAX_H3_IMAGE_MAX_ASPECT,
-  MINIMAX_H3_IMAGE_MAX_INPUT_IMAGES,
-  MINIMAX_H3_IMAGE_MIN_PIXELS,
+  getExternalMaxAspectRatio,
+  getExternalMaxInputImages,
+  getExternalMaxTotalImages,
+  getExternalMinImagePixels,
   resolveExternalCanvasRequestSize,
   resolveExternalImageSize,
-  SEEDREAM_BATCH_MAX_TOTAL_IMAGES,
 } from './externalProvider';
 import { createUntranslatedGenerationIssue, type GenerationIssue, type GenerationIssueFix } from './generationIssues';
 import {
@@ -534,12 +537,14 @@ export const isSupportedGenerateModel = <T extends { base: string; type: string 
 const needsReferenceFrame = (model: ModelConfig): boolean => model.base === 'wan' && model.variant === 'i2v_a14b';
 
 /**
- * Unconditional Ideogram branches stay resolvable but unselectable; Wan's other expert can span the schedule. A
- * components-only MiniMax-H3-Image folder has no transformer, so it serves as a component source alone.
+ * Unconditional Ideogram branches and locked hosted models (no definition, or a newer Invoke needed) stay resolvable
+ * but unselectable; Wan's other expert can span the schedule. A components-only MiniMax-H3-Image folder has no
+ * transformer, so it serves as a component source alone.
  */
 export const isGenerateModelSelectable = <T extends ModelConfig>(model: T): model is T & GenerateModelConfig =>
   isSupportedGenerateModel(model) &&
   !isIdeogram4UnconditionalBranch(model) &&
+  !isLockedExternalModel(model) &&
   !(model.base === 'minimax-h3-image' && isComponentsOnlyMain(model));
 
 /**
@@ -584,18 +589,6 @@ export const getPromptHistoryRecallPatch = ({
 
   return patch;
 };
-
-export const EXTERNAL_PROVIDER_NODE_TYPES: Record<string, string> = {
-  alibabacloud: 'alibabacloud_image_generation',
-  atlascloud: 'atlascloud_image_generation',
-  gemini: 'gemini_image_generation',
-  minimax: 'minimax_image_generation',
-  openai: 'openai_image_generation',
-  seedream: 'seedream_image_generation',
-};
-
-export const getExternalProviderNodeType = (providerId: unknown): string | null =>
-  typeof providerId === 'string' ? (EXTERNAL_PROVIDER_NODE_TYPES[providerId] ?? null) : null;
 
 const EMPTY_COMPONENT_SLOTS = Object.fromEntries(
   GENERATE_COMPONENT_VALUE_KEYS.map((setting) => [setting, null])
@@ -669,13 +662,7 @@ export const getDefaultGenerateSettings = (model?: GenerateModelConfig): Generat
     pidMode: 'off',
     pidSteps: DEFAULT_PID_STEPS,
     externalImageSize: null,
-    openaiQuality: 'auto',
-    openaiBackground: 'auto',
-    openaiInputFidelity: null,
-    geminiTemperature: null,
-    geminiThinkingLevel: null,
-    seedreamWatermark: false,
-    seedreamOptimizePrompt: false,
+    externalOptions: {},
     referenceImages: [],
     refinerModel: null,
     refinerSteps: DEFAULT_REFINER_STEPS,
@@ -3213,28 +3200,30 @@ const getDimensionValidationIssues = (model: GenerateModelConfig, settings: Gene
     );
   }
 
-  if (issues.length === 0 && isMiniMaxImageModel(model)) {
+  if (issues.length === 0 && model.type === 'external_image_generator') {
     const { height, width } = settings;
-    const area = width * height;
-    const aspect = Math.max(width, height) / Math.min(width, height);
+    const maxAspect = getExternalMaxAspectRatio(model);
+    const minPixels = getExternalMinImagePixels(model);
 
-    if (aspect > MINIMAX_H3_IMAGE_MAX_ASPECT) {
+    if (maxAspect !== null && Math.max(width, height) > maxAspect * Math.min(width, height)) {
       issues.push(
         issue(
-          'dimensions:minimaxAspect',
-          'minimaxAspect',
-          'MiniMax H3-Image requires an aspect ratio between 1:3 and 3:1.',
-          target
+          'dimensions:providerMaxAspect',
+          'providerMaxAspect',
+          `${model.name} supports an aspect ratio of at most ${maxAspect}:1.`,
+          target,
+          { name: model.name, ratio: maxAspect }
         )
       );
     }
-    if (area < MINIMAX_H3_IMAGE_MIN_PIXELS) {
+    if (minPixels !== null && width * height < minPixels) {
       issues.push(
         issue(
-          'dimensions:minimaxArea',
-          'minimaxArea',
-          'MiniMax H3-Image requires an image area of at least 655,360 pixels.',
-          target
+          'dimensions:providerMinArea',
+          'providerMinArea',
+          `${model.name} requires an image area of at least ${minPixels.toLocaleString('en-US')} pixels.`,
+          target,
+          { name: model.name, pixels: minPixels }
         )
       );
     }
@@ -3288,11 +3277,12 @@ const getReferenceImageValidationIssues = (
   mode: GenerationValidationMode
 ): GenerationIssue[] => {
   const issues: GenerationIssue[] = [];
-  // MiniMax counts the Canvas composite against the same limit as the additional references.
-  const referenceLimit = getReferenceImageLimit(model);
-  const maxReferenceImages = isMiniMaxImageModel(model)
-    ? Math.min(referenceLimit, MINIMAX_H3_IMAGE_MAX_INPUT_IMAGES - (mode === 'img2img' ? 1 : 0))
-    : referenceLimit;
+  // The Canvas composite of an img2img request is an input image and counts against the same limit as the references.
+  const maxInputImages = getExternalMaxInputImages(model);
+  const maxReferenceImages =
+    maxInputImages === null
+      ? getReferenceImageLimit(model)
+      : Math.min(getReferenceImageLimit(model), maxInputImages - (mode === 'img2img' ? 1 : 0));
   const active = settings.referenceImages.filter(isReferenceImageActive);
 
   if (takesReferenceImages(model) && active.length > maxReferenceImages) {
@@ -3752,23 +3742,16 @@ export const getGenerationValidationIssues = (
       issues.push(createUntranslatedGenerationIssue(modeReason, MODEL_TARGET));
     }
 
-    if (!getExternalProviderNodeType(model.provider_id)) {
-      issues.push(
-        createUntranslatedGenerationIssue(
-          `No invocation node registered for external provider '${model.provider_id ?? ''}'.`,
-          MODEL_TARGET
-        )
-      );
-    }
-
     // Every request emits one output, and the Canvas edit modes add the composite as one init image.
-    if (isSeedreamBatchModel(model)) {
+    const maxTotalImages = getExternalMaxTotalImages(model);
+
+    if (maxTotalImages !== null) {
       const totalImages = getExternalReferenceImages(settings, model).length + (providerMode === 'txt2img' ? 0 : 1) + 1;
 
-      if (totalImages > SEEDREAM_BATCH_MAX_TOTAL_IMAGES) {
+      if (totalImages > maxTotalImages) {
         issues.push(
           createUntranslatedGenerationIssue(
-            `${model.name} supports at most ${SEEDREAM_BATCH_MAX_TOTAL_IMAGES} images total (reference + init + output), got ${totalImages}.`,
+            `${model.name} supports at most ${maxTotalImages} images total (reference + init + output), got ${totalImages}.`,
             REFERENCE_IMAGES_TARGET
           )
         );
@@ -3820,17 +3803,19 @@ export const needsEmptyCanvasFrameForReferenceBudget = (
   model: GenerateModelConfig | undefined,
   settings: Pick<GenerateSettings, 'referenceImages'>
 ): boolean => {
+  const maxTotalImages = getExternalMaxTotalImages(model);
+
   if (
     !model ||
     model.type !== 'external_image_generator' ||
-    !isSeedreamBatchModel(model) ||
+    maxTotalImages === null ||
     !model.capabilities?.modes?.includes('txt2img') ||
     !model.capabilities.modes.includes('img2img')
   ) {
     return false;
   }
 
-  return getExternalReferenceImages(settings, model).length + 1 === SEEDREAM_BATCH_MAX_TOTAL_IMAGES;
+  return getExternalReferenceImages(settings, model).length + 1 === maxTotalImages;
 };
 
 /** Shared by the Invoke route and the Generate form. Omit `models` while the catalog is unread. */

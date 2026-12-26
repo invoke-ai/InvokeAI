@@ -72,6 +72,7 @@ import type { WorkflowProjectPersistence, WorkflowProjectSnapshot } from './Work
 
 import { AddNodeDialog } from './editor/AddNodeDialog';
 import { CallSavedWorkflowSyncRuntime } from './editor/CallSavedWorkflowSyncRuntime';
+import { ExternalOptionSyncRuntime } from './editor/ExternalOptionSyncRuntime';
 import { getWorkflowViewCenter } from './editor/flowInstanceStore';
 import { exportWorkflowPng, useWorkflowPngExportState } from './editor/workflowPngExport';
 import { releaseWorkflowViewportsExcept } from './editor/workflowViewportStore';
@@ -1054,6 +1055,7 @@ export const WorkflowDialogHost = () => {
   return (
     <>
       <CallSavedWorkflowSyncRuntime />
+      <ExternalOptionSyncRuntime />
       <input ref={fileInputRef} accept=".json,application/json" hidden type="file" onChange={handleImportFile} />
       <AddNodeDialog
         connectionFilter={addNodeConnection}

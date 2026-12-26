@@ -1,9 +1,8 @@
 import type { ParsedWorkflow } from '@features/workflow/core/workflowJson';
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import {
-  createDeferredCallSavedWorkflowReconciler,
   createSavedWorkflowDocumentParser,
   pruneStaleCallSavedWorkflowNodeState,
 } from './CallSavedWorkflowSyncRuntime';
@@ -18,41 +17,6 @@ describe('pruneStaleCallSavedWorkflowNodeState', () => {
     pruneStaleCallSavedWorkflowNodeState(state, new Set(['present']));
 
     expect(state).toEqual(new Map([['present', 'keep']]));
-  });
-});
-
-describe('createDeferredCallSavedWorkflowReconciler', () => {
-  beforeEach(() => {
-    vi.useFakeTimers();
-  });
-
-  afterEach(() => {
-    vi.useRealTimers();
-  });
-
-  it('defers and coalesces synchronous notifications', () => {
-    const reconcile = vi.fn();
-    const scheduler = createDeferredCallSavedWorkflowReconciler(reconcile);
-
-    scheduler.schedule();
-    scheduler.schedule();
-
-    expect(reconcile).not.toHaveBeenCalled();
-
-    vi.runAllTimers();
-
-    expect(reconcile).toHaveBeenCalledOnce();
-  });
-
-  it('cancels pending reconciliation on disposal', () => {
-    const reconcile = vi.fn();
-    const scheduler = createDeferredCallSavedWorkflowReconciler(reconcile);
-
-    scheduler.schedule();
-    scheduler.dispose();
-    vi.runAllTimers();
-
-    expect(reconcile).not.toHaveBeenCalled();
   });
 });
 
