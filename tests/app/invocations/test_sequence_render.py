@@ -721,3 +721,47 @@ def test_unreadable_source_names_the_clip_not_the_path(sources: dict[str, Path],
     with pytest.raises(ValueError, match="Clip V uses broken, which could not be read") as error:
         _render({**sources, "broken": broken}, doc, tmp_path / "out.mp4")
     assert str(tmp_path) not in str(error.value)
+
+
+def _coded_source(path: Path, *timescale: str) -> Path:
+    """A lossless 2 s 24 fps 64x64 video whose frame n has luma 16 + 5n."""
+    _ffmpeg(
+        *("-f", "lavfi", "-i", "nullsrc=s=64x64:r=24:d=2,format=yuv420p,geq=lum='16+N*5':cb=128:cr=128"),
+        *("-c:v", "libx264", "-crf", "0", "-pix_fmt", "yuv420p", *timescale, str(path)),
+    )
+    return path
+
+
+def _shown_frames(doc: dict[str, Any], source: Path, out: Path) -> list[int]:
+    """Renders ``doc`` with ``source`` as "coded" and reads back which coded frame each output frame shows."""
+    SequenceRenderInvocation(id="r", sequence=json.dumps(doc), mode="high_quality").invoke(
+        _context({"coded": source}, out)
+    )
+    raw = subprocess.run(
+        [_ffmpeg_exe(), "-loglevel", "error", "-i", str(out), "-f", "rawvideo", "-pix_fmt", "yuv420p", "-"],
+        capture_output=True,
+        check=True,
+    ).stdout
+    luma = np.frombuffer(raw, np.uint8).reshape(-1, 180 * 320 * 3 // 2)[:, : 180 * 320].reshape(-1, 180, 320)
+    return np.round((luma[:, 60:120, 130:190].mean(axis=(1, 2)) - 16) / 5).astype(int).tolist()
+
+
+@pytest.mark.ffmpeg
+def test_each_frame_shows_the_source_frame_on_screen_at_its_time(tmp_path: Path) -> None:
+    """A 24 fps take in a 30000/1001 sequence, cut inside a source frame and running past the source's end."""
+    source = _coded_source(tmp_path / "coded.mp4")
+    ntsc_frame, take_frame, src_in, count = 24024, 30000, 96096, 60  # ticks; 0.13 s past the take's end
+    doc = _doc([_clip("V", "v1", 0, "coded", "video", src_in, src_in + count * ntsc_frame)])
+    doc["format"]["fps"] = {"num": 30000, "den": 1001}
+    # The last source frame starting at or before each sequence frame's time; the take's last frame holds.
+    expected = [min((src_in + k * ntsc_frame) // take_frame, 47) for k in range(count)]
+    assert _shown_frames(doc, source, tmp_path / "out.mp4") == expected
+
+
+@pytest.mark.ffmpeg
+def test_millisecond_timestamps_play_every_frame_at_the_same_rate(tmp_path: Path) -> None:
+    """Stored in ms, 24 fps frames sit up to 0.5 ms past their grid (frame 1 at 42 ms); none may slip a frame."""
+    source = _coded_source(tmp_path / "coded.mp4", "-video_track_timescale", "1000")
+    frame, src_in, count = 30000, 24 * 30000, 24  # ticks at 24 fps; cut 1 s in
+    doc = _doc([_clip("V", "v1", 0, "coded", "video", src_in, src_in + count * frame)])
+    assert _shown_frames(doc, source, tmp_path / "out.mp4") == list(range(24, 48))

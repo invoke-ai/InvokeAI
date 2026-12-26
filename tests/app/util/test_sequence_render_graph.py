@@ -117,9 +117,12 @@ def _filter(graph: str, label: str) -> str:
 
 
 class TestVideo:
-    def test_clip_is_input_seeked_to_its_source_span(self) -> None:
-        args, _ = _render(_doc([_clip("A", "v1", T // 2, "a", T, 3 * T)]))
-        assert _inputs(args) == [("1.000000", "2.000000", "/media/a.mp4")]
+    def test_clip_is_input_seeked_a_second_before_its_source_span(self) -> None:
+        # The early read decodes the frame on screen at the cut, which may start before it.
+        args, _ = _render(_doc([_clip("A", "v1", T // 2, "a", 3 * T, 5 * T)]))
+        assert _inputs(args) == [("2.000000", "3.000000", "/media/a.mp4")]
+        _, graph = _render(_doc([_clip("A", "v1", T // 2, "a", T // 2, 3 * T)]))
+        assert "setpts=PTS-0.501000/TB,fps=24/1:start_time=0:round=up" in _filter(graph, "v0")
 
     def test_clip_is_conformed_to_the_sequence_rate_and_letterboxed(self) -> None:
         _, graph = _render(_doc([_clip("A", "v1", 0, "a", 0, NTSC_SECOND)], fps=(30000, 1001)))
@@ -292,7 +295,7 @@ class TestRangeAndMode:
         ]
         args, graph = _render(_doc(clips), render_range=(2 * T, 3 * T))
         inputs = _inputs(args)
-        assert inputs[0] == ("11.000000", "1.000000", "/media/b.mp4")
+        assert inputs[0] == ("10.000000", "2.000000", "/media/b.mp4")  # from a second early
         assert "setpts=PTS-STARTPTS+0[cv0]" in graph
         assert "/media/a.mp4" not in {path for _, _, path in inputs}
         # Audio reads only the part in range (from 0.1 s early), numbered in clip samples so fades stay put.
@@ -304,7 +307,7 @@ class TestRangeAndMode:
         clips = [_clip("A", "v1", 0, "a", 0, 2 * T), _clip("B", "v1", 3 * T // 2, "b", 0, 2 * T)]
         doc = _doc(clips, transitions=[_transition("dissolve", "A", "B", T // 2)])
         args, graph = _render(doc, render_range=(7 * T // 4, 3 * T))
-        assert _inputs(args)[0] == ("1.500000", "0.500000", "/media/a.mp4")
+        assert _inputs(args)[0] == ("0.500000", "1.500000", "/media/a.mp4")
         assert "xfade=transition=fade:duration=0.500000:offset=0.000000" in graph
         assert "trim=start=0.250000:end=1.500000,setpts=PTS-STARTPTS+0[" in graph
 
