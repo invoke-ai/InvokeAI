@@ -62,6 +62,7 @@ def test_invocation_event_builders_preserve_nested_workflow_ancestry() -> None:
             workflow_call_stack=[SimpleNamespace(source_call_node_id="call-node")],
         ),
         session_id="child-session",
+        status_sequence=1,
         user_id="owner-1",
     )
 
@@ -73,6 +74,8 @@ def test_invocation_event_builders_preserve_nested_workflow_ancestry() -> None:
         InvocationCompleteEvent.build(queue_item, invocation, {"type": "integer_output", "value": 1}),
         InvocationErrorEvent.build(queue_item, invocation, "ValueError", "failed", "traceback"),
     ]
+    assert isinstance(events[0], InvocationStartedEvent)
+    assert events[0].status_sequence == 1
     for event in events:
         assert event.parent_item_id == 7
         assert event.root_item_id == 3
