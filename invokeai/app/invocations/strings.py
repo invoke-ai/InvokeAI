@@ -21,7 +21,7 @@ class StringPosNegOutput(BaseInvocationOutput):
     title="String Split Negative",
     tags=["string", "split", "negative"],
     category="strings",
-    version="1.0.1",
+    version="1.0.2",
 )
 class StringSplitNegInvocation(BaseInvocation):
     """Splits string into two strings, inside [] goes into negative string everything else goes into positive string. Each [ and ] character is replaced with a space"""
@@ -39,7 +39,8 @@ class StringSplitNegInvocation(BaseInvocation):
                 n_string += " "
                 brackets_depth += 1
             elif char == "]" and not escaped:
-                brackets_depth -= 1
+                # an unmatched "]" must not push the depth below zero
+                brackets_depth = max(brackets_depth - 1, 0)
                 char = " "
             elif brackets_depth > 0:
                 n_string += char

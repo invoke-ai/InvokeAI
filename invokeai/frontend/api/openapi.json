@@ -123044,7 +123044,7 @@
         "tags": ["string", "split", "negative"],
         "title": "String Split Negative",
         "type": "object",
-        "version": "1.0.1",
+        "version": "1.0.2",
         "output": {
           "$ref": "#/components/schemas/StringPosNegOutput"
         }
