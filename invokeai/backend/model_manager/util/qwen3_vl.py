@@ -12,7 +12,6 @@ separate model-cache entry, and lends it to the text encoder for the forwards th
 guarantees the tower that is lent back is exactly the one that was dropped.
 """
 
-import json
 from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
@@ -140,7 +139,9 @@ def qwen3vl_visual_tower_files(folder: Path) -> list[Path]:
     """
     index = folder / "model.safetensors.index.json"
     if index.is_file():
-        weight_map: dict[str, str] = json.loads(index.read_text(encoding="utf-8"))["weight_map"]
+        from invokeai.backend.model_manager.model_on_disk import read_shard_index_weight_map
+
+        weight_map = read_shard_index_weight_map(index)
         return sorted({folder / name for key, name in weight_map.items() if is_qwen3vl_visual_key(key)})
     # Assumes one weight set per folder: no Krea-2/Qwen3-VL folder ships variant duplicates (``*.fp16.safetensors``).
     return sorted(folder.glob("*.safetensors"))

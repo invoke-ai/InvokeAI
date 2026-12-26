@@ -3,7 +3,7 @@
 // browser script draw it with. Row heights are fixed (the component's CSS uses the same numbers), so handle positions
 // and edge paths are computed here instead of measured, and the page renders identically without JavaScript.
 // Sizes, colors and the edge curve follow the app's node editor:
-// `invokeai/frontend/webv2/src/features/workflow/ui/{nodeChrome.tsx,editor/InvocationFlowNode.tsx,editor/WorkflowEdge.tsx}`.
+// `invokeai/frontend/web/src/features/workflow/ui/{nodeChrome.tsx,editor/InvocationFlowNode.tsx,editor/WorkflowEdge.tsx}`.
 
 /**
  * @typedef {'switch' | 'number' | 'select' | 'image'} WidgetKind
