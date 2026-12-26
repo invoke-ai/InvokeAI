@@ -31,7 +31,6 @@ import accelerate
 import torch
 from safetensors import safe_open
 
-from invokeai.app.util.path_safety import is_plain_filename
 from invokeai.backend.model_manager.checkpoint_prefix import CheckpointPrefix
 from invokeai.backend.model_manager.configs.factory import AnyModelConfig
 from invokeai.backend.model_manager.configs.main import (
@@ -43,6 +42,7 @@ from invokeai.backend.model_manager.load.load_default import ModelLoader, _model
 from invokeai.backend.model_manager.load.model_loader_registry import ModelLoaderRegistry
 from invokeai.backend.model_manager.load.model_loaders.qwen3_5_encoder import load_qwen3_5_text_encoder
 from invokeai.backend.model_manager.load.model_util import TokenizerSizing
+from invokeai.backend.model_manager.model_on_disk import read_shard_index_weight_map
 from invokeai.backend.model_manager.taxonomy import AnyModel, BaseModelType, ModelFormat, ModelType, SubModelType
 from invokeai.backend.moss_image.checkpoint_layout import drop_comfy_attention_config, split_fused_qkv
 from invokeai.backend.moss_image.pipeline_moss_image import MOSSImageTransformer
@@ -138,17 +138,10 @@ def moss_image_component_shards(directory: Path) -> Mapping[Path, list[str] | No
             )
         return {files[0]: None}
 
-    with open(indexes[0], "r", encoding="utf-8") as f:
-        weight_map = json.load(f).get("weight_map")
-    if not isinstance(weight_map, dict) or not weight_map:
-        raise ValueError(f"{indexes[0]} has no weight_map.")
     keys_by_shard: dict[Path, list[str]] = {}
-    for key, name in weight_map.items():
-        # The index is a file on disk like any other; a name that is not a bare filename would read outside the folder.
-        if not isinstance(name, str) or not is_plain_filename(name):
-            raise ValueError(f"{indexes[0]} maps {key!r} to {name!r}, which is not a file in {directory}.")
+    for key, name in read_shard_index_weight_map(indexes[0]).items():
         keys_by_shard.setdefault(directory / name, []).append(key)
-    missing = sorted(path.name for path in keys_by_shard if not path.is_file())
+    missing = sorted(path.relative_to(directory).as_posix() for path in keys_by_shard if not path.is_file())
     if missing:
         raise ValueError(f"{directory} is missing shard(s) its index names: {', '.join(missing)}.")
     return keys_by_shard
