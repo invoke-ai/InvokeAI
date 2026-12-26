@@ -22,17 +22,16 @@ from invokeai.app.services.external_generation.external_generation_common import
 )
 from invokeai.app.services.external_generation.external_generation_default import ExternalGenerationService
 from invokeai.app.services.external_generation.image_utils import decode_image_base64, encode_image_base64
-from invokeai.app.services.external_generation.providers.minimax import MiniMaxProvider
 from invokeai.app.services.shared.graph import Graph, GraphExecutionState
 from invokeai.backend.model_manager.configs.external_api import ExternalApiModelConfig
-from invokeai.backend.model_manager.starter_models import STARTER_MODELS
+from tests.fixtures.external_catalog import CATALOG, build_provider, catalog_starter
 
 
 @pytest.fixture
 def model(request: pytest.FixtureRequest) -> ExternalApiModelConfig:
     model_id = getattr(request, "param", "MiniMax-H3-Image")
     source = f"external://minimax/{model_id}"
-    starter = next(model for model in STARTER_MODELS if model.source == source)
+    starter = catalog_starter(source)
     assert starter.capabilities is not None
     return ExternalApiModelConfig(
         key="minimax-test",
@@ -65,7 +64,7 @@ def generation_request(model: ExternalApiModelConfig) -> ExternalGenerationReque
 def _service(base_url: str | None = None) -> ExternalGenerationService:
     config = InvokeAIAppConfig(external_minimax_api_key="test-key", external_minimax_base_url=base_url)
     logger = logging.getLogger(__name__)
-    return ExternalGenerationService({"minimax": MiniMaxProvider(config, logger)}, logger)
+    return ExternalGenerationService({"minimax": build_provider("minimax", config, logger)}, logger, catalog=CATALOG)
 
 
 def _response(payload: object, status_code: int = 200) -> requests.Response:
@@ -225,7 +224,7 @@ def test_edits_keep_the_credentials_selected_before_encoding(
     monkeypatch: pytest.MonkeyPatch, generation_request: ExternalGenerationRequest
 ) -> None:
     config = InvokeAIAppConfig(external_minimax_api_key="old-key", external_minimax_base_url="https://old.test/")
-    provider = MiniMaxProvider(config, logging.getLogger(__name__))
+    provider = build_provider("minimax", config, logging.getLogger(__name__))
     encode_inputs = provider._encode_inputs
 
     def update_credentials_during_encoding(inputs: list[Image.Image]) -> list[dict[str, str]]:
@@ -309,7 +308,7 @@ def test_edit_body_limit_includes_json_overhead(
     image = Image.new("RGB", (128, 128), "blue")
     image_url_size = len("data:image/png;base64,") + len(encode_image_base64(image))
     monkeypatch.setattr(
-        "invokeai.app.services.external_generation.providers.minimax._MAX_EDIT_BODY_BYTES", image_url_size
+        "invokeai.app.services.external_generation.protocols.minimax._MAX_EDIT_BODY_BYTES", image_url_size
     )
     post = Mock()
     monkeypatch.setattr(requests, "post", post)

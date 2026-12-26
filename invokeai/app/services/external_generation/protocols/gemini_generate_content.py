@@ -6,34 +6,29 @@ from invokeai.app.services.external_generation.errors import (
     ExternalProviderRateLimitError,
     ExternalProviderRequestError,
 )
-from invokeai.app.services.external_generation.external_generation_base import ExternalProvider
 from invokeai.app.services.external_generation.external_generation_common import (
     ExternalGeneratedImage,
     ExternalGenerationRequest,
     ExternalGenerationResult,
 )
 from invokeai.app.services.external_generation.image_utils import decode_image_base64, encode_image_base64
+from invokeai.app.services.external_generation.protocols.base import ExternalProtocol
 
 
-class GeminiProvider(ExternalProvider):
-    provider_id = "gemini"
+class GeminiGenerateContentProtocol(ExternalProtocol):
+    protocol_id = "gemini_generate_content"
     _SYSTEM_INSTRUCTION = (
         "You are an image generation model. Always respond with an image based on the user's prompt. "
         "Do not return text-only responses. If the user input is not an edit instruction, "
         "interpret it as a request to create a new image."
     )
 
-    def is_configured(self) -> bool:
-        return bool(self._app_config.external_gemini_api_key)
-
     def generate(self, request: ExternalGenerationRequest) -> ExternalGenerationResult:
-        api_key = self._app_config.external_gemini_api_key
+        api_key = self._api_key()
         if not api_key:
             raise ExternalProviderRequestError("Gemini API key is not configured")
 
-        base_url = (self._app_config.external_gemini_base_url or "https://generativelanguage.googleapis.com").rstrip(
-            "/"
-        )
+        base_url = self._base_url()
         if not base_url.endswith("/v1") and not base_url.endswith("/v1beta"):
             base_url = f"{base_url}/v1beta"
         model_id = request.model.provider_model_id.removeprefix("models/")

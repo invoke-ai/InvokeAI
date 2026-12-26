@@ -17,9 +17,9 @@ from invokeai.app.services.external_generation.external_generation_common import
     ExternalGenerationResult,
     ExternalReferenceImage,
 )
+from invokeai.app.services.external_generation.protocols.minimax import MINIMAX_MAX_INPUT_IMAGES
 from invokeai.app.services.shared.invocation_context import InvocationContext
 from invokeai.backend.model_manager.configs.external_api import ExternalApiModelConfig, ExternalGenerationMode
-from invokeai.backend.model_manager.starter_models.external import MINIMAX_MAX_INPUT_IMAGES
 from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelFormat, ModelType
 
 if TYPE_CHECKING:
