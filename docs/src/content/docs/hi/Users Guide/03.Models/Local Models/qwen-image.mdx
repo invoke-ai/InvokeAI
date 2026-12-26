@@ -106,6 +106,11 @@ model को इनमें से किसी की ज़रूरत न�
 Single-file और GGUF इंस्टॉल के लिए, Edit variant को फ़ाइल के एक marker tensor से पहचाना जाता है, या
 उन converters के लिए जो marker नहीं लिखते, फ़ाइल नाम में "edit" शब्द से। Converted Edit checkpoint इंस्टॉल करते समय
 प्रकाशित फ़ाइल नाम ही रखें।
+
+यही marker Edit 2511 को पुराने 2508 और 2509 से अलग करता है, जो reference image को अलग तरह से condition करते हैं।
+बिना marker वाली 2511 फ़ाइल (कई fp8 और Lightning exports) को उसके फ़ाइल नाम या model नाम में `2511` से पहचाना जाता है।
+जिस Edit model में इनमें से कुछ भी नहीं होता, वह 2508/2509 के रूप में चलता है और log में एक पंक्ति लिखकर यह बताता है;
+2511 model का नाम बदलकर उसमें `2511` जोड़ें।
 :::
 
 ## जनरेशन सेटिंग्स
@@ -123,8 +128,9 @@ Scheduler का कोई विकल्प नहीं है — Qwen Image
 इमेज जितनी बड़ी होती है, Qwen Image अपने उतने ज़्यादा steps high noise पर रखता है, लगभग 1448×1448
 (2.1 megapixels) के क्षेत्रफल तक। बड़ी इमेज वही schedule रखती हैं। इस सीमा के बिना, strength
 0.5 पर एक image-to-image pass, 2048×2048 इमेज पर 77% noise पर और 4096×4096 इमेज पर 95%, यानी लगभग शुद्ध noise, पर शुरू होगा, इसलिए वह
-इमेज को refine करने के बजाय उसे बदल देगा। किसी दूसरे schedule से sample करने के लिए, workflow editor में
-**Denoise - Qwen Image** node पर **Shift** सेट करें (Generate और Canvas इसे नहीं भेजते)। इस node पर
+इमेज को refine करने के बजाय उसे बदल देगा। किसी दूसरे schedule से sample करने के लिए, Generate पैनल के Render सेक्शन में
+**Shift** override चालू करें, जिसे Generate और Canvas भेजते हैं, या workflow editor में **Denoise - Qwen Image**
+node पर **Shift** सेट करें। Upscale का detail pass इसे नहीं भेजता।
 Shift, exponential shift e^mu है, mu नहीं जैसा Krea-2 पर है: लगभग 3.72,
 2048×2048 पर असीमित schedule को दोहराता है, और बड़ी इमेज को बड़े मान चाहिए, 4096×4096 पर लगभग 44।
 :::
@@ -185,7 +191,7 @@ layer में सीखा गया `scalar` लागू किया जा
 Kohya layout (`lora_unet_transformer_blocks_`) में, LoHA फ़ाइलें और factorized matrices वाली LoKR फ़ाइलें
 (`lokr_w1_a`, `lokr_w2_a`) भी इसी शर्त पर पहचानी जाती हैं, जबकि LoRAs और पूरी matrices वाली LoKR फ़ाइलें
 (`lokr_w1`, `lokr_w2`) पहले की तरह पहचानी जाती हैं। जिस LoHA या LoKR में DoRA magnitudes
-(`dora_scale`) भी होते हैं, वह उनके बिना, एक सामान्य LoHA या LoKR के रूप में लागू होता है, इसलिए वह trainer के samples से अलग दिख सकता है।
+(`dora_scale`) भी होते हैं, वह उन्हें लागू करता है, DoRA वाले ही weight formats पर।
 Raw PEFT adapter की strength
 उसकी `adapter_config.json` में सेट होती है, जिसे पढ़ा नहीं जाता, इसलिए `r` से अलग `lora_alpha` के साथ, या
 rsLoRA के साथ train किया गया adapter अलग strength पर लागू होता है।
