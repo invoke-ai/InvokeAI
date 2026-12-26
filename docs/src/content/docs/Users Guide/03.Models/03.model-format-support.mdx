@@ -290,8 +290,8 @@ starter models do, needs no name. TAEF2, TAEQI2.1 and TAEW2.2 are recognized by 
   GGUF's block-quantized types. Anything else, FP64, FP8 and plain integers included, is refused (**R**), in the
   Diffusers folder's VAE too. The check runs again when the model is loaded.
   That VAE must be unquantized safetensors weights that match its config exactly, with no tensor missing or extra, and
-  its config must keep the FLUX.1 VAE's `act_fn`, `norm_num_groups` and block types; `.bin` weights are refused (**R**). A folder
-  without `vae` installs, and needs a FLUX.1 VAE connected to the node.
+  its config must keep the FLUX.1 VAE's `act_fn`, `norm_num_groups` and block types; `.bin` weights are refused (**R**). A pipeline
+  folder without its `vae` folder is refused as incomplete (**R**).
 
 ## LoRAs and adapters
 
