@@ -17,6 +17,7 @@ import pytest
 import torch
 
 from invokeai.backend.model_manager.load.load_base import LoadedModelWithoutConfig
+from invokeai.backend.model_manager.load.model_cache import model_cache as model_cache_module
 from invokeai.backend.model_manager.load.model_cache.cache_record import CacheRecord
 from invokeai.backend.model_manager.load.model_cache.cached_model.cached_model_only_full_load import (
     CachedModelOnlyFullLoad,
@@ -79,10 +80,30 @@ def add_record(
     return record
 
 
+def _stop_worker(thread: threading.Thread | None, work_queue, stop: object) -> None:
+    if thread is not None:
+        work_queue.put(stop)  # behind the releases already queued
+        thread.join(timeout=10)
+        assert not thread.is_alive(), f"{thread.name} did not stop"
+
+
+def _stop_workers(cache: ModelCache) -> None:
+    """Returns once the cache's background threads have run what was queued for them and exited. `shutdown()` leaves
+    them running: a handle dropped without a lock is released by one of them, whose `gc.collect()` can then run into
+    interpreter exit and abort the process."""
+    _stop_worker(cache._deferred_work_thread, cache._deferred_work_queue, model_cache_module._DEFERRED_STOP)
+    # Read only now: the first worker may have started this one while draining.
+    _stop_worker(
+        cache._shutdown_deferred_work_thread,
+        cache._shutdown_deferred_work_queue,
+        model_cache_module._SHUTDOWN_DEFERRED_STOP,
+    )
+
+
 @pytest.fixture
 def caches() -> Iterator[Callable[..., ModelCache]]:
     """Builds caches on demand, with `execution_device` as their device (policy only: every device query is faked)
-    and their own `reserve_vram_gb`; shuts them down afterwards."""
+    and their own `reserve_vram_gb`; shuts them down and stops their threads afterwards."""
     made: list[ModelCache] = []
 
     def make(
@@ -106,7 +127,15 @@ def caches() -> Iterator[Callable[..., ModelCache]]:
     yield make
     for cache in made:
         cache._execution_device = torch.device("cpu")
+        # A handle can outlive the test (a failed test's traceback). It must have nothing left to release when it
+        # dies, because on an integrated GPU that release starts a new thread.
+        for record in [*cache._cached_models.values(), *cache._detached_handle_records]:
+            record.live_handles.clear()
+            record.detached = False
+        cache._detached_handle_records.clear()
         cache.shutdown()
+        _stop_workers(cache)
+        cache._budget_reconcile_pending.clear()  # or a late handle on an integrated GPU starts a thread for it
 
 
 @pytest.fixture
