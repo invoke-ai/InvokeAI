@@ -23,10 +23,11 @@ import {
 /** A transport-only adapter: Identity's acceptance policy is covered by its own tests. */
 const configureTestAuth = (
   read: () => { identity: unknown; token: string | null },
-  handlers: Partial<Pick<HttpAuthAdapter, 'onRefreshedToken' | 'onUnauthorized'>> = {}
+  handlers: Partial<Pick<HttpAuthAdapter, 'onNetworkFailure' | 'onRefreshedToken' | 'onUnauthorized'>> = {}
 ): void => {
   configureHttpAuth({
     capture: read,
+    onNetworkFailure: handlers.onNetworkFailure ?? vi.fn(),
     onRefreshedToken: handlers.onRefreshedToken ?? vi.fn(),
     onUnauthorized: handlers.onUnauthorized ?? vi.fn(),
     subscribe: () => () => undefined,
@@ -215,6 +216,36 @@ describe('transport diagnostics', () => {
         name: 'http.response-error',
       },
     ]);
+  });
+});
+
+describe('network failure reporting', () => {
+  it('reports a request that fails before any response, but not a cancellation or an error response', async () => {
+    const onNetworkFailure = vi.fn();
+    const identity = {};
+
+    configureTestAuth(() => ({ identity, token: null }), { onNetworkFailure });
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockRejectedValueOnce(new DOMException('cancelled', 'AbortError'))
+        .mockRejectedValueOnce(new Error('deadline'))
+        .mockResolvedValueOnce(new Response('{}', { status: 500 }))
+        .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    );
+
+    await expect(apiFetch('/api/v1/a')).rejects.toMatchObject({ name: 'AbortError' });
+    // A signal aborted with a custom reason (e.g. a request deadline) rejects with that reason, not an AbortError.
+    const deadline = new AbortController();
+
+    deadline.abort(new Error('deadline'));
+    await expect(apiFetch('/api/v1/d', { signal: deadline.signal })).rejects.toThrow('deadline');
+    await expect(apiFetch('/api/v1/b')).rejects.toBeInstanceOf(ApiError);
+    expect(onNetworkFailure).not.toHaveBeenCalled();
+
+    await expect(apiFetch('/api/v1/c')).rejects.toBeInstanceOf(TypeError);
+    expect(onNetworkFailure).toHaveBeenCalledTimes(1);
   });
 });
 

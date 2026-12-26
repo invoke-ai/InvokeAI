@@ -8,6 +8,7 @@ import {
 import { createUser, generatePassword, type UserDTO, type UserUpdateRequest } from '@features/identity/data/api';
 import { updateManagedUser, useAuthSession } from '@features/identity/session';
 import { AuthFormAlert } from '@features/identity/ui/AuthScreen';
+import { ManagedSignIns } from '@features/identity/ui/LinkedSignIns';
 import { PasswordInput, PasswordStrengthMeter } from '@features/identity/ui/PasswordInput';
 import { useIdentityNotify } from '@features/identity/ui/useIdentityNotify';
 import { useZodForm } from '@platform/react/useZodForm';
@@ -98,8 +99,8 @@ const UserForm = ({
   const isSelf = editedUser !== null && editedUser.user_id === session.user?.user_id;
 
   const schema = useMemo(
-    () => createUserFormSchema(session.strictPasswordChecking, isCreate),
-    [isCreate, session.strictPasswordChecking]
+    () => createUserFormSchema(session.strictPasswordChecking, isCreate, session.proxyAuthEnabled),
+    [isCreate, session.proxyAuthEnabled, session.strictPasswordChecking]
   );
   const initialValues: UserFormValues = useMemo(
     () => ({
@@ -133,7 +134,7 @@ const UserForm = ({
             await createUser({
               email: values.email || null,
               is_admin: values.isAdmin,
-              password: values.password,
+              password: values.password === '' ? undefined : values.password,
               username: values.username || null,
             });
           } else if (editedUser) {
@@ -206,7 +207,11 @@ const UserForm = ({
               onChange={handleUsernameChange}
             />
           </Field>
-          <Field error={form.errors.email} label={t('users.emailOptional')}>
+          <Field
+            error={form.errors.email}
+            helpText={isCreate ? undefined : t('users.emailChangeHelp')}
+            label={t('users.emailOptional')}
+          >
             <Input
               aria-invalid={form.errors.email ? true : undefined}
               autoComplete="off"
@@ -219,10 +224,14 @@ const UserForm = ({
             error={form.errors.password}
             helpText={
               isCreate
-                ? session.strictPasswordChecking
-                  ? PASSWORD_RULES_HINT
-                  : undefined
-                : t('users.leaveBlankPassword')
+                ? session.proxyAuthEnabled
+                  ? t('users.passwordOptionalHelp')
+                  : session.strictPasswordChecking
+                    ? PASSWORD_RULES_HINT
+                    : undefined
+                : editedUser?.has_password === false
+                  ? t('users.leaveBlankNoPassword')
+                  : t('users.leaveBlankPassword')
             }
             label={isCreate ? t('users.password') : t('users.newPassword')}
           >
@@ -265,6 +274,9 @@ const UserForm = ({
               <Switch.Thumb />
             </Switch.Control>
           </Switch.Root>
+          {editedUser ? (
+            <ManagedSignIns proxyAuthEnabled={session.proxyAuthEnabled} userId={editedUser.user_id} />
+          ) : null}
         </Stack>
       </Dialog.Body>
       <Dialog.Footer>

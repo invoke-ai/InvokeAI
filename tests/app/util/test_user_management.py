@@ -442,9 +442,9 @@ def test_usermod_with_config_changes_the_database_that_file_selects(
     argv = ("--config", "alternate.yaml", "--email", "admin@test.com", "--password", "NewPassword123")
     assert _run(monkeypatch, user_management.usermod, *argv) == 0
 
-    assert alternate_users.authenticate("admin@test.com", "NewPassword123") is not None
-    assert alternate_users.authenticate("admin@test.com", "OldPassword123") is None
-    assert default_users.authenticate("admin@test.com", "OldPassword123") is not None
+    assert alternate_users.verify_credentials("admin@test.com", "NewPassword123") is not None
+    assert alternate_users.verify_credentials("admin@test.com", "OldPassword123") is None
+    assert default_users.verify_credentials("admin@test.com", "OldPassword123") is not None
 
 
 def test_a_config_file_that_does_not_exist_changes_nothing(
@@ -458,7 +458,7 @@ def test_a_config_file_that_does_not_exist_changes_nothing(
 
     assert _run(monkeypatch, user_management.usermod, *argv) == 1
     assert "typo.yaml" in capsys.readouterr().out
-    assert users.authenticate("admin@test.com", "OldPassword123") is not None
+    assert users.verify_credentials("admin@test.com", "OldPassword123") is not None
 
 
 @pytest.fixture
@@ -480,14 +480,14 @@ def _usermod_stdin(monkeypatch: pytest.MonkeyPatch, stdin: str | bytes, *argv: s
 def test_usermod_reads_the_new_password_from_stdin(monkeypatch: pytest.MonkeyPatch, password_install) -> None:
     assert _usermod_stdin(monkeypatch, "NewPassword123\n") == 0
 
-    assert password_install.authenticate("member@test.com", "NewPassword123") is not None
-    assert password_install.authenticate("member@test.com", "OldPassword123") is None
+    assert password_install.verify_credentials("member@test.com", "NewPassword123") is not None
+    assert password_install.verify_credentials("member@test.com", "OldPassword123") is None
 
 
 def test_password_stdin_strips_only_the_line_ending(monkeypatch: pytest.MonkeyPatch, password_install) -> None:
     assert _usermod_stdin(monkeypatch, " New Password123 \r\nignored\n") == 0
 
-    assert password_install.authenticate("member@test.com", " New Password123 ") is not None
+    assert password_install.verify_credentials("member@test.com", " New Password123 ") is not None
 
 
 @pytest.mark.parametrize("stdin", ["Pässwort123\n", "\ufeffPässwort123\r\n"])
@@ -497,7 +497,7 @@ def test_password_stdin_decodes_utf8_whatever_the_console_encoding(
     # The wrapper's own encoding is cp1252, as on a Windows console: reading through it would store `PÃ¤sswort123`.
     assert _usermod_stdin(monkeypatch, stdin) == 0
 
-    assert password_install.authenticate("member@test.com", "Pässwort123") is not None
+    assert password_install.verify_credentials("member@test.com", "Pässwort123") is not None
 
 
 def test_password_stdin_refuses_invalid_utf8_without_echoing_it(
@@ -507,7 +507,7 @@ def test_password_stdin_refuses_invalid_utf8_without_echoing_it(
 
     out = capsys.readouterr().out
     assert "not valid UTF-8" in out and "xe4" not in out and "position" not in out
-    assert password_install.authenticate("member@test.com", "OldPassword123") is not None
+    assert password_install.verify_credentials("member@test.com", "OldPassword123") is not None
 
 
 class _Terminal:
@@ -521,7 +521,7 @@ def test_password_stdin_does_not_echo_a_terminal(monkeypatch: pytest.MonkeyPatch
     monkeypatch.setattr(user_management.getpass, "getpass", lambda prompt="": next(typed))
 
     assert _run(monkeypatch, user_management.usermod, "--email", "member@test.com", "--password-stdin") == 0
-    assert password_install.authenticate("member@test.com", "NewPassword123") is not None
+    assert password_install.verify_credentials("member@test.com", "NewPassword123") is not None
 
 
 def test_password_stdin_on_a_terminal_refuses_a_mismatched_confirmation(
@@ -532,7 +532,7 @@ def test_password_stdin_on_a_terminal_refuses_a_mismatched_confirmation(
     monkeypatch.setattr(user_management.getpass, "getpass", lambda prompt="": next(typed))
 
     assert _run(monkeypatch, user_management.usermod, "--email", "member@test.com", "--password-stdin") == 1
-    assert password_install.authenticate("member@test.com", "OldPassword123") is not None
+    assert password_install.verify_credentials("member@test.com", "OldPassword123") is not None
 
 
 @pytest.mark.parametrize("stdin", ["", "\n", "\r\n"])
@@ -541,13 +541,13 @@ def test_password_stdin_refuses_an_empty_password(
 ) -> None:
     assert _usermod_stdin(monkeypatch, stdin) == 1
 
-    assert password_install.authenticate("member@test.com", "OldPassword123") is not None
+    assert password_install.verify_credentials("member@test.com", "OldPassword123") is not None
 
 
 def test_password_stdin_excludes_password(monkeypatch: pytest.MonkeyPatch, password_install) -> None:
     assert _usermod_stdin(monkeypatch, "NewPassword123\n", "--password", "Other12345") == 2
 
-    assert password_install.authenticate("member@test.com", "OldPassword123") is not None
+    assert password_install.verify_credentials("member@test.com", "OldPassword123") is not None
 
 
 def test_password_stdin_needs_an_account(monkeypatch: pytest.MonkeyPatch, password_install) -> None:
@@ -561,7 +561,7 @@ def test_password_stdin_takes_the_account_by_its_username(monkeypatch: pytest.Mo
 
     assert _run(monkeypatch, user_management.usermod, "--user", "member", "--password-stdin") == 0
 
-    assert password_install.authenticate("Member", "NewPassword123") is not None
+    assert password_install.verify_credentials("Member", "NewPassword123") is not None
 
 
 def test_password_stdin_validates_the_strength(
@@ -570,7 +570,7 @@ def test_password_stdin_validates_the_strength(
     assert _usermod_stdin(monkeypatch, "weak\n") == 1
 
     assert "Password validation failed" in capsys.readouterr().out
-    assert password_install.authenticate("member@test.com", "OldPassword123") is not None
+    assert password_install.verify_credentials("member@test.com", "OldPassword123") is not None
 
 
 @pytest.fixture
@@ -599,7 +599,7 @@ def test_an_empty_install_option_stops_the_command_before_it_opens_a_database(
 
     assert _run(monkeypatch, getattr(user_management, command), empty_option, *options) == 1
 
-    assert default_install.authenticate("admin@test.com", "OldPassword123") is not None
+    assert default_install.verify_credentials("admin@test.com", "OldPassword123") is not None
     assert default_install.get_by_email("member@test.com") is not None
 
 
@@ -629,7 +629,7 @@ def test_a_config_file_that_vanishes_before_loading_changes_nothing(
     assert "alternate.yaml does not exist" in out
     assert "Traceback" not in out
     assert default_install.get_by_email("member@test.com") is not None
-    assert default_install.authenticate("admin@test.com", "OldPassword123") is not None
+    assert default_install.verify_credentials("admin@test.com", "OldPassword123") is not None
 
 
 @pytest.mark.parametrize("option", ["--config=", "--config=missing.yaml", "--root=", "--config=malformed.yaml"])
@@ -906,7 +906,7 @@ def test_a_matching_database_id_lets_the_command_run(
     argv = ("--expect-database-id", expected, "--email", "admin@test.com", "--password", "NewPassword123")
     assert _run(monkeypatch, user_management.usermod, *argv) == 0
 
-    assert users.authenticate("admin@test.com", "NewPassword123") is not None
+    assert users.verify_credentials("admin@test.com", "NewPassword123") is not None
 
 
 def test_a_mismatching_database_id_stops_the_command_before_it_changes_anything(
@@ -918,7 +918,7 @@ def test_a_mismatching_database_id_stops_the_command_before_it_changes_anything(
     assert _run(monkeypatch, user_management.usermod, *argv) == 3
 
     assert "changed since the accounts were listed" in capfd.readouterr().out
-    assert users.authenticate("admin@test.com", "OldPassword123") is not None
+    assert users.verify_credentials("admin@test.com", "OldPassword123") is not None
 
 
 def test_a_config_change_after_listing_leaves_both_databases_alone(
@@ -932,8 +932,8 @@ def test_a_config_change_after_listing_leaves_both_databases_alone(
     argv = ("--expect-database-id", listed, "--email", "admin@test.com", "--password", "NewPassword123")
     assert _run(monkeypatch, user_management.usermod, *argv) == 3
 
-    assert first.authenticate("admin@test.com", "OldPassword123") is not None
-    assert second.authenticate("admin@test.com", "OldPassword123") is not None
+    assert first.verify_credentials("admin@test.com", "OldPassword123") is not None
+    assert second.verify_credentials("admin@test.com", "OldPassword123") is not None
 
 
 def test_a_mismatching_database_id_is_a_json_error_under_json(
@@ -980,8 +980,8 @@ def test_a_failing_migration_backup_changes_no_database(
     out = capfd.readouterr().out
     assert "invokeai.yaml.bak" in out
     assert "does not exist" not in out
-    assert selected.authenticate("admin@test.com", "OldPassword123") is not None
-    assert default.authenticate("admin@test.com", "OldPassword123") is not None
+    assert selected.verify_credentials("admin@test.com", "OldPassword123") is not None
+    assert default.verify_credentials("admin@test.com", "OldPassword123") is not None
 
 
 class _AsciiStdout(io.TextIOWrapper):
@@ -1117,8 +1117,8 @@ def test_a_link_pointed_at_another_database_before_the_run_is_refused(
     argv = ("--expect-database-id", listed, "--email", "admin@test.com", "--password", "NewPassword123")
     assert _run(monkeypatch, user_management.usermod, *argv) == 3
 
-    assert first.authenticate("admin@test.com", "OldPassword123") is not None
-    assert second.authenticate("admin@test.com", "OldPassword123") is not None
+    assert first.verify_credentials("admin@test.com", "OldPassword123") is not None
+    assert second.verify_credentials("admin@test.com", "OldPassword123") is not None
 
 
 def _password_hash(database: Path) -> str:
@@ -1301,3 +1301,108 @@ def test_an_unreadable_database_url_under_expect_database_id_is_a_json_error_wit
     captured = capfd.readouterr()
     assert "cannot be read" in json.loads(captured.err)["error"]
     assert "SENTINEL" not in captured.out + captured.err
+
+
+def test_usermod_changes_email_and_manages_proxy_identities(
+    monkeypatch: pytest.MonkeyPatch, work_fixture, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _db, users = work_fixture
+    users.create(UserCreateRequest(email="mod-admin@test.com", password="AdminPass123", is_admin=True))
+    person = users.create(UserCreateRequest(email="person@test.com", password="PersonPass123"))
+    before = users.get(person.user_id)
+    assert before is not None
+
+    assert _run(monkeypatch, user_management.usermod, "-u", "person@test.com", "--link-proxy-id", "alice") == 0
+    (identity,) = users.list_identities(person.user_id)
+    assert (identity.provider, identity.subject) == ("proxy", "alice")
+    # Linking changes nobody's sessions; a second account cannot take the same id.
+    assert users.get(person.user_id).token_epoch == before.token_epoch  # type: ignore[union-attr]
+    assert _run(monkeypatch, user_management.usermod, "-u", "mod-admin@test.com", "--link-proxy-id", "alice") == 1
+
+    capsys.readouterr()
+    assert _run(monkeypatch, user_management.usermod, "-u", "person@test.com", "--list-identities") == 0
+    assert identity.identity_id in capsys.readouterr().out
+
+    assert (
+        _run(
+            monkeypatch,
+            user_management.usermod,
+            "-u",
+            "person@test.com",
+            "--unlink-identity",
+            identity.identity_id,
+        )
+        == 0
+    )
+    assert users.list_identities(person.user_id) == []
+    after_unlink = users.get(person.user_id)
+    assert after_unlink is not None and after_unlink.token_epoch > before.token_epoch
+
+    assert _run(monkeypatch, user_management.usermod, "-u", "person@test.com", "--new-email", "Renamed@Test.com") == 0
+    renamed = users.get(person.user_id)
+    assert renamed is not None and renamed.email == "Renamed@test.com"
+    assert renamed.token_epoch > after_unlink.token_epoch
+    # Duplicate emails, and identity flags without --user, are refused.
+    capsys.readouterr()
+    assert (
+        _run(monkeypatch, user_management.usermod, "-u", "Renamed@test.com", "--new-email", "mod-admin@test.com") == 1
+    )
+    assert "already exists" in capsys.readouterr().out
+    assert _run(monkeypatch, user_management.usermod, "--list-identities") == 2
+
+
+def test_usermod_lists_identities_without_claiming_an_update(
+    monkeypatch: pytest.MonkeyPatch, work_fixture, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _db, users = work_fixture
+    users.create(UserCreateRequest(email="lister@test.com", password="ListerPass123"))
+    capsys.readouterr()
+    assert _run(monkeypatch, user_management.usermod, "-u", "lister@test.com", "--list-identities") == 0
+    out = capsys.readouterr().out
+    assert "No linked identities" in out and "updated successfully" not in out
+
+
+def test_usermod_failure_names_what_was_applied_first(
+    monkeypatch: pytest.MonkeyPatch, work_fixture, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _db, users = work_fixture
+    users.create(UserCreateRequest(email="first@test.com", password="FirstPass123"))
+    taken = users.create(UserCreateRequest(email="taken@test.com", password="TakenPass123"))
+    capsys.readouterr()
+    code = _run(
+        monkeypatch,
+        user_management.usermod,
+        "-u",
+        "first@test.com",
+        "--link-proxy-id",
+        "pid",
+        "--new-email",
+        "taken@test.com",
+    )
+    assert code == 1
+    out = capsys.readouterr().out
+    assert "Already applied before the failure" in out and "pid" in out
+    assert users.get(taken.user_id).email == "taken@test.com"  # type: ignore[union-attr]
+    assert _run(monkeypatch, user_management.usermod, "-u", "taken@test.com", "--link-proxy-id", "pid") == 1
+
+
+@pytest.mark.parametrize("value", ["", "  "])
+def test_usermod_refuses_a_blank_new_email(
+    monkeypatch: pytest.MonkeyPatch, work_fixture, capsys: pytest.CaptureFixture[str], value: str
+) -> None:
+    _db, users = work_fixture
+    person = users.create(UserCreateRequest(email="blank@test.com", password="BlankPass123"))
+    capsys.readouterr()
+
+    assert _run(monkeypatch, user_management.usermod, "-u", "blank@test.com", "--new-email", value) == 2
+    assert "--new-email cannot be blank" in capsys.readouterr().err
+    assert users.get(person.user_id) == person
+
+
+def test_usermod_links_an_id_with_its_unicode_spaces(monkeypatch: pytest.MonkeyPatch, work_fixture) -> None:
+    _db, users = work_fixture
+    person = users.create(UserCreateRequest(email="nbsp@test.com", password="NbspPass123"))
+
+    assert _run(monkeypatch, user_management.usermod, "-u", "nbsp@test.com", "--link-proxy-id", " alice\u00a0\t") == 0
+
+    assert [identity.subject for identity in users.list_identities(person.user_id)] == ["alice\u00a0"]

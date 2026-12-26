@@ -1,14 +1,15 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({ apiFetch: vi.fn(), apiFetchJson: vi.fn() }));
 
 vi.mock('@platform/transport/http', () => ({
   apiFetch: mocks.apiFetch,
   apiFetchJson: mocks.apiFetchJson,
+  buildApiUrl: (path: string) => `https://app.example/invoke${path}`,
   REFRESHED_TOKEN_HEADER: 'X-Refreshed-Token',
 }));
 
-import { createUser, deleteUser, updateUser } from './api';
+import { createUser, deleteUser, probeProxyLoginRedirect, updateUser } from './api';
 
 describe('Identity user mutations', () => {
   beforeEach(() => {
@@ -48,5 +49,32 @@ describe('Identity user mutations', () => {
       refreshedToken: 'replacement',
       user: { user_id: 'admin' },
     });
+  });
+});
+
+describe('proxy login redirect probe', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('stops at the redirect instead of following it to the proxy login', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ type: 'opaqueredirect' });
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(probeProxyLoginRedirect()).resolves.toBe(true);
+    expect(fetchMock).toHaveBeenCalledWith('https://app.example/invoke/api/v1/auth/status', {
+      cache: 'no-store',
+      credentials: 'same-origin',
+      redirect: 'manual',
+      signal: expect.any(AbortSignal),
+    });
+  });
+
+  it('reports no redirect for an ordinary response or an unreachable server', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ type: 'basic' }));
+    await expect(probeProxyLoginRedirect()).resolves.toBe(false);
+
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('Failed to fetch')));
+    await expect(probeProxyLoginRedirect()).resolves.toBe(false);
   });
 });

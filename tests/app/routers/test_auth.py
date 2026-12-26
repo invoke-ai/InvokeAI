@@ -28,7 +28,13 @@ from invokeai.app.services.style_preset_records.style_preset_records_common impo
     StylePresetWithoutId,
 )
 from invokeai.app.services.style_preset_records.style_preset_records_default import StylePresetRecordsStorage
-from invokeai.app.services.users.users_common import SYSTEM_USER_ID, SYSTEM_USER_PROTECTED_DETAIL, UserCreateRequest
+from invokeai.app.services.users import users_default
+from invokeai.app.services.users.users_common import (
+    SYSTEM_USER_ID,
+    SYSTEM_USER_PROTECTED_DETAIL,
+    UserCreateRequest,
+    UserUpdateRequest,
+)
 from invokeai.app.services.wildcard_records.wildcard_records_common import WildcardWithoutId
 
 
@@ -1033,12 +1039,16 @@ def test_a_user_changes_their_own_username_and_email_with_the_password_and_keeps
     assert patch({"username": None, **right}).status_code == 400
     changed = patch({"username": "Patricia", "email": "pat@example.com", **right})
     assert (changed.json()["username"], changed.json()["email"]) == ("Patricia", "pat@example.com")
+    # A new email ends the account's sessions; the response carries the caller's replacement token.
+    headers["Authorization"] = f"Bearer {changed.headers['x-refreshed-token']}"
     # Sending the stored value again is no change, so it needs no password; so is a different case of nothing at all.
     assert patch({"username": "Patricia", "email": "pat@example.com"}).status_code == 200
     assert patch({}).status_code == 200
     # Clearing the email is a change.
     assert patch({"email": None}).status_code == 400
-    assert patch({"email": None, **right}).json()["email"] is None
+    cleared = patch({"email": None, **right})
+    assert cleared.json()["email"] is None
+    headers["Authorization"] = f"Bearer {cleared.headers['x-refreshed-token']}"
     # Checking the password recorded no login.
     me = client.get("/api/v1/auth/me", headers=headers).json()
     assert datetime.fromisoformat(me["last_login_at"]) == long_ago
@@ -1049,3 +1059,158 @@ def test_a_user_changes_their_own_username_and_email_with_the_password_and_keeps
         client.post("/api/v1/auth/login", json={"identifier": "patricia", "password": "NewPass12345"}).status_code
         == 200
     )
+
+
+def _reset_during_the_password_check(
+    monkeypatch: pytest.MonkeyPatch, mock_invoker: Invoker, user_id: str, password: str
+) -> None:
+    """An administrator's reset commits while the (slow) check of the old password runs."""
+    real = users_default.verify_password
+
+    def check_then_reset(candidate: str, password_hash: str) -> bool:
+        matches = real(candidate, password_hash)
+        monkeypatch.setattr(users_default, "verify_password", real)
+        mock_invoker.services.users.update(user_id, UserUpdateRequest(password=password))
+        return matches
+
+    monkeypatch.setattr(users_default, "verify_password", check_then_reset)
+
+
+def test_a_password_reset_during_a_login_leaves_the_old_password_no_session(
+    monkeypatch: pytest.MonkeyPatch, mock_invoker: Invoker, client: TestClient
+) -> None:
+    deps = MockApiDependencies(mock_invoker)
+    monkeypatch.setattr("invokeai.app.api.routers.auth.ApiDependencies", deps)
+    monkeypatch.setattr("invokeai.app.api.auth_dependencies.ApiDependencies", deps)
+    user_id = setup_test_user(mock_invoker)
+    _reset_during_the_password_check(monkeypatch, mock_invoker, user_id, "ResetPass123")
+
+    response = client.post("/api/v1/auth/login", json={"identifier": "test@example.com", "password": "TestPass123"})
+
+    assert response.status_code == 200, response.text
+    token = response.json()["token"]
+    client.cookies.clear()
+    assert client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {token}"}).status_code == 401
+
+
+@pytest.mark.parametrize(
+    "change",
+    [{"username": "Renamed"}, {"email": "moved@example.com"}, {"new_password": "StolenPass123"}],
+    ids=["username", "email", "password"],
+)
+def test_a_password_reset_during_a_profile_change_refuses_the_change(
+    monkeypatch: pytest.MonkeyPatch, mock_invoker: Invoker, client: TestClient, change: dict[str, str]
+) -> None:
+    deps = MockApiDependencies(mock_invoker)
+    monkeypatch.setattr("invokeai.app.api.routers.auth.ApiDependencies", deps)
+    monkeypatch.setattr("invokeai.app.api.auth_dependencies.ApiDependencies", deps)
+    mock_invoker.services.events.emit_user_access_changed = MagicMock()
+    user_id = setup_test_user(mock_invoker)
+    token = client.post(
+        "/api/v1/auth/login", json={"identifier": "test@example.com", "password": "TestPass123"}
+    ).json()["token"]
+    client.cookies.clear()
+    _reset_during_the_password_check(monkeypatch, mock_invoker, user_id, "ResetPass123")
+
+    response = client.patch(
+        "/api/v1/auth/me",
+        json={**change, "current_password": "TestPass123"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+
+    assert response.status_code == 400, response.text
+    assert "X-Refreshed-Token" not in response.headers
+    users = mock_invoker.services.users
+    after = users.get(user_id)
+    assert after is not None and (after.username, after.email) == ("Test User", "test@example.com")
+    assert users.verify_password(user_id, "ResetPass123")
+
+
+def _admin_with_token(monkeypatch: pytest.MonkeyPatch, mock_invoker: Invoker, client: TestClient) -> tuple[str, str]:
+    deps = MockApiDependencies(mock_invoker)
+    monkeypatch.setattr("invokeai.app.api.routers.auth.ApiDependencies", deps)
+    monkeypatch.setattr("invokeai.app.api.auth_dependencies.ApiDependencies", deps)
+    mock_invoker.services.events.emit_user_access_changed = MagicMock()
+    admin_id = setup_test_admin(mock_invoker)
+    token = client.post(
+        "/api/v1/auth/login", json={"identifier": "admin@example.com", "password": "AdminPass123"}
+    ).json()["token"]
+    client.cookies.clear()
+    return admin_id, token
+
+
+def test_a_reset_that_commits_before_an_admins_own_change_leaves_the_old_token_nothing(
+    monkeypatch: pytest.MonkeyPatch, mock_invoker: Invoker, client: TestClient
+) -> None:
+    """The request passed authentication, then the reset committed: resending the unchanged email must not answer with
+    a token of the new epoch."""
+    admin_id, token = _admin_with_token(monkeypatch, mock_invoker, client)
+    users = mock_invoker.services.users
+    real = users.update
+
+    def reset_then_update(*args: Any, **kwargs: Any) -> Any:
+        monkeypatch.setattr(users, "update", real)
+        real(admin_id, UserUpdateRequest(password="ResetPass123"))
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(users, "update", reset_then_update)
+
+    response = client.patch(
+        f"/api/v1/auth/users/{admin_id}",
+        json={"email": "admin@example.com"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+
+    assert response.status_code == 400, response.text
+    assert "X-Refreshed-Token" not in response.headers
+    assert "set-cookie" not in response.headers
+
+
+def test_a_reset_during_an_admins_own_password_change_is_not_overwritten(
+    monkeypatch: pytest.MonkeyPatch, mock_invoker: Invoker, client: TestClient
+) -> None:
+    admin_id, token = _admin_with_token(monkeypatch, mock_invoker, client)
+    _reset_during_the_password_hash(monkeypatch, mock_invoker, admin_id, "ResetPass123")
+
+    response = client.patch(
+        f"/api/v1/auth/users/{admin_id}",
+        json={"password": "StolenPass123"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+
+    assert response.status_code == 400, response.text
+    assert "X-Refreshed-Token" not in response.headers
+    assert mock_invoker.services.users.verify_password(admin_id, "ResetPass123")
+
+
+def test_a_reset_during_the_hashing_of_a_new_password_refuses_the_profile_change(
+    monkeypatch: pytest.MonkeyPatch, mock_invoker: Invoker, client: TestClient
+) -> None:
+    """Past the check of the current password and past the first look at the account: only the check under the row's
+    lock can see this reset."""
+    admin_id, token = _admin_with_token(monkeypatch, mock_invoker, client)
+    _reset_during_the_password_hash(monkeypatch, mock_invoker, admin_id, "ResetPass123")
+
+    response = client.patch(
+        "/api/v1/auth/me",
+        json={"current_password": "AdminPass123", "new_password": "StolenPass123"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+
+    assert response.status_code == 400, response.text
+    assert "X-Refreshed-Token" not in response.headers
+    assert mock_invoker.services.users.verify_password(admin_id, "ResetPass123")
+
+
+def _reset_during_the_password_hash(
+    monkeypatch: pytest.MonkeyPatch, mock_invoker: Invoker, user_id: str, password: str
+) -> None:
+    """A reset commits while the (slow) hashing of the request's new password runs."""
+    real = users_default.hash_password
+
+    def reset_then_hash(candidate: str) -> str:
+        monkeypatch.setattr(users_default, "hash_password", real)
+        mock_invoker.services.users.update(user_id, UserUpdateRequest(password=password))
+        return real(candidate)
+
+    monkeypatch.setattr(users_default, "hash_password", reset_then_hash)
