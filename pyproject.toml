@@ -620,7 +620,7 @@ version = { attr = "invokeai.version.__version__" }
 "invokeai.backend.minimax_h3" = ["*.json"]
 "invokeai.backend.t5" = ["tokenizer/*.json"]
 # Configs handed to diffusers when a single-file SD/SDXL checkpoint or ControlNet loads.
-"invokeai.backend.stable_diffusion" = ["diffusers_configs/**/*.json"]
+"invokeai.backend.stable_diffusion" = ["diffusers_configs/**/*.json", "diffusers_configs/README.md"]
 # Fitted working-memory coefficients, read by every estimator that declares an EstimatorSpec.
 "invokeai.backend.working_memory" = ["data/*.json"]
 "invokeai.backend.clip" = ["*.json", "tokenizer/*.json", "tokenizer/*.gz"]

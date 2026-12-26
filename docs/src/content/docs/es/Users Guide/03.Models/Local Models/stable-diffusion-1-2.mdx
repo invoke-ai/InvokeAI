@@ -18,7 +18,8 @@ de la comunidad, LoRAs, embeddings y ControlNets.
   [SD 2.x](#sd-2x)).
 
 InvokeAI identifica automáticamente al instalar la familia, la **variante** (normal o de inpainting; SD 2.x también tiene una
-variante de profundidad) y el **tipo de predicción** (epsilon o v-prediction).
+variante de profundidad) y el **tipo de predicción** (epsilon o v-prediction). Sobre el tipo de predicción de los
+checkpoints SD 2.x de un solo archivo, consulta [SD 2.x](#sd-2x).
 
 ## Licencia
 
@@ -173,9 +174,10 @@ desde una carpeta Diffusers o un checkpoint de un solo archivo. No hay modelos i
 - **Valores predeterminados**: al seleccionar un modelo SD 2.x se aplican 768×768, 30 pasos, CFG 7 y Euler Ancestral. Eso
   se adapta a los checkpoints v-prediction de 768px. Para los checkpoints `-base` de 512px, cambia el tamaño a
   512×512, o configúralo como valor predeterminado del modelo en el Model Manager.
-- **Tipo de predicción**: los checkpoints SD 2.x pueden ser epsilon o v-prediction. InvokeAI lo detecta al
-  instalar a partir del checkpoint o de la configuración de su scheduler. Si la salida de un modelo parece incorrecta, comprueba su
-  **Prediction Type** en el Model Manager.
+- **Tipo de predicción**: los checkpoints SD 2.x pueden ser epsilon o v-prediction. Una carpeta Diffusers lo indica en
+  la configuración de su scheduler, pero un checkpoint de un solo archivo normalmente no, y entonces InvokeAI supone
+  v-prediction. Eso es incorrecto para los checkpoints de 512px (`-base`, inpainting y sus fine-tunes): después de
+  instalar uno, pon su **Prediction Type** en epsilon en el Model Manager.
 - **CLIP Skip** llega hasta 24, y **CFG Rescale**, **Seamless Tiling**, el prompt negativo y los
   prompts regionales funcionan como en SD 1.5.
 - **No disponible para SD 2.x en el Canvas**: capas de control, imágenes de referencia (IP-Adapter),

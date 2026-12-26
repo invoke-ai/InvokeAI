@@ -44,6 +44,20 @@ _BUNDLED_FOLDERS = {
 _CLIP_VOCABULARY_MEMBERS = ("vocab.json.gz", "merges.txt.gz")
 
 
+def _copy_writable(source: Path, dest: Path) -> None:
+    """Copy the file tree ``source`` to ``dest`` without its permissions.
+
+    An installed package can be read-only (a Nix store, say). ``shutil.copytree`` keeps the folders' mode, which would
+    stop the vocabulary from being written into the copy.
+    """
+    dest.mkdir()
+    for path in source.iterdir():
+        if path.is_dir():
+            _copy_writable(path, dest / path.name)
+        else:
+            shutil.copyfile(path, dest / path.name)
+
+
 @contextmanager
 def bundled_diffusers_config(checkpoint: Path) -> Iterator[Path | None]:
     """Stage the bundled diffusers config for ``checkpoint`` and yield its folder, for ``from_single_file(config=...)``.
@@ -69,7 +83,7 @@ def bundled_diffusers_config(checkpoint: Path) -> Iterator[Path | None]:
 
     with tempfile.TemporaryDirectory() as tmp:
         staged = Path(tmp) / folder
-        shutil.copytree(_BUNDLE_DIR / folder, staged)
+        _copy_writable(_BUNDLE_DIR / folder, staged)
         model_index_file = staged / "model_index.json"
         model_index = json.loads(model_index_file.read_text(encoding="utf-8")) if model_index_file.exists() else {}
         for component, entry in model_index.items():

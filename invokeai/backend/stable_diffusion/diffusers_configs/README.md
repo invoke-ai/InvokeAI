@@ -1,6 +1,6 @@
 # Bundled diffusers configs
 
-Maintainer notes, not shipped. A pipeline folder holds a source repo's `model_index.json` and the JSON files of every component it lists, copied unchanged, minus `safety_checker` (diffusers' `from_single_file` never loads it). A ControlNet folder holds the repo's `config.json`. `bundled_diffusers_configs.py` serves them to single-file checkpoints and ControlNets.
+A pipeline folder holds a source repo's `model_index.json` and the JSON files of every component it lists, copied unchanged, minus `safety_checker` (diffusers' `from_single_file` never loads it). A ControlNet folder holds the repo's `config.json`. `bundled_diffusers_configs.py` serves them to single-file checkpoints and ControlNets.
 
 | Folder | Source repo | Revision | License |
 | --- | --- | --- | --- |

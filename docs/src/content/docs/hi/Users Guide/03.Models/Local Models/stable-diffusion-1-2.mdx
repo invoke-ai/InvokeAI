@@ -18,7 +18,8 @@ LoRAs, embeddings और ControlNets की सबसे बड़ी library �
   [SD 2.x](#sd-2x))।
 
 InvokeAI इंस्टॉल के समय family, **variant** (normal या inpainting; SD 2.x में एक depth
-variant भी है) और **prediction type** (epsilon या v-prediction) अपने-आप पहचान लेता है।
+variant भी है) और **prediction type** (epsilon या v-prediction) अपने-आप पहचान लेता है। SD 2.x के single-file
+checkpoints के prediction type के लिए [SD 2.x](#sd-2x) देखें।
 
 ## लाइसेंस
 
@@ -173,9 +174,10 @@ Diffusers फ़ोल्डर या single-file checkpoint से। को�
 - **Defaults** — SD 2.x model चुनने पर 768×768, 30 steps, CFG 7 और Euler Ancestral लागू होते हैं। यह
   768px v-prediction checkpoints के अनुकूल है। 512px `-base` checkpoints के लिए, size को
   512×512 पर बदलें, या Model Manager में इसे model के default के रूप में सेट करें।
-- **Prediction type** — SD 2.x checkpoints epsilon या v-prediction हो सकते हैं। InvokeAI इसे
-  इंस्टॉल के समय checkpoint या उसके scheduler config से पहचानता है। अगर किसी model का output गलत दिखता है, तो Model Manager में उसका
-  **Prediction Type** जाँचें।
+- **Prediction type** — SD 2.x checkpoints epsilon या v-prediction हो सकते हैं। Diffusers folder अपने scheduler config
+  में यह बताता है, पर single-file checkpoint आम तौर पर नहीं बताता, और तब InvokeAI v-prediction मान लेता है। 512px
+  checkpoints (`-base`, inpainting और उनके fine-tunes) के लिए यह गलत है: ऐसा model install करने के बाद Model Manager में
+  उसका **Prediction Type** epsilon पर set करें।
 - **CLIP Skip** 24 तक जाता है, और **CFG Rescale**, **Seamless Tiling**, negative prompt और
   regional prompts SD 1.5 की तरह काम करते हैं।
 - **Canvas पर SD 2.x के लिए उपलब्ध नहीं**: control layers, reference इमेज (IP-Adapter),

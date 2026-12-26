@@ -1,4 +1,6 @@
 import json
+import shutil
+import stat
 from contextlib import nullcontext
 from pathlib import Path
 
@@ -8,6 +10,7 @@ import torch
 import transformers
 from transformers import CLIPImageProcessor, CLIPTokenizer
 
+from invokeai.backend.stable_diffusion import bundled_diffusers_configs
 from invokeai.backend.stable_diffusion.bundled_diffusers_configs import bundled_diffusers_config
 from tests.backend.model_manager.load.state_dicts.utils import write_header_only_safetensors
 
@@ -75,9 +78,65 @@ def test_stages_the_config_of_the_detected_checkpoint_type(
     assert unet["cross_attention_dim"] == cross_attention_dim
 
 
-def test_sd2_scheduler_predicts_velocity(tmp_path):
-    with bundled_diffusers_config(_checkpoint(tmp_path, _TYPES["v2"][0])) as staged:
-        assert _json(staged / "scheduler" / "scheduler_config.json")["prediction_type"] == "v_prediction"
+# model type -> (prediction type, VAE scaling factor), from the models' original LDM inference configs: only the 768px
+# SD 2.x model predicts velocity, and SDXL's VAE has its own scaling factor.
+_SAMPLING_VALUES = {
+    "v1": ("epsilon", 0.18215),
+    "inpainting": ("epsilon", 0.18215),
+    "v2": ("v_prediction", 0.18215),
+    "inpainting_v2": ("epsilon", 0.18215),
+    "xl_base": ("epsilon", 0.13025),
+    "xl_inpaint": ("epsilon", 0.13025),
+    "xl_refiner": ("epsilon", 0.13025),
+}
+
+
+@pytest.mark.parametrize("model_type", _TYPES)
+def test_staged_config_has_the_sampling_values_of_its_type(tmp_path, model_type):
+    """Read through diffusers, so a key a config leaves out counts with the default diffusers gives it."""
+    prediction_type, scaling_factor = _SAMPLING_VALUES[model_type]
+    with bundled_diffusers_config(_checkpoint(tmp_path, _TYPES[model_type][0])) as staged:
+        assert staged is not None
+        scheduler_class = getattr(diffusers, _json(staged / "model_index.json")["scheduler"][1])
+        scheduler = scheduler_class.from_pretrained(staged, subfolder="scheduler", local_files_only=True)
+        with torch.device("meta"):
+            vae = diffusers.AutoencoderKL.from_config(
+                diffusers.AutoencoderKL.load_config(staged, subfolder="vae", local_files_only=True)
+            )
+    assert scheduler.config.prediction_type == prediction_type
+    assert vae.config.scaling_factor == scaling_factor
+
+
+def test_detects_the_type_of_a_nested_training_checkpoint(tmp_path):
+    weights = {key: torch.zeros(shape) for key, (shape, _) in _TYPES["v2"][0].items()}
+    checkpoint = tmp_path / "model.ckpt"
+    torch.save({"state_dict": {"state_dict": weights}}, checkpoint)
+
+    with bundled_diffusers_config(checkpoint) as staged:
+        assert staged is not None
+        assert _json(staged / "unet" / "config.json")["cross_attention_dim"] == 1024
+
+
+def test_staged_copy_of_a_read_only_install_is_writable(tmp_path, monkeypatch):
+    """A Nix store, say, installs the package read-only.
+
+    Windows ignores the mode of a folder, so there this covers only the files' read-only attribute.
+    """
+    bundle = tmp_path / "bundle"
+    shutil.copytree(bundled_diffusers_configs._BUNDLE_DIR, bundle)
+    monkeypatch.setattr(bundled_diffusers_configs, "_BUNDLE_DIR", bundle)
+    paths = [bundle, *bundle.rglob("*")]
+    try:
+        for path in paths:
+            path.chmod(0o555 if path.is_dir() else 0o444)
+        with bundled_diffusers_config(_checkpoint(tmp_path, _TYPES["xl_base"][0])) as staged:
+            assert staged is not None
+            assert (staged / "tokenizer" / "vocab.json").is_file()
+            # Checked by mode as well: root writes into a read-only folder anyway.
+            assert all(path.stat().st_mode & stat.S_IWUSR for path in [staged, *staged.rglob("*")])
+    finally:
+        for path in paths:
+            path.chmod(0o755 if path.is_dir() else 0o644)
 
 
 def test_playground_checkpoints_have_no_bundled_config(tmp_path):
