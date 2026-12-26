@@ -1,7 +1,7 @@
 ---
 title: Multi-User गाइड
 description: किसी साझा InvokeAI server में sign in करें, boards और workflows साझा करें, और दूसरे users के साथ काम करें।
-lastUpdated: 2026-12-14
+lastUpdated: 2026-12-26
 sidebar:
   order: 3
 ---
@@ -27,6 +27,12 @@ Multi-user मोड में, कई लोग एक ही InvokeAI server �
 - **Sign out**।
 
 आपकी preferences, जैसे theme और hotkeys, आपके अकाउंट में सेव होती हैं और दूसरे browsers में भी आपके साथ रहती हैं।
+
+### अकाउंट की API keys बनाएँ और revoke करें
+
+Server पर अकाउंट की API keys चालू होने पर account menu में **API Keys** दिखता है। Keys बनाने और इस्तेमाल करने की अनुमति अपने administrator से लें। **API Keys** खोलें, **Key name** और **Expiration (days)** भरें, फिर **Create API key** चुनें। **Done** चुनने से पहले secret को सुरक्षित जगह पर copy करें: यह सिर्फ़ एक बार दिखता है और वापस नहीं पाया जा सकता। हर integration के लिए अलग key इस्तेमाल करें। Keys से scripts आपके password के बिना आपके अकाउंट की समर्थित API operations इस्तेमाल कर सकती हैं; उनसे browser में sign in या अकाउंट और credentials manage नहीं किए जा सकते।
+
+**Credential history** में key का status, बनने का समय, expiry और आखिरी इस्तेमाल देखें। किसी key का authentication स्थायी रूप से रोकने के लिए **Revoke key** चुनें। अगर key बनाने का response खो जाए, तो नई key बनाने से पहले history देखें और जिस key का secret नहीं मिला उसे revoke करें। Trash action **Remove from history** सिर्फ़ inactive keys के लिए है: यह entry छिपाता है, database record तुरंत डिलीट नहीं करता और key को दोबारा active नहीं कर सकता। सुरक्षा और key बनाने की दर सीमित रखने के लिए records सीमित retention के तहत रखे जाते हैं। Administrator द्वारा keys बनाने की अनुमति वापस लेने पर भी आप अपनी keys देख और revoke कर सकते हैं। Password बदलने या अकाउंट deactivate होने से मौजूदा keys invalid हो जाती हैं।
 
 ## आप क्या कर सकते हैं
 

@@ -32,6 +32,8 @@ export interface AuthSession {
   /** Auth mode is never inferred when `/auth/status` cannot be resolved. */
   phase: 'unknown' | 'unavailable' | 'ready';
   multiuserEnabled: boolean;
+  /** Absent unless the server explicitly enables API keys in multiuser mode. */
+  apiKeys?: { maxLifetimeDays: number };
   setupRequired: boolean;
   /** During setup only: work made without an account exists, which the account being created will not see. */
   hasSingleUserWork: boolean;
@@ -617,6 +619,7 @@ const publishUnavailableSession = (): AuthSession => {
   const accountEpoch = endLifetime();
   store.patchSnapshot({
     accountEpoch,
+    apiKeys: undefined,
     hasSingleUserWork: false,
     multiuserEnabled: false,
     phase: 'unavailable',
@@ -733,8 +736,20 @@ const resolveSession = async (): Promise<AuthSession> => {
     setActiveUserScope(null);
   }
 
+  const maxLifetimeDays = status.api_keys_max_lifetime_days;
+  const apiKeys =
+    status.multiuser_enabled &&
+    status.api_keys_enabled === true &&
+    typeof maxLifetimeDays === 'number' &&
+    Number.isInteger(maxLifetimeDays) &&
+    maxLifetimeDays >= 1 &&
+    maxLifetimeDays <= 365
+      ? { maxLifetimeDays }
+      : undefined;
+
   store.patchSnapshot({
     accountEpoch,
+    apiKeys,
     multiuserEnabled: status.multiuser_enabled,
     expiredUserId: user === null ? expiredUserId : null,
     hasSingleUserWork: status.has_single_user_work,

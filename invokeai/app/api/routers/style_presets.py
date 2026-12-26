@@ -11,10 +11,9 @@ from fastapi.responses import FileResponse
 from PIL import Image
 from pydantic import BaseModel, Field
 
-from invokeai.app.api.auth_dependencies import AdminUserOrDefault, CurrentUserOrDefault
+from invokeai.app.api.auth_dependencies import AdminUserOrDefault, AuthenticatedUser, CurrentUserOrDefault
 from invokeai.app.api.dependencies import ApiDependencies
 from invokeai.app.api.routers.model_manager import IMAGE_MAX_AGE
-from invokeai.app.services.auth.token_service import TokenData
 from invokeai.app.services.style_preset_images.style_preset_images_common import StylePresetImageFileNotFoundException
 from invokeai.app.services.style_preset_records.style_preset_records_common import (
     InvalidPresetImportDataError,
@@ -41,7 +40,7 @@ class StylePresetFormData(BaseModel):
 style_presets_router = APIRouter(prefix="/v1/style_presets", tags=["style_presets"])
 
 
-def _assert_preset_read(record: StylePresetRecordDTO, current_user: TokenData) -> None:
+def _assert_preset_read(record: StylePresetRecordDTO, current_user: AuthenticatedUser) -> None:
     """Allow read access if admin, owner, default preset, or public preset."""
     if current_user.is_admin:
         return
@@ -54,7 +53,7 @@ def _assert_preset_read(record: StylePresetRecordDTO, current_user: TokenData) -
     raise HTTPException(status_code=403, detail="Not authorized to access this style preset")
 
 
-def _assert_preset_write(record: StylePresetRecordDTO, current_user: TokenData) -> None:
+def _assert_preset_write(record: StylePresetRecordDTO, current_user: AuthenticatedUser) -> None:
     """Allow write access only for admin or owner. Defaults are immutable for non-admins."""
     if current_user.is_admin:
         return

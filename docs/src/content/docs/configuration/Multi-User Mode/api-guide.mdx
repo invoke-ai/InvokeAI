@@ -19,7 +19,7 @@ This guide explains how to interact with InvokeAI's API in both single-user and 
 
 **Multi-User Mode** (`multiuser: true` or option absent, the default):
 
-- JWT token authentication required
+- Bearer authentication with a JWT or, where supported and enabled, an account API key
 - User-scoped access to resources
 - Role-based authorization (admin vs regular user)
 - Data isolation between users
@@ -28,7 +28,7 @@ This guide explains how to interact with InvokeAI's API in both single-user and 
 
 ### Authentication Flow
 
-When multi-user mode is enabled, most API endpoints require authentication using JWT bearer tokens. The unauthenticated authentication endpoints are `GET /api/v1/auth/status`, `POST /api/v1/auth/setup`, and `POST /api/v1/auth/login`.
+When multi-user mode is enabled, most API endpoints require Bearer authentication. A username/password login returns a JWT; an enabled account API key can authenticate supported REST requests directly. The unauthenticated authentication endpoints are `GET /api/v1/auth/status`, `POST /api/v1/auth/setup`, and `POST /api/v1/auth/login`.
 
 **Authentication Process:**
 
@@ -42,6 +42,28 @@ When multi-user mode is enabled, most API endpoints require authentication using
 :::note[Single-User Mode]
 In single-user mode, `GET /api/v1/auth/status` reports `multiuser_enabled: false`. Login and initial setup return `403`.
 :::
+
+### Authenticate with account API keys
+
+Enable the feature on the server and obtain account permission from an administrator, then create a key in the account menu. Use the full key (starting with `invk_`) as the Bearer credential, not the displayed prefix. No login, JWT or media cookie is needed for these requests. The following Python example reads the secret from an environment variable; supply it securely rather than putting it in source code.
+
+```python
+import os
+import requests
+
+response = requests.get(
+    "http://localhost:9090/api/v2/models/",
+    headers={"Authorization": f"Bearer {os.environ['INVOKEAI_API_KEY']}"},
+    timeout=30,
+    allow_redirects=False,
+)
+response.raise_for_status()
+models = response.json()
+```
+
+API keys use the account's current role and resource permissions, including for model reads, generation, queue operations, boards and authenticated media requests. They cannot create or refresh JWT sessions, establish media cookies, authenticate Socket.IO connections, or call session-only endpoints such as account and API-key management. Even administrator keys cannot bypass these restrictions. Explicit API-key credentials are rejected in single-user mode. Existing JWT clients continue to work; the login, refresh and logout examples below apply to JWT sessions only.
+
+Keys have a fixed expiry (1 day up to the configured maximum; default 90, configurable up to 365), not a sliding session lifetime. A revoked, expired, invalidated or otherwise unauthorized key receives `401` on authenticated requests. Check configuration, permission and key status; replace an inactive key through a signed-in session, rather than retrying login with the key. A valid key with insufficient resource privileges may receive `403`. Store keys like passwords, use HTTPS off localhost, and never put them in URLs, logs or client-side public code.
 
 ### Login Endpoint
 
@@ -562,7 +584,7 @@ GET /api/v1/queue/...  # Full queue data
 
 Some endpoints require administrator privileges:
 
-**User Management:**
+**User Management (JWT session only):**
 
 ```python
 GET    /api/v1/auth/users           # List users (admin only)
@@ -743,6 +765,24 @@ Authorization: Bearer <token>
   "last_login_at": "2024-01-15T15:30:00Z"
 }
 ```
+
+### Account API key management (JWT session only)
+
+All routes below use the `/api/v1/auth` prefix. Personal routes operate on the signed-in account. Administrator routes require a live administrator JWT; they cannot create a key for another account.
+
+| Method | Path | Purpose / body |
+| --- | --- | --- |
+| `GET` | `/me/api-key-permission` | Read own permission |
+| `GET` | `/me/api-keys` | List visible history |
+| `POST` | `/me/api-keys` | Create own key `{"name": "integration", "lifetime_days": 30}` |
+| `DELETE` | `/me/api-keys/{key_id}` | Revoke own key |
+| `DELETE` | `/me/api-keys/{key_id}/history` | Remove own inactive key from history |
+| `GET / PUT` | `/users/{user_id}/api-key-permission` | Read or change account permission PUT: `{"allowed": true}` / `{"allowed": false}` |
+| `GET` | `/users/{user_id}/api-keys` | List account visible history |
+| `DELETE` | `/users/{user_id}/api-keys/{key_id}` | Revoke account key |
+| `DELETE` | `/users/{user_id}/api-keys/{key_id}/history` | Remove account inactive key from history |
+
+Creation returns `201` with `metadata` and a one-time `secret`; the server stores a digest, not the plaintext key. List responses never contain the secret or its hash. Revocation and history removal return `204` on success. List routes accept `limit` and `offset` (default 100 and 0). Creation requires permission, a printable name of 1–128 characters and a whole-number lifetime within the configured maximum. Active or retained key capacity returns `409`; exceeding the rolling creation budget returns `429` with `Retry-After`. Each account has 20 active keys, 20 successful creations per rolling 60 seconds and at most 100 retained records. Removal of an active key returns `409`; revoke it first. History removal hides inactive metadata, permanently retires the key and retains the record under the bounded pruning policy, so it cannot reset the issuance budget. If a creation response is lost, inspect the history and revoke the undelivered key before retrying.
 
 ### User Management Endpoints (Admin Only)
 

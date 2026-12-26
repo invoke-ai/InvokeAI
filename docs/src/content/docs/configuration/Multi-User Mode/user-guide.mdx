@@ -1,7 +1,7 @@
 ---
 title: Multi-User Guide
 description: Sign in to a shared InvokeAI server, share boards and workflows, and work alongside other users.
-lastUpdated: 2026-12-14
+lastUpdated: 2026-12-26
 sidebar:
   order: 3
 ---
@@ -27,6 +27,12 @@ Open the account menu: your name at the bottom of the Launchpad's sidebar (only 
 - **Sign out**.
 
 Your preferences, such as theme and hotkeys, are saved to your account and follow you to other browsers.
+
+### Create and revoke account API keys
+
+**API Keys** appears in the account menu when the server enables account API keys. Ask your administrator to grant permission to create and use them. Open **API Keys**, enter a **Key name** and **Expiration (days)**, then select **Create API key**. Copy the secret into secure storage before choosing **Done**: it is shown only once and cannot be recovered. Use a different key for each integration. Keys let scripts use your account's supported API operations without your password; they cannot sign in to the browser or manage accounts or credentials.
+
+Under **Credential history**, review the key's status, creation, expiry and last-use information. Select **Revoke key** to permanently stop a key from authenticating. If a creation response is lost, check the history and revoke any key whose secret you did not receive before creating a replacement. The trash action **Remove from history** is only for inactive keys: it hides the entry, does not immediately delete its database record, and cannot reactivate it. Records are retained under bounded retention rules for security and issuance rate limiting. You can still review and revoke your own keys if your administrator withdraws creation permission. Changing your password or deactivating your account invalidates existing keys.
 
 ## What you can do
 
