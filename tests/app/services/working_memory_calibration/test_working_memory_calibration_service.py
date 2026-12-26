@@ -43,6 +43,7 @@ from invokeai.app.services.working_memory_calibration import working_memory_cali
 from invokeai.app.services.working_memory_calibration.working_memory_calibration_common import (
     CALIBRATION_ORIGIN_PREFIX,
     CalibrationDeviceClass,
+    CalibrationGraphError,
     CalibrationModelChangedError,
     CalibrationQueueFullError,
     CalibrationRunNotFoundError,
@@ -56,12 +57,16 @@ from invokeai.app.services.working_memory_calibration.working_memory_calibration
     graph_model_identifiers,
 )
 from invokeai.app.services.working_memory_calibration.working_memory_calibration_default import (
+    DeviceMemory,
     WorkingMemoryCalibrationService,
 )
 from invokeai.app.services.working_memory_calibration.working_memory_calibration_store import CalibrationStore
 from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelType
-from invokeai.backend.util import sd_vae_precision
+from invokeai.backend.util import sd_vae_precision, vae_working_memory
 from invokeai.backend.util.devices import TorchDevice
+from invokeai.backend.util.vae_working_memory import VAE_SD_SPEC
+from invokeai.backend.working_memory import platform as platform_module
+from invokeai.backend.working_memory.probe import CounterDelta
 from tests.fixtures.sqlite_database import sqlite_cursor
 from tests.fixtures.working_memory_calibration import (
     GPU_CLASS,
@@ -112,6 +117,10 @@ def _create(
 
 def _calibration_item_ids(queue: SessionQueue) -> list[int]:
     return sorted(queue.get_queue_item_ids("default", origin_prefix=CALIBRATION_ORIGIN_PREFIX).item_ids)
+
+
+def _counter(baseline: int) -> CounterDelta:
+    return CounterDelta(baseline=baseline, peak=baseline, offset=0, delta=0)
 
 
 def _refuse_writes(source: str, target: str) -> None:
@@ -1493,7 +1502,7 @@ def _planned_request(
 def decode_service(tmp_path: Path, mock_invoker: Invoker, queue: SessionQueue, monkeypatch: pytest.MonkeyPatch):
     """A service on a GPU with bf16 that reads the SD decode rule as the server does (`vae_dtypes` not injected), and an
     empty float16-unsafe memo."""
-    monkeypatch.setattr(sd_vae_precision, "_float16_unsafe", set())
+    monkeypatch.setattr(sd_vae_precision, "_float16_unsafe", {})
     monkeypatch.setattr(sd_vae_precision, "float16_fallback_dtype", lambda device: torch.bfloat16)
     mock_invoker.services.model_manager.store.get_model.side_effect = lambda key: SimpleNamespace(
         key=key,
@@ -1532,7 +1541,7 @@ def test_a_run_planned_for_fp16_is_refused_once_its_vae_overflowed_and_decodes_i
     assert first is not None and second is not None
     assert decode_service.admit(first, created.run_id) is None
 
-    sd_vae_precision._float16_unsafe.add("vae")
+    sd_vae_precision._float16_unsafe["vae"] = None
     refusal = decode_service.admit(second, created.run_id)
 
     assert refusal is not None and "Plan the calibration again" in refusal and "bf16" in refusal
@@ -1558,7 +1567,7 @@ def test_a_run_planned_for_fp16_is_refused_after_a_switch_to_bfloat16_and_a_rest
 
 
 def test_a_run_planned_in_the_dtype_its_vae_decodes_in_runs(decode_service, queue: SessionQueue) -> None:
-    sd_vae_precision._float16_unsafe.add("vae")
+    sd_vae_precision._float16_unsafe["vae"] = None
 
     assert _admit_both(decode_service, queue, _planned_request("vae", "bf16")) == [None, None]
 
@@ -1595,7 +1604,7 @@ def test_a_flagged_main_model_does_not_block_a_run_that_decodes_with_another_vae
     decode_service, queue: SessionQueue
 ) -> None:
     """The memo is keyed by the VAE the case decodes with, not by every model its graph names."""
-    sd_vae_precision._float16_unsafe.add("sdxl")
+    sd_vae_precision._float16_unsafe["sdxl"] = None
 
     assert _admit_both(decode_service, queue, _planned_request("fixed-vae", "fp16")) == [None, None]
 
@@ -1603,7 +1612,7 @@ def test_a_flagged_main_model_does_not_block_a_run_that_decodes_with_another_vae
 def test_an_fp32_case_is_never_stale(decode_service, queue: SessionQueue, monkeypatch: pytest.MonkeyPatch) -> None:
     config = InvokeAIAppConfig(sd_vae_half_precision="bfloat16")
     monkeypatch.setattr(sd_vae_precision, "get_config", lambda: config)
-    sd_vae_precision._float16_unsafe.add("vae")
+    sd_vae_precision._float16_unsafe["vae"] = None
 
     assert _admit_both(decode_service, queue, _planned_request("vae", "fp32")) == [None, None]
 
@@ -1613,7 +1622,7 @@ def test_a_run_is_checked_against_the_vae_that_feeds_its_decoder_not_one_the_gra
 ) -> None:
     """The default VAE changed between the plan and the compiled graph: the plan named the main model's own VAE in fp16,
     and the graph decodes with a standalone VAE flagged float16-unsafe, which runs in bf16."""
-    sd_vae_precision._float16_unsafe.add("standalone")
+    sd_vae_precision._float16_unsafe["standalone"] = None
     stale = _planned_request("sdxl", "fp16", standalone_vae="standalone")
 
     refusals = _admit_both(decode_service, queue, stale)
@@ -1632,7 +1641,7 @@ def test_a_queued_run_without_a_planned_decode_is_refused_when_it_decodes_with_a
     decode_service, queue: SessionQueue
 ) -> None:
     """A case queued before the plan sent its dtype has none to compare, whichever VAE decodes."""
-    sd_vae_precision._float16_unsafe.add("standalone")
+    sd_vae_precision._float16_unsafe["standalone"] = None
 
     refusals = _admit_both(
         decode_service, queue, _planned_request("sdxl", "fp16", standalone_vae="standalone", send_planned=False)
@@ -1671,12 +1680,19 @@ def test_a_decoder_whose_fp32_arrives_by_edge_is_refused(decode_service, queue: 
     assert all(refusal is not None and "Plan the calibration again" in refusal for refusal in refusals)
 
 
+@pytest.mark.parametrize("dtype", ["fp16", "fp32"])
 def test_a_vae_loader_whose_model_arrives_by_edge_is_refused_as_an_unknown_source(
-    decode_service, queue: SessionQueue
+    decode_service, queue: SessionQueue, mock_invoker: Invoker, dtype: str
 ) -> None:
-    """Which VAE decodes is not known, so neither is its dtype: the item is refused with the plan-again message, not
-    failed by an exception while it is read."""
-    request = _planned_request("sdxl", "fp16", standalone_vae="standalone")
+    """Which VAE decodes is not known, so neither is its dtype nor its device: an fp32 decode's dtype is known, but the
+    VAE may be `cpu_only`, where no window measures it. The item is refused with the plan-again message, not failed by
+    an exception while it is read."""
+    store = mock_invoker.services.model_manager.store
+    record = store.get_model("standalone")
+    record.cpu_only = True
+    registered = store.get_model.side_effect
+    store.get_model.side_effect = lambda key: record if key == "standalone" else registered(key)
+    request = _planned_request("sdxl", dtype, standalone_vae="standalone")
     _feed(
         request,
         "model",
@@ -1692,7 +1708,7 @@ def test_a_vae_loader_whose_model_arrives_by_edge_is_refused_as_an_unknown_sourc
 
 def test_the_vae_behind_an_apply_seamless_node_is_the_one_that_is_checked(decode_service, queue: SessionQueue) -> None:
     """Apply Seamless passes the VAE on: the flagged main model's VAE decodes in bf16 against a plan for fp16."""
-    sd_vae_precision._float16_unsafe.add("sdxl")
+    sd_vae_precision._float16_unsafe["sdxl"] = None
     request = _planned_request("sdxl", "fp16")
     request.graph.add_node(SeamlessModeInvocation(id="seamless"))
     request.graph.edges = [e for e in request.graph.edges if e.destination.node_id != "l2i"]
@@ -1743,7 +1759,7 @@ def test_the_service_plans_and_admits_a_flagged_vae_in_the_dtype_its_gpu_can_run
     )
     mock_invoker.services.model_manager.store.get_model.side_effect = lambda key: model
     mock_invoker.services.model_manager.store.all_models.return_value = [model]
-    monkeypatch.setattr(sd_vae_precision, "_float16_unsafe", {"sdxl"})
+    monkeypatch.setattr(sd_vae_precision, "_float16_unsafe", {"sdxl": None})
     monkeypatch.setattr(torch.cuda, "get_device_capability", lambda device: (7, 5))
     # What the loaders' dtype rules read from a CUDA device, which this machine need not have.
     monkeypatch.setattr(TorchDevice, "choose_torch_dtype", classmethod(lambda cls, device=None: torch.float16))
@@ -1767,6 +1783,249 @@ def test_the_service_plans_and_admits_a_flagged_vae_in_the_dtype_its_gpu_can_run
     assert {case.line for case in plan.cases} == {"decode_fp32"}
     assert case.planned_decode.dtype == "fp32"
     assert _admit_both(service, queue, request) == [None, None]
+
+
+@pytest.mark.parametrize("force_tiled", [False, True])
+def test_the_sd_decode_query_fits_a_decode_where_the_plan_would_size_a_case(
+    tmp_path: Path, mock_invoker: Invoker, queue: SessionQueue, force_tiled: bool
+) -> None:
+    """The plan's largest case fits and the next size of its grid does not; a tiled decode always does."""
+    model = SimpleNamespace(
+        key="sdxl",
+        name="sdxl",
+        base=BaseModelType.StableDiffusionXL,
+        type=ModelType.Main,
+        hash="blake3:sdxl",
+        format=None,
+        variant=None,
+    )
+    mock_invoker.services.model_manager.store.get_model.side_effect = lambda key: model
+    mock_invoker.services.model_manager.store.all_models.return_value = [model]
+    mock_invoker.services.configuration.force_tiled_decode = False
+    service = _service(
+        tmp_path,
+        mock_invoker,
+        untiled_decode_reservation=lambda estimator, height, width, dtype, device: 3000 * height * width,
+        tiled_decode_reservation=lambda height, width, tile, dtype, device: 3000 * tile * tile,
+    )
+    largest = max(case.width for case in service.get_plan("sdxl").cases if case.line == "decode_fp16")
+    mock_invoker.services.configuration.force_tiled_decode = force_tiled
+
+    def query(width: int, height: int, tiled: bool = False):
+        return service.get_sd_decode("sdxl", width=width, height=height, fp32=False, tiled=tiled, tile_size=0)
+
+    assert query(largest, largest).fits_budget
+    assert query(largest + 64, largest + 64).fits_budget is force_tiled
+    assert query(largest + 64, largest + 64, tiled=True).fits_budget
+    assert query(largest, largest).dtype == "fp16"
+    assert service.get_sd_decode("sdxl", width=64, height=64, fp32=True, tiled=False, tile_size=0).dtype == "fp32"
+
+
+def _sd_query_service(
+    root: Path, invoker: Invoker, *, capacity_gib: Optional[int] = None, floor_gib: int = 0
+) -> WorkingMemoryCalibrationService:
+    """A service on the 24 GB card asked about SDXL decodes at 3000 bytes per pixel of the pass, with the whole card for
+    its cache unless `capacity_gib` says less."""
+    invoker.services.model_manager.store.get_model.side_effect = lambda key: SimpleNamespace(
+        key=key, hash=f"blake3:{key}", base=BaseModelType.StableDiffusionXL, type=ModelType.Main
+    )
+    invoker.services.configuration.force_tiled_decode = False
+    capacity = GPU_CLASS.total_mib * 2**20 if capacity_gib is None else capacity_gib * 2**30
+    return _service(
+        root,
+        invoker,
+        untiled_decode_reservation=lambda estimator, height, width, dtype, device: 3000 * height * width,
+        tiled_decode_reservation=lambda height, width, tile, dtype, device: 3000 * tile * tile,
+        device_memory=lambda device: DeviceMemory(capacity, 0, floor_gib * 2**30),
+    )
+
+
+def _sd_fits(service: WorkingMemoryCalibrationService, side: int, tiled: bool = False, tile_size: int = 0) -> bool:
+    return service.get_sd_decode(
+        "sdxl", width=side, height=side, fp32=False, tiled=tiled, tile_size=tile_size
+    ).fits_budget
+
+
+@pytest.mark.parametrize("forced", [False, True], ids=["the node tiles", "force_tiled_decode"])
+def test_the_sd_decode_query_prices_the_pass_that_runs(
+    tmp_path: Path, mock_invoker: Invoker, queue: SessionQueue, forced: bool
+) -> None:
+    """11 GiB of capacity leaves a decode 10 GiB beside its VAE. With headroom a 1024 pass takes 4.4 GiB and a 1600
+    pass 10.7 GiB."""
+    service = _sd_query_service(tmp_path, mock_invoker, capacity_gib=11)
+    assert not _sd_fits(service, 1600)
+    mock_invoker.services.configuration.force_tiled_decode = forced
+    tiled = not forced
+
+    # In the VAE's own tile (1024) or a smaller one.
+    assert _sd_fits(service, 1600, tiled)
+    assert _sd_fits(service, 1600, tiled, tile_size=512)
+    # A tile that covers the image: one pass over all of it.
+    assert not _sd_fits(service, 1600, tiled, tile_size=1600)
+    # A tile larger than the budget holds.
+    assert not _sd_fits(service, 4096, tiled, tile_size=2048)
+
+
+def test_the_sd_decode_query_counts_the_capacity_and_the_working_memory_floor(
+    tmp_path: Path, mock_invoker: Invoker, queue: SessionQueue
+) -> None:
+    """A 1600 pass takes 10.7 GiB with headroom: within 0.9 of the card less the VAE (20.6 GiB), not within an 11 GiB
+    cache less the VAE. A floor of 21 GiB, `device_working_mem_gb`, is above that budget whatever the size."""
+    assert _sd_fits(_sd_query_service(tmp_path / "whole", mock_invoker), 1600)
+    assert not _sd_fits(_sd_query_service(tmp_path / "cache", mock_invoker, capacity_gib=11), 1600)
+    assert not _sd_fits(_sd_query_service(tmp_path / "floor", mock_invoker, floor_gib=21), 64)
+
+
+def test_the_sd_decode_query_reads_the_store_as_it_is_now(
+    tmp_path: Path, mock_invoker: Invoker, queue: SessionQueue
+) -> None:
+    """A window that found 12 GiB outside torch leaves a cache of 12 GiB: a 1856 decode, 14.4 GiB with headroom, fits
+    before it was recorded and not after."""
+    service = _sd_query_service(tmp_path, mock_invoker)
+    assert _sd_fits(service, 1856)
+    run_id = _create(service).run_id
+    window = measured_window(run_id, estimator=VAE_SD_SPEC.id, version=VAE_SD_SPEC.version)
+    outside = {"driver": _counter(13 * 2**30), "reserved": _counter(2**30)}
+    service.record_windows(run_id, [window.model_copy(update=outside)])
+
+    assert not _sd_fits(service, 1856)
+
+
+@pytest.mark.parametrize(
+    "setting, overflowed, fp32, dtype, fallback",
+    [
+        ("float16", False, False, "fp16", False),
+        ("float16", True, False, "bf16", True),
+        ("float16", True, True, "fp32", False),
+        ("bfloat16", False, False, "bf16", False),
+        ("bfloat16", True, False, "bf16", False),
+    ],
+    ids=[
+        "configured",
+        "after an overflow",
+        "fp32 asked of an overflowed VAE",
+        "bfloat16 configured",
+        "bfloat16 configured, overflowed before",
+    ],
+)
+def test_the_sd_decode_query_says_when_the_dtype_is_a_float16_fallback(
+    decode_service,
+    monkeypatch: pytest.MonkeyPatch,
+    setting: str,
+    overflowed: bool,
+    fp32: bool,
+    dtype: str,
+    fallback: bool,
+) -> None:
+    config = InvokeAIAppConfig(sd_vae_half_precision=setting)
+    monkeypatch.setattr(sd_vae_precision, "get_config", lambda: config)
+    if overflowed:
+        sd_vae_precision._float16_unsafe["vae"] = None
+
+    answer = decode_service.get_sd_decode("vae", width=64, height=64, fp32=fp32, tiled=False, tile_size=0)
+
+    assert (answer.dtype, answer.float16_fallback) == (dtype, fallback)
+
+
+def test_the_fallback_of_a_gpu_without_bf16_is_fp32(decode_service, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sd_vae_precision, "float16_fallback_dtype", lambda device: torch.float32)
+    sd_vae_precision._float16_unsafe["vae"] = None
+
+    answer = decode_service.get_sd_decode("vae", width=64, height=64, fp32=False, tiled=False, tile_size=0)
+
+    assert (answer.dtype, answer.float16_fallback) == ("fp32", True)
+
+
+@pytest.mark.parametrize(
+    "size, tile_size, priced_tile",
+    [(1024, 8, 32), (1000, 1000, 992)],
+    ids=["below the smallest tile", "snapped under the image"],
+)
+def test_the_sd_decode_query_prices_the_tile_the_node_runs_for_its_tile_size(
+    tmp_path: Path, mock_invoker: Invoker, queue: SessionQueue, size: int, tile_size: int, priced_tile: int
+) -> None:
+    priced: list[int] = []
+    mock_invoker.services.model_manager.store.get_model.side_effect = lambda key: SimpleNamespace(
+        key=key, base=BaseModelType.StableDiffusionXL, type=ModelType.Main
+    )
+    mock_invoker.services.configuration.force_tiled_decode = False
+    service = _service(
+        tmp_path,
+        mock_invoker,
+        tiled_decode_reservation=lambda height, width, tile, dtype, device: priced.append(tile) or 2**30,
+    )
+
+    service.get_sd_decode("sdxl", width=size, height=size, fp32=False, tiled=True, tile_size=tile_size)
+
+    assert priced == [priced_tile]
+
+
+@pytest.mark.parametrize(
+    "capacity_gib, size, tile_size, own_tile, fits",
+    [
+        # 3.35 GiB with the VAE's own 512 tile. Before an overflow the tile is not known: 1024 covers the image, one
+        # pass, 10.43 GiB.
+        (5.0, 1024, 0, 512, True),
+        (5.0, 1024, 0, None, False),
+        # A tile_size of 8 runs 32: 2.62 GiB, where 512 takes 3.35.
+        (3.7, 1024, 8, None, True),
+        (3.7, 1024, 512, None, False),
+        # A tile_size of 1000 runs 992, which tiles a 1000 image: 10.014 GiB, over the 9.977 of one pass.
+        (10.995, 1000, 1000, None, False),
+    ],
+    ids=["own tile 512", "own tile unknown", "tile_size 8", "tile_size 512", "tile_size under the image"],
+)
+def test_the_sd_decode_query_prices_a_bf16_tiled_decode_on_the_shipped_lines(
+    tmp_path: Path,
+    mock_invoker: Invoker,
+    queue: SessionQueue,
+    monkeypatch: pytest.MonkeyPatch,
+    capacity_gib: float,
+    size: int,
+    tile_size: int,
+    own_tile: Optional[int],
+    fits: bool,
+) -> None:
+    """MIOpen under Windows with expandable segments. The capacity leaves a decode 1 GiB less, for its VAE; the figures
+    are reservations with calibration headroom."""
+    monkeypatch.setattr(torch.version, "hip", "7.2.0")
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "get_allocator_backend", lambda: "native")
+    monkeypatch.setattr(platform_module, "_host_os", lambda: "windows")
+    monkeypatch.setenv("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
+    monkeypatch.setattr(vae_working_memory, "sdpa_score_matrix_bytes", lambda **kwargs: 0)
+    monkeypatch.setattr(sd_vae_precision, "_float16_unsafe", {} if own_tile is None else {"sdxl": own_tile})
+    mock_invoker.services.model_manager.store.get_model.side_effect = lambda key: SimpleNamespace(
+        key=key, base=BaseModelType.StableDiffusionXL, type=ModelType.Main
+    )
+    mock_invoker.services.configuration.force_tiled_decode = True
+    service = _service(
+        tmp_path,
+        mock_invoker,
+        vae_dtypes=replace(GPU_VAE_DTYPES, sd_decode_dtype=lambda key: "bf16"),
+        device_memory=lambda device: DeviceMemory(int(capacity_gib * 2**30), 0),
+    )
+
+    answer = service.get_sd_decode("sdxl", width=size, height=size, fp32=False, tiled=False, tile_size=tile_size)
+
+    assert answer.fits_budget is fits
+
+
+def test_the_sd_decode_query_refuses_a_vae_on_the_cpu_for_the_reason_admission_gives(
+    decode_service, queue: SessionQueue, mock_invoker: Invoker
+) -> None:
+    store = mock_invoker.services.model_manager.store
+    record = store.get_model("standalone")
+    record.cpu_only = True
+    registered = store.get_model.side_effect
+    store.get_model.side_effect = lambda key: record if key == "standalone" else registered(key)
+
+    with pytest.raises(CalibrationGraphError, match="runs on the CPU") as refused:
+        decode_service.get_sd_decode("standalone", width=64, height=64, fp32=False, tiled=False, tile_size=0)
+    admission = _admit_both(decode_service, queue, _planned_request("sdxl", "fp16", standalone_vae="standalone"))
+
+    reason = str(refused.value).removeprefix("This decode cannot be measured: ").removesuffix(".")
+    assert all(reason in refusal for refusal in admission)
 
 
 def test_a_planned_decode_refuses_unknown_fields_like_the_other_store_models() -> None:

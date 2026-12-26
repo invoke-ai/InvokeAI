@@ -70,6 +70,7 @@ def calibration_service(
     device_memory: Optional[Callable[[torch.device], DeviceMemory]] | Literal["whole card"] = "whole card",
     vae_dtypes: Optional[VaeDtypes] = GPU_VAE_DTYPES,
     is_model_missing: Callable[[Any, Path], bool] = lambda model, models_path: False,
+    tiled_decode_reservation: Optional[Callable[[int, int, int, str, torch.device], int]] = None,
 ) -> WorkingMemoryCalibrationService:
     """A service storing under `root`; not started (call `start(invoker)`, and `stop(invoker)` once it registered
     the user-fit provider estimates ask). What the cache can give a calibration's lock defaults to the whole card, with
@@ -77,6 +78,8 @@ def calibration_service(
     dtypes default to those of a GPU with bf16 under `precision: auto`; None reads them as the service does. Models are
     present unless `is_model_missing` says otherwise: the fakes carry no files."""
     extra = {} if untiled_decode_reservation is None else {"untiled_decode_reservation": untiled_decode_reservation}
+    if tiled_decode_reservation is not None:
+        extra["tiled_decode_reservation"] = tiled_decode_reservation
     return WorkingMemoryCalibrationService(
         CalibrationStore(root / "working_memory"),
         generation_devices=devices or (lambda: [GPU]),

@@ -18,6 +18,8 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING, Literal, TypeVar
 
 import torch
+from diffusers.models.autoencoders.autoencoder_kl import AutoencoderKL
+from diffusers.models.autoencoders.autoencoder_tiny import AutoencoderTiny
 
 from invokeai.app.services.config.config_default import get_config
 from invokeai.backend.model_manager.taxonomy import ModelType
@@ -33,7 +35,8 @@ logger = InvokeAILogger.get_logger(__name__)
 T = TypeVar("T")
 
 _lock = threading.Lock()
-_float16_unsafe: set[str] = set()
+_float16_unsafe: dict[str, int | None] = {}
+"""The VAEs caught overflowing in float16, by model-config key, each with its own tile (`sd_vae_own_tile_size`)."""
 
 
 class Float16Overflow(Exception):
@@ -53,6 +56,38 @@ def float16_fallback_dtype(device: torch.device) -> torch.dtype:
     return dtype
 
 
+def sd_vae_own_tile_size(vae: object) -> int | None:
+    """The tile, in output pixels, an SD1/SDXL `vae` tiles by where the node's `tile_size` is 0: its config's
+    `sample_size`, which `AutoencoderKL` sets its unpatched `tile_sample_min_size` to; the tiny autoencoder's is its own.
+    None where that is no single size, which the node cannot run either."""
+    if isinstance(vae, AutoencoderKL):
+        size = vae.config.sample_size
+    elif isinstance(vae, AutoencoderTiny):
+        size = vae.tile_sample_min_size
+    else:
+        return None
+    return size if isinstance(size, int) else None
+
+
+def overflowed_in_float16(vae_key: str | None) -> bool:
+    """Whether the VAE of this model-config key was caught overflowing in float16 since the server started."""
+    with _lock:
+        return vae_key in _float16_unsafe
+
+
+def overflowed_vae_tile_size(vae_key: str) -> int | None:
+    """The own tile of a VAE caught overflowing in float16; None for one that was not, or whose tile is not known."""
+    with _lock:
+        return _float16_unsafe.get(vae_key)
+
+
+def replaces_float16(run_dtype_name: str) -> bool:
+    """Whether a half-precision run in `run_dtype_name` (`fp16`, `bf16`, `fp32`) is not the float16 the setting asks for:
+    the fallback of a VAE that overflowed. Not under `sd_vae_half_precision: bfloat16`, whose dtype is the configured
+    one, overflow or not."""
+    return get_config().sd_vae_half_precision == "float16" and run_dtype_name != "fp16"
+
+
 def sd_vae_run_dtype(
     operation: Literal["encode", "decode"], fp32: bool, device: torch.device, vae_key: str | None = None
 ) -> torch.dtype:
@@ -64,9 +99,7 @@ def sd_vae_run_dtype(
     """
     if fp32 or (operation == "decode" and device.type == "cpu"):
         return torch.float32
-    with _lock:
-        unsafe = vae_key in _float16_unsafe
-    if unsafe or get_config().sd_vae_half_precision == "bfloat16":
+    if overflowed_in_float16(vae_key) or get_config().sd_vae_half_precision == "bfloat16":
         return float16_fallback_dtype(device)
     return torch.float16
 
@@ -113,6 +146,8 @@ def run_with_float16_fallback(
     name = config.name if config is not None else "unnamed"
     is_main = config is not None and config.type == ModelType.Main
     device = vae_info.compute_device
+    # Read while the model is at hand: the memo keeps it for who prices the fallback without loading the VAE.
+    own_tile = sd_vae_own_tile_size(getattr(vae_info, "model", None))
     try:
         return attempt(vae_info, sd_vae_run_dtype(operation, fp32, device, vae_key))
     except Float16Overflow:
@@ -123,7 +158,7 @@ def run_with_float16_fallback(
     with _lock:
         first_time = vae_key is None or vae_key not in _float16_unsafe
         if vae_key is not None:
-            _float16_unsafe.add(vae_key)
+            _float16_unsafe[vae_key] = own_tile
     owner = f"The VAE of '{name}'" if is_main else f"The VAE '{name}'"
     fallback_name = str(fallback).removeprefix("torch.")
     if probe.current_scope() is not None:

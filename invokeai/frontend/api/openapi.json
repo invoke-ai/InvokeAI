@@ -6608,6 +6608,116 @@
         }
       }
     },
+    "/api/v2/models/i/{key}/working_memory/sd_decode": {
+      "get": {
+        "tags": ["model_manager"],
+        "summary": "Get Working Memory Calibration Sd Decode",
+        "description": "The dtype an SD1/SDXL decode with this VAE runs in on this machine's GPU now, whether that is its fallback after a\nfloat16 overflow, and whether the decode at this size is within a plan's decode budget. For a client that submits its\nown graph: the plan sizes and names only its own cases.",
+        "operationId": "get_working_memory_calibration_sd_decode",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "Key of the model whose VAE decodes: a standalone VAE, or a main model with its own",
+              "title": "Key"
+            },
+            "description": "Key of the model whose VAE decodes: a standalone VAE, or a main model with its own"
+          },
+          {
+            "name": "width",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "maximum": 16384,
+              "minimum": 8,
+              "description": "Width of the decoded image in pixels",
+              "title": "Width"
+            },
+            "description": "Width of the decoded image in pixels"
+          },
+          {
+            "name": "height",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "maximum": 16384,
+              "minimum": 8,
+              "description": "Height of the decoded image in pixels",
+              "title": "Height"
+            },
+            "description": "Height of the decoded image in pixels"
+          },
+          {
+            "name": "fp32",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "Whether the decode node asks for fp32",
+              "default": false,
+              "title": "Fp32"
+            },
+            "description": "Whether the decode node asks for fp32"
+          },
+          {
+            "name": "tiled",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "Whether the decode node asks for tiling",
+              "default": false,
+              "title": "Tiled"
+            },
+            "description": "Whether the decode node asks for tiling"
+          },
+          {
+            "name": "tile_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 16384,
+              "description": "The decode node's tile_size; 0 for the VAE's own tile, known once it overflowed in float16 and priced at 1024 before",
+              "default": 0,
+              "title": "Tile Size"
+            },
+            "description": "The decode node's tile_size; 0 for the VAE's own tile, known once it overflowed in float16 and priced at 1024 before"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkingMemoryCalibrationSdDecode"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The model could not be found"
+          },
+          "409": {
+            "description": "This machine cannot calibrate"
+          },
+          "422": {
+            "description": "An invalid size, a model no SD1/SDXL decode loads, or a VAE that runs on the CPU"
+          }
+        }
+      }
+    },
     "/api/v2/models/i/{key}/working_memory/summary": {
       "get": {
         "tags": ["model_manager"],
@@ -138724,6 +138834,30 @@
           "attempt_steps"
         ],
         "title": "WorkingMemoryCalibrationRunSummary"
+      },
+      "WorkingMemoryCalibrationSdDecode": {
+        "properties": {
+          "dtype": {
+            "type": "string",
+            "enum": ["fp16", "bf16", "fp32"],
+            "title": "Dtype",
+            "description": "The dtype the decode runs in, which the run's `planned_decode` must name"
+          },
+          "float16_fallback": {
+            "type": "boolean",
+            "title": "Float16 Fallback",
+            "description": "Whether `dtype` is the fallback of a VAE that overflowed in float16: the node does not ask for `fp32` and `sd_vae_half_precision` is float16, yet the decode runs in another dtype"
+          },
+          "fits_budget": {
+            "type": "boolean",
+            "title": "Fits Budget",
+            "description": "Whether the reservation of the pass that runs at this size in that dtype (tiled where `tiled` or `force_tiled_decode` and a tile does not cover the image) is within what a calibration plan allows a case"
+          }
+        },
+        "type": "object",
+        "required": ["dtype", "float16_fallback", "fits_budget"],
+        "title": "WorkingMemoryCalibrationSdDecode",
+        "description": "What an SD1/SDXL decode with one VAE would do on the calibration device now: for a client that brings its own\ngraph rather than a plan case."
       },
       "WorkingMemoryCalibrationSharedModel": {
         "properties": {

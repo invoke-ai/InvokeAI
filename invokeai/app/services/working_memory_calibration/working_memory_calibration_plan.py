@@ -172,6 +172,12 @@ def sd3_dtype(precision: str) -> str:
     return {"bfloat16": "bf16", "float32": "fp32"}.get(precision, "fp16")
 
 
+def is_sd_decode_vae(model: ModelConfig) -> bool:
+    """Whether an SD1/SDXL decode node can load `model`'s VAE: a standalone one of those bases, or a main model's own."""
+    lines = DECODE_LINES.get(model.base)
+    return lines is not None and lines.precision_setting and (_is_main(model) or _is_vae(model))
+
+
 def _value(field: object) -> str:
     return str(getattr(field, "value", field))
 
@@ -493,19 +499,25 @@ def decode_budget(device_class: DeviceClass, capacity_bytes: Optional[int]) -> i
     return ceiling - VAE_WEIGHTS_ALLOWANCE_BYTES
 
 
+def fits_decode_budget(reservation_bytes: int, budget_bytes: int, floor_bytes: int = 0) -> bool:
+    """Whether a decode that reserves `reservation_bytes` is within what a calibration allows a case: its calibration
+    reservation (the estimate plus calibration headroom, `probe.calibration_reservation`, and never below `floor_bytes`,
+    `device_working_mem_gb`, as the lock reserves it) is within `budget_bytes` (`decode_budget`)."""
+    return max(calibration_reservation(reservation_bytes), floor_bytes) <= budget_bytes
+
+
 def case_sides(reservation: Callable[[int], int], budget_bytes: int, floor_bytes: int = 0) -> list[int]:
     """The square sides of the three cases: about `AREA_FRACTIONS` of the largest area that decodes untiled here.
 
-    The largest area is the largest square, in steps of `SIDE_MULTIPLE` and at most `MAX_SIDE`, whose calibration
-    reservation (the estimate plus calibration headroom, `probe.calibration_reservation`, and never below
-    `floor_bytes`, `device_working_mem_gb`, as the lock reserves it) fits `budget_bytes` (`decode_budget`). A larger
-    decode would be tiled or partly loaded, and neither fits a line. Each fraction of that area is rounded down to a
-    square side that is a multiple of `SIDE_MULTIPLE`; repeated sides are dropped. Returns no sides when the largest is
-    below `MIN_LARGEST_SIDE` or the sides do not span two sizes `MIN_AREA_RATIO` apart.
+    The largest area is the largest square, in steps of `SIDE_MULTIPLE` and at most `MAX_SIDE`, whose decode
+    `fits_decode_budget`. A larger decode would be tiled or partly loaded, and neither fits a line. Each fraction of
+    that area is rounded down to a square side that is a multiple of `SIDE_MULTIPLE`; repeated sides are dropped.
+    Returns no sides when the largest is below `MIN_LARGEST_SIDE` or the sides do not span two sizes `MIN_AREA_RATIO`
+    apart.
     """
     largest = 0
     for side in range(SIDE_MULTIPLE, MAX_SIDE + 1, SIDE_MULTIPLE):
-        if max(calibration_reservation(reservation(side)), floor_bytes) > budget_bytes:
+        if not fits_decode_budget(reservation(side), budget_bytes, floor_bytes):
             break
         largest = side
     if largest < MIN_LARGEST_SIDE:

@@ -1491,7 +1491,7 @@ def test_the_service_plans_a_flagged_sd_vae_in_the_fallback_through_its_own_dtyp
     model_manager.store.get_model.return_value = sdxl
     model_manager.store.all_models.return_value = [sdxl]
     mock_invoker.services.model_manager = model_manager
-    monkeypatch.setattr(sd_vae_precision, "_float16_unsafe", set())
+    monkeypatch.setattr(sd_vae_precision, "_float16_unsafe", {})
     monkeypatch.setattr(torch.cuda, "get_device_capability", lambda device: (8, 9))
     # What the loaders' dtype rules read from a CUDA device, which this machine need not have.
     monkeypatch.setattr(TorchDevice, "choose_torch_dtype", classmethod(lambda cls, device=None: torch.float16))
@@ -1509,7 +1509,7 @@ def test_the_service_plans_a_flagged_sd_vae_in_the_fallback_through_its_own_dtyp
     service.start(mock_invoker)
     try:
         before = service.get_plan("sdxl")
-        sd_vae_precision._float16_unsafe.add("sdxl")
+        sd_vae_precision._float16_unsafe["sdxl"] = None
         after = service.get_plan("sdxl")
     finally:
         service.stop(mock_invoker)

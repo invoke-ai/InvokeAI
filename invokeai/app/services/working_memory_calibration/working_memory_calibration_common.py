@@ -91,8 +91,8 @@ class SdDecoder:
     fp32: Optional[bool]
     """Whether the node asks for fp32; None where an edge feeds the field, so the graph does not say."""
     vae_key: Optional[str]
-    """The model-config key of the VAE that feeds it, which the float16-unsafe memo is keyed by; None where the graph
-    does not say: a node this does not know passes the VAE on, or an edge feeds the model field of the loader."""
+    """The model-config key of the VAE that feeds it, which the float16-unsafe memo and `cpu_only` go by; None where the
+    graph does not say: a node this does not know passes the VAE on, or an edge feeds the model field of the loader."""
 
 
 def sd_decoders(graph: Graph) -> list[SdDecoder]:
@@ -289,6 +289,23 @@ class WorkingMemoryCalibrationPlannedDecode(BaseModel):
 
     vae_key: str = Field(description="The model-config key of the VAE the case's graph decodes with")
     dtype: Literal["fp16", "bf16", "fp32"] = Field(description="The dtype the plan sized the decode for")
+
+
+class WorkingMemoryCalibrationSdDecode(BaseModel):
+    """What an SD1/SDXL decode with one VAE would do on the calibration device now: for a client that brings its own
+    graph rather than a plan case."""
+
+    dtype: Literal["fp16", "bf16", "fp32"] = Field(
+        description="The dtype the decode runs in, which the run's `planned_decode` must name"
+    )
+    float16_fallback: bool = Field(
+        description="Whether `dtype` is the fallback of a VAE that overflowed in float16: the node does not ask for "
+        "`fp32` and `sd_vae_half_precision` is float16, yet the decode runs in another dtype"
+    )
+    fits_budget: bool = Field(
+        description="Whether the reservation of the pass that runs at this size in that dtype (tiled where `tiled` or "
+        "`force_tiled_decode` and a tile does not cover the image) is within what a calibration plan allows a case"
+    )
 
 
 class CalibrationRun(_StoreModel):

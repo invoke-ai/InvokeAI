@@ -1319,6 +1319,28 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/models/i/{key}/working_memory/sd_decode": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Working Memory Calibration Sd Decode
+         * @description The dtype an SD1/SDXL decode with this VAE runs in on this machine's GPU now, whether that is its fallback after a
+         *     float16 overflow, and whether the decode at this size is within a plan's decode budget. For a client that submits its
+         *     own graph: the plan sizes and names only its own cases.
+         */
+        get: operations["get_working_memory_calibration_sd_decode"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/models/i/{key}/working_memory/summary": {
         parameters: {
             query?: never;
@@ -63046,6 +63068,29 @@ export type components = {
              */
             attempt_steps: number | null;
         };
+        /**
+         * WorkingMemoryCalibrationSdDecode
+         * @description What an SD1/SDXL decode with one VAE would do on the calibration device now: for a client that brings its own
+         *     graph rather than a plan case.
+         */
+        WorkingMemoryCalibrationSdDecode: {
+            /**
+             * Dtype
+             * @description The dtype the decode runs in, which the run's `planned_decode` must name
+             * @enum {string}
+             */
+            dtype: "fp16" | "bf16" | "fp32";
+            /**
+             * Float16 Fallback
+             * @description Whether `dtype` is the fallback of a VAE that overflowed in float16: the node does not ask for `fp32` and `sd_vae_half_precision` is float16, yet the decode runs in another dtype
+             */
+            float16_fallback: boolean;
+            /**
+             * Fits Budget
+             * @description Whether the reservation of the pass that runs at this size in that dtype (tiled where `tiled` or `force_tiled_decode` and a tile does not cover the image) is within what a calibration plan allows a case
+             */
+            fits_budget: boolean;
+        };
         /** WorkingMemoryCalibrationSharedModel */
         WorkingMemoryCalibrationSharedModel: {
             /** Key */
@@ -66397,6 +66442,61 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+        };
+    };
+    get_working_memory_calibration_sd_decode: {
+        parameters: {
+            query: {
+                /** @description Width of the decoded image in pixels */
+                width: number;
+                /** @description Height of the decoded image in pixels */
+                height: number;
+                /** @description Whether the decode node asks for fp32 */
+                fp32?: boolean;
+                /** @description Whether the decode node asks for tiling */
+                tiled?: boolean;
+                /** @description The decode node's tile_size; 0 for the VAE's own tile, known once it overflowed in float16 and priced at 1024 before */
+                tile_size?: number;
+            };
+            header?: never;
+            path: {
+                /** @description Key of the model whose VAE decodes: a standalone VAE, or a main model with its own */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkingMemoryCalibrationSdDecode"];
+                };
+            };
+            /** @description The model could not be found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description This machine cannot calibrate */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An invalid size, a model no SD1/SDXL decode loads, or a VAE that runs on the CPU */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
