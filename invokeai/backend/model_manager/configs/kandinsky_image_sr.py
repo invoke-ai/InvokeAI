@@ -36,7 +36,7 @@ from invokeai.backend.model_manager.configs.identification_utils import (
     raise_if_not_file,
 )
 from invokeai.backend.model_manager.configs.main import _raise_for_undecodable_int8_weights
-from invokeai.backend.model_manager.model_on_disk import ModelOnDisk, StateDict
+from invokeai.backend.model_manager.model_on_disk import ModelOnDisk, StateDict, read_shard_index_weight_map
 from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelFormat, ModelType
 from invokeai.backend.quantization.fp8_scaled import COMFY_QUANT_SUFFIX
 from invokeai.backend.quantization.int8_convrot import (
@@ -199,14 +199,10 @@ def _folder_weight_shapes(mod: ModelOnDisk, folder: Path) -> dict[str, tuple[int
         if not (folder / name).is_file():
             raise ValueError(f"the transformer folder has no {name}")
         return _shard_shapes(mod, folder / name)
-    parsed = _json_object(index)
-    if not isinstance(parsed.get("metadata"), dict):
+    if not isinstance(_json_object(index).get("metadata"), dict):
         raise ValueError(f"{index.name} has no metadata object")
-    weight_map = parsed.get("weight_map")
-    if not isinstance(weight_map, dict) or not all(isinstance(shard, str) for shard in weight_map.values()):
-        raise ValueError(f"{index.name} has no weight_map of shard names")
     assigned: dict[str, set[str]] = {}
-    for key, shard in weight_map.items():
+    for key, shard in read_shard_index_weight_map(index).items():
         assigned.setdefault(shard, set()).add(key)
     shapes: dict[str, tuple[int, ...]] = {}
     for shard, keys in sorted(assigned.items()):

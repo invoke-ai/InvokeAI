@@ -324,6 +324,29 @@ def test_a_tensor_held_by_a_shard_the_index_does_not_assign_it_to_is_refused(tmp
         KandinskyImageSR_Diffusers_Config.from_model_on_disk(ModelOnDisk(folder), dict(OVERRIDES))
 
 
+@pytest.mark.parametrize("escape", ["relative", "absolute"])
+def test_a_shard_index_naming_a_file_outside_the_folder_is_refused(tmp_path: Path, escape: str) -> None:
+    """The file outside holds exactly the assigned tensors, so only the name can refuse it."""
+    folder = write_pipeline(tmp_path / "model")
+    weight_map = shard_pipeline(folder)
+    transformer = folder / "transformer"
+    outside = tmp_path / "outside.safetensors"
+    (transformer / "part-2.safetensors").rename(outside)
+    name = "../../outside.safetensors" if escape == "relative" else str(outside)
+    (transformer / "diffusion_pytorch_model.safetensors.index.json").write_text(
+        json.dumps(
+            {
+                "metadata": {},
+                "weight_map": {k: (name if v == "part-2.safetensors" else v) for k, v in weight_map.items()},
+            }
+        )
+    )
+
+    result = identify(folder, allow_unknown=True)
+    assert result.config is None
+    assert [("not a relative path inside the model folder" in str(e)) for e in result.invalid_matches] == [True]
+
+
 @pytest.mark.parametrize("name", ["part-2.bin", "part-2.SAFETENSORS"])
 def test_a_shard_diffusers_would_not_read_as_safetensors_is_refused(tmp_path: Path, name: str) -> None:
     """diffusers picks safetensors by the exact, case-sensitive extension and `torch.load`s anything else."""
