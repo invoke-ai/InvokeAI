@@ -38,6 +38,7 @@ from invokeai.backend.model_manager.load.model_loaders.generic_diffusers import 
 from invokeai.backend.model_manager.load.model_util import TokenizerSizing
 from invokeai.backend.model_manager.model_on_disk import (
     read_safetensors_header,
+    read_shard_index_weight_map,
     safetensors_meta_state_dict,
     safetensors_payload_bytes,
 )
@@ -921,8 +922,7 @@ class WanT5EncoderLoader(_WanT5EncoderLoaderBase):
         if source is None:
             return None
         if source.name.endswith(".index.json"):
-            index = json.loads(source.read_text(encoding="utf-8"))
-            files = [folder / name for name in sorted(set(index["weight_map"].values()))]
+            files = [folder / name for name in sorted(set(read_shard_index_weight_map(source).values()))]
         else:
             files = [source]
         # Transformers opens every shard as safetensors when the first is safe;
