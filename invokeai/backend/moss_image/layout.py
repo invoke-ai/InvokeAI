@@ -60,7 +60,7 @@ _CANVASES = ("single", "multi_panel", "collage")
 _SUMMARY_FIELDS = ("caption", "meta", "canvas", "palette")
 _ITEM_FIELDS = ("label", "caption", "bbox", "text", "tags", "palette")
 # LLMs like to wrap JSON in a Markdown code fence, optionally naming the language.
-_CODE_FENCE = re.compile(r"\A```[A-Za-z0-9_+-]*[ \t]*\r?\n(.*?)\r?\n?```\Z", re.DOTALL)
+CODE_FENCE = re.compile(r"\A```[A-Za-z0-9_+-]*[ \t]*\r?\n(.*?)\r?\n?```\Z", re.DOTALL)
 
 # Four pixel edges [x1, y1, x2, y2] from the top-left of the image. Strict floats take JSON ints and floats but,
 # like the reference's `type(v) in (int, float)` check, reject booleans and numeric strings.
@@ -183,7 +183,7 @@ def _centered_box(x1: float, y1: float, x2: float, y2: float, width: int, height
 def _parse_layout_draft(prompt: str) -> dict[str, Any] | None:
     """The prompt as an absolute-pixel layout draft, or None when it is something else."""
     source = prompt.strip()
-    fenced = _CODE_FENCE.match(source)
+    fenced = CODE_FENCE.match(source)
     if fenced is not None:
         source = fenced.group(1)
     try:

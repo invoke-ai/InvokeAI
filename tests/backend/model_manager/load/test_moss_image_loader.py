@@ -24,6 +24,7 @@ from invokeai.backend.model_manager.configs.main import (
     Main_GGUF_MossImage_Config,
     MainModelDefaultSettings,
 )
+from invokeai.backend.model_manager.configs.textual_inversion import TI_File_MossImage_Config
 from invokeai.backend.model_manager.configs.vae import VAE_Checkpoint_Flux2_Config
 from invokeai.backend.model_manager.load import load_default
 from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.torch_module_autocast import (
@@ -34,11 +35,14 @@ from invokeai.backend.model_manager.load.model_loaders.moss_image import (
     MOSS_IMAGE_FP8_SKIP_PATTERNS,
     MossImageCheckpointModel,
     MossImageDiffusersModel,
+    MossImageEngramTableLoader,
     MossImageGGUFModel,
     moss_image_component_shards,
     moss_image_transformer_config,
 )
+from invokeai.backend.model_manager.load.model_util import calc_model_size_by_data
 from invokeai.backend.model_manager.taxonomy import SubModelType
+from invokeai.backend.moss_image.engrams import ArtistEngramTable
 from invokeai.backend.moss_image.pipeline_moss_image import MOSSImageTransformer
 from invokeai.backend.quantization.gguf.ggml_tensor import GGMLTensor
 from invokeai.backend.quantization.int8_convrot import Int8ConvrotLinear
@@ -55,6 +59,7 @@ from tests.backend.model_manager.load.moss_image_fixtures import (
 )
 from tests.backend.model_manager.load.state_dicts.moss_image_dit_keys import state_dict_keys as moss_dit_keys
 from tests.backend.model_manager.load.state_dicts.moss_image_vae_keys import state_dict_keys as moss_vae_keys
+from tests.backend.moss_image.engram_fixtures import ARTISTS, DIM, engram_rows, vocab_json, write_engram_file
 from tests.fixtures.loader_seams import admission_cache, assert_fp8_storage_declined
 from tests.fixtures.quantized_payloads import comfy_quant_marker
 from tests.fixtures.safetensors_files import (
@@ -586,6 +591,113 @@ class TestFusedAndInt8Checkpoints:
         # Same keys, dtypes and values as the plain load, and the skip line once, for the load that asked.
         assert_fp8_storage_declined(model, plain, [record.getMessage() for record in caplog.records], "moss")
         assert torch.equal(forward(model), forward(plain))
+
+
+class TestMossTardEngrams:
+    """MOSS-TARD's checkpoints are the Comfy-Org layouts plus `moss_engrams.weight`, which no transformer key fits."""
+
+    @staticmethod
+    def _config(path: Path, *, has_artist_engrams: bool = True) -> Main_Checkpoint_MossImage_Config:
+        return Main_Checkpoint_MossImage_Config.model_construct(
+            path=str(path), name="moss-tard", has_artist_engrams=has_artist_engrams
+        )
+
+    @staticmethod
+    def _write(path: Path, tensors: dict[str, torch.Tensor]) -> Path:
+        save_file(
+            {**tensors, "moss_engrams.weight": engram_rows()},
+            str(path),
+            metadata={"vocab_json": vocab_json(ARTISTS), "engram.tensor_key": "moss_engrams.weight"},
+        )
+        return path
+
+    def test_a_fused_bf16_checkpoint_with_a_table_loads_the_transformer_and_never_reads_the_table(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        reference = tiny_reference()
+        path = self._write(tmp_path / "MossTard_v1_bf16.safetensors", fuse_qkv(_tiny_state_dict(reference)))
+        reads = record_reads(monkeypatch)
+        loader = _loader(MossImageCheckpointModel, monkeypatch)
+
+        model = loader._load_model(self._config(path), SubModelType.Transformer)
+
+        _assert_loaded(model, reference)
+        torch.testing.assert_close(forward(model), forward(reference))
+        assert "moss_engrams.weight" not in reads.tensors
+        assert "layers.0.proj.qkv.weight" in reads.tensors
+
+    def test_an_int8_convrot_checkpoint_with_a_table_loads_its_transformer(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        stored, meant = int8_convrot_state_dict(tiny_reference())
+        path = self._write(tmp_path / "MossTard_v1_int8_convrot.safetensors", stored)
+        loader = _loader(MossImageCheckpointModel, monkeypatch)
+
+        model = loader._load_model(self._config(path), SubModelType.Transformer)
+
+        assert isinstance(model.layers[1].proj["k"], Int8ConvrotLinear)
+        torch.testing.assert_close(forward(model), forward(with_state_dict(meant)), rtol=1e-4, atol=1e-5)
+
+    def test_the_table_is_skipped_under_the_key_the_metadata_names(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        reference = tiny_reference()
+        path = tmp_path / "MossTard_renamed.safetensors"
+        save_file(
+            {**fuse_qkv(_tiny_state_dict(reference)), "engrams.table": engram_rows()},
+            str(path),
+            metadata={"vocab_json": vocab_json(ARTISTS), "engram.tensor_key": "engrams.table"},
+        )
+        reads = record_reads(monkeypatch)
+        loader = _loader(MossImageCheckpointModel, monkeypatch)
+
+        model = loader._load_model(self._config(path), SubModelType.Transformer)
+
+        _assert_loaded(model, reference)
+        assert "engrams.table" not in reads.tensors
+
+    def test_the_engrams_submodel_is_the_table_and_only_the_table_is_read(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        path = self._write(tmp_path / "MossTard_v1_bf16.safetensors", fuse_qkv(_tiny_state_dict(tiny_reference())))
+        loader = _loader(MossImageCheckpointModel, monkeypatch)
+
+        table = loader._load_model(self._config(path), SubModelType.Engrams)
+
+        assert isinstance(table, ArtistEngramTable)
+        assert table.index.names == ARTISTS
+        assert torch.equal(table.weight, engram_rows())
+        # The cache is told the table's size, not the checkpoint's.
+        assert loader.get_size_fs(self._config(path), path, SubModelType.Engrams) == len(ARTISTS) * 2 * DIM * 2
+        assert calc_model_size_by_data(logging.getLogger(__name__), table) == len(ARTISTS) * 2 * DIM * 2
+
+    def test_a_checkpoint_without_a_table_refuses_the_engrams_submodel(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        path = tmp_path / "moss-image-dit.safetensors"
+        save_file(_tiny_state_dict(tiny_reference()), str(path))
+        loader = _loader(MossImageCheckpointModel, monkeypatch)
+
+        with pytest.raises(ValueError, match="carries no artist engram table"):
+            loader._load_model(self._config(path, has_artist_engrams=False), SubModelType.Engrams)
+
+    def test_the_other_submodels_stay_refused(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        loader = _loader(MossImageCheckpointModel, monkeypatch)
+
+        with pytest.raises(ValueError, match="holds only the transformer"):
+            loader._load_model(self._config(Path("moss.safetensors")), SubModelType.TextEncoder)
+
+    def test_a_standalone_table_loads_as_the_same_table_type(self, tmp_path: Path) -> None:
+        path = write_engram_file(tmp_path / "MossTard_v1_engrams_only_bf16.safetensors")
+        loader = object.__new__(MossImageEngramTableLoader)
+        config = TI_File_MossImage_Config.model_construct(path=str(path), name="engrams")
+
+        table = loader._load_model(config)
+
+        assert isinstance(table, ArtistEngramTable)
+        assert torch.equal(table.weight, engram_rows())
+        with pytest.raises(ValueError, match="no submodels"):
+            loader._load_model(config, SubModelType.Transformer)
 
 
 class TestTorchaoFp8Checkpoint:

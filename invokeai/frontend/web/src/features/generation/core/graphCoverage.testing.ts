@@ -79,6 +79,11 @@ const SHAPE_OVERRIDES: Partial<Record<SupportedGenerateBase, readonly ModelShape
     { label: 'diffusers-standalone-encoder', overrides: { format: 'diffusers' } },
     { label: 'single-file', overrides: { format: 'checkpoint' } },
   ],
+  // A MOSS-TARD checkpoint carries its artist engrams, so the strength applies without a standalone table.
+  'moss-image': [
+    ...DEFAULT_SHAPES,
+    { label: 'tard-checkpoint', overrides: { format: 'checkpoint', has_artist_engrams: true } },
+  ],
   flux3: [
     { label: 'klein-diffusers', overrides: { format: 'diffusers', variant: 'flux3_klein' } },
     { label: 'klein-standalone', overrides: { format: 'gguf_quantized', variant: 'flux3_klein' } },
@@ -296,6 +301,11 @@ export const tunedSettingsFor = (base: SupportedGenerateBase, shape: ModelShape)
       hiDiffusionEnabled: base === 'sd-1' || base === 'sdxl',
       hiDiffusionT1Ratio: 0,
       hiDiffusionT2Ratio: 0,
+      mossImageEngramModel:
+        base === 'moss-image'
+          ? ({ base, key: 'moss-image-engram-table', name: 'MOSS-TARD engrams', type: 'embedding' } as const)
+          : settings.mossImageEngramModel,
+      mossImageEngramStrength: 1.5,
       fluxDypeExponent: 1,
       fluxDypePreset: 'manual' as const,
       fluxDypeScale: 3,
@@ -380,6 +390,7 @@ const withRecallTuning = (
           },
         ]
       : [],
+    mossImageEngramStrength: 1.5,
     mossImageUncondSkipLayers: [10, 22],
     negativePrompt: 'a recall-tuned negative prompt',
     pidSteps: 6,

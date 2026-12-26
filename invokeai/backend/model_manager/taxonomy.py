@@ -150,6 +150,8 @@ class SubModelType(str, Enum):
     AudioVAE = "audio_vae"
     Vocoder = "vocoder"
     Connectors = "connectors"
+    # MOSS-TARD's artist engram table, which its single-file checkpoints carry beside the transformer.
+    Engrams = "engrams"
     LatentUpsampler = "latent_upsampler"
     TemporalLatentUpsampler = "temporal_latent_upsampler"
     Scheduler = "scheduler"

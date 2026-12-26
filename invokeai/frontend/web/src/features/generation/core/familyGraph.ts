@@ -66,6 +66,8 @@ export type FamilyPipelineSettings = Pick<
   | 'componentSourceModel'
   | 'loras'
   | 'mistralEncoderModel'
+  | 'mossImageEngramModel'
+  | 'mossImageEngramStrength'
   | 'qwen35EncoderModel'
   | 'qwen3EncoderModel'
   | 'qwen3VLEncoderModel'

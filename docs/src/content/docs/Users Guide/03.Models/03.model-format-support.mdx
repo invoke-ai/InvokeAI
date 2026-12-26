@@ -53,6 +53,7 @@ reader's error; if the file is incomplete or corrupt, download it again.
 | [MiniMax H3](/users-guide/video-generation/minimax-h3/) | ✓ | ✓ | L | ✓ | L | L | ✗ | R | ✗ | ✗ |
 | [MiniMax-H3-Image](/users-guide/models/local-models/minimax-h3-image/) | ✓ | pruned ✓ | R | ✓ | R | R | R | R | ✗ | ✗ |
 
+- **MOSS-TARD** (`lylogummy/MOSS-TARD-v1`, a MOSS-Image finetune) single files, dense and int8, load and use the artist engram table they carry. The standalone table `MossTard_v1_engrams_only_bf16.safetensors` is a MOSS-Image embedding (see [MOSS-Image](/users-guide/models/local-models/moss-image/#moss-tard-artist-engrams)).
 - **int8** means ComfyUI's `int8_convrot` (`int8_tensorwise`) builds; on NVIDIA GPUs, [int8 Compute](/configuration/optimization/int8-compute/)
   runs them on the int8 tensor cores. **int4** means their packed 4-bit counterparts, `convrot_w4a4` and
   `int4_tensorwise`, which most builds mix with int8 layers. **nvfp4** and **fp8 scaled** mean ComfyUI's checkpoint
@@ -284,7 +285,7 @@ starter models do, needs no name. TAEF2, TAEQI2.1 and TAEW2.2 are recognized by 
 | ERNIE-Image | ✓ (ai-toolkit/ComfyUI, diffusers/PEFT; LoKR and LoHA too, DoRA is refused) | ✗ | |
 | SD 3 / 3.5 | ✓ (diffusers, PEFT, SimpleTuner LyCORIS, kohya; CLIP-L/G too; DoRA is refused; on Diffusers, native safetensors and GGUF mains) | ✗ | |
 | Ideogram 4 | ✓ (ai-toolkit/ComfyUI, kohya and diffusers files and Diffusers folders, LoKR too; DoRA is refused, LoHA is not recognized) | ✗ | |
-| MOSS-Image | ✓ (diffusers/PEFT, ComfyUI/ai-toolkit and kohya files and Diffusers folders; LyCORIS LoKr and LoHa and DoRA too, as noted on the family page) | ✗ | |
+| MOSS-Image | ✓ (diffusers/PEFT, ComfyUI/ai-toolkit and kohya files and Diffusers folders; LyCORIS LoKr and LoHa and DoRA too, as noted on the family page) | ✗ | artist engram tables (embedding, with MOSS-TARD) |
 | CogView4 | ✗ | ✗ | |
 
 For supported Diffusers LoRA folders, InvokeAI uses `pytorch_lora_weights.safetensors` for both identification

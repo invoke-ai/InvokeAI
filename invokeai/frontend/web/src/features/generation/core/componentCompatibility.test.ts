@@ -8,6 +8,8 @@ import {
   getCompatibleSelectedComponentKey,
   isAnimaQwen35Encoder,
   isAnimaQwen3Encoder,
+  getMossImageEngramTable,
+  isMossImageEngramTable,
   isMossImageQwen35Encoder,
   isErnieImageMistralEncoder,
   isBundledFlux2Main,
@@ -309,5 +311,28 @@ describe('encoder predicates over roles', () => {
     expect(anyKlein(textLlm('qwen3_encoder', 'qwen3_4b'))).toBe(true);
     expect(anyKlein(textLlm('qwen3_encoder', 'qwen3_06b'))).toBe(false);
     expect(anyKlein(candidate({ type: 'text_llm' }))).toBe(false);
+  });
+});
+
+describe('MOSS-Image artist engram tables', () => {
+  const table = candidate({ base: 'moss-image', type: 'embedding' });
+  const tard = candidate({ base: 'moss-image', has_artist_engrams: true, type: 'main' });
+  const plain = candidate({ base: 'moss-image', has_artist_engrams: false, type: 'main' });
+
+  it('accepts only a MOSS-Image embedding', () => {
+    expect(isMossImageEngramTable(table)).toBe(true);
+    expect(isMossImageEngramTable(candidate({ base: 'sdxl', type: 'embedding' }))).toBe(false);
+    expect(isMossImageEngramTable(candidate({ base: 'moss-image', type: 'lora' }))).toBe(false);
+  });
+
+  it('applies a standalone table over the embedded one, and the embedded one only for a MOSS-TARD main', () => {
+    expect(getMossImageEngramTable(tard, table)).toBe('standalone');
+    expect(getMossImageEngramTable(plain, table)).toBe('standalone');
+    expect(getMossImageEngramTable(tard, null)).toBe('embedded');
+    expect(getMossImageEngramTable(plain, null)).toBeNull();
+    expect(getMossImageEngramTable(tard, candidate({ base: 'sdxl', type: 'embedding' }))).toBe('embedded');
+    expect(
+      getMossImageEngramTable(candidate({ base: 'flux2', has_artist_engrams: true, type: 'main' }), null)
+    ).toBeNull();
   });
 });

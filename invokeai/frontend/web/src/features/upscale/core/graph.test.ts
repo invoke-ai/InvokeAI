@@ -784,6 +784,33 @@ describe('compileUpscaleGraph for MOSS-Image', () => {
     expect(hasEdge(edges, 'model_loader', 'vae', 'denoise_latents', 'vae')).toBe(true);
   });
 
+  // The GGUF case's encoder and VAE stand in for a checkpoint's; `has_artist_engrams` is what the loader branches on.
+  const compileGgufMain = (overrides: { has_artist_engrams?: true }) => {
+    const testCase = CASES.find((candidate) => candidate.label === 'moss-image')!;
+
+    return compileUpscaleGraph(
+      valuesForCase({ ...testCase, main: { ...testCase.main, ...overrides } }).values,
+      'gallery',
+      { useCpuNoise: true }
+    ).backendGraph;
+  };
+
+  it("applies a MOSS-TARD checkpoint's own artist engrams at strength 1, with no standalone table", () => {
+    const { edges, nodes } = compileGgufMain({ has_artist_engrams: true });
+
+    expect(nodes.model_loader).toMatchObject({ engram_strength: 1 });
+    expect(nodes.model_loader).not.toHaveProperty('engram_model');
+    expect(hasEdge(edges, 'model_loader', 'engrams', 'pos_cond', 'engrams')).toBe(true);
+    expect(hasEdge(edges, 'model_loader', 'engrams', 'neg_cond', 'engrams')).toBe(true);
+  });
+
+  it('gives MOSS-Image Base no engrams', () => {
+    const { edges, nodes } = compileGgufMain({});
+
+    expect(nodes.model_loader).not.toHaveProperty('engram_strength');
+    expect(edges.some((edge) => edge.destination.field === 'engrams')).toBe(false);
+  });
+
   it('takes the transformer straight from the model loader without LoRAs', () => {
     const { edges, nodes } = compileUpscaleGraph({ ...createMossImageValues(), loras: [] }, 'gallery', {
       useCpuNoise: true,

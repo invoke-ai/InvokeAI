@@ -12,6 +12,7 @@ import type { TFunction } from 'i18next';
 
 import {
   clampAnimaInpaintAdapterWeight,
+  clampMossImageEngramStrength,
   clampDimension,
   fitDimensions,
   clampPidSteps,
@@ -154,6 +155,7 @@ type RecalledField =
   | 'refiner'
   | 'krea2SeedVariance'
   | 'mossImageSkipLayers'
+  | 'mossImageEngramStrength'
   | 'modelTuning'
   | 'animaInpaintAdapterWeight';
 
@@ -613,6 +615,16 @@ const getMetadataMossImageSkipLayers = (
   return layers !== null && isValidMossImageSkipLayers(layers) ? { mossImageUncondSkipLayers: layers } : {};
 };
 
+/** Recorded only while a table applied; an out-of-range strength is clamped like the node's own range. */
+const getMetadataMossImageEngramStrength = (
+  metadata: unknown,
+  model: GenerateModelConfig | undefined
+): Partial<GenerateWidgetValues> => {
+  const strength = model?.base === 'moss-image' ? getNumber(metadata, 'moss_image_engram_strength') : null;
+
+  return strength === null ? {} : { mossImageEngramStrength: clampMossImageEngramStrength(strength) };
+};
+
 const hasMossImageSkipLayers = (metadata: unknown, model: GenerateModelConfig | undefined): boolean =>
   Object.keys(getMetadataMossImageSkipLayers(metadata, model)).length > 0;
 
@@ -1007,11 +1019,13 @@ const RECALLED_COMPONENTS: readonly RecalledComponent[] = DEFAULT_COMPONENT_SLOT
  * naming the model but not them used none, so a panel pick would change the rerun. FLUX.2 is left to the model
  * transition, which drops a stored source wherever its graph would read none; dev records before 7.0 never named
  * `mistral_source`, so its absence proves nothing there. The Vision Tower is sent only beside a GGUF encoder that
- * takes one, so a record without it ran without.
+ * takes one, so a record without it ran without. MOSS-Image names a standalone engram table; one that is left out ran
+ * on the main's embedded table, or none.
  */
 const SETTINGS_RECORDED_WHEN_LOADED: Partial<Record<string, readonly RecalledComponentSetting[]>> = {
   'krea-2': ['qwen3VLVisionTowerModel'],
   'minimax-h3-image': ['componentSourceModel'],
+  'moss-image': ['mossImageEngramModel'],
   'qwen-image': ['componentSourceModel'],
   'qwen-image-2-1': ['qwen3VLVisionTowerModel'],
   wan: ['componentSourceModel', 'wanLowNoiseModel'],
@@ -1561,6 +1575,7 @@ export const getImageRecallCapabilities = ({
   const hasProviderOptions = hasExternalProvider(metadata, clipSkipModel);
   const hasRebalance = hasKrea2Rebalance(metadata, clipSkipModel) || hasKrea2SeedVariance(metadata, clipSkipModel);
   const hasSkipLayers = hasMossImageSkipLayers(metadata, clipSkipModel);
+  const hasEngramStrength = Object.keys(getMetadataMossImageEngramStrength(metadata, clipSkipModel)).length > 0;
   const hasTuning = hasModelTuning(metadata, clipSkipModel);
   const hasRefiner =
     Object.keys(getRefinerRecall(metadata, clipSkipModel, models, supportedMetadataModel).patch).length > 0;
@@ -1586,6 +1601,7 @@ export const getImageRecallCapabilities = ({
     hasProviderOptions ||
     hasRefiner ||
     hasSkipLayers ||
+    hasEngramStrength ||
     hasTuning ||
     hasSwitchSettings ||
     hasCanvasRecall(metadata);
@@ -1605,6 +1621,7 @@ export const getImageRecallCapabilities = ({
     hasProviderOptions ||
     hasRefiner ||
     hasSkipLayers ||
+    hasEngramStrength ||
     hasTuning ||
     hasSwitchSettings ||
     hasCanvasRecall(metadata);
@@ -1798,6 +1815,13 @@ export const buildImageRecallSettings = ({
     if (Object.keys(skipLayersPatch).length > 0) {
       values = { ...values, ...skipLayersPatch };
       fields.push('mossImageSkipLayers');
+    }
+
+    const engramStrengthPatch = getMetadataMossImageEngramStrength(metadata, values.model);
+
+    if (Object.keys(engramStrengthPatch).length > 0) {
+      values = { ...values, ...engramStrengthPatch };
+      fields.push('mossImageEngramStrength');
     }
 
     const tuningPatch = getMetadataModelTuning(metadata, values.model);

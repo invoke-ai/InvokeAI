@@ -1678,6 +1678,61 @@ describe('MOSS-Image graphs', () => {
     expect(getEdge(graph, 'denoise_latents', 'vae')?.source).toEqual({ field: 'vae', node_id: 'model_loader' });
     expect(getNodeByType(graph, 'core_metadata')?.generation_mode).toBe('moss_image_txt2img');
   });
+
+  describe('artist engrams', () => {
+    const mossTard: MainModelConfig = {
+      ...mossDiffusers,
+      has_artist_engrams: true,
+      key: 'moss-tard',
+      name: 'MOSS-TARD',
+    };
+    const table: ComponentModelConfig = {
+      base: 'moss-image',
+      format: 'embedding_file',
+      key: 'moss-engrams',
+      name: 'MossTard engrams',
+      type: 'embedding',
+    };
+    const engramEdges = (graph: ReturnType<typeof compile>) =>
+      graph.edges.filter((edge) => edge.destination.field === 'engrams');
+
+    it('adds nothing without a table', () => {
+      const graph = compile(mossDiffusers, { cfgScale: 3, mossImageEngramStrength: 1.5 });
+
+      expect(graph.nodes.model_loader).not.toHaveProperty('engram_strength');
+      expect(engramEdges(graph)).toEqual([]);
+      expect(getNodeByType(graph, 'core_metadata')).not.toHaveProperty('moss_image_engram_strength');
+    });
+
+    it('takes the embedded table of a MOSS-TARD checkpoint into both encoders at the chosen strength', () => {
+      const graph = compile(mossTard, { cfgScale: 3, mossImageEngramStrength: 1.5 });
+
+      expect(graph.nodes.model_loader).toMatchObject({ engram_strength: 1.5 });
+      expect(graph.nodes.model_loader).not.toHaveProperty('engram_model');
+      expect(engramEdges(graph).map((edge) => [edge.source, edge.destination.node_id])).toEqual([
+        [{ field: 'engrams', node_id: 'model_loader' }, 'pos_cond'],
+        [{ field: 'engrams', node_id: 'model_loader' }, 'neg_cond'],
+      ]);
+      expect(getNodeByType(graph, 'core_metadata')).toMatchObject({ moss_image_engram_strength: 1.5 });
+      expect(getNodeByType(graph, 'core_metadata')).not.toHaveProperty('moss_image_engram_model');
+    });
+
+    it('lets a standalone table replace the embedded one and records it', () => {
+      const graph = compile(mossTard, { mossImageEngramModel: table, mossImageEngramStrength: 0.5 });
+
+      expect(graph.nodes.model_loader).toMatchObject({ engram_model: table, engram_strength: 0.5 });
+      expect(getNodeByType(graph, 'core_metadata')).toMatchObject({
+        moss_image_engram_model: table,
+        moss_image_engram_strength: 0.5,
+      });
+    });
+
+    it('connects only the positive encoder when CFG runs no negative branch', () => {
+      const graph = compile(mossDiffusers, { cfgScale: 1, mossImageEngramModel: table });
+
+      expect(engramEdges(graph).map((edge) => edge.destination.node_id)).toEqual(['pos_cond']);
+    });
+  });
 });
 
 describe('PiD decode', () => {

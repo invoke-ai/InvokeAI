@@ -53,6 +53,7 @@ Fehler des Lesers abgelehnt; ist die Datei unvollständig oder beschädigt, lade
 | [MiniMax H3](/users-guide/video-generation/minimax-h3/) | ✓ | ✓ | L | ✓ | L | L | ✗ | R | ✗ | ✗ |
 | [MiniMax-H3-Image](/users-guide/models/local-models/minimax-h3-image/) | ✓ | pruned ✓ | R | ✓ | R | R | R | R | ✗ | ✗ |
 
+- **MOSS-TARD**-Einzeldateien (`lylogummy/MOSS-TARD-v1`, ein MOSS-Image-Finetune), dicht und int8, werden geladen und nutzen die Künstler-Engram-Tabelle, die sie enthalten. Die eigenständige Tabelle `MossTard_v1_engrams_only_bf16.safetensors` ist ein MOSS-Image-Embedding (siehe [MOSS-Image](/users-guide/models/local-models/moss-image/#moss-tard-artist-engrams)).
 - **int8** bezeichnet die `int8_convrot`-Builds (`int8_tensorwise`) von ComfyUI; auf NVIDIA-GPUs führt [int8 Compute](/configuration/optimization/int8-compute/)
   sie auf den int8-Tensor-Cores aus. **int4** bezeichnet deren gepackte 4-Bit-Gegenstücke, `convrot_w4a4` und
   `int4_tensorwise`, die die meisten Builds mit int8-Schichten mischen. **nvfp4** und **fp8 scaled** bezeichnen die Checkpoint-Layouts
@@ -264,7 +265,7 @@ Starter-Modelle tun, braucht keinen Namen. TAEF2, TAEQI2.1 und TAEW2.2 werden al
 | ERNIE-Image | ✓ (ai-toolkit/ComfyUI, diffusers/PEFT; auch LoKR und LoHA, DoRA wird abgelehnt) | ✗ | |
 | SD 3 / 3.5 | ✓ (diffusers, PEFT, SimpleTuner LyCORIS, kohya; auch CLIP-L/G; DoRA wird abgelehnt; auf Hauptmodellen in Diffusers, nativen safetensors und GGUF) | ✗ | |
 | Ideogram 4 | ✓ (Dateien von ai-toolkit/ComfyUI, kohya und diffusers sowie Diffusers-Ordner, auch LoKR; DoRA wird abgelehnt, LoHA wird nicht erkannt) | ✗ | |
-| MOSS-Image | ✓ (Dateien von diffusers/PEFT, ComfyUI/ai-toolkit und kohya sowie Diffusers-Ordner; auch LyCORIS LoKr und LoHa sowie DoRA, wie auf der Familienseite vermerkt) | ✗ | |
+| MOSS-Image | ✓ (Dateien von diffusers/PEFT, ComfyUI/ai-toolkit und kohya sowie Diffusers-Ordner; auch LyCORIS LoKr und LoHa sowie DoRA, wie auf der Familienseite vermerkt) | ✗ | Künstler-Engram-Tabellen (Embedding, mit MOSS-TARD) |
 | CogView4 | ✗ | ✗ | |
 
 FLUX.1 und FLUX.2 akzeptieren außerdem ComfyUI/OneTrainer-PEFT-LoRAs, deren Modulnamen mit `diffusion_model.` beginnen.

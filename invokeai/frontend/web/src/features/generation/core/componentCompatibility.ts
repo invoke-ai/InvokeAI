@@ -13,6 +13,8 @@ export type GenerateComponentCandidate = {
   /** Anima ControlNet-LLLite only: 3 = control image, 4 = inpainting; null for installs that predate the field. */
   cond_in_channels?: number | null;
   format?: string;
+  /** MOSS-Image single-file mains only: the file carries a MOSS-TARD artist engram table. */
+  has_artist_engrams?: unknown;
   key?: string;
   /** VAE latent width. Only `wan` ships more than one, and its two are different decoders. */
   latent_channels?: number | null;
@@ -147,6 +149,21 @@ export const isAnimaQwen35Encoder: GenerateComponentFilter = (model) =>
 /** MOSS-Image conditions on the Qwen3.5 9B; the 4B's hidden size does not fit its text embedder. */
 export const isMossImageQwen35Encoder: GenerateComponentFilter = (model) =>
   servesAsVariant(model, 'qwen3_5_encoder', 'qwen3_5_9b');
+
+/** A MOSS-TARD artist engram table. It shares the `embedding` type but is no prompt `<name>` embedding. */
+export const isMossImageEngramTable: GenerateComponentFilter = (model) =>
+  model.type === 'embedding' && model.base === 'moss-image';
+
+/** Where the artist engrams of a MOSS-Image generation come from: a standalone pick, else the table the main embeds. */
+export const getMossImageEngramTable = (
+  model: GenerateComponentCandidate,
+  standalone: GenerateComponentCandidate | null
+): 'embedded' | 'standalone' | null =>
+  standalone && isMossImageEngramTable(standalone)
+    ? 'standalone'
+    : model.base === 'moss-image' && model.has_artist_engrams === true
+      ? 'embedded'
+      : null;
 
 /** Z-Image's caption embedder is 2560 wide, the Qwen3 4B hidden size; the 8B encoder's 4096 cannot feed it. */
 export const isZImageQwen3Encoder: GenerateComponentFilter = (model) =>

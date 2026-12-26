@@ -177,6 +177,20 @@ class Qwen35EncoderField(BaseModel):
     text_encoder: ModelIdentifierField = Field(description="Info to load text_encoder submodel")
 
 
+class MossImageEngramsField(BaseModel):
+    """MOSS-TARD artist engrams for the MOSS-Image prompt node: the table, embedded or standalone, and its strength."""
+
+    engrams: ModelIdentifierField = Field(
+        description="The engram table: a MOSS-TARD checkpoint's engrams submodel, or a standalone engram table"
+    )
+    strength: float = Field(
+        default=1.0,
+        ge=0.0,
+        le=2.5,
+        description="Scales every artist's prompt weight; 0 applies no engrams",
+    )
+
+
 class WanT5EncoderField(BaseModel):
     """Field for the UMT5-XXL text encoder used by Wan 2.2 models."""
 

@@ -1,14 +1,17 @@
 from contextlib import ExitStack
+from typing import Optional
 
 import torch
 from transformers import PreTrainedTokenizerBase
 
 from invokeai.app.invocations.baseinvocation import BaseInvocation, Classification, invocation
 from invokeai.app.invocations.fields import FieldDescriptions, Input, InputField, UIComponent
-from invokeai.app.invocations.model import Qwen35EncoderField
+from invokeai.app.invocations.model import MossImageEngramsField, Qwen35EncoderField
 from invokeai.app.invocations.primitives import MossImageConditioningOutput
 from invokeai.app.services.shared.invocation_context import InvocationContext
 from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelType, Qwen35VariantType
+from invokeai.backend.moss_image.engram_triggers import ResolvedEngram
+from invokeai.backend.moss_image.engrams import ArtistEngramTable, apply_artist_engrams, select_artist_rows
 from invokeai.backend.moss_image.text_encoding import encode_moss_prompt
 from invokeai.backend.quantization.dequantizing_linear import peak_dequant_transient_bytes
 from invokeai.backend.stable_diffusion.diffusion.conditioning_data import (
@@ -23,7 +26,7 @@ from invokeai.backend.util.devices import TorchDevice
     title="Prompt - MOSS-Image",
     tags=["prompt", "conditioning", "moss_image", "moss-image"],
     category="conditioning",
-    version="1.0.0",
+    version="1.1.0",
     classification=Classification.Prototype,
     idle_gpu_offloadable=True,
 )
@@ -32,6 +35,11 @@ class MossImageTextEncoderInvocation(BaseInvocation):
 
     The prompt is the user turn of a chat, read after the encoder's final norm, as the reference pipeline encodes it.
     Natural language, tag sequences and MOSS layout JSON all go in as they are.
+
+    With MOSS-TARD artist engrams connected, the artists the prompt names (`by name`, `@name`, `<artist:name:1.2>`,
+    `(@name:0.8)`, or a bare name from the table) are cut out of it, and their engram vectors lead the encoding with an
+    attention bias that follows each artist's weight and the engram strength. A prompt that names no artist is
+    encoded as it is.
     """
 
     prompt: str = InputField(description="Text prompt to encode.", ui_component=UIComponent.Textarea)
@@ -40,18 +48,52 @@ class MossImageTextEncoderInvocation(BaseInvocation):
         description=FieldDescriptions.qwen3_5_encoder,
         input=Input.Connection,
     )
+    engrams: Optional[MossImageEngramsField] = InputField(
+        default=None,
+        title="Artist Engrams",
+        description="MOSS-TARD artist engrams: the table and the strength to apply it with. "
+        "Without them the prompt is encoded as it is.",
+        input=Input.Connection,
+    )
 
     @torch.no_grad()
     def invoke(self, context: InvocationContext) -> MossImageConditioningOutput:
+        prompt = self.prompt
+        artists: list[ResolvedEngram] = []
+        artist_rows: torch.Tensor | None = None
+        if self.engrams is not None:
+            # In RAM only, and only while the prompt is parsed and the artists' rows copied out: the table never
+            # computes, so it must not stay held through the Qwen3.5-9B load and forward.
+            with context.models.load(self.engrams.engrams).model_in_ram() as table:
+                if not isinstance(table, ArtistEngramTable):
+                    raise TypeError(f"Expected an artist engram table, got {type(table).__name__}.")
+                # The triggers always leave the prompt; at strength 0 they apply nothing.
+                prompt, artists = table.index.tokenize_prompt(self.prompt)
+                if artists and self.engrams.strength > 0.0:
+                    artist_rows = select_artist_rows(table, artists)
+            outcome = "" if self.engrams.strength > 0.0 else ", trigger removed, not applied at strength 0"
+            for artist in artists:
+                context.logger.info(
+                    f"MOSS-TARD engram: {artist.name} (weight {artist.weight:g}, matched {artist.match_kind} "
+                    f"from {artist.raw!r}{outcome})"
+                )
+
         # Detached and on the CPU: this node may run on a borrowed idle GPU, released as soon as it returns.
-        prompt_embeds = self._encode(context).detach().to("cpu")
+        prompt_embeds = self._encode(context, prompt).detach().to("cpu")
+        text_attention_bias = None
+        if artist_rows is not None and self.engrams is not None:
+            prompt_embeds, text_attention_bias = apply_artist_engrams(
+                prompt_embeds, artist_rows, artists, self.engrams.strength
+            )
         conditioning_data = ConditioningFieldData(
-            conditionings=[MossImageConditioningInfo(prompt_embeds=prompt_embeds)]
+            conditionings=[
+                MossImageConditioningInfo(prompt_embeds=prompt_embeds, text_attention_bias=text_attention_bias)
+            ]
         )
         conditioning_name = context.conditioning.save(conditioning_data)
         return MossImageConditioningOutput.build(conditioning_name)
 
-    def _encode(self, context: InvocationContext) -> torch.Tensor:
+    def _encode(self, context: InvocationContext, prompt: str) -> torch.Tensor:
         # Imported here: transformers' qwen3_5 modeling module costs ~0.25 s, which every app start would otherwise
         # pay through this node module.
         from invokeai.backend.qwen3_5.qwen3_5_encoder import Qwen35Encoder
@@ -74,7 +116,7 @@ class MossImageTextEncoderInvocation(BaseInvocation):
             if not isinstance(encoder, Qwen35Encoder):
                 raise TypeError(f"Expected a Qwen3.5 encoder, got {type(encoder).__name__}.")
             # The compute device, not where the weights sit: partial loading may have left them all in RAM.
-            return encode_moss_prompt(self.prompt, tokenizer, encoder, device=encoder_info.compute_device)
+            return encode_moss_prompt(prompt, tokenizer, encoder, device=encoder_info.compute_device)
 
     def _raise_unless_qwen3_5_9b(self, context: InvocationContext) -> None:
         """Refuse any encoder but the 9B, from its record, before its weights are loaded.

@@ -365,6 +365,13 @@ export const DEFAULT_MOSS_IMAGE_UNCOND_SKIP_LAYERS: readonly number[] = [22];
 /** MOSS-Image has 42 transformer blocks. The node checks the list against the loaded model's count again. */
 export const MAX_MOSS_IMAGE_SKIP_LAYER = 41;
 
+/** `moss_image_model_loader.engram_strength`: 1 applies each artist at its prompt weight; above about 1 overdrives. */
+export const DEFAULT_MOSS_IMAGE_ENGRAM_STRENGTH = 1;
+export const MAX_MOSS_IMAGE_ENGRAM_STRENGTH = 2.5;
+
+export const clampMossImageEngramStrength = (strength: number): number =>
+  Math.min(Math.max(strength, 0), MAX_MOSS_IMAGE_ENGRAM_STRENGTH);
+
 const toUniqueAscending = (values: readonly number[]): number[] =>
   [...new Set(values)].sort((left, right) => left - right);
 
@@ -1183,6 +1190,11 @@ export const normalizeGenerateSettings = (values: unknown): GenerateSettings | n
     mossImageUncondSkipLayers: normalizeMossImageSkipLayers(values.mossImageUncondSkipLayers) ?? [
       ...DEFAULT_MOSS_IMAGE_UNCOND_SKIP_LAYERS,
     ],
+    mossImageEngramStrength: clampMossImageEngramStrength(
+      hasFiniteNumber(values, 'mossImageEngramStrength')
+        ? (values.mossImageEngramStrength as number)
+        : DEFAULT_MOSS_IMAGE_ENGRAM_STRENGTH
+    ),
     pidMode: isPidMode(values.pidMode) ? values.pidMode : 'off',
     pidSteps: clampPidSteps(hasFiniteNumber(values, 'pidSteps') ? (values.pidSteps as number) : DEFAULT_PID_STEPS),
     externalImageSize:

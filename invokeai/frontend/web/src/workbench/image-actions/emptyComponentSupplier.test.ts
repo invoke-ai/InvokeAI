@@ -89,6 +89,7 @@ const UNATTRIBUTED: Readonly<Partial<Record<GenerateComponentValueKey, string>>>
   flux3PromptUpsamplerModel: 'empty means no upsampler',
   gemma2EncoderModel: 'a PiD component: empty while PiD is off, no main model holds it',
   pidDecoderModel: 'a PiD component: empty while PiD is off, no main model holds it',
+  mossImageEngramModel: 'empty means the table a MOSS-TARD checkpoint embeds, or none',
   qwen3VLVisionTowerModel: 'empty means no vision tower; a bundled encoder reads references itself',
   wanLowNoiseModel:
     'a Diffusers A14B main supplies its own second expert (Transformer2), a single-file or TI2V-5B main has none: ' +

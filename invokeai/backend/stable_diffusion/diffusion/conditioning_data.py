@@ -363,10 +363,17 @@ class MossImageConditioningInfo:
     """MOSS-Image text conditioning: Qwen3.5-9B's last hidden state, after its final norm, for one unpadded prompt."""
 
     prompt_embeds: torch.Tensor
-    """Shape: (seq_len, 4096)."""
+    """Shape: (seq_len, 4096). With MOSS-TARD artist engrams, their vectors lead the sequence."""
+
+    text_attention_bias: torch.Tensor | None = None
+    """Shape: (seq_len,), float32. An additive attention-logit bias on each text token as a key, in the text refiner
+    and the joint blocks; None when every token's bias would be 0. Set by MOSS-TARD artist engrams."""
 
     def to(self, device: torch.device | None = None, dtype: torch.dtype | None = None):
         self.prompt_embeds = self.prompt_embeds.to(device=device, dtype=dtype)
+        if self.text_attention_bias is not None:
+            # Stays float32: the bias is cast to the attention's dtype only where it is added.
+            self.text_attention_bias = self.text_attention_bias.to(device=device)
         return self
 
 

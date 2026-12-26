@@ -10,12 +10,14 @@ from invokeai.app.invocations.baseinvocation import (
 from invokeai.app.invocations.fields import FieldDescriptions, Input, InputField, OutputField
 from invokeai.app.invocations.model import (
     ModelIdentifierField,
+    MossImageEngramsField,
     Qwen35EncoderField,
     TransformerField,
     VAEField,
 )
 from invokeai.app.services.shared.invocation_context import InvocationContext
 from invokeai.backend.architectures import accepted_vae_bases, accepts_vae
+from invokeai.backend.model_manager.configs.factory import AnyModelConfig
 from invokeai.backend.model_manager.taxonomy import (
     BaseModelType,
     ModelFormat,
@@ -34,6 +36,11 @@ class MossImageModelLoaderOutput(BaseInvocationOutput):
         description=FieldDescriptions.qwen3_5_encoder, title="Qwen3.5 Encoder"
     )
     vae: VAEField = OutputField(description=FieldDescriptions.vae, title="VAE")
+    engrams: Optional[MossImageEngramsField] = OutputField(
+        default=None,
+        description="MOSS-TARD artist engrams for the prompt node; None without an engram table",
+        title="Artist Engrams",
+    )
 
 
 @invocation(
@@ -41,7 +48,7 @@ class MossImageModelLoaderOutput(BaseInvocationOutput):
     title="Main Model - MOSS-Image",
     tags=["model", "moss_image", "moss-image"],
     category="model",
-    version="1.0.0",
+    version="1.1.0",
     classification=Classification.Prototype,
 )
 class MossImageModelLoaderInvocation(BaseInvocation):
@@ -50,6 +57,9 @@ class MossImageModelLoaderInvocation(BaseInvocation):
     The transformer always comes from the main model. The Qwen3.5-9B encoder and the FLUX.2 VAE come from the
     standalone models where selected, and from the MOSS-Image diffusers pipeline otherwise; a single-file transformer
     has neither, so it needs both.
+
+    A MOSS-TARD checkpoint also carries a table of artist engrams, which the prompt node applies for the artists a
+    prompt names. A standalone engram table, where selected, replaces it; with neither the output is empty.
     """
 
     model: ModelIdentifierField = InputField(
@@ -77,6 +87,23 @@ class MossImageModelLoaderInvocation(BaseInvocation):
         input=Input.Direct,
         ui_model_type=ModelType.Qwen35Encoder,
         title="Qwen3.5 Encoder",
+    )
+
+    engram_model: Optional[ModelIdentifierField] = InputField(
+        default=None,
+        description="Standalone MOSS-TARD artist engram table. "
+        "If not provided, the table of a MOSS-TARD checkpoint is used.",
+        input=Input.Direct,
+        ui_model_base=BaseModelType.MossImage,
+        ui_model_type=ModelType.TextualInversion,
+        title="Artist Engrams",
+    )
+    engram_strength: float = InputField(
+        default=1.0,
+        ge=0.0,
+        le=2.5,
+        description="Scales every artist's prompt weight; 0 applies no engrams.",
+        title="Engram Strength",
     )
 
     def invoke(self, context: InvocationContext) -> MossImageModelLoaderOutput:
@@ -135,4 +162,23 @@ class MossImageModelLoaderInvocation(BaseInvocation):
             transformer=TransformerField(transformer=transformer, loras=[]),
             qwen3_5_encoder=Qwen35EncoderField(tokenizer=tokenizer, text_encoder=text_encoder),
             vae=VAEField(vae=vae),
+            engrams=self._engrams(context, main_config),
         )
+
+    def _engrams(self, context: InvocationContext, main_config: AnyModelConfig) -> MossImageEngramsField | None:
+        """The standalone table if one is selected, else the checkpoint's own, else none."""
+        if self.engram_model is not None:
+            engram_config = context.models.get_config(self.engram_model)
+            if (
+                engram_config.type is not ModelType.TextualInversion
+                or engram_config.base is not BaseModelType.MossImage
+            ):
+                raise ValueError(
+                    f"'{engram_config.name}' is not a MOSS-TARD artist engram table. Select one of base "
+                    f"{BaseModelType.MossImage.value}."
+                )
+            return MossImageEngramsField(engrams=self.engram_model, strength=self.engram_strength)
+        if getattr(main_config, "has_artist_engrams", False):
+            engrams = self.model.model_copy(update={"submodel_type": SubModelType.Engrams})
+            return MossImageEngramsField(engrams=engrams, strength=self.engram_strength)
+        return None

@@ -4,6 +4,8 @@ export {
   calculateNewSize,
   clampAnimaInpaintAdapterWeight,
   clampDimension,
+  clampMossImageEngramStrength,
+  DEFAULT_MOSS_IMAGE_ENGRAM_STRENGTH,
   fitDimensions,
   cloneGenerateWidgetValues,
   DEFAULT_LORA_WEIGHT_CONFIG,

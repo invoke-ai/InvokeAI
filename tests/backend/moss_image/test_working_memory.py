@@ -19,6 +19,7 @@ from invokeai.backend.moss_image.working_memory import (
 from invokeai.backend.patches.lora_conversions.moss_image_lora_conversion_utils import (
     lora_model_from_moss_image_state_dict,
 )
+from invokeai.backend.util.attention import SDPA_MATH_BYTES_PER_SCORE_ELEMENT
 from invokeai.backend.working_memory.coefficients import shipped_coefficients
 from invokeai.backend.working_memory.platform import platform_for
 
@@ -65,6 +66,33 @@ def test_the_score_matrix_is_priced_for_the_whole_attended_sequence(monkeypatch:
         "lora_sidecar_bytes": 0,
     }
     assert estimate.reservation_bytes == int(31 * k_token + 12345)
+
+
+def test_an_attention_bias_is_priced_as_a_mask_where_masked_attention_is_not_fused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A synthetic probe: this build fuses plain attention but materializes the score matrix of a masked call.
+    monkeypatch.setattr("invokeai.backend.util.attention._IS_ROCM", False)
+    monkeypatch.setattr(
+        "invokeai.backend.util.attention._torch_sdpa_materializes_score_matrix",
+        lambda device_type, device_index, dtype, head_dim, has_attn_mask: has_attn_mask,
+    )
+
+    def score_matrix_bytes(**kwargs: Any) -> int:
+        return estimate_moss_image_denoise_working_memory(
+            _transformer(),
+            height=96,
+            width=64,
+            text_tokens=7,
+            model_format=ModelFormat.Checkpoint,
+            device=torch.device("cuda"),
+            dtype=torch.bfloat16,
+            **kwargs,
+        ).features["score_matrix_bytes"]
+
+    assert score_matrix_bytes() == 0
+    # 2 heads over 6x4 image tokens and 7 prompt tokens: 31 x 31 scores each.
+    assert score_matrix_bytes(has_attention_mask=True) == 2 * 31 * 31 * SDPA_MATH_BYTES_PER_SCORE_ELEMENT
 
 
 def test_a_quantized_build_adds_its_dequant_and_fp8_cast_transients() -> None:

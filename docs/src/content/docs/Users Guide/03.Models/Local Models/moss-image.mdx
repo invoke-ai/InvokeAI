@@ -304,6 +304,46 @@ Small language models of about 1.5 to 1.7B parameters, such as **Qwen2.5 1.5B In
 models, are not recommended for this system prompt: they write layouts for nearly every request, and their
 drafts are often invalid.
 
+## MOSS-TARD artist engrams
+
+[MOSS-TARD](https://huggingface.co/lylogummy/MOSS-TARD-v1) is a MOSS-Image finetune by lylogummy that knows 5002 artists by their Danbooru names. Each artist is stored as 4 vectors, an *engram*, in the space of the Qwen3.5 9B encoder's output. When a prompt names an artist, InvokeAI puts that artist's engram in front of the prompt's encoding.
+
+Two kinds of files carry the engram table:
+
+- **MOSS-TARD checkpoints** with an embedded table: `MossTard_v1_bf16.safetensors` (dense) and `MossTard_v1_int8_convrot.safetensors` (int8). They install and load like other single-file MOSS-Image transformers, and use their own table automatically.
+- **The standalone table** `MossTard_v1_engrams_only_bf16.safetensors` installs as a MOSS-Image embedding (base `moss-image`). It only works with MOSS-Image. A table that installed as Unknown with an earlier version is fixed by **Re-identify model** in the model manager; checkpoints installed earlier get their table detected by a database migration at startup, with nothing to do. A checkpoint whose file was not reachable at that first start (for example on an unplugged drive) is recorded without a table: use **Re-identify model** on it once the file is back.
+
+In the **Artist Engrams** component next to the Qwen3.5 encoder and the VAE (Generate tab), or the **Artist Engrams** field of the **Main Model - MOSS-Image** node, a standalone table overrides the checkpoint's own table. This also lets other MOSS-Image models, such as MOSS-Image Base, use the artists. The model's author suggests a higher strength, about 1.5, on models MOSS-TARD was not trained on, but InvokeAI's tests on MOSS-Image Base showed artifacts already at 1. The **Engram strength** slider directly below the component (shown only while a table applies), or the **Engram Strength** node field, scales every artist's weight, from 0 to 2.5, default 1. At 0 the triggers are still removed from the prompt, but no engrams apply. Without a table, the prompt is encoded unchanged.
+
+### Artist triggers
+
+The triggers work in the positive and the negative prompt and match the ComfyUI MOSS-TARD nodes. You can combine several artists.
+
+| Write | Meaning |
+| ----- | ------- |
+| `by wlop` | Artist `wlop` at weight 1 |
+| `@wlop` | The same |
+| `<artist:wlop:1.2>` or `<engram:wlop:1.2>` | Artist at weight 1.2 |
+| `(by wlop:0.8)` or `(@wlop:0.8)` | Artist at weight 0.8 |
+| `wlop:0.8` as its own comma-separated part | Artist at weight 0.8 |
+| `wlop` as its own comma-separated part | Artist at weight 1, if the name is in the table. Common tags are protected by a stopword list, but some tags and short `by` phrases still match an artist (see below). |
+
+Small typos are tolerated: `by wlpo` finds `wlop`. Names are the Danbooru names in the table's vocabulary, such as `wlop`, `mika pikazo`, `chen bin` or `kantoku`. There is no autocomplete yet.
+
+Matched triggers are removed from the prompt before it is encoded; the rest stays exactly as written. In a JSON layout prompt (Canvas regional guidance, a typed compiled layout or a compiled draft), triggers are read only from the `caption` texts; everything else of the JSON stays as written. A caption that held only a trigger becomes empty. A trigger in a region's caption applies the artist to the whole image: engrams are a global prefix, not regional.
+
+Some ordinary tags resolve to artists whose handle carries that tag in parentheses, for example `wave` → `by hhh (wave)`, `color` → `by kara (color)`, `cotton` → `by mocha (cotton)`, `sunset beach` → `by hammer (sunset beach)`, `silver fox` → `by ginko (silver fox)` or `royal milk` → `by miko (royal milk)`. Short `by X` phrases can match by prefix: `by night` finds `by nightcat`. The server log line `MOSS-TARD engram: …` names every match, so check it when a tag disappears from the prompt or an unexpected style appears.
+
+### How it works and what to expect
+
+The 4 vectors of each matched artist are placed in front of the prompt's encoding. A weight other than 1, or a long prompt (over about 64 tokens, which dilutes the engrams), also adds an attention bias that strengthens or weakens the attention to those vectors, the way ComfyUI does. The bias adds a few percent to the generation time.
+
+In InvokeAI's tests on an RTX 4090:
+
+- Strengths or weights above about 1 tend to overdrive the image: foreign objects, letter-like artifacts or a monochrome look.
+- Longer tag prompts look cleaner than short ones.
+- How strongly an artist shows varies a lot between artists.
+
 ## LoRA
 
 MOSS-Image LoRAs install like any other and appear under **Concepts** in the Generate panel. They work on Base and
@@ -336,7 +376,7 @@ weights instead of being merged into them.
 ## Upscaling
 
 The [Upscale panel](/users-guide/image-generation/upscale/) refines with MOSS-Image, enabled LoRAs included. Its
-MOSS-Image tab lists the components and defaults the detail pass uses.
+MOSS-Image tab lists the components and defaults the detail pass uses. Upscale has no engram picker: it uses a MOSS-TARD checkpoint's own table at strength 1. On other MOSS-Image models, artist triggers stay in the text.
 
 ## Limitations
 
@@ -348,7 +388,7 @@ MOSS-Image tab lists the components and defaults the detail pass uses.
 
 | Node                              | Purpose                                                                    |
 | --------------------------------- | -------------------------------------------------------------------------- |
-| **Main Model - MOSS-Image**       | Loads the transformer, and the Qwen3.5 9B encoder and VAE from the pipeline or from the standalone models selected |
+| **Main Model - MOSS-Image**       | Loads the transformer, and the Qwen3.5 9B encoder and VAE from the pipeline or from the standalone models selected. Its inputs **Artist Engrams** (a standalone table) and **Engram Strength** feed the output **Artist Engrams**, which you wire into the **Artist Engrams** input of each **Prompt - MOSS-Image** node, positive and negative. Without that wiring no engrams apply and the triggers stay in the text |
 | **Layout Prompt - MOSS-Image**    | Builds the prompt the model encodes from a prompt, the image size and a list of regions, each with a type, a caption, visible text for text regions, and a pixel box `[x1, y1, x2, y2]` from the image's top-left. Compiles a layout draft at the given size. Every MOSS-Image graph from the Generate tab and the Canvas uses it; its regions input has no editor widget |
 | **Prompt - MOSS-Image**           | Encodes a prompt with the Qwen3.5 9B encoder                               |
 | **Apply LoRA - MOSS-Image** / **Apply LoRA Collection - MOSS-Image** | Apply one LoRA, or a collection of them, to the transformer |

@@ -83,6 +83,7 @@ from invokeai.backend.model_manager.taxonomy import (
     WanVariantType,
     ZImageVariantType,
 )
+from invokeai.backend.moss_image.engrams import EngramTableHeader, read_engram_header
 from invokeai.backend.patches.lora_conversions.sd3_lora_constants import sd3_variant_from_width
 from invokeai.backend.quantization.fp8_scaled import (
     COMFY_QUANT_SUFFIX,
@@ -5132,6 +5133,15 @@ def _has_moss_image_keys(state_dict: dict[str | int, Any]) -> bool:
     )
 
 
+def _engram_table_header(mod: ModelOnDisk, state_dict: dict[str | int, Any]) -> EngramTableHeader | None:
+    """The MOSS-TARD engram table a file carries, or None if it has none or a malformed one."""
+    tensors = {key: tensor for key, tensor in state_dict.items() if isinstance(key, str)}
+    try:
+        return read_engram_header(tensors, mod.metadata(), mod.path.name)
+    except ValueError:
+        return None
+
+
 _MOSS_IMAGE_SUPPORTED = (
     "Install the bf16, unsloth torchao FP8 or Comfy-Org int8_convrot build, or a GGUF (Q8_0, Q4_K, ...), instead."
 )
@@ -5201,6 +5211,11 @@ class Main_Checkpoint_MossImage_Config(Checkpoint_Config_Base, Main_Config_Base,
 
     base: Literal[BaseModelType.MossImage] = Field(default=BaseModelType.MossImage)
     format: Literal[ModelFormat.Checkpoint] = Field(default=ModelFormat.Checkpoint)
+    has_artist_engrams: bool = Field(
+        default=False,
+        description="The file carries a MOSS-TARD artist engram table with its artist names, offered as the "
+        "`engrams` submodel",
+    )
 
     @classmethod
     def from_model_on_disk(cls, mod: ModelOnDisk, override_fields: dict[str, Any]) -> Self:
@@ -5217,7 +5232,11 @@ class Main_Checkpoint_MossImage_Config(Checkpoint_Config_Base, Main_Config_Base,
 
         _raise_for_unsupported_moss_image_quantization(mod, state_dict)
 
-        return cls(**override_fields)
+        # MOSS-TARD's table is a bf16 tensor beside the transformer, so the quantization checks above pass it.
+        has_engrams = override_fields.pop("has_artist_engrams", None)
+        if has_engrams is None:
+            has_engrams = _engram_table_header(mod, state_dict) is not None
+        return cls(**override_fields, has_artist_engrams=has_engrams)
 
 
 class Main_GGUF_MossImage_Config(Checkpoint_Config_Base, Main_Config_Base, Config_Base):

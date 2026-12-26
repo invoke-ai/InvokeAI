@@ -431,6 +431,10 @@
         "standalone-components": [
           "qwen35EncoderModel",
           "vae"
+        ],
+        "tard-checkpoint": [
+          "qwen35EncoderModel",
+          "vae"
         ]
       },
       "nodeTypes": [
@@ -900,6 +904,11 @@
         "minimax_h3_image_component_source": [],
         "mistral_encoder": [],
         "model": [],
+        "moss_image_engram_model": [],
+        "moss_image_engram_strength": [
+          1,
+          1.5
+        ],
         "moss_image_uncond_skip_layers": [],
         "qwen_image_quantization": [
           "nf4",
@@ -2392,6 +2401,11 @@
     "moss_image_model_loader": {
       "inputs": [],
       "literalInputs": {
+        "engram_model": [],
+        "engram_strength": [
+          1,
+          1.5
+        ],
         "is_intermediate": [
           true
         ],
@@ -2403,6 +2417,7 @@
         "vae_model": []
       },
       "outputs": [
+        "engrams",
         "qwen3_5_encoder",
         "transformer",
         "vae"
@@ -2410,6 +2425,7 @@
     },
     "moss_image_text_encoder": {
       "inputs": [
+        "engrams",
         "prompt",
         "qwen3_5_encoder"
       ],

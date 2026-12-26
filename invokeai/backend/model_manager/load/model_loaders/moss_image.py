@@ -45,6 +45,11 @@ from invokeai.backend.model_manager.load.model_util import TokenizerSizing
 from invokeai.backend.model_manager.model_on_disk import read_shard_index_weight_map
 from invokeai.backend.model_manager.taxonomy import AnyModel, BaseModelType, ModelFormat, ModelType, SubModelType
 from invokeai.backend.moss_image.checkpoint_layout import drop_comfy_attention_config, split_fused_qkv
+from invokeai.backend.moss_image.engrams import (
+    engram_table_bytes,
+    engram_table_key,
+    load_artist_engram_table,
+)
 from invokeai.backend.moss_image.pipeline_moss_image import MOSSImageTransformer
 from invokeai.backend.quantization.fp8_scaled import (
     FP8_WEIGHT_DTYPES,
@@ -349,16 +354,31 @@ class MossImageDiffusersModel(_MossImageTransformerLoading):
 class MossImageCheckpointModel(_MossImageTransformerLoading):
     """Loads a MOSS-Image transformer from a single safetensors file, such as the ComfyUI export.
 
-    The file holds the transformer alone, under the diffusers checkpoint's keys. Its text encoder and VAE are separate
-    models, chosen on the loader node.
+    The file holds the transformer under the diffusers checkpoint's keys, and a MOSS-TARD build also its artist engram
+    table (`moss_engrams.weight`), which the `engrams` submodel returns on its own. Its text encoder and VAE are
+    separate models, chosen on the loader node.
     """
 
     _default_submodel_type = SubModelType.Transformer
     _fp8_checkpoint_submodels = frozenset({SubModelType.Transformer})
 
+    def get_size_fs(
+        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
+    ) -> int:
+        if submodel_type is SubModelType.Engrams:
+            # Only the table is read; sizing the whole file would make room for a 10 GB transformer.
+            return engram_table_bytes(model_path)
+        return super().get_size_fs(config, model_path, submodel_type)
+
     def _load_model(self, config: AnyModelConfig, submodel_type: Optional[SubModelType] = None) -> AnyModel:
         if not isinstance(config, Main_Checkpoint_MossImage_Config):
             raise ValueError(f"Expected Main_Checkpoint_MossImage_Config, got {type(config).__name__}.")
+        if submodel_type is SubModelType.Engrams:
+            if not config.has_artist_engrams:
+                raise ValueError(
+                    f"The MOSS-Image checkpoint {config.name} carries no artist engram table (a MOSS-TARD build does)."
+                )
+            return load_artist_engram_table(Path(config.path))
         if submodel_type is not None and submodel_type is not SubModelType.Transformer:
             raise ValueError(
                 f"A single-file MOSS-Image checkpoint holds only the transformer, not {submodel_type.value}. "
@@ -366,7 +386,12 @@ class MossImageCheckpointModel(_MossImageTransformerLoading):
             )
         model_path = Path(config.path)
         source_tensors_mapped = safetensors_backend(model_path) == "mmap"
-        sd = load_safetensors_checkpoint(model_path)
+        # A MOSS-TARD build's engram table is no transformer weight: it is not read, and the strict load never sees it.
+        # The key the file names, as identification and the `engrams` submodel find it.
+        engram_key = engram_table_key(model_path)
+        sd = load_safetensors_checkpoint(
+            model_path, select=lambda keys: {key: name for key, name in keys.items() if key != engram_key}
+        )
         sd = CheckpointPrefix.detect(sd).strip(sd)
         # unsloth's torchao fp8 build, renamed to the scaled-fp8 form. Before the split and the geometry read, which
         # look for `.weight`.
@@ -427,3 +452,15 @@ class MossImageGGUFModel(ModelLoader):
             "weights kept packed"
         )
         return model.eval()
+
+
+@ModelLoaderRegistry.register(
+    base=BaseModelType.MossImage, type=ModelType.TextualInversion, format=ModelFormat.EmbeddingFile
+)
+class MossImageEngramTableLoader(ModelLoader):
+    """Loads a standalone MOSS-TARD artist engram table; the table stays in RAM."""
+
+    def _load_model(self, config: AnyModelConfig, submodel_type: Optional[SubModelType] = None) -> AnyModel:
+        if submodel_type is not None:
+            raise ValueError("An engram table has no submodels.")
+        return load_artist_engram_table(Path(config.path))

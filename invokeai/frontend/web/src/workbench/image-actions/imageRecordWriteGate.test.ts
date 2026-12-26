@@ -330,6 +330,7 @@ const VARIATIONS = {
   gemma2EncoderModel: componentVariation('gemma2EncoderModel'),
   ideogram4UnconditionalModel: componentVariation('ideogram4UnconditionalModel'),
   mistralEncoderModel: componentVariation('mistralEncoderModel'),
+  mossImageEngramModel: componentVariation('mossImageEngramModel'),
   pidDecoderModel: componentVariation('pidDecoderModel'),
   qwen35EncoderModel: componentVariation('qwen35EncoderModel'),
   qwen3EncoderModel: componentVariation('qwen3EncoderModel'),
@@ -396,6 +397,7 @@ const VARIATIONS = {
   krea2SeedVarianceEnabled: ({ settings }) => flip(settings.krea2SeedVarianceEnabled),
   krea2SeedVarianceRandomizePercent: ({ settings }) => stepped(10, 1, 100)(settings.krea2SeedVarianceRandomizePercent),
   krea2SeedVarianceStrength: ({ settings }) => stepped(0.2, 0, 2)(settings.krea2SeedVarianceStrength),
+  mossImageEngramStrength: ({ settings }) => stepped(0.5, 0, 2.5)(settings.mossImageEngramStrength),
   mossImageUncondSkipLayers: ({ settings }) =>
     settings.mossImageUncondSkipLayers.length > 0
       ? [[], [...settings.mossImageUncondSkipLayers, Math.max(...settings.mossImageUncondSkipLayers) + 1]]
