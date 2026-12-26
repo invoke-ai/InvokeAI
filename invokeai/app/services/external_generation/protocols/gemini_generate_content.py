@@ -6,34 +6,58 @@ from invokeai.app.services.external_generation.errors import (
     ExternalProviderRateLimitError,
     ExternalProviderRequestError,
 )
-from invokeai.app.services.external_generation.external_generation_base import ExternalProvider
 from invokeai.app.services.external_generation.external_generation_common import (
     ExternalGeneratedImage,
     ExternalGenerationRequest,
     ExternalGenerationResult,
 )
+from invokeai.app.services.external_generation.external_options import write_request_options
 from invokeai.app.services.external_generation.image_utils import decode_image_base64, encode_image_base64
+from invokeai.app.services.external_generation.protocols.base import ExternalProtocol
+from invokeai.backend.model_manager.configs.external_api import ExternalModelOption
+
+_UNCATALOGUED_OPTIONS = (
+    ExternalModelOption(
+        key="temperature",
+        type="number",
+        min=0,
+        max=2,
+        step=0.05,
+        nullable=True,
+        request_field="generationConfig.temperature",
+        label="Temperature",
+        description="Sampling temperature from 0 to 2; the provider default is 1.",
+    ),
+    ExternalModelOption(
+        key="thinking_level",
+        type="enum",
+        values=["minimal", "high"],
+        nullable=True,
+        request_field="generationConfig.thinkingConfig.thinkingLevel",
+        request_values={"minimal": "MINIMAL", "high": "HIGH"},
+        label="Thinking level",
+        description="How much the model reasons about the prompt before rendering.",
+        value_labels={"minimal": "Minimal", "high": "High"},
+    ),
+)
 
 
-class GeminiProvider(ExternalProvider):
-    provider_id = "gemini"
+class GeminiGenerateContentProtocol(ExternalProtocol):
+    protocol_id = "gemini_generate_content"
     _SYSTEM_INSTRUCTION = (
         "You are an image generation model. Always respond with an image based on the user's prompt. "
         "Do not return text-only responses. If the user input is not an edit instruction, "
         "interpret it as a request to create a new image."
     )
 
-    def is_configured(self) -> bool:
-        return bool(self._app_config.external_gemini_api_key)
+    uncatalogued_options = _UNCATALOGUED_OPTIONS
 
     def generate(self, request: ExternalGenerationRequest) -> ExternalGenerationResult:
-        api_key = self._app_config.external_gemini_api_key
+        api_key = self._api_key()
         if not api_key:
             raise ExternalProviderRequestError("Gemini API key is not configured")
 
-        base_url = (self._app_config.external_gemini_base_url or "https://generativelanguage.googleapis.com").rstrip(
-            "/"
-        )
+        base_url = self._base_url()
         if not base_url.endswith("/v1") and not base_url.endswith("/v1beta"):
             base_url = f"{base_url}/v1beta"
         model_id = request.model.provider_model_id.removeprefix("models/")
@@ -63,14 +87,10 @@ class GeminiProvider(ExternalProvider):
                 }
             )
 
-        opts = request.provider_options or {}
-
         generation_config: dict[str, object] = {
             "candidateCount": request.num_images,
             "responseModalities": ["IMAGE"],
         }
-        if "temperature" in opts:
-            generation_config["temperature"] = opts["temperature"]
         aspect_ratio = _select_aspect_ratio(
             request.width,
             request.height,
@@ -95,14 +115,12 @@ class GeminiProvider(ExternalProvider):
         if not uses_image_config and aspect_ratio is not None:
             system_instruction = f"{system_instruction} Use an aspect ratio of {aspect_ratio}."
 
-        if "thinking_level" in opts:
-            generation_config["thinkingConfig"] = {"thinkingLevel": opts["thinking_level"].upper()}
-
         payload: dict[str, object] = {
             "systemInstruction": {"parts": [{"text": system_instruction}]},
             "contents": [{"role": "user", "parts": request_parts}],
             "generationConfig": generation_config,
         }
+        write_request_options(payload, request.declared_options, request.provider_options)
 
         response = requests.post(
             endpoint,
