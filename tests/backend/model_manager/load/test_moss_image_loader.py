@@ -367,7 +367,10 @@ class TestDiffusersLoader:
 
     @pytest.mark.parametrize(
         ("shard_name", "message"),
-        [("model-00002-of-00002.safetensors", "missing shard"), ("../model.safetensors", "not a file in")],
+        [
+            ("model-00002-of-00002.safetensors", "missing shard"),
+            ("../model.safetensors", "not a relative path inside the model folder"),
+        ],
         ids=["missing_shard", "outside_the_folder"],
     )
     def test_an_index_naming_what_the_folder_does_not_hold_is_refused(
