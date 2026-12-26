@@ -11,7 +11,10 @@ from PIL import Image
 from pydantic import ValidationError
 
 from invokeai.app.services.config.config_default import InvokeAIAppConfig
-from invokeai.app.services.external_generation.errors import ExternalProviderCapabilityError
+from invokeai.app.services.external_generation.errors import (
+    ExternalProviderCapabilityError,
+    ExternalProviderRequestError,
+)
 from invokeai.app.services.external_generation.external_catalog import ExternalCatalog
 from invokeai.app.services.external_generation.external_generation_base import ExternalProvider
 from invokeai.app.services.external_generation.external_generation_common import (
@@ -33,7 +36,7 @@ from invokeai.backend.model_manager.configs.external_api import (
     ExternalModelCapabilities,
     ExternalModelOption,
 )
-from tests.fixtures.external_catalog import CATALOG, build_provider, catalog_starter
+from tests.fixtures.external_catalog import CATALOG, build_provider, catalog_profile, catalog_starter
 
 LOGGER = logging.getLogger("test")
 
@@ -233,6 +236,30 @@ def test_the_overlay_carries_options_and_the_total_image_limit_but_stored_record
     assert [option.key for option in overlaid.options or []] == ["watermark", "optimize_prompt"]
     assert overlaid.capabilities.max_total_images == 15
     assert stored.options is None
+
+
+@pytest.mark.parametrize(
+    ("source", "provider_model_id", "options"),
+    [
+        ("external://custom/mine", "gpt-image-1", ["quality", "background", "input_fidelity"]),
+        ("external://openai/gpt-image-1", "not-in-catalog", None),
+    ],
+)
+def test_the_overlaid_options_follow_the_ids_generation_uses_not_the_source(
+    source: str, provider_model_id: str, options: list[str] | None
+) -> None:
+    stored = ExternalApiModelConfig(
+        key="edited",
+        name="Edited",
+        source=source,
+        provider_id="openai",
+        provider_model_id=provider_model_id,
+        capabilities=ExternalModelCapabilities(),
+    )
+
+    overlaid = CATALOG.apply_to_config(stored)
+
+    assert ([option.key for option in overlaid.options] if overlaid.options is not None else None) == options
 
 
 def test_a_model_without_a_catalog_entry_has_no_options() -> None:
@@ -634,6 +661,46 @@ def test_an_invalid_option_never_reaches_the_provider(monkeypatch: pytest.Monkey
         _service("openai").generate(_request("openai", "dall-e-3", {"guidance_scale": 3}))
 
     assert calls == []
+
+
+@pytest.mark.parametrize(
+    ("provider_id", "model_id"),
+    [
+        ("alibabacloud", "qwen-image-2.0"),
+        ("alibabacloud", "wan2.6-t2i"),
+        ("atlascloud", "black-forest-labs/flux-schnell"),
+        ("minimax", "MiniMax-H3-Image"),
+    ],
+)
+def test_every_protocol_sends_a_declared_option(
+    monkeypatch: pytest.MonkeyPatch, provider_id: str, model_id: str
+) -> None:
+    """The result reports declared options as used, so a protocol must not leave one out of its request."""
+    calls: list[dict[str, Any]] = []
+
+    class _Refused(_Response):
+        ok = False
+        status_code = 400
+
+    def fake_post(url: str, **kwargs: Any) -> _Response:
+        calls.append(kwargs)
+        return _Refused({})
+
+    monkeypatch.setattr("requests.post", fake_post)
+    provider = build_provider(provider_id, InvokeAIAppConfig(**{f"external_{provider_id}_api_key": "key"}), LOGGER)
+    request = _request(
+        provider_id,
+        model_id,
+        {"style": "b"},
+        declared_options=(ExternalModelOption.model_validate(_option(request_field="extra.style")),),
+        protocol_profile=catalog_profile(provider_id, model_id),
+    )
+
+    with pytest.raises(ExternalProviderRequestError):
+        provider.generate(request)
+
+    body = calls[0]["json"] if "json" in calls[0] else json.loads(calls[0]["data"])
+    assert body["extra"] == {"style": "b"}
 
 
 # ---- max_total_images for every protocol ----

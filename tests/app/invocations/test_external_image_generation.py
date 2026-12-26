@@ -23,6 +23,7 @@ from invokeai.app.invocations.external_image_generation import (
 )
 from invokeai.app.invocations.fields import ImageField, InputField
 from invokeai.app.invocations.model import ModelIdentifierField
+from invokeai.app.services.config.config_default import InvokeAIAppConfig
 from invokeai.app.services.external_generation.errors import ExternalProviderCapabilityError
 from invokeai.app.services.external_generation.external_generation_base import ExternalProvider
 from invokeai.app.services.external_generation.external_generation_common import (
@@ -31,10 +32,11 @@ from invokeai.app.services.external_generation.external_generation_common import
     ExternalGenerationResult,
 )
 from invokeai.app.services.external_generation.external_generation_default import ExternalGenerationService
+from invokeai.app.services.external_generation.image_utils import encode_image_base64
 from invokeai.app.services.shared.graph import Graph, GraphExecutionState
 from invokeai.app.services.shared.invocation_context import InvocationContext
 from invokeai.backend.model_manager.configs.external_api import ExternalApiModelConfig, ExternalModelCapabilities
-from tests.fixtures.external_catalog import CATALOG, catalog_starter
+from tests.fixtures.external_catalog import CATALOG, build_provider, catalog_starter
 from tests.test_nodes import AnyTypeTestInvocation
 
 
@@ -492,11 +494,17 @@ def test_the_openai_node_sends_its_fields_as_options_and_keeps_its_metadata() ->
     assert "external_options" not in metadata
 
 
-def test_the_openai_node_still_runs_a_model_without_declared_options() -> None:
-    provider, metadata = _run_through_service(OpenAIImageGenerationInvocation, "openai", "dall-e-3")
+def test_the_openai_node_records_no_option_it_did_not_send() -> None:
+    provider, metadata = _run_through_service(OpenAIImageGenerationInvocation, "openai", "dall-e-3", quality="high")
 
     assert provider.requests[0].provider_options == {}
-    assert (metadata["openai_quality"], metadata["openai_background"]) == ("auto", "auto")
+    assert not [key for key in metadata if key.startswith("openai_")]
+
+    # Input fidelity only applies to requests with an image.
+    _, metadata = _run_through_service(OpenAIImageGenerationInvocation, "openai", "gpt-image-1", input_fidelity="high")
+
+    assert "openai_input_fidelity" not in metadata
+    assert metadata["openai_quality"] == "auto"
 
 
 def test_the_gemini_node_sends_only_the_options_it_was_given() -> None:
@@ -604,3 +612,186 @@ def test_the_dynamic_input_hook_does_not_skip_the_checks_of_a_real_field() -> No
                 destination=EdgeConnection(node_id="node", field="number"),
             )
         )
+
+
+class _Accepted:
+    ok = True
+    status_code = 200
+    text = ""
+    headers: dict[str, str] = {}
+
+    def __init__(self, payload: dict[str, Any]) -> None:
+        self._payload = payload
+
+    def json(self) -> dict[str, Any]:
+        return self._payload
+
+
+def _run_over_http(
+    monkeypatch: pytest.MonkeyPatch,
+    invocation_type: type,
+    provider_id: str,
+    model: ExternalApiModelConfig,
+    **fields: Any,
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Runs a node against the real service and protocol; returns the HTTP requests and the saved metadata."""
+    encoded = encode_image_base64(Image.new("RGB", (8, 8)))
+    responses = {
+        "openai": {"data": [{"b64_json": encoded}]},
+        "seedream": {"data": [{"b64_json": encoded}]},
+        "gemini": {"candidates": [{"content": {"parts": [{"inlineData": {"data": encoded}}]}}]},
+    }
+    calls: list[dict[str, Any]] = []
+
+    def fake_post(url: str, **kwargs: Any) -> _Accepted:
+        calls.append({"url": url, **kwargs})
+        return _Accepted(responses[provider_id])
+
+    monkeypatch.setattr("requests.post", fake_post)
+    config = InvokeAIAppConfig(**{f"external_{provider_id}_api_key": "key"})
+    context = _build_context(model, Image.new("RGB", (16, 16)))
+    context._services.external_generation = ExternalGenerationService(
+        {provider_id: build_provider(provider_id, config, logging.getLogger("test"))},
+        logging.getLogger("test"),
+        catalog=CATALOG,
+    )
+    context.logger = logging.getLogger("test")
+    invocation_type(id="node", model=ModelIdentifierField.from_config(model), prompt="a prompt", **fields).invoke(
+        context
+    )
+    metadata = context.images.save.call_args.kwargs["metadata"].root if context.images.save.called else {}
+    return calls, metadata
+
+
+def _uncatalogued_model(provider_id: str) -> ExternalApiModelConfig:
+    return ExternalApiModelConfig(
+        key="custom",
+        name="Custom",
+        provider_id=provider_id,
+        provider_model_id="custom-model",
+        capabilities=ExternalModelCapabilities(modes=["txt2img"]),
+    )
+
+
+def test_a_custom_gemini_model_still_gets_the_options_of_the_provider_node(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls, metadata = _run_over_http(
+        monkeypatch,
+        GeminiImageGenerationInvocation,
+        "gemini",
+        _uncatalogued_model("gemini"),
+        temperature=0.4,
+        thinking_level="high",
+    )
+
+    generation_config = calls[0]["json"]["generationConfig"]
+    assert generation_config["temperature"] == 0.4
+    assert generation_config["thinkingConfig"] == {"thinkingLevel": "HIGH"}
+    assert (metadata["gemini_temperature"], metadata["gemini_thinking_level"]) == (0.4, "high")
+
+
+def test_a_custom_seedream_model_still_gets_the_options_of_the_provider_node(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls, metadata = _run_over_http(
+        monkeypatch,
+        SeedreamImageGenerationInvocation,
+        "seedream",
+        _uncatalogued_model("seedream"),
+        watermark=True,
+        optimize_prompt=True,
+    )
+
+    assert calls[0]["json"]["watermark"] is True
+    assert calls[0]["json"]["optimize_prompt_options"] == {"optimize_prompt": True}
+    assert (metadata["seedream_watermark"], metadata["seedream_optimize_prompt"]) == (True, True)
+
+
+def test_a_custom_openai_model_records_none_of_the_options_it_is_not_sent(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls, metadata = _run_over_http(
+        monkeypatch, OpenAIImageGenerationInvocation, "openai", _uncatalogued_model("openai"), quality="high"
+    )
+
+    assert "quality" not in calls[0]["json"]
+    assert not [key for key in metadata if key.startswith("openai_")]
+
+
+@pytest.mark.parametrize("node", [ExternalImageGenerationInvocation, OpenAIImageGenerationInvocation])
+def test_an_init_image_in_the_default_mode_is_edited(monkeypatch: pytest.MonkeyPatch, node: type) -> None:
+    fields: dict[str, Any] = (
+        {"input_fidelity": "high"}
+        if node is OpenAIImageGenerationInvocation
+        else {"provider_options": {"input_fidelity": "high"}}
+    )
+
+    calls, _ = _run_over_http(
+        monkeypatch,
+        node,
+        "openai",
+        _catalog_model("openai", "gpt-image-1"),
+        init_image=ImageField(image_name="init.png"),
+        **fields,
+    )
+
+    assert calls[0]["url"].endswith("/v1/images/edits")
+    assert [name for name, _ in calls[0]["files"]] == ["image"]
+    assert calls[0]["data"]["input_fidelity"] == "high"
+
+
+@pytest.mark.parametrize(
+    ("provider_id", "model_id", "remedy"),
+    [
+        ("openai", "dall-e-3", "Remove the init_image"),
+        ("gemini", "gemini-2.5-flash-image", "Pass the image in reference_images instead"),
+    ],
+)
+def test_the_generic_node_refuses_an_init_image_for_a_model_without_img2img(
+    monkeypatch: pytest.MonkeyPatch, provider_id: str, model_id: str, remedy: str
+) -> None:
+    with pytest.raises(ExternalProviderCapabilityError, match=f"does not take an init image .* {remedy}"):
+        _run_over_http(
+            monkeypatch,
+            ExternalImageGenerationInvocation,
+            provider_id,
+            _catalog_model(provider_id, model_id),
+            init_image=ImageField(image_name="init.png"),
+        )
+
+
+def test_an_explicit_img2img_keeps_the_plain_mode_refusal(monkeypatch: pytest.MonkeyPatch) -> None:
+    with pytest.raises(ExternalProviderCapabilityError, match="Mode 'img2img' is not supported by dall-e-3"):
+        _run_over_http(
+            monkeypatch,
+            ExternalImageGenerationInvocation,
+            "openai",
+            _catalog_model("openai", "dall-e-3"),
+            mode="img2img",
+            init_image=ImageField(image_name="init.png"),
+        )
+
+
+@pytest.mark.parametrize(
+    ("provider_id", "values", "sent"),
+    [
+        ("gemini", {"temperature": 0.4, "thinking_level": None}, ("generationConfig", "temperature", 0.4)),
+        ("seedream", {"watermark": True, "optimize_prompt": False}, (None, "watermark", True)),
+    ],
+)
+def test_the_generic_node_sends_the_options_the_api_serves_for_a_custom_model(
+    monkeypatch: pytest.MonkeyPatch, provider_id: str, values: dict[str, Any], sent: tuple[str | None, str, Any]
+) -> None:
+    # The editors build `provider_options` from the options of the API record, which is the overlaid config.
+    served = CATALOG.apply_to_config(_uncatalogued_model(provider_id)).options
+    assert served is not None
+    assert [option.key for option in served] == list(values)
+
+    calls, _ = _run_over_http(
+        monkeypatch,
+        ExternalImageGenerationInvocation,
+        provider_id,
+        _uncatalogued_model(provider_id),
+        provider_options={option.key: values[option.key] for option in served},
+    )
+
+    parent, key, value = sent
+    body = calls[0]["json"] if parent is None else calls[0]["json"][parent]
+    assert body[key] == value

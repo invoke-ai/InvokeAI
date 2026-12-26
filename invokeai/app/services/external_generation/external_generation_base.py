@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from logging import Logger
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, ClassVar
 
 from invokeai.app.services.config import InvokeAIAppConfig
 from invokeai.app.services.external_generation.external_generation_common import (
@@ -10,7 +10,7 @@ from invokeai.app.services.external_generation.external_generation_common import
     ExternalGenerationResult,
     ExternalProviderStatus,
 )
-from invokeai.backend.model_manager.configs.external_api import ExternalApiModelConfig
+from invokeai.backend.model_manager.configs.external_api import ExternalApiModelConfig, ExternalModelOption
 
 if TYPE_CHECKING:
     from invokeai.app.services.external_generation.external_catalog import ExternalCatalog
@@ -18,6 +18,9 @@ if TYPE_CHECKING:
 
 class ExternalProvider(ABC):
     provider_id: str
+    # The options to use for a model the catalog does not describe: those the provider's API takes for any of its
+    # models, so a custom model ID still gets them.
+    uncatalogued_options: ClassVar[tuple[ExternalModelOption, ...]] = ()
 
     def __init__(self, app_config: InvokeAIAppConfig, logger: Logger) -> None:
         self._app_config = app_config

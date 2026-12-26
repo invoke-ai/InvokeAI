@@ -83,7 +83,6 @@ import {
 } from './componentSlots';
 import { DEFAULT_MAX_DIMENSION, MIN_DIMENSION } from './dimensionLimits';
 import { DEFAULT_DYNAMIC_PROMPTS_SETTINGS } from './dynamicPrompts';
-import { reconcileExternalOptions } from './externalOptions';
 import {
   getExternalAspectRatioSizes,
   getExternalReferenceImages,
@@ -2778,10 +2777,6 @@ const getSettingsWithCompatibleModelSelections = (
     }
 
     nextSettings.externalImageSize = resolveExternalImageSize(nextSettings, model);
-
-    if (model.type === 'external_image_generator') {
-      nextSettings.externalOptions = reconcileExternalOptions(model, settings.externalOptions);
-    }
   }
 
   // Concepts stay listed; only the ones that ran before and stop now are reported.

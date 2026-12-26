@@ -73,7 +73,7 @@ class ExternalGenerationService(ExternalGenerationServiceBase):
 
         self._validate_request(request)
         catalog_model = self._catalog.get_model(request.model.provider_id, request.model.provider_model_id)
-        declared_options = catalog_model.options if catalog_model is not None else ()
+        declared_options = catalog_model.options if catalog_model is not None else provider.uncatalogued_options
         effective_options = resolve_provider_options(
             declared_options,
             request.provider_options,
@@ -132,6 +132,16 @@ class ExternalGenerationService(ExternalGenerationServiceBase):
         )
 
         if request.mode not in capabilities.modes:
+            if request.mode_from_init_image:
+                remedy = (
+                    "Pass the image in reference_images instead"
+                    if capabilities.supports_reference_images
+                    else "Remove the init_image"
+                )
+                raise ExternalProviderCapabilityError(
+                    f"{request.model.name} does not take an init image (an init_image in mode 'txt2img' runs as "
+                    f"img2img, which the model does not support). {remedy}."
+                )
             raise ExternalProviderCapabilityError(f"Mode '{request.mode}' is not supported by {request.model.name}")
 
         if request.reference_images and not capabilities.supports_reference_images:

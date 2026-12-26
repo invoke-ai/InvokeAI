@@ -169,17 +169,26 @@ class ExternalCatalog:
         a record stored by an older Invoke follows the catalog. The options are for API responses only: stored
         records never carry them. The record is matched by its `source`
         (`external://<provider>/<model>`, derived from its IDs when empty); a source that names no catalog model, or
-        none at all, keeps the record's own data."""
+        none at all, keeps the record's own data. The options alone follow `(provider_id, provider_model_id)`, as
+        generation validates and sends them by those; a model the catalog does not describe gets its protocol's
+        `uncatalogued_options`."""
         ids = _parse_source(config.source or f"external://{config.provider_id}/{config.provider_model_id}")
         entry = self.get_model(*ids) if ids is not None else None
-        if entry is None:
-            return config
-        updates: dict[str, object] = {"capabilities": entry.capabilities, "options": list(entry.options)}
-        if entry.default_settings is not None:
-            updates["default_settings"] = entry.default_settings
-        if entry.panel_schema is not None:
-            updates["panel_schema"] = entry.panel_schema
-        return config.model_copy(update=updates)
+        updates: dict[str, object] = {}
+        routed = self.get_model(config.provider_id, config.provider_model_id)
+        if routed is not None:
+            updates["options"] = list(routed.options)
+        elif self.locked_version(config.provider_id, config.provider_model_id) is None:
+            protocol = self._protocols.get(config.provider_id)
+            if protocol is not None and protocol.uncatalogued_options:
+                updates["options"] = list(protocol.uncatalogued_options)
+        if entry is not None:
+            updates["capabilities"] = entry.capabilities
+            if entry.default_settings is not None:
+                updates["default_settings"] = entry.default_settings
+            if entry.panel_schema is not None:
+                updates["panel_schema"] = entry.panel_schema
+        return config.model_copy(update=updates) if updates else config
 
     def build_providers(self, app_config: InvokeAIAppConfig, logger: Logger) -> dict[str, ExternalProvider]:
         return {
