@@ -8,7 +8,6 @@ processor files, and every tensor of the detector, unquantized, in the safetenso
 a folder with either is refused here. Only headers are read.
 """
 
-import json
 from pathlib import Path
 from typing import Any, Literal, Self
 
@@ -24,7 +23,7 @@ from invokeai.backend.model_manager.configs.identification_utils import (
     raise_for_override_fields,
     raise_if_not_dir,
 )
-from invokeai.backend.model_manager.model_on_disk import ModelOnDisk
+from invokeai.backend.model_manager.model_on_disk import ModelOnDisk, read_shard_index_weight_map
 from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelFormat, ModelType
 
 SAM3_MODEL_TYPES = frozenset({"sam3_video", "sam3"})
@@ -150,11 +149,10 @@ def _weight_files(folder: Path) -> list[Path]:
     index = folder / _SAFETENSORS_INDEX
     if index.is_file():
         try:
-            weight_map = json.loads(index.read_text(encoding="utf-8"))["weight_map"]
-            names = sorted(set(weight_map.values()))
-        except (OSError, ValueError, KeyError, AttributeError, TypeError):
-            raise ValueError(f"{_SAFETENSORS_INDEX} is not a shard index") from None
-        files = [folder / name for name in names]
+            weight_map = read_shard_index_weight_map(index)
+        except (OSError, ValueError) as e:
+            raise ValueError(f"its shard index cannot be read ({e})") from None
+        files = [folder / name for name in sorted(set(weight_map.values()))]
         absent = [file.name for file in files if not file.is_file()]
         if absent:
             raise ValueError(f"the shard {absent[0]} is missing")

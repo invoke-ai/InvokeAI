@@ -139,6 +139,19 @@ def test_a_folder_with_a_quantization_config_file_is_refused(tmp_path: Path) -> 
         match(folder)
 
 
+def test_a_shard_index_naming_a_file_outside_the_folder_is_refused(tmp_path: Path) -> None:
+    folder = write_sam3_folder(tmp_path / "sam3", shards=True)
+    index_path = folder / "model.safetensors.index.json"
+    index = json.loads(index_path.read_text(encoding="utf-8"))
+    shard = "model-00002-of-00002.safetensors"
+    # The shard is there to be read, one level up.
+    (folder / shard).rename(tmp_path / shard)
+    index["weight_map"] = {key: f"../{name}" if name == shard else name for key, name in index["weight_map"].items()}
+    index_path.write_text(json.dumps(index), encoding="utf-8")
+    with pytest.raises(InvalidMatchError, match="shard index"):
+        match(folder)
+
+
 def test_a_config_that_cannot_be_built_is_refused(tmp_path: Path) -> None:
     folder = write_sam3_folder(tmp_path / "sam3")
     config = json.loads((folder / "config.json").read_text(encoding="utf-8"))
