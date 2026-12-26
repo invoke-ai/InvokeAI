@@ -1,7 +1,7 @@
 ---
 title: Model फ़ॉर्मैट सपोर्ट
 description: InvokeAI हर model family, text encoder, VAE और adapter के लिए कौन-से फ़ाइल फ़ॉर्मैट और quantization लोड करता है।
-lastUpdated: 2026-11-18
+lastUpdated: 2026-12-02
 sidebar:
   order: 3
 ---
@@ -247,6 +247,21 @@ starter models करते हैं, उसे किसी नाम की �
   built-in preview decoder इस्तेमाल करता है), `taehv1_5` और "super" TAEHV decoders। वे unknown models के रूप में इंस्टॉल होते हैं।
 - Diffusers `AutoencoderTiny` फ़ोल्डर (उदाहरण के लिए पूरी `madebyollin/taesdxl` repository) VAE के रूप में
   इंस्टॉल होता है और previews के लिए इस्तेमाल नहीं होता। इसकी जगह single file इंस्टॉल करें।
+
+## Segmentation
+
+| Model | Hugging Face फ़ोल्डर | Single file | GGUF और quantized |
+|---|---|---|---|
+| SAM 3 (`facebook/sam3`) | ✓ | ✗ | ✗ |
+
+SAM 3 अकेला segmentation model है जो Model Manager से इंस्टॉल होता है; Segment Anything 1 और 2 और Grounding
+DINO के टूल अपने models पहली बार उपयोग पर डाउनलोड करते हैं। Workflow editor का **Segment Anything 3** node SAM 3 का उपयोग करता है।
+SAM 3 फ़ोल्डर अपनी `config.json` से पहचाना जाता है (`Sam3VideoModel` या `Sam3Model`) और तभी इंस्टॉल होता है जब उसमें
+उसकी processor और tokenizer फ़ाइलें और detector का हर tensor बिना quantization के, `model.safetensors` में या
+`model.safetensors.index.json` में सूचीबद्ध shards में हो। उन्हीं फ़ाइलों में मौजूद video tracker के tensors अनदेखे किए जाते हैं। बिना weights वाला फ़ोल्डर, जैसे `facebook/sam3.1` repository, जिसमें केवल एक
+`.pt` checkpoint है, इंस्टॉल के समय अस्वीकार किया जाता है, और संदेश `facebook/sam3` की ओर भेजता है। `facebook/sam3` की `sam3.pt` फ़ाइल
+डाउनलोड नहीं होती। Model Meta के [SAM License](https://github.com/facebookresearch/sam3/blob/main/LICENSE) के तहत जारी है और gated है: उसके Hugging Face पेज पर access माँगें, Meta की मंज़ूरी का इंतज़ार करें,
+फिर Model Manager में **API Keys** के तहत अपना HuggingFace token जोड़ें।
 
 ## LoRAs और adapters
 

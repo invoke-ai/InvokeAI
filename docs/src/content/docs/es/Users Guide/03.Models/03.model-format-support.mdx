@@ -1,7 +1,7 @@
 ---
 title: Compatibilidad de formatos de modelo
 description: Qué formatos de archivo y cuantizaciones carga InvokeAI para cada familia de modelos, codificador de texto, VAE y adaptador.
-lastUpdated: 2026-11-18
+lastUpdated: 2026-12-02
 sidebar:
   order: 3
 ---
@@ -247,6 +247,21 @@ modelos iniciales, no necesita nombre. TAEF2, TAEQI2.1 y TAEW2.2 se reconocen so
   decodificador de vista previa integrado), `taehv1_5` y los decodificadores TAEHV "super". Se instalan como modelos desconocidos.
 - Una carpeta Diffusers `AutoencoderTiny` (por ejemplo, el repositorio `madebyollin/taesdxl` entero) se instala como
   VAE y no se usa para las vistas previas. Instala en su lugar el archivo único.
+
+## Segmentación
+
+| Modelo | Carpeta de Hugging Face | Archivo único | GGUF y cuantizado |
+|---|---|---|---|
+| SAM 3 (`facebook/sam3`) | ✓ | ✗ | ✗ |
+
+SAM 3 es el único modelo de segmentación que se instala desde el Model Manager; las herramientas de Segment Anything 1 y 2 y Grounding
+DINO descargan sus modelos la primera vez que se usan. El nodo **Segment Anything 3** del editor de workflows usa SAM 3. Una
+carpeta de SAM 3 se reconoce por su `config.json` (un `Sam3VideoModel` o `Sam3Model`) y se instala solo si también
+contiene sus archivos de procesador y tokenizador y todos los tensores del detector, sin cuantizar, en `model.safetensors` o en los
+fragmentos que enumera `model.safetensors.index.json`. Los tensores del rastreador de vídeo de los mismos archivos se ignoran. Una carpeta sin pesos, como el repositorio `facebook/sam3.1`, que solo incluye un
+checkpoint `.pt`, se rechaza al instalarla con un mensaje que remite a `facebook/sam3`. El archivo `sam3.pt` de
+`facebook/sam3` no se descarga. El modelo se publica bajo la [SAM License](https://github.com/facebookresearch/sam3/blob/main/LICENSE) de Meta y tiene acceso restringido: solicita acceso en su página de Hugging Face, espera la aprobación
+de Meta y añade después tu token de HuggingFace en **API Keys**, en el Model Manager.
 
 ## LoRAs y adaptadores
 

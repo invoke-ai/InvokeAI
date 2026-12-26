@@ -1,7 +1,7 @@
 ---
 title: Gestionar modelos de generación de contenido
 description: Instala modelos de imagen y video, añade sus claves de API, edítalos y mantenlos en el Model Manager.
-lastUpdated: 2026-11-10
+lastUpdated: 2026-12-02
 ---
 
 import { Card, CardGrid, LinkCard, Steps } from '@astrojs/starlight/components';
@@ -33,7 +33,7 @@ Invoke genera con modelos: modelos locales que se ejecutan en tu propio hardware
   </Card>
 </CardGrid>
 
-Los modelos de segmentación (Segment Anything) no se instalan aquí: se descargan la primera vez que una herramienta los usa.
+**SAM 3** (segmentación mediante prompts de texto) se instala aquí como cualquier otro modelo. Lo usa el nodo **Segment Anything 3** del editor de workflows. Segment Anything 1 y 2 y Grounding DINO no se instalan aquí: se descargan la primera vez que una herramienta los usa. SAM 3 se publica bajo la [SAM License](https://github.com/facebookresearch/sam3/blob/main/LICENSE) de Meta y tiene acceso restringido: solicita acceso en su página de Hugging Face, espera la aprobación de Meta y añade después tu token de HuggingFace en **API Keys**, en el Model Manager.
 
 ## Local o externo
 
