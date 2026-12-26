@@ -1,0 +1,59 @@
+---
+title: HiDiffusion
+sidebar:
+  order: 12
+---
+
+# HiDiffusion
+
+HiDiffusion est une amélioration facultative du débruitage qui peut affiner les détails et la structure aux hautes résolutions pour SD 1.5, SD 2.1 et SDXL. Il modifie l'UNet pendant le débruitage et son effet est surtout visible à partir de 1536 px.
+
+L'implémentation intégrée inclut les définitions de clés de modules pour SD 1.5 et SDXL. SD 2.1 réutilise volontairement le mappage des clés de modules de SD 1.5.
+
+En savoir plus : https://github.com/megvii-research/HiDiffusion
+
+## Où trouver les bascules
+
+1. Ouvrez le widget **Generate** et sélectionnez un modèle SD 1.5 ou SDXL.
+2. Dépliez **Advanced**.
+3. Activez **HiDiffusion** et ajustez éventuellement ses bascules et ses ratios :
+   - **HiDiffusion: RAU‑Net**
+   - **HiDiffusion: Window Attention**
+   - **HiDiffusion: Automatic Ratios**
+   - **HiDiffusion: T1 Ratio**
+   - **HiDiffusion: T2 Ratio**
+
+## Rôle des bascules
+
+- **HiDiffusion** : active le patch HiDiffusion pour le débruitage. Utilisez-le pour les générations en haute résolution ; l'effet reste subtil aux tailles plus faibles.
+
+- **HiDiffusion: RAU‑Net** : active les blocs RAU‑Net. Cela améliore généralement la structure et les détails de moyenne fréquence, surtout aux grandes résolutions.
+
+- **HiDiffusion: Window Attention** : active les blocs d'attention fenêtrée. Cela peut renforcer la texture et les détails locaux, mais peut légèrement affecter la cohérence globale sur certains prompts.
+
+- **HiDiffusion: Automatic Ratios** : utilise en arrière-plan les presets T1/T2 discrets d'origine de HiDiffusion, propres au modèle et à la résolution. SDXL utilise le preset 2048 tant qu'au moins une des deux dimensions latentes reste sous le seuil de référence de 4096, et le preset 4096 seulement lorsque les deux dimensions l'atteignent. Les ratios automatiques sont activés par défaut pour les nouveaux réglages de Generate. Les activer utilise les presets automatiques pour la génération tout en laissant les positions des curseurs manuels désactivées. Les désactiver restaure ces valeurs manuelles, y compris après avoir enregistré puis rouvert le projet. Les valeurs manuelles démarrent à T1 0.4 et T2 0 jusqu'à modification. Les réglages numériques déjà enregistrés conservent leurs valeurs, y compris un zéro explicite.
+
+- **HiDiffusion: T1 Ratio** : contrôle la durée pendant laquelle l'étape RAU-Net principale reste active. Aux résolutions extrêmes, il s'agit de la plus tardive des deux coupures RAU-Net. Des valeurs plus basses changent d'étape plus tôt.
+
+- **HiDiffusion: T2 Ratio** : contrôle manuellement la fin de l'étape RAU-Net précoce supplémentaire. Pour une génération SDXL ordinaire, il contrôle aussi le moment où l'étape principale commence. Lorsque les ratios automatiques sont activés, l'implémentation d'origine utilise une limite fixe de `8 / 50` pour cette étape précoce au preset 2048. Des valeurs manuelles excessives peuvent réduire la diversité des poses et des arrière-plans ou introduire des artefacts. T2 ne peut pas dépasser T1 ; des valeurs égales, y compris 0/0, sont autorisées. T2 ne contrôle pas l'attention fenêtrée.
+
+Le nœud de débruitage possède une seule bascule **Automatic Ratios** qui contrôle les deux ratios. Ses entrées numériques conservent leurs valeurs manuelles lorsqu'elle est désactivée. Les requêtes API utilisent `hidiffusion_auto_ratios` pour choisir les presets ; un zéro numérique explicite reste une valeur manuelle. Le nœud de débruitage et l'API utilisent les ratios manuels par défaut ; les ratios automatiques s'activent volontairement avec cette bascule. Generate active les ratios automatiques pour les nouveaux projets et envoie le mode explicitement. Une entrée numérique nulle dans l'API devient zéro. Les workflows enregistrés plus anciens dont les deux ratios sont explicitement nuls retrouvent le mode automatique à l'ouverture ; les connexions de ratios entrantes conservent le mode manuel.
+
+Les noms d'entrée T1/T2 sont conservés pour la compatibilité de l'API avec les clés de code de l'implémentation d'origine. T2 est la limite la plus précoce et T1 la plus tardive ; n'interprétez pas ces noms comme un ordre chronologique. Avec les ratios automatiques au preset SDXL 2048, l'étape supplémentaire s'exécute pendant les 8 premières étapes de débruitage sur 50, l'étape principale prend ensuite le relais jusqu'à T1, puis l'UNet ordinaire est utilisé. L'inpainting suit le calendrier non agressif d'origine et n'utilise pas l'étape précoce supplémentaire.
+
+Pour l'image vers image et l'inpainting, ces phases conservent leurs positions dans le calendrier de débruitage complet. InvokeAI les rogne sur les étapes réellement sélectionnées de l'échantillonneur au lieu de redémarrer HiDiffusion à la première étape restante. Cela préserve aussi les coupures pour les calendriers non linéaires comme Karras, où la force de débruitage n'est pas une fraction linéaire des étapes d'inférence. Si le débruitage commence après T1, RAU-Net n'est pas appliqué.
+
+### Contrainte sur les ratios manuels
+
+Lorsque vous réglez les ratios manuellement, **T2 doit être inférieur ou égal à T1**. T2 contrôle une étape supplémentaire de réduction de résolution qui dépend de l'étape principale T1. Laisser T2 actif après la fin de T1 produirait un ordre d'étapes RAU-Net invalide et peut causer de graves artefacts de structure.
+
+Les deux entrées manuelles acceptent des valeurs de 0 à 1. La génération est bloquée avec une explication lorsque les deux remplacements sont définis et que `T2 > T1` ; corrigez l'une des deux valeurs avant de générer. Les workflows ou les requêtes API dont l'ordre des ratios résolus est invalide sont rejetés par le serveur. Zéro est un remplacement explicite, distinct des ratios automatiques.
+
+## Conseils
+
+- Commencez autour de **1536–2048 px** pour SDXL. Les ratios automatiques n'interpolent pas : le preset 4096 d'origine n'est sélectionné que lorsque les deux dimensions de l'image atteignent 4096 px (512 pixels latents). Testez explicitement les tailles intermédiaires et non carrées avant d'augmenter l'un des ratios manuellement.
+- La génération SDXL ordinaire utilise le calendrier étagé d'origine : le chemin RAU-Net supplémentaire est actif d'abord, le chemin principal prend le relais à la limite précoce, et l'UNet ordinaire prend le relais à T1. L'inpainting n'utilise pas l'étape agressive initiale.
+- HiDiffusion s'applique uniquement à l'étape de débruitage de base de SDXL, pas à l'étape facultative de refiner.
+- L'attention fenêtrée revient à une attention globale ordinaire lorsqu'une dimension de la carte de caractéristiques ne peut pas être divisée selon sa disposition en fenêtres 2x2. Cela évite la perte de détails liée au redimensionnement de la carte de caractéristiques uniquement pour le partitionnement en fenêtres.
+- Si les résultats semblent moins bons, désactivez d'abord **Window Attention**, puis RAU‑Net.
+- Les effets varient selon le planificateur et le modèle ; comparez avec la même graine pour un test équitable.

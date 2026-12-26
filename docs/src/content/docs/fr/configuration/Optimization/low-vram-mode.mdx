@@ -1,0 +1,516 @@
+---
+title: Mode Low-VRAM
+description: Comment Invoke exécute des modèles plus grands que la mémoire de votre GPU, les réglages d'invokeai.yaml qui l'ajustent, et que faire lorsque la mémoire reste insuffisante.
+lastUpdated: 2026-12-12
+sidebar:
+  order: 2
+---
+
+import SetupPicker from '@components/SetupPicker.astro';
+import SetupSwitch from '@components/SetupSwitch.astro';
+import SetupVariant from '@components/SetupVariant.astro';
+import VramBudget from '@components/memory/VramBudget.astro';
+
+Le mode Low-VRAM vous permet de générer avec des modèles plus grands que la mémoire de votre GPU, comme le FLUX.1 dev non
+quantifié d'environ 24 Go.
+Invoke garde en VRAM autant de couches d'un modèle que la mémoire peut en contenir, et diffuse les autres depuis la RAM à
+mesure que chaque étape en a besoin.
+
+:::tip[Activé par défaut]
+Le mode Low-VRAM (`enable_partial_loading: true`) est activé dans toutes les installations : il n'y a donc rien à
+activer. Il fonctionne sur les GPU NVIDIA et AMD ainsi que sur les GPU Intel, dédiés (Arc) ou intégrés. Sur Apple silicon
+et sur le CPU, les modèles se chargent entièrement en mémoire système et les réglages de VRAM de cette page ne
+s'appliquent pas.
+
+Vous ne savez pas quelle option mémoire convient à votre GPU et à votre modèle ? Commencez par
+[De quelle option mémoire ai-je besoin ?](/configuration/optimization/memory-options/).
+:::
+
+## Notes par plateforme
+
+Certains pilotes déplacent vers une mémoire système bien plus lente la mémoire qui ne tient pas en VRAM, au lieu
+d'échouer. Choisissez votre configuration pour voir ce qu'il faut modifier.
+
+<SetupPicker shows="notes" />
+
+<SetupSwitch>
+<SetupVariant os="windows" gpu="nvidia">
+**Désactivez le repli NVIDIA sur la mémoire système (sysmem fallback).** Lorsque la VRAM est pleine, le pilote Windows
+déplace de la mémoire vers la RAM système. Cela ressemble à ce que fait Invoke lui-même, mais la version du pilote n'est
+pas conçue pour des charges comme celles d'Invoke et ralentit énormément la génération.
+
+1. Ouvrez le **NVIDIA Control Panel**.
+2. Dans le panneau de gauche, développez **3D Settings** et cliquez sur **Manage 3D Settings**.
+3. Dans le panneau de droite, définissez **CUDA - Sysmem Fallback Policy** sur **Prefer No Sysmem Fallback**.
+
+![Le réglage CUDA - Sysmem Fallback Policy dans le NVIDIA Control Panel, défini sur Prefer No Sysmem Fallback](../assets/cuda-sysmem-fallback.png)
+</SetupVariant>
+<SetupVariant os="windows" gpu="amd">
+**AMD sous Windows (ROCm).** Avec un build ROCm de PyTorch (voir la [configuration requise](/start-here/system-requirements/)),
+Windows se comporte comme si le repli sysmem de NVIDIA était toujours activé : une allocation qui ne tient pas est
+déplacée vers une mémoire système bien plus lente au lieu d'échouer, et elle y reste. Le Gestionnaire des tâches
+(Task Manager) l'affiche comme de la mémoire GPU partagée. Invoke contourne le problème :
+
+- Le cache des modèles planifie en fonction du budget de mémoire vidéo que Windows accorde à Invoke, et non de la VRAM
+  totale de la carte.
+- L'allocateur de PyTorch utilise par défaut `expandable_segments:True` (voir `pytorch_cuda_alloc_conf` sous
+  [Réglages](#settings)), pour que la VRAM fragmentée ne repousse pas les allocations.
+- Les décodages trop grands pour la carte sont [découpés en mosaïque](#tiled-vae-decode-and-encode) avant de commencer :
+  attendre une erreur de mémoire insuffisante ne marche pas ici, car aucune n'arrive.
+- Lorsqu'au moins 512 Mio de la mémoire GPU d'Invoke restent en mémoire système après deux générations de suite, le
+  journal le signale (`Windows kept … GiB of Invoke's GPU memory … in shared system memory`). D'autres programmes sur le
+  même GPU, comme des jeux ou des navigateurs, peuvent eux aussi repousser la mémoire d'Invoke : fermez-les. Si cela
+  continue, réduisez la taille de l'image, baissez `max_cache_vram_gb` ou augmentez `device_working_mem_gb`, puis
+  redémarrez Invoke pour que la mémoire revienne en VRAM.
+</SetupVariant>
+<SetupVariant gpu="intel">
+Rien à modifier pour ce GPU : les [réglages](#settings) ci-dessous s'appliquent tels quels.
+</SetupVariant>
+<SetupVariant os="windows" gpu="arm64">
+**RTX Spark (N1X) : laissez CUDA - Sysmem Fallback Policy sur Driver Default.**
+
+RTX Spark utilise une mémoire LPDDR unifiée. Sa mémoire GPU partagée est locale au GPU,
+contrairement à la mémoire système accessible par PCIe des GPU NVIDIA dédiés.
+Les allocations partagées peuvent tout de même être plus lentes à cause de pages plus petites et de la contention.
+NVIDIA gère automatiquement le placement des allocations.
+
+La recommandation de désactiver le repli, valable pour les GPU dédiés, n'a pas été
+validée sur RTX Spark. Laissez le réglage inchangé. Voir le
+[RTX Spark Unified Memory Guide](https://docs.nvidia.com/rtx-spark/rtx-spark-porting-guide/latest/uma/umacuda.html) de NVIDIA.
+</SetupVariant>
+<SetupVariant os="linux" gpu="nvidia amd">
+Rien à modifier pour ce GPU : les [réglages](#settings) ci-dessous s'appliquent tels quels.
+</SetupVariant>
+<SetupVariant gpu="apple none">
+Ici, les modèles se chargent entièrement en mémoire système : le chargement partiel et les réglages de VRAM ci-dessous ne
+s'appliquent donc pas. Pour utiliser moins de mémoire, prenez un build plus petit du modèle : voir le
+[comparatif des formats](/configuration/optimization/memory-options/#format-comparison).
+</SetupVariant>
+</SetupSwitch>
+
+## Réglages
+
+Tous se placent dans [`invokeai.yaml`](/configuration/invokeai-yaml/) et prennent effet après un redémarrage. La plupart
+des utilisateurs n'en ont besoin d'aucun.
+
+| Réglage | Défaut | Modifiez-le quand | Compromis |
+| --- | --- | --- | --- |
+| `enable_partial_loading` | `true` | Tous les modèles que vous utilisez tiennent en VRAM et vous voulez les charger entièrement. | Désactivé, un modèle plus grand que la VRAM libre manque de mémoire. |
+| `device_working_mem_gb` | `3` | Vous obtenez des erreurs de mémoire insuffisante pendant la génération. | Plus de mémoire de travail laisse moins de VRAM aux couches du modèle : davantage d'entre elles sont diffusées depuis la RAM. |
+| `reserve_vram_gb` | `0` | Un autre programme GPU a besoin de VRAM qu'Invoke doit laisser tranquille. | Les modèles sont déchargés ou chargés partiellement plus tôt. |
+| `max_cache_vram_gb` | non défini : mesuré | Vous voulez qu'Invoke utilise moins de VRAM qu'il ne le pourrait. | Sur un GPU dédié, le cache peut ne pas voir la pression mémoire due à d'autres programmes. |
+| `max_cache_ram_gb` | non défini : la moitié de votre RAM moins 2 Go, dans des limites ; Spark utilise son pool partagé | Vous voulez davantage de poids de modèles en cache, ou qu'Invoke utilise moins de RAM système. | Plus de cache garde les modèles chargés plus longtemps, mais consomme plus de RAM : sur un GPU intégré comme Spark, c'est la même mémoire que celle du GPU. |
+| `model_cache_keep_alive_min` | `0` (garde les modèles indéfiniment) | Vous voulez qu'Invoke libère les modèles en cache pendant les périodes d'inactivité, par exemple pour qu'une autre application puisse utiliser la mémoire. | Après le délai, la prochaine utilisation d'un modèle recharge ses poids. |
+| `keep_ram_copy_of_weights` | automatique : omettez la clé ou définissez-la sur `null` (`false` sur CUDA intégré, `true` ailleurs) | Vous voulez arbitrer entre vitesse et mémoire sur un GPU CUDA intégré. | `true` garde une copie fantôme en CPU et accélère les changements de modèle et le patch des LoRA ; `false` réduit la pression sur la mémoire partagée. |
+| [`async_weight_streaming`](/configuration/optimization/async-weight-streaming/) | `false` | Un modèle s'exécute en chargement partiel sur un GPU NVIDIA ou AMD (ROCm). | Activé : étapes plus rapides, images identiques ; environ 384 Mo de VRAM restent libres pour les copies, donc un peu moins du modèle en VRAM, et la RAM des couches diffusées est verrouillée en page. Exige de la place dans le cache RAM pour les modèles d'une génération. |
+| `offload_on_architecture_switch` | `true` | Vous alternez entre des architectures de modèles qui tiennent ensemble en VRAM. | Sur les GPU à mémoire séparée, les modèles passent en RAM ; sur CUDA intégré, les modèles restent chargés jusqu'à ce que le budget du cache ou la pression sur la mémoire partagée exige une éviction. |
+| `clear_vram_after_session` | `false` | Une génération qui se déroule bien une fois manque de mémoire, ou ralentit fortement, lorsqu'on la répète. Sur CUDA intégré, il peut décharger la copie CUDA en double lorsque `keep_ram_copy_of_weights` est activé. | Quelques secondes par élément de la file d'attente pour recharger les modèles depuis la RAM. L'effet sur la mémoire physique en CUDA intégré dépend du matériel. |
+| `pytorch_cuda_alloc_conf` | non défini | Vous voulez ajuster le pic de VRAM réservée, par exemple avec `backend:cudaMallocAsync`. | La meilleure valeur dépend du GPU, du pilote et de la version de CUDA : testez-la. |
+| `auto_tiled_decode` | `true` | Vous ne voulez jamais de décodage en mosaïque sauf si vous le demandez. | Les décodages trop grands pour la carte manquent de mémoire. |
+| `force_tiled_decode` | `false` | Vous voulez que chaque décodage et encodage pris en charge soit en mosaïque. | Plus lent, et pas identique au pixel près à un décodage sans mosaïque. |
+| `wan_memory_optimization` | `false` | Les vidéos Wan manquent de mémoire. | Beaucoup plus lent, et pas identique au bit près avec la même graine. |
+| `pid_memory_optimization` | `false` | Les décodages PiD manquent de mémoire. | Pas identique au bit près avec la même graine. |
+
+Le détail de chacun :
+
+<details>
+<summary><span>`enable_partial_loading` : chargement partiel des modèles</span></summary>
+
+Invoke fait circuler les couches d'un modèle entre la RAM et la VRAM selon les besoins. Lorsqu'une étape a besoin de
+couches qui ne sont pas en VRAM et qu'il n'y a pas de place pour elles, les couches inactives sont déplacées en RAM.
+Chaque couche en RAM est copiée vers le GPU à chaque étape, et le GPU attend la copie ; sur les GPU NVIDIA et AMD (ROCm),
+[Async Weight Streaming](/configuration/optimization/async-weight-streaming/) fait chevaucher ces copies et le calcul. Pour
+charger plutôt chaque modèle entièrement, par exemple sur un GPU qui dispose de beaucoup de VRAM, où c'est plus rapide :
+
+```yaml
+enable_partial_loading: false
+```
+
+</details>
+
+<details>
+<summary><span>`device_working_mem_gb` : mémoire de travail</span></summary>
+
+Invoke garde de la VRAM libre comme mémoire de travail pour le calcul lui-même : 3 Go par défaut, ce qui suffit pour la
+plupart des usages. Si vous manquez encore de mémoire, augmentez-la :
+
+```yaml
+device_working_mem_gb: 4
+```
+
+Un grand décodage VAE peut avoir besoin de plus de 3 Gio. Pour chaque opération, Invoke budgète la plus grande valeur entre son
+estimation et `device_working_mem_gb`, puis ajoute `reserve_vram_gb`. La mémoire réellement libre peut quand même être insuffisante.
+
+</details>
+
+<details>
+<summary><span>`reserve_vram_gb` : VRAM gardée hors du cache des modèles</span></summary>
+
+Cette réserve laisse de la VRAM disponible pour d'autres charges GPU. L'exemple met de côté 1 Gio en plus du
+budget de mémoire de travail.
+
+```yaml
+reserve_vram_gb: 1
+```
+
+</details>
+
+<details>
+<summary><span>`max_cache_vram_gb` et `max_cache_ram_gb` : tailles des caches</span></summary>
+
+Tous les GPU d'un même processus Invoke se partagent le budget `max_cache_ram_gb`. Les poids CPU partagés ne comptent qu'une fois.
+`max_cache_vram_gb` s'applique séparément à chaque GPU. Les deux réglages gouvernent le cache des modèles. D'autres allocations
+peuvent porter l'utilisation totale de la mémoire au-delà de ces budgets.
+
+- **VRAM** : sauf si vous définissez `max_cache_vram_gb`, Invoke mesure la VRAM libre avant chaque chargement, en tenant
+  compte de ce que d'autres programmes utilisent (avec un build ROCm sous Windows, le budget que Windows accorde à
+  Invoke).
+- **RAM** : sauf si vous définissez `max_cache_ram_gb`, le cache obtient la moitié de votre RAM système moins 2 Go. Sur un
+  GPU à mémoire dédiée, il est plafonné à sa VRAM moins `device_working_mem_gb` (ou à `max_cache_vram_gb` si vous le
+  définissez), ailleurs à 32 Go, et il n'est jamais inférieur à 4 Go. Le journal affiche ce calcul au démarrage :
+  `Calculated model RAM cache size: … MB`. Le CUDA intégré natif ignore l'heuristique de la moitié de la RAM : sa limite
+  automatique de cache RAM est le pool d'allocation indiqué par CUDA moins `device_working_mem_gb`, avec un minimum de
+  4 Go. Si vous définissez `max_cache_vram_gb`, le pool est plafonné à cette valeur avant de soustraire
+  `device_working_mem_gb` ; ce plafond explicite a un minimum de 0 Go, et non le minimum automatique de 4 Go. Sur CUDA
+  intégré, ce budget compte les poids de modèles en cache même lorsqu'ils résident dans CUDA ; c'est une limite de
+  capacité, et non un relevé de la mémoire déjà allouée. Lorsqu'un chargement de modèle a besoin de capacité, des
+  contrôles dynamiques de pression mémoire évincent les modèles Spark inactifs.
+
+L'admission en CUDA intégré est coordonnée au sein d'un seul processus InvokeAI. D'autres processus peuvent encore
+consommer de la RAM partagée entre le contrôle de marge et l'allocation.
+
+Par exemple, sur une machine de 32 Go sans autre programme gourmand, `max_cache_ram_gb: 28` met les modèles en cache de
+façon agressive, et ils se rechargent plus vite.
+
+`max_cache_vram_gb` plafonne tout ce que le cache planifie sur le GPU : les poids des modèles, la mémoire de travail et la
+réserve. Consultez [Le budget de VRAM](#the-vram-budget) avant de le définir.
+
+</details>
+
+<details>
+<summary><span>`model_cache_keep_alive_min` : libérer les modèles après une période d'inactivité</span></summary>
+
+La valeur par défaut `0` garde les modèles en cache indéfiniment. Définissez un nombre positif de minutes pour abandonner
+les entrées de modèle déverrouillées après ce temps sans activité du cache des modèles, sur n'importe quel appareil. Sur un
+GPU CUDA intégré, abandonner les entrées libère aussi la mémoire partagée qu'elles occupaient, qu'un autre programme peut
+alors utiliser. La prochaine utilisation par Invoke recharge les poids du modèle.
+
+```yaml
+model_cache_keep_alive_min: 10
+```
+
+</details>
+
+<details>
+<summary><span>`keep_ram_copy_of_weights` : une copie en RAM des modèles chargés</span></summary>
+
+Automatique par défaut : omettez cette clé YAML ou définissez-la sur `null` ; `auto` est un texte explicatif, pas une
+valeur de configuration valide. Invoke garde une copie en RAM sur les appareils à VRAM séparée, mais omet la copie fantôme
+en double sur CUDA intégré, car les deux copies consomment le même pool de mémoire partagée. Définissez-le sur `true` sur
+Spark lorsque des changements de modèle et un patch des LoRA plus rapides valent la pression supplémentaire sur la mémoire
+partagée. Activé, lorsque le déplacement d'un modèle vers le GPU manque de mémoire, Invoke décharge d'abord la copie GPU
+d'un modèle inactif en conservant sa copie en RAM ; si cela ne suffit toujours pas, il abandonne le modèle inactif, qui se
+charge alors depuis le disque à sa prochaine utilisation. Le chargement d'un nouveau modèle depuis le disque sous pression
+mémoire abandonne directement les modèles inactifs. Définissez-le sur `false` pour imposer le comportement qui privilégie
+la mémoire sur n'importe quel appareil. Les GPU Intel intégrés ignorent toujours ce réglage et consignent ce choix une
+fois dans le journal.
+
+```yaml
+keep_ram_copy_of_weights: false
+```
+
+</details>
+
+<details>
+<summary><span>`async_weight_streaming` : copier les couches diffusées pendant que le GPU calcule</span></summary>
+
+Désactivé par défaut. Avec un modèle partiellement chargé sur un GPU NVIDIA ou AMD (ROCm), Invoke verrouille en page les
+couches en RAM et copie chacune vers le GPU pendant que les couches précédentes calculent, au lieu d'arrêter le GPU à
+chaque copie. Les images restent identiques au bit près. Jusqu'à environ 384 Mo de VRAM restent libres pour les copies en
+cours, donc un peu moins du modèle reste en VRAM ; il exige `keep_ram_copy_of_weights: true`, et les couches GGUF et SDNQ
+conservent la copie bloquante. Le verrouillage des couches la première fois coûte du temps : il est donc rentable lorsque
+les modèles d'une génération restent dans le cache RAM ; augmentez `max_cache_ram_gb` s'ils n'y tiennent pas. Détails dans
+[Async Weight Streaming](/configuration/optimization/async-weight-streaming/).
+
+```yaml
+async_weight_streaming: true
+```
+
+</details>
+
+<details>
+<summary><span>`offload_on_architecture_switch` : changement d'architecture de modèle</span></summary>
+
+Lorsqu'une génération utilise des modèles principaux d'une autre architecture que la précédente sur le même GPU (par
+exemple FLUX.1 après SDXL), Invoke déplace de la VRAM vers la RAM, sur les GPU à mémoire séparée, les modèles que la
+nouvelle génération n'utilise pas. Les modèles que les deux utilisent, comme un VAE ou un encodeur de texte partagé,
+restent. Sur CUDA intégré avec la valeur par défaut `keep_ram_copy_of_weights: false`, les changements d'architecture
+laissent les modèles déverrouillés chargés ; le cache les abandonne lorsque sa capacité ou la marge de mémoire partagée
+l'exige. Avec `keep_ram_copy_of_weights: true`, les changements d'architecture peuvent déplacer des modèles en RAM et
+conserver la copie CPU. Si vous alternez entre des architectures qui tiennent ensemble en VRAM, désactivez-le :
+
+```yaml
+offload_on_architecture_switch: false
+```
+
+</details>
+
+<details>
+<summary><span>`clear_vram_after_session` : vider la VRAM après chaque génération</span></summary>
+
+Après chaque élément de la file d'attente (chaque image d'un lot), Invoke déplace en RAM les modèles qu'il détient en VRAM
+séparée et rend la mémoire libérée au pilote du GPU. Les modèles restent en cache en RAM : chaque élément de la file
+d'attente coûte donc quelques secondes pour les recharger, et non un chargement depuis le disque ; avec
+`keep_ram_copy_of_weights: false`, il faut aussi le temps de les recopier en RAM. Sur NVIDIA CUDA intégré, cela peut
+décharger la copie CUDA en double seulement lorsque `keep_ram_copy_of_weights` vaut `true`. Avec le réglage automatique ou
+`false`, le CUDA intégré n'a pas de pool d'appareil séparé à rendre. Les effets sur la mémoire système physique dépendent
+du matériel et ne sont pas vérifiés sur Spark.
+Avec plusieurs GPU, rendre la mémoire retient brièvement une génération qui s'exécute sur un autre GPU.
+
+```yaml
+clear_vram_after_session: true
+```
+
+</details>
+
+<details>
+<summary><span>`pytorch_cuda_alloc_conf` : l'allocateur de PyTorch</span></summary>
+
+Configure l'allocateur de mémoire CUDA de PyTorch, ce qui peut réduire le pic de VRAM réservée. Utiliser l'allocateur
+propre à CUDA fonctionne bien sur de nombreux systèmes :
+
+```yaml
+pytorch_cuda_alloc_conf: "backend:cudaMallocAsync"
+```
+
+Non défini, les valeurs par défaut de PyTorch s'appliquent, avec une exception : avec un build ROCm de PyTorch sous
+Windows, Invoke utilise `expandable_segments:True`, car là-bas une VRAM fragmentée pousse Windows à déplacer des
+allocations vers la mémoire système même lorsque la VRAM libre suffit. Définir `pytorch_cuda_alloc_conf`, ou l'une des
+variables d'environnement `PYTORCH_ALLOC_CONF`, `PYTORCH_CUDA_ALLOC_CONF` et `PYTORCH_HIP_ALLOC_CONF`, remplace cette
+valeur par défaut. Si `PYTORCH_CUDA_ALLOC_CONF` est déjà définie à une autre valeur, elle l'emporte sur
+`pytorch_cuda_alloc_conf` et le journal l'avertit. Les options sont expliquées dans
+[la documentation de PyTorch](https://pytorch.org/docs/stable/notes/cuda.html#optimizing-memory-usage-with-pytorch-cuda-alloc-conf).
+
+</details>
+
+<details>
+<summary><span>`wan_memory_optimization` : mémoire des vidéos Wan</span></summary>
+
+Réduit le pic de VRAM de Wan pendant le débruitage et le décodage, au prix d'une génération bien plus lente et de
+suffisamment de RAM système pour les poids déchargés :
+
+- Avec le chargement partiel activé (par défaut) et un GPU NVIDIA ou AMD, le transformateur Wan garde environ 2 Gio de ses
+  poids en VRAM et diffuse le reste depuis la RAM. Cet élagage peut ne rien changer si le cache des modèles n'en avait déjà
+  pas chargé davantage. Avec `enable_partial_loading: false`, le transformateur reste entièrement en VRAM, mais les autres
+  optimisations ci-dessous s'appliquent quand même.
+- Les activations ponctuelles du transformateur s'exécutent par morceaux, et le conditionnement du pas de temps par token
+  du modèle TI2V est compacté.
+- Un décodage VAE sans mosaïque diffuse ses morceaux directement vers le MP4. Un décodage en mosaïque spatiale conserve son
+  chemin habituel à tuiles complètes.
+
+Les opérations matricielles découpées s'additionnent dans un ordre différent : l'image n'est donc pas garantie identique au
+bit près avec la même graine. `wan_memory_optimization: false` est le chemin de référence.
+
+```yaml
+wan_memory_optimization: true
+```
+
+Les développeurs peuvent vérifier l'estimation de mémoire du VAE Wan sur leur GPU : voir
+[Wan VAE Memory Calibration](/contributing/wan-vae-memory-calibration/).
+
+</details>
+
+<details>
+<summary><span>`pid_memory_optimization` : mémoire de décodage PiD</span></summary>
+
+[PiD](/users-guide/image-generation/advanced-topics/pid-decode/) décode directement en pixels haute résolution : ses
+activations et son échantillonneur peuvent donc avoir besoin de plus de mémoire de travail qu'un décodage VAE normal. Le
+chargement partiel réduit les poids de PiD, mais pas ces intermédiaires en pleine résolution. Ce réglage traite par
+morceaux certaines parties du chemin de pixels de PiD et utilise des intermédiaires d'échantillonneur en float32 au lieu
+de float64, pour tous les décodeurs PiD. Mesuré sur une RTX 4090, le pic de mémoire d'activation passe d'environ 3,7 Go à
+environ 1,5 Go pour un décodage en 2048 px, et d'environ 0,9 Go à environ 0,5 Go en 1024 px. La vitesse reste à peu près
+la même : le découpage coûte environ 4 %, que le calcul d'échantillonneur moins coûteux compense en grande partie.
+
+`device_working_mem_gb` est le plancher de la réservation : pour obtenir toute l'économie à 1024–2048 px, baissez-le autant
+que votre GPU le permet.
+
+Il est désactivé par défaut, car la sortie change : la différence est faible (environ 43 dB de PSNR, indiscernable côte à
+côte), mais la même graine et le même workflow ne reproduiront pas un décodage non optimisé. Le réglage s'applique à tout
+le serveur et n'est pas enregistré dans les métadonnées de l'image : chaque décodage consigne donc sa résolution, son
+nombre de tokens de patch et si le découpage est intervenu (`PiD memory optimization enabled for a … decode`).
+
+```yaml
+pid_memory_optimization: true
+```
+
+</details>
+
+## Calibrer la mémoire de travail d'un modèle
+
+Dans le Model Manager, sélectionnez un modèle, ouvrez **Working memory** et choisissez **Calibrate**.
+
+Les estimations de décodage d'Invoke sont mesurées sur quelques GPU de référence. Votre GPU, votre pilote et vos réglages
+peuvent demander plus ou moins. Une calibration mesure ce que le décodage VAE d'un modèle prend réellement sur votre GPU,
+et Invoke utilise ensuite ces mesures.
+
+- **Ce qu'elle exécute** : quelques courtes générations de texte vers image du modèle, à trois tailles, jusqu'à la plus
+  grande que votre GPU peut décoder d'un seul tenant avec le VAE entièrement chargé dans la mémoire libre sur celui-ci au
+  moment où la calibration est planifiée, dans chaque précision de VAE dans laquelle le modèle peut décoder. Avant chaque
+  opération mesurée, Invoke sort les autres modèles du GPU, de sorte que le modèle mesuré soit entièrement chargé. Chaque
+  taille s'exécute une fois pour chauffer, puis deux fois de plus. Les générations passent par la file d'attente normale :
+  elles attendent derrière le travail en file et y apparaissent comme toute autre génération. Leurs images sont des
+  intermédiaires : elles n'apparaissent jamais dans la galerie ni sur un board, et Clear Intermediates les supprime une
+  fois la calibration terminée.
+- **Qui et où** : les administrateurs uniquement. Il faut exactement un GPU défini comme appareil de génération ; avec
+  plusieurs, elle n'est pas disponible. Une seule calibration s'exécute à la fois sur le GPU : en démarrer une autre
+  pendant qu'une tourne, depuis un autre onglet du navigateur par exemple, est refusé jusqu'à ce que la première se
+  termine ou que vous l'arrêtiez. Cela inclut l'instant entre deux de ses tailles : la calibration d'un autre
+  administrateur dont la page a été fermée retient le GPU pendant deux minutes de plus. Votre propre calibration
+  interrompue ne vous retient pas : en démarrer une nouvelle la remplace. Si une autre calibration s'est tout de même
+  exécutée sur le GPU entre-temps, la première ne peut pas se poursuivre : calibrez-la à nouveau. Si le modèle, ou un autre
+  modèle que la calibration charge, est remplacé ou réinstallé pendant la calibration, les tailles restantes échouent avec
+  une note demandant de calibrer à nouveau, et la calibration compte comme arrêtée : les tailles qu'elle a déjà mesurées
+  sont rejetées elles aussi, puisqu'elles mesuraient le modèle tel qu'il était avant.
+- **Ce qu'elle change** : les décodages jusqu'à la plus grande taille mesurée utilisent les valeurs mesurées, plus la même
+  marge de 5 % que portent les valeurs intégrées. Les mesures gonflées par un pool de mémoire GPU fragmenté, ou prises alors
+  que le VAE n'était que partiellement sur le GPU, sont écartées, et le Model Manager affiche ces tailles comme non prises
+  en compte. Les décodages plus grands utilisent la plus grande des deux valeurs, mesurée ou intégrée. Un décodage en
+  mosaïque utilise les mesures pour chaque tuile lorsqu'elles demandent plus que les valeurs intégrées, et conserve les
+  valeurs intégrées pour ce qu'ajoute la mosaïque. Les autres modèles qui décodent de la même façon (par exemple les
+  modèles SD1.5 et SDXL lorsque vous calibrez un modèle SDXL) utilisent eux aussi les mesures. Comme l'estimation décide à
+  l'avance quand un grand décodage est découpé en tuiles, une calibration peut changer les grandes images qui sont
+  décodées en tuiles.
+- **Où elle s'applique** : sur ce type de GPU uniquement (les cartes identiques la partagent), et seulement tant que les
+  logiciels qui affectent la mémoire restent les mêmes : le système d'exploitation, les versions de PyTorch et du runtime
+  GPU, les variables d'environnement liées à la mémoire et les réglages mémoire d'Invoke. Après un tel changement, Invoke
+  revient aux valeurs intégrées jusqu'à ce que vous calibriez à nouveau. Une mise à jour du pilote conserve les mesures
+  mais les marque comme possiblement périmées jusqu'à une nouvelle calibration.
+- **L'arrêter** : arrêter une calibration lancée depuis le Model Manager, ou vider la file d'attente pendant qu'elle
+  s'exécute, rejette tout ce que cette calibration a mesuré, y compris les tailles déjà terminées ; le Model Manager
+  affiche ces tailles comme non prises en compte parce que la calibration a été arrêtée. Calibrez à nouveau pour les
+  mesurer. Si une taille échoue pour une autre raison, par exemple parce que le GPU manque de mémoire à la plus grande
+  taille, les tailles terminées comptent quand même. Une calibration lancée par l'API sans `attempt_id` compte au
+  contraire de façon autonome : arrêtée, elle conserve les tailles qu'elle a mesurées. Si elles ne doivent pas compter,
+  supprimez l'exécution par l'API (`DELETE /api/v2/models/working_memory/runs/{run_id}`), ou réinitialisez la calibration
+  du modèle dans le Model Manager.
+- **Ce qu'elle ne couvre pas** : les encodages d'image vers image et d'inpainting conservent les valeurs intégrées.
+- **Réinitialisation** : supprimez la calibration d'un modèle depuis le Model Manager, ou toutes les calibrations de ce
+  GPU ; le changement s'applique immédiatement. Réinitialiser un modèle ne supprime que ses propres mesures : là où les
+  mesures d'autres modèles couvrent le même décodage, elles s'appliquent toujours, et le Model Manager indique quels
+  modèles l'ont mesuré. Sinon, les valeurs intégrées s'appliquent de nouveau.
+
+Les mesures sont stockées à côté de la base de données, dans `working_memory/<device class id>.json`.
+
+## Le budget de VRAM
+
+La plupart des utilisateurs doivent laisser `max_cache_vram_gb` non défini. Une valeur explicite, zéro compris, fixe le budget
+du cache GPU. Invoke soustrait la mémoire de travail et la réserve avant de décider combien de poids de modèle peuvent rester sur le GPU.
+
+<VramBudget title="Ce que le cache des modèles peut remplir avec un plafond de 12 Go et les réglages par défaut" cap={12} working={3} reserve={0} />
+
+- Sur un GPU dédié, un plafond remplace la mesure de la VRAM libre pour le placement dans le cache. Laissez de la place aux autres programmes.
+  Sur un NVIDIA CUDA intégré, Invoke vérifie aussi les limites de mémoire partagée en direct, même avec un plafond.
+- Avec un plafond de 12 Gio, un plancher de mémoire de travail de 4 Gio et une réserve de 1 Gio, 7 Gio au plus restent pour les poids.
+  Une estimation d'opération de 6 Gio les ramène à 5 Gio, avant de tenir compte des poids résidents et de la surcharge du streaming.
+- La plupart de ceux qui le définissent veulent qu'Invoke utilise beaucoup moins de VRAM, et le fixent bien en dessous de
+  la VRAM de leur GPU.
+
+## Décodage et encodage VAE en mosaïque
+
+Sans mosaïque, la mémoire dont un VAE a besoin croît avec le carré de la taille de l'image : pour FLUX.1, un encodage
+3072² sans mosaïque culmine à environ 18,8 Gio sur une RTX 4090, contre 0,8 Gio avec mosaïque, et la mémoire en mosaïque
+croît bien plus lentement. Elle croît tout de même : pendant l'assemblage des tuiles, les tuiles décodées et deux copies de
+l'image sont conservées en même temps, soit environ 23 octets par pixel en bf16, auxquels s'ajoutent les latents du nœud et
+le post-traitement. Un décodage FLUX.1 de 24576x24576 avec une tuile de 512 px a mesuré 13,4 Gio sur une RX 9060 XT et
+16,5 Gio sur une RTX 4090, et Invoke réserve au moins cela. La mosaïque coûte un peu de vitesse sur les images plus
+petites, et un résultat en mosaïque n'est pas identique au pixel près à un résultat sans mosaïque.
+
+| Modèle | Automatique (`auto_tiled_decode`) | Toujours (`force_tiled_decode`) | Par nœud (champ **Tiled**) | Relancé en mosaïque après manque de mémoire |
+| --- | --- | --- | --- | --- |
+| SD 1.5, SDXL | – | décodage, encodage | **Latents to Image**, **Image to Latents** | – |
+| FLUX.1 | décodage | décodage, encodage | **Latents to Image**, **Image to Latents** | décodage, encodage |
+| FLUX.2 | décodage | décodage, encodage, images de contrôle et d'inpainting de ControlNet [dev] | **Latents to Image**, **Image to Latents**, **FLUX.2 [dev] ControlNet** | décodage, encodage |
+| Z-Image | décodage | décodage, encodage, image de contrôle de ControlNet | **Latents to Image**, **Image to Latents**, **Z-Image ControlNet** | décodage |
+| Qwen-Image | décodage | décodage, encodage, images de contrôle et d'inpainting de ControlNet | **Latents to Image**, **Image to Latents**, **Qwen Image ControlNet** | – |
+| Qwen-Image-2.1 | décodage, encodage | décodage, encodage | **Latents to Image**, **Image to Latents** | – |
+| Krea-2 | décodage | décodage, référence de style | **Latents to Image** de Qwen-Image | – |
+| Anima | décodage, quel que soit le réglage | encodage | **Image to Latents - Anima** | décodage |
+| Wan 2.2 | décodage vidéo (**Latents to Video - Wan 2.2**) | – | – | – |
+| SD 3, LTX-2 | – | – | – | – |
+
+- **Automatique** : la mosaïque ne démarre que lorsqu'un décodage sans mosaïque prendrait l'essentiel de la mémoire que le
+  GPU garde résidente, donc seulement pour les images trop grandes pour la carte : pour Z-Image sur un GPU de 16 Go, à
+  partir d'environ 1850x1850 sur NVIDIA et d'environ 1500x1500 sur AMD, dont la bibliothèque de convolution demande plus de
+  mémoire. Anima passe en mosaïque un peu plus tôt, car son décodage sans mosaïque chasse le modèle Anima de la VRAM sur
+  les cartes de 8 Go. Les vidéos Wan passent en mosaïque à partir de 832x480 sur les cartes de 8 Go et à partir de 720p
+  sur les cartes de 16 Go.
+- **Krea-2** décode avec le nœud **Latents to Image** de Qwen-Image : il suit donc les réglages et le champ de ce nœud.
+- **MOSS-Image** encode et décode avec les nœuds **Latents to Image** et **Image to Latents** de FLUX.2 : il suit donc la
+  ligne FLUX.2 pour les décodages et les encodages.
+- **LTX-2** décode toujours sa vidéo en tuiles, dimensionnées par les champs **Tile Size** propres au nœud.
+- Le [panneau Upscale](/users-guide/image-generation/upscale/) active la mosaïque de lui-même. Les nœuds dotés d'un champ
+  **Tiled** ont aussi un champ **Tile Size**.
+
+<details>
+<summary>Désactiver la mosaïque automatique</summary>
+
+```yaml
+auto_tiled_decode: false
+```
+
+Les décodages s'exécutent alors sans mosaïque, sauf si elle est demandée. Un décodage trop grand pour la carte manque de
+mémoire : les décodages FLUX.1, FLUX.2 et Z-Image sont relancés en mosaïque (le journal indique
+`VAE decode ran out of memory; retrying with tiling`), les autres échouent, et sous Windows le pilote peut déplacer le
+décodage en mémoire système et l'exécuter très lentement à la place. Sur un build ROCm sous Windows, la mosaïque
+automatique compare avec le budget de mémoire vidéo que Windows accorde à Invoke, qui est inférieur au total de la carte,
+et encore plus bas lorsqu'un autre programme utilise le GPU.
+
+Anima ignore ce réglage : pour lui, découper en mosaïque un grand décodage est ce qui garde le modèle Anima en VRAM, et
+les décodages sans mosaïque ne feraient donc que ralentir.
+
+</details>
+
+<details>
+<summary>Quelle est la différence d'une image en mosaïque ?</summary>
+
+Le VAE regarde l'image entière d'un coup : la différence est donc répartie sur toute l'image, et non limitée aux
+raccords des tuiles. Elle est faible : pour une image FLUX.2 Klein de 1024x1024, 5,6 sur 255 par valeur de pixel en
+moyenne, sans raccord visible. Mais la même graine ne reproduira pas exactement un résultat sans mosaïque.
+
+</details>
+
+## Dépannage
+
+| Symptôme | Que faire |
+| --- | --- |
+| Erreurs de mémoire insuffisante pendant la génération | Augmentez `device_working_mem_gb` à 4 ou plus. Vérifiez que `max_cache_vram_gb` n'est pas défini trop haut (voir [Le budget de VRAM](#the-vram-budget)). |
+| Mémoire insuffisante pendant le décodage d'une grande image | Consultez le [tableau de la mosaïque](#tiled-vae-decode-and-encode) : définissez `force_tiled_decode: true`, ou activez **Tiled** dans le nœud. SD 1.5 et SDXL ne sont pas découpés automatiquement. |
+| Une génération se déroule bien une fois, puis manque de mémoire ou ralentit fortement lorsqu'on la répète | `clear_vram_after_session: true`. |
+| La génération est très lente et le Gestionnaire des tâches (Task Manager) montre de la mémoire GPU partagée utilisée (Windows) | GPU NVIDIA dédiés : désactivez le repli sysmem. AMD : fermez les autres programmes qui utilisent le GPU et consultez les notes AMD. Les deux sous [Notes par plateforme](#platform-notes). |
+| Passer de SDXL à FLUX.1, par exemple, prend quelques secondes à chaque fois | Si les deux tiennent ensemble en VRAM, `offload_on_architecture_switch: false`. |
+| L'utilisation de la RAM est constamment élevée | `keep_ram_copy_of_weights: false`, ou un `max_cache_ram_gb` plus bas. |
+| Invoke se termine avec le code d'erreur `3221225477` sous Windows, ou plante avec `0xc0000005` dans `eventvwr.msc` | Le fichier de pagination de Windows est saturé : voir ci-dessous. |
+
+### Fichier de pagination de Windows
+
+Invoke a besoin de beaucoup de mémoire virtuelle (appelée aussi mémoire allouée, ou « committed »). Sous Windows, cela peut
+atteindre la limite de taille du fichier de pagination, et Invoke plante ; le [ticket n° 7563](https://github.com/invoke-ai/InvokeAI/issues/7563)
+en donne les détails techniques. Le plantage s'accompagne généralement du code d'erreur Windows `3221225477`, ou d'aucune
+erreur du tout et d'une erreur `0xc0000005` (le même code en hexadécimal) dans `eventvwr.msc`.
+
+- Assurez-vous que le disque a de la place pour que le fichier de pagination grandisse. Surveillez l'utilisation du disque
+  pendant qu'Invoke s'exécute : si elle monte près de 100 % avant le plantage, c'est très probablement la cause. Libérez de
+  l'espace disque.
+- Gardez le fichier de pagination en **System managed** (le réglage par défaut) pour que Windows puisse le faire grandir
+  selon les besoins. Sur RTX Spark, de grosses allocations CUDA peuvent tout de même atteindre la limite de mémoire
+  allouée ; voir la note ci-dessous.
+
+:::note[Windows sur ARM64 (RTX Spark)]
+Windows peut manquer de mémoire système allouée avant que CUDA n'épuise le budget de mémoire GPU de Spark. Une [réponse sur le forum NVIDIA Developer](https://forums.developer.nvidia.com/t/rtx-spark-on-windows-cuda-allocations-consume-system-commit-even-with-96-gib-dedicated-gpu-memory/386453/6)
+indique qu'un ingénieur NVIDIA de Spark a confirmé ce comportement. Pour un Spark de 128 Go configuré avec 96 Gio pour le
+GPU, la réponse rapporte qu'un fichier de pagination fixe de **98 304 Mo** (taille initiale et maximale) a résolu les
+échecs liés à la limite de mémoire allouée. Considérez-le comme un contournement propre à une configuration, et non comme
+une exigence universelle d'Invoke : la marge de mémoire allouée nécessaire dépend de la répartition de la mémoire entre GPU
+et CPU et des autres processus. Un fichier de pagination plus grand relève la limite de mémoire allouée de Windows ; il
+n'ajoute pas de mémoire GPU physique.
+:::

@@ -1,0 +1,186 @@
+---
+title: Stable Diffusion 1.5 / 2.x
+description: Générez des images avec Stable Diffusion 1.5 et les modèles SD 2.x hérités, y compris les modèles d'inpainting, ControlNet, T2I-Adapter, les images de référence IP-Adapter, les LoRAs et les embeddings.
+lastUpdated: 2026-11-02
+sidebar:
+  order: 11
+---
+
+Stable Diffusion 1.x et 2.x sont les modèles UNet de diffusion latente d'origine. Ils sont petits et rapides
+selon les critères actuels, fonctionnent sur du matériel modeste et disposent de la plus grande bibliothèque
+de fine-tunes, de LoRAs, d'embeddings et de ControlNets de la communauté.
+
+- **SD 1.x** (en pratique **SD 1.5** et ses fine-tunes) est entraîné en **512×512** et utilise un seul
+  encodeur de texte CLIP. Il est entièrement pris en charge : texte vers image, image vers image, inpainting
+  et outpainting, calques de contrôle, images de référence, guidage régional et agrandissement.
+- **SD 2.x** est traité comme **hérité**. Les modèles que vous installez vous-même se chargent et génèrent,
+  mais InvokeAI ne fournit aucun modèle de départ SD 2.x et certaines fonctionnalités du Canvas ne sont pas
+  disponibles pour cette famille (voir [SD 2.x](#sd-2x)).
+
+InvokeAI identifie automatiquement à l'installation la famille, la **variant** (normale ou inpainting ;
+SD 2.x possède aussi une variante depth) et le **prediction type** (epsilon ou v-prediction).
+
+## Licence
+
+| Modèle | Licence | Usage commercial |
+|---|---|---|
+| SD 1.5 base, Dreamshaper 8, CyberRealistic v4.1, ReV Animated | CreativeML OpenRAIL-M | Autorisé, sous réserve des restrictions d'usage de la licence |
+| Deliberate v5 | CC BY-NC-ND 4.0 | Les entreprises et les services doivent contacter l'auteur ; l'auteur n'impose aucune restriction aux particuliers |
+
+Aucun des modèles de départ ne requiert d'autorisation d'accès.
+
+Ceci est un résumé, pas un avis juridique. Lisez la licence complète sur la page HuggingFace du modèle avant toute utilisation commerciale.
+
+## Matériel
+
+SD 1.5 est le modèle d'image local le plus léger pris en charge par InvokeAI : le tableau
+[Configuration système requise](/start-here/system-requirements/) indique **4 Go de VRAM** et 8 Go de RAM
+comme minimum en 512×512. Sur les cartes plus modestes, voir [Mode faible VRAM](/configuration/optimization/low-vram-mode/).
+
+## Installation
+
+Le chemin le plus simple est le bundle **SD 1.5** parmi les modèles de départ du Model Manager. Il
+installe :
+
+- **Dreamshaper 8** — un modèle principal populaire et polyvalent
+- **EasyNegative** — un embedding d'inversion textuelle pour le prompt négatif
+- Trois **IP-Adapters** pour les images de référence — Standard, Precise et Face — plus leur encodeur d'images
+- Un ensemble de **ControlNets** : Hard Edge Detection (canny), Inpainting, Line Drawing (mlsd), Depth Map,
+  Lighting Detection (Normals), Segmentation Map, Lineart, Lineart Anime, Pose Detection (openpose),
+  Contour Detection (scribble), Soft Edge Detection (softedge), Remix (shuffle) et Tile
+- **SwinIR**, un upscaler 4× utilisé par l'outil **Upscale**
+
+D'autres modèles de départ SD 1.5 peuvent être installés individuellement :
+
+| Modèle de départ | Remarques |
+| --- | --- |
+| CyberRealistic v4.1 | Photoréaliste ; installe son embedding compagnon **CyberRealistic Negative v3** |
+| ReV Animated | Styles fantasy et anime |
+| Dreamshaper 8 (inpainting) | Version inpainting de Dreamshaper 8 |
+| Deliberate v5 | Modèle généraliste polyvalent |
+| Deliberate v5 (inpainting) | Version inpainting de Deliberate v5 |
+| QRCode Monster v2 (SD1.5) | ControlNet pour des QR codes stylisés et scannables |
+| T2I-Adapters : Hard Edge Detection (canny), Sketch, Depth Map | Alternatives plus légères à ControlNet |
+
+Les modèles principaux SD 1.x et 2.x sont autonomes : l'UNet, l'encodeur de texte et le VAE sont fournis en
+une seule installation. Les deux formats sont pris en charge :
+
+- Les dossiers **Diffusers** (par exemple un ID de dépôt HuggingFace comme `Lykon/dreamshaper-8`).
+- Les **checkpoints en fichier unique** (`.safetensors` / `.ckpt`), le format dans lequel la plupart des
+  fine-tunes de la communauté sont publiés.
+
+Aucun jeton HuggingFace n'est nécessaire pour les modèles de départ.
+
+Si un modèle a été identifié de manière incorrecte, ouvrez-le dans le Model Manager et corrigez sa
+**Variant** ou son **Prediction Type**.
+
+## Paramètres de génération
+
+La sélection d'un modèle SD 1.5 applique ces valeurs par défaut, que vous pouvez remplacer globalement ou par
+modèle dans les **Default Settings** du Model Manager :
+
+| Paramètre | Valeur par défaut SD 1.5 |
+| --- | --- |
+| Largeur × Hauteur | 512 × 512 |
+| Étapes | 30 |
+| Échelle CFG | 7 |
+| Planificateur | Euler Ancestral |
+
+- **Résolution** — les dimensions doivent être des multiples de 8. Une taille d'image équivalente à 512×512
+  en nombre de pixels est recommandée. Pour une sortie plus grande, utilisez l'outil **Upscale** ou essayez
+  [HiDiffusion](/users-guide/image-generation/advanced-topics/hidiffusion/).
+- **Prompt négatif** — entièrement pris en charge.
+- **Planificateurs** — la liste standard complète (DDIM, DPM++ 2M Karras, Euler, Euler Ancestral, UniPC,
+  etc.) est disponible.
+- **Syntaxe des prompts** — les prompts SD prennent en charge la [pondération Compel et les fonctions de prompt](/users-guide/image-generation/advanced-prompt-syntax/#attention-weighting).
+
+La section **Advanced** du panneau **Generate** ajoute ces contrôles spécifiques à SD :
+
+- **CLIP Skip** — ignore les dernières couches de l'encodeur de texte (jusqu'à 12 pour SD 1.5). Certains
+  fine-tunes, notamment les modèles anime, sont conçus pour être utilisés avec.
+- **CFG Rescale** — destiné aux modèles entraînés avec un SNR zéro-terminal ; une valeur autour de `0.7`
+  est suggérée pour ceux-ci. Laissez-la à 0 pour les modèles ordinaires.
+- **Seamless Tiling** — génère des images qui se raccordent sans couture visible, sur l'axe X, l'axe Y ou les deux.
+- **VAE** et **VAE Precision** — remplacent le VAE intégré au modèle et choisissent fp32 ou fp16 pour
+  l'encodage et le décodage. VAE Precision vaut fp32, sauf si les paramètres par défaut du modèle dans le
+  Model Manager indiquent fp16.
+- **HiDiffusion** — améliore la structure aux résolutions élevées. Voir
+  [HiDiffusion](/users-guide/image-generation/advanced-topics/hidiffusion/).
+
+## Modèles d'inpainting
+
+Les modèles dotés d'une variante inpainting (comme **Dreamshaper 8 (inpainting)** et
+**Deliberate v5 (inpainting)**) sont détectés automatiquement. Ils sont conçus pour remplir les zones
+masquées et étendre les images sur le Canvas, et mélangent généralement le nouveau contenu à l'image
+environnante mieux qu'un modèle normal. Le ControlNet **Inpainting** est une alternative qui fonctionne avec
+des modèles SD 1.5 ordinaires.
+
+## LoRAs et embeddings
+
+- Les **LoRAs** pour SD 1.x (et SD 2.x), y compris les variantes LyCORIS, sont pris en charge. Les
+  adaptateurs LoKr peuvent stocker chaque opérande de Kronecker en entier ou sous forme de paire factorisée
+  `_a` / `_b`. Ajoutez les LoRAs dans la section LoRA du panneau **Generate**. Les LoRAs conçus pour une autre
+  famille de modèles ne sont pas appliqués.
+- Les **embeddings d'inversion textuelle** sont pris en charge dans les prompts positif et négatif. Tapez
+  `<` dans une zone de prompt pour choisir parmi les embeddings compatibles que vous avez installés — par
+  exemple `EasyNegative` dans le prompt négatif.
+
+## Calques de contrôle
+
+SD 1.5 prend en charge les modèles **ControlNet** et **T2I-Adapter** comme calques de contrôle sur le Canvas.
+Un calque de contrôle guide la composition à partir d'une image — contours, profondeur, pose, line art, etc.
+Voir [Ajout d'une image de la galerie à un calque](/users-guide/canvas/introduction/#adding-a-gallery-image-to-a-layer) pour créer un calque de contrôle à partir d'une image.
+
+## Images de référence (IP-Adapter)
+
+SD 1.5 prend en charge jusqu'à **cinq images de référence**, via les modèles IP-Adapter :
+
+- **Standard Reference** — référence une image avec une précision plus souple.
+- **Precise Reference** — référence une image avec plus de précision.
+- **Face Reference** — une référence précise adaptée aux visages.
+
+Chaque image de référence possède un **Weight** sur sa ligne et, dans ses paramètres (le chevron à côté de
+**Weight**), un **Mode** — **Style**, **Composition** ou **Both** —, la plage d'étapes pendant laquelle la
+référence est active et, en mode Style, une **Style variant** (Standard, Strong ou Precise).
+
+Les IP-Adapters de départ embarquent leur propre encodeur d'images. Le sélecteur **CLIP Vision** à côté du
+modèle ne compte que pour les IP-Adapters installés depuis un fichier checkpoint unique ; si l'encodeur
+choisi n'est pas installé, il est téléchargé à la première utilisation.
+
+## Guidage régional
+
+SD 1.5 prend en charge le **guidage régional** sur le Canvas : chaque région peut avoir son propre prompt
+positif, son propre prompt négatif et ses propres images de référence IP-Adapter.
+
+## Agrandissement
+
+L'outil **Upscale** prend en charge les modèles principaux SD 1.5. Il nécessite un ControlNet **Tile** pour
+SD 1.5 (le ControlNet **Tile** de départ fait partie du bundle), et le modèle **SwinIR** du bundle peut
+servir d'upscaler.
+
+## Workflows
+
+La bibliothèque de workflows contient **Text to Image - SD1.5** et **MultiDiffusion SD1.5**. Dans l'éditeur
+de workflows, les modèles SD 1.x et 2.x se chargent avec le nœud **Main Model - SD1.5, SD2** et se pilotent
+avec **Prompt - SD1.5**. Parmi les autres nœuds compatibles : **Denoise - SD1.5, SDXL**,
+**Apply LoRA - SD1.5**, **ControlNet - SD1.5, SD2, SDXL**, **T2I-Adapter - SD1.5, SDXL**,
+**IP-Adapter - SD1.5, SDXL**, **Apply CLIP Skip - SD1.5, SDXL** et **Apply Seamless - SD1.5, SDXL**.
+
+## SD 2.x
+
+Les modèles SD 2.x (SD 2.0 et 2.1 et leurs fine-tunes) sont pris en charge pour les modèles que vous
+installez vous-même, depuis un dossier Diffusers ou un checkpoint en fichier unique. Il n'existe aucun modèle
+de départ SD 2.x.
+
+- **Valeurs par défaut** — la sélection d'un modèle SD 2.x applique 768×768, 30 étapes, CFG 7 et Euler
+  Ancestral. Cela convient aux checkpoints v-prediction 768px. Pour les checkpoints `-base` 512px, passez la
+  taille à 512×512, ou définissez-la comme valeur par défaut du modèle dans le Model Manager.
+- **Type de prédiction** — les checkpoints SD 2.x peuvent être epsilon ou v-prediction. InvokeAI le détecte
+  à l'installation depuis le checkpoint ou sa configuration de planificateur. Si la sortie d'un modèle semble
+  incorrecte, vérifiez son **Prediction Type** dans le Model Manager.
+- **CLIP Skip** va jusqu'à 24, et **CFG Rescale**, **Seamless Tiling**, le prompt négatif et les prompts
+  régionaux fonctionnent comme pour SD 1.5.
+- **Non disponible pour SD 2.x sur le Canvas** : les calques de contrôle, les images de référence
+  (IP-Adapter), HiDiffusion et l'outil **Upscale**. Dans l'éditeur de workflows, le nœud
+  **ControlNet - SD1.5, SD2, SDXL** accepte bien les ControlNets SD 2.x.
+- Les **LoRAs et embeddings** conçus pour SD 2.x sont pris en charge.

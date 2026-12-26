@@ -1,0 +1,82 @@
+---
+title: Gestionnaire de nœuds personnalisés
+description: Installez, parcourez et désinstallez des packs de nœuds de la communauté depuis le gestionnaire Nodes, ou ajoutez-les vous-même au dossier des nœuds.
+lastUpdated: 2026-10-26
+sidebar:
+  order: 5
+---
+
+import { Steps } from '@astrojs/starlight/components';
+
+Le gestionnaire Nodes installe des packs de nœuds depuis une URL Git, liste les packs que vous possédez et les nœuds que chacun ajoute, et
+les désinstalle. Ouvrez **Nodes** dans le Launchpad, ou **Manage › Nodes** dans le menu de l'application. Lorsque le mode multi-utilisateur est activé,
+seuls les administrateurs le voient. [Nœuds de la communauté](/users-guide/workflows/community-nodes/) liste des packs à installer.
+
+:::caution[N'installez que des packs de confiance]
+Un pack de nœuds exécute du code Python sur votre machine avec les droits d'InvokeAI.
+:::
+
+## Installer depuis une URL Git
+
+<Steps>
+
+1. Cliquez sur **Add Nodes**.
+
+2. Collez l'URL du dépôt du pack dans **Git URL**, par exemple `https://github.com/JPPhoto/curves-node.git`, puis cliquez sur
+   **Install** ou appuyez sur Entrée. Le champ refuse un pack que vous possédez déjà.
+
+3. InvokeAI clone le dépôt dans votre répertoire de nœuds, dans un dossier nommé d'après la dernière partie de l'URL, et charge
+   ses nœuds sans redémarrage. Chaque fichier `.json` de workflow du dépôt est ajouté à la bibliothèque de workflows, partagé avec
+   tous les utilisateurs et balisé `node-pack:<pack name>`.
+
+</Steps>
+
+L'installation échoue lorsque le dépôt n'a pas de fichier `__init__.py` à sa racine, car InvokeAI ne charge que les dossiers qui en
+contiennent un.
+
+La **Install Queue**, sous les panneaux, montre chaque installation pendant son exécution, puis son résultat. Repliée, elle montre l'installation
+en cours et le nombre de packs en échec et installés ; dépliez-la pour lister toutes les installations et désinstallations de cette
+session, ou agrandissez-la pour qu'elle occupe la page. Chaque ligne indique son issue et son éventuel message. Une installation en échec propose
+**Retry install**, un pack installé propose **Open node pack**, et **Clear finished** retire les lignes terminées.
+
+InvokeAI n'installe pas les dépendances Python d'un pack, car cela pourrait casser son propre environnement. Lorsque le pack a un
+`requirements.txt` ou un `pyproject.toml`, un avis **Dependencies required** reste affiché à l'écran : installez les paquets dans
+l'environnement d'InvokeAI comme le décrit le README du pack, puis redémarrez InvokeAI.
+
+## Installer manuellement
+
+La section **Install manually** de **Add Nodes** affiche le **Nodes Directory** avec un bouton qui copie son chemin. C'est
+le dossier `nodes` de la racine de votre installation d'InvokeAI, sauf si le réglage `custom_nodes_dir` le modifie.
+
+<Steps>
+
+1. Clonez-y un pack avec `git clone <url>`, ou extrayez son ZIP dans son propre dossier à cet endroit.
+
+2. Cliquez sur **Reload** au-dessus de la liste des packs, ou redémarrez InvokeAI.
+
+</Steps>
+
+Pour mettre à jour un pack que vous avez cloné, exécutez `git pull` dans son dossier et redémarrez InvokeAI.
+
+## Gérer les packs installés
+
+| Où | Ce que cela fait |
+| --- | --- |
+| Liste **Node Packs** | Le nom de chaque pack et son nombre de nœuds. Cherchez par nom ou par chemin ; filtrez sur **Packs with no nodes** ; triez par nom, nombre de nœuds ou chemin. |
+| La page d'un pack | Son nombre de nœuds, son chemin, **Uninstall**, et un aperçu de chaque nœud qu'il ajoute, avec les champs de chaque nœud. |
+| Clic droit sur un pack | **Copy path** et **Uninstall**. |
+| **Reload** | Analyse de nouveau le répertoire des nœuds et charge les packs ajoutés depuis le démarrage. |
+
+Un pack sans nœuds a généralement échoué à l'importation : rechargez ou redémarrez, vérifiez ses dépendances, et lisez la console du serveur
+pour y trouver l'erreur.
+
+## Désinstaller un pack
+
+**Uninstall** supprime le dossier du pack, retire ses nœuds de l'éditeur et supprime les workflows qu'il a importés.
+Les workflows que vous avez créés vous-même restent, mais affichent des erreurs pour les nœuds du pack jusqu'à ce que vous le réinstalliez ou retiriez ces nœuds.
+Redémarrez InvokeAI pour que la suppression prenne pleinement effet : le code Python du pack reste chargé jusque-là.
+
+## Publier votre propre pack
+
+[Création de nœuds](/development/guides/creating-nodes/) explique comment construire un pack, et comment le référencer dans
+[Nœuds de la communauté](/users-guide/workflows/community-nodes/).

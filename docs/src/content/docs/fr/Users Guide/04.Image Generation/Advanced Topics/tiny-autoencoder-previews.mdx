@@ -1,0 +1,137 @@
+---
+title: Aperçus Tiny AutoEncoder
+lastUpdated: 2026-11-10
+sidebar:
+  order: 13
+---
+
+import { Steps, Aside } from '@astrojs/starlight/components'
+
+Pendant qu'un modèle débruite, InvokeAI affiche un aperçu de l'image après chaque étape. Par défaut, l'aperçu est une
+projection linéaire des latents : un pixel par latent, agrandi, donc flou et aux couleurs approximatives. Un
+**Tiny AutoEncoder** (TAE) est un petit décodeur de [madebyollin](https://github.com/madebyollin/taesd) (licence MIT)
+qui transforme ces mêmes latents en un aperçu proche de l'image finale, en quelques dizaines de millisecondes sur une
+RTX 4090. Il est prévu pour un GPU ; le décodage sur le CPU est possible mais plus lent (voir
+[Exécuter le décodeur sur le CPU](#running-the-decoder-on-the-cpu)).
+
+Les aperçus TAE ne changent que ce que vous voyez pendant qu'une génération s'exécute. L'image terminée est décodée par
+le VAE du modèle comme toujours et reste identique, que l'option soit activée ou non.
+
+## Activer les aperçus TAE
+
+<Steps>
+1. Définissez l'option dans `invokeai.yaml`, puis redémarrez InvokeAI :
+
+   ```yaml
+   tiny_autoencoder_previews: true
+   ```
+
+   C'est un réglage serveur, désactivé par défaut. Voir [Tous les réglages](/configuration/invokeai-yaml/#all-settings).
+
+2. Dans **Model Manager → Starter Models**, installez le Tiny AutoEncoder des familles avec lesquelles vous générez
+   (recherchez *preview decoder*). Chacun pèse de 5 à 31 Mo. Le filtrage par la famille de votre modèle affiche aussi
+   son décodeur, même lorsque celui-ci est classé sous une autre famille, et un bundle sélectionné nomme son décodeur
+   manquant dans sa ligne de résumé.
+</Steps>
+
+| Modèle de départ | Aperçus pour |
+|---|---|
+| TAESD (décodeur d'aperçu SD 1.x/2.x) | SD 1.x, SD 2.x |
+| TAESDXL (décodeur d'aperçu SDXL) | SDXL, SDXL Refiner |
+| TAESD3 (décodeur d'aperçu SD3) | SD 3 |
+| TAEF1 (décodeur d'aperçu FLUX.1) | FLUX.1, Z-Image |
+| TAEF2 (décodeur d'aperçu FLUX.2) | FLUX.2, FLUX.3, ERNIE-Image, Ideogram 4, MOSS-Image |
+| TAEQI2.1 (décodeur d'aperçu Qwen-Image-2.1) | Qwen-Image-2.1 |
+| TAEW2.1 (décodeur d'aperçu VAE Wan 2.1) | Wan 2.2 T2V et I2V A14B, Qwen-Image, Qwen-Image Edit, Krea-2, Anima |
+| TAEW2.2 (décodeur d'aperçu Wan 2.2 TI2V-5B) | Wan 2.2 TI2V-5B |
+| TAELTX2.3 (décodeur d'aperçu LTX-2.5) | LTX-2.5 |
+
+Un TAE sert toutes les familles qui débruisent dans son espace latent : un seul par ligne suffit. Pour installer un
+fichier TAE que vous possédez déjà, voir [Décodeurs d'aperçu](/users-guide/models/model-format-support/#preview-decoders-tiny-autoencoders)
+pour connaître les fichiers qu'InvokeAI accepte.
+
+FLUX.1, FLUX.2, FLUX.3, ERNIE-Image, MOSS-Image, Anima et LTX-2.5 donnent un aperçu de l'image que le modèle prédit :
+l'aperçu est donc net dès la première étape. Z-Image, SD 3, Qwen-Image-2.1, Qwen-Image, Krea-2, Wan 2.2 et Ideogram 4
+donnent un aperçu du latent bruité courant : les premiers aperçus montrent un bruit net, qui s'estompe à mesure que le
+débruitage progresse. SD 1.x/2.x et SDXL dépendent du planificateur : DDIM, DDPM, Euler, Euler a, Heun, LMS, KDPM2,
+KDPM2 a et DPM++ SDE transmettent leur prédiction et donnent un aperçu net ; DPM++ 2M, 2M SDE, 3M et 2S, UniPC, DEIS,
+PNDM, LCM, TCD et ER-SDE donnent un aperçu du latent bruité.
+
+Un aperçu vidéo montre l'image du milieu du clip. Pour Wan 2.2, le TAE la décode avec l'image qui la précède, dont il a
+besoin comme contexte pour un résultat net ; LTX-2.5 décode l'image du milieu seule.
+
+CogView4 conserve l'aperçu linéaire. MiniMax H3 utilise toujours son propre décodeur intégré pour l'aperçu, quel que
+soit ce réglage.
+
+## Coût et repli
+
+Seules les images d'aperçu réellement envoyées à l'interface sont décodées, entre deux étapes de débruitage. Les
+aperçus sont plafonnés sur leur grand côté : à 512 pixels pour TAEW2.1, dont le décodage exigerait environ 2 Go de VRAM
+en 1024×1024, et à 1024 pixels pour tous les autres TAE. Les générations plus grandes sont prévisualisées en résolution
+réduite et affichées en taille réelle.
+
+Mesuré sur une RTX 4090 en fp16, décodage d'un latent au plafond :
+
+| TAE | Plafond | Temps par aperçu | VRAM pendant le décodage |
+|---|---|---|---|
+| TAESD, TAESDXL, TAESD3, TAEF1, TAEF2 | 1024 pixels | environ 25 ms | environ 0,65 Go |
+| TAEQI2.1 | 1024 pixels | environ 25 ms | environ 0,16 Go |
+| TAEW2.1 | 512 pixels | environ 10–20 ms | environ 0,54 Go |
+| TAEW2.2 | 1024 pixels | environ 24 ms | environ 0,54 Go |
+| TAELTX2.3 | 1024 pixels | environ 29 ms | environ 0,27 Go |
+
+Un aperçu vidéo Wan 2.2, qui décode deux images latentes, prend moins d'environ 32 ms. InvokeAI réserve jusqu'à
+617 MiB de VRAM pour cela, de 832×480 à 1280×720, et 1093 MiB en 1024×1024 ; sur une RTX 4090, il en a utilisé jusqu'à
+599 et 1064 MiB. Sur un CPU, un aperçu prend d'environ 0,3 à 1,1 seconde par image (voir
+[Exécuter le décodeur sur le CPU](#running-the-decoder-on-the-cpu)).
+
+InvokeAI espace les images d'aperçu TAE pour que les aperçus coûtent au plus environ un dixième du temps de débruitage.
+Sur les modèles rapides, l'aperçu se met donc à jour quelques fois par seconde plutôt qu'après chaque étape. En
+pratique, le coût est plus faible : sur une RTX 4090, le débruitage d'une image SDXL en 1024×1024 en 30 étapes a pris
+environ 4,44 s avec les aperçus TAE contre 4,18 s sans, soit environ 6 % de plus.
+
+InvokeAI revient de lui-même à l'aperçu linéaire, et la génération se poursuit toujours :
+
+- **Aucun TAE correspondant installé :** aperçus linéaires. Le journal du serveur indique une fois quel modèle de départ
+  installer, et sous quelle famille la liste des modèles de départ l'affiche.
+- **Le TAE ne tient pas dans la VRAM** à côté du modèle en cours : aperçus linéaires pour cette génération, signalé une
+  fois dans le journal du serveur (`Tiny AutoEncoder '...' does not fit in VRAM next to the running model`). C'est le
+  cas dès que le modèle principal n'est que partiellement chargé en VRAM, comme sur les cartes à faible VRAM. Pour
+  obtenir malgré tout des aperçus TAE, exécutez le décodeur sur le CPU.
+- **Le chargement ou le décodage du TAE échoue :** un avertissement avec l'erreur dans le journal du serveur, une fois
+  par type d'échec, puis des aperçus linéaires pour le reste de cette génération.
+
+## Exécuter le décodeur sur le CPU
+
+La bascule ne compte que tant que `tiny_autoencoder_previews` est activé. Si la ligne de journal ci-dessus apparaît, ou
+si votre GPU est assez occupé pour que vous préfériez garder sa mémoire pour le modèle, ouvrez le TAE dans
+**Model Manager** et activez **Decode previews on CPU**. Le réglage est enregistré immédiatement. Le décodeur réside
+alors dans la RAM système, n'a jamais besoin de VRAM et décode en float32 sur le CPU : il fonctionne donc aussi lorsque
+le modèle de génération occupe tout le GPU. Le changement s'applique à partir de la génération suivante.
+
+Le décodage sur CPU coûte plus de temps, InvokeAI en limite donc le travail :
+
+- L'aperçu est décodé à 512 pixels au maximum sur son grand côté, quel que soit le plafond habituel du TAE, et affiché
+  en taille réelle.
+- Mesuré sur un Ryzen 9 7900 (8 threads, float32) : TAESDXL et TAEF2 prennent environ 0,3 à 0,4 s par image en
+  512 pixels (1,7 s en 1024 pixels, d'où ce plafond). TAEW2.1 prend environ 0,8 à 1,1 s pour une seule image (Anima,
+  Qwen-Image, Krea-2) ; une fenêtre Wan de deux images prend environ 1,9 s en 1024×1024 et environ 1,0 s en 832×480.
+  TAEW2.2 et TAELTX2.3 n'ont pas été mesurés sur CPU. Les CPU plus lents prennent davantage de temps.
+- Les images restent espacées selon leur coût mesuré : avec un décodeur CPU, les aperçus se mettent donc à jour moins
+  souvent. Une image coûtant 0,4 s est suivie d'environ 8 s sans nouvelle image. La dernière image (100 %) est toujours
+  décodée, quel que soit l'espacement. Chaque image est décodée entre deux étapes de débruitage, le GPU l'attend donc :
+  sur une RTX 4090 avec le modèle seulement partiellement en VRAM (1024×1024, 30 étapes), un décodeur CPU a ajouté
+  environ 7 % (SDXL, une image toutes les 5 s) et 9 % (Anima, une image toutes les 12 s) au débruitage par rapport aux
+  aperçus linéaires.
+- Avec plusieurs GPU, un décodage CPU entre en concurrence avec le travail CPU des autres threads de génération.
+- Un décodage CPU a besoin de RAM temporaire que le cache de modèles ne compte pas : environ 0,3 Go pour TAESDXL en
+  512 pixels et environ 1,2 Go pour une fenêtre TAEW2.1 de deux images. Si PyTorch signale que l'allocation a échoué,
+  les aperçus reviennent au mode linéaire pour le reste de cette génération ; sur un hôte Linux qui sur-alloue la
+  mémoire, le tueur de processus hors mémoire du système peut mettre fin au processus à la place.
+
+Les installations sans GPU décodent de toute façon sur le CPU et sont soumises au même plafond de 512 pixels.
+
+<Aside type="note">
+Si plusieurs TAE installés correspondent à une famille, InvokeAI utilise celui dont le nom vient en premier par ordre
+alphabétique.
+</Aside>
