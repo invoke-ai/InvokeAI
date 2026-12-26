@@ -7,17 +7,9 @@ import huggingface_hub
 import numpy as np
 import torch
 from einops import rearrange
-from huggingface_hub import hf_hub_download
 from PIL import Image
 
-from invokeai.backend.image_util.util import (
-    nms,
-    normalize_image_channel_count,
-    np_to_pil,
-    pil_to_np,
-    resize_image_to_resolution,
-    safe_step,
-)
+from invokeai.backend.image_util.util import nms, np_to_pil, pil_to_np, safe_step
 from invokeai.backend.model_manager.load.model_cache.utils import get_effective_device
 
 
@@ -72,78 +64,6 @@ class ControlNetHED_Apache2(torch.nn.Module):
         h, projection4 = self.block4(h, down_sampling=True)
         h, projection5 = self.block5(h, down_sampling=True)
         return projection1, projection2, projection3, projection4, projection5
-
-
-class HEDProcessor:
-    """Holistically-Nested Edge Detection.
-
-    On instantiation, loads the HED model from the HuggingFace Hub.
-    """
-
-    def __init__(self):
-        model_path = hf_hub_download("lllyasviel/Annotators", "ControlNetHED.pth")
-        self.network = ControlNetHED_Apache2()
-        self.network.load_state_dict(torch.load(model_path, map_location="cpu"))
-        self.network.float().eval()
-
-    def to(self, device: torch.device):
-        self.network.to(device)
-        return self
-
-    def run(
-        self,
-        input_image: Image.Image,
-        detect_resolution: int = 512,
-        image_resolution: int = 512,
-        safe: bool = False,
-        scribble: bool = False,
-    ) -> Image.Image:
-        """Processes an image and returns the detected edges.
-
-        Args:
-            input_image: The input image.
-            detect_resolution: The resolution to fit the image to before edge detection.
-            image_resolution: The resolution to fit the edges to before returning.
-            safe: Whether to apply safe step to the detected edges.
-            scribble: Whether to apply non-maximum suppression and Gaussian blur to the detected edges.
-
-        Returns:
-            The detected edges.
-        """
-        device = get_effective_device(self.network)
-        np_image = pil_to_np(input_image)
-        np_image = normalize_image_channel_count(np_image)
-        np_image = resize_image_to_resolution(np_image, detect_resolution)
-
-        assert np_image.ndim == 3
-        height, width, _channels = np_image.shape
-        with torch.no_grad():
-            image_hed = torch.from_numpy(np_image.copy()).float().to(device)
-            image_hed = rearrange(image_hed, "h w c -> 1 c h w")
-            edges = self.network(image_hed)
-            edges = [e.detach().cpu().numpy().astype(np.float32)[0, 0] for e in edges]
-            edges = [cv2.resize(e, (width, height), interpolation=cv2.INTER_LINEAR) for e in edges]
-            edges = np.stack(edges, axis=2)
-            edge = 1 / (1 + np.exp(-np.mean(edges, axis=2).astype(np.float64)))
-            if safe:
-                edge = safe_step(edge)
-            edge = (edge * 255.0).clip(0, 255).astype(np.uint8)
-
-        detected_map = edge
-        detected_map = normalize_image_channel_count(detected_map)
-
-        img = resize_image_to_resolution(np_image, image_resolution)
-        height, width, _channels = img.shape
-
-        detected_map = cv2.resize(detected_map, (width, height), interpolation=cv2.INTER_LINEAR)
-
-        if scribble:
-            detected_map = nms(detected_map, 127, 3.0)
-            detected_map = cv2.GaussianBlur(detected_map, (0, 0), 3.0)
-            detected_map[detected_map > 4] = 255
-            detected_map[detected_map < 255] = 0
-
-        return np_to_pil(detected_map)
 
 
 class HEDEdgeDetector:
