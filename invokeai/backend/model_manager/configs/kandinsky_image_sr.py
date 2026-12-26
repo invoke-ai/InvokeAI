@@ -1,10 +1,10 @@
 """Configs for Kandinsky ImageSR 2.0, the one-step super-resolution model.
 
-Four layouts: the Diffusers folder (transformer and FLUX.1 VAE), and three single files holding only the transformer,
-a GGUF, an INT8 ConvRot safetensors and the FP8 safetensors of the ComfyUI-Kandinsky-Image-SR-2-0 nodes, each with the transformer's config embedded (see
-`kandinsky_image_sr/checkpoint.py`). The single files are claimed by that embedded config alone -- a GGUF by its
-`general.architecture`, a safetensors file by one of two metadata keys -- and then held to the state dict the config
-describes, which is what the loader builds. Everything is read from headers; no tensor data is loaded (the
+Four layouts: the Diffusers folder (transformer and FLUX.1 VAE), and three single files holding only the transformer:
+a GGUF, an INT8 ConvRot safetensors and the FP8 safetensors of the ComfyUI-Kandinsky-Image-SR-2-0 nodes. Each single
+file embeds the transformer's config (see `kandinsky_image_sr/checkpoint.py`) and is claimed by that alone -- a GGUF
+by its `general.architecture`, a safetensors file by one of two metadata keys -- and then held to the state dict the
+config describes, which is what the loader builds. Everything is read from headers; no tensor data is loaded (the
 `comfy_quant` markers aside).
 
 What a file may hold is decided by the `raise_for_unloadable_*` functions, which identification and the loaders share:
@@ -22,11 +22,11 @@ import gguf
 import torch
 from diffusers import AutoencoderKL
 from pydantic import BaseModel, Field
-from safetensors import SafetensorError, safe_open
 
 from invokeai.backend.kandinsky_image_sr.checkpoint import (
     GGUF_ARCHITECTURE,
     TABLE_LAYOUT_CONFIG_KEY,
+    TABLE_LAYOUT_QUANTIZATION,
     TRANSFORMER_CONFIG_KEY,
     check_marked_layer,
     expected_state_dict_shapes,
@@ -55,7 +55,7 @@ from invokeai.backend.model_manager.model_on_disk import (
     read_shard_index_weight_map,
 )
 from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelFormat, ModelType
-from invokeai.backend.quantization.fp8_scaled import COMFY_QUANT_SUFFIX
+from invokeai.backend.quantization.fp8_scaled import COMFY_QUANT_SUFFIX, float_scale_layout_problem
 from invokeai.backend.quantization.gguf.ggml_tensor import GGMLTensor
 from invokeai.backend.quantization.gguf.loaders import UNQUANTIZED_GGML_TYPES
 from invokeai.backend.quantization.int8_convrot import (
@@ -66,7 +66,7 @@ PIPELINE_CLASS_NAME = "KandinskyImageSRPipeline"
 TRANSFORMER_CLASS_NAME = KandinskyImageSRBakedTransformer3DModel.__name__
 
 _WEIGHT_SCALE_SUFFIX = ".weight_scale"
-# What a tensor may be stored as, unless it is an int8 layer's codes or marker: the releases' BF16 and F32, and F16.
+# What a tensor may be stored as, unless it is a marked layer's codes or marker: the releases' BF16 and F32, and F16.
 _DENSE_DTYPES = (torch.float16, torch.bfloat16, torch.float32)
 # The FLUX.1 VAE's config fields that change what it computes without changing a tensor's shape, at their published
 # values, which are also diffusers' defaults.
@@ -149,69 +149,11 @@ class KandinskyImageSR_Checkpoint_Config(Checkpoint_Config_Base, KandinskyImageS
         if mod.path.suffix.lower() != ".safetensors":
             raise NotAMatchError("not a safetensors file")
         metadata = mod.metadata()
-        table_layout = is_table_layout(metadata)
-        if TRANSFORMER_CONFIG_KEY not in metadata and not table_layout:
+        if TRANSFORMER_CONFIG_KEY not in metadata and not is_table_layout(metadata):
             raise NotAMatchError(f"no {TRANSFORMER_CONFIG_KEY} or {TABLE_LAYOUT_CONFIG_KEY} metadata")
-        if table_layout and TRANSFORMER_CONFIG_KEY in metadata:
-            raise InvalidMatchError(
-                f"{mod.path.name} carries both {TRANSFORMER_CONFIG_KEY} and {TABLE_LAYOUT_CONFIG_KEY} metadata, "
-                "so it is not clear which layout it is in"
-            )
-        if table_layout:
-            _raise_for_unloadable_table_layout(mod, metadata)
-        else:
-            _raise_invalid_unless_loadable_file(mod)
+
+        _raise_invalid_unless_loadable_file(mod)
         return cls(**override_fields)
-
-
-def _raise_for_unloadable_table_layout(mod: ModelOnDisk, metadata: dict[str, Any]) -> None:
-    """Refuse the FP8 file the loader cannot build, by what its header says."""
-    name = mod.path.name
-    try:
-        config = transformer_config_from_table_layout(metadata)
-        state_dict = translate_table_layout(mod.load_state_dict(), config)
-        expected = expected_state_dict_shapes(config, state_dict.keys())
-    except ValueError as e:
-        raise InvalidMatchError(f"{name} is a Kandinsky ImageSR file, but {e}") from None
-    layers, weights = _without_sidecars(mod, state_dict, expected)
-    for layer in layers:
-        scale = state_dict[f"{layer}{_WEIGHT_SCALE_SUFFIX}"]
-        if not scale.is_floating_point():
-            raise InvalidMatchError(f"{name}: {layer + _WEIGHT_SCALE_SUFFIX!r} is stored as {scale.dtype}")
-    for key, tensor in weights.items():
-        marked = key.endswith(".weight") and key[: -len(".weight")] in layers
-        if marked and tensor.dtype is not torch.float8_e4m3fn:
-            raise InvalidMatchError(f"{name}: {key!r} has a quantization marker but is {tensor.dtype}")
-        if not marked and (not tensor.is_floating_point() or tensor.dtype.itemsize == 1):
-            unscaled = ", without a marker and a scale" if tensor.is_floating_point() else ""
-            raise InvalidMatchError(f"{name}: {key!r} is stored as {tensor.dtype}{unscaled}")
-    # A marker's own `format` is not read: the loader decodes a marked layer by its weight's dtype and its scale, both
-    # checked above, and takes nothing from the marker but its full-precision hint.
-
-
-def _without_sidecars(
-    mod: ModelOnDisk, state_dict: StateDict, expected: dict[str, tuple[int, ...]]
-) -> tuple[set[str], dict[str, Any]]:
-    """The names of the layers that carry a marker, and the tensors beside their scales and markers, held to the
-    transformer's own: each marked layer has the weight the model has plus a scale and a marker.
-
-    Raises:
-        InvalidMatchError: The tensors are not the transformer's, or a marked layer lacks its scale or marker.
-    """
-    layers = {
-        key[: -len(COMFY_QUANT_SUFFIX)]
-        for key in state_dict
-        if isinstance(key, str) and key.endswith(COMFY_QUANT_SUFFIX)
-    }
-    sidecars = {f"{layer}{suffix}" for layer in layers for suffix in (COMFY_QUANT_SUFFIX, _WEIGHT_SCALE_SUFFIX)}
-    weights = {key: tensor for key, tensor in state_dict.items() if key not in sidecars}
-    problem = _state_dict_mismatch("the file", _shapes(weights), expected)
-    if problem:
-        raise InvalidMatchError(f"{mod.path.name}: {problem}")
-    missing_sidecars = sorted(sidecars - state_dict.keys())
-    if missing_sidecars:
-        raise InvalidMatchError(f"{mod.path.name}: a marked layer lacks its {missing_sidecars[0]!r}")
-    return layers, weights
 
 
 def _json_object(path: Path) -> dict[str, Any]:
@@ -343,15 +285,30 @@ def _shard_tensors(mod: ModelOnDisk, path: Path) -> StateDict:
 def raise_for_unloadable_transformer_file(mod: ModelOnDisk) -> dict[str, Any]:
     """Raise `ValueError` unless a GGUF or safetensors file holds exactly the transformer its embedded config
     describes, every tensor in a dtype its loader reads as written. Identification and the loaders share it. Returns
-    that config, so that a loader builds from what was checked.
+    that config, so that a loader builds from what was checked; its `baked_out_modulation` is true for the FP8 build's
+    table layout and for no other file.
 
-    Read from the header, and for an int8 build from its `comfy_quant` markers. A safetensors file that cannot be read
-    raises the `OSError` reading it raised."""
+    A table-layout file is held to the transformer under the names `translate_table_layout` gives its tensors. Its
+    marked layers hold float8_e4m3fn codes where an int8 build's hold int8 codes.
+
+    Read from the header, and from a safetensors file's `comfy_quant` markers. A file that cannot be read raises the
+    `OSError` reading it raised."""
     gguf_file = mod.path.suffix.lower() == ".gguf"
     tensors = mod.header_state_dict()
-    config = transformer_config_from_metadata(_file_metadata(mod))
+    metadata = mod.header_metadata()
+    table_layout = not gguf_file and is_table_layout(metadata)
+    if table_layout:
+        if TRANSFORMER_CONFIG_KEY in metadata:
+            raise ValueError(
+                f"it carries both {TRANSFORMER_CONFIG_KEY} and {TABLE_LAYOUT_CONFIG_KEY} metadata, "
+                "so it is not clear which layout it is in"
+            )
+        config = transformer_config_from_table_layout(metadata)
+        tensors = translate_table_layout(tensors, config)
+    else:
+        config = transformer_config_from_metadata(metadata)
     expected = expected_state_dict_shapes(config, tensors.keys())
-    # Each int8 layer of a safetensors file carries its scale and marker beside the weight the model has.
+    # Each quantized layer of a safetensors file carries its scale and marker beside the weight the model has.
     layers = {
         key[: -len(COMFY_QUANT_SUFFIX)]
         for key in tensors
@@ -364,12 +321,35 @@ def raise_for_unloadable_transformer_file(mod: ModelOnDisk) -> dict[str, Any]:
     missing = sorted((sidecars | {f"{layer}.weight" for layer in layers}) - tensors.keys())
     if missing:
         raise ValueError(f"a marked layer lacks its {missing[0]!r}")
-    _raise_for_dtypes("the file", tensors, layers, int8_weights_explained_by_markers=not gguf_file)
+    _raise_for_dtypes(
+        "the file",
+        tensors,
+        layers,
+        code_dtype=torch.float8_e4m3fn if table_layout else torch.int8,
+        int8_weights_explained_by_markers=not gguf_file and not table_layout,
+    )
     if gguf_file:
         return config
-    # Markers are read from the file, a seek each. Read here first: the check below takes markers it cannot read for
-    # missing ones.
+    # Markers are read from the file, a seek each. Read here first: the int8 check below takes markers it cannot read
+    # for missing ones.
     markers = mod.comfy_quant_markers()
+    if table_layout:
+        for layer in sorted(layers):
+            # The loader decodes by dtype and scale, but takes the full-precision hint from the marker: one it cannot
+            # read loses the hint without a word.
+            declared = markers.get(layer, {}).get("format")
+            if declared is None:
+                raise ValueError(f"'{layer}': its quantization marker cannot be read, or names no format")
+            if declared != TABLE_LAYOUT_QUANTIZATION:
+                raise ValueError(
+                    f"'{layer}': its quantization marker declares {declared!r}, not {TABLE_LAYOUT_QUANTIZATION!r}"
+                )
+            # A scale the loader cannot apply would otherwise install and fail at load.
+            problem = float_scale_layout_problem(tensors[f"{layer}.weight"], tensors[f"{layer}{_WEIGHT_SCALE_SUFFIX}"])
+            if problem:
+                # The cold load's message ends the sentence itself.
+                raise ValueError(f"'{layer}': {problem.removesuffix('.')}")
+        return config
     # What the loader decodes: int8_tensorwise, rotated or not.
     try:
         _raise_for_undecodable_int8_weights(
@@ -390,18 +370,6 @@ def raise_for_unloadable_transformer_file(mod: ModelOnDisk) -> dict[str, Any]:
     return config
 
 
-def _file_metadata(mod: ModelOnDisk) -> Mapping[str, Any]:
-    """A single file's metadata. `ModelOnDisk.metadata` answers a safetensors file it cannot read with an empty dict, so
-    that one is read here: an `OSError` propagates, and a file that is not complete safetensors is a `ValueError`."""
-    if mod.path.suffix.lower() == ".gguf":
-        return mod.metadata()
-    try:
-        with safe_open(mod.path, framework="pt", device="cpu") as f:
-            return f.metadata() or {}
-    except SafetensorError as e:
-        raise ValueError(f"{mod.path.name} is not a complete safetensors file ({e})") from None
-
-
 def _raise_invalid_unless_loadable_file(mod: ModelOnDisk) -> None:
     """A file that claims to be Kandinsky ImageSR but cannot be loaded is refused rather than left to the next
     config."""
@@ -412,11 +380,16 @@ def _raise_invalid_unless_loadable_file(mod: ModelOnDisk) -> None:
 
 
 def _raise_for_dtypes(
-    where: str, tensors: StateDict, layers: Collection[str] = (), *, int8_weights_explained_by_markers: bool = False
+    where: str,
+    tensors: StateDict,
+    layers: Collection[str] = (),
+    *,
+    code_dtype: torch.dtype = torch.int8,
+    int8_weights_explained_by_markers: bool = False,
 ) -> None:
-    """Raise `ValueError` for a tensor stored as anything but what is read as written: int8 codes and a uint8 marker
-    for the marked `layers`, a GGML block quantization in a GGUF, and float16, bfloat16 or float32 for everything else,
-    `weight_scale` included.
+    """Raise `ValueError` for a tensor stored as anything but what is read as written: codes of `code_dtype` and a
+    uint8 marker for the marked `layers`, a GGML block quantization in a GGUF, and float16, bfloat16 or float32 for
+    everything else, `weight_scale` included.
 
     `int8_weights_explained_by_markers` leaves an int8 `.weight` outside `layers` to the marker check, which names the
     format it is missing or declares."""
@@ -431,8 +404,9 @@ def _raise_for_dtypes(
             continue
         layer, _, name = str(key).rpartition(".")
         if layer in layers and name == "weight":
-            if tensor.dtype is not torch.int8:
-                raise ValueError(f"{where}: {key!r} has a quantization marker but is {tensor.dtype}, not int8")
+            if tensor.dtype is not code_dtype:
+                expected = str(code_dtype).removeprefix("torch.")
+                raise ValueError(f"{where}: {key!r} has a quantization marker but is {tensor.dtype}, not {expected}")
         elif layer in layers and f".{name}" == COMFY_QUANT_SUFFIX:
             if tensor.dtype is not torch.uint8:
                 raise ValueError(f"{where}: the marker {key!r} is stored as {tensor.dtype}, not uint8")

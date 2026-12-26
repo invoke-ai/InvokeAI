@@ -8,7 +8,7 @@ import safetensors.torch
 import torch
 from gguf import GGUFValueType
 from picklescan.scanner import scan_file_path
-from safetensors import safe_open
+from safetensors import SafetensorError, safe_open
 
 from invokeai.app.services.config.config_default import get_config
 from invokeai.app.util.path_safety import is_contained_filename
@@ -355,6 +355,22 @@ class ModelOnDisk:
         if path.suffix.lower() == ".gguf":
             return self.load_state_dict(path)
         return safetensors_meta_state_dict(path)
+
+    def header_metadata(self, path: Optional[Path] = None) -> dict[str, Any]:
+        """A safetensors or GGUF file's metadata. Unlike `metadata`, a safetensors file is read on every call, and one
+        that cannot be read is an error here rather than an empty dict.
+
+        Raises:
+            ValueError: The file is not complete safetensors. OSError: The file could not be read.
+        """
+        path = self.resolve_weight_file(path)
+        if path.suffix.lower() == ".gguf":
+            return self.metadata(path)
+        try:
+            with safe_open(path, framework="pt", device="cpu") as f:
+                return f.metadata() or {}
+        except SafetensorError as e:
+            raise ValueError(f"{path.name} is not a complete safetensors file ({e})") from None
 
     def load_state_dict(self, path: Optional[Path] = None) -> StateDict:
         path = self.resolve_weight_file(path)

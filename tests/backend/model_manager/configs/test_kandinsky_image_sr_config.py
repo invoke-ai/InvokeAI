@@ -3,7 +3,7 @@
 The stripped fixtures of the released Diffusers folder, the GGUF and the FP8 file
 (`tests/model_identification/stripped_models`) pin the real layouts. The INT8 ConvRot build is identified by the
 markers it carries, which a stripped file does not keep, so it is checked on tiny real files in the release's layout
-(`checkpoint_fixtures.py`), as are the FP8 file's refusals. Identification reads no FP8 marker's contents.
+(`checkpoint_fixtures.py`), as are the FP8 file's refusals. The FP8 fixture records its markers' contents.
 """
 
 import json
@@ -571,7 +571,7 @@ def test_a_transformer_of_another_latent_than_the_tiles_is_refused_in_every_layo
         ("wrong table width", "not one 576-wide row"),
         ("missing scale", "lacks its"),
         ("weight not float8", "has a quantization marker but is torch.bfloat16"),
-        ("float8 without marker and scale", "stored as torch.float8_e4m3fn, without a marker and a scale"),
+        ("float8 without marker and scale", "stored as torch.float8_e4m3fn, not float16, bfloat16 or float32"),
         ("integer tensor", "stored as torch.int32"),
         ("drop a block tensor", "missing tensor"),
     ],

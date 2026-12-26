@@ -47,6 +47,7 @@ from tests.backend.kandinsky_image_sr.checkpoint_fixtures import (
     quantizable_weights,
     rewrite_pipeline_weights,
     shard_pipeline,
+    table_layout_state_dict,
     tiny_state_dict,
     write_gguf,
     write_int8,
@@ -686,10 +687,9 @@ def test_a_file_that_cannot_be_read_is_not_reported_as_changed(
     elif reader == "markers":
         monkeypatch.setattr(ModelOnDisk, "comfy_quant_markers", _denied)
     else:
-        # Both modules open the file for its metadata; "once" fails only the first of them to do so.
-        opened = _denied if reader == "metadata" else _deny_first(config_module.safe_open)
+        # "once" fails only the first open, which a retry or a second reader would hide.
+        opened = _denied if reader == "metadata" else _deny_first(model_on_disk.safe_open)
         monkeypatch.setattr(model_on_disk, "safe_open", opened)
-        monkeypatch.setattr(config_module, "safe_open", opened)
 
     with pytest.raises(PermissionError, match="access denied"):
         _single_file_loader(KandinskyImageSRCheckpointLoader)(config)
@@ -903,3 +903,115 @@ def test_the_released_gguf_layout_asks_for_no_decode_room(tmp_path: Path) -> Non
 
     # The one request is `unpack_ggml_at_load`'s, with a cache reservation; none is the decode's `(0, ...)`.
     assert requests and all(cache_bytes != 0 for cache_bytes, _ in requests)
+
+
+# The first block's query projection, a layer the FP8 build stores in float8.
+FP8_WEIGHT, FP8_SCALE, FP8_MARKER_KEY = f"{QUERY}.weight", f"{QUERY}.weight_scale", f"{QUERY}.comfy_quant"
+FP8_BLOCK_TABLE = "visual_transformer_blocks.1.visual_modulation"
+
+
+def _with(key: str, dtype: torch.dtype) -> Callable:
+    return lambda tensors: {**tensors, key: _zeros(tensors, key, dtype)}
+
+
+def _without(*keys: str) -> Callable:
+    return lambda tensors: {key: value for key, value in tensors.items() if key not in keys}
+
+
+def _marker(blob: bytes) -> Callable:
+    return lambda tensors: {**tensors, FP8_MARKER_KEY: torch.tensor(list(blob), dtype=torch.uint8)}
+
+
+@pytest.mark.parametrize(
+    ("damage", "message"),
+    [
+        # A dense tensor the class keeps in float32, in the FP8 codes' own dtype.
+        (_with("time_embed_table", torch.float8_e4m3fn), _refused_dense("time_embed_table", torch.float8_e4m3fn)),
+        # A block table, which the file holds under its own name.
+        (_with(f"{FP8_BLOCK_TABLE}.table", torch.int32), _refused_dense(f"{FP8_BLOCK_TABLE}_table", torch.int32)),
+        # int8 on an unmarked `.weight`: no int8 marker check explains it in this layout.
+        (_with("out_layer.out_layer.weight", torch.int8), _refused_dense("out_layer.out_layer.weight", torch.int8)),
+        (_without(FP8_MARKER_KEY, FP8_SCALE), _refused_dense(FP8_WEIGHT, torch.float8_e4m3fn)),
+        # float8 too, but not the codes the loader keeps.
+        (
+            _with(FP8_WEIGHT, torch.float8_e5m2),
+            "has a quantization marker but is torch.float8_e5m2, not float8_e4m3fn",
+        ),
+        (_with(FP8_SCALE, torch.int32), _refused_dense(FP8_SCALE, torch.int32)),
+        (_with(FP8_MARKER_KEY, torch.int8), f"the marker '{FP8_MARKER_KEY}' is stored as torch.int8, not uint8"),
+        (_without(FP8_WEIGHT), f"1 missing.*{FP8_WEIGHT}"),
+        (
+            lambda tensors: {
+                **tensors,
+                "foo.comfy_quant": tensors[FP8_MARKER_KEY].clone(),
+                "foo.weight_scale": torch.ones(()),
+            },
+            "a marked layer lacks its 'foo.weight'",
+        ),
+        # The cold load ends the sentence once.
+        (lambda tensors: {**tensors, FP8_SCALE: torch.ones(3)}, r"weight_scale has 3 entries.*malformed(?!\.\.)"),
+        # Markers the loader would take no full-precision hint from, or that name another scheme.
+        (_marker(b'{"format": "float8_e4m3fn", '), "its quantization marker cannot be read"),
+        (_marker(b'{"format": "int8_tensorwise"}'), "declares 'int8_tensorwise', not 'float8_e4m3fn'"),
+    ],
+    ids=[
+        "float32 table in fp8",
+        "block table",
+        "unmarked int8 weight",
+        "unmarked fp8 weight",
+        "codes",
+        "scale",
+        "marker",
+        "marked weight gone",
+        "marker without a weight",
+        "scale that does not fit",
+        "unreadable marker",
+        "marker of another format",
+    ],
+)
+def test_an_fp8_file_that_would_load_wrong_is_refused_at_install_and_on_a_cold_load(
+    tmp_path: Path, damage: Callable, message: str
+) -> None:
+    tensors = table_layout_state_dict()
+    path = tmp_path / "tiny.safetensors"
+    write_table_layout(path, tensors)
+    assert_refused_at_install_and_on_a_cold_load(
+        path,
+        _install(path),
+        _single_file_loader(KandinskyImageSRCheckpointLoader),
+        lambda: write_table_layout(path, damage(tensors)),
+        message,
+    )
+
+
+def test_the_sound_fp8_file_loads_with_its_installed_config(tmp_path: Path) -> None:
+    path = tmp_path / "tiny.safetensors"
+    write_table_layout(path)
+
+    model = make_loader(path)._load_model(_install(path), SubModelType.Transformer)
+
+    assert isinstance(model, KandinskyImageSRBakedTransformer3DModel)
+
+
+def test_an_fp8_marker_without_the_full_precision_hint_loads(tmp_path: Path) -> None:
+    """The producer's own statement that the layer may be multiplied in fp8."""
+    tensors = _marker(b'{"format": "float8_e4m3fn"}')(table_layout_state_dict())
+    path = tmp_path / "tiny.safetensors"
+    write_table_layout(path, tensors)
+
+    model = make_loader(path)._load_model(_install(path), SubModelType.Transformer)
+
+    assert isinstance(model, KandinskyImageSRBakedTransformer3DModel)
+
+
+def test_a_file_cut_after_its_metadata_was_read_is_refused(tmp_path: Path) -> None:
+    """Identification asks for the metadata before the rule runs; the rule must not answer from that cached read."""
+    path = tmp_path / "tiny.safetensors"
+    write_table_layout(path)
+    mod = ModelOnDisk(path)
+    assert mod.metadata()
+
+    path.write_bytes(path.read_bytes()[:-50])
+
+    with pytest.raises(ValueError, match="not a complete safetensors file"):
+        config_module.raise_for_unloadable_transformer_file(mod)

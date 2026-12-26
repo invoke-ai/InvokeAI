@@ -21,9 +21,7 @@ from diffusers import AutoencoderKL
 from invokeai.backend.kandinsky_image_sr.checkpoint import (
     build_empty_transformer,
     check_marked_layer,
-    is_table_layout,
     keeps_float32,
-    transformer_config_from_table_layout,
     translate_table_layout,
 )
 from invokeai.backend.kandinsky_image_sr.transformer import KandinskyImageSRBakedTransformer3DModel
@@ -180,10 +178,10 @@ class KandinskyImageSRCheckpointLoader(_KandinskyImageSRLoader):
             )
         _raise_unless_transformer(submodel_type)
         model_path = Path(config.path)
-        metadata = ModelOnDisk(model_path).metadata()
-        if is_table_layout(metadata):
-            return self._load_table_layout(config, model_path, metadata)
         model_config = _raise_if_changed(model_path, model_path, raise_for_unloadable_transformer_file)
+        if model_config["baked_out_modulation"]:
+            # Only the table layout bakes the output modulation.
+            return self._load_table_layout(config, model_path, model_config)
         source_tensors_mapped = safetensors_backend(model_path) == "mmap"
         sd = load_safetensors_checkpoint(model_path)
         model = build_empty_transformer(model_config, sd.keys())
@@ -210,11 +208,10 @@ class KandinskyImageSRCheckpointLoader(_KandinskyImageSRLoader):
         return model
 
     def _load_table_layout(
-        self, config: KandinskyImageSR_Checkpoint_Config, model_path: Path, metadata: dict[str, Any]
+        self, config: KandinskyImageSR_Checkpoint_Config, model_path: Path, model_config: dict[str, Any]
     ) -> AnyModel:
         """The FP8 file: its tensors under the transformer's names, the scaled layers kept in float8 where the
         device supports it and folded into bf16 otherwise."""
-        model_config = transformer_config_from_table_layout(metadata)
         sd = translate_table_layout(load_safetensors_checkpoint(model_path), model_config)
         model = build_empty_transformer(model_config, sd.keys())
         fp8_layers = extract_fp8_scaled_layers(sd, layer_hints=extract_comfy_quant_hints(sd))

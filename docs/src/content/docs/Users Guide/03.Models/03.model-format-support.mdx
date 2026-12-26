@@ -292,9 +292,10 @@ starter models do, needs no name. TAEF2, TAEQI2.1 and TAEW2.2 are recognized by 
   refused (**R**). **GGUF** covers the llama.cpp types; ComfyUI-GGUF's `Q8_CR` and `Q4_CR` are refused (**R**).
 - Only the baked releases load: a transformer whose config is not baked (`baked_visual_modulation` false or absent)
   is refused (**R**), and so is a TorchAO-quantized one, with a message naming the quantization.
-- Tensors must be stored as FP16, BF16 or FP32, apart from the INT8 build's int8 weights with their markers and the
-  GGUF's block-quantized types. Anything else, FP64, FP8 and plain integers included, is refused (**R**), in the
-  Diffusers folder's VAE too. The check runs again when the model is loaded.
+- Tensors must be stored as FP16, BF16 or FP32, apart from the INT8 build's int8 weights with their markers, the FP8
+  file's float8_e4m3fn weights with their scales and markers, and the GGUF's block-quantized types. Anything else, FP64,
+  other FP8 tensors and plain integers included, is refused (**R**), in the Diffusers folder's VAE too. The check runs
+  again when the model is loaded.
   That VAE must be unquantized safetensors weights that match its config exactly, with no tensor missing or extra, and
   its config must keep the FLUX.1 VAE's `act_fn`, `norm_num_groups` and block types; `.bin` weights are refused (**R**). A folder
   without `vae` installs, and needs a FLUX.1 VAE connected to the node.
