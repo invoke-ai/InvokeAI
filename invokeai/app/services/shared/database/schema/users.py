@@ -1,4 +1,4 @@
-"""Accounts, and the session and invitation tables of an earlier design that nothing uses."""
+"""Accounts, API keys, and unused legacy session and invitation tables."""
 
 from sqlalchemy import Boolean, Column, ForeignKey, Index
 
@@ -28,12 +28,31 @@ users = table(
     # `fold_case(username)`, which the writer of a username sets with it: usernames are unique ignoring case on every
     # backend.
     Column("username_key", Key(), unique=True),
+    Column("api_keys_allowed", Boolean(), nullable=False, server_default=default(False)),
 )
 
 # The unique constraint covers it. Only SQLite has it, where a migration created it.
 Index("idx_users_email", users.c.email).ddl_if(dialect="sqlite")
 Index("idx_users_is_active", users.c.is_active)
 Index("idx_users_is_admin", users.c.is_admin)
+
+user_api_keys = table(
+    "user_api_keys",
+    Column("key_id", Key(64), primary_key=True),
+    Column("user_id", Key(USER_ID_LENGTH), ForeignKey("users.user_id", ondelete="CASCADE"), nullable=False),
+    Column("name", LongText(), nullable=False),
+    Column("key_hash", Key(64), nullable=False, unique=True),
+    Column("key_prefix", LongText(), nullable=False),
+    inserted_at(),
+    Column("expires_at", Timestamp(), nullable=False),
+    Column("last_used_at", Timestamp()),
+    Column("revoked_at", Timestamp()),
+    Column("token_epoch", BigInt(), nullable=False),
+    # Visibility only: hidden records still count toward issuance and retention limits.
+    Column("history_removed_at", Timestamp()),
+)
+
+Index("idx_user_api_keys_user_id", user_api_keys.c.user_id)
 
 user_sessions = table(
     "user_sessions",

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from invokeai.app.services.auth.api_key_service import ApiKeyService
 from invokeai.app.services.board_access.board_access_default import BoardAccessService
 from invokeai.app.services.object_serializer.object_serializer_base import ObjectSerializerBase
 from invokeai.app.services.style_preset_images.style_preset_images_base import StylePresetImageFileStorageBase
@@ -166,6 +167,7 @@ class InvocationServices:
         self.client_state_persistence = client_state_persistence
         self.project_records = project_records
         self.users = users
+        self.api_keys = ApiKeyService(database, configuration)
         self.files = files
         self.videos = videos
         self.video_files = video_files

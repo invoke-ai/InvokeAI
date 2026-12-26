@@ -19,7 +19,7 @@ Esta guía explica cómo interactuar con la API de InvokeAI tanto en el modo de 
 
 **Modo multiusuario** (`multiuser: true` u opción ausente, el valor predeterminado):
 
-- Se requiere autenticación con token JWT
+- Autenticación Bearer con un JWT o, cuando sea compatible y esté activada, una clave de API de cuenta
 - Acceso a los recursos limitado a cada usuario
 - Autorización basada en roles (administrador frente a usuario normal)
 - Aislamiento de datos entre usuarios
@@ -28,7 +28,7 @@ Esta guía explica cómo interactuar con la API de InvokeAI tanto en el modo de 
 
 ### Flujo de autenticación
 
-Cuando el modo multiusuario está activado, la mayoría de los endpoints de la API requieren autenticación con tokens bearer JWT. Los endpoints de autenticación que no requieren autenticación son `GET /api/v1/auth/status`, `POST /api/v1/auth/setup` y `POST /api/v1/auth/login`.
+Cuando el modo multiusuario está activado, la mayoría de los endpoints requieren autenticación Bearer. El inicio de sesión con nombre de usuario y contraseña devuelve un JWT; una clave de API de cuenta habilitada autentica directamente las solicitudes REST compatibles. Los endpoints de autenticación que no requieren autenticación son `GET /api/v1/auth/status`, `POST /api/v1/auth/setup` y `POST /api/v1/auth/login`.
 
 **Proceso de autenticación:**
 
@@ -42,6 +42,28 @@ Cuando el modo multiusuario está activado, la mayoría de los endpoints de la A
 :::note[Modo de un solo usuario]
 En el modo de un solo usuario, `GET /api/v1/auth/status` devuelve `multiuser_enabled: false`. El inicio de sesión y la configuración inicial devuelven `403`.
 :::
+
+### Autenticarse con claves de API de cuenta
+
+Activa la función en el servidor, obtén permiso de cuenta de un administrador y crea una clave en el menú de cuenta. Usa la clave completa (que empieza por `invk_`) como credencial Bearer, no el prefijo mostrado. Estas solicitudes no necesitan inicio de sesión, JWT ni cookie de medios. El siguiente ejemplo de Python lee el secreto de una variable de entorno; proporciónalo de forma segura en lugar de escribirlo en el código fuente.
+
+```python
+import os
+import requests
+
+response = requests.get(
+    "http://localhost:9090/api/v2/models/",
+    headers={"Authorization": f"Bearer {os.environ['INVOKEAI_API_KEY']}"},
+    timeout=30,
+    allow_redirects=False,
+)
+response.raise_for_status()
+models = response.json()
+```
+
+Las claves de API usan el rol y los permisos de recursos actuales de la cuenta, también para leer modelos, generar, operar con la cola, acceder a tableros y realizar solicitudes autenticadas de medios. No pueden crear ni renovar sesiones JWT, establecer cookies de medios, autenticar conexiones Socket.IO ni llamar a endpoints que requieren sesión, como la gestión de cuentas y claves de API. Ni siquiera las claves de administrador pueden eludir estas restricciones. Las credenciales explícitas de clave de API se rechazan en el modo de un solo usuario. Los clientes JWT existentes siguen funcionando; los ejemplos de inicio, renovación y cierre de sesión que siguen se aplican solo a sesiones JWT.
+
+Las claves tienen una caducidad fija (de 1 día al máximo configurado; 90 de forma predeterminada, configurable hasta 365), no una duración de sesión móvil. Una clave revocada, caducada, invalidada o no autorizada recibe `401` en las solicitudes autenticadas. Comprueba la configuración, el permiso y el estado de la clave; sustituye una clave inactiva desde una sesión iniciada, en vez de intentar iniciar sesión con ella. Una clave válida sin permisos suficientes sobre un recurso puede recibir `403`. Guarda las claves como contraseñas, usa HTTPS fuera de localhost y nunca las pongas en URL, registros ni código de cliente público.
 
 ### Endpoint de inicio de sesión
 
@@ -562,7 +584,7 @@ GET /api/v1/queue/...  # Full queue data
 
 Algunos endpoints requieren privilegios de administrador:
 
-**Gestión de usuarios:**
+**Gestión de usuarios (solo sesión JWT):**
 
 ```python
 GET    /api/v1/auth/users           # List users (admin only)
@@ -743,6 +765,24 @@ Authorization: Bearer <token>
   "last_login_at": "2024-01-15T15:30:00Z"
 }
 ```
+
+### Gestión de claves de API de cuenta (solo sesión JWT)
+
+Todas las rutas siguientes usan el prefijo `/api/v1/auth`. Las rutas personales actúan sobre la cuenta que ha iniciado sesión. Las rutas de administrador requieren un JWT de administrador vigente; no pueden crear claves para otra cuenta.
+
+| Método | Ruta | Finalidad / cuerpo |
+| --- | --- | --- |
+| `GET` | `/me/api-key-permission` | Consultar el permiso propio |
+| `GET` | `/me/api-keys` | Enumerar el historial visible |
+| `POST` | `/me/api-keys` | Crear una clave propia `{"name": "integration", "lifetime_days": 30}` |
+| `DELETE` | `/me/api-keys/{key_id}` | Revocar una clave propia |
+| `DELETE` | `/me/api-keys/{key_id}/history` | Quitar una clave propia inactiva del historial |
+| `GET / PUT` | `/users/{user_id}/api-key-permission` | Consultar o cambiar el permiso de cuenta PUT: `{"allowed": true}` / `{"allowed": false}` |
+| `GET` | `/users/{user_id}/api-keys` | Enumerar el historial visible de la cuenta |
+| `DELETE` | `/users/{user_id}/api-keys/{key_id}` | Revocar una clave de la cuenta |
+| `DELETE` | `/users/{user_id}/api-keys/{key_id}/history` | Quitar una clave inactiva de la cuenta del historial |
+
+La creación devuelve `201` con `metadata` y un `secret` que solo se entrega una vez; el servidor guarda un hash, no la clave en texto plano. Las listas nunca contienen el secreto ni su hash. Revocar y quitar del historial devuelven `204` si tienen éxito. Las rutas de listado admiten `limit` y `offset` (100 y 0 de forma predeterminada). La creación requiere permiso, un nombre de 1–128 caracteres imprimibles y una duración entera dentro del máximo configurado. El límite de claves activas o conservadas devuelve `409`; superar el límite de creación móvil devuelve `429` con `Retry-After`. Cada cuenta tiene 20 claves activas, 20 creaciones correctas por ventana móvil de 60 segundos y hasta 100 registros conservados. Quitar una clave activa devuelve `409`; revócala primero. Quitar del historial oculta los metadatos inactivos, revoca permanentemente la clave y conserva el registro según la política de depuración limitada, por lo que no restablece el límite de emisión. Si se pierde una respuesta de creación, revisa el historial y revoca la clave no recibida antes de volver a intentarlo.
 
 ### Endpoints de gestión de usuarios (solo administradores)
 

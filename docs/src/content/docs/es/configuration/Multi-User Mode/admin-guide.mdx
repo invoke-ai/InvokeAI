@@ -1,7 +1,7 @@
 ---
 title: Guía de administración multiusuario
 description: Configura el primer administrador, gestiona las cuentas y mantén seguro un servidor InvokeAI compartido.
-lastUpdated: 2026-12-14
+lastUpdated: 2026-12-26
 sidebar:
   order: 4
 ---
@@ -377,6 +377,22 @@ En **Settings → Server**, los administradores también pueden elegir **Generat
 | [Descargas de modelos](#model-downloads) | El servidor se niega a descargar desde direcciones de redes privadas. |
 | [Acceso de los nodos al sistema de archivos](#node-filesystem-access) | Los nodos que leen o escriben archivos se quedan dentro de los directorios que designes. **Prompts from File** es solo para administradores. |
 | [HTTPS y acceso desde internet](#https-and-internet-access) | Usa HTTPS más allá de `localhost`. Es preferible una VPN a exponer InvokeAI a internet. |
+
+### Gestionar claves de API de cuenta
+
+Para que los scripts y las aplicaciones externas se autentiquen sin la contraseña del usuario, configura lo siguiente en `invokeai.yaml` y reinicia InvokeAI:
+
+```yaml
+multiuser: true
+api_keys_enabled: true
+api_keys_max_lifetime_days: 90
+```
+
+Las claves de API están desactivadas de forma predeterminada. La duración máxima de las claves nuevas es de 90 días de forma predeterminada y admite números enteros del 1 al 365; cambiarla no acorta la duración de las claves existentes. En **Launchpad → Users**, selecciona el icono de llave junto a una cuenta para abrir **Account API keys**. Activa **Allow API-key access** para las cuentas que lo necesiten, incluida tu propia cuenta de administrador si hace falta. Ninguna cuenta recibe permiso automáticamente. Cada cuenta crea sus propias claves desde el menú de cuenta; los administradores pueden consultar metadatos, revocar claves y quitar claves inactivas del historial, pero no recuperar secretos ni crear claves en nombre de otra cuenta.
+
+Retirar el acceso revoca permanentemente las claves existentes de esa cuenta. Desactivar una cuenta o cambiar o restablecer su contraseña también invalida sus claves existentes; reactivarla o conceder de nuevo el acceso no las restaura. Eliminar una cuenta elimina sus claves. Configurar `api_keys_enabled: false` y reiniciar suspende la autenticación y la gestión de claves de API en todo el servidor sin revocar las existentes; volver a activarlo solo restaura las claves que siguen autorizadas y no han caducado. Las claves de API no funcionan en el modo de un solo usuario. El inicio de sesión con nombre de usuario y contraseña sigue disponible en el modo multiusuario.
+
+Cada cuenta puede tener 20 claves activas, crear 20 claves por ventana móvil de 60 segundos y conservar hasta 100 registros de claves, incluido el historial oculto. **Remove from history** oculta una clave inactiva y garantiza que siga revocada; no elimina de inmediato su registro de la base de datos. La retención y la depuración conservan el límite de creación, y el historial no es un registro de auditoría. Mantén preciso el reloj UTC del servidor: la caducidad y los límites de creación usan la hora del servidor, por lo que atrasar el reloj puede afectar a la validez dependiente del tiempo. Usa HTTPS fuera de localhost y asegúrate de que los proxies, el trazado y los registros no guarden cabeceras Authorization ni cuerpos de respuestas de creación de claves. Protege especialmente las claves de administrador: tienen los privilegios actuales de la cuenta en los endpoints compatibles.
 
 ### Contraseñas
 

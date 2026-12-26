@@ -1,7 +1,7 @@
 ---
 title: Multi-User Administrator Guide
 description: Set up the first administrator, manage accounts, and keep a shared InvokeAI server safe.
-lastUpdated: 2026-12-14
+lastUpdated: 2026-12-26
 sidebar:
   order: 4
 ---
@@ -377,6 +377,22 @@ Under **Settings → Server**, administrators can also choose **Generation devic
 | [Model downloads](#model-downloads) | The server refuses to download from private-network addresses. |
 | [Node filesystem access](#node-filesystem-access) | Nodes that read or write files stay inside directories you designate. **Prompts from File** is for administrators only. |
 | [HTTPS and internet access](#https-and-internet-access) | Use HTTPS beyond `localhost`. Prefer a VPN to exposing InvokeAI to the internet. |
+
+### Manage account API keys
+
+To let scripts and external applications authenticate without a user's password, set the following in `invokeai.yaml` and restart InvokeAI:
+
+```yaml
+multiuser: true
+api_keys_enabled: true
+api_keys_max_lifetime_days: 90
+```
+
+API keys are disabled by default. The maximum lifetime for new keys defaults to 90 days and accepts whole numbers from 1 to 365; changing it does not shorten existing keys. On **Launchpad → Users**, select the key icon next to an account to open **Account API keys**. Enable **Allow API-key access** for accounts that need it, including your own administrator account if needed. No account gets permission automatically. Each account creates its own keys from its account menu; administrators can view key metadata, revoke keys and remove inactive keys from history, but cannot retrieve secrets or create keys on another account's behalf.
+
+Withdrawing access permanently revokes that account's existing keys. Deactivating an account or changing/resetting its password also invalidates its existing keys; reactivation or granting access again does not restore them. Deleting an account removes its keys. Setting `api_keys_enabled: false` and restarting suspends API-key authentication and management server-wide without revoking existing keys; enabling it again restores only keys that remain eligible and unexpired. API keys do not work in single-user mode. Username/password sign-in remains available in multi-user mode.
+
+Each account may have 20 active keys, create 20 keys per rolling 60 seconds, and retain up to 100 key records, including hidden history. **Remove from history** hides an inactive key and ensures it remains revoked; it is not immediate database deletion. Retention and pruning preserve the rolling creation limit, and the history is not an audit log. Keep the server's UTC clock accurate: expiration and creation limits use server time, so moving the clock backwards can affect time-based eligibility. Use HTTPS outside localhost and ensure proxies, tracing and logging never record Authorization headers or key-creation response bodies. Protect administrator keys especially: they carry the account's current privileges on supported API endpoints.
 
 ### Passwords
 

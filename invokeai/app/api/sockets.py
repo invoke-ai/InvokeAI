@@ -3,11 +3,13 @@ from collections.abc import Collection
 from typing import Any
 
 from fastapi import FastAPI
+from fastapi.security.utils import get_authorization_scheme_param
 from pydantic import BaseModel
 from socketio import ASGIApp, AsyncServer
 from starlette.concurrency import run_in_threadpool
 from starlette.types import Message, Receive, Scope, Send
 
+from invokeai.app.services.auth.api_key_utils import API_KEY_PREFIX
 from invokeai.app.services.auth.token_service import verify_token
 from invokeai.app.services.config.config_default import get_config
 from invokeai.app.services.events.events_common import (
@@ -279,11 +281,23 @@ class SocketIO:
         if auth and isinstance(auth, dict):
             token = auth.get("token")
 
-        if not token and environ:
-            # Try to get token from headers
-            headers = environ.get("HTTP_AUTHORIZATION", "")
-            if headers.startswith("Bearer "):
-                token = headers[7:]
+        # Inspect both credential sources even when an auth payload takes precedence.
+        # A proxy may combine repeated Authorization fields into one comma-separated value.
+        header = environ.get("HTTP_AUTHORIZATION", "") if environ else ""
+        if "," in header:
+            return False
+        scheme, header_token = get_authorization_scheme_param(header)
+        if scheme.lower() != "bearer":
+            header_token = ""
+
+        # API keys are REST credentials, not socket sessions. Reject explicit keys
+        # in either source, including before the anonymous single-user fallback.
+        if header_token.startswith(API_KEY_PREFIX) or (
+            isinstance(token, str) and token.strip().startswith(API_KEY_PREFIX)
+        ):
+            return False
+        if not token:
+            token = header_token
 
         # Verify the token
         if token:

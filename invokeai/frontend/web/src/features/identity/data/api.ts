@@ -17,7 +17,9 @@ export interface UserDTO {
   last_login_at: string | null;
 }
 
-export interface AuthStatus {
+export interface AuthStatus extends Partial<
+  Pick<components['schemas']['SetupStatusResponse'], 'api_keys_enabled' | 'api_keys_max_lifetime_days'>
+> {
   setup_required: boolean;
   multiuser_enabled: boolean;
   strict_password_checking: boolean;

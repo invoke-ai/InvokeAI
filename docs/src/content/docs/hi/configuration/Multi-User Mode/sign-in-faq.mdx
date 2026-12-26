@@ -1,7 +1,7 @@
 ---
 title: Sign-in FAQ
 description: एक local Invoke install आपसे sign in करने को क्यों कहता है, आपके email और password का क्या होता है, और क्या आपके कंप्यूटर पर ही रहता है।
-lastUpdated: 2026-12-16
+lastUpdated: 2026-12-26
 sidebar:
   order: 2
 ---
@@ -27,6 +27,8 @@ Sign-in डिफ़ॉल्ट रूप से चालू है। इस�
 ### क्या मैं sign-in बंद कर सकता हूं?
 
 हां, `invokeai.yaml` में `multiuser: false` से, लेकिन यह single-user मोड deprecated है और हटा दिया जाएगा। तब जो भी server तक पहुंचता है, उसका उस पर पूरा नियंत्रण होता है। Sign in रहते हुए बनाया गया काम उसी account के पास रहता है, जब तक आप उसे single-user मोड को वापस नहीं देते। Administrator गाइड में [एक user का मोड](/configuration/multi-user-mode/admin-guide/#single-user-mode) देखें।
+
+अकाउंट की API keys scripts और integrations के लिए वैकल्पिक credentials हैं, browser में sign in करने का विकल्प नहीं। इनके लिए multi-user mode, server पर सुविधा चालू होना और administrator की स्पष्ट अनुमति ज़रूरी है। ये बाहरी model providers की API keys से अलग हैं।
 
 ## Email और password
 

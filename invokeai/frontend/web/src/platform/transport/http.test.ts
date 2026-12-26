@@ -189,6 +189,25 @@ describe('transport diagnostics', () => {
     configureLogging({ ...DEFAULT_LOGGING_CONFIG, level: 'debug' });
   });
 
+  it('keeps sensitive request failures out of raw transport diagnostics', async () => {
+    const fetchMock = vi.fn().mockRejectedValue(new TypeError('private-credential-diagnostics'));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(apiFetchJson('/private-operation', { sensitive: true, method: 'POST' })).rejects.toBeInstanceOf(
+      TypeError
+    );
+
+    expect(getLogSnapshot().entries).toMatchObject([
+      {
+        context: { method: 'POST', path: '/private-operation' },
+        name: 'http.request-failed',
+      },
+    ]);
+    expect(getLogSnapshot().entries[0]?.error).toBeUndefined();
+    expect(JSON.stringify(getLogSnapshot().entries)).not.toContain('private-credential-diagnostics');
+    expect(fetchMock.mock.calls[0]?.[1]).not.toHaveProperty('sensitive');
+  });
+
   it('records failed responses and network failures as debug breadcrumbs without query strings', async () => {
     vi.stubGlobal(
       'fetch',

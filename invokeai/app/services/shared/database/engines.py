@@ -42,7 +42,11 @@ def create_sqlite_engine(conn: sqlite3.Connection) -> Engine:
     and closing it would roll back whatever transaction happened to be open on the shared connection.
     """
     engine = create_engine(
-        "sqlite+pysqlite://", creator=lambda: conn, poolclass=AssertionPool, pool_reset_on_return=None
+        "sqlite+pysqlite://",
+        creator=lambda: conn,
+        poolclass=AssertionPool,
+        pool_reset_on_return=None,
+        hide_parameters=True,
     )
     event.listen(engine, "handle_error", _never_disconnected)
     return engine
@@ -68,6 +72,7 @@ def create_mysql_engine(url: URL) -> Engine:
     """
     engine = create_engine(
         url,
+        hide_parameters=True,
         pool_size=10,
         max_overflow=10,
         pool_timeout=30,

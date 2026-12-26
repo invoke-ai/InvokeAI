@@ -1113,6 +1113,28 @@
       "validation": {}
     },
     {
+      "category": "MULTIUSER",
+      "default": false,
+      "description": "Allow explicitly authorized accounts to create and use API keys in multiuser mode. Disabled by default.",
+      "env_var": "INVOKEAI_API_KEYS_ENABLED",
+      "literal_values": [],
+      "name": "api_keys_enabled",
+      "required": false,
+      "type": "<class 'bool'>",
+      "validation": {}
+    },
+    {
+      "category": "MULTIUSER",
+      "default": 90,
+      "description": "Maximum lifetime in days for newly created API keys (1 to 365).",
+      "env_var": "INVOKEAI_API_KEYS_MAX_LIFETIME_DAYS",
+      "literal_values": [],
+      "name": "api_keys_max_lifetime_days",
+      "required": false,
+      "type": "<class 'int'>",
+      "validation": {}
+    },
+    {
       "category": "IMAGE INDEX",
       "default": true,
       "description": "Maintain a semantic embedding index of gallery images and videos, used by the image map and semantic search features.",

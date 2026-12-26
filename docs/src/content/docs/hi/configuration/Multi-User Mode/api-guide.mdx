@@ -19,7 +19,7 @@ import { Steps } from '@astrojs/starlight/components'
 
 **Multi-User Mode** (`multiuser: true` या option मौजूद न हो, जो default है):
 
-- JWT token authentication ज़रूरी
+- JWT से Bearer authentication या, जहाँ समर्थित और चालू हो, अकाउंट की API key से authentication
 - Resources तक user-scoped access
 - Role-based authorization (admin बनाम सामान्य user)
 - Users के बीच data isolation
@@ -28,7 +28,7 @@ import { Steps } from '@astrojs/starlight/components'
 
 ### प्रमाणीकरण की प्रक्रिया
 
-जब multi-user mode enabled होता है, तो ज़्यादातर API endpoints को JWT bearer tokens से authentication की ज़रूरत होती है। बिना authentication वाले authentication endpoints `GET /api/v1/auth/status`, `POST /api/v1/auth/setup` और `POST /api/v1/auth/login` हैं।
+Multi-user mode चालू होने पर ज़्यादातर API endpoints के लिए Bearer authentication ज़रूरी है। Username/password से login करने पर JWT मिलता है; चालू अकाउंट की API key समर्थित REST requests को सीधे authenticate करती है। बिना authentication वाले authentication endpoints `GET /api/v1/auth/status`, `POST /api/v1/auth/setup` और `POST /api/v1/auth/login` हैं।
 
 **Authentication प्रक्रिया:**
 
@@ -42,6 +42,28 @@ import { Steps } from '@astrojs/starlight/components'
 :::note[Single-User Mode]
 Single-user mode में, `GET /api/v1/auth/status` `multiuser_enabled: false` बताता है। Login और initial सेटअप `403` लौटाते हैं।
 :::
+
+### अकाउंट की API keys से authentication
+
+Server पर सुविधा चालू करें, administrator से अकाउंट की अनुमति लें और account menu में key बनाएँ। दिखाए गए prefix की जगह पूरी key (`invk_` से शुरू होने वाली) Bearer credential के रूप में इस्तेमाल करें। इन requests के लिए login, JWT या media cookie की ज़रूरत नहीं है। नीचे का Python उदाहरण environment variable से secret पढ़ता है; उसे source code में लिखने के बजाय सुरक्षित तरीके से उपलब्ध कराएँ।
+
+```python
+import os
+import requests
+
+response = requests.get(
+    "http://localhost:9090/api/v2/models/",
+    headers={"Authorization": f"Bearer {os.environ['INVOKEAI_API_KEY']}"},
+    timeout=30,
+    allow_redirects=False,
+)
+response.raise_for_status()
+models = response.json()
+```
+
+API keys अकाउंट की मौजूदा role और resource permissions इस्तेमाल करती हैं, जिनमें models पढ़ना, generation, queue operations, boards और authenticated media requests शामिल हैं। इनसे JWT sessions बनाए या renew नहीं किए जा सकते, media cookies सेट नहीं की जा सकतीं, Socket.IO connections authenticate नहीं किए जा सकते और account तथा API-key management जैसे session-only endpoints नहीं बुलाए जा सकते। Administrator keys भी इन पाबंदियों को पार नहीं कर सकतीं। Single-user mode में स्पष्ट रूप से भेजी गई API-key credentials reject होती हैं। मौजूदा JWT clients काम करते रहते हैं; नीचे के login, refresh और logout उदाहरण सिर्फ़ JWT sessions के लिए हैं।
+
+Keys की expiry निश्चित होती है (1 दिन से तय अधिकतम सीमा तक; default 90, अधिकतम 365 तक सेट कर सकते हैं), session की तरह आगे नहीं बढ़ती। Revoked, expired, invalidated या किसी अन्य वजह से unauthorized key पर authenticated requests को `401` मिलता है। Configuration, permission और key का status जाँचें; key से login दोहराने के बजाय signed-in session से inactive key बदलें। पर्याप्त resource privileges न होने पर valid key को `403` मिल सकता है। Keys को passwords की तरह सुरक्षित रखें, localhost के बाहर HTTPS इस्तेमाल करें और उन्हें URL, logs या सार्वजनिक client-side code में कभी न डालें।
 
 ### लॉगिन का endpoint
 
@@ -562,7 +584,7 @@ GET /api/v1/queue/...  # Full queue data
 
 कुछ endpoints को administrator privileges की ज़रूरत होती है:
 
-**User Management:**
+**User Management (सिर्फ़ JWT session):**
 
 ```python
 GET    /api/v1/auth/users           # List users (admin only)
@@ -743,6 +765,24 @@ Authorization: Bearer <token>
   "last_login_at": "2024-01-15T15:30:00Z"
 }
 ```
+
+### अकाउंट की API keys का management (सिर्फ़ JWT session)
+
+नीचे के सभी routes में `/api/v1/auth` prefix है। Personal routes signed-in अकाउंट पर काम करते हैं। Administrator routes के लिए valid administrator JWT ज़रूरी है; उनसे दूसरे अकाउंट की key नहीं बनाई जा सकती।
+
+| Method | Path | उद्देश्य / body |
+| --- | --- | --- |
+| `GET` | `/me/api-key-permission` | अपनी permission पढ़ें |
+| `GET` | `/me/api-keys` | दिख रही history की सूची |
+| `POST` | `/me/api-keys` | अपनी key बनाएँ `{"name": "integration", "lifetime_days": 30}` |
+| `DELETE` | `/me/api-keys/{key_id}` | अपनी key revoke करें |
+| `DELETE` | `/me/api-keys/{key_id}/history` | अपनी inactive key history से हटाएँ |
+| `GET / PUT` | `/users/{user_id}/api-key-permission` | अकाउंट की permission पढ़ें या बदलें PUT: `{"allowed": true}` / `{"allowed": false}` |
+| `GET` | `/users/{user_id}/api-keys` | अकाउंट की दिख रही history की सूची |
+| `DELETE` | `/users/{user_id}/api-keys/{key_id}` | अकाउंट की key revoke करें |
+| `DELETE` | `/users/{user_id}/api-keys/{key_id}/history` | अकाउंट की inactive key history से हटाएँ |
+
+Key बनाने पर `201` के साथ `metadata` और एक बार मिलने वाला `secret` लौटता है; server plaintext key के बजाय उसका hash स्टोर करता है। List responses में secret या उसका hash कभी नहीं होता। Revoke और history से हटाने पर सफल होने की स्थिति में `204` मिलता है। List routes `limit` और `offset` स्वीकार करते हैं (default 100 और 0)। Key बनाने के लिए permission, 1–128 printable characters का नाम और तय अधिकतम सीमा के भीतर पूर्णांक lifetime ज़रूरी है। Active या retained keys की सीमा पर `409` मिलता है; rolling creation budget पार करने पर `Retry-After` के साथ `429` मिलता है। हर अकाउंट में 20 active keys, पिछली 60 सेकंड की किसी भी अवधि में 20 सफल creations और अधिकतम 100 retained records की सीमा है। Active key हटाने पर `409` मिलता है; उसे पहले revoke करें। History से हटाने पर inactive metadata छिपता है, key स्थायी रूप से revoke होती है और record सीमित pruning policy के तहत बना रहता है, इसलिए issuance budget reset नहीं होता। Creation response खो जाने पर history देखें और दोबारा कोशिश से पहले वह key revoke करें जिसका secret नहीं मिला।
 
 ### User management endpoints (सिर्फ़ Admin)
 

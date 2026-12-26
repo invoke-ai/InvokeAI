@@ -1,7 +1,7 @@
 ---
 title: Preguntas frecuentes sobre el inicio de sesión
 description: Por qué una instalación local de Invoke te pide iniciar sesión, qué pasa con tu correo y tu contraseña, y qué se queda en tu ordenador.
-lastUpdated: 2026-12-16
+lastUpdated: 2026-12-26
 sidebar:
   order: 2
 ---
@@ -27,6 +27,8 @@ No. Invoke es código abierto con licencia Apache 2.0, lo mantiene su comunidad 
 ### ¿Puedo desactivar el inicio de sesión?
 
 Sí, con `multiuser: false` en `invokeai.yaml`, pero este modo de un solo usuario está obsoleto y se eliminará. Cualquiera que llegue al servidor tiene entonces control total sobre él. Lo que hayas creado con la sesión iniciada se queda en su cuenta hasta que lo devuelvas al modo de un solo usuario. Sigue [Modo de un solo usuario](/configuration/multi-user-mode/admin-guide/#single-user-mode) en la guía de administración.
+
+Las claves de API de cuenta son credenciales opcionales para scripts e integraciones, no un sustituto del inicio de sesión en el navegador. Requieren el modo multiusuario, la activación en el servidor y permiso explícito de un administrador. Son distintas de las claves de API de los proveedores de modelos externos.
 
 ## Correo y contraseña
 

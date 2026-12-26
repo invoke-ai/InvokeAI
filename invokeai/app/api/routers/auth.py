@@ -2,26 +2,42 @@
 
 import secrets
 import string
-from datetime import timedelta
-from typing import Annotated, Any
+from collections.abc import Callable
+from datetime import datetime, timedelta, timezone
+from typing import Annotated, Any, Literal, TypeVar
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Path, Request, Response, status
+from fastapi import APIRouter, Body, Depends, HTTPException, Path, Query, Request, Response, status
 from fastapi.security import HTTPAuthorizationCredentials
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 
 from invokeai.app.api.auth_dependencies import (
     MEDIA_TOKEN_COOKIE,
-    AdminUser,
+    TOKEN_REVOKED_DETAIL,
     CurrentUser,
-    CurrentUserOrDefault,
+    SessionAdmin,
+    SessionUser,
+    SessionUserOrDefault,
+    authentication_database_failure,
     security,
 )
 from invokeai.app.api.dependencies import ApiDependencies
+from invokeai.app.services.auth.api_key_common import MAX_API_KEY_LIFETIME_DAYS, MAX_RETAINED_API_KEYS, ApiKeyMetadata
+from invokeai.app.services.auth.api_key_service import (
+    API_KEY_CREATION_WINDOW_SECONDS,
+    MAX_API_KEY_NAME_LENGTH,
+    ActiveApiKeyError,
+    ApiKeyAccountNotFoundError,
+    ApiKeyLimitError,
+    ApiKeyRateLimitError,
+    InvalidApiKeyRequestError,
+    StaleApiKeySessionError,
+)
 from invokeai.app.services.auth.token_service import (
     TokenData,
     create_access_token,
     get_token_remaining_seconds,
 )
+from invokeai.app.services.shared.database.errors import DatabaseError
 from invokeai.app.services.users.users_common import (
     LAST_ADMIN_DETAIL,
     SYSTEM_USER_ID,
@@ -166,6 +182,10 @@ class SetupStatusResponse(BaseModel):
 
     setup_required: bool = Field(description="Whether initial setup is required")
     multiuser_enabled: bool = Field(description="Whether multiuser mode is enabled")
+    api_keys_enabled: bool = Field(description="Whether account API keys are available in multiuser mode")
+    api_keys_max_lifetime_days: int = Field(
+        ge=1, le=MAX_API_KEY_LIFETIME_DAYS, description="Configured maximum lifetime for newly issued API keys"
+    )
     strict_password_checking: bool = Field(description="Whether strict password requirements are enforced")
     admin_email: str | None = Field(default=None, description="Email of the first active admin user, if it has one")
     has_single_user_work: bool = Field(
@@ -188,6 +208,8 @@ def get_setup_status() -> SetupStatusResponse:
         return SetupStatusResponse(
             setup_required=False,
             multiuser_enabled=False,
+            api_keys_enabled=False,
+            api_keys_max_lifetime_days=config.api_keys_max_lifetime_days,
             strict_password_checking=config.strict_password_checking,
             admin_email=None,
         )
@@ -205,6 +227,8 @@ def get_setup_status() -> SetupStatusResponse:
     return SetupStatusResponse(
         setup_required=setup_required,
         multiuser_enabled=True,
+        api_keys_enabled=config.api_keys_enabled,
+        api_keys_max_lifetime_days=config.api_keys_max_lifetime_days,
         strict_password_checking=config.strict_password_checking,
         admin_email=admin_email,
         has_single_user_work=has_single_user_work,
@@ -274,7 +298,7 @@ def login(
 
 @auth_router.post("/logout", response_model=LogoutResponse)
 def logout(
-    current_user: CurrentUser,
+    current_user: SessionUser,
     request: Request,
     response: Response,
 ) -> LogoutResponse:
@@ -303,7 +327,7 @@ def logout(
 def refresh_media_cookie(
     request: Request,
     response: Response,
-    _current_user: CurrentUserOrDefault,
+    _current_user: SessionUserOrDefault,
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(security)],
 ) -> MediaCookieResponse:
     """Re-issue the media cookie from a valid Bearer token.
@@ -331,7 +355,7 @@ def refresh_media_cookie(
     if not config.multiuser:
         return MediaCookieResponse(success=True)
 
-    # CurrentUserOrDefault has already validated the Bearer token (signature, expiry,
+    # SessionUserOrDefault has already validated the Bearer token (signature, expiry,
     # user exists and is active) — in multiuser mode it 401s otherwise, so credentials
     # cannot be None here. The raw token is still needed as the cookie value.
     if credentials is None:
@@ -431,7 +455,7 @@ def _require_multiuser() -> None:
 
 
 @auth_router.get("/single-user-work", response_model=SingleUserWork)
-def get_single_user_work(current_user: AdminUser) -> SingleUserWork:
+def get_single_user_work(current_user: SessionAdmin) -> SingleUserWork:
     """What a transfer would move to the calling administrator from the internal `system` account, by kind. Requires
     admin privileges."""
     _require_multiuser()
@@ -439,7 +463,7 @@ def get_single_user_work(current_user: AdminUser) -> SingleUserWork:
 
 
 @auth_router.post("/single-user-work/transfer", response_model=SingleUserWorkTransfer)
-def transfer_single_user_work(current_user: AdminUser) -> SingleUserWorkTransfer:
+def transfer_single_user_work(current_user: SessionAdmin) -> SingleUserWorkTransfer:
     """Move the work of single-user mode from the internal `system` account to the calling administrator; what moved,
     and what stayed with `system` because the administrator already uses its key (a wildcard name, say).
 
@@ -514,7 +538,7 @@ class GeneratePasswordResponse(BaseModel):
 
 @auth_router.get("/generate-password", response_model=GeneratePasswordResponse)
 def generate_password(
-    current_user: CurrentUser,
+    current_user: SessionUser,
 ) -> GeneratePasswordResponse:
     """Generate a strong random password.
 
@@ -535,7 +559,7 @@ def generate_password(
 
 @auth_router.get("/users", response_model=list[UserDTO])
 def list_users(
-    current_user: AdminUser,
+    current_user: SessionAdmin,
 ) -> list[UserDTO]:
     """List all users. Requires admin privileges.
 
@@ -552,7 +576,7 @@ def list_users(
 @auth_router.post("/users", response_model=UserDTO, status_code=status.HTTP_201_CREATED)
 def create_user(
     request: Annotated[AdminUserCreateRequest, Body(description="New user details")],
-    current_user: AdminUser,
+    current_user: SessionAdmin,
 ) -> UserDTO:
     """Create a new user. Requires admin privileges.
 
@@ -582,7 +606,7 @@ def create_user(
 @auth_router.get("/users/{user_id}", response_model=UserDTO)
 def get_user(
     user_id: Annotated[str, Path(description="User ID")],
-    current_user: AdminUser,
+    current_user: SessionAdmin,
 ) -> UserDTO:
     """Get a user by ID. Requires admin privileges.
 
@@ -606,7 +630,7 @@ def get_user(
 def update_user(
     user_id: Annotated[str, Path(description="User ID")],
     request: Annotated[AdminUserUpdateRequest, Body(description="User fields to update")],
-    current_user: AdminUser,
+    current_user: SessionAdmin,
     http_request: Request,
     response: Response,
 ) -> UserDTO:
@@ -712,7 +736,7 @@ def update_user(
 @auth_router.delete("/users/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_user(
     user_id: Annotated[str, Path(description="User ID")],
-    current_user: AdminUser,
+    current_user: SessionAdmin,
 ) -> None:
     """Delete a user. Requires admin privileges.
 
@@ -784,7 +808,7 @@ def delete_user(
 @auth_router.patch("/me", response_model=UserDTO)
 def update_current_user(
     request: Annotated[UserProfileUpdateRequest, Body(description="Profile fields to update")],
-    current_user: CurrentUser,
+    current_user: SessionUser,
     http_request: Request,
     response: Response,
 ) -> UserDTO:
@@ -859,3 +883,342 @@ def update_current_user(
         _issue_replacement_token(http_request, response, updated, current_user.remember_me)
 
     return updated
+
+
+class ApiKeyPermissionRequest(BaseModel):
+    """Explicit administrator decision about an account's API-key eligibility."""
+
+    model_config = ConfigDict(extra="forbid")
+    allowed: bool = Field(strict=True, description="Allow the account to create and use API keys")
+
+
+class ApiKeyPermissionResponse(BaseModel):
+    """Account eligibility, not a credential or a credential hash."""
+
+    user_id: str
+    allowed: bool
+
+
+class ApiKeyManagementErrorResponse(BaseModel):
+    detail: str
+
+
+_API_KEY_MANAGEMENT_ERRORS: dict[int | str, dict[str, Any]] = {
+    401: {"model": ApiKeyManagementErrorResponse, "description": "A valid JWT session is required"},
+    403: {"model": ApiKeyManagementErrorResponse, "description": "Management is not permitted"},
+    500: {"model": ApiKeyManagementErrorResponse, "description": "Authentication unavailable"},
+    503: {
+        "model": ApiKeyManagementErrorResponse,
+        "description": "Temporary database failure",
+        "headers": {"Retry-After": {"schema": {"type": "string"}, "description": "Seconds before retrying"}},
+    },
+}
+_API_KEY_NOT_FOUND = {"model": ApiKeyManagementErrorResponse, "description": "Account or unrevoked key not found"}
+
+
+_API_KEY_HISTORY_REMOVAL_ERRORS = {
+    **_API_KEY_MANAGEMENT_ERRORS,
+    404: {"model": ApiKeyManagementErrorResponse, "description": "Account or visible key not found"},
+    409: {"model": ApiKeyManagementErrorResponse, "description": "Active key must be revoked first"},
+}
+
+
+_ApiKeyResult = TypeVar("_ApiKeyResult")
+
+
+def _run_api_key_management(operation: Callable[[], _ApiKeyResult]) -> _ApiKeyResult:
+    """Map service failures without chaining credential-bearing diagnostics into HTTP errors."""
+    try:
+        return operation()
+    except StaleApiKeySessionError:
+        failure = HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail=TOKEN_REVOKED_DETAIL,
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    except PermissionError:
+        failure = HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="API key management not permitted")
+    except ApiKeyAccountNotFoundError:
+        failure = HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    except InvalidApiKeyRequestError:
+        failure = HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid API key name or lifetime")
+    except ApiKeyRateLimitError:
+        failure = HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="API key creation rate limit reached",
+            headers={"Retry-After": str(API_KEY_CREATION_WINDOW_SECONDS)},
+        )
+    except ActiveApiKeyError:
+        failure = HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Active API keys must be revoked first")
+    except ApiKeyLimitError:
+        failure = HTTPException(status_code=status.HTTP_409_CONFLICT, detail="API key limit reached")
+    except DatabaseError as error:
+        failure = authentication_database_failure(error)
+    failure.headers = {**(failure.headers or {}), "Cache-Control": "no-store"}
+    raise failure
+
+
+@auth_router.get(
+    "/users/{user_id}/api-key-permission",
+    response_model=ApiKeyPermissionResponse,
+    responses={**_API_KEY_MANAGEMENT_ERRORS, 404: _API_KEY_NOT_FOUND},
+)
+def get_user_api_key_permission(
+    user_id: Annotated[str, Path(description="User ID")],
+    current_user: SessionAdmin,
+    response: Response,
+) -> ApiKeyPermissionResponse:
+    """Read account API-key eligibility. Requires a live administrator session."""
+    allowed = _run_api_key_management(
+        lambda: ApiDependencies.invoker.services.api_keys.get_permission(
+            current_user.user_id, user_id, actor_token_epoch=current_user.token_epoch, admin_only=True
+        )
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return ApiKeyPermissionResponse(user_id=user_id, allowed=allowed)
+
+
+@auth_router.put(
+    "/users/{user_id}/api-key-permission",
+    response_model=ApiKeyPermissionResponse,
+    responses={**_API_KEY_MANAGEMENT_ERRORS, 404: _API_KEY_NOT_FOUND},
+)
+def set_user_api_key_permission(
+    user_id: Annotated[str, Path(description="User ID")],
+    request: ApiKeyPermissionRequest,
+    current_user: SessionAdmin,
+    response: Response,
+) -> ApiKeyPermissionResponse:
+    """Grant or withdraw eligibility as a live administrator; withdrawal permanently revokes existing keys."""
+    _run_api_key_management(
+        lambda: ApiDependencies.invoker.services.api_keys.set_permission(
+            current_user.user_id, user_id, request.allowed, actor_token_epoch=current_user.token_epoch
+        )
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return ApiKeyPermissionResponse(user_id=user_id, allowed=request.allowed)
+
+
+class ApiKeyCreateRequest(BaseModel):
+    """Create a credential for the authenticated account, never for a supplied owner."""
+
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(strict=True, min_length=1, max_length=MAX_API_KEY_NAME_LENGTH)
+    lifetime_days: int = Field(strict=True, ge=1, le=MAX_API_KEY_LIFETIME_DAYS)
+
+
+class ApiKeyMetadataResponse(BaseModel):
+    """Non-secret key history and effective status at the time of the response."""
+
+    key_id: str
+    user_id: str
+    name: str
+    key_prefix: str
+    created_at: datetime
+    expires_at: datetime
+    last_used_at: datetime | None
+    revoked_at: datetime | None
+    status: Literal["active", "revoked", "expired", "invalidated"] = Field(
+        description="Effective status when read; invalidated includes a superseded password epoch or inactive account."
+    )
+
+
+class ApiKeyCreateResponse(BaseModel):
+    """The newly committed key. Its plaintext secret is returned only by creation."""
+
+    metadata: ApiKeyMetadataResponse
+    secret: str = Field(repr=False, description="One-time API key; store securely. It cannot be retrieved again.")
+
+
+def _api_key_metadata(metadata: ApiKeyMetadata) -> ApiKeyMetadataResponse:
+    # Explicit allowlist: never serialize a storage record or all dataclass attributes.
+    key_status: Literal["active", "revoked", "expired", "invalidated"]
+    if metadata.revoked_at is not None:
+        key_status = "revoked"
+    elif metadata.expires_at <= datetime.now(timezone.utc):
+        key_status = "expired"
+    elif not metadata.is_current:
+        key_status = "invalidated"
+    else:
+        key_status = "active"
+    return ApiKeyMetadataResponse(
+        key_id=metadata.key_id,
+        user_id=metadata.user_id,
+        name=metadata.name,
+        key_prefix=metadata.key_prefix,
+        created_at=metadata.created_at,
+        expires_at=metadata.expires_at,
+        last_used_at=metadata.last_used_at,
+        revoked_at=metadata.revoked_at,
+        status=key_status,
+    )
+
+
+@auth_router.get(
+    "/me/api-key-permission",
+    response_model=ApiKeyPermissionResponse,
+    responses=_API_KEY_MANAGEMENT_ERRORS,
+)
+def get_my_api_key_permission(current_user: SessionUser, response: Response) -> ApiKeyPermissionResponse:
+    """Read the initiating JWT session's own API-key eligibility."""
+    allowed = _run_api_key_management(
+        lambda: ApiDependencies.invoker.services.api_keys.get_permission(
+            current_user.user_id, current_user.user_id, actor_token_epoch=current_user.token_epoch
+        )
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return ApiKeyPermissionResponse(user_id=current_user.user_id, allowed=allowed)
+
+
+def _list_account_api_keys(
+    current_user: TokenData, user_id: str, limit: int, offset: int, response: Response, *, admin_only: bool
+) -> list[ApiKeyMetadataResponse]:
+    keys = _run_api_key_management(
+        lambda: ApiDependencies.invoker.services.api_keys.list_keys(
+            current_user.user_id,
+            user_id,
+            limit,
+            offset,
+            actor_token_epoch=current_user.token_epoch,
+            admin_only=admin_only,
+        )
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return [_api_key_metadata(key) for key in keys]
+
+
+def _revoke_account_api_key(current_user: TokenData, user_id: str, key_id: str, *, admin_only: bool) -> Response:
+    revoked = _run_api_key_management(
+        lambda: ApiDependencies.invoker.services.api_keys.revoke(
+            current_user.user_id, user_id, key_id, actor_token_epoch=current_user.token_epoch, admin_only=admin_only
+        )
+    )
+    if not revoked:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No such unrevoked API key",
+            headers={"Cache-Control": "no-store"},
+        )
+    return Response(status_code=status.HTTP_204_NO_CONTENT, headers={"Cache-Control": "no-store"})
+
+
+@auth_router.get("/me/api-keys", response_model=list[ApiKeyMetadataResponse], responses=_API_KEY_MANAGEMENT_ERRORS)
+def list_my_api_keys(
+    current_user: SessionUser,
+    response: Response,
+    limit: Annotated[int, Query(ge=1, le=MAX_RETAINED_API_KEYS)] = MAX_RETAINED_API_KEYS,
+    offset: Annotated[int, Query(ge=0, le=MAX_RETAINED_API_KEYS)] = 0,
+) -> list[ApiKeyMetadataResponse]:
+    """List the JWT session's visible key metadata, including inactive keys not removed from history."""
+    return _list_account_api_keys(current_user, current_user.user_id, limit, offset, response, admin_only=False)
+
+
+@auth_router.post(
+    "/me/api-keys",
+    response_model=ApiKeyCreateResponse,
+    status_code=status.HTTP_201_CREATED,
+    responses={
+        **_API_KEY_MANAGEMENT_ERRORS,
+        400: {"model": ApiKeyManagementErrorResponse, "description": "Invalid name or lifetime"},
+        409: {"model": ApiKeyManagementErrorResponse, "description": "Active or retained credential limit reached"},
+        429: {
+            "model": ApiKeyManagementErrorResponse,
+            "description": "Rolling creation budget exhausted",
+            "headers": {"Retry-After": {"schema": {"type": "string"}, "description": "Seconds before retrying"}},
+        },
+    },
+)
+def create_my_api_key(
+    request: ApiKeyCreateRequest, current_user: SessionUser, response: Response
+) -> ApiKeyCreateResponse:
+    """Issue a key for the caller under the initiating session's epoch."""
+    created = _run_api_key_management(
+        lambda: ApiDependencies.invoker.services.api_keys.create(
+            current_user.user_id, request.name, request.lifetime_days, actor_token_epoch=current_user.token_epoch
+        )
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return ApiKeyCreateResponse(metadata=_api_key_metadata(created.metadata), secret=created.secret)
+
+
+@auth_router.delete(
+    "/me/api-keys/{key_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses={**_API_KEY_MANAGEMENT_ERRORS, 404: _API_KEY_NOT_FOUND},
+)
+def revoke_my_api_key(key_id: Annotated[str, Path(description="API key ID")], current_user: SessionUser) -> Response:
+    """Permanently revoke one of the JWT session's keys."""
+    return _revoke_account_api_key(current_user, current_user.user_id, key_id, admin_only=False)
+
+
+@auth_router.get(
+    "/users/{user_id}/api-keys",
+    response_model=list[ApiKeyMetadataResponse],
+    responses={**_API_KEY_MANAGEMENT_ERRORS, 404: _API_KEY_NOT_FOUND},
+)
+def list_user_api_keys(
+    user_id: Annotated[str, Path(description="User ID")],
+    current_user: SessionAdmin,
+    response: Response,
+    limit: Annotated[int, Query(ge=1, le=MAX_RETAINED_API_KEYS)] = MAX_RETAINED_API_KEYS,
+    offset: Annotated[int, Query(ge=0, le=MAX_RETAINED_API_KEYS)] = 0,
+) -> list[ApiKeyMetadataResponse]:
+    """Read another account's key metadata as a live administrator, never its secrets."""
+    return _list_account_api_keys(current_user, user_id, limit, offset, response, admin_only=True)
+
+
+@auth_router.delete(
+    "/users/{user_id}/api-keys/{key_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses={**_API_KEY_MANAGEMENT_ERRORS, 404: _API_KEY_NOT_FOUND},
+)
+def revoke_user_api_key(
+    user_id: Annotated[str, Path(description="User ID")],
+    key_id: Annotated[str, Path(description="API key ID")],
+    current_user: SessionAdmin,
+) -> Response:
+    """Permanently revoke an account's key as a live administrator."""
+    return _revoke_account_api_key(current_user, user_id, key_id, admin_only=True)
+
+
+def _remove_account_api_key_history(
+    current_user: TokenData, user_id: str, key_id: str, *, admin_only: bool
+) -> Response:
+    removed = _run_api_key_management(
+        lambda: ApiDependencies.invoker.services.api_keys.remove_history(
+            current_user.user_id, user_id, key_id, actor_token_epoch=current_user.token_epoch, admin_only=admin_only
+        )
+    )
+    if not removed:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No such visible API key",
+            headers={"Cache-Control": "no-store"},
+        )
+    return Response(status_code=status.HTTP_204_NO_CONTENT, headers={"Cache-Control": "no-store"})
+
+
+@auth_router.delete(
+    "/me/api-keys/{key_id}/history",
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses=_API_KEY_HISTORY_REMOVAL_ERRORS,
+)
+def remove_my_api_key_history(
+    key_id: Annotated[str, Path(description="API key ID")], current_user: SessionUser
+) -> Response:
+    """Remove an inactive personal key from history, retaining its database record for issuance limits."""
+    return _remove_account_api_key_history(current_user, current_user.user_id, key_id, admin_only=False)
+
+
+@auth_router.delete(
+    "/users/{user_id}/api-keys/{key_id}/history",
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses=_API_KEY_HISTORY_REMOVAL_ERRORS,
+)
+def remove_user_api_key_history(
+    user_id: Annotated[str, Path(description="User ID")],
+    key_id: Annotated[str, Path(description="API key ID")],
+    current_user: SessionAdmin,
+) -> Response:
+    """Remove an inactive account key from history, retaining its database record for issuance limits."""
+    return _remove_account_api_key_history(current_user, user_id, key_id, admin_only=True)

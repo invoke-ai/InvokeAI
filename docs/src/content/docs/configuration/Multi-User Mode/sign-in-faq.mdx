@@ -1,7 +1,7 @@
 ---
 title: Sign-in FAQ
 description: Why a local Invoke install asks you to sign in, what happens to your email and password, and what stays on your computer.
-lastUpdated: 2026-12-16
+lastUpdated: 2026-12-26
 sidebar:
   order: 2
 ---
@@ -27,6 +27,8 @@ No. Invoke is open source under the Apache 2.0 license, maintained by its commun
 ### Can I turn the sign-in off?
 
 Yes, with `multiuser: false` in `invokeai.yaml`, but this single-user mode is deprecated and will be removed. Anyone who can reach the server then has full control of it. Work made while signed in stays with its account until you return it to single-user mode. Follow [Single-user mode](/configuration/multi-user-mode/admin-guide/#single-user-mode) in the administrator guide.
+
+Account API keys are optional credentials for scripts and integrations, not a substitute for browser sign-in. They require multi-user mode, server enablement and explicit account permission from an administrator. They are separate from external model providers' API keys.
 
 ## Email and password
 

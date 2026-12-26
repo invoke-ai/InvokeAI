@@ -1243,3 +1243,47 @@ test('active IDs retain required waiting roots only for origin-scoped reads', as
     await backend.close();
   }
 });
+
+test('personal history removal hides only inactive keys and retains the mock capacity accounting', async () => {
+  const backend = await startMockBackend(0);
+  try {
+    const call = (path, method, body, token) => {
+      const url = `${backend.origin}${path}`;
+      const headers = { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) };
+      return method === 'POST'
+        ? fetch(url, { method: 'POST', headers, body: JSON.stringify(body) })
+        : fetch(url, { method, headers });
+    };
+    assert.equal(
+      (await call('/__faults', 'POST', { intermediatesCaller: 'user', apiKeyAccess: 'allowed' })).status,
+      200
+    );
+    const login = await call('/api/v1/auth/login', 'POST', { identifier: 'fixture' });
+    assert.equal(login.status, 200);
+    const { token } = await login.json();
+    const path = '/api/v1/auth/me/api-keys';
+    const create = async (name) => {
+      const response = await call(path, 'POST', { name, lifetime_days: 30 }, token);
+      assert.equal(response.status, 201);
+      return (await response.json()).metadata;
+    };
+    const first = await create('First');
+    const second = await create('Second');
+    const historyPath = `${path}/${second.key_id}/history`;
+    assert.equal((await call(historyPath, 'DELETE', undefined, token)).status, 409);
+    assert.equal((await call(`${path}/${second.key_id}`, 'DELETE', undefined, token)).status, 204);
+    assert.equal((await call(historyPath, 'DELETE', undefined, token)).status, 204);
+    assert.equal((await call(historyPath, 'DELETE', undefined, token)).status, 404);
+    assert.deepEqual(await (await call(path, 'GET', undefined, token)).json(), [first]);
+    // The mock retains its existing 100-record capacity even when entries are hidden.
+    for (let index = 0; index < 98; index += 1) {
+      const key = await create(`Worker ${index}`);
+      assert.equal((await call(`${path}/${key.key_id}`, 'DELETE', undefined, token)).status, 204);
+      assert.equal((await call(`${path}/${key.key_id}/history`, 'DELETE', undefined, token)).status, 204);
+    }
+    assert.equal((await call(path, 'POST', { name: 'Overflow', lifetime_days: 30 }, token)).status, 409);
+    assert.deepEqual(await (await call(path, 'GET', undefined, token)).json(), [first]);
+  } finally {
+    await backend.close();
+  }
+});

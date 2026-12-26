@@ -1,7 +1,7 @@
 ---
 title: FAQ zur Anmeldung
 description: Warum eine lokale Invoke-Installation eine Anmeldung verlangt, was mit E-Mail-Adresse und Passwort geschieht und was auf Ihrem Computer bleibt.
-lastUpdated: 2026-12-16
+lastUpdated: 2026-12-26
 sidebar:
   order: 2
 ---
@@ -27,6 +27,8 @@ Nein. Invoke ist Open Source unter der Apache-2.0-Lizenz, wird von seiner Commun
 ### Kann ich die Anmeldung ausschalten?
 
 Ja, mit `multiuser: false` in `invokeai.yaml`, aber dieser Einzelbenutzermodus ist veraltet und wird entfernt. Jeder, der den Server erreicht, hat dann volle Kontrolle darüber. Was Sie angemeldet erstellt haben, bleibt beim jeweiligen Konto, bis Sie es an den Einzelbenutzermodus zurückgeben. Folgen Sie dazu [Einzelbenutzermodus](/configuration/multi-user-mode/admin-guide/#single-user-mode) im Administratorleitfaden.
+
+API-Schlüssel für Konten sind optionale Zugangsdaten für Skripte und Integrationen, kein Ersatz für die Browseranmeldung. Sie benötigen den Mehrbenutzermodus, die Aktivierung auf dem Server und eine ausdrückliche Berechtigung durch einen Administrator. Sie sind von den API-Schlüsseln externer Modellanbieter getrennt.
 
 ## E-Mail-Adresse und Passwort
 
