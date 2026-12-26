@@ -19,6 +19,7 @@ from invokeai.app.services.external_generation.external_generation_common import
     ExternalGenerationRequest,
     ExternalGenerationResult,
 )
+from invokeai.app.services.external_generation.external_options import write_request_options
 from invokeai.app.services.external_generation.protocols.base import ExternalProtocol, ExternalProtocolProfile
 from invokeai.app.util.ssrf import UnsafeDownloadURLException, build_guarded_session
 
@@ -141,6 +142,7 @@ class AtlasPredictionsProtocol(ExternalProtocol):
         if schema.supports_seed and request.seed is not None:
             payload["seed"] = request.seed
 
+        write_request_options(payload, request.declared_options, request.provider_options)
         return payload
 
     def _poll_prediction(

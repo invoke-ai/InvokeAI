@@ -153,6 +153,16 @@ class ExternalGenerationService(ExternalGenerationServiceBase):
         )
 
         if request.mode not in capabilities.modes:
+            if request.mode_from_init_image:
+                remedy = (
+                    "Pass the image in reference_images instead"
+                    if capabilities.supports_reference_images
+                    else "Remove the init_image"
+                )
+                raise ExternalProviderCapabilityError(
+                    f"{request.model.name} does not take an init image (an init_image in mode 'txt2img' runs as "
+                    f"img2img, which the model does not support). {remedy}."
+                )
             raise ExternalProviderCapabilityError(f"Mode '{request.mode}' is not supported by {request.model.name}")
 
         if request.reference_images and not capabilities.supports_reference_images:
