@@ -161,6 +161,11 @@ def _kohya(layer: str, in_dim: int, out_dim: int, rank: int = 16) -> Keys:
     return {f"lora_unet_{layer}.alpha": [], **_pair(f"lora_unet_{layer}", out_dim, in_dim, peft=False, rank=rank)}
 
 
+def _kohya_z_image() -> Keys:
+    """One Z-Image block's attention, in kohya's names."""
+    return _pair("lora_unet__layers_0_attention_to_q", 3840, 3840, peft=False, rank=16)
+
+
 def _layers(keys: Keys, *layer_names: str) -> Keys:
     """The kohya layers named, alone: a LoRA that trains just those."""
     return {k: v for k, v in keys.items() if k.split(".")[0] in {f"lora_unet_{name}" for name in layer_names}}
@@ -767,13 +772,15 @@ def _built_cases() -> list[Case]:
             refused(B.Ideogram4, "lora_magnitude_vector"),
             folder=True,
         ),
+        # Z-Image's original (ComfyUI) names are not the diffusers transformer's: the fused attention would not apply,
+        # while the feed-forward beside it does.
         Case(
             "z-image-fused-attention",
             {
                 **_pair("diffusion_model.layers.0.attention.qkv", 11520, 3840, rank=16),
                 **_pair("diffusion_model.layers.0.feed_forward.w1", 10240, 3840, rank=16),
             },
-            z_image,
+            refused(B.ZImage, "original (ComfyUI) names", "'diffusion_model.layers.0.attention.qkv."),
         ),
         Case(
             "z-image-kohya",
@@ -784,7 +791,204 @@ def _built_cases() -> list[Case]:
             },
             z_image,
         ),
+        Case(
+            "z-image-kohya-out-and-modulation",
+            {
+                **_pair("lora_unet__layers_0_attention_to_out_0", 3840, 3840, peft=False, rank=16),
+                **_pair("lora_unet__layers_0_adaLN_modulation_0", 15360, 256, peft=False, rank=16),
+                **_pair("lora_unet__noise_refiner_1_adaLN_modulation_0", 15360, 256, peft=False, rank=16),
+            },
+            z_image,
+        ),
+        Case(
+            "z-image-kohya-original-names",
+            _kohya_z_image() | _pair("lora_unet__layers_0_attention_qkv", 11520, 3840, peft=False, rank=16),
+            refused(B.ZImage, "original (ComfyUI) names", "'lora_unet__layers_0_attention_qkv."),
+        ),
         Case("z-image-with-text-encoder", _keys("z_image_lora_aitoolkit_format") | _qwen_mlp("text_encoder."), z_image),
+        Case(
+            "z-image-with-text-encoder-model-prefix",
+            _keys("z_image_lora_aitoolkit_format") | _qwen_mlp("text_encoder.model."),
+            z_image,
+        ),
+        Case(
+            "z-image-with-peft-text-encoder",
+            _keys("z_image_lora_aitoolkit_format") | _qwen_mlp("base_model.model.text_encoder.model."),
+            z_image,
+        ),
+        *(
+            Case(f"z-image-prefix={p}", _reprefixed(_keys("z_image_lora_aitoolkit_format"), p), z_image)
+            for p in (
+                "transformer.",
+                "transformer.diffusion_model.",
+                "base_model.model.transformer.",
+                "base_model.model.transformer.diffusion_model.",
+            )
+        ),
+        Case(
+            "z-image-context-refiner-under-transformer",
+            _pair("transformer.context_refiner.0.attention.to_q", 3840, 3840, rank=16),
+            z_image,
+        ),
+        Case(
+            "z-image-top-level-modules",
+            {
+                **_pair("diffusion_model.layers.0.attention.to_q", 3840, 3840, rank=16),
+                **_pair("diffusion_model.all_x_embedder.2-1", 3840, 64, rank=16),
+                **_pair("diffusion_model.all_final_layer.2-1.linear", 64, 3840, rank=16),
+                **_pair("diffusion_model.all_final_layer.2-1.adaLN_modulation.1", 3840, 256, rank=16),
+                **_pair("diffusion_model.t_embedder.mlp.0", 1024, 256, rank=16),
+                **_pair("diffusion_model.t_embedder.mlp.2", 256, 1024, rank=16),
+                **_pair("diffusion_model.cap_embedder.1", 3840, 2560, rank=16),
+            },
+            z_image,
+        ),
+        Case(
+            "z-image-dora",
+            _keys("z_image_lora_aitoolkit_format")
+            | {"diffusion_model.layers.0.attention.to_q.lora_magnitude_vector.weight": [3840]},
+            z_image,
+        ),
+        Case(
+            "z-image-comfyui-down-up-with-alpha",
+            {
+                **_pair("diffusion_model.layers.0.attention.to_q", 3840, 3840, peft=False, rank=16),
+                "diffusion_model.layers.0.attention.to_q.alpha": [],
+            },
+            z_image,
+        ),
+        # Bare diffusers paths do not make a file Z-Image's, but beside a prefixed layer they are read as the module's.
+        Case(
+            "z-image-with-bare-module",
+            _keys("z_image_lora_aitoolkit_format") | _pair("layers.1.attention.to_q", 3840, 3840, rank=16),
+            z_image,
+        ),
+        Case("z-image-kohya-with-alpha", {**_kohya_z_image(), "lora_unet__layers_0_attention_to_q.alpha": []}, z_image),
+        Case(
+            "z-image-ai-toolkit-dora",
+            _keys("z_image_lora_aitoolkit_format") | {"diffusion_model.layers.0.attention.to_q.magnitude": [3840]},
+            z_image,
+        ),
+        *(
+            Case(
+                f"z-image-dora-scale-{'x'.join(map(str, shape))}",
+                _pair("diffusion_model.layers.0.feed_forward.w1", 10240, 3840, peft=False, rank=16)
+                | {"diffusion_model.layers.0.feed_forward.w1.dora_scale": shape},
+                z_image,
+            )
+            for shape in ([10240, 1], [10240])
+        ),
+        Case(
+            "z-image-with-bundled-embedding",
+            _keys("z_image_lora_aitoolkit_format") | {"bundle_emb.emb_params.string_to_param.*": [4, 2560]},
+            z_image,
+        ),
+        *(
+            Case(f"z-image-{name}", _keys("z_image_lora_aitoolkit_format") | extra, refused(B.ZImage, reason))
+            for name, extra, reason in (
+                (
+                    "half-a-pair",
+                    {"diffusion_model.layers.1.attention.to_q.lora_A.weight": [16, 3840]},
+                    "do not make exactly one complete layer",
+                ),
+                (
+                    "wrong-width-layer",
+                    _pair("diffusion_model.layers.1.attention.to_q", 3840, 2304, rank=16),
+                    "do not update a weight of the shape",
+                ),
+                (
+                    "wrong-magnitude",
+                    {"diffusion_model.layers.0.attention.to_q.lora_magnitude_vector.weight": [100]},
+                    "do not update a weight of the shape",
+                ),
+                (
+                    "lokr-in-dotted-names",
+                    {
+                        "diffusion_model.layers.1.attention.to_q.lokr_w1": [8, 8],
+                        "diffusion_model.layers.1.attention.to_q.lokr_w2": [480, 480],
+                    },
+                    "LoKr, LoHa or full-diff",
+                ),
+                (
+                    "no-prefix",
+                    _pair("layers.1.attention.qkv", 11520, 3840, rank=16),
+                    "are not under a prefix Z-Image LoRAs use",
+                ),
+                (
+                    "layer-bare-and-prefixed",
+                    _pair("layers.0.attention.to_q", 3840, 3840, rank=16),
+                    "name one layer more than once",
+                ),
+                (
+                    "norm-weight",
+                    {"diffusion_model.layers.0.attention.norm_q.weight": [128]},
+                    "are not LoRA parameters InvokeAI applies",
+                ),
+                (
+                    "block-beyond-the-model",
+                    _pair("diffusion_model.layers.30.attention.to_q", 3840, 3840, rank=16),
+                    "name no Linear layer",
+                ),
+                (
+                    "layer-as-lora-a-and-lora-down",
+                    _pair("diffusion_model.layers.1.attention.to_q", 3840, 3840, rank=16)
+                    | _pair("diffusion_model.layers.1.attention.to_q", 3840, 3840, peft=False, rank=16),
+                    "name one layer more than once",
+                ),
+                (
+                    "text-encoder-output-head",
+                    _pair("text_encoder.lm_head", 151936, 2560, rank=16),
+                    "name no Linear layer",
+                ),
+                (
+                    "layer-under-two-prefixes",
+                    _pair("transformer.layers.0.attention.to_q", 3840, 3840, rank=16),
+                    "name one layer more than once",
+                ),
+            )
+        ),
+        # Lumina-2's blocks are named as Z-Image's, at 2304.
+        Case(
+            "z-image-lumina-width",
+            _pair("diffusion_model.layers.0.attention.to_q", 2304, 2304, rank=16)
+            | _pair("diffusion_model.layers.0.feed_forward.w1", 6144, 2304, rank=16),
+            UNCLAIMED,
+        ),
+        # The original names alone: no layer of the diffusers transformer applies, but their shapes (the width the
+        # diffusers transformer cannot apply) say it is a Z-Image LoRA, so the refusal is final and the reason shown.
+        Case(
+            "z-image-original-names-only",
+            _pair("diffusion_model.layers.0.attention.qkv", 11520, 3840, rank=16)
+            | _pair("diffusion_model.layers.0.attention.out", 3840, 3840, rank=16),
+            refused(B.ZImage, "original (ComfyUI) names", "'diffusion_model.layers.0.attention.out."),
+        ),
+        Case(
+            "z-image-original-names-only-kohya",
+            _pair("lora_unet__layers_0_attention_qkv", 11520, 3840, peft=False, rank=16)
+            | _pair("lora_unet__layers_0_attention_out", 3840, 3840, peft=False, rank=16),
+            refused(B.ZImage, "original (ComfyUI) names", "'lora_unet__layers_0_attention_out."),
+        ),
+        # Lumina 2's width: the same names are not Z-Image's, and the file stays an unknown model.
+        Case(
+            "z-image-original-names-lumina-width",
+            _pair("diffusion_model.layers.0.attention.qkv", 3840, 2304, rank=16)
+            | _pair("diffusion_model.layers.0.attention.out", 2304, 2304, rank=16),
+            UNCLAIMED,
+        ),
+        Case("z-image-checkpoint", {"diffusion_model.layers.0.attention.to_q.weight": [3840, 3840]}, UNCLAIMED),
+        # musubi-tuner's layout (a published file, r48 = 3 x 16): one underscore and Z-Image's original names.
+        Case(
+            "z-image-musubi-original-names",
+            {
+                "lora_unet_layers_0_attention_qkv.alpha": [],
+                **_pair("lora_unet_layers_0_attention_qkv", 11520, 3840, peft=False, rank=48),
+                "lora_unet_layers_0_attention_out.alpha": [],
+                **_pair("lora_unet_layers_0_attention_out", 3840, 3840, peft=False, rank=48),
+                "lora_unet_layers_0_feed_forward_w1.alpha": [],
+                **_pair("lora_unet_layers_0_feed_forward_w1", 10240, 3840, peft=False, rank=48),
+            },
+            UNCLAIMED,
+        ),
         *(
             Case(f"folder-{name}", _keys(fixture), UNCLAIMED, folder=True)
             for name, fixture in (
@@ -1082,6 +1286,19 @@ def _built_cases() -> list[Case]:
         Case("auraflow-single-block-attention", _auraflow(), UNCLAIMED),
         Case("flux3-checkpoint", flux3_klein_keys.state_dict_keys, UNCLAIMED),
         Case("sd3-onetrainer-legacy-with-top-level-layers", _sd3_onetrainer_legacy(), UNCLAIMED),
+        # A 1-D `dora_scale` of the output width, on layers that are not square: read per output row.
+        Case(
+            "flux3-dora-scale-per-output-row",
+            _pair("transformer.mode_blocks.image.0.ff.linear_in", 18432, 3072, peft=False, rank=16)
+            | {"transformer.mode_blocks.image.0.ff.linear_in.dora_scale": [18432]},
+            lora(B.Flux3),
+        ),
+        Case(
+            "moss-image-dora-scale-per-output-row",
+            _pair("diffusion_model.layers.0.proj.ffn_down", 3072, 8192, peft=False, rank=16)
+            | {"diffusion_model.layers.0.proj.ffn_down.dora_scale": [3072]},
+            lora(B.MossImage),
+        ),
         Case("flux3-folder", _keys("flux3_lora_diffusers_format"), folder_lora(B.Flux3), folder=True),
         Case("flux1-folder", _keys("flux_lora_diffusers_format"), folder_lora(B.Flux), folder=True),
         Case("flux2-klein-folder", _flux2_klein_diffusers(), folder_lora(B.Flux2), folder=True),

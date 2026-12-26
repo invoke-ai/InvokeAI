@@ -34,7 +34,7 @@ from invokeai.backend.patches.lora_conversions.ernie_image_lora_constants import
 )
 from invokeai.backend.patches.lora_conversions.flux2_lora_constants import is_flux2_lora_state_dict
 from invokeai.backend.patches.lora_conversions.flux3_lora_constants import (
-    describe_refusal as describe_flux3_lora_refusal,
+    NEXT_STEPS as FLUX3_NEXT_STEPS,
 )
 from invokeai.backend.patches.lora_conversions.flux3_lora_constants import (
     has_flux3_lora_keys,
@@ -56,6 +56,7 @@ from invokeai.backend.patches.lora_conversions.krea2_lora_constants import (
     lokr_layers_are_all_complete,
     lora_weight_keys_are_all_paired,
 )
+from invokeai.backend.patches.lora_conversions.lora_key_parse import LoRAKeys, describe_refusal
 from invokeai.backend.patches.lora_conversions.ltx2_lora_constants import (
     has_ltx2_lora_keys,
     has_non_ltx2_architecture_keys,
@@ -68,9 +69,6 @@ from invokeai.backend.patches.lora_conversions.minimax_h3_lora_constants import 
     has_non_minimax_h3_architecture_keys,
     has_unsupported_minimax_h3_lora_variant_keys,
     minimax_h3_lora_target,
-)
-from invokeai.backend.patches.lora_conversions.moss_image_lora_constants import (
-    describe_refusal as describe_moss_image_lora_refusal,
 )
 from invokeai.backend.patches.lora_conversions.moss_image_lora_constants import has_moss_image_lora_keys
 from invokeai.backend.patches.lora_conversions.moss_image_lora_constants import (
@@ -106,7 +104,11 @@ from invokeai.backend.patches.lora_conversions.wan_lora_constants import (
     has_wan_kohya_keys,
     has_wan_peft_keys,
 )
-from invokeai.backend.patches.lora_conversions.z_image_lora_constants import Z_IMAGE_LORA_KEY_PREFIXES
+from invokeai.backend.patches.lora_conversions.z_image_lora_constants import (
+    names_original_z_image_layer,
+    names_z_image_module,
+    read_z_image_lora_keys,
+)
 from invokeai.backend.util.logging import InvokeAILogger
 
 if TYPE_CHECKING:
@@ -180,6 +182,10 @@ class LoRAFamily:
     # For a state dict it owns: the base it is a LoRA for, or why it is refused.
     judge: Callable[[LoRAProbe], BaseModelType | LoRARefusal]
     convert: LoRAConverter
+    # For the families whose identification and conversion share one key parse: the judge and the converter both read
+    # it. The corpus test holds them to it: every file the family claims has no refused key, and converts to exactly
+    # the layers the parse maps.
+    parse: Callable[[Mapping[str | int, Any]], LoRAKeys] | None = None
     # Bases earlier versions of InvokeAI registered this family's files under, and how the refusal names them.
     registered_earlier_as: Mapping[BaseModelType, str] = field(default_factory=dict)
 
@@ -213,11 +219,22 @@ def _peft_scale_refusal(metadata: dict[str, Any], family: str) -> LoRARefusal | 
     return None
 
 
+def _judge_keys(family: str, keys: LoRAKeys) -> LoRARefusal | None:
+    """The refusal of a family whose parse sorted a state dict's keys, None for a file that applies in full. A file
+    with no layer on the family's modules is not its LoRA; with a layer, a refused key means a partial LoRA that would
+    pass for a whole one."""
+    if not keys.layers:
+        return LoRARefusal(f"model does not match {family} LoRA heuristics")
+    if keys.refused:
+        return LoRARefusal(describe_refusal(family, keys.refused), final=True)
+    return None
+
+
 def _judge_flux3(p: LoRAProbe) -> BaseModelType | LoRARefusal:
     keys = read_flux3_lora_keys(p.state_dict)
     refused = {**keys.refused, **misshapen_flux3_layers(p.state_dict, keys)}
     if refused:
-        return LoRARefusal(describe_flux3_lora_refusal(refused), final=True)
+        return LoRARefusal(describe_refusal("FLUX.3", refused, FLUX3_NEXT_STEPS), final=True)
     return _peft_scale_refusal(p.metadata, "FLUX.3") or BaseModelType.Flux3
 
 
@@ -236,7 +253,7 @@ def _judge_flux(p: LoRAProbe) -> BaseModelType:
 def _judge_moss_image(p: LoRAProbe) -> BaseModelType | LoRARefusal:
     refused = moss_image_unsupported_lora_keys(p.state_dict)
     if refused:
-        return LoRARefusal(describe_moss_image_lora_refusal(refused), final=True)
+        return LoRARefusal(describe_refusal("MOSS-Image", refused), final=True)
     return _peft_scale_refusal(p.metadata, "MOSS-Image") or BaseModelType.MossImage
 
 
@@ -357,24 +374,21 @@ def _judge_wan(p: LoRAProbe) -> BaseModelType | LoRARefusal:
     return BaseModelType.Wan
 
 
-def _z_image_by_name(p: LoRAProbe) -> bool:
+def _owns_z_image(p: LoRAProbe) -> bool:
     # SimpleTuner's LyCORIS flat names resolve to Z-Image's modules; the family detection keeps Ideogram 4's
     # same-named blocks out by width (#10174).
-    from invokeai.backend.patches.lora_conversions.z_image_lora_conversion_utils import (
-        is_state_dict_likely_z_image_kohya_lora,
-    )
-
-    return is_state_dict_likely_z_image_kohya_lora(p.state_dict) or p.flat_family == "z_image"
-
-
-def _owns_z_image(p: LoRAProbe) -> bool:
-    return _z_image_by_name(p) or p.has_key_starting_with(Z_IMAGE_LORA_KEY_PREFIXES)
+    return p.flat_family == "z_image" or names_z_image_module(p.keys)
 
 
 def _judge_z_image(p: LoRAProbe) -> BaseModelType | LoRARefusal:
-    if _z_image_by_name(p) or p.has_key_ending_with(_LOW_RANK_OR_DORA_SUFFIXES):
+    if p.flat_family == "z_image":
         return BaseModelType.ZImage
-    return LoRARefusal("model does not match Z-Image LoRA heuristics")
+    keys = read_z_image_lora_keys(p.state_dict)
+    # Maps no layer, so `_judge_keys` would let the file fall through to an unknown model, which re-identifying an
+    # installed Z-Image LoRA would replace its record with. Its names and shapes say it is one.
+    if not keys.layers and names_original_z_image_layer(p.state_dict):
+        return LoRARefusal(describe_refusal("Z-Image", keys.refused), final=True)
+    return _judge_keys("Z-Image", keys) or BaseModelType.ZImage
 
 
 def _owns_qwen_image(p: LoRAProbe) -> bool:
@@ -599,7 +613,7 @@ def _convert_z_image(state_dict: dict[str, torch.Tensor], load: LoRALoad) -> "Mo
         lora_model_from_z_image_state_dict,
     )
 
-    return lora_model_from_z_image_state_dict(state_dict=state_dict, alpha=None)
+    return lora_model_from_z_image_state_dict(state_dict=state_dict, alpha=None, name=load.name)
 
 
 def _convert_qwen_image(state_dict: dict[str, torch.Tensor], load: LoRALoad) -> "ModelPatchRaw":
@@ -749,6 +763,7 @@ LORA_FAMILIES: tuple[LoRAFamily, ...] = (
         owns=_owns_z_image,
         judge=_judge_z_image,
         convert=_convert_z_image,
+        parse=read_z_image_lora_keys,
     ),
     LoRAFamily(
         "Qwen-Image",

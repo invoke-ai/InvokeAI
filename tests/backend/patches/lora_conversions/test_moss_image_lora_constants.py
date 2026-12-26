@@ -14,6 +14,7 @@ import torch
 
 from invokeai.backend.moss_image.pipeline_moss_image import MOSSImageTransformer, _RMSNorm
 from invokeai.backend.patches.lora_conversions import moss_image_lora_constants as constants
+from invokeai.backend.patches.lora_conversions.lora_key_parse import update_shape
 from invokeai.backend.patches.lora_conversions.peft_adapter_utils import normalize_peft_adapter_names
 from tests.backend.patches.lora_conversions.lora_state_dicts import (
     moss_image_lora_aitoolkit_dora_format,
@@ -97,6 +98,28 @@ def test_a_full_update_of_another_shape_is_refused_for_each_linear(released_tran
             assert set(constants.unsupported_keys(wrong).values()) == {constants.WRONG_SHAPE}
 
 
+@pytest.mark.parametrize(
+    ("magnitude", "applies"), [((3 * 3072, 1), True), ((3 * 3072,), False)], ids=["out-by-1", "1-D"]
+)
+def test_a_fused_qkv_layer_keeps_only_a_per_row_dora_magnitude_in_two_dimensions(
+    magnitude: tuple[int, ...], applies: bool
+) -> None:
+    """The fused weight is cut into q, k and v by rows, and a magnitude with one entry per row survives that cut only
+    as (out, 1): a bare (out,) is ambiguous with a per-column one on a square weight, so the cut layer refuses it."""
+    layer = "diffusion_model.layers.0.proj.qkv"
+    state_dict = {
+        f"{layer}.lora_down.weight": torch.empty(16, 3072, device="meta"),
+        f"{layer}.lora_up.weight": torch.empty(3 * 3072, 16, device="meta"),
+        f"{layer}.dora_scale": torch.empty(magnitude, device="meta"),
+    }
+
+    refused = constants.unsupported_keys(state_dict)
+
+    assert (refused == {}) is applies
+    if not applies:
+        assert set(refused.values()) == {constants.WRONG_SHAPE}
+
+
 def test_every_norm_of_the_released_transformer_is_a_module_a_lora_cannot_patch(released_transformer) -> None:
     """Named, so a norm `diff` is refused as a norm and not as a module the table does not know."""
     norms = {path for path, module in released_transformer.named_modules() if isinstance(module, _RMSNorm)}
@@ -141,7 +164,7 @@ def test_a_published_lora_lands_on_linears_of_its_shape(layout: str, released_tr
         targets = constants.split_qkv_modules(module) if constants.is_fused_qkv(module) else (module,)
         linear = modules[targets[0]]
         assert all(isinstance(modules[target], torch.nn.Linear) for target in targets), module
-        assert constants.update_shape(values) == (len(targets) * linear.out_features, linear.in_features), module
+        assert update_shape(values) == (len(targets) * linear.out_features, linear.in_features), module
 
 
 def test_a_lora_that_also_patches_norms_and_biases_is_refused_for_each() -> None:
@@ -152,7 +175,6 @@ def test_a_lora_that_also_patches_norms_and_biases_is_refused_for_each() -> None
         key for key in moss_image_lora_norm_diff_format.state_dict_keys if key.endswith(".diff")
     }
     assert all(key.endswith(".diff_b") for key, reason in refused.items() if reason == constants.NOT_A_LORA_PARAMETER)
-    assert constants.describe_refusal(refused).startswith("This MOSS-Image LoRA does not apply in full: ")
 
 
 def test_a_control_lora_is_refused_for_the_weights_it_replaces() -> None:

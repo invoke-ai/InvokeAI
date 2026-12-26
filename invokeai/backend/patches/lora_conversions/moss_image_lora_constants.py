@@ -35,7 +35,12 @@ from dataclasses import dataclass
 from typing import Any
 
 from invokeai.backend.patches.lora_conversions.dora_magnitude_keys import DORA_MAGNITUDE_SUFFIX_TO_VALUE_KEY
-from invokeai.backend.patches.lora_conversions.flux3_lora_constants import lora_layer_value_sets, update_shape
+from invokeai.backend.patches.lora_conversions.lora_key_parse import (
+    is_bundled_embedding,
+    layer_fits_weight,
+    lora_layer_value_sets,
+    tensor_shape,
+)
 
 MOSS_IMAGE_LORA_TRANSFORMER_PREFIX = "lora_transformer-"
 
@@ -245,7 +250,7 @@ def read_moss_image_lora_keys(state_dict: Mapping[str | int, Any]) -> MossImageL
     modules: dict[str, dict[str, list[str]]] = {}
     names: dict[str, set[str]] = {}
     for key in state_dict:
-        if isinstance(key, str) and key.startswith("bundle_emb"):
+        if is_bundled_embedding(key):
             # Textual-inversion embeddings some trainers bundle; the LoRA loader drops them (`LoRALoader._load_model`).
             continue
         split = _split_param(key) if isinstance(key, str) else None
@@ -298,24 +303,6 @@ def read_moss_image_lora_keys(state_dict: Mapping[str | int, Any]) -> MossImageL
     return MossImageLoRAKeys(layers=layers, leftovers=leftovers, refused=refused)
 
 
-def _shape(value: Any) -> tuple[int, ...]:
-    return tuple(getattr(value, "shape", ()))
-
-
-def _magnitude_fits(layer: Mapping[str, Any], out_features: int, in_features: int, *, fused: bool) -> bool:
-    """Whether a DoRA layer's magnitude, if it has one, has an entry per row or column of its weight in the
-    orientation `DoRALayer` reads it in: PEFT's and ai-toolkit's one per output row, `(out,)` or `(out, 1)`;
-    LyCORIS's `dora_scale` one per output row as `(out, 1)`, otherwise one per input column, `(1, in)` or `(in,)`.
-    A fused `proj.qkv` is cut into rows, which only a per-row magnitude survives."""
-    if "dora_magnitude" in layer:
-        shape = _shape(layer["dora_magnitude"])
-        return len(shape) > 0 and shape[0] == out_features and all(size == 1 for size in shape[1:])
-    if "dora_scale" in layer:
-        allowed = {(out_features, 1)} if fused else {(out_features, 1), (1, in_features), (in_features,)}
-        return _shape(layer["dora_scale"]) in allowed
-    return True
-
-
 def misshapen_moss_image_layers(state_dict: Mapping[str | int, Any], keys: MossImageLoRAKeys) -> dict[str, str]:
     """Each key of a layer whose update does not have the shape of the weight it changes in the released transformer,
     or whose DoRA magnitude does not fit that weight, or whose alpha holds more than one value, with why. The
@@ -325,23 +312,16 @@ def misshapen_moss_image_layers(state_dict: Mapping[str | int, Any], keys: MossI
         weight_shape = _weight_shape(module)
         assert weight_shape is not None and len(weight_shape) == 2  # `read_moss_image_lora_keys` resolved a Linear
         values = {value_key: state_dict[key] for value_key, key in sources.items()}
-        # Loading reads alpha with `.item()`, which only a single value survives.
-        alpha_is_scalar = "alpha" not in values or math.prod(_shape(values["alpha"])) == 1
-        fits = (
-            update_shape(values) == weight_shape
-            and _magnitude_fits(values, *weight_shape, fused=is_fused_qkv(module))
-            and alpha_is_scalar
-        )
-        if not fits:
+        if not layer_fits_weight(values, weight_shape, fused=is_fused_qkv(module)):
             misshapen.update(dict.fromkeys(sources.values(), WRONG_SHAPE))
     for module, sources in keys.leftovers.items():
         weight_shape = _weight_shape(module)
         assert weight_shape is not None
         values = {value_key: state_dict[key] for value_key, key in sources.items()}
         if "alpha" in values:
-            fits = math.prod(_shape(values["alpha"])) == 1
+            fits = math.prod(tensor_shape(values["alpha"])) == 1
         else:
-            fits = _shape(values["dora_scale"]) == (weight_shape[0], 1)
+            fits = tensor_shape(values["dora_scale"]) == (weight_shape[0], 1)
         if not fits:
             misshapen.update(dict.fromkeys(sources.values(), WRONG_SHAPE))
     return misshapen
@@ -352,12 +332,3 @@ def unsupported_keys(state_dict: Mapping[str | int, Any]) -> dict[str, str]:
     applies in full. Reads shapes only, so identification can run it on meta tensors."""
     keys = read_moss_image_lora_keys(state_dict)
     return {**keys.refused, **misshapen_moss_image_layers(state_dict, keys)}
-
-
-def describe_refusal(refused: Mapping[str, str]) -> str:
-    """Why a MOSS-Image LoRA does not apply in full: each reason with its count of keys and one of them."""
-    by_reason: dict[str, list[str]] = {}
-    for key, reason in refused.items():
-        by_reason.setdefault(reason, []).append(key)
-    parts = [f"{len(keys)} key(s) {reason}, e.g. '{sorted(keys)[0]}'" for reason, keys in by_reason.items()]
-    return "This MOSS-Image LoRA does not apply in full: " + "; ".join(parts) + "."
