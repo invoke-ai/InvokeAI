@@ -16,16 +16,17 @@ Invoke supports BytePlus's **Seedream** image generation family through the Byte
 
 ## Configuration
 
-Add your key to `api_keys.yaml` in your Invoke root directory:
+Enter your key under **API Keys** in the Model Manager, or add it to `api_keys.yaml` in your Invoke root directory:
 
 ```yaml
-external_seedream_api_key: "your-seedream-api-key"
-
-# Optional — change only if you need a different regional endpoint
-external_seedream_base_url: "https://ark.ap-southeast.bytepluses.com"
+external_providers:
+  seedream:
+    api_key: "your-seedream-api-key"
+    # Optional — change only if you need a different regional endpoint
+    base_url: "https://ark.ap-southeast.bytepluses.com"
 ```
 
-Restart Invoke for the change to take effect.
+Restart Invoke after editing the file by hand. [Using external models](/users-guide/models/external-models/introduction/) covers environment variables and the order in which settings apply.
 
 ## Available Models
 

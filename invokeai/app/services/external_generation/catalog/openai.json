@@ -1,0 +1,347 @@
+{
+  "schema_version": 1,
+  "revision": 1,
+  "provider": {
+    "id": "openai",
+    "name": "OpenAI",
+    "description": "Image generation with OpenAI GPT Image.",
+    "protocol": "openai_images",
+    "base_url": "https://api.openai.com",
+    "auth": "bearer",
+    "option_sets": {
+      "gpt_image": [
+        {
+          "key": "quality",
+          "type": "enum",
+          "values": [
+            "auto",
+            "high",
+            "medium",
+            "low"
+          ],
+          "default": "auto",
+          "request_field": "quality",
+          "omit_values": [
+            "auto"
+          ],
+          "label": "Quality",
+          "description": "Higher quality costs more and takes longer.",
+          "value_labels": {
+            "auto": "Auto",
+            "high": "High",
+            "medium": "Medium",
+            "low": "Low"
+          }
+        },
+        {
+          "key": "background",
+          "type": "enum",
+          "values": [
+            "auto",
+            "transparent",
+            "opaque"
+          ],
+          "default": "auto",
+          "request_field": "background",
+          "omit_values": [
+            "auto"
+          ],
+          "label": "Background",
+          "description": "Transparent keeps an alpha channel in the PNG output.",
+          "value_labels": {
+            "auto": "Auto",
+            "transparent": "Transparent",
+            "opaque": "Opaque"
+          }
+        },
+        {
+          "key": "input_fidelity",
+          "type": "enum",
+          "values": [
+            "low",
+            "high"
+          ],
+          "nullable": true,
+          "default": null,
+          "request_field": "input_fidelity",
+          "requires_image_inputs": true,
+          "label": "Input fidelity",
+          "description": "How closely edits and reference images are preserved.",
+          "value_labels": {
+            "low": "Low",
+            "high": "High"
+          }
+        }
+      ]
+    }
+  },
+  "models": [
+    {
+      "provider_model_id": "gpt-image-2",
+      "name": "GPT Image 2",
+      "description": "OpenAI GPT-Image-2 image generation model. State-of-the-art image generation and editing with flexible sizing and high-fidelity image inputs. Does not support transparent backgrounds or configurable input fidelity. Requires a configured OpenAI API key and may incur provider usage costs.",
+      "capabilities": {
+        "modes": [
+          "txt2img",
+          "img2img"
+        ],
+        "supports_reference_images": true,
+        "supports_negative_prompt": false,
+        "max_images_per_request": 10,
+        "allowed_aspect_ratios": [
+          "1:1",
+          "3:2",
+          "2:3"
+        ],
+        "aspect_ratio_sizes": {
+          "1:1": {
+            "width": 1024,
+            "height": 1024
+          },
+          "3:2": {
+            "width": 1536,
+            "height": 1024
+          },
+          "2:3": {
+            "width": 1024,
+            "height": 1536
+          }
+        }
+      },
+      "default_settings": {
+        "width": 1024,
+        "height": 1024,
+        "num_images": 1
+      },
+      "panel_schema": {
+        "prompts": [
+          {
+            "name": "reference_images"
+          }
+        ],
+        "image": [
+          {
+            "name": "dimensions"
+          }
+        ]
+      },
+      "options": "gpt_image",
+      "protocol_profile": {
+        "api_family": "gpt_image",
+        "timeout_seconds": 300
+      }
+    },
+    {
+      "provider_model_id": "gpt-image-1.5",
+      "name": "GPT Image 1.5",
+      "description": "OpenAI GPT-Image-1.5 image generation model. Fastest and most affordable GPT image model. Requires a configured OpenAI API key and may incur provider usage costs.",
+      "capabilities": {
+        "modes": [
+          "txt2img",
+          "img2img"
+        ],
+        "supports_reference_images": true,
+        "supports_negative_prompt": false,
+        "max_images_per_request": 10,
+        "allowed_aspect_ratios": [
+          "1:1",
+          "3:2",
+          "2:3"
+        ],
+        "aspect_ratio_sizes": {
+          "1:1": {
+            "width": 1024,
+            "height": 1024
+          },
+          "3:2": {
+            "width": 1536,
+            "height": 1024
+          },
+          "2:3": {
+            "width": 1024,
+            "height": 1536
+          }
+        }
+      },
+      "default_settings": {
+        "width": 1024,
+        "height": 1024,
+        "num_images": 1
+      },
+      "panel_schema": {
+        "prompts": [
+          {
+            "name": "reference_images"
+          }
+        ],
+        "image": [
+          {
+            "name": "dimensions"
+          }
+        ]
+      },
+      "options": "gpt_image",
+      "protocol_profile": {
+        "api_family": "gpt_image",
+        "timeout_seconds": 120
+      }
+    },
+    {
+      "provider_model_id": "gpt-image-1",
+      "name": "GPT Image 1",
+      "description": "OpenAI GPT-Image-1 image generation model. High quality image generation. Requires a configured OpenAI API key and may incur provider usage costs.",
+      "capabilities": {
+        "modes": [
+          "txt2img",
+          "img2img"
+        ],
+        "supports_reference_images": true,
+        "supports_negative_prompt": false,
+        "max_images_per_request": 10,
+        "allowed_aspect_ratios": [
+          "1:1",
+          "3:2",
+          "2:3"
+        ],
+        "aspect_ratio_sizes": {
+          "1:1": {
+            "width": 1024,
+            "height": 1024
+          },
+          "3:2": {
+            "width": 1536,
+            "height": 1024
+          },
+          "2:3": {
+            "width": 1024,
+            "height": 1536
+          }
+        }
+      },
+      "default_settings": {
+        "width": 1024,
+        "height": 1024,
+        "num_images": 1
+      },
+      "panel_schema": {
+        "prompts": [
+          {
+            "name": "reference_images"
+          }
+        ],
+        "image": [
+          {
+            "name": "dimensions"
+          }
+        ]
+      },
+      "options": "gpt_image",
+      "protocol_profile": {
+        "api_family": "gpt_image",
+        "timeout_seconds": 120
+      }
+    },
+    {
+      "provider_model_id": "gpt-image-1-mini",
+      "name": "GPT Image 1 Mini",
+      "description": "OpenAI GPT-Image-1-Mini image generation model. Cost-efficient option, 80%% cheaper than GPT-Image-1. Requires a configured OpenAI API key and may incur provider usage costs.",
+      "capabilities": {
+        "modes": [
+          "txt2img",
+          "img2img"
+        ],
+        "supports_reference_images": true,
+        "supports_negative_prompt": false,
+        "max_images_per_request": 10,
+        "allowed_aspect_ratios": [
+          "1:1",
+          "3:2",
+          "2:3"
+        ],
+        "aspect_ratio_sizes": {
+          "1:1": {
+            "width": 1024,
+            "height": 1024
+          },
+          "3:2": {
+            "width": 1536,
+            "height": 1024
+          },
+          "2:3": {
+            "width": 1024,
+            "height": 1536
+          }
+        }
+      },
+      "default_settings": {
+        "width": 1024,
+        "height": 1024,
+        "num_images": 1
+      },
+      "panel_schema": {
+        "prompts": [
+          {
+            "name": "reference_images"
+          }
+        ],
+        "image": [
+          {
+            "name": "dimensions"
+          }
+        ]
+      },
+      "options": "gpt_image",
+      "protocol_profile": {
+        "api_family": "gpt_image",
+        "timeout_seconds": 120
+      }
+    },
+    {
+      "provider_model_id": "dall-e-3",
+      "name": "DALL-E 3",
+      "description": "OpenAI DALL-E 3 image generation model. Supports vivid and natural styles. Only text-to-image, no editing. Requires a configured OpenAI API key and may incur provider usage costs.",
+      "capabilities": {
+        "modes": [
+          "txt2img"
+        ],
+        "supports_negative_prompt": false,
+        "max_images_per_request": 1,
+        "allowed_aspect_ratios": [
+          "1:1",
+          "7:4",
+          "4:7"
+        ],
+        "aspect_ratio_sizes": {
+          "1:1": {
+            "width": 1024,
+            "height": 1024
+          },
+          "7:4": {
+            "width": 1792,
+            "height": 1024
+          },
+          "4:7": {
+            "width": 1024,
+            "height": 1792
+          }
+        }
+      },
+      "default_settings": {
+        "width": 1024,
+        "height": 1024,
+        "num_images": 1
+      },
+      "panel_schema": {
+        "image": [
+          {
+            "name": "dimensions"
+          }
+        ]
+      },
+      "protocol_profile": {
+        "api_family": "dall_e",
+        "timeout_seconds": 120
+      }
+    }
+  ]
+}

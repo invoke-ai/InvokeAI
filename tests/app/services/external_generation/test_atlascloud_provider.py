@@ -17,11 +17,10 @@ from invokeai.app.services.external_generation.external_generation_common import
     ExternalGenerationResult,
 )
 from invokeai.app.services.external_generation.external_generation_default import ExternalGenerationService
-from invokeai.app.services.external_generation.providers.atlascloud import AtlasCloudProvider
 from invokeai.app.util.ssrf import UnsafeDownloadURLException
 from invokeai.backend.model_manager.configs.external_api import ExternalApiModelConfig, ExternalModelCapabilities
-from invokeai.backend.model_manager.starter_models import STARTER_MODELS
 from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelFormat, ModelType
+from tests.fixtures.external_catalog import CATALOG, CATALOG_STARTERS, build_provider, catalog_profile
 
 
 class DummyResponse:
@@ -97,7 +96,7 @@ def _starter_config(provider_model_id: str) -> ExternalApiModelConfig:
     """Build a model config from the registered starter model, so payloads are checked
     against the capabilities the app actually ships."""
     source = f"external://atlascloud/{provider_model_id}"
-    starter = next(model for model in STARTER_MODELS if model.source == source)
+    starter = next(model for model in CATALOG_STARTERS if model.source == source)
     assert starter.capabilities is not None
     return ExternalApiModelConfig(
         key=provider_model_id,
@@ -128,21 +127,23 @@ def _request() -> ExternalGenerationRequest:
 def test_atlascloud_registration() -> None:
     assert "external_atlascloud_api_key" in EXTERNAL_PROVIDER_CONFIG_FIELDS
     assert "external_atlascloud_base_url" in EXTERNAL_PROVIDER_CONFIG_FIELDS
-    starter = next(model for model in STARTER_MODELS if model.source.startswith("external://atlascloud/"))
+    starter = next(model for model in CATALOG_STARTERS if model.source.startswith("external://atlascloud/"))
     assert starter.source == "external://atlascloud/black-forest-labs/flux-schnell"
     assert starter.capabilities is not None
     assert starter.capabilities.max_images_per_request == 4
 
 
 def test_atlascloud_is_configured() -> None:
-    assert AtlasCloudProvider(
-        InvokeAIAppConfig(external_atlascloud_api_key="test-key"), logging.getLogger("test")
+    assert build_provider(
+        "atlascloud", InvokeAIAppConfig(external_atlascloud_api_key="test-key"), logging.getLogger("test")
     ).is_configured()
-    assert not AtlasCloudProvider(InvokeAIAppConfig(), logging.getLogger("test")).is_configured()
+    assert not build_provider("atlascloud", InvokeAIAppConfig(), logging.getLogger("test")).is_configured()
 
 
 def test_atlascloud_submit_poll_and_download(monkeypatch: pytest.MonkeyPatch) -> None:
-    provider = AtlasCloudProvider(InvokeAIAppConfig(external_atlascloud_api_key="atlas-key"), logging.getLogger("test"))
+    provider = build_provider(
+        "atlascloud", InvokeAIAppConfig(external_atlascloud_api_key="atlas-key"), logging.getLogger("test")
+    )
     captured: dict[str, object] = {}
     image_url = "https://cdn.atlascloud.ai/output.png"
 
@@ -199,7 +200,8 @@ def test_atlascloud_submit_poll_and_download(monkeypatch: pytest.MonkeyPatch) ->
 
 
 def test_atlascloud_uses_custom_base_url_and_fallback_poll_url(monkeypatch: pytest.MonkeyPatch) -> None:
-    provider = AtlasCloudProvider(
+    provider = build_provider(
+        "atlascloud",
         InvokeAIAppConfig(
             external_atlascloud_api_key="atlas-key",
             external_atlascloud_base_url="https://proxy.atlas.test/",
@@ -237,7 +239,9 @@ def test_atlascloud_uses_custom_base_url_and_fallback_poll_url(monkeypatch: pyte
 
 
 def test_atlascloud_rate_limit(monkeypatch: pytest.MonkeyPatch) -> None:
-    provider = AtlasCloudProvider(InvokeAIAppConfig(external_atlascloud_api_key="atlas-key"), logging.getLogger("test"))
+    provider = build_provider(
+        "atlascloud", InvokeAIAppConfig(external_atlascloud_api_key="atlas-key"), logging.getLogger("test")
+    )
     monkeypatch.setattr(
         "requests.post",
         lambda *_args, **_kwargs: DummyResponse(
@@ -255,7 +259,9 @@ def test_atlascloud_rate_limit(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_atlascloud_failed_prediction(monkeypatch: pytest.MonkeyPatch) -> None:
-    provider = AtlasCloudProvider(InvokeAIAppConfig(external_atlascloud_api_key="atlas-key"), logging.getLogger("test"))
+    provider = build_provider(
+        "atlascloud", InvokeAIAppConfig(external_atlascloud_api_key="atlas-key"), logging.getLogger("test")
+    )
     monkeypatch.setattr(
         "requests.post",
         lambda *_args, **_kwargs: DummyResponse(ok=True, json_data={"id": "prediction-3", "status": "queued"}),
@@ -273,7 +279,9 @@ def test_atlascloud_failed_prediction(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_atlascloud_refuses_non_public_result_url(monkeypatch: pytest.MonkeyPatch) -> None:
-    provider = AtlasCloudProvider(InvokeAIAppConfig(external_atlascloud_api_key="atlas-key"), logging.getLogger("test"))
+    provider = build_provider(
+        "atlascloud", InvokeAIAppConfig(external_atlascloud_api_key="atlas-key"), logging.getLogger("test")
+    )
     _ImageHandler.requests_served = 0
     server = http.server.HTTPServer(("127.0.0.1", 0), _ImageHandler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -301,14 +309,14 @@ def test_atlascloud_refuses_non_public_result_url(monkeypatch: pytest.MonkeyPatc
 
 
 def test_atlascloud_requires_api_key() -> None:
-    provider = AtlasCloudProvider(InvokeAIAppConfig(), logging.getLogger("test"))
+    provider = build_provider("atlascloud", InvokeAIAppConfig(), logging.getLogger("test"))
 
     with pytest.raises(ExternalProviderRequestError, match="API key is not configured"):
         provider.generate(_request())
 
 
 def test_atlascloud_starter_models_cover_multiple_models() -> None:
-    atlas_models = [model for model in STARTER_MODELS if model.source.startswith("external://atlascloud/")]
+    atlas_models = [model for model in CATALOG_STARTERS if model.source.startswith("external://atlascloud/")]
     assert len(atlas_models) > 1
     sources = [model.source for model in atlas_models]
     assert len(sources) == len(set(sources))
@@ -348,7 +356,9 @@ def test_atlascloud_payload_matches_model_request_schema(
     expected_extra: dict[str, object],
 ) -> None:
     """Each model only receives the request fields its upstream schema accepts."""
-    provider = AtlasCloudProvider(InvokeAIAppConfig(external_atlascloud_api_key="atlas-key"), logging.getLogger("test"))
+    provider = build_provider(
+        "atlascloud", InvokeAIAppConfig(external_atlascloud_api_key="atlas-key"), logging.getLogger("test")
+    )
     request = ExternalGenerationRequest(
         model=_starter_config(provider_model_id),
         mode="txt2img",
@@ -362,6 +372,7 @@ def test_atlascloud_payload_matches_model_request_schema(
         mask_image=None,
         reference_images=[],
         metadata=None,
+        protocol_profile=catalog_profile("atlascloud", provider_model_id),
     )
 
     payload = provider._build_payload(request)
@@ -370,7 +381,9 @@ def test_atlascloud_payload_matches_model_request_schema(
 
 
 def test_atlascloud_resolution_preset_is_forwarded_lowercase() -> None:
-    provider = AtlasCloudProvider(InvokeAIAppConfig(external_atlascloud_api_key="atlas-key"), logging.getLogger("test"))
+    provider = build_provider(
+        "atlascloud", InvokeAIAppConfig(external_atlascloud_api_key="atlas-key"), logging.getLogger("test")
+    )
     request = ExternalGenerationRequest(
         model=_starter_config("google/nano-banana-2/text-to-image"),
         mode="txt2img",
@@ -384,6 +397,7 @@ def test_atlascloud_resolution_preset_is_forwarded_lowercase() -> None:
         mask_image=None,
         reference_images=[],
         metadata=None,
+        protocol_profile=catalog_profile("atlascloud", "google/nano-banana-2/text-to-image"),
     )
 
     payload = provider._build_payload(request)
@@ -401,7 +415,9 @@ def _submitted_payload(
 ) -> dict[str, object]:
     """Run a request through the generation service and return the payload Atlas Cloud would receive,
     so the service's bucketing and validation are applied to the starter model's capabilities."""
-    provider = AtlasCloudProvider(InvokeAIAppConfig(external_atlascloud_api_key="atlas-key"), logging.getLogger("test"))
+    provider = build_provider(
+        "atlascloud", InvokeAIAppConfig(external_atlascloud_api_key="atlas-key"), logging.getLogger("test")
+    )
     submitted: list[dict[str, object]] = []
 
     def fake_generate(request: ExternalGenerationRequest) -> ExternalGenerationResult:
@@ -409,7 +425,7 @@ def _submitted_payload(
         return ExternalGenerationResult(images=[])
 
     monkeypatch.setattr(provider, "generate", fake_generate)
-    service = ExternalGenerationService({"atlascloud": provider}, logging.getLogger("test"))
+    service = ExternalGenerationService({"atlascloud": provider}, logging.getLogger("test"), catalog=CATALOG)
     service.generate(
         ExternalGenerationRequest(
             model=_starter_config(provider_model_id),
@@ -488,7 +504,9 @@ def test_atlascloud_selects_closest_size_preset(
     height: int,
     expected_preset: str,
 ) -> None:
-    provider = AtlasCloudProvider(InvokeAIAppConfig(external_atlascloud_api_key="atlas-key"), logging.getLogger("test"))
+    provider = build_provider(
+        "atlascloud", InvokeAIAppConfig(external_atlascloud_api_key="atlas-key"), logging.getLogger("test")
+    )
     request = ExternalGenerationRequest(
         model=_starter_config(provider_model_id),
         mode="txt2img",
@@ -502,6 +520,7 @@ def test_atlascloud_selects_closest_size_preset(
         mask_image=None,
         reference_images=[],
         metadata=None,
+        protocol_profile=catalog_profile("atlascloud", provider_model_id),
     )
 
     assert provider._build_payload(request)["image_size"] == expected_preset
@@ -509,7 +528,9 @@ def test_atlascloud_selects_closest_size_preset(
 
 def test_atlascloud_unknown_model_uses_explicit_size_schema() -> None:
     """Custom installs via `external://atlascloud/<model_id>` keep working."""
-    provider = AtlasCloudProvider(InvokeAIAppConfig(external_atlascloud_api_key="atlas-key"), logging.getLogger("test"))
+    provider = build_provider(
+        "atlascloud", InvokeAIAppConfig(external_atlascloud_api_key="atlas-key"), logging.getLogger("test")
+    )
     model = ExternalApiModelConfig(
         key="custom",
         name="Custom Atlas Cloud Model",

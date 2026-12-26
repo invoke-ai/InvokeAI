@@ -1,3 +1,5 @@
+import type { ModelConfig } from '@features/models';
+
 import {
   resetArchitectureCapabilities,
   setArchitectureCapabilities,
@@ -380,6 +382,28 @@ describe('architecture policy, read from the backend capability table', () => {
       expect(pickFallbackGenerateModel([unconditional])).toBeUndefined();
     });
 
+    it('never selects or falls back to a hosted model that is locked', () => {
+      const hosted = (key: string, overrides: Record<string, unknown> = {}) =>
+        ({
+          base: 'external',
+          capabilities: { modes: ['txt2img'] },
+          format: 'external_api',
+          key,
+          name: key,
+          provider_id: 'gemini',
+          provider_model_id: key,
+          type: 'external_image_generator',
+          ...overrides,
+        }) as unknown as ModelConfig;
+      const open = hosted('open');
+
+      expect(isGenerateModelSelectable(open)).toBe(true);
+      expect(isGenerateModelSelectable(hosted('gone', { definition_missing: true }))).toBe(false);
+      expect(isGenerateModelSelectable(hosted('new', { locked_version: '9.0.0' }))).toBe(false);
+      expect(pickFallbackGenerateModel([hosted('gone', { definition_missing: true }), open])).toBe(open);
+      expect(pickFallbackGenerateModel([hosted('gone', { definition_missing: true })])).toBeUndefined();
+    });
+
     it('starts a fresh project on a model that runs without a reference frame when one is present', () => {
       const i2v = createModel('wan', { key: 'i2v', variant: 'i2v_a14b' });
       const t2v = createModel('wan', { key: 't2v', variant: 't2v_a14b' });
@@ -651,22 +675,6 @@ describe('component policies', () => {
     );
   });
 
-  it('rejects external image generators without a registered invocation node', () => {
-    const model: GenerateModelConfig = {
-      base: 'external',
-      capabilities: { modes: ['txt2img'] },
-      format: 'external_api',
-      key: 'external-unknown',
-      name: 'Unknown External Provider',
-      provider_id: 'future-provider',
-      type: 'external_image_generator',
-    };
-
-    expect(getGenerationValidationReasons(model, createSettings(model))).toContain(
-      "No invocation node registered for external provider 'future-provider'."
-    );
-  });
-
   it('rejects dimensions above the provider maximum on either axis', () => {
     const model: GenerateModelConfig = {
       ...externalModel,
@@ -683,12 +691,78 @@ describe('component policies', () => {
     }
   });
 
+  it('rejects an output area or aspect ratio beyond the limits the model declares, and accepts the boundary', () => {
+    const model: GenerateModelConfig = {
+      ...externalModel,
+      capabilities: { max_aspect_ratio: 3, min_image_pixels: 655_360, modes: ['txt2img'] },
+    };
+    const reasons = (width: number, height: number) =>
+      getGenerationValidationReasons(model, createSettings(model, { height, width }));
+
+    expect(reasons(1024, 640)).toEqual([]);
+    expect(reasons(3072, 1024)).toEqual([]);
+    expect(reasons(1024, 3072)).toEqual([]);
+    expect(reasons(1023, 640)).toEqual(['External Model requires an image area of at least 655,360 pixels.']);
+    expect(reasons(4096, 1024)).toEqual(['External Model supports an aspect ratio of at most 3:1.']);
+    expect(reasons(1024, 4096)).toEqual(['External Model supports an aspect ratio of at most 3:1.']);
+    expect(reasons(128, 512)).toEqual([
+      'External Model supports an aspect ratio of at most 3:1.',
+      'External Model requires an image area of at least 655,360 pixels.',
+    ]);
+    expect(
+      getGenerationValidationReasons(externalModel, createSettings(externalModel, { height: 64, width: 4096 }))
+    ).toEqual([]);
+  });
+
+  it('compares a fractional aspect ratio limit the way the server does', () => {
+    const model: GenerateModelConfig = {
+      ...externalModel,
+      capabilities: { max_aspect_ratio: 1.1, modes: ['txt2img'] },
+    };
+    const reasons = (width: number, height: number) =>
+      getGenerationValidationReasons(model, createSettings(model, { height, width }));
+
+    expect(reasons(1100, 1000)).toEqual([]);
+    expect(reasons(1101, 1000)).toEqual(['External Model supports an aspect ratio of at most 1.1:1.']);
+  });
+
+  it('counts the Canvas init image against the input images of an external model', () => {
+    const model: GenerateModelConfig = {
+      ...externalModel,
+      capabilities: { max_input_images: 3, modes: ['txt2img', 'img2img'], supports_reference_images: true },
+    };
+    const referenceImages = Array.from({ length: 3 }, (_, i) => ({
+      id: `reference-${i}`,
+      isEnabled: true,
+      config: {
+        type: 'external_reference_image' as const,
+        image: {
+          imageName: `reference-${i}.png`,
+          width: 512,
+          height: 512,
+          original: { image: { image_name: `reference-${i}.png`, width: 512, height: 512 } },
+        },
+      },
+    }));
+    const settings = createSettings(model, { referenceImages });
+
+    expect(getGenerationValidationReasons(model, settings, 'txt2img')).toEqual([]);
+    expect(getGenerationValidationReasons(model, settings, 'img2img')).toEqual([
+      'External Model supports at most 2 reference images. Turn off or remove the extra ones.',
+    ]);
+  });
+
   it('warns when only visible Canvas content would exceed the reference budget', () => {
     const model: GenerateModelConfig = {
       ...externalModel,
       provider_id: 'seedream',
       provider_model_id: 'seedream-4-5-251128',
-      capabilities: { modes: ['txt2img', 'img2img'], supports_reference_images: true, max_reference_images: 14 },
+      capabilities: {
+        modes: ['txt2img', 'img2img'],
+        supports_reference_images: true,
+        max_reference_images: 14,
+        max_total_images: 15,
+      },
     };
     const settings = createSettings(model, {
       referenceImages: Array.from({ length: 14 }, (_, i) => ({

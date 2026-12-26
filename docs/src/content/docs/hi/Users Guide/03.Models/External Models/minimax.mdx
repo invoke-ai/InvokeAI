@@ -8,17 +8,17 @@ MiniMax H3-Image किसी prompt से इमेज जनरेट कर�
 
 [MiniMax API Platform](https://platform.minimax.io/) पर एक key बनाएँ। Invoke में **Model Manager** खोलें, **API Keys** चुनें, और key को **MiniMax** card में सेव करें।
 
-Server पर key कॉन्फ़िगर करने के लिए, उसे अपनी Invoke root डायरेक्टरी में `api_keys.yaml` में जोड़ें और Invoke को रीस्टार्ट करें।
+या उसे अपनी Invoke root डायरेक्टरी में `api_keys.yaml` में जोड़ें और Invoke को रीस्टार्ट करें। Invoke डिफ़ॉल्ट रूप से `https://api.minimax.io` इस्तेमाल करता है। [MiniMax China platform](https://platform.minimax.cn/) की key के लिए Base URL भी सेट करें, `/v1` के बिना।
 
 ```yaml
-external_minimax_api_key: "your-minimax-api-key"
+external_providers:
+  minimax:
+    api_key: "your-minimax-api-key"
+    # Optional — only for a key from the MiniMax China platform
+    base_url: "https://api.minimax.cn"
 ```
 
-Invoke डिफ़ॉल्ट रूप से `https://api.minimax.io` इस्तेमाल करता है। [MiniMax China platform](https://platform.minimax.cn/) की key के लिए, `api_keys.yaml` में नीचे दी गई लाइन जोड़ें और Invoke को रीस्टार्ट करें। Base URL `/v1` के बिना इस्तेमाल करें।
-
-```yaml
-external_minimax_base_url: https://api.minimax.cn
-```
+[बाहरी मॉडल का उपयोग](/users-guide/models/external-models/introduction/) में एनवायरनमेंट वेरिएबल और सेटिंग्स लागू होने का क्रम बताया गया है।
 
 ## जनरेट और edit करना
 

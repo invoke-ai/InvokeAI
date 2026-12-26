@@ -8,17 +8,17 @@ MiniMax H3-Image generiert Bilder aus einem Prompt und bearbeitet Bilder anhand 
 
 Erstellen Sie einen Schlüssel auf der [MiniMax API Platform](https://platform.minimax.io/). Öffnen Sie in Invoke den **Model Manager**, wählen Sie **API Keys** und speichern Sie den Schlüssel in der Karte **MiniMax**.
 
-Um den Schlüssel auf dem Server zu konfigurieren, fügen Sie ihn zu `api_keys.yaml` in Ihrem Invoke-Stammverzeichnis hinzu und starten Sie Invoke neu.
+Oder fügen Sie ihn in `api_keys.yaml` in Ihrem Invoke-Stammverzeichnis hinzu und starten Sie Invoke neu. Invoke verwendet standardmäßig `https://api.minimax.io`. Für einen Schlüssel von der [MiniMax-Plattform für China](https://platform.minimax.cn/) setzen Sie zusätzlich die Basis-URL, ohne `/v1`.
 
 ```yaml
-external_minimax_api_key: "your-minimax-api-key"
+external_providers:
+  minimax:
+    api_key: "your-minimax-api-key"
+    # Optional — only for a key from the MiniMax China platform
+    base_url: "https://api.minimax.cn"
 ```
 
-Invoke verwendet standardmäßig `https://api.minimax.io`. Für einen Schlüssel von der [MiniMax-Plattform für China](https://platform.minimax.cn/) fügen Sie Folgendes zu `api_keys.yaml` hinzu und starten Invoke neu. Verwenden Sie die Basis-URL ohne `/v1`.
-
-```yaml
-external_minimax_base_url: https://api.minimax.cn
-```
+[Externe Modelle verwenden](/users-guide/models/external-models/introduction/) behandelt Umgebungsvariablen und die Reihenfolge, in der Einstellungen gelten.
 
 ## Generieren und bearbeiten
 
