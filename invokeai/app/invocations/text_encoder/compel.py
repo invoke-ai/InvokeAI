@@ -189,7 +189,6 @@ class SDXLPromptInvocationBase:
                 dtype_for_device_getter=TorchDevice.choose_torch_dtype,
                 truncate_long_prompts=False,  # TODO:
                 returned_embeddings_type=ReturnedEmbeddingsType.PENULTIMATE_HIDDEN_STATES_NON_NORMALIZED,  # TODO: clip skip
-                requires_pooled=get_pooled,
                 device=text_encoder_info.compute_device,
                 split_long_text_mode=SplitLongTextMode.SENTENCES,
             )

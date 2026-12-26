@@ -242,6 +242,73 @@ def test_sdxl_conditioning_applies_lora_and_clip_skip_then_restores_encoder(enco
     torch.testing.assert_close(encoder(ids).last_hidden_state, original)
 
 
+@pytest.mark.parametrize("route", ["sd1", "sdxl", "sdxl-pooled"])
+@pytest.mark.parametrize("syntax", ["blend", "swap", "weighted-and"])
+@torch.no_grad()
+def test_prompt_operators_give_the_conditioning_of_their_parts(route, syntax):
+    words = ["<|startoftext|>", "<|endoftext|>", "a</w>", "b</w>", "c</w>", "d</w>"]
+    tokenizer = CLIPTokenizer(vocab={word: i for i, word in enumerate(words)}, merges=[], model_max_length=16)
+    encoder_type = CLIPTextModelWithProjection if route == "sdxl-pooled" else CLIPTextModel
+    config = CLIPTextConfig(
+        vocab_size=len(tokenizer),
+        hidden_size=8,
+        intermediate_size=16,
+        num_hidden_layers=2,
+        num_attention_heads=2,
+        bos_token_id=0,
+        eos_token_id=1,
+        pad_token_id=1,
+    )
+    with torch.random.fork_rng(devices=[]):
+        torch.default_generator.manual_seed(0)
+        encoder = encoder_type(config).eval()
+
+    def encode(text):
+        ids = tokenizer(text, padding="max_length", return_tensors="pt").input_ids
+        output = encoder(ids, output_hidden_states=True)
+        # SD 1.5 conditions on the final hidden state, SDXL on the penultimate one.
+        return output.last_hidden_state if route == "sd1" else output.hidden_states[-2]
+
+    if syntax == "blend":
+        prompt = '("a b", "c d").blend(0.7, 0.3)'
+        expected = 0.7 * encode("a b") + 0.3 * encode("c d")
+    elif syntax == "swap":
+        # Invoke does not apply compel's cross-attention options, so only the original text counts.
+        prompt = "a b.swap(c) d"
+        expected = encode("a b d")
+    else:
+        prompt = '("a", "b").and(0.7, 0.3)'
+        empty = encode("")
+        expected = torch.cat([empty + (encode(text) - empty) * weight for text, weight in (("a", 0.7), ("b", 0.3))], 1)
+
+    base = BaseModelType.StableDiffusion1 if route == "sd1" else BaseModelType.StableDiffusionXL
+    clip = SimpleNamespace(text_encoder="encoder", tokenizer="tokenizer", loras=[], skipped_layers=0)
+    context = MagicMock()
+    # The token log walks the parsed operators itself.
+    context.config.get.return_value.log_tokenization = True
+    context.models.load.side_effect = {
+        "encoder": FakeLoadedModel(encoder, config=SimpleNamespace(base=base)),
+        "tokenizer": FakeLoadedModel(tokenizer),
+    }.__getitem__
+    context.conditioning.save.return_value = "conditioning"
+
+    if route == "sd1":
+        CompelInvocation.model_construct(prompt=prompt, clip=clip, mask=None).invoke(context)
+        cond = context.conditioning.save.call_args.args[0].conditionings[0].embeds
+    else:
+        cond, pooled = SDXLPromptInvocationBase().run_clip_compel(
+            context, clip, prompt, route == "sdxl-pooled", "lora_te_", zero_on_empty=False
+        )
+        if route == "sdxl-pooled":
+            # The pooled output is that of the prompt as typed, operators included.
+            ids = tokenizer(prompt, padding="max_length", truncation=True, return_tensors="pt").input_ids
+            torch.testing.assert_close(pooled, encoder(ids).text_embeds)
+        else:
+            assert pooled is None
+
+    torch.testing.assert_close(cond, expected)
+
+
 def test_sdxl_run_clip_compel_uses_compute_device_for_partially_loaded_model(monkeypatch):
     # Regression test for #9373: the encoder's weights are all offloaded to CPU (effective device == CPU), but its
     # intended compute device is the accelerator. compel must build on the intended compute device, not the current
