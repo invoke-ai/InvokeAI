@@ -89,18 +89,19 @@ Nodes that run a model (VAE decode and encode, upscalers, depth) share one polic
 
 ### Autoencoder dtype
 
-`TorchDevice.autoencoder_dtype(configured dtype, device, precise_image_storage, otherwise=None)` (`invokeai/backend/util/devices.py`) is the rule for a VAE decoder covered by the setting: float32 when `precise_image_storage` is on, else `otherwise` (the dtype the loader gave that VAE before the setting existed), else the configured dtype except float16, which breaks these VAEs. Model loaders reach it through `ModelLoader._autoencoder_dtype(otherwise=None)` and, in a pipeline loader that gives every submodel one dtype, through `ModelLoader._submodel_dtype(submodel_type, otherwise)`, which changes the VAE submodel only. The loader reads the setting from `self._app_config`. The working-memory calibration plan calls the same function for the dtypes it sizes decodes by. The setting is read at startup, so the dtype follows it after a restart.
+`TorchDevice.autoencoder_dtype(configured dtype, device, precise_image_storage, otherwise=None)` (`invokeai/backend/util/devices.py`) is the rule for a VAE decoder covered by the setting: float32 when `precise_image_storage` is on, else `otherwise` (the dtype the loader gave that VAE before the setting existed), else the configured dtype except float16, which breaks these VAEs. Model loaders reach it through `ModelLoader._autoencoder_dtype(otherwise=None)`. For a model folder, the load decision (`ModelLoader._decision`) applies it to the `VAE` submodel only; a loader that builds with `decision.dtype` follows it, one that picks its own dtype does not. The loader reads the setting from `self._app_config`. The working-memory calibration plan calls the same function for the dtypes it sizes decodes by. The setting is read at startup, so the dtype follows it after a restart.
 
 Covered (float32 under the setting):
 
 - the FLUX.1 and FLUX.2 VAEs: standalone checkpoint, standalone diffusers folder, and the VAE submodel of a Diffusers pipeline (also the FLUX.1 VAE that Z-Image decodes with and the FLUX.2 VAE that ERNIE-Image uses);
 - the VAE submodels of the Z-Image, ERNIE-Image, FLUX.3 and MOSS-Image pipelines;
-- the Qwen-Image-2.1 VAE: standalone checkpoint, standalone folder, and the pipeline's submodel.
+- the Qwen-Image-2.1 VAE: standalone checkpoint, standalone folder, and the pipeline's submodel;
+- the VAE submodel of Qwen-Image, Krea-2, Wan, LTX-2 and CogView4 model folders, also where nothing precise is saved from it (the Wan video nodes, LTX-2 and CogView4).
 
 Not covered (they keep the dtype they have):
 
 - The VAE bundled in an Ideogram 4 pipeline (a vendored `AutoEncoder`). It cannot decode in tiles, so a float32 decode would have no low-VRAM fallback. A standalone FLUX.2 VAE used with Ideogram 4 is a covered FLUX.2 VAE, and the Ideogram 4 decode node gives it the pretile and out-of-memory retry (`AutoencoderKLFlux2` only).
-- Anima, Qwen Image (Krea-2) and Wan 2.2, which share `_wan_family_dtype` in `vae.py`, and MiniMax H3.
+- Standalone Anima, Qwen Image (Krea-2) and Wan 2.2 VAEs, which share `_wan_family_dtype` in `vae.py`, and the MiniMax H3 and H3-Image VAEs, whose loaders pick their own dtype.
 - Self-contained SDNQ pipelines, whose VAE already loads in float32 (an SDNQ-quantized FLUX.1 VAE dequantizes to bfloat16).
 - SD 1.5 and SDXL, which cast their VAE per run by the node's `fp32` field; SD3 and CogView4 do not produce precise output.
 
@@ -137,7 +138,7 @@ Precision is kept by nodes that read with `get_raster` and save with `save_raste
 
 These stay 8-bit:
 
-- The SD3 and CogView4 VAE nodes. They never produce precise output.
+- The SD3, CogView4 and MiniMax H3-Image VAE nodes. They never produce precise output; MiniMax H3-Image saves 8 bits and reads a precise image as its 8-bit version.
 - The Canny edge detection node and the IP-Adapter and other image encoders. They read the 8-bit image.
 - Every node that reads `get_pil()`, which includes all custom nodes written before the raster API. A precise image passes through such a node as its 8-bit gallery image, and the node's output is an ordinary image.
 - The browser: the canvas (Canvas2D) and the clipboard are 8-bit. Downloading the 16-bit PNG from the gallery is the way to get the pixels out.

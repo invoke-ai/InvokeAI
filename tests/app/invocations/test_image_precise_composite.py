@@ -101,12 +101,37 @@ def test_paste_matches_pillow_for_every_mask_offset_and_crop(precise_world) -> N
                     )
                     assert precise_world.images.has_precise_asset(precise)
                     # Two Pillow roundings stack here (the masked alpha, then the fixed-point alpha composite). Color
-                    # is compared as it shows, weighted by alpha: at a low alpha a one-level alpha rounding moves
-                    # the straight color by several levels.
+                    # is compared as it shows, weighted by alpha: straight color can differ by 255 levels where Pillow
+                    # rounds a tiny alpha to 0. The opaque-base test below compares straight color.
                     expected = _premultiplied(_in_8bit_steps(precise_world, legacy))
                     result = _premultiplied(np.clip(_in_8bit_steps(precise_world, precise), 0, 255))
                     assert result.shape == expected.shape
                     assert np.abs(result - expected).max() <= 2.0
+
+
+def test_paste_over_an_opaque_base_matches_pillows_straight_color_over_the_whole_mask_range(precise_world) -> None:
+    base_pixels, image_pixels = _eight_bit((16, 16, 4), 4), _eight_bit((16, 16, 4), 5)
+    base_pixels[:, :, 3] = 255
+    base_png, image_png = precise_world.store_png(base_pixels, "RGBA"), precise_world.store_png(image_pixels, "RGBA")
+    mask = _mask_png(precise_world, np.arange(256, dtype=np.uint8).reshape(16, 16))
+
+    legacy, precise = (
+        _run(
+            precise_world,
+            ImagePasteInvocation(
+                id="p", base_image={"image_name": base}, image={"image_name": image}, mask={"image_name": mask}
+            ),
+        )
+        for base, image in [
+            (base_png, image_png),
+            (
+                _float_twin(precise_world, base_pixels, RGBA),
+                _float_twin(precise_world, image_pixels, RGBA),
+            ),
+        ]
+    )
+
+    _assert_matches_pil(precise_world, precise, legacy, tolerance=2.0)
 
 
 def test_paste_scales_the_pasted_image_by_the_inverted_mask_then_composites(precise_world) -> None:
