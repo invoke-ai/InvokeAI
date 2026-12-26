@@ -1,4 +1,3 @@
-import json
 import mmap
 import traceback
 from contextlib import ExitStack
@@ -26,6 +25,7 @@ from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.torch
     apply_custom_layers_to_model,
 )
 from invokeai.backend.model_manager.load.model_util import calc_model_size_by_fs
+from invokeai.backend.model_manager.model_on_disk import read_shard_index_weight_map
 from invokeai.backend.model_manager.taxonomy import ModelFormat
 from invokeai.backend.patches.layer_patcher import LayerPatcher, PatchSpec
 from invokeai.backend.patches.lora_conversions.qwen_image_lora_constants import QWEN_IMAGE_LORA_QWEN_VL_PREFIX
@@ -102,8 +102,7 @@ def _read_checkpoint(encoder_path: Path) -> dict[str, torch.Tensor] | None:
 
     index_path = encoder_path / "model.safetensors.index.json"
     if index_path.is_file():
-        with open(index_path) as index_file:
-            shard_names = sorted(set(json.load(index_file)["weight_map"].values()))
+        shard_names = sorted(set(read_shard_index_weight_map(index_path).values()))
     elif (encoder_path / "model.safetensors").is_file():
         shard_names = ["model.safetensors"]
     else:
