@@ -1,4 +1,11 @@
-import type { GalleryBoard, GalleryImage, GalleryItem, GalleryItemKey, GalleryItemRef } from '@features/gallery';
+import type {
+  GalleryBoard,
+  GalleryImage,
+  GalleryItem,
+  GalleryItemKey,
+  GalleryItemRef,
+  GalleryVideoItem,
+} from '@features/gallery';
 import type { GalleryItemContextMenuTarget } from '@features/gallery/react';
 
 import { HStack, Icon, Menu, Portal, Text } from '@chakra-ui/react';
@@ -14,7 +21,7 @@ import {
   getGalleryMoveTargets,
   getSelectedGalleryItemFromValues,
 } from '@features/gallery/contracts';
-import { galleryKeys } from '@features/gallery/queries';
+import { galleryKeys, galleryVideoMetadataOptions } from '@features/gallery/queries';
 import { canCopyImage } from '@platform/browser/clipboard';
 import { assertAccountScopeCurrent, captureAccountScope } from '@platform/state/accountLifecycle';
 import { ApiError } from '@platform/transport/http';
@@ -26,6 +33,7 @@ import { useFindGalleryItem } from '@workbench/image-actions/useFindGalleryItem'
 import { useWidgetValuesSelector, useWorkbenchCommands } from '@workbench/WorkbenchContext';
 import {
   BoxIcon,
+  ClapperboardIcon,
   CopyIcon,
   CrosshairIcon,
   DownloadIcon,
@@ -47,6 +55,7 @@ import type { ImageRecallCapabilities } from './imageRecall';
 import type { ImageActions } from './useImageActions';
 
 import { ContextSubMenu, IMAGE_MENU_CONTENT_PROPS } from './ContextSubMenu';
+import { readRenderedSequence, useEditSequence } from './editSequence';
 import { GalleryBoardDestinationGroups } from './GalleryBoardDestinationGroups';
 import { ImageContinueGroup, ImageUseGroups, VideoUseGroups } from './ImageItemMenuGroups';
 import { useImageRecallCapabilities } from './useImageRecallCapabilities';
@@ -399,6 +408,7 @@ const SingleItemMenuItems = ({
             value="load-video-workflow"
             onClick={handleLoadVideoWorkflow}
           />
+          <EditSequenceMenuItem item={item} />
           {variant === 'full' ? (
             <>
               <Menu.Separator borderColor="border.subtle" />
@@ -439,6 +449,42 @@ const SingleItemMenuItems = ({
         onClick={handleDelete}
       />
     </>
+  );
+};
+
+/** Only for a sequence render; the metadata read is the one the Use groups share. */
+const EditSequenceMenuItem = ({ item }: { item: GalleryVideoItem }) => {
+  const metadataQuery = useQuery(galleryVideoMetadataOptions(captureAccountScope(), item.name));
+  const sequence = metadataQuery.isSuccess ? readRenderedSequence(metadataQuery.data) : null;
+
+  return sequence ? <RenderedSequenceMenuItem item={item} sequence={sequence} /> : null;
+};
+
+const RenderedSequenceMenuItem = ({
+  item,
+  sequence,
+}: {
+  item: GalleryVideoItem;
+  sequence: Record<string, unknown>;
+}) => {
+  const { t } = useTranslation();
+  const edit = useEditSequence(item, sequence);
+  const handleClick = useCallback(() => {
+    if (edit && edit.kind !== 'none') {
+      void edit.run();
+    }
+  }, [edit]);
+
+  return edit?.kind === 'none' ? null : (
+    <ContextMenuItem
+      disabled={edit === null}
+      icon={ClapperboardIcon}
+      label={t(
+        edit?.kind === 'restore' ? 'widgets.gallery.itemMenu.restoreSequence' : 'widgets.gallery.itemMenu.editSequence'
+      )}
+      value="edit-sequence"
+      onClick={handleClick}
+    />
   );
 };
 

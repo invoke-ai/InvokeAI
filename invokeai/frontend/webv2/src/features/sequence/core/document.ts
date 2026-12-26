@@ -15,10 +15,17 @@ const zTrack = z.strictObject({
   solo: z.boolean(),
 });
 
+/** The pictures a video clip draws on the timeline; here, not with the tile layout, so the schema loads alone. */
+export const CLIP_FRAMES_MODES = ['none', 'head', 'headTail', 'filmstrip'] as const;
+export type ClipFramesMode = (typeof CLIP_FRAMES_MODES)[number];
+
 const zClip = z.strictObject({
   fadeIn: zTicks.optional(),
   fadeOut: zTicks.optional(),
+  // How the clip draws; absent, the timeline's defaults.
+  frames: z.enum(CLIP_FRAMES_MODES).optional(),
   gainDb: z.number().finite().optional(),
+  hideName: z.literal(true).optional(),
   id: zId,
   linkId: zId.nullable(),
   // Media names stay under `videoName`/`imageName`: the server's media-reference index finds only those keys.
@@ -99,6 +106,12 @@ export type Clip = z.infer<typeof zClip>;
 export type Region = z.infer<typeof zRegion>;
 export type Keyframe = z.infer<typeof zKeyframe>;
 export type Transition = z.infer<typeof zTransition>;
+export type BlendingType = Extract<Transition['type'], 'dissolve' | 'dip' | 'wipe'>;
+
+export const BLENDING_TYPES: readonly BlendingType[] = ['dissolve', 'dip', 'wipe'];
+
+export const isBlending = (transition: Transition): transition is Transition & { type: BlendingType } =>
+  (BLENDING_TYPES as readonly string[]).includes(transition.type);
 
 const clipLength = (clip: Clip): number => clip.source.out - clip.source.in;
 

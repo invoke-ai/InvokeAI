@@ -47,6 +47,8 @@ export interface GalleryVideoItem extends GalleryItemBase {
   kind: 'video';
   /** `audio_upload` marks audio converted into a waveform video. */
   mediaOrigin?: string;
+  /** The project whose run made it. Video records say; the mixed-media listing does not. */
+  projectId?: string;
 }
 
 export type GalleryItem = GalleryImageItem | GalleryVideoItem;

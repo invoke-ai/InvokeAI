@@ -1,7 +1,7 @@
 import { createItemId } from '@platform/browser/randomUuid';
 import { createExternalStoreCore } from '@platform/state/externalStoreCore';
 
-import type { SequenceDocument } from './document';
+import type { ClipFramesMode, SequenceDocument } from './document';
 import type { EditError, EditResult } from './edits';
 
 import { clampPps } from './timelineScale';
@@ -23,10 +23,15 @@ export interface TimelineState {
   future: readonly SequenceDocument[];
   pps: number;
   playhead: number;
-  selectedClipId: string | null;
+  /** The selected clip or transition. */
+  selectedId: string | null;
   collapsedTrackIds: readonly string[];
   tool: TimelineTool;
   snap: boolean;
+  /** Pictures drawn in video clips; view state, not saved. */
+  clipFrames: ClipFramesMode;
+  /** The lanes' scrolled-into-view span in px from time zero, so clips draw pictures only where they can be seen. */
+  viewport: { left: number; width: number };
   linkedSelection: boolean;
   preview: ClipPreview | null;
   /** Source lengths by video name, so trims stop at the end of the file; a name not yet resolved trims unbounded. */
@@ -57,11 +62,12 @@ export const createEmptySequence = (): SequenceDocument => ({
 });
 
 const keepSelection = (state: TimelineState, document: SequenceDocument) =>
-  document.clips.some((clip) => clip.id === state.selectedClipId) ? state.selectedClipId : null;
+  [...document.clips, ...document.transitions].some((item) => item.id === state.selectedId) ? state.selectedId : null;
 
 /** One sequence document with its edit history and view state; `load` swaps in another document and drops history. */
 export const createTimelineStore = (document: SequenceDocument = createEmptySequence()) => {
   const store = createExternalStoreCore<TimelineState>({
+    clipFrames: 'head',
     collapsedTrackIds: [],
     document,
     future: [],
@@ -71,10 +77,11 @@ export const createTimelineStore = (document: SequenceDocument = createEmptySequ
     playhead: 0,
     pps: 40,
     preview: null,
-    selectedClipId: null,
+    selectedId: null,
     snap: true,
     tool: 'select',
     refusal: null,
+    viewport: { left: 0, width: 0 },
     blockingWorkflow: null,
   });
   const patch = store.patchSnapshot;
@@ -90,7 +97,7 @@ export const createTimelineStore = (document: SequenceDocument = createEmptySequ
       [from]: state[from].slice(0, -1),
       [to]: [...state[to], state.document].slice(-HISTORY_LIMIT),
       preview: null,
-      selectedClipId: keepSelection(state, target),
+      selectedId: keepSelection(state, target),
     });
   };
 
@@ -118,12 +125,12 @@ export const createTimelineStore = (document: SequenceDocument = createEmptySequ
         future: [],
         past: [...state.past, state.document].slice(-HISTORY_LIMIT),
         preview: null,
-        selectedClipId: keepSelection(state, result.document),
+        selectedId: keepSelection(state, result.document),
       });
       return null;
     },
     load: (next: SequenceDocument) =>
-      patch({ document: next, future: [], past: [], preview: null, refusal: null, selectedClipId: null }),
+      patch({ document: next, future: [], past: [], preview: null, refusal: null, selectedId: null }),
     /** Shows nothing and refuses edits, for `refusal`, until a document loads. */
     refuse: (refusal: TimelineRefusal, blockingWorkflow: string | null = null) =>
       patch({
@@ -133,19 +140,21 @@ export const createTimelineStore = (document: SequenceDocument = createEmptySequ
         past: [],
         preview: null,
         refusal,
-        selectedClipId: null,
+        selectedId: null,
       }),
     redo: () => step('future'),
     rememberMedia: (videoName: string, ticks: number) =>
       patch({ mediaTicks: { ...store.getSnapshot().mediaTicks, [videoName]: ticks } }),
     undo: () => step('past'),
-    select: (selectedClipId: string | null) => patch({ selectedClipId }),
+    select: (selectedId: string | null) => patch({ selectedId }),
     setLinkedSelection: (linkedSelection: boolean) => patch({ linkedSelection }),
     setPlayhead: (ticks: number) => patch({ playhead: Math.max(0, Math.round(ticks)) }),
     setPps: (pps: number) => patch({ pps: clampPps(pps) }),
     setPreview: (preview: ClipPreview | null) => patch({ preview }),
+    setClipFrames: (clipFrames: ClipFramesMode) => patch({ clipFrames }),
     setSnap: (snap: boolean) => patch({ snap }),
     setTool: (tool: TimelineTool) => patch({ tool }),
+    setViewport: (left: number, width: number) => patch({ viewport: { left, width } }),
     toggleCollapsed: (trackId: string) => {
       const { collapsedTrackIds } = store.getSnapshot();
       patch({
