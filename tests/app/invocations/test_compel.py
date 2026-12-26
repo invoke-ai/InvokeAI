@@ -319,3 +319,119 @@ def test_sdxl_run_clip_compel_uses_cpu_for_cpu_only_model(monkeypatch):
     )
 
     assert FakeCompel.last_init_device == torch.device("cpu")
+
+
+# "a" and "b" are words; the letter x makes a trigger left in the text visible.
+_TI_VOCAB = {"<|startoftext|>": 0, "<|endoftext|>": 1, "a</w>": 2, "b</w>": 3, "x</w>": 4, "<</w>": 5, "+</w>": 6}
+
+
+def _encode_with_embeddings(width, prompt, embeddings, base=BaseModelType.StableDiffusionXL):
+    """Run run_clip_compel on a real tiny CLIP-L (width 768) or CLIP-G (width 1280) with embeddings by name."""
+    tokenizer = CLIPTokenizer(vocab=_TI_VOCAB, merges=[], model_max_length=16)
+    config = CLIPTextConfig(
+        vocab_size=8,
+        hidden_size=width,
+        intermediate_size=16,
+        num_hidden_layers=2,
+        num_attention_heads=2,
+        projection_dim=8,
+        bos_token_id=0,
+        eos_token_id=1,
+        pad_token_id=1,
+    )
+    encoder_type = CLIPTextModelWithProjection if width == 1280 else CLIPTextModel
+    with torch.random.fork_rng(devices=[]):
+        torch.default_generator.manual_seed(0)
+        encoder = encoder_type(config).eval()
+
+    encoder_info = FakeLoadedModel(encoder, config=SimpleNamespace(base=base))
+    encoder_info.temporary_host_allocation = lambda estimate: nullcontext()
+    models = {"encoder": encoder_info, "tokenizer": FakeLoadedModel(tokenizer)}
+    for name, vectors in embeddings.items():
+        ti = TextualInversionModelRaw()
+        ti.embedding, ti.embedding_2 = vectors if isinstance(vectors, tuple) else (vectors, None)
+        models[name] = SimpleNamespace(
+            model=ti, config=SimpleNamespace(base=base), model_in_ram=lambda m=ti: nullcontext(m)
+        )
+
+    def load(key):
+        if key not in models:
+            raise UnknownModelException(key)
+        return models[key]
+
+    context = MagicMock()
+    context.models.load.side_effect = load
+    context.models.load_by_attrs.side_effect = UnknownModelException
+    context.config.get.return_value.log_tokenization = False
+    clip = SimpleNamespace(text_encoder="encoder", tokenizer="tokenizer", loras=[], skipped_layers=0)
+    pooled = width == 1280
+    result = SDXLPromptInvocationBase().run_clip_compel(context, clip, prompt, pooled, "lora_te_", False)
+    return result, context
+
+
+def _vectors(width, seed=1):
+    return torch.randn((2, width), generator=torch.Generator().manual_seed(seed))
+
+
+@pytest.mark.parametrize(("width", "other_width"), [(768, 1280), (1280, 768)])
+@pytest.mark.parametrize(
+    ("prompt", "without_trigger"),
+    [("a <x> b", "a b"), ("a (<x>)0.5 b", "a ()0.5 b"), ("(<x>)0.5", ""), ("<x> a <x>", "a"), ("a <x>++ b", "a b")],
+)
+@torch.no_grad()
+def test_sdxl_leaves_out_an_embedding_made_only_for_the_other_encoder(width, other_width, prompt, without_trigger):
+    (cond, pooled), context = _encode_with_embeddings(width, prompt, {"x": _vectors(other_width)})
+    (expected, expected_pooled), _ = _encode_with_embeddings(width, without_trigger, {})
+
+    torch.testing.assert_close(cond, expected)
+    torch.testing.assert_close(pooled, expected_pooled)
+    context.logger.warning.assert_called_once()
+    message = context.logger.warning.call_args.args[0]
+    assert '"x"' in message and str(width) in message and str(other_width) in message
+
+
+@pytest.mark.parametrize(
+    ("prompt", "without_trigger"),
+    [("a <x> <y> b", "a <y> b"), ('("a <y>", "<x>").and()', '("a <y>", "").and()')],
+)
+@torch.no_grad()
+def test_sdxl_still_applies_the_other_embeddings_of_a_prompt(prompt, without_trigger):
+    fitting = _vectors(768)
+    (cond, _), _ = _encode_with_embeddings(768, prompt, {"x": _vectors(1280), "y": fitting})
+    (expected, _), _ = _encode_with_embeddings(768, without_trigger, {"y": fitting})
+    (changed, _), _ = _encode_with_embeddings(768, without_trigger, {"y": _vectors(768, seed=2)})
+
+    torch.testing.assert_close(cond, expected)
+    assert not torch.allclose(cond, changed)
+
+
+@pytest.mark.parametrize(
+    ("width", "embedding"),
+    [
+        (768, _vectors(768)),
+        (1280, _vectors(1280)),
+        # A dual embedding: the 768 vectors are the second set.
+        (768, (_vectors(1280), _vectors(768))),
+    ],
+)
+@torch.no_grad()
+def test_sdxl_applies_an_embedding_with_vectors_for_the_encoder(width, embedding):
+    (cond, pooled), context = _encode_with_embeddings(width, "a <x> b", {"x": embedding})
+    (changed, changed_pooled), _ = _encode_with_embeddings(width, "a <x> b", {"x": _vectors(width, seed=2)})
+    (without, _), _ = _encode_with_embeddings(width, "a b", {})
+
+    # BOS, "a", the two vectors, "b" and EOS: the positions before the vectors do not see them.
+    torch.testing.assert_close(cond[:, :2], without[:, :2])
+    assert not torch.allclose(cond[:, 2:4], changed[:, 2:4])
+    if pooled is not None:
+        assert not torch.allclose(pooled, changed_pooled)
+    context.logger.warning.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("base", "embedding_width"),
+    [(BaseModelType.StableDiffusionXL, 1024), (BaseModelType.StableDiffusion1, 1280)],
+)
+def test_compel_rejects_an_embedding_of_a_foreign_width(base, embedding_width):
+    with pytest.raises(ValueError, match="token dimension"):
+        _encode_with_embeddings(768, "a <x> b", {"x": _vectors(embedding_width)}, base=base)

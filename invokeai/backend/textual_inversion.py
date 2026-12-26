@@ -98,8 +98,8 @@ class TextualInversionManager(BaseTextualInversionManager):
         `self.pad_tokens` would be set to `{49408: [49408, 49409, 49410, 49411]}`.
         This function is responsible for expanding `49408` in the token_ids list to `[49408, 49409, 49410, 49411]`.
         """
-        # Short circuit if there are no pad tokens to save a little time.
-        if len(self.pad_tokens) == 0:
+        # Nothing to expand: no pad tokens, or an empty part of a prompt, e.g. `("a <ti_dog>", "").and()`.
+        if len(self.pad_tokens) == 0 or len(token_ids) == 0:
             return token_ids
 
         # This function assumes that compel has not included the BOS and EOS tokens in the token_ids list. We verify

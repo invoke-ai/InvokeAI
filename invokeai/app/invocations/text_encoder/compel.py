@@ -1,3 +1,4 @@
+import re
 from contextlib import contextmanager
 from typing import Iterator, List, Optional, Tuple, Union, cast
 
@@ -21,6 +22,7 @@ from invokeai.app.invocations.primitives import ConditioningOutput
 from invokeai.app.services.shared.invocation_context import InvocationContext
 from invokeai.app.util.ti_utils import load_textual_inversions
 from invokeai.backend.model_manager.load.load_base import LoadedModel
+from invokeai.backend.model_manager.taxonomy import BaseModelType
 from invokeai.backend.model_patcher import ModelPatcher
 from invokeai.backend.patches.layer_patcher import LayerPatcher, PatchSpec
 from invokeai.backend.patches.model_patch_raw import ModelPatchRaw
@@ -29,7 +31,7 @@ from invokeai.backend.stable_diffusion.diffusion.conditioning_data import (
     ConditioningFieldData,
     SDXLConditioningInfo,
 )
-from invokeai.backend.textual_inversion import TextualInversionManager
+from invokeai.backend.textual_inversion import TextualInversionManager, TextualInversionModelRaw
 from invokeai.backend.util.devices import TorchDevice
 
 # unconditioned: Optional[torch.Tensor]
@@ -41,10 +43,50 @@ from invokeai.backend.util.devices import TorchDevice
 #    PerpNeg = "perp_neg"
 
 
+# Token widths of SDXL's two text encoders, CLIP-L and CLIP-G, each mapped to the other's.
+_OTHER_SDXL_ENCODER_WIDTH = {768: 1280, 1280: 768}
+
+
+def _skip_other_encoder_embeddings(
+    context: InvocationContext,
+    ti_list: list[tuple[str, TextualInversionModelRaw]],
+    prompt: str,
+    encoder_width: int,
+) -> str:
+    """Leave out embeddings that only have vectors for the other SDXL text encoder.
+
+    Removes them from `ti_list` in place and returns the prompt without their triggers.
+    """
+    other_width = _OTHER_SDXL_ENCODER_WIDTH.get(encoder_width)
+    # A dict keeps the prompt order and names a repeated trigger once. Any other width is left for apply_ti to reject.
+    skipped = dict.fromkeys(
+        name
+        for name, ti in ti_list
+        if {v.shape[1] for v in (ti.embedding, ti.embedding_2) if v is not None} == {other_width}
+    )
+    if not skipped:
+        return prompt
+
+    # In place: load_textual_inversions clears this list, so no other reference may keep the tensors alive.
+    ti_list[:] = [(name, ti) for name, ti in ti_list if name not in skipped]
+    for name in skipped:
+        context.logger.warning(
+            f'Skipping embedding "{name}" (token dimension {other_width}) for the text encoder with token dimension'
+            f" {encoder_width}."
+        )
+        # Left in the text, the trigger and its weight ("<name>++") would be read as words.
+        prompt = re.sub(rf"<{re.escape(name)}>[+-]*", " ", prompt)
+
+    # A weighted group that is now empty, e.g. "( )0.5", parses to no prompts, which compel cannot encode.
+    return prompt if Compel.parse_prompt_string(prompt).prompts else ""
+
+
 @contextmanager
 def _patched_clip(
     context: InvocationContext, clip: CLIPField, text_encoder_info: LoadedModel, prompt: str, lora_prefix: str
-) -> Iterator[tuple[CLIPTextModel | CLIPTextModelWithProjection, CLIPTokenizer, TextualInversionManager]]:
+) -> Iterator[tuple[CLIPTextModel | CLIPTextModelWithProjection, CLIPTokenizer, TextualInversionManager, str]]:
+    """Patch the encoder for `prompt`. The yielded prompt is the one to encode with it."""
+
     def _lora_loader() -> Iterator[PatchSpec]:
         for lora in clip.loras:
             lora_info = context.models.load(lora.lora)
@@ -66,13 +108,17 @@ def _patched_clip(
         ),
         # Apply CLIP Skip after LoRA to prevent LoRA application from failing on skipped layers.
         ModelPatcher.apply_clip_skip(text_encoder, clip.skipped_layers),
-        ModelPatcher.apply_ti(
-            tokenizer, text_encoder, ti_list, temporary_host_allocation=text_encoder_info.temporary_host_allocation
-        ) as (patched_tokenizer, ti_manager),
     ):
-        context.util.signal_progress("Building conditioning")
-        assert isinstance(tokenizer, CLIPTokenizer)
-        yield text_encoder, patched_tokenizer, ti_manager
+        if ti_list and text_encoder_info.config.base == BaseModelType.StableDiffusionXL:
+            encoder_width = text_encoder.get_input_embeddings().weight.shape[1]
+            prompt = _skip_other_encoder_embeddings(context, ti_list, prompt, encoder_width)
+
+        with ModelPatcher.apply_ti(
+            tokenizer, text_encoder, ti_list, temporary_host_allocation=text_encoder_info.temporary_host_allocation
+        ) as (patched_tokenizer, ti_manager):
+            context.util.signal_progress("Building conditioning")
+            assert isinstance(tokenizer, CLIPTokenizer)
+            yield text_encoder, patched_tokenizer, ti_manager, prompt
 
 
 @invocation(
@@ -106,6 +152,7 @@ class CompelInvocation(BaseInvocation):
             text_encoder,
             patched_tokenizer,
             ti_manager,
+            encoder_prompt,
         ):
             assert isinstance(text_encoder, CLIPTextModel)
             compel = Compel(
@@ -118,7 +165,7 @@ class CompelInvocation(BaseInvocation):
                 split_long_text_mode=SplitLongTextMode.SENTENCES,
             )
 
-            conjunction = Compel.parse_prompt_string(self.prompt)
+            conjunction = Compel.parse_prompt_string(encoder_prompt)
 
             if context.config.get().log_tokenization:
                 log_tokenization_for_conjunction(conjunction, patched_tokenizer)
@@ -178,6 +225,7 @@ class SDXLPromptInvocationBase:
             text_encoder,
             patched_tokenizer,
             ti_manager,
+            encoder_prompt,
         ):
             assert isinstance(text_encoder, (CLIPTextModel, CLIPTextModelWithProjection))
 
@@ -194,7 +242,7 @@ class SDXLPromptInvocationBase:
                 split_long_text_mode=SplitLongTextMode.SENTENCES,
             )
 
-            conjunction = Compel.parse_prompt_string(prompt)
+            conjunction = Compel.parse_prompt_string(encoder_prompt)
 
             if context.config.get().log_tokenization:
                 # TODO: better logging for and syntax
@@ -203,7 +251,7 @@ class SDXLPromptInvocationBase:
             # TODO: ask for optimizations? to not run text_encoder twice
             c, _options = compel.build_conditioning_tensor_for_conjunction(conjunction)
             if get_pooled:
-                c_pooled = compel.conditioning_provider.get_pooled_embeddings([prompt])
+                c_pooled = compel.conditioning_provider.get_pooled_embeddings([encoder_prompt])
             else:
                 c_pooled = None
 
