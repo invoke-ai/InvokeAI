@@ -342,16 +342,19 @@ class ModelOnDisk:
                 return ModelRepoVariant.ONNX
         return ModelRepoVariant.Default
 
-    def safetensors_shapes(self, path: Path) -> dict[str, tuple[int, ...]]:
-        """The tensor names and shapes of a safetensors file, from its header alone.
+    def header_state_dict(self, path: Optional[Path] = None) -> StateDict:
+        """A safetensors or GGUF file's tensor names, shapes and dtypes, from its header alone.
 
-        Unlike `load_state_dict`, a header that cannot be parsed is an error here, never a reason to read the whole
-        file, and a dtype this build does not know is no matter.
+        Unlike `load_state_dict`, a safetensors header that cannot be read, or that names a dtype this build does not
+        know, is an error here, never a reason to read the whole file.
 
         Raises:
-            ValueError: The file is not safetensors. OSError: It could not be read.
+            ValueError: The header could not be parsed. OSError: The file could not be read.
         """
-        return {key: tuple(info["shape"]) for key, info in read_safetensors_header(path).items()}
+        path = self.resolve_weight_file(path)
+        if path.suffix.lower() == ".gguf":
+            return self.load_state_dict(path)
+        return safetensors_meta_state_dict(path)
 
     def load_state_dict(self, path: Optional[Path] = None) -> StateDict:
         path = self.resolve_weight_file(path)

@@ -181,6 +181,7 @@ def test_a_damaged_kandinsky_file_is_refused_with_the_reason(tmp_path: Path, dam
         ({"patch_size": [2, 2, 2]}, "does not patch a single frame"),
         ({"baked_timesteps": []}, "baked_timesteps must be a non-empty list"),
         ({"out_visual_dim": 4}, "in_visual_dim and out_visual_dim differ"),
+        ({"ff_dim": 2**62}, "does not build the transformer"),
     ],
 )
 def test_an_embedded_config_is_checked_before_anything_is_built_from_it(
@@ -395,6 +396,54 @@ def test_a_shard_index_without_a_metadata_object_is_refused_not_left_to_the_unkn
     assert [("has no metadata object" in str(e)) for e in result.invalid_matches] == [True]
 
 
+@pytest.mark.parametrize("shape", [[-1], ["a"]], ids=["negative", "not a number"])
+def test_a_folder_header_with_an_impossible_shape_is_refused_with_its_reason(tmp_path: Path, shape: list) -> None:
+    folder = write_pipeline(tmp_path)
+    entry = {"dtype": "F32", "shape": shape, "data_offsets": [0, 4]}
+    header = json.dumps({"time_embed_table": entry}).encode()
+    weights = folder / "transformer" / "diffusion_pytorch_model.safetensors"
+    weights.write_bytes(len(header).to_bytes(8, "little") + header + bytes(4))
+
+    result = identify(folder, allow_unknown=True)
+
+    assert result.config is None
+    reason = (
+        f"diffusion_pytorch_model.safetensors is not readable safetensors ('time_embed_table' has the shape {shape}"
+    )
+    assert [reason in str(e) for e in result.invalid_matches] == [True]
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ({"layers_per_block": 1_000_000}, "declares 1000000 layers per block"),
+        (
+            {"block_out_channels": [32] * 4000, "down_block_types": ["DownEncoderBlock2D"] * 4000},
+            "declares 2 layers per block in 4000 block",
+        ),
+        ({"layers_per_block": "x"}, "does not build an AutoencoderKL"),
+        (
+            {
+                "layers_per_block": 0,
+                "block_out_channels": [32] * 4000,
+                "down_block_types": ["DownEncoderBlock2D"] * 4000,
+            },
+            "declares 0 layers per block in 4000 block",
+        ),
+    ],
+    ids=["a million layers", "4000 blocks", "not a number", "no layers in 4000 blocks"],
+)
+def test_a_vae_config_is_checked_before_a_model_is_built_from_it(tmp_path: Path, change: dict, message: str) -> None:
+    folder = write_pipeline(tmp_path)
+    config = folder / "vae" / "config.json"
+    config.write_text(json.dumps({**json.loads(config.read_text()), **change}))
+
+    result = identify(folder, allow_unknown=True)
+
+    assert result.config is None
+    assert [message in str(e) for e in result.invalid_matches] == [True]
+
+
 def test_only_the_file_from_pretrained_reads_counts_not_stray_safetensors_beside_it(tmp_path: Path) -> None:
     folder = write_pipeline(tmp_path)
     save_file({"stray": torch.zeros(1)}, str(folder / "transformer" / "extra.safetensors"))
@@ -522,7 +571,7 @@ def test_a_non_floating_weight_scale_is_refused_at_install(tmp_path: Path, dtype
     path = tmp_path / "integer_scale.safetensors"
     write_int8(path, tensors)
 
-    with pytest.raises(InvalidMatchError, match=f"{scale}.*not floating point"):
+    with pytest.raises(InvalidMatchError, match=f"{scale}.*not float16, bfloat16 or float32"):
         KandinskyImageSR_Checkpoint_Config.from_model_on_disk(ModelOnDisk(path), dict(OVERRIDES))
     result = identify(path, allow_unknown=True)
     assert result.config is None and len(result.invalid_matches) == 1
