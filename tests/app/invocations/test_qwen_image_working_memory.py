@@ -15,9 +15,11 @@ from invokeai.backend.util.qwen_image_vae import (
     patch_qwen_image_vae_tiling,
 )
 from invokeai.backend.util.vae_working_memory import (
+    VAE_PRETILE_VRAM_FRACTION,
     estimate_vae_working_memory_qwen_image,
-    qwen_image_untiled_decode_peak_bytes,
+    qwen_image_decode_peak_bytes,
 )
+from tests.fixtures.vae_handles import limit_after_lock_of, untiled_limit_of
 
 
 class TestQwenImageWorkingMemoryEstimate:
@@ -94,6 +96,36 @@ class TestQwenImageWorkingMemoryEstimate:
         # The whole point: tiling has to shrink the reservation, not just bound the VAE.
         assert tiled < untiled / 4
 
+    @pytest.mark.parametrize("height, width", [(512, 2048), (2048, 512)], ids=["wide", "tall"])
+    def test_a_tiled_decode_of_a_narrow_frame_reserves_the_tile_the_frame_cuts(self, height, width):
+        """1024px tiles on a frame 512px on one side are 512x1024. A square tile reserves about twice that, more than
+        the single pass the tiles are there to avoid."""
+        latents = torch.zeros(1, 16, 1, height // 8, width // 8)
+
+        with patch("torch.version.hip", None):
+            tiled = estimate_vae_working_memory_qwen_image(
+                operation="decode", image_tensor=latents, vae=self._mock_fp16_vae(), tile_size=1024
+            )
+
+        one_tile = 512 * 1024 * 2 * 2900 * 1.25
+        five_rgb_images = 5 * 3 * 512 * 2048 * 2
+        assert tiled == int(one_tile + five_rgb_images)
+
+    @pytest.mark.parametrize("height, width", [(512, 2048), (2048, 512)], ids=["wide", "tall"])
+    def test_a_tiled_encode_of_a_narrow_frame_reserves_the_tile_the_frame_cuts(self, height, width):
+        """The encode slices its tiles from the frame as the decode does from the latents. A square 1024px tile would
+        reserve more here than the single pass."""
+        image = torch.zeros(1, 3, 1, height, width)
+
+        with patch("torch.version.hip", None):
+            tiled = estimate_vae_working_memory_qwen_image(
+                operation="encode", image_tensor=image, vae=self._mock_fp16_vae(), tile_size=1024
+            )
+
+        one_tile = 512 * 1024 * 2 * 1600 * 1.25
+        one_rgb_image = 3 * 512 * 2048 * 2
+        assert tiled == int(one_tile + one_rgb_image)
+
     def test_tiled_estimate_grows_with_the_tile_not_the_image(self):
         """Reserved memory scales with tile_size^2 and is otherwise flat in resolution.
 
@@ -146,6 +178,8 @@ class TestQwenImageWorkingMemory:
 
         # Create mock vae_info with a model_on_device context manager yielding (None, vae)
         mock_vae_info = MagicMock()
+        mock_vae_info.untiled_pass_limit_bytes = untiled_limit_of(mock_vae_info)
+        mock_vae_info.pass_limit_after_lock_bytes = limit_after_lock_of(mock_vae_info)
         mock_vae_info.model = mock_vae
         # Decode places latents on the VAE's intended compute device (see #9373); this must be a
         # real torch.device so `latents.to(device=...)` works instead of raising TypeError.
@@ -489,11 +523,42 @@ class TestQwenImageWorkingMemory:
         assert mock_estimate.call_args.kwargs["tile_size"] == QWEN_IMAGE_VAE_DEFAULT_TILE_SIZE
         mock_vae.enable_tiling.assert_called_once()
 
-    @pytest.mark.parametrize("auto", [True, False], ids=["auto-tiled-decode-on", "auto-tiled-decode-off"])
-    def test_a_decode_too_large_for_its_gpu_is_tiled_up_front_unless_switched_off(self, auto):
-        """Krea-2 decodes through this node, and it has no OOM retry at all: the estimate is the only trigger."""
+    @pytest.mark.parametrize(
+        ("auto", "tile_size", "limit_gib", "expected_tile"),
+        [
+            (True, 0, 4, QWEN_IMAGE_VAE_DEFAULT_TILE_SIZE),
+            (True, 384, 4, 384),
+            (True, 384, 2, QWEN_IMAGE_VAE_DEFAULT_TILE_SIZE),
+            (True, 512, 4, QWEN_IMAGE_VAE_DEFAULT_TILE_SIZE),
+            (False, 0, 4, None),
+        ],
+        ids=[
+            "on",
+            "on-with-a-tile-size",
+            "on-with-a-tile-size-that-does-not-fit",
+            "on-with-a-tile-size-that-covers-the-frame",
+            "off",
+        ],
+    )
+    def test_a_decode_too_large_for_its_gpu_is_tiled_up_front_unless_switched_off(
+        self, auto, tile_size, limit_gib, expected_tile
+    ):
+        """Krea-2 decodes through this node, and it has no OOM retry at all: the estimate is the only trigger. The frame
+        is 512px: a saved tile size that covers it would run the single pass the check refused, one whose tiles do not
+        fit either would only fail in tiles. All of that is decided by the measured peaks; the reservations, padded for
+        other cards, are above the limit even where the peak fits. And by one limit: the driver answers once here, and a
+        second question gets none, which every size would fit."""
         module = "invokeai.app.invocations.vae.qwen_image_latents_to_image"
+        peaks = {None: 14 * 2**30, 256: 1 * 2**30, 384: 3 * 2**30, 512: 17 * 2**30}
+        reserved = {None: 20 * 2**30, 256: 2 * 2**30, 384: 5 * 2**30, 512: 25 * 2**30}
         mock_vae, mock_vae_info = self._mock_vae_info()
+        limits = iter([limit_gib * 2**30])
+
+        def limit_once(pass_bytes: int, vram_fraction: float) -> int | None:
+            asked = (pass_bytes, vram_fraction) == (peaks[None], VAE_PRETILE_VRAM_FRACTION)
+            return next(limits, None) if asked else None
+
+        mock_vae_info.untiled_pass_limit_bytes = limit_once
         mock_vae.decode.side_effect = RuntimeError("stop at decode")
         mock_vae.config.z_dim = 16
         mock_vae.config.latents_mean = [0.0] * 16
@@ -506,8 +571,13 @@ class TestQwenImageWorkingMemory:
         mock_context.config.get.return_value.auto_tiled_decode = auto
 
         with (
-            patch(f"{module}.estimate_vae_working_memory_qwen_image", side_effect=[20 * 2**30, 2 * 2**30]) as estimate,
-            patch(f"{module}.qwen_image_untiled_decode_peak_bytes", return_value=14 * 2**30) as peak,
+            patch(
+                f"{module}.estimate_vae_working_memory_qwen_image", side_effect=lambda **kw: reserved[kw["tile_size"]]
+            ),
+            patch(
+                f"{module}.qwen_image_decode_peak_bytes",
+                side_effect=lambda latents, vae, device, tile_size=None: peaks[tile_size],
+            ) as peak,
             patch(f"{module}.should_pretile_vae_decode", return_value=True) as pretile,
             patch(f"{module}.SeamlessExt.static_patch_model", return_value=nullcontext()),
         ):
@@ -515,23 +585,119 @@ class TestQwenImageWorkingMemory:
                 latents=MagicMock(latents_name="test_latents"),
                 vae=MagicMock(vae=MagicMock(), seamless_axes=[]),
                 tiled=False,
-                tile_size=0,
+                tile_size=tile_size,
             )
             with pytest.raises(RuntimeError, match="stop at decode"):
                 invocation.invoke(mock_context)
 
         if auto:
-            # The decision is priced from the measured peak, not from the reservation, which is deliberately padded.
-            peak.assert_called_once()
-            pretile.assert_called_once_with(mock_vae_info.compute_device, 14 * 2**30)
-            assert estimate.call_args.kwargs["tile_size"] == QWEN_IMAGE_VAE_DEFAULT_TILE_SIZE
-            mock_vae_info.model_on_device.assert_called_once_with(working_mem_bytes=2 * 2**30)
+            pretile.assert_called_once_with(limit_gib * 2**30, peaks[None])
             mock_vae.enable_tiling.assert_called_once()
+            assert mock_vae.enable_tiling.call_args.kwargs["tile_sample_min_height"] == expected_tile
         else:
             peak.assert_not_called()
             pretile.assert_not_called()
-            assert estimate.call_count == 1
             mock_vae.enable_tiling.assert_not_called()
+        mock_vae_info.model_on_device.assert_called_once_with(working_mem_bytes=reserved[expected_tile])
+
+    @pytest.mark.parametrize(
+        ("tile_size", "expected_tile"),
+        [(0, QWEN_IMAGE_VAE_DEFAULT_TILE_SIZE), (384, 384)],
+        ids=["the-default-size", "the-saved-field-first"],
+    )
+    def test_a_decode_the_lock_left_less_room_for_than_it_needs_runs_in_the_tiles_the_plan_picks_at_that_limit(
+        self, tile_size, expected_tile
+    ):
+        """The 14 GiB pass fits the 20 GiB the tiling check counted, so the lock reserves it whole (20 GiB, against the
+        2 or 5 GiB of tiles). The weights the lock offloaded left gaps between live tensors, and it left 10 GiB: the
+        decode runs in the saved field's tiles (3 GiB) where there is one, else in the default tiles (1 GiB)."""
+        module = "invokeai.app.invocations.vae.qwen_image_latents_to_image"
+        peaks = {None: 14 * 2**30, 256: 1 * 2**30, 384: 3 * 2**30}
+        reserved = {None: 20 * 2**30, 256: 2 * 2**30, 384: 5 * 2**30}
+        mock_vae, mock_vae_info = self._mock_vae_info()
+        mock_vae_info.untiled_pass_limit_bytes = lambda pass_bytes, vram_fraction: 20 * 2**30
+        mock_vae_info.pass_limit_after_lock_bytes = lambda vram_fraction: (
+            10 * 2**30 if vram_fraction == VAE_PRETILE_VRAM_FRACTION else None
+        )
+        mock_vae.decode.side_effect = RuntimeError("stop at decode")
+        mock_vae.config.z_dim = 16
+        mock_vae.config.latents_mean = [0.0] * 16
+        mock_vae.config.latents_std = [1.0] * 16
+        mock_context = MagicMock()
+        mock_context.models.load.return_value = mock_vae_info
+        mock_context.tensors.load.return_value = torch.zeros(1, 16, 1, 64, 64)
+        mock_context.config.get.return_value.force_tiled_decode = False
+        mock_context.config.get.return_value.auto_tiled_decode = True
+
+        with (
+            patch(
+                f"{module}.estimate_vae_working_memory_qwen_image", side_effect=lambda **kw: reserved[kw["tile_size"]]
+            ),
+            patch(
+                f"{module}.qwen_image_decode_peak_bytes",
+                side_effect=lambda latents, vae, device, tile_size=None: peaks[tile_size],
+            ),
+            patch(f"{module}.SeamlessExt.static_patch_model", return_value=nullcontext()),
+        ):
+            invocation = QwenImageLatentsToImageInvocation.model_construct(
+                latents=MagicMock(latents_name="test_latents"),
+                vae=MagicMock(vae=MagicMock(), seamless_axes=[]),
+                tiled=False,
+                tile_size=tile_size,
+            )
+            with pytest.raises(RuntimeError, match="stop at decode"):
+                invocation.invoke(mock_context)
+
+        mock_vae.enable_tiling.assert_called_once()
+        assert mock_vae.enable_tiling.call_args.kwargs["tile_sample_min_height"] == expected_tile
+        mock_vae_info.model_on_device.assert_called_once_with(working_mem_bytes=reserved[None])
+
+    @pytest.mark.parametrize(
+        ("tiled", "auto", "tile_size", "after_lock_gib", "expected_tile"),
+        [(True, True, 384, 2, 384), (False, False, 0, 10, None)],
+        ids=["a-field-tile-asked-for-with-tiled", "automatic-tiling-off"],
+    )
+    def test_a_pass_the_room_did_not_decide_stays_what_the_lock_left(
+        self, tiled, auto, tile_size, after_lock_gib, expected_tile
+    ):
+        """Tiles the field asked for, and an untiled pass with automatic tiling off, are not decided by the room: the
+        room left after the lock (2 GiB for the 3 GiB tiles, 10 for the 14 GiB pass) changes neither."""
+        module = "invokeai.app.invocations.vae.qwen_image_latents_to_image"
+        peaks = {None: 14 * 2**30, 256: 1 * 2**30, 384: 3 * 2**30}
+        mock_vae, mock_vae_info = self._mock_vae_info()
+        mock_vae_info.untiled_pass_limit_bytes = lambda pass_bytes, vram_fraction: 20 * 2**30
+        mock_vae_info.pass_limit_after_lock_bytes = lambda vram_fraction: after_lock_gib * 2**30
+        mock_vae.decode.side_effect = RuntimeError("stop at decode")
+        mock_vae.config.z_dim = 16
+        mock_vae.config.latents_mean = [0.0] * 16
+        mock_vae.config.latents_std = [1.0] * 16
+        mock_context = MagicMock()
+        mock_context.models.load.return_value = mock_vae_info
+        mock_context.tensors.load.return_value = torch.zeros(1, 16, 1, 64, 64)
+        mock_context.config.get.return_value.force_tiled_decode = False
+        mock_context.config.get.return_value.auto_tiled_decode = auto
+
+        with (
+            patch(f"{module}.estimate_vae_working_memory_qwen_image", return_value=20 * 2**30),
+            patch(
+                f"{module}.qwen_image_decode_peak_bytes",
+                side_effect=lambda latents, vae, device, tile_size=None: peaks[tile_size],
+            ),
+            patch(f"{module}.SeamlessExt.static_patch_model", return_value=nullcontext()),
+        ):
+            invocation = QwenImageLatentsToImageInvocation.model_construct(
+                latents=MagicMock(latents_name="test_latents"),
+                vae=MagicMock(vae=MagicMock(), seamless_axes=[]),
+                tiled=tiled,
+                tile_size=tile_size,
+            )
+            with pytest.raises(RuntimeError, match="stop at decode"):
+                invocation.invoke(mock_context)
+
+        if expected_tile is None:
+            mock_vae.enable_tiling.assert_not_called()
+        else:
+            assert mock_vae.enable_tiling.call_args.kwargs["tile_sample_min_height"] == expected_tile
 
 
 # Peak reserved bytes per output pixel per element byte actually measured for the Qwen-Image VAE
@@ -542,24 +708,19 @@ MEASURED_ROCM_DECODE_CONSTANT = {512: 5132, 768: 4596, 1024: 4570, 1536: 3273, 1
 
 
 class TestMeasuredDecodePeak:
-    """`qwen_image_untiled_decode_peak_bytes` prices the tiling decision from the measured curve, so a decode whose
-    real peak fits is not tiled by a reservation's headroom."""
+    """`qwen_image_decode_peak_bytes` prices the tiling decision from the measured curve, so a decode whose real peak
+    fits is not tiled by a reservation's headroom."""
 
-    def _peak_hw(self, h: int, w: int, device: str = "cuda", hip: str | None = "7.2.0") -> int:
+    def _peak_hw(self, h: int, w: int, hip: str | None = "7.2.0", tile_size: int | None = None) -> int:
         mock_vae = MagicMock(spec=AutoencoderKLQwenImage)
         mock_vae.parameters.side_effect = lambda: iter([torch.zeros(1, dtype=torch.float16)])
         with patch("torch.version.hip", hip):
-            return qwen_image_untiled_decode_peak_bytes(
-                torch.zeros(1, 16, 1, h // 8, w // 8), mock_vae, torch.device(device)
+            return qwen_image_decode_peak_bytes(
+                torch.zeros(1, 16, 1, h // 8, w // 8), mock_vae, torch.device("cuda"), tile_size
             )
 
-    def _peak(self, px: int, device: str = "cuda", hip: str | None = "7.2.0") -> int:
-        mock_vae = MagicMock(spec=AutoencoderKLQwenImage)
-        mock_vae.parameters.side_effect = lambda: iter([torch.zeros(1, dtype=torch.float16)])
-        with patch("torch.version.hip", hip):
-            return qwen_image_untiled_decode_peak_bytes(
-                torch.zeros(1, 16, 1, px // 8, px // 8), mock_vae, torch.device(device)
-            )
+    def _peak(self, px: int, hip: str | None = "7.2.0") -> int:
+        return self._peak_hw(px, px, hip)
 
     @pytest.mark.parametrize("px, constant", [(512, 5132), (1024, 4570), (1536, 3273), (2048, 4813)])
     def test_a_measured_point_is_its_measured_peak(self, px, constant):
@@ -603,16 +764,24 @@ class TestMeasuredDecodePeak:
         measured; past that point the reservation constant takes over rather than the last value seen."""
         assert self._peak(px, hip=None) == px * px * 2 * constant
 
-    def test_the_peak_stays_under_the_reservation(self):
+    def test_in_tiles_it_is_the_peak_of_one_tile_and_the_images_the_decode_holds(self):
+        """One tile's measured peak with a quarter more for the overlap, and five RGB images. A frame 512px high cuts a
+        1152px tile to the area of a 768px one."""
+        one_tile = int(1.25 * 768 * 768 * 2 * 4596)
+        assert self._peak_hw(1536, 1536, tile_size=768) == one_tile + 5 * 3 * 1536 * 1536 * 2
+        assert self._peak_hw(512, 2304, tile_size=1152) == one_tile + 5 * 3 * 512 * 2304 * 2
+
+    @pytest.mark.parametrize("tile_size", [None, 768], ids=["one-pass", "in-tiles"])
+    def test_the_peak_stays_under_the_reservation(self, tile_size):
         """The reservation must remain the conservative figure of the two, or it would stop being an upper bound."""
         mock_vae = MagicMock(spec=AutoencoderKLQwenImage)
         mock_vae.parameters.side_effect = lambda: iter([torch.zeros(1, dtype=torch.float16)])
         latents = torch.zeros(1, 16, 1, 192, 192)
         with patch("torch.version.hip", "7.2.0"):
             reserved = estimate_vae_working_memory_qwen_image(
-                operation="decode", image_tensor=latents, vae=mock_vae, device=torch.device("cuda")
+                operation="decode", image_tensor=latents, vae=mock_vae, tile_size=tile_size, device=torch.device("cuda")
             )
-            peak = qwen_image_untiled_decode_peak_bytes(latents, mock_vae, torch.device("cuda"))
+            peak = qwen_image_decode_peak_bytes(latents, mock_vae, torch.device("cuda"), tile_size)
 
         assert peak < reserved
 
@@ -629,9 +798,10 @@ class TestPretilingDoesNotFireOnReservationHeadroom:
     only trigger either way.
     """
 
-    @pytest.mark.parametrize("px, total_gib", [(1536, 24), (1792, 32)])
-    def test_a_decode_whose_measured_peak_fits_the_card_is_not_tiled(self, px, total_gib, monkeypatch):
-        total_bytes = total_gib * 2**30
+    @staticmethod
+    def _reservations(px, total_bytes, saved_tile_size, monkeypatch) -> tuple[int, int]:
+        """What the node reserves for a `px` x `px` decode with `tiled` off on a ROCm card of that size, and what the
+        estimator says for one pass and for the saved tile size: (reserved by the node, expected)."""
         latents = torch.zeros(1, 16, 1, px // 8, px // 8)
 
         # The constants are measured per backend, so pin it rather than inheriting the host's build.
@@ -643,16 +813,12 @@ class TestPretilingDoesNotFireOnReservationHeadroom:
         mock_vae = MagicMock(spec=AutoencoderKLQwenImage)
         mock_vae.parameters.side_effect = lambda: iter([torch.zeros(1, dtype=torch.float16)])
         mock_vae_info = MagicMock()
+        mock_vae_info.untiled_pass_limit_bytes = untiled_limit_of(mock_vae_info)
+        mock_vae_info.pass_limit_after_lock_bytes = limit_after_lock_of(mock_vae_info)
         mock_vae_info.model = mock_vae
         mock_vae_info.compute_device = torch.device("cuda", 0)
         # Stop the moment the decision has been made: everything after this would need a real GPU.
         mock_vae_info.model_on_device.side_effect = RuntimeError("stop after the tiling decision")
-
-        untiled = estimate_vae_working_memory_qwen_image(
-            operation="decode", image_tensor=latents, vae=mock_vae, tile_size=None
-        )
-        measured_peak = px * px * 2 * MEASURED_ROCM_DECODE_CONSTANT[px]
-        assert measured_peak < 0.9 * total_bytes, "test shape must actually fit the card"
 
         mock_context = MagicMock()
         mock_context.models.load.return_value = mock_vae_info
@@ -664,14 +830,33 @@ class TestPretilingDoesNotFireOnReservationHeadroom:
             latents=MagicMock(latents_name="test_latents"),
             vae=MagicMock(vae=MagicMock(), seamless_axes=[]),
             tiled=False,
-            tile_size=0,
+            tile_size=saved_tile_size or 0,
         )
         with pytest.raises(RuntimeError, match="stop after the tiling decision"):
             invocation.invoke(mock_context)
 
-        # A pre-tiled decode re-estimates against one tile, so the reservation shrinks. Reserving the
-        # full-frame figure is what "decoded in a single pass" looks like from here.
-        assert mock_vae_info.model_on_device.call_args.kwargs["working_mem_bytes"] == untiled
+        # The reservation is the one of what runs, so it tells one pass and each tile size apart.
+        expected = estimate_vae_working_memory_qwen_image(
+            operation="decode", image_tensor=latents, vae=mock_vae, tile_size=saved_tile_size
+        )
+        return mock_vae_info.model_on_device.call_args.kwargs["working_mem_bytes"], expected
+
+    @pytest.mark.parametrize("px, total_gib", [(1536, 24), (1792, 32)])
+    def test_a_decode_whose_measured_peak_fits_the_card_is_not_tiled(self, px, total_gib, monkeypatch):
+        total_bytes = total_gib * 2**30
+        measured_peak = px * px * 2 * MEASURED_ROCM_DECODE_CONSTANT[px]
+        assert measured_peak < 0.9 * total_bytes, "test shape must actually fit the card"
+
+        reserved, one_pass = self._reservations(px, total_bytes, None, monkeypatch)
+        assert reserved == one_pass
+
+    @pytest.mark.parametrize("px", [1024, 2048])
+    def test_a_saved_tile_size_whose_measured_peak_fits_the_card_is_kept(self, px, monkeypatch):
+        """An 8 GiB card takes passes up to 7.2 GiB. 768px tiles peak at 6.4, but reserve 7.6: judged by that they would
+        give way to the default 256px tiles."""
+        reserved, saved_size = self._reservations(px, 8 * 2**30, 768, monkeypatch)
+        assert reserved == saved_size
+        assert saved_size > 0.9 * 8 * 2**30, "test size must not fit by its reservation"
 
 
 class TestQwenImageVaeTiling:
@@ -831,6 +1016,8 @@ class TestQwenImageVaeTiling:
         which is why this is asserted end-to-end rather than only on the arguments.
         """
         vae_info = MagicMock()
+        vae_info.untiled_pass_limit_bytes = untiled_limit_of(vae_info)
+        vae_info.pass_limit_after_lock_bytes = limit_after_lock_of(vae_info)
         vae_info.model = vae
         vae_info.compute_device = torch.device("cpu")
         cm = MagicMock()

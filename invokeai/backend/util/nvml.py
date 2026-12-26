@@ -1,8 +1,11 @@
-"""Minimal NVML queries through ctypes: this process's memory on an NVIDIA device, and the driver version.
+"""Minimal NVML queries through ctypes: this process's memory on an NVIDIA device, the card's free memory across all
+processes, and the driver version.
 
 NVML ships with the NVIDIA driver (``libnvidia-ml.so.1`` on Linux, ``nvml.dll`` in System32 on Windows), so this needs
 no package. Under WDDM, Windows reports no per-process memory through NVML; the working-memory probe reads it through
-D3DKMT there (`wddm.process_local_usage`), and uses NVML on Windows for the driver version only.
+D3DKMT there (`wddm.process_local_usage`). The card's free memory is read for Windows, where
+`TorchDevice.cuda_mem_get_info` and the VAE pre-tiling rule use it, because torch's figure does not see other programs
+there.
 
 Everything here is best-effort: any failure yields ``None`` ("unknown") rather than raising.
 """
@@ -46,6 +49,12 @@ class _ProcessInfo(ctypes.Structure):
     ]
 
 
+class _MemoryInfo(ctypes.Structure):
+    """``nvmlMemory_t``, the (v1) struct ``nvmlDeviceGetMemoryInfo`` fills: bytes, for the whole card."""
+
+    _fields_ = [("total", ctypes.c_ulonglong), ("free", ctypes.c_ulonglong), ("used", ctypes.c_ulonglong)]
+
+
 _lock = threading.Lock()
 # Per torch device index: the NVML device handle, or None once the lookup has failed.
 _handles: dict[int, Optional[ctypes.c_void_p]] = {}
@@ -61,6 +70,7 @@ def _configure_prototypes(lib: ctypes.CDLL) -> None:
             ctypes.POINTER(ctypes.c_uint),
             ctypes.c_void_p,
         ],
+        "nvmlDeviceGetMemoryInfo": [ctypes.c_void_p, ctypes.POINTER(_MemoryInfo)],
         "nvmlSystemGetDriverVersion": [ctypes.c_char_p, ctypes.c_uint],
     }
     for name, argtypes in prototypes.items():
@@ -94,6 +104,10 @@ def _handle_for(lib: ctypes.CDLL, device: torch.device) -> Optional[ctypes.c_voi
         if index not in _handles:
             handle = ctypes.c_void_p()
             found = lib.nvmlDeviceGetHandleByPciBusId_v2(pci_address(index).encode(), ctypes.byref(handle))
+            if found != _NVML_SUCCESS:
+                InvokeAILogger.get_logger(__name__).debug(
+                    f"NVML has no device at {pci_address(index)} (status {found}); not asked again in this process"
+                )
             _handles[index] = handle if found == _NVML_SUCCESS else None
         return _handles[index]
 
@@ -143,6 +157,32 @@ def process_used_memory(device: torch.device) -> Optional[int]:
         return None
     except Exception:
         InvokeAILogger.get_logger(__name__).debug(f"NVML process memory lookup for {device} failed", exc_info=True)
+        return None
+
+
+def free_memory(device: torch.device) -> Optional[int]:
+    """Bytes free on `device` across all processes, as the driver counts them, or ``None`` off CUDA builds, without
+    NVML, or when it does not answer.
+
+    Exact right after every copy and `empty_cache()`, other programs' memory included (measured on an RTX 4090). It
+    lags only for memory allocated and not yet written (``torch.empty``): that counts on first use or after ~200 ms,
+    so torch's own figure is the lower one there. Without other programs it reads about 0.2 GiB below torch's (the
+    desktop). One call takes about a microsecond."""
+    if device.type != "cuda" or torch.version.hip is not None:
+        return None
+    try:
+        lib = _load()
+        if lib is None:
+            return None
+        handle = _handle_for(lib, device)
+        if handle is None:
+            return None
+        info = _MemoryInfo()
+        if lib.nvmlDeviceGetMemoryInfo(handle, ctypes.byref(info)) != _NVML_SUCCESS:
+            return None
+        return int(info.free)
+    except Exception:
+        InvokeAILogger.get_logger(__name__).debug(f"NVML free memory lookup for {device} failed", exc_info=True)
         return None
 
 

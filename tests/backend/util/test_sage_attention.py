@@ -477,6 +477,22 @@ class TestFailures:
             F.scaled_dot_product_attention(q, k, k)
         assert len(torch_calls) == 1 and len(module.calls) == 1
 
+    def test_cached_blocks_hold_the_copies_when_the_driver_has_less_free_than_its_margin(self, installed, monkeypatch):
+        """Next to another program the free figure is negative. Blocks torch already holds take nothing more from the
+        driver, so the copies fit exactly when the blocks do."""
+        module, torch_calls = installed
+        q, k = _q(1, 2, QUERY_LEN, 64), _q(1, 2, KEY_LEN, 64)
+        needed = sage._QUANTIZED_BYTES_PER_ELEMENT * (q.numel() + 2 * k.numel())
+        monkeypatch.setattr(TorchDevice, "cuda_mem_get_info", lambda _: (-384 * 2**20, 2**40))
+        stats = {"reserved_bytes.all.current": needed - 1, "allocated_bytes.all.current": 0}
+        monkeypatch.setattr(torch.cuda, "memory_stats", lambda _: stats)
+        with sage_attention_scope():
+            F.scaled_dot_product_attention(q, k, k)
+            assert len(torch_calls) == 1 and not module.calls
+            stats["reserved_bytes.all.current"] = needed
+            F.scaled_dot_product_attention(q, k, k)
+        assert len(torch_calls) == 1 and len(module.calls) == 1
+
     def test_free_driver_memory_alone_settles_the_check_without_the_allocators_statistics(self, installed, monkeypatch):
         """`memory_stats` builds a dict of every allocator counter in Python; asking for it on every attention call
         would eat into what SageAttention saves."""

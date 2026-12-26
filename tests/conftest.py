@@ -159,6 +159,16 @@ def _clear_deferred_empty_cache():
     TorchDevice._empty_cache_deferred.clear()
 
 
+@pytest.fixture(autouse=True)
+def _cuda_free_memory_from_the_test_not_the_card(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Under Windows `TorchDevice.cuda_mem_get_info` caps torch's free figure by NVML's, read from the real card at
+    the fake device's index. Tests that fake torch's figures would then depend on what else runs on the machine.
+    They start with NVML unknown; tests of the cap set what NVML reports."""
+    from invokeai.backend.util import nvml
+
+    monkeypatch.setattr(nvml, "free_memory", lambda device: None)
+
+
 @pytest.fixture
 def preserve_sdpa_priority_order():
     """torch's SDPA priority order is process-global, and an xdist worker runs arbitrary files in one process.

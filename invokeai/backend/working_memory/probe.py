@@ -34,10 +34,12 @@ locking one then (Expand Prompt and Image to Prompt run next to sessions; see `l
 other than through one of the window's co-locks (`weights_left`: an offload by another thread or by this one outside a
 lock, or the weights of a model the cache dropped dying; see `offloading` and `dropped`), when the operation raised or
 was canceled, or its node failed or was canceled after the window closed (`ProbeScope.invalidate`), when the Krea-2
-SDPA benchmark (which resets the peaks itself) is active, and when a probe step failed (`probe_error`: a reading, a
-release, a peak reset or a synchronization, at the window's open as much as later; a failed lock hook also voids the
-scope's later windows, since its lock bookkeeping is suspect). A model less than fully resident at open keeps the
-window valid but not `fit_eligible`: streamed weights are working memory the estimate does not price.
+SDPA benchmark (which resets the peaks itself) is active, when the node ran a different pass than the estimate the
+window opened with (`plan_changed`: a VAE pass whose plan shrank after the lock, or whose out-of-memory retry ran in
+tiles), and when a probe step failed (`probe_error`: a reading, a release, a peak reset or a synchronization, at the
+window's open as much as later; a failed lock hook also voids the scope's later windows, since its lock bookkeeping
+is suspect). A model less than fully resident at open keeps the window valid but not `fit_eligible`: streamed weights
+are working memory the estimate does not price.
 
 `weights_left` covers what the model cache moves off the device while a scope is armed, and the weights of records it
 drops, whenever they were dropped. Two things it does not cover or covers coarsely: device tensors something else still
@@ -110,6 +112,7 @@ Reason = Literal[
     "counters_unavailable",
     "probe_error",
     "partial_residency",
+    "plan_changed",
 ]
 """Why a window is invalid, or -- ``partial_residency`` alone -- valid but not fit-eligible."""
 
@@ -753,6 +756,18 @@ def lock_settled(cache: object, record: "CacheRecord", locked: bool) -> None:
                     window.end_co_lock()
     except Exception:
         _hook_failed(scope, cache, "follow a lock")
+
+
+def plan_changed() -> None:
+    """The operation of this thread's innermost open window runs differently than the estimate it was opened with (a
+    VAE pass whose plan shrank after the lock, or an out-of-memory retry in tiles): its demand belongs to no point of
+    that estimate's line, so the window is void."""
+    scope = _current_scope.get()
+    if scope is None:
+        return
+    with _state_lock:
+        if scope._stack:
+            scope._stack[-1].add_reason("plan_changed")
 
 
 def locked_in_ram(cache: object, record: "CacheRecord") -> None:

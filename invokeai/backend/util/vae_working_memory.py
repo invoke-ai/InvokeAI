@@ -1,6 +1,6 @@
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import replace
-from typing import Literal, NamedTuple, cast
+from typing import TYPE_CHECKING, Literal, NamedTuple, cast
 
 import torch
 from diffusers.models.autoencoders.autoencoder_kl import AutoencoderKL
@@ -10,15 +10,18 @@ from diffusers.models.autoencoders.autoencoder_kl_wan import AutoencoderKLWan
 from diffusers.models.autoencoders.autoencoder_tiny import AutoencoderTiny
 
 from invokeai.app.invocations.constants import LATENT_SCALE_FACTOR
-from invokeai.backend.model_manager.memory_capacity import execution_capacity_bytes
 from invokeai.backend.util.attention import sdpa_score_matrix_bytes
 from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.logging import InvokeAILogger
 from invokeai.backend.util.vae_tiling_scope import diffusers_tile, scoped_vae_tile
+from invokeai.backend.working_memory import probe
 from invokeai.backend.working_memory.estimate import FeatureValue, WorkingMemoryEstimate, WorkingMemoryTerm
 from invokeai.backend.working_memory.fit import SHIPPED_MARGIN, convolution_line
 from invokeai.backend.working_memory.platform import platform_for
 from invokeai.backend.working_memory.spec import EstimatorSpec, register
+
+if TYPE_CHECKING:
+    from invokeai.backend.model_manager.load.load_base import LoadedModelWithoutConfig
 
 # Share of the device's memory an untiled decode may claim before the decode nodes tile it up front (see
 # `should_pretile_vae_decode`). High enough that common resolutions on common cards stay untiled -- tiled output is
@@ -26,28 +29,156 @@ from invokeai.backend.working_memory.spec import EstimatorSpec, register
 VAE_PRETILE_VRAM_FRACTION = 0.9
 
 
-def should_pretile_vae_decode(
-    device: torch.device, full_decode_bytes: int, vram_fraction: float = VAE_PRETILE_VRAM_FRACTION
-) -> bool:
-    """Whether a decode should be tiled up front because its untiled working memory exceeds a share of the memory
-    budget available to ``device``.
+def should_pretile_vae_decode(limit_bytes: int | None, full_decode_bytes: int) -> bool:
+    """Whether a decode should be tiled up front because its untiled working memory exceeds `limit_bytes`, what the
+    VAE's device can give it (`LoadedModelWithoutConfig.untiled_pass_limit_bytes`; None: no limit). That is a share of
+    the device's memory budget, or less where other programs hold part of the card or the cache's ``reserve_vram_gb``
+    keeps room free.
+
+    A caller that goes on to choose a tile does so by the same figure. Another reading can come out higher, or fail and
+    leave only the share, and then allow what this one refused.
 
     Waiting for an out-of-memory error does not work everywhere: on Windows, drivers page an allocation that does not
     fit into system memory instead of failing it (always for ROCm, by default for NVIDIA's sysmem fallback), and the
-    decode just runs very slowly. ``device`` is where the VAE runs: a ``cpu_only`` VAE (and MPS, sharing system
-    memory) is never tiled on these grounds.
+    decode just runs very slowly. A ``cpu_only`` VAE (and MPS, sharing system memory) is never tiled on these
+    grounds.
 
     Use the resident budget before committing to an untiled pass. Tiling a frame that would
     fit can change its output, so the estimator and the configured fraction still decide here.
     """
-    total_bytes = execution_capacity_bytes(device, purpose="vae_pretile")
-    if total_bytes is None or full_decode_bytes <= vram_fraction * total_bytes:
+    if limit_bytes is None or full_decode_bytes <= limit_bytes:
         return False
-    InvokeAILogger.get_logger(__name__).debug(
-        f"Decoding in tiles: an untiled decode would need ~{full_decode_bytes / 2**30:.1f} GiB of working memory, more "
-        f"than {vram_fraction:.0%} of the {total_bytes / 2**30:.1f} GiB the GPU keeps resident."
+    InvokeAILogger.get_logger(__name__).info(
+        f"An untiled VAE pass would need ~{full_decode_bytes / 2**30:.1f} GiB, more than the "
+        f"{limit_bytes / 2**30:.1f} GiB it may take on this GPU. reserve_vram_gb lowers that limit, and on Windows so "
+        "does VRAM held by other programs."
     )
     return True
+
+
+def automatic_tile_size(limit_bytes: int | None, untiled_bytes: int, tiled_bytes: Mapping[int, int]) -> int | None:
+    """The tile size for a pass that `should_pretile_vae_decode` refused as a whole by `limit_bytes`, None if tiles do
+    not help.
+
+    `untiled_bytes` is what the pass needs as a whole, and `tiled_bytes` maps each size in question to what it needs in
+    such tiles by the same measure, the preferred size first. A size that needs no less is out: it covers the frame, or
+    costs more to assemble than it saves. Of the others it is the first within the limit, or the one that needs least if
+    none is.
+    """
+    smaller = {size: needed for size, needed in tiled_bytes.items() if needed < untiled_bytes}
+    for size, needed in smaller.items():
+        if limit_bytes is None or needed <= limit_bytes:
+            return size
+    return min(smaller, key=smaller.__getitem__, default=None)
+
+
+def note_smaller_pass_after_lock(needed_bytes: int, limit_bytes: int, instead: str) -> None:
+    """Log that a pass planned on the room before the model cache's lock runs as `instead`: it was planned to need
+    `needed_bytes`, and the room read after the lock (`LoadedModelWithoutConfig.pass_limit_after_lock_bytes`) is
+    `limit_bytes`. Whatever made it less (weights offloaded in segments that live tensors share, another program, the
+    cache's `max_cache_vram_gb`), the pass is judged by that figure.
+
+    The model_on_device window a calibration scope opened at the lock measures the pass that was planned, not this one,
+    so it is voided here: every node that changes its plan after the lock reports it through this function."""
+    probe.plan_changed()
+    InvokeAILogger.get_logger(__name__).info(
+        f"The VAE pass was planned to need ~{needed_bytes / 2**30:.1f} GiB, but the room read after the lock is "
+        f"{limit_bytes / 2**30:.1f} GiB on this GPU: it runs {instead} instead."
+    )
+
+
+class VaeDecodeTiling(NamedTuple):
+    """How a decode runs: `tile_size` is None for one pass, else the node field's convention (0 is the default size),
+    and `estimate` is the working memory of exactly that. `retry_in_default_tiles` says whether the node answers an
+    out-of-memory error with a second attempt in tiles of the default size. `room_decided` says that the room decided
+    it: `untiled_pass_limit_bytes` was asked and returned a limit, which `for_the_room_left` may check again."""
+
+    tile_size: int | None
+    estimate: WorkingMemoryEstimate
+    retry_in_default_tiles: bool
+    room_decided: bool = False
+
+    def for_the_room_left(
+        self,
+        vae_info: "LoadedModelWithoutConfig",
+        estimate: Callable[[int | None], WorkingMemoryEstimate],
+        tile_size: int,
+    ) -> "VaeDecodeTiling":
+        """This plan once the model cache's lock has placed the VAE (inside `model_on_device`): where the room decided
+        a pass that the lock left less room for than it needs (`pass_limit_after_lock_bytes`), the tiles the plan's
+        rule picks at that limit (the node field's `tile_size` first, then the default size, `_automatic_tiling`),
+        measured against this pass, so only a pass that needs less comes out; else the plan. A tile the node's field
+        asked for, or an automatic tiling that is off, stays as it is. `estimate` is the one the plan was made with."""
+        if not self.room_decided:
+            return self
+        limit = vae_info.pass_limit_after_lock_bytes(VAE_PRETILE_VRAM_FRACTION)
+        if limit is None or self.estimate.reservation_bytes <= limit:
+            return self
+        after = _automatic_tiling(limit, self.estimate.reservation_bytes, tile_size, estimate, room_decided=True)
+        if after is None:
+            return self
+        note_smaller_pass_after_lock(
+            self.estimate.reservation_bytes,
+            limit,
+            "in tiles of the default size" if after.tile_size == 0 else f"in {after.tile_size}px tiles",
+        )
+        return after
+
+
+def _automatic_tiling(
+    limit_bytes: int | None,
+    untiled_bytes: int,
+    tile_size: int,
+    estimate: Callable[[int | None], WorkingMemoryEstimate],
+    *,
+    room_decided: bool,
+) -> VaeDecodeTiling | None:
+    """The tiles of an automatic tiling for a pass of `untiled_bytes` that `limit_bytes` refused: the node field's
+    `tile_size`, or the default size (0) where the field's tiles do not fit the same limit (`automatic_tile_size`);
+    None where neither needs less than the pass. The default size is the retry's size if it needs less than the tiles
+    picked."""
+    tiled = {size: estimate(size) for size in dict.fromkeys((tile_size, 0))}
+    chosen = automatic_tile_size(
+        limit_bytes, untiled_bytes, {size: tiles.reservation_bytes for size, tiles in tiled.items()}
+    )
+    if chosen is None:
+        return None
+    default_needs_less = tiled[0].reservation_bytes < tiled[chosen].reservation_bytes
+    return VaeDecodeTiling(chosen, tiled[chosen], default_needs_less, room_decided)
+
+
+def plan_vae_decode_tiling(
+    vae_info: "LoadedModelWithoutConfig",
+    estimate: Callable[[int | None], WorkingMemoryEstimate],
+    *,
+    tile_size: int,
+    tiling_requested: bool,
+    auto_tiled_decode: bool,
+) -> VaeDecodeTiling:
+    """Choose a decode's tile size and its working-memory estimate for the nodes that retry an out-of-memory error.
+
+    `estimate(tile)` prices a decode in `tile` pixel tiles (None: one pass, 0: the default size), `tile_size` is the
+    node field and `tiling_requested` is its `tiled` or the force setting; then the field decides, unless its tile
+    covers the frame: that is one pass whatever it is called, and is treated as one. One pass it is, except under
+    `auto_tiled_decode` when the up-front check refuses it (`should_pretile_vae_decode`): then the field's tiles, or
+    the default size where those do not fit the same limit (`automatic_tile_size`). One pass is retried in tiles of
+    the default size if it runs out of memory, and so are automatic tiles that need more than those; tiles that were
+    asked for are not.
+    """
+    if tiling_requested:
+        requested = estimate(tile_size)
+        if requested.features.get("tile", tile_size) is not None:
+            return VaeDecodeTiling(tile_size, requested, retry_in_default_tiles=False)
+    untiled = estimate(None)
+    if auto_tiled_decode:
+        limit = vae_info.untiled_pass_limit_bytes(untiled.reservation_bytes, VAE_PRETILE_VRAM_FRACTION)
+        room_decided = limit is not None
+        if should_pretile_vae_decode(limit, untiled.reservation_bytes):
+            tiling = _automatic_tiling(limit, untiled.reservation_bytes, tile_size, estimate, room_decided=room_decided)
+            if tiling is not None:
+                return tiling
+        return VaeDecodeTiling(None, untiled, retry_in_default_tiles=True, room_decided=room_decided)
+    return VaeDecodeTiling(None, untiled, retry_in_default_tiles=True)
 
 
 # The diffusers AutoencoderKL (SD1/SDXL, SD3) and the FLUX.1 AutoEncoder run the same
@@ -1253,6 +1384,10 @@ _QWEN_VAE_RESERVATION_CONSTANTS: dict[str, dict[str, int]] = {
     "rocm": {"decode": 5500, "encode": 6300},
     "cuda": {"decode": 2900, "encode": 1600},
 }
+# What tiling adds to one pass over a tile, in a reservation and in the figure the tiling decision compares: a share of
+# the tile for the tiles' overlap, and the RGB images a tiled decode holds at once (measured, see the estimator).
+_QWEN_VAE_TILE_OVERLAP_FACTOR = 1.25
+_QWEN_VAE_TILED_DECODE_IMAGE_COPIES = 5
 
 _QWEN_VAE_MEASURED_DECODE_PEAKS: dict[str, tuple[tuple[int, int], ...]] = {
     "rocm": (
@@ -1273,27 +1408,38 @@ _QWEN_VAE_MEASURED_DECODE_PEAKS: dict[str, tuple[tuple[int, int], ...]] = {
 }
 
 
-def qwen_image_untiled_decode_peak_bytes(
-    image_tensor: torch.Tensor, vae: AutoencoderKLQwenImage, device: torch.device
+def qwen_image_decode_peak_bytes(
+    image_tensor: torch.Tensor, vae: AutoencoderKLQwenImage, device: torch.device, tile_size: int | None = None
 ) -> int:
-    """What an untiled decode of this latent is expected to peak at, for the up-front tiling decision only.
+    """What a decode of this latent is expected to peak at, in one pass or in tiles of `tile_size` pixels (resolved, as
+    for the estimator), for the up-front tiling decision only.
 
-    Reservations keep using `estimate_vae_working_memory_qwen_image`, which is deliberately conservative. Between two
-    measured points this is the chord between them in bytes -- so an interior area can price below either neighbour's
-    per-pixel constant, which is the point: the constant dips while the bytes rise, and taking the larger neighbour
-    priced a smaller image above a larger one. Past the last measured area it takes the reservation figure, since a
-    decode larger than anything measured is not one to guess low about.
+    Reservations keep using `estimate_vae_working_memory_qwen_image`, which is deliberately conservative. In tiles this
+    is the peak of one tile, which the frame may cut, plus what the reservation adds for tiling.
     """
     h = LATENT_SCALE_FACTOR * image_tensor.shape[-2]
     w = LATENT_SCALE_FACTOR * image_tensor.shape[-1]
     element_size = next(vae.parameters()).element_size()
     is_rocm = device.type == "cuda" and torch.version.hip is not None
-    points = _QWEN_VAE_MEASURED_DECODE_PEAKS["rocm" if is_rocm else "cuda"]
+    backend = "rocm" if is_rocm else "cuda"
+    if tile_size is None:
+        return _qwen_image_pass_peak_bytes(h * w, element_size, backend)
+    one_tile = _qwen_image_pass_peak_bytes(min(tile_size, h) * min(tile_size, w), element_size, backend)
+    images = _QWEN_VAE_TILED_DECODE_IMAGE_COPIES * 3 * h * w * element_size
+    return int(one_tile * _QWEN_VAE_TILE_OVERLAP_FACTOR) + images
 
-    area = h * w
+
+def _qwen_image_pass_peak_bytes(area: int, element_size: int, backend: str) -> int:
+    """The expected peak of one decode pass over `area` output pixels.
+
+    Between two measured points this is the chord between them in bytes -- so an interior area can price below either
+    neighbour's per-pixel constant, which is the point: the constant dips while the bytes rise, and taking the larger
+    neighbour priced a smaller image above a larger one. Past the last measured area it takes the reservation figure,
+    since a decode larger than anything measured is not one to guess low about.
+    """
+    points = _QWEN_VAE_MEASURED_DECODE_PEAKS[backend]
     if area > points[-1][0]:
-        constant = _QWEN_VAE_RESERVATION_CONSTANTS["rocm" if is_rocm else "cuda"]["decode"]
-        return h * w * element_size * constant
+        return area * element_size * _QWEN_VAE_RESERVATION_CONSTANTS[backend]["decode"]
     # Interpolate the bytes, not the constant: the per-pixel figure dips (ROCm 3273 at 1536^2, CUDA 2281 at 1792^2)
     # while the bytes themselves rise with area, so taking the larger neighbouring constant priced a smaller image
     # above a larger one -- a 1728x1856 CUDA decode at 15.96 GiB against 1792^2 at 13.64 GiB. Measured points keep
@@ -1326,8 +1472,9 @@ def estimate_vae_working_memory_qwen_image(
     Without tiling, peak working memory scales with the full spatial extent. With tiling it is
     bounded by a single tile instead, so the estimate must follow suit — otherwise the cache keeps
     reserving the full-frame figure (~11.8 GB for a 2560x1440 encode on CUDA) and tiling buys
-    nothing. Mirrors ``estimate_vae_working_memory_wan``: one tile plus 25% for the tile overlap,
-    plus the pixel-space buffers, which stay resident on the execution device either way.
+    nothing. A tiled operation is priced as one tile, cut by the frame as diffusers slices it, plus 25%
+    for the tile overlap, plus the pixel-space buffers, which stay resident on the execution device
+    either way. (``estimate_vae_working_memory_wan`` has the same shape but prices a square tile.)
 
     ``tile_size`` is the resolved tile size (the nodes' 0 sentinel already substituted), and assumes
     the 4:3 tile-to-stride ratio applied by ``patch_qwen_image_vae_tiling``. ``device`` is where the
@@ -1374,7 +1521,7 @@ def estimate_vae_working_memory_qwen_image(
     #    2650-2772 for decode and 1541-1552 for encode, all the way to 2048^2. The shipped figures stay at the
     #    W7900's, which is the card that needs them; what the spread means is that the reservation carries
     #    cross-card conservatism, so it must not double as the up-front tiling decision -- see
-    #    `qwen_image_untiled_decode_peak_bytes`, which prices that decision from the measured curve instead.
+    #    `qwen_image_decode_peak_bytes`, which prices that decision from the measured curve instead.
     # A named device answers for that device -- a `cpu_only` VAE is not on MIOpen even on a ROCm build. Without one
     # the answer stays the build-wide one these constants were always selected by, so callers that pass no device
     # (and tests that pin none) keep the figure they had.
@@ -1382,8 +1529,10 @@ def estimate_vae_working_memory_qwen_image(
     scaling_constant = _QWEN_VAE_RESERVATION_CONSTANTS["rocm" if is_rocm else "cuda"][operation]
 
     if tile_size is not None and tile_size > 0:
-        # Bounded by one tile (plus overlap) rather than the full frame.
-        working_memory = tile_size * tile_size * element_size * scaling_constant * 1.25
+        # Bounded by one tile (plus overlap) rather than the full frame. A side of the frame shorter than the tile cuts
+        # it, in the encode as in the decode.
+        tile_area = min(tile_size, h) * min(tile_size, w)
+        working_memory = tile_area * element_size * scaling_constant * _QWEN_VAE_TILE_OVERLAP_FACTOR
         # The full RGB image is the encode input / decode output and stays resident regardless. Unlike
         # the per-tile term this scales with the output area, so it is the term that decides whether the
         # estimate still holds at the resolutions tiling exists for.
@@ -1393,7 +1542,7 @@ def estimate_vae_working_memory_qwen_image(
         # cropped `result_rows` (~1 frame) and the final `torch.cat` output (~1 frame). Measured at
         # ~5 frames on a 2560x1440 fp16 decode. Encode consumes its input image without duplicating it,
         # and accumulates only latents (16 channels at 1/64 the area — negligible).
-        image_copies = 5 if operation == "decode" else 1
+        image_copies = _QWEN_VAE_TILED_DECODE_IMAGE_COPIES if operation == "decode" else 1
         working_memory += image_copies * 3 * h * w * element_size
     else:
         working_memory = h * w * element_size * scaling_constant

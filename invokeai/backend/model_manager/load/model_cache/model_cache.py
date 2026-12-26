@@ -32,6 +32,7 @@ from invokeai.backend.model_manager.load.model_cache.memory_manager import (
     CompanionResidencyTarget,
     MemoryManager,
     OffloadLedger,
+    UntiledPassLimit,
 )
 from invokeai.backend.model_manager.load.model_cache.ram_budget import RamBudget
 from invokeai.backend.model_manager.load.model_cache.shared_cpu_weights import (
@@ -2244,6 +2245,21 @@ class ModelCache:
             leave_free_bytes=leave_free_bytes,
             minimum_bytes=minimum_bytes,
         )
+
+    @synchronized
+    def untiled_pass_limit_bytes(
+        self, cache_entry: CacheRecord, pass_bytes: int, vram_fraction: float
+    ) -> UntiledPassLimit:
+        """The largest single pass of this record's model its compute device takes without paging, sampled under the
+        cache lock because other threads move and lock the records it sums, with the trim baseline for the request's
+        lock. Can trim the allocator (see `MemoryManager.untiled_pass_limit_bytes`)."""
+        return self.memory_manager.untiled_pass_limit_bytes(cache_entry, pass_bytes, vram_fraction)
+
+    @synchronized
+    def pass_limit_after_lock_bytes(self, cache_entry: CacheRecord, vram_fraction: float) -> int | None:
+        """The limit of `untiled_pass_limit_bytes` for a record the lock has placed, sampled under the cache lock. Never
+        trims or offloads (see `MemoryManager.pass_limit_after_lock_bytes`)."""
+        return self.memory_manager.pass_limit_after_lock_bytes(cache_entry, vram_fraction)
 
     @synchronized
     def working_mem_for_residency(self, cache_entry: CacheRecord, max_resident_bytes: int) -> int:
