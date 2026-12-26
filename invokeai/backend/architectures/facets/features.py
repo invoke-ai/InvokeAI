@@ -53,7 +53,7 @@ class InstructionEditFacet:
     """The model edits a source image from a text instruction, not merely accepts reference images.
 
     The source image is reference image #1, so an architecture declaring this takes at least one. Declaring it
-    makes webv2 offer the base in its Edit workspace, so the base needs a branch in webv2's `compileEditGraph`
+    makes the frontend offer the base in its Edit workspace, so the base needs a branch in its `compileEditGraph`
     first; the base must also declare the `edit` mode in its `ModalityFacet`.
     """
 
