@@ -25,6 +25,7 @@ import { transformOverlayGeometry } from '@workbench/canvas-engine/transform/tra
 import type { FloatingSelectionFrame } from './floatingSelectionFrame';
 import type { VectorEditOverlay } from './vectorEditOverlay';
 import type { VectorGuideLayer } from './vectorGuides';
+import type { VectorStrokePreview } from './vectorStrokePreview';
 
 /** The SAM preview's resting overlay opacity — it sits over the layer it describes. */
 const SAM_PREVIEW_OPACITY = 0.45;
@@ -46,6 +47,7 @@ export interface CreateOverlayFrameDeps {
   readonly stores: EngineStores;
   readonly selection: SelectionState;
   readonly transformOverrides: LayerTransformOverrides;
+  readonly getVectorStrokePreviewLayerId?: () => string | null;
   readonly getActiveToolId: () => ToolId;
   readonly getFloatingSelection: () => FloatingSelection | null;
   readonly getOverlayCursor: () => OverlayCursor | null;
@@ -164,6 +166,8 @@ export const createOverlayFrame = (deps: CreateOverlayFrameDeps): OverlayFrame =
       const samSession = stores.samInteraction.get();
       const edit = stores.vectorEditSession.get();
       let vectorEdit: VectorEditOverlay | null = null;
+      const previewLayerId = deps.getVectorStrokePreviewLayerId?.();
+      let vectorStrokePreview: VectorStrokePreview | undefined;
       const vectorGuides: VectorGuideLayer[] = [];
       // Hover and ants ticks describe every frame; documents without vectors skip the leaf walk.
       for (const leaf of doc.stacks.vector?.length ? compileDocumentLeaves(doc) : []) {
@@ -182,8 +186,12 @@ export const createOverlayFrame = (deps: CreateOverlayFrameDeps): OverlayFrame =
         if (edit?.layerId === leaf.id) {
           vectorEdit = { session: edit, matrix };
         }
+        const paths = edit?.layerId === leaf.id ? edit.paths : leaf.layer.paths;
+        if (leaf.id === previewLayerId && leaf.id === doc.selectedLayerId && leaf.layer.strokeEnabled !== false) {
+          vectorStrokePreview = { layer: leaf.layer, paths, matrix };
+        }
         vectorGuides.push({
-          paths: edit?.layerId === leaf.id ? edit.paths : leaf.layer.paths,
+          paths,
           matrix,
           opacity: leaf.layer.opacity,
           guideColor: leaf.layer.guideColor,
@@ -193,6 +201,7 @@ export const createOverlayFrame = (deps: CreateOverlayFrameDeps): OverlayFrame =
       return {
         vectorEdit,
         vectorGuides,
+        vectorStrokePreview,
         vectorShapePreview: stores.vectorShapePreview.get(),
         bbox: bboxPreview ?? doc.bbox,
         bboxHandles: activeTool === 'bbox',

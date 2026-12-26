@@ -19,9 +19,10 @@ import {
   VECTOR_FILL_LIMITS,
 } from '@workbench/canvas-engine/math/vectorFillRegions';
 import {
-  buildTaperedTracePath,
+  buildTraceStrokeGeometry,
   buildBezierPath2D,
-  sampleTaperedTrace,
+  getTraceStrokeAppearance,
+  sampleTraceStroke,
 } from '@workbench/canvas-engine/math/vectorTrace';
 
 import type { CanvasMutationContext } from './mutationContext';
@@ -73,10 +74,6 @@ export const traceVectorLayer = async (o: Options): Promise<VectorTraceResult> =
   if (!fill && !stroke) {
     return { status: 'empty' };
   }
-  const mode = layer.traceTaperMode ?? (layer.traceTaperEnds ? 'all' : 'off');
-  const taperEnabled = mode !== 'off';
-  const width = Math.max(1, Math.min(600, Math.round(layer.strokeWidth)));
-  const color = layer.strokeColor;
   const paths = o.pathId === undefined ? layer.paths : layer.paths.filter((path) => path.id === o.pathId);
   const sampleCount = paths.reduce(
     (sum, path) => sum + Math.max(0, path.points.length - (path.isClosed ? 0 : 1)) * 24,
@@ -87,15 +84,13 @@ export const traceVectorLayer = async (o: Options): Promise<VectorTraceResult> =
   }
   const createPath = o.createPath ?? ((data?: string) => (data ? new Path2D(data) : new Path2D()));
   try {
-    const legacyLength = layer.traceTaperMode === undefined && layer.traceTaperLengthUnit === undefined;
-    const lengthUnit = legacyLength ? 'width' : (layer.traceTaperLengthUnit ?? 'percent');
-    const taper = legacyLength
-      ? (layer.traceTaper ?? 100) * 0.6
-      : Math.min(100, layer.traceTaper ?? (lengthUnit === 'width' ? 60 : 100));
+    const appearance = getTraceStrokeAppearance(layer);
+    const { width, color } = appearance;
+    const opacity = o.asMask ? 1 : appearance.opacity;
     const traces: {
       path: CanvasBezierPathContract;
       coordinates: Vec2[];
-      ribbon: NonNullable<ReturnType<typeof sampleTaperedTrace>> | null;
+      ribbon: ReturnType<typeof sampleTraceStroke>;
     }[] = [];
     let taperBudget = 200_000;
     for (const source of paths) {
@@ -107,36 +102,11 @@ export const traceVectorLayer = async (o: Options): Promise<VectorTraceResult> =
       if (o.asMask && (!path.isClosed || path.points.length < 3)) {
         continue;
       }
-      let ribbon = null;
-      if (stroke && taperEnabled && taper > 0 && layer.traceTaperMinWidth !== 100) {
-        const last = path.points.length - 1;
-        const marked = new Set<number>();
-        if (mode === 'marked') {
-          path.points.forEach((point, index) => {
-            if (point.taperMarked) {
-              marked.add(index);
-            }
-          });
-          if (path.isClosed && marked.has(0)) {
-            marked.add(last + 1);
-          }
-        } else if (!path.isClosed) {
-          if (layer.traceTaperMode || !path.points[0]?.disableTaper) {
-            marked.add(0);
-          }
-          if (layer.traceTaperMode || !path.points[last]?.disableTaper) {
-            marked.add(last);
-          }
-        }
-        if (marked.size > 0) {
-          const points = path.isClosed ? [...path.points, path.points[0]!] : path.points;
-          ribbon = sampleTaperedTrace(points, taperBudget, marked, o.signal);
-          if (!ribbon) {
-            return { status: 'too-complex' };
-          }
-          taperBudget -= ribbon.length;
-        }
+      const ribbon = stroke ? sampleTraceStroke(path, appearance, taperBudget, o.signal) : undefined;
+      if (ribbon === null) {
+        return { status: 'too-complex' };
       }
+      taperBudget -= ribbon?.length ?? 0;
       traces.push({
         path,
         coordinates: fill && !o.asMask ? approximateBezierPath(path.points, path.isClosed) : [],
@@ -205,6 +175,25 @@ export const traceVectorLayer = async (o: Options): Promise<VectorTraceResult> =
           draw.fill(buildBezierPath2D(path, createPath));
         }
       }
+      if (stroke && opacity > 0) {
+        for (const trace of traces) {
+          const geometry = buildTraceStrokeGeometry(trace.path, trace.ribbon, appearance, createPath);
+          if (geometry.fill) {
+            draw.fill(geometry.path);
+          } else {
+            draw.stroke(geometry.path);
+          }
+        }
+      }
+      if (stroke && opacity > 0 && opacity < 1) {
+        // Fade the completed stroke coverage once, then paint Fill underneath it.
+        draw.save();
+        draw.globalCompositeOperation = 'destination-in';
+        draw.globalAlpha = opacity;
+        draw.fillStyle = '#ffffff';
+        draw.fillRect(rect.x, rect.y, rect.width, rect.height);
+        draw.restore();
+      }
       if (regions.length > 0) {
         const regionPath = createPath();
         for (const region of regions) {
@@ -214,34 +203,10 @@ export const traceVectorLayer = async (o: Options): Promise<VectorTraceResult> =
           }
           regionPath.closePath();
         }
+        draw.globalCompositeOperation = 'destination-over';
         draw.fillStyle = layer.fillColor ?? '#ffffff';
         draw.fill(regionPath);
-        draw.fillStyle = color;
-      }
-      if (stroke) {
-        for (const trace of traces) {
-          if (trace.ribbon) {
-            draw.fill(
-              buildTaperedTracePath(
-                trace.ribbon,
-                width,
-                {
-                  length: taper,
-                  lengthUnit,
-                  minWidth: (layer.traceTaperMinWidth ?? 0) / 100,
-                  closed: trace.path.isClosed,
-                  taperBothEnds:
-                    mode === 'all' &&
-                    (layer.traceTaperMode === 'all' ||
-                      (!trace.path.points[0]?.disableTaper && !trace.path.points.at(-1)?.disableTaper)),
-                },
-                createPath
-              )
-            );
-          } else {
-            draw.stroke(buildBezierPath2D(trace.path, createPath));
-          }
-        }
+        draw.globalCompositeOperation = 'source-over';
       }
       const raster = paintLayerAt(
         o.id,

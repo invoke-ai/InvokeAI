@@ -43,43 +43,50 @@ describe('vector Trace/Fill pixels', () => {
       h.layers.dispose();
     }
   });
-  it.each(['percent', 'width'] as const)('uses the %s length unit around an interior marked node', async (unit) => {
-    const layer = createVectorLayer({ id: 'v', name: 'Vector' });
-    layer.strokeWidth = 20;
-    layer.traceTaperMode = 'marked';
-    layer.traceTaper = unit === 'width' ? 30 : 50;
-    layer.traceTaperLengthUnit = unit;
-    layer.traceTaperMinWidth = 25;
-    const points = anchorsToBezierPoints([
-      { x: 0, y: 0 },
-      { x: 125, y: 0 },
-      { x: 250, y: 0 },
-    ]);
-    points[1]!.taperMarked = true;
-    layer.paths = [{ id: 'path', name: null, points, isClosed: false }];
-    const h = createLayerOperationHarness(documentFrom([layer], 'v'), { backend: createDomRasterBackend() });
-    try {
-      expect(
-        await traceVectorLayer({
-          document: h.document(),
-          layerId: 'v',
-          id: 'trace',
-          ctx: h.ctx,
-          backend: h.backend,
-          anchor: stackTopAnchor(h.ctx.projectId),
-          isCurrent: () => true,
-        })
-      ).toEqual({ status: 'committed' });
-      const { surface, rect } = h.installed[0]!;
-      const alpha = (x: number, y: number) => surface.ctx.getImageData(x - rect.x, y - rect.y, 1, 1).data[3];
-      expect([alpha(25, 6), alpha(225, 6), alpha(125, 1), alpha(125, -2)]).toEqual([255, 255, 255, 255]);
-      expect([alpha(125, 6), alpha(125, -7)]).toEqual([0, 0]);
-      expect([alpha(70, 7), alpha(180, 7)]).toEqual(unit === 'percent' ? [0, 0] : [255, 255]);
-    } finally {
-      h.ctx.dispose();
-      h.layers.dispose();
+  it.each(['percent', 'width'] as const)(
+    'uses the %s length unit between marked nodes and at unmarked ends',
+    async (unit) => {
+      const layer = createVectorLayer({ id: 'v', name: 'Vector' });
+      layer.strokeWidth = 20;
+      layer.traceTaperMode = 'marked';
+      layer.traceTaper = unit === 'width' ? 30 : 100;
+      layer.traceTaperLengthUnit = unit;
+      layer.traceTaperMinWidth = 25;
+      const points = anchorsToBezierPoints([
+        { x: 0, y: 0 },
+        { x: 125, y: 0 },
+        { x: 165, y: 0 },
+        { x: 250, y: 0 },
+      ]);
+      points[1]!.taperMarked = true;
+      points[2]!.taperMarked = true;
+      layer.paths = [{ id: 'path', name: null, points, isClosed: false }];
+      const h = createLayerOperationHarness(documentFrom([layer], 'v'), { backend: createDomRasterBackend() });
+      try {
+        expect(
+          await traceVectorLayer({
+            document: h.document(),
+            layerId: 'v',
+            id: 'trace',
+            ctx: h.ctx,
+            backend: h.backend,
+            anchor: stackTopAnchor(h.ctx.projectId),
+            isCurrent: () => true,
+          })
+        ).toEqual({ status: 'committed' });
+        const { surface, rect } = h.installed[0]!;
+        const alpha = (x: number, y: number) => surface.ctx.getImageData(x - rect.x, y - rect.y, 1, 1).data[3];
+        expect([alpha(25, 6), alpha(225, 6), alpha(125, 1), alpha(125, -2)]).toEqual([255, 255, 255, 255]);
+        expect([alpha(125, 6), alpha(125, -7)]).toEqual([0, 0]);
+        expect(alpha(145, 8)).toBe(unit === 'percent' ? 255 : 0);
+        expect(alpha(1, 8)).toBe(255);
+        expect(alpha(45, 8)).toBe(unit === 'percent' ? 0 : 255);
+      } finally {
+        h.ctx.dispose();
+        h.layers.dispose();
+      }
     }
-  });
+  );
   it.each([false, true])('centers both stroke edges on a long curved spline (Taper ends: %s)', async (taper) => {
     const layer = createVectorLayer({ id: 'v', name: 'Vector' });
     layer.strokeWidth = 16;
@@ -178,12 +185,13 @@ describe('vector Trace/Fill pixels', () => {
       h.layers.dispose();
     }
   });
-  it('renders independent fill and stroke colors and tapers an open stroke', async () => {
+  it('applies stroke opacity once at crossings, with independent fill', async () => {
     const layer = createVectorLayer({ id: 'v', name: 'Vector' });
     layer.fillEnabled = true;
     layer.fillColor = '#00ff00';
     layer.strokeColor = '#0000ff';
     layer.strokeWidth = 8;
+    layer.strokeOpacity = 50;
     layer.paths = [
       {
         id: 'p',
@@ -194,6 +202,24 @@ describe('vector Trace/Fill pixels', () => {
           { x: 100, y: 0 },
           { x: 100, y: 100 },
           { x: 0, y: 100 },
+        ]),
+      },
+      {
+        id: 'horizontal',
+        name: null,
+        isClosed: false,
+        points: anchorsToBezierPoints([
+          { x: 120, y: 50 },
+          { x: 180, y: 50 },
+        ]),
+      },
+      {
+        id: 'vertical',
+        name: null,
+        isClosed: false,
+        points: anchorsToBezierPoints([
+          { x: 150, y: 20 },
+          { x: 150, y: 80 },
         ]),
       },
     ];
@@ -219,11 +245,17 @@ describe('vector Trace/Fill pixels', () => {
       const pixel = (x: number, y: number) =>
         Array.from(entry.surface.ctx.getImageData(x - entry.rect.x, y - entry.rect.y, 1, 1).data);
       expect(pixel(50, 50)).toEqual([0, 255, 0, 255]);
-      expect(pixel(0, 50)).toEqual([0, 0, 255, 255]);
+      expect(pixel(2, 50)).toEqual([0, 127, 128, 255]);
+      expect(pixel(135, 50)).toEqual([0, 0, 255, 128]);
+      expect(pixel(150, 50)).toEqual(pixel(135, 50));
     } finally {
       h.ctx.dispose();
       h.layers.dispose();
     }
+  });
+
+  it('preserves the width-relative taper of older projects', async () => {
+    const layer = createVectorLayer({ id: 'v', name: 'Vector' });
     layer.fillEnabled = false;
     layer.traceTaperEnds = true;
     layer.strokeWidth = 20;

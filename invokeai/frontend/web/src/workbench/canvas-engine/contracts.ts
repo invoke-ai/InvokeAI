@@ -330,6 +330,7 @@ export interface CanvasVectorLayerContract extends CanvasLayerBaseContract {
   traceTaperMode?: 'off' | 'all' | 'marked';
   traceTaperWidth?: number;
   traceTaperMinWidth?: number;
+  strokeOpacity?: number;
   isHidden?: boolean;
 }
 

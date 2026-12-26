@@ -1,4 +1,4 @@
-import type { CanvasBezierPathContract } from '@workbench/canvas-engine/contracts';
+import type { CanvasBezierPathContract, CanvasVectorLayerContract } from '@workbench/canvas-engine/contracts';
 import type { Vec2 } from '@workbench/canvas-engine/types';
 
 import { evaluateBezierSegment } from './rect';
@@ -97,6 +97,7 @@ export const buildTaperedTracePath = (
     minWidth: number;
     closed: boolean;
     taperBothEnds: boolean;
+    relativeToMarks?: boolean;
   },
   createPath: (data?: string) => Path2D
 ): Path2D => {
@@ -130,7 +131,14 @@ export const buildTaperedTracePath = (
     const before = marks[nextMark - 1] ?? (options.closed ? (marks.at(-1) ?? -Infinity) - total : -Infinity);
     const after = marks[nextMark] ?? (options.closed ? (marks[0] ?? Infinity) + total : Infinity);
     const distance = Math.min(sample.distance - before, after - sample.distance);
-    const t = Math.min(1, distance / taperLength);
+    let length = taperLength;
+    if (options.relativeToMarks && options.lengthUnit === 'percent') {
+      const hasBefore = Number.isFinite(before);
+      const hasAfter = Number.isFinite(after);
+      const interval = (hasAfter ? after : total) - (hasBefore ? before : 0);
+      length = (interval * Math.min(options.length, hasBefore && hasAfter ? 50 : 100)) / 100;
+    }
+    const t = distance === 0 ? 0 : length > 0 ? Math.min(1, distance / length) : 1;
     const radius = (width / 2) * (options.minWidth + (1 - options.minWidth) * t * t * (3 - 2 * t));
     const left = offset(sample, radius);
     const right = offset(sample, -radius);
@@ -146,4 +154,85 @@ export const buildTaperedTracePath = (
     previous = { left, right };
   }
   return path;
+};
+
+export const getTraceStrokeAppearance = (layer: CanvasVectorLayerContract) => {
+  const mode = layer.traceTaperMode ?? (layer.traceTaperEnds ? 'all' : 'off');
+  const width = Math.max(1, Math.min(600, Math.round(layer.strokeWidth)));
+  const color = layer.strokeColor;
+  const legacyLength = layer.traceTaperMode === undefined && layer.traceTaperLengthUnit === undefined;
+  const lengthUnit = legacyLength ? 'width' : (layer.traceTaperLengthUnit ?? 'percent');
+  const taper = legacyLength
+    ? (layer.traceTaper ?? 100) * 0.6
+    : Math.min(100, layer.traceTaper ?? (lengthUnit === 'width' ? 60 : 100));
+  const opacity = (layer.strokeOpacity ?? 100) / 100;
+  return { layer, mode, width, color, opacity, lengthUnit, taper };
+};
+
+type TraceStrokeAppearance = ReturnType<typeof getTraceStrokeAppearance>;
+
+/** Undefined means a regular stroke. Null means the taper exceeded the sampling budget. */
+export const sampleTraceStroke = (
+  path: CanvasBezierPathContract,
+  appearance: TraceStrokeAppearance,
+  budget: number,
+  signal?: AbortSignal
+): ReturnType<typeof sampleTaperedTrace> | undefined => {
+  const { layer, mode, taper } = appearance;
+  if (mode !== 'off' && taper > 0 && layer.traceTaperMinWidth !== 100) {
+    const last = path.points.length - 1;
+    const marked = new Set<number>();
+    if (mode === 'marked') {
+      path.points.forEach((point, index) => {
+        if (point.taperMarked) {
+          marked.add(index);
+        }
+      });
+      if (path.isClosed && marked.has(0)) {
+        marked.add(last + 1);
+      }
+    } else if (!path.isClosed) {
+      if (layer.traceTaperMode || !path.points[0]?.disableTaper) {
+        marked.add(0);
+      }
+      if (layer.traceTaperMode || !path.points[last]?.disableTaper) {
+        marked.add(last);
+      }
+    }
+    if (marked.size > 0) {
+      const points = path.isClosed ? [...path.points, path.points[0]!] : path.points;
+      return sampleTaperedTrace(points, budget, marked, signal);
+    }
+  }
+  return undefined;
+};
+
+export const buildTraceStrokeGeometry = (
+  path: CanvasBezierPathContract,
+  ribbon: ReturnType<typeof sampleTraceStroke>,
+  appearance: TraceStrokeAppearance,
+  createPath: (data?: string) => Path2D
+): { path: Path2D; fill: boolean } => {
+  const { layer, mode, width, taper, lengthUnit } = appearance;
+  if (!ribbon) {
+    return { path: buildBezierPath2D(path, createPath), fill: false };
+  }
+  return {
+    fill: true,
+    path: buildTaperedTracePath(
+      ribbon,
+      width,
+      {
+        length: taper,
+        lengthUnit,
+        relativeToMarks: mode === 'marked',
+        minWidth: (layer.traceTaperMinWidth ?? 0) / 100,
+        closed: path.isClosed,
+        taperBothEnds:
+          mode === 'all' &&
+          (layer.traceTaperMode === 'all' || (!path.points[0]?.disableTaper && !path.points.at(-1)?.disableTaper)),
+      },
+      createPath
+    ),
+  };
 };

@@ -63,6 +63,7 @@ export type CanvasLayerConfigPatch =
       traceTaperMode?: 'off' | 'all' | 'marked';
       traceTaperWidth?: number;
       traceTaperMinWidth?: number;
+      strokeOpacity?: number;
     }
   | {
       layerType: 'raster';

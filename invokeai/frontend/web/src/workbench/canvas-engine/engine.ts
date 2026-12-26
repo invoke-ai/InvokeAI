@@ -1303,27 +1303,31 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
   };
   const canEditDocument = (owner?: symbol): boolean => mutationContext.canEdit(owner);
 
+  let vectorStrokePreviewLayerId: string | null = null;
   let vectorTraceAbort: AbortController | null = null;
-  const vectorRuntime = createVectorRuntime({
-    captureInsertionAnchor: (layerId) => captureInsertionAnchor('vector', layerId),
-    session: {
-      get: () => stores.vectorEditSession.get(),
-      set: (value) => {
-        stores.vectorEditSession.set(value);
-        stores.canUndo.set(history.canUndo());
-        stores.canRedo.set(history.canRedo());
+  const vectorRuntime = createVectorRuntime(
+    {
+      captureInsertionAnchor: (layerId) => captureInsertionAnchor('vector', layerId),
+      session: {
+        get: () => stores.vectorEditSession.get(),
+        set: (value) => {
+          stores.vectorEditSession.set(value);
+          stores.canUndo.set(history.canUndo());
+          stores.canRedo.set(history.canRedo());
+        },
       },
+      getDocument: () => mirror.getDocument(),
+      canEdit: () => canEditDocument(),
+      isGestureActive: () => pipeline.isGestureActive(),
+      getToolId: () => interactionController.getActiveToolId(),
+      commit: (label, forward, inverse) => commitToolStructural(label, forward, inverse),
+      invalidate: () => scheduler.invalidate({ overlay: true }),
+      createId: createLayerId,
+      reportRefusal: reportEditRefusal,
+      viewport,
     },
-    getDocument: () => mirror.getDocument(),
-    canEdit: () => canEditDocument(),
-    isGestureActive: () => pipeline.isGestureActive(),
-    getToolId: () => interactionController.getActiveToolId(),
-    commit: (label, forward, inverse) => commitToolStructural(label, forward, inverse),
-    invalidate: () => scheduler.invalidate({ overlay: true }),
-    createId: createLayerId,
-    reportRefusal: reportEditRefusal,
-    viewport,
-  });
+    backend
+  );
   const rasterExportController = new RasterExportController({
     backend,
     captureGuard: captureLayerExportGuard,
@@ -1588,6 +1592,7 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
   });
 
   const overlayFrame = createOverlayFrame({
+    getVectorStrokePreviewLayerId: () => vectorStrokePreviewLayerId,
     getActiveToolId: () => interactionController.getActiveToolId(),
     getAntsPhase: () => antsPhase,
     getSamPulseTime: () => (samPulseActive() ? nowMs() : null),
@@ -2127,6 +2132,7 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
     lifecycleGeneration += 1;
     const generation = lifecycleGeneration;
     lifecycleState = 'cooling';
+    vectorRuntime.clearStrokePreview();
     vectorTraceAbort?.abort();
     vectorRuntime.editor.discard();
     editingController.cooldown();
@@ -2703,6 +2709,7 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
     cleanup.run(() => mirror.dispose());
     cleanup.run(() => previewPublisher.dispose());
     cleanup.run(() => controlView.dispose());
+    cleanup.run(vectorRuntime.clearStrokePreview);
     cleanup.run(() => renderController.dispose());
     cleanup.run(() => rasterController.dispose());
     cleanup.run(() => fontLoader.dispose());
@@ -3055,6 +3062,20 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
     createMaskFromVectorPath: (layerId, pathId) => runVectorTrace(layerId, 'mask', pathId),
     traceFillVectorLayer: (layerId) => runVectorTrace(layerId, 'appearance'),
     cancelVectorTrace: () => vectorTraceAbort?.abort(),
+    setVectorStrokePreview: (layerId, enabled) => {
+      if (disposed) {
+        return;
+      }
+      if (enabled) {
+        vectorStrokePreviewLayerId = layerId;
+      } else if (vectorStrokePreviewLayerId === layerId) {
+        vectorStrokePreviewLayerId = null;
+        vectorRuntime.clearStrokePreview();
+      } else {
+        return;
+      }
+      scheduler.invalidate({ overlay: true });
+    },
     vectorEdit: {
       createLayer: (input) => {
         const document = mirror.getDocument();

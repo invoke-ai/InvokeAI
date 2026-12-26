@@ -664,6 +664,7 @@ describe('vector layer appearance persistence', () => {
       ...createVectorLayer({ id: 'a', name: 'A' }),
       strokeColor: '#123456',
       strokeWidth: 17,
+      strokeOpacity: 0,
       fillColor: '#abcdef',
       fillEnabled: true,
       traceTaperEnds: true,

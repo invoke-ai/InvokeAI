@@ -61,7 +61,7 @@ The Brush, Eraser, Shape and Text options are remembered for your account, so th
 
 Create a **Vector layer** from the **+** menu in the Layers panel, select it, then use **Shape** to draw paths. Vector paths are guides, not image pixels. You can change their **Guide color** in the layer's Properties if desired.
 
-Choose **Spline Edit** (**S**) from the Canvas toolbar and click a path or one of its control points. **Ctrl**-click (**Cmd**-click on macOS) a point to add it to the selection, or drag a selection box to select several points. Use the same modifier on a curve segment to add its entire path. Click outside the group to clear it.
+Choose **Spline Edit** (**S**) from the Canvas toolbar and click a path or one of its control points. **Ctrl**-click (**Cmd**-click on macOS) a point to toggle its selection, or drag a selection box to select several points. Use the same modifier on a curve segment to add its entire path or remove it if it is fully selected. Click outside the group to clear it.
 
 * **Drag a point** to move the selected points. **Drag a curve** to move its path or the group of fully selected paths. Drag a handle to reshape a curve. **Shift**-click a curve to insert a point along it.
 * **Extrude path** extends an open path from its selected endpoint. Press **E**, move the new point with the pointer, and click to place it. **Escape** cancels placement. You can reassign Extrude in **Settings → Hotkeys**. If it shares a key with Eraser, Extrude takes that key while it is available.
@@ -78,7 +78,9 @@ In the tool's Properties, **Corner**, **Smooth** and **Symmetric** apply to the 
 
 Right-click a path, or select it and press **Shift+F10** with the canvas focused, to open the path menu. **Transform Path** opens a frame around the active path or around all fully selected paths if you have selected several. Use the shared frame to move, rotate, or scale the group with the paths still separate. Each completed gesture is one undo step.
 
-To render the entire vector layer, choose **Trace/Fill** in the vector layer's Properties. **Fill** and **Stroke** determine whether this renders filled regions, traced lines, or both. **Trace Path** always traces the individual path; **Fill Path** fills the individual closed path.
+To render the entire vector layer, choose **Trace/Fill** in the vector layer's Properties. **Fill** and **Stroke** determine whether this renders filled regions, traced lines, or both. **Stroke opacity** applies to the whole traced stroke, including where paths overlap, and leaves the fill unchanged. **Trace Path** always traces the individual path; **Fill Path** fills the individual closed path.
+
+Use the eye button in the **Stroke** row to preview the traced stroke and taper while editing. The preview is visible only while editing the selected layer's Properties and does not create a raster layer.
 
 Right-click a closed path in **Spline Edit** to use its interior in either of these ways:
 
@@ -93,7 +95,7 @@ Rendering creates a raster layer for generation and export while keeping the ori
 
 **Taper** controls where the stroke narrows. **Off** disables narrowing, **Ends** tapers the endpoints of open paths, and **Marked** tapers only marked points, including interior points. In **Spline Edit**, select points and use **Taper** in **Points** to toggle their marks. A dot in the center of a point marker shows a manual mark.
 
-With **Taper length**, choose **%** to measure along the path as a percentage of its full length, or **×** to measure in multiples of the stroke width. In **Ends** mode, each taper reaches at most halfway along the path. **Min width** sets the narrowest width as a percentage of **Stroke width**.
+With **Taper length**, choose **%** to measure along the curve, or **×** to measure in multiples of the stroke width. In **Ends** mode, the percentage is based on the full path length, and each taper reaches at most halfway along the path. In **Marked** mode, the percentage is based on the distance along the curve between neighboring marks or from a mark to an unmarked end. Between two marks, each taper reaches at most halfway. **Min width** sets the narrowest width as a percentage of **Stroke width**.
 
 ### Fonts
 

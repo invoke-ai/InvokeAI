@@ -3,7 +3,7 @@ import type { CanvasLayerContract } from '@workbench/canvas-engine/api';
 import type { CanvasEngineHandle } from '@workbench/canvas-operations/react';
 
 import { HStack, Stack, Text } from '@chakra-ui/react';
-import { Button, ToggleIconButton } from '@platform/ui/Button';
+import { Button, IconButton, ToggleIconButton } from '@platform/ui/Button';
 import { ColorPicker } from '@platform/ui/ColorPicker';
 import { ScrubberField } from '@platform/ui/ScrubberField';
 import { SegmentedControl } from '@platform/ui/SegmentedControl';
@@ -16,8 +16,8 @@ import {
   useStructuralPreview,
   vectorTraceErrorKey,
 } from '@workbench/widgets/canvas/useStructuralCommit';
-import { PaintBucketIcon, SquareIcon } from 'lucide-react';
-import { useCallback, useState } from 'react';
+import { EyeIcon, EyeOffIcon, PaintBucketIcon, SquareIcon } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 type Engine = Pick<CanvasEngineHandle, 'document' | 'layers' | 'tools'>;
@@ -95,7 +95,16 @@ const VectorTraceSettings = ({
   const sampleColor = useColorSampler(engine);
   const [failure, setFailure] = useState<string | null>(null);
   const [running, setRunning] = useState(false);
+  const [strokePreview, setStrokePreview] = useState(false);
+  useEffect(() => {
+    if (!strokePreview) {
+      return;
+    }
+    engine.layers.setVectorStrokePreview(layer.id, true);
+    return () => engine.layers.setVectorStrokePreview(layer.id, false);
+  }, [engine, layer.id, strokePreview]);
   const { preview, commit } = useStructuralPreview(engine);
+  const toggleStrokePreview = useCallback(() => setStrokePreview((enabled) => !enabled), []);
   const taperMode = layer.traceTaperMode ?? (layer.traceTaperEnds ? 'all' : 'off');
   const taperEnabled = taperMode !== 'off';
   const legacyLength =
@@ -112,6 +121,7 @@ const VectorTraceSettings = ({
       fillColor?: string;
       strokeColor?: string;
       strokeWidth?: number;
+      strokeOpacity?: number;
       fillEnabled?: boolean;
       strokeEnabled?: boolean;
     }) => {
@@ -142,6 +152,15 @@ const VectorTraceSettings = ({
     [preview, layer.id]
   );
   const commitStrokeColor = useCallback((strokeColor: string) => commitSettings({ strokeColor }), [commitSettings]);
+  const previewStrokeOpacity = useCallback(
+    (strokeOpacity: number) =>
+      preview({ type: 'updateCanvasLayerConfig', id: layer.id, config: { layerType: 'vector', strokeOpacity } }),
+    [preview, layer.id]
+  );
+  const commitStrokeOpacity = useCallback(
+    (strokeOpacity: number) => commitSettings({ strokeOpacity }),
+    [commitSettings]
+  );
   const clampStrokeWidth = useCallback(
     (value: number) => Math.round(Math.min(600, Math.max(1, Number.isFinite(value) ? value : layer.strokeWidth))),
     [layer.strokeWidth]
@@ -213,21 +232,50 @@ const VectorTraceSettings = ({
         />
       </PropertyControlRow>
       <PropertyControlRow label={t('widgets.canvas.toolOptions.shapeStroke')}>
-        <ColorPicker
-          aria-label={label('traceColor')}
-          disabled={disabled || layer.strokeEnabled === false}
-          value={layer.strokeColor}
-          onSampleColor={sampleColor}
-          onValueChange={previewStrokeColor}
-          onValueChangeEnd={commitStrokeColor}
-        />
-        <ToggleIconButton
-          checked={layer.strokeEnabled ?? true}
-          disabled={disabled}
-          icon={SquareIcon}
-          label={t('widgets.canvas.toolOptions.shapeStroke')}
-          onCheckedChange={commitStrokeEnabled}
-        />
+        <HStack minW="0" gap="2">
+          <ColorPicker
+            aria-label={label('traceColor')}
+            disabled={disabled || layer.strokeEnabled === false}
+            value={layer.strokeColor}
+            onSampleColor={sampleColor}
+            onValueChange={previewStrokeColor}
+            onValueChangeEnd={commitStrokeColor}
+          />
+          <ScrubberField
+            label={label('strokeOpacity')}
+            disabled={disabled || layer.strokeEnabled === false}
+            value={layer.strokeOpacity ?? 100}
+            min={0}
+            max={100}
+            step={1}
+            defaultValue={100}
+            formatValue={formatPercent}
+            onChange={previewStrokeOpacity}
+            onChangeEnd={commitStrokeOpacity}
+          />
+        </HStack>
+        <HStack gap="0">
+          <Tooltip content={label('strokePreview')}>
+            <IconButton
+              aria-label={label('strokePreview')}
+              aria-pressed={strokePreview}
+              color={strokePreview ? 'fg.muted' : 'fg.subtle'}
+              disabled={disabled || layer.strokeEnabled === false}
+              size="sm"
+              variant="ghost"
+              onClick={toggleStrokePreview}
+            >
+              {strokePreview ? <EyeIcon /> : <EyeOffIcon />}
+            </IconButton>
+          </Tooltip>
+          <ToggleIconButton
+            checked={layer.strokeEnabled ?? true}
+            disabled={disabled}
+            icon={SquareIcon}
+            label={t('widgets.canvas.toolOptions.shapeStroke')}
+            onCheckedChange={commitStrokeEnabled}
+          />
+        </HStack>
       </PropertyControlRow>
       <ScrubberField
         label={label('strokeWidth')}

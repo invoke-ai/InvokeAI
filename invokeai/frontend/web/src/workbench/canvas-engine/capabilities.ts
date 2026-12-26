@@ -721,6 +721,7 @@ export interface CanvasEngineLayerCapability extends CanvasLayerCapability {
   fillVectorPath(layerId: string, pathId: string): Promise<VectorTraceResult>;
   createMaskFromVectorPath(layerId: string, pathId: string): Promise<VectorTraceResult>;
   cancelVectorTrace(): void;
+  setVectorStrokePreview(layerId: string, enabled: boolean): void;
   readonly vectorEdit: CanvasVectorEditCapability;
   applyTransform(): void;
   /** Opens a session even when transform is already active; another layer's session is cancelled first. */

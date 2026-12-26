@@ -566,8 +566,13 @@ describe('mounted Canvas hotkeys', () => {
       pointer('pointerdown', 110, 80, 1, { ctrlKey: true });
       pointer('pointerup', 110, 80, 0, { ctrlKey: true });
     });
-    expect(session().selectedPoints).toEqual(selected);
+    expect(session().selectedPoints).toEqual(selected.slice(2));
     expect(session().activePathId).toBe('path-160');
+    await act(() => {
+      pointer('pointerdown', 110, 80, 1, { ctrlKey: true });
+      pointer('pointerup', 110, 80, 0, { ctrlKey: true });
+    });
+    expect(session().selectedPoints).toEqual([...selected.slice(2), ...selected.slice(0, 2)]);
     const mod = navigator.platform.startsWith('Mac') ? 'Meta' : 'Control';
     await act(() => userEvent.keyboard(`{${mod}>}c{/${mod}}`));
     expect(engine.history.getEntries().past).toEqual([]);

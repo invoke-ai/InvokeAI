@@ -289,6 +289,7 @@ const zCanvasLayer = z.discriminatedUnion('type', [
     traceTaperMode: z.enum(['off', 'all', 'marked']).optional().catch(undefined),
     traceTaperWidth: z.number().int().min(1).max(100).optional().catch(undefined),
     traceTaperMinWidth: z.number().int().min(0).max(100).optional().catch(undefined),
+    strokeOpacity: z.number().int().min(0).max(100).optional().catch(undefined),
   }),
   zLayerBase.extend({
     // A pre-stack adjustments OBJECT is dropped rather than failing the document.

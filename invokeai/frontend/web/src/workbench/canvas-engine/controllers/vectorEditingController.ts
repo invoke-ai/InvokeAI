@@ -544,6 +544,7 @@ export class VectorEditingController implements Tool {
     layer.fillColor = leaf.layer.fillColor;
     layer.strokeColor = leaf.layer.strokeColor;
     layer.strokeWidth = leaf.layer.strokeWidth;
+    layer.strokeOpacity = leaf.layer.strokeOpacity;
     layer.fillEnabled = leaf.layer.fillEnabled;
     layer.strokeEnabled = leaf.layer.strokeEnabled;
     layer.traceTaperEnds = leaf.layer.traceTaperEnds;
@@ -986,8 +987,9 @@ export class VectorEditingController implements Tool {
     for (const path of ordered) {
       const hit = this.nearSegment(path, input);
       if (hit && hit.distance <= 10) {
-        let refs = fullySelected.has(path.id) ? state.selectedPoints : [];
-        if (additive && !fullySelected.has(path.id)) {
+        const alreadySelected = fullySelected.has(path.id);
+        let refs = alreadySelected ? state.selectedPoints : [];
+        if (additive && !alreadySelected) {
           let previous = state.selectedPoints.filter(({ pathId }) => pathId !== path.id);
           if (state.selectedPoints.length === 0 && active && active !== path) {
             previous = pathPointRefs(active);
@@ -997,6 +999,7 @@ export class VectorEditingController implements Tool {
           fullySelected.add(path.id);
         }
         begin('path', refs, { pathId: path.id, pointIndex: 0 });
+        this.drag!.deselectOnClick = additive && alreadySelected;
         this.drag!.pathPoints =
           refs.length > 0 ? refs.filter(({ pathId }) => fullySelected.has(pathId)) : pathPointRefs(path);
         return;
@@ -1184,7 +1187,10 @@ export class VectorEditingController implements Tool {
     }
     this.drag = null;
     if (drag.deselectOnClick && drag.ref && distance(drag.screen, input.screenPoint) < 3) {
-      const selectedPoints = drag.before.selectedPoints.filter((ref) => !sameRef(ref, drag.ref!));
+      const target = drag.ref;
+      const selectedPoints = drag.before.selectedPoints.filter((ref) =>
+        drag.kind === 'path' ? ref.pathId !== target.pathId : !sameRef(ref, target)
+      );
       this.publish({ selectedPoints, activePathId: selectedPoints.at(-1)?.pathId ?? null });
       return;
     }

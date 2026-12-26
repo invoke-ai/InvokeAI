@@ -6048,6 +6048,8 @@
         "selectVectorLayerHint": "Select an unlocked, visible vector layer to edit its curves.",
         "guideColor": "Guide color",
         "traceFill": "Trace/Fill",
+        "strokePreview": "Live stroke preview",
+        "strokeOpacity": "Stroke opacity",
         "fillPath": "Fill Path",
         "createSelectionFromPath": "Create selection",
         "createMaskFromPath": "Create mask",
