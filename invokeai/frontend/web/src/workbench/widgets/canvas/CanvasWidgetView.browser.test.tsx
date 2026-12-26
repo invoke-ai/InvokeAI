@@ -140,6 +140,7 @@ vi.mock('./ToolStrip', () => ({ ToolStrip: () => null }));
 vi.mock('@workbench/widgets/layers/LayerContextMenu', () => ({ CanvasLayerContextMenu: () => null }));
 
 import { CanvasWidgetView } from './CanvasWidgetView';
+import { SplineSettings } from './tool-options/SplineOptions';
 
 const i18n = createInstance();
 let root: Root | null = null;
@@ -196,6 +197,7 @@ const renderView = async (
     nodes,
     selectedLayer,
     staged = true,
+    splineSettings = false,
   }: {
     beforeRender?: (engine: CanvasEngine) => void;
     canvasValues?: Record<string, unknown>;
@@ -205,6 +207,7 @@ const renderView = async (
     nodes?: CanvasNodeContract[];
     selectedLayer?: CanvasLayerContract;
     staged?: boolean;
+    splineSettings?: boolean;
   } = {}
 ) => {
   const initial = createInitialWorkbenchState();
@@ -291,6 +294,11 @@ const renderView = async (
             <QueryClientProvider client={queryClient}>
               <WorkbenchFocusProvider>
                 {hotkeys ? <WorkbenchHotkeyRuntime /> : null}
+                {splineSettings && harness.engine ? (
+                  <Box ml="320px" w="340px">
+                    <SplineSettings engine={harness.engine} />
+                  </Box>
+                ) : null}
                 <Box
                   h="full"
                   data-hotkey-widget-instance-id="canvas"
@@ -374,6 +382,51 @@ const attachPointerSurface = async () => {
   };
   return { engine, pointer, click, drag };
 };
+
+it('resets the handles of a selected spline point in one undoable edit', async () => {
+  const layer = createVectorLayer({ id: 'reset-handles', name: 'Rectangle' });
+  layer.paths = [
+    {
+      id: 'rectangle',
+      isClosed: true,
+      name: null,
+      points: [
+        {
+          anchor: { x: 60, y: 60 },
+          inHandle: { x: 30, y: 45 },
+          outHandle: { x: 85, y: 25 },
+          type: 'corner',
+          taperMarked: true,
+        },
+        { anchor: { x: 160, y: 60 }, inHandle: null, outHandle: { x: 165, y: 85 }, type: 'corner' },
+        { anchor: { x: 160, y: 160 }, inHandle: null, outHandle: null, type: 'corner' },
+        { anchor: { x: 60, y: 160 }, inHandle: null, outHandle: null, type: 'corner' },
+      ],
+    },
+  ];
+  await renderView('completed', { selectedLayer: layer, staged: false, splineSettings: true, domRaster: true });
+  const { engine, click } = await attachPointerSurface();
+  await act(() => engine.tools.setTool('spline'));
+  const reset = page.getByRole('button', { name: 'Reset handles', exact: true });
+  await expect.element(reset).toBeDisabled();
+  await act(() => click(60, 60));
+  await expect.element(reset).toBeEnabled();
+  await act(() => reset.click());
+
+  const points = () => engine.interaction.get('vectorEditSession')?.paths[0]?.points;
+  expect(points()?.[0]).toEqual({ ...layer.paths[0]!.points[0], inHandle: null, outHandle: null });
+  expect(points()?.[1]).toEqual(layer.paths[0]!.points[1]);
+  await expect.element(reset).toBeDisabled();
+  const viewport = { width: window.innerWidth, height: window.innerHeight };
+  await page.viewport(690, 330);
+  try {
+    await page.screenshot({ path: '../../../../artifacts/canvas/spline-reset-handles.png' });
+  } finally {
+    await page.viewport(viewport.width, viewport.height);
+  }
+  await act(() => engine.history.undo());
+  expect(points()).toEqual(layer.paths[0]!.points);
+});
 
 describe('mounted Canvas hotkeys', () => {
   it('opens one Transform Path frame from a selected curve and transforms the group', async () => {
@@ -782,7 +835,12 @@ describe('Canvas spline context menu', () => {
         points: [
           { anchor: { x: 300, y: 300 }, inHandle: null, outHandle: null, type: 'corner' },
           { anchor: { x: 400, y: 300 }, inHandle: null, outHandle: null, type: 'corner' },
-          ...(closed ? [{ anchor: { x: 400, y: 380 }, inHandle: null, outHandle: null, type: 'corner' as const }] : []),
+          ...(closed
+            ? [
+                { anchor: { x: 400, y: 380 }, inHandle: null, outHandle: null, type: 'corner' as const },
+                { anchor: { x: 300, y: 380 }, inHandle: null, outHandle: null, type: 'corner' as const },
+              ]
+            : []),
         ],
       },
       {
@@ -803,7 +861,7 @@ describe('Canvas spline context menu', () => {
     await act(() => {
       harness.engine!.tools.setTool('spline');
       if (selectPath) {
-        expect(harness.engine!.layers.vectorEdit.targetContextMenu({ x: 350, y: 300 })).toBe(true);
+        expect(harness.engine!.layers.vectorEdit.targetContextMenu({ x: 350, y: 300 })).toEqual({ pointIndex: null });
       }
     });
     const owner = host!.querySelector<HTMLDivElement>('[data-canvas-context-menu-owner]')!;
@@ -811,6 +869,43 @@ describe('Canvas spline context menu', () => {
     owner.focus();
     return { engine: harness.engine!, owner };
   };
+
+  it('shows Delete point on nodes and Delete Path on the curve', async () => {
+    const { engine, owner } = await renderSpline(true, true);
+    const openAt = (x: number, y: number) => {
+      const bounds = owner.getBoundingClientRect();
+      return act(() =>
+        owner.dispatchEvent(
+          new MouseEvent('contextmenu', {
+            bubbles: true,
+            cancelable: true,
+            button: 2,
+            clientX: bounds.left + x,
+            clientY: bounds.top + y,
+          })
+        )
+      );
+    };
+    const deletePoint = page.getByRole('menuitem', { name: 'Delete point', exact: true });
+    const deletePath = page.getByRole('menuitem', { name: 'Delete Path', exact: true });
+    await openAt(300, 300);
+    await expect.element(deletePoint).toBeVisible();
+    await expect.element(deletePath).not.toBeInTheDocument();
+    await act(() => deletePoint.click());
+
+    const path = () => engine.interaction.get('vectorEditSession')?.paths.find(({ id }) => id === 'selected-path');
+    expect(path()?.points.map(({ anchor }) => anchor)).toEqual([
+      { x: 400, y: 300 },
+      { x: 400, y: 380 },
+      { x: 300, y: 380 },
+    ]);
+    await openAt(400, 300);
+    await expect.element(deletePoint).toHaveAttribute('data-disabled');
+    await act(() => userEvent.keyboard('{Escape}'));
+    await openAt(400, 340);
+    await expect.element(deletePath).toBeVisible();
+    await expect.element(deletePoint).not.toBeInTheDocument();
+  });
 
   it('creates a Canvas selection from the closed path menu', async () => {
     const { engine } = await renderSpline(true, true);

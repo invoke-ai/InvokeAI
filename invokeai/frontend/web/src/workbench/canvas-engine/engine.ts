@@ -3088,9 +3088,11 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
             input.name || vectorRuntime.nextLayerName(getDocumentIndex(document).nodes.map((entry) => entry.node.name)),
         });
       },
+      resetPointHandles: vectorRuntime.editor.resetPointHandles,
       setPointTaperMarked: vectorRuntime.editor.setPointTaperMarked,
       setPointType: (type) => vectorRuntime.editor.setPointType(type),
       targetContextMenu: (point) => vectorRuntime.editor.targetContextMenu(point),
+      deletePoint: vectorRuntime.editor.deletePoint,
       deletePath: () => vectorRuntime.editor.deletePath(),
       nudge: (dx, dy) => vectorRuntime.editor.nudge(dx, dy),
       smooth: (selectedOnly) => vectorRuntime.editor.smooth(selectedOnly),

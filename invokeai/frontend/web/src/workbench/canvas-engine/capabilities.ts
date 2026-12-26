@@ -682,9 +682,11 @@ export interface CanvasVectorEditCapability {
   transformPath(): void;
   extractPath(): void;
   createSelectionFromPath(): void;
-  targetContextMenu(screenPoint: Vec2): boolean;
+  targetContextMenu(screenPoint: Vec2): { pointIndex: number | null } | null;
+  deletePoint(pointIndex: number): void;
   deletePath(): void;
   nudge(dx: number, dy: number): void;
+  resetPointHandles(): void;
   setPointTaperMarked(marked: boolean): void;
   setPointType(type: 'corner' | 'smooth' | 'symmetric'): void;
   smooth(selectedOnly: boolean): void;

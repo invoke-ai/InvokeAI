@@ -423,12 +423,17 @@ export const createVectorShapeTool = (): VectorShapeTool => {
           };
           current.input = input;
         } else {
-          ctx.viewport.panBy({
+          const delta = {
             x: rawInput.screenPoint.x - current.input.screenPoint.x,
             y: rawInput.screenPoint.y - current.input.screenPoint.y,
-          });
+          };
+          // Pan notifies viewport listeners synchronously, including the tool's hover refresh.
+          current.input = rawInput;
+          if (delta.x !== 0 || delta.y !== 0) {
+            ctx.viewport.panBy(delta);
+            ctx.invalidate({ view: true, overlay: true });
+          }
           current.input = { ...rawInput, documentPoint: ctx.viewport.screenToDocument(rawInput.screenPoint) };
-          ctx.invalidate({ view: true, overlay: true });
         }
       } else {
         current.input = snapInput(rawInput, current);

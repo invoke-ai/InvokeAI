@@ -208,7 +208,7 @@ const VectorTraceSettings = ({
   const onTrace = useCallback(() => {
     void trace();
   }, [trace]);
-  const disabled = !layer.isEnabled || layer.isLocked || layer.isHidden === true;
+  const disabled = !layer.isEnabled || layer.isLocked;
   return (
     <Stack borderTopWidth="1px" borderColor="border.subtle" gap="2" mt="2" pt="3">
       <Text color="fg.muted" fontWeight="600">

@@ -281,7 +281,10 @@ export const CanvasWidgetView = ({ runtime, instance }: WidgetViewProps) => {
       const x = keyboard ? bounds.left + bounds.width / 2 : clientX;
       const y = keyboard ? bounds.top + bounds.height / 2 : clientY;
       // Keyboard invocation acts on the current path; only a pointer invocation retargets by geometry.
-      if (keyboard || engine?.layers.vectorEdit.targetContextMenu({ x: x - bounds.left, y: y - bounds.top })) {
+      const hit = keyboard
+        ? null
+        : engine?.layers.vectorEdit.targetContextMenu({ x: x - bounds.left, y: y - bounds.top });
+      if (keyboard || hit) {
         const edit = engine?.interaction.get('vectorEditSession');
         if (edit?.activePathId) {
           const focused = surface.ownerDocument.activeElement;
@@ -289,8 +292,11 @@ export const CanvasWidgetView = ({ runtime, instance }: WidgetViewProps) => {
             vectorMenuReturnFocus.current = focused;
           }
           setContextMenuTarget(null);
-          setVectorMenuTarget({ x, y, layerId: edit.layerId, pathId: edit.activePathId });
-          return;
+          const path = edit.paths.find(({ id }) => id === edit.activePathId);
+          if (path) {
+            setVectorMenuTarget({ x, y, layerId: edit.layerId, path, pointIndex: hit?.pointIndex ?? null });
+            return;
+          }
         }
       }
       setContextMenuTarget(

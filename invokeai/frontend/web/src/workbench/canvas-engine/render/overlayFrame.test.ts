@@ -4,6 +4,7 @@ import type { FloatingSelection } from '@workbench/canvas-engine/selection/float
 import type { Mat2d, ToolId } from '@workbench/canvas-engine/types';
 
 import { stacksFrom } from '@workbench/canvas-engine/document-model/documentFixtures.testStub';
+import { createVectorLayer } from '@workbench/canvas-engine/document/vectorLayerFactories';
 import { createEngineStores } from '@workbench/canvas-engine/engineStores';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -136,6 +137,38 @@ describe('the transform frame', () => {
     } as unknown as FloatingSelection;
     expect(describeOverlay().transformFrame).toMatchObject({ corners: expect.any(Array) });
   });
+});
+
+it('lets the vector eye hide only guides and restores the preview when the layer is re-enabled', () => {
+  const vector = createVectorLayer({ id: 'spline', name: 'Spline' });
+  harness.deps = { ...harness.deps, getVectorStrokePreviewLayerId: () => vector.id };
+  const frame = (overrides: { isEnabled?: boolean; isHidden?: boolean }) =>
+    describeOverlay(
+      documentOf([], {
+        selectedLayerId: vector.id,
+        stacks: stacksFrom([{ ...vector, ...overrides }]),
+      })
+    );
+
+  const visible = frame({});
+  expect(visible.vectorGuides).toHaveLength(1);
+  expect(visible.vectorStrokePreview?.layer.id).toBe(vector.id);
+
+  const guidesHidden = frame({ isHidden: true });
+  expect(guidesHidden.vectorGuides).toEqual([]);
+  expect(guidesHidden.vectorStrokePreview?.layer.id).toBe(vector.id);
+
+  const disabled = frame({ isHidden: true, isEnabled: false });
+  expect(disabled.vectorGuides).toEqual([]);
+  expect(disabled.vectorStrokePreview).toBeUndefined();
+
+  const reEnabled = frame({ isHidden: true, isEnabled: true });
+  expect(reEnabled.vectorGuides).toEqual([]);
+  expect(reEnabled.vectorStrokePreview?.layer.id).toBe(vector.id);
+
+  const disabledWithGuides = frame({ isEnabled: false });
+  expect(disabledWithGuides.vectorGuides).toEqual([]);
+  expect(disabledWithGuides.vectorStrokePreview).toBeUndefined();
 });
 
 describe('the marching ants', () => {

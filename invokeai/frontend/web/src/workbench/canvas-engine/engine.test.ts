@@ -10080,7 +10080,7 @@ it('selects the first vector path immediately after engine creation', () => {
   try {
     engine.tools.setTool('spline');
     expect(engine.interaction.get('activeTool')).toBe('spline');
-    expect(engine.layers.vectorEdit.targetContextMenu({ x: 50, y: 0 })).toBe(true);
+    expect(engine.layers.vectorEdit.targetContextMenu({ x: 50, y: 0 })).toEqual({ pointIndex: null });
     expect(engine.interaction.get('vectorEditSession')?.activePathId).toBe('p');
   } finally {
     engine.lifecycle.dispose();

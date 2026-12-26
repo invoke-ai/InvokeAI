@@ -65,7 +65,7 @@ Choose **Spline Edit** (**S**) from the Canvas toolbar and click a path or one o
 
 * **Drag a point** to move the selected points. **Drag a curve** to move its path or the group of fully selected paths. Drag a handle to reshape a curve. **Shift**-click a curve to insert a point along it.
 * **Extrude path** extends an open path from its selected endpoint. Press **E**, move the new point with the pointer, and click to place it. **Escape** cancels placement. You can reassign Extrude in **Settings → Hotkeys**. If it shares a key with Eraser, Extrude takes that key while it is available.
-* **Snap to grid** aligns the active point during a drag or Extrude placement. For a group drag, the last selected point snaps and the rest of the group follows by the same amount. Hold **Ctrl** to temporarily invert **Snap to grid**, or **Shift** to snap to whole pixels even when grid snapping is off. **Ctrl** takes precedence if both are held. Handles and arrow-key nudges move freely.
+* **Snap to grid** aligns the active point during a drag or Extrude placement. For a group drag, the last selected point snaps and the rest of the group follows by the same amount. Hold **Ctrl** to temporarily invert **Snap to grid**, or **Shift** to snap to whole pixels even when grid snapping is off. **Ctrl** takes precedence if both are held. Hold **Ctrl** while dragging a Bézier handle to snap it to the canvas grid. Arrow-key nudges keep their usual step.
 * **Ctrl+C** copies the active path or fully selected paths to the Canvas clipboard. **Ctrl+V** pastes them into the active vector layer at the same positions on the canvas. You can switch to another vector layer before pasting. The copies are selected immediately for dragging or nudging with the arrow keys. Use **Cmd+C** and **Cmd+V** on macOS.
 
 In the tool's Properties, **Corner**, **Smooth** and **Symmetric** apply to the selected control points:
@@ -78,9 +78,11 @@ In the tool's Properties, **Corner**, **Smooth** and **Symmetric** apply to the 
 
 Right-click a path, or select it and press **Shift+F10** with the canvas focused, to open the path menu. **Transform Path** opens a frame around the active path or around all fully selected paths if you have selected several. Use the shared frame to move, rotate, or scale the group with the paths still separate. Each completed gesture is one undo step.
 
+Right-click a node for **Delete point** or a curve between nodes for **Delete Path**. **Delete point** is available when at least two nodes will remain on an open path or three on a closed path.
+
 To render the entire vector layer, choose **Trace/Fill** in the vector layer's Properties. **Fill** and **Stroke** determine whether this renders filled regions, traced lines, or both. **Stroke opacity** applies to the whole traced stroke, including where paths overlap, and leaves the fill unchanged. **Trace Path** always traces the individual path; **Fill Path** fills the individual closed path.
 
-Use the eye button in the **Stroke** row to preview the traced stroke and taper while editing. The preview is visible only while editing the selected layer's Properties and does not create a raster layer.
+Use the eye button in the **Stroke** row to preview the traced stroke and taper while editing. The preview is visible only while editing the selected layer's Properties and does not create a raster layer. In the Layers panel, the vector layer eye controls the guides, and the blue dot disables both the guides and the stroke preview.
 
 Right-click a closed path in **Spline Edit** to use its interior in either of these ways:
 
@@ -93,7 +95,7 @@ Both individual path operations and whole-layer rendering use the fill color, st
 
 Rendering creates a raster layer for generation and export while keeping the original vector paths editable.
 
-**Taper** controls where the stroke narrows. **Off** disables narrowing, **Ends** tapers the endpoints of open paths, and **Marked** tapers only marked points, including interior points. In **Spline Edit**, select points and use **Taper** in **Points** to toggle their marks. A dot in the center of a point marker shows a manual mark.
+**Taper** controls where the stroke narrows. **Off** disables narrowing, **Ends** tapers the endpoints of open paths, and **Marked** tapers only marked points, including interior points. In **Spline Edit**, select points and use **Taper** in **Points** to toggle their marks. A dot in the center of a point marker shows a manual mark. Use **Reset handles** in **Points** to collapse both Bézier handles of the selected points without moving the anchors.
 
 With **Taper length**, choose **%** to measure along the curve, or **×** to measure in multiples of the stroke width. In **Ends** mode, the percentage is based on the full path length, and each taper reaches at most halfway along the path. In **Marked** mode, the percentage is based on the distance along the curve between neighboring marks or from a mark to an unmarked end. Between two marks, each taper reaches at most halfway. **Min width** sets the narrowest width as a percentage of **Stroke width**.
 

@@ -77,6 +77,7 @@ export const SplineSettings = ({ engine }: ToolFormProps) => {
       const point = paths.find(({ id }) => id === pathId)?.points[pointIndex];
       return point ? [point] : [];
     }) ?? [];
+  const hasHandles = selectedNodes.some((point) => point.inHandle || point.outHandle);
   const allMarked = selectedNodes.length > 0 && selectedNodes.every((point) => point.taperMarked);
   const toggleTaper = useCallback(() => api.setPointTaperMarked(!allMarked), [api, allMarked]);
   const pointTypes = new Set(
@@ -114,7 +115,12 @@ export const SplineSettings = ({ engine }: ToolFormProps) => {
           </Button>
         </Tooltip>
       </Stack>
-      <SplineActionRow label={label('pointsTitle')}>
+      <SplineActionRow columns={3} label={label('pointsTitle')}>
+        <Tooltip content={label('resetHandlesHint')}>
+          <Button colorPalette="gray" disabled={!hasHandles} size="sm" variant="ghost" onClick={api.resetPointHandles}>
+            {label('resetHandles')}
+          </Button>
+        </Tooltip>
         <Tooltip content={label('splitHint')}>
           <Button colorPalette="gray" disabled={!editing?.canSplit} size="sm" variant="ghost" onClick={api.split}>
             {label('split')}

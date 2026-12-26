@@ -59,13 +59,7 @@ export const traceVectorLayer = async (o: Options): Promise<VectorTraceResult> =
     return { status: 'gesture-active' };
   }
   const leaf = lookupDocumentLeaf(o.document, o.layerId);
-  if (
-    !leaf ||
-    leaf.layer.type !== 'vector' ||
-    !leaf.contributionEnabled ||
-    leaf.documentHidden ||
-    leaf.effectiveLocked
-  ) {
+  if (!leaf || leaf.layer.type !== 'vector' || !leaf.contributionEnabled || leaf.effectiveLocked) {
     return { status: 'not-ready' };
   }
   const layer = leaf.layer;

@@ -58,6 +58,37 @@ describe('vector Shapes draft safety', () => {
     expect(h.commit).toHaveBeenCalledTimes(2);
     expect(h.tool.hasSession()).toBe(false);
   });
+  it('pans a polygon draft once per movement even when the viewport refreshes hover synchronously', () => {
+    const { ctx, stores, tool } = harness();
+    stores.shapeOptions.set({ ...stores.shapeOptions.get(), kind: 'polygon' });
+    tool.onPointerDown!(ctx, pointer(20, 20));
+    tool.onPointerUp!(ctx, { ...pointer(20, 20), buttons: 0 });
+
+    const screenPoint = { x: 32, y: 13 };
+    const move = () => {
+      const input = {
+        ...pointer(screenPoint.x, screenPoint.y),
+        buttons: 0,
+        documentPoint: ctx.viewport.screenToDocument(screenPoint),
+      };
+      tool.onPointerMove!(ctx, input, [input]);
+    };
+    let notifications = 0;
+    ctx.viewport.subscribe(() => {
+      expect(++notifications).toBe(1);
+      move();
+    });
+
+    expect(tool.onModifierKey!(ctx, 'Space', true)).toBe(true);
+    expect(ctx.viewport.getState().pan).toEqual({ x: 0, y: 0 });
+    move();
+    expect(ctx.viewport.getState().pan).toEqual({ x: 12, y: -7 });
+    move();
+    tool.onModifierKey!(ctx, 'Space', false);
+    expect(notifications).toBe(1);
+    expect(stores.vectorShapePreview.get()?.points[0]?.anchor).toEqual({ x: 20, y: 20 });
+  });
+
   it('continues a polyline between presses until Enter and drops canceled geometry without commits', () => {
     const h = harness();
     h.stores.shapeOptions.set({ ...h.stores.shapeOptions.get(), kind: 'polygon' });

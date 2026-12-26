@@ -142,6 +142,60 @@ describe('permanent vector editing', () => {
     expect(h.state().selectedPoints).toEqual([{ pathId: 'p', pointIndex: 0 }]);
     expect(h.edits).toHaveLength(0);
   });
+  it('snaps the dragged Bézier handle in document space only while Ctrl is held', () => {
+    const h = harness();
+    const layer = h.document().stacks.vector![0]!;
+    if (layer.type !== 'vector') {
+      throw new Error('Expected vector');
+    }
+    h.apply({
+      type: 'updateCanvasLayer',
+      id: layer.id,
+      patch: { transform: { ...layer.transform, x: 11, y: 9, scaleX: 2, scaleY: 3 } },
+    });
+    h.ctx.stores.bboxGrid.set(8);
+    h.select([{ pathId: 'p', pointIndex: 0 }]);
+    const point = () => h.state().paths[0]!.points[0]!;
+    const move = pointer(55, 27);
+    const ctrlMove = { ...move, modifiers: { ...move.modifiers, ctrl: true } };
+
+    h.controller.onPointerDown(h.ctx, pointer(39, 9));
+    h.controller.onPointerMove(h.ctx, move);
+    expect(point().outHandle).toEqual({ x: 22, y: 6 });
+    h.controller.onPointerMove(h.ctx, ctrlMove);
+    expect(point().outHandle).toEqual({ x: 22.5, y: 5 });
+
+    h.ctx.stores.snapToGrid.set(true);
+    h.controller.onPointerMove(h.ctx, move);
+    expect(point().outHandle).toEqual({ x: 22, y: 6 });
+    h.controller.onPointerMove(h.ctx, ctrlMove);
+    h.controller.onPointerUp(h.ctx, { ...ctrlMove, buttons: 0 });
+    expect(point()).toMatchObject({ anchor: { x: 0, y: 0 }, outHandle: { x: 22.5, y: 5 } });
+    expect(h.edits).toHaveLength(1);
+  });
+
+  it('pulls Smooth handles independently and keeps the existing opposite length', () => {
+    const h = harness();
+    h.select([{ pathId: 'p', pointIndex: 1 }]);
+    h.controller.setPointType('smooth');
+    const point = () => h.state().paths[0]!.points[1]!;
+    const drag = (from: PointerInput, to: PointerInput) => {
+      h.controller.onPointerDown(h.ctx, from);
+      h.controller.onPointerMove(h.ctx, to);
+      h.controller.onPointerUp(h.ctx, { ...to, buttons: 0 });
+    };
+
+    drag(pointer(100, 28), pointer(100, 45));
+    expect(point()).toMatchObject({ type: 'smooth', inHandle: null, outHandle: { x: 100, y: 45 } });
+    drag(pointer(100, -28), pointer(100, -15));
+    expect(point()).toMatchObject({ inHandle: { x: 100, y: -15 }, outHandle: { x: 100, y: 45 } });
+    drag(pointer(100, 45), pointer(130, 0));
+    expect(point()).toMatchObject({ inHandle: { x: 85, y: 0 }, outHandle: { x: 130, y: 0 } });
+
+    h.controller.setPointType('symmetric');
+    expect(point()).toMatchObject({ inHandle: { x: 70, y: 0 }, outHandle: { x: 130, y: 0 } });
+  });
+
   it('snaps the last selected node in document space and offsets the whole selection together', () => {
     const h = harness();
     const { ctx } = h;
@@ -170,7 +224,7 @@ describe('permanent vector editing', () => {
     };
     h.controller.onPointerDown(ctx, { ...down, modifiers: { ...down.modifiers, ctrl: true } });
     h.controller.onPointerMove(ctx, { ...move, modifiers: { ...move.modifiers, alt: true } });
-    expectActiveAt(217.25, 18.25);
+    expectActiveAt(224, 16);
     h.controller.onPointerMove(ctx, { ...move, modifiers: { ...move.modifiers, ctrl: true, shift: true } });
     expectActiveAt(217.25, 18.25);
     const pixelMove = { ...move, modifiers: { ...move.modifiers, shift: true } };
@@ -238,7 +292,7 @@ describe('permanent vector editing', () => {
       type: 'replaceCanvasDocument',
       document: documentFrom([{ ...source, paths: [withHandle] }, target], 'v'),
     });
-    expect(h.controller.targetContextMenu({ x: 50, y: 7.5 })).toBe(true);
+    expect(h.controller.targetContextMenu({ x: 50, y: 7.5 })).toEqual({ pointIndex: null });
     expect(h.controller.copySelectedPaths()).toBe(true);
     expect(h.edits).toHaveLength(0);
     h.apply({ type: 'setCanvasSelectedLayer', id: target.id });
@@ -291,7 +345,7 @@ describe('permanent vector editing', () => {
   it('starts neutral, nudges a selected path through history, then clears activation on Escape', () => {
     const h = harness();
     expect(h.state().activePathId).toBeNull();
-    expect(h.controller.targetContextMenu({ x: 50, y: 0 })).toBe(true);
+    expect(h.controller.targetContextMenu({ x: 50, y: 0 })).toEqual({ pointIndex: null });
     h.controller.nudge(10, 0);
     expect(h.state().paths[0]!.points[0]!.anchor.x).toBe(10);
     expect(h.edits).toHaveLength(1);

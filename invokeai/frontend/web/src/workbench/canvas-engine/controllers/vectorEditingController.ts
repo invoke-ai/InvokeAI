@@ -83,8 +83,8 @@ type Drag = {
 const sameRef = (a: VectorPointRef, b: VectorPointRef): boolean =>
   a.pathId === b.pathId && a.pointIndex === b.pointIndex;
 const distance = (a: Vec2, b: Vec2): number => Math.hypot(a.x - b.x, a.y - b.y);
-const splinePositionGrid = (ctx: ToolContext, { alt, ctrl, shift }: PointerInput['modifiers']): number =>
-  alt ? 0 : ctrl ? (ctx.stores.snapToGrid.get() ? 0 : ctx.stores.bboxGrid.get()) : shift ? 1 : positionGrid(ctx, false);
+const splinePositionGrid = (ctx: ToolContext, { ctrl, shift }: PointerInput['modifiers']): number =>
+  ctrl ? (ctx.stores.snapToGrid.get() ? 0 : ctx.stores.bboxGrid.get()) : shift ? 1 : positionGrid(ctx, false);
 // Hit radii are CSS viewport pixels: project geometry through screenMatrix() before comparing.
 const ANCHOR_HIT_RADIUS_PX = 12;
 const HANDLE_HIT_RADIUS_PX = 12;
@@ -429,6 +429,26 @@ export class VectorEditingController implements Tool {
         if (point.outHandle) {
           point.outHandle = { x: point.outHandle.x + x, y: point.outHandle.y + y };
         }
+      }),
+    });
+    this.record();
+  };
+  resetPointHandles = (): void => {
+    if (!this.actionReady()) {
+      return;
+    }
+    const state = this.options.session.get()!;
+    const refs = state.selectedPoints.filter(({ pathId, pointIndex }) => {
+      const point = state.paths.find(({ id }) => id === pathId)?.points[pointIndex];
+      return point?.inHandle || point?.outHandle;
+    });
+    if (refs.length === 0) {
+      return;
+    }
+    this.publish({
+      paths: this.mapPoints(state.paths, refs, (point) => {
+        point.inHandle = null;
+        point.outHandle = null;
       }),
     });
     this.record();
@@ -806,9 +826,9 @@ export class VectorEditingController implements Tool {
     const matrix = this.screenMatrix();
     return this.hits.find(path, matrix, input.screenPoint, this.options.viewport.getZoom() * getScale(this.matrix()));
   }
-  targetContextMenu = (screenPoint: Vec2): boolean => {
+  targetContextMenu = (screenPoint: Vec2): { pointIndex: number | null } | null => {
     if (!this.actionReady()) {
-      return false;
+      return null;
     }
     const state = this.options.session.get()!;
     const matrix = this.screenMatrix();
@@ -835,7 +855,7 @@ export class VectorEditingController implements Tool {
     const ref = anchorHit as VectorPointRef | null;
     const pathId = ref?.pathId ?? pathHit;
     if (!pathId) {
-      return false;
+      return null;
     }
     if (state.pathTransform && !this.transformOrigins?.has(pathId)) {
       this.transformOrigins = null;
@@ -848,7 +868,22 @@ export class VectorEditingController implements Tool {
       (ref ? state.selectedPoints.some((selected) => sameRef(selected, ref)) : pathId === state.activePathId);
     const selectedPoints = keepsSelection ? state.selectedPoints : ref ? [ref] : [];
     this.publish({ activePathId: pathId, selectedPoints });
-    return true;
+    return { pointIndex: ref?.pointIndex ?? null };
+  };
+  deletePoint = (pointIndex: number): void => {
+    if (!this.actionReady()) {
+      return;
+    }
+    const state = this.options.session.get()!;
+    const path = state.paths.find(({ id }) => id === state.activePathId);
+    if (!path?.points[pointIndex] || path.points.length <= (path.isClosed ? 3 : 2)) {
+      return;
+    }
+    this.publish({
+      paths: deleteVectorPathPoints(state.paths, [{ pathId: path.id, pointIndex }]).paths,
+      selectedPoints: [],
+    });
+    this.record();
   };
   deletePath = (): void => {
     if (!this.actionReady()) {
@@ -1158,8 +1193,11 @@ export class VectorEditingController implements Tool {
       const target = drag.handleOrigin
         ? { x: drag.handleOrigin.x + local.x - drag.start.x, y: drag.handleOrigin.y + local.y - drag.start.y }
         : local;
+      const snappedTarget = input.modifiers.ctrl
+        ? applyToPoint(inverse, snapPointToGrid(applyToPoint(matrix, target), ctx.stores.bboxGrid.get()))
+        : target;
       this.publish({
-        paths: this.mapPoints(drag.before.paths, [ref], (copy) => setBezierPointHandle(copy, handle, target)),
+        paths: this.mapPoints(drag.before.paths, [ref], (copy) => setBezierPointHandle(copy, handle, snappedTarget)),
       });
     }
   };
