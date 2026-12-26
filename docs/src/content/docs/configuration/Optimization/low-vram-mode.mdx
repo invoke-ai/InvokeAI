@@ -340,9 +340,10 @@ on.
 
 - **What it runs**: a few short text-to-image generations of the model at three sizes, up to the largest your GPU can
   decode in one piece with the VAE fully loaded in the memory free on it when the calibration is planned, in each VAE
-  precision the model can decode in. Before each measured operation, Invoke moves the other models off the GPU, so the
-  measured model is fully loaded. Each size runs once to warm up and twice more. The generations go through the normal
-  queue, so they wait behind queued work and appear there like any other generation. Their images are intermediates:
+  precision the model can decode in. FLUX.2 models that decode in strips stop at 2048 px. Before each measured operation, Invoke moves the
+  other models off the GPU, so the measured model is fully loaded. Each size runs once to warm up and twice more. The
+  generations go through the normal queue, so they wait behind queued work and appear there like any other generation.
+  Their images are intermediates:
   they never appear in the gallery or on a board, and Clear Intermediates removes them once the calibration has
   finished.
 - **Who and where**: administrators only. It needs exactly one GPU set as the generation device; with several, it is not
@@ -358,9 +359,18 @@ on.
   built-in values carry. Measurements that a fragmented GPU memory pool inflated, or taken while the VAE was only partly
   on the GPU, are left out, and the Model Manager shows those sizes as not counted. Larger decodes use whichever of the
   measured and the built-in estimate is larger. A tiled decode uses the measurements for each tile where they
-  need more than the built-in values, and keeps the built-in values for what tiling adds. Other models that decode the same way (for example, SD1.5 and SDXL
-  models when you calibrate an SDXL model) use the measurements too. Because the estimate decides when a large decode is
-  split into tiles up front, a calibration can change which large images are decoded in tiles.
+  need more than the built-in values, and keeps the built-in values for what tiling adds. A model whose untiled decode
+  runs in [strips](#tiled-vae-decode-and-encode) (FLUX.2 on NVIDIA and AMD GPUs, unless its VAE's configuration names
+  other layers or wider blocks than the standard VAE's, which run the whole pass instead) is measured in strips, and
+  strip measurements do not change its tiled
+  decodes: those are priced on the whole-pass measurements, so an older calibration from before strips, or one that
+  another model sharing that line measured, can still raise the memory reserved per tile. Without any whole-pass
+  measurement, tiles use the built-in values. Other models that decode the same way (for example, SD1.5 and SDXL models when you
+  calibrate an SDXL model) use the measurements too. Because the estimate decides when a large decode is split into
+  tiles up front, a calibration can change which large images are decoded in tiles.
+  When a setting changes the dtype of a VAE's decode (for example `precision: float32`), measurements in the old
+  precision stay listed in the Model Manager as Not used, with the reason. They stop setting the model's status once
+  the precision it runs in now is measured; until then the model shows the Not used badge and a Recalibrate button.
 - **Where it applies**: on this kind of GPU only (identical cards share it), and only while the software that affects
   memory stays the same: the operating system, the PyTorch and GPU runtime versions, the memory-related environment
   variables and Invoke's memory settings. After such a change Invoke goes back to the built-in values until you
@@ -401,6 +411,13 @@ peaks at about 18.8GiB on an RTX 4090, a tiled one at 0.8GiB, and tiled memory g
 decoded tiles and two copies of the image are held at once, about 23 bytes per pixel in bf16, and the node's latents and
 post-processing come on top. A 24576x24576 FLUX.1 decode at a 512 px tile measured 13.4 GiB on an RX 9060 XT and 16.5 GiB
 on an RTX 4090, and Invoke reserves at least that. Tiling costs some speed on smaller images, and a tiled result is not pixel-identical to an untiled one.
+
+On NVIDIA and AMD GPUs, the FLUX.2 VAE runs in strips when tiling is off: the result matches an untiled pass, and at
+2048x2048 a decode needs about 3.6 GiB instead of 16.6 GiB (measured on an RTX 4090). FLUX.3, ERNIE-Image,
+MOSS-Image and Ideogram 4 with a standalone VAE use the same VAE. Where tiling is automatic (see the table below), it
+then only starts at very large images. On the CPU, Apple GPUs and Intel GPUs the VAE still runs whole, and so does a VAE whose configuration names other layers
+than the stock FLUX.2 VAE has (another activation, or attention blocks in its up or down blocks) or wider blocks than its
+(128, 256, 512, 512) channels.
 
 | Model | Automatic (`auto_tiled_decode`) | Always (`force_tiled_decode`) | Per node (**Tiled** field) | Retried tiled after out of memory |
 | --- | --- | --- | --- | --- |

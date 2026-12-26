@@ -330,7 +330,7 @@ entonces.
 
 - **Qué ejecuta**: unas pocas generaciones cortas de texto a imagen del modelo a tres tamaños, hasta el mayor que tu GPU puede
   decodificar de una sola pieza con el VAE cargado por completo en la memoria libre que tenga cuando se planifica la calibración, en cada
-  precisión de VAE en la que el modelo puede decodificar. Antes de cada operación medida, Invoke saca de la GPU los demás modelos, para que el
+  precisión de VAE en la que el modelo puede decodificar. Los modelos FLUX.2 que decodifican por franjas se detienen en 2048 px. Antes de cada operación medida, Invoke saca de la GPU los demás modelos, para que el
   modelo medido esté cargado por completo. Cada tamaño se ejecuta una vez para calentar y dos veces más. Las generaciones pasan por la
   cola normal, así que esperan detrás del trabajo en cola y aparecen ahí como cualquier otra generación. Sus imágenes son intermediates:
   nunca aparecen en la galería ni en un tablero, y Clear Intermediates las elimina una vez terminada la
@@ -348,9 +348,20 @@ entonces.
   llevan los valores integrados. Las mediciones infladas por un pool de memoria de GPU fragmentado, o tomadas mientras el VAE solo estaba parcialmente
   en la GPU, se excluyen, y el Model Manager muestra esos tamaños como no contabilizados. Las decodificaciones más grandes usan la mayor de las dos
   estimaciones, la medida o la integrada. Una decodificación con mosaicos usa las mediciones para cada mosaico cuando
-  necesitan más que los valores integrados, y mantiene los valores integrados para lo que añade la división en mosaicos. Otros modelos que decodifican de la misma forma (por ejemplo, los modelos SD1.5 y SDXL
+  necesitan más que los valores integrados, y mantiene los valores integrados para lo que añade la división en mosaicos. Un
+  modelo cuya decodificación sin mosaicos se ejecuta por [franjas](#tiled-vae-decode-and-encode) (FLUX.2 en GPU NVIDIA y
+  AMD, salvo que la configuración de su VAE nombre otras capas o bloques más anchos que los del VAE estándar, que ejecutan el paso completo) se mide por franjas, y las
+  mediciones por franjas no cambian sus decodificaciones con mosaicos: estas se valoran con las mediciones del paso
+  completo, así que una calibración anterior a las franjas, o una que midió otro modelo que comparte esa línea, aún puede
+  aumentar la memoria reservada por mosaico. Sin ninguna medición del paso completo, los mosaicos usan los valores
+  integrados. Otros modelos que
+  decodifican de la misma forma (por ejemplo, los modelos SD1.5 y SDXL
   cuando calibras un modelo SDXL) también usan las mediciones. Como la estimación decide cuándo una decodificación grande se
   divide en mosaicos de antemano, una calibración puede cambiar qué imágenes grandes se decodifican en mosaicos.
+  Cuando un ajuste cambia el dtype de la decodificación de un VAE (por ejemplo `precision: float32`), las mediciones en
+  la precisión anterior siguen listadas en el Model Manager como «Not used», con el motivo. Dejan de determinar el
+  estado del modelo cuando se mide la precisión en la que se ejecuta ahora; hasta entonces el modelo muestra la
+  insignia «Not used» y un botón «Recalibrate».
 - **Dónde se aplica**: solo en este tipo de GPU (las tarjetas idénticas la comparten), y solo mientras el software que afecta a la
   memoria siga igual: el sistema operativo, las versiones de PyTorch y del runtime de la GPU, las variables de entorno
   relacionadas con la memoria y los ajustes de memoria de Invoke. Después de un cambio así, Invoke vuelve a los valores integrados hasta que
@@ -391,6 +402,8 @@ alcanza un pico de unos 18.8GiB en una RTX 4090, y una con mosaicos 0.8GiB; adem
 se mantienen a la vez los mosaicos decodificados y dos copias de la imagen, unos 23 bytes por píxel en bf16, a lo que se suman los latentes del nodo y
 el posprocesamiento. Una decodificación de FLUX.1 de 24576x24576 con mosaicos de 512 px midió 13.4 GiB en una RX 9060 XT y 16.5 GiB
 en una RTX 4090, e Invoke reserva al menos esa cantidad. Los mosaicos cuestan algo de velocidad en las imágenes más pequeñas, y un resultado con mosaicos no es idéntico píxel a píxel a uno sin mosaicos.
+
+En las GPU de NVIDIA y AMD, el VAE de FLUX.2 se ejecuta por franjas cuando los mosaicos están desactivados: el resultado coincide con el de un paso sin mosaicos, y a 2048x2048 una decodificación necesita unos 3.6 GiB en lugar de 16.6 GiB (medido en una RTX 4090). FLUX.3, ERNIE-Image, MOSS-Image e Ideogram 4 con un VAE independiente usan el mismo VAE. Donde los mosaicos son automáticos (consulta la tabla de abajo), solo se activan entonces con imágenes muy grandes. En la CPU, en las GPU de Apple y en las GPU de Intel el VAE se sigue ejecutando completo, y también lo hace un VAE cuya configuración nombra otras capas que las del VAE estándar de FLUX.2 (otra activación, o bloques de atención en sus bloques de subida o de bajada) o tiene bloques más anchos que el VAE estándar, de (128, 256, 512, 512) canales.
 
 | Modelo | Automático (`auto_tiled_decode`) | Siempre (`force_tiled_decode`) | Por nodo (campo **Tiled**) | Se reintenta con mosaicos tras quedarse sin memoria |
 | --- | --- | --- | --- | --- |

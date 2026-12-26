@@ -33,10 +33,10 @@ Ministral 3B independiente unos 7.7 GB. Los tres pasos de una generación necesi
 - **La codificación del prompt** necesita el codificador.
 - **La eliminación de ruido** necesita el transformer. El codificador no tiene que caber junto a él: la caché de modelos
   lo saca de la VRAM cuando el transformer necesita el espacio.
-- **La decodificación** necesita el FLUX.2 VAE (unos cientos de MB) y, mucho más, memoria de trabajo para la decodificación:
-  unos 4.3 GB a 1024×1024 y 9.6 GB a 1536×1536 en Nvidia, más en AMD (unos 6.6 GB a
-  1024×1024). InvokeAI la reserva antes de la decodificación y saca el transformer de la VRAM si ambos
-  no caben juntos.
+- **La decodificación** necesita el FLUX.2 VAE (unos cientos de MB) y, además, memoria de trabajo. En las GPU de
+  Nvidia y AMD se ejecuta por franjas y necesita unos 1.1 GB a 1024×1024 y 2.1 GB a 1536×1536 en Nvidia, y
+  1.4 GB y 2.4 GB en AMD con Windows. En AMD con Linux, InvokeAI reserva 2.0 GB y 3.6 GB. La memoria se reserva
+  antes de la decodificación, y el transformer sale de la VRAM si ambos no caben juntos.
 
 En tarjetas más pequeñas, el [modo de poca VRAM](/configuration/optimization/low-vram-mode/) permite a InvokeAI transmitir por partes los modelos
 que no caben por completo en la VRAM.

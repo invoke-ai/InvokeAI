@@ -3,6 +3,7 @@
 import importlib
 import inspect
 import json
+import logging
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -11,22 +12,34 @@ import psutil
 import pytest
 import torch
 from diffusers import AutoencoderKL, AutoencoderKLFlux2
+from diffusers.configuration_utils import FrozenDict
+from safetensors.torch import save_file
 
 from invokeai.app.services.config import get_config
 from invokeai.app.services.invoker import Invoker
+from invokeai.app.services.model_records import ModelRecordServiceSQL
 from invokeai.app.services.model_records.missing_models import is_model_missing
+from invokeai.app.services.shared.database.database import Database
 from invokeai.app.services.working_memory_calibration.working_memory_calibration_default import _vae_dtypes
 from invokeai.app.services.working_memory_calibration.working_memory_calibration_plan import (
     DECODE_LINES,
     FLUX_PIPELINE_VAE_DTYPE,
     FORCE_TILED_BASES,
+    MAX_SIDE,
+    MAX_STRIPS_SIDE,
     VAE_WEIGHTS_ALLOWANCE_BYTES,
     VaeDtypes,
     build_plan,
     case_sides,
+    decode_estimator,
+    decode_lines_of,
     vae_source,
 )
 from invokeai.backend.model_manager.configs.base import ModelRole
+from invokeai.backend.model_manager.configs.default_settings import MainModelDefaultSettings
+from invokeai.backend.model_manager.configs.main import Main_GGUF_Flux2_Config
+from invokeai.backend.model_manager.configs.qwen3_encoder import Qwen3Encoder_Qwen3Encoder_Config
+from invokeai.backend.model_manager.configs.vae import VAE_Checkpoint_Flux2_Config, VAE_Diffusers_Flux2_Config
 from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCache
 from invokeai.backend.model_manager.load.model_loaders.flux import (
     Flux2DiffusersModel,
@@ -41,6 +54,7 @@ from invokeai.backend.model_manager.taxonomy import (
     FluxVariantType,
     MistralVariantType,
     ModelFormat,
+    ModelSourceType,
     ModelType,
     ModelVariantType,
     Qwen3VariantType,
@@ -48,10 +62,11 @@ from invokeai.backend.model_manager.taxonomy import (
 )
 from invokeai.backend.util import devices, vae_working_memory
 from invokeai.backend.util.devices import TorchDevice
+from invokeai.backend.util.vae_strips import layers_run_in_strips
 from invokeai.backend.util.vae_working_memory import dtype_name
 from invokeai.backend.working_memory import counters
 from invokeai.backend.working_memory.fingerprint import DeviceClass
-from invokeai.backend.working_memory.platform import Platform
+from invokeai.backend.working_memory.platform import Platform, platform_for
 from invokeai.backend.working_memory.probe import calibration_reservation
 from invokeai.backend.working_memory.spec import import_estimator_modules
 from tests.fixtures.working_memory_calibration import GPU, GPU_VAE_DTYPES, calibration_service
@@ -64,7 +79,7 @@ BYTES_PER_PIXEL = {"fp16": 1000, "bf16": 1000, "fp32": 2000}
 
 
 def _model(key: str, base: BaseModelType, type: ModelType = ModelType.Main, **fields) -> SimpleNamespace:
-    return SimpleNamespace(key=key, name=key.upper(), base=base, type=type, **fields)
+    return SimpleNamespace(key=key, name=key.upper(), base=base, type=type, **{"path": key, **fields})
 
 
 def _reservation(estimator: str, height: int, width: int, dtype: str) -> int:
@@ -96,18 +111,21 @@ def _plan(
     vae_dtypes=GPU_VAE_DTYPES,
     reservation=_reservation,
     capacity_bytes=None,
+    platform=CUDNN,
+    whole_pass=frozenset(),
 ):
     return build_plan(
         target,
         [target, *models],
         device_class=device_class if unavailable is None else None,
         unavailable=unavailable,
-        platform=CUDNN if unavailable is None else None,
+        platform=platform if unavailable is None else None,
         precision=precision,
         vae_dtypes=vae_dtypes,
         reservation=reservation,
         specs=import_estimator_modules(),
         capacity_bytes=capacity_bytes,
+        whole_pass=whole_pass,
     )
 
 
@@ -147,7 +165,7 @@ def test_an_sdxl_model_runs_three_sizes_per_vae_precision() -> None:
         (BaseModelType.StableDiffusion3, "bfloat16", "vae.sd3", ["decode_bf16"]),
         (BaseModelType.Flux, "auto", "vae.flux", ["decode_bf16"]),
         (BaseModelType.ZImage, "auto", "vae.flux", ["decode_bf16"]),
-        (BaseModelType.Flux2, "auto", "vae.flux2", ["decode_bf16"]),
+        (BaseModelType.Flux2, "auto", "vae.strips", ["decode_bf16"]),
         (BaseModelType.CogView4, "auto", "vae.cogview4", ["decode_bf16"]),
     ],
 )
@@ -162,8 +180,338 @@ def test_each_covered_base_plans_the_lines_its_decode_runs(base, precision, esti
     assert all(bool(case.settings) == (base == BaseModelType.StableDiffusion1) for case in plan.cases)
 
 
+@pytest.mark.parametrize(
+    "platform, estimator",
+    [
+        (Platform("cudnn", "native", "linux"), "vae.strips"),
+        (Platform("cudnn", "cudaMallocAsync", "windows"), "vae.strips"),
+        (Platform("miopen", "expandable", "windows"), "vae.strips"),
+        (Platform("mps", "native", "other"), "vae.flux2"),
+        (Platform("xpu", "native", "windows"), "vae.flux2"),
+    ],
+    ids=str,
+)
+def test_a_flux2_decode_is_planned_and_listed_on_the_estimator_it_prices_with_on_the_platform(
+    platform, estimator
+) -> None:
+    """The FLUX.2 decode node runs the VAE in strips, and prices them on `vae.strips`, on CUDA and ROCm only."""
+    vae = _model("vae", BaseModelType.Flux2, ModelType.VAE)
+    klein = _model("klein", BaseModelType.Flux2, format="diffusers")
+
+    plan = _plan(klein, [vae, QWEN3_4B, QWEN3_8B], platform=platform)
+    listed = decode_lines_of(klein, "auto", GPU_VAE_DTYPES, [klein, vae], platform, frozenset())
+
+    assert plan.supported and plan.estimators == [estimator]
+    assert {case.estimator for case in plan.cases} == {estimator}
+    assert all(case.id.startswith(f"{estimator}-decode-") for case in plan.cases)
+    assert listed == [(estimator, "decode_bf16")]
+
+
+def test_the_whole_pass_bounds_the_flux2_cases_where_strips_do_not_run() -> None:
+    """On MPS the decode runs whole: the budget of the whole pass's line bounds the cases, not `MAX_STRIPS_SIDE`."""
+    klein = _model("klein", BaseModelType.Flux2, format="diffusers")
+    vae = _model("vae", BaseModelType.Flux2, ModelType.VAE)
+    with patch.object(vae_working_memory, "sdpa_score_matrix_bytes", return_value=0):
+        on_mps = _plan(
+            klein,
+            [vae, QWEN3_4B, QWEN3_8B],
+            reservation=_shipped_untiled_decode,
+            platform=Platform("mps", "native", "other"),
+        )
+        on_cuda = _plan(klein, [vae, QWEN3_4B, QWEN3_8B], reservation=_shipped_untiled_decode)
+
+    assert [case.width for case in on_mps.cases] == [896, 1216, 1792]
+    assert [case.width for case in on_cuda.cases] == [1024, 1408, MAX_STRIPS_SIDE]
+
+
+def test_a_flux2_vae_of_layers_the_strips_do_not_run_plans_the_whole_pass_on_a_cudnn_gpu() -> None:
+    """The VAE decodes the whole pass whatever the device: its cases measure `vae.flux2`, are capped at `MAX_SIDE` and
+    sized by the whole pass's estimate, where a stock VAE's are `vae.strips`, capped at `MAX_STRIPS_SIDE`."""
+    klein = _model("klein", BaseModelType.Flux2, format="diffusers")
+    stock = _model("stock", BaseModelType.Flux2, ModelType.VAE)
+    gelu = _model("gelu", BaseModelType.Flux2, ModelType.VAE)
+    models = [klein, stock, gelu, QWEN3_4B, QWEN3_8B]
+
+    def sides(vae, bytes_per_pixel: dict[str, int]) -> list[int]:
+        def reservation(estimator: str, height: int, width: int, dtype: str) -> int:
+            return bytes_per_pixel[estimator] * height * width
+
+        plan = _plan(vae, models, reservation=reservation, whole_pass=frozenset({"gelu"}))
+        assert {case.estimator for case in plan.cases} == set(plan.estimators)
+        return sorted({case.width for case in plan.cases})
+
+    cheap = {"vae.flux2": 100, "vae.strips": 100}
+    assert max(sides(stock, cheap)) == MAX_STRIPS_SIDE
+    assert max(sides(gelu, cheap)) == MAX_SIDE
+    assert _plan(stock, models, whole_pass=frozenset({"gelu"})).estimators == ["vae.strips"]
+    assert _plan(gelu, models, whole_pass=frozenset({"gelu"})).estimators == ["vae.flux2"]
+
+    # The whole pass takes 40 times the strips' memory: the budget, not a cap, ends the GELU VAE's sizes, at the largest
+    # one the whole pass's estimate fits; the strips' estimate would allow the cap.
+    expensive = {"vae.flux2": 4000, "vae.strips": 100}
+    gelu_sides, stock_sides = sides(gelu, expensive), sides(stock, expensive)
+    assert gelu_sides[-1] < MAX_STRIPS_SIDE == stock_sides[-1]
+
+
+def test_a_flux2_vae_of_other_layers_shares_no_strips_line_with_a_stock_one() -> None:
+    stock = _model("stock", BaseModelType.Flux2, ModelType.VAE)
+    gelu = _model("gelu", BaseModelType.Flux2, ModelType.VAE)
+    other_gelu = _model("other-gelu", BaseModelType.Flux2, ModelType.VAE)
+    klein = _model("klein", BaseModelType.Flux2, format="diffusers")
+    models = [klein, stock, gelu, other_gelu, QWEN3_4B, QWEN3_8B]
+    whole_pass = frozenset({"gelu", "other-gelu"})
+
+    shared = {
+        target.key: {model.key for model in _plan(target, models, whole_pass=whole_pass).shared_with}
+        for target in (stock, gelu)
+    }
+
+    assert shared["stock"] == {"klein"}
+    assert shared["gelu"] == {"other-gelu"}
+
+
+def test_a_flux2_pipeline_with_a_vae_of_other_layers_lists_the_whole_pass_line() -> None:
+    gelu_pipeline = _model("gelu-pipeline", BaseModelType.Flux2, format="diffusers")
+    klein = _model("klein", BaseModelType.Flux2, format="diffusers")
+    models = [gelu_pipeline, klein]
+
+    whole = frozenset({"gelu-pipeline"})
+    assert decode_lines_of(gelu_pipeline, "auto", GPU_VAE_DTYPES, models, CUDNN, whole) == [
+        ("vae.flux2", "decode_bf16")
+    ]
+    assert decode_lines_of(klein, "auto", GPU_VAE_DTYPES, models, CUDNN, whole) == [("vae.strips", "decode_bf16")]
+
+
+def test_the_models_that_share_a_decode_line_are_those_that_price_on_the_same_estimator() -> None:
+    """A Diffusers Ideogram 4 pipeline decodes with the vendored autoencoder, which runs the whole pass: on a GPU its
+    decode shares no line with FLUX.2's. Its single files decode with a standalone FLUX.2 VAE, in strips."""
+    pipeline = _model("pipeline", BaseModelType.Ideogram4, format="diffusers")
+    single_file = _model("single", BaseModelType.Ideogram4, format="checkpoint")
+    klein = _model("klein", BaseModelType.Flux2, format="diffusers")
+    models = [pipeline, single_file, klein]
+
+    assert decode_lines_of(pipeline, "auto", GPU_VAE_DTYPES, models, CUDNN, frozenset()) == [
+        ("vae.flux2", "decode_bf16")
+    ]
+    assert decode_lines_of(single_file, "auto", GPU_VAE_DTYPES, models, CUDNN, frozenset()) == [
+        ("vae.strips", "decode_bf16")
+    ]
+    assert decode_lines_of(klein, "auto", GPU_VAE_DTYPES, models, CUDNN, frozenset()) == [("vae.strips", "decode_bf16")]
+
+
+def test_a_flux2_plan_lists_an_ideogram_single_file_as_sharing_its_line_and_a_flux1_plan_does_not() -> None:
+    pipeline = _model("pipeline", BaseModelType.Ideogram4, format="diffusers")
+    single_file = _model("single", BaseModelType.Ideogram4, format="checkpoint")
+    flux2 = _plan(
+        _model("klein", BaseModelType.Flux2, format="diffusers"),
+        [_model("vae", BaseModelType.Flux2, ModelType.VAE), pipeline, single_file, QWEN3_4B, QWEN3_8B],
+    )
+    flux1 = _plan(
+        _model("flux", BaseModelType.Flux, format="checkpoint"),
+        [_model("ae", BaseModelType.Flux, ModelType.VAE), pipeline, single_file, *FLUX1_ENCODERS],
+    )
+
+    assert [model.key for model in flux2.shared_with if model.base == "ideogram-4"] == ["single"]
+    # On cuDNN the FLUX.1 estimator carries the whole pass's entry, which the pipeline's vendored decode prices with too.
+    assert [model.key for model in flux1.shared_with if model.base == "ideogram-4"] == ["pipeline"]
+
+
 FP32_VAES = VaeDtypes(standalone_flux="fp32", z_image_pipeline="bf16")
 """`precision: float32`: the standalone FLUX VAE loaders keep it; a Z-Image pipeline's own VAE still loads in bf16."""
+
+
+def _ideogram_pipeline(key: str, default_vae: str | None = None) -> SimpleNamespace:
+    return _model(
+        key,
+        BaseModelType.Ideogram4,
+        format="diffusers",
+        default_settings=SimpleNamespace(vae=default_vae, components=None),
+    )
+
+
+IDEOGRAM_VAES = [
+    _model("stock", BaseModelType.Flux2, ModelType.VAE),
+    _model("gelu", BaseModelType.Flux2, ModelType.VAE),
+    _model("sdxl-vae", BaseModelType.StableDiffusionXL, ModelType.VAE),
+]
+IDEOGRAM_WHOLE_PASS = frozenset({"gelu"})
+
+
+@pytest.mark.parametrize(
+    ("default_vae", "line"),
+    [
+        ("stock", "vae.strips"),
+        ("gelu", "vae.flux2"),
+        (None, "vae.flux2"),
+        ("", "vae.flux2"),
+        ("not-installed", "vae.flux2"),
+        ("sdxl-vae", "vae.flux2"),
+    ],
+    ids=["stock-vae", "gelu-vae", "no-default", "empty-default", "not-installed", "not-accepted"],
+)
+def test_a_diffusers_ideogram_pipeline_decodes_with_its_default_vae_where_it_has_one(
+    default_vae: str | None, line: str
+) -> None:
+    """Generate applies `default_settings.vae` to a Diffusers pipeline too, and the model loader node takes the picked
+    VAE over the bundled autoencoder: a stock one runs in strips on a GPU, one whose layers are not run in strips and
+    the bundled autoencoder run the whole pass."""
+    pipeline = _ideogram_pipeline("pipeline", default_vae)
+    models = [pipeline, *IDEOGRAM_VAES]
+
+    assert decode_lines_of(pipeline, "auto", GPU_VAE_DTYPES, models, CUDNN, IDEOGRAM_WHOLE_PASS) == [
+        (line, "decode_bf16")
+    ]
+
+
+def test_a_diffusers_ideogram_pipeline_with_a_default_vae_shares_the_line_of_the_models_that_decode_alike() -> None:
+    klein = _model("klein", BaseModelType.Flux2, format="diffusers")
+    gelu_klein = _model("gelu-klein", BaseModelType.Flux2, format="diffusers")
+    pipelines = [
+        _ideogram_pipeline("with-stock", "stock"),
+        _ideogram_pipeline("with-gelu", "gelu"),
+        _ideogram_pipeline("without"),
+    ]
+    models = [*pipelines, *IDEOGRAM_VAES]
+    whole_pass = IDEOGRAM_WHOLE_PASS | {"gelu-klein"}
+
+    def sharing_ideogram(target) -> set[str]:
+        plan = _plan(target, models, whole_pass=whole_pass)
+        return {model.key for model in plan.shared_with if model.base == "ideogram-4"}
+
+    assert sharing_ideogram(klein) == {"with-stock"}
+    assert sharing_ideogram(gelu_klein) == {"with-gelu", "without"}
+
+
+def test_a_diffusers_ideogram_pipeline_decodes_in_the_dtype_of_the_vae_that_decodes() -> None:
+    """A standalone FLUX.2 VAE keeps the configured dtype; the vendored autoencoder is loaded in bfloat16-safe one."""
+    models = [_ideogram_pipeline("with-stock", "stock"), _ideogram_pipeline("without"), *IDEOGRAM_VAES]
+
+    def dtypes(model) -> list[tuple[str, str]]:
+        return decode_lines_of(model, "auto", FP32_VAES, models, CUDNN, frozenset())
+
+    assert dtypes(models[0]) == [("vae.strips", "decode_fp32")]
+    assert dtypes(models[1]) == [("vae.flux2", "decode_bf16")]
+
+
+@pytest.mark.parametrize(
+    ("model", "vae_base", "target", "on_the_gpu"),
+    [
+        (
+            _ideogram_pipeline("model", "vae"),
+            BaseModelType.Flux2,
+            _model("klein", BaseModelType.Flux2, format="diffusers"),
+            "vae.strips",
+        ),
+        # Generate fills the slot of an Ideogram 4 GGUF with the first VAE it accepts.
+        (
+            _model("model", BaseModelType.Ideogram4, format="gguf_quantized"),
+            BaseModelType.Flux2,
+            _model("klein", BaseModelType.Flux2, format="diffusers"),
+            "vae.strips",
+        ),
+        # An SDXL model takes no case's VAE pick, so its default VAE decodes.
+        (
+            _model(
+                "model", BaseModelType.StableDiffusionXL, default_settings=SimpleNamespace(vae="vae", components=None)
+            ),
+            BaseModelType.StableDiffusionXL,
+            _model("sdxl", BaseModelType.StableDiffusionXL),
+            "vae.sd",
+        ),
+    ],
+    ids=["ideogram-pipeline-default-vae", "ideogram-gguf", "sdxl-default-vae"],
+)
+def test_a_model_whose_vae_runs_on_the_cpu_prices_with_no_gpu_line_and_shares_none(
+    model, vae_base, target, on_the_gpu: str
+) -> None:
+    """The decode nodes run a VAE on its compute device, so a `cpu_only` VAE decodes on the CPU for every model it
+    decodes: that decode is the whole pass, prices with no GPU line, and a GPU calibration moves none of it. On the GPU
+    the same VAE shares the target's line."""
+
+    def decode(cpu_only: bool) -> tuple[str, bool, bool]:
+        models = [model, _model("vae", vae_base, ModelType.VAE, cpu_only=cpu_only)]
+        estimator = decode_estimator(model, CUDNN, models, frozenset())
+        priced = bool(decode_lines_of(model, "auto", GPU_VAE_DTYPES, models, CUDNN, frozenset()))
+        shared = model.key in {shared.key for shared in _plan(target, models).shared_with}
+        return estimator, priced, shared
+
+    assert decode(cpu_only=False) == (on_the_gpu, True, True)
+    assert decode(cpu_only=True) == (DECODE_LINES[model.base].estimator, False, False)
+
+
+@pytest.mark.parametrize(
+    ("main", "vae_base", "encoders", "estimator"),
+    [
+        (
+            _model("main", BaseModelType.Flux2, format="gguf_quantized", variant=Flux2VariantType.Klein4B),
+            BaseModelType.Flux2,
+            [QWEN3_4B],
+            "vae.strips",
+        ),
+        (_model("main", BaseModelType.Flux, format="checkpoint"), BaseModelType.Flux, FLUX1_ENCODERS, "vae.flux"),
+        (_model("main", BaseModelType.ZImage, format="gguf_quantized"), BaseModelType.Flux, [QWEN3_4B], "vae.flux"),
+        (
+            _model("main", BaseModelType.StableDiffusion3, format="gguf_quantized"),
+            BaseModelType.StableDiffusion3,
+            SD3_ENCODERS,
+            "vae.sd3",
+        ),
+    ],
+    ids=["flux2", "flux1", "z-image", "sd3"],
+)
+@pytest.mark.parametrize("default", ["a-cpu-vae", None], ids=["cpu-default-vae", "cpu-fill"])
+def test_a_model_whose_generations_decode_on_a_cpu_vae_is_calibrated_through_a_gpu_vae_whose_line_it_does_not_use(
+    main, vae_base, encoders, estimator: str, default: str | None
+) -> None:
+    """A case picks a GPU VAE in place of the CPU one that Generate decodes the model with, its default VAE or the first
+    one it fills in: the plan measures the picked VAE's line and lists the VAE as sharing it. The model's own
+    generations decode on the CPU: they price with no GPU line, and no other model's plan lists the model as sharing
+    one."""
+    main = SimpleNamespace(**{**vars(main), "default_settings": SimpleNamespace(vae=default, components=None)})
+    # A model of the same base that decodes with the GPU VAE.
+    other = SimpleNamespace(**{**vars(main), "key": "other", "default_settings": SimpleNamespace(vae="b-gpu-vae")})
+    # The CPU VAE comes first, so Generate fills it in where the model has no default VAE.
+    vaes = [
+        _model("a-cpu-vae", vae_base, ModelType.VAE, cpu_only=True),
+        _model("b-gpu-vae", vae_base, ModelType.VAE),
+    ]
+    models = [main, *vaes, *encoders]
+
+    plan = _plan(main, models[1:])
+    sharing_with_other = {model.key for model in _plan(other, models).shared_with}
+
+    assert (plan.supported, plan.estimators) == (True, [estimator])
+    assert {tuple(case.components.items()) for case in plan.cases} == {(("vae", "b-gpu-vae"),)}
+    assert "b-gpu-vae" in {model.key for model in plan.shared_with}
+    assert decode_lines_of(main, "auto", GPU_VAE_DTYPES, models, CUDNN, frozenset()) == []
+    assert "b-gpu-vae" in sharing_with_other and "main" not in sharing_with_other
+
+
+def test_a_case_picks_the_gpu_vae_generate_fills_in_so_it_measures_the_line_the_generations_price_with() -> None:
+    """Where an accepted VAE runs on the CPU, a case of a model without a default VAE picks one on the GPU. While the
+    VAE Generate fills in runs on the GPU, the case picks that one: here it runs the whole pass where the VAE first by
+    name runs in strips, and the plan, the model's own lines and the other models' sharing all read the whole pass."""
+    main = _model("main", BaseModelType.Flux2, format="gguf_quantized", variant=Flux2VariantType.Klein4B)
+    # Generate fills in the first VAE the model accepts in `models`' order, the GELU one; by name the stock one is first.
+    vaes = [
+        _model("z-gelu", BaseModelType.Flux2, ModelType.VAE),
+        _model("a-stock", BaseModelType.Flux2, ModelType.VAE),
+        _model("cpu", BaseModelType.Flux2, ModelType.VAE, cpu_only=True),
+    ]
+    models = [main, *vaes, QWEN3_4B]
+    whole_pass = frozenset({"z-gelu"})
+
+    def sharing(default_vae: str) -> set[str]:
+        # A model of the same base whose cases decode with `default_vae`.
+        other = SimpleNamespace(**{**vars(main), "key": "other", "default_settings": SimpleNamespace(vae=default_vae)})
+        return {model.key for model in _plan(other, models, whole_pass=whole_pass).shared_with}
+
+    plan = _plan(main, models[1:], whole_pass=whole_pass)
+
+    assert (plan.supported, plan.estimators) == (True, ["vae.flux2"])
+    assert {tuple(case.components.items()) for case in plan.cases} == {(("vae", "z-gelu"),)}
+    assert decode_lines_of(main, "auto", GPU_VAE_DTYPES, models, CUDNN, whole_pass) == [("vae.flux2", "decode_bf16")]
+    assert "main" in sharing("z-gelu") and "main" not in sharing("a-stock")
 
 
 def _shipped_untiled_decode(estimator: str, height: int, width: int, dtype: str) -> int:
@@ -171,37 +519,39 @@ def _shipped_untiled_decode(estimator: str, height: int, width: int, dtype: str)
 
 
 @pytest.mark.parametrize(
-    "target, models",
+    "target, models, bf16_sides, fp32_sides",
     [
         (
             _model("flux", BaseModelType.Flux),
             [_model("ae", BaseModelType.Flux, ModelType.VAE), *FLUX1_ENCODERS],
+            (896, 1216, 1792),
+            (640, 896, 1344),
         ),
+        # The strips' stand-in lines fit 3776px and 2688px on this card; a strips decode is planned up to
+        # `MAX_STRIPS_SIDE` only.
         (
             _model("flux2-vae", BaseModelType.Flux2, ModelType.VAE),
             [_model("klein", BaseModelType.Flux2, format="diffusers")],
+            (1024, 1408, 2048),
+            (1024, 1408, 2048),
         ),
     ],
     ids=["flux-main", "flux2-vae"],
 )
-def test_a_flux_vae_kept_in_fp32_plans_the_fp32_line_at_the_sizes_fp32_decodes_untiled(target, models) -> None:
+def test_a_flux_vae_kept_in_fp32_plans_the_fp32_line_at_the_sizes_fp32_decodes_untiled(
+    target, models, bf16_sides, fp32_sides
+) -> None:
     """With the shipped cuDNN/native values (no materialized attention scores) on a 24 GiB card, the largest untiled
-    bf16 decode is 1792px and the fp32 one 1344px. A configured float32 loads a standalone FLUX VAE in fp32, so the plan
-    must size for that: planned at bf16, its 1792px case would cross the pre-tiling threshold and measure nothing."""
+    FLUX.1 bf16 decode is 1792px and the fp32 one 1344px; the FLUX.2 VAE runs in strips and fits more than
+    `MAX_STRIPS_SIDE`, where its cases end. A configured float32 loads a standalone FLUX VAE in fp32, so the plan
+    must size for that: planned at bf16, its largest case would cross the pre-tiling threshold and measure
+    nothing."""
     with patch.object(vae_working_memory, "sdpa_score_matrix_bytes", return_value=0):
         at_bf16 = _plan(target, models, reservation=_shipped_untiled_decode)
         at_fp32 = _plan(target, models, vae_dtypes=FP32_VAES, reservation=_shipped_untiled_decode)
 
-    assert [(case.line, case.width) for case in at_bf16.cases] == [
-        ("decode_bf16", 896),
-        ("decode_bf16", 1216),
-        ("decode_bf16", 1792),
-    ]
-    assert [(case.line, case.width) for case in at_fp32.cases] == [
-        ("decode_fp32", 640),
-        ("decode_fp32", 896),
-        ("decode_fp32", 1344),
-    ]
+    assert [(case.line, case.width) for case in at_bf16.cases] == [("decode_bf16", side) for side in bf16_sides]
+    assert [(case.line, case.width) for case in at_fp32.cases] == [("decode_fp32", side) for side in fp32_sides]
 
 
 def test_a_configured_fp32_leaves_a_z_image_pipeline_decoding_in_its_own_vaes_dtype() -> None:
@@ -496,7 +846,7 @@ def _plan_with_cache(tmp_path: Path, mock_invoker: Invoker, device: torch.device
     sdxl = _model("sdxl", BaseModelType.StableDiffusionXL)
     model_manager = MagicMock()
     model_manager.store.get_model.return_value = sdxl
-    model_manager.store.all_models.return_value = [sdxl]
+    model_manager.store.search_by_attr.return_value = [sdxl]
     model_manager.load.ram_caches = {str(device): cache}
     mock_invoker.services.model_manager = model_manager
     service = calibration_service(
@@ -780,9 +1130,77 @@ _DECODE_NODES = {
 """The node each base's text-to-image graph decodes with (`invokeai/app/invocations/vae/`)."""
 
 
-@pytest.mark.parametrize("base", sorted(DECODE_LINES, key=str))
-def test_each_base_plans_the_estimator_its_decode_node_prices_with(base: BaseModelType) -> None:
-    """`DECODE_LINES` restates what the decode nodes do; a node that switches its estimator must fail here."""
+def _flux2_vae(**layers: object) -> MagicMock:
+    """What `runs_in_strips` recognizes: an `AutoencoderKLFlux2` of the stock geometry, with the config entries of
+    `layers` replaced."""
+    vae = MagicMock(spec=AutoencoderKLFlux2)
+    vae.parameters.side_effect = lambda: iter([torch.zeros(1, dtype=torch.bfloat16)])
+    vae.config = FrozenDict(
+        {
+            "latent_channels": 32,
+            "block_out_channels": (128, 256, 512, 512),
+            "act_fn": "silu",
+            "down_block_types": ("DownEncoderBlock2D",) * 4,
+            "up_block_types": ("UpDecoderBlock2D",) * 4,
+            **layers,
+        }
+    )
+    vae.tile_overlap_factor = 0.25
+    return vae
+
+
+_GELU = {"act_fn": "gelu"}
+_ATTENTION = {"up_block_types": ("UpDecoderBlock2D",) * 3 + ("AttnUpDecoderBlock2D",)}
+
+
+def _decode_node_cases() -> list:
+    """(base, config of a model of it, the VAE its decode node is handed): FLUX.2 decodes with `AutoencoderKLFlux2`;
+    a Diffusers Ideogram 4 pipeline with its vendored autoencoder, and its single files with a standalone FLUX.2 VAE."""
+    cases = []
+    for base in sorted(DECODE_LINES, key=str):
+        if base == BaseModelType.Ideogram4:
+            cases.append(
+                pytest.param(
+                    base, _model("pipeline", base, format="diffusers"), torch.nn.Linear(1, 1), id="ideogram4-pipeline"
+                )
+            )
+            cases.append(
+                pytest.param(
+                    base, _model("single", base, format="checkpoint"), _flux2_vae(), id="ideogram4-single-file"
+                )
+            )
+        else:
+            vae = _flux2_vae() if base == BaseModelType.Flux2 else torch.nn.Linear(1, 1).to(torch.bfloat16)
+            cases.append(pytest.param(base, _model("main", base, format="diffusers"), vae, id=str(base.value)))
+    # A FLUX.2 VAE whose config names layers the strips do not run decodes the whole pass: standalone, or as the
+    # own VAE of a Diffusers pipeline.
+    for name, layers in (("gelu", _GELU), ("attention", _ATTENTION)):
+        base = BaseModelType.Flux2
+        cases.append(
+            pytest.param(base, _model("vae", base, ModelType.VAE), _flux2_vae(**layers), id=f"flux2-{name}-vae")
+        )
+        cases.append(
+            pytest.param(
+                base,
+                _model("main", base, format="diffusers"),
+                _flux2_vae(**layers),
+                id=f"flux2-{name}-pipeline-vae",
+            )
+        )
+    return cases
+
+
+@pytest.mark.parametrize(
+    "device_name, hip",
+    [("cuda", None), ("cuda", "7.2.0"), ("mps", None), ("cpu", None)],
+    ids=["cuda", "rocm", "mps", "cpu"],
+)
+@pytest.mark.parametrize("base, model, vae", _decode_node_cases())
+def test_each_base_plans_the_estimator_its_decode_node_prices_with(
+    monkeypatch: pytest.MonkeyPatch, base: BaseModelType, model, vae, device_name: str, hip: str | None
+) -> None:
+    """`DECODE_LINES` and `decode_estimator` restate what the decode nodes do, on CUDA, ROCm, MPS and the CPU; a node
+    that switches its estimator, or a decode that stops running in strips, must fail here."""
     assert set(DECODE_LINES) == set(_DECODE_NODES)
     node = importlib.import_module(f"invokeai.app.invocations.vae.{_DECODE_NODES[base]}")
     [estimate] = [
@@ -790,14 +1208,19 @@ def test_each_base_plans_the_estimator_its_decode_node_prices_with(base: BaseMod
         for name, value in vars(node).items()
         if name.startswith("estimate_vae_working_memory_") and value is getattr(vae_working_memory, name, None)
     ]
-    defaults = {"tile_size": None, "fp32": False, "device": GPU}
+    monkeypatch.setattr(torch.version, "hip", hip)
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "get_allocator_backend", lambda: "native")
+    device = torch.device(device_name)
+    defaults = {"tile_size": None, "fp32": False, "device": device}
     kwargs = {name: defaults[name] for name in inspect.signature(estimate).parameters if name in defaults}
-    vae = torch.nn.Linear(1, 1).to(torch.bfloat16)
 
     with patch.object(vae_working_memory, "sdpa_score_matrix_bytes", return_value=0):
         priced = estimate("decode", torch.zeros(1, 16, 64, 64), vae, **kwargs)
 
-    assert priced.estimator == DECODE_LINES[base].estimator
+    # The VAE the node is handed names the layers: the plan is told what the service reads from that config.
+    whole_pass = frozenset() if not hasattr(vae, "config") or layers_run_in_strips(vae.config) else {model.key}
+    assert priced.estimator == decode_estimator(model, platform_for(device), [model], frozenset(whole_pass))
 
 
 def test_the_sd_decode_precisions_are_the_dtypes_the_sd_nodes_cast_to() -> None:
@@ -817,7 +1240,7 @@ def test_a_machine_that_cannot_calibrate_says_why_in_the_plan(
     flux = _model("flux", BaseModelType.Flux)
     model_manager = MagicMock()
     model_manager.store.get_model.return_value = flux
-    model_manager.store.all_models.return_value = [flux]
+    model_manager.store.search_by_attr.return_value = [flux]
     mock_invoker.services.model_manager = model_manager
     service = calibration_service(tmp_path, devices=lambda: devices)
     service.start(mock_invoker)
@@ -830,13 +1253,417 @@ def test_a_machine_that_cannot_calibrate_says_why_in_the_plan(
     assert plan.device_class is None and plan.estimators == ["vae.flux"] and plan.cases == []
 
 
+def _write_json(root: Path, relative: str, content: object) -> None:
+    path = root / relative
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(content if isinstance(content, str) else json.dumps(content))
+
+
+_AE = "AutoencoderKLFlux2"
+
+
+def _model_index(vae_class: str = _AE) -> dict[str, object]:
+    return {"_class_name": "Flux2KleinPipeline", "vae": ["diffusers", vae_class]}
+
+
+def _flux2_vae_service(tmp_path: Path, mock_invoker: Invoker, models: list, **fields):
+    """A started service over `models`, with the models folder `tmp_path / "models"`."""
+    model_manager = MagicMock()
+    model_manager.store.get_model.side_effect = lambda key: next(model for model in models if model.key == key)
+    model_manager.store.search_by_attr.return_value = models
+    mock_invoker.services.model_manager = model_manager
+    mock_invoker.services.configuration.models_dir = tmp_path / "models"
+    service = calibration_service(
+        tmp_path, untiled_decode_reservation=lambda estimator, h, w, dtype, device: 1000 * h * w, **fields
+    )
+    service.start(mock_invoker)
+    return service
+
+
+def _checkpoint_widths(
+    final_norm: str, *, encoder: tuple[int, int], decoder: tuple[int, int]
+) -> dict[str, torch.Tensor]:
+    """The tensors of a FLUX.2 VAE checkpoint that carry its widths, as (first, last) of each side: `final_norm` names
+    the final norm in diffusers (`conv_norm_out`) or BFL (`norm_out`) style."""
+    return {
+        "encoder.conv_in.weight": torch.zeros(encoder[0], 1),
+        f"encoder.{final_norm}.weight": torch.zeros(encoder[1]),
+        f"decoder.{final_norm}.weight": torch.zeros(decoder[0]),
+        "decoder.conv_in.weight": torch.zeros(decoder[1], 1),
+    }
+
+
+def _flux2_vae_layouts(models_dir: Path) -> list[SimpleNamespace]:
+    """Installed FLUX.2 VAEs and pipelines, each with the files its loader reads, and what that loader builds in the
+    name: `gelu`, `attention` and `class` run the whole pass; `stock` ones run strips (or fail to load)."""
+    diffusers = ModelFormat.Diffusers
+    vaes = {
+        "vae-gelu": {"act_fn": "gelu"},
+        "vae-attention": {"up_block_types": ["UpDecoderBlock2D"] * 3 + ["AttnUpDecoderBlock2D"]},
+        # The standalone loader builds AutoencoderKLFlux2 whatever the file's `_class_name` says.
+        "vae-stock-whatever-class": {"_class_name": "AutoencoderKL"},
+        # Files the loader fails on count as the stock VAE; none of these may raise.
+        "vae-null-layers": {"down_block_types": None},
+        "vae-nested-layers": {"up_block_types": [["UpDecoderBlock2D"]]},
+    }
+    for name, layers in vaes.items():
+        _write_json(models_dir, f"{name}/config.json", {"_class_name": _AE, **layers})
+    models_dir.mkdir(parents=True, exist_ok=True)
+    checkpoints = {
+        "ckpt-stock": _checkpoint_widths("conv_norm_out", encoder=(128, 512), decoder=(128, 512)),
+        "ckpt-small-decoder": _checkpoint_widths("conv_norm_out", encoder=(128, 512), decoder=(96, 384)),
+        "ckpt-bfl-small-decoder": _checkpoint_widths("norm_out", encoder=(128, 512), decoder=(96, 384)),
+        "ckpt-wider-decoder": _checkpoint_widths("conv_norm_out", encoder=(128, 512), decoder=(192, 512)),
+        "ckpt-bfl-wider-decoder": _checkpoint_widths("norm_out", encoder=(128, 512), decoder=(192, 512)),
+        "ckpt-wider-encoder": _checkpoint_widths("conv_norm_out", encoder=(192, 512), decoder=(128, 512)),
+        "ckpt-without-the-tensors": {"decoder.post_quant_conv.weight": torch.zeros(1)},
+    }
+    for name, tensors in checkpoints.items():
+        save_file(tensors, str(models_dir / f"{name}.safetensors"))
+    # Files the loader fails on count as the stock VAE; none of these may raise.
+    (models_dir / "ckpt-not-safetensors.safetensors").write_bytes(b"not a safetensors file")
+    # JSON reads `1e999` as infinity, which no width converts to.
+    header = (
+        b'{"encoder.conv_in.weight": {"dtype": "F32", "shape": [1e999, 1], "data_offsets": [0, 4]}, '
+        b'"encoder.conv_norm_out.weight": {"dtype": "F32", "shape": [512], "data_offsets": [0, 4]}}'
+    )
+    (models_dir / "ckpt-infinite-width.safetensors").write_bytes(len(header).to_bytes(8, "little") + header + bytes(4))
+    models = [
+        _model(name, BaseModelType.Flux2, ModelType.VAE, format=ModelFormat.Checkpoint, path=f"{name}.safetensors")
+        for name in (*checkpoints, "ckpt-not-safetensors", "ckpt-infinite-width")
+    ]
+    _write_json(models_dir, "vae-broken/config.json", "{")
+    _write_json(models_dir, "vae-not-an-object/config.json", "[1]")
+    models += [
+        _model(name, BaseModelType.Flux2, ModelType.VAE, format=diffusers)
+        for name in (*vaes, "vae-broken", "vae-not-an-object")
+    ]
+
+    klein = {"variant": Flux2VariantType.Klein4B}
+    # A Diffusers pipeline: the class is `model_index.json`'s, the folder always `vae`, recorded submodels ignored.
+    pipelines = {
+        "pipe-stock": (_model_index(), {}),
+        "pipe-gelu": (_model_index(), {"act_fn": "gelu"}),
+        "pipe-class": (_model_index("AutoencoderKL"), {}),
+        "pipe-no-index": (None, {"act_fn": "gelu"}),
+        "pipe-bad-index": ({"vae": "AutoencoderKL"}, {}),
+    }
+    for name, (index, layers) in pipelines.items():
+        if index is not None:
+            _write_json(models_dir, f"{name}/model_index.json", index)
+        _write_json(models_dir, f"{name}/vae/config.json", {"_class_name": _AE, **layers})
+        models.append(_model(name, BaseModelType.Flux2, format=diffusers, **klein))
+    _write_json(models_dir, "pipe-ignores-submodels/model_index.json", _model_index())
+    _write_json(models_dir, "pipe-ignores-submodels/vae/config.json", {"_class_name": _AE})
+    _write_json(models_dir, "pipe-ignores-submodels/other/config.json", {"_class_name": _AE, "act_fn": "gelu"})
+    models.append(
+        _model(
+            "pipe-ignores-submodels",
+            BaseModelType.Flux2,
+            format=diffusers,
+            submodels={SubModelType.VAE: SimpleNamespace(path_or_prefix="other")},
+            **klein,
+        )
+    )
+
+    # A self-contained SDNQ pipeline: the class is the VAE folder's `_class_name`, AutoencoderKL where it has none.
+    sdnq = {
+        "sdnq-stock": {"_class_name": _AE},
+        "sdnq-gelu": {"_class_name": _AE, "act_fn": "gelu"},
+        "sdnq-no-class": {},
+        "sdnq-class": {"_class_name": "AutoencoderKL"},
+    }
+    for name, config in sdnq.items():
+        _write_json(models_dir, f"{name}/vae/config.json", config)
+        models.append(_sdnq_pipeline(name, BaseModelType.Flux2, **klein))
+    _write_json(models_dir, "sdnq-broken/vae/config.json", "{")
+    models.append(_sdnq_pipeline("sdnq-broken", BaseModelType.Flux2, **klein))
+    # Identification can record another folder for the component; the loader follows it.
+    _write_json(models_dir, "sdnq-recorded/vae/config.json", {"_class_name": _AE, "act_fn": "gelu"})
+    _write_json(models_dir, "sdnq-recorded/elsewhere/config.json", {"_class_name": _AE})
+    models.append(
+        _model(
+            "sdnq-recorded",
+            BaseModelType.Flux2,
+            format=ModelFormat.SDNQQuantized,
+            submodels={**_PIPELINE_SUBMODELS, SubModelType.VAE: SimpleNamespace(path_or_prefix="elsewhere")},
+            **klein,
+        )
+    )
+    # Records written before the relative-path convention hold the absolute path of the staging folder the model was
+    # moved out of: the model's own `vae` folder wins where it exists, which only an absolute model path can find.
+    staging = models_dir.parent / "staging" / "vae"
+    _write_json(staging.parent, "vae/config.json", {"_class_name": _AE, "act_fn": "gelu"})
+    _write_json(models_dir, "sdnq-staging/vae/config.json", {"_class_name": _AE})
+    models.append(
+        _model(
+            "sdnq-staging",
+            BaseModelType.Flux2,
+            format=ModelFormat.SDNQQuantized,
+            submodels={**_PIPELINE_SUBMODELS, SubModelType.VAE: SimpleNamespace(path_or_prefix=str(staging))},
+            **klein,
+        )
+    )
+    return models
+
+
+WHOLE_PASS = {
+    "ckpt-wider-decoder",
+    "ckpt-bfl-wider-decoder",
+    "ckpt-wider-encoder",
+    "vae-gelu",
+    "vae-attention",
+    "pipe-gelu",
+    "pipe-class",
+    "sdnq-gelu",
+    "sdnq-no-class",
+    "sdnq-class",
+    "sdnq-broken",
+}
+"""The layouts of `_flux2_vae_layouts` whose loader builds a VAE that runs the whole pass."""
+
+
+def test_the_plan_prices_the_pass_the_loader_built_vae_runs_whatever_files_the_models_have(
+    tmp_path: Path, mock_invoker: Invoker
+) -> None:
+    """The service reads each installed FLUX.2 VAE and each Diffusers or SDNQ pipeline's own VAE the way its loader
+    does (`_flux2_vae_runs_whole_pass`): a VAE whose layers or class the strips do not run plans `vae.flux2`, the others
+    `vae.strips`, and no file, however malformed, makes the plan fail."""
+    models = [*_flux2_vae_layouts(tmp_path / "models"), QWEN3_4B, QWEN3_8B]
+    service = _flux2_vae_service(tmp_path, mock_invoker, models)
+    try:
+        estimators = {
+            model.key: service.get_plan(model.key).estimators for model in models if model.base == BaseModelType.Flux2
+        }
+    finally:
+        service.stop(mock_invoker)
+
+    assert {key: estimators[key] for key in sorted(estimators)} == {
+        key: ["vae.flux2"] if key in WHOLE_PASS else ["vae.strips"] for key in sorted(estimators)
+    }
+    assert WHOLE_PASS < set(estimators)
+
+
+def test_an_sd3_target_shares_its_line_with_the_flux2_vaes_that_run_the_whole_pass(
+    tmp_path: Path, mock_invoker: Invoker
+) -> None:
+    """The whole-pass FLUX.2 line borrows SD3's entry, so the service reads the FLUX.2 VAE configs for an SD3 target
+    too: a VAE whose layers the strips do not run shares SD3's bf16 line, a stock one decodes in strips and does not."""
+    models = [
+        *_flux2_vae_layouts(tmp_path / "models"),
+        _model("sd3", BaseModelType.StableDiffusion3, format="diffusers"),
+    ]
+    mock_invoker.services.configuration.precision = "bfloat16"
+    service = _flux2_vae_service(tmp_path, mock_invoker, models)
+    try:
+        shared = {model.key for model in service.get_plan("sd3").shared_with}
+    finally:
+        service.stop(mock_invoker)
+
+    assert "vae-gelu" in shared
+    assert "vae-stock-whatever-class" not in shared
+
+
+@pytest.mark.parametrize(
+    "layers",
+    [{}, {"act_fn": "gelu"}, {"up_block_types": ["UpDecoderBlock2D"] * 3 + ["AttnUpDecoderBlock2D"]}],
+    ids=["stock", "gelu", "attention"],
+)
+def test_the_planned_estimator_is_the_one_the_node_prices_the_vae_built_from_the_same_folder_with(
+    tmp_path: Path, mock_invoker: Invoker, monkeypatch: pytest.MonkeyPatch, layers: dict[str, object]
+) -> None:
+    """Independent of `layers_run_in_strips`: a tiny VAE is built from the `config.json` the service plans from, and
+    the decode estimate the node asks for names the estimator the plan says its cases measure."""
+    tiny = {"block_out_channels": [32, 32, 32, 32], "layers_per_block": 1, "latent_channels": 32}
+    vae_dir = tmp_path / "models" / "tiny-vae"
+    _write_json(tmp_path / "models", "tiny-vae/config.json", {"_class_name": _AE, **tiny, **layers})
+    config = json.loads((vae_dir / "config.json").read_text())
+    vae = AutoencoderKLFlux2.from_config({key: value for key, value in config.items() if not key.startswith("_")})
+    models = [
+        _model("tiny-vae", BaseModelType.Flux2, ModelType.VAE, format=ModelFormat.Diffusers),
+        _model("klein", BaseModelType.Flux2, format="diffusers", variant=Flux2VariantType.Klein4B),
+    ]
+    service = _flux2_vae_service(tmp_path, mock_invoker, models)
+    try:
+        planned = service.get_plan("tiny-vae").estimators
+    finally:
+        service.stop(mock_invoker)
+    monkeypatch.setattr(torch.version, "hip", None)
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "get_allocator_backend", lambda: "native")
+
+    with patch.object(vae_working_memory, "sdpa_score_matrix_bytes", return_value=0):
+        priced = vae_working_memory.estimate_vae_working_memory_flux2(
+            "decode", torch.zeros(1, 32, 8, 8), vae, tile_size=None, device=torch.device("cuda")
+        )
+
+    assert planned == [priced.estimator]
+    assert priced.estimator == ("vae.strips" if not layers else "vae.flux2")
+
+
+def test_the_vae_that_decodes_a_model_is_the_one_every_reader_of_the_plan_names() -> None:
+    """One rule picks it (`decoder_key`): a calibration case's pick, else the default VAE, else a pipeline's own, else
+    the first VAE Generate fills in. Plan, summary lines and sharing all follow it. A case picks a VAE only in place of
+    a CPU one, which still decodes the model's generations: they price with no GPU line."""
+    gguf = _model("klein-gguf", BaseModelType.Flux2, format="gguf_quantized", variant=Flux2VariantType.Klein4B)
+    cpu_stock = _model("a-cpu-stock", BaseModelType.Flux2, ModelType.VAE, cpu_only=True)
+    first = _model("a-first", BaseModelType.Flux2, ModelType.VAE)
+    gelu = _model("b-gelu", BaseModelType.Flux2, ModelType.VAE)
+    whole = frozenset({"a-first", "b-gelu"})
+
+    def estimator(main, vaes, whole_pass=whole):
+        models = [main, *vaes, QWEN3_4B, QWEN3_8B]
+        plan = _plan(main, models[1:], whole_pass=whole_pass)
+        [line] = decode_lines_of(main, "auto", GPU_VAE_DTYPES, models, CUDNN, whole_pass)
+        assert plan.estimators == [line[0]]
+        return plan.estimators[0], {tuple(case.components.items()) for case in plan.cases}
+
+    # Generate fills the first VAE the model accepts: here a whole-pass one, ahead of a stock one.
+    assert estimator(gguf, [first, _model("c-stock", BaseModelType.Flux2, ModelType.VAE)]) == ("vae.flux2", {()})
+    assert estimator(gguf, [_model("a-stock", BaseModelType.Flux2, ModelType.VAE), first]) == ("vae.strips", {()})
+    # Where the fill could land on a CPU VAE, a case picks the first GPU one: here the whole-pass `b-gelu`.
+    models = [gguf, cpu_stock, gelu, QWEN3_4B, QWEN3_8B]
+    picked = _plan(gguf, models[1:], whole_pass=whole)
+    assert (picked.estimators, {tuple(case.components.items()) for case in picked.cases}) == (
+        ["vae.flux2"],
+        {(("vae", "b-gelu"),)},
+    )
+    assert decode_lines_of(gguf, "auto", GPU_VAE_DTYPES, models, CUDNN, whole) == []
+    # The default VAE decodes before any fill.
+    with_default = _model(
+        "klein-default",
+        BaseModelType.Flux2,
+        format="gguf_quantized",
+        variant=Flux2VariantType.Klein4B,
+        default_settings=SimpleNamespace(vae="b-gelu", components=None),
+    )
+    assert estimator(with_default, [_model("a-stock", BaseModelType.Flux2, ModelType.VAE), gelu]) == (
+        "vae.flux2",
+        {()},
+    )
+    # A pipeline's own VAE decodes before any fill.
+    pipeline = _model("pipe", BaseModelType.Flux2, format="diffusers", variant=Flux2VariantType.Klein4B)
+    assert estimator(pipeline, [first], frozenset({"a-first"}))[0] == "vae.strips"
+    assert estimator(pipeline, [first], frozenset({"pipe"}))[0] == "vae.flux2"
+    # A non-Diffusers Ideogram 4 model has a required `vae` slot as well: its default VAE, else the first it accepts.
+    ideogram = _model("ideogram-gguf", BaseModelType.Ideogram4, format="gguf_quantized")
+    ideogram_default = _model(
+        "ideogram-default",
+        BaseModelType.Ideogram4,
+        format="gguf_quantized",
+        default_settings=SimpleNamespace(vae="c-stock", components=None),
+    )
+    stock = _model("c-stock", BaseModelType.Flux2, ModelType.VAE)
+
+    def ideogram_line(main, vaes):
+        return decode_lines_of(main, "auto", GPU_VAE_DTYPES, [main, *vaes], CUDNN, whole)
+
+    assert ideogram_line(ideogram, [first, stock]) == [("vae.flux2", "decode_bf16")]
+    assert ideogram_line(ideogram, [stock, first]) == [("vae.strips", "decode_bf16")]
+    assert ideogram_line(ideogram_default, [first, stock]) == [("vae.strips", "decode_bf16")]
+    # Sharing reads the same VAE: the model filled with a whole-pass VAE shares no line with one filled with a stock.
+    models = [gguf, first, _model("z-stock", BaseModelType.Flux2, ModelType.VAE), QWEN3_4B, QWEN3_8B]
+    stock_main = _model("stock-main", BaseModelType.Flux2, format="gguf_quantized", variant=Flux2VariantType.Klein4B)
+    stock_main.default_settings = SimpleNamespace(vae="z-stock", components=None)
+    shared = {
+        model.key for model in _plan(gguf, [*models[1:], stock_main], whole_pass=frozenset({"a-first"})).shared_with
+    }
+    assert "stock-main" not in shared
+
+
+# Two VAEs of one name: Generate fills the `vae` slot with the first of `GET /api/v2/models/`, whose default order is
+# by name, then key.
+
+
+@pytest.mark.parametrize(
+    "stock_key, gelu_key, gelu_cpu_only, decodes_with, estimator",
+    [
+        ("z-stock", "a-gelu", False, "a-gelu", "vae.flux2"),
+        ("a-stock", "z-gelu", False, "a-stock", "vae.strips"),
+        ("z-stock", "a-gelu", True, "z-stock", "vae.strips"),
+    ],
+    ids=["gelu-listed-first", "stock-listed-first", "cpu-only-gelu-listed-first"],
+)
+def test_vaes_of_one_name_are_taken_in_the_order_generate_lists_them(
+    tmp_path: Path,
+    mock_invoker: Invoker,
+    mock_sqlite_database: Database,
+    stock_key: str,
+    gelu_key: str,
+    gelu_cpu_only: bool,
+    decodes_with: str,
+    estimator: str,
+) -> None:
+    """A stock VAE checkpoint and a GELU Diffusers VAE, whose decode is the whole pass, both named `AE`. The plan and
+    the lines it shares go by the VAE listed first, or, where that one runs on the CPU, by the GPU VAE a case picks."""
+    models_dir = tmp_path / "models"
+    _write_json(models_dir, f"{gelu_key}/config.json", {"_class_name": "AutoencoderKLFlux2", "act_fn": "gelu"})
+    (models_dir / "qwen3").mkdir()
+    for file in (f"{stock_key}.safetensors", "klein.gguf", "gelu-main.gguf", "stock-main.gguf"):
+        (models_dir / file).touch()
+
+    def record(config_class, key: str, path: str, **fields):
+        return config_class(
+            key=key,
+            path=path,
+            hash=key,
+            file_size=1,
+            source=path,
+            source_type=ModelSourceType.Path,
+            **{"name": key, **fields},
+        )
+
+    def main(key: str, default_vae: str | None = None):
+        return record(
+            Main_GGUF_Flux2_Config,
+            key,
+            f"{key}.gguf",
+            variant=Flux2VariantType.Klein4B,
+            default_settings=MainModelDefaultSettings(vae=default_vae),
+        )
+
+    store = ModelRecordServiceSQL(mock_sqlite_database, logging.getLogger())
+    for config in (
+        main("klein"),
+        main("gelu-main", default_vae=gelu_key),
+        main("stock-main", default_vae=stock_key),
+        record(VAE_Checkpoint_Flux2_Config, stock_key, f"{stock_key}.safetensors", name="AE"),
+        record(VAE_Diffusers_Flux2_Config, gelu_key, gelu_key, name="AE", cpu_only=gelu_cpu_only),
+        record(Qwen3Encoder_Qwen3Encoder_Config, "qwen3", "qwen3", variant=Qwen3VariantType.Qwen3_4B),
+    ):
+        store.add_model(config)
+    mock_invoker.services.model_manager = SimpleNamespace(store=store)
+    mock_invoker.services.configuration.models_dir = models_dir
+    service = calibration_service(
+        tmp_path,
+        untiled_decode_reservation=lambda estimator, h, w, dtype, device: 1000 * h * w,
+        is_model_missing=is_model_missing,
+    )
+    service.start(mock_invoker)
+    try:
+        plan = service.get_plan("klein")
+        sharing_main = "gelu-main" if decodes_with == gelu_key else "stock-main"
+        main_plan = service.get_plan(sharing_main)
+    finally:
+        service.stop(mock_invoker)
+
+    assert plan.supported
+    # A case names a VAE only where Generate's own fill would run on the CPU.
+    assert {(case.estimator, case.components.get("vae")) for case in plan.cases} == {
+        (estimator, decodes_with if gelu_cpu_only else None)
+    }
+    assert {model.key for model in plan.shared_with} == {sharing_main, decodes_with}
+    # Where Generate fills the CPU VAE, the model's own generations price with no GPU line: it shares none back.
+    assert ("klein" in {model.key for model in main_plan.shared_with}) is not gelu_cpu_only
+
+
 # `force_tiled_decode` and a decode with no VAE on the GPU: runs that would measure no decode line.
 
 
 def _service_plan(tmp_path: Path, mock_invoker: Invoker, target, models=(), **config):
     model_manager = MagicMock()
     model_manager.store.get_model.return_value = target
-    model_manager.store.all_models.return_value = [target, *models]
+    model_manager.store.search_by_attr.return_value = [target, *models]
     mock_invoker.services.model_manager = model_manager
     for name, value in config.items():
         setattr(mock_invoker.services.configuration, name, value)
@@ -1222,7 +2049,7 @@ def test_a_z_image_default_source_whose_files_are_gone_sizes_no_case(tmp_path: P
     def get_plan(models: list):
         model_manager = MagicMock()
         model_manager.store.get_model.return_value = gguf
-        model_manager.store.all_models.return_value = [gguf, *models]
+        model_manager.store.search_by_attr.return_value = [gguf, *models]
         mock_invoker.services.model_manager = model_manager
         mock_invoker.services.configuration.models_dir = models_dir
         service = calibration_service(

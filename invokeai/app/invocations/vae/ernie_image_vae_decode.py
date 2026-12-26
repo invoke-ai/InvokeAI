@@ -24,6 +24,7 @@ from invokeai.app.invocations.primitives import ImageOutput
 from invokeai.app.services.shared.invocation_context import InvocationContext
 from invokeai.backend.ernie_image.sampling_utils import unpatchify_latents, vae_denormalize
 from invokeai.backend.model_manager.load.model_cache.memory_manager import MemoryManager
+from invokeai.backend.util.vae_strips import decode_latents
 from invokeai.backend.util.vae_working_memory import estimate_vae_working_memory_flux2
 
 
@@ -60,8 +61,9 @@ class ErnieImageVaeDecodeInvocation(BaseInvocation, WithMetadata, WithBoard):
 
         # Denormalize + unpatchify before the model is locked, so the estimate sees the latent the decoder is
         # handed: [B, 32, H, W]. The packed [B, 128, H/2, W/2] one is half as wide per side and would
-        # under-reserve fourfold. The FLUX.2 decode needs ~4.3 GB of activations at 1024px (cuDNN; ~6.6 GB on
-        # MIOpen), far above what the cache keeps free next to a resident ERNIE-Image transformer by default.
+        # under-reserve fourfold. The decode can take more than the cache keeps free next to a resident ERNIE-Image
+        # transformer by default: ~4.3 GB at 1024px and ~17 GB at 2048px as a whole pass, about a quarter of that in
+        # strips on a GPU (`vae_strips`).
         latents = latents.to(device=device, dtype=vae_dtype)
         latents = unpatchify_latents(vae_denormalize(latents, vae.bn))
 
@@ -70,7 +72,7 @@ class ErnieImageVaeDecodeInvocation(BaseInvocation, WithMetadata, WithBoard):
         )
 
         with vae_info.model_on_device(working_memory=estimated_working_memory) as (_, vae):
-            decoded = vae.decode(latents, return_dict=False)[0]
+            decoded = decode_latents(vae, latents)
 
         img = (decoded / 2 + 0.5).clamp(0, 1)
         img = rearrange(img[0], "c h w -> h w c")
