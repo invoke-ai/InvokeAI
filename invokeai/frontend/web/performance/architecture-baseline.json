@@ -2,15 +2,15 @@
   "build": {
     "launchpad": {
       "baseline": {
-        "brotliBytes": 691098,
+        "brotliBytes": 691870,
         "cssRawBytes": 1730,
         "fontRawBytes": 94620,
-        "gzipBytes": 690799,
+        "gzipBytes": 691665,
         "imageRawBytes": 44398,
-        "initialRawBytes": 1951787,
+        "initialRawBytes": 1954866,
         "largestAssetRawBytes": 690471,
         "otherAssetRawBytes": 0,
-        "ownedRawBytes": 118736,
+        "ownedRawBytes": 118912,
         "requestCount": 27,
         "scriptRequestCount": 18,
         "sourceOwners": [
@@ -367,15 +367,15 @@
     },
     "editor": {
       "baseline": {
-        "brotliBytes": 1177345,
+        "brotliBytes": 1179558,
         "cssRawBytes": 1730,
         "fontRawBytes": 94620,
-        "gzipBytes": 1170504,
+        "gzipBytes": 1172896,
         "imageRawBytes": 44398,
-        "initialRawBytes": 3447840,
+        "initialRawBytes": 3455964,
         "largestAssetRawBytes": 690471,
         "otherAssetRawBytes": 0,
-        "ownedRawBytes": 184295,
+        "ownedRawBytes": 185027,
         "requestCount": 63,
         "scriptRequestCount": 54,
         "sourceOwners": [
@@ -801,6 +801,7 @@
           "source:src/platform/react/usePreservedScrollOffset.ts",
           "source:src/platform/react/useZodForm.ts",
           "source:src/platform/runtime/appMetadata.ts",
+          "source:src/platform/runtime/frontendConfig.ts",
           "source:src/platform/search/dateTokens.ts",
           "source:src/platform/state/accountLifecycle.ts",
           "source:src/platform/state/compareAndSwapRollback.ts",
@@ -962,6 +963,7 @@
           "source:src/workbench/image-actions/GalleryBoardDestinationGroups.tsx",
           "source:src/workbench/image-actions/recallParametersBridge.ts",
           "source:src/workbench/image-actions/useFindGalleryItem.ts",
+          "source:src/workbench/image-actions/useImageExportFormats.ts",
           "source:src/workbench/invocation.ts",
           "source:src/workbench/invocationPreparation.ts",
           "source:src/workbench/invocationSubmit.ts",
