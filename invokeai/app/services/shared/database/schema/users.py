@@ -14,8 +14,9 @@ from invokeai.app.services.shared.database.types import BigInt, Key, LongText, T
 users = table(
     "users",
     Column("user_id", Key(USER_ID_LENGTH), primary_key=True),
-    Column("email", Key(), nullable=False, unique=True),
-    Column("display_name", LongText()),
+    # An account has a username or an email, or both (the service keeps to it). Several accounts have no email.
+    Column("email", Key(), unique=True),
+    Column("username", LongText()),
     Column("password_hash", LongText(), nullable=False),
     Column("is_admin", Boolean(), nullable=False, server_default=default(False)),
     Column("is_active", Boolean(), nullable=False, server_default=default(True)),
@@ -24,6 +25,9 @@ users = table(
     Column("last_login_at", Timestamp()),
     # Raised to revoke every token issued to the account so far.
     Column("token_epoch", BigInt(), nullable=False, server_default=default(0)),
+    # `fold_case(username)`, which the writer of a username sets with it: usernames are unique ignoring case on every
+    # backend.
+    Column("username_key", Key(), unique=True),
 )
 
 # The unique constraint covers it. Only SQLite has it, where a migration created it.

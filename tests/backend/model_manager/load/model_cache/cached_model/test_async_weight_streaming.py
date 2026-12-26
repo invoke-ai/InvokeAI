@@ -20,7 +20,7 @@ from safetensors.torch import load_file, save_file
 
 from invokeai.app.services.config import config_default
 from invokeai.backend.model_manager.load.load_base import LoadedModelWithoutConfig
-from invokeai.backend.model_manager.load.model_cache import model_cache as model_cache_module
+from invokeai.backend.model_manager.load.model_cache import memory_manager
 from invokeai.backend.model_manager.load.model_cache.cached_model.cached_model_with_partial_load import (
     CachedModelWithPartialLoad,
 )
@@ -161,8 +161,8 @@ def streaming(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(weight_streaming, "_streamers", {})
     monkeypatch.setattr(weight_streaming, "_logged", set())
     monkeypatch.setattr(weight_streaming, "_runtime", None)
-    monkeypatch.setattr(model_cache_module, "device_is_integrated_cuda", lambda _device: False)
-    monkeypatch.setattr(model_cache_module, "device_has_dedicated_vram", lambda _device: True)
+    monkeypatch.setattr(memory_manager, "device_is_integrated_cuda", lambda _device: False)
+    monkeypatch.setattr(memory_manager, "device_has_dedicated_vram", lambda _device: True)
     set_async_weight_streaming_enabled(True)
     state = _Streaming(registry, holders)
     yield state

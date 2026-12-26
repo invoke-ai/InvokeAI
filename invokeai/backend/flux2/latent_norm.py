@@ -6,17 +6,29 @@ transformers that decode with it (FLUX.2, FLUX.3) denoise in the normalized spac
 between nodes un-normalized: a denoise node normalizes what it takes in and denormalizes what it returns.
 """
 
+from typing import TYPE_CHECKING, cast
+
 import torch
+
+if TYPE_CHECKING:
+    from invokeai.backend.model_manager.load.load_base import LoadedModel
 
 _DEFAULT_BN_EPS = 1e-4  # what BFL's autoencoder uses
 
 
-def read_vae_bn_stats(vae: torch.nn.Module) -> tuple[torch.Tensor, torch.Tensor] | None:
+def load_vae_bn_stats(vae_info: "LoadedModel") -> tuple[torch.Tensor, torch.Tensor] | None:
+    """Pin the VAE just long enough to copy its statistics without placing the whole network."""
+    with vae_info.model_in_ram() as vae:
+        return read_vae_bn_stats(cast(torch.nn.Module, vae), device=vae_info.compute_device)
+
+
+def read_vae_bn_stats(
+    vae: torch.nn.Module, *, device: torch.device | None = None
+) -> tuple[torch.Tensor, torch.Tensor] | None:
     """``(mean, std)`` of the VAE's latent BatchNorm, each of shape ``(128,)``, or None if it has none.
 
     The layer sits at a different attribute depending on the format the VAE was loaded from.
     """
-    vae.eval()  # never update the running statistics
     bn_layer = None
     if hasattr(vae, "bn"):
         bn_layer = vae.bn
@@ -28,8 +40,9 @@ def read_vae_bn_stats(vae: torch.nn.Module) -> tuple[torch.Tensor, torch.Tensor]
     if bn_layer is None or bn_layer.running_mean is None or bn_layer.running_var is None:
         return None
 
-    bn_mean = bn_layer.running_mean.clone()
-    bn_var = bn_layer.running_var.clone()
+    # Copy only the statistics before doing the original-dtype arithmetic on the VAE's compute device.
+    bn_mean = bn_layer.running_mean.to(device=device, copy=True)
+    bn_var = bn_layer.running_var.to(device=device, copy=True)
     bn_eps = bn_layer.eps if hasattr(bn_layer, "eps") else _DEFAULT_BN_EPS
     return bn_mean, torch.sqrt(bn_var + bn_eps)
 

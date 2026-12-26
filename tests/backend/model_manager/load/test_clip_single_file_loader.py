@@ -7,7 +7,6 @@ state dict. Forwards run in float32: CPU bf16 matmuls fault on part of the hoste
 """
 
 from pathlib import Path
-from unittest.mock import MagicMock
 
 import pytest
 import torch
@@ -24,6 +23,7 @@ from invokeai.backend.model_manager.load.load_default import put_in_eval_mode
 from invokeai.backend.model_manager.load.model_loaders.flux import CLIPSingleFileLoader
 from invokeai.backend.model_manager.taxonomy import ClipVariantType, SubModelType
 from invokeai.backend.quantization import single_file_checkpoint
+from tests.fixtures.loader_seams import admission_cache
 from tests.fixtures.quantized_payloads import comfy_quant_marker
 
 TINY = CLIPTextConfig(
@@ -42,7 +42,7 @@ TINY = CLIPTextConfig(
 def loader(monkeypatch: pytest.MonkeyPatch) -> CLIPSingleFileLoader:
     monkeypatch.setattr(loader_module, "clip_text_config", lambda _variant: TINY)
     loader = object.__new__(CLIPSingleFileLoader)
-    loader._ram_cache = MagicMock()
+    loader._ram_cache = admission_cache()
     loader._torch_dtype = torch.float32
     return loader
 

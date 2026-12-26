@@ -31,7 +31,7 @@ def store(database: Database) -> ClientStatePersistence:
 
 @pytest.fixture
 def other_user(database: Database) -> str:
-    request = UserCreateRequest(email="other@test.com", display_name="Other", password="Password123")
+    request = UserCreateRequest(email="other@test.com", username="Other", password="Password123")
     return UserService(database).create(request, strict_password_checking=False).user_id
 
 

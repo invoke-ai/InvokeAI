@@ -26,6 +26,7 @@ from invokeai.backend.model_manager.load.model_loaders.ltx2 import (
 )
 from invokeai.backend.model_manager.taxonomy import LTX2VariantType, SubModelType
 from invokeai.backend.util.devices import TorchDevice
+from tests.fixtures.loader_seams import admission_cache
 
 pytestmark = pytest.mark.slow
 
@@ -60,7 +61,7 @@ requires_weights = pytest.mark.skipif(
 
 def _loader(cls, device: torch.device | None = None):
     loader = object.__new__(cls)
-    loader._ram_cache = SimpleNamespace(make_room=lambda _n: None)
+    loader._ram_cache = admission_cache()
     loader._logger = SimpleNamespace(info=lambda *_a, **_k: None, warning=lambda *_a, **_k: None)
     loader._torch_device = device or torch.device("cpu")
     loader._apply_fp8_layerwise_casting = lambda model, _c, _s: model

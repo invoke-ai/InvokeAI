@@ -75,7 +75,7 @@ def index_records(database: Database) -> ImageIndexRecords:
 def other_user_id(database: Database) -> str:
     users = UserService(database)
     user = users.create(
-        UserCreateRequest(email="other@example.com", display_name="Other", password="TestPass123", is_admin=False)
+        UserCreateRequest(email="other@example.com", username="Other", password="TestPass123", is_admin=False)
     )
     return user.user_id
 
@@ -698,7 +698,7 @@ def test_accessible_images_includes_individually_shared_boards(
     # A third party without the share still cannot see it.
     users = UserService(database)
     third_user = users.create(
-        UserCreateRequest(email="third@example.com", display_name="Third", password="TestPass123", is_admin=False)
+        UserCreateRequest(email="third@example.com", username="Third", password="TestPass123", is_admin=False)
     )
     assert index_records.list_accessible_embedded_items(third_user.user_id, MODEL_ID) == []
 

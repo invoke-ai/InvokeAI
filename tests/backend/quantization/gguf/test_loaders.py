@@ -424,16 +424,19 @@ def _quantized_embedding(qtype: gguf.GGMLQuantizationType, rows: int = 37, width
     )
 
 
-@pytest.mark.parametrize("rows_per_chunk", [1, 3])
+@pytest.mark.parametrize(
+    ("budget", "expected_sizes"),
+    [(511, [512] * 37), (3 * 512, [3 * 512] * 12 + [512]), (37 * 512, [37 * 512])],
+    ids=["wide-row", "short-tail", "single-slice"],
+)
 @pytest.mark.parametrize("dtype", [torch.float32, torch.float16, torch.bfloat16])
 @pytest.mark.parametrize(
     "qtype",
     [gguf.GGMLQuantizationType.Q8_0, gguf.GGMLQuantizationType.Q6_K, gguf.GGMLQuantizationType.IQ4_NL],
     ids=lambda qtype: qtype.name,
 )
-def test_unpack_decodes_bounded_rows_bit_exactly(monkeypatch, qtype, dtype, rows_per_chunk):
+def test_unpack_decodes_bounded_rows_bit_exactly(monkeypatch, qtype, dtype, budget, expected_sizes):
     # A row wider than the budget still decodes whole; 37 rows also gives a short final slice.
-    budget = 511 if rows_per_chunk == 1 else 3 * 512
     monkeypatch.setattr(loaders, "_UNPACK_CHUNK_ELEMENTS", budget)
     weight = _quantized_embedding(qtype)
     weight.compute_dtype = dtype
@@ -443,13 +446,17 @@ def test_unpack_decodes_bounded_rows_bit_exactly(monkeypatch, qtype, dtype, rows
 
     def record_rows(tensor):
         result = real_decode(tensor)
-        decoded.append(result.numel())
+        decoded.append((result.numel(), result.data_ptr()))
         return result
 
     monkeypatch.setattr(GGMLTensor, "get_dequantized_tensor", record_rows)
     result = loaders.unpack_ggml_tensor(weight)
 
-    assert decoded == ([512] * 37 if rows_per_chunk == 1 else [3 * 512] * 12 + [512])
+    assert [size for size, _ in decoded] == expected_sizes
+    if len(decoded) == 1:
+        # A single decode already owns the whole output. A second destination doubles its live storage.
+        assert result.data_ptr() == decoded[0][1]
+    assert result.shape == expected.shape
     assert result.dtype == dtype
     assert result.device == weight.quantized_data.device
     # Compare bytes so NaNs, their payloads, and signed zeros must match exactly.

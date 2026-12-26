@@ -192,7 +192,7 @@ class ForReturnInvocationOutput(BaseInvocationOutput):
         default=None,
         description="The output item to append to the loop output collection",
         title="Output",
-        ui_type=UIType._CollectionItem,
+        ui_type=UIType.Any,
         ui_hidden=True,
     )
     state: Optional[LoopState] = OutputField(
@@ -203,7 +203,7 @@ class ForReturnInvocationOutput(BaseInvocationOutput):
     )
 
 
-@invocation("for_return", version="1.3.2")
+@invocation("for_return", version="1.3.3")
 class ForReturnInvocation(BaseInvocation):
     execution_effects_enabled = True
 
@@ -216,7 +216,7 @@ class ForReturnInvocation(BaseInvocation):
     output: Optional[Any] = InputField(
         default=None,
         description="The output item to append to the loop output collection",
-        ui_type=UIType._CollectionItem,
+        ui_type=UIType.Any,
     )
     state: Optional[LoopState] = InputField(
         default=None,

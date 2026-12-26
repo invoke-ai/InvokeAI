@@ -5,8 +5,8 @@ from invokeai.app.invocations.fields import FieldDescriptions, Input, InputField
 from invokeai.app.invocations.model import VAEField
 from invokeai.app.invocations.primitives import ImageOutput
 from invokeai.app.services.shared.invocation_context import InvocationContext
+from invokeai.backend.model_manager.load.model_cache.memory_manager import MemoryManager
 from invokeai.backend.qwen_image_2_1.vae import SPATIAL_SCALE, choose_tile_size, estimate_working_memory, to_image
-from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.qwen_image_vae import patch_qwen_image_vae_tiling
 
 
@@ -59,10 +59,10 @@ class QwenImage21LatentsToImageInvocation(BaseInvocation, WithMetadata, WithBoar
             mean = torch.tensor(vae.config.latents_mean).view(1, -1, 1, 1, 1).to(device, z.dtype)
             std = torch.tensor(vae.config.latents_std).view(1, -1, 1, 1, 1).to(device, z.dtype)
             z = z * std + mean
-            TorchDevice.empty_cache()
+            MemoryManager.reclaim_unused_memory(collect_cycles=False)
             with torch.inference_mode(), patch_qwen_image_vae_tiling(vae, tile_size, SPATIAL_SCALE):
                 decoded = vae.decode(z, return_dict=False)[0][0, :, 0]
             image = to_image(decoded)
 
-        TorchDevice.empty_cache()
+        MemoryManager.reclaim_unused_memory(collect_cycles=False)
         return ImageOutput.build(context.images.save(image=image))

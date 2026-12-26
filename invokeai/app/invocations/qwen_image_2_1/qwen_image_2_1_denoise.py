@@ -29,6 +29,7 @@ from invokeai.app.invocations.metadata import (
 from invokeai.app.invocations.model import TransformerField
 from invokeai.app.services.shared.invocation_context import InvocationContext
 from invokeai.backend.flux.sampling_utils import clip_timestep_schedule_fractional
+from invokeai.backend.model_manager.memory_capacity import execution_capacity_bytes
 from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelFormat, QwenImage21VariantType
 from invokeai.backend.patches.layer_patcher import LayerPatcher, PatchSpec
 from invokeai.backend.patches.lora_conversions.qwen_image_2_1_lora_conversion_utils import (
@@ -46,7 +47,7 @@ from invokeai.backend.rectified_flow.rectified_flow_inpaint_extension import Rec
 from invokeai.backend.stable_diffusion.diffusers_pipeline import PipelineIntermediateState
 from invokeai.backend.stable_diffusion.diffusion.conditioning_data import QwenImage21ConditioningInfo
 from invokeai.backend.util.attention import sdpa_score_matrix_bytes
-from invokeai.backend.util.devices import TorchDevice, device_has_dedicated_vram, device_is_integrated_cuda
+from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.logging import InvokeAILogger
 
 LATENT_CHANNELS = 64
@@ -145,22 +146,13 @@ _PER_SAMPLE_LINEARS = frozenset(
 
 
 def prefix_cache_fits(cache_bytes: int, device: torch.device) -> bool:
-    """Whether the prefix caches can stay on the GPU for the whole run.
+    """Keep persistent prefix keys and values within half the execution budget.
 
-    They cannot be offloaded the way the transformer's weights can, so caches larger than half the card would
-    leave too little for the model however it streams: four references at CFG above 1 hold ~16 GiB. Past that the
-    prefix is recomputed every step instead -- slower, but within the memory of an ordinary run. Memory that is
-    CPU and MPS are not limited here. Integrated CUDA uses host headroom; integrated XPU and cards with unknown size
-    retain their existing behavior.
+    The cache cannot offload these tensors with the transformer weights. Four references with
+    guidance above 1 hold about 16 GiB. Recompute the prefix each step if it would crowd out the model.
     """
-    if device_is_integrated_cuda(device):
-        available = TorchDevice.integrated_cuda_memory_free(device)
-        return cache_bytes <= available // 2
-    if not device_has_dedicated_vram(device):
-        return True
-    backend = torch.xpu if device.type == "xpu" else torch.cuda
-    total = int(backend.get_device_properties(device).total_memory)
-    return total == 0 or cache_bytes <= total // 2
+    capacity = execution_capacity_bytes(device, purpose="prefix_cache")
+    return capacity is None or cache_bytes <= capacity // 2
 
 
 def prefix_segments(info: QwenImage21ConditioningInfo) -> list[int]:
@@ -460,7 +452,7 @@ class QwenImage21DenoiseInvocation(BaseInvocation, WithMetadata):
             use_cache = False
             logger.info(
                 f"Qwen-Image-2.1: the prefix caches would hold {cache_bytes / 1024**3:.1f} GiB, more than half of "
-                "this GPU; recomputing the prefix every step instead, which is slower."
+                "the memory budget. Recomputing the prefix every step instead, which is slower."
             )
         working_memory = self._estimate_working_memory(
             image_seq_len, pos_prefix, neg_prefix, do_cfg, use_cache, dtype.itemsize, kv_bytes_per_token

@@ -119,25 +119,39 @@ Invoke is free software under the Apache 2.0 license, made by [contributors arou
 
 Invoke's open-source development is funded by its sponsors. If Invoke is valuable to you or your business, [sponsor us][sponsor link]; it pays for maintenance, new features and community support.
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/invoke-ai/InvokeAI/main/.github/readme/blacksmith-dark.webp"><img src="https://raw.githubusercontent.com/invoke-ai/InvokeAI/main/.github/readme/blacksmith-light.webp" alt="CI powered by Blacksmith" width="275"></picture>
+### In-kind support providers
 
-[Blacksmith](https://www.blacksmith.sh/) runs Invoke's continuous integration on its virtual machines.
+<table>
+<tr><td align="right"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/invoke-ai/InvokeAI/main/.github/readme/blacksmith-dark.webp"><img src="https://raw.githubusercontent.com/invoke-ai/InvokeAI/main/.github/readme/blacksmith-light.webp" alt="" width="240"></picture></td><td><a href="https://www.blacksmith.sh/">Blacksmith</a> runs Invoke's continuous integration on its virtual machines.</td></tr>
+<tr><td align="right"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/invoke-ai/InvokeAI/main/.github/readme/nvidia-dark.webp"><img src="https://raw.githubusercontent.com/invoke-ai/InvokeAI/main/.github/readme/nvidia-light.webp" alt="" width="87"></picture></td><td><a href="https://nvidia.com/en-us/">NVIDIA</a> has provided the development team with hardware for development and testing.</td></tr>
+<tr><td align="right"><picture><img src="https://avatars.githubusercontent.com/u/202771000?s=200&v=4" alt="" width="64"></picture></td><td><a href="https://github.com/ossign">OSSign</a> code signs our Windows binaries.</td></tr>
+</table>
 
-**Power users ($50/mo)**
+### Studio tier ($250/mo)
 
-<a href="https://github.com/mickr777"><img src="https://github.com/mickr777.png?size=64" width="32" height="32" align="middle" alt=""> mickr777</a> &nbsp;
-<a href="https://github.com/Astroburner"><img src="https://github.com/Astroburner.png?size=64" width="32" height="32" align="middle" alt=""> Astroburner</a> &nbsp;
-and 2 anonymous donors
+<table>
+<tr><td align="right"><picture><img src="https://raw.githubusercontent.com/invoke-ai/InvokeAI/main/.github/readme/everxcloud.webp" alt="" width="90"></picture></td><td><a href="https://everxcloud.ai/en">EverXCloud</a></td></tr>
+</table>
 
-**Backers ($15/mo)**
+### Power users tier ($50/mo)
 
-<a href="https://github.com/apokolypsse"><img src="https://github.com/apokolypsse.png?size=64" width="32" height="32" align="middle" alt=""> apokolypsse</a> &nbsp;
-<a href="https://github.com/Romeotechguy"><img src="https://github.com/Romeotechguy.png?size=64" width="32" height="32" align="middle" alt=""> Romeotechguy</a> &nbsp;
-<a href="https://github.com/Pynshe9"><img src="https://github.com/Pynshe9.png?size=64" width="32" height="32" align="middle" alt=""> Pynshe9</a> &nbsp;
-<a href="https://github.com/CarstenD74"><img src="https://github.com/CarstenD74.png?size=64" width="32" height="32" align="middle" alt=""> CarstenD74</a> &nbsp;
-<a href="https://github.com/zamjoor"><img src="https://github.com/zamjoor.png?size=64" width="32" height="32" align="middle" alt=""> zamjoor</a> &nbsp;
-<a href="https://github.com/FusionBreak"><img src="https://github.com/FusionBreak.png?size=64" width="32" height="32" align="middle" alt=""> FusionBreak</a> &nbsp;
-and 2 anonymous donors
+<table>
+<tr><td align="right"><picture><img src="https://github.com/mickr777.png?size=64" width="32" height="32" alt=""></picture></td><td><a href="https://github.com/mickr777">mickr777</a></td></tr>
+<tr><td align="right"><picture><img src="https://github.com/Astroburner.png?size=64" width="32" height="32" alt=""></picture></td><td><a href="https://github.com/Astroburner">Astroburner</a></td></tr>
+<tr><td colspan="2">and 2 anonymous donors</td></tr>
+</table>
+
+### Backers tier ($15/mo)
+
+<table>
+<tr><td align="right"><picture><img src="https://github.com/apokolypsse.png?size=64" width="32" height="32" alt=""></picture></td><td><a href="https://github.com/apokolypsse">apokolypsse</a></td></tr>
+<tr><td align="right"><picture><img src="https://github.com/Romeotechguy.png?size=64" width="32" height="32" alt=""></picture></td><td><a href="https://github.com/Romeotechguy">Romeotechguy</a></td></tr>
+<tr><td align="right"><picture><img src="https://github.com/Pynshe9.png?size=64" width="32" height="32" alt=""></picture></td><td><a href="https://github.com/Pynshe9">Pynshe9</a></td></tr>
+<tr><td align="right"><picture><img src="https://github.com/CarstenD74.png?size=64" width="32" height="32" alt=""></picture></td><td><a href="https://github.com/CarstenD74">CarstenD74</a></td></tr>
+<tr><td align="right"><picture><img src="https://github.com/zamjoor.png?size=64" width="32" height="32" alt=""></picture></td><td><a href="https://github.com/zamjoor">zamjoor</a></td></tr>
+<tr><td align="right"><picture><img src="https://github.com/FusionBreak.png?size=64" width="32" height="32" alt=""></picture></td><td><a href="https://github.com/FusionBreak">FusionBreak</a></td></tr>
+<tr><td colspan="2">and 2 anonymous donors</td></tr>
+</table>
 
 ## Thanks
 

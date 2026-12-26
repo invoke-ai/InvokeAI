@@ -1,0 +1,2074 @@
+{
+  "schema_version": 1,
+  "coefficients": [
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "native"
+      },
+      "values": {
+        "k_decode_bf16": 66,
+        "b_decode_bf16": 27262976,
+        "k_decode_fp32": 99,
+        "b_decode_fp32": 20971520,
+        "k_encode_fp32": 15,
+        "b_encode_fp32": 645922816
+      },
+      "provenance": "Fitted on the fresh-process points of scripts/calibrate_minimax_h3_image_vae_working_memory.py (2026-12-10, real weights, diffusers 0.43.0, built-in 256 px tiling at 64 px overlap, one process per point, max_memory_reserved above the loaded weights): square images of 256 to 6272 px, decode in bf16 and fp32, encode in fp32. Per pixel the decoded tiles and the stitched image; the base is one tile's activations and the kernels' workspaces. Decodes below the model's 2048x2048 minimum area and encodes below a reference's 1024 px short edge bound their estimates from below only: the app runs none. NVIDIA GeForce RTX 4090, Windows, torch 2.13.0+cu130, no allocator configuration."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "cudaMallocAsync"
+      },
+      "values": {
+        "k_decode_bf16": 53,
+        "b_decode_bf16": 32505856,
+        "k_decode_fp32": 52,
+        "b_decode_fp32": 57671680,
+        "k_encode_fp32": 18,
+        "b_encode_fp32": 492830720
+      },
+      "provenance": "Fitted on the fresh-process points of scripts/calibrate_minimax_h3_image_vae_working_memory.py (2026-12-10, real weights, diffusers 0.43.0, built-in 256 px tiling at 64 px overlap, one process per point, max_memory_reserved above the loaded weights): square images of 256 to 6272 px, decode in bf16 and fp32, encode in fp32. Per pixel the decoded tiles and the stitched image; the base is one tile's activations and the kernels' workspaces. Decodes below the model's 2048x2048 minimum area and encodes below a reference's 1024 px short edge bound their estimates from below only: the app runs none. NVIDIA GeForce RTX 4090, Windows, torch 2.13.0+cu130, backend:cudaMallocAsync."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "native"
+      },
+      "values": {
+        "k_decode_bf16": 66,
+        "b_decode_bf16": 93323264,
+        "k_decode_fp32": 99,
+        "b_decode_fp32": 109051904,
+        "k_encode_fp32": 15,
+        "b_encode_fp32": 603979776
+      },
+      "provenance": "Fitted on the fresh-process points of scripts/calibrate_minimax_h3_image_vae_working_memory.py (2026-12-10, real weights, diffusers 0.43.0, built-in 256 px tiling at 64 px overlap, one process per point, max_memory_reserved above the loaded weights): square images of 256 to 6272 px, decode in bf16 and fp32, encode in fp32. Per pixel the decoded tiles and the stitched image; the base is one tile's activations and the kernels' workspaces. Decodes below the model's 2048x2048 minimum area and encodes below a reference's 1024 px short edge bound their estimates from below only: the app runs none. AMD Radeon RX 9060 XT (gfx1200), Windows, torch 2.13.0+rocm10.1.0, expandable_segments:False, the encoder's conv3d decomposed as the loader runs it on ROCm. Measured on Windows only, where MIOpen's native allocator demands up to 1.6x what it does on Linux, so Linux is priced on the safe side."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "expandable",
+        "os": "windows"
+      },
+      "values": {
+        "k_decode_bf16": 63,
+        "b_decode_bf16": 113246208,
+        "k_decode_fp32": 87,
+        "b_decode_fp32": 106954752,
+        "k_encode_fp32": 19,
+        "b_encode_fp32": 493879296
+      },
+      "provenance": "Fitted on the fresh-process points of scripts/calibrate_minimax_h3_image_vae_working_memory.py (2026-12-10, real weights, diffusers 0.43.0, built-in 256 px tiling at 64 px overlap, one process per point, max_memory_reserved above the loaded weights): square images of 256 to 6272 px, decode in bf16 and fp32, encode in fp32. Per pixel the decoded tiles and the stitched image; the base is one tile's activations and the kernels' workspaces. Decodes below the model's 2048x2048 minimum area and encodes below a reference's 1024 px short edge bound their estimates from below only: the app runs none. AMD Radeon RX 9060 XT (gfx1200), Windows, torch 2.13.0+rocm10.1.0, expandable_segments:True (the default for ROCm on Windows), the encoder's conv3d decomposed as the loader runs it on ROCm."
+    }
+  ],
+  "points": [
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "cudaMallocAsync"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 256,
+        "width": 256,
+        "dtype": "bf16"
+      },
+      "measured_bytes": 33554432,
+      "method": "reserved_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, PYTORCH_CUDA_ALLOC_CONF=backend:cudaMallocAsync (torch reports the cudaMallocAsync allocator), real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "cudaMallocAsync"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 512,
+        "width": 512,
+        "dtype": "bf16"
+      },
+      "measured_bytes": 33554432,
+      "method": "reserved_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, PYTORCH_CUDA_ALLOC_CONF=backend:cudaMallocAsync (torch reports the cudaMallocAsync allocator), real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "cudaMallocAsync"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 1024,
+        "width": 1024,
+        "dtype": "bf16"
+      },
+      "measured_bytes": 67108864,
+      "method": "reserved_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, PYTORCH_CUDA_ALLOC_CONF=backend:cudaMallocAsync (torch reports the cudaMallocAsync allocator), real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "cudaMallocAsync"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 1536,
+        "width": 1536,
+        "dtype": "bf16"
+      },
+      "measured_bytes": 134217728,
+      "method": "reserved_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, PYTORCH_CUDA_ALLOC_CONF=backend:cudaMallocAsync (torch reports the cudaMallocAsync allocator), real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "cudaMallocAsync"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 2048,
+        "width": 2048,
+        "dtype": "bf16"
+      },
+      "measured_bytes": 234881024,
+      "method": "reserved_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, PYTORCH_CUDA_ALLOC_CONF=backend:cudaMallocAsync (torch reports the cudaMallocAsync allocator), real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "cudaMallocAsync"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 3072,
+        "width": 3072,
+        "dtype": "bf16"
+      },
+      "measured_bytes": 503316480,
+      "method": "reserved_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, PYTORCH_CUDA_ALLOC_CONF=backend:cudaMallocAsync (torch reports the cudaMallocAsync allocator), real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "cudaMallocAsync"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 4096,
+        "width": 4096,
+        "dtype": "bf16"
+      },
+      "measured_bytes": 805306368,
+      "method": "reserved_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, PYTORCH_CUDA_ALLOC_CONF=backend:cudaMallocAsync (torch reports the cudaMallocAsync allocator), real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "cudaMallocAsync"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 5120,
+        "width": 5120,
+        "dtype": "bf16"
+      },
+      "measured_bytes": 1174405120,
+      "method": "reserved_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, PYTORCH_CUDA_ALLOC_CONF=backend:cudaMallocAsync (torch reports the cudaMallocAsync allocator), real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "cudaMallocAsync"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 6272,
+        "width": 6272,
+        "dtype": "bf16"
+      },
+      "measured_bytes": 1744830464,
+      "method": "reserved_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, PYTORCH_CUDA_ALLOC_CONF=backend:cudaMallocAsync (torch reports the cudaMallocAsync allocator), real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "cudaMallocAsync"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 256,
+        "width": 256,
+        "dtype": "fp32"
+      },
+      "measured_bytes": 33554432,
+      "method": "reserved_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, PYTORCH_CUDA_ALLOC_CONF=backend:cudaMallocAsync (torch reports the cudaMallocAsync allocator), real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "cudaMallocAsync"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 512,
+        "width": 512,
+        "dtype": "fp32"
+      },
+      "measured_bytes": 67108864,
+      "method": "reserved_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, PYTORCH_CUDA_ALLOC_CONF=backend:cudaMallocAsync (torch reports the cudaMallocAsync allocator), real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "cudaMallocAsync"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 1024,
+        "width": 1024,
+        "dtype": "fp32"
+      },
+      "measured_bytes": 67108864,
+      "method": "reserved_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, PYTORCH_CUDA_ALLOC_CONF=backend:cudaMallocAsync (torch reports the cudaMallocAsync allocator), real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "cudaMallocAsync"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 1536,
+        "width": 1536,
+        "dtype": "fp32"
+      },
+      "measured_bytes": 134217728,
+      "method": "reserved_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, PYTORCH_CUDA_ALLOC_CONF=backend:cudaMallocAsync (torch reports the cudaMallocAsync allocator), real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "cudaMallocAsync"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 2048,
+        "width": 2048,
+        "dtype": "fp32"
+      },
+      "measured_bytes": 234881024,
+      "method": "reserved_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, PYTORCH_CUDA_ALLOC_CONF=backend:cudaMallocAsync (torch reports the cudaMallocAsync allocator), real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "cudaMallocAsync"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 3072,
+        "width": 3072,
+        "dtype": "fp32"
+      },
+      "measured_bytes": 469762048,
+      "method": "reserved_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, PYTORCH_CUDA_ALLOC_CONF=backend:cudaMallocAsync (torch reports the cudaMallocAsync allocator), real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "cudaMallocAsync"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 4096,
+        "width": 4096,
+        "dtype": "fp32"
+      },
+      "measured_bytes": 872415232,
+      "method": "reserved_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, PYTORCH_CUDA_ALLOC_CONF=backend:cudaMallocAsync (torch reports the cudaMallocAsync allocator), real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "cudaMallocAsync"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 5120,
+        "width": 5120,
+        "dtype": "fp32"
+      },
+      "measured_bytes": 1308622848,
+      "method": "reserved_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, PYTORCH_CUDA_ALLOC_CONF=backend:cudaMallocAsync (torch reports the cudaMallocAsync allocator), real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "cudaMallocAsync"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 6272,
+        "width": 6272,
+        "dtype": "fp32"
+      },
+      "measured_bytes": 1912602624,
+      "method": "reserved_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, PYTORCH_CUDA_ALLOC_CONF=backend:cudaMallocAsync (torch reports the cudaMallocAsync allocator), real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "cudaMallocAsync"
+      },
+      "features": {
+        "operation": "encode",
+        "height": 256,
+        "width": 256,
+        "dtype": "fp32"
+      },
+      "measured_bytes": 469762048,
+      "method": "reserved_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, PYTORCH_CUDA_ALLOC_CONF=backend:cudaMallocAsync (torch reports the cudaMallocAsync allocator), real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "cudaMallocAsync"
+      },
+      "features": {
+        "operation": "encode",
+        "height": 512,
+        "width": 512,
+        "dtype": "fp32"
+      },
+      "measured_bytes": 469762048,
+      "method": "reserved_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, PYTORCH_CUDA_ALLOC_CONF=backend:cudaMallocAsync (torch reports the cudaMallocAsync allocator), real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "cudaMallocAsync"
+      },
+      "features": {
+        "operation": "encode",
+        "height": 1024,
+        "width": 1024,
+        "dtype": "fp32"
+      },
+      "measured_bytes": 469762048,
+      "method": "reserved_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, PYTORCH_CUDA_ALLOC_CONF=backend:cudaMallocAsync (torch reports the cudaMallocAsync allocator), real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "cudaMallocAsync"
+      },
+      "features": {
+        "operation": "encode",
+        "height": 1536,
+        "width": 1536,
+        "dtype": "fp32"
+      },
+      "measured_bytes": 469762048,
+      "method": "reserved_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, PYTORCH_CUDA_ALLOC_CONF=backend:cudaMallocAsync (torch reports the cudaMallocAsync allocator), real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "cudaMallocAsync"
+      },
+      "features": {
+        "operation": "encode",
+        "height": 2048,
+        "width": 2048,
+        "dtype": "fp32"
+      },
+      "measured_bytes": 536870912,
+      "method": "reserved_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, PYTORCH_CUDA_ALLOC_CONF=backend:cudaMallocAsync (torch reports the cudaMallocAsync allocator), real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "cudaMallocAsync"
+      },
+      "features": {
+        "operation": "encode",
+        "height": 3072,
+        "width": 3072,
+        "dtype": "fp32"
+      },
+      "measured_bytes": 603979776,
+      "method": "reserved_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, PYTORCH_CUDA_ALLOC_CONF=backend:cudaMallocAsync (torch reports the cudaMallocAsync allocator), real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "cudaMallocAsync"
+      },
+      "features": {
+        "operation": "encode",
+        "height": 4096,
+        "width": 4096,
+        "dtype": "fp32"
+      },
+      "measured_bytes": 704643072,
+      "method": "reserved_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, PYTORCH_CUDA_ALLOC_CONF=backend:cudaMallocAsync (torch reports the cudaMallocAsync allocator), real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "cudaMallocAsync"
+      },
+      "features": {
+        "operation": "encode",
+        "height": 5120,
+        "width": 5120,
+        "dtype": "fp32"
+      },
+      "measured_bytes": 872415232,
+      "method": "reserved_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, PYTORCH_CUDA_ALLOC_CONF=backend:cudaMallocAsync (torch reports the cudaMallocAsync allocator), real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "cudaMallocAsync"
+      },
+      "features": {
+        "operation": "encode",
+        "height": 6272,
+        "width": 6272,
+        "dtype": "fp32"
+      },
+      "measured_bytes": 1107296256,
+      "method": "reserved_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, PYTORCH_CUDA_ALLOC_CONF=backend:cudaMallocAsync (torch reports the cudaMallocAsync allocator), real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "native"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 256,
+        "width": 256,
+        "dtype": "bf16"
+      },
+      "measured_bytes": 29360128,
+      "method": "reserved_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, no allocator configuration (torch reports the native allocator), real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "native"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 512,
+        "width": 512,
+        "dtype": "bf16"
+      },
+      "measured_bytes": 31457280,
+      "method": "reserved_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, no allocator configuration (torch reports the native allocator), real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "native"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 1024,
+        "width": 1024,
+        "dtype": "bf16"
+      },
+      "measured_bytes": 62914560,
+      "method": "reserved_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, no allocator configuration (torch reports the native allocator), real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "native"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 1536,
+        "width": 1536,
+        "dtype": "bf16"
+      },
+      "measured_bytes": 159383552,
+      "method": "reserved_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, no allocator configuration (torch reports the native allocator), real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "native"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 2048,
+        "width": 2048,
+        "dtype": "bf16"
+      },
+      "measured_bytes": 276824064,
+      "method": "reserved_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, no allocator configuration (torch reports the native allocator), real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "native"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 3072,
+        "width": 3072,
+        "dtype": "bf16"
+      },
+      "measured_bytes": 595591168,
+      "method": "reserved_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, no allocator configuration (torch reports the native allocator), real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "native"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 4096,
+        "width": 4096,
+        "dtype": "bf16"
+      },
+      "measured_bytes": 1025507328,
+      "method": "reserved_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, no allocator configuration (torch reports the native allocator), real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "native"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 5120,
+        "width": 5120,
+        "dtype": "bf16"
+      },
+      "measured_bytes": 1650458624,
+      "method": "reserved_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, no allocator configuration (torch reports the native allocator), real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "native"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 6272,
+        "width": 6272,
+        "dtype": "bf16"
+      },
+      "measured_bytes": 2478833664,
+      "method": "reserved_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, no allocator configuration (torch reports the native allocator), real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "native"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 256,
+        "width": 256,
+        "dtype": "fp32"
+      },
+      "measured_bytes": 25165824,
+      "method": "reserved_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, no allocator configuration (torch reports the native allocator), real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "native"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 512,
+        "width": 512,
+        "dtype": "fp32"
+      },
+      "measured_bytes": 35651584,
+      "method": "reserved_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, no allocator configuration (torch reports the native allocator), real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "native"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 1024,
+        "width": 1024,
+        "dtype": "fp32"
+      },
+      "measured_bytes": 92274688,
+      "method": "reserved_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, no allocator configuration (torch reports the native allocator), real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "native"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 1536,
+        "width": 1536,
+        "dtype": "fp32"
+      },
+      "measured_bytes": 236978176,
+      "method": "reserved_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, no allocator configuration (torch reports the native allocator), real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "native"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 2048,
+        "width": 2048,
+        "dtype": "fp32"
+      },
+      "measured_bytes": 402653184,
+      "method": "reserved_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, no allocator configuration (torch reports the native allocator), real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "native"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 3072,
+        "width": 3072,
+        "dtype": "fp32"
+      },
+      "measured_bytes": 905969664,
+      "method": "reserved_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, no allocator configuration (torch reports the native allocator), real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "native"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 4096,
+        "width": 4096,
+        "dtype": "fp32"
+      },
+      "measured_bytes": 1553989632,
+      "method": "reserved_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, no allocator configuration (torch reports the native allocator), real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "native"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 5120,
+        "width": 5120,
+        "dtype": "fp32"
+      },
+      "measured_bytes": 2390753280,
+      "method": "reserved_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, no allocator configuration (torch reports the native allocator), real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "native"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 6272,
+        "width": 6272,
+        "dtype": "fp32"
+      },
+      "measured_bytes": 3588227072,
+      "method": "reserved_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, no allocator configuration (torch reports the native allocator), real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "native"
+      },
+      "features": {
+        "operation": "encode",
+        "height": 256,
+        "width": 256,
+        "dtype": "fp32"
+      },
+      "measured_bytes": 574619648,
+      "method": "reserved_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, no allocator configuration (torch reports the native allocator), real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "native"
+      },
+      "features": {
+        "operation": "encode",
+        "height": 512,
+        "width": 512,
+        "dtype": "fp32"
+      },
+      "measured_bytes": 572522496,
+      "method": "reserved_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, no allocator configuration (torch reports the native allocator), real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "native"
+      },
+      "features": {
+        "operation": "encode",
+        "height": 1024,
+        "width": 1024,
+        "dtype": "fp32"
+      },
+      "measured_bytes": 599785472,
+      "method": "reserved_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, no allocator configuration (torch reports the native allocator), real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "native"
+      },
+      "features": {
+        "operation": "encode",
+        "height": 1536,
+        "width": 1536,
+        "dtype": "fp32"
+      },
+      "measured_bytes": 635437056,
+      "method": "reserved_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, no allocator configuration (torch reports the native allocator), real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "native"
+      },
+      "features": {
+        "operation": "encode",
+        "height": 2048,
+        "width": 2048,
+        "dtype": "fp32"
+      },
+      "measured_bytes": 658505728,
+      "method": "reserved_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, no allocator configuration (torch reports the native allocator), real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "native"
+      },
+      "features": {
+        "operation": "encode",
+        "height": 3072,
+        "width": 3072,
+        "dtype": "fp32"
+      },
+      "measured_bytes": 744488960,
+      "method": "reserved_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, no allocator configuration (torch reports the native allocator), real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "native"
+      },
+      "features": {
+        "operation": "encode",
+        "height": 4096,
+        "width": 4096,
+        "dtype": "fp32"
+      },
+      "measured_bytes": 803209216,
+      "method": "reserved_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, no allocator configuration (torch reports the native allocator), real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "native"
+      },
+      "features": {
+        "operation": "encode",
+        "height": 5120,
+        "width": 5120,
+        "dtype": "fp32"
+      },
+      "measured_bytes": 769654784,
+      "method": "reserved_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, no allocator configuration (torch reports the native allocator), real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "native"
+      },
+      "features": {
+        "operation": "encode",
+        "height": 6272,
+        "width": 6272,
+        "dtype": "fp32"
+      },
+      "measured_bytes": 1155530752,
+      "method": "reserved_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, no allocator configuration (torch reports the native allocator), real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "expandable",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 256,
+        "width": 256,
+        "dtype": "bf16"
+      },
+      "measured_bytes": 111149056,
+      "method": "reserved_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True (torch reports the native allocator), MIOPEN_FIND_MODE=FAST, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed, real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "expandable",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 512,
+        "width": 512,
+        "dtype": "bf16"
+      },
+      "measured_bytes": 115343360,
+      "method": "reserved_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True (torch reports the native allocator), MIOPEN_FIND_MODE=FAST, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed, real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "expandable",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 1024,
+        "width": 1024,
+        "dtype": "bf16"
+      },
+      "measured_bytes": 161480704,
+      "method": "reserved_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True (torch reports the native allocator), MIOPEN_FIND_MODE=FAST, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed, real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "expandable",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 1536,
+        "width": 1536,
+        "dtype": "bf16"
+      },
+      "measured_bytes": 241172480,
+      "method": "reserved_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True (torch reports the native allocator), MIOPEN_FIND_MODE=FAST, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed, real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "expandable",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 2048,
+        "width": 2048,
+        "dtype": "bf16"
+      },
+      "measured_bytes": 348127232,
+      "method": "reserved_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True (torch reports the native allocator), MIOPEN_FIND_MODE=FAST, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed, real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "expandable",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 3072,
+        "width": 3072,
+        "dtype": "bf16"
+      },
+      "measured_bytes": 654311424,
+      "method": "reserved_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True (torch reports the native allocator), MIOPEN_FIND_MODE=FAST, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed, real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "expandable",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 4096,
+        "width": 4096,
+        "dtype": "bf16"
+      },
+      "measured_bytes": 1084227584,
+      "method": "reserved_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True (torch reports the native allocator), MIOPEN_FIND_MODE=FAST, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed, real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "expandable",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 5120,
+        "width": 5120,
+        "dtype": "bf16"
+      },
+      "measured_bytes": 1663041536,
+      "method": "reserved_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True (torch reports the native allocator), MIOPEN_FIND_MODE=FAST, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed, real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "expandable",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 6272,
+        "width": 6272,
+        "dtype": "bf16"
+      },
+      "measured_bytes": 2434793472,
+      "method": "reserved_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True (torch reports the native allocator), MIOPEN_FIND_MODE=FAST, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed, real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "expandable",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 256,
+        "width": 256,
+        "dtype": "fp32"
+      },
+      "measured_bytes": 106954752,
+      "method": "reserved_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True (torch reports the native allocator), MIOPEN_FIND_MODE=FAST, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed, real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "expandable",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 512,
+        "width": 512,
+        "dtype": "fp32"
+      },
+      "measured_bytes": 117440512,
+      "method": "reserved_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True (torch reports the native allocator), MIOPEN_FIND_MODE=FAST, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed, real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "expandable",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 1024,
+        "width": 1024,
+        "dtype": "fp32"
+      },
+      "measured_bytes": 150994944,
+      "method": "reserved_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True (torch reports the native allocator), MIOPEN_FIND_MODE=FAST, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed, real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "expandable",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 1536,
+        "width": 1536,
+        "dtype": "fp32"
+      },
+      "measured_bytes": 247463936,
+      "method": "reserved_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True (torch reports the native allocator), MIOPEN_FIND_MODE=FAST, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed, real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "expandable",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 2048,
+        "width": 2048,
+        "dtype": "fp32"
+      },
+      "measured_bytes": 398458880,
+      "method": "reserved_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True (torch reports the native allocator), MIOPEN_FIND_MODE=FAST, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed, real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "expandable",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 3072,
+        "width": 3072,
+        "dtype": "fp32"
+      },
+      "measured_bytes": 761266176,
+      "method": "reserved_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True (torch reports the native allocator), MIOPEN_FIND_MODE=FAST, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed, real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "expandable",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 4096,
+        "width": 4096,
+        "dtype": "fp32"
+      },
+      "measured_bytes": 1266679808,
+      "method": "reserved_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True (torch reports the native allocator), MIOPEN_FIND_MODE=FAST, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed, real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "expandable",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 5120,
+        "width": 5120,
+        "dtype": "fp32"
+      },
+      "measured_bytes": 1958739968,
+      "method": "reserved_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True (torch reports the native allocator), MIOPEN_FIND_MODE=FAST, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed, real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "expandable",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 6272,
+        "width": 6272,
+        "dtype": "fp32"
+      },
+      "measured_bytes": 3336568832,
+      "method": "reserved_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True (torch reports the native allocator), MIOPEN_FIND_MODE=FAST, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed, real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "expandable",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "encode",
+        "height": 256,
+        "width": 256,
+        "dtype": "fp32"
+      },
+      "measured_bytes": 442499072,
+      "method": "reserved_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True (torch reports the native allocator), MIOPEN_FIND_MODE=FAST, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed, real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "expandable",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "encode",
+        "height": 512,
+        "width": 512,
+        "dtype": "fp32"
+      },
+      "measured_bytes": 467664896,
+      "method": "reserved_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True (torch reports the native allocator), MIOPEN_FIND_MODE=FAST, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed, real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "expandable",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "encode",
+        "height": 1024,
+        "width": 1024,
+        "dtype": "fp32"
+      },
+      "measured_bytes": 488636416,
+      "method": "reserved_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True (torch reports the native allocator), MIOPEN_FIND_MODE=FAST, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed, real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "expandable",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "encode",
+        "height": 1536,
+        "width": 1536,
+        "dtype": "fp32"
+      },
+      "measured_bytes": 490733568,
+      "method": "reserved_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True (torch reports the native allocator), MIOPEN_FIND_MODE=FAST, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed, real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "expandable",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "encode",
+        "height": 2048,
+        "width": 2048,
+        "dtype": "fp32"
+      },
+      "measured_bytes": 494927872,
+      "method": "reserved_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True (torch reports the native allocator), MIOPEN_FIND_MODE=FAST, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed, real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "expandable",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "encode",
+        "height": 3072,
+        "width": 3072,
+        "dtype": "fp32"
+      },
+      "measured_bytes": 608174080,
+      "method": "reserved_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True (torch reports the native allocator), MIOPEN_FIND_MODE=FAST, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed, real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "expandable",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "encode",
+        "height": 4096,
+        "width": 4096,
+        "dtype": "fp32"
+      },
+      "measured_bytes": 706740224,
+      "method": "reserved_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True (torch reports the native allocator), MIOPEN_FIND_MODE=FAST, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed, real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "expandable",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "encode",
+        "height": 5120,
+        "width": 5120,
+        "dtype": "fp32"
+      },
+      "measured_bytes": 937426944,
+      "method": "reserved_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True (torch reports the native allocator), MIOPEN_FIND_MODE=FAST, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed, real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "expandable",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "encode",
+        "height": 6272,
+        "width": 6272,
+        "dtype": "fp32"
+      },
+      "measured_bytes": 1050673152,
+      "method": "reserved_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True (torch reports the native allocator), MIOPEN_FIND_MODE=FAST, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed, real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "native",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 256,
+        "width": 256,
+        "dtype": "bf16"
+      },
+      "measured_bytes": 92274688,
+      "method": "reserved_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:False (torch reports the native allocator), MIOPEN_FIND_MODE=FAST, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed, real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "native",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 512,
+        "width": 512,
+        "dtype": "bf16"
+      },
+      "measured_bytes": 94371840,
+      "method": "reserved_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:False (torch reports the native allocator), MIOPEN_FIND_MODE=FAST, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed, real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "native",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 1024,
+        "width": 1024,
+        "dtype": "bf16"
+      },
+      "measured_bytes": 138412032,
+      "method": "reserved_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:False (torch reports the native allocator), MIOPEN_FIND_MODE=FAST, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed, real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "native",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 1536,
+        "width": 1536,
+        "dtype": "bf16"
+      },
+      "measured_bytes": 222298112,
+      "method": "reserved_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:False (torch reports the native allocator), MIOPEN_FIND_MODE=FAST, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed, real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "native",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 2048,
+        "width": 2048,
+        "dtype": "bf16"
+      },
+      "measured_bytes": 339738624,
+      "method": "reserved_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:False (torch reports the native allocator), MIOPEN_FIND_MODE=FAST, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed, real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "native",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 3072,
+        "width": 3072,
+        "dtype": "bf16"
+      },
+      "measured_bytes": 658505728,
+      "method": "reserved_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:False (torch reports the native allocator), MIOPEN_FIND_MODE=FAST, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed, real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "native",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 4096,
+        "width": 4096,
+        "dtype": "bf16"
+      },
+      "measured_bytes": 1109393408,
+      "method": "reserved_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:False (torch reports the native allocator), MIOPEN_FIND_MODE=FAST, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed, real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "native",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 5120,
+        "width": 5120,
+        "dtype": "bf16"
+      },
+      "measured_bytes": 1713373184,
+      "method": "reserved_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:False (torch reports the native allocator), MIOPEN_FIND_MODE=FAST, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed, real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "native",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 6272,
+        "width": 6272,
+        "dtype": "bf16"
+      },
+      "measured_bytes": 2545942528,
+      "method": "reserved_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:False (torch reports the native allocator), MIOPEN_FIND_MODE=FAST, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed, real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "native",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 256,
+        "width": 256,
+        "dtype": "fp32"
+      },
+      "measured_bytes": 109051904,
+      "method": "reserved_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:False (torch reports the native allocator), MIOPEN_FIND_MODE=FAST, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed, real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "native",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 512,
+        "width": 512,
+        "dtype": "fp32"
+      },
+      "measured_bytes": 119537664,
+      "method": "reserved_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:False (torch reports the native allocator), MIOPEN_FIND_MODE=FAST, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed, real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "native",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 1024,
+        "width": 1024,
+        "dtype": "fp32"
+      },
+      "measured_bytes": 176160768,
+      "method": "reserved_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:False (torch reports the native allocator), MIOPEN_FIND_MODE=FAST, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed, real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "native",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 1536,
+        "width": 1536,
+        "dtype": "fp32"
+      },
+      "measured_bytes": 320864256,
+      "method": "reserved_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:False (torch reports the native allocator), MIOPEN_FIND_MODE=FAST, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed, real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "native",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 2048,
+        "width": 2048,
+        "dtype": "fp32"
+      },
+      "measured_bytes": 486539264,
+      "method": "reserved_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:False (torch reports the native allocator), MIOPEN_FIND_MODE=FAST, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed, real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "native",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 3072,
+        "width": 3072,
+        "dtype": "fp32"
+      },
+      "measured_bytes": 989855744,
+      "method": "reserved_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:False (torch reports the native allocator), MIOPEN_FIND_MODE=FAST, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed, real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "native",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 4096,
+        "width": 4096,
+        "dtype": "fp32"
+      },
+      "measured_bytes": 1616904192,
+      "method": "reserved_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:False (torch reports the native allocator), MIOPEN_FIND_MODE=FAST, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed, real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "native",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 5120,
+        "width": 5120,
+        "dtype": "fp32"
+      },
+      "measured_bytes": 2474639360,
+      "method": "reserved_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:False (torch reports the native allocator), MIOPEN_FIND_MODE=FAST, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed, real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "native",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 6272,
+        "width": 6272,
+        "dtype": "fp32"
+      },
+      "measured_bytes": 3670016000,
+      "method": "reserved_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:False (torch reports the native allocator), MIOPEN_FIND_MODE=FAST, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed, real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "native",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "encode",
+        "height": 256,
+        "width": 256,
+        "dtype": "fp32"
+      },
+      "measured_bytes": 568328192,
+      "method": "reserved_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:False (torch reports the native allocator), MIOPEN_FIND_MODE=FAST, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed, real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "native",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "encode",
+        "height": 512,
+        "width": 512,
+        "dtype": "fp32"
+      },
+      "measured_bytes": 572522496,
+      "method": "reserved_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:False (torch reports the native allocator), MIOPEN_FIND_MODE=FAST, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed, real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "native",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "encode",
+        "height": 1024,
+        "width": 1024,
+        "dtype": "fp32"
+      },
+      "measured_bytes": 585105408,
+      "method": "reserved_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:False (torch reports the native allocator), MIOPEN_FIND_MODE=FAST, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed, real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "native",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "encode",
+        "height": 1536,
+        "width": 1536,
+        "dtype": "fp32"
+      },
+      "measured_bytes": 603979776,
+      "method": "reserved_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:False (torch reports the native allocator), MIOPEN_FIND_MODE=FAST, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed, real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "native",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "encode",
+        "height": 2048,
+        "width": 2048,
+        "dtype": "fp32"
+      },
+      "measured_bytes": 633339904,
+      "method": "reserved_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:False (torch reports the native allocator), MIOPEN_FIND_MODE=FAST, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed, real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "native",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "encode",
+        "height": 3072,
+        "width": 3072,
+        "dtype": "fp32"
+      },
+      "measured_bytes": 700448768,
+      "method": "reserved_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:False (torch reports the native allocator), MIOPEN_FIND_MODE=FAST, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed, real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "native",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "encode",
+        "height": 4096,
+        "width": 4096,
+        "dtype": "fp32"
+      },
+      "measured_bytes": 805306368,
+      "method": "reserved_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:False (torch reports the native allocator), MIOPEN_FIND_MODE=FAST, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed, real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "native",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "encode",
+        "height": 5120,
+        "width": 5120,
+        "dtype": "fp32"
+      },
+      "measured_bytes": 941621248,
+      "method": "reserved_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:False (torch reports the native allocator), MIOPEN_FIND_MODE=FAST, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed, real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    },
+    {
+      "estimator": "vae.minimax_h3_image",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "native",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "encode",
+        "height": 6272,
+        "width": 6272,
+        "dtype": "fp32"
+      },
+      "measured_bytes": 1128267776,
+      "method": "reserved_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_minimax_h3_image_vae_working_memory.py, 2026-12-10: AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:False (torch reports the native allocator), MIOPEN_FIND_MODE=FAST, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed, real weights, one fresh process per point, max_memory_reserved minus the baseline after the weights loaded."
+    }
+  ]
+}

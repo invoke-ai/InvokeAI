@@ -19,9 +19,11 @@ import safetensors.torch
 import torch
 
 from invokeai.backend.ltx2 import component_configs as cc
+from invokeai.backend.model_manager.configs.default_settings import MainModelDefaultSettings
 from invokeai.backend.model_manager.configs.gemma4_encoder import Gemma4Encoder_Gemma4Encoder_LTX2_Config
 from invokeai.backend.model_manager.configs.ltx2_duration_head import LTX2DurationHead_Checkpoint_Config
 from invokeai.backend.model_manager.configs.main import Main_Checkpoint_LTX2_Config, Main_Diffusers_LTX2_Config
+from invokeai.backend.model_manager.load.model_cache.memory_manager import GB, MappedSafetensors
 from invokeai.backend.model_manager.load.model_loaders import ltx2
 from invokeai.backend.model_manager.load.model_loaders.ltx2 import (
     LTX2CheckpointModel,
@@ -33,12 +35,13 @@ from invokeai.backend.model_manager.load.model_loaders.ltx2 import (
 from invokeai.backend.model_manager.taxonomy import LTX2VariantType, SubModelType
 from invokeai.backend.quantization.int8_convrot import Int8ConvrotLinear
 from invokeai.backend.quantization.nvfp4 import NVFP4Linear
+from tests.backend.model_manager.conftest import patch_integrated_cuda
 from tests.backend.model_manager.load.ltx2_transformer_fixture import (
     TINY_TRANSFORMER,
     official_name,
     tiny_transformer_checkpoint,
 )
-from tests.fixtures.loader_seams import Seam, prepare
+from tests.fixtures.loader_seams import Seam, admission_cache, prepare
 from tests.fixtures.quantized_payloads import comfy_quant_marker, nvfp4_signed_tensors
 
 COMPUTE_DTYPE = torch.bfloat16
@@ -96,7 +99,7 @@ def test_a_dense_bf16_file_loads_every_tensor_reserving_before_the_cast(monkeypa
     if stray_scales:
         sd[official_name(f"{INT8_LAYER}.weight_scale")] = torch.tensor(0.25)
         sd[official_name(f"{INT8_LAYER}.input_scale")] = torch.tensor(0.5)
-    run = prepare(_transformer_seam(), monkeypatch, state_dict=sd, metadata={}, geometry=_tiny_geometry)
+    run = prepare(_transformer_seam(), monkeypatch, state_dict=sd, geometry=_tiny_geometry)
     model = run.load(_checkpoint_config(tmp_path, sd))
 
     assert run.reservation_kwargs[-1]["source_tensors_mapped"] is True
@@ -113,7 +116,7 @@ def test_a_dense_bf16_file_loads_every_tensor_reserving_before_the_cast(monkeypa
 
 def test_an_int8_convrot_layer_stays_packed_under_its_renamed_path(monkeypatch, tmp_path) -> None:
     sd, dense = _int8_checkpoint()
-    run = prepare(_transformer_seam(), monkeypatch, state_dict=sd, metadata={}, geometry=_tiny_geometry)
+    run = prepare(_transformer_seam(), monkeypatch, state_dict=sd, geometry=_tiny_geometry)
     model = run.load(_checkpoint_config(tmp_path, sd))
 
     layer = model.get_submodule(INT8_LAYER)
@@ -137,7 +140,7 @@ def test_a_header_named_nvfp4_layer_stays_packed_under_its_renamed_path(monkeypa
     tensors, expected = nvfp4_signed_tensors(module_path, torch.randint(0, 2, shape, dtype=torch.bool))
     sd.update({f"model.diffusion_model.{k}": v for k, v in tensors.items()})
     metadata = {"_quantization_metadata": json.dumps({"layers": {module_path: {"format": "nvfp4"}}})}
-    run = prepare(_transformer_seam(), monkeypatch, state_dict=sd, metadata=metadata, geometry=_tiny_geometry)
+    run = prepare(_transformer_seam(), monkeypatch, state_dict=sd, geometry=_tiny_geometry)
     model = run.load(_checkpoint_config(tmp_path, sd, metadata=metadata))
 
     layer = model.get_submodule(NVFP4_LAYER)
@@ -149,9 +152,43 @@ def test_a_header_named_nvfp4_layer_stays_packed_under_its_renamed_path(monkeypa
     assert len(run.reserved) == 1
 
 
+@pytest.mark.parametrize(
+    ("loader_type", "config_type"),
+    [(LTX2CheckpointModel, Main_Checkpoint_LTX2_Config), (LTX2FolderModel, Main_Diffusers_LTX2_Config)],
+)
+def test_mapped_transformer_reserves_private_storage_for_layerwise_fp8(monkeypatch, tmp_path, loader_type, config_type):
+    patch_integrated_cuda(monkeypatch, platform="win32")
+    loader = object.__new__(loader_type)
+    monkeypatch.setattr(loader, "get_size_fs", lambda *_: 18 * GB)
+
+    def estimate(fp8_storage, include_host=True):
+        config = config_type.model_construct(
+            path=str(tmp_path), default_settings=MainModelDefaultSettings(fp8_storage=fp8_storage)
+        )
+        return loader._get_load_size_estimates(config, tmp_path, SubModelType.Transformer, include_host=include_host)
+
+    assert estimate(False) == (18 * GB, MappedSafetensors(18 * GB, GB))
+    assert estimate(True) == (18 * GB, MappedSafetensors(18 * GB, 18 * GB))
+    assert estimate(False, include_host=False) == (18 * GB, None)
+
+
+def test_transformer_does_not_reopen_the_file_while_its_weights_are_mapped(monkeypatch, tmp_path):
+    config = _checkpoint_config(tmp_path, tiny_transformer_checkpoint())
+    run = prepare(_transformer_seam(), monkeypatch, geometry=_tiny_geometry)
+    read_weights = safetensors.torch.load_file
+
+    def load_file(path):
+        tensors = read_weights(path)
+        monkeypatch.setattr(safetensors, "safe_open", lambda *_a, **_kw: pytest.fail("overlapping file mappings"))
+        return tensors
+
+    monkeypatch.setattr(safetensors.torch, "load_file", load_file)
+    run.load(config)
+
+
 def test_a_file_without_the_keyframe_embedding_builds_the_model_without_it(monkeypatch, tmp_path) -> None:
     sd = tiny_transformer_checkpoint(keyframe_embedding=False)
-    run = prepare(_transformer_seam(), monkeypatch, state_dict=sd, metadata={}, geometry=_tiny_geometry)
+    run = prepare(_transformer_seam(), monkeypatch, state_dict=sd, geometry=_tiny_geometry)
     model = run.load(_checkpoint_config(tmp_path, sd))
     assert model.config.use_keyframes_abs_pos_embedding is False
     assert getattr(model, "keyframes_abs_pos_embedding", None) is None
@@ -160,7 +197,7 @@ def test_a_file_without_the_keyframe_embedding_builds_the_model_without_it(monke
 def test_a_bare_key_file_loads_the_same_as_a_prefixed_one(monkeypatch, tmp_path) -> None:
     """Identification accepts both spellings, so the loader has to as well."""
     sd = tiny_transformer_checkpoint(prefix="")
-    run = prepare(_transformer_seam(), monkeypatch, state_dict=sd, metadata={}, geometry=_tiny_geometry)
+    run = prepare(_transformer_seam(), monkeypatch, state_dict=sd, geometry=_tiny_geometry)
     model = run.load(_checkpoint_config(tmp_path, sd))
     assert not any(p.is_meta for p in model.parameters())
 
@@ -169,7 +206,7 @@ def test_bundled_component_tensors_are_ignored_not_refused(monkeypatch, tmp_path
     sd = tiny_transformer_checkpoint()
     sd["vae.encoder.conv_in.conv.weight"] = torch.zeros(4, 4)
     sd["model.diffusion_model.video_embeddings_connector.learnable_registers"] = torch.zeros(4, 4)
-    run = prepare(_transformer_seam(), monkeypatch, state_dict=sd, metadata={}, geometry=_tiny_geometry)
+    run = prepare(_transformer_seam(), monkeypatch, state_dict=sd, geometry=_tiny_geometry)
     model = run.load(_checkpoint_config(tmp_path, sd))
     assert not any(p.is_meta for p in model.parameters())
     assert any("ignoring 2 tensor" in str(call) for call in run.loader._logger.info.call_args_list)
@@ -179,7 +216,7 @@ def test_a_header_declared_unsupported_format_is_refused_before_the_tensor_read(
     sd = tiny_transformer_checkpoint()
     header = {"_quantization_metadata": json.dumps({"layers": {"x": {"format": "fp8_scaled"}}})}
     config = _checkpoint_config(tmp_path, sd, metadata=header)
-    run = prepare(_transformer_seam(), monkeypatch, state_dict=sd, metadata=header, geometry=_tiny_geometry)
+    run = prepare(_transformer_seam(), monkeypatch, state_dict=sd, geometry=_tiny_geometry)
     monkeypatch.setattr(safetensors.torch, "load_file", lambda _p: pytest.fail("the tensors were read"))
     with pytest.raises(ValueError, match="fp8_scaled"):
         run.load(config)
@@ -190,7 +227,7 @@ def test_undeclared_float8_weights_are_refused_by_name(monkeypatch, tmp_path) ->
     sd = tiny_transformer_checkpoint()
     key = official_name("transformer_blocks.0.attn1.to_v.weight")
     sd[key] = sd[key].to(torch.float8_e4m3fn)
-    run = prepare(_transformer_seam(), monkeypatch, state_dict=sd, metadata={}, geometry=_tiny_geometry)
+    run = prepare(_transformer_seam(), monkeypatch, state_dict=sd, geometry=_tiny_geometry)
     with pytest.raises(ValueError, match="float8"):
         run.load(_checkpoint_config(tmp_path, sd))
     assert run.reserved == []
@@ -201,7 +238,7 @@ def test_undeclared_float8_weights_are_refused_by_name(monkeypatch, tmp_path) ->
 
 def _folder_loader(reserved: list[int] | None = None) -> LTX2FolderModel:
     loader = object.__new__(LTX2FolderModel)
-    loader._ram_cache = SimpleNamespace(
+    loader._ram_cache = admission_cache(
         make_room=lambda n, **_kwargs: reserved.append(n) if reserved is not None else None
     )
     loader._logger = SimpleNamespace(info=lambda *_a, **_k: None)
@@ -237,7 +274,7 @@ def test_mapped_bf16_components_reserve_the_distinct_fp32_output(
 
     reservations: list[tuple[tuple[int, ...], dict[str, int]]] = []
     loader = object.__new__(loader_type)
-    loader._ram_cache = SimpleNamespace(make_room=lambda *args, **kwargs: reservations.append((args, kwargs)))
+    loader._ram_cache = admission_cache(make_room=lambda *args, **kwargs: reservations.append((args, kwargs)))
     loader._reserve_for_cast(sd, target_dtype)
 
     expected = 12 * target_dtype.itemsize
@@ -438,8 +475,40 @@ def test_the_connectors_are_read_out_of_a_bundled_transformer_file_by_key(monkey
     )
     assert _folder_loader().get_size_fs(config, tmp_path, SubModelType.Connectors) == connector_bytes
     _cpu(monkeypatch)
+    read_paths: list[Path] = []
+    read_checkpoint = ltx2.load_safetensors_checkpoint
+
+    def count_checkpoint_reads(path, **kwargs):
+        read_paths.append(Path(path))
+        return read_checkpoint(path, **kwargs)
+
+    monkeypatch.setattr(ltx2, "load_safetensors_checkpoint", count_checkpoint_reads)
     model = _folder_loader()._load_model(config, SubModelType.Connectors)
     torch.testing.assert_close(model.video_connector.learnable_registers, reference.video_connector.learnable_registers)
+    assert read_paths == [tmp_path / "bundle.safetensors"]
+
+
+def test_filtered_component_reads_owned_tensors_with_pread(monkeypatch, tmp_path) -> None:
+    """A bundled connector read must not map the unrelated transformer payload."""
+    from safetensors import safe_open as real_safe_open
+
+    path = tmp_path / "bundle.safetensors"
+    selected = "video_embeddings_connector.weight"
+    unrelated = "transformer_blocks.0.weight"
+    safetensors.torch.save_file({selected: torch.ones(2), unrelated: torch.ones(1024)}, path)
+    backends: list[str | None] = []
+
+    def tracked_safe_open(*args, **kwargs):
+        backends.append(kwargs.get("backend"))
+        return real_safe_open(*args, **kwargs)
+
+    monkeypatch.setattr("safetensors.safe_open", tracked_safe_open)
+    sd = ltx2._read_dense_component(
+        path, "LTX-2 connector", SimpleNamespace(warning=lambda *_args: None), lambda key: key == selected
+    )
+
+    assert list(sd) == [selected]
+    assert backends and set(backends) == {"pread"}
 
 
 # --- Gemma-4 text tower --------------------------------------------------------------------------
@@ -500,7 +569,7 @@ def test_the_text_tower_loads_from_the_file_with_its_int8_layer_packed(monkeypat
     _cpu(monkeypatch)
     loader = object.__new__(LTX2Gemma4EncoderModel)
     reserved: list[int] = []
-    loader._ram_cache = SimpleNamespace(make_room=lambda n, **_kwargs: reserved.append(n))
+    loader._ram_cache = admission_cache(make_room=lambda n, **_kwargs: reserved.append(n))
     loader._logger = SimpleNamespace(info=lambda *_a, **_k: None)
     config = Gemma4Encoder_Gemma4Encoder_LTX2_Config.model_construct(
         path=str(gemma_folder.root), subfolder="", weight_file="te.safetensors"
@@ -537,7 +606,7 @@ def _load_gemma(monkeypatch, root: Path) -> tuple[torch.nn.Module, list[int]]:
     _cpu(monkeypatch)
     loader = object.__new__(LTX2Gemma4EncoderModel)
     reserved: list[int] = []
-    loader._ram_cache = SimpleNamespace(make_room=lambda n, **_kwargs: reserved.append(n))
+    loader._ram_cache = admission_cache(make_room=lambda n, **_kwargs: reserved.append(n))
     loader._logger = SimpleNamespace(info=lambda *_a, **_k: None)
     config = Gemma4Encoder_Gemma4Encoder_LTX2_Config.model_construct(
         path=str(root), subfolder="", weight_file="te.safetensors"
@@ -585,13 +654,14 @@ def test_the_tokenizer_comes_from_the_same_folder(monkeypatch, tmp_path) -> None
 
 @pytest.fixture
 def gemma4_tokenizer_folder(tmp_path: Path) -> Path:
-    """A folder that trips the Mistral-regex heuristic the released Gemma-4 encoder trips.
+    """A folder that draws transformers' Mistral-regex advice, as the released Gemma-4 encoder does on 5.10.
 
-    Real transformers, no weights: the release's ``model_type`` and no ``transformers_version`` so
-    the heuristic cannot short-circuit, and a vocabulary over 100k with a
-    pre-tokenizer, which is what gates that heuristic at all. Written here rather than mocked so the
-    warnings are the ones transformers actually emits: a reworded message or a renamed kwarg has to
-    fail a test instead of silently returning the advice.
+    Real transformers, no weights: no ``transformers_version``, so the heuristic cannot rule the folder
+    out by version; a vocabulary over 100k with a pre-tokenizer, which is what gates the heuristic at
+    all; and a Mistral ``model_type``, because transformers 5.24 skips a versionless local folder of
+    any other type, the release's ``gemma4_unified_text`` included. Written here rather than mocked so
+    the warnings are the ones transformers actually emits: a reworded message or a renamed kwarg has
+    to fail a test instead of silently returning the advice.
     """
     from tokenizers import Tokenizer, models, pre_tokenizers
 
@@ -604,7 +674,7 @@ def gemma4_tokenizer_folder(tmp_path: Path) -> Path:
         json.dumps({"tokenizer_class": "PreTrainedTokenizerFast", "unk_token": "t0"})
     )
     (root / "config.json").write_text(
-        json.dumps({"model_type": "gemma4_unified_text", "architectures": ["Gemma4UnifiedForCausalLM"]})
+        json.dumps({"model_type": "mistral3", "architectures": ["Mistral3ForConditionalGeneration"]})
     )
     return root
 
@@ -695,7 +765,7 @@ def test_an_nvfp4_layer_missing_its_global_scale_is_refused_before_the_cache_is_
 
 def _duration_head_loader(reserved: list[int]) -> LTX2DurationHeadLoader:
     loader = object.__new__(LTX2DurationHeadLoader)
-    loader._ram_cache = SimpleNamespace(make_room=lambda n, **_kwargs: reserved.append(n))
+    loader._ram_cache = admission_cache(make_room=lambda n, **_kwargs: reserved.append(n))
     loader._logger = SimpleNamespace(info=lambda *_a, **_k: None, warning=lambda *_a, **_k: None)
     return loader
 

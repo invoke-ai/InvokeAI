@@ -112,7 +112,7 @@ class LTX2AudioConditioningInvocation(BaseInvocation):
         context.util.signal_progress("Encoding the soundtrack for LTX-2 conditioning")
         with (
             audio_vae_info.model_on_device(working_mem_bytes=working_memory) as (_, audio_vae),
-            vocoder_info.model_on_device() as (_, vocoder),
+            vocoder_info.model_on_device(working_mem_bytes=working_memory) as (_, vocoder),
         ):
             latents = encode_audio_latents(audio_vae, vocoder, torch.from_numpy(samples), sample_rate=sample_rate)
 

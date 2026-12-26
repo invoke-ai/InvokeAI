@@ -69,6 +69,8 @@ class AnimaCheckpointModel(ModelLoader):
     the AnimaTransformer model with the correct architecture parameters.
     """
 
+    _safetensors_readers = {SubModelType.Transformer: "auto"}
+
     def get_size_fs(
         self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
     ) -> int:
@@ -147,7 +149,7 @@ class AnimaCheckpointModel(ModelLoader):
             accept_int4=False,
             nvfp4=False,
             scaled_fp8=True,
-            reserve=self._ram_cache.make_room,
+            reserve=self._ram_cache.memory_manager.admit_construction,
         )
         keep_fp8 = self._keep_fp8_weights(config, SubModelType.Transformer)
 
@@ -177,7 +179,7 @@ class AnimaCheckpointModel(ModelLoader):
             model,
             model_dtype,
             keep_fp8=keep_fp8,
-            reserve=self._ram_cache.make_room,
+            reserve=self._ram_cache.memory_manager.admit_construction,
             load=load,
             logger=logger,
             skip_patterns=_model_declared_skip_patterns(model),
@@ -259,7 +261,9 @@ class AnimaGGUFModel(ModelLoader):
         with accelerate.init_empty_weights():
             model = AnimaTransformer(**anima_transformer_config(sd))
 
-        unpacked = unpack_ggml_at_load(sd, model, _model_declared_skip_patterns(model), self._ram_cache.make_room)
+        unpacked = unpack_ggml_at_load(
+            sd, model, _model_declared_skip_patterns(model), self._ram_cache.memory_manager.admit_construction
+        )
         load_state_dict_ignoring_extras(model, sd, source="Anima GGUF transformer", assign=True, allow_missing=True)
         # The model's only buffers are non-persistent, so `missing_keys` cannot see an unfilled tensor; this can.
         reject_incomplete_load(model, what="Anima GGUF transformer")

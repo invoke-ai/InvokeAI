@@ -36,14 +36,14 @@ def require_ram_headroom(reservation_result: Any, bytes_needed: int, *, name: st
 
 
 def reserve_host_room(reserver: HostMemoryReserver, cache_bytes: int, host_bytes_needed: int) -> None:
-    """Make room in the cache for a cold load and refuse it when host headroom cannot cover the peak.
+    """Adapt standalone quantization callbacks that return a cache admission result.
 
-    `cache_bytes` sizes cache-cap eviction; `host_bytes_needed` is the host peak the integrated-CUDA
-    admission must cover. They differ when a read transient holds more than the built model keeps, or
-    when a loader adds nothing to the cache cap but still needs host room for a conversion. The outer
-    load boundary translates the resulting MemoryError into a named torch.OutOfMemoryError.
+    The manager raises on refusal and returns None. Callers supplying a lower-level
+    reservation callback still need its refusal translated before allocation.
     """
-    require_ram_headroom(reserver(cache_bytes, host_bytes_needed=host_bytes_needed), host_bytes_needed)
+    result = reserver(cache_bytes, host_bytes_needed=host_bytes_needed)
+    if result is not None:
+        require_ram_headroom(result, host_bytes_needed)
 
 
 @contextmanager
