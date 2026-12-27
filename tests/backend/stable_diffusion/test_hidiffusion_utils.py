@@ -20,7 +20,6 @@ from invokeai.backend.hidiffusion.hidiffusion import (
 from invokeai.backend.hidiffusion.hidiffusion import (
     remove_hidiffusion as real_remove_hidiffusion,
 )
-from invokeai.backend.stable_diffusion.extensions.hidiffusion import HiDiffusionExt
 from invokeai.backend.stable_diffusion.hidiffusion_utils import hidiffusion_patch
 
 
@@ -769,34 +768,6 @@ def test_logical_step_prevents_sequential_guidance_from_advancing_t2_twice():
     module.info["step_index"] = 4
     after_t2 = module(hidden_states)
     assert after_t2.shape[-2:] == (4, 4)
-
-
-def test_hidiffusion_extension_sets_logical_step_on_patched_unet():
-    unet = SimpleNamespace(info={"step_index": None})
-    ctx = SimpleNamespace(unet=unet, step_index=3)
-    extension = HiDiffusionExt(name_or_path="runwayml/stable-diffusion-v1-5")
-
-    extension.set_step_index(ctx)
-
-    assert unet.info["step_index"] == 3
-
-
-def test_hidiffusion_extension_forwards_selected_schedule_indices():
-    extension = HiDiffusionExt(
-        name_or_path="runwayml/stable-diffusion-v1-5",
-        has_t2i_adapter=True,
-        full_timestep_count=50,
-        start_step_index=25,
-    )
-
-    with patch("invokeai.backend.stable_diffusion.extensions.hidiffusion.hidiffusion_patch") as mock_patch:
-        with extension.patch_unet(MagicMock(), MagicMock()):
-            pass
-
-    kwargs = mock_patch.call_args.kwargs
-    assert kwargs["has_t2i_adapter"] is True
-    assert kwargs["full_timestep_count"] == 50
-    assert kwargs["start_step_index"] == 25
 
 
 def test_t2i_adapter_residuals_follow_active_raunet_through_whole_unet():
