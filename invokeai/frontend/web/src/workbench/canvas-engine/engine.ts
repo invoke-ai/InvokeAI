@@ -1976,7 +1976,7 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
     }
   });
   const setTool = (toolId: ToolId, options?: { temporary?: boolean }): void => {
-    colorSamples.onToolChange(toolId);
+    colorSamples.onToolChange(toolId, options);
     interactionController.setTool(toolId, options);
   };
 

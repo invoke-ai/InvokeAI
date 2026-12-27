@@ -688,7 +688,7 @@ export interface CanvasEngineToolCapability extends CanvasToolCapability {
   handleEscapePriority(options: { gestureWasActive: boolean }): void;
   onStrokeCommitted(listener: (event: StrokeCommittedEvent) => void): () => void;
   onEditRefused(listener: (refusal: CanvasEditRefusal) => void): () => void;
-  /** Null on Escape, tool change or disposal; restores the previous tool either way. */
+  /** Null on Escape, an explicit tool pick or disposal, not a temporary hold; a pick or Escape restores the prior tool. */
   requestColorSample(): Promise<string | null>;
   /** A declined `preview` falls back to the brush color; disposal removes only this router. */
   setColorSampleRouter(router: (hex: string, phase: ColorSamplePhase) => boolean): () => void;
