@@ -49,18 +49,19 @@ export interface LayerColorPaneLayout extends PaneBlockLayout {
   activePane: LayerColorPaneId;
 }
 
-/** The tab strip (40) plus the picker tray's padding (16) and the 168px colour wheel: the wheel always shows whole. */
-export const COLOR_PANE_MIN_SIZE_PX = 224;
+export const COLOR_WHEEL_SIZE_PX = 148;
+/** The tab strip (40) plus the picker tray's padding (16) and the wheel: the wheel always shows whole. */
+export const COLOR_PANE_MIN_SIZE_PX = 56 + COLOR_WHEEL_SIZE_PX;
 export const COLOR_PANE_MAX_SIZE_PX = 560;
 
 export const COLOR_PANE_DEFAULTS: LayerColorPaneLayout = {
   activePane: 'color',
   isCollapsed: false,
-  sizePx: 236,
+  sizePx: 216,
 };
 
-/** Defaults from the unreleased taller layouts; a stored exact match adopts the current default. */
-const LEGACY_COLOR_PANE_DEFAULT_SIZES = new Set([300, 420]);
+/** Defaults from taller layouts; a stored exact match adopts the current default. */
+const LEGACY_COLOR_PANE_DEFAULT_SIZES = new Set([236, 300, 420]);
 
 export const clampColorPaneSize = (sizePx: number): number =>
   Math.min(COLOR_PANE_MAX_SIZE_PX, Math.max(COLOR_PANE_MIN_SIZE_PX, Math.round(sizePx)));

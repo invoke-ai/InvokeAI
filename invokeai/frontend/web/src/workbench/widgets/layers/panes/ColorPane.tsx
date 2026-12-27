@@ -33,6 +33,8 @@ import { ArrowLeftRightIcon, CircleIcon, PipetteIcon, RotateCcwIcon, SquareIcon 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { COLOR_WHEEL_SIZE_PX } from './editorPaneLayout';
+
 const clamp = (value: number, min: number, max: number): number => Math.min(max, Math.max(min, value));
 
 const FORMAT_HOVER_PROPS = { bg: 'bg.muted', color: 'fg' };
@@ -143,11 +145,11 @@ export const ColorPane = () => {
   return (
     <Scrollable h="full">
       <Flex align="flex-start" gap="2.5" p="2">
-        <Box flexShrink={0} w="168px">
+        <Box flexShrink={0} w={`${COLOR_WHEEL_SIZE_PX}px`}>
           {mode === 'wheel' ? (
-            <HsvWheelPicker diameterPx={168} value={hsv} onChange={applyHsv} onChangeEnd={commitHsv} />
+            <HsvWheelPicker diameterPx={COLOR_WHEEL_SIZE_PX} value={hsv} onChange={applyHsv} onChangeEnd={commitHsv} />
           ) : (
-            <HsvBoxPicker heightPx={140} value={hsv} onChange={applyHsv} onChangeEnd={commitHsv} />
+            <HsvBoxPicker heightPx={COLOR_WHEEL_SIZE_PX - 28} value={hsv} onChange={applyHsv} onChangeEnd={commitHsv} />
           )}
         </Box>
         <Stack flex="1" gap="2" minW="0">

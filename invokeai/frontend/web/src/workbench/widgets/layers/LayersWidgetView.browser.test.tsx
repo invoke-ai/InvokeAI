@@ -382,7 +382,7 @@ describe('layers panel in a docked widget body', () => {
     const colorPanel = colorPane.querySelector<HTMLElement>('[role="tabpanel"]')!.getBoundingClientRect();
     const wheel = colorPane.querySelector<HTMLElement>('[role="slider"]')!.getBoundingClientRect();
 
-    expect(wheel.height).toBe(168);
+    expect(wheel.height).toBe(148);
     expect(wheel.top).toBeGreaterThanOrEqual(colorPanel.top);
     expect(wheel.bottom).toBeLessThanOrEqual(colorPanel.bottom);
   });
@@ -403,11 +403,11 @@ describe('layers panel in a docked widget body', () => {
 
     await act(() => window.dispatchEvent(pointer('pointermove', 280)));
     await frame();
-    expect(colorPane.getBoundingClientRect().height).toBeGreaterThanOrEqual(224);
+    expect(colorPane.getBoundingClientRect().height).toBeGreaterThanOrEqual(204);
 
     await act(() => window.dispatchEvent(pointer('pointermove', 150)));
     await frame();
-    expect(expandedHeight).toBeGreaterThanOrEqual(224);
+    expect(expandedHeight).toBeGreaterThanOrEqual(204);
     expect(colorPane.getBoundingClientRect().height).toBe(40);
     expect(colorPane.hasAttribute('data-pane-collapsed')).toBe(false);
 
