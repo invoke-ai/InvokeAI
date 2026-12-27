@@ -215,6 +215,30 @@ def parse_quantization_metadata(metadata: Mapping[str, Any] | None) -> dict[str,
     return layers if isinstance(layers, dict) else {}
 
 
+def merge_layer_quantization_hints(
+    path: str, existing: Mapping[str, Any], incoming: Mapping[str, Any]
+) -> dict[str, Any]:
+    """Merge complementary aliases while preserving safety vetoes and refusing conflicting declarations."""
+    merged = dict(existing)
+    if "full_precision_matrix_mult" in merged and not isinstance(merged["full_precision_matrix_mult"], bool):
+        raise ValueError(f"Layer '{path}': full_precision_matrix_mult must be a boolean")
+    for key, value in incoming.items():
+        if key == "full_precision_matrix_mult":
+            previous = merged.get(key, False)
+            if not isinstance(value, bool):
+                raise ValueError(f"Layer '{path}': full_precision_matrix_mult must be a boolean")
+            merged[key] = previous or value
+            continue
+        if key in merged and (type(merged[key]) is not type(value) or merged[key] != value):
+            declaration = "formats" if key == "format" else f"{key} declarations"
+            raise ValueError(
+                f"ambiguous normalized quantization metadata paths: layer '{path}' has conflicting {declaration} "
+                f"{merged[key]!r} and {value!r}"
+            )
+        merged[key] = value
+    return merged
+
+
 def extract_comfy_quant_hints(sd: dict[str, Any]) -> dict[str, dict[str, Any]]:
     """Decode per-layer ``<path>.comfy_quant`` markers into the same mapping
     :func:`parse_quantization_metadata` produces, popping them out of ``sd``.
@@ -289,7 +313,12 @@ def strip_layer_path_prefix(
                 if name.startswith(prefix):
                     name = name[len(prefix) :]
                     break
-        out[name] = hints
+        if name not in out:
+            out[name] = hints
+        elif isinstance(out[name], Mapping) and isinstance(hints, Mapping):
+            out[name] = merge_layer_quantization_hints(name, out[name], hints)
+        elif out[name] != hints:
+            raise ValueError("ambiguous normalized quantization metadata paths")
     return out
 
 

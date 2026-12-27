@@ -20,6 +20,10 @@ On Blackwell or another NVFP4-capable GPU, see [which NVFP4 option to choose](/c
 | **INT8** | Use rotated INT8 storage for eligible dense linears where the loader supports it. |
 | **NVFP4** | Use packed NVFP4 storage for eligible dense linears where the loader supports it. |
 
+FP8 conversion and retention require the load target to support float8 storage, copying float8 weights from CPU, and
+casting them to the compute dtype. If that device probe fails, InvokeAI uses a full-width representation. Native FP8
+matmul support is checked separately.
+
 For eligible loads with BF16 source weights and BF16 compute precision, set the model's **Weight Storage** to **FP8** (scaled) to encode weights during loading. GPU encoding is available on these platforms:
 
 - Windows ARM64 with an integrated NVIDIA N1X GPU (compute capability 12.1), PyTorch 2.14.0+cu134 (CUDA 13.4).
@@ -63,7 +67,8 @@ A checkpoint whose FP8 weights are all MXFP8 is not converted to scaled FP8. **F
 
 ## Checkpoints that are already FP8
 
-On migrated loaders, **Default retains supported published FP8 weights and their checkpoint scales**. With
+On migrated loaders, **Default retains supported published FP8 weights and their checkpoint scales when the load
+target passes the FP8 storage probe**. Otherwise the weights load in a full-width representation. With
 `fp8_compute` off, eligible layers use the decoded path per forward. With `fp8_compute` on, qualified eligible layers
 can use native FP8 matmul. **Dense** explicitly expands supported published FP8 weights once at load and can use
 substantially more memory. The model's checkpoint file remains unchanged.

@@ -13,6 +13,10 @@ import { userEvent } from 'vitest/browser';
 import { StarterList } from './StarterList';
 
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
+vi.mock('./starterWeightStorage', () => ({
+  getStarterWeightStorageOptions: () => ['default', 'dense', 'nvfp4'],
+  getStarterWeightStorageSelection: (_snapshot: unknown, _model: unknown, selection: unknown) => selection,
+}));
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -42,11 +46,12 @@ describe('starter row source context menus', () => {
     accountLifecycle.invalidate();
   });
 
-  const render = (source_urls: string[]) => {
+  const render = (source_urls: string[], { installed = false, pending = false } = {}) => {
     const model: StarterModel = {
       base: 'sdxl',
       description: 'Example model',
-      is_installed: false,
+      format: 'checkpoint',
+      is_installed: installed,
       name: 'Example',
       source: SOURCE,
       source_urls,
@@ -64,7 +69,7 @@ describe('starter row source context menus', () => {
             models={models}
             onConfigureExternalProvider={noop}
             onInstall={noop}
-            pendingSources={new Set()}
+            pendingSources={pending ? new Set([SOURCE]) : new Set()}
             response={response}
             selectedBundleSources={undefined}
             storageBySource={{}}
@@ -100,5 +105,22 @@ describe('starter row source context menus', () => {
     expect(linkEvent.defaultPrevented).toBe(false);
     expect(document.querySelector('[role="menuitem"][data-value="install"]')).toBeNull();
     expect(host.querySelector('[data-list-row]')?.hasAttribute('data-menu-open')).toBe(false);
+  });
+
+  it.each([
+    ['installed', { installed: true }],
+    ['pending', { pending: true }],
+  ] as const)('hides the storage selector for a %s starter', async (_label, state) => {
+    await render([PAGE], state);
+
+    expect(host.querySelector('button[aria-haspopup="listbox"]')).toBeNull();
+  });
+
+  it('shows the storage selector for an installable starter', async () => {
+    await render([PAGE]);
+
+    expect(host.querySelector('button[aria-haspopup="listbox"]')?.textContent).toContain(
+      'models.weightStorageNoOverride'
+    );
   });
 });

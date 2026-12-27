@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import locale
 import logging
 import os
 import shutil
@@ -152,7 +153,7 @@ def _downgrade_record(record: dict[str, Any]) -> tuple[dict[str, Any], tuple[Los
                 "more memory.",
             )
         )
-    elif choice == "default":
+    elif stored_choice == "default":
         losses.append(
             Loss(
                 key,
@@ -191,11 +192,11 @@ def _validate_target(records: dict[str, dict[str, Any]]) -> None:
 
 def _config_copy(source: Path, backup: Path, destination: Path) -> tuple[str, ...]:
     before = _file_signature(source)
-    original_text = source.read_text(encoding="utf-8")
+    original_text = source.read_text(encoding=locale.getpreferredencoding())
     if before != _file_signature(source):
         raise RuntimeError("The InvokeAI YAML configuration changed while being read. Stop InvokeAI and retry.")
     shutil.copy2(source, backup)
-    if backup.read_text(encoding="utf-8") != original_text or before != _file_signature(source):
+    if backup.read_bytes() != source.read_bytes() or before != _file_signature(source):
         raise RuntimeError("The InvokeAI YAML configuration changed during the backup. Stop InvokeAI and retry.")
     original = yaml.safe_load(original_text)
     if original is None:
@@ -208,7 +209,8 @@ def _config_copy(source: Path, backup: Path, destination: Path) -> tuple[str, ..
 
     adjusted = dict(original)
     del adjusted["nvfp4_compute"]
-    destination.write_text(yaml.safe_dump(adjusted, sort_keys=False, allow_unicode=True), encoding="utf-8")
+    # ASCII escapes remain readable by InvokeAI even when its system locale is not UTF-8.
+    destination.write_text(yaml.safe_dump(adjusted, sort_keys=False, allow_unicode=False), encoding="utf-8")
     reread = yaml.safe_load(destination.read_text(encoding="utf-8")) or {}
     expected = dict(original)
     del expected["nvfp4_compute"]
@@ -236,7 +238,7 @@ def _build_report(summary: ExportSummary, *, dry_run: bool) -> str:
         for loss in summary.losses:
             lines.append(f"- {loss.key}: {loss.original} -> {loss.exported}. {loss.behavior}")
     else:
-        lines.extend(("", "No model storage behavior changes were required."))
+        lines.extend(("", "No model storage behavior losses were identified."))
     return "\n".join(lines) + "\n"
 
 

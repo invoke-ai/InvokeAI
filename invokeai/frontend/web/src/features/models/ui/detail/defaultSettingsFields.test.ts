@@ -93,6 +93,20 @@ describe('getFieldsForModel', () => {
     });
   });
 
+  it('marks an explicit stale fp8 selector unsupported while keeping a supported legacy shadow valid', () => {
+    const stale = getFieldsForModel(model('z-image', 'main', { weight_storage: 'fp8' }), true, ANIMA_POLICY, [
+      'default',
+      'dense',
+    ]).find((candidate) => candidate.key === 'weight_storage');
+    const legacy = getFieldsForModel(model('z-image', 'main', { fp8_storage: true }), true, ANIMA_POLICY, [
+      'default',
+      'dense',
+    ]).find((candidate) => candidate.key === 'weight_storage');
+
+    expect(stale).toMatchObject({ unsupportedSelection: true, unsupportedValue: 'fp8' });
+    expect(legacy?.unsupportedSelection).toBe(false);
+  });
+
   it('gives LoRAs the weight and its slider bounds', () => {
     expect(fieldKeys(model('sdxl', 'lora'))).toEqual(['weight', 'weight_min', 'weight_max']);
   });

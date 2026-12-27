@@ -16,6 +16,7 @@ import {
   InstallSourceContextMenu,
   type InstallSourceStatus,
   useInstallSourceMenu,
+  useInstallSourceStage,
 } from '@features/models/ui/shared/InstallSourceMenu';
 import { InstallSourceRow } from '@features/models/ui/shared/InstallSourceRow';
 import { findInstalledStarterModelKey, useInstalledSourceKeys } from '@features/models/ui/shared/useInstalledSources';
@@ -225,6 +226,7 @@ const StarterSourceRow = memo(function StarterSourceRow({
   setStorageBySource: Dispatch<SetStateAction<Record<string, WeightStorage | undefined>>>;
 }) {
   const { t } = useTranslation();
+  const installStage = useInstallSourceStage(model.source, row);
   const weightStorage = storageBySource[model.source];
 
   return (
@@ -232,7 +234,7 @@ const StarterSourceRow = memo(function StarterSourceRow({
       {...row}
       actions={
         <>
-          {storageOptions ? (
+          {storageOptions && installStage.kind === 'available' ? (
             <Tooltip content={t('models.installWeightStorageTooltip')}>
               <WeightStorageSelect
                 label={t('models.installWeightStorageFor', { name: model.name })}

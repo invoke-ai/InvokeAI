@@ -1,12 +1,13 @@
 import hashlib
 import json
+import locale
 import logging
 from pathlib import Path
 
 import pytest
 import yaml
 
-from invokeai.app.services.config.config_default import InvokeAIAppConfig
+from invokeai.app.services.config.config_default import InvokeAIAppConfig, load_and_migrate_config
 from invokeai.app.services.shared.database.database import Database
 from invokeai.app.services.system_prompt_records.system_prompt_records_common import SystemPromptWithoutId
 from invokeai.backend.model_manager.configs.default_settings import WEIGHT_STORAGE_VALUES, MainModelDefaultSettings
@@ -122,6 +123,14 @@ def test_pre_selector_export_removes_selector_and_only_incompatible_yaml_key(
 
     assert summary.record_count == len(expected)
     assert {loss.key for loss in summary.losses} == {"dense", "scaled", "scaled-old", "int8", "nvfp4", "default"}
+    assert {(loss.key, loss.original, loss.exported) for loss in summary.losses} == {
+        ("dense", "dense", "default"),
+        ("scaled", "fp8_invokeai", "default"),
+        ("scaled-old", "fp8_scaled", "default"),
+        ("int8", "int8", "Default"),
+        ("nvfp4", "nvfp4", "Default"),
+        ("default", "explicit default", "unset selector"),
+    }
     assert "nvfp4_compute" in summary.config_removed
     exported = _read_records(output / "invokeai.db")
     assert set(exported) == set(expected)
@@ -146,6 +155,67 @@ def test_pre_selector_export_removes_selector_and_only_incompatible_yaml_key(
         "invokeai.yaml",
         "invokeai.yaml.backup",
     }
+
+
+def test_legacy_only_record_does_not_claim_older_loader_behavior(
+    tmp_path: Path, source_files: tuple[Path, Path, dict[str, dict]], capsys: pytest.CaptureFixture[str]
+) -> None:
+    database_path, config_path, _ = source_files
+    db = Database.open_sqlite(database_path, logging.getLogger("downgrade-test"))
+    try:
+        with db.queries.transaction() as q:
+            for key in ("dense", "scaled", "scaled-old", "int8", "nvfp4", "fp8", "default"):
+                assert q.models.delete(key)
+    finally:
+        db.dispose()
+
+    summary = export_downgrade(database_path, config_path, tmp_path / "legacy-export", dry_run=True)
+
+    report = capsys.readouterr().out
+    assert summary.losses == ()
+    assert "No model storage behavior losses were identified." in report
+    assert "No model storage behavior changes were required." not in report
+    assert "memory" not in report.lower()
+
+
+def test_lossless_fp8_selector_translation_does_not_claim_no_selector_changes(
+    tmp_path: Path, source_files: tuple[Path, Path, dict[str, dict]]
+) -> None:
+    database_path, config_path, _ = source_files
+    db = Database.open_sqlite(database_path, logging.getLogger("downgrade-test"))
+    try:
+        with db.queries.transaction() as q:
+            for key in ("dense", "scaled", "scaled-old", "int8", "nvfp4", "default", "legacy", "legacy-null"):
+                assert q.models.delete(key)
+    finally:
+        db.dispose()
+
+    output = tmp_path / "lossless-fp8-export"
+    summary = export_downgrade(database_path, config_path, output)
+
+    report = (output / "downgrade-report.txt").read_text(encoding="utf-8")
+    exported = _read_records(output / "invokeai.db")["fp8"]["default_settings"]
+    assert summary.changed_records == 1
+    assert summary.losses == ()
+    assert exported["fp8_storage"] is True
+    assert "Model records changed: 1" in report
+    assert "No model storage behavior losses were identified." in report
+
+
+@pytest.mark.parametrize("encoding", ["cp1252", "utf-8"])
+def test_exported_yaml_preserves_unicode_for_invoke_config_reader(
+    tmp_path: Path, source_files: tuple[Path, Path, dict[str, dict]], monkeypatch: pytest.MonkeyPatch, encoding: str
+) -> None:
+    database_path, config_path, _ = source_files
+    config_path.write_text("schema_version: '4.0.3'\nmodels_dir: ./caf\u00e9\nnvfp4_compute: true\n", encoding=encoding)
+    monkeypatch.setattr(locale, "getpreferredencoding", lambda: encoding)
+
+    export_downgrade(database_path, config_path, tmp_path / f"unicode-{encoding}")
+    output = tmp_path / f"unicode-{encoding}"
+    loaded = load_and_migrate_config(output / "invokeai.yaml")
+
+    assert loaded.models_dir == Path("./caf\u00e9")
+    assert (output / "invokeai.yaml.backup").read_bytes() == config_path.read_bytes()
 
 
 def test_dry_run_reports_changes_without_publishing_or_changing_sources(

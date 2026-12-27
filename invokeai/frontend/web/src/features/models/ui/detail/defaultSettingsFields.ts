@@ -66,6 +66,7 @@ export interface FieldSpec {
   pending?: 'loading' | 'unavailable';
   helpTextKey?: string;
   unsupportedSelection?: boolean;
+  unsupportedValue?: string;
 }
 
 /** Generate's rules for a main model's scheduler, or why they are not here yet. */
@@ -94,10 +95,14 @@ const WEIGHT_STORAGE_LABEL_KEYS: Readonly<Record<KnownWeightStorage, string>> = 
 const weightStorageField = (
   base: ModelConfig['base'],
   options: readonly string[] | null,
-  selected: string | null
+  selected: string | null,
+  supportedLegacyShadow: boolean
 ): FieldSpec => {
   const allowed = new Set(['default', ...(options ?? [])]);
   const values = new Set(['default', ...(options ?? []), ...(selected === null ? [] : [selected])]);
+
+  const unsupportedSelection =
+    selected !== null && !allowed.has(selected) && !(selected === 'fp8' && supportedLegacyShadow);
 
   return {
     control: { kind: 'select', optionLabelKeys: WEIGHT_STORAGE_LABEL_KEYS, options: [...values] },
@@ -107,7 +112,8 @@ const weightStorageField = (
     inheritLabelKey: 'models.defaultFieldInherited.weightStorage',
     key: 'weight_storage',
     labelKey: 'models.defaultFields.weightStorage',
-    unsupportedSelection: selected !== null && !allowed.has(selected) && !(selected === 'fp8' && options !== null),
+    unsupportedSelection,
+    ...(unsupportedSelection && selected !== null ? { unsupportedValue: selected } : {}),
   };
 };
 
@@ -252,6 +258,8 @@ export const getFieldsForModel = (
 ): FieldSpec[] => {
   const selected = selectedWeightStorage(model);
   const hasSavedSelector = typeof model.default_settings?.weight_storage === 'string';
+  const supportedLegacyShadow =
+    !hasSavedSelector && model.default_settings?.fp8_storage === true && fp8StorageSupported;
   const hasModernStorage = weightStorageOptions?.some((option) => isModernWeightStorage(option));
   const hasLegacyStorageOnly = weightStorageOptions?.includes('fp8') && !hasModernStorage;
   const normalizedLegacyDefault = hasLegacyStorageOnly && selected === 'default';
@@ -259,11 +267,11 @@ export const getFieldsForModel = (
 
   if (model.type === 'main') {
     const storageFields = showWeightStorage
-      ? [weightStorageField(model.base, weightStorageOptions, selected)]
+      ? [weightStorageField(model.base, weightStorageOptions, selected, supportedLegacyShadow)]
       : fp8StorageSupported
         ? [FP8_STORAGE_FIELD]
         : selected !== null && !normalizedLegacyDefault
-          ? [weightStorageField(model.base, weightStorageOptions, selected)]
+          ? [weightStorageField(model.base, weightStorageOptions, selected, supportedLegacyShadow)]
           : [];
     const storedScheduler = model.default_settings?.scheduler ?? null;
     const schedulerFields =

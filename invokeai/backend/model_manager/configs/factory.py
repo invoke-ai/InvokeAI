@@ -465,6 +465,26 @@ def unsupported_weight_storage_preference(
     return choice if choice not in options else None
 
 
+def validate_weight_storage_choice(
+    config: "AnyModelConfig", choice: Any, weight_storage_if_supported: bool
+) -> WEIGHT_STORAGE | None:
+    """Validate one requested choice and return it when preference mode skips it."""
+    if choice is None or choice == "default":
+        return None
+
+    from invokeai.backend.model_manager.load.fp8_capability import weight_storage_options_for_config
+
+    options = weight_storage_options_for_config(config)
+    skipped = unsupported_weight_storage_preference(config, choice, weight_storage_if_supported, options=options)
+    if choice not in options and skipped is None:
+        available = ", ".join(options)
+        raise ValueError(
+            f"Weight storage choice {choice!r} is unavailable for {config.base.value}/{config.type.value}/"
+            f"{config.format.value}. Supported choices are: {available}."
+        )
+    return skipped
+
+
 def _validate_weight_storage_choice(
     config: "AnyModelConfig", override_fields: dict[str, Any] | None, weight_storage_if_supported: bool = False
 ) -> None:
@@ -472,22 +492,7 @@ def _validate_weight_storage_choice(
     if not isinstance(requested, dict) or "weight_storage" not in requested:
         return
 
-    choice = requested["weight_storage"]
-    if choice is None or choice == "default":
-        return
-
-    from invokeai.backend.model_manager.load.fp8_capability import weight_storage_options_for_config
-
-    options = weight_storage_options_for_config(config)
-    if (
-        choice not in options
-        and unsupported_weight_storage_preference(config, choice, weight_storage_if_supported, options=options) is None
-    ):
-        available = ", ".join(options)
-        raise ValueError(
-            f"Weight storage choice {choice!r} is unavailable for {config.base.value}/{config.type.value}/"
-            f"{config.format.value}. Supported choices are: {available}."
-        )
+    validate_weight_storage_choice(config, requested["weight_storage"], weight_storage_if_supported)
 
 
 app_config = get_config()

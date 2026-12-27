@@ -171,6 +171,11 @@ export const partitionImportableFields = (
       const selectorAvailable =
         typeof storageSelector === 'string' && storageOptions.some((option) => option === storageSelector);
       const hasFp8Shadow = Object.hasOwn(settings, 'fp8_storage') && settings.fp8_storage !== undefined;
+      const hasLegacySelectorPair = settings.weight_storage === null && hasFp8Shadow;
+      const conflictsWithSavedSelector =
+        !hasStorageSelector &&
+        settings.fp8_storage === true &&
+        model.default_settings?.weight_storage === 'fp8_invokeai';
 
       if (hasStorageSelector && !selectorAvailable) {
         delete imported.weight_storage;
@@ -180,12 +185,27 @@ export const partitionImportableFields = (
           skipped.push('default_settings.fp8_storage');
         }
       } else {
+        if (conflictsWithSavedSelector) {
+          delete imported.fp8_storage;
+          delete imported.weight_storage;
+          skipped.push('default_settings.fp8_storage');
+          if (settings.weight_storage === null) {
+            skipped.push('default_settings.weight_storage');
+          }
+        } else {
+          if (hasLegacySelectorPair) {
+            delete imported.weight_storage;
+            if (!fp8StorageSupported) {
+              skipped.push('default_settings.weight_storage');
+            }
+          }
+          if (hasFp8Shadow && !fp8StorageSupported) {
+            delete imported.fp8_storage;
+            skipped.push('default_settings.fp8_storage');
+          }
+        }
         if (settings.weight_storage === 'fp8_scaled' && selectorAvailable) {
           imported.weight_storage = storageSelector;
-        }
-        if (hasFp8Shadow && !fp8StorageSupported) {
-          delete imported.fp8_storage;
-          skipped.push('default_settings.fp8_storage');
         }
       }
 

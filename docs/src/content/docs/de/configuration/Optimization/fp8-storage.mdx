@@ -18,6 +18,10 @@ Auf Blackwell oder einer anderen NVFP4-fähigen GPU erfährst du unter [die pass
 | **INT8** | Geeignete dichte Linears verwenden, sofern vom Loader unterstützt, die rotierte INT8-Darstellung. |
 | **NVFP4** | Geeignete dichte Linears verwenden, sofern vom Loader unterstützt, gepacktes NVFP4. |
 
+FP8-Konvertierung und -Beibehaltung erfordern, dass das Ladegerät Float8-Speicherung, das Kopieren von Float8-Gewichten
+von der CPU und die Umwandlung in den Compute-Dtype unterstützt. Schlägt die Geräteprüfung fehl, verwendet InvokeAI
+eine vollbreite Darstellung. Native FP8-Matmul wird separat geprüft.
+
 Bei geeigneten Ladevorgängen mit BF16-Ausgangsgewichten und BF16-Rechengenauigkeit wähle beim Modell **Weight Storage** und **FP8** (scaled), um die Gewichte beim Laden zu kodieren. GPU-Kodierung ist auf diesen Plattformen verfügbar:
 
 - Windows ARM64 mit integrierter NVIDIA-N1X-GPU (Compute Capability 12.1), PyTorch 2.14.0+cu134 (CUDA 13.4).
@@ -54,7 +58,7 @@ Ein Checkpoint, dessen FP8-Gewichte vollständig MXFP8 sind, wird nicht in skali
 
 ## Checkpoints, die bereits FP8 sind
 
-Bei migrierten Loadern behält **Default unterstützte veröffentlichte FP8-Gewichte und ihre Checkpoint-Skalen** bei. Ist `fp8_compute` deaktiviert, laufen geeignete Schichten pro Forward im dekodierten Pfad. Ist es aktiviert, können qualifizierte geeignete Schichten native FP8-Matmul verwenden. **Dense** erweitert unterstützte veröffentlichte FP8-Gewichte ausdrücklich einmal beim Laden und kann erheblich mehr Speicher benötigen. Die Checkpoint-Datei bleibt unverändert.
+Bei migrierten Loadern behält **Default unterstützte veröffentlichte FP8-Gewichte und ihre Checkpoint-Skalen bei, wenn das Ladegerät die FP8-Speicherprüfung besteht**. Andernfalls werden die Gewichte vollbreit geladen. Ist `fp8_compute` deaktiviert, laufen geeignete Schichten pro Forward im dekodierten Pfad. Ist es aktiviert, können qualifizierte geeignete Schichten native FP8-Matmul verwenden. **Dense** erweitert unterstützte veröffentlichte FP8-Gewichte ausdrücklich einmal beim Laden und kann erheblich mehr Speicher benötigen. Die Checkpoint-Datei bleibt unverändert.
 
 Bei veröffentlichtem skaliertem FP8 von Krea-2 und Z-Image bedeutet ein fehlendes, `null` oder `false` gesetztes `fp8_storage` **Default**: Gewichte und Skalen bleiben gepackt, auch wenn `fp8_compute` deaktiviert ist; geeignete Schichten werden pro Forward dekodiert. **Dense** erweitert sie beim Laden einmal. `fp8_compute` steuert nur die Ausführung und wählt niemals die Speicherung. Eine explizite Auswahl über `weight_storage` hat Vorrang vor `fp8_storage`; ohne diesen Selector behält `fp8_storage: true` seine Bedeutung als früherer unskalierter Cast für geeignete dichte Gewichte.
 

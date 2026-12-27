@@ -2,6 +2,7 @@
 
 import logging
 import weakref
+from contextlib import nullcontext
 from types import SimpleNamespace
 
 import pytest
@@ -11,6 +12,7 @@ from safetensors.torch import save_file
 from invokeai.backend.quantization import dense_weights
 from invokeai.backend.quantization.int8_convrot import (
     CONVROT_GROUP_SIZE,
+    build_regular_hadamard,
     dequantize_convrot_weight,
     extract_int8_convrot_markers,
     parse_comfy_quant_marker,
@@ -428,6 +430,106 @@ def test_admission_refusal_happens_before_tensor_read(tmp_path, monkeypatch) -> 
         _read(path, model, refuse)
 
     assert events == [("open", "pread")]
+
+
+@pytest.mark.parametrize(
+    ("unified", "refusals"),
+    [(True, 1), (True, 2), (False, 1)],
+    ids=["cpu-replan-fits", "cpu-replan-refused", "discrete-cuda-no-retry"],
+)
+def test_nvfp4_integrated_cuda_host_refusal_replans_cpu_before_tensor_read(
+    tmp_path, monkeypatch, unified: bool, refusals: int
+) -> None:
+    import safetensors
+
+    rows, cols, layers = 6144, 16384, 28
+    keys = [f"attention.{index}.weight" for index in range(layers)]
+    model = torch.nn.Module()
+    model.attention = torch.nn.ModuleList(
+        [torch.nn.Linear(cols, rows, bias=False, device="meta", dtype=torch.bfloat16) for _ in keys]
+    )
+
+    class FirstTensorRead(Exception):
+        pass
+
+    class Header:
+        def get_dtype(self):
+            return "BF16"
+
+        def get_shape(self):
+            return [rows, cols]
+
+    class File:
+        def keys(self):
+            return keys
+
+        def metadata(self):
+            return None
+
+        def get_slice(self, _key):
+            return Header()
+
+        def get_tensor(self, _key):
+            raise FirstTensorRead
+
+    monkeypatch.setattr(safetensors, "safe_open", lambda *_args, **_kwargs: nullcontext(File()))
+    monkeypatch.setattr(dense_weights, "conversion_driver_free", lambda _device: (2400 * 2**20, unified))
+    original_admit = dense_weights.reserve_for_load
+    extra_host_bytes = []
+    admissions = []
+
+    def record_admission(reserve, state_dict, dtype, **kwargs):
+        extra_host_bytes.append(kwargs["extra_host_bytes"])
+        return original_admit(reserve, state_dict, dtype, **kwargs)
+
+    def reserve(_cache_bytes, *, host_bytes_needed):
+        admissions.append(host_bytes_needed)
+        if len(admissions) <= refusals:
+            raise MemoryError(f"admission {len(admissions)} refused")
+
+    monkeypatch.setattr(dense_weights, "reserve_for_load", record_admission)
+    elements = rows * cols
+    packed_bytes = layers * (elements // 2 + elements // 16 + torch.float32.itemsize)
+    largest_source_bytes = elements * torch.bfloat16.itemsize
+    array_scratch = elements + elements // 8
+    cpu_scratch = (
+        array_scratch + min(dense_weights._CPU_ROW_CHUNK, rows) * cols * dense_weights._SCRATCH_BYTES_PER_ELEMENT
+    )
+    gpu_scratch = (
+        array_scratch
+        + min(dense_weights._CUDA_ROW_CHUNK, rows) * cols * dense_weights._SCRATCH_BYTES_PER_ELEMENT
+        + largest_source_bytes
+    )
+
+    if unified and refusals == 1:
+        with pytest.raises(FirstTensorRead):
+            _read(
+                tmp_path / "integrated.safetensors",
+                model,
+                reserve,
+                storage="nvfp4",
+                device=torch.device("cuda:0"),
+            )
+        assert len(admissions) == 2
+        assert extra_host_bytes == [
+            packed_bytes + largest_source_bytes + gpu_scratch,
+            packed_bytes + largest_source_bytes + cpu_scratch,
+        ]
+        return
+
+    expected_refusal = 2 if unified else 1
+    with pytest.raises(MemoryError, match=f"admission {expected_refusal} refused"):
+        _read(
+            tmp_path / "integrated.safetensors",
+            model,
+            reserve,
+            storage="nvfp4",
+            device=torch.device("cuda:0"),
+        )
+
+    assert len(admissions) == expected_refusal
+    expected_scratches = [gpu_scratch, cpu_scratch] if unified else [0]
+    assert extra_host_bytes == [packed_bytes + largest_source_bytes + scratch for scratch in expected_scratches]
 
 
 def test_no_eligible_layer_still_reserves_once_and_returns_dense_source(tmp_path, monkeypatch) -> None:
@@ -865,6 +967,35 @@ def test_int8_rotation_overflow_re_admits_finite_dense_weight(tmp_path, caplog) 
     assert not any(key.endswith(".comfy_quant") for key in result.state_dict)
     assert "fell back 1" in caplog.text
     assert "FP32 rotation overflowed" in caplog.text
+
+
+def test_int8_encoder_keeps_finite_bf16_weights_dense_when_runtime_scale_rounds_to_infinity(tmp_path) -> None:
+    path = tmp_path / "int8-bf16-overflow.safetensors"
+    weight = (build_regular_hadamard(CONVROT_GROUP_SIZE)[0].sign() * (torch.finfo(torch.bfloat16).max / 16)).bfloat16()[
+        None
+    ]
+    assert torch.isfinite(weight).all()
+    save_file({"attention.proj.weight": weight}, path)
+    model = torch.nn.Module()
+    _add_linear(model, "attention.proj", rows=1, cols=CONVROT_GROUP_SIZE)
+
+    reference_payload = quantize_dense_to_int8convrot(weight, "attention.proj", row_chunk=256)
+    runtime_scaled = reference_payload.weight.to(torch.bfloat16)
+    runtime_scaled.mul_(reference_payload.weight_scale.to(torch.bfloat16))
+    assert torch.isinf(runtime_scaled).any()
+
+    admissions = 0
+
+    def reserve(_cache_bytes, *, host_bytes_needed):
+        nonlocal admissions
+        admissions += 1
+
+    result = _read(path, model, reserve, storage="int8")
+
+    assert result is not None
+    assert admissions == 2
+    assert result.state_dict["attention.proj.weight"].dtype is torch.bfloat16
+    assert not any(key.endswith(".comfy_quant") for key in result.state_dict)
 
 
 def test_int8_nonfinite_source_is_rejected_without_dense_fallback(tmp_path) -> None:

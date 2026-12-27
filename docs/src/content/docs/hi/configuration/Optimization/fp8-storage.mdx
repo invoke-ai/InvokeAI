@@ -18,6 +18,10 @@ Blackwell या अन्य NVFP4-सक्षम GPU पर [कौन-सा
 | **INT8** | Loader समर्थन होने पर योग्य dense linears के लिए rotated INT8 storage इस्तेमाल करता है। |
 | **NVFP4** | Loader समर्थन होने पर योग्य dense linears के लिए packed NVFP4 storage इस्तेमाल करता है। |
 
+FP8 conversion और retention के लिए load target पर float8 storage, CPU से float8 weights copy करने और उन्हें compute dtype
+में cast करने का समर्थन होना आवश्यक है। Device probe विफल होने पर InvokeAI full-width representation लोड करता है। Native
+FP8 matmul की जाँच अलग से होती है।
+
 योग्य load में BF16 source weights और BF16 compute precision होने पर, load के दौरान weights encode करने के लिए model का **Weight Storage** **FP8** (scaled) पर सेट करें। GPU encoding इन platforms पर उपलब्ध है:
 
 - Windows ARM64 पर integrated NVIDIA N1X GPU (compute capability 12.1), PyTorch 2.14.0+cu134 (CUDA 13.4) के साथ।
@@ -53,7 +57,7 @@ preference है, जो पहचान के बाद केवल सम�
 
 ## पहले से FP8 में मौजूद checkpoints
 
-Migrated loaders में **Default समर्थित प्रकाशित FP8 weights और checkpoint scales को बनाए रखता है**। `fp8_compute` बंद हो तो योग्य layers हर forward पर decoded path लेती हैं। चालू होने पर qualified eligible layers native FP8 matmul कर सकती हैं। **Dense** समर्थित प्रकाशित FP8 weights को load पर स्पष्ट रूप से एक बार expand करता है और इसमें काफी अधिक memory लग सकती है। Checkpoint file नहीं बदलती।
+Migrated loaders में **Default समर्थित प्रकाशित FP8 weights और checkpoint scales को तभी बनाए रखता है जब load target FP8 storage probe पास करे**। अन्यथा weights full-width representation में load होते हैं। `fp8_compute` बंद हो तो योग्य layers हर forward पर decoded path लेती हैं। चालू होने पर qualified eligible layers native FP8 matmul कर सकती हैं। **Dense** समर्थित प्रकाशित FP8 weights को load पर स्पष्ट रूप से एक बार expand करता है और इसमें काफी अधिक memory लग सकती है। Checkpoint file नहीं बदलती।
 
 Krea-2 और Z-Image के प्रकाशित scaled FP8 में `fp8_storage` मौजूद न हो, `null` हो या `false` हो, तो **Default** लागू होता है: `fp8_compute` बंद होने पर भी weights और scales packed रहते हैं, और योग्य layers हर forward पर decode होती हैं। **Dense** उन्हें load के समय एक बार expand करता है। `fp8_compute` केवल execution नियंत्रित करता है; यह storage नहीं चुनता। स्पष्ट `weight_storage` चयन को `fp8_storage` पर प्राथमिकता मिलती है; यह selector न हो तो `fp8_storage: true` योग्य dense weights के लिए पुराने unscaled cast का अर्थ रखता है।
 

@@ -70,11 +70,13 @@ const row = (base: string, type: string, format: string, supported: boolean, wei
 
 const deferred = <T,>() => {
   let resolve!: (value: T) => void;
-  const promise = new Promise<T>((resolvePromise) => {
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((resolvePromise, rejectPromise) => {
     resolve = resolvePromise;
+    reject = rejectPromise;
   });
 
-  return { promise, resolve };
+  return { promise, reject, resolve };
 };
 
 const labels = (host: HTMLElement): string[] =>
@@ -443,6 +445,121 @@ describe('DefaultSettingsSection FP8 Storage row', () => {
     expect(api.updateModel.mock.calls[1][1].default_settings).toEqual({ steps: null });
   });
 
+  it.each(['success', 'failure'] as const)(
+    'locks storage controls during a pending legacy-only FP8 save and re-enables them after %s',
+    async (outcome) => {
+      api.getFp8StorageSupport.mockResolvedValue([row('krea-2', 'main', 'checkpoint', true)]);
+      const pending = deferred<DefaultSettingsModel>();
+      const serverSettings = { fp8_storage: null, weight_storage: 'dense' };
+      api.updateModel.mockReturnValueOnce(pending.promise);
+
+      await render(
+        settingsModel({
+          base: 'krea-2',
+          default_settings: { fp8_storage: true },
+          weight_storage_options: ['default', 'dense'],
+        })
+      );
+      await chooseStorage(host, 'models.weightStorageOption.dense');
+      const save = [...host.querySelectorAll('button')].find((button) => button.textContent === 'models.saveDefaults');
+      await act(async () => {
+        save!.click();
+        await Promise.resolve();
+      });
+
+      const storageSwitch = [...host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].find((input) =>
+        input.closest('div')?.textContent?.includes('models.defaultFields.weightStorage')
+      );
+      expect(storageSwitch?.disabled).toBe(true);
+      expect(storagePicker(host).hasAttribute('disabled')).toBe(true);
+      const stepsSwitch = [...host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].find((input) =>
+        input.closest('div')?.textContent?.includes('models.defaultFields.steps')
+      );
+      expect(stepsSwitch?.disabled).toBe(false);
+      const storageSelection = storagePicker(host).textContent;
+      await userEvent.keyboard('{ArrowDown}');
+      expect(storagePicker(host).textContent).toBe(storageSelection);
+
+      if (outcome === 'success') {
+        await act(async () => {
+          pending.resolve({ ...settingsModel({ base: 'krea-2' }), default_settings: serverSettings });
+          await pending.promise;
+        });
+      } else {
+        await act(async () => {
+          pending.reject(new Error('save failed'));
+          await pending.promise.catch(() => undefined);
+        });
+      }
+
+      await expect.poll(() => storageSwitch?.disabled).toBe(false);
+      await expect.poll(() => storagePicker(host).hasAttribute('disabled')).toBe(false);
+    }
+  );
+
+  it('keeps storage editable while an unrelated Steps save is pending', async () => {
+    api.getFp8StorageSupport.mockResolvedValue([row('krea-2', 'main', 'checkpoint', true)]);
+    const pending = deferred<DefaultSettingsModel>();
+    const serverSettings = { fp8_storage: true, steps: 30 };
+    api.updateModel.mockReturnValueOnce(pending.promise).mockResolvedValueOnce({
+      ...settingsModel({ base: 'krea-2' }),
+      default_settings: { ...serverSettings, weight_storage: 'dense' },
+    });
+
+    await render(
+      settingsModel({
+        base: 'krea-2',
+        default_settings: { fp8_storage: true, steps: null },
+        weight_storage_options: ['default', 'dense'],
+      })
+    );
+    const stepsSwitch = [...host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].find((input) =>
+      input.closest('div')?.textContent?.includes('models.defaultFields.steps')
+    );
+    await act(async () => {
+      stepsSwitch!.click();
+      await Promise.resolve();
+    });
+    const save = [...host.querySelectorAll('button')].find((button) => button.textContent === 'models.saveDefaults');
+    await act(async () => {
+      save!.click();
+      await Promise.resolve();
+    });
+
+    expect(storagePicker(host).hasAttribute('disabled')).toBe(false);
+    await chooseStorage(host, 'models.weightStorageOption.dense');
+    expect(storagePicker(host).hasAttribute('disabled')).toBe(false);
+    await act(async () => {
+      pending.resolve({ ...settingsModel({ base: 'krea-2' }), default_settings: serverSettings });
+      await pending.promise;
+    });
+    await act(() => {
+      root.render(
+        <ChakraProvider value={system}>
+          <DefaultSettingsSection
+            model={settingsModel({
+              base: 'krea-2',
+              default_settings: serverSettings,
+              weight_storage_options: ['default', 'dense'],
+            })}
+            onError={vi.fn()}
+            onSaved={vi.fn()}
+          />
+        </ChakraProvider>
+      );
+    });
+    const saveAgain = [...host.querySelectorAll('button')].find(
+      (button) => button.textContent === 'models.saveDefaults'
+    );
+    await act(async () => {
+      saveAgain!.click();
+      await Promise.resolve();
+    });
+
+    expect(api.updateModel.mock.calls[0][1].default_settings).toEqual({ steps: 30 });
+    expect(api.updateModel.mock.calls[1][1].default_settings).toEqual({ weight_storage: 'dense' });
+  });
+
   it('persists explicit Default separately from reset', async () => {
     api.getFp8StorageSupport.mockResolvedValue([row('z-image', 'main', 'checkpoint', false)]);
     api.updateModel.mockResolvedValue({
@@ -497,23 +614,41 @@ describe('DefaultSettingsSection FP8 Storage row', () => {
     expect(api.updateModel.mock.calls[0][1].default_settings).toEqual({ weight_storage: null, fp8_storage: null });
   });
 
-  it('keeps and explains an unsupported saved selection until the user resets it', async () => {
-    api.getFp8StorageSupport.mockResolvedValue([row('krea-2', 'main', 'checkpoint', false)]);
-    api.updateModel.mockResolvedValue({ ...settingsModel({ base: 'krea-2' }), default_settings: {} });
+  it('preserves a reselected scaled choice while clearing the v2 FP8 shadow in one save', async () => {
+    api.getFp8StorageSupport.mockResolvedValue([row('z-image', 'main', 'checkpoint', false)]);
+    const options = ['default', 'dense', 'fp8_invokeai'];
+    api.updateModel.mockResolvedValue({
+      ...settingsModel({ base: 'z-image' }),
+      default_settings: { weight_storage: 'fp8_invokeai', fp8_storage: null, steps: 30 },
+    });
 
     await render(
       settingsModel({
-        base: 'krea-2',
-        default_settings: { weight_storage: 'fp8_invokeai' },
-        weight_storage_options: ['default', 'dense', 'nvfp4'],
+        base: 'z-image',
+        default_settings: { weight_storage: 'fp8_invokeai', fp8_storage: true },
+        weight_storage_options: options,
       })
     );
-    expect(labels(host)).toContain('models.weightStorageUnavailable');
-    const reset = [...host.querySelectorAll('button')].find(
-      (button) => button.textContent === 'models.resetWeightStorage'
+    const storageSwitch = [...host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].find((input) =>
+      input.closest('div')?.textContent?.includes('models.defaultFields.weightStorage')
     );
     await act(async () => {
-      reset!.click();
+      storageSwitch!.click();
+      await Promise.resolve();
+    });
+    const enabledSwitch = [...host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].find((input) =>
+      input.closest('div')?.textContent?.includes('models.defaultFields.weightStorage')
+    );
+    await act(async () => {
+      enabledSwitch!.click();
+      await Promise.resolve();
+    });
+    await chooseStorage(host, 'models.weightStorageOption.fp8_invokeai');
+    const stepsSwitch = [...host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].find((input) =>
+      input.closest('div')?.textContent?.includes('models.defaultFields.steps')
+    );
+    await act(async () => {
+      stepsSwitch!.click();
       await Promise.resolve();
     });
     const save = [...host.querySelectorAll('button')].find((button) => button.textContent === 'models.saveDefaults');
@@ -522,7 +657,164 @@ describe('DefaultSettingsSection FP8 Storage row', () => {
       await Promise.resolve();
     });
 
-    expect(api.updateModel.mock.calls[0][1].default_settings).toEqual({ weight_storage: null });
+    expect(api.updateModel.mock.calls[0][1].default_settings).toEqual({
+      fp8_storage: null,
+      steps: 30,
+      weight_storage: 'fp8_invokeai',
+    });
+  });
+
+  it('keeps a legacy-only FP8 round trip out of a sparse patch when another default changes', async () => {
+    api.getFp8StorageSupport.mockResolvedValue([row('flux', 'main', 'checkpoint', true)]);
+    api.updateModel.mockResolvedValue({ ...settingsModel({}), default_settings: { fp8_storage: true, steps: 30 } });
+
+    await render(
+      settingsModel({
+        default_settings: { fp8_storage: true },
+        weight_storage_options: ['default', 'dense'],
+      })
+    );
+    await chooseStorage(host, 'models.weightStorageOption.dense');
+    await chooseStorage(host, 'models.weightStorageOption.legacyFp8');
+    const stepsSwitch = [...host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].find((input) =>
+      input.closest('div')?.textContent?.includes('models.defaultFields.steps')
+    );
+    await act(async () => {
+      stepsSwitch!.click();
+      await Promise.resolve();
+    });
+    const save = [...host.querySelectorAll('button')].find((button) => button.textContent === 'models.saveDefaults');
+    await act(async () => {
+      save!.click();
+      await Promise.resolve();
+    });
+
+    expect(api.updateModel.mock.calls[0][1].default_settings).toEqual({ steps: 30 });
+  });
+
+  it('leaves no draft after turning a legacy-only FP8 choice off, on, and back on', async () => {
+    api.getFp8StorageSupport.mockResolvedValue([row('flux', 'main', 'checkpoint', true)]);
+
+    await render(
+      settingsModel({
+        default_settings: { fp8_storage: true },
+        weight_storage_options: ['default', 'dense'],
+      })
+    );
+    const storageSwitch = [...host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].find((input) =>
+      input.closest('div')?.textContent?.includes('models.defaultFields.weightStorage')
+    );
+    await act(async () => {
+      storageSwitch!.click();
+      await Promise.resolve();
+    });
+    await act(async () => {
+      storageSwitch!.click();
+      await Promise.resolve();
+    });
+    await chooseStorage(host, 'models.weightStorageOption.legacyFp8');
+
+    expect(
+      [...host.querySelectorAll<HTMLButtonElement>('button')].find(
+        (button) => button.textContent === 'models.saveDefaults'
+      )?.disabled
+    ).toBe(true);
+    expect(api.updateModel).not.toHaveBeenCalled();
+  });
+
+  it('keeps an off/on/reselected legacy-only FP8 choice out of the patch with another default edit', async () => {
+    api.getFp8StorageSupport.mockResolvedValue([row('flux', 'main', 'checkpoint', true)]);
+    api.updateModel.mockResolvedValue({ ...settingsModel({}), default_settings: { fp8_storage: true, steps: 30 } });
+
+    await render(
+      settingsModel({
+        default_settings: { fp8_storage: true },
+        weight_storage_options: ['default', 'dense'],
+      })
+    );
+    const storageSwitch = [...host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].find((input) =>
+      input.closest('div')?.textContent?.includes('models.defaultFields.weightStorage')
+    );
+    await act(async () => {
+      storageSwitch!.click();
+      await Promise.resolve();
+    });
+    await act(async () => {
+      storageSwitch!.click();
+      await Promise.resolve();
+    });
+    await chooseStorage(host, 'models.weightStorageOption.legacyFp8');
+    const stepsSwitch = [...host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].find((input) =>
+      input.closest('div')?.textContent?.includes('models.defaultFields.steps')
+    );
+    await act(async () => {
+      stepsSwitch!.click();
+      await Promise.resolve();
+    });
+    const save = [...host.querySelectorAll('button')].find((button) => button.textContent === 'models.saveDefaults');
+    await act(async () => {
+      save!.click();
+      await Promise.resolve();
+    });
+
+    expect(api.updateModel.mock.calls[0][1].default_settings).toEqual({ steps: 30 });
+  });
+
+  it.each(['fp8_invokeai', 'fp8'])(
+    'keeps and explains unsupported saved %s until the user resets it',
+    async (storage) => {
+      api.getFp8StorageSupport.mockResolvedValue([row('krea-2', 'main', 'checkpoint', false)]);
+      api.updateModel.mockResolvedValue({ ...settingsModel({ base: 'krea-2' }), default_settings: {} });
+
+      await render(
+        settingsModel({
+          base: 'krea-2',
+          default_settings: { weight_storage: storage },
+          weight_storage_options: ['default', 'dense', 'nvfp4'],
+        })
+      );
+      expect(labels(host)).toContain('models.weightStorageUnavailable');
+      const reset = [...host.querySelectorAll('button')].find(
+        (button) => button.textContent === 'models.resetWeightStorage'
+      );
+      await act(async () => {
+        reset!.click();
+        await Promise.resolve();
+      });
+      const save = [...host.querySelectorAll('button')].find((button) => button.textContent === 'models.saveDefaults');
+      await act(async () => {
+        save!.click();
+        await Promise.resolve();
+      });
+
+      expect(api.updateModel.mock.calls[0][1].default_settings).toEqual({ weight_storage: null });
+    }
+  );
+
+  it('clears a stale FP8 warning when the draft selects a supported storage value', async () => {
+    api.getFp8StorageSupport.mockResolvedValue([row('krea-2', 'main', 'checkpoint', false)]);
+    api.updateModel.mockResolvedValue({
+      ...settingsModel({ base: 'krea-2' }),
+      default_settings: { weight_storage: 'default' },
+    });
+
+    await render(
+      settingsModel({
+        base: 'krea-2',
+        default_settings: { weight_storage: 'fp8' },
+        weight_storage_options: ['default', 'dense', 'nvfp4'],
+      })
+    );
+    expect(labels(host)).toContain('models.weightStorageUnavailable');
+    await chooseStorage(host, 'models.weightStorageOption.default');
+    expect(labels(host)).not.toContain('models.weightStorageUnavailable');
+    const save = [...host.querySelectorAll('button')].find((button) => button.textContent === 'models.saveDefaults');
+    await act(async () => {
+      save!.click();
+      await Promise.resolve();
+    });
+
+    expect(api.updateModel.mock.calls[0][1].default_settings).toEqual({ weight_storage: 'default' });
   });
 
   it('asks the backend once, not once per model the user opens', async () => {

@@ -411,6 +411,44 @@ def test_int8_precision_hint_survives_shard_merge_and_language_prefix_removal(tm
     assert not model.layers[0].mlp.up_proj.full_precision_matmul
 
 
+@pytest.mark.parametrize("sharded", [False, True], ids=["single_file", "sharded"])
+def test_mixed_int8_and_raw_fp8_keeps_the_fp8_precision_hint(
+    tmp_path: Path, loader, monkeypatch: pytest.MonkeyPatch, sharded: bool
+) -> None:
+    from invokeai.backend.quantization import fp8_scaled
+
+    monkeypatch.setattr(fp8_scaled, "_full_precision_hints_override", True)
+    loader._fp8_kept_reason = lambda: "test safety hint"
+    reference = _reference(final_norm=True)
+    sd = _int8_whole_model_file(reference)
+    layer = f"{_PREFIX}layers.0.mlp.gate_proj"
+    sd[f"{layer}.weight"] = reference.layers[0].mlp.gate_proj.weight.detach().clone().to(torch.float8_e4m3fn)
+    for suffix in (".weight_scale", ".input_scale", ".comfy_quant"):
+        del sd[f"{layer}{suffix}"]
+
+    header = {
+        "layers": {
+            layer: {"format": "float8_e4m3fn", "full_precision_matrix_mult": True},
+        }
+    }
+    if sharded:
+        fp8_path, int8_path = tmp_path / "fp8.safetensors", tmp_path / "int8.safetensors"
+        fp8_file = {f"{layer}.weight": sd.pop(f"{layer}.weight")}
+        save_file(fp8_file, fp8_path, metadata={"_quantization_metadata": json.dumps(header)})
+        save_file(sd, int8_path)
+        files = [fp8_path, int8_path]
+    else:
+        path = tmp_path / "mixed.safetensors"
+        save_file(sd, path, metadata={"_quantization_metadata": json.dumps(header)})
+        files = [path]
+
+    model = load_qwen3_5_text_encoder(loader, files, _config(), final_norm=True, keep_fp8=True, what="test")
+
+    projection = model.layers[0].mlp.gate_proj
+    assert projection.weight.dtype is torch.float8_e4m3fn
+    assert projection._fp8_full_precision_matmul
+
+
 def test_a_dense_whole_model_file_loads_the_same_language_model_as_an_encoder_export(
     tmp_path: Path, loader, tensors_read: list[str]
 ) -> None:

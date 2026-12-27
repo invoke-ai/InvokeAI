@@ -28,6 +28,7 @@ from invokeai.backend.model_manager.configs.base import Config_Base, ModelRole
 from invokeai.backend.model_manager.configs.controlnet import ControlAdapterDefaultSettings
 from invokeai.backend.model_manager.configs.lora import LoRA_LyCORIS_SD1_Config, LoRA_LyCORIS_SDXL_Config
 from invokeai.backend.model_manager.configs.main import (
+    Main_Checkpoint_Krea2_Config,
     Main_Checkpoint_SD1_Config,
     Main_Checkpoint_SDXL_Config,
     Main_Checkpoint_ZImage_Config,
@@ -49,6 +50,7 @@ from invokeai.backend.model_manager.configs.unknown import Unknown_Config
 from invokeai.backend.model_manager.configs.vae import VAE_Diffusers_SD1_Config
 from invokeai.backend.model_manager.taxonomy import (
     BaseModelType,
+    Krea2VariantType,
     ModelFormat,
     ModelRepoVariant,
     ModelSourceType,
@@ -1404,6 +1406,54 @@ _TO_SDXL = {
     "prediction_type": SchedulerPredictionType.Epsilon,
 }
 _TO_ZIMAGE = {"base": BaseModelType.ZImage, "variant": ZImageVariantType.Turbo}
+
+
+@pytest.mark.parametrize("model_kind", ["zimage", "krea2"])
+def test_explicit_fp8_selection_is_refused_for_unsupported_legacy_fp8_records(
+    store: ModelRecordServiceSQL, model_kind: str
+) -> None:
+    record = (
+        _zimage_record(MainModelDefaultSettings(fp8_storage=True))
+        if model_kind == "zimage"
+        else Main_Checkpoint_Krea2_Config(
+            key="model",
+            source="local-source",
+            source_type=ModelSourceType.Path,
+            path="/tmp/model.safetensors",
+            file_size=1,
+            name="Model",
+            hash="model-hash",
+            variant=Krea2VariantType.Turbo,
+            default_settings=MainModelDefaultSettings(fp8_storage=True),
+        )
+    )
+    store.add_model(record)
+
+    # An unrelated save must retain the legacy value even though the loader cannot honor it.
+    store.update_model("model", ModelRecordChanges(name="Renamed"))
+    assert store.get_model("model").default_settings == MainModelDefaultSettings(fp8_storage=True)
+
+    changes = ModelRecordChanges.model_validate({"default_settings": {"weight_storage": "fp8"}})
+    with pytest.raises(ValueError, match="Weight storage choice 'fp8' is unavailable"):
+        store.update_model("model", changes)
+
+    unchanged = store.get_model("model")
+    assert unchanged.name == "Renamed"
+    assert unchanged.default_settings == MainModelDefaultSettings(fp8_storage=True)
+
+
+def test_an_unrelated_edit_keeps_an_unchanged_unsupported_explicit_storage_choice(
+    store: ModelRecordServiceSQL,
+) -> None:
+    store.add_model(_zimage_record(MainModelDefaultSettings(weight_storage="fp8")))
+
+    updated = store.update_model(
+        "model",
+        ModelRecordChanges(name="Renamed", default_settings=MainModelDefaultSettings(weight_storage="fp8")),
+    )
+
+    assert updated.name == "Renamed"
+    assert updated.default_settings.weight_storage == "fp8"
 
 
 @pytest.mark.parametrize("echoes_the_legacy_switch", [False, True])

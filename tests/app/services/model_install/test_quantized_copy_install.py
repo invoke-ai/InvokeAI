@@ -14,8 +14,9 @@ import pytest
 import torch
 from safetensors.torch import save_file
 
-from invokeai.app.services.model_install import model_install_default
+from invokeai.app.services.model_install import install_staging_ledger, model_install_default
 from invokeai.app.services.model_install.install_staging_ledger import (
+    INSTALL_ACTIVE_SENTINEL,
     INSTALL_RECOVERY_SENTINEL,
     InstallStaging,
     InstallStagingLedger,
@@ -162,9 +163,9 @@ def _install_fake_backend(monkeypatch: pytest.MonkeyPatch, installer, *, write=N
     monkeypatch.setattr(quantized_copy, "verify_quantized_copy", default_verify)
     installer._model_load = SimpleNamespace(ram_cache=SimpleNamespace(execution_device=torch.device("cpu")))
 
-    def probe(model_path: Path, config: ModelRecordChanges) -> Main_Checkpoint_ZImage_Config:
+    def probe(model_path: Path, config: ModelRecordChanges, **_kwargs: object) -> Main_Checkpoint_ZImage_Config:
         return Main_Checkpoint_ZImage_Config(
-            key=config.key,
+            key=config.key or "copy-output-key",
             name=config.name,
             path=str(model_path),
             hash="copy-output-hash",
@@ -212,6 +213,368 @@ def test_quantized_copy_uses_install_worker_and_keeps_source_settings(
     assert job.progress == 1
     assert list((mm2_app_config.models_path / ".convert_tmp").iterdir()) == []
     assert execution_devices == [torch.device("cpu"), torch.device("cpu")]
+
+
+@pytest.mark.parametrize("source_alias", ["absolute", "relative", "symlink"])
+def test_legacy_local_retry_cannot_move_a_registered_copy_source(
+    source_alias: str,
+    mm2_installer,
+    installed_source,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source, source_path = installed_source
+    _install_fake_backend(monkeypatch, mm2_installer)
+    if source_alias == "relative":
+        monkeypatch.chdir(source_path.parent)
+        retry_path = Path(source_path.name)
+    elif source_alias == "symlink":
+        retry_path = tmp_path / "retry-alias.safetensors"
+        try:
+            retry_path.symlink_to(source_path)
+        except (OSError, NotImplementedError):
+            pytest.skip("This platform cannot create a symlink for the registered-source alias test.")
+    else:
+        retry_path = source_path
+
+    retry = mm2_installer.import_model(LocalModelSource(path=retry_path), ModelRecordChanges(name="Legacy Retry"))
+    mm2_installer.wait_for_installs(timeout=5)
+
+    assert retry.status is InstallStatus.ERROR
+    assert "registered" in (retry.error or "").lower()
+    assert source_path.read_bytes() == b"original checkpoint bytes"
+    assert mm2_installer.record_store.get_model(source.key) == source
+    assert len(mm2_installer.record_store.all_models()) == 1
+
+
+def test_legacy_local_retry_cannot_move_registered_source_through_symlink_dotdot(
+    mm2_installer,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    registered_dir = tmp_path / "registered"
+    redirected_child = registered_dir / "child"
+    redirected_child.mkdir(parents=True)
+    source_path = registered_dir / "checkpoint.safetensors"
+    source_path.write_bytes(b"original checkpoint bytes")
+    source = _source_record(source_path)
+    mm2_installer.record_store.add_model(source)
+    _install_fake_backend(monkeypatch, mm2_installer)
+
+    alias = tmp_path / "redirected-child"
+    try:
+        alias.symlink_to(redirected_child, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("This platform cannot create the directory symlink needed for the symlink/.. alias.")
+    retry_path = alias / ".." / source_path.name
+    try:
+        if not retry_path.samefile(source_path):
+            pytest.skip("This platform does not resolve the symlink/.. path to the registered source.")
+    except OSError:
+        pytest.skip("This platform cannot resolve the symlink/.. alias to the registered source.")
+
+    retry = mm2_installer.import_model(
+        LocalModelSource(path=retry_path), ModelRecordChanges(name="Symlink Dotdot Retry")
+    )
+    mm2_installer.wait_for_installs(timeout=5)
+
+    assert retry.status is InstallStatus.ERROR
+    assert "registered" in (retry.error or "").lower()
+    assert source_path.read_bytes() == b"original checkpoint bytes"
+    assert mm2_installer.record_store.get_model(source.key) == source
+    assert len(mm2_installer.record_store.all_models()) == 1
+
+
+def test_legacy_local_retry_cannot_move_symlink_entry_from_registered_directory(
+    mm2_installer,
+    mm2_app_config,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source, registered_dir = _ltx_folder_record(mm2_app_config.models_path, key="registered-folder-source")
+    mm2_installer.record_store.add_model(source)
+    target_path = tmp_path / "external-checkpoint.safetensors"
+    target_path.write_bytes(b"external checkpoint bytes")
+    retry_path = registered_dir / "external-checkpoint.safetensors"
+    try:
+        retry_path.symlink_to(target_path)
+    except (OSError, NotImplementedError):
+        pytest.skip("This platform cannot create a file symlink in a registered directory.")
+    _install_fake_backend(monkeypatch, mm2_installer)
+
+    retry = mm2_installer.import_model(
+        LocalModelSource(path=retry_path), ModelRecordChanges(name="Folder Symlink Retry")
+    )
+    mm2_installer.wait_for_installs(timeout=5)
+
+    assert retry.status is InstallStatus.ERROR
+    assert "registered" in (retry.error or "").lower()
+    assert retry_path.is_symlink()
+    assert target_path.read_bytes() == b"external checkpoint bytes"
+    assert mm2_installer.record_store.get_model(source.key) == source
+    assert len(mm2_installer.record_store.all_models()) == 1
+
+
+def test_legacy_local_retry_cannot_move_symlink_entry_through_directory_alias(
+    mm2_installer,
+    mm2_app_config,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source, registered_dir = _ltx_folder_record(mm2_app_config.models_path, key="aliased-registered-folder-source")
+    mm2_installer.record_store.add_model(source)
+    target_path = tmp_path / "external-aliased-checkpoint.safetensors"
+    target_path.write_bytes(b"external checkpoint bytes")
+    entry_name = "external-aliased-checkpoint.safetensors"
+    registered_entry = registered_dir / entry_name
+    directory_alias = tmp_path / "registered-directory-alias"
+    try:
+        registered_entry.symlink_to(target_path)
+        directory_alias.symlink_to(registered_dir, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("This platform cannot create the directory symlink needed for the aliased entry test.")
+    retry_path = directory_alias / entry_name
+    _install_fake_backend(monkeypatch, mm2_installer)
+
+    retry = mm2_installer.import_model(
+        LocalModelSource(path=retry_path), ModelRecordChanges(name="Aliased Folder Symlink Retry")
+    )
+    mm2_installer.wait_for_installs(timeout=5)
+
+    assert retry.status is InstallStatus.ERROR
+    assert "registered" in (retry.error or "").lower()
+    assert registered_entry.is_symlink()
+    assert target_path.read_bytes() == b"external checkpoint bytes"
+    assert mm2_installer.record_store.get_model(source.key) == source
+    assert len(mm2_installer.record_store.all_models()) == 1
+
+
+def test_legacy_local_retry_cannot_move_file_through_an_alias_of_registered_directory(
+    mm2_installer,
+    mm2_app_config,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source, registered_dir = _ltx_folder_record(mm2_app_config.models_path, key="aliased-directory-source")
+    mm2_installer.record_store.add_model(source)
+    registered_file = registered_dir / source.components[ROLE_TRANSFORMER]
+    directory_alias = tmp_path / "bind-mount-spelling"
+    try:
+        directory_alias.symlink_to(registered_dir, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("This platform cannot create the directory alias needed for the ownership test.")
+    retry_path = directory_alias / registered_file.name
+
+    real_resolve = Path.resolve
+
+    def preserve_alias_spelling(path: Path, strict: bool = False) -> Path:
+        if path == directory_alias or path.is_relative_to(directory_alias):
+            return path
+        return real_resolve(path, strict=strict)
+
+    monkeypatch.setattr(Path, "resolve", preserve_alias_spelling)
+    _install_fake_backend(monkeypatch, mm2_installer)
+
+    retry = mm2_installer.import_model(
+        LocalModelSource(path=retry_path), ModelRecordChanges(name="Aliased Directory Retry")
+    )
+    mm2_installer.wait_for_installs(timeout=5)
+
+    assert retry.status is InstallStatus.ERROR
+    assert "registered" in (retry.error or "").lower()
+    assert registered_file.is_file()
+    assert mm2_installer.record_store.get_model(source.key) == source
+    assert len(mm2_installer.record_store.all_models()) == 1
+
+
+def test_legacy_local_retry_cannot_move_alias_directory_containing_registered_file(
+    mm2_installer,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    registered_dir = tmp_path / "library-directory"
+    registered_dir.mkdir()
+    registered_file = registered_dir / "checkpoint.safetensors"
+    registered_file.write_bytes(b"registered checkpoint bytes")
+    source = _source_record(registered_file, key="registered-file-under-alias")
+    mm2_installer.record_store.add_model(source)
+    directory_alias = tmp_path / "import-directory-spelling"
+    try:
+        directory_alias.symlink_to(registered_dir, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("This platform cannot create the directory alias needed for the ownership test.")
+
+    real_resolve = Path.resolve
+
+    def preserve_alias_spelling(path: Path, strict: bool = False) -> Path:
+        if path == directory_alias or path.is_relative_to(directory_alias):
+            return path
+        return real_resolve(path, strict=strict)
+
+    monkeypatch.setattr(Path, "resolve", preserve_alias_spelling)
+    _install_fake_backend(monkeypatch, mm2_installer)
+
+    retry = mm2_installer.import_model(
+        LocalModelSource(path=directory_alias), ModelRecordChanges(name="Aliased Directory With Registered File")
+    )
+    mm2_installer.wait_for_installs(timeout=5)
+
+    assert retry.status is InstallStatus.ERROR
+    assert "registered" in (retry.error or "").lower()
+    assert registered_file.read_bytes() == b"registered checkpoint bytes"
+    assert mm2_installer.record_store.get_model(source.key) == source
+    assert len(mm2_installer.record_store.all_models()) == 1
+
+
+def test_legacy_local_import_allows_unregistered_sibling_reached_through_dotdot(
+    mm2_installer,
+    mm2_app_config,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    registered, registered_dir = _ltx_folder_record(mm2_app_config.models_path, key="registered-dotdot-parent")
+    mm2_installer.record_store.add_model(registered)
+    source_path = mm2_app_config.models_path / "unregistered-sibling.safetensors"
+    source_path.write_bytes(b"unregistered sibling checkpoint")
+    retry_path = registered_dir / ".." / source_path.name
+    _install_fake_backend(monkeypatch, mm2_installer)
+
+    retry = mm2_installer.import_model(
+        LocalModelSource(path=retry_path), ModelRecordChanges(name="Allowed Dotdot Sibling")
+    )
+    mm2_installer.wait_for_installs(timeout=5)
+
+    assert retry.status is InstallStatus.COMPLETED
+    assert retry.config_out is not None
+    assert not source_path.exists()
+    published_path = mm2_app_config.models_path / retry.config_out.path
+    assert published_path.read_bytes() == b"unregistered sibling checkpoint"
+    assert mm2_installer.record_store.get_model(registered.key) == registered
+
+
+def test_legacy_local_import_still_moves_an_unregistered_source(
+    mm2_installer,
+    mm2_app_config,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source_path = tmp_path / "unregistered-checkpoint.safetensors"
+    source_path.write_bytes(b"new local checkpoint bytes")
+    _install_fake_backend(monkeypatch, mm2_installer)
+
+    job = mm2_installer.import_model(
+        LocalModelSource(path=source_path), ModelRecordChanges(name="Allowed Local Import")
+    )
+    mm2_installer.wait_for_installs(timeout=5)
+
+    assert job.status is InstallStatus.COMPLETED
+    assert job.config_out is not None
+    assert not source_path.exists()
+    published_path = mm2_app_config.models_path / job.config_out.path
+    assert published_path.read_bytes() == b"new local checkpoint bytes"
+    assert mm2_installer.record_store.get_model(job.config_out.key) == job.config_out
+
+
+def test_quantized_copy_cleanup_failure_does_not_turn_registered_success_into_error(
+    mm2_installer,
+    installed_source,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source, source_path = installed_source
+    _install_fake_backend(monkeypatch, mm2_installer)
+    real_temporary_directory = model_install_default.TemporaryDirectory
+    terminal_events: list[str] = []
+
+    class EventBus:
+        def __getattr__(self, name: str):
+            if name.startswith("emit_model_install_"):
+                if name in {"emit_model_install_complete", "emit_model_install_error"}:
+                    return lambda _job: terminal_events.append(name)
+                return lambda _job: None
+            raise AttributeError(name)
+
+    class CleanupFailure:
+        def __init__(self, *args, **kwargs):
+            self._directory = real_temporary_directory(*args, **kwargs)
+            self._is_copy_staging = str(kwargs.get("prefix", args[0] if args else "")).startswith("quantized_copy_")
+
+        def __enter__(self):
+            return self._directory.__enter__()
+
+        def __exit__(self, exc_type, exc_value, traceback):
+            result = self._directory.__exit__(exc_type, exc_value, traceback)
+            if self._is_copy_staging and exc_type is None:
+                raise OSError("simulated quantized-copy staging cleanup failure")
+            return result
+
+    monkeypatch.setattr(model_install_default, "TemporaryDirectory", CleanupFailure)
+    mm2_installer._event_bus = EventBus()
+    job = mm2_installer.save_quantized_copy(source.key, "Registered before cleanup", "int8")
+    mm2_installer.wait_for_installs(timeout=5)
+
+    assert job.status is InstallStatus.COMPLETED
+    assert job.config_out is not None
+    assert mm2_installer.record_store.get_model(job.config_out.key) == job.config_out
+    assert mm2_installer.record_store.get_model(source.key) == source
+    assert source_path.read_bytes() == b"original checkpoint bytes"
+    assert terminal_events == ["emit_model_install_complete"]
+
+
+def test_quantized_copy_destination_claim_release_failure_preserves_registered_success(
+    mm2_installer,
+    installed_source,
+    mm2_app_config,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    source, source_path = installed_source
+    _install_fake_backend(monkeypatch, mm2_installer)
+    real_drop_claim = install_staging_ledger._drop_claim
+    models_root = mm2_app_config.models_path.resolve()
+    real_probe = mm2_installer._probe
+    probed_keys: list[str] = []
+    failed_roots: list[Path] = []
+    terminal_events: list[str] = []
+
+    def record_probe(model_path: Path, config: ModelRecordChanges, **kwargs: object):
+        info = real_probe(model_path, config, **kwargs)
+        probed_keys.append(info.key)
+        return info
+
+    def drop_claim_with_destination_error(root: Path) -> None:
+        if probed_keys and Path(root) == models_root / probed_keys[0]:
+            failed_roots.append(Path(root))
+            raise PermissionError("simulated destination active claim unlink failure")
+        real_drop_claim(root)
+
+    class EventBus:
+        def __getattr__(self, name: str):
+            if name.startswith("emit_model_install_"):
+                if name in {"emit_model_install_complete", "emit_model_install_error"}:
+                    return lambda _job: terminal_events.append(name)
+                return lambda _job: None
+            raise AttributeError(name)
+
+    monkeypatch.setattr(install_staging_ledger, "_drop_claim", drop_claim_with_destination_error)
+    monkeypatch.setattr(mm2_installer, "_probe", record_probe)
+    mm2_installer._event_bus = EventBus()
+    job = mm2_installer.save_quantized_copy(source.key, "Registered before claim release", "int8")
+    mm2_installer.wait_for_installs(timeout=5)
+
+    assert job.status is InstallStatus.COMPLETED
+    assert job.config_out is not None
+    assert len(failed_roots) == 1
+    destination_dir = failed_roots[0]
+    destination_claim = destination_dir.parent / f".{destination_dir.name}{INSTALL_ACTIVE_SENTINEL}"
+    scratch_claim = models_root / f"..convert_tmp{INSTALL_ACTIVE_SENTINEL}"
+    assert destination_claim.exists()
+    assert not scratch_claim.exists()
+    assert mm2_installer.record_store.get_model(job.config_out.key) == job.config_out
+    assert mm2_installer.record_store.get_model(source.key) == source
+    assert source_path.read_bytes() == b"original checkpoint bytes"
+    published_path = models_root / job.config_out.path
+    assert published_path.read_bytes() == b"quantized int8"
+    assert terminal_events == ["emit_model_install_complete"]
+    assert "simulated destination active claim unlink failure" in caplog.text
 
 
 @pytest.mark.parametrize("storage", ["fp8_invokeai", "int8", "nvfp4"])
@@ -827,6 +1190,63 @@ def test_quantized_copy_startup_removes_only_abandoned_staging_and_is_idempotent
         assert invalid_registered_file.read_bytes() == b"registered through invalid config"
     finally:
         active_claim.release()
+
+
+def test_quantized_copy_startup_removes_only_owned_serializer_temporary_files(
+    mm2_installer, mm2_app_config, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scratch_root = mm2_app_config.models_path / ".convert_tmp"
+    scratch_root.mkdir()
+    unowned_empty = scratch_root / "quantized_copy_33_aa11bb22"
+    unowned_empty.mkdir()
+    monkeypatch.setattr(mm2_installer.record_store, "get_model_paths", lambda: [str(unowned_empty)])
+    interrupted = scratch_root / "quantized_copy_34_ab12cd34"
+    interrupted.mkdir()
+    _write_owned_quantized_staging_marker(interrupted, 34)
+    serializer_dir = interrupted / ".serializer"
+    serializer_dir.mkdir()
+    (serializer_dir / ".invokeai_quantized_copy_serializer_owner").write_bytes(
+        b"invokeai-quantized-copy-serializer-v1\n34\ncheckpoint.safetensors\n"
+    )
+    temporary_file = serializer_dir / ".tmp4caeAB"
+    temporary_file.write_bytes(b"interrupted serializer output")
+
+    unsafe = scratch_root / "quantized_copy_35_cd34ef56"
+    unsafe.mkdir()
+    _write_owned_quantized_staging_marker(unsafe, 35)
+    unsafe_serializer_dir = unsafe / ".serializer"
+    unsafe_serializer_dir.mkdir()
+    (unsafe_serializer_dir / ".invokeai_quantized_copy_serializer_owner").write_bytes(
+        b"invokeai-quantized-copy-serializer-v1\n35\ncheckpoint.safetensors\n"
+    )
+    unknown_file = unsafe_serializer_dir / "user-data"
+    unknown_file.write_bytes(b"preserve unrecognized serializer data")
+
+    symlinked = scratch_root / "quantized_copy_36_ef56gh78"
+    symlinked.mkdir()
+    _write_owned_quantized_staging_marker(symlinked, 36)
+    symlinked_serializer_dir = symlinked / ".serializer"
+    symlinked_serializer_dir.mkdir()
+    (symlinked_serializer_dir / ".invokeai_quantized_copy_serializer_owner").write_bytes(
+        b"invokeai-quantized-copy-serializer-v1\n36\ncheckpoint.safetensors\n"
+    )
+    outside_file = mm2_app_config.models_path / "serializer-target"
+    outside_file.write_bytes(b"preserve symlink target")
+    serializer_symlink = symlinked_serializer_dir / "interrupted-output"
+    try:
+        serializer_symlink.symlink_to(outside_file)
+    except (OSError, NotImplementedError):
+        serializer_symlink = None
+
+    mm2_installer._recover_abandoned_quantized_copy_staging()
+
+    assert not interrupted.exists()
+    assert unowned_empty.exists()
+    assert unknown_file.read_bytes() == b"preserve unrecognized serializer data"
+    assert unsafe.exists()
+    assert outside_file.read_bytes() == b"preserve symlink target"
+    if serializer_symlink is not None:
+        assert symlinked.exists()
 
 
 def test_quantized_copy_startup_does_not_follow_staging_symlink(mm2_installer, mm2_app_config, tmp_path: Path) -> None:

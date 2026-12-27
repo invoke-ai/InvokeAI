@@ -17,6 +17,7 @@ from invokeai.app.services.external_generation.external_generation_common import
     ExternalGenerationResult,
     ExternalReferenceImage,
 )
+from invokeai.app.services.session_processor.session_processor_common import CanceledException
 from invokeai.app.services.shared.invocation_context import InvocationContext
 from invokeai.backend.model_manager.configs.external_api import ExternalApiModelConfig, ExternalGenerationMode
 from invokeai.backend.model_manager.starter_models.external import MINIMAX_MAX_INPUT_IMAGES
@@ -91,6 +92,9 @@ class BaseExternalImageGenerationInvocation(BaseInvocation, WithMetadata, WithBo
             metadata=self._build_request_metadata(),
             provider_options=self._build_provider_options(),
         )
+
+        if context.util.is_canceled():
+            raise CanceledException
 
         result = context._services.external_generation.generate(request)
 

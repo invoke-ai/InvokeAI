@@ -219,6 +219,44 @@ describe('partitionImportableFields', () => {
     expect(skipped).toEqual([]);
   });
 
+  it('round trips a real selector-free legacy FP8 export onto a Dense-capable target', () => {
+    const payload = buildExportData(
+      model({ default_settings: { fp8_storage: true }, weight_storage_options: ['default', 'dense'] })
+    );
+
+    expect(payload).toEqual({ default_settings: { fp8_storage: true }, name: 'Model' });
+    expect(
+      partitionImportableFields(
+        payload,
+        model({ default_settings: { weight_storage: 'dense' }, weight_storage_options: ['default', 'dense'] }),
+        true
+      )
+    ).toEqual({ body: { default_settings: { fp8_storage: true }, name: 'Model' }, skipped: [] });
+  });
+
+  it('strips explicit null from an accepted legacy backup over a supported Dense target', () => {
+    expect(
+      partitionImportableFields(
+        { default_settings: { weight_storage: null, fp8_storage: true } },
+        model({ default_settings: { weight_storage: 'dense' }, weight_storage_options: ['default', 'dense'] }),
+        true
+      )
+    ).toEqual({ body: { default_settings: { fp8_storage: true } }, skipped: [] });
+  });
+
+  it('skips both values from an explicit-null legacy backup when FP8 is unsupported', () => {
+    expect(
+      partitionImportableFields(
+        { default_settings: { weight_storage: null, fp8_storage: true } },
+        model({ default_settings: { weight_storage: 'dense' }, weight_storage_options: ['default', 'dense'] }),
+        false
+      )
+    ).toEqual({
+      body: {},
+      skipped: ['default_settings.weight_storage', 'default_settings.fp8_storage'],
+    });
+  });
+
   it('maps the compatible fp8_scaled alias to fp8_invokeai', () => {
     const { body, skipped } = partitionImportableFields(
       { default_settings: { weight_storage: 'fp8_scaled' } },
@@ -229,6 +267,27 @@ describe('partitionImportableFields', () => {
     expect(body).toEqual({ default_settings: { weight_storage: 'fp8_invokeai' } });
     expect(skipped).toEqual([]);
   });
+
+  it.each([undefined, null])(
+    'skips a legacy FP8 import over an existing scaled FP8 selector (%s)',
+    (weight_storage) => {
+      const { body, skipped } = partitionImportableFields(
+        { default_settings: { fp8_storage: true, weight_storage } },
+        model({
+          default_settings: { weight_storage: 'fp8_invokeai' },
+          weight_storage_options: ['default', 'fp8_invokeai'],
+        }),
+        true
+      );
+
+      expect(body).toEqual({});
+      expect(skipped).toEqual(
+        weight_storage === null
+          ? ['default_settings.fp8_storage', 'default_settings.weight_storage']
+          : ['default_settings.fp8_storage']
+      );
+    }
+  );
 
   it.each([null, false, true])('skips an unavailable storage selector and its fp8 shadow (%s)', (fp8_storage) => {
     const { body, skipped } = partitionImportableFields(

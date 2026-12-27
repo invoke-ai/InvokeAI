@@ -1354,7 +1354,9 @@ def list_model_installs(
     """
     jobs: List[ModelInstallJob] = ApiDependencies.invoker.services.model_manager.install.list_jobs()
     api_version = _weight_storage_api_version(weight_storage_api)
-    return [_project_install_job(job, api_version) for job in jobs]
+    return [
+        _project_install_job(job, api_version) for job in jobs if api_version == 2 or job.operation != "quantized_copy"
+    ]
 
 
 @model_manager_router.get(
@@ -1376,6 +1378,8 @@ def get_model_install_job(
     """
     try:
         result: ModelInstallJob = ApiDependencies.invoker.services.model_manager.install.get_job_by_id(id)
+        if weight_storage_api is None and result.operation == "quantized_copy":
+            raise HTTPException(status_code=404, detail=f"No job with id {id} known")
         return _project_install_job(result, _weight_storage_api_version(weight_storage_api))
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))

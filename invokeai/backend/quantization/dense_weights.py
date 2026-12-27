@@ -22,8 +22,10 @@ from invokeai.backend.quantization.fp8_scaled import (
 from invokeai.backend.quantization.int8_convrot import (
     CONVROT_GROUP_SIZE,
     Int8ConvrotPayload,
+    _scale_weight_in_place,
     dequantize_convrot_weight,
     quantize_dense_to_int8convrot,
+    shared_regular_hadamard,
 )
 from invokeai.backend.quantization.load_plan import reserve_for_load
 from invokeai.backend.quantization.nvfp4 import NVFP4Payload, dequantize_nvfp4_weight, quantize_dense_to_nvfp4
@@ -401,7 +403,7 @@ def read_dense_weights(
             admit_plan()
         except MemoryError:
             cuda_candidates = [candidate for candidate in plan._candidates if candidate.encode_device.type == "cuda"]
-            if storage not in ("fp8_invokeai", "int8") or not cuda_candidates:
+            if storage not in ("fp8_invokeai", "int8", "nvfp4") or not cuda_candidates:
                 raise
             initial_scratch_bytes = plan._max_encoder_scratch
             # Re-plan the whole read on CPU before touching a source tensor. The reservation callback is the
@@ -413,10 +415,14 @@ def read_dense_weights(
                     candidate,
                     row_chunk=cpu_row_chunk,
                     encode_device=cpu,
-                    host_scratch_bytes=min(cpu_row_chunk, candidate.shape[0])
-                    * candidate.shape[1]
-                    * _SCRATCH_BYTES_PER_ELEMENT
-                    + (CONVROT_GROUP_SIZE**2 * torch.float32.itemsize if storage == "int8" else 0),
+                    host_scratch_bytes=_candidate_host_scratch_bytes(
+                        storage,
+                        candidate.shape,
+                        candidate.source_bytes,
+                        cpu_row_chunk,
+                        cpu,
+                        candidate_unified=False,
+                    ),
                 )
                 if candidate.encode_device.type == "cuda"
                 else candidate
@@ -887,22 +893,11 @@ def _select_candidates(
             row_chunk, encode_device = _fp8_encoding_plan(device, source_bytes, view.shape, fp8_cuda_free)
         else:
             row_chunk, encode_device = _CPU_ROW_CHUNK, torch.device("cpu")
-        elements = rows * cols
-        arrays = elements + elements // 8 if storage == "nvfp4" else 0
-        chunk_scratch = min(row_chunk, rows) * cols * _SCRATCH_BYTES_PER_ELEMENT
-        if storage == "int8":
-            chunk_scratch += CONVROT_GROUP_SIZE * CONVROT_GROUP_SIZE * torch.float32.itemsize
         candidate_unified = unified or (storage == "fp8_invokeai" and fp8_cuda_free is not None)
-        host_scratch = arrays + chunk_scratch if encode_device.type == "cpu" or candidate_unified else 0
-        if storage == "int8" and encode_device.type == "cuda":
-            # Integrated CUDA shares the admitted host pool. The source and CPU payload are charged separately by _admit.
-            host_scratch = source_bytes + elements + rows * torch.float32.itemsize + chunk_scratch
-        elif candidate_unified and encode_device.type == "cuda":
-            # The reader's source and returned CPU codes are already charged separately by _admit.
-            # Charge their simultaneous CUDA copies and this bounded encoder chunk as extra UVM use.
-            host_scratch += source_bytes
-            if storage == "fp8_invokeai":
-                host_scratch += elements + torch.float32.itemsize
+        host_scratch = _candidate_host_scratch_bytes(
+            storage, (rows, cols), source_bytes, row_chunk, encode_device, candidate_unified
+        )
+        elements = rows * cols
         plans.append(
             _Candidate(
                 path=path,
@@ -923,6 +918,33 @@ def _select_candidates(
             )
         )
     return plans, skipped
+
+
+def _candidate_host_scratch_bytes(
+    storage: DenseStorage,
+    shape: tuple[int, int],
+    source_bytes: int,
+    row_chunk: int,
+    encode_device: torch.device,
+    candidate_unified: bool,
+) -> int:
+    rows, cols = shape
+    elements = rows * cols
+    chunk_scratch = min(row_chunk, rows) * cols * _SCRATCH_BYTES_PER_ELEMENT
+    if storage == "int8":
+        chunk_scratch += CONVROT_GROUP_SIZE * CONVROT_GROUP_SIZE * torch.float32.itemsize
+    arrays = elements + elements // 8 if storage == "nvfp4" else 0
+    if storage == "int8" and encode_device.type == "cuda":
+        # Integrated CUDA shares the admitted host pool. The source and CPU payload are charged separately by _admit.
+        return source_bytes + elements + rows * torch.float32.itemsize + chunk_scratch
+    host_scratch = arrays + chunk_scratch if encode_device.type == "cpu" or candidate_unified else 0
+    if candidate_unified and encode_device.type == "cuda":
+        # The reader's source and returned CPU codes are charged separately by _admit. Charge their simultaneous
+        # CUDA copies and bounded encoder arrays/chunk as extra unified-memory use.
+        host_scratch += source_bytes
+        if storage == "fp8_invokeai":
+            host_scratch += elements + torch.float32.itemsize
+    return host_scratch
 
 
 def _integrated_cuda_memory_free(device: torch.device, storage: Literal["fp8_invokeai", "int8"]) -> int | None:
@@ -1220,7 +1242,21 @@ def _int8_decoded_fits_dtype(
     for start in range(0, payload.out_features, row_chunk):
         check_cancelled and check_cancelled()
         stop = min(start + row_chunk, payload.out_features)
-        decoded = dequantize_convrot_weight(payload.weight[start:stop], payload.weight_scale[start:stop], True, dtype)
+        if dtype is torch.bfloat16:
+            # The runtime casts both codes and scales to BF16 before the multiply. Keep that rounding here,
+            # then use FP32 accumulation so admission checks remain safe on CPUs without BF16 GEMM support.
+            decoded = payload.weight[start:stop].to(dtype)
+            _scale_weight_in_place(decoded, payload.weight_scale[start:stop])
+            rotated = decoded.float()
+            del decoded
+            hadamard = shared_regular_hadamard(CONVROT_GROUP_SIZE, payload.weight.device, torch.float32)
+            decoded = (rotated.view(stop - start, -1, CONVROT_GROUP_SIZE) @ hadamard).view(stop - start, -1)
+            del rotated
+            decoded = decoded.to(dtype)
+        else:
+            decoded = dequantize_convrot_weight(
+                payload.weight[start:stop], payload.weight_scale[start:stop], True, dtype
+            )
         finite = bool(torch.isfinite(decoded).all().item())
         del decoded
         if not finite:

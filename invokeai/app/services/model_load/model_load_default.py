@@ -283,7 +283,9 @@ class ModelLoadService(ModelLoadServiceBase):
         edit: Optional[_RecordEdit] = None
         try:
             with self._record_edits.edit(key) as edit:
+                edit.load_affecting = False
                 previous = store.get_model(key)
+                edit.load_affecting = True
                 try:
                     updated = write()
                 except Exception:

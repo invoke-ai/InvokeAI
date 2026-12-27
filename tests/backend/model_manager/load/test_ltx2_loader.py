@@ -640,6 +640,31 @@ def test_a_header_named_nvfp4_layer_stays_packed_under_its_renamed_path(monkeypa
     assert len(run.reserved) == 1
 
 
+@pytest.mark.parametrize("reverse_metadata_order", [False, True], ids=["precision_alias_first", "plain_alias_first"])
+def test_nvfp4_full_precision_alias_cannot_be_cleared_by_header_order(monkeypatch, tmp_path, reverse_metadata_order):
+    sd = tiny_transformer_checkpoint()
+    official = official_name(f"{NVFP4_LAYER}.weight")
+    shape = tuple(sd.pop(official).shape)
+    module_path = official[len("model.diffusion_model.") : -len(".weight")]
+    tensors, _expected = nvfp4_signed_tensors(module_path, torch.randint(0, 2, shape, dtype=torch.bool))
+    sd.update({f"model.diffusion_model.{key}": value for key, value in tensors.items()})
+    entries = [
+        (f"model.diffusion_model.{module_path}", {"format": "nvfp4", "full_precision_matrix_mult": True}),
+        (module_path, {"format": "nvfp4"}),
+    ]
+    if reverse_metadata_order:
+        entries.reverse()
+    metadata = {"_quantization_metadata": json.dumps({"layers": dict(entries)})}
+    run = prepare(_transformer_seam(), monkeypatch, state_dict=sd, geometry=_tiny_geometry)
+
+    model = run.load(_checkpoint_config(tmp_path, sd, metadata=metadata))
+
+    layer = model.get_submodule(NVFP4_LAYER)
+    assert isinstance(layer, NVFP4Linear)
+    assert layer.full_precision_matmul
+    assert layer.native_ineligibility_reason == "static_hint"
+
+
 @pytest.mark.parametrize(
     ("loader_type", "config_type"),
     [(LTX2CheckpointModel, Main_Checkpoint_LTX2_Config), (LTX2FolderModel, Main_Diffusers_LTX2_Config)],

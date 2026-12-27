@@ -403,6 +403,19 @@ def test_deletion_rollback_preserves_cache_and_raise_after_commit_evicts(harness
         assert revision == starting_revision + 1
 
 
+def test_missing_record_does_not_advance_invocation_cache_revision(harness) -> None:
+    service, _, _, _ = harness
+    invocation_cache = service._invoker.services.invocation_cache
+    with invocation_cache.stable_revision() as revision:
+        starting_revision = revision
+
+    with pytest.raises(UnknownModelException):
+        service.apply_record_change("missing-model", lambda: pytest.fail("write must not run for a missing model"))
+
+    with invocation_cache.stable_revision() as revision:
+        assert revision == starting_revision
+
+
 def test_service_drop_waits_for_cross_cache_adoption(harness, monkeypatch):
     service, records, source, _ = harness
     weights = SharedCpuWeightsStore()

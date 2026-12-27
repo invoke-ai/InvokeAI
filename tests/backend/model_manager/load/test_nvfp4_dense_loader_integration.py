@@ -109,6 +109,7 @@ def _fixture(
     source_scheme: str | None = None,
     protected_nvfp4: bool = False,
     source_dtype: torch.dtype = torch.float32,
+    metadata_layers_override: dict[str, dict[str, object]] | None = None,
 ):
     loader_cls, config_cls, _model_cls, keys, packed_path, _targets = _CASES[family]
     tensors = {
@@ -156,6 +157,8 @@ def _fixture(
             metadata_layers[source_path] = {"format": "nvfp4"}
         else:
             raise ValueError(f"Unsupported test source scheme: {source_scheme}")
+    if metadata_layers_override is not None:
+        metadata_layers = metadata_layers_override
     metadata = {"_quantization_metadata": json.dumps({"layers": metadata_layers})} if metadata_layers else None
     save_file(tensors, str(path), metadata=metadata)
     config_values = {
@@ -547,6 +550,55 @@ def test_mixed_checkpoint_keeps_its_packed_layer_and_does_not_encode_dense_neigh
         assert isinstance(protected, torch.nn.Linear)
         assert protected.weight.dtype is torch.float32
         torch.testing.assert_close(protected.weight, packed_expected)
+    finally:
+        loader._ram_cache.shutdown()
+
+
+@pytest.mark.parametrize("family", list(_CASES))
+@pytest.mark.parametrize("reverse_metadata_order", [False, True], ids=["precision_alias_first", "plain_alias_first"])
+def test_nvfp4_precision_alias_veto_survives_normalization_order(family, reverse_metadata_order, monkeypatch, tmp_path):
+    path = tmp_path / f"{family}-nvfp4-precision-alias.safetensors"
+    settings = MainModelDefaultSettings(weight_storage="nvfp4", cpu_only=True)
+    entries = [
+        (f"model.diffusion_model.{_CASES[family][4]}", {"format": "nvfp4", "full_precision_matrix_mult": True}),
+        (_CASES[family][4], {"format": "nvfp4"}),
+    ]
+    if reverse_metadata_order:
+        entries.reverse()
+    loader_cls, config, _keys, packed_path, _source_expected, _packed_expected = _fixture(
+        family, path, settings, mixed=True, metadata_layers_override=dict(entries)
+    )
+    _patch_model(monkeypatch, family)
+    loader, _store, _budget = _loader(loader_cls, tmp_path)
+
+    try:
+        model = _load(loader, config)
+        layer = model.get_submodule(_CASES[family][3][packed_path + ".weight"])
+        assert isinstance(layer, NVFP4Linear)
+        assert layer.full_precision_matmul
+        assert layer.native_ineligibility_reason == "static_hint"
+    finally:
+        loader._ram_cache.shutdown()
+
+
+@pytest.mark.parametrize("family", list(_CASES))
+def test_nvfp4_rejects_incompatible_normalized_format_aliases(family, monkeypatch, tmp_path):
+    path = tmp_path / f"{family}-nvfp4-format-alias.safetensors"
+    settings = MainModelDefaultSettings(weight_storage="nvfp4", cpu_only=True)
+    packed_path = _CASES[family][4]
+    metadata_layers = {
+        f"model.diffusion_model.{packed_path}": {"format": "nvfp4"},
+        packed_path: {"format": "float8_e4m3fn"},
+    }
+    loader_cls, config, _keys, packed_path, _source_expected, _packed_expected = _fixture(
+        family, path, settings, mixed=True, metadata_layers_override=metadata_layers
+    )
+    _patch_model(monkeypatch, family)
+    loader, _store, _budget = _loader(loader_cls, tmp_path)
+
+    try:
+        with pytest.raises(ValueError, match="conflicting formats"):
+            _load(loader, config)
     finally:
         loader._ram_cache.shutdown()
 

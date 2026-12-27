@@ -1805,6 +1805,73 @@ class TestStripLayerPathPrefix:
 
         assert set(strip_layer_path_prefix(hints)) == {"blocks.0.attn.q_proj", "final_layer.linear"}
 
+    @pytest.mark.parametrize("reverse", [False, True])
+    def test_full_precision_aliases_merge_as_a_veto(self, reverse: bool) -> None:
+        entries = [
+            ("model.diffusion_model.blocks.0.attn.wq", {"format": "nvfp4", "full_precision_matrix_mult": True}),
+            ("blocks.0.attn.wq", {"format": "nvfp4"}),
+        ]
+        if reverse:
+            entries.reverse()
+
+        assert strip_layer_path_prefix(dict(entries)) == {
+            "blocks.0.attn.wq": {"format": "nvfp4", "full_precision_matrix_mult": True}
+        }
+
+    def test_incompatible_format_aliases_are_rejected(self) -> None:
+        hints = {
+            "model.diffusion_model.blocks.0.attn.wq": {"format": "nvfp4"},
+            "blocks.0.attn.wq": {"format": "float8_e4m3fn"},
+        }
+
+        with pytest.raises(ValueError, match="ambiguous normalized quantization metadata paths.*conflicting formats"):
+            strip_layer_path_prefix(hints)
+
+    @pytest.mark.parametrize("reverse", [False, True])
+    def test_complementary_layout_alias_fields_merge(self, reverse: bool) -> None:
+        entries = [
+            ("model.diffusion_model.blocks.0.attn.wq", {"format": "int8_tensorwise", "convrot": True}),
+            ("blocks.0.attn.wq", {"convrot_groupsize": 128, "full_precision_matrix_mult": True}),
+        ]
+        if reverse:
+            entries.reverse()
+
+        assert strip_layer_path_prefix(dict(entries)) == {
+            "blocks.0.attn.wq": {
+                "format": "int8_tensorwise",
+                "convrot": True,
+                "convrot_groupsize": 128,
+                "full_precision_matrix_mult": True,
+            }
+        }
+
+    @pytest.mark.parametrize("reverse", [False, True])
+    def test_conflicting_generated_alias_marker_is_rejected(self, reverse: bool) -> None:
+        entries = [
+            ("model.diffusion_model.blocks.0.attn.wq", {"format": "float8_e4m3fn", "invokeai_generated": True}),
+            ("blocks.0.attn.wq", {"invokeai_generated": False}),
+        ]
+        if reverse:
+            entries.reverse()
+
+        with pytest.raises(ValueError, match="ambiguous normalized quantization metadata paths"):
+            strip_layer_path_prefix(dict(entries))
+
+    @pytest.mark.parametrize("reverse", [False, True])
+    def test_invalid_precision_alias_is_rejected_regardless_of_order(self, reverse: bool) -> None:
+        entries = [
+            (
+                "model.diffusion_model.blocks.0.attn.wq",
+                {"format": "nvfp4", "full_precision_matrix_mult": "yes"},
+            ),
+            ("blocks.0.attn.wq", {"format": "nvfp4"}),
+        ]
+        if reverse:
+            entries.reverse()
+
+        with pytest.raises(ValueError, match="full_precision_matrix_mult must be a boolean"):
+            strip_layer_path_prefix(dict(entries))
+
 
 class TestNonFloatTensorsAreNotCast:
     """Integer payloads are not weights; casting them to the compute dtype corrupts them."""

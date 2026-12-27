@@ -18,6 +18,10 @@ En Blackwell u otra GPU compatible con NVFP4, consulta [qué opción NVFP4 elegi
 | **INT8** | Usa almacenamiento INT8 rotado en las capas lineales densas aptas cuando el cargador lo admite. |
 | **NVFP4** | Usa almacenamiento NVFP4 empaquetado en las capas lineales densas aptas cuando el cargador lo admite. |
 
+La conversión y retención FP8 requieren que el dispositivo de carga admita almacenar valores float8, copiarlos desde la
+CPU y convertirlos al tipo de cálculo. Si falla la comprobación del dispositivo, InvokeAI usa una representación de
+ancho completo. La multiplicación matricial FP8 nativa se comprueba por separado.
+
 En cargas aptas con pesos de origen BF16 y precisión de cálculo BF16, selecciona **Weight Storage** en **FP8** (scaled) para codificar los pesos durante la carga. La codificación en GPU está disponible en estas plataformas:
 
 - Windows ARM64 con una GPU NVIDIA N1X integrada (capacidad de cómputo 12.1), PyTorch 2.14.0+cu134 (CUDA 13.4).
@@ -53,7 +57,7 @@ Un checkpoint cuyas ponderaciones FP8 son todas MXFP8 no se convierte a FP8 esca
 
 ## Checkpoints que ya están en FP8
 
-En los cargadores migrados, **Default conserva los pesos FP8 publicados compatibles y las escalas del checkpoint**. Con `fp8_compute` desactivado, las capas aptas usan la ruta decodificada en cada pasada. Activado, las capas cualificadas pueden usar multiplicación matricial FP8 nativa. **Dense** expande expresamente una vez al cargar los pesos FP8 publicados compatibles y puede requerir mucha más memoria. El archivo del checkpoint no se modifica.
+En los cargadores migrados, **Default conserva los pesos FP8 publicados compatibles y las escalas del checkpoint cuando el dispositivo de carga supera la comprobación de almacenamiento FP8**. Si no, los pesos se cargan en una representación de ancho completo. Con `fp8_compute` desactivado, las capas aptas usan la ruta decodificada en cada pasada. Activado, las capas cualificadas pueden usar multiplicación matricial FP8 nativa. **Dense** expande expresamente una vez al cargar los pesos FP8 publicados compatibles y puede requerir mucha más memoria. El archivo del checkpoint no se modifica.
 
 En el FP8 escalado publicado de Krea-2 y Z-Image, si `fp8_storage` está ausente, es `null` o es `false`, se usa **Default**: los pesos y las escalas siguen empaquetados aunque `fp8_compute` esté desactivado, y las capas aptas se decodifican en cada pasada. **Dense** los expande una vez al cargar. `fp8_compute` solo controla la ejecución; nunca elige el almacenamiento. Una elección explícita de `weight_storage` tiene prioridad sobre `fp8_storage`; sin ese selector, `fp8_storage: true` conserva su significado heredado de conversión FP8 sin escala para los pesos densos aptos.
 

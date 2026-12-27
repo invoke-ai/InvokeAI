@@ -180,6 +180,19 @@ def _revision_scoped_cache(
         return _RevisionScopedInvocationCache(cache, revision, wait_for_writer=wait_for_writer)
 
 
+def _should_wait_for_cache_revision(invocation: "BaseInvocation", services: "InvocationServices") -> bool:
+    """Wait only when this invocation can use an enabled, configured cache."""
+    if not invocation.use_cache or services.configuration.node_cache_size <= 0:
+        return False
+
+    cache = services.invocation_cache
+    if isinstance(cache, _RevisionScopedInvocationCache):
+        return cache.wait_for_writer
+    if not callable(getattr(type(cache), "stable_revision", None)):
+        return False
+    return cache.get_status().enabled
+
+
 def _revision_scoped_services(
     services: "InvocationServices", *, wait_for_writer: bool = False
 ) -> tuple["InvocationServices", Any | None]:
@@ -441,7 +454,8 @@ class BaseInvocation(ABC, BaseModel):
 
         output: BaseInvocationOutput
         if self.use_cache:
-            scoped_cache = _revision_scoped_cache(services, wait_for_writer=self.wait_for_cache_revision)
+            wait_for_writer = _should_wait_for_cache_revision(self, services) if self.wait_for_cache_revision else False
+            scoped_cache = _revision_scoped_cache(services, wait_for_writer=wait_for_writer)
             cache = scoped_cache if scoped_cache is not None else services.invocation_cache
             key = cache.create_key(self)
             cache_admitted = scoped_cache is None
@@ -450,7 +464,7 @@ class BaseInvocation(ABC, BaseModel):
             else:
                 revision_context = (
                     scoped_cache.stable_revision()
-                    if self.wait_for_cache_revision
+                    if self.wait_for_cache_revision and scoped_cache.wait_for_writer
                     else scoped_cache.try_stable_revision()
                 )
                 with revision_context as revision:
@@ -489,7 +503,11 @@ class BaseInvocation(ABC, BaseModel):
         """
         if not self.execution_effects_enabled:
             with _invocation_cache_revision_scope(
-                context, services, wait_for_writer=self.wait_for_cache_revision
+                context,
+                services,
+                wait_for_writer=(
+                    _should_wait_for_cache_revision(self, services) if self.wait_for_cache_revision else False
+                ),
             ) as scoped_services:
                 output = self.invoke_internal(context, scoped_services)
             return InvocationRunResult(output=output, effects=())

@@ -76,7 +76,15 @@ def _packed_bytes(rows: int, columns: int) -> int:
     return rows * columns // 2 + rows * (columns // 16) + 4
 
 
-def _load(monkeypatch: pytest.MonkeyPatch, tmp_path, neighbour: str, fp8_storage: bool = False) -> SimpleNamespace:
+def _load(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path,
+    neighbour: str,
+    fp8_storage: bool = False,
+    *,
+    header_only_int8: bool = False,
+    header_aliases: dict[str, dict[str, object]] | None = None,
+) -> SimpleNamespace:
     """The loader run over a native nvfp4 file whose `blocks.0.attn.wk` neighbour is dense or int8 -- the two
     side-channel branches the nvfp4 layers have to pass through untouched."""
     import diffusers
@@ -105,7 +113,12 @@ def _load(monkeypatch: pytest.MonkeyPatch, tmp_path, neighbour: str, fp8_storage
     else:
         state_dict["blocks.0.attn.wk.weight"] = torch.randint(-127, 128, (128, CONVROT_GROUP_SIZE), dtype=torch.int8)
         state_dict["blocks.0.attn.wk.weight_scale"] = torch.ones(128, 1)
-        state_dict["blocks.0.attn.wk.comfy_quant"] = comfy_quant_marker({"format": "int8_tensorwise", "convrot": False})
+        if not header_only_int8:
+            state_dict["blocks.0.attn.wk.comfy_quant"] = comfy_quant_marker(
+                {"format": "int8_tensorwise", "convrot": False}
+            )
+    if header_aliases:
+        header_layers.update(header_aliases)
     dense = {
         name: state_dict[name] for name in ("tmlp.0.bias", "first.weight", "first.bias", "blocks.0.attn.wk.weight")
     }
@@ -145,6 +158,35 @@ def _load(monkeypatch: pytest.MonkeyPatch, tmp_path, neighbour: str, fp8_storage
     return SimpleNamespace(
         model=model, loader=loader, expected=expected, dense=dense, neighbour=neighbour, config=config
     )
+
+
+@pytest.mark.parametrize(
+    ("field", "conflicting_value"),
+    [("convrot", False), ("convrot_groupsize", 64), ("convrot_groupsize", float(CONVROT_GROUP_SIZE))],
+    ids=["convrot", "convrot_groupsize", "convrot_groupsize_float"],
+)
+@pytest.mark.parametrize("reverse_aliases", [False, True], ids=["prefixed_first", "bare_first"])
+def test_header_only_krea_int8_rejects_aliased_layout_disagreement(
+    monkeypatch, tmp_path, field: str, conflicting_value: bool | int | float, reverse_aliases: bool
+) -> None:
+    native_path = "blocks.0.attn.wk"
+    canonical = {"format": "int8_tensorwise", "convrot": True, "convrot_groupsize": CONVROT_GROUP_SIZE}
+    conflicting = {**canonical, field: conflicting_value}
+    aliases = [
+        (f"model.diffusion_model.{native_path}", canonical),
+        (native_path, conflicting),
+    ]
+    if reverse_aliases:
+        aliases.reverse()
+
+    with pytest.raises(ValueError, match="ambiguous normalized quantization metadata paths"):
+        _load(
+            monkeypatch,
+            tmp_path,
+            "int8",
+            header_only_int8=True,
+            header_aliases=dict(aliases),
+        )
 
 
 @pytest.fixture(params=["dense", "int8"])

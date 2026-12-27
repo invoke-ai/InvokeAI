@@ -261,15 +261,19 @@ def full_precision_matmul_hint(path: str, *entries: Mapping[str, Any]) -> bool:
     return required
 
 
-def int8_precision_hints(header_layers: Mapping[str, Any]) -> dict[str, dict[str, bool]]:
-    """Keep only INT8 safety requirements, so later shards cannot clear them or declare new formats."""
+def precision_hints_for_formats(header_layers: Mapping[str, Any], formats: Iterable[str]) -> dict[str, dict[str, bool]]:
+    """Keep safety requirements for the listed formats, so absent hints cannot clear them across shards."""
+    accepted = (None, *formats)
     return {
         path: {"full_precision_matrix_mult": True}
         for path, entry in header_layers.items()
-        if isinstance(entry, Mapping)
-        and entry.get("format") in (None, INT8_TENSORWISE_FORMAT)
-        and full_precision_matmul_hint(path, entry)
+        if isinstance(entry, Mapping) and entry.get("format") in accepted and full_precision_matmul_hint(path, entry)
     }
+
+
+def int8_precision_hints(header_layers: Mapping[str, Any]) -> dict[str, dict[str, bool]]:
+    """Keep only INT8 safety requirements, so later shards cannot clear them or declare new formats."""
+    return precision_hints_for_formats(header_layers, (INT8_TENSORWISE_FORMAT,))
 
 
 def read_comfy_quant_markers(path: Path) -> dict[str, dict[str, Any]]:
@@ -659,12 +663,18 @@ def _scale_and_derotate(weight: torch.Tensor, scale: torch.Tensor, convrot: bool
             f"cannot dequantize to {weight.dtype}: the layer's input must be floating point. A forward that casts "
             "its input to a quantized layer's `weight.dtype` ends up here."
         )
-    weight.mul_(copy_weight_to_device(as_column_scale(weight, scale), weight.device, dtype=weight.dtype))
+    _scale_weight_in_place(weight, scale)
     if not convrot:
         return weight
     out_features, in_features = weight.shape
     hadamard = shared_regular_hadamard(group_size, weight.device, weight.dtype)
     return (weight.view(out_features, in_features // group_size, group_size) @ hadamard).view(out_features, in_features)
+
+
+def _scale_weight_in_place(weight: torch.Tensor, scale: torch.Tensor) -> torch.Tensor:
+    """Apply a row scale in the weight's compute dtype, matching the runtime decode before derotation."""
+    weight.mul_(copy_weight_to_device(as_column_scale(weight, scale), weight.device, dtype=weight.dtype))
+    return weight
 
 
 def _dequantize_fp16_rows(

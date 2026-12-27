@@ -155,21 +155,26 @@ def _changed_value(changes: ModelRecordChanges, field_name: str, record: AnyMode
     return value
 
 
-def _storage_state(record: AnyModelConfig) -> tuple[str, tuple[str, ...]]:
-    """The record's storage choice and the choices its class and contents offer."""
+def _storage_state(record: AnyModelConfig) -> tuple[str, tuple[str, ...], bool]:
+    """The record's storage choice, selector provenance and the choices its class and contents offer."""
     from invokeai.backend.model_manager.load.fp8_capability import weight_storage_options_for_config
 
-    return resolve_weight_storage(getattr(record, "default_settings", None)), weight_storage_options_for_config(record)
+    settings = getattr(record, "default_settings", None)
+    return (
+        resolve_weight_storage(settings),
+        weight_storage_options_for_config(record),
+        getattr(settings, "weight_storage", None) is not None,
+    )
 
 
-def _validate_new_weight_storage(record: AnyModelConfig, previous: tuple[str, tuple[str, ...]]) -> None:
+def _validate_new_weight_storage(record: AnyModelConfig, previous: tuple[str, tuple[str, ...], bool]) -> None:
     """Refuse a choice the updated record does not offer.
 
     The choice is checked when it changed or when the record's options changed, so a class change cannot carry a
     converted choice into a class that cannot honour it. An unrelated edit of a record whose stored choice is no longer
-    offered stays allowed. The decision follows the updated record, not the request shape: a record whose choice is the
-    legacy FP8 switch (`fp8` without a stored `weight_storage`) is checked against its loader's FP8 verdict, any other
-    choice against the record's options.
+    offered stays allowed. Adding an explicit selector to legacy FP8 is a change even when both resolve to `fp8`; an
+    echoed selector already stored on the record stays unchanged. A legacy FP8 choice is checked against its loader's
+    verdict, any other choice against the record's options.
     """
     if _storage_state(record) == previous:
         return

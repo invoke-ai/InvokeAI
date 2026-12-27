@@ -657,6 +657,44 @@ def test_install_jobs_project_both_record_views_by_client_api(
     assert job.config_out.default_settings.weight_storage == "fp8_invokeai"
 
 
+def test_legacy_install_routes_hide_quantized_copy_jobs_but_api2_keeps_them(
+    client: TestClient, model_record_routes: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from invokeai.app.services.model_install.model_install_common import LocalModelSource, ModelInstallJob
+    from invokeai.app.services.model_records import ModelRecordChanges
+
+    path = Path("/tmp/quantized-copy-original.safetensors")
+    copy_job = ModelInstallJob(
+        id=0,
+        operation="quantized_copy",
+        source=LocalModelSource(path=path),
+        source_model_key="source-key",
+        local_path=path,
+        config_in=ModelRecordChanges(name="Quantized copy"),
+    )
+    ordinary_job = ModelInstallJob(
+        id=1,
+        source=LocalModelSource(path=Path("/tmp/ordinary-model.safetensors")),
+        local_path=Path("/tmp/ordinary-model.safetensors"),
+        config_in=ModelRecordChanges(name="Ordinary install"),
+    )
+    jobs = [copy_job, ordinary_job]
+    with monkeypatch.context() as patcher:
+        patcher.setattr(model_record_routes.install, "list_jobs", lambda: jobs)
+        patcher.setattr(model_record_routes.install, "get_job_by_id", lambda job_id: jobs[job_id])
+
+        legacy_list = client.get("/api/v2/models/install")
+        api2_list = client.get("/api/v2/models/install", params={"weight_storage_api": "2"})
+        legacy_detail = client.get("/api/v2/models/install/0")
+        api2_detail = client.get("/api/v2/models/install/0", params={"weight_storage_api": "2"})
+
+    assert legacy_list.status_code == api2_list.status_code == api2_detail.status_code == 200
+    assert [job["id"] for job in legacy_list.json()] == [1]
+    assert [job["id"] for job in api2_list.json()] == [0, 1]
+    assert legacy_detail.status_code == 404
+    assert api2_detail.json()["operation"] == "quantized_copy"
+
+
 @pytest.mark.parametrize("stored_choice", ["dense", "fp8_invokeai"])
 def test_model_record_patch_echoes_preserve_hidden_storage_in_all_dialects(
     client: TestClient, model_record_routes: Any, stored_choice: str

@@ -94,6 +94,7 @@ from invokeai.backend.model_manager.configs.factory import (
     AnyModelConfig,
     ModelConfigFactory,
     unsupported_weight_storage_preference,
+    validate_weight_storage_choice,
 )
 from invokeai.backend.model_manager.configs.main import Main_Diffusers_LTX2_Config
 from invokeai.backend.model_manager.configs.unknown import Unknown_Config
@@ -116,6 +117,7 @@ from invokeai.backend.model_manager.model_on_disk import read_safetensors_header
 from invokeai.backend.model_manager.search import ModelSearch
 from invokeai.backend.model_manager.taxonomy import (
     BaseModelType,
+    Krea2VariantType,
     LTX2VariantType,
     ModelRepoVariant,
     ModelSourceType,
@@ -186,10 +188,82 @@ class _QuantizedCopyCancelled(Exception):
 _MAX_COMBINED_SUBFOLDER_NAME = 96
 _QUANTIZED_COPY_STAGING_MARKER = ".invokeai_quantized_copy_owner"
 _QUANTIZED_COPY_STAGING_RE = re.compile(r"quantized_copy_([0-9]+)_([a-z0-9_]{8})\Z")
+_QUANTIZED_COPY_SERIALIZER_DIRNAME = ".serializer"
+_QUANTIZED_COPY_SERIALIZER_MARKER = ".invokeai_quantized_copy_serializer_owner"
+_SAFETENSORS_TEMP_FILE_RE = re.compile(r"\.tmp[A-Za-z0-9]{6}\Z")
 
 
 def _quantized_copy_staging_marker(job_id: int, checkpoint_name: str) -> bytes:
     return f"invokeai-quantized-copy-staging-v1\n{job_id}\n{checkpoint_name}\n".encode("ascii")
+
+
+def _quantized_copy_serializer_marker(job_id: int, checkpoint_name: str) -> bytes:
+    return f"invokeai-quantized-copy-serializer-v1\n{job_id}\n{checkpoint_name}\n".encode("ascii")
+
+
+def _read_owned_marker(path: Path) -> tuple[os.stat_result, bytes] | None:
+    """Read a regular no-follow ownership marker without accepting unbounded contents."""
+    try:
+        marker_stat = path.lstat()
+        if not stat.S_ISREG(marker_stat.st_mode):
+            return None
+        marker_fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+        try:
+            opened_stat = os.fstat(marker_fd)
+            if not stat.S_ISREG(opened_stat.st_mode) or file_signature(opened_stat) != file_signature(marker_stat):
+                return None
+            marker_bytes = os.read(marker_fd, 129)
+        finally:
+            os.close(marker_fd)
+        if file_signature(path.lstat()) != file_signature(marker_stat):
+            return None
+    except OSError:
+        return None
+    if len(marker_bytes) > 128:
+        return None
+    return marker_stat, marker_bytes
+
+
+def _directory_has_identity(path: Path, identity: tuple[int, int]) -> bool:
+    try:
+        current = path.lstat()
+        return (
+            stat.S_ISDIR(current.st_mode)
+            and not stat.S_ISLNK(current.st_mode)
+            and (current.st_dev, current.st_ino) == identity
+            and path.resolve(strict=True) == path
+        )
+    except OSError:
+        return False
+
+
+def _remove_owned_directory_files(
+    directory: Path,
+    signatures: dict[str, FileSignature],
+    owner_marker: str,
+    directory_checks: tuple[tuple[Path, tuple[int, int]], ...],
+    protected_paths: tuple[Path, ...],
+) -> bool:
+    """Remove an exact, signed set of regular children with the ownership marker last."""
+
+    def safe_to_remove() -> bool:
+        return not any(path.exists() or path.is_symlink() for path in protected_paths) and all(
+            _directory_has_identity(path, expected_identity) for path, expected_identity in directory_checks
+        )
+
+    remaining = set(signatures)
+    if {path.name for path in directory.iterdir()} != remaining:
+        return False
+    for name in sorted(remaining - {owner_marker}) + ([owner_marker] if owner_marker in remaining else []):
+        if not safe_to_remove() or {path.name for path in directory.iterdir()} != remaining:
+            return False
+        child_path = directory / name
+        child_stat = child_path.lstat()
+        if not stat.S_ISREG(child_stat.st_mode) or file_signature(child_stat) != signatures[name]:
+            return False
+        child_path.unlink()
+        remaining.remove(name)
+    return not remaining and safe_to_remove() and not any(directory.iterdir())
 
 
 # How long the idle install thread blocks on its queue before rechecking the stop event, which bounds how long
@@ -1255,33 +1329,16 @@ class ModelInstallService(ModelInstallServiceBase):
         root_identity = (root_stat.st_dev, root_stat.st_ino)
         root_recovery_sentinel = scratch_root.parent / f".{scratch_root.name}{INSTALL_RECOVERY_SENTINEL}"
 
-        def scratch_root_requires_recovery() -> bool:
-            return root_recovery_sentinel.exists() or root_recovery_sentinel.is_symlink()
-
-        def scratch_root_unchanged() -> bool:
-            try:
-                current = scratch_root.lstat()
-                return (
-                    stat.S_ISDIR(current.st_mode)
-                    and not stat.S_ISLNK(current.st_mode)
-                    and (current.st_dev, current.st_ino) == root_identity
-                    and scratch_root.resolve(strict=True) == scratch_root
-                )
-            except OSError:
-                return False
-
         try:
             with self._ledger.claim(scratch_root):
-                if scratch_root_requires_recovery():
+                if root_recovery_sentinel.exists() or root_recovery_sentinel.is_symlink():
                     self._logger.warning(f"Preserving recovery-protected quantized-copy scratch root {scratch_root}")
                     return
-                if not scratch_root_unchanged() or os.stat(scratch_root).st_dev != os.stat(models_root).st_dev:
+                if (
+                    not _directory_has_identity(scratch_root, root_identity)
+                    or os.stat(scratch_root).st_dev != os.stat(models_root).st_dev
+                ):
                     self._logger.warning(f"Preserving changed quantized-copy scratch root {scratch_root}")
-                    return
-                staging_paths = [
-                    path for path in scratch_root.iterdir() if _QUANTIZED_COPY_STAGING_RE.fullmatch(path.name)
-                ]
-                if not staging_paths:
                     return
 
                 registered_paths: list[Path] = []
@@ -1297,17 +1354,7 @@ class ModelInstallService(ModelInstallServiceBase):
                     if resolved != path:
                         registered_paths.append(resolved)
 
-                for staging_path in staging_paths:
-                    if scratch_root_requires_recovery():
-                        self._logger.warning(
-                            f"Stopped quantized-copy recovery for recovery-protected scratch root {scratch_root}"
-                        )
-                        return
-                    if not scratch_root_unchanged():
-                        self._logger.warning(
-                            f"Stopped quantized-copy recovery after scratch root changed: {scratch_root}"
-                        )
-                        return
+                for staging_path in scratch_root.iterdir():
                     match = _QUANTIZED_COPY_STAGING_RE.fullmatch(staging_path.name)
                     if match is None:
                         continue
@@ -1317,12 +1364,9 @@ class ModelInstallService(ModelInstallServiceBase):
                         continue
                     if not stat.S_ISDIR(staging_stat.st_mode) or stat.S_ISLNK(staging_stat.st_mode):
                         continue
-
+                    staging_identity = (staging_stat.st_dev, staging_stat.st_ino)
                     active_claim = scratch_root / f".{staging_path.name}{INSTALL_ACTIVE_SENTINEL}"
                     recovery_claim = scratch_root / f".{staging_path.name}{INSTALL_RECOVERY_SENTINEL}"
-                    if any(path.exists() or path.is_symlink() for path in (active_claim, recovery_claim)):
-                        continue
-
                     staging_absolute = Path(os.path.abspath(staging_path))
                     if any(
                         path == staging_absolute
@@ -1333,68 +1377,134 @@ class ModelInstallService(ModelInstallServiceBase):
                         continue
 
                     try:
-                        resolved_staging = staging_path.resolve(strict=True)
-                        if resolved_staging.parent != scratch_root:
+                        if (
+                            any(path.exists() or path.is_symlink() for path in (active_claim, recovery_claim))
+                            or root_recovery_sentinel.exists()
+                            or root_recovery_sentinel.is_symlink()
+                            or not _directory_has_identity(scratch_root, root_identity)
+                            or not _directory_has_identity(staging_path, staging_identity)
+                            or staging_path.resolve(strict=True).parent != scratch_root
+                        ):
                             continue
                         marker_path = staging_path / _QUANTIZED_COPY_STAGING_MARKER
-                        try:
-                            marker_stat = marker_path.lstat()
-                        except FileNotFoundError:
+                        marker = _read_owned_marker(marker_path)
+                        if marker is None:
                             continue
-                        if not stat.S_ISREG(marker_stat.st_mode):
-                            continue
-                        marker_fd = os.open(
-                            marker_path,
-                            os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0),
-                        )
-                        try:
-                            if not stat.S_ISREG(os.fstat(marker_fd).st_mode):
-                                continue
-                            marker_bytes = os.read(marker_fd, 129)
-                        finally:
-                            os.close(marker_fd)
-                        if len(marker_bytes) > 128:
-                            continue
+                        marker_stat, marker_bytes = marker
                         checkpoint_name = next(
                             (
                                 name
-                                for name in ("checkpoint.safetensors", "checkpoint-distilled.safetensors")
+                                for name in (
+                                    "checkpoint.safetensors",
+                                    "checkpoint-distilled.safetensors",
+                                    "checkpoint-raw.safetensors",
+                                )
                                 if marker_bytes == _quantized_copy_staging_marker(int(match.group(1)), name)
                             ),
                             None,
                         )
                         if checkpoint_name is None:
                             continue
-                        owned_names = {_QUANTIZED_COPY_STAGING_MARKER, checkpoint_name}
-                        child_signatures: dict[str, FileSignature] = {}
+
+                        outer_signatures = {_QUANTIZED_COPY_STAGING_MARKER: file_signature(marker_stat)}
+                        serializer_path = staging_path / _QUANTIZED_COPY_SERIALIZER_DIRNAME
+                        serializer_signatures: dict[str, FileSignature] | None = None
+                        serializer_identity: tuple[int, int] | None = None
                         safe_tree = True
                         for nested_path in staging_path.iterdir():
                             nested_stat = nested_path.lstat()
-                            if nested_path.name not in owned_names or not stat.S_ISREG(nested_stat.st_mode):
+                            if nested_path.name == _QUANTIZED_COPY_STAGING_MARKER:
+                                if not stat.S_ISREG(nested_stat.st_mode) or file_signature(
+                                    nested_stat
+                                ) != file_signature(marker_stat):
+                                    safe_tree = False
+                                    break
+                            elif nested_path.name == checkpoint_name:
+                                if not stat.S_ISREG(nested_stat.st_mode):
+                                    safe_tree = False
+                                    break
+                                outer_signatures[checkpoint_name] = file_signature(nested_stat)
+                            elif nested_path.name == _QUANTIZED_COPY_SERIALIZER_DIRNAME:
+                                if not stat.S_ISDIR(nested_stat.st_mode) or stat.S_ISLNK(nested_stat.st_mode):
+                                    safe_tree = False
+                                    break
+                                serializer_identity = (nested_stat.st_dev, nested_stat.st_ino)
+                                serializer_marker_path = nested_path / _QUANTIZED_COPY_SERIALIZER_MARKER
+                                serializer_marker = _read_owned_marker(serializer_marker_path)
+                                serializer_children = list(nested_path.iterdir())
+                                if serializer_marker is None and serializer_children:
+                                    safe_tree = False
+                                    break
+                                serializer_signatures = {}
+                                serializer_output_count = 0
+                                serializer_temp_count = 0
+                                for serializer_child in serializer_children:
+                                    serializer_child_stat = serializer_child.lstat()
+                                    if not stat.S_ISREG(serializer_child_stat.st_mode):
+                                        safe_tree = False
+                                        break
+                                    if serializer_child.name == _QUANTIZED_COPY_SERIALIZER_MARKER:
+                                        if serializer_marker is None or serializer_marker[
+                                            1
+                                        ] != _quantized_copy_serializer_marker(int(match.group(1)), checkpoint_name):
+                                            safe_tree = False
+                                            break
+                                    elif serializer_child.name == checkpoint_name:
+                                        serializer_output_count += 1
+                                    elif _SAFETENSORS_TEMP_FILE_RE.fullmatch(serializer_child.name):
+                                        serializer_temp_count += 1
+                                    else:
+                                        safe_tree = False
+                                        break
+                                    serializer_signatures[serializer_child.name] = file_signature(serializer_child_stat)
+                                if (
+                                    not safe_tree
+                                    or serializer_output_count > 1
+                                    or serializer_temp_count > 1
+                                    or (
+                                        serializer_marker is not None
+                                        and serializer_signatures.get(_QUANTIZED_COPY_SERIALIZER_MARKER)
+                                        != file_signature(serializer_marker[0])
+                                    )
+                                ):
+                                    safe_tree = False
+                                    break
+                            else:
                                 safe_tree = False
                                 break
-                            child_signatures[nested_path.name] = file_signature(nested_stat)
-                        if (
-                            safe_tree
-                            and child_signatures.get(_QUANTIZED_COPY_STAGING_MARKER) == file_signature(marker_stat)
-                            and not scratch_root_requires_recovery()
-                            and scratch_root_unchanged()
+                        if not safe_tree:
+                            continue
+
+                        protected_paths = (root_recovery_sentinel, active_claim, recovery_claim)
+                        root_and_staging = ((scratch_root, root_identity), (staging_path, staging_identity))
+                        if serializer_signatures is not None:
+                            assert serializer_identity is not None
+                            if not _remove_owned_directory_files(
+                                serializer_path,
+                                serializer_signatures,
+                                _QUANTIZED_COPY_SERIALIZER_MARKER,
+                                (*root_and_staging, (serializer_path, serializer_identity)),
+                                protected_paths,
+                            ):
+                                continue
+                            if not _directory_has_identity(serializer_path, serializer_identity) or any(
+                                path.exists() or path.is_symlink() for path in protected_paths
+                            ):
+                                continue
+                            serializer_path.rmdir()
+
+                        if not _remove_owned_directory_files(
+                            staging_path,
+                            outer_signatures,
+                            _QUANTIZED_COPY_STAGING_MARKER,
+                            root_and_staging,
+                            protected_paths,
                         ):
-                            for child_name in (checkpoint_name, _QUANTIZED_COPY_STAGING_MARKER):
-                                if scratch_root_requires_recovery() or not scratch_root_unchanged():
-                                    break
-                                if child_name in child_signatures:
-                                    child_path = staging_path / child_name
-                                    current_stat = child_path.lstat()
-                                    if (
-                                        not stat.S_ISREG(current_stat.st_mode)
-                                        or file_signature(current_stat) != child_signatures[child_name]
-                                    ):
-                                        break
-                                    child_path.unlink()
-                            else:
-                                if not scratch_root_requires_recovery() and scratch_root_unchanged():
-                                    staging_path.rmdir()
+                            continue
+                        if _directory_has_identity(staging_path, staging_identity) and not any(
+                            path.exists() or path.is_symlink() for path in protected_paths
+                        ):
+                            staging_path.rmdir()
                     except OSError as e:
                         self._logger.warning(f"Could not safely recover quantized-copy staging {staging_path}: {e}")
         except FileExistsError:
@@ -1574,9 +1684,9 @@ class ModelInstallService(ModelInstallServiceBase):
         staging.protect_source(model_path)
         registered = False
         try:
-            model_id = self._register(model_path, config)
+            registered_info = self._register(model_path, config)
             registered = True
-            return model_id
+            return registered_info.key
         finally:
             # Registering a recovered source resolves the recovery data it held.
             staging.release(preserve_recovery=False, completed=registered)
@@ -1663,9 +1773,9 @@ class ModelInstallService(ModelInstallServiceBase):
                 staging.begin_transfer()
                 return True
 
-            model_id = self._install_path_with_info(model_path, config, info, before_transfer=begin_transfer)
+            registered_info = self._install_path_with_info(model_path, config, info, before_transfer=begin_transfer)
             installed = True
-            return model_id
+            return registered_info.key
         except InstallRecoveryRequiredError:
             preserve_source = True
             raise
@@ -1680,7 +1790,8 @@ class ModelInstallService(ModelInstallServiceBase):
         before_transfer: Optional[Callable[[], bool]] = None,
         *,
         expected_file_signature: Optional[FileSignature] = None,
-    ) -> str:
+        source_is_owned_staging: bool = False,
+    ) -> AnyModelConfig:
         # The key names the directory the model is moved into. `ModelRecordChanges` validates a client-supplied key,
         # but a caller can build one without validation, so check again here - before anything is created or moved.
         if not is_plain_filename(info.key):
@@ -1692,14 +1803,26 @@ class ModelInstallService(ModelInstallServiceBase):
             raise InstallCancellationConflictError(
                 f"Cannot install model to {dest_dir}: another install or orphan cleanup is using it."
             ) from e
-        with dest_claim:
-            return self._install_path_with_info_claimed(
-                model_path,
-                config,
-                info,
-                before_transfer,
-                expected_file_signature=expected_file_signature,
+        registered_info: Optional[AnyModelConfig] = None
+        try:
+            with dest_claim:
+                registered_info = self._install_path_with_info_claimed(
+                    model_path,
+                    config,
+                    info,
+                    before_transfer,
+                    expected_file_signature=expected_file_signature,
+                    source_is_owned_staging=source_is_owned_staging,
+                )
+        except Exception as cleanup_error:
+            if registered_info is None:
+                raise
+            self._logger.error(
+                f"Model {registered_info.key} was registered successfully, but failed to release the active install "
+                f"claim for {dest_dir}: {cleanup_error}"
             )
+        assert registered_info is not None
+        return registered_info
 
     def _install_path_with_info_claimed(
         self,
@@ -1709,10 +1832,13 @@ class ModelInstallService(ModelInstallServiceBase):
         before_transfer: Optional[Callable[[], bool]],
         *,
         expected_file_signature: Optional[FileSignature] = None,
-    ) -> str:
+        source_is_owned_staging: bool = False,
+    ) -> AnyModelConfig:
         dest_dir = self.app_config.models_path / info.key
         moved: list[tuple[Path, Path]] = []
         quantized_copy = expected_file_signature is not None
+        if not quantized_copy and not source_is_owned_staging:
+            self._assert_install_source_unregistered(model_path)
         source_is_directory = model_path.is_dir()
         if quantized_copy and (source_is_directory or model_path.is_symlink() or not model_path.is_file()):
             raise ValueError("Atomic no-replace transfer requires one regular checkpoint file.")
@@ -1856,6 +1982,125 @@ class ModelInstallService(ModelInstallServiceBase):
                     model_path, dest_dir, dest_path, info, expected_file_signature, registration_error
                 )
             raise
+
+    def _assert_install_source_unregistered(self, source_path: Path) -> None:
+        """Refuse to move a path already owned by a model record, including path aliases."""
+        source_spelling = source_path if source_path.is_absolute() else Path.cwd() / source_path
+        source_stat = source_spelling.stat()
+        source_absolute = Path(os.path.abspath(source_spelling))
+        source_resolved = source_spelling.resolve()
+        source_entry = Path(os.path.abspath(source_spelling.parent.resolve() / source_spelling.name))
+        source_is_directory = stat.S_ISDIR(source_stat.st_mode)
+        models_root = self.app_config.models_path.resolve()
+        directory_identity_cache: dict[Path, Optional[tuple[int, int]]] = {}
+
+        def directory_identity(path: Path) -> Optional[tuple[int, int]]:
+            if path not in directory_identity_cache:
+                try:
+                    path_stat = path.stat()
+                except OSError:
+                    identity = None
+                else:
+                    identity = (
+                        (path_stat.st_dev, path_stat.st_ino)
+                        if stat.S_ISDIR(path_stat.st_mode) and path_stat.st_ino != 0
+                        else None
+                    )
+                directory_identity_cache[path] = identity
+            return directory_identity_cache[path]
+
+        source_directory_identity = (
+            (source_stat.st_dev, source_stat.st_ino) if source_is_directory and source_stat.st_ino != 0 else None
+        )
+        source_ancestor_identities: set[tuple[int, int]] = set()
+        for ancestor in source_entry.parents:
+            if identity := directory_identity(ancestor):
+                source_ancestor_identities.add(identity)
+
+        for recorded_path in self.record_store.get_model_paths():
+            if not recorded_path:
+                continue
+            registered_spelling = Path(recorded_path)
+            if not registered_spelling.is_absolute():
+                registered_spelling = models_root / registered_spelling
+            registered = Path(os.path.abspath(registered_spelling))
+            registered_resolved = registered_spelling.resolve()
+            registered_entry = Path(os.path.abspath(registered_spelling.parent.resolve() / registered_spelling.name))
+            try:
+                registered_stat = registered_spelling.stat()
+            except OSError:
+                registered_stat = None
+            registered_is_directory = registered_stat is not None and stat.S_ISDIR(registered_stat.st_mode)
+            same_file = (
+                registered_stat is not None
+                and source_stat.st_dev == registered_stat.st_dev
+                and source_stat.st_ino != 0
+                and source_stat.st_ino == registered_stat.st_ino
+            )
+            registered_directory_identity = (
+                (registered_stat.st_dev, registered_stat.st_ino)
+                if registered_is_directory and registered_stat.st_ino != 0
+                else None
+            )
+            registered_ancestor_matches_source = (
+                registered_directory_identity is not None
+                and registered_directory_identity in source_ancestor_identities
+            )
+            source_ancestor_matches_registered = source_directory_identity is not None and any(
+                directory_identity(ancestor) == source_directory_identity for ancestor in registered_entry.parents
+            )
+            source_paths = (source_absolute, source_entry, source_resolved)
+            registered_paths = (registered, registered_entry, registered_resolved)
+            overlaps = (
+                any(
+                    source_candidate == registered_candidate
+                    for source_candidate in source_paths
+                    for registered_candidate in registered_paths
+                )
+                or same_file
+                or registered_ancestor_matches_source
+                or source_ancestor_matches_registered
+                or (
+                    registered_is_directory
+                    and (
+                        any(
+                            source_candidate.is_relative_to(registered_candidate)
+                            for source_candidate in source_paths
+                            for registered_candidate in registered_paths
+                        )
+                    )
+                )
+                or (
+                    source_is_directory
+                    and (
+                        any(
+                            registered_candidate.is_relative_to(source_candidate)
+                            for source_candidate in source_paths
+                            for registered_candidate in registered_paths
+                        )
+                    )
+                )
+            )
+            if overlaps:
+                raise InvalidModelConfigException(
+                    f"Cannot install a model from {source_spelling}: the source path is already registered."
+                )
+
+    def _is_owned_downloader_path(self, source_path: Path, staging: InstallStaging) -> bool:
+        """Check whether a remote download stays inside its claimed private staging directory."""
+        staging_path = staging.tmpdir
+        if staging_path is None or staging_path.is_symlink():
+            return False
+        try:
+            models_root = self.app_config.models_path.resolve()
+            staging_stat = staging_path.lstat()
+            if not stat.S_ISDIR(staging_stat.st_mode) or staging_path.parent.resolve() != models_root:
+                return False
+            staging_root = staging_path.resolve()
+            source_resolved = source_path.resolve()
+            return staging_root.is_relative_to(models_root) and source_resolved.is_relative_to(staging_root)
+        except (OSError, RuntimeError):
+            return False
 
     def _rollback_failed_copy_registration(
         self,
@@ -2841,14 +3086,18 @@ class ModelInstallService(ModelInstallServiceBase):
             except Exception as e:
                 # Expected errors include InvalidModelConfigException, DuplicateModelException, OSError, but we must
                 # gracefully handle _any_ error here.
-                self._set_error(job, e)
-                if job._recovery_required:
-                    try:
-                        self._write_install_marker(job, status=InstallStatus.ERROR)
-                    except Exception as marker_error:
-                        self._logger.error(
-                            f"Failed to persist install recovery marker in {self._staging_of(job).tmpdir}: {marker_error}"
-                        )
+                if job.complete:
+                    self._logger.error(f"Model install {job.id} is registered; post-commit cleanup failed: {e}")
+                else:
+                    self._set_error(job, e)
+                    if job._recovery_required:
+                        try:
+                            self._write_install_marker(job, status=InstallStatus.ERROR)
+                        except Exception as marker_error:
+                            self._logger.error(
+                                f"Failed to persist install recovery marker in {self._staging_of(job).tmpdir}: "
+                                f"{marker_error}"
+                            )
 
             finally:
                 if should_process:
@@ -2942,11 +3191,22 @@ class ModelInstallService(ModelInstallServiceBase):
                         "checkpoint-distilled.safetensors"
                         if source_record.base is BaseModelType.LTX2
                         and source_record.variant is LTX2VariantType.Distilled
-                        else "checkpoint.safetensors"
+                        else (
+                            "checkpoint-raw.safetensors"
+                            if source_record.base is BaseModelType.Krea2
+                            and source_record.variant is Krea2VariantType.Base
+                            else "checkpoint.safetensors"
+                        )
                     )
                     with (staging_path / _QUANTIZED_COPY_STAGING_MARKER).open("xb") as marker:
                         marker.write(_quantized_copy_staging_marker(job.id, checkpoint_name))
                     checkpoint_path = staging_path / checkpoint_name
+                    serializer_dir = staging_path / _QUANTIZED_COPY_SERIALIZER_DIRNAME
+                    serializer_dir.mkdir(mode=0o700)
+                    serializer_marker = serializer_dir / _QUANTIZED_COPY_SERIALIZER_MARKER
+                    with serializer_marker.open("xb") as marker:
+                        marker.write(_quantized_copy_serializer_marker(job.id, checkpoint_name))
+                    serialized_checkpoint_path = serializer_dir / checkpoint_name
                     try:
                         self._check_quantized_copy_cancelled(job)
                         self._set_quantized_copy_progress(job, "encoding", 0)
@@ -2959,7 +3219,7 @@ class ModelInstallService(ModelInstallServiceBase):
                         write_quantized_copy(
                             source_record,
                             source_path,
-                            checkpoint_path,
+                            serialized_checkpoint_path,
                             storage,
                             ram_cache=self._model_load.ram_cache,
                             check_cancelled=lambda: self._check_quantized_copy_cancelled(job),
@@ -2967,7 +3227,7 @@ class ModelInstallService(ModelInstallServiceBase):
                         )
                         self._check_quantized_copy_cancelled(job)
                         try:
-                            checkpoint_stat = checkpoint_path.lstat()
+                            checkpoint_stat = serialized_checkpoint_path.lstat()
                         except OSError as e:
                             raise InvalidModelConfigException(
                                 f"Quantized-copy encoder did not create a regular checkpoint file: {e}"
@@ -2976,6 +3236,10 @@ class ModelInstallService(ModelInstallServiceBase):
                             raise InvalidModelConfigException(
                                 "Quantized-copy encoder did not create a regular checkpoint file."
                             )
+                        rename_noreplace(serialized_checkpoint_path, checkpoint_path)
+                        serializer_marker.unlink()
+                        serializer_dir.rmdir()
+                        checkpoint_stat = checkpoint_path.lstat()
                         checkpoint_signature = file_signature(checkpoint_stat)
                         self._assert_quantized_copy_source_unchanged(job)
 
@@ -2993,6 +3257,13 @@ class ModelInstallService(ModelInstallServiceBase):
                             default_settings=MainModelDefaultSettings(weight_storage="default"),
                         )
                         info = self._probe(checkpoint_path, copy_config)
+                        info = info.model_copy(
+                            update={
+                                "source_url": source_record.source_url,
+                                "source_urls": source_record.source_urls,
+                                "trigger_phrases": source_record.trigger_phrases,
+                            }
+                        )
                         self._check_quantized_copy_cancelled(job)
                         self._assert_quantized_copy_checkpoint_unchanged(
                             checkpoint_path, checkpoint_signature, "probing"
@@ -3033,7 +3304,7 @@ class ModelInstallService(ModelInstallServiceBase):
                                 return True
 
                             try:
-                                key = self._install_path_with_info(
+                                registered_info = self._install_path_with_info(
                                     checkpoint_path,
                                     copy_config,
                                     info,
@@ -3044,7 +3315,7 @@ class ModelInstallService(ModelInstallServiceBase):
                                 job.cancel()
                                 self._signal_job_cancelled(job)
                                 return
-                        job.config_out = self.record_store.get_model(key)
+                        job.config_out = registered_info
                         self._set_quantized_copy_progress(job, "registering", 1)
                         self._signal_job_completed(job)
                     except InstallRecoveryRequiredError:
@@ -3115,15 +3386,19 @@ class ModelInstallService(ModelInstallServiceBase):
                 self._signal_job_cancelled(job)
                 return
             info = self._probe_install_job(job)
-            key = self._register(job.local_path, job.config_in, info)
+            registered_info = self._register(job.local_path, job.config_in, info)
         else:
             try:
                 info = self._probe_install_job(job)
-                key = self._install_path_with_info(
+                source_is_owned_staging = isinstance(
+                    job.source, (HFModelSource, URLModelSource)
+                ) and self._is_owned_downloader_path(Path(job.local_path), staging)
+                registered_info = self._install_path_with_info(
                     Path(job.local_path),
                     job.config_in,
                     info,
                     before_transfer=lambda: self._begin_install_transfer(job),
+                    source_is_owned_staging=source_is_owned_staging,
                 )
             except _InstallCancelledBeforeTransfer:
                 with self._lock:
@@ -3142,7 +3417,7 @@ class ModelInstallService(ModelInstallServiceBase):
                 staging.end_transfer()
                 raise
             staging.end_transfer()
-        job.config_out = self.record_store.get_model(key)
+        job.config_out = registered_info
         self._signal_job_completed(job)
 
     def _register_external_model(self, job: ModelInstallJob) -> None:
@@ -3205,6 +3480,9 @@ class ModelInstallService(ModelInstallServiceBase):
             hash="",
             file_size=0,
         )
+
+        choice = getattr(job.config_in.default_settings, "weight_storage", None)
+        job.skipped_weight_storage = validate_weight_storage_choice(config, choice, job.weight_storage_if_supported)
 
         if existing_external is not None:
             if self._model_load is None:
@@ -3350,7 +3628,7 @@ class ModelInstallService(ModelInstallServiceBase):
         *,
         require_unique_name: bool = False,
         expected_file_signature: Optional[FileSignature] = None,
-    ) -> str:
+    ) -> AnyModelConfig:
         config = config or ModelRecordChanges()
 
         info = info or self._probe(model_path, config)
@@ -3386,6 +3664,8 @@ class ModelInstallService(ModelInstallServiceBase):
             model_path = model_path.relative_to(self.app_config.models_path)
 
         info.path = model_path.as_posix()
+        if expected_file_signature is not None:
+            info.source = info.path
 
         if isinstance(info, Checkpoint_Config_Base) and info.config_path is not None:
             # Checkpoints have a config file needed for conversion. Same handling as the model weights - if it's in the
@@ -3409,11 +3689,11 @@ class ModelInstallService(ModelInstallServiceBase):
                     f"{registration_path}."
                 )
         if require_unique_name:
-            self.record_store.add_model(info, require_unique_name=True)
+            registered_info = self.record_store.add_model(info, require_unique_name=True)
         else:
-            self.record_store.add_model(info)
+            registered_info = self.record_store.add_model(info)
         self._ledger.clear_recovery(recovery_root)
-        return info.key
+        return registered_info
 
     def _next_id(self) -> int:
         with self._lock:
@@ -4024,11 +4304,11 @@ class ModelInstallService(ModelInstallServiceBase):
         assert job.config_out
         self._logger.info(f"Model install complete: {job.source}")
         self._logger.debug(f"{job.local_path} registered key {job.config_out.key}")
-        self._staging_of(job).delete_marker()
         if self._event_bus:
             assert job.local_path is not None
             assert job.config_out is not None
             self._event_bus.emit_model_install_complete(job)
+        self._staging_of(job).delete_marker()
 
     def _signal_job_errored(self, job: ModelInstallJob) -> None:
         self._logger.error(f"Model install error: {job.source}\n{job.error_type}: {job.error}")

@@ -13,6 +13,7 @@ from invokeai.app.services.external_generation.external_generation_common import
     ExternalGenerationResult,
 )
 from invokeai.app.services.invocation_cache.invocation_cache_memory import MemoryInvocationCache
+from invokeai.app.services.session_processor.session_processor_common import CanceledException
 from invokeai.app.services.shared.graph import Graph, GraphExecutionState
 from invokeai.backend.model_manager.configs.external_api import ExternalApiModelConfig, ExternalModelCapabilities
 from invokeai.backend.model_manager.load.model_cache.model_cache import MODEL_LOAD_LOCK
@@ -35,6 +36,7 @@ def _build_model() -> ExternalApiModelConfig:
 def _build_context(model_config: ExternalApiModelConfig, generated_image: Image.Image) -> MagicMock:
     context = MagicMock()
     context._skip_invocation_cache = False
+    context.util.is_canceled.return_value = False
     context.models.get_config.return_value = model_config
     context.images.get_pil.return_value = generated_image
     context.images.save.return_value = SimpleNamespace(image_name="result.png")
@@ -291,3 +293,126 @@ def test_paid_external_generation_preserves_cache_revision_across_model_edit(
     assert cache._revision == int(edit_changed)
     run()
     assert provider.generate.call_count == (2 if edit_changed else 1)
+
+
+@pytest.mark.parametrize(
+    ("use_cache", "node_cache_size", "runtime_disabled"),
+    [(False, 5, False), (True, 0, False), (True, 5, True)],
+    ids=["node-cache-disabled", "service-cache-disabled", "runtime-cache-disabled"],
+)
+def test_paid_external_generation_without_cache_does_not_wait_for_model_edit(
+    use_cache: bool, node_cache_size: int, runtime_disabled: bool
+) -> None:
+    model_config = _build_model()
+    context = _build_context(model_config, Image.new("RGB", (16, 16)))
+    provider = context._services.external_generation
+    cache = MemoryInvocationCache(max_cache_size=5)
+    if runtime_disabled:
+        cache.disable()
+        assert not cache.get_status().enabled
+    services = SimpleNamespace(
+        configuration=SimpleNamespace(node_cache_size=node_cache_size, multiuser=False),
+        invocation_cache=cache,
+        intermediates=MagicMock(),
+        logger=MagicMock(),
+        external_generation=provider,
+    )
+    context._services = services
+    invocation = OpenAIImageGenerationInvocation(
+        id="external_node",
+        model=ModelIdentifierField.from_config(model_config),
+        mode="txt2img",
+        prompt="p",
+        use_cache=use_cache,
+    )
+    provider_entered = threading.Event()
+
+    def generate(_request):
+        provider_entered.set()
+        return provider.generate.return_value
+
+    provider.generate.side_effect = generate
+    results: list[BaseException | None] = []
+
+    def run() -> None:
+        try:
+            invocation.invoke_internal_with_effects(context, services)
+            results.append(None)
+        except BaseException as error:
+            results.append(error)
+
+    cache.begin_update()
+    node = threading.Thread(target=run)
+    try:
+        node.start()
+        reached_provider_before_edit_finished = provider_entered.wait(timeout=1)
+    finally:
+        cache.end_update(changed=False)
+        node.join(timeout=2)
+
+    assert not node.is_alive()
+    assert reached_provider_before_edit_finished
+    assert results == [None]
+    assert provider.generate.call_count == 1
+
+    if runtime_disabled:
+        cache.enable()
+        assert cache.get_status().enabled
+        invocation.invoke_internal_with_effects(context, services)
+        assert provider.generate.call_count == 2
+        invocation.invoke_internal_with_effects(context, services)
+        assert provider.generate.call_count == 2
+
+
+def test_paid_external_generation_canceled_after_cache_revision_wait_does_not_dispatch(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    model_config = _build_model()
+    context = _build_context(model_config, Image.new("RGB", (16, 16)))
+    provider = context._services.external_generation
+    cache = MemoryInvocationCache(max_cache_size=5)
+    services = SimpleNamespace(
+        configuration=SimpleNamespace(node_cache_size=5, multiuser=False),
+        invocation_cache=cache,
+        intermediates=MagicMock(),
+        logger=MagicMock(),
+        external_generation=provider,
+    )
+    context._services = services
+    invocation = OpenAIImageGenerationInvocation(
+        id="external_node",
+        model=ModelIdentifierField.from_config(model_config),
+        mode="txt2img",
+        prompt="p",
+    )
+    node_waiting = threading.Event()
+    original_wait_for = cache._settings.wait_for
+
+    def observe_wait_for(predicate, timeout=None):
+        if threading.current_thread().name == "paid-node" and cache._writers:
+            node_waiting.set()
+        return original_wait_for(predicate, timeout)
+
+    monkeypatch.setattr(cache._settings, "wait_for", observe_wait_for)
+    results: list[BaseException | None] = []
+
+    def run() -> None:
+        try:
+            invocation.invoke_internal_with_effects(context, services)
+            results.append(None)
+        except BaseException as error:
+            results.append(error)
+
+    cache.begin_update()
+    node = threading.Thread(target=run, name="paid-node")
+    try:
+        node.start()
+        assert node_waiting.wait(timeout=2), "paid node did not wait for its pending cache revision"
+        context.util.is_canceled.return_value = True
+    finally:
+        cache.end_update(changed=False)
+        node.join(timeout=2)
+
+    assert not node.is_alive()
+    assert len(results) == 1 and isinstance(results[0], CanceledException)
+    provider.generate.assert_not_called()

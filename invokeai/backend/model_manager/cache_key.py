@@ -4,6 +4,7 @@ import re
 from pathlib import Path
 from typing import Optional
 
+from invokeai.backend.model_manager.configs.default_settings import WEIGHT_STORAGE_VALUES
 from invokeai.backend.model_manager.taxonomy import ModelType, SubModelType
 
 # CPU execution may need its own record even when the accelerator also uses float32.
@@ -13,6 +14,10 @@ WAN_FOLDER_STORAGE_PREFIX = "wan-folder-"
 _SUBMODEL_TYPES = frozenset(submodel.value for submodel in SubModelType)
 _ROLE_SUFFIXES = frozenset(f"as_{model_type.value}" for model_type in ModelType)
 _STORAGE_VARIANT = re.compile(r"(?:fp8-|full-)?(?:float16|bfloat16|float32)(?:-layerwise)?")
+_WEIGHT_STORAGE_VALUES = "|".join(re.escape(value) for value in WEIGHT_STORAGE_VALUES)
+_WEIGHTS_STORAGE_VARIANT = re.compile(
+    rf"(?:weights-(?:{_WEIGHT_STORAGE_VALUES})-(?:unused|fp8|no-fp8)|nvfp4)-(?:float16|bfloat16|float32)"
+)
 _WAN_FOLDER_STORAGE_VARIANTS = frozenset(
     f"{WAN_FOLDER_STORAGE_PREFIX}{suffix}" for suffix in ("cpu", "float32", "bfloat16", "tokenizer")
 )
@@ -56,6 +61,7 @@ def model_key_from_cache_key(cache_key: str) -> str:
             variant == CPU_FLOAT32_STORAGE_VARIANT
             or variant in _WAN_FOLDER_STORAGE_VARIANTS
             or _STORAGE_VARIANT.fullmatch(variant)
+            or _WEIGHTS_STORAGE_VARIANT.fullmatch(variant)
         )
     ):
         cache_key = head

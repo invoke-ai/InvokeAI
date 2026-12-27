@@ -306,9 +306,22 @@ export const DefaultSettingsSection = ({
   // From the draft, not this instance: a save started before the user navigated away may still be in flight.
   const isSaving = draft?.submitted !== undefined;
   const isDirty = hasDraftFields(draft);
+  const isStorageSaving =
+    isSaving &&
+    (draft.submitted?.weight_storage !== saved.weight_storage ||
+      (draft.submitted?.fp8_storage ?? null) !== (saved.fp8_storage ?? null));
 
   const setFieldValue = (key: keyof AnyModelDefaultSettings, value: unknown) => {
     const values = { ...settings, [key]: value };
+    if (
+      key === 'weight_storage' &&
+      value === 'fp8' &&
+      saved.fp8_storage === true &&
+      typeof saved.weight_storage !== 'string'
+    ) {
+      values.weight_storage = saved.weight_storage;
+      values.fp8_storage = saved.fp8_storage;
+    }
     if (key === 'weight_storage' && value === null && settings.fp8_storage === true) {
       values.fp8_storage = null;
     }
@@ -380,6 +393,15 @@ export const DefaultSettingsSection = ({
 
     const submitted = settings;
     const settingsToSave = isMain ? { ...draft?.fields } : { ...submitted };
+    // Clearing the v2 legacy shadow also writes Default unless the current selector is sent with it.
+    if (
+      isMain &&
+      saved.fp8_storage === true &&
+      draft?.fields.fp8_storage === null &&
+      typeof settings.weight_storage === 'string'
+    ) {
+      settingsToSave.weight_storage = settings.weight_storage;
+    }
 
     await run(
       async (owner) => {
@@ -441,6 +463,12 @@ export const DefaultSettingsSection = ({
                   : null
               : (settings[field.key] ?? null);
           const isEnabled = value !== null && value !== undefined;
+          const isStorageField = field.key === 'weight_storage' || field.key === 'fp8_storage';
+          const unsupportedStorageSelection =
+            field.key === 'weight_storage' &&
+            field.unsupportedSelection &&
+            field.unsupportedValue === value &&
+            isEnabled;
 
           return (
             <Panel key={field.key} gap="2" p="2.5" tone="surface">
@@ -452,7 +480,7 @@ export const DefaultSettingsSection = ({
                   checked={isEnabled}
                   colorPalette="accent"
                   // Without the rules there is no default to turn on, but a stored value can still be cleared.
-                  disabled={field.pending !== undefined && !isEnabled}
+                  disabled={(isStorageField && isStorageSaving) || (field.pending !== undefined && !isEnabled)}
                   size="sm"
                   onCheckedChange={(event) => setFieldValue(field.key, event.checked ? field.defaultValue : null)}
                 >
@@ -466,7 +494,7 @@ export const DefaultSettingsSection = ({
               {field.control ? (
                 <FieldControl
                   control={field.control}
-                  disabled={!isEnabled || field.pending !== undefined}
+                  disabled={!isEnabled || field.pending !== undefined || (isStorageField && isStorageSaving)}
                   label={t(field.labelKey)}
                   acceptsVae={acceptsVae}
                   modelKey={model.key}
@@ -474,12 +502,17 @@ export const DefaultSettingsSection = ({
                   value={isEnabled ? value : field.defaultValue}
                 />
               ) : null}
-              {field.key === 'weight_storage' && field.unsupportedSelection && value !== null ? (
+              {unsupportedStorageSelection ? (
                 <HStack gap="2" justify="space-between" role="alert">
                   <Text color="fg.warning" fontSize="xs">
                     {t('models.weightStorageUnavailable')}
                   </Text>
-                  <Button size="xs" variant="outline" onClick={() => setFieldValue('weight_storage', null)}>
+                  <Button
+                    disabled={isStorageSaving}
+                    size="xs"
+                    variant="outline"
+                    onClick={() => setFieldValue('weight_storage', null)}
+                  >
                     {t('models.resetWeightStorage')}
                   </Button>
                 </HStack>
