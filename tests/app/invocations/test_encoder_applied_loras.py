@@ -26,11 +26,6 @@ from invokeai.app.invocations.text_encoder.flux2_dev_text_encoder import Flux2De
 from invokeai.app.invocations.text_encoder.flux2_klein_text_encoder import Flux2KleinTextEncoderInvocation
 from invokeai.app.invocations.text_encoder.flux_text_encoder import FluxTextEncoderInvocation
 from invokeai.app.invocations.text_encoder.krea2_text_encoder import Krea2TextEncoderInvocation
-from invokeai.app.invocations.text_encoder.lora_tracking import (
-    record_candidate_lora,
-    track_applied_loras,
-    track_patch_candidates,
-)
 from invokeai.app.invocations.text_encoder.sd3_text_encoder import Sd3TextEncoderInvocation
 from invokeai.app.invocations.text_encoder.z_image_text_encoder import ZImageTextEncoderInvocation
 from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.torch_module_autocast import (
@@ -100,7 +95,7 @@ def _make_patch(key: str) -> ModelPatchRaw:
 
 
 class _LoadedModel:
-    """Minimal stand-in for LoadedModel supporting both direct `with info` and `info.model_on_device()`."""
+    """Minimal stand-in for LoadedModel for an encoder, tokenizer or processor."""
 
     def __init__(
         self,
@@ -118,15 +113,6 @@ class _LoadedModel:
     @contextmanager
     def model_on_device(self, *args, **kwargs):
         yield {}, self.model
-
-    def repair_required_tensors_on_device(self) -> int:
-        return 0
-
-    def __enter__(self):
-        return self.model
-
-    def __exit__(self, *args) -> bool:
-        return False
 
 
 def _loaded_model(
@@ -170,24 +156,6 @@ def _lora_entries(output) -> list[tuple[str, float, str | None]]:
 def _float32_dtypes(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(TorchDevice, "choose_bfloat16_safe_dtype", lambda device: torch.float32)
     monkeypatch.setattr(TorchDevice, "choose_anima_inference_dtype", lambda device: torch.float32)
-
-
-def test_lora_tracking_resets_on_exception_and_noop_outside_scope() -> None:
-    with track_patch_candidates() as outside_cb:
-        assert outside_cb is None
-        record_candidate_lora("ignored")
-
-    with pytest.raises(RuntimeError, match="boom"):
-        with track_applied_loras() as applied:
-            with track_patch_candidates() as cb:
-                assert cb is not None
-                record_candidate_lora("first")
-                cb(0)
-                raise RuntimeError("boom")
-    assert applied == ["first"]
-
-    with track_patch_candidates() as after_error_cb:
-        assert after_error_cb is None
 
 
 @pytest.mark.parametrize("clip_format", [ModelFormat.Diffusers, ModelFormat.SDNQQuantized], ids=["dense", "sdnq"])

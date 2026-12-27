@@ -900,7 +900,7 @@ def test_a_tower_and_an_encoder_on_different_devices_are_refused_with_the_fix() 
         images=SimpleNamespace(get_pil=lambda _name: Image.new("RGB", (64, 64))),
         models=SimpleNamespace(
             get_config=lambda _identifier: _encoder_config(ModelFormat.GGUFQuantized),
-            load=lambda identifier: SimpleNamespace(compute_device=devices[identifier.key]),
+            load=lambda identifier: SimpleNamespace(compute_device=devices[identifier.key], model=None),
         ),
         util=SimpleNamespace(signal_progress=lambda _message: None),
     )
@@ -1007,16 +1007,20 @@ class _ReservationRecorded(Exception):
     pass
 
 
-def _encode_until_reservation(num_references: int, image_size: int = 1024) -> tuple[list[int], list[SubModelType]]:
+def _encode_until_reservation(
+    num_references: int, image_size: int = 1024, locks: list[str] | None = None
+) -> tuple[list[int], list[SubModelType]]:
     """Runs the node until the encoder would move to the device; returns what it reserved and what it loaded."""
     from invokeai.backend.qwen3_vl.qwen3_vl_assets import load_bundled_qwen3_vl_tokenizer
 
     reserved: list[int] = []
     loaded: list[SubModelType] = []
+    locks = [] if locks is None else locks
 
     @contextmanager
     def on_device(*, working_mem_bytes: int):
         reserved.append(working_mem_bytes)
+        locks.append("encoder")
         raise _ReservationRecorded
         yield  # pragma: no cover
 
@@ -1031,10 +1035,12 @@ def _encode_until_reservation(num_references: int, image_size: int = 1024) -> tu
             model=text_encoder, compute_device=torch.device("cpu"), model_on_device=on_device
         ),
         SubModelType.VisionEncoder: SimpleNamespace(
-            model=tower, compute_device=torch.device("cpu"), model_on_device=lambda: nullcontext((None, tower))
+            model=tower,
+            compute_device=torch.device("cpu"),
+            model_on_device=lambda: locks.append("vision tower") or nullcontext((None, tower)),
         ),
-        SubModelType.Tokenizer: nullcontext(load_bundled_qwen3_vl_tokenizer()),
-        SubModelType.Processor: SimpleNamespace(model_on_device=lambda: nullcontext((None, None))),
+        SubModelType.Tokenizer: SimpleNamespace(model=load_bundled_qwen3_vl_tokenizer()),
+        SubModelType.Processor: SimpleNamespace(model=None),
     }
 
     def load(identifier):
@@ -1063,6 +1069,14 @@ def test_only_an_edit_loads_the_vision_tower(num_references: int) -> None:
     assert loaded[0] is SubModelType.TextEncoder and SubModelType.TextEncoder not in loaded[1:]
     assert (SubModelType.VisionEncoder in loaded) is bool(num_references)
     assert (SubModelType.Processor in loaded) is bool(num_references)
+
+
+def test_the_vision_tower_is_locked_before_the_encoder_reserves_its_room() -> None:
+    locks: list[str] = []
+
+    _encode_until_reservation(2, image_size=64, locks=locks)
+
+    assert locks == ["vision tower", "encoder"]
 
 
 class _EncodeFailed(Exception):
@@ -1107,7 +1121,7 @@ def test_an_edit_encodes_with_the_tower_attached_and_detaches_it(fail: bool, mon
     infos = {
         SubModelType.TextEncoder: info(encoder),
         SubModelType.VisionEncoder: info(tower),
-        SubModelType.Tokenizer: nullcontext(tokenizer),
+        SubModelType.Tokenizer: info(tokenizer),
         SubModelType.Processor: info(processor),
     }
     saved: list[ConditioningFieldData] = []

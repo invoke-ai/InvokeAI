@@ -33,11 +33,11 @@ from invokeai.backend.minimax_h3.text_conditioning import (
     encode_prompt,
     encode_prompt_ref2va,
 )
-from invokeai.backend.model_manager.load.model_cache.utils import get_effective_device
 from invokeai.backend.stable_diffusion.diffusion.conditioning_data import (
     ConditioningFieldData,
     MiniMaxH3ConditioningInfo,
 )
+from invokeai.backend.text_encoder import text_encoder_on_device
 
 
 @invocation(
@@ -157,18 +157,13 @@ class MiniMaxH3TextEncoderInvocation(BaseInvocation):
             text_references, signatures = self._build_text_references(context, reference_list, self.num_frames)
             reference_signature = tuple(signatures)
 
-        # Load the largest model first: loading the ~22 GB text encoder evicts unlocked small
-        # entries from the RAM cache, so tokenizer/processor loaded before it would be dropped
-        # and re-read ("model loading order is non-optimal", issue #7513).
         text_encoder_info = context.models.load(self.text_encoder.text_encoder)
         tokenizer_info = context.models.load(self.text_encoder.tokenizer)
+        tokenizer = tokenizer_info.model
         processor_info = context.models.load(self.text_encoder.processor)
-        with (
-            tokenizer_info.model_on_device() as (_, tokenizer),
-            processor_info.model_on_device() as (_, processor),
-            text_encoder_info.model_on_device() as (_, text_encoder),
-        ):
-            device = get_effective_device(text_encoder)
+        processor = processor_info.model
+        with text_encoder_on_device(text_encoder_info) as encoder:
+            text_encoder, device = encoder.model, encoder.device
             context.util.signal_progress("Running Qwen3-VL text encoder")
             if text_references:
                 prompt_embeds, text_token_tags = encode_prompt_ref2va(

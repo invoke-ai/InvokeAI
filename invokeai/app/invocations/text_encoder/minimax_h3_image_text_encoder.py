@@ -17,13 +17,11 @@ from invokeai.backend.minimax_h3.text_conditioning import estimate_conditioner_w
 from invokeai.backend.minimax_h3_image.constants import MAX_REFERENCES
 from invokeai.backend.minimax_h3_image.references import prepare_references
 from invokeai.backend.minimax_h3_image.text_conditioning import build_request_presentation, encode_presentation
-from invokeai.backend.model_manager.load.model_cache.utils import get_effective_device
-from invokeai.backend.quantization.dequantizing_linear import peak_dequant_transient_bytes
 from invokeai.backend.stable_diffusion.diffusion.conditioning_data import (
     ConditioningFieldData,
     MiniMaxH3ImageConditioningInfo,
 )
-from invokeai.backend.util.devices import TorchDevice
+from invokeai.backend.text_encoder import text_encoder_on_device
 
 
 @invocation(
@@ -66,26 +64,21 @@ class MiniMaxH3ImageTextEncoderInvocation(BaseInvocation):
         # Decode and resize before the text encoder loads, so a bad image fails before the 32B model does.
         prepared = prepare_references([context.images.get_pil(image.image_name) for image in references])
 
-        # Load the largest model first: loading the text encoder evicts unlocked small entries from the RAM cache, so
-        # a tokenizer/processor loaded before it would be dropped and re-read ("model loading order is
-        # non-optimal", issue #7513).
         text_encoder_info = context.models.load(self.text_encoder.text_encoder)
         tokenizer_info = context.models.load(self.text_encoder.tokenizer)
+        tokenizer = tokenizer_info.model
         processor_info = context.models.load(self.text_encoder.processor)
-        with tokenizer_info.model_on_device() as (_, tokenizer), processor_info.model_on_device() as (_, processor):
-            presentation = build_request_presentation(
-                tokenizer, processor, self.prompt, [reference.vision_image for reference in prepared]
-            )
-            # An nvfp4 or GGUF build dequantizes each packed Linear per forward, a transient its resident size does
-            # not cover; read from the unlocked model, before the lock the reservation applies to. The conditioner's
-            # activations grow with the sequence and the vision patches, so the cache must leave room for them.
-            working_mem_bytes = peak_dequant_transient_bytes(
-                text_encoder_info.model, TorchDevice.choose_bfloat16_safe_dtype(text_encoder_info.compute_device)
-            ) + estimate_conditioner_working_memory(len(presentation.token_ids), presentation.num_vision_patches)
-            with text_encoder_info.model_on_device(working_mem_bytes=working_mem_bytes) as (_, text_encoder):
-                device = get_effective_device(text_encoder)
-                context.util.signal_progress("Running Qwen3-VL text encoder")
-                prompt_embeds, text_token_tags = encode_presentation(text_encoder, processor, presentation, device)
+        processor = processor_info.model
+        presentation = build_request_presentation(
+            tokenizer, processor, self.prompt, [reference.vision_image for reference in prepared]
+        )
+        # The conditioner's activations grow with the sequence and the vision patches.
+        activation_bytes = estimate_conditioner_working_memory(
+            len(presentation.token_ids), presentation.num_vision_patches
+        )
+        with text_encoder_on_device(text_encoder_info, activation_bytes=activation_bytes) as encoder:
+            context.util.signal_progress("Running Qwen3-VL text encoder")
+            prompt_embeds, text_token_tags = encode_presentation(encoder.model, processor, presentation, encoder.device)
 
         # Persist on CPU; required by the idle-GPU-offload contract of this node.
         conditioning_data = ConditioningFieldData(

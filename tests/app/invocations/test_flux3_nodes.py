@@ -314,7 +314,7 @@ def test_flux3_text_encoder_sets_flux3_caption_for_compiled_plain_text_prompt(mo
 
     def _load(identifier: ModelIdentifierField):
         if identifier.key == "f3-tok":
-            return nullcontext(MagicMock())
+            return SimpleNamespace(model=MagicMock())
         return SimpleNamespace(
             model=torch.nn.Identity(), compute_device=torch.device("cpu"), model_on_device=_model_on_device
         )
@@ -322,10 +322,6 @@ def test_flux3_text_encoder_sets_flux3_caption_for_compiled_plain_text_prompt(mo
     ctx = MagicMock()
     ctx.models.load.side_effect = _load
     ctx.conditioning.save.return_value = "cond-0"
-    monkeypatch.setattr(
-        "invokeai.app.invocations.text_encoder.flux3_text_encoder.peak_dequant_transient_bytes",
-        lambda *args, **kwargs: 0,
-    )
     monkeypatch.setattr(
         "invokeai.app.invocations.text_encoder.flux3_text_encoder.encode_flux3_prompt",
         lambda *args, **kwargs: torch.zeros(1, 4, 8),

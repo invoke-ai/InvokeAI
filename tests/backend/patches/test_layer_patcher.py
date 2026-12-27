@@ -680,7 +680,7 @@ def test_lazy_patch_iterator_that_constructs_a_model_does_not_deadlock():
     """Regression test for a self-deadlock on cold-cache LoRA patching.
 
     Callers pass ``patches`` as a lazy generator that constructs each LoRA on demand
-    (e.g. flux_text_encoder._t5_lora_iterator -> context.models.load()); a cold-cache
+    (e.g. iter_encoder_loras -> context.models.load()); a cold-cache
     construction takes MODEL_LOAD_LOCK.write_lock(). MODEL_LOAD_LOCK is a non-reentrant,
     write-preferring readers-writer lock, so consuming such a generator *while the patcher
     holds the read lock* would deadlock (the write acquire waits for readers==0, but the

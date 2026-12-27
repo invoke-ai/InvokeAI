@@ -17,9 +17,6 @@ Key differences from Z-Image text encoder:
 - Qwen3 output uses all positions (including padding) for full context
 """
 
-from contextlib import ExitStack
-from typing import Iterator
-
 import torch
 from transformers import PreTrainedModel, PreTrainedTokenizerBase
 
@@ -33,24 +30,18 @@ from invokeai.app.invocations.fields import (
     UIComponent,
 )
 from invokeai.app.invocations.metadata import extract_encoder_model, extract_loras_metadata
-from invokeai.app.invocations.model import Qwen3EncoderField, Qwen35EncoderField
+from invokeai.app.invocations.model import LoRAField, Qwen3EncoderField, Qwen35EncoderField
 from invokeai.app.invocations.primitives import AnimaConditioningOutput
-from invokeai.app.invocations.text_encoder.lora_tracking import (
-    record_candidate_lora,
-    track_applied_loras,
-    track_patch_candidates,
-)
+from invokeai.app.invocations.text_encoder.encoder_loras import iter_encoder_loras
 from invokeai.app.services.shared.invocation_context import InvocationContext
 from invokeai.backend.anima.semantic_connector import QWEN35_LAYER_INDICES
-from invokeai.backend.patches.layer_patcher import LayerPatcher, PatchSpec
 from invokeai.backend.patches.lora_conversions.anima_lora_constants import ANIMA_LORA_QWEN3_PREFIX
-from invokeai.backend.patches.model_patch_raw import ModelPatchRaw
-from invokeai.backend.quantization.dequantizing_linear import peak_dequant_transient_bytes, requires_sidecar_patching
 from invokeai.backend.stable_diffusion.diffusion.conditioning_data import (
     AnimaConditioningInfo,
     ConditioningFieldData,
 )
 from invokeai.backend.t5.t5_tokenizer import load_bundled_t5_tokenizer
+from invokeai.backend.text_encoder import EncoderLoras, text_encoder_on_device
 from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.logging import InvokeAILogger
 
@@ -103,8 +94,8 @@ class AnimaTextEncoderInvocation(BaseInvocation):
 
     @torch.no_grad()
     def invoke(self, context: InvocationContext) -> AnimaConditioningOutput:
-        with track_applied_loras() as applied_loras:
-            qwen3_embeds, t5xxl_ids, t5xxl_weights = self._encode_prompt(context)
+        applied_loras: list[LoRAField] = []
+        qwen3_embeds, t5xxl_ids, t5xxl_weights = self._encode_prompt(context, applied_loras)
         qwen35_states, qwen35_mask = self._encode_qwen3_5(context) if self.qwen3_5_encoder else (None, None)
 
         # Move to CPU for storage
@@ -139,6 +130,7 @@ class AnimaTextEncoderInvocation(BaseInvocation):
     def _encode_prompt(
         self,
         context: InvocationContext,
+        applied_loras: list[LoRAField],
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor | None]:
         """Encode prompt using Qwen3 0.6B and T5-XXL tokenizer.
 
@@ -154,39 +146,17 @@ class AnimaTextEncoderInvocation(BaseInvocation):
         # --- Step 1: Encode with Qwen3 0.6B ---
         text_encoder_info = context.models.load(self.qwen3_encoder.text_encoder)
         tokenizer_info = context.models.load(self.qwen3_encoder.tokenizer)
-        text_encoder_format = context.models.get_config(self.qwen3_encoder.text_encoder).format
-        # An nvfp4 or GGUF build dequantizes each packed Linear per forward, a transient its resident size does not
-        # cover. Read from the unlocked model, before the lock the reservation applies to; zero for other builds.
-        dequant_bytes = peak_dequant_transient_bytes(
-            text_encoder_info.model, TorchDevice.choose_anima_inference_dtype(text_encoder_info.compute_device)
+        tokenizer = tokenizer_info.model
+        loras = EncoderLoras(
+            iter_encoder_loras(context, self.qwen3_encoder.loras),
+            ANIMA_LORA_QWEN3_PREFIX,
+            # Honors `precision`, which the encoder's loader does not.
+            dtype=TorchDevice.choose_anima_inference_dtype(text_encoder_info.compute_device),
         )
 
-        with ExitStack() as exit_stack:
-            (_, text_encoder) = exit_stack.enter_context(
-                text_encoder_info.model_on_device(working_mem_bytes=dequant_bytes)
-            )
-            (_, tokenizer) = exit_stack.enter_context(tokenizer_info.model_on_device())
-
-            # Use the encoder's intended compute device, not its current parameter residency: partial loading may
-            # have temporarily offloaded all weights to RAM, which would wrongly run the whole encode on the CPU (see
-            # #9373). Qwen3 is fully autocast-capable, so nothing pins it to the compute device otherwise.
-            device = text_encoder_info.compute_device
-
-            # Apply LoRA models to the text encoder
-            lora_dtype = TorchDevice.choose_anima_inference_dtype(device)
-            with track_patch_candidates() as on_patch_applied:
-                exit_stack.enter_context(
-                    LayerPatcher.apply_smart_model_patches(
-                        model=text_encoder,
-                        patches=self._lora_iterator(context),
-                        prefix=ANIMA_LORA_QWEN3_PREFIX,
-                        dtype=lora_dtype,
-                        # Quantized weights (packed nvfp4 Linears, GGUF, SDNQ) cannot take a direct patch, so
-                        # their LoRAs ride as sidecars.
-                        force_sidecar_patching=requires_sidecar_patching(text_encoder, text_encoder_format),
-                        on_patch_applied=on_patch_applied,
-                    )
-                )
+        with text_encoder_on_device(text_encoder_info, loras=loras) as encoder:
+            applied_loras.extend(encoder.applied_loras)
+            text_encoder, device = encoder.model, encoder.device
 
             if not isinstance(text_encoder, PreTrainedModel):
                 raise TypeError(f"Expected PreTrainedModel for text encoder, got {type(text_encoder).__name__}.")
@@ -264,12 +234,12 @@ class AnimaTextEncoderInvocation(BaseInvocation):
         assert self.qwen3_5_encoder is not None
         context.util.signal_progress("Running Qwen3.5 text encoder")
         tokenizer_info = context.models.load(self.qwen3_5_encoder.tokenizer)
-        with tokenizer_info.model_on_device() as (_, tokenizer):
-            if not isinstance(tokenizer, PreTrainedTokenizerBase):
-                raise TypeError(f"Expected PreTrainedTokenizerBase for tokenizer, got {type(tokenizer).__name__}.")
-            # No template, no special tokens -- the prompt's tokens as they are.
-            token_ids = tokenizer.encode(self.prompt, add_special_tokens=False)
-            pad_token_id = tokenizer.pad_token_id
+        tokenizer = tokenizer_info.model
+        if not isinstance(tokenizer, PreTrainedTokenizerBase):
+            raise TypeError(f"Expected PreTrainedTokenizerBase for tokenizer, got {type(tokenizer).__name__}.")
+        # No template, no special tokens -- the prompt's tokens as they are.
+        token_ids = tokenizer.encode(self.prompt, add_special_tokens=False)
+        pad_token_id = tokenizer.pad_token_id
         if len(token_ids) > QWEN3_5_MAX_SEQ_LEN:
             logger.warning(f"Prompt was truncated to {QWEN3_5_MAX_SEQ_LEN} tokens for the Qwen3.5 encoder.")
             token_ids = token_ids[:QWEN3_5_MAX_SEQ_LEN]
@@ -289,24 +259,13 @@ class AnimaTextEncoderInvocation(BaseInvocation):
         from invokeai.backend.qwen3_5.qwen3_5_encoder import Qwen35Encoder
 
         encoder_info = context.models.load(self.qwen3_5_encoder.text_encoder)
-        with encoder_info.model_on_device() as (_, encoder):
+        with text_encoder_on_device(encoder_info) as locked:
+            encoder = locked.model
             if not isinstance(encoder, Qwen35Encoder):
                 raise TypeError(f"Expected a Qwen3.5 encoder, got {type(encoder).__name__}.")
-            input_ids = torch.tensor([token_ids], device=encoder_info.compute_device)
+            input_ids = torch.tensor([token_ids], device=locked.device)
             # The connector was trained on what Anima-3.8B's encoder checkpoint computes, and that file
             # ships its last tapped layer without the MLP.
             states = encoder(input_ids, QWEN35_LAYER_INDICES, last_layer_attention_only=True)
             stacked = torch.cat(states, dim=0).detach().to("cpu")
         return stacked, mask
-
-    def _lora_iterator(self, context: InvocationContext) -> Iterator[PatchSpec]:
-        """Iterate over LoRA models to apply to the Qwen3 text encoder."""
-        for lora in self.qwen3_encoder.loras:
-            lora_info = context.models.load(lora.lora)
-            if not isinstance(lora_info.model, ModelPatchRaw):
-                raise TypeError(
-                    f"Expected ModelPatchRaw for LoRA '{lora.lora.key}', got {type(lora_info.model).__name__}. "
-                    "The LoRA model may be corrupted or incompatible."
-                )
-            record_candidate_lora(lora)
-            yield (lora_info.model, lora.weight, lora_info.model_in_ram())

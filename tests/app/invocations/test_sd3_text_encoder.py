@@ -94,12 +94,6 @@ class FakeLoadedModel:
     def model_on_device(self, working_mem_bytes=None):
         yield (None, self._model)
 
-    def __enter__(self):
-        return self._model
-
-    def __exit__(self, exc_type, exc, tb):
-        return False
-
 
 def test_sd3_clip_encode_uses_compute_device(monkeypatch):
     # Regression test for #9373: the encoder's weights are offloaded to CPU, but its intended compute device is the
@@ -129,7 +123,9 @@ def test_sd3_clip_encode_uses_compute_device(monkeypatch):
     monkeypatch.setattr(f"{module_path}.CLIPTextModel", FakeSd3ClipTextEncoder)
     monkeypatch.setattr(f"{module_path}.CLIPTextModelWithProjection", FakeSd3ClipTextEncoder)
     monkeypatch.setattr(f"{module_path}.CLIPTokenizer", FakeClipTokenizer)
-    monkeypatch.setattr(f"{module_path}.LayerPatcher.apply_smart_model_patches", lambda **kwargs: nullcontext())
+    monkeypatch.setattr(
+        "invokeai.backend.text_encoder.LayerPatcher.apply_smart_model_patches", lambda **kwargs: nullcontext()
+    )
 
     invocation = Sd3TextEncoderInvocation.model_construct(
         clip_l=SimpleNamespace(text_encoder=SimpleNamespace(), tokenizer=SimpleNamespace(), loras=[]),
@@ -142,6 +138,7 @@ def test_sd3_clip_encode_uses_compute_device(monkeypatch):
         context=mock_context,
         clip_model=SimpleNamespace(text_encoder=SimpleNamespace(), tokenizer=SimpleNamespace(), loras=[]),
         lora_prefix="lora_clip_l-",
+        applied_loras=[],
     )
 
     assert text_encoder.forward_input_device == compute_device
@@ -207,14 +204,20 @@ def test_sd3_clip_pooled_output_is_projected_where_the_encoder_has_a_projection(
         FakeLoadedModel(FakeClipTokenizer()),
     ]
     monkeypatch.setattr(f"{module_path}.CLIPTokenizer", FakeClipTokenizer)
-    monkeypatch.setattr(f"{module_path}.LayerPatcher.apply_smart_model_patches", lambda **kwargs: nullcontext())
+    monkeypatch.setattr(
+        "invokeai.backend.text_encoder.LayerPatcher.apply_smart_model_patches", lambda **kwargs: nullcontext()
+    )
     clip_model = SimpleNamespace(text_encoder=SimpleNamespace(), tokenizer=SimpleNamespace(), loras=[])
     invocation = Sd3TextEncoderInvocation.model_construct(
         clip_l=clip_model, clip_g=clip_model, t5_encoder=None, prompt="test prompt"
     )
 
     _, pooled = invocation._clip_encode(
-        context=mock_context, clip_model=clip_model, lora_prefix="lora_clip_l-", tokenizer_max_length=3
+        context=mock_context,
+        clip_model=clip_model,
+        lora_prefix="lora_clip_l-",
+        applied_loras=[],
+        tokenizer_max_length=3,
     )
 
     with torch.no_grad():
@@ -281,7 +284,7 @@ def test_each_clip_encoder_takes_only_its_own_layers_of_an_sd3_lora(monkeypatch)
     for prefix in (SD3_LORA_CLIP_L_PREFIX, SD3_LORA_CLIP_G_PREFIX):
         seen.clear()
         with torch.no_grad():
-            invocation._clip_encode(context=mock_context, clip_model=clip_model, lora_prefix=prefix)
+            invocation._clip_encode(context=mock_context, clip_model=clip_model, lora_prefix=prefix, applied_loras=[])
             torch.testing.assert_close(seen[0], probe @ (weight + deltas[prefix]).T + bias)
 
 

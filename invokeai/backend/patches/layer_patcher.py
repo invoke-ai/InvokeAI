@@ -63,7 +63,7 @@ class LayerPatcher:
         shared_storage: set[int] = set()
         try:
             # Materialize the patch iterable BEFORE acquiring the read lock. Callers pass a lazy
-            # generator (e.g. flux_text_encoder._t5_lora_iterator) that constructs each LoRA via
+            # generator (e.g. text_encoder.encoder_loras.iter_encoder_loras) that constructs each LoRA via
             # context.models.load() on demand, and a cold-cache construction takes
             # MODEL_LOAD_LOCK.write_lock(). Because this lock is non-reentrant and write-preferring,
             # constructing a LoRA while we already held the read lock below would deadlock: the

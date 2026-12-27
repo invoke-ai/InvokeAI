@@ -1,5 +1,3 @@
-from contextlib import ExitStack
-
 import torch
 
 from invokeai.app.invocations.baseinvocation import BaseInvocation, Classification, invocation
@@ -16,10 +14,8 @@ from invokeai.app.invocations.primitives import Flux3ConditioningOutput
 from invokeai.app.services.shared.invocation_context import InvocationContext
 from invokeai.backend.flux3.layout import _detect_box_table
 from invokeai.backend.flux3.text_encoding import encode_flux3_prompt
-from invokeai.backend.model_manager.load.model_cache.utils import get_effective_device
-from invokeai.backend.quantization.dequantizing_linear import peak_dequant_transient_bytes
 from invokeai.backend.stable_diffusion.diffusion.conditioning_data import ConditioningFieldData, Flux3ConditioningInfo
-from invokeai.backend.util.devices import TorchDevice
+from invokeai.backend.text_encoder import text_encoder_on_device
 
 
 @invocation(
@@ -54,23 +50,13 @@ class Flux3TextEncoderInvocation(BaseInvocation):
     @torch.no_grad()
     def invoke(self, context: InvocationContext) -> Flux3ConditioningOutput:
         tokenizer_info = context.models.load(self.qwen3_vl_encoder.tokenizer)
+        tokenizer = tokenizer_info.model
         text_encoder_info = context.models.load(self.qwen3_vl_encoder.text_encoder)
-        # A GGUF or nvfp4 build dequantizes each packed Linear per forward, a transient its resident size does
-        # not cover. Read from the unlocked model, before the lock the reservation applies to; zero otherwise.
-        dequant_bytes = peak_dequant_transient_bytes(
-            text_encoder_info.model, TorchDevice.choose_bfloat16_safe_dtype(text_encoder_info.compute_device)
-        )
 
         context.util.signal_progress("Running Qwen3-VL text encoder")
 
-        with ExitStack() as exit_stack:
-            tokenizer = exit_stack.enter_context(tokenizer_info)
-            (_, text_encoder) = exit_stack.enter_context(
-                text_encoder_info.model_on_device(working_mem_bytes=dequant_bytes)
-            )
-            prompt_embeds = encode_flux3_prompt(
-                self.prompt, tokenizer, text_encoder, get_effective_device(text_encoder)
-            )
+        with text_encoder_on_device(text_encoder_info) as encoder:
+            prompt_embeds = encode_flux3_prompt(self.prompt, tokenizer, encoder.model, encoder.device)
 
         conditioning_data = ConditioningFieldData(
             conditionings=[Flux3ConditioningInfo(prompt_embeds=prompt_embeds.detach().to("cpu"))]

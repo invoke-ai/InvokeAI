@@ -27,8 +27,8 @@ from invokeai.backend.ltx2.text_conditioning import (
     estimate_connector_working_memory,
     estimate_tower_working_memory,
 )
-from invokeai.backend.quantization.gguf.ggml_tensor import peak_ggml_linear_dequant_transient_bytes
 from invokeai.backend.stable_diffusion.diffusion.conditioning_data import ConditioningFieldData
+from invokeai.backend.text_encoder import text_encoder_on_device
 
 
 @invocation_output("ltx2_text_encoder_output")
@@ -141,28 +141,22 @@ class LTX2TextEncoderInvocation(BaseInvocation):
         device, and a reference kept past that point pins those weights in VRAM where the cache no
         longer accounts for them.
         """
-        # Loading the tower first keeps the cache from evicting the small tokenizer record to make
-        # room for it (issue #7513).
         text_encoder_info = context.models.load(self.text_encoder.text_encoder)
         tokenizer_info = context.models.load(self.text_encoder.tokenizer)
-        # Read off the unlocked model, before the VRAM lock the reservation applies to.
+        tokenizer = tokenizer_info.model
+        # Read off the unlocked model, before the VRAM lock the reservation applies to. The estimate was measured on
+        # the int8 tower and holds its dequantization transient, which the lock adds again: one layer at most.
         tower_memory = estimate_tower_working_memory(text_encoder_info.model, self.max_sequence_length)
-        # A GGUF tower dequantizes each packed Linear inside the forward. The estimate above was measured on
-        # the int8 tower and already holds its own transient, so only the GGUF one is added.
-        tower_memory += peak_ggml_linear_dequant_transient_bytes(text_encoder_info.model)
         hidden_states: list[tuple[torch.Tensor, torch.Tensor]] = []
-        with (
-            tokenizer_info.model_on_device() as (_, tokenizer),
-            text_encoder_info.model_on_device(working_mem_bytes=tower_memory) as (_, text_encoder),
-        ):
+        with text_encoder_on_device(text_encoder_info, activation_bytes=tower_memory) as encoder:
             context.util.signal_progress("Running the LTX-2 Gemma-4 text encoder")
             for prompt in prompts:
                 states, mask = encode_hidden_states(
-                    text_encoder,
+                    encoder.model,
                     tokenizer,
                     prompt,
                     max_sequence_length=self.max_sequence_length,
-                    device=text_encoder_info.compute_device,
+                    device=encoder.device,
                 )
                 hidden_states.append((states.cpu(), mask.cpu()))
         return hidden_states

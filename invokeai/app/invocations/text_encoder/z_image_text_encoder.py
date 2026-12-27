@@ -1,5 +1,4 @@
-from contextlib import ExitStack
-from typing import Iterator, Optional
+from typing import Optional
 
 import torch
 from transformers import PreTrainedModel, PreTrainedTokenizerBase
@@ -14,22 +13,16 @@ from invokeai.app.invocations.fields import (
     ZImageConditioningField,
 )
 from invokeai.app.invocations.metadata import extract_loras_metadata, extract_standalone_encoder_and_source
-from invokeai.app.invocations.model import Qwen3EncoderField
+from invokeai.app.invocations.model import LoRAField, Qwen3EncoderField
 from invokeai.app.invocations.primitives import ZImageConditioningOutput
-from invokeai.app.invocations.text_encoder.lora_tracking import (
-    record_candidate_lora,
-    track_applied_loras,
-    track_patch_candidates,
-)
+from invokeai.app.invocations.text_encoder.encoder_loras import iter_encoder_loras
 from invokeai.app.services.shared.invocation_context import InvocationContext
-from invokeai.backend.patches.layer_patcher import LayerPatcher, PatchSpec
 from invokeai.backend.patches.lora_conversions.z_image_lora_constants import Z_IMAGE_LORA_QWEN3_PREFIX
-from invokeai.backend.patches.model_patch_raw import ModelPatchRaw
-from invokeai.backend.quantization.dequantizing_linear import peak_dequant_transient_bytes, requires_sidecar_patching
 from invokeai.backend.stable_diffusion.diffusion.conditioning_data import (
     ConditioningFieldData,
     ZImageConditioningInfo,
 )
+from invokeai.backend.text_encoder import EncoderLoras, text_encoder_on_device
 from invokeai.backend.util.devices import TorchDevice
 
 # Z-Image max sequence length based on diffusers default
@@ -64,8 +57,8 @@ class ZImageTextEncoderInvocation(BaseInvocation):
 
     @torch.no_grad()
     def invoke(self, context: InvocationContext) -> ZImageConditioningOutput:
-        with track_applied_loras() as applied_loras:
-            prompt_embeds = self._encode_prompt(context, max_seq_len=Z_IMAGE_MAX_SEQ_LEN)
+        applied_loras: list[LoRAField] = []
+        prompt_embeds = self._encode_prompt(context, max_seq_len=Z_IMAGE_MAX_SEQ_LEN, applied_loras=applied_loras)
         # Move embeddings to CPU for storage to save VRAM
         prompt_embeds = prompt_embeds.detach().to("cpu")
         conditioning_data = ConditioningFieldData(conditionings=[ZImageConditioningInfo(prompt_embeds=prompt_embeds)])
@@ -83,7 +76,9 @@ class ZImageTextEncoderInvocation(BaseInvocation):
             )
         )
 
-    def _encode_prompt(self, context: InvocationContext, max_seq_len: int) -> torch.Tensor:
+    def _encode_prompt(
+        self, context: InvocationContext, max_seq_len: int, applied_loras: list[LoRAField]
+    ) -> torch.Tensor:
         """Encode prompt using Qwen3 text encoder.
 
         Based on the ZImagePipeline._encode_prompt method from diffusers.
@@ -92,45 +87,16 @@ class ZImageTextEncoderInvocation(BaseInvocation):
 
         text_encoder_info = context.models.load(self.qwen3_encoder.text_encoder)
         tokenizer_info = context.models.load(self.qwen3_encoder.tokenizer)
-        text_encoder_format = context.models.get_config(self.qwen3_encoder.text_encoder).format
-        # An nvfp4 or GGUF build dequantizes each packed Linear per forward, a transient its resident size does not
-        # cover. Read from the unlocked model, before the lock the reservation applies to; zero for other builds.
-        dequant_bytes = peak_dequant_transient_bytes(
-            text_encoder_info.model, TorchDevice.choose_bfloat16_safe_dtype(text_encoder_info.compute_device)
+        tokenizer = tokenizer_info.model
+        loras = EncoderLoras(
+            iter_encoder_loras(context, self.qwen3_encoder.loras),
+            Z_IMAGE_LORA_QWEN3_PREFIX,
+            dtype=TorchDevice.choose_bfloat16_safe_dtype(text_encoder_info.compute_device),
         )
 
-        with ExitStack() as exit_stack:
-            (cached_weights, text_encoder) = exit_stack.enter_context(
-                text_encoder_info.model_on_device(working_mem_bytes=dequant_bytes)
-            )
-            (_, tokenizer) = exit_stack.enter_context(tokenizer_info.model_on_device())
-
-            # Repair any required tensors left on the CPU by a previous interrupted run, then run on the encoder's
-            # intended compute device. Do NOT infer the device from current parameter residency: partial loading may
-            # have temporarily offloaded all weights to RAM, which would wrongly run the whole encode on the CPU.
-            repaired_tensors = text_encoder_info.repair_required_tensors_on_device()
-            device = text_encoder_info.compute_device
-            if repaired_tensors > 0:
-                context.logger.warning(
-                    f"Recovered {repaired_tensors} required Qwen3 tensor(s) onto {device} after a partial device mismatch."
-                )
-
-            # Apply LoRA models to the text encoder
-            lora_dtype = TorchDevice.choose_bfloat16_safe_dtype(device)
-            with track_patch_candidates() as on_patch_applied:
-                exit_stack.enter_context(
-                    LayerPatcher.apply_smart_model_patches(
-                        model=text_encoder,
-                        patches=self._lora_iterator(context),
-                        prefix=Z_IMAGE_LORA_QWEN3_PREFIX,
-                        dtype=lora_dtype,
-                        cached_weights=cached_weights,
-                        # Quantized weights (packed nvfp4 Linears, GGUF, SDNQ) cannot take a direct patch, so
-                        # their LoRAs ride as sidecars.
-                        force_sidecar_patching=requires_sidecar_patching(text_encoder, text_encoder_format),
-                        on_patch_applied=on_patch_applied,
-                    )
-                )
+        with text_encoder_on_device(text_encoder_info, loras=loras) as encoder:
+            applied_loras.extend(encoder.applied_loras)
+            text_encoder, device = encoder.model, encoder.device
 
             context.util.signal_progress("Running Qwen3 text encoder")
             if not isinstance(text_encoder, PreTrainedModel):
@@ -226,15 +192,3 @@ class ZImageTextEncoderInvocation(BaseInvocation):
                 "Text encoder returned unexpected type."
             )
         return prompt_embeds
-
-    def _lora_iterator(self, context: InvocationContext) -> Iterator[PatchSpec]:
-        """Iterate over LoRA models to apply to the Qwen3 text encoder."""
-        for lora in self.qwen3_encoder.loras:
-            lora_info = context.models.load(lora.lora)
-            if not isinstance(lora_info.model, ModelPatchRaw):
-                raise TypeError(
-                    f"Expected ModelPatchRaw for LoRA '{lora.lora.key}', got {type(lora_info.model).__name__}. "
-                    "The LoRA model may be corrupted or incompatible."
-                )
-            record_candidate_lora(lora)
-            yield (lora_info.model, lora.weight, lora_info.model_in_ram())

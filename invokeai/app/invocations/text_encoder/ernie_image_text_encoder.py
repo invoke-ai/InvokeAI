@@ -1,5 +1,3 @@
-from contextlib import ExitStack
-
 import torch
 from transformers import PreTrainedModel, PreTrainedTokenizerBase
 
@@ -14,12 +12,11 @@ from invokeai.app.invocations.metadata import extract_encoder_model
 from invokeai.app.invocations.model import Mistral3EncoderField
 from invokeai.app.invocations.primitives import ErnieImageConditioningOutput
 from invokeai.app.services.shared.invocation_context import InvocationContext
-from invokeai.backend.quantization.dequantizing_linear import peak_dequant_transient_bytes
 from invokeai.backend.stable_diffusion.diffusion.conditioning_data import (
     ConditioningFieldData,
     ErnieImageConditioningInfo,
 )
-from invokeai.backend.util.devices import TorchDevice
+from invokeai.backend.text_encoder import text_encoder_on_device
 
 
 @invocation(
@@ -68,16 +65,8 @@ class ErnieImageTextEncoderInvocation(BaseInvocation):
         text_encoder_info = context.models.load(self.text_encoder.text_encoder)
         tokenizer_info = context.models.load(self.text_encoder.tokenizer)
 
-        # A GGUF build dequantizes each Linear per forward, a transient its resident size does not cover;
-        # zero for other builds.
-        dequant_bytes = peak_dequant_transient_bytes(
-            text_encoder_info.model, TorchDevice.choose_bfloat16_safe_dtype(text_encoder_info.compute_device)
-        )
-        with ExitStack() as exit_stack:
-            (_, text_encoder) = exit_stack.enter_context(
-                text_encoder_info.model_on_device(working_mem_bytes=dequant_bytes)
-            )
-            (_, tokenizer) = exit_stack.enter_context(tokenizer_info.model_on_device())
+        with text_encoder_on_device(text_encoder_info) as encoder:
+            text_encoder, tokenizer = encoder.model, tokenizer_info.model
 
             if not isinstance(text_encoder, PreTrainedModel):
                 raise TypeError(f"Expected PreTrainedModel, got {type(text_encoder).__name__}")
@@ -88,7 +77,7 @@ class ErnieImageTextEncoderInvocation(BaseInvocation):
             if not ids:
                 ids = [tokenizer.bos_token_id if tokenizer.bos_token_id is not None else 0]
 
-            input_ids = torch.tensor([ids], device=text_encoder_info.compute_device)
+            input_ids = torch.tensor([ids], device=encoder.device)
             outputs = text_encoder(input_ids=input_ids, output_hidden_states=True)
             if not getattr(outputs, "hidden_states", None) or len(outputs.hidden_states) < 2:
                 raise RuntimeError("Mistral3 encoder did not return enough hidden states")

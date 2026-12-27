@@ -16,9 +16,7 @@ from invokeai.app.invocations.model import ModelIdentifierField, Qwen3VLEncoderF
 from invokeai.app.invocations.primitives import QwenImage21ConditioningOutput
 from invokeai.app.services.shared.invocation_context import InvocationContext
 from invokeai.backend.architectures import FeaturesFacet, require
-from invokeai.backend.model_manager.load.model_cache.utils import get_effective_device
 from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelFormat, ModelType, SubModelType
-from invokeai.backend.quantization.dequantizing_linear import peak_dequant_transient_bytes
 from invokeai.backend.qwen_image_2_1.text_encoding import (
     attached_vision_tower,
     encode_prompt,
@@ -31,6 +29,7 @@ from invokeai.backend.stable_diffusion.diffusion.conditioning_data import (
     ConditioningFieldData,
     QwenImage21ConditioningInfo,
 )
+from invokeai.backend.text_encoder import text_encoder_on_device
 from invokeai.backend.util.devices import TorchDevice
 
 _NO_VISION_TOWER = (
@@ -79,12 +78,12 @@ class QwenImage21TextEncoderInvocation(BaseInvocation):
         images = [to_reference(context.images.get_pil(field.image_name)) for field in self.reference_images]
         tower_id, processor_id = self._edit_identifiers(context) if images else (None, None)
 
-        # The encoder first: loading it evicts unlocked small entries from the RAM cache, which would otherwise drop
-        # the tokenizer, tower and processor loaded after it.
         text_encoder_info = context.models.load(self.qwen3_vl_encoder.text_encoder)
         tokenizer_info = context.models.load(self.qwen3_vl_encoder.tokenizer)
+        tokenizer = tokenizer_info.model
         tower_info = context.models.load(tower_id) if tower_id is not None else None
         processor_info = context.models.load(processor_id) if processor_id is not None else None
+        processor = processor_info.model if processor_info is not None else None
         if tower_info is not None and tower_info.compute_device != text_encoder_info.compute_device:
             raise RuntimeError(
                 f"The vision tower runs on {tower_info.compute_device} and the encoder on "
@@ -92,8 +91,6 @@ class QwenImage21TextEncoderInvocation(BaseInvocation):
                 "Give both models the same CPU Only setting in the Model Manager."
             )
         compute_dtype = TorchDevice.choose_bfloat16_safe_dtype(text_encoder_info.compute_device)
-        # A GGUF or int8 encoder dequantizes one layer at a time; that transient is the working memory.
-        dequant_bytes = peak_dequant_transient_bytes(text_encoder_info.model, compute_dtype)
         vision_bytes = (
             vision_attention_bytes(tower_info.model, images, tower_info.compute_device, compute_dtype)
             if tower_info is not None
@@ -101,30 +98,25 @@ class QwenImage21TextEncoderInvocation(BaseInvocation):
         )
 
         context.util.signal_progress("Running Qwen3-VL text encoder")
-        with tokenizer_info as tokenizer:
-            # Reference images make the sequence long, and its attention grows with the square of it: room the
-            # model cache has to make, or the driver spills the encode to system memory and it crawls.
-            num_tokens = sequence_length(tokenizer, self.prompt, images)
-            working_memory = dequant_bytes + working_memory_bytes(num_tokens, compute_dtype.itemsize, vision_bytes)
-            # The tower locks before the encoder, so the room the encoder reserves is still free once both are on
-            # the device.
-            with (
-                processor_info.model_on_device() if processor_info is not None else nullcontext((None, None)) as (
-                    _,
-                    processor,
-                ),
-                tower_info.model_on_device() if tower_info is not None else nullcontext((None, None)) as (_, tower),
-                text_encoder_info.model_on_device(working_mem_bytes=working_memory) as (_, text_encoder),
-                attached_vision_tower(text_encoder, tower) if tower is not None else nullcontext(),
-            ):
-                encoding = encode_prompt(
-                    text_encoder,
-                    tokenizer,
-                    self.prompt,
-                    get_effective_device(text_encoder),
-                    processor=processor,
-                    images=images,
-                )
+        # Reference images make the sequence long, and its attention grows with the square of it: room the model
+        # cache has to make, or the driver spills the encode to system memory and it crawls.
+        num_tokens = sequence_length(tokenizer, self.prompt, images)
+        activation_bytes = working_memory_bytes(num_tokens, compute_dtype.itemsize, vision_bytes)
+        # The tower locks before the encoder, so the room the encoder reserves is still free once both are on the
+        # device.
+        with (
+            tower_info.model_on_device() if tower_info is not None else nullcontext((None, None)) as (_, tower),
+            text_encoder_on_device(text_encoder_info, activation_bytes=activation_bytes) as encoder,
+            attached_vision_tower(encoder.model, tower) if tower is not None else nullcontext(),
+        ):
+            encoding = encode_prompt(
+                encoder.model,
+                tokenizer,
+                self.prompt,
+                encoder.device,
+                processor=processor,
+                images=images,
+            )
 
         conditioning = QwenImage21ConditioningInfo(
             prompt_embeds=encoding.embeds.detach().cpu(),

@@ -450,9 +450,8 @@ class LoadedModelWithoutConfig:
         if not isinstance(cached_model, CachedModelWithPartialLoad):
             return 0
         # Repair runs load_state_dict(assign=True) -> register_parameter, so it must hold the read
-        # lock to avoid being hijacked onto the `meta` device by a concurrent construction. This is
-        # also called directly (outside __enter__/model_on_device) by some text-encoder invocations,
-        # so the guard lives here rather than only at the call sites.
+        # lock to avoid being hijacked onto the `meta` device by a concurrent construction. The method
+        # is public, so the guard lives here rather than only in `_lock_on_device`.
         with MODEL_LOAD_LOCK.read_lock():
             with cuda_device_allocation_lock(self.compute_device):
                 return cached_model.repair_required_tensors_on_compute_device()

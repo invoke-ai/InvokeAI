@@ -8,7 +8,7 @@ This implementation matches the diffusers Flux2KleinPipeline exactly.
 """
 
 from contextlib import ExitStack
-from typing import Iterator, Literal, Optional, Tuple
+from typing import Literal, Optional, Tuple
 
 import torch
 from transformers import PreTrainedModel, PreTrainedTokenizerBase
@@ -23,19 +23,13 @@ from invokeai.app.invocations.fields import (
     UIComponent,
 )
 from invokeai.app.invocations.metadata import extract_loras_metadata, extract_standalone_encoder_and_source
-from invokeai.app.invocations.model import Qwen3EncoderField
+from invokeai.app.invocations.model import LoRAField, Qwen3EncoderField
 from invokeai.app.invocations.primitives import FluxConditioningOutput
-from invokeai.app.invocations.text_encoder.lora_tracking import (
-    record_candidate_lora,
-    track_applied_loras,
-    track_patch_candidates,
-)
+from invokeai.app.invocations.text_encoder.encoder_loras import iter_encoder_loras
 from invokeai.app.services.shared.invocation_context import InvocationContext
-from invokeai.backend.patches.layer_patcher import LayerPatcher, PatchSpec
 from invokeai.backend.patches.lora_conversions.flux_lora_constants import FLUX_LORA_T5_PREFIX
-from invokeai.backend.patches.model_patch_raw import ModelPatchRaw
-from invokeai.backend.quantization.dequantizing_linear import peak_dequant_transient_bytes, requires_sidecar_patching
 from invokeai.backend.stable_diffusion.diffusion.conditioning_data import ConditioningFieldData, FLUXConditioningInfo
+from invokeai.backend.text_encoder import EncoderLoras, text_encoder_on_device
 from invokeai.backend.util.devices import TorchDevice
 
 # FLUX.2 Klein extracts hidden states from these specific layers
@@ -82,9 +76,10 @@ class Flux2KleinTextEncoderInvocation(BaseInvocation):
     @torch.no_grad()
     def invoke(self, context: InvocationContext) -> FluxConditioningOutput:
         # Open the exitstack here to lock models for the duration of the node
-        with track_applied_loras() as applied_loras, ExitStack() as exit_stack:
+        applied_loras: list[LoRAField] = []
+        with ExitStack() as exit_stack:
             # Pass the locked stack down to the helper function
-            qwen3_embeds, pooled_embeds = self._encode_prompt(context, exit_stack)
+            qwen3_embeds, pooled_embeds = self._encode_prompt(context, exit_stack, applied_loras)
 
             # Save the conditioning CPU-backed: this node is idle_gpu_offloadable, so the
             # encode may have run on a BORROWED GPU whose pool lock is released the moment
@@ -112,52 +107,23 @@ class Flux2KleinTextEncoderInvocation(BaseInvocation):
                 )
             )
 
-    def _encode_prompt(self, context: InvocationContext, exit_stack: ExitStack) -> Tuple[torch.Tensor, torch.Tensor]:
+    def _encode_prompt(
+        self, context: InvocationContext, exit_stack: ExitStack, applied_loras: list[LoRAField]
+    ) -> Tuple[torch.Tensor, torch.Tensor]:
         prompt = self.prompt
 
-        # Reordered loading to prevent the annoying cache drop issue
-        # This prevents it from being evicted while we look up the tokenizer
         text_encoder_info = context.models.load(self.qwen3_encoder.text_encoder)
-        text_encoder_format = context.models.get_config(self.qwen3_encoder.text_encoder).format
-        # An nvfp4 or GGUF build dequantizes each packed Linear per forward, a transient its resident size does not
-        # cover. Read from the unlocked model, before the lock the reservation applies to; zero for other builds.
-        dequant_bytes = peak_dequant_transient_bytes(
-            text_encoder_info.model, TorchDevice.choose_bfloat16_safe_dtype(text_encoder_info.compute_device)
-        )
-        (cached_weights, text_encoder) = exit_stack.enter_context(
-            text_encoder_info.model_on_device(working_mem_bytes=dequant_bytes)
-        )
-
-        # Now it is safe to load and lock the tokenizer
         tokenizer_info = context.models.load(self.qwen3_encoder.tokenizer)
-        (_, tokenizer) = exit_stack.enter_context(tokenizer_info.model_on_device())
-
-        # Repair any required tensors left on the CPU by a previous interrupted run, then run on the encoder's
-        # intended compute device. Do NOT infer the device from current parameter residency: partial loading may
-        # have temporarily offloaded all weights to RAM, which would wrongly run the whole encode on the CPU.
-        repaired_tensors = text_encoder_info.repair_required_tensors_on_device()
-        device = text_encoder_info.compute_device
-        if repaired_tensors > 0:
-            context.logger.warning(
-                f"Recovered {repaired_tensors} required Qwen3 tensor(s) onto {device} after a partial device mismatch."
-            )
-
-        # Apply LoRA models
-        lora_dtype = TorchDevice.choose_bfloat16_safe_dtype(device)
-        with track_patch_candidates() as on_patch_applied:
-            exit_stack.enter_context(
-                LayerPatcher.apply_smart_model_patches(
-                    model=text_encoder,
-                    patches=self._lora_iterator(context),
-                    prefix=FLUX_LORA_T5_PREFIX,
-                    dtype=lora_dtype,
-                    cached_weights=cached_weights,
-                    # Quantized weights (packed nvfp4 Linears, GGUF, SDNQ) cannot take a direct patch, so
-                    # their LoRAs ride as sidecars.
-                    force_sidecar_patching=requires_sidecar_patching(text_encoder, text_encoder_format),
-                    on_patch_applied=on_patch_applied,
-                )
-            )
+        tokenizer = tokenizer_info.model
+        loras = EncoderLoras(
+            iter_encoder_loras(context, self.qwen3_encoder.loras),
+            FLUX_LORA_T5_PREFIX,
+            # The pipeline loader fixes bfloat16; patch weights stay in what the device supports.
+            dtype=TorchDevice.choose_bfloat16_safe_dtype(text_encoder_info.compute_device),
+        )
+        encoder = exit_stack.enter_context(text_encoder_on_device(text_encoder_info, loras=loras))
+        applied_loras.extend(encoder.applied_loras)
+        text_encoder, device = encoder.model, encoder.device
 
         context.util.signal_progress("Running Qwen3 text encoder (Klein)")
 
@@ -225,15 +191,3 @@ class Flux2KleinTextEncoderInvocation(BaseInvocation):
         pooled_embeds = sum_embeds / num_tokens
 
         return prompt_embeds, pooled_embeds
-
-    def _lora_iterator(self, context: InvocationContext) -> Iterator[PatchSpec]:
-        """Iterate over LoRA models to apply to the Qwen3 text encoder."""
-        for lora in self.qwen3_encoder.loras:
-            lora_info = context.models.load(lora.lora)
-            if not isinstance(lora_info.model, ModelPatchRaw):
-                raise TypeError(
-                    f"Expected ModelPatchRaw for LoRA '{lora.lora.key}', got {type(lora_info.model).__name__}. "
-                    "The LoRA model may be corrupted or incompatible."
-                )
-            record_candidate_lora(lora)
-            yield (lora_info.model, lora.weight, lora_info.model_in_ram())

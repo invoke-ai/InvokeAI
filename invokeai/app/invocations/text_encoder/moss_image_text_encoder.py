@@ -1,5 +1,3 @@
-from contextlib import ExitStack
-
 import torch
 from transformers import PreTrainedTokenizerBase
 
@@ -18,12 +16,11 @@ from invokeai.app.services.shared.invocation_context import InvocationContext
 from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelType, Qwen35VariantType
 from invokeai.backend.moss_image.layout import _parse_compiled_layout
 from invokeai.backend.moss_image.text_encoding import encode_moss_prompt
-from invokeai.backend.quantization.dequantizing_linear import peak_dequant_transient_bytes
 from invokeai.backend.stable_diffusion.diffusion.conditioning_data import (
     ConditioningFieldData,
     MossImageConditioningInfo,
 )
-from invokeai.backend.util.devices import TorchDevice
+from invokeai.backend.text_encoder import text_encoder_on_device
 
 
 @invocation(
@@ -77,23 +74,16 @@ class MossImageTextEncoderInvocation(BaseInvocation):
 
         self._raise_unless_qwen3_5_9b(context)
         tokenizer_info = context.models.load(self.qwen3_5_encoder.tokenizer)
+        tokenizer = tokenizer_info.model
         encoder_info = context.models.load(self.qwen3_5_encoder.text_encoder)
-        # A quantized build dequantizes each packed Linear per forward, a transient its resident size does not cover.
-        # Read from the unlocked model, before the lock the reservation applies to; zero for a dense build.
-        dequant_bytes = peak_dequant_transient_bytes(
-            encoder_info.model, TorchDevice.choose_bfloat16_safe_dtype(encoder_info.compute_device)
-        )
 
         context.util.signal_progress("Running Qwen3.5 text encoder")
-        with ExitStack() as exit_stack:
-            (_, tokenizer) = exit_stack.enter_context(tokenizer_info.model_on_device())
-            (_, encoder) = exit_stack.enter_context(encoder_info.model_on_device(working_mem_bytes=dequant_bytes))
+        with text_encoder_on_device(encoder_info) as locked:
             if not isinstance(tokenizer, PreTrainedTokenizerBase):
                 raise TypeError(f"Expected a tokenizer, got {type(tokenizer).__name__}.")
-            if not isinstance(encoder, Qwen35Encoder):
-                raise TypeError(f"Expected a Qwen3.5 encoder, got {type(encoder).__name__}.")
-            # The compute device, not where the weights sit: partial loading may have left them all in RAM.
-            return encode_moss_prompt(self.prompt, tokenizer, encoder, device=encoder_info.compute_device)
+            if not isinstance(locked.model, Qwen35Encoder):
+                raise TypeError(f"Expected a Qwen3.5 encoder, got {type(locked.model).__name__}.")
+            return encode_moss_prompt(self.prompt, tokenizer, locked.model, device=locked.device)
 
     def _raise_unless_qwen3_5_9b(self, context: InvocationContext) -> None:
         """Refuse any encoder but the 9B, from its record, before its weights are loaded.

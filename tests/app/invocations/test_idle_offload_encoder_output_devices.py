@@ -30,7 +30,7 @@ def test_wan_conditioning_is_saved_on_cpu(monkeypatch):
     cpu_mask = MagicMock(spec=torch.Tensor)
     gpu_embeds = _gpu_tensor_yielding(cpu_embeds)
     gpu_mask = _gpu_tensor_yielding(cpu_mask)
-    monkeypatch.setattr(invocation, "_encode", lambda context: (gpu_embeds, gpu_mask))
+    monkeypatch.setattr(invocation, "_encode", lambda *_args: (gpu_embeds, gpu_mask))
 
     context = MagicMock()
     context.conditioning.save.return_value = "cond-name"
@@ -52,7 +52,7 @@ def test_wan_conditioning_tolerates_a_full_attention_mask(monkeypatch):
     invocation = WanTextEncoderInvocation.model_construct(prompt="a prompt", wan_t5_encoder=MagicMock())
 
     cpu_embeds = MagicMock(spec=torch.Tensor)
-    monkeypatch.setattr(invocation, "_encode", lambda context: (_gpu_tensor_yielding(cpu_embeds), None))
+    monkeypatch.setattr(invocation, "_encode", lambda *_args: (_gpu_tensor_yielding(cpu_embeds), None))
 
     context = MagicMock()
     context.conditioning.save.return_value = "cond-name"
@@ -73,7 +73,7 @@ def test_krea2_conditioning_is_saved_on_cpu(monkeypatch):
     cpu_mask = MagicMock(spec=torch.Tensor)
     gpu_embeds = _gpu_tensor_yielding(cpu_embeds)
     gpu_mask = _gpu_tensor_yielding(cpu_mask)
-    monkeypatch.setattr(invocation, "_encode", lambda context: (gpu_embeds, gpu_mask))
+    monkeypatch.setattr(invocation, "_encode", lambda *_args: (gpu_embeds, gpu_mask))
 
     context = MagicMock()
     context.conditioning.save.return_value = "cond-name"
@@ -99,7 +99,7 @@ def test_krea2_regional_mask_is_passed_through_untouched(monkeypatch):
         prompt="a prompt", mask=mask_field, qwen3_vl_encoder=MagicMock()
     )
     monkeypatch.setattr(
-        invocation, "_encode", lambda context: (_gpu_tensor_yielding(MagicMock(spec=torch.Tensor)), None)
+        invocation, "_encode", lambda *_args: (_gpu_tensor_yielding(MagicMock(spec=torch.Tensor)), None)
     )
 
     context = MagicMock()
@@ -167,7 +167,7 @@ def test_moss_image_conditioning_is_saved_on_cpu(monkeypatch):
 
     cpu_embeds = MagicMock(spec=torch.Tensor)
     gpu_embeds = _gpu_tensor_yielding(cpu_embeds)
-    monkeypatch.setattr(invocation, "_encode", lambda context: gpu_embeds)
+    monkeypatch.setattr(invocation, "_encode", lambda *_args: gpu_embeds)
 
     context = MagicMock()
     context.conditioning.save.return_value = "cond-name"

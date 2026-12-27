@@ -1,5 +1,4 @@
-from contextlib import ExitStack
-from typing import Iterator, Tuple
+from typing import Tuple
 
 import torch
 from transformers import (
@@ -18,22 +17,13 @@ from invokeai.app.invocations.fields import (
     SD3ConditioningField,
 )
 from invokeai.app.invocations.metadata import extract_encoder_model, extract_loras_metadata
-from invokeai.app.invocations.model import CLIPField, T5EncoderField
+from invokeai.app.invocations.model import CLIPField, LoRAField, T5EncoderField
 from invokeai.app.invocations.primitives import SD3ConditioningOutput
-from invokeai.app.invocations.text_encoder.lora_tracking import (
-    record_candidate_lora,
-    track_applied_loras,
-    track_patch_candidates,
-)
+from invokeai.app.invocations.text_encoder.encoder_loras import iter_encoder_loras
 from invokeai.app.services.shared.invocation_context import InvocationContext
-from invokeai.backend.model_manager.taxonomy import ModelFormat
-from invokeai.backend.patches.layer_patcher import LayerPatcher, PatchSpec
 from invokeai.backend.patches.lora_conversions.sd3_lora_constants import SD3_LORA_CLIP_G_PREFIX, SD3_LORA_CLIP_L_PREFIX
-from invokeai.backend.patches.model_patch_raw import ModelPatchRaw
-from invokeai.backend.quantization.dequantizing_linear import peak_dequant_transient_bytes
 from invokeai.backend.stable_diffusion.diffusion.conditioning_data import ConditioningFieldData, SD3ConditioningInfo
-from invokeai.backend.t5.t5_encoder import t5_dtype_for_device
-from invokeai.backend.util.fp8 import peak_fp8_cast_transient_bytes
+from invokeai.backend.text_encoder import EncoderLoras, text_encoder_on_device
 
 # The SD3 T5 Max Sequence Length set based on the default in diffusers.
 SD3_T5_MAX_SEQ_LEN = 256
@@ -75,13 +65,13 @@ class Sd3TextEncoderInvocation(BaseInvocation):
         # Note: The text encoding model are run in separate functions to ensure that all model references are locally
         # scoped. This ensures that earlier models can be freed and gc'd before loading later models (if necessary).
 
-        with track_applied_loras() as applied_loras:
-            clip_l_embeddings, clip_l_pooled_embeddings = self._clip_encode(
-                context, self.clip_l, SD3_LORA_CLIP_L_PREFIX
-            )
-            clip_g_embeddings, clip_g_pooled_embeddings = self._clip_encode(
-                context, self.clip_g, SD3_LORA_CLIP_G_PREFIX
-            )
+        applied_loras: list[LoRAField] = []
+        clip_l_embeddings, clip_l_pooled_embeddings = self._clip_encode(
+            context, self.clip_l, SD3_LORA_CLIP_L_PREFIX, applied_loras
+        )
+        clip_g_embeddings, clip_g_pooled_embeddings = self._clip_encode(
+            context, self.clip_g, SD3_LORA_CLIP_G_PREFIX, applied_loras
+        )
 
         t5_embeddings: torch.Tensor | None = None
         if self.t5_encoder is not None:
@@ -126,22 +116,13 @@ class Sd3TextEncoderInvocation(BaseInvocation):
         prompt = [self.prompt]
 
         t5_text_encoder_info = context.models.load(self.t5_encoder.text_encoder)
-        # A GGUF build dequantizes each Linear per forward and a retained-FP8 build widens each one, transients
-        # its resident size does not cover; both are zero for other builds.
-        compute_dtype = t5_dtype_for_device(t5_text_encoder_info.compute_device)
-        dequant_bytes = peak_dequant_transient_bytes(
-            t5_text_encoder_info.model, compute_dtype
-        ) + peak_fp8_cast_transient_bytes(t5_text_encoder_info.model, compute_dtype)
-        with (
-            t5_text_encoder_info.model_on_device(working_mem_bytes=dequant_bytes) as (_, t5_text_encoder),
-            context.models.load(self.t5_encoder.tokenizer) as t5_tokenizer,
-        ):
+        t5_tokenizer_info = context.models.load(self.t5_encoder.tokenizer)
+        t5_tokenizer = t5_tokenizer_info.model
+        with text_encoder_on_device(t5_text_encoder_info) as encoder:
             context.util.signal_progress("Running T5 encoder")
+            t5_text_encoder, t5_device = encoder.model, encoder.device
             assert isinstance(t5_text_encoder, T5EncoderModel)
             assert isinstance(t5_tokenizer, T5Tokenizer)
-            # Use the encoder's intended compute device, not its current parameter residency: partial loading may
-            # have temporarily offloaded all weights to RAM, which would wrongly run the whole encode on the CPU.
-            t5_device = t5_text_encoder_info.compute_device
 
             text_inputs = t5_tokenizer(
                 prompt,
@@ -170,46 +151,27 @@ class Sd3TextEncoderInvocation(BaseInvocation):
         return prompt_embeds
 
     def _clip_encode(
-        self, context: InvocationContext, clip_model: CLIPField, lora_prefix: str, tokenizer_max_length: int = 77
+        self,
+        context: InvocationContext,
+        clip_model: CLIPField,
+        lora_prefix: str,
+        applied_loras: list[LoRAField],
+        tokenizer_max_length: int = 77,
     ) -> Tuple[torch.Tensor, torch.Tensor]:
         """Encode with one CLIP encoder. `lora_prefix` picks that encoder's layers out of an SD 3 LoRA, which keeps
         CLIP-L and CLIP-G apart: both name their modules `text_model.encoder.layers.N...`."""
         prompt = [self.prompt]
 
         clip_text_encoder_info = context.models.load(clip_model.text_encoder)
-        with (
-            clip_text_encoder_info.model_on_device() as (cached_weights, clip_text_encoder),
-            context.models.load(clip_model.tokenizer) as clip_tokenizer,
-            ExitStack() as exit_stack,
-        ):
+        clip_tokenizer_info = context.models.load(clip_model.tokenizer)
+        clip_tokenizer = clip_tokenizer_info.model
+        loras = EncoderLoras(iter_encoder_loras(context, clip_model.loras), lora_prefix)
+        with text_encoder_on_device(clip_text_encoder_info, loras=loras) as encoder:
+            applied_loras.extend(encoder.applied_loras)
             context.util.signal_progress("Running CLIP encoder")
+            clip_text_encoder, clip_device = encoder.model, encoder.device
             assert isinstance(clip_text_encoder, (CLIPTextModel, CLIPTextModelWithProjection))
             assert isinstance(clip_tokenizer, CLIPTokenizer)
-            # Use the encoder's intended compute device, not its current parameter residency: partial loading may
-            # have temporarily offloaded all weights to RAM, which would wrongly run the whole encode on the CPU.
-            clip_device = clip_text_encoder_info.compute_device
-
-            clip_text_encoder_config = clip_text_encoder_info.config
-            assert clip_text_encoder_config is not None
-
-            # Apply LoRA models to the CLIP encoder.
-            # Note: We apply the LoRA after the transformer has been moved to its target device for faster patching.
-            if clip_text_encoder_config.format in [ModelFormat.Diffusers, ModelFormat.Checkpoint]:
-                # The model is non-quantized, so we can apply the LoRA weights directly into the model.
-                with track_patch_candidates() as on_patch_applied:
-                    exit_stack.enter_context(
-                        LayerPatcher.apply_smart_model_patches(
-                            model=clip_text_encoder,
-                            patches=self._clip_lora_iterator(context, clip_model),
-                            prefix=lora_prefix,
-                            dtype=clip_text_encoder.dtype,
-                            cached_weights=cached_weights,
-                            on_patch_applied=on_patch_applied,
-                        )
-                    )
-            else:
-                # There are currently no supported CLIP quantized models. Add support here if needed.
-                raise ValueError(f"Unsupported model format: {clip_text_encoder_config.format}")
 
             clip_text_encoder = clip_text_encoder.eval().requires_grad_(False)
 
@@ -243,10 +205,3 @@ class Sd3TextEncoderInvocation(BaseInvocation):
             prompt_embeds = prompt_embeds.hidden_states[-2]
 
             return prompt_embeds, pooled_prompt_embeds
-
-    def _clip_lora_iterator(self, context: InvocationContext, clip_model: CLIPField) -> Iterator[PatchSpec]:
-        for lora in clip_model.loras:
-            lora_info = context.models.load(lora.lora)
-            assert isinstance(lora_info.model, ModelPatchRaw)
-            record_candidate_lora(lora)
-            yield (lora_info.model, lora.weight, lora_info.model_in_ram())

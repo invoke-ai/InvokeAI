@@ -23,3 +23,12 @@ def test_an_nf4_model_in_a_diffusers_folder_needs_the_sidecar() -> None:
     model = torch.nn.Sequential(torch.nn.Linear(64, 64), InvokeLinearNF4(input_features=64, output_features=64))
 
     assert requires_sidecar_patching(model, ModelFormat.Diffusers)
+
+
+def test_an_llm_int8_model_in_a_diffusers_folder_needs_the_sidecar() -> None:
+    pytest.importorskip("bitsandbytes")
+    from invokeai.backend.quantization.bnb_llm_int8 import InvokeLinear8bitLt
+
+    model = torch.nn.Sequential(torch.nn.Linear(64, 64), InvokeLinear8bitLt(64, 64, has_fp16_weights=False))
+
+    assert requires_sidecar_patching(model, ModelFormat.Diffusers)

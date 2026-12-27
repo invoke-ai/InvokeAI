@@ -29,7 +29,7 @@ _RESIDUAL_BYTES_PER_ELEMENT: Final = torch.float32.itemsize
 
 
 def transient_bytes(module: torch.nn.Module, dtype: torch.dtype) -> int:
-    """The dequantization and fp8 cast transients of one leaf layer's forward."""
+    """The dequantization and fp8 cast transients of one forward of `module`, a leaf layer or a whole model."""
     return peak_dequant_transient_bytes(module, dtype) + peak_fp8_cast_transient_bytes(module, dtype)
 
 

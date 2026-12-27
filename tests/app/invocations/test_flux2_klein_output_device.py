@@ -24,7 +24,9 @@ def test_flux2_klein_conditioning_is_saved_on_cpu(monkeypatch):
     gpu_qwen3.detach.return_value.to.return_value = cpu_qwen3
     gpu_pooled.detach.return_value.to.return_value = cpu_pooled
 
-    monkeypatch.setattr(invocation, "_encode_prompt", lambda context, exit_stack: (gpu_qwen3, gpu_pooled))
+    monkeypatch.setattr(
+        invocation, "_encode_prompt", lambda context, exit_stack, applied_loras: (gpu_qwen3, gpu_pooled)
+    )
 
     context = MagicMock()
     context.conditioning.save.return_value = "cond-name"

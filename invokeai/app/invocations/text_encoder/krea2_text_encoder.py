@@ -1,6 +1,4 @@
 import re
-from contextlib import ExitStack
-from typing import Iterator
 
 import torch
 
@@ -15,13 +13,9 @@ from invokeai.app.invocations.fields import (
     UIComponent,
 )
 from invokeai.app.invocations.metadata import extract_encoder_model, extract_loras_metadata
-from invokeai.app.invocations.model import Qwen3VLEncoderField
+from invokeai.app.invocations.model import LoRAField, Qwen3VLEncoderField
 from invokeai.app.invocations.primitives import Krea2ConditioningOutput
-from invokeai.app.invocations.text_encoder.lora_tracking import (
-    record_candidate_lora,
-    track_applied_loras,
-    track_patch_candidates,
-)
+from invokeai.app.invocations.text_encoder.encoder_loras import iter_encoder_loras
 from invokeai.app.services.shared.invocation_context import InvocationContext
 from invokeai.backend.krea2.text_encoding import (
     KREA2_MAX_REFERENCE_IMAGES,
@@ -31,16 +25,13 @@ from invokeai.backend.krea2.text_encoding import (
     tokenize_krea2_prompt_with_images,
     working_memory_bytes,
 )
-from invokeai.backend.model_manager.load.model_cache.utils import get_effective_device
 from invokeai.backend.model_manager.taxonomy import ModelFormat, SubModelType
-from invokeai.backend.patches.layer_patcher import LayerPatcher, PatchSpec
 from invokeai.backend.patches.lora_conversions.krea2_lora_constants import KREA2_LORA_QWEN3VL_PREFIX
-from invokeai.backend.patches.model_patch_raw import ModelPatchRaw
-from invokeai.backend.quantization.dequantizing_linear import peak_dequant_transient_bytes, requires_sidecar_patching
 from invokeai.backend.stable_diffusion.diffusion.conditioning_data import (
     ConditioningFieldData,
     Krea2ConditioningInfo,
 )
+from invokeai.backend.text_encoder import EncoderLoras, text_encoder_on_device
 from invokeai.backend.util.devices import TorchDevice
 
 # The loader drops the Qwen3-VL visual tower from the text encoder: text-only encoding never runs it, and
@@ -101,8 +92,8 @@ class Krea2TextEncoderInvocation(BaseInvocation):
 
     @torch.no_grad()
     def invoke(self, context: InvocationContext) -> Krea2ConditioningOutput:
-        with track_applied_loras() as applied_loras:
-            prompt_embeds, prompt_mask = self._encode(context)
+        applied_loras: list[LoRAField] = []
+        prompt_embeds, prompt_mask = self._encode(context, applied_loras)
         prompt_embeds = prompt_embeds.detach().to("cpu")
         prompt_mask = prompt_mask.detach().to("cpu") if prompt_mask is not None else None
 
@@ -128,7 +119,9 @@ class Krea2TextEncoderInvocation(BaseInvocation):
             )
         )
 
-    def _encode(self, context: InvocationContext) -> tuple[torch.Tensor, torch.Tensor | None]:
+    def _encode(
+        self, context: InvocationContext, applied_loras: list[LoRAField]
+    ) -> tuple[torch.Tensor, torch.Tensor | None]:
         images = [prepare_vlm_reference(context.images.get_pil(field.image_name)) for field in self.reference_images]
         encoder_config = context.models.get_config(self.qwen3_vl_encoder.text_encoder)
         text_encoder_format = encoder_config.format
@@ -151,8 +144,9 @@ class Krea2TextEncoderInvocation(BaseInvocation):
             processor_info = context.models.load(
                 self.qwen3_vl_encoder.tokenizer.model_copy(update={"submodel_type": SubModelType.Processor})
             )
-            with processor_info as processor, tokenizer_info as tokenizer:
-                image_inputs = tokenize_krea2_prompt_with_images(self.prompt, images, processor, tokenizer)
+            image_inputs = tokenize_krea2_prompt_with_images(
+                self.prompt, images, processor_info.model, tokenizer_info.model
+            )
             # Before the encoder: the loader refuses an encoder without a tower here, ahead of reading
             # the far larger language tower for nothing. The tower is its own cache entry, so text-only prompts
             # never pay for it.
@@ -164,75 +158,38 @@ class Krea2TextEncoderInvocation(BaseInvocation):
                 f"{text_encoder_info.compute_device}; an edit attaches one to the other, so they need one device. "
                 "Give both models the same CPU Only setting in the Model Manager."
             )
-        # An nvfp4 or GGUF build dequantizes each packed Linear per forward, a transient its resident size does
-        # not cover. Read from the unlocked model, before the lock the reservation applies to; zero for
-        # other builds.
-        working_mem_bytes = peak_dequant_transient_bytes(
-            text_encoder_info.model, TorchDevice.choose_bfloat16_safe_dtype(text_encoder_info.compute_device)
-        )
+        activation_bytes = 0
         if image_inputs is not None:
             # The references lengthen the sequence, and attention grows with its square. The image path does not
             # truncate, so this is the prompt's natural length.
-            working_mem_bytes += working_memory_bytes(image_inputs["input_ids"].shape[1])
+            activation_bytes = working_memory_bytes(image_inputs["input_ids"].shape[1])
 
         context.util.signal_progress("Running Qwen3-VL text encoder")
 
-        with ExitStack() as exit_stack:
-            # The image path has tokenized already.
-            text_tokenizer = exit_stack.enter_context(tokenizer_info) if image_inputs is None else None
-            (cached_weights, text_encoder) = exit_stack.enter_context(
-                text_encoder_info.model_on_device(working_mem_bytes=working_mem_bytes)
-            )
-            device = get_effective_device(text_encoder)
-
-            # Apply any Qwen3-VL text-encoder LoRA patches (smart/sidecar patching, fp8-aware). Without
-            # this, the encoder portion of a Krea-2 LoRA would be silently ignored.
-            #
-            # `force_sidecar_patching` is not optional for a quantized encoder: the patcher does not
-            # detect quantization itself and expects the caller to say so. A GGML-quantized Linear
-            # reports `dtype=uint8` (so the fp8 check misses it) and a packed `nelement()`, so direct
-            # patching compares the LoRA against the packed byte count, drops every layer, and blames
-            # the LoRA in the warning. It is also VRAM-dependent: with the layers on CPU the patcher
-            # picks the sidecar anyway, so the same graph would silently produce different images
-            # under memory pressure.
-            with track_patch_candidates() as on_patch_applied:
-                exit_stack.enter_context(
-                    LayerPatcher.apply_smart_model_patches(
-                        model=text_encoder,
-                        patches=self._lora_iterator(context),
-                        prefix=KREA2_LORA_QWEN3VL_PREFIX,
-                        dtype=TorchDevice.choose_bfloat16_safe_dtype(device),
-                        cached_weights=cached_weights,
-                        force_sidecar_patching=requires_sidecar_patching(text_encoder, text_encoder_format),
-                        suppress_warning_layers=_VISUAL_TOWER_LORA_LAYERS,
-                        on_patch_applied=on_patch_applied,
-                    )
+        # A Krea-2 LoRA can carry encoder layers; without them here they would be silently ignored.
+        loras = EncoderLoras(
+            iter_encoder_loras(context, self.qwen3_vl_encoder.loras),
+            KREA2_LORA_QWEN3VL_PREFIX,
+            suppress_warning_layers=_VISUAL_TOWER_LORA_LAYERS,
+            dtype=TorchDevice.choose_bfloat16_safe_dtype(text_encoder_info.compute_device),
+        )
+        with text_encoder_on_device(text_encoder_info, activation_bytes=activation_bytes, loras=loras) as encoder:
+            applied_loras.extend(encoder.applied_loras)
+            if image_inputs is None:
+                prompt_embeds, prompt_mask, _ = encode_krea2_prompt(
+                    self.prompt, tokenizer_info.model, encoder.model, device=encoder.device
                 )
-
-            if text_tokenizer is not None:
-                prompt_embeds, prompt_mask, _ = encode_krea2_prompt(self.prompt, text_tokenizer, text_encoder)
             else:
-                assert image_inputs is not None and vision_info is not None
-                # Locked after the encoder and released before it (the stack unwinds in reverse), and the
-                # encode undoes the swap before returning: neither cache entry may be moved while the tower is
-                # part of the encoder's module tree. With the encoder's reservation: the cache counts the locked
-                # encoder as in use, so the tower is placed only in VRAM beyond the room the encoder's forward
-                # needs (the default reservation would let it take that room). Adding the tower's size to the
-                # encoder's reservation instead would count a tower that is already resident twice.
-                (_, vision_tower) = exit_stack.enter_context(
-                    vision_info.model_on_device(working_mem_bytes=working_mem_bytes)
-                )
-                prompt_embeds, prompt_mask = encode_krea2_prompt_with_images(image_inputs, text_encoder, vision_tower)
+                assert vision_info is not None
+                # Locked after the encoder and released before it, and the encode undoes the swap before returning:
+                # neither cache entry may be moved while the tower is part of the encoder's module tree. With the
+                # encoder's reservation: the cache counts the locked encoder as in use, so the tower is placed only
+                # in VRAM beyond the room the encoder's forward needs (the default reservation would let it take
+                # that room). Adding the tower's size to the encoder's reservation instead would count a tower that
+                # is already resident twice.
+                with vision_info.model_on_device(working_mem_bytes=encoder.working_mem_bytes) as (_, vision_tower):
+                    prompt_embeds, prompt_mask = encode_krea2_prompt_with_images(
+                        image_inputs, encoder.model, vision_tower, device=encoder.device
+                    )
 
         return prompt_embeds, prompt_mask
-
-    def _lora_iterator(self, context: InvocationContext) -> Iterator[PatchSpec]:
-        """Iterate over the LoRA models to apply to the Qwen3-VL text encoder."""
-        for lora in self.qwen3_vl_encoder.loras:
-            lora_info = context.models.load(lora.lora)
-            if not isinstance(lora_info.model, ModelPatchRaw):
-                raise TypeError(
-                    f"Expected ModelPatchRaw for LoRA '{lora.lora.key}', got {type(lora_info.model).__name__}."
-                )
-            record_candidate_lora(lora)
-            yield (lora_info.model, lora.weight, lora_info.model_in_ram())

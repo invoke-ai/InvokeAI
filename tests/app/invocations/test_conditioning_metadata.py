@@ -78,7 +78,6 @@ from invokeai.app.invocations.text_encoder.flux3_text_encoder import Flux3TextEn
 from invokeai.app.invocations.text_encoder.flux_text_encoder import FluxTextEncoderInvocation
 from invokeai.app.invocations.text_encoder.ideogram4_text_encoder import Ideogram4TextEncoderInvocation
 from invokeai.app.invocations.text_encoder.krea2_text_encoder import Krea2TextEncoderInvocation
-from invokeai.app.invocations.text_encoder.lora_tracking import record_candidate_lora, track_patch_candidates
 from invokeai.app.invocations.text_encoder.ltx2_text_encoder import LTX2TextEncoderInvocation
 from invokeai.app.invocations.text_encoder.minimax_h3_text_encoder import MiniMaxH3TextEncoderInvocation
 from invokeai.app.invocations.text_encoder.moss_image_text_encoder import MossImageTextEncoderInvocation
@@ -89,7 +88,7 @@ from invokeai.app.invocations.text_encoder.wan_text_encoder import WanTextEncode
 from invokeai.app.invocations.text_encoder.z_image_text_encoder import ZImageTextEncoderInvocation
 from invokeai.app.invocations.z_image.z_image_denoise import ZImageDenoiseInvocation
 from invokeai.app.invocations.z_image.z_image_seed_variance_enhancer import ZImageSeedVarianceEnhancerInvocation
-from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelType, SubModelType
+from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelFormat, ModelType, SubModelType
 from invokeai.backend.patches.model_patch_raw import ModelPatchRaw
 from invokeai.backend.stable_diffusion.diffusion.conditioning_data import (
     ConditioningFieldData,
@@ -98,15 +97,10 @@ from invokeai.backend.stable_diffusion.diffusion.conditioning_data import (
 )
 
 
-def _record_stub_loras(loras) -> None:
-    """Simulate LayerPatcher applying all yielded LoRAs inside a monkeypatched encoder helper."""
-    if not loras:
-        return
-    with track_patch_candidates() as on_patch_applied:
-        for idx, lora in enumerate(loras):
-            record_candidate_lora(lora)
-            if on_patch_applied is not None:
-                on_patch_applied(idx)
+def _record_stub_loras(loras, args: tuple, kwargs: dict) -> None:
+    """Stand in for an encode helper that applied all of `loras`: fill the list the node handed it."""
+    applied = kwargs["applied_loras"] if "applied_loras" in kwargs else args[-1]
+    applied.extend(loras)
 
 
 def _make_model_id(
@@ -147,12 +141,15 @@ def _mock_context(saved_names: list[str] | None = None) -> SimpleNamespace:
 
     def _load_model(model_id):
         mock_loaded = MagicMock()
-        mock_loaded.config = SimpleNamespace(base=BaseModelType.StableDiffusion1)
-        mock_loaded.model = MagicMock(spec=ModelPatchRaw)
+        mock_loaded.config = SimpleNamespace(base=BaseModelType.StableDiffusion1, format=ModelFormat.Diffusers)
+        if model_id.type == ModelType.LoRA:
+            spec = ModelPatchRaw
+        else:
+            spec = CLIPTokenizer if model_id.key.startswith("tok") else CLIPTextModel
+        mock_loaded.model = MagicMock(spec=spec)
         mock_loaded.compute_device = torch.device("cpu")
         mock_loaded.model_in_ram.return_value = False
         mock_loaded.model_on_device = _model_on_device
-        mock_loaded.__enter__.return_value = MagicMock(spec=CLIPTokenizer)
         return mock_loaded
 
     return SimpleNamespace(
@@ -213,9 +210,7 @@ def test_compel_output_metadata(monkeypatch) -> None:
     def _dummy_ti(*args, **kwargs):
         yield (MagicMock(), MagicMock())
 
-    monkeypatch.setattr(
-        "invokeai.app.invocations.text_encoder.compel.LayerPatcher.apply_smart_model_patches", _consume_patches
-    )
+    monkeypatch.setattr("invokeai.backend.text_encoder.LayerPatcher.apply_smart_model_patches", _consume_patches)
     monkeypatch.setattr("invokeai.app.invocations.text_encoder.compel.ModelPatcher.apply_clip_skip", _dummy_ctx)
     monkeypatch.setattr("invokeai.app.invocations.text_encoder.compel.ModelPatcher.apply_ti", _dummy_ti)
 
@@ -259,8 +254,8 @@ def test_sdxl_compel_prompt_output_metadata(monkeypatch) -> None:
         ),
     )
 
-    def _fake_sdxl_compel(_self, _ctx, _clip, _prompt, _is_style, _empty_style, zero_on_empty=False):
-        _record_stub_loras(_clip.loras)
+    def _fake_sdxl_compel(_self, _ctx, _clip, _prompt, _is_style, _empty_style, zero_on_empty=False, **kwargs):
+        _record_stub_loras(_clip.loras, (), kwargs)
         return (torch.zeros(1, 77, 768), torch.zeros(1, 1280))
 
     monkeypatch.setattr(SDXLPromptInvocationBase, "run_clip_compel", _fake_sdxl_compel)
@@ -303,8 +298,8 @@ def test_sdxl_refiner_compel_prompt_output_metadata(monkeypatch) -> None:
         ),
     )
 
-    def _fake_refiner_compel(_self, _ctx, _clip, _prompt, _is_style, _empty_style, zero_on_empty=False):
-        _record_stub_loras(_clip.loras)
+    def _fake_refiner_compel(_self, _ctx, _clip, _prompt, _is_style, _empty_style, zero_on_empty=False, **kwargs):
+        _record_stub_loras(_clip.loras, (), kwargs)
         return (torch.zeros(1, 77, 1280), torch.zeros(1, 1280))
 
     monkeypatch.setattr(SDXLPromptInvocationBase, "run_clip_compel", _fake_refiner_compel)
@@ -337,10 +332,6 @@ def test_ideogram4_text_encoder_output_metadata(monkeypatch) -> None:
         ),
     )
 
-    monkeypatch.setattr(
-        "invokeai.app.invocations.text_encoder.ideogram4_text_encoder.peak_dequant_transient_bytes",
-        lambda *args, **kwargs: 0,
-    )
     monkeypatch.setattr(
         "invokeai.app.invocations.text_encoder.ideogram4_text_encoder.encode_qwen3vl_prompt",
         lambda *args, **kwargs: torch.zeros(1, 128, 4096),
@@ -377,10 +368,6 @@ def test_flux3_text_encoder_output_metadata(monkeypatch) -> None:
         ),
     )
 
-    monkeypatch.setattr(
-        "invokeai.app.invocations.text_encoder.flux3_text_encoder.peak_dequant_transient_bytes",
-        lambda *args, **kwargs: 0,
-    )
     monkeypatch.setattr(
         "invokeai.app.invocations.text_encoder.flux3_text_encoder.encode_flux3_prompt",
         lambda *args, **kwargs: torch.zeros(1, 256, 4096),
@@ -513,7 +500,7 @@ def test_all_text_encoder_invocations_output_metadata(monkeypatch) -> None:
     )
 
     def _fake_anima_encode(*args, **kwargs):
-        _record_stub_loras(anima_node.qwen3_encoder.loras)
+        _record_stub_loras(anima_node.qwen3_encoder.loras, args, kwargs)
         return (torch.zeros(1, 64, 4096), torch.zeros(1, 10, dtype=torch.long), None)
 
     monkeypatch.setattr(AnimaTextEncoderInvocation, "_encode_prompt", _fake_anima_encode)
@@ -579,7 +566,7 @@ def test_all_text_encoder_invocations_output_metadata(monkeypatch) -> None:
     )
 
     def _fake_flux_t5_encode(*args, **kwargs):
-        _record_stub_loras(flux_node.t5_encoder.loras)
+        _record_stub_loras(flux_node.t5_encoder.loras, args, kwargs)
         return torch.zeros(1, 256, 4096)
 
     monkeypatch.setattr(FluxTextEncoderInvocation, "_clip_encode", lambda *args, **kwargs: torch.zeros(1, 768))
@@ -603,7 +590,7 @@ def test_all_text_encoder_invocations_output_metadata(monkeypatch) -> None:
     )
 
     def _fake_f2_dev_encode(*args, **kwargs):
-        _record_stub_loras(f2_dev_node.mistral_encoder.loras)
+        _record_stub_loras(f2_dev_node.mistral_encoder.loras, args, kwargs)
         return torch.zeros(1, 128, 4096)
 
     monkeypatch.setattr(Flux2DevTextEncoderInvocation, "_encode_prompt", _fake_f2_dev_encode)
@@ -625,7 +612,7 @@ def test_all_text_encoder_invocations_output_metadata(monkeypatch) -> None:
     )
 
     def _fake_f2_klein_encode(*args, **kwargs):
-        _record_stub_loras(f2_klein_node.qwen3_encoder.loras)
+        _record_stub_loras(f2_klein_node.qwen3_encoder.loras, args, kwargs)
         return (torch.zeros(1, 128, 4096), torch.ones(1, 128, dtype=torch.bool))
 
     monkeypatch.setattr(Flux2KleinTextEncoderInvocation, "_encode_prompt", _fake_f2_klein_encode)
@@ -706,10 +693,6 @@ def test_all_text_encoder_invocations_output_metadata(monkeypatch) -> None:
     monkeypatch.setattr(
         "invokeai.app.invocations.text_encoder.qwen_image_2_1_text_encoder.sequence_length",
         lambda *args, **kwargs: 10,
-    )
-    monkeypatch.setattr(
-        "invokeai.app.invocations.text_encoder.qwen_image_2_1_text_encoder.peak_dequant_transient_bytes",
-        lambda *args, **kwargs: 0,
     )
     monkeypatch.setattr(
         "invokeai.app.invocations.text_encoder.qwen_image_2_1_text_encoder.working_memory_bytes",
@@ -793,7 +776,7 @@ def test_all_text_encoder_invocations_output_metadata(monkeypatch) -> None:
     )
 
     def _fake_z_all_encode(*args, **kwargs):
-        _record_stub_loras(z_node.qwen3_encoder.loras)
+        _record_stub_loras(z_node.qwen3_encoder.loras, args, kwargs)
         return torch.zeros(1, 128, 2560)
 
     monkeypatch.setattr(ZImageTextEncoderInvocation, "_encode_prompt", _fake_z_all_encode)
@@ -1073,7 +1056,7 @@ def test_krea2_end_to_end_chain(monkeypatch) -> None:
     )
 
     def _fake_krea2_encode(*args, **kwargs):
-        _record_stub_loras(text_encoder_node.qwen3_vl_encoder.loras)
+        _record_stub_loras(text_encoder_node.qwen3_vl_encoder.loras, args, kwargs)
         return (torch.randn(1, 16, _NUM_TEXT_LAYERS, 64), torch.ones(1, 16, dtype=torch.bool))
 
     monkeypatch.setattr(Krea2TextEncoderInvocation, "_encode", _fake_krea2_encode)
@@ -1138,7 +1121,7 @@ def test_z_image_end_to_end_chain(monkeypatch) -> None:
     )
 
     def _fake_z_encode(*args, **kwargs):
-        _record_stub_loras(text_encoder_node.qwen3_encoder.loras)
+        _record_stub_loras(text_encoder_node.qwen3_encoder.loras, args, kwargs)
         return torch.randn(1, 24, 2560)
 
     monkeypatch.setattr(ZImageTextEncoderInvocation, "_encode_prompt", _fake_z_encode)
@@ -1858,7 +1841,7 @@ def test_unwrap_metadata_value_stage2_core_model_labels() -> None:
 
 
 def test_qwen_image_encoder_lora_applied_and_deduplicated(monkeypatch) -> None:
-    """Item 3: Real _lora_iterator tracks applied encoder LoRAs into QwenImageDenoiseInvocation._build_metadata(),
+    """Item 3: The real encoder LoRA iterator tracks applied encoder LoRAs into QwenImageDenoiseInvocation._build_metadata(),
     deduplicates shared encoder+transformer LoRAs, and emits only qwen_image_-prefixed encoder/source keys."""
     from invokeai.app.invocations.qwen_image.qwen_image_denoise import QwenImageDenoiseInvocation
 
@@ -1900,7 +1883,7 @@ def test_qwen_image_encoder_lora_applied_and_deduplicated(monkeypatch) -> None:
 
     @contextmanager
     def _consume_patches(model, patches, *args, **kwargs):
-        # Exhaust the real _lora_iterator generator and notify on_patch_applied like LayerPatcher does.
+        # Exhaust the real LoRA iterator and notify on_patch_applied like LayerPatcher does.
         on_patch_applied = kwargs.get("on_patch_applied")
         for idx, _patch_spec in enumerate(patches):
             if on_patch_applied is not None:
@@ -1912,15 +1895,11 @@ def test_qwen_image_encoder_lora_applied_and_deduplicated(monkeypatch) -> None:
         object,
     )
     monkeypatch.setattr(
-        "invokeai.app.invocations.text_encoder.qwen_image_text_encoder.LayerPatcher.apply_smart_model_patches",
+        "invokeai.backend.text_encoder.LayerPatcher.apply_smart_model_patches",
         _consume_patches,
     )
     monkeypatch.setattr(
-        "invokeai.app.invocations.text_encoder.qwen_image_text_encoder.peak_dequant_transient_bytes",
-        lambda *args, **kwargs: 0,
-    )
-    monkeypatch.setattr(
-        "invokeai.app.invocations.text_encoder.qwen_image_text_encoder.requires_sidecar_patching",
+        "invokeai.backend.text_encoder.requires_sidecar_patching",
         lambda *args, **kwargs: False,
     )
     monkeypatch.setattr(
@@ -2083,10 +2062,6 @@ def test_standalone_encoder_vs_component_source_routing(monkeypatch) -> None:
     monkeypatch.setattr(
         "invokeai.app.invocations.text_encoder.minimax_h3_text_encoder.encode_prompt",
         lambda *a, **k: (torch.zeros(1, 4, 8), torch.zeros(1, 4, dtype=torch.long)),
-    )
-    monkeypatch.setattr(
-        "invokeai.app.invocations.text_encoder.minimax_h3_image_text_encoder.peak_dequant_transient_bytes",
-        lambda *a, **k: 0,
     )
     monkeypatch.setattr(
         "invokeai.app.invocations.text_encoder.minimax_h3_image_text_encoder.estimate_conditioner_working_memory",
@@ -2413,18 +2388,10 @@ def test_layout_and_caption_builders_to_denoise_metadata(monkeypatch) -> None:
     ctx = _mock_context()
     tok = _make_model_id(key="tok", model_type=ModelType.Main)
     monkeypatch.setattr(
-        "invokeai.app.invocations.text_encoder.flux3_text_encoder.peak_dequant_transient_bytes",
-        lambda *a, **k: 0,
-    )
-    monkeypatch.setattr(
         "invokeai.app.invocations.text_encoder.flux3_text_encoder.encode_flux3_prompt",
         lambda *a, **k: torch.zeros(1, 4, 8),
     )
     monkeypatch.setattr(MossImageTextEncoderInvocation, "_encode", lambda *a, **k: torch.zeros(1, 4, 8))
-    monkeypatch.setattr(
-        "invokeai.app.invocations.text_encoder.ideogram4_text_encoder.peak_dequant_transient_bytes",
-        lambda *a, **k: 0,
-    )
     monkeypatch.setattr(
         "invokeai.app.invocations.text_encoder.ideogram4_text_encoder.encode_qwen3vl_prompt",
         lambda *a, **k: torch.zeros(1, 4, 8),
@@ -2673,10 +2640,6 @@ def test_minimax_h3_image_and_gguf_vision_tower_metadata(monkeypatch) -> None:
 
     # 1. MiniMax-H3-Image direct Denoise->Decode
     monkeypatch.setattr(
-        "invokeai.app.invocations.text_encoder.minimax_h3_image_text_encoder.peak_dequant_transient_bytes",
-        lambda *a, **k: 0,
-    )
-    monkeypatch.setattr(
         "invokeai.app.invocations.text_encoder.minimax_h3_image_text_encoder.estimate_conditioner_working_memory",
         lambda *a, **k: 0,
     )
@@ -2754,10 +2717,6 @@ def test_minimax_h3_image_and_gguf_vision_tower_metadata(monkeypatch) -> None:
         "invokeai.app.invocations.text_encoder.qwen_image_2_1_text_encoder.sequence_length", lambda *a, **k: 4
     )
     monkeypatch.setattr(
-        "invokeai.app.invocations.text_encoder.qwen_image_2_1_text_encoder.peak_dequant_transient_bytes",
-        lambda *a, **k: 0,
-    )
-    monkeypatch.setattr(
         "invokeai.app.invocations.text_encoder.qwen_image_2_1_text_encoder.working_memory_bytes", lambda *a, **k: 0
     )
     monkeypatch.setattr(
@@ -2800,8 +2759,8 @@ def test_sd3_records_only_applied_clip_loras(monkeypatch) -> None:
     clip_g_lora = LoRAField(lora=_make_model_id(key="lora-clip-g", model_type=ModelType.LoRA), weight=0.4)
     t5_lora = LoRAField(lora=_make_model_id(key="lora-t5-unapplied", model_type=ModelType.LoRA), weight=0.9)
 
-    def _fake_sd3_clip_encode(_self, _ctx, clip, _prefix):
-        _record_stub_loras(clip.loras)
+    def _fake_sd3_clip_encode(_self, _ctx, clip, _prefix, applied_loras):
+        applied_loras.extend(clip.loras)
         return (torch.zeros(1, 77, 768), torch.zeros(1, 768))
 
     monkeypatch.setattr(Sd3TextEncoderInvocation, "_clip_encode", _fake_sd3_clip_encode)
@@ -2860,10 +2819,6 @@ def test_extract_encoder_model_rejects_main_and_routes_to_component_source(monke
 
     monkeypatch.setattr(
         "invokeai.app.invocations.text_encoder.qwen_image_2_1_text_encoder.sequence_length", lambda *a, **k: 4
-    )
-    monkeypatch.setattr(
-        "invokeai.app.invocations.text_encoder.qwen_image_2_1_text_encoder.peak_dequant_transient_bytes",
-        lambda *a, **k: 0,
     )
     monkeypatch.setattr(
         "invokeai.app.invocations.text_encoder.qwen_image_2_1_text_encoder.working_memory_bytes", lambda *a, **k: 0
@@ -3187,14 +3142,8 @@ def test_flux3_plain_upsampler_caption_preservation_matrix(
         "invokeai.app.invocations.text_encoder.flux3_text_encoder.encode_flux3_prompt",
         lambda prompt, tokenizer, text_encoder, device: torch.zeros(1, 4, 8),
     )
-    monkeypatch.setattr(
-        "invokeai.app.invocations.text_encoder.flux3_text_encoder.peak_dequant_transient_bytes",
-        lambda model, dtype: 0,
-    )
     ctx.models.load = MagicMock(
         return_value=MagicMock(
-            __enter__=MagicMock(return_value=fake_encoder_model),
-            __exit__=MagicMock(return_value=False),
             model=fake_encoder_model,
             compute_device=torch.device("cpu"),
             model_on_device=MagicMock(
