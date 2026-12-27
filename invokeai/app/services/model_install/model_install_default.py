@@ -77,7 +77,7 @@ from invokeai.app.services.model_records import DuplicateModelException, ModelRe
 from invokeai.app.services.model_records.missing_models import find_missing_models
 from invokeai.app.services.model_records.model_records_base import ModelRecordChanges
 from invokeai.app.services.orphaned_models.orphaned_models_service import CONVERSION_SCRATCH_DIRNAME
-from invokeai.app.services.shared.database.dialect import fold_case
+from invokeai.app.services.shared.database.queries.models import has_conflicting_model_name
 from invokeai.app.util.misc import uuid_string
 from invokeai.app.util.no_replace import FileSignature, file_signature, rename_noreplace
 from invokeai.app.util.path_safety import is_plain_filename
@@ -1226,15 +1226,15 @@ class ModelInstallService(ModelInstallServiceBase):
 
     def _assert_quantized_copy_name_available_locked(self, name: str, excluding: ModelInstallJob | None = None) -> None:
         """Reject a normalized name already held by a non-terminal quantized-copy job; caller holds _lock."""
-        normalized_name = fold_case(name.strip())
-        if any(
-            job is not excluding
+        names = (
+            job.config_in.name
+            for job in self._install_jobs
+            if job is not excluding
             and job.operation == "quantized_copy"
             and not job.in_terminal_state
             and job.config_in.name is not None
-            and fold_case(job.config_in.name.strip()) == normalized_name
-            for job in self._install_jobs
-        ):
+        )
+        if has_conflicting_model_name(names, name):
             raise DuplicateModelException(f"A quantized copy named {name!r} is already queued or running.")
 
     def _recover_abandoned_quantized_copy_staging(self) -> None:

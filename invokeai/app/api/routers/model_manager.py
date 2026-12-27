@@ -1044,10 +1044,12 @@ def install_model(
         examples=[{"name": "string", "description": "string"}],
     ),
     weight_storage_api: WeightStorageApi = None,
-    weight_storage_if_supported: bool = Query(
-        default=False,
-        description="Allow a known unsupported requested weight_storage choice to be skipped for this install.",
-    ),
+    weight_storage_if_supported: Annotated[
+        bool,
+        Query(
+            description="Allow a known unsupported requested weight_storage choice to be skipped for this install.",
+        ),
+    ] = False,
 ) -> ModelInstallJob:
     """Install a model using a string identifier.
 

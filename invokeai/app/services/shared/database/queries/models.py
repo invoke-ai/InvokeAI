@@ -52,7 +52,7 @@ _NAME_KEYS = {
 }
 
 
-def _has_conflicting_name(names: Iterable[str], name: str) -> bool:
+def has_conflicting_model_name(names: Iterable[str], name: str) -> bool:
     normalized_name = fold_case(name.strip())
     return any(fold_case(existing_name.strip()) == normalized_name for existing_name in names)
 
@@ -142,7 +142,7 @@ class ModelQueries(QueryModule):
     @read
     def has_conflicting_name(self, conn: Connection, name: str) -> bool:
         """Whether this trimmed, case-insensitive name is already registered, for submission preflight."""
-        return _has_conflicting_name(conn.execute(_NAMES).scalars(), name)
+        return has_conflicting_model_name(conn.execute(_NAMES).scalars(), name)
 
     @locking
     def has_conflicting_name_for_registration(self, conn: Connection, key: str, name: str) -> bool:
@@ -151,7 +151,7 @@ class ModelQueries(QueryModule):
         Copy registration is infrequent, so read and lock only the name column rather than approximating the shared
         Python normalization with a dialect-specific SQL comparison.
         """
-        return _has_conflicting_name(conn.execute(_LOCKED_NAMES_EXCEPT_KEY, {"key": key}).scalars(), name)
+        return has_conflicting_model_name(conn.execute(_LOCKED_NAMES_EXCEPT_KEY, {"key": key}).scalars(), name)
 
     @write
     def insert(self, conn: Connection, key: str, config: str) -> None:
