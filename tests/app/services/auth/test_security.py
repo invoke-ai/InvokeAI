@@ -50,7 +50,7 @@ def setup_test_user(mock_invoker: Invoker, email: str = "test@example.com", pass
     user_service = mock_invoker.services.users
     user_data = UserCreateRequest(
         email=email,
-        display_name="Test User",
+        username="Test User",
         password=password,
         is_admin=False,
     )
@@ -229,7 +229,7 @@ class TestInputValidation:
             assert response.status_code in [401, 422], f"Invalid email should be rejected: {invalid_email}"
 
     @pytest.mark.parametrize(
-        "display_name",
+        "username",
         [
             "<script>alert('xss')</script>",
             "'; alert('xss'); //",
@@ -239,12 +239,12 @@ class TestInputValidation:
             "user/../../../secret",
         ],
     )
-    def test_user_display_name_round_trips_as_literal_text(self, mock_invoker: Invoker, display_name: str):
+    def test_user_username_round_trips_as_literal_text(self, mock_invoker: Invoker, username: str):
         users = mock_invoker.services.users
         created = users.create(
-            UserCreateRequest(email="literal@example.com", display_name=display_name, password="TestPass123")
+            UserCreateRequest(email="literal@example.com", username=username, password="TestPass123")
         )
-        assert created.display_name == display_name
+        assert created.username == username
         stored = users.get(created.user_id)
         assert stored is not None
-        assert stored.display_name == display_name
+        assert stored.username == username

@@ -2,7 +2,7 @@
 
 `FlowMatchLCMScheduler` is imported under `try: ... except ImportError`, so `"lcm"` lands in each
 `*_SCHEDULER_MAP` only when the installed diffusers has it. The `*_SCHEDULER_NAME_VALUES` literals
-accept it unconditionally, and webv2 offers it unconditionally — so on a diffusers without it the
+accept it unconditionally, and the frontend offers it unconditionally — so on a diffusers without it the
 node validates the request, queues the graph, and raises `KeyError: 'lcm'` out of its
 `MAP[self.scheduler]` lookup partway through generation. The user sees a failed queue item, not a
 rejected setting.

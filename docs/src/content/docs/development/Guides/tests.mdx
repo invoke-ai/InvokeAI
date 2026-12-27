@@ -7,18 +7,18 @@ import { Tabs, TabItem } from '@astrojs/starlight/components';
 
 ## Frontend Tests
 
-The default frontend is `webv2`, with unit and Chromium suites. Run commands from the repository root:
+The frontend has unit and Chromium suites. Run commands from the repository root:
 
 <Tabs>
   <TabItem label="Make">
     ```bash
-    # Run the default frontend unit suite once.
+    # Run the frontend unit suite once.
     make frontend-test
     ```
   </TabItem>
   <TabItem label="pnpm">
     ```bash
-    cd invokeai/frontend/webv2
+    cd invokeai/frontend/web
     pnpm test
     pnpm test:browser
     # Complete milestone gates, including performance, project files, and accessibility.
@@ -27,9 +27,7 @@ The default frontend is `webv2`, with unit and Chromium suites. Run commands fro
   </TabItem>
 </Tabs>
 
-Install Chromium with `pnpm exec playwright install chromium` from `invokeai/frontend/webv2` if needed. Read `webv2/AGENTS.md` for test ownership and browser verification rules.
-
-The legacy frontend remains in `invokeai/frontend/webv1`. From that directory, run its separate suite with `pnpm test:no-watch` and its checks with `pnpm lint`.
+Install Chromium with `pnpm exec playwright install chromium` from `invokeai/frontend/web` if needed. Read `invokeai/frontend/web/AGENTS.md` for test ownership and browser verification rules.
 
 ## Backend Tests
 

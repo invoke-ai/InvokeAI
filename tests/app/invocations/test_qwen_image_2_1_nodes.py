@@ -44,6 +44,7 @@ from invokeai.app.invocations.qwen_image_2_1.qwen_image_2_1_lora_loader import (
 from invokeai.app.invocations.qwen_image_2_1.qwen_image_2_1_model_loader import QwenImage21ModelLoaderInvocation
 from invokeai.app.invocations.text_encoder.qwen_image_2_1_text_encoder import QwenImage21TextEncoderInvocation
 from invokeai.app.invocations.vae.qwen_image_2_1_image_to_latents import QwenImage21ImageToLatentsInvocation
+from invokeai.backend.model_manager.load.model_cache.torch_module_autocast import weight_streaming
 from invokeai.backend.model_manager.taxonomy import (
     BaseModelType,
     ModelFormat,
@@ -56,6 +57,7 @@ from invokeai.backend.stable_diffusion.diffusion.conditioning_data import (
     ConditioningFieldData,
     QwenImage21ConditioningInfo,
 )
+from invokeai.backend.util import devices
 
 DENOISE = "invokeai.app.invocations.qwen_image_2_1.qwen_image_2_1_denoise"
 # K and V of one prefix token in the released model: 32 blocks of 32 heads x 128, two bytes each in bf16.
@@ -716,13 +718,37 @@ def test_caches_larger_than_half_the_card_are_not_kept(monkeypatch: pytest.Monke
     assert not prefix_cache_fits(2 * 4 * 4200 * RELEASED_KV_BYTES, cuda)
 
 
-def test_integrated_cuda_prefix_cache_uses_host_headroom(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize(
+    ("platform", "cuda_gib", "host_gib", "pending_gib", "usable_gib"),
+    [("linux", 32, 22, 2, 20), ("win32", 32, 22, 2, 20), ("win32", 18, 22, 2, 18), ("linux", 32, 2, 2, 0)],
+    ids=["host-after-pins", "commit-after-pins", "cuda-pool", "exhausted"],
+)
+def test_integrated_cuda_prefix_cache_uses_host_headroom(
+    monkeypatch: pytest.MonkeyPatch, platform: str, cuda_gib: int, host_gib: int, pending_gib: int, usable_gib: int
+) -> None:
     monkeypatch.setattr(torch.version, "hip", None)
-    monkeypatch.setattr(f"{DENOISE}.device_is_integrated_cuda", lambda _device: True)
-    monkeypatch.setattr(f"{DENOISE}.TorchDevice.integrated_cuda_memory_free", lambda _device: 20 * 2**30)
-    cuda = torch.device("cuda")
-    assert prefix_cache_fits(10 * 2**30, cuda)
-    assert not prefix_cache_fits(11 * 2**30, cuda)
+    monkeypatch.setattr(torch.cuda, "get_device_properties", lambda _: SimpleNamespace(is_integrated=True))
+    monkeypatch.setattr(devices, "sys", SimpleNamespace(platform=platform, maxsize=devices.sys.maxsize))
+    monkeypatch.setattr(devices, "_host_memory_available", lambda: host_gib * GIB)
+    monkeypatch.setattr(devices, "_windows_commit_available", lambda: host_gib * GIB)
+    monkeypatch.setattr(devices.TorchDevice, "cuda_mem_get_info", lambda _: (cuda_gib * GIB, 32 * GIB))
+    registry = weight_streaming.PinnedStorageRegistry()
+    registry._host_reserved_bytes = pending_gib * GIB
+    monkeypatch.setattr(weight_streaming, "PINNED_STORAGES", registry)
+
+    # Registrations consume host or commit headroom only. Windows independently caps CUDA allocations.
+    cuda = torch.device("cuda:1")
+    assert prefix_cache_fits(usable_gib * GIB // 2, cuda)
+    assert not prefix_cache_fits(usable_gib * GIB // 2 + 1, cuda)
+
+
+@pytest.mark.parametrize("backend", ["cuda", "xpu"])
+def test_an_unknown_card_size_does_not_disable_prefix_caching(monkeypatch: pytest.MonkeyPatch, backend: str) -> None:
+    monkeypatch.setattr(devices, "xpu_device_is_integrated", lambda _: False)
+    monkeypatch.setattr(
+        getattr(torch, backend), "get_device_properties", lambda _: SimpleNamespace(is_integrated=False, total_memory=0)
+    )
+    assert prefix_cache_fits(16 * GIB, torch.device(backend, 1))
 
 
 @pytest.mark.parametrize(("integrated", "fits"), [(False, False), (True, True)], ids=["discrete", "integrated"])

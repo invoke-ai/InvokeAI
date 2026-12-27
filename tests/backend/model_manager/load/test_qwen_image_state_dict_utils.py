@@ -92,7 +92,7 @@ class TestBuildQwenImageTransformerConfig:
             "transformer_blocks.5.img_mod.1.weight": torch.empty(1),
         }
 
-        cfg = _build_qwen_image_transformer_config(sd, is_edit=False)
+        cfg = _build_qwen_image_transformer_config(sd, zero_cond_t=False)
 
         assert cfg["num_layers"] == 6  # max block index (5) + 1
         assert cfg["in_channels"] == 64
@@ -100,5 +100,5 @@ class TestBuildQwenImageTransformerConfig:
         assert cfg["joint_attention_dim"] == 3584
 
     def test_empty_state_dict_falls_back_to_defaults(self):
-        cfg = _build_qwen_image_transformer_config({}, is_edit=False)
+        cfg = _build_qwen_image_transformer_config({}, zero_cond_t=False)
         assert cfg["num_layers"] == 60

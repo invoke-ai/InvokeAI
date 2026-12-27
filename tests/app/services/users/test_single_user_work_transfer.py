@@ -48,12 +48,12 @@ def users(database: Database) -> UserService:
 
 
 def _account(users: UserService, email: str, *, is_admin: bool) -> str:
-    request = UserCreateRequest(email=email, display_name=email, password=PASSWORD, is_admin=is_admin)
+    request = UserCreateRequest(email=email, password=PASSWORD, is_admin=is_admin)
     return users.create(request, strict_password_checking=False).user_id
 
 
 def _create_admin(users: UserService, email: str = "admin@test.com") -> str:
-    request = UserCreateRequest(email=email, display_name=email, password=PASSWORD)
+    request = UserCreateRequest(email=email, password=PASSWORD)
     return users.create_admin(request, strict_password_checking=False).user_id
 
 

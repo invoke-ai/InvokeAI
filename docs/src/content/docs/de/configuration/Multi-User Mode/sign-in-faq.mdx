@@ -1,0 +1,80 @@
+---
+title: FAQ zur Anmeldung
+description: Warum eine lokale Invoke-Installation eine Anmeldung verlangt, was mit E-Mail-Adresse und Passwort geschieht und was auf Ihrem Computer bleibt.
+lastUpdated: 2026-12-16
+sidebar:
+  order: 2
+---
+
+import { CardGrid, LinkCard } from '@astrojs/starlight/components';
+
+Seit Invoke 7 öffnet sich eine neue oder aktualisierte Installation mit **Set up Invoke** und fragt nach einem Benutzernamen oder einer E-Mail-Adresse und einem Passwort. Diese Seite beantwortet die Fragen, die dieser Bildschirm aufwirft. Kurz gesagt: Es ist ein lokales Konto. Invoke speichert es in seiner eigenen Datenbank auf dem Computer, auf dem Invoke läuft, und sendet nichts davon irgendwohin.
+
+## Warum Invoke eine Anmeldung verlangt
+
+### Warum fragt eine lokale Installation nach E-Mail-Adresse und Passwort?
+
+Die Anmeldung ist standardmäßig eingeschaltet. So können sich mehrere Personen einen Invoke-Server teilen, jede mit eigenen Projekten, Boards und Workflows, und wer den Server über ein Netzwerk erreicht, kann ihn nicht übernehmen. Die erste Person, die Invoke öffnet, legt unter **Set up Invoke** das Administratorkonto an. Wenn Sie Invoke allein nutzen, sind das Sie, und dieses eine Konto ist alles, was Sie brauchen.
+
+### Habe ich eine veränderte oder schädliche Version heruntergeladen?
+
+Nicht wegen dieses Bildschirms: Jede Invoke-Version seit 7.0 zeigt ihn. Laden Sie Invoke nur so herunter, wie es die [Installationsanleitung](/start-here/installation/) beschreibt.
+
+### Wurde Invoke verkauft? Brauche ich ein Online-Konto oder ein Abo?
+
+Nein. Invoke ist Open Source unter der Apache-2.0-Lizenz, wird von seiner Community gepflegt und hat kein kostenpflichtiges Produkt. Es gibt kein Invoke-Online-Konto: Das Konto, das Sie anlegen, existiert nur in Ihrer Installation. Das Generieren mit Ihren installierten Modellen bleibt lokal und kostenlos. [Externe Modelle](/users-guide/models/external-models/introduction/) sind optional: Sie nutzen sie mit Ihrem eigenen API-Schlüssel, und der Anbieter rechnet direkt mit Ihnen ab.
+
+### Kann ich die Anmeldung ausschalten?
+
+Ja, mit `multiuser: false` in `invokeai.yaml`, aber dieser Einzelbenutzermodus ist veraltet und wird entfernt. Jeder, der den Server erreicht, hat dann volle Kontrolle darüber. Was Sie angemeldet erstellt haben, bleibt beim jeweiligen Konto, bis Sie es an den Einzelbenutzermodus zurückgeben. Folgen Sie dazu [Einzelbenutzermodus](/configuration/multi-user-mode/admin-guide/#single-user-mode) im Administratorleitfaden.
+
+## E-Mail-Adresse und Passwort
+
+### Warum fragt Invoke nach einer E-Mail-Adresse?
+
+Für künftige Anmeldefunktionen wie Passkeys, die Anmeldung mit Ihrem Google-Konto und das Wiederherstellen eines verlorenen Passworts. Vorerst ist sie nur ein zweiter Weg, sich anzumelden, Sie können das Feld also leer lassen. Wenn Sie später eine dieser Funktionen nutzen möchten, können Sie die Adresse unter **Account settings** hinzufügen oder ändern.
+
+### Muss ich meine echte E-Mail-Adresse eingeben?
+
+Nein. Die E-Mail-Adresse ist optional: Ein Benutzername und ein Passwort genügen, und Sie können sich mit beidem anmelden. Wenn Sie eine E-Mail-Adresse angeben, muss sie wie eine E-Mail-Adresse aussehen, aber Invoke prüft nie, ob es sie gibt, und sendet nie etwas an sie: `me@localhost` funktioniert. Sie können sie später unter **Account settings** ändern oder entfernen, solange das Konto einen Benutzernamen oder eine E-Mail-Adresse behält.
+
+### Bekomme ich Spam, wenn ich meine echte Adresse verwende?
+
+Nein. Die Adresse bleibt in der Datenbank von Invoke auf Ihrem Computer. Invoke hat keinen Mailserver und sendet die Adresse nirgendwohin.
+
+### Was, wenn ich die verwendete E-Mail-Adresse vergesse?
+
+Führen Sie `invoke-userlist` aus, um alle Konten mit Benutzername und E-Mail-Adresse aufzulisten. Führen Sie es wie die anderen Kontobefehle in der Invoke-Umgebung aus: Öffnen Sie im Launcher die Befehlszeile mit der Schaltfläche `>`. Ihre Projekte und Bilder bleiben, wo sie sind.
+
+### Was, wenn ich mein Passwort vergesse?
+
+Setzen Sie ein neues mit `invoke-usermod --user <your username or email> --password <new password>`, wie oben in der Invoke-Umgebung. Das funktioniert, ob Invoke läuft oder nicht. Ein so gesetztes Passwort braucht mindestens 8 Zeichen mit einem Großbuchstaben, einem Kleinbuchstaben und einer Ziffer. Ihre Projekte, Bilder und Modelle bleiben, wie sie sind.
+
+### Brauche ich ein starkes Passwort oder einen Passwortmanager?
+
+Nicht für eine Installation, die nur Ihr Computer erreicht, was der Standard ist: Ein gewöhnliches Passwort, das Sie sich merken, genügt. Invoke akzeptiert jedes Passwort und zeigt an, wie stark es ist. Verwenden Sie ein starkes, sobald andere Personen oder Geräte Ihren Invoke-Server erreichen. Administratoren können mit `strict_password_checking: true` starke Passwörter verlangen.
+
+### Wird mein Passwort auf meiner Festplatte gespeichert?
+
+Nur als bcrypt-Hash in der Datenbank von Invoke, nie das Passwort selbst. Ihr Browser behält eine Kopie nur, wenn Sie ihn das Passwort speichern lassen. Halten Sie Kopien der Datenbank trotzdem privat: Wer eine hat, kann sich als beliebiger Benutzer anmelden (siehe [Signaturschlüssel](/configuration/multi-user-mode/admin-guide/#signing-key)).
+
+### Muss ich mich jedes Mal anmelden?
+
+Sie bleiben 24 Stunden nach Ihrer letzten Änderung angemeldet, mit **Keep me signed in** länger; das Kontrollkästchen zeigt, wie lange. Vergeht mehr Zeit ohne eine Änderung, melden Sie sich erneut an. Lassen Sie Ihren Browser das Passwort speichern, geht das schnell.
+
+## Datenschutz und Netzwerkzugriff
+
+### Ist meine Invoke-Installation aus dem Internet erreichbar?
+
+Nein. Invoke läuft auf Ihrem Computer und nimmt standardmäßig nur Verbindungen von diesem Computer an (`host: 127.0.0.1`). Andere Geräte in Ihrem Netzwerk erreichen es nur, wenn Sie `host` in `invokeai.yaml` auf `0.0.0.0` oder die Netzwerkadresse des Computers setzen; mit der mitgelieferten Docker-Compose-Datei nur, wenn Sie `HOST_INVOKEAI_IP` setzen. Aus dem Internet ist es nur erreichbar, wenn Sie zusätzlich einen Port an Ihrem Router weiterleiten oder einen Tunnel betreiben. Die Anmeldeseite selbst liefert Ihr eigener Invoke-Server aus.
+
+### Werden meine Prompts oder Bilder erfasst?
+
+Nein. Invoke hat keine Telemetrie und keine Nutzungserfassung. Ihr Konto, Ihre Prompts und Bilder bleiben auf Ihrem Computer. Invoke kontaktiert andere Dienste nur für Modelle: um ein Modell herunterzuladen, das Sie installieren, um Dateien zu holen, die manche Modelle beim ersten Laden brauchen, und um mit einem externen Modell zu generieren, das den Prompt und seine Eingabebilder an den gewählten Anbieter sendet. Keine dieser Anfragen enthält Ihr Konto.
+
+## Mehr
+
+<CardGrid>
+  <LinkCard title="Leitfaden für den Mehrbenutzermodus" href="/configuration/multi-user-mode/user-guide/" description="Anmelden, Boards und Workflows teilen und die Warteschlange, für alle Benutzer." />
+  <LinkCard title="Administratorleitfaden für den Mehrbenutzermodus" href="/configuration/multi-user-mode/admin-guide/" description="Den ersten Administrator einrichten, Konten verwalten und einen gemeinsam genutzten Server sicher betreiben." />
+</CardGrid>

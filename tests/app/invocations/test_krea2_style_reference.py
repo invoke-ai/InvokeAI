@@ -107,7 +107,7 @@ def _patch_vae_encode(monkeypatch) -> dict:
         "invokeai.app.invocations.krea2.krea2_style_reference.QwenImageImageToLatentsInvocation.vae_encode",
         staticmethod(fake_vae_encode),
     )
-    monkeypatch.setattr("invokeai.app.invocations.krea2.krea2_style_reference.TorchDevice.empty_cache", lambda: None)
+    monkeypatch.setattr("invokeai.backend.util.devices.TorchDevice.empty_cache", lambda: None)
     return encoded
 
 

@@ -72,14 +72,12 @@ def client():
 def setup_test_user(
     mock_invoker: Invoker,
     email: str,
-    display_name: str,
+    username: str,
     password: str = "TestPass123",
     is_admin: bool = False,
 ) -> str:
     user_service = mock_invoker.services.users
-    user = user_service.create(
-        UserCreateRequest(email=email, display_name=display_name, password=password, is_admin=is_admin)
-    )
+    user = user_service.create(UserCreateRequest(email=email, username=username, password=password, is_admin=is_admin))
     return user.user_id
 
 

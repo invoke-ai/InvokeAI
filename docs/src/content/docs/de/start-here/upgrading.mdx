@@ -15,6 +15,19 @@ Ein älterer ROCm-Compose-Dienst mit einem eigenen `INVOKEAI_ROOT` hat Ihre Date
 
 InvokeAI erfordert jetzt standardmäßig eine Anmeldung, auch auf localhost. Wenn Sie bisher ohne Konto gearbeitet haben, schließen Sie Jobs in der Warteschlange ab und speichern Sie die Workbench-Projekte, Wildcards, privaten Prompt-Vorlagen und privaten Schriftarten, die Sie mit Ihrem neuen Konto verwenden möchten, **bevor Sie den Modus wechseln**. Legen Sie den ersten Administrator an, solange nur Sie den Server erreichen können: Bis er existiert, sieht jeder, der den Server erreicht, **Set up Invoke** und kann das Konto für sich beanspruchen. Mit `host: 0.0.0.0` in `invokeai.yaml` gilt das für alle in Ihrem Netzwerk, setzen Sie den Wert daher zuerst auf `127.0.0.1`. Die [Upgrade-Anleitung für Einzelbenutzer](/configuration/multi-user-mode/admin-guide/#upgrading-from-single-user-mode) behandelt Export, private Einrichtung und Import. Wenn Sie das Upgrade bereits durchgeführt haben, folgen Sie [diesen Schritten](/configuration/multi-user-mode/admin-guide/#if-you-have-already-upgraded), um Ihre bisherige Arbeit zu übernehmen.
 
+## Upgrade einer Mehrbenutzer-Installation
+
+Beim ersten Start mit dieser Version wird der Anzeigename jedes Kontos zu seinem Benutzernamen, dem Namen, mit dem es sich anmeldet. Ein Name, der ohne Beachtung der Groß- und Kleinschreibung doppelt vorkommt (das älteste Konto behält ihn) oder kein gültiger Benutzername ist, wird verworfen, und der Server schreibt pro Konto eine Warnung ins Log. Diese Konten melden sich mit ihrer E-Mail-Adresse an, bis ein Administrator auf der Seite **Users** einen Benutzernamen setzt. Die [Regeln für Benutzernamen](/configuration/multi-user-mode/admin-guide/#usernames) stehen im Administratorhandbuch.
+
+Für Skripte und API-Clients:
+
+- `display_name` heißt jetzt `username`; das alte Feld erhält `422`.
+- `user_display_name` in Warteschlange und Zwischendateien heißt jetzt `user_username`.
+- `email` kann `null` sein, da ein Konto einen Benutzernamen, eine E-Mail-Adresse oder beides braucht.
+- Die Anmeldung sendet `identifier`, einen Benutzernamen oder eine E-Mail-Adresse; ein Body mit `email` wird weiterhin akzeptiert.
+
+In der Befehlszeile nehmen `invoke-usermod` und `invoke-userdel` `--user`; `--email` wird weiterhin akzeptiert.
+
 ## Netzwerkzugriff mit Docker Compose
 
 Nachdem Sie die Compose-Dateien aktualisiert haben, können andere Geräte keine Verbindung mehr zu Invoke herstellen. Wie Sie Invoke wieder freigeben, lesen Sie unter [Den Container ausführen](/configuration/docker/#run-the-container).

@@ -436,7 +436,7 @@ def test_core_metadata_cfg_scale_schedule_and_hidiffusion_auto_ratios_parity() -
         MetadataToFloatInvocation,
     )
 
-    assert CORE_METADATA_VERSION == "1.4.0"
+    assert CORE_METADATA_VERSION == "1.5.0"
     assert "hidiffusion_auto_ratios" in get_args(CORE_LABELS_BOOL)
     assert "hidiffusion_auto_ratios" in CORE_BOOL_LABELS
 

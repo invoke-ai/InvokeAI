@@ -7,7 +7,7 @@ wrappers the loader has to cope with. See ``qwen3vl_gguf_fixture`` for what is a
 
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import MagicMock, call, create_autospec
+from unittest.mock import MagicMock, call
 
 import gguf
 import pytest
@@ -17,7 +17,6 @@ import transformers.configuration_utils
 import invokeai.backend.model_manager.load.model_loaders.krea2 as krea2_loaders
 from invokeai.backend.model_manager.configs.qwen3_encoder import Qwen3Encoder_GGUF_Config
 from invokeai.backend.model_manager.configs.qwen3_vl_encoder import Qwen3VLEncoder_GGUF_Config
-from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCache
 from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.torch_module_autocast import (
     apply_custom_layers_to_model,
 )
@@ -35,6 +34,7 @@ from tests.backend.model_manager.load.qwen3vl_gguf_fixture import (
     QUANT_TOLERANCE,
     load_tiny_gguf_encoder,
 )
+from tests.fixtures.loader_seams import admission_cache
 from tests.fixtures.tokenizer_admission import AdmissionCache, make_loader
 
 
@@ -147,7 +147,7 @@ def test_the_bundled_tokenizer_is_sized_from_its_assets(
 
     scans.clear()
     cache_info.reset_mock()
-    assert loader._get_load_size_estimates(config, model_path, SubModelType.Tokenizer) == (
+    assert loader._get_load_size_estimates(config, model_path, SubModelType.Tokenizer, include_host=integrated) == (
         3000,
         3000 + 130 * 2**20 if integrated else None,
     )
@@ -157,7 +157,7 @@ def test_the_bundled_tokenizer_is_sized_from_its_assets(
     scans.clear()
     cache_info.reset_mock()
     cache_info.return_value = SimpleNamespace(currsize=1)
-    assert loader._get_load_size_estimates(config, model_path, SubModelType.Tokenizer) == (
+    assert loader._get_load_size_estimates(config, model_path, SubModelType.Tokenizer, include_host=integrated) == (
         0,
         0 if integrated else None,
     )
@@ -199,7 +199,7 @@ def test_a_krea2_shaped_forward_produces_hidden_states(loaded_encoder) -> None:
 
 def test_the_embedding_materialization_is_reserved(monkeypatch, tmp_path) -> None:
     """Budget the live checkpoint, model-owned buffers, output and one slice of temporaries."""
-    ram_cache = create_autospec(ModelCache, instance=True)
+    ram_cache = admission_cache()
 
     encoder = load_tiny_gguf_encoder(monkeypatch, tmp_path, ram_cache=ram_cache)
 
