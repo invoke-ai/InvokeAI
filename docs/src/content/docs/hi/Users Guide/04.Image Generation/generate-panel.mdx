@@ -46,7 +46,7 @@ Models अपने इष्टतम size के आसपास सबसे 
 
 ## Render सेटिंग्स
 
-**Render** सेक्शन नियंत्रित करता है कि इमेज कैसे जनरेट होती है। हर slider पर model के सुझाए गए मान का एक निशान होता है। जिस फ़ील्ड को आपने बदला है, वह अपनी बाईं ओर reset बिंदु दिखाता है (देखें [सेक्शन के साथ काम करना](#working-with-sections)); आप किसी slider को रीसेट करने के लिए उस पर डबल-क्लिक भी कर सकते हैं।
+**Render** सेक्शन नियंत्रित करता है कि इमेज कैसे जनरेट होती है। हर slider पर model के सुझाए गए मान का एक निशान होता है। जिस फ़ील्ड को आपने बदला है, वह अपनी बाईं ओर reset बिंदु दिखाता है (देखें [सेक्शन के साथ काम करना](#working-with-sections)); आप किसी slider को रीसेट करने के लिए उस पर डबल-क्लिक भी कर सकते हैं। Slider को खींचते समय **Alt** दबाए रखें, ताकि वह अपने tick marks पर, जो slider पर pointer लाने से दिखते हैं, और सुझाए गए मान पर snap हो।
 
 ### स्टेप की संख्या
 
@@ -164,6 +164,8 @@ Crop dialog में, crop box या उसके handles को खींच�
 | **FLUX.2, Qwen Image Edit, Qwen-Image-2.1** | Model references को सीधे पढ़ता है और उनका उपयोग वैसे करता है जैसा आपका prompt निर्देश देता है, उदाहरण के लिए *put the jacket from the first image on the person in the second*। | कोई नहीं। |
 | **FLUX.3** | FLUX.2 की तरह, दस तक references के साथ। Prompt उन्हें हर row पर दिए tag से बुलाता है, जैसे `<ref_image_0>`; tag कॉपी करने के लिए उस पर क्लिक करें। Tag, row की स्थिति के अनुसार चलता है, उसके नाम के अनुसार नहीं। | कोई नहीं। |
 | **Krea-2** | **Style**: एक reference का look — palette, texture, rendering — इमेज में स्थानांतरित होता है जबकि prompt सामग्री तय करता रहता है। **Edit**: किसी edit LoRA के लिए तीन तक references, जैसे pose skeleton या depth map, सूची के क्रम में पढ़े जाते हैं। देखें [Krea-2 style reference](/users-guide/models/local-models/krea-2/#style-reference) और [edit LoRAs](/users-guide/models/local-models/krea-2/#edit-loras-and-reference-images)। | Style के लिए row पर **Style strength** (0–2; 0 reference को बंद करता है), इसकी सेटिंग्स में **Mode** (**Style** या **Edit**) के साथ; Edit reference में **Mode** row पर होता है। |
+
+जिन references में **Steps** range होती है, उनमें range को छोटा या बड़ा करने के लिए कोई सिरा खींचें, या उसे खिसकाने के लिए बीच का हिस्सा; प्रतिशत टाइप करने के लिए उस पर क्लिक करें।
 
 SD 1.5, SDXL, FLUX.1 और Anima के लिए reference इमेज को एक अतिरिक्त model (IP-Adapter या FLUX Redux model) चाहिए। ये Models पेज पर starter models के रूप में उपलब्ध हैं, और इंस्टॉल किया गया IP-Adapter अपने-आप चुन लिया जाता है।
 

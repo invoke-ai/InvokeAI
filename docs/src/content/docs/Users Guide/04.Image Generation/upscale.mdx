@@ -60,7 +60,7 @@ Switching modes keeps your Add detail settings, so switching back restores them.
 
 ## The Upscale panel
 
-<UpscalePanelSketch label="Sketch of the Upscale panel in Add detail mode beside the Preview: the Mode switch, the Source and treatment section with the source image, size preview, Upscaler, Scale, treatment presets, Creativity and Structure, and the collapsed Detail guidance, Generation and Advanced sections. Numbered callouts mark the controls described below.">
+<UpscalePanelSketch label="Sketch of the Upscale panel in Add detail mode beside the Preview: the Mode switch, the Source and treatment section with the source image, size preview, Upscaler, Scale, treatment presets, the Creativity and Structure pad beside its two fields, and the collapsed Detail guidance, Generation and Advanced sections. Numbered callouts mark the controls described below.">
   <Callout x={46.72} y={11.76} labelSide="right" label="Mode">**Add detail** or **Enlarge**. Enlarge hides everything below **Scale**.</Callout>
   <Callout x={46.72} y={29.23} labelSide="right" label="Source image">Pick an image from the gallery, drag one in, or upload one.</Callout>
   <Callout x={46.72} y={40.07} labelSide="right" label="Size preview">The input size, **Scale**, output size and output area. Enlarge adds the upscaler's **Native scale**. From 50 megapixels the output is marked **Large output**: it takes much longer and needs more VRAM.</Callout>
@@ -72,6 +72,7 @@ Switching modes keeps your Add detail settings, so switching back restores them.
     - **Treatment preset** sets Creativity and Structure together: **Conservative** (−5, 5), **Balanced** (0, 0), **Creative** (5, −2) or **Artistic** (8, −5).
     - **Creativity**, −10 to 10: higher values invent more detail and give the prompt more influence.
     - **Structure**, −10 to 10: higher values keep the source composition more strictly. Shown only when a Tile ControlNet is in use.
+    - The **pad** beside the two fields, shown along with Structure, sets both at once: right for more Creativity, up for more Structure. Its dots are the presets: point at one for its name, or click it to use it.
   </Callout>
   <Callout x={46.72} y={90.26} labelSide="right" label="More settings">
     Add detail only, collapsed until you open them.
@@ -97,7 +98,7 @@ Add detail works with **SD1.5**, **SDXL**, **FLUX.1**, **FLUX.2**, **Z-Image**, 
 | Z-Image | Optional | When CFG > 1 | Whole image |
 | Anima, Krea-2, Qwen Image, MOSS-Image | – | When CFG > 1 | Whole image |
 
-Where a family has no Tile ControlNet, **Structure** is hidden. Where it ignores the negative prompt, the prompt is hidden and not recorded.
+Where a family has no Tile ControlNet, **Structure** and the pad are hidden. Where it ignores the negative prompt, the prompt is hidden and not recorded.
 
 <Tabs>
   <TabItem label="SD1.5 / SDXL">

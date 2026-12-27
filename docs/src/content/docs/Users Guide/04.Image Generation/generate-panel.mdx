@@ -46,7 +46,7 @@ Models produce their best results near their optimal size. Much larger images ca
 
 ## Render settings
 
-The **Render** section controls how the image is generated. Each slider has a mark at the model's recommended value. A field you have changed shows the reset dot to its left (see [Working with sections](#working-with-sections)); you can also double-click a slider to reset it.
+The **Render** section controls how the image is generated. Each slider has a mark at the model's recommended value. A field you have changed shows the reset dot to its left (see [Working with sections](#working-with-sections)); you can also double-click a slider to reset it. Hold **Alt** while you drag a slider to snap to its tick marks, which show when you point at it, and to the recommended value.
 
 ### Steps
 
@@ -164,6 +164,8 @@ What a reference does, and what options it has, depends on the model family:
 | **FLUX.2, Qwen Image Edit, Qwen-Image-2.1** | The model reads the references directly and uses them as your prompt instructs, for example *put the jacket from the first image on the person in the second*. | None. |
 | **FLUX.3** | As FLUX.2, with up to ten references. The prompt names them by the tag on each row, such as `<ref_image_0>`; click the tag to copy it. The tag follows the row's position, not its name. | None. |
 | **Krea-2** | **Style**: one reference's look — palette, texture, rendering — is transferred into the image while the prompt keeps driving the content. **Edit**: up to three references for an edit LoRA, such as a pose skeleton or a depth map, read in list order. See [Krea-2 style reference](/users-guide/models/local-models/krea-2/#style-reference) and [edit LoRAs](/users-guide/models/local-models/krea-2/#edit-loras-and-reference-images). | **Style strength** (0–2; 0 turns the reference off) on the row for Style, with **Mode** (**Style** or **Edit**) in its settings; an Edit reference has **Mode** on the row. |
+
+For references with a **Steps** range, drag either end to resize it, or the middle to slide it; click a percentage to type it.
 
 Reference images require an extra model for SD 1.5, SDXL, FLUX.1 and Anima (an IP-Adapter or FLUX Redux model). These are available as starter models on the Models page, and an installed IP-Adapter is selected automatically.
 

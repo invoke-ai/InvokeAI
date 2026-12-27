@@ -60,7 +60,7 @@ Beim Wechsel des Modus bleiben Ihre Refine-Einstellungen erhalten, sodass sie be
 
 ## Das Panel Upscale
 
-<UpscalePanelSketch label="Skizze des Panels Upscale im Modus Refine neben Preview: der Schalter Mode, der Abschnitt Source and treatment mit Quellbild, Größenvorschau, Spandrel-Modell, Scale, Treatment-Presets, Creativity und Structure sowie die eingeklappten Abschnitte Detail guidance, Generation und Advanced. Nummerierte Markierungen kennzeichnen die unten beschriebenen Steuerelemente.">
+<UpscalePanelSketch label="Skizze des Panels Upscale im Modus Refine neben Preview: der Schalter Mode, der Abschnitt Source and treatment mit Quellbild, Größenvorschau, Spandrel-Modell, Scale, Treatment-Presets, dem Feld für Creativity und Structure neben den beiden Reglern sowie die eingeklappten Abschnitte Detail guidance, Generation und Advanced. Nummerierte Markierungen kennzeichnen die unten beschriebenen Steuerelemente.">
   <Callout x={46.72} y={11.76} labelSide="right" label="Mode">**Refine** oder **Model only**. Model only blendet alles unterhalb von **Scale** aus.</Callout>
   <Callout x={46.72} y={29.23} labelSide="right" label="Quellbild">Wählen Sie ein Bild aus der Galerie, ziehen Sie eines hinein oder laden Sie eines hoch.</Callout>
   <Callout x={46.72} y={40.07} labelSide="right" label="Größenvorschau">Eingabegröße, **Scale**, Ausgabegröße und Ausgabefläche. Model only zeigt zusätzlich die **Native scale** des Upscalers. Ab 50 Megapixeln wird die Ausgabe als **Large output** gekennzeichnet: Sie dauert deutlich länger und benötigt mehr VRAM.</Callout>
@@ -72,6 +72,7 @@ Beim Wechsel des Modus bleiben Ihre Refine-Einstellungen erhalten, sodass sie be
     - **Treatment preset** stellt Creativity und Structure gemeinsam ein: **Conservative** (−5, 5), **Balanced** (0, 0), **Creative** (5, −2) oder **Artistic** (8, −5).
     - **Creativity**, −10 bis 10: Höhere Werte erfinden mehr Details und geben dem Prompt mehr Einfluss.
     - **Structure**, −10 bis 10: Höhere Werte halten die Komposition der Quelle strenger ein. Wird nur angezeigt, wenn ein Tile-ControlNet verwendet wird.
+    - Das **quadratische Feld** neben den beiden Reglern, das zusammen mit Structure erscheint, stellt beide zugleich ein: nach rechts für mehr Creativity, nach oben für mehr Structure. Seine Punkte sind die Presets: Zeigen Sie auf einen, um seinen Namen zu sehen, oder klicken Sie ihn an, um ihn zu verwenden.
   </Callout>
   <Callout x={46.72} y={90.26} labelSide="right" label="Weitere Einstellungen">
     Nur Refine, eingeklappt, bis Sie sie öffnen.
@@ -95,7 +96,7 @@ Refine funktioniert mit Hauptmodellen der Familien **SD1.5**, **SDXL**, **FLUX.1
 | Z-Image | Optional | Bei CFG > 1 | Ganzes Bild |
 | Anima, Krea-2, Qwen Image, MOSS-Image | – | Bei CFG > 1 | Ganzes Bild |
 
-Wo eine Familie kein Tile-ControlNet hat, ist **Structure** ausgeblendet. Wo sie den Negative Prompt ignoriert, ist der Prompt ausgeblendet und wird nicht gespeichert.
+Wo eine Familie kein Tile-ControlNet hat, sind **Structure** und das quadratische Feld ausgeblendet. Wo sie den Negative Prompt ignoriert, ist der Prompt ausgeblendet und wird nicht gespeichert.
 
 <Tabs>
   <TabItem label="SD1.5 / SDXL">

@@ -46,7 +46,7 @@ Modelle liefern ihre besten Ergebnisse nahe ihrer optimalen Größe. Viel größ
 
 ## Render-Einstellungen
 
-Der Abschnitt **Render** steuert, wie das Bild generiert wird. Jeder Schieberegler hat eine Markierung beim empfohlenen Wert des Modells. Ein Feld, das Sie geändert haben, zeigt links daneben den Zurücksetzen-Punkt (siehe [Mit Abschnitten arbeiten](#working-with-sections)); Sie können einen Schieberegler auch per Doppelklick zurücksetzen.
+Der Abschnitt **Render** steuert, wie das Bild generiert wird. Jeder Schieberegler hat eine Markierung beim empfohlenen Wert des Modells. Ein Feld, das Sie geändert haben, zeigt links daneben den Zurücksetzen-Punkt (siehe [Mit Abschnitten arbeiten](#working-with-sections)); Sie können einen Schieberegler auch per Doppelklick zurücksetzen. Halten Sie beim Ziehen eines Schiebereglers **Alt** gedrückt, damit er an seinen Teilstrichen, die beim Zeigen auf den Regler erscheinen, und am empfohlenen Wert einrastet.
 
 ### Schritte
 
@@ -164,6 +164,8 @@ Was eine Referenz bewirkt und welche Optionen sie hat, hängt von der Modellfami
 | **FLUX.2, Qwen Image Edit, Qwen-Image-2.1** | Das Modell liest die Referenzen direkt und verwendet sie so, wie Ihr Prompt es anweist, zum Beispiel *put the jacket from the first image on the person in the second*. | Keine. |
 | **FLUX.3** | Wie FLUX.2, mit bis zu zehn Referenzen. Der Prompt benennt sie über das Tag in jeder Zeile, etwa `<ref_image_0>`; klicken Sie auf das Tag, um es zu kopieren. Das Tag richtet sich nach der Position der Zeile, nicht nach ihrem Namen. | Keine. |
 | **Krea-2** | **Style**: Der Look einer Referenz — Palette, Textur, Darstellung — wird in das Bild übertragen, während der Prompt weiterhin den Inhalt bestimmt. **Edit**: bis zu drei Referenzen für eine Edit-LoRA, etwa ein Pose-Skelett oder eine Tiefenkarte, in Listenreihenfolge gelesen. Siehe [Krea-2-Stilreferenz](/users-guide/models/local-models/krea-2/#style-reference) und [Edit-LoRAs](/users-guide/models/local-models/krea-2/#edit-loras-and-reference-images). | **Style strength** (0–2; 0 schaltet die Referenz aus) in der Zeile für Style, mit **Mode** (**Style** oder **Edit**) in ihren Einstellungen; eine Edit-Referenz hat **Mode** in der Zeile. |
+
+Bei Referenzen mit einem **Steps**-Bereich ziehen Sie an einem Ende, um ihn zu vergrößern oder zu verkleinern, oder in der Mitte, um ihn zu verschieben; klicken Sie auf einen Prozentwert, um ihn einzugeben.
 
 Referenzbilder erfordern bei SD 1.5, SDXL, FLUX.1 und Anima ein zusätzliches Modell (ein IP-Adapter- oder FLUX-Redux-Modell). Diese sind als Starter-Modelle auf der Seite Models verfügbar, und ein installierter IP-Adapter wird automatisch ausgewählt.
 
