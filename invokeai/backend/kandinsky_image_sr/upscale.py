@@ -10,9 +10,9 @@ transformer: the latent is the VAE's mode times its scaling factor, with no shif
 reference's autocast.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager, nullcontext
-from typing import Literal
+from typing import Any, Literal
 
 import numpy as np
 import torch
@@ -21,6 +21,9 @@ from diffusers.models.autoencoders.autoencoder_kl import AutoencoderKL
 from PIL import Image
 
 from invokeai.backend.kandinsky_image_sr.sampling import (
+    LATENT_CHANNELS,
+    LATENT_SCALE,
+    LATENT_SIZE,
     TILE_OVERLAP,
     TILE_SIZE,
     TileGrid,
@@ -113,6 +116,37 @@ def _input_tile(padded: torch.Tensor, grid: TileGrid, cell: tuple[int, int]) -> 
     if grid.upscale_factor != 1:
         tile = F.interpolate(tile, size=(grid.tile_size, grid.tile_size), mode="bicubic", align_corners=False)
     return tile.clamp(0.0, 1.0).contiguous()
+
+
+def raise_for_other_vae_scale(config: Mapping[str, Any]) -> None:
+    """Raise `ValueError` unless an `AutoencoderKL` with this config turns a tile into the transformer's latent and
+    back: `encode_tile` a `TILE_SIZE` tile into a `LATENT_SIZE` latent, `decode_tile` that latent into a `TILE_SIZE`
+    tile. Identification, the loader and the upscale node share it.
+
+    It is the shape part of what the node needs from its VAE, checked before the transformer loads: an
+    `AutoencoderKL`, three RGB channels in and out and the FLUX.1 latent space (16 channels, its scaling and shift
+    factors; both in `flux/util.py`), and this scale in both directions.
+
+    Both calls run on the meta device, which computes shapes and nothing else. The config's lists do not give the
+    scale: diffusers places the down- and upsamplers by the number of `block_out_channels`, not of blocks, so the two
+    sides can differ, and channels that do not chain only fail in these calls."""
+    device = torch.device("meta")
+    try:
+        with device, torch.no_grad():
+            # Another thread's model load can change torch's default dtype mid-build, which would leave mixed weights.
+            vae = AutoencoderKL.from_config(config).float()
+            latent = encode_tile(vae, torch.empty(1, 3, TILE_SIZE, TILE_SIZE), device)
+            decoded = decode_tile(vae, torch.empty(1, LATENT_CHANNELS, LATENT_SIZE, LATENT_SIZE), device)
+    except Exception as e:
+        raise ValueError(f"does not run on a {TILE_SIZE}px tile ({str(e) or type(e).__name__})") from e
+    latent_height, latent_width = latent.shape[-2:]
+    height, width = decoded.shape[-2:]
+    if (latent_height, latent_width, height, width) != (LATENT_SIZE, LATENT_SIZE, TILE_SIZE, TILE_SIZE):
+        raise ValueError(
+            f"encodes a {TILE_SIZE}px tile to a {latent_width}x{latent_height} latent and decodes a "
+            f"{LATENT_SIZE}x{LATENT_SIZE} latent to {width}x{height}px; Kandinsky ImageSR needs a VAE that "
+            f"downsamples by {LATENT_SCALE}x, to {LATENT_SIZE}x{LATENT_SIZE} and back to {TILE_SIZE}x{TILE_SIZE}px"
+        )
 
 
 def encode_tile(vae: AutoencoderKL, pixels: torch.Tensor, device: torch.device) -> torch.Tensor:

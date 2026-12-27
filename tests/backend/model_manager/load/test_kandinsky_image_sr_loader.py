@@ -458,6 +458,16 @@ LEGACY_QUERY = "decoder.mid_block.attentions.0.query.weight"
         (lambda folder: _rebuild_vae(folder, {"latent_channels": 4}), f"latent_channels 4, .*{NOT_FLUX_LATENTS}"),
         (_decode_to_one_channel, "in_channels 3 and out_channels 1, an RGB VAE has 3 and 3"),
         (lambda folder: _rebuild_vae(folder, {"in_channels": 1}), "in_channels 1 and out_channels 3, an RGB"),
+        # Four blocks each way, but diffusers downsamples in all of them when there is a fifth width: 16x.
+        (
+            lambda folder: _rebuild_vae(folder, {"block_out_channels": [32] * 5}),
+            "encodes a 1024px tile to a 64x64 latent and decodes a 128x128 latent to 2048x2048px",
+        ),
+        # The mid block takes the fifth width, which no down block produces.
+        (
+            lambda folder: _rebuild_vae(folder, {"block_out_channels": [32] * 4 + [64]}),
+            "does not run on a 1024px tile",
+        ),
     ],
     ids=[
         "extra tensor",
@@ -477,6 +487,8 @@ LEGACY_QUERY = "decoder.mid_block.attentions.0.query.weight"
         "latent channels",
         "one output channel",
         "one input channel",
+        "16x",
+        "widths that do not chain",
     ],
 )
 def test_a_vae_that_would_load_as_another_model_is_refused(tmp_path: Path, damage: Callable, message: str) -> None:
