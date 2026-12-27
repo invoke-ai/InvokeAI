@@ -1,0 +1,122 @@
+---
+title: Galerie-Referenz
+description: Details zur Galerie – das Board-Menü, Archivieren, Herunterladen und Löschen von Boards, das Medienmenü, die Galerie-Einstellungen und Tastenkürzel.
+lastUpdated: 2026-10-15
+sidebar:
+  order: 2
+---
+
+import { Image } from 'astro:assets';
+import boardMenu from '../assets/gallery-board-menu.png';
+import deleteBoard from '../assets/gallery-delete-board.png';
+import imageMenu from '../assets/gallery-image-menu.png';
+import gallerySettings from '../assets/gallery-settings.png';
+
+Diese Seite beschreibt die Menüs, Einstellungen und Tastenkürzel der Galerie im Detail. Eine Einführung in Boards, Suchen, Markieren mit Sternen, Hochladen sowie Verschieben und Löschen von Medien finden Sie unter [Medien organisieren](/users-guide/gallery/introduction/).
+
+## Boards verwalten
+
+### Das Board-Menü
+
+Fahren Sie mit der Maus über ein Board und klicken Sie auf seine Schaltfläche **⋮** oder klicken Sie mit der rechten Maustaste darauf, um sein Menü zu öffnen:
+
+<Image src={boardMenu} alt="Das Board-Menü mit Save new results here, Download board, Rename board, Archive board und Delete board." width={420} />
+
+* **Save new results here** – macht dieses Board zu dem Board, das neue Ergebnisse empfängt, gekennzeichnet in der Board-Liste mit demselben Symbol wie **Saving to**, unabhängig davon, welches Board Sie gerade ansehen; außerdem wird **Follow the selected board** deaktiviert. Auf diesem Board lautet der Eintrag **Stop saving new results here**, wodurch Ergebnisse wieder an die Inbox des Projekts gehen. Nicht verfügbar für die Inbox selbst, Datums-Boards, archivierte Boards oder Boards, die Sie nur ansehen dürfen. Siehe [Festlegen, wohin neue Medien gehen](/users-guide/gallery/introduction/#choosing-where-new-media-goes).
+* **Download Board** – lädt das Board herunter (siehe [unten](#downloading-a-board)).
+* **Rename board** – öffnet einen Dialog zum Ändern des Namens.
+* **Access** – bei einer Mehrbenutzer-Installation, wer sonst noch das Board öffnen kann: **Restricted**, **Everyone can view** oder **Everyone can contribute**. Nur der Eigentümer des Boards und Administratoren sehen diesen Eintrag. Siehe [Bild-Boards](/configuration/multi-user-mode/user-guide/#image-boards).
+* **Move to…** – verschiebt eines Ihrer eigenen Boards in die **Library**, in das geöffnete Projekt oder in eines Ihrer anderen Projekte, die das Menü unter **Projects** auflistet; ein Administrator kann die Boards einer anderen Person nicht verschieben. Ein Board behält beim Verschieben seinen allgemeinen Zugriff. Sie können Ihr Board auch auf eine andere Gruppe ziehen: die des geöffneten Projekts, die **Library** oder eines Ihrer Projekte unter **Other projects**. Wenn das neue Projekt des Boards ausgeblendet ist, weil **Other projects' boards** deaktiviert ist: Falls es das ausgewählte Board war, wählt die Galerie **Uncategorized** aus; falls neue Ergebnisse dorthin gingen, gehen sie wieder in die Inbox des Projekts.
+* **Archive Board** / **Unarchive Board** – siehe [unten](#archiving-a-board).
+* **Delete Board** – siehe [unten](#deleting-a-board).
+
+Bei einem Board, das jemand anderem gehört, beginnt das Menü damit, wem das Board gehört und was Sie dort tun können, und es bietet nur an, was Ihre Rolle erlaubt. Ein Betrachter kann das Board herunterladen; ein Mitwirkender kann es außerdem zum Ziel neuer Ergebnisse machen; ein Bearbeiter kann es außerdem umbenennen und archivieren. Nur der Eigentümer und Administratoren können es teilen oder löschen, und nur der Eigentümer kann es zwischen der Library und seinen Projekten verschieben.
+
+Die **Inbox** eines Projekts wird über ihr Projekt verwaltet: Ihr Menü bietet stattdessen **Export project (.invk)** und **Download Board** an, und wenn Sie das Projekt umbenennen, wird sie mit umbenannt. **Uncategorized** bietet nur **Save new results here** und **Download Board** an, und Datums-Boards haben kein Menü. Wenn das Board, an das neue Ergebnisse gehen, gelöscht oder archiviert wird, gehen sie zurück in die Inbox des Projekts. Dasselbe geschieht, wenn Sie ein Projekt öffnen, nachdem ein von ihm verwendetes Board anderswo gelöscht wurde – in einem anderen Tab oder zusammen mit einem im Launchpad gelöschten Projekt – oder nachdem Sie den Zugriff darauf verloren haben: Das Projekt wählt es dann nicht mehr aus, speichert keine neuen Ergebnisse mehr darin und sendet keine Ergebnisse aus der Warteschlange mehr dorthin.
+
+### Ein Board archivieren
+
+Durch Archivieren blenden Sie ein Board aus, das Sie nicht mehr verwenden, ohne etwas zu löschen. Wählen Sie **Archive Board** in seinem Menü, und das Board verschwindet aus der Liste. Um archivierte Boards wieder anzuzeigen, aktivieren Sie **Archived boards** im Menü **Filter & sort boards**; sie erscheinen in einer eigenen Gruppe **Archived**, in der **Unarchive Board** sie wieder in die Liste zurückholt.
+
+Archivierte Boards werden nicht in die [semantische Suche](/users-guide/gallery/introduction/#searching-by-content) einbezogen.
+
+### Ein Board herunterladen
+
+**Download Board** verpackt die Bilder des Boards, sowohl aus dem Tab Media als auch aus dem Tab Uploads, in eine `.zip`-Datei. Während das Archiv vorbereitet wird, erscheint ein Hinweis, und der Browser speichert die Datei, sobald sie fertig ist. Videos werden nicht einbezogen, und der Menüeintrag gibt an, wie viele ausgelassen werden, zum Beispiel **Download Board (1 video omitted)**. Um ein Video zu speichern, laden Sie es einzeln über sein Menü herunter.
+
+### Ein Board löschen
+
+Wählen Sie **Delete board** im Menü des Boards. Der Bestätigungsdialog gibt an, was das Board enthält, etwa **98 images and 1 video**, und dass beim Löschen des Boards dessen Inhalt erhalten bleibt: Seine Medien werden nach **Uncategorized** in der Library verschoben.
+
+<Image src={deleteBoard} alt="Der Dialog Delete board mit den enthaltenen Medien, dem Kontrollkästchen Also permanently delete its items und den Schaltflächen Cancel und Delete board." width={500} />
+
+* **Delete board** – entfernt das Board und verschiebt alles darauf nach **Uncategorized**. Dies ist der Standard.
+* **Also permanently delete its items** – aktivieren Sie dieses Kontrollkästchen, um die Bilder und Videos des Boards mit zu löschen; die Schaltfläche gibt dann an, wie viele, etwa **Delete board and 99 items**. Bei einem Board mit 50 oder mehr Elementen geben Sie zur Bestätigung außerdem den Namen des Boards ein; sobald die Prüfung ein Ergebnis geliefert hat, zählen dafür nur die Elemente, die tatsächlich gelöscht werden. Wenn Sie das Kontrollkästchen aktivieren, wird außerdem geprüft, was die Medien des Boards noch verwendet, und dies aufgelistet, wie beim [Löschen von Medien](/users-guide/gallery/introduction/#deleting-media).
+
+Ein gelöschtes Board kann nicht wiederhergestellt werden, und gelöschte Medien lassen sich nicht wiederherstellen. Während Medien gelöscht werden, weist ein Hinweis darauf hin; wenn der Vorgang abgeschlossen ist, gibt ein weiterer Hinweis an, was verschoben oder gelöscht wurde und wie viel gegebenenfalls nicht gelöscht werden konnte.
+
+Jobs in der Warteschlange oder laufende Jobs, die Ergebnisse an das gelöschte Board gesendet haben, senden sie stattdessen nach **Uncategorized**. Die Inbox eines Projekts kann nicht aus der Galerie gelöscht werden; löschen Sie stattdessen das Projekt, wobei Sie auch gefragt werden, was mit den anderen Boards des Projekts geschehen soll.
+
+Bei einer Mehrbenutzer-Installation können nur der Eigentümer eines Boards oder ein Administrator es löschen. Wenn ein Eigentümer ein geteiltes Board mit seinen Medien löscht, werden nur seine eigenen Medien gelöscht, und die Elemente anderer Personen werden nach Uncategorized verschoben; sobald die Prüfung, was die Medien verwendet, ein Ergebnis geliefert hat, nennt der Dialog nur die Elemente des Eigentümers, etwa **Also permanently delete your 2 items** und **Delete board and your 2 items**, und wenn keine der Medien ihm gehören, gibt er an, dass alles nach Uncategorized verschoben wird. Wenn ein Administrator löscht, wird alles entfernt. Wenn einige Dateien nicht entfernt werden können, bleiben diese Elemente in Uncategorized, und eine Warnung gibt an, wie viele es sind.
+
+## Das Medienmenü
+
+Klicken Sie mit der rechten Maustaste auf ein Element oder mehrere ausgewählte Elemente, um sein Menü zu öffnen.
+
+<Image src={imageMenu} alt="Das Kontextmenü für ein Bild: oben Schnellaktions-Symbole, dann Load workflow; unter Continue working Edit on Canvas, Upscale, Send to Video, Add to Canvas as… und New project from image; unter Use image as Use as reference image, Use as control und Use as prompt template; dann Reuse from image, Select for compare, Generate PBR maps, Find in Gallery, Move to board und Delete image." width={420} />
+
+Für ein Bild bietet das Menü:
+
+* **Quick actions** (die Symbole oben) – in einem neuen Tab öffnen, in die Zwischenablage kopieren, herunterladen, in der Vorschau öffnen und mit einem Stern markieren.
+* **Load workflow** – öffnet den Workflow, mit dem das Bild erstellt wurde. Nicht verfügbar für Bilder ohne Workflow.
+* **Continue working** – **Edit on Canvas** fügt das Bild dem Canvas des geöffneten Projekts als Bild-Layer hinzu und öffnet Canvas; **Upscale** sendet es an das Upscale-Panel oder skaliert es sofort hoch; **Send to Video** verwendet es als ersten Frame im Video-Panel; **Add to Canvas as…** fügt es als Layer der von Ihnen gewählten Art hinzu; **New project from image** beginnt ein neues Projekt, dessen Canvas das Bild enthält, in passender Größe.
+* **Use image as** – **Use as reference image**, **Use as control** und **Use as prompt template**. Das Untermenü **Reuse from image** stellt die Einstellungen wieder her, mit denen das Bild erstellt wurde: **Remix image**, **All settings**, **Use prompt**, **Use seed**, **Use size** und **Use CLIP skip**; siehe [Auf Standardwerte zurücksetzen](/users-guide/image-generation/generate-panel/#resetting-to-defaults). Einstellungen, die ein Bild nicht aufzeichnet, sind nicht verfügbar.
+* **Select for compare** – vergleicht das Bild mit dem ausgewählten; ein **Alt**-Klick (**Option**-Klick unter macOS) auf eine Miniaturansicht bewirkt dasselbe. Auf dem ausgewählten Bild selbst wartet der Eintrag auf das nächste Bild, das Sie auswählen, und lautet bis dahin **Cancel compare**.
+* **Generate PBR maps** – stellt Normal-, Roughness- und Displacement-Maps des Bildes in die Warteschlange. Sie werden in dem Board gespeichert, an das neue Ergebnisse gehen, oder in der Inbox des Projekts, wenn Sie diesem Board nichts hinzufügen dürfen (Uncategorized, wenn es keines von beiden gibt), und ein Hinweis meldet, wann sie fertig sind. Beim ersten Durchlauf werden die PBR-Modelle heruntergeladen.
+* **Find in Gallery** – wählt das Bild in seinem eigenen Board aus und scrollt das Raster zu ihm, wobei eine Suche oder ein Filter, die es ausblenden würden, aufgehoben werden.
+* **Move to board** und **Delete image**.
+
+Das Menü eines Videos enthält die entsprechenden Aktionen für Videos, darunter **Extend in Video**, **Use as reference video** und **Use as conditioning clip**. Wenn mehrere Elemente ausgewählt sind, bietet das Menü die Aktionen an, die für alle gelten, etwa **Star selection**, **Download selection**, **Move to board** und **Delete selection**; bei mehreren Bildern beginnt es außerdem mit **Add to Canvas as…** und **New project from images**. **Download selection** speichert die ausgewählten Bilder als `.zip`-Datei und jedes Video einzeln; eine Auswahl von mehr als 1.000 Bildern wird als mehrere `.zip`-Dateien mit jeweils bis zu 1.000 Bildern heruntergeladen, und ein Hinweis gibt an, wie viele es werden. Ihr Browser fragt möglicherweise, ob Sie mehrere Downloads von der Website zulassen möchten.
+
+Im Tab **Details** der Vorschau stellen **Use positive prompt** und **Use negative prompt** den jeweils aufgezeichneten Prompt in Generate wieder her und behalten den anderen Prompt-Text bei. **Use prompt** im Bildmenü stellt beide wieder her. Das Wiederherstellen aufgezeichneter Prompts entfernt die aktive Prompt-Vorlage, da ihr Text bereits in der Aufzeichnung enthalten ist.
+
+Jedes von InvokeAI generierte Bild speichert außerdem seine Generierungsmetadaten in der Datei, sodass Prompt und Einstellungen beim Herunterladen mitkommen.
+
+## Galerie-Einstellungen
+
+Die Zahnrad-Schaltfläche im Galerie-Header öffnet ihre Einstellungen:
+
+<Image src={gallerySettings} alt="Das Popover der Galerie-Einstellungen mit Image size, Thumbnails, Always show dimensions, Show in-progress section und Pagination." width={420} />
+
+* **Image size** – die Größe der Miniaturansichten.
+* **Thumbnails** – **Square** beschneidet Miniaturansichten quadratisch; **Aspect** zeigt die vollständige Form jedes Elements.
+* **Always show dimensions** – zeigt Breite und Höhe jedes Elements auf seiner Miniaturansicht an, nicht nur beim Darüberfahren mit der Maus.
+* **Show in-progress section** – zeigt noch laufende Generierungen oben im Raster an.
+* **Pagination** – **Infinite** Scrolling oder nummerierte **Pages**.
+
+**All Gallery settings…** ganz unten öffnet die vollständigen Einstellungen. Dazu gehören auch **Middle-click opens media in a new tab** (unter **Thumbnails**), standardmäßig deaktiviert, wodurch ein Mittelklick auf eine Bild- oder Videokachel diese in einem neuen Browser-Tab öffnet, sowie **Follow the selected board** (unter **Destination**), standardmäßig deaktiviert; aktivieren Sie es, um neue Ergebnisse an das Board zu senden, das die Galerie gerade anzeigt, statt an das unter **Saving to** genannte Board. Die vollständigen Einstellungen enthalten außerdem die Sortierreihenfolge sowie die Optionen für Sichtbarkeit und Sortierung von Boards aus dem Menü [Filter & sort boards](/users-guide/gallery/introduction/#finding-filtering-and-sorting-boards). Alle Galerie-Einstellungen werden mit dem Projekt gespeichert.
+
+## Tastenkürzel
+
+Diese funktionieren, während die Galerie den Fokus hat:
+
+| Tastenkürzel | Aktion |
+|---|---|
+| Pfeiltasten | Durch das Raster bewegen |
+| **Enter** / Doppelklick | Das Element in der Vorschau öffnen |
+| **Shift**-Klick / **Ctrl**-Klick | Einen Bereich auswählen / ein Element hinzufügen oder entfernen |
+| **Ctrl+A** | Alles auswählen, was auf der Seite geladen ist |
+| **.** (Punkt) | Die Auswahl mit einem Stern markieren oder die Markierung entfernen |
+| **Delete** / **Backspace** | Die Auswahl löschen |
+| **A** | Alle Einstellungen des ausgewählten Bildes abrufen |
+| **R** | Das ausgewählte Bild remixen: seine Einstellungen außer dem Seed abrufen |
+| **P** | Die Prompts des ausgewählten Bildes abrufen |
+| **S** | Den Seed des ausgewählten Bildes abrufen |
+| **D** | Die Größe des ausgewählten Bildes verwenden |
+| **W** | Den mit dem ausgewählten Bild gespeicherten Workflow laden |
+
+**A**, **R**, **P**, **S**, **D** und **W** funktionieren auch, während die Vorschau den Fokus hat.
+
+Für das Aufheben der Auswahl gibt es standardmäßig kein Tastenkürzel: Klicken Sie auf das **×** hinter dem Namen des Elements im Titel der Vorschau, oder weisen Sie **Clear gallery selection** unter [Tastenkürzel](/users-guide/workbench/hotkeys/) eine Taste zu.
+
+Verwenden Sie unter macOS **Cmd** anstelle von **Ctrl**. Alle Tastenkürzel finden Sie unter [Tastenkürzel](/users-guide/workbench/hotkeys/).

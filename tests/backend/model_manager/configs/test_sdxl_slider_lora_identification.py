@@ -14,7 +14,7 @@ single transformer block (index 0) per attention.
 kohya `sd-scripts` emits two block-naming conventions and both must be covered:
 diffusers names (`lora_unet_down_blocks_2_attentions_1_...`, `mid_block_attentions_0`)
 and Stability-AI names (`lora_unet_input_blocks_8_1_...`, `middle_block_1`,
-`output_blocks_0_1`). `convert_sdxl_keys_to_diffusers_format()` accepts both.
+`output_blocks_0_1`). The SDXL loader accepts both, and a file that holds both.
 
 The heuristic is deliberately anchored on the `lora_unet_` prefix: that is exactly the
 key set the SDXL loader can convert. Keys outside it (diffusers/PEFT `unet.…`) must NOT
@@ -30,6 +30,7 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
+import torch
 
 from invokeai.backend.model_manager.configs.identification_utils import NotAMatchError
 from invokeai.backend.model_manager.configs.lora import (
@@ -41,9 +42,7 @@ from invokeai.backend.model_manager.configs.lora import (
 )
 from invokeai.backend.model_manager.taxonomy import BaseModelType
 from invokeai.backend.patches.lora_conversions.sd_lora_constants import state_dict_looks_like_sdxl_unet_lora
-from invokeai.backend.patches.lora_conversions.sdxl_lora_conversion_utils import (
-    convert_sdxl_keys_to_diffusers_format,
-)
+from invokeai.backend.patches.lora_conversions.sdxl_lora_conversion_utils import lora_model_from_sdxl_state_dict
 
 _FLUX_FORMAT = "invokeai.backend.patches.lora_conversions.formats.flux_format_from_state_dict"
 
@@ -103,6 +102,18 @@ def _keys_for_blocks(blocks: tuple[tuple[str, int], ...]) -> dict[str | int, Non
                 sd[f"{base}.lora_up.weight"] = None
                 sd[f"{base}.alpha"] = None
     return sd
+
+
+def _with_tensors(state_dict: dict) -> dict[str, torch.Tensor]:
+    """Give a key-only fixture small real LoRA tensors, so the loader's conversion can build its layers."""
+    values = {
+        "lora_down.weight": torch.ones(1, 4),
+        "lora_up.weight": torch.ones(4, 1),
+        "lora_A.weight": torch.ones(1, 4),
+        "lora_B.weight": torch.ones(4, 1),
+        "alpha": torch.tensor(1.0),
+    }
+    return {key: next(v for suffix, v in values.items() if key.endswith(suffix)) for key in state_dict}
 
 
 def _dramatic_lighting_slider_keys() -> dict[str | int, None]:
@@ -168,17 +179,17 @@ class TestSdxlUnetLoraDetection:
         # otherwise identification succeeds and generation fails with an opaque ValueError.
         state_dict = state_dict_factory()
         assert state_dict_looks_like_sdxl_unet_lora(state_dict) is True
-        convert_sdxl_keys_to_diffusers_format(state_dict)  # must not raise
+        lora_model_from_sdxl_state_dict(_with_tensors(state_dict), name="slider")  # must not raise
 
     def test_diffusers_peft_format_not_matched(self):
         # `unet.….lora_A.weight` also returns None from lora_token_vector_length(), so it
-        # reaches this fallback. It must NOT match: convert_sdxl_keys_to_diffusers_format()
-        # rejects any prefix other than lora_unet_/lora_te1_/lora_te2_, so identifying it as
-        # SDXL would turn an inert Unknown model into a mid-generation crash.
+        # reaches this fallback. It must NOT match: the SDXL conversion rejects any prefix
+        # other than lora_unet_/lora_te1_/lora_te2_, so identifying it as SDXL would turn an
+        # inert Unknown model into a mid-generation crash.
         sd = _diffusers_peft_keys()
         assert state_dict_looks_like_sdxl_unet_lora(sd) is False
         with pytest.raises(ValueError, match="Unrecognized SDXL LoRA key prefix"):
-            convert_sdxl_keys_to_diffusers_format(sd)
+            lora_model_from_sdxl_state_dict(_with_tensors(sd), name="peft")
 
     def test_omi_source_keys_not_matched(self):
         # OMI SDXL LoRAs use `unet.input_blocks.…` and are handled by LoRA_OMI_SDXL_Config.
@@ -241,6 +252,14 @@ class TestSdxlSliderLoraLyCORISIdentification:
         config = LoRA_LyCORIS_SDXL_Config.from_model_on_disk(mod, {**_REQUIRED_FIELDS})
         assert config.base is BaseModelType.StableDiffusionXL
 
+    @patch(_FLUX_FORMAT, return_value=None)
+    @patch("invokeai.backend.model_manager.configs.lora.raise_if_not_file")
+    def test_a_file_naming_the_unet_in_both_conventions_is_sdxl(self, _rif, _flux):
+        # Merge tools concatenate two LoRAs' key sets, so one file can carry both namings.
+        mod = self._make_mock_mod(_sdxl_stability_slider_keys() | _sdxl_diffusers_slider_keys())
+        config = LoRA_LyCORIS_SDXL_Config.from_model_on_disk(mod, {**_REQUIRED_FIELDS})
+        assert config.base is BaseModelType.StableDiffusionXL
+
     @pytest.mark.parametrize("cls", [LoRA_LyCORIS_SD1_Config, LoRA_LyCORIS_SD2_Config])
     @patch(_FLUX_FORMAT, return_value=None)
     @patch("invokeai.backend.model_manager.configs.lora.raise_if_not_file")
@@ -271,7 +290,7 @@ class TestSdxlSliderLoraDiffusersFolderIdentification:
     @patch("invokeai.backend.model_manager.configs.lora.raise_if_not_dir")
     def test_diffusers_peft_slider_is_not_claimed_as_sdxl(self, _rid, _flux, tmp_path: Path):
         # Regression guard for the false positive: these keys must stay unidentified rather
-        # than install as SDXL and crash later in convert_sdxl_keys_to_diffusers_format().
+        # than install as SDXL and crash later in lora_model_from_sdxl_state_dict().
         mod = self._make_mock_mod(tmp_path, _diffusers_peft_keys())
         with pytest.raises(NotAMatchError, match="unrecognized token vector length"):
             LoRA_Diffusers_SDXL_Config.from_model_on_disk(mod, {**_REQUIRED_FIELDS, "path": str(tmp_path)})

@@ -32,6 +32,7 @@ from invokeai.backend.model_manager.load.load_default import (
 )
 from invokeai.backend.model_manager.load.model_loader_registry import ModelLoaderRegistry
 from invokeai.backend.model_manager.load.model_loaders.generic_diffusers import GenericDiffusersLoader
+from invokeai.backend.model_manager.load.model_util import TOKENIZER_RUNTIME_OVERHEAD_BYTES, TokenizerSizing
 from invokeai.backend.model_manager.load.quantized_embedding import materialize_quantized_embedding
 from invokeai.backend.model_manager.taxonomy import (
     AnyModel,
@@ -52,18 +53,23 @@ from invokeai.backend.quantization.fp8_scaled import (
     parse_quantization_metadata,
     read_safetensors_metadata,
     reject_quantized_side_channel,
+    safetensors_backend,
     split_qkv_sidechannel,
     strip_layer_path_prefix,
 )
-from invokeai.backend.quantization.gguf.loaders import gguf_sd_loader
+from invokeai.backend.quantization.gguf.ggml_tensor import GGMLTensor
+from invokeai.backend.quantization.gguf.loaders import gguf_sd_loader, unpack_ggml_tensor
+from invokeai.backend.quantization.gguf.row_ops import chunk_rows as chunk_ggml_rows
 from invokeai.backend.quantization.nvfp4 import (
     NVFP4Payload,
     split_nvfp4_rows,
 )
 from invokeai.backend.quantization.sdnq.detection import is_sdnq_folder
 from invokeai.backend.quantization.sdnq.loaders import raise_on_incomplete_sdnq_load, sdnq_sd_loader
+from invokeai.backend.quantization.sdnq.row_ops import chunk_rows as chunk_sdnq_rows
+from invokeai.backend.quantization.sdnq.sdnq_tensor import SDNQTensor
 from invokeai.backend.quantization.single_file_checkpoint import KeyConversion, SingleFileCheckpoint
-from invokeai.backend.qwen3.qwen3_tokenizer import load_bundled_qwen3_tokenizer
+from invokeai.backend.qwen3.qwen3_tokenizer import _TOKENIZER_DIR, load_bundled_qwen3_tokenizer
 from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.state_dict_loading import load_state_dict_ignoring_extras
 
@@ -169,6 +175,33 @@ def _pad_token_row(key: str, value: torch.Tensor) -> torch.Tensor:
     return value.reshape(1, -1)
 
 
+def _split_qkv_rows(key: str, value: torch.Tensor) -> tuple[torch.Tensor, ...]:
+    """The q, k and v thirds of a fused ``qkv`` weight or bias along its leading (output) dimension.
+
+    A packed weight is cut on its packed bytes whenever unpacking would make it larger (a quantized type, or
+    F16/BF16 computed in float32). Slicing the wrapper instead would dequantize the whole weight for every
+    slice and leave each part holding its own dense copy, three times what the cache counts. Each packed part
+    owns its storage. Anything else is unpacked once and split as views of one storage.
+    """
+    if value.shape[0] % 3 != 0:
+        raise ValueError(
+            f"Cannot split QKV tensor '{key}': first dimension ({value.shape[0]}) "
+            "is not divisible by 3. The model file may be corrupted or incompatible."
+        )
+    try:
+        if isinstance(value, SDNQTensor):
+            return chunk_sdnq_rows(value, 3)
+        if isinstance(value, GGMLTensor):
+            unpacked_bytes = value.tensor_shape.numel() * value.compute_dtype.itemsize
+            # A 1-D bias has no rows to cut: BF16 stores it as raw bytes, two entries per value.
+            if len(value.tensor_shape) > 1 and unpacked_bytes > value.quantized_data.nbytes:
+                return chunk_ggml_rows(value, 3)
+            value = unpack_ggml_tensor(value)
+    except ValueError as error:
+        raise ValueError(f"Cannot split QKV tensor '{key}': {error}") from error
+    return value.chunk(3, dim=0)
+
+
 def _convert_z_image_gguf_to_diffusers(sd: dict[str, Any]) -> dict[str, Any]:
     """Convert Z-Image GGUF state dict keys to diffusers format.
 
@@ -181,10 +214,14 @@ def _convert_z_image_gguf_to_diffusers(sd: dict[str, Any]) -> dict[str, Any]:
     - final_layer.* -> all_final_layer.2-1.*
     - norm_final.* -> skipped (diffusers uses non-learnable LayerNorm)
     - x_pad_token, cap_pad_token -> a plain [1, dim] tensor (see _pad_token_row)
+
+    Quantized fused weights stay packed through the split (see `_split_qkv_rows`). The fused weights in
+    ``sd`` are consumed: each is removed once split, so callers must use the returned dict.
     """
     new_sd: dict[str, Any] = {}
 
-    for key, value in sd.items():
+    for key in list(sd):
+        value = sd[key]
         if not isinstance(key, str):
             new_sd[key] = value
             continue
@@ -233,22 +270,11 @@ def _convert_z_image_gguf_to_diffusers(sd: dict[str, Any]) -> dict[str, Any]:
                 new_sd[key] = value
                 continue
 
-            # Split the fused QKV tensor into Q, K, V
-            tensor = value
-            if hasattr(tensor, "shape"):
-                if tensor.shape[0] % 3 != 0:
-                    raise ValueError(
-                        f"Cannot split QKV tensor '{key}': first dimension ({tensor.shape[0]}) "
-                        "is not divisible by 3. The model file may be corrupted or incompatible."
-                    )
-                dim = tensor.shape[0] // 3
-                q = tensor[:dim]
-                k = tensor[dim : 2 * dim]
-                v = tensor[2 * dim :]
-
-                new_sd[f"{prefix}.attention.to_q.{suffix}"] = q
-                new_sd[f"{prefix}.attention.to_k.{suffix}"] = k
-                new_sd[f"{prefix}.attention.to_v.{suffix}"] = v
+            # Split the fused QKV tensor into Q, K, V, and drop the fused weight from `sd` so only one
+            # layer's packed copy exists at a time.
+            for name, part in zip(("to_q", "to_k", "to_v"), _split_qkv_rows(key, value), strict=True):
+                new_sd[f"{prefix}.attention.{name}.{suffix}"] = part
+            del sd[key]
             continue
 
         # Handle attention key renaming
@@ -303,19 +329,7 @@ class ZImageDiffusersModel(GenericDiffusersLoader):
         repo_variant = config.repo_variant if isinstance(config, Diffusers_Config_Base) else None
         variant = repo_variant.value if repo_variant else None
 
-        try:
-            result: AnyModel = load_class.from_pretrained(
-                submodel_path,
-                torch_dtype=dtype,
-                variant=variant,
-            )
-        except OSError as e:
-            if variant and "no file named" in str(
-                e
-            ):  # try without the variant, just in case user's preferences changed
-                result = load_class.from_pretrained(submodel_path, torch_dtype=dtype)
-            else:
-                raise e
+        result = self._load_pretrained_variant(load_class, submodel_path, variant, torch_dtype=dtype)
 
         result = self._apply_fp8_layerwise_casting(result, config, submodel_type)
         return result
@@ -495,6 +509,7 @@ class ZImageDiffusersModel(GenericDiffusersLoader):
 class ZImageCheckpointModel(ModelLoader):
     """Class to load Z-Image transformer models from single-file checkpoints (safetensors, etc)."""
 
+    _safetensors_readers = {SubModelType.Transformer: "auto"}
     _fp8_checkpoint_submodels = frozenset({SubModelType.Transformer})
 
     def _load_model(
@@ -525,6 +540,7 @@ class ZImageCheckpointModel(ModelLoader):
                 "Model configuration type mismatch."
             )
         model_path = Path(config.path)
+        source_tensors_mapped = safetensors_backend(model_path) == "mmap"
 
         # Load the state dict from safetensors/checkpoint file
         sd = load_safetensors_checkpoint(model_path)
@@ -552,6 +568,7 @@ class ZImageCheckpointModel(ModelLoader):
             nvfp4=True,
             scaled_fp8=True,
             convert=_z_image_conversion(),
+            reserve=self._ram_cache.memory_manager.admit_construction,
         )
 
         # Create an empty model with the default Z-Image config
@@ -586,7 +603,8 @@ class ZImageCheckpointModel(ModelLoader):
             model,
             model_dtype,
             keep_fp8=keep_fp8,
-            reserve=self._ram_cache.make_room,
+            reserve=self._ram_cache.memory_manager.admit_construction,
+            source_tensors_mapped=source_tensors_mapped,
             load=lambda state_dict: load_state_dict_ignoring_extras(
                 model, state_dict, source="Z-Image transformer checkpoint", assign=True
             ),
@@ -959,8 +977,21 @@ class ZImageFunControlNetLoader(ModelLoader):
         return control
 
 
+class _Qwen3BundledTokenizerLoader(ModelLoader):
+    """Common tokenizer policy for encoder containers using the vendored vocabulary."""
+
+    def _tokenizer_sizing(
+        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType]
+    ) -> TokenizerSizing | None:
+        if submodel_type is SubModelType.Tokenizer:
+            if load_bundled_qwen3_tokenizer.cache_info().currsize:
+                return TokenizerSizing(None, 0)
+            return TokenizerSizing(_TOKENIZER_DIR, TOKENIZER_RUNTIME_OVERHEAD_BYTES)
+        return super()._tokenizer_sizing(config, model_path, submodel_type)
+
+
 @ModelLoaderRegistry.register(base=BaseModelType.Any, type=ModelType.Qwen3Encoder, format=ModelFormat.Checkpoint)
-class Qwen3EncoderCheckpointLoader(ModelLoader):
+class Qwen3EncoderCheckpointLoader(_Qwen3BundledTokenizerLoader):
     """Class to load single-file Qwen3 Encoder models for Z-Image (safetensors format).
 
     ComfyUI 'scaled fp8' Linear layers stay float8 with the file's own scale where the device can hold float8, and are
@@ -968,6 +999,7 @@ class Qwen3EncoderCheckpointLoader(ModelLoader):
     compute dtype. Embeddings are always folded; nvfp4 and int8 convrot layers stay packed.
     """
 
+    _safetensors_readers = {SubModelType.TextEncoder: "auto"}
     _fp8_checkpoint_submodels = frozenset({SubModelType.TextEncoder})
     _encoder_fp8_storage = True
 
@@ -1016,6 +1048,7 @@ class Qwen3EncoderCheckpointLoader(ModelLoader):
                 "Model configuration type mismatch."
             )
         model_path = Path(config.path)
+        source_tensors_mapped = safetensors_backend(model_path) == "mmap"
 
         device_keeps_fp8, model_dtype = self._storage_format(config, SubModelType.TextEncoder)
 
@@ -1041,6 +1074,7 @@ class Qwen3EncoderCheckpointLoader(ModelLoader):
             accept_int4=False,
             nvfp4=True,
             scaled_fp8=True,
+            reserve=self._ram_cache.memory_manager.admit_construction,
         )
 
         # Count the number of layers by looking at layer keys
@@ -1202,7 +1236,8 @@ class Qwen3EncoderCheckpointLoader(ModelLoader):
             model,
             model_dtype,
             keep_fp8=keep_fp8,
-            reserve=self._ram_cache.make_room,
+            reserve=self._ram_cache.memory_manager.admit_construction,
+            source_tensors_mapped=source_tensors_mapped,
             load=load,
             logger=logger,
             skip_patterns=_model_declared_skip_patterns(model),
@@ -1228,7 +1263,7 @@ class Qwen3EncoderCheckpointLoader(ModelLoader):
 
 
 @ModelLoaderRegistry.register(base=BaseModelType.Any, type=ModelType.Qwen3Encoder, format=ModelFormat.GGUFQuantized)
-class Qwen3EncoderGGUFLoader(ModelLoader):
+class Qwen3EncoderGGUFLoader(_Qwen3BundledTokenizerLoader):
     """Class to load GGUF-quantized Qwen3 Encoder models for Z-Image."""
 
     def _load_model(
@@ -1444,7 +1479,7 @@ class Qwen3EncoderGGUFLoader(ModelLoader):
 
 
 @ModelLoaderRegistry.register(base=BaseModelType.Any, type=ModelType.Qwen3Encoder, format=ModelFormat.SDNQQuantized)
-class Qwen3EncoderSDNQLoader(ModelLoader):
+class Qwen3EncoderSDNQLoader(_Qwen3BundledTokenizerLoader):
     """Class to load SDNQ-quantized Qwen3 Encoder models for Z-Image.
 
     SDNQ exports carry packed weights only, so the tokenizer comes from the copy vendored in

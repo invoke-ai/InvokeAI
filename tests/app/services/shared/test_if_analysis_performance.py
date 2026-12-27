@@ -266,6 +266,77 @@ def test_if_analysis_graph_traversal_work_is_bounded_and_invalidated_by_graph_ed
     )
 
 
+def test_connected_if_analysis_scales_with_graph_edges(monkeypatch: pytest.MonkeyPatch) -> None:
+    graph = _make_graph(128)
+    state = GraphExecutionState(graph=graph)
+    analysis = graph_if_dependencies._get_if_graph_analysis(state)
+    calls = 0
+    original_has_path = nx.has_path
+
+    def count_has_path(graph: Any, source: Any, target: Any) -> bool:
+        nonlocal calls
+        calls += 1
+        return original_has_path(graph, source, target)
+
+    monkeypatch.setattr(nx, "has_path", count_has_path)
+    connected = graph_if_dependencies._get_connected_if_ids(analysis)
+
+    assert connected == frozenset()
+    assert calls <= len(graph.nodes) + len(graph.edges)
+
+
+@pytest.mark.parametrize("if_count", [32, 64, 128])
+def test_detached_flat_fallback_does_not_compile_loop_component_owner_roots(if_count: int) -> None:
+    graph = Graph()
+    graph.add_node(AnyTypeTestInvocation(id="q", value="q"))
+    graph.add_node(AnyTypeTestInvocation(id="isolated_false", value="false"))
+    graph.add_node(IfInvocation(id="isolated", condition=True))
+    graph.add_edge(create_edge("q", "value", "isolated", "true_input"))
+    graph.add_edge(create_edge("isolated_false", "value", "isolated", "false_input"))
+    graph.add_node(CollectionConcatInvocation(id="loop_source", first=list(range(2))))
+    graph.add_node(IterateInvocation(id="iterate"))
+    graph.add_edge(create_edge("loop_source", "collection", "iterate", "collection"))
+    for index in range(if_count):
+        false_source = f"loop_false_{index}"
+        if_node = f"loop_if_{index}"
+        graph.add_node(AnyTypeTestInvocation(id=false_source, value=index))
+        graph.add_node(IfInvocation(id=if_node, condition=True))
+        graph.add_edge(create_edge("iterate", "item", if_node, "true_input"))
+        graph.add_edge(create_edge(false_source, "value", if_node, "false_input"))
+    graph.validate_self()
+
+    state = GraphExecutionState(graph=graph)
+    assert state._get_source_activation_dependencies("q") == (
+        ActivationDependency(owner_id="isolated", branch="true_input", frame=()),
+    )
+    assert state._get_source_activation_dependencies("loop_false_0", (0,)) == (
+        ActivationDependency(owner_id="loop_if_0", branch="false_input", frame=(0,)),
+    )
+    analysis = state._if_graph_analysis
+    assert analysis is not None
+    assert analysis.activation_owner_order == (("isolated", "true_input"), ("isolated", "false_input"))
+
+
+def test_independent_if_candidate_analysis_reuses_branch_ownership(monkeypatch: pytest.MonkeyPatch) -> None:
+    graph = _make_graph(128)
+    state = GraphExecutionState(graph=graph)
+    ancestor_calls = 0
+    original_get_ancestors = graph_if_dependencies._get_if_ancestors
+
+    def count_get_ancestors(analysis: Any, node_id: str) -> frozenset[str]:
+        nonlocal ancestor_calls
+        ancestor_calls += 1
+        return original_get_ancestors(analysis, node_id)
+
+    monkeypatch.setattr(graph_if_dependencies, "_get_if_ancestors", count_get_ancestors)
+
+    for index in range(128):
+        assert state._is_fresh_lazy_if_candidate(f"if_{index}") is True
+
+    graph_size = len(graph.nodes) + len(graph.edges)
+    assert ancestor_calls <= graph_size
+
+
 def test_nested_if_analysis_materializes_gate_frontiers_and_bounds_mask_payload() -> None:
     measurements = []
     for depth in (16, 32, 64, 128):

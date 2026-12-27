@@ -16,7 +16,7 @@ check_rocm_data_mount() {
     mounted=$(docker inspect --format "$check_mount" "$container")
     if [[ "$mounted" != "mounted" ]]; then
       printf 'Container %s has no verified data mount at its INVOKEAI_ROOT. Recreating it could delete your data.\n' "$container" >&2
-      printf '%s\n' 'Recover the data first: https://v7.invoke.ai/configuration/docker/#recover-data-before-replacing-a-container' >&2
+      printf '%s\n' 'Recover the data first: https://invoke.ai/configuration/docker/#recover-data-before-replacing-a-container' >&2
       return 1
     fi
   done

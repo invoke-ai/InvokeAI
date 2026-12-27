@@ -65,6 +65,7 @@ from invokeai.backend.anima.ip_adapter import (
     AnimaIPAdapter,
     AnimaIPAdapterExtension,
     combine_block_fns,
+    estimate_anima_ip_adapter_lora_host_bytes,
     load_anima_ip_adapter_lora,
 )
 from invokeai.backend.anima.regional_prompting import AnimaRegionalPromptingExtension
@@ -1206,7 +1207,10 @@ class AnimaDenoiseInvocation(BaseInvocation, WithMetadata):
         for config in ip_adapter_configs:
             path = context.models.get_absolute_path(config)
             bundled = context.models.load_local_model(
-                path, load_anima_ip_adapter_lora, part_of=(config.key, "bundled_lora")
+                path,
+                load_anima_ip_adapter_lora,
+                part_of=(config.key, "bundled_lora"),
+                estimate_host_bytes=estimate_anima_ip_adapter_lora_host_bytes,
             )
             if not isinstance(bundled.model, ModelPatchRaw):
                 raise TypeError(f"Expected the bundled LoRA of '{path.name}', got {type(bundled.model).__name__}.")

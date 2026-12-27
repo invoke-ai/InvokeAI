@@ -6,6 +6,7 @@ from invokeai.app.services.image_records.image_records_common import ImageCatego
 from invokeai.app.services.shared.database.database import Database
 from invokeai.app.services.shared.database.queries import Queries
 from invokeai.app.services.shared.database.queries.locks import DatabaseLock
+from invokeai.app.services.shared.database.types import timestamp_text
 from invokeai.app.services.shared.intermediate_delete import IntermediateDeleteGuard
 from invokeai.app.services.shared.pagination import OffsetPaginatedResults, SQLiteDirection
 from invokeai.app.services.video_records.video_records_base import VideoRecordStorageBase
@@ -126,7 +127,10 @@ class VideoRecordStorage(VideoRecordStorageBase):
         user_id: Optional[str] = None,
         video_subfolder: str = "",
         project_id: Optional[str] = None,
+        created_at: Optional[datetime] = None,
     ) -> datetime:
+        created_text = timestamp_text(created_at) if created_at is not None else None
+
         def insert(q: Queries) -> Optional[str]:
             q.videos.insert(
                 video_name=video_name,
@@ -145,6 +149,7 @@ class VideoRecordStorage(VideoRecordStorageBase):
                 user_id=user_id or "system",
                 video_subfolder=video_subfolder,
                 project_id=project_id,
+                created_at=created_text,
             )
             # Read back: a video of that name that exists already keeps its row, and its time is the one returned.
             return q.videos.created_at(video_name)

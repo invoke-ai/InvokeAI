@@ -23,7 +23,8 @@ from invokeai.app.services.shared.invocation_context import InvocationContext
 from invokeai.backend.flux2.latent_norm import bn_normalize
 from invokeai.backend.flux2.sampling_utils import pack_flux2
 from invokeai.backend.model_manager.load.load_base import LoadedModel
-from invokeai.backend.util.devices import TorchDevice
+from invokeai.backend.model_manager.load.model_cache.memory_manager import MemoryManager
+from invokeai.backend.model_manager.memory_capacity import execution_capacity_bytes
 from invokeai.backend.util.vae_working_memory import (
     estimate_vae_working_memory_flux2,
     flux2_vae_attention_materializes,
@@ -83,16 +84,14 @@ def reference_encode_tile_size(
     """The tile size a reference encode runs at, or None for an untiled encode.
 
     ``"if_attention_materializes"`` encodes untiled unless the mid-block attention would materialize its score
-    matrix (ROCm, MPS) or the untiled peak would not fit the device (see UNTILED_REF_ENCODE_MAX_VRAM_FRACTION).
+    matrix (ROCm, MPS) or the untiled peak exceeds the available device memory budget (see
+    UNTILED_REF_ENCODE_MAX_VRAM_FRACTION).
     """
     if tiling == "always" or flux2_vae_attention_materializes(image_tensor, vae, device):
         return REF_ENCODE_TILE_SIZE
-    if device.type == "cuda":
-        total_memory = torch.cuda.get_device_properties(device).total_memory
-    elif device.type == "xpu":
-        total_memory = int(torch.xpu.get_device_properties(device).total_memory)
-    else:
-        return None  # CPU encodes in system RAM.
+    total_memory = execution_capacity_bytes(device, purpose="reference_encode")
+    if total_memory is None:
+        return None
     untiled_estimate = estimate_vae_working_memory_flux2(
         operation="encode", image_tensor=image_tensor, vae=vae, tile_size=None, device=device
     )
@@ -163,7 +162,7 @@ def encode_reference_image(
         finally:
             vae.use_tiling, vae.tile_sample_min_size, vae.tile_latent_min_size = prev_tiling
 
-        TorchDevice.empty_cache()
+        MemoryManager.reclaim_unused_memory(collect_cycles=False)
 
     return latents
 

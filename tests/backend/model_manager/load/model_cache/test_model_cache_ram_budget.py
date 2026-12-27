@@ -10,17 +10,19 @@ import logging
 import threading
 import time
 import weakref
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, call, patch
 
 import pytest
 import torch
 
 from invokeai.backend.model_manager.load.load_base import LoadedModelWithoutConfig
+from invokeai.backend.model_manager.load.model_cache import memory_manager
 from invokeai.backend.model_manager.load.model_cache import model_cache as model_cache_module
 from invokeai.backend.model_manager.load.model_cache.cache_stats import CacheStats
 from invokeai.backend.model_manager.load.model_cache.cached_model.cached_model_with_partial_load import (
     CachedModelWithPartialLoad,
 )
+from invokeai.backend.model_manager.load.model_cache.memory_policy import calc_global_ram_budget
 from invokeai.backend.model_manager.load.model_cache.model_cache import (
     GB,
     MIN_RAM_CACHE_BYTES,
@@ -31,6 +33,7 @@ from invokeai.backend.model_manager.load.model_cache.model_cache import (
 from invokeai.backend.model_manager.load.model_cache.ram_budget import RamBudget
 from invokeai.backend.model_manager.load.model_cache.shared_cpu_weights import SharedCpuWeightsStore
 from invokeai.backend.util.calc_tensor_size import calc_tensor_size
+from invokeai.backend.util.devices import EmptyCacheOutcome, TorchDevice
 from tests.backend.model_manager.load.model_cache.cached_model.utils import DummyModule
 
 # Persistent state-dict bytes of one DummyModule (what the shared store accounts for a shared model).
@@ -105,6 +108,36 @@ def test_shared_model_counts_once_in_global_budget(mock_logger):
         cache_b.shutdown()
 
 
+@pytest.mark.parametrize("partial", [False, True])
+def test_admission_reports_deduplicated_peer_bytes_and_local_events(mock_logger, monkeypatch, partial):
+    monkeypatch.setattr(memory_manager, "device_has_dedicated_vram", lambda _: partial)
+    store = SharedCpuWeightsStore()
+    budget = RamBudget(max_bytes=3 * S, shared_store=store)
+    owner = _make_cache(store, budget, mock_logger, partial=partial)
+    peer = _make_cache(store, budget, mock_logger, partial=partial)
+    try:
+        owner.put("shared", DummyModule(), prefetch=True)
+        peer.put("shared", DummyModule(), prefetch=True)
+        peer.put("other", DummyModule(), prefetch=True)
+        owner.stats = CacheStats()
+        peer.stats = CacheStats()
+        local, remote = [], []
+        owner.on_cache_models_cleared(lambda **event: local.append((event["models_cleared"], event["bytes_freed"])))
+        peer.on_cache_models_cleared(lambda **event: remote.append((event["models_cleared"], event["bytes_freed"])))
+
+        result = owner.make_room(2 * S)
+
+        assert (result.models_cleared, result.bytes_freed) == (2, S)
+        assert budget.total_in_use() == S
+        assert set(peer._cached_models) == {"other"}
+        assert local == [(1, 0)]
+        assert remote == [(1, S)]
+        assert owner.stats.cleared == peer.stats.cleared == 1
+    finally:
+        owner.shutdown()
+        peer.shutdown()
+
+
 def test_matching_put_releases_pin_if_injection_fails_after_peer_eviction(mock_logger, monkeypatch):
     store = SharedCpuWeightsStore()
     budget = RamBudget(max_bytes=8 * 8 * 4, shared_store=store)
@@ -166,7 +199,7 @@ def test_nonmatching_admission_reserves_full_size(mock_logger, case):
 
 def test_partial_loading_matching_admission_keeps_peer(mock_logger, monkeypatch):
     # Exercise the partial wrapper without selecting an accelerator.
-    monkeypatch.setattr(model_cache_module, "device_has_dedicated_vram", lambda _: True)
+    monkeypatch.setattr(memory_manager, "device_has_dedicated_vram", lambda _: True)
     store = SharedCpuWeightsStore()
     budget = RamBudget(max_bytes=356, shared_store=store)
     source = _make_cache(store, budget, mock_logger, partial=True)
@@ -301,6 +334,35 @@ def test_budget_reconcile_eviction_notifies_observers_and_updates_stats(mock_log
     assert kwargs["models_cleared"] == 1
     assert kwargs["bytes_requested"] == 0
     assert kwargs["bytes_freed"] > 0
+
+
+def test_budget_reconcile_dropped_wrapper_is_reclaimable_at_the_trim(mock_logger, monkeypatch):
+    """The shared-budget reconcile must actually free what it dropped: the last dropped entry's
+    wrapper outliving the drop loop (a loop local) keeps its pages mapped past the reconcile's
+    gc.collect()/empty_cache(), so the trim samples bytes the driver still holds. Release the
+    wrapper before collection so reclaimability holds at the trim. One idle model and a reconcile
+    its eviction satisfies: the wrapper must be reclaimable when the trim runs."""
+    store = SharedCpuWeightsStore()
+    budget = RamBudget(max_bytes=int(S * 1.4), shared_store=store)
+    cache = _make_cache(store, budget, mock_logger)
+    try:
+        cache.put("m", DummyModule())
+        _use_and_release(cache, "m")
+        model_ref = weakref.ref(cache._cached_models["m"].cached_model)
+        reclaimed_at_trim: list[bool] = []
+
+        def observe_trim() -> EmptyCacheOutcome:
+            reclaimed_at_trim.append(model_ref() is None)
+            return EmptyCacheOutcome.RAN
+
+        monkeypatch.setattr(TorchDevice, "empty_cache", classmethod(lambda _cls, **_kw: observe_trim()))
+        budget.add_non_shared(S, cache=cache)
+        cache.request_budget_reconcile()
+        assert _wait_until(lambda: bool(reclaimed_at_trim)), "the reconcile never reached its trim after dropping"
+        assert "m" not in cache._cached_models
+        assert all(reclaimed_at_trim), "the last dropped wrapper outlived the reconcile's collection/trim"
+    finally:
+        cache.shutdown()
 
 
 def test_shutdown_retains_locked_records_with_their_accounting(mock_logger):
@@ -1361,7 +1423,7 @@ def test_post_shutdown_admission_gets_no_first_use_grace(mock_logger):
 
 
 @pytest.mark.filterwarnings("ignore::pytest.PytestUnhandledThreadExceptionWarning")
-def test_worker_death_after_shutdown_recovers_its_stranded_holds(mock_logger):
+def test_worker_death_after_shutdown_recovers_its_stranded_holds(mock_logger, monkeypatch):
     """A worker that dies *after* shutdown()'s liveness check must run the recovery itself.
 
     shutdown() retains a record whose wrapper is still inside its get()->lock() window, counting on
@@ -1379,12 +1441,25 @@ def test_worker_death_after_shutdown_recovers_its_stranded_holds(mock_logger):
     record = loaded_model._cache_record
     assert record.first_use_holds == 1
 
+    # The last record's holder is gone and its release was lost with the worker.
+    cache.put("last", DummyModule())
+    cache.register_first_use_hold(cache.get("last"))
+    last = weakref.ref(cache.get("last").cached_model)
+    reclaimed_at_trim = []
+
+    def observe_trim() -> EmptyCacheOutcome:
+        reclaimed_at_trim.append(last() is None)
+        return EmptyCacheOutcome.RAN
+
+    monkeypatch.setattr(TorchDevice, "empty_cache", observe_trim)
+
     # shutdown() sees a live worker, so it retains the held record for its holder.
     cache.shutdown()
     assert cache._cached_models.get("m") is record
     assert store.refcount("m") == 1
 
     _kill_worker_abnormally(cache, record)
+    assert reclaimed_at_trim == [True]
 
     assert record.first_use_holds == 0, "the dying worker left its stranded hold standing"
     assert "m" not in cache._cached_models, "a record nothing can ever release stayed resident"
@@ -2201,9 +2276,13 @@ def test_dropped_cache_releases_shared_weights_on_collection(mock_logger):
     assert store.refcount("m") == 1
     assert budget.total_in_use() == S
 
+    # Holding the per-device policy must not strand the cache or its weights.
+    memory = cache.memory_manager
     cache_ref = weakref.ref(cache)
     del cache
     assert _collect_until(lambda: cache_ref() is None)
+    with pytest.raises(ReferenceError):
+        memory._get_ram_in_use()
     assert store.refcount("m") == 0
     assert store.total_bytes_in_use() == 0
     assert budget.total_in_use() == 0
@@ -2510,7 +2589,7 @@ def test_get_vram_in_use_queries_this_caches_execution_device(mock_logger):
             logger=mock_logger,
         )
         try:
-            assert cache._get_vram_in_use() == 42
+            assert cache.memory_manager._get_vram_in_use() == 42
             mock_alloc.assert_called_with(torch.device("cuda:1"))
         finally:
             cache.shutdown()
@@ -2532,8 +2611,8 @@ def test_max_vram_cache_reserves_per_operation_working_memory(mock_logger):
         logger=mock_logger,
     )
     try:
-        with patch.object(cache, "_get_vram_in_use", return_value=2 * GB):
-            assert cache._get_vram_available(working_mem_bytes=5 * GB) == 9 * GB
+        with patch.object(cache.memory_manager, "_get_vram_in_use", return_value=2 * GB):
+            assert cache.memory_manager._get_vram_available(working_mem_bytes=5 * GB) == 9 * GB
     finally:
         cache.shutdown()
 
@@ -2561,7 +2640,10 @@ def test_cuda_cache_init_queries_total_vram_without_mem_get_info(mock_logger):
 
     mc = "invokeai.backend.model_manager.load.model_cache.model_cache"
     with (
-        patch(f"{mc}.torch.cuda.get_device_properties", return_value=MagicMock(total_memory=48 * GB)) as mock_props,
+        patch(
+            f"{mc}.torch.cuda.get_device_properties",
+            return_value=MagicMock(total_memory=48 * GB, is_integrated=False),
+        ) as mock_props,
         patch(f"{mc}.torch.cuda.mem_get_info", return_value=(10 * GB, 48 * GB)) as mock_mem_get_info,
     ):
         cache = ModelCache(
@@ -2573,7 +2655,7 @@ def test_cuda_cache_init_queries_total_vram_without_mem_get_info(mock_logger):
             logger=mock_logger,
         )
         try:
-            mock_props.assert_called_once_with(torch.device("cuda:1"))
+            assert mock_props.call_args_list == [call(1), call(torch.device("cuda:1"))]
             mock_mem_get_info.assert_not_called()
         finally:
             cache.shutdown()
@@ -2584,7 +2666,7 @@ def _mock_total_ram(total_bytes: int):
     vm = MagicMock()
     vm.total = total_bytes
     return patch(
-        "invokeai.backend.model_manager.load.model_cache.model_cache.psutil.virtual_memory",
+        "invokeai.backend.model_manager.load.model_cache.memory_manager.psutil.virtual_memory",
         return_value=vm,
     )
 
@@ -2616,6 +2698,28 @@ def test_headroom_clamps_summed_multi_gpu_budget():
     clamped = min(summed, headroom)
     assert clamped == headroom < summed
     assert clamped == 46 * GB
+
+
+def test_integrated_only_global_budget_does_not_sum_shared_pools():
+    caches = [
+        MagicMock(execution_device="cuda:0", local_ram_cache_size_bytes=7 * GB),
+        MagicMock(execution_device="cuda:1", local_ram_cache_size_bytes=7 * GB),
+    ]
+    with patch(
+        "invokeai.backend.model_manager.load.model_cache.memory_policy.device_is_integrated_cuda", return_value=True
+    ):
+        assert calc_global_ram_budget(caches, None, 46 * GB).max_bytes == 7 * GB
+
+
+def test_global_budget_keeps_explicit_cap_and_mixed_devices_conservative():
+    integrated = MagicMock(execution_device="cuda:0", local_ram_cache_size_bytes=7 * GB)
+    dedicated = MagicMock(execution_device="cuda:1", local_ram_cache_size_bytes=20 * GB)
+    with patch(
+        "invokeai.backend.model_manager.load.model_cache.memory_policy.device_is_integrated_cuda",
+        side_effect=lambda device: device == "cuda:0",
+    ):
+        assert calc_global_ram_budget([integrated, dedicated], None, 10 * GB).max_bytes == 10 * GB
+        assert calc_global_ram_budget([integrated, dedicated], 5.0, 10 * GB).max_bytes == 5 * GB
 
 
 def test_cache_stats_reflect_shared_global_budget(mock_logger):
@@ -2713,6 +2817,34 @@ def test_peer_eviction_syncs_the_evicted_caches_stats(mock_logger):
     finally:
         cache_a.shutdown()
         cache_b.shutdown()
+
+
+def test_peer_eviction_releases_record_before_resampling_headroom(mock_logger):
+    """A peer eviction must drop its local record before asking whether one model was enough."""
+
+    class SizedModel(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.weights = torch.nn.Parameter(torch.empty(10_368, dtype=torch.uint8), requires_grad=False)
+
+    store = SharedCpuWeightsStore()
+    budget = RamBudget(max_bytes=10**12, shared_store=store)
+    cache = _make_cache(store, budget, mock_logger)
+    first_model = SizedModel()
+    first_model_ref = weakref.ref(first_model)
+    try:
+        cache.put("first", first_model)
+        del first_model
+        cache.put("second", SizedModel())
+        _use_and_release(cache, "first")
+        _use_and_release(cache, "second")
+
+        assert first_model_ref() is not None
+        assert cache.evict_unlocked_for_peer(lambda: first_model_ref() is None) == 1
+        assert "first" not in cache._cached_models
+        assert "second" in cache._cached_models
+    finally:
+        cache.shutdown()
 
 
 def test_budget_reconcile_syncs_the_reconciling_caches_stats(mock_logger):
@@ -3566,13 +3698,13 @@ def test_cached_model_keys_returns_without_waiting_for_reconcile_work(mock_logge
         budget.add_non_shared(S)
         cache_b._budget_reconcile_pending.set()
 
-        real_collect = model_cache_module.gc.collect
+        real_collect = memory_manager.gc.collect
 
         def blocking_collect(*args, **kwargs):
             assert release_gc.wait(timeout=10)
             return real_collect(*args, **kwargs)
 
-        monkeypatch.setattr(model_cache_module.gc, "collect", blocking_collect)
+        monkeypatch.setattr(memory_manager.gc, "collect", blocking_collect)
 
         result = []
         lookup = threading.Thread(target=lambda: result.append(cache_b.cached_model_keys()))

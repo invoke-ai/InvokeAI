@@ -1,0 +1,183 @@
+---
+title: Ihre Medien organisieren
+description: Mit der Galerie Bilder und Videos in Boards organisieren, festlegen, wohin neue Ergebnisse gehen, nach Metadaten oder Inhalt suchen, Medien hochladen sowie verschieben, mit Stern markieren, herunterladen oder löschen.
+lastUpdated: 2026-10-19
+sidebar:
+  order: 1
+---
+
+import { Image } from 'astro:assets';
+import overview from '../assets/gallery-overview.webp';
+import createBoard from '../assets/gallery-create-board.png';
+import boardFilters from '../assets/gallery-board-filters.png';
+import searchHelp from '../assets/gallery-search-help.png';
+import semanticSearch from '../assets/gallery-semantic-search.png';
+import selection from '../assets/gallery-selection.webp';
+
+Die **Gallery** enthält jedes Bild und Video, das Sie generieren oder hochladen. Sie ist in **Boards** organisiert. Jedes Board gehört entweder zu einem Projekt – jedes hat eine **Inbox** für neue Ergebnisse sowie alle Boards, die Sie hinzufügen – oder zur **Library**, deren Boards in jedem Projekt verfügbar sind und das immer vorhandene Board **Uncategorized** umfassen. In der Galerie legen Sie fest, wohin neue Ergebnisse gehen, finden Medien anhand ihres Prompts oder ihres Inhalts und verschieben, markieren, laden sie herunter oder löschen sie.
+
+<Image src={overview} alt="Die Galerie mit ausgewähltem Board Concept Art: oben die Board-Liste, die Tabs Media und Uploads, das Suchfeld und ein Bildraster mit oben angehefteten, mit Stern markierten Elementen." width={420} />
+
+## Die Galerie im Überblick
+
+Die Galerie besteht aus drei Teilen:
+
+* **Die Kopfzeile** zeigt das ausgewählte Board nach *Gallery /*. Klicken Sie auf den Board-Namen, um die Board-Liste aus- oder einzublenden. Die Zahnrad-Schaltfläche öffnet die [Galerie-Einstellungen](/users-guide/gallery/gallery-reference/#gallery-settings).
+* **Die Board-Liste** hat ein Suchfeld (**Search or create boards**), eine Schaltfläche **Filter & sort boards** und die Boards selbst, gruppiert unter dem Namen des geöffneten Projekts, **Library** und, wenn eingeschaltet, **Other projects**, **By Date** und **Archived**. Jede Gruppe kann eingeklappt werden; die Projektgruppe zeigt, wie viele Boards sie hat, ihre Inbox eingeschlossen, die **Library**, wie viele sie neben **Uncategorized** hat, und **Other projects**, wie viele Projekte sie auflistet.
+* **Der Medienbereich** zeigt den Inhalt des ausgewählten Boards auf zwei Tabs:
+  * **Media** – in InvokeAI generierte Bilder und Videos.
+  * **Uploads** – Bilder, Videos und Audio, die Sie hochgeladen haben.
+
+  Über dem Raster befinden sich das Feld **Search items**, der Filter **Starred only**, die Schaltfläche **Filter & sort media** und die Upload-Schaltfläche.
+
+Ist die Galerie schmal oder in einer Seitenleiste angedockt, steht die Board-Liste über dem Medienraster. Ist sie breit, wird die Board-Liste zu einer Spalte auf der linken Seite. Ziehen Sie den Trenner zwischen beiden, um die Größe der Liste zu ändern.
+
+Jedes Board zeigt sein Titelbild, seinen Namen und eine Anzahl wie **76 | 12**: 76 Elemente auf dem Tab Media und 12 auf dem Tab Uploads. Die Inbox eines Projekts ist mit einem Posteingangssymbol oben in ihrer Gruppe angeheftet. Bei einer Mehrbenutzerinstallation werden Boards, die andere Personen für Sie freigeben, unter **Shared with me** aufgeführt, jeweils mit ihrem Besitzer und dem, was Sie tun dürfen, etwa **Ana · Can view**; Administratoren sehen außerdem **Other users' boards**.
+
+## Boards
+
+### Ein Board erstellen
+
+Geben Sie einen Namen in **Search or create boards** ein. Hat kein Board diesen Namen, erscheint eine Zeile **Create board "…" in …** sowohl in der Gruppe des geöffneten Projekts als auch in der Gruppe **Library**; klicken Sie auf diejenige, in der das Board liegen soll, oder drücken Sie **Enter**, um es im Projekt zu erstellen. Jede dieser beiden Gruppen hat außerdem eine Schaltfläche **+**, die nach dem Namen des Boards fragt und es in dieser Gruppe erstellt; bereits im Suchfeld eingegebener Text wird für Sie übernommen.
+
+<Image src={createBoard} alt="Die Eingabe von Seascapes in das Board-Suchfeld zeigt eine Zeile Create board &quot;Seascapes&quot;." width={420} />
+
+Das neue Board wird sofort ausgewählt und damit auch zum Ziel für neue Ergebnisse. Das Titelbild eines Boards wird automatisch gewählt: sein neuestes mit Stern markiertes Element oder sein neuestes Element, wenn nichts markiert ist.
+
+### Festlegen, wohin neue Medien gehen
+
+**Neue Ergebnisse gehen an das Board, das unter Saving to in der Galerie-Kopfzeile genannt ist**, standardmäßig die **Inbox** des geöffneten Projekts, die die Board-Liste mit demselben Symbol wie **Saving to** markiert. Solange **Follow the selected board** ausgeschaltet ist, ändern das Durchsuchen anderer Boards, **Find in Gallery**, **Open Gallery** in einer Auswahl und aus anderen Apps angezeigte Ergebnisse es nie. Das Ziel wird beim Klick auf Invoke festgelegt, daher können Sie es ändern und weitere Arbeit einreihen, während frühere Jobs noch laufen, ohne diese umzuleiten.
+
+* Um Ergebnisse woandershin zu senden, öffnen Sie **Saving to** und wählen ein Board, oder wählen Sie **Save new results here** im Menü eines Boards. Neue Generierungen, Canvas-Speicherungen, eingefügte Medien und die Ergebnisse von Workflow-Nodes, deren **Board** auf **Auto** steht, gehen alle dorthin. **Stop saving new results here** im Menü dieses Boards kehrt zur Inbox zurück.
+* Damit Ergebnisse dem Board folgen, das Sie gerade ansehen, schalten Sie **Follow the selected board** im Menü **Saving to** oder in den [Galerie-Einstellungen](/users-guide/gallery/gallery-reference/#gallery-settings) ein. Solange das eingeschaltet ist, sendet ein Datums-Board Ergebnisse an die Inbox des Projekts, weil Datums-Boards nur eine Ansicht sind. Die Auswahl eines Boards unter **Saving to** schaltet es aus.
+* Ist das Ziel ein Board, das jemand anderes mit Ihnen teilt und das Sie nur ansehen dürfen, gehen Ergebnisse an die Inbox des Projekts, die die Board-Liste dann stattdessen mit diesem Symbol markiert.
+* Wenn Sie das Board, an das Ergebnisse gehen, archivieren oder löschen, gehen sie zurück an die Inbox.
+* Wenn Sie zum ersten Mal vom Ziel weg navigieren, weist ein Hinweis darauf hin, dass das Durchsuchen neue Ergebnisse nicht verschiebt.
+
+In der Galerie hochgeladene Dateien gehen an das ausgewählte Board; ein Board, das Sie nur ansehen dürfen, nimmt keine Uploads an.
+
+### Boards finden, filtern und sortieren
+
+Die Eingabe in **Search or create boards** schränkt die Liste auf Boards ein, deren Namen den Text enthalten. Die Auswahl eines Boards löscht die Suche.
+
+Die Schaltfläche **Filter & sort boards** neben dem Suchfeld steuert, welche Boards in welcher Reihenfolge aufgeführt werden:
+
+<Image src={boardFilters} alt="Das Menü Filter & sort boards mit den Optionen unter Board visibility (Date boards, Archived boards, Other projects' boards) und den Optionen unter Sort by." width={420} />
+
+* **Board visibility**
+  * **Date boards** – fügt eine Gruppe **By Date** mit einem Board pro Tag hinzu, an dem Sie Medien erstellt haben. Datums-Boards sind schreibgeschützte Ansichten: Sie können nichts in sie hochladen, keine Medien auf ihnen ablegen und sie weder umbenennen noch löschen.
+  * **Archived boards** – fügt eine Gruppe **Archived** hinzu, die die Boards auflistet, die Sie archiviert haben.
+  * **Other projects' boards** – fügt eine Gruppe **Other projects** mit den Boards Ihrer anderen Projekte hinzu, nach Projekt gruppiert. Sie sind standardmäßig ausgeblendet, damit die Liste übersichtlich bleibt; die Boards des geöffneten Projekts werden immer angezeigt. Klicken Sie auf den Namen eines Projekts oder fokussieren Sie ihn und drücken Sie **Enter** oder **Space**, um die Boards dieses Projekts einzeln ein- oder auszuklappen. Während Sie die Boards durchsuchen, wird jedes Projekt mit einem passenden Board ausgeklappt angezeigt, und eingeklappte Projekte bleiben danach eingeklappt. Sie können ein Board weiterhin auf den Namen eines eingeklappten Projekts ziehen, um es dorthin zu verschieben.
+* **Sort by** – **Created** (Standard) oder **Name**, in absteigender oder aufsteigender Reihenfolge. Die **Inbox** jedes Projekts und **Uncategorized** der Library bleiben immer oben in ihrer Gruppe.
+
+Diese Einstellungen und welche Projekte unter **Other projects** eingeklappt sind, werden mit dem Projekt gespeichert, sodass jedes Projekt Boards anders auflisten kann.
+
+### Boards umbenennen, archivieren, herunterladen und löschen
+
+Klicken Sie mit der rechten Maustaste auf ein Board oder fahren Sie mit der Maus darüber und klicken Sie auf seine Schaltfläche **⋯**, um es umzubenennen, zu verschieben, zu archivieren, herunterzuladen oder zu löschen. [Boards verwalten](/users-guide/gallery/gallery-reference/#managing-boards) in der Galerie-Referenz beschreibt jede Aktion, einschließlich dessen, was das Löschen eines Boards mit seinen Medien macht.
+
+## Medien in einem Board finden
+
+Suche, Sternfilter und Sortierreihenfolge gelten für das ausgewählte Board und den aktuellen Tab (Media oder Uploads). Eine Suche kann auch in allen Boards suchen; siehe [Alle Boards durchsuchen](#searching-all-boards).
+
+### Nach Metadaten suchen
+
+Geben Sie in **Search items** Text ein, um Medien zu finden, deren Generierungsmetadaten diesen Text enthalten, etwa ein Wort aus dem Prompt, einen Modellnamen oder einen Seed. Die Suche unterscheidet nicht zwischen Groß- und Kleinschreibung und findet den Text genau so, wie er eingegeben wurde, einschließlich Leerzeichen. Medien ohne Metadaten, wie die meisten Uploads, können nur nach Datum gefunden werden.
+
+Um Ergebnisse nach Datum einzuschränken, fügen Sie ein Datums-Token hinzu. Die Schaltfläche **?** im Suchfeld zeigt die Syntax:
+
+<Image src={searchHelp} alt="Die Hilfe zur Suchsyntax mit den Tokens from:, to: und date: und Beispielen." width={420} />
+
+* `from:` – an oder nach einem Tag, z. B. `from:2026-07-14`
+* `to:` – an oder vor einem Tag, z. B. `to:yesterday`
+* `date:` – ein einzelner Tag, z. B. `date:today`
+
+Tage können als `YYYY-MM-DD`, `today`, `yesterday` oder relativ zu heute geschrieben werden: `7d`, `2w` und `1m` bedeuten vor 7 Tagen, 2 Wochen und 1 Monat. Zum Beispiel findet `lighthouse from:2w` Medien der letzten zwei Wochen, deren Metadaten einen Leuchtturm erwähnen. Ein Token, das nicht gelesen werden kann, wird rot angezeigt.
+
+### Nach Inhalt suchen
+
+Wenn die Bildindizierung eingeschaltet ist, kann die Galerie auch danach suchen, was Medien *zeigen*, unabhängig vom Prompt: Finden Sie „sunset on the beach“ sogar in Bildern, die nie mit diesen Worten gepromptet wurden. Diese **semantische Suche** verwendet denselben Index wie die [Image Map](/users-guide/image-map/introduction/). Um die Indizierung zu starten, installieren Sie das Modell `DFN2B-CLIP-ViT-L-14-39B` aus den Starter-Modellen; ein Neustart ist nicht nötig. Siehe [Die Image Map aktivieren](/users-guide/image-map/introduction/#activating-the-image-map). Ist die Indizierung ausgeschaltet, wird die Schaltfläche für die semantische Suche nicht angezeigt.
+
+<Image src={semanticSearch} alt="Eine semantische Suche nach &quot;a wizard holding a torch&quot;, mit den ähnlichsten Bildern zuerst." width={420} />
+
+* **Nach Text suchen.** Klicken Sie auf die Funkel-Schaltfläche am rechten Ende des Suchfelds (**Search semantically**). Das Feld wechselt zu **Describe what to find…**; beschreiben Sie, wonach Sie suchen. Bereits im Feld stehender Text wird sofort verwendet.
+* **Nach Bild suchen.** Ziehen Sie ein Bild auf das Suchfeld: ein Vorschaubild aus der Galerie, ein Bild aus der Vorschau, eine Bilddatei von Ihrem Computer oder ein Bild aus einem anderen Browser-Tab. Die Galerie zeigt dann die ihm ähnlichsten Medien, beschriftet mit **Similar to …**.
+
+Die Ergebnisse sind nach Ähnlichkeit sortiert, die ähnlichsten zuerst, bis zu 500 Elemente aus dem ausgewählten Board oder mit [All boards](#searching-all-boards) aus allen Boards. Videos sind enthalten, sofern der Medientypfilter sie nicht ausblendet. Die Tabs Media und Uploads, die Sortierreihenfolge, der Sternfilter und Datums-Tokens gelten nicht für sortierte Ergebnisse.
+
+Um die semantische Suche zu verlassen, klicken Sie auf das **✕** im Suchfeld, klicken Sie erneut auf die Funkel-Schaltfläche (**Exit semantic search**) oder wechseln Sie den Tab. Ist das Indexmodell nicht installiert, meldet die Galerie dies, wenn Sie zu suchen versuchen. Archivierte Boards werden nicht indiziert.
+
+### Alle Boards durchsuchen
+
+Solange eine Suche aktiv ist, nach Metadaten oder nach Inhalt, erscheint im Suchfeld neben den anderen Schaltflächen des Felds ein Schalter **All boards**; sein Tooltip gibt an, wo die Suche sucht (**Search in: This board** oder **Search in: All boards**). Schalten Sie ihn ein, um überall zu suchen, wo Sie Zugriff haben: Ihre Medien unter **Uncategorized** und jedes nicht archivierte Board, das Sie öffnen können, einschließlich Boards in anderen Projekten und Boards, die andere mit Ihnen teilen. Alles andere funktioniert wie bei einem Board: Die Tabs, der Stern- und der Medientypfilter, die Sortierreihenfolge und Datums-Tokens gelten für eine Metadatensuche wie zuvor. Die Auswahl eines Ergebnisses hält Sie in der Suche: Die Pfeiltasten und die Vorschau blättern durch ihre Ergebnisse.
+
+Das Durchsuchen aller Boards ändert weder das ausgewählte Board noch das Ziel neuer Ergebnisse. Solange es eingeschaltet ist, können Sie nichts hochladen, da die Suche kein eigenes Board hat. Das Löschen der Suche oder alles andere, was sie löscht, etwa **Find in Gallery**, setzt sie auf **This board** zurück.
+
+### Sortieren und filtern
+
+Die Stern-Schaltfläche (**Starred only**) zeigt nur mit Stern markierte Elemente. Die Schaltfläche **Filter & sort media** daneben öffnet ein Menü mit zwei Gruppen:
+
+* **Show** wählt, welche Arten von Medien die Galerie zeigt: **Both** (Standard), **Images only** oder **Videos only**. Die Schaltfläche ist hervorgehoben, solange sie eine Art ausblendet.
+* **Sort by** sortiert Medien nach Erstellungszeit, **Newest** zuerst (Standard) oder **Oldest** zuerst.
+
+Die Auswahl des Medientyps wird mit dem Projekt gespeichert und gilt auch für die [Image Map](/users-guide/image-map/introduction/). Hat ein Board nichts von der gewählten Art, meldet die Galerie dies und bietet **Show all media** an. Wird ein Element angezeigt, das der Filter ausblendet, zum Beispiel mit **Find in Gallery** aus der Vorschau, schaltet der Filter zurück auf **Both**. Die Galerie-Auswahl, die Medien für andere Funktionen auswählt, listet immer beide Arten auf.
+
+### Große Boards durchsuchen
+
+Das Medienraster setzt sich beim Scrollen durch die gesamte Auflistung fort, einschließlich älterer Elemente jenseits der ersten Bildschirme. Sie können auch die Scrollleiste ziehen, um zu einem entfernten Teil der Liste zu springen; die Galerie lädt Elemente in der Nähe dieser Position, ohne zuvor jedes Element dazwischen zu laden. Scrollen Sie zurück nach oben, um frühere Positionen zu durchsuchen.
+
+Während ein Teil der Liste lädt, bleiben die Positionen seiner Kacheln an Ort und Stelle. Kann eine Seite nicht geladen werden, markiert die Galerie ihre erste leere Kachel mit einem Fehler und **Retry**, während geladene Elemente in der Nähe verfügbar bleiben.
+
+## Favoriten mit Stern markieren
+
+Markieren Sie ein Element mit einem Stern, um es griffbereit zu halten. Fahren Sie mit der Maus über ein Vorschaubild und klicken Sie auf den Stern in seiner Ecke, wählen Sie **Star image** (oder **Star video**) in seinem Menü oder wählen Sie Elemente aus und drücken Sie **.** (Punkt). Mit Stern markierte Vorschaubilder behalten einen gelben Stern.
+
+Mit Stern markierte Elemente werden in einem einklappbaren Abschnitt **Starred** oben im Board über den übrigen Medien gesammelt. Gibt es mehr, als hineinpassen, schaltet **Show all** den Filter **Starred only** ein. Das Markieren mit Stern beeinflusst außerdem das Titelbild des Boards, das sein neuestes mit Stern markiertes Element ist.
+
+## Medien hochladen
+
+Klicken Sie auf die Upload-Schaltfläche rechts in der Tab-Leiste (**Upload media to …**) und wählen Sie Dateien aus, oder ziehen Sie Dateien von Ihrem Computer auf das Medienraster. Ein leeres Board zeigt außerdem **Drop media here or click to upload**. Uploads gehen an das ausgewählte Board. Hochgeladene Bilder erscheinen auf seinem Tab **Uploads** und hochgeladene Videos auf **Media**; landet nichts von dem, was Sie hochgeladen haben, auf dem Tab, den Sie gerade ansehen, wechselt die Galerie zu dem Tab, der es erhalten hat, und wählt den neuesten Upload aus. In ein Datums-Board können Sie nichts hochladen. Dateien, die auf dem [Canvas](/users-guide/canvas/introduction/#adding-a-gallery-image-to-a-layer) oder der Vorschau abgelegt werden, werden ebenfalls hochgeladen, und zwar auf das Board, an das neue Ergebnisse gehen.
+
+Sie können hochladen:
+
+* **Bilder** – PNG, JPEG und WebP.
+* **Videos** – gespeichert und abgespielt als H.264/AAC-MP4. H.264-Video in einem anderen Container, etwa eine iPhone-`.mov`-Datei, die als „Most Compatible“ aufgenommen wurde, wird fast sofort neu verpackt. Andere Formate wie HEVC, ProRes, VP9 und `.wmv` werden konvertiert, was auf einer typischen CPU ungefähr so lange dauert wie der Clip. 10-Bit-HDR-Material wird ohne Tone Mapping in 8 Bit konvertiert und wirkt daher flacher als das Original.
+* **Audio** – MP3-, M4A-, WAV-, FLAC-, OGG- und ähnliche Dateien werden zu einem Video, das die Wellenform zeigt. Es verhält sich wie jedes andere Video, zum Beispiel als Tonspur für die [Audio-zu-Video](/users-guide/video-generation/introduction/)-Generierung.
+
+Sie können auch ein Bild oder Video aus der Zwischenablage einfügen, solange kein Textfeld den Fokus hat. Ein Dialog fragt, ob es in die Galerie hochgeladen, dem Canvas hinzugefügt oder als Referenzbild verwendet werden soll.
+
+## Medien auswählen, verschieben und löschen
+
+Klicken Sie auf ein Element, um es auszuwählen, und doppelklicken Sie darauf (oder drücken Sie **Enter**, während sein Vorschaubild den Tastaturfokus hat), um es in der Vorschau in der Mitte der Workbench zu öffnen. **Shift**-Klick wählt einen Bereich aus, und **Ctrl**-Klick (**Cmd**-Klick unter macOS) fügt einzelne Elemente hinzu oder entfernt sie. **Ctrl+A** wählt alles aus, was auf der Seite geladen ist. Halten Sie **Alt** (**Option** unter macOS) gedrückt, während Sie auf ein Bild klicken, um es mit dem ausgewählten zu vergleichen.
+
+Die Auswahl gehört zu dem, was die Galerie anzeigt: Das Wechseln von Boards oder Tabs, das Eingeben oder Löschen einer Suche oder das Ändern des Stern- oder Medientypfilters hebt sie auf, während das in der Vorschau geöffnete Element dort bleibt. Tastaturaktionen wie **Delete** wirken nur auf Elemente, die in der aktuellen Ansicht aufgeführt sind.
+
+Solange etwas ausgewählt ist, zeigt eine Leiste unten in der Galerie, wie viele Elemente ausgewählt sind, mit Schaltflächen, um die Auswahl aufzuheben, die Elemente mit Stern zu markieren, sie auf ein anderes Board zu verschieben, sie herunterzuladen oder sie zu löschen. Sie können die Auswahl auch mit dem **×** nach dem Namen des Elements im Titel der Vorschau aufheben. Markieren, Verschieben und Archivieren melden ihr Ergebnis mit einer Schaltfläche **Undo**, die jedes Element wieder so zurücksetzt, wie es vor dieser Aktion war, selbst wenn Sie es seitdem erneut geändert haben.
+
+<Image src={selection} alt="Drei ausgewählte Bilder, die Auswahlleiste unten in der Galerie zeigt 3 selected." width={420} />
+
+### Medien auf ein anderes Board verschieben
+
+Ziehen Sie Elemente auf ein Board in der Board-Liste; ist die Liste ausgeblendet, öffnet sie sich beim Ziehen. Sie können auch **Move to board** im Menü eines Elements oder die Verschieben-Schaltfläche in der Auswahlleiste verwenden; beide bieten dieselben Boards an, ohne archivierte Boards und das Board, auf dem die Elemente bereits liegen. Verschieben kopiert nie: Jedes Element liegt jeweils auf einem Board. **Move to Uncategorized** nimmt Elemente von ihrem Board; es wird angeboten, solange eines davon auf einem Board liegt.
+
+### Medien löschen
+
+Drücken Sie **Delete** (oder **Backspace**), wählen Sie **Delete image**, **Delete video** oder **Delete selection** im Menü oder verwenden Sie die Löschen-Schaltfläche in der Auswahlleiste. Das Löschen entfernt die Elemente dauerhaft aus jedem Board und von der Festplatte und kann nicht rückgängig gemacht werden. Eine Bestätigung fragt zuerst nach, zählt die Bilder und Videos und zeigt ihre Vorschaubilder. Wenn Sie ein einzelnes sichtbares Element löschen, können Sie **Don't ask again when deleting one item** anhaken und bestätigen, um in diesen Fällen nicht mehr gefragt zu werden (Abbrechen lässt die Abfrage eingeschaltet); beim Löschen mehrerer Elemente oder eines Elements, das nicht auf dem Bildschirm ist, wird immer gefragt. Sie können die Bestätigung mit **Confirm image deletion** in den Einstellungen unter Gallery wieder ein- oder ausschalten.
+
+Vor dem Löschen prüft InvokeAI, was die Elemente noch verwendet, und die Bestätigung zeigt **Checking where this media is used…**, bis das feststeht. Danach gibt sie an, wie viele der Elemente verwendet werden, etwa **3 of these 5 images are still in use**, und listet auf, wo:
+
+* **This project** und Ihre anderen Projekte, jeweils mit den Stellen: Canvas-Layer, bereitgestellte Canvas-Ergebnisse, Canvas-Snapshots, Referenzbilder, die Upscale- oder Video-Eingabe, Projekt-Workflows und **Elsewhere in the project** für alles andere im Projekt, das auf sie verweist. Ein Projekt, das zur Prüfung nicht geöffnet werden konnte, wird mit der Anzahl der Elemente aufgeführt, die es enthält.
+* In Ihrer Library gespeicherte Workflows, der gespeicherte Zustand des Legacy-Editors und zur Reparatur aufbewahrte Projekte.
+* Ihre eingereihten oder laufenden Jobs, die die Elemente verwenden. Diese Jobs schlagen fehl, wenn Sie die Medien löschen.
+* **Other accounts' work** auf einem Server mit mehreren Konten: wie viele Elemente die Projekte, Workflows oder Jobs anderer Personen verwenden, ohne zu sagen, wessen.
+
+Wenn etwas die Elemente verwendet, erscheint die Bestätigung immer, auch wenn Sie Bestätigungen ausgeschaltet haben; das Löschen eines einzelnen sichtbaren Elements ohne Bestätigung wartet einige Sekunden auf die Prüfung und fragt trotzdem, wenn sie eine Verwendung findet oder nicht abgeschlossen werden kann. **Delete** bleibt verfügbar, sodass Sie trotzdem löschen können, und alles, was die Medien verwendet hat, verweist dann auf eine fehlende Datei. In den Projekten, die InvokeAI zur Prüfung öffnet, zählen eine Galerie-Auswahl oder Bildsuche, die Leiste der letzten Ergebnisse, das Vergleichsbild, der letzte Lauf eines Workflows und der zuletzt gesendete Generate-, Upscale- oder Video-Graph nicht als Verwendungen; ebenso wenig die Warteschlange, das Ausführungsprotokoll und der Undo-Verlauf dieser Sitzung. Ein in diesem Tab geöffnetes Projekt wird so geprüft, wie es gerade ist, einschließlich ungespeicherter Änderungen; wurde es seit dem letzten Laden oder Speichern in diesem Tab von einem anderen Tab oder Gerät gespeichert, wird auch die gespeicherte Version geprüft, und eine Verwendung in einer der beiden zählt; kann die gespeicherte Version nicht geprüft werden, behält das Projekt jedes Element, das der Server darin gefunden hat, mit einem entsprechenden Hinweis. Ein Projekt, das zur Prüfung nicht geöffnet werden konnte (es ist sehr groß, konnte nicht gelesen werden oder liegt jenseits der wenigen, die geöffnet werden), wird mit jedem Element aufgeführt, das es erwähnt, einschließlich dieser, und ebenso die Arbeit anderer Konten. Kann die Prüfung den Server nicht erreichen, meldet die Bestätigung dies: Nur die in diesem Tab geöffneten Projekte wurden geprüft. Schlägt die Prüfung fehl, führt **Retry** sie erneut aus. Bei ausgeschalteten Bestätigungen wird eine Löschung, die nachfragen muss, während eine andere Bestätigung geöffnet ist, nicht ausgeführt, und ein Hinweis fordert Sie auf, zuerst die offene zu beantworten oder auf eine bereits laufende Löschung zu warten.
+
+Wird das Löschen unterbrochen, räumt InvokeAI beim nächsten Start alle übrig gebliebenen Dateien auf.
+
+## Verwandte Seiten
+
+* [Galerie-Referenz](/users-guide/gallery/gallery-reference/) – die Board- und Medienmenüs, Galerie-Einstellungen und Tastenkürzel.
+* [Image Map](/users-guide/image-map/introduction/) – erkunden Sie Ihre gesamte Galerie als Karte ähnlicher Bilder.
+* [Wartung des Bildspeichers](/users-guide/gallery/image-storage-maintenance/) – für Administratoren: neu organisieren, wie Bilddateien auf der Festplatte gespeichert werden.
+* [Intermediates](/users-guide/image-generation/intermediates/) – Speicherplatz zurückgewinnen, den temporäre Dateien belegen, die nie in der Galerie angekommen sind.

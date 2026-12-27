@@ -187,7 +187,7 @@ def _stored_points(tmp_path: Path) -> list[dict]:
 
 
 def _user(invoker: Invoker, email: str, is_admin: bool) -> str:
-    request = UserCreateRequest(email=email, display_name=email, password="TestPass123", is_admin=is_admin)
+    request = UserCreateRequest(email=email, password="TestPass123", is_admin=is_admin)
     return invoker.services.users.create(request).user_id
 
 

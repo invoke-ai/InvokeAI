@@ -1,0 +1,132 @@
+---
+title: Tiny AutoEncoder Previews
+lastUpdated: 2026-11-10
+sidebar:
+  order: 13
+---
+
+import { Steps, Aside } from '@astrojs/starlight/components'
+
+जब कोई model denoise करता है, तो InvokeAI हर step के बाद इमेज का preview दिखाता है। Default रूप से preview latents का एक linear
+projection होता है: प्रति latent एक pixel, upscale किया हुआ, इसलिए यह धुंधला होता है और इसके रंग अनुमानित होते हैं। एक
+**Tiny AutoEncoder** (TAE), [madebyollin](https://github.com/madebyollin/taesd) (MIT license) का एक छोटा decoder है
+जो उन्हीं latents को अंतिम इमेज के करीब वाले preview में बदलता है, RTX 4090 पर कुछ दसियों milliseconds में। यह
+GPU के लिए बना है; CPU पर decode करना संभव है लेकिन धीमा है ([Running the decoder on the CPU](#running-the-decoder-on-the-cpu) देखें)।
+
+TAE previews केवल वही बदलते हैं जो आप जनरेशन चलते समय देखते हैं। तैयार इमेज हमेशा की तरह model के VAE से decode होती है
+और सेटिंग चालू या बंद होने पर बिल्कुल एक जैसी रहती है।
+
+## TAE previews चालू करना
+
+<Steps>
+1. `invokeai.yaml` में option सेट करें, फिर InvokeAI को रीस्टार्ट करें:
+
+   ```yaml
+   tiny_autoencoder_previews: true
+   ```
+
+   यह एक server सेटिंग है और default रूप से बंद है। [All Settings](/configuration/invokeai-yaml/#all-settings) देखें।
+
+2. **Model Manager → Starter Models** में, उन परिवारों के लिए Tiny AutoEncoder इंस्टॉल करें जिनसे आप जनरेट करते हैं
+   (*preview decoder* खोजें)। हर एक 5 से 31 MB का है। अपने model के परिवार से filter करने पर उसका
+   decoder भी दिखता है, भले ही decoder किसी दूसरे परिवार के अंतर्गत रखा गया हो, और चुना गया bundle अपनी summary line में
+   अपने missing decoder का नाम बताता है।
+</Steps>
+
+| Starter model | किसके लिए previews |
+|---|---|
+| TAESD (SD 1.x/2.x preview decoder) | SD 1.x, SD 2.x |
+| TAESDXL (SDXL preview decoder) | SDXL, SDXL Refiner |
+| TAESD3 (SD3 preview decoder) | SD 3 |
+| TAEF1 (FLUX.1 preview decoder) | FLUX.1, Z-Image |
+| TAEF2 (FLUX.2 preview decoder) | FLUX.2, FLUX.3, ERNIE-Image, Ideogram 4, MOSS-Image |
+| TAEQI2.1 (Qwen-Image-2.1 preview decoder) | Qwen-Image-2.1 |
+| TAEW2.1 (Wan 2.1 VAE preview decoder) | Wan 2.2 T2V और I2V A14B, Qwen-Image, Qwen-Image Edit, Krea-2, Anima |
+| TAEW2.2 (Wan 2.2 TI2V-5B preview decoder) | Wan 2.2 TI2V-5B |
+| TAELTX2.3 (LTX-2.5 preview decoder) | LTX-2.5 |
+
+एक TAE हर उस परिवार के काम आता है जो उसके latent space में denoise करता है, इसलिए आपको प्रति row केवल एक चाहिए। जो TAE फ़ाइल
+आपके पास पहले से है उसे इंस्टॉल करने के लिए, InvokeAI द्वारा स्वीकार की जाने वाली फ़ाइलों के लिए [Preview decoders](/users-guide/models/model-format-support/#preview-decoders-tiny-autoencoders)
+देखें।
+
+FLUX.1, FLUX.2, FLUX.3, ERNIE-Image, MOSS-Image, Anima और LTX-2.5 उस इमेज का preview दिखाते हैं जिसका model अनुमान लगाता है, इसलिए
+preview पहले step से साफ़ होता है। Z-Image, SD 3, Qwen-Image-2.1, Qwen-Image, Krea-2, Wan 2.2 और Ideogram 4
+मौजूदा noisy latent का preview दिखाते हैं: शुरुआती previews तीखा noise दिखाते हैं, जो denoising आगे बढ़ने पर साफ़ हो जाता है। SD 1.x/2.x और
+SDXL scheduler पर निर्भर करते हैं: DDIM, DDPM, Euler, Euler a, Heun, LMS, KDPM2, KDPM2 a और DPM++ SDE अपना
+prediction बताते हैं और साफ़ preview दिखाते हैं; DPM++ 2M, 2M SDE, 3M और 2S, UniPC, DEIS, PNDM, LCM, TCD और ER-SDE noisy
+latent का preview दिखाते हैं।
+
+Video preview clip का बीच वाला frame दिखाता है। Wan 2.2 के लिए TAE इसे इससे पहले वाले frame के साथ decode करता है,
+जिसकी उसे तीखे परिणाम के लिए context के रूप में ज़रूरत है; LTX-2.5 बीच वाले frame को अकेले decode करता है।
+
+CogView4 linear preview ही रखता है। MiniMax H3 हमेशा अपने built-in decoder से preview दिखाता है, चाहे
+यह सेटिंग कुछ भी कहे।
+
+## लागत और fallback
+
+केवल वही preview frames decode होते हैं जो वास्तव में UI को भेजे जाते हैं, दो denoising steps के बीच। Previews की
+लंबी edge पर सीमा है: TAEW2.1 के लिए 512 pixels, जिसके decode को 1024×1024 पर लगभग 2 GB VRAM चाहिए होता, और
+हर दूसरे TAE के लिए 1024 pixels। बड़े जनरेशनों का preview कम resolution पर बनता है और पूरे size पर दिखाया जाता है।
+
+RTX 4090 पर fp16 में मापा गया, सीमा पर एक latent decode करते हुए:
+
+| TAE | सीमा | प्रति preview समय | Decode के दौरान VRAM |
+|---|---|---|---|
+| TAESD, TAESDXL, TAESD3, TAEF1, TAEF2 | 1024 pixels | लगभग 25 ms | लगभग 0.65 GB |
+| TAEQI2.1 | 1024 pixels | लगभग 25 ms | लगभग 0.16 GB |
+| TAEW2.1 | 512 pixels | लगभग 10–20 ms | लगभग 0.54 GB |
+| TAEW2.2 | 1024 pixels | लगभग 24 ms | लगभग 0.54 GB |
+| TAELTX2.3 | 1024 pixels | लगभग 29 ms | लगभग 0.27 GB |
+
+Wan 2.2 वीडियो preview, जो दो latent frames decode करता है, लगभग 32 ms से कम लेता है। InvokeAI इसके लिए 832×480 से 1280×720 तक 617 MiB तक
+VRAM और 1024×1024 पर 1093 MiB reserve करता है; RTX 4090 पर इसने 599 और 1064 MiB तक उपयोग किया। CPU पर एक preview
+एक frame के लिए लगभग 0.3 से 1.1 seconds लेता है ([Running the decoder on the CPU](#running-the-decoder-on-the-cpu) देखें)।
+
+InvokeAI TAE preview frames के बीच इतना अंतर रखता है कि previews की लागत denoising समय के लगभग दसवें हिस्से से अधिक न हो। तेज़ models पर
+इसलिए preview हर step के बाद नहीं, बल्कि प्रति second कुछ बार अपडेट होता है। व्यवहार में लागत कम है:
+RTX 4090 पर, 30 steps में 1024×1024 SDXL इमेज को denoise करने में TAE previews के साथ लगभग 4.44 s लगे, उनके बिना
+4.18 s, लगभग 6% अधिक।
+
+InvokeAI अपने आप linear preview पर लौट आता है, और जनरेशन हमेशा जारी रहता है:
+
+- **कोई मेल खाता TAE इंस्टॉल नहीं है:** linear previews। Server log एक बार बताता है कि कौन-सा starter model इंस्टॉल करना है, और
+  starter list उसे किस परिवार के अंतर्गत दिखाती है।
+- **TAE चल रहे model के साथ VRAM में फ़िट नहीं होता:** उस जनरेशन के लिए linear previews, server log में एक बार
+  दर्ज (`Tiny AutoEncoder '...' does not fit in VRAM next to the running model`)। ऐसा तब होता है जब भी
+  main model VRAM में केवल आंशिक रूप से लोड हो, जैसे low-VRAM cards पर। फिर भी वहाँ TAE previews पाने के लिए,
+  decoder को CPU पर चलाएँ।
+- **TAE को लोड या decode करना fail होता है:** server log में error के साथ एक warning, हर प्रकार की विफलता के लिए एक बार,
+  फिर उस जनरेशन के बाकी हिस्से के लिए linear previews।
+
+## Decoder को CPU पर चलाना
+
+यह switch केवल तब मायने रखता है जब `tiny_autoencoder_previews` चालू हो। अगर ऊपर वाली log line दिखे, या आपका GPU इतना व्यस्त हो
+कि आप उसकी memory model के लिए रखना चाहें, तो **Model Manager** में TAE खोलें और
+**Decode previews on CPU** चालू करें। सेटिंग तुरंत सेव हो जाती है। तब decoder system RAM में रहता है, उसे कभी VRAM नहीं चाहिए, और
+CPU पर float32 में decode करता है, इसलिए यह तब भी काम करता है जब जनरेशन model GPU को भर देता है। बदलाव
+अगले जनरेशन से लागू होता है।
+
+CPU पर decode करने में अधिक समय लगता है, इसलिए InvokeAI काम को सीमित करता है:
+
+- Preview अपनी लंबी edge पर 512 pixels से अधिक पर decode नहीं होता, चाहे TAE की सामान्य सीमा कुछ भी हो, और पूरे
+  size पर दिखाया जाता है।
+- Ryzen 9 7900 (8 threads, float32) पर मापा गया: TAESDXL और TAEF2, 512 pixels पर प्रति frame लगभग 0.3 से 0.4 s लेते हैं
+  (1024 pixels पर 1.7 s, इसीलिए सीमा मौजूद है)। TAEW2.1 एक frame के लिए लगभग 0.8 से 1.1 s लेता है (Anima,
+  Qwen-Image, Krea-2); Wan two-frame window 1024×1024 पर लगभग 1.9 s और 832×480 पर लगभग 1.0 s लेती है। TAEW2.2 और
+  TAELTX2.3 को CPU पर नहीं मापा गया। धीमे CPUs अधिक समय लेते हैं।
+- Frames अब भी अपनी मापी गई लागत के अनुसार अंतराल पर रखे जाते हैं, इसलिए CPU decoder के साथ previews कम बार अपडेट होते हैं: 0.4 s
+  लागत वाले frame के बाद लगभग 8 s तक कोई नया frame नहीं आता। अंतिम (100%) frame हमेशा decode होता है, अंतराल चाहे जो हो।
+  हर frame दो denoise steps के बीच decode होता है, इसलिए GPU उसका इंतज़ार करता है: RTX 4090 पर model के केवल आंशिक रूप से
+  VRAM में होने पर (1024×1024, 30 steps), CPU decoder ने linear previews की तुलना में denoise में लगभग 7% (SDXL, हर 5 s में एक frame) और 9% (Anima, हर
+  12 s में एक frame) जोड़ा।
+- कई GPUs के साथ, CPU decode दूसरे जनरेशन threads के CPU काम से प्रतिस्पर्धा करता है।
+- CPU decode को अस्थायी RAM चाहिए जिसे model cache नहीं गिनता: 512 pixels पर TAESDXL के लिए लगभग 0.3 GB और
+  TAEW2.1 two-frame window के लिए लगभग 1.2 GB। अगर PyTorch बताए कि allocation fail हुआ, तो उस जनरेशन के बाकी हिस्से के लिए previews
+  linear पर लौट आते हैं; memory overcommit करने वाले Linux host पर, system का out-of-memory killer
+  इसके बजाय process को समाप्त कर सकता है।
+
+CPU-only इंस्टॉलेशन हर हाल में CPU पर decode करते हैं और उसी 512-pixel सीमा के अधीन हैं।
+
+<Aside type="note">
+अगर एक से अधिक इंस्टॉल किए गए TAE किसी परिवार पर फ़िट होते हैं, तो InvokeAI वह उपयोग करता है जो नाम के अनुसार वर्णक्रम में पहले आता है।
+</Aside>

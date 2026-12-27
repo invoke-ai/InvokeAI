@@ -12,7 +12,6 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
 
-import pytest
 from fastapi import status
 from fastapi.testclient import TestClient
 from PIL import Image
@@ -21,9 +20,7 @@ from invokeai.app.services.image_files.image_files_disk import DiskImageFileStor
 from invokeai.app.services.image_records.image_records_common import ImageCategory, ResourceOrigin
 from invokeai.app.services.images.images_common import ImageDTO
 from invokeai.app.services.invoker import Invoker
-from invokeai.app.services.names.names_default import SimpleNameService
 from invokeai.app.services.shared.database.database import Database
-from invokeai.app.services.urls.urls_default import LocalUrlService
 from tests.app.routers.conftest import _auth, _create_board
 from tests.fixtures.sqlite_database import sqlite_cursor
 
@@ -44,24 +41,6 @@ def _insert_image_record(db: Database, name: str, user_id: str, category: str = 
             " VALUES (?, 'internal', ?, 64, 64, ?);",
             (name, category, user_id),
         )
-
-
-@pytest.fixture
-def real_images(mock_invoker: Invoker, tmp_path: Path) -> DiskImageFileStorage:
-    """Wire the real image file storage and name service behind the real `ImageService`.
-
-    Deliberately not a MagicMock. What this route has to get right is what happens *to the files*:
-    that the copy is a new file, that the source keeps its own, and that provenance survives. A
-    stubbed service asserts only that the route called something, which is how a copy that
-    consumed its source would pass a full suite.
-    """
-    image_files = DiskImageFileStorage(tmp_path / "images")
-    mock_invoker.services.image_files = image_files
-    mock_invoker.services.names = SimpleNameService()
-    mock_invoker.services.urls = LocalUrlService()
-    image_files.start(mock_invoker)
-    mock_invoker.services.images.start(mock_invoker)
-    return image_files
 
 
 def _create_source_image(

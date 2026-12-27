@@ -961,10 +961,12 @@ def _put_image(
     category: str = "general",
     starred: bool = False,
     is_intermediate: bool = False,
+    created_at: str | None = None,
 ) -> None:
     with database.begin(write=True) as conn:
         conn.execute(
             insert(images).values(
+                **({} if created_at is None else {"created_at": created_at}),
                 image_name=name,
                 image_origin="internal",
                 image_category=category,
@@ -985,10 +987,12 @@ def _put_video(
     category: str = "general",
     starred: bool = False,
     is_intermediate: bool = False,
+    created_at: str | None = None,
 ) -> None:
     with database.begin(write=True) as conn:
         conn.execute(
             insert(videos).values(
+                **({} if created_at is None else {"created_at": created_at}),
                 video_name=name,
                 video_origin="internal",
                 video_category=category,
@@ -1015,6 +1019,42 @@ def test_the_snapshot_lists_every_visible_category_of_both_kinds(
         (kind, f"{category}.{ext}", category)
         for category in ("general", "control", "mask", "user")
         for kind, ext in (("image", "png"), ("video", "mp4"))
+    }
+
+
+def test_the_snapshot_carries_when_each_item_was_created_in_utc(
+    project_records: ProjectRecordsStorage, database: Database
+) -> None:
+    created = project_records.create(SYSTEM_USER_ID, "Dated", {})
+    _put_image(database, "a.png", created.board_id, created_at="2020-05-06 08:00:00.123")
+    _put_video(database, "b.mp4", created.board_id, created_at="2021-01-02 03:04:05.000")
+
+    snapshot = project_records.get_board_snapshot(SYSTEM_USER_ID, created.project_id)
+
+    assert {item.name: item.created_at.isoformat() for item in _inbox_items(snapshot)} == {
+        "a.png": "2020-05-06T08:00:00.123000+00:00",
+        "b.mp4": "2021-01-02T03:04:05+00:00",
+    }
+    assert snapshot.model_dump(mode="json")["boards"][0]["items"][0]["created_at"] == "2020-05-06T08:00:00.123000Z"
+
+
+def test_an_unreadable_stored_time_costs_only_that_items_time(
+    project_records: ProjectRecordsStorage, database: Database
+) -> None:
+    created = project_records.create(SYSTEM_USER_ID, "Odd", {})
+    _put_image(database, "good.png", created.board_id, created_at="2020-05-06 08:00:00.000")
+    _put_image(database, "junk.png", created.board_id, created_at="not a time")
+    # Valid text whose offset leaves the representable years once converted to UTC.
+    _put_video(database, "edge.mp4", created.board_id, created_at="0001-01-01 00:00:00+05:00")
+    _put_video(database, "fine.mp4", created.board_id, created_at="2021-01-02 03:04:05.000")
+
+    snapshot = project_records.get_board_snapshot(SYSTEM_USER_ID, created.project_id)
+
+    assert {item.name: item.created_at and item.created_at.isoformat() for item in _inbox_items(snapshot)} == {
+        "good.png": "2020-05-06T08:00:00+00:00",
+        "junk.png": None,
+        "edge.mp4": None,
+        "fine.mp4": "2021-01-02T03:04:05+00:00",
     }
 
 

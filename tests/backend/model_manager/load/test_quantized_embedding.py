@@ -1,18 +1,18 @@
 """Embedding materialization must budget live storage and bound GGML decode temporaries."""
 
-from unittest.mock import call, create_autospec
+from unittest.mock import call
 
 import gguf
 import pytest
 import torch
 
-from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCache
 from invokeai.backend.model_manager.load.quantized_embedding import materialize_quantized_embedding
 from invokeai.backend.quantization.gguf import loaders
 from invokeai.backend.quantization.gguf.ggml_tensor import GGMLTensor
 from invokeai.backend.quantization.sdnq.sdnq_tensor import SDNQTensor
 from invokeai.backend.quantization.sdnq.utils import SDNQQuantizationType
 from tests.backend.quantization.gguf.test_loaders import _quantized_embedding
+from tests.fixtures.loader_seams import admission_cache
 
 _VOCAB, _HIDDEN = 64, 32
 
@@ -31,7 +31,7 @@ def test_ggml_embedding_decodes_bounded_rows_bit_exactly(monkeypatch):
     expected = weight.get_dequantized_tensor()
     decoded = []
     real_decode = GGMLTensor.get_dequantized_tensor
-    cache = create_autospec(ModelCache, instance=True)
+    cache = admission_cache()
 
     def recording(tensor):
         assert cache.make_room.called
@@ -49,7 +49,10 @@ def test_ggml_embedding_decodes_bounded_rows_bit_exactly(monkeypatch):
     assert embedding.weight.device == weight.quantized_data.device
     assert not embedding.weight.requires_grad
     assert cache.make_room.call_args_list == [
-        call(weight.quantized_data.nbytes + expected.nbytes + 6 * rows_per_chunk * 512 * dtype.itemsize)
+        call(
+            weight.quantized_data.nbytes + expected.nbytes + 6 * rows_per_chunk * 512 * dtype.itemsize,
+            host_bytes_needed=expected.nbytes + 6 * rows_per_chunk * 512 * dtype.itemsize,
+        )
     ]
 
 
@@ -76,7 +79,7 @@ def _q8_0_embedding() -> torch.nn.Embedding:
 
 def test_a_packed_weight_is_materialized_and_reserved_by_its_dequantized_size() -> None:
     """The wrapper's logical shape sizes the output; numel() counts packed elements instead."""
-    ram_cache = create_autospec(ModelCache, instance=True)
+    ram_cache = admission_cache()
     embedding = _q8_0_embedding()
     # The packed element count is a different number from the logical one in either direction — Q8_0
     # spends 34 bytes per 32 values, a 4-bit quant roughly half — so a reservation taken from it is
@@ -86,7 +89,8 @@ def test_a_packed_weight_is_materialized_and_reserved_by_its_dequantized_size() 
 
     assert materialize_quantized_embedding(embedding, ram_cache=ram_cache, model=embedding, state_dict={}) is True
 
-    assert ram_cache.make_room.call_args_list == [call(weight_bytes + 7 * _VOCAB * _HIDDEN * torch.float32.itemsize)]
+    host_bytes = 7 * _VOCAB * _HIDDEN * torch.float32.itemsize
+    assert ram_cache.make_room.call_args_list == [call(weight_bytes + host_bytes, host_bytes_needed=host_bytes)]
     assert not isinstance(embedding.weight, GGMLTensor)
     assert embedding.weight.shape == (_VOCAB, _HIDDEN)
     # An indexed read is the whole reason this step exists.
@@ -97,7 +101,7 @@ def test_a_plain_weight_is_left_alone_and_reserves_nothing() -> None:
     """Callers run this unconditionally over a model whose quantization they do not know — a
     non-quantized build must not pay a reservation, which evicts other models from the cache.
     """
-    ram_cache = create_autospec(ModelCache, instance=True)
+    ram_cache = admission_cache()
     embedding = torch.nn.Embedding(_VOCAB, _HIDDEN)
     weight_before = embedding.weight
 
@@ -111,7 +115,7 @@ def test_an_sdnq_weight_keeps_whole_tensor_decoding_and_reserves_its_payloads(mo
     """SDNQ and GGML share a duck-typed contract, not a base class. The helper needs SDNQ's public
     compute_dtype to size the allocation even though other code mostly accesses it via hasattr.
     """
-    ram_cache = create_autospec(ModelCache, instance=True)
+    ram_cache = admission_cache()
     embedding = torch.nn.Embedding(_VOCAB, _HIDDEN)
     embedding.weight = torch.nn.Parameter(
         SDNQTensor(
@@ -137,7 +141,10 @@ def test_an_sdnq_weight_keeps_whole_tensor_decoding_and_reserves_its_payloads(mo
 
     assert materialize_quantized_embedding(embedding, ram_cache=ram_cache, model=embedding, state_dict={}) is True
 
-    assert ram_cache.make_room.call_args_list == [call(weight.sdnq_storage_nbytes() + 6 * expected.nbytes)]
+    host_bytes = 6 * expected.nbytes
+    assert ram_cache.make_room.call_args_list == [
+        call(weight.sdnq_storage_nbytes() + host_bytes, host_bytes_needed=host_bytes)
+    ]
     assert len(decoded) == 1 and decoded[0] is weight
     assert torch.equal(embedding.weight, expected)
     assert not isinstance(embedding.weight, SDNQTensor)
@@ -163,14 +170,17 @@ def test_checkpoint_and_model_aliases_count_their_backing_storage_once(shared):
         "buffer_view": storage[8:16],
         "meta": torch.empty(10000, device="meta"),
     }
-    cache = create_autospec(ModelCache, instance=True)
+    cache = admission_cache()
     packed_bytes = embedding.weight.quantized_data.nbytes
     output_bytes = _VOCAB * _HIDDEN * torch.float32.itemsize
 
     assert materialize_quantized_embedding(embedding, ram_cache=cache, model=model, state_dict=checkpoint)
 
     assert cache.make_room.call_args_list == [
-        call((packed_bytes if shared else 2 * packed_bytes) + storage.nbytes + unused.nbytes + 7 * output_bytes)
+        call(
+            (packed_bytes if shared else 2 * packed_bytes) + storage.nbytes + unused.nbytes + 7 * output_bytes,
+            host_bytes_needed=7 * output_bytes,
+        )
     ]
     assert isinstance(model.projection.weight, GGMLTensor)
     assert isinstance(checkpoint["embed.weight"], GGMLTensor)
@@ -189,7 +199,7 @@ def test_other_live_sdnq_weights_include_all_auxiliary_storage_once():
         svd_up=auxiliary[2],
         svd_down=auxiliary[3],
     )
-    cache = create_autospec(ModelCache, instance=True)
+    cache = admission_cache()
     packed_bytes = embedding.weight.quantized_data.nbytes
     held_bytes = other.quantized_data.nbytes + sum(t.nbytes for t in auxiliary)
 
@@ -197,7 +207,10 @@ def test_other_live_sdnq_weights_include_all_auxiliary_storage_once():
     assert materialize_quantized_embedding(embedding, ram_cache=cache, model=embedding, state_dict=checkpoint)
 
     assert cache.make_room.call_args_list == [
-        call(packed_bytes + held_bytes + 7 * _VOCAB * _HIDDEN * torch.float32.itemsize)
+        call(
+            packed_bytes + held_bytes + 7 * _VOCAB * _HIDDEN * torch.float32.itemsize,
+            host_bytes_needed=7 * _VOCAB * _HIDDEN * torch.float32.itemsize,
+        )
     ]
 
 
@@ -216,20 +229,23 @@ def test_unquantized_ggml_storage_still_materializes_in_the_compute_dtype(qtype)
     embedding.weight = torch.nn.Parameter(
         GGMLTensor(packed, qtype, torch.Size((64, 32)), torch.float32), requires_grad=False
     )
-    cache = create_autospec(ModelCache, instance=True)
+    cache = admission_cache()
 
     assert materialize_quantized_embedding(embedding, ram_cache=cache, model=embedding, state_dict={})
 
     assert torch.equal(embedding.weight, source.float())
     assert embedding.weight.dtype == torch.float32
-    assert cache.make_room.call_args_list == [call(packed.nbytes + source.numel() * torch.float32.itemsize)]
+    host_bytes = 0 if qtype is gguf.GGMLQuantizationType.F32 else source.numel() * torch.float32.itemsize
+    assert cache.make_room.call_args_list == [
+        call(packed.nbytes + source.numel() * torch.float32.itemsize, host_bytes_needed=host_bytes)
+    ]
 
 
 @pytest.mark.parametrize("failure", ["reservation", "decode"])
 def test_failed_materialization_preserves_the_original_weight(monkeypatch, failure):
     embedding = _q8_0_embedding()
     weight = embedding.weight
-    cache = create_autospec(ModelCache, instance=True)
+    cache = admission_cache()
     monkeypatch.setattr(loaders, "_UNPACK_CHUNK_ELEMENTS", 3 * _HIDDEN)
     calls = []
     real_decode = GGMLTensor.get_dequantized_tensor
@@ -265,7 +281,7 @@ def test_failed_sdnq_materialization_preserves_the_original_weight(monkeypatch, 
         requires_grad=False,
     )
     weight = embedding.weight
-    cache = create_autospec(ModelCache, instance=True)
+    cache = admission_cache()
     decoded = []
 
     def fail_decode(tensor):
@@ -282,3 +298,17 @@ def test_failed_sdnq_materialization_preserves_the_original_weight(monkeypatch, 
 
     assert embedding.weight is weight
     assert decoded == ([] if failure == "reservation" else [weight])
+
+
+def test_failed_host_admission_stops_before_dequantization(monkeypatch: pytest.MonkeyPatch) -> None:
+    cache = admission_cache()
+    cache.make_room.return_value = type("FailedAdmission", (), {"ram_headroom_satisfied": False})()
+    embedding = _q8_0_embedding()
+    monkeypatch.setattr(
+        GGMLTensor,
+        "get_dequantized_tensor",
+        lambda _weight: pytest.fail("dequantization must not start after failed RAM admission"),
+    )
+
+    with pytest.raises(MemoryError, match="host memory"):
+        materialize_quantized_embedding(embedding, model=embedding, state_dict={}, ram_cache=cache)

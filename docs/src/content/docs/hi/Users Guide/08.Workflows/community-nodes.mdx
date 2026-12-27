@@ -1,0 +1,81 @@
+---
+title: Community Nodes
+description: InvokeAI community द्वारा लिखे गए node packs, और उन्हें Nodes manager या Git से इंस्टॉल करने का तरीका।
+lastUpdated: 2026-10-26
+---
+
+import { Steps, TabItem, Tabs } from '@astrojs/starlight/components';
+import CommunityNodes from '@components/CommunityNodes.astro';
+
+Node packs [Workflow Editor](/users-guide/workflows/introduction/) में नए nodes जोड़ते हैं। नीचे दिए गए packs community के सदस्यों द्वारा
+लिखे और maintain किए जाते हैं।
+
+:::caution[केवल भरोसेमंद packs इंस्टॉल करें]
+Node pack आपकी machine पर InvokeAI की permissions के साथ Python code चलाता है। Invoke community packs की
+समीक्षा या गारंटी नहीं करता। किसी pack की समस्याएँ उसके लेखक को, उसकी repository पर, report करें।
+:::
+
+## Node pack इंस्टॉल करें
+
+<Tabs syncKey="node-install">
+<TabItem label="Nodes manager">
+
+<Steps>
+
+1. Launchpad में **Nodes** खोलें, या app मेनू में **Manage › Nodes** खोलें। जब multi-user mode चालू हो, तो केवल
+   administrators इसे देखते हैं।
+
+2. **Add Nodes** पर क्लिक करें।
+
+3. Pack का Git URL पेस्ट करें, जिसे नीचे किसी card पर **Copy Git URL** आपके clipboard पर रखता है, और **Install** पर क्लिक करें।
+
+   InvokeAI repository को आपकी nodes डायरेक्टरी में clone करता है और restart के बिना उसके nodes लोड करता है। Pack के साथ आने वाले
+   workflows आपकी workflow library में जोड़े जाते हैं।
+
+4. अगर **Dependencies required** notice दिखे, तो pack के README में सूचीबद्ध Python packages को InvokeAI के
+   environment में इंस्टॉल करें, फिर InvokeAI को रीस्टार्ट करें।
+
+</Steps>
+
+</TabItem>
+<TabItem label="Git">
+
+<Steps>
+
+1. अपनी InvokeAI root डायरेक्टरी के `nodes` फ़ोल्डर में terminal खोलें। Nodes manager का **Add Nodes** view
+   **Nodes Directory** के अंतर्गत इसका path दिखाता है; `custom_nodes_dir` सेटिंग इसे बदलती है।
+
+2. Pack को clone करें:
+
+   ```sh
+   git clone https://github.com/JPPhoto/cinematic-effects-pack.git
+   ```
+
+   इसे अपडेट करने के लिए, pack के फ़ोल्डर में `git pull` चलाएँ और InvokeAI को रीस्टार्ट करें।
+
+3. Nodes manager में **Reload** पर क्लिक करें, या InvokeAI को रीस्टार्ट करें।
+
+</Steps>
+
+आप किसी pack का source ZIP के रूप में डाउनलोड करके उसे `nodes` में उसके अपने फ़ोल्डर में extract भी कर सकते हैं। InvokeAI किसी फ़ोल्डर को
+केवल तब लोड करता है जब उसके top level पर `__init__.py` हो।
+
+</TabItem>
+</Tabs>
+
+[Custom Node Manager](/users-guide/workflows/custom-node-manager/) पेज packs को browse, reload और uninstall करना
+कवर करता है। Community nodes का उपयोग करने वाला workflow किसी भी अन्य की तरह लोड होता है: उसकी `.json` फ़ाइल को workflow library में import करें।
+
+## Node packs browse करें
+
+<CommunityNodes />
+
+## अपना node pack जोड़ें
+
+इस पेज पर हर pack
+[`docs/src/content/community-nodes/`](https://github.com/invoke-ai/InvokeAI/tree/main/docs/src/content/community-nodes) में एक YAML फ़ाइल है।
+अपना pack सूचीबद्ध करने के लिए, pull request में वहाँ एक फ़ाइल जोड़ें;
+[उस फ़ोल्डर का README](https://github.com/invoke-ai/InvokeAI/blob/main/docs/src/content/community-nodes/README.md)
+fields सूचीबद्ध करता है। [Creating Nodes](/development/guides/creating-nodes/) बताता है कि pack कैसे बनाएँ।
+
+किसी pack में मदद के लिए, [InvokeAI Discord](https://discord.gg/ZmtBAhwWhy) में पूछें।

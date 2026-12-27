@@ -82,6 +82,7 @@ def test_loader_vae_ui_filter_includes_qwen_image_and_anima() -> None:
     assert set(field.json_schema_extra["ui_model_base"]) == {
         BaseModelType.QwenImage.value,
         BaseModelType.Anima.value,
+        BaseModelType.Wan.value,
     }
 
 

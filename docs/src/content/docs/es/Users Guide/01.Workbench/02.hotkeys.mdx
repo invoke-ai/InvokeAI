@@ -1,0 +1,220 @@
+---
+title: Atajos de teclado
+description: Todos los atajos de teclado predeterminados de Invoke, dónde funciona cada uno y cómo cambiar, añadir, desactivar o restablecer atajos en Settings.
+lastUpdated: 2026-11-14
+---
+
+import { Steps } from '@astrojs/starlight/components';
+
+La mayoría de los comandos de Invoke tienen un atajo de teclado, y puedes cambiar cualquiera de ellos. Esta página explica dónde funcionan los atajos, cómo cambiarlos y enumera todos los predeterminados.
+
+En las tablas, <kbd>Mod</kbd> significa <kbd>Ctrl</kbd> en Windows y Linux y <kbd>Cmd</kbd> en macOS. En macOS, <kbd>Alt</kbd> es la tecla <kbd>Option</kbd>. Invoke muestra cada atajo con los nombres de tecla de tu plataforma.
+
+## Dónde funcionan los atajos
+
+- Los atajos de **App** funcionan en cualquier parte del espacio de trabajo.
+- Los atajos de **panel** (Canvas, Workflows, Viewer, Gallery, Queue) solo funcionan mientras ese panel tiene el foco del teclado. Haz clic en un panel, o mueve el foco a él, para dar prioridad a sus teclas. El panel central tiene el foco cuando se abre un proyecto, y lo recupera cuando una ventana con el foco se acopla o se cierra. Los atajos de Viewer pertenecen al panel **Preview**.
+- Cuando un atajo de panel usa la misma tecla que un atajo de App, el atajo del panel tiene prioridad mientras ese panel tiene el foco, y el atajo de App funciona en todos los demás lugares. Por ejemplo, <kbd>T</kbd> selecciona la herramienta de texto en el Canvas y contrae el panel izquierdo en otros lugares.
+- Mientras escribes en un campo de texto, los atajos de una sola tecla no hacen nada, para que nunca se interrumpa lo que escribes. Los atajos que tienen sentido al escribir un prompt siguen funcionando ahí: Invoke, Invoke Front, Invoke To Other Destination, Focus Prompt, las teclas del historial de prompts y del peso del prompt, Open Project Switcher, Open Settings, la paleta de comandos y las teclas de foco de regiones y widgets.
+- Mientras hay un diálogo abierto, solo funciona el atajo de la paleta de comandos.
+- Un menú o una lista abiertos conservan sus propias teclas de flecha, <kbd>Enter</kbd>, <kbd>Esc</kbd>, <kbd>Space</kbd> y teclas de letras.
+- <kbd>Space</kbd> o <kbd>Enter</kbd> sin modificadores sobre un botón o mosaico con el foco siempre lo pulsan, sea cual sea el atajo. Del mismo modo, un control deslizante o un grupo de botones de opción con el foco conservan sus teclas de flecha, <kbd>Home</kbd> y <kbd>End</kbd>.
+- Algunos atajos, como el zoom <kbd>Mod</kbd>+<kbd>1</kbd> del Canvas, también son atajos del navegador. Solo funcionan cuando el navegador pasa las teclas a la página.
+
+El chip **Shortcuts** de la barra de estado enumera las teclas de lo que tenga el foco, incluidos los gestos de puntero del Canvas y las teclas que se mantienen pulsadas y que no se pueden personalizar, como mantener <kbd>C</kbd> para la herramienta de marco.
+
+## Cambiar los atajos
+
+Abre **Settings** (<kbd>Mod</kbd>+<kbd>,</kbd>, o el menú de la aplicación) y elige **Keyboard shortcuts**. También puedes elegir **Keyboard Shortcuts** en la [paleta de comandos](#app), o **Keyboard shortcut settings** en el chip **Shortcuts** de la barra de estado.
+
+La lista **Hotkeys** agrupa todos los atajos en App, Canvas, Workflows, Viewer, Gallery y Queue, esté o no ese panel en tu diseño. **Search hotkeys** filtra la lista por nombre de comando o por tecla predeterminada. Tus atajos se guardan con tu cuenta y se aplican en todos los proyectos.
+
+<Steps>
+1. Haz clic en un chip de tecla de una fila para cambiarlo. El chip muestra **Press keys**: pulsa la nueva combinación. Pulsa <kbd>Esc</kbd> para dejar de grabar sin cambiar el chip, o haz clic en el botón de papelera para quitar esa tecla.
+2. Haz clic en **+** (**Add hotkey**) para dar otra tecla al comando. Un comando puede tener varias.
+3. Haz clic en la marca de verificación (**Save hotkey edit**) para conservar el cambio, o en **×** (**Cancel hotkey edit**) para descartarlo.
+</Steps>
+
+- **Disable** quita todas las teclas de un comando. La fila muestra entonces **Disabled**.
+- Un punto junto al nombre de un comando indica un atajo que difiere de su valor predeterminado. El botón **Reset hotkey** de la fila lo devuelve al predeterminado; **Reset all**, en la parte superior de la lista, restablece todos los atajos.
+
+Invoke comprueba cada cambio antes de que lo guardes:
+
+- **Conflicts with …** (en rojo) significa que otro comando ya usa esa tecla donde funciona este, así que la tecla haría dos cosas a la vez. La marca de verificación sigue desactivada hasta que eliges otra tecla o cambias primero el otro comando.
+- **Duplicate binding in this hotkey** significa que la misma tecla aparece dos veces en una fila.
+- **Takes this key from … while … has focus** y **… takes this key while … has focus** (en amarillo) significan que un atajo de panel y un atajo de App comparten la tecla. Esto está permitido: cada uno sigue funcionando en su propio lugar, como se describe en [Dónde funcionan los atajos](#where-shortcuts-work).
+
+## App
+
+Estos funcionan en cualquier parte del espacio de trabajo.
+
+| Teclas | Comando | Qué hace |
+| --- | --- | --- |
+| <kbd>Mod</kbd>+<kbd>K</kbd> | Open Command Palette | Abre o cierra la paleta de comandos, incluso mientras escribes o hay un diálogo abierto |
+| <kbd>Mod</kbd>+<kbd>Enter</kbd> | Invoke | Pone en cola la ruta activa |
+| <kbd>Mod</kbd>+<kbd>Shift</kbd>+<kbd>Enter</kbd> | Invoke Front | Pone en cola por delante de tus elementos pendientes |
+| <kbd>Mod</kbd>+<kbd>Alt</kbd>+<kbd>Enter</kbd> | Invoke To Other Destination | Pone en cola una vez con los resultados enviados al otro destino (Gallery en lugar de Canvas, o Canvas en lugar de Gallery). La ruta guardada no cambia. |
+| <kbd>Shift</kbd>+<kbd>X</kbd> | Cancel current or next queue item | Cancela el elemento que se está ejecutando o, entre dos elementos, el siguiente en espera. Mantener pulsada la tecla cancela un elemento |
+| <kbd>Mod</kbd>+<kbd>Shift</kbd>+<kbd>X</kbd> | Cancel all queue items | Cancela todos los elementos sin terminar, después de que lo confirmes |
+| <kbd>Alt</kbd>+<kbd>A</kbd> | Focus Prompt | Abre Generate y pone el cursor en el prompt |
+| <kbd>Alt</kbd>+<kbd>↑</kbd> / <kbd>Alt</kbd>+<kbd>↓</kbd> | Prompt History Prev / Prompt History Next | Recorre tu historial de prompts |
+| <kbd>Ctrl</kbd>+<kbd>↑</kbd> / <kbd>Ctrl</kbd>+<kbd>↓</kbd> | Prompt Weight Up / Prompt Weight Down | Sube o baja el peso de atención en la posición del cursor en un campo de prompt. Solo funciona cuando el modelo seleccionado lee la sintaxis de atención; <kbd>Ctrl</kbd> también es Control en macOS. |
+| <kbd>Mod</kbd>+<kbd>P</kbd> | Open Project Switcher | Abre el selector de proyectos |
+| <kbd>Mod</kbd>+<kbd>,</kbd> | Open Settings | Abre Settings |
+| <kbd>1</kbd> | Open Generate | Muestra el panel Generate |
+| <kbd>2</kbd> | Open Canvas | Muestra el Canvas en el centro |
+| <kbd>3</kbd> | Open Upscale | Muestra el panel Upscale |
+| <kbd>4</kbd> | Open Workflow editor | Muestra el Workflow editor en el centro |
+| <kbd>5</kbd> | Open Model Manager | Abre el Model Manager |
+| <kbd>6</kbd> | Open Queue | Muestra el panel Queue |
+
+### Diseño y foco
+
+| Teclas | Comando | Qué hace |
+| --- | --- | --- |
+| <kbd>T</kbd> o <kbd>O</kbd> | Toggle Left Panel | Contrae o expande el panel izquierdo |
+| <kbd>G</kbd> | Toggle Right Panel | Contrae o expande el panel derecho |
+| <kbd>F</kbd> | Toggle Panels | Contrae o expande a la vez todos los paneles laterales e inferiores |
+| <kbd>Z</kbd> | Toggle Preview | Mueve la Preview al centro o la saca de él |
+| <kbd>Mod</kbd>+<kbd>Alt</kbd>+<kbd>Z</kbd> | Undo layout change | Deshace el último cambio en el diseño |
+| <kbd>Mod</kbd>+<kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> | Redo layout change | Rehace el cambio de diseño que deshiciste |
+| <kbd>Alt</kbd>+<kbd>1</kbd> a <kbd>Alt</kbd>+<kbd>4</kbd> | Select Compose Preset, Select Edit Preset, Select Video Preset, Select Workflow Preset | Cambia a ese preset de diseño integrado |
+| <kbd>Alt</kbd>+<kbd>Shift</kbd>+teclas de flecha (<kbd>Ctrl</kbd>+<kbd>Cmd</kbd>+teclas de flecha en macOS) | Focus Region Left, Right, Up, Down | Mueve el foco del teclado a la región vecina del espacio de trabajo |
+| <kbd>Alt</kbd>+<kbd>Page Up</kbd> / <kbd>Alt</kbd>+<kbd>Page Down</kbd> | Select Previous Widget / Select Next Widget | Muestra el panel anterior o siguiente de la región con el foco |
+
+**Revert layout to saved preset**, **Save Layout Preset** y **Show widgets** no tienen teclas predeterminadas; asígnalas en Settings si las usas a menudo. Consulta la [visita guiada](/users-guide/workbench/introduction/) para conocer los diseños y los presets.
+
+## Canvas
+
+Estos funcionan mientras el Canvas tiene el foco. Las teclas de herramientas, tamaño del pincel, color y deshacer también funcionan mientras el panel **Layers** tiene el foco.
+
+### Herramientas y colores
+
+| Teclas | Comando | Qué hace |
+| --- | --- | --- |
+| <kbd>H</kbd> | Select pan tool | Herramienta de desplazamiento |
+| <kbd>V</kbd> | Select move tool | Herramienta de mover |
+| <kbd>Shift</kbd>+<kbd>T</kbd> | Transform selected layer | Empieza a transformar la capa seleccionada, o selecciona la herramienta Transform cuando no hay ninguna capa seleccionada |
+| <kbd>B</kbd> | Select brush tool | Herramienta de pincel |
+| <kbd>E</kbd> | Select eraser tool | Herramienta de borrador |
+| <kbd>L</kbd> | Select lasso tool | Herramienta de lazo; vuelve a pulsar para alternar entre mano alzada y polígono |
+| <kbd>M</kbd> | Select marquee tool | Herramienta de selección rectangular o elíptica; vuelve a pulsar para alternar entre rectángulo y elipse |
+| <kbd>U</kbd> | Select shape tool | Herramienta de formas; vuelve a pulsar para recorrer rectángulo, elipse, triángulo, estrella, polígono y mano alzada |
+| <kbd>T</kbd> | Select text tool | Herramienta de texto |
+| <kbd>G</kbd> | Select gradient tool | Herramienta de degradado |
+| <kbd>I</kbd> | Select color picker | Herramienta de selector de color |
+| <kbd>[</kbd> / <kbd>]</kbd> | Decrease brush/eraser size / Increase brush/eraser size | Cambia el tamaño del pincel o del borrador |
+| <kbd>X</kbd> | Swap foreground and background colors | Intercambia el par de colores |
+| <kbd>D</kbd> | Reset colors to black and white | Restablece el par de colores |
+| <kbd>Mod</kbd>+<kbd>Z</kbd> | Undo canvas edit | Deshace la última edición del lienzo |
+| <kbd>Mod</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> o <kbd>Mod</kbd>+<kbd>Y</kbd> | Redo canvas edit | Rehace la edición del lienzo que deshiciste |
+
+**Select generation frame tool** no tiene tecla predeterminada, porque <kbd>C</kbd> ya selecciona la herramienta de marco mientras la mantienes pulsada.
+
+### Capas y selección
+
+| Teclas | Comando | Qué hace |
+| --- | --- | --- |
+| <kbd>Alt</kbd>+<kbd>[</kbd> / <kbd>Alt</kbd>+<kbd>]</kbd> | Previous canvas entity / Next canvas entity | Con más de un resultado preparado o en generación, recorre los resultados. Si no, selecciona la capa anterior o siguiente. |
+| <kbd>Q</kbd> | Quick switch to bookmarked or previous layer | Selecciona la capa marcada, o la capa que tenías seleccionada antes |
+| Teclas de flecha | Nudge layer left, right, up, down | Mueve la capa seleccionada 1 px. Con más de un resultado preparado o en generación, <kbd>←</kbd> y <kbd>→</kbd> recorren los resultados en su lugar, salvo que esté activa la herramienta Move o Transform. |
+| <kbd>Shift</kbd>+teclas de flecha | Nudge layer left, right, up, down 10px | Mueve la capa seleccionada 10 px |
+| <kbd>Delete</kbd> o <kbd>Backspace</kbd> | Delete selected canvas item | Borra los píxeles seleccionados cuando hay una selección; si no, elimina las capas seleccionadas |
+| <kbd>Shift</kbd>+<kbd>C</kbd> | Clear selected mask | Vacía la capa de máscara seleccionada |
+| <kbd>Shift</kbd>+<kbd>H</kbd> | Hide control, guidance and mask layers | Oculta o muestra las capas de control, de guía y de máscara |
+| <kbd>Mod</kbd>+<kbd>C</kbd> / <kbd>Mod</kbd>+<kbd>X</kbd> | Copy selection / Cut selection | Copia o corta la selección |
+| <kbd>Mod</kbd>+<kbd>V</kbd> | Paste image | Pega una imagen desde el portapapeles |
+| <kbd>Mod</kbd>+<kbd>A</kbd> | Select all | Selecciona todo el contenido del lienzo |
+| <kbd>Mod</kbd>+<kbd>D</kbd> | Deselect | Borra la selección |
+| <kbd>Mod</kbd>+<kbd>Shift</kbd>+<kbd>I</kbd> | Invert selection | Invierte la selección |
+| <kbd>Mod</kbd>+<kbd>J</kbd> | Duplicate layer | Duplica las capas seleccionadas, o copia los píxeles seleccionados a una capa nueva cuando hay una selección |
+| <kbd>Mod</kbd>+<kbd>G</kbd> | Group selected layers | Agrupa las capas seleccionadas |
+| <kbd>Mod</kbd>+<kbd>Shift</kbd>+<kbd>G</kbd> | Ungroup selected layers | Desagrupa un grupo seleccionado, o saca las capas seleccionadas de su grupo |
+| <kbd>Mod</kbd>+<kbd>E</kbd> | Merge layer down | Combina la capa seleccionada con la de debajo |
+| <kbd>Mod</kbd>+<kbd>]</kbd> / <kbd>Mod</kbd>+<kbd>[</kbd> | Bring layer forward / Send layer backward | Sube o baja un nivel las capas seleccionadas |
+| <kbd>Mod</kbd>+<kbd>Shift</kbd>+<kbd>]</kbd> / <kbd>Mod</kbd>+<kbd>Shift</kbd>+<kbd>[</kbd> | Bring layer to front / Send layer to back | Mueve las capas seleccionadas arriba del todo o abajo del todo |
+
+### Marco y vista
+
+| Teclas | Comando | Qué hace |
+| --- | --- | --- |
+| <kbd>Shift</kbd>+<kbd>N</kbd> | Fit frame to layers | Ajusta el marco de generación alrededor de las capas y después ajusta la vista |
+| <kbd>Shift</kbd>+<kbd>B</kbd> | Fit frame to masks | Ajusta el marco de generación alrededor de las máscaras |
+| <kbd>Mod</kbd>+<kbd>Alt</kbd>+<kbd>N</kbd> | Clear canvas | Pide confirmación para vaciar el lienzo |
+| <kbd>Mod</kbd>+<kbd>1</kbd> a <kbd>Mod</kbd>+<kbd>4</kbd> | Zoom to 100%, 200%, 400%, 800% | Hace zoom alrededor del centro de la vista |
+
+**Crop all layers to frame**, **Flip horizontal**, **Flip vertical**, **Save Canvas to Gallery** y **Save Frame to Gallery** no tienen teclas predeterminadas.
+
+### Barra de preparación
+
+Cuando la barra de preparación bajo el Canvas tiene el foco, se aplican sus propias teclas en lugar de las del Canvas, y no se pueden cambiar:
+
+| Teclas | Qué hace |
+| --- | --- |
+| <kbd>←</kbd> / <kbd>→</kbd> | Con más de un resultado, pasa al resultado anterior o siguiente |
+| <kbd>Delete</kbd> o <kbd>Backspace</kbd> | Descarta el resultado seleccionado |
+
+Las teclas de flecha nunca mueven una capa mientras el foco está en la barra de preparación.
+
+## Workflows
+
+Estos funcionan mientras el Workflow editor tiene el foco.
+
+| Teclas | Comando | Qué hace |
+| --- | --- | --- |
+| <kbd>Shift</kbd>+<kbd>A</kbd> o <kbd>Space</kbd> | Add workflow node | Abre el selector de nodos |
+| <kbd>Mod</kbd>+<kbd>C</kbd> | Copy workflow selection | Copia la selección actual |
+| <kbd>Mod</kbd>+<kbd>V</kbd> | Paste workflow selection | Pega los nodos copiados y las conexiones entre ellos |
+| <kbd>Mod</kbd>+<kbd>Shift</kbd>+<kbd>V</kbd> | Paste workflow selection with connections | También restaura las conexiones entrantes desde nodos que siguen en el workflow y quedaron fuera de la selección |
+| <kbd>Mod</kbd>+<kbd>D</kbd> | Duplicate workflow selection | Duplica la selección |
+| <kbd>Mod</kbd>+<kbd>A</kbd> | Select all workflow nodes | Selecciona todos los nodos |
+| <kbd>Delete</kbd> o <kbd>Backspace</kbd> | Delete workflow selection | Elimina la selección |
+| <kbd>Mod</kbd>+<kbd>Z</kbd> | Undo workflow edit | Deshace el último cambio en el workflow |
+| <kbd>Mod</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> o <kbd>Mod</kbd>+<kbd>Y</kbd> | Redo workflow edit | Rehace el último cambio deshecho |
+
+## Viewer
+
+Estos funcionan mientras la Preview tiene el foco. Las teclas de recuperación y **Load Workflow** también funcionan en la galería; actúan sobre la imagen seleccionada.
+
+| Teclas | Comando | Qué hace |
+| --- | --- | --- |
+| <kbd>←</kbd> / <kbd>→</kbd> | Show previous item / Show next item | Recorre los elementos de la galería, salvo mientras comparas |
+| <kbd>Delete</kbd> o <kbd>Backspace</kbd> | Delete preview image | Elimina el elemento mostrado |
+| <kbd>T</kbd> | Toggle filmstrip | Muestra u oculta la tira de miniaturas |
+| <kbd>I</kbd> | Toggle details | Muestra u oculta los detalles |
+| <kbd>1</kbd> | Zoom preview to 100% | Muestra una imagen a tamaño real |
+| <kbd>F</kbd> | Zoom preview to fit | Ajusta una imagen a la Preview |
+| <kbd>C</kbd> | Swap comparison images | Intercambia las dos imágenes que se comparan |
+| <kbd>M</kbd> | Next comparison mode | Cambia al siguiente modo de comparación mientras comparas |
+| <kbd>Esc</kbd> | Cancel or exit compare | Cancela **Select for compare** mientras espera una segunda imagen, o cierra la comparación |
+| <kbd>R</kbd> | Remix | Recupera los ajustes de la imagen, excepto la semilla |
+| <kbd>A</kbd> | Recall All | Recupera todos los ajustes de la imagen |
+| <kbd>S</kbd> | Recall Seed | Recupera la semilla |
+| <kbd>P</kbd> | Recall Prompts | Recupera los prompts |
+| <kbd>D</kbd> | Use Size | Recupera el tamaño de la imagen |
+| <kbd>W</kbd> | Load Workflow | Abre en el Workflow editor el workflow guardado en la imagen o el video |
+
+## Gallery
+
+Estos funcionan mientras la galería tiene el foco. Consulta la [referencia de la galería](/users-guide/gallery/gallery-reference/) para saber cómo funciona la selección.
+
+| Teclas | Comando | Qué hace |
+| --- | --- | --- |
+| Teclas de flecha, o <kbd>Alt</kbd>+teclas de flecha | Gallery navigation up, right, down, left | Pasa al siguiente elemento y lo selecciona |
+| <kbd>Shift</kbd>+teclas de flecha | Extend gallery selection up, right, down, left | Amplía la selección |
+| <kbd>Mod</kbd>+teclas de flecha | Move gallery focus up, right, down, left without selecting | Mueve el foco sin cambiar la selección |
+| <kbd>Mod</kbd>+<kbd>A</kbd> | Select all gallery images on page | Selecciona todos los elementos de la página |
+| <kbd>Delete</kbd> o <kbd>Backspace</kbd> | Delete gallery selection | Elimina los elementos seleccionados |
+| <kbd>R</kbd> | Remix | Recupera los ajustes de la imagen seleccionada, excepto la semilla |
+| <kbd>.</kbd> | Toggle gallery image star | Marca o desmarca con estrella los elementos seleccionados |
+| <kbd>Esc</kbd> | Cancel or exit compare | Cancela **Select for compare** mientras espera una segunda imagen, o cierra la comparación |
+
+**Clear gallery selection**, **Add or remove the focused gallery item from the selection** y **Toggle gallery starred-only filter** no tienen teclas predeterminadas.
+
+## Queue
+
+Mientras una fila del panel Queue tiene el foco, <kbd>A</kbd> ejecuta **Recall All**: recupera todos los ajustes de ese trabajo en el panel Generate, o en el panel Video si es un trabajo de video. En el resto de la cola, la tecla no hace nada. Consulta [Generar y modificar imágenes fijas](/users-guide/image-generation/introduction/) para saber qué puede recuperar un trabajo.
+
+## Image Map
+
+Mientras el Image Map tiene el foco, <kbd>Esc</kbd> ejecuta **Clear cluster selection**. Aparece en App, en Settings, mientras hay un Image Map abierto.

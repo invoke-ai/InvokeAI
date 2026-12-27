@@ -1,7 +1,5 @@
-import gc
 import logging
 import queue
-import sys
 import threading
 import time
 import weakref
@@ -11,12 +9,11 @@ from functools import wraps
 from logging import Logger
 from typing import Any, Callable, Collection, Dict, Generator, List, NamedTuple, Optional, Protocol
 
-import psutil
 import torch
 
-from invokeai.app.util.torch_cuda_allocator import expandable_segments_enabled
 from invokeai.backend.model_manager.cache_key import get_model_cache_key  # noqa: F401 - public import compatibility
 from invokeai.backend.model_manager.load.memory_snapshot import MemorySnapshot
+from invokeai.backend.model_manager.load.model_cache import memory_manager
 from invokeai.backend.model_manager.load.model_cache.cache_record import CacheRecord
 from invokeai.backend.model_manager.load.model_cache.cache_stats import CacheStats
 from invokeai.backend.model_manager.load.model_cache.cached_model.cached_model_only_full_load import (
@@ -24,6 +21,17 @@ from invokeai.backend.model_manager.load.model_cache.cached_model.cached_model_o
 )
 from invokeai.backend.model_manager.load.model_cache.cached_model.cached_model_with_partial_load import (
     CachedModelWithPartialLoad,
+)
+from invokeai.backend.model_manager.load.model_cache.memory_manager import (
+    GB,  # noqa: F401 - public import compatibility
+    MB,
+    MIN_RAM_CACHE_BYTES,  # noqa: F401 - public import compatibility
+    RAM_CACHE_BASELINE_BYTES,  # noqa: F401 - public import compatibility
+    RAM_CACHE_SYSTEM_FRACTION,  # noqa: F401 - public import compatibility
+    CacheClearResult,
+    CompanionResidencyTarget,
+    MemoryManager,
+    OffloadLedger,
 )
 from invokeai.backend.model_manager.load.model_cache.ram_budget import RamBudget
 from invokeai.backend.model_manager.load.model_cache.shared_cpu_weights import (
@@ -36,28 +44,9 @@ from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.torch
 )
 from invokeai.backend.model_manager.load.model_util import calc_model_size_by_data
 from invokeai.backend.model_manager.taxonomy import AnyModel
-from invokeai.backend.util.devices import EmptyCacheOutcome, TorchDevice, device_has_dedicated_vram
-from invokeai.backend.util.level_zero import xpu_device_is_integrated
 from invokeai.backend.util.logging import InvokeAILogger
 from invokeai.backend.util.prefix_logger_adapter import PrefixedLoggerAdapter
 from invokeai.backend.working_memory import probe
-
-# Size of a GB in bytes.
-GB = 2**30
-
-# Size of a MB in bytes.
-MB = 2**20
-
-# Default RAM-cache sizing constants. These are used both by the per-device heuristic
-# (_calc_ram_available_to_model_cache) and by the multi-GPU global budget cap
-# (ModelManagerService.build_model_manager), so the two stay consistent.
-#
-# - RAM_CACHE_SYSTEM_FRACTION: fraction of total system RAM the model cache may use by default.
-# - RAM_CACHE_BASELINE_BYTES:  assumed non-model RAM used by InvokeAI itself, reserved before sizing.
-# - MIN_RAM_CACHE_BYTES:       absolute floor so the cache is never sized uselessly small.
-RAM_CACHE_SYSTEM_FRACTION = 0.5
-RAM_CACHE_BASELINE_BYTES = 2 * GB
-MIN_RAM_CACHE_BYTES = 4 * GB
 
 _DEFERRED_RECONCILE = object()
 _DEFERRED_STOP = object()
@@ -91,6 +80,18 @@ class _AbandonedHolderRelease(NamedTuple):
     cache_entry_ref: "weakref.ReferenceType[CacheRecord]"
     held_first_use: bool
     hold_epoch: int
+
+
+class _DetachedHandleRelease(NamedTuple):
+    """Deferred work for an integrated-device handle finalizer.
+
+    The record is weak here: a finalizer can run while the record is still attached, and queued work
+    must not pin an entry that pressure eviction has already released. Truly detached records are
+    kept strongly by ``ModelCache._detached_handle_records`` until this work is handled.
+    """
+
+    cache: "ModelCache"
+    cache_entry_ref: "weakref.ReferenceType[CacheRecord]"
 
 
 class FirstUseClaim:
@@ -219,18 +220,21 @@ def _run_deferred_work(cache_ref: "weakref.ReferenceType[ModelCache]", work_queu
                 if work is _DEFERRED_RECONCILE:
                     cache._reconcile_budget_if_pending()
                 else:
-                    assert isinstance(work, _AbandonedHolderRelease)
+                    assert isinstance(work, (_AbandonedHolderRelease, _DetachedHandleRelease))
                     cache_entry = work.cache_entry_ref()
                     if cache_entry is not None:
-                        # Dequeued means gone: whatever happens to this item from here on - the
-                        # handler raising, this thread dying inside it, a fork snapshotting it
-                        # mid-drain - it will never be queued again, so the coalescing gate it
-                        # closed (CacheRecord.abandonment_release_pending) must open now, not in
-                        # the handler and not in a recovery that a raise or a fork can skip. A
-                        # finalizer landing between here and the handler queues at most one
-                        # duplicate, which drains as a no-op.
-                        cache_entry.abandonment_release_pending = False
-                        cache._release_abandoned_holder(cache_entry, work.held_first_use, work.hold_epoch)
+                        if isinstance(work, _AbandonedHolderRelease):
+                            # Dequeued means gone: whatever happens to this item from here on - the
+                            # handler raising, this thread dying inside it, a fork snapshotting it
+                            # mid-drain - it will never be queued again, so the coalescing gate it
+                            # closed (CacheRecord.abandonment_release_pending) must open now, not in
+                            # the handler and not in a recovery that a raise or a fork can skip. A
+                            # finalizer landing between here and the handler queues at most one
+                            # duplicate, which drains as a no-op.
+                            cache_entry.abandonment_release_pending = False
+                            cache._release_abandoned_holder(cache_entry, work.held_first_use, work.hold_epoch)
+                        else:
+                            cache._release_detached_model_handle(cache_entry)
             except Exception:
                 if cache is not None:
                     cache._logger.exception("Error processing deferred model-cache work")
@@ -241,8 +245,8 @@ def _run_deferred_work(cache_ref: "weakref.ReferenceType[ModelCache]", work_queu
                 # record, removing it from the cache AND subtracting its bytes from the RamBudget,
                 # so holding it would leave the budget under-reporting a model that is still
                 # resident. `cache` must go for the same reason this function takes a weakref at
-                # all, and `cache_entry` is the strong reference the queue deliberately does not
-                # keep - parking on the next get() while still holding it would defeat the point.
+                # all. A detached-handle item intentionally owns its record through this point;
+                # clearing both references before blocking lets the worker release that ownership.
                 work = None
                 cache = None
                 cache_entry = None
@@ -276,8 +280,8 @@ def _run_shutdown_deferred_work(
 
     Shutdown can retain a record for a live first-use claim, then the normal deferred worker can
     die before that claim is dropped. This worker is started by shutdown in an ordinary thread
-    context and handles only post-shutdown abandonment releases. It catches BaseException per item:
-    cleanup must survive the same failure modes that can kill the normal worker.
+    context. It also handles detached ownership and the last handle's pending budget reconcile.
+    It catches BaseException per item: cleanup must survive the same failures as the normal worker.
     """
     while True:
         work = work_queue.get()
@@ -286,14 +290,21 @@ def _run_shutdown_deferred_work(
         try:
             if work is _SHUTDOWN_DEFERRED_STOP:
                 return
-            cache = cache_ref()
+            cache = work.cache if isinstance(work, _DetachedHandleRelease) else cache_ref()
             if cache is None:
                 return
-            assert isinstance(work, _AbandonedHolderRelease)
+            if work is _DEFERRED_RECONCILE:
+                cache._handle_reconcile_queued = False
+                cache._reconcile_budget_if_pending()
+                continue
+            assert isinstance(work, (_AbandonedHolderRelease, _DetachedHandleRelease))
             cache_entry = work.cache_entry_ref()
             if cache_entry is not None:
-                cache_entry.abandonment_release_pending = False
-                cache._release_abandoned_holder(cache_entry, work.held_first_use, work.hold_epoch)
+                if isinstance(work, _AbandonedHolderRelease):
+                    cache_entry.abandonment_release_pending = False
+                    cache._release_abandoned_holder(cache_entry, work.held_first_use, work.hold_epoch)
+                else:
+                    cache._release_detached_model_handle(cache_entry)
         except BaseException:
             if cache is not None:
                 _log_best_effort(cache._logger, "exception", "Error processing shutdown model-cache work")
@@ -334,6 +345,7 @@ class _ModelLoadReadWriteLock:
         self._readers = 0
         self._writers_waiting = 0
         self._writer_active = False
+        self._writer_thread_id: Optional[int] = None
 
     @contextmanager
     def read_lock(self) -> Generator[None, None, None]:
@@ -359,6 +371,7 @@ class _ModelLoadReadWriteLock:
                 while self._writer_active or self._readers > 0:
                     self._cond.wait()
                 self._writer_active = True
+                self._writer_thread_id = threading.get_ident()
                 acquired = True
             finally:
                 # Decrement even if wait() raises (e.g. an async exception delivered to
@@ -377,7 +390,17 @@ class _ModelLoadReadWriteLock:
         finally:
             with self._cond:
                 self._writer_active = False
+                self._writer_thread_id = None
                 self._cond.notify_all()
+
+    def write_lock_held_by_current_thread(self) -> bool:
+        """True only when the calling thread is the one currently holding the write lock.
+
+        Reads lock state that only the writer itself writes: `_writer_thread_id` is set at acquisition and
+        cleared at release, so no extra locking is needed - while this thread holds the write lock, no other
+        thread can change these fields, and the worst a racing reader can observe is the released (False) state.
+        """
+        return self._writer_active and self._writer_thread_id == threading.get_ident()
 
 
 # Process-global lock guarding the non-thread-safe model load machinery. See _ModelLoadReadWriteLock.
@@ -429,6 +452,18 @@ def synchronized(method: Callable[..., Any]) -> Callable[..., Any]:
     return wrapper
 
 
+def cuda_device_synchronized(method: Callable[..., Any]) -> Callable[..., Any]:
+    """Acquire device-allocation admission before the cache lock for transfer entry points."""
+    synchronized_method = synchronized(method)
+
+    @wraps(method)
+    def wrapper(self, *args, **kwargs):
+        with cuda_device_allocation_lock(self._execution_device):
+            return synchronized_method(self, *args, **kwargs)
+
+    return wrapper
+
+
 def record_activity(method: Callable[..., Any]) -> Callable[..., Any]:
     """A decorator that records activity after a method completes successfully.
 
@@ -449,13 +484,6 @@ class CacheEntrySnapshot:
     cache_key: str
     total_bytes: int
     current_vram_bytes: int
-
-
-@dataclass(frozen=True)
-class CacheClearResult:
-    models_cleared: int
-    bytes_freed: int
-    vram_release_refused: bool  # the device refused to return its cached blocks after the drop
 
 
 class CacheMissCallback(Protocol):
@@ -484,58 +512,45 @@ class CacheModelsClearedCallback(Protocol):
     ) -> None: ...
 
 
-# Below this, torch's releasable cache cannot matter to the driver's share of a working-memory reserve (kernel modules
-# and library workspaces run to hundreds of MB), and releasing it would cost a device synchronization per lock. The
-# same size is the least shortfall worth a trim, or a rescue offload, to close.
-_MIN_RELEASABLE_FOR_RESERVE = 256 * MB
-
-# The least a follow-up step asks a partly offloaded model for (`_offload_unlocked_models`). The driver gets memory back
-# in allocator chunks (segments of 2-20 MB and up, pool chunks, pages unmapped late), so a step for a remainder of a few
-# MB can return nothing, and doubling up from it takes several steps to reach a chunk. 64 MB covers in one step the
-# 35-55 MB left after a VAE's partial offload (as measured), and costs at most that much re-streaming later.
-_MIN_FOLLOW_UP_OFFLOAD = 64 * MB
+# shortcut: coordinates one process only; multi-process coordination requires a shared reservation.
+_INTEGRATED_CUDA_ADMISSION_LOCK = threading.RLock()
 
 
-@dataclass
-class OffloadLedger:
-    """What the offloads of one request leave pending (`ModelCache._offload_unlocked_models`): a lock across all its
-    paced passes (`_lock_paced` hands one to `lock` and each `continue_lock`), one `make_room_in_vram` call, or one
-    reserve release. Nothing outlives the request.
+@contextmanager
+def cuda_device_allocation_lock(device: torch.device) -> Generator[None, None, None]:
+    """Serialize allocations across an integrated CUDA device's shared memory pool.
 
-    `peer_trim_left`: whether the request may still run its one trim past a busy peer device (`ModelCache._force_trim`).
-    A lock's passes share one; its reserve release on Windows renews it, since a reserve left short hangs there.
-    `raise_on_failure`: that trim raises a backend failure instead of logging it (the reserve release on Windows).
-    `deferred_bytes`: bytes the pool still holds for the request because a busy device deferred their trim: weights it
-    offloaded, or the pool's unused bytes the reserve release counts on. The driver does not see them and an async pool
-    or expandable segments credit none of a pool's unused bytes, so without them each paced pass would offload the same
-    shortfall again from the next models. They count until a release runs (`TorchDevice.release_epoch` moves past
-    `deferred_epoch`, the count when the first of them was deferred), and never for more than the pool's unused bytes,
-    which the load's own allocations reuse first. Only the request's own deferrals and the releases that ran count:
-    another device's later deferral or a refused release neither settles nor revives them.
+    Dedicated CUDA/ROCm devices yield without locking: their VRAM is not the host pool, the cache lock already
+    serializes the transfers that touch it, and out-of-cache allocations on them stay unserialized.
     """
-
-    peer_trim_left: bool = True
-    raise_on_failure: bool = False
-    deferred_bytes: int = 0
-    deferred_epoch: int = 0
-
-    def defer(self, nbytes: int, epoch: int) -> None:
-        """Credit bytes whose trim a busy device deferred. `epoch` is `TorchDevice.release_epoch()` read before that
-        trim was asked for: a release that ran since an earlier deferral has returned those bytes, and one that ran
-        in between may have returned these, so neither stays credited."""
-        if epoch != self.deferred_epoch:
-            self.deferred_bytes = 0
-            self.deferred_epoch = epoch
-        self.deferred_bytes += nbytes
+    if memory_manager.device_is_integrated_cuda(device):
+        with _INTEGRATED_CUDA_ADMISSION_LOCK:
+            yield
+    else:
+        yield
 
 
-def _is_integrated_xpu(device: torch.device) -> bool:
-    """Whether ``device`` is an Intel integrated GPU, i.e. one whose VRAM *is* system RAM.
+@contextmanager
+def patch_transfer_lock(
+    device: torch.device | None, *, exclusive: bool, restoring: bool = False
+) -> Generator[None, None, None]:
+    """Exclude construction while applying patches, before taking device admission.
 
-    Narrower than ``not device_has_dedicated_vram()``: CPU and MPS also share memory, but their
-    keep-RAM-copy behaviour is long-standing and out of scope here.
+    Restoration can skip the write-preferring load lock unless sharing the CUDA
+    memory pool with construction or restoring an explicitly exclusive patch.
     """
-    return device.type == "xpu" and xpu_device_is_integrated(device) is True
+    if exclusive:
+        load_lock = MODEL_LOAD_LOCK.write_lock()
+    elif not restoring or (device is not None and memory_manager.device_is_integrated_cuda(device)):
+        load_lock = MODEL_LOAD_LOCK.read_lock()
+    else:
+        load_lock = nullcontext()
+    with load_lock, cuda_device_allocation_lock(device) if device is not None else nullcontext():
+        yield
+
+
+def _is_raw_checkpoint(model: AnyModel) -> bool:
+    return isinstance(model, dict) and not hasattr(model, "to")
 
 
 class ModelCache:
@@ -549,8 +564,9 @@ class ModelCache:
     - storage_device_mem_size > execution_device_mem_size
     - disk_to_storage_device_transfer_time >> storage_device_to_execution_device_transfer_time
 
-    A copy of all models in the cache is always kept on the storage_device. A subset of the models also have a copy on
-    the execution_device.
+    A copy of a cached model is kept on the storage_device when `keep_ram_copy_of_weights` retains it (unset
+    resolves to off on integrated CUDA, on elsewhere). A subset of the models also have a copy on the
+    execution_device.
 
     Models are moved between the storage_device and the execution_device as necessary. Cache size limits are enforced
     on both the storage_device and the execution_device. The execution_device cache uses a smallest-first offload
@@ -560,14 +576,23 @@ class ModelCache:
     policies would be better, although the optimal policies are likely heavily dependent on usage patterns and HW
     configuration.
 
-    The cache returns context manager generators designed to load the model into the execution device (often GPU) within
-    the context, and unload outside the context.
+    A locked entry is pinned into the execution_device: `lock()` returns False only when a paced move needs
+    `continue_lock()` to finish the transfer, and `unlock()` releases it.
 
     Example usage:
     ```
-    cache = ModelCache(max_cache_size=7.5, max_vram_cache_size=6.0)
-    with cache.get_model('runwayml/stable-diffusion-1-5') as SD1:
-        do_something_on_gpu(SD1)
+    cache = ModelCache(
+        execution_device_working_mem_gb=2.0,
+        enable_partial_loading=True,
+        keep_ram_copy_of_weights=False,
+    )
+    cache.put('runwayml/stable-diffusion-1-5', sd1)
+    record = cache.get('runwayml/stable-diffusion-1-5')
+    cache.lock(record, working_mem_bytes=None)
+    try:
+        do_something_on_gpu(record.cached_model)
+    finally:
+        cache.unlock(record)
     ```
     """
 
@@ -619,18 +644,8 @@ class ModelCache:
         self._budget_counts_store = (
             ram_budget is not None and shared_cpu_weights is not None and ram_budget.counts_store(shared_cpu_weights)
         )
-        self._enable_partial_loading = enable_partial_loading
-        self._keep_ram_copy_of_weights = keep_ram_copy_of_weights
-        # Notices already emitted, keyed by (topic, device), so each is logged once rather than
-        # on every model load.
-        self._warned_once: set[tuple[str, str]] = set()
-        self._execution_device_working_mem_gb = execution_device_working_mem_gb
         self._execution_device: torch.device = torch.device(execution_device)
         self._storage_device: torch.device = torch.device(storage_device)
-
-        self._max_ram_cache_size_gb = max_ram_cache_size_gb
-        self._max_vram_cache_size_gb = max_vram_cache_size_gb
-        self._reserve_vram_gb = reserve_vram_gb
 
         self._logger = PrefixedLoggerAdapter(
             logger or InvokeAILogger.get_logger(self.__class__.__name__), "MODEL CACHE"
@@ -643,7 +658,15 @@ class ModelCache:
         # Locks on this cache's records, detached ones included (see `locks_held`); changed only with `_lock` held.
         self._locks_held = 0
 
-        self._ram_cache_size_bytes = self._calc_ram_available_to_model_cache()
+        self.memory_manager = MemoryManager(
+            self,
+            execution_device_working_mem_gb=execution_device_working_mem_gb,
+            enable_partial_loading=enable_partial_loading,
+            keep_ram_copy_of_weights=keep_ram_copy_of_weights,
+            max_ram_cache_size_gb=max_ram_cache_size_gb,
+            max_vram_cache_size_gb=max_vram_cache_size_gb,
+            reserve_vram_gb=reserve_vram_gb,
+        )
 
         # A lock applied to all public method calls to make the ModelCache thread-safe.
         # At the time of writing, the ModelCache should only be accessed from two threads:
@@ -654,6 +677,7 @@ class ModelCache:
         # by the synchronized-decorator hook as soon as the current operation releases the
         # lock. See request_budget_reconcile / _reconcile_budget_if_pending.
         self._budget_reconcile_pending = threading.Event()
+        self._handle_reconcile_queued = False
 
         self._on_cache_hit_callbacks: set[CacheHitCallback] = set()
         self._on_cache_miss_callbacks: set[CacheMissCallback] = set()
@@ -672,6 +696,10 @@ class ModelCache:
         self._shutdown_deferred_work_queue: queue.SimpleQueue[object] = queue.SimpleQueue()
         self._shutdown_deferred_work_thread: Optional[threading.Thread] = None
         self._shutdown_deferred_work_finalizer: Optional[weakref.finalize] = None
+        self._shutdown_deferred_worker_start_lock = threading.Lock()
+        # Detached records stay strong until their finalizer release is handled. Queue items are
+        # weak, so an attached record can still be evicted and collected before a delayed callback.
+        self._detached_handle_records: list[CacheRecord] = []
 
         if ram_budget is not None:
             ram_budget.register_cache(self)
@@ -730,9 +758,15 @@ class ModelCache:
     def local_ram_cache_size_bytes(self) -> int:
         """The RAM cache size this cache computed for itself (from max_cache_ram_gb or the heuristic).
 
-        Used by the model manager to seed the global RamBudget cap when no explicit limit is set.
+        Used by memory_policy to seed the global RamBudget cap when uncapped.
         """
-        return self._ram_cache_size_bytes
+        return self.memory_manager.local_ram_cache_size_bytes
+
+    calc_system_ram_headroom_bytes = staticmethod(MemoryManager.calc_system_ram_headroom_bytes)
+
+    def calibration_capacity(self) -> int:
+        """Capacity for the measured lock of a working-memory calibration."""
+        return self.memory_manager.calibration_capacity()
 
     @property
     @synchronized
@@ -748,19 +782,23 @@ class ModelCache:
         # Populate the cache size in the stats object when it's set. Prefer the global budget cap
         # (the real system-wide limit) when one is attached.
         if self._stats is not None:
-            self._stats.cache_size = (
-                self._ram_budget.max_bytes if self._ram_budget is not None else self._ram_cache_size_bytes
-            )
+            self._stats.cache_size = self.memory_manager.ram_cache_size_bytes
 
     def _record_activity(self) -> None:
         """Record model activity and reset the timeout timer if configured.
 
         Note: This method should only be called when self._lock is already held.
         """
+        # Retry detached cleanup on every activity. A failed dedicated-worker start can happen on
+        # a live cache too, and the strong detached-record owner must not wait for shutdown.
+        if self._detached_handle_records:
+            self._ensure_shutdown_deferred_worker(blocking=False)
         # A shut-down cache must not arm a new timer: shutdown() is idempotent (it returns early
         # once the event is set), so a timer armed by a post-shutdown operation would never be
         # cancelled by a later shutdown() and would outlive the cache it belongs to.
-        if self._keep_alive_minutes <= 0 or self._shutdown_event.is_set():
+        if self._shutdown_event.is_set():
+            return
+        if self._keep_alive_minutes <= 0:
             return
 
         self._last_activity_time = time.time()
@@ -810,31 +848,22 @@ class ModelCache:
                 )
                 return
 
-        # Check if there are any unlocked models that can be cleared
-        unlocked_models = [key for key, entry in self._cached_models.items() if not entry.is_locked]
-
-        if len(unlocked_models) > 0:
+        result = self.memory_manager.clear_unlocked()
+        if result.models_cleared:
             self._logger.info(
                 f"Model cache keep-alive timeout of {self._keep_alive_minutes} minutes expired. "
-                f"Clearing {len(unlocked_models)} unlocked model(s) from cache."
+                f"Cleared {result.models_cleared} idle model(s) from cache."
             )
-            # Clear the cache by requesting a very large amount of space.
-            # This is the same logic used by the "Clear Model Cache" button.
-            # Using 1000 GB ensures all unlocked models are removed.
-            self._make_room_internal(1000 * GB)
-        elif len(self._cached_models) > 0:
-            # All models are locked, don't log at info level
-            self._logger.debug(
-                f"Model cache timeout fired but all {len(self._cached_models)} model(s) are locked. "
-                f"Skipping cache clear."
-            )
-        else:
-            self._logger.debug("Model cache timeout fired but cache is already empty.")
 
     @synchronized
     def shutdown(self) -> None:
         """Shutdown the model cache: cancel any pending timers and evict the resident records."""
         if self._shutdown_event.is_set():
+            # A finalizer may have queued detached cleanup while the dedicated worker could not
+            # start. Retry on an explicit later shutdown call so the strong detached-record owner
+            # is not stranded until process exit.
+            if self._detached_handle_records:
+                self._ensure_shutdown_deferred_worker()
             return
         self._shutdown_event.set()
         # The deferred worker is deliberately NOT stopped here. The sweep below retains records
@@ -920,14 +949,20 @@ class ModelCache:
         for cache_entry in list(self._cached_models.values()):
             cache_entry.is_stale = True
             if not (cache_entry.is_locked or cache_entry.first_use_holds > 0 or cache_entry.admission_in_flight):
-                bytes_freed += cache_entry.cached_model.total_bytes()
-                self._delete_cache_entry(cache_entry)
+                bytes_freed += self._delete_cache_entry(cache_entry)
                 models_cleared += 1
 
         # A claimed admission or first-use wrapper can still be released after the normal worker
         # dies. Give those finalizers a shutdown-specific queue and worker that does not share the
         # normal worker's failure state.
-        if any(
+        detached_handles_pending = bool(self._detached_handle_records)
+        if detached_handles_pending and (
+            self._deferred_work_thread is None or not self._deferred_work_thread.is_alive()
+        ):
+            # A finalizer may have queued a detached release just before shutdown while the normal
+            # worker was already dead. Revive it so that pre-shutdown queue items are not stranded.
+            self._ensure_deferred_worker()
+        if detached_handles_pending or any(
             entry.first_use_holds > 0 or entry.admission_in_flight or entry.abandonment_release_pending
             for entry in self._cached_models.values()
         ):
@@ -1064,7 +1099,7 @@ class ModelCache:
         #   record this method is careful never to strand. (The worker-less shut-down case has
         #   already returned above - every admission is refused there, prefetch included - so
         #   this refusal only ever fires with a LIVE worker present.);
-        # - before _make_room_internal below, so nothing resident is evicted to house a model this
+        # - before making room below, so nothing resident is evicted to house a model this
         #   call is about to refuse.
         if prefetch and self._shutdown_event.is_set():
             self._logger.debug(
@@ -1077,39 +1112,11 @@ class ModelCache:
 
         # Use the provided execution device, or fall back to the cache's default
         effective_execution_device = execution_device if execution_device is not None else self._execution_device
+        # Raw checkpoint dictionaries stay in RAM. Their size must never evict device weights on lock.
+        if _is_raw_checkpoint(model):
+            effective_execution_device = torch.device("cpu")
 
-        # Partial loading needs a device whose residency is worth bounding.
-        # - When running on CPU, there is no 'loading' to do.
-        # - When running on MPS, memory is shared with the CPU, so the default OS memory management already handles this
-        #   well.
-        # - An Intel integrated GPU shares memory the same way, but is deliberately included: it is the only bounded
-        #   loading path there. partial_load_to_vram() respects vram_available, whereas the full-load path ignores it
-        #   ("no choice but to try and fit it all"), and on Linux that overshoot is an uncatchable OOM-kill rather than
-        #   a degraded load. Combined with keep_ram_copy=False below, streaming moves weights rather than copying them.
-        running_with_dedicated_vram = device_has_dedicated_vram(effective_execution_device)
-        integrated_xpu = _is_integrated_xpu(effective_execution_device)
-        supports_partial_loading = running_with_dedicated_vram or integrated_xpu
-
-        # On an integrated GPU the "VRAM" copy and the RAM copy are the same DRAM, so keeping a RAM
-        # copy makes every resident model cost twice its size: full_load_to_vram() copies each
-        # tensor (`.to(device, copy=True)`) while the CPU state dict stays live. Dropping the copy
-        # turns that into a move -- steady-state 1x, with a transient peak of one tensor -- and the
-        # unload path already restores weights by moving them back when there is no CPU copy.
-        #
-        # Scoped to integrated XPU on purpose: CPU and MPS share memory too, but their behaviour
-        # here predates this and is left alone.
-        keep_ram_copy = self._keep_ram_copy_of_weights and not integrated_xpu
-
-        # Overriding a setting the user turned on is worth saying once, rather than leaving someone
-        # to wonder why it made no difference.
-        if self._keep_ram_copy_of_weights and integrated_xpu:
-            self._warn_once(
-                "keep_ram_copy",
-                effective_execution_device,
-                f"`keep_ram_copy_of_weights` is enabled but is being ignored on {effective_execution_device}: "
-                "it is an integrated GPU, whose VRAM is system RAM, so a RAM copy would double each model's "
-                "footprint against the same memory. Weights are moved rather than copied.",
-            )
+        partial_loading, keep_ram_copy = self.memory_manager.placement_policy(effective_execution_device)
 
         store = self._shared_cpu_weights
         if adoption is not None and (store is None or not isinstance(model, torch.nn.Module)):
@@ -1121,13 +1128,13 @@ class ModelCache:
                 reservation = store.pin_for_admission(key, model if check_match else None, size, adoption)
 
         with reservation as shares_reservation:
-            self._make_room_internal(0 if shares_reservation else size)
+            self.memory_manager.make_room(0 if shares_reservation else size)
 
             # Inject custom modules into the model.
             if isinstance(model, torch.nn.Module):
                 apply_custom_layers_to_model(model)
 
-            if isinstance(model, torch.nn.Module) and supports_partial_loading and self._enable_partial_loading:
+            if isinstance(model, torch.nn.Module) and partial_loading:
                 wrapped_model = CachedModelWithPartialLoad(
                     model,
                     effective_execution_device,
@@ -1206,23 +1213,7 @@ class ModelCache:
             f"Added model {key} (Type: {model.__class__.__name__}, Wrap mode: {wrapped_model.__class__.__name__}, Model size: {size / MB:.2f}MB)"
         )
 
-        if self._ram_budget is not None and self._ram_budget.available() < 0:
-            # Admission left the shared budget exceeded: make-room above exhausted this cache's
-            # own evictable entries, and best-effort peer eviction fell short (a peer's lock was
-            # contended, or the remaining RAM is held by locked in-use entries). Record a
-            # reconcile request on every peer so each sheds unlocked entries as soon as it can -
-            # the cap must not stay exceeded merely because a peer was busy at the moment we
-            # asked. This runs after the new model is counted so the peers' budget checks see
-            # the true (exceeded) state.
-            for peer in self._ram_budget.peer_caches(exclude=self):
-                peer.request_budget_reconcile()
-            # If the overshoot is held by THIS cache's own locked entries, the peers may have
-            # nothing to evict. That case is handled by unlock(): any unlock that leaves the
-            # shared budget exceeded records a reconcile request on its own cache, so the entry
-            # that eventually becomes evictable triggers the reconcile itself. (A request on
-            # self here would be worse than useless: _make_room_internal already evicted
-            # everything unlocked, so the only entry a self-reconcile could ever claim is the
-            # model just admitted - evicting it out from under its own loader.)
+        self.memory_manager.reconcile_peers_after_admission()
 
         # Synced once the admission is committed and after any inline reconcile above, so the
         # figure reflects post-reconcile usage; every path below returns, so this is the last
@@ -1260,18 +1251,6 @@ class ModelCache:
             # unreleasable claimed record is ever created.
             cache_record.admission_claim_ref = weakref.ref(admission_claim)
         return admission_claim
-
-    def _warn_once(self, topic: str, device: torch.device, message: str) -> None:
-        """Log `message` the first time `topic` arises for `device`.
-
-        Undecorated on purpose: only ever called from put(), which already holds the cache lock
-        and records activity.
-        """
-        key = (topic, str(device))
-        if key in self._warned_once:
-            return
-        self._warned_once.add(key)
-        self._logger.warning(message)
 
     def cached_model_keys(self) -> set[str]:
         """Return the base model keys of every model currently resident in this cache.
@@ -1448,36 +1427,46 @@ class ModelCache:
             self._deferred_work_finalizer.atexit = False
         self._deferred_work_thread = thread
 
-    def _ensure_shutdown_deferred_worker(self) -> None:
+    def _ensure_shutdown_deferred_worker(self, *, blocking: bool = True) -> bool:
         """Start the finalizer-only worker needed by records retained across shutdown.
 
-        Caller must hold the cache lock. This worker is intentionally separate from the normal
-        worker: shutdown-retained claims must still be reclaimable if the normal worker dies, and
-        restarting the normal worker would unnecessarily revive budget-reconcile machinery.
+        The startup guard is separate from the cache lock because detached-handle finalizers cannot
+        acquire that lock. ``blocking=False`` is for finalizer callers: another startup may win,
+        and the caller can still enqueue work on this worker's queue without waiting.
+
+        This worker is intentionally separate from the normal worker: shutdown-retained claims must
+        still be reclaimable if the normal worker dies, and restarting the normal worker would
+        unnecessarily revive budget-reconcile machinery.
         """
-        if self._shutdown_deferred_work_thread is not None and self._shutdown_deferred_work_thread.is_alive():
-            return
-        thread = threading.Thread(
-            target=_run_shutdown_deferred_work,
-            args=(weakref.ref(self), self._shutdown_deferred_work_queue),
-            name="model-cache-shutdown-deferred-work",
-            daemon=True,
-        )
+        if not self._shutdown_deferred_worker_start_lock.acquire(blocking=blocking):
+            return False
         try:
-            thread.start()
-        except RuntimeError:
-            _log_best_effort(
-                self._logger,
-                "warning",
-                "Could not start the model-cache shutdown cleanup thread; abandoned records may remain resident.",
+            if self._shutdown_deferred_work_thread is not None and self._shutdown_deferred_work_thread.is_alive():
+                return True
+            thread = threading.Thread(
+                target=_run_shutdown_deferred_work,
+                args=(weakref.ref(self), self._shutdown_deferred_work_queue),
+                name="model-cache-shutdown-deferred-work",
+                daemon=True,
             )
-            return
-        if self._shutdown_deferred_work_finalizer is None:
-            self._shutdown_deferred_work_finalizer = weakref.finalize(
-                self, self._shutdown_deferred_work_queue.put, _SHUTDOWN_DEFERRED_STOP
-            )
-            self._shutdown_deferred_work_finalizer.atexit = False
-        self._shutdown_deferred_work_thread = thread
+            try:
+                thread.start()
+            except RuntimeError:
+                _log_best_effort(
+                    self._logger,
+                    "warning",
+                    "Could not start the model-cache shutdown cleanup thread; abandoned records may remain resident.",
+                )
+                return False
+            if self._shutdown_deferred_work_finalizer is None:
+                self._shutdown_deferred_work_finalizer = weakref.finalize(
+                    self, self._shutdown_deferred_work_queue.put, _SHUTDOWN_DEFERRED_STOP
+                )
+                self._shutdown_deferred_work_finalizer.atexit = False
+            self._shutdown_deferred_work_thread = thread
+            return True
+        finally:
+            self._shutdown_deferred_worker_start_lock.release()
 
     def _dispatch_deferred(self, work: object) -> None:
         """Hand work to the background worker, without blocking and without a lock.
@@ -1517,13 +1506,26 @@ class ModelCache:
         The liveness gate is deliberately unsynchronized (a finalizer must not take the cache lock),
         so it is only advisory before shutdown. After shutdown, dispatch does not consult the normal
         worker's liveness: it queues to the dedicated cleanup worker, which is started before
-        shutdown returns whenever a retained record needs a finalizer release. The record remains
-        weakly referenced so queued work never pins detached model state.
+        shutdown returns whenever a retained record needs a finalizer release. Both work kinds use
+        weak record references; detached records are held strongly by the cache until their release
+        runs, while attached records remain evictable if the worker is delayed.
         """
+        if isinstance(work, _DetachedHandleRelease):
+            # Always use the serialized cleanup queue so a normal-worker death immediately after a
+            # liveness check cannot strand the item. The record itself is weak in the work item.
+            # Keep it on that queue even when nonblocking startup returns False: that result also
+            # means startup-lock contention, and the next activity can retry it after the normal
+            # worker has died. Routing to the normal queue here creates a death-after-liveness race.
+            self._ensure_shutdown_deferred_worker(blocking=False)
+            self._shutdown_deferred_work_queue.put(work)
+            return
+
         if self._shutdown_event.is_set() and isinstance(work, _AbandonedHolderRelease):
             # Finalizers after shutdown should not depend on the normal worker. The dedicated queue
             # is drained by a worker whose lifetime is independent of that worker.
-            if self._shutdown_deferred_work_thread is not None:
+            if isinstance(work, _AbandonedHolderRelease) and self._shutdown_deferred_work_thread is not None:
+                # Preserve queued abandonment work for the dedicated worker's replacement, even
+                # when the previous cleanup thread has already exited.
                 self._shutdown_deferred_work_queue.put(work)
                 return
             # If the dedicated thread could not be started, a still-live normal worker is a safe
@@ -1531,7 +1533,7 @@ class ModelCache:
 
         thread = self._deferred_work_thread
         if thread is None or not thread.is_alive():
-            if not isinstance(work, _AbandonedHolderRelease):
+            if not isinstance(work, (_AbandonedHolderRelease, _DetachedHandleRelease)):
                 return
         self._deferred_work_queue.put(work)
 
@@ -1690,8 +1692,8 @@ class ModelCache:
         for entry in list(self._cached_models.values()):
             if entry.is_stale and not entry.is_locked and not entry.in_first_use_window:
                 key = entry.key
-                bytes_freed += entry.cached_model.total_bytes()
-                self._delete_cache_entry(entry)
+                bytes_freed += self._delete_cache_entry(entry)
+                del entry  # Release the final loop reference before reclaiming allocator blocks.
                 evicted += 1
                 _log_best_effort(
                     self._logger,
@@ -1704,8 +1706,7 @@ class ModelCache:
                 bytes_requested=0,
                 bytes_freed=bytes_freed,
             )
-            gc.collect()
-            TorchDevice.empty_cache()
+            self.memory_manager.reclaim_unused_memory()
 
     @synchronized
     def _recover_from_dead_worker(self, worker: threading.Thread) -> None:
@@ -1761,21 +1762,24 @@ class ModelCache:
         """
         if held_first_use and cache_entry.first_use_holds > 0 and cache_entry.first_use_holds_epoch == hold_epoch:
             cache_entry.first_use_holds -= 1
+        self.retire_abandoned_record(cache_entry)
+
+    @synchronized
+    def retire_abandoned_record(self, cache_entry: CacheRecord) -> None:
+        """Clear admission grace and retire a stale record after its last holder leaves."""
         if self._cached_models.get(cache_entry.key) is not cache_entry:
             return
         if not cache_entry.is_locked:
             cache_entry.awaiting_first_use = False
         if cache_entry.is_stale and not cache_entry.is_locked and not cache_entry.in_first_use_window:
             key = cache_entry.key
-            bytes_freed = cache_entry.cached_model.total_bytes()
-            self._delete_cache_entry(cache_entry)
+            bytes_freed = self._delete_cache_entry(cache_entry)
             self._notify_models_cleared(
                 models_cleared=1,
                 bytes_requested=0,
                 bytes_freed=bytes_freed,
             )
-            gc.collect()
-            TorchDevice.empty_cache()
+            self.memory_manager.reclaim_unused_memory()
             _log_best_effort(self._logger, "debug", f"Evicted stale cache entry {key} after its holder was abandoned.")
 
     @synchronized
@@ -1794,7 +1798,7 @@ class ModelCache:
 
     def _sync_current_stats(self) -> None:
         if self.stats:
-            self.stats.cache_used = self._get_ram_in_use()
+            self.stats.cache_used = self.memory_manager._get_ram_in_use()
             self.stats.in_cache = len(self._cached_models)
 
     @synchronized
@@ -1842,8 +1846,9 @@ class ModelCache:
         # more stats
         if self.stats:
             stats_name = stats_name or key
-            self.stats.high_watermark = max(self.stats.high_watermark, self._get_ram_in_use())
-            self.stats.cache_used = self._get_ram_in_use()
+            ram_in_use = self.memory_manager._get_ram_in_use()
+            self.stats.high_watermark = max(self.stats.high_watermark, ram_in_use)
+            self.stats.cache_used = ram_in_use
             self.stats.in_cache = len(self._cached_models)
             self.stats.loaded_model_sizes[stats_name] = max(
                 self.stats.loaded_model_sizes.get(stats_name, 0), cache_entry.cached_model.total_bytes()
@@ -1921,7 +1926,13 @@ class ModelCache:
         """
         return self._locks_held
 
-    def _pin(self, cache_entry: CacheRecord) -> None:
+    def _pin(
+        self,
+        cache_entry: CacheRecord,
+        working_mem_bytes: Optional[int] = None,
+        *,
+        ram_only: bool = False,
+    ) -> None:
         """Lock `cache_entry` and count the lock in `locks_held`. Caller holds the lock.
 
         A model with a RAM copy first locks its weights' storages in the registry of page-locked memory, which may wait
@@ -1929,11 +1940,13 @@ class ModelCache:
         """
         cached_model = cache_entry.cached_model
         if isinstance(cached_model, CachedModelWithPartialLoad):
-            cached_model.begin_streaming_lock()
-        cache_entry.lock()
+            cached_model.begin_streaming_lock(
+                self.memory_manager.device_reserve_bytes(working_mem_bytes), ram_only=ram_only
+            )
+        cache_entry.lock(ram_only=ram_only)
         self._locks_held += 1
 
-    def _unpin(self, cache_entry: CacheRecord) -> None:
+    def _unpin(self, cache_entry: CacheRecord, *, ram_only: bool = False) -> None:
         """Release a lock `_pin` took. Caller holds the lock. The record refuses an unlock it has no lock for before
         either count changes, so a double unlock leaves `locks_held` right.
 
@@ -1943,7 +1956,7 @@ class ModelCache:
         is detached or stale: it leaves the cache, and a restore would only allocate on the device outside any
         reservation.
         """
-        cache_entry.unlock()
+        cache_entry.unlock(ram_only=ram_only)
         self._locks_held -= 1
         if isinstance(cache_entry.cached_model, CachedModelWithPartialLoad):
             cache_entry.cached_model.end_streaming_lock()
@@ -1968,7 +1981,7 @@ class ModelCache:
                 "the RAM cache. This is a sign that the model loading order is non-optimal in the invocation code "
                 "(See https://github.com/invoke-ai/InvokeAI/issues/7513)."
             )
-        self._pin(cache_entry)
+        self._pin(cache_entry, ram_only=True)
         cache_entry.awaiting_first_use = False
 
     @synchronized
@@ -1979,8 +1992,13 @@ class ModelCache:
         working_mem_bytes: Optional[int],
         max_move_bytes: Optional[int] = None,
         offload_ledger: Optional[OffloadLedger] = None,
+        *,
+        max_resident_bytes: int | CompanionResidencyTarget | None = None,
     ) -> bool:
         """Lock a model for use and move it into VRAM.
+
+        `max_resident_bytes` limits optional resident weights and copies in flight on a partial load.
+        A model in concurrent use keeps its active weights. Pass the same target to `continue_lock`.
 
         `max_move_bytes` optionally paces the RAM->VRAM stream: at most that many bytes are moved
         in this call. Returns True when the move is settled (the model is as resident as the VRAM
@@ -1999,8 +2017,7 @@ class ModelCache:
                 "the RAM cache. This is a sign that the model loading order is non-optimal in the invocation code "
                 "(See https://github.com/invoke-ai/InvokeAI/issues/7513)."
             )
-        # cache_entry = self._cached_models[key]
-        self._pin(cache_entry)
+        self._pin(cache_entry, working_mem_bytes)
         # End of the post-admission grace: from here the entry is pinned by its lock count, and
         # after the final unlock it is ordinary evictable cache content.
         cache_entry.awaiting_first_use = False
@@ -2009,15 +2026,10 @@ class ModelCache:
             f"Locking model {cache_entry.key} (Type: {cache_entry.cached_model.model.__class__.__name__})"
         )
 
-        # A CPU compute_device means there's no VRAM load to do. This happens in two distinct situations:
-        #   1. The model is explicitly configured cpu_only, but the cache's default execution device is a GPU.
-        #   2. The whole install is CPU-only (no GPU), so every model's compute_device is CPU by default.
-        # Only case 1 is noteworthy - surface it at INFO with the "(cpu_only)" cause so it mirrors the
-        # "Loaded model ... onto <device> device" line emitted for GPU loads below. Case 2 would fire for every
-        # lock of every model and says nothing about a per-model choice, so keep it at DEBUG and drop the wording.
+        # Only explicit CPU placement merits an INFO message. Raw checkpoints and CPU installs stay on CPU by default.
         model_compute_device = cache_entry.cached_model.compute_device
         if model_compute_device.type == "cpu":
-            if self._execution_device.type != "cpu":
+            if self._execution_device.type != "cpu" and not _is_raw_checkpoint(cache_entry.cached_model.model):
                 self._logger.info(
                     f"Loaded model '{cache_entry.key}' ({cache_entry.cached_model.model.__class__.__name__}) onto "
                     f"cpu device (cpu_only); skipping VRAM load"
@@ -2030,10 +2042,11 @@ class ModelCache:
             return True
 
         try:
-            settled = self._load_locked_model(
+            settled = self.memory_manager.load_locked_model(
                 cache_entry,
                 working_mem_bytes,
                 max_move_bytes=max_move_bytes,
+                max_resident_bytes=max_resident_bytes,
                 offload_ledger=offload_ledger if offload_ledger is not None else OffloadLedger(),
             )
             self._logger.debug(
@@ -2043,7 +2056,7 @@ class ModelCache:
             self._logger.warning("Insufficient GPU memory to load model. Aborting")
             self._unpin(cache_entry)
             raise
-        except Exception:
+        except BaseException:
             self._unpin(cache_entry)
             raise
 
@@ -2059,6 +2072,8 @@ class ModelCache:
         max_move_bytes: Optional[int] = None,
         stream_started_at: Optional[float] = None,
         offload_ledger: Optional[OffloadLedger] = None,
+        *,
+        max_resident_bytes: int | CompanionResidencyTarget | None = None,
     ) -> bool:
         """Continue a paced VRAM move begun by `lock(..., max_move_bytes=...)` that returned False.
 
@@ -2085,10 +2100,11 @@ class ModelCache:
                 "(See https://github.com/invoke-ai/InvokeAI/issues/7513)."
             )
         try:
-            settled = self._load_locked_model(
+            settled = self.memory_manager.load_locked_model(
                 cache_entry,
                 working_mem_bytes,
                 max_move_bytes=max_move_bytes,
+                max_resident_bytes=max_resident_bytes,
                 stream_started_at=stream_started_at,
                 offload_ledger=offload_ledger if offload_ledger is not None else OffloadLedger(peer_trim_left=False),
             )
@@ -2096,7 +2112,7 @@ class ModelCache:
             self._logger.warning("Insufficient GPU memory to load model. Aborting")
             self._unpin(cache_entry)
             raise
-        except Exception:
+        except BaseException:
             self._unpin(cache_entry)
             raise
 
@@ -2106,8 +2122,8 @@ class ModelCache:
 
     @synchronized
     @record_activity
-    def unlock(self, cache_entry: CacheRecord) -> None:
-        """Unlock a model.
+    def unlock(self, cache_entry: CacheRecord, *, ram_only: bool = False) -> None:
+        """Unlock a model. Use `ram_only=True` to identify a RAM release when device locks may overlap.
 
         The last unlock returns weights a holder cast in place to the dtypes the cache counts them in (see `_unpin`).
         """
@@ -2119,7 +2135,7 @@ class ModelCache:
                 "(See https://github.com/invoke-ai/InvokeAI/issues/7513)."
             )
         # cache_entry = self._cached_models[key]
-        self._unpin(cache_entry)
+        self._unpin(cache_entry, ram_only=ram_only)
         self._logger.debug(
             f"Unlocked model {cache_entry.key} (Type: {cache_entry.cached_model.model.__class__.__name__})"
         )
@@ -2144,16 +2160,14 @@ class ModelCache:
             and not cache_entry.admission_in_flight
             and self._cached_models.get(cache_entry.key) is cache_entry
         ):
-            bytes_freed = cache_entry.cached_model.total_bytes()
-            self._delete_cache_entry(cache_entry)
+            bytes_freed = self._delete_cache_entry(cache_entry)
             self._notify_models_cleared(
                 models_cleared=1,
                 bytes_requested=0,
                 bytes_freed=bytes_freed,
                 cumulative_stats=True,
             )
-            gc.collect()
-            TorchDevice.empty_cache()
+            self.memory_manager.reclaim_unused_memory()
             self._logger.debug(f"Evicted stale cache entry {cache_entry.key} after unlock.")
 
         # If the shared budget is exceeded, this unlock may have just made the offending entry
@@ -2162,7 +2176,7 @@ class ModelCache:
         # when the admitting cache itself holds the locked RAM, no pending request exists
         # anywhere until the lock releases. Recording it here lets this unlock's own release
         # hook perform the eviction.
-        if self._ram_budget is not None and self._ram_budget.available() < 0:
+        if not self.memory_manager.shared_budget_satisfied():
             self._budget_reconcile_pending.set()
 
     def _restore_counted_dtypes(self, cache_entry: CacheRecord) -> None:
@@ -2188,394 +2202,7 @@ class ModelCache:
             )
             self._delete_cache_entry(cache_entry)
 
-    def _load_locked_model(
-        self,
-        cache_entry: CacheRecord,
-        working_mem_bytes: Optional[int] = None,
-        max_move_bytes: Optional[int] = None,
-        stream_started_at: Optional[float] = None,
-        offload_ledger: Optional[OffloadLedger] = None,
-    ) -> bool:
-        """Helper function for self.lock(). Loads a locked model into VRAM.
-
-        Returns True when the move is settled (fully resident, or as resident as the VRAM budget
-        allows); False when `max_move_bytes` truncated the pass and another pass is needed.
-        """
-        start_time = stream_started_at if stream_started_at is not None else time.time()
-        if offload_ledger is None:
-            offload_ledger = OffloadLedger()
-
-        # Calculate model_vram_needed, the amount of additional VRAM that will be used if we fully load the model into
-        # VRAM.
-        model_cur_vram_bytes = cache_entry.cached_model.cur_vram_bytes()
-        model_total_bytes = cache_entry.cached_model.total_bytes()
-        model_vram_needed = model_total_bytes - model_cur_vram_bytes
-
-        vram_available = self._get_vram_available(working_mem_bytes)
-        self._logger.debug(
-            f"Before unloading: {self._get_vram_state_str(model_cur_vram_bytes, model_total_bytes, vram_available)}"
-        )
-
-        # Make room for the model in VRAM.
-        # 1. If the model can fit entirely in VRAM, then make enough room for it to be loaded fully.
-        # 2. If the model can't fit fully into VRAM, then unload all other models and load as much of the model as
-        #    possible.
-        # Only the first pass of a paced lock trims the pool first: later passes would repeat a trim that found
-        # nothing. The ledger carries what earlier passes left pending (see `_offload_unlocked_models`).
-        vram_bytes_freed = self._offload_unlocked_models(
-            model_vram_needed, working_mem_bytes, pretrim=stream_started_at is None, ledger=offload_ledger
-        )
-        self._logger.debug(f"Unloaded models (if necessary): vram_bytes_freed={(vram_bytes_freed / MB):.2f}MB")
-
-        # Check the updated vram_available after offloading.
-        vram_available = self._get_vram_available(working_mem_bytes)
-        self._logger.debug(
-            f"After unloading: {self._get_vram_state_str(model_cur_vram_bytes, model_total_bytes, vram_available)}"
-        )
-
-        # A model that will run partially loaded with async weight streaming holds copies in flight on top of its
-        # resident weights and the working memory. Plan for them by loading that much less of it; a model that fits
-        # streams nothing and needs no reserve. Other models are already offloaded at this point (it did not fit).
-        streaming_reserve = 0
-        if model_vram_needed > vram_available + MB and isinstance(cache_entry.cached_model, CachedModelWithPartialLoad):
-            streaming_reserve = cache_entry.cached_model.weight_streaming_reserve_bytes()
-            vram_available -= streaming_reserve
-
-        if vram_available < 0:
-            # There is insufficient VRAM available. As a last resort, try to unload the model being locked from VRAM,
-            # as it may still be loaded from a previous use.
-            vram_bytes_freed_from_own_model = self._move_model_to_ram(cache_entry, -vram_available)
-            vram_available = self._get_vram_available(working_mem_bytes) - streaming_reserve
-            self._logger.debug(
-                f"Unloaded {vram_bytes_freed_from_own_model / MB:.2f}MB from the model being locked ({cache_entry.key})."
-            )
-
-        if vram_available < 0 and stream_started_at is None:
-            # The budget is still short after offloading everything offloadable: the model will run
-            # with its minimum weight set streamed from RAM. Name what is occupying the device —
-            # in particular anything still LOCKED, which the offload pass cannot touch — so a
-            # too-small budget is diagnosable from the default log. First pass only (paced
-            # continuations would repeat it).
-            resident = [
-                f"{entry.key}={entry.cached_model.cur_vram_bytes() / MB:.0f}MB"
-                + (" [locked]" if entry.is_locked else "")
-                for entry in self._cached_models.values()
-                if entry.cached_model.cur_vram_bytes() > 0 and entry.key != cache_entry.key
-            ]
-            # The reservation _get_vram_available actually applied: callers passing None (the
-            # majority) get the configured default, and smaller values are clamped up to it —
-            # printing the raw argument would report 0MB for the very number being diagnosed.
-            effective_working_mem = self._working_mem_reserve(working_mem_bytes) + streaming_reserve
-            self._logger.warning(
-                f"VRAM budget for '{cache_entry.key}' is short by {-vram_available / MB:.0f}MB even after "
-                f"offloading (working memory reservation: {effective_working_mem / MB:.0f}MB); the model will "
-                f"run with minimum weights resident. Other models still in VRAM: {', '.join(resident) or 'none'}."
-            )
-
-        # Move as much of the model as possible into VRAM.
-        # For testing, only allow 10% of the model to be loaded into VRAM.
-        # vram_available = int(model_vram_needed * 0.1)
-        # We add 1 MB to the available VRAM to account for small errors in memory tracking (e.g. off-by-one). A fully
-        # loaded model is much faster than a 95% loaded model.
-        model_bytes_loaded, truncated = self._move_model_to_vram(cache_entry, vram_available + MB, max_move_bytes)
-        if self._cached_models.get(cache_entry.key) is not cache_entry:
-            # A record dropped earlier (see `lock`): no later drop reports the weights this put on the device.
-            probe.dropped(self, cache_entry)
-
-        if truncated:
-            # A paced pass that stopped at max_move_bytes with more weights still to move. Keep the
-            # per-pass logging at DEBUG — the settled pass below emits the one INFO summary line.
-            self._logger.debug(
-                f"Paced VRAM move for {cache_entry.key}: moved {model_bytes_loaded / MB:.2f}MB this pass, "
-                f"{(cache_entry.cached_model.total_bytes() - cache_entry.cached_model.cur_vram_bytes()) / MB:.2f}MB "
-                "still to move."
-            )
-            return False
-
-        model_cur_vram_bytes = cache_entry.cached_model.cur_vram_bytes()
-        vram_available = self._get_vram_available(working_mem_bytes) - streaming_reserve
-        loaded_percent = model_cur_vram_bytes / model_total_bytes if model_total_bytes > 0 else 0
-        # Use the model's actual compute_device for logging, not the cache's default
-        model_device = cache_entry.cached_model.compute_device
-        if model_device.type in ("cuda", "xpu") and model_device.index is not None:
-            device_label = f"{model_device.type} device #{model_device.index}"
-        else:
-            device_label = f"{model_device.type} device"
-        # A lock that found the model already fully resident and moved nothing is a no-op: it
-        # reports exactly the state the load that first put it there already reported. Callers
-        # that re-lock in a tight loop (e.g. the image index worker, which loads the model once
-        # per batch of images) would otherwise emit one of these lines per iteration and bury the
-        # log. Genuine loads - anything that moved bytes, or that left the model short of fully
-        # resident - stay at INFO.
-        is_no_op_relock = model_vram_needed <= 0 and model_bytes_loaded == 0
-        log_loaded = self._logger.debug if is_no_op_relock else self._logger.info
-        log_loaded(
-            f"Loaded model '{cache_entry.key}' ({cache_entry.cached_model.model.__class__.__name__}) onto "
-            f"{device_label} in {(time.time() - start_time):.2f}s. "
-            f"Total model size: {model_total_bytes / MB:.2f}MB, "
-            f"VRAM: {model_cur_vram_bytes / MB:.2f}MB ({loaded_percent:.1%})"
-        )
-        self._logger.debug(
-            f"Loaded model onto execution device: model_bytes_loaded={(model_bytes_loaded / MB):.2f}MB, "
-        )
-        self._logger.debug(
-            f"After loading: {self._get_vram_state_str(model_cur_vram_bytes, model_total_bytes, vram_available)}"
-        )
-        self._release_allocator_blocks_for_reserve(
-            self._working_mem_reserve(working_mem_bytes) + streaming_reserve
-            if streaming_reserve
-            else working_mem_bytes,
-            offload_ledger,
-        )
-        return True
-
-    def _working_mem_reserve(self, working_mem_bytes: Optional[int]) -> int:
-        """The working memory a lock keeps free: the request, but never less than `device_working_mem_gb`."""
-        default = int(self._execution_device_working_mem_gb * GB)
-        return max(working_mem_bytes or default, default)
-
-    def _release_allocator_blocks_for_reserve(
-        self, working_mem_bytes: Optional[int], ledger: Optional["OffloadLedger"] = None
-    ) -> None:
-        """Return torch's unused blocks to the driver when the working-memory reserve is not free there.
-
-        `_get_vram_available` counts the blocks torch's caching allocator holds but does not use as available, and
-        to torch's own allocations they are. The driver cannot hand them out, though, and part of a node's working
-        memory is the driver's: cuDNN loads a convolution engine's kernel module into VRAM the first time it runs
-        it. On Windows such an allocation is not refused when it does not fit; the driver keeps retrying while the
-        GPU shows 100% load. Measured on an RTX 4090 with torch 2.13: a 1024px FLUX.1 VAE decode (2.4 GiB peak)
-        with 2.0 GiB driver-free and 3.0 GiB cached by torch had not finished after 100 s; after `empty_cache()`
-        (5.0 GiB driver-free) it took 0.36 s. In a server the same state left decodes running for 25+ minutes.
-
-        Only blocks `empty_cache()` can actually return count, and only a holding that could matter: a partial load
-        fills the budget to within a megabyte, so the reserve is short by construction after one, and releasing
-        slivers would cost a device synchronization on every lock.
-
-        On Windows the release is forced past a busy peer's deferral, which would otherwise leave the reserve short
-        exactly on multi-GPU machines; the peer then stalls for the rest of its step, which beats a hang. A backend
-        failure of the forced release raises: the node cannot run as if it had returned anything. Elsewhere an
-        allocation that does not fit fails instead of hanging, so the deferral (and the convoy it avoids, see
-        `TorchDevice.empty_cache`) stays. A cudaMallocAsync pool has rules of its own:
-        `_release_async_pool_for_reserve`, which is the one exception to a lock's one trim past a busy peer: on
-        Windows it has a trim of its own (see there).
-        """
-        if self._execution_device.type != "cuda":
-            return
-        reserve = self._working_mem_reserve(working_mem_bytes)
-        driver_free, _ = TorchDevice.cuda_mem_get_info(self._execution_device)
-        if driver_free >= reserve:
-            return
-        if self._uses_cuda_async_pool():
-            self._release_async_pool_for_reserve(
-                reserve, driver_free, working_mem_bytes, ledger if ledger is not None else OffloadLedger()
-            )
-            return
-        if expandable_segments_enabled():
-            # Freed pages inside a segment are not counted as reclaimable there, but empty_cache() unmaps them.
-            releasable = torch.cuda.memory_reserved(self._execution_device) - torch.cuda.memory_allocated(
-                self._execution_device
-            )
-        else:
-            releasable = self._get_reclaimable_allocator_bytes()
-        if releasable < _MIN_RELEASABLE_FOR_RESERVE:
-            return
-        if TorchDevice.empty_cache(force=self._trim_past_busy_peer()) is EmptyCacheOutcome.RAN:
-            self._log_reserve_release(driver_free, releasable, reserve)
-
-    def _release_async_pool_for_reserve(
-        self, reserve: int, driver_free: int, working_mem_bytes: Optional[int], ledger: "OffloadLedger"
-    ) -> None:
-        """`_release_allocator_blocks_for_reserve` for a cudaMallocAsync pool, whose trim (`cudaMemPoolTrimTo`) returns
-        only the chunks without a live allocation: the pool's unused bytes are what it may return, not what it will.
-
-        When the reserve is still short after the trim, the unlocked models' weights are the only memory left to give
-        back, so they are offloaded, measured against the driver's free memory rather than the cache's cap.
-
-        On Windows the release runs past a busy device (a short reserve hangs there), and that trim raises a backend
-        failure, since the node cannot run as if it had returned anything. It is the one exception to a lock's one trim
-        past a busy peer: the release gets a trim of its own even when the lock's passes spent theirs, because a second
-        stall of the peer beats a hang. It shares the lock's `ledger` for the credit of trims its passes deferred. A caller that
-        does not run a session on this cache's device (`TorchDevice.runs_session_on`: a sessionless thread, an off-queue
-        borrow) gets just that trim, on the pool, and no offload. A session's caller first tries an unforced trim. When
-        a busy device defers it and unlocked weights are on the device, they are offloaded for the reserve's shortfall
-        first, their own trims deferred and credited (`OffloadLedger`), and the one forced trim then returns them
-        together with the pool's free chunks; the driver's figure after it decides any follow-up. The pool's unused
-        bytes are not counted as pending, since fragmentation can keep most of them back, so the offload may take
-        weights the pool alone would have covered: that costs a re-stream, a short reserve a hang. Without weights to
-        offload the forced trim goes to the pool. A first trim the backend refuses is retried forced, and raises;
-        nothing was deferring it, so the retry stalls no peer and does not spend the ledger's trim. A reserve still
-        short after the offload (its trims refused, or returning too little) ends in the one forced trim too. A reserve
-        short by less than `_MIN_RELEASABLE_FOR_RESERVE` after the first trim ran or was deferred ends the release. Off
-        Windows nothing is forced: a deferred trim ends the release.
-        """
-        releasable = torch.cuda.memory_reserved(self._execution_device) - self._get_vram_in_use()
-        if releasable < _MIN_RELEASABLE_FOR_RESERVE:
-            return
-        on_windows = self._trim_past_busy_peer()
-        # The one exception to a lock's one trim past a busy peer: on Windows the reserve release gets a trim of its own,
-        # whatever the lock's passes spent, because a reserve left short there hangs the node, which a second stall of
-        # the peer does not. Off Windows nothing is forced. The rest of the ledger (credit, raising) stays the lock's.
-        ledger.raise_on_failure = True
-        ledger.peer_trim_left = on_windows
-        if on_windows and not TorchDevice.runs_session_on(self._execution_device):
-            TorchDevice.empty_cache(force=True)
-            self._log_reserve_release(driver_free, releasable, reserve)
-            return
-        outcome = TorchDevice.empty_cache()
-        if outcome is EmptyCacheOutcome.REFUSED:
-            if not on_windows:
-                return
-            # A short reserve hangs here: retried forced, so a refusal raises. Nothing deferred the first attempt, so
-            # this is the same release, not one more stall.
-            TorchDevice.empty_cache(force=True)
-            outcome = EmptyCacheOutcome.RAN
-        released_free = driver_free
-        if outcome is EmptyCacheOutcome.DEFERRED:
-            if not on_windows:
-                return
-        else:
-            released_free = self._log_reserve_release(driver_free, releasable, reserve)
-        if reserve - released_free < _MIN_RELEASABLE_FOR_RESERVE:
-            return
-        if outcome is EmptyCacheOutcome.DEFERRED and not self._has_offloadable_vram():
-            if ledger.peer_trim_left:
-                ledger.peer_trim_left = False
-                TorchDevice.empty_cache(force=True)
-                self._log_reserve_release(driver_free, releasable, reserve)
-            return
-        believed = self._offload_unlocked_models(
-            0,
-            working_mem_bytes,
-            vram_available_fn=lambda: self._get_physical_vram_available(working_mem_bytes),
-            pretrim=False,
-            ledger=ledger,
-        )
-        rescued_free, _ = TorchDevice.cuda_mem_get_info(self._execution_device)
-        if ledger.peer_trim_left and reserve - rescued_free >= _MIN_RELEASABLE_FOR_RESERVE:
-            # Still short with the one forced trim unspent: the offload's trims were refused, or ran and returned too
-            # little. On Windows the release ends in that trim whatever the credit was, and raises if it is refused.
-            ledger.peer_trim_left = False
-            self._force_trim(ledger)
-            rescued_free, _ = TorchDevice.cuda_mem_get_info(self._execution_device)
-        if believed > 0:
-            self._logger.info(
-                f"Driver-free memory was short of the working-memory reserve ({released_free / MB:.0f}MB of "
-                f"{reserve / MB:.0f}MB): offloaded {believed / MB:.0f}MB of "
-                f"unlocked weights, {rescued_free / MB:.0f}MB driver-free now."
-            )
-
-    def _log_reserve_release(self, driver_free: int, releasable: int, reserve: int) -> int:
-        """Log what a release for the working-memory reserve returned to the driver; returns the driver-free bytes."""
-        released_free, _ = TorchDevice.cuda_mem_get_info(self._execution_device)
-        self._logger.debug(
-            f"Returned {max(0, released_free - driver_free) / MB:.0f}MB of the allocator's unused blocks to the driver "
-            f"({releasable / MB:.0f}MB were believed releasable): {released_free / MB:.0f}MB driver-free, against "
-            f"the {reserve / MB:.0f}MB working-memory reserve."
-        )
-        return released_free
-
-    def _has_offloadable_vram(self) -> bool:
-        """Whether an unlocked cache entry still has weights on the device."""
-        return any(
-            not entry.is_locked and entry.cached_model.cur_vram_bytes() > 0 for entry in self._cached_models.values()
-        )
-
-    @staticmethod
-    def _trim_past_busy_peer() -> bool:
-        """Whether a trim runs despite a busy peer device: where a driver allocation that does not fit hangs instead of
-        failing (Windows), waiting would leave the node short of memory it cannot do without; see
-        `_release_allocator_blocks_for_reserve`."""
-        return sys.platform == "win32"
-
-    def _uses_cuda_async_pool(self) -> bool:
-        """Whether this cache's device allocates from a cudaMallocAsync pool.
-
-        That backend reports no inactive splits and `empty_cache()` (`cudaMemPoolTrimTo`) returns only chunks without
-        a live allocation, so a pool's unused bytes say nothing about what the driver would get back. CPU-only torch
-        builds have no allocator backend to ask.
-        """
-        return (
-            self._execution_device.type == "cuda"
-            and torch.cuda.is_available()
-            and torch.cuda.get_allocator_backend() == "cudaMallocAsync"
-        )
-
-    def _move_model_to_vram(
-        self, cache_entry: CacheRecord, vram_available: int, max_move_bytes: Optional[int] = None
-    ) -> tuple[int, bool]:
-        """Move up to `vram_available` bytes of the model into VRAM (at most `max_move_bytes` of it
-        in this call, when set). Returns (bytes_moved, truncated); truncated is only ever True for
-        partial-load models — full-load models move in one indivisible pass."""
-        try:
-            if isinstance(cache_entry.cached_model, CachedModelWithPartialLoad):
-                return cache_entry.cached_model.partial_load_to_vram_chunk(vram_available, max_bytes=max_move_bytes)
-            elif isinstance(cache_entry.cached_model, CachedModelOnlyFullLoad):  # type: ignore
-                # Partial load is not supported, so we have not choice but to try and fit it all into VRAM.
-                #
-                # On an integrated GPU that gamble is not survivable: "VRAM" is system RAM, so
-                # overshooting means the kernel OOM-killer delivers SIGKILL and the process dies with
-                # no exception to catch and nothing useful in the log. vram_available there is read
-                # from actual free system memory, so it is worth trusting -- refuse up front and
-                # leave the caller an error it can act on. Devices with their own VRAM keep the
-                # try-anyway behaviour, where the failure is a catchable allocator error.
-                #
-                # MPS shares memory the same way and would benefit from the same guard, but macOS
-                # degrades differently (compressed memory, a large default swap) and changing Mac
-                # behaviour is out of scope here.
-                #
-                # The comparison must be against the bytes still to be moved, not the model's
-                # total: a resident model's weights already occupy the same DRAM that vram_available
-                # is read from, so its total can exceed "available" precisely because it is loaded.
-                # full_load_to_vram() is a no-op for a resident model; comparing the total would
-                # refuse the re-lock and (via the except handler below) evict a healthy model.
-                model_bytes_needed = cache_entry.cached_model.total_bytes() - cache_entry.cached_model.cur_vram_bytes()
-                device = cache_entry.cached_model.compute_device
-                if _is_integrated_xpu(device) and model_bytes_needed > vram_available:
-                    raise torch.OutOfMemoryError(
-                        f"Cannot load model '{cache_entry.key}' onto {device}: it needs "
-                        f"{model_bytes_needed / MB:.2f}MB but only {vram_available / MB:.2f}MB is available. "
-                        f"{device} shares memory with the CPU, and models are loaded onto it in full, "
-                        "so proceeding would exhaust system memory. Free up RAM, use a smaller or more "
-                        "heavily quantized model, or lower `device_working_mem_gb`."
-                    )
-                return cache_entry.cached_model.full_load_to_vram(), False
-            else:
-                raise ValueError(f"Unsupported cached model type: {type(cache_entry.cached_model)}")
-        except Exception as e:
-            if isinstance(e, torch.OutOfMemoryError):
-                self._logger.warning("Insufficient GPU memory to load model. Aborting")
-            # If an exception occurs, the model could be left in a bad state, so we delete it from the cache entirely.
-            self._delete_cache_entry(cache_entry)
-            raise
-
-    def _move_model_to_ram(
-        self,
-        cache_entry: CacheRecord,
-        vram_bytes_to_free: int,
-        keep_required_weights_in_vram: bool | None = None,
-    ) -> int:
-        if probe.armed:
-            probe.offloading(self, cache_entry)
-        try:
-            if isinstance(cache_entry.cached_model, CachedModelWithPartialLoad):
-                return cache_entry.cached_model.partial_unload_from_vram(
-                    vram_bytes_to_free,
-                    keep_required_weights_in_vram=(
-                        cache_entry.is_locked
-                        if keep_required_weights_in_vram is None
-                        else keep_required_weights_in_vram
-                    ),
-                )
-            elif isinstance(cache_entry.cached_model, CachedModelOnlyFullLoad):  # type: ignore
-                return cache_entry.cached_model.full_unload_from_vram()
-            else:
-                raise ValueError(f"Unsupported cached model type: {type(cache_entry.cached_model)}")
-        except Exception:
-            # If an exception occurs, the model could be left in a bad state, so we delete it from the cache entirely.
-            self._delete_cache_entry(cache_entry)
-            raise
-
-    @synchronized
+    @cuda_device_synchronized
     def unload_model_from_vram(
         self,
         cache_entry: CacheRecord,
@@ -2588,501 +2215,50 @@ class ModelCache:
         The cache entry may already have been evicted; the cached model remains safe to
         operate on while its owning handle is still alive.
         """
-        return self._move_model_to_ram(
+        return self.memory_manager._move_model_to_ram(
             cache_entry,
             vram_bytes_to_free,
             keep_required_weights_in_vram=keep_required_weights_in_vram,
         )
 
+    @cuda_device_synchronized
+    def release_for_switch(self, cache_entry: CacheRecord) -> None:
+        """Check the record's holders and move idle weights under one cache lock."""
+        self.memory_manager.release_for_switch(cache_entry)
+
+    @synchronized
+    def companion_residency_target(
+        self,
+        cache_entry: CacheRecord,
+        *,
+        companion_bytes: int,
+        working_mem_bytes: int,
+        leave_free_bytes: int,
+        minimum_bytes: int,
+    ) -> CompanionResidencyTarget | None:
+        """Sample the second model's residency and the available headroom under the same lock."""
+        return self.memory_manager.companion_residency_target(
+            cache_entry,
+            companion_bytes=companion_bytes,
+            working_mem_bytes=working_mem_bytes,
+            leave_free_bytes=leave_free_bytes,
+            minimum_bytes=minimum_bytes,
+        )
+
+    @synchronized
+    def working_mem_for_residency(self, cache_entry: CacheRecord, max_resident_bytes: int) -> int:
+        """Legacy working-memory request that leaves space for the given resident weight target."""
+        return self.memory_manager.working_mem_for_residency(cache_entry, max_resident_bytes)
+
     @synchronized
     def hold_model_residency(self, cache_entry: CacheRecord, max_resident_bytes: int) -> int:
-        """Trim a locked model that keeps running to at most ``max_resident_bytes`` of resident weights, counting what
-        it streams in: returns the bytes moved to RAM.
-
-        A model that streams from RAM (`async_weight_streaming`) holds up to `weight_streaming_reserve_bytes()` of
-        copies in flight on top of its resident weights, which the caller's limit has to leave room for, whether the
-        lock settled above the limit or already under it by the reserve its own load planned. The reserve is asked for
-        here, which also plans the streaming that follows (a lock that planned none registers nothing new). A model
-        that stays fully resident streams nothing.
-        """
-        cached_model = cache_entry.cached_model
-        resident = cached_model.cur_vram_bytes()
-        if isinstance(cached_model, CachedModelWithPartialLoad) and max_resident_bytes < cached_model.total_bytes():
-            resident += cached_model.weight_streaming_reserve_bytes()
-        excess = resident - max_resident_bytes
-        if excess <= 0:
-            return 0
-        return self._move_model_to_ram(cache_entry, excess, keep_required_weights_in_vram=True)
-
-    def _get_vram_available(self, working_mem_bytes: Optional[int], honor_cap: bool = True) -> int:
-        """Calculate the amount of additional VRAM available for the cache to use (takes into account the working
-        memory).
-
-        `honor_cap=False` measures the device instead of `max_vram_cache_size_gb`: see
-        `_get_physical_vram_available`.
-        """
-        working_mem_bytes = self._working_mem_reserve(working_mem_bytes)
-        reserve_vram_bytes = int(self._reserve_vram_gb * GB)
-
-        # An explicit cache cap limits model residency, but operation-specific working
-        # memory still must remain free for activations and temporary tensors.
-        if honor_cap and self._max_vram_cache_size_gb is not None:
-            vram_total_available_to_cache = int(self._max_vram_cache_size_gb * GB) - working_mem_bytes
-            return vram_total_available_to_cache - self._get_vram_in_use() - reserve_vram_bytes
-
-        # Shared-memory devices (MPS, Intel integrated GPUs) count free system RAM, not device totals.
-        vram_available_to_process = TorchDevice.memory_available_to_process(self._execution_device)
-        if device_has_dedicated_vram(self._execution_device):
-            # Blocks the caching allocator holds but is not using are just as available to this
-            # process as driver-free memory: the allocator reuses them directly, and empty_cache()
-            # returns whole unoccupied segments to the driver. mem_get_info() alone counts them as
-            # consumed — so whenever weights or a previous stage's activations were freed without
-            # an empty_cache() (which several paths deliberately skip), the budget under-reported
-            # by that whole amount and a model that would have fit was partial-loaded down to its
-            # minimum weight set (observed: a fully-evictable multi-GB reserve left a 20 GB
-            # transformer at 0% residency while the allocator happily reused the "missing" memory
-            # for activations). Credit the reclaimable reserve, excluding intra-segment
-            # fragmentation slack that a large contiguous allocation could not use. A shared
-            # device's figure already counts the backend's whole reserve.
-            vram_available_to_process += self._get_reclaimable_allocator_bytes()
-
-        vram_total_available_to_cache = vram_available_to_process - working_mem_bytes
-        vram_cur_available_to_cache = vram_total_available_to_cache - self._get_vram_in_use()
-        return vram_cur_available_to_cache - reserve_vram_bytes
-
-    def _get_reclaimable_allocator_bytes(self) -> int:
-        """Bytes the torch caching allocator holds for this device but is not using, excluding
-        inactive-split slack (free space inside partially-occupied segments, which cannot serve a
-        large contiguous allocation and which empty_cache() cannot return to the driver).
-
-        Best-effort: 0 when the backend does not expose allocator stats, and 0 under
-        expandable-segments mode — there, freed blocks inside a segment are NOT counted as
-        inactive splits and a large allocation cannot use the holes, so the whole
-        (reserved - allocated) figure is untrustworthy (a measured hard OOM on an allocation the
-        credited budget claimed would fit). empty_cache() does unmap the freed pages, which is why
-        `_offload_unlocked_models` runs one after each offload in that mode; what it cannot do is
-        make the credit trustworthy before it runs.
-
-        Likewise 0 under cudaMallocAsync (`_uses_cuda_async_pool`): the pool reports no inactive splits, so a
-        fragmented pool's whole reserved-minus-allocated gap would count while a trim can return only the chunks
-        without a live allocation.
-        """
-        if expandable_segments_enabled() or self._uses_cuda_async_pool():
-            return 0
-        try:
-            if self._execution_device.type == "cuda":
-                reserved = torch.cuda.memory_reserved(self._execution_device)
-                allocated = torch.cuda.memory_allocated(self._execution_device)
-                stats = torch.cuda.memory_stats(self._execution_device)
-            elif self._execution_device.type == "xpu":
-                reserved = torch.xpu.memory_reserved(self._execution_device)
-                allocated = torch.xpu.memory_allocated(self._execution_device)
-                stats = torch.xpu.memory_stats(self._execution_device)
-            else:
-                return 0
-            inactive_split = int(stats.get("inactive_split_bytes.all.current", 0))
-            return max(0, int(reserved) - int(allocated) - inactive_split)
-        except Exception:
-            return 0
-
-    def _get_physical_vram_available(self, working_mem_bytes: Optional[int] = None) -> int:
-        """VRAM a load *outside* the cache can still take on the execution device, less the working-memory reserve
-        (`working_mem_bytes`, never less than the configured one).
-
-        Unlike `_get_vram_available`, this ignores `max_vram_cache_size_gb`: the cap limits how much of the card the
-        cache may occupy, but an out-of-cache model (e.g. the BitsAndBytes-quantized Qwen encoder) is not subject to
-        it - its only limit is what the device physically has free. Measuring the cap here would report a shortfall
-        on every run and offload every unlocked model regardless of how much room the card has.
-
-        The device measurement is the same one `lock()` budgets from, including its credit for the allocator's
-        reclaimable reserve (`_get_reclaimable_allocator_bytes`), where offloaded weights sit until the offload's
-        `empty_cache()`; under expandable segments and cudaMallocAsync there is no credit, and the offload trims after
-        each model. Crediting the raw reserved-minus-allocated figure instead over-reports in both and by
-        intra-segment slack — the measured-OOM cases that helper exists to exclude.
-        """
-        return self._get_vram_available(working_mem_bytes, honor_cap=False)
-
-    def calibration_capacity(self) -> int:
-        """What the measured lock of a working-memory calibration can get on the execution device, its working memory
-        and the model it locks together: `_get_vram_available` without a working-memory reserve, which the calibration
-        sizes itself, as it stands once the calibration's pre-lock offload (`offload_unlocked_models_from_vram`) ran.
-
-        On a device with dedicated VRAM that offload moves every other unlocked model out, so what the cache holds now
-        counts as available. On one whose memory is system RAM (MPS, an integrated GPU) it moves nothing, so what is
-        allocated now stays subtracted, as the lock subtracts it. Within `max_vram_cache_size_gb` (the lock budgets
-        against the cap; the device must still hold it), less `reserve_vram_gb`. Without the allocator's reclaimable
-        credit: a plan does not count on blocks the offload's `empty_cache` returns only when it runs.
-        """
-        live = 0 if device_has_dedicated_vram(self._execution_device) else self._get_vram_in_use()
-        available = TorchDevice.memory_available_to_process(self._execution_device) - live
-        if self._max_vram_cache_size_gb is not None:
-            available = min(available, int(self._max_vram_cache_size_gb * GB) - live)
-        return available - int(self._reserve_vram_gb * GB)
-
-    def _get_vram_in_use(self) -> int:
-        """Get the amount of VRAM currently in use by the cache."""
-        if self._execution_device.type == "cuda":
-            # Must be queried for THIS cache's execution device, not the process-current device. In
-            # multi-GPU mode each worker calls torch.cuda.set_device for its own GPU, so the current
-            # device flips between workers; querying without the device argument can read a different
-            # (e.g. idle) GPU's allocation. That breaks the cancellation in _get_vram_available
-            # (which adds vram_allocated(execution_device)), inflating "available" toward total VRAM
-            # so the cache never offloads - causing VRAM OOMs that ignore device_working_mem_gb.
-            return torch.cuda.memory_allocated(self._execution_device)
-        elif self._execution_device.type == "xpu":
-            # Same per-device requirement as CUDA above.
-            return torch.xpu.memory_allocated(self._execution_device)
-        elif self._execution_device.type == "mps":
-            return torch.mps.current_allocated_memory()
-        else:
-            raise ValueError(f"Unsupported execution device type: {self._execution_device.type}")
-        # Alternative definition of VRAM in use:
-        # return sum(ce.cached_model.cur_vram_bytes() for ce in self._cached_models.values())
-
-    def _calc_ram_available_to_model_cache(self) -> int:
-        """Calculate the amount of RAM available for the cache to use."""
-        # If self._max_ram_cache_size_gb is set, then it overrides the default logic.
-        if self._max_ram_cache_size_gb is not None:
-            self._logger.info(f"Using user-defined RAM cache size: {self._max_ram_cache_size_gb} GB.")
-            return int(self._max_ram_cache_size_gb * GB)
-
-        # Heuristics for dynamically calculating the RAM cache size, **in order of increasing priority**:
-        # 1. As an initial default, use 50% of the total RAM for InvokeAI.
-        #   - Assume a 2GB baseline for InvokeAI's non-model RAM usage, and use the rest of the RAM for the model cache.
-        # 2. On a system with a lot of RAM, users probably don't want InvokeAI to eat up too much RAM.
-        #    There are diminishing returns to storing more and more models. So, we apply an upper bound. (Keep in mind
-        #    that most OSes have some amount of disk caching, which we still benefit from if there is excess memory,
-        #    even if we drop models from the cache.)
-        #    - On systems without a CUDA device, the upper bound is 32GB.
-        #    - On systems with a CUDA device, the upper bound is 1x the amount of VRAM (less the working memory).
-        # 3. Absolute minimum of 4GB.
-
-        # NOTE(ryand): We explored dynamically adjusting the RAM cache size based on memory pressure (using psutil), but
-        # decided against it for now, for the following reasons:
-        # - It was surprisingly difficult to get memory metrics with consistent definitions across OSes. (If you go
-        #   down this path again, don't underestimate the amount of complexity here and be sure to test rigorously on all
-        #   OSes.)
-        # - Making the RAM cache size dynamic opens the door for performance regressions that are hard to diagnose and
-        #   hard for users to understand. It is better for users to see that their RAM is maxed out, and then override
-        #   the default value if desired.
-
-        # Lookup the total VRAM size for the CUDA or XPU execution device.
-        # This runs at startup (one ModelCache is built per generation device before any request is
-        # served), and torch.cuda.mem_get_info() would create a CUDA context that permanently holds
-        # ~100-300 MiB of VRAM in an otherwise idle process. cudaGetDeviceProperties reports the same
-        # total without creating a context (#9413). torch.xpu.get_device_properties() is the XPU
-        # equivalent, and is also the one total that survives a missing SYCL free-memory aspect --
-        # so this deliberately does not go through TorchDevice.xpu_mem_get_info(), whose first tier
-        # is the context-creating mem_get_info() call.
-        total_vram_bytes: int | None = None
-        if self._execution_device.type == "cuda":
-            total_vram_bytes = torch.cuda.get_device_properties(self._execution_device).total_memory
-        elif self._execution_device.type == "xpu" and device_has_dedicated_vram(self._execution_device):
-            # A total of 0 means "unknown" (the device couldn't report total_memory). Treat it like
-            # the CPU case (None) so the RAM heuristic below doesn't compute a negative cache cap.
-            #
-            # Integrated GPUs are excluded above: their total_memory is a share of system RAM, so
-            # capping the RAM cache at "1x VRAM" would cap RAM against itself (heuristic 2).
-            total_vram_bytes = int(torch.xpu.get_device_properties(self._execution_device).total_memory) or None
-
-        # Apply heuristic 1.
-        # ------------------
-        heuristics_applied = [1]
-        total_system_ram_bytes = psutil.virtual_memory().total
-        # Assumed baseline RAM used by InvokeAI for non-model stuff.
-        baseline_ram_used_by_invokeai = RAM_CACHE_BASELINE_BYTES
-        ram_available_to_model_cache = int(
-            total_system_ram_bytes * RAM_CACHE_SYSTEM_FRACTION - baseline_ram_used_by_invokeai
-        )
-
-        # Apply heuristic 2.
-        # ------------------
-        max_ram_cache_size_bytes = 32 * GB
-        if total_vram_bytes is not None:
-            if self._max_vram_cache_size_gb is not None:
-                max_ram_cache_size_bytes = int(self._max_vram_cache_size_gb * GB)
-            else:
-                max_ram_cache_size_bytes = total_vram_bytes - int(self._execution_device_working_mem_gb * GB)
-        if ram_available_to_model_cache > max_ram_cache_size_bytes:
-            heuristics_applied.append(2)
-            ram_available_to_model_cache = max_ram_cache_size_bytes
-
-        # Apply heuristic 3.
-        # ------------------
-        if ram_available_to_model_cache < MIN_RAM_CACHE_BYTES:
-            heuristics_applied.append(3)
-            ram_available_to_model_cache = MIN_RAM_CACHE_BYTES
-
-        self._logger.info(
-            f"Calculated model RAM cache size: {ram_available_to_model_cache / MB:.2f} MB. Heuristics applied: {heuristics_applied}."
-        )
-        return ram_available_to_model_cache
-
-    @staticmethod
-    def calc_system_ram_headroom_bytes() -> int:
-        """The default system-wide cap on TOTAL model-cache RAM, leaving headroom for the OS.
-
-        This is the maximum RAM the model caches should collectively use when the user has not set an
-        explicit `max_cache_ram_gb`. It mirrors heuristic 1 of `_calc_ram_available_to_model_cache`
-        (a fraction of system RAM, less InvokeAI's baseline) with the same minimum floor.
-
-        In multi-GPU mode there is one cache per device, and each device's heuristic independently
-        allows up to this fraction of system RAM; summed across N devices that would claim ~Nx as
-        much RAM and cause the system to swap. The model manager uses this value to cap that sum so a
-        safe amount of RAM is always left for the OS and other processes.
-        """
-        total_system_ram_bytes = psutil.virtual_memory().total
-        return max(
-            int(total_system_ram_bytes * RAM_CACHE_SYSTEM_FRACTION) - RAM_CACHE_BASELINE_BYTES,
-            MIN_RAM_CACHE_BYTES,
-        )
-
-    def _get_ram_in_use(self) -> int:
-        """Get the amount of RAM currently in use.
-
-        With a shared RamBudget attached, this returns the deduplicated, system-wide total across all
-        per-device caches (shared model weights counted once). Without one, it returns this cache's
-        local sum.
-        """
-        if self._ram_budget is not None:
-            return self._ram_budget.total_in_use()
-        return sum(ce.cached_model.total_bytes() for ce in self._cached_models.values())
-
-    def _get_ram_available(self) -> int:
-        """Get the amount of RAM available for the cache to use."""
-        if self._ram_budget is not None:
-            return self._ram_budget.available()
-        return self._ram_cache_size_bytes - self._get_ram_in_use()
+        """Trim a locked model to the requested residency, including streaming copies."""
+        return self.memory_manager.hold_model_residency(cache_entry, max_resident_bytes)
 
     def _capture_memory_snapshot(self) -> Optional[MemorySnapshot]:
         if self._log_memory_usage:
             return MemorySnapshot.capture()
         return None
-
-    def _get_vram_state_str(self, model_cur_vram_bytes: int, model_total_bytes: int, vram_available: int) -> str:
-        """Helper function for preparing a VRAM state log string."""
-        model_cur_vram_bytes_percent = model_cur_vram_bytes / model_total_bytes if model_total_bytes > 0 else 0
-        return (
-            f"model_total={model_total_bytes / MB:.0f} MB, "
-            + f"model_vram={model_cur_vram_bytes / MB:.0f} MB ({model_cur_vram_bytes_percent:.1%} %), "
-            # + f"vram_total={int(self._max_vram_cache_size * GB)/MB:.0f} MB, "
-            + f"vram_available={(vram_available / MB):.0f} MB, "
-        )
-
-    def _offload_unlocked_models(
-        self,
-        vram_bytes_required: int,
-        working_mem_bytes: Optional[int] = None,
-        vram_available_fn: Optional[Callable[[], int]] = None,
-        pretrim: bool = True,
-        ledger: Optional["OffloadLedger"] = None,
-    ) -> int:
-        """Offload models from the execution_device until vram_bytes_required bytes are available, or all models are
-        offloaded. Of course, locked models are not offloaded.
-
-        `vram_available_fn` is the availability check the loop satisfies; it defaults to the cache's own budget
-        (`_get_vram_available`, which honours `max_vram_cache_size_gb`). An out-of-cache load passes
-        `_get_physical_vram_available` instead, because the cap does not apply to it.
-
-        `pretrim`: under cudaMallocAsync, trim the allocator's pool once before the first offload when it holds enough
-        unused bytes to matter. Off for a caller that just trimmed it and for the continuation passes of a paced lock,
-        so it only runs in a request's first offload, whose ledger still has its trim past a busy peer.
-        `ledger`: what the caller's earlier offloads left pending, and whether it may still run its one trim past a
-        busy peer (`OffloadLedger`). By default a fresh one: the call is a request of its own.
-
-        Returns:
-            int: The number of bytes freed based on believed model sizes. The actual change in VRAM may be different.
-        """
-        if ledger is None:
-            ledger = OffloadLedger()
-        # The cache's own budget is measured against the cap: a trim cannot show up in it, and an offload shows up
-        # at once through the allocated bytes.
-        capped = vram_available_fn is None and self._max_vram_cache_size_gb is not None
-        if vram_available_fn is None:
-            vram_available_fn = lambda: self._get_vram_available(working_mem_bytes)  # noqa: E731
-        self._logger.debug(
-            f"Offloading unlocked models with goal of making room for {vram_bytes_required / MB:.2f}MB of VRAM."
-        )
-        vram_bytes_freed = 0
-        # Under expandable segments and cudaMallocAsync the measurement credits no allocator-held blocks, so an
-        # offload only shows up once empty_cache() returns its pages; without it every unlocked model would
-        # be unloaded by the full shortfall. When a peer device is mid-session that release is
-        # deferred, and the bytes just freed are credited to the measurement instead. That credit is
-        # the optimistic figure `_get_reclaimable_allocator_bytes` refuses to grant -- the
-        # allocator holds those bytes, but a large contiguous allocation may not be servable from
-        # them -- so it only steers offloading: the load that follows re-measures for itself (`lock`,
-        # `make_room_in_vram`) and streams from RAM if the room did not materialize. A deferred
-        # release stays pending, so its bytes are credited for the rest of the caller's request, every
-        # paced pass of a lock included (`OffloadLedger`); otherwise each pass would offload the same
-        # shortfall again. A release the backend refused is credited for this call only: torch reuses
-        # those blocks all the same, but no release is pending for them.
-        #
-        # Under cudaMallocAsync a request turns the deferred credit into room once
-        # (`_force_trim`): when the credit is what meets the shortfall, or every unlocked model is
-        # out, it runs the deferred trim past the peer and goes on from what the driver then reports,
-        # so a trim that returned less than believed is followed up like any other short offload.
-        # That trim waits out the peer's current kernel (40-100 s for a video step) while this thread
-        # holds the cache lock and the model-load read lock, and the peer cannot allocate meanwhile.
-        # Trims deferred after it are credited and stay deferred.
-        async_pool = self._uses_cuda_async_pool()
-        empty_cache_per_offload = expandable_segments_enabled() or async_pool
-        # A capped budget credits no trim, so it has none to turn into room.
-        may_trim_past_peer = async_pool and not capped
-        vram_bytes_refused = 0
-
-        def deferred_credit() -> int:
-            if ledger.deferred_bytes and TorchDevice.release_epoch() != ledger.deferred_epoch:
-                # A release ran since the deferral (another thread's step-boundary flush, or another device's
-                # session): the pool is process-global, so it returned these bytes too.
-                ledger.deferred_bytes = 0
-            if ledger.deferred_bytes <= 0:
-                return 0
-            # The load's own allocations reuse the pool's unused bytes first. A backend without a reserved figure
-            # leaves the credit uncapped, as it always was.
-            if self._execution_device.type == "cuda":
-                reserved = torch.cuda.memory_reserved(self._execution_device)
-            elif self._execution_device.type == "xpu":
-                reserved = torch.xpu.memory_reserved(self._execution_device)
-            else:
-                return ledger.deferred_bytes
-            return max(0, min(ledger.deferred_bytes, reserved - self._get_vram_in_use()))
-
-        def released() -> None:
-            # A release of this request ran: the driver sees everything it freed, the refused bytes included.
-            nonlocal vram_bytes_refused
-            ledger.deferred_bytes = 0
-            vram_bytes_refused = 0
-
-        def trim_deferred_offload() -> bool:
-            """Spend the request's trim past a busy peer on the weights its deferred trims hold back."""
-            if not (may_trim_past_peer and ledger.peer_trim_left) or deferred_credit() <= 0:
-                return False
-            ledger.peer_trim_left = False
-            if not self._force_trim(ledger):
-                # The bytes are still the pool's and torch still reuses them: the credit stands, as for a refusal.
-                return False
-            released()
-            return True
-
-        def shortfall() -> int:
-            # We do not fully trust the count of bytes freed, so this measures again each time.
-            short = vram_bytes_required - (vram_available_fn() + deferred_credit() + vram_bytes_refused)
-            if short <= 0 and trim_deferred_offload():
-                short = vram_bytes_required - vram_available_fn()
-            return short
-
-        if async_pool and pretrim and not capped:
-            # A trim returns the pool's unused bytes, which may cover part or all of the shortfall: offload only for
-            # what is still short afterwards.
-            short = vram_bytes_required - vram_available_fn()
-            unused_in_pool = torch.cuda.memory_reserved(self._execution_device) - self._get_vram_in_use()
-            if (
-                short > 0
-                and unused_in_pool >= _MIN_RELEASABLE_FOR_RESERVE
-                and TorchDevice.empty_cache() is EmptyCacheOutcome.DEFERRED
-                and unused_in_pool >= short
-                and ledger.peer_trim_left
-                and self._has_offloadable_vram()
-            ):
-                # A busy peer deferred it. With weights to offload, the request would free them and then spend its
-                # trim past the peer on them, and that trim would return these unused bytes too: spend it here
-                # instead, and offload only what is still short after it. Without weights to offload no trim would be
-                # forced, so none is here either: unused bytes alone (an earlier node's activations) do not buy a stall
-                # of the peer, and the load's allocations reuse them anyway. The trade-off: the pool's unused bytes
-                # are not what the trim returns (chunks with a live allocation stay), so a trim that returns too
-                # little has spent the request's one trim, and the rest is offloaded with trims that stay deferred,
-                # credited (`OffloadLedger`), while the load streams what does not fit.
-                ledger.peer_trim_left = False
-                self._force_trim(ledger)
-        # A partial offload that returned less than believed is followed up on the same entry, which only a device
-        # with memory of its own can tell: on shared memory (MPS, an integrated GPU) moving weights frees nothing net.
-        remeasure_entry = device_has_dedicated_vram(self._execution_device)
-        # TODO(ryand): Give more thought to the offloading policy used here.
-        cache_entries_increasing_size = sorted(self._cached_models.values(), key=lambda x: x.cached_model.total_bytes())
-        for cache_entry in cache_entries_increasing_size:
-            vram_bytes_shortfall = shortfall()
-            if vram_bytes_shortfall <= 0:
-                break
-            if cache_entry.is_locked:
-                # TODO(ryand): In the future, we may want to partially unload locked models, but this requires careful
-                # handling of model patches (e.g. LoRA).
-                continue
-            vram_bytes_to_free = vram_bytes_shortfall
-            follow_ups = 0
-            while True:
-                # Before the move: a release that runs from here on may have returned these bytes.
-                epoch = TorchDevice.release_epoch()
-                cache_entry_bytes_freed = self._move_model_to_ram(cache_entry, vram_bytes_to_free)
-                if cache_entry_bytes_freed > 0:
-                    self._logger.debug(
-                        f"Unloaded {cache_entry.key} from VRAM to free {(cache_entry_bytes_freed / MB):.0f} MB."
-                    )
-                    if empty_cache_per_offload:
-                        outcome = TorchDevice.empty_cache()
-                        if outcome is EmptyCacheOutcome.RAN:
-                            released()
-                        elif capped:
-                            pass
-                        elif outcome is EmptyCacheOutcome.DEFERRED:
-                            ledger.defer(cache_entry_bytes_freed, epoch)
-                        else:
-                            vram_bytes_refused += cache_entry_bytes_freed
-                vram_bytes_freed += cache_entry_bytes_freed
-                # A partial unload frees believed sizes, and the driver gets back less (granularity, pages unmapped
-                # late). Re-measure and keep taking from this entry until the shortfall is met or it has nothing left
-                # on the device; otherwise the last, largest entry would end the loop with the shortfall unmet. A step
-                # that freed nothing ends it, so it cannot spin. Each follow-up asks for double the multiple of the
-                # remaining shortfall the previous one did, and at least `_MIN_FOLLOW_UP_OFFLOAD`, so a model that
-                # returns little costs a logarithmic number of steps (each walks the state dict and, in the modes
-                # above, synchronizes and trims) instead of one per small remainder.
-                if cache_entry_bytes_freed <= 0 or not remeasure_entry:
-                    break
-                vram_bytes_shortfall = shortfall()
-                if vram_bytes_shortfall <= 0 or cache_entry.cached_model.cur_vram_bytes() <= 0:
-                    break
-                follow_ups += 1
-                vram_bytes_to_free = max(vram_bytes_shortfall * 2**follow_ups, _MIN_FOLLOW_UP_OFFLOAD)
-            if vram_bytes_shortfall <= 0:
-                break
-        # When every unlocked model is out and the credit still falls short, the weights the deferred trims hold back
-        # are room the load can use all the same.
-        trim_deferred_offload()
-
-        # Only pay for empty_cache() when something was actually offloaded. Paced VRAM moves run
-        # this method once per pass, and on most passes there is nothing left to offload —
-        # an unconditional empty_cache() would return the allocator's blocks to the driver
-        # (and synchronize the device on ROCm) dozens of times per stream for no benefit.
-        if vram_bytes_freed > 0 and not empty_cache_per_offload:
-            TorchDevice.empty_cache()
-        return vram_bytes_freed
-
-    def _force_trim(self, ledger: "OffloadLedger") -> bool:
-        """Trim the allocator's pool past a busy device for a request whose own trim it deferred (`OffloadLedger`);
-        returns whether the trim ran.
-
-        Only from a thread that runs a session on this cache's device (`TorchDevice.runs_session_on`): the trim then
-        stalls peers only. From any other thread (an API request, background work outside the session queue) the busy
-        device can be this one, with a session the caller does not own, or the trim would stall a session for
-        background work, so nothing runs and the load streams at what the driver reports. A backend failure is logged,
-        not raised, unless the ledger says otherwise (the reserve release): an offload must complete, and the load
-        after it measures the device for itself.
-        """
-        if not TorchDevice.runs_session_on(self._execution_device):
-            return False
-        try:
-            TorchDevice.empty_cache(force=True)
-        except RuntimeError as e:
-            if ledger.raise_on_failure:
-                raise
-            reason = str(e)
-            self._logger.warning(
-                "Could not return the offloaded weights to the driver: "
-                f"{reason.splitlines()[0] if reason else type(e).__name__}. The model loads into the VRAM the driver "
-                "reports free and streams the rest from RAM."
-            )
-            return False
-        self._logger.debug("Trimmed the allocator pool past a busy peer device for the offloaded weights.")
-        return True
 
     def _log_cache_state(self, title: str = "Model cache state:", include_entry_details: bool = True):
         if self._logger.getEffectiveLevel() > logging.DEBUG:
@@ -3094,8 +2270,8 @@ class ModelCache:
 
         log_format = "  {:<30} Limit: {:>7.1f} MB, Used: {:>7.1f} MB ({:>5.1%}), Available: {:>7.1f} MB ({:>5.1%})\n"
 
-        ram_in_use_bytes = self._get_ram_in_use()
-        ram_available_bytes = self._get_ram_available()
+        ram_in_use_bytes = self.memory_manager._get_ram_in_use()
+        ram_available_bytes = self.memory_manager._get_ram_available()
         ram_size_bytes = ram_in_use_bytes + ram_available_bytes
         ram_in_use_bytes_percent = ram_in_use_bytes / ram_size_bytes if ram_size_bytes > 0 else 0
         ram_available_bytes_percent = ram_available_bytes / ram_size_bytes if ram_size_bytes > 0 else 0
@@ -3111,8 +2287,8 @@ class ModelCache:
         if self._execution_device.type != "cpu":
             # Diagnostic only: a broken device context must not fail the eviction that logs its state.
             try:
-                vram_in_use_bytes = self._get_vram_in_use()
-                vram_available_bytes = self._get_vram_available(None)
+                vram_in_use_bytes = self.memory_manager._get_vram_in_use()
+                vram_available_bytes = self.memory_manager._get_vram_available(None)
             except RuntimeError as e:
                 log += f"  Compute Device ({self._execution_device.type}): unavailable ({e})\n"
             else:
@@ -3164,155 +2340,61 @@ class ModelCache:
 
         self._logger.debug(log)
 
+    def host_admission_applies(self) -> bool:
+        """Whether a caller needs to estimate host-only construction memory."""
+        return self.memory_manager.host_admission_applies()
+
     @synchronized
-    def make_room(self, bytes_needed: int) -> CacheClearResult:
+    def clear_unlocked(self) -> CacheClearResult:
+        """Clear idle entries on this device only, regardless of available memory."""
+        return self.memory_manager.clear_unlocked()
+
+    @synchronized
+    def make_room(
+        self, bytes_needed: int, *, host_bytes_needed: memory_manager.HostMemoryEstimate = None, force: bool = False
+    ) -> CacheClearResult:
         """Make enough room in the cache to accommodate a new model of indicated size.
 
         Note: This function deletes all of the cache's internal references to a model in order to free it. If there are
         external references to the model, there's nothing that the cache can do about it, and those models will not be
         garbage-collected.
+
+        `force=True` skips integrated-CUDA host admission. Use clear_unlocked() for local cache maintenance.
         """
-        return self._make_room_internal(bytes_needed)
-
-    def _make_room_internal(self, bytes_needed: int) -> CacheClearResult:
-        """Internal implementation of make_room(). Assumes the lock is already held."""
-        self._logger.debug(f"Making room for {bytes_needed / MB:.2f}MB of RAM.")
-        self._log_cache_state(title="Before dropping models:")
-
-        ram_bytes_available = self._get_ram_available()
-        ram_bytes_to_free = max(0, bytes_needed - ram_bytes_available)
-
-        ram_bytes_freed = 0
-        pos = 0
-        models_cleared = 0
-        while pos < len(self._cache_stack):
-            # Stop once there is enough room. With a shared RamBudget, re-check the global,
-            # deduplicated availability each iteration: evicting a model that other devices still
-            # hold frees no RAM (its shared weights stay live until the last reference is released),
-            # so a fixed "bytes freed" tally would be wrong. Without a budget, the local tally is
-            # exact, so the original cheaper check is kept.
-            if self._ram_budget is not None:
-                if bytes_needed <= self._get_ram_available():
-                    break
-            elif ram_bytes_freed >= ram_bytes_to_free:
-                break
-
-            model_key = self._cache_stack[pos]
-            cache_entry = self._cached_models[model_key]
-
-            # A first-use hold or live admission claim shields here: a wrapper obtained warm can
-            # sit un-entered, or a loader can be between put() and get(), while another model's
-            # cold load makes room. Evicting either record would detach it from the holder about
-            # to lock it (see CacheRecord.first_use_holds and admission_in_flight). The put()-set
-            # grace deliberately does NOT shield from this path (matching its long-standing
-            # semantics): its releaser is the loader's own forward progress, not a finalizer, so
-            # an orphaned grace must stay reachable by the synchronous eviction paths.
-            if not cache_entry.is_locked and cache_entry.first_use_holds == 0 and not cache_entry.admission_in_flight:
-                ram_bytes_freed += cache_entry.cached_model.total_bytes()
-                self._logger.debug(
-                    f"Dropping {model_key} from RAM cache to free {(cache_entry.cached_model.total_bytes() / MB):.2f}MB."
-                )
-                self._delete_cache_entry(cache_entry)
-                del cache_entry
-                models_cleared += 1
-            else:
-                pos += 1
-
-        if self._ram_budget is not None and bytes_needed > self._get_ram_available():
-            # This cache's own evictable entries are exhausted, but the global budget is still
-            # short: the remaining usage is held by other device caches - e.g. a shared model whose
-            # weights stay live because another (possibly idle) cache retains them. Without
-            # cross-cache eviction the cap would be exceeded for as long as that cache stays idle,
-            # so ask each peer to drop its unlocked entries. Whatever still can't be freed is held
-            # by locked (in-use) entries, which release soon - the same transient overshoot the
-            # single-cache path has always allowed.
-            for peer in self._ram_budget.peer_caches(exclude=self):
-                if bytes_needed <= self._get_ram_available():
-                    break
-                peer_cleared = peer.evict_unlocked_for_peer(
-                    is_satisfied=lambda: bytes_needed <= self._get_ram_available()
-                )
-                models_cleared += peer_cleared or 0
-            # A peer whose lock was contended (peer_cleared is None) could not be evicted here.
-            # That is handled AFTER admission: put() re-checks the budget once the new model is
-            # actually counted and records a reconcile request on every peer (see
-            # request_budget_reconcile). Requesting here, pre-admission, would race the peers'
-            # reconcile checks against a budget that does not yet include the incoming model -
-            # a peer could see the budget as satisfied, clear the request, and leave the cap
-            # exceeded once the model lands.
-
-        if models_cleared > 0:
-            # There would likely be some 'garbage' to be collected regardless of whether a model was cleared or not, but
-            # there is a significant time cost to calling `gc.collect()`, so we want to use it sparingly. (The time cost
-            # is high even if no garbage gets collected.)
-            #
-            # Calling gc.collect(...) when a model is cleared seems like a good middle-ground:
-            # - If models had to be cleared, it's a signal that we are close to our memory limit.
-            # - If models were cleared, there's a good chance that there's a significant amount of garbage to be
-            #   collected.
-            #
-            # Keep in mind that gc is only responsible for handling reference cycles. Most objects should be cleaned up
-            # immediately when their reference count hits 0.
-            self._notify_models_cleared(
-                models_cleared=models_cleared,
-                bytes_requested=bytes_needed,
-                bytes_freed=ram_bytes_freed,
-            )
-            gc.collect()
-
-        self._sync_current_stats()
-
-        # Only pay for empty_cache() when this make_room actually dropped something. It is a
-        # GLOBAL operation: it takes every device's caching-allocator mutex and hipFree/cudaFrees
-        # their cached blocks, and freeing on a device with a long kernel in flight blocks until
-        # that kernel completes — with the mutex held, so even a peer worker's ordinary tensor
-        # deallocations stall until the step boundary (observed via py-spy on a dual-GPU ROCm
-        # box: a no-op make_room during one worker's model load froze the other worker's denoise
-        # step for its full duration). make_room runs on every put(), and most of those evict
-        # nothing, so the unconditional call turned every submodel load into a cross-GPU stall.
-        vram_release_refused = models_cleared > 0 and TorchDevice.empty_cache() is EmptyCacheOutcome.REFUSED
-        self._logger.debug(f"Dropped {models_cleared} models to free {ram_bytes_freed / MB:.2f}MB of RAM.")
-        self._log_cache_state(title="After dropping models:")
-        return CacheClearResult(
-            models_cleared=models_cleared, bytes_freed=ram_bytes_freed, vram_release_refused=vram_release_refused
+        return self.memory_manager.make_room(
+            bytes_needed, check_host_memory=not force, host_bytes_needed=host_bytes_needed
         )
 
-    def evict_unlocked_for_peer(self, is_satisfied: Callable[[], bool]) -> Optional[int]:
-        """Evict this cache's unlocked entries on behalf of another device's cache (best effort).
+    def evict_unlocked_for_peer(
+        self,
+        is_satisfied: Callable[[], bool],
+    ) -> Optional[int]:
+        """Evict unlocked entries on behalf of another device cache (best effort).
 
-        Called by a peer whose own eviction stack is exhausted while the shared RamBudget is still
-        over-committed - typically because this cache holds the last reference to shared weights the
-        peer already dropped. `is_satisfied` is re-checked after every eviction so no more entries
-        are dropped than the peer actually needs.
+        Called by a peer whose own eviction stack is exhausted while admission still lacks shared-cache
+        or host headroom - typically because this cache holds the last reference to shared weights the
+        peer already dropped. `is_satisfied` is re-checked after every eviction so no more entries are
+        dropped than the peer actually needs.
 
         The peer calls this while holding its own cache lock, so this cache's lock is taken
         NON-blocking: if it is contended, this device is actively working and the peer simply skips
         it - blocking here could deadlock two caches making room for each other simultaneously.
 
         Returns the number of entries evicted, or None if the lock was contended and nothing could
-        be attempted. Either way, if the shared budget is still exceeded once the caller admits its
-        model, the caller records a deferred reconcile request on every peer (see
-        request_budget_reconcile) - and every unlock that leaves the budget exceeded records one on
-        its own cache - so a skip never leaves the budget exceeded indefinitely.
+        be attempted. Admission uses the private tuple-returning variant to also account for bytes freed.
+
         """
+        result = self._evict_unlocked_for_peer(is_satisfied)
+        return result[0] if result is not None else None
+
+    def _evict_unlocked_for_peer(self, is_satisfied: Callable[[], bool]) -> tuple[int, int] | None:
+        """Admission needs both the count and bytes released while this cache's lock was held."""
         if not self._lock.acquire(blocking=False):
             return None
         try:
-            models_cleared = 0
-            bytes_freed = 0
-            pos = 0
-            while pos < len(self._cache_stack) and not is_satisfied():
-                cache_entry = self._cached_models[self._cache_stack[pos]]
-                if cache_entry.is_locked or cache_entry.in_first_use_window:
-                    pos += 1
-                    continue
-                self._logger.debug(
-                    f"Dropping {cache_entry.key} from RAM cache on behalf of a peer device cache "
-                    f"({(cache_entry.cached_model.total_bytes() / MB):.2f}MB)."
-                )
-                bytes_freed += cache_entry.cached_model.total_bytes()
-                self._delete_cache_entry(cache_entry)
-                models_cleared += 1
+            models_cleared, bytes_freed = self.memory_manager.evict_unlocked(
+                is_satisfied, "on behalf of a peer device cache"
+            )
             # Cumulative: a peer request can follow this cache's own make_room within one session.
             self._notify_models_cleared(
                 models_cleared=models_cleared,
@@ -3320,7 +2402,7 @@ class ModelCache:
                 bytes_freed=bytes_freed,
                 cumulative_stats=True,
             )
-            return models_cleared
+            return models_cleared, bytes_freed
         finally:
             self._lock.release()
             # This manual release must honor a pending budget reconcile just like the
@@ -3358,25 +2440,22 @@ class ModelCache:
         (non-blocking) inline from request_budget_reconcile and from the manual lock release in
         evict_unlocked_for_peer, and (blocking, on a dedicated background thread) from
         cached_model_keys' release, which must not stall. The pending flag stays set until the
-        budget is actually satisfied: if the remaining overshoot is held by locked (in-use)
-        entries, the unlock that eventually frees them is itself a synchronized method, whose hook
-        re-runs this reconcile.
+        budget is actually satisfied. Unlock runs the synchronized hook; the last live handle's
+        finalizer queues another reconcile when the handle was keeping the record attached.
         """
         if self._ram_budget is None or not self._budget_reconcile_pending.is_set():
             return
         while True:
-            if self._ram_budget.available() >= 0:
+            if self.memory_manager.shared_budget_satisfied():
                 # Budget satisfied: retire the request. Clearing races a concurrent admission -
                 # a peer counts its new model (driving the budget negative) BEFORE setting the
                 # flag, so if the budget is negative again after the clear, the clear may have
                 # wiped a request whose own inline attempt already saw the flag unset and
                 # returned. Restore the flag and keep reconciling in that case.
                 self._budget_reconcile_pending.clear()
-                if self._ram_budget.available() >= 0:
+                if self.memory_manager.shared_budget_satisfied():
                     return
                 self._budget_reconcile_pending.set()
-            models_cleared = 0
-            bytes_freed = 0
             # Acquire immediately before the try: a BaseException delivered between the two leaks
             # the RLock, and a cache lock owned by a thread that is unwinding blocks every other
             # thread for the life of the process. This narrows that window to the interpreter's
@@ -3387,19 +2466,9 @@ class ModelCache:
                 # hook, which re-runs this reconcile with the flag still set.
                 return
             try:
-                pos = 0
-                while pos < len(self._cache_stack) and self._ram_budget.available() < 0:
-                    cache_entry = self._cached_models[self._cache_stack[pos]]
-                    if cache_entry.is_locked or cache_entry.in_first_use_window:
-                        pos += 1
-                        continue
-                    self._logger.debug(
-                        f"Dropping {cache_entry.key} from RAM cache to reconcile the shared RAM budget "
-                        f"({(cache_entry.cached_model.total_bytes() / MB):.2f}MB)."
-                    )
-                    bytes_freed += cache_entry.cached_model.total_bytes()
-                    self._delete_cache_entry(cache_entry)
-                    models_cleared += 1
+                models_cleared, bytes_freed = self.memory_manager.evict_unlocked(
+                    self.memory_manager.shared_budget_satisfied, "to reconcile the shared RAM budget"
+                )
             finally:
                 self._lock.release()
             if models_cleared > 0:
@@ -3410,18 +2479,18 @@ class ModelCache:
                     bytes_freed=bytes_freed,
                     cumulative_stats=True,
                 )
-                gc.collect()
-                TorchDevice.empty_cache()
-            if self._ram_budget.available() < 0:
-                # Everything evictable here is gone; the remainder is held by locked (in-use)
-                # or just-admitted entries. Leave the flag set - the eventual unlock()'s hook
-                # (or the loader's next cache operation) retries.
+                self.memory_manager.reclaim_unused_memory()
+            if not self.memory_manager.shared_budget_satisfied():
+                # Leave the request pending until a lock, handle, or admission hold is released.
                 return
             # Satisfied: loop back to retire the flag via the guarded clear above.
 
-    def _delete_cache_entry(self, cache_entry: CacheRecord) -> None:
+    def _delete_cache_entry(self, cache_entry: CacheRecord) -> int:
         """Delete cache_entry from the cache if it is the record currently held under its key.
-        No exception is thrown if it is absent (or the key is now held by a different record)."""
+        No exception is thrown if it is absent (or the key is now held by a different record).
+
+        Returns the model bytes released, or zero when the entry is absent, detached for a live handle, or otherwise a no-op.
+        """
         # Identity, not key membership: a record can be deleted while still locked (the VRAM-move
         # error paths) and the key re-admitted before the record's last unlock() runs the
         # stale-eviction path. A key-only check would pop the NEW record from the cache - detaching
@@ -3431,7 +2500,25 @@ class ModelCache:
         # which also keeps the release exactly-once for double-deletes (release_shared_weights is
         # itself idempotent, but the budget debit is not).
         if self._cached_models.get(cache_entry.key) is not cache_entry:
-            return
+            return 0
+        if cache_entry.live_handles:
+            cache_entry.detached = True
+            self._detached_handle_records.append(cache_entry)
+            # The finalizer's WeakSet callback can run between the first check and publication of
+            # the detached record. Recheck after the strong owner is visible; if the last handle
+            # is already gone, finish ordinary deletion instead of leaving a detached record with
+            # no release work.
+            if not cache_entry.live_handles:
+                cache_entry.detached = False
+                self._detached_handle_records.remove(cache_entry)
+            else:
+                if self._shutdown_event.is_set():
+                    # A post-shutdown eviction can create a detached record after shutdown's sweep;
+                    # make the finalizer-only worker available before the handle can disappear.
+                    self._ensure_shutdown_deferred_worker()
+                self._cache_stack = [key for key in self._cache_stack if key != cache_entry.key]
+                del self._cached_models[cache_entry.key]
+                return 0
         # Armed or not: the weights may die during a later calibration window.
         probe.dropped(self, cache_entry)
         self._cache_stack = [key for key in self._cache_stack if key != cache_entry.key]
@@ -3440,7 +2527,7 @@ class ModelCache:
         # the last device releases them.
         uses_shared = cache_entry.cached_model.uses_shared_weights
         total_bytes = cache_entry.cached_model.total_bytes()
-        cache_entry.cached_model.release_shared_weights()
+        shared_bytes_freed = cache_entry.cached_model.release_shared_weights()
         # Drop the matching non-shared contribution from the global budget (shared weights are
         # released via the store above). Captured before release_shared_weights() flips the flag.
         if self._ram_budget is not None and not uses_shared:
@@ -3458,6 +2545,58 @@ class ModelCache:
                     "it again locks them again. If that happens between images, raise max_cache_ram_gb so the models "
                     "of one generation fit."
                 )
+        # The shared budget only recovers canonical bytes when their last owner releases them.
+        return shared_bytes_freed if uses_shared and self._budget_counts_store else total_bytes
+
+    def _register_loaded_model_handle(self, cache_entry: CacheRecord, handle: Any) -> bool:
+        if not memory_manager.device_is_integrated_cuda(self._execution_device):
+            return False
+        self._register_integrated_cuda_handle(cache_entry, handle)
+        return True
+
+    @synchronized
+    def _register_integrated_cuda_handle(self, cache_entry: CacheRecord, handle: Any) -> None:
+        # Serialize registration with eviction. Finalizers stay lock-free.
+        cache_entry.live_handles.add(handle)
+
+    def _release_loaded_model_handle(self, cache_entry: CacheRecord) -> None:
+        """Queue release of an integrated-device handle from its finalizer.
+
+        ``weakref.finalize`` can run while the collecting thread owns the shared-weight store or
+        budget lock. The callback must therefore only enqueue; the worker performs the lock-taking
+        release. The queue item weakly references the record so attached entries can still be
+        evicted while the worker is delayed; detached entries are strongly owned by the cache until
+        this work completes.
+        """
+        if cache_entry.detached:
+            self._dispatch_deferred(_DetachedHandleRelease(self, weakref.ref(cache_entry)))
+        elif self._budget_reconcile_pending.is_set() and not cache_entry.live_handles:
+            # A previously used handle can be the last thing that kept a peer's reconcile
+            # from meeting the shared budget. There may be no further activity on this cache,
+            # and the normal worker may have died. One cleanup item covers every released handle.
+            self._ensure_shutdown_deferred_worker(blocking=False)
+            if not self._handle_reconcile_queued:
+                self._handle_reconcile_queued = True
+                self._shutdown_deferred_work_queue.put(_DEFERRED_RECONCILE)
+
+    @synchronized
+    def _release_detached_model_handle(self, cache_entry: CacheRecord) -> None:
+        """Release detached accounting once the last integrated-device handle has gone away."""
+        if not cache_entry.detached or any(cache_entry.live_handles):
+            return
+        cache_entry.detached = False
+        self._detached_handle_records = [entry for entry in self._detached_handle_records if entry is not cache_entry]
+        probe.dropped(self, cache_entry)
+        uses_shared = cache_entry.cached_model.uses_shared_weights
+        total_bytes = cache_entry.cached_model.total_bytes()
+        if isinstance(cache_entry.cached_model, CachedModelWithPartialLoad):
+            cache_entry.cached_model.release_pinned_weights()
+        cache_entry.cached_model.release_shared_weights()
+        if self._ram_budget is not None and not uses_shared:
+            self._ram_budget.remove_non_shared(total_bytes, cache=self)
+        # This is a handle release, not a cache eviction: refresh residency only and leave the
+        # clear counter/callbacks untouched.
+        self._sync_current_stats()
 
     def _notify_models_cleared(
         self,
@@ -3510,13 +2649,10 @@ class ModelCache:
         stale do not count).
         """
         prefix = f"{model_key}:"
-        matching: list[CacheRecord] = [
-            entry for key, entry in self._cached_models.items() if key == model_key or key.startswith(prefix)
-        ]
-
-        dropped: list[CacheRecord] = []
-        bytes_freed = 0
-        for entry in matching:
+        matching = [key for key in self._cached_models if key == model_key or key.startswith(prefix)]
+        dropped = bytes_freed = 0
+        for key in matching:
+            entry = self._cached_models[key]
             # A record with a first-use hold or live admission claim is deferred exactly like a
             # locked one: a live wrapper is about to lock it, or its loader is about to retrieve
             # it, and evicting now would detach the record mid-window. The stale mark makes the
@@ -3526,9 +2662,9 @@ class ModelCache:
             if entry.is_locked or entry.first_use_holds > 0 or entry.admission_in_flight:
                 entry.is_stale = True
                 continue
-            bytes_freed += entry.cached_model.total_bytes()
-            self._delete_cache_entry(entry)
-            dropped.append(entry)
+            bytes_freed += self._delete_cache_entry(entry)
+            dropped += 1
+            del entry  # The last dropped model must be reclaimable before the allocator trim.
 
         # Also forget this model's canonical shared CPU weights. A locked (stale-marked) entry keeps
         # its shared-store reference alive until unlock; without this, another device's rebuild of
@@ -3538,15 +2674,19 @@ class ModelCache:
 
         if dropped:
             self._notify_models_cleared(
-                models_cleared=len(dropped),
+                models_cleared=dropped,
                 bytes_requested=0,
                 bytes_freed=bytes_freed,
             )
-            gc.collect()
-            TorchDevice.empty_cache()
-        return len(dropped)
+            self.memory_manager.reclaim_unused_memory()
+        return dropped
 
-    @synchronized
+    @cuda_device_synchronized
+    def prepare_full_residency(self, entry: CacheRecord, working_mem_bytes: int) -> bool:
+        """Measure current residency and make room under one admission and cache lock."""
+        return self.memory_manager.prepare_full_residency(entry, working_mem_bytes)
+
+    @cuda_device_synchronized
     def make_room_in_vram(self, vram_bytes_needed: int, working_mem_bytes: Optional[int] = None) -> int:
         """Offload unlocked models from VRAM to RAM until `vram_bytes_needed` bytes are free on the execution device.
 
@@ -3560,7 +2700,8 @@ class ModelCache:
 
         The same policy as `lock()` is used (`_offload_unlocked_models`): unlocked models are offloaded to RAM until
         the availability check is satisfied, and kept in the cache so a later use re-streams weights instead of
-        rebuilding from disk. Locked (in-use) models are never touched. The working-memory reserve is kept free on
+        rebuilding from disk (on integrated CUDA, where RAM and the device are one pool, an idle model can be
+        dropped instead). Locked (in-use) models are never touched. The working-memory reserve is kept free on
         top of the request, exactly as in `lock()`: `working_mem_bytes`, but never less than `device_working_mem_gb`.
         A caller that will lock a model with `working_mem_bytes` can thus ask beforehand whether the lock would fit
         it. The availability check is the device's *physical*
@@ -3574,16 +2715,9 @@ class ModelCache:
         working-memory reserve, so it can be negative) rather than the believed sizes of the offloaded models: a
         locked model can leave the request unmet, and the caller has to be able to tell before it allocates.
         """
-        if self._execution_device.type == "cpu":
-            return 0
+        return self.memory_manager.make_room_in_vram(vram_bytes_needed, working_mem_bytes)
 
-        def vram_available() -> int:
-            return self._get_physical_vram_available(working_mem_bytes)
-
-        self._offload_unlocked_models(vram_bytes_needed, vram_available_fn=vram_available)
-        return vram_available()
-
-    @synchronized
+    @cuda_device_synchronized
     def offload_model_from_vram(self, model_key: str) -> int:
         """Move a model (and its submodels) from VRAM to RAM without dropping it from the cache.
 
@@ -3596,30 +2730,28 @@ class ModelCache:
 
         Returns the number of VRAM bytes freed.
         """
-        prefix = f"{model_key}:"
-        return self._offload_entries_from_vram(lambda key: key == model_key or key.startswith(prefix))
+        return self.memory_manager.offload_model_from_vram(model_key)
 
-    @synchronized
-    def offload_models_from_vram_except(self, keep_model_keys: Collection[str]) -> int:
+    @cuda_device_synchronized
+    def offload_models_from_vram_except(self, keep_model_keys: Collection[str], *, reclaim: bool = True) -> int:
         """Move every model whose key is not in `keep_model_keys` from VRAM to RAM, keeping it cached.
 
         The caller must hold `MODEL_LOAD_LOCK`'s read lock before entering the cache lock.
 
         `keep_model_keys` are plain model keys; a kept model keeps its submodels too. As with
         `offload_model_from_vram`, the entries stay resident in RAM, so a later use re-streams weights instead of
-        rebuilding from disk, and locked (in-use) entries are skipped.
+        rebuilding from disk, and locked (in-use) entries are skipped. The end-of-session release sets
+        `reclaim=False` to perform its own forced allocator trim outside the transfer locks.
 
         Returns the number of VRAM bytes freed.
         """
-        if not device_has_dedicated_vram(self._execution_device):
-            # CPU, MPS, integrated GPUs: their "VRAM" is system RAM, so moving models out frees nothing.
-            return 0
-        keep = set(keep_model_keys)
-        return self._offload_entries_from_vram(lambda key: key.split(":", 1)[0] not in keep)
+        return self.memory_manager.offload_unlocked(keep_model_keys, keep_submodels=True, reclaim=reclaim)
 
-    @synchronized
+    @cuda_device_synchronized
     def offload_unlocked_models_from_vram(self, keep_cache_keys: Collection[str] = ()) -> int:
-        """Move every unlocked entry but those in `keep_cache_keys` from VRAM to RAM whole, keeping it cached.
+        """Best-effort move of every unlocked entry but those in `keep_cache_keys` from VRAM to RAM whole, keeping it cached.
+
+        Host-memory admission refusal may leave an entry resident; unexpected transfer failures propagate.
 
         The caller must hold `MODEL_LOAD_LOCK`'s read lock before entering the cache lock.
 
@@ -3630,18 +2762,4 @@ class ModelCache:
 
         Returns the number of VRAM bytes freed.
         """
-        if not device_has_dedicated_vram(self._execution_device):
-            # CPU, MPS, integrated GPUs: their "VRAM" is system RAM, so moving models out frees nothing.
-            return 0
-        keep = set(keep_cache_keys)
-        return self._offload_entries_from_vram(lambda key: key not in keep)
-
-    def _offload_entries_from_vram(self, select: Callable[[str], bool]) -> int:
-        bytes_freed = 0
-        for key, entry in list(self._cached_models.items()):
-            if select(key) and not entry.is_locked and entry.cached_model.cur_vram_bytes() > 0:
-                bytes_freed += self._move_model_to_ram(entry, entry.cached_model.total_bytes())
-        if bytes_freed > 0:
-            gc.collect()
-            TorchDevice.empty_cache()
-        return bytes_freed
+        return self.memory_manager.offload_unlocked(keep_cache_keys, keep_submodels=False)

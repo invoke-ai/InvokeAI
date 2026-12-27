@@ -1,0 +1,234 @@
+---
+title: Escalado
+description: Amplía una imagen con un modelo de escalado y, opcionalmente, añade detalle nuevo con un modelo principal, desde el panel Upscale o el menú de imagen de la galería.
+lastUpdated: 2026-10-26
+sidebar:
+  order: 8
+---
+
+import { Card, CardGrid, Steps, TabItem, Tabs } from '@astrojs/starlight/components';
+import Callout from '@components/annotated/Callout.astro';
+import UpscalePanelSketch from '@components/annotated/UpscalePanelSketch.astro';
+import CompareImage from '@components/compare/CompareImage.astro';
+import ImageCompare from '@components/compare/ImageCompare.astro';
+import Pipeline from '@components/pipeline/Pipeline.astro';
+import PipelineBranch from '@components/pipeline/PipelineBranch.astro';
+import PipelineLane from '@components/pipeline/PipelineLane.astro';
+import PipelineStep from '@components/pipeline/PipelineStep.astro';
+import modelOnly from '../assets/upscale-model-only.webp';
+import refine from '../assets/upscale-refine.webp';
+
+El panel **Upscale** amplía una imagen. Primero la amplía un modelo de escalado ejecutado mediante Spandrel (como una variante de Real-ESRGAN). En el modo **Refine**, un modelo principal ejecuta después una breve pasada de imagen a imagen sobre el resultado para añadir detalle acorde con tu prompt.
+
+Abre el panel desde la región izquierda, donde está detrás de Generate en los diseños Compose y Edit, y detrás de Video en el diseño Video. Para escalar una imagen de la galería sin abrirla, usa el menú de imagen (consulta [Escalar desde el menú de imagen](#upscaling-from-the-image-menu)).
+
+<Pipeline label="Cómo se ejecuta un escalado">
+  <PipelineStep title="Imagen de origen" />
+  <PipelineStep title="Modelo de escalado" description="Ejecutado mediante Spandrel" />
+  <PipelineBranch>
+    <PipelineLane label="Model only" />
+    <PipelineLane label="Refine">
+      <PipelineStep title="Enfoque" />
+      <PipelineStep title="Pasada de detalle" description="Modelo principal y prompt" />
+    </PipelineLane>
+  </PipelineBranch>
+  <PipelineStep title="Resultado" />
+</Pipeline>
+
+Cuando no hay instalado ningún modelo de un tipo que el panel necesita (un escalador de Spandrel, un modelo principal compatible o el ControlNet Tile o Union que requiere un modelo), su selector lo indica y ofrece **Install a model**, que abre Add Models en el Model Manager filtrado por ese tipo. A los usuarios que no pueden gestionar modelos se les pide que contacten con un administrador.
+
+## Refine o Model only
+
+El interruptor **Mode** en la parte superior del panel elige cómo se escala la imagen.
+
+<CardGrid>
+  <Card title="Refine" icon="star">
+    El escalador y, después, una pasada de detalle con un modelo principal y tu prompt. Añade detalle nuevo; necesita un modelo principal de una familia compatible. Es la opción predeterminada, también para los proyectos guardados antes de que existiera el interruptor.
+  </Card>
+  <Card title="Model only" icon="rocket">
+    Solo el escalador: sin modelo principal, prompt ni pasada de detalle. Más rápido y fiel al original. Siempre se pone en cola una sola vez, diga lo que diga **Iterations**, porque el escalador da la misma imagen cada vez.
+  </Card>
+</CardGrid>
+
+Al cambiar de modo se conservan tus ajustes de Refine, así que al volver se restauran. Model only no necesita la lista de capacidades de modelos que carga Refine, por lo que funciona mientras esa lista se está cargando o si no se pudo cargar.
+
+<ImageCompare label="Comparación de los resultados de Model only y Refine">
+  <CompareImage slot="before" src={modelOnly} alt="Model only: una niña ilustrada con una bufanda roja en un pueblo nevado al anochecer, ampliada solo con el escalador. Sus ojos y el farol que tiene al lado se ven suaves y emborronados." label="Model only" />
+  <CompareImage slot="after" src={refine} alt="Refine: el mismo recorte después de la pasada de detalle. Sus ojos, su pelo y su bufanda tienen trazos nítidos, y el farol y la veta de la madera muestran detalle nuevo y limpio." label="Refine" />
+  Un recorte del mismo escalado 2× de una ilustración SDXL de 1024 × 1024 con el escalador RealESRGAN x4plus. Refine se ejecutó con los valores predeterminados del panel: el preset **Balanced**, 30 pasos, CFG 2 y un ControlNet Tile de SDXL.
+</ImageCompare>
+
+## El panel Upscale
+
+<UpscalePanelSketch label="Esquema del panel Upscale en modo Refine junto a Preview: el interruptor Mode, la sección de origen y tratamiento con la imagen de origen, la vista previa del tamaño, el modelo Spandrel, Scale, los presets de tratamiento, Creativity y Structure, y las secciones contraídas Detail guidance, Generation y Advanced. Las llamadas numeradas señalan los controles descritos a continuación.">
+  <Callout x={46.72} y={11.76} labelSide="right" label="Mode">**Refine** o **Model only**. Model only oculta todo lo que hay debajo de **Scale**.</Callout>
+  <Callout x={46.72} y={29.23} labelSide="right" label="Imagen de origen">Elige una imagen de la galería, arrastra una o sube una.</Callout>
+  <Callout x={46.72} y={40.07} labelSide="right" label="Vista previa del tamaño">El tamaño de entrada, **Scale**, el tamaño de salida y el área de salida. Model only añade el **Native scale** del escalador. A partir de 50 megapíxeles, la salida se marca como **Large output**: tarda mucho más y necesita más VRAM.</Callout>
+  <Callout x={46.72} y={49.82} labelSide="right" label="Modelo Spandrel">El escalador. Elige uno adecuado para tu imagen: fotografía, ilustración o dibujo lineal.</Callout>
+  <Callout x={46.72} y={59.38} labelSide="right" label="Scale">El tamaño de salida es el tamaño de origen multiplicado por este valor, de 1× a 16× en pasos de 0.5. Predeterminado: 4×.</Callout>
+  <Callout x={46.72} y={71.88} labelSide="right" label="Tratamiento">
+    Solo en Refine.
+
+    - **Treatment preset** establece Creativity y Structure a la vez: **Conservative** (−5, 5), **Balanced** (0, 0), **Creative** (5, −2) o **Artistic** (8, −5).
+    - **Creativity**, de −10 a 10: los valores más altos inventan más detalle y dan más influencia al prompt.
+    - **Structure**, de −10 a 10: los valores más altos mantienen de forma más estricta la composición original. Solo se muestra cuando se usa un ControlNet Tile.
+  </Callout>
+  <Callout x={46.72} y={90.26} labelSide="right" label="Más ajustes">
+    Solo en Refine, contraídos hasta que los abras.
+
+    - **Detail guidance**: el prompt, marcado como **Shared** porque Generate usa el mismo prompt del proyecto, junto con sus ajustes de [plantilla de prompt](/users-guide/image-generation/prompting-guide/#prompt-templates) y de [prompts dinámicos](/users-guide/image-generation/prompting-guide/#dynamic-prompts). Describe la técnica, la textura y el estilo en lugar de contenido nuevo. Cada prompt expandido pone en cola su propio escalado.
+    - **Generation**: el **Main model** para la pasada de detalle, **Steps**, **CFG scale**, **Scheduler**, **Seed** y los conceptos (LoRAs) que coinciden con el modelo principal.
+    - **Advanced**: el **Tile ControlNet** y los codificadores que necesita el modelo principal, **Tile size**, **Tile overlap**, **VAE**, **VAE precision** y **CLIP skip** para SD1.5.
+  </Callout>
+</UpscalePanelSketch>
+
+El panel indica qué falta antes de que puedas ponerlo en cola, por ejemplo "Select a compatible Tile or Union ControlNet." o "This model needs a T5 encoder selected." **Iterations** está junto al botón Invoke en la barra superior.
+
+## Qué necesita cada familia de modelos
+
+Refine funciona con modelos principales **SD1.5**, **SDXL**, **FLUX.1**, **FLUX.2**, **Z-Image**, **Anima**, **Krea-2**, **Qwen Image** y **MOSS-Image**.
+
+| Familia | Tile ControlNet | Prompt negativo | Pasada de detalle |
+| --- | --- | --- | --- |
+| SD1.5, SDXL | Obligatorio | Sí | Mosaico a mosaico |
+| FLUX.1, FLUX.2 | – | – | Imagen completa |
+| Z-Image | Opcional | Cuando CFG > 1 | Imagen completa |
+| Anima, Krea-2, Qwen Image, MOSS-Image | – | Cuando CFG > 1 | Imagen completa |
+
+Cuando una familia no tiene ControlNet Tile, **Structure** se oculta. Cuando ignora el prompt negativo, este se oculta y no se registra.
+
+<Tabs>
+  <TabItem label="SD1.5 / SDXL">
+    - **Tile ControlNet**: obligatorio, un ControlNet Tile o Union de la misma familia, en **Advanced**. Se elige uno por ti si está instalado.
+    - **CFG scale**: se mantiene como lo configures. Vuelve a 2 cuando cambias desde una familia que establece el suyo.
+    - **Componentes**: se toman del modelo principal. Un **VAE** puede reemplazar al incluido.
+    - **Scheduler**: cualquiera de los de la familia.
+  </TabItem>
+  <TabItem label="FLUX.1">
+    - **Tile ControlNet**: ninguno.
+    - **CFG scale**: se usa como guidance y se mantiene como lo configures. Vuelve a 2 cuando cambias desde una familia que establece el suyo.
+    - **Componentes**: un **T5 Encoder**, un **CLIP Embed** (CLIP-L) y un **VAE**, en **Advanced**. Los pipelines SDNQ traen los suyos.
+    - **No compatible**: modelos FLUX Fill.
+  </TabItem>
+  <TabItem label="FLUX.2">
+    - **Tile ControlNet**: ninguno.
+    - **CFG scale**: se usa como guidance y se establece al elegir el modelo: 3.5 para FLUX.2 [dev], 1 para Klein, que lo ignora. Como máximo 20.
+    - **Steps**: se establece al elegir el modelo: 4 para Klein 4B y 9B, 28 para Klein Base y [dev]. FLUX.2 ejecuta todos los **Steps** en la pasada de detalle, así que los 30 habituales del panel se ejecutarían realmente 30 veces, más de siete veces aquello para lo que se destiló Klein.
+    - **Componentes**: Klein necesita un **Qwen3 Encoder** de su tamaño (4B para Klein 4B, 8B para Klein 9B), [dev] un **Mistral Encoder**, y ambos un **VAE** de FLUX.2. Una instalación de Diffusers trae los suyos; para Klein, también una instalación SDNQ completa.
+  </TabItem>
+  <TabItem label="Z-Image">
+    - **Tile ControlNet**: opcional, un **Z-Image ControlNet Tile**, en **Advanced**. El ControlNet Union no tiene modo tile y no se ofrece. Añadirlo permite que **Structure** acerque el resultado a la imagen ampliada, a costa de la memoria y el tiempo de una segunda red; la pasada no tiene uniones entre mosaicos que deba mantener unidas.
+    - **CFG scale**: se establece al elegir el modelo: 1 para Z-Image Turbo, 4 para Z-Image Base.
+    - **Componentes**: un **Qwen3 Encoder** (4B) y un **VAE** de FLUX. Una instalación de Diffusers o SDNQ completa trae los suyos.
+  </TabItem>
+  <TabItem label="Anima">
+    - **Tile ControlNet**: ninguno.
+    - **CFG scale**: se establece al elegir el modelo: 4.5, o 6 para Anima-3.8B.
+    - **Componentes**: un **Qwen3 Encoder** (0.6B) y un **VAE** (el VAE de Wan 2.1, instalado como VAE de Anima, Qwen Image o Wan). Anima-3.8B también necesita un **Qwen3.5 Encoder**.
+  </TabItem>
+  <TabItem label="Krea-2">
+    - **Tile ControlNet**: ninguno.
+    - **CFG scale**: se establece al elegir el modelo: 1 para Turbo, 5.5 para Raw.
+    - **Componentes**: un **Qwen3-VL Encoder** (4B) y un **VAE** (el VAE de Wan 2.1, instalado como VAE de Qwen Image o Anima). Una instalación de Diffusers trae los suyos.
+  </TabItem>
+  <TabItem label="Qwen Image">
+    - **Tile ControlNet**: ninguno.
+    - **CFG scale**: se establece al elegir el modelo: 4.
+    - **Componentes**: un **Qwen VL Encoder** y un **VAE** (el VAE de Wan 2.1, instalado como VAE de Qwen Image o Anima). Una instalación de Diffusers trae los suyos.
+    - **No compatible**: modelos Qwen Image Edit. Sin una imagen de referencia, llevarían una en blanco del tamaño de la salida durante todos los pasos, con un tiempo de unas 2.5 a 3 veces mayor y sin ninguna ganancia.
+  </TabItem>
+  <TabItem label="MOSS-Image">
+    - **Tile ControlNet**: ninguno.
+    - **CFG scale**: se establece al elegir el modelo: 3.
+    - **Steps**: se mantiene como lo configures, 30 de forma predeterminada, no los 50 que usa el modelo para una imagen completa. MOSS-Image ejecuta todos los **Steps** en la pasada de detalle, así que 30 pasos se ejecutan realmente 30 veces, cada una al tamaño ampliado y, por encima de CFG 1, como dos pasadas de la red. Bájalo si la pasada es lenta.
+    - **Componentes**: un **Qwen3.5 Encoder** (9B, no el 4B que usa Anima-3.8B) y un **VAE** de FLUX.2. Una instalación de Diffusers trae los suyos.
+    - **LoRAs**: los LoRAs de MOSS-Image se aplican a la pasada de detalle, solo en el transformer.
+  </TabItem>
+</Tabs>
+
+Un valor que "se establece al elegir el modelo" es el ajuste predeterminado del modelo, que puedes cambiar en el Model Manager. Al cambiar de FLUX.2 a otra familia, **Steps** vuelve a 30.
+
+:::note[Tamaño de salida]
+FLUX.1, FLUX.2, Z-Image, Krea-2, Qwen Image y MOSS-Image necesitan tamaños que sean múltiplos de 16. Cuando la imagen ampliada no lo es, el panel la reduce ligeramente al tamaño válido más cercano antes de la pasada de detalle: 2040 px pasa a ser 2032 px. Las demás familias, y Model only, redondean hacia abajo a un múltiplo de 8.
+:::
+
+## Creativity por familia
+
+**Creativity** establece en qué punto del programa de ruido empieza la pasada de detalle: cuanto más alto, más ruidoso es el inicio y más redibuja el modelo principal. El panel solo ofrece los schedulers que empiezan donde Creativity sitúa la pasada, y oculta el campo cuando solo queda uno.
+
+<details>
+<summary>Schedulers y pasos de cada familia</summary>
+
+| Familia | Schedulers | Pasos que ejecuta la pasada |
+| --- | --- | --- |
+| SD1.5, SDXL | Todos los de la familia | La parte de **Steps** posterior al inicio: aproximadamente la mitad con **Balanced** |
+| FLUX.1 | Euler, Heun, LCM | La parte de **Steps** posterior al inicio: **Balanced** con 30 pasos ejecuta aproximadamente los 8 últimos a partir de 1024 px |
+| FLUX.2 | Solo Euler | Empieza donde lo hace FLUX.1 y luego reparte todos los **Steps** por el resto de la pasada, así que 30 pasos se ejecutan realmente 30 veces |
+| Z-Image | Euler, Heun; LCM solo en Z-Image Turbo | Empieza en el nivel de ruido de FLUX.1; **Balanced** con 30 pasos en un resultado de 2048 px ejecuta los 7 últimos |
+| Anima | Euler, Heun, DPM++ 2M, DPM++ 2M SDE, ER-SDE, LCM | Como Z-Image; los 8 últimos |
+| Krea-2 | Solo Euler | Como Z-Image; los 7 últimos. Turbo y Raw conservan tus **Steps**: Turbo, destilado para 8 pasos, ejecuta el final de un programa de 30 pasos |
+| Qwen Image | Solo Euler | Como Z-Image; los 9 últimos |
+| MOSS-Image | Solo Euler | Empieza donde lo hace FLUX.1 y luego reparte todos los **Steps** por el resto de la pasada, como FLUX.2 |
+
+Z-Image, Anima, Krea-2 y Qwen Image cuentan el inicio en pasos y no en nivel de ruido, así que el panel traduce Creativity para ellos: empieza en el paso cuyo nivel de ruido está más cerca de donde empezaría FLUX.1. Por eso un preset significa lo mismo en todas las familias. Estas familias necesitan al menos 2 pasos.
+
+</details>
+
+## Memoria
+
+| | SD1.5, SDXL | Otras familias |
+| --- | --- | --- |
+| Pasada de detalle | En mosaicos, así que la salida puede ser mucho más grande que lo que el modelo genera de una vez | Sobre toda la imagen a la vez: la memoria crece con el tamaño de salida |
+| **Tile size** | Los mosaicos de la pasada de detalle: los mosaicos más grandes pueden mejorar la continuidad, pero necesitan más VRAM | Solo los mosaicos de codificación y decodificación del VAE (la decodificación de Anima elige los suyos) |
+| **Tile overlap** | Más solapamiento reduce las uniones, pero cuesta tiempo y memoria | Sin efecto |
+
+La codificación y decodificación de la imagen ampliada con el VAE se ejecuta en mosaicos en todas las familias. Si aun así te quedas sin memoria, consulta [Low-VRAM mode](/configuration/optimization/low-vram-mode/).
+
+## Escala nativa
+
+Cada escalador tiene una escala nativa, como 4× para 4x-UltraSharp. En el modo Model only, el escalador se ejecuta hasta que la imagen alcanza al menos la **Scale** que pediste y luego la reduce a ese tamaño. La vista previa del tamaño muestra el **Native scale** y una nota sobre cómo se llega a él:
+
+| Scale | Escalador 2× | Escalador 4× |
+| --- | --- | --- |
+| 1.5× | Ejecuta 2× una vez y luego redimensiona a 1.5× | Ejecuta 4× una vez y luego redimensiona a 1.5× |
+| 2× | Ejecuta 2× una vez | Ejecuta 4× una vez y luego redimensiona a 2× |
+| 4× | Ejecuta 2× 2 veces | Ejecuta 4× una vez |
+| 8× | Ejecuta 2× 3 veces | Ejecuta 4× 2 veces y luego redimensiona a 8× |
+
+Cuando **Scale** es igual a la escala nativa, la nota se omite. En el modo Model only, un modelo 1× (un modelo de restauración) mantiene el tamaño de entrada, por lo que **Scale** no tiene efecto. En el modo Refine, el panel no muestra escala nativa: todos los modelos principales (SD1.5, SDXL, FLUX.1, FLUX.2, Z-Image, Anima, Krea-2, Qwen Image y MOSS-Image) redimensionan el resultado del escalador a **Scale** antes de la pasada de detalle, así que el resultado de un modelo 1× sale igualmente a **Scale**.
+
+Los metadatos de un resultado de Model only son los metadatos de la imagen de origen más el escalador y la **Scale**, así que **Recall** sobre él restaura cómo se creó la imagen de origen.
+
+### Escaladores con escala nativa desconocida
+
+Los escaladores registran su escala nativa cuando se instalan. Uno instalado con una versión anterior no la tiene hasta que se vuelve a identificar: Model only no muestra entonces la fila **Native scale**, y una nota bajo el modelo Spandrel indica que la escala nativa es desconocida. Para registrarla:
+
+<Steps>
+
+1. Bajo el modelo Spandrel, pulsa **Open in Model Manager**, o abre tú mismo la página del escalador allí.
+
+2. Pulsa **Re-identify model** y confirma. Invoke vuelve a analizar el archivo y la página muestra entonces la escala nativa. Volver a identificarlo también restablece la variante personalizada y los ajustes predeterminados del modelo.
+
+</Steps>
+
+Solo los usuarios que gestionan modelos pueden volver a identificarlos; a los demás se les pide que contacten con un administrador.
+
+## Escalar desde el menú de imagen
+
+Haz clic derecho en una imagen de la galería, o abre **Edit** en el encabezado de Preview, y abre **Upscale**:
+
+- **Send to Upscale** abre el panel Upscale con la imagen como origen.
+- **Upscale now, model only** enumera cada escalador instalado por su nombre, con su escala nativa cuando se conoce. Al elegir uno de sus factores se pone en cola de inmediato un escalado Model only, sin cambiar el panel Upscale ni los ajustes actuales de Invoke.
+
+| Escala nativa del escalador | Factores ofrecidos |
+| --- | --- |
+| 1× (restauración) | 1× |
+| 2× | 1.5×, 2× (nativa) |
+| 3× | 1.5×, 2×, 3× (nativa) |
+| 4× | 1.5×, 2×, 4× (nativa) |
+| 8× | 1.5×, 2×, 8× (nativa) |
+| Desconocida | **Native scale**, que lo ejecuta una vez al tamaño que produzca; **Other factors** está desactivado con una nota para volver a identificarlo |
+
+Cada factor se ejecuta como lo ejecuta Model only con esa **Scale** (consulta [Escala nativa](#native-scale)), así que el resultado tiene el mismo tamaño que uno del panel. Para otros factores, o una Scale fraccionaria como 2.5×, usa **Send to Upscale**. Cuando no hay ningún escalador instalado, la entrada está desactivada.
+
+Los resultados van al tablero que la galería indica en **Saving to**, adonde van los resultados nuevos. Sus metadatos son los metadatos de la imagen de origen más el escalador y su escala. Si no se pueden leer los metadatos de la imagen de origen, no se pone nada en cola y una notificación lo indica.

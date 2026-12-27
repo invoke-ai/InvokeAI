@@ -11,12 +11,9 @@ FLUX-normalized space the FLUX decoder was trained on (``scale * (raw - shift)``
 tokenizer encodes to) and goes to PiD unchanged.
 """
 
-from contextlib import ExitStack
-
 import torch
 from einops import rearrange
 from PIL import Image
-from transformers import PreTrainedModel, PreTrainedTokenizerBase
 
 from invokeai.app.invocations.baseinvocation import BaseInvocation, Classification, invocation
 from invokeai.app.invocations.fields import (
@@ -29,18 +26,18 @@ from invokeai.app.invocations.fields import (
     WithMetadata,
 )
 from invokeai.app.invocations.model import Gemma2EncoderField, PiDDecoderField, VAEField
+from invokeai.app.invocations.pid._caption import encode_pid_caption
 from invokeai.app.invocations.primitives import ImageOutput
 from invokeai.app.services.shared.invocation_context import InvocationContext
+from invokeai.backend.model_manager.load.model_cache.memory_manager import MemoryManager
 from invokeai.backend.model_manager.taxonomy import BaseModelType
 from invokeai.backend.pid._src.networks.pid_net import PidNet
 from invokeai.backend.pid.decode import (
     PiDDecodeConfig,
     PiDDecoder,
     assert_pid_decoder_matches_base,
-    encode_caption_for_pid,
     estimate_pid_decode_working_memory,
 )
-from invokeai.backend.util.devices import TorchDevice
 
 
 @invocation(
@@ -103,44 +100,7 @@ class ZImagePiDDecodeInvocation(BaseInvocation, WithMetadata, WithBoard):
         latents = context.tensors.load(self.latents.latents_name)
 
         # 1) Encode caption with Gemma-2.
-        gemma_text_encoder_info = context.models.load(self.gemma2_encoder.text_encoder)
-        gemma_tokenizer_info = context.models.load(self.gemma2_encoder.tokenizer)
-        with ExitStack() as stack:
-            (_, gemma_encoder) = stack.enter_context(gemma_text_encoder_info.model_on_device())
-            (_, gemma_tokenizer) = stack.enter_context(gemma_tokenizer_info.model_on_device())
-            if not isinstance(gemma_encoder, PreTrainedModel):
-                raise TypeError(f"Expected PreTrainedModel for Gemma encoder, got {type(gemma_encoder).__name__}.")
-            if not isinstance(gemma_tokenizer, PreTrainedTokenizerBase):
-                raise TypeError(
-                    f"Expected PreTrainedTokenizerBase for Gemma tokenizer, got {type(gemma_tokenizer).__name__}."
-                )
-
-            # Encode on the encoder's intended compute device. compute_device honours cpu_only and is
-            # stable under partial loading — the first parameter may be offloaded to CPU while later
-            # modules load on CUDA, so inferring the device from the first parameter could place caption
-            # inputs on the wrong device.
-            device = gemma_text_encoder_info.compute_device
-            encode_dtype = TorchDevice.choose_bfloat16_safe_dtype(device)
-
-            context.util.signal_progress("Encoding caption with Gemma-2")
-            caption_embs, caption_mask = encode_caption_for_pid(
-                [self.prompt],
-                tokenizer=gemma_tokenizer,
-                encoder=gemma_encoder,
-                device=device,
-                dtype=encode_dtype,
-            )
-            # Move off-device so Gemma's slot in the cache can be reclaimed.
-            caption_embs = caption_embs.detach().to("cpu")
-
-            caption_mask = caption_mask.detach().to("cpu")
-        # Drop Gemma references so the cache can evict it before we load PiD.
-        del gemma_encoder, gemma_tokenizer
-        # Gemma is only needed for the one-shot caption encode above. Offload it from VRAM (keeping it in the RAM
-        # cache) so its ~5GB is freed before the PiD decoder loads. The cache offloads anything else it needs to
-        # fit the decode on its own, so we deliberately do NOT evict every other model here.
-        context.models.offload_from_vram(self.gemma2_encoder.text_encoder)
-        TorchDevice.empty_cache()
+        caption_embs, caption_mask = encode_pid_caption(context, self.gemma2_encoder, self.prompt)
 
         # 2) Run PiD decode (the loader already returns a live PidNet).
         pid_info = context.models.load(self.pid_decoder.decoder)
@@ -156,7 +116,7 @@ class ZImagePiDDecodeInvocation(BaseInvocation, WithMetadata, WithBoard):
         with pid_info.model_on_device(working_mem_bytes=estimated_working_memory) as (_, pid_net):
             if not isinstance(pid_net, PidNet):
                 raise TypeError(f"Expected PidNet for PiD decoder, got {type(pid_net).__name__}.")
-            device = TorchDevice.choose_torch_device()
+            device = pid_info.compute_device
             dtype = next(iter(pid_net.parameters())).dtype
 
             latent = latents.to(device=device, dtype=dtype)
@@ -182,7 +142,7 @@ class ZImagePiDDecodeInvocation(BaseInvocation, WithMetadata, WithBoard):
                 f"inf_count={int(torch.isinf(x0).sum().item())}"
             )
 
-        TorchDevice.empty_cache()
+        MemoryManager.reclaim_unused_memory(collect_cycles=False)
 
         # x0 is [B, 3, H, W] in [-1, 1]; convert the first item to a PIL image.
         img = rearrange(x0[0].clamp(-1, 1), "c h w -> h w c")

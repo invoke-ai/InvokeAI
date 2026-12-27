@@ -1,0 +1,397 @@
+---
+title: Configuración YAML
+sidebar:
+  order: 1
+---
+
+import { FileTree } from '@astrojs/starlight/components';
+import SettingsDocs from '@lib/components/SettingsDocs.astro';
+
+Los ajustes de ejecución, incluida la ubicación de archivos y directorios, el uso de memoria y el rendimiento, se gestionan mediante el archivo de configuración `invokeai.yaml` o con variables de entorno. Un subconjunto de los ajustes se puede establecer mediante argumentos de línea de comandos.
+
+Las fuentes de ajustes se usan en este orden:
+
+- Argumentos de la CLI
+- Variables de entorno
+- Ajustes de `invokeai.yaml`
+- Alternativa: valores predeterminados
+
+### Directorio raíz de InvokeAI
+
+Al iniciarse, InvokeAI busca su directorio "raíz". Es el directorio que contiene los modelos, las imágenes, la base de datos, etc. También contiene un archivo de configuración llamado `invokeai.yaml`.
+
+<FileTree>
+
+- models/
+
+- outputs/
+
+- databases/
+
+- workflow_thumbnails/
+
+- style_presets/
+
+- nodes/
+
+- configs/
+
+- invokeai.example.yaml
+
+- **invokeai.yaml**
+
+</FileTree>
+
+InvokeAI busca el directorio raíz en este orden:
+
+1. El argumento de la CLI `--root <path>`.
+2. La variable de entorno INVOKEAI_ROOT.
+3. El directorio que contiene el entorno virtual activo en ese momento.
+4. Alternativa: un directorio llamado `invokeai` en el directorio personal del usuario actual.
+
+En una instalación con el Launcher, el directorio raíz es la carpeta en la que instalaste Invoke.
+
+### Archivo de configuración de InvokeAI
+
+Dentro del directorio raíz, leemos los ajustes del archivo `invokeai.yaml`.
+
+Tiene dos secciones, una para uso interno y otra para los ajustes del usuario:
+
+```yaml
+# Internal metadata - do not edit:
+schema_version: 4.0.3
+
+# Put user settings here - see https://invoke.ai/configuration/invokeai-yaml/:
+host: 127.0.0.1 # serve the app on this computer
+models_dir: D:\invokeai\models # store models on an external drive
+precision: float16 # always use fp16 precision
+```
+
+Los ajustes de este archivo anulan los valores predeterminados. Solo necesitas
+cambiar este archivo si el valor predeterminado de un ajuste concreto no
+te sirve.
+
+Un archivo nuevo recibe `multiuser: true`. Si un archivo existente no tiene una línea `multiuser`, InvokeAI añade la línea `multiuser: true` al final del archivo al iniciarse. Nada más cambia en el archivo, así que tus comentarios y ajustes se quedan como los escribiste. Si el archivo es de solo lectura, o la línea no se puede añadir sin cambiar cómo se lee el archivo, InvokeAI no modifica el archivo y registra una advertencia en cada inicio. Cuando InvokeAI guarda el archivo, por ejemplo después de que cambies ajustes en la interfaz o cuando actualiza un archivo antiguo, vuelve a escribir el archivo completo. Conserva el valor `multiuser` del archivo, pero los comentarios que hayas añadido se pierden. Las variables de entorno nunca cambian lo que se escribe.
+
+La línea importa si vuelves a una versión anterior: de la v6.12 a la v7.0.0-beta.2 usan de forma predeterminada el modo de un solo usuario, así que sin ella se iniciarían sin inicio de sesión. La v6.13 y posteriores leen el archivo y mantienen activado el inicio de sesión. La v6.12 y anteriores se niegan a iniciarse con un archivo que la v7 ha actualizado; necesitan el `invokeai.yaml.bak` que la v7 guardó junto a él en su primer inicio. Consulta [Actualizar a v7](/start-here/upgrading/#which-backup-to-restore).
+
+Para compartir InvokeAI en tu red, [crea el primer administrador de forma privada](/configuration/multi-user-mode/admin-guide/#set-up-multi-user-mode) antes de cambiar la dirección del host.
+
+Encontrarás un archivo de ejemplo junto a `invokeai.yaml` que muestra los valores predeterminados.
+
+Algunos ajustes, como las [claves de API de marketplaces de modelos][Model Marketplace API Keys], requieren que el YAML
+tenga el formato correcto. Aquí tienes una [guía básica de archivos YAML][basic guide to YAML files].
+
+#### Ubicación personalizada del archivo de configuración
+
+Puedes usar cualquier archivo de configuración con el argumento de la CLI `--config`. Pasa la ruta del archivo `invokeai.yaml` que quieras usar.
+
+Ten en cuenta que las variables de entorno prevalecen sobre cualquier ajuste del archivo de configuración.
+
+#### Enlaces de donación
+
+Los menús **Help & resources** y de la aplicación muestran un icono de corazón con la etiqueta **Donate to InvokeAI**, que abre [GitHub Sponsors](https://github.com/sponsors/invoke-ai) en una pestaña nueva. Las implementaciones alojadas pueden ocultar ambas entradas añadiendo este ajuste a `invokeai.yaml`:
+
+```yaml
+show_donation_link: false
+```
+
+El valor predeterminado es `true`. Reinicia InvokeAI y recarga el navegador después de cambiar este ajuste. También se puede establecer con la variable de entorno `INVOKEAI_SHOW_DONATION_LINK`.
+
+#### Claves de API de marketplaces de modelos
+
+Algunos marketplaces de modelos requieren una clave de API para descargar modelos. Puedes indicar un patrón de URL y el token correspondiente en tu archivo `invokeai.yaml` para proporcionar esa clave de API.
+
+El patrón puede ser cualquier expresión regular válida (puede que tengas que rodear el patrón con comillas):
+
+```yaml
+remote_api_tokens:
+  # Any URL containing `models.com` will automatically use `your_models_com_token`
+  - url_regex: models.com
+    token: your_models_com_token
+  # Any URL matching this contrived regex will use `some_other_token`
+  - url_regex: '^[a-z]{3}whatever.*\.com$'
+    token: some_other_token
+```
+
+El token proporcionado se añadirá como token `Bearer` a las solicitudes de red para descargar los archivos del modelo. Hasta donde sabemos, esto funciona con todos los marketplaces de modelos que requieren autorización.
+
+:::tip[Modelos de Hugging Face]
+Si obtienes un error al instalar un modelo de HF usando una URL en lugar del ID del repositorio, puede que necesites [configurar un token de API de HF](https://huggingface.co/settings/tokens) y añadir una entrada para él en `remote_api_tokens`. Usa `huggingface.co` como `url_regex`.
+:::
+
+#### Hash de modelos
+
+Los modelos se procesan con una función hash durante la instalación, lo que proporciona un identificador estable para los modelos en todas las plataformas. El cálculo del hash es una operación que se realiza una sola vez.
+
+```yaml
+hashing_algorithm: blake3_single # default value
+```
+
+Puede que quieras cambiar este ajuste, según tu sistema:
+
+- `blake3_single` (predeterminado): de un solo hilo; lo mejor para discos duros mecánicos, y sigue siendo aceptable para SSD
+- `blake3_multi`: implementación paralelizada y con mapeo en memoria; lo mejor para SSD, pésima para discos mecánicos
+- `random`: omite por completo el cálculo del hash; lo más rápido, pero, por supuesto, sin hash
+
+Durante el primer inicio después de actualizar a la v4, se calculará el hash de todos tus modelos. Esto puede tardar unos minutos.
+
+Se admiten los algoritmos más comunes, como `md5`, `sha256` y `sha512`. Normalmente son mucho, mucho más lentos que cualquiera de las variantes de BLAKE3.
+
+#### Ajustes de rutas
+
+Estas opciones establecen las rutas de varios directorios y archivos que usa InvokeAI. Todas las rutas definidas por el usuario deben ser rutas absolutas.
+
+#### Generación con varias GPU
+
+En una máquina con más de una GPU, InvokeAI puede ejecutar varias sesiones de generación al mismo tiempo, una por GPU, en lugar de procesar la cola de trabajo en trabajo. En implementaciones multiusuario con el valor predeterminado `session_queue_mode: round_robin`, los trabajos se reparten de forma equitativa entre los usuarios, para que el lote grande de un solo usuario no pueda acaparar todas las GPU mientras los demás esperan.
+
+Esto se controla con el ajuste `generation_devices`:
+
+```yaml
+generation_devices: auto # default value
+```
+
+| Valor             | Comportamiento                                                                                                                                                                                                                    |
+| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `auto`            | Usa todas las GPU CUDA disponibles, ejecutando una sesión de generación por GPU de forma simultánea. Es el valor predeterminado. Excepción: si el ajuste heredado `device` está fijado en un dispositivo concreto, `auto` usa solo ese dispositivo (consulta las notas más abajo). |
+| `[cuda:0,cuda:1]` | Usa los dispositivos concretos indicados, una sesión por dispositivo. Útil para reservar una GPU para otras tareas.                                                                                                               |
+| `[cuda:0]`        | Usa un único dispositivo concreto. La generación se ejecuta en serie, como antes de que existiera la compatibilidad con varias GPU.                                                                                               |
+
+Cada entrada de la lista debe ser `cpu`, `cuda`, `mps` o `cuda:N`, donde `N` es un número de dispositivo que empieza en cero (`cuda:0` es la primera GPU, `cuda:1` la segunda, etc.). La lista no puede estar vacía; usa `auto` (o una lista de un solo dispositivo) en su lugar.
+
+```yaml
+# Use the first and third GPUs, leaving the second free for other tasks
+generation_devices: [cuda:0, cuda:2]
+```
+
+Notas:
+
+- Si el ajuste heredado `device` está fijado en un dispositivo concreto (p. ej., `device: cuda:1`), `auto` se resuelve en ese único dispositivo en lugar de en todas las GPU. Así se conserva el comportamiento de las instalaciones que fijaban `device` antes de que existiera la compatibilidad con varias GPU (por ejemplo, para que la generación no usara una GPU de pantalla). Una lista explícita de `generation_devices` anula `device`.
+- En un sistema sin GPU CUDA, `auto` se resuelve en el mejor dispositivo disponible (`mps` en Apple Silicon y, si no, `cpu`), así que la generación se ejecuta en serie.
+- Cada GPU activa tiene su propia caché de modelos, pero la copia en la CPU (RAM del sistema) de los pesos de cada modelo se comparte entre las cachés, así que un modelo cargado en varias GPU se guarda en la RAM una sola vez. Aun así, ejecutar muchas GPU en paralelo puede aumentar el uso de RAM (distintas GPU pueden tener distintos modelos), así que asegúrate de tener memoria del sistema de sobra antes de activar una lista de dispositivos grande.
+- Cuando una GPU termina un trabajo, da preferencia a los trabajos en cola cuyos modelos ya tiene cargados (entre los trabajos de igual prioridad del mismo usuario) para evitar recargas lentas de modelos. Establece `session_queue_mode: FIFO` para desactivar esta reordenación e imponer el orden estricto de envío.
+- Las entradas duplicadas se ignoran; `[cuda:0, cuda:0]` se trata como `[cuda:0]`.
+- Puedes restringir qué GPU físicas ve InvokeAI con la variable de entorno `CUDA_VISIBLE_DEVICES`. Cuando está establecida, `auto` solo enumera el subconjunto visible, y los índices `cuda:N` se refieren a posiciones dentro de ese subconjunto.
+
+Durante la generación en paralelo, la visualización del progreso muestra una barra de progreso por cada sesión activa, apiladas verticalmente, y cada una desaparece cuando su sesión termina.
+
+#### Descarga de codificadores de texto a GPU inactivas
+
+Cuando hay más de una GPU configurada para la generación pero no todas están ocupadas, InvokeAI puede ejecutar el codificador de texto/prompt de una sesión en una GPU que esté inactiva en ese momento, en lugar de en la GPU que ejecuta su pipeline de eliminación de ruido. Así se evita expulsar de la VRAM el modelo de eliminación de ruido solo para hacer sitio al codificador, y permite reutilizar el codificador en caché entre generaciones, lo que hace que las generaciones repetidas sean notablemente más fluidas.
+
+Esto se controla con el ajuste `offload_text_encoders_to_idle_gpus`:
+
+```yaml
+offload_text_encoders_to_idle_gpus: true # default value
+```
+
+| Valor   | Comportamiento                                                                                                   |
+| ------- | ---------------------------------------------------------------------------------------------------------------- |
+| `true`  | Ejecuta los codificadores de texto en una GPU inactiva cuando hay una disponible. Es el valor predeterminado.    |
+| `false` | Ejecuta siempre los codificadores de texto en la misma GPU que el resto del pipeline (el comportamiento anterior a esta función). |
+
+Notas:
+
+- Esto no tiene efecto a menos que haya al menos dos `generation_devices` configurados. En un solo dispositivo, o cuando todas las GPU ya están ocupadas con su propia sesión, los codificadores se ejecutan en la GPU de la propia sesión, exactamente como si el ajuste fuera `false`.
+- Es solo una optimización de ubicación y no cambia las imágenes generadas.
+- Una GPU prestada se usa exclusivamente para el codificador mientras se ejecuta, así que nunca interfiere con una sesión de generación que se ejecute en esa misma GPU.
+
+#### Herramientas de prompts e indexación de imágenes en varias GPU
+
+**Expand Prompt**, **Image to Prompt** y el cálculo de embeddings de imágenes para el mapa de imágenes y la búsqueda por imagen se ejecutan fuera de la cola de generación. Con dos o más GPU configuradas, cada una de esas solicitudes toma una GPU inactiva mientras dura (la primera inactiva en el orden de `generation_devices`), así que ya no compite por la memoria con una generación que se ejecuta en otra GPU. Mientras una GPU está prestada de esta forma, las generaciones en cola empiezan en las otras GPU en lugar de esperarla, y estas solicitudes nunca toman todas las GPU a la vez, así que la cola siempre tiene una en la que empezar. Cuando no se puede tomar ninguna GPU, la solicitud se ejecuta en el dispositivo predeterminado como antes. No hay ningún ajuste para esto, y una instalación con una sola GPU se comporta como siempre.
+
+La indexación en segundo plano de imágenes nuevas ya espera hasta que no haya ninguna generación en curso, así que simplemente toma la primera GPU inactiva; es la búsqueda por imagen la que se beneficia durante una generación.
+
+#### Kernel de atención
+
+`attention_backend` decide cómo se ejecuta la atención. El valor predeterminado, `auto`, usa los kernels de atención exactos de PyTorch en el orden flash, cuDNN, memory-efficient, math: cada llamada toma el primero que la GPU y la versión de PyTorch admiten para ella. `sage` usa [SageAttention](/configuration/optimization/sage-attention/) para los modelos que se indican allí.
+
+Para mediciones y consultas de soporte, puedes poner primero uno de los kernels de PyTorch, para la atención de todos los modelos en GPU CUDA y ROCm. Se aplica después de reiniciar InvokeAI:
+
+```yaml
+attention_backend: cudnn
+```
+
+| Valor       | Kernel que se pone primero                                                                                                            |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `cudnn`     | Atención cuDNN. Las versiones de PyTorch para ROCm no la tienen.                                                                      |
+| `flash`     | Atención flash. Las versiones de PyTorch para Windows no la tienen.                                                                   |
+| `efficient` | Atención eficiente en memoria.                                                                                                        |
+| `math`      | La alternativa no fusionada de PyTorch. Construye la matriz completa de puntuaciones de atención, así que es mucho más lenta y necesita mucha más memoria. Para depuración. |
+
+Las estimaciones de memoria de trabajo de la mayoría de las familias de modelos no incluyen la matriz de puntuaciones que construye `math`, así que con `math` las generaciones pueden quedarse sin memoria; al iniciarse se registra una advertencia que lo indica.
+
+Un kernel fijado nunca es exclusivo. Una llamada que no puede atender (la versión o la GPU no tiene ese kernel, o la precisión, el tamaño de cabeza, la máscara o las cabezas de grouped-query de la llamada lo descartan) se ejecuta en el siguiente kernel del orden predeterminado, y el log lo indica una vez por tipo de nodo y motivo:
+
+```
+attention_backend 'flash' is not possible for attention in flux_denoise: this PyTorch build or GPU (cuda:0) has no flash kernel; it runs on CUDNN_ATTENTION.
+```
+
+La atención del decodificador PiD se ordena de la misma manera, pero no se informa. Las imágenes pueden diferir ligeramente entre kernels con la misma semilla. En la CPU y en Apple Silicon, PyTorch elige sus kernels por sí mismo y el orden no se aplica.
+
+#### Estrategia de subcarpetas de imágenes
+
+De forma predeterminada, las imágenes generadas se guardan en un único directorio plano en `outputs/images/`. El ajuste `image_subfolder_strategy` te permite organizar automáticamente en subcarpetas las imágenes recién creadas. Puedes editar este ajuste en `invokeai.yaml` o, como usuario administrador, en **Settings → Server → Image storage**.
+
+```yaml
+image_subfolder_strategy: flat # default value
+```
+
+Estrategias disponibles:
+
+| Estrategia | Ruta de ejemplo                      | Descripción                                                                                       |
+| -------- | -------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| `flat`   | `outputs/images/abc123.png`            | Guarda las imágenes directamente en el directorio de imágenes.                                    |
+| `date`   | `outputs/images/2026/03/17/abc123.png` | Organiza las imágenes por fecha de creación.                                                      |
+| `type`   | `outputs/images/general/abc123.png`    | Organiza las imágenes por categoría de imagen.                                                    |
+| `hash`   | `outputs/images/ab/abc123.png`         | Usa los dos primeros caracteres del UUID de la imagen para mejorar el rendimiento del sistema de archivos con colecciones grandes. |
+
+Cambiar este ajuste solo afecta a las imágenes recién creadas. Las imágenes existentes se quedan en sus ubicaciones actuales, salvo que ejecutes [Mantenimiento del almacenamiento de imágenes](/users-guide/gallery/image-storage-maintenance/).
+
+#### Compresión de respuestas
+
+Las respuestas de la API (JSON, HTML, JS, CSS, SVG) se comprimen con gzip antes de enviarse. Las respuestas ya comprimidas (PNG, WebP, JPEG, MP4) se envían sin tocar, ya que comprimirlas cuesta CPU y devuelve un cuerpo que no es más pequeño que el original.
+
+La compresión se ejecuta en el bucle de eventos del servidor, lo que significa que bloquea _todo lo demás_ mientras dura: no se atiende ninguna otra solicitud ni se entrega ningún evento de progreso mientras se ejecuta. El ajuste `http_compression_level` controla ese equilibrio:
+
+```yaml
+http_compression_level: 9 # default value
+```
+
+| Valor   | Comportamiento                                                                            |
+| ------- | ----------------------------------------------------------------------------------------- |
+| `0`     | Sin compresión. Las respuestas se envían tal cual y el middleware de compresión no se instala. |
+| `1`     | Compresión más rápida, salida ligeramente más grande.                                     |
+| `2`–`8` | Progresivamente más lenta, marginalmente más pequeña.                                     |
+| `9`     | La salida más pequeña, y con diferencia la más lenta. Es el valor predeterminado.         |
+
+El ajuste también se puede indicar con la variable de entorno `INVOKEAI_HTTP_COMPRESSION_LEVEL`.
+
+Si la interfaz se nota lenta mientras se explora una biblioteca grande, bajar este valor es una de las mejoras más baratas que hay. Medido en la lista de nombres de imágenes de una biblioteca de 200,000 imágenes (8.48 MB de JSON):
+
+| Nivel |  Tiempo |        Salida |
+| ----- | ------: | ------------: |
+| `1`   | 16.4 ms | 6.1% de la entrada |
+| `6`   | 36.1 ms | 5.9% de la entrada |
+| `9`   | 90.2 ms | 5.7% de la entrada |
+
+El nivel 9 dedica 5.5× el tiempo del bucle de eventos para ahorrar 0.4 puntos porcentuales de ancho de banda. En una instalación servida localmente, el ancho de banda es gratis y el bloqueo no, así que `http_compression_level: 1` suele ser el mejor ajuste ahí; el valor predeterminado se queda en `9` solo para que la actualización no cambie sin avisar cómo se comporta la instalación de nadie.
+
+:::tip[Detrás de un proxy inverso]
+Si sirves InvokeAI a través de nginx, Caddy o algo similar, establece `http_compression_level: 0` y deja que comprima el proxy. El proxy hace ese trabajo en su propio proceso y no en el bucle de eventos de InvokeAI, y así se evita comprimir dos veces los mismos bytes.
+:::
+
+#### Durabilidad de la base de datos
+
+Esta sección trata sobre la base de datos SQLite predeterminada. Una [base de datos MySQL o MariaDB](/configuration/external-database/), establecida con `db_url`, tiene su durabilidad configurada en el servidor.
+
+Cada escritura en la base de datos SQLite de InvokeAI se confirma en el disco antes de que la solicitud devuelva una respuesta. Con qué insistencia se empuja esa confirmación al disco físico lo controla `db_synchronous`:
+
+```yaml
+db_synchronous: full # default value
+```
+
+| Valor    | Comportamiento                                                                                                                     |
+| -------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `full`   | Cada confirmación se vuelca al disco antes de reconocerse. Es lo que InvokeAI ha usado siempre, y el valor predeterminado de SQLite en las versiones estándar. |
+| `normal` | Las confirmaciones se reconocen sin esperar al volcado. Mucho más rápido; un corte de corriente puede perder las últimas.          |
+
+El ajuste también se puede indicar con la variable de entorno `INVOKEAI_DB_SYNCHRONOUS`.
+
+**`normal` no puede corromper la base de datos, siempre que WAL esté en vigor.** InvokeAI ejecuta SQLite en modo WAL, y WAL garantiza una base de datos coherente en cualquier caso. Lo que sacrifica `normal` son las _transacciones más recientes_ si la máquina se queda sin corriente o el sistema operativo falla a mitad de una escritura: un registro de imagen recién escrito o un estado de la cola. El archivo de imagen en sí sobrevive en el disco, pero nada reconstruye la fila, y la galería se basa en la base de datos: la imagen simplemente desaparece de ella. Un administrador puede usar **Settings > Data & workspace > Gallery maintenance** para revisar y eliminar los registros de la base de datos cuyos archivos de imagen faltan, o archivar los archivos de imagen sin seguimiento para revisarlos más tarde. El mantenimiento no importa los archivos archivados; usa el script aparte `invokeai/frontend/install/import_images.py` para importar imágenes.
+
+Ejecutar la base de datos en un recurso compartido de red no es una configuración compatible: el bloqueo de SQLite no es fiable sobre NFS y SMB, y conviene evitarlo por motivos que van mucho más allá de la durabilidad. Mantén `db_dir` en almacenamiento local.
+
+La salvaguarda existe de todos modos, porque WAL necesita memoria compartida y algunas configuraciones no pueden proporcionarla: una base de datos en un recurso compartido de red, algunos controladores de volúmenes de contenedores y las versiones de SQLite compiladas sin WAL dejan en su lugar un rollback journal, y con un rollback journal, `normal` _sí puede_ corromper la base de datos ante un corte de corriente. InvokeAI vuelve a leer el modo de journal que realmente obtuvo, así que, en ese caso, ignora `normal`, usa `full` y registra una advertencia que nombra el modo. Una base de datos en memoria (`use_memory_db`) no tiene durabilidad que sacrificar y no se ve afectada.
+
+`db_synchronous` se aplica a la conexión de base de datos de la propia aplicación, que también usa el mantenimiento de la galería (una acción de administrador en Settings), y al script de importación de imágenes, `invokeai/frontend/install/import_images.py`, que lee el mismo `invokeai.yaml`. Las mediciones siguientes describen la aplicación en ejecución.
+
+Medido en una copia de una biblioteca real, con 300 inserciones de una sola fila, cada una confirmada por separado:
+
+| Ajuste   | Confirmación (mediana) | Confirmación (p95) |
+| -------- | ------------: | ---------: |
+| `full`   |      0.427 ms |   0.811 ms |
+| `normal` |      0.035 ms |   0.121 ms |
+
+Eso es 12x más corto en la mediana. Importa más de lo que sugieren las cifras en bruto, porque todo el trabajo de la base de datos se serializa a través de un único bloqueo: una escritura más corta es también un tiempo más corto durante el que todas las lecturas están bloqueadas.
+
+El valor predeterminado se queda en `full`, que es con lo que InvokeAI siempre se ha ejecutado, así que la actualización no reduce la durabilidad de nadie. Ahora se aplica de forma explícita, lo que sí la refuerza en la poco común versión de SQLite compilada con `SQLITE_DEFAULT_WAL_SYNCHRONOUS=1`, donde las conexiones WAL empezaban antes en `normal`. Si generas en lotes grandes en una máquina con suministro eléctrico fiable, `normal` es el ajuste más barato.
+
+#### Registro
+
+Hay disponibles varios destinos de controladores de log, y se admiten varios destinos a la vez proporcionando una lista:
+
+```yaml
+log_handlers:
+  - console
+  - syslog=localhost
+  - file=/var/log/invokeai.log
+```
+
+- `console` es el predeterminado. Imprime los mensajes de log en la ventana de línea de comandos desde la que se inició InvokeAI.
+
+- `syslog` solo está disponible en sistemas Linux y Macintosh. Usa
+  la función "syslog" del sistema operativo para escribir entradas de log
+  localmente o en una máquina de registro remota. `syslog` ofrece diversas
+  opciones de configuración:
+
+```yaml
+syslog=/dev/log`      - log to the /dev/log device
+syslog=localhost`     - log to the network logger running on the local machine
+syslog=localhost:512` - same as above, but using a non-standard port
+syslog=fredserver,facility=LOG_USER,socktype=SOCK_DRAM`
+- Log to LAN-connected server "fredserver" using the facility LOG_USER and datagram packets.
+```
+
+- `http` se puede usar para registrar en un servidor web remoto. El servidor debe estar
+  configurado correctamente para recibir los mensajes de log y actuar en consecuencia. La opción
+  acepta la URL del servidor web y un argumento `method`
+  que indica si el mensaje debe enviarse con el método GET o
+  POST.
+
+```yaml
+http=http://my.server/path/to/logger,method=POST
+```
+
+La opción `log_format` ofrece varios formatos alternativos:
+
+- `color`: formato predeterminado que proporciona la hora, la fecha y un mensaje, y usa colores de texto para distinguir las distintas gravedades de log
+- `plain`: igual que el anterior, pero solo con texto monocromo
+- `syslog`: solo el nivel de log y el mensaje de error, para que el sistema syslog añada la hora y la fecha
+- `legacy`: un formato similar al que usaban las antiguas versiones 2.3 de InvokeAI.
+
+### Variables de entorno
+
+Todos los ajustes se pueden establecer mediante variables de entorno añadiendo el prefijo `INVOKEAI_`
+al nombre de la variable. Por ejemplo, `INVOKEAI_HOST` establecería el ajuste
+`host`.
+
+Para valores no primitivos, pasa una cadena codificada en JSON:
+
+```sh
+export INVOKEAI_REMOTE_API_TOKENS='[{"url_regex":"modelmarketplace", "token": "12345"}]'
+```
+
+Recomendamos usar `invokeai.yaml`, ya que es más fácil de usar.
+
+### Argumentos de la CLI
+
+Un subconjunto de ajustes se puede especificar con argumentos de la CLI:
+
+- `--root`: especifica el directorio raíz
+- `--config`: anula la ubicación predeterminada del archivo `invokeai.yaml`
+
+### Modo Low-VRAM
+
+Consulta la [documentación de Low-VRAM mode][low-vram] para obtener detalles sobre cómo activar esta función.
+
+### Todos los ajustes
+
+La referencia completa de ajustes está a continuación. Más arriba en esta página aparecen explicaciones adicionales sobre algunos ajustes.
+
+<SettingsDocs />
+
+[basic guide to yaml files]: https://circleci.com/blog/what-is-yaml-a-beginner-s-guide/
+[Model Marketplace API Keys]: #model-marketplace-api-keys
+[low-vram]: /configuration/optimization/low-vram-mode/

@@ -1,0 +1,140 @@
+---
+title: Ideogram 4
+description: Bilder mit den Text-zu-Bild-Modellen von Ideogram 4 generieren.
+lastUpdated: 2026-10-29
+sidebar:
+  order: 7
+---
+## Ideogram 4
+
+Ideogram 4 ist ein Text-zu-Bild-Modell mit offenen Gewichten und einem besonderen **strukturierten JSON-Prompt**: Statt eines einzelnen Satzes ist das Modell darauf trainiert, eine Gesamtbeschreibung der Szene plus eine Liste von Regionen zu lesen, jede mit einer Bounding Box und eigenem Text. Invoke stellt dieses JSON für Sie zusammen.
+
+### Lizenz
+
+Ideogram 4 wird unter der **Ideogram 4 Non-Commercial License** veröffentlicht. Die Gewichte dürfen nicht kommerziell genutzt werden, und Ausgaben dürfen nicht zum Aufbau konkurrierender Modelle verwendet werden. Ideogram beansprucht keine Rechte an den Bildern, die Sie generieren, aber die Lizenz erlaubt deren kommerzielle Nutzung nicht ausdrücklich. Die ideogram-ai-Repositories sind zugangsbeschränkt; die Kopie von Comfy-Org nicht, es gilt aber dieselbe Lizenz.
+
+Dies ist eine Zusammenfassung, keine Rechtsberatung. Lesen Sie die vollständige Lizenz auf der HuggingFace-Seite des Modells, bevor Sie ein Modell kommerziell nutzen.
+
+### Ideogram 4 installieren
+
+Die Gewichte sind auf HuggingFace unter einer **nicht-kommerziellen Lizenz** zugangsbeschränkt. Öffnen Sie die Modellseite, akzeptieren Sie die Bedingungen und stellen Sie sicher, dass Ihr HuggingFace-Token [in der Konfigurationsdatei eingerichtet](/configuration/invokeai-yaml/) ist, bevor Sie installieren. Zwei gebündelte Builds stehen zur Verfügung:
+
+- [`ideogram-ai/ideogram-4-nf4`](https://huggingface.co/ideogram-ai/ideogram-4-nf4) – nf4-quantisiert, **nur CUDA**, passt in 24 GB VRAM. Empfohlen für NVIDIA-GPUs.
+- [`ideogram-ai/ideogram-4-fp8`](https://huggingface.co/ideogram-ai/ideogram-4-fp8) – fp8-quantisiert, läuft auf **jedem Gerät**, mit höherem Speicherbedarf.
+
+Fügen Sie eine der beiden Repo-IDs zum Installieren in das Feld HuggingFace / URL des Model Managers ein. Jeder Ordner enthält alles, was Ideogram 4 benötigt.
+
+#### Einzeldateien
+
+Das Repackage [`Comfy-Org/Ideogram-4`](https://huggingface.co/Comfy-Org/Ideogram-4) von Comfy-Org ist nicht zugangsbeschränkt (es gilt weiterhin dieselbe nicht-kommerzielle Lizenz) und liefert die Teile separat. Ideogram 4 führt **zwei** Transformer aus – einen konditionalen und einen unkonditionalen Zweig, beide bei jedem Schritt aktiv –, daher besteht eine Einzeldatei-Installation aus vier Modellen, und jeder Starter installiert alle vier zusammen:
+
+- `diffusion_models/ideogram4_<build>.safetensors` – der konditionale Zweig, als Modell ausgewählt
+- `diffusion_models/ideogram4_unconditional_<build>.safetensors` – der unkonditionale Zweig
+- `text_encoders/qwen3vl_8b_fp8_scaled.safetensors` – der Qwen3-VL-**8B**-Encoder (nicht der 4B, den Krea-2 verwendet). Ein llama.cpp-GGUF des 8B-Encoders funktioniert ebenfalls; siehe [Qwen3-VL-GGUF-Encoder](/users-guide/models/local-models/krea-2/#qwen3-vl-gguf-encoders).
+- `vae/flux2-vae.safetensors` – das 32-Kanal-VAE, das mit FLUX.2 geteilt wird, weshalb es unter der FLUX.2-Basis installiert wird
+
+Wählen Sie den unkonditionalen Zweig, den Encoder und das VAE im Abschnitt **Components** neben dem Modell aus – und wählen Sie den unkonditionalen Zweig *desselben* Builds wie das Modell. Die `nvfp4`-Transformer in diesem Repo werden noch **nicht** unterstützt und bei der Installation abgelehnt; sein nvfp4-Encoder, `text_encoders/qwen3vl_8b_nvfp4.safetensors`, wird geladen und behält seine Schichten gepackt.
+
+Welchen Zweig eine Datei enthält, wird aus der Datei selbst gelesen und, bei einem Build, der dies nicht festhält, aus dem Dateinamen. Behalten Sie diese Namen daher so bei, wie sie veröffentlicht wurden.
+
+Zwei safetensors-Builds der Transformer werden unterstützt, und sie verhalten sich im Speicher unterschiedlich:
+
+| | Download, pro Zweig | resident, pro Zweig |
+|---|---|---|
+| **Ideogram 4 (single file, int8)** – `int8_convrot` | 8,9 GB | **8,9 GB**, auf jedem Gerät |
+| **Ideogram 4 (single file, fp8)** – `fp8_scaled` | 8,6 GB | **8,7 GB** mit `fp8_compute` *oder* FP8 Storage; 17,3 GB ohne beides |
+
+Beide Zweige sind gleichzeitig resident, verdoppeln Sie diese Werte also für das Paar.
+
+:::note[Welchen Build wählen]
+**Auf einer NVIDIA-Ada-Karte (RTX-40-Serie) oder neuer mit aktiviertem `fp8_compute`** nehmen Sie den fp8-Build: Beim Speicher nehmen sich die beiden nichts, und fp8 ist der schnellere, weil seine Gewichte quantisiert bleiben *und* auf den fp8-Tensor-Cores laufen. Gemessen bei 1024px auf einer 4090, 12 Schritte: **35,6 s** für das fp8-Paar gegenüber **45,7 s** für das int8-Paar.
+
+**Ohne die fp8-Matrixmultiplikation funktioniert der fp8-Build trotzdem – über FP8 Storage.** Diese Einstellung behält die eigenen fp8-Gewichte und Skalen pro Tensor der Datei bei, statt sie zu erweitern, und die Installation schaltet sie für diese Dateien von selbst ein. Gemessen auf einer 4090 mit ausgeschaltetem `fp8_compute`, 1024px: **40,6 s**, 22,9 GB Spitze, 8,7 GB resident pro Zweig – gegenüber **45,7 s** für das int8-Paar. Mit *weder* Matrixmultiplikation noch Storage werden die Gewichte beim Laden auf bf16 erweitert, 17,3 GB pro Zweig, und einer 24-GB-Karte geht im ersten Schritt der Speicher aus.
+
+**Verwenden Sie int8, wo FP8 Storage nicht verfügbar ist.** Es erfordert ein CUDA- oder Intel-XPU-Gerät; auf allem anderen fällt der fp8-Build auf den erweiterten Pfad zurück, während int8 seine gespeicherten Codes behält und sie bei jedem Forward-Durchlauf auf jedem Gerät dequantisiert, ohne dass eine Einstellung eingeschaltet werden muss. Die obigen int8-Zeiten beziehen sich auf diesen dequantisierenden Pfad; [int8 Compute](/configuration/optimization/int8-compute/) führt die convrot-Schichten des int8-Builds stattdessen auf den int8-Tensor-Cores einer NVIDIA-GPU aus (bei Ideogram 4 nicht gemessen).
+
+Auf einer 24-GB-NVIDIA-Karte ohne fp8-Matrixmultiplikation (RTX-30-Serie) ergeben das int8-Paar plus der 8B-Encoder immer noch mehr, als die Karte fasst, daher ist dort der gebündelte [nf4-Build](#installing-ideogram-4) oder ein [GGUF](#gguf)-Paar die kleinere Option.
+:::
+
+#### GGUF
+
+Community-GGUF-Konvertierungen derselben beiden Transformer werden ebenfalls geladen, und sie sind die kleinsten Builds. Die Gewichte bleiben im Speicher gepackt und werden während der Generierung Schicht für Schicht entpackt, auf jedem Gerät, sodass die Download-Größe etwa der residenten Größe entspricht. Drei Paare sind als Starter-Modelle verfügbar, von denen jedes seinen unkonditionalen Zweig, den Qwen3-VL-8B-Encoder und das VAE mitinstalliert:
+
+| | Download, pro Zweig | 1024px, 12 Schritte, 4090 |
+|---|---|---|
+| **Ideogram 4 (GGUF, Q4_0)** – [`molbal/ideogram-4-gguf`](https://huggingface.co/molbal/ideogram-4-gguf) | 5,6 GB | 27,9 s |
+| **Ideogram 4 (GGUF, Q5_K)** – [`rectangleworm/ideogram-4-gguf`](https://huggingface.co/rectangleworm/ideogram-4-gguf) | 6,4 GB | 32,2 s |
+| **Ideogram 4 (GGUF, Q5_1)** – [`molbal/ideogram-4-gguf`](https://huggingface.co/molbal/ideogram-4-gguf) | 7,3 GB | nicht gemessen |
+
+Zum Vergleich: Das fp8-Einzeldatei-Paar brauchte auf derselben Karte 37–38 s. Beide GGUF-Paare bleiben neben dem Encoder vollständig auf der GPU (5,3 und 6,0 GB pro Zweig), während das fp8-Paar einen Teil seines zweiten Zweigs streamen muss. Q5_K liegt von beiden näher an den Bildern des fp8-Builds.
+
+Wählen Sie das Modell und den unkonditionalen Zweig in **Components** genau wie bei den safetensors-Builds aus. Zwei Dinge sind anders:
+
+- **Der Zweig ergibt sich allein aus dem Dateinamen.** Kein veröffentlichtes GGUF hält fest, welchen Zweig es enthält, daher wird eine Datei, deren Name `unconditional` oder `uncond` enthält, als unkonditionaler Zweig installiert und alles andere als konditionaler. Behalten Sie die veröffentlichten Namen bei; um eine umbenannte Datei zu korrigieren, entfernen Sie das Modell, geben Sie der Datei ihren veröffentlichten Namen zurück und installieren Sie sie erneut.
+- Andere GGUF-Repositories von Ideogram 4 (zum Beispiel die von leejet oder stduhpf) werden ebenfalls geladen. `IQ4_NL`-Dateien funktionieren, werden aber bei jedem Schritt auf der CPU entpackt, was deutlich langsamer ist. Q8_0 wird nicht als Starter angeboten: Mit etwa 10,1 GB pro Zweig ist es größer als der fp8-Build.
+
+### Speicherbedarf während der Generierung
+
+Ideogram 4 hält beide Transformer-Zweige während der gesamten Generierung geladen. Mit den Einzeldatei-Builds auf einer CUDA- oder ROCm-GPU (bei eingeschaltetem partiellem Laden, dem Standard) prüft InvokeAI, ob das Paar zusammen mit dem VRAM für die Berechnungen in den Grafikspeicher passt. Ist das nicht der Fall, hält es nur einen Teil des zweiten Zweigs auf der GPU und streamt den Rest in jedem Schritt. Auf einer 24-GB-Karte mit dem fp8-Paar bleiben so etwa 2,4 GB statt 1,2 GB frei. Die gebündelten nf4- und fp8-Ordner sind nicht betroffen. Daraus folgen drei Dinge:
+
+- Eine gestreamte Schicht rechnet auf einem leicht anderen Pfad, daher können Bilder mit demselben Seed von denen abweichen, die mit beiden Zweigen vollständig auf der GPU generiert wurden.
+- Wenn Generierungen weiterhin der Speicher ausgeht, erhöhen Sie `device_working_mem_gb` in `invokeai.yaml` (zum Beispiel auf `8`).
+- Wenn Sie `max_cache_vram_gb` setzen, begrenzt InvokeAI den zweiten Zweig nicht auf diese Weise, weil der Cache bereits anhand dieses Limits plant.
+
+### Prompts für Ideogram 4
+
+Wenn ein Ideogram-4-Modell ausgewählt ist, erstellt Invoke den strukturierten JSON-Prompt automatisch:
+
+- Der **positive Prompt** wird zur Gesamtbeschreibung der Szene.
+- Jeder aktivierte **Regional Guidance**-Layer auf dem Canvas trägt ein Objektelement bei. Der **Positive prompt** des Layers beschreibt es, und seine Box ist das Rechteck um alles, was auf dem Layer innerhalb des Generierungsrahmens gemalt ist. Die Form spielt keine Rolle, und getrennte bemalte Bereiche auf einem Layer teilen sich eine Box. Ein Layer ohne positiven Prompt wird ausgelassen.
+- Um das Modell direkt anzusteuern, fügen Sie ein **rohes JSON**-Objekt in das Prompt-Feld ein – alles, was mit `{` beginnt, wird unverändert durchgereicht, und Regional-Guidance-Layer werden ignoriert.
+
+Wenn ein Layer mit positivem Prompt Farbe innerhalb des Generierungsrahmens hat, darf der Haupt-Prompt nicht leer sein: Invoke ist dann deaktiviert mit *Ideogram 4 needs a prompt to place regional guidance in its layout. Enter a prompt or disable the regional guidance layers.* Jede Region ist ein Objekt, daher bietet der Layer keinen **Region type**. Regionale negative Prompts, Auto-Negative und regionale Referenzbilder werden mit Ideogram 4 nicht verwendet; der Layer blendet seine Steuerelemente für negativen Prompt und Auto-Negative aus.
+
+Die Beschreibung wird erst bei der Ausführung der Generierung erstellt, daher variieren dynamische Prompts und Batches die Beschreibung darin. Das exakt kodierte JSON wird in den Metadaten des Bildes als `ideogram4_caption` gespeichert; das Abrufen des Bildes stellt den Prompt wieder her, den Sie eingegeben haben.
+
+:::note[Kein negativer Prompt]
+Ideogram 4 verwendet keinen negativen Prompt – es hat stattdessen einen eigenen unkonditionalen Zweig, daher hat das Feld für den negativen Prompt keine Wirkung.
+:::
+
+### Generierungseinstellungen
+
+- **Sampler Preset** – die wichtigste Steuerung für Qualität/Geschwindigkeit. `Quality (48 steps)`, `Default (20 steps)` und `Turbo (12 steps)` bündeln jeweils eine Schrittzahl, einen Guidance-Verlauf und den Schedule Shift.
+- **Advanced**-Überschreibungen (alle optional, lassen Sie sie auf *Auto*, um die Werte des Presets zu verwenden): **Steps**, **Guidance Scale**, **Schedule Shift (mu)** und eine **Color Palette**, die die generierten Farben beeinflusst.
+
+:::caution[Integrierter Sicherheitsfilter]
+Ideogram 4 wird mit einem **in die veröffentlichten Modellgewichte eingebauten Inhaltssicherheitsfilter** ausgeliefert. Wenn er auslöst, gibt das Modell statt Ihres Bildes ein Platzhalterbild mit der Aufschrift *„Image blocked by safety filter“* aus. Dies ist der eigene Filter des Modells – es ist **nicht** der NSFW-Checker von Invoke (er löst auch bei ausgeschaltetem NSFW-Checker aus) und kann in Invoke nicht deaktiviert werden.
+
+Der Filter ist dafür bekannt, **bei völlig harmlosen Prompts fälschlich auszulösen**, und die quantisierten Builds können ihn leichter auslösen. Invoke sendet dem Modell immer einen strukturierten JSON-Prompt, der den Filter seltener auslöst als einfacher Text; falls Sie darauf stoßen, hilft meist ein Umformulieren oder Anpassen des Prompts.
+:::
+
+### LoRA
+
+LoRAs für Ideogram 4 werden in den Layouts unterstützt, in denen Trainer sie veröffentlichen: ai-toolkit und die LoRAs auf Civitai
+(Präfix `diffusion_model.`, fusionierte Attention), einschließlich LoKR, sowie das diffusers-Trainingsskript (Präfix `transformer.`,
+getrennte Attention-Projektionen, die Invoke fusioniert), als Einzeldateien oder, bei einem diffusers-Repository, als Ordner mit
+`pytorch_lora_weights.safetensors`. Von kohya abgeflachte Namen (`lora_unet__layers_0_feed_forward_w1`) werden nur für die Block-Module erkannt; eine
+abgeflachte Datei, die auch `input_proj`, `final_layer` oder die anderen Module der obersten Ebene trainiert, wird nicht erkannt.
+DoRA-Dateien und Dateien mit Schichten, die zu keinem
+Ideogram-4-Transformer-Modul passen, werden bei der Installation abgelehnt; LoHA-Dateien werden nicht erkannt. Fügen Sie sie im Abschnitt **Guidance**
+hinzu wie jedes andere Konzept.
+
+- **Beide Zweige.** Jede veröffentlichte Ideogram-4-LoRA ist ein Satz von Gewichten, der auf dem konditionalen Modell trainiert wurde. Invoke
+  wendet sie auch auf den unkonditionalen Zweig an, so wie ai-toolkit beim Sampling vorgeht: Nur auf den konditionalen Zweig angewendet,
+  verstärkt die Guidance die Wirkung der LoRA, und Stil-LoRAs werden übersättigt. Verbinden Sie in einem Workflow den LoRA-Loader
+  nur mit dem Eingang **Transformer** des Denoise-Nodes; LoRAs an **Transformer (Unconditional)** werden abgelehnt.
+- **Quantisierte Builds.** Bei den GGUF-Dateien, den gebündelten fp8- und nf4-Ordnern, den int8-Einzeldateien und den skalierten
+  fp8-Einzeldateien, wenn sie in fp8 bleiben (mit `fp8_compute` oder **FP8 Storage**), wird die LoRA neben den Gewichten angewendet,
+  statt in sie eingerechnet zu werden. Sie bleibt dann während der gesamten Generierung im VRAM, und InvokeAI reserviert Platz für
+  sie. Der gebündelte fp8-Ordner ist die Ausnahme: Seine Gewichte bleiben immer vollständig auf der GPU, daher geht der Platz der LoRA von
+  dem ab, was der Generierung zur Verfügung steht. Auf einer 24-GB-Karte kostet das bei 1024×1024 nichts Messbares; darüber läuft der Ordner bereits
+  ohne LoRA am Limit der Karte, und eine große LoRA macht es enger. Eine LoKR wird bei
+  diesen Builds im Gewichtsraum angewendet und ist merklich langsamer als
+  eine einfache LoRA derselben Größe (beim GGUF-Q4_0-Paar bei 1024×1024 und 20 Schritten etwa 70 s pro Bild gegenüber 40 s).
+- **Turbo-LoRAs.** LoRAs für wenige Schritte wie TurboTime funktionieren, aber die Sampler-Presets von Invoke enden immer mit einem Polier-Schritt bei
+  fester Guidance und behalten den unkonditionalen Zweig bei, daher laufen sie nicht als das Guidance-freie Modell, auf das diese LoRAs abzielen.
+- **Unkonditionale LoRA.** Eine LoRA, die den unkonditionalen Transformer ersetzen soll, wird als gewöhnliche LoRA installiert;
+  diese Ersatzrolle wird nicht unterstützt.
+
+Frühere Versionen identifizierten Ideogram-4-LoRAs als Z-Image-LoRAs. Wählen Sie eine solche LoRA im Model Manager aus und verwenden Sie
+**Re-identify**, um dies zu korrigieren.

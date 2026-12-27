@@ -1,0 +1,175 @@
+---
+title: Parameter चुनने की गाइड
+description: आप जिस model का उपयोग कर रहे हैं उसके लिए steps, CFG या guidance, schedulers, seeds, size और denoising strength कैसे चुनें, साथ में sampler convergence का एक ऐतिहासिक अध्ययन।
+lastUpdated: 2026-10-19
+sidebar:
+  order: 5
+---
+
+import { Card, CardGrid, Steps } from '@astrojs/starlight/components';
+
+सही सेटिंग्स किसी सामान्य नियम की तुलना में model पर कहीं अधिक निर्भर करती हैं। यह गाइड बताती है कि उन्हें कैसे चुनें, model की अपनी सिफ़ारिशों से शुरू करते हुए। Generate पैनल में हर सेटिंग कहाँ है, यह जानने के लिए [Render सेटिंग्स](/users-guide/image-generation/generate-panel/#render-settings) देखें।
+
+## Model के defaults से शुरू करें
+
+हर model की सुझाई गई सेटिंग्स होती हैं, जो sliders पर निशानों के रूप में दिखती हैं और जिन्हें आप Model Manager में एडिट कर सकते हैं। जब आप model बदलते हैं, तो InvokeAI आपकी मौजूदा सेटिंग्स रखता है अगर वे compatible हों, इसलिए model बदलने के बाद **Reset settings** (Generate पैनल की title bar में ↺ बटन) खोलें और नए model की default सेटिंग्स में तय की गई values लेने के लिए **Apply model defaults** चुनें, या model और उसके परिवार के defaults से फिर से शुरू करने के लिए **Reset everything to defaults** चुनें। [Local Models](/users-guide/models/model-families/#model-families) के अंतर्गत हर model परिवार का पेज उसकी सामान्य values बताता है।
+
+## स्टेप की संख्या
+
+अधिक steps एक सीमा तक इमेज को निखारते हैं; उसके बाद इमेज बहुत कम बदलती है और जनरेशन में बस अधिक समय लगता है।
+
+* **Distilled models** — Turbo, Lightning और Schnell variants, और Lightning या Turbo LoRA के साथ उपयोग किए जाने वाले models — steps की एक निश्चित छोटी संख्या के लिए train किए जाते हैं, आमतौर पर 4 से 9। बहुत अधिक steps का उपयोग मदद नहीं करता और परिणाम खराब कर सकता है।
+* **Standard models** को आमतौर पर 25 से 50 steps चाहिए। SD 1.5 और SDXL लगभग 30 पर अच्छा काम करते हैं।
+* विचारों को जल्दी परखने के लिए, कम steps पर एक batch जनरेट करें, फिर पसंद की गई इमेज का seed recall करें और उसे पूरे step count पर फिर से जनरेट करें (नीचे [Seeds](#seeds) देखें)।
+
+## CFG और guidance
+
+**CFG** तय करता है कि model prompt का कितनी सख्ती से पालन करता है। ऊँची values इसका अधिक शाब्दिक पालन करती हैं लेकिन कठोर दिखती हैं; कम values ढीली और अधिक स्वाभाविक होती हैं।
+
+* SD 1.5 और SDXL: लगभग 5 से 8।
+* नए standard models, जैसे SD 3.5, Qwen Image, ERNIE-Image और Krea-2 Raw: लगभग 3.5 से 6।
+* MOSS-Image: default रूप से 3, छोटे prompts के लिए लगभग 6 तक।
+* Distilled models: 1। 1 के CFG पर negative prompt का कोई प्रभाव नहीं होता, इसलिए कई model परिवार इसे छिपाते हैं या अनदेखा करते हैं।
+* FLUX.1 और कुछ अन्य परिवार इसके बजाय **Guidance** दिखाते हैं, जो model में बनी हुई value है; FLUX.1 dev के लिए लगभग 3.5।
+
+अगर कोई इमेज oversaturated या "जली हुई" दिखे, तो CFG कम करें; अगर वह prompt के हिस्सों को अनदेखा करे, तो इसे थोड़ा बढ़ाएँ या prompt को बेहतर बनाएँ।
+
+## Scheduler का चुनाव
+
+Scheduler तय करता है कि हर step पर कितना noise हटाया जाए। कौन-से विकल्प मिलते हैं, यह model पर निर्भर करता है:
+
+* **SD 1.5, SD 2.x और SDXL** पूरी सूची देते हैं। **DPM++ 2M Karras** और **Euler** अच्छे सामान्य-उद्देश्य विकल्प हैं; **Euler Ancestral** और अन्य *Ancestral* तथा *SDE* schedulers विविधता जोड़ते हैं और steps बढ़ने पर इमेज बदलते रहते हैं; **UniPC** और **DPM++ 3M** कम steps में अच्छे परिणाम तक पहुँचते हैं। **LCM** और **TCD** केवल LCM- और TCD-distilled models के लिए हैं।
+* **Flow models**, जैसे FLUX.1, FLUX.2, Z-Image और ERNIE-Image, **Euler**, **Heun (2nd order)**, जो प्रति step धीमा है लेकिन कम steps में काम कर सकता है, और distilled models के लिए **LCM** देते हैं।
+* **Anima** की अपनी छोटी सूची है, जो **Euler** से शुरू होती है।
+* कुछ परिवार, जिनमें SD 3.5, Qwen Image, Qwen-Image-2.1, CogView4, Krea-2, FLUX.3, Ideogram 4 और MOSS-Image शामिल हैं, एक निश्चित schedule का उपयोग करते हैं और यह field नहीं दिखाते।
+
+जब आपने कोई दूसरा scheduler चुना हो, तो field के बाईं ओर वाला dot वापस model की अपनी पसंद पर ले जाता है।
+
+## Seed का इस्तेमाल
+
+Seed शुरुआती noise तय करता है, इसलिए वही model, prompt, seed और सेटिंग्स वही इमेज फिर से बनाते हैं।
+
+* Explore करते समय, हर बार अलग इमेज पाने के लिए **Seed mode** को **Random** पर छोड़ें।
+* किसी परिणाम को निखारने के लिए, seed को **Fixed** पर सेट करें, उदाहरण के लिए **Recent seeds** के अंतर्गत इमेज के thumbnail पर क्लिक करके, और फिर एक बार में एक सेटिंग बदलें ताकि आप ठीक-ठीक देख सकें कि वह क्या करती है।
+* किसी आशाजनक draft को निखारने के लिए, इमेज के **Recall Metadata** मेनू से **Use Seed** द्वारा उसका seed recall करें और उसे अधिक steps या बड़े size पर फिर से जनरेट करें।
+
+## आकार
+
+हर model का एक optimal इमेज area होता है, अधिकांश मौजूदा models के लिए लगभग एक megapixel और SD 1.5 के लिए कम। परिणाम उस size के पास सबसे अच्छे होते हैं; बहुत बड़ी इमेज में subjects दोहराए जा सकते हैं या anatomy बिगड़ सकती है। Size सेक्शन में **Reset size → Optimal for** *ratio* (उदाहरण के लिए **Optimal for 3:2**) का उपयोग करें, और बड़ी इमेज के लिए बाद में upscale करें। 1:1 पर वह item मौजूद नहीं होता; **Native square** का उपयोग करें, जो model का optimal square है।
+
+## Noise हटाने की तीव्रता
+
+Canvas पर image-to-image, inpainting और outpainting के लिए, **Denoising strength** तय करती है कि मौजूदा इमेज कितनी बदल सकती है। लगभग 30% से 50% composition और रंग बनाए रखते हुए details बदलता है; 70% और उससे ऊपर (default 75% है) इमेज को काफ़ी हद तक फिर से बनाता है, केवल उसका मोटा layout रखते हुए।
+
+## परिशिष्ट: SD 1.x पर sampler convergence (ऐतिहासिक)
+
+:::note[ऐतिहासिक अध्ययन]
+यह अध्ययन 2022 में Stable Diffusion 1.4 और उस समय के command-line interface के साथ किया गया था। इसके prompts उस interface के flags का उपयोग करते हैं: steps के लिए `-s`, CFG के लिए `-C`, seed के लिए `-S`, size के लिए `-W` और `-H`, और इमेज की संख्या के लिए `-n`; `K_LMS`, `K_HEUN`, `K_EULER_A` आदि वे samplers हैं जिन्हें अब LMS, Heun, Euler Ancestral आदि कहा जाता है। विशिष्ट संख्याएँ मौजूदा models पर लागू नहीं होतीं, लेकिन सामान्य सीख लागू होती है: steps बढ़ने पर इमेज converge करती हैं, और कम-step वाला त्वरित preview अक्सर अंतिम परिणाम का अच्छा संकेत होता है।
+:::
+
+<Card title="सारांश" icon="rocket">
+  - Steps बढ़ाने पर परिणाम converge करते हैं, ancestral samplers (`K_DPM_2_A` और `K_EULER_A`) को छोड़कर। अक्सर 100 या अधिक steps पर, लेकिन कभी-कभी 700 तक नहीं।
+  - कम step counts (8 से 30) पर candidate इमेज का batch बनाने से घंटों का computation बच सकता है।
+  - `K_HEUN` और `K_DPM_2` कम steps में converge करते हैं, लेकिन प्रति step धीमे हैं।
+  - `K_DPM_2_A` और `K_EULER_A` में बहुत अधिक रचनात्मकता और परिवर्तनशीलता होती है।
+</Card>
+
+### Sampler की रफ़्तार
+
+*(64 GB वाले M1 Max पर, 512×512 पर, 3 samples के औसत के साथ परखा गया।)*
+
+| Sampler | it/s |
+| :--- | :--- |
+| `DDIM` | 1.89 |
+| `PLMS` | 1.86 |
+| `K_EULER` | 1.86 |
+| `K_LMS` | **1.91** (सबसे तेज़) |
+| `K_EULER_A` | 1.86 |
+| `K_HEUN` | 0.95 *(धीमा)* |
+| `K_DPM_2` | 0.95 *(धीमा)* |
+| `K_DPM_2_A` | 0.95 *(धीमा)* |
+
+### विषय के अनुसार Sampler परिणाम
+
+आइए एक prompt चुनकर शुरू करें और उसे अपने 8 samplers में से हर एक के साथ 10, 20, 30, 40, 50 और 100 steps के लिए चलाएँ।
+
+#### Anime
+> `"an anime girl" -W512 -H512 -C7.5 -S3031912972`
+
+![Anime तुलना grid](https://user-images.githubusercontent.com/50542132/191868725-7f7af991-e254-4c1f-83e7-bed8c9b2d34f.png)
+
+तुरंत आप देख सकते हैं कि परिणाम converge करने की ओर जाते हैं — यानी, जैसे-जैसे `-s` (step) values बढ़ती हैं, इमेज एक-दूसरे से अधिक मिलती-जुलती दिखती हैं, जब तक कि एक ऐसा बिंदु न आ जाए जहाँ इमेज बदलना बंद कर दे।
+
+आप यह भी देख सकते हैं कि steps बढ़ाने पर `DDIM` और `PLMS` अंततः K-sampler परिणामों की ओर converge करते हैं। K-samplers में, `K_HEUN` और `K_DPM_2` को converge करने के लिए सबसे कम steps चाहिए लगते हैं, और कम step counts पर भी वे अंतिम परिणाम के अच्छे संकेतक होते हैं। अंत में, `K_DPM_2_A` और `K_EULER_A` कुछ अपना ही करते दिखते हैं और बाकी samplers से ज़्यादा समानता नहीं रखते।
+
+#### प्रकृति
+ये परिणाम दिलचस्प लगते हैं, लेकिन क्या ये दूसरे विषयों पर भी लागू होते हैं? आइए आज़माएँ!
+
+> `"valley landscape wallpaper, d&d art, fantasy, painted, 4k, high detail, sharp focus, washed colors, elaborate excellent painted illustration" -W512 -H512 -C7.5 -S1458228930`
+
+![प्रकृति तुलना grid](https://user-images.githubusercontent.com/50542132/191868763-b151c69e-0a72-4cf1-a151-5a64edd0c93e.png)
+
+प्रकृति के साथ, आप देख सकते हैं कि शुरुआती परिणाम अंतिम परिणाम का और भी बेहतर संकेत देते हैं — characters/लोगों की तुलना में अधिक। `K_HEUN` और `K_DPM_2` फिर से सबसे तेज़ संकेतक हैं, लगभग शुरुआत से ही। परिणाम तेज़ी से converge भी करते हैं (जैसे `K_HEUN`, `-s21` पर converge हुआ)।
+
+#### भोजन
+> `"a hamburger with a bowl of french fries" -W512 -H512 -C7.5 -S4053222918`
+
+![भोजन तुलना grid](https://user-images.githubusercontent.com/50542132/191868898-98801a62-885f-4ea1-aee8-563503522aa9.png)
+
+फिर से, `K_HEUN` और `K_DPM_2` अंतिम परिणाम के अच्छे संकेतक बनने के लिए सबसे कम steps लेते हैं। `K_DPM_2_A` और `K_EULER_A` में बहुत अधिक रचनात्मकता/परिवर्तनशीलता दिखती है, जो सड़े हुए hamburgers बनाने में सक्षम हैं, लेकिन मिश्रण में lettuce जोड़ने में भी। और यही एकमात्र samplers हैं जिन्होंने वास्तव में 'bowl of fries' बनाया!
+
+#### जानवर
+> `"grown tiger, full body" -W512 -H512 -C7.5 -S3721629802`
+
+![जानवर तुलना grid](https://user-images.githubusercontent.com/50542132/191868870-9e3b7d82-b909-429f-893a-13f6ec343454.png)
+
+`K_HEUN` और `K_DPM_2` को एक बार फिर अंतिम परिणाम का संकेत देने के लिए सबसे कम steps चाहिए (लगभग `-s30`), जबकि दूसरे samplers अभी भी कई पूँछों या बिगड़े हुए पिछले पैरों से जूझ रहे हैं।
+
+इसे converge होने में भी अधिक समय लगता है (तुलना के लिए, `K_HEUN` को converge होने के लिए लगभग 150 steps चाहिए थे)। यह सामान्य है, क्योंकि इंसानों/जानवरों के चेहरे/शरीर बनाना उन चीज़ों में से है जिनसे model सबसे अधिक जूझता है। इन विषयों के लिए, अधिक steps चलाने से अक्सर composition के भीतर सामंजस्य बढ़ता है।
+
+#### लोग
+> `"Ultra realistic photo, (Miranda Bloom-Kerr), young, stunning model, blue eyes, blond hair, beautiful face, intricate, highly detailed, smooth, art by artgerm and greg rutkowski and alphonse mucha, stained glass" -W512 -H512 -C7.5 -S2131956332`। *(इस बार, हम 300 steps तक जाएँगे)।*
+
+![लोग तुलना grid 1](https://user-images.githubusercontent.com/50542132/191871743-6802f199-0ffd-4986-98c5-df2d8db30d18.png)
+
+परिणामों को देखते हुए, फिर से सभी samplers को converge होने में अधिक समय लगता है (`K_HEUN` ने लगभग 150 steps लिए), लेकिन हम अच्छे संकेतक परिणाम बहुत पहले देख सकते हैं (देखें: `K_HEUN`)। इसके विपरीत, `DDIM` और `PLMS` में `-s300` पर भी मध्यम बदलाव जारी हैं (देखें: उसकी गर्दन के आसपास की lace)।
+
+वास्तव में, जैसा कि हम इस दूसरे प्रयोग में देख सकते हैं, लोगों को जनरेट करते समय कुछ samplers को converge होने में 700+ steps लग सकते हैं।
+
+![लोग तुलना grid 2](https://user-images.githubusercontent.com/50542132/191992123-7e0759d6-6220-42c4-a961-88c7071c5ee6.png)
+
+यह भी ध्यान दें कि convergence का बिंदु सबसे वांछनीय स्थिति नहीं भी हो सकता (जैसे आप चेहरे का पहले वाला, अधिक गोल version पसंद कर सकते हैं), लेकिन बाहों/हाथों/चेहरे की विशेषताओं के मामले में यह शायद सबसे सुसंगत होगा। आप हमेशा photo editing tool से अलग-अलग इमेज को merge कर सकते हैं और composition को smooth करने के लिए उसे `img2img` से गुज़ार सकते हैं।
+
+---
+
+### Batch जनरेशन में तेज़ी
+
+Convergence के बारे में यह समझ बहुत उपयोगी है क्योंकि इसका मतलब है कि अपनी पसंदीदा 2 या 3 इमेज चुनने के लिए आपको `-s100` पर 100 इमेज (`-n100`) का batch बनाने की ज़रूरत नहीं है।
+
+आप वही 100 इमेज K-sampler से `-s10` से `-s30` पर बना सकते हैं (क्योंकि वे तेज़ी से converge करते हैं), अंतिम परिणाम का मोटा अंदाज़ा ले सकते हैं, अपनी 2 या 3 पसंदीदा चुन सकते हैं, और फिर details को निखारने के लिए उन्हीं इमेज पर `-s100` चला सकते हैं। यह तकनीक **3-8 गुना तेज़** है।
+
+:::tip[समय की बचत का उदाहरण]
+  प्रति 100 steps 60 seconds मानते हुए:
+
+  - **Method A:** 60s * 100 इमेज = **6000s** (`-s100` पर 100 इमेज, हाथ से 3 पसंदीदा चुनना)। कुल समय: **1 घंटा 40 मिनट।**
+  - **Method B:** 6s * 100 इमेज + 60s * 3 इमेज = **780s** (`-s10` पर 100 इमेज, हाथ से 3 पसंदीदा चुनना, और details निखारने के लिए उन 3 को `-s100` पर चलाना)। कुल समय: **13 मिनट।**
+:::
+
+### तीन मुख्य सीख
+
+अंत में, यह उल्लेख करना प्रासंगिक है कि, सामान्य रूप से, steps बढ़ने पर इमेज बनने की प्रक्रिया में 3 महत्वपूर्ण क्षण होते हैं:
+
+<Steps>
+1. **संकेतक चरण (Indicator Stage):**
+   सबसे शुरुआती बिंदु जिस पर इमेज अंतिम परिणाम का अच्छा संकेतक बन जाती है। यह कम step values पर batch जनरेशन के लिए उपयोगी है, ताकि अधिक steps पर जाने से पहले outputs का preview देखा जा सके।
+2. **सामंजस्य चरण (Coherence Stage):**
+   वह बिंदु जिस पर इमेज सुसंगत हो जाती है, भले ही अंतिम converged परिणाम से अलग हो। यह कम-step batch जनरेशन के लिए उपयोगी है जहाँ quality केवल step count के बजाय दूसरी तकनीकों (जैसे inpainting) से बेहतर की जाती है।
+3. **Convergence चरण (Convergence Stage):**
+   वह बिंदु जिस पर इमेज पूरी तरह converge हो जाती है और बदलना बंद कर देती है।
+</Steps>
+
+:::note[Workflow से रणनीति तय होती है]
+  याद रखें कि आपका workflow/रणनीति ही आपके optimal steps की संख्या तय करे, उसी prompt और seed के लिए भी। उदाहरण के लिए, अगर आप पूरा convergence चाहते हैं, तो आप `K_LMS` को `-s200` के लिए चला सकते हैं। हालाँकि, अगर आपके workflow में `img2img` से छोटी छूटी हुई details जोड़ना शामिल है, तो `K_LMS` को `-s20` के लिए चलाना (दसवें हिस्से के समय में) उतना ही अच्छा काम कर सकता है।
+:::
+
+![कम Step पर Sampler तुलना](https://user-images.githubusercontent.com/50542132/192046823-2714cb29-bbf3-4eb1-9213-e27a0963905c.png)

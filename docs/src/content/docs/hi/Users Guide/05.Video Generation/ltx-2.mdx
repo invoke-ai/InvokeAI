@@ -1,0 +1,150 @@
+---
+title: LTX-2
+lastUpdated: 2026-11-02
+alsoListedIn:
+  - users-guide/models/local-models
+sidebar:
+   order: 3
+---
+
+LTX-2, Lightricks का 22B **dual-stream** transformer है: picture और soundtrack हर denoising step पर एक ही model द्वारा *साथ-साथ* जनरेट होते हैं — बाद में dub नहीं किए जाते। यह दो builds में आता है जो बाकी हर component साझा करते हैं:
+
+* **Dev** — guided build। यह 30-step schedule sample करता है और चार guidance controls देता है (नीचे देखें)।
+* **Distilled** — एक तय **आठ-step** schedule के लिए guidance-distilled। यह हर step पर एक model evaluation चलाता है जबकि Dev चार तक चलाता है, जिससे यह प्रति clip लगभग पंद्रह गुना सस्ता होता है। Guidance का इस पर कोई असर नहीं होता, इसलिए पैनल वे controls छिपा देता है और step count को तय दिखाता है।
+
+दोनों builds हर LTX-2 mode सपोर्ट करते हैं — text, first frame, last frame, first-to-last, extend, audio-to-video और video-to-audio — और आपके अपने LTX-2 LoRAs।
+
+व्यवहार में क्या जानना ज़रूरी है:
+
+* **Frames 8·n + 1 होते हैं** (वीडियो VAE पहले frame को अकेले encode करता है, फिर आठ-आठ के समूहों को): 9 से 481, default 121 — default 24 fps पर पाँच सेकंड, बीस तक। समय और memory frame count के साथ लगभग रैखिक रूप से बढ़ते हैं, इसलिए 481-frame clip की लागत default clip से लगभग चार गुना होती है।
+* **Frame rate आप तय करते हैं** (1–60 fps)। यह clip की अवधि बदलता है, और उसके साथ यह भी कि कितना audio जनरेट होता है — दोनों streams एक ही घड़ी साझा करती हैं।
+* **Canvas presets छोटी भुजा तय करते हैं**, और लंबी भुजा आपके aspect ratio के अनुसार होती है: 512p, 704p (default) और 768p एक pass में render होते हैं और 32 के गुणज पर snap होते हैं; 1024p और 1536p [two-stage](#two-stage-presets) हैं और 64 पर snap होते हैं, क्योंकि पहला pass उनके आधे पर चलता है।
+* **Image-to-video आपके frame को फिर से compress करता है**, encode करने से पहले एक single H.264 frame के रूप में। यह जानबूझकर है: model को ऐसे frames पर train किया गया था जो किसी वीडियो codec से गुज़र चुके थे, और एक बेदाग PNG उस distribution से इतना अलग है कि clip पहले सेकंड में ही उससे साफ़ तौर पर भटक जाता है।
+* **Negative prompt** model तक सिर्फ़ classifier-free guidance के ज़रिए पहुँचता है, इसलिए यह Dev पर उपलब्ध है और Distilled पर छिपा रहता है। इसमें release का अपना default पहले से भरा होता है, artifacts और audio दोषों से जुड़े शब्दों की एक लंबी सूची।
+
+## Advanced guidance (सिर्फ़ Dev)
+
+सामान्य **CFG** के अलावा, LTX-2 एक collapsed **Advanced guidance** सेक्शन में तीन और terms देता है। हर एक प्रति step एक अतिरिक्त model evaluation लेता है, इसलिए किसी को बंद करना असली बचत है:
+
+* **Audio CFG** (default 7) — soundtrack prompt का कितनी सख्ती से पालन करता है। Release audio को picture से कहीं ज़्यादा सख्ती से निर्देशित करता है।
+* **STG** (default 1) — spatio-temporal guidance। एक attention block छोड़े गए pass से दूर ले जाता है, जिससे motion तीखा होता है। 0 इसे बंद करता है।
+* **Modality guidance** (default 3) — audio/video cross-attention disable किए गए pass से दूर ले जाता है, जिससे दोनों streams का आपसी मेल कसता है। 1 इसे बंद करता है।
+
+## दो चरणों वाले प्रीसेट
+
+**1024p** और **1536p** target resolutions *two-stage* हैं। LTX-2 canvas के आधे पर जनरेट करता है, एक समर्पित x2 upscaler से latent को दोगुना करता है, फिर उस पर दूसरा, छोटा denoise चलाता है। अकेले upscaler से एक धुंधला latent बनता है; refine pass ही उसे साफ़ करता है, इसलिए output बिना धुंधला हुए बड़ा होता है। Soundtrack upscaler को छोड़ देता है, क्योंकि उसका कोई spatial विस्तार नहीं है, लेकिन उसे दूसरे pass से गुज़ारा जाता है ताकि दोनों streams एक ही trajectory पर रहें।
+
+Refine pass महँगा आधा हिस्सा है: यह base pass के token count के चार गुना पर चलता है। Dev हर step पर model को चार बार evaluate करता है, इसलिए एक Dev refine step की लागत एक Distilled step से चार गुना होती है — इसीलिए Dev refine अपने base pass जितने नहीं, बल्कि उससे कम steps चलाता है। 1024p पर Distilled के लिए मिनटों और 1536p पर Dev के लिए घंटों की उम्मीद करें।
+
+First frame दोनों passes पर anchor होता है, हर canvas पर एक बार encode होकर। Refine pass पहले सहित हर frame में फिर से noise डालता है, इसलिए जो anchor सिर्फ़ base pass पर लागू हो, वह output तक नहीं बचेगा। यही बात extension की शुरुआत पर भी लागू होती है। [Conditioning clip](#conditioning-clip), जो एक पूरी stream को स्थिर रखता है, two-stage बिल्कुल नहीं चल सकता।
+
+## Distilled LoRA (Dev पर तेज़ रास्ता)
+
+**LTX-2.5 Distilled LoRA** Dev transformer को Distilled build की तरह एक आठ-step, guidance-free model में बदल देता है। इसे इंस्टॉल करने पर, Dev model का **Distilled** toggle default रूप से चालू होता है: यह LoRA जोड़ता है, आठ steps सेट करता है और हर guidance scale बंद कर देता है, इसलिए हर step चार की जगह एक model evaluation होता है। Guided 30-step तरीके पर लौटने के लिए इसे बंद करें।
+
+Distilled transformer की जगह इसे क्यों इस्तेमाल करें? यह disk पर एक ही ~19 GB transformer रखता है जो दोनों तरह चल सकता है। LoRA के हिसाब से यह LoRA बड़ा है (~8.9 GB), क्योंकि distillation पूरे network को बदलता है। Toggle सिर्फ़ Dev पर मिलता है: Distilled build पहले से वही model है।
+
+## Last frames और keyframes
+
+**Last Frame** अकेले या first frame के साथ काम करता है, जैसे MiniMax H3 पर। First frame के विपरीत, जो सीधे clip की शुरुआत को बदल देता है, last frame model के input में clip के आखिरी frame पर रखे गए एक अतिरिक्त *keyframe* के रूप में जोड़ा जाता है, और जनरेट किए गए frames उसकी ओर निर्देशित किए जाते हैं। Extension कहाँ पहुँचे, यह निर्देशित करने के लिए last frame को **Initial Video** के साथ भी जोड़ा जा सकता है।
+
+## Conditioning Clip
+
+LTX-2 model चुना होने पर, पैनल एक **Conditioning Clip** slot देता है। एक clip drop करें और **Use from this clip** के तहत चुनें कि model को उसका कौन-सा आधा हिस्सा दिया जाए — वह दूसरा आधा जनरेट करता है:
+
+* **Its soundtrack — generate the picture** (audio-to-video)। Clip का audio स्थिर रखा जाता है और LTX-2 उससे मेल खाता वीडियो जनरेट करता है, होंठों की हरकत तक। Output में **मूल recording** होती है, उसका re-synthesis नहीं।
+* **Its picture — generate the soundtrack** (video-to-audio)। Clip के frames स्थिर रखे जाते हैं और LTX-2 उनके लिए एक soundtrack जनरेट करता है।
+
+Clip run की लंबाई तय करता है: soundtrack भूमिका में Frames control उतने frames पर lock हो जाता है जितने पैनल के FPS पर audio कवर करता है; picture भूमिका में Frames और FPS दोनों clip से आते हैं (अगर gallery को clip का frame rate पता नहीं है, तो FPS पैनल का ही रहता है)। गिनतियाँ LTX-2 के 8·n + 1 grid पर *नीचे* snap होती हैं, इसलिए clip के आखिर के सात तक frames छूट जाते हैं। अगर आप उसका सिर्फ़ एक हिस्सा चाहते हैं, तो clip को पहले से trim करें।
+
+इसके काम करने के तरीके से कुछ नियम निकलते हैं:
+
+* Soundtrack भूमिका में, **First Frame** और **Last Frame** को clip के साथ जोड़ा जा सकता है: audio के लिए जनरेट किया गया picture आपकी इमेज पर शुरू या खत्म होता है। किसी खास character को soundtrack बोलते या गाते हुए animate करने का यही तरीका है — उसका portrait first frame के रूप में सेट करें। तब aspect ratio first frame से आता है, या last frame से जब सिर्फ़ वही सेट हो।
+* Picture भूमिका पहले से हर frame देती है, इसलिए इसे first या last frame के साथ नहीं जोड़ा जा सकता। जब तक इनमें से कोई सेट है, वह भूमिका उपलब्ध नहीं होती और drop किया गया clip soundtrack भूमिका में आता है; clip को उसके picture के लिए रखे होने पर कोई frame सेट करने से clip हट जाता है, और frame fields यह पहले से बता देते हैं। कोई भी भूमिका initial वीडियो के साथ नहीं जुड़ती।
+* सिर्फ़ single-pass resolutions (512p, 704p, 768p) चल सकते हैं; 1024p या 1536p चुना होने पर, Invoke बटन कोई दूसरा चुनने को कहता है। [Two-stage](#two-stage-presets) refine pass हर चीज़ में फिर से noise डालता है, जो स्थिर रखी गई stream को बिगाड़ देगा।
+* Picture भूमिका में, output में **आपकी मूल footage** अपने resolution पर नए soundtrack के साथ होती है। Model खुद clip को जनरेशन canvas पर resize करके देखता है, जिसका aspect ratio पैनल clip से लेता है, इसलिए soundtrack पूरे frame के लिए जनरेट होता है।
+* LTX-2 को सिर्फ़ एक soundtrack देने के लिए — कोई गाना, कोई voice recording — audio फ़ाइल को gallery में अपलोड करें। यह एक clip बन जाती है जिसके frames waveform दिखाते हैं, और इसे यहाँ drop करने पर soundtrack भूमिका अपने-आप चुन ली जाती है।
+
+दोनों स्थितियों में prompt में मनचाहे दृश्य का वर्णन करें; audio-to-video के लिए, यह बताना कि आवाज़ कौन या क्या निकाल रहा है ("a woman singing to the camera"), model को picture को audio से जोड़ने देता है।
+
+## Prompt सुधारना
+
+InvokeAI एक वैकल्पिक LTX-2 prompt enhancement model के साथ आता है
+जो खास तौर पर इस वीडियो model के साथ बेहतर नतीजे देने के लिए
+बनाया गया है। यह bundled नहीं है, लेकिन starter models में
+"LTX-2.5 Prompt Enhancer (Gemma-4 E2B)" खोजकर इंस्टॉल किया जा सकता है। इंस्टॉल होने के बाद,
+अपना prompt टाइप करें और prompt text box के ऊपर दाईं ओर
+"sparkle pencil" icon दबाएँ। LTX prompt
+enhancer model चुनें, और system prompt "LTX-2.5
+Text-to-Video" चुनें। यह cinematic
+निर्देश और रंगीन विवरण जोड़कर prompt को विस्तार देगा। आप नतीजे वाले prompt को
+अपनी इच्छा के अनुसार एडिट कर सकते हैं।
+
+## अवधि अपने-आप तय करना
+
+LTX-2.5 एक छोटे **duration head** के साथ आता है जो आपका prompt, जैसा model उसे देखेगा, पढ़ता है और अनुमान लगाता है कि उसमें बताया गया shot कितनी देर चलना चाहिए। **Model components** के **Duration head** slot में duration head होने पर, Frames के ऊपर एक **Auto duration** switch दिखता है:
+
+* इसे चालू करने पर, head clip की लंबाई चुनता है, और **Frames, Max frames बन जाता है** — वह सबसे लंबा clip जिसे वह चुन सकता है। यह संख्या फिर भी run की memory तय करती है, इसलिए यह editable रहती है, और इसका help text सेकंडों में सीमा दिखाता है। लंबे shots की अनुमति देने के लिए इसे बढ़ाएँ।
+* Head एक सेकंड (या LTX-2 द्वारा बनाया जाने वाला सबसे छोटा clip) और Max frames के बीच, clip के frame rate पर (पैनल का FPS, या extension के लिए source का), चुनता है, और 8·n + 1 frame grid पर आता है। अगर Max frames इतना छोटा है कि उसके पास चुनने को कुछ न बचे, तो clip बस उसी लंबाई पर चलता है।
+* [Extension](#extending-with-ltx-2) के लिए prompt आगे के हिस्से का वर्णन करता है, इसलिए head source clip के frame rate पर नई सामग्री की लंबाई चुनता है, और Context Frames उसके आगे जोड़े जाते हैं। Max frames फिर भी context सहित पूरे जनरेट किए गए clip को गिनता है।
+* Audio-to-video और video-to-audio के लिए यह बंद रहता है, जहाँ conditioning clip लंबाई तय करता है।
+* जो लंबाई चली, वही वीडियो में दर्ज होती है, इसलिए उसे recall करने पर ठीक वही clip दोबारा बनता है; इसी कारण recall, Auto duration को बंद कर देता है।
+
+Duration head एक अलग, वैकल्पिक 3.6 MB इंस्टॉल है (starter models में **LTX-2.5 Duration Head**)। यह Lightricks की अपनी repository से लाया जाता है, जो license-gated है: इंस्टॉल के लिए ऐसे account का Hugging Face token चाहिए जिसने LTX-2.5 license स्वीकार किया हो। इंस्टॉल होने के बाद यह अपने-आप चुन लिया जाता है; switch तब तक बंद रहता है जब तक आप उसे चालू न करें।
+
+## LTX-2 से extend करना
+
+LTX-2 किसी clip को एक अकेले still से नहीं, बल्कि उसके **आखिरी frames और आखिरी sound** से आगे बढ़ाता है। Trim किए गए source के आखिरी *Context Frames* (default **17**, 24 fps पर लगभग 0.7 s) नए clip की शुरुआत में स्थिर रखे जाते हैं, picture और audio साथ-साथ, ताकि model वह motion और sound देख सके जिसे वह आगे बढ़ा रहा है। फिर उसी हिस्से को cross-fade करके नए clip को source से जोड़ा जाता है, इसलिए जोड़ पर दो अलग-अलग पलों की जगह एक ही पल की दो copies मिलती हैं।
+
+Context, frame budget से आता है: extension **Frames − Context Frames** नए frames जोड़ता है, और Context Frames का help text यह संख्या दिखाता है। [Auto duration](#auto-duration) के तहत यह अधिकतम है जो यह जोड़ सकता है; head कम चुन सकता है। इसे चुनते समय trade-offs:
+
+* **लंबा context source का ज़्यादा हिस्सा आगे ले जाता है।** 17 frames motion और किसी sound के *tone* के लिए काफ़ी हैं, लेकिन उसका सिर्फ़ लगभग एक syllable: 17 पर किसी गाने को extend करने से आगे का हिस्सा अक्सर एक लंबे खिंचे हुए सुर में बदल जाता है। Context को 33–49 तक बढ़ाने से rhythm और cadence लौट आते हैं।
+* **इसके साथ Frames भी बढ़ाएँ।** 121 frames पर, context 17 से 104 नए frames जुड़ते हैं; context 49 से सिर्फ़ 72।
+* **ऊपरी सीमा source पर निर्भर करती है।** जोड़ को source के अपने resolution पर overlap को memory में समाना होता है, इसलिए बड़े sources, Context Frames की सीमा को कम कर देते हैं। Control का maximum पहले से यह दर्शाता है।
+
+Context Frames, Frames वाले ही 8·n + 1 grid पर चलता है (9, 17, 25, 33 …)।
+
+## Audio-to-video और video-to-audio
+
+LTX-2 picture और soundtrack को एक sequence के रूप में जनरेट करता है, इसलिए यह किसी भी stream को स्थिर रखकर सिर्फ़ दूसरी जनरेट कर सकता है — वही तरीका जिससे first frame एक इमेज को स्थिर रखता है, पूरी stream पर लागू किया गया। पैनल इसे [Conditioning Clip](#conditioning-clip) के रूप में देता है:
+
+* **Audio-to-video** clip के soundtrack को encode करता है और उसे हर step पर स्थिर रखता है। चूँकि model ने हमेशा picture और sound को साथ सीखा है, यह वीडियो को audio के साथ मिलाता है — camera की ओर बोलते या गाते चेहरे को मेल खाती होंठों की हरकत मिलती है। Output में मूल recording होती है, इसलिए audio से कुछ नहीं खोता। दोनों modes एक-दूसरे के दर्पण हैं: हर एक आपकी दी गई stream को बिना छुए लौटाता है। First या last frame *picture* stream का एक हिस्सा स्थिर रखता है, इसलिए वह स्थिर soundtrack के साथ उसी तरह जुड़ता है जैसे जनरेट किए गए soundtrack के साथ।
+* **Video-to-audio** clip के frames स्थिर रखता है और एक soundtrack जनरेट करता है। Output आपकी मूल footage है, frame दर frame, जिसमें जनरेट किया गया soundtrack mux किया गया है।
+
+दोनों सिर्फ़ single-pass canvases पर चलते हैं। Dev पर guidance हमेशा की तरह लागू होती है; खास तौर पर **Audio CFG** वह है जो video-to-audio soundtrack को prompt की ओर निर्देशित करता है।
+
+## LTX-2 इंस्टॉल करना
+
+**LTX 2.5** starter bundle काम करने वाला set इंस्टॉल करता है:
+
+* **LTX-2.5 Dev Transformer (int8)** और **LTX-2.5 Distilled Transformer (int8)** (हर एक ~18 GiB) — single-file transformer builds। **इनमें से एक वह model है जिसे आप Video पैनल में चुनते हैं**, और आप कौन-सा चुनते हैं, यह schedule तय करता है।
+* **LTX-2.5 Components** — वीडियो VAE, audio VAE, vocoder, text connectors और x2 latent upscaler, जो पैनल के **Model components** slot में जाते हैं। Two-stage presets को upscaler की ज़रूरत होती है; उसके बिना हाथ से बनाया गया components फ़ोल्डर refine pass शुरू होने पर विफल होता है, जब पहला pass पहले ही चल चुका होता है।
+* **LTX-2.5 Text Encoder (Gemma-4 12B, int8)** — Lightricks-tuned Gemma-4 text tower, जो **Gemma-4 encoder** slot में जाता है। किसी भी LTX-2 model में text-encoder weights नहीं होते, इसलिए यह override नहीं, बल्कि ज़रूरी है।
+
+Starter models की सूची में अलग से उपलब्ध:
+
+* **LTX-2.5 Distilled LoRA** (~8.9 GB) — Dev transformer के लिए [तेज़ रास्ता](#the-distilled-lora-fast-path-on-dev)। अगर आप Distilled transformer इस्तेमाल करते हैं, तो इसकी ज़रूरत नहीं।
+* **LTX-2.5 Dev Transformer (bf16)** (~38 GB) और **LTX-2.5 Text Encoder (Gemma-4 12B, bf16)** (~24 GB) — unquantized builds, 48 GB+ card या partial loading के लिए।
+* **LTX-2.5 Dev Transformer (GGUF Q4_K_M)** और **LTX-2.5 Distilled Transformer (GGUF Q4_K_M)** (हर एक ~15.7 GB) — community [GGUF builds](#installing-ltx-2) जो card पर ~12.5 GiB लेते हैं, int8 के ~18 GiB के मुकाबले।
+* **LTX-2.5 Text Encoder (Gemma-4 12B, GGUF Q4_K_M)** (~9.2 GB) — **Gemma-4 encoder** slot के लिए encoder का एक community GGUF build, int8 से हल्का और unquantized encoder से ज़्यादा दूर (नीचे GGUF text encoders वाला नोट देखें)।
+* **LTX-2.5 Distilled Transformer (NVFP4)** (~18.7 GB) — Distilled transformer का Lightricks का आधिकारिक 4-bit build, उसी आठ-step schedule के साथ int8 वाले का एक विकल्प। Disk पर यह int8 build से मुश्किल से छोटा है (आखिरी छह transformer blocks और कुछ projections bf16 में रखे गए हैं), इसलिए 16 GB card पर यह फिर भी partially loaded चलता है — लेकिन इसका बड़ा हिस्सा card पर आ जाता है, जिससे वहाँ यह तेज़ विकल्प है: RTX 5060 Ti (16 GB) पर 512×512×161 frames पर यह 6.5 s/step पर चला, int8 build के 9.8 s/step के मुकाबले। 4-bit weights layer दर layer unpack होते हैं, इसलिए कोई भी GPU इसे चला सकता है; किसी भी build को पूरी तरह रखने लायक VRAM होने पर, speed में कोई फ़ायदा न मानें। License-gated: ऐसा Hugging Face token चाहिए जिसके account ने LTX-2.5 license स्वीकार किया हो। Dev transformer का कोई NVFP4 build नहीं है।
+* **LTX-2.5 Duration Head** (3.6 MB) — [Auto duration](#auto-duration) सक्षम करता है। License-gated: ऐसा Hugging Face token चाहिए जिसके account ने LTX-2.5 license स्वीकार किया हो।
+* **LTX-2.5 Prompt Enhancer (Gemma-4 E2B)** (~10 GB) — [prompt enhancement](#prompt-enhancement) सक्षम करता है।
+
+**GGUF builds.** LTX-2.5 transformer के community GGUF conversions, जैसे `vantagewithai/LTX-2.5-GGUF` (Dev और Distilled; इसके Q4_K_M builds starter models की सूची में हैं), `Abiray/LTX-2.5-Distilled-GGUF` या `realrebelai/LTX-2.5_GGUFs`, int8 single files की तरह चलते हैं: Video पैनल में किसी एक को चुनें, **Model components** slot में LTX-2.5 Components और उसके slot में Gemma-4 encoder के साथ। हर build transformer के साथ जो text connectors रखता है, वे इस्तेमाल नहीं होते; components फ़ोल्डर उन्हें देता है। Dev या Distilled फ़ाइल के नाम से पढ़ा जाता है, इसलिए प्रकाशित नाम ही रखें, या फ़ाइल का नाम बदलने के बाद model के **Edit** view में **Variant** सेट करें।
+
+Card पर, Q4_K_M build ~12.5 GiB लेता है, int8 के ~18 GiB के मुकाबले, और Q8_0 ~19.2 GiB। RTX 4090 पर 1248×704×121 frames पर (Distilled, 8 steps) Q4_K_M पूरी तरह resident रहा और 6.1 s/step पर चला, int8 के 5.8–6.0 s/step के मुकाबले, जो 94 % resident चला; Q8_0, 5.45 s/step पर चला। छोटे sizes पर अंतर बढ़ता है, क्योंकि 4- से 6-bit weights को unpack करने की लागत हर step पर एक जैसी होती है, clip कितना भी छोटा हो: 896×512×49 frames पर Q4_K_M 1.87 s/step पर चला, int8 1.64 पर और Q8_0 1.28 पर। उसी seed पर, Q8_0 लगभग int8 जैसा ही वीडियो render करता है; Q4_K_M दृश्य को अलग तरह से frame कर सकता है।
+
+दो तरह के GGUF इंस्टॉल करते समय अस्वीकार किए जाते हैं: LTX-2.3 builds (`unsloth/LTX-2.3-GGUF`, `QuantStack/LTX-2.3-GGUF`), जैसे हर LTX-2.3 फ़ाइल होती है, और ComfyUI-GGUF `Q8_CR` builds; इनकी जगह Q8_0 build या int8 single file इस्तेमाल करें। Invoke के किसी पुराने version से इंस्टॉल किया गया GGUF unknown model के रूप में दर्ज हुआ था: उसे Model Manager में चुनें और **Re-identify model** इस्तेमाल करें। GGUF इंस्टॉल करने पर पूरी फ़ाइल एक बार RAM में पढ़ी जाती है, इसलिए कुछ पल के लिए इसे लगभग अपने साइज़ जितनी खाली RAM चाहिए।
+
+**GGUF text encoders.** LTX-2.5 Gemma-4 encoder के ऐसे GGUF conversions जो उसका tokenizer और config अपने अंदर pack करते हैं, int8 फ़ोल्डर की तरह **Gemma-4 encoder** slot में जाते हैं: `Rootport/Nz-Gemma4-12B-LTX25` (इसके `TextEncoder` फ़ोल्डर की फ़ाइल; इसका Q4_K_M build starter models की सूची में है) और `elix3r/gemma4-12b-with-proj-ltx-2.5-GGUF` (license-gated: Hugging Face पर repository की शर्तें स्वीकार करें और token के साथ इंस्टॉल करें)। सिर्फ़ Gemma tower पढ़ा जाता है; इन फ़ाइलों में मौजूद text projection components फ़ोल्डर से आता है। Card पर tower Q4_K_M के रूप में ~7.6 GiB और Q5_K_M के रूप में ~9.2 GiB लेता है, int8 के ~12 GiB और bf16 के ~22 GiB के मुकाबले, और हर एक RTX 4090 पर लगभग एक सेकंड में prompt encode करता है। आठ prompts पर bf16 encoder से तुलना में मापा गया, तो elix3r के Q5_K_M के साथ connector outputs 4.1 % (वीडियो) और 1.6 % (audio) भटकते हैं, जो int8 के 2.0 % और 0.6 % के करीब है, और Rootport के Q4_K_M के साथ 5.6 % और 3.4 %। उसी seed पर ये सभी एक ही दृश्य render करते हैं; Q4_K_M उसे थोड़ा अलग frame करता है। Google का stock Gemma-4-12B GGUF इंस्टॉल के समय अस्वीकार किया जाता है: LTX-2 को Lightricks-tuned weights चाहिए।
+
+LTX-2 ज़्यादातर models की तरह अपने text encoder की आखिरी hidden state पर condition नहीं करता: यह *हर* Gemma layer की hidden states को stack करता है और उन्हें एक अलग connector model से गुज़ारता है। इसीलिए encoder एक बड़ा, अलग डाउनलोड है।
+
+48 GB card पर 1248×704×121 frames पर मापा गया, तो int8 Dev transformer ~18 GiB पर resident रहता है और denoise working set ~2.8 GiB के peak पर पहुँचता है, चारों guidance passes चलते हुए। उसी size पर Distilled build को उतनी ही memory और लगभग पंद्रहवाँ हिस्सा समय चाहिए।
+
+## लाइसेंस
+
+LTX-2.5 **LTX-2.x Community License** के तहत जारी किया गया है: $10M से कम सालाना revenue वाली संस्थाओं के लिए commercial और production इस्तेमाल मुफ़्त है, उससे ऊपर एक paid commercial agreement चाहिए। वैकल्पिक Duration Head और NVFP4 Distilled transformer, Lightricks की gated repositories से आते हैं ([LTX-2 इंस्टॉल करना](#installing-ltx-2) देखें)। Gemma-4 E2B prompt enhancer, Apache 2.0 है।
+
+यह एक सारांश है, कानूनी सलाह नहीं। किसी model का commercial इस्तेमाल करने से पहले उसके Hugging Face पेज, [huggingface.co/Lightricks/LTX-2.5](https://huggingface.co/Lightricks/LTX-2.5), पर पूरा license पढ़ें।

@@ -1,0 +1,74 @@
+---
+title: FP8 Compute
+description: In FP8 veröffentlichte Checkpoints auf den FP8-Tensor-Cores von GPUs der RTX-40-Serie und neuer ausführen, und was das für reproduzierbare Bilder bedeutet.
+lastUpdated: 2026-10-26
+sidebar:
+  order: 7
+---
+
+[FP8 Storage](/configuration/optimization/fp8-storage/) ändert, wie Gewichte **gespeichert** werden, während die Berechnung weiterhin in
+BF16 läuft. `fp8_compute` ist eine separate, globale Einstellung, die auch die **Berechnung** in FP8 ausführt, auf GPUs, die Hardware dafür haben.
+Dadurch wird die Generierung schneller, nicht nur kleiner.
+
+Sie ist für Modelle gedacht, die **bereits in FP8 gespeichert** wurden, von wem auch immer sie veröffentlicht wurden, oft mit „fp8“ oder „fp8_scaled“ im
+Dateinamen gekennzeichnet. Mit eingeschaltetem `fp8_compute` bleiben ihre FP8-Schichten, wie sie sind, und laufen direkt auf den FP8-Tensor-Cores der GPU.
+Ist nur FP8 Storage eingeschaltet (was die Installation eines solchen Checkpoints für Sie erledigt), bleiben sie ebenfalls in FP8, aber jede Schicht wird
+vor der Ausführung nach BF16 entpackt. Die int8-Builds von ComfyUI haben ein eigenes Gegenstück,
+[int8 Compute](/configuration/optimization/int8-compute/).
+
+## Voraussetzungen
+
+- **Eine NVIDIA-GPU mit Compute Capability 8.9 oder neuer**: RTX-40-Serie, RTX-50-Serie und die Rechenzentrumskarten
+  dieser und späterer Generationen (etwa die H100), **oder eine AMD-GPU, deren ROCm-Build FP8-Matrixmultiplikation unterstützt**
+  (etwa die MI300).
+- **Ein Modell, dessen Gewichte in fp8 gespeichert sind**: einfaches fp8 oder skaliertes fp8. MXFP8-Checkpoints werden beim Laden entpackt und
+  laufen nie auf den FP8-Tensor-Cores.
+
+InvokeAI prüft die Karte beim ersten Bedarf, indem es eine kleine FP8-Matrixmultiplikation ausführt, statt sich nach dem
+Namen der Karte zu richten. So nimmt eine Karte, die das nicht kann, stillschweigend den normalen Weg, statt mitten in einer
+Generierung fehlzuschlagen. Intel-GPUs, Apple Silicon und die CPU nehmen immer den normalen Weg. Schichten, deren Eingabe- oder Ausgabegröße nicht
+durch 16 teilbar ist, nehmen ihn ebenfalls.
+
+## Einschalten
+
+Setzen Sie es in Ihrer [`invokeai.yaml`](/configuration/invokeai-yaml/) und starten Sie InvokeAI neu:
+
+```yaml
+fp8_compute: true
+```
+
+Die Ladezeile des Modells meldet dann die Schichten, die es für die Tensor-Cores beibehalten hat, zum Beispiel
+`Ideogram 4: kept 208 layer(s) in fp8 (scaled fp8 checkpoint, kept for fp8_compute, on the fp8 tensor cores)`.
+
+:::danger[Derselbe Seed reproduziert nur dann dasselbe Bild, wenn das Modell vollständig im VRAM liegt]
+FP8-Berechnungen finden nur für die Teile des Modells statt, die sich auf der GPU befinden. Alles, was noch im System-RAM liegt, nimmt
+stattdessen den normalen Weg, der leicht abweichende Zahlen liefert, und *welche* Teile das betrifft, hängt davon ab, wie viel vom Modell
+in diesem Moment zufällig hineingepasst hat, was sich von Durchlauf zu Durchlauf ändert.
+
+Gemessen auf einer 24-GB-Karte mit einem Modell von ~12 GB, zu 88–95 % geladen, unterschieden sich zwei Durchläufe mit identischem Seed und identischen Einstellungen
+in **98,7 % aller Pixel**. Mit vollständig geladenem Modell waren wiederholte Durchläufe **identisch**.
+
+Für reproduzierbare Ausgaben prüfen Sie die Ladezeile des Modells im Log auf `VRAM: … (100.0%)`. Liegt der Wert darunter, geben Sie
+VRAM frei (verringern Sie die Auflösung, laden Sie weniger Modelle gleichzeitig, verwenden Sie einen kleineren Text-Encoder) oder setzen Sie
+`enable_partial_loading: false`.
+:::
+
+Das ganze Modell auf der GPU zu halten, zahlt sich auch bei der Geschwindigkeit aus: Auf derselben 24-GB-Karte kostete das Streamen der letzten 5–12 % des
+Modells über PCIe **47 % mehr Zeit pro Schritt** (1,03 → 1,51 s/it bei 1024², 8 Schritte).
+
+Bilder unterscheiden sich außerdem beim selben Seed von denen, die ohne `fp8_compute` erzeugt wurden, weil auch die Eingaben jeder Schicht
+in FP8 quantisiert werden.
+
+## Wenn das Modell volle Präzision verlangt
+
+Manche FP8-Checkpoints markieren Schichten, die keine FP8-Berechnung verwenden sollen (`full_precision_matrix_mult`). InvokeAI folgt diesen
+Markierungen standardmäßig, sodass diese Schichten auf dem langsameren Weg laufen; bei einem Modell, das viele Schichten markiert, kann das den größten Teil der
+Beschleunigung aufzehren.
+
+```yaml
+fp8_compute_full_precision_hints: false
+```
+
+ignoriert die Markierungen und führt jede quantisierte Schicht auf den FP8-Tensor-Cores aus. Das ist schneller, setzt sich aber über die Einschätzung des
+Modellautors hinweg, welche Schichten empfindlich sind: Vergleichen Sie einige Bilder, bevor Sie es beibehalten. Es hat keine Wirkung, solange
+`fp8_compute` nicht eingeschaltet ist.

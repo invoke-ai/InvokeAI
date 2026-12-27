@@ -1,0 +1,175 @@
+---
+title: Leitfaden zur Parameterwahl
+description: Wie Sie Schritte, CFG oder Guidance, Scheduler, Seeds, Größe und Denoising-Stärke für Ihr Modell wählen, mit einer historischen Studie zur Konvergenz von Samplern.
+lastUpdated: 2026-10-19
+sidebar:
+  order: 5
+---
+
+import { Card, CardGrid, Steps } from '@astrojs/starlight/components';
+
+Die richtigen Einstellungen hängen weit mehr vom Modell ab als von allgemeinen Regeln. Dieser Leitfaden erklärt, wie Sie sie wählen, ausgehend von den eigenen Empfehlungen des Modells. Wo sich die einzelnen Einstellungen im Generate-Panel befinden, lesen Sie unter [Render-Einstellungen](/users-guide/image-generation/generate-panel/#render-settings).
+
+## Von den Standardwerten des Modells ausgehen
+
+Jedes Modell hat empfohlene Einstellungen, die als Markierungen an den Schiebereglern angezeigt werden und die Sie im Model Manager bearbeiten können. Wenn Sie das Modell wechseln, behält InvokeAI Ihre aktuellen Einstellungen bei, sofern sie kompatibel sind. Öffnen Sie daher nach einem Modellwechsel **Reset settings** (die Schaltfläche ↺ in der Titelleiste des Generate-Panels) und wählen Sie **Apply model defaults**, um die Werte zu übernehmen, die das neue Modell in seinen Standardeinstellungen festlegt, oder **Reset everything to defaults**, um mit den Standardwerten des Modells und seiner Familie neu zu beginnen. Die Seite jeder Modellfamilie unter [Lokale Modelle](/users-guide/models/model-families/#model-families) nennt ihre typischen Werte.
+
+## Schritte
+
+Mehr Schritte verfeinern ein Bild bis zu einem gewissen Punkt; darüber hinaus ändert sich das Bild kaum noch, und die Generierung dauert nur länger.
+
+* **Destillierte Modelle** — Turbo-, Lightning- und Schnell-Varianten sowie Modelle, die mit einem Lightning- oder Turbo-LoRA verwendet werden — sind für eine bestimmte kleine Schrittzahl trainiert, typischerweise 4 bis 9. Deutlich mehr zu verwenden hilft nicht und kann die Ergebnisse verschlechtern.
+* **Standardmodelle** benötigen meist 25 bis 50 Schritte. SD 1.5 und SDXL funktionieren gut mit etwa 30.
+* Um Ideen schnell zu erkunden, generieren Sie einen Batch mit weniger Schritten, rufen Sie dann den Seed des Bildes ab, das Ihnen gefällt, und generieren Sie es erneut mit der vollen Schrittzahl (siehe [Seeds](#seeds) unten).
+
+## CFG und Guidance
+
+**CFG** legt fest, wie streng das Modell dem Prompt folgt. Höhere Werte folgen ihm wörtlicher, wirken aber härter; niedrigere Werte sind lockerer und natürlicher.
+
+* SD 1.5 und SDXL: etwa 5 bis 8.
+* Neuere Standardmodelle wie SD 3.5, Qwen Image, ERNIE-Image und Krea-2 Raw: etwa 3.5 bis 6.
+* MOSS-Image: standardmäßig 3, bei kurzen Prompts bis etwa 6.
+* Destillierte Modelle: 1. Bei einem CFG von 1 hat der Negative Prompt keine Wirkung, daher blenden mehrere Modellfamilien ihn aus oder ignorieren ihn.
+* FLUX.1 und einige andere Familien zeigen stattdessen **Guidance**, einen ins Modell eingebauten Wert; etwa 3.5 für FLUX.1 dev.
+
+Wirkt ein Bild übersättigt oder „verbrannt“, senken Sie CFG; ignoriert es Teile des Prompts, erhöhen Sie den Wert leicht oder verbessern Sie den Prompt.
+
+## Scheduler
+
+Der Scheduler entscheidet, wie viel Rauschen in jedem Schritt entfernt wird. Welche angeboten werden, hängt vom Modell ab:
+
+* **SD 1.5, SD 2.x und SDXL** bieten die vollständige Liste. **DPM++ 2M Karras** und **Euler** sind gute Allzweck-Optionen; **Euler Ancestral** sowie die anderen *Ancestral*- und *SDE*-Scheduler bringen mehr Abwechslung und verändern das Bild mit zunehmender Schrittzahl weiter; **UniPC** und **DPM++ 3M** erreichen gute Ergebnisse mit weniger Schritten. **LCM** und **TCD** sind nur für LCM- bzw. TCD-destillierte Modelle gedacht.
+* **Flow-Modelle** wie FLUX.1, FLUX.2, Z-Image und ERNIE-Image bieten **Euler**, **Heun (2nd order)**, das pro Schritt langsamer ist, aber mit weniger Schritten auskommen kann, und **LCM** für destillierte Modelle.
+* **Anima** hat eine eigene kurze Liste, beginnend mit **Euler**.
+* Einige Familien, darunter SD 3.5, Qwen Image, Qwen-Image-2.1, CogView4, Krea-2, FLUX.3, Ideogram 4 und MOSS-Image, verwenden einen festen Zeitplan und zeigen das Feld nicht an.
+
+Wenn Sie einen anderen Scheduler gewählt haben, schaltet der Punkt links neben dem Feld zurück auf die eigene Wahl des Modells.
+
+## Seeds
+
+Der Seed legt das Startrauschen fest, daher reproduzieren dasselbe Modell, derselbe Prompt, derselbe Seed und dieselben Einstellungen dasselbe Bild.
+
+* Lassen Sie beim Erkunden **Seed mode** auf **Random**, um jedes Mal ein anderes Bild zu erhalten.
+* Um ein Ergebnis zu verfeinern, stellen Sie den Seed auf **Fixed**, zum Beispiel durch Klicken auf die Miniatur des Bildes unter **Recent seeds**, und ändern Sie dann jeweils nur eine Einstellung, damit Sie genau sehen, was sie bewirkt.
+* Um einen vielversprechenden Entwurf auszuarbeiten, rufen Sie seinen Seed mit **Use Seed** aus dem Menü **Recall Metadata** des Bildes ab und generieren Sie ihn erneut mit mehr Schritten oder in größerer Größe.
+
+## Größe
+
+Jedes Modell hat eine optimale Bildfläche, bei den meisten aktuellen Modellen etwa ein Megapixel und bei SD 1.5 weniger. Die Ergebnisse sind nahe dieser Größe am besten; deutlich größere Bilder können Motive wiederholen oder die Anatomie verzerren. Verwenden Sie im Abschnitt Size **Reset size → Optimal for** *Seitenverhältnis* (zum Beispiel **Optimal for 3:2**) und skalieren Sie für größere Bilder anschließend hoch. Bei 1:1 fehlt dieser Eintrag; verwenden Sie **Native square**, das optimale Quadrat des Modells.
+
+## Denoising-Stärke
+
+Bei Bild-zu-Bild, Inpainting und Outpainting auf dem Canvas legt **Denoising strength** fest, wie stark sich das vorhandene Bild ändern darf. Etwa 30 % bis 50 % erhalten Komposition und Farben und ändern Details; ab 70 % (der Standard ist 75 %) wird das Bild wesentlich überarbeitet, wobei nur seine grobe Anordnung erhalten bleibt.
+
+## Anhang: Sampler-Konvergenz bei SD 1.x (historisch)
+
+:::note[Historische Studie]
+Diese Studie wurde 2022 mit Stable Diffusion 1.4 und der damaligen Kommandozeilenoberfläche erstellt. Ihre Prompts verwenden die Flags dieser Oberfläche: `-s` für Schritte, `-C` für CFG, `-S` für den Seed, `-W` und `-H` für die Größe und `-n` für die Anzahl der Bilder; `K_LMS`, `K_HEUN`, `K_EULER_A` usw. sind die Sampler, die heute LMS, Heun, Euler Ancestral usw. heißen. Die konkreten Zahlen lassen sich nicht auf aktuelle Modelle übertragen, die allgemeine Lehre aber schon: Bilder konvergieren mit zunehmender Schrittzahl, und eine schnelle Vorschau mit wenigen Schritten ist oft ein guter Hinweis auf das Endergebnis.
+:::
+
+<Card title="Zusammenfassung" icon="rocket">
+  - Die Ergebnisse konvergieren mit zunehmender Schrittzahl, außer bei den Ancestral-Samplern (`K_DPM_2_A` und `K_EULER_A`). Oft bei 100 Schritten oder mehr, manchmal aber erst bei 700.
+  - Einen Batch von Kandidatenbildern mit wenigen Schritten (8 bis 30) zu erzeugen, kann Stunden an Rechenzeit sparen.
+  - `K_HEUN` und `K_DPM_2` konvergieren in weniger Schritten, sind aber pro Schritt langsamer.
+  - `K_DPM_2_A` und `K_EULER_A` bringen viel Kreativität und Variabilität ein.
+</Card>
+
+### Sampler-Geschwindigkeit
+
+*(Getestet auf einem M1 Max mit 64 GB bei 512×512, gemittelt über 3 Samples.)*
+
+| Sampler | it/s |
+| :--- | :--- |
+| `DDIM` | 1.89 |
+| `PLMS` | 1.86 |
+| `K_EULER` | 1.86 |
+| `K_LMS` | **1.91** (am schnellsten) |
+| `K_EULER_A` | 1.86 |
+| `K_HEUN` | 0.95 *(langsamer)* |
+| `K_DPM_2` | 0.95 *(langsamer)* |
+| `K_DPM_2_A` | 0.95 *(langsamer)* |
+
+### Sampler-Ergebnisse nach Motiv
+
+Wählen wir zunächst einen Prompt und verwenden ihn mit jedem unserer 8 Sampler, jeweils mit 10, 20, 30, 40, 50 und 100 Schritten.
+
+#### Anime
+> `"an anime girl" -W512 -H512 -C7.5 -S3031912972`
+
+![Anime-Vergleichsraster](https://user-images.githubusercontent.com/50542132/191868725-7f7af991-e254-4c1f-83e7-bed8c9b2d34f.png)
+
+Sofort fällt auf, dass die Ergebnisse dazu neigen zu konvergieren — das heißt, mit steigenden `-s`-Werten (Schritten) sehen die Bilder einander immer ähnlicher, bis ein Punkt kommt, an dem sich das Bild nicht mehr ändert.
+
+Außerdem sieht man, wie `DDIM` und `PLMS` mit zunehmender Schrittzahl schließlich zu den Ergebnissen der K-Sampler konvergieren. Unter den K-Samplern scheinen `K_HEUN` und `K_DPM_2` die wenigsten Schritte bis zur Konvergenz zu benötigen, und selbst bei geringen Schrittzahlen sind sie gute Indikatoren für das Endergebnis. Schließlich scheinen `K_DPM_2_A` und `K_EULER_A` ihr eigenes Ding zu machen und wenig Ähnlichkeit mit den übrigen Samplern zu behalten.
+
+#### Natur
+Diese Ergebnisse wirken interessant, aber gelten sie auch für andere Themen? Probieren wir es aus!
+
+> `"valley landscape wallpaper, d&d art, fantasy, painted, 4k, high detail, sharp focus, washed colors, elaborate excellent painted illustration" -W512 -H512 -C7.5 -S1458228930`
+
+![Natur-Vergleichsraster](https://user-images.githubusercontent.com/50542132/191868763-b151c69e-0a72-4cf1-a151-5a64edd0c93e.png)
+
+Bei Naturmotiven sieht man, dass die anfänglichen Ergebnisse noch aussagekräftiger für das Endergebnis sind — mehr als bei Figuren/Personen. `K_HEUN` und `K_DPM_2` sind wieder die schnellsten Indikatoren, fast von Anfang an. Die Ergebnisse konvergieren auch schneller (z. B. konvergierte `K_HEUN` bei `-s21`).
+
+#### Essen
+> `"a hamburger with a bowl of french fries" -W512 -H512 -C7.5 -S4053222918`
+
+![Essen-Vergleichsraster](https://user-images.githubusercontent.com/50542132/191868898-98801a62-885f-4ea1-aee8-563503522aa9.png)
+
+Wieder brauchen `K_HEUN` und `K_DPM_2` die wenigsten Schritte, um gute Indikatoren für das Endergebnis zu sein. `K_DPM_2_A` und `K_EULER_A` scheinen viel Kreativität/Variabilität einzubringen: Sie können verdorbene Hamburger erzeugen, aber auch Salat hinzufügen. Und sie sind die einzigen Sampler, die tatsächlich eine „Schüssel Pommes“ erzeugt haben!
+
+#### Tiere
+> `"grown tiger, full body" -W512 -H512 -C7.5 -S3721629802`
+
+![Tier-Vergleichsraster](https://user-images.githubusercontent.com/50542132/191868870-9e3b7d82-b909-429f-893a-13f6ec343454.png)
+
+`K_HEUN` und `K_DPM_2` benötigen erneut die wenigsten Schritte, um aussagekräftig für das Endergebnis zu sein (etwa `-s30`), während andere Sampler noch mit mehreren Schwänzen oder verformten Hinterbeinen kämpfen.
+
+Die Konvergenz dauert hier auch länger (zum Vergleich: `K_HEUN` brauchte etwa 150 Schritte bis zur Konvergenz). Das ist normal, denn menschliche/tierische Gesichter und Körper zu erzeugen gehört zu dem, womit das Modell am meisten Mühe hat. Bei diesen Themen erhöht eine höhere Schrittzahl oft die Stimmigkeit der Komposition.
+
+#### Menschen
+> `"Ultra realistic photo, (Miranda Bloom-Kerr), young, stunning model, blue eyes, blond hair, beautiful face, intricate, highly detailed, smooth, art by artgerm and greg rutkowski and alphonse mucha, stained glass" -W512 -H512 -C7.5 -S2131956332`. *(Diesmal gehen wir bis zu 300 Schritte.)*
+
+![Menschen-Vergleichsraster 1](https://user-images.githubusercontent.com/50542132/191871743-6802f199-0ffd-4986-98c5-df2d8db30d18.png)
+
+Betrachtet man die Ergebnisse, dauert es wieder länger, bis alle Sampler konvergieren (`K_HEUN` brauchte etwa 150 Schritte), aber gute aussagekräftige Ergebnisse zeigen sich viel früher (siehe `K_HEUN`). Umgekehrt verändern sich `DDIM` und `PLMS` selbst bei `-s300` noch merklich (siehe die Spitze um ihren Hals).
+
+Wie dieses weitere Experiment zeigt, können manche Sampler beim Generieren von Menschen sogar 700+ Schritte bis zur Konvergenz brauchen.
+
+![Menschen-Vergleichsraster 2](https://user-images.githubusercontent.com/50542132/191992123-7e0759d6-6220-42c4-a961-88c7071c5ee6.png)
+
+Beachten Sie auch, dass der Konvergenzpunkt nicht unbedingt der wünschenswerteste Zustand ist (vielleicht bevorzugen Sie eine frühere, rundere Version des Gesichts), aber er ist wahrscheinlich am stimmigsten in Bezug auf Arme, Hände und Gesichtsmerkmale. Sie können jederzeit verschiedene Bilder mit einem Bildbearbeitungsprogramm zusammenfügen und das Ergebnis durch `img2img` schicken, um die Komposition zu glätten.
+
+---
+
+### Beschleunigung bei Batch-Generierung
+
+Diese Erkenntnis über die Konvergenz ist sehr nützlich, denn sie bedeutet, dass Sie keinen Batch von 100 Bildern (`-n100`) mit `-s100` erzeugen müssen, nur um Ihre 2 oder 3 Lieblingsbilder auszuwählen.
+
+Sie können dieselben 100 Bilder mit `-s10` bis `-s30` mit einem K-Sampler erzeugen (da diese schneller konvergieren), sich einen groben Eindruck vom Endergebnis verschaffen, Ihre 2 oder 3 Favoriten auswählen und dann `-s100` auf genau diese Bilder anwenden, um die Details auszuarbeiten. Diese Technik ist **3- bis 8-mal so schnell**.
+
+:::tip[Beispiel für die Zeitersparnis]
+  Angenommen, 100 Schritte dauern 60 Sekunden:
+
+  - **Methode A:** 60s * 100 Bilder = **6000s** (100 Bilder mit `-s100`, 3 Favoriten von Hand ausgewählt). Gesamtzeit: **1 Stunde und 40 Minuten.**
+  - **Methode B:** 6s * 100 Bilder + 60s * 3 Bilder = **780s** (100 Bilder mit `-s10`, 3 Favoriten von Hand ausgewählt und diese 3 mit `-s100` ausgearbeitet). Gesamtzeit: **13 Minuten.**
+:::
+
+### Drei zentrale Erkenntnisse
+
+Schließlich ist erwähnenswert, dass es bei zunehmender Schrittzahl im Allgemeinen 3 wichtige Momente in der Bildentstehung gibt:
+
+<Steps>
+1. **Die Indikatorphase:**
+   Der früheste Punkt, an dem ein Bild ein guter Indikator für das Endergebnis wird. Das ist nützlich für Batch-Generierung mit wenigen Schritten, um Ausgaben vorab zu sichten, bevor man sich auf mehr Schritte festlegt.
+2. **Die Kohärenzphase:**
+   Der Punkt, an dem ein Bild stimmig wird, auch wenn es sich vom endgültig konvergierten Ergebnis unterscheidet. Das ist nützlich für Batch-Generierung mit wenigen Schritten, bei der die Qualität mit anderen Techniken (wie Inpainting) statt über die reine Schrittzahl verbessert wird.
+3. **Die Konvergenzphase:**
+   Der Punkt, an dem ein Bild vollständig konvergiert und sich nicht mehr ändert.
+</Steps>
+
+:::note[Der Workflow bestimmt die Strategie]
+  Denken Sie daran, dass Ihr Workflow bzw. Ihre Strategie Ihre optimale Schrittzahl bestimmen sollte, selbst bei gleichem Prompt und Seed. Wenn Sie zum Beispiel vollständige Konvergenz anstreben, lassen Sie `K_LMS` vielleicht mit `-s200` laufen. Läuft `K_LMS` dagegen mit `-s20` (in einem Zehntel der Zeit), kann das genauso gut funktionieren, wenn Ihr Workflow das Ergänzen kleiner fehlender Details über `img2img` vorsieht.
+:::
+
+![Sampler-Vergleich mit wenigen Schritten](https://user-images.githubusercontent.com/50542132/192046823-2714cb29-bbf3-4eb1-9213-e27a0963905c.png)

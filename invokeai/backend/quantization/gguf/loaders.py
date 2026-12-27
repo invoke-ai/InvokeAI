@@ -19,6 +19,7 @@ from invokeai.backend.quantization.int8_convrot import (
     marker_layout,
 )
 from invokeai.backend.util.logging import InvokeAILogger
+from invokeai.backend.util.ram import HostMemoryReserver, reserve_host_room
 
 logger = InvokeAILogger.get_logger()
 
@@ -45,25 +46,26 @@ class _HeaderTolerantGGUFReader(gguf.GGUFReader):
         return super()._push_field(field, *args, **kwargs)
 
 
-def _open_gguf_reader(path: Path) -> gguf.GGUFReader:
+def _open_gguf_reader(path: Path) -> tuple[gguf.GGUFReader, str | None]:
     """gguf-py's own reader; for a file that repeats the header as metadata, which it refuses, the tolerant one.
 
     The retry is narrow on purpose: every other file never meets the subclass, so a gguf-py release that
     changes the private method it overrides can break only the files gguf-py itself cannot read.
     """
     try:
-        return gguf.GGUFReader(path)
+        return gguf.GGUFReader(path), None
     except KeyError as e:
         if not (e.args and isinstance(e.args[0], str) and _REPEATED_HEADER_FIELD.match(e.args[0])):
             raise
-    return _HeaderTolerantGGUFReader(path)
+        duplicate_header_error = str(e)
+    return _HeaderTolerantGGUFReader(path), duplicate_header_error
 
 
 class WrappedGGUFReader:
     """Wrapper around GGUFReader that adds a close() method."""
 
     def __init__(self, path: Path):
-        self.reader = _open_gguf_reader(path)
+        self.reader, self.duplicate_header_error = _open_gguf_reader(path)
 
     def __enter__(self):
         return self.reader
@@ -94,10 +96,11 @@ def gguf_tensor_bytes(path: Path) -> dict[str, int]:
     """The stored size of each of a GGUF file's tensors, by name, from its header alone; no tensor data is read.
 
     For a loader that decides from the names which tensors to read, and sizes what it will read. The reader is
-    referenced by this expression only, so the memory map is released as soon as the sizes are read (measured on
-    Windows, where a file still mapped cannot be deleted: it deletes at once with the collector disabled).
+    local to this call, so the memory map is released on return. On Windows, the file can be deleted immediately
+    even with the garbage collector disabled.
     """
-    return {tensor.name: int(tensor.n_bytes) for tensor in _open_gguf_reader(path).tensors}
+    reader, _ = _open_gguf_reader(path)
+    return {tensor.name: int(tensor.n_bytes) for tensor in reader.tensors}
 
 
 ORIG_SHAPE_KEY_PREFIX = "comfy.gguf.orig_shape."
@@ -271,19 +274,24 @@ def gguf_header_state_dict(path: Path, compute_dtype: torch.dtype) -> dict[str, 
     from the metadata. The reader maps the file but touches only the header.
     """
     with WrappedGGUFReader(path) as reader:
-        orig_shapes = _read_comfy_orig_shapes(reader)
-        sd: dict[str, torch.Tensor] = {}
-        for tensor in reader.tensors:
-            shape = _logical_shape(tensor, orig_shapes)
-            stored_dtype = torch.from_numpy(np.empty(0, dtype=tensor.data.dtype)).dtype
-            stored_shape = shape if tensor.tensor_type in TORCH_COMPATIBLE_QTYPES else tensor.data.shape
-            sd[tensor.name] = GGMLTensor(
-                torch.empty(stored_shape, dtype=stored_dtype, device="meta"),
-                ggml_quantization_type=tensor.tensor_type,
-                tensor_shape=shape,
-                compute_dtype=compute_dtype,
-            )
-        return sd
+        return gguf_reader_state_dict(reader, compute_dtype)
+
+
+def gguf_reader_state_dict(reader: gguf.GGUFReader, compute_dtype: torch.dtype) -> dict[str, torch.Tensor]:
+    """Build the header state dict from an already-open reader without retaining any mapped data."""
+    orig_shapes = _read_comfy_orig_shapes(reader)
+    sd: dict[str, torch.Tensor] = {}
+    for tensor in reader.tensors:
+        shape = _logical_shape(tensor, orig_shapes)
+        stored_dtype = torch.from_numpy(np.empty(0, dtype=tensor.data.dtype)).dtype
+        stored_shape = shape if tensor.tensor_type in TORCH_COMPATIBLE_QTYPES else tensor.data.shape
+        sd[tensor.name] = GGMLTensor(
+            torch.empty(stored_shape, dtype=stored_dtype, device="meta"),
+            ggml_quantization_type=tensor.tensor_type,
+            tensor_shape=shape,
+            compute_dtype=compute_dtype,
+        )
+    return sd
 
 
 def gguf_sd_loader(
@@ -311,7 +319,7 @@ def gguf_sd_loader(
       ``nn.Linear`` and the load fails on a dtype error that names neither the file nor the format.
       Identification refuses such files at install already, so this guards records made before it did.
 
-    Model identification does not come here: it reads the header (`gguf_header_state_dict`).
+    Model identification builds meta tensors from the header with `gguf_reader_state_dict`.
     """
     with WrappedGGUFReader(path) as reader:
         sd: dict[str, torch.Tensor] = {}
@@ -393,7 +401,7 @@ def gguf_sd_loader(
 
 # GGUF's unquantized storage types. `gguf_sd_loader` wraps BF16 like a quantized type (torch has no
 # GGML-side view for it), so here it is as packed as Q4_0 -- but dequantizing it changes no byte count.
-_UNQUANTIZED_GGML_TYPES = frozenset(
+UNQUANTIZED_GGML_TYPES = frozenset(
     {gguf.GGMLQuantizationType.F32, gguf.GGMLQuantizationType.F16, gguf.GGMLQuantizationType.BF16}
 )
 
@@ -403,11 +411,21 @@ _UNQUANTIZED_GGML_TYPES = frozenset(
 _UNPACK_CHUNK_ELEMENTS = 1 << 24
 
 
+def ggml_unpack_is_zero_copy(value: GGMLTensor) -> bool:
+    """Whether unpacking ``value`` can alias its packed source storage."""
+    return (
+        value._ggml_quantization_type is gguf.GGMLQuantizationType.BF16 and value.compute_dtype is torch.bfloat16
+    ) or (
+        value._ggml_quantization_type in (gguf.GGMLQuantizationType.F16, gguf.GGMLQuantizationType.F32)
+        and value.compute_dtype is value.quantized_data.dtype
+    )
+
+
 def unpack_ggml_at_load(
     sd: dict[str, torch.Tensor],
     model: torch.nn.Module,
     skip_patterns: tuple[str, ...],
-    reserve: Callable[[int], None],
+    reserve: HostMemoryReserver,
 ) -> int:
     """Replace, in `sd`, the GGUF tensors that must not -- or need not -- stay packed. Returns the count.
 
@@ -419,15 +437,14 @@ def unpack_ggml_at_load(
     modules, see `_model_declared_skip_patterns`). Releases differ in which of these they quantize,
     hence a rule by module rather than by quantization type.
 
-    Need not: an unquantized tensor (F32/F16/BF16) is no larger unpacked, but kept packed it is
-    dequantized on every forward -- for a 53248-wide BF16 projection, a measured 1.87 GB transient
-    per call.
+    Need not: unquantized tensors are no larger unpacked, and unpacking them avoids per-forward GGML dispatch.
+    Matching F32/F16/BF16 compute dtypes produce a view; converting BF16 allocates only the result.
 
-    The reservation is absolute, because `make_room` makes that much room rather than adding to the
-    file-size reservation the framework made before the loader ran: everything that stays packed at
-    its packed size, everything replaced at its unpacked size, and one replacement in flight. BF16 is
-    reinterpreted rather than run through the GGML kernel, which widens through int32 and float32 on
-    the way -- about 8 bytes per element. What is in flight beside a result is the packed original it
+    The absolute cache reservation replaces the initial file-size reservation made before the loader ran. It
+    covers weights that stay packed at their packed size, replacements at their unpacked size, and one
+    replacement in flight. Host admission is incremental because the GGUF reader already copied packed tensors
+    into RAM. BF16 is reinterpreted as a byte view instead of going through the GGML kernel's int32 and float32
+    widening (about 8 bytes per element). What is in flight beside a result is the packed original it
     replaces and, for a quantized tensor, the temporaries of one row slice (see `unpack_ggml_tensor`).
     """
     linear_params = {
@@ -441,7 +458,7 @@ def unpack_ggml_at_load(
         for key, value in sd.items()
         if isinstance(value, GGMLTensor)
         and (
-            value._ggml_quantization_type in _UNQUANTIZED_GGML_TYPES
+            value._ggml_quantization_type in UNQUANTIZED_GGML_TYPES
             or key not in linear_params
             or any(pattern in key for pattern in skip_patterns)
         )
@@ -453,7 +470,42 @@ def unpack_ggml_at_load(
         if key not in unpacked
     )
     in_flight = max((sd[key].quantized_data.nbytes + ggml_unpack_temp_bytes(sd[key]) for key in keys), default=0)
-    reserve(kept + sum(unpacked.values()) + in_flight)
+    reserved_bytes = kept + sum(unpacked.values()) + in_flight
+    # Same-dtype F16/F32 and BF16 unpacking are views of the mapped payload, so they add no host allocation.
+    zero_copy = {key for key in keys if ggml_unpack_is_zero_copy(sd[key])}
+    source_counts: dict[int, int] = {}
+    source_bytes: dict[int, int] = {}
+    source_storage_ids: dict[str, int] = {}
+    for value in sd.values():
+        source = (
+            value.quantized_data
+            if isinstance(value, GGMLTensor)
+            else value
+            if isinstance(value, torch.Tensor)
+            else None
+        )
+        if source is None or source.is_meta:
+            continue
+        storage = source.untyped_storage()
+        storage_id = storage.data_ptr()
+        source_counts[storage_id] = source_counts.get(storage_id, 0) + 1
+        source_bytes[storage_id] = storage.nbytes()
+    for key in keys:
+        source_storage_ids[key] = sd[key].quantized_data.untyped_storage().data_ptr()
+
+    # Outputs replace the copied GGUF sources in order; only the last alias releases a backing storage.
+    host_bytes_needed = 0
+    incremental_host_bytes = 0
+    for key in keys:
+        unpack_bytes = 0 if key in zero_copy else unpacked[key]
+        incremental_host_bytes += unpack_bytes
+        host_bytes_needed = max(host_bytes_needed, incremental_host_bytes + ggml_unpack_temp_bytes(sd[key]))
+        if key not in zero_copy:
+            storage_id = source_storage_ids[key]
+            source_counts[storage_id] -= 1
+            if source_counts[storage_id] == 0:
+                incremental_host_bytes -= source_bytes[storage_id]
+    reserve_host_room(reserve, reserved_bytes, host_bytes_needed)
     # One at a time, so each packed original is released as its replacement lands.
     for key in keys:
         sd[key] = unpack_ggml_tensor(sd[key])
@@ -473,7 +525,7 @@ def ggml_unpack_temp_bytes(value: GGMLTensor) -> int:
     Callers budget the original separately: a state dict can release it as its replacement lands,
     whereas materializing a model parameter can leave its checkpoint alias alive.
     """
-    if value._ggml_quantization_type in _UNQUANTIZED_GGML_TYPES:
+    if value._ggml_quantization_type in UNQUANTIZED_GGML_TYPES:
         return 0
     rows, per_row, step = _row_slices(value)
     return HOST_DEQUANT_PEAK_COPIES * min(step, rows.shape[0]) * per_row * value.compute_dtype.itemsize
@@ -486,11 +538,11 @@ def unpack_ggml_tensor(value: GGMLTensor) -> torch.Tensor:
     never cross a row, so each slice decodes on its own to exactly what the whole would.
     """
     qtype = value._ggml_quantization_type
-    if qtype is gguf.GGMLQuantizationType.BF16:
-        return value.quantized_data.view(torch.bfloat16).reshape(value.tensor_shape).to(value.compute_dtype)
-    if qtype in _UNQUANTIZED_GGML_TYPES:
+    if qtype in UNQUANTIZED_GGML_TYPES:
         return value.get_dequantized_tensor()
     rows, per_row, step = _row_slices(value)
+    if rows.shape[0] <= step:
+        return value.get_dequantized_tensor()
     out = torch.empty(value.tensor_shape.numel(), dtype=value.compute_dtype, device=value.quantized_data.device)
     for start in range(0, rows.shape[0], step):
         chunk = rows[start : start + step]

@@ -1,3 +1,4 @@
+import re
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Optional
@@ -12,6 +13,7 @@ from invokeai.backend.model_manager.configs.main import (
     Main_Checkpoint_QwenImage_Config,
     Main_GGUF_QwenImage_Config,
 )
+from invokeai.backend.model_manager.configs.qwen_image_variant import names_qwen_image_edit_2511
 from invokeai.backend.model_manager.configs.qwen_vl_encoder import (
     QwenVLEncoder_Checkpoint_Config,
     QwenVLEncoder_Diffusers_Config,
@@ -23,6 +25,7 @@ from invokeai.backend.model_manager.load.load_default import (
 )
 from invokeai.backend.model_manager.load.model_loader_registry import ModelLoaderRegistry
 from invokeai.backend.model_manager.load.model_loaders.generic_diffusers import GenericDiffusersLoader
+from invokeai.backend.model_manager.load.model_util import TOKENIZER_RUNTIME_OVERHEAD_BYTES, calc_tokenizer_size_by_fs
 from invokeai.backend.model_manager.qwen_image_controlnet_keys import is_qwen_image_instantx_controlnet
 from invokeai.backend.model_manager.taxonomy import (
     AnyModel,
@@ -39,6 +42,7 @@ from invokeai.backend.quantization.fp8_scaled import (
     load_safetensors_checkpoint,
     parse_quantization_metadata,
     read_safetensors_metadata,
+    safetensors_backend,
     strip_layer_path_prefix,
 )
 from invokeai.backend.quantization.gguf.ggml_tensor import GGMLTensor
@@ -70,8 +74,6 @@ def _remap_qwen_vl_checkpoint_keys(sd: Mapping[str, Any]) -> dict:
     already-converted keys untouched, so the remap is safe (and idempotent) for both
     legacy and new-layout single-file checkpoints.
     """
-    import re
-
     key_mapping = {
         r"^visual": "model.visual",
         r"^model(?!\.(language_model|visual))": "model.language_model",
@@ -94,13 +96,50 @@ def _is_lm_head_name(name: object) -> bool:
     return isinstance(name, str) and name.removeprefix("model.").split(".", 1)[0] == "lm_head"
 
 
-def _build_qwen_image_transformer_config(sd: dict, is_edit: bool) -> dict:
+def _is_qwen_image_edit_2511(sd: Mapping[Any, Any], config: AnyModelConfig) -> bool:
+    """Whether a single file is Qwen-Image-Edit-2511, the one Edit build trained with `zero_cond_t`.
+
+    Comfy-Org's 2511 files carry the empty `__index_timestep_zero__` buffer (ComfyUI keys its "index_timestep_zero"
+    reference method on the same tensor). Many other 2511 exports drop it (lightx2v's fp8 and Lightning files,
+    1038lab's fp8), so an Edit file or record named with a standalone "2511" counts too. The 2508 and 2509 Edit builds,
+    which also take reference patches, were trained without it.
+    """
+    if "__index_timestep_zero__" in sd:
+        return True
+    return names_qwen_image_edit_2511(config)
+
+
+class _QwenVLEncoderTokenizerSizing:
+    """Size the vendored tokenizer used by the single-file Qwen-VL encoder loaders."""
+
+    def get_size_fs(
+        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
+    ) -> int:
+        if submodel_type is SubModelType.Tokenizer:
+            return 0
+        return super().get_size_fs(config, model_path, submodel_type)
+
+    def _get_host_bytes_needed(
+        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
+    ) -> int | None:
+        if submodel_type is not SubModelType.Tokenizer:
+            return None
+        from invokeai.backend.qwen2_5_vl.qwen2_5_vl_assets import (
+            _TOKENIZER_DIR,
+            load_bundled_qwen2_5_vl_tokenizer,
+        )
+
+        if load_bundled_qwen2_5_vl_tokenizer.cache_info().currsize:
+            return 0
+        return calc_tokenizer_size_by_fs(_TOKENIZER_DIR, runtime_overhead_bytes=TOKENIZER_RUNTIME_OVERHEAD_BYTES)
+
+
+def _build_qwen_image_transformer_config(sd: dict, zero_cond_t: bool) -> dict:
     """Auto-detect Qwen Image transformer architecture parameters from the state dict.
 
     Works for both GGUF (GGMLTensor) and plain safetensors (torch.Tensor) state dicts.
-    Mutates nothing.
+    Mutates nothing. `zero_cond_t` switches on the second, timestep-0 modulation of the reference patches.
     """
-    from diffusers import QwenImageTransformer2DModel
 
     def _shape(t):
         return t.tensor_shape if isinstance(t, GGMLTensor) else t.shape
@@ -139,16 +178,21 @@ def _build_qwen_image_transformer_config(sd: dict, is_edit: bool) -> dict:
         "joint_attention_dim": joint_attention_dim,
         "guidance_embeds": False,
         "axes_dims_rope": (16, 56, 56),
+        "zero_cond_t": zero_cond_t,
     }
 
-    # zero_cond_t enables dual modulation for noisy vs reference patches in edit-variant
-    # models. Setting it on txt2img models produces garbage. Requires diffusers 0.37+.
-    import inspect
-
-    if is_edit and "zero_cond_t" in inspect.signature(QwenImageTransformer2DModel.__init__).parameters:
-        model_config["zero_cond_t"] = True
-
     return model_config
+
+
+def _log_edit_without_zero_cond_t(logger, config: AnyModelConfig, model_config: dict) -> None:
+    """Say why an Edit file runs without zero_cond_t: a 2511 file with neither signal would otherwise look like a
+    silent downgrade."""
+    if getattr(config, "variant", None) == QwenImageVariantType.Edit and not model_config["zero_cond_t"]:
+        logger.info(
+            f"Qwen Image: '{config.name}' is an Edit model with neither the __index_timestep_zero__ marker nor "
+            "'2511' in its file or model name, so it runs as Qwen-Image-Edit 2508/2509 (no zero_cond_t). Rename a "
+            "Qwen-Image-Edit-2511 model to include '2511'."
+        )
 
 
 @ModelLoaderRegistry.register(base=BaseModelType.QwenImage, type=ModelType.Main, format=ModelFormat.Diffusers)
@@ -184,28 +228,12 @@ class QwenImageDiffusersModel(GenericDiffusersLoader):
         # We force bfloat16 for Qwen Image Edit models.
         # Use `dtype` (newer) with fallback to `torch_dtype` (older diffusers).
         dtype = self._decision(config, submodel_type).dtype
-        dtype_kwarg = {"dtype": dtype}
         try:
-            result: AnyModel = load_class.from_pretrained(
-                model_path,
-                **dtype_kwarg,
-                variant=variant,
-                local_files_only=True,
-            )
+            result = self._load_pretrained_variant(load_class, model_path, variant, dtype=dtype, local_files_only=True)
         except TypeError:
-            # Older diffusers uses torch_dtype instead of dtype
-            dtype_kwarg = {"torch_dtype": dtype}
-            result = load_class.from_pretrained(
-                model_path,
-                **dtype_kwarg,
-                variant=variant,
-                local_files_only=True,
+            result = self._load_pretrained_variant(
+                load_class, model_path, variant, torch_dtype=dtype, local_files_only=True
             )
-        except OSError as e:
-            if variant and "no file named" in str(e):
-                result = load_class.from_pretrained(model_path, **dtype_kwarg, local_files_only=True)
-            else:
-                raise e
 
         result = self._apply_fp8_layerwise_casting(result, config, submodel_type)
         return result
@@ -244,8 +272,8 @@ class QwenImageGGUFCheckpointModel(ModelLoader):
         sd = gguf_sd_loader(model_path, compute_dtype=compute_dtype)
         sd = CheckpointPrefix.detect(sd).strip(sd)
 
-        is_edit = getattr(config, "variant", None) == QwenImageVariantType.Edit
-        model_config = _build_qwen_image_transformer_config(sd, is_edit=is_edit)
+        model_config = _build_qwen_image_transformer_config(sd, _is_qwen_image_edit_2511(sd, config))
+        _log_edit_without_zero_cond_t(self._logger, config, model_config)
 
         with accelerate.init_empty_weights():
             model = QwenImageTransformer2DModel(**model_config)
@@ -265,6 +293,7 @@ class QwenImageCheckpointModel(ModelLoader):
     `default_settings.fp8_storage` is on (which then also casts the dense remainder to fp8);
     otherwise they are dequantized to bf16 at load time. A file carries int8 or scaled fp8, not both."""
 
+    _safetensors_readers = {SubModelType.Transformer: "auto"}
     _fp8_checkpoint_submodels = frozenset({SubModelType.Transformer})
 
     def _load_model(
@@ -294,6 +323,7 @@ class QwenImageCheckpointModel(ModelLoader):
         if not isinstance(config, Main_Checkpoint_QwenImage_Config):
             raise TypeError(f"Expected Main_Checkpoint_QwenImage_Config, got {type(config).__name__}.")
         model_path = Path(config.path)
+        source_tensors_mapped = safetensors_backend(model_path) == "mmap"
 
         keep_checkpoint_fp8, model_dtype = self._storage_format(config, SubModelType.Transformer)
 
@@ -315,6 +345,7 @@ class QwenImageCheckpointModel(ModelLoader):
         )
         checkpoint = SingleFileCheckpoint.recover(
             sd,
+            reserve=self._ram_cache.memory_manager.admit_construction,
             what="Qwen Image",
             header_layers=header_layers,
             int8_in_header=True,
@@ -332,8 +363,10 @@ class QwenImageCheckpointModel(ModelLoader):
         keep_fp8 = bool(checkpoint.fp8_layers) and keep_checkpoint_fp8
         folded = 0 if keep_fp8 else len(checkpoint.fp8_layers)
 
-        is_edit = getattr(config, "variant", None) == QwenImageVariantType.Edit
-        model_config = _build_qwen_image_transformer_config(checkpoint.state_dict, is_edit=is_edit)
+        model_config = _build_qwen_image_transformer_config(
+            checkpoint.state_dict, _is_qwen_image_edit_2511(checkpoint.state_dict, config)
+        )
+        _log_edit_without_zero_cond_t(self._logger, config, model_config)
 
         with accelerate.init_empty_weights():
             model = QwenImageTransformer2DModel(**model_config)
@@ -351,8 +384,9 @@ class QwenImageCheckpointModel(ModelLoader):
         installed = checkpoint.install(
             model,
             model_dtype,
+            source_tensors_mapped=source_tensors_mapped,
             keep_fp8=keep_fp8,
-            reserve=self._ram_cache.make_room,
+            reserve=self._ram_cache.memory_manager.admit_construction,
             load=load,
             logger=logger,
             skip_patterns=skip_patterns,
@@ -431,7 +465,7 @@ class QwenVLEncoderLoader(ModelLoader):
 
 
 @ModelLoaderRegistry.register(base=BaseModelType.Any, type=ModelType.QwenVLEncoder, format=ModelFormat.Checkpoint)
-class QwenVLEncoderCheckpointLoader(ModelLoader):
+class QwenVLEncoderCheckpointLoader(_QwenVLEncoderTokenizerSizing, ModelLoader):
     """Loads a single-file Qwen2.5-VL encoder checkpoint (e.g. ComfyUI fp8_scaled).
 
     The checkpoint bundles the language model and the visual tower into one safetensors file, so
@@ -439,6 +473,7 @@ class QwenVLEncoderCheckpointLoader(ModelLoader):
     `invokeai.backend.qwen2_5_vl`, so this encoder loads with no network access.
     """
 
+    _safetensors_readers = {SubModelType.TextEncoder: "auto"}
     _fp8_checkpoint_submodels = frozenset({SubModelType.TextEncoder})
     _encoder_fp8_storage = True
 
@@ -470,6 +505,7 @@ class QwenVLEncoderCheckpointLoader(ModelLoader):
         logger = InvokeAILogger.get_logger(self.__class__.__name__)
 
         model_path = Path(config.path)
+        source_tensors_mapped = safetensors_backend(model_path) == "mmap"
 
         device_keeps_fp8, model_dtype = self._storage_format(config, SubModelType.TextEncoder)
 
@@ -485,6 +521,7 @@ class QwenVLEncoderCheckpointLoader(ModelLoader):
         # keys, so every sidecar and header entry follows its weight to the layout transformers expects.
         checkpoint = SingleFileCheckpoint.recover(
             sd,
+            reserve=self._ram_cache.memory_manager.admit_construction,
             what="Qwen2.5-VL encoder",
             header_layers=header_layers,
             int8_in_header=True,
@@ -549,8 +586,9 @@ class QwenVLEncoderCheckpointLoader(ModelLoader):
         installed = checkpoint.install(
             model,
             model_dtype,
+            source_tensors_mapped=source_tensors_mapped,
             keep_fp8=keep_fp8,
-            reserve=self._ram_cache.make_room,
+            reserve=self._ram_cache.memory_manager.admit_construction,
             load=load,
             logger=logger,
             skip_patterns=_model_declared_skip_patterns(model),
@@ -586,7 +624,7 @@ _GGUF_LM_HEAD_KEY = "output.weight"
 
 
 @ModelLoaderRegistry.register(base=BaseModelType.Any, type=ModelType.QwenVLEncoder, format=ModelFormat.GGUFQuantized)
-class QwenVLEncoderGGUFLoader(ModelLoader):
+class QwenVLEncoderGGUFLoader(_QwenVLEncoderTokenizerSizing, ModelLoader):
     """Loads a llama.cpp GGUF of the Qwen2.5-VL-7B language model as a text-only Qwen-Image encoder.
 
     Built as the same `Qwen2_5_VLForConditionalGeneration` the checkpoint loader builds, from the vendored config,
@@ -594,15 +632,6 @@ class QwenVLEncoderGGUFLoader(ModelLoader):
     a separate mmproj file) and the LM head is never read. Linear weights stay packed and dequantize per forward;
     what a module reads outside a matmul, and what the file stores unquantized, is unpacked at load.
     """
-
-    def get_size_fs(
-        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
-    ) -> int:
-        # The tokenizer is vendored, not read from the file; sized at the file, it would evict cached models for room
-        # it never uses.
-        if submodel_type is SubModelType.Tokenizer:
-            return 0
-        return super().get_size_fs(config, model_path, submodel_type)
 
     def _load_model(
         self,
@@ -641,7 +670,9 @@ class QwenVLEncoderGGUFLoader(ModelLoader):
         drop_qwen3vl_visual_tower(model.model)
         model.lm_head = OmittedLMHead()
 
-        unpacked = unpack_ggml_at_load(sd, model, _model_declared_skip_patterns(model), self._ram_cache.make_room)
+        unpacked = unpack_ggml_at_load(
+            sd, model, _model_declared_skip_patterns(model), self._ram_cache.memory_manager.admit_construction
+        )
 
         # Strict: with the vision tower and the LM head gone, every remaining parameter comes from the file, so a
         # missing one means an incomplete file and is named here rather than left on the meta device.

@@ -1,0 +1,385 @@
+---
+title: InvokeAI YouTube वीडियो
+lastUpdated: 2026-04-01
+---
+
+import { LinkCard } from '@astrojs/starlight/components';
+
+## सभी InvokeAI YouTube वीडियो की लगातार अपडेट होने वाली सूची
+
+InvokeAI team ने [InvokeAI YouTube channel](https://www.youtube.com/@invokeai) पर InvokeAI के काम करने के कई तरीकों पर कई विस्तृत और जानकारीपूर्ण वीडियो बनाए हैं। इस पेज पर उन वीडियो के links और वे क्या cover करते हैं, इसके टिप्पणी सहित विवरण रखे जाएँगे। यह एक चुनी हुई सूची है और यथासंभव विषय, detail के स्तर और ज़रूरी पृष्ठभूमि ज्ञान के अनुसार व्यवस्थित है, release date के अनुसार नहीं। हालाँकि इसका मतलब यह हो सकता है कि दिखाई गई कुछ सामग्री या interfaces Invoke के नए versions में बदल गए हों, फिर भी concepts और techniques लागू रहते हैं। अगर आप एक के बाद एक वीडियो की series देखना पसंद करते हैं, तो Invoke team ने चुनी हुई [playlists](https://www.youtube.com/@invokeai/playlists) भी बनाई हैं।
+
+## विषय वीडियो
+
+छोटे वीडियो जो InvokeAI के हिस्सों का परिचय देते हैं।
+
+
+<table width="100%">
+<tr><th colspan="2"><h2>AI इमेज जनरेशन</h2></th></tr>
+<tr>
+  <td width="40%">
+  <strong>The Basics of AI Image Generation (Invoke - Getting Started Series #1) (13:12)</strong>
+  <br />
+  <a href="https://www.youtube.com/watch?v=GCt_tr-TAQw" style="color: inherit; text-decoration: inherit;"><img src="https://img.youtube.com/vi/GCt_tr-TAQw/0.jpg" /></a>
+  </td>
+  <td>
+  Invoke Studio interface का overview, positive और negative prompts, Embeddings, इमेज सेटिंग्स, जनरेशन सेटिंग्स (Model और Concepts), Controlnet, IP Adapter
+  </td>
+</tr>
+
+<tr>
+  <td width="40%">
+  <strong>InvokeAI - Fundamentals - Creating with AI (13:39)</strong>
+  <br />
+  <a href="https://www.youtube.com/watch?v=m8hnpX2XzL0" style="color: inherit; text-decoration: inherit;"><img src="https://img.youtube.com/vi/m8hnpX2XzL0/0.jpg" /></a>
+  </td>
+  <td>
+  Diffusion इमेज modelling कैसे काम करती है, इमेज कैसे जनरेट होती हैं, prompts कैसे structure किए जाते हैं (Subject, Category, Quality Modifiers, Aesthetics & Composition), Image2Image कैसे काम करता है (Denoising Strength), Control Adapters का संक्षिप्त overview (Denoising Timeline, Begin / End Step Percentage)
+  </td>
+</tr>
+
+
+<tr>
+  <td width="40%">
+  <strong>InvokeAI - SDXL Getting Started (6:39)</strong>
+  <br />
+  <a href="https://www.youtube.com/watch?v=c7zAhlC7xKE" style="color: inherit; text-decoration: inherit;"><img src="https://img.youtube.com/vi/c7zAhlC7xKE/0.jpg" /></a>
+  </td>
+  <td>
+  SDXL prompting (Concatenate Prompt with Style बटन), VAE Precision, आदर्श इमेज ratios, Refiner (refiner steps और denoising steps का अनुपात), <a href="https://gist.github.com/keturn/beb33f4f71cf88aaa34ae9e59c5e719f">keturn SDXL Prompt Styles</a>
+  </td>
+</tr>
+
+<tr>
+  <td width="40%">
+  <strong>Using AI Image to Image Transformation (Invoke - Getting Started Series #3) (8:26)</strong>
+  <br />
+  <a href="https://www.youtube.com/watch?v=z4uT-tppfEc" style="color: inherit; text-decoration: inherit;"><img src="https://img.youtube.com/vi/z4uT-tppfEc/0.jpg" /></a>
+  </td>
+  <td>
+  Image2Image में denoising प्रक्रिया की समीक्षा, Denoising Strength, composition और placement को नियंत्रित करने के लिए high contrast इमेज का इस्तेमाल
+  </td>
+</tr>
+
+<tr>
+  <td width="40%">
+  <strong>InvokeAI - AI Image Prompting (25:34)</strong>
+  <br />
+  <a href="https://www.youtube.com/watch?v=WpPVf_XepIg" style="color: inherit; text-decoration: inherit;"><img src="https://img.youtube.com/vi/WpPVf_XepIg/0.jpg" /></a>
+  </td>
+  <td>
+  Controlnet Adapters (SDXLcanny), IP Adapters (ip_adapter_sdxl_vit_h, Weight का प्रभाव, result इमेज को input के रूप में इस्तेमाल करना), Image2Image के साथ Controlnet Adapters और IP Adapters का इस्तेमाल, Unified Canvas और Controlnet Adapters (SDXLsoftedge), style की नकल के लिए Controlnet Adapters
+  </td>
+</tr>
+
+<tr>
+  <td width="40%">
+  <strong>Using Schedulers and CFG Scale - Advanced Generation Settings (Invoke - Getting Started Series #4) (9:35)</strong>
+  <br />
+  <a href="https://www.youtube.com/watch?v=1OeHEJrsTpI" style="color: inherit; text-decoration: inherit;"><img src="https://img.youtube.com/vi/1OeHEJrsTpI/0.jpg" /></a>
+  </td>
+  <td>
+  Advanced जनरेशन सेटिंग्स का इस्तेमाल, sampler/scheduler की संक्षिप्त व्याख्या, Steps और quality/efficiency से उनके संबंध की व्याख्या, CFG Scale सेटिंग की संक्षिप्त व्याख्या
+  </td>
+</tr>
+
+<tr>
+  <td width="40%">
+  <strong>Controlling AI Image Generation with ControlNet & IP Adapter (Invoke - Getting Started Series #2) (13:57)</strong>
+  <br />
+  <a href="https://www.youtube.com/watch?v=7Q5PcxkbEjE" style="color: inherit; text-decoration: inherit;"><img src="https://img.youtube.com/vi/7Q5PcxkbEjE/0.jpg" /></a>
+  </td>
+  <td>
+  SDXLcanny ControlNet की व्याख्या (Weight, Begin/End Step Percentage, Control Mode, Resize Mode, Processor, Low & High Threshold), एक साथ कई ControlNets इस्तेमाल करने की व्याख्या (SDXLDepth & SDXLcanny), IP Adapters की व्याख्या (Weight, ip_adapter_sdxl बनाम ip-adapter-plus_sdxl_vit-h)
+  </td>
+</tr>
+
+<tr>
+  <td width="40%">
+  <strong>InvokeAI - Workflow Fundamentals - Creating with Generative AI (23:29)</strong>
+  <br />
+  <a href="https://www.youtube.com/watch?v=L3isi26qy0Y" style="color: inherit; text-decoration: inherit;"><img src="https://img.youtube.com/vi/L3isi26qy0Y/0.jpg" /></a>
+  </td>
+  <td>
+  Denoising प्रक्रिया की गहरी चर्चा (CLIP: Text Encoder, UNet: Model Weights, VAE: Image Decoder), Denoise Latents node का overview (Positive Conditioning, Negative Conditioning, UNet, Noise, Denoising Start, Denoising End, Latents Object), Latents to Image node का overview, Basic Workflow का overview (Positive Prompt, Negative Prompt, Noise, Denoising, Decoding), Workflow Editor के इस्तेमाल का demonstration (nodes जोड़ना, nodes जोड़ना-मिलाना, nodes और fields का नाम बदलना, nodes को Linear View में जोड़ना, Noise Node, Random Integer Node, nodes को minimize करना, nodes का output देखने के लिए उन्हें चुनना, Image Primitive Node, Image to Latents Node, Progress Image Node, Resize Latents Node, errors और error indicators, distribution के लिए workflow details जोड़ना, Notes Node)
+  </td>
+</tr>
+
+<tr>
+  <td width="40%">
+  <strong>AI Workflows that Accelerate Production & Respect Artists' Process (GDC 2024) (35:56)</strong>
+  <br />
+  <a href="https://www.youtube.com/watch?v=cdpnazNI4Ig" style="color: inherit; text-decoration: inherit;"><img src="https://img.youtube.com/vi/cdpnazNI4Ig/0.jpg" /></a>
+  </td>
+  <td>
+  Game Developers Conference (2024) में recording के समय की AI इमेज जनरेशन पर presentation, AI इमेज जनरेशन के प्रति Invoke का दर्शन और दृष्टिकोण, workflows कैसे काम करते हैं और इमेज जनरेट करते हैं, Unified Canvas का demonstration, दर्शकों के साथ Q&A
+  </td>
+</tr>
+</table>
+
+<br />
+
+<table width="100%">
+<tr><th colspan="2"><h2>Unified Canvas</h2></th></tr>
+<tr>
+<tr>
+  <td width="40%">
+  <strong>Creating and Composing on the Unified Canvas (Invoke - Getting Started Series #6) (21:23)</strong>
+  <br />
+  <a href="https://www.youtube.com/watch?v=6pxr9B3fl_Q" style="color: inherit; text-decoration: inherit;"><img src="https://img.youtube.com/vi/6pxr9B3fl_Q/0.jpg" /></a>
+  </td>
+  <td>
+  Unified Canvas के इस्तेमाल की विस्तृत खोज, hotkeys, सेटिंग्स, इमेज बदलने के लिए Inpainting और prompting, Staging Area, छोटी details ठीक करने के लिए Inpainting, Scale Before Generating, Unified Canvas पर शुरुआत से बनाना (Outpainting, Denoising Strength, Coherence Pass सेटिंग्स), Manual Infills (इमेज को बढ़ाने के लिए Base layer पर paint करना)
+  </td>
+</tr>
+
+  <td width="40%">
+  <strong>InvokeAI - Unified Canvas Basics (28:37)</strong>
+  <br />
+  <a href="https://www.youtube.com/watch?v=s4EqQRxRR7k" style="color: inherit; text-decoration: inherit;"><img src="https://img.youtube.com/vi/s4EqQRxRR7k/0.jpg" /></a>
+  </td>
+  <td>
+  Context, Inpainting (Base और Mask layers), Image Colouring, Outpainting (Strength का महत्व, Seam Correction सेटिंग्स का overview, results सुधारने के तरीके और रणनीतियाँ) पर चर्चा, toolbar items और सेटिंग्स का सर्वेक्षण
+  </td>
+</tr>
+
+<tr>
+  <td width="40%">
+  <strong>InvokeAI - Canvas Fundamentals (38:06)</strong>
+  <br />
+  <a href="https://www.youtube.com/watch?v=kzRL88ffv1o" style="color: inherit; text-decoration: inherit;"><img src="https://img.youtube.com/vi/kzRL88ffv1o/0.jpg" /></a>
+  </td>
+  <td>
+  Bounding Box की व्याख्या (Context से संबंध, कम और ज़्यादा Denoising Strength का इस्तेमाल, ControlNet के साथ इस्तेमाल, जनरेशन methods), Infill techniques दिखाने वाला diagram, Scale Before Processing, Compositing (Mask Adjustments, blur size और प्रकार, coherence pass), Base layer पर drawing, Inpainting और कई iterations का इस्तेमाल करके Unified Canvas पर शुरुआत से एक scene जनरेट करने का धीमा, विस्तृत, step-by-step demonstration, जिसके बाद शुरुआत से एक "yellow mage of the dunes" बनाने का "overdrive" demonstration
+  </td>
+</tr>
+
+<tr>
+  <td width="40%">
+  <strong>InvokeAI - Canvas Drivethrough #1 (50:39)</strong>
+  <br />
+  <a href="https://www.youtube.com/watch?v=QSmQ_19rszU" style="color: inherit; text-decoration: inherit;"><img src="https://img.youtube.com/vi/QSmQ_19rszU/0.jpg" /></a>
+  </td>
+  <td>
+  शुरुआत से एक काल्पनिक Lightning Lizard बनाने का step-by-step walkthrough, Positive Prompting (subject, style, quality, modifications, aesthetics), Negative Prompting (चुनाव की रणनीतियाँ, taco salad), background Inpainting, कई prompts को जोड़ने और संतुलित करने के लिए blend() का इस्तेमाल, कई iterations, पीछे लौटने और prompt adjustments की ज़रूरत का demonstration
+  </td>
+</tr>
+
+<tr>
+  <td width="40%">
+  <strong>InvokeAI - Canvas Drivethrough #2 (23:45)</strong>
+  <br />
+  <a href="https://www.youtube.com/watch?v=GAlaOlihZ20" style="color: inherit; text-decoration: inherit;"><img src="https://img.youtube.com/vi/GAlaOlihZ20/0.jpg" /></a>
+  </td>
+  <td>
+  शुरुआत से एक विस्तृत पहाड़ी landscape scene बनाने का step-by-step walkthrough, शुरुआती जनरेशन से बड़ा scene बनाने के लिए Outpainting, Outpainting के बाद सामंजस्य बनाना, Randomize Seed को चालू करना याद रखने का महत्व, scenes को बढ़ाने के लिए Manual Infilling, Inpainting से scenes में figures जोड़ना, Inpaint की गई figure details ठीक करना, reflections, बादलों के बारे में सावधान रहना,
+  </td>
+</tr>
+
+<tr>
+  <td width="40%">
+  <strong>InvokeAI - Canvas Tips & Tricks #1 (17:58)</strong>
+  <br />
+  <a href="https://www.youtube.com/watch?v=2pcBtNkTZ40" style="color: inherit; text-decoration: inherit;"><img src="https://img.youtube.com/vi/2pcBtNkTZ40/0.jpg" /></a>
+  </td>
+  <td>
+  अलग-अलग techniques दिखाने के लिए कई canvas creations, transparency वाले assets बनाने के लिए सफ़ेद background का इस्तेमाल, छोटी details सुधारना, upscaling और फिर details सुधारना, character turnarounds जनरेट करने के लिए characterturner LoRA का इस्तेमाल, अलग-अलग जनरेशन सेटिंग्स की तुलना के लिए Unified Canvas का इस्तेमाल, खाली canvas पर paint करके इमेज जनरेट करना, epiNoiseoffset LoRA का इस्तेमाल, किसी इमेज को upscale करने के लिए Image2Image का इस्तेमाल
+  </td>
+</tr>
+
+<tr>
+  <td width="40%">
+  <strong>Advanced Canvas Inpainting Techniques with Invoke for Concept Art Pro Diffusion Deep Dive (21:05)</strong>
+  <br />
+  <a href="https://www.youtube.com/watch?v=-xzvIpfGTXg" style="color: inherit; text-decoration: inherit;"><img src="https://img.youtube.com/vi/-xzvIpfGTXg/0.jpg" /></a>
+  </td>
+  <td>
+  Concept art को विस्तृत final asset तक ले जाने का step-by-step walkthrough, SDXLsoftedge ControlNet का इस्तेमाल, मुख्य concepts को जगह पर लाने के लिए बारीक details को खोने देना, बारीक details को फिर से लाना, ip-adapter-plus-face_sdxl_vit-h का इस्तेमाल करके इमेज के अनोखे क्षेत्रों की details को Inpaint करने की techniques, इस्तेमाल न होने पर adapters को बंद करने का महत्व
+  </td>
+</tr>
+
+<tr>
+  <td width="40%">
+  <strong>InvokeAI - Canvas Overdrive #1 (7:22)</strong>
+  <br />
+  <a href="https://www.youtube.com/watch?v=RwVGDGc6-3o" style="color: inherit; text-decoration: inherit;"><img src="https://img.youtube.com/vi/RwVGDGc6-3o/0.jpg" /></a>
+  </td>
+  <td>
+  "आराम से बैठिए, relax कीजिए, और overdrive के लिए तैयार हो जाइए।" - hipsterusername
+  </td>
+</tr>
+
+<tr>
+  <td width="40%">
+  <strong>InvokeAI - Canvas Overdrive #2 (4:43)</strong>
+  <br />
+  <a href="https://www.youtube.com/watch?v=WmOUl8Gab5U" style="color: inherit; text-decoration: inherit;"><img src="https://img.youtube.com/vi/WmOUl8Gab5U/0.jpg" /></a>
+  </td>
+  <td>
+  "आराम से बैठिए, relax कीजिए, और overdrive के लिए तैयार हो जाइए।" - hipsterusername
+  </td>
+</tr>
+
+<tr>
+  <td width="40%">
+  <strong>InvokeAI - Canvas Overdrive #3 (7:01)</strong>
+  <br />
+  <a href="https://www.youtube.com/watch?v=e_rRQeee6-0" style="color: inherit; text-decoration: inherit;"><img src="https://img.youtube.com/vi/e_rRQeee6-0/0.jpg" /></a>
+  </td>
+  <td>
+  "आराम से बैठिए, relax कीजिए, और overdrive के लिए तैयार हो जाइए।" - hipsterusername
+  </td>
+</tr>
+
+<tr>
+  <td width="40%">
+  <strong>InvokeAI - Canvas Overdrive #4 (7:08)</strong>
+  <br />
+  <a href="https://www.youtube.com/watch?v=OFiJ1Bv0FIM" style="color: inherit; text-decoration: inherit;"><img src="https://img.youtube.com/vi/OFiJ1Bv0FIM/0.jpg" /></a>
+  </td>
+  <td>
+  "आराम से बैठिए, relax कीजिए, और overdrive के लिए तैयार हो जाइए।" - hipsterusername
+  </td>
+</tr>
+
+<tr>
+  <td width="40%">
+  <strong>InvokeAI - Canvas Overdrive #5 (7:09)</strong>
+  <br />
+  <a href="https://www.youtube.com/watch?v=afSbZEJj2r8" style="color: inherit; text-decoration: inherit;"><img src="https://img.youtube.com/vi/afSbZEJj2r8/0.jpg" /></a>
+  </td>
+  <td>
+  "आराम से बैठिए, relax कीजिए, और overdrive के लिए तैयार हो जाइए।" - hipsterusername
+  </td>
+</tr>
+
+<tr>
+  <td width="40%">
+  <strong>InvokeAI - Canvas Overdrive #6 - Titans in the Gorge Featuring Canvas Controls, Gradient Denoising (6:42)</strong>
+  <br />
+  <a href="https://www.youtube.com/watch?v=gY7II-fjgiw" style="color: inherit; text-decoration: inherit;"><img src="https://img.youtube.com/vi/gY7II-fjgiw/0.jpg" /></a>
+  </td>
+  <td>
+  "आराम से बैठिए, relax कीजिए, और overdrive के लिए तैयार हो जाइए।" - hipsterusername
+  </td>
+</tr>
+
+</table>
+
+<br />
+
+<table width="100%">
+<tr><th colspan="2"><h2>Models</h2></th></tr>
+<tr>
+  <td width="40%">
+  <strong>InvokeAI - Adding Models (v2.2.5) (4:59)</strong>
+  <br />
+  <a href="https://www.youtube.com/watch?v=4aCsmiwwyEI" style="color: inherit; text-decoration: inherit;"><img src="https://img.youtube.com/vi/4aCsmiwwyEI/0.jpg" /></a>
+  </td>
+  <td>
+  Models Manager के ज़रिए models जोड़ना, model फ़ाइलों से कौन-सी जानकारी encode और अनुमानित की जाती है इसका overview, VAE पर चर्चा
+  </td>
+</tr>
+
+<tr>
+  <td width="40%">
+  <strong>Exploring AI Models and Concept Adapters/LoRAs (Invoke - Getting Started Series #5) (8:52)</strong>
+  <br />
+  <a href="https://www.youtube.com/watch?v=iwBmBQMZ0UA" style="color: inherit; text-decoration: inherit;"><img src="https://img.youtube.com/vi/iwBmBQMZ0UA/0.jpg" /></a>
+  </td>
+  <td>
+  Prompts और models को train किए जाने के तरीके के बीच संबंध पर चर्चा, animagine model का इस्तेमाल, pixel-art model का इस्तेमाल, यह तुलना कि अलग model के साथ वही जनरेशन सेटिंग्स बहुत अलग results कैसे देती हैं, model और concept adapter (LoRA) के बीच अंतर
+  </td>
+</tr>
+</table>
+
+<br />
+
+
+## Studio Sessions
+
+लंबे वीडियो जो गहराई से बताते हैं कि InvokeAI को गहरे स्तर पर कैसे इस्तेमाल करें।
+
+***Creating Consistent Character Concepts with IP Adapter and Img2Img (1:05:35)***
+<br />[![img](https://img.youtube.com/vi/8p92pqHU9Ag/0.jpg)](https://www.youtube.com/watch?v=8p92pqHU9Ag)
+
+
+***Creating 2D to 3D Environment Art Renders with AI feat. Blender and Depth Anything (56:22)***
+<br />[![img](https://img.youtube.com/vi/Bh-dBXlmh4Q/0.jpg)](https://www.youtube.com/watch?v=Bh-dBXlmh4Q)
+
+
+***Generate Character and Environment Textures for 3D Renders using Stable Diffusion (58:20)***
+<br />[![img](https://img.youtube.com/vi/4F9w4akbnI8/0.jpg)](https://www.youtube.com/watch?v=4F9w4akbnI8)
+
+
+***Inpainting, Outpainting, and Image Refinement in the Unified Canvas (55:24)***
+<br />[![img](https://img.youtube.com/vi/32hyxQQfkW0/0.jpg)](https://www.youtube.com/watch?v=32hyxQQfkW0)
+
+
+***Workflow to Improve Your Vehicle Concept Art using Shapes and Generative AI (59:07)***
+<br />[![img](https://img.youtube.com/vi/NNTUGQhzJE4/0.jpg)](https://www.youtube.com/watch?v=NNTUGQhzJE4)
+
+
+***Mastering Inpainting: Turn Sketches into Detailed Characters with AI (56:24)***
+<br />[![img](https://img.youtube.com/vi/_w5RYKUsN74/0.jpg)](https://www.youtube.com/watch?v=_w5RYKUsN74)
+
+
+***Mastering Text Prompts and Embeddings in Your Image Creation Workflow (59:04)***
+<br />[![img](https://img.youtube.com/vi/ZDYM8ftVGlM/0.jpg)](https://www.youtube.com/watch?v=ZDYM8ftVGlM)
+
+
+***Create UI/UX Components for Games in Minutes with AI (57:13)***
+<br />[![img](https://img.youtube.com/vi/Vp2dEr7KV9o/0.jpg)](https://www.youtube.com/watch?v=Vp2dEr7KV9o)
+
+
+***How to Create Digital Wallpaper Art for Your Game with Advanced Inpainting and SDXL Models (55:19)***
+<br />[![img](https://img.youtube.com/vi/VP44x66gYcg/0.jpg)](https://www.youtube.com/watch?v=VP44x66gYcg)
+
+
+***How to Train, Test, and Use a LoRA Model for Character Art Consistency (1:01:59)***
+<br />[![img](https://img.youtube.com/vi/ej7ruT7aF04/0.jpg)](https://www.youtube.com/watch?v=ej7ruT7aF04)
+
+<br />
+
+## रिलीज़
+
+छोटे वीडियो जो InvokeAI के नए versions को उनके release होने पर दिखाते हैं (सबसे नए से सबसे पुराने तक)।
+
+***Invoke - 4.0 Open Source Release - New Model Manager Interface, Gradient Denoising & More... (6:42)***
+<br />[![img](https://img.youtube.com/vi/rpWgSMIPwN4/0.jpg)](https://www.youtube.com/watch?v=rpWgSMIPwN4)
+
+
+***Invoke - 3.7 Release - New Workflow Interface, Seamless Textures, and DW Pose (4:35)***
+<br />[![img](https://img.youtube.com/vi/kmJ9VFQNNhU/0.jpg)](https://www.youtube.com/watch?v=kmJ9VFQNNhU)
+
+
+***Invoke - 3.6 Release - New User Interface Updates, and more (18:48)***
+<br />[![img](https://img.youtube.com/vi/XeS4PAJyczw/0.jpg)](https://www.youtube.com/watch?v=XeS4PAJyczw)
+
+
+***InvokeAI 3.4 Release - LCM LoRAs, Multi-Image IP Adapter, SD1.5 High Res, and more (15:33)***
+<br />[![img](https://img.youtube.com/vi/QUXiRfHYRFg/0.jpg)](https://www.youtube.com/watch?v=QUXiRfHYRFg)
+
+
+***InvokeAI 3.3 Release - T2I Adapters, Multiple IP Adapters and more... (9:42)***
+<br />[![img](https://img.youtube.com/vi/EzpCkXB8DL8/0.jpg)](https://www.youtube.com/watch?v=EzpCkXB8DL8)
+
+
+***InvokeAI 3.2 Release - Queue Manager, Image Prompts, and more... (14:09)***
+<br />[![img](https://img.youtube.com/vi/hFBJwYTCvHg/0.jpg)](https://www.youtube.com/watch?v=hFBJwYTCvHg)
+
+
+***InvokeAI 3.1 Release - Workflows, SDXL Unified Canvas, and more... (13:52)***
+<br />[![img](https://img.youtube.com/vi/ECbZs5hcD-s/0.jpg)](https://www.youtube.com/watch?v=ECbZs5hcD-s)
+
+
+***InvokeAI 3.0 Release (12:36)***
+<br />[![img](https://img.youtube.com/vi/A7uipq4lhrk/0.jpg)](https://www.youtube.com/watch?v=A7uipq4lhrk)
+
+
+***InvokeAI 2.2 Release (16:26)***
+<br />[![img](https://img.youtube.com/vi/hIYBfDtKaus/0.jpg)](https://www.youtube.com/watch?v=hIYBfDtKaus)
+
+
+***InvokeAI 2.1 Release (14:59)***
+<br />[![img](https://img.youtube.com/vi/iRTGti44dp4/0.jpg)](https://www.youtube.com/watch?v=iRTGti44dp4)

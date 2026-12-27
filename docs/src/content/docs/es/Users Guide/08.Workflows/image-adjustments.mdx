@@ -1,0 +1,30 @@
+---
+title: Nodos de detalle y contraste de imagen
+description: Usa Clarity, Texture y Contrast Dehaze en workflows, con sus controles y los límites de formato de imagen.
+sidebar:
+  order: 6
+---
+
+Clarity, Texture y Contrast Dehaze son nodos de imagen para hacer ajustes de detalle local o de contraste general en un workflow. Añade uno desde el selector de nodos y conecta una imagen; cada nodo produce una imagen procesada.
+
+## Elige un nodo
+
+| Nodo | Qué ajusta | Controles |
+| --- | --- | --- |
+| **Clarity** | Detalle de los tonos medios a una escala más amplia. Los valores positivos realzan el detalle local; los negativos lo suavizan. | **Amount:** −200 a 200, predeterminado 0. **Size:** 4 a 1000, predeterminado 40. |
+| **Texture** | Detalle a escala fina. Los valores positivos realzan la textura; los negativos la reducen. | **Amount:** −200 a 200, predeterminado 0. **Size:** 1 a 100, predeterminado 8. |
+| **Contrast Dehaze (approximation)** | Separación general de luminancia e intensidad del color. Los valores positivos aumentan ambas; los negativos reducen ambas. | **Amount:** −200 a 200, predeterminado 0. |
+
+En Clarity y Texture, **Size** es una escala en píxeles de la imagen de entrada. Controla el tamaño de las estructuras de detalle afectadas, no las dimensiones de salida. Los valores más grandes afectan a estructuras más amplias; los más pequeños se centran en el detalle más fino. La cantidad es un control de intensidad con signo, no un porcentaje que garantice un cambio visual concreto. Los resultados dependen de la imagen.
+
+## Formatos de imagen y alfa
+
+Estos nodos aceptan imágenes de 8 bits en RGB, RGBA, escala de grises (`L`) y escala de grises con alfa (`LA`). Conservan las dimensiones y el modo de la entrada. Cuando una imagen tiene alfa, el canal alfa se conserva. Los píxeles totalmente transparentes mantienen sus valores de color ocultos originales; durante el procesamiento se usan los colores visibles cercanos para que los colores ocultos no introduzcan bordes de filtrado.
+
+Un valor de **Amount** de `0` devuelve una copia sin cambios de la entrada. Esto es útil cuando conectas un nodo en un workflow antes de ajustarlo.
+
+## Límites de Contrast Dehaze
+
+Contrast Dehaze es un ajuste estético de contraste y croma. No estima la neblina atmosférica, no recupera la profundidad de la escena ni el detalle perdido, ni modela las causas físicas de la neblina. No es Dark Channel Prior (DCP) y no pretende igualar a las herramientas propietarias de eliminación de neblina. Los ajustes intensos pueden recortar detalle tonal o de color, así que compara la salida con la entrada y usa una cantidad menor si es necesario.
+
+La implementación es propia y se basa en ecuaciones de procesamiento de imagen documentadas y operaciones estándar. No se ha realizado ninguna búsqueda de patentes ni una evaluación cualificada de libertad de patentes; consulta el [registro de procedencia de la implementación y licencias](/development/guides/image-manipulation-provenance/) para más detalles.

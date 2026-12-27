@@ -1,0 +1,144 @@
+---
+title: Intermediates
+description: जनरेशन के बाद बची अस्थायी इमेज और वीडियो को हटाकर, प्रति project और प्रति account, disk space वापस पाएँ।
+lastUpdated: 2026-10-26
+sidebar:
+  order: 7
+---
+
+import { Steps } from '@astrojs/starlight/components';
+import Callout from '@components/annotated/Callout.astro';
+import IntermediatesSettingsSketch from '@components/annotated/IntermediatesSettingsSketch.astro';
+
+जनरेशन अस्थायी इमेज और वीडियो पीछे छोड़ता है: canvas composites, filter previews, staging candidates और दूसरी फ़ाइलें जो कभी gallery तक नहीं पहुँचीं। ये **intermediates** disk space घेरते हैं। **Settings › Intermediates** दिखाता है कि हर project कितनी जगह वापस पा सकता है और सिर्फ़ वही हटाता है जिसकी अब किसी को ज़रूरत नहीं।
+
+इसे Settings से खोलें, या यहाँ से:
+
+- किसी project का actions मेनू: **Delete intermediates…** उस project के लिए filter किया हुआ सेक्शन खोलता है। बाकी देखने के लिए project tag हटाएँ (**Show all projects**);
+- Settings में **Data & workspace**: **Manage intermediates…**;
+- Users पेज (administrators): किसी account की row पर brush बटन उस account के लिए सेक्शन खोलता है।
+
+## Intermediates सेक्शन
+
+<IntermediatesSettingsSketch label="Settings के Intermediates सेक्शन का sketch: Refresh बटन वाला header, search field और account filter, Delete बटन वाला select-all bar, और Used और Unused counts के साथ हर project के लिए एक row। क्रमांकित callouts नीचे बताए गए controls को चिह्नित करते हैं।">
+  <Callout x={91.25} y={15.25} labelSide="left" label="Refresh">Counts को फिर से लोड करता है, और ऐसा deletion पकड़ लेता है जो चल रहा है लेकिन दिख नहीं रहा, उदाहरण के लिए किसी दूसरे टैब में शुरू किया गया।</Callout>
+  <Callout x={68.75} y={20} labelSide="left" label="खोज">Rows को project के नाम से filter करता है। Administrators account के नाम और emails भी खोज सकते हैं।</Callout>
+  <Callout x={82.8} y={19} labelSide="top" label="Account filter">सिर्फ़ administrators के लिए। सेक्शन आपके अपने account से शुरू होता है; हर account की सूची देखने के लिए filter हटाएँ (**Show everyone**), और **My account** आपके account पर वापस ले जाता है।</Callout>
+  <Callout x={39.4} y={33.25} labelSide="right" label="Select all">उन सभी rows को चुनता है जो search, account और project filters से मेल खाती हैं, दूसरे पेजों की rows सहित; किसी row को छोड़ने के लिए उसका tick हटाएँ। इसके बगल का text अनुमान बताता है कि delete से कितनी जगह वापस मिलेगी।</Callout>
+  <Callout x={96.56} y={33.25} labelSide="top" label="Delete">चुनी गई rows के लिए पुष्टि खोलता है। जब तक कोई deletion चल रहा है, यह इंतज़ार करता है।</Callout>
+  <Callout x={60} y={44} labelSide="right" label="Project की row">हर project के लिए एक row, उसके cover, नाम और वापस पाने योग्य size के साथ; जब हर account दिखाया जाता है, तो owner पहले आता है। जिन फ़ाइलों का size अभी मापा जा रहा है, वे अलग गिनी जाती हैं, कभी खाली नहीं मानी जातीं।</Callout>
+  <Callout x={77.5} y={42.5} labelSide="left" label="Used">वे intermediates जिन्हें सामान्य delete रखता है: किसी सहेजे गए document द्वारा referenced, queued या running काम द्वारा इस्तेमाल किए जा रहे, किसी खुले editor द्वारा रोके गए, या हाल ही में बनाए गए।</Callout>
+  <Callout x={87.2} y={42.5} labelSide="bottom" label="Unused">वे intermediates जिनकी अब किसी को ज़रूरत नहीं: जिन्हें सामान्य delete हटाता है।</Callout>
+  <Callout x={60.3} y={82.5} labelSide="right" label="Unassigned">बिना ज्ञात project वाले intermediates, जिन पर **No project** लिखा होता है। हटाए गए projects के बचे हुए हिस्से यहाँ दिखते हैं।</Callout>
+</IntermediatesSettingsSketch>
+
+Rows वापस पाने योग्य size के अनुसार क्रम में होती हैं, हर पेज पर 50। Sizes background में मापे जाते हैं, उदाहरण के लिए upgrade के बाद; जब तक यह चलता है, **Delete** के बगल में एक spinner दिखता है और माप पूरा होने के साथ आँकड़े बढ़ते जाते हैं।
+
+## सफ़ाई करें
+
+<Steps>
+
+1. **Settings › Intermediates** खोलें।
+
+2. जिन projects की सफ़ाई करनी है उन्हें tick करें, या **Select all** चुनें।
+
+3. **Delete** दबाएँ। पुष्टि server पर एक नई जाँच चलाती है और दिखाती है कि वह कितनी इमेज और वीडियो हटाएगी, उससे लगभग कितनी जगह खाली होगी, और कितने इस्तेमाल में आ रहे items वह रखेगी और क्यों।
+
+4. पुष्टि में **Delete** दबाएँ। Deletion server पर चलता है, इसलिए आप सेक्शन छोड़ सकते हैं; इसकी प्रगति सूची के ऊपर दिखती है और जब आप वापस आते हैं या reload करते हैं, तो फिर से दिखने लगती है।
+
+5. नतीजा पढ़ें: **Deleted**, **Kept** (वे items जिनकी जाँच के बाद ज़रूरत पड़ गई), **Failed** और **Reclaimed**। जिन फ़ाइलों के records हट चुके हैं लेकिन जिनके bytes अभी हटाए नहीं जा सके, वे **Awaiting removal from disk** के रूप में दिखती हैं; वे अगली बार server शुरू होने पर हटाई जाती हैं और वापस पाई गई जगह में नहीं गिनी जातीं।
+
+6. अगर deletion जल्दी रुक गया या कुछ items failed हुए, तो **Delete again** दबाएँ। यह उसी selection और mode के लिए एक नई जाँच के साथ पुष्टि खोलता है, इसलिए ठीक वही पकड़ता है जो बचा है।
+
+</Steps>
+
+## सामान्य delete हमेशा क्या रखता है
+
+| रखा जाता है | क्यों |
+| --- | --- |
+| वह media जिसे किसी pending, waiting या running job ने बनाया है या इस्तेमाल करता है | इसमें वे cached इमेज और वीडियो भी शामिल हैं जिन्हें कोई job किसी पिछले job से फिर से इस्तेमाल करता है, और अभी चल रहे workflow के पूरे हो चुके steps के नतीजे, जब तक पूरा workflow खत्म न हो जाए। |
+| पिछले 30 मिनट में बनाई गई कोई भी चीज़ | जिस अपलोड को browser reference या enqueue करने वाला है, वह पहले गायब नहीं होना चाहिए। Cached media उसे फिर से इस्तेमाल करने वाले job के खत्म होने के बाद 30 मिनट तक सुरक्षित रहता है। |
+| वह media जिसे कोई खुला editor अभी भी इस्तेमाल करता है | किसी खुले टैब में unsaved edits और undo history। टैब खुला रहने तक उन्हें रोके रखता है; [Limits and edge cases](#limits-and-edge-cases) देखें। |
+| सहेजे गए दस्तावेज़ में संदर्भित मीडिया | Projects और उनके workspaces, library workflows (canvas staging candidates, cropped reference इमेज), legacy editor का सहेजा गया canvas और reference इमेज, और वे recovered projects जिन्हें project boards आने पर मरम्मत के लिए अलग रखा गया था। इन्हें सिर्फ़ force delete हटाता है। |
+| कोई भी चीज़ जो अब intermediate नहीं है | इस बीच उसे gallery में सहेज लिया गया। |
+
+पुष्टि इनका सारांश देती है, उदाहरण के लिए "12 in-use items will be kept. 9 items referenced by saved documents and 3 items created recently."
+
+:::danger[Force delete सहेजे गए documents को तोड़ देता है]
+पुष्टि में, **Also delete items that saved documents still reference (advanced)** delete को force delete में बदल देता है। यह उन intermediates को भी हटाता है जिनका संदर्भ सहेजे गए projects, workflows, legacy editor state और recovered projects में अब भी है। उन दस्तावेज़ों में इमेज गायब दिखेंगी और हो सकता है कि undo उन्हें वापस न ला सके। इसे undo नहीं किया जा सकता।
+
+- पुष्टि उन documents की सूची दिखाती है जिनके references खो जाएँगे (पहले 200, और बाकी की गिनती)। पुष्टि करने के लिए, acknowledgement को tick करें और `DELETE` टाइप करें।
+- यह फिर भी queued, running, browser द्वारा रोके गए और हाल के काम को रखता है।
+- किसी सामान्य user का force delete उस मीडिया को सुरक्षित रखता है जिसका संदर्भ दूसरे account के दस्तावेज़ में है, जैसे किसी साझा workflow में।
+:::
+
+## अनुमतियाँ
+
+| Action | Regular user | Administrator |
+| --- | --- | --- |
+| किसी project के intermediates हटाना | अपने projects | कोई भी project |
+| किसी account के intermediates हटाना | अपना account | कोई भी account |
+| सबके intermediates हटाना | नहीं | हाँ |
+| Referenced intermediates को force डिलीट करना | आपकी अपनी फ़ाइलें जिनका संदर्भ सिर्फ़ आपके अपने दस्तावेज़ों में है | कोई भी अधिकृत scope |
+
+## सीमाएँ और विशेष स्थितियाँ
+
+<details>
+<summary>सीमाएँ</summary>
+
+| सीमा | Value |
+| --- | --- |
+| हाल ही में बनाए गए items, हमेशा रखे जाते हैं | 30 मिनट |
+| पुष्टि की जाँच कितनी देर मान्य रहती है | 10 मिनट; उसके बाद, फिर से जाँचें |
+| एक साथ खुली पुष्टियाँ, प्रति account | 4; एक और खोलने पर सबसे पुरानी expire हो जाती है |
+| एक delete में rows | 1,000 तक tick की गई rows, या **Select all** जिसमें 1,000 तक rows छोड़ी गई हों |
+| Rows जिनसे **Select all** मेल खा सकता है | 10,000; search को सीमित करें |
+| Documents जिन्हें एक force delete तोड़ सकता है | 10,000; selection को सीमित करें |
+| खुला editor अपनी hold refresh करता है | हर 5 मिनट, और जब उसका टैब कोई refresh छूटने के बाद फिर से सामने आता है |
+| टैब crash होने के बाद hold | अपने आखिरी refresh के 15 मिनट बाद expire होती है |
+| मीडिया को डिलीट होने से बचाने वाले खुले editor टैब, प्रति account | 8। इससे ज़्यादा होने पर, जिस टैब के पिछले refresh को सबसे ज़्यादा समय हो चुका है, उसमें इस्तेमाल हो रहा मीडिया अगले refresh तक डिलीट होने से सुरक्षित नहीं रहता। |
+| एक editor कितना मीडिया सुरक्षित रख सकता है | 50,000 इमेज और 50,000 वीडियो |
+| चल रहे deletions | प्रति account 1, server पर 8 |
+| पूरे हुए deletions जिन्हें server याद रखता है | हर account के आखिरी 5, server रीस्टार्ट होने तक |
+
+</details>
+
+<details>
+<summary>जाँच क्या तय करती है, और हर batch क्या दोबारा जाँचता है</summary>
+
+पुष्टि की जाँच वह क्षण तय करती है जिस पर "recent" का फ़ैसला होता है: उसके बाद बनाई गई फ़ाइलें कभी शामिल नहीं होतीं। फिर हर batch deletion के क्षण पर अपने items को दोबारा जाँचता है, इसलिए जो intermediate इस बीच gallery में सहेजा गया, referenced हुआ, या किसी job ने उठा लिया, वह रखा जाता है। जो items जाँच के बाद unused हो गए, वे भी हटाए जाते हैं, इसलिए हटाए गए items की संख्या अनुमान से ज़्यादा हो सकती है।
+
+Force delete की पुष्टि सिर्फ़ सूची में दिए दस्तावेज़ों पर लागू होती है। जाँच के बाद सहेजे गए दस्तावेज़ का मीडिया सुरक्षित रहता है। अगर डिलीट करते समय सूची में दिए किसी दस्तावेज़ में और फ़ाइलों के संदर्भ जुड़ते हैं, तो वे संदर्भ भी टूट सकते हैं।
+
+</details>
+
+<details>
+<summary>खुले editors और सिर्फ़ browser में मौजूद drafts</summary>
+
+खुला editor उन मीडिया फ़ाइलों को डिलीट होने से बचाता है जिनका इस्तेमाल सहेजे नहीं गए बदलावों या undo history में होता है। मौजूदा projects और undo history से किसी फ़ाइल के संदर्भ हटने पर उसकी सुरक्षा खत्म हो जाती है। टैब बंद करने या sign out करने पर उस टैब की पूरी सुरक्षा खत्म हो जाती है। इसलिए जो unsaved draft सिर्फ़ किसी बंद टैब में है, वह सुरक्षित नहीं है: पुराने intermediates हटाने से पहले उसे फिर से खोलें।
+
+</details>
+
+<details>
+<summary>Deletion कब रुकता है</summary>
+
+- चल रहा deletion अगले batch पर रुक जाता है अगर server बंद होता है, अगर [इमेज storage maintenance](/users-guide/gallery/image-storage-maintenance/) शुरू होता है, या अगर पुष्टि करने वाला account deactivate हो जाता है। वह maintenance सक्रिय रहने के दौरान सफ़ाई अस्वीकार की जाती है।
+- जो administrator दूसरे accounts के intermediates के deletion के दौरान administrator अधिकार खो देता है, उसका deletion अगले batch पर रुक जाता है। अपने खुद के force delete के दौरान, वे दूसरे accounts के documents तोड़ना बंद कर देते हैं।
+- चल रहे deletions server की memory में रहते हैं। Restart के बाद सेक्शन बताता है कि server अब उस deletion को नहीं जानता, या reload के बाद उसे अब नहीं दिखाता। सूची refresh करें और अगर कुछ बचा है तो फिर से डिलीट करें।
+- एक account एक समय में एक deletion चलाता है, और server आठ। अगर सीमा पूरी हो जाए, तो दूसरे की पुष्टि करने से पहले किसी deletion के खत्म होने का इंतज़ार करें।
+
+</details>
+
+<details>
+<summary>Legacy endpoint</summary>
+
+पुराना `DELETE /api/v1/images/intermediates` route administrators के लिए उपलब्ध रहता है। यह हर account पर सामान्य delete वाले नियम ही लागू करता है, इसलिए referenced, active और हाल की इमेज रखता है, और हटाई गई इमेज की संख्या लौटाता है। यह वीडियो को नहीं छूता। `GET /api/v1/images/intermediates` उन इमेज को गिनता है जिन्हें वह route हटाएगा, इसलिए legacy बटन चलने के बाद शून्य पर आ जाता है; regular user के लिए यह सिर्फ़ उसकी अपनी इमेज गिनता है।
+
+</details>
+
+<details>
+<summary>ज्ञात सीमाएँ</summary>
+
+- Server द्वारा उनके project को स्वीकार करने से पहले किए गए Canvas अपलोड बिना project के सहेजे जाते हैं और कभी उससे दोबारा नहीं जोड़े जाते। सहेजे गए references और editor holds फिर भी उन्हें सुरक्षित रखते हैं, लेकिन वे **Unassigned** के तहत दिखते हैं।
+
+</details>

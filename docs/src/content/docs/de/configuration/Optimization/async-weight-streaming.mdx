@@ -1,0 +1,108 @@
+---
+title: Asynchrones Weight-Streaming
+description: Kopieren Sie die Schichten eines teilweise geladenen Modells vom RAM auf die GPU, während die vorherigen Schichten rechnen – bei identischen Bildern.
+lastUpdated: 2026-11-14
+sidebar:
+  order: 8
+---
+
+import BenchmarkChart from '@components/memory/BenchmarkChart.astro';
+import BenchmarkRow from '@components/memory/BenchmarkRow.astro';
+
+Wenn ein Modell nicht in den VRAM passt, hält der [Low-VRAM-Modus](/configuration/optimization/low-vram-mode/) einen Teil seiner Schichten
+im RAM und kopiert jede davon auf die GPU, sobald ein Schritt sie benötigt. Standardmäßig blockiert jede dieser Kopien: Die GPU
+beendet ihre anstehende Arbeit, die Schicht wird kopiert, dann wird die Berechnung fortgesetzt. Die GPU wartet auf jede Kopie, und die
+Kopie wartet auf die GPU.
+
+`async_weight_streaming` ist eine globale Einstellung, die beides überlappen lässt. Die Schichten im RAM werden seitengesperrt (page-locked), sodass die GPU
+sie direkt lesen kann, und jede Kopie läuft in einem separaten Stream, während die GPU noch die vorangehenden Schichten berechnet.
+Ein Schritt dauert dann ungefähr so lange wie bei einem vollständig geladenen Modell.
+
+Die Einstellung ändert nur etwas, während ein Modell **teilweise geladen** ist. Die Log-Zeile für das Laden eines Modells zeigt, wie viel davon im
+VRAM liegt, zum Beispiel `VRAM: 12000.00MB (50.0%)`; bei 100 % wird pro Schritt nichts kopiert, und die Einstellung hat keine Wirkung.
+
+Die Bilder sind **bitidentisch** zum Standardweg: Dieselben Gewichte erreichen dieselben Berechnungen, nur früher.
+
+Gemessen von Anfang bis Ende mit auf 8 GB begrenztem VRAM-Cache (`max_cache_vram_gb: 8`), sodass der Transformer nur teilweise geladen wird,
+und einem RAM-Cache, der groß genug ist, um Text-Encoder und Transformer zwischen den Bildern zu halten (`max_cache_ram_gb: 40`, siehe
+[unten](#requirements)): 1024², 8 Schritte, der Median aufgewärmter Läufe aus abwechselnden Paaren, pixelidentische Bilder. Der
+Gewinn hängt davon ab, wie viel des Modells gestreamt wird, von der PCIe-Anbindung der GPU und davon, wie schnell das System aus gewöhnlichem
+RAM kopiert; ein Modell, das vollständig im VRAM liegt, zeigt keine Veränderung. Die VRAM-Spitze des Prozesses mit der Einstellung lag in diesen Läufen
+höchstens 50 MB von der Spitze ohne sie entfernt.
+
+<BenchmarkChart title="Zeit pro Bild auf einer RTX 4090 (PCIe 4.0 x16, Windows), BF16, Transformer teilweise im VRAM" setting="async_weight_streaming">
+  <BenchmarkRow label="ERNIE-Image Turbo, etwa 18 % im VRAM" before={20.3} after={8.7} />
+  <BenchmarkRow label="Z-Image Turbo, etwa 24 % im VRAM" before={15.1} after={6.7} />
+</BenchmarkChart>
+
+<BenchmarkChart title="Zeit pro Bild auf einer RTX PRO 6000 Blackwell (Linux), BF16, Transformer teilweise im VRAM" setting="async_weight_streaming">
+  <BenchmarkRow label="ERNIE-Image Turbo, etwa 31 % im VRAM" before={6.05} after={3.71} />
+  <BenchmarkRow label="Z-Image Turbo, etwa 40 % im VRAM" before={4.56} after={3.09} />
+</BenchmarkChart>
+
+<BenchmarkChart title="Zeit pro Bild auf einer RX 9060 XT (PCIe 4.0 x4, Windows, ROCm 10), Transformer teilweise im VRAM" setting="async_weight_streaming">
+  <BenchmarkRow label="Krea-2 Turbo, skaliertes FP8, etwa 38 % im VRAM" before={61.9} after={33.7} />
+</BenchmarkChart>
+
+## Voraussetzungen
+
+- **Eine NVIDIA-GPU oder eine AMD-GPU mit ROCm.** Auf Apple Silicon und der CPU werden Modelle vollständig geladen, es gibt also nichts zu
+  streamen. Intel-GPUs behalten die blockierende Kopie, und das Log weist einmalig darauf hin: `async_weight_streaming is enabled, but not used
+  on <device>: it needs an NVIDIA or AMD (ROCm) GPU.`
+- **`keep_ram_copy_of_weights: true`**, der Standard. Ohne die RAM-Kopie sind die Schichten im RAM nach jedem Entladen neue Allokationen
+  und nicht seitengesperrt, daher behalten sie die blockierende Kopie. Das Log weist einmalig darauf hin.
+- **`enable_partial_loading: true`**, der Standard.
+- **Platz im RAM-Cache für die Modelle einer Generierung.** Das erste Sperren der Schichten eines Modells kostet Zeit
+  (siehe [Speicher](#memory)); danach bleiben sie gesperrt, solange das Modell im RAM-Cache liegt. Wenn der RAM-Cache nicht
+  beispielsweise Text-Encoder und Transformer gleichzeitig halten kann, lädt Invoke sie für jedes Bild neu, und jedes Bild bezahlt
+  erneut für das erste Sperren. Unter Linux mit einem 8-GB-RAM-Cache benötigte ERNIE-Image Turbo mit der Einstellung 9,4 Sekunden pro Bild
+  statt 8,5 ohne sie. Das Start-Log zeigt die Größe (`Calculated model RAM cache size`); ohne
+  `max_cache_ram_gb` entspricht sie höchstens Ihrem VRAM bzw. `max_cache_vram_gb`, wenn dieser Wert gesetzt ist. Erhöhen Sie
+  [`max_cache_ram_gb`](/configuration/optimization/memory-options/), damit die Modelle, die Sie zusammen verwenden, hineinpassen. Wenn ein Modell
+  mit gesperrten Schichten den RAM-Cache verlässt, weist das Log einmalig darauf hin.
+
+Schichten, deren Gewichte ein spezielles Tensorformat verwenden, etwa GGUF und SDNQ, behalten die blockierende Kopie, daher beschleunigt die Einstellung
+diese Modelle nicht; sie hält VRAM nur für deren wenige einfache Schichten frei. Schichten in voller Präzision, FP8 und int8
+werden gestreamt.
+
+## Aktivieren
+
+Setzen Sie die Option in Ihrer [`invokeai.yaml`](/configuration/invokeai-yaml/) und starten Sie InvokeAI neu:
+
+```yaml
+async_weight_streaming: true
+```
+
+Die erste Schicht, die gestreamt wird, protokolliert einmal pro GPU:
+
+```
+async_weight_streaming: weights in RAM stream to cuda:0 asynchronously.
+```
+
+## Speicher
+
+- **VRAM.** Kopien, die die GPU noch nicht erreicht hat, belegen bis zu etwa 384MB VRAM. Invoke hält so viel frei für ein
+  Modell, das es mit dieser Einstellung teilweise lädt (weniger bei einem Modell mit weniger zu streamenden Schichten), sodass etwas weniger vom
+  Modell im VRAM bleibt. Ein Modell, das in den VRAM passt, wird wie bisher vollständig geladen. Wenn das Modell freigegeben wird, gibt Invoke
+  diesen Speicher an den Treiber zurück; auf einem System mit mehreren GPUs wartet dies, während eine andere GPU mitten in einer Generierung ist,
+  sodass der Speicher dort etwas länger reserviert bleibt.
+  Nodes, die ein zweites Modell innerhalb eines VRAM-Limits halten (die Experten von Wan 2.2, der zweite Zweig von Ideogram 4), rechnen diesen
+  Speicher in das Limit ein: Was sie in den RAM verschieben, wird von da an gestreamt, sodass die residenten Gewichte entsprechend unter
+  dem Limit bleiben, auch wenn das Modell von vornherein teilweise geladen wurde. Nichts wird freigehalten, wenn das Limit für gesperrten RAM (siehe
+  unten) nichts zum Streamen übrig lässt: Ein solches Modell behält dann bis zu seinem nächsten Laden die blockierende Kopie.
+- **RAM.** Das Seitensperren erstellt keine zweite Kopie: Die vorhandene RAM-Kopie der Schichten wird an Ort und Stelle gesperrt. Es ändert jedoch,
+  was dieser Speicher ist. Gewichte, die noch aus ihrer Datei gemappt sind (siehe Laden unten), sind Page Cache, den das
+  System zurückfordern kann; nach dem Sperren hat der Treiber eine private Kopie der Seiten angelegt. Diese Kopie bleibt privat, nachdem
+  die Schicht entsperrt wurde (sie kann dann ausgelagert werden, ist aber kein zurückforderbarer Page Cache mehr), bis ihr Modell
+  den RAM-Cache verlässt. Eine Schicht bleibt gesperrt,
+  solange ihr Modell im RAM-Cache liegt, auch während ein späteres Laden sie im VRAM hält, und zwischen Generierungen, sodass Modelle,
+  die sich im VRAM abwechseln, ihre Schichten nur einmal sperren. Gesperrter Speicher kann nicht in die Auslagerungsdatei oder den Swap verschoben werden, daher werden
+  höchstens 40 % Ihres physischen RAM gesperrt. Wenn ein Modell mehr benötigt, entsperrt Invoke Schichten, die gerade kein laufendes
+  Modell streamt, die am längsten unbenutzten zuerst, und nur so viele wie nötig; die Schichten, die dann immer noch nicht hineinpassen,
+  behalten die blockierende Kopie. Ein aus dem RAM-Cache entferntes Modell wird entsperrt.
+- **Laden.** Die meisten Modelle werden verzögert (lazy) aus ihren Dateien gelesen. Das erste Sperren einer Schicht liest sie, und der Treiber
+  legt beim Sperren eine private Kopie der Dateiseiten an: etwa 0,3 Sekunden pro GiB unter Linux und 0,5 Sekunden pro
+  GiB unter Windows, wenn die Datei bereits im Datei-Cache des Systems liegt, bis zu etwa 2,5 Sekunden pro GiB, wenn sie
+  von einer NVMe-SSD gelesen wird. Nur das Lesen ist ein Aufwand, den der erste Schritt ohnehin hätte. Andere Modelle werden währenddessen weiter geladen.
+  Das erneute Sperren einer Schicht, nachdem ein anderes Modell sie zurückgefordert hat, ist viel günstiger: Für Speicher, der bereits im RAM liegt,
+  wurden etwa 0,03 Sekunden pro GiB gemessen.
