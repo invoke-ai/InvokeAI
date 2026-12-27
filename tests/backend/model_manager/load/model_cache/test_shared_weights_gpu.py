@@ -139,7 +139,7 @@ def test_concurrent_load_unload_from_shared_state_dict(wrapper_cls):
                 out = cached.model(xd)
                 assert torch.allclose(out.cpu(), reference, atol=1e-5)
                 cached.full_unload_from_vram()
-        except Exception as e:  # noqa: BLE001 - surface to main thread
+        except Exception as e:
             errors.append(e)
             try:
                 barrier.abort()

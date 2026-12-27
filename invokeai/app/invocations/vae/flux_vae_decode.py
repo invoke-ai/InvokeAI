@@ -143,7 +143,7 @@ class FluxVaeDecodeInvocation(BaseInvocation, WithMetadata, WithBoard):
                     img = decode()
 
         img = img.clamp(-1, 1)
-        img = rearrange(img[0], "c h w -> h w c")  # noqa: F821
+        img = rearrange(img[0], "c h w -> h w c")
         img_pil = Image.fromarray((127.5 * (img + 1.0)).byte().cpu().numpy())
         return img_pil
 

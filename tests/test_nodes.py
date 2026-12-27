@@ -260,7 +260,6 @@ class TestEventService(EventServiceBase):
 
     def dispatch(self, event: EventBase) -> None:
         self.events.append(event)
-        pass
 
     def emit_invocation_progress(
         self,

@@ -1571,7 +1571,6 @@ class DefaultSessionProcessor(SessionProcessorBase):
             error_traceback = traceback.format_exc()
             self._invoker.services.logger.error(f"Fatal Error in session processor {error_type}: {error_message}")
             self._invoker.services.logger.error(error_traceback)
-            pass
         finally:
             worker.queue_item = None
             if worker.device is not None:

@@ -172,7 +172,6 @@ class IAIOnnxRuntimeModel(RawModel):
         import gc
 
         gc.collect()
-        return
 
     def __call__(self, **kwargs):
         if self.session is None:

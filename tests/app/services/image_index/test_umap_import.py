@@ -16,7 +16,7 @@ if is_windows_arm64():
     # else a missing numba is exactly the broken resolution this module exists to catch.
     pytest.skip("umap-learn/numba are not installed on Windows ARM64", allow_module_level=True)
 
-import numba  # noqa: E402
+import numba
 
 
 def test_numba_jit_is_active() -> None:

@@ -887,7 +887,6 @@ class TestRepresentativeThumbnailFrame:
         def slow_failure(path, frame_index=0, timeout=0.0, raise_on_timeout=False):
             calls.append(frame_index)
             clock[0] += 25.0
-            return None
 
         monkeypatch.setattr(video_thumbnails, "time", SimpleNamespace(monotonic=lambda: clock[0]))
         monkeypatch.setattr(video_thumbnails, "extract_video_frame", slow_failure)

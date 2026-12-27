@@ -746,7 +746,6 @@ async def update_model_image(
         except ValueError as e:
             logger.error(str(e))
             raise HTTPException(status_code=409, detail=str(e))
-    return
 
 
 @model_manager_router.delete(

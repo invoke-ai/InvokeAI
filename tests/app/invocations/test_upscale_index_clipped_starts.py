@@ -496,7 +496,6 @@ def flux2_entry(denoising_start: float) -> tuple[float, list[str]]:
 
     def capture(_context, blended):
         captured["latents"] = blended
-        return None
 
     def recording(name, scheduler_class):
         def make(**kwargs):

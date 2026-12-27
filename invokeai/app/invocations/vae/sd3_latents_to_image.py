@@ -74,7 +74,7 @@ class SD3LatentsToImageInvocation(BaseInvocation, WithMetadata, WithBoard):
                 img = vae.decode(latents, return_dict=False)[0]
 
             img = img.clamp(-1, 1)
-            img = rearrange(img[0], "c h w -> h w c")  # noqa: F821
+            img = rearrange(img[0], "c h w -> h w c")
             img_pil = Image.fromarray((127.5 * (img + 1.0)).byte().cpu().numpy())
 
         MemoryManager.reclaim_unused_memory(collect_cycles=False)

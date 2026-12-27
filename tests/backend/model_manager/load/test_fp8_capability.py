@@ -18,7 +18,7 @@ from pathlib import Path
 
 import pytest
 
-import invokeai.backend.model_manager.load  # noqa: F401  (registers every loader)
+import invokeai.backend.model_manager.load  # registers every loader
 from invokeai.backend.model_manager.configs.base import Config_Base
 from invokeai.backend.model_manager.configs.factory import AnyModelConfig  # noqa: F401  (builds every config class)
 from invokeai.backend.model_manager.load import fp8_capability

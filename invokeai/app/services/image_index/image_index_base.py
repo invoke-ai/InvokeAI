@@ -36,7 +36,6 @@ class ImageIndexServiceBase(ABC):
     @abstractmethod
     def model_id(self) -> str | None:
         """Content hash of the active embedding model, or None if the indexer is not running."""
-        pass
 
     @property
     def replacing_model(self) -> bool:
@@ -68,7 +67,6 @@ class ImageIndexServiceBase(ABC):
     @abstractmethod
     def get_status(self) -> ImageIndexStatus | None:
         """Get index progress counts, or None if the indexer is not running."""
-        pass
 
     @abstractmethod
     def embed_text(self, text: str) -> np.ndarray:
@@ -83,7 +81,6 @@ class ImageIndexServiceBase(ABC):
                 vision-only CLIP installs, e.g. for IP-Adapter, ship only the
                 image tower).
         """
-        pass
 
     @abstractmethod
     def embed_image(self, image: Image.Image) -> np.ndarray:
@@ -96,7 +93,6 @@ class ImageIndexServiceBase(ABC):
         Raises:
             RuntimeError: The indexer is not running.
         """
-        pass
 
     @abstractmethod
     def get_accessible_embeddings(self, user_id: str | None) -> tuple[list[IndexedItem], np.ndarray]:
@@ -106,7 +102,6 @@ class ImageIndexServiceBase(ABC):
         self-invalidates on any set change). Rows align with items. Pass
         user_id=None for the admin scope. Call off the event loop.
         """
-        pass
 
     @abstractmethod
     def get_vocab_embeddings(self) -> tuple[list[str], np.ndarray]:
@@ -119,7 +114,6 @@ class ImageIndexServiceBase(ABC):
         Raises:
             TextSearchUnavailableError: No usable text encoder is installed.
         """
-        pass
 
     @abstractmethod
     def invalidate_vocab(self) -> None:
@@ -134,7 +128,6 @@ class ImageIndexServiceBase(ABC):
         Safe to call when the indexer is not running: the vocabulary lives in
         the database and the next start builds from current state anyway.
         """
-        pass
 
     @abstractmethod
     def get_vocab_build_state(self) -> tuple[VocabBuildState, Optional[str]]:
@@ -142,7 +135,6 @@ class ImageIndexServiceBase(ABC):
 
         Never blocks and never triggers a build; safe on request threads.
         """
-        pass
 
     @abstractmethod
     def search_similar(
@@ -163,7 +155,6 @@ class ImageIndexServiceBase(ABC):
         Call off the event loop — the accessible embedding matrix may be
         read from the database on a cache miss.
         """
-        pass
 
     @abstractmethod
     def request_projection(
@@ -203,4 +194,3 @@ class ImageIndexServiceBase(ABC):
             True if the request was accepted (or already pending); False if
             the indexer is not running.
         """
-        pass

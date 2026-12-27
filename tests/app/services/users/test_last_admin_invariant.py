@@ -168,7 +168,7 @@ def _race(target, args_a, args_b) -> list[BaseException | None]:
         barrier.wait()
         try:
             target(*args)
-        except BaseException as e:  # noqa: BLE001 - recorded and asserted on below
+        except BaseException as e:
             results[index] = e
 
     threads = [
@@ -249,7 +249,7 @@ def _while_another_transaction_holds_the_lock(
     def run_change() -> None:
         try:
             change()
-        except BaseException as e:  # noqa: BLE001 - asserted on by the caller
+        except BaseException as e:
             errors.append(e)
 
     holder = threading.Thread(target=hold)
@@ -385,7 +385,7 @@ def test_first_admin_setup_waits_for_an_admin_being_added(
     def setup() -> None:
         try:
             users.create_admin(UserCreateRequest(email="setup@test.com", password=PASSWORD), False)
-        except BaseException as e:  # noqa: BLE001 - asserted on below
+        except BaseException as e:
             errors.append(e)
 
     try:

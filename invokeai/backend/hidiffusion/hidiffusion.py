@@ -1919,7 +1919,6 @@ def hook_diffusion_model(model: torch.nn.Module):
 
     def hook(module, args):
         module.info["size"] = (args[0].shape[2], args[0].shape[3])
-        return None
 
     model.info["hooks"].append(model.register_forward_pre_hook(hook))
 

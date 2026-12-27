@@ -4,8 +4,9 @@ Import this package to use the registry; importing it fills the registry as a si
 *inside* the package import `architectures.registry` directly instead — see `defs/__init__.py`.
 """
 
-from invokeai.backend.architectures import defs as defs  # noqa: F401  (imported for side effects)
-from invokeai.backend.architectures import facets as facets  # noqa: F401  (imported for side effects)
+# These two imports fill the registry.
+from invokeai.backend.architectures import defs as defs
+from invokeai.backend.architectures import facets as facets
 from invokeai.backend.architectures.capabilities import (
     ArchitectureCapabilities,
     ArchitectureFeatures,

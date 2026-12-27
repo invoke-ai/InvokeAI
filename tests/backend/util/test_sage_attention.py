@@ -555,7 +555,7 @@ class TestScopeIsPerThread:
                     both_inside.wait(timeout=30)
                     F.scaled_dot_product_attention(q, k, k)
                     both_inside.wait(timeout=30)
-            except BaseException as e:  # noqa: BLE001 - re-raised in the main thread
+            except BaseException as e:
                 errors.append(e)
 
         def unscoped() -> None:
@@ -563,7 +563,7 @@ class TestScopeIsPerThread:
                 both_inside.wait(timeout=30)
                 F.scaled_dot_product_attention(q, k, k)
                 both_inside.wait(timeout=30)
-            except BaseException as e:  # noqa: BLE001
+            except BaseException as e:
                 errors.append(e)
 
         threads = [threading.Thread(target=scoped), threading.Thread(target=unscoped)]

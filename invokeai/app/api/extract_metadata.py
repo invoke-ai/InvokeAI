@@ -86,7 +86,6 @@ def extract_metadata(
                 stringified_metadata = metadata_raw
         except Exception as e:
             logger.debug(f"Failed to parse metadata for uploaded media, {e}")
-            pass
 
     # We expect the workflow, if embedded, to be a JSON-stringified WorkflowWithoutID. We will store it as a string.
     workflow_raw = invokeai_workflow_override if invokeai_workflow_override is not None else embedded.get(WORKFLOW_KEY)
@@ -102,7 +101,6 @@ def extract_metadata(
             stringified_workflow = workflow_raw
         except Exception:
             logger.debug("Failed to parse workflow for uploaded media")
-            pass
 
     # We expect the graph, if embedded, to be a JSON-stringified Graph. We will store it as a string.
     graph_raw = invokeai_graph_override if invokeai_graph_override is not None else embedded.get(GRAPH_KEY)

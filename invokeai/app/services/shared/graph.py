@@ -1,4 +1,4 @@
-import copy  # noqa: F401
+import copy
 import json
 import weakref  # noqa: F401
 from functools import lru_cache, wraps  # noqa: F401
@@ -31,7 +31,7 @@ from pydantic import (
     model_validator,  # noqa: F401
 )
 from pydantic.fields import Field
-from pydantic.json_schema import JsonSchemaValue, SkipJsonSchema  # noqa: F401
+from pydantic.json_schema import JsonSchemaValue, SkipJsonSchema
 from pydantic_core import PydanticSerializationError, core_schema  # noqa: F401
 
 from invokeai.app.invocations.baseinvocation import (
@@ -111,17 +111,17 @@ from invokeai.app.services.shared.graph_iterate_planner import (
 from invokeai.app.services.shared.graph_loop_topology import LoopTopology
 from invokeai.app.services.shared.graph_materializer import _ExecutionMaterializer
 from invokeai.app.services.shared.graph_models import (
-    Edge,  # noqa: F401
+    Edge,
     EdgeConnection,  # noqa: F401
-    ExecutionFrame,  # noqa: F401
+    ExecutionFrame,
     ExecutionRef,  # noqa: F401
-    ExecutionReference,  # noqa: F401
-    ExecutionToken,  # noqa: F401
-    PreparedExecState,  # noqa: F401
+    ExecutionReference,
+    ExecutionToken,
+    PreparedExecState,
     PreparedExecutionRef,  # noqa: F401
-    WorkflowCallExecution,  # noqa: F401
-    WorkflowCallFrame,  # noqa: F401
-    WorkflowCallParentRef,  # noqa: F401
+    WorkflowCallExecution,
+    WorkflowCallFrame,
+    WorkflowCallParentRef,
     WorkflowCallStatus,  # noqa: F401
 )
 from invokeai.app.services.shared.graph_nested_iterate_planner import (
@@ -141,21 +141,21 @@ from invokeai.app.services.shared.graph_validation import (
     COLLECTION_FIELD,
     ITEM_FIELD,
     AnyInvocation,  # noqa: F401
-    AnyInvocationOutput,  # noqa: F401
-    CollectInvocation,  # noqa: F401
+    AnyInvocationOutput,
+    CollectInvocation,
     CollectInvocationOutput,  # noqa: F401
     CyclicalGraphError,  # noqa: F401
     DuplicateNodeIdError,  # noqa: F401
     Graph,
-    InvalidEdgeError,  # noqa: F401
-    IterateInvocation,  # noqa: F401
-    IterateInvocationOutput,  # noqa: F401
-    NodeAlreadyExecutedError,  # noqa: F401
+    InvalidEdgeError,
+    IterateInvocation,
+    IterateInvocationOutput,
+    NodeAlreadyExecutedError,
     NodeAlreadyInGraphError,  # noqa: F401
     NodeFieldNotFoundError,  # noqa: F401
     NodeIdMismatchError,  # noqa: F401
-    NodeInputError,  # noqa: F401
-    NodeNotFoundError,  # noqa: F401
+    NodeInputError,
+    NodeNotFoundError,
     NoneType,  # noqa: F401
     T,  # noqa: F401
     UnknownGraphValidationError,  # noqa: F401
@@ -169,7 +169,7 @@ from invokeai.app.services.shared.graph_validation import (
     copydeep,
     extract_collection_item_types,  # noqa: F401
     get_input_field_type,  # noqa: F401
-    get_output_field_scope,  # noqa: F401
+    get_output_field_scope,
     get_output_field_type,  # noqa: F401
     is_any,  # noqa: F401
     is_list_or_contains_list,  # noqa: F401

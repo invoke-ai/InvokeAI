@@ -951,15 +951,15 @@ class ModelInstallService(ModelInstallServiceBase):
             )
 
     @property
-    def app_config(self) -> InvokeAIAppConfig:  # noqa D102
+    def app_config(self) -> InvokeAIAppConfig:
         return self._app_config
 
     @property
-    def record_store(self) -> ModelRecordServiceBase:  # noqa D102
+    def record_store(self) -> ModelRecordServiceBase:
         return self._record_store
 
     @property
-    def event_bus(self) -> Optional["EventServiceBase"]:  # noqa D102
+    def event_bus(self) -> Optional["EventServiceBase"]:
         return self._event_bus
 
     # make the invoker optional here because we don't need it and it
@@ -1105,7 +1105,7 @@ class ModelInstallService(ModelInstallServiceBase):
         self,
         model_path: Union[Path, str],
         config: Optional[ModelRecordChanges] = None,
-    ) -> str:  # noqa D102
+    ) -> str:
         model_path = Path(model_path)
         config = config or ModelRecordChanges()
         if not config.source:
@@ -1364,7 +1364,7 @@ class ModelInstallService(ModelInstallServiceBase):
             source_obj.access_token = access_token
         return self.import_model(source_obj, config)
 
-    def import_model(self, source: ModelSource, config: Optional[ModelRecordChanges] = None) -> ModelInstallJob:  # noqa D102
+    def import_model(self, source: ModelSource, config: Optional[ModelRecordChanges] = None) -> ModelInstallJob:
         self._wait_for_restore_complete()
 
         source_key = str(source)
@@ -1413,13 +1413,13 @@ class ModelInstallService(ModelInstallServiceBase):
             self._install_condition.notify_all()
         return install_job
 
-    def list_jobs(self) -> List[ModelInstallJob]:  # noqa D102
+    def list_jobs(self) -> List[ModelInstallJob]:
         return self._install_jobs
 
-    def get_job_by_source(self, source: ModelSource) -> List[ModelInstallJob]:  # noqa D102
+    def get_job_by_source(self, source: ModelSource) -> List[ModelInstallJob]:
         return [x for x in self._install_jobs if x.source == source]
 
-    def get_job_by_id(self, id: int) -> ModelInstallJob:  # noqa D102
+    def get_job_by_id(self, id: int) -> ModelInstallJob:
         jobs = [x for x in self._install_jobs if x.id == id]
         if not jobs:
             raise ValueError(f"No job with id {id} known")
@@ -1443,7 +1443,7 @@ class ModelInstallService(ModelInstallServiceBase):
                 self._install_completed_event.clear()
         return job
 
-    def resume_and_wait_for_job(self, job: ModelInstallJob, timeout: float = 0) -> ModelInstallJob:  # noqa D102
+    def resume_and_wait_for_job(self, job: ModelInstallJob, timeout: float = 0) -> ModelInstallJob:
         deadline = time.time() + timeout if timeout > 0 else None
         while True:
             retry_after_wait = False
@@ -1470,7 +1470,7 @@ class ModelInstallService(ModelInstallServiceBase):
             if not (retry_after_wait and job.paused):
                 return job
 
-    def wait_for_installs(self, timeout: int = 0) -> List[ModelInstallJob]:  # noqa D102
+    def wait_for_installs(self, timeout: int = 0) -> List[ModelInstallJob]:
         """Wait for active download and install work; recoverably paused jobs are returned without being completed."""
         start = time.time()
         restore_timeout = timeout if timeout > 0 else None
@@ -1735,10 +1735,10 @@ class ModelInstallService(ModelInstallServiceBase):
         # Unset the path - we are done with it either way
         self._app_config.legacy_models_yaml_path = None
 
-    def unregister(self, key: str) -> None:  # noqa D102
+    def unregister(self, key: str) -> None:
         self.record_store.del_model(key)
 
-    def delete(self, key: str) -> None:  # noqa D102
+    def delete(self, key: str) -> None:
         """Unregister the model. Delete its files only if they are within our models directory."""
         model = self.record_store.get_model(key)
         model_path = self.app_config.models_path / model.path
@@ -1750,7 +1750,7 @@ class ModelInstallService(ModelInstallServiceBase):
             # Else we only unregister it, leaving the file in place
             self.unregister(key)
 
-    def unconditionally_delete(self, key: str) -> None:  # noqa D102
+    def unconditionally_delete(self, key: str) -> None:
         model = self.record_store.get_model(key)
         model_path = self.app_config.models_path / model.path
         # Models are stored in a directory named by their key. To delete the model on disk, we delete the entire

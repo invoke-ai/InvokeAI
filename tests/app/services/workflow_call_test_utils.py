@@ -1193,7 +1193,6 @@ class _WaitingSession:
 
     def next(self):
         self._next_calls += 1
-        return None
 
     def is_complete(self) -> bool:
         return False

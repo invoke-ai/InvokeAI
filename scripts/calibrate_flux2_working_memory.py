@@ -115,7 +115,7 @@ def measure_dispatch(dtype: torch.dtype) -> list[dict]:
             try:
                 choice = int(torch.ops.aten._fused_sdp_choice(q, q, q, mask, 0.0, False))
                 name = SDP_BACKEND_NAMES.get(choice, str(choice))
-            except Exception as e:  # noqa: BLE001 - the failure itself is the datum
+            except Exception as e:  # the failure itself is the datum
                 name = f"raised ({type(e).__name__})"
             rows.append({"head_dim": head_dim, "mask": has_mask, "choice": name})
     return rows

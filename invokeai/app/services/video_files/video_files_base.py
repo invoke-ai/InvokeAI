@@ -11,7 +11,6 @@ class VideoFileStorageBase(ABC):
     @abstractmethod
     def get_path(self, video_name: str, thumbnail: bool = False, video_subfolder: str = "") -> Path:
         """Gets the internal path to a video or its thumbnail."""
-        pass
 
     @abstractmethod
     def save(
@@ -40,59 +39,47 @@ class VideoFileStorageBase(ABC):
         file the server still owns — copying an existing video — must pass ``move_source=False``,
         or the copy will take the original's bytes with it.
         """
-        pass
 
     @abstractmethod
     def get_file_size_bytes(self, video_name: str, video_subfolder: str = "") -> Optional[int]:
         """Bytes the video, its thumbnail and sidecar occupy; None when the video file is missing."""
-        pass
 
     @abstractmethod
     def delete(self, video_name: str, video_subfolder: str = "") -> None:
         """Deletes a video file and its thumbnail (if one exists)."""
-        pass
 
     @abstractmethod
     def stage_delete(self, video_name: str, video_subfolder: str = "") -> object:
         """Moves a video's files out of service and returns a rollback token."""
-        pass
 
     @abstractmethod
     def validate_delete_paths(self, video_name: str, video_subfolder: str = "") -> None:
         """Raises if any file path for the video is invalid."""
-        pass
 
     @abstractmethod
     def begin_delete(self, videos: Sequence[tuple[str, str]]) -> object:
         """Durably records a purge intent before video records are removed."""
-        pass
 
     @abstractmethod
     def abandon_delete(self, token: object) -> None:
         """Discards a pending journal after record deletion fails."""
-        pass
 
     @abstractmethod
     def commit_delete(self, token: object, video_names: Optional[Collection[str]] = None) -> None:
         """Permanently removes files represented by a delete token."""
-        pass
 
     @abstractmethod
     def rollback_delete(self, token: object) -> None:
         """Restores files represented by a staged-delete token."""
-        pass
 
     @abstractmethod
     def get_workflow(self, video_name: str, video_subfolder: str = "") -> Optional[str]:
         """Gets the workflow JSON embedded in (or stored beside) a video, if any."""
-        pass
 
     @abstractmethod
     def get_graph(self, video_name: str, video_subfolder: str = "") -> Optional[str]:
         """Gets the graph JSON embedded in (or stored beside) a video, if any."""
-        pass
 
     @abstractmethod
     def validate_path(self, path: str) -> bool:
         """Validates the path given for a video or thumbnail."""
-        pass

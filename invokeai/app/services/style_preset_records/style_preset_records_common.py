@@ -82,13 +82,9 @@ StylePresetImportListTypeAdapter = TypeAdapter(StylePresetImportList)
 class UnsupportedFileTypeError(ValueError):
     """Raised when an unsupported file type is encountered"""
 
-    pass
-
 
 class InvalidPresetImportDataError(ValueError):
     """Raised when invalid preset import data is encountered"""
-
-    pass
 
 
 async def parse_presets_from_file(file: "UploadFile") -> list[StylePresetWithoutId]:

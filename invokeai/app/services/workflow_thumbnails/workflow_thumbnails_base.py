@@ -14,7 +14,6 @@ class WorkflowThumbnailServiceBase(ABC):
     def get_path(self, workflow_id: str, with_hash: bool = True, category: Optional[WorkflowCategory] = None) -> Path:
         """Gets the path to a workflow thumbnail. A caller that knows the workflow's category passes it, sparing a
         read of the workflow."""
-        pass
 
     @abstractmethod
     def get_url(
@@ -22,14 +21,11 @@ class WorkflowThumbnailServiceBase(ABC):
     ) -> str | None:
         """Gets the URL of a workflow thumbnail. A caller that knows the workflow's category passes it, sparing a
         read of the workflow."""
-        pass
 
     @abstractmethod
     def save(self, workflow_id: str, image: Image.Image) -> None:
         """Saves a workflow thumbnail"""
-        pass
 
     @abstractmethod
     def delete(self, workflow_id: str) -> None:
         """Deletes a workflow thumbnail"""
-        pass

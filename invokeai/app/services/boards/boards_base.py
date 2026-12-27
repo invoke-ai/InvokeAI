@@ -21,7 +21,6 @@ class BoardServiceABC(ABC):
     ) -> BoardDTO:
         """Creates a board for a specific user, in one of their projects or in the Library, described to the
         viewer (their role, allowed actions, the owner's name)."""
-        pass
 
     @abstractmethod
     def get_dto(
@@ -30,7 +29,6 @@ class BoardServiceABC(ABC):
         viewer: BoardViewer,
     ) -> BoardDTO:
         """Gets a board, described to the viewer."""
-        pass
 
     @abstractmethod
     def update(
@@ -40,7 +38,6 @@ class BoardServiceABC(ABC):
         viewer: BoardViewer,
     ) -> BoardDTO:
         """Updates a board, returning it described to the viewer."""
-        pass
 
     @abstractmethod
     def delete_if_unclaimed(
@@ -54,7 +51,6 @@ class BoardServiceABC(ABC):
         coincidence rather than by construction — the next caller to reach for the obvious name
         would have silently given it up.
         """
-        pass
 
     @abstractmethod
     def get_many(
@@ -68,7 +64,6 @@ class BoardServiceABC(ABC):
         include_archived: bool = False,
     ) -> OffsetPaginatedResults[BoardDTO]:
         """Gets many boards for a specific user, including shared boards. Admin users see all boards."""
-        pass
 
     @abstractmethod
     def get_all(
@@ -80,4 +75,3 @@ class BoardServiceABC(ABC):
         include_archived: bool = False,
     ) -> list[BoardDTO]:
         """Gets all boards for a specific user, including shared boards. Admin users see all boards."""
-        pass

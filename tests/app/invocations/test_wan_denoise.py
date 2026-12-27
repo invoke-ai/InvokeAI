@@ -65,7 +65,7 @@ class _ZeroTransformer(nn.Module):
         self.calls: list[tuple[int, ...]] = []
         self.timesteps_seen: list[float] = []
 
-    def forward(  # noqa: D401 — match diffusers signature
+    def forward(
         self,
         hidden_states: torch.Tensor,
         timestep: torch.Tensor,

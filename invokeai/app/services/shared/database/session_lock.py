@@ -101,7 +101,7 @@ class InstanceLock:
                 )
             try:
                 lock, refused = self._take()
-            except Exception as e:  # noqa: BLE001 - checked again on the next round
+            except Exception as e:  # checked again on the next round
                 self._logger.error(f"Could not take the lock on the database again: {e}")
                 return
             if lock is None:
@@ -137,5 +137,5 @@ class InstanceLock:
         while not self._closed.wait(INSTANCE_LOCK_CHECK_SECONDS):
             try:
                 self.check()
-            except Exception as e:  # noqa: BLE001 - the thread outlives one failed round
+            except Exception as e:  # the thread outlives one failed round
                 self._logger.error(f"Could not check the lock on the database: {e}")

@@ -38,7 +38,6 @@ class InfillImageProcessorInvocation(BaseInvocation, WithMetadata, WithBoard):
     @abstractmethod
     def infill(self, image: Image.Image) -> Image.Image:
         """Infill the image with the specified method"""
-        pass
 
     def load_image(self) -> tuple[Image.Image, bool]:
         """Process the image to have an alpha channel before being infilled"""

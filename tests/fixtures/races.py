@@ -44,7 +44,7 @@ def waiting(change: Callable[[], object]) -> Callable[[], list[BaseException]]:
     def run() -> None:
         try:
             change()
-        except BaseException as e:  # noqa: BLE001 - returned to the caller
+        except BaseException as e:
             errors.append(e)
 
     thread = threading.Thread(target=run)
@@ -75,7 +75,7 @@ def while_in_flight(
                 work(q)
                 done.set()
                 proceed.wait(timeout=30)
-        except BaseException as e:  # noqa: BLE001 - raised again below
+        except BaseException as e:
             failures.append(e)
             done.set()
 

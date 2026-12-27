@@ -151,7 +151,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 # None of these imports torch: a measuring process has to configure the allocator before torch is imported.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from scripts.working_memory import fresh_points  # noqa: E402
+from scripts.working_memory import fresh_points
 
 if TYPE_CHECKING:
     import torch

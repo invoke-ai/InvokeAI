@@ -52,7 +52,6 @@ class SessionQueueBase(ABC):
         equal-priority pending items — one whose models are already cached on that device, to
         avoid expensive model reloads (device affinity).
         """
-        pass
 
     @abstractmethod
     def enqueue_batch(
@@ -61,19 +60,16 @@ class SessionQueueBase(ABC):
         """Enqueues all permutations of a batch for execution for a specific user. A queue without room for all of
         them takes as many as fit, or with `all_or_none` none of them. A repeat with the batch's idempotency key
         returns the key's settled receipt as it is: `all_or_none` is not part of the payload the receipt matches."""
-        pass
 
     @abstractmethod
     def acknowledge_enqueue(self, queue_id: str, idempotency_key: str, user_id: str = "system") -> None:
         """Acknowledge that the caller recorded an enqueue result durably."""
-        pass
 
     @abstractmethod
     def get_enqueue_receipt(
         self, queue_id: str, idempotency_key: str, user_id: str = "system"
     ) -> Optional[EnqueueBatchReceipt]:
         """Get an idempotent enqueue result owned by the user, if it exists."""
-        pass
 
     @abstractmethod
     def replay_enqueue(
@@ -83,12 +79,10 @@ class SessionQueueBase(ABC):
         None once the queue has collected the receipt. Never admits items: unlike a repeat of the enqueue, a receipt
         collected meanwhile cannot let the batch in a second time. A receipt of another payload raises
         `EnqueueIdempotencyConflictError`."""
-        pass
 
     @abstractmethod
     def get_current(self, queue_id: str, origin_prefix: Optional[str] = None) -> Optional[SessionQueueItem]:
         """Gets the currently-executing session queue item"""
-        pass
 
     @abstractmethod
     def get_current_for_api(
@@ -96,12 +90,10 @@ class SessionQueueBase(ABC):
     ) -> Optional[SessionQueueItem]:
         """Gets the current item in the response projection used by API reads; with owner_id, of that user's items
         only."""
-        pass
 
     @abstractmethod
     def get_next(self, queue_id: str, origin_prefix: Optional[str] = None) -> Optional[SessionQueueItem]:
         """Gets the next session queue item (does not dequeue it)"""
-        pass
 
     @abstractmethod
     def get_next_for_api(
@@ -109,27 +101,22 @@ class SessionQueueBase(ABC):
     ) -> Optional[SessionQueueItem]:
         """Gets the next item in the response projection used by API reads; with owner_id, of that user's items
         only."""
-        pass
 
     @abstractmethod
     def clear(self, queue_id: str, user_id: Optional[str] = None) -> ClearResult:
         """Deletes all session queue items. If user_id is provided, only clears items owned by that user."""
-        pass
 
     @abstractmethod
     def prune(self, queue_id: str, user_id: Optional[str] = None) -> PruneResult:
         """Deletes all completed and errored session queue items. If user_id is provided, only prunes items owned by that user."""
-        pass
 
     @abstractmethod
     def is_empty(self, queue_id: str) -> IsEmptyResult:
         """Checks if the queue is empty"""
-        pass
 
     @abstractmethod
     def is_full(self, queue_id: str) -> IsFullResult:
         """Checks if the queue is empty"""
-        pass
 
     @abstractmethod
     def get_queue_status(
@@ -160,55 +147,45 @@ class SessionQueueBase(ABC):
         any user's current item. Redaction stays fail-closed - a caller that passes user_id
         without is_admin gets the non-admin behavior.
         """
-        pass
 
     @abstractmethod
     def has_active_queue_work(self) -> bool:
         """Return whether any queue has pending or in-progress work."""
-        pass
 
     @abstractmethod
     def get_counts_by_destination(
         self, queue_id: str, destination: str, user_id: Optional[str] = None
     ) -> SessionQueueCountsByDestination:
         """Gets the counts of queue items by destination. If user_id is provided, only counts that user's items."""
-        pass
 
     @abstractmethod
     def get_batch_status(self, queue_id: str, batch_id: str, user_id: Optional[str] = None) -> BatchStatus:
         """Gets the status of a batch. If user_id is provided, only counts that user's items."""
-        pass
 
     @abstractmethod
     def complete_queue_item(self, item_id: int, queue_item: Optional[SessionQueueItem] = None) -> SessionQueueItem:
         """Completes a session queue item"""
-        pass
 
     @abstractmethod
     def suspend_queue_item(self, item_id: int, queue_item: Optional[SessionQueueItem] = None) -> SessionQueueItem:
         """Suspends a session queue item while waiting on a child workflow execution."""
-        pass
 
     @abstractmethod
     def resume_queue_item(self, item_id: int, queue_item: Optional[SessionQueueItem] = None) -> SessionQueueItem:
         """Resumes a suspended session queue item by returning it to pending state."""
-        pass
 
     @abstractmethod
     def cancel_queue_item(self, item_id: int, queue_item: Optional[SessionQueueItem] = None) -> SessionQueueItem:
         """Cancels a session queue item and its workflow-call chain. A supplied `queue_item`, the item's own, takes the
         committed cancellation before it is announced, as with `complete_queue_item`."""
-        pass
 
     @abstractmethod
     def delete_queue_item(self, item_id: int) -> None:
         """Deletes a session queue item"""
-        pass
 
     @abstractmethod
     def delete_queue_items_by_id(self, item_ids: list[int]) -> None:
         """Deletes session queue items by ID."""
-        pass
 
     @abstractmethod
     def fail_queue_item(
@@ -221,28 +198,24 @@ class SessionQueueBase(ABC):
     ) -> SessionQueueItem:
         """Fails a session queue item. A supplied `queue_item`, the item's own, takes the committed failure before it is
         announced, as with `complete_queue_item`."""
-        pass
 
     @abstractmethod
     def cancel_by_batch_ids(
         self, queue_id: str, batch_ids: list[str], user_id: Optional[str] = None
     ) -> CancelByBatchIDsResult:
         """Cancels all queue items with matching batch IDs. If user_id is provided, only cancels items owned by that user."""
-        pass
 
     @abstractmethod
     def cancel_by_destination(
         self, queue_id: str, destination: str, user_id: Optional[str] = None
     ) -> CancelByDestinationResult:
         """Cancels all queue items with the given batch destination. If user_id is provided, only cancels items owned by that user."""
-        pass
 
     @abstractmethod
     def delete_by_destination(
         self, queue_id: str, destination: str, user_id: Optional[str] = None
     ) -> DeleteByDestinationResult:
         """Deletes all queue items with the given batch destination. If user_id is provided, only deletes items owned by that user."""
-        pass
 
     @abstractmethod
     def cancel_by_queue_id(
@@ -250,7 +223,6 @@ class SessionQueueBase(ABC):
     ) -> CancelByQueueIDResult:
         """Cancels every queue item, in-progress items included. If user_id is provided, only cancels items
         owned by that user; if origin_prefix is provided, only cancels items whose origin starts with it."""
-        pass
 
     @abstractmethod
     def cancel_all_except_current(
@@ -258,12 +230,10 @@ class SessionQueueBase(ABC):
     ) -> CancelAllExceptCurrentResult:
         """Cancels all queue items except in-progress items. If user_id is provided, only cancels items owned by
         that user; if origin_prefix is provided, only cancels items whose origin starts with it."""
-        pass
 
     @abstractmethod
     def delete_all_except_current(self, queue_id: str, user_id: Optional[str] = None) -> DeleteAllExceptCurrentResult:
         """Deletes all queue items except in-progress items. If user_id is provided, only deletes items owned by that user."""
-        pass
 
     @abstractmethod
     def list_queue_items(
@@ -276,7 +246,6 @@ class SessionQueueBase(ABC):
         destination: Optional[str] = None,
     ) -> CursorPaginatedResults[SessionQueueItem]:
         """Gets a page of session queue items. Do not remove."""
-        pass
 
     @abstractmethod
     def list_all_queue_items(
@@ -285,7 +254,6 @@ class SessionQueueBase(ABC):
         destination: Optional[str] = None,
     ) -> list[SessionQueueItem]:
         """Gets all queue items that match the given parameters"""
-        pass
 
     def list_all_queue_items_for_api(
         self,
@@ -309,7 +277,6 @@ class SessionQueueBase(ABC):
         If owner_id is provided, only returns items for that user. If limit is provided, returns only the first
         `limit` ids of that order. total_count is the number of ids in item_ids, which equals the number of
         matching items only when no limit is given."""
-        pass
 
     @abstractmethod
     def get_active_queue_item_ids(
@@ -326,29 +293,24 @@ class SessionQueueBase(ABC):
         capacity with the newest ordinary waiting parents. Distinct executing root ids are returned in
         ascending order (an empty list when none are executing).
         Pending and terminal items are excluded. total_count counts the ids returned."""
-        pass
 
     @abstractmethod
     def get_queue_item_lineage(self, queue_id: str, origin_prefix: str) -> list[QueueItemLineage]:
         """The status, origin and retry source of every item whose origin starts with `origin_prefix` (ignoring
         case), in no order."""
-        pass
 
     @abstractmethod
     def get_unfinished_origins(self, queue_id: str, origin_prefix: str) -> set[str]:
         """The origins of the items pending, in progress or waiting whose origin starts with `origin_prefix` (ignoring
         case). Found through the items' status: it costs the queue's unfinished items, not its history."""
-        pass
 
     @abstractmethod
     def get_queue_item_summaries_by_ids(self, queue_id: str, item_ids: list[int]) -> list[SessionQueueItemSummary]:
         """Gets lightweight queue item summaries in the requested item ID order."""
-        pass
 
     @abstractmethod
     def get_queue_item(self, item_id: int) -> SessionQueueItem:
         """Gets a session queue item by ID for a given queue"""
-        pass
 
     def get_queue_item_for_api(self, item_id: int) -> SessionQueueItem:
         """Gets a queue item in the response projection used by API reads."""
@@ -357,45 +319,37 @@ class SessionQueueBase(ABC):
     @abstractmethod
     def get_queue_item_owner(self, item_id: int) -> QueueItemOwner:
         """Gets a queue item's queue and owner without reading its session, for authorizing frequent requests."""
-        pass
 
     @abstractmethod
     def claim_queue_item_delivery(self, item_id: int, claimant: str) -> QueueItemDeliveryResult:
         """Claims delivering a queue item's results for a claimant: `claimed` unless they were delivered or another
         claimant's unexpired claim holds them."""
-        pass
 
     @abstractmethod
     def confirm_queue_item_delivery(self, item_id: int) -> QueueItemDeliveryResult:
         """Marks a queue item's results delivered, whoever claimed them."""
-        pass
 
     @abstractmethod
     def release_queue_item_delivery(self, item_id: int, claimant: str) -> QueueItemDeliveryResult:
         """Drops a claimant's claim of a queue item's undelivered results, if it holds one."""
-        pass
 
     @abstractmethod
     def get_queue_item_workflow_json(self, item_id: int) -> str | None:
         """Gets only the workflow metadata JSON for a queue item, if present."""
-        pass
 
     @abstractmethod
     def set_queue_item_session(self, item_id: int, session: GraphExecutionState) -> SessionQueueItem:
         """Sets the session for a session queue item. Use this to update the session state."""
-        pass
 
     @abstractmethod
     def save_queue_item_session(self, item_id: int, session: GraphExecutionState) -> None:
         """Persists a queue item's session without loading and returning the full queue item."""
-        pass
 
     @abstractmethod
     def record_workflow_call_child_completion(
         self, parent_item_id: int, child_item_id: int, output_values: dict[str, Any]
     ) -> WorkflowCallChildCompletion | None:
         """Records one child completion against the latest parent session atomically."""
-        pass
 
     @abstractmethod
     def enqueue_workflow_call_children(
@@ -404,7 +358,6 @@ class SessionQueueBase(ABC):
         child_sessions: list[tuple[GraphExecutionState, list[NodeFieldValue] | None]],
     ) -> list[SessionQueueItem]:
         """Enqueues child executions and publishes the complete waiting parent state atomically."""
-        pass
 
     @abstractmethod
     def enqueue_workflow_call_child(
@@ -414,16 +367,13 @@ class SessionQueueBase(ABC):
         field_values: list[NodeFieldValue] | None = None,
     ) -> SessionQueueItem:
         """Enqueues a child workflow execution linked to a suspended parent queue item."""
-        pass
 
     @abstractmethod
     def cancel_workflow_call_children(
         self, workflow_call_id: str, exclude_item_ids: set[int] | None = None
     ) -> list[int]:
         """Cancels child workflow queue items for a workflow call without canceling the waiting parent chain."""
-        pass
 
     @abstractmethod
     def retry_items_by_id(self, queue_id: str, item_ids: list[int]) -> RetryItemsResult:
         """Retries the given queue items"""
-        pass

@@ -56,12 +56,10 @@ class InvocationStatsServiceBase(ABC):
         :param invocation: BaseInvocation object from the current graph.
         :param graph_execution_state_id: The id of the current session.
         """
-        pass
 
     @abstractmethod
     def reset_stats(self, graph_execution_state_id: str) -> None:
         """Reset all stored statistics."""
-        pass
 
     @abstractmethod
     def log_stats(self, graph_execution_state_id: str) -> None:
@@ -70,7 +68,6 @@ class InvocationStatsServiceBase(ABC):
         :param graph_execution_state_id: The id of the session whose stats to log.
         :raises GESStatsNotFoundError: if the graph isn't tracked in the stats.
         """
-        pass
 
     @abstractmethod
     def get_stats(self, graph_execution_state_id: str) -> InvocationStatsSummary:
@@ -79,7 +76,6 @@ class InvocationStatsServiceBase(ABC):
         :param graph_execution_state_id: The id of the session whose stats to get.
         :raises GESStatsNotFoundError: if the graph isn't tracked in the stats.
         """
-        pass
 
     @abstractmethod
     def dump_stats(self, graph_execution_state_id: str, output_path: Path) -> None:
@@ -89,4 +85,3 @@ class InvocationStatsServiceBase(ABC):
         :param output_path: The file to write the stats to.
         :raises GESStatsNotFoundError: if the graph isn't tracked in the stats.
         """
-        pass

@@ -19,7 +19,6 @@ class VideoRecordStorageBase(ABC):
     @abstractmethod
     def get(self, video_name: str) -> VideoRecord:
         """Gets a video record."""
-        pass
 
     @abstractmethod
     def exists(self, video_name: str) -> bool:
@@ -30,17 +29,14 @@ class VideoRecordStorageBase(ABC):
         newer version -- an enum value this one does not know -- fails the same way a missing row
         does. A storage error still propagates, because "could not look" is not "not there".
         """
-        pass
 
     @abstractmethod
     def get_metadata(self, video_name: str) -> Optional[MetadataField]:
         """Gets a video's metadata."""
-        pass
 
     @abstractmethod
     def update(self, video_name: str, changes: VideoRecordChanges) -> None:
         """Updates a video record."""
-        pass
 
     @abstractmethod
     def get_many(
@@ -58,17 +54,14 @@ class VideoRecordStorageBase(ABC):
         is_admin: bool = False,
     ) -> OffsetPaginatedResults[VideoRecord]:
         """Gets a page of video records."""
-        pass
 
     @abstractmethod
     def delete(self, video_name: str) -> None:
         """Deletes a video record."""
-        pass
 
     @abstractmethod
     def get_subfolders(self, video_names: list[str]) -> dict[str, str]:
         """Maps each existing named video to its on-disk subfolder; absent names are omitted."""
-        pass
 
     @abstractmethod
     def delete_intermediates_by_names(
@@ -79,12 +72,10 @@ class VideoRecordStorageBase(ABC):
         Mirrors the image store: the `is_intermediate` predicate rides on the DELETE, and ``guard``
         narrows each chunk on the deleting transaction.
         """
-        pass
 
     @abstractmethod
     def delete_many(self, video_names: list[str]) -> None:
         """Deletes many video records."""
-        pass
 
     @abstractmethod
     def save(
@@ -108,27 +99,22 @@ class VideoRecordStorageBase(ABC):
         created_at: Optional[datetime] = None,
     ) -> datetime:
         """Saves a video record, created now unless `created_at`, a UTC moment, says when."""
-        pass
 
     @abstractmethod
     def set_file_size_bytes(self, video_name: str, file_size_bytes: Optional[int]) -> None:
         """Records the measured on-disk size of a video and its companions; None marks it unmeasured."""
-        pass
 
     @abstractmethod
     def set_file_sizes_bytes(self, sizes: dict[str, int]) -> None:
         """Records many measured sizes in one transaction, leaving rows that already have a size."""
-        pass
 
     @abstractmethod
     def get_user_id(self, video_name: str) -> Optional[str]:
         """Gets the user_id of the video owner. Returns None if video not found."""
-        pass
 
     @abstractmethod
     def get_most_recent_video_for_board(self, board_id: str) -> Optional[VideoRecord]:
         """Gets the most recent non-intermediate video on a board, preferring starred videos."""
-        pass
 
     @abstractmethod
     def get_video_names(
@@ -144,4 +130,3 @@ class VideoRecordStorageBase(ABC):
         is_admin: bool = False,
     ) -> VideoNamesResult:
         """Gets ordered list of video names with metadata for optimistic updates."""
-        pass

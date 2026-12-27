@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 
 from invokeai.app.invocations.baseinvocation import InvocationRegistry
-from invokeai.app.services.shared.graph import *  # noqa: F401 F403 -- imports all invocations, populating the registry
+from invokeai.app.services.shared.graph import *  # noqa: F403 -- imports all invocations, populating the registry
 from invokeai.app.services.shared.graph import are_connection_types_compatible
 
 WORKFLOW_DIR = Path("invokeai/app/services/workflow_records/default_workflows")

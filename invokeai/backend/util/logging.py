@@ -190,35 +190,35 @@ except ImportError:
 
 
 # module level functions
-def debug(msg: str, *args: str, **kwargs: Any) -> None:  # noqa D103
+def debug(msg: str, *args: str, **kwargs: Any) -> None:
     InvokeAILogger.get_logger().debug(msg, *args, **kwargs)
 
 
-def info(msg: str, *args: str, **kwargs: Any) -> None:  # noqa D103
+def info(msg: str, *args: str, **kwargs: Any) -> None:
     InvokeAILogger.get_logger().info(msg, *args, **kwargs)
 
 
-def warning(msg: str, *args: str, **kwargs: Any) -> None:  # noqa D103
+def warning(msg: str, *args: str, **kwargs: Any) -> None:
     InvokeAILogger.get_logger().warning(msg, *args, **kwargs)
 
 
-def error(msg: str, *args: str, **kwargs: Any) -> None:  # noqa D103
+def error(msg: str, *args: str, **kwargs: Any) -> None:
     InvokeAILogger.get_logger().error(msg, *args, **kwargs)
 
 
-def critical(msg: str, *args: str, **kwargs: Any) -> None:  # noqa D103
+def critical(msg: str, *args: str, **kwargs: Any) -> None:
     InvokeAILogger.get_logger().critical(msg, *args, **kwargs)
 
 
-def log(level: int, msg: str, *args: str, **kwargs: Any) -> None:  # noqa D103
+def log(level: int, msg: str, *args: str, **kwargs: Any) -> None:
     InvokeAILogger.get_logger().log(level, msg, *args, **kwargs)
 
 
-def disable(level: int = logging.CRITICAL) -> None:  # noqa D103
+def disable(level: int = logging.CRITICAL) -> None:
     logging.disable(level)
 
 
-def basicConfig(**kwargs: Any) -> None:  # noqa D103
+def basicConfig(**kwargs: Any) -> None:
     logging.basicConfig(**kwargs)
 
 
@@ -256,22 +256,22 @@ _SOCK_MAP = {
 class InvokeAIFormatter(logging.Formatter):
     """Base class for logging formatter."""
 
-    def format(self, record: logging.LogRecord) -> str:  # noqa D102
+    def format(self, record: logging.LogRecord) -> str:
         formatter = logging.Formatter(self.log_fmt(record.levelno))
         return formatter.format(record)
 
-    def log_fmt(self, levelno: int) -> str:  # noqa D102
+    def log_fmt(self, levelno: int) -> str:
         return "[%(asctime)s]::[%(name)s]::%(levelname)s --> %(message)s"
 
 
 class InvokeAISyslogFormatter(InvokeAIFormatter):
     """Formatting for syslog."""
 
-    def log_fmt(self, levelno: int) -> str:  # noqa D102
+    def log_fmt(self, levelno: int) -> str:
         return "%(name)s [%(process)d] <%(levelname)s> %(message)s"
 
 
-class InvokeAILegacyLogFormatter(InvokeAIFormatter):  # noqa D102
+class InvokeAILegacyLogFormatter(InvokeAIFormatter):
     """Formatting for the InvokeAI Logger (legacy version)."""
 
     FORMATS = {
@@ -282,7 +282,7 @@ class InvokeAILegacyLogFormatter(InvokeAIFormatter):  # noqa D102
         logging.CRITICAL: "### %(message)s",
     }
 
-    def log_fmt(self, levelno: int) -> str:  # noqa D102
+    def log_fmt(self, levelno: int) -> str:
         format = self.FORMATS.get(levelno)
         assert format is not None
         return format
@@ -291,7 +291,7 @@ class InvokeAILegacyLogFormatter(InvokeAIFormatter):  # noqa D102
 class InvokeAIPlainLogFormatter(InvokeAIFormatter):
     """Custom Formatting for the InvokeAI Logger (plain version)."""
 
-    def log_fmt(self, levelno: int) -> str:  # noqa D102
+    def log_fmt(self, levelno: int) -> str:
         return "[%(asctime)s]::[%(name)s]::%(levelname)s --> %(message)s"
 
 
@@ -319,7 +319,7 @@ class InvokeAIColorLogFormatter(InvokeAIFormatter):
         logging.CRITICAL: bold_red + log_format + reset,
     }
 
-    def log_fmt(self, levelno: int) -> str:  # noqa D102
+    def log_fmt(self, levelno: int) -> str:
         format = self.FORMATS.get(levelno)
         assert format is not None
         return format
@@ -333,11 +333,11 @@ LOG_FORMATTERS = {
 }
 
 
-class InvokeAILogger(object):  # noqa D102
+class InvokeAILogger(object):
     loggers: Dict[str, logging.Logger] = {}
 
     @classmethod
-    def get_logger(cls, name: str = "InvokeAI", config: Optional[InvokeAIAppConfig] = None) -> logging.Logger:  # noqa D102
+    def get_logger(cls, name: str = "InvokeAI", config: Optional[InvokeAIAppConfig] = None) -> logging.Logger:
         config = config or get_config()
         if name in cls.loggers:
             return cls.loggers[name]
@@ -350,7 +350,7 @@ class InvokeAILogger(object):  # noqa D102
         return cls.loggers[name]
 
     @classmethod
-    def get_loggers(cls, config: InvokeAIAppConfig) -> list[logging.Handler]:  # noqa D102
+    def get_loggers(cls, config: InvokeAIAppConfig) -> list[logging.Handler]:
         handler_strs = config.log_handlers
         handlers = []
         for handler in handler_strs:
@@ -405,13 +405,13 @@ class InvokeAILogger(object):  # noqa D102
         return logging.handlers.SysLogHandler(**syslog_args)
 
     @staticmethod
-    def _parse_file_args(args: Optional[str] = None) -> logging.Handler:  # noqa D102
+    def _parse_file_args(args: Optional[str] = None) -> logging.Handler:
         if not args:
             raise ValueError("please provide filename for file logging using format 'file=/path/to/logfile.txt'")
         return logging.FileHandler(args)
 
     @staticmethod
-    def _parse_http_args(args: Optional[str] = None) -> logging.Handler:  # noqa D102
+    def _parse_http_args(args: Optional[str] = None) -> logging.Handler:
         if not args:
             raise ValueError("please provide destination for http logging using format 'http=url'")
         arg_list = args.split(",")

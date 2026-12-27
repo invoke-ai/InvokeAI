@@ -37,8 +37,6 @@ class NotExecutableNodeError(Exception):
     def __init__(self, message: str = "This class should never be executed or instantiated directly."):
         super().__init__(message)
 
-    pass
-
 
 class BaseBatchInvocation(BaseInvocation):
     batch_group_id: BATCH_GROUP_IDS = InputField(

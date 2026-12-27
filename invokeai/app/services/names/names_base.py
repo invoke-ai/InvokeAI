@@ -8,9 +8,7 @@ class NameServiceBase(ABC):
     @abstractmethod
     def create_image_name(self) -> str:
         """Creates a name for an image."""
-        pass
 
     @abstractmethod
     def create_video_name(self) -> str:
         """Creates a name for a video."""
-        pass

@@ -21,8 +21,6 @@ if TYPE_CHECKING:
 class InvalidModelConfigException(Exception):
     """Raised when a model configuration is invalid."""
 
-    pass
-
 
 class InstallCancellationConflictError(RuntimeError):
     """The install cannot be cancelled safely in its current state."""
@@ -117,7 +115,7 @@ class HFModelSource(StringLikeSource):
 
     @field_validator("repo_id")
     @classmethod
-    def proper_repo_id(cls, v: str) -> str:  # noqa D102
+    def proper_repo_id(cls, v: str) -> str:
         if not re.match(r"^([.\w-]+/[.\w-]+)$", v):
             raise ValueError(f"{v}: invalid repo_id format")
         return v

@@ -1055,7 +1055,6 @@ class Graph(BaseModel):
         collector_input_types_cache: _CollectorInputTypesCache = {}
         self._validate_edge_type_compatibility(collector_input_types_cache)
         self._validate_special_nodes(collector_input_types_cache)
-        return None
 
     def is_valid(self) -> bool:
         """

@@ -16,7 +16,6 @@ class BoardRecordStorageBase(ABC):
         either commits first and this returns False, or loses and finds the board already gone.
         Callers must not destroy the board's media until this has returned True.
         """
-        pass
 
     @abstractmethod
     def get_inbox_board_ids(self, board_ids: list[str]) -> set[str]:
@@ -25,12 +24,10 @@ class BoardRecordStorageBase(ABC):
         Bulk because board listings would otherwise issue one lookup per row; chunked internally,
         because a listing can name every board on the install and the query is parameterized per id.
         """
-        pass
 
     @abstractmethod
     def get_with_inbox_project(self, board_id: str) -> tuple[BoardRecord, Optional[str]]:
         """The board record and the id of the project whose inbox it is, if any, in one query."""
-        pass
 
     @abstractmethod
     def save(
@@ -44,7 +41,6 @@ class BoardRecordStorageBase(ABC):
         Raises:
             BoardRecordProjectNotFoundException: `project_id` is not one of the user's projects.
         """
-        pass
 
     @abstractmethod
     def get(
@@ -52,7 +48,6 @@ class BoardRecordStorageBase(ABC):
         board_id: str,
     ) -> BoardRecord:
         """Gets a board record."""
-        pass
 
     @abstractmethod
     def update(
@@ -67,7 +62,6 @@ class BoardRecordStorageBase(ABC):
                 archive, change the general access of or move it. Only the cover may change through here.
             BoardRecordProjectNotFoundException: The destination is not one of the owner's projects.
         """
-        pass
 
     @abstractmethod
     def get_many(
@@ -81,7 +75,6 @@ class BoardRecordStorageBase(ABC):
         include_archived: bool = False,
     ) -> OffsetPaginatedResults[BoardRecord]:
         """Gets many board records for a specific user, including shared boards. Admin users see all boards."""
-        pass
 
     @abstractmethod
     def get_all(
@@ -93,4 +86,3 @@ class BoardRecordStorageBase(ABC):
         include_archived: bool = False,
     ) -> list[BoardRecord]:
         """Gets all board records for a specific user, including shared boards. Admin users see all boards."""
-        pass

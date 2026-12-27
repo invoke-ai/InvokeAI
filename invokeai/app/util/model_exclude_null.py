@@ -19,5 +19,3 @@ class BaseModelExcludeNull(BaseModel):
         """
         kwargs.pop("exclude_none", None)
         return super().model_dump(*args, exclude_none=True, **kwargs)
-
-    pass

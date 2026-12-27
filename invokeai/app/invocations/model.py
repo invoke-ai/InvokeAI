@@ -354,8 +354,6 @@ class CLIPOutput(BaseInvocationOutput):
 class ModelLoaderOutput(UNetOutput, CLIPOutput, VAEOutput):
     """Model loader output"""
 
-    pass
-
 
 @invocation_output("model_identifier_output")
 class ModelIdentifierOutput(BaseInvocationOutput):

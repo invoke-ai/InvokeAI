@@ -42,7 +42,6 @@ class GalleryServiceABC(ABC):
         media_kind: Optional[GalleryMediaKind] = None,
     ) -> OffsetPaginatedResults[GalleryItem]:
         """Lists a paginated, time-sorted stream of image + video items."""
-        pass
 
     @abstractmethod
     def get_item_location(
@@ -63,7 +62,6 @@ class GalleryServiceABC(ABC):
         media_kind: Optional[GalleryMediaKind] = None,
     ) -> Optional[GalleryItemLocation]:
         """Finds an item's exact zero-based position in an ordinary item listing."""
-        pass
 
     @abstractmethod
     def list_item_names(
@@ -88,7 +86,6 @@ class GalleryServiceABC(ABC):
         Deprecated — use :meth:`get_item_names`, which returns the same order without building
         a model per row.
         """
-        pass
 
     @abstractmethod
     def get_item_names(
@@ -119,7 +116,6 @@ class GalleryServiceABC(ABC):
 
         `media_kind` restricts to images or videos; `None` lists both.
         """
-        pass
 
     @abstractmethod
     def get_dates(
@@ -128,12 +124,10 @@ class GalleryServiceABC(ABC):
         is_admin: bool = False,
     ) -> list[VirtualSubBoardDTO]:
         """Returns date-based virtual sub-boards covering both images and videos."""
-        pass
 
     @abstractmethod
     def get_board_media_summaries(self, board_ids: list[str]) -> dict[str, BoardMediaSummary]:
         """Returns covers and media counts for each requested board."""
-        pass
 
     @abstractmethod
     def get_media_usage(
@@ -141,10 +135,8 @@ class GalleryServiceABC(ABC):
     ) -> GalleryMediaUsage:
         """What still uses the named media that the caller may delete: the names `POST /images/delete` and
         `POST /videos/delete` would delete. Other names, unknown ones included, are left out as those skip them."""
-        pass
 
     @abstractmethod
     def get_board_media_usage(self, board_id: str, user_id: str, contributor_id: Optional[str]) -> GalleryMediaUsage:
         """What still uses the media that deleting the board with its media would delete: `contributor_id`'s items on
         it, or every item when None. The caller (`user_id`) must already be allowed to delete the board."""
-        pass

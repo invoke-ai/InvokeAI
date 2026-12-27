@@ -37,7 +37,7 @@ from invokeai.backend.model_manager.configs.clip_embed import get_clip_variant_t
 # Re-exported: `MainModelDefaultSettings` moved to its own module so the architecture registry
 # can hold instances of it without this module — which now looks the values *up* — becoming part
 # of an import cycle. Kept importable from here, where every caller already expects it.
-from invokeai.backend.model_manager.configs.default_settings import (  # noqa: E402
+from invokeai.backend.model_manager.configs.default_settings import (
     DEFAULTS_PRECISION as DEFAULTS_PRECISION,
 )
 from invokeai.backend.model_manager.configs.default_settings import (

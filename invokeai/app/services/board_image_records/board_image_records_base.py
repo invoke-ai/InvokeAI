@@ -14,7 +14,6 @@ class BoardImageRecordStorageBase(ABC):
         image_name: str,
     ) -> None:
         """Adds an image to a board."""
-        pass
 
     @abstractmethod
     def remove_image_from_board(
@@ -29,7 +28,6 @@ class BoardImageRecordStorageBase(ABC):
         Zero rows means the scope did not hold — the image left the board between the caller's
         read and this write — and the caller must not report a removal that did not happen.
         """
-        pass
 
     @abstractmethod
     def get_all_board_image_names_for_board(
@@ -44,7 +42,6 @@ class BoardImageRecordStorageBase(ABC):
         When ``user_id`` is provided, results are restricted to images owned by that user;
         pass ``None`` for the admin path (no per-user restriction).
         """
-        pass
 
     @abstractmethod
     def get_board_for_image(
@@ -52,9 +49,7 @@ class BoardImageRecordStorageBase(ABC):
         image_name: str,
     ) -> Optional[str]:
         """Gets an image's board id, if it has one."""
-        pass
 
     @abstractmethod
     def get_counts_for_board(self, board_id: str) -> tuple[int, int]:
         """Gets the numbers of images and of assets on a board, intermediates not counted."""
-        pass

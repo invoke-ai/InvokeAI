@@ -76,7 +76,6 @@ class VideoServiceABC(ABC):
         ``source_path`` is consumed unless ``move_source=False``. Every caller that hands over a
         temp file wants the default; a caller copying a video the server already owns must not.
         """
-        pass
 
     @abstractmethod
     def copy(self, source_video_name: str, board_id: Optional[str] = None, user_id: Optional[str] = None) -> VideoDTO:
@@ -86,52 +85,42 @@ class VideoServiceABC(ABC):
         attachment is atomic from the caller's perspective: a copy that cannot reach the board is
         deleted before this method fails.
         """
-        pass
 
     @abstractmethod
     def update(self, video_name: str, changes: VideoRecordChanges) -> VideoDTO:
         """Updates a video."""
-        pass
 
     @abstractmethod
     def set_starred(self, video_names: list[str], starred: bool) -> MediaBatchOutcome:
         """Stars or unstars each video through `update`, classifying every name (see `media_batch`)."""
-        pass
 
     @abstractmethod
     def get_record(self, video_name: str) -> VideoRecord:
         """Gets a video record."""
-        pass
 
     @abstractmethod
     def get_dto(self, video_name: str) -> VideoDTO:
         """Gets a video DTO."""
-        pass
 
     @abstractmethod
     def get_metadata(self, video_name: str) -> Optional[MetadataField]:
         """Gets a video's metadata."""
-        pass
 
     @abstractmethod
     def get_workflow(self, video_name: str) -> Optional[str]:
         """Gets a video's workflow."""
-        pass
 
     @abstractmethod
     def get_graph(self, video_name: str) -> Optional[str]:
         """Gets a video's graph."""
-        pass
 
     @abstractmethod
     def get_path(self, video_name: str, thumbnail: bool = False) -> str:
         """Gets a video's on-disk path."""
-        pass
 
     @abstractmethod
     def get_url(self, video_name: str, thumbnail: bool = False) -> str:
         """Gets a video's URL."""
-        pass
 
     @abstractmethod
     def get_many(
@@ -149,12 +138,10 @@ class VideoServiceABC(ABC):
         is_admin: bool = False,
     ) -> OffsetPaginatedResults[VideoDTO]:
         """Gets a paginated list of video DTOs."""
-        pass
 
     @abstractmethod
     def delete(self, video_name: str) -> None:
         """Deletes a video."""
-        pass
 
     @abstractmethod
     def delete_intermediates_by_names(
@@ -165,12 +152,10 @@ class VideoServiceABC(ABC):
         ``guard`` is consulted on the deleting transaction so the cleanup policy's final check and
         the record removal are one atomic step.
         """
-        pass
 
     @abstractmethod
     def delete_many(self, video_names: list[str]) -> MediaBatchOutcome:
         """Deletes these videos' records and files in journaled units, classifying every name (see `media_batch`)."""
-        pass
 
     @abstractmethod
     def get_video_names(
@@ -186,4 +171,3 @@ class VideoServiceABC(ABC):
         is_admin: bool = False,
     ) -> VideoNamesResult:
         """Gets ordered list of video names."""
-        pass

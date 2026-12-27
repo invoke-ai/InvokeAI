@@ -20,7 +20,6 @@ class ClientStatePersistenceABC(ABC):
         Returns:
             str: The value that was set.
         """
-        pass
 
     @abstractmethod
     def get_by_key(self, user_id: str, key: str) -> str | None:
@@ -34,7 +33,6 @@ class ClientStatePersistenceABC(ABC):
         Returns:
             str | None: The value associated with the key, or None if the key does not exist.
         """
-        pass
 
     @abstractmethod
     def get_keys_by_prefix(self, user_id: str, prefix: str) -> list[str]:
@@ -48,7 +46,6 @@ class ClientStatePersistenceABC(ABC):
         Returns:
             list[str]: A list of keys matching the prefix.
         """
-        pass
 
     @abstractmethod
     def delete_by_key(self, user_id: str, key: str) -> None:
@@ -59,7 +56,6 @@ class ClientStatePersistenceABC(ABC):
             user_id (str): The user ID to delete state for.
             key (str): The key to delete.
         """
-        pass
 
     @abstractmethod
     def delete(self, user_id: str) -> None:
@@ -69,4 +65,3 @@ class ClientStatePersistenceABC(ABC):
         Args:
             user_id (str): The user ID to delete state for.
         """
-        pass

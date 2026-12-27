@@ -173,5 +173,5 @@ def test_a_dense_checkpoint_gets_past_the_guard(
 
     try:
         run.load(argument_for(checkpoint))
-    except Exception as exc:  # noqa: BLE001 - the point is *which* failure, not whether one happens
+    except Exception as exc:  # the point is *which* failure, not whether one happens
         assert "quantization side channel" not in str(exc), f"the guard fired on a dense checkpoint: {exc}"

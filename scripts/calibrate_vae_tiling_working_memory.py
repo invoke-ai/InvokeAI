@@ -145,9 +145,9 @@ from typing import TYPE_CHECKING, Any, Literal, get_args
 
 # None of these imports torch: a measuring process has to configure the allocator before torch is imported.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from invokeai.app.invocations.constants import LATENT_SCALE_FACTOR  # noqa: E402
-from invokeai.backend.util.vae_tiling_scope import diffusers_latent_tile, resolve_tile_size  # noqa: E402
-from scripts.working_memory import fresh_points  # noqa: E402
+from invokeai.app.invocations.constants import LATENT_SCALE_FACTOR
+from invokeai.backend.util.vae_tiling_scope import diffusers_latent_tile, resolve_tile_size
+from scripts.working_memory import fresh_points
 
 if TYPE_CHECKING:
     import torch

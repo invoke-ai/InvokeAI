@@ -153,7 +153,7 @@ def test_opt_in_still_rejects_bad_schemes():
 
 
 class _Handler(http.server.BaseHTTPRequestHandler):
-    def do_GET(self):  # noqa: N802
+    def do_GET(self):
         body = b"internal-only"
         self.send_response(200)
         self.send_header("Content-Length", str(len(body)))

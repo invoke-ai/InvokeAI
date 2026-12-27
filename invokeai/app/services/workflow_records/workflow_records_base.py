@@ -19,7 +19,6 @@ class WorkflowRecordsStorageBase(ABC):
     @abstractmethod
     def get(self, workflow_id: str) -> WorkflowRecordDTO:
         """Get workflow by id."""
-        pass
 
     @abstractmethod
     def create(
@@ -35,7 +34,6 @@ class WorkflowRecordsStorageBase(ABC):
         carries it is returned as-is when the same owner submitted the same content, and any other collision raises
         `WorkflowIdConflictError`.
         """
-        pass
 
     @abstractmethod
     def update(
@@ -49,12 +47,10 @@ class WorkflowRecordsStorageBase(ABC):
         the stored revision still matches. Bundled workflows raise `WorkflowImmutableError` regardless of the
         submitted category.
         """
-        pass
 
     @abstractmethod
     def delete(self, workflow_id: str, user_id: Optional[str] = None) -> None:
         """Deletes a workflow. When user_id is provided, the DELETE is scoped to that user."""
-        pass
 
     @abstractmethod
     def get_many(
@@ -71,7 +67,6 @@ class WorkflowRecordsStorageBase(ABC):
         is_public: Optional[bool] = None,
     ) -> PaginatedResults[WorkflowRecordListItemDTO]:
         """Gets many workflows."""
-        pass
 
     @abstractmethod
     def counts_by_category(
@@ -82,7 +77,6 @@ class WorkflowRecordsStorageBase(ABC):
         is_public: Optional[bool] = None,
     ) -> dict[str, int]:
         """Gets a dictionary of counts for each of the provided categories."""
-        pass
 
     @abstractmethod
     def counts_by_tag(
@@ -94,17 +88,14 @@ class WorkflowRecordsStorageBase(ABC):
         is_public: Optional[bool] = None,
     ) -> dict[str, int]:
         """Gets a dictionary of counts for each of the provided tags."""
-        pass
 
     @abstractmethod
     def update_opened_at(self, workflow_id: str, user_id: Optional[str] = None) -> None:
         """Open a workflow. When user_id is provided, the UPDATE is scoped to that user."""
-        pass
 
     @abstractmethod
     def update_last_run_at(self, workflow_id: str, user_id: Optional[str] = None) -> None:
         """Records that a workflow was just run. When user_id is provided, the UPDATE is scoped to that user."""
-        pass
 
     @abstractmethod
     def get_all_tags(
@@ -114,9 +105,7 @@ class WorkflowRecordsStorageBase(ABC):
         is_public: Optional[bool] = None,
     ) -> list[str]:
         """Gets all unique tags from workflows."""
-        pass
 
     @abstractmethod
     def update_is_public(self, workflow_id: str, is_public: bool, user_id: Optional[str] = None) -> WorkflowRecordDTO:
         """Updates the is_public field of a workflow. When user_id is provided, the UPDATE is scoped to that user."""
-        pass
