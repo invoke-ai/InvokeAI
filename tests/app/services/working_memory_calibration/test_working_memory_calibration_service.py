@@ -1357,7 +1357,7 @@ ANIMA_LLLITE_GRAPHS = (
     Path(__file__).parents[4]
     / "invokeai"
     / "frontend"
-    / "webv2"
+    / "web"
     / "src"
     / "features"
     / "generation"
@@ -1368,8 +1368,8 @@ ANIMA_LLLITE_GRAPHS = (
 
 
 def test_the_models_a_compiled_graph_names_are_found_where_the_client_finds_them() -> None:
-    """A graph webv2's canvas compiler wrote: the main model, its encoder and VAE in the loader's fields and again in
-    the metadata node's, and three ControlNet-LLLite adapters, beside image fields that name no model. webv2's
+    """A graph the frontend's canvas compiler wrote: the main model, its encoder and VAE in the loader's fields and again in
+    the metadata node's, and three ControlNet-LLLite adapters, beside image fields that name no model. The frontend's
     `compiledModelIdentities` test reads the same graph and expects the same keys."""
     graph = Graph.model_validate(json.loads(ANIMA_LLLITE_GRAPHS.read_text(encoding="utf-8"))["inpaint_three_adapters"])
 

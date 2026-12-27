@@ -249,7 +249,7 @@ def test_get_stats_aggregates_per_device_caches(monkeypatch: Any, client: TestCl
     assert payload["high_watermark"] == 120
     # cache_used is this fork's *current* usage field. It observes the same global RamBudget as
     # cache_size, so it takes the max, not the sum. If it were dropped from the aggregate it would
-    # report 0 and webv2's usage gauge would silently fall back to high_watermark (peak).
+    # report 0 and the frontend's usage gauge would silently fall back to high_watermark (peak).
     assert payload["cache_used"] == 70
     assert payload["loaded_model_sizes"] == {"m1": 50, "m2": 70}
 

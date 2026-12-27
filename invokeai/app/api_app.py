@@ -25,7 +25,6 @@ from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoin
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-import invokeai.frontend.webv2 as webv2_dir
 from invokeai.app.api.dependencies import ApiDependencies
 from invokeai.app.api.frontend import mount_frontend
 from invokeai.app.api.routers import (
@@ -66,7 +65,7 @@ from invokeai.app.services.users.users_base import UserServiceBase
 from invokeai.app.services.users.users_common import UserDTO
 from invokeai.app.util.custom_openapi import get_openapi_func
 from invokeai.backend.util.logging import InvokeAILogger
-from invokeai.frontend.cli.arg_parser import InvokeAIArgs
+from invokeai.frontend import web
 
 app_config = get_config()
 logger = InvokeAILogger.get_logger(config=app_config)
@@ -961,8 +960,6 @@ def overridden_redoc(request: Request) -> HTMLResponse:
     )
 
 
-web_root_path = Path(list(webv2_dir.__path__)[0])
-
 if app_config.unsafe_disable_picklescan:
     logger.warning(
         "The unsafe_disable_picklescan option is enabled. This disables malware scanning while installing and"
@@ -970,6 +967,6 @@ if app_config.unsafe_disable_picklescan:
     )
 
 try:
-    mount_frontend(app, web_root_path, legacy=getattr(InvokeAIArgs.args, "web_legacy", False))
+    mount_frontend(app, Path(web.__file__).parent)
 except RuntimeError as error:
     logger.warning(f"No UI found, skipping UI mount: {error}")
