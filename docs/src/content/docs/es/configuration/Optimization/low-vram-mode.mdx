@@ -474,15 +474,17 @@ una vez más lo que pueda. Los modelos bloqueados o en uso nunca se descargan. S
 se detiene con este error (texto original en inglés):
 
 ```text
-Windows cannot provide enough virtual memory to read '<file>': reading it needs about N GiB of committed memory (RAM plus page file), and only about M GiB is available. Close other programs or enlarge the Windows page file: https://invoke.ai/configuration/optimization/low-vram-mode/#windows-page-file
+Windows cannot provide enough virtual memory to read '<file>': reading it needs about N GiB of committed memory (RAM plus page file), and only about M GiB is available. Close other programs or enlarge the Windows page file by about D GiB: https://invoke.ai/configuration/optimization/low-vram-mode/#windows-page-file
 ```
 
-La parte «and only about M GiB is available» solo aparece cuando Windows informa de menos de lo que necesita la lectura. La interfaz muestra el mensaje con el prefijo
+Las partes «and only about M GiB is available» y «by about D GiB» solo aparecen cuando Windows informa de menos de lo que necesita la lectura. D es la diferencia:
+ampliar el archivo de paginación al menos en esa cantidad basta para esta lectura. Si ni siquiera descargar todo podría hacer sitio,
+Invoke puede detenerse enseguida y conservar los modelos en caché; D se mide entonces con esos modelos aún en caché, así que puede ser mayor que el mínimo. No se detiene antes de tiempo mientras otro modelo de esta caché esté en uso, otro dispositivo esté trabajando o se desconozca el tamaño de una entrada en caché (un LoRA, por ejemplo). La interfaz muestra el mensaje con el prefijo
 `Loading model '<name>' failed:`. En las GPU integradas (por ejemplo RTX Spark), en su lugar una comprobación anterior de memoria del host rechaza esas cargas, con
 «Insufficient host memory for a mapped safetensors load …».
 
 La comprobación cubre los modelos grandes de un solo archivo que Invoke lee por sí mismo, como FLUX, Qwen-Image, Krea-2, MiniMax-H3 y LTX-2, y sus codificadores de texto. No cubre los checkpoints de un solo
-archivo de SD 1.5 y SDXL, que lee diffusers, ni los modelos cuantizados con SDNQ, los ControlNet, los IP-Adapter, los LoRA ni la mayoría de los modelos almacenados como carpetas. Incluso en las lecturas cubiertas, otro programa, o una generación en otra GPU,
+archivo de SD 1.5 y SDXL, que lee diffusers, ni los modelos cuantizados con SDNQ, los ControlNet, los IP-Adapter, los LoRA, los VAE ni la mayoría de los modelos almacenados como carpetas. El tokenizador de un codificador de texto Mistral de un solo archivo se lee sin asignar ese archivo. Incluso en las lecturas cubiertas, otro programa, o una generación en otra GPU,
 puede ocupar memoria mientras Invoke lee. La memoria confirmada aún puede agotarse y el proceso termina con el código de error de Windows `3221225477`, o sin ningún error y con un error `0xc0000005`
 (el mismo código en hexadecimal) en `eventvwr.msc`.
 

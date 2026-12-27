@@ -484,16 +484,21 @@ another GPU, then frees what it can once more. Models that are locked or in use 
 still not enough does the generation stop with this error:
 
 ```text
-Windows cannot provide enough virtual memory to read '<file>': reading it needs about N GiB of committed memory (RAM plus page file), and only about M GiB is available. Close other programs or enlarge the Windows page file: https://invoke.ai/configuration/optimization/low-vram-mode/#windows-page-file
+Windows cannot provide enough virtual memory to read '<file>': reading it needs about N GiB of committed memory (RAM plus page file), and only about M GiB is available. Close other programs or enlarge the Windows page file by about D GiB: https://invoke.ai/configuration/optimization/low-vram-mode/#windows-page-file
 ```
 
-The "and only about M GiB is available" part appears only when Windows reports less than the read needs. The UI shows
+The "and only about M GiB is available" and "by about D GiB" parts appear only when Windows reports less than the read
+needs. D is the difference: enlarging the page file by at least that much covers this read. When even unloading
+everything could not make room, Invoke can stop right away and keep the cached models; D is then measured with those
+models still cached, so it can be more than the minimum. It does not stop early while another model of this cache is in
+use, another device is working, or the size of a cached entry is unknown (a LoRA, for example). The UI shows
 the message prefixed with `Loading model '<name>' failed:`. On integrated GPUs (for example RTX Spark) an older
 host-memory check refuses such loads instead, with "Insufficient host memory for a mapped safetensors load …".
 
 The check covers the large single-file models Invoke reads itself, such as FLUX, Qwen-Image, Krea-2, MiniMax-H3 and
 LTX-2, and their text encoders. It does not cover SD 1.5 and SDXL single-file checkpoints (diffusers reads those),
-SDNQ-quantized models, ControlNets, IP-Adapters, LoRAs, or most models stored as folders. Even for covered reads,
+SDNQ-quantized models, ControlNets, IP-Adapters, LoRAs, VAEs, or most models stored as folders. The tokenizer in a
+single-file Mistral text encoder is read without mapping that file. Even for covered reads,
 another program, or a generation running on another GPU, can take memory while Invoke reads. Committed memory can then
 still run out, and the process ends with Windows error code `3221225477`, or with no error at all and an error
 `0xc0000005` (the same code in hex) in `eventvwr.msc`.

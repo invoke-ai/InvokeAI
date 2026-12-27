@@ -25,6 +25,7 @@ from invokeai.backend.model_manager.load.model_util import (
     QWEN35_TOKENIZER_RUNTIME_OVERHEAD_BYTES,
     TokenizerSizing,
 )
+from invokeai.backend.model_manager.model_on_disk import read_safetensors_header
 from invokeai.backend.model_manager.taxonomy import AnyModel, BaseModelType, ModelFormat, ModelType, SubModelType
 from invokeai.backend.quantization.fp8_scaled import safetensors_backend
 from invokeai.backend.quantization.single_file_checkpoint import SingleFileCheckpoint
@@ -94,8 +95,8 @@ def load_qwen3_5_text_encoder(
 
     keys_by_file: dict[Path, list[str]] = {}
     for path in files:
-        with safe_open(path, framework="pt", device="cpu") as f:
-            keys_by_file[path] = list(f.keys())
+        # From the header: opening the file to list its tensors would map it, unchecked by the Windows commit check.
+        keys_by_file[path] = list(read_safetensors_header(path))
     all_keys = dict.fromkeys(key for keys in keys_by_file.values() for key in keys)
     prefix = qwen3_5_key_prefix(all_keys)
     if prefix is None:

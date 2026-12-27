@@ -471,14 +471,14 @@ idle cached models को unload करता है, उन idle models को 
 generation इस error के साथ रुकती है (मूल अंग्रेज़ी पाठ):
 
 ```text
-Windows cannot provide enough virtual memory to read '<file>': reading it needs about N GiB of committed memory (RAM plus page file), and only about M GiB is available. Close other programs or enlarge the Windows page file: https://invoke.ai/configuration/optimization/low-vram-mode/#windows-page-file
+Windows cannot provide enough virtual memory to read '<file>': reading it needs about N GiB of committed memory (RAM plus page file), and only about M GiB is available. Close other programs or enlarge the Windows page file by about D GiB: https://invoke.ai/configuration/optimization/low-vram-mode/#windows-page-file
 ```
 
-"and only about M GiB is available" वाला हिस्सा तभी आता है जब Windows पढ़ने की ज़रूरत से कम memory बताता है। UI संदेश को `Loading model '<name>' failed:` उपसर्ग के साथ दिखाती है। Integrated GPUs
+"and only about M GiB is available" और "by about D GiB" वाले हिस्से तभी आते हैं जब Windows पढ़ने की ज़रूरत से कम memory बताता है। D दोनों का अंतर है: पेज फ़ाइल को कम से कम उतना बढ़ाना इस read के लिए काफ़ी है। अगर सब कुछ unload करने से भी जगह नहीं बन सकती, तो Invoke तुरंत रुक सकता है और cached models को बनाए रख सकता है; तब D उन models के cached रहते हुए मापा जाता है, इसलिए वह न्यूनतम से ज़्यादा हो सकता है। जब तक इस cache का कोई दूसरा model उपयोग में हो, कोई दूसरा device काम कर रहा हो, या किसी cached entry का आकार अज्ञात हो (जैसे कोई LoRA), तब तक वह पहले ही नहीं रुकता। UI संदेश को `Loading model '<name>' failed:` उपसर्ग के साथ दिखाती है। Integrated GPUs
 (जैसे RTX Spark) पर इसके बजाय एक पुरानी host-memory जाँच ऐसे loads को अस्वीकार करती है, "Insufficient host memory for a mapped safetensors load …" के साथ।
 
 यह जाँच उन बड़े single-file models को कवर करती है जिन्हें Invoke खुद पढ़ता है, जैसे FLUX, Qwen-Image, Krea-2, MiniMax-H3 और LTX-2, और उनके text encoders। यह SD 1.5 और SDXL के single-file checkpoints को कवर नहीं करती, जिन्हें
-diffusers पढ़ता है, न ही SDNQ-quantized models, ControlNets, IP-Adapters, LoRAs या folders के रूप में रखे ज़्यादातर models को। कवर किए गए reads में भी, Invoke के पढ़ते समय कोई दूसरा program, या किसी दूसरी GPU पर चल रही generation, memory ले सकती है। तब committed memory फिर भी खत्म हो सकती है, और process
+diffusers पढ़ता है, न ही SDNQ-quantized models, ControlNets, IP-Adapters, LoRAs, VAEs या folders के रूप में रखे ज़्यादातर models को। Single-file Mistral text encoder में रखा tokenizer उस फ़ाइल को map किए बिना पढ़ा जाता है। कवर किए गए reads में भी, Invoke के पढ़ते समय कोई दूसरा program, या किसी दूसरी GPU पर चल रही generation, memory ले सकती है। तब committed memory फिर भी खत्म हो सकती है, और process
 Windows error code `3221225477` के साथ, या बिना किसी error के और `eventvwr.msc` में error `0xc0000005` (वही code hex में) के साथ बंद हो जाता है।
 
 एक आम पैटर्न: पहली generation चलती है, और बाद वाली तब fail या crash होती है जब किसी बड़े component को दोबारा पढ़ना पड़ता है, जैसे prompt बदलने के बाद। RAM cache उसे रखने के लिए बहुत

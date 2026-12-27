@@ -386,8 +386,7 @@ class TestGetSizeFs:
             config, plain, SubModelType.Transformer, include_host=include_host
         )
         assert (size, demand) == (plain.stat().st_size, memory_manager.MappedSafetensors(plain.stat().st_size, size))
-        # A bundle: the whole file is mapped. Construction is the larger of the converted scales (none) and
-        # min(1 GiB, file) = the file here.
+        # A bundle: the whole file is mapped, so construction is min(1 GiB, file) = the file here.
         size, demand = loader._get_load_size_estimates(
             config, bundle, SubModelType.Transformer, include_host=include_host
         )

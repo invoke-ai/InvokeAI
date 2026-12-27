@@ -77,7 +77,7 @@ from invokeai.backend.model_manager.load.load_default import (
     _model_declared_skip_patterns,
     resolve_submodel_path,
 )
-from invokeai.backend.model_manager.load.model_cache.memory_manager import HostMemoryEstimate, MappedSafetensors
+from invokeai.backend.model_manager.load.model_cache.memory_manager import HostMemoryEstimate
 from invokeai.backend.model_manager.load.model_loader_registry import ModelLoaderRegistry
 from invokeai.backend.model_manager.load.model_loaders.flux2_state_dict_utils import (
     convert_flux2_bfl_to_diffusers,
@@ -971,18 +971,14 @@ class FluxCheckpointModel(ModelLoader):
         source_bytes = safetensors_payload_bytes(model_path, selected)
         # The transformer is a subset, but the mapping covers the whole file.
         demand = self._mapped_safetensors_demand(config, model_path, submodel_type, source_bytes)
-        if not include_host:
+        # A mapped demand needs no scale figure: the converted scales are a few kB, within its construction bytes.
+        if not include_host or demand is not None:
             return source_bytes, demand
         converted_scale_bytes = sum(
             math.prod(entry["shape"]) * torch.bfloat16.itemsize
             for key, entry in selected.items()
             if key.endswith("scale") and not is_scale_metadata_key(key) and entry.get("dtype") != "BF16"
         )
-        if demand is not None:
-            # The selected tensors are views of the mapping; only the converted scales are copied.
-            return source_bytes, MappedSafetensors(
-                demand.file_bytes, max(demand.construction_bytes, converted_scale_bytes), demand.file_name
-            )
         return source_bytes, source_bytes + converted_scale_bytes
 
     def _load_model(

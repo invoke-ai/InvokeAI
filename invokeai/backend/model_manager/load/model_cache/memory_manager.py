@@ -1,6 +1,7 @@
 """Memory policy and capacity accounting for a single generation-device cache."""
 
 import gc
+import math
 import sys
 import time
 import weakref
@@ -23,6 +24,7 @@ from invokeai.backend.model_manager.load.model_cache.cached_model.cached_model_w
     HostMemoryAdmissionError,
 )
 from invokeai.backend.model_manager.load.model_cache.torch_module_autocast import weight_streaming
+from invokeai.backend.model_manager.load.model_util import TENSORLESS_MODEL_TYPES
 from invokeai.backend.util import devices
 from invokeai.backend.util.devices import (
     EmptyCacheOutcome,
@@ -133,11 +135,18 @@ class MappedSafetensors:
 
     @property
     def windows_commit_bytes(self) -> int:
+        """What integrated CUDA admission charges: the read and the construction, summed.
+
+        Larger than `windows_read_peak_bytes` only with layerwise storage, by F - min(GB, F). There the one check
+        before the load covers everything the load adds to the shared pool, and the sum is kept as a conservative bound:
+        a smaller charge has not been measured on integrated hardware.
+        """
         # safe_open temporarily holds two mappings on Windows (safetensors 0.8.0).
         return 2 * self.file_bytes + self.construction_bytes
 
     @property
     def windows_read_peak_bytes(self) -> int:
+        """What the commit check of other devices probes for: the read alone."""
         # The doubled mapping exists only while safe_open runs. Construction follows against one mapping and is
         # admitted separately by the loader's install(reserve=...), where a shortfall is an ordinary MemoryError.
         # That holds for layerwise storage too: once safe_open closes, one mapping (F) plus at most F of dense
@@ -159,6 +168,13 @@ class MappedSafetensors:
 
 
 HostMemoryEstimate = int | MappedSafetensors | None
+
+# Allowances of the bound on what a commit sweep can free; both deliberately generous, neither measured.
+# Per tensorless entry (tokenizer, processor, scheduler), for the Python objects whose size the cache does not record.
+_TENSORLESS_ENTRY_BOUND = GB
+# Once per bound, for what eviction returns that no entry's size covers (module objects, buffers kept outside the
+# state dict, allocator bookkeeping): a bound that is too low refuses a load that would have worked.
+_COMMIT_BOUND_SLACK = GB
 
 
 @dataclass(frozen=True)
@@ -844,21 +860,14 @@ class MemoryManager:
             self._cache._sync_current_stats()
         return CacheClearResult(models_cleared, bytes_freed, vram_release_refused=refused)
 
-    def evict_unlocked(
-        self, is_satisfied: Callable[[], bool] | None, reason: str, *, honor_first_use_grace: bool = True
-    ) -> tuple[int, int]:
-        """Drop idle LRU entries under the cache lock. Peer and budget sweeps honor unclaimed put() grace.
-
-        A synchronous sweep passes `honor_first_use_grace=False`, like `make_room`: the grace's releaser is the
-        loader's own progress, so an orphaned grace must stay reachable.
-        """
+    def evict_unlocked(self, is_satisfied: Callable[[], bool] | None, reason: str) -> tuple[int, int]:
+        """Drop idle LRU entries under the cache lock. A sweep with `is_satisfied` (peer, budget and Windows commit
+        sweeps) honors unclaimed put() grace."""
         cache = self._cache
         models_cleared = bytes_freed = pos = 0
         while pos < len(cache._cache_stack) and (is_satisfied is None or not is_satisfied()):
             entry = cache._cached_models[cache._cache_stack[pos]]
-            if not self._is_evictable_by_make_room(entry) or (
-                is_satisfied is not None and honor_first_use_grace and entry.awaiting_first_use
-            ):
+            if not self._is_evictable_by_make_room(entry) or (is_satisfied is not None and entry.awaiting_first_use):
                 pos += 1
                 continue
             cache._logger.debug(
@@ -926,6 +935,9 @@ class MemoryManager:
         phase needs no new host storage, even when its result counts toward the cap.
         """
         peak = cache_bytes if host_bytes_needed is None else host_bytes_needed
+        if isinstance(peak, MappedSafetensors) and peak.applies() and not self.host_admission_applies():
+            # Before make_room, which evicts for the RAM cache cap: a load that cannot succeed must evict nothing.
+            self._refuse_impossible_windows_read(peak)
         result = self._cache.make_room(cache_bytes, host_bytes_needed=peak)
         if isinstance(peak, MappedSafetensors):
             if peak.applies() and not self.host_admission_applies():
@@ -984,13 +996,103 @@ class MemoryManager:
         self.reclaim_unused_memory()
         if can_commit():
             return
+        raise self._windows_commit_refusal(demand)
+
+    def _refuse_impossible_windows_read(self, demand: MappedSafetensors) -> None:
+        """Refuse, before anything is evicted, a mapped read that giving back every cached model could not cover.
+
+        Without a bound on what a sweep could free, it passes and `_ensure_windows_commit` sweeps and probes.
+        """
+        cache = self._cache
+        need = demand.windows_read_peak_bytes
+        if devices.windows_can_commit(need) is not False:
+            return
+        # Garbage and unused allocator blocks hold commit that no cache entry accounts for.
+        self.reclaim_unused_memory()
+        if cache.shared_cpu_weights is not None:
+            # A finalizer run by that collection only queued its shared weights' release; this read applies the queue.
+            cache.shared_cpu_weights.total_bytes_in_use()
+        if devices.windows_can_commit(need) is not False:
+            return
+        releasable = self._windows_releasable_commit_bound()
+        # A sweep frees at most `releasable`, so if the rest of the demand cannot be committed now, no sweep makes the
+        # whole of it fit. Probing that rest, rather than comparing with the system's free commit, counts page-file
+        # growth and job limits as the final probe does.
+        if releasable is not None and releasable < need and devices.windows_can_commit(need - releasable) is False:
+            # Read once more: a peer session that started since the bound was taken may hold what the sweep would get.
+            if not TorchDevice._another_generation_device_busy():
+                raise self._windows_commit_refusal(demand)
+
+    def _windows_releasable_commit_bound(self) -> int | None:
+        """An upper bound on the commit a sweep of `_ensure_windows_commit` could free, or None without one.
+
+        Every entry of this cache and its peers, every byte torch's allocators hold unused, and slack. There is none
+        while any of these caches holds a model in use or another device works: what is locked or allocated now can
+        become releasable before or during the sweep.
+        """
+        cache = self._cache
+        peers = cache._ram_budget.peer_caches(exclude=cache) if cache._ram_budget is not None else []
+        if TorchDevice._another_generation_device_busy():
+            return None
+        releasable = _COMMIT_BOUND_SLACK
+        for bound in (cache.releasable_commit_bound, *(peer._releasable_commit_bound_for_peer for peer in peers)):
+            entries_bytes = bound()
+            if entries_bytes is None:
+                return None
+            releasable += entries_bytes
+        try:
+            for backend in (torch.cuda, getattr(torch, "xpu", None)):
+                if backend is not None and backend.is_available():
+                    for index in range(backend.device_count()):
+                        releasable += backend.memory_reserved(index) - backend.memory_allocated(index)
+        except RuntimeError:
+            return None
+        return releasable
+
+    def releasable_entry_bytes(self) -> int | None:
+        """An upper bound on the commit that dropping every entry frees, or None if one cannot be bounded.
+
+        None too while an entry cannot be dropped now: its holder may release it before the sweep gets there.
+
+        The caller holds the cache lock. `_eviction_ceiling` prices RAM copies, whole file mappings and VRAM, which
+        WDDM charges to commit and returns with the trim. Weights that two caches share count in each.
+        """
+        if self.has_unevictable_entry():
+            return None
+        ceiling = self._evictable_ceiling()
+        releasable = ceiling.pool_bytes
+        for key, candidate in ceiling.candidates.items():
+            if candidate.unmapped_bytes is None:
+                if not isinstance(self._cache._cached_models[key].cached_model.model, TENSORLESS_MODEL_TYPES):
+                    return None
+                releasable += _TENSORLESS_ENTRY_BOUND
+        return releasable
+
+    def has_unevictable_entry(self) -> bool:
+        """The caller holds the cache lock."""
+        return not all(self._is_evictable_by_make_room(entry) for entry in self._cache._cached_models.values())
+
+    def _evictable_ceiling(self) -> _EvictionCeiling:
+        cache = self._cache
+        return self._eviction_ceiling(
+            (key for key in cache._cache_stack if self._is_evictable_by_make_room(cache._cached_models[key])),
+            check_mappings=sys.platform == "win32",
+        )
+
+    @staticmethod
+    def _windows_commit_refusal(demand: MappedSafetensors) -> MemoryError:
+        need = demand.windows_read_peak_bytes
         free = devices._windows_commit_available()
+        available = growth = ""
         # The probe also sees job and per-process limits, so the system-wide reading can exceed the need.
-        available = f", and only about {free / GB:.1f} GiB is available" if free is not None and free < need else ""
-        raise MemoryError(
+        if free is not None and free < need:
+            available = f", and only about {free / GB:.1f} GiB is available"
+            # Rounded up, so that enlarging by the figure is never short of the gap.
+            growth = f" by about {math.ceil((need - free) / GB * 10) / 10:.1f} GiB"
+        return MemoryError(
             f"Windows cannot provide enough virtual memory to read '{demand.file_name or 'the model file'}': "
             f"reading it needs about {need / GB:.1f} GiB of committed memory (RAM plus page file){available}. "
-            "Close other programs or enlarge the Windows page file: "
+            f"Close other programs or enlarge the Windows page file{growth}: "
             "https://invoke.ai/configuration/optimization/low-vram-mode/#windows-page-file"
         )
 
@@ -1049,12 +1151,6 @@ class MemoryManager:
             # Pending releases can stop local and peer eviction. Admission still requires measured headroom.
             return has_cache_room() and has_host_headroom(include_pending=True)
 
-        def eviction_ceiling() -> _EvictionCeiling:
-            return self._eviction_ceiling(
-                (key for key in cache._cache_stack if self._is_evictable_by_make_room(cache._cached_models[key])),
-                check_mappings=sys.platform == "win32",
-            )
-
         # Avoid forcing disk reloads for an impossible request. Peer caches and entries without
         # a known size (e.g. tokenizers) can release more than this local ceiling can prove.
         trim_attempted = False
@@ -1099,14 +1195,14 @@ class MemoryManager:
             host_available = host_available_now()
             shortfall = host_bytes_needed - host_available
             if shortfall > 0:
-                ceiling = eviction_ceiling()
+                ceiling = self._evictable_ceiling()
                 # A last handle can die while Windows inspects the mapping it kept committed.
                 if ceiling.checked_mappings and not ceiling.unknown_sizes and ceiling.pool_bytes < shortfall:
                     if any(
                         self._is_evictable_by_make_room(cache._cached_models[key])
                         for key in cache._cached_models.keys() - ceiling.candidates.keys()
                     ):
-                        ceiling = eviction_ceiling()
+                        ceiling = self._evictable_ceiling()
                 if not can_cover_host_request(ceiling, host_available):
                     return CacheClearResult(
                         models_cleared=0,
@@ -1139,7 +1235,7 @@ class MemoryManager:
                 # An optimistic drop may have returned nothing. Retry once if a holder became idle.
                 if not any(self._is_evictable_by_make_room(cache._cached_models[key]) for key in held):
                     break
-                ceiling = eviction_ceiling()
+                ceiling = self._evictable_ceiling()
                 if not can_cover_host_request(ceiling, host_available_now()):
                     break
                 held.clear()

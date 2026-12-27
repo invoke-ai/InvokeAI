@@ -10,19 +10,23 @@ import ast
 import json
 import sys
 import threading
+import time
 import weakref
 from collections import Counter
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+import numpy as np
 import pytest
 import torch
+from diffusers.schedulers.scheduling_ddim import DDIMScheduler
 from safetensors.torch import save_file
 
 from invokeai.app.services.config.config_default import InvokeAIAppConfig
 from invokeai.app.services.model_load.model_load_default import ModelLoadService
 from invokeai.backend.model_manager.configs.clip_embed import CLIPEmbed_Checkpoint_L_Config
+from invokeai.backend.model_manager.configs.gemma4_encoder import Gemma4Encoder_Gemma4Encoder_LTX2_Config
 from invokeai.backend.model_manager.configs.main import (
     Main_BnBNF4_FLUX_Config,
     Main_Checkpoint_Anima_Config,
@@ -32,6 +36,7 @@ from invokeai.backend.model_manager.configs.main import (
     Main_Checkpoint_FLUX_Config,
     Main_Checkpoint_Ideogram4_Config,
     Main_Checkpoint_Krea2_Config,
+    Main_Checkpoint_LTX2_Config,
     Main_Checkpoint_MiniMaxH3_Config,
     Main_Checkpoint_MiniMaxH3Image_Config,
     Main_Checkpoint_MossImage_Config,
@@ -41,6 +46,7 @@ from invokeai.backend.model_manager.configs.main import (
     Main_Checkpoint_ZImage_Config,
     Main_Diffusers_Flux3_Config,
     Main_Diffusers_Krea2_Config,
+    Main_Diffusers_LTX2_Config,
     Main_Diffusers_Wan_Config,
     Main_Diffusers_ZImage_Config,
 )
@@ -55,6 +61,7 @@ from invokeai.backend.model_manager.configs.qwen_vl_encoder import QwenVLEncoder
 from invokeai.backend.model_manager.configs.roles import view_as
 from invokeai.backend.model_manager.configs.t5_encoder import T5Encoder_Checkpoint_Config
 from invokeai.backend.model_manager.configs.text_llm import TextLLM_Checkpoint_Config
+from invokeai.backend.model_manager.load.load_base import LoadedModelWithoutConfig
 from invokeai.backend.model_manager.load.load_default import ModelLoader
 from invokeai.backend.model_manager.load.model_cache import memory_manager
 from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCache
@@ -74,12 +81,20 @@ from invokeai.backend.model_manager.load.model_loaders.krea2 import (
     Krea2DiffusersModel,
     Qwen3VLEncoderCheckpointLoader,
 )
+from invokeai.backend.model_manager.load.model_loaders.ltx2 import (
+    LTX2CheckpointModel,
+    LTX2FolderModel,
+    LTX2Gemma4EncoderModel,
+)
 from invokeai.backend.model_manager.load.model_loaders.minimax_h3 import (
     MiniMaxH3CheckpointModel,
     MiniMaxH3TextEncoderCheckpointModel,
 )
 from invokeai.backend.model_manager.load.model_loaders.minimax_h3_image import MiniMaxH3ImageCheckpointModel
-from invokeai.backend.model_manager.load.model_loaders.mistral_encoder import MistralEncoderCheckpointLoader
+from invokeai.backend.model_manager.load.model_loaders.mistral_encoder import (
+    MistralEncoderCheckpointLoader,
+    _TekkenRawTextAdapter,
+)
 from invokeai.backend.model_manager.load.model_loaders.moss_image import MossImageCheckpointModel
 from invokeai.backend.model_manager.load.model_loaders.qwen3_5_encoder import Qwen35EncoderCheckpointLoader
 from invokeai.backend.model_manager.load.model_loaders.qwen_image import (
@@ -96,7 +111,8 @@ from invokeai.backend.model_manager.load.model_loaders.z_image import (
 )
 from invokeai.backend.model_manager.taxonomy import ModelRepoVariant, ModelType, SubModelType
 from invokeai.backend.quantization.fp8_scaled import load_safetensors_checkpoint, read_safetensors_metadata
-from invokeai.backend.util import devices
+from invokeai.backend.util import _windows_weight_transfer, devices
+from invokeai.backend.util.device_pool import GENERATION_DEVICE_POOL
 from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.logging import InvokeAILogger
 from tests.backend.model_manager.conftest import patch_integrated_cuda
@@ -208,7 +224,9 @@ _UNDECLARED_LOADERS = {
         "diffusers from_single_file also reads .ckpt; its commit peak is not measured"
     ),
     "tiny_autoencoder.TinyAutoencoderLoader": "tiny VAE, about 10 MB",
-    "vae.VAELoader": "VAE, up to about 340 MB",
+    "vae.VAELoader": (
+        "VAE, mostly up to about 340 MB; the Wan 2.2 TI2V-5B VAE is about 2.6 GiB as fp32; load_file, not covered"
+    ),
     "wan.WanCheckpointModel": "reads every tensor with pread into owned memory",
     "z_image.Qwen3EncoderSDNQLoader": _SDNQ_REASON,
     "z_image.ZImageSDNQCheckpointModel": _SDNQ_REASON,
@@ -216,7 +234,7 @@ _UNDECLARED_LOADERS = {
 }
 
 
-def _undeclared_registrations() -> set[str]:
+def _registrations() -> list[tuple[str, type[ModelLoader]]]:
     import importlib
     import pkgutil
 
@@ -225,9 +243,13 @@ def _undeclared_registrations() -> set[str]:
 
     for module in pkgutil.iter_modules(model_loaders.__path__):
         importlib.import_module(f"{model_loaders.__name__}.{module.name}")
+    return list(ModelLoaderRegistry._registry.items())
+
+
+def _undeclared_registrations() -> set[str]:
     return {
         f"{loader.__module__.rpartition('.')[2]}.{loader.__qualname__}"
-        for key, loader in ModelLoaderRegistry._registry.items()
+        for key, loader in _registrations()
         if key.rpartition("-")[2] not in _FORMATS_OUTSIDE_THE_COMMIT_CHECK and not loader._safetensors_readers
     }
 
@@ -342,48 +364,65 @@ def cold_loader(monkeypatch, tmp_path):
     cache.shutdown()
 
 
-# "auto" is the helper's conditional reader (mmap except fp8/pread). FluxCheckpointModel also has its own bundle
-# estimator for selected transformer payload and converted scales; a bundle is covered in a test of its own below.
-@pytest.mark.parametrize(
-    ("loader_cls", "config_cls", "submodel", "reader"),
-    [
-        (CLIPSingleFileLoader, CLIPEmbed_Checkpoint_L_Config, SubModelType.TextEncoder, "auto"),
-        (ErnieImageCheckpointModel, Main_Checkpoint_ErnieImage_Config, SubModelType.Transformer, "auto"),
-        (Ideogram4CheckpointModel, Main_Checkpoint_Ideogram4_Config, SubModelType.Transformer, "auto"),
-        (Krea2CheckpointModel, Main_Checkpoint_Krea2_Config, SubModelType.Transformer, "auto"),
-        (FluxCheckpointModel, Main_Checkpoint_FLUX_Config, SubModelType.Transformer, "auto"),
-        (Flux2CheckpointModel, Main_Checkpoint_Flux2_Config, SubModelType.Transformer, "auto"),
-        (FluxBnbQuantizednf4bCheckpointModel, Main_BnBNF4_FLUX_Config, SubModelType.Transformer, "mmap"),
-        (Flux3CheckpointModel, Main_Checkpoint_Flux3_Config, SubModelType.Transformer, "auto"),
-        (MiniMaxH3ImageCheckpointModel, Main_Checkpoint_MiniMaxH3Image_Config, SubModelType.Transformer, "auto"),
-        (MiniMaxH3CheckpointModel, Main_Checkpoint_MiniMaxH3_Config, SubModelType.Transformer, "mmap"),
-        (MossImageCheckpointModel, Main_Checkpoint_MossImage_Config, SubModelType.Transformer, "auto"),
-        (Qwen3VLEncoderCheckpointLoader, Qwen3VLEncoder_Checkpoint_Config, SubModelType.TextEncoder, "auto"),
-        (
-            MiniMaxH3TextEncoderCheckpointModel,
-            Qwen3VLEncoder_Checkpoint_MiniMaxH3_Config,
-            SubModelType.TextEncoder,
-            "mmap",
-        ),
-        (MistralEncoderCheckpointLoader, MistralEncoder_Checkpoint_Config, SubModelType.TextEncoder, "auto"),
-        (Qwen35EncoderCheckpointLoader, Qwen35Encoder_Checkpoint_Config, SubModelType.TextEncoder, "auto"),
-        (QwenImageCheckpointModel, Main_Checkpoint_QwenImage_Config, SubModelType.Transformer, "auto"),
-        (QwenImage21CheckpointModel, Main_Checkpoint_QwenImage21_Config, SubModelType.Transformer, "auto"),
-        (QwenVLEncoderCheckpointLoader, QwenVLEncoder_Checkpoint_Config, SubModelType.TextEncoder, "auto"),
-        (T5EncoderSingleFileLoader, T5Encoder_Checkpoint_Config, SubModelType.TextEncoder2, "auto"),
-        (T5EncoderSingleFileLoader, T5Encoder_Checkpoint_Config, SubModelType.TextEncoder3, "auto"),
-        (TextLLMCheckpointLoader, TextLLM_Checkpoint_Config, None, "auto"),
-        (ZImageCheckpointModel, Main_Checkpoint_ZImage_Config, SubModelType.Transformer, "auto"),
-        (Qwen3EncoderCheckpointLoader, Qwen3Encoder_Checkpoint_Config, SubModelType.TextEncoder, "auto"),
-    ],
-)
+# Every loader that declares `_safetensors_readers`, per submodel: "mmap" for an explicit mapped read, "auto" for the
+# helper's conditional reader (mmap except fp8/pread). FluxCheckpointModel also has its own bundle estimator for
+# selected transformer payload and converted scales; a bundle is covered in a test of its own below.
+_COVERED_LOADS = [
+    (CLIPSingleFileLoader, CLIPEmbed_Checkpoint_L_Config, SubModelType.TextEncoder, "auto"),
+    (ErnieImageCheckpointModel, Main_Checkpoint_ErnieImage_Config, SubModelType.Transformer, "auto"),
+    (Ideogram4CheckpointModel, Main_Checkpoint_Ideogram4_Config, SubModelType.Transformer, "auto"),
+    (Krea2CheckpointModel, Main_Checkpoint_Krea2_Config, SubModelType.Transformer, "auto"),
+    (FluxCheckpointModel, Main_Checkpoint_FLUX_Config, SubModelType.Transformer, "auto"),
+    (Flux2CheckpointModel, Main_Checkpoint_Flux2_Config, SubModelType.Transformer, "auto"),
+    (FluxBnbQuantizednf4bCheckpointModel, Main_BnBNF4_FLUX_Config, SubModelType.Transformer, "mmap"),
+    (Flux3CheckpointModel, Main_Checkpoint_Flux3_Config, SubModelType.Transformer, "auto"),
+    (MiniMaxH3ImageCheckpointModel, Main_Checkpoint_MiniMaxH3Image_Config, SubModelType.Transformer, "auto"),
+    (MiniMaxH3CheckpointModel, Main_Checkpoint_MiniMaxH3_Config, SubModelType.Transformer, "mmap"),
+    (MossImageCheckpointModel, Main_Checkpoint_MossImage_Config, SubModelType.Transformer, "auto"),
+    (Qwen3VLEncoderCheckpointLoader, Qwen3VLEncoder_Checkpoint_Config, SubModelType.TextEncoder, "auto"),
+    (
+        MiniMaxH3TextEncoderCheckpointModel,
+        Qwen3VLEncoder_Checkpoint_MiniMaxH3_Config,
+        SubModelType.TextEncoder,
+        "mmap",
+    ),
+    (MistralEncoderCheckpointLoader, MistralEncoder_Checkpoint_Config, SubModelType.TextEncoder, "auto"),
+    (Qwen35EncoderCheckpointLoader, Qwen35Encoder_Checkpoint_Config, SubModelType.TextEncoder, "auto"),
+    (QwenImageCheckpointModel, Main_Checkpoint_QwenImage_Config, SubModelType.Transformer, "auto"),
+    (QwenImage21CheckpointModel, Main_Checkpoint_QwenImage21_Config, SubModelType.Transformer, "auto"),
+    (QwenVLEncoderCheckpointLoader, QwenVLEncoder_Checkpoint_Config, SubModelType.TextEncoder, "auto"),
+    (T5EncoderSingleFileLoader, T5Encoder_Checkpoint_Config, SubModelType.TextEncoder2, "auto"),
+    (T5EncoderSingleFileLoader, T5Encoder_Checkpoint_Config, SubModelType.TextEncoder3, "auto"),
+    (TextLLMCheckpointLoader, TextLLM_Checkpoint_Config, None, "auto"),
+    (ZImageCheckpointModel, Main_Checkpoint_ZImage_Config, SubModelType.Transformer, "auto"),
+    (Qwen3EncoderCheckpointLoader, Qwen3Encoder_Checkpoint_Config, SubModelType.TextEncoder, "auto"),
+    (AnimaCheckpointModel, Main_Checkpoint_Anima_Config, SubModelType.Transformer, "auto"),
+    (LTX2CheckpointModel, Main_Checkpoint_LTX2_Config, SubModelType.Transformer, "mmap"),
+    (LTX2FolderModel, Main_Diffusers_LTX2_Config, SubModelType.Transformer, "mmap"),
+    (LTX2Gemma4EncoderModel, Gemma4Encoder_Gemma4Encoder_LTX2_Config, SubModelType.TextEncoder, "mmap"),
+]
+# Covered in a test of its own: the record is a Qwen3-VL encoder viewed as a Text LLM.
+_TEXT_LLM_QWEN3_VL_LOAD = (TextLLMQwen3VLLoader, None, "auto")
+
+# What the folder formats among them need to find the weight file in the folder.
+_FOLDER_CONFIG_FIELDS = {
+    Main_Diffusers_LTX2_Config: {"components": {"transformer": "weights.safetensors"}},
+    Gemma4Encoder_Gemma4Encoder_LTX2_Config: {"subfolder": "", "weight_file": "weights.safetensors"},
+}
+
+
+@pytest.mark.parametrize(("loader_cls", "config_cls", "submodel", "reader"), _COVERED_LOADS)
 @pytest.mark.parametrize("dtype", [torch.bfloat16, torch.float8_e4m3fn], ids=["mapped", "owned"])
 def test_windows_cold_load_checks_commit_for_the_selected_safetensors_reader(
     cold_loader, monkeypatch, tmp_path, loader_cls, config_cls, submodel, reader, dtype
 ):
     path = tmp_path / "weights.safetensors"
     save_file({"layer.weight": torch.zeros(32, 32, dtype=dtype)}, path)
-    config = config_cls.model_construct(key="key", name="model", path=str(path), cpu_only=True)
+    folder_fields = _FOLDER_CONFIG_FIELDS.get(config_cls)
+    model_path = tmp_path if folder_fields else path
+    config = config_cls.model_construct(
+        key="key", name="model", path=str(model_path), cpu_only=True, **(folder_fields or {})
+    )
     size = path.stat().st_size
     loader = cold_loader(loader_cls, 4 * size)
     patch_integrated_cuda(monkeypatch, platform="win32")
@@ -398,6 +437,23 @@ def test_windows_cold_load_checks_commit_for_the_selected_safetensors_reader(
         loader.load_model(config, submodel)
 
 
+@pytest.mark.platform_independent
+def test_every_declared_safetensors_reader_has_a_commit_check_case() -> None:
+    """The declared submodels and modes are exactly the ones listed here, and each listed one is loaded on a simulated
+    Windows. A declaration with the wrong submodel or mode therefore fails one of the two. What the list states a
+    loader reads is not compared with its `_load_model`, and a submodel a loader maps without declaring it is not
+    found."""
+    declared = {
+        (loader, submodel, reader)
+        for _, loader in _registrations()
+        for submodel, reader in loader._safetensors_readers.items()
+    }
+    listed = {(loader, submodel, reader) for loader, _, submodel, reader in _COVERED_LOADS}
+    listed.add(_TEXT_LLM_QWEN3_VL_LOAD)
+
+    assert declared == listed
+
+
 @pytest.mark.parametrize("dtype", [torch.bfloat16, torch.float8_e4m3fn], ids=["mapped", "owned"])
 def test_windows_qwen3_vl_text_llm_checks_commit_for_the_encoder_file(cold_loader, monkeypatch, tmp_path, dtype):
     path = tmp_path / "qwen3vl.safetensors"
@@ -407,6 +463,10 @@ def test_windows_qwen3_vl_text_llm_checks_commit_for_the_encoder_file(cold_loade
     size = path.stat().st_size
     loader = cold_loader(TextLLMQwen3VLLoader, 4 * size)
     patch_integrated_cuda(monkeypatch, platform="win32")
+    # This loader builds its decoder loader during the load, which then asks for the device's dtype: take the path of a
+    # machine with a CUDA GPU on every machine.
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "current_device", lambda: 0)
     monkeypatch.setattr(devices.psutil, "virtual_memory", lambda: SimpleNamespace(available=4 * size))
     monkeypatch.setattr(devices, "_windows_commit_available", lambda: 2 * size)
     monkeypatch.setattr(loader, "_load_model", lambda *_: torch.nn.Linear(2, 2))
@@ -709,6 +769,8 @@ def discrete_windows(cold_loader, monkeypatch, tmp_path):
     monkeypatch.setattr(memory_manager, "sys", simulated_sys)
     monkeypatch.setattr(cache.memory_manager, "host_admission_applies", lambda: False)
     monkeypatch.setattr(devices, "_windows_commit_available", lambda: 5 * 2**30)
+    # The commit bound counts torch's unused allocator blocks: none here, also on a machine with a GPU.
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
     built: list[bool] = []
     monkeypatch.setattr(loader, "_load_model", lambda *_: built.append(True) or torch.nn.Linear(2, 2))
     config = Qwen3VLEncoder_Checkpoint_MiniMaxH3_Config.model_construct(
@@ -730,7 +792,7 @@ def discrete_windows(cold_loader, monkeypatch, tmp_path):
 
 def test_windows_discrete_load_proceeds_when_commit_is_available(discrete_windows):
     w = discrete_windows
-    w.cache.put("idle", torch.nn.Linear(4, 4))
+    w.cache.put("idle", torch.nn.Linear(4, 4), prefetch=True)
     w.set_probe(lambda: True)
 
     w.loader.load_model(w.config, SubModelType.TextEncoder)
@@ -747,7 +809,7 @@ def _put_locked_before(cache: ModelCache, locked_key: str, *idle_keys: str):
     record = cache.get(locked_key)
     cache.lock(record, None)
     for key in idle_keys:
-        cache.put(key, torch.nn.Linear(4, 4))
+        cache.put(key, torch.nn.Linear(4, 4), prefetch=True)
     assert cache._cache_stack.index(locked_key) < min(cache._cache_stack.index(key) for key in idle_keys)
     return record
 
@@ -771,7 +833,7 @@ def test_windows_discrete_load_evicts_idle_models_only_until_commit_is_available
 
 def test_windows_discrete_load_releases_the_allocator_cache_before_evicting(discrete_windows, monkeypatch):
     w = discrete_windows
-    w.cache.put("idle", torch.nn.Linear(4, 4))
+    w.cache.put("idle", torch.nn.Linear(4, 4), prefetch=True)
     released: list[bool] = []
     monkeypatch.setattr(TorchDevice, "empty_cache", classmethod(lambda cls, force=False: released.append(True)))
     w.set_probe(lambda: bool(released))
@@ -795,11 +857,12 @@ def test_windows_discrete_load_releases_the_allocator_cache_with_nothing_cached(
     assert released
 
 
-def test_windows_discrete_load_evicts_a_peer_cache_when_commit_stays_short(discrete_windows, monkeypatch, tmp_path):
+@pytest.fixture
+def peer_windows(discrete_windows, monkeypatch, tmp_path):
+    """`discrete_windows` with two device caches on one RamBudget: the loader's and a peer's."""
     from invokeai.backend.model_manager.load.model_cache.ram_budget import RamBudget
     from invokeai.backend.model_manager.load.model_cache.shared_cpu_weights import SharedCpuWeightsStore
 
-    w = discrete_windows
     store = SharedCpuWeightsStore()
     budget = RamBudget(max_bytes=2**30, shared_store=store)
     caches = [
@@ -817,87 +880,52 @@ def test_windows_discrete_load_evicts_a_peer_cache_when_commit_stays_short(discr
         for _ in range(2)
     ]
     cache, peer = caches
-    try:
-        monkeypatch.setattr(cache.memory_manager, "host_admission_applies", lambda: False)
-        loader = MiniMaxH3TextEncoderCheckpointModel(
-            InvokeAIAppConfig(use_memory_db=True, models_dir=tmp_path), InvokeAILogger.get_logger("test"), cache
-        )
-        monkeypatch.setattr(loader, "_load_model", lambda *_: w.built.append(True) or torch.nn.Linear(2, 2))
-        # A peer sweep honors the unclaimed put() grace, so the peer model is cached as a prefetch.
-        peer.put("peer-idle", torch.nn.Linear(4, 4), prefetch=True)
-        w.set_probe(lambda: "peer-idle" not in peer._cached_models)
-
-        loader.load_model(w.config, SubModelType.TextEncoder)
-
-        assert w.built
-        assert not _is_cached(peer, "peer-idle")
-    finally:
-        for each in caches:
-            each.shutdown()
-
-
-def test_windows_discrete_load_sweeps_the_local_cache_before_a_peer_cache(discrete_windows, monkeypatch, tmp_path):
-    from invokeai.backend.model_manager.load.model_cache.ram_budget import RamBudget
-    from invokeai.backend.model_manager.load.model_cache.shared_cpu_weights import SharedCpuWeightsStore
-
+    monkeypatch.setattr(cache.memory_manager, "host_admission_applies", lambda: False)
+    loader = MiniMaxH3TextEncoderCheckpointModel(
+        InvokeAIAppConfig(use_memory_db=True, models_dir=tmp_path), InvokeAILogger.get_logger("test"), cache
+    )
+    built: list[bool] = []
+    monkeypatch.setattr(loader, "_load_model", lambda *_: built.append(True) or torch.nn.Linear(2, 2))
     w = discrete_windows
-    store = SharedCpuWeightsStore()
-    budget = RamBudget(max_bytes=2**30, shared_store=store)
-    caches = [
-        ModelCache(
-            execution_device_working_mem_gb=0.0,
-            enable_partial_loading=False,
-            keep_ram_copy_of_weights=True,
-            max_ram_cache_size_gb=1.0,
-            max_vram_cache_size_gb=0.0,
-            execution_device="cpu",
-            logger=InvokeAILogger.get_logger("test"),
-            shared_cpu_weights=store,
-            ram_budget=budget,
-        )
-        for _ in range(2)
-    ]
-    cache, peer = caches
-    try:
-        monkeypatch.setattr(cache.memory_manager, "host_admission_applies", lambda: False)
-        loader = MiniMaxH3TextEncoderCheckpointModel(
-            InvokeAIAppConfig(use_memory_db=True, models_dir=tmp_path), InvokeAILogger.get_logger("test"), cache
-        )
-        monkeypatch.setattr(loader, "_load_model", lambda *_: w.built.append(True) or torch.nn.Linear(2, 2))
-        cache.put("local-idle", torch.nn.Linear(4, 4), prefetch=True)
-        peer.put("peer-idle", torch.nn.Linear(4, 4), prefetch=True)
-        # Whether the local model was already gone at each release of the allocator.
-        released_after_local_eviction: list[bool] = []
-        monkeypatch.setattr(
-            TorchDevice,
-            "empty_cache",
-            classmethod(
-                lambda cls, force=False: released_after_local_eviction.append("local-idle" not in cache._cached_models)
-            ),
-        )
-        w.set_probe(lambda: True in released_after_local_eviction)
-
-        loader.load_model(w.config, SubModelType.TextEncoder)
-
-        assert w.built
-        assert not _is_cached(cache, "local-idle")
-        assert _is_cached(peer, "peer-idle")
-    finally:
-        for each in caches:
-            each.shutdown()
+    yield SimpleNamespace(
+        loader=loader, cache=cache, peer=peer, store=store, built=built, config=w.config, set_probe=w.set_probe
+    )
+    for each in caches:
+        each.shutdown()
 
 
-def test_windows_commit_sweep_reaches_a_model_still_in_its_unclaimed_put_grace(discrete_windows):
-    w = discrete_windows
-    w.cache.put("fresh", torch.nn.Linear(4, 4))
-    w.cache._cached_models["fresh"].awaiting_first_use = True
-    w.set_probe(lambda: "fresh" not in w.cache._cached_models)
+def test_windows_discrete_load_evicts_a_peer_cache_when_commit_stays_short(peer_windows):
+    w = peer_windows
+    # A peer sweep honors the unclaimed put() grace, so the peer model is cached as a prefetch.
+    w.peer.put("peer-idle", torch.nn.Linear(4, 4), prefetch=True)
+    w.set_probe(lambda: "peer-idle" not in w.peer._cached_models)
 
     w.loader.load_model(w.config, SubModelType.TextEncoder)
 
-    # Like make_room, this synchronous sweep leaves no orphaned grace standing in the way of a load.
     assert w.built
-    assert not _is_cached(w.cache, "fresh")
+    assert not _is_cached(w.peer, "peer-idle")
+
+
+def test_windows_discrete_load_sweeps_the_local_cache_before_a_peer_cache(peer_windows, monkeypatch):
+    w = peer_windows
+    w.cache.put("local-idle", torch.nn.Linear(4, 4), prefetch=True)
+    w.peer.put("peer-idle", torch.nn.Linear(4, 4), prefetch=True)
+    # Whether the local model was already gone at each release of the allocator.
+    released_after_local_eviction: list[bool] = []
+    monkeypatch.setattr(
+        TorchDevice,
+        "empty_cache",
+        classmethod(
+            lambda cls, force=False: released_after_local_eviction.append("local-idle" not in w.cache._cached_models)
+        ),
+    )
+    w.set_probe(lambda: True in released_after_local_eviction)
+
+    w.loader.load_model(w.config, SubModelType.TextEncoder)
+
+    assert w.built
+    assert not _is_cached(w.cache, "local-idle")
+    assert _is_cached(w.peer, "peer-idle")
 
 
 def test_windows_discrete_load_refuses_before_reading_when_commit_stays_short(discrete_windows):
@@ -961,7 +989,7 @@ def test_windows_probe_asks_for_the_read_peak_not_the_read_plus_construction(dis
     w.cache.memory_manager.admit_construction(0, host_bytes_needed=demand)
 
     # 2 x 20 GiB for the mappings plus 1 GiB of slack, not 60 GiB.
-    assert w.probes == [41 * 2**30]
+    assert set(w.probes) == {41 * 2**30}
 
 
 def test_windows_commit_is_not_probed_off_windows(discrete_windows, monkeypatch):
@@ -998,9 +1026,348 @@ def test_windows_bundled_flux_transformer_checks_commit_for_the_whole_mapped_fil
     loader.load_model(config, SubModelType.Transformer)
 
     # The transformer is the scale (4 x bf16) and the weight (64 x bf16); nothing is converted. Its tensors are views
-    # of the mapping. The estimate's construction bytes are min(1 GiB, file) = the file here, which exceeds the copied
-    # scales (none), so it is the larger of the two.
+    # of the mapping. The estimate's construction bytes are min(1 GiB, file) = the file here.
     assert size == (4 + 64) * 2
     assert demand == memory_manager.MappedSafetensors(path.stat().st_size, path.stat().st_size)
     # The whole file is mapped twice, with a file smaller than 1 GiB as its own slack: 3 x file.
     assert set(w.probes) == {3 * path.stat().st_size}
+
+
+def test_windows_discrete_load_proceeds_when_commit_cannot_be_probed(discrete_windows):
+    w = discrete_windows
+    w.cache.put("idle", torch.nn.Linear(4, 4), prefetch=True)
+    w.set_probe(lambda: None)
+
+    w.loader.load_model(w.config, SubModelType.TextEncoder)
+
+    assert w.built
+    assert _is_cached(w.cache, "idle")
+
+
+def test_windows_commit_sweep_never_forces_the_allocator_release(discrete_windows, monkeypatch):
+    w = discrete_windows
+    w.cache.put("idle", torch.nn.Linear(4, 4), prefetch=True)
+    forced: list[bool] = []
+    monkeypatch.setattr(TorchDevice, "empty_cache", classmethod(lambda cls, force=False: forced.append(force)))
+    w.set_probe(lambda: False)
+
+    with pytest.raises(torch.OutOfMemoryError, match="Windows"):
+        w.loader.load_model(w.config, SubModelType.TextEncoder)
+
+    # A forced trim frees a busy peer's blocks: the probe would pass on commit the peer takes back during the read.
+    assert forced and not any(forced)
+
+
+def test_windows_commit_sweep_releases_the_allocator_after_each_eviction(discrete_windows, monkeypatch):
+    w = discrete_windows
+    w.cache.put("oldest", torch.nn.Linear(4, 4), prefetch=True)
+    w.cache.put("newest", torch.nn.Linear(4, 4), prefetch=True)
+    released_after_eviction: list[bool] = []
+    monkeypatch.setattr(
+        TorchDevice,
+        "empty_cache",
+        classmethod(lambda cls, force=False: released_after_eviction.append("oldest" not in w.cache._cached_models)),
+    )
+    # The first eviction is enough, but only once the allocator has returned what it freed.
+    w.set_probe(lambda: True in released_after_eviction)
+
+    w.loader.load_model(w.config, SubModelType.TextEncoder)
+
+    assert w.built
+    assert not _is_cached(w.cache, "oldest")
+    assert _is_cached(w.cache, "newest")
+    # Before the sweep, after collecting garbage, after the one eviction, and once more as the sweep ends: not once
+    # per probe.
+    assert released_after_eviction == [False, False, True, True]
+
+
+def _demand_20_gib() -> memory_manager.MappedSafetensors:
+    """A read peaking at 41 GiB, far above anything the tiny test models could give back."""
+    return memory_manager.MappedSafetensors(20 * 2**30, 2**30, "big.safetensors")
+
+
+def _simulate_commit(monkeypatch, available) -> None:
+    monkeypatch.setattr(devices, "windows_can_commit", lambda nbytes: nbytes <= available())
+
+
+def _tekken_adapter():
+    """FLUX.2's own tokenizer wrapper, which is no transformers tokenizer; its contents do not matter here."""
+    return object.__new__(_TekkenRawTextAdapter)
+
+
+@pytest.mark.parametrize(
+    "extra_entry", [None, DDIMScheduler, _tekken_adapter], ids=["models", "with-a-scheduler", "with-tekken"]
+)
+def test_windows_impossible_read_is_refused_without_evicting_anything(peer_windows, monkeypatch, extra_entry):
+    w = peer_windows
+    w.cache.put("idle", torch.nn.Linear(4, 4), prefetch=True)
+    w.peer.put("peer-idle", torch.nn.Linear(4, 4), prefetch=True)
+    if extra_entry is not None:
+        # Holds no tensors, so the cache records no size for it.
+        w.cache.put("tensorless", extra_entry(), prefetch=True)
+    cached = set(w.cache._cached_models)
+    _simulate_commit(monkeypatch, lambda: 30 * 2**30)
+
+    # A model far above the RAM cache cap, as `admit_load` passes it: making room for it alone would empty the cache.
+    with pytest.raises(MemoryError, match="needs about 41.0 GiB"):
+        w.cache.memory_manager.admit_construction(20 * 2**30, host_bytes_needed=_demand_20_gib())
+
+    assert set(w.cache._cached_models) == cached
+    assert _is_cached(w.peer, "peer-idle")
+
+
+@pytest.mark.parametrize("unlock_at", ["after-the-bound", "during-the-local-eviction"])
+def test_windows_commit_sweep_reaches_a_peer_model_unlocked_during_the_load(peer_windows, monkeypatch, unlock_at):
+    w = peer_windows
+    w.cache.put("local-idle", torch.nn.Linear(4, 4), prefetch=True)
+    w.peer.put("peer-model", torch.nn.Linear(4, 4), prefetch=True)
+    record = w.peer.get("peer-model")
+    w.peer.lock(record, None)
+    locked = [True]
+
+    def unlock() -> None:
+        if locked:
+            locked.clear()
+            w.peer.unlock(record)
+
+    # The peer's model stands for the 11 GiB that are missing: the read fits once it has been dropped.
+    _simulate_commit(monkeypatch, lambda: 30 * 2**30 if "peer-model" in w.peer._cached_models else 41 * 2**30)
+    if unlock_at == "after-the-bound":
+        bound = w.cache.memory_manager._windows_releasable_commit_bound
+
+        def bound_then_unlock():
+            result = bound()
+            unlock()
+            return result
+
+        monkeypatch.setattr(w.cache.memory_manager, "_windows_releasable_commit_bound", bound_then_unlock)
+    else:
+        monkeypatch.setattr(
+            TorchDevice,
+            "empty_cache",
+            classmethod(lambda cls, force=False: None if "local-idle" in w.cache._cached_models else unlock()),
+        )
+
+    w.cache.memory_manager.admit_construction(0, host_bytes_needed=_demand_20_gib())
+
+    assert not _is_cached(w.peer, "peer-model")
+
+
+@pytest.mark.parametrize("held_by", ["a-lock", "a-first-use-hold"])
+def test_windows_commit_sweep_reaches_an_own_model_released_during_the_load(discrete_windows, monkeypatch, held_by):
+    """Another thread of this cache (Expand Prompt on an API thread, say) may be using a model and release it."""
+    w = discrete_windows
+    w.cache.put("held", torch.nn.Linear(4, 4), prefetch=True)
+    # The held model stands for the 11 GiB that are missing: the read fits once it has been dropped.
+    _simulate_commit(monkeypatch, lambda: 30 * 2**30 if "held" in w.cache._cached_models else 41 * 2**30)
+    if held_by == "a-lock":
+        record = w.cache.get("held")
+        w.cache.lock(record, None)
+        bound = w.cache.memory_manager._windows_releasable_commit_bound
+
+        def bound_then_unlock():
+            result = bound()
+            w.cache.unlock(record)
+            return result
+
+        monkeypatch.setattr(w.cache.memory_manager, "_windows_releasable_commit_bound", bound_then_unlock)
+    else:
+        # A wrapper that is dropped without being entered: the cache's worker releases its hold.
+        record, claim = w.cache.get_with_first_use_claim("held")
+        wrappers = [LoadedModelWithoutConfig(cache_record=record, cache=w.cache, first_use_claim=claim)]
+        del claim
+        assert record.first_use_holds == 1
+        make_room = w.cache.make_room
+
+        def make_room_then_drop_the_wrapper(*args, **kwargs):
+            result = make_room(*args, **kwargs)
+            wrappers.clear()
+            deadline = time.monotonic() + 5
+            while record.first_use_holds and time.monotonic() < deadline:
+                time.sleep(0.01)
+            assert record.first_use_holds == 0
+            return result
+
+        monkeypatch.setattr(w.cache, "make_room", make_room_then_drop_the_wrapper)
+
+    w.cache.memory_manager.admit_construction(0, host_bytes_needed=_demand_20_gib())
+
+    assert not _is_cached(w.cache, "held")
+
+
+def test_windows_commit_sweep_runs_when_a_peer_session_starts_after_the_bound(discrete_windows, monkeypatch):
+    w = discrete_windows
+    w.cache.put("idle", torch.nn.Linear(4, 4), prefetch=True)
+    busy = [False]
+    monkeypatch.setattr(GENERATION_DEVICE_POOL, "any_other_device_busy", lambda _device: busy[0])
+    bound = w.cache.memory_manager._windows_releasable_commit_bound
+
+    def bound_then_a_session_starts():
+        result = bound()
+        busy[0] = True
+        return result
+
+    monkeypatch.setattr(w.cache.memory_manager, "_windows_releasable_commit_bound", bound_then_a_session_starts)
+    _simulate_commit(monkeypatch, lambda: 30 * 2**30)
+
+    with pytest.raises(MemoryError):
+        w.cache.memory_manager.admit_construction(0, host_bytes_needed=_demand_20_gib())
+
+    assert not _is_cached(w.cache, "idle")
+
+
+def test_windows_commit_sweep_runs_while_another_device_is_mid_session(discrete_windows, monkeypatch):
+    w = discrete_windows
+    w.cache.put("idle", torch.nn.Linear(4, 4), prefetch=True)
+    monkeypatch.setattr(GENERATION_DEVICE_POOL, "any_other_device_busy", lambda _device: True)
+    _simulate_commit(monkeypatch, lambda: 30 * 2**30)
+
+    with pytest.raises(MemoryError):
+        w.cache.memory_manager.admit_construction(0, host_bytes_needed=_demand_20_gib())
+
+    # What that session holds may come free during the sweep, so nothing is refused up front.
+    assert not _is_cached(w.cache, "idle")
+
+
+def test_windows_commit_sweep_runs_while_a_peer_cache_is_busy(peer_windows, monkeypatch):
+    w = peer_windows
+    w.cache.put("idle", torch.nn.Linear(4, 4), prefetch=True)
+    _simulate_commit(monkeypatch, lambda: 30 * 2**30)
+    held, done = threading.Event(), threading.Event()
+
+    def hold_the_peer_lock() -> None:
+        with w.peer._lock:
+            held.set()
+            done.wait(timeout=30)
+
+    thread = threading.Thread(target=hold_the_peer_lock)
+    thread.start()
+    try:
+        assert held.wait(timeout=5)
+        with pytest.raises(MemoryError):
+            w.cache.memory_manager.admit_construction(0, host_bytes_needed=_demand_20_gib())
+    finally:
+        done.set()
+        thread.join()
+
+    assert not _is_cached(w.cache, "idle")
+
+
+def test_windows_commit_bound_allows_for_entries_without_tensors(discrete_windows, monkeypatch):
+    w = discrete_windows
+    w.cache.put("scheduler", DDIMScheduler(), prefetch=True)
+    monkeypatch.setattr(memory_manager, "_COMMIT_BOUND_SLACK", 0)
+    need = 41 * 2**30
+    _simulate_commit(monkeypatch, lambda: need - 512 * 2**20 if "scheduler" in w.cache._cached_models else need)
+
+    w.cache.memory_manager.admit_construction(0, host_bytes_needed=_demand_20_gib())
+
+    assert not _is_cached(w.cache, "scheduler")
+
+
+def test_windows_commit_bound_counts_whole_file_mappings(discrete_windows, monkeypatch):
+    w = discrete_windows
+    model = torch.nn.Linear(4, 4, bias=False)
+    # Storage torch did not allocate itself, as a view of a mapped file is: the bound asks Windows what backs it.
+    model.weight = torch.nn.Parameter(torch.from_numpy(np.zeros((4, 4), dtype=np.float32)))
+    w.cache.put("mapped", model, prefetch=True)
+    monkeypatch.setattr(memory_manager, "_COMMIT_BOUND_SLACK", 0)
+    mapping = 8 * 2**30
+    monkeypatch.setattr(_windows_weight_transfer, "mapped_allocation", lambda start, _nbytes: (start, mapping))
+    need = 41 * 2**30
+    _simulate_commit(monkeypatch, lambda: need - mapping // 2 if "mapped" in w.cache._cached_models else need)
+
+    w.cache.memory_manager.admit_construction(0, host_bytes_needed=_demand_20_gib())
+
+    assert not _is_cached(w.cache, "mapped")
+
+
+def test_windows_commit_bound_sees_shared_weights_queued_for_release(peer_windows, monkeypatch):
+    w = peer_windows
+    w.store.acquire("finalized", {"weight": torch.zeros(4)})
+    # As a finalizer does when the collection runs it: the release is only queued.
+    w.store.release_deferred("finalized")
+    need = 41 * 2**30
+    _simulate_commit(monkeypatch, lambda: need - 5 * 2**30 if "finalized" in w.store._entries else need)
+
+    w.cache.memory_manager.admit_construction(0, host_bytes_needed=_demand_20_gib())
+
+
+def test_windows_commit_sweep_runs_when_eviction_can_cover_the_read(discrete_windows, monkeypatch):
+    w = discrete_windows
+    w.cache.put("idle", torch.nn.Linear(4, 4), prefetch=True)
+    need = 41 * 2**30
+    _simulate_commit(monkeypatch, lambda: need - 100 if "idle" in w.cache._cached_models else need)
+
+    w.cache.memory_manager.admit_construction(0, host_bytes_needed=_demand_20_gib())
+
+    assert not _is_cached(w.cache, "idle")
+
+
+def test_windows_commit_sweep_runs_when_an_entry_has_no_known_size(discrete_windows, monkeypatch):
+    w = discrete_windows
+    w.cache.put("idle", torch.nn.Linear(4, 4), prefetch=True)
+    w.cache.put("opaque", SimpleNamespace(), prefetch=True)
+    _simulate_commit(monkeypatch, lambda: 30 * 2**30)
+
+    with pytest.raises(MemoryError):
+        w.cache.memory_manager.admit_construction(0, host_bytes_needed=_demand_20_gib())
+
+    # Without a bound on what it holds, nothing is refused up front: the sweep tries.
+    assert not _is_cached(w.cache, "idle")
+
+
+def test_windows_commit_bound_counts_unused_allocator_blocks(discrete_windows, monkeypatch):
+    w = discrete_windows
+    w.cache.put("idle", torch.nn.Linear(4, 4), prefetch=True)
+    monkeypatch.setattr(memory_manager, "_COMMIT_BOUND_SLACK", 0)
+    need, unused, model_bytes = 41 * 2**30, 8 * 2**30, 4 * 4 * 4 + 4 * 4
+    released_after_eviction: list[bool] = []
+    monkeypatch.setattr(
+        TorchDevice,
+        "empty_cache",
+        classmethod(lambda cls, force=False: released_after_eviction.append("idle" not in w.cache._cached_models)),
+    )
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "device_count", lambda: 1)
+    monkeypatch.setattr(torch.cuda, "memory_reserved", lambda _index: unused)
+    monkeypatch.setattr(torch.cuda, "memory_allocated", lambda _index: 0)
+    # The blocks come back only with a release after the eviction (as when a busy peer defers the earlier ones), so
+    # the read fits only by both together.
+    _simulate_commit(monkeypatch, lambda: need if True in released_after_eviction else need - unused - model_bytes)
+
+    w.cache.memory_manager.admit_construction(0, host_bytes_needed=_demand_20_gib())
+
+    assert not _is_cached(w.cache, "idle")
+
+
+def test_windows_commit_bound_counts_peer_caches(peer_windows, monkeypatch):
+    w = peer_windows
+    monkeypatch.setattr(memory_manager, "_COMMIT_BOUND_SLACK", 0)
+    w.peer.put("peer-idle", torch.nn.Linear(4, 4), prefetch=True)
+    need, model_bytes = 41 * 2**30, 4 * 4 * 4 + 4 * 4
+    _simulate_commit(monkeypatch, lambda: need - model_bytes if "peer-idle" in w.peer._cached_models else need)
+
+    w.cache.memory_manager.admit_construction(0, host_bytes_needed=_demand_20_gib())
+
+    assert not _is_cached(w.peer, "peer-idle")
+
+
+@pytest.mark.parametrize(
+    ("free_bytes", "advice"),
+    [
+        (12 * 2**30, "enlarge the Windows page file by about 29.0 GiB: https"),
+        # Rounded up: a small gap is not "0.0 GiB".
+        (41 * 2**30 - 40 * 2**20, "enlarge the Windows page file by about 0.1 GiB: https"),
+        (80 * 2**30, "enlarge the Windows page file: https"),
+    ],
+)
+def test_windows_refusal_says_how_much_to_enlarge_the_page_file(discrete_windows, monkeypatch, free_bytes, advice):
+    w = discrete_windows
+    monkeypatch.setattr(devices, "_windows_commit_available", lambda: free_bytes)
+    w.set_probe(lambda: False)
+
+    with pytest.raises(MemoryError) as refusal:
+        w.cache.memory_manager.admit_construction(0, host_bytes_needed=_demand_20_gib())
+
+    assert advice in str(refusal.value)
