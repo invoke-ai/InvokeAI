@@ -212,6 +212,10 @@
     "scrubber": {
       "editValue": "Edit {{label}}: {{value}}"
     },
+    "xyPad": {
+      "label": "{{x}} and {{y}}",
+      "valueAtPoint": "{{value}}, {{point}}"
+    },
     "list": {
       "reorderCancelled": "Reorder cancelled. {{name}} is back at position {{position}} of {{count}}.",
       "reorderDropped": "{{name}} dropped at position {{position}} of {{count}}.",
