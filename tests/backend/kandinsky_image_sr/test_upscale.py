@@ -12,11 +12,13 @@ import torch.nn.functional as F
 from diffusers.models.autoencoders.autoencoder_kl import AutoencoderKL
 from PIL import Image
 
+from invokeai.backend.flux.util import get_flux_vae_diffusers_config
 from invokeai.backend.kandinsky_image_sr.upscale import (
     decode_tile,
     encode_tile,
     pil_to_tensor,
     predict_tile,
+    raise_for_other_vae_scale,
     tensor_to_pil,
     upscale_tiles,
     vae_decode_autocast,
@@ -280,3 +282,21 @@ def test_the_transformer_gets_one_channels_last_bf16_frame_under_autocast_and_gi
     latent = torch.randn(1, 2, 4, 6, generator=torch.Generator().manual_seed(0))
     prediction = predict_tile(_FlipRows(), latent, 0.1, torch.device("cpu"))
     assert torch.equal(prediction, latent.to(torch.bfloat16).flip(2))
+
+
+def test_the_flux_vae_passes_the_scale_check_when_the_default_dtype_changes_during_its_build() -> None:
+    """torch's default dtype is process-global, and another thread's `from_pretrained(torch_dtype=...)` changes it
+    while it instantiates a model. Here it changes once the encoder is built, so the decoder is built in another."""
+
+    def change_dtype(module: torch.nn.Module, name: str, submodule: torch.nn.Module | None) -> None:
+        if name == "encoder":
+            torch.set_default_dtype(torch.bfloat16)
+
+    previous = torch.get_default_dtype()
+    hook = torch.nn.modules.module.register_module_module_registration_hook(change_dtype)
+    try:
+        raise_for_other_vae_scale(get_flux_vae_diffusers_config())
+        assert torch.get_default_dtype() == torch.bfloat16  # the change happened
+    finally:
+        hook.remove()
+        torch.set_default_dtype(previous)

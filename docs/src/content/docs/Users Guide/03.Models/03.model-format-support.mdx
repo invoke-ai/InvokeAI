@@ -293,7 +293,7 @@ starter models do, needs no name. TAEF2, TAEQI2.1 and TAEW2.2 are recognized by 
   Diffusers folder's VAE too. The check runs again when the model is loaded.
   That VAE must be unquantized safetensors weights that match its config exactly, with no tensor missing or extra, and
   its config must keep the FLUX.1 VAE's `act_fn`, `norm_num_groups`, block types and latent space (`latent_channels`,
-  `scaling_factor`, `shift_factor`), with three input and three output channels; `.bin` weights are refused (**R**). A
+  `scaling_factor`, `shift_factor`), with three input and three output channels, and it must downsample by 8x; `.bin` weights are refused (**R**). A
   pipeline folder without its `vae` folder is refused as incomplete (**R**).
 
 ## LoRAs and adapters
