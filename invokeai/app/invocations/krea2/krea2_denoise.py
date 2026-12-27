@@ -253,12 +253,12 @@ class Krea2DenoiseInvocation(BaseInvocation, WithMetadata):
         if getattr(self, "style_reference", None) is not None and self.style_reference.style_strength > 0:
             updates["krea2_style_strength"] = self.style_reference.style_strength
 
-        loras = serialize_lora_metadata(getattr(self.transformer, "loras", None))
+        loras = serialize_lora_metadata(self.transformer.loras)
         updates["loras"] = loras
         if getattr(self, "reference_latents", None) is not None and self._reference_latent_fields() and loras:
             updates["krea2_reference_kv_cache"] = self.reference_kv_cache
 
-        return build_denoise_metadata(getattr(self, "metadata", None), updates)
+        return build_denoise_metadata(self.metadata, updates)
 
     @torch.no_grad()
     def invoke(self, context: InvocationContext) -> LatentsMetaOutput:

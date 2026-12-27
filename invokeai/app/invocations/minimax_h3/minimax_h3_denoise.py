@@ -305,7 +305,7 @@ class MiniMaxH3DenoiseInvocation(BaseInvocation, WithMetadata):
         )
 
     def _build_metadata(self) -> MetadataField:
-        existing = getattr(self, "metadata", None)
+        existing = self.metadata
         existing_mode = existing.root.get("generation_mode") if isinstance(existing, MetadataField) else None
         if int(self.num_frames) == 5:
             gen_mode = "minimax_h3_txt2img"
@@ -345,9 +345,9 @@ class MiniMaxH3DenoiseInvocation(BaseInvocation, WithMetadata):
             updates["minimax_h3_hybrid_base_model"] = self.transformer.transformer
             updates["minimax_h3_hybrid_start_block"] = self.transformer.adaln_overlay.start_block
 
-        updates["loras"] = serialize_lora_metadata(getattr(self.transformer, "loras", None))
+        updates["loras"] = serialize_lora_metadata(self.transformer.loras)
 
-        return build_denoise_metadata(getattr(self, "metadata", None), updates)
+        return build_denoise_metadata(self.metadata, updates)
 
     @torch.no_grad()
     def invoke(self, context: InvocationContext) -> MiniMaxH3DenoiseOutput:

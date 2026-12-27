@@ -404,11 +404,11 @@ class WanDenoiseInvocation(BaseInvocation, WithMetadata):
             updates["wan_transformer_low_noise"] = self.transformer.transformer_low_noise
 
         updates["loras"] = serialize_wan_lora_metadata(
-            getattr(self.transformer, "loras", None),
-            getattr(self.transformer, "loras_low_noise", None),
+            self.transformer.loras,
+            self.transformer.loras_low_noise,
         )
 
-        return build_denoise_metadata(getattr(self, "metadata", None), updates)
+        return build_denoise_metadata(self.metadata, updates)
 
     @torch.no_grad()
     def invoke(self, context: InvocationContext) -> LatentsMetaOutput:

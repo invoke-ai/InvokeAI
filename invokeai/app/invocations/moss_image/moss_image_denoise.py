@@ -118,9 +118,9 @@ class MossImageDenoiseInvocation(BaseInvocation, WithMetadata):
         }
         if getattr(self, "vae", None) is not None:
             updates["vae"] = self.vae.vae
-        updates["loras"] = serialize_lora_metadata(getattr(self.transformer, "loras", None))
+        updates["loras"] = serialize_lora_metadata(self.transformer.loras)
 
-        return build_denoise_metadata(getattr(self, "metadata", None), updates)
+        return build_denoise_metadata(self.metadata, updates)
 
     @torch.no_grad()
     def invoke(self, context: InvocationContext) -> LatentsMetaOutput:

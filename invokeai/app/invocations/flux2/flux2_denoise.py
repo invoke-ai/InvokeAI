@@ -250,7 +250,7 @@ class Flux2DenoiseInvocation(BaseInvocation, WithMetadata):
         if self.vae is not None:
             updates["vae"] = self.vae.vae
 
-        updates["loras"] = serialize_lora_metadata(getattr(self.transformer, "loras", None))
+        updates["loras"] = serialize_lora_metadata(self.transformer.loras)
         updates["controlnets"] = serialize_adapter_metadata(self.control)
 
         if (
@@ -264,7 +264,7 @@ class Flux2DenoiseInvocation(BaseInvocation, WithMetadata):
         elif self.latents and self.latents.seed is not None:
             updates["seed"] = self.latents.seed
 
-        return build_denoise_metadata(getattr(self, "metadata", None), updates)
+        return build_denoise_metadata(self.metadata, updates)
 
     @torch.no_grad()
     def invoke(self, context: InvocationContext) -> LatentsMetaOutput:

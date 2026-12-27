@@ -435,9 +435,9 @@ class LTX2DenoiseInvocation(BaseInvocation, WithMetadata):
         if self.latents is not None:
             updates["ltx2_noise_scale"] = self.noise_scale
 
-        updates["loras"] = serialize_lora_metadata(getattr(self.transformer, "loras", None))
+        updates["loras"] = serialize_lora_metadata(self.transformer.loras)
 
-        return build_denoise_metadata(getattr(self, "metadata", None), updates)
+        return build_denoise_metadata(self.metadata, updates)
 
     @torch.no_grad()
     def invoke(self, context: InvocationContext) -> LTX2DenoiseOutput:

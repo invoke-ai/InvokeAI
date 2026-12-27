@@ -244,9 +244,9 @@ class FluxDenoiseInvocation(BaseInvocation, WithMetadata):
         if self.dype_exponent is not None:
             updates["dype_exponent"] = self.dype_exponent
 
-        updates["loras"] = serialize_lora_metadata(getattr(self.transformer, "loras", None))
+        updates["loras"] = serialize_lora_metadata(self.transformer.loras)
         updates["controlnets"] = serialize_adapter_metadata(self.control)
-        existing = getattr(self, "metadata", None)
+        existing = self.metadata
         if getattr(self, "controlnet_vae", None) is not None and (existing is None or "vae" not in existing.root):
             updates["vae"] = self.controlnet_vae.vae
         updates["ref_images"] = serialize_ip_adapter_ref_images(
@@ -264,7 +264,7 @@ class FluxDenoiseInvocation(BaseInvocation, WithMetadata):
         elif self.latents and self.latents.seed is not None:
             updates["seed"] = self.latents.seed
 
-        return build_denoise_metadata(getattr(self, "metadata", None), updates)
+        return build_denoise_metadata(self.metadata, updates)
 
     @torch.no_grad()
     def invoke(self, context: InvocationContext) -> LatentsMetaOutput:

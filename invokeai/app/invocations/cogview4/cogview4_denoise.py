@@ -88,7 +88,7 @@ class CogView4DenoiseInvocation(BaseInvocation, WithMetadata):
             "denoising_end": self.denoising_end,
             "model": self.transformer.transformer,
         }
-        updates["loras"] = serialize_lora_metadata(getattr(self.transformer, "loras", None))
+        updates["loras"] = serialize_lora_metadata(self.transformer.loras)
 
         if (
             self.noise is not None
@@ -101,7 +101,7 @@ class CogView4DenoiseInvocation(BaseInvocation, WithMetadata):
         elif self.latents and self.latents.seed is not None:
             updates["seed"] = self.latents.seed
 
-        return build_denoise_metadata(getattr(self, "metadata", None), updates)
+        return build_denoise_metadata(self.metadata, updates)
 
     @torch.no_grad()
     def invoke(self, context: InvocationContext) -> LatentsMetaOutput:

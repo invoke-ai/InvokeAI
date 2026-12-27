@@ -149,7 +149,7 @@ class MiniMaxH3ImageDenoiseInvocation(BaseInvocation, WithMetadata):
             "model": self.transformer.transformer,
             "loras": serialize_lora_metadata(self.transformer.loras),
         }
-        incoming = getattr(self, "metadata", None)
+        incoming = self.metadata
         # A request below the model's minimum area is denoised on a larger canvas and the image resized back to it
         # (the frontend's Generate builder does this), so a size the graph already recorded is the image's and stays.
         if incoming is None or not {"width", "height"} <= incoming.root.keys():
