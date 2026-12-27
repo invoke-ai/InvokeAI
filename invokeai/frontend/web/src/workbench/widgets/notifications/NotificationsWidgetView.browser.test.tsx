@@ -43,6 +43,8 @@ vi.mock('@workbench/WorkbenchWidgetRegistryContext', async (importOriginal) => (
 }));
 
 const { NotificationsWidgetView } = await import('./NotificationsWidgetView');
+// Loaded up front: waiting for the lazy list would advance the fake clock past "now".
+await import('./NotificationsList');
 
 await i18next.use(initReactI18next).init({
   initAsync: false,
