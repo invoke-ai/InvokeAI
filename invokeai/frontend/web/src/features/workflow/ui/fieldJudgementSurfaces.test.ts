@@ -15,7 +15,7 @@ import {
 import { expect, it } from 'vitest';
 
 import { toFlowNodes } from './editor/flowAdapters';
-import { getInvalidNodeFieldElementIds } from './linear/FormBuilderTab';
+import { getInvalidNodeFieldElementIds } from './linear/formSectionStatus';
 
 const templates = parseOpenApiToTemplates(openapi);
 

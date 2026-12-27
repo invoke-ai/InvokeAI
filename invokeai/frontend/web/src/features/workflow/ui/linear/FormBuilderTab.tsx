@@ -1,6 +1,6 @@
 import type {
+  CollapsibleFormElement,
   ContainerFormElement,
-  InvocationTemplates,
   NodeFieldFormElement,
   ProjectGraphState,
   WorkflowForm,
@@ -27,19 +27,13 @@ import {
   type DragStartEvent,
 } from '@dnd-kit/core';
 import { isSeedInputField } from '@features/workflow/graph';
-import { useInvocationTemplatesSelector, type InvocationTemplatesSnapshot } from '@features/workflow/react';
+import { useInvocationTemplatesSelector } from '@features/workflow/react';
 import { requestNodeSelection, workflowSelectionStore } from '@features/workflow/ui/editor/selectionStore';
 import { FieldDescriptionPopover } from '@features/workflow/ui/fields/FieldDescriptionPopover';
 import { getWorkflowNodeChromeProps } from '@features/workflow/ui/nodeChrome';
 import { useProjectGraphCommands } from '@features/workflow/ui/useProjectGraphCommands';
 import { useWorkflowHostCommands, useWorkflowProjectSelector } from '@features/workflow/ui/WorkflowUiContext';
-import {
-  getFormChildren,
-  isNamedAutoBoard,
-  isShuffleableField,
-  judgeWorkflowFields,
-  type WorkflowFieldContext,
-} from '@features/workflow/utility';
+import { getFormChildren, isNamedAutoBoard, isShuffleableField } from '@features/workflow/utility';
 import { Button, DropZone, IconButton, Tooltip } from '@platform/ui';
 import { MenuContent } from '@platform/ui/Menu';
 import {
@@ -81,6 +75,7 @@ import {
   getFormElementTitleKey,
   type AddableFormElementKey,
 } from './formElementMeta';
+import { getInvalidNodeFieldElementIds } from './formSectionStatus';
 import { NodeFieldControl, useNodeFieldBinding } from './NodeFieldControl';
 import { NodeFieldSettingsPopover } from './NodeFieldSettingsPopover';
 
@@ -274,7 +269,13 @@ const ContainerDropZoneBody = ({
 };
 
 /** Drop zone covering a container's body, appending at the end. Doubles as the empty-container hint. */
-const ContainerDropZoneBase = ({ container, isEmpty }: { container: ContainerFormElement; isEmpty: boolean }) => {
+const ContainerDropZoneBase = ({
+  container,
+  isEmpty,
+}: {
+  container: ContainerFormElement | CollapsibleFormElement;
+  isEmpty: boolean;
+}) => {
   const { activeElementId, form } = use(BuilderDndContext);
   const canDrop = activeElementId !== null && !isFormDescendantOrSelf(form, activeElementId, container.id);
   const { setNodeRef } = useDroppable({
@@ -355,11 +356,13 @@ const FieldDescriptionAction = ({
 };
 
 const BuilderElementBase = ({
+  ancestors,
   element,
   invalidElementIds,
   projectGraph,
   selectedNodeIds,
 }: {
+  ancestors?: ReadonlySet<string>;
   element: WorkflowFormElement;
   invalidElementIds: Set<string>;
   projectGraph: ProjectGraphState;
@@ -374,6 +377,12 @@ const BuilderElementBase = ({
   const { widgets } = useWorkflowHostCommands();
   const { editGraph } = useProjectGraphCommands();
   const title = t(getFormElementTitleKey(element));
+  const seenAncestors = ancestors ?? new Set([projectGraph.form.rootElementId]);
+  if (seenAncestors.has(element.id)) {
+    return null;
+  }
+  const childAncestors = new Set(seenAncestors);
+  childAncestors.add(element.id);
 
   switch (element.type) {
     case 'container': {
@@ -405,6 +414,37 @@ const BuilderElementBase = ({
             {getFormChildren(projectGraph.form, element.id).map((child) => (
               <BuilderElement
                 key={child.id}
+                ancestors={childAncestors}
+                element={child}
+                invalidElementIds={invalidElementIds}
+                projectGraph={projectGraph}
+                selectedNodeIds={selectedNodeIds}
+              />
+            ))}
+            <ContainerDropZone container={element} isEmpty={element.data.children.length === 0} />
+          </Stack>
+        </BuilderCard>
+      );
+    }
+    case 'collapsible': {
+      return (
+        <BuilderCard element={element} title={title}>
+          <Stack gap="2" w="full">
+            <Input
+              aria-label={t('widgets.workflow.formBuilder.collapsibleLabel')}
+              fontSize="sm"
+              fontWeight="600"
+              placeholder={t('widgets.workflow.formBuilder.collapsiblePlaceholder')}
+              value={element.data.content}
+              variant="flushed"
+              onChange={(event: ChangeEvent<HTMLInputElement>) =>
+                editGraph({ content: event.currentTarget.value, elementId: element.id, type: 'setFormElementContent' })
+              }
+            />
+            {getFormChildren(projectGraph.form, element.id).map((child) => (
+              <BuilderElement
+                key={child.id}
+                ancestors={childAncestors}
                 element={child}
                 invalidElementIds={invalidElementIds}
                 projectGraph={projectGraph}
@@ -561,36 +601,6 @@ const AddElementMenu = () => {
   );
 };
 
-export const getInvalidNodeFieldElementIds = (
-  projectGraph: ProjectGraphState,
-  templatesStatus: InvocationTemplatesSnapshot['status'],
-  templates: InvocationTemplates,
-  context: WorkflowFieldContext
-): Set<string> => {
-  const invalidElementIds = new Set<string>();
-
-  if (templatesStatus !== 'loaded') {
-    return invalidElementIds;
-  }
-
-  const judgement = judgeWorkflowFields(projectGraph, templates, context);
-
-  for (const element of Object.values(projectGraph.form.elements)) {
-    if (element.type !== 'node-field') {
-      continue;
-    }
-
-    const { fieldName, nodeId } = element.data.fieldIdentifier;
-    const state = judgement.nodes.get(nodeId)?.fields.get(fieldName);
-
-    if (!state || state.issue !== null) {
-      invalidElementIds.add(element.id);
-    }
-  }
-
-  return invalidElementIds;
-};
-
 export const FormBuilderTab = ({ projectGraph }: { projectGraph: ProjectGraphState }) => {
   const { t } = useTranslation();
   const templatesStatus = useInvocationTemplatesSelector((snapshot) => snapshot.status);
@@ -710,7 +720,7 @@ export const FormBuilderTab = ({ projectGraph }: { projectGraph: ProjectGraphSta
     >
       <BuilderDndContext value={dndContextValue}>
         <BuilderDropTargetContext value={dropTarget}>
-          <Stack gap="2" p="3" w="full">
+          <Stack gap="2" p="1.5" w="full">
             {rootChildren.length === 0 ? (
               <Text color="fg.muted" fontSize="xs">
                 {t('widgets.workflow.formBuilder.empty')}

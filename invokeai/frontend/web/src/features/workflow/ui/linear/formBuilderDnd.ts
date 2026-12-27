@@ -1,4 +1,4 @@
-import type { WorkflowForm } from '@features/workflow/contracts';
+import { isFormContainerElement, type WorkflowForm } from '@features/workflow/contracts';
 
 /**
  * Resolve drop IDs into pure reparent commands; use maintained parentId links rather than scanning containers and
@@ -27,15 +27,24 @@ export const parseFormDroppableId = (
 export const findFormParentId = (form: WorkflowForm, elementId: string): string | null =>
   form.elements[elementId]?.parentId ?? null;
 
-export const isFormDescendantOrSelf = (form: WorkflowForm, ancestorId: string, candidateId: string): boolean => {
+export const isFormDescendantOrSelf = (
+  form: WorkflowForm,
+  ancestorId: string,
+  candidateId: string,
+  visited: Set<string> = new Set()
+): boolean => {
   if (ancestorId === candidateId) {
     return true;
   }
-  const ancestor = form.elements[ancestorId];
-  if (ancestor?.type !== 'container') {
+  if (visited.has(ancestorId)) {
     return false;
   }
-  return ancestor.data.children.some((childId) => isFormDescendantOrSelf(form, childId, candidateId));
+  visited.add(ancestorId);
+  const ancestor = form.elements[ancestorId];
+  if (!isFormContainerElement(ancestor)) {
+    return false;
+  }
+  return ancestor.data.children.some((childId) => isFormDescendantOrSelf(form, childId, candidateId, visited));
 };
 
 /** Above/below split at the hovered card's midline. `referenceY` is the pointer when available, else the dragged card's center. */
@@ -57,8 +66,13 @@ const formDropLandingContainerId = (form: WorkflowForm, droppableId: string): st
 const formContainerDepth = (form: WorkflowForm, containerId: string): number => {
   let depth = 0;
   let currentId = containerId;
+  const visited = new Set<string>();
 
   while (currentId !== form.rootElementId) {
+    if (visited.has(currentId)) {
+      break;
+    }
+    visited.add(currentId);
     const parentId = findFormParentId(form, currentId);
 
     if (parentId === null) {
@@ -124,7 +138,7 @@ export const resolveFormDrop = (
 ): { parentId: string; index: number } | null => {
   if (target.kind === 'into') {
     const container = form.elements[target.containerId];
-    if (container?.type !== 'container' || isFormDescendantOrSelf(form, activeId, target.containerId)) {
+    if (!isFormContainerElement(container) || isFormDescendantOrSelf(form, activeId, target.containerId)) {
       return null;
     }
     return { index: container.data.children.length, parentId: target.containerId };
@@ -138,7 +152,7 @@ export const resolveFormDrop = (
     return null;
   }
   const parent = form.elements[parentId];
-  if (parent?.type !== 'container') {
+  if (!isFormContainerElement(parent)) {
     return null;
   }
   const index = parent.data.children.indexOf(target.elementId);

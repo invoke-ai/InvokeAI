@@ -208,6 +208,103 @@ const build = (document: ProjectGraphState) => buildWorkflowPreviewModel(documen
 const titles = (model: WorkflowPreviewModel, ids: readonly string[]) => ids.map((id) => model.nodes.get(id)!.title);
 
 describe('buildWorkflowPreviewModel', () => {
+  it('includes nested collapsible titles and inputs in authored order without looping through cyclic children', () => {
+    const document = graph([node('seed', 'integer', { value: 7 })], [], exposed(['seed', 'value']));
+    const elements = document.form.elements;
+    elements.root = {
+      data: { children: ['outer'], layout: 'column' },
+      id: 'root',
+      type: 'container',
+    };
+    elements.outer = {
+      data: { children: ['inner'], content: 'Outer settings' },
+      id: 'outer',
+      parentId: 'root',
+      type: 'collapsible',
+    };
+    elements.inner = {
+      data: { children: ['field-0', 'outer'], content: 'Seed settings' },
+      id: 'inner',
+      parentId: 'outer',
+      type: 'collapsible',
+    };
+    elements['field-0']!.parentId = 'inner';
+
+    const model = build(document);
+    expect(model.inputs.map((field) => [field.nodeId, field.fieldName])).toEqual([['seed', 'value']]);
+    expect(model.inputGroups).toEqual([{ heading: 'Seed settings', labels: ['Value'] }]);
+    expect(model.form[0]).toMatchObject({
+      children: [
+        { kind: 'heading', text: 'Outer settings' },
+        { children: [{ kind: 'heading', text: 'Seed settings' }, { kind: 'input' }], kind: 'container' },
+      ],
+      kind: 'container',
+      layout: 'column',
+    });
+  });
+
+  it('omits an empty heading for an untitled collapsible while preserving its inputs', () => {
+    const document = graph([node('seed', 'integer', { value: 7 })], [], exposed(['seed', 'value']));
+    const elements = document.form.elements;
+    elements.root = {
+      data: { children: ['untitled'], layout: 'column' },
+      id: 'root',
+      type: 'container',
+    };
+    elements.untitled = {
+      data: { children: ['field-0'], content: '   ' },
+      id: 'untitled',
+      parentId: 'root',
+      type: 'collapsible',
+    };
+    elements['field-0']!.parentId = 'untitled';
+
+    const model = build(document);
+    expect(model.inputs.map((field) => [field.nodeId, field.fieldName])).toEqual([['seed', 'value']]);
+    expect(model.form[0]).toMatchObject({
+      children: [{ kind: 'input' }],
+      id: 'untitled',
+      kind: 'container',
+      layout: 'column',
+    });
+  });
+
+  it('keeps collapsible section headings scoped so trailing outer or root fields are not absorbed', () => {
+    const document = graph(
+      [node('n1', 'denoise', { cfg_scale: 7, steps: 25 }), node('n2', 'prompt', { prompt: 'hello' })],
+      [],
+      exposed(['n1', 'cfg_scale'], ['n1', 'steps'], ['n2', 'prompt'])
+    );
+    const elements = document.form.elements;
+    elements.root = {
+      data: { children: ['outer', 'field-2'], layout: 'column' },
+      id: 'root',
+      type: 'container',
+    };
+    elements.outer = {
+      data: { children: ['inner', 'field-1'], content: 'Main' },
+      id: 'outer',
+      parentId: 'root',
+      type: 'collapsible',
+    };
+    elements.inner = {
+      data: { children: ['field-0'], content: 'Advanced' },
+      id: 'inner',
+      parentId: 'outer',
+      type: 'collapsible',
+    };
+    elements['field-0']!.parentId = 'inner';
+    elements['field-1']!.parentId = 'outer';
+    elements['field-2']!.parentId = 'root';
+
+    const model = build(document);
+    expect(model.inputGroups).toEqual([
+      { heading: 'Advanced', labels: ['Cfg_scale'] },
+      { heading: 'Main', labels: ['Steps'] },
+      { heading: null, labels: ['Prompt'] },
+    ]);
+  });
+
   it.each(['toString', 'constructor', '__proto__'])('previews a parsed unknown node type named %s', (name) => {
     const parsed = parseWorkflowJson(graph([node('unknown', name, { value: 'saved' })], []));
     const model = build(parsed.document);
