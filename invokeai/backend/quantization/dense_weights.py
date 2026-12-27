@@ -33,7 +33,6 @@ from invokeai.backend.quantization.torch_builds import (
     is_linux_gb10_build,
     is_windows_n1x_build,
 )
-from invokeai.backend.util import nvml
 from invokeai.backend.util.oom import is_oom_error
 from invokeai.backend.util.ram import HostMemoryReserver
 
@@ -943,8 +942,6 @@ def _integrated_cuda_memory_free(device: torch.device, storage: Literal["fp8_inv
         ):
             return None
         if storage == "int8":
-            if nvml.driver_version() != expected_profile[2]:
-                return None
             matmul = torch.backends.cuda.matmul
             precision = getattr(matmul, "fp32_precision", None)
             if precision not in {"none", "ieee"} or os.environ.get("TORCH_ALLOW_TF32_CUBLAS_OVERRIDE", "0") not in {

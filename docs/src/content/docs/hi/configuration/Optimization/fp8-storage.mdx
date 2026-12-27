@@ -23,7 +23,7 @@ Blackwell या अन्य NVFP4-सक्षम GPU पर [कौन-सा
 - Windows ARM64 पर integrated NVIDIA N1X GPU (compute capability 12.1), PyTorch 2.14.0+cu134 (CUDA 13.4) के साथ।
 - Linux aarch64 पर integrated NVIDIA GB10 GPU (SM 12.1), PyTorch 2.14.1+cu130 (CUDA 13.0) के साथ।
 
-**INT8** के लिए, InvokeAI ऊपर दी गई दोनों configurations के साथ GPU पर BF16 weights convert कर सकता है। Windows N1X के लिए driver 621.47 और Linux GB10 के लिए driver 580.178.04 आवश्यक है। BF16 compute, full-precision FP32 cuBLAS और हर योग्य layer के समर्थित dimensions होने पर conversion अपने-आप होता है। दोनों configurations को LTX-2.5 Dev के साथ जाँचा गया।
+**INT8** के लिए, InvokeAI ऊपर दी गई दोनों configurations के साथ GPU पर BF16 weights convert कर सकता है। GPU FP8 या INT8 conversion के लिए InvokeAI किसी खास driver version की माँग नहीं करता। INT8 conversion को LTX-2.5 Dev के साथ Windows N1X पर driver 621.47 और Linux GB10 पर driver 580.178.04 के साथ जाँचा गया। BF16 compute, full-precision FP32 cuBLAS और हर योग्य layer के समर्थित dimensions होने पर conversion अपने-आप होता है।
 
 GPU conversion उपलब्ध न होने या staging memory में फिट न होने पर, InvokeAI CPU इस्तेमाल करता है यदि CPU plan memory में फिट हो। INT8 के लिए यह निर्णय पूरे model पर लागू होता है। Conversion के दौरान विफलता पर load रुक जाता है। ये storage विकल्प FP8, INT8 या NVFP4 compute चालू नहीं करते। **Save quantized copy** CPU पर चलता है।
 

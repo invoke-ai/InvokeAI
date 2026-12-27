@@ -336,7 +336,7 @@ def test_integrated_cuda_candidate_matches_cpu_payload_bytes(cols: int) -> None:
     device = torch.device("cuda")
     free_bytes = dense_weights._integrated_cuda_memory_free(device, "int8")
     if free_bytes is None:
-        pytest.skip("requires the validated GB10 or N1X build, device, driver, and CuBLAS settings")
+        pytest.skip("requires the validated GB10 or N1X build, device, and CuBLAS settings")
 
     row_chunk = 4_194_304 // cols
     rows = row_chunk

@@ -9,6 +9,7 @@ from safetensors.torch import save_file
 from invokeai.backend.model_manager import memory_capacity
 from invokeai.backend.quantization import dense_weights
 from invokeai.backend.quantization.int8_convrot import CONVROT_GROUP_SIZE, Int8ConvrotPayload
+from invokeai.backend.util import nvml
 
 
 def _metadata_model(shapes: dict[str, tuple[int, int]]) -> tuple[torch.nn.Module, dict, dict]:
@@ -124,7 +125,6 @@ def test_int8_cuda_probe_rejects_tf32_and_override_before_legacy_queries(monkeyp
         "get_device_properties",
         lambda _device: SimpleNamespace(major=12, minor=1, is_integrated=True, name="NVIDIA GB10"),
     )
-    monkeypatch.setattr(dense_weights.nvml, "driver_version", lambda: "580.178.04")
     matmul = SimpleNamespace(fp32_precision="tf32")
     backends = SimpleNamespace(
         cuda=SimpleNamespace(
@@ -164,7 +164,6 @@ def test_int8_cuda_probe_rejects_a_qualified_but_discrete_device_without_samplin
     monkeypatch.setattr(dense_weights, "is_linux_gb10_build", lambda: build == "linux")
     monkeypatch.setattr(dense_weights, "is_windows_n1x_build", lambda: build == "windows")
     name = "NVIDIA GB10" if build == "linux" else "NVIDIA RTX Spark N1X (6144-core Blackwell RTX GPU)"
-    driver = "580.178.04" if build == "linux" else "621.47"
     monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
     monkeypatch.setattr(torch.cuda, "current_device", lambda: 0)
     monkeypatch.setattr(
@@ -172,7 +171,6 @@ def test_int8_cuda_probe_rejects_a_qualified_but_discrete_device_without_samplin
         "get_device_properties",
         lambda _device: SimpleNamespace(major=12, minor=1, is_integrated=False, name=name),
     )
-    monkeypatch.setattr(dense_weights.nvml, "driver_version", lambda: driver)
     monkeypatch.setattr(
         torch,
         "backends",
@@ -193,30 +191,26 @@ def test_int8_cuda_probe_rejects_a_qualified_but_discrete_device_without_samplin
 
 
 @pytest.mark.parametrize(
-    ("build", "name", "driver", "expected"),
+    ("build", "name", "expected"),
     [
-        ("windows", "NVIDIA RTX Spark N1X (6144-core Blackwell RTX GPU)", "621.47", True),
-        ("windows", None, "621.47", False),
-        ("linux", "NVIDIA GB10", "580.178.04", True),
-        ("windows", "NVIDIA GB10", "621.47", False),
-        ("windows", "NVIDIA RTX Spark N1X (6144-core Blackwell RTX GPU)", "621.48", False),
-        ("linux", "NVIDIA GB10X", "580.178.04", False),
-        ("linux", "NVIDIA GB10", "621.47", False),
-        ("unsupported", "NVIDIA RTX Spark N1X (6144-core Blackwell RTX GPU)", "621.47", False),
+        ("windows", "NVIDIA RTX Spark N1X (6144-core Blackwell RTX GPU)", True),
+        ("windows", None, False),
+        ("linux", "NVIDIA GB10", True),
+        ("windows", "NVIDIA GB10", False),
+        ("linux", "NVIDIA GB10X", False),
+        ("unsupported", "NVIDIA RTX Spark N1X (6144-core Blackwell RTX GPU)", False),
     ],
     ids=[
         "windows-n1x",
         "windows-missing-name",
         "linux-gb10",
         "windows-wrong-name",
-        "windows-wrong-driver",
         "linux-wrong-name",
-        "linux-wrong-driver",
         "unsupported-build",
     ],
 )
-def test_int8_cuda_probe_requires_the_exact_integrated_build_device_and_driver(
-    monkeypatch, build: str, name: str | None, driver: str, expected: bool
+def test_int8_cuda_probe_requires_integrated_build_device_and_precision(
+    monkeypatch, build: str, name: str | None, expected: bool
 ) -> None:
     monkeypatch.delenv("TORCH_ALLOW_TF32_CUBLAS_OVERRIDE", raising=False)
     monkeypatch.setattr(dense_weights, "is_linux_gb10_build", lambda: build == "linux")
@@ -233,7 +227,7 @@ def test_int8_cuda_probe_requires_the_exact_integrated_build_device_and_driver(
 
     monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
     monkeypatch.setattr(torch.cuda, "get_device_properties", get_properties)
-    monkeypatch.setattr(dense_weights.nvml, "driver_version", lambda: driver)
+    monkeypatch.setattr(nvml, "driver_version", lambda: pytest.fail("INT8 admission must not query NVML"))
     monkeypatch.setattr(
         torch,
         "backends",
