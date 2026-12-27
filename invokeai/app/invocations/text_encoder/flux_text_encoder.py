@@ -66,8 +66,9 @@ class FluxTextEncoderInvocation(BaseInvocation):
     def invoke(self, context: InvocationContext) -> FluxConditioningOutput:
         # Note: The T5 and CLIP encoding are done in separate functions to ensure that all model references are locally
         # scoped. This ensures that the T5 model can be freed and gc'd before loading the CLIP model (if necessary).
-        with track_applied_loras() as applied_loras:
+        with track_applied_loras() as applied_t5_loras:
             t5_embeddings = self._t5_encode(context)
+        with track_applied_loras() as applied_clip_loras:
             clip_embeddings = self._clip_encode(context)
 
         # Move embeddings to CPU for storage to save VRAM
@@ -80,7 +81,9 @@ class FluxTextEncoderInvocation(BaseInvocation):
         )
 
         conditioning_name = context.conditioning.save(conditioning_data)
-        loras = extract_loras_metadata(applied_loras, target="text_encoder")
+        clip_loras = extract_loras_metadata(applied_clip_loras, target="text_encoder_1")
+        t5_loras = extract_loras_metadata(applied_t5_loras, target="text_encoder_2")
+        loras = [*(t5_loras or ()), *(clip_loras or ())] or None
         return FluxConditioningOutput(
             conditioning=FluxConditioningField(
                 conditioning_name=conditioning_name,

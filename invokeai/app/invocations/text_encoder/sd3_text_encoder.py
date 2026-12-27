@@ -75,10 +75,11 @@ class Sd3TextEncoderInvocation(BaseInvocation):
         # Note: The text encoding model are run in separate functions to ensure that all model references are locally
         # scoped. This ensures that earlier models can be freed and gc'd before loading later models (if necessary).
 
-        with track_applied_loras() as applied_loras:
+        with track_applied_loras() as applied_clip_l_loras:
             clip_l_embeddings, clip_l_pooled_embeddings = self._clip_encode(
                 context, self.clip_l, SD3_LORA_CLIP_L_PREFIX
             )
+        with track_applied_loras() as applied_clip_g_loras:
             clip_g_embeddings, clip_g_pooled_embeddings = self._clip_encode(
                 context, self.clip_g, SD3_LORA_CLIP_G_PREFIX
             )
@@ -109,7 +110,9 @@ class Sd3TextEncoderInvocation(BaseInvocation):
         )
 
         conditioning_name = context.conditioning.save(conditioning_data)
-        loras = extract_loras_metadata(applied_loras, target="text_encoder")
+        clip_l_loras = extract_loras_metadata(applied_clip_l_loras, target="text_encoder_1")
+        clip_g_loras = extract_loras_metadata(applied_clip_g_loras, target="text_encoder_2")
+        loras = [*(clip_l_loras or ()), *(clip_g_loras or ())] or None
         return SD3ConditioningOutput(
             conditioning=SD3ConditioningField(
                 conditioning_name=conditioning_name,

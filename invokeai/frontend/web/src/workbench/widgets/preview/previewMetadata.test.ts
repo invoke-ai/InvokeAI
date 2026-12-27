@@ -519,8 +519,8 @@ it('displays LoRA targets and low-noise weights while leaving untargeted rows un
   expect(entries).toEqual([
     { key: 'loras-0', label: 'LoRAs', value: 'Plain · Weight 0.75', isMultiline: true },
     { key: 'loras-1', label: 'LoRAs', value: 'Encoder · Weight 0.5 · Text encoder', isMultiline: true },
-    { key: 'loras-2', label: 'LoRAs', value: 'Encoder 1 · Weight 0.35 · CLIP 1', isMultiline: true },
-    { key: 'loras-3', label: 'LoRAs', value: 'Encoder 2 · Weight 0.25 · CLIP 2', isMultiline: true },
+    { key: 'loras-2', label: 'LoRAs', value: 'Encoder 1 · Weight 0.35 · Text encoder 1', isMultiline: true },
+    { key: 'loras-3', label: 'LoRAs', value: 'Encoder 2 · Weight 0.25 · Text encoder 2', isMultiline: true },
     { key: 'loras-4', label: 'LoRAs', value: 'Denoiser · Weight 0.8 · Transformer', isMultiline: true },
     { key: 'loras-5', label: 'LoRAs', value: 'Classic · Weight 0.6 · UNet', isMultiline: true },
     { key: 'loras-6', label: 'LoRAs', value: 'Wan High · Weight 0.9 · High-noise expert', isMultiline: true },
@@ -533,5 +533,36 @@ it('displays LoRA targets and low-noise weights while leaving untargeted rows un
     },
     { key: 'loras-9', label: 'LoRAs', value: 'Wan High Stray · Weight 0.9 · High-noise expert', isMultiline: true },
     { key: 'loras-10', label: 'LoRAs', value: 'Bad Target · Weight 1', isMultiline: true },
+  ]);
+});
+
+it('displays refiner_loras with name, weight, target label, and low-noise weight identically to loras', () => {
+  const entries = parsePreviewMetadata(
+    {
+      refiner_loras: [
+        { model: { name: 'Refiner Plain' }, weight: 0.5 },
+        { model: { name: 'Refiner UNet' }, target: 'unet', weight: 0.6 },
+        { model: { name: 'Refiner TE1' }, target: 'text_encoder_1', weight: 0.4 },
+        { low_noise_weight: 0.25, model: { name: 'Refiner Both' }, target: 'both', weight: 0.75 },
+      ],
+    },
+    image
+  );
+
+  expect(entries).toEqual([
+    { key: 'refiner_loras-0', label: 'Refiner LoRAs', value: 'Refiner Plain · Weight 0.5', isMultiline: true },
+    { key: 'refiner_loras-1', label: 'Refiner LoRAs', value: 'Refiner UNet · Weight 0.6 · UNet', isMultiline: true },
+    {
+      key: 'refiner_loras-2',
+      label: 'Refiner LoRAs',
+      value: 'Refiner TE1 · Weight 0.4 · Text encoder 1',
+      isMultiline: true,
+    },
+    {
+      key: 'refiner_loras-3',
+      label: 'Refiner LoRAs',
+      value: 'Refiner Both · Weight 0.75 · Both experts · Low-noise weight 0.25',
+      isMultiline: true,
+    },
   ]);
 });

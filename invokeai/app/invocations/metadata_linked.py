@@ -1133,7 +1133,15 @@ class MetadataToSDXLLorasInvocation(BaseInvocation, WithMetadata):
 
     def invoke(self, context: InvocationContext) -> SDXLLoRALoaderOutput:
         data = {} if self.metadata is None else self.metadata.root
-        loras = _extract_raw_lora_list(data, "loras", context)
+        lora_key = (
+            "refiner_loras"
+            if (
+                self.unet is not None
+                and getattr(self.unet.unet, "base", None) == BaseModelType.StableDiffusionXLRefiner
+            )
+            else "loras"
+        )
+        loras = _extract_raw_lora_list(data, lora_key, context)
 
         output = SDXLLoRALoaderOutput()
 

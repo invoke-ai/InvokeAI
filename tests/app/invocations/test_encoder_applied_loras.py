@@ -246,7 +246,7 @@ def test_flux_text_encoder_records_only_applied_loras(
     ).invoke(ctx)
     assert no_match.conditioning.loras is None
 
-    # Mixed unmatched, zero-weight, and matching LoRAs record only the applied ones with target="text_encoder".
+    # Mixed unmatched, zero-weight, and matching LoRAs record only the applied ones with split encoder targets.
     mixed = FluxTextEncoderInvocation(
         prompt="a fox",
         t5_max_seq_len=256,
@@ -271,8 +271,8 @@ def test_flux_text_encoder_records_only_applied_loras(
         ),
     ).invoke(ctx)
     assert _lora_entries(mixed) == [
-        ("t5-applied", 0.6, "text_encoder"),
-        ("clip-applied", 0.4, "text_encoder"),
+        ("t5-applied", 0.6, "text_encoder_2"),
+        ("clip-applied", 0.4, "text_encoder_1"),
     ]
 
 
@@ -420,8 +420,8 @@ def test_sd3_text_encoder_records_only_applied_loras(monkeypatch: pytest.MonkeyP
         ),
     ).invoke(ctx)
     assert _lora_entries(out) == [
-        ("clip-l-only", 0.6, "text_encoder"),
-        ("clip-g-only", 0.4, "text_encoder"),
+        ("clip-l-only", 0.6, "text_encoder_1"),
+        ("clip-g-only", 0.4, "text_encoder_2"),
     ]
 
 
@@ -842,3 +842,214 @@ def test_sdxl_split_clip_loras_round_trip_through_denoise_metadata_and_reader(
     assert [(x.lora.key, x.weight) for x in restored_b.clip.loras] == [("dual-te-lora", 0.4)]
     assert restored_b.clip2.loras == []
     ctx.logger.warning.assert_not_called()
+
+
+def test_sd3_mixed_adapter_withheld_encoder_stays_distinct_through_denoise_metadata(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Real LayerPatcher -> Sd3TextEncoderInvocation -> SD3DenoiseInvocation._build_metadata() keeps
+    withheld CLIP-L / CLIP-G cases distinct instead of collapsing to untargeted."""
+    from invokeai.app.invocations.model import TransformerField
+    from invokeai.app.invocations.sd3.sd3_denoise import SD3DenoiseInvocation
+
+    class _FakeClip(_TinyEncoder):
+        def forward(self, *args, **kwargs):
+            return SimpleNamespace(
+                pooler_output=torch.zeros(1, HIDDEN),
+                hidden_states=[torch.zeros(1, 4, HIDDEN), torch.zeros(1, 4, HIDDEN)],
+            )
+
+    class _FakeClipTok:
+        def __call__(self, *args, **kwargs):
+            return SimpleNamespace(input_ids=torch.zeros(1, 4, dtype=torch.long))
+
+    clip_l = _FakeClip()
+    clip_g = _FakeClip()
+    apply_custom_layers_to_model(clip_l)
+    apply_custom_layers_to_model(clip_g)
+    monkeypatch.setattr("invokeai.app.invocations.text_encoder.sd3_text_encoder.CLIPTextModel", _FakeClip)
+    monkeypatch.setattr("invokeai.app.invocations.text_encoder.sd3_text_encoder.CLIPTokenizer", _FakeClipTok)
+
+    base = BaseModelType.StableDiffusion3
+    tf_id = _model_id("sd3-tf", base, ModelType.Main)
+    l_id = _model_id("clip-l", base, ModelType.CLIPEmbed)
+    g_id = _model_id("clip-g", base, ModelType.CLIPEmbed)
+    tok_id = _model_id("tok", base, ModelType.Main)
+    lora_id = _model_id("mixed-sd3-lora", base, ModelType.LoRA)
+    mixed_layer = LoRALayer(
+        up=torch.ones(HIDDEN, RANK, dtype=torch.float32),
+        mid=None,
+        down=torch.ones(RANK, HIDDEN, dtype=torch.float32),
+        alpha=None,
+        bias=None,
+    )
+    mixed_patch = ModelPatchRaw(
+        {
+            f"{SD3_LORA_TRANSFORMER_PREFIX}proj": mixed_layer,
+            f"{SD3_LORA_CLIP_L_PREFIX}proj": mixed_layer,
+            f"{SD3_LORA_CLIP_G_PREFIX}proj": mixed_layer,
+        }
+    )
+    ctx = _make_context(
+        {
+            "clip-l": _loaded_model(clip_l, base=base),
+            "clip-g": _loaded_model(clip_g, base=base),
+            "tok": _loaded_model(_FakeClipTok(), base=base),
+        },
+        {lora_id.key: mixed_patch},
+    )
+
+    lora_field = LoRAField(lora=lora_id, weight=0.7)
+    tf_field = TransformerField(transformer=tf_id, loras=[lora_field])
+
+    def _run_case(clip_l_loras: list[LoRAField], clip_g_loras: list[LoRAField]):
+        cond = Sd3TextEncoderInvocation(
+            prompt="a lighthouse",
+            clip_l=CLIPField(tokenizer=tok_id, text_encoder=l_id, skipped_layers=0, loras=clip_l_loras),
+            clip_g=CLIPField(tokenizer=tok_id, text_encoder=g_id, skipped_layers=0, loras=clip_g_loras),
+        ).invoke(ctx)
+        md = (
+            SD3DenoiseInvocation.model_construct(
+                latents=None,
+                noise=None,
+                denoising_start=0.0,
+                denoising_end=1.0,
+                width=1024,
+                height=1024,
+                transformer=tf_field,
+                positive_conditioning=cond.conditioning,
+                negative_conditioning=None,
+                cfg_scale=1.0,
+                steps=20,
+                seed=1,
+                metadata=None,
+            )
+            ._build_metadata()
+            .root
+        )
+        return _lora_entries(cond), [(e["model"]["key"], e["weight"], e.get("target")) for e in md["loras"]]
+
+    # Withhold clip_l (only clip_g patched -> text_encoder_2)
+    cond_no_l, md_no_l = _run_case([], [lora_field])
+    assert cond_no_l == [("mixed-sd3-lora", 0.7, "text_encoder_2")]
+    assert md_no_l == [("mixed-sd3-lora", 0.7, "transformer"), ("mixed-sd3-lora", 0.7, "text_encoder_2")]
+
+    # Withhold clip_g (only clip_l patched -> text_encoder_1)
+    cond_no_g, md_no_g = _run_case([lora_field], [])
+    assert cond_no_g == [("mixed-sd3-lora", 0.7, "text_encoder_1")]
+    assert md_no_g == [("mixed-sd3-lora", 0.7, "transformer"), ("mixed-sd3-lora", 0.7, "text_encoder_1")]
+
+    # Both patched -> transformer + text_encoder_1 + text_encoder_2 collapses to untargeted
+    cond_both, md_both = _run_case([lora_field], [lora_field])
+    assert cond_both == [("mixed-sd3-lora", 0.7, "text_encoder_1"), ("mixed-sd3-lora", 0.7, "text_encoder_2")]
+    assert md_both == [("mixed-sd3-lora", 0.7, None)]
+
+
+def test_flux_mixed_adapter_withheld_encoder_stays_distinct_through_denoise_metadata(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Real LayerPatcher -> FluxTextEncoderInvocation -> FluxDenoiseInvocation._build_metadata() keeps
+    withheld CLIP / T5 cases distinct instead of collapsing to untargeted."""
+    from invokeai.app.invocations.flux.flux_denoise import FluxDenoiseInvocation
+    from invokeai.app.invocations.model import TransformerField
+
+    t5_enc = _TinyEncoder()
+    clip_enc = _TinyEncoder()
+    apply_custom_layers_to_model(t5_enc)
+    apply_custom_layers_to_model(clip_enc)
+
+    monkeypatch.setattr("invokeai.app.invocations.text_encoder.flux_text_encoder.T5EncoderModel", _TinyEncoder)
+    monkeypatch.setattr("invokeai.app.invocations.text_encoder.flux_text_encoder.CLIPTextModel", _TinyEncoder)
+    monkeypatch.setattr("invokeai.app.invocations.text_encoder.flux_text_encoder.T5Tokenizer", object)
+    monkeypatch.setattr("invokeai.app.invocations.text_encoder.flux_text_encoder.CLIPTokenizer", object)
+    monkeypatch.setattr(
+        "invokeai.app.invocations.text_encoder.flux_text_encoder.HFEncoder",
+        lambda *a, **k: (lambda _prompt: torch.zeros(1, 4, HIDDEN)),
+    )
+
+    base = BaseModelType.Flux
+    tf_id = _model_id("flux-tf", base, ModelType.Main)
+    t5_id = _model_id("t5", base, ModelType.T5Encoder)
+    clip_id = _model_id("clip", base, ModelType.CLIPEmbed)
+    tok_id = _model_id("tok", base, ModelType.Main)
+    lora_id = _model_id("mixed-flux-lora", base, ModelType.LoRA)
+    mixed_layer = LoRALayer(
+        up=torch.ones(HIDDEN, RANK, dtype=torch.float32),
+        mid=None,
+        down=torch.ones(RANK, HIDDEN, dtype=torch.float32),
+        alpha=None,
+        bias=None,
+    )
+    mixed_patch = ModelPatchRaw(
+        {
+            f"{FLUX_LORA_TRANSFORMER_PREFIX}proj": mixed_layer,
+            f"{FLUX_LORA_CLIP_PREFIX}proj": mixed_layer,
+            f"{FLUX_LORA_T5_PREFIX}proj": mixed_layer,
+        }
+    )
+    ctx = _make_context(
+        {
+            "t5": _loaded_model(t5_enc, model_format=ModelFormat.T5Encoder, base=base),
+            "clip": _loaded_model(clip_enc, model_format=ModelFormat.Diffusers, base=base),
+            "tok": _loaded_model(object(), base=base),
+        },
+        {lora_id.key: mixed_patch},
+    )
+
+    lora_field = LoRAField(lora=lora_id, weight=0.6)
+    tf_field = TransformerField(transformer=tf_id, loras=[lora_field])
+
+    def _run_case(clip_loras: list[LoRAField], t5_loras: list[LoRAField]):
+        cond = FluxTextEncoderInvocation(
+            prompt="a harbor",
+            t5_max_seq_len=256,
+            t5_encoder=T5EncoderField(tokenizer=tok_id, text_encoder=t5_id, loras=t5_loras),
+            clip=CLIPField(tokenizer=tok_id, text_encoder=clip_id, skipped_layers=0, loras=clip_loras),
+        ).invoke(ctx)
+        md = (
+            FluxDenoiseInvocation.model_construct(
+                latents=None,
+                noise=None,
+                add_noise=True,
+                denoising_start=0.0,
+                denoising_end=1.0,
+                width=1024,
+                height=1024,
+                num_steps=20,
+                scheduler="euler",
+                guidance=3.5,
+                cfg_scale=1.0,
+                cfg_scale_start_step=0,
+                cfg_scale_end_step=-1,
+                seed=1,
+                dype_preset="off",
+                dype_scale=None,
+                dype_exponent=None,
+                transformer=tf_field,
+                positive_text_conditioning=cond.conditioning,
+                negative_text_conditioning=None,
+                control_lora=None,
+                control=None,
+                controlnet_vae=None,
+                ip_adapter=None,
+                metadata=None,
+            )
+            ._build_metadata()
+            .root
+        )
+        return _lora_entries(cond), [(e["model"]["key"], e["weight"], e.get("target")) for e in md["loras"]]
+
+    # Withhold clip (only t5_encoder patched -> text_encoder_2)
+    cond_no_clip, md_no_clip = _run_case([], [lora_field])
+    assert cond_no_clip == [("mixed-flux-lora", 0.6, "text_encoder_2")]
+    assert md_no_clip == [("mixed-flux-lora", 0.6, "transformer"), ("mixed-flux-lora", 0.6, "text_encoder_2")]
+
+    # Withhold t5_encoder (only clip patched -> text_encoder_1)
+    cond_no_t5, md_no_t5 = _run_case([lora_field], [])
+    assert cond_no_t5 == [("mixed-flux-lora", 0.6, "text_encoder_1")]
+    assert md_no_t5 == [("mixed-flux-lora", 0.6, "transformer"), ("mixed-flux-lora", 0.6, "text_encoder_1")]
+
+    # Both patched -> transformer + text_encoder_2 + text_encoder_1 collapses to untargeted
+    cond_both, md_both = _run_case([lora_field], [lora_field])
+    assert cond_both == [("mixed-flux-lora", 0.6, "text_encoder_2"), ("mixed-flux-lora", 0.6, "text_encoder_1")]
+    assert md_both == [("mixed-flux-lora", 0.6, None)]

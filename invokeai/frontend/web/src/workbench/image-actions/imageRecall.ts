@@ -1178,7 +1178,7 @@ const getRefinerRecall = (
 
   if (getRecord(metadata, 'model') && sourceModel?.key !== model.key) {
     const recordsRefiner = Object.entries(metadata).some(
-      ([key, value]) => key.startsWith('refiner_') && value !== null
+      ([key, value]) => key.startsWith('refiner_') && value !== null && !(Array.isArray(value) && value.length === 0)
     );
 
     return {

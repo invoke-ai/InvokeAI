@@ -4126,8 +4126,8 @@
         "high": "High-noise expert",
         "low": "Low-noise expert",
         "text_encoder": "Text encoder",
-        "text_encoder_1": "CLIP 1",
-        "text_encoder_2": "CLIP 2",
+        "text_encoder_1": "Text encoder 1",
+        "text_encoder_2": "Text encoder 2",
         "transformer": "Transformer",
         "unet": "UNet"
       },
@@ -4259,6 +4259,7 @@
         "ideogram4_color_palette": "Ideogram4 color palette",
         "loras": "LoRAs",
         "ref_images": "Reference images",
+        "refiner_loras": "Refiner LoRAs",
         "control_layers": "Executed controls",
         "controlnets": "ControlNets",
         "t2iAdapters": "T2i adapters",

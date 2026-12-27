@@ -304,6 +304,7 @@ export const parsePreviewMetadata = (
   const showLegacyReferences = !Array.isArray(metadata.ref_images) && Boolean(legacyReferences?.length);
   for (const key of [
     'loras',
+    'refiner_loras',
     'ref_images',
     'control_layers',
     'controlnets',
@@ -359,7 +360,7 @@ export const parsePreviewMetadata = (
       if (typeof weight === 'number' && Number.isFinite(weight)) {
         parts.push(t('widgets.preview.metadataWeight', { weight }));
       }
-      if (key === 'loras') {
+      if (key === 'loras' || key === 'refiner_loras') {
         const target = config.target;
         if (
           target === 'high' ||

@@ -1,5 +1,6 @@
 import json
-from collections.abc import Hashable
+import logging
+import math
 from typing import Any, Literal, Optional, Sequence, Union
 
 import torch
@@ -46,6 +47,8 @@ from invokeai.app.services.shared.invocation_context import InvocationContext
 from invokeai.app.util.controlnet_utils import CONTROLNET_MODE_VALUES, CONTROLNET_RESIZE_VALUES
 from invokeai.backend.model_manager.taxonomy import ModelType
 from invokeai.version.invokeai_version import __version__
+
+logger = logging.getLogger(__name__)
 
 
 class MetadataItemField(BaseModel):
@@ -454,17 +457,28 @@ def _serialize_lora_entry(
     return entry
 
 
+def _is_hashable(value: Any) -> bool:
+    try:
+        hash(value)
+    except TypeError:
+        return False
+    return True
+
+
 def _lora_dedup_key(lora: Any) -> Any:
     """Return a hashable deduplication key for ModelIdentifierField, dict, or fallback LoRA values."""
     if isinstance(lora, dict):
         key = lora.get("key")
-        if key is not None:
+        if key is not None and _is_hashable(key):
             return key
-        return json.dumps(lora, sort_keys=True, default=str)
+        try:
+            return json.dumps(lora, sort_keys=True, default=str)
+        except (TypeError, ValueError):
+            return repr(lora)
     key = getattr(lora, "key", None)
-    if key is not None:
+    if key is not None and _is_hashable(key):
         return key
-    return lora if isinstance(lora, Hashable) else id(lora)
+    return lora if _is_hashable(lora) else repr(lora)
 
 
 def serialize_lora_metadata(
@@ -474,7 +488,9 @@ def serialize_lora_metadata(
     """Serialize and deduplicate LoRA field sequences into metadata dictionaries.
 
     When keyword ``target`` is provided, entries that do not already declare an explicit ``target``
-    receive it without mutating caller dicts. For non-Wan ``(model_key, weight)`` pairs without
+    receive it without mutating caller dicts. Malformed entries (primitives, missing ``model``,
+    invalid/non-finite ``weight`` or ``low_noise_weight``, non-string ``target``) log a warning and
+    are skipped so valid neighbor entries survive. For non-Wan ``(model_key, weight)`` pairs without
     ``low_noise_weight``, ``"text_encoder"`` covers both ``"text_encoder_1"`` and ``"text_encoder_2"``,
     and ``None`` / ``"transformer"`` / ``"unet"`` cover the denoiser. Coverage collapses order-independently:
     denoiser + te1 + te2 collapses to a single untargeted entry (``target=None``); te1 + te2 without a
@@ -492,25 +508,78 @@ def serialize_lora_metadata(
             if isinstance(item, dict):
                 model_val = item.get("model")
                 raw_weight = item.get("weight", 1.0)
-                weight: Optional[float] = None if raw_weight is None else float(raw_weight)
                 item_target = item.get("target")
                 low_noise_weight = item.get("low_noise_weight")
-                if item_target is None and target is not None:
-                    item_target = target
-                    entry: dict[str, Any] = dict(item)
-                    entry["target"] = target
-                else:
-                    entry = item
+                is_dict_item = True
+            elif item is None or isinstance(item, (str, bytes, int, float, bool, list, tuple, set)):
+                logger.warning(
+                    "Skipping malformed LoRA metadata entry (expected dict or object, got %s): %r",
+                    type(item).__name__,
+                    item,
+                )
+                continue
             else:
                 model_val = getattr(item, "model", None) or getattr(item, "lora", None)
                 raw_weight = getattr(item, "weight", 1.0)
-                if raw_weight is None:
-                    continue
-                weight = float(raw_weight)
                 item_target = getattr(item, "target", None)
-                if item_target is None and target is not None:
-                    item_target = target
                 low_noise_weight = getattr(item, "low_noise_weight", None)
+                is_dict_item = False
+
+            if not model_val:
+                logger.warning("Skipping malformed LoRA metadata entry missing 'model': %r", item)
+                continue
+
+            if raw_weight is None or isinstance(raw_weight, bool):
+                logger.warning("Skipping malformed LoRA metadata entry with invalid 'weight': %r", item)
+                continue
+            try:
+                weight = float(raw_weight)
+            except (TypeError, ValueError, OverflowError):
+                logger.warning("Skipping malformed LoRA metadata entry with non-numeric 'weight': %r", item)
+                continue
+            if not math.isfinite(weight):
+                logger.warning("Skipping malformed LoRA metadata entry with non-finite 'weight': %r", item)
+                continue
+
+            needs_target_override = item_target is None and target is not None
+            if needs_target_override:
+                item_target = target
+            if item_target is not None and (not isinstance(item_target, str) or item_target == ""):
+                logger.warning("Skipping malformed LoRA metadata entry with invalid 'target': %r", item)
+                continue
+
+            raw_low_noise_weight = low_noise_weight
+            if low_noise_weight is not None:
+                if isinstance(low_noise_weight, bool):
+                    logger.warning("Skipping malformed LoRA metadata entry with invalid 'low_noise_weight': %r", item)
+                    continue
+                try:
+                    low_noise_weight = float(low_noise_weight)
+                except (TypeError, ValueError, OverflowError):
+                    logger.warning(
+                        "Skipping malformed LoRA metadata entry with non-numeric 'low_noise_weight': %r", item
+                    )
+                    continue
+                if not math.isfinite(low_noise_weight):
+                    logger.warning(
+                        "Skipping malformed LoRA metadata entry with non-finite 'low_noise_weight': %r", item
+                    )
+                    continue
+
+            if is_dict_item:
+                needs_weight_norm = "weight" in item and not isinstance(raw_weight, float)
+                needs_low_norm = raw_low_noise_weight is not None and not isinstance(raw_low_noise_weight, float)
+                if needs_target_override or needs_weight_norm or needs_low_norm:
+                    entry: dict[str, Any] = dict(item)
+                    if needs_target_override:
+                        entry["target"] = item_target
+                    if needs_weight_norm:
+                        entry["weight"] = weight
+                    if needs_low_norm:
+                        entry["low_noise_weight"] = low_noise_weight
+                else:
+                    entry = item
+            else:
                 entry = _serialize_lora_entry(model_val, weight, target=item_target, low_noise_weight=low_noise_weight)
 
             key = _lora_dedup_key(model_val)
@@ -522,7 +591,7 @@ def serialize_lora_metadata(
             is_denoiser = item_target in _DENOISER_COMPONENT_TARGETS
             is_te1 = item_target in ("text_encoder", "text_encoder_1")
             is_te2 = item_target in ("text_encoder", "text_encoder_2")
-            if weight is not None and low_noise_weight is None and (is_denoiser or is_te1 or is_te2):
+            if low_noise_weight is None and (is_denoiser or is_te1 or is_te2):
                 pair_key = (key, weight)
                 existing_slot = component_slots.get(pair_key)
                 if existing_slot is not None:
@@ -560,6 +629,176 @@ def serialize_lora_metadata(
 
             result.append(entry)
     return [entry for entry in result if entry is not None]
+
+
+_TEXT_ENCODER_TARGETS = frozenset({"text_encoder", "text_encoder_1", "text_encoder_2"})
+
+
+def _merge_conditioning_branch_loras(
+    pos_loras: list[dict[str, Any]],
+    neg_loras: list[dict[str, Any]],
+    split_pairs: Optional[set[tuple[Any, Any]]] = None,
+) -> tuple[list[dict[str, Any]], set[tuple[Any, Any]]]:
+    """Merge serialized positive and negative branch LoRAs without collapsing split text encoder
+    targets across branches into ``"text_encoder"`` unless both branches cover both encoders.
+
+    Single-encoder pairs (never tagged ``"text_encoder_1"`` / ``"text_encoder_2"`` in the raw
+    conditioning lists) keep ``"text_encoder"`` instead of being split into synthetic encoder IDs,
+    and asymmetric single-encoder pairs are returned so denoiser merging will not collapse them to
+    untargeted."""
+    saw_split = split_pairs or set()
+    pos_cov: dict[tuple[Any, Any], tuple[bool, bool]] = {}
+    neg_cov: dict[tuple[Any, Any], tuple[bool, bool]] = {}
+    for entries, cov in ((pos_loras, pos_cov), (neg_loras, neg_cov)):
+        for entry in entries:
+            target = entry.get("target")
+            if entry.get("low_noise_weight") is not None or target not in _TEXT_ENCODER_TARGETS:
+                continue
+            pair_key = (_lora_dedup_key(entry.get("model")), entry.get("weight"))
+            has_te1, has_te2 = cov.get(pair_key, (False, False))
+            if target == "text_encoder":
+                cov[pair_key] = (True, True)
+            elif target == "text_encoder_1":
+                cov[pair_key] = (True, has_te2)
+            else:
+                cov[pair_key] = (has_te1, True)
+
+    asymmetric_te_pairs: set[tuple[Any, Any]] = set()
+    result: list[dict[str, Any]] = []
+    seen: set[tuple[Any, ...]] = set()
+    emitted_enc_pairs: set[tuple[Any, Any]] = set()
+    for entry in (*pos_loras, *neg_loras):
+        model_val = entry.get("model")
+        weight = entry.get("weight")
+        target = entry.get("target")
+        low_noise_weight = entry.get("low_noise_weight")
+        key = _lora_dedup_key(model_val)
+
+        if low_noise_weight is None and target in _TEXT_ENCODER_TARGETS:
+            pair_key = (key, weight)
+            if pair_key in emitted_enc_pairs:
+                continue
+            emitted_enc_pairs.add(pair_key)
+            p_cov = pos_cov.get(pair_key, (False, False))
+            n_cov = neg_cov.get(pair_key, (False, False))
+            if p_cov == (True, True) and n_cov == (True, True):
+                collapsed = dict(entry)
+                collapsed["target"] = "text_encoder"
+                result.append(collapsed)
+            elif pair_key not in saw_split:
+                asymmetric_te_pairs.add(pair_key)
+                collapsed = dict(entry)
+                collapsed["target"] = "text_encoder"
+                result.append(collapsed)
+            else:
+                asymmetric_te_pairs.add(pair_key)
+                if p_cov[0] or n_cov[0]:
+                    e1 = dict(entry)
+                    e1["target"] = "text_encoder_1"
+                    result.append(e1)
+                if p_cov[1] or n_cov[1]:
+                    e2 = dict(entry)
+                    e2["target"] = "text_encoder_2"
+                    result.append(e2)
+            continue
+
+        ident = (key, weight, target, low_noise_weight)
+        if ident in seen:
+            continue
+        seen.add(ident)
+        result.append(entry)
+
+    return result, asymmetric_te_pairs
+
+
+def merge_denoise_and_conditioning_loras(
+    denoise_loras: Optional[Sequence[Any]],
+    cond_loras: Optional[Sequence[Any]],
+    *,
+    asymmetric_te_pairs: Optional[set[tuple[Any, Any]]] = None,
+) -> list[dict[str, Any]]:
+    """Merge denoiser and conditioning LoRAs without collapsing split or branch-asymmetric
+    text-encoder ``(model_key, weight)`` pairs into untargeted entries, preserving input order."""
+    norm_denoise = serialize_lora_metadata(denoise_loras)
+    protected_pairs = _split_text_encoder_pairs(cond_loras) if isinstance(cond_loras, Sequence) else set()
+    if asymmetric_te_pairs:
+        protected_pairs = protected_pairs | asymmetric_te_pairs
+    if not protected_pairs:
+        return serialize_lora_metadata(norm_denoise, cond_loras)
+
+    # Normalize each conditioning entry individually so split (te1, te2) pairs are not re-collapsed.
+    norm_cond: list[dict[str, Any]] = []
+    for raw_entry in cond_loras or ():
+        norm_cond.extend(serialize_lora_metadata([raw_entry]))
+
+    # Collapsing only non-protected entries keeps split/asymmetric pairs distinct while preserving
+    # relative order across both lists.
+    other_denoise: list[dict[str, Any]] = []
+    other_cond: list[dict[str, Any]] = []
+    for src, out in ((norm_denoise, other_denoise), (norm_cond, other_cond)):
+        for entry in src:
+            key = _lora_dedup_key(entry.get("model"))
+            if entry.get("low_noise_weight") is None and (key, entry.get("weight")) in protected_pairs:
+                continue
+            out.append(entry)
+    merged_other = serialize_lora_metadata(other_denoise, other_cond)
+    other_by_ident = {
+        (_lora_dedup_key(e.get("model")), e.get("weight"), e.get("target"), e.get("low_noise_weight")): e
+        for e in merged_other
+    }
+    emitted_other: set[tuple[Any, ...]] = set()
+    seen_protected: set[tuple[Any, ...]] = set()
+    result: list[dict[str, Any]] = []
+    for entry in (*norm_denoise, *norm_cond):
+        key = _lora_dedup_key(entry.get("model"))
+        weight = entry.get("weight")
+        target = entry.get("target")
+        low_noise_weight = entry.get("low_noise_weight")
+        ident = (key, weight, target, low_noise_weight)
+        if low_noise_weight is None and (key, weight) in protected_pairs:
+            if ident not in seen_protected:
+                seen_protected.add(ident)
+                result.append(entry)
+        elif ident in other_by_ident and ident not in emitted_other:
+            emitted_other.add(ident)
+            result.append(other_by_ident[ident])
+        elif ident not in emitted_other and target in _TEXT_ENCODER_TARGETS:
+            # Handle collapsed untargeted entry emitted in place of denoiser + text_encoder.
+            untargeted_ident = (key, weight, None, low_noise_weight)
+            if untargeted_ident in other_by_ident and untargeted_ident not in emitted_other:
+                emitted_other.add(untargeted_ident)
+                result.append(other_by_ident[untargeted_ident])
+    for entry in merged_other:
+        ident = (
+            _lora_dedup_key(entry.get("model")),
+            entry.get("weight"),
+            entry.get("target"),
+            entry.get("low_noise_weight"),
+        )
+        if ident not in emitted_other:
+            emitted_other.add(ident)
+            result.append(entry)
+    return result
+
+
+def _split_text_encoder_pairs(loras: Sequence[Any]) -> set[tuple[Any, Any]]:
+    """Return ``(model_key, weight)`` pairs carrying both ``text_encoder_1`` and ``text_encoder_2``
+    without a collapsed ``text_encoder`` target, preserving branch-distinct encoder coverage."""
+    coverage: dict[tuple[Any, Any], tuple[bool, bool, bool]] = {}
+    for item in loras:
+        if not isinstance(item, dict) or item.get("low_noise_weight") is not None:
+            continue
+        target = item.get("target")
+        if target not in _TEXT_ENCODER_TARGETS:
+            continue
+        pair_key = (_lora_dedup_key(item.get("model")), item.get("weight"))
+        has_te, has_te1, has_te2 = coverage.get(pair_key, (False, False, False))
+        coverage[pair_key] = (
+            has_te or target == "text_encoder",
+            has_te1 or target == "text_encoder_1",
+            has_te2 or target == "text_encoder_2",
+        )
+    return {pk for pk, (has_te, has_te1, has_te2) in coverage.items() if not has_te and has_te1 and has_te2}
 
 
 def serialize_wan_lora_metadata(
@@ -943,12 +1182,30 @@ def _has_conditioning_provenance(item: Any) -> bool:
     return _get_cond_attr(item, "prompt") is not None
 
 
+def extract_conditioning_metadata_with_branch_info(
+    positive_conditioning: Union[Any, list[Any], None] = None,
+    negative_conditioning: Union[Any, list[Any], None] = None,
+) -> tuple[dict[str, Any], set[tuple[Any, Any]]]:
+    """Extract conditioning metadata alongside asymmetric ``(model_key, weight)`` text-encoder pairs
+    so denoiser merging preserves branch-distinct LoRA entries without polluting the metadata dict."""
+    updates, asymmetric_te_pairs = _extract_conditioning_metadata_impl(positive_conditioning, negative_conditioning)
+    return updates, asymmetric_te_pairs
+
+
 def extract_conditioning_metadata(
     positive_conditioning: Union[Any, list[Any], None] = None,
     negative_conditioning: Union[Any, list[Any], None] = None,
 ) -> dict[str, Any]:
     """Extract prompt strings, standalone text encoders, SDXL styles, modifier parameters,
     and LoRAs from positive and negative conditioning fields into metadata update dict."""
+    updates, _ = _extract_conditioning_metadata_impl(positive_conditioning, negative_conditioning)
+    return updates
+
+
+def _extract_conditioning_metadata_impl(
+    positive_conditioning: Union[Any, list[Any], None] = None,
+    negative_conditioning: Union[Any, list[Any], None] = None,
+) -> tuple[dict[str, Any], set[tuple[Any, Any]]]:
     updates: dict[str, Any] = {}
 
     pos_list: list[Any] = (
@@ -1101,18 +1358,53 @@ def extract_conditioning_metadata(
         if layout_prompt is not None and "moss_image_layout_prompt" not in updates:
             updates["moss_image_layout_prompt"] = layout_prompt
 
-    # LoRAs
-    lora_sequences = []
-    for item in (*pos_list, *neg_list):
-        item_loras = _get(item, "loras")
-        if item_loras:
-            lora_sequences.append(item_loras)
-    if lora_sequences:
-        merged_loras = serialize_lora_metadata(*lora_sequences)
+    # LoRAs (serialize positive and negative branches separately so split encoder targets do not
+    # collapse across branches into "text_encoder" when only one branch or encoder was patched).
+    asymmetric_te_pairs: set[tuple[Any, Any]] = set()
+    pos_lora_sequences = [item_loras for item in pos_list if (item_loras := _get(item, "loras"))]
+    neg_lora_sequences = [item_loras for item in neg_list if (item_loras := _get(item, "loras"))]
+    if pos_lora_sequences or neg_lora_sequences:
+        split_pairs: set[tuple[Any, Any]] = set()
+        for seq in (*pos_lora_sequences, *neg_lora_sequences):
+            for raw_item in seq:
+                raw_target = raw_item.get("target") if isinstance(raw_item, dict) else getattr(raw_item, "target", None)
+                if raw_target not in ("text_encoder_1", "text_encoder_2"):
+                    continue
+                raw_low = (
+                    raw_item.get("low_noise_weight")
+                    if isinstance(raw_item, dict)
+                    else getattr(raw_item, "low_noise_weight", None)
+                )
+                if raw_low is not None:
+                    continue
+                raw_model = (
+                    raw_item.get("model")
+                    if isinstance(raw_item, dict)
+                    else (getattr(raw_item, "model", None) or getattr(raw_item, "lora", None))
+                )
+                raw_w = raw_item.get("weight", 1.0) if isinstance(raw_item, dict) else getattr(raw_item, "weight", 1.0)
+                if isinstance(raw_w, bool) or raw_w is None:
+                    continue
+                try:
+                    w_val = float(raw_w)
+                except (TypeError, ValueError, OverflowError):
+                    continue
+                if math.isfinite(w_val):
+                    split_pairs.add((_lora_dedup_key(raw_model), w_val))
+        pos_loras = serialize_lora_metadata(*pos_lora_sequences) if pos_lora_sequences else []
+        neg_loras = serialize_lora_metadata(*neg_lora_sequences) if neg_lora_sequences else []
+        if not neg_list:
+            merged_loras = pos_loras
+        elif not pos_list:
+            merged_loras = neg_loras
+        else:
+            merged_loras, asymmetric_te_pairs = _merge_conditioning_branch_loras(
+                pos_loras, neg_loras, split_pairs=split_pairs
+            )
         if merged_loras:
             updates["loras"] = merged_loras
 
-    return updates
+    return updates, asymmetric_te_pairs
 
 
 def build_denoise_metadata(
@@ -1130,15 +1422,20 @@ def build_denoise_metadata(
     deduplicated with ``updates["loras"]`` and non-overridden conditioning keys fill into a copy of ``updates``."""
     merged_updates = dict(updates)
     resolved_cond_updates: Optional[dict[str, Any]] = None
+    asymmetric_te_pairs: set[tuple[Any, Any]] = set()
     if cond_updates is not None:
         resolved_cond_updates = cond_updates
     elif positive_conditioning is not None or negative_conditioning is not None:
-        resolved_cond_updates = extract_conditioning_metadata(positive_conditioning, negative_conditioning)
+        resolved_cond_updates, asymmetric_te_pairs = extract_conditioning_metadata_with_branch_info(
+            positive_conditioning, negative_conditioning
+        )
 
     if resolved_cond_updates:
         if "loras" in resolved_cond_updates and "loras" in merged_updates:
-            merged_updates["loras"] = serialize_lora_metadata(
-                merged_updates.get("loras"), resolved_cond_updates.get("loras")
+            merged_updates["loras"] = merge_denoise_and_conditioning_loras(
+                merged_updates.get("loras"),
+                resolved_cond_updates.get("loras"),
+                asymmetric_te_pairs=asymmetric_te_pairs,
             )
         for k, v in resolved_cond_updates.items():
             if k not in merged_updates:
@@ -1195,8 +1492,18 @@ def build_denoise_metadata(
         if isinstance(negative_conditioning, list)
         else ([negative_conditioning] if negative_conditioning is not None else [])
     )
-    has_pos_provenance = any(_has_conditioning_provenance(item) for item in pos_list)
-    has_neg_provenance = any(_has_conditioning_provenance(item) for item in neg_list)
+    has_global_pos_prov = any(
+        _get_cond_attr(item, "mask") is None and _has_conditioning_provenance(item) for item in pos_list
+    )
+    has_global_neg_prov = any(
+        _get_cond_attr(item, "mask") is None and _has_conditioning_provenance(item) for item in neg_list
+    )
+    has_reg_pos_prov = any(
+        _get_cond_attr(item, "mask") is not None and _has_conditioning_provenance(item) for item in pos_list
+    )
+    has_reg_neg_prov = any(
+        _get_cond_attr(item, "mask") is not None and _has_conditioning_provenance(item) for item in neg_list
+    )
 
     # Clear stale conditioning-derived keys on fresh conditioning replacement (never on cond_updates remapping
     # such as SDXL refiner, partial updates without conditioning such as anima_denoise_meta, or legacy
@@ -1204,12 +1511,16 @@ def build_denoise_metadata(
     is_cond_replacement = cond_updates is None and (
         positive_conditioning is not None or negative_conditioning is not None
     )
+    replaces_pos_regions = has_reg_pos_prov or has_global_pos_prov
+    replaces_neg_regions = (
+        has_reg_neg_prov or has_global_neg_prov or (has_global_pos_prov and negative_conditioning is None)
+    )
     if is_cond_replacement:
-        if has_pos_provenance:
+        if has_global_pos_prov:
             for stale_key in _POSITIVE_COND_DERIVED_KEYS:
                 if stale_key not in merged_updates:
                     md.pop(stale_key, None)
-        if has_neg_provenance or (has_pos_provenance and negative_conditioning is None):
+        if has_global_neg_prov or (has_global_pos_prov and negative_conditioning is None):
             for neg_key in (
                 "negative_prompt",
                 "negative_prompts",
@@ -1218,36 +1529,46 @@ def build_denoise_metadata(
             ):
                 if neg_key not in merged_updates:
                     md.pop(neg_key, None)
-        if "regions" not in merged_updates:
-            if (has_pos_provenance and has_neg_provenance) or (has_pos_provenance and negative_conditioning is None):
+        if "regions" not in updates and (replaces_pos_regions or replaces_neg_regions):
+            raw_existing_regions = existing.root.get("regions") if existing is not None else None
+            existing_regions = raw_existing_regions if isinstance(raw_existing_regions, list) else []
+            kept_pos = (
+                [
+                    r
+                    for r in existing_regions
+                    if isinstance(r, dict) and "positive_prompt" in r and "negative_prompt" not in r
+                ]
+                if not replaces_pos_regions
+                else []
+            )
+            kept_neg = (
+                [
+                    r
+                    for r in existing_regions
+                    if isinstance(r, dict) and "negative_prompt" in r and "positive_prompt" not in r
+                ]
+                if not replaces_neg_regions
+                else []
+            )
+            raw_incoming_regions = merged_updates.get("regions")
+            incoming_regions = raw_incoming_regions if isinstance(raw_incoming_regions, list) else []
+            if replaces_pos_regions and not replaces_neg_regions:
+                merged_regions = [*incoming_regions, *kept_neg]
+            elif replaces_neg_regions and not replaces_pos_regions:
+                merged_regions = [*kept_pos, *incoming_regions]
+            else:
+                merged_regions = list(incoming_regions)
+            if merged_regions:
+                md["regions"] = merged_regions
+            else:
                 md.pop("regions", None)
-            elif has_pos_provenance and not has_neg_provenance:
-                existing_regions = md.get("regions")
-                if isinstance(existing_regions, list):
-                    kept_regions = [r for r in existing_regions if not (isinstance(r, dict) and "positive_prompt" in r)]
-                    if kept_regions:
-                        md["regions"] = kept_regions
-                    else:
-                        md.pop("regions", None)
-                else:
-                    md.pop("regions", None)
-            elif has_neg_provenance and not has_pos_provenance:
-                existing_regions = md.get("regions")
-                if isinstance(existing_regions, list):
-                    kept_regions = [r for r in existing_regions if not (isinstance(r, dict) and "negative_prompt" in r)]
-                    if kept_regions:
-                        md["regions"] = kept_regions
-                    else:
-                        md.pop("regions", None)
-                else:
-                    md.pop("regions", None)
 
     # Clear stale regional, multi-prompt, and compiled-caption fields when switching to plain/non-regional
     if "positive_prompt" in merged_updates:
         if "positive_prompts" not in merged_updates:
             md.pop("positive_prompts", None)
         if "regions" not in merged_updates and not (
-            is_cond_replacement and has_pos_provenance and not has_neg_provenance and negative_conditioning is not None
+            is_cond_replacement and (replaces_pos_regions or replaces_neg_regions)
         ):
             md.pop("regions", None)
         for caption_key in ("flux3_caption", "moss_image_layout_prompt", "ideogram4_caption"):
@@ -1256,13 +1577,13 @@ def build_denoise_metadata(
     if "negative_prompt" in merged_updates and "negative_prompts" not in merged_updates:
         md.pop("negative_prompts", None)
 
-    # Omit redundant seed-variance seeds when they equal the denoise seed (or are stale on positive replacement).
+    # Omit redundant seed-variance seeds when they equal the denoise seed (or are stale on global positive replacement).
     denoise_seed = md.get("seed")
     for var_seed_key in ("krea2_seed_variance_seed", "z_image_seed_variance_seed"):
         if var_seed_key in merged_updates:
             if denoise_seed is not None and md.get(var_seed_key) == denoise_seed:
                 md.pop(var_seed_key, None)
-        elif is_cond_replacement and has_pos_provenance:
+        elif is_cond_replacement and has_global_pos_prov:
             md.pop(var_seed_key, None)
 
     # Denoise execution lists must be authoritative to the executing denoise node.

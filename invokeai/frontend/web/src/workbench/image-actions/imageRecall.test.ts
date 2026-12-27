@@ -1069,6 +1069,87 @@ describe('image recall', () => {
       expect(loaderOutputFields.has('clip')).toBe(true);
       expect(loaderOutputFields.has('clip2')).toBe(true);
     });
+
+    it('skips asymmetric unet/text_encoder_1/text_encoder_2 entries while recalling collapsed untargeted entries', () => {
+      const { model, settings } = satisfiedSettingsFor('sdxl', {
+        label: 'diffusers',
+        overrides: { format: 'diffusers' },
+      });
+      const currentValues = { ...settings, loras: [{ isEnabled: true, model: staleLora, weight: 0.9 }], model };
+      const asymmetric = buildImageRecallSettings({
+        mayBeWorkflowRun: false,
+        currentValues,
+        image,
+        kind: 'all',
+        metadata: {
+          generation_mode: 'sdxl_txt2img',
+          loras: [
+            { model: inkLora, target: 'unet', weight: 0.4 },
+            { model: inkLora, target: 'text_encoder_1', weight: 0.4 },
+            { model: inkLora, target: 'text_encoder_2', weight: 0.4 },
+          ],
+          model,
+        },
+        models: [model, inkLora, staleLora],
+        supportedModels: [model],
+        vaeModels: [],
+      });
+
+      expect(asymmetric?.values.loras).toEqual([]);
+      expect(asymmetric?.skipped).toEqual([
+        { name: 'Ink', reason: 'unsupportedTarget', subject: 'concept' },
+        { name: 'Ink', reason: 'unsupportedTarget', subject: 'concept' },
+        { name: 'Ink', reason: 'unsupportedTarget', subject: 'concept' },
+      ]);
+
+      const asymmetricGraph = compileGenerateGraph(asymmetric!.values, asymmetric!.values.model, 'gallery', {
+        useCpuNoise: true,
+        useNsfwChecker: false,
+        useWatermark: false,
+      }).backendGraph;
+      const asymmetricLoraNodeIds = new Set(
+        Object.values(asymmetricGraph.nodes)
+          .filter((node) => node.type === 'lora_selector' || node.type === 'sdxl_lora_collection_loader')
+          .map((node) => String(node.id))
+      );
+
+      expect([...asymmetricLoraNodeIds]).toEqual([]);
+      expect(
+        asymmetricGraph.edges.filter(
+          (edge) =>
+            asymmetricLoraNodeIds.has(edge.source.node_id) || asymmetricLoraNodeIds.has(edge.destination.node_id)
+        )
+      ).toEqual([]);
+
+      const collapsed = buildImageRecallSettings({
+        mayBeWorkflowRun: false,
+        currentValues,
+        image,
+        kind: 'all',
+        metadata: {
+          generation_mode: 'sdxl_txt2img',
+          loras: [{ model: inkLora, weight: 0.4 }],
+          model,
+        },
+        models: [model, inkLora, staleLora],
+        supportedModels: [model],
+        vaeModels: [],
+      });
+
+      expect(collapsed?.skipped).toEqual([]);
+      expect(collapsed?.values.loras).toEqual([{ isEnabled: true, model: inkLora, weight: 0.4 }]);
+
+      const collapsedGraph = compileGenerateGraph(collapsed!.values, collapsed!.values.model, 'gallery', {
+        useCpuNoise: true,
+        useNsfwChecker: false,
+        useWatermark: false,
+      }).backendGraph;
+      const selectors = Object.values(collapsedGraph.nodes).filter((node) => node.type === 'lora_selector');
+      const loaders = Object.values(collapsedGraph.nodes).filter((node) => node.type === 'sdxl_lora_collection_loader');
+
+      expect(selectors.map((node) => [(node.lora as { key: string }).key, node.weight])).toEqual([[inkLora.key, 0.4]]);
+      expect(loaders).toHaveLength(1);
+    });
   });
 
   describe('external provider options', () => {

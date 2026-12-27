@@ -3425,7 +3425,14 @@ def test_all_denoise_build_metadata_keys_registered_in_core_registry() -> None:
 
     load_all_modules()
     registry_keys = {label for label, _ in CORE_METADATA_REGISTRY}
-    non_registry_collection_keys = {"loras", "controlnets", "t2iAdapters", "ref_images", "minimax_h3_references"}
+    non_registry_collection_keys = {
+        "loras",
+        "refiner_loras",
+        "controlnets",
+        "t2iAdapters",
+        "ref_images",
+        "minimax_h3_references",
+    }
 
     active_denoise = [
         cls
@@ -4945,6 +4952,7 @@ def test_sdxl_refiner_preserves_base_adapters_and_non_refiner_clears_stale_refin
         metadata=base_md,
     )._build_metadata(width=1024, height=1024)
     assert refiner_md.root["loras"] == base_loras
+    assert refiner_md.root["refiner_loras"] == []
     assert refiner_md.root["controlnets"] == base_cns
     assert refiner_md.root["t2iAdapters"] == base_t2is
     assert refiner_md.root["ref_images"] == base_refs
@@ -4983,6 +4991,7 @@ def test_sdxl_refiner_preserves_base_adapters_and_non_refiner_clears_stale_refin
         "refiner_steps",
         "refiner_scheduler",
         "refiner_start",
+        "refiner_loras",
         "refiner_positive_aesthetic_score",
         "refiner_negative_aesthetic_score",
         "refiner_positive_style_prompt",
@@ -5030,16 +5039,16 @@ def test_sdxl_refiner_preserves_base_adapters_and_non_refiner_clears_stale_refin
         .root
     )
     assert base_md.root == base_md_snapshot
-    assert [(item["model"]["key"], item["weight"]) for item in merged_refiner_md["loras"]] == [
-        ("base-lora", 0.7),
-        ("ref-enc-lora", 0.45),
-    ]
+    assert merged_refiner_md["loras"] == base_loras
+    assert [
+        (item["model"]["key"], item["weight"], item.get("target")) for item in merged_refiner_md["refiner_loras"]
+    ] == [("ref-enc-lora", 0.45, "text_encoder")]
     assert merged_refiner_md["controlnets"] == base_cns
     assert merged_refiner_md["t2iAdapters"] == base_t2is
     assert merged_refiner_md["ref_images"] == base_refs
 
     # Chained refiner with both refiner UNet LoRA and refiner conditioning LoRA keeps base-pass LoRAs
-    # alongside the refiner LoRAs without mutating existing_md.root.
+    # untouched in loras and puts refiner LoRAs in refiner_loras without mutating existing_md.root.
     ref_lora = _make_model_id(key="rl", base=BaseModelType.StableDiffusionXLRefiner, model_type=ModelType.LoRA)
     ref_enc_lora_entry = LoRAMetadataField(model=ref_lora, weight=0.5, target="text_encoder_2")
     base_md_before_unet_refiner = base_md.root.copy()
@@ -5069,13 +5078,15 @@ def test_sdxl_refiner_preserves_base_adapters_and_non_refiner_clears_stale_refin
         .root
     )
     assert base_md.root == base_md_before_unet_refiner
-    assert [(item["model"]["key"], item["weight"], item.get("target")) for item in unet_merged_refiner_md["loras"]] == [
-        ("base-lora", 0.7, "unet"),
+    assert unet_merged_refiner_md["loras"] == base_loras
+    assert [
+        (item["model"]["key"], item["weight"], item.get("target")) for item in unet_merged_refiner_md["refiner_loras"]
+    ] == [
         ("rl", 0.5, "unet"),
         ("rl", 0.5, "text_encoder_2"),
     ]
 
-    # Standalone refiner (existing_md=None) keeps authoritative empty lists.
+    # Standalone refiner (existing_md=None) keeps authoritative empty lists and omits base loras.
     standalone_refiner_md = (
         DenoiseLatentsInvocation.model_construct(
             unet=UNetField(unet=refiner_model, scheduler=base_model, loras=[]),
@@ -5101,7 +5112,133 @@ def test_sdxl_refiner_preserves_base_adapters_and_non_refiner_clears_stale_refin
         ._build_metadata(width=1024, height=1024)
         .root
     )
-    assert standalone_refiner_md["loras"] == []
+    assert "loras" not in standalone_refiner_md
+    assert standalone_refiner_md["refiner_loras"] == []
     assert standalone_refiner_md["controlnets"] == []
     assert standalone_refiner_md["t2iAdapters"] == []
     assert standalone_refiner_md["ref_images"] == []
+
+
+def test_sdxl_refiner_survives_malformed_imported_base_loras() -> None:
+    """Chained SDXL refiner must not crash on malformed imported base loras and preserves valid neighbors."""
+    from invokeai.app.invocations.fields import LoRAMetadataField
+
+    base_model = _make_model_id(key="sdxl-base", base=BaseModelType.StableDiffusionXL)
+    refiner_model = _make_model_id(key="sdxl-refiner", base=BaseModelType.StableDiffusionXLRefiner)
+    valid_lora = _make_model_id(key="valid-base-lora", base=BaseModelType.StableDiffusionXL, model_type=ModelType.LoRA)
+    bad_weight_lora = _make_model_id(key="bad-w", base=BaseModelType.StableDiffusionXL, model_type=ModelType.LoRA)
+    bad_target_lora = _make_model_id(key="bad-t", base=BaseModelType.StableDiffusionXL, model_type=ModelType.LoRA)
+    ref_lora = _make_model_id(
+        key="ref-unet-lora", base=BaseModelType.StableDiffusionXLRefiner, model_type=ModelType.LoRA
+    )
+    ref_enc_lora = _make_model_id(
+        key="ref-enc-lora", base=BaseModelType.StableDiffusionXLRefiner, model_type=ModelType.LoRA
+    )
+
+    imported_loras = [
+        {"model": bad_weight_lora.model_dump(exclude_none=True), "weight": "bad"},
+        {"model": bad_target_lora.model_dump(exclude_none=True), "weight": 0.5, "target": ["bad"]},
+        {"model": valid_lora.model_dump(exclude_none=True), "weight": 0.7, "target": "unet"},
+    ]
+    base_md = MetadataField.model_validate(
+        {
+            "model": base_model.model_dump(),
+            "positive_prompt": "imported prompt",
+            "loras": imported_loras,
+        }
+    )
+    snapshot = base_md.root.copy()
+
+    out = (
+        DenoiseLatentsInvocation.model_construct(
+            unet=UNetField(unet=refiner_model, scheduler=base_model, loras=[LoRAField(lora=ref_lora, weight=0.5)]),
+            positive_conditioning=SimpleNamespace(
+                prompt="refiner prompt",
+                loras=[LoRAMetadataField(model=ref_enc_lora, weight=0.4, target="text_encoder_2")],
+            ),
+            negative_conditioning=None,
+            steps=10,
+            cfg_scale=5.0,
+            scheduler="euler",
+            denoising_start=0.8,
+            denoising_end=1.0,
+            cfg_rescale_multiplier=0.0,
+            hidiffusion=False,
+            hidiffusion_raunet=False,
+            hidiffusion_window_attn=False,
+            hidiffusion_auto_ratios=True,
+            hidiffusion_t1_ratio=0.0,
+            hidiffusion_t2_ratio=0.0,
+            control=None,
+            ip_adapter=None,
+            t2i_adapter=None,
+            metadata=base_md,
+        )
+        ._build_metadata(width=1024, height=1024)
+        .root
+    )
+
+    assert base_md.root == snapshot
+    assert out["loras"] == imported_loras
+    assert any(item["model"]["key"] == "valid-base-lora" and item["weight"] == 0.7 for item in out["loras"])
+    assert [(item["model"]["key"], item["weight"], item.get("target")) for item in out["refiner_loras"]] == [
+        ("ref-unet-lora", 0.5, "unet"),
+        ("ref-enc-lora", 0.4, "text_encoder_2"),
+    ]
+
+
+def test_sdxl_refiner_preserves_split_text_encoder_loras_in_refiner_loras() -> None:
+    """Chained SDXL refiner must reuse split-preserving LoRA merge so asymmetric pos/neg
+    encoder LoRAs do not re-collapse into untargeted entries inside refiner_loras."""
+    base_model = _make_model_id(key="sdxl-base", base=BaseModelType.StableDiffusionXL)
+    refiner_model = _make_model_id(key="sdxl-refiner", base=BaseModelType.StableDiffusionXLRefiner)
+    base_lora = _make_model_id(key="base-only", base=BaseModelType.StableDiffusionXL, model_type=ModelType.LoRA)
+    ref_lora = _make_model_id(key="rl", base=BaseModelType.StableDiffusionXL, model_type=ModelType.LoRA)
+    ref_lora_dict = ref_lora.model_dump(exclude_none=True)
+
+    base_loras = [{"model": base_lora.model_dump(exclude_none=True), "weight": 0.9, "target": "unet"}]
+    base_md = MetadataField.model_validate(
+        {
+            "model": base_model.model_dump(exclude_none=True),
+            "positive_prompt": "base hero",
+            "loras": base_loras,
+        }
+    )
+
+    refiner_md = (
+        DenoiseLatentsInvocation.model_construct(
+            unet=UNetField(unet=refiner_model, scheduler=base_model, loras=[LoRAField(lora=ref_lora, weight=0.5)]),
+            positive_conditioning=SimpleNamespace(
+                prompt="refiner prompt",
+                loras=[
+                    {"model": ref_lora_dict, "weight": 0.5, "target": "text_encoder_1"},
+                    {"model": ref_lora_dict, "weight": 0.5, "target": "text_encoder_2"},
+                ],
+            ),
+            negative_conditioning=SimpleNamespace(prompt=None, loras=[]),
+            steps=10,
+            cfg_scale=5.0,
+            scheduler="euler",
+            denoising_start=0.8,
+            denoising_end=1.0,
+            cfg_rescale_multiplier=0.0,
+            hidiffusion=False,
+            hidiffusion_raunet=False,
+            hidiffusion_window_attn=False,
+            hidiffusion_auto_ratios=True,
+            hidiffusion_t1_ratio=0.0,
+            hidiffusion_t2_ratio=0.0,
+            control=None,
+            ip_adapter=None,
+            t2i_adapter=None,
+            metadata=base_md,
+        )
+        ._build_metadata(width=1024, height=1024)
+        .root
+    )
+    assert refiner_md["loras"] == base_loras
+    assert [(e["model"]["key"], e["weight"], e.get("target")) for e in refiner_md["refiner_loras"]] == [
+        ("rl", 0.5, "unet"),
+        ("rl", 0.5, "text_encoder_1"),
+        ("rl", 0.5, "text_encoder_2"),
+    ]

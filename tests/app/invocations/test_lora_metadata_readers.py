@@ -750,3 +750,74 @@ def test_non_sdxl_lora_readers_warn_and_skip_split_text_encoder_targets(target: 
     ctx_wan.logger.warning.assert_called_once()
     wan_msg = ctx_wan.logger.warning.call_args[0][0]
     assert "component-targeted" in wan_msg and target in wan_msg
+
+
+def test_metadata_to_sdxl_loras_separates_base_and_refiner_loras() -> None:
+    base_lora = _make_lora_model("base-lora", BaseModelType.StableDiffusionXL)
+    base_te1_lora = _make_lora_model("base-te1-lora", BaseModelType.StableDiffusionXL)
+    refiner_lora = _make_lora_model("refiner-lora", BaseModelType.StableDiffusionXLRefiner)
+    refiner_te2_lora = _make_lora_model("refiner-te2-lora", BaseModelType.StableDiffusionXLRefiner)
+    models = {m.key: m for m in (base_lora, base_te1_lora, refiner_lora, refiner_te2_lora)}
+    ctx = _make_mock_context(models)
+
+    base_model = ModelIdentifierField(
+        key="sdxl-base", hash="h-b", name="SDXL Base", base=BaseModelType.StableDiffusionXL, type=ModelType.Main
+    )
+    refiner_model = ModelIdentifierField(
+        key="sdxl-refiner",
+        hash="h-r",
+        name="SDXL Refiner",
+        base=BaseModelType.StableDiffusionXLRefiner,
+        type=ModelType.Main,
+    )
+    md = MetadataField.model_validate(
+        {
+            "loras": [
+                _entry(base_lora, 0.7, "unet"),
+                _entry(base_te1_lora, 0.4, "text_encoder_1"),
+            ],
+            "refiner_loras": [
+                _entry(refiner_lora, 0.5, "unet"),
+                _entry(refiner_te2_lora, 0.6, "text_encoder_2"),
+            ],
+        }
+    )
+
+    base_out = MetadataToSDXLLorasInvocation(
+        metadata=md,
+        unet=UNetField(unet=base_model, scheduler=base_model, loras=[]),
+        clip=CLIPField(tokenizer=base_model, text_encoder=base_model, skipped_layers=0, loras=[]),
+        clip2=CLIPField(tokenizer=base_model, text_encoder=base_model, skipped_layers=0, loras=[]),
+    ).invoke(ctx)
+    assert base_out.unet is not None
+    assert base_out.clip is not None
+    assert base_out.clip2 is not None
+    assert [(x.lora.key, x.weight) for x in base_out.unet.loras] == [("base-lora", 0.7)]
+    assert [(x.lora.key, x.weight) for x in base_out.clip.loras] == [("base-te1-lora", 0.4)]
+    assert base_out.clip2.loras == []
+
+    refiner_out = MetadataToSDXLLorasInvocation(
+        metadata=md,
+        unet=UNetField(unet=refiner_model, scheduler=refiner_model, loras=[]),
+        clip=CLIPField(tokenizer=refiner_model, text_encoder=refiner_model, skipped_layers=0, loras=[]),
+        clip2=CLIPField(tokenizer=refiner_model, text_encoder=refiner_model, skipped_layers=0, loras=[]),
+    ).invoke(ctx)
+    assert refiner_out.unet is not None
+    assert refiner_out.clip is not None
+    assert refiner_out.clip2 is not None
+    assert [(x.lora.key, x.weight) for x in refiner_out.unet.loras] == [("refiner-lora", 0.5)]
+    assert refiner_out.clip.loras == []
+    assert [(x.lora.key, x.weight) for x in refiner_out.clip2.loras] == [("refiner-te2-lora", 0.6)]
+
+    # Without a UNet port wired, default to reading base "loras".
+    no_unet_out = MetadataToSDXLLorasInvocation(
+        metadata=md,
+        clip=CLIPField(tokenizer=base_model, text_encoder=base_model, skipped_layers=0, loras=[]),
+        clip2=CLIPField(tokenizer=base_model, text_encoder=base_model, skipped_layers=0, loras=[]),
+    ).invoke(ctx)
+    assert no_unet_out.unet is None
+    assert no_unet_out.clip is not None
+    assert no_unet_out.clip2 is not None
+    assert [(x.lora.key, x.weight) for x in no_unet_out.clip.loras] == [("base-te1-lora", 0.4)]
+    assert no_unet_out.clip2.loras == []
+    ctx.logger.warning.assert_not_called()

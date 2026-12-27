@@ -36,7 +36,8 @@ from invokeai.app.invocations.fields import (
 from invokeai.app.invocations.metadata import (
     LatentsMetaOutput,
     build_denoise_metadata,
-    extract_conditioning_metadata,
+    extract_conditioning_metadata_with_branch_info,
+    merge_denoise_and_conditioning_loras,
     serialize_adapter_metadata,
     serialize_ip_adapter_ref_images,
     serialize_lora_metadata,
@@ -993,7 +994,7 @@ class DenoiseLatentsInvocation(BaseInvocation, WithMetadata):
         existing_root = existing_md.root if existing_md is not None else {}
         is_refiner = getattr(self.unet.unet, "base", None) == BaseModelType.StableDiffusionXLRefiner
         if is_refiner:
-            cond_updates = extract_conditioning_metadata(pos_cond, neg_cond)
+            cond_updates, asymmetric_te_pairs = extract_conditioning_metadata_with_branch_info(pos_cond, neg_cond)
             updates["refiner_model"] = self.unet.unet
             updates["refiner_cfg_scale"] = self.cfg_scale
             updates["refiner_steps"] = self.steps
@@ -1023,17 +1024,18 @@ class DenoiseLatentsInvocation(BaseInvocation, WithMetadata):
                 cond_updates.pop("negative_prompts", None)
             if has_base_pos or has_base_neg or "regions" in existing_root:
                 cond_updates.pop("regions", None)
-            # When chained after a base pass, empty refiner lists must not wipe the base pass's adapters/LoRAs.
+            refiner_unet_loras = updates.pop("loras", [])
+            refiner_cond_loras = cond_updates.pop("loras", None)
+            updates["refiner_loras"] = merge_denoise_and_conditioning_loras(
+                refiner_unet_loras,
+                refiner_cond_loras,
+                asymmetric_te_pairs=asymmetric_te_pairs,
+            )
+            # When chained after a base pass, empty refiner lists must not wipe the base pass's adapters.
             if existing_md is not None:
-                for list_key in ("loras", "controlnets", "t2iAdapters", "ref_images"):
+                for list_key in ("controlnets", "t2iAdapters", "ref_images"):
                     if not updates.get(list_key):
                         updates.pop(list_key, None)
-                base_loras = existing_root.get("loras")
-                if isinstance(base_loras, list) and base_loras:
-                    if "loras" not in updates and cond_updates.get("loras"):
-                        updates["loras"] = list(base_loras)
-                    elif updates.get("loras"):
-                        updates["loras"] = serialize_lora_metadata(base_loras, updates["loras"])
             return build_denoise_metadata(existing_md, updates, cond_updates=cond_updates)
 
         result = build_denoise_metadata(
@@ -1049,6 +1051,7 @@ class DenoiseLatentsInvocation(BaseInvocation, WithMetadata):
                 "refiner_steps",
                 "refiner_scheduler",
                 "refiner_start",
+                "refiner_loras",
                 "refiner_positive_aesthetic_score",
                 "refiner_negative_aesthetic_score",
                 "refiner_positive_style_prompt",
