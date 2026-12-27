@@ -49,6 +49,13 @@ describe('normalizeGenerateSettings', () => {
     ).toMatchObject({ hiDiffusionT1Ratio: ratio, hiDiffusionT2Ratio: ratio });
   });
 
+  it('caps a stored batch count at the queue limit and leaves a step count beyond the typed limit alone', () => {
+    expect(normalizeGenerateSettings({ ...legacyStoredValues, batchCount: 50_000, steps: 800 })).toMatchObject({
+      batchCount: 10_000,
+      steps: 800,
+    });
+  });
+
   it('reads the seed mode saved before modes existed from the random toggle', () => {
     expect(normalizeGenerateSettings(legacyStoredValues)?.seedMode).toBe('fixed');
     expect(normalizeGenerateSettings({ ...legacyStoredValues, shouldRandomizeSeed: true })?.seedMode).toBe('random');
