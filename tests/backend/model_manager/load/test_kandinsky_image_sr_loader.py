@@ -38,6 +38,7 @@ from invokeai.backend.quantization.gguf.ggml_tensor import GGMLTensor
 from invokeai.backend.quantization.int8_convrot import Int8ConvrotLinear
 from tests.backend.kandinsky_image_sr.checkpoint_fixtures import (
     QUANTIZED_FLOAT32_WEIGHT,
+    TINY_CONFIG,
     int8_state_dict,
     load_transformer,
     mark_layer,
@@ -386,7 +387,22 @@ def _edit_vae_config(folder: Path, changes: dict) -> None:
     config.write_text(json.dumps({**json.loads(config.read_text()), **changes}))
 
 
+def _rebuild_vae(folder: Path, changes: dict) -> None:
+    """Save the VAE anew from its edited config, so that its weights are that config's."""
+    config = json.loads((folder / "vae" / "config.json").read_text())
+    AutoencoderKL.from_config({**config, **changes}).save_pretrained(folder / "vae", safe_serialization=True)
+
+
+def _decode_to_one_channel(folder: Path) -> None:
+    weights = _read_owned(folder / "vae" / VAE_FILE)
+    for key in ("decoder.conv_out.weight", "decoder.conv_out.bias"):
+        weights[key] = weights[key][:1].clone()
+    save_file(weights, str(folder / "vae" / VAE_FILE), metadata={"format": "pt"})
+    _edit_vae_config(folder, {"out_channels": 1})
+
+
 UNEXPECTED = "does not hold the VAE.*0 missing.*unexpected"
+NOT_FLUX_LATENTS = "not the FLUX.1 VAE's latent space"
 LEGACY_QUERY = "decoder.mid_block.attentions.0.query.weight"
 
 
@@ -425,6 +441,23 @@ LEGACY_QUERY = "decoder.mid_block.attentions.0.query.weight"
             lambda folder: _edit_vae_config(folder, {"quantization_config": {"quant_method": "torchao"}}),
             "the VAE is quantized",
         ),
+        # Weights and config agree, in a VAE the upscale node cannot use.
+        (
+            lambda folder: _edit_vae_config(folder, {"scaling_factor": 1.5305}),
+            f"scaling_factor 1.5305 and shift_factor 0.1159, {NOT_FLUX_LATENTS}",
+        ),
+        (
+            lambda folder: _edit_vae_config(folder, {"shift_factor": None}),
+            f"scaling_factor 0.3611 and shift_factor None, {NOT_FLUX_LATENTS}",
+        ),
+        # diffusers builds a listed field from its default, whatever the file says.
+        (
+            lambda folder: _edit_vae_config(folder, {"_use_default_values": ["scaling_factor"]}),
+            "scaling_factor 0.18215",
+        ),
+        (lambda folder: _rebuild_vae(folder, {"latent_channels": 4}), f"latent_channels 4, .*{NOT_FLUX_LATENTS}"),
+        (_decode_to_one_channel, "in_channels 3 and out_channels 1, an RGB VAE has 3 and 3"),
+        (lambda folder: _rebuild_vae(folder, {"in_channels": 1}), "in_channels 1 and out_channels 3, an RGB"),
     ],
     ids=[
         "extra tensor",
@@ -438,6 +471,12 @@ LEGACY_QUERY = "decoder.mid_block.attentions.0.query.weight"
         "down block type",
         "up block type",
         "quantized",
+        "scaling factor",
+        "no shift",
+        "scaling factor left to the default",
+        "latent channels",
+        "one output channel",
+        "one input channel",
     ],
 )
 def test_a_vae_that_would_load_as_another_model_is_refused(tmp_path: Path, damage: Callable, message: str) -> None:
@@ -655,11 +694,55 @@ def test_a_file_that_cannot_be_read_is_not_reported_as_changed(
 
     with pytest.raises(PermissionError, match="access denied"):
         _single_file_loader(KandinskyImageSRCheckpointLoader)(config)
-    if reader == "header":
+    if reader in ("header", "markers"):
         # At identification the error is the reason, rather than an unknown model registered without one.
         result = ModelConfigFactory.from_model_on_disk(ModelOnDisk(path), {"hash": "blake3:test"}, allow_unknown=True)
         assert result.config is None
         assert ["access denied" in str(e) for e in result.invalid_matches] == [True]
+
+
+def test_the_int8_markers_are_read_once_so_a_later_read_cannot_fail(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The dtype check takes markers it cannot read for missing ones, and would advise reinstalling a sound file."""
+    path = tmp_path / "tiny.safetensors"
+    write_int8(path)
+    config = _install(path)
+    real = ModelOnDisk.comfy_quant_markers
+    reads: list[ModelOnDisk] = []
+
+    def read_once(mod: ModelOnDisk, *args, **kwargs):
+        # A `ModelOnDisk` is made per load and per identification.
+        if mod in reads:
+            return _denied()
+        reads.append(mod)
+        return real(mod, *args, **kwargs)
+
+    monkeypatch.setattr(ModelOnDisk, "comfy_quant_markers", read_once)
+
+    assert_transformer_dtypes(_single_file_loader(KandinskyImageSRCheckpointLoader)(config))
+    assert _install(path).format == config.format
+    assert len(reads) == 2
+
+
+def test_a_gguf_that_cannot_be_read_is_not_reported_as_changed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = tmp_path / "tiny.gguf"
+    write_gguf(path)
+    config = _install(path)
+    monkeypatch.setattr(gguf, "GGUFReader", _denied)
+
+    with pytest.raises(PermissionError, match="access denied"):
+        _single_file_loader(KandinskyImageSRGGUFLoader)(config)
+
+
+def test_a_truncated_gguf_is_refused_with_the_reinstall_advice(tmp_path: Path) -> None:
+    path = tmp_path / "tiny.gguf"
+    write_gguf(path)
+    config = _install(path)
+    path.write_bytes(path.read_bytes()[:32])  # gguf-py fails here with an IndexError
+
+    with pytest.raises(ValueError, match="no longer matches.*Reinstall"):
+        _single_file_loader(KandinskyImageSRGGUFLoader)(config)
 
 
 @pytest.mark.parametrize(
@@ -743,6 +826,53 @@ def test_a_gguf_tensor_in_an_unquantized_integer_or_float64_type_is_refused(
         lambda: write_gguf(path, replace={key: (np.zeros(tiny_state_dict()[key].shape, dtype=array), qtype)}),
         f"{re.escape(repr(key))} is stored as {qtype.name}, not F32, F16, BF16 or a block quantization",
     )
+
+
+# Wide enough for the longest GGML block, 256 elements, in the float32 modulation and in a block Linear.
+WIDE_CONFIG = {**TINY_CONFIG, "model_dim": 256, "ff_dim": 256, "time_dim": 256}
+MODULATION = "out_layer.modulation.out_layer.weight"
+
+
+def _write_zero_blocks(path: Path, key: str, qtype: gguf.GGMLQuantizationType) -> tuple[int, ...]:
+    """A wide GGUF with `key` stored as all-zero blocks of `qtype`; returns the tensor's shape."""
+    shape = tuple(tiny_state_dict(WIDE_CONFIG)[key].shape)
+    block_elements, block_bytes = gguf.GGML_QUANT_SIZES[qtype]
+    blocks = np.zeros((*shape[:-1], shape[-1] // block_elements * block_bytes), dtype=np.uint8)
+    write_gguf(path, WIDE_CONFIG, replace={key: (blocks, qtype)})
+    return shape
+
+
+@pytest.mark.parametrize("key", [MODULATION, f"{QUERY}.weight"], ids=["decoded at load", "kept packed"])
+@pytest.mark.parametrize("qtype", [GGML.Q8_1, GGML.Q8_K, GGML.Q1_0], ids=lambda qtype: qtype.name)
+def test_a_gguf_block_quantization_without_a_decoder_is_refused(
+    tmp_path: Path, key: str, qtype: gguf.GGMLQuantizationType
+) -> None:
+    path = tmp_path / "tiny.gguf"
+    write_gguf(path, WIDE_CONFIG)
+    assert_refused_at_install_and_on_a_cold_load(
+        path,
+        _install(path),
+        _single_file_loader(KandinskyImageSRGGUFLoader),
+        lambda: _write_zero_blocks(path, key, qtype),
+        f"{re.escape(repr(key))} is stored as {qtype.name}, not .* a block quantization that can be decoded",
+    )
+
+
+@pytest.mark.parametrize("key", [MODULATION, f"{QUERY}.weight"], ids=["decoded at load", "kept packed"])
+# Q8_0 has a native decoder; IQ4_NL has only the `gguf` package's.
+@pytest.mark.parametrize("qtype", [GGML.Q8_0, GGML.IQ4_NL], ids=lambda qtype: qtype.name)
+def test_a_gguf_block_quantization_with_a_decoder_loads(
+    tmp_path: Path, key: str, qtype: gguf.GGMLQuantizationType
+) -> None:
+    path = tmp_path / "tiny.gguf"
+    shape = _write_zero_blocks(path, key, qtype)
+
+    model = _single_file_loader(KandinskyImageSRGGUFLoader)(_install(path))
+
+    weight = model.get_submodule(key.removesuffix(".weight")).weight
+    if isinstance(weight, GGMLTensor):
+        weight = weight.get_dequantized_tensor()
+    assert torch.equal(weight.float(), torch.zeros(shape))
 
 
 @pytest.mark.parametrize("dtype", [torch.float16, torch.bfloat16, torch.float32], ids=str)

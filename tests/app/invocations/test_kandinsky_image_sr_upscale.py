@@ -91,6 +91,21 @@ def test_a_vae_of_another_latent_space_is_refused_before_the_transformer_loads()
     assert ctx.models.load.call_count == 1
 
 
+@pytest.mark.parametrize(("in_channels", "out_channels"), [(3, 1), (1, 3)])
+def test_a_connected_vae_that_is_not_rgb_is_refused_before_the_transformer_loads(
+    in_channels: int, out_channels: int
+) -> None:
+    """Its latent space is FLUX.1's, so that check passes, and one decoded channel would come out as grayscale."""
+    config = {**get_flux_vae_diffusers_config(), "in_channels": in_channels, "out_channels": out_channels}
+    vae = SimpleNamespace(config=config)
+    ctx = context((64, 64), ModelFormat.GGUFQuantized)
+    ctx.models.load.side_effect = [SimpleNamespace(model=vae)]
+    message = f"^Gray VAE has in_channels {in_channels} and out_channels {out_channels}, not 3 and 3"
+    with pytest.raises(ValueError, match=message):
+        node(vae=VAEField(vae=identifier("Gray VAE", ModelType.VAE))).invoke(ctx)
+    assert ctx.models.load.call_count == 1
+
+
 @contextmanager
 def _sdpa_materializes(materializes: bool) -> Iterator[None]:
     """Answer torch's SDPA question for a non-HIP build, so the reservation does not depend on the runner."""
