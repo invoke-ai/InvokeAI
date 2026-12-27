@@ -180,18 +180,21 @@ describe('ScrubberField', () => {
     await pointer(window, 'pointerup', { clientX: trackX(frame, 0.4) });
   });
 
-  it('snaps to the nearest stop while Alt is held', async () => {
-    const { frame, onChange } = await mount({ marks: [0, 20, 50, 100] });
+  it('snaps to the ticks, the default and the ends while Alt is held', async () => {
+    const { frame, onChange } = await mount({ defaultValue: 54 });
 
     await pointer(frame, 'pointerdown', { altKey: true, clientX: trackX(frame, 0.3) });
-    await pointer(window, 'pointermove', { altKey: true, clientX: trackX(frame, 0.45) });
 
-    expect(onChange).toHaveBeenLastCalledWith(50);
-
-    await pointer(window, 'pointermove', { altKey: true, clientX: trackX(frame, 0.8) });
-
-    expect(onChange).toHaveBeenLastCalledWith(100);
-    await pointer(window, 'pointerup', { clientX: trackX(frame, 0.8) });
+    for (const [fraction, stop] of [
+      [0.42, 40],
+      [0.53, 54],
+      [0.67, 70],
+      [0.97, 100],
+    ] as const) {
+      await pointer(window, 'pointermove', { altKey: true, clientX: trackX(frame, fraction) });
+      expect(onChange).toHaveBeenLastCalledWith(stop);
+    }
+    await pointer(window, 'pointerup', { clientX: trackX(frame, 0.97) });
   });
 
   it('steps from the keyboard, ×10 with Shift or Page keys, and clamps typed-range bounds', async () => {
@@ -267,6 +270,20 @@ describe('ScrubberField', () => {
     await expect.element(page.getByRole('slider', { exact: true, name: 'Steps' })).toBeInTheDocument();
     expect(frame.querySelector('[data-part="label"]')).toBeNull();
     await expect.poll(() => mark()?.hasAttribute('data-hidden')).toBe(false);
+  });
+
+  it('mutes the handle only while it sits behind the label or the value', async () => {
+    const { frame } = await mount({ value: 5 });
+    const isMuted = () => frame.querySelector('[data-part="thumb"]')?.hasAttribute('data-under-text');
+
+    await expect.poll(isMuted).toBe(true);
+    await act(() => root?.unmount());
+    host?.remove();
+
+    const { frame: open } = await mount({ value: 50 });
+
+    await expect.poll(() => open.querySelector('[data-part="ticks"]')?.getAttribute('style')).toContain('px');
+    expect(open.querySelector('[data-part="thumb"]')?.hasAttribute('data-under-text')).toBe(false);
   });
 
   it('leaves focus where a blur sent it and only returns to the slider on Enter or Escape', async () => {

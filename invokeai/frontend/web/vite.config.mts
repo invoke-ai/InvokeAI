@@ -223,6 +223,8 @@ const WORKBENCH_RUNTIME_SHARED_MODULES = [
   '/features/models/data/architectureCapabilitiesStore.ts',
   // The Model Manager's default settings use it too.
   '/platform/ui/ScrubberField.tsx',
+  '/platform/ui/scrubberCore.ts',
+  '/platform/ui/ScrubberValueEditor.tsx',
   '/features/queue/core/deviceLabels.ts',
   '/features/queue/devices.ts',
   '/features/queue/core/graphInputMedia.ts',

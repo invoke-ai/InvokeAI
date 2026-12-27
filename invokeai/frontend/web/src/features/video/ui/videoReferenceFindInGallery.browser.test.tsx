@@ -32,8 +32,6 @@ await i18n.use(initReactI18next).init({
             referenceDetailMatch: 'Match generation size',
             referenceDetailMax: 'Max detail',
             removeReference: 'Remove reference',
-            sampleLength: 'Sample Length',
-            sampleLengthWithSeconds: 'Sample Length ({{seconds}}s)',
             trimEndShort: 'End',
             trimStart: 'Start Frame',
             trimStartShort: 'Start',

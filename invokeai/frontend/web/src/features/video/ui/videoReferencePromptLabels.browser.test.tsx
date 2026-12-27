@@ -35,8 +35,6 @@ await i18n.use(initReactI18next).init({
             referenceFromInitialVideo: 'Initial video',
             referenceImageCost: '{{width}}×{{height}} · {{rows}} rows per step',
             removeReference: 'Remove reference',
-            sampleLength: 'Sample Length',
-            sampleLengthWithSeconds: 'Sample Length ({{seconds}}s)',
             trimEndShort: 'End',
             trimStart: 'Start Frame',
             trimStartShort: 'Start',

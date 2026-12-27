@@ -19,7 +19,7 @@ await i18n.use(initReactI18next).init({
     en: {
       translation: {
         widgets: {
-          generate: { activeSteps: 'Active steps', mode: 'Mode', weight: 'Weight' },
+          generate: { mode: 'Mode', weight: 'Weight' },
         },
       },
     },

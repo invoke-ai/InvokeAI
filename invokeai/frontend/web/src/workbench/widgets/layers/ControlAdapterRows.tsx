@@ -1,17 +1,17 @@
-import type { SliderValueChangeDetails } from '@chakra-ui/react';
 import type { CanvasControlAdapterContract } from '@workbench/canvas-engine/api';
 
-import { Box, Text } from '@chakra-ui/react';
+import { Box } from '@chakra-ui/react';
 import { getControlAdapterMinWeight } from '@features/generation/graph';
+import { RangeScrubberField, type ScrubberRange } from '@platform/ui/RangeScrubberField';
 import { ScrubberField } from '@platform/ui/ScrubberField';
 import { SegmentedControl } from '@platform/ui/SegmentedControl';
-import { Slider } from '@platform/ui/Slider';
 import { Tooltip } from '@platform/ui/Tooltip';
 import { PropertyControlRow } from '@workbench/widgets/canvas/tool-presentation/PropertyPrimitives';
 import { useCallback, useId, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { formatPanelText, type ControlPanelModel, type ControlPriority } from './controlPanelModel';
+import type { ControlPanelModel, ControlPriority } from './controlPanelModel';
+
 import { CONTROL_WEIGHT_BOUNDS } from './layerOps';
 
 const STEP_RANGE_STEP = 0.05;
@@ -44,7 +44,7 @@ export const ControlAdapterRows = ({
   editing: ControlAdapterEditing;
   model: ControlPanelModel['adapter'];
 }) => {
-  const { i18n, t } = useTranslation();
+  const { t } = useTranslation();
   const weightLabel = t('widgets.layers.control.weight');
   const stepsLabel = t('widgets.layers.control.rows.steps');
   const priorityLabel = t('widgets.layers.control.rows.priority');
@@ -102,36 +102,24 @@ export const ControlAdapterRows = ({
     [commitGesture, weightLabel]
   );
 
-  // Steps: the readout follows the thumbs; one step is recorded on release.
-  const [rangeDraft, setRangeDraft] = useState<[number, number] | null>(null);
-  const range = rangeDraft ?? adapter.beginEndStepPct;
-  const rangeValue = useMemo(() => [range[0], range[1]], [range]);
-  const rangeAria = useMemo(() => [t('widgets.layers.control.beginStep'), t('widgets.layers.control.endStep')], [t]);
-  const handleRangeChange = useCallback(
-    ({ value }: SliderValueChangeDetails) => {
-      if (value.length === 2) {
-        const next: [number, number] = [value[0]!, value[1]!];
-        setRangeDraft(next);
-        previewGesture({ beginEndStepPct: next }, stepsLabel);
-      }
+  const [stepsDraft, setStepsDraft] = useState<ScrubberRange | null>(null);
+  const handleStepsChange = useCallback(
+    (steps: ScrubberRange) => {
+      setStepsDraft(steps);
+      previewGesture({ beginEndStepPct: steps }, stepsLabel);
     },
     [previewGesture, stepsLabel]
   );
-  const handleRangeChangeEnd = useCallback(
-    ({ value }: SliderValueChangeDetails) => {
-      setRangeDraft(null);
-      if (value.length === 2) {
-        commitGesture({ beginEndStepPct: [value[0]!, value[1]!] }, stepsLabel);
+  // Also ends a cancelled drag: committing the value it started from only drops the preview.
+  const handleStepsChangeEnd = useCallback(
+    (steps: ScrubberRange) => {
+      setStepsDraft(null);
+      if (pendingRef.current) {
+        commitGesture({ beginEndStepPct: steps }, stepsLabel);
       }
     },
     [commitGesture, stepsLabel]
   );
-  const stepsReadout = rangeDraft
-    ? t('widgets.layers.control.stepsReadout', {
-        begin: Math.round(rangeDraft[0] * 100),
-        end: Math.round(rangeDraft[1] * 100),
-      })
-    : formatPanelText(t, model.stepsReadout, i18n.language);
 
   const isLegacyUnbalanced = model.priority.value === 'unbalanced';
   const priorityOptions = useMemo(
@@ -183,22 +171,24 @@ export const ControlAdapterRows = ({
         />
       </PropertyControlRow>
       <PropertyControlRow label={stepsLabel}>
-        <Slider
-          aria-label={rangeAria}
+        <RangeScrubberField
+          defaultValue={model.defaultSteps}
           disabled={disabled}
+          endLabel={t('widgets.layers.control.endStep')}
           formatValue={formatPercent}
+          gridColumn="2 / -1"
+          inputScale={100}
+          label={stepsLabel}
+          labelHidden
           max={1}
           min={0}
-          minW="0"
+          startLabel={t('widgets.layers.control.beginStep')}
           step={STEP_RANGE_STEP}
-          value={rangeValue}
-          withThumbTooltip
-          onValueChange={handleRangeChange}
-          onValueChangeEnd={handleRangeChangeEnd}
+          value={stepsDraft ?? adapter.beginEndStepPct}
+          onChange={handleStepsChange}
+          onChangeCancel={handleStepsChangeEnd}
+          onChangeEnd={handleStepsChangeEnd}
         />
-        <Text color="fg.muted" fontVariantNumeric="tabular-nums" minW="14" textAlign="end">
-          {stepsReadout}
-        </Text>
       </PropertyControlRow>
       <PropertyControlRow label={priorityLabel}>
         <Box gridColumn="2 / -1" minW="0" opacity={priorityUnavailable ? 0.45 : undefined}>

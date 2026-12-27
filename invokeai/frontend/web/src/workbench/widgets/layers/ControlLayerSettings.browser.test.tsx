@@ -565,6 +565,21 @@ describe('ControlLayerSettings adapter gestures on the live document', () => {
     expect(live().adapter.weight).toBe(released);
   });
 
+  it('moves both steps together as one undoable step, and records nothing for a drag Escape cancels', async () => {
+    await renderLive({ beginEndStepPct: [0.2, 0.6] });
+    await dragSlider('Begin step', [0.4, 0.5, 0.6]);
+
+    expect(live().adapter.beginEndStepPct).toEqual([0.4, 0.8]);
+    expect(stub.history.entries().past).toEqual(['Steps']);
+
+    await dragSlider('Begin step', [0.6, 0.4], undefined, { release: false });
+    expect(live().adapter.beginEndStepPct).toEqual([0.2, 0.6]);
+    await settle(() => userEvent.keyboard('{Escape}'));
+
+    expect(live().adapter.beginEndStepPct).toEqual([0.4, 0.8]);
+    expect(stub.history.entries().past).toEqual(['Steps']);
+  });
+
   it('keeps a weight drag cut short by the panel closing as one step', async () => {
     await renderLive({ weight: 1 });
     await dragSlider('Weight', [0.5, 0.7], undefined, { release: false });
