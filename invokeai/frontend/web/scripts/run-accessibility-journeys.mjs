@@ -702,6 +702,23 @@ const runResponsiveTopbarJourney = async (browser) => {
       );
     }
 
+    await page.setViewportSize({ height: 844, width: 390 });
+    await waitForSettledDocument(page);
+    const phone = await page.locator('header').evaluate((header) => {
+      header.scrollTo({ behavior: 'instant', left: header.scrollWidth });
+      const zones = [...header.children].map((element) => element.getBoundingClientRect());
+
+      return {
+        endReachable: zones.at(-1).right <= header.getBoundingClientRect().right,
+        zonesDoNotOverlap: zones.every((zone, index) => index === 0 || zones[index - 1].right <= zone.left),
+      };
+    });
+    assert.deepEqual(
+      phone,
+      { endReachable: true, zonesDoNotOverlap: true },
+      'On a phone the topbar must scroll to its last control without overlap.'
+    );
+
     if (pageErrors.length > 0) {
       throw new AggregateError(pageErrors, `${id} raised uncaught browser errors.`);
     }
