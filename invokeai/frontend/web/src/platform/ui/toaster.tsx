@@ -24,8 +24,8 @@ import { Button, IconButton } from './Button';
 import { Tooltip, useTooltipTriggerIds } from './Tooltip';
 
 const store = createToaster({
-  // The bottom offset clears the workbench status bar.
-  offsets: { bottom: '2.5rem', left: '1rem', right: '1rem', top: '1rem' },
+  // The bottom offset clears the status bar and a panel's own footer: selection actions, layer tools, installs.
+  offsets: { bottom: '6.5rem', left: '1rem', right: '1rem', top: '1rem' },
   overlap: true,
   placement: 'bottom-end',
   pauseOnPageIdle: true,

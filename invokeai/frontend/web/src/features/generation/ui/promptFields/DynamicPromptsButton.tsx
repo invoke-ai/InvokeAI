@@ -117,7 +117,7 @@ export const DynamicPromptsButton = ({
                 ? t('widgets.generate.dynamicPrompts.showPrompts')
                 : t('widgets.generate.dynamicPrompts.offLabel')
             }
-            color={expansion.isError ? 'fg.error' : expansion.isDynamic ? undefined : 'fg.subtle'}
+            color={expansion.isError ? 'fg.error' : expansion.isDynamic ? undefined : 'fg.muted'}
             px="1"
             size="sm"
             variant="ghost"

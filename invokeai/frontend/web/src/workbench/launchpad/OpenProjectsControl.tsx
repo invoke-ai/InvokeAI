@@ -35,12 +35,18 @@ const COMPACT_SECTION_CSS: SystemStyleObject = { ...SECTION_CSS, minH: '8' };
 
 /** These entries leave the Launchpad for the editor; a corner arrow says so on hover and keyboard focus. */
 const LEAVE_ENTRY_CSS: SystemStyleObject = {
+  position: 'relative',
   '& [data-leave-icon]': {
+    insetEnd: '2.5',
     opacity: 0,
+    position: 'absolute',
     transitionDuration: 'var(--wb-motion-duration-fast)',
     transitionProperty: 'opacity',
   },
   '&:hover [data-leave-icon], &:focus-visible [data-leave-icon]': { opacity: 1 },
+  // The arrow takes the badge's place, so a name never gives up width to an icon that is not showing.
+  '&:not(:has([data-current-badge])):is(:hover, :focus-visible)': { paddingInlineEnd: '8' },
+  '&:hover [data-current-badge], &:focus-visible [data-current-badge]': { opacity: 0 },
 };
 
 type NavItemProps = Pick<ComponentProps<typeof Button>, 'justifyContent' | 'size' | 'w'>;
@@ -81,6 +87,9 @@ export const OpenProjectsNavSection = ({
     return ordered.map((id) => ({ id, name: nameById.get(id) ?? null }));
   }, [activeProjectId, openProjectIds, summaries]);
 
+  // Marking the project the editor returns to says nothing on the only one open.
+  const currentProjectId = openProjects.length > 1 ? activeProjectId : null;
+
   if (status !== 'ready' || (openProjectIds !== null && openProjects.length === 0)) {
     return null;
   }
@@ -111,9 +120,9 @@ export const OpenProjectsNavSection = ({
               openProjects.map((project) => (
                 <CompactEntry
                   key={project.id}
-                  isCurrent={project.id === activeProjectId}
+                  isCurrent={project.id === currentProjectId}
                   label={
-                    project.id === activeProjectId
+                    project.id === currentProjectId
                       ? `${project.name ?? project.id} · ${t('launchpad.openProjects.current')}`
                       : (project.name ?? project.id)
                   }
@@ -136,9 +145,9 @@ export const OpenProjectsNavSection = ({
               <OpenProjectEntry
                 key={project.id}
                 id={project.id}
-                isActive={project.id === activeProjectId}
                 itemProps={itemProps}
                 name={project.name}
+                isCurrent={project.id === currentProjectId}
               />
             ))
           )}
@@ -181,12 +190,12 @@ const LeaveIcon = () => <Icon as={ArrowUpRightIcon} aria-hidden boxSize="3.5" da
 
 const OpenProjectEntry = ({
   id,
-  isActive,
+  isCurrent,
   itemProps,
   name,
 }: {
   id: string;
-  isActive: boolean;
+  isCurrent: boolean;
   itemProps: NavItemProps;
   name: string | null;
 }) => {
@@ -198,8 +207,8 @@ const OpenProjectEntry = ({
       <Link search={search} to="/app">
         <Icon as={FolderOpenIcon} boxSize="3.5" flexShrink={0} />
         <MiddleTruncate flex="1" minW="0" text={name ?? id} textAlign="start" />
-        {isActive ? (
-          <Badge flexShrink={0} variant="subtle">
+        {isCurrent ? (
+          <Badge data-current-badge flexShrink={0} variant="subtle">
             {t('launchpad.openProjects.current')}
           </Badge>
         ) : null}

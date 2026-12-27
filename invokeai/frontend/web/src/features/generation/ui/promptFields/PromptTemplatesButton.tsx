@@ -172,7 +172,7 @@ export const PromptTemplatesButton = ({
             // The name gives way before the row's other actions; the button's own minimum keeps the icon.
             flexShrink={activeTemplate ? 1 : undefined}
             // Quiet states only: a step back while nothing is applied. No accent, no motion.
-            color={activeTemplate ? undefined : 'fg.subtle'}
+            color={activeTemplate ? undefined : 'fg.muted'}
             px="1"
             size="sm"
             variant="ghost"

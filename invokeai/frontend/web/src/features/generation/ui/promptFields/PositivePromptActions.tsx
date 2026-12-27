@@ -285,6 +285,7 @@ export const AddPromptTriggerButton = ({
       <IconButton
         aria-expanded={isOpen}
         aria-label={t('widgets.generate.addPromptTrigger')}
+        color="fg.muted"
         disabled={isDisabled}
         size="sm"
         variant="ghost"
@@ -746,6 +747,7 @@ const ExpandPromptButton = memo(function ExpandPromptButton({
           <IconButton
             aria-busy={rewrite.isRunning || undefined}
             aria-label={t('widgets.generate.expandPrompt')}
+            color="fg.muted"
             disabled={isDisabled}
             size="sm"
             variant="ghost"
@@ -965,6 +967,7 @@ const ImageToPromptButton = memo(function ImageToPromptButton({
           <IconButton
             aria-busy={rewrite.isRunning || undefined}
             aria-label={t('widgets.generate.imageToPrompt')}
+            color="fg.muted"
             disabled={isDisabled}
             size="sm"
             variant="ghost"
@@ -1089,7 +1092,7 @@ const PositivePromptHistoryButton = memo(function PositivePromptHistoryButton({
     >
       <Tooltip content={t('widgets.generate.promptHistory')} ids={popoverIds}>
         <Popover.Trigger asChild>
-          <IconButton aria-label={t('widgets.generate.promptHistory')} size="sm" variant="ghost">
+          <IconButton aria-label={t('widgets.generate.promptHistory')} color="fg.muted" size="sm" variant="ghost">
             <HistoryIcon />
           </IconButton>
         </Popover.Trigger>
