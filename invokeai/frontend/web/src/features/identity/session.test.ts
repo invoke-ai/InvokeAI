@@ -202,6 +202,34 @@ beforeEach(async () => {
   session = await import('./session');
 });
 
+describe('account API-key capability', () => {
+  it.each([
+    { multiuser: true, enabled: true, maxLifetimeDays: 37, expected: { maxLifetimeDays: 37 } },
+    { multiuser: true, enabled: false, maxLifetimeDays: 37, expected: undefined },
+    { multiuser: false, enabled: true, maxLifetimeDays: 37, expected: undefined },
+    { multiuser: false, enabled: false, maxLifetimeDays: 37, expected: undefined },
+    { multiuser: true, enabled: undefined, maxLifetimeDays: undefined, expected: undefined },
+    { multiuser: true, enabled: true, maxLifetimeDays: undefined, expected: undefined },
+    { multiuser: true, enabled: true, maxLifetimeDays: 366, expected: undefined },
+  ])('resolves explicit server capability: %j', async ({ multiuser, enabled, maxLifetimeDays, expected }) => {
+    api.getAuthStatus.mockResolvedValue({
+      admin_email: null,
+      api_keys_enabled: enabled,
+      api_keys_max_lifetime_days: maxLifetimeDays,
+      has_single_user_work: false,
+      multiuser_enabled: multiuser,
+      setup_required: false,
+      strict_password_checking: false,
+    });
+    const observed = createObservedLifecycle();
+    session.configureIdentityAccountLifecycle(observed.port);
+
+    expect(session.getAuthSession().apiKeys).toBeUndefined();
+    await session.ensureAuthSession();
+    expect(session.getAuthSession().apiKeys).toEqual(expected);
+  });
+});
+
 describe('identity account transitions', () => {
   it('invalidates old account state before installing a token and publishing a login', async () => {
     await resolveSignedOutMultiuserSession();

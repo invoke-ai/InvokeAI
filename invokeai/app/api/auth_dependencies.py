@@ -1,12 +1,15 @@
 """FastAPI dependencies for authentication."""
 
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Annotated
 
-from fastapi import Cookie, Depends, HTTPException, status
+from fastapi import Cookie, Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from invokeai.app.api.dependencies import ApiDependencies
+from invokeai.app.services.auth.api_key_utils import API_KEY_PREFIX
 from invokeai.app.services.auth.token_service import TokenData, verify_token
+from invokeai.app.services.shared.database.errors import DatabaseError, TransientDatabaseError
 from invokeai.app.services.users.users_common import SYSTEM_USER_ID
 from invokeai.backend.util.logging import logging
 
@@ -15,8 +18,21 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-# HTTP Bearer token security scheme
-security = HTTPBearer(auto_error=False)
+
+class _UnambiguousBearer(HTTPBearer):
+    async def __call__(self, request: Request) -> HTTPAuthorizationCredentials | None:
+        headers = request.headers.getlist("authorization")
+        if len(headers) > 1 or any("," in header for header in headers):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Ambiguous authentication credentials",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+        return await super().__call__(request)
+
+
+# Keep the existing Bearer OpenAPI scheme name for generated clients.
+security = _UnambiguousBearer(auto_error=False, scheme_name="HTTPBearer")
 MEDIA_TOKEN_COOKIE = "invokeai_media_token"
 # Deliberately indistinguishable from an ordinary expiry to a client: a token that fails
 # the epoch check is simply no longer valid, and saying *why* would tell a holder of a
@@ -24,25 +40,56 @@ MEDIA_TOKEN_COOKIE = "invokeai_media_token"
 TOKEN_REVOKED_DETAIL = "Invalid or expired authentication token"
 
 
+@dataclass(frozen=True)
+class ApiKeyPrincipal:
+    """Live account authorization from an API key, not JWT session data.
+
+    Keep this distinct from TokenData: a key grants account permissions for an API
+    request, not the right to create or refresh a browser session.
+    """
+
+    user_id: str
+    email: str | None
+    is_admin: bool
+    token_epoch: int
+
+
+def resolve_api_key_user(token: str) -> ApiKeyPrincipal | None:
+    """Resolve only API-key credentials; never verify JWTs or mint session tokens.
+
+    The service owns format, configuration, account and credential eligibility checks.
+    Database failures propagate rather than being treated as an invalid credential.
+    """
+    if not token.startswith(API_KEY_PREFIX):
+        return None
+    user = ApiDependencies.invoker.services.api_keys.authenticate(token)
+    if user is None:
+        return None
+    return ApiKeyPrincipal(
+        user_id=user.user_id,
+        email=user.email,
+        is_admin=user.is_admin,
+        token_epoch=user.token_epoch,
+    )
+
+
 def resolve_authorized_user(token_data: TokenData) -> "UserDTO | None":
-    """Return the account a verified token still grants access to, or None.
+    """Return the account a verified JWT still grants access to, or None.
 
-    This is the single place that decides whether a syntactically valid token is still
-    honored, and every authenticated entry point must go through it: the REST
-    dependencies below, the Socket.IO handshake, and the video-upload ASGI gate. Keeping
-    the rules in one function is deliberate — they were previously repeated at each call
-    site, and a check added to some copies but not others is indistinguishable from no
-    check at all on the paths that were missed.
+    This is the single place that decides whether a syntactically valid JWT is still
+    honored. JWT authentication paths must go through it: the REST dependencies below,
+    the Socket.IO handshake, and the video-upload ASGI gate. API keys use their own
+    account and credential validation path.
 
-    A token is honored when all four hold:
+    A JWT is honored when all four hold:
 
     - it does not claim the internal ``system`` account,
     - the account still exists,
     - it is active,
     - and the token carries the account's current revocation epoch. Any mismatch counts
-      as revoked: the token was not issued from the record as it now stands. Tokens
+      as revoked: the token was not issued from the record as it now stands. JWTs
       predating the claim decode to 0 and so remain valid against a record that has never
-      been bumped, which is why upgrading logs nobody out.
+      been bumped.
 
     Raises whatever the user service raises; callers that must fail closed should catch.
     """
@@ -71,7 +118,8 @@ def resolve_authorized_user(token_data: TokenData) -> "UserDTO | None":
 
 
 def _validate_token(token: str, invalid_detail: str) -> TokenData:
-    token_data = verify_token(token)
+    # Cookie authentication remains JWT-only, even when API keys are enabled.
+    token_data = None if token.startswith(API_KEY_PREFIX) else verify_token(token)
     if token_data is None:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=invalid_detail)
 
@@ -102,7 +150,7 @@ def _db_derived_token_data(token_data: TokenData, user: "UserDTO") -> TokenData:
     )
 
 
-def get_current_user(
+def get_session_user(
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(security)],
 ) -> TokenData:
     """Get current authenticated user from Bearer token.
@@ -128,7 +176,7 @@ def get_current_user(
         )
 
     token = credentials.credentials
-    token_data = verify_token(token)
+    token_data = None if token.startswith(API_KEY_PREFIX) else verify_token(token)
 
     if token_data is None:
         raise HTTPException(
@@ -150,32 +198,36 @@ def get_current_user(
     return _db_derived_token_data(token_data, user)
 
 
-def get_current_user_or_default(
+def get_session_user_or_default(
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(security)],
 ) -> TokenData:
-    """Get current authenticated user from Bearer token, or return a default system user if not authenticated.
+    """Resolve a JWT session, or return the default system user in single-user mode.
 
-    This dependency is useful for endpoints that should work in both single-user and multiuser modes.
+    Explicit API-key credentials are rejected in both modes. An API key cannot establish
+    a JWT session.
 
-    When multiuser mode is disabled, this always returns a system user with admin privileges,
-    allowing unrestricted access to all operations.
-
-    When multiuser mode is enabled, authentication is required and this function validates the token,
-    returning authenticated user data or raising 401 Unauthorized if no valid credentials are provided.
+    When multiuser mode is disabled, other requests retain the existing default system
+    user with admin privileges. In multiuser mode, a valid JWT for an active account
+    with a current revocation epoch is required.
 
     Args:
         credentials: The HTTP authorization credentials containing the Bearer token
 
     Returns:
-        TokenData containing user information from the token, or system user in single-user mode
+        TokenData for the authorized JWT session, or the system user in single-user mode
 
     Raises:
-        HTTPException: 401 Unauthorized if in multiuser mode and credentials are missing, invalid, or user is inactive
+        HTTPException: 401 Unauthorized for explicit API-key credentials in either mode,
+            or missing or unauthorized JWT credentials in multiuser mode.
     """
     # Get configuration to check if multiuser is enabled
     config = ApiDependencies.invoker.services.configuration
 
-    # In single-user mode (multiuser=False), always return system user with admin privileges
+    # An explicit API key cannot become a session, including in single-user mode.
+    if credentials is not None and credentials.credentials.startswith(API_KEY_PREFIX):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired token")
+
+    # Preserve anonymous single-user access and the existing JWT behaviour.
     if not config.multiuser:
         return TokenData(user_id="system", email="system@system.invokeai", is_admin=True)
 
@@ -201,13 +253,88 @@ def get_current_user_or_default(
     return _db_derived_token_data(token_data, user)
 
 
+AuthenticatedUser = TokenData | ApiKeyPrincipal
+
+
+def authentication_database_failure(error: DatabaseError) -> HTTPException:
+    """Keep upstream retry semantics without exposing credential-bearing diagnostics.
+
+    Used by the REST dependency and the ASGI admission gate, which runs outside
+    the route exception handlers. Never attach or log the original exception.
+    """
+    if isinstance(error, TransientDatabaseError):
+        logger.warning("Authentication database is busy")
+        return HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="The database is busy; try again",
+            headers={"Retry-After": "1"},
+        )
+    logger.error("Authentication database failure")
+    return HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Authentication unavailable")
+
+
+def _require_api_key_user(token: str) -> ApiKeyPrincipal:
+    try:
+        principal = resolve_api_key_user(token)
+    except DatabaseError as error:
+        # Do not interpret a database failure as an invalid key or try JWT fallback.
+        principal = None
+        failure = authentication_database_failure(error)
+    else:
+        failure = None
+    if failure is not None:
+        # Raise after leaving the handler so the caught diagnostic is not chained.
+        raise failure
+    if principal is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail=TOKEN_REVOKED_DETAIL,
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    return principal
+
+
+def get_current_user(
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(security)],
+) -> AuthenticatedUser:
+    """Authenticate REST access with a JWT or an account API key, without session conversion."""
+    if credentials is not None and credentials.credentials.startswith(API_KEY_PREFIX):
+        return _require_api_key_user(credentials.credentials)
+    return get_session_user(credentials)
+
+
+def get_current_user_or_default(
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(security)],
+) -> AuthenticatedUser:
+    """General REST authentication, preserving unauthenticated single-user mode."""
+    # An explicit key is a request for account authentication, not anonymous system access.
+    if credentials is not None and credentials.credentials.startswith(API_KEY_PREFIX):
+        return _require_api_key_user(credentials.credentials)
+    return get_session_user_or_default(credentials)
+
+
 def get_current_media_user_or_default(
+    request: Request,
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(security)],
     media_token: Annotated[str | None, Cookie(alias=MEDIA_TOKEN_COOKIE)] = None,
-) -> TokenData:
-    """Authenticate media requests with a Bearer token or the path-scoped login cookie."""
+) -> AuthenticatedUser:
+    """Authenticate media using a Bearer credential or the JWT-only login cookie.
+
+    An explicit Authorization header takes precedence: invalid or unsupported
+    credentials must not silently fall back to a valid browser session cookie.
+    """
+    if credentials is not None and credentials.credentials.startswith(API_KEY_PREFIX):
+        return _require_api_key_user(credentials.credentials)
     if not ApiDependencies.invoker.services.configuration.multiuser:
         return TokenData(user_id="system", email="system@system.invokeai", is_admin=True)
+    # HTTPBearer(auto_error=False) returns None both for absent and unusable headers.
+    # Only the former may use the browser cookie.
+    if credentials is None and "authorization" in request.headers:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail=TOKEN_REVOKED_DETAIL,
+            headers={"WWW-Authenticate": "Bearer"},
+        )
     token = credentials.credentials if credentials is not None else media_token
     if token is None:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required")
@@ -215,8 +342,8 @@ def get_current_media_user_or_default(
 
 
 def require_admin(
-    current_user: Annotated[TokenData, Depends(get_current_user)],
-) -> TokenData:
+    current_user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+) -> AuthenticatedUser:
     """Require admin role for the current user.
 
     Stays `async def`, unlike the dependencies it builds on: this only reads a field off the
@@ -239,8 +366,8 @@ def require_admin(
 
 
 def require_admin_or_default(
-    current_user: Annotated[TokenData, Depends(get_current_user_or_default)],
-) -> TokenData:
+    current_user: Annotated[AuthenticatedUser, Depends(get_current_user_or_default)],
+) -> AuthenticatedUser:
     """Require admin role for the current user, or return default system admin in single-user mode.
 
     `async def` for the same reason as `require_admin`: it does no blocking work of its own.
@@ -264,9 +391,19 @@ def require_admin_or_default(
     return current_user
 
 
-# Type aliases for convenient use in route dependencies
-CurrentUser = Annotated[TokenData, Depends(get_current_user)]
-CurrentUserOrDefault = Annotated[TokenData, Depends(get_current_user_or_default)]
-CurrentMediaUserOrDefault = Annotated[TokenData, Depends(get_current_media_user_or_default)]
-AdminUser = Annotated[TokenData, Depends(require_admin)]
-AdminUserOrDefault = Annotated[TokenData, Depends(require_admin_or_default)]
+async def require_session_admin(current_user: Annotated[TokenData, Depends(get_session_user)]) -> TokenData:
+    """Require a JWT session and the current administrator role for account management."""
+    if not current_user.is_admin:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin privileges required")
+    return current_user
+
+
+# General REST access accepts either mechanism; session endpoints must use the explicit session aliases.
+CurrentUser = Annotated[AuthenticatedUser, Depends(get_current_user)]
+CurrentUserOrDefault = Annotated[AuthenticatedUser, Depends(get_current_user_or_default)]
+CurrentMediaUserOrDefault = Annotated[AuthenticatedUser, Depends(get_current_media_user_or_default)]
+AdminUser = Annotated[AuthenticatedUser, Depends(require_admin)]
+AdminUserOrDefault = Annotated[AuthenticatedUser, Depends(require_admin_or_default)]
+SessionUser = Annotated[TokenData, Depends(get_session_user)]
+SessionUserOrDefault = Annotated[TokenData, Depends(get_session_user_or_default)]
+SessionAdmin = Annotated[TokenData, Depends(require_session_admin)]

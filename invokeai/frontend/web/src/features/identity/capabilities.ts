@@ -53,3 +53,10 @@ export const getCapabilities = (session: AuthSession): Capabilities => {
 };
 
 export const useCapabilities = (): Capabilities => getCapabilities(useAuthSession());
+
+export const canAccessPersonalApiKeys = (session: AuthSession): boolean =>
+  session.phase === 'ready' &&
+  session.multiuserEnabled &&
+  session.apiKeys !== undefined &&
+  !session.switchingAccount &&
+  session.user?.is_active === true;

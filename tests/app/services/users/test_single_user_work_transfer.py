@@ -25,6 +25,7 @@ from invokeai.app.services.shared.database.schema.projects import project_worksp
 from invokeai.app.services.shared.database.schema.session_queue import session_queue
 from invokeai.app.services.shared.database.schema.style_presets import style_presets
 from invokeai.app.services.shared.database.schema.system_prompts import system_prompts
+from invokeai.app.services.shared.database.schema.users import user_api_keys
 from invokeai.app.services.shared.database.schema.videos import videos
 from invokeai.app.services.shared.database.schema.wildcards import wildcards
 from invokeai.app.services.shared.database.schema.workflows import workflow_library
@@ -468,6 +469,7 @@ _STAYS_WITH_SYSTEM = {
     ("board_members", "granted_by"): "who granted a membership, a record of the past",
     ("user_invitations", "invited_by"): "who invited an account, a record of the past",
     ("user_sessions", "user_id"): "sign-in sessions; `system` never signs in",
+    ("user_api_keys", "user_id"): "authentication credentials belong to the original account and are never transferred",
     ("intermediates_browser_holds", "user_id"): "a short lease an open browser holds",
     ("image_projections", "user_id"): "a cache, rebuilt per account",
     ("session_queue_enqueue_receipts", "user_id"): "a receipt that makes one enqueue request idempotent",
@@ -637,3 +639,31 @@ def test_returning_refuses_while_the_account_has_queued_jobs(
     for nobody in (SYSTEM_USER_ID, "no-such-account"):
         with pytest.raises(ValueError, match="No such account"):
             users.return_work_to_single_user(nobody)
+
+
+def test_transferring_work_does_not_transfer_api_keys(database: Database, users: UserService) -> None:
+    account = _account(users, "account@test.com", is_admin=False)
+    admin = _account(users, "admin@test.com", is_admin=True)
+
+    _rows(database, boards, board_id="api-key-board", board_name="Board", user_id=account)
+    _rows(
+        database,
+        user_api_keys,
+        key_id="account-key",
+        user_id=account,
+        name="Automation",
+        key_hash="a" * 64,
+        key_prefix="invk_test",
+        expires_at="2099-01-01 00:00:00.000",
+        token_epoch=0,
+    )
+
+    users.return_work_to_single_user(account)
+
+    assert _owner(database, boards, "board_id", "api-key-board") == SYSTEM_USER_ID
+    assert _owner(database, user_api_keys, "key_id", "account-key") == account
+
+    users.transfer_single_user_work(admin)
+
+    assert _owner(database, boards, "board_id", "api-key-board") == admin
+    assert _owner(database, user_api_keys, "key_id", "account-key") == account

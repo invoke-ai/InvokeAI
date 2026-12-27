@@ -1,7 +1,7 @@
 ---
 title: Administratorhandbuch für den Mehrbenutzermodus
 description: Den ersten Administrator einrichten, Konten verwalten und einen gemeinsam genutzten InvokeAI-Server sicher betreiben.
-lastUpdated: 2026-12-14
+lastUpdated: 2026-12-26
 sidebar:
   order: 4
 ---
@@ -377,6 +377,22 @@ Unter **Settings → Server** können Administratoren außerdem **Generation dev
 | [Modell-Downloads](#model-downloads) | Der Server verweigert Downloads von Adressen in privaten Netzwerken. |
 | [Dateisystemzugriff von Nodes](#node-filesystem-access) | Nodes, die Dateien lesen oder schreiben, bleiben innerhalb der von Ihnen festgelegten Verzeichnisse. **Prompts from File** ist nur für Administratoren. |
 | [HTTPS und Internetzugang](#https-and-internet-access) | Verwenden Sie HTTPS über `localhost` hinaus. Ziehen Sie ein VPN einer Freigabe von InvokeAI ins Internet vor. |
+
+### API-Schlüssel für Konten verwalten
+
+Damit Skripte und externe Anwendungen sich ohne das Passwort eines Benutzers authentifizieren können, setzen Sie Folgendes in `invokeai.yaml` und starten InvokeAI neu:
+
+```yaml
+multiuser: true
+api_keys_enabled: true
+api_keys_max_lifetime_days: 90
+```
+
+API-Schlüssel sind standardmäßig deaktiviert. Die maximale Lebensdauer neuer Schlüssel beträgt standardmäßig 90 Tage und akzeptiert ganze Zahlen von 1 bis 365; eine Änderung verkürzt bestehende Schlüssel nicht. Wählen Sie unter **Launchpad → Users** das Schlüsselsymbol neben einem Konto, um **Account API keys** zu öffnen. Aktivieren Sie **Allow API-key access** für die Konten, die es benötigen, gegebenenfalls auch für Ihr eigenes Administratorkonto. Kein Konto erhält die Berechtigung automatisch. Jedes Konto erstellt seine eigenen Schlüssel im Kontomenü; Administratoren können Metadaten einsehen, Schlüssel widerrufen und inaktive Schlüssel aus dem Verlauf entfernen, aber keine geheimen Schlüssel abrufen oder für andere Konten erstellen.
+
+Das Entziehen der Berechtigung widerruft alle bestehenden Schlüssel dieses Kontos dauerhaft. Auch das Deaktivieren eines Kontos oder das Ändern bzw. Zurücksetzen seines Passworts macht bestehende Schlüssel ungültig; erneutes Aktivieren oder Erteilen der Berechtigung stellt sie nicht wieder her. Beim Löschen des Kontos werden seine Schlüssel entfernt. `api_keys_enabled: false` und ein Neustart setzen die API-Schlüssel-Authentifizierung und -Verwaltung serverweit aus, ohne bestehende Schlüssel zu widerrufen. Nach erneuter Aktivierung funktionieren nur weiterhin berechtigte und nicht abgelaufene Schlüssel. API-Schlüssel funktionieren nicht im Einzelbenutzermodus. Die Anmeldung mit Benutzername und Passwort bleibt im Mehrbenutzermodus verfügbar.
+
+Pro Konto sind 20 aktive Schlüssel, 20 Schlüsselerstellungen innerhalb eines gleitenden Fensters von 60 Sekunden und bis zu 100 gespeicherte Schlüsseldatensätze einschließlich ausgeblendeter Einträge erlaubt. **Remove from history** blendet einen inaktiven Schlüssel aus und stellt sicher, dass er widerrufen bleibt; es löscht den Datenbankdatensatz nicht sofort. Aufbewahrung und Bereinigung erhalten das Erstellungslimit, und der Verlauf ist kein Audit-Log. Halten Sie die UTC-Uhr des Servers korrekt: Ablauf und Erstellungslimits verwenden die Serverzeit, sodass ein Zurückstellen der Uhr zeitabhängige Berechtigungen beeinflussen kann. Verwenden Sie außerhalb von localhost HTTPS und stellen Sie sicher, dass Proxys, Tracing und Protokolle weder Authorization-Header noch Antwortinhalte der Schlüsselerstellung aufzeichnen. Schützen Sie Administratorschlüssel besonders: Auf unterstützten API-Endpunkten besitzen sie die aktuellen Rechte des Kontos.
 
 ### Passwörter
 

@@ -2,15 +2,15 @@
   "build": {
     "launchpad": {
       "baseline": {
-        "brotliBytes": 691098,
+        "brotliBytes": 692928,
         "cssRawBytes": 1730,
         "fontRawBytes": 94620,
-        "gzipBytes": 690799,
+        "gzipBytes": 692948,
         "imageRawBytes": 44398,
-        "initialRawBytes": 1951787,
+        "initialRawBytes": 1959129,
         "largestAssetRawBytes": 690471,
         "otherAssetRawBytes": 0,
-        "ownedRawBytes": 118736,
+        "ownedRawBytes": 118805,
         "requestCount": 27,
         "scriptRequestCount": 18,
         "sourceOwners": [
@@ -156,6 +156,7 @@
           "source:src/features/identity/ui/AuthUnavailableScreen.tsx",
           "source:src/features/identity/ui/LoginScreen.tsx",
           "source:src/features/identity/ui/PasswordInput.tsx",
+          "source:src/features/identity/ui/PersonalApiKeysDialog.tsx",
           "source:src/features/identity/ui/ProfileDialog.tsx",
           "source:src/features/identity/ui/SessionExpiryNotice.tsx",
           "source:src/features/identity/ui/SetupScreen.tsx",
@@ -206,6 +207,7 @@
           "source:src/platform/performance/semanticReady.ts",
           "source:src/platform/pwa/registerServiceWorker.ts",
           "source:src/platform/query/client.ts",
+          "source:src/platform/react/deferredModule.tsx",
           "source:src/platform/react/useExitRetainedValue.ts",
           "source:src/platform/react/useMountEffect.ts",
           "source:src/platform/react/usePreservedScrollOffset.ts",
@@ -367,15 +369,15 @@
     },
     "editor": {
       "baseline": {
-        "brotliBytes": 1177345,
+        "brotliBytes": 1180289,
         "cssRawBytes": 1730,
         "fontRawBytes": 94620,
-        "gzipBytes": 1170504,
+        "gzipBytes": 1173744,
         "imageRawBytes": 44398,
-        "initialRawBytes": 3447840,
+        "initialRawBytes": 3458446,
         "largestAssetRawBytes": 690471,
         "otherAssetRawBytes": 0,
-        "ownedRawBytes": 184295,
+        "ownedRawBytes": 184878,
         "requestCount": 63,
         "scriptRequestCount": 54,
         "sourceOwners": [
@@ -645,6 +647,7 @@
           "source:src/features/identity/ui/AuthUnavailableScreen.tsx",
           "source:src/features/identity/ui/LoginScreen.tsx",
           "source:src/features/identity/ui/PasswordInput.tsx",
+          "source:src/features/identity/ui/PersonalApiKeysDialog.tsx",
           "source:src/features/identity/ui/ProfileDialog.tsx",
           "source:src/features/identity/ui/SessionExpiryNotice.tsx",
           "source:src/features/identity/ui/SetupScreen.tsx",
@@ -791,6 +794,7 @@
           "source:src/platform/query/client.ts",
           "source:src/platform/react/composeProviders.tsx",
           "source:src/platform/react/contextMenuPoint.ts",
+          "source:src/platform/react/deferredModule.tsx",
           "source:src/platform/react/draftRegistry.ts",
           "source:src/platform/react/isEventFromOwnDom.ts",
           "source:src/platform/react/useDebouncedValue.ts",
@@ -1203,7 +1207,7 @@
       "source": "src/app/WorkbenchApp.tsx"
     }
   },
-  "capturedAt": "2026-12-15",
+  "capturedAt": "2026-12-26",
   "developmentInvalidation": {
     "platformUiBarrel": {
       "specifier": "@platform/ui",

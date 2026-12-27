@@ -26,6 +26,9 @@ from invokeai.app.services.shared.database.errors import (
     ConflictError,
     DatabaseUnavailableError,
     NestedTransactionError,
+    is_api_key_statement,
+    raise_redacted_api_key_error,
+    redact_api_key_error,
     translate_error,
 )
 from invokeai.app.services.shared.database.queries import Queries
@@ -158,8 +161,12 @@ class Database:
         conn.row_factory = sqlite3.Row
 
         if verbose:
-            # On the connection rather than the engine, so it also covers the migrator's raw cursors.
-            conn.set_trace_callback(logger.debug)
+            # SQLite expands bound values in this callback, even when SQLAlchemy hides parameters.
+            # Retain verbose tracing for other statements, including the migrator's raw cursors.
+            def trace(statement: str) -> None:
+                logger.debug("[API key SQL redacted]" if is_api_key_statement(statement) else statement)
+
+            conn.set_trace_callback(trace)
 
         conn.execute("PRAGMA foreign_keys = ON;")
 
@@ -276,6 +283,10 @@ class Database:
                             if began_sqlite:
                                 self._end_sqlite()
                 except (DBAPIError, sqlite3.Error) as error:
+                    if isinstance(error, DBAPIError):
+                        redacted = redact_api_key_error(error, self.dialect_name)
+                        if redacted is not None:
+                            raise_redacted_api_key_error(redacted)
                     translated = translate_error(error, self.dialect_name)
                     if translated is None:
                         raise

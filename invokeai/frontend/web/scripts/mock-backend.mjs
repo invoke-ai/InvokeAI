@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { resolve } from 'node:path';
@@ -96,7 +96,10 @@ const FINISHED_IMAGE_MOVE_JOB_STATES = new Set(['committed', 'error']);
 const IMAGE_STORAGE_LAYOUTS = new Set(['flat', 'date', 'type', 'hash']);
 const IMAGE_MOVE_TICKS = 2;
 
+const API_KEY_ACCESS = new Set(['disabled', 'allowed', 'denied']);
+
 const createFaults = () => ({
+  apiKeyAccess: 'disabled',
   capabilities: 'ok',
   imageMoves: 'idle',
   missingImageFiles: [],
@@ -447,6 +450,8 @@ const createState = (profile, clock) => {
   const models = new Map(fixture.models.map((model) => [model.key, clone(model)]));
 
   return {
+    personalApiKeys: [],
+    removedPersonalApiKeys: new Set(),
     boardMembers: new Map(),
     boards: new Map(fixture.boards.map((board) => [board.board_id, clone(board)])),
     // Dismiss the What's New notes so journeys start on the requested page.
@@ -1385,6 +1390,19 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
       if (path === '/__faults') {
         if (method === 'POST') {
           const body = await readJsonBody(request);
+          const apiKeyAccess = url.searchParams.get('apiKeyAccess') ?? body.apiKeyAccess;
+          if (apiKeyAccess !== undefined && apiKeyAccess !== null) {
+            if (!API_KEY_ACCESS.has(apiKeyAccess)) {
+              return json(400, { detail: 'Unknown API-key access fixture' });
+            }
+            faults.apiKeyAccess = apiKeyAccess;
+            if (apiKeyAccess === 'denied') {
+              for (const key of state.personalApiKeys) {
+                key.revoked_at ??= new Date(clock()).toISOString();
+                key.status = 'revoked';
+              }
+            }
+          }
           const requested = url.searchParams.get('capabilities') ?? body.capabilities;
           const caller = url.searchParams.get('intermediatesCaller') ?? body.intermediatesCaller;
           const workingMemory = url.searchParams.get('workingMemory') ?? body.workingMemory;
@@ -1496,6 +1514,8 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
       if (method === 'GET' && path === '/api/v1/auth/status') {
         return json(200, {
           admin_email: null,
+          api_keys_enabled: isMultiuserCaller(faults) && faults.apiKeyAccess !== 'disabled',
+          api_keys_max_lifetime_days: 90,
           has_single_user_work: false,
           multiuser_enabled: isMultiuserCaller(faults),
           setup_required: false,
@@ -1516,6 +1536,87 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
           return request.headers.authorization === `Bearer ${MOCK_USER_TOKEN}`
             ? json(200, sessionUser)
             : json(401, { detail: 'Not authenticated' });
+        }
+        const keyPath = '/api/v1/auth/me/api-keys';
+        if (path === '/api/v1/auth/me/api-key-permission' || path === keyPath || path.startsWith(`${keyPath}/`)) {
+          if (request.headers.authorization !== `Bearer ${MOCK_USER_TOKEN}`) {
+            return json(401, { detail: 'Not authenticated' });
+          }
+          if (faults.apiKeyAccess === 'disabled') {
+            return json(403, { detail: 'API keys disabled' });
+          }
+          const allowed = faults.apiKeyAccess === 'allowed';
+          const now = clock();
+          for (const key of state.personalApiKeys) {
+            if (key.status === 'active' && Date.parse(key.expires_at) <= now) {
+              key.status = 'expired';
+            }
+          }
+          if (method === 'GET' && path === '/api/v1/auth/me/api-key-permission') {
+            return json(200, { allowed, user_id: sessionUser.user_id });
+          }
+          if (method === 'GET' && path === keyPath) {
+            return json(
+              200,
+              state.personalApiKeys.filter((key) => !state.removedPersonalApiKeys.has(key.key_id))
+            );
+          }
+          if (method === 'POST' && path === keyPath) {
+            if (!allowed) {
+              return json(403, { detail: 'Creation not permitted' });
+            }
+            const { name, lifetime_days } = await readJsonBody(request);
+            if (
+              typeof name !== 'string' ||
+              !name.trim() ||
+              Array.from(name.trim()).length > 128 ||
+              !Number.isInteger(lifetime_days) ||
+              lifetime_days < 1 ||
+              lifetime_days > 90
+            ) {
+              return json(400, { detail: 'Invalid name or lifetime' });
+            }
+            if (
+              state.personalApiKeys.length >= 100 ||
+              state.personalApiKeys.filter((key) => key.status === 'active').length >= 20
+            ) {
+              return json(409, { detail: 'Credential limit reached' });
+            }
+            // Fixture credentials are never accepted for authentication; only public metadata is retained.
+            const secret = `invk_${randomBytes(32).toString('base64url')}`;
+            const metadata = {
+              key_id: randomUUID(),
+              user_id: sessionUser.user_id,
+              name: name.trim(),
+              key_prefix: secret.slice(0, 12),
+              created_at: new Date(now).toISOString(),
+              expires_at: new Date(now + lifetime_days * 86_400_000).toISOString(),
+              last_used_at: null,
+              revoked_at: null,
+              status: 'active',
+            };
+            state.personalApiKeys.unshift(metadata);
+            return json(201, { metadata, secret });
+          }
+          if (method === 'DELETE' && path.startsWith(`${keyPath}/`)) {
+            const suffix = path.slice(keyPath.length + 1);
+            const removing = suffix.endsWith('/history');
+            const keyId = decodeURIComponent(removing ? suffix.slice(0, -'/history'.length) : suffix);
+            const key = state.personalApiKeys.find((item) => item.key_id === keyId);
+            if (!key || state.removedPersonalApiKeys.has(keyId) || (!removing && key.status === 'revoked')) {
+              return json(404, { detail: 'No such key' });
+            }
+            if (removing && key.status === 'active') {
+              return json(409, { detail: 'Revoke active key first' });
+            }
+            key.revoked_at ??= new Date(now).toISOString();
+            key.status = 'revoked';
+            if (removing) {
+              state.removedPersonalApiKeys.add(keyId);
+            }
+            response.writeHead(204, { 'cache-control': 'no-store' });
+            return response.end();
+          }
         }
         if (method === 'POST' && (path === '/api/v1/auth/media-cookie' || path === '/api/v1/auth/logout')) {
           return json(200, { success: true });

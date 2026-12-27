@@ -54,6 +54,14 @@ const ROUTE_SHARED_MODULES = [
   '/platform/ui/BrandIcon.tsx',
   '/platform/ui/Button.tsx',
   '/platform/ui/DropZone.tsx',
+  // Account forms already use these controls at startup; keep lazy consumers from splitting them out.
+  '/platform/ui/Field.tsx',
+  '/platform/ui/hints/FeatureHint.tsx',
+  '/platform/ui/hints/hintGeometry.ts',
+  '/platform/ui/hints/hintRegistry.ts',
+  '/platform/ui/hints/hintsContext.tsx',
+  '/platform/ui/hints/index.ts',
+  '/features/identity/capabilities.ts',
   '/features/identity/core/schemas.ts',
   '/features/identity/core/sessionPolicy.ts',
   '/features/identity/core/storedCredential.ts',
@@ -64,6 +72,8 @@ const ROUTE_SHARED_MODULES = [
   '/features/identity/ui/PasswordInput.tsx',
   '/features/identity/ui/useIdentityNotify.ts',
   '/platform/react/useZodForm.ts',
+  // Account-menu dialogs defer their content without loading Workflow's shared chunk.
+  '/platform/react/deferredModule.tsx',
   '/platform/ui/InvokeMark.tsx',
   '/platform/ui/EmptyState.tsx',
   '/platform/browser/clipboard.ts',
@@ -290,7 +300,6 @@ const WORKFLOW_SHARED_MODULES = [
   '/features/workflow/ui/library/useWorkflowPublication.ts',
   '/features/workflow/ui/loopLinkage.ts',
   '/features/workflow/ui/nodeChrome.tsx',
-  '/platform/react/deferredModule.tsx',
 ] as const;
 
 // Keep widget metadata separate so Launchpad settings cannot import editor boot UI.

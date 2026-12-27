@@ -1,7 +1,7 @@
 ---
 title: Leitfaden für den Mehrbenutzermodus
 description: Melden Sie sich bei einem gemeinsam genutzten InvokeAI-Server an, teilen Sie Boards und Workflows und arbeiten Sie neben anderen Benutzern.
-lastUpdated: 2026-12-14
+lastUpdated: 2026-12-26
 sidebar:
   order: 3
 ---
@@ -27,6 +27,12 @@ Sie bleiben 24 Stunden nach Ihrer letzten Änderung angemeldet, mit **Keep me si
 - **Sign out**.
 
 Ihre Präferenzen, etwa Theme und Tastenkürzel, werden in Ihrem Konto gespeichert und begleiten Sie in andere Browser.
+
+### API-Schlüssel für das eigene Konto erstellen und widerrufen
+
+**API Keys** erscheint im Kontomenü, wenn der Server API-Schlüssel für Konten aktiviert. Bitten Sie Ihren Administrator um die Berechtigung zum Erstellen und Verwenden. Öffnen Sie **API Keys**, geben Sie **Key name** und **Expiration (days)** ein und wählen Sie **Create API key**. Kopieren Sie den geheimen Schlüssel vor **Done** in einen sicheren Speicher: Er wird nur einmal angezeigt und lässt sich nicht wiederherstellen. Verwenden Sie für jede Integration einen eigenen Schlüssel. Damit können Skripte unterstützte API-Operationen Ihres Kontos ohne Passwort ausführen; eine Browseranmeldung oder die Verwaltung von Konten und Zugangsdaten ist damit nicht möglich.
+
+Unter **Credential history** sehen Sie Status, Erstellungs- und Ablaufzeit sowie die letzte Verwendung. Wählen Sie **Revoke key**, um einen Schlüssel dauerhaft für die Authentifizierung zu sperren. Geht eine Erstellungsantwort verloren, prüfen Sie den Verlauf und widerrufen Sie jeden Schlüssel, dessen Geheimnis Sie nicht erhalten haben, bevor Sie einen Ersatz erstellen. Die Papierkorb-Aktion **Remove from history** gilt nur für inaktive Schlüssel: Sie blendet den Eintrag aus, löscht den Datenbankdatensatz nicht sofort und kann den Schlüssel nicht reaktivieren. Datensätze bleiben innerhalb begrenzter Aufbewahrungsregeln für Sicherheit und Ratenbegrenzung erhalten. Sie können Ihre eigenen Schlüssel weiterhin prüfen und widerrufen, wenn Ihr Administrator die Erstellungsberechtigung entzieht. Eine Passwortänderung oder die Deaktivierung Ihres Kontos macht bestehende Schlüssel ungültig.
 
 ## Was Sie tun können
 

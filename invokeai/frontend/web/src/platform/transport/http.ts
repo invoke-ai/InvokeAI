@@ -154,6 +154,11 @@ export const assertOk = async (response: Response): Promise<Response> => {
   throw new ApiError(text || `${response.status} ${response.statusText}`, response.status, response.headers);
 };
 
+export interface HttpRequestOptions extends RequestInit {
+  /** Credential-bearing operations must not record raw transport exceptions. */
+  sensitive?: boolean;
+}
+
 interface AuthenticatedResponse {
   identity: unknown;
   response: Response;
@@ -161,7 +166,11 @@ interface AuthenticatedResponse {
   sent: HttpCredential | null;
 }
 
-const fetchAuthenticated = async (path: string, init: RequestInit | undefined): Promise<AuthenticatedResponse> => {
+const fetchAuthenticated = async (
+  path: string,
+  init: HttpRequestOptions | undefined
+): Promise<AuthenticatedResponse> => {
+  const { sensitive, ...fetchInit } = init ?? {};
   const credential = authAdapter.capture();
   const headers = new Headers(init?.headers);
   const method = (init?.method ?? 'GET').toUpperCase();
@@ -179,7 +188,7 @@ const fetchAuthenticated = async (path: string, init: RequestInit | undefined): 
   let response: Response;
 
   try {
-    response = await fetch(buildApiUrl(path), { credentials: 'same-origin', ...init, headers });
+    response = await fetch(buildApiUrl(path), { credentials: 'same-origin', ...fetchInit, headers });
   } catch (error) {
     // Aborts are expected cancellations (account cleanup, superseded queries), not failures.
     if (!(error instanceof DOMException && error.name === 'AbortError')) {
@@ -188,7 +197,7 @@ const fetchAuthenticated = async (path: string, init: RequestInit | undefined): 
         HTTP_LOG_SOURCE,
         {
           context: { method, path: safePath },
-          error,
+          ...(sensitive ? {} : { error }),
           message: `${method} ${safePath} failed`,
           name: 'http.request-failed',
         },
@@ -222,10 +231,10 @@ const fetchAuthenticated = async (path: string, init: RequestInit | undefined): 
   return { identity: credential.identity, response, sent };
 };
 
-export const apiFetchRaw = async (path: string, init?: RequestInit): Promise<Response> =>
+export const apiFetchRaw = async (path: string, init?: HttpRequestOptions): Promise<Response> =>
   (await fetchAuthenticated(path, init)).response;
 
-export const apiFetch = async (path: string, init?: RequestInit): Promise<Response> => {
+export const apiFetch = async (path: string, init?: HttpRequestOptions): Promise<Response> => {
   const { identity, response, sent } = await fetchAuthenticated(path, init);
   const reportedUnauthorized = response.status === 401 && sent !== null;
 
@@ -300,7 +309,7 @@ export const getApiErrorCode = (error: unknown): string | null => {
   }
 };
 
-export const apiFetchJson = async <T>(path: string, init?: RequestInit): Promise<T> => {
+export const apiFetchJson = async <T>(path: string, init?: HttpRequestOptions): Promise<T> => {
   const requestIdentity = authAdapter.capture().identity;
   const headers = new Headers(init?.headers);
 

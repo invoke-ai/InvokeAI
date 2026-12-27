@@ -1,7 +1,7 @@
 ---
 title: Guía multiusuario
 description: Inicia sesión en un servidor InvokeAI compartido, comparte tableros y workflows y trabaja junto a otros usuarios.
-lastUpdated: 2026-12-14
+lastUpdated: 2026-12-26
 sidebar:
   order: 3
 ---
@@ -27,6 +27,12 @@ Abre el menú de la cuenta: tu nombre en la parte inferior de la barra lateral d
 - **Sign out**.
 
 Tus preferencias, como el tema y los atajos de teclado, se guardan en tu cuenta y te acompañan a otros navegadores.
+
+### Crear y revocar claves de API de cuenta
+
+**API Keys** aparece en el menú de cuenta cuando el servidor activa las claves de API de cuenta. Pide a tu administrador permiso para crearlas y usarlas. Abre **API Keys**, introduce **Key name** y **Expiration (days)** y selecciona **Create API key**. Copia el secreto en un lugar seguro antes de elegir **Done**: solo se muestra una vez y no se puede recuperar. Usa una clave distinta para cada integración. Las claves permiten a los scripts usar las operaciones compatibles de la API de tu cuenta sin tu contraseña; no sirven para iniciar sesión en el navegador ni gestionar cuentas o credenciales.
+
+En **Credential history**, consulta el estado, la creación, la caducidad y el último uso de cada clave. Selecciona **Revoke key** para impedir de forma permanente que una clave se autentique. Si se pierde una respuesta de creación, revisa el historial y revoca cualquier clave cuyo secreto no hayas recibido antes de crear una de sustitución. La acción de papelera **Remove from history** solo se aplica a claves inactivas: oculta la entrada, no elimina de inmediato su registro de la base de datos y no puede reactivarla. Los registros se conservan con límites de retención por seguridad y para limitar la frecuencia de emisión. Puedes seguir revisando y revocando tus propias claves si tu administrador retira el permiso de creación. Cambiar tu contraseña o desactivar tu cuenta invalida las claves existentes.
 
 ## Qué puedes hacer
 

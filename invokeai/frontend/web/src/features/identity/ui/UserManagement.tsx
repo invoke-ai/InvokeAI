@@ -1,14 +1,17 @@
 import { Avatar, Badge, Box, Center, HStack, Spinner, Stack, Switch, Table, Text } from '@chakra-ui/react';
 import { getUserLabel } from '@features/identity/core/schemas';
+import { canManageAccountApiKeys } from '@features/identity/data/adminApiKeys';
 import { deleteUser, listUsers, updateUser, type UserDTO } from '@features/identity/data/api';
 import { useAuthSession } from '@features/identity/session';
 import { useIdentityNotify } from '@features/identity/ui/useIdentityNotify';
+import { captureAccountScope } from '@platform/state/accountLifecycle';
 import { getApiErrorMessage } from '@platform/transport/http';
 import { Button, IconButton, ConfirmDialog, Tooltip } from '@platform/ui';
-import { BrushCleaningIcon, PencilIcon, Trash2Icon, UserPlusIcon } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { BrushCleaningIcon, KeyRoundIcon, PencilIcon, Trash2Icon, UserPlusIcon } from 'lucide-react';
+import { useCallback, useEffect, useState, type MouseEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { AdminApiKeysDialog, type AdminApiKeysTarget } from './AdminApiKeysDialog';
 import { SingleUserWorkBanner } from './SingleUserWorkBanner';
 import { UserFormDialog, type UserFormTarget } from './UserFormDialog';
 
@@ -38,13 +41,23 @@ export const UsersManagementPanel = ({
     );
   }
 
-  return <UsersDirectory currentUserId={session.user.user_id} onManageIntermediates={onManageIntermediates} />;
+  const canManageApiKeys = canManageAccountApiKeys(session);
+  return (
+    <UsersDirectory
+      key={`${session.accountEpoch}:${canManageApiKeys}`}
+      currentUserId={session.user.user_id}
+      canManageApiKeys={canManageApiKeys}
+      onManageIntermediates={onManageIntermediates}
+    />
+  );
 };
 
 const UsersDirectory = ({
+  canManageApiKeys,
   currentUserId,
   onManageIntermediates,
 }: {
+  canManageApiKeys: boolean;
   currentUserId: string;
   onManageIntermediates?: (userId: string, label: string) => void;
 }) => {
@@ -54,6 +67,7 @@ const UsersDirectory = ({
   const [loadError, setLoadError] = useState<string | null>(null);
   const [formTarget, setFormTarget] = useState<UserFormTarget | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<UserDTO | null>(null);
+  const [apiKeysTarget, setApiKeysTarget] = useState<AdminApiKeysTarget | null>(null);
 
   const refresh = useCallback(async () => {
     try {
@@ -103,6 +117,10 @@ const UsersDirectory = ({
   const refreshAfterSave = useCallback(() => void refresh(), [refresh]);
   const closeDeleteConfirm = useCallback(() => setDeleteTarget(null), []);
   const retryLoad = useCallback(() => void refresh(), [refresh]);
+  const openApiKeys = useCallback((user: UserDTO, trigger: HTMLButtonElement) => {
+    setApiKeysTarget({ userId: user.user_id, label: getUserLabel(user), owner: captureAccountScope(), trigger });
+  }, []);
+  const closeApiKeys = useCallback(() => setApiKeysTarget(null), []);
 
   return (
     <>
@@ -159,6 +177,7 @@ const UsersDirectory = ({
                 {users.map((user) => (
                   <UserRow
                     onManageIntermediates={onManageIntermediates}
+                    onManageApiKeys={canManageApiKeys ? openApiKeys : undefined}
                     key={user.user_id}
                     isSelf={user.user_id === currentUserId}
                     setDeleteTarget={setDeleteTarget}
@@ -173,6 +192,9 @@ const UsersDirectory = ({
         </Box>
       </Stack>
       <UserFormDialog target={formTarget} onClose={closeForm} onSaved={refreshAfterSave} />
+      {canManageApiKeys && apiKeysTarget ? (
+        <AdminApiKeysDialog key={apiKeysTarget.userId} target={apiKeysTarget} onDismiss={closeApiKeys} />
+      ) : null}
       <ConfirmDialog
         body={t('users.deleteBody', { name: deleteTarget ? getUserLabel(deleteTarget) : t('users.thisUser') })}
         confirmLabel={t('users.deleteUser')}
@@ -197,6 +219,7 @@ const formatLastSignIn = (lastLoginAt: string | null, neverLabel: string): strin
 
 const UserRow = ({
   isSelf,
+  onManageApiKeys,
   onManageIntermediates,
   setDeleteTarget,
   setFormTarget,
@@ -204,6 +227,7 @@ const UserRow = ({
   user,
 }: {
   isSelf: boolean;
+  onManageApiKeys?: (user: UserDTO, trigger: HTMLButtonElement) => void;
   onManageIntermediates?: (userId: string, label: string) => void;
   setDeleteTarget: (user: UserDTO) => void;
   setFormTarget: (target: UserFormTarget) => void;
@@ -213,6 +237,10 @@ const UserRow = ({
   const { t } = useTranslation();
   const handleDelete = useCallback(() => setDeleteTarget(user), [setDeleteTarget, user]);
   const handleEdit = useCallback(() => setFormTarget({ mode: 'edit', user }), [setFormTarget, user]);
+  const handleApiKeys = useCallback(
+    (event: MouseEvent<HTMLButtonElement>) => onManageApiKeys?.(user, event.currentTarget),
+    [onManageApiKeys, user]
+  );
   const handleIntermediates = useCallback(
     () => onManageIntermediates?.(user.user_id, getUserLabel(user)),
     [onManageIntermediates, user]
@@ -273,6 +301,19 @@ const UserRow = ({
       </Table.Cell>
       <Table.Cell borderColor="border.subtle" pe="4" textAlign="end">
         <HStack gap="0.5" justify="flex-end">
+          {onManageApiKeys ? (
+            <Tooltip content={t('users.apiKeys.manageNamed', { name: getUserLabel(user) })} showArrow>
+              <IconButton
+                aria-label={t('users.apiKeys.manageNamed', { name: getUserLabel(user) })}
+                color="fg.muted"
+                size="sm"
+                variant="ghost"
+                onClick={handleApiKeys}
+              >
+                <KeyRoundIcon />
+              </IconButton>
+            </Tooltip>
+          ) : null}
           {onManageIntermediates ? (
             <Tooltip content={t('users.manageIntermediatesNamed', { name: getUserLabel(user) })} showArrow>
               <IconButton

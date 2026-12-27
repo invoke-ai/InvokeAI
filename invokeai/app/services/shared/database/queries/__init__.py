@@ -22,6 +22,7 @@ from functools import cached_property
 from typing import TYPE_CHECKING, Optional, Self, TypeVar
 
 from invokeai.app.services.shared.database.errors import NestedTransactionError, TransactionFailedError
+from invokeai.app.services.shared.database.queries.api_keys import ApiKeyQueries
 from invokeai.app.services.shared.database.queries.app_settings import AppSettingQueries
 from invokeai.app.services.shared.database.queries.base import OwnTransaction, QueryScope, SharedTransaction
 from invokeai.app.services.shared.database.queries.board_images import BoardImageQueries
@@ -64,6 +65,10 @@ class Queries:
     def __init__(self, database: "Database", scope: Optional[QueryScope] = None) -> None:
         self._database = database
         self._scope: QueryScope = scope if scope is not None else OwnTransaction(database)
+
+    @cached_property
+    def api_keys(self) -> ApiKeyQueries:
+        return ApiKeyQueries(self._scope)
 
     @cached_property
     def app_settings(self) -> AppSettingQueries:

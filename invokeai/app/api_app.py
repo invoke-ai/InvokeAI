@@ -58,8 +58,9 @@ from invokeai.app.api.routers import (
     working_memory,
 )
 from invokeai.app.api.sockets import SocketIO
+from invokeai.app.services.auth.api_key_utils import API_KEY_PREFIX
 from invokeai.app.services.config.config_default import INIT_FILE, InvokeAIAppConfig, get_config
-from invokeai.app.services.shared.database.errors import TransientDatabaseError
+from invokeai.app.services.shared.database.errors import DatabaseError, TransientDatabaseError
 from invokeai.app.services.shared.database.startup import database_environment_variable
 from invokeai.app.services.users.users_base import UserServiceBase
 from invokeai.app.services.users.users_common import UserDTO
@@ -279,9 +280,14 @@ class SlidingWindowTokenMiddleware(BaseHTTPMiddleware):
             and request.method in ("POST", "PUT", "PATCH", "DELETE")
             and route_path not in ("/api/v1/auth/login", "/api/v1/auth/logout", "/api/v1/auth/media-cookie")
         ):
-            auth_header = request.headers.get("authorization", "")
-            if auth_header.startswith("Bearer "):
-                token = auth_header[7:]
+            auth_headers = request.headers.getlist("authorization")
+            if len(auth_headers) != 1 or "," in auth_headers[0]:
+                return response
+            scheme, token = get_authorization_scheme_param(auth_headers[0])
+            if scheme.lower() == "bearer" and token:
+                # API keys authorize requests, never browser-session renewal.
+                if token.startswith(API_KEY_PREFIX):
+                    return response
                 try:
                     from datetime import timedelta
 
@@ -471,22 +477,28 @@ def _identify_video_upload_user(scope: Scope) -> tuple[bool, str | None]:
 
     Returns (authenticated, per_user_key). In single-user mode there is only one
     tenant, so per_user_key is None — the whole global capacity is theirs and no
-    per-user quota applies.
+    per-user quota applies. Both credential mechanisms charge the same account.
     """
-    if not ApiDependencies.invoker.services.configuration.multiuser:
-        return True, None
-
-    scheme, token = get_authorization_scheme_param(Headers(scope=scope).get("authorization"))
-    if scheme.lower() != "bearer":
+    headers = Headers(scope=scope).getlist("authorization")
+    if len(headers) > 1 or any("," in header for header in headers):
         return False, None
+    scheme, token = get_authorization_scheme_param(headers[0] if headers else None)
+    from invokeai.app.api.auth_dependencies import resolve_api_key_user, resolve_authorized_user
     from invokeai.app.services.auth.token_service import verify_token
 
-    token_data = verify_token(token)
-    if token_data is None:
+    # Do not turn a supplied API key into anonymous system access in single-user mode.
+    if scheme.lower() == "bearer" and token.startswith(API_KEY_PREFIX):
+        principal = resolve_api_key_user(token)
+        if principal is None:
+            return False, None
+        return True, principal.user_id
+    if not ApiDependencies.invoker.services.configuration.multiuser:
+        return True, None
+    if scheme.lower() != "bearer":
         return False, None
-    from invokeai.app.api.auth_dependencies import resolve_authorized_user
 
-    if resolve_authorized_user(token_data) is None:
+    token_data = verify_token(token)
+    if token_data is None or resolve_authorized_user(token_data) is None:
         return False, None
     return True, token_data.user_id
 
@@ -575,9 +587,25 @@ class RequestBodyLimitASGIMiddleware:
 
         per_user_key: str | None = None
         if self.identify_user is not None:
-            identity = self.identify_user(scope)
-            if inspect.isawaitable(identity):
-                identity = await identity
+            try:
+                identity = self.identify_user(scope)
+                if inspect.isawaitable(identity):
+                    identity = await identity
+            except DatabaseError as error:
+                from invokeai.app.api.auth_dependencies import authentication_database_failure
+
+                # This ASGI gate runs outside the route exception handlers. Do not
+                # read the body or claim a slot when authentication cannot be checked.
+                failure = authentication_database_failure(error)
+            else:
+                failure = None
+            if failure is not None:
+                response = JSONResponse(
+                    {"detail": failure.detail},
+                    status_code=failure.status_code,
+                    headers={**(failure.headers or {}), **close_header},
+                )
+                return await response(scope, receive, send)
             authenticated, per_user_key = identity
             if not authenticated:
                 response = JSONResponse(

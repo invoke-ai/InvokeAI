@@ -201,6 +201,10 @@ class UserService(UserServiceBase):
                 )
             except UniqueViolation as e:
                 raise ValueError(ACCOUNT_EXISTS_DETAIL) from e
+            if changes.is_active is False:
+                # The account update holds its row lock. Revocation in the same transaction prevents
+                # an old key from becoming usable again if the account is later reactivated.
+                q.api_keys.revoke_all(user_id, datetime.now(timezone.utc))
             return q.users.get(user_id)
 
         updated_user = self._queries.run(apply_changes)

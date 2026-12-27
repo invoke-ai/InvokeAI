@@ -272,6 +272,8 @@ def _routes_without_auth() -> set[tuple[str, str]]:
         auth_dependencies.get_current_user,
         auth_dependencies.get_current_user_or_default,
         auth_dependencies.get_current_media_user_or_default,
+        auth_dependencies.get_session_user,
+        auth_dependencies.get_session_user_or_default,
     }
 
     def has_auth(dependant: Any) -> bool:

@@ -19,7 +19,7 @@ Dieser Leitfaden erklärt, wie Sie sowohl im Einzelbenutzer- als auch im Mehrben
 
 **Mehrbenutzermodus** (`multiuser: true` oder Option nicht gesetzt, der Standard):
 
-- JWT-Token-Authentifizierung erforderlich
+- Bearer-Authentifizierung mit einem JWT oder, sofern unterstützt und aktiviert, einem API-Schlüssel des Kontos
 - Benutzerbezogener Zugriff auf Ressourcen
 - Rollenbasierte Autorisierung (Administrator vs. regulärer Benutzer)
 - Datentrennung zwischen Benutzern
@@ -28,7 +28,7 @@ Dieser Leitfaden erklärt, wie Sie sowohl im Einzelbenutzer- als auch im Mehrben
 
 ### Authentifizierungsablauf
 
-Wenn der Mehrbenutzermodus aktiviert ist, erfordern die meisten API-Endpunkte eine Authentifizierung mit JWT-Bearer-Tokens. Die ohne Authentifizierung nutzbaren Authentifizierungs-Endpunkte sind `GET /api/v1/auth/status`, `POST /api/v1/auth/setup` und `POST /api/v1/auth/login`.
+Im Mehrbenutzermodus erfordern die meisten API-Endpunkte eine Bearer-Authentifizierung. Die Anmeldung mit Benutzername und Passwort liefert ein JWT; ein aktivierter API-Schlüssel des Kontos authentifiziert unterstützte REST-Anfragen direkt. Die ohne Authentifizierung nutzbaren Authentifizierungs-Endpunkte sind `GET /api/v1/auth/status`, `POST /api/v1/auth/setup` und `POST /api/v1/auth/login`.
 
 **Authentifizierungsvorgang:**
 
@@ -42,6 +42,28 @@ Wenn der Mehrbenutzermodus aktiviert ist, erfordern die meisten API-Endpunkte ei
 :::note[Einzelbenutzermodus]
 Im Einzelbenutzermodus meldet `GET /api/v1/auth/status` den Wert `multiuser_enabled: false`. Anmeldung und Ersteinrichtung geben `403` zurück.
 :::
+
+### Mit API-Schlüsseln für Konten authentifizieren
+
+Aktivieren Sie die Funktion auf dem Server, lassen Sie sich von einem Administrator die Kontoberechtigung erteilen und erstellen Sie einen Schlüssel im Kontomenü. Verwenden Sie den vollständigen Schlüssel (beginnend mit `invk_`) als Bearer-Zugangsdaten, nicht das angezeigte Präfix. Für diese Anfragen sind weder Anmeldung noch JWT oder Medien-Cookie erforderlich. Das folgende Python-Beispiel liest den geheimen Schlüssel aus einer Umgebungsvariablen; stellen Sie ihn sicher bereit, statt ihn in den Quellcode zu schreiben.
+
+```python
+import os
+import requests
+
+response = requests.get(
+    "http://localhost:9090/api/v2/models/",
+    headers={"Authorization": f"Bearer {os.environ['INVOKEAI_API_KEY']}"},
+    timeout=30,
+    allow_redirects=False,
+)
+response.raise_for_status()
+models = response.json()
+```
+
+API-Schlüssel verwenden die aktuelle Rolle und die Ressourcenberechtigungen des Kontos, auch für das Lesen von Modellen, Generierung, Warteschlangenoperationen, Boards und authentifizierte Medienanfragen. Sie können keine JWT-Sitzungen erstellen oder erneuern, keine Medien-Cookies setzen, keine Socket.IO-Verbindungen authentifizieren und keine Endpunkte aufrufen, die eine Sitzung erfordern, etwa die Konto- und API-Schlüssel-Verwaltung. Auch Administratorschlüssel umgehen diese Einschränkungen nicht. Explizite API-Schlüssel werden im Einzelbenutzermodus abgelehnt. Bestehende JWT-Clients funktionieren weiterhin; die folgenden Anmelde-, Erneuerungs- und Abmeldebeispiele gelten nur für JWT-Sitzungen.
+
+Schlüssel haben einen festen Ablaufzeitpunkt (1 Tag bis zum konfigurierten Maximum; Standard 90, einstellbar bis 365), keine gleitende Sitzungsdauer. Ein widerrufener, abgelaufener, ungültig gewordener oder anderweitig nicht autorisierter Schlüssel erhält bei authentifizierten Anfragen `401`. Prüfen Sie Konfiguration, Berechtigung und Schlüsselstatus; ersetzen Sie einen inaktiven Schlüssel in einer angemeldeten Sitzung, statt eine Anmeldung mit dem Schlüssel zu wiederholen. Ein gültiger Schlüssel ohne ausreichende Ressourcenrechte kann `403` erhalten. Speichern Sie Schlüssel wie Passwörter, verwenden Sie HTTPS außerhalb von localhost und schreiben Sie sie nie in URLs, Protokolle oder öffentlich zugänglichen Client-Code.
 
 ### Login-Endpunkt
 
@@ -562,7 +584,7 @@ GET /api/v1/queue/...  # Full queue data
 
 Einige Endpunkte erfordern Administratorrechte:
 
-**Benutzerverwaltung:**
+**Benutzerverwaltung (nur JWT-Sitzung):**
 
 ```python
 GET    /api/v1/auth/users           # List users (admin only)
@@ -743,6 +765,24 @@ Authorization: Bearer <token>
   "last_login_at": "2024-01-15T15:30:00Z"
 }
 ```
+
+### API-Schlüssel für Konten verwalten (nur JWT-Sitzung)
+
+Alle folgenden Routen haben das Präfix `/api/v1/auth`. Persönliche Routen gelten für das angemeldete Konto. Administratorrouten benötigen ein gültiges Administrator-JWT; damit lässt sich kein Schlüssel für ein anderes Konto erstellen.
+
+| Methode | Pfad | Zweck / Body |
+| --- | --- | --- |
+| `GET` | `/me/api-key-permission` | Eigene Berechtigung lesen |
+| `GET` | `/me/api-keys` | Sichtbaren Verlauf auflisten |
+| `POST` | `/me/api-keys` | Eigenen Schlüssel erstellen `{"name": "integration", "lifetime_days": 30}` |
+| `DELETE` | `/me/api-keys/{key_id}` | Eigenen Schlüssel widerrufen |
+| `DELETE` | `/me/api-keys/{key_id}/history` | Eigenen inaktiven Schlüssel aus dem Verlauf entfernen |
+| `GET / PUT` | `/users/{user_id}/api-key-permission` | Kontoberechtigung lesen oder ändern PUT: `{"allowed": true}` / `{"allowed": false}` |
+| `GET` | `/users/{user_id}/api-keys` | Sichtbaren Verlauf des Kontos auflisten |
+| `DELETE` | `/users/{user_id}/api-keys/{key_id}` | Schlüssel des Kontos widerrufen |
+| `DELETE` | `/users/{user_id}/api-keys/{key_id}/history` | Inaktiven Schlüssel des Kontos aus dem Verlauf entfernen |
+
+Die Erstellung liefert `201` mit `metadata` und einem einmalig angezeigten `secret`; der Server speichert einen Hash, nicht den Klartextschlüssel. Listen enthalten weder das Geheimnis noch dessen Hash. Widerruf und Verlaufsentfernung liefern bei Erfolg `204`. Listenrouten akzeptieren `limit` und `offset` (Standard 100 und 0). Die Erstellung erfordert eine Berechtigung, einen druckbaren Namen mit 1–128 Zeichen und eine ganzzahlige Lebensdauer innerhalb des konfigurierten Maximums. Das Limit aktiver oder gespeicherter Schlüssel führt zu `409`; eine Überschreitung des gleitenden Erstellungslimits zu `429` mit `Retry-After`. Pro Konto gelten 20 aktive Schlüssel, 20 erfolgreiche Erstellungen pro gleitende 60 Sekunden und höchstens 100 gespeicherte Datensätze. Die Entfernung eines aktiven Schlüssels liefert `409`; widerrufen Sie ihn zuerst. Verlaufsentfernung blendet inaktive Metadaten aus, widerruft den Schlüssel dauerhaft und behält den Datensatz gemäß der begrenzten Bereinigungsrichtlinie, sodass das Erstellungslimit nicht zurückgesetzt wird. Geht eine Erstellungsantwort verloren, prüfen Sie den Verlauf und widerrufen Sie den nicht erhaltenen Schlüssel vor einem erneuten Versuch.
 
 ### Endpunkte der Benutzerverwaltung (nur Administratoren)
 

@@ -1,7 +1,7 @@
 ---
 title: Multi-User Administrator गाइड
 description: पहला administrator सेट करें, accounts manage करें, और साझा InvokeAI server को सुरक्षित रखें।
-lastUpdated: 2026-12-14
+lastUpdated: 2026-12-26
 sidebar:
   order: 4
 ---
@@ -377,6 +377,22 @@ Administrator के रूप में, queue सबके jobs पूरे �
 | [Model downloads](#model-downloads) | Server private-network addresses से डाउनलोड करने से इनकार करता है। |
 | [Node filesystem access](#node-filesystem-access) | फ़ाइलें पढ़ने या लिखने वाले nodes आपकी तय की गई डायरेक्टरियों के अंदर रहते हैं। **Prompts from File** सिर्फ़ administrators के लिए है। |
 | [HTTPS और internet access](#https-and-internet-access) | `localhost` से आगे HTTPS इस्तेमाल करें। InvokeAI को internet पर खोलने की जगह VPN को प्राथमिकता दें। |
+
+### अकाउंट की API keys मैनेज करें
+
+Scripts और बाहरी applications को user के password के बिना authenticate करने देने के लिए `invokeai.yaml` में ये सेटिंग्स डालें और InvokeAI को restart करें:
+
+```yaml
+multiuser: true
+api_keys_enabled: true
+api_keys_max_lifetime_days: 90
+```
+
+API keys default रूप से बंद रहती हैं। नई keys की अधिकतम वैधता default रूप से 90 दिन है और 1 से 365 तक पूर्णांक स्वीकार करती है; इसे बदलने से मौजूदा keys की वैधता कम नहीं होती। **Launchpad → Users** में किसी अकाउंट के पास key icon चुनकर **Account API keys** खोलें। जिन अकाउंट को ज़रूरत है उनके लिए **Allow API-key access** चालू करें, ज़रूरत हो तो अपने administrator अकाउंट के लिए भी। किसी अकाउंट को अपने आप अनुमति नहीं मिलती। हर अकाउंट अपने account menu से अपनी keys बनाता है; administrator metadata देख सकते हैं, keys revoke कर सकते हैं और inactive keys को history से हटा सकते हैं, लेकिन secrets वापस नहीं पा सकते या दूसरे अकाउंट के लिए keys नहीं बना सकते।
+
+अनुमति वापस लेने से उस अकाउंट की सभी मौजूदा keys स्थायी रूप से revoke हो जाती हैं। अकाउंट deactivate करने या उसका password बदलने या reset करने से भी मौजूदा keys invalid हो जाती हैं; दोबारा activate करने या अनुमति देने से वे वापस चालू नहीं होतीं। अकाउंट डिलीट करने पर उसकी keys हट जाती हैं। `api_keys_enabled: false` सेट करके restart करने से पूरे server पर API-key authentication और management रुक जाते हैं, लेकिन मौजूदा keys revoke नहीं होतीं; फिर से चालू करने पर सिर्फ़ वे keys काम करती हैं जिनकी अनुमति और वैधता अभी भी कायम है। API keys single-user mode में काम नहीं करतीं। Multi-user mode में username/password से sign in करना पहले की तरह उपलब्ध है।
+
+हर अकाउंट में 20 active keys, किसी भी पिछली 60 सेकंड की अवधि में 20 नई keys और छिपी हुई history समेत अधिकतम 100 key records रखे जा सकते हैं। **Remove from history** किसी inactive key को छिपाता है और उसे revoked रखता है; यह उसका database record तुरंत डिलीट नहीं करता। सीमित retention और pruning से key बनाने की दर की सीमा बनी रहती है, और history कोई audit log नहीं है। Server की UTC घड़ी सही रखें: expiry और key बनाने की सीमा server के समय पर निर्भर हैं, इसलिए घड़ी पीछे करने से समय पर आधारित वैधता प्रभावित हो सकती है। Localhost के बाहर HTTPS इस्तेमाल करें और सुनिश्चित करें कि proxy, tracing और logs में Authorization headers या key बनाने वाले response की body रिकॉर्ड न हो। Administrator keys को खास तौर पर सुरक्षित रखें: समर्थित API endpoints पर उन्हें अकाउंट के मौजूदा privileges मिलते हैं।
 
 ### पासवर्ड
 

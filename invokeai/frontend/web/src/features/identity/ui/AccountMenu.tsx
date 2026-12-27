@@ -1,17 +1,20 @@
 import type { SystemStyleObject } from '@chakra-ui/react';
 
 import { Avatar, Badge, Box, HStack, Icon, Menu, Portal, Stack, Text } from '@chakra-ui/react';
+import { canAccessPersonalApiKeys } from '@features/identity/capabilities';
 import { getUserLabel } from '@features/identity/core/schemas';
-import { logoutSession, useAuthSession } from '@features/identity/session';
+import { logoutSession, useAuthSession, type AuthSession } from '@features/identity/session';
+import { captureAccountScope, type AccountScope } from '@platform/state/accountLifecycle';
 import { Button, IconButton } from '@platform/ui/Button';
 import { MenuContent } from '@platform/ui/Menu';
 import { MiddleTruncate, type MiddleTruncateProps } from '@platform/ui/MiddleTruncate';
 import { Tooltip, useTooltipTriggerIds } from '@platform/ui/Tooltip';
 import { useNavigate } from '@tanstack/react-router';
-import { ChevronRightIcon, LogOutIcon, UserRoundCogIcon, UsersIcon } from 'lucide-react';
+import { ChevronRightIcon, KeyRoundIcon, LogOutIcon, UserRoundCogIcon, UsersIcon } from 'lucide-react';
 import { useCallback, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { PersonalApiKeysDialog } from './PersonalApiKeysDialog';
 import { ProfileDialog } from './ProfileDialog';
 
 // Opens beside a navigation rail's footer, rising from its bottom edge, so it never runs off the window.
@@ -55,11 +58,24 @@ export const useHasAccountMenu = (): boolean => {
  * the icon-only rail: the trigger shows the avatar, named by a tooltip.
  */
 export const AccountMenu = ({ compact = false }: { compact?: boolean }) => {
-  const { t } = useTranslation();
   const session = useAuthSession();
+  const canManageKeys = canAccessPersonalApiKeys(session);
+  return <AccountMenuContent key={`${session.accountEpoch}:${canManageKeys}`} compact={compact} session={session} />;
+};
+
+const AccountMenuContent = ({ compact, session }: { compact: boolean; session: AuthSession }) => {
+  const { t } = useTranslation();
   const navigate = useNavigate();
   const ids = useTooltipTriggerIds();
   const [isProfileOpen, setIsProfileOpen] = useState(false);
+  const [keysOwner, setKeysOwner] = useState<AccountScope | null>(null);
+  const canManageKeys = canAccessPersonalApiKeys(session);
+  const openKeys = useCallback(() => {
+    if (canManageKeys) {
+      setKeysOwner(captureAccountScope());
+    }
+  }, [canManageKeys]);
+  const closeKeys = useCallback(() => setKeysOwner(null), []);
 
   const openUserManagement = useCallback(() => {
     void navigate({ to: '/users' });
@@ -131,6 +147,12 @@ export const AccountMenu = ({ compact = false }: { compact?: boolean }) => {
                 <Icon as={UserRoundCogIcon} boxSize="3.5" />
                 <Menu.ItemText>{t('auth.accountSettings')}</Menu.ItemText>
               </Menu.Item>
+              {canManageKeys ? (
+                <Menu.Item value="personal-api-keys" onClick={openKeys}>
+                  <Icon as={KeyRoundIcon} boxSize="3.5" />
+                  <Menu.ItemText>{t('users.apiKeys.personalTitle')}</Menu.ItemText>
+                </Menu.Item>
+              ) : null}
               {user.is_admin ? (
                 <Menu.Item value="users" onClick={openUserManagement}>
                   <Icon as={UsersIcon} boxSize="3.5" />
@@ -146,6 +168,9 @@ export const AccountMenu = ({ compact = false }: { compact?: boolean }) => {
           </Menu.Positioner>
         </Portal>
       </Menu.Root>
+      {canManageKeys && keysOwner ? (
+        <PersonalApiKeysDialog finalFocusEl={getTrigger} owner={keysOwner} onDismiss={closeKeys} />
+      ) : null}
       <ProfileDialog finalFocusEl={getTrigger} isOpen={isProfileOpen} user={user} onClose={closeProfile} />
     </>
   );

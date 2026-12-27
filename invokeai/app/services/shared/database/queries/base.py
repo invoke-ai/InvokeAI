@@ -11,6 +11,8 @@ from sqlalchemy.exc import DBAPIError
 from invokeai.app.services.shared.database.errors import (
     ReadOnlyTransactionError,
     TransactionFailedError,
+    raise_redacted_api_key_error,
+    redact_api_key_error,
     translate_error,
 )
 
@@ -71,6 +73,9 @@ class SharedTransaction:
             # transaction. So none continues; and the error is translated here, not only at the end, so a
             # caller inside the transaction can catch it to raise its own.
             self.failed = True
+            redacted = redact_api_key_error(error, self._dialect_name)
+            if redacted is not None:
+                raise_redacted_api_key_error(redacted)
             translated = translate_error(error, self._dialect_name)
             if translated is None:
                 raise

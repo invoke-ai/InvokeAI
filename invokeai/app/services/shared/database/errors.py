@@ -7,7 +7,7 @@ exception is a code SQLite shares between two causes, told apart by SQLite's fix
 """
 
 import sqlite3
-from typing import Optional
+from typing import NoReturn, Optional
 
 from sqlalchemy.exc import DBAPIError
 
@@ -152,3 +152,27 @@ def translate_error(error: BaseException, dialect_name: str) -> Optional[Databas
         if args and isinstance(args[0], int) and args[0] in _MYSQL_ERRORS:
             return _MYSQL_ERRORS[args[0]](str(original))
     return None
+
+
+def is_api_key_statement(statement: str | None) -> bool:
+    """API-key SQL can contain credential-verification material, including in expanded SQLite traces."""
+    return statement is not None and "user_api_keys" in statement.lower()
+
+
+def redact_api_key_error(error: DBAPIError, dialect_name: str) -> DatabaseError | None:
+    """Keep error classifications (including retryable conflicts), not driver text or bound values."""
+    if not is_api_key_statement(error.statement):
+        return None
+    translated = translate_error(error, dialect_name)
+    error_type = type(translated) if translated is not None else DatabaseError
+    return error_type("API key database statement failed")
+
+
+def raise_redacted_api_key_error(error: DatabaseError) -> NoReturn:
+    """Raise a sanitized error without retaining the sensitive exception in its chain."""
+    try:
+        raise error from None
+    finally:
+        # Python attaches the currently handled exception even with `from None`. Clear it
+        # after the raise, including when called from a generator-based context manager.
+        error.__context__ = None
