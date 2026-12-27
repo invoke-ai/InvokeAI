@@ -54,9 +54,10 @@ export const markWorkingMemoryAnswerStored = (query: Query): void => {
 export const isWorkingMemoryOutdated = (query: Query): boolean => (askedAt.get(query) ?? changes) < changes;
 
 /**
- * Repeats a request that a change overtook, so that whoever waits for it gets a current answer: TanStack Query hands a
- * refetch the pending request of a query with no data yet. Each repeat needs a new change during the request before it,
- * so there are at most changes + 1 requests. An abandoned request is not repeated.
+ * Repeats a request that a change overtook, so that whoever waits for it gets a current answer. Only this makes it
+ * current where a refetch joins the pending request: a summary or status one kept by `invalidateAfterChange`, or any of
+ * a query with no data yet. Each repeat needs a new change during the request before it, so there are at most
+ * changes + 1 requests. An abandoned request is not repeated.
  */
 const fenced = async <T>(
   owner: AccountScope,

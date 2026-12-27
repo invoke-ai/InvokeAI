@@ -66,6 +66,7 @@ const {
   fetchCurrentWorkingMemoryPlan,
   refreshWorkingMemoryPlan,
   startCalibration,
+  stopCalibration,
   watchWorkingMemory,
 } = await import('./workingMemoryCalibration');
 const {
@@ -120,16 +121,38 @@ it("marks every model's plan stale when a calibration item changes status, witho
 });
 
 /** What the fake server answers: `told` names the state it was asked in. */
-const server = { isPlanBroken: false, isStatusBroken: false, running: [] as string[], told: 'before' };
+const server = {
+  isPlanBroken: false,
+  isStatusBroken: false,
+  running: [] as string[],
+  /** The model whose attempt the status lists those runs under, on the current device class. */
+  holder: null as string | null,
+  /** The summary's runs, newest last. */
+  runs: [] as { run_id: string; status: string }[],
+  told: 'before',
+};
 const held: { reject: (error: Error) => void; resolve: () => void }[] = [];
 
 const answerOf = {
   plan: () => ({ told: server.told }),
   status: () => ({
-    device_classes: [{ runs: server.running.map((run_id) => ({ run_id, status: 'running' })) }],
+    device_classes: [
+      {
+        is_current: server.holder !== null,
+        runs: server.running.map((run_id) => ({
+          attempt_id: 'attempt-1',
+          model_key: server.holder,
+          run_id,
+          status: 'running',
+        })),
+      },
+    ],
     told: server.told,
   }),
-  summary: () => ({ runs: [], told: server.told }),
+  summary: () => ({
+    runs: server.runs.map((run, index) => ({ ...run, created_at: `2026-01-01T00:00:0${index}Z` })),
+    told: server.told,
+  }),
 };
 const reads = {
   plan: api.getWorkingMemoryPlan,
@@ -159,7 +182,14 @@ const hold = (read: Read) =>
   });
 
 beforeEach(() => {
-  Object.assign(server, { isPlanBroken: false, isStatusBroken: false, running: [], told: 'before' });
+  Object.assign(server, {
+    isPlanBroken: false,
+    isStatusBroken: false,
+    running: [],
+    holder: null,
+    runs: [],
+    told: 'before',
+  });
   held.length = 0;
   serve('plan');
   serve('status');
@@ -497,6 +527,48 @@ it.each([
 
   expect(shown.told()).toEqual(['after', 'after', 'after']);
   expect(reads.plan).toHaveBeenCalledTimes(1);
+  shown.stop();
+});
+
+it('cancels the runs left, newest first, when one ends while Stop waits for the summary', async () => {
+  const running = (run_id: string) => ({ run_id, status: 'running' });
+  server.runs = [running('run-1'), running('run-2'), running('run-3')];
+  server.running = ['run-1', 'run-2', 'run-3'];
+  const shown = show(['summary', 'status']);
+  await settle();
+
+  hold('summary');
+  const stopped = stopCalibration({ modelKey: 'sdxl', queryClient });
+  server.runs = [{ run_id: 'run-1', status: 'completed' }, running('run-2'), running('run-3')];
+  server.running = ['run-2', 'run-3'];
+  // The event is one change; the status it has read again, without run-1, is a second.
+  hub.statusChanged?.({ origin: calibrationRunOrigin('run-1'), status: 'completed' });
+  await sleep(0);
+  serve('summary');
+  held.forEach(({ resolve }) => resolve());
+
+  await stopped;
+  expect(api.cancelCalibrationRun.mock.calls.map(([runId]) => runId)).toEqual(['run-3', 'run-2']);
+  shown.stop();
+});
+
+it('answers the running check before a start though two changes arrive during its status read', async () => {
+  const shown = show(['status']);
+  await settle();
+
+  hold('status');
+  const busy = calibrationOnGpuNow(queryClient);
+  // A run that starts once that request is under way, so only a later one lists it.
+  server.running = ['run-1'];
+  server.holder = 'flux';
+  changeLibrary();
+  // In separate tasks: a restart per change would reject the reader only then.
+  await sleep(0);
+  changeLibrary();
+  serve('status');
+  held.forEach(({ resolve }) => resolve());
+
+  await expect(busy).resolves.toBe('flux');
   shown.stop();
 });
 
