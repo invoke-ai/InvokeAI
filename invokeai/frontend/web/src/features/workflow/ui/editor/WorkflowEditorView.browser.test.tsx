@@ -18,7 +18,6 @@ import '@xyflow/react/dist/style.css';
 import { clearWorkflowClipboard, copyNodesToClipboard } from './clipboard';
 import { getWorkflowFlowInstance, requestWorkflowFitView } from './flowInstanceStore';
 import { CONTENT_VISIBILITY_ZOOM } from './InvocationFlowNode';
-import { requestNodeSelection } from './selectionStore';
 import { WorkflowEditorView } from './WorkflowEditorView';
 import { useWorkflowPngExportState } from './workflowPngExport';
 import { clearWorkflowViewports, getWorkflowViewport, getWorkflowViewportKey } from './workflowViewportStore';
@@ -562,7 +561,9 @@ describe('WorkflowEditorView fit selection', () => {
     await expect
       .poll(() => getWorkflowViewport(getWorkflowViewportKey(PROJECT_ID, loop.id, INSTANCE_ID)))
       .not.toBeNull();
-    await act(() => requestNodeSelection(selected));
+    for (const [index, id] of selected.entries()) {
+      await userEvent.click(getNode(id), { modifiers: index === 0 ? [] : ['ControlOrMeta'] });
+    }
     await expect.poll(getSelectedNodes).toEqual(selected);
     await userEvent.click(
       host.querySelector<HTMLElement>('button[aria-label="widgets.workflow.toolbar.groupSelectedNodes"]')!
