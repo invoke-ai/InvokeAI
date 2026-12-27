@@ -263,15 +263,12 @@ def test_an_item_on_no_board_is_already_off(gallery: Gallery, viewer: BoardViewe
     assert (outcome.done, outcome.affected_boards) == ([name], ["none"])
 
 
-def test_a_stranger_is_told_an_uncategorized_image_is_off_but_not_a_video(gallery: Gallery) -> None:
+def test_a_stranger_is_refused_an_item_on_no_board(gallery: Gallery) -> None:
     name = gallery.item("item")
 
     outcome = gallery.remove([name], STRANGER)
 
-    if gallery.kind == "image":
-        assert (outcome.done, outcome.affected_boards) == ([name], ["none"])
-    else:
-        assert (outcome.done, _refusals(outcome)) == ([], {name: ITEM_REFUSED})
+    assert (outcome.done, _refusals(outcome)) == ([], {name: ITEM_REFUSED})
 
 
 def test_a_batch_sorts_each_distinct_name_once_in_request_order(gallery: Gallery) -> None:
@@ -497,17 +494,14 @@ def test_an_addition_sees_the_item_as_it_is_once_it_is_locked(gallery: Gallery, 
         assert (outcome.done, outcome.affected_boards) == ([name], [destination, left])
 
 
-def test_a_manager_removing_from_a_board_deleted_meanwhile_finds_the_item_on_none(gallery: Gallery) -> None:
+def test_a_manager_removing_from_a_board_deleted_meanwhile_is_refused(gallery: Gallery) -> None:
     name = gallery.item("item", gallery.source)
 
     outcome = _during(
         gallery, lambda q: q.boards.delete_if_unclaimed(gallery.source), lambda: gallery.remove([name], BOB)
     )
 
-    if gallery.kind == "image":
-        assert (outcome.done, outcome.affected_boards) == ([name], ["none"])
-    else:
-        assert _refusals(outcome) == {name: ITEM_REFUSED}
+    assert _refusals(outcome) == {name: ITEM_REFUSED}
     assert gallery.board_of(name) is None
 
 
@@ -566,10 +560,8 @@ def test_a_later_name_is_judged_as_it_is_by_then(
     assert outcome.affected_boards == ["none", gallery.source]
     if change == "deleted":
         assert (outcome.done, outcome.vanished) == ([first], ["second"])
-    elif change == "uncategorized" and gallery.kind == "image":
-        assert outcome.done == [first, second]
     else:
-        # Bob manages neither the board it moved to, a video on no board, nor the board he handed over.
+        # Bob manages neither the board it moved to, an item on no board, nor the board he handed over.
         assert (outcome.done, _refusals(outcome)) == ([first], {second: ITEM_REFUSED})
 
 

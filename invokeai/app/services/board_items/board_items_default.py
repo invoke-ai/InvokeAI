@@ -93,7 +93,7 @@ class BoardItemsService:
         self, kind: MediaKind, names: Iterable[str], viewer: BoardViewer, *, check_only: bool = False
     ) -> BoardItemsOutcome:
         """Takes each item off the board it is on. The item's owner and admins may, and whoever manages the items of
-        that board. An item on no board is done already; for an image any caller is told so.
+        that board. An item on no board is done already, which only its owner and admins are told.
 
         With `check_only` nothing is written: the outcome says what would be refused.
         """
@@ -105,13 +105,9 @@ class BoardItemsService:
                 return None
             board_id = memberships.board_of(name)
             is_owner = owner_id == viewer.user_id
-            # Only a right that comes from the board needs its lock. A board that is gone once the lock is granted
-            # was deleted meanwhile, which took the item off it.
-            if board_id is not None and not (is_owner or viewer.is_admin) and q.boards.lock(board_id) is None:
-                board_id = None
-            # An image on no board answers any caller as removed, a video only one who may remove it.
-            if board_id is None and kind == "image":
-                return ["none"]
+            # Only a right that comes from the board needs its lock.
+            if board_id is not None and not (is_owner or viewer.is_admin):
+                q.boards.lock(board_id)
             self._board_access.require_item(
                 name,
                 board_id=board_id,
