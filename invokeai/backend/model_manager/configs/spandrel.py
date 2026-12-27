@@ -1,9 +1,11 @@
+from pathlib import Path
 from typing import (
     Literal,
     Self,
 )
 
 from pydantic import Field
+from spandrel import MAIN_REGISTRY, canonicalize_state_dict
 from typing_extensions import Any
 
 from invokeai.backend.model_manager.configs.base import Config_Base
@@ -12,13 +14,26 @@ from invokeai.backend.model_manager.configs.identification_utils import (
     raise_for_override_fields,
     raise_if_not_file,
 )
-from invokeai.backend.model_manager.model_on_disk import ModelOnDisk
+from invokeai.backend.model_manager.model_on_disk import ModelOnDisk, safetensors_meta_state_dict
 from invokeai.backend.model_manager.taxonomy import (
     BaseModelType,
     ModelFormat,
     ModelType,
 )
 from invokeai.backend.spandrel_image_to_image_model import SpandrelImageToImageModel
+
+
+def _spandrel_may_load(path: Path) -> bool:
+    """Whether loading `path` with Spandrel can succeed, as far as can be told without reading tensor data.
+
+    For safetensors this asks Spandrel's architecture detection about the header's keys. Other formats have no header
+    to ask, so they are always worth a load.
+    """
+    if path.suffix.lower() != ".safetensors":
+        return True
+    # Twice, as `ModelLoader.load_from_file` does (on reading, then before detection): one pass is not idempotent.
+    state_dict = canonicalize_state_dict(canonicalize_state_dict(safetensors_meta_state_dict(path)))
+    return any(arch.detect(state_dict) for arch in MAIN_REGISTRY.architectures("detection"))
 
 
 class Spandrel_Checkpoint_Config(Config_Base):
@@ -48,15 +63,17 @@ class Spandrel_Checkpoint_Config(Config_Base):
 
     @classmethod
     def _load_spandrel_model(cls, mod: ModelOnDisk) -> SpandrelImageToImageModel:
+        # Spandrel reads a safetensors file through a memory map, which on Windows briefly commits about twice the file
+        # size, and reading a tensor while commit is short kills the process. A file identified without a preset type
+        # reaches this point, large models of other types included, so the header is asked first and only a file some
+        # architecture claims is loaded.
+        #
+        # A claimed file is still loaded: detection can claim files the architecture cannot load, and `scale` comes from
+        # the loaded model. `load_from_state_dict` cannot stand in with `meta` tensors, because some architectures
+        # perform operations during initialization that do not support them.
         try:
-            # It would be nice to avoid having to load the Spandrel model from disk here. A couple of options were
-            # explored to avoid this:
-            # 1. Call `SpandrelImageToImageModel.load_from_state_dict(ckpt)`, where `ckpt` is a state_dict on the meta
-            #    device. Unfortunately, some Spandrel models perform operations during initialization that are not
-            #    supported on meta tensors.
-            # 2. Spandrel has internal logic to determine a model's type from its state_dict before loading the model.
-            #    This logic is not exposed in spandrel's public API. We could copy the logic here, but then we have to
-            #    maintain it, and the risk of false positive detections is higher.
-            return SpandrelImageToImageModel.load_from_file(mod.path)
+            if _spandrel_may_load(mod.path):
+                return SpandrelImageToImageModel.load_from_file(mod.path)
         except Exception as e:
             raise NotAMatchError("model does not match SpandrelImageToImage heuristics") from e
+        raise NotAMatchError("no Spandrel architecture matches the model's state dict keys")

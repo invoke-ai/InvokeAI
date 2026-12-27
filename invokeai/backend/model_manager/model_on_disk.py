@@ -163,7 +163,7 @@ def safetensors_meta_state_dict(path: Path) -> StateDict:
     Raises:
         OSError: The file could not be read.
         ValueError: The header could not be parsed, or names a dtype with no entry in `SAFETENSORS_DTYPES`.
-            Identification falls back to loading the file for real.
+            `ModelOnDisk.load_state_dict` falls back to loading the file for real.
     """
     header = read_safetensors_header(path)
     state_dict: StateDict = {}
