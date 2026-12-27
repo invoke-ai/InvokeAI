@@ -956,11 +956,15 @@ describe('Wan LoRA expert target recall', () => {
 
   it('skips single-component LoRA targets instead of stripping them onto the video transformer', () => {
     const encoderLora = lora('Wan Encoder Only');
+    const encoder1Lora = lora('Wan CLIP 1 Only');
+    const encoder2Lora = lora('Wan CLIP 2 Only');
     const transformerLora = lora('Wan Transformer Only');
     const unetLora = lora('Wan UNet Only');
     const metadata = wanMetadata({
       loras: [
         { model: { key: encoderLora.key }, target: 'text_encoder', weight: 0.7 },
+        { model: { key: encoder1Lora.key }, target: 'text_encoder_1', weight: 0.65 },
+        { model: { key: encoder2Lora.key }, target: 'text_encoder_2', weight: 0.55 },
         { model: { key: transformerLora.key }, target: 'transformer', weight: 0.6 },
         { model: { key: unetLora.key }, target: 'unet', weight: 0.5 },
         { model: { key: dualLora.key }, target: 'text_encoder', weight: 0.4 },
@@ -982,7 +986,18 @@ describe('Wan LoRA expert target recall', () => {
       currentValues,
       kind: 'all',
       metadata,
-      models: [WAN_T2V, encoderLora, transformerLora, unetLora, highLora, lowLora, dualLora, LIGHTNING_HIGH],
+      models: [
+        WAN_T2V,
+        encoderLora,
+        encoder1Lora,
+        encoder2Lora,
+        transformerLora,
+        unetLora,
+        highLora,
+        lowLora,
+        dualLora,
+        LIGHTNING_HIGH,
+      ],
     });
 
     expect(result?.values.loras).toEqual([

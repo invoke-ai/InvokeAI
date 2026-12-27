@@ -655,8 +655,8 @@ def test_compel_invocations_record_only_applied_loras(monkeypatch: pytest.Monkey
         ),
     ).invoke(ctx)
     assert _lora_entries(sdxl_out) == [
-        ("te1-applied", 0.6, "text_encoder"),
-        ("te2-applied", 0.4, "text_encoder"),
+        ("te1-applied", 0.6, "text_encoder_1"),
+        ("te2-applied", 0.4, "text_encoder_2"),
     ]
 
     refiner_out = SDXLRefinerCompelPromptInvocation(
@@ -669,3 +669,155 @@ def test_compel_invocations_record_only_applied_loras(monkeypatch: pytest.Monkey
         ),
     ).invoke(ctx)
     assert refiner_out.conditioning.loras is None
+
+
+def test_sdxl_split_clip_loras_round_trip_through_denoise_metadata_and_reader(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Real LayerPatcher -> SDXLCompelPromptInvocation -> DenoiseLatentsInvocation._build_metadata() ->
+    MetadataToSDXLLorasInvocation round-trip preserves distinct CLIP 1 and CLIP 2 LoRA weights and routing."""
+    from invokeai.app.invocations.metadata_linked import MetadataToSDXLLorasInvocation
+    from invokeai.app.invocations.model import UNetField
+    from invokeai.app.invocations.sd.denoise_latents import DenoiseLatentsInvocation
+
+    @contextmanager
+    def _dummy_load_ti(*args, **kwargs):
+        yield []
+
+    @contextmanager
+    def _dummy_clip_skip(*args, **kwargs):
+        yield
+
+    @contextmanager
+    def _dummy_ti(tok, *_args, **_kwargs):
+        yield tok, MagicMock()
+
+    mock_compel = MagicMock()
+    mock_compel.build_conditioning_tensor_for_conjunction.return_value = (torch.zeros(1, 4, HIDDEN), None)
+    mock_compel.conditioning_provider.get_pooled_embeddings.return_value = torch.zeros(1, HIDDEN)
+    mock_compel_cls = MagicMock(return_value=mock_compel)
+    mock_compel_cls.parse_prompt_string.return_value = MagicMock()
+
+    monkeypatch.setattr("invokeai.app.invocations.text_encoder.compel.Compel", mock_compel_cls)
+    monkeypatch.setattr("invokeai.app.invocations.text_encoder.compel.load_textual_inversions", _dummy_load_ti)
+    monkeypatch.setattr("invokeai.app.invocations.text_encoder.compel.ModelPatcher.apply_clip_skip", _dummy_clip_skip)
+    monkeypatch.setattr("invokeai.app.invocations.text_encoder.compel.ModelPatcher.apply_ti", _dummy_ti)
+    monkeypatch.setattr("invokeai.app.invocations.text_encoder.compel.CLIPTextModel", _TinyEncoder)
+    monkeypatch.setattr("invokeai.app.invocations.text_encoder.compel.CLIPTextModelWithProjection", _TinyEncoder)
+    monkeypatch.setattr("invokeai.app.invocations.text_encoder.compel.CLIPTokenizer", object)
+
+    enc1 = _TinyEncoder()
+    enc2 = _TinyEncoder()
+    apply_custom_layers_to_model(enc1)
+    apply_custom_layers_to_model(enc2)
+
+    base = BaseModelType.StableDiffusionXL
+    clip1_id = _model_id("clip1", base, ModelType.CLIPEmbed)
+    clip2_id = _model_id("clip2", base, ModelType.CLIPEmbed)
+    tok_id = _model_id("tok", base, ModelType.Main)
+    unet_id = _model_id("unet", base, ModelType.Main)
+    dual_lora_id = _model_id("dual-te-lora", base, ModelType.LoRA)
+
+    # Single LoRA containing layers for BOTH CLIP 1 (lora_te1_) and CLIP 2 (lora_te2_).
+    layer = LoRALayer(
+        up=torch.ones(HIDDEN, RANK, dtype=torch.float32),
+        mid=None,
+        down=torch.ones(RANK, HIDDEN, dtype=torch.float32),
+        alpha=None,
+        bias=None,
+    )
+    dual_patch = ModelPatchRaw({"lora_te1_proj": layer, "lora_te2_proj": layer})
+
+    ctx = _make_context(
+        {
+            "clip1": _loaded_model(enc1, base=base),
+            "clip2": _loaded_model(enc2, base=base),
+            "tok": _loaded_model(object(), base=base),
+        },
+        {dual_lora_id.key: dual_patch},
+    )
+    ctx.models.exists.side_effect = lambda k: k == dual_lora_id.key
+    orig_get_config = ctx.models.get_config.side_effect
+    ctx.models.get_config.side_effect = lambda k: (
+        dual_lora_id
+        if k == dual_lora_id.key
+        else (orig_get_config(k) if orig_get_config else SimpleNamespace(format=ModelFormat.Diffusers))
+    )
+
+    # Case A: Same LoRA at 0.4 on CLIP 1 and 0.8 on CLIP 2.
+    cond_a = SDXLCompelPromptInvocation(
+        prompt="a castle",
+        style="oil painting",
+        clip=CLIPField(
+            tokenizer=tok_id,
+            text_encoder=clip1_id,
+            skipped_layers=0,
+            loras=[LoRAField(lora=dual_lora_id, weight=0.4)],
+        ),
+        clip2=CLIPField(
+            tokenizer=tok_id,
+            text_encoder=clip2_id,
+            skipped_layers=0,
+            loras=[LoRAField(lora=dual_lora_id, weight=0.8)],
+        ),
+    ).invoke(ctx)
+    assert _lora_entries(cond_a) == [
+        ("dual-te-lora", 0.4, "text_encoder_1"),
+        ("dual-te-lora", 0.8, "text_encoder_2"),
+    ]
+
+    md_a = DenoiseLatentsInvocation(
+        positive_conditioning=cond_a.conditioning,
+        negative_conditioning=cond_a.conditioning,
+        unet=UNetField(unet=unet_id, scheduler=unet_id, loras=[]),
+    )._build_metadata(1024, 1024, ctx)
+
+    restored_a = MetadataToSDXLLorasInvocation(
+        metadata=md_a,
+        unet=UNetField(unet=unet_id, scheduler=unet_id, loras=[]),
+        clip=CLIPField(tokenizer=tok_id, text_encoder=clip1_id, skipped_layers=0, loras=[]),
+        clip2=CLIPField(tokenizer=tok_id, text_encoder=clip2_id, skipped_layers=0, loras=[]),
+    ).invoke(ctx)
+    assert restored_a.unet is not None and restored_a.unet.loras == []
+    assert restored_a.clip is not None
+    assert restored_a.clip2 is not None
+    assert [(x.lora.key, x.weight) for x in restored_a.clip.loras] == [("dual-te-lora", 0.4)]
+    assert [(x.lora.key, x.weight) for x in restored_a.clip2.loras] == [("dual-te-lora", 0.8)]
+
+    # Case B: Same LoRA wired ONLY on CLIP 1 (0.4).
+    cond_b = SDXLCompelPromptInvocation(
+        prompt="a castle",
+        style="oil painting",
+        clip=CLIPField(
+            tokenizer=tok_id,
+            text_encoder=clip1_id,
+            skipped_layers=0,
+            loras=[LoRAField(lora=dual_lora_id, weight=0.4)],
+        ),
+        clip2=CLIPField(
+            tokenizer=tok_id,
+            text_encoder=clip2_id,
+            skipped_layers=0,
+            loras=[],
+        ),
+    ).invoke(ctx)
+    assert _lora_entries(cond_b) == [("dual-te-lora", 0.4, "text_encoder_1")]
+
+    md_b = DenoiseLatentsInvocation(
+        positive_conditioning=cond_b.conditioning,
+        negative_conditioning=cond_b.conditioning,
+        unet=UNetField(unet=unet_id, scheduler=unet_id, loras=[]),
+    )._build_metadata(1024, 1024, ctx)
+
+    restored_b = MetadataToSDXLLorasInvocation(
+        metadata=md_b,
+        unet=UNetField(unet=unet_id, scheduler=unet_id, loras=[]),
+        clip=CLIPField(tokenizer=tok_id, text_encoder=clip1_id, skipped_layers=0, loras=[]),
+        clip2=CLIPField(tokenizer=tok_id, text_encoder=clip2_id, skipped_layers=0, loras=[]),
+    ).invoke(ctx)
+    assert restored_b.unet is not None and restored_b.unet.loras == []
+    assert restored_b.clip is not None
+    assert restored_b.clip2 is not None
+    assert [(x.lora.key, x.weight) for x in restored_b.clip.loras] == [("dual-te-lora", 0.4)]
+    assert restored_b.clip2.loras == []
+    ctx.logger.warning.assert_not_called()

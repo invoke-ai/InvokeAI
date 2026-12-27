@@ -3782,6 +3782,97 @@ def test_denoise_ltx2_two_stage_metadata() -> None:
     assert md["negative_prompt"] == "ugly"
 
 
+def test_denoise_ltx2_two_stage_refine_cfg1_preserves_stage1_negative_prompt() -> None:
+    """Two-stage LTX-2 refine pass at CFG=1.0 preserves guided Stage 1 negative_prompt."""
+    ltx_tf = _make_model_id(key="ltx2-tf", base=BaseModelType.LTX2)
+    pos_cond = SimpleNamespace(prompt="a waterfall in autumn forest")
+    neg_cond = SimpleNamespace(prompt="blurry")
+
+    stage1_node = LTX2DenoiseInvocation.model_construct(
+        transformer=LTX2TransformerField(transformer=ltx_tf, loras=[]),
+        positive_conditioning=pos_cond,
+        negative_conditioning=neg_cond,
+        width=768,
+        height=512,
+        num_frames=97,
+        fps=24.0,
+        steps=30,
+        cfg_scale=3.0,
+        audio_cfg_scale=7.0,
+        stg_scale=1.0,
+        modality_scale=3.0,
+        guidance_rescale=0.7,
+        schedule="dev",
+        seed=123,
+        latents=None,
+        metadata=None,
+    )
+    stage1_md = stage1_node._build_metadata()
+    assert stage1_md.root["negative_prompt"] == "blurry"
+
+    stage2_node = LTX2DenoiseInvocation.model_construct(
+        transformer=LTX2TransformerField(transformer=ltx_tf, loras=[]),
+        positive_conditioning=pos_cond,
+        negative_conditioning=neg_cond,
+        width=1280,
+        height=768,
+        num_frames=97,
+        fps=24.0,
+        steps=8,
+        cfg_scale=1.0,
+        audio_cfg_scale=1.0,
+        stg_scale=0.0,
+        modality_scale=1.0,
+        guidance_rescale=0.0,
+        schedule="distilled",
+        seed=456,
+        latents=LatentsField(latents_name="stage1_latents"),
+        noise_scale=0.5,
+        metadata=stage1_md,
+    )
+    md = stage2_node._build_metadata().root
+    assert md["negative_prompt"] == "blurry"
+    assert md["ltx2_two_stage"] is True
+    assert md["ltx2_base_width"] == 768
+    assert md["ltx2_base_height"] == 512
+    assert md["positive_prompt"] == "a waterfall in autumn forest"
+
+
+def test_denoise_qwen_image_preserves_distinct_component_source_with_standalone_encoder() -> None:
+    """QwenImageDenoiseInvocation preserves a distinct Diffusers component source (for VAE)
+    alongside a standalone qwen_vl_encoder."""
+    from invokeai.app.invocations.fields import QwenImageConditioningField
+
+    single_file_tf = _make_model_id(key="qwen-tf-single", base=BaseModelType.QwenImage, model_type=ModelType.Main)
+    diffusers_src = _make_model_id(key="qwen-diffusers-src", base=BaseModelType.QwenImage, model_type=ModelType.Main)
+    standalone_vl = _make_model_id(key="qwen-vl-enc", base=BaseModelType.QwenImage, model_type=ModelType.QwenVLEncoder)
+
+    pos_cond = QwenImageConditioningField(
+        conditioning_name="qwen-pos",
+        prompt="mountain lake at sunrise",
+        qwen_image_qwen_vl_encoder=standalone_vl,
+        qwen_image_component_source=diffusers_src,
+    )
+    node = QwenImageDenoiseInvocation.model_construct(
+        transformer=TransformerField(transformer=single_file_tf, loras=[]),
+        positive_conditioning=pos_cond,
+        vae=None,
+        control=None,
+        width=1024,
+        height=768,
+        steps=20,
+        cfg_scale=4.0,
+        shift=None,
+        denoising_start=0.0,
+        denoising_end=1.0,
+        seed=42,
+        metadata=MetadataField.model_validate({"qwen_image_component_source": diffusers_src.model_dump()}),
+    )
+    md = node._build_metadata().root
+    assert md["qwen_image_qwen_vl_encoder"] == standalone_vl
+    assert md["qwen_image_component_source"] == diffusers_src
+
+
 def test_serialize_lora_metadata_preserves_wan_dual_expert_fields_with_conditioning_loras() -> None:
     """Combining Wan dual-expert LoRA dicts with conditioning.loras preserves target/low_noise_weight and deduplicates."""
     from invokeai.app.invocations.metadata import serialize_wan_lora_metadata

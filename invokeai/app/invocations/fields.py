@@ -384,10 +384,13 @@ class LoRAMetadataField(BaseModel):
 
     model: ModelIdentifierField = Field(description=FieldDescriptions.lora_model)
     weight: float = Field(description=FieldDescriptions.lora_weight)
-    target: Optional[Literal["high", "low", "both", "transformer", "unet", "text_encoder"]] = Field(
+    target: Optional[
+        Literal["high", "low", "both", "transformer", "unet", "text_encoder", "text_encoder_1", "text_encoder_2"]
+    ] = Field(
         default=None,
         description="Component targeted by this LoRA (e.g., 'high', 'low', 'both' for Wan 2.2 A14B; "
-        "'transformer', 'unet', or 'text_encoder' when applied to only one component)",
+        "'transformer', 'unet', 'text_encoder', 'text_encoder_1', or 'text_encoder_2' when applied to only "
+        "one component)",
     )
     low_noise_weight: Optional[float] = Field(
         default=None,

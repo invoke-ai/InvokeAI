@@ -658,3 +658,95 @@ def test_metadata_to_wan_loras_single_expert_conflict_and_invalid_then_valid_dup
     assert sum("high-noise expert with conflicting weight" in msg for msg in warnings) == 1
     assert sum("low-noise expert with conflicting weight" in msg for msg in warnings) == 1
     assert sum("invalid weight" in msg for msg in warnings) == 1
+
+
+def test_metadata_to_sdxl_loras_routes_split_and_shared_text_encoder_targets() -> None:
+    split = _make_lora_model("split-te", BaseModelType.StableDiffusionXL)
+    te1_only = _make_lora_model("te1-only", BaseModelType.StableDiffusionXL)
+    te2_only = _make_lora_model("te2-only", BaseModelType.StableDiffusionXL)
+    legacy_te = _make_lora_model("legacy-te", BaseModelType.StableDiffusionXL)
+    models = {m.key: m for m in (split, te1_only, te2_only, legacy_te)}
+    ctx = _make_mock_context(models)
+    base_model = ModelIdentifierField(
+        key="sdxl-base", hash="h", name="SDXL", base=BaseModelType.StableDiffusionXL, type=ModelType.Main
+    )
+    md = MetadataField.model_validate(
+        {
+            "loras": [
+                _entry(split, 0.4, "text_encoder_1"),
+                _entry(split, 0.8, "text_encoder_2"),
+                _entry(te1_only, 0.5, "text_encoder_1"),
+                _entry(te2_only, 0.7, "text_encoder_2"),
+                _entry(legacy_te, 0.6, "text_encoder"),
+            ]
+        }
+    )
+
+    result = MetadataToSDXLLorasInvocation(
+        metadata=md,
+        unet=UNetField(unet=base_model, scheduler=base_model, loras=[]),
+        clip=CLIPField(tokenizer=base_model, text_encoder=base_model, skipped_layers=0, loras=[]),
+        clip2=CLIPField(tokenizer=base_model, text_encoder=base_model, skipped_layers=0, loras=[]),
+    ).invoke(ctx)
+
+    assert result.unet is not None and result.unet.loras == []
+    assert result.clip is not None
+    assert result.clip2 is not None
+    assert [(x.lora.key, x.weight) for x in result.clip.loras] == [
+        ("split-te", 0.4),
+        ("te1-only", 0.5),
+        ("legacy-te", 0.6),
+    ]
+    assert [(x.lora.key, x.weight) for x in result.clip2.loras] == [
+        ("split-te", 0.8),
+        ("te2-only", 0.7),
+        ("legacy-te", 0.6),
+    ]
+    ctx.logger.warning.assert_not_called()
+
+    # Unconnected matching port skips silently without touching the other CLIP port.
+    only_clip2 = MetadataToSDXLLorasInvocation(
+        metadata=MetadataField.model_validate({"loras": [_entry(te1_only, 0.5, "text_encoder_1")]}),
+        clip2=CLIPField(tokenizer=base_model, text_encoder=base_model, skipped_layers=0, loras=[]),
+    ).invoke(ctx)
+    assert only_clip2.clip is None
+    assert only_clip2.clip2 is not None and only_clip2.clip2.loras == []
+    ctx.logger.warning.assert_not_called()
+
+
+@pytest.mark.parametrize("target", ["text_encoder_1", "text_encoder_2"])
+def test_non_sdxl_lora_readers_warn_and_skip_split_text_encoder_targets(target: str) -> None:
+    lora = _make_lora_model("split-te")
+    base_model = ModelIdentifierField(
+        key="sd1-base", hash="h", name="SD1", base=BaseModelType.StableDiffusion1, type=ModelType.Main
+    )
+    md = MetadataField.model_validate({"loras": [_entry(lora, 0.5, target)]})
+
+    ctx_single = _make_mock_context({lora.key: lora})
+    out_single = MetadataToLorasInvocation(
+        metadata=md,
+        unet=UNetField(unet=base_model, scheduler=base_model, loras=[]),
+        clip=CLIPField(tokenizer=base_model, text_encoder=base_model, skipped_layers=0, loras=[]),
+    ).invoke(ctx_single)
+    assert out_single.unet is not None and out_single.unet.loras == []
+    assert out_single.clip is not None and out_single.clip.loras == []
+    ctx_single.logger.warning.assert_called_once()
+    single_msg = ctx_single.logger.warning.call_args[0][0]
+    assert target in single_msg and "Metadata To LoRAs" in single_msg
+
+    ctx_col = _make_mock_context({lora.key: lora})
+    out_col = MetadataToLorasCollectionInvocation(metadata=md, loras=[]).invoke(ctx_col)
+    assert out_col.lora == []
+    ctx_col.logger.warning.assert_called_once()
+    col_msg = ctx_col.logger.warning.call_args[0][0]
+    assert "component-targeted" in col_msg and target in col_msg
+
+    tf, ctx_wan = _make_wan_context(["wan-te"])
+    wan_md = MetadataField.model_validate({"loras": [_wan_entry("wan-te", 0.5, target)]})
+    out_wan = MetadataToWanLorasInvocation(metadata=wan_md, transformer=tf).invoke(ctx_wan)
+    assert out_wan.transformer is not None
+    assert out_wan.transformer.loras == []
+    assert out_wan.transformer.loras_low_noise == []
+    ctx_wan.logger.warning.assert_called_once()
+    wan_msg = ctx_wan.logger.warning.call_args[0][0]
+    assert "component-targeted" in wan_msg and target in wan_msg

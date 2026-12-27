@@ -1306,7 +1306,11 @@ const getMetadataConcepts = (
       skipped.push({ name: installed.name, reason: 'incompatible', subject: 'concept' });
     } else if (
       isRecord(entry) &&
-      (entry.target === 'text_encoder' || entry.target === 'transformer' || entry.target === 'unet')
+      (entry.target === 'text_encoder' ||
+        entry.target === 'text_encoder_1' ||
+        entry.target === 'text_encoder_2' ||
+        entry.target === 'transformer' ||
+        entry.target === 'unet')
     ) {
       // On dual-component families (where both denoiser and text encoder accept LoRAs), Generate connects every
       // recalled LoRA to both components and cannot tell whether a denoiser-only entry came from a mixed LoRA file

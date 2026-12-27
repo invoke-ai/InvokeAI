@@ -30617,10 +30617,10 @@ export type components = {
             weight: number;
             /**
              * Target
-             * @description Component targeted by this LoRA (e.g., 'high', 'low', 'both' for Wan 2.2 A14B; 'transformer', 'unet', or 'text_encoder' when applied to only one component)
+             * @description Component targeted by this LoRA (e.g., 'high', 'low', 'both' for Wan 2.2 A14B; 'transformer', 'unet', 'text_encoder', 'text_encoder_1', or 'text_encoder_2' when applied to only one component)
              * @default null
              */
-            target?: ("high" | "low" | "both" | "transformer" | "unet" | "text_encoder") | null;
+            target?: ("high" | "low" | "both" | "transformer" | "unet" | "text_encoder" | "text_encoder_1" | "text_encoder_2") | null;
             /**
              * Low Noise Weight
              * @description Weight for the low-noise expert when target is 'both' and it differs from the high-noise weight

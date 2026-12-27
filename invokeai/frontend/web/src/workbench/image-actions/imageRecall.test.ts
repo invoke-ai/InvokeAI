@@ -921,7 +921,7 @@ describe('image recall', () => {
       expect(loraWeights(recalled.backendGraph)).toEqual(loraWeights(generated));
     });
 
-    it.each(['text_encoder', 'transformer', 'unet'] as const)(
+    it.each(['text_encoder', 'text_encoder_1', 'text_encoder_2', 'transformer', 'unet'] as const)(
       'skips single-component %s LoRAs with no compiled LoRA nodes or edges',
       (target) => {
         const { model, settings } = satisfiedSettingsFor('sdxl', {
@@ -980,6 +980,8 @@ describe('image recall', () => {
           generation_mode: 'sdxl_txt2img',
           loras: [
             { model: inkLora, target: 'text_encoder', weight: 0.7 },
+            { model: inkLora, target: 'text_encoder_1', weight: 0.5 },
+            { model: inkLora, target: 'text_encoder_2', weight: 0.3 },
             { model: grainLora, weight: 0.4 },
             { model: inkLora, target: 'transformer', weight: 0.6 },
             { model: inkLora, target: 'unet', weight: 0.8 },
@@ -992,6 +994,8 @@ describe('image recall', () => {
       });
 
       expect(result?.skipped).toEqual([
+        { name: 'Ink', reason: 'unsupportedTarget', subject: 'concept' },
+        { name: 'Ink', reason: 'unsupportedTarget', subject: 'concept' },
         { name: 'Ink', reason: 'unsupportedTarget', subject: 'concept' },
         { name: 'Ink', reason: 'unsupportedTarget', subject: 'concept' },
         { name: 'Ink', reason: 'unsupportedTarget', subject: 'concept' },

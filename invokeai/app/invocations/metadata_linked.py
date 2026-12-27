@@ -852,7 +852,8 @@ class MetadataToVAEInvocation(BaseInvocation, WithMetadata):
 
 _WAN_LORA_TARGETS = ("high", "low", "both")
 _DENOISER_LORA_TARGETS = ("unet", "transformer")
-_COMPONENT_LORA_TARGETS = (*_DENOISER_LORA_TARGETS, "text_encoder")
+_SPLIT_TEXT_ENCODER_LORA_TARGETS = ("text_encoder_1", "text_encoder_2")
+_COMPONENT_LORA_TARGETS = (*_DENOISER_LORA_TARGETS, "text_encoder", *_SPLIT_TEXT_ENCODER_LORA_TARGETS)
 
 
 def _extract_lora_target(lora: Any) -> Optional[str]:
@@ -1055,7 +1056,16 @@ class MetadataToLorasInvocation(BaseInvocation, WithMetadata):
             apply_unet = target is None or target in _DENOISER_LORA_TARGETS
             apply_clip = target is None or target == "text_encoder"
             if not apply_unet and not apply_clip:
-                _warn(context, f'Skipping LoRA "{model_key}" with unsupported target={target!r} in Metadata To LoRAs')
+                if target in _SPLIT_TEXT_ENCODER_LORA_TARGETS:
+                    _warn(
+                        context,
+                        f'Skipping SDXL encoder-targeted LoRA "{model_key}" (target={target!r}) in Metadata To LoRAs '
+                        "(single CLIP port cannot separate CLIP 1 and CLIP 2)",
+                    )
+                else:
+                    _warn(
+                        context, f'Skipping LoRA "{model_key}" with unsupported target={target!r} in Metadata To LoRAs'
+                    )
                 continue
             if not ((apply_unet and output.unet is not None) or (apply_clip and output.clip is not None)):
                 continue
@@ -1150,8 +1160,9 @@ class MetadataToSDXLLorasInvocation(BaseInvocation, WithMetadata):
                 continue
 
             apply_unet = target is None or target in _DENOISER_LORA_TARGETS
-            apply_clip = target is None or target == "text_encoder"
-            if not apply_unet and not apply_clip:
+            apply_clip = target is None or target in ("text_encoder", "text_encoder_1")
+            apply_clip2 = target is None or target in ("text_encoder", "text_encoder_2")
+            if not apply_unet and not apply_clip and not apply_clip2:
                 _warn(
                     context,
                     f'Skipping LoRA "{model_key}" with unsupported target={target!r} in Metadata To SDXL LoRAs',
@@ -1160,7 +1171,7 @@ class MetadataToSDXLLorasInvocation(BaseInvocation, WithMetadata):
             if not (
                 (apply_unet and output.unet is not None)
                 or (apply_clip and output.clip is not None)
-                or (apply_clip and output.clip2 is not None)
+                or (apply_clip2 and output.clip2 is not None)
             ):
                 continue
 
@@ -1192,7 +1203,7 @@ class MetadataToSDXLLorasInvocation(BaseInvocation, WithMetadata):
                         )
                     )
 
-            if apply_clip and output.clip2 is not None:
+            if apply_clip2 and output.clip2 is not None:
                 if any(existing.lora.key == model_key for existing in output.clip2.loras):
                     context.logger.info(f'LoRA "{model_key}" already applied to clip2')
                 else:

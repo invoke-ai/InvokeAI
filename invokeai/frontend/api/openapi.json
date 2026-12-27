@@ -75755,7 +75755,16 @@
           "target": {
             "anyOf": [
               {
-                "enum": ["high", "low", "both", "transformer", "unet", "text_encoder"],
+                "enum": [
+                  "high",
+                  "low",
+                  "both",
+                  "transformer",
+                  "unet",
+                  "text_encoder",
+                  "text_encoder_1",
+                  "text_encoder_2"
+                ],
                 "type": "string"
               },
               {
@@ -75763,7 +75772,7 @@
               }
             ],
             "default": null,
-            "description": "Component targeted by this LoRA (e.g., 'high', 'low', 'both' for Wan 2.2 A14B; 'transformer', 'unet', or 'text_encoder' when applied to only one component)",
+            "description": "Component targeted by this LoRA (e.g., 'high', 'low', 'both' for Wan 2.2 A14B; 'transformer', 'unet', 'text_encoder', 'text_encoder_1', or 'text_encoder_2' when applied to only one component)",
             "title": "Target"
           },
           "low_noise_weight": {

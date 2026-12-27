@@ -267,18 +267,13 @@ class SDXLCompelPromptInvocation(BaseInvocation, SDXLPromptInvocationBase):
 
     @torch.no_grad()
     def invoke(self, context: InvocationContext) -> ConditioningOutput:
-        with track_applied_loras() as applied_loras:
+        with track_applied_loras() as applied_clip1_loras:
             c1, c1_pooled = self.run_clip_compel(
                 context, self.clip, self.prompt, False, "lora_te1_", zero_on_empty=True
             )
-            if self.style.strip() == "":
-                c2, c2_pooled = self.run_clip_compel(
-                    context, self.clip2, self.prompt, True, "lora_te2_", zero_on_empty=True
-                )
-            else:
-                c2, c2_pooled = self.run_clip_compel(
-                    context, self.clip2, self.style, True, "lora_te2_", zero_on_empty=True
-                )
+        with track_applied_loras() as applied_clip2_loras:
+            c2_prompt = self.prompt if self.style.strip() == "" else self.style
+            c2, c2_pooled = self.run_clip_compel(context, self.clip2, c2_prompt, True, "lora_te2_", zero_on_empty=True)
 
         original_size = (self.original_height, self.original_width)
         crop_coords = (self.crop_top, self.crop_left)
@@ -324,7 +319,9 @@ class SDXLCompelPromptInvocation(BaseInvocation, SDXLPromptInvocationBase):
 
         conditioning_name = context.conditioning.save(conditioning_data)
 
-        loras = extract_loras_metadata(applied_loras, target="text_encoder")
+        clip1_loras = extract_loras_metadata(applied_clip1_loras, target="text_encoder_1")
+        clip2_loras = extract_loras_metadata(applied_clip2_loras, target="text_encoder_2")
+        loras = [*(clip1_loras or ()), *(clip2_loras or ())] or None
         return ConditioningOutput(
             conditioning=ConditioningField(
                 conditioning_name=conditioning_name,

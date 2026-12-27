@@ -3293,6 +3293,7 @@ def test_build_denoise_metadata_clears_stale_self_matching_source_and_conditioni
         negative_conditioning=None,
     ).root
     assert fresh_md["positive_prompt"] == "fresh plain"
+    assert fresh_md["qwen3_source"] == diffusers_a.model_dump()
     for cleared_key in (
         "negative_prompt",
         "negative_prompts",
@@ -3315,7 +3316,6 @@ def test_build_denoise_metadata_clears_stale_self_matching_source_and_conditioni
         "ideogram4_color_palette",
         "qwen_image_quantization",
         "t5_encoder",
-        "qwen3_source",
         "flux3_caption",
         "moss_image_layout_prompt",
         "ideogram4_caption",
@@ -3354,7 +3354,7 @@ def test_build_denoise_metadata_clears_stale_self_matching_source_and_conditioni
     assert "negative_style_prompt" not in neg_only_md
     assert "negative_aesthetic_score" not in neg_only_md
 
-    # Negative-only replacement with only negative regions and prompt=None drops regions and stale negative prompts.
+    # Negative-only replacement with provenance (style_prompt) and prompt=None drops regions and stale negative prompts.
     neg_promptless_md = build_denoise_metadata(
         MetadataField.model_validate(
             {
@@ -3366,11 +3366,12 @@ def test_build_denoise_metadata_clears_stale_self_matching_source_and_conditioni
         ),
         {},
         positive_conditioning=None,
-        negative_conditioning=SimpleNamespace(prompt=None),
+        negative_conditioning=SimpleNamespace(prompt=None, style_prompt="new neg style"),
     ).root
     assert "negative_prompt" not in neg_promptless_md
     assert "negative_prompts" not in neg_promptless_md
     assert "regions" not in neg_promptless_md
+    assert neg_promptless_md["negative_style_prompt"] == "new neg style"
 
     # 3b-4: seed=0 vs seed_variance_seed=0 (omitted) and seed=0 vs seed_variance_seed=7 (preserved).
     same_zero_md = build_denoise_metadata(
@@ -3458,3 +3459,158 @@ def test_all_masked_positive_does_not_leak_encoder_or_sdxl_attrs() -> None:
     for key in ("positive_style_prompt", "clip_skip", "positive_aesthetic_score"):
         assert key not in ext_ab
         assert key not in ext_ba
+
+
+def test_legacy_conditioning_edges_preserve_explicit_metadata() -> None:
+    """ConditioningField instances with no Stage 2 metadata must not clear upstream metadata."""
+    existing = MetadataField.model_validate(
+        {
+            "positive_prompt": "wired pos",
+            "negative_prompt": "wired neg",
+            "positive_style_prompt": "pos style",
+            "negative_style_prompt": "neg style",
+            "negative_aesthetic_score": 2.5,
+            "clip_skip": 2,
+            "regions": [
+                {"positive_prompt": "pos region"},
+                {"negative_prompt": "neg region"},
+            ],
+        }
+    )
+
+    # Legacy positive + legacy negative with CFG active preserves all explicitly wired fields.
+    legacy_pair_md = build_denoise_metadata(
+        existing,
+        {"cfg_scale": 7.5},
+        positive_conditioning=ConditioningField(conditioning_name="p1"),
+        negative_conditioning=ConditioningField(conditioning_name="n1"),
+    ).root
+    assert legacy_pair_md["positive_prompt"] == "wired pos"
+    assert legacy_pair_md["negative_prompt"] == "wired neg"
+    assert legacy_pair_md["positive_style_prompt"] == "pos style"
+    assert legacy_pair_md["negative_style_prompt"] == "neg style"
+    assert legacy_pair_md["negative_aesthetic_score"] == 2.5
+    assert legacy_pair_md["clip_skip"] == 2
+    assert legacy_pair_md["regions"] == [
+        {"positive_prompt": "pos region"},
+        {"negative_prompt": "neg region"},
+    ]
+
+    # Native positive + legacy negative updates positive side while preserving negative metadata and negative regions.
+    mixed_md = build_denoise_metadata(
+        existing,
+        {"cfg_scale": 7.5},
+        positive_conditioning=SimpleNamespace(prompt="new"),
+        negative_conditioning=ConditioningField(conditioning_name="n1"),
+    ).root
+    assert mixed_md["positive_prompt"] == "new"
+    assert "positive_style_prompt" not in mixed_md
+    assert "clip_skip" not in mixed_md
+    assert mixed_md["negative_prompt"] == "wired neg"
+    assert mixed_md["negative_style_prompt"] == "neg style"
+    assert mixed_md["negative_aesthetic_score"] == 2.5
+    assert mixed_md["regions"] == [{"negative_prompt": "neg region"}]
+
+
+def test_qwen_image_distinct_component_source_survives_standalone_encoder() -> None:
+    """Distinct Diffusers qwen_image_component_source survives alongside standalone qwen_image_qwen_vl_encoder,
+    while a self-matching source equal to the active main model is still dropped."""
+    from invokeai.app.invocations.qwen_image.qwen_image_denoise import QwenImageDenoiseInvocation
+
+    single_file_tf = _make_model_id(
+        key="qwen-gguf", name="Qwen GGUF", base=BaseModelType.QwenImage, model_type=ModelType.Main
+    )
+    diffusers_vae_src = _make_model_id(
+        key="qwen-diffusers-vae", name="Qwen Diffusers", base=BaseModelType.QwenImage, model_type=ModelType.Main
+    )
+    standalone_vl = _make_model_id(
+        key="qwen-vl-standalone", name="Qwen VL", base=BaseModelType.QwenImage, model_type=ModelType.QwenVLEncoder
+    )
+
+    existing = MetadataField.model_validate(
+        {
+            "qwen_image_component_source": diffusers_vae_src.model_dump(),
+        }
+    )
+    pos_cond = QwenImageConditioningField(
+        conditioning_name="qwen-pos",
+        prompt="a ceramic teacup",
+        qwen_image_qwen_vl_encoder=standalone_vl,
+    )
+
+    node_distinct = QwenImageDenoiseInvocation.model_construct(
+        transformer=TransformerField(transformer=single_file_tf, loras=[]),
+        positive_conditioning=pos_cond,
+        vae=None,
+        control=None,
+        width=1024,
+        height=1024,
+        steps=20,
+        cfg_scale=4.0,
+        shift=None,
+        denoising_start=0.0,
+        denoising_end=1.0,
+        seed=1,
+        metadata=existing,
+    )
+    md_distinct = node_distinct._build_metadata().root
+    assert md_distinct["qwen_image_qwen_vl_encoder"] == standalone_vl
+    assert md_distinct["qwen_image_component_source"] == diffusers_vae_src.model_dump()
+
+    # Self-matching source equal to the active model is still dropped.
+    node_self = node_distinct.model_copy(
+        update={"transformer": TransformerField(transformer=diffusers_vae_src, loras=[])}
+    )
+    md_self = node_self._build_metadata().root
+    assert md_self["qwen_image_qwen_vl_encoder"] == standalone_vl
+    assert "qwen_image_component_source" not in md_self
+
+
+def test_serialize_lora_metadata_text_encoder_slot_collapsing() -> None:
+    """Order-independent collapsing for text_encoder_1, text_encoder_2, text_encoder, and denoiser targets."""
+    from itertools import permutations
+
+    lora_id = _make_model_id(key="dual-te-lora", name="Dual TE LoRA", model_type=ModelType.LoRA, submodel_type=None)
+    lora_dict = lora_id.model_dump(exclude_none=True)
+
+    def _entry(weight: float, target: str | None) -> dict:
+        d = {"model": lora_dict, "weight": weight}
+        if target is not None:
+            d["target"] = target
+        return d
+
+    te1_04 = _entry(0.4, "text_encoder_1")
+    te2_04 = _entry(0.4, "text_encoder_2")
+    te2_08 = _entry(0.8, "text_encoder_2")
+    te_04 = _entry(0.4, "text_encoder")
+    unet_04 = _entry(0.4, "unet")
+
+    # Individual slots remain targeted
+    assert serialize_lora_metadata([te1_04]) == [te1_04]
+    assert serialize_lora_metadata([te2_04]) == [te2_04]
+
+    # Different weights remain distinct
+    assert serialize_lora_metadata([te1_04, te2_08]) == [te1_04, te2_08]
+
+    # te1(0.4) + te2(0.4) collapses to text_encoder in both orders
+    for order in permutations([te1_04, te2_04]):
+        assert serialize_lora_metadata(list(order)) == [{"model": lora_dict, "weight": 0.4, "target": "text_encoder"}]
+
+    # unet(0.4) + te1(0.4) stays distinct in both orders
+    for order in permutations([unet_04, te1_04]):
+        res = serialize_lora_metadata(list(order))
+        assert len(res) == 2
+        assert {e["target"] for e in res} == {"unet", "text_encoder_1"}
+
+    # unet(0.4) + te1(0.4) + te2(0.4) collapses to a single untargeted entry in all 6 orders
+    for order in permutations([unet_04, te1_04, te2_04]):
+        assert serialize_lora_metadata(list(order)) == [{"model": lora_dict, "weight": 0.4}]
+
+    # te + te1 collapses to te in both orders without duplicating
+    for order in permutations([te_04, te1_04]):
+        assert serialize_lora_metadata(list(order)) == [{"model": lora_dict, "weight": 0.4, "target": "text_encoder"}]
+
+    # Caller dicts are never mutated
+    assert te1_04["target"] == "text_encoder_1"
+    assert te2_04["target"] == "text_encoder_2"
+    assert unet_04["target"] == "unet"

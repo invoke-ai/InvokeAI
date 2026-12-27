@@ -4126,6 +4126,8 @@
         "high": "High-noise expert",
         "low": "Low-noise expert",
         "text_encoder": "Text encoder",
+        "text_encoder_1": "CLIP 1",
+        "text_encoder_2": "CLIP 2",
         "transformer": "Transformer",
         "unet": "UNet"
       },

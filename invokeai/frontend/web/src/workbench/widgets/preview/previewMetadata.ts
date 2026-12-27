@@ -367,7 +367,9 @@ export const parsePreviewMetadata = (
           target === 'both' ||
           target === 'transformer' ||
           target === 'unet' ||
-          target === 'text_encoder'
+          target === 'text_encoder' ||
+          target === 'text_encoder_1' ||
+          target === 'text_encoder_2'
         ) {
           parts.push(t(`widgets.preview.metadataLoraTargets.${target}`));
         }

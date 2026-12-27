@@ -502,6 +502,8 @@ it('displays LoRA targets and low-noise weights while leaving untargeted rows un
       loras: [
         { model: { name: 'Plain' }, weight: 0.75 },
         { model: { name: 'Encoder' }, target: 'text_encoder', weight: 0.5 },
+        { model: { name: 'Encoder 1' }, target: 'text_encoder_1', weight: 0.35 },
+        { model: { name: 'Encoder 2' }, target: 'text_encoder_2', weight: 0.25 },
         { model: { name: 'Denoiser' }, target: 'transformer', weight: 0.8 },
         { model: { name: 'Classic' }, target: 'unet', weight: 0.6 },
         { model: { name: 'Wan High' }, target: 'high', weight: 0.9 },
@@ -517,17 +519,19 @@ it('displays LoRA targets and low-noise weights while leaving untargeted rows un
   expect(entries).toEqual([
     { key: 'loras-0', label: 'LoRAs', value: 'Plain · Weight 0.75', isMultiline: true },
     { key: 'loras-1', label: 'LoRAs', value: 'Encoder · Weight 0.5 · Text encoder', isMultiline: true },
-    { key: 'loras-2', label: 'LoRAs', value: 'Denoiser · Weight 0.8 · Transformer', isMultiline: true },
-    { key: 'loras-3', label: 'LoRAs', value: 'Classic · Weight 0.6 · UNet', isMultiline: true },
-    { key: 'loras-4', label: 'LoRAs', value: 'Wan High · Weight 0.9 · High-noise expert', isMultiline: true },
-    { key: 'loras-5', label: 'LoRAs', value: 'Wan Low · Weight 0.4 · Low-noise expert', isMultiline: true },
+    { key: 'loras-2', label: 'LoRAs', value: 'Encoder 1 · Weight 0.35 · CLIP 1', isMultiline: true },
+    { key: 'loras-3', label: 'LoRAs', value: 'Encoder 2 · Weight 0.25 · CLIP 2', isMultiline: true },
+    { key: 'loras-4', label: 'LoRAs', value: 'Denoiser · Weight 0.8 · Transformer', isMultiline: true },
+    { key: 'loras-5', label: 'LoRAs', value: 'Classic · Weight 0.6 · UNet', isMultiline: true },
+    { key: 'loras-6', label: 'LoRAs', value: 'Wan High · Weight 0.9 · High-noise expert', isMultiline: true },
+    { key: 'loras-7', label: 'LoRAs', value: 'Wan Low · Weight 0.4 · Low-noise expert', isMultiline: true },
     {
-      key: 'loras-6',
+      key: 'loras-8',
       label: 'LoRAs',
       value: 'Wan Both · Weight 0.85 · Both experts · Low-noise weight 0.3',
       isMultiline: true,
     },
-    { key: 'loras-7', label: 'LoRAs', value: 'Wan High Stray · Weight 0.9 · High-noise expert', isMultiline: true },
-    { key: 'loras-8', label: 'LoRAs', value: 'Bad Target · Weight 1', isMultiline: true },
+    { key: 'loras-9', label: 'LoRAs', value: 'Wan High Stray · Weight 0.9 · High-noise expert', isMultiline: true },
+    { key: 'loras-10', label: 'LoRAs', value: 'Bad Target · Weight 1', isMultiline: true },
   ]);
 });

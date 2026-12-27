@@ -450,8 +450,14 @@ class LTX2DenoiseInvocation(BaseInvocation, WithMetadata):
             cfg_scale = getattr(self, "cfg_scale", 1.0)
             audio_cfg_scale = getattr(self, "audio_cfg_scale", 1.0)
             used_negative_conditioning = not (math.isclose(cfg_scale, 1.0) and math.isclose(audio_cfg_scale, 1.0))
+        existing_md = getattr(self, "metadata", None)
+        if self.latents is not None and not used_negative_conditioning and existing_md is not None:
+            if "negative_prompt" in existing_md.root:
+                updates["negative_prompt"] = existing_md.root["negative_prompt"]
+            if "negative_prompts" in existing_md.root:
+                updates["negative_prompts"] = existing_md.root["negative_prompts"]
         return build_denoise_metadata(
-            getattr(self, "metadata", None),
+            existing_md,
             updates,
             positive_conditioning=self.positive_conditioning,
             negative_conditioning=getattr(self, "negative_conditioning", None) if used_negative_conditioning else None,

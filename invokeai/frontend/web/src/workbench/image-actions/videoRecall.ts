@@ -291,7 +291,13 @@ const getLoras = (
     }
 
     // Single-component targets cannot be faithfully recalled onto video models without merging or shifting weights.
-    if (entry.target === 'text_encoder' || entry.target === 'transformer' || entry.target === 'unet') {
+    if (
+      entry.target === 'text_encoder' ||
+      entry.target === 'text_encoder_1' ||
+      entry.target === 'text_encoder_2' ||
+      entry.target === 'transformer' ||
+      entry.target === 'unet'
+    ) {
       continue;
     }
 
