@@ -85,6 +85,8 @@ def test_the_video_vae_loads_float32_whatever_the_compute_dtype(
         "invokeai.backend.model_manager.load.model_loaders.minimax_h3.TorchDevice.choose_bfloat16_safe_dtype",
         lambda _device: torch.bfloat16,
     )
+    # On ROCm the loader patches the causal convs for the whole process; later tests compare against the stock ones.
+    monkeypatch.setattr(torch.version, "hip", None)
 
     config = Main_Diffusers_MiniMaxH3_Config.model_construct(path=str(tmp_path))
     vae = loader._load_model(config, SubModelType.VAE)
