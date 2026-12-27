@@ -176,10 +176,11 @@ _TENSORLESS_ENTRY_BOUND = GB
 # state dict, allocator bookkeeping): a bound that is too low refuses a load that would have worked.
 _COMMIT_BOUND_SLACK = GB
 
-# Wait before a load is refused without a sweep: a system-managed page file may still be growing after the failed
-# probes. Only a load that the first evaluation would refuse waits, but its caller holds MODEL_LOAD_LOCK, so other loads
-# and moves to VRAM wait with it. The length is a choice, not a measurement: how long Windows needs to grow a page file
-# is not known.
+# Wait before a load is refused without a sweep: a page file that Windows sizes itself may still be growing after
+# the failed probes. Microsoft documents allocation failures from slow page-file growth (KB 4055223). On an NVMe
+# drive the growth was not slow: a probe 8 GiB above the free commit returned after 0.9 ms with the file already
+# grown. Slower storage is not measured, so the length is a choice. Only a load that the first evaluation would
+# refuse waits, but its caller holds MODEL_LOAD_LOCK, so other loads and moves to VRAM wait with it.
 _COMMIT_REFUSAL_RECHECK_SECONDS = 1.0
 
 

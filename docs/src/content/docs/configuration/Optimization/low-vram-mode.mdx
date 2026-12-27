@@ -517,8 +517,10 @@ about twice the largest single model file it reads, plus the models it holds in 
 - Make sure the drive that holds the page file has free space for it to grow. Watch disk usage while Invoke runs: if it
   climbs to near 100% before the crash, this is very likely the cause. Free up disk space.
 - A **System managed** page file (the default) is fine while the drive has room: Windows grows it as commit rises, but
-  it may not grow it in time for one large read. Large CUDA allocations on RTX Spark can still hit the commit limit; see
-  the note below.
+  it may not grow it in time for one large read. In a test on an NVMe drive Windows grew it by 9 GiB in under a
+  millisecond; [Microsoft documents](https://learn.microsoft.com/troubleshoot/windows-client/performance/slow-page-file-growth-memory-allocation-errors)
+  that memory allocations can fail where that growth is slow. Large CUDA allocations on RTX Spark can still hit the
+  commit limit; see the note below.
 - If the error or the crash still happens, set a custom size: System Properties > Advanced > Performance Settings >
   Advanced > Virtual memory > Change. Untick "Automatically manage paging file size for all drives", choose the drive
   and select Custom size. Before you start Invoke, check what is already committed: Task Manager > Performance > Memory
@@ -527,8 +529,10 @@ about twice the largest single model file it reads, plus the models it holds in 
   about 62 GiB. With 64 GB RAM and 15 GB already committed, that is about 13 GB, so round up generously, for example
   32 GB initial. If the message gave you D, you can also set the initial size to at least the size currently allocated
   plus D. The same dialog shows that size at the bottom, as "Currently allocated" (it counts in MB; 1 GiB is 1024 MB).
-  Read it before you restart Windows: a system-managed page file can be smaller afterwards. With the initial size set,
-  Windows does not have to grow the page file in the middle of a read. Click Set, then OK, and restart Windows.
+  Read it right after the message, while Invoke and your other programs are still running: Windows shrinks a page file
+  it has grown again once the memory is released (13 seconds later in a test), and the value is then too small. With the
+  initial size set, Windows does not have to grow the page file in the middle of a read. Click Set, then OK, and restart
+  Windows.
 
 :::note[Windows on ARM64 (RTX Spark)]
 Windows can run out of system commit before CUDA exhausts the Spark GPU memory budget. A [reply on NVIDIA's Developer Forum](https://forums.developer.nvidia.com/t/rtx-spark-on-windows-cuda-allocations-consume-system-commit-even-with-96-gib-dedicated-gpu-memory/386453/6)
