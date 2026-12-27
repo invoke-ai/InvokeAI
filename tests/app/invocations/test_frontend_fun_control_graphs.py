@@ -1,6 +1,6 @@
-"""The Fun-ControlNet-Union canvas graphs webv2 compiles are graphs this backend accepts.
+"""The Fun-ControlNet-Union canvas graphs the frontend compiles are graphs this backend accepts.
 
-`qwenImageControlCanvasGraphs.json` and `flux2ControlCanvasGraphs.json` are written by webv2's
+`qwenImageControlCanvasGraphs.json` and `flux2ControlCanvasGraphs.json` are written by the frontend's
 `compileCanvasGraph.test.ts` (regenerate with `vitest -u`) from the real canvas compiler, one per family: a
 text-to-image submission with one control layer, an inpainting submission where that layer also hands the control the
 canvas composite and the inverted canvas mask, and an outpainting submission where it hands over the infilled image
@@ -33,7 +33,7 @@ SNAPSHOTS = (
     Path(__file__).parents[3]
     / "invokeai"
     / "frontend"
-    / "webv2"
+    / "web"
     / "src"
     / "features"
     / "generation"
