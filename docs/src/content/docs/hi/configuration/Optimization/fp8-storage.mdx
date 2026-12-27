@@ -1,6 +1,6 @@
 ---
 title: FP8 Storage
-description: Model Manager से, हर model के लिए अलग से, उसके weights को GPU पर FP8 में रखकर full-precision model का VRAM आधा करें।
+description: Models पेज से, हर model के लिए अलग से, उसके weights को GPU पर FP8 में रखकर full-precision model का VRAM आधा करें।
 lastUpdated: 2026-11-27
 sidebar:
   order: 3
@@ -28,7 +28,7 @@ Wan 2.2 इसका अपवाद है: इसका loader अपने sc
 
 ## यह किन पर लागू होता है
 
-Model Manager, **FP8 storage** सेटिंग सिर्फ़ उन models के लिए दिखाता है जहाँ इससे कुछ बदलता है, उन अपवादों के साथ जो
+Models पेज, **FP8 storage** सेटिंग सिर्फ़ उन models के लिए दिखाता है जहाँ इससे कुछ बदलता है, उन अपवादों के साथ जो
 [फ़ाइल फ़ॉर्मैट के अनुसार](#by-file-format) और [इंस्टॉल करते समय](#when-installing) में दिए गए हैं। इस नियम से पहले इंस्टॉल किए गए किसी model में यह अब भी चालू के रूप में स्टोर हो सकता है; तब यह
 कुछ नहीं करता, और model लोड होने पर log एक बार यही बताता है:
 `FP8 Storage is set for '<model>' but does nothing here: <reason>`।
@@ -161,7 +161,7 @@ FP8 Storage को अस्वीकार करने वाले int8 औ�
 ## इसे चालू करना
 
 <Steps>
-1. **Model Manager** खोलें।
+1. **Models** खोलें।
 2. कोई model चुनें (Main, ControlNet या T2I-Adapter)। सेटिंग सिर्फ़ वहीं दिखती है जहाँ उसका असर होता है, कुछ अपवादों के साथ ([फ़ाइल फ़ॉर्मैट के अनुसार](#by-file-format))।
 3. **Default Settings** के नीचे, **FP8 storage** चालू करें।
 4. **Save Defaults** पर क्लिक करें।

@@ -1,6 +1,6 @@
 ---
 title: Custom Node Manager
-description: Nodes manager से community node packs इंस्टॉल, browse और uninstall करें, या उन्हें खुद nodes फ़ोल्डर में जोड़ें।
+description: Nodes पेज से community node packs इंस्टॉल, browse और uninstall करें, या उन्हें खुद nodes फ़ोल्डर में जोड़ें।
 lastUpdated: 2026-10-26
 sidebar:
   order: 5
@@ -8,8 +8,8 @@ sidebar:
 
 import { Steps } from '@astrojs/starlight/components';
 
-Nodes manager, Git URL से node packs इंस्टॉल करता है, आपके पास मौजूद packs और हर एक द्वारा जोड़े गए nodes को सूचीबद्ध करता है, और
-उन्हें uninstall करता है। Launchpad में **Nodes** खोलें, या app मेनू में **Manage › Nodes** खोलें। जब multi-user mode चालू हो,
+Nodes पेज, Git URL से node packs इंस्टॉल करता है, आपके पास मौजूद packs और हर एक द्वारा जोड़े गए nodes को सूचीबद्ध करता है, और
+उन्हें uninstall करता है। Home के sidebar में **Nodes** खोलें, या app मेनू में **Manage › Nodes** खोलें। जब multi-user mode चालू हो,
 तो केवल administrators इसे देखते हैं। [Community Nodes](/users-guide/workflows/community-nodes/) इंस्टॉल करने योग्य packs सूचीबद्ध करता है।
 
 :::caution[केवल भरोसेमंद packs इंस्टॉल करें]
@@ -20,7 +20,7 @@ Node pack आपकी machine पर InvokeAI की permissions के सा�
 
 <Steps>
 
-1. **Add Nodes** पर क्लिक करें।
+1. **Add nodes** पर क्लिक करें।
 
 2. Pack का repository URL **Git URL** में पेस्ट करें, जैसे `https://github.com/JPPhoto/curves-node.git`, और
    **Install** पर क्लिक करें या Enter दबाएँ। Field ऐसे pack को अस्वीकार करता है जो आपके पास पहले से है।
@@ -45,7 +45,7 @@ packages को InvokeAI के environment में इंस्टॉल क�
 
 ## मैन्युअल रूप से इंस्टॉल करें
 
-**Add Nodes** का **Install manually** सेक्शन **Nodes Directory** को एक बटन के साथ दिखाता है जो उसका path कॉपी करता है। यह
+**Add nodes** का **Install manually** सेक्शन **Nodes directory** को एक बटन के साथ दिखाता है जो उसका path कॉपी करता है। यह
 आपके InvokeAI root का `nodes` फ़ोल्डर है, जब तक `custom_nodes_dir` सेटिंग इसे न बदले।
 
 <Steps>
@@ -62,7 +62,7 @@ Clone किए गए pack को अपडेट करने के लिए
 
 | कहाँ | यह क्या करता है |
 | --- | --- |
-| **Node Packs** सूची | हर pack का नाम और node count। नाम या path से खोजें; **Packs with no nodes** तक filter करें; नाम, node count या path से sort करें। |
+| **Node packs** सूची | हर pack का नाम और node count। नाम या path से खोजें; **Packs with no nodes** तक filter करें; नाम, node count या path से sort करें। |
 | किसी pack का पेज | उसका node count, path, **Uninstall**, और उसके द्वारा जोड़े गए हर node का preview, हर node के fields के साथ। |
 | किसी pack पर राइट-क्लिक | **Copy path** और **Uninstall**। |
 | **Reload** | Nodes डायरेक्टरी को फिर से scan करता है और startup के बाद जोड़े गए packs लोड करता है। |

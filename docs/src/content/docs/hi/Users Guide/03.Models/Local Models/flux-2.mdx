@@ -22,7 +22,7 @@ FLUX.2, Black Forest Labs की दूसरी पीढ़ी की rectifie
 :::note[Klein बनाम Klein Base]
 Klein model और उसके Base model का architecture एक जैसा है, इसलिए InvokeAI इन्हें फ़ाइल या
 repository के नाम से अलग पहचानता है: जिस नाम में "base" हो (और "distilled" न हो), उसे Base माना जाता है। अगर कोई model
-गलत पहचाना गया है, तो Model Manager में model के edit form में उसका **Variant** बदलें। इससे फ़र्क पड़ता है:
+गलत पहचाना गया है, तो Models पेज पर model के edit form में उसका **Variant** बदलें। इससे फ़र्क पड़ता है:
 Base models को 28 steps चाहिए, distilled को 4।
 :::
 
@@ -58,7 +58,7 @@ quantization](/configuration/optimization/sdnq-quantization/) भी देख�
 
 ## इंस्टॉल करना
 
-Model Manager में **FLUX.2** bundle शुरू करने का सबसे तेज़ तरीका है। यह *FLUX.2 Klein 4B (GGUF Q4)*
+Models पेज पर **FLUX.2** bundle शुरू करने का सबसे तेज़ तरीका है। यह *FLUX.2 Klein 4B (GGUF Q4)*
 को FLUX.2 VAE और Qwen3 4B encoder के साथ इंस्टॉल करता है, लगभग 11 GB। तीनों Apache 2.0 हैं और gated नहीं हैं, इसलिए
 bundle को HuggingFace token की ज़रूरत नहीं। Klein 9B और FLUX.2 [dev] (non-commercial, Black Forest
 Labs की repositories पर gated; [License](#license) देखें) और [PiD decoders](#pid-super-resolution-decode)
@@ -129,7 +129,7 @@ GGUF जो scaled RoPE या attention temperature घोषित करत�
 :::caution[License और access]
 FLUX.2 [dev] एक non-commercial license के तहत जारी किया गया है। Black Forest Labs की कुछ repositories
 HuggingFace पर gated हैं: अगर कोई डाउनलोड access token माँगता है, तो model के HuggingFace पेज पर license स्वीकार करें और
-Model Manager में **API Keys** के तहत अपना HuggingFace token जोड़ें।
+Models पेज पर **API Keys** के तहत अपना HuggingFace token जोड़ें।
 :::
 
 ## जनरेशन सेटिंग्स

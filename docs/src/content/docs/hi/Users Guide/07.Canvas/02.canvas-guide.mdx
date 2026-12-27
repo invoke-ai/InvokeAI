@@ -81,7 +81,7 @@ Rendering, जनरेशन और export के लिए एक raster layer
 
 ### Fonts
 
-Text tool built-in font families देता है, साथ ही आपके द्वारा जोड़े गए कोई भी fonts। Fonts जोड़ने के लिए, Launchpad में **Fonts** खोलें और `.ttf`, `.otf`, `.woff` या `.woff2` फ़ाइलें अपलोड करने के लिए **Add Fonts** का उपयोग करें। अपलोड किए गए fonts आपके account तक निजी रहते हैं (**My fonts**); administrators server पर सभी के लिए shared fonts भी अपलोड कर सकते हैं। Preview देखने और उसके variation axes तथा named instances देखने के लिए library में कोई font चुनें। Variable fonts उन axes को Text tool के options में दिखाते हैं।
+Text tool built-in font families देता है, साथ ही आपके द्वारा जोड़े गए कोई भी fonts। Fonts जोड़ने के लिए, Home के sidebar में **Fonts** खोलें और `.ttf`, `.otf`, `.woff` या `.woff2` फ़ाइलें अपलोड करने के लिए **Add fonts** का उपयोग करें। अपलोड किए गए fonts आपके account तक निजी रहते हैं (**My fonts**); administrators server पर सभी के लिए shared fonts भी अपलोड कर सकते हैं। Preview देखने और उसके variation axes तथा named instances देखने के लिए library में कोई font चुनें। Variable fonts उन axes को Text tool के options में दिखाते हैं।
 
 Server की fonts डायरेक्टरी में रखे गए fonts भी सभी के लिए उपलब्ध होते हैं। Default रूप से यह InvokeAI root फ़ोल्डर में `fonts` है और इसे `invokeai.yaml` में `fonts_dir` से बदला जा सकता है। इसमें subfolders हो सकते हैं। वहाँ फ़ाइलें जोड़ने या हटाने के बाद app को refresh करें।
 
@@ -95,7 +95,7 @@ InvokeAI 6 में, Lasso सीधे inpaint mask में बनाता 
 
 ## Canvas पर navigate करना
 
-* Mouse wheel से **zoom** करें, जो pointer के आसपास zoom करता है, या header के zoom मेनू से कोई level चुनें (25% से 500%)। **Ctrl+1**, **Ctrl+2**, **Ctrl+3** और **Ctrl+4** view के केंद्र के आसपास 100%, 200%, 400% और 800% पर zoom करते हैं। कई browsers इन keys का उपयोग टैब बदलने के लिए करते हैं और इन्हें पेज तक नहीं पहुँचाते; वहाँ, command palette (**Ctrl+K**) से **Zoom to 100%**, **Zoom to 200%**, **Zoom to 400%** या **Zoom to 800%** चुनें, या **Settings → Hotkeys** में दूसरी keys assign करें। Trackpad पर, दो उँगलियों से scroll करने पर view pan होता है और pinch करने पर pointer के आसपास zoom होता है। Canvas पहली बार trackpad को तब पहचानता है जब आप उस पर pinch करते हैं या तिरछा scroll करते हैं, और उस browser में उसे याद रखता है; mouse wheel zoom करना जारी रखता है। अगर यह आपके device को गलत पहचाने, तो canvas सेटिंग्स में **Scroll input** सेट करें।
+* Mouse wheel से **zoom** करें, जो pointer के आसपास zoom करता है, या header के zoom मेनू से कोई level चुनें (25% से 500%)। **Ctrl+1**, **Ctrl+2**, **Ctrl+3** और **Ctrl+4** view के केंद्र के आसपास 100%, 200%, 400% और 800% पर zoom करते हैं। कई browsers इन keys का उपयोग टैब बदलने के लिए करते हैं और इन्हें पेज तक नहीं पहुँचाते; वहाँ, command palette (**Ctrl+K**) से **Zoom to 100%**, **Zoom to 200%**, **Zoom to 400%** या **Zoom to 800%** चुनें, या **Preferences → Keyboard shortcuts** में दूसरी keys assign करें। Trackpad पर, दो उँगलियों से scroll करने पर view pan होता है और pinch करने पर pointer के आसपास zoom होता है। Canvas पहली बार trackpad को तब पहचानता है जब आप उस पर pinch करते हैं या तिरछा scroll करते हैं, और उस browser में उसे याद रखता है; mouse wheel zoom करना जारी रखता है। अगर यह आपके device को गलत पहचाने, तो canvas सेटिंग्स में **Scroll input** सेट करें।
 * Pan tool से, **Space** दबाए रखकर, या बीच वाले mouse बटन से drag करके **pan** करें।
 * **Fit to view**, header के zoom मेनू के ऊपर, generation frame और सभी layers को window में फ़िट करता है।
 
@@ -239,11 +239,11 @@ Canvas अपने project का होता है और उसके स�
 
 ## कीबोर्ड शॉर्टकट
 
-ये shortcuts तब काम करते हैं जब canvas पर focus हो; तब ये उस key को उस workbench shortcut से ले लेते हैं जो उसे साझा करता है, जैसे side पैनलों के लिए **T** और **G**, जैसा **Settings → Hotkeys** बताता है। macOS पर, **Ctrl** की जगह **Cmd** का उपयोग करें। Canvas के shortcut hints सक्रिय tool के gestures दिखाते हैं।
+ये shortcuts तब काम करते हैं जब canvas पर focus हो; तब ये उस key को उस workbench shortcut से ले लेते हैं जो उसे साझा करता है, जैसे side पैनलों के लिए **T** और **G**, जैसा **Preferences → Keyboard shortcuts** बताता है। macOS पर, **Ctrl** की जगह **Cmd** का उपयोग करें। Canvas के shortcut hints सक्रिय tool के gestures दिखाते हैं।
 
 Tool keys, **Shift+T**, **[** और **]**, और **X** तथा **D** Layers पैनल या उसके Color pane में क्लिक करने के बाद भी काम करते हैं, ताकि आप canvas पर वापस क्लिक किए बिना कोई layer या color चुन सकें और tools बदल सकें। **Escape** और **C** को दबाए रखना या tap करना Layers पैनल से भी काम करते हैं, लेकिन **Enter** transform, text या filter को केवल तभी लागू करता है जब canvas पर focus हो। Text field में type करते समय इनमें से कोई key काम नहीं करती।
 
-Keyboard से raster layer बनाने के लिए, **Settings → Keyboard shortcuts → Canvas** के अंतर्गत **New raster layer** को एक shortcut assign करें। इसकी कोई default binding नहीं है, ताकि browser-reserved shortcuts अछूते रहें। Canvas focused होने पर, यह Layers पैनल जैसे ही insertion और undo व्यवहार के साथ एक खाली raster layer जोड़ता और चुनता है।
+Keyboard से raster layer बनाने के लिए, **Preferences → Keyboard shortcuts → Canvas** के अंतर्गत **New raster layer** को एक shortcut assign करें। इसकी कोई default binding नहीं है, ताकि browser-reserved shortcuts अछूते रहें। Canvas focused होने पर, यह Layers पैनल जैसे ही insertion और undo व्यवहार के साथ एक खाली raster layer जोड़ता और चुनता है।
 
 | Shortcut | Action |
 |---|---|

@@ -55,7 +55,7 @@ transformer के लिए इंस्टॉल के समय और encod
 
 ## इंस्टॉल करना
 
-सबसे आसान तरीका Model Manager के Starter Models में **Qwen Image** bundle है। यह
+सबसे आसान तरीका Models पेज के Starter Models में **Qwen Image** bundle है। यह
 standalone VAE और fp8 encoder, *Qwen Image
 2512* और *Qwen Image Edit 2511* दोनों के Diffusers और Q4_K_M / Q8_0 GGUF builds, हर एक के Lightning LoRAs, और *Qwen Image ControlNet Union* इंस्टॉल करता है।
 बाकी GGUF builds (Q2_K, Q6_K) और fp8 single files, *Qwen Image 2512 (fp8)* और *Qwen Image Edit
@@ -211,7 +211,7 @@ rsLoRA के साथ train किया गया adapter अलग strength 
 कुछ नहीं; InstantX इसके लिए CFG 4 पर 30 steps की सलाह देता है। InstantX ने इसे मूल Qwen Image पर train किया, और
 Qwen Image 2512 पर यह अपने card के `0.80` से `1.00` पर कमज़ोर मार्गदर्शन देता है: `1.0` पर pose skeleton आकृति को मुश्किल से हिलाता है
 और `1.5` से `2.0` पर उसका पालन होता है। Fun union सीधे Qwen Image 2512 के लिए train किया गया है। InvokeAI इंस्टॉल के समय फ़ाइल से दोनों में
-फ़र्क करता है; किसी पुराने वर्ज़न द्वारा Qwen Image main model के रूप में इंस्टॉल की गई InstantX union की कॉपी को Model Manager में
+फ़र्क करता है; किसी पुराने वर्ज़न द्वारा Qwen Image main model के रूप में इंस्टॉल की गई InstantX union की कॉपी को Models पेज पर
 **Re-identify** से ठीक किया जाता है। InstantX का अलग *Inpainting* ControlNet अभी सपोर्ट नहीं है और
 इंस्टॉल के समय अस्वीकार कर दिया जाता है।
 

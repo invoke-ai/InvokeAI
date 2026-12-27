@@ -30,7 +30,7 @@ tanto el [modo de VRAM baja](/configuration/optimization/low-vram-mode/) como
 
 ## Instalación
 
-Instala el paquete **Anima** desde Starter Models en el Model Manager. Contiene:
+Instala el paquete **Anima** desde Starter Models en la página Models. Contiene:
 
 - **Anima Base 1.0**: el modelo principal (checkpoint de un solo archivo, ~4.5 GB)
 - **Anima Qwen3 0.6B Text Encoder** (~1.2 GB)
@@ -183,7 +183,7 @@ de las imágenes de referencia a la generación. Se entrenó con imágenes de an
 el codificador de imágenes **SigLIP2** con el que lee la referencia (google/siglip2-base-patch16-512, ~1.5 GB). Si el
 adaptador procede de otro lugar, Invoke instala el codificador la primera vez que se usa una referencia; en
 el modo multiusuario solo lo hace la generación de un administrador, y a los demás se les pide que lo hagan instalar
-desde el Model Manager.
+desde la página Models.
 
 Para usarlo, selecciona un modelo Anima y añade una imagen de referencia en la sección **Guidance**; se selecciona para ella el primer
 IP-Adapter de Anima instalado. La fila de la referencia tiene un control principal, **Strength**, de 0 a 2
@@ -233,7 +233,7 @@ los ajustes **Weight**, **Begin Step Percent** y **End Step Percent**.
   cada una use un modelo distinto. La lista **Model** contiene los adaptadores de control (Sketch, Depth, Scribble,
   Lineart, Pose); el adaptador de Inpainting necesita una máscara de inpainting en lugar de una imagen de control, así que no se
   ofrece ahí. Un adaptador instalado antes de que Invoke registrara de qué tipo es aparece como una entrada desactivada
-  marcada como **Needs re-identify**. Su página en el Model Manager lo explica y ofrece **Re-identify model**;
+  marcada como **Needs re-identify**. Su página en **Models** lo explica y ofrece **Re-identify model**;
   tras confirmar, Invoke vuelve a analizar el archivo y el adaptador pasa a poder usarse (o se oculta, si es el
   adaptador de Inpainting). Volver a identificarlo restablece la variante personalizada y los ajustes predeterminados del modelo. Los usuarios que
   no pueden gestionar modelos ven la explicación y se les pide que contacten con un administrador.

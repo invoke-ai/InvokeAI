@@ -22,7 +22,7 @@ Die Variante wird bei der Installation erkannt. Ein neues FLUX.3-Modell startet 
 
 Beide Checkpoints werden unter der **FLUX Kommunity License v1.0** veröffentlicht: nicht kommerzielle Nutzung oder kommerzielle Nutzung
 für Unternehmen mit weniger als 5 Mio. US$ Jahresumsatz. Die Repositorys von Black Forest Labs sind zugangsbeschränkt: Akzeptieren Sie die Lizenz auf
-der HuggingFace-Seite des Modells und fügen Sie Ihr HuggingFace-Token unter **API Keys** im Model Manager hinzu. Die GGUF-Kopien
+der HuggingFace-Seite des Modells und fügen Sie Ihr HuggingFace-Token unter **API Keys** auf der Seite Models hinzu. Die GGUF-Kopien
 sind nicht zugangsbeschränkt, aber es gilt dieselbe Lizenz.
 
 Dies ist eine Zusammenfassung, keine Rechtsberatung. Lesen Sie die vollständige Lizenz auf der HuggingFace-Seite des Modells, bevor Sie ein Modell
@@ -76,7 +76,7 @@ mit aktivierten Schaltern mit bf16-Bildern verglichen, die mit demselben Encoder
 
 ## Installation
 
-Das Bundle **FLUX.3** im Model Manager installiert den GGUF-Q4_K_M-Transformer, den Qwen3-VL-4B-Encoder
+Das Bundle **FLUX.3** auf der Seite Models installiert den GGUF-Q4_K_M-Transformer, den Qwen3-VL-4B-Encoder
 und das FLUX.2-VAE. Keines davon ist zugangsbeschränkt.
 
 FLUX.3 benötigt drei Komponenten:
@@ -100,7 +100,7 @@ sie nicht ausgefüllt sind. Ein Diffusers-Modell verwendet seine enthaltenen Kom
 
 Die int8- und nvfp4-Builds beider Checkpoints von Comfy-Org sind Starter-Modelle. Black Forest Labs veröffentlicht außerdem von jedem einen fp8-Build
 (`fp8r`) und einen nvfp4-Build im Ordner `variants/` seiner Repositorys. Diese sind keine Starter-Modelle,
-weil die Dateien von Klein und Klein Base beide `model.safetensors` heißen. Installieren Sie einen über die URL im Model Manager
+weil die Dateien von Klein und Klein Base beide `model.safetensors` heißen. Installieren Sie einen über die URL auf der Seite Models
 und benennen Sie ihn dann um, damit sich die Modelle unterscheiden lassen. Die URLs sind auf die Revisionen festgelegt, gegen die InvokeAI geprüft wurde:
 Die Klein-Datei wurde vollständig geladen, die Klein-Base-Datei anhand ihres Headers mit ihr verglichen.
 
@@ -151,7 +151,7 @@ immer in Kacheln von 512 px kodiert. Das Kacheln hält den Speicherbedarf begren
 ## LoRAs
 
 FLUX.3-LoRAs werden wie alle anderen installiert und erscheinen unter **Concepts** im Panel Generate. Installieren Sie die
-`.safetensors`-Datei der LoRA, zum Beispiel indem Sie ihre Download-URL in den Model Manager einfügen, oder einen Diffusers-LoRA-Ordner
+`.safetensors`-Datei der LoRA, zum Beispiel indem Sie ihre Download-URL auf der Seite Models einfügen, oder einen Diffusers-LoRA-Ordner
 (`pytorch_lora_weights.safetensors`). Eine LoRA kann die Schichten des Transformers auf zwei Arten benennen:
 
 - mit den Modulnamen von diffusers: unter `transformer.`, wie die Trainer von diffusers und SimpleTuner die LoRA einer Pipeline speichern;
@@ -195,7 +195,7 @@ sind auf Klein Base trainiert. Wie gut eine LoRA bei der Schrittzahl von Klein s
   Sprung verrechnet. InvokeAI lädt eine solche LoRA ohne sie und weist im Log darauf hin. Verwenden Sie sie auf Klein Base mit CFG Scale `1.0` und
   4 bis 8 Schritten; die Ergebnisse weichen von denen des eigenen Samplers von PDD ab.
 - LoRAs, die mit einer früheren Version von InvokeAI installiert wurden, wurden als FLUX.1-LoRAs oder als unbekannte Modelle registriert. Wählen Sie eine
-  im Model Manager aus und verwenden Sie **Re-identify model**, um sie als FLUX.3-LoRA zu registrieren.
+  auf der Seite Models aus und verwenden Sie **Re-identify model**, um sie als FLUX.3-LoRA zu registrieren.
 
 ## Canvas
 
@@ -300,7 +300,7 @@ geladen wird.
 
 Die beiden Einzeldateien von ComfyUI dienen auch als Qwen3.5-9B-Encoder, daher listet die Encoder-Auswahl von MOSS-Image sie auf. MOSS-Image
 wurde mit dem Standard-Encoder trainiert, verwenden Sie dafür also die MOSS-Image-Encoder-Datei von Comfy-Org. Eine Upsampler-Datei, die als
-Qwen3.5 Encoder installiert ist, dient auch als Text LLM, sobald sie erneut identifiziert wurde (**Re-identify** im Model Manager).
+Qwen3.5 Encoder installiert ist, dient auch als Text LLM, sobald sie erneut identifiziert wurde (**Re-identify** auf der Seite Models).
 
 ## Prompt-Upsampler bei der Generierung
 

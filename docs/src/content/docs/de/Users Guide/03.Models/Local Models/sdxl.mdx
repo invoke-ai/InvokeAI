@@ -38,7 +38,7 @@ Minimum für SDXL bei 1024×1024. Für kleinere Karten siehe
 
 ## Installation
 
-Am einfachsten ist das Bundle **SDXL** in den Starter-Modellen des Model Managers. Es installiert:
+Am einfachsten ist das Bundle **SDXL** in den Starter-Modellen der Seite Models. Es installiert:
 
 - **Juggernaut XL v9** – ein auf Fotografie ausgerichtetes Hauptmodell
 - **sdxl-vae-fp16-fix** – ein SDXL-VAE, das mit fp16-Präzision funktioniert (siehe [VAE](#vae))
@@ -74,7 +74,7 @@ Für die Starter-Modelle wird kein HuggingFace-Token benötigt.
 ## Generierungseinstellungen
 
 Die Auswahl eines SDXL-Modells übernimmt diese Standardwerte, die Sie global oder pro Modell in den
-**Default Settings** des Model Managers überschreiben können:
+**Default Settings** der Seite Models überschreiben können:
 
 | Einstellung | SDXL-Standard |
 | --- | --- |
@@ -108,7 +108,7 @@ CLIP Skip und CFG Rescale werden für SDXL nicht angeboten.
 
 Turbo-Fine-Tunes benötigen weit weniger Schritte und eine viel niedrigere CFG als die Standardwerte. Für
 **Dreamshaper XL v2 Turbo** empfiehlt die Beschreibung des Starter-Modells **CFG Scale 2**, **4–8 Schritte**
-und den Scheduler **DPM++ SDE Karras**. Legen Sie diese im Model Manager als Default Settings des Modells fest, damit sie
+und den Scheduler **DPM++ SDE Karras**. Legen Sie diese auf der Seite Models als Default Settings des Modells fest, damit sie
 bei jeder Auswahl übernommen werden.
 
 ## VAE
@@ -116,7 +116,7 @@ bei jeder Auswahl übernommen werden.
 Das originale SDXL-VAE neigt bei fp16 zu numerischem Überlauf, was schwarze Bilder erzeugen kann. Es gibt
 zwei Abhilfen:
 
-- Wählen Sie **sdxl-vae-fp16-fix** im Feld **VAE** aus (oder legen Sie es im Model Manager als Standard-VAE des Modells
+- Wählen Sie **sdxl-vae-fp16-fix** im Feld **VAE** aus (oder legen Sie es auf der Seite Models als Standard-VAE des Modells
   fest). Es wird mit jedem SDXL-Starter-Modell installiert.
 - Oder setzen Sie **VAE Precision** auf **fp32**, auf Kosten von mehr Speicher und Zeit beim Dekodieren.
 

@@ -22,7 +22,7 @@ Generate पैनल header के ↺ मेनू में **Apply model def
 
 दोनों checkpoints, **FLUX Kommunity License v1.0** के तहत रिलीज़ किए गए हैं: गैर-व्यावसायिक उपयोग, या US$5M से कम सालाना राजस्व वाली
 कंपनियों के लिए व्यावसायिक उपयोग। Black Forest Labs की repositories gated हैं:
-model के HuggingFace पेज पर license स्वीकार करें और Model Manager में **API Keys** के नीचे अपना HuggingFace token जोड़ें। GGUF
+model के HuggingFace पेज पर license स्वीकार करें और Models पेज पर **API Keys** के नीचे अपना HuggingFace token जोड़ें। GGUF
 कॉपियाँ gated नहीं हैं, लेकिन वही license लागू होता है।
 
 यह एक सारांश है, कानूनी सलाह नहीं। किसी model का व्यावसायिक उपयोग करने से पहले model के HuggingFace पेज पर पूरा
@@ -76,7 +76,7 @@ PSNR मानों की तुलना उसी encoder से बनी b
 
 ## इंस्टॉल करना
 
-Model Manager में **FLUX.3** bundle, GGUF Q4_K_M transformer, Qwen3-VL 4B encoder
+Models पेज पर **FLUX.3** bundle, GGUF Q4_K_M transformer, Qwen3-VL 4B encoder
 और FLUX.2 VAE इंस्टॉल करता है। इनमें से कोई भी gated नहीं है।
 
 FLUX.3 को तीन components चाहिए:
@@ -100,7 +100,7 @@ FLUX.3 को तीन components चाहिए:
 
 दोनों checkpoints के Comfy-Org के int8 और nvfp4 builds, starter models हैं। Black Forest Labs भी हर एक का एक fp8 build
 (`fp8r`) और एक nvfp4 build प्रकाशित करता है, अपनी repositories के `variants/` फ़ोल्डर में। ये starter models नहीं हैं,
-क्योंकि Klein और Klein Base दोनों की फ़ाइलों का नाम `model.safetensors` है। Model Manager में URL से एक इंस्टॉल करें,
+क्योंकि Klein और Klein Base दोनों की फ़ाइलों का नाम `model.safetensors` है। Models पेज पर URL से एक इंस्टॉल करें,
 फिर उसका नाम बदलें ताकि models को अलग-अलग पहचाना जा सके। URLs उन revisions पर pin किए गए हैं जिनके साथ InvokeAI की जाँच की गई थी:
 Klein फ़ाइल पूरी लोड की गई थी, और Klein Base फ़ाइल की तुलना उसके header से की गई थी।
 
@@ -151,7 +151,7 @@ Apple Silicon पर, जहाँ encoder के attention को ऐसी mem
 ## LoRAs
 
 FLUX.3 LoRAs किसी भी दूसरे LoRA की तरह इंस्टॉल होते हैं और Generate पैनल में **Concepts** के नीचे दिखते हैं। LoRA की
-`.safetensors` फ़ाइल इंस्टॉल करें, उदाहरण के लिए उसका डाउनलोड URL, Model Manager में पेस्ट करके, या एक Diffusers LoRA फ़ोल्डर
+`.safetensors` फ़ाइल इंस्टॉल करें, उदाहरण के लिए उसका डाउनलोड URL, Models पेज पर पेस्ट करके, या एक Diffusers LoRA फ़ोल्डर
 (`pytorch_lora_weights.safetensors`)। कोई LoRA, transformer के layers को इन दो में से किसी भी तरीके से नाम दे सकता है:
 
 - diffusers के module नाम: `transformer.` के नीचे, जैसे diffusers और SimpleTuner के trainers किसी pipeline का LoRA सेव करते हैं;
@@ -194,7 +194,7 @@ Klein Base पर train किए गए हैं। Klein के step count �
 - PDD few-step LoRAs में प्रति-step output heads (`proj_out.weight` या `pdd.heads`) होते हैं, जिन्हें PDD का अपना sampler हर
   jump पर fuse करता है। InvokeAI ऐसा LoRA उनके बिना लोड करता है और log में यह बताता है। इसे Klein Base पर CFG Scale `1.0` और
   4 से 8 steps के साथ इस्तेमाल करें; नतीजे PDD के अपने sampler के नतीजों से अलग होते हैं।
-- InvokeAI के पुराने संस्करण से इंस्टॉल किए गए LoRAs, FLUX.1 LoRAs या unknown models के रूप में दर्ज हुए थे। Model Manager में
+- InvokeAI के पुराने संस्करण से इंस्टॉल किए गए LoRAs, FLUX.1 LoRAs या unknown models के रूप में दर्ज हुए थे। Models पेज पर
   ऐसे किसी को चुनें और उसे FLUX.3 LoRA के रूप में दर्ज करने के लिए **Re-identify model** का उपयोग करें।
 
 ## Canvas
@@ -300,7 +300,7 @@ upsampler का GGUF पहचाना नहीं जाता; [Model Forma
 
 ComfyUI की दोनों single files, Qwen3.5 9B encoder के रूप में भी काम करती हैं, इसलिए MOSS-Image का encoder picker उन्हें दिखाता है। MOSS-Image
 को stock encoder पर train किया गया था, इसलिए इसके लिए Comfy-Org की MOSS-Image encoder फ़ाइल इस्तेमाल करें। Qwen3.5 Encoder के रूप में
-इंस्टॉल की गई upsampler फ़ाइल, re-identify होने के बाद (Model Manager में **Re-identify**) Text LLM के रूप में भी काम करती है।
+इंस्टॉल की गई upsampler फ़ाइल, re-identify होने के बाद (Models पेज पर **Re-identify**) Text LLM के रूप में भी काम करती है।
 
 ## जनरेशन में prompt upsampler
 

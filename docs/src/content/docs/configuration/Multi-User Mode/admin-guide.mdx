@@ -17,9 +17,9 @@ There are two roles. Any number of accounts can be administrators.
 | | Administrator | User |
 | --- | --- | --- |
 | Generate with every installed model | Yes | Yes |
-| Open the Launchpad **Models** and **Nodes** pages to install and edit models and custom nodes | Yes | No: these pages are hidden from users |
-| Manage accounts (Launchpad **Users**) | Yes | No |
-| Server settings and maintenance (**Settings → Server**, database and gallery maintenance) | Yes | No |
+| Open the **Models** and **Nodes** pages to install and edit models and custom nodes | Yes | No: these pages are hidden from users |
+| Manage accounts (the **Users** page) | Yes | No |
+| Server settings and maintenance (**Preferences → Server**, database and gallery maintenance) | Yes | No |
 | Queue | Sees every item in full, cancels anyone's, pauses and resumes the queue | Sees their own items in full and other users' with details hidden; cancels only their own |
 | Boards | Opens and manages every user's boards | Their own, and boards others share with them |
 | Library workflows | Sees every user's workflows | Their own and public ones |
@@ -43,7 +43,7 @@ Multi-user mode is on by default. See [Upgrading from single-user mode](#upgradi
 
    Select **Create administrator account**, then sign in. If an administrator already exists, sign in with that account. If the installation has work from single-user mode, a **Your earlier work comes with you** notice above the button says that the account you create receives it. See [Earlier work from single-user mode](#earlier-work-from-single-user-mode).
 
-4. **Add the other users** from the Launchpad's **Users** page or with `invoke-useradd`. See [Manage users](#manage-users).
+4. **Add the other users** from the **Users** page or with `invoke-useradd`. See [Manage users](#manage-users).
 
 5. **Enable network access if needed.** After confirming administrator sign-in, configure [HTTPS](#https-and-internet-access) and enable the intended network route. With a reverse proxy on the same host, keep InvokeAI on loopback. For a direct LAN connection, bind to the server's LAN address and restart. If you change Docker's port mapping, reuse the data volume that contains the administrator account.
 
@@ -80,7 +80,7 @@ Earlier versions ran in single-user mode by default. Upgrading with no `multiuse
 
 ### If you have already upgraded
 
-On an installation that already has an administrator, the work made in single-user mode stays with the internal `system` account. This happens when the administrator was created before this release, with `invoke-useradd --admin`, or while a job of `system`'s was running: your projects, wildcards, private prompt templates and private fonts are missing, and boards appear under another user. Nothing was deleted. Sign in as an administrator and open **Launchpad → Users**. Above the account list, a banner says that earlier work is waiting. Select **Transfer to me**, check the list of what will move, and confirm. The work moves to the administrator who confirms, so sign in as the account that should own it. After an administrator signs in, a notification also points to the banner while there is work to transfer, once per account in each browser. Without the web interface, run `invoke-usermod --user <administrator's username or email> --transfer-single-user-work`, which moves the same work by the same rules and prints what moved.
+On an installation that already has an administrator, the work made in single-user mode stays with the internal `system` account. This happens when the administrator was created before this release, with `invoke-useradd --admin`, or while a job of `system`'s was running: your projects, wildcards, private prompt templates and private fonts are missing, and boards appear under another user. Nothing was deleted. Sign in as an administrator and open the **Users** page. Above the account list, a banner says that earlier work is waiting. Select **Transfer to me**, check the list of what will move, and confirm. The work moves to the administrator who confirms, so sign in as the account that should own it. After an administrator signs in, a notification also points to the banner while there is work to transfer, once per account in each browser. Without the web interface, run `invoke-usermod --user <administrator's username or email> --transfer-single-user-work`, which moves the same work by the same rules and prints what moved.
 
 Let running jobs finish first: while a job of `system`'s is running, **Transfer to me** moves nothing and says to try again when it finishes. A running job reads and saves as `system`, and would fail once its images moved.
 
@@ -127,7 +127,7 @@ Switching modes preserves ownership, except that the first administrator [receiv
 
 The first v7 start converts board sharing and projects in place, and logs a warning for anything it had to change beyond that:
 
-- **A project id held by more than one account.** Project ids are now unique across accounts. The oldest project keeps its id; each other one gets a new id, and the log names the account's id and the new project id. The project's document, boards, media, queue items and the account's open projects follow it. A browser tab still open on that project knows it by its old id, so its unsynced edits come back as a project-deleted conflict: export them first if you want them, then reopen the project from the Launchpad.
+- **A project id held by more than one account.** Project ids are now unique across accounts. The oldest project keeps its id; each other one gets a new id, and the log names the account's id and the new project id. The project's document, boards, media, queue items and the account's open projects follow it. A browser tab still open on that project knows it by its old id, so its unsynced edits come back as a project-deleted conflict: export them first if you want them, then reopen the project from Home.
 - **Boards in a project that no longer exists**, for example boards of an account deleted before the upgrade. They move out of the project, and the log says how many.
 
 Board visibility becomes general access: private boards become **Restricted**, shared boards **Everyone can view**, and public boards **Everyone can contribute**, so every user can add media to them and remove only what they added. Any per-person shares stored in the old `shared_boards` table become **Viewer** roles for those people, and the boards appear under their **Shared with me**. The interface cannot list or remove these per-person roles; changing the board's general access does not remove them either. Administrators find boards that other users have not opened to them under **Other users' boards** in the Gallery, and can manage them from their menus as before, except that only a board's owner can move it between the Library and their projects.
@@ -137,7 +137,7 @@ Board visibility becomes general access: private boards become **Restricted**, s
 <Tabs>
   <TabItem label="Web UI">
 
-Open the Launchpad's **Users** page, or choose **Manage users** in your account menu (your name at the bottom of the Launchpad's sidebar). From inside a project, choose **Manage › Users** in the app menu.
+Outside the editor, open **Users** in the sidebar, or choose **Manage users** in your account menu (your name at the bottom of the sidebar). From inside a project, choose **Manage › Users** in the app menu.
 
 | To | Do this |
 | --- | --- |
@@ -365,7 +365,7 @@ Turns between users apply only in multi-user mode. In single-user mode jobs run 
 
 As an administrator, the queue shows everyone's jobs in full, and each item's details name the user who queued it. You can cancel or clear anyone's jobs and pause or resume the queue. There is no filter by user.
 
-Under **Settings → Server**, administrators can also choose **Generation devices** and the **Queue history** limit (finished items kept at startup; blank keeps all, `0` keeps none). Both take effect after a restart.
+Under **Preferences → Server**, administrators can also choose **Generation devices** and the **Queue history** limit (finished items kept at startup; blank keeps all, `0` keeps none). Both take effect after a restart.
 
 ## Security
 
@@ -526,7 +526,7 @@ To restore a **manual backup**, stop InvokeAI and keep all writers stopped throu
 | Other computers cannot connect | Confirm administrator sign-in locally, then check the listener, port mapping or proxy for your intended network route. See [Set up multi-user mode](#set-up-multi-user-mode). After updating a Docker Compose setup, see [Run the Container](/configuration/docker/#run-the-container). |
 | "Database is locked" | InvokeAI already uses write-ahead logging and waits 5 seconds for a lock. Another program is holding the database: an open `sqlite3` shell, a backup or sync tool. Find it with `fuser databases/invokeai.db` on Linux. Keep the database on a local disk: write-ahead logging may not engage on network file systems. |
 | Database update fails at startup | Set `log_level: debug` in `invokeai.yaml` and start again to see the error. With SQLite, the database was backed up first and each migration rolls back when it fails; see [Upgrading](/start-here/upgrading/) to restore the backup. With MySQL or MariaDB there is no automatic backup, and a failed migration's changes are not rolled back: it runs again from the start at the next start. Restore your own backup if it keeps failing. |
-| Slow on a large library | An administrator can run **Compact database** under **Settings → Data & workspace**. It can take a long time and pauses database activity while it runs. |
+| Slow on a large library | An administrator can run **Compact database** under **Preferences → Data & workspace**. It can take a long time and pauses database activity while it runs. |
 
 ## Not supported
 

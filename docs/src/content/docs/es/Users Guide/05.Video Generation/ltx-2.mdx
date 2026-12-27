@@ -46,11 +46,11 @@ El **LTX-2.5 Distilled LoRA** convierte el transformer Dev en un modelo de ocho 
 
 ## Últimos fotogramas y fotogramas clave
 
-Un **Last Frame** funciona solo o con un primer fotograma, igual que en MiniMax H3. A diferencia de un primer fotograma, que sustituye directamente el comienzo del clip, un último fotograma se añade a la entrada del modelo como un *fotograma clave* adicional situado en el fotograma final del clip, y los fotogramas generados se orientan hacia él. Un último fotograma también se puede combinar con un **Initial Video** para orientar adónde llega una extensión.
+Un **Last frame** funciona solo o con un primer fotograma, igual que en MiniMax H3. A diferencia de un primer fotograma, que sustituye directamente el comienzo del clip, un último fotograma se añade a la entrada del modelo como un *fotograma clave* adicional situado en el fotograma final del clip, y los fotogramas generados se orientan hacia él. Un último fotograma también se puede combinar con un **Initial video** para orientar adónde llega una extensión.
 
 ## Clip de condicionamiento
 
-Con un modelo LTX-2 seleccionado, el panel ofrece una ranura **Conditioning Clip**. Suelta un clip y elige, en **Use from this clip**, qué mitad recibe el modelo; el modelo genera la otra mitad:
+Con un modelo LTX-2 seleccionado, el panel ofrece una ranura **Conditioning clip**. Suelta un clip y elige, en **Use from this clip**, qué mitad recibe el modelo; el modelo genera la otra mitad:
 
 * **Its soundtrack — generate the picture** (audio a video). El audio del clip se mantiene fijo y LTX-2 genera un video que encaje con él, hasta el movimiento de los labios. La salida lleva la **grabación original**, no una nueva síntesis de ella.
 * **Its picture — generate the soundtrack** (video a audio). Los fotogramas del clip se mantienen fijos y LTX-2 genera una banda sonora para ellos.
@@ -59,7 +59,7 @@ El clip decide la duración de la ejecución: en el rol de banda sonora, el cont
 
 De su funcionamiento se derivan algunas reglas:
 
-* En el rol de banda sonora, se pueden combinar un **First Frame** y un **Last Frame** con el clip: la imagen generada para el audio empieza o termina en tus imágenes. Así es como se anima a un personaje concreto hablando o cantando la banda sonora: pon su retrato como primer fotograma. La relación de aspecto sale entonces del primer fotograma, o del último cuando solo está definido ese.
+* En el rol de banda sonora, se pueden combinar un **First frame** y un **Last frame** con el clip: la imagen generada para el audio empieza o termina en tus imágenes. Así es como se anima a un personaje concreto hablando o cantando la banda sonora: pon su retrato como primer fotograma. La relación de aspecto sale entonces del primer fotograma, o del último cuando solo está definido ese.
 * El rol de imagen ya aporta todos los fotogramas, así que no se puede combinar con un primer o un último fotograma. Mientras haya alguno definido, ese rol no está disponible y un clip que sueltes llega con el rol de banda sonora; definir un fotograma mientras se usa un clip por su imagen elimina el clip, y los campos de fotograma lo avisan de antemano. Ninguno de los dos roles se combina con un video inicial.
 * Solo se pueden ejecutar las resoluciones de una sola pasada (512p, 704p, 768p); con 1024p o 1536p seleccionado, el botón Invoke indica que elijas otra. Una pasada de refinado [de dos etapas](#two-stage-presets) vuelve a añadir ruido a todo, lo que desharía el flujo fijado.
 * En el rol de imagen, la salida lleva **tu metraje original** a su propia resolución con la nueva banda sonora. El propio modelo ve el clip redimensionado al lienzo de generación, cuya relación de aspecto toma el panel del clip, así que la banda sonora se genera para todo el encuadre.
@@ -86,7 +86,7 @@ LTX-2.5 incluye un pequeño **cabezal de duración** que lee tu prompt, tal como
 
 * Con él activado, el cabezal elige la duración del clip, y **Frames pasa a ser Max frames**: el clip más largo que puede elegir. Ese número sigue determinando la memoria de la ejecución, así que sigue siendo editable, y su texto de ayuda muestra el rango en segundos. Súbelo para permitir planos más largos.
 * El cabezal elige entre un segundo (o el clip más corto que genera LTX-2) y Max frames, a la velocidad de fotogramas del clip (los FPS del panel, o los del origen en una extensión), y cae en la cuadrícula de fotogramas 8·n + 1. Si Max frames es demasiado corto para dejarle elección, el clip simplemente dura eso.
-* En una [extensión](#extending-with-ltx-2), el prompt describe la continuación, así que el cabezal elige la duración del material nuevo, a la velocidad de fotogramas del clip de origen, y los Context Frames se añaden delante. Max frames sigue contando todo el clip generado, contexto incluido.
+* En una [extensión](#extending-with-ltx-2), el prompt describe la continuación, así que el cabezal elige la duración del material nuevo, a la velocidad de fotogramas del clip de origen, y los Context frames se añaden delante. Max frames sigue contando todo el clip generado, contexto incluido.
 * Está desactivado en audio a video y video a audio, donde el clip de condicionamiento decide la duración.
 * La duración que se ejecutó es la que registra el video, así que recuperarla reproduce exactamente ese clip; por ese motivo, al recuperar se desactiva Auto duration.
 
@@ -94,15 +94,15 @@ El cabezal de duración es una instalación aparte y opcional de 3.6 MB (**LTX-2
 
 ## Extender con LTX-2
 
-LTX-2 continúa un clip a partir de sus **fotogramas y sonido finales**, no de una sola imagen fija. Los últimos *Context Frames* del origen recortado (**17** de forma predeterminada, unos 0.7 s a 24 fps) se mantienen fijos al comienzo del clip nuevo, imagen y audio juntos, para que el modelo vea el movimiento y el sonido que continúa. Después, ese mismo tramo se funde con un fundido cruzado para unir el clip nuevo con el origen, de modo que la unión mezcla dos copias del mismo momento en lugar de dos momentos distintos.
+LTX-2 continúa un clip a partir de sus **fotogramas y sonido finales**, no de una sola imagen fija. Los últimos *Context frames* del origen recortado (**17** de forma predeterminada, unos 0.7 s a 24 fps) se mantienen fijos al comienzo del clip nuevo, imagen y audio juntos, para que el modelo vea el movimiento y el sonido que continúa. Después, ese mismo tramo se funde con un fundido cruzado para unir el clip nuevo con el origen, de modo que la unión mezcla dos copias del mismo momento en lugar de dos momentos distintos.
 
-El contexto sale del presupuesto de fotogramas: la extensión añade **Frames − Context Frames** fotogramas nuevos, y el texto de ayuda de Context Frames muestra ese número. Con [Auto duration](#auto-duration), eso es lo máximo que puede añadir; el cabezal puede elegir menos. Compromisos al elegirlo:
+El contexto sale del presupuesto de fotogramas: la extensión añade **Frames − Context frames** fotogramas nuevos, y el texto de ayuda de Context frames muestra ese número. Con [Auto duration](#auto-duration), eso es lo máximo que puede añadir; el cabezal puede elegir menos. Compromisos al elegirlo:
 
 * **Un contexto más largo arrastra más del origen.** 17 fotogramas bastan para el movimiento y el *tono* de un sonido, pero solo para aproximadamente una sílaba: al extender una canción con 17, la continuación tiende a aplanarse en una nota sostenida. Subir el contexto a 33–49 recupera el ritmo y la cadencia.
 * **Sube Frames junto con él.** Con 121 fotogramas, un contexto de 17 añade 104 fotogramas nuevos; un contexto de 49 solo añade 72.
-* **El límite depende del origen.** La unión debe caber en memoria con el solapamiento a la resolución propia del origen, así que los orígenes grandes limitan más los Context Frames. El máximo del control ya lo tiene en cuenta.
+* **El límite depende del origen.** La unión debe caber en memoria con el solapamiento a la resolución propia del origen, así que los orígenes grandes limitan más los Context frames. El máximo del control ya lo tiene en cuenta.
 
-Context Frames avanza por la misma cuadrícula 8·n + 1 que Frames (9, 17, 25, 33 …).
+Context frames avanza por la misma cuadrícula 8·n + 1 que Frames (9, 17, 25, 33 …).
 
 ## Audio a video y video a audio
 
@@ -135,7 +135,7 @@ Disponibles por separado en la lista de modelos iniciales:
 
 En la tarjeta, una versión Q4_K_M ocupa ~12.5 GiB frente a ~18 GiB de int8, y Q8_0 ~19.2 GiB. En una RTX 4090 a 1248×704×121 fotogramas (Distilled, 8 pasos), Q4_K_M se mantuvo completamente residente y se ejecutó a 6.1 s/paso frente a 5.8–6.0 s/paso de int8, que se ejecutó residente al 94 %; Q8_0 se ejecutó a 5.45 s/paso. Con tamaños pequeños la diferencia aumenta, porque desempaquetar los pesos de 4 a 6 bits cuesta lo mismo en cada paso por corto que sea el clip: a 896×512×49 fotogramas, Q4_K_M se ejecutó a 1.87 s/paso, int8 a 1.64 y Q8_0 a 1.28. Con la misma semilla, Q8_0 genera un video casi igual que int8; Q4_K_M puede encuadrar la escena de otra forma.
 
-Hay dos tipos de GGUF que se rechazan al instalarlos: las versiones LTX-2.3 (`unsloth/LTX-2.3-GGUF`, `QuantStack/LTX-2.3-GGUF`), como ocurre con todos los archivos LTX-2.3, y las versiones `Q8_CR` de ComfyUI-GGUF; usa en su lugar una versión Q8_0 o el archivo único int8. Un GGUF instalado con una versión anterior de Invoke se registró como modelo desconocido: selecciónalo en el Model Manager y usa **Re-identify model**. Instalar un GGUF lee el archivo completo en la RAM una vez, así que durante un momento necesita aproximadamente su propio tamaño en RAM libre.
+Hay dos tipos de GGUF que se rechazan al instalarlos: las versiones LTX-2.3 (`unsloth/LTX-2.3-GGUF`, `QuantStack/LTX-2.3-GGUF`), como ocurre con todos los archivos LTX-2.3, y las versiones `Q8_CR` de ComfyUI-GGUF; usa en su lugar una versión Q8_0 o el archivo único int8. Un GGUF instalado con una versión anterior de Invoke se registró como modelo desconocido: selecciónalo en la página Models y usa **Re-identify model**. Instalar un GGUF lee el archivo completo en la RAM una vez, así que durante un momento necesita aproximadamente su propio tamaño en RAM libre.
 
 **Codificadores de texto GGUF.** Las conversiones GGUF del codificador Gemma-4 de LTX-2.5 que incluyen su tokenizador y su configuración van en la ranura **Gemma-4 encoder** igual que la carpeta int8: `Rootport/Nz-Gemma4-12B-LTX25` (el archivo de su carpeta `TextEncoder`; su versión Q4_K_M está en la lista de modelos iniciales) y `elix3r/gemma4-12b-with-proj-ltx-2.5-GGUF` (con acceso restringido por licencia: acepta los términos del repositorio en Hugging Face e instala con un token). Solo se lee la torre Gemma; la proyección de texto que también llevan estos archivos sale de la carpeta de componentes. En la tarjeta, la torre ocupa ~7.6 GiB como Q4_K_M y ~9.2 GiB como Q5_K_M, frente a ~12 GiB de int8 y ~22 GiB de bf16, y cada una codifica un prompt en aproximadamente un segundo en una RTX 4090. Medidas frente al codificador bf16 con ocho prompts, las salidas del conector se desvían un 4.1 % (video) y un 1.6 % (audio) con el Q5_K_M de elix3r, cerca del 2.0 % y el 0.6 % de int8, y un 5.6 % y un 3.4 % con el Q4_K_M de Rootport. Con la misma semilla, todos generan la misma escena; Q4_K_M la encuadra de forma un poco distinta. El GGUF estándar de Gemma-4-12B de Google se rechaza al instalarlo: LTX-2 necesita los pesos ajustados por Lightricks.
 

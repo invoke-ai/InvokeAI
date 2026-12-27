@@ -18,7 +18,7 @@ All appear in InvokeAI under the **SD 3.x** base.
 
 ## License
 
-SD 3.5 Medium and Large are released under the **Stability AI Community License**: free for individuals and organizations with less than $1M in annual revenue, above which an Enterprise license is needed. The downloads are gated: accept the license on the model's HuggingFace page and add your HuggingFace token under **API Keys** in the Model Manager. The same license applies to the community GGUF builds. Those downloads are not gated, but the only SD3 VAE download is, so a GGUF setup still needs the license accepted unless you already have an SD3.5 Diffusers model installed (see [GGUF transformers](#gguf-transformers)).
+SD 3.5 Medium and Large are released under the **Stability AI Community License**: free for individuals and organizations with less than $1M in annual revenue, above which an Enterprise license is needed. The downloads are gated: accept the license on the model's HuggingFace page and add your HuggingFace token under **API Keys** on the Models page. The same license applies to the community GGUF builds. Those downloads are not gated, but the only SD3 VAE download is, so a GGUF setup still needs the license accepted unless you already have an SD3.5 Diffusers model installed (see [GGUF transformers](#gguf-transformers)).
 
 This is a summary, not legal advice. Read the full license on the model's HuggingFace page before using a model commercially.
 
@@ -32,7 +32,7 @@ guidance, and the [Low VRAM guide](/configuration/optimization/low-vram-mode/) i
 
 ## Installing
 
-Both Diffusers models are **starter models** in the Model Manager. Search for **SD3.5 Medium** or
+Both Diffusers models are **starter models** on the Models page. Search for **SD3.5 Medium** or
 **SD3.5 Large**. This family has no starter bundle.
 
 | Starter model | Source                                   | Size   |
@@ -46,8 +46,8 @@ the transformer only. You can also install [native safetensors checkpoints](#nat
 
 :::note[Gated downloads]
 If the download fails with a permission error, open the model's HuggingFace page, accept its license
-terms, and add your HuggingFace token in the Model Manager's API Keys section. See
-[Model Manager](/users-guide/models/introduction/#external-models) for details.
+terms, and add your HuggingFace token in the Models page's API Keys section. See
+[Models page](/users-guide/models/introduction/#external-models) for details.
 :::
 
 ### Optional component overrides
@@ -70,7 +70,7 @@ model, SD 3 then still tokenizes with the main model's tokenizers.
 
 ### Native safetensors checkpoints
 
-Install the original MMDiT `.safetensors` file by URL or local path in the Model Manager. This includes Stability AI's
+Install the original MMDiT `.safetensors` file by URL or local path on the Models page. This includes Stability AI's
 SD3.5 Medium, Large and Large Turbo, and SD3 Medium. The transformer can be stored in FP16, BF16 or FP32.
 InvokeAI reads the transformer weights and skips any bundled VAE or text encoders. Install and select the
 [four separate components](#separate-components-for-single-files) to generate.
@@ -78,7 +78,7 @@ InvokeAI reads the transformer weights and skips any bundled VAE or text encoder
 ### GGUF transformers
 
 Quantized GGUF builds of SD3.5 Medium, Large and Large Turbo install like any other model file: paste
-their URL or path into the Model Manager. Two kinds load:
+their URL or path into the Models page. Two kinds load:
 
 - **city96's builds** (`city96/stable-diffusion-3.5-medium-gguf`, `city96/stable-diffusion-3.5-large-gguf`
   and `city96/stable-diffusion-3.5-large-turbo-gguf`), which hold the transformer alone.
@@ -88,7 +88,7 @@ their URL or path into the Model Manager. Two kinds load:
 ### Separate components for single files
 
 For either a native safetensors or a GGUF transformer, install T5, CLIP-L, CLIP-G and the VAE separately.
-Select all four in the **Components** section to enable Generate. Paste these sources into the Model Manager:
+Select all four in the **Components** section to enable Generate. Paste these sources into the Models page:
 
 | Component  | Source                                                                                                                                                         | Gated |
 | ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- |
@@ -164,7 +164,7 @@ blocks beyond the model's depth, or name only SD 3 modules without one complete 
 - **Medium and Large.** A LoRA is trained for one size: SD 3 Medium and SD 3.5 Medium share one, SD 3.5 Large (and
   Large Turbo) the other. Invoke records the size of LoRAs and of SD 3 models when you install them, and the concept
   picker only offers LoRAs that fit the selected model. SD 3 models installed with an earlier version carry no size;
-  the picker then offers every SD 3 LoRA. To add it, select the model in the Model Manager and use **Re-identify**
+  the picker then offers every SD 3 LoRA. To add it, select the model on the Models page and use **Re-identify**
   (which also resets the model's default settings). A LoRA that does not fit is refused when the generation starts,
   before the transformer is moved to the GPU. Text-encoder work, including CLIP LoRAs, can already have run by then.
 - **SD 3.5 Medium LoRAs on SD 3 Medium.** SD 3.5 Medium adds a second attention to its first 13 blocks. A LoRA that
@@ -173,8 +173,8 @@ blocks beyond the model's depth, or name only SD 3 modules without one complete 
   weights cannot be merged into, the LoRA is applied alongside the weights instead; it then stays in VRAM for the whole
   generation, and InvokeAI reserves room for it.
 
-Earlier versions identified some SD 3 LoRAs as Qwen-Image LoRAs and others not at all. Select such a LoRA in the Model
-Manager and use **Re-identify** to fix it. If the file is one Invoke now refuses (for example a LoRA with layers that
+Earlier versions identified some SD 3 LoRAs as Qwen-Image LoRAs and others not at all. Select such a LoRA on the Models
+page and use **Re-identify** to fix it. If the file is one Invoke now refuses (for example a LoRA with layers that
 match no SD 3 module, or an incomplete layer), Re-identify reports the reason and the model stays as it was; remove it
 or install a corrected file.
 

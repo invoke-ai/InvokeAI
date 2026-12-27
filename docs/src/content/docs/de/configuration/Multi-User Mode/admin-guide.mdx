@@ -17,9 +17,9 @@ Es gibt zwei Rollen. Beliebig viele Konten können Administratoren sein.
 | | Administrator | Benutzer |
 | --- | --- | --- |
 | Mit jedem installierten Modell generieren | Ja | Ja |
-| Die Launchpad-Seiten **Models** und **Nodes** öffnen, um Modelle und Custom Nodes zu installieren und zu bearbeiten | Ja | Nein: Diese Seiten sind für Benutzer ausgeblendet |
-| Konten verwalten (Launchpad **Users**) | Ja | Nein |
-| Servereinstellungen und Wartung (**Settings → Server**, Datenbank- und Galeriewartung) | Ja | Nein |
+| Die Seiten **Models** und **Nodes** öffnen, um Modelle und Custom Nodes zu installieren und zu bearbeiten | Ja | Nein: Diese Seiten sind für Benutzer ausgeblendet |
+| Konten verwalten (Seite **Users**) | Ja | Nein |
+| Servereinstellungen und Wartung (**Preferences → Server**, Datenbank- und Galeriewartung) | Ja | Nein |
 | Warteschlange | Sieht jeden Eintrag vollständig, bricht die Einträge aller ab, pausiert die Warteschlange und setzt sie fort | Sieht die eigenen Einträge vollständig und die anderer Benutzer mit ausgeblendeten Details; bricht nur die eigenen ab |
 | Boards | Öffnet und verwaltet die Boards jedes Benutzers | Die eigenen und Boards, die andere mit ihm teilen |
 | Bibliotheks-Workflows | Sieht die Workflows jedes Benutzers | Die eigenen und öffentliche |
@@ -43,7 +43,7 @@ Der Mehrbenutzermodus ist standardmäßig eingeschaltet. Siehe [Upgrade aus dem 
 
    Wählen Sie **Create administrator account** und melden Sie sich dann an. Existiert bereits ein Administrator, melden Sie sich mit diesem Konto an. Enthält die Installation Arbeit aus dem Einzelbenutzermodus, meldet ein Hinweis **Your earlier work comes with you** über der Schaltfläche, dass das Konto, das Sie anlegen, sie erhält. Siehe [Frühere Arbeit aus dem Einzelbenutzermodus](#earlier-work-from-single-user-mode).
 
-4. **Fügen Sie die anderen Benutzer hinzu** über die Seite **Users** des Launchpads oder mit `invoke-useradd`. Siehe [Benutzer verwalten](#manage-users).
+4. **Fügen Sie die anderen Benutzer hinzu** über die Seite **Users** oder mit `invoke-useradd`. Siehe [Benutzer verwalten](#manage-users).
 
 5. **Aktivieren Sie bei Bedarf den Netzwerkzugriff.** Nachdem Sie die Administratoranmeldung bestätigt haben, konfigurieren Sie [HTTPS](#https-and-internet-access) und aktivieren Sie den vorgesehenen Netzwerkweg. Mit einem Reverse Proxy auf demselben Host belassen Sie InvokeAI auf Loopback. Für eine direkte LAN-Verbindung binden Sie an die LAN-Adresse des Servers und starten neu. Wenn Sie das Port-Mapping von Docker ändern, verwenden Sie das Datenvolume wieder, das das Administratorkonto enthält.
 
@@ -80,7 +80,7 @@ Frühere Versionen liefen standardmäßig im Einzelbenutzermodus. Ein Upgrade oh
 
 ### Wenn Sie bereits ein Upgrade durchgeführt haben
 
-Auf einer Installation, die bereits einen Administrator hat, bleibt die im Einzelbenutzermodus erstellte Arbeit beim internen Konto `system`. Das geschieht, wenn der Administrator vor dieser Version, mit `invoke-useradd --admin` oder während eines laufenden Jobs von `system` angelegt wurde: Ihre Projekte, Wildcards, privaten Prompt-Vorlagen und privaten Schriftarten fehlen, und Boards erscheinen unter einem anderen Benutzer. Nichts wurde gelöscht. Melden Sie sich als Administrator an und öffnen Sie **Launchpad → Users**. Über der Kontenliste meldet ein Banner, dass frühere Arbeit wartet. Wählen Sie **Transfer to me**, prüfen Sie die Liste dessen, was verschoben wird, und bestätigen Sie. Die Arbeit geht an den Administrator über, der bestätigt, melden Sie sich daher mit dem Konto an, dem sie gehören soll. Nachdem sich ein Administrator angemeldet hat, weist zusätzlich eine Benachrichtigung auf das Banner hin, solange Arbeit zu übertragen ist, einmal pro Konto in jedem Browser. Ohne die Weboberfläche führen Sie `invoke-usermod --user <administrator's username or email> --transfer-single-user-work` aus; der Befehl verschiebt dieselbe Arbeit nach denselben Regeln und gibt aus, was verschoben wurde.
+Auf einer Installation, die bereits einen Administrator hat, bleibt die im Einzelbenutzermodus erstellte Arbeit beim internen Konto `system`. Das geschieht, wenn der Administrator vor dieser Version, mit `invoke-useradd --admin` oder während eines laufenden Jobs von `system` angelegt wurde: Ihre Projekte, Wildcards, privaten Prompt-Vorlagen und privaten Schriftarten fehlen, und Boards erscheinen unter einem anderen Benutzer. Nichts wurde gelöscht. Melden Sie sich als Administrator an und öffnen Sie die Seite **Users**. Über der Kontenliste meldet ein Banner, dass frühere Arbeit wartet. Wählen Sie **Transfer to me**, prüfen Sie die Liste dessen, was verschoben wird, und bestätigen Sie. Die Arbeit geht an den Administrator über, der bestätigt, melden Sie sich daher mit dem Konto an, dem sie gehören soll. Nachdem sich ein Administrator angemeldet hat, weist zusätzlich eine Benachrichtigung auf das Banner hin, solange Arbeit zu übertragen ist, einmal pro Konto in jedem Browser. Ohne die Weboberfläche führen Sie `invoke-usermod --user <administrator's username or email> --transfer-single-user-work` aus; der Befehl verschiebt dieselbe Arbeit nach denselben Regeln und gibt aus, was verschoben wurde.
 
 Lassen Sie laufende Jobs zuerst fertig werden: Während ein Job von `system` läuft, verschiebt **Transfer to me** nichts und meldet, dass Sie es erneut versuchen sollen, wenn er fertig ist. Ein laufender Job liest und speichert als `system` und würde fehlschlagen, sobald seine Bilder verschoben wären.
 
@@ -127,7 +127,7 @@ Ein Wechsel des Modus erhält die Besitzverhältnisse, außer dass der erste Adm
 
 Der erste Start von v7 konvertiert Board-Freigaben und Projekte direkt und protokolliert eine Warnung für alles, was darüber hinaus geändert werden musste:
 
-- **Eine Projekt-ID, die mehr als einem Konto gehört.** Projekt-IDs sind jetzt über alle Konten hinweg eindeutig. Das älteste Projekt behält seine ID; jedes andere erhält eine neue ID, und das Protokoll nennt die ID des Kontos und die neue Projekt-ID. Das Dokument, die Boards, Medien und Warteschlangeneinträge des Projekts sowie die geöffneten Projekte des Kontos folgen ihm. Ein Browser-Tab, in dem dieses Projekt noch geöffnet ist, kennt es unter seiner alten ID, daher kommen seine nicht synchronisierten Bearbeitungen als Konflikt wegen eines gelöschten Projekts zurück: Exportieren Sie sie zuerst, wenn Sie sie behalten möchten, und öffnen Sie das Projekt dann erneut über das Launchpad.
+- **Eine Projekt-ID, die mehr als einem Konto gehört.** Projekt-IDs sind jetzt über alle Konten hinweg eindeutig. Das älteste Projekt behält seine ID; jedes andere erhält eine neue ID, und das Protokoll nennt die ID des Kontos und die neue Projekt-ID. Das Dokument, die Boards, Medien und Warteschlangeneinträge des Projekts sowie die geöffneten Projekte des Kontos folgen ihm. Ein Browser-Tab, in dem dieses Projekt noch geöffnet ist, kennt es unter seiner alten ID, daher kommen seine nicht synchronisierten Bearbeitungen als Konflikt wegen eines gelöschten Projekts zurück: Exportieren Sie sie zuerst, wenn Sie sie behalten möchten, und öffnen Sie das Projekt dann erneut über Home.
 - **Boards in einem Projekt, das nicht mehr existiert**, zum Beispiel Boards eines vor dem Upgrade gelöschten Kontos. Sie werden aus dem Projekt verschoben, und das Protokoll gibt an, wie viele.
 
 Die Sichtbarkeit von Boards wird zum allgemeinen Zugriff: Private Boards werden zu **Restricted**, geteilte Boards zu **Everyone can view** und öffentliche Boards zu **Everyone can contribute**, sodass jeder Benutzer Medien hinzufügen und nur das entfernen kann, was er selbst hinzugefügt hat. Alle personenbezogenen Freigaben aus der alten Tabelle `shared_boards` werden zu **Viewer**-Rollen für diese Personen, und die Boards erscheinen unter deren **Shared with me**. Die Oberfläche kann diese personenbezogenen Rollen weder auflisten noch entfernen; auch eine Änderung des allgemeinen Zugriffs des Boards entfernt sie nicht. Administratoren finden Boards, die andere Benutzer nicht für sie freigegeben haben, in der Galerie unter **Other users' boards** und können sie wie bisher über deren Menüs verwalten, mit der Ausnahme, dass nur der Besitzer eines Boards es zwischen der Library und seinen Projekten verschieben kann.
@@ -137,7 +137,7 @@ Die Sichtbarkeit von Boards wird zum allgemeinen Zugriff: Private Boards werden 
 <Tabs>
   <TabItem label="Weboberfläche">
 
-Öffnen Sie die Seite **Users** des Launchpads oder wählen Sie **Manage users** in Ihrem Kontomenü (Ihr Name unten in der Seitenleiste des Launchpads). Wählen Sie innerhalb eines Projekts **Manage › Users** im App-Menü.
+Öffnen Sie außerhalb des Editors **Users** in der Seitenleiste oder wählen Sie **Manage users** in Ihrem Kontomenü (Ihr Name unten in der Seitenleiste). Wählen Sie innerhalb eines Projekts **Manage › Users** im App-Menü.
 
 | Ziel | Vorgehen |
 | --- | --- |
@@ -365,7 +365,7 @@ Das Abwechseln zwischen Benutzern gilt nur im Mehrbenutzermodus. Im Einzelbenutz
 
 Als Administrator zeigt Ihnen die Warteschlange die Jobs aller vollständig an, und die Details jedes Eintrags nennen den Benutzer, der ihn eingereiht hat. Sie können die Jobs aller abbrechen oder entfernen und die Warteschlange pausieren oder fortsetzen. Es gibt keinen Filter nach Benutzer.
 
-Unter **Settings → Server** können Administratoren außerdem **Generation devices** und das Limit für **Queue history** wählen (beim Start behaltene abgeschlossene Einträge; leer behält alle, `0` keine). Beides wird nach einem Neustart wirksam.
+Unter **Preferences → Server** können Administratoren außerdem **Generation devices** und das Limit für **Queue history** wählen (beim Start behaltene abgeschlossene Einträge; leer behält alle, `0` keine). Beides wird nach einem Neustart wirksam.
 
 ## Sicherheit
 
@@ -526,7 +526,7 @@ Um eine **manuelle Sicherung** wiederherzustellen, beenden Sie InvokeAI und lass
 | Andere Computer können keine Verbindung herstellen | Bestätigen Sie die Administratoranmeldung lokal und prüfen Sie dann den Listener, das Port-Mapping oder den Proxy für Ihren vorgesehenen Netzwerkweg. Siehe [Den Mehrbenutzermodus einrichten](#set-up-multi-user-mode). Nach dem Aktualisieren einer Docker-Compose-Einrichtung siehe [Den Container ausführen](/configuration/docker/#run-the-container). |
 | „Database is locked“ | InvokeAI verwendet bereits Write-Ahead-Logging und wartet 5 Sekunden auf eine Sperre. Ein anderes Programm hält die Datenbank: eine offene `sqlite3`-Shell, ein Sicherungs- oder Synchronisierungswerkzeug. Finden Sie es unter Linux mit `fuser databases/invokeai.db`. Halten Sie die Datenbank auf einem lokalen Datenträger: Write-Ahead-Logging greift auf Netzwerkdateisystemen möglicherweise nicht. |
 | Datenbank-Update schlägt beim Start fehl | Setzen Sie `log_level: debug` in `invokeai.yaml` und starten Sie erneut, um den Fehler zu sehen. Bei SQLite wurde die Datenbank zuvor gesichert, und jede Migration wird bei einem Fehler zurückgerollt; siehe [Upgrade](/start-here/upgrading/), um die Sicherung wiederherzustellen. Bei MySQL oder MariaDB gibt es keine automatische Sicherung, und die Änderungen einer fehlgeschlagenen Migration werden nicht zurückgerollt: Sie läuft beim nächsten Start erneut von vorn. Stellen Sie Ihre eigene Sicherung wieder her, wenn sie weiterhin fehlschlägt. |
-| Langsam bei einer großen Bibliothek | Ein Administrator kann **Compact database** unter **Settings → Data & workspace** ausführen. Das kann lange dauern und pausiert die Datenbankaktivität während der Ausführung. |
+| Langsam bei einer großen Bibliothek | Ein Administrator kann **Compact database** unter **Preferences → Data & workspace** ausführen. Das kann lange dauern und pausiert die Datenbankaktivität während der Ausführung. |
 
 ## Nicht unterstützt
 

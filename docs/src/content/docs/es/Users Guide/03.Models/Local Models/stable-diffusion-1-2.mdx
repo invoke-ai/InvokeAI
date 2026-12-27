@@ -39,7 +39,7 @@ mínimo a 512×512. En tarjetas más pequeñas, consulta [el modo Low-VRAM](/con
 
 ## Instalación
 
-La forma más sencilla es el paquete **SD 1.5** de los modelos iniciales del Model Manager. Este
+La forma más sencilla es el paquete **SD 1.5** de los modelos iniciales de la página Models. Este
 instala:
 
 - **Dreamshaper 8**: un modelo principal popular y versátil
@@ -71,13 +71,13 @@ Se admiten ambos formatos:
 
 No hace falta un token de HuggingFace para los modelos iniciales.
 
-Si un modelo se identificó incorrectamente, ábrelo en el Model Manager y corrige su **Variant** o
+Si un modelo se identificó incorrectamente, ábrelo en la página Models y corrige su **Variant** o
 **Prediction Type**.
 
 ## Ajustes de generación
 
 Al seleccionar un modelo SD 1.5 se aplican estos valores predeterminados, que puedes sustituir globalmente o por modelo en
-**Default Settings** del Model Manager:
+**Default Settings** de la página Models:
 
 | Ajuste | Valor predeterminado de SD 1.5 |
 | --- | --- |
@@ -102,8 +102,8 @@ La sección **Advanced** del panel Generate añade estos controles específicos 
   alrededor de `0.7`. Déjalo en 0 para los modelos normales.
 - **Seamless Tiling**: genera imágenes que se repiten en mosaico sin costuras visibles, en el eje X, el eje Y o ambos.
 - **VAE** y **VAE Precision**: sustituyen el VAE incluido en el modelo y permiten elegir fp32 o fp16 para
-  codificar y decodificar. VAE Precision es fp32 a menos que los ajustes predeterminados del modelo en el Model
-  Manager indiquen fp16.
+  codificar y decodificar. VAE Precision es fp32 a menos que los ajustes predeterminados del modelo en la página
+  Models indiquen fp16.
 - **HiDiffusion**: mejora la estructura a resoluciones más altas. Consulta
   [HiDiffusion](/users-guide/image-generation/advanced-topics/hidiffusion/).
 
@@ -172,10 +172,10 @@ desde una carpeta Diffusers o un checkpoint de un solo archivo. No hay modelos i
 
 - **Valores predeterminados**: al seleccionar un modelo SD 2.x se aplican 768×768, 30 pasos, CFG 7 y Euler Ancestral. Eso
   se adapta a los checkpoints v-prediction de 768px. Para los checkpoints `-base` de 512px, cambia el tamaño a
-  512×512, o configúralo como valor predeterminado del modelo en el Model Manager.
+  512×512, o configúralo como valor predeterminado del modelo en la página Models.
 - **Tipo de predicción**: los checkpoints SD 2.x pueden ser epsilon o v-prediction. InvokeAI lo detecta al
   instalar a partir del checkpoint o de la configuración de su scheduler. Si la salida de un modelo parece incorrecta, comprueba su
-  **Prediction Type** en el Model Manager.
+  **Prediction Type** en la página Models.
 - **CLIP Skip** llega hasta 24, y **CFG Rescale**, **Seamless Tiling**, el prompt negativo y los
   prompts regionales funcionan como en SD 1.5.
 - **No disponible para SD 2.x en el Canvas**: capas de control, imágenes de referencia (IP-Adapter),

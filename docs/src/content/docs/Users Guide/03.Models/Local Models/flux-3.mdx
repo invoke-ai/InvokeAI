@@ -22,7 +22,7 @@ Generate panel header's ↺ menu to take over the new defaults.
 
 Both checkpoints are released under the **FLUX Kommunity License v1.0**: non-commercial use, or commercial use
 for companies below US$5M in annual revenue. The Black Forest Labs repositories are gated: accept the license on
-the model's HuggingFace page and add your HuggingFace token under **API Keys** in the Model Manager. The GGUF
+the model's HuggingFace page and add your HuggingFace token under **API Keys** on the Models page. The GGUF
 copies are not gated, but the same license applies.
 
 This is a summary, not legal advice. Read the full license on the model's HuggingFace page before using a model
@@ -76,7 +76,7 @@ values with the switches on compare against bf16 images made with that same enco
 
 ## Installing
 
-The **FLUX.3** bundle in the Model Manager installs the GGUF Q4_K_M transformer, the Qwen3-VL 4B encoder
+The **FLUX.3** bundle on the Models page installs the GGUF Q4_K_M transformer, the Qwen3-VL 4B encoder
 and the FLUX.2 VAE. None of these are gated.
 
 FLUX.3 needs three components:
@@ -100,7 +100,7 @@ they are not filled in. A Diffusers model uses its bundled components unless you
 
 Comfy-Org's int8 and nvfp4 builds of both checkpoints are starter models. Black Forest Labs publishes an fp8 build
 (`fp8r`) and an nvfp4 build of each as well, in the `variants/` folder of its repositories. They are not starter models,
-because Klein's and Klein Base's files are both called `model.safetensors`. Install one by URL in the Model Manager,
+because Klein's and Klein Base's files are both called `model.safetensors`. Install one by URL on the Models page,
 then rename it so the models can be told apart. The URLs are pinned to the revisions InvokeAI was checked against:
 the Klein file was loaded in full, the Klein Base file compared with it by its header.
 
@@ -151,7 +151,7 @@ are always encoded in 512 px tiles. Tiling keeps memory bounded but changes the 
 ## LoRAs
 
 FLUX.3 LoRAs install like any other and appear under **Concepts** in the Generate panel. Install the LoRA's
-`.safetensors` file, for example by pasting its download URL into the Model Manager, or a
+`.safetensors` file, for example by pasting its download URL into the Models page, or a
 [Diffusers LoRA folder](/users-guide/models/model-format-support/#loras-and-adapters). A LoRA may name the
 transformer's layers in either of two ways:
 
@@ -196,7 +196,7 @@ are trained on Klein Base. How well one holds up at Klein's step count depends o
   jump. InvokeAI loads such a LoRA without them and says so in the log. Use it on Klein Base with CFG Scale `1.0` and
   4 to 8 steps; results differ from those of PDD's own sampler.
 - LoRAs installed with an earlier version of InvokeAI were registered as FLUX.1 LoRAs or as unknown models. Select one
-  in the Model Manager and use **Re-identify model** to register it as a FLUX.3 LoRA.
+  on the Models page and use **Re-identify model** to register it as a FLUX.3 LoRA.
 
 ## Canvas
 
@@ -301,7 +301,7 @@ loads.
 
 The two ComfyUI single files also serve as a Qwen3.5 9B encoder, so MOSS-Image's encoder picker lists them. MOSS-Image
 was trained on the stock encoder, so use Comfy-Org's MOSS-Image encoder file for it. An upsampler file installed as a
-Qwen3.5 Encoder also serves as a Text LLM once it is re-identified (**Re-identify** in the Model Manager).
+Qwen3.5 Encoder also serves as a Text LLM once it is re-identified (**Re-identify** on the Models page).
 
 ## Prompt upsampler in generation
 

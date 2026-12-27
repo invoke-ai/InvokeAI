@@ -27,7 +27,7 @@ TAE previews केवल वही बदलते हैं जो आप ज�
 
    यह एक server सेटिंग है और default रूप से बंद है। [All Settings](/configuration/invokeai-yaml/#all-settings) देखें।
 
-2. **Model Manager → Starter Models** में, उन परिवारों के लिए Tiny AutoEncoder इंस्टॉल करें जिनसे आप जनरेट करते हैं
+2. **Models → Starter models** में, उन परिवारों के लिए Tiny AutoEncoder इंस्टॉल करें जिनसे आप जनरेट करते हैं
    (*preview decoder* खोजें)। हर एक 5 से 31 MB का है। अपने model के परिवार से filter करने पर उसका
    decoder भी दिखता है, भले ही decoder किसी दूसरे परिवार के अंतर्गत रखा गया हो, और चुना गया bundle अपनी summary line में
    अपने missing decoder का नाम बताता है।
@@ -101,7 +101,7 @@ InvokeAI अपने आप linear preview पर लौट आता है, �
 ## Decoder को CPU पर चलाना
 
 यह switch केवल तब मायने रखता है जब `tiny_autoencoder_previews` चालू हो। अगर ऊपर वाली log line दिखे, या आपका GPU इतना व्यस्त हो
-कि आप उसकी memory model के लिए रखना चाहें, तो **Model Manager** में TAE खोलें और
+कि आप उसकी memory model के लिए रखना चाहें, तो **Models** पेज पर TAE खोलें और
 **Decode previews on CPU** चालू करें। सेटिंग तुरंत सेव हो जाती है। तब decoder system RAM में रहता है, उसे कभी VRAM नहीं चाहिए, और
 CPU पर float32 में decode करता है, इसलिए यह तब भी काम करता है जब जनरेशन model GPU को भर देता है। बदलाव
 अगले जनरेशन से लागू होता है।

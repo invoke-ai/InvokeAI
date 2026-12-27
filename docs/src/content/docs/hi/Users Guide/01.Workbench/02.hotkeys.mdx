@@ -1,6 +1,6 @@
 ---
 title: कीबोर्ड शॉर्टकट
-description: Invoke के सभी डिफ़ॉल्ट कीबोर्ड शॉर्टकट, हर एक कहाँ काम करता है, और Settings में शॉर्टकट बदलने, जोड़ने, बंद करने या रीसेट करने का तरीका।
+description: Invoke के सभी डिफ़ॉल्ट कीबोर्ड शॉर्टकट, हर एक कहाँ काम करता है, और Preferences में शॉर्टकट बदलने, जोड़ने, बंद करने या रीसेट करने का तरीका।
 lastUpdated: 2026-11-14
 ---
 
@@ -15,7 +15,7 @@ Invoke के ज़्यादातर commands का एक कीबोर
 - **App** शॉर्टकट workbench में कहीं भी काम करते हैं।
 - **Panel** शॉर्टकट (Canvas, Workflows, Viewer, Gallery, Queue) सिर्फ़ तब काम करते हैं जब उस पैनल पर कीबोर्ड फ़ोकस हो। किसी पैनल की keys को प्राथमिकता देने के लिए, उसमें क्लिक करें या फ़ोकस उस पर ले जाएँ। Project खुलने पर बीच वाले पैनल पर फ़ोकस होता है, और जब कोई फ़ोकस वाली विंडो dock होती है या बंद होती है तो फ़ोकस उसे वापस मिल जाता है। Viewer शॉर्टकट **Preview** पैनल के हैं।
 - जब कोई पैनल शॉर्टकट और कोई App शॉर्टकट एक ही key का उपयोग करते हैं, तो जब तक उस पैनल पर फ़ोकस है, पैनल का शॉर्टकट जीतता है, और बाकी हर जगह App शॉर्टकट काम करता है। उदाहरण के लिए, <kbd>T</kbd>, Canvas पर Text tool चुनता है और दूसरी जगहों पर बाएँ पैनल को छोटा करता है।
-- जब आप किसी text फ़ील्ड में टाइप करते हैं, तो एक-key वाले शॉर्टकट कुछ नहीं करते, ताकि आपकी टाइपिंग कभी न रुके। जो शॉर्टकट prompt लिखते समय मायने रखते हैं, वे वहाँ भी काम करते हैं: Invoke, Invoke Front, Invoke To Other Destination, Focus Prompt, prompt history और prompt weight keys, Open Project Switcher, Open Settings, command palette, और region तथा widget फ़ोकस keys।
+- जब आप किसी text फ़ील्ड में टाइप करते हैं, तो एक-key वाले शॉर्टकट कुछ नहीं करते, ताकि आपकी टाइपिंग कभी न रुके। जो शॉर्टकट prompt लिखते समय मायने रखते हैं, वे वहाँ भी काम करते हैं: Invoke, Invoke Front, Invoke To Other Destination, Focus Prompt, prompt history और prompt weight keys, Open Project Switcher, Open Preferences, command palette, और region तथा widget फ़ोकस keys।
 - जब कोई dialog खुला हो, तो सिर्फ़ command palette का शॉर्टकट काम करता है।
 - खुला मेनू या सूची अपनी arrow keys, <kbd>Enter</kbd>, <kbd>Esc</kbd>, <kbd>Space</kbd> और अक्षर keys अपने पास रखती है।
 - फ़ोकस वाले बटन या tile पर सिर्फ़ <kbd>Space</kbd> या <kbd>Enter</kbd> दबाने से वह हमेशा दबता है, शॉर्टकट कुछ भी हो। इसी तरह फ़ोकस वाला slider या radio group अपनी arrow keys, <kbd>Home</kbd> और <kbd>End</kbd> अपने पास रखता है।
@@ -25,23 +25,23 @@ Status bar में **Shortcuts** chip, जिस चीज़ पर फ़ो
 
 ## शॉर्टकट बदलना
 
-**Settings** खोलें (<kbd>Mod</kbd>+<kbd>,</kbd>, या app मेनू) और **Keyboard shortcuts** चुनें। आप [command palette](#app) में **Keyboard Shortcuts**, या status bar के **Shortcuts** chip में **Keyboard shortcut settings** भी चुन सकते हैं।
+**Preferences** खोलें (<kbd>Mod</kbd>+<kbd>,</kbd>, या app मेनू) और **Keyboard shortcuts** चुनें। आप [command palette](#app) में **Keyboard shortcuts**, या status bar के **Shortcuts** chip में **Keyboard shortcut settings** भी चुन सकते हैं।
 
-**Hotkeys** सूची हर शॉर्टकट को App, Canvas, Workflows, Viewer, Gallery और Queue के नीचे समूहों में रखती है, चाहे वह पैनल आपके layout में हो या न हो। **Search hotkeys** सूची को command के नाम या डिफ़ॉल्ट key से filter करता है। आपके शॉर्टकट आपके अकाउंट के साथ सेव होते हैं और हर project में लागू होते हैं।
+**Keyboard shortcuts** सूची हर शॉर्टकट को App, Canvas, Workflows, Viewer, Gallery और Queue के नीचे समूहों में रखती है, चाहे वह पैनल आपके layout में हो या न हो। **Search shortcuts** सूची को command के नाम या डिफ़ॉल्ट key से filter करता है। आपके शॉर्टकट आपके अकाउंट के साथ सेव होते हैं और हर project में लागू होते हैं।
 
 <Steps>
 1. किसी row पर key chip को बदलने के लिए उस पर क्लिक करें। Chip पर **Press keys** लिखा आता है: नया combination दबाएँ। Chip बदले बिना रिकॉर्डिंग रोकने के लिए <kbd>Esc</kbd> दबाएँ, या उस key को हटाने के लिए trash बटन पर क्लिक करें।
-2. Command को एक और key देने के लिए **+** (**Add hotkey**) पर क्लिक करें। एक command की कई keys हो सकती हैं।
-3. बदलाव रखने के लिए check mark (**Save hotkey edit**) पर, या उसे छोड़ने के लिए **×** (**Cancel hotkey edit**) पर क्लिक करें।
+2. Command को एक और key देने के लिए **+** (**Add shortcut**) पर क्लिक करें। एक command की कई keys हो सकती हैं।
+3. बदलाव रखने के लिए check mark (**Save shortcut edit**) पर, या उसे छोड़ने के लिए **×** (**Cancel shortcut edit**) पर क्लिक करें।
 </Steps>
 
 - **Disable** किसी command से हर key हटा देता है। तब row पर **Disabled** लिखा आता है।
-- Command के नाम के बगल में एक बिंदु ऐसे शॉर्टकट को दर्शाता है जो अपने डिफ़ॉल्ट से अलग है। Row पर **Reset hotkey** बटन उसे डिफ़ॉल्ट पर लौटा देता है; सूची के ऊपर **Reset all** हर शॉर्टकट को रीसेट करता है।
+- Command के नाम के बगल में एक बिंदु ऐसे शॉर्टकट को दर्शाता है जो अपने डिफ़ॉल्ट से अलग है। Row पर **Reset shortcut** बटन उसे डिफ़ॉल्ट पर लौटा देता है; सूची के ऊपर **Reset all** हर शॉर्टकट को रीसेट करता है।
 
 Invoke हर बदलाव को सेव करने से पहले जाँचता है:
 
 - **Conflicts with …** (लाल रंग में) का मतलब है कि कोई दूसरा command उस key का उपयोग वहीं पहले से कर रहा है जहाँ यह command काम करता है, इसलिए वह key एक साथ दो काम करेगी। जब तक आप कोई दूसरी key न चुनें या पहले दूसरे command को न बदलें, check mark disabled रहता है।
-- **Duplicate binding in this hotkey** का मतलब है कि एक ही row पर एक ही key दो बार दी गई है।
+- **Duplicate binding in this shortcut** का मतलब है कि एक ही row पर एक ही key दो बार दी गई है।
 - **Takes this key from … while … has focus** और **… takes this key while … has focus** (पीले रंग में) का मतलब है कि एक पैनल शॉर्टकट और एक App शॉर्टकट एक ही key साझा करते हैं। इसकी अनुमति है: हर एक अपनी जगह पर काम करता रहता है, जैसा [शॉर्टकट कहाँ काम करते हैं](#where-shortcuts-work) में बताया गया है।
 
 ## App
@@ -60,12 +60,12 @@ Invoke हर बदलाव को सेव करने से पहले 
 | <kbd>Alt</kbd>+<kbd>↑</kbd> / <kbd>Alt</kbd>+<kbd>↓</kbd> | Prompt History Prev / Prompt History Next | आपकी prompt history में एक-एक करके आगे-पीछे जाता है |
 | <kbd>Ctrl</kbd>+<kbd>↑</kbd> / <kbd>Ctrl</kbd>+<kbd>↓</kbd> | Prompt Weight Up / Prompt Weight Down | Prompt फ़ील्ड में cursor पर attention weight बढ़ाता या घटाता है। सिर्फ़ तब काम करता है जब चुना गया model attention syntax पढ़ता हो; macOS पर भी <kbd>Ctrl</kbd> का मतलब Control है। |
 | <kbd>Mod</kbd>+<kbd>P</kbd> | Open Project Switcher | Project switcher खोलता है |
-| <kbd>Mod</kbd>+<kbd>,</kbd> | Open Settings | Settings खोलता है |
+| <kbd>Mod</kbd>+<kbd>,</kbd> | Open Preferences | Preferences खोलता है |
 | <kbd>1</kbd> | Open Generate | Generate पैनल दिखाता है |
 | <kbd>2</kbd> | Open Canvas | बीच में Canvas दिखाता है |
 | <kbd>3</kbd> | Open Upscale | Upscale पैनल दिखाता है |
 | <kbd>4</kbd> | Open Workflow editor | बीच में Workflow editor दिखाता है |
-| <kbd>5</kbd> | Open Model Manager | Model Manager खोलता है |
+| <kbd>5</kbd> | Open Models | Models पेज खोलता है |
 | <kbd>6</kbd> | Open Queue | Queue पैनल दिखाता है |
 
 ### Layout और फ़ोकस
@@ -82,7 +82,7 @@ Invoke हर बदलाव को सेव करने से पहले 
 | <kbd>Alt</kbd>+<kbd>Shift</kbd>+arrow keys (macOS पर <kbd>Ctrl</kbd>+<kbd>Cmd</kbd>+arrow keys) | Focus Region Left, Right, Up, Down | कीबोर्ड फ़ोकस को workbench के पड़ोसी region पर ले जाता है |
 | <kbd>Alt</kbd>+<kbd>Page Up</kbd> / <kbd>Alt</kbd>+<kbd>Page Down</kbd> | Select Previous Widget / Select Next Widget | फ़ोकस वाले region में पिछला या अगला पैनल दिखाता है |
 
-**Revert layout to saved preset**, **Save Layout Preset** और **Show widgets** की कोई डिफ़ॉल्ट keys नहीं हैं; अगर आप इनका अक्सर उपयोग करते हैं, तो Settings में इन्हें keys दें। Layouts और presets के लिए [गाइडेड टूर](/users-guide/workbench/introduction/) देखें।
+**Revert layout to saved preset**, **Save Layout Preset** और **Show widgets** की कोई डिफ़ॉल्ट keys नहीं हैं; अगर आप इनका अक्सर उपयोग करते हैं, तो Preferences में इन्हें keys दें। Layouts और presets के लिए [गाइडेड टूर](/users-guide/workbench/introduction/) देखें।
 
 ## Canvas
 
@@ -217,4 +217,4 @@ Invoke हर बदलाव को सेव करने से पहले 
 
 ## Image Map
 
-जब Image Map पर फ़ोकस हो, तो <kbd>Esc</kbd>, **Clear cluster selection** चलाता है। जब कोई Image Map खुला हो, तो यह Settings में App के नीचे दिखता है।
+जब Image Map पर फ़ोकस हो, तो <kbd>Esc</kbd>, **Clear cluster selection** चलाता है। जब कोई Image Map खुला हो, तो यह Preferences में App के नीचे दिखता है।

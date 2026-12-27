@@ -1,6 +1,6 @@
 ---
 title: FP8 Storage
-description: Reduce a la mitad la VRAM de un modelo de precisión completa manteniendo sus pesos en FP8 en la GPU, modelo a modelo, desde el Model Manager.
+description: Reduce a la mitad la VRAM de un modelo de precisión completa manteniendo sus pesos en FP8 en la GPU, modelo a modelo, desde la página Models.
 lastUpdated: 2026-11-27
 sidebar:
   order: 3
@@ -28,7 +28,7 @@ Wan 2.2 es la excepción: su cargador deja con el dtype de cálculo todas las ca
 
 ## A qué se aplica
 
-El Model Manager muestra el ajuste **FP8 storage** solo para los modelos en los que cambia algo, con las excepciones
+La página Models muestra el ajuste **FP8 storage** solo para los modelos en los que cambia algo, con las excepciones
 indicadas en [Según el formato de archivo](#by-file-format) y [Al instalar](#when-installing). Un modelo instalado antes de esta regla puede tenerlo guardado como activado; en ese caso no hace
 nada, y el registro lo indica una vez cuando se carga el modelo:
 `FP8 Storage is set for '<model>' but does nothing here: <reason>`.
@@ -161,7 +161,7 @@ Esta decisión se toma antes de leer el checkpoint. Con `fp8_compute` habilitado
 ## Activarlo
 
 <Steps>
-1. Abre el **Model Manager**.
+1. Abre **Models**.
 2. Selecciona un modelo (Main, ControlNet o T2I-Adapter). El ajuste solo aparece donde tiene efecto, con algunas excepciones ([Según el formato de archivo](#by-file-format)).
 3. En **Default Settings**, activa **FP8 storage**.
 4. Haz clic en **Save Defaults**.

@@ -81,7 +81,7 @@ Das Rendern erstellt einen Raster-Layer für Generierung und Export, während di
 
 ### Schriften
 
-Das Textwerkzeug bietet integrierte Schriftfamilien sowie alle Schriften, die Sie hinzufügen. Um Schriften hinzuzufügen, öffnen Sie **Fonts** im Launchpad und laden Sie mit **Add Fonts** `.ttf`-, `.otf`-, `.woff`- oder `.woff2`-Dateien hoch. Hochgeladene Schriften sind privat für Ihr Konto (**My fonts**); Administratoren können außerdem gemeinsame Schriften für alle auf dem Server hochladen. Wählen Sie eine Schrift in der Bibliothek aus, um eine Vorschau sowie ihre Variationsachsen und benannten Instanzen zu sehen. Variable Schriften stellen diese Achsen in den Optionen des Textwerkzeugs bereit.
+Das Textwerkzeug bietet integrierte Schriftfamilien sowie alle Schriften, die Sie hinzufügen. Um Schriften hinzuzufügen, öffnen Sie **Fonts** in der Seitenleiste auf Home und laden Sie mit **Add fonts** `.ttf`-, `.otf`-, `.woff`- oder `.woff2`-Dateien hoch. Hochgeladene Schriften sind privat für Ihr Konto (**My fonts**); Administratoren können außerdem gemeinsame Schriften für alle auf dem Server hochladen. Wählen Sie eine Schrift in der Bibliothek aus, um eine Vorschau sowie ihre Variationsachsen und benannten Instanzen zu sehen. Variable Schriften stellen diese Achsen in den Optionen des Textwerkzeugs bereit.
 
 Schriften im Schriftenverzeichnis des Servers stehen ebenfalls allen zur Verfügung. Standardmäßig ist es `fonts` im InvokeAI-Stammordner und kann mit `fonts_dir` in `invokeai.yaml` geändert werden. Es darf Unterordner enthalten. Laden Sie die App neu, nachdem Sie dort Dateien hinzugefügt oder entfernt haben.
 
@@ -95,7 +95,7 @@ In InvokeAI 6 zeichnete das Lasso direkt in eine Inpaint-Maske und erstellte bei
 
 ## Auf dem Canvas navigieren
 
-* **Zoomen** Sie mit dem Mausrad, das um den Mauszeiger herum zoomt, oder wählen Sie eine Stufe im Zoom-Menü der Kopfzeile (25 % bis 500 %). **Ctrl+1**, **Ctrl+2**, **Ctrl+3** und **Ctrl+4** zoomen um die Mitte der Ansicht auf 100 %, 200 %, 400 % und 800 %. Viele Browser verwenden diese Tasten zum Wechseln von Tabs und geben sie nicht an die Seite weiter; wählen Sie dort **Zoom to 100%**, **Zoom to 200%**, **Zoom to 400%** oder **Zoom to 800%** aus der Befehlspalette (**Ctrl+K**) oder weisen Sie unter **Settings → Hotkeys** andere Tasten zu. Auf einem Trackpad verschiebt Scrollen mit zwei Fingern die Ansicht, und Aufziehen/Zusammenziehen zoomt um den Mauszeiger. Der Canvas erkennt ein Trackpad, sobald Sie zum ersten Mal darauf zoomen oder diagonal scrollen, und merkt es sich in diesem Browser; ein Mausrad zoomt weiterhin. Erkennt er Ihr Gerät falsch, stellen Sie **Scroll input** in den Canvas-Einstellungen ein.
+* **Zoomen** Sie mit dem Mausrad, das um den Mauszeiger herum zoomt, oder wählen Sie eine Stufe im Zoom-Menü der Kopfzeile (25 % bis 500 %). **Ctrl+1**, **Ctrl+2**, **Ctrl+3** und **Ctrl+4** zoomen um die Mitte der Ansicht auf 100 %, 200 %, 400 % und 800 %. Viele Browser verwenden diese Tasten zum Wechseln von Tabs und geben sie nicht an die Seite weiter; wählen Sie dort **Zoom to 100%**, **Zoom to 200%**, **Zoom to 400%** oder **Zoom to 800%** aus der Befehlspalette (**Ctrl+K**) oder weisen Sie unter **Preferences → Keyboard shortcuts** andere Tasten zu. Auf einem Trackpad verschiebt Scrollen mit zwei Fingern die Ansicht, und Aufziehen/Zusammenziehen zoomt um den Mauszeiger. Der Canvas erkennt ein Trackpad, sobald Sie zum ersten Mal darauf zoomen oder diagonal scrollen, und merkt es sich in diesem Browser; ein Mausrad zoomt weiterhin. Erkennt er Ihr Gerät falsch, stellen Sie **Scroll input** in den Canvas-Einstellungen ein.
 * **Verschieben** Sie die Ansicht mit dem Pan-Werkzeug, durch Halten von **Space** oder durch Ziehen mit der mittleren Maustaste.
 * **Fit to view** oben im Zoom-Menü der Kopfzeile passt den Generierungsrahmen und alle Layer ins Fenster ein.
 
@@ -239,11 +239,11 @@ Der Canvas gehört zu seinem Projekt und wird automatisch mit ihm gespeichert. U
 
 ## Tastenkürzel
 
-Diese Tastenkürzel funktionieren, solange der Canvas den Fokus hat; dann übernehmen sie die Taste von einem Workbench-Tastenkürzel, das sie mitbenutzt, etwa **T** und **G** für die Seitenpanels, wie unter **Settings → Hotkeys** vermerkt. Verwenden Sie unter macOS **Cmd** statt **Ctrl**. Die Tastenkürzel-Hinweise des Canvas zeigen die Gesten des aktiven Werkzeugs.
+Diese Tastenkürzel funktionieren, solange der Canvas den Fokus hat; dann übernehmen sie die Taste von einem Workbench-Tastenkürzel, das sie mitbenutzt, etwa **T** und **G** für die Seitenpanels, wie unter **Preferences → Keyboard shortcuts** vermerkt. Verwenden Sie unter macOS **Cmd** statt **Ctrl**. Die Tastenkürzel-Hinweise des Canvas zeigen die Gesten des aktiven Werkzeugs.
 
 Die Werkzeugtasten, **Shift+T**, **[** und **]** sowie **X** und **D** funktionieren auch, nachdem Sie in das Layers-Panel oder dessen Bereich Color geklickt haben, sodass Sie einen Layer oder eine Farbe wählen und das Werkzeug wechseln können, ohne zurück auf den Canvas zu klicken. **Escape** sowie das Halten oder Tippen von **C** funktionieren auch im Layers-Panel, aber **Enter** wendet eine Transformation, einen Text oder einen Filter nur an, solange der Canvas den Fokus hat. Keine dieser Tasten wirkt, während Sie in ein Textfeld tippen.
 
-Um einen Raster-Layer per Tastatur zu erstellen, weisen Sie **New raster layer** unter **Settings → Keyboard shortcuts → Canvas** ein Tastenkürzel zu. Standardmäßig ist keines belegt, damit vom Browser reservierte Tastenkürzel unberührt bleiben. Bei fokussiertem Canvas fügt es einen leeren Raster-Layer hinzu und wählt ihn aus, mit demselben Einfüge- und Rückgängig-Verhalten wie im Layers-Panel.
+Um einen Raster-Layer per Tastatur zu erstellen, weisen Sie **New raster layer** unter **Preferences → Keyboard shortcuts → Canvas** ein Tastenkürzel zu. Standardmäßig ist keines belegt, damit vom Browser reservierte Tastenkürzel unberührt bleiben. Bei fokussiertem Canvas fügt es einen leeren Raster-Layer hinzu und wählt ihn aus, mit demselben Einfüge- und Rückgängig-Verhalten wie im Layers-Panel.
 
 | Tastenkürzel | Aktion |
 |---|---|

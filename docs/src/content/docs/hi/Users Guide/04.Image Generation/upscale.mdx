@@ -35,7 +35,7 @@ import refine from '../assets/upscale-refine.webp';
   <PipelineStep title="परिणाम" />
 </Pipeline>
 
-जब पैनल को ज़रूरी किसी प्रकार का कोई model इंस्टॉल न हो (Spandrel upscaler, supported main model, या किसी model को ज़रूरी Tile या Union ControlNet), तो उसका picker यह बताता है और **Install a model** का विकल्प देता है, जो Model Manager में उस प्रकार के लिए filter किया गया Add Models खोलता है। जो users models का प्रबंधन नहीं कर सकते, उनसे इसके बजाय administrator से संपर्क करने को कहा जाता है।
+जब पैनल को ज़रूरी किसी प्रकार का कोई model इंस्टॉल न हो (Spandrel upscaler, supported main model, या किसी model को ज़रूरी Tile या Union ControlNet), तो उसका picker यह बताता है और **Install a model** का विकल्प देता है, जो Models पेज पर उस प्रकार के लिए filter किया गया Add models खोलता है। जो users models का प्रबंधन नहीं कर सकते, उनसे इसके बजाय administrator से संपर्क करने को कहा जाता है।
 
 ## Refine या Model only
 
@@ -146,7 +146,7 @@ Refine **SD1.5**, **SDXL**, **FLUX.1**, **FLUX.2**, **Z-Image**, **Anima**, **Kr
   </TabItem>
 </Tabs>
 
-"Model चुनने पर सेट होने" वाली value model की default सेटिंग है, जिसे आप Model Manager में बदल सकते हैं। FLUX.2 से किसी दूसरे परिवार पर स्विच करने पर **Steps** वापस 30 पर सेट हो जाते हैं।
+"Model चुनने पर सेट होने" वाली value model की default सेटिंग है, जिसे आप Models पेज पर बदल सकते हैं। FLUX.2 से किसी दूसरे परिवार पर स्विच करने पर **Steps** वापस 30 पर सेट हो जाते हैं।
 
 :::note[Output size]
 FLUX.1, FLUX.2, Z-Image, Krea-2, Qwen Image और MOSS-Image को ऐसे sizes चाहिए जो 16 के गुणज हों। जब बड़ी की गई इमेज ऐसी न हो, तो पैनल detail pass से पहले उसे थोड़ा छोटा करके निकटतम फ़िट होने वाले size पर लाता है: 2040 px, 2032 px बन जाता है। अन्य परिवार, और Model only, 8 के गुणज तक नीचे round करते हैं।
@@ -205,7 +205,7 @@ Upscalers इंस्टॉल होने पर अपना native scale �
 
 <Steps>
 
-1. Spandrel model के नीचे, **Open in Model Manager** दबाएँ, या वहाँ upscaler का पेज खुद खोलें।
+1. Spandrel model के नीचे, **Open in Models** दबाएँ, या वहाँ upscaler का पेज खुद खोलें।
 
 2. **Re-identify model** दबाएँ और पुष्टि करें। Invoke फ़ाइल को फिर से probe करता है, और तब पेज native scale दिखाता है। Re-identify करने से model का custom variant और default सेटिंग्स भी रीसेट हो जाती हैं।
 

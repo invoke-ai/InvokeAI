@@ -186,7 +186,7 @@ Dale a v7 su propio directorio raíz **y su propia base de datos** antes de su p
 - **Instalación manual:** instala v7 en un directorio nuevo, como se describe en [Instalación manual](/start-here/manual/), e inícialo con `--root` apuntando a ese directorio, o establece la variable de entorno `INVOKEAI_ROOT`. `--root` tiene prioridad sobre `INVOKEAI_ROOT`, que a su vez tiene prioridad sobre el directorio del entorno virtual activo; consulta [Directorio raíz de InvokeAI](/configuration/invokeai-yaml/#invokeai-root-directory).
 
 :::caution[Mantén separadas las carpetas de modelos]
-No apuntes el `models_dir` de ambas instalaciones a la misma carpeta. Cada instalación solo conoce los modelos que ha instalado ella misma, así que **Clean up orphaned models** en el Model Manager de una instalación muestra los modelos de la otra como huérfanos y ofrece eliminarlos.
+No apuntes el `models_dir` de ambas instalaciones a la misma carpeta. Cada instalación solo conoce los modelos que ha instalado ella misma, así que **Clean up orphaned models** en la página Models de una instalación muestra los modelos de la otra como huérfanos y ofrece eliminarlos.
 :::
 
 [Inicia v7 en privado y configura su primer administrador](/configuration/multi-user-mode/admin-guide/#set-up-multi-user-mode). Comprueba en el registro de arranque el directorio raíz y la base de datos de v7, y después confirma el inicio de sesión del administrador y la nueva galería vacía antes de habilitar el acceso de red.

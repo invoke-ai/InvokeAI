@@ -20,7 +20,7 @@ instala ambas:
   subcarpeta con su propio archivo de configuración. Una instalación Diffusers es
   autónoma: todo lo que necesita el modelo viene con ella. Instala
   una pegando su ID de repositorio, como
-  `stabilityai/stable-diffusion-xl-base-1.0`, en el Model Manager.
+  `stabilityai/stable-diffusion-xl-base-1.0`, en la página Models.
 * **Checkpoint** (un solo archivo): un archivo, normalmente `.safetensors`
   (los modelos más antiguos pueden usar `.ckpt` o `.pt`), que contiene los pesos de uno
   o más componentes. Es el formato habitual en Civitai. Los checkpoints
@@ -77,7 +77,7 @@ el resultado en la imagen que ves.
 
 Una instalación Diffusers incluye todos estos componentes juntos. Con
 las instalaciones de un solo archivo y cuantizadas, a menudo eliges algunos de ellos
-tú mismo. Aparecen como modelos separados en el Model Manager, y
+tú mismo. Aparecen como modelos separados en la página Models, y
 los paneles de generación muestran ranuras para ellos (por ejemplo **VAE**, **Text
 encoder** o **Model components**) cuando el modelo seleccionado los
 necesita. Varias familias comparten componentes: FLUX.2, FLUX.3 e Ideogram 4 usan
@@ -103,8 +103,8 @@ Todo modelo principal pertenece a una familia, también llamada su **base** o
 arquitectura. La familia determina qué componentes, LoRAs,
 ControlNets y otros complementos funcionan con el modelo: por ejemplo, un LoRA entrenado para
 SDXL no se puede usar con FLUX.1. InvokeAI detecta la
-familia al instalar un modelo, la muestra como una insignia de color en el
-Model Manager y solo ofrece complementos que coinciden con el modelo principal
+familia al instalar un modelo, la muestra como una insignia de color en la página
+Models y solo ofrece complementos que coinciden con el modelo principal
 seleccionado.
 
 Las familias difieren mucho en tamaño, velocidad y especialidad. Las familias más antiguas,

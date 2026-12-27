@@ -332,7 +332,7 @@ pid_memory_optimization: true
 
 ## Calibrating a model's working memory
 
-In the Model Manager, select a model, open **Working memory** and choose **Calibrate**.
+On the Models page, select a model, open **Working memory** and choose **Calibrate**.
 
 Invoke's decode estimates are measured on a few reference GPUs. Your GPU, driver and settings can need more or less. A
 calibration measures what a model's VAE decode really takes on your GPU, and Invoke uses those measurements from then
@@ -356,7 +356,7 @@ on.
   was before.
 - **What it changes**: decodes up to the largest size measured use the measured values, plus the same 5% margin the
   built-in values carry. Measurements that a fragmented GPU memory pool inflated, or taken while the VAE was only partly
-  on the GPU, are left out, and the Model Manager shows those sizes as not counted. Larger decodes use whichever of the
+  on the GPU, are left out, and the Models page shows those sizes as not counted. Larger decodes use whichever of the
   measured and the built-in estimate is larger. A tiled decode uses the measurements for each tile where they
   need more than the built-in values, and keeps the built-in values for what tiling adds. Other models that decode the same way (for example, SD1.5 and SDXL
   models when you calibrate an SDXL model) use the measurements too. Because the estimate decides when a large decode is
@@ -366,17 +366,17 @@ on.
   variables and Invoke's memory settings. After such a change Invoke goes back to the built-in values until you
   calibrate again. A driver update keeps the measurements but marks them as possibly out of date until you calibrate
   again.
-- **Stopping it**: stopping a calibration started from the Model Manager, or clearing the queue while it runs, discards
-  everything that calibration measured, the sizes that already finished included; the Model Manager shows those sizes as
+- **Stopping it**: stopping a calibration started from the Models page, or clearing the queue while it runs, discards
+  everything that calibration measured, the sizes that already finished included; the Models page shows those sizes as
   not counted because the calibration was stopped. Calibrate again to measure them. If a size fails for another reason,
   for example because the GPU runs out of memory at the largest size, the sizes that finished still count. A calibration
   run sent through the API without an `attempt_id` counts on its own instead: stopped, it keeps the sizes it measured.
   If they should not count, remove the run through the API (`DELETE /api/v2/models/working_memory/runs/{run_id}`), or
-  reset the model's calibration in the Model Manager.
+  reset the model's calibration on the Models page.
 - **What it does not cover**: image-to-image and inpainting encodes keep the built-in values.
-- **Reset**: remove a model's calibration from the Model Manager, or every calibration of this GPU; the change applies
+- **Reset**: remove a model's calibration from the Models page, or every calibration of this GPU; the change applies
   right away. Resetting one model removes only its own measurements: where other models' measurements cover the same
-  decode, those still apply, and the Model Manager shows which models measured it. Otherwise the built-in values apply
+  decode, those still apply, and the Models page shows which models measured it. Otherwise the built-in values apply
   again.
 
 The measurements are stored next to the database in `working_memory/<device class id>.json`.

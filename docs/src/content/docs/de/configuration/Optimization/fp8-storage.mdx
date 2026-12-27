@@ -1,6 +1,6 @@
 ---
 title: FP8 Storage
-description: Halbieren Sie den VRAM-Bedarf eines Modells in voller Präzision, indem Sie seine Gewichte auf der GPU in FP8 halten, pro Modell, über den Model Manager.
+description: Halbieren Sie den VRAM-Bedarf eines Modells in voller Präzision, indem Sie seine Gewichte auf der GPU in FP8 halten, pro Modell, über die Seite Models.
 lastUpdated: 2026-11-27
 sidebar:
   order: 3
@@ -28,7 +28,7 @@ Wan 2.2 ist die Ausnahme: Sein Loader belässt jede Schicht, die er mit ihrem Sk
 
 ## Wofür es gilt
 
-Der Model Manager zeigt die Einstellung **FP8 storage** nur bei Modellen an, bei denen sie etwas ändert, mit den Ausnahmen
+Die Seite Models zeigt die Einstellung **FP8 storage** nur bei Modellen an, bei denen sie etwas ändert, mit den Ausnahmen
 unter [Nach Dateiformat](#by-file-format) und [Bei der Installation](#when-installing). Bei einem Modell, das vor dieser Regel installiert wurde, kann sie noch als aktiviert gespeichert sein; sie bewirkt dann
 nichts, und das Log weist einmal darauf hin, wenn das Modell geladen wird:
 `FP8 Storage is set for '<model>' but does nothing here: <reason>`.
@@ -161,7 +161,7 @@ Diese Entscheidung fällt vor dem Lesen des Checkpoints. Mit aktiviertem `fp8_co
 ## Einschalten
 
 <Steps>
-1. Öffnen Sie den **Model Manager**.
+1. Öffnen Sie **Models**.
 2. Wählen Sie ein Modell aus (Main, ControlNet oder T2I-Adapter). Die Einstellung erscheint nur, wo sie eine Wirkung hat, mit wenigen Ausnahmen ([Nach Dateiformat](#by-file-format)).
 3. Schalten Sie unter **Default Settings** die Option **FP8 storage** ein.
 4. Klicken Sie auf **Save Defaults**.

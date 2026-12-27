@@ -38,7 +38,7 @@ inpainting) समेत।
 
 ## इंस्टॉल करना
 
-सबसे आसान रास्ता Model Manager के starter models में **SDXL** bundle है। यह ये इंस्टॉल करता है:
+सबसे आसान रास्ता Models पेज के starter models में **SDXL** bundle है। यह ये इंस्टॉल करता है:
 
 - **Juggernaut XL v9** — photographs पर केंद्रित एक main model
 - **sdxl-vae-fp16-fix** — एक SDXL VAE जो fp16 precision पर काम करता है ([VAE](#vae) देखें)
@@ -73,7 +73,7 @@ Starter models के लिए किसी HuggingFace token की ज़र�
 
 ## जनरेशन सेटिंग्स
 
-SDXL model चुनने पर ये defaults लागू होते हैं, जिन्हें आप globally या Model Manager की **Default Settings** में
+SDXL model चुनने पर ये defaults लागू होते हैं, जिन्हें आप globally या Models पेज की **Default Settings** में
 हर model के लिए override कर सकते हैं:
 
 | सेटिंग | SDXL डिफ़ॉल्ट |
@@ -108,7 +108,7 @@ CLIP Skip और CFG Rescale SDXL के लिए उपलब्ध नही�
 
 Turbo fine-tunes को defaults की तुलना में बहुत कम steps और बहुत कम CFG चाहिए।
 **Dreamshaper XL v2 Turbo** के लिए, starter model का description **CFG Scale 2**, **4–8 steps**
-और **DPM++ SDE Karras** scheduler की सलाह देता है। इन्हें Model Manager में model की Default Settings के रूप में सेट करें ताकि
+और **DPM++ SDE Karras** scheduler की सलाह देता है। इन्हें Models पेज पर model की Default Settings के रूप में सेट करें ताकि
 जब भी आप इसे चुनें, ये लागू हों।
 
 ## VAE
@@ -116,7 +116,7 @@ Turbo fine-tunes को defaults की तुलना में बहुत �
 मूल SDXL VAE में fp16 पर numeric overflow की प्रवृत्ति है, जिससे काली इमेज बन सकती हैं। इसके
 दो उपाय हैं:
 
-- **VAE** field में **sdxl-vae-fp16-fix** चुनें (या Model Manager में इसे model का default VAE सेट करें)।
+- **VAE** field में **sdxl-vae-fp16-fix** चुनें (या Models पेज पर इसे model का default VAE सेट करें)।
   यह हर SDXL starter model के साथ इंस्टॉल होता है।
 - या **VAE Precision** को **fp32** पर सेट करें, जिससे decoding में ज़्यादा memory और समय लगता है।
 

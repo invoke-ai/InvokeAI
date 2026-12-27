@@ -20,7 +20,7 @@ Model weights दो मुख्य layouts में वितरित कि
   अपने अलग subfolder में रहता है। Diffusers इंस्टॉल
   अपने-आप में पूरा होता है: model को जो कुछ चाहिए वह उसके साथ आता है। किसी
   को इंस्टॉल करने के लिए उसका repository ID, जैसे
-  `stabilityai/stable-diffusion-xl-base-1.0`, Model Manager में पेस्ट करें।
+  `stabilityai/stable-diffusion-xl-base-1.0`, Models पेज पर पेस्ट करें।
 * **Checkpoint** (single file) -- एक फ़ाइल, आमतौर पर `.safetensors`
   (पुराने models `.ckpt` या `.pt` का उपयोग कर सकते हैं), जिसमें एक
   या ज़्यादा components के weights होते हैं। Civitai पर यही सामान्य फ़ॉर्मैट है। Stable Diffusion 1.x और SDXL के single-file
@@ -76,7 +76,7 @@ random noise से शुरू करता है और कई steps मे�
 
 Diffusers इंस्टॉल में ये सभी components एक साथ होते हैं।
 Single-file और quantized इंस्टॉल के साथ आप अक्सर इनमें से कुछ
-खुद चुनते हैं। वे Model Manager में अलग models के रूप में दिखते हैं, और
+खुद चुनते हैं। वे Models पेज पर अलग models के रूप में दिखते हैं, और
 जब चुने गए model को उनकी ज़रूरत हो, तो जनरेशन पैनल उनके लिए slots दिखाते हैं (उदाहरण के लिए **VAE**, **Text
 encoder** या **Model components**)। कई families components साझा करती हैं: उदाहरण के लिए FLUX.2, FLUX.3 और Ideogram 4
 एक ही VAE का उपयोग करते हैं, और Ideogram 4 तथा Qwen-Image-2.1 एक ही Qwen3-VL 8B
@@ -101,7 +101,7 @@ encoder का, इसलिए एक डाउनलोड दोनों क
 architecture भी कहा जाता है। Family तय करती है कि कौन-से components, LoRAs,
 ControlNets और दूसरे add-ons उस model के साथ काम करते हैं: उदाहरण के लिए,
 SDXL के लिए train किया गया LoRA, FLUX.1 के साथ इस्तेमाल नहीं किया जा सकता। जब आप कोई model इंस्टॉल करते हैं तो InvokeAI
-उसकी family पहचानता है, Model Manager में उसे रंगीन badge के रूप में दिखाता है, और
+उसकी family पहचानता है, Models पेज पर उसे रंगीन badge के रूप में दिखाता है, और
 सिर्फ़ वही add-ons देता है जो चुने गए main
 model से मेल खाते हैं।
 

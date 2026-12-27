@@ -5,7 +5,7 @@ sidebar:
 lastUpdated: 2026-11-02
 ---
 
-Prompt toolbar में ऐसे टूल्स हैं जो prompts लिखने में आपकी मदद करते हैं। **Expand Prompt** और **Image to Prompt** लोकल language models का उपयोग करके आपके लिए prompt लिखते या दोबारा लिखते हैं; अगर कोई compatible model इंस्टॉल नहीं है, तो टूल का popover यही बताता है और एक **Open Model Manager** बटन देता है। **Prompt triggers** वे trigger phrases, embeddings और wildcards डालते हैं जिनकी आपके models को ज़रूरत होती है।
+Prompt toolbar में ऐसे टूल्स हैं जो prompts लिखने में आपकी मदद करते हैं। **Expand Prompt** और **Image to Prompt** लोकल language models का उपयोग करके आपके लिए prompt लिखते या दोबारा लिखते हैं; अगर कोई compatible model इंस्टॉल नहीं है, तो टूल का popover यही बताता है और एक **Open Models** बटन देता है। **Prompt triggers** वे trigger phrases, embeddings और wildcards डालते हैं जिनकी आपके models को ज़रूरत होती है।
 
 ## Expand Prompt
 
@@ -34,7 +34,7 @@ InvokeAI के साथ एक **Default** system prompt और कई ऐस�
 | Phi-3 Mini Instruct | ~7.5 GB | `microsoft/Phi-3-mini-4k-instruct` |
 | TinyLlama Chat | ~2 GB | `TinyLlama/TinyLlama-1.1B-Chat-v1.0` |
 
-HuggingFace ID को Model Manager में पेस्ट करके इंस्टॉल करें। Model अपने-आप **Text LLM** प्रकार के रूप में पहचाना जाता है।
+HuggingFace ID को Models पेज पर पेस्ट करके इंस्टॉल करें। Model अपने-आप **Text LLM** प्रकार के रूप में पहचाना जाता है।
 
 ### FLUX.3 prompt upsampler
 
@@ -72,7 +72,7 @@ Qwen3 या DeepSeek-R1 distills जैसे reasoning models आमतौर 
 1. Gallery या Preview में कोई इमेज चुनें, या Gallery से किसी इमेज को prompt box पर खींचकर छोड़ें (**Describe this image**), जो आपके लिए टूल खोल देता है
 2. अगर टूल पहले से खुला नहीं है, तो prompt toolbar में **Image to prompt** पर क्लिक करें
 3. Dropdown से एक LLaVA OneVision model चुनें
-4. **Generate Prompt** पर क्लिक करें
+4. **Generate prompt** पर क्लिक करें
 5. जनरेट किया गया विवरण आपके prompt की जगह ले लेता है
 
 **Compatible models:** LLaVA OneVision models (जिन्हें InvokeAI पहले से सपोर्ट करता है)।
@@ -98,7 +98,7 @@ Prompt toolbar में **+** बटन (**Add prompt trigger**) पर क्�
 
 सूची को filter करने के लिए **Search prompt triggers** में टाइप करें, फिर किसी आइटम पर क्लिक करें। यह cursor पर ठीक वैसे ही डाला जाता है जैसा दिखाया गया है, बिना अतिरिक्त spaces या commas के, इसलिए जो भी separators चाहिए वे खुद जोड़ें।
 
-अगर मेनू खाली है, तो आपके इंस्टॉल किए गए किसी भी model में trigger phrases नहीं हैं और कोई embeddings या wildcards उपलब्ध नहीं हैं। **Open Model Manager** बटन आपको वहाँ ले जाता है जहाँ trigger phrases सेट किए जाते हैं। जब आप किसी [template](/users-guide/image-generation/prompting-guide/#prompt-templates) के merged prompt का preview देख रहे हों, तब **+** बटन disabled रहता है।
+अगर मेनू खाली है, तो आपके इंस्टॉल किए गए किसी भी model में trigger phrases नहीं हैं और कोई embeddings या wildcards उपलब्ध नहीं हैं। **Open Models** बटन आपको वहाँ ले जाता है जहाँ trigger phrases सेट किए जाते हैं। जब आप किसी [template](/users-guide/image-generation/prompting-guide/#prompt-templates) के merged prompt का preview देख रहे हों, तब **+** बटन disabled रहता है।
 
 दो तरह के triggers टाइप करते समय भी पूरे किए जा सकते हैं:
 
@@ -109,7 +109,7 @@ Prompt toolbar में **+** बटन (**Add prompt trigger**) पर क्�
 
 ### Trigger phrases तय करना
 
-Trigger phrases किसी model के होते हैं और **Model Manager** में सेट किए जाते हैं। कोई main model या LoRA चुनें और उसके detail view में **Trigger Phrases** फ़ील्ड ढूँढें। कोई वाक्यांश टाइप करें और उसे जोड़ने के लिए **Enter** दबाएँ; हर वाक्यांश 200 अक्षरों तक का हो सकता है, और duplicates अस्वीकार किए जाते हैं। बदलाव करते ही सेव हो जाते हैं।
+Trigger phrases किसी model के होते हैं और **Models** पेज पर सेट किए जाते हैं। कोई main model या LoRA चुनें और उसके detail view में **Trigger Phrases** फ़ील्ड ढूँढें। कोई वाक्यांश टाइप करें और उसे जोड़ने के लिए **Enter** दबाएँ; हर वाक्यांश 200 अक्षरों तक का हो सकता है, और duplicates अस्वीकार किए जाते हैं। बदलाव करते ही सेव हो जाते हैं।
 
 Trigger phrases, model के निर्माता से आते हैं, इसलिए model जिन शब्दों की अपेक्षा करता है, उनके लिए model का डाउनलोड पेज (Civitai या HuggingFace) देखें। दो चीज़ें इन्हें आपके लिए भर देती हैं:
 

@@ -31,7 +31,7 @@ Cuando cambias de modelo, el panel conserva tu prompt y tus ajustes y adapta sol
 
 Muchos modelos recientes se instalan como un único archivo que contiene solo la red principal, y necesitan modelos complementarios, como un codificador de texto y un VAE, para generar. Para estos modelos, el panel muestra una sección **Components** con una ranura para cada modelo complementario. Una instalación Diffusers del mismo modelo lleva sus propios componentes y deja las ranuras en **Model default**. [Submodelos](/users-guide/models/model-families/#submodels) explica qué hace cada componente, y la página de cada familia de modelos en [Modelos locales](/users-guide/models/model-families/#model-families) enumera los que necesita.
 
-Si falta un componente obligatorio, **Invoke** está desactivado y su tooltip indica la ranura que hay que rellenar, por ejemplo *"Generate needs a VAE for FLUX models."* Elige un modelo instalado en la ranura, o instala el paquete inicial de la familia desde el Model Manager, que incluye todo lo que la familia necesita.
+Si falta un componente obligatorio, **Invoke** está desactivado y su tooltip indica la ranura que hay que rellenar, por ejemplo *"Generate needs a VAE for FLUX models."* Elige un modelo instalado en la ranura, o instala el paquete inicial de la familia desde la página Models, que incluye todo lo que la familia necesita.
 
 ## Tu primera imagen
 
@@ -43,7 +43,7 @@ Si falta un componente obligatorio, **Invoke** está desactivado y su tooltip in
 
 3. **Pulsa Invoke** en la barra superior, o pulsa **Ctrl+Enter** (**Cmd+Enter** en macOS). El trabajo entra en la cola y la barra superior muestra su progreso. La primera ejecución con un modelo tarda más mientras se carga el modelo.
 
-4. **Mira el resultado.** La imagen terminada aparece en la vista Preview y se guarda en la galería. Para detener la imagen que se está generando, haz clic en el botón de cancelar del área de la cola de la barra superior, o pulsa **Shift+X**; entre dos imágenes detiene la siguiente, y el nombre del botón indica cuál detendrá. Haz Shift+clic en el botón para cancelar todos los elementos sin terminar, después de confirmar: los del proyecto activo o los de todos los proyectos, según cómo esté configurado **Show jobs from** en Settings.
+4. **Mira el resultado.** La imagen terminada aparece en la vista Preview y se guarda en la galería. Para detener la imagen que se está generando, haz clic en el botón de cancelar del área de la cola de la barra superior, o pulsa **Shift+X**; entre dos imágenes detiene la siguiente, y el nombre del botón indica cuál detendrá. Haz Shift+clic en el botón para cancelar todos los elementos sin terminar, después de confirmar: los del proyecto activo o los de todos los proyectos, según cómo esté configurado **Show jobs from** en Preferences.
 
 </Steps>
 

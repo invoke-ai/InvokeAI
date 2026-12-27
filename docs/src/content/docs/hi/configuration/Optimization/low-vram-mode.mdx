@@ -321,7 +321,7 @@ pid_memory_optimization: true
 
 ## किसी model की working memory calibrate करना
 
-Model Manager में, एक model चुनें, **Working memory** खोलें और **Calibrate** चुनें।
+Models पेज पर, एक model चुनें, **Working memory** खोलें और **Calibrate** चुनें।
 
 Invoke के decode estimates कुछ reference GPUs पर मापे गए हैं। आपके GPU, driver और सेटिंग्स को ज़्यादा या कम की ज़रूरत हो सकती है।
 Calibration मापता है कि किसी model का VAE decode आपके GPU पर वास्तव में कितना लेता है, और Invoke तब से उन मापों का
@@ -345,7 +345,7 @@ Calibration मापता है कि किसी model का VAE decode �
   पहले था।
 - **यह क्या बदलता है**: मापे गए सबसे बड़े size तक के decodes मापी गई values इस्तेमाल करते हैं, साथ में वही 5% margin जो
   built-in values में होता है। जिन मापों को fragmented GPU memory pool ने बढ़ा दिया, या जो तब लिए गए जब VAE सिर्फ़ आंशिक रूप से
-  GPU पर था, उन्हें छोड़ दिया जाता है, और Model Manager उन sizes को गिने न गए के रूप में दिखाता है। बड़े decodes मापे गए और
+  GPU पर था, उन्हें छोड़ दिया जाता है, और Models पेज उन sizes को गिने न गए के रूप में दिखाता है। बड़े decodes मापे गए और
   built-in estimate में से जो बड़ा हो, वह इस्तेमाल करते हैं। Tiled decode हर tile के लिए माप इस्तेमाल करता है जहाँ उन्हें
   built-in values से ज़्यादा चाहिए, और tiling जो जोड़ता है उसके लिए built-in values रखता है। एक ही तरीके से decode करने वाले दूसरे models (उदाहरण के लिए, SDXL model calibrate करने पर SD1.5 और SDXL
   models) भी माप इस्तेमाल करते हैं। क्योंकि estimate तय करता है कि किसी बड़े decode को पहले से tiles में कब
@@ -355,17 +355,17 @@ Calibration मापता है कि किसी model का VAE decode �
   variables और Invoke की memory सेटिंग्स। ऐसे बदलाव के बाद Invoke built-in values पर लौट आता है जब तक आप
   फिर से calibrate नहीं करते। Driver update माप बनाए रखता है लेकिन उन्हें संभवतः पुराना चिह्नित करता है जब तक आप फिर से
   calibrate नहीं करते।
-- **इसे रोकना**: Model Manager से शुरू किए गए calibration को रोकने, या उसके चलते समय queue साफ़ करने से, उस calibration
-  द्वारा मापा गया सब कुछ हटा दिया जाता है, पहले से पूरे हो चुके sizes समेत; Model Manager उन sizes को calibration रुकने के कारण
+- **इसे रोकना**: Models पेज से शुरू किए गए calibration को रोकने, या उसके चलते समय queue साफ़ करने से, उस calibration
+  द्वारा मापा गया सब कुछ हटा दिया जाता है, पहले से पूरे हो चुके sizes समेत; Models पेज उन sizes को calibration रुकने के कारण
   गिने न गए के रूप में दिखाता है। उन्हें मापने के लिए फिर से calibrate करें। अगर कोई size किसी दूसरे कारण से fail होता है,
   उदाहरण के लिए क्योंकि सबसे बड़े size पर GPU की memory खत्म हो जाती है, तो पूरे हुए sizes फिर भी गिने जाते हैं। `attempt_id` के बिना
   API के ज़रिए भेजा गया calibration run इसके बजाय अपने-आप में गिना जाता है: रोकने पर, यह अपने मापे गए sizes रखता है।
   अगर उन्हें नहीं गिना जाना चाहिए, तो run को API के ज़रिए हटाएँ (`DELETE /api/v2/models/working_memory/runs/{run_id}`), या
-  Model Manager में model का calibration रीसेट करें।
+  Models पेज पर model का calibration रीसेट करें।
 - **यह क्या cover नहीं करता**: image-to-image और inpainting encodes built-in values बनाए रखते हैं।
-- **Reset**: Model Manager से किसी model का calibration हटाएँ, या इस GPU का हर calibration; बदलाव
+- **Reset**: Models पेज से किसी model का calibration हटाएँ, या इस GPU का हर calibration; बदलाव
   तुरंत लागू होता है। एक model को रीसेट करने से सिर्फ़ उसके अपने माप हटते हैं: जहाँ दूसरे models के माप उसी
-  decode को cover करते हैं, वे लागू रहते हैं, और Model Manager दिखाता है कि किन models ने उसे मापा। वरना built-in values फिर से
+  decode को cover करते हैं, वे लागू रहते हैं, और Models पेज दिखाता है कि किन models ने उसे मापा। वरना built-in values फिर से
   लागू होती हैं।
 
 माप database के बगल में `working_memory/<device class id>.json` में स्टोर होते हैं।

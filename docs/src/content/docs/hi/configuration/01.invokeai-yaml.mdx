@@ -232,7 +232,7 @@ PiD decoder का attention भी इसी तरह क्रम में �
 
 #### इमेज के सबफ़ोल्डर की व्यवस्था
 
-Default रूप से, जनरेट की गई इमेज `outputs/images/` के अंतर्गत एक single flat डायरेक्टरी में स्टोर होती हैं। `image_subfolder_strategy` सेटिंग आपको नई बनाई गई इमेज को अपने आप subfolders में व्यवस्थित करने देती है। आप यह सेटिंग `invokeai.yaml` में एडिट कर सकते हैं या, admin user के रूप में, **Settings → Server → Image storage** के अंतर्गत।
+Default रूप से, जनरेट की गई इमेज `outputs/images/` के अंतर्गत एक single flat डायरेक्टरी में स्टोर होती हैं। `image_subfolder_strategy` सेटिंग आपको नई बनाई गई इमेज को अपने आप subfolders में व्यवस्थित करने देती है। आप यह सेटिंग `invokeai.yaml` में एडिट कर सकते हैं या, admin user के रूप में, **Preferences → Server → Image storage** के अंतर्गत।
 
 ```yaml
 image_subfolder_strategy: flat # default value
@@ -299,13 +299,13 @@ db_synchronous: full # default value
 
 यह सेटिंग `INVOKEAI_DB_SYNCHRONOUS` environment variable के रूप में भी दी जा सकती है।
 
-**जब तक WAL प्रभावी है, `normal` database को corrupt नहीं कर सकता।** InvokeAI, SQLite को WAL mode में चलाता है, और WAL दोनों ही स्थितियों में एक सुसंगत database की गारंटी देता है। `normal` जो छोड़ता है वह है _सबसे हाल के transactions_, अगर machine की power चली जाए या write के बीच OS crash हो जाए — जैसे अभी लिखा गया इमेज record या queue status। इमेज फ़ाइल खुद disk पर बची रहती है, लेकिन कुछ भी row को फिर से नहीं बनाता, और gallery database से चलती है: इमेज बस उसमें से गायब हो जाती है। एक administrator **Settings > Data & workspace > Gallery maintenance** का उपयोग करके उन database records की समीक्षा कर सकता है और उन्हें हटा सकता है जिनकी इमेज फ़ाइलें missing हैं, या untracked इमेज फ़ाइलों को बाद में समीक्षा के लिए archive कर सकता है। Maintenance archived फ़ाइलों को import नहीं करता; इमेज import करने के लिए अलग `invokeai/frontend/install/import_images.py` script का उपयोग करें।
+**जब तक WAL प्रभावी है, `normal` database को corrupt नहीं कर सकता।** InvokeAI, SQLite को WAL mode में चलाता है, और WAL दोनों ही स्थितियों में एक सुसंगत database की गारंटी देता है। `normal` जो छोड़ता है वह है _सबसे हाल के transactions_, अगर machine की power चली जाए या write के बीच OS crash हो जाए — जैसे अभी लिखा गया इमेज record या queue status। इमेज फ़ाइल खुद disk पर बची रहती है, लेकिन कुछ भी row को फिर से नहीं बनाता, और gallery database से चलती है: इमेज बस उसमें से गायब हो जाती है। एक administrator **Preferences > Data & workspace > Gallery maintenance** का उपयोग करके उन database records की समीक्षा कर सकता है और उन्हें हटा सकता है जिनकी इमेज फ़ाइलें missing हैं, या untracked इमेज फ़ाइलों को बाद में समीक्षा के लिए archive कर सकता है। Maintenance archived फ़ाइलों को import नहीं करता; इमेज import करने के लिए अलग `invokeai/frontend/install/import_images.py` script का उपयोग करें।
 
 Database को network share पर चलाना supported configuration नहीं है -- NFS और SMB पर SQLite की locking अविश्वसनीय है, और durability से कहीं आगे के कारणों से इससे बचना चाहिए। `db_dir` को local storage पर रखें।
 
 यह सुरक्षा फिर भी मौजूद है, क्योंकि WAL को shared memory चाहिए और कुछ setups इसे नहीं दे सकते: network share पर database, कुछ container volume drivers, और WAL के बिना compile किए गए SQLite builds सभी इसके बजाय एक rollback journal रखते हैं — और rollback journal पर, `normal` power loss पर database को corrupt _कर सकता है_। InvokeAI वास्तव में मिला journal mode वापस पढ़ता है, इसलिए उस स्थिति में यह `normal` को अनदेखा करता है, `full` का उपयोग करता है, और mode का नाम बताते हुए एक warning log करता है। In-memory database (`use_memory_db`) के पास छोड़ने के लिए कोई durability नहीं है और यह अप्रभावित है।
 
-`db_synchronous` application के अपने database connection पर लागू होता है, जिसका उपयोग gallery maintenance (Settings में एक administrator action) भी करता है, और इमेज import script, `invokeai/frontend/install/import_images.py`, पर भी, जो वही `invokeai.yaml` पढ़ती है। नीचे दिए गए measurements चल रहे app का वर्णन करते हैं।
+`db_synchronous` application के अपने database connection पर लागू होता है, जिसका उपयोग gallery maintenance (Preferences में एक administrator action) भी करता है, और इमेज import script, `invokeai/frontend/install/import_images.py`, पर भी, जो वही `invokeai.yaml` पढ़ती है। नीचे दिए गए measurements चल रहे app का वर्णन करते हैं।
 
 एक असली library की copy पर मापा गया, 300 single-row inserts, हर एक अलग से commit किया गया:
 

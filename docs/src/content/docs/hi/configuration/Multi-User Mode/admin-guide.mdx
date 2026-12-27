@@ -17,9 +17,9 @@ Multi-user mode, InvokeAI के आगे एक sign-in लगाता है
 | | Administrator | User |
 | --- | --- | --- |
 | हर इंस्टॉल किए गए model से जनरेट करना | हाँ | हाँ |
-| Models और custom nodes इंस्टॉल और एडिट करने के लिए Launchpad के **Models** और **Nodes** पेज खोलना | हाँ | नहीं: ये पेज users से छिपे होते हैं |
-| Accounts manage करना (Launchpad **Users**) | हाँ | नहीं |
-| Server सेटिंग्स और maintenance (**Settings → Server**, database और gallery maintenance) | हाँ | नहीं |
+| Models और custom nodes इंस्टॉल और एडिट करने के लिए **Models** और **Nodes** पेज खोलना | हाँ | नहीं: ये पेज users से छिपे होते हैं |
+| Accounts manage करना (**Users** पेज) | हाँ | नहीं |
+| Server सेटिंग्स और maintenance (**Preferences → Server**, database और gallery maintenance) | हाँ | नहीं |
 | Queue | हर item पूरा देखता है, किसी का भी cancel करता है, queue को pause और resume करता है | अपने items पूरे देखता है और दूसरे users के items विवरण छिपाकर; सिर्फ़ अपने cancel करता है |
 | Boards | हर user के boards खोलता और manage करता है | अपने, और दूसरों द्वारा उसके साथ साझा किए गए boards |
 | Library workflows | हर user के workflows देखता है | अपने और public workflows |
@@ -43,7 +43,7 @@ Multi-user mode default रूप से चालू है। अगर आप
 
    **Create administrator account** चुनें, फिर sign in करें। अगर कोई administrator पहले से मौजूद है, तो उस account से sign in करें। अगर इंस्टॉलेशन में single-user mode का काम है, तो बटन के ऊपर एक **Your earlier work comes with you** notice बताता है कि आप जो account बनाते हैं, उसे वह काम मिलता है। [Single-user mode का पिछला काम](#earlier-work-from-single-user-mode) देखें।
 
-4. Launchpad के **Users** पेज से या `invoke-useradd` से **दूसरे users जोड़ें**। [Users manage करना](#manage-users) देखें।
+4. **Users** पेज से या `invoke-useradd` से **दूसरे users जोड़ें**। [Users manage करना](#manage-users) देखें।
 
 5. **ज़रूरत हो तो network access सक्षम करें।** Administrator sign-in की पुष्टि करने के बाद, [HTTPS](#https-and-internet-access) कॉन्फ़िगर करें और इच्छित network route सक्षम करें। उसी host पर reverse proxy के साथ, InvokeAI को loopback पर रखें। सीधे LAN connection के लिए, server के LAN address पर bind करें और रीस्टार्ट करें। अगर आप Docker का port mapping बदलते हैं, तो वही data volume फिर से इस्तेमाल करें जिसमें administrator account है।
 
@@ -80,7 +80,7 @@ Single-user mode को भविष्य के किसी release में
 
 ### अगर आप पहले ही अपग्रेड कर चुके हैं
 
-जिस इंस्टॉलेशन में पहले से कोई administrator है, उस पर single-user mode में बनाया गया काम आंतरिक `system` account के पास रहता है। ऐसा तब होता है जब administrator इस release से पहले, `invoke-useradd --admin` से, या `system` का कोई job चलते समय बनाया गया था: आपके projects, wildcards, private prompt templates और private fonts गायब होते हैं, और boards किसी दूसरे user के तहत दिखते हैं। कुछ भी delete नहीं हुआ। Administrator के रूप में sign in करें और **Launchpad → Users** खोलें। Account सूची के ऊपर, एक banner बताता है कि पिछला काम इंतज़ार कर रहा है। **Transfer to me** चुनें, जो कुछ जाएगा उसकी सूची जाँचें, और पुष्टि करें। काम पुष्टि करने वाले administrator के पास जाता है, इसलिए उस account से sign in करें जिसके पास इसे होना चाहिए। किसी administrator के sign in करने के बाद, जब तक transfer करने के लिए काम है, एक notification भी banner की ओर इशारा करता है, हर browser में हर account के लिए एक बार। Web interface के बिना, `invoke-usermod --user <administrator's username or email> --transfer-single-user-work` चलाएँ, जो उन्हीं नियमों से वही काम ले जाता है और प्रिंट करता है कि क्या गया।
+जिस इंस्टॉलेशन में पहले से कोई administrator है, उस पर single-user mode में बनाया गया काम आंतरिक `system` account के पास रहता है। ऐसा तब होता है जब administrator इस release से पहले, `invoke-useradd --admin` से, या `system` का कोई job चलते समय बनाया गया था: आपके projects, wildcards, private prompt templates और private fonts गायब होते हैं, और boards किसी दूसरे user के तहत दिखते हैं। कुछ भी delete नहीं हुआ। Administrator के रूप में sign in करें और **Users** पेज खोलें। Account सूची के ऊपर, एक banner बताता है कि पिछला काम इंतज़ार कर रहा है। **Transfer to me** चुनें, जो कुछ जाएगा उसकी सूची जाँचें, और पुष्टि करें। काम पुष्टि करने वाले administrator के पास जाता है, इसलिए उस account से sign in करें जिसके पास इसे होना चाहिए। किसी administrator के sign in करने के बाद, जब तक transfer करने के लिए काम है, एक notification भी banner की ओर इशारा करता है, हर browser में हर account के लिए एक बार। Web interface के बिना, `invoke-usermod --user <administrator's username or email> --transfer-single-user-work` चलाएँ, जो उन्हीं नियमों से वही काम ले जाता है और प्रिंट करता है कि क्या गया।
 
 पहले चल रहे jobs को पूरा होने दें: जब `system` का कोई job चल रहा हो, **Transfer to me** कुछ नहीं ले जाता और job पूरा होने पर फिर से कोशिश करने को कहता है। चल रहा job `system` के रूप में पढ़ता और सहेजता है, और उसकी इमेज चले जाने पर विफल हो जाता।
 
@@ -127,7 +127,7 @@ Modes बदलने से ownership बनी रहती है, सिव�
 
 पहली बार v7 शुरू होने पर board sharing और projects को उसी जगह convert किया जाता है, और इससे आगे जो कुछ भी बदलना पड़ा उसके लिए एक warning log की जाती है:
 
-- **एक से ज़्यादा accounts के पास मौजूद project id।** Project ids अब सभी accounts में unique हैं। सबसे पुराना project अपना id रखता है; बाकी हर एक को नया id मिलता है, और log में account का id और नया project id होता है। Project का document, boards, media, queue items और account के खुले projects उसके साथ जाते हैं। उस project पर अभी भी खुला browser टैब उसे उसके पुराने id से जानता है, इसलिए उसके unsynced edits project-deleted conflict के रूप में वापस आते हैं: अगर आप उन्हें चाहते हैं तो पहले export करें, फिर Launchpad से project फिर से खोलें।
+- **एक से ज़्यादा accounts के पास मौजूद project id।** Project ids अब सभी accounts में unique हैं। सबसे पुराना project अपना id रखता है; बाकी हर एक को नया id मिलता है, और log में account का id और नया project id होता है। Project का document, boards, media, queue items और account के खुले projects उसके साथ जाते हैं। उस project पर अभी भी खुला browser टैब उसे उसके पुराने id से जानता है, इसलिए उसके unsynced edits project-deleted conflict के रूप में वापस आते हैं: अगर आप उन्हें चाहते हैं तो पहले export करें, फिर Home से project फिर से खोलें।
 - **ऐसे project में boards जो अब मौजूद नहीं है**, उदाहरण के लिए upgrade से पहले हटाए गए account के boards। वे project से बाहर चले जाते हैं, और log बताता है कि कितने।
 
 Board visibility general access बन जाती है: private boards **Restricted** बन जाते हैं, shared boards **Everyone can view**, और public boards **Everyone can contribute**, ताकि हर user उनमें media जोड़ सके और सिर्फ़ वही हटा सके जो उसने जोड़ा। पुरानी `shared_boards` table में सहेजे गए कोई भी per-person shares उन लोगों के लिए **Viewer** भूमिकाएँ बन जाते हैं, और boards उनके **Shared with me** के तहत दिखते हैं। Interface इन per-person भूमिकाओं को सूचीबद्ध नहीं कर सकता या हटा नहीं सकता; board की general access बदलने से भी वे नहीं हटतीं। Administrators को वे boards जिन्हें दूसरे users ने उनके लिए नहीं खोला है, Gallery में **Other users' boards** के तहत मिलते हैं, और वे उन्हें पहले की तरह उनके मेनुओं से manage कर सकते हैं, सिवाय इसके कि सिर्फ़ board का owner उसे Library और अपने projects के बीच move कर सकता है।
@@ -137,7 +137,7 @@ Board visibility general access बन जाती है: private boards **Res
 <Tabs>
   <TabItem label="Web UI">
 
-Launchpad का **Users** पेज खोलें, या अपने account मेनू (Launchpad के sidebar के नीचे आपका नाम) में **Manage users** चुनें। किसी project के अंदर से, app मेनू में **Manage › Users** चुनें।
+Editor के बाहर, sidebar में **Users** खोलें, या अपने account मेनू (sidebar के नीचे आपका नाम) में **Manage users** चुनें। किसी project के अंदर से, app मेनू में **Manage › Users** चुनें।
 
 | करना है | यह करें |
 | --- | --- |
@@ -365,7 +365,7 @@ Users के बीच बारी सिर्फ़ multi-user mode में
 
 Administrator के रूप में, queue सबके jobs पूरे दिखाती है, और हर item का विवरण उस user का नाम बताता है जिसने उसे queue किया। आप किसी के भी jobs cancel या clear कर सकते हैं और queue को pause या resume कर सकते हैं। User के अनुसार कोई filter नहीं है।
 
-**Settings → Server** के तहत, administrators **Generation devices** और **Queue history** सीमा भी चुन सकते हैं (startup पर रखे जाने वाले पूरे हुए items; खाली छोड़ने पर सब रखे जाते हैं, `0` पर कोई नहीं)। दोनों restart के बाद लागू होते हैं।
+**Preferences → Server** के तहत, administrators **Generation devices** और **Queue history** सीमा भी चुन सकते हैं (startup पर रखे जाने वाले पूरे हुए items; खाली छोड़ने पर सब रखे जाते हैं, `0` पर कोई नहीं)। दोनों restart के बाद लागू होते हैं।
 
 ## सुरक्षा
 
@@ -526,7 +526,7 @@ SQLite database update से पहले, InvokeAI `db_dir` में `invokea
 | दूसरे computers connect नहीं कर पाते | Administrator sign-in की local रूप से पुष्टि करें, फिर अपने इच्छित network route के लिए listener, port mapping या proxy जाँचें। [Multi-user mode सेट करना](#set-up-multi-user-mode) देखें। Docker Compose सेटअप अपडेट करने के बाद, [Run the Container](/configuration/docker/#run-the-container) देखें। |
 | "Database is locked" | InvokeAI पहले से write-ahead logging इस्तेमाल करता है और lock के लिए 5 सेकंड इंतज़ार करता है। कोई दूसरा program database को पकड़े हुए है: एक खुला `sqlite3` shell, कोई backup या sync tool। Linux पर इसे `fuser databases/invokeai.db` से ढूँढें। Database को local disk पर रखें: network फ़ाइल systems पर write-ahead logging शायद काम न करे। |
 | Startup पर database update विफल होता है | Error देखने के लिए `invokeai.yaml` में `log_level: debug` सेट करें और फिर से शुरू करें। SQLite के साथ, database का पहले backup लिया गया था और हर migration विफल होने पर roll back होता है; backup restore करने के लिए [Upgrading](/start-here/upgrading/) देखें। MySQL या MariaDB के साथ कोई automatic backup नहीं है, और विफल migration के बदलाव roll back नहीं होते: यह अगली बार शुरू होने पर शुरुआत से फिर चलता है। अगर यह विफल होता रहे, तो अपना backup restore करें। |
-| बड़ी library पर धीमा | Administrator **Settings → Data & workspace** के तहत **Compact database** चला सकता है। इसमें काफ़ी समय लग सकता है और चलने के दौरान यह database गतिविधि को रोक देता है। |
+| बड़ी library पर धीमा | Administrator **Preferences → Data & workspace** के तहत **Compact database** चला सकता है। इसमें काफ़ी समय लग सकता है और चलने के दौरान यह database गतिविधि को रोक देता है। |
 
 ## सपोर्टेड नहीं
 

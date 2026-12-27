@@ -39,7 +39,7 @@ SD 1.5 वह सबसे हल्का local इमेज model है ज�
 
 ## इंस्टॉल करना
 
-सबसे आसान तरीका Model Manager के starter models में **SD 1.5** bundle है। यह
+सबसे आसान तरीका Models पेज के starter models में **SD 1.5** bundle है। यह
 इंस्टॉल करता है:
 
 - **Dreamshaper 8** — एक लोकप्रिय, बहुमुखी main model
@@ -71,12 +71,12 @@ SD 1.x और 2.x main models self-contained हैं: UNet, text encoder औ�
 
 Starter models के लिए HuggingFace token की ज़रूरत नहीं है।
 
-अगर कोई model गलत पहचाना गया है, तो उसे Model Manager में खोलें और उसका **Variant** या
+अगर कोई model गलत पहचाना गया है, तो उसे Models पेज पर खोलें और उसका **Variant** या
 **Prediction Type** ठीक करें।
 
 ## जनरेशन सेटिंग्स
 
-SD 1.5 model चुनने पर ये defaults लागू होते हैं, जिन्हें आप Model Manager की **Default Settings** में globally या
+SD 1.5 model चुनने पर ये defaults लागू होते हैं, जिन्हें आप Models पेज की **Default Settings** में globally या
 हर model के लिए override कर सकते हैं:
 
 | सेटिंग | SD 1.5 डिफ़ॉल्ट |
@@ -102,8 +102,8 @@ Generate पैनल का **Advanced** सेक्शन ये SD-विश
   सुझाई जाती है। सामान्य models के लिए इसे 0 पर छोड़ें।
 - **Seamless Tiling** — ऐसी इमेज जनरेट करता है जो X axis, Y axis या दोनों पर बिना दिखने वाले seams के tile होती हैं।
 - **VAE** और **VAE Precision** — model के bundled VAE को override करें, और encoding और decoding के लिए fp32 या fp16
-  चुनें। VAE Precision तब तक fp32 है जब तक Model
-  Manager में model की default सेटिंग्स fp16 न कहें।
+  चुनें। VAE Precision तब तक fp32 है जब तक Models
+  पेज पर model की default सेटिंग्स fp16 न कहें।
 - **HiDiffusion** — ऊँचे resolutions पर संरचना सुधारता है।
   [HiDiffusion](/users-guide/image-generation/advanced-topics/hidiffusion/) देखें।
 
@@ -172,9 +172,9 @@ Diffusers फ़ोल्डर या single-file checkpoint से। को�
 
 - **Defaults** — SD 2.x model चुनने पर 768×768, 30 steps, CFG 7 और Euler Ancestral लागू होते हैं। यह
   768px v-prediction checkpoints के अनुकूल है। 512px `-base` checkpoints के लिए, size को
-  512×512 पर बदलें, या Model Manager में इसे model के default के रूप में सेट करें।
+  512×512 पर बदलें, या Models पेज पर इसे model के default के रूप में सेट करें।
 - **Prediction type** — SD 2.x checkpoints epsilon या v-prediction हो सकते हैं। InvokeAI इसे
-  इंस्टॉल के समय checkpoint या उसके scheduler config से पहचानता है। अगर किसी model का output गलत दिखता है, तो Model Manager में उसका
+  इंस्टॉल के समय checkpoint या उसके scheduler config से पहचानता है। अगर किसी model का output गलत दिखता है, तो Models पेज पर उसका
   **Prediction Type** जाँचें।
 - **CLIP Skip** 24 तक जाता है, और **CFG Rescale**, **Seamless Tiling**, negative prompt और
   regional prompts SD 1.5 की तरह काम करते हैं।

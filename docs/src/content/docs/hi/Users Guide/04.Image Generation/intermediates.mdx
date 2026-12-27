@@ -10,17 +10,17 @@ import { Steps } from '@astrojs/starlight/components';
 import Callout from '@components/annotated/Callout.astro';
 import IntermediatesSettingsSketch from '@components/annotated/IntermediatesSettingsSketch.astro';
 
-जनरेशन अस्थायी इमेज और वीडियो पीछे छोड़ता है: canvas composites, filter previews, staging candidates और दूसरी फ़ाइलें जो कभी gallery तक नहीं पहुँचीं। ये **intermediates** disk space घेरते हैं। **Settings › Intermediates** दिखाता है कि हर project कितनी जगह वापस पा सकता है और सिर्फ़ वही हटाता है जिसकी अब किसी को ज़रूरत नहीं।
+जनरेशन अस्थायी इमेज और वीडियो पीछे छोड़ता है: canvas composites, filter previews, staging candidates और दूसरी फ़ाइलें जो कभी gallery तक नहीं पहुँचीं। ये **intermediates** disk space घेरते हैं। **Preferences › Intermediates** दिखाता है कि हर project कितनी जगह वापस पा सकता है और सिर्फ़ वही हटाता है जिसकी अब किसी को ज़रूरत नहीं।
 
-इसे Settings से खोलें, या यहाँ से:
+इसे Preferences से खोलें, या यहाँ से:
 
 - किसी project का actions मेनू: **Delete intermediates…** उस project के लिए filter किया हुआ सेक्शन खोलता है। बाकी देखने के लिए project tag हटाएँ (**Show all projects**);
-- Settings में **Data & workspace**: **Manage intermediates…**;
+- Preferences में **Data & workspace**: **Manage intermediates…**;
 - Users पेज (administrators): किसी account की row पर brush बटन उस account के लिए सेक्शन खोलता है।
 
 ## Intermediates सेक्शन
 
-<IntermediatesSettingsSketch label="Settings के Intermediates सेक्शन का sketch: Refresh बटन वाला header, search field और account filter, Delete बटन वाला select-all bar, और Used और Unused counts के साथ हर project के लिए एक row। क्रमांकित callouts नीचे बताए गए controls को चिह्नित करते हैं।">
+<IntermediatesSettingsSketch label="Preferences के Intermediates सेक्शन का sketch: Refresh बटन वाला header, search field और account filter, Delete बटन वाला select-all bar, और Used और Unused counts के साथ हर project के लिए एक row। क्रमांकित callouts नीचे बताए गए controls को चिह्नित करते हैं।">
   <Callout x={91.25} y={15.25} labelSide="left" label="Refresh">Counts को फिर से लोड करता है, और ऐसा deletion पकड़ लेता है जो चल रहा है लेकिन दिख नहीं रहा, उदाहरण के लिए किसी दूसरे टैब में शुरू किया गया।</Callout>
   <Callout x={68.75} y={20} labelSide="left" label="खोज">Rows को project के नाम से filter करता है। Administrators account के नाम और emails भी खोज सकते हैं।</Callout>
   <Callout x={82.8} y={19} labelSide="top" label="Account filter">सिर्फ़ administrators के लिए। सेक्शन आपके अपने account से शुरू होता है; हर account की सूची देखने के लिए filter हटाएँ (**Show everyone**), और **My account** आपके account पर वापस ले जाता है।</Callout>
@@ -38,7 +38,7 @@ Rows वापस पाने योग्य size के अनुसार �
 
 <Steps>
 
-1. **Settings › Intermediates** खोलें।
+1. **Preferences › Intermediates** खोलें।
 
 2. जिन projects की सफ़ाई करनी है उन्हें tick करें, या **Select all** चुनें।
 

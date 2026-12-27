@@ -186,7 +186,7 @@ Geben Sie v7 vor dem ersten Start ein eigenes Root-Verzeichnis **und eine eigene
 - **Manuelle Installation:** Installieren Sie v7 in ein neues Verzeichnis, wie unter [Manuelle Installation](/start-here/manual/) beschrieben, und starten Sie es mit `--root`, gesetzt auf dieses Verzeichnis, oder setzen Sie die Umgebungsvariable `INVOKEAI_ROOT`. `--root` hat Vorrang vor `INVOKEAI_ROOT`, und dieses hat Vorrang vor dem Verzeichnis der aktiven virtuellen Umgebung; siehe [InvokeAI-Root-Verzeichnis](/configuration/invokeai-yaml/#invokeai-root-directory).
 
 :::caution[Halten Sie die Modellordner getrennt]
-Lassen Sie `models_dir` der beiden Installationen nicht auf denselben Ordner zeigen. Jede Installation kennt nur die Modelle, die sie selbst installiert hat. Daher führt **Clean up orphaned models** im Model Manager der einen Installation die Modelle der anderen Installation als verwaist auf und bietet an, sie zu löschen.
+Lassen Sie `models_dir` der beiden Installationen nicht auf denselben Ordner zeigen. Jede Installation kennt nur die Modelle, die sie selbst installiert hat. Daher führt **Clean up orphaned models** auf der Seite Models der einen Installation die Modelle der anderen Installation als verwaist auf und bietet an, sie zu löschen.
 :::
 
 [Starten Sie v7 privat und richten Sie seinen ersten Administrator ein](/configuration/multi-user-mode/admin-guide/#set-up-multi-user-mode). Prüfen Sie im Startprotokoll Root-Verzeichnis und Datenbank von v7 und vergewissern Sie sich dann, dass die Anmeldung als Administrator funktioniert und die Galerie neu und leer ist, bevor Sie den Netzwerkzugriff aktivieren.

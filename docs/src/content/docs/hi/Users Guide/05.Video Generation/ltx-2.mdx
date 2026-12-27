@@ -46,11 +46,11 @@ Distilled transformer की जगह इसे क्यों इस्ते
 
 ## Last frames और keyframes
 
-**Last Frame** अकेले या first frame के साथ काम करता है, जैसे MiniMax H3 पर। First frame के विपरीत, जो सीधे clip की शुरुआत को बदल देता है, last frame model के input में clip के आखिरी frame पर रखे गए एक अतिरिक्त *keyframe* के रूप में जोड़ा जाता है, और जनरेट किए गए frames उसकी ओर निर्देशित किए जाते हैं। Extension कहाँ पहुँचे, यह निर्देशित करने के लिए last frame को **Initial Video** के साथ भी जोड़ा जा सकता है।
+**Last frame** अकेले या first frame के साथ काम करता है, जैसे MiniMax H3 पर। First frame के विपरीत, जो सीधे clip की शुरुआत को बदल देता है, last frame model के input में clip के आखिरी frame पर रखे गए एक अतिरिक्त *keyframe* के रूप में जोड़ा जाता है, और जनरेट किए गए frames उसकी ओर निर्देशित किए जाते हैं। Extension कहाँ पहुँचे, यह निर्देशित करने के लिए last frame को **Initial video** के साथ भी जोड़ा जा सकता है।
 
-## Conditioning Clip
+## Conditioning clip
 
-LTX-2 model चुना होने पर, पैनल एक **Conditioning Clip** slot देता है। एक clip drop करें और **Use from this clip** के तहत चुनें कि model को उसका कौन-सा आधा हिस्सा दिया जाए — वह दूसरा आधा जनरेट करता है:
+LTX-2 model चुना होने पर, पैनल एक **Conditioning clip** slot देता है। एक clip drop करें और **Use from this clip** के तहत चुनें कि model को उसका कौन-सा आधा हिस्सा दिया जाए — वह दूसरा आधा जनरेट करता है:
 
 * **Its soundtrack — generate the picture** (audio-to-video)। Clip का audio स्थिर रखा जाता है और LTX-2 उससे मेल खाता वीडियो जनरेट करता है, होंठों की हरकत तक। Output में **मूल recording** होती है, उसका re-synthesis नहीं।
 * **Its picture — generate the soundtrack** (video-to-audio)। Clip के frames स्थिर रखे जाते हैं और LTX-2 उनके लिए एक soundtrack जनरेट करता है।
@@ -59,7 +59,7 @@ Clip run की लंबाई तय करता है: soundtrack भूम
 
 इसके काम करने के तरीके से कुछ नियम निकलते हैं:
 
-* Soundtrack भूमिका में, **First Frame** और **Last Frame** को clip के साथ जोड़ा जा सकता है: audio के लिए जनरेट किया गया picture आपकी इमेज पर शुरू या खत्म होता है। किसी खास character को soundtrack बोलते या गाते हुए animate करने का यही तरीका है — उसका portrait first frame के रूप में सेट करें। तब aspect ratio first frame से आता है, या last frame से जब सिर्फ़ वही सेट हो।
+* Soundtrack भूमिका में, **First frame** और **Last frame** को clip के साथ जोड़ा जा सकता है: audio के लिए जनरेट किया गया picture आपकी इमेज पर शुरू या खत्म होता है। किसी खास character को soundtrack बोलते या गाते हुए animate करने का यही तरीका है — उसका portrait first frame के रूप में सेट करें। तब aspect ratio first frame से आता है, या last frame से जब सिर्फ़ वही सेट हो।
 * Picture भूमिका पहले से हर frame देती है, इसलिए इसे first या last frame के साथ नहीं जोड़ा जा सकता। जब तक इनमें से कोई सेट है, वह भूमिका उपलब्ध नहीं होती और drop किया गया clip soundtrack भूमिका में आता है; clip को उसके picture के लिए रखे होने पर कोई frame सेट करने से clip हट जाता है, और frame fields यह पहले से बता देते हैं। कोई भी भूमिका initial वीडियो के साथ नहीं जुड़ती।
 * सिर्फ़ single-pass resolutions (512p, 704p, 768p) चल सकते हैं; 1024p या 1536p चुना होने पर, Invoke बटन कोई दूसरा चुनने को कहता है। [Two-stage](#two-stage-presets) refine pass हर चीज़ में फिर से noise डालता है, जो स्थिर रखी गई stream को बिगाड़ देगा।
 * Picture भूमिका में, output में **आपकी मूल footage** अपने resolution पर नए soundtrack के साथ होती है। Model खुद clip को जनरेशन canvas पर resize करके देखता है, जिसका aspect ratio पैनल clip से लेता है, इसलिए soundtrack पूरे frame के लिए जनरेट होता है।
@@ -86,7 +86,7 @@ LTX-2.5 एक छोटे **duration head** के साथ आता है 
 
 * इसे चालू करने पर, head clip की लंबाई चुनता है, और **Frames, Max frames बन जाता है** — वह सबसे लंबा clip जिसे वह चुन सकता है। यह संख्या फिर भी run की memory तय करती है, इसलिए यह editable रहती है, और इसका help text सेकंडों में सीमा दिखाता है। लंबे shots की अनुमति देने के लिए इसे बढ़ाएँ।
 * Head एक सेकंड (या LTX-2 द्वारा बनाया जाने वाला सबसे छोटा clip) और Max frames के बीच, clip के frame rate पर (पैनल का FPS, या extension के लिए source का), चुनता है, और 8·n + 1 frame grid पर आता है। अगर Max frames इतना छोटा है कि उसके पास चुनने को कुछ न बचे, तो clip बस उसी लंबाई पर चलता है।
-* [Extension](#extending-with-ltx-2) के लिए prompt आगे के हिस्से का वर्णन करता है, इसलिए head source clip के frame rate पर नई सामग्री की लंबाई चुनता है, और Context Frames उसके आगे जोड़े जाते हैं। Max frames फिर भी context सहित पूरे जनरेट किए गए clip को गिनता है।
+* [Extension](#extending-with-ltx-2) के लिए prompt आगे के हिस्से का वर्णन करता है, इसलिए head source clip के frame rate पर नई सामग्री की लंबाई चुनता है, और Context frames उसके आगे जोड़े जाते हैं। Max frames फिर भी context सहित पूरे जनरेट किए गए clip को गिनता है।
 * Audio-to-video और video-to-audio के लिए यह बंद रहता है, जहाँ conditioning clip लंबाई तय करता है।
 * जो लंबाई चली, वही वीडियो में दर्ज होती है, इसलिए उसे recall करने पर ठीक वही clip दोबारा बनता है; इसी कारण recall, Auto duration को बंद कर देता है।
 
@@ -94,19 +94,19 @@ Duration head एक अलग, वैकल्पिक 3.6 MB इंस्ट�
 
 ## LTX-2 से extend करना
 
-LTX-2 किसी clip को एक अकेले still से नहीं, बल्कि उसके **आखिरी frames और आखिरी sound** से आगे बढ़ाता है। Trim किए गए source के आखिरी *Context Frames* (default **17**, 24 fps पर लगभग 0.7 s) नए clip की शुरुआत में स्थिर रखे जाते हैं, picture और audio साथ-साथ, ताकि model वह motion और sound देख सके जिसे वह आगे बढ़ा रहा है। फिर उसी हिस्से को cross-fade करके नए clip को source से जोड़ा जाता है, इसलिए जोड़ पर दो अलग-अलग पलों की जगह एक ही पल की दो copies मिलती हैं।
+LTX-2 किसी clip को एक अकेले still से नहीं, बल्कि उसके **आखिरी frames और आखिरी sound** से आगे बढ़ाता है। Trim किए गए source के आखिरी *Context frames* (default **17**, 24 fps पर लगभग 0.7 s) नए clip की शुरुआत में स्थिर रखे जाते हैं, picture और audio साथ-साथ, ताकि model वह motion और sound देख सके जिसे वह आगे बढ़ा रहा है। फिर उसी हिस्से को cross-fade करके नए clip को source से जोड़ा जाता है, इसलिए जोड़ पर दो अलग-अलग पलों की जगह एक ही पल की दो copies मिलती हैं।
 
-Context, frame budget से आता है: extension **Frames − Context Frames** नए frames जोड़ता है, और Context Frames का help text यह संख्या दिखाता है। [Auto duration](#auto-duration) के तहत यह अधिकतम है जो यह जोड़ सकता है; head कम चुन सकता है। इसे चुनते समय trade-offs:
+Context, frame budget से आता है: extension **Frames − Context frames** नए frames जोड़ता है, और Context frames का help text यह संख्या दिखाता है। [Auto duration](#auto-duration) के तहत यह अधिकतम है जो यह जोड़ सकता है; head कम चुन सकता है। इसे चुनते समय trade-offs:
 
 * **लंबा context source का ज़्यादा हिस्सा आगे ले जाता है।** 17 frames motion और किसी sound के *tone* के लिए काफ़ी हैं, लेकिन उसका सिर्फ़ लगभग एक syllable: 17 पर किसी गाने को extend करने से आगे का हिस्सा अक्सर एक लंबे खिंचे हुए सुर में बदल जाता है। Context को 33–49 तक बढ़ाने से rhythm और cadence लौट आते हैं।
 * **इसके साथ Frames भी बढ़ाएँ।** 121 frames पर, context 17 से 104 नए frames जुड़ते हैं; context 49 से सिर्फ़ 72।
-* **ऊपरी सीमा source पर निर्भर करती है।** जोड़ को source के अपने resolution पर overlap को memory में समाना होता है, इसलिए बड़े sources, Context Frames की सीमा को कम कर देते हैं। Control का maximum पहले से यह दर्शाता है।
+* **ऊपरी सीमा source पर निर्भर करती है।** जोड़ को source के अपने resolution पर overlap को memory में समाना होता है, इसलिए बड़े sources, Context frames की सीमा को कम कर देते हैं। Control का maximum पहले से यह दर्शाता है।
 
-Context Frames, Frames वाले ही 8·n + 1 grid पर चलता है (9, 17, 25, 33 …)।
+Context frames, Frames वाले ही 8·n + 1 grid पर चलता है (9, 17, 25, 33 …)।
 
 ## Audio-to-video और video-to-audio
 
-LTX-2 picture और soundtrack को एक sequence के रूप में जनरेट करता है, इसलिए यह किसी भी stream को स्थिर रखकर सिर्फ़ दूसरी जनरेट कर सकता है — वही तरीका जिससे first frame एक इमेज को स्थिर रखता है, पूरी stream पर लागू किया गया। पैनल इसे [Conditioning Clip](#conditioning-clip) के रूप में देता है:
+LTX-2 picture और soundtrack को एक sequence के रूप में जनरेट करता है, इसलिए यह किसी भी stream को स्थिर रखकर सिर्फ़ दूसरी जनरेट कर सकता है — वही तरीका जिससे first frame एक इमेज को स्थिर रखता है, पूरी stream पर लागू किया गया। पैनल इसे [Conditioning clip](#conditioning-clip) के रूप में देता है:
 
 * **Audio-to-video** clip के soundtrack को encode करता है और उसे हर step पर स्थिर रखता है। चूँकि model ने हमेशा picture और sound को साथ सीखा है, यह वीडियो को audio के साथ मिलाता है — camera की ओर बोलते या गाते चेहरे को मेल खाती होंठों की हरकत मिलती है। Output में मूल recording होती है, इसलिए audio से कुछ नहीं खोता। दोनों modes एक-दूसरे के दर्पण हैं: हर एक आपकी दी गई stream को बिना छुए लौटाता है। First या last frame *picture* stream का एक हिस्सा स्थिर रखता है, इसलिए वह स्थिर soundtrack के साथ उसी तरह जुड़ता है जैसे जनरेट किए गए soundtrack के साथ।
 * **Video-to-audio** clip के frames स्थिर रखता है और एक soundtrack जनरेट करता है। Output आपकी मूल footage है, frame दर frame, जिसमें जनरेट किया गया soundtrack mux किया गया है।
@@ -135,7 +135,7 @@ Starter models की सूची में अलग से उपलब्ध
 
 Card पर, Q4_K_M build ~12.5 GiB लेता है, int8 के ~18 GiB के मुकाबले, और Q8_0 ~19.2 GiB। RTX 4090 पर 1248×704×121 frames पर (Distilled, 8 steps) Q4_K_M पूरी तरह resident रहा और 6.1 s/step पर चला, int8 के 5.8–6.0 s/step के मुकाबले, जो 94 % resident चला; Q8_0, 5.45 s/step पर चला। छोटे sizes पर अंतर बढ़ता है, क्योंकि 4- से 6-bit weights को unpack करने की लागत हर step पर एक जैसी होती है, clip कितना भी छोटा हो: 896×512×49 frames पर Q4_K_M 1.87 s/step पर चला, int8 1.64 पर और Q8_0 1.28 पर। उसी seed पर, Q8_0 लगभग int8 जैसा ही वीडियो render करता है; Q4_K_M दृश्य को अलग तरह से frame कर सकता है।
 
-दो तरह के GGUF इंस्टॉल करते समय अस्वीकार किए जाते हैं: LTX-2.3 builds (`unsloth/LTX-2.3-GGUF`, `QuantStack/LTX-2.3-GGUF`), जैसे हर LTX-2.3 फ़ाइल होती है, और ComfyUI-GGUF `Q8_CR` builds; इनकी जगह Q8_0 build या int8 single file इस्तेमाल करें। Invoke के किसी पुराने version से इंस्टॉल किया गया GGUF unknown model के रूप में दर्ज हुआ था: उसे Model Manager में चुनें और **Re-identify model** इस्तेमाल करें। GGUF इंस्टॉल करने पर पूरी फ़ाइल एक बार RAM में पढ़ी जाती है, इसलिए कुछ पल के लिए इसे लगभग अपने साइज़ जितनी खाली RAM चाहिए।
+दो तरह के GGUF इंस्टॉल करते समय अस्वीकार किए जाते हैं: LTX-2.3 builds (`unsloth/LTX-2.3-GGUF`, `QuantStack/LTX-2.3-GGUF`), जैसे हर LTX-2.3 फ़ाइल होती है, और ComfyUI-GGUF `Q8_CR` builds; इनकी जगह Q8_0 build या int8 single file इस्तेमाल करें। Invoke के किसी पुराने version से इंस्टॉल किया गया GGUF unknown model के रूप में दर्ज हुआ था: उसे Models पेज पर चुनें और **Re-identify model** इस्तेमाल करें। GGUF इंस्टॉल करने पर पूरी फ़ाइल एक बार RAM में पढ़ी जाती है, इसलिए कुछ पल के लिए इसे लगभग अपने साइज़ जितनी खाली RAM चाहिए।
 
 **GGUF text encoders.** LTX-2.5 Gemma-4 encoder के ऐसे GGUF conversions जो उसका tokenizer और config अपने अंदर pack करते हैं, int8 फ़ोल्डर की तरह **Gemma-4 encoder** slot में जाते हैं: `Rootport/Nz-Gemma4-12B-LTX25` (इसके `TextEncoder` फ़ोल्डर की फ़ाइल; इसका Q4_K_M build starter models की सूची में है) और `elix3r/gemma4-12b-with-proj-ltx-2.5-GGUF` (license-gated: Hugging Face पर repository की शर्तें स्वीकार करें और token के साथ इंस्टॉल करें)। सिर्फ़ Gemma tower पढ़ा जाता है; इन फ़ाइलों में मौजूद text projection components फ़ोल्डर से आता है। Card पर tower Q4_K_M के रूप में ~7.6 GiB और Q5_K_M के रूप में ~9.2 GiB लेता है, int8 के ~12 GiB और bf16 के ~22 GiB के मुकाबले, और हर एक RTX 4090 पर लगभग एक सेकंड में prompt encode करता है। आठ prompts पर bf16 encoder से तुलना में मापा गया, तो elix3r के Q5_K_M के साथ connector outputs 4.1 % (वीडियो) और 1.6 % (audio) भटकते हैं, जो int8 के 2.0 % और 0.6 % के करीब है, और Rootport के Q4_K_M के साथ 5.6 % और 3.4 %। उसी seed पर ये सभी एक ही दृश्य render करते हैं; Q4_K_M उसे थोड़ा अलग frame करता है। Google का stock Gemma-4-12B GGUF इंस्टॉल के समय अस्वीकार किया जाता है: LTX-2 को Lightricks-tuned weights चाहिए।
 

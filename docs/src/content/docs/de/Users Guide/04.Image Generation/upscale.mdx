@@ -35,7 +35,7 @@ Das Panel **Upscale** vergrößert ein Bild. Zuerst vergrößert es ein Upscaler
   <PipelineStep title="Ergebnis" />
 </Pipeline>
 
-Ist kein Modell einer Art installiert, die das Panel benötigt (ein Spandrel-Upscaler, ein unterstütztes Hauptmodell oder das Tile- oder Union-ControlNet, das ein Modell erfordert), weist die jeweilige Auswahl darauf hin und bietet **Install a model** an, was Add Models im Model Manager öffnet, gefiltert auf diese Art. Benutzer, die keine Modelle verwalten dürfen, werden stattdessen gebeten, sich an einen Administrator zu wenden.
+Ist kein Modell einer Art installiert, die das Panel benötigt (ein Spandrel-Upscaler, ein unterstütztes Hauptmodell oder das Tile- oder Union-ControlNet, das ein Modell erfordert), weist die jeweilige Auswahl darauf hin und bietet **Install a model** an, was Add models auf der Seite Models öffnet, gefiltert auf diese Art. Benutzer, die keine Modelle verwalten dürfen, werden stattdessen gebeten, sich an einen Administrator zu wenden.
 
 ## Refine oder Model only
 
@@ -146,7 +146,7 @@ Wo eine Familie kein Tile-ControlNet hat, ist **Structure** ausgeblendet. Wo sie
   </TabItem>
 </Tabs>
 
-Ein Wert, der „beim Auswählen des Modells gesetzt“ wird, ist die Standardeinstellung des Modells, die Sie im Model Manager ändern können. Beim Wechsel von FLUX.2 zu einer anderen Familie wird **Steps** auf 30 zurückgesetzt.
+Ein Wert, der „beim Auswählen des Modells gesetzt“ wird, ist die Standardeinstellung des Modells, die Sie auf der Seite Models ändern können. Beim Wechsel von FLUX.2 zu einer anderen Familie wird **Steps** auf 30 zurückgesetzt.
 
 :::note[Ausgabegröße]
 FLUX.1, FLUX.2, Z-Image, Krea-2, Qwen Image und MOSS-Image benötigen Größen, die ein Vielfaches von 16 sind. Ist das vergrößerte Bild das nicht, verkleinert das Panel es vor dem Detail-Durchgang leicht auf die nächste passende Größe: Aus 2040 px werden 2032 px. Andere Familien sowie Model only runden auf ein Vielfaches von 8 ab.
@@ -205,7 +205,7 @@ Upscaler speichern ihre native Skalierung bei der Installation. Ein mit einer fr
 
 <Steps>
 
-1. Klicken Sie unter dem Spandrel-Modell auf **Open in Model Manager** oder öffnen Sie die Seite des Upscalers dort selbst.
+1. Klicken Sie unter dem Spandrel-Modell auf **Open in Models** oder öffnen Sie die Seite des Upscalers dort selbst.
 
 2. Klicken Sie auf **Re-identify model** und bestätigen Sie. Invoke untersucht die Datei erneut, und die Seite zeigt danach die native Skalierung. Das erneute Identifizieren setzt auch die benutzerdefinierte Variante und die Standardeinstellungen des Modells zurück.
 

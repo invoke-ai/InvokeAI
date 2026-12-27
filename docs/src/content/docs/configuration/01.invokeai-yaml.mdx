@@ -232,7 +232,7 @@ The PiD decoder's attention is ranked the same way, but not reported. Images can
 
 #### Image Subfolder Strategy
 
-By default, generated images are stored in a single flat directory under `outputs/images/`. The `image_subfolder_strategy` setting lets you organize newly-created images into subfolders automatically. You can edit this setting in `invokeai.yaml` or, as an admin user, under **Settings → Server → Image storage**.
+By default, generated images are stored in a single flat directory under `outputs/images/`. The `image_subfolder_strategy` setting lets you organize newly-created images into subfolders automatically. You can edit this setting in `invokeai.yaml` or, as an admin user, under **Preferences → Server → Image storage**.
 
 ```yaml
 image_subfolder_strategy: flat # default value
@@ -299,13 +299,13 @@ db_synchronous: full # default value
 
 The setting can also be given as the `INVOKEAI_DB_SYNCHRONOUS` environment variable.
 
-**`normal` cannot corrupt the database, as long as WAL is in effect.** InvokeAI runs SQLite in WAL mode, and WAL guarantees a consistent database either way. What `normal` gives up is the _most recent transactions_ if the machine loses power or the OS crashes mid-write — a just-written image record or a queue status. The image file itself survives on disk, but nothing rebuilds the row, and the gallery is driven by the database: the image is simply gone from it. An administrator can use **Settings > Data & workspace > Gallery maintenance** to review and remove database records whose image files are missing, or archive untracked image files for later review. Maintenance does not import archived files; use the separate `invokeai/frontend/install/import_images.py` script to import images.
+**`normal` cannot corrupt the database, as long as WAL is in effect.** InvokeAI runs SQLite in WAL mode, and WAL guarantees a consistent database either way. What `normal` gives up is the _most recent transactions_ if the machine loses power or the OS crashes mid-write — a just-written image record or a queue status. The image file itself survives on disk, but nothing rebuilds the row, and the gallery is driven by the database: the image is simply gone from it. An administrator can use **Preferences > Data & workspace > Gallery maintenance** to review and remove database records whose image files are missing, or archive untracked image files for later review. Maintenance does not import archived files; use the separate `invokeai/frontend/install/import_images.py` script to import images.
 
 Running the database on a network share is not a supported configuration -- SQLite's locking is unreliable over NFS and SMB, and this is worth avoiding for reasons well beyond durability. Keep `db_dir` on local storage.
 
 The safeguard exists anyway, because WAL needs shared memory and a few setups cannot provide it: a database on a network share, some container volume drivers, and SQLite builds compiled without WAL all leave a rollback journal in place instead — and on a rollback journal, `normal` _can_ corrupt the database on power loss. InvokeAI reads back the journal mode it actually got, so in that case it ignores `normal`, uses `full`, and logs a warning naming the mode. An in-memory database (`use_memory_db`) has no durability to trade and is unaffected.
 
-`db_synchronous` applies to the application's own database connection, which gallery maintenance (an administrator action in Settings) uses too, and to the image import script, `invokeai/frontend/install/import_images.py`, which reads the same `invokeai.yaml`. The measurements below describe the running app.
+`db_synchronous` applies to the application's own database connection, which gallery maintenance (an administrator action in Preferences) uses too, and to the image import script, `invokeai/frontend/install/import_images.py`, which reads the same `invokeai.yaml`. The measurements below describe the running app.
 
 Measured on a copy of a real library, 300 single-row inserts each committed on its own:
 

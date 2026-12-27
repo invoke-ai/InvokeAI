@@ -22,7 +22,7 @@ del panel Generate para adoptar los nuevos valores predeterminados.
 
 Ambos checkpoints se publican bajo la **FLUX Kommunity License v1.0**: uso no comercial, o uso comercial
 para empresas con ingresos anuales inferiores a 5 millones de US$. Los repositorios de Black Forest Labs tienen acceso restringido: acepta la licencia en
-la página del modelo en HuggingFace y añade tu token de HuggingFace en **API Keys** en el Model Manager. Las copias
+la página del modelo en HuggingFace y añade tu token de HuggingFace en **API Keys** en la página Models. Las copias
 GGUF no tienen acceso restringido, pero se aplica la misma licencia.
 
 Esto es un resumen, no asesoramiento legal. Lee la licencia completa en la página del modelo en HuggingFace antes de usar un modelo
@@ -76,7 +76,7 @@ con los interruptores activados se comparan con imágenes bf16 hechas con ese mi
 
 ## Instalación
 
-El paquete **FLUX.3** del Model Manager instala el transformer GGUF Q4_K_M, el codificador Qwen3-VL 4B
+El paquete **FLUX.3** de la página Models instala el transformer GGUF Q4_K_M, el codificador Qwen3-VL 4B
 y el VAE de FLUX.2. Ninguno de ellos tiene acceso restringido.
 
 FLUX.3 necesita tres componentes:
@@ -100,7 +100,7 @@ no están rellenados. Un modelo Diffusers usa sus componentes incluidos, salvo q
 
 Las versiones int8 y nvfp4 de Comfy-Org de ambos checkpoints son modelos iniciales. Black Forest Labs también publica una versión fp8
 (`fp8r`) y una nvfp4 de cada uno, en la carpeta `variants/` de sus repositorios. No son modelos iniciales,
-porque los archivos de Klein y de Klein Base se llaman ambos `model.safetensors`. Instala uno por URL en el Model Manager
+porque los archivos de Klein y de Klein Base se llaman ambos `model.safetensors`. Instala uno por URL en la página Models
 y después cámbiale el nombre para poder distinguir los modelos. Las URL están fijadas a las revisiones con las que se comprobó InvokeAI:
 el archivo de Klein se cargó completo, y el de Klein Base se comparó con él por su cabecera.
 
@@ -151,7 +151,7 @@ siempre se codifican en mosaicos de 512 px. Los mosaicos mantienen la memoria ac
 ## LoRAs
 
 Los LoRAs de FLUX.3 se instalan como cualquier otro y aparecen en **Concepts** en el panel Generate. Instala el archivo
-`.safetensors` del LoRA, por ejemplo pegando su URL de descarga en el Model Manager, o una carpeta de LoRA de Diffusers
+`.safetensors` del LoRA, por ejemplo pegando su URL de descarga en la página Models, o una carpeta de LoRA de Diffusers
 (`pytorch_lora_weights.safetensors`). Un LoRA puede nombrar las capas del transformer de una de estas dos formas:
 
 - los nombres de módulo de diffusers: bajo `transformer.`, como guardan el LoRA de un pipeline los entrenadores de diffusers y de SimpleTuner;
@@ -195,7 +195,7 @@ se entrenan con Klein Base. Lo bien que funcione uno con el número de pasos de 
   salto. InvokeAI carga un LoRA así sin ellas y lo indica en el registro. Úsalo con Klein Base con CFG Scale `1.0` y
   de 4 a 8 pasos; los resultados difieren de los del propio sampler de PDD.
 - Los LoRAs instalados con una versión anterior de InvokeAI se registraron como LoRAs de FLUX.1 o como modelos desconocidos. Selecciona uno
-  en el Model Manager y usa **Re-identify model** para registrarlo como LoRA de FLUX.3.
+  en la página Models y usa **Re-identify model** para registrarlo como LoRA de FLUX.3.
 
 ## Canvas
 
@@ -300,7 +300,7 @@ se carga.
 
 Los dos archivos únicos de ComfyUI también sirven como codificador Qwen3.5 9B, así que el selector de codificador de MOSS-Image los muestra. MOSS-Image
 se entrenó con el codificador original, así que usa con él el archivo de codificador MOSS-Image de Comfy-Org. Un archivo de upsampler instalado como
-Qwen3.5 Encoder también sirve como Text LLM una vez que se vuelve a identificar (**Re-identify** en el Model Manager).
+Qwen3.5 Encoder también sirve como Text LLM una vez que se vuelve a identificar (**Re-identify** en la página Models).
 
 ## Prompt upsampler en la generación
 

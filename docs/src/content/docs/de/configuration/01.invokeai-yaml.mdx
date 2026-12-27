@@ -232,7 +232,7 @@ Die Attention des PiD-Decoders wird genauso eingereiht, aber nicht gemeldet. Bil
 
 #### Strategie für Bild-Unterordner
 
-Standardmäßig werden generierte Bilder in einem einzigen flachen Verzeichnis unter `outputs/images/` gespeichert. Mit der Einstellung `image_subfolder_strategy` können Sie neu erstellte Bilder automatisch in Unterordnern organisieren. Sie können diese Einstellung in `invokeai.yaml` bearbeiten oder als Administrator unter **Settings → Server → Image storage**.
+Standardmäßig werden generierte Bilder in einem einzigen flachen Verzeichnis unter `outputs/images/` gespeichert. Mit der Einstellung `image_subfolder_strategy` können Sie neu erstellte Bilder automatisch in Unterordnern organisieren. Sie können diese Einstellung in `invokeai.yaml` bearbeiten oder als Administrator unter **Preferences → Server → Image storage**.
 
 ```yaml
 image_subfolder_strategy: flat # default value
@@ -299,13 +299,13 @@ db_synchronous: full # default value
 
 Die Einstellung kann auch über die Umgebungsvariable `INVOKEAI_DB_SYNCHRONOUS` angegeben werden.
 
-**`normal` kann die Datenbank nicht beschädigen, solange WAL aktiv ist.** InvokeAI betreibt SQLite im WAL-Modus, und WAL garantiert in beiden Fällen eine konsistente Datenbank. Was `normal` aufgibt, sind die _jüngsten Transaktionen_, wenn der Rechner während eines Schreibvorgangs den Strom verliert oder das Betriebssystem abstürzt — ein gerade geschriebener Bilddatensatz oder ein Warteschlangenstatus. Die Bilddatei selbst bleibt auf der Festplatte erhalten, aber nichts stellt die Zeile wieder her, und die Galerie wird von der Datenbank gesteuert: Das Bild ist dort einfach verschwunden. Ein Administrator kann mit **Settings > Data & workspace > Gallery maintenance** Datenbankeinträge prüfen und entfernen, deren Bilddateien fehlen, oder nicht erfasste Bilddateien zur späteren Prüfung archivieren. Die Wartung importiert keine archivierten Dateien; verwenden Sie zum Importieren von Bildern das separate Skript `invokeai/frontend/install/import_images.py`.
+**`normal` kann die Datenbank nicht beschädigen, solange WAL aktiv ist.** InvokeAI betreibt SQLite im WAL-Modus, und WAL garantiert in beiden Fällen eine konsistente Datenbank. Was `normal` aufgibt, sind die _jüngsten Transaktionen_, wenn der Rechner während eines Schreibvorgangs den Strom verliert oder das Betriebssystem abstürzt — ein gerade geschriebener Bilddatensatz oder ein Warteschlangenstatus. Die Bilddatei selbst bleibt auf der Festplatte erhalten, aber nichts stellt die Zeile wieder her, und die Galerie wird von der Datenbank gesteuert: Das Bild ist dort einfach verschwunden. Ein Administrator kann mit **Preferences > Data & workspace > Gallery maintenance** Datenbankeinträge prüfen und entfernen, deren Bilddateien fehlen, oder nicht erfasste Bilddateien zur späteren Prüfung archivieren. Die Wartung importiert keine archivierten Dateien; verwenden Sie zum Importieren von Bildern das separate Skript `invokeai/frontend/install/import_images.py`.
 
 Den Betrieb der Datenbank auf einer Netzwerkfreigabe unterstützen wir nicht -- die Sperrmechanismen von SQLite sind über NFS und SMB unzuverlässig, und das sollten Sie aus Gründen, die weit über die Dauerhaftigkeit hinausgehen, vermeiden. Halten Sie `db_dir` auf lokalem Speicher.
 
 Die Absicherung gibt es trotzdem, weil WAL gemeinsam genutzten Speicher benötigt, den manche Umgebungen nicht bereitstellen können: Eine Datenbank auf einer Netzwerkfreigabe, manche Volume-Treiber für Container und ohne WAL kompilierte SQLite-Builds verwenden stattdessen alle ein Rollback-Journal — und mit einem Rollback-Journal _kann_ `normal` die Datenbank bei einem Stromausfall beschädigen. InvokeAI liest den tatsächlich erhaltenen Journal-Modus zurück, ignoriert in diesem Fall `normal`, verwendet `full` und protokolliert eine Warnung mit dem Namen des Modus. Eine In-Memory-Datenbank (`use_memory_db`) hat keine Dauerhaftigkeit, die sie eintauschen könnte, und ist nicht betroffen.
 
-`db_synchronous` gilt für die eigene Datenbankverbindung der Anwendung, die auch die Galeriewartung (eine Administratoraktion in Settings) verwendet, sowie für das Bildimport-Skript `invokeai/frontend/install/import_images.py`, das dieselbe `invokeai.yaml` liest. Die folgenden Messungen beschreiben die laufende App.
+`db_synchronous` gilt für die eigene Datenbankverbindung der Anwendung, die auch die Galeriewartung (eine Administratoraktion in Preferences) verwendet, sowie für das Bildimport-Skript `invokeai/frontend/install/import_images.py`, das dieselbe `invokeai.yaml` liest. Die folgenden Messungen beschreiben die laufende App.
 
 Gemessen an einer Kopie einer echten Bibliothek, 300 einzeilige Inserts, jeder einzeln committet:
 

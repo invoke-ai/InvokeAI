@@ -10,17 +10,17 @@ import { Steps } from '@astrojs/starlight/components';
 import Callout from '@components/annotated/Callout.astro';
 import IntermediatesSettingsSketch from '@components/annotated/IntermediatesSettingsSketch.astro';
 
-Generation leaves temporary images and videos behind: canvas composites, filter previews, staging candidates and other files that never reached the gallery. These **intermediates** take up disk space. **Settings › Intermediates** shows how much space each project could reclaim and deletes only what nothing needs any more.
+Generation leaves temporary images and videos behind: canvas composites, filter previews, staging candidates and other files that never reached the gallery. These **intermediates** take up disk space. **Preferences › Intermediates** shows how much space each project could reclaim and deletes only what nothing needs any more.
 
-Open it from Settings, or from:
+Open it from Preferences, or from:
 
 - a project's actions menu: **Delete intermediates…** opens the section filtered to that project. Remove the project tag (**Show all projects**) to see the others;
-- **Data & workspace** in Settings: **Manage intermediates…**;
+- **Data & workspace** in Preferences: **Manage intermediates…**;
 - the Users page (administrators): the brush button on an account's row opens the section on that account.
 
 ## The Intermediates section
 
-<IntermediatesSettingsSketch label="Sketch of Settings, Intermediates section: a header with a Refresh button, a search field and account filter, a select-all bar with a Delete button, and one row per project with Used and Unused counts. Numbered callouts mark the controls described below.">
+<IntermediatesSettingsSketch label="Sketch of Preferences, Intermediates section: a header with a Refresh button, a search field and account filter, a select-all bar with a Delete button, and one row per project with Used and Unused counts. Numbered callouts mark the controls described below.">
   <Callout x={91.25} y={15.25} labelSide="left" label="Refresh">Reloads the counts, and picks up a deletion that is running but not shown, for example one started in another tab.</Callout>
   <Callout x={68.75} y={20} labelSide="left" label="Search">Filters the rows by project name. Administrators can also search account names and emails.</Callout>
   <Callout x={82.8} y={19} labelSide="top" label="Account filter">Administrators only. The section starts on your own account; remove the filter (**Show everyone**) to list every account, and **My account** returns to yours.</Callout>
@@ -38,7 +38,7 @@ Rows are sorted by reclaimable size, 50 to a page. Sizes are measured in the bac
 
 <Steps>
 
-1. Open **Settings › Intermediates**.
+1. Open **Preferences › Intermediates**.
 
 2. Tick the projects to clean up, or **Select all**.
 

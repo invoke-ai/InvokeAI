@@ -322,7 +322,7 @@ pid_memory_optimization: true
 
 ## Calibrar la memoria de trabajo de un modelo
 
-En el Model Manager, selecciona un modelo, abre **Working memory** y elige **Calibrate**.
+En la página Models, selecciona un modelo, abre **Working memory** y elige **Calibrate**.
 
 Las estimaciones de decodificación de Invoke se miden en unas pocas GPU de referencia. Tu GPU, tu driver y tus ajustes pueden necesitar más o menos. Una
 calibración mide lo que realmente ocupa la decodificación con el VAE de un modelo en tu GPU, e Invoke usa esas mediciones a partir de
@@ -346,7 +346,7 @@ entonces.
   era antes.
 - **Qué cambia**: las decodificaciones hasta el mayor tamaño medido usan los valores medidos, más el mismo margen del 5% que
   llevan los valores integrados. Las mediciones infladas por un pool de memoria de GPU fragmentado, o tomadas mientras el VAE solo estaba parcialmente
-  en la GPU, se excluyen, y el Model Manager muestra esos tamaños como no contabilizados. Las decodificaciones más grandes usan la mayor de las dos
+  en la GPU, se excluyen, y la página Models muestra esos tamaños como no contabilizados. Las decodificaciones más grandes usan la mayor de las dos
   estimaciones, la medida o la integrada. Una decodificación con mosaicos usa las mediciones para cada mosaico cuando
   necesitan más que los valores integrados, y mantiene los valores integrados para lo que añade la división en mosaicos. Otros modelos que decodifican de la misma forma (por ejemplo, los modelos SD1.5 y SDXL
   cuando calibras un modelo SDXL) también usan las mediciones. Como la estimación decide cuándo una decodificación grande se
@@ -356,17 +356,17 @@ entonces.
   relacionadas con la memoria y los ajustes de memoria de Invoke. Después de un cambio así, Invoke vuelve a los valores integrados hasta que
   vuelvas a calibrar. Una actualización del driver conserva las mediciones, pero las marca como posiblemente desactualizadas hasta que vuelvas a
   calibrar.
-- **Detenerla**: detener una calibración iniciada desde el Model Manager, o vaciar la cola mientras se ejecuta, descarta
-  todo lo que esa calibración midió, incluidos los tamaños que ya habían terminado; el Model Manager muestra esos tamaños como
+- **Detenerla**: detener una calibración iniciada desde la página Models, o vaciar la cola mientras se ejecuta, descarta
+  todo lo que esa calibración midió, incluidos los tamaños que ya habían terminado; la página Models muestra esos tamaños como
   no contabilizados porque se detuvo la calibración. Vuelve a calibrar para medirlos. Si un tamaño falla por otro motivo,
   por ejemplo porque la GPU se queda sin memoria en el tamaño mayor, los tamaños que terminaron siguen contando. Una ejecución de
   calibración enviada a través de la API sin un `attempt_id` cuenta por sí sola: si se detiene, conserva los tamaños que midió.
   Si no deben contar, elimina la ejecución a través de la API (`DELETE /api/v2/models/working_memory/runs/{run_id}`), o
-  restablece la calibración del modelo en el Model Manager.
+  restablece la calibración del modelo en la página Models.
 - **Qué no cubre**: las codificaciones de imagen a imagen y de inpainting mantienen los valores integrados.
-- **Restablecer**: elimina la calibración de un modelo desde el Model Manager, o todas las calibraciones de esta GPU; el cambio se aplica
+- **Restablecer**: elimina la calibración de un modelo desde la página Models, o todas las calibraciones de esta GPU; el cambio se aplica
   de inmediato. Restablecer un modelo solo elimina sus propias mediciones: cuando las mediciones de otros modelos cubren la misma
-  decodificación, esas se siguen aplicando, y el Model Manager muestra qué modelos la midieron. En otro caso, vuelven a aplicarse los valores
+  decodificación, esas se siguen aplicando, y la página Models muestra qué modelos la midieron. En otro caso, vuelven a aplicarse los valores
   integrados.
 
 Las mediciones se guardan junto a la base de datos en `working_memory/<device class id>.json`.

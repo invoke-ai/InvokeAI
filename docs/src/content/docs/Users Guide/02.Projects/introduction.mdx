@@ -27,12 +27,12 @@ Invoke saves projects automatically on the server, so there is no Save button to
 | Canvas layers and settings | Installed models |
 | Open workflows, and which one is active | Your workflow library |
 | Panel layout and floating widgets | Saved layout presets |
-| Prompt history, and the Invoke routing (source and destination) | Preferences, theme and hotkeys |
+| Prompt history, and the Invoke routing (source and destination) | Preferences, theme and keyboard shortcuts |
 | Widget settings you change inside the project, such as gallery filters or the **NSFW checker** | Your defaults for those settings |
 | The Preview's **Auto-switch** mode | Boards in the Library |
 | The project's boards and the images and videos on them | Generate recipes |
 
-Widget settings, including the Generate widget's **Use CPU noise**, **NSFW checker** and **Invisible watermark** (they apply to every generation in the project, Canvas included), use the project's own value where you changed it inside the project, otherwise your default, otherwise Invoke's. Set your defaults on the Launchpad under **Preferences**. A change made in an open project applies to that project only and marks the setting with a dot; click the dot to make the value your default (**Use as my default**) or to drop it and follow your default again (**Follow my default**). Settings that apply to the whole server say so in **Settings**.
+Widget settings, including the Generate widget's **Use CPU noise**, **NSFW checker** and **Invisible watermark** (they apply to every generation in the project, Canvas included), use the project's own value where you changed it inside the project, otherwise your default, otherwise Invoke's. Set your defaults outside the editor, under **Preferences** in the sidebar. A change made in an open project applies to that project only and marks the setting with a dot; click the dot to make the value your default (**Use as my default**) or to drop it and follow your default again (**Follow my default**). Settings that apply to the whole server say so in **Preferences**.
 
 Undo history is not saved. It lasts only while the project is open in your browser, so reloading the page or closing the project starts a fresh history.
 
@@ -40,7 +40,7 @@ Undo history is not saved. It lasts only while the project is open in your brows
 
 The **Home** page is the first thing you see when Invoke opens, after you sign in. It shows the project you edited most recently under **Pick up where you left off**, a row of **Recent projects** with your pinned projects first, and tiles for starting something new. If your projects cannot be loaded, Home and **Projects** say so with a **Retry** button instead of showing an empty library.
 
-To skip Home, set **On startup, open** to **Most recent project** in Settings (**Behavior**). Invoke then reopens the projects you had open, or the project you edited last if you had none open. A link to a specific page still opens that page. While it opens them, the loading screen offers **Stay on the Launchpad**. If that work did not finish opening the last time Invoke started, Invoke opens the Launchpad instead, once, and says why, so a project that fails to open never traps every launch.
+To skip Home, set **On startup, open** to **Most recent project** in Preferences (**Behavior**). Invoke then reopens the projects you had open, or the project you edited last if you had none open. A link to a specific page still opens that page. While it opens them, the loading screen offers **Stay on Home**. If that work did not finish opening the last time Invoke started, Invoke opens Home instead, once, and says why, so a project that fails to open never traps every launch.
 
 To create a project, click **New project**. The arrow beside it (**Choose how to start**) offers starting points that open the project with a layout suited to the task:
 
@@ -68,7 +68,7 @@ The name of the active project appears in the top bar. Click it, or press <kbd>C
 
 The switcher also carries commands for the active project: **Rename…**, **Copy project ID**, **Export**, **Close** and **Delete project…**. **Copy project ID** puts the project's ID on the clipboard.
 
-The shortcut works even while you are typing in a prompt box. You can rebind it in the hotkey settings, where it is called **Open project switcher**.
+The shortcut works even while you are typing in a prompt box. You can rebind it in the keyboard shortcut settings, where it is called **Open project switcher**.
 
 ### Closing a project
 
@@ -132,7 +132,7 @@ Right-click a project, or use its **Actions** button, for **Open**, **Pin**, **R
 - The project's canvas, workflows, layout and settings are deleted.
 - Its Inbox is deleted too, but **the images and videos on it are kept**: they move to **Uncategorized** in the gallery.
 - If the project has other boards, the dialog asks what to do with them: **keep them in the Library**, with everything on them, or **also delete them**, which removes only the board folders: their images and videos move to Uncategorized. Deleting a project never deletes an image.
-- A project that is still generating cannot be deleted until its runs finish. The notice that says so offers the queue (or, on the Launchpad, the project) so you can wait for them or cancel them.
+- A project that is still generating cannot be deleted until its runs finish. The notice that says so offers the queue (or, outside the editor, the project) so you can wait for them or cancel them.
 
 If you only want to tidy the switcher, **Close** the project instead of deleting it.
 
@@ -162,7 +162,7 @@ In the Workflow Library dialog, **In this project** lists the project's own work
 - **Name projects as you create them.** Names make the Projects page searchable and head the boards in your gallery.
 - **Pin what you're actively working on.** Pinned projects stay at the top of the Projects page no matter how many others you create.
 - **Duplicate before a big change.** A duplicate is cheap insurance when you want to explore a different direction.
-- **Queue work, then switch.** Start a long render or a batch, switch to another project with <kbd>Ctrl</kbd>+<kbd>P</kbd>, and keep working. The progress ring in the switcher shows when it is done, and the results wait in the original project's Inbox. To see only the active project's jobs in the Queue widget, set **Show jobs from** to **Active project** in Settings.
+- **Queue work, then switch.** Start a long render or a batch, switch to another project with <kbd>Ctrl</kbd>+<kbd>P</kbd>, and keep working. The progress ring in the switcher shows when it is done, and the results wait in the original project's Inbox. To see only the active project's jobs in the Queue widget, set **Show jobs from** to **Active project** in Preferences.
 - **Close projects you're not using.** It keeps the switcher short and costs nothing: the project stays in your library.
 - **Export milestones.** Exporting a `.invk` file gives you a self-contained snapshot to archive or share.
 - **Clean up occasionally.** Long-running projects accumulate temporary files; run **Delete intermediates…** from the project's menu to reclaim disk space.
@@ -174,4 +174,4 @@ In the Workflow Library dialog, **In this project** lists the project's own work
 - **Invoke needs the server to open projects.** If it cannot reach the server, a **Projects are temporarily unavailable** screen offers to retry and to export any unsaved work your browser is holding.
 - **Newer projects need a newer Invoke.** A project saved by a newer version of Invoke shows **Requires a newer Invoke** and cannot be opened until you upgrade. Some features raise this requirement for good: once a project has had a Noise, Texture, Clarity or Dehaze adjustment on the canvas, versions of Invoke without those adjustments refuse to open it, even after you remove the adjustment.
 - **Size limits.** A project file can be up to 2 GB, with up to 20,000 files. Export reports a project that is too large to package.
-- **Clear saved data…**, in its own warning area under **Data & workspace** in Settings, deletes *all* of your projects at once and resets your preferences to Invoke's defaults, including generation presets, saved defaults and keyboard shortcuts. It cannot be undone. Its confirmation says how many projects go, links to **Projects** so you can export the ones you want first, and asks you to type **DELETE**. Images and videos are kept: project boards move to the Library and Inbox items to Uncategorized. Installed models and their settings, the workflow library and the **Server** settings are not affected either.
+- **Clear saved data…**, in its own warning area under **Data & workspace** in Preferences, deletes *all* of your projects at once and resets your preferences to Invoke's defaults, including generation presets, saved defaults and keyboard shortcuts. It cannot be undone. Its confirmation says how many projects go, links to **Projects** so you can export the ones you want first, and asks you to type **DELETE**. Images and videos are kept: project boards move to the Library and Inbox items to Uncategorized. Installed models and their settings, the workflow library and the **Server** settings are not affected either.

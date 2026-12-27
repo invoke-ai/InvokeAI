@@ -27,12 +27,12 @@ Invoke projects को server पर अपने-आप सेव करता 
 | Canvas layers और सेटिंग्स | इंस्टॉल किए गए models |
 | खुले workflows, और उनमें से कौन-सा active है | आपकी workflow library |
 | पैनल layout और floating widgets | सेव किए गए layout presets |
-| Prompt history, और Invoke routing (source और destination) | Preferences, theme और hotkeys |
+| Prompt history, और Invoke routing (source और destination) | Preferences, theme और keyboard shortcuts |
 | Project के अंदर आपके बदले हुए widget सेटिंग्स, जैसे gallery filters या **NSFW checker** | उन सेटिंग्स के लिए आपके defaults |
 | Preview का **Auto-switch** mode | Library में boards |
 | Project के boards और उन पर मौजूद इमेज और वीडियो | Generate recipes |
 
-Widget सेटिंग्स, जिनमें Generate widget के **Use CPU noise**, **NSFW checker** और **Invisible watermark** शामिल हैं (ये project की हर जनरेशन पर लागू होते हैं, Canvas समेत), project की अपनी value इस्तेमाल करते हैं अगर आपने उसे project के अंदर बदला है, वरना आपका default, वरना Invoke का। अपने defaults Launchpad पर **Preferences** के अंतर्गत सेट करें। किसी खुले project में किया गया बदलाव सिर्फ़ उसी project पर लागू होता है और सेटिंग को एक dot से चिह्नित करता है; उस value को अपना default बनाने के लिए (**Use as my default**) या उसे हटाकर फिर से अपने default का पालन करने के लिए (**Follow my default**) dot पर क्लिक करें। जो सेटिंग्स पूरे server पर लागू होती हैं, वे **Settings** में यह बताती हैं।
+Widget सेटिंग्स, जिनमें Generate widget के **Use CPU noise**, **NSFW checker** और **Invisible watermark** शामिल हैं (ये project की हर जनरेशन पर लागू होते हैं, Canvas समेत), project की अपनी value इस्तेमाल करते हैं अगर आपने उसे project के अंदर बदला है, वरना आपका default, वरना Invoke का। अपने defaults editor के बाहर, sidebar में **Preferences** के अंतर्गत सेट करें। किसी खुले project में किया गया बदलाव सिर्फ़ उसी project पर लागू होता है और सेटिंग को एक dot से चिह्नित करता है; उस value को अपना default बनाने के लिए (**Use as my default**) या उसे हटाकर फिर से अपने default का पालन करने के लिए (**Follow my default**) dot पर क्लिक करें। जो सेटिंग्स पूरे server पर लागू होती हैं, वे **Preferences** में यह बताती हैं।
 
 Undo history सेव नहीं होती। यह सिर्फ़ तब तक रहती है जब तक project आपके browser में खुला है, इसलिए पेज reload करने या project बंद करने से एक नई history शुरू होती है।
 
@@ -40,7 +40,7 @@ Undo history सेव नहीं होती। यह सिर्फ़ �
 
 Sign in करने के बाद, Invoke खुलने पर सबसे पहले आपको **Home** पेज दिखता है। यह **Pick up where you left off** के अंतर्गत वह project दिखाता है जिसे आपने सबसे हाल में एडिट किया था, **Recent projects** की एक पंक्ति जिसमें आपके pinned projects सबसे पहले होते हैं, और कुछ नया शुरू करने के लिए tiles। अगर आपके projects लोड नहीं हो पाते, तो Home और **Projects** एक खाली library दिखाने के बजाय **Retry** बटन के साथ यह बताते हैं।
 
-Home को छोड़ने के लिए, Settings (**Behavior**) में **On startup, open** को **Most recent project** पर सेट करें। तब Invoke उन projects को फिर से खोलता है जो आपने खुले रखे थे, या अगर कोई खुला नहीं था तो वह project जिसे आपने आखिरी बार एडिट किया था। किसी खास पेज का link अब भी वही पेज खोलता है। जब वह उन्हें खोल रहा होता है, loading screen **Stay on the Launchpad** का विकल्प देती है। अगर पिछली बार Invoke शुरू होने पर वह काम खुलना पूरा नहीं हुआ था, तो Invoke एक बार उसके बजाय Launchpad खोलता है और कारण बताता है, ताकि न खुल पाने वाला project हर launch को कभी न फँसाए।
+Home को छोड़ने के लिए, Preferences (**Behavior**) में **On startup, open** को **Most recent project** पर सेट करें। तब Invoke उन projects को फिर से खोलता है जो आपने खुले रखे थे, या अगर कोई खुला नहीं था तो वह project जिसे आपने आखिरी बार एडिट किया था। किसी खास पेज का link अब भी वही पेज खोलता है। जब वह उन्हें खोल रहा होता है, loading screen **Stay on Home** का विकल्प देती है। अगर पिछली बार Invoke शुरू होने पर वह काम खुलना पूरा नहीं हुआ था, तो Invoke एक बार उसके बजाय Home खोलता है और कारण बताता है, ताकि न खुल पाने वाला project हर launch को कभी न फँसाए।
 
 Project बनाने के लिए, **New project** पर क्लिक करें। उसके बगल का arrow (**Choose how to start**) ऐसे starting points देता है जो project को काम के अनुकूल layout के साथ खोलते हैं:
 
@@ -68,7 +68,7 @@ Active project का नाम top bar में दिखता है। Proj
 
 Switcher में active project के लिए commands भी होते हैं: **Rename…**, **Copy project ID**, **Export**, **Close** और **Delete project…**। **Copy project ID** project की ID को clipboard पर रख देता है।
 
-यह shortcut तब भी काम करता है जब आप किसी prompt box में type कर रहे हों। आप इसे hotkey सेटिंग्स में दोबारा bind कर सकते हैं, जहाँ इसका नाम **Open project switcher** है।
+यह shortcut तब भी काम करता है जब आप किसी prompt box में type कर रहे हों। आप इसे keyboard shortcut सेटिंग्स में दोबारा bind कर सकते हैं, जहाँ इसका नाम **Open project switcher** है।
 
 ### Project बंद करना
 
@@ -132,7 +132,7 @@ Conflicts से बचने के लिए, एक समय में ए�
 - Project का canvas, workflows, layout और सेटिंग्स डिलीट हो जाते हैं।
 - उसका Inbox भी डिलीट हो जाता है, लेकिन **उस पर मौजूद इमेज और वीडियो रखी जाती हैं**: वे gallery में **Uncategorized** में चली जाती हैं।
 - अगर project के दूसरे boards हैं, तो dialog पूछता है कि उनका क्या करना है: **उन्हें Library में रखें**, उन पर मौजूद हर चीज़ के साथ, या **उन्हें भी डिलीट करें**, जो सिर्फ़ board फ़ोल्डरों को हटाता है: उनकी इमेज और वीडियो Uncategorized में चली जाती हैं। Project डिलीट करने से कभी कोई इमेज डिलीट नहीं होती।
-- जो project अभी भी जनरेट कर रहा है, उसे तब तक डिलीट नहीं किया जा सकता जब तक उसके runs पूरे न हो जाएँ। यह बताने वाला notice queue (या, Launchpad पर, project) पेश करता है ताकि आप उनका इंतज़ार कर सकें या उन्हें cancel कर सकें।
+- जो project अभी भी जनरेट कर रहा है, उसे तब तक डिलीट नहीं किया जा सकता जब तक उसके runs पूरे न हो जाएँ। यह बताने वाला notice queue (या, editor के बाहर, project) पेश करता है ताकि आप उनका इंतज़ार कर सकें या उन्हें cancel कर सकें।
 
 अगर आप सिर्फ़ switcher को साफ़-सुथरा करना चाहते हैं, तो project को डिलीट करने के बजाय **Close** करें।
 
@@ -162,7 +162,7 @@ Workflow Library dialog में, **In this project** project के अपन�
 - **Projects बनाते समय ही उनका नाम रखें।** नाम Projects पेज को searchable बनाते हैं और आपकी gallery में boards का शीर्षक होते हैं।
 - **जिस पर आप अभी काम कर रहे हैं उसे pin करें।** Pinned projects Projects पेज पर सबसे ऊपर रहते हैं, चाहे आप कितने भी दूसरे projects बनाएँ।
 - **बड़े बदलाव से पहले duplicate करें।** जब आप कोई अलग दिशा explore करना चाहते हैं, तो duplicate एक सस्ता बीमा है।
-- **काम queue करें, फिर स्विच करें।** कोई लंबा render या batch शुरू करें, <kbd>Ctrl</kbd>+<kbd>P</kbd> से किसी दूसरे project पर स्विच करें, और काम करते रहें। Switcher में progress ring दिखाता है कि वह कब पूरा हुआ, और results मूल project के Inbox में इंतज़ार करते हैं। Queue widget में सिर्फ़ active project के jobs देखने के लिए, Settings में **Show jobs from** को **Active project** पर सेट करें।
+- **काम queue करें, फिर स्विच करें।** कोई लंबा render या batch शुरू करें, <kbd>Ctrl</kbd>+<kbd>P</kbd> से किसी दूसरे project पर स्विच करें, और काम करते रहें। Switcher में progress ring दिखाता है कि वह कब पूरा हुआ, और results मूल project के Inbox में इंतज़ार करते हैं। Queue widget में सिर्फ़ active project के jobs देखने के लिए, Preferences में **Show jobs from** को **Active project** पर सेट करें।
 - **जो projects आप इस्तेमाल नहीं कर रहे उन्हें बंद करें।** इससे switcher छोटा रहता है और कुछ खर्च नहीं होता: project आपकी library में रहता है।
 - **Milestones export करें।** `.invk` फ़ाइल export करने से आपको archive या share करने के लिए एक self-contained snapshot मिलता है।
 - **कभी-कभी सफ़ाई करें।** लंबे समय तक चलने वाले projects में temporary फ़ाइलें जमा होती हैं; disk space वापस पाने के लिए project के मेनू से **Delete intermediates…** चलाएँ।
@@ -174,4 +174,4 @@ Workflow Library dialog में, **In this project** project के अपन�
 - **Projects खोलने के लिए Invoke को server की ज़रूरत होती है।** अगर वह server तक नहीं पहुँच पाता, तो एक **Projects are temporarily unavailable** screen फिर से कोशिश करने और आपके browser में मौजूद किसी भी unsaved काम को export करने का विकल्प देती है।
 - **नए projects को नया Invoke चाहिए।** Invoke के किसी नए version द्वारा सेव किया गया project **Requires a newer Invoke** दिखाता है और अपग्रेड करने तक खोला नहीं जा सकता। कुछ features इस ज़रूरत को हमेशा के लिए बढ़ा देते हैं: एक बार किसी project के canvas पर Noise, Texture, Clarity या Dehaze adjustment लग जाने के बाद, Invoke के वे versions जिनमें ये adjustments नहीं हैं, उसे खोलने से मना कर देते हैं, adjustment हटाने के बाद भी।
 - **Size limits।** एक project फ़ाइल 2 GB तक की हो सकती है, अधिकतम 20,000 फ़ाइलों के साथ। Export उस project की जानकारी देता है जो package करने के लिए बहुत बड़ा है।
-- **Clear saved data…**, Settings में **Data & workspace** के अंतर्गत अपने अलग warning क्षेत्र में, आपके *सभी* projects को एक साथ डिलीट करता है और आपकी preferences को Invoke के defaults पर reset कर देता है, जिनमें generation presets, saved defaults और keyboard shortcuts भी शामिल हैं। इसे पूर्ववत नहीं किया जा सकता। इसका confirmation बताता है कि कितने projects जाएँगे, **Projects** का link देता है ताकि आप पहले अपने चाहे गए projects export कर सकें, और आपसे **DELETE** type करने को कहता है। इमेज और वीडियो रखी जाती हैं: project boards Library में और Inbox items Uncategorized में चले जाते हैं। Installed models और उनकी settings, workflow library और **Server** settings पर भी कोई असर नहीं पड़ता।
+- **Clear saved data…**, Preferences में **Data & workspace** के अंतर्गत अपने अलग warning क्षेत्र में, आपके *सभी* projects को एक साथ डिलीट करता है और आपकी preferences को Invoke के defaults पर reset कर देता है, जिनमें generation presets, saved defaults और keyboard shortcuts भी शामिल हैं। इसे पूर्ववत नहीं किया जा सकता। इसका confirmation बताता है कि कितने projects जाएँगे, **Projects** का link देता है ताकि आप पहले अपने चाहे गए projects export कर सकें, और आपसे **DELETE** type करने को कहता है। इमेज और वीडियो रखी जाती हैं: project boards Library में और Inbox items Uncategorized में चले जाते हैं। Installed models और उनकी settings, workflow library और **Server** settings पर भी कोई असर नहीं पड़ता।

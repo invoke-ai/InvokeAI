@@ -35,7 +35,7 @@ Open the panel from the left region, where it sits behind Generate in the Compos
   <PipelineStep title="Result" />
 </Pipeline>
 
-When no model of a kind the panel needs is installed (a Spandrel upscaler, a supported main model, or the Tile or Union ControlNet a model requires), its picker says so and offers **Install a model**, which opens Add Models in the Model Manager filtered to that kind. Users who cannot manage models are asked to contact an administrator instead.
+When no model of a kind the panel needs is installed (a Spandrel upscaler, a supported main model, or the Tile or Union ControlNet a model requires), its picker says so and offers **Install a model**, which opens Add models on the Models page, filtered to that kind. Users who cannot manage models are asked to contact an administrator instead.
 
 ## Add detail or Enlarge
 
@@ -148,7 +148,7 @@ Where a family has no Tile ControlNet, **Structure** is hidden. Where it ignores
   </TabItem>
 </Tabs>
 
-A value "set when you pick the model" is the model's default setting, which you can change in the Model Manager. Switching from FLUX.2 to another family sets **Steps** back to 30.
+A value "set when you pick the model" is the model's default setting, which you can change on the Models page. Switching from FLUX.2 to another family sets **Steps** back to 30.
 
 :::note[Output size]
 FLUX.1, FLUX.2, Z-Image, Krea-2, Qwen Image and MOSS-Image need sizes that are a multiple of 16. When the enlarged image is not, the panel shrinks it slightly to the nearest fitting size before the detail pass: 2040 px becomes 2032 px. Other families, and Enlarge, round down to a multiple of 8.
@@ -207,7 +207,7 @@ Upscalers record their native scale when they are installed. One installed with 
 
 <Steps>
 
-1. Under **Upscaler**, press **Open in Model Manager**, or open the upscaler's page there yourself.
+1. Under **Upscaler**, press **Open in Models**, or open the upscaler's page there yourself.
 
 2. Press **Re-identify model** and confirm. Invoke re-probes the file, and the page then shows the native scale. Re-identifying also resets the model's custom variant and default settings.
 

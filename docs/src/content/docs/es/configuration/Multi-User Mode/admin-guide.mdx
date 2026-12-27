@@ -17,9 +17,9 @@ Hay dos roles. Cualquier número de cuentas puede ser administrador.
 | | Administrador | Usuario |
 | --- | --- | --- |
 | Generar con todos los modelos instalados | Sí | Sí |
-| Abrir las páginas **Models** y **Nodes** del Launchpad para instalar y editar modelos y nodos personalizados | Sí | No: estas páginas están ocultas para los usuarios |
-| Gestionar cuentas (**Users** del Launchpad) | Sí | No |
-| Ajustes y mantenimiento del servidor (**Settings → Server**, mantenimiento de la base de datos y de la galería) | Sí | No |
+| Abrir las páginas **Models** y **Nodes** para instalar y editar modelos y nodos personalizados | Sí | No: estas páginas están ocultas para los usuarios |
+| Gestionar cuentas (página **Users**) | Sí | No |
+| Ajustes y mantenimiento del servidor (**Preferences → Server**, mantenimiento de la base de datos y de la galería) | Sí | No |
 | Cola | Ve todos los elementos completos, cancela los de cualquiera, pausa y reanuda la cola | Ve sus propios elementos completos y los de otros usuarios con los detalles ocultos; solo cancela los suyos |
 | Tableros | Abre y gestiona los tableros de todos los usuarios | Los suyos y los que otros comparten con él |
 | Workflows de la Library | Ve los workflows de todos los usuarios | Los suyos y los públicos |
@@ -43,7 +43,7 @@ El modo multiusuario está activado de forma predeterminada. Consulta [Actualiza
 
    Selecciona **Create administrator account** e inicia sesión. Si ya existe un administrador, inicia sesión con esa cuenta. Si la instalación tiene trabajo del modo de un solo usuario, un aviso **Your earlier work comes with you** encima del botón indica que la cuenta que crees lo recibe. Consulta [Trabajo anterior del modo de un solo usuario](#earlier-work-from-single-user-mode).
 
-4. **Añade a los demás usuarios** desde la página **Users** del Launchpad o con `invoke-useradd`. Consulta [Gestionar usuarios](#manage-users).
+4. **Añade a los demás usuarios** desde la página **Users** o con `invoke-useradd`. Consulta [Gestionar usuarios](#manage-users).
 
 5. **Activa el acceso por red si es necesario.** Después de confirmar el inicio de sesión del administrador, configura [HTTPS](#https-and-internet-access) y activa la ruta de red prevista. Con un proxy inverso en el mismo host, mantén InvokeAI en loopback. Para una conexión LAN directa, vincúlalo a la dirección LAN del servidor y reinicia. Si cambias la asignación de puertos de Docker, reutiliza el volumen de datos que contiene la cuenta de administrador.
 
@@ -80,7 +80,7 @@ Las versiones anteriores se ejecutaban en modo de un solo usuario de forma prede
 
 ### Si ya has actualizado
 
-En una instalación que ya tiene un administrador, el trabajo hecho en el modo de un solo usuario se queda con la cuenta interna `system`. Esto ocurre cuando el administrador se creó antes de esta versión, con `invoke-useradd --admin` o mientras se ejecutaba un trabajo de `system`: faltan tus proyectos, wildcards, plantillas de prompt privadas y fuentes privadas, y los tableros aparecen bajo otro usuario. No se ha eliminado nada. Inicia sesión como administrador y abre **Launchpad → Users**. Encima de la lista de cuentas, un banner indica que hay trabajo anterior esperando. Selecciona **Transfer to me**, revisa la lista de lo que se moverá y confirma. El trabajo pasa al administrador que confirma, así que inicia sesión con la cuenta que debe ser su propietaria. Después de que un administrador inicie sesión, una notificación también señala el banner mientras haya trabajo por transferir, una vez por cuenta en cada navegador. Sin la interfaz web, ejecuta `invoke-usermod --user <administrator's username or email> --transfer-single-user-work`, que mueve el mismo trabajo con las mismas reglas e imprime lo que se movió.
+En una instalación que ya tiene un administrador, el trabajo hecho en el modo de un solo usuario se queda con la cuenta interna `system`. Esto ocurre cuando el administrador se creó antes de esta versión, con `invoke-useradd --admin` o mientras se ejecutaba un trabajo de `system`: faltan tus proyectos, wildcards, plantillas de prompt privadas y fuentes privadas, y los tableros aparecen bajo otro usuario. No se ha eliminado nada. Inicia sesión como administrador y abre la página **Users**. Encima de la lista de cuentas, un banner indica que hay trabajo anterior esperando. Selecciona **Transfer to me**, revisa la lista de lo que se moverá y confirma. El trabajo pasa al administrador que confirma, así que inicia sesión con la cuenta que debe ser su propietaria. Después de que un administrador inicie sesión, una notificación también señala el banner mientras haya trabajo por transferir, una vez por cuenta en cada navegador. Sin la interfaz web, ejecuta `invoke-usermod --user <administrator's username or email> --transfer-single-user-work`, que mueve el mismo trabajo con las mismas reglas e imprime lo que se movió.
 
 Deja que terminen primero los trabajos en ejecución: mientras se ejecuta un trabajo de `system`, **Transfer to me** no mueve nada e indica que lo intentes de nuevo cuando termine. Un trabajo en ejecución lee y guarda como `system`, y fallaría si sus imágenes se movieran.
 
@@ -127,7 +127,7 @@ Cambiar de modo conserva la propiedad, salvo que el primer administrador [recibe
 
 El primer inicio de v7 convierte en el sitio el uso compartido de tableros y los proyectos, y registra un aviso por todo lo que haya tenido que cambiar más allá de eso:
 
-- **Un id de proyecto que tiene más de una cuenta.** Los ids de proyecto ahora son únicos entre cuentas. El proyecto más antiguo conserva su id; cada uno de los demás recibe un id nuevo, y el registro indica el id de la cuenta y el id del proyecto nuevo. El documento, los tableros, los medios y los elementos de la cola del proyecto, y los proyectos abiertos de la cuenta, lo siguen. Una pestaña del navegador que siga abierta en ese proyecto lo conoce por su id antiguo, así que sus ediciones sin sincronizar vuelven como un conflicto de proyecto eliminado: expórtalas primero si las quieres y después vuelve a abrir el proyecto desde el Launchpad.
+- **Un id de proyecto que tiene más de una cuenta.** Los ids de proyecto ahora son únicos entre cuentas. El proyecto más antiguo conserva su id; cada uno de los demás recibe un id nuevo, y el registro indica el id de la cuenta y el id del proyecto nuevo. El documento, los tableros, los medios y los elementos de la cola del proyecto, y los proyectos abiertos de la cuenta, lo siguen. Una pestaña del navegador que siga abierta en ese proyecto lo conoce por su id antiguo, así que sus ediciones sin sincronizar vuelven como un conflicto de proyecto eliminado: expórtalas primero si las quieres y después vuelve a abrir el proyecto desde Home.
 - **Tableros de un proyecto que ya no existe**, por ejemplo los tableros de una cuenta eliminada antes de la actualización. Salen del proyecto, y el registro indica cuántos.
 
 La visibilidad de los tableros pasa a ser un acceso general: los tableros privados pasan a ser **Restricted**, los compartidos **Everyone can view** y los públicos **Everyone can contribute**, de modo que cualquier usuario puede añadirles medios y quitar solo lo que añadió. Los permisos compartidos por persona almacenados en la antigua tabla `shared_boards` pasan a ser roles **Viewer** para esas personas, y los tableros aparecen en su **Shared with me**. La interfaz no puede enumerar ni eliminar estos roles por persona; cambiar el acceso general del tablero tampoco los elimina. Los administradores encuentran los tableros que otros usuarios no les han abierto en **Other users' boards**, en la galería, y pueden gestionarlos desde sus menús como antes, excepto que solo el propietario de un tablero puede moverlo entre la Library y sus proyectos.
@@ -137,7 +137,7 @@ La visibilidad de los tableros pasa a ser un acceso general: los tableros privad
 <Tabs>
   <TabItem label="Interfaz web">
 
-Abre la página **Users** del Launchpad, o elige **Manage users** en el menú de tu cuenta (tu nombre en la parte inferior de la barra lateral del Launchpad). Desde dentro de un proyecto, elige **Manage › Users** en el menú de la aplicación.
+Fuera del editor, abre **Users** en la barra lateral, o elige **Manage users** en el menú de tu cuenta (tu nombre en la parte inferior de la barra lateral). Desde dentro de un proyecto, elige **Manage › Users** en el menú de la aplicación.
 
 | Para | Haz esto |
 | --- | --- |
@@ -365,7 +365,7 @@ Los turnos entre usuarios solo se aplican en el modo multiusuario. En el modo de
 
 Como administrador, la cola te muestra los trabajos de todos completos, y los detalles de cada elemento indican el usuario que lo puso en cola. Puedes cancelar o borrar los trabajos de cualquiera y pausar o reanudar la cola. No hay filtro por usuario.
 
-En **Settings → Server**, los administradores también pueden elegir **Generation devices** y el límite de **Queue history** (los elementos terminados que se conservan al iniciar; en blanco se conservan todos, `0` no conserva ninguno). Ambos surten efecto tras un reinicio.
+En **Preferences → Server**, los administradores también pueden elegir **Generation devices** y el límite de **Queue history** (los elementos terminados que se conservan al iniciar; en blanco se conservan todos, `0` no conserva ninguno). Ambos surten efecto tras un reinicio.
 
 ## Seguridad
 
@@ -526,7 +526,7 @@ Para restaurar una **copia de seguridad manual**, detén InvokeAI y mantén dete
 | Otros equipos no pueden conectarse | Confirma el inicio de sesión del administrador en local y después comprueba el listener, la asignación de puertos o el proxy de la ruta de red prevista. Consulta [Configurar el modo multiusuario](#set-up-multi-user-mode). Después de actualizar una configuración de Docker Compose, consulta [Ejecutar el contenedor](/configuration/docker/#run-the-container). |
 | "Database is locked" | InvokeAI ya usa el registro de escritura anticipada y espera 5 segundos para obtener un bloqueo. Otro programa está reteniendo la base de datos: un shell `sqlite3` abierto, una herramienta de copia de seguridad o de sincronización. Encuéntralo con `fuser databases/invokeai.db` en Linux. Mantén la base de datos en un disco local: el registro de escritura anticipada puede no activarse en sistemas de archivos de red. |
 | La actualización de la base de datos falla al iniciar | Configura `log_level: debug` en `invokeai.yaml` y vuelve a iniciar para ver el error. Con SQLite, se hizo antes una copia de seguridad de la base de datos y cada migración se revierte cuando falla; consulta [Actualizar](/start-here/upgrading/) para restaurar la copia de seguridad. Con MySQL o MariaDB no hay copia de seguridad automática, y los cambios de una migración fallida no se revierten: se vuelve a ejecutar desde el principio en el siguiente inicio. Restaura tu propia copia de seguridad si sigue fallando. |
-| Lentitud con una biblioteca grande | Un administrador puede ejecutar **Compact database** en **Settings → Data & workspace**. Puede tardar mucho y pausa la actividad de la base de datos mientras se ejecuta. |
+| Lentitud con una biblioteca grande | Un administrador puede ejecutar **Compact database** en **Preferences → Data & workspace**. Puede tardar mucho y pausa la actividad de la base de datos mientras se ejecuta. |
 
 ## No compatible
 

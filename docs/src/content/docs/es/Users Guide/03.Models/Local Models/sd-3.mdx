@@ -18,7 +18,7 @@ Todos aparecen en InvokeAI con la base **SD 3.x**.
 
 ## Licencia
 
-SD 3.5 Medium y Large se publican bajo la **Stability AI Community License**: gratuita para personas y organizaciones con ingresos anuales inferiores a $1M; por encima de esa cifra se necesita una licencia Enterprise. Las descargas tienen acceso restringido: acepta la licencia en la página del modelo en HuggingFace y añade tu token de HuggingFace en **API Keys** en el Model Manager. La misma licencia se aplica a las versiones GGUF de la comunidad. Esas descargas no tienen acceso restringido, pero la única descarga del VAE de SD3 sí, así que una configuración GGUF sigue necesitando que se acepte la licencia, salvo que ya tengas instalado un modelo Diffusers de SD3.5 (consulta [Transformers GGUF](#gguf-transformers)).
+SD 3.5 Medium y Large se publican bajo la **Stability AI Community License**: gratuita para personas y organizaciones con ingresos anuales inferiores a $1M; por encima de esa cifra se necesita una licencia Enterprise. Las descargas tienen acceso restringido: acepta la licencia en la página del modelo en HuggingFace y añade tu token de HuggingFace en **API Keys** en la página Models. La misma licencia se aplica a las versiones GGUF de la comunidad. Esas descargas no tienen acceso restringido, pero la única descarga del VAE de SD3 sí, así que una configuración GGUF sigue necesitando que se acepte la licencia, salvo que ya tengas instalado un modelo Diffusers de SD3.5 (consulta [Transformers GGUF](#gguf-transformers)).
 
 Esto es un resumen, no asesoramiento legal. Lee la licencia completa en la página del modelo en HuggingFace antes de usar un modelo con fines comerciales.
 
@@ -32,7 +32,7 @@ general, y la [guía de VRAM baja](/configuration/optimization/low-vram-mode/) s
 
 ## Instalación
 
-Ambos modelos Diffusers son **modelos iniciales** en el Model Manager. Busca **SD3.5 Medium** o
+Ambos modelos Diffusers son **modelos iniciales** en la página Models. Busca **SD3.5 Medium** o
 **SD3.5 Large**. Esta familia no tiene paquete inicial.
 
 | Modelo inicial | Origen                                  | Tamaño |
@@ -46,8 +46,8 @@ solo el transformer. También puedes instalar [checkpoints safetensors nativos](
 
 :::note[Descargas con acceso restringido]
 Si la descarga falla con un error de permisos, abre la página del modelo en HuggingFace, acepta los términos de su
-licencia y añade tu token de HuggingFace en la sección API Keys del Model Manager. Consulta
-[Model Manager](/users-guide/models/introduction/#external-models) para obtener más detalles.
+licencia y añade tu token de HuggingFace en la sección API Keys de la página Models. Consulta
+[la página Models](/users-guide/models/introduction/#external-models) para obtener más detalles.
 :::
 
 ### Sustitución opcional de componentes
@@ -70,7 +70,7 @@ Diffusers, SD 3 sigue tokenizando entonces con los tokenizadores del modelo prin
 
 ### Checkpoints safetensors nativos
 
-Instala el archivo MMDiT `.safetensors` original por URL o ruta local en el Model Manager. Esto incluye
+Instala el archivo MMDiT `.safetensors` original por URL o ruta local en la página Models. Esto incluye
 SD3.5 Medium, Large y Large Turbo, y SD3 Medium de Stability AI. El transformer puede estar guardado en FP16, BF16 o FP32.
 InvokeAI lee los pesos del transformer y omite el VAE y los codificadores de texto que incluya el archivo.
 Instala y selecciona los [cuatro componentes por separado](#separate-components-for-single-files) para generar imágenes.
@@ -78,7 +78,7 @@ Instala y selecciona los [cuatro componentes por separado](#separate-components-
 ### Transformers GGUF
 
 Las versiones GGUF cuantizadas de SD3.5 Medium, Large y Large Turbo se instalan como cualquier otro archivo de modelo: pega
-su URL o su ruta en el Model Manager. Se cargan dos tipos:
+su URL o su ruta en la página Models. Se cargan dos tipos:
 
 - **Las versiones de city96** (`city96/stable-diffusion-3.5-medium-gguf`, `city96/stable-diffusion-3.5-large-gguf`
   y `city96/stable-diffusion-3.5-large-turbo-gguf`), que contienen solo el transformer.
@@ -88,7 +88,7 @@ su URL o su ruta en el Model Manager. Se cargan dos tipos:
 ### Componentes separados para modelos de un solo archivo
 
 Para un transformer en safetensors nativo o GGUF, instala T5, CLIP-L, CLIP-G y el VAE por separado.
-Selecciona los cuatro en la sección **Components** para activar Generate. Pega estos orígenes en el Model Manager:
+Selecciona los cuatro en la sección **Components** para activar Generate. Pega estos orígenes en la página Models:
 
 | Componente | Origen                                                                                                                                                         | Restringido |
 | ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- |
@@ -164,7 +164,7 @@ bloques más allá de la profundidad del modelo, o solo nombran módulos de SD 3
 - **Medium y Large.** Un LoRA se entrena para un tamaño: SD 3 Medium y SD 3.5 Medium comparten uno, y SD 3.5 Large (y
   Large Turbo) el otro. Invoke registra el tamaño de los LoRAs y de los modelos SD 3 al instalarlos, y el selector
   de conceptos solo ofrece los LoRAs que encajan con el modelo seleccionado. Los modelos SD 3 instalados con una versión anterior no tienen tamaño;
-  el selector ofrece entonces todos los LoRAs de SD 3. Para añadirlo, selecciona el modelo en el Model Manager y usa **Re-identify**
+  el selector ofrece entonces todos los LoRAs de SD 3. Para añadirlo, selecciona el modelo en la página Models y usa **Re-identify**
   (que también restablece los ajustes predeterminados del modelo). Un LoRA que no encaja se rechaza cuando empieza la generación,
   antes de que el transformer se mueva a la GPU. Para entonces, el trabajo de los codificadores de texto, incluidos los LoRAs de CLIP, puede haberse ejecutado ya.
 - **LoRAs de SD 3.5 Medium en SD 3 Medium.** SD 3.5 Medium añade una segunda atención a sus 13 primeros bloques. Un LoRA que
@@ -173,8 +173,8 @@ bloques más allá de la profundidad del modelo, o solo nombran módulos de SD 3
   empaquetados no admiten fusiones, el LoRA se aplica en su lugar junto a los pesos; entonces permanece en la VRAM durante toda la
   generación, e InvokeAI le reserva espacio.
 
-Las versiones anteriores identificaban algunos LoRAs de SD 3 como LoRAs de Qwen-Image y otros no los identificaban en absoluto. Selecciona un LoRA así en el Model
-Manager y usa **Re-identify** para corregirlo. Si el archivo es uno que Invoke ahora rechaza (por ejemplo, un LoRA con capas que
+Las versiones anteriores identificaban algunos LoRAs de SD 3 como LoRAs de Qwen-Image y otros no los identificaban en absoluto. Selecciona un LoRA así en la página
+Models y usa **Re-identify** para corregirlo. Si el archivo es uno que Invoke ahora rechaza (por ejemplo, un LoRA con capas que
 no coinciden con ningún módulo de SD 3, o una capa incompleta), Re-identify indica el motivo y el modelo se queda como estaba; elimínalo
 o instala un archivo corregido.
 

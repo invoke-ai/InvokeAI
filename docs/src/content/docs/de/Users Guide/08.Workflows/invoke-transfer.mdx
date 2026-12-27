@@ -44,7 +44,7 @@ Nodes vom Typ **Call Saved Workflow** verweisen anhand der ID auf die importiert
 
 Ein identischer Import verwendet dieselben Workflow-Kopien erneut. Wurde eine Kopie geändert, stoppt der Import, damit Ihre Änderungen erhalten bleiben.
 
-Bricht die Übertragung ab, bleiben bereits importierte Einträge in Invoke erhalten. Prüfen Sie vor einem erneuten Versuch den Model Manager und die Workflow-Bibliothek. Ist der Abschluss einer Installation unklar und zeigt das Tool den Pfad eines temporären Ordners an, behalten Sie diesen Ordner, bis Invoke ihn nicht mehr benötigt.
+Bricht die Übertragung ab, bleiben bereits importierte Einträge in Invoke erhalten. Prüfen Sie vor einem erneuten Versuch die Seite Models und die Workflow-Bibliothek. Ist der Abschluss einer Installation unklar und zeigt das Tool den Pfad eines temporären Ordners an, behalten Sie diesen Ordner, bis Invoke ihn nicht mehr benötigt.
 
 ### Wenn ein Modell bereits installiert ist
 
@@ -57,7 +57,7 @@ Bei zufälligen Hashwerten oder unterschiedlichen Hash-Verfahren ist kein Vergle
 
 ## Inhalt und Grenzen der ZIP-Datei
 
-- **Modelle.** Die ZIP-Datei enthält Namen, Gewichte im Format `.safetensors` oder `.gguf` sowie unterstützte Konfigurations- und Tokenizer-Dateien einschließlich Chat-Vorlagen. Änderungen an Beschreibungen, Trigger-Phrasen, Standardeinstellungen und Vorschaubildern im Model Manager bleiben auf dem Quellcomputer. Invoke kann einige Metadaten aus den Gewichten auslesen.
+- **Modelle.** Die ZIP-Datei enthält Namen, Gewichte im Format `.safetensors` oder `.gguf` sowie unterstützte Konfigurations- und Tokenizer-Dateien einschließlich Chat-Vorlagen. Änderungen an Beschreibungen, Trigger-Phrasen, Standardeinstellungen und Vorschaubildern auf der Seite Models bleiben auf dem Quellcomputer. Invoke kann einige Metadaten aus den Gewichten auslesen.
 - **Ausgeschlossene Dateien.** Das Tool überspringt externe Anbieter und über symbolische Links eingebundene Modelle. Sichtbare symbolische Links, Python-Quelldateien und mit Pickle gespeicherte Gewichte in einem Modellordner führen zu einer Warnung und das betroffene Modell wird übersprungen. Andere Begleitdateien werden stillschweigend ignoriert.
 - **Medien und eigene Nodes.** Beides fehlt in der ZIP-Datei. Installieren Sie eigene Nodes separat und verbinden Sie fehlende Eingaben, bevor Sie den Workflow ausführen. Ein ganzes Projekt mit Medien übertragen Sie per [Projektexport und -import](/users-guide/projects/introduction/#exporting-and-importing) als `.invk`-Datei.
 

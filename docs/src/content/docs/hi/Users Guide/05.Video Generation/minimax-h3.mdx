@@ -59,7 +59,7 @@ MiniMax H3 दो task transformers के रूप में आता है 
 इसका उपयोग करने के लिए:
 
 1. किसी भी reference जनरेशन की तरह, **Model** के रूप में **Ref2VA** transformer चुनें।
-2. **Model Components** के अंतर्गत, **Hybrid quality base (FL2VA)** में FL2VA transformer चुनें। Slot केवल model के समान प्रकार की फ़ाइलें दिखाता है — pruned के साथ pruned, full के साथ full — क्योंकि अन्यथा projections के shapes अलग होते हैं।
+2. **Model components** के अंतर्गत, **Hybrid quality base (FL2VA)** में FL2VA transformer चुनें। Slot केवल model के समान प्रकार की फ़ाइलें दिखाता है — pruned के साथ pruned, full के साथ full — क्योंकि अन्यथा projections के shapes अलग होते हैं।
 3. शुरुआत के लिए **Ref2VA AdaLN from block** को उसके default **25** पर छोड़ दें। H3 में 50 blocks (0–49) हैं; चुने गए block से 49 तक के blocks Ref2VA के projections रखते हैं, पहले के blocks FL2VA के projections का उपयोग करते हैं। कम values references का अधिक बारीकी से पालन करती हैं, Ref2VA की quality की अधिक कीमत पर; ऊँची values अधिक साफ़ हैं लेकिन पालन में कमज़ोर।
 
 कुछ भी merge नहीं होता या disk पर नहीं लिखा जाता: जनरेशन के समय loader FL2VA base को लोड करता है और चुने गए AdaLN tensors Ref2VA फ़ाइल से पढ़े जाते हैं और run की अवधि के लिए बदलकर लगाए जाते हैं। Pruned starter repacks पर इसकी लागत लगभग 40 MB RAM है; full-size pairs की लागत कहीं अधिक है (प्रति चुने गए block लगभग 520 MB)। **Turbo** toggle model के आधार पर चलता है, इसलिए यह Ref2VA Turbo LoRA चुनता है (LightX2V release के साथ 8 steps); FL2VA Turbo को प्रयोग के तौर पर **Concepts** के अंतर्गत हाथ से जोड़ा जा सकता है, क्योंकि किसी भी distillation ने hybrid का मिश्रित path नहीं देखा। आपके अपने LoRAs hybrid के ऊपर सामान्य रूप से लागू होते हैं।

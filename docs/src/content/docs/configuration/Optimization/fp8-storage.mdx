@@ -1,6 +1,6 @@
 ---
 title: FP8 Storage
-description: Halve a full-precision model's VRAM by keeping its weights in FP8 on the GPU, per model, from the Model Manager.
+description: Halve a full-precision model's VRAM by keeping its weights in FP8 on the GPU, per model, from the Models page.
 lastUpdated: 2026-11-27
 sidebar:
   order: 3
@@ -28,7 +28,7 @@ Wan 2.2 is the exception: its loader leaves at the compute dtype every layer it 
 
 ## What it applies to
 
-The Model Manager shows the **FP8 storage** setting only for models where it changes something, with the exceptions
+The Models page shows the **FP8 storage** setting only for models where it changes something, with the exceptions
 under [By file format](#by-file-format) and [When installing](#when-installing). A model installed before this rule may still have it stored as on; it then does
 nothing, and the log says so once when the model loads:
 `FP8 Storage is set for '<model>' but does nothing here: <reason>`.
@@ -161,7 +161,7 @@ This choice is made before reading the checkpoint. With `fp8_compute` enabled (o
 ## Turning it on
 
 <Steps>
-1. Open the **Model Manager**.
+1. Open **Models**.
 2. Select a model (Main, ControlNet or T2I-Adapter). The setting only appears where it has an effect, with a few exceptions ([By file format](#by-file-format)).
 3. Under **Default Settings**, turn on **FP8 storage**.
 4. Click **Save Defaults**.

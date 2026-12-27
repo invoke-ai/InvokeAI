@@ -35,7 +35,7 @@ Abre el panel desde la región izquierda, donde está detrás de Generate en los
   <PipelineStep title="Resultado" />
 </Pipeline>
 
-Cuando no hay instalado ningún modelo de un tipo que el panel necesita (un escalador de Spandrel, un modelo principal compatible o el ControlNet Tile o Union que requiere un modelo), su selector lo indica y ofrece **Install a model**, que abre Add Models en el Model Manager filtrado por ese tipo. A los usuarios que no pueden gestionar modelos se les pide que contacten con un administrador.
+Cuando no hay instalado ningún modelo de un tipo que el panel necesita (un escalador de Spandrel, un modelo principal compatible o el ControlNet Tile o Union que requiere un modelo), su selector lo indica y ofrece **Install a model**, que abre Add models en la página Models, filtrado por ese tipo. A los usuarios que no pueden gestionar modelos se les pide que contacten con un administrador.
 
 ## Refine o Model only
 
@@ -146,7 +146,7 @@ Cuando una familia no tiene ControlNet Tile, **Structure** se oculta. Cuando ign
   </TabItem>
 </Tabs>
 
-Un valor que "se establece al elegir el modelo" es el ajuste predeterminado del modelo, que puedes cambiar en el Model Manager. Al cambiar de FLUX.2 a otra familia, **Steps** vuelve a 30.
+Un valor que "se establece al elegir el modelo" es el ajuste predeterminado del modelo, que puedes cambiar en la página Models. Al cambiar de FLUX.2 a otra familia, **Steps** vuelve a 30.
 
 :::note[Tamaño de salida]
 FLUX.1, FLUX.2, Z-Image, Krea-2, Qwen Image y MOSS-Image necesitan tamaños que sean múltiplos de 16. Cuando la imagen ampliada no lo es, el panel la reduce ligeramente al tamaño válido más cercano antes de la pasada de detalle: 2040 px pasa a ser 2032 px. Las demás familias, y Model only, redondean hacia abajo a un múltiplo de 8.
@@ -205,7 +205,7 @@ Los escaladores registran su escala nativa cuando se instalan. Uno instalado con
 
 <Steps>
 
-1. Bajo el modelo Spandrel, pulsa **Open in Model Manager**, o abre tú mismo la página del escalador allí.
+1. Bajo el modelo Spandrel, pulsa **Open in Models**, o abre tú mismo la página del escalador allí.
 
 2. Pulsa **Re-identify model** y confirma. Invoke vuelve a analizar el archivo y la página muestra entonces la escala nativa. Volver a identificarlo también restablece la variante personalizada y los ajustes predeterminados del modelo.
 

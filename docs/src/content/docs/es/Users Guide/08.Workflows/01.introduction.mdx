@@ -76,7 +76,7 @@ La [referencia del editor de workflows](/users-guide/workflows/editor-reference/
 
 El panel Generate puede crear la imagen de un zorro, pero no puede luego recortar el zorro y colocarlo sobre una foto que elijas. Este ejemplo guiado crea un workflow que hace ambas cosas: genera un sujeto con SDXL sobre un fondo blanco liso y luego usa el nodo **Image Compositor** para quitar el blanco y componer el sujeto sobre una imagen de fondo. Por último, le da al workflow un formulario sencillo.
 
-Necesitas un modelo SDXL y un VAE de SDXL, como el modelo inicial *sdxl-vae-fp16-fix*, instalados desde el Model Manager, y una imagen de fondo en la galería.
+Necesitas un modelo SDXL y un VAE de SDXL, como el modelo inicial *sdxl-vae-fp16-fix*, instalados desde la página Models, y una imagen de fondo en la galería.
 
 ### 1. Empieza con el workflow de texto a imagen de SDXL
 
@@ -151,7 +151,7 @@ Para añadir un ajuste al formulario, apunta a su fila en el nodo (o mueve el fo
 
 </Steps>
 
-<Image src={formEdit} alt="El panel Workflow en modo Edit, con la pestaña Form que muestra como tarjetas los ajustes añadidos al formulario y el Node Inspector debajo." width={380} />
+<Image src={formEdit} alt="El panel Workflow en modo Edit, con la pestaña Form que muestra como tarjetas los ajustes añadidos al formulario y el Node inspector debajo." width={380} />
 
 En **View**, el formulario funciona como cualquier panel de generación: cambia el prompt o el fondo y pulsa **Invoke**. El formulario forma parte del workflow, así que se guarda con él, se exporta con él y se muestra a cualquiera que abra tu workflow.
 

@@ -39,7 +39,7 @@ minimum at 512×512. On smaller cards, see [Low-VRAM mode](/configuration/optimi
 
 ## Installing
 
-The easiest path is the **SD 1.5** bundle in the Model Manager's starter models. It
+The easiest path is the **SD 1.5** bundle in the Models page's starter models. It
 installs:
 
 - **Dreamshaper 8** — a popular, versatile main model
@@ -71,13 +71,13 @@ Both formats are supported:
 
 No HuggingFace token is needed for the starter models.
 
-If a model was identified incorrectly, open it in the Model Manager and correct its **Variant** or
+If a model was identified incorrectly, open it on the Models page and correct its **Variant** or
 **Prediction Type**.
 
 ## Generation settings
 
 Selecting an SD 1.5 model applies these defaults, which you can override globally or per model in the
-Model Manager's **Default Settings**:
+Models page's **Default Settings**:
 
 | Setting | SD 1.5 default |
 | --- | --- |
@@ -102,8 +102,8 @@ The **Advanced** section of the Generate panel adds these SD-specific controls:
   suggested for those. Leave it at 0 for ordinary models.
 - **Seamless Tiling** — generates images that tile without visible seams, on the X axis, Y axis or both.
 - **VAE** and **VAE Precision** — override the model's bundled VAE, and choose fp32 or fp16 for
-  encoding and decoding. VAE Precision is fp32 unless the model's default settings in the Model
-  Manager say fp16.
+  encoding and decoding. VAE Precision is fp32 unless the model's default settings on the Models
+  page say fp16.
 - **HiDiffusion** — improves structure at higher resolutions. See
   [HiDiffusion](/users-guide/image-generation/advanced-topics/hidiffusion/).
 
@@ -172,10 +172,10 @@ from a Diffusers folder or a single-file checkpoint. There are no SD 2.x starter
 
 - **Defaults** — selecting an SD 2.x model applies 768×768, 30 steps, CFG 7 and Euler Ancestral. That
   suits the 768px v-prediction checkpoints. For the 512px `-base` checkpoints, change the size to
-  512×512, or set it as the model's default in the Model Manager.
+  512×512, or set it as the model's default on the Models page.
 - **Prediction type** — SD 2.x checkpoints may be epsilon or v-prediction. InvokeAI detects this on
   install from the checkpoint or its scheduler config. If a model's output looks wrong, check its
-  **Prediction Type** in the Model Manager.
+  **Prediction Type** on the Models page.
 - **CLIP Skip** goes up to 24, and **CFG Rescale**, **Seamless Tiling**, the negative prompt and
   regional prompts work as for SD 1.5.
 - **Not available for SD 2.x on the Canvas**: control layers, reference images (IP-Adapter),

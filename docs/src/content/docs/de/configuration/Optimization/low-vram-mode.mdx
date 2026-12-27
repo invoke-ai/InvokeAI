@@ -321,7 +321,7 @@ pid_memory_optimization: true
 
 ## Den VRAM-Bedarf für die Berechnungen eines Modells kalibrieren
 
-Wählen Sie im Model Manager ein Modell aus, öffnen Sie **Working memory** und wählen Sie **Calibrate**.
+Wählen Sie auf der Seite Models ein Modell aus, öffnen Sie **Working memory** und wählen Sie **Calibrate**.
 
 Die Dekodierungsschätzungen von Invoke werden auf einigen Referenz-GPUs gemessen. Ihre GPU, Ihr Treiber und Ihre Einstellungen können mehr oder weniger benötigen. Eine
 Kalibrierung misst, was die VAE-Dekodierung eines Modells auf Ihrer GPU tatsächlich benötigt, und Invoke verwendet diese Messungen von da
@@ -345,7 +345,7 @@ an.
   gemessen haben.
 - **Was sich ändert**: Dekodierungen bis zur größten gemessenen Größe verwenden die gemessenen Werte zuzüglich derselben 5-%-Marge, die
   die eingebauten Werte enthalten. Messungen, die ein fragmentierter GPU-Speicherpool aufgebläht hat oder die entstanden, während das VAE nur teilweise
-  auf der GPU lag, werden ausgelassen, und der Model Manager zeigt diese Größen als nicht gezählt an. Größere Dekodierungen verwenden den jeweils größeren Wert aus
+  auf der GPU lag, werden ausgelassen, und die Seite Models zeigt diese Größen als nicht gezählt an. Größere Dekodierungen verwenden den jeweils größeren Wert aus
   Messung und eingebauter Schätzung. Eine gekachelte Dekodierung verwendet die Messungen für jede Kachel, wo diese
   mehr als die eingebauten Werte benötigen, und behält die eingebauten Werte für das, was das Kacheln hinzufügt. Andere Modelle, die auf dieselbe Weise dekodieren (zum Beispiel SD1.5- und SDXL-Modelle,
   wenn Sie ein SDXL-Modell kalibrieren), verwenden die Messungen ebenfalls. Da die Schätzung entscheidet, wann eine große Dekodierung
@@ -355,17 +355,17 @@ an.
   und die Speichereinstellungen von Invoke. Nach einer solchen Änderung kehrt Invoke zu den eingebauten Werten zurück, bis Sie
   erneut kalibrieren. Ein Treiber-Update behält die Messungen bei, markiert sie aber als möglicherweise veraltet, bis Sie erneut
   kalibrieren.
-- **Stoppen**: Wenn Sie eine aus dem Model Manager gestartete Kalibrierung stoppen oder die Warteschlange leeren, während sie läuft, wird alles verworfen,
-  was diese Kalibrierung gemessen hat, einschließlich der bereits abgeschlossenen Größen; der Model Manager zeigt diese Größen als
+- **Stoppen**: Wenn Sie eine über die Seite Models gestartete Kalibrierung stoppen oder die Warteschlange leeren, während sie läuft, wird alles verworfen,
+  was diese Kalibrierung gemessen hat, einschließlich der bereits abgeschlossenen Größen; die Seite Models zeigt diese Größen als
   nicht gezählt an, weil die Kalibrierung gestoppt wurde. Kalibrieren Sie erneut, um sie zu messen. Wenn eine Größe aus einem anderen Grund fehlschlägt,
   zum Beispiel weil der GPU bei der größten Größe der Speicher ausgeht, zählen die abgeschlossenen Größen weiterhin. Ein über die API gesendeter
   Kalibrierungslauf ohne `attempt_id` zählt stattdessen für sich: Wird er gestoppt, behält er die gemessenen Größen.
   Wenn sie nicht zählen sollen, entfernen Sie den Lauf über die API (`DELETE /api/v2/models/working_memory/runs/{run_id}`) oder
-  setzen Sie die Kalibrierung des Modells im Model Manager zurück.
+  setzen Sie die Kalibrierung des Modells auf der Seite Models zurück.
 - **Was sie nicht abdeckt**: Kodierungen für Bild-zu-Bild und Inpainting behalten die eingebauten Werte.
-- **Zurücksetzen**: Entfernen Sie die Kalibrierung eines Modells im Model Manager oder jede Kalibrierung dieser GPU; die Änderung gilt
+- **Zurücksetzen**: Entfernen Sie die Kalibrierung eines Modells auf der Seite Models oder jede Kalibrierung dieser GPU; die Änderung gilt
   sofort. Das Zurücksetzen eines Modells entfernt nur dessen eigene Messungen: Wo die Messungen anderer Modelle dieselbe
-  Dekodierung abdecken, gelten diese weiterhin, und der Model Manager zeigt, welche Modelle sie gemessen haben. Andernfalls gelten wieder die eingebauten
+  Dekodierung abdecken, gelten diese weiterhin, und die Seite Models zeigt, welche Modelle sie gemessen haben. Andernfalls gelten wieder die eingebauten
   Werte.
 
 Die Messungen werden neben der Datenbank in `working_memory/<device class id>.json` gespeichert.

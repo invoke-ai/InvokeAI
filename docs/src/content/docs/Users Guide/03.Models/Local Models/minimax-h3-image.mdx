@@ -26,7 +26,7 @@ This is a summary, not legal advice. Read the [full license](https://huggingface
 
 ## Installing
 
-The easiest path is the **MiniMax-H3-Image** bundle in the Model Manager. It installs three starter models, about **50 GB** in total:
+The easiest path is the **MiniMax-H3-Image** bundle on the Models page. It installs three starter models, about **50 GB** in total:
 
 | Starter | Size | Notes |
 | ------- | ---- | ----- |
@@ -78,7 +78,7 @@ them apart:
 1. by the file itself: first its layers (the output layer's shape, audio layers), then its metadata (`ss_base_model_version`), or
 2. by the file's or folder's name, when it contains "h3 image", "h3-image" or "h3_image". "H3 image to video" means the video model.
 
-A LoRA that says nothing is assumed to be for MiniMax H3 video. If InvokeAI picked the wrong base, change it in the Model Manager.
+A LoRA that says nothing is assumed to be for MiniMax H3 video. If InvokeAI picked the wrong base, change it on the Models page.
 
 LoRAs that train the AdaLN modulation layers cannot be used with the pruned int8 transformer and fail with a clear error. They work with the
 Diffusers transformer.

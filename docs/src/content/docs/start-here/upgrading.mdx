@@ -186,7 +186,7 @@ Give v7 its own root directory **and database** before its first start. To use S
 - **Manual install:** install v7 into a new directory, as [Manual Installation](/start-here/manual/) describes, and start it with `--root` set to that directory, or set the `INVOKEAI_ROOT` environment variable. `--root` takes precedence over `INVOKEAI_ROOT`, which takes precedence over the directory of the active virtual environment; see [InvokeAI Root Directory](/configuration/invokeai-yaml/#invokeai-root-directory).
 
 :::caution[Keep the models folders apart]
-Do not point both installs' `models_dir` at the same folder. Each install knows only the models it installed itself, so **Clean up orphaned models** in one install's Model Manager lists the other install's models as orphaned and offers to delete them.
+Do not point both installs' `models_dir` at the same folder. Each install knows only the models it installed itself, so **Clean up orphaned models** on one install's Models page lists the other install's models as orphaned and offers to delete them.
 :::
 
 [Start v7 privately and set up its first administrator](/configuration/multi-user-mode/admin-guide/#set-up-multi-user-mode). Check the startup log for v7's root and database, then confirm administrator sign-in and the new, empty gallery before enabling network access.

@@ -55,7 +55,7 @@ refused at install for the transformer and when the encoder loads. Int4 builds a
 
 ## Installing
 
-The easiest path is the **Qwen Image** bundle in the Model Manager's Starter Models. It installs the
+The easiest path is the **Qwen Image** bundle in the Models page's Starter Models. It installs the
 standalone VAE and fp8 encoder, the Diffusers and the Q4_K_M / Q8_0 GGUF builds of both *Qwen Image
 2512* and *Qwen Image Edit 2511*, the Lightning LoRAs for each, and the *Qwen Image ControlNet Union*.
 The other GGUF builds (Q2_K, Q6_K) and the fp8 single files, *Qwen Image 2512 (fp8)* and *Qwen Image Edit
@@ -212,7 +212,7 @@ nothing else; InstantX recommends 30 steps at CFG 4 for it. InstantX trained it 
 Qwen Image 2512 it guides weakly at its card's `0.80` to `1.00`: a pose skeleton barely moves the figure at `1.0`
 and is followed at `1.5` to `2.0`. The Fun union is trained for Qwen Image 2512 directly. InvokeAI tells the two
 apart from the file on install; a copy of the InstantX union installed by an earlier version as a Qwen Image main model is fixed by
-**Re-identify** in the Model Manager. InstantX's separate *Inpainting* ControlNet is not supported yet and is
+**Re-identify** on the Models page. InstantX's separate *Inpainting* ControlNet is not supported yet and is
 refused on install.
 
 Both are trained for the text-to-image transformer: with a Qwen Image Edit model selected, a control layer's

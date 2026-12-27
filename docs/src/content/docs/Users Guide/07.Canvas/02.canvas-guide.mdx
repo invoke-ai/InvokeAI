@@ -81,7 +81,7 @@ Rendering creates a raster layer for generation and export while keeping the ori
 
 ### Fonts
 
-The Text tool offers built-in font families, plus any fonts you add. To add fonts, open **Fonts** in the Launchpad and use **Add Fonts** to upload `.ttf`, `.otf`, `.woff` or `.woff2` files. Uploaded fonts are private to your account (**My fonts**); administrators can also upload shared fonts for everyone on the server. Select a font in the library to preview it and see its variation axes and named instances. Variable fonts expose those axes in the Text tool's options.
+The Text tool offers built-in font families, plus any fonts you add. To add fonts, open **Fonts** in the sidebar on Home and use **Add fonts** to upload `.ttf`, `.otf`, `.woff` or `.woff2` files. Uploaded fonts are private to your account (**My fonts**); administrators can also upload shared fonts for everyone on the server. Select a font in the library to preview it and see its variation axes and named instances. Variable fonts expose those axes in the Text tool's options.
 
 Fonts placed in the server's fonts directory are also available to everyone. It is `fonts` in the InvokeAI root folder by default and can be changed with `fonts_dir` in `invokeai.yaml`. It may contain subfolders. Refresh the app after adding or removing files there.
 
@@ -95,7 +95,7 @@ In InvokeAI 6, the Lasso drew directly into an inpaint mask, and created one if 
 
 ## Navigating the canvas
 
-* **Zoom** with the mouse wheel, which zooms around the pointer, or choose a level from the zoom menu in the header (25% to 500%). **Ctrl+1**, **Ctrl+2**, **Ctrl+3** and **Ctrl+4** zoom to 100%, 200%, 400% and 800% around the center of the view. Many browsers use these keys to switch tabs and do not pass them to the page; there, choose **Zoom to 100%**, **Zoom to 200%**, **Zoom to 400%** or **Zoom to 800%** from the command palette (**Ctrl+K**), or assign other keys in **Settings → Hotkeys**. On a trackpad, two-finger scrolling pans the view and pinching zooms around the pointer. The canvas recognizes a trackpad the first time you pinch or scroll diagonally on it, and remembers it in that browser; a mouse wheel keeps zooming. If it gets your device wrong, set **Scroll input** in the canvas settings.
+* **Zoom** with the mouse wheel, which zooms around the pointer, or choose a level from the zoom menu in the header (25% to 500%). **Ctrl+1**, **Ctrl+2**, **Ctrl+3** and **Ctrl+4** zoom to 100%, 200%, 400% and 800% around the center of the view. Many browsers use these keys to switch tabs and do not pass them to the page; there, choose **Zoom to 100%**, **Zoom to 200%**, **Zoom to 400%** or **Zoom to 800%** from the command palette (**Ctrl+K**), or assign other keys in **Preferences → Keyboard shortcuts**. On a trackpad, two-finger scrolling pans the view and pinching zooms around the pointer. The canvas recognizes a trackpad the first time you pinch or scroll diagonally on it, and remembers it in that browser; a mouse wheel keeps zooming. If it gets your device wrong, set **Scroll input** in the canvas settings.
 * **Pan** with the Pan tool, by holding **Space**, or by dragging with the middle mouse button.
 * **Fit to view**, at the top of the header's zoom menu, fits the generation frame and all layers into the window.
 
@@ -242,11 +242,11 @@ The canvas belongs to its project and is saved with it automatically. To keep a 
 
 ## Keyboard shortcuts
 
-These shortcuts work while the canvas has focus; then they take the key from a workbench shortcut that shares it, such as **T** and **G** for the side panels, as **Settings → Hotkeys** notes. On macOS, use **Cmd** in place of **Ctrl**. The canvas's shortcut hints show the gestures of the active tool.
+These shortcuts work while the canvas has focus; then they take the key from a workbench shortcut that shares it, such as **T** and **G** for the side panels, as **Preferences → Keyboard shortcuts** notes. On macOS, use **Cmd** in place of **Ctrl**. The canvas's shortcut hints show the gestures of the active tool.
 
 The tool keys, **Shift+T**, **[** and **]**, and **X** and **D** also work after you click in the Layers panel or its Color pane, so you can pick a layer or a color and switch tools without clicking back on the canvas. **Escape** and holding or tapping **C** work from the Layers panel too, but **Enter** applies a transform, text or filter only while the canvas has focus. None of these keys act while you type in a text field.
 
-To create a raster layer from the keyboard, assign a shortcut to **New raster layer** under **Settings → Keyboard shortcuts → Canvas**. It has no default binding, leaving browser-reserved shortcuts untouched. With the canvas focused, it adds and selects an empty raster layer using the same insertion and undo behavior as the Layers panel.
+To create a raster layer from the keyboard, assign a shortcut to **New raster layer** under **Preferences → Keyboard shortcuts → Canvas**. It has no default binding, leaving browser-reserved shortcuts untouched. With the canvas focused, it adds and selects an empty raster layer using the same insertion and undo behavior as the Layers panel.
 
 | Shortcut | Action |
 |---|---|

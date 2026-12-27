@@ -232,7 +232,7 @@ La atención del decodificador PiD se ordena de la misma manera, pero no se info
 
 #### Estrategia de subcarpetas de imágenes
 
-De forma predeterminada, las imágenes generadas se guardan en un único directorio plano en `outputs/images/`. El ajuste `image_subfolder_strategy` te permite organizar automáticamente en subcarpetas las imágenes recién creadas. Puedes editar este ajuste en `invokeai.yaml` o, como usuario administrador, en **Settings → Server → Image storage**.
+De forma predeterminada, las imágenes generadas se guardan en un único directorio plano en `outputs/images/`. El ajuste `image_subfolder_strategy` te permite organizar automáticamente en subcarpetas las imágenes recién creadas. Puedes editar este ajuste en `invokeai.yaml` o, como usuario administrador, en **Preferences → Server → Image storage**.
 
 ```yaml
 image_subfolder_strategy: flat # default value
@@ -299,13 +299,13 @@ db_synchronous: full # default value
 
 El ajuste también se puede indicar con la variable de entorno `INVOKEAI_DB_SYNCHRONOUS`.
 
-**`normal` no puede corromper la base de datos, siempre que WAL esté en vigor.** InvokeAI ejecuta SQLite en modo WAL, y WAL garantiza una base de datos coherente en cualquier caso. Lo que sacrifica `normal` son las _transacciones más recientes_ si la máquina se queda sin corriente o el sistema operativo falla a mitad de una escritura: un registro de imagen recién escrito o un estado de la cola. El archivo de imagen en sí sobrevive en el disco, pero nada reconstruye la fila, y la galería se basa en la base de datos: la imagen simplemente desaparece de ella. Un administrador puede usar **Settings > Data & workspace > Gallery maintenance** para revisar y eliminar los registros de la base de datos cuyos archivos de imagen faltan, o archivar los archivos de imagen sin seguimiento para revisarlos más tarde. El mantenimiento no importa los archivos archivados; usa el script aparte `invokeai/frontend/install/import_images.py` para importar imágenes.
+**`normal` no puede corromper la base de datos, siempre que WAL esté en vigor.** InvokeAI ejecuta SQLite en modo WAL, y WAL garantiza una base de datos coherente en cualquier caso. Lo que sacrifica `normal` son las _transacciones más recientes_ si la máquina se queda sin corriente o el sistema operativo falla a mitad de una escritura: un registro de imagen recién escrito o un estado de la cola. El archivo de imagen en sí sobrevive en el disco, pero nada reconstruye la fila, y la galería se basa en la base de datos: la imagen simplemente desaparece de ella. Un administrador puede usar **Preferences > Data & workspace > Gallery maintenance** para revisar y eliminar los registros de la base de datos cuyos archivos de imagen faltan, o archivar los archivos de imagen sin seguimiento para revisarlos más tarde. El mantenimiento no importa los archivos archivados; usa el script aparte `invokeai/frontend/install/import_images.py` para importar imágenes.
 
 Ejecutar la base de datos en un recurso compartido de red no es una configuración compatible: el bloqueo de SQLite no es fiable sobre NFS y SMB, y conviene evitarlo por motivos que van mucho más allá de la durabilidad. Mantén `db_dir` en almacenamiento local.
 
 La salvaguarda existe de todos modos, porque WAL necesita memoria compartida y algunas configuraciones no pueden proporcionarla: una base de datos en un recurso compartido de red, algunos controladores de volúmenes de contenedores y las versiones de SQLite compiladas sin WAL dejan en su lugar un rollback journal, y con un rollback journal, `normal` _sí puede_ corromper la base de datos ante un corte de corriente. InvokeAI vuelve a leer el modo de journal que realmente obtuvo, así que, en ese caso, ignora `normal`, usa `full` y registra una advertencia que nombra el modo. Una base de datos en memoria (`use_memory_db`) no tiene durabilidad que sacrificar y no se ve afectada.
 
-`db_synchronous` se aplica a la conexión de base de datos de la propia aplicación, que también usa el mantenimiento de la galería (una acción de administrador en Settings), y al script de importación de imágenes, `invokeai/frontend/install/import_images.py`, que lee el mismo `invokeai.yaml`. Las mediciones siguientes describen la aplicación en ejecución.
+`db_synchronous` se aplica a la conexión de base de datos de la propia aplicación, que también usa el mantenimiento de la galería (una acción de administrador en Preferences), y al script de importación de imágenes, `invokeai/frontend/install/import_images.py`, que lee el mismo `invokeai.yaml`. Las mediciones siguientes describen la aplicación en ejecución.
 
 Medido en una copia de una biblioteca real, con 300 inserciones de una sola fila, cada una confirmada por separado:
 

@@ -27,7 +27,7 @@ siempre y es idéntica con el ajuste activado o desactivado.
 
    Es un ajuste del servidor y está desactivado de forma predeterminada. Consulta [Todos los ajustes](/configuration/invokeai-yaml/#all-settings).
 
-2. En **Model Manager → Starter Models**, instala el Tiny AutoEncoder de las familias con las que generas
+2. En **Models → Starter models**, instala el Tiny AutoEncoder de las familias con las que generas
    (busca *preview decoder*). Cada uno ocupa de 5 a 31 MB. Al filtrar por la familia de tu modelo también se muestra su
    decodificador, aunque esté clasificado en otra familia, y un paquete seleccionado indica el decodificador que le falta
    en su línea de resumen.
@@ -101,7 +101,7 @@ InvokeAI recurre por sí solo a la vista previa lineal, y la generación siempre
 ## Ejecutar el decodificador en la CPU
 
 Este interruptor solo importa mientras `tiny_autoencoder_previews` está activado. Si aparece la línea de log anterior, o tu GPU está tan ocupada
-que prefieres reservar su memoria para el modelo, abre el TAE en **Model Manager** y activa
+que prefieres reservar su memoria para el modelo, abre el TAE en **Models** y activa
 **Decode previews on CPU**. El ajuste se guarda de inmediato. El decodificador pasa entonces a la RAM del sistema, nunca necesita VRAM y
 decodifica en float32 en la CPU, por lo que también funciona mientras el modelo de generación ocupa la GPU. El cambio se aplica a partir de la
 siguiente generación.
