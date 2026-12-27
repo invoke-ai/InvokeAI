@@ -878,10 +878,14 @@ class DenoiseLatentsInvocation(BaseInvocation, WithMetadata):
 
         return build_denoise_metadata(getattr(self, "metadata", None), updates)
 
+    def invoke(self, context: InvocationContext) -> LatentsMetaOutput:
+        # Outside `SilenceWarnings`, which resets the process-wide warning filters when it exits.
+        self.validate_hidiffusion_ratio_order()
+        return self._denoise(context)
+
     @torch.no_grad()
     @SilenceWarnings()  # This quenches the NSFW nag from diffusers.
-    def invoke(self, context: InvocationContext) -> LatentsMetaOutput:
-        self.validate_hidiffusion_ratio_order()
+    def _denoise(self, context: InvocationContext) -> LatentsMetaOutput:
         device = TorchDevice.choose_torch_device()
         seed, noise, latents = self.prepare_noise_and_latents(context, self.noise, self.latents)
 

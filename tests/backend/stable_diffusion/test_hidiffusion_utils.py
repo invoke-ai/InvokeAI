@@ -1,4 +1,5 @@
 import copy
+import warnings
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -963,5 +964,12 @@ def test_denoise_rejects_invalid_resolved_ratios_before_context_access():
         hidiffusion_t2_ratio=0.2,
     )
 
-    with pytest.raises(ValueError, match="T2 ratio must be less than or equal to the T1 ratio"):
-        invocation.invoke(None)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+
+        with pytest.raises(ValueError, match="T2 ratio must be less than or equal to the T1 ratio"):
+            invocation.invoke(None)
+
+        # A rejected workflow leaves the worker's warning filters alone.
+        with pytest.raises(RuntimeWarning):
+            warnings.warn("later work", RuntimeWarning, stacklevel=1)
