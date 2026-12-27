@@ -133,7 +133,12 @@ const mocks = vi.hoisted(() => {
     extensions: null as unknown as ExtensionRegistry,
     project: {
       id: 'project-1',
-      widgetRegions: { center: { activeInstanceId: 'preview-instance', instanceIds: ['preview-instance'] } },
+      widgetRegions: {
+        bottom: { activeInstanceId: '', instanceIds: [] },
+        center: { activeInstanceId: 'preview-instance', instanceIds: ['preview-instance'] },
+        left: { activeInstanceId: '', instanceIds: [] },
+        right: { activeInstanceId: '', instanceIds: [] },
+      },
       queue: { items: [] as unknown[] },
       settings: { antialiasProgressImages: false, viewerAutoSwitch: 'off' },
       widgetInstances: {

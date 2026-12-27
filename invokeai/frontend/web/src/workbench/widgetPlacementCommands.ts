@@ -185,6 +185,33 @@ const PANEL_OPEN_KEYS = { bottom: 'isBottomOpen', left: 'isLeftOpen', right: 'is
 const isRegionShown = (project: Pick<Project, 'layout' | 'widgetRegions'>, region: WidgetRegion): boolean =>
   !project.widgetRegions[region].isCollapsed && (region === 'center' || project.layout.panels[PANEL_OPEN_KEYS[region]]);
 
+type ShownWidgetProject = Pick<Project, 'floatingWidgets' | 'layout' | 'widgetInstances' | 'widgetRegions'>;
+
+const isDockedTypeShown = (
+  project: ShownWidgetProject,
+  typeId: WidgetTypeId,
+  regions: readonly WidgetRegion[] = WIDGET_REGIONS
+): boolean =>
+  regions.some((region) => {
+    const instanceId = project.widgetRegions[region].activeInstanceId;
+
+    return !!instanceId && project.widgetInstances[instanceId]?.typeId === typeId && isRegionShown(project, region);
+  });
+
+/** Whether a docked widget type is on screen, so an empty state need not offer to open it. */
+export const isWidgetTypeShown = (
+  project: ShownWidgetProject,
+  typeId: WidgetTypeId,
+  regions?: readonly WidgetRegion[]
+): boolean =>
+  // A maximized window covers the dock.
+  !Object.values(project.floatingWidgets ?? {}).some(({ mode }) => mode === 'maximized') &&
+  isDockedTypeShown(project, typeId, regions);
+
+/** The workflow widget is the node editor in the center and bottom; at the left it is the form. */
+export const isWorkflowEditorShown = (project: ShownWidgetProject): boolean =>
+  isWidgetTypeShown(project, 'workflow', ['center', 'bottom']);
+
 /** Rails before the center, so a widget docked beside the work surface is revealed there without replacing it. */
 const PLACED_REVEAL_ORDER: readonly WidgetRegion[] = ['right', 'left', 'bottom', 'center'];
 
@@ -281,11 +308,7 @@ export const revealWidgetBeside = ({
     return null;
   }
 
-  if (
-    WIDGET_REGIONS.some(
-      (region) => isTarget(project.widgetRegions[region].activeInstanceId) && isRegionShown(project, region)
-    )
-  ) {
+  if (isDockedTypeShown(project, typeId)) {
     return 'shown';
   }
 

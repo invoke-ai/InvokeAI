@@ -52,6 +52,8 @@ export interface WorkflowProjectSnapshot {
   autoBoardId: string | null;
   galleryValues: ResolvedValues;
   id: string;
+  /** Whether the node editor is on screen; absent where the host has no layout to answer from. */
+  isEditorShown?: boolean;
   isWorkflowRunning: boolean;
   /** The active workflow's editable document. */
   projectGraph: ProjectGraphState;

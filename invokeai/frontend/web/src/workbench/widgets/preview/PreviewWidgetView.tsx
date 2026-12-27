@@ -64,7 +64,7 @@ import { QueueProgressRail } from '@workbench/queue-integration/QueueProgressRai
 import { openGalleryMaintenanceSettings } from '@workbench/settings/settingsDialogStore';
 import { useWorkbenchPreferenceSelector } from '@workbench/settings/store';
 import { useOpenWorkbenchWidget } from '@workbench/useOpenWorkbenchWidget';
-import { revealPlacedWidget } from '@workbench/widgetPlacementCommands';
+import { isWidgetTypeShown, revealPlacedWidget } from '@workbench/widgetPlacementCommands';
 import { getProjectWidgetValues } from '@workbench/widgetState';
 import {
   useActiveProjectId,
@@ -1245,6 +1245,7 @@ const EmptyPreview = () => {
   const { widgets } = useWorkbenchCommands();
   const queries = useWorkbenchQueries();
   const { focusFloating, focusRegion } = useWorkbenchFocus();
+  const isGalleryShown = useActiveProjectSelector((project) => isWidgetTypeShown(project, 'gallery'));
   // Where the layout already has the Gallery, bring that one forward and focus it; opening it would move it.
   const showGallery = useCallback(() => {
     const revealed = revealPlacedWidget({ project: queries.getSnapshot().activeProject, typeId: 'gallery', widgets });
@@ -1264,12 +1265,14 @@ const EmptyPreview = () => {
         <Text fontSize="lg" fontWeight="800">
           {t('widgets.preview.noGallerySelection')}
         </Text>
-        <Text color="fg.muted" fontSize="md">
+        <Text color="fg.muted" fontSize="md" textWrap="balance">
           {t('widgets.preview.emptyDescription')}
         </Text>
-        <Button size="sm" variant="outline" onClick={showGallery}>
-          {t('widgets.preview.showGallery')}
-        </Button>
+        {isGalleryShown ? null : (
+          <Button size="sm" variant="outline" onClick={showGallery}>
+            {t('widgets.preview.showGallery')}
+          </Button>
+        )}
       </Stack>
     </PreviewFrame>
   );

@@ -1,7 +1,7 @@
 import type { ProjectGraphState, WorkflowFormElement } from '@features/workflow/contracts';
 
 import { Separator, Stack, Text } from '@chakra-ui/react';
-import { useWorkflowHostCommands } from '@features/workflow/ui/WorkflowUiContext';
+import { useWorkflowHostCommands, useWorkflowProjectSelector } from '@features/workflow/ui/WorkflowUiContext';
 import { getFormChildren } from '@features/workflow/utility';
 import { Button } from '@platform/ui';
 import { useCallback } from 'react';
@@ -67,6 +67,7 @@ const ViewElement = ({
 export const LinearFormView = ({ projectGraph }: { projectGraph: ProjectGraphState }) => {
   const { t } = useTranslation();
   const { widgets } = useWorkflowHostCommands();
+  const isEditorShown = useWorkflowProjectSelector((project) => project.isEditorShown === true);
   const rootChildren = getFormChildren(projectGraph.form);
   const onOpenWorkflowEditorClick = useCallback(
     () => widgets.open({ region: 'center', widgetId: 'workflow' }),
@@ -80,9 +81,11 @@ export const LinearFormView = ({ projectGraph }: { projectGraph: ProjectGraphSta
         <Text color="fg.muted" fontSize="xs">
           {t('widgets.workflow.formView.empty')}
         </Text>
-        <Button size="sm" variant="outline" w="fit-content" onClick={onOpenWorkflowEditorClick}>
-          {t('widgets.workflow.formView.openEditor')}
-        </Button>
+        {isEditorShown ? null : (
+          <Button size="sm" variant="outline" w="fit-content" onClick={onOpenWorkflowEditorClick}>
+            {t('widgets.workflow.formView.openEditor')}
+          </Button>
+        )}
       </Stack>
     );
   }

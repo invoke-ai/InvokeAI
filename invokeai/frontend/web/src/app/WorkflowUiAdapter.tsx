@@ -26,6 +26,7 @@ import {
 } from '@workbench/settings/store';
 import { useNotify } from '@workbench/useNotify';
 import { useOpenWorkbenchWidget } from '@workbench/useOpenWorkbenchWidget';
+import { isWorkflowEditorShown } from '@workbench/widgetPlacementCommands';
 import { getProjectWidgetValues, getResolvedProjectWidgetValues } from '@workbench/widgetState';
 import { useWorkbenchCommands, useWorkbenchInternalStore, useWorkbenchQueries } from '@workbench/WorkbenchContext';
 import { useMemo } from 'react';
@@ -163,6 +164,7 @@ export const WorkflowUiAdapterProvider = ({ children }: { children: ReactNode })
             canUndo: history.past.length > 0,
             galleryValues: getResolvedProjectWidgetValues(snapshot.activeProject, 'gallery', snapshot.scopedDefaults),
             id: snapshot.activeProject.id,
+            isEditorShown: isWorkflowEditorShown(snapshot.activeProject),
             isWorkflowRunning: hasPendingWorkflowQueueItem(snapshot.activeProject.queue.items),
             projectGraph: activeWorkflow.document,
             workflowValues: getProjectWidgetValues(snapshot.activeProject, 'workflow'),
