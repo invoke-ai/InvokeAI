@@ -30,14 +30,15 @@ class MiniMaxH3ContextIRInvocation(BaseInvocation):
     )
 
     def invoke(self, context: InvocationContext) -> StringOutput:
-        config = context.config.get()
+        api_key, base_url = context.config.get().minimax_credentials()
         return StringOutput(
             value=expand_minimax_prompt(
                 prompt=self.prompt,
                 duration=self.duration,
                 ratio=self.ratio,
-                api_key=config.external_minimax_api_key,
-                base_url=config.external_minimax_base_url,
+                api_key=api_key,
+                base_url=base_url,
                 is_canceled=context.util.is_canceled,
+                signal_progress=context.util.signal_progress,
             )
         )

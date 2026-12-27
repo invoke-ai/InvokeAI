@@ -13,6 +13,7 @@ from invokeai.backend.model_manager.model_on_disk import (
     SAFETENSORS_DTYPES,
     ModelOnDisk,
     read_safetensors_header,
+    read_shard_index_weight_map,
     safetensors_meta_state_dict,
     safetensors_payload_bytes,
 )
@@ -205,3 +206,64 @@ def test_invalid_tensor_offsets_are_refused_by_a_payload_estimate(tmp_path: Path
 
     with pytest.raises(ValueError, match="tensor entry 'tensor' has invalid data offsets"):
         safetensors_payload_bytes(path, read_safetensors_header(path))
+
+
+def test_a_shard_index_returns_its_weight_map(tmp_path: Path) -> None:
+    weight_map = {"a.weight": "model-00001-of-00002.safetensors", "b.weight": "sub/model-00002-of-00002.safetensors"}
+    index = tmp_path / "model.safetensors.index.json"
+    index.write_text(json.dumps({"metadata": {"total_size": 4}, "weight_map": weight_map}))
+
+    assert read_shard_index_weight_map(index) == weight_map
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        {"weight_map": {"a": "../outside.safetensors"}},
+        {"weight_map": {"a": "sub/../../outside.safetensors"}},
+        {"weight_map": {"a": ".."}},
+        {"weight_map": {"a": "sub\\..\\..\\outside.safetensors"}},
+        {"weight_map": {"a": "\\\\server\\share\\outside.safetensors"}},
+        {"weight_map": {"a": "C:outside.safetensors"}},
+        {"weight_map": {"a": ""}},
+        {"weight_map": {"a": 7}},
+        {"metadata": {}},
+        {"weight_map": {}},
+        {"weight_map": ["a.safetensors"]},
+        ["weight_map"],
+        "not json{",
+    ],
+    ids=[
+        "parent",
+        "nested-parent",
+        "bare-parent",
+        "backslash-parent",
+        "unc",
+        "drive-relative",
+        "empty-name",
+        "non-str",
+        "missing",
+        "empty",
+        "not-a-dict",
+        "not-an-object",
+        "not-json",
+    ],
+)
+def test_a_shard_index_with_an_unusable_weight_map_is_refused(tmp_path: Path, content: object) -> None:
+    index = tmp_path / "model.safetensors.index.json"
+    index.write_text(content if isinstance(content, str) else json.dumps(content))
+
+    with pytest.raises(ValueError, match="model.safetensors.index.json"):
+        read_shard_index_weight_map(index)
+
+
+def test_a_shard_index_naming_an_absolute_path_is_refused(tmp_path: Path) -> None:
+    outside = tmp_path / "outside.safetensors"
+    outside.touch()
+    folder = tmp_path / "model"
+    folder.mkdir()
+    index = folder / "model.safetensors.index.json"
+    index.write_text(json.dumps({"weight_map": {"a": str(outside)}}))
+
+    with pytest.raises(ValueError, match="not a relative path inside the model folder"):
+        read_shard_index_weight_map(index)

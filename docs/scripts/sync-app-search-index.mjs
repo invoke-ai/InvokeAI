@@ -6,7 +6,7 @@ import { formatAppSearchIndex } from '../src/lib/app-search.mjs';
 
 const REGENERATE = 'cd docs && pnpm build && pnpm run sync-app-search-index';
 const builtUrl = new URL('../dist/app-search.json', import.meta.url);
-const committedPath = 'invokeai/frontend/webv2/src/workbench/palette/docsSearchIndex.json';
+const committedPath = 'invokeai/frontend/web/src/workbench/palette/docsSearchIndex.json';
 const committedUrl = new URL(`../../${committedPath}`, import.meta.url);
 
 if (!existsSync(builtUrl)) {

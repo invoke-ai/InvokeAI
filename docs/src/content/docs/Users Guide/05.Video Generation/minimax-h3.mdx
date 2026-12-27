@@ -96,14 +96,11 @@ image or video.
 
 #### Expand a text prompt with H3 Context-IR
 
-In the workflow editor, **MiniMax H3 Context-IR (API)** turns a scene description into a structured prompt for H3. Running the node sends your text, target duration and aspect ratio to MiniMax. MiniMax bills the configured account for prompt processing.
+In the workflow editor, **MiniMax H3 Context-IR (API)** sends your scene description, duration and aspect ratio to MiniMax and returns a structured H3 prompt. **MiniMax charges for each run of the node**, even if you only change the video seed. To reuse a prompt without paying again, copy the result into your local H3 workflow and skip the API node.
 
-On the Invoke server, add the key for your MiniMax region to `api_keys.yaml` alongside `invokeai.yaml`, then restart Invoke. The international endpoint defaults to `https://api.minimax.io`. For a mainland China key, use the settings below.
+Save your MiniMax key in **Model Manager → API Keys → MiniMax**. It takes effect immediately. If you edit `api_keys.yaml` instead, follow the [MiniMax setup instructions](/users-guide/models/external-models/minimax/) for your version of Invoke and restart Invoke.
 
-```yaml
-external_minimax_api_key: "your-mainland-china-api-key"
-external_minimax_base_url: "https://api.minimax.cn"
-```
+Context-IR accepts only the official endpoints. Leave the base URL blank for `https://api.minimax.io` or set it to `https://api.minimax.cn` for a mainland China key. Custom base URLs for image generation do not work with Context-IR.
 
 Add **MiniMax H3 Context-IR (API)** to a workflow, enter your scene description, and set the intended clip duration (4–15 seconds) and aspect ratio. Connect its **Value** output to the **Prompt** input on **Prompt - MiniMax H3** to condition a local video generation. To edit the result before generating, run Context-IR in a text-only workflow, then copy **Value** from **Node Inspector → Outputs** into the local H3 prompt.
 

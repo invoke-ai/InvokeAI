@@ -89,16 +89,13 @@ Referenzbild bzw. -video.
 
 #### Einen Textprompt mit H3 Context-IR erweitern
 
-Im Workflow-Editor erstellt **MiniMax H3 Context-IR (API)** aus einer Szenenbeschreibung einen strukturierten H3-Prompt. Der Knoten sendet Text, Dauer und Seitenverhältnis an MiniMax. Die Verarbeitung wird dem eingerichteten Konto in Rechnung gestellt.
+Im Workflow-Editor sendet **MiniMax H3 Context-IR (API)** Ihre Szenenbeschreibung, Dauer und Seitenverhältnis an MiniMax und liefert einen strukturierten H3-Prompt. **MiniMax berechnet jede Ausführung des Knotens**, auch wenn Sie nur den Seed für das Video ändern. Um einen Prompt ohne weitere Kosten wiederzuverwenden, kopieren Sie das Ergebnis in Ihren lokalen H3-Workflow und überspringen Sie den API-Knoten.
 
-Trage auf dem Invoke-Server den Schlüssel deiner Region in `api_keys.yaml` neben `invokeai.yaml` ein und starte Invoke neu. Der internationale Endpunkt ist standardmäßig `https://api.minimax.io`. Für einen Schlüssel aus Festlandchina verwende diese Einstellungen.
+Speichern Sie Ihren MiniMax-Schlüssel unter **Model Manager → API Keys → MiniMax**. Er ist sofort einsatzbereit. Wenn Sie stattdessen `api_keys.yaml` bearbeiten, folgen Sie der [MiniMax-Anleitung](/users-guide/models/external-models/minimax/) für Ihre Invoke-Version und starten Sie Invoke neu.
 
-```yaml
-external_minimax_api_key: "your-mainland-china-api-key"
-external_minimax_base_url: "https://api.minimax.cn"
-```
+Context-IR akzeptiert nur die offiziellen Endpunkte. Lassen Sie die Basis-URL für `https://api.minimax.io` leer oder geben Sie für einen Schlüssel aus Festlandchina `https://api.minimax.cn` ein. Eigene Basis-URLs für die Bilderzeugung funktionieren mit Context-IR nicht.
 
-Füge **MiniMax H3 Context-IR (API)** zum Workflow hinzu und gib Szene, Dauer (4–15 Sekunden) und Seitenverhältnis an. Verbinde **Value** mit dem Eingang **Prompt** von **Prompt - MiniMax H3** für die lokale Videogenerierung. Um den Text vorher zu bearbeiten, führe Context-IR in einem reinen Textworkflow aus und kopiere **Value** aus **Node Inspector → Outputs** in den lokalen H3-Prompt.
+Fügen Sie **MiniMax H3 Context-IR (API)** zum Workflow hinzu und geben Sie Szene, Dauer (4–15 Sekunden) und Seitenverhältnis an. Verbinden Sie **Value** mit dem Eingang **Prompt** von **Prompt - MiniMax H3** für die lokale Videogenerierung. Um den Text vorher zu bearbeiten, führen Sie Context-IR in einem reinen Textworkflow aus und kopieren Sie **Value** aus **Node Inspector → Outputs** in den lokalen H3-Prompt.
 
 ![MiniMax H3 Context-IR mit Szenenbeschreibung, fünf Sekunden Dauer, Seitenverhältnis 16:9 und dem Ausgang Value.](../assets/minimax-h3-context-ir.png)
 
