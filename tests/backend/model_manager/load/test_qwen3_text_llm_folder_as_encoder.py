@@ -86,5 +86,7 @@ def test_the_tokenizer_of_a_root_layout_folder_is_not_sized_as_the_whole_folder(
     record = text_llm_qwen3_folder("k", Qwen3VariantType.Qwen3_06B).model_copy(update={"path": str(tmp_path)})
     view = view_as(record, ModelType.Qwen3Encoder)
 
-    assert loader.get_size_fs(view, tmp_path, SubModelType.Tokenizer) == 0
+    # config.json is one of the files a tokenizer load reads; the weights are not.
+    tokenizer_bytes = sum((tmp_path / name).stat().st_size for name in ("config.json", "tokenizer.json"))
+    assert loader.get_size_fs(view, tmp_path, SubModelType.Tokenizer) == tokenizer_bytes
     assert loader.get_size_fs(view, tmp_path, SubModelType.TextEncoder) > 0

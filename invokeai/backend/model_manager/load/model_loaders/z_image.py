@@ -23,6 +23,7 @@ from invokeai.backend.model_manager.configs.qwen3_encoder import (
     Qwen3Encoder_Qwen3Encoder_Config,
     Qwen3Encoder_SDNQ_Config,
     Qwen3Encoder_SDNQ_Folder_Config,
+    resolve_qwen3_encoder_dir,
 )
 from invokeai.backend.model_manager.load.fp8_capability import Unimplemented
 from invokeai.backend.model_manager.load.load_default import (
@@ -889,17 +890,47 @@ class ZImageSDNQCheckpointModel(ModelLoader):
         return model
 
 
+class _Qwen3BundledTokenizerLoader(ModelLoader):
+    """Common tokenizer policy for encoder containers using the vendored vocabulary."""
+
+    def _tokenizer_sizing(
+        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType]
+    ) -> TokenizerSizing | None:
+        if submodel_type is SubModelType.Tokenizer:
+            if load_bundled_qwen3_tokenizer.cache_info().currsize:
+                return TokenizerSizing(None, 0)
+            return TokenizerSizing(_TOKENIZER_DIR, TOKENIZER_RUNTIME_OVERHEAD_BYTES)
+        return super()._tokenizer_sizing(config, model_path, submodel_type)
+
+
+def _local_qwen3_tokenizer_dir(model_path: Path) -> Path | None:
+    """The tokenizer directory of a Qwen3 encoder folder, or None if it holds no vocabulary."""
+    is_nested = resolve_qwen3_encoder_dir(model_path) != model_path
+    tokenizer_dir = model_path / "tokenizer" if is_nested else model_path
+    # Checked here because AutoTokenizer does not fail without a vocabulary: next to a config.json it returns an
+    # empty tokenizer that encodes every prompt to [].
+    complete_vocabularies = (
+        ("tokenizer.json",),
+        ("tokenizer.model",),
+        ("tiktoken.model",),
+        ("vocab.json", "merges.txt"),
+    )
+    has_vocabulary = any(all((tokenizer_dir / name).is_file() for name in names) for names in complete_vocabularies)
+    return tokenizer_dir if has_vocabulary else None
+
+
 @ModelLoaderRegistry.register(base=BaseModelType.Any, type=ModelType.Qwen3Encoder, format=ModelFormat.Qwen3Encoder)
-class Qwen3EncoderLoader(ModelLoader):
+class Qwen3EncoderLoader(_Qwen3BundledTokenizerLoader):
     """Class to load standalone Qwen3 Encoder models for Z-Image (directory format)."""
 
-    def get_size_fs(
-        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
-    ) -> int:
-        # A few small tokenizer files, or the vendored one: the generic sizing would charge the whole model.
+    def _tokenizer_sizing(
+        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType]
+    ) -> TokenizerSizing | None:
         if submodel_type is SubModelType.Tokenizer:
-            return 0
-        return super().get_size_fs(config, model_path, submodel_type)
+            tokenizer_dir = _local_qwen3_tokenizer_dir(model_path)
+            if tokenizer_dir is not None:
+                return TokenizerSizing(tokenizer_dir, TOKENIZER_RUNTIME_OVERHEAD_BYTES)
+        return super()._tokenizer_sizing(config, model_path, submodel_type)
 
     def _load_model(
         self,
@@ -911,31 +942,20 @@ class Qwen3EncoderLoader(ModelLoader):
 
         model_path = Path(config.path)
 
-        # Support both structures:
-        # 1. Full model: model_root/text_encoder/ and model_root/tokenizer/
-        # 2. Standalone download: model_root/ contains text_encoder files directly
-        text_encoder_path = model_path / "text_encoder"
-        tokenizer_path = model_path / "tokenizer"
-
-        # Check if this is a standalone text_encoder download (no nested text_encoder folder)
-        is_standalone = not text_encoder_path.exists() and (model_path / "config.json").exists()
-
-        if is_standalone:
-            text_encoder_path = model_path
-            tokenizer_path = model_path  # Tokenizer files should also be in root
-
         match submodel_type:
             case SubModelType.Tokenizer:
+                tokenizer_dir = _local_qwen3_tokenizer_dir(model_path)
+                if tokenizer_dir is None:
+                    return load_bundled_qwen3_tokenizer()
                 # Use local_files_only=True to prevent network requests for validation
-                # The tokenizer files should already exist locally in the model directory
-                return AutoTokenizer.from_pretrained(tokenizer_path, local_files_only=True)
+                return AutoTokenizer.from_pretrained(tokenizer_dir, local_files_only=True)
             case SubModelType.TextEncoder:
                 # Determine safe dtype based on target device capabilities
                 target_device = TorchDevice.choose_torch_device()
                 model_dtype = TorchDevice.choose_bfloat16_safe_dtype(target_device)
                 # Use local_files_only=True to prevent network requests for validation
                 return Qwen3ForCausalLM.from_pretrained(
-                    text_encoder_path,
+                    resolve_qwen3_encoder_dir(model_path),
                     torch_dtype=model_dtype,
                     low_cpu_mem_usage=True,
                     local_files_only=True,
@@ -975,19 +995,6 @@ class ZImageFunControlNetLoader(ModelLoader):
         control = ZImageFunControl.from_state_dict(sd, dtype=TorchDevice.choose_bfloat16_safe_dtype(self._torch_device))
         self._logger.info(f"Z-Image ControlNet {path.name}: the {control.variant.name} layout")
         return control
-
-
-class _Qwen3BundledTokenizerLoader(ModelLoader):
-    """Common tokenizer policy for encoder containers using the vendored vocabulary."""
-
-    def _tokenizer_sizing(
-        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType]
-    ) -> TokenizerSizing | None:
-        if submodel_type is SubModelType.Tokenizer:
-            if load_bundled_qwen3_tokenizer.cache_info().currsize:
-                return TokenizerSizing(None, 0)
-            return TokenizerSizing(_TOKENIZER_DIR, TOKENIZER_RUNTIME_OVERHEAD_BYTES)
-        return super()._tokenizer_sizing(config, model_path, submodel_type)
 
 
 @ModelLoaderRegistry.register(base=BaseModelType.Any, type=ModelType.Qwen3Encoder, format=ModelFormat.Checkpoint)

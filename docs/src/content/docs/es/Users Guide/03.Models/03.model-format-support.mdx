@@ -185,7 +185,8 @@ en la raíz de la carpeta, como una descarga de `Qwen/Qwen3-4B`) se instala como
 de su tamaño: 0.6B para Anima, 4B para Z-Image y FLUX.2 Klein 4B, 8B para FLUX.2 Klein 9B. Las carpetas cuantizadas (un
 `quantization_config` en `config.json`, o SDNQ) y otros tamaños no reciben ningún rol de codificador. Los roles se registran al instalar o con
 Re-identify, así que una carpeta instalada antes recibe el rol cuando se vuelve a identificar. Una carpeta que solo contiene el codificador de texto (sin
-tokenizador en su raíz) se sigue instalando como codificador Qwen3.
+tokenizador en su raíz) se sigue instalando como codificador Qwen3 y usa entonces el tokenizador Qwen3 que viene con
+InvokeAI.
 
 El rol depende solo de la arquitectura y el tamaño, así que también se ofrece cualquier fine-tune de Qwen3 de ese tamaño (chat, abliterated, destilado),
 y el condicionamiento sigue sus pesos. El codificador propio de Anima es Qwen3-0.6B Base (`qwen_3_06b_base`); una

@@ -185,7 +185,8 @@ fine-tune है: MOSS-Image उसे सूचीबद्ध करता ह
 Anima के लिए 0.6B, Z-Image और FLUX.2 Klein 4B के लिए 4B, FLUX.2 Klein 9B के लिए 8B। Quantized फ़ोल्डर (`config.json` में
 `quantization_config`, या SDNQ) और दूसरे साइज़ को कोई encoder role नहीं मिलता। Roles इंस्टॉल या
 Re-identify के समय दर्ज होते हैं, इसलिए पहले इंस्टॉल किए गए फ़ोल्डर को re-identify करने पर role मिलता है। सिर्फ़ text encoder वाला फ़ोल्डर (उसके root पर
-कोई tokenizer नहीं) फिर भी Qwen3 encoder के रूप में इंस्टॉल होता है।
+कोई tokenizer नहीं) फिर भी Qwen3 encoder के रूप में इंस्टॉल होता है और तब InvokeAI के साथ आने वाला Qwen3 tokenizer
+इस्तेमाल करता है।
 
 Role सिर्फ़ architecture और साइज़ पर निर्भर करता है, इसलिए उस साइज़ का कोई भी Qwen3 fine-tune (chat, abliterated, distilled)
 भी पेश किया जाता है, और conditioning उसके weights के अनुसार होती है। Anima का अपना encoder Qwen3-0.6B Base (`qwen_3_06b_base`) है;

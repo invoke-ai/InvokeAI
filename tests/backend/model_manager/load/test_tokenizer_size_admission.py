@@ -33,7 +33,10 @@ from invokeai.backend.model_manager.configs.mistral_encoder import (
     MistralEncoder_GGUF_Config,
 )
 from invokeai.backend.model_manager.configs.qwen3_5_encoder import Qwen35Encoder_Checkpoint_Config
-from invokeai.backend.model_manager.configs.qwen3_encoder import Qwen3Encoder_Checkpoint_Config
+from invokeai.backend.model_manager.configs.qwen3_encoder import (
+    Qwen3Encoder_Checkpoint_Config,
+    Qwen3Encoder_Qwen3Encoder_Config,
+)
 from invokeai.backend.model_manager.configs.qwen3_vl_encoder import Qwen3VLEncoder_Checkpoint_Config
 from invokeai.backend.model_manager.configs.t5_encoder import (
     T5Encoder_Checkpoint_Config,
@@ -68,7 +71,10 @@ from invokeai.backend.model_manager.load.model_loaders.qwen3_5_encoder import Qw
 from invokeai.backend.model_manager.load.model_loaders.qwen_image_2_1 import QwenImage21DiffusersModel
 from invokeai.backend.model_manager.load.model_loaders.text_llm import TextLLMCheckpointLoader, TextLLMModelLoader
 from invokeai.backend.model_manager.load.model_loaders.wan import WanDiffusersModel, WanT5EncoderLoader
-from invokeai.backend.model_manager.load.model_loaders.z_image import Qwen3EncoderCheckpointLoader
+from invokeai.backend.model_manager.load.model_loaders.z_image import (
+    Qwen3EncoderCheckpointLoader,
+    Qwen3EncoderLoader,
+)
 from invokeai.backend.model_manager.taxonomy import MistralVariantType, SubModelType
 from invokeai.backend.quantization.gguf import loaders as gguf_loaders
 from invokeai.backend.qwen3.qwen3_tokenizer import load_bundled_qwen3_tokenizer
@@ -195,6 +201,8 @@ def test_valid_local_tokenizers_keep_native_loading(
         (Ideogram4DiffusersModel, Main_Diffusers_Ideogram4_Config, "tokenizer", SubModelType.Tokenizer, 110),
         # Publisher revision 85975793: 316.77 MiB parser peak minus 19.07 MiB tokenizer files.
         (MossImageDiffusersModel, Main_Diffusers_MossImage_Config, "tokenizer", SubModelType.Tokenizer, 298),
+        (Qwen3EncoderLoader, Qwen3Encoder_Qwen3Encoder_Config, "", SubModelType.Tokenizer, 119),
+        (Qwen3EncoderLoader, Qwen3Encoder_Qwen3Encoder_Config, "tokenizer", SubModelType.Tokenizer, 119),
     ],
     ids=[
         "text-processor",
@@ -209,6 +217,8 @@ def test_valid_local_tokenizers_keep_native_loading(
         "wan-pipeline",
         "ideogram4",
         "moss-image",
+        "qwen3-folder",
+        "qwen3-folder-nested",
     ],
 )
 @pytest.mark.parametrize("admission", ["integrated", "dedicated", "short"])
@@ -228,6 +238,8 @@ def test_family_admission_uses_tokenizer_and_processor_files(
         )
     folder = tmp_path / folder_name
     folder.mkdir(exist_ok=True)
+    if loader_cls is Qwen3EncoderLoader and folder_name:
+        (tmp_path / "text_encoder").mkdir()  # what makes the folder the nested layout
     if loader_cls in (WanDiffusersModel, WanT5EncoderLoader, MistralEncoderDiffusersLoader):
         shutil.copytree(T5_TOKENIZER_DIR, folder, dirs_exist_ok=True)
     else:
@@ -401,6 +413,13 @@ def test_ltx2_packed_tokenizer_accounts_for_retained_assets(tmp_path, asset_type
             119,
         ),
         (
+            Qwen3EncoderLoader,
+            Qwen3Encoder_Qwen3Encoder_Config,
+            SubModelType.Tokenizer,
+            load_bundled_qwen3_tokenizer,
+            119,
+        ),
+        (
             Qwen35EncoderCheckpointLoader,
             Qwen35Encoder_Checkpoint_Config,
             SubModelType.Tokenizer,
@@ -429,12 +448,23 @@ def test_ltx2_packed_tokenizer_accounts_for_retained_assets(tmp_path, asset_type
             213,
         ),
     ],
-    ids=["t5-gguf", "t5-single", "qwen3", "qwen3.5", "qwen3-vl", "text-llm-tokenizer", "text-llm-processor"],
+    ids=[
+        "t5-gguf",
+        "t5-single",
+        "qwen3",
+        "qwen3-folder",
+        "qwen3.5",
+        "qwen3-vl",
+        "text-llm-tokenizer",
+        "text-llm-processor",
+    ],
 )
 def test_bundled_tokenizer_cold_and_process_warm(tmp_path, loader_cls, config_cls, submodel, bundled, measured_mib):
     checkpoint = tmp_path / "encoder.safetensors"
     checkpoint.write_bytes(b"no tokenizer payload")
-    config = config_cls.model_construct(path=str(checkpoint), name="bundled", key="bundled")
+    # The folder loader is given a folder that holds no vocabulary; the others a checkpoint file.
+    model_path = tmp_path if loader_cls is Qwen3EncoderLoader else checkpoint
+    config = config_cls.model_construct(path=str(model_path), name="bundled", key="bundled")
     # TextLLM deliberately owns a separate tokenizer to avoid concurrent truncating encodes.
     private = loader_cls is TextLLMCheckpointLoader
     bundled.cache_clear()

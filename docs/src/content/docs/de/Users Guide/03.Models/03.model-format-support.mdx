@@ -186,7 +186,8 @@ im Stammverzeichnis des Ordners, etwa ein Download von `Qwen/Qwen3-4B`) wird als
 seiner Größe: 0.6B für Anima, 4B für Z-Image und FLUX.2 Klein 4B, 8B für FLUX.2 Klein 9B. Quantisierte Ordner (eine
 `quantization_config` in `config.json` oder SDNQ) und andere Größen erhalten keine Encoder-Rolle. Rollen werden bei der Installation oder bei
 Re-identify erfasst, daher erhält ein früher installierter Ordner die Rolle, wenn er neu identifiziert wird. Ein Ordner, der nur den Text-Encoder enthält (kein
-Tokenizer im Stammverzeichnis), wird weiterhin als Qwen3-Encoder installiert.
+Tokenizer im Stammverzeichnis), wird weiterhin als Qwen3-Encoder installiert und verwendet dann den
+Qwen3-Tokenizer, der mit InvokeAI ausgeliefert wird.
 
 Die Rolle hängt nur von Architektur und Größe ab, daher wird auch jeder Qwen3-Fine-Tune dieser Größe (Chat, abliterated, distilled)
 angeboten, und die Konditionierung folgt seinen Gewichten. Animas eigener Encoder ist Qwen3-0.6B Base (`qwen_3_06b_base`); ein
