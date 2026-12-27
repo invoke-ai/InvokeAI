@@ -583,6 +583,7 @@ explicit = true
 "invoke-userlist" = "invokeai.app.util.user_management:userlist"
 "invoke-usermod" = "invokeai.app.util.user_management:usermod"
 "invoke-db-copy" = "invokeai.app.util.database_copy:main"
+"invoke-transfer" = "invokeai.app.util.transfer.__main__:main"
 
 [project.urls]
 "Homepage" = "https://invoke.ai/"
@@ -602,8 +603,6 @@ version = { attr = "invokeai.version.__version__" }
   "invokeai.generator*",
   "invokeai.backend*",
   "invokeai.frontend*",
-  "invokeai.frontend.webv1.dist*",
-  "invokeai.frontend.webv1.static*",
   "invokeai.configs*",
   "invokeai.app*",
   "invokeai.invocation_api*",
@@ -632,9 +631,8 @@ version = { attr = "invokeai.version.__version__" }
 "invokeai.assets.fonts" = ["**/*.ttf"]
 "invokeai.backend" = ["**.png", "**/*.icc"]
 "invokeai.configs" = ["*.example", "**/*.yaml", "*.txt"]
-"invokeai.frontend.webv1.dist" = ["**"]
-"invokeai.frontend.webv2.dist" = ["**"]
-"invokeai.frontend.webv1.static" = ["**"]
+"invokeai.frontend.web.dist" = ["**"]
+"invokeai.frontend.web.static" = ["**"]
 "invokeai.app.invocations" = ["**"]
 
 #=== Begin: PyTest and Coverage
@@ -683,8 +681,7 @@ exclude = [
   "build",
   "dist",
   "invokeai/frontend/api/node_modules/",
-  "invokeai/frontend/webv1/node_modules/",
-  "invokeai/frontend/webv2/node_modules/",
+  "invokeai/frontend/web/node_modules/",
   ".venv*",
   "*.ipynb",
   "invokeai/backend/image_util/mlsd/",           # External code

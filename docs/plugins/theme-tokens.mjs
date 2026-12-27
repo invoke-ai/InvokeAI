@@ -1,5 +1,5 @@
 // Color tokens for the docs, generated from the app's Classic theme so the two never drift apart. The theme module is
-// `invokeai/frontend/webv2/src/platform/ui/theme/themes.ts`; `astro.config.mjs` imports it and hands it to this
+// `invokeai/frontend/web/src/platform/ui/theme/themes.ts`; `astro.config.mjs` imports it and hands it to this
 // integration, which serves its colors as `--invoke-*` custom properties from a virtual CSS module.
 // `src/styles/custom.css` maps those onto Starlight's variables and the docs' semantic tokens.
 
@@ -53,7 +53,7 @@ export const extractThemeTokens = (themesModule) => {
 };
 
 /**
- * The app's derived interaction and status fills (`invokeai/frontend/webv2/src/platform/ui/theme/system.ts`), for a
+ * The app's derived interaction and status fills (`invokeai/frontend/web/src/platform/ui/theme/system.ts`), for a
  * dark theme, written over the theme colors so they follow them.
  */
 const DERIVED_TOKENS = {
