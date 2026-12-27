@@ -7,15 +7,18 @@ conditioning rows are never written, so the anchors survive the loop by construc
 checkpoint is guidance-distilled: no unconditional pass, no CFG.
 
 Diagnostics: set ``INVOKEAI_PROFILE_H3_DENOISE`` to profile exactly one denoise step with
-``torch.profiler`` — the second step when there is one (the first step pays allocator warm-up
-and, under partial loading, first-touch weight streaming). The kernel-level summary table is
+``torch.profiler`` — the first step after the SageAttention warm-up (see ``SAGE_DENSE_WARMUP_RATIO``), and
+never the first step when there is another (the first step pays allocator warm-up and, under partial loading,
+first-touch weight streaming). The kernel-level summary table is
 logged at INFO and a chrome trace (viewable at ``chrome://tracing`` or https://ui.perfetto.dev)
 is written to the directory the variable names (or the working directory when set to ``1``).
 Unset, the loop behaves exactly as before.
 """
 
+import math
 import os
 import time
+from contextlib import ExitStack
 from pathlib import Path
 from typing import Callable
 
@@ -26,8 +29,12 @@ from invokeai.backend.minimax_h3.sampling import MiniMaxH3DenoiseState
 from invokeai.backend.minimax_h3.transformer_minimax_h3 import MiniMaxH3Transformer3DModel
 from invokeai.backend.util.cancel_hooks import cancel_before_forward
 from invokeai.backend.util.logging import InvokeAILogger
+from invokeai.backend.util.sage_attention import sage_attention_scope
 
 PROFILE_ENV_VAR = "INVOKEAI_PROFILE_H3_DENOISE"
+# Leading share of the model evaluations that keep PyTorch SDPA when SageAttention is enabled. The first evaluations
+# fix the clip's layout: with SageAttention from the first one, the same seed reframes the shot.
+SAGE_DENSE_WARMUP_RATIO = 0.2
 
 
 def _kineto_gpu_events_visible(device: torch.device) -> bool:
@@ -146,6 +153,9 @@ def denoise(
             ``CanceledException`` from inside the forward, so a cancel idles the GPU within one
             block rather than at the end of a 40-100 s step.
 
+    SageAttention (``attention_backend: sage``) may serve the evaluations after the first
+    ``SAGE_DENSE_WARMUP_RATIO`` of them; those keep PyTorch SDPA.
+
     Returns:
         The denoised ``(video_rows, audio_rows)`` (conditioning/reference rows still included).
     """
@@ -158,8 +168,10 @@ def denoise(
 
     total_steps = len(state.timesteps)
 
+    sage_dense_evaluations = math.ceil(SAGE_DENSE_WARMUP_RATIO * total_steps)
     profile_target = os.environ.get(PROFILE_ENV_VAR)
-    profile_step_index = (1 if total_steps > 1 else 0) if profile_target else None
+    # The first evaluation after the SageAttention warm-up, and never the very first one.
+    profile_step_index = min(max(1, sage_dense_evaluations), total_steps - 1) if profile_target else None
 
     def run_step(i: int, t: torch.Tensor) -> None:
         unique_timesteps, timestep_indices = state.row_timestep_plan[i]
@@ -206,10 +218,15 @@ def denoise(
 
     # One step is a forward through the full block stack (40-100 s for a video on the reference
     # dual-GPU rig), so the step loop's own poll is not enough: poll before every block too.
-    with cancel_before_forward(transformer.transformer_blocks, is_canceled, latents.device):
+    with cancel_before_forward(transformer.transformer_blocks, is_canceled, latents.device), ExitStack() as sage_scope:
         for i, t in enumerate(state.timesteps):
             if is_canceled is not None and is_canceled():
                 raise CanceledException
+
+            if i == sage_dense_evaluations:
+                # One scope for every remaining evaluation: an out-of-memory fallback then holds for the rest of the
+                # generation, as it does for the families that enter the scope around their whole loop.
+                sage_scope.enter_context(sage_attention_scope())
 
             if i == profile_step_index:
                 assert profile_target is not None

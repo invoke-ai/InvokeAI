@@ -227,3 +227,29 @@ def test_profiling_env_var_preserves_results_and_writes_trace(tiny_transformer, 
     assert torch.equal(reference_audio, profiled_audio)
     assert (tmp_path / "h3_denoise_step_trace.json").exists()
     assert (tmp_path / "h3_denoise_step_profile.txt").exists()
+
+
+def test_sage_attention_skips_the_dense_warmup_evaluations(tiny_transformer):
+    """With 6 evaluations the first ceil(20 %) = 2 keep exact attention; one SageAttention scope serves the rest."""
+    from invokeai.backend.util import sage_attention
+
+    state = build_denoise_state(
+        text_token_tags=TEXT_TAGS,
+        num_latent_frames=2,
+        latent_height=4,
+        latent_width=4,
+        num_audio_latents=8,
+        num_inference_steps=7,
+        seed=42,
+        device=torch.device("cpu"),
+    )
+    scopes: list[object] = []
+    hook = tiny_transformer.register_forward_pre_hook(lambda module, args: scopes.append(sage_attention._scope.get()))
+    try:
+        denoise(tiny_transformer, state, torch.randn(1, 3, TINY_CONFIG["text_dim"]))
+    finally:
+        hook.remove()
+    assert scopes[:2] == [None, None]
+    # One scope for the rest of the generation, so a SageAttention out-of-memory fallback persists across steps.
+    assert scopes[2] is not None and all(scope is scopes[2] for scope in scopes[2:])
+    assert len(scopes) == 6
