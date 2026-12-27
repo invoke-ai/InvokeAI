@@ -10,6 +10,10 @@ Your working directory is mounted under the `/workspace` path inside the pod. Th
 
 > **If you _terminate_ (not just _stop_) the pod, the /workspace will be lost.**
 
+## One-click setup
+
+FastGPU keeps a [public RunPod template](https://console.runpod.io/deploy?template=pe4r9wp6tg&ref=zvwfzxwg) that runs the official image and makes the administrator account while InvokeAI still listens on `127.0.0.1` only, so nobody else can claim it. Set `ADMIN_PASSWORD` before you deploy, or read the generated password in the pod's log, then open HTTP port 9090 and sign in as `admin`. To set up a pod yourself, follow the steps below.
+
 ## Quickstart
 
 1. Before launching, choose a pod with a public IP for SSH. In the template's port settings, clear the exposed HTTP ports and expose only TCP port 22. Anyone who can reach InvokeAI on a fresh installation can claim the first administrator account.
