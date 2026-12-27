@@ -602,8 +602,6 @@ export const applyVideoRecallMetadata = async ({
   }
 };
 
-// Kept in this module: a new module on every editor route is a new entry in the routes' pinned source-owner sets.
-
 export interface PlaceableVideo {
   durationSeconds: number;
   fps?: number;

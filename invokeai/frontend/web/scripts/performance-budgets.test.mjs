@@ -22,6 +22,7 @@ import {
   HARD_CEILING_FLOOR_BYTES,
   isBudgetFailure,
   loadPerformanceReference,
+  loadsSource,
   PERFORMANCE_REFERENCE_SCHEMA_VERSION,
   referenceIncompatibility,
   validatePerformanceReference,
@@ -53,7 +54,7 @@ const createSyntheticBuild = (vendorBytes) => {
       },
       'assets/vendor.js': {
         facadeSource: null,
-        sourceOwners: ['package:react'],
+        sourceOwners: ['package:react', 'source:src/folded.ts'],
       },
     },
     schemaVersion: 1,
@@ -69,10 +70,7 @@ const createSyntheticBuild = (vendorBytes) => {
 const createArchitectureBaseline = (measurement) => ({
   build: {
     launchpad: {
-      baseline: Object.fromEntries([
-        ...BUILD_METRIC_KEYS.map((key) => [key, measurement[key]]),
-        ['sourceOwners', measurement.sourceOwners],
-      ]),
+      baseline: Object.fromEntries(BUILD_METRIC_KEYS.map((key) => [key, measurement[key]])),
       owner: 'app',
       remediationTicket: 'performance-gates',
       source: 'entry.ts',
@@ -90,13 +88,11 @@ const createArchitectureBaseline = (measurement) => ({
   schemaVersion: 2,
   structural: {
     editorForbiddenInitialChunkNames: ['ag-psd'],
-    inactiveWidgetGateOwner: 'workbench',
     launchpadForbiddenInitialSources: ['src/app/WorkbenchApp.tsx'],
   },
 });
 
 const createBrowserBaseline = () => ({
-  browserExecutable: '/chromium',
   capturedAt: '2026-07-26',
   routes: [
     {
@@ -111,15 +107,8 @@ const createBrowserBaseline = () => ({
         scriptRequestCount: 0,
         totalRawBytes: 0,
       },
-      domContentLoadedMedianMs: 100,
       id: 'launchpad',
-      layoutAckMedianMs: 0,
-      layoutReturnSwitchMedianMs: 0,
-      layoutSwitchMedianMs: 0,
-      loadMedianMs: 110,
-      longestTaskMaxMs: 40,
       owner: 'app',
-      projectSwitchMedianMs: 0,
       readyMark: 'invokeai:ready:launchpad',
       remediationTicket: 'performance-gates',
       resourceBaseline: {
@@ -133,8 +122,6 @@ const createBrowserBaseline = () => ({
         scriptRequestCount: 1,
         totalRawBytes: 20,
       },
-      routeReadyMedianMs: 120,
-      scriptSourceOwnerSet: 'launchpad',
       stateProfile: 'empty',
     },
   ],
@@ -144,31 +131,16 @@ const createBrowserBaseline = () => ({
     warmups: 1,
   },
   schemaVersion: 2,
-  scriptSourceOwnerSets: {
-    launchpad: ['source:entry.ts'],
-  },
-  timingPolicy: {
-    enforce: false,
-    longTaskTargetMs: 50,
-    runner: {
-      id: 'unconfigured',
-      minimumStableRuns: 20,
-      observedStableRuns: 0,
-      stable: false,
-    },
-    tolerancePercent: 0.1,
-  },
 });
 
 describe('build performance budgets', () => {
-  it('fails a 100 KB shared-vendor regression when entry bytes and source ownership are unchanged', () => {
+  it('fails a 100 KB shared-vendor regression when entry bytes are unchanged', () => {
     const baselineMeasurement = createSyntheticBuild(1_000);
     const regression = createSyntheticBuild(101_000);
     const budget = createArchitectureBaseline(baselineMeasurement).build.launchpad;
     const failures = checkRouteBudget(regression, budget);
 
     assert.equal(regression.ownedRawBytes, baselineMeasurement.ownedRawBytes);
-    assert.deepEqual(regression.sourceOwners, baselineMeasurement.sourceOwners);
     assert.ok(
       failures.some((failure) => failure.message.includes('initial raw assets')),
       failures.map((failure) => failure.message).join('\n')
@@ -178,19 +150,16 @@ describe('build performance budgets', () => {
       failures.map((failure) => failure.message).join('\n')
     );
   });
+});
 
-  it('reports added and removed source owners instead of output display-name changes', () => {
+describe('forbidden initial sources', () => {
+  it('finds a source that was folded into a shared chunk and so has no manifest entry', () => {
     const measurement = createSyntheticBuild(1_000);
-    const budget = createArchitectureBaseline(measurement).build.launchpad;
-    const changed = {
-      ...measurement,
-      sourceOwners: ['package:react-dom', 'source:entry.ts'],
-    };
-    const failures = checkRouteBudget(changed, budget);
 
-    assert.equal(failures.length, 1);
-    assert.match(failures[0].message, /Added: package:react-dom/);
-    assert.match(failures[0].message, /Removed: package:react/);
+    assert.ok(!measurement.sources.includes('src/folded.ts'));
+    assert.ok(loadsSource(measurement, 'src/folded.ts'));
+    assert.ok(loadsSource(measurement, 'entry.ts'));
+    assert.ok(!loadsSource(measurement, 'src/lazy.ts'));
   });
 });
 
@@ -231,15 +200,14 @@ describe('browser performance sampling and policy', () => {
     assert.equal(resolved, true);
   });
 
-  it('keeps worst observed resource costs and structural failures in both modes without reporting routine timings', () => {
+  it('keeps worst observed resource costs in both modes without reporting routine timings', () => {
     const baseline = createBrowserBaseline();
     const expected = baseline.routes[0];
-    const owners = baseline.scriptSourceOwnerSets[expected.scriptSourceOwnerSet];
     const first = {
       activatedResources: { ...expected.activatedResourceBaseline, requestCount: 1 },
       profileCounts: { images: 1 },
       resources: { ...expected.resourceBaseline, scriptRawBytes: 1_000_000 },
-      scriptSourceOwners: [...owners, 'source:unexpected.ts'],
+      scriptSourceOwners: ['source:entry.ts'],
       timing: {
         domContentLoadedMs: 100,
         layoutAckMs: 0,
@@ -267,13 +235,8 @@ describe('browser performance sampling and policy', () => {
       assert.equal(restored.routes[0].resourceBaseline.scriptRawBytes, 1_000_000);
       assert.equal(restored.routes[0].resourceBaseline.scriptRequestCount, 2);
 
-      const failures = checkBrowserRouteBudget({ ...expected, ...summary }, expected, owners);
-      for (const failure of [
-        'scriptRawBytes',
-        'scriptRequestCount',
-        'activated requestCount',
-        'source-owner set changed',
-      ]) {
+      const failures = checkBrowserRouteBudget({ ...expected, ...summary }, expected);
+      for (const failure of ['scriptRawBytes', 'scriptRequestCount', 'activated requestCount']) {
         assert.ok(
           failures.some((message) => message.includes(failure)),
           failures.join('\n')
@@ -287,7 +250,7 @@ describe('browser performance sampling and policy', () => {
         assert.equal(summary.longestTaskMaxMs, 40);
       }
     }
-    for (const changed of [{ profileCounts: { images: 2 } }, { scriptSourceOwners: owners }]) {
+    for (const changed of [{ profileCounts: { images: 2 } }, { scriptSourceOwners: ['source:other.ts'] }]) {
       assert.throws(() => summarizeBrowserSamples([first, { ...second, ...changed }], 'resources'), /unstable/);
     }
   });
@@ -375,23 +338,13 @@ describe('base-branch reference', () => {
 describe('base-branch reference, browser gate', () => {
   const routeFor = (expected, overrides = {}) => ({
     activatedResources: expected.activatedResourceBaseline,
-    domContentLoadedMedianMs: expected.domContentLoadedMedianMs,
     id: expected.id,
-    layoutAckMedianMs: expected.layoutAckMedianMs,
-    layoutReturnSwitchMedianMs: expected.layoutReturnSwitchMedianMs,
-    layoutSwitchMedianMs: expected.layoutSwitchMedianMs,
-    loadMedianMs: expected.loadMedianMs,
-    longestTaskMaxMs: expected.longestTaskMaxMs,
     owner: expected.owner,
-    projectSwitchMedianMs: expected.projectSwitchMedianMs,
     remediationTicket: expected.remediationTicket,
     resources: expected.resourceBaseline,
-    routeReadyMedianMs: expected.routeReadyMedianMs,
-    scriptSourceOwners: [],
     stateProfile: expected.stateProfile,
     ...overrides,
   });
-  const check = (route, expected) => checkBrowserRouteBudget(route, expected, route.scriptSourceOwners);
 
   for (const [baselineKey, resourceKey] of [
     ['resourceBaseline', 'resources'],
@@ -409,14 +362,17 @@ describe('base-branch reference, browser gate', () => {
         [resourceKey]: { ...recorded[baselineKey], scriptRawBytes: 20_064 },
       });
 
-      assert.ok(check(actual, previous).some((failure) => failure.includes('scriptRawBytes')));
+      assert.ok(checkBrowserRouteBudget(actual, previous).some((failure) => failure.includes('scriptRawBytes')));
 
       const {
         routes: [updated],
       } = applyBrowserReference([recorded], reference);
-      assert.deepEqual(check(actual, updated), []);
+      assert.deepEqual(checkBrowserRouteBudget(actual, updated), []);
       assert.match(
-        check({ ...actual, [resourceKey]: { ...actual[resourceKey], scriptRawBytes: 30_000 } }, updated)[0],
+        checkBrowserRouteBudget(
+          { ...actual, [resourceKey]: { ...actual[resourceKey], scriptRawBytes: 30_000 } },
+          updated
+        )[0],
         /scriptRawBytes/
       );
     });
@@ -432,8 +388,8 @@ describe('base-branch reference, browser gate', () => {
       resources: { ...expected.resourceBaseline, scriptRawBytes: expected.resourceBaseline.scriptRawBytes + 4097 },
     });
 
-    assert.deepEqual(check(within, expected), []);
-    const failures = check(beyond, expected);
+    assert.deepEqual(checkBrowserRouteBudget(within, expected), []);
+    const failures = checkBrowserRouteBudget(beyond, expected);
     assert.equal(failures.length, 1);
     assert.match(failures[0], /scriptRawBytes reached .* captured /);
   });
@@ -486,7 +442,7 @@ describe('the remedy is offered only for budget failures', () => {
       )
     );
     // Re-recording would erase exactly the signal these give.
-    assert.ok(!isBudgetFailure('launchpad initial source-owner graph changed. Added: source:src/leaked.ts.'));
+    assert.ok(!isBudgetFailure('launchpad eagerly includes src/app/WorkbenchApp.tsx.'));
     assert.ok(!isBudgetFailure('ui has 3 direct importers (budget 1).'));
   });
 });
