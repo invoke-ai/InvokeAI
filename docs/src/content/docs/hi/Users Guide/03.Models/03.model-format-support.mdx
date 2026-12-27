@@ -279,7 +279,7 @@ starter models करते हैं, उसे किसी नाम की �
   चलती है।
   वह VAE unquantized safetensors weights होने चाहिए जो उसकी config से ठीक-ठीक मेल खाएँ, कोई tensor न कम हो न ज़्यादा, और
   config में FLUX.1 VAE के `act_fn`, `norm_num_groups`, block types और latent space (`latent_channels`,
-  `scaling_factor`, `shift_factor`) बने रहें, तीन input और तीन output channels के साथ; `.bin` weights अस्वीकार किए
+  `scaling_factor`, `shift_factor`) बने रहें, तीन input और तीन output channels के साथ, और VAE को 8x downsample करना चाहिए; `.bin` weights अस्वीकार किए
   जाते हैं (**R**)। अपने `vae`
   फ़ोल्डर के बिना pipeline फ़ोल्डर अधूरा मानकर अस्वीकार किया जाता है (**R**)।
 

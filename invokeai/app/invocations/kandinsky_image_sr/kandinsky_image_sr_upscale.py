@@ -30,6 +30,7 @@ from invokeai.backend.kandinsky_image_sr.upscale import (
     encode_tile,
     padded_output_size,
     predict_tile,
+    raise_for_other_vae_scale,
     tensor_to_pil,
     upscale_tiles,
 )
@@ -158,6 +159,16 @@ class KandinskyImageSRUpscaleInvocation(BaseInvocation, WithMetadata, WithBoard)
                 f"{config.get('out_channels')!r}, not 3 and 3. Kandinsky ImageSR works on RGB images; connect the "
                 "FLUX.1 VAE (FLUX.1-schnell_ae)."
             )
+        # A tiny autoencoder can carry the FLUX.1 constants, and the VAE phases call an `AutoencoderKL`.
+        if not isinstance(vae_info.model, AutoencoderKL):
+            raise ValueError(
+                f"{identifier.name} loads as {type(vae_info.model).__name__}, not as an AutoencoderKL. Connect the "
+                "FLUX.1 VAE (FLUX.1-schnell_ae)."
+            )
+        try:
+            raise_for_other_vae_scale(config)
+        except ValueError as e:
+            raise ValueError(f"{identifier.name} {e}. Connect the FLUX.1 VAE (FLUX.1-schnell_ae).") from None
         return vae_info
 
 

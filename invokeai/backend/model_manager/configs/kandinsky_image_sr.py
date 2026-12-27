@@ -37,6 +37,7 @@ from invokeai.backend.kandinsky_image_sr.checkpoint import (
     translate_table_layout,
 )
 from invokeai.backend.kandinsky_image_sr.transformer import KandinskyImageSRBakedTransformer3DModel
+from invokeai.backend.kandinsky_image_sr.upscale import raise_for_other_vae_scale
 from invokeai.backend.model_manager.configs.base import Checkpoint_Config_Base, Config_Base, Diffusers_Config_Base
 from invokeai.backend.model_manager.configs.identification_utils import (
     InvalidMatchError,
@@ -194,7 +195,8 @@ def raise_for_unloadable_vae_folder(mod: ModelOnDisk) -> None:
     `from_pretrained` only warns about a missing tensor, leaving its parameter uninitialized, and about one the model
     does not have, so that a config describing a smaller model than the weights decodes wrong. It casts whatever a
     tensor holds. This VAE is the FLUX.1 VAE, so the fields no weight can contradict are held to its values, and the
-    model the config builds has to encode RGB into the FLUX.1 latent space and decode it to RGB."""
+    model the config builds has to encode RGB into the FLUX.1 latent space and decode it to RGB, at the transformer's
+    scale."""
     folder = mod.path / "vae"
     # The pipeline always includes its VAE, so a folder without it is an incomplete copy.
     if not folder.is_dir():
@@ -242,6 +244,10 @@ def raise_for_unloadable_vae_folder(mod: ModelOnDisk) -> None:
             f"its vae config has in_channels {built['in_channels']!r} and out_channels {built['out_channels']!r}, "
             "an RGB VAE has 3 and 3"
         )
+    try:
+        raise_for_other_vae_scale(built)
+    except ValueError as e:
+        raise ValueError(f"the VAE its vae config describes {e}") from None
     expected = {key: tuple(tensor.shape) for key, tensor in model.state_dict().items()}
     problem = _state_dict_mismatch("the vae folder", _shapes(tensors), expected, model="VAE")
     if problem:

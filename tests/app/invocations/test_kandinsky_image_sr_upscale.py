@@ -10,6 +10,7 @@ import numpy as np
 import pytest
 import torch
 from diffusers.models.autoencoders.autoencoder_kl import AutoencoderKL
+from diffusers.models.autoencoders.autoencoder_tiny import AutoencoderTiny
 from PIL import Image
 
 from invokeai.app.invocations.fields import ImageField
@@ -104,6 +105,65 @@ def test_a_connected_vae_that_is_not_rgb_is_refused_before_the_transformer_loads
     message = f"^Gray VAE has in_channels {in_channels} and out_channels {out_channels}, not 3 and 3"
     with pytest.raises(ValueError, match=message):
         node(vae=VAEField(vae=identifier("Gray VAE", ModelType.VAE))).invoke(ctx)
+    assert ctx.models.load.call_count == 1
+
+
+def _flux_latent_vae(down: int, up: int, widths: int, down_type: str = "DownEncoderBlock2D") -> AutoencoderKL:
+    """A real RGB VAE of the FLUX.1 latent space with this many down blocks, up blocks and `block_out_channels`."""
+    return AutoencoderKL(
+        **{
+            **get_flux_vae_diffusers_config(),
+            "down_block_types": [down_type] * down,
+            "up_block_types": ["UpDecoderBlock2D"] * up,
+            "block_out_channels": [8] * widths,
+            "norm_num_groups": 8,
+            "layers_per_block": 1,
+        }
+    )
+
+
+# The sizes are what a real encode and decode of such a VAE give: the transformer's latent is 128x128.
+@pytest.mark.parametrize(
+    ("down", "up", "widths", "latent", "tile"),
+    [(3, 3, 3, 256, 512), (4, 3, 5, 64, 1024), (4, 2, 4, 128, 512), (3, 4, 5, 128, 2048)],
+    ids=["4x", "only the encoder is off", "only the decoder halves", "only the decoder doubles"],
+)
+def test_a_connected_vae_of_another_scale_is_refused_before_the_transformer_loads(
+    down: int, up: int, widths: int, latent: int, tile: int
+) -> None:
+    ctx = context((64, 64), ModelFormat.GGUFQuantized)
+    ctx.models.load.side_effect = [SimpleNamespace(model=_flux_latent_vae(down, up, widths))]
+    message = (
+        f"^Other VAE encodes a 1024px tile to a {latent}x{latent} latent and decodes a 128x128 latent to "
+        f"{tile}x{tile}px.*Connect the FLUX.1 VAE"
+    )
+    with pytest.raises(ValueError, match=message):
+        node(vae=VAEField(vae=identifier("Other VAE", ModelType.VAE))).invoke(ctx)
+    assert ctx.models.load.call_count == 1
+
+
+def test_a_connected_vae_whose_blocks_cannot_run_is_refused_before_the_transformer_loads() -> None:
+    """`DownBlock2D` builds in an autoencoder and fails there with an `AttributeError`, not a torch error."""
+    ctx = context((64, 64), ModelFormat.GGUFQuantized)
+    ctx.models.load.side_effect = [SimpleNamespace(model=_flux_latent_vae(4, 4, 4, down_type="DownBlock2D"))]
+    with pytest.raises(ValueError, match="^Other VAE does not run on a 1024px tile.*Connect the FLUX.1 VAE"):
+        node(vae=VAEField(vae=identifier("Other VAE", ModelType.VAE))).invoke(ctx)
+    assert ctx.models.load.call_count == 1
+
+
+def test_a_connected_tiny_autoencoder_is_refused_before_the_transformer_loads() -> None:
+    """It can carry the FLUX.1 constants, and is installed as a FLUX VAE from a folder that does."""
+    vae = AutoencoderTiny(
+        latent_channels=16,
+        scaling_factor=0.3611,
+        shift_factor=0.1159,
+        encoder_block_out_channels=(8, 8, 8, 8),
+        decoder_block_out_channels=(8, 8, 8, 8),
+    )
+    ctx = context((64, 64), ModelFormat.GGUFQuantized)
+    ctx.models.load.side_effect = [SimpleNamespace(model=vae)]
+    with pytest.raises(ValueError, match="^TAE loads as AutoencoderTiny, not as an AutoencoderKL"):
+        node(vae=VAEField(vae=identifier("TAE", ModelType.VAE))).invoke(ctx)
     assert ctx.models.load.call_count == 1
 
 
@@ -227,6 +287,7 @@ def _one_tile_run(
     monkeypatch: pytest.MonkeyPatch,
     model_format: ModelFormat,
     vae_class: type[AutoencoderKL] = AutoencoderKL,
+    connected_vae: AutoencoderKL | None = None,
 ):
     """The node over a 512px image at x2, which is one tile, at the creativity whose timestep (0.15) the tiny
     transformer has baked: a tiny real FLUX.1-shaped VAE per VAE the run may choose, and a tiny real transformer."""
@@ -238,7 +299,7 @@ def _one_tile_run(
     models = {
         "transformer": locks.loaded("transformer", load_transformer(gguf_path)),
         "folder vae": locks.loaded("folder vae", folder_vae),
-        "connected vae": locks.loaded("connected vae", _tiny_flux_vae(2)),
+        "connected vae": locks.loaded("connected vae", connected_vae or _tiny_flux_vae(2)),
     }
     requested: list[ModelIdentifierField] = []
 
@@ -295,6 +356,19 @@ def test_a_run_loads_the_selected_models_runs_the_three_phases_and_saves_the_ups
     )
     assert result.std() > 1
     assert np.abs(result - source).mean() > 1
+
+
+def test_a_connected_vae_that_downsamples_by_8_with_three_blocks_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With a fourth width, diffusers downsamples in all three blocks, so the block count does not say the scale."""
+    ctx, _, _ = _one_tile_run(
+        tmp_path, monkeypatch, ModelFormat.GGUFQuantized, connected_vae=_flux_latent_vae(3, 3, 4).eval()
+    )
+
+    node(vae=VAEField(vae=identifier("Connected FLUX.1 VAE", ModelType.VAE)), upscale_factor=2).invoke(ctx)
+
+    assert ctx.images.save.call_args.kwargs["image"].size == (1024, 1024)
 
 
 @pytest.mark.parametrize("stage", ["last decode", "conversion"])
