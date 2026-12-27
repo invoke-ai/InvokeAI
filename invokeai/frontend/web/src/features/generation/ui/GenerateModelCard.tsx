@@ -10,6 +10,7 @@ import {
 } from '@features/generation/core/baseGenerationPolicies';
 import { describeGenerationIssue } from '@features/generation/core/generationIssues';
 import { getGenerateValuesRevertPatch, isGenerateModelConfig } from '@features/generation/core/settings';
+import { areJsonValuesStructurallyEqual } from '@platform/core/json';
 import { areArraysEqual, useExternalStoreSelector } from '@platform/state/selectors';
 import { Button } from '@platform/ui/Button';
 import { ConfirmDialog } from '@platform/ui/ConfirmDialog';
@@ -36,6 +37,14 @@ import { useGenerateSectionIssues } from './shared/GenerateIssues';
 const MAIN_MODEL_TYPES = ['main', 'external_image_generator'];
 
 const NO_LINES: string[] = [];
+
+/** The current value of each setting a switch changes. */
+type SwitchedValues = Readonly<Record<string, unknown>>;
+
+const coversSwitchedValues = (confirmed: SwitchedValues, current: SwitchedValues): boolean =>
+  Object.entries(current).every(
+    ([key, value]) => Object.hasOwn(confirmed, key) && areJsonValuesStructurallyEqual(confirmed[key], value)
+  );
 
 interface GenerateModelCardProps {
   draft: GenerateDraft;
@@ -101,9 +110,26 @@ export const GenerateModelCard = ({
     areArraysEqual
   );
 
-  const commitSwitch = (model: GenerateModelConfig, applyDefaults: ModelSwitchDefaults | 'failed' | null) => {
+  const readSwitch = (model: GenerateModelConfig) => {
     const before = draft.getSnapshot();
     const result = getGenerateModelSelectionResult({ currentValues: before, isCanvasFrame, model, models });
+
+    return { before, result, switchedValues: getGenerateValuesRevertPatch(before, result.settings) };
+  };
+
+  const commitSwitch = (
+    model: GenerateModelConfig,
+    applyDefaults: ModelSwitchDefaults | 'failed' | null,
+    confirmed: SwitchedValues | null
+  ) => {
+    const { before, result, switchedValues } = readSwitch(model);
+
+    // The draft may have been edited while the defaults loaded, so the switch can lose something nobody confirmed.
+    if (isLossyModelSwitch(result) && !(confirmed && coversSwitchedValues(confirmed, switchedValues))) {
+      requestGenerateModelSwitchConfirmation({ model, projectId });
+      return;
+    }
+
     const defaults =
       typeof applyDefaults === 'function'
         ? applyDefaults(result.settings, model, models, t, i18n.resolvedLanguage)
@@ -147,9 +173,13 @@ export const GenerateModelCard = ({
     }
   };
 
-  const commitModelSelection = (model: GenerateModelConfig, isLatestPick: () => boolean) => {
+  const commitModelSelection = (
+    model: GenerateModelConfig,
+    isLatestPick: () => boolean,
+    confirmed: SwitchedValues | null
+  ) => {
     if (!ui.project.applyModelDefaultsOnSwitch) {
-      commitSwitch(model, null);
+      commitSwitch(model, null, confirmed);
       return;
     }
 
@@ -157,7 +187,7 @@ export const GenerateModelCard = ({
     // The draft follows the active project, so a pick whose project was left while loading is dropped.
     const commitIfStillActive = (applyDefaults: ModelSwitchDefaults | 'failed') => {
       if (isLatestPick() && readActiveProjectId() === projectId) {
-        commitSwitch(model, applyDefaults);
+        commitSwitch(model, applyDefaults, confirmed);
       }
     };
 
@@ -172,19 +202,12 @@ export const GenerateModelCard = ({
       return;
     }
 
-    const result = getGenerateModelSelectionResult({
-      currentValues: draft.getSnapshot(),
-      isCanvasFrame,
-      model,
-      models,
-    });
-
-    if (isLossyModelSwitch(result)) {
+    if (isLossyModelSwitch(readSwitch(model).result)) {
       requestGenerateModelSwitchConfirmation({ model, projectId });
       return;
     }
 
-    commitModelSelection(model, isLatestPick);
+    commitModelSelection(model, isLatestPick, null);
   };
 
   const confirmLines = ui.project.applyModelDefaultsOnSwitch
@@ -275,7 +298,11 @@ export const GenerateModelCard = ({
           if (pendingSwitchModel) {
             // Close before committing, so the dialog animates out listing what was confirmed, not the switched draft.
             clearGenerateModelSwitchConfirmation();
-            commitModelSelection(pendingSwitchModel, startModelSwitchPick());
+            commitModelSelection(
+              pendingSwitchModel,
+              startModelSwitchPick(),
+              readSwitch(pendingSwitchModel).switchedValues
+            );
           }
         }}
       />

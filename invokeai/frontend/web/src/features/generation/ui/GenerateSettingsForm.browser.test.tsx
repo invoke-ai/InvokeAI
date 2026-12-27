@@ -819,6 +819,46 @@ describe('GenerateSettingsForm render isolation', () => {
     expect(storedValues().getSnapshot().modelKey).toBe('sdxl');
   });
 
+  it('asks before losing an edit made while the model defaults loaded, and again after each further one', async () => {
+    stableGroups.models.catalog = [MODEL, FLUX, SDXL_VAE];
+    const { getModelSwitchDefaults } = await import('./shared/modelDefaultsReset');
+    let finishLoad: () => void = noop;
+    switchDefaults.load = () =>
+      new Promise((resolve) => {
+        finishLoad = () => resolve(getModelSwitchDefaults);
+      });
+    await renderAdapter(buildAdapter('project-1', true));
+    const openDialog = () => document.querySelector('[role="alertdialog"][data-state="open"]');
+    const confirm = () =>
+      settle(() =>
+        [...openDialog()!.querySelectorAll('button')]
+          .find((button) => button.textContent === 'widgets.generate.switchModelConfirm')
+          ?.click()
+      );
+
+    await settle(() => host!.querySelector<HTMLElement>('[data-model-pick="flux"]')?.click());
+    expect(openDialog()).toBeNull();
+    await settle(() => storedValues().patchSnapshot({ vae: SDXL_VAE }));
+    await settle(finishLoad);
+
+    expect(openDialog()?.textContent).toContain('widgets.generate.switchSubjects.vae');
+    expect(patches).toEqual([]);
+
+    await confirm();
+    await settle(() => storedValues().patchSnapshot({ clipSkip: 2 }));
+    await settle(finishLoad);
+
+    expect(openDialog()?.textContent).toContain('widgets.generate.switchSubjects.clipSkip');
+    expect(patches).toEqual([]);
+
+    await confirm();
+    await settle(finishLoad);
+
+    expect(openDialog()).toBeNull();
+    expect(patches).toHaveLength(1);
+    expect(patches[0]?.patch).toMatchObject({ clipSkip: 0, modelKey: 'flux', vae: null });
+  });
+
   it('confirms a switch that removes something, naming what goes and what is only turned off', async () => {
     stableGroups.models.catalog = [MODEL, FLUX, ink, SDXL_VAE];
     storedValues().patchSnapshot({ loras: [{ isEnabled: true, model: ink, weight: 0.75 }], vae: SDXL_VAE });
