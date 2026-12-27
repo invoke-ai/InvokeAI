@@ -78,6 +78,7 @@ const {
 const { setModelsSnapshotForTests } = await import('./modelsStore');
 const { calibrationRunOrigin } = await import('@features/models/core/workingMemory');
 const { accountLifecycle, captureAccountScope } = await import('@platform/state/accountLifecycle');
+const { queryClient: appQueryClient } = await import('@platform/query/client');
 const { ApiError, sleep } = await import('@platform/transport/http');
 
 let queryClient: QueryClient;
@@ -570,6 +571,200 @@ it('answers the running check before a start though two changes arrive during it
 
   await expect(busy).resolves.toBe('flux');
   shown.stop();
+});
+
+/** Three running steps of one attempt, cached as an open section holds them. */
+const showThreeRuns = async () => {
+  const running = (run_id: string) => ({ run_id, status: 'running' });
+  server.runs = [running('run-1'), running('run-2'), running('run-3')];
+  server.running = ['run-1', 'run-2', 'run-3'];
+  const shown = show(['summary', 'status']);
+  await settle();
+  return shown;
+};
+const canceledRuns = () => api.cancelCalibrationRun.mock.calls.map(([runId]) => runId);
+/** Retries as in the app, which the recovery of a read that no change ends relies on. */
+const useAppRetries = () => {
+  queryClient.clear();
+  queryClient = new QueryClient({ defaultOptions: appQueryClient.getDefaultOptions() });
+  watchWorkingMemory(queryClient);
+};
+const stopAndNote = () => {
+  const stop = { isSettled: false };
+  void stopCalibration({ modelKey: 'sdxl', queryClient }).then(() => {
+    stop.isSettled = true;
+  });
+  return stop;
+};
+
+it.each(['summary', 'status'] as const)(
+  'cancels each running run at once, newest first, though a %s poll from before a reconnect never answers',
+  async (stalled) => {
+    const shown = await showThreeRuns();
+
+    vi.useFakeTimers();
+    hold(stalled);
+    void queryClient.refetchQueries(optionsOf(stalled));
+    serve(stalled);
+    expect(held).toHaveLength(1);
+    reconnect();
+    const stop = stopAndNote();
+    // Runs what is due now; the clock does not move, so no deadline can end the held poll.
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(canceledRuns()).toEqual(['run-3', 'run-2', 'run-1']);
+    expect(stop.isSettled).toBe(true);
+    shown.stop();
+  }
+);
+
+it('gives up on a summary poll that never answers and that no change ends, so Stop cancels the runs', async () => {
+  useAppRetries();
+  const shown = await showThreeRuns();
+
+  vi.useFakeTimers();
+  hold('summary');
+  void queryClient.refetchQueries(optionsOf('summary'));
+  serve('summary');
+  const stop = stopAndNote();
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(canceledRuns()).toEqual([]);
+
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(canceledRuns()).toEqual(['run-3', 'run-2', 'run-1']);
+  expect(stop.isSettled).toBe(true);
+  shown.stop();
+});
+
+it.each(['summary', 'status'] as const)(
+  'waits for the %s read after the cancels, and gives up on one that never answers',
+  async (stalled) => {
+    useAppRetries();
+    const shown = await showThreeRuns();
+
+    vi.useFakeTimers();
+    api.cancelCalibrationRun.mockImplementationOnce(() => {
+      hold(stalled);
+      return Promise.resolve();
+    });
+    const stop = stopAndNote();
+    await vi.advanceTimersByTimeAsync(0);
+    serve(stalled);
+    expect(held).toHaveLength(1);
+    expect(canceledRuns()).toEqual(['run-3', 'run-2', 'run-1']);
+    expect(stop.isSettled).toBe(false);
+
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(stop.isSettled).toBe(true);
+    expect(canceledRuns()).toEqual(['run-3', 'run-2', 'run-1']);
+    shown.stop();
+  }
+);
+
+it('answers the running check before a start once a status poll that never answers is given up', async () => {
+  useAppRetries();
+  server.running = ['run-1'];
+  server.holder = 'flux';
+  const shown = show(['status']);
+  await settle();
+
+  vi.useFakeTimers();
+  hold('status');
+  void queryClient.refetchQueries(optionsOf('status'));
+  serve('status');
+  let busy: string | null | undefined;
+  void calibrationOnGpuNow(queryClient).then((modelKey) => {
+    busy = modelKey;
+  });
+  await vi.advanceTimersByTimeAsync(60_000);
+
+  expect(busy).toBe('flux');
+  shown.stop();
+});
+
+it('ends a plan read from before a reconnect that never answers, and asks again at once', async () => {
+  const shown = show(['plan', 'status']);
+  await settle();
+
+  vi.useFakeTimers();
+  server.told = 'after';
+  hold('plan');
+  let answer: unknown;
+  void fetchCurrentWorkingMemoryPlan(queryClient, 'sdxl').then((plan) => {
+    answer = plan;
+  });
+  serve('plan');
+  reconnect();
+  await vi.advanceTimersByTimeAsync(0);
+
+  expect(answer).toEqual({ told: 'after' });
+  shown.stop();
+});
+
+it('gives up on a plan read that never answers and that no change ends, and asks again', async () => {
+  useAppRetries();
+  vi.useFakeTimers();
+  hold('plan');
+  let answer: unknown;
+  void fetchCurrentWorkingMemoryPlan(queryClient, 'sdxl').then((plan) => {
+    answer = plan;
+  });
+  serve('plan');
+  await vi.advanceTimersByTimeAsync(180_000);
+
+  expect(answer).toEqual({ told: 'before' });
+});
+
+// The server answers 503 only after 30 s on a locked calibration store, and a plan also after that wait and a look over
+// every model's files: reads that old are still alive.
+it.each([
+  { age: 31_000, read: 'status' },
+  { age: 61_000, read: 'plan' },
+] as const)('still waits for a $read that has been out for $age ms', async ({ age, read }) => {
+  vi.useFakeTimers();
+  hold(read);
+  let answer: unknown;
+  void queryClient.fetchQuery(optionsOf(read) as never).then((data) => {
+    answer = data;
+  });
+  await vi.advanceTimersByTimeAsync(age);
+  held[0]!.resolve();
+  await vi.advanceTimersByTimeAsync(0);
+
+  expect(answer).toMatchObject({ told: 'before' });
+  expect(reads[read]).toHaveBeenCalledTimes(1);
+});
+
+// The request is over by then, so ending it does nothing: only the repeat keeps its answer from the caller.
+it('repeats a request whose answer arrived just before a change and was not processed yet', async () => {
+  hold('status');
+  const busy = calibrationOnGpuNow(queryClient);
+  server.running = ['run-1'];
+  server.holder = 'flux';
+  serve('status');
+  held[0]!.resolve();
+  await Promise.resolve();
+  changeLibrary();
+
+  await expect(busy).resolves.toBe('flux');
+});
+
+it('aborts a read under way when its query is cancelled or the account changes, and does not repeat it', async () => {
+  hold('status');
+  const signalOfRead = (read: number) => reads.status.mock.calls[read]![0] as AbortSignal;
+  const fetchStatus = () => void queryClient.fetchQuery(workingMemoryStatusQueryOptions()).catch(() => undefined);
+
+  fetchStatus();
+  await queryClient.cancelQueries();
+  expect(signalOfRead(0).aborted).toBe(true);
+  await sleep(0);
+  expect(reads.status).toHaveBeenCalledTimes(1);
+
+  fetchStatus();
+  accountLifecycle.invalidate();
+  expect(signalOfRead(1).aborted).toBe(true);
+  await sleep(0);
+  expect(reads.status).toHaveBeenCalledTimes(2);
 });
 
 it('listens once per query client, and not at all after the account changed', () => {
