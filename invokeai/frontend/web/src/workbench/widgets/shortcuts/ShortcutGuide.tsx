@@ -3,7 +3,7 @@ import type { ShortcutHint, ShortcutHintSnapshot } from '@workbench/hotkeys/hint
 import type { ResolvedShortcutHint } from '@workbench/hotkeys/shortcutHints';
 import type { WidgetViewProps } from '@workbench/widgetContracts';
 
-import { Box, Flex, Icon, Stack, Text, usePopoverContext, VisuallyHidden } from '@chakra-ui/react';
+import { Box, Flex, Icon, Kbd, Stack, Text, usePopoverContext, VisuallyHidden } from '@chakra-ui/react';
 import { Button } from '@platform/ui';
 import { PopoverTitle } from '@platform/ui/Popover';
 import { chipLabelStyles } from '@theme/recipes';
@@ -142,11 +142,7 @@ const Hint = ({ hint, compact = false }: { hint: ResolvedShortcutHint; compact?:
       whiteSpace={compact ? 'nowrap' : undefined}
     >
       {hint.parts.length > 0 ? <ShortcutKeycaps parts={hint.parts} /> : null}
-      {hint.pointerKey ? (
-        <Text as="span" css={compact ? chipLabelStyles : undefined} fontSize="xs">
-          {t(hint.pointerKey)}
-        </Text>
-      ) : null}
+      {hint.pointerKey ? <Kbd>{t(hint.pointerKey)}</Kbd> : null}
       <Text as="span" css={compact ? chipLabelStyles : undefined} fontSize="xs">
         {hint.labelKey ? t(hint.labelKey) : hint.title}
       </Text>

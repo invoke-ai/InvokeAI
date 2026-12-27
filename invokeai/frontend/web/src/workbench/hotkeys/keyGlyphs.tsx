@@ -16,7 +16,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 
-import { IS_MAC_OS } from './keys';
+import { IS_MAC_OS, NAMED_KEY_LABELS } from './keys';
 
 /** Use universal key icons everywhere; macOS modifier glyphs become word labels on Windows/Linux. */
 const UNIVERSAL_KEY_ICONS: Record<string, LucideIcon> = {
@@ -64,7 +64,7 @@ export const ShortcutKeyGlyph = ({ fallback, part }: { fallback?: ReactNode; par
   const GlyphIcon = getShortcutKeyIcon(part);
 
   if (!GlyphIcon) {
-    return fallback ?? `${part.charAt(0).toUpperCase()}${part.slice(1)}`;
+    return fallback ?? NAMED_KEY_LABELS[part] ?? `${part.charAt(0).toUpperCase()}${part.slice(1)}`;
   }
 
   return (
