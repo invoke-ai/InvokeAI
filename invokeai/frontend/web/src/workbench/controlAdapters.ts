@@ -93,6 +93,12 @@ export const deriveControlKind = (model: {
   return model.type === 'controlnet' ? getControlNetKindForBase(model.base) : null;
 };
 
+/** Krea-2's weight scales only the block LoRAs beside a trained input projection; the checkpoint trains at 1. */
+export const getDefaultControlWeight = (
+  kind: CanvasControlAdapterContract['kind'],
+  base: string | null | undefined
+): number => (base === 'krea-2' ? 1 : CONTROL_ADAPTER_DEFAULTS[kind].weight);
+
 /** A fresh copy of the default adapter for `base`, carrying `model`. */
 export const createDefaultControlAdapter = (
   base: string | null | undefined,
@@ -103,8 +109,7 @@ export const createDefaultControlAdapter = (
     ...defaults,
     beginEndStepPct: [...defaults.beginEndStepPct],
     model,
-    // Krea-2's weight scales only the block LoRAs beside a trained input projection; the checkpoint trains at 1.
-    ...(base === 'krea-2' ? { weight: 1 } : {}),
+    weight: getDefaultControlWeight(defaults.kind, base),
   };
 };
 

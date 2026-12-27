@@ -8,6 +8,7 @@ import type { ControlLayerIssueCode, ControlMapState } from '@workbench/controlL
 import type { ControlModelResolution, ControlTypeAvailability } from '@workbench/controlModelResolution';
 
 import { CONTROL_TYPES } from '@workbench/canvas-engine/api';
+import { getDefaultControlWeight } from '@workbench/controlAdapters';
 import { CONTROL_TYPE_SPECS, classifyControlModel, getDetectorFamily } from '@workbench/controlTypes';
 
 /** A text the view translates: `key` and `refs` values are keys relative to `widgets.layers.control.`. */
@@ -74,6 +75,7 @@ export interface ControlPanelModel {
     action: ControlModelAction | null;
   };
   adapter: {
+    defaultWeight: number;
     kind: ControlAdapterKind;
     /** Only for a layer that stored it; new picks cannot choose it. */
     priority: { unavailable: ControlPriorityUnavailable | null; value: ControlPriority | 'unbalanced' | null };
@@ -343,6 +345,7 @@ const deriveAdapter = (input: ControlPanelInput): ControlPanelModel['adapter'] =
   const { beginEndStepPct, controlMode } = layer.adapter;
   const isControlNet = resolution.kind === 'controlnet';
   return {
+    defaultWeight: getDefaultControlWeight(resolution.kind, base?.id),
     kind: resolution.kind,
     priority: {
       // The FLUX ControlNet graph sends no control mode, so a FLUX layer has nothing for Priority to set.

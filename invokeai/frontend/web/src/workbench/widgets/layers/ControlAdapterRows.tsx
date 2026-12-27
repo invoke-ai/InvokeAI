@@ -3,10 +3,10 @@ import type { CanvasControlAdapterContract } from '@workbench/canvas-engine/api'
 
 import { Box, Text } from '@chakra-ui/react';
 import { getControlAdapterMinWeight } from '@features/generation/graph';
+import { ScrubberField } from '@platform/ui/ScrubberField';
 import { SegmentedControl } from '@platform/ui/SegmentedControl';
 import { Slider } from '@platform/ui/Slider';
 import { Tooltip } from '@platform/ui/Tooltip';
-import { FormNumberField, useNumberCommit } from '@workbench/widgets/canvas/tool-presentation/FormControls';
 import { PropertyControlRow } from '@workbench/widgets/canvas/tool-presentation/PropertyPrimitives';
 import { useCallback, useId, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -22,7 +22,6 @@ const PRIORITIES_WITH_UNBALANCED: readonly (ControlPriority | 'unbalanced')[] = 
 
 const formatWeight = (value: number): string => value.toFixed(2);
 const formatPercent = (value: number): string => `${Math.round(value * 100)}%`;
-const clamp = (value: number, min: number, max: number): number => Math.min(max, Math.max(min, value));
 
 type AdapterPatch = Partial<Pick<CanvasControlAdapterContract, 'weight' | 'beginEndStepPct' | 'controlMode'>>;
 
@@ -83,39 +82,24 @@ export const ControlAdapterRows = ({
     [commitGesture]
   );
 
-  // Weight: the slider covers 0–2; typed values reach the kind's lower bound.
-  const commitWeight = useCallback((weight: number) => editing.commit({ weight }, weightLabel), [editing, weightLabel]);
+  // Weight: the track covers 0–2; typed values reach the kind's lower bound.
   const [weightDraft, setWeightDraft] = useState<number | null>(null);
-  const weight = weightDraft ?? adapter.weight;
-  const weightValue = useMemo(
-    () => [clamp(weight, CONTROL_WEIGHT_BOUNDS.sliderMin, CONTROL_WEIGHT_BOUNDS.sliderMax)],
-    [weight]
-  );
-  const weightAria = useMemo(() => [weightLabel], [weightLabel]);
   const handleWeightChange = useCallback(
-    ({ value: [next] }: SliderValueChangeDetails) => {
-      if (next !== undefined) {
-        setWeightDraft(next);
-        previewGesture({ weight: next }, weightLabel);
-      }
+    (weight: number) => {
+      setWeightDraft(weight);
+      previewGesture({ weight }, weightLabel);
     },
     [previewGesture, weightLabel]
   );
   const handleWeightChangeEnd = useCallback(
-    ({ value: [next] }: SliderValueChangeDetails) => {
+    (weight: number) => {
       setWeightDraft(null);
-      if (next !== undefined) {
-        commitGesture({ weight: next }, weightLabel);
+      // The scrubber also ends its gesture as it unmounts, after the flush above has committed it.
+      if (pendingRef.current) {
+        commitGesture({ weight }, weightLabel);
       }
     },
     [commitGesture, weightLabel]
-  );
-  const minWeight = getControlAdapterMinWeight(model.kind);
-  const handleWeightTyped = useNumberCommit(
-    useCallback(
-      (value: number) => commitWeight(clamp(value, minWeight, CONTROL_WEIGHT_BOUNDS.inputMax)),
-      [commitWeight, minWeight]
-    )
   );
 
   // Steps: the readout follows the thumbs; one step is recorded on release.
@@ -181,26 +165,21 @@ export const ControlAdapterRows = ({
     // `contents` keeps the rows in the panel's own layout; the box only marks when they unmount.
     <Box ref={flushGestureOnUnmount} display="contents">
       <PropertyControlRow label={weightLabel}>
-        <Slider
-          aria-label={weightAria}
+        <ScrubberField
+          defaultValue={model.defaultWeight}
           disabled={disabled}
           formatValue={formatWeight}
+          gridColumn="2 / -1"
+          inputMax={CONTROL_WEIGHT_BOUNDS.inputMax}
+          inputMin={getControlAdapterMinWeight(model.kind)}
+          label={weightLabel}
+          labelHidden
           max={CONTROL_WEIGHT_BOUNDS.sliderMax}
           min={CONTROL_WEIGHT_BOUNDS.sliderMin}
-          minW="0"
           step={CONTROL_WEIGHT_BOUNDS.step}
-          value={weightValue}
-          onValueChange={handleWeightChange}
-          onValueChangeEnd={handleWeightChangeEnd}
-        />
-        <FormNumberField
-          aria-label={weightLabel}
-          disabled={disabled}
-          max={CONTROL_WEIGHT_BOUNDS.inputMax}
-          min={minWeight}
-          step={CONTROL_WEIGHT_BOUNDS.step}
-          value={formatWeight(weight)}
-          onValueCommit={handleWeightTyped}
+          value={weightDraft ?? adapter.weight}
+          onChange={handleWeightChange}
+          onChangeEnd={handleWeightChangeEnd}
         />
       </PropertyControlRow>
       <PropertyControlRow label={stepsLabel}>

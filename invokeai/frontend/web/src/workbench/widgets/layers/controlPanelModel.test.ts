@@ -257,6 +257,7 @@ describe('control panel adapter rows', () => {
     );
 
     expect(legacy.adapter).toEqual({
+      defaultWeight: 0.75,
       kind: 'controlnet',
       priority: { unavailable: null, value: 'unbalanced' },
       stepsReadout: { key: 'stepsReadout', values: { begin: 10, end: 75 } },
