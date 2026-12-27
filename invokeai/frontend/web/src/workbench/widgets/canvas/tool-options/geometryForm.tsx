@@ -174,7 +174,7 @@ const TransformResamplingSettings = ({ engine }: ToolFormProps) => {
         label={t('widgets.transform.smoothing')}
         onCheckedChange={setSmoothing}
       />
-      <PropertyControlRow label={t('widgets.transform.resampleMode')} labelWidth="6rem">
+      <PropertyControlRow label={t('widgets.transform.resampleMode')} labelWidth="6.5rem">
         <Select
           aria-label={t('widgets.transform.resampleMode')}
           collection={RESAMPLE_MODES}
@@ -184,7 +184,7 @@ const TransformResamplingSettings = ({ engine }: ToolFormProps) => {
           onValueChange={setResampleMode}
         />
       </PropertyControlRow>
-      <PropertyControlRow label={t('widgets.transform.fitMode')} labelWidth="6rem">
+      <PropertyControlRow label={t('widgets.transform.fitMode')} labelWidth="6.5rem">
         <Flex gap="2" gridColumn="2 / -1" minW="0">
           <Select
             aria-label={t('widgets.transform.fitMode')}
