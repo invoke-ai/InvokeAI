@@ -395,7 +395,7 @@ for (const [engine, type] of Object.entries({ chromium, firefox, webkit })) {
             changingEditorRoute = true;
             try {
               await page.getByRole('button', { exact: true, name: 'Open menu' }).click();
-              await page.getByRole('menuitem', { exact: true, name: 'Launchpad' }).click();
+              await page.getByRole('menuitem', { exact: true, name: 'Home' }).click();
               await page.waitForURL(/#\/$/);
               // Cards appear after the library and cover index load; finish even below-fold cover reads before leaving.
               await page.getByRole('heading', { exact: true, name: 'Welcome to Invoke' }).waitFor();

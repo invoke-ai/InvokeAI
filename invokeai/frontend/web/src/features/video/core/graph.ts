@@ -435,7 +435,7 @@ const buildMiniMaxH3VideoGraph = (settings: VideoSettings, catalogModel: MainMod
   const componentSource = isSingleFileMain ? settings.componentSourceModel : null;
 
   if (isSingleFileMain && !componentSource) {
-    throw new Error('A single-file MiniMax H3 transformer needs a Diffusers install selected under Model Components.');
+    throw new Error('A single-file MiniMax H3 transformer needs a Diffusers install selected under Model components.');
   }
 
   // Hybrid loading overlays Ref2VA AdaLN blocks onto FL2VA; guard stale settings so unsupported mains cannot
@@ -649,10 +649,10 @@ const buildLtx2VideoGraph = (settings: VideoSettings, model: MainModelConfig): B
   const componentSource = model.format === 'diffusers' ? null : settings.componentSourceModel;
 
   if (model.format !== 'diffusers' && !componentSource) {
-    throw new Error('A single-file LTX-2 transformer needs an LTX-2 components install under Model Components.');
+    throw new Error('A single-file LTX-2 transformer needs an LTX-2 components install under Model components.');
   }
   if (!settings.ltx2TextEncoderModel) {
-    throw new Error('LTX-2 needs its Gemma-4 text encoder selected under Model Components.');
+    throw new Error('LTX-2 needs its Gemma-4 text encoder selected under Model components.');
   }
 
   // Coerced as in `getVideoDimensions`: a record can hold a preset this model lacks, whose canvas would be NaN.

@@ -730,7 +730,7 @@ describe('Transform tool options', () => {
       return labels[0]!;
     };
     const rows = ['Position', 'Size', 'Rotation'].map(visibleLabel);
-    const resample = visibleLabel('Resample Mode');
+    const resample = visibleLabel('Resample mode');
     const fields = ['X', 'W', 'Rotation'].map((name) =>
       page.getByRole('spinbutton', { exact: true, name }).element().getBoundingClientRect()
     );
@@ -762,7 +762,7 @@ describe('Transform tool options', () => {
       tool.element().textContent!.indexOf('Position')
     );
     const smoothing = tool.getByRole('checkbox', { name: 'Smoothing' });
-    const resample = tool.getByRole('combobox', { name: 'Resample Mode' });
+    const resample = tool.getByRole('combobox', { name: 'Resample mode' });
     await expect.element(smoothing).toBeEnabled();
     await expect.element(resample).toBeDisabled();
     await act(() => userEvent.click(tool.getByText('Smoothing', { exact: true })));
@@ -779,7 +779,7 @@ describe('Transform tool options', () => {
     });
     expect(engine!.interaction.get('transformSession')).toMatchObject({ layerId: 'l0', transform: { x: 8, y: 0 } });
     expect(direct).not.toHaveBeenCalled();
-    await act(() => userEvent.click(tool.getByRole('button', { name: 'Fit to Frame', exact: true })));
+    await act(() => userEvent.click(tool.getByRole('button', { name: 'Fit to frame', exact: true })));
     expect(engine!.interaction.get('transformSession')).toMatchObject({
       layerId: 'l0',
       transform: { rotation: 0, scaleX: 10.24, scaleY: 10.24, x: 0, y: 256 },
@@ -798,7 +798,7 @@ describe('Transform tool options', () => {
     });
     await settle();
     await expect.element(page.getByRole('spinbutton', { exact: true, name: 'X' })).toBeDisabled();
-    await expect.element(page.getByRole('button', { exact: true, name: 'Fit to Frame' })).toBeDisabled();
+    await expect.element(page.getByRole('button', { exact: true, name: 'Fit to frame' })).toBeDisabled();
     await expect.element(page.getByRole('checkbox', { name: 'Smoothing' })).toBeDisabled();
     await expect.element(page.getByRole('button', { exact: true, name: 'Apply' })).toBeDisabled();
     await expect.element(page.getByRole('status')).toHaveTextContent('Waiting for the stroke to save…');
@@ -812,7 +812,7 @@ describe('Transform tool options', () => {
     );
     await expect.element(page.getByRole('spinbutton', { exact: true, name: 'X' })).toBeDisabled();
     await expect.element(page.getByRole('spinbutton', { exact: true, name: 'W' })).toBeDisabled();
-    await expect.element(page.getByRole('button', { exact: true, name: 'Fit to Frame' })).toBeDisabled();
+    await expect.element(page.getByRole('button', { exact: true, name: 'Fit to frame' })).toBeDisabled();
     await expect.element(page.getByRole('button', { exact: true, name: 'Apply' })).toBeDisabled();
     await expect.element(page.getByRole('button', { exact: true, name: 'Cancel' })).toBeEnabled();
     await act(() => userEvent.click(page.getByRole('button', { exact: true, name: 'Cancel' })));
@@ -826,9 +826,9 @@ describe('Transform tool options', () => {
     await settle();
     await expect.element(page.getByRole('checkbox', { name: 'Smoothing' })).toBeDisabled();
     await act(async () => {
-      await userEvent.click(page.getByRole('combobox', { name: 'Fit Mode' }));
+      await userEvent.click(page.getByRole('combobox', { name: 'Fit mode' }));
       await userEvent.click(page.getByRole('option', { name: 'Fill', exact: true }));
-      await userEvent.click(page.getByRole('button', { name: 'Fit to Frame', exact: true }));
+      await userEvent.click(page.getByRole('button', { name: 'Fit to frame', exact: true }));
     });
     expect(engine!.history.getEntries().past).toEqual([]);
     expect(engine!.interaction.get('transformSession')?.transform.rotation).toBe(0);
@@ -907,7 +907,7 @@ describe('Transform pane', () => {
   it('keeps resampling controls in the tool options rather than layer properties', async () => {
     await mount(TransformPane, 'layer');
     expect(page.getByRole('checkbox', { name: 'Smoothing' }).query()).toBeNull();
-    expect(page.getByRole('button', { name: 'Fit to Frame', exact: true }).query()).toBeNull();
+    expect(page.getByRole('button', { name: 'Fit to frame', exact: true }).query()).toBeNull();
   });
 
   it('disables its fields with nothing selected and commits one patch per field for a selected layer', async () => {

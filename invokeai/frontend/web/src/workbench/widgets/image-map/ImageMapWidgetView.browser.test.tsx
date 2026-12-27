@@ -344,7 +344,7 @@ describe('Image Map missing-model link', () => {
     await renderState('model_missing', 'DFN2B-CLIP-ViT-L-14-39B');
 
     expect(host?.textContent).toContain(
-      'To enable image indexing, install the image encoder model DFN2B-CLIP-ViT-L-14-39B from the Model Manager to build a semantic index of your gallery.'
+      'To enable image indexing, install the image encoder model DFN2B-CLIP-ViT-L-14-39B from Models to build a semantic index of your gallery.'
     );
 
     const link = host?.querySelector('button');

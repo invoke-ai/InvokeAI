@@ -326,7 +326,7 @@ describe('GenerateHeaderActions', () => {
     await expect.element(item('Apply model defaults')).toHaveAttribute('aria-disabled', 'true');
     await expect
       .element(item('Apply model defaults'))
-      .toHaveAccessibleDescription('Plain SDXL has no default settings of its own. Add them in the Model Manager.');
+      .toHaveAccessibleDescription('Plain SDXL has no default settings of its own. Add them in Models.');
     // Playwright refuses to click an aria-disabled control, so the click goes to the element itself.
     await act(() => (item('Apply model defaults').element() as HTMLElement).click());
 

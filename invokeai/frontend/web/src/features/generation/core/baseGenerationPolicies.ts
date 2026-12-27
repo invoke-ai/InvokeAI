@@ -1596,7 +1596,7 @@ const getBaseComponentSectionPolicy = (
               qwen3VlVisionTowerSlot(
                 'The mmproj file of the GGUF encoder (mmproj-Qwen3VL-4B-Instruct-F16.gguf, the "Qwen3-VL 4B Vision ' +
                   'Tower" starter model). It lets the GGUF encoder read edit reference images; text-to-image and ' +
-                  'style references work without it. Install it from the Model Manager.',
+                  'style references work without it. Install it from Models.',
                 isQwen3Vl4bVisionTower
               ),
             ]
@@ -1628,7 +1628,7 @@ const getBaseComponentSectionPolicy = (
               qwen3VlVisionTowerSlot(
                 'The mmproj file of the GGUF encoder (for example mmproj-Qwen3VL-8B-Instruct-F16.gguf from ' +
                   'Qwen/Qwen3-VL-8B-Instruct-GGUF). It lets the GGUF encoder read reference images; ' +
-                  'text-to-image works without it. Install it from the Model Manager.',
+                  'text-to-image works without it. Install it from Models.',
                 isQwen3Vl8bVisionTower
               ),
             ]
@@ -3275,7 +3275,7 @@ export const QWEN_IMAGE_21_GGUF_VISION_TOWER_REASON =
   "Reference images need this encoder's Vision Tower (the mmproj file). Select it under Components.";
 
 const VISION_TOWER_CPU_ONLY_REASON =
-  'The Vision Tower and the encoder must have the same CPU Only setting. Change it in the Model Manager.';
+  'The Vision Tower and the encoder must have the same CPU Only setting. Change it in Models.';
 
 const KREA2_VISION_TOWER_TARGET = { field: 'qwen3VLVisionTowerModel', section: 'components' } as const;
 

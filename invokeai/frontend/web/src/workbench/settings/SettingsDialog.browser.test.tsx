@@ -142,7 +142,7 @@ describe('settings dialog', () => {
     await expect.element(modifiedIndicator).toBeVisible();
     await act(() => page.getByRole('button', { name: i18n.t('settingsDialog.showInSection'), exact: true }).click());
     await expect.element(search()).toHaveValue('');
-    await expect.element(page.getByRole('dialog', { name: 'Settings: Behavior', exact: true })).toBeVisible();
+    await expect.element(page.getByRole('dialog', { name: 'Preferences: Behavior', exact: true })).toBeVisible();
     await expect
       .element(page.getByRole('checkbox', { name: 'Prefer numeric attention style', exact: true }))
       .toBeChecked();
@@ -216,7 +216,7 @@ describe('settings dialog', () => {
       .getByRole('button', { name: i18n.t('settingsDialog.allWidgetSettings', { widget: 'Appearance' }), exact: true })
       .click();
     await waitForOpen();
-    await expect.element(page.getByRole('dialog', { name: 'Settings: Appearance', exact: true })).toBeVisible();
+    await expect.element(page.getByRole('dialog', { name: 'Preferences: Appearance', exact: true })).toBeVisible();
     expect(settingsDialogStore.getSnapshot().target).toEqual({
       projectId: 'settings-test-project',
       instanceId: 'settings-test-widget',

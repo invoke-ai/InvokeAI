@@ -276,7 +276,7 @@ describe('video model switch confirmation', () => {
     const confirmedList = 'Switching to Wan 2.2 T2V removes: the initial video (with its trim) and the last frame.';
     expect(dialog()?.textContent).toContain(confirmedList);
     expect(dialog()?.textContent).toContain(
-      'It also adjusts Target Resolution and Advanced guidance to fit this model.'
+      'It also adjusts Target resolution and Advanced guidance to fit this model.'
     );
     expect(stored()).toBe(before);
     expect(modelSelect().value).toBe(ltxDev.key);

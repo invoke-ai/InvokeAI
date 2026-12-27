@@ -37,7 +37,7 @@ vi.mock('./dialogResource', async () => {
       return initialLoad.retryPromise.then(() => ({
         default: () => (
           <Dialog.Body>
-            <Dialog.Title>Settings: Behavior</Dialog.Title>
+            <Dialog.Title>Preferences: Behavior</Dialog.Title>
             <input aria-label="Search settings" data-manager-search />
             <button type="button">Reset all</button>
           </Dialog.Body>
@@ -90,13 +90,13 @@ it('keeps a named modal through loading, failure, retry, and closing before rest
   expect(isModalPresent()).toBe(false);
   const trigger = page.getByRole('button', { name: 'Open settings', exact: true });
   await act(() => trigger.click());
-  await expect.element(page.getByRole('dialog', { name: 'Settings', exact: true })).toBeVisible();
+  await expect.element(page.getByRole('dialog', { name: 'Preferences', exact: true })).toBeVisible();
   await expect.element(page.getByRole('status')).toHaveTextContent(i18n.t('common.loading'));
   expect(isModalPresent()).toBe(true);
 
   await act(() => initialLoad.reject(new Error('Settings chunk unavailable')));
   await expect.element(page.getByRole('alert')).toMatchTextContent(i18n.t('settingsDialog.loadFailed'));
-  await expect.element(page.getByRole('dialog', { name: 'Settings', exact: true })).toBeVisible();
+  await expect.element(page.getByRole('dialog', { name: 'Preferences', exact: true })).toBeVisible();
   const retry = page.getByRole('button', { name: i18n.t('common.retry'), exact: true });
   await expect.element(retry).toBeEnabled();
   expect(isModalPresent()).toBe(true);
@@ -105,7 +105,7 @@ it('keeps a named modal through loading, failure, retry, and closing before rest
   expect(isModalPresent()).toBe(true);
   await act(() => initialLoad.resolveRetry());
 
-  await expect.element(page.getByRole('dialog', { name: 'Settings: Behavior', exact: true })).toBeVisible();
+  await expect.element(page.getByRole('dialog', { name: 'Preferences: Behavior', exact: true })).toBeVisible();
   await expect.element(page.getByRole('alert')).not.toBeInTheDocument();
   expect(isModalPresent()).toBe(true);
   // `/` from a control inside the dialog jumps to search; inside the search it types.

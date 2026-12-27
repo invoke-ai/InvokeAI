@@ -71,8 +71,11 @@ const LaunchpadCommandPaletteDialog = ({
         keywords: 'workbench app project',
         run: () => void navigate({ search: search.project ? { project: search.project } : {}, to: '/app' }),
       }),
+      navEntry({ id: 'goToHome', keywords: 'launchpad', run: () => void navigate({ to: '/' }) }),
       navEntry({ id: 'goToProjects', run: () => void navigate({ to: '/projects' }) }),
-      ...(canManageModels ? [navEntry({ id: 'goToModels', run: () => void navigate({ to: '/models' }) })] : []),
+      ...(canManageModels
+        ? [navEntry({ id: 'goToModels', keywords: 'model manager', run: () => void navigate({ to: '/models' }) })]
+        : []),
       ...(canManageNodes ? [navEntry({ id: 'goToNodes', run: () => void navigate({ to: '/nodes' }) })] : []),
       navEntry({ id: 'goToFonts', keywords: 'font typeface typography', run: () => void navigate({ to: '/fonts' }) }),
       ...(canManageUsers ? [navEntry({ id: 'goToUsers', run: () => void navigate({ to: '/users' }) })] : []),

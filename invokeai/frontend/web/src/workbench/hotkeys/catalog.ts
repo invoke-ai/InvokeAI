@@ -82,7 +82,7 @@ export const OPEN_COMMAND_PALETTE_HOTKEY: HotkeyDefinition = {
 };
 
 /** Mod for the platform's settings chord: Command on macOS, Control elsewhere. */
-export const OPEN_SETTINGS_HOTKEY = hotkey('app', 'openSettings', ['mod+,']);
+export const OPEN_SETTINGS_HOTKEY = hotkey('app', 'openSettings', ['mod+,'], { title: 'Open Preferences' });
 
 /** Set by `PromptTextarea` only while the model reads attention syntax; elsewhere Ctrl+Up/Down edits text. */
 const PROMPT_ATTENTION_TARGET_SELECTOR = 'textarea[data-prompt-attention-target="true"]:not([readonly])';
@@ -143,7 +143,7 @@ export const firstPartyHotkeyCatalog: HotkeyDefinition[] = [
     scope: categoryScopes.workflows,
     title: 'Switch workflow view',
   }),
-  hotkey('app', 'selectModelsTab', ['5'], { title: 'Open Model Manager' }),
+  hotkey('app', 'selectModelsTab', ['5'], { title: 'Open Models' }),
   hotkey('app', 'selectQueueTab', ['6'], { title: 'Open Queue' }),
   hotkey('app', 'openWidgets', [], { title: 'Show widgets' }),
   hotkey('app', 'promptHistoryPrev', ['alt+arrowup']),
