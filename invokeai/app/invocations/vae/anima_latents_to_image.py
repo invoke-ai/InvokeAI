@@ -29,7 +29,7 @@ from invokeai.app.invocations.fields import (
 from invokeai.app.invocations.model import VAEField
 from invokeai.app.invocations.primitives import ImageOutput
 from invokeai.app.services.shared.invocation_context import InvocationContext
-from invokeai.backend.util.devices import TorchDevice
+from invokeai.backend.model_manager.load.model_cache.memory_manager import MemoryManager
 from invokeai.backend.util.oom import is_oom_error
 from invokeai.backend.util.qwen_image_vae import (
     QwenImageCompatibleVAE,
@@ -38,7 +38,6 @@ from invokeai.backend.util.qwen_image_vae import (
 )
 from invokeai.backend.util.vae_decode_diagnostics import (
     allocator_state_summary,
-    force_real_empty_cache,
     nonfinite_fraction,
     scan_module_for_nonfinite_weights,
 )
@@ -129,7 +128,7 @@ class AnimaLatentsToImageInvocation(BaseInvocation, WithMetadata, WithBoard):
             # wrongly place the latents (and thus the whole decode) on the CPU (see #9373).
             latents = latents.to(device=vae_info.compute_device, dtype=vae_dtype)
 
-            TorchDevice.empty_cache()
+            MemoryManager.reclaim_unused_memory(collect_cycles=False)
 
             with torch.inference_mode():
                 # Expects 5D latents [B, C, T, H, W]
@@ -178,7 +177,7 @@ class AnimaLatentsToImageInvocation(BaseInvocation, WithMetadata, WithBoard):
                     # and a retry that fails with it and succeeds without. Same reasoning as
                     # `ModelConfigFactory._detach_traceback`.
                     e.__traceback__ = None
-                    TorchDevice.empty_cache()
+                    MemoryManager.reclaim_unused_memory(collect_cycles=False)
                     with patch_qwen_image_vae_tiling(vae, ANIMA_VAE_TILE_SIZE):
                         decoded = decode_once()
 
@@ -191,7 +190,7 @@ class AnimaLatentsToImageInvocation(BaseInvocation, WithMetadata, WithBoard):
             img = rearrange(img[0], "c h w -> h w c")
             img_pil = Image.fromarray((127.5 * (img + 1.0)).byte().cpu().numpy())
 
-        TorchDevice.empty_cache()
+        MemoryManager.reclaim_unused_memory(collect_cycles=False)
 
         image_dto = context.images.save(image=img_pil)
         return ImageOutput.build(image_dto)
@@ -276,7 +275,7 @@ class AnimaLatentsToImageInvocation(BaseInvocation, WithMetadata, WithBoard):
                 "VAE decode still non-finite after a plain retry; forcing a global empty_cache "
                 "(a peer GPU's in-flight step may stall once) and retrying."
             )
-            force_real_empty_cache()
+            MemoryManager.reclaim_unused_memory(collect_cycles=False, force=True)
             retry = vae.decode(latents, return_dict=False)[0]
             if bool(torch.isfinite(retry).all()):
                 context.logger.warning(

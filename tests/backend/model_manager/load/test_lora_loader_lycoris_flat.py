@@ -16,7 +16,6 @@ import torch
 import invokeai.backend.model_manager.load.model_loaders.lora as lora_loader_module
 import invokeai.backend.patches.lora_conversions.sd3_lora_conversion_utils as sd3_conversion_module
 import invokeai.backend.patches.lora_conversions.sd_lora_conversion_utils as sd_conversion_module
-import invokeai.backend.patches.lora_conversions.sdxl_lora_conversion_utils as sdxl_conversion_module
 from invokeai.backend.model_manager.load.model_loaders.lora import LoRALoader
 from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelFormat, ModelType
 from tests.backend.patches.lora_conversions.lora_state_dicts import (
@@ -97,7 +96,6 @@ def test_an_sd1_or_sd2_flat_file_falls_through_to_the_sd_dispatcher(tmp_path, mo
         routed.append(state_dict)
         return _MockPatch()
 
-    monkeypatch.setattr(sdxl_conversion_module, "convert_sdxl_keys_to_diffusers_format", lambda state_dict: state_dict)
     monkeypatch.setattr(sd_conversion_module, "lora_model_from_sd_state_dict", _spy)
     state_dict = _state_dict(sd15_lycoris_flat_lokr_format.state_dict_keys)
     loader = _loader(state_dict, monkeypatch)

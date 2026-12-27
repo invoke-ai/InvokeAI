@@ -1,3 +1,5 @@
+from contextlib import ExitStack
+
 import torch
 
 from invokeai.app.invocations.baseinvocation import BaseInvocation, Classification, invocation
@@ -15,7 +17,8 @@ from invokeai.backend.flux3.prompt_upsampler import (
 )
 from invokeai.backend.flux3.ref_images import FLUX3_MAX_REFERENCE_IMAGES
 from invokeai.backend.model_manager.taxonomy import ModelType
-from invokeai.backend.text_llm_pipeline import load_text_llm_tokenizer_and_processor
+from invokeai.backend.streaming_generation import CANCEL_POLL_INTERVAL
+from invokeai.backend.text_llm_pipeline import STREAM_TIMEOUT, load_text_llm_tokenizer_and_processor
 
 
 @invocation(
@@ -85,10 +88,29 @@ class Flux3PromptUpsamplerInvocation(BaseInvocation):
         assert processor is not None
 
         context.util.signal_progress("Loading the prompt upsampler")
+        turn_acquired = False
         try:
             loaded = context.models.load(self.upsampler_model)
-            with loaded.model_on_device() as (_, model):
+            progress_token = object()
+
+            def check_canceled() -> None:
+                if context.util.is_canceled():
+                    raise CanceledException
+
+            with ExitStack() as resources:
+                model_context = loaded.model_for_generation(
+                    resources,
+                    timeout=STREAM_TIMEOUT,
+                    check_canceled=check_canceled,
+                    poll_interval=CANCEL_POLL_INTERVAL,
+                    progress_token=progress_token,
+                    owner="FLUX.3 prompt upsampler",
+                    synchronous_placement=True,
+                )
+                turn_acquired = True
+                _, model = resources.enter_context(model_context)
                 try:
+                    loaded.report_generation_progress(progress_token)
                     caption = upsample_flux3_prompt(
                         model,
                         processor,
@@ -103,6 +125,7 @@ class Flux3PromptUpsamplerInvocation(BaseInvocation):
                         on_progress=lambda tokens: context.util.signal_progress(
                             f"Upsampling the prompt ({tokens} tokens)"
                         ),
+                        on_generation_progress=lambda: loaded.report_generation_progress(progress_token),
                     )
                 except PromptUpsamplerCanceled as e:
                     raise CanceledException from e
@@ -111,7 +134,8 @@ class Flux3PromptUpsamplerInvocation(BaseInvocation):
             # transformer by itself, but by splitting the largest unlocked model against each model that loads next;
             # moving the upsampler out whole leaves them their VRAM. The cost is a re-stream of the upsampler into
             # VRAM on its next run (about 2.5 s on an RTX 4090).
-            context.models.offload_from_vram(self.upsampler_model)
+            if turn_acquired:
+                context.models.offload_from_vram(self.upsampler_model)
 
         # The caption is a user's prompt, and can run to 15 KB.
         context.logger.info(f"FLUX.3 prompt upsampler ({mode}) wrote a caption of {len(caption)} characters")

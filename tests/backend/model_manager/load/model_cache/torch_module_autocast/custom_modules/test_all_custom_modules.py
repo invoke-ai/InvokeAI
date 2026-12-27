@@ -402,6 +402,7 @@ def _is_bnb_quantized_linear(layer: torch.nn.Module) -> bool:
         "single_lora",
         "multiple_loras",
         "concatenated_lora",
+        "summed_loras",
         "swapped_halves_lora",
         "flux_control_lora",
         "single_lokr",
@@ -467,6 +468,20 @@ def patch_under_test(request: pytest.FixtureRequest) -> PatchUnderTest:
 
         input = torch.randn(1, in_features)
         return ([(merged_layer_patch, 0.7)], input)
+    elif layer_type == "summed_loras":
+        # A MergedLayerPatch whose sub-layers all cover the full weight (`None` ranges): SDXL's two copies of a layer.
+        sub_layers = [
+            LoRALayer(
+                up=torch.randn(out_features, sub_rank),
+                mid=None,
+                down=torch.randn(sub_rank, in_features),
+                alpha=sub_alpha,
+                bias=torch.randn(out_features),
+            )
+            for sub_rank, sub_alpha in [(rank, 1.0), (2 * rank, 8.0)]
+        ]
+        input = torch.randn(1, in_features)
+        return ([(MergedLayerPatch(sub_layers, [None, None]), 0.7)], input)
     elif layer_type == "swapped_halves_lora":
         lora_layer = LoRALayer(
             up=torch.randn(out_features, rank),

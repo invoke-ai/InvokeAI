@@ -96,6 +96,15 @@ const modelFamilies: ModelFamily[] = [
     formats: ['GGUF', 'int8', 'FP8'],
   },
   {
+    slug: 'minimax-h3-image',
+    name: 'MiniMax-H3-Image',
+    link: `${localModels}/minimax-h3-image/`,
+    kind: 'image',
+    license: { kind: 'restricted', label: 'MiniMax-H3-Image Community' },
+    vram: 24,
+    formats: ['int8'],
+  },
+  {
     slug: 'flux-2',
     name: 'FLUX.2',
     link: `${localModels}/flux-2/`,
@@ -197,6 +206,7 @@ const externalProviders = [
   { name: 'Google Gemini', link: '/users-guide/models/external-models/gemini/' },
   { name: 'BytePlus Seedream', link: '/users-guide/models/external-models/seedream/' },
   { name: 'Alibaba Cloud', link: '/users-guide/models/external-models/alibabacloud/' },
+  { name: 'MiniMax', link: '/users-guide/models/external-models/minimax/' },
 ];
 
 export { externalProviders, modelFamilies };

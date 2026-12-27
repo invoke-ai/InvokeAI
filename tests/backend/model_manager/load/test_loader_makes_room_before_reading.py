@@ -8,6 +8,8 @@ they build, which replaces that request rather than adding to it (``make_room`` 
 
 import ast
 import json
+import threading
+import weakref
 from collections import Counter
 from pathlib import Path
 from types import SimpleNamespace
@@ -18,25 +20,60 @@ import torch
 from safetensors.torch import save_file
 
 from invokeai.app.services.config.config_default import InvokeAIAppConfig
+from invokeai.app.services.model_load.model_load_default import ModelLoadService
+from invokeai.backend.model_manager.configs.clip_embed import CLIPEmbed_Checkpoint_L_Config
 from invokeai.backend.model_manager.configs.main import (
     Main_Checkpoint_Anima_Config,
+    Main_Checkpoint_ErnieImage_Config,
+    Main_Checkpoint_Ideogram4_Config,
     Main_Checkpoint_Krea2_Config,
+    Main_Checkpoint_QwenImage21_Config,
+    Main_Checkpoint_QwenImage_Config,
     Main_Checkpoint_Wan_Config,
+    Main_Checkpoint_ZImage_Config,
     Main_Diffusers_Flux3_Config,
     Main_Diffusers_Krea2_Config,
     Main_Diffusers_Wan_Config,
     Main_Diffusers_ZImage_Config,
 )
+from invokeai.backend.model_manager.configs.mistral_encoder import MistralEncoder_Checkpoint_Config
+from invokeai.backend.model_manager.configs.qwen3_5_encoder import Qwen35Encoder_Checkpoint_Config
+from invokeai.backend.model_manager.configs.qwen3_encoder import Qwen3Encoder_Checkpoint_Config
+from invokeai.backend.model_manager.configs.qwen3_vl_encoder import Qwen3VLEncoder_Checkpoint_MiniMaxH3_Config
+from invokeai.backend.model_manager.configs.qwen_vl_encoder import QwenVLEncoder_Checkpoint_Config
+from invokeai.backend.model_manager.configs.t5_encoder import T5Encoder_Checkpoint_Config
+from invokeai.backend.model_manager.configs.text_llm import TextLLM_Checkpoint_Config
 from invokeai.backend.model_manager.load.load_default import ModelLoader
 from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCache
 from invokeai.backend.model_manager.load.model_loaders.anima import AnimaCheckpointModel
+from invokeai.backend.model_manager.load.model_loaders.ernie_image import ErnieImageCheckpointModel
+from invokeai.backend.model_manager.load.model_loaders.flux import (
+    CLIPSingleFileLoader,
+    T5EncoderSingleFileLoader,
+)
 from invokeai.backend.model_manager.load.model_loaders.flux3 import Flux3DiffusersModel
-from invokeai.backend.model_manager.load.model_loaders.krea2 import Krea2DiffusersModel
+from invokeai.backend.model_manager.load.model_loaders.ideogram4 import Ideogram4CheckpointModel
+from invokeai.backend.model_manager.load.model_loaders.krea2 import Krea2CheckpointModel, Krea2DiffusersModel
+from invokeai.backend.model_manager.load.model_loaders.minimax_h3 import MiniMaxH3TextEncoderCheckpointModel
+from invokeai.backend.model_manager.load.model_loaders.mistral_encoder import MistralEncoderCheckpointLoader
+from invokeai.backend.model_manager.load.model_loaders.qwen3_5_encoder import Qwen35EncoderCheckpointLoader
+from invokeai.backend.model_manager.load.model_loaders.qwen_image import (
+    QwenImageCheckpointModel,
+    QwenVLEncoderCheckpointLoader,
+)
+from invokeai.backend.model_manager.load.model_loaders.qwen_image_2_1 import QwenImage21CheckpointModel
+from invokeai.backend.model_manager.load.model_loaders.text_llm import TextLLMCheckpointLoader
 from invokeai.backend.model_manager.load.model_loaders.wan import WanCheckpointModel, WanDiffusersModel
-from invokeai.backend.model_manager.load.model_loaders.z_image import ZImageDiffusersModel
+from invokeai.backend.model_manager.load.model_loaders.z_image import (
+    Qwen3EncoderCheckpointLoader,
+    ZImageCheckpointModel,
+    ZImageDiffusersModel,
+)
 from invokeai.backend.model_manager.taxonomy import ModelRepoVariant, SubModelType
-from invokeai.backend.quantization.fp8_scaled import load_safetensors_checkpoint
+from invokeai.backend.quantization.fp8_scaled import load_safetensors_checkpoint, read_safetensors_metadata
+from invokeai.backend.util import devices
 from invokeai.backend.util.logging import InvokeAILogger
+from tests.backend.model_manager.conftest import patch_integrated_cuda
 from tests.fixtures.safetensors_files import record_reads
 
 _ALLOWED_DIRECT_VARIANT_CALLS = {
@@ -175,17 +212,148 @@ def cold_loader(monkeypatch, tmp_path):
         logger=logger,
         shared_cpu_weights=None,
     )
-    monkeypatch.setattr(cache, "host_admission_applies", lambda: True)
+    monkeypatch.setattr(cache.memory_manager, "host_admission_applies", lambda: True)
     config = InvokeAIAppConfig(use_memory_db=True, models_dir=tmp_path)
 
     def build(loader_cls, headroom):
         monkeypatch.setattr(
-            "invokeai.backend.model_manager.load.model_cache.model_cache._host_memory_available", lambda: headroom
+            "invokeai.backend.model_manager.load.model_cache.memory_manager._host_memory_available", lambda: headroom
         )
         return loader_cls(config, logger, cache)
 
     yield build
     cache.shutdown()
+
+
+# FLUX.2/3 checkpoint loaders use the helper's conditional reader, outside this base policy (mmap except fp8/pread).
+# FluxCheckpointModel also has its own bundle estimator for selected transformer payload and converted scales.
+@pytest.mark.parametrize(
+    ("loader_cls", "config_cls", "submodel", "reader"),
+    [
+        (CLIPSingleFileLoader, CLIPEmbed_Checkpoint_L_Config, SubModelType.TextEncoder, "auto"),
+        (ErnieImageCheckpointModel, Main_Checkpoint_ErnieImage_Config, SubModelType.Transformer, "auto"),
+        (Ideogram4CheckpointModel, Main_Checkpoint_Ideogram4_Config, SubModelType.Transformer, "auto"),
+        (Krea2CheckpointModel, Main_Checkpoint_Krea2_Config, SubModelType.Transformer, "auto"),
+        (
+            MiniMaxH3TextEncoderCheckpointModel,
+            Qwen3VLEncoder_Checkpoint_MiniMaxH3_Config,
+            SubModelType.TextEncoder,
+            "mmap",
+        ),
+        (MistralEncoderCheckpointLoader, MistralEncoder_Checkpoint_Config, SubModelType.TextEncoder, "auto"),
+        (Qwen35EncoderCheckpointLoader, Qwen35Encoder_Checkpoint_Config, SubModelType.TextEncoder, "auto"),
+        (QwenImageCheckpointModel, Main_Checkpoint_QwenImage_Config, SubModelType.Transformer, "auto"),
+        (QwenImage21CheckpointModel, Main_Checkpoint_QwenImage21_Config, SubModelType.Transformer, "auto"),
+        (QwenVLEncoderCheckpointLoader, QwenVLEncoder_Checkpoint_Config, SubModelType.TextEncoder, "auto"),
+        (T5EncoderSingleFileLoader, T5Encoder_Checkpoint_Config, SubModelType.TextEncoder2, "auto"),
+        (T5EncoderSingleFileLoader, T5Encoder_Checkpoint_Config, SubModelType.TextEncoder3, "auto"),
+        (TextLLMCheckpointLoader, TextLLM_Checkpoint_Config, None, "auto"),
+        (ZImageCheckpointModel, Main_Checkpoint_ZImage_Config, SubModelType.Transformer, "auto"),
+        (Qwen3EncoderCheckpointLoader, Qwen3Encoder_Checkpoint_Config, SubModelType.TextEncoder, "auto"),
+    ],
+)
+@pytest.mark.parametrize("dtype", [torch.bfloat16, torch.float8_e4m3fn], ids=["mapped", "owned"])
+def test_windows_cold_load_checks_commit_for_the_selected_safetensors_reader(
+    cold_loader, monkeypatch, tmp_path, loader_cls, config_cls, submodel, reader, dtype
+):
+    path = tmp_path / "weights.safetensors"
+    save_file({"layer.weight": torch.zeros(32, 32, dtype=dtype)}, path)
+    config = config_cls.model_construct(key="key", name="model", path=str(path), cpu_only=True)
+    size = path.stat().st_size
+    loader = cold_loader(loader_cls, 4 * size)
+    patch_integrated_cuda(monkeypatch, platform="win32")
+    monkeypatch.setattr(devices.psutil, "virtual_memory", lambda: SimpleNamespace(available=4 * size))
+    monkeypatch.setattr(devices, "_windows_commit_available", lambda: 2 * size)
+    monkeypatch.setattr(loader, "_load_model", lambda *_: torch.nn.Linear(2, 2))
+    # Explicit mmap readers map either dtype; auto readers mmap dense weights and pread fp8 weights.
+    if reader == "mmap" or dtype == torch.bfloat16:
+        with pytest.raises(torch.OutOfMemoryError, match="Windows commit"):
+            loader.load_model(config, submodel)
+    else:
+        loader.load_model(config, submodel)
+
+
+@pytest.mark.parametrize(("platform", "include_host"), [("linux", True), ("win32", False)])
+def test_sizing_skips_the_header_when_the_reader_cannot_affect_admission(monkeypatch, tmp_path, platform, include_host):
+    patch_integrated_cuda(monkeypatch, platform=platform)
+    path = tmp_path / "unreadable.safetensors"
+    path.write_bytes(b"bad header")
+    config = Main_Checkpoint_Krea2_Config.model_construct(path=str(path))
+    loader = object.__new__(Krea2CheckpointModel)
+    assert loader._get_load_size_estimates(config, path, SubModelType.Transformer, include_host=include_host) == (
+        path.stat().st_size,
+        None,
+    )
+
+
+def test_windows_bundle_accounts_for_the_entire_mapping_but_caches_only_selected_tensors(
+    cold_loader, monkeypatch, tmp_path
+):
+    path = tmp_path / "all.safetensors"
+    save_file(
+        {"model.diffusion_model.lin.weight": torch.ones(8, 8), "first_stage_model.vae.weight": torch.ones(32, 32)},
+        path,
+    )
+    config = Main_Checkpoint_Anima_Config.model_construct(path=str(path))
+    file_bytes = path.stat().st_size
+    loader = cold_loader(AnimaCheckpointModel, file_bytes)
+    patch_integrated_cuda(monkeypatch, platform="win32")
+    monkeypatch.setattr(devices.psutil, "virtual_memory", lambda: SimpleNamespace(available=file_bytes))
+    monkeypatch.setattr(devices, "_windows_commit_available", lambda: 2 * file_bytes - 1)
+    size, demand = loader._get_load_size_estimates(config, path, SubModelType.Transformer, include_host=True)
+    assert size == 256
+    with pytest.raises(MemoryError, match="Windows commit"):
+        loader._ram_cache.memory_manager.admit_construction(size, host_bytes_needed=demand)
+
+
+def test_metadata_does_not_open_a_second_mmap_over_the_payload(monkeypatch, tmp_path):
+    path = tmp_path / "layer.safetensors"
+    save_file({"layer.weight": torch.ones(32)}, path, metadata={"hint": "keep"})
+    log = record_reads(monkeypatch)
+    sd = load_safetensors_checkpoint(path)
+    assert read_safetensors_metadata(path) == {"hint": "keep"}
+    assert log.tensors == sd
+    assert log.backends == ["mmap", "pread"]
+
+
+@pytest.mark.parametrize("local", [False, True], ids=["configured", "local"])
+def test_failed_retrieval_abandons_admission_even_while_traceback_is_retained(cold_loader, tmp_path, local):
+    path = tmp_path / "model.safetensors"
+    save_file({"weight": torch.zeros(1)}, path)
+    loader = cold_loader(_ReadsAnFp8File, 2**20)
+    cache = loader.ram_cache
+
+    cleared = threading.Event()
+    released = threading.Event()
+    model_ref = None
+
+    def fail_lookup(model_key, **_):
+        nonlocal model_ref
+        model_ref = weakref.ref(cache._cached_models[model_key].cached_model.model, lambda _: released.set())
+        # Invalidate during the handoff. The admission shields this record until abandonment.
+        assert cache.drop_model(model_key) == 0
+        raise RuntimeError("failed after insertion")
+
+    cache.on_cache_models_cleared(lambda **_: cleared.set())
+    cache.on_cache_hit(fail_lookup)
+    with pytest.raises(RuntimeError, match="failed after insertion") as error:
+        if local:
+            ModelLoadService(InvokeAIAppConfig(), cache).load_model_from_path(
+                path, loader=lambda _: torch.nn.Linear(1, 1)
+            )
+        else:
+            loader.load_model(
+                Main_Checkpoint_Krea2_Config.model_construct(
+                    key="m", name="m", path=str(path), cpu_only=True, repo_variant=None
+                )
+            )
+
+    assert error.traceback[-1].name == "fail_lookup"
+    assert cleared.wait(timeout=5), "failed retrieval left the stale model shielded"
+    assert not cache._cached_models
+    # The cleanup worker drops its last reference after notifying observers of the eviction.
+    assert released.wait(timeout=5), "the traceback kept the evicted model alive"
+    assert model_ref is not None and model_ref() is None
 
 
 @pytest.mark.parametrize(
@@ -203,6 +371,7 @@ def test_bundled_transformer_admits_only_its_selected_tensors(
     )
     config = config_cls.model_construct(key="all", name="all", path=str(path), cpu_only=True, repo_variant=None)
     loader = cold_loader(loader_cls, headroom)
+    patch_integrated_cuda(monkeypatch, platform="linux")
     built = []
 
     def construct(*args):
@@ -369,3 +538,15 @@ def test_krea_and_zimage_variant_fallbacks_admit_weights_before_retry(
     assert calls == [(checkpoint.stat().st_size, checkpoint.stat().st_size)]
     assert len(FakeDiffusersModel.calls) == 1
     assert FakeDiffusersModel.calls[0]["variant"] == "fp16"
+
+    # A retry without a host limit should read the untagged file without walking its size first.
+    monkeypatch.setattr(cache.memory_manager, "host_admission_applies", lambda: False)
+    monkeypatch.setattr(
+        "invokeai.backend.model_manager.load.model_loaders.generic_diffusers._untagged_weights_size",
+        lambda *_: pytest.fail("unexpected fallback size walk"),
+    )
+    calls.clear()
+    FakeDiffusersModel.calls.clear()
+    loader._load_model(config, SubModelType.Transformer)
+    assert [call.get("variant") for call in FakeDiffusersModel.calls] == ["fp16", None]
+    assert calls == []

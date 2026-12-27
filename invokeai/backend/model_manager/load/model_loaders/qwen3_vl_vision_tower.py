@@ -2,7 +2,6 @@ from pathlib import Path
 from typing import Optional
 
 import accelerate
-import torch
 
 from invokeai.backend.model_manager.configs.factory import AnyModelConfig
 from invokeai.backend.model_manager.configs.qwen3_vl_encoder import Qwen3VLVisionTower_GGUF_Config
@@ -10,8 +9,7 @@ from invokeai.backend.model_manager.load.load_default import ModelLoader
 from invokeai.backend.model_manager.load.model_loader_registry import ModelLoaderRegistry
 from invokeai.backend.model_manager.taxonomy import AnyModel, BaseModelType, ModelFormat, ModelType, SubModelType
 from invokeai.backend.model_manager.util.qwen3_vl_mmproj import mmproj_to_vision_tower_state_dict
-from invokeai.backend.quantization.gguf.ggml_tensor import GGMLTensor
-from invokeai.backend.quantization.gguf.loaders import gguf_sd_loader
+from invokeai.backend.quantization.gguf.loaders import gguf_sd_loader, unpack_ggml_at_load
 from invokeai.backend.qwen3_vl.qwen3_vl_assets import load_bundled_qwen3_vl_config_dict
 from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.state_dict_loading import load_state_dict_ignoring_extras, reject_incomplete_load
@@ -44,16 +42,16 @@ class Qwen3VLVisionTowerGGUFLoader(ModelLoader):
         dtype = TorchDevice.choose_bfloat16_safe_dtype(TorchDevice.choose_torch_device())
         vision_config = Qwen3VLConfig.from_dict(load_bundled_qwen3_vl_config_dict(config.variant)).vision_config
 
-        raw = gguf_sd_loader(Path(config.path), compute_dtype=dtype)
-        tensors: dict[str, torch.Tensor] = {}
-        for name in list(raw):
-            tensor = raw.pop(name)
-            tensors[name] = (tensor.get_dequantized_tensor() if isinstance(tensor, GGMLTensor) else tensor).to(dtype)
-        state_dict = mmproj_to_vision_tower_state_dict(tensors, vision_config.deepstack_visual_indexes)
-
-        what = f"Qwen3-VL vision tower '{config.name}'"
+        tensors = gguf_sd_loader(Path(config.path), compute_dtype=dtype)
         with accelerate.init_empty_weights():
             tower = Qwen3VLVisionModel._from_config(vision_config, torch_dtype=dtype)
+
+        reserve = self._ram_cache.memory_manager.admit_construction
+        # The entire tower runs dense, including the Linears an ordinary GGUF loader would leave packed.
+        unpack_ggml_at_load(tensors, tower, skip_patterns=("",), reserve=reserve)
+        state_dict = mmproj_to_vision_tower_state_dict(tensors, vision_config.deepstack_visual_indexes, reserve=reserve)
+
+        what = f"Qwen3-VL vision tower '{config.name}'"
         load_state_dict_ignoring_extras(tower, state_dict, source=what, assign=True, allow_missing=True)
         reject_incomplete_load(tower, what=what)
         return tower.eval()

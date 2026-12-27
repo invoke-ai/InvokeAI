@@ -926,3 +926,24 @@ def test_reclaimable_pins_do_not_count_as_returned_host_headroom(fake_streaming,
     assert not registry.is_registered(wanted)
     registry.release(wanted_holder)
     registry.release(idle_holder)
+
+
+def test_trim_excludes_overlapping_live_and_pending_registrations(fake_streaming) -> None:
+    registry, runtime = fake_streaming
+    holder = PinHolder(CUDA0)
+    storage = _storage()
+    start = storage.data_ptr()
+    keys = storage_keys([storage])
+    registry.update(holder, [storage])
+    registry.lock(keys)
+    with registry.allow_trim(start - 1, start + 1) as allowed:
+        assert not allowed
+    registry.release(holder)
+    with registry.allow_trim(start + 1, start + MB) as allowed:
+        assert not allowed
+    registry.unlock(keys)
+    registry.drain_deferred()
+    with registry.allow_trim(start, start + MB) as allowed:
+        assert allowed
+        with registry.allow_trim(start, start + MB) as competing:
+            assert not competing

@@ -12,16 +12,37 @@ tokenizer (tokenizer.json), avoiding both the large download and the sentencepie
 
 from functools import lru_cache
 from pathlib import Path
+from threading import Lock
 
-from transformers import T5TokenizerFast
+from transformers import BatchEncoding, T5TokenizerFast
 
 # T5 v1.1 vocabulary size, including the 100 sentinel extra_id tokens. Token IDs stay within this range.
 T5_VOCAB_SIZE = 32128
 
 _TOKENIZER_DIR = Path(__file__).parent / "tokenizer"
+_INIT_LOCK = Lock()
+
+
+class _BundledT5Tokenizer(T5TokenizerFast):
+    _encode_lock = Lock()
+
+    def _encode_plus(self, *args, **kwargs) -> BatchEncoding:
+        # Transformers sets padding and truncation on the shared Rust tokenizer before borrowing it to encode.
+        with self._encode_lock:
+            return super()._encode_plus(*args, **kwargs)
 
 
 @lru_cache(maxsize=1)
+def _cached_tokenizer() -> T5TokenizerFast:
+    return _BundledT5Tokenizer.from_pretrained(_TOKENIZER_DIR)
+
+
 def load_bundled_t5_tokenizer() -> T5TokenizerFast:
     """Load the vendored T5-XXL fast tokenizer. Result is cached for the process."""
-    return T5TokenizerFast.from_pretrained(_TOKENIZER_DIR)
+    # lru_cache alone can run concurrent misses twice, leaving a second copy in a model cache.
+    with _INIT_LOCK:
+        return _cached_tokenizer()
+
+
+load_bundled_t5_tokenizer.cache_info = _cached_tokenizer.cache_info
+load_bundled_t5_tokenizer.cache_clear = _cached_tokenizer.cache_clear

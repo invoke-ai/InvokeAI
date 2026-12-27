@@ -1,6 +1,8 @@
 """Integration tests for authentication router endpoints."""
 
+import json
 import os
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 from unittest.mock import MagicMock
@@ -15,6 +17,7 @@ from invokeai.app.api_app import app
 from invokeai.app.services.auth.token_service import set_jwt_secret
 from invokeai.app.services.fonts.fonts_common import FontScope
 from invokeai.app.services.invoker import Invoker
+from invokeai.app.services.shared.database.database import Database
 from invokeai.app.services.shared.database.errors import UniqueViolation
 from invokeai.app.services.shared.database.queries.fonts import UploadedFont
 from invokeai.app.services.shared.database.queries.users import UserQueries
@@ -25,7 +28,7 @@ from invokeai.app.services.style_preset_records.style_preset_records_common impo
     StylePresetWithoutId,
 )
 from invokeai.app.services.style_preset_records.style_preset_records_default import StylePresetRecordsStorage
-from invokeai.app.services.users.users_common import SYSTEM_USER_ID, UserCreateRequest
+from invokeai.app.services.users.users_common import SYSTEM_USER_ID, SYSTEM_USER_PROTECTED_DETAIL, UserCreateRequest
 from invokeai.app.services.wildcard_records.wildcard_records_common import WildcardWithoutId
 
 
@@ -67,7 +70,7 @@ def setup_test_user(mock_invoker: Invoker, email: str = "test@example.com", pass
     user_service = mock_invoker.services.users
     user_data = UserCreateRequest(
         email=email,
-        display_name="Test User",
+        username="Test User",
         password=password,
         is_admin=False,
     )
@@ -80,7 +83,7 @@ def setup_test_admin(mock_invoker: Invoker, email: str = "admin@example.com", pa
     user_service = mock_invoker.services.users
     user_data = UserCreateRequest(
         email=email,
-        display_name="Admin User",
+        username="Admin User",
         password=password,
         is_admin=True,
     )
@@ -155,7 +158,7 @@ def test_login_invalid_password(monkeypatch: Any, mock_invoker: Invoker, client:
     )
 
     assert response.status_code == 401
-    assert "Incorrect email or password" in response.json()["detail"]
+    assert "Incorrect username, email or password" in response.json()["detail"]
 
 
 def test_login_nonexistent_user(monkeypatch: Any, mock_invoker: Invoker, client: TestClient) -> None:
@@ -172,7 +175,7 @@ def test_login_nonexistent_user(monkeypatch: Any, mock_invoker: Invoker, client:
     )
 
     assert response.status_code == 401
-    assert "Incorrect email or password" in response.json()["detail"]
+    assert "Incorrect username, email or password" in response.json()["detail"]
 
 
 def test_login_inactive_user(monkeypatch: Any, mock_invoker: Invoker, client: TestClient) -> None:
@@ -256,7 +259,7 @@ def test_get_current_user_info(monkeypatch: Any, mock_invoker: Invoker, client: 
     assert response.status_code == 200
     json_response = response.json()
     assert json_response["email"] == "test5@example.com"
-    assert json_response["display_name"] == "Test User"
+    assert json_response["username"] == "Test User"
     assert json_response["is_admin"] is False
 
 
@@ -284,7 +287,7 @@ def test_setup_admin_first_time(monkeypatch: Any, mock_invoker: Invoker, client:
         "/api/v1/auth/setup",
         json={
             "email": "admin@example.com",
-            "display_name": "Admin User",
+            "username": "Admin User",
             "password": "AdminPass123",
         },
     )
@@ -341,7 +344,7 @@ def test_setup_admin_already_exists(monkeypatch: Any, mock_invoker: Invoker, cli
         "/api/v1/auth/setup",
         json={
             "email": "admin2@example.com",
-            "display_name": "Second Admin",
+            "username": "Second Admin",
             "password": "AdminPass123",
         },
     )
@@ -359,7 +362,7 @@ def test_setup_admin_weak_password(monkeypatch: Any, mock_invoker: Invoker, clie
         "/api/v1/auth/setup",
         json={
             "email": "admin3@example.com",
-            "display_name": "Admin User",
+            "username": "Admin User",
             "password": "weak",
         },
     )
@@ -377,7 +380,7 @@ def test_setup_admin_weak_password_non_strict(monkeypatch: Any, mock_invoker: In
         "/api/v1/auth/setup",
         json={
             "email": "admin3b@example.com",
-            "display_name": "Admin User",
+            "username": "Admin User",
             "password": "weak",
         },
     )
@@ -752,3 +755,297 @@ class TestSingleUserWorkTransfer:
             assert request(headers).status_code == 403
             assert request({}).status_code == 401
         assert len(mock_invoker.services.project_records.list(SYSTEM_USER_ID)) == 1
+
+
+# --- Username or email ----------------------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def auth_api(monkeypatch: Any, mock_invoker: Invoker) -> Invoker:
+    monkeypatch.setattr("invokeai.app.api.routers.auth.ApiDependencies", MockApiDependencies(mock_invoker))
+    monkeypatch.setattr("invokeai.app.api.auth_dependencies.ApiDependencies", MockApiDependencies(mock_invoker))
+    return mock_invoker
+
+
+def _sign_in(client: TestClient, **identity: str) -> Any:
+    return client.post("/api/v1/auth/login", json={**identity, "password": "TestPass123", "remember_me": False})
+
+
+def _admin_headers(client: TestClient, invoker: Invoker) -> dict[str, str]:
+    setup_test_admin(invoker, "admin@example.com", "AdminPass123")
+    response = client.post(
+        "/api/v1/auth/login", json={"identifier": "admin@example.com", "password": "AdminPass123", "remember_me": False}
+    )
+    return {"Authorization": f"Bearer {response.json()['token']}"}
+
+
+def test_login_by_username_ignoring_case_by_email_or_through_the_legacy_email_field(
+    auth_api: Invoker, client: TestClient
+) -> None:
+    auth_api.services.users.create(
+        UserCreateRequest(username="Pat Lee", email="pat@example.com", password="TestPass123")
+    )
+    auth_api.services.users.create(UserCreateRequest(username="Solo", password="TestPass123"))
+
+    for identity in (
+        {"identifier": "Pat Lee"},
+        {"identifier": "pat lee"},
+        {"identifier": "pat@example.com"},
+        {"email": "pat@example.com"},
+        # A client that predates usernames sends only `email`; it can reach a username through it too.
+        {"email": "PAT LEE"},
+    ):
+        response = _sign_in(client, **identity)
+        assert response.status_code == 200, identity
+        assert response.json()["user"]["username"] == "Pat Lee"
+    solo = _sign_in(client, identifier="solo")
+    assert solo.status_code == 200
+    assert solo.json()["user"]["email"] is None
+    # The token works, for an account with no email.
+    me = client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {solo.json()['token']}"})
+    assert me.status_code == 200 and me.json()["username"] == "Solo"
+
+
+def test_a_failed_login_says_the_same_whether_or_not_the_account_exists(auth_api: Invoker, client: TestClient) -> None:
+    auth_api.services.users.create(UserCreateRequest(username="Pat", email="pat@example.com", password="TestPass123"))
+
+    failures = [
+        client.post("/api/v1/auth/login", json={"identifier": identifier, "password": "Wrong123456"})
+        for identifier in ("Pat", "pat@example.com", "nobody", "nobody@example.com", "not an email@")
+    ]
+
+    assert {response.status_code for response in failures} == {401}
+    assert {response.text for response in failures} == {failures[0].text}
+    assert failures[0].json()["detail"] == "Incorrect username, email or password"
+
+
+@pytest.mark.parametrize("body", [{"password": "TestPass123"}, {"identifier": "  ", "password": "TestPass123"}])
+def test_a_login_names_a_non_blank_identifier(auth_api: Invoker, client: TestClient, body: dict[str, str]) -> None:
+    response = client.post("/api/v1/auth/login", json=body)
+
+    assert response.status_code == 422
+
+
+def test_the_openapi_schema_requires_the_identifier_of_a_login() -> None:
+    schema = app.openapi()["components"]["schemas"]["LoginRequest"]
+
+    assert "identifier" in schema["required"]
+    assert "email" not in schema["properties"]
+
+
+def test_setup_takes_a_username_alone(auth_api: Invoker, client: TestClient) -> None:
+    refused = client.post("/api/v1/auth/setup", json={"password": "AdminPass123"})
+    response = client.post("/api/v1/auth/setup", json={"username": "Root", "password": "AdminPass123"})
+
+    assert refused.status_code == 400
+    assert response.status_code == 200
+    assert response.json()["user"]["username"] == "Root"
+    assert response.json()["user"]["email"] is None
+
+
+def test_an_administrator_creates_accounts_with_a_username_an_email_or_both(
+    auth_api: Invoker, client: TestClient
+) -> None:
+    headers = _admin_headers(client, auth_api)
+
+    created = [
+        client.post("/api/v1/auth/users", json={**identity, "password": "TestPass123"}, headers=headers)
+        for identity in ({"username": "Solo"}, {"email": "mail@example.com"}, {"username": "Both", "email": "b@x.com"})
+    ]
+    refused = client.post("/api/v1/auth/users", json={"password": "TestPass123"}, headers=headers)
+    blank = client.post("/api/v1/auth/users", json={"username": " ", "password": "TestPass123"}, headers=headers)
+
+    assert [response.status_code for response in created] == [201, 201, 201]
+    assert created[0].json()["email"] is None
+    assert created[1].json()["username"] is None
+    assert (refused.status_code, blank.status_code) == (400, 400)
+    assert "username or an email" in refused.json()["detail"]
+
+
+def test_creating_an_account_with_a_taken_username_or_email_is_refused_like_a_taken_email_always_was(
+    auth_api: Invoker, client: TestClient
+) -> None:
+    headers = _admin_headers(client, auth_api)
+    client.post(
+        "/api/v1/auth/users", json={"username": "Pat", "email": "pat@x.com", "password": "TestPass123"}, headers=headers
+    )
+
+    same_name = client.post("/api/v1/auth/users", json={"username": "PAT", "password": "TestPass123"}, headers=headers)
+    same_email = client.post(
+        "/api/v1/auth/users", json={"email": "pat@x.com", "password": "TestPass123"}, headers=headers
+    )
+
+    assert (same_name.status_code, same_email.status_code) == (400, 400)
+    assert "already exists" in same_name.json()["detail"] and "already exists" in same_email.json()["detail"]
+
+
+@pytest.mark.parametrize(
+    ("username", "message"),
+    [("a@b", "cannot contain @"), ("x" * 65, "at most 64"), ("bad\nname", "control"), ("Admin\u200b", "invisible")],
+)
+def test_a_username_that_is_not_one_is_refused_with_its_reason(
+    auth_api: Invoker, client: TestClient, username: str, message: str
+) -> None:
+    headers = _admin_headers(client, auth_api)
+
+    created = client.post("/api/v1/auth/users", json={"username": username, "password": "TestPass123"}, headers=headers)
+    setup = client.post("/api/v1/auth/setup", json={"username": username, "password": "TestPass123"})
+    patched = client.patch("/api/v1/auth/me", json={"username": username}, headers=headers)
+
+    assert (created.status_code, setup.status_code, patched.status_code) == (422, 422, 422)
+    for refused in (created, setup, patched):
+        reason = refused.json()["detail"][0]["msg"]
+        assert message in reason and not reason.startswith("Value error")
+    assert [user["email"] for user in client.get("/api/v1/auth/users", headers=headers).json()] == ["admin@example.com"]
+
+
+def test_a_malformed_email_is_a_422_with_its_reason(auth_api: Invoker, client: TestClient) -> None:
+    headers = _admin_headers(client, auth_api)
+
+    created = client.post(
+        "/api/v1/auth/users", json={"email": "no-at-sign", "password": "TestPass123"}, headers=headers
+    )
+
+    assert created.status_code == 422
+    assert not created.json()["detail"][0]["msg"].startswith("Value error")
+
+
+@pytest.mark.parametrize("lone", ["\ud800", "ab\udfffc"])
+def test_no_auth_endpoint_fails_with_a_server_error_on_a_lone_surrogate(
+    auth_api: Invoker, client: TestClient, lone: str
+) -> None:
+    headers = _admin_headers(client, auth_api)
+    auth_api.services.users.create(UserCreateRequest(username="Pat", password="TestPass123"))
+    pat = {"Authorization": f"Bearer {_sign_in(client, identifier='Pat').json()['token']}"}
+    requests = [
+        ("post", "/api/v1/auth/login", {"identifier": lone, "password": "TestPass123"}, None),
+        ("post", "/api/v1/auth/login", {"identifier": "Pat", "password": lone}, None),
+        # A key: a missing field echoes the whole body in the error.
+        ("post", "/api/v1/auth/login", {lone: 1, "password": "TestPass123"}, None),
+        ("post", "/api/v1/auth/setup", {"username": lone, "password": "TestPass123"}, None),
+        ("post", "/api/v1/auth/setup", {"username": "Root", "password": lone}, None),
+        ("post", "/api/v1/auth/users", {"username": lone, "password": "TestPass123"}, headers),
+        ("post", "/api/v1/auth/users", {"email": lone, "password": "TestPass123"}, headers),
+        ("post", "/api/v1/auth/users", {"username": "New", "password": lone}, headers),
+        ("patch", "/api/v1/auth/me", {"username": lone}, pat),
+        ("patch", "/api/v1/auth/me", {"email": lone}, pat),
+        ("patch", "/api/v1/auth/me", {"current_password": lone, "new_password": "NewPass12345"}, pat),
+        ("patch", "/api/v1/auth/me", {"current_password": "TestPass123", "new_password": lone}, pat),
+    ]
+
+    for method, url, body, request_headers in requests:
+        # The body is built by hand: a client library would refuse to encode it.
+        response = client.request(
+            method,
+            url,
+            content=json.dumps(body, ensure_ascii=True),
+            headers={"Content-Type": "application/json", **(request_headers or {})},
+        )
+        assert response.status_code == 422, (url, body)
+
+
+@pytest.mark.parametrize(
+    ("method", "url", "body"),
+    [
+        ("post", "/api/v1/auth/setup", {"username": "Root", "password": "TestPass123", "display_name": "Root"}),
+        ("post", "/api/v1/auth/users", {"username": "New", "password": "TestPass123", "display_name": "New"}),
+        ("patch", "/api/v1/auth/me", {"display_name": "New"}),
+        ("patch", "/api/v1/auth/users/ADMIN", {"display_name": "New"}),
+    ],
+)
+def test_a_body_that_still_sends_display_name_is_refused_naming_the_field(
+    auth_api: Invoker, client: TestClient, method: str, url: str, body: dict[str, str]
+) -> None:
+    headers = _admin_headers(client, auth_api)
+    admin = auth_api.services.users.get_by_email("admin@example.com")
+    assert admin is not None
+
+    response = client.request(method, url.replace("ADMIN", admin.user_id), json=body, headers=headers)
+
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["loc"][-1] == "display_name"
+
+
+def test_the_system_account_keeps_its_username_and_email_through_the_admin_api(
+    auth_api: Invoker, client: TestClient
+) -> None:
+    headers = _admin_headers(client, auth_api)
+
+    for body in ({"username": "Renamed"}, {"username": None}, {"email": "x@example.com"}, {"email": None}):
+        response = client.patch(f"/api/v1/auth/users/{SYSTEM_USER_ID}", json=body, headers=headers)
+        assert response.status_code == 400, body
+        assert response.json()["detail"] == SYSTEM_USER_PROTECTED_DETAIL
+    system = auth_api.services.users.get(SYSTEM_USER_ID)
+    assert system is not None and system.username == "System"
+
+
+def test_an_administrator_changes_and_clears_identifiers_but_not_the_last_one(
+    auth_api: Invoker, client: TestClient
+) -> None:
+    headers = _admin_headers(client, auth_api)
+    user = auth_api.services.users.create(
+        UserCreateRequest(username="Pat", email="pat@example.com", password="TestPass123")
+    )
+    other = auth_api.services.users.create(UserCreateRequest(username="Taken", password="TestPass123"))
+    url = f"/api/v1/auth/users/{user.user_id}"
+
+    # A field left out stays.
+    assert client.patch(url, json={"is_active": True}, headers=headers).json()["username"] == "Pat"
+    cleared = client.patch(url, json={"email": None}, headers=headers)
+    assert cleared.status_code == 200
+    assert (cleared.json()["username"], cleared.json()["email"]) == ("Pat", None)
+    assert client.patch(url, json={"username": None}, headers=headers).status_code == 400
+    assert client.patch(url, json={"username": "TAKEN"}, headers=headers).status_code == 400
+    renamed = client.patch(url, json={"username": "Patricia", "email": "new@example.com"}, headers=headers)
+    assert (renamed.json()["username"], renamed.json()["email"]) == ("Patricia", "new@example.com")
+    assert client.patch(url, json={"email": None, "username": None}, headers=headers).status_code == 400
+    assert (
+        client.patch(
+            f"/api/v1/auth/users/{other.user_id}", json={"email": "new@example.com"}, headers=headers
+        ).status_code
+        == 400
+    )
+    assert _sign_in(client, identifier="patricia").status_code == 200
+
+
+def test_a_user_changes_their_own_username_and_email_with_the_password_and_keeps_one_of_them(
+    auth_api: Invoker, client: TestClient, mock_sqlite_database: Database
+) -> None:
+    auth_api.services.users.create(UserCreateRequest(username="Pat", password="TestPass123"))
+    auth_api.services.users.create(UserCreateRequest(username="Taken", password="TestPass123"))
+    token = _sign_in(client, identifier="Pat").json()["token"]
+    headers = {"Authorization": f"Bearer {token}"}
+    right = {"current_password": "TestPass123"}
+    # A login recorded since this moment would be a password check done as a sign-in.
+    long_ago = datetime(2020, 1, 2, 3, 4, 5, tzinfo=timezone.utc)
+    pat_id = client.get("/api/v1/auth/me", headers=headers).json()["user_id"]
+    mock_sqlite_database.queries.users.record_login(pat_id, long_ago)
+
+    def patch(body: dict[str, Any]) -> Any:
+        return client.patch("/api/v1/auth/me", json=body, headers=headers)
+
+    # Without the password, or with a wrong one, nothing changes.
+    assert patch({"username": "Patricia"}).status_code == 400
+    assert "Current password is required" in patch({"username": "Patricia"}).json()["detail"]
+    wrong = patch({"username": "Patricia", "current_password": "WrongPass123"})
+    assert (wrong.status_code, wrong.json()["detail"]) == (400, "Current password is incorrect")
+    assert patch({"username": "taken", **right}).status_code == 400
+    assert patch({"username": None, **right}).status_code == 400
+    changed = patch({"username": "Patricia", "email": "pat@example.com", **right})
+    assert (changed.json()["username"], changed.json()["email"]) == ("Patricia", "pat@example.com")
+    # Sending the stored value again is no change, so it needs no password; so is a different case of nothing at all.
+    assert patch({"username": "Patricia", "email": "pat@example.com"}).status_code == 200
+    assert patch({}).status_code == 200
+    # Clearing the email is a change.
+    assert patch({"email": None}).status_code == 400
+    assert patch({"email": None, **right}).json()["email"] is None
+    # Checking the password recorded no login.
+    me = client.get("/api/v1/auth/me", headers=headers).json()
+    assert datetime.fromisoformat(me["last_login_at"]) == long_ago
+    # Changing the password still needs it, and signs in again with whichever identifier the account has.
+    assert patch({"new_password": "NewPass12345"}).status_code == 400
+    assert patch({"new_password": "NewPass12345", **right}).status_code == 200
+    assert (
+        client.post("/api/v1/auth/login", json={"identifier": "patricia", "password": "NewPass12345"}).status_code
+        == 200
+    )

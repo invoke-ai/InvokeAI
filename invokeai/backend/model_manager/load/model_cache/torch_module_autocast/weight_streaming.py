@@ -604,6 +604,23 @@ class PinnedStorageRegistry:
             finally:
                 self._registration_lock.release()
 
+    @contextmanager
+    def allow_trim(self, start: int, end: int) -> Iterator[bool]:
+        """Exclude registration during a Windows working-set query and trim, without waiting on the driver."""
+        if not self._registration_lock.acquire(blocking=False):
+            yield False
+            return
+        try:
+            # A distinct storage may cover just part of this range. Failed and deferred releases still pin it.
+            yield not any(
+                ptr < end and start < ptr + size
+                for keys in (self._entries, self._pending, (entry.key for entry in self._stranded))
+                for ptr, size in keys
+            )
+        finally:
+            self._registration_lock.release()
+            self.drain_deferred()
+
     def is_registered(self, storage: torch.UntypedStorage) -> bool:
         return _storage_key(storage) in self._entries
 

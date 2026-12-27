@@ -26,9 +26,9 @@ import {
   sidebarTopicsOptions,
   socialConfig,
 } from './src/config';
-import * as appThemes from '../invokeai/frontend/webv2/src/platform/ui/theme/themes.ts';
+import * as appThemes from '../invokeai/frontend/web/src/platform/ui/theme/themes.ts';
 
-const appThemesPath = new URL('../invokeai/frontend/webv2/src/platform/ui/theme/themes.ts', import.meta.url);
+const appThemesPath = new URL('../invokeai/frontend/web/src/platform/ui/theme/themes.ts', import.meta.url);
 
 // Deployment target: 'custom' (default, custom domain at invoke.ai) or 'ghpages'
 // (GitHub Pages project URL at invoke-ai.github.io/InvokeAI). Drive site/base from this

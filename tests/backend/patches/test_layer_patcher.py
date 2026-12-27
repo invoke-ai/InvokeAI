@@ -6,7 +6,7 @@ from typing import Callable, Iterable
 import pytest
 import torch
 
-from invokeai.backend.model_manager.load.model_cache import model_cache as model_cache_module
+from invokeai.backend.model_manager.load.model_cache import memory_manager
 from invokeai.backend.model_manager.load.model_cache.cached_model.cached_model_with_partial_load import (
     CachedModelWithPartialLoad,
 )
@@ -14,7 +14,6 @@ from invokeai.backend.model_manager.load.model_cache.model_cache import MODEL_LO
 from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.torch_module_autocast import (
     apply_custom_layers_to_model,
 )
-from invokeai.backend.patches import layer_patcher as layer_patcher_module
 from invokeai.backend.patches.layer_patcher import LayerPatcher
 from invokeai.backend.patches.layers.base_layer_patch import BaseLayerPatch, patch_tensors
 from invokeai.backend.patches.layers.dora_layer import FactorizedDoRALayer
@@ -429,6 +428,57 @@ def test_all_patching_methods_produce_same_output(num_loras: int):
     assert torch.allclose(output_force_direct, output_smart, atol=1e-5)
 
 
+@torch.no_grad()
+@pytest.mark.parametrize("force_sidecar", [False, True], ids=["direct", "sidecar"])
+def test_full_range_merged_patch_sums_weight_and_bias_once_at_the_patch_weight(force_sidecar: bool):
+    """Sub-layers without a range each cover the whole module: their weight and bias residuals are summed, and the
+    patch weight is applied once, not once per sub-layer."""
+    in_features, out_features, rank = 4, 8, 2
+    dtype = torch.float32
+    model = DummyModuleWithOneLayer(in_features, out_features, device="cpu", dtype=dtype)
+    apply_custom_layers_to_model(model)
+    orig_weight = model.linear_layer_1.weight.detach().clone()
+    orig_bias = model.linear_layer_1.bias.detach().clone()
+
+    generator = torch.Generator().manual_seed(0)
+    sub_layers = [
+        LoRALayer(
+            up=torch.randn(out_features, rank, generator=generator),
+            mid=None,
+            down=torch.randn(rank, in_features, generator=generator),
+            alpha=alpha,
+            bias=torch.randn(out_features, generator=generator),
+        )
+        for alpha in (1.0, 2.0)
+    ]
+    patch_weight = 0.5
+    merged = MergedLayerPatch(sub_layers, [None, None])
+
+    # Each sub-layer's scale is alpha / rank, for its weight residual and for its bias.
+    scales = [layer._alpha / rank for layer in sub_layers]
+    expected_weight = orig_weight + patch_weight * sum(
+        scale * layer.up @ layer.down for scale, layer in zip(scales, sub_layers, strict=True)
+    )
+    expected_bias = orig_bias + patch_weight * sum(
+        scale * layer.bias for scale, layer in zip(scales, sub_layers, strict=True)
+    )
+    input = torch.randn(3, in_features, generator=generator)
+
+    with LayerPatcher.apply_smart_model_patches(
+        model=model,
+        patches=[(ModelPatchRaw({"linear_layer_1": merged}), patch_weight)],
+        prefix="",
+        dtype=dtype,
+        force_sidecar_patching=force_sidecar,
+        force_direct_patching=not force_sidecar,
+    ):
+        output = model(input)
+
+    torch.testing.assert_close(
+        output, torch.nn.functional.linear(input, expected_weight, expected_bias), rtol=1e-4, atol=1e-4
+    )
+
+
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA device")
 @torch.no_grad()
 def test_apply_smart_model_patches_change_device():
@@ -731,7 +781,7 @@ def test_sidecar_transfer_holds_integrated_admission_after_the_model_read_lock(m
         with cuda_device_allocation_lock(torch.device("cuda:0")):
             admission_acquired.set()
 
-    monkeypatch.setattr(model_cache_module, "device_is_integrated_cuda", lambda _device: True)
+    monkeypatch.setattr(memory_manager, "device_is_integrated_cuda", lambda _device: True)
     patcher = threading.Thread(target=apply_patch)
     allocator = threading.Thread(target=allocate)
     try:
@@ -884,8 +934,7 @@ def test_sidecar_restoration_holds_model_and_device_allocation_locks(monkeypatch
 
     # The restore gate reads layer_patcher's own import and the allocation lock reads the cache
     # module's: pin both to the integrated configuration this test exercises.
-    monkeypatch.setattr(model_cache_module, "device_is_integrated_cuda", lambda _device: True)
-    monkeypatch.setattr(layer_patcher_module, "device_is_integrated_cuda", lambda _device: True)
+    monkeypatch.setattr(memory_manager, "device_is_integrated_cuda", lambda _device: True)
     patcher = threading.Thread(target=apply_patch)
     mover = threading.Thread(target=move_cached_model)
     allocator = threading.Thread(target=allocate)
@@ -921,7 +970,7 @@ def test_sidecar_restoration_error_releases_locks_and_cache_pin(monkeypatch):
     patch = ModelPatchRaw(
         {"linear_layer_1": LoRALayer(up=torch.ones(4, 2), mid=None, down=torch.ones(2, 4), alpha=None, bias=None)}
     )
-    monkeypatch.setattr(model_cache_module, "device_is_integrated_cuda", lambda _device: True)
+    monkeypatch.setattr(memory_manager, "device_is_integrated_cuda", lambda _device: True)
 
     real_restore = LayerPatcher.restore_tensors
 
@@ -992,8 +1041,7 @@ def test_restoration_waits_on_model_construction_only_on_integrated_cuda(monkeyp
             write_held.set()
             assert release_write.wait(timeout=5), "construction was not released"
 
-    monkeypatch.setattr(layer_patcher_module, "device_is_integrated_cuda", lambda _device: integrated_cuda)
-    monkeypatch.setattr(model_cache_module, "device_is_integrated_cuda", lambda _device: integrated_cuda)
+    monkeypatch.setattr(memory_manager, "device_is_integrated_cuda", lambda _device: integrated_cuda)
     patcher = threading.Thread(target=apply_patch)
     constructor = threading.Thread(target=construct_model)
     try:

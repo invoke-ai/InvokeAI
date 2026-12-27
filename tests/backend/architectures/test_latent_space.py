@@ -69,6 +69,8 @@ DECLARED_LATENT_SPACES: dict[BaseModelType, tuple[LatentSpace, ...]] = {
     BaseModelType.Krea2: (WAN21_16,),
     BaseModelType.LTX2: (LTX2_128,),
     BaseModelType.MiniMaxH3: (MINIMAX_H3_24,),
+    # The image VAE's statistics equal the video VAE's and its encoder is the same network.
+    BaseModelType.MiniMaxH3Image: (MINIMAX_H3_24,),
     # No old branch to corroborate: MOSS-Image arrived after the dispatch was gone. Its VAE's encoder and
     # BatchNorm are FLUX.2's, and it denoises in FLUX.2's normalized latent.
     BaseModelType.MossImage: (FLUX2_32,),

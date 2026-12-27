@@ -1,7 +1,7 @@
 ---
 title: Guía multiusuario
 description: Inicia sesión en un servidor InvokeAI compartido, comparte tableros y workflows y trabaja junto a otros usuarios.
-lastUpdated: 2026-11-20
+lastUpdated: 2026-12-14
 sidebar:
   order: 3
 ---
@@ -14,7 +14,7 @@ En el modo multiusuario, varias personas comparten un mismo servidor InvokeAI. C
 
 ## Iniciar sesión
 
-Tu administrador te da una dirección de correo electrónico y una contraseña. Abre la dirección del servidor en tu navegador e introdúcelas en **Welcome to Invoke**. Selecciona **Keep me signed in for a week** en un equipo que solo uses tú.
+Tu administrador te da un nombre de usuario o una dirección de correo electrónico, y una contraseña. Abre la dirección del servidor en tu navegador e introduce el nombre de usuario o el correo en **Username or email**, junto con la contraseña, en **Welcome to Invoke**. Selecciona **Keep me signed in for a week** en un equipo que solo uses tú.
 
 Tu sesión permanece iniciada durante 24 horas después de tu último cambio, o una semana con **Keep me signed in for a week**. Cada cambio que haces la renueva, y cinco minutos antes de que termine una sesión inactiva, Invoke muestra **Your session ends soon** con la hora. Volver a iniciar sesión con la misma cuenta te devuelve a la página en la que estabas, con tus proyectos abiertos; iniciar sesión como otra persona empieza en Home. Puedes iniciar sesión desde varios navegadores y dispositivos a la vez.
 
@@ -22,7 +22,7 @@ Tu sesión permanece iniciada durante 24 horas después de tu último cambio, o 
 
 Abre el menú de la cuenta: tu nombre en la parte inferior de la barra lateral del Launchpad (solo tus iniciales cuando la barra lateral es estrecha). Desde dentro de un proyecto, ve primero al Launchpad: abre el menú de la aplicación (el logotipo de Invoke arriba a la izquierda) y elige **Launchpad**. El menú tiene:
 
-- **Account settings**: cambia tu nombre visible, que otros usuarios ven en lugar de tu correo electrónico, y tu contraseña. Cambiar la contraseña requiere la actual y cierra la sesión en tus otros navegadores y dispositivos. Tu correo electrónico no se puede cambiar.
+- **Account settings**: cambia tu nombre de usuario, que ven los demás usuarios, tu correo electrónico (opcional) y tu contraseña. Una cuenta conserva un nombre de usuario o un correo electrónico. Cambiar la contraseña requiere la actual y cierra la sesión en tus otros navegadores y dispositivos. Cambiar tu nombre de usuario o tu correo electrónico te pide tu contraseña actual.
 - **Manage users**: solo se muestra a los administradores, que también ven una insignia **Admin** bajo su nombre.
 - **Sign out**.
 
@@ -100,13 +100,13 @@ Ves tus propios trabajos completos y puedes cancelarlos. De los trabajos de otro
 
 ### Cambiar entre el modo de un solo usuario y el modo multiusuario
 
-El primer administrador recibe el trabajo hecho en el modo de un solo usuario; antes de volver a ese modo, un administrador lo devuelve con `invoke-usermod --email <their email> --return-to-single-user`. Aparte de eso, cambiar de modo no cambia a quién pertenece cada cosa, pero sí quién puede verla. La guía del administrador explica [qué ocurre con los datos existentes](/configuration/multi-user-mode/admin-guide/#what-happens-to-existing-data).
+El primer administrador recibe el trabajo hecho en el modo de un solo usuario; antes de volver a ese modo, un administrador lo devuelve con `invoke-usermod --user <their username or email> --return-to-single-user`. Aparte de eso, cambiar de modo no cambia a quién pertenece cada cosa, pero sí quién puede verla. La guía del administrador explica [qué ocurre con los datos existentes](/configuration/multi-user-mode/admin-guide/#what-happens-to-existing-data).
 
 ## Solución de problemas
 
 | Síntoma | Solución |
 | --- | --- |
-| "Incorrect email or password" | Comprueba la dirección de correo electrónico y el Bloq Mayús. Si olvidaste tu contraseña, pide a un administrador que la restablezca; la pantalla de inicio de sesión lo indica bajo el formulario. |
+| "Incorrect username, email or password" | Comprueba el nombre de usuario o la dirección de correo electrónico y el Bloq Mayús. Si olvidaste tu contraseña, pide a un administrador que la restablezca; la pantalla de inicio de sesión lo indica bajo el formulario. |
 | "User account is disabled" | Un administrador desactivó tu cuenta. Pide a uno que la reactive. |
 | "Your session expired. Sign in again to pick up where you left off." | Estuviste inactivo durante 24 horas (una semana con **Keep me signed in for a week**), se cambió tu contraseña, o tu cuenta se desactivó o se eliminó. Vuelve a iniciar sesión; una cuenta desactivada muestra "User account is disabled". |
 | No aparecen **Models**, **Nodes** ni **Users** en el Launchpad | Son para administradores. Aun así, puedes generar con todos los modelos instalados; pide a un administrador que instale o cambie uno. Un enlace a una de estas páginas abre **Projects**, con un aviso de que necesita un permiso que no tienes. Mientras no haya modelos instalados, **Home** te indica que se lo pidas a un administrador, y los mosaicos **Start something** señalan que para generar se necesita un modelo. |
