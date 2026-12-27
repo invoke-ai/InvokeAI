@@ -13,7 +13,7 @@ from invokeai.app.invocations.model import ModelIdentifierField, VAEField
 from invokeai.app.invocations.primitives import ImageOutput
 from invokeai.app.services.session_processor.session_processor_common import CanceledException
 from invokeai.app.services.shared.invocation_context import InvocationContext
-from invokeai.backend.flux.util import is_flux_family_vae
+from invokeai.backend.flux.util import is_flux_family_vae, is_rgb_vae_config
 from invokeai.backend.kandinsky_image_sr.sampling import (
     DEFAULT_CREATIVITY,
     LATENT_CHANNELS,
@@ -149,6 +149,14 @@ class KandinskyImageSRUpscaleInvocation(BaseInvocation, WithMetadata, WithBoard)
             raise ValueError(
                 f"{identifier.name} is not a FLUX.1 VAE: its latents are scaled and shifted differently. Kandinsky "
                 "ImageSR works in the FLUX.1 latent space; connect the FLUX.1 VAE (FLUX.1-schnell_ae)."
+            )
+        # A single decoded channel would be broadcast over red, green and blue.
+        config = vae_info.model.config
+        if not is_rgb_vae_config(config):
+            raise ValueError(
+                f"{identifier.name} has in_channels {config.get('in_channels')!r} and out_channels "
+                f"{config.get('out_channels')!r}, not 3 and 3. Kandinsky ImageSR works on RGB images; connect the "
+                "FLUX.1 VAE (FLUX.1-schnell_ae)."
             )
         return vae_info
 
