@@ -1,11 +1,12 @@
-import splashImageUrl from '@assets/SplashImage.webp';
+import splashImageUrl from '@assets/SplashImage.avif';
 import { Badge, Box, Flex, Heading, Spinner, Stack, Text, VStack } from '@chakra-ui/react';
 import { APP_VERSION } from '@platform/runtime/appMetadata';
 import { InvokeMark } from '@platform/ui/InvokeMark';
 import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
-const splashImageStyle = { backgroundPosition: 'center', backgroundSize: 'cover' } as const;
+// The artwork is portrait: cropping mostly from the bottom keeps the figure's head in frame.
+const splashImageStyle = { backgroundPosition: 'center 8%', backgroundSize: 'cover' } as const;
 // Side by side where the card fits (it needs about 680px), stacked below that with the artwork as a banner.
 const CARD_DIRECTION = { base: 'column', md: 'row' } as const;
 const ART_PADDING = { base: '6', md: '14' } as const;
@@ -62,7 +63,7 @@ export const WorkbenchSplashScreen = ({
               </Badge>
             </VStack>
             <Text fontSize="xl">{t('splash.tagline')}</Text>
-            <Text fontSize="md">{t('splash.artworkBy', { artist: 'Jonathan Pollack' })}</Text>
+            <Text fontSize="md">{t('splash.artworkBy', { artist: 'truekry' })}</Text>
             <Flex alignItems="center" gap="2" mt="auto">
               <Spinner />
               {/* Only the changing status is announced, not the tagline, credit or copyright. */}

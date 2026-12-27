@@ -104,7 +104,7 @@ const ROUTE_SHARED_MODULES = [
   '/platform/ui/useScrollAreaPhantomHeal.ts',
   '/platform/ui/theme/applyTheme.ts',
   '/workbench/components/WorkbenchSplashScreen.tsx',
-  '/assets/SplashImage.webp',
+  '/assets/SplashImage.avif',
   '/workbench/hotkeys/catalog.ts',
   '/workbench/hotkeys/modalLayer.ts',
   '/workbench/launchpad/formatRelativeTime.ts',

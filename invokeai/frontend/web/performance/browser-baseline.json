@@ -32,9 +32,9 @@
         "largestAssetRawBytes": 681856,
         "otherRawBytes": 341985,
         "requestCount": 25,
-        "scriptRawBytes": 1929082,
+        "scriptRawBytes": 1929076,
         "scriptRequestCount": 20,
-        "totalRawBytes": 2322481
+        "totalRawBytes": 2322475
       },
       "routeReadyMedianMs": 145.8999999910593,
       "scriptSourceOwnerSet": "launchpad-static",
@@ -70,9 +70,9 @@
         "largestAssetRawBytes": 681856,
         "otherRawBytes": 341985,
         "requestCount": 25,
-        "scriptRawBytes": 1929082,
+        "scriptRawBytes": 1929076,
         "scriptRequestCount": 20,
-        "totalRawBytes": 2322481
+        "totalRawBytes": 2322475
       },
       "routeReadyMedianMs": 154.79999999701977,
       "scriptSourceOwnerSet": "launchpad-static",
@@ -104,13 +104,13 @@
       "resourceBaseline": {
         "cssRawBytes": 3142,
         "fontRawBytes": 71400,
-        "imageRawBytes": 44398,
+        "imageRawBytes": 19188,
         "largestAssetRawBytes": 681856,
         "otherRawBytes": 341985,
         "requestCount": 79,
-        "scriptRawBytes": 4265608,
+        "scriptRawBytes": 4265602,
         "scriptRequestCount": 72,
-        "totalRawBytes": 4726533
+        "totalRawBytes": 4701317
       },
       "routeReadyMedianMs": 257.6000000089407,
       "scriptSourceOwnerSet": "editor-minimal-static",
@@ -142,13 +142,13 @@
       "resourceBaseline": {
         "cssRawBytes": 3142,
         "fontRawBytes": 71400,
-        "imageRawBytes": 44398,
+        "imageRawBytes": 19188,
         "largestAssetRawBytes": 681856,
         "otherRawBytes": 341985,
         "requestCount": 79,
-        "scriptRawBytes": 4265608,
+        "scriptRawBytes": 4265602,
         "scriptRequestCount": 72,
-        "totalRawBytes": 4726533
+        "totalRawBytes": 4701317
       },
       "routeReadyMedianMs": 246.80000001192093,
       "scriptSourceOwnerSet": "editor-minimal-static",
@@ -180,13 +180,13 @@
       "resourceBaseline": {
         "cssRawBytes": 3142,
         "fontRawBytes": 71400,
-        "imageRawBytes": 44398,
+        "imageRawBytes": 19188,
         "largestAssetRawBytes": 681856,
         "otherRawBytes": 341985,
         "requestCount": 86,
-        "scriptRawBytes": 5343438,
+        "scriptRawBytes": 5343432,
         "scriptRequestCount": 79,
-        "totalRawBytes": 5804363
+        "totalRawBytes": 5779147
       },
       "routeReadyMedianMs": 1771.6000000089407,
       "scriptSourceOwnerSet": "editor-canvas-static",
@@ -218,13 +218,13 @@
       "resourceBaseline": {
         "cssRawBytes": 3142,
         "fontRawBytes": 71400,
-        "imageRawBytes": 44398,
+        "imageRawBytes": 19188,
         "largestAssetRawBytes": 681856,
         "otherRawBytes": 341985,
         "requestCount": 86,
-        "scriptRawBytes": 5343438,
+        "scriptRawBytes": 5343432,
         "scriptRequestCount": 79,
-        "totalRawBytes": 5804363
+        "totalRawBytes": 5779147
       },
       "routeReadyMedianMs": 971.2999999970198,
       "scriptSourceOwnerSet": "editor-canvas-static",
@@ -256,13 +256,13 @@
       "resourceBaseline": {
         "cssRawBytes": 18555,
         "fontRawBytes": 71400,
-        "imageRawBytes": 44398,
+        "imageRawBytes": 19188,
         "largestAssetRawBytes": 681856,
         "otherRawBytes": 341985,
         "requestCount": 85,
-        "scriptRawBytes": 4820898,
+        "scriptRawBytes": 4820892,
         "scriptRequestCount": 77,
-        "totalRawBytes": 5297236
+        "totalRawBytes": 5272020
       },
       "routeReadyMedianMs": 971.5,
       "scriptSourceOwnerSet": "editor-workflow-static",
@@ -294,13 +294,13 @@
       "resourceBaseline": {
         "cssRawBytes": 18555,
         "fontRawBytes": 71400,
-        "imageRawBytes": 44398,
+        "imageRawBytes": 19188,
         "largestAssetRawBytes": 681856,
         "otherRawBytes": 341985,
         "requestCount": 85,
-        "scriptRawBytes": 4820898,
+        "scriptRawBytes": 4820892,
         "scriptRequestCount": 77,
-        "totalRawBytes": 5297236
+        "totalRawBytes": 5272020
       },
       "routeReadyMedianMs": 988.5999999940395,
       "scriptSourceOwnerSet": "editor-workflow-static",
@@ -332,13 +332,13 @@
       "resourceBaseline": {
         "cssRawBytes": 3142,
         "fontRawBytes": 71400,
-        "imageRawBytes": 44398,
+        "imageRawBytes": 19188,
         "largestAssetRawBytes": 681856,
         "otherRawBytes": 341985,
         "requestCount": 79,
-        "scriptRawBytes": 4265608,
+        "scriptRawBytes": 4265602,
         "scriptRequestCount": 72,
-        "totalRawBytes": 4726533
+        "totalRawBytes": 4701317
       },
       "routeReadyMedianMs": 1245,
       "scriptSourceOwnerSet": "editor-minimal-static",
@@ -370,13 +370,13 @@
       "resourceBaseline": {
         "cssRawBytes": 3142,
         "fontRawBytes": 71400,
-        "imageRawBytes": 44398,
+        "imageRawBytes": 19188,
         "largestAssetRawBytes": 681856,
         "otherRawBytes": 341985,
         "requestCount": 79,
-        "scriptRawBytes": 4265608,
+        "scriptRawBytes": 4265602,
         "scriptRequestCount": 72,
-        "totalRawBytes": 4726533
+        "totalRawBytes": 4701317
       },
       "routeReadyMedianMs": 1203.7000000029802,
       "scriptSourceOwnerSet": "editor-minimal-static",
@@ -510,7 +510,7 @@
       "source:src/app/main.tsx",
       "source:src/app/router.tsx",
       "source:src/app/startupRedirect.ts",
-      "source:src/assets/SplashImage.webp",
+      "source:src/assets/SplashImage.avif",
       "source:src/features/fonts/data/keys.ts",
       "source:src/features/fonts/launchpad.tsx",
       "source:src/features/fonts/react.tsx",
@@ -929,7 +929,7 @@
       "source:src/app/startupRedirect.ts",
       "source:src/app/widgetModelSync.ts",
       "source:src/app/workbenchPorts.tsx",
-      "source:src/assets/SplashImage.webp",
+      "source:src/assets/SplashImage.avif",
       "source:src/features/fonts/data/keys.ts",
       "source:src/features/fonts/launchpad.tsx",
       "source:src/features/fonts/react.tsx",
@@ -1959,7 +1959,7 @@
       "source:src/app/startupRedirect.ts",
       "source:src/app/widgetModelSync.ts",
       "source:src/app/workbenchPorts.tsx",
-      "source:src/assets/SplashImage.webp",
+      "source:src/assets/SplashImage.avif",
       "source:src/features/fonts/data/keys.ts",
       "source:src/features/fonts/launchpad.tsx",
       "source:src/features/fonts/react.tsx",
@@ -3330,7 +3330,7 @@
       "source:src/app/startupRedirect.ts",
       "source:src/app/widgetModelSync.ts",
       "source:src/app/workbenchPorts.tsx",
-      "source:src/assets/SplashImage.webp",
+      "source:src/assets/SplashImage.avif",
       "source:src/features/fonts/data/keys.ts",
       "source:src/features/fonts/launchpad.tsx",
       "source:src/features/fonts/react.tsx",
