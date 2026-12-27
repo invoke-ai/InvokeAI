@@ -51,24 +51,19 @@ It uses decoded weights if the driver version is older, missing or malformed.
 | Windows | ARM64 | `2.14.0+cu134` | 13.4 | 621.47 |
 | Windows | x86_64 | `2.14.1+cu130` | 13.0 | 621.47 |
 
-Direct Invoke hardware runs cover both Linux and Windows ARM64 Spark systems. Linux x86_64 SM 12.0 coverage
-comes from a community RTX 5080 run using a temporary qualification profile; Windows x86_64 RTX 5090 results
-are exploratory from an earlier patched build. Other GPUs matching the listed architecture, platform and minimum
-driver rules are inferred from the architecture and validated software stack. Newer drivers have not all been
-tested directly. SM 10.x and 11.x, other software tuples,
+Invoke tested Linux and Windows ARM64 Spark systems directly. On x86_64, the community tested two SM 12.0 cards.
+The [Linux RTX 5080 test](https://github.com/invoke-ai/InvokeAI/pull/10670#issuecomment-8112252935) used a temporary qualification profile.
+The [Windows 11 RTX 5090 test](https://github.com/invoke-ai/InvokeAI/pull/10670#issuecomment-8128235894) used unmodified builds.
+It passed 52 hardware and kernel tests at `531de1bb89`. At `c96783c30f`, Z-Image Turbo ran with native NVFP4
+and fused activation packing on driver 621.47.
+
+Support for other matching GPUs is inferred from [NVIDIA's GPU architecture table](https://developer.nvidia.com/cuda/gpus)
+and the tested software combinations. Newer drivers have not all been tested directly. SM 10.x and 11.x, other software tuples,
 unsupported layouts and layers that exceed the validation memory budget use decoded weights. Systems with more than one visible GPU use decoded weights. A checkpoint's `full_precision_matrix_mult` hint always keeps that layer on the decoded
 path, even with `fp8_compute_full_precision_hints: false`.
 
 Partial loading keeps the same native computation. InvokeAI transfers packed weights and scales from RAM as needed
 and uses the same activation scale and row groups as when the weights are already on the GPU.
-
-The exploratory Windows x86_64 RTX 5090 run on earlier patched build `42c93f7dcd` measured Z-Image Turbo at
-1024² in 3.88 s for BF16 and 4.18 s for native NVFP4. At 2048² it measured 22.08 s for BF16 and 15.56 s for
-native NVFP4 while BF16 components were evicted. A fixed-seed pose changed. These observations are not a controlled
-performance comparison or broad quality assessment. See the [Windows x64 report](https://github.com/invoke-ai/InvokeAI/pull/10670#issuecomment-8102507872)
-and its [follow-up](https://github.com/invoke-ai/InvokeAI/pull/10670#issuecomment-8102630652). The Linux RTX 5080
-qualification used a temporary profile ([report](https://github.com/invoke-ai/InvokeAI/pull/10670#issuecomment-8112252935)).
-Architecture names follow [NVIDIA's CUDA GPU table](https://developer.nvidia.com/cuda/gpus).
 
 ## First use and fallback
 
@@ -96,7 +91,20 @@ successful GPU test alone confirms native execution or a speedup. See
 
 ## Measured results
 
-These are LTX-2.5 Dev denoising times at a fixed seed and 30 steps. The BF16 values are earlier same-device controls. The converted NVFP4 native values are means of two warm runs. The 9-frame clip is 512x320 and the 33-frame clip is 768x512. Loading, conversion, encoding and decoding are excluded.
+**Z-Image Turbo on Windows 11 x64, RTX 5090.** The [community test](https://github.com/invoke-ai/InvokeAI/pull/10670#issuecomment-8128235894)
+used a saved NVFP4 copy, one prompt, a fixed seed and nine Euler steps. Each time is the median of three
+end-to-end requests after the first run.
+
+| Resolution | BF16 | Native NVFP4 |
+| --- | ---: | ---: |
+| 1024×1024 | 3.942 s | 4.407 s |
+| 2048×2048 | 23.469 s | 15.562 s |
+
+BF16 was faster at 1024×1024. At 2048×2048, BF16 evicted models from GPU memory and reloaded the text encoder
+on every request. Native NVFP4 avoided both costs. The same seed produced different images across modes.
+PSNR for native NVFP4 against BF16 was 18.59 dB at 1024×1024 and 15.90 dB at 2048×2048.
+
+**LTX-2.5 Dev on ARM64 Spark systems.** The table shows denoising times at a fixed seed and 30 steps. The BF16 values are earlier same-device controls. The converted NVFP4 native values are means of two warm runs. The 9-frame clip is 512x320 and the 33-frame clip is 768x512. Loading, conversion, encoding and decoding are excluded.
 
 | System | Frames | Earlier BF16 control | Converted from BF16 at load, native NVFP4 mean | NVFP4 peak allocated memory |
 | --- | ---: | ---: | ---: | ---: |

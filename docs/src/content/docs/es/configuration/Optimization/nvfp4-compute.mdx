@@ -51,12 +51,17 @@ InvokeAI intenta la multiplicación nativa solo con inferencia BF16 en el flujo 
 
 Las compilaciones de sistema operativo, CPU, PyTorch y CUDA deben coincidir con la tabla. InvokeAI comprueba en tiempo de ejecución que el controlador alcance la versión mínima indicada. Si falta, es incorrecta o es anterior, se usan pesos decodificados.
 
-Las pruebas directas de Invoke incluyen sistemas Spark Linux y Windows ARM64. La cobertura Linux x86_64 SM 12.0 procede de una prueba comunitaria con RTX 5080 y un perfil temporal. Los resultados de Windows x86_64 con RTX 5090 son exploratorios y corresponden a una versión parcheada anterior. La cobertura de otras GPU compatibles se infiere de la arquitectura y la pila de software validada. No se han probado directamente todos los controladores más recientes. SM 10.x y 11.x, otras combinaciones de software, disposiciones no compatibles o capas que superen el límite de memoria de validación usan pesos decodificados. También se usan pesos decodificados cuando hay más de una GPU visible. La marca `full_precision_matrix_mult` mantiene esa capa en la ruta decodificada, incluso con `fp8_compute_full_precision_hints: false`.
+Invoke probó directamente sistemas Spark con Linux y Windows ARM64. En x86_64, la comunidad probó dos tarjetas con SM 12.0.
+La [prueba de la RTX 5080 en Linux](https://github.com/invoke-ai/InvokeAI/pull/10670#issuecomment-8112252935) usó un perfil de calificación temporal.
+La [prueba de la RTX 5090 en Windows 11](https://github.com/invoke-ai/InvokeAI/pull/10670#issuecomment-8128235894) se hizo sin modificaciones locales.
+En `531de1bb89` se superaron 52 pruebas de hardware y kernels. En `c96783c30f`, con el controlador 621.47,
+Z-Image Turbo usó NVFP4 nativo y empaquetado fusionado de activaciones.
+
+La compatibilidad con otras GPU que cumplen los requisitos se infiere de la [tabla de arquitecturas de NVIDIA](https://developer.nvidia.com/cuda/gpus)
+y las combinaciones de software probadas. No se han probado directamente todos los controladores más recientes. SM 10.x y 11.x, otras combinaciones de software, disposiciones no compatibles o capas que superen el límite de memoria de validación usan pesos decodificados. También se usan pesos decodificados cuando hay más de una GPU visible. La marca `full_precision_matrix_mult` mantiene esa capa en la ruta decodificada, incluso con `fp8_compute_full_precision_hints: false`.
 
 La carga parcial mantiene el mismo cálculo nativo. InvokeAI transfiere los pesos empaquetados y las escalas desde la
 RAM según sea necesario y usa la misma escala de activación y los mismos grupos de filas que si los pesos ya estuvieran en la GPU.
-
-La prueba exploratoria en Windows x86_64 con RTX 5090 y la versión parcheada anterior `42c93f7dcd` midió Z-Image Turbo a 1024² en 3,88 s con BF16 y 4,18 s con NVFP4 nativo. A 2048² midió 22,08 s con BF16 y 15,56 s con NVFP4 nativo, mientras se expulsaban componentes BF16. La pose cambió con la misma semilla. No es una comparación de rendimiento controlada ni una evaluación amplia de calidad. Consulta el [informe de Windows x64](https://github.com/invoke-ai/InvokeAI/pull/10670#issuecomment-8102507872) y su [seguimiento](https://github.com/invoke-ai/InvokeAI/pull/10670#issuecomment-8102630652). La cualificación Linux RTX 5080 usó un perfil temporal ([informe](https://github.com/invoke-ai/InvokeAI/pull/10670#issuecomment-8112252935)).
 
 ## Primer uso y gestión de fallos
 
@@ -79,7 +84,21 @@ compilación opcional de Triton pueden demorar la primera generación con un tam
 
 ## Resultados medidos
 
-Estos son tiempos de denoising de LTX-2.5 Dev con semilla fija y 30 pasos. Los valores BF16 son controles anteriores en el mismo dispositivo. Los valores de NVFP4 nativo convertido son medias de dos ejecuciones en caliente. El clip de 9 fotogramas es 512x320 y el de 33 es 768x512. Se excluyen la carga, la conversión, la codificación y la decodificación.
+**Z-Image Turbo en Windows 11 x64 con una RTX 5090.** La [prueba de la comunidad](https://github.com/invoke-ai/InvokeAI/pull/10670#issuecomment-8128235894)
+usó una copia guardada en NVFP4, un único prompt, una semilla fija y nueve pasos de Euler.
+Los tiempos indican la mediana de la duración total de tres solicitudes después de la primera ejecución.
+
+| Resolución | BF16 | NVFP4 nativo |
+| --- | ---: | ---: |
+| 1024×1024 | 3,942 s | 4,407 s |
+| 2048×2048 | 23,469 s | 15,562 s |
+
+BF16 fue más rápido a 1024×1024. A 2048×2048, con BF16, Invoke retiró modelos de la memoria de la GPU
+y volvió a cargar el codificador de texto en cada solicitud. NVFP4 nativo evitó ambas operaciones.
+Con la misma semilla, los dos modos produjeron imágenes distintas. El PSNR de NVFP4 nativo frente a BF16 fue de
+18,59 dB a 1024×1024 y de 15,90 dB a 2048×2048.
+
+**LTX-2.5 Dev en sistemas Spark ARM64.** La tabla muestra los tiempos de denoising con semilla fija y 30 pasos. Los valores BF16 son controles anteriores en el mismo dispositivo. Los valores de NVFP4 nativo convertido son medias de dos ejecuciones en caliente. El clip de 9 fotogramas es 512x320 y el de 33 es 768x512. Se excluyen la carga, la conversión, la codificación y la decodificación.
 
 | Sistema | Fotogramas | Control BF16 anterior | Convertido desde BF16 al cargar, media de NVFP4 nativo | Memoria máxima asignada de NVFP4 |
 | --- | ---: | ---: | ---: | ---: |

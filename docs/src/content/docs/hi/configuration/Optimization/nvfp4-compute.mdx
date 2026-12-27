@@ -51,12 +51,17 @@ InvokeAI केवल default CUDA stream पर BF16 inference और एक vi
 
 OS, CPU, PyTorch और CUDA builds तालिका से मेल खाने चाहिए। InvokeAI runtime पर driver का न्यूनतम version जाँचता है। Driver version missing, malformed या इससे पुराना हो तो decoded weights इस्तेमाल होते हैं।
 
-Invoke के सीधे hardware tests में Linux और Windows ARM64 Spark systems शामिल हैं। Linux x86_64 SM 12.0 की पुष्टि community RTX 5080 test में temporary qualification profile से हुई। Windows x86_64 RTX 5090 के नतीजे पुराने patched build पर exploratory हैं। अन्य matching GPU की coverage architecture और validated software stack से अनुमानित है। नए drivers सभी सीधे hardware पर नहीं जाँचे गए हैं। SM 10.x और 11.x, दूसरी software combinations, unsupported layouts और validation memory सीमा से बड़ी layers decoded weights इस्तेमाल करती हैं। एक से अधिक visible GPU होने पर भी decoded weights इस्तेमाल होते हैं। Checkpoint का `full_precision_matrix_mult` संकेत उस layer को decoded path पर रखता है, `fp8_compute_full_precision_hints: false` होने पर भी।
+Invoke ने Linux और Windows ARM64 वाले Spark सिस्टम पर सीधे परीक्षण किए। x86_64 पर समुदाय ने SM 12.0 वाले दो कार्ड जाँचे।
+[Linux पर RTX 5080 के परीक्षण](https://github.com/invoke-ai/InvokeAI/pull/10670#issuecomment-8112252935) में अस्थायी qualification profile इस्तेमाल हुई।
+[Windows 11 पर RTX 5090 का परीक्षण](https://github.com/invoke-ai/InvokeAI/pull/10670#issuecomment-8128235894) बिना किसी स्थानीय बदलाव के हुआ।
+`531de1bb89` पर हार्डवेयर और कर्नेल के 52 परीक्षण पास हुए। `c96783c30f` पर ड्राइवर 621.47 के साथ
+Z-Image Turbo ने native NVFP4 और fused activation packing का इस्तेमाल किया।
+
+इन शर्तों को पूरा करने वाले दूसरे GPU के लिए समर्थन का अनुमान [NVIDIA की GPU आर्किटेक्चर तालिका](https://developer.nvidia.com/cuda/gpus)
+और जाँचे गए सॉफ़्टवेयर संयोजनों से लगाया गया है। सभी नए ड्राइवरों को सीधे नहीं जाँचा गया है। SM 10.x और 11.x, दूसरी software combinations, unsupported layouts और validation memory सीमा से बड़ी layers decoded weights इस्तेमाल करती हैं। एक से अधिक visible GPU होने पर भी decoded weights इस्तेमाल होते हैं। Checkpoint का `full_precision_matrix_mult` संकेत उस layer को decoded path पर रखता है, `fp8_compute_full_precision_hints: false` होने पर भी।
 
 Partial loading से native गणना नहीं बदलती। InvokeAI ज़रूरत के अनुसार RAM से packed weights और scales ट्रांसफ़र करता है।
 Activation scale और rows के समूह वही रहते हैं जो weights के पहले से GPU पर होने पर इस्तेमाल होते हैं।
-
-पुराने patched build `42c93f7dcd` पर Windows x86_64 RTX 5090 की exploratory run में Z-Image Turbo का समय 1024² पर BF16 के लिए 3.88 s और native NVFP4 के लिए 4.18 s था। 2048² पर BF16 22.08 s और native NVFP4 15.56 s था, जब BF16 components evict हुए। समान seed पर pose बदली। ये न controlled performance comparison है, न व्यापक quality assessment। [Windows x64 report](https://github.com/invoke-ai/InvokeAI/pull/10670#issuecomment-8102507872) और उसका [follow-up](https://github.com/invoke-ai/InvokeAI/pull/10670#issuecomment-8102630652) देखें। Linux RTX 5080 qualification में temporary profile इस्तेमाल हुई ([report](https://github.com/invoke-ai/InvokeAI/pull/10670#issuecomment-8112252935)).
 
 ## पहली बार इस्तेमाल और त्रुटियाँ
 
@@ -77,7 +82,20 @@ InvokeAI पहले GPU पर एक छोटा multiplication आज़म
 
 ## मापे गए परिणाम
 
-LTX-2.5 Dev के ये denoising समय fixed seed और 30 steps पर हैं। BF16 मान उसी device के पुराने controls हैं। Convert किए NVFP4 native मान दो warm runs का औसत हैं। 9-frame clip 512x320 और 33-frame clip 768x512 है। Loading, conversion, encoding और decoding शामिल नहीं हैं।
+**Windows 11 x64 पर RTX 5090 के साथ Z-Image Turbo।** [समुदाय के परीक्षण](https://github.com/invoke-ai/InvokeAI/pull/10670#issuecomment-8128235894)
+में NVFP4 की पहले से सहेजी गई कॉपी, एक ही प्रॉम्प्ट, एक तय सीड और Euler के नौ चरण इस्तेमाल हुए।
+तालिका में पहली बार चलाने के बाद किए गए तीन अनुरोधों के कुल समय का माध्यक दिया गया है।
+
+| रिज़ॉल्यूशन | BF16 | Native NVFP4 |
+| --- | ---: | ---: |
+| 1024×1024 | 3.942 s | 4.407 s |
+| 2048×2048 | 23.469 s | 15.562 s |
+
+1024×1024 पर BF16 तेज़ था। 2048×2048 पर BF16 में हर अनुरोध पर मॉडल को GPU की मेमोरी से हटाना पड़ा और टेक्स्ट एनकोडर को फिर से लोड करना पड़ा।
+Native NVFP4 में इन दोनों की ज़रूरत नहीं पड़ी। एक ही सीड पर भी दोनों मोड की छवियाँ अलग थीं।
+BF16 की तुलना में native NVFP4 का PSNR 1024×1024 पर 18.59 dB और 2048×2048 पर 15.90 dB था।
+
+**ARM64 Spark सिस्टम पर LTX-2.5 Dev।** तालिका में एक तय सीड और 30 चरणों के साथ denoising का समय दिया गया है। BF16 मान उसी device के पुराने controls हैं। Convert किए NVFP4 native मान दो warm runs का औसत हैं। 9-frame clip 512x320 और 33-frame clip 768x512 है। Loading, conversion, encoding और decoding शामिल नहीं हैं।
 
 | System | Frames | पुराना BF16 control | load पर BF16 से convert, native NVFP4 औसत | NVFP4 peak allocated memory |
 | --- | ---: | ---: | ---: | ---: |
