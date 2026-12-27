@@ -116,6 +116,87 @@ describe('withSelectionHistory', () => {
     expect(history.entries().past).toEqual([]);
   });
 
+  it.each(['readback', 'path'] as const)('leaves mask, bounds and history alone when an Add fails at %s', (failure) => {
+    const backend = createTestStubRasterBackend();
+    const history = createHistory();
+    let failing = false;
+    const selection = withSelectionHistory(
+      createSelectionState({
+        backend: {
+          ...backend,
+          createSurface: (width, height) => {
+            const surface = backend.createSurface(width, height);
+            if (failing && failure === 'readback') {
+              Object.defineProperty(surface.ctx, 'getImageData', {
+                value: () => {
+                  throw new Error('injected');
+                },
+              });
+            }
+            return surface;
+          },
+        },
+        createPath2D: (d) => {
+          if (failing && failure === 'path') {
+            throw new Error('injected');
+          }
+          return { d } as unknown as Path2D;
+        },
+        getDocumentSize: () => DOC,
+        onChange: () => undefined,
+      }),
+      history
+    );
+    selection.selectAll(rectBounds(0, 0, 2, 2));
+    const before = selection.mask()!;
+    const priorSurface = before.surface as ReturnType<typeof backend.createSurface>;
+    const drawsBefore = priorSurface.callLog.length;
+    const outline = selection.antsPaths();
+    failing = true;
+
+    expect(() =>
+      selection.applyMask({ rect: rectBounds(9, 0, 2, 2), surface: backend.createSurface(2, 2) }, 'add')
+    ).toThrow('injected');
+
+    expect(selection.mask()).toEqual(before);
+    expect(selection.mask()!.surface).toBe(priorSurface);
+    expect(priorSurface.callLog).toHaveLength(drawsBefore);
+    expect(selection.bounds()).toEqual(rectBounds(0, 0, 2, 2));
+    expect(selection.antsPaths()).toEqual(outline);
+    expect(history.entries().past).toEqual(['Select all']);
+  });
+
+  it('records an applied replace without reading the published mask back', () => {
+    const backend = createTestStubRasterBackend();
+    const history = createHistory();
+    const selection = withSelectionHistory(
+      createSelectionState({
+        backend: {
+          ...backend,
+          createSurface: (width, height) => {
+            const surface = backend.createSurface(width, height);
+            Object.defineProperty(surface.ctx, 'getImageData', {
+              value: () => {
+                throw new Error('second readback');
+              },
+            });
+            return surface;
+          },
+        },
+        createPath2D: (d) => ({ d }) as unknown as Path2D,
+        getDocumentSize: () => DOC,
+        onChange: () => undefined,
+      }),
+      history
+    );
+
+    expect(selection.applyMask({ rect: rectBounds(3, 0, 2, 2), surface: backend.createSurface(2, 2) }, 'replace')).toBe(
+      'applied'
+    );
+    expect(selection.bounds()).toEqual(rectBounds(3, 0, 2, 2));
+    expect(history.entries().past).toEqual(['Select']);
+  });
+
   it('refuses a change while another step replays', async () => {
     const { history, selection } = createHarness();
     let finish = (): void => undefined;

@@ -206,7 +206,11 @@ export const reportSelectLayerPixels = (
   report: { error: (title: string, message: string) => void; notice: CanvasRefusalNotice },
   t: TFunction
 ): void => {
-  if (result.status === 'selected') {
+  if (result.status === 'selected' || result.status === 'superseded') {
+    return;
+  }
+  if (result.status === 'failed') {
+    report.error(t('widgets.layers.actions.actionFailed'), result.message);
     return;
   }
   if (result.status === 'empty' || result.status === 'no-selection') {

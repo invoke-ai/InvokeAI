@@ -20,6 +20,7 @@ const createSelection = (): SelectionState => ({
   mask: () => null,
   replaceMask: vi.fn(),
   restore: vi.fn(),
+  revision: () => 0,
   selectAll: vi.fn(),
   snapshot: vi.fn(() => ({ alpha: null, bounds: null, commits: [], rect: null, selected: false })),
 });

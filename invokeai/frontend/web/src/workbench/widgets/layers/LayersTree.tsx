@@ -741,14 +741,9 @@ export const LayersTree = ({
           return false;
         }
         const report = { error: notify.error, notice: showCanvasRefusalNotice };
-        void currentEngine.selection.selectLayerPixels(id, op).then(
-          (result) => reportSelectLayerPixels(result, layer, report, t),
-          (error: unknown) =>
-            notify.error(
-              t('widgets.layers.actions.actionFailed'),
-              error instanceof Error ? error.message : String(error)
-            )
-        );
+        void currentEngine.selection
+          .selectLayerPixels(id, op)
+          .then((result) => reportSelectLayerPixels(result, layer, report, t));
         return true;
       },
       setChildEnabled: (child, isEnabled) =>

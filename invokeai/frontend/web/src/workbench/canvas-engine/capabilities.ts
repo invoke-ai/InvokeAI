@@ -500,8 +500,11 @@ export type SelectLayerPixelsResult =
         | SubsetOf<CanvasTransactionOutcome, 'busy' | 'not-ready' | 'over-budget'>
         | SubsetOf<CanvasCommandRefusal, 'missing' | 'unsupported'>
         | 'empty'
-        | 'no-selection';
+        | 'no-selection'
+        /** The selection changed, or a later replace was requested, before the layer's pixels landed. */
+        | 'superseded';
     }
+  | { status: 'failed'; message: string }
   | LayerUnreadable
   | AdjustmentRefusal;
 

@@ -67,6 +67,8 @@ export interface SelectionState {
   snapshot(): SelectionSnapshot;
   /** Reinstates a captured selection exactly, notifying like any other mutation. */
   restore(snapshot: SelectionSnapshot): void;
+  /** Moves on every change notification, a repeated deselect included; equal values mean nothing happened between. */
+  revision(): number;
   /** Releases the mask surface reference. */
   dispose(): void;
 }
@@ -114,6 +116,12 @@ const pixelsOf = (alpha: Uint8ClampedArray<ArrayBuffer>, width: number, height: 
   return createImageData(data, width, height);
 };
 
+/** The coverage's edge as path data, or null without any. Coverage that is faint throughout is traced as a whole. */
+const traceOutline = (pixels: ImageData, origin: Vec2): string | null =>
+  hasAnyAlpha(pixels.data)
+    ? traceMaskOutlinePath(pixels, origin) || traceMaskOutlinePath(pixels, origin, 1) || null
+    : null;
+
 /** Builds a closed rectangle `Path2D` (document space) via the injected factory. */
 const rectPath = (createPath2D: CreatePath2D, r: Rect): Path2D => createPath2D(rectPathData(r));
 
@@ -143,8 +151,11 @@ export const createSelectionState = (deps: SelectionStateDeps): SelectionState =
   // The last capture stays valid until the next mutation, so a before/after change reads the mask back once, not twice.
   let cachedSnapshot: SelectionSnapshot | null = null;
 
-  const changed = (): void => {
-    cachedSnapshot = null;
+  let revision = 0;
+
+  const changed = (captured: SelectionSnapshot | null = null): void => {
+    revision += 1;
+    cachedSnapshot = captured;
     onChange();
   };
 
@@ -222,47 +233,77 @@ export const createSelectionState = (deps: SelectionStateDeps): SelectionState =
     changed();
   };
 
+  /** Detaches the old surface: a fallible in-place clear after changing logical flags would break atomicity. */
+  const publishEmpty = (): void => {
+    mask = null;
+    maskRect = null;
+    commits = [];
+    selectionBounds = null;
+    selected = false;
+    changed();
+  };
+
   const replaceMask = (next: PlacedSurface): void => {
     const rect = roundOut(next.rect);
-    const publishEmptyReplacement = (): void => {
-      // Publish empty selection by detaching the old surface; a fallible in-place clear after changing logical flags
-      // would break atomicity.
-      mask = null;
-      maskRect = null;
-      commits = [];
-      selectionBounds = null;
-      selected = false;
-      changed();
-    };
     if (isEmpty(rect) || next.surface.width <= 0 || next.surface.height <= 0) {
-      publishEmptyReplacement();
+      publishEmpty();
       return;
     }
 
     const source = next.surface.ctx.getImageData(0, 0, next.surface.width, next.surface.height);
     if (!hasAnyAlpha(source.data)) {
-      publishEmptyReplacement();
+      publishEmpty();
       return;
     }
-    publishReplacement(rect, next.surface, source);
+    if (!publishReplacement(rect, next.surface, source)) {
+      publishEmpty();
+    }
   };
 
-  const publishReplacement = (rect: Rect, surface: RasterSurface, source: ImageData): void => {
-    // Prepare every fallible replacement artifact before publishing any state. If allocation, the blit, or Path2D
-    // construction fails, the exact prior selection remains authoritative and the engine may safely report failure.
-    const nextMask = backend.createSurface(rect.width, rect.height);
-    nextMask.ctx.drawImage(surface.canvas, 0, 0);
-    // Trace the mask's true edge for the ants; a mask whose alpha never reaches the solid threshold still selected
-    // something (it has alpha), so fall back to tracing any non-zero coverage rather than showing no outline.
-    const outline = traceMaskOutlinePath(source, rect) || traceMaskOutlinePath(source, rect, 1) || rectPathData(rect);
-    const nextPath = createPath2D(outline);
+  const publishReplacement = (rect: Rect, surface: RasterSurface, source: ImageData): boolean =>
+    publishStaged(
+      rect,
+      rect,
+      (ctx) => ctx.drawImage(surface.canvas, 0, 0),
+      source.width === rect.width && source.height === rect.height ? source : null
+    );
 
-    mask = nextMask;
+  /**
+   * Draws and captures the next mask off to the side, then publishes it whole; anything that throws leaves the prior
+   * selection exact. `known` spares the readback when the drawn pixels are already in hand. False: no coverage.
+   */
+  const publishStaged = (
+    rect: Rect,
+    bounds: Rect,
+    draw: (ctx: RasterSurface['ctx']) => void,
+    known: ImageData | null
+  ): boolean => {
+    const staged = backend.createSurface(rect.width, rect.height);
+    let captured: SelectionSnapshot | null = null;
+    try {
+      draw(staged.ctx);
+      const pixels = known ?? staged.ctx.getImageData(0, 0, rect.width, rect.height);
+      const outline = traceOutline(pixels, rect);
+      if (outline) {
+        const path = createPath2D(outline);
+        captured = { alpha: alphaOf(pixels), bounds, commits: [{ bounds, op: 'replace', path }], rect, selected: true };
+      }
+    } finally {
+      if (!captured) {
+        staged.resize(0, 0);
+      }
+    }
+    if (!captured) {
+      return false;
+    }
+    mask = staged;
     maskRect = rect;
-    commits = [{ bounds: rect, op: 'replace', path: nextPath }];
-    selectionBounds = rect;
+    commits = [...captured.commits];
+    selectionBounds = bounds;
     selected = true;
-    changed();
+    // History captures right after a change: seeding the capture means that step cannot fail on a second readback.
+    changed(captured);
+    return true;
   };
 
   const applyMask = (next: PlacedSurface, op: Exclude<SelectionOp, 'intersect'>): ApplyMaskOutcome => {
@@ -270,7 +311,8 @@ export const createSelectionState = (deps: SelectionStateDeps): SelectionState =
     if (isEmpty(rect) || next.surface.width <= 0 || next.surface.height <= 0) {
       return 'empty';
     }
-    const current = selected ? selectionBounds : null;
+    const current =
+      selected && mask && maskRect && selectionBounds ? { bounds: selectionBounds, mask, maskRect } : null;
     if (op === 'subtract' && !current) {
       return 'no-selection';
     }
@@ -279,27 +321,23 @@ export const createSelectionState = (deps: SelectionStateDeps): SelectionState =
       return 'empty';
     }
     if (op === 'replace' || !current) {
-      publishReplacement(rect, next.surface, source);
-      return 'applied';
+      return publishReplacement(rect, next.surface, source) ? 'applied' : 'empty';
     }
-    const surface = ensureMask(op === 'add' ? rect : current);
-    const ctx = surface.ctx;
-    ctx.save();
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.globalCompositeOperation = compositeForOp(op);
-    ctx.globalAlpha = 1;
-    ctx.drawImage(next.surface.canvas, rect.x - maskRect!.x, rect.y - maskRect!.y);
-    ctx.restore();
-    if (op === 'add') {
-      selectionBounds = union(current, rect);
+    const nextRect = op === 'add' ? union(current.maskRect, rect) : current.maskRect;
+    const published = publishStaged(
+      nextRect,
+      op === 'add' ? union(current.bounds, rect) : current.bounds,
+      (ctx) => {
+        ctx.drawImage(current.mask.canvas, current.maskRect.x - nextRect.x, current.maskRect.y - nextRect.y);
+        ctx.globalCompositeOperation = compositeForOp(op);
+        ctx.drawImage(next.surface.canvas, rect.x - nextRect.x, rect.y - nextRect.y);
+        ctx.globalCompositeOperation = 'source-over';
+      },
+      null
+    );
+    if (!published) {
+      publishEmpty();
     }
-    const outline = traceCurrentOutline();
-    if (!outline) {
-      clear();
-      return 'applied';
-    }
-    commits = [{ bounds: selectionBounds ?? current, op: 'replace', path: createPath2D(outline) }];
-    changed();
     return 'applied';
   };
 
@@ -367,19 +405,7 @@ export const createSelectionState = (deps: SelectionStateDeps): SelectionState =
       return null;
     }
     const pixels = mask.ctx.getImageData(0, 0, maskRect.width, maskRect.height);
-    // One alpha scan detects emptied subtraction without two full traces.
-    let hasAlpha = false;
-    for (let index = 3; index < pixels.data.length; index += 4) {
-      if (pixels.data[index] !== 0) {
-        hasAlpha = true;
-        break;
-      }
-    }
-    if (!hasAlpha) {
-      return null;
-    }
-    const source = { data: pixels.data, height: maskRect.height, width: maskRect.width };
-    return traceMaskOutlinePath(source, maskRect) || traceMaskOutlinePath(source, maskRect, 1) || null;
+    return traceOutline(pixels, maskRect);
   };
 
   const selectAll = (domain: Rect): void => {
@@ -457,8 +483,7 @@ export const createSelectionState = (deps: SelectionStateDeps): SelectionState =
     commits = [...next.commits];
     selectionBounds = next.bounds;
     selected = next.selected;
-    cachedSnapshot = next;
-    onChange();
+    changed(next);
   };
 
   const containsPoint = (p: Vec2): boolean => {
@@ -494,6 +519,7 @@ export const createSelectionState = (deps: SelectionStateDeps): SelectionState =
     mask: () => (selected && mask && maskRect ? { rect: maskRect, surface: mask } : null),
     replaceMask,
     restore,
+    revision: () => revision,
     selectAll,
     snapshot,
   };
