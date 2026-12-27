@@ -21,6 +21,7 @@ from invokeai.backend.minimax_h3.sampling import (
     MiniMaxH3EncodedReference,
     build_denoise_state,
     build_ref2va_denoise_state,
+    build_schedulers,
     validate_canvas,
     validate_num_frames,
 )
@@ -308,3 +309,21 @@ class TestDevicePortableState:
 
         assert cos.shape == sin.shape == (state.layout.sequence_length, 6 * rope.rope_freq_dim)
         assert torch.isfinite(cos).all() and torch.isfinite(sin).all()
+
+
+def test_each_stream_steps_its_own_shifted_grid_with_the_blend_update() -> None:
+    steps = 6
+    generator = torch.Generator().manual_seed(0)
+    sample, velocity = (torch.randn(4, 8, generator=generator) for _ in range(2))
+    base = torch.linspace(1.0, 0.0, steps, dtype=torch.float32)
+
+    for scheduler, shift in zip(build_schedulers(steps, torch.device("cpu")), (12.0, 3.0), strict=True):
+        sigmas = shift * base / (1 + (shift - 1) * base)
+        assert torch.equal(scheduler.sigmas, sigmas)
+
+        timestep = scheduler.timesteps[2]
+        scheduler.set_begin_index(2)
+        ratio = sigmas[3] / sigmas[2]
+        # The "velocity" form of the same update rounds differently, which is enough to change what a seed renders.
+        blended = ratio * sample + (1 - ratio) * (sample + (1 - timestep) * velocity)
+        assert torch.equal(scheduler.step(velocity, timestep, sample).prev_sample, blended)

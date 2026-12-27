@@ -15,6 +15,9 @@ from diffusers import AutoencoderKLMiniMaxH3
 from invokeai.backend.model_manager.configs.main import Main_Diffusers_MiniMaxH3_Config
 from invokeai.backend.model_manager.load.model_loaders.minimax_h3 import MiniMaxH3DiffusersModel
 from invokeai.backend.model_manager.taxonomy import SubModelType
+from tests.backend.model_manager.load.test_minimax_h3_int8_loading import (  # noqa: F401 (autouse fixture)
+    _restore_attention_processor,
+)
 
 
 @pytest.fixture

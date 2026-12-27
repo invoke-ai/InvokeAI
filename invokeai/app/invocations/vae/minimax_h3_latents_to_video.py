@@ -107,7 +107,7 @@ def decode_video_latents(
             latents = latents * latents_std + latents_mean
 
             if device.type == "cuda":
-                # Upstream's verified decode recipe: float16 autocast over the fp32-pinned weights.
+                # Upstream's verified decode recipe: float16 autocast over the fp32 weights.
                 # ROCm devices also report as "cuda" and take this path: fp32 decode there falls
                 # back to math-backend attention (AOTriton's fused SDPA kernels are fp16/bf16 only),
                 # making the ViT decoder many times slower than the same decode under autocast.

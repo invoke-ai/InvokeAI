@@ -123,10 +123,15 @@ def validate_canvas(height: int, width: int) -> None:
         )
 
 
+def _flow_scheduler(shift: float) -> MiniMaxH3Scheduler:
+    # Spelled out because these options decide the last bits of every step, and seeds render from those.
+    return MiniMaxH3Scheduler(shift=shift, stochastic_sampling=False, euler_update_form="blend")
+
+
 def build_schedulers(num_inference_steps: int, device: torch.device) -> tuple[MiniMaxH3Scheduler, MiniMaxH3Scheduler]:
     """The two schedules of a request: video (shift 12.0) and audio (shift 3.0)."""
-    scheduler = MiniMaxH3Scheduler(shift=MINIMAX_H3_VIDEO_FLOW_SHIFT)
-    audio_scheduler = MiniMaxH3Scheduler(shift=MINIMAX_H3_AUDIO_FLOW_SHIFT)
+    scheduler = _flow_scheduler(MINIMAX_H3_VIDEO_FLOW_SHIFT)
+    audio_scheduler = _flow_scheduler(MINIMAX_H3_AUDIO_FLOW_SHIFT)
     scheduler.set_timesteps(num_inference_steps, device=device)
     audio_scheduler.set_timesteps(num_inference_steps, device=device)
     return scheduler, audio_scheduler
@@ -137,7 +142,7 @@ def _noise_condition_rows(clean_rows: torch.Tensor, noise: torch.Tensor, device:
     # A float32 tensor, not a float: for a float the scheduler takes `1 - t` in double precision, and seeds render
     # differently.
     t = torch.tensor(MINIMAX_H3_KEYFRAME_NOISE_AUG, dtype=torch.float32)
-    scheduler = MiniMaxH3Scheduler(shift=MINIMAX_H3_VIDEO_FLOW_SHIFT)
+    scheduler = _flow_scheduler(MINIMAX_H3_VIDEO_FLOW_SHIFT)
     return scheduler.scale_noise(clean_rows.to(device=device, dtype=torch.float32), t, noise)
 
 
