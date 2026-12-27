@@ -495,6 +495,31 @@ describe('CanvasSurface key owner', () => {
     expect(view.hasSelection()).toBe(true);
   });
 
+  it('gives the wheel the brush opacity while A is held, and back to zoom on release or for other tools', async () => {
+    const view = await mount();
+    view.engine.tools.setTool('brush');
+    view.engine.interaction.set('brushOptions', { ...view.engine.interaction.get('brushOptions'), opacity: 0.82 });
+    await view.clickCanvas();
+    const opacity = () => view.engine.interaction.get('brushOptions').opacity;
+    const wheelDown = () =>
+      view.overlay.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: 100 }));
+    const zoom = view.engine.interaction.get('zoom');
+
+    await userEvent.keyboard('{a>}');
+    wheelDown();
+    expect(opacity()).toBe(0.8);
+    expect(view.engine.interaction.get('zoom')).toBe(zoom);
+    view.engine.tools.setTool('view');
+    wheelDown();
+    expect(opacity()).toBe(0.8);
+    expect(view.engine.interaction.get('zoom')).toBeLessThan(zoom);
+
+    view.engine.tools.setTool('brush');
+    await userEvent.keyboard('{/a}');
+    wheelDown();
+    expect(opacity()).toBe(0.8);
+  });
+
   it('keeps the Space hold over the hovered canvas after a click elsewhere, and never takes typing', async () => {
     const view = await mount();
     view.engine.tools.setTool('brush');

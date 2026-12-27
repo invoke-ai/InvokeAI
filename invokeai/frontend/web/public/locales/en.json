@@ -4727,6 +4727,11 @@
         "render": "Render",
         "size": "{{width}}×{{height}}"
       },
+      "paintReadout": {
+        "hardness": "Hardness {{value}}%",
+        "opacity": "Opacity {{value}}%",
+        "size": "Size {{value}}px"
+      },
       "hideStagedResultPreview": "Hide staged result preview",
       "hideStagingThumbnails": "Hide staging thumbnails",
       "import": {
@@ -4782,7 +4787,7 @@
         "clipToBbox": "Clip strokes to frame",
         "clearCaches": "Clear caches",
         "grid": "Show grid",
-        "invertBrushScroll": "Invert scroll for brush size",
+        "invertBrushScroll": "Invert scroll for brush settings",
         "label": "Canvas settings",
         "logDebugInfo": "Log debug info",
         "neutralSurround": "Neutral gray surround",
@@ -4983,7 +4988,8 @@
         "text": "Text",
         "transform": "Transform",
         "view": "Pan",
-        "bboxHoldHelp": "Hold C to use it until you let go; tap C to stay on it."
+        "bboxHoldHelp": "Hold C to use it until you let go; tap C to stay on it.",
+        "paintHoldHelp": "Hold A and scroll to change opacity; hold R and scroll to change hardness."
       },
       "controlHint": {
         "title": "Add an image",
@@ -7802,6 +7808,9 @@
         "cutOutShape": "Cut out of the selected layer",
         "smaller": "Smaller brush",
         "larger": "Larger brush",
+        "paintHardness": "Hardness",
+        "paintOpacity": "Opacity",
+        "paintSize": "Brush size",
         "deselect": "Deselect",
         "undo": "Undo",
         "commandPalette": "Command palette",

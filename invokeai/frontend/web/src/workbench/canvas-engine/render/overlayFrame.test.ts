@@ -62,6 +62,7 @@ const makeHarness = (): Harness => {
       getActiveToolId: () => state.tool,
       getAntsPhase: () => state.phase,
       getColorLoupe: () => null,
+      getCursorLabel: () => null,
       getSamPulseTime: () => state.pulseTime,
       getFloatingSelection: () => float.value,
       getOverlayCursor: () => state.cursor,

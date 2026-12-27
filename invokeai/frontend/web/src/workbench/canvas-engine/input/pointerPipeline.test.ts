@@ -514,6 +514,54 @@ describe('pointer pipeline: temporary modifier tools', () => {
   });
 });
 
+describe('pointer pipeline: paint option hold', () => {
+  const press = (init: Parameters<typeof makeKeyEvent>[0] = {}) =>
+    makeKeyEvent({ code: 'KeyA', key: 'a', target: SURFACE_TARGET, ...init });
+  const held = () => {
+    const h = createHarness();
+    h.pipeline.onKeyDown(press());
+    expect(h.pipeline.paintHold()).toBe('opacity');
+    return h;
+  };
+
+  it('holds from press to release, by letter, and changes no tool', () => {
+    const h = held();
+    h.pipeline.onKeyCapture(press({ type: 'keyup' }));
+    expect(h.pipeline.paintHold()).toBeNull();
+    // Dvorak types R on the O key.
+    h.pipeline.onKeyDown(press({ code: 'KeyO', key: 'R', shiftKey: true }));
+    expect(h.pipeline.paintHold()).toBe('hardness');
+    expect(h.setTool).not.toHaveBeenCalled();
+  });
+
+  it('ends on blur and when a command modifier joins, whose letter keyup macOS drops', () => {
+    const blurred = held();
+    blurred.pipeline.reset();
+    expect(blurred.pipeline.paintHold()).toBeNull();
+    const commanded = held();
+    commanded.pipeline.onKeyCapture(makeKeyEvent({ key: 'Meta', metaKey: true }));
+    expect(commanded.pipeline.paintHold()).toBeNull();
+  });
+
+  it('leaves chords, repeats, text fields and other widgets alone', () => {
+    const h = createHarness();
+    for (const init of [{ ctrlKey: true }, { metaKey: true }, { altKey: true }, { repeat: true }]) {
+      h.pipeline.onKeyDown(press(init));
+    }
+    h.pipeline.onKeyDown(press({ target: { tagName: 'INPUT' } }));
+    h.pipeline.onKeyDown(press({ target: { tagName: 'DIV' } }));
+    expect(h.pipeline.paintHold()).toBeNull();
+  });
+
+  it("yields to a user's own binding even when the hotkey runtime sees the press second", () => {
+    const h = createHarness();
+    const event = press();
+    h.pipeline.onKeyDown(event);
+    (event as { defaultPrevented: boolean }).defaultPrevented = true;
+    expect(h.pipeline.paintHold()).toBeNull();
+  });
+});
+
 describe('pointer pipeline: Alt eyedropper hold', () => {
   const pickerHarness = (opts: { resolveKeyOwner?: (event: KeyboardEvent) => CanvasKeyOwner } = {}) =>
     createHarness({ ...opts, tools: ['view', 'brush', 'colorPicker'] });

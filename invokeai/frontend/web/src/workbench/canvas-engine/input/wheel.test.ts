@@ -1,5 +1,5 @@
 import type { ScrollInput } from '@workbench/canvas-engine/engineStores';
-import type { ControlKeyState } from '@workbench/canvas-engine/input/pointerPipeline';
+import type { ControlKeyState, PaintHold } from '@workbench/canvas-engine/input/pointerPipeline';
 import type { Tool } from '@workbench/canvas-engine/tools/tool';
 import type { ToolId } from '@workbench/canvas-engine/types';
 
@@ -13,6 +13,8 @@ interface WheelInit {
   deltaMode?: number;
   deltaX?: number;
   metaKey?: boolean;
+  shiftKey?: boolean;
+  wheelDeltaX?: number;
   wheelDeltaY?: number;
 }
 
@@ -23,6 +25,7 @@ const createHarness = (
     controlKey?: ControlKeyState;
     gestureActive?: boolean;
     invertBrushSizeScroll?: boolean;
+    paintHold?: PaintHold;
     scrollInput?: ScrollInput;
     tool?: ToolId;
     trackpadDetected?: boolean;
@@ -30,6 +33,7 @@ const createHarness = (
 ) => {
   const viewport = createViewport();
   const stepActiveBrushSize = vi.fn();
+  const stepPaintOption = vi.fn();
   const invalidate = vi.fn();
   const detected = { value: opts.trackpadDetected ?? false };
   const tool: Tool = { id: opts.tool ?? 'brush' };
@@ -39,6 +43,7 @@ const createHarness = (
     getControlKeyState: () => controlKey,
     getInputElement: () => ({ getBoundingClientRect: () => ({ left: 0, top: 0 }) }) as unknown as HTMLElement,
     getInvertBrushSizeScroll: () => opts.invertBrushSizeScroll ?? false,
+    getPaintHold: () => opts.paintHold ?? null,
     getScrollInput: () => opts.scrollInput ?? 'auto',
     invalidate,
     isGestureActive: () => opts.gestureActive ?? false,
@@ -47,6 +52,7 @@ const createHarness = (
       controlKey = 'up';
     },
     stepActiveBrushSize,
+    stepPaintOption,
     trackpadDetected: {
       get: () => detected.value,
       set: (value) => {
@@ -67,7 +73,9 @@ const createHarness = (
       deltaY,
       metaKey: init.metaKey ?? false,
       preventDefault: vi.fn(),
+      shiftKey: init.shiftKey ?? false,
       timeStamp,
+      wheelDeltaX: init.wheelDeltaX ?? 0,
       wheelDeltaY: init.wheelDeltaY ?? 0,
     } as unknown as WheelEvent);
   };
@@ -77,7 +85,19 @@ const createHarness = (
   const smoothStream = (deltas: number[], init: WheelInit = {}) =>
     deltas.forEach((deltaY, index) => smooth(deltaY, { ...init, continueStream: index > 0 }));
   const wheelZoom = vi.spyOn(viewport, 'wheelZoom');
-  return { detected, input, invalidate, notch, smooth, smoothStream, stepActiveBrushSize, viewport, wheel, wheelZoom };
+  return {
+    detected,
+    input,
+    invalidate,
+    notch,
+    smooth,
+    smoothStream,
+    stepActiveBrushSize,
+    stepPaintOption,
+    viewport,
+    wheel,
+    wheelZoom,
+  };
 };
 
 describe('wheel input: mouse wheel', () => {
@@ -126,6 +146,29 @@ describe('wheel input: mouse wheel', () => {
     expect(h.viewport.getZoom()).toBeCloseTo(Math.exp(0.1), 10);
     expect(h.wheelZoom).not.toHaveBeenCalled();
     expect(h.stepActiveBrushSize).not.toHaveBeenCalled();
+  });
+});
+
+describe('wheel input: held paint option', () => {
+  it('steps the option once per notch and per 50px of smooth scrolling, without moving the view', () => {
+    const h = createHarness({ paintHold: 'opacity', trackpadDetected: true });
+    h.notch(-1);
+    h.notch(1);
+    h.smoothStream([-30, -30], { deltaX: 4 });
+    expect(h.stepPaintOption.mock.calls).toEqual([
+      ['opacity', 1, false],
+      ['opacity', -1, false],
+      ['opacity', 1, false],
+    ]);
+    expect(h.viewport.getState()).toEqual({ pan: { x: 0, y: 0 }, zoom: 1 });
+    expect(h.stepActiveBrushSize).not.toHaveBeenCalled();
+  });
+
+  it('takes one fine step per Shift+notch, which browsers turn sideways, and follows the invert preference', () => {
+    const h = createHarness({ invertBrushSizeScroll: true, paintHold: 'hardness' });
+    h.wheel(0, { deltaX: -100, shiftKey: true, wheelDeltaX: 120 });
+    expect(h.stepPaintOption.mock.calls).toEqual([['hardness', -1, true]]);
+    expect(h.viewport.getState()).toEqual({ pan: { x: 0, y: 0 }, zoom: 1 });
   });
 });
 

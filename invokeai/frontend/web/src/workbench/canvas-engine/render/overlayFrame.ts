@@ -3,6 +3,7 @@ import type { SamPreviewState, StagedRegionState } from '@workbench/canvas-engin
 import type { EngineStores } from '@workbench/canvas-engine/engineStores';
 import type {
   ColorLoupeOverlay,
+  CursorLabelOverlay,
   OverlayCursor,
   OverlayState,
   TransformFrameOverlay,
@@ -54,6 +55,7 @@ export interface CreateOverlayFrameDeps {
   readonly getOverlayCursor: () => OverlayCursor | null;
   /** The picker's loupe over `doc`, sampled for this frame, or null while hidden. */
   readonly getColorLoupe: (doc: CanvasDocumentContractV3) => ColorLoupeOverlay | null;
+  readonly getCursorLabel: () => CursorLabelOverlay | null;
   readonly getAntsPhase: () => number;
   /** The clock while the SAM pulse animates, `null` for the static opacity (reduced motion, no preview). */
   readonly getSamPulseTime: () => number | null;
@@ -204,6 +206,7 @@ export const createOverlayFrame = (deps: CreateOverlayFrameDeps): OverlayFrame =
         bboxOverlayColor: getPaintedCheckerColors(stores).a,
         colorLoupe: deps.getColorLoupe(doc),
         cursor: deps.getOverlayCursor(),
+        cursorLabel: deps.getCursorLabel(),
         gradientPreview: stores.gradientPreview.get(),
         gridColor: stores.neutralSurround.get() ? NEUTRAL_SURROUND_GRID_COLOR : undefined,
         // Grid spans the viewport at bbox snap size, independent of document bounds.

@@ -81,6 +81,7 @@ export class RenderController {
   private input: HTMLCanvasElement | null = null;
   private keyboardRoot: HTMLElement | null = null;
   private resolveKeyOwner: ((event: KeyboardEvent) => CanvasKeyOwner) | null = null;
+  private formatPaintReadout: CanvasSurfaceAttachOptions['formatPaintReadout'] | null = null;
   private disposed = false;
 
   constructor(private readonly options: RenderControllerOptions) {
@@ -138,6 +139,10 @@ export class RenderController {
     return this.resolveKeyOwner;
   }
 
+  getPaintReadoutFormatter(): CanvasSurfaceAttachOptions['formatPaintReadout'] | null {
+    return this.formatPaintReadout;
+  }
+
   attach(
     screenCanvas: HTMLCanvasElement,
     overlayCanvas: HTMLCanvasElement,
@@ -155,6 +160,7 @@ export class RenderController {
     this.input = overlayCanvas;
     this.keyboardRoot = keyboardRoot ?? overlayCanvas;
     this.resolveKeyOwner = options?.resolveKeyOwner ?? null;
+    this.formatPaintReadout = options?.formatPaintReadout ?? null;
     const handlers = this.options.getInputHandlers();
     this.input.addEventListener('pointerdown', handlers.onPointerDown);
     this.input.addEventListener('pointermove', handlers.onPointerMove);
@@ -221,6 +227,7 @@ export class RenderController {
     this.input = null;
     this.keyboardRoot = null;
     this.resolveKeyOwner = null;
+    this.formatPaintReadout = null;
     this.options.updateAnimation();
   }
 

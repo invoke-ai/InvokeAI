@@ -72,6 +72,8 @@ const createFakeEngine = () => {
   };
 };
 
+const PAINT_HOLD_HELP = 'Hold A and scroll to change opacity; hold R and scroll to change hardness.';
+
 const pointerAt = (type: string, x: number, y: number): PointerEvent =>
   new PointerEvent(type, { bubbles: true, button: 0, clientX: x, clientY: y, pointerId: 1 });
 
@@ -432,9 +434,9 @@ describe('tool strip family slots', () => {
     try {
       await renderStrip();
       await hoverSlot((await button('Brush').element()) as HTMLElement);
-      await expect.poll(tooltipContent).toEqual({ keys: ['B'], text: 'Brush' });
+      await expect.poll(tooltipContent).toEqual({ keys: ['B'], text: `Brush${PAINT_HOLD_HELP}` });
       await hoverSlot((await button('Eraser').element()) as HTMLElement);
-      await expect.poll(tooltipContent).toEqual({ keys: ['Q'], text: 'Eraser' });
+      await expect.poll(tooltipContent).toEqual({ keys: ['Q'], text: `Eraser${PAINT_HOLD_HELP}` });
       await hoverSlot((await button('Transform').element()) as HTMLElement);
       await expect.poll(tooltipContent).toEqual({ keys: ['Shift', 'T'], text: 'Transform' });
       await hoverSlot((await button('Generation frame').element()) as HTMLElement);

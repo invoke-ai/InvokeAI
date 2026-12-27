@@ -59,8 +59,13 @@ const COLOR_LOUPE_DIAMETER_PX = 120;
 /** Each magnified pixel spans at least this many CSS pixels, and twice the canvas zoom. */
 const COLOR_LOUPE_MIN_CELL_PX = 8;
 const COLOR_LOUPE_RING = '#d4d4d4';
-const COLOR_LOUPE_LABEL_FONT = '600 11px ui-monospace, SFMono-Regular, Menlo, monospace';
-const COLOR_LOUPE_LABEL_FILL = 'rgba(0, 0, 0, 0.72)';
+const LABEL_FONT = '600 11px ui-monospace, SFMono-Regular, Menlo, monospace';
+const LABEL_FILL = 'rgba(0, 0, 0, 0.72)';
+const LABEL_HEIGHT_PX = 18;
+const LABEL_EDGE_MARGIN_PX = 4;
+/** The label sits outside a ring up to this radius and inside a larger one. */
+const LABEL_RING_MAX_PX = 60;
+const LABEL_GAP_PX = 8;
 
 /** Odd, so the sampled pixel sits at the center, and at least three. */
 export const colorLoupePixels = (zoom: number): number => {
@@ -75,6 +80,13 @@ export interface ColorLoupeOverlay {
   /** Null over empty canvas. */
   color: RgbaSample | null;
   checker: RasterSurface;
+}
+
+/** Text by the pointer, in CSS pixels. */
+export interface CursorLabelOverlay {
+  point: Vec2;
+  ringRadius: number;
+  text: string;
 }
 
 export interface RectShapePreview {
@@ -105,6 +117,7 @@ export interface OverlayState {
   gridSize?: number;
   cursor?: OverlayCursor | null;
   colorLoupe?: ColorLoupeOverlay | null;
+  cursorLabel?: CursorLabelOverlay | null;
   /** Four document-space content corners. */
   layerOutline?: readonly Vec2[] | null;
   transformFrame?: TransformFrameOverlay | null;
@@ -227,6 +240,51 @@ const strokeOutlined = (ctx: Ctx, light: string, lightWidth: number): void => {
   ctx.stroke();
 };
 
+const measureLabel = (ctx: Ctx, text: string): number => {
+  ctx.font = LABEL_FONT;
+  return ctx.measureText(text).width + 12;
+};
+
+/** A dark pill with light text, legible over any pixels. */
+const drawLabel = (ctx: Ctx, text: string, width: number, x: number, y: number): void => {
+  const end = LABEL_HEIGHT_PX / 2;
+  ctx.font = LABEL_FONT;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.beginPath();
+  ctx.arc(x - width / 2 + end, y, end, Math.PI / 2, (Math.PI * 3) / 2);
+  ctx.arc(x + width / 2 - end, y, end, -Math.PI / 2, Math.PI / 2);
+  ctx.closePath();
+  ctx.fillStyle = LABEL_FILL;
+  ctx.fill();
+  ctx.fillStyle = CURSOR_LIGHT;
+  ctx.fillText(text, x, y);
+};
+
+/** Below the pointer, or above it at the bottom edge; always inside the viewport. */
+const drawCursorLabel = (ctx: Ctx, state: OverlayState): void => {
+  const label = state.cursorLabel;
+  if (!label) {
+    return;
+  }
+  ctx.save();
+  const width = measureLabel(ctx, label.text);
+  const ring = label.ringRadius <= LABEL_RING_MAX_PX ? label.ringRadius : 0;
+  const offset = Math.max(ring, 12) + LABEL_GAP_PX + LABEL_HEIGHT_PX / 2;
+  const insetX = width / 2 + LABEL_EDGE_MARGIN_PX;
+  const insetY = LABEL_HEIGHT_PX / 2 + LABEL_EDGE_MARGIN_PX;
+  const maxY = state.viewportSize.height - insetY;
+  const y = label.point.y + offset <= maxY ? label.point.y + offset : label.point.y - offset;
+  drawLabel(
+    ctx,
+    label.text,
+    width,
+    Math.round(Math.max(insetX, Math.min(state.viewportSize.width - insetX, label.point.x))),
+    Math.round(Math.max(insetY, Math.min(maxY, y)))
+  );
+  ctx.restore();
+};
+
 /** The picker hides the system cursor, so the center pixel is boxed as the target. */
 const drawColorLoupe = (ctx: Ctx, state: OverlayState): void => {
   const loupe = state.colorLoupe;
@@ -263,21 +321,7 @@ const drawColorLoupe = (ctx: Ctx, state: OverlayState): void => {
 
   if (loupe.color) {
     const label = `${loupe.color.r} ${loupe.color.g} ${loupe.color.b}`;
-    ctx.font = COLOR_LOUPE_LABEL_FONT;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    const width = ctx.measureText(label).width + 12;
-    const height = 18;
-    const labelY = center.y + cell / 2 + 12 + height / 2;
-    const end = height / 2;
-    ctx.beginPath();
-    ctx.arc(center.x - width / 2 + end, labelY, end, Math.PI / 2, (Math.PI * 3) / 2);
-    ctx.arc(center.x + width / 2 - end, labelY, end, -Math.PI / 2, Math.PI / 2);
-    ctx.closePath();
-    ctx.fillStyle = COLOR_LOUPE_LABEL_FILL;
-    ctx.fill();
-    ctx.fillStyle = CURSOR_LIGHT;
-    ctx.fillText(label, center.x, labelY);
+    drawLabel(ctx, label, measureLabel(ctx, label), center.x, center.y + cell / 2 + 12 + LABEL_HEIGHT_PX / 2);
   }
   ctx.restore();
 };
@@ -756,6 +800,7 @@ export const renderOverlay = (
   drawGradientPreview(ctx, state);
   drawCursor(ctx, state);
   drawColorLoupe(ctx, state);
+  drawCursorLabel(ctx, state);
 
   ctx.restore();
 };

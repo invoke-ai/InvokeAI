@@ -214,6 +214,7 @@ const ToolStripRoot = ({ engine }: { engine: ToolStripEngine }) => {
           toolId="bbox"
         />
         <ToolStripButton
+          description={t('widgets.canvas.tools.paintHoldHelp')}
           engine={engine}
           hotkey={hotkeyFor('canvas.tool.brush')}
           icon={BrushIcon}
@@ -221,6 +222,7 @@ const ToolStripRoot = ({ engine }: { engine: ToolStripEngine }) => {
           toolId="brush"
         />
         <ToolStripButton
+          description={t('widgets.canvas.tools.paintHoldHelp')}
           engine={engine}
           hotkey={hotkeyFor('canvas.tool.eraser')}
           icon={EraserIcon}

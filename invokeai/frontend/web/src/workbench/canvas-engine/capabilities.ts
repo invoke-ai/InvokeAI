@@ -282,9 +282,13 @@ export interface CanvasCoreStoreCapability {
 /** Owner of a key as the host's focus judge decides; `companion` acts on this canvas's layers. */
 export type CanvasKeyOwner = 'surface' | 'companion' | 'elsewhere';
 
+export type CanvasPaintReadoutOption = 'hardness' | 'opacity' | 'size';
+
 export interface CanvasSurfaceAttachOptions {
   /** Asked only on keydown, after the pipeline's own refusals; without it ownership comes from focus alone. */
   readonly resolveKeyOwner?: (event: KeyboardEvent) => CanvasKeyOwner;
+  /** Words the readout by the cursor; without it none is drawn. Opacity and hardness are 0–1, size is in pixels. */
+  readonly formatPaintReadout?: (option: CanvasPaintReadoutOption, value: number) => string;
 }
 
 export interface CanvasSurfaceCapability {

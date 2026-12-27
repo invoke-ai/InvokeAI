@@ -1,5 +1,5 @@
 /* oxlint-disable react-perf/jsx-no-new-function-as-prop -- the container ref callback is intentionally re-created when `engine` changes, so a project switch detaches the old engine and attaches the new one. */
-import type { CanvasKeyOwner } from '@workbench/canvas-engine/api';
+import type { CanvasKeyOwner, CanvasPaintReadoutOption } from '@workbench/canvas-engine/api';
 import type { CanvasEngineHandle } from '@workbench/canvas-operations/react';
 import type { CSSProperties, PointerEvent as ReactPointerEvent } from 'react';
 
@@ -12,6 +12,7 @@ import { CANVAS_SURFACE_ATTR, shouldFocusCanvasSurface } from '@workbench/widget
 import { TextEditPortal } from '@workbench/widgets/canvas/TextEditPortal';
 import { useWorkbenchQueries } from '@workbench/WorkbenchContext';
 import { useRef } from 'react';
+import { useTranslation } from 'react-i18next';
 
 export type CanvasSurfaceEngine = Pick<
   CanvasEngineHandle,
@@ -31,6 +32,7 @@ export const CanvasSurface = ({ engine, instanceId }: { engine: CanvasSurfaceEng
   const overlayRef = useRef<HTMLCanvasElement>(null);
   const getFocusTarget = useWorkbenchFocusTarget();
   const queries = useWorkbenchQueries();
+  const { t } = useTranslation();
 
   // The engine's own keys ask the judge the hotkey runtime asks, with the same inputs, only on keydown: this canvas
   // owns the key, the Layers widget acting on its layers is a companion, and any other widget keeps it.
@@ -51,6 +53,11 @@ export const CanvasSurface = ({ engine, instanceId }: { engine: CanvasSurfaceEng
         : 'elsewhere';
   };
 
+  const formatPaintReadout = (option: CanvasPaintReadoutOption, value: number): string =>
+    t(`widgets.canvas.paintReadout.${option}`, {
+      value: Math.round(value * 100) / (option === 'size' ? 100 : 1),
+    });
+
   const bindContainer = (container: HTMLDivElement) => {
     const screen = screenRef.current;
     const overlay = overlayRef.current;
@@ -58,7 +65,7 @@ export const CanvasSurface = ({ engine, instanceId }: { engine: CanvasSurfaceEng
       return;
     }
 
-    engine.surface.attach(screen, overlay, container, { resolveKeyOwner });
+    engine.surface.attach(screen, overlay, container, { formatPaintReadout, resolveKeyOwner });
 
     // A handle drag defers the resize and full recomposition to its release; pixel CSS sizes make the interim canvas
     // crop or reveal rather than stretch.

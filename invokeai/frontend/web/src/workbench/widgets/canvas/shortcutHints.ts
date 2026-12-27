@@ -103,6 +103,9 @@ export const getCanvasShortcutHints = ({
     hints.push(
       { commandId: 'canvas.brushSizeDown', labelKey: 'workbench.shortcuts.actions.smaller' },
       { commandId: 'canvas.brushSizeUp', labelKey: 'workbench.shortcuts.actions.larger' },
+      gesture('paintOpacity', ['a'], 'scroll'),
+      gesture('paintHardness', ['r'], 'scroll'),
+      gesture('paintSize', [MOD_KEY_LABEL], 'scroll'),
       gesture('straightLine', ['shift'], 'click'),
       SAMPLE
     );

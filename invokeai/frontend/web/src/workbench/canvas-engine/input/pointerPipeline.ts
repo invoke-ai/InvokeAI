@@ -1,4 +1,5 @@
-/** Normalizes DOM events into tool input; Space, Alt and held C pick temporary tools, blocked mid-gesture.
+/** Normalizes DOM events into tool input; Space, Alt and held C pick temporary tools, blocked mid-gesture. Held A or R
+ turns the wheel to the paint tools' opacity or hardness.
  Keys never act over editable fields, keyboard-navigated controls, open overlays or modal dialogs. */
 
 import type { CanvasKeyOwner } from '@workbench/canvas-engine/capabilities';
@@ -14,6 +15,9 @@ const BBOX_TEMP_TOOL: ToolId = 'bbox';
 const BBOX_QUICK_TAP_MS = 180;
 /** Tool pressure for a pointer that reports none: a mouse, and any pointer while it hovers (the DOM reports 0). */
 const UNREPORTED_PRESSURE = 0.5;
+
+/** The paint option a held key gives the wheel: A opacity, R hardness. */
+export type PaintHold = 'hardness' | 'opacity';
 
 export interface PointerPipelineDeps {
   viewport: Viewport;
@@ -37,6 +41,7 @@ export interface PointerPipelineDeps {
   isReplaying(): boolean;
   /** Middle-button pans do not count. */
   onGestureChange?(active: boolean): void;
+  onPaintHoldChange?(): void;
   /** Absent means focused. Unfocused, a pointer event's modifiers miss Control presses the page cannot see. */
   hasFocus?(): boolean;
 }
@@ -77,6 +82,8 @@ export interface PointerPipeline {
   replaceTemporaryRestoreTool(current: ToolId, replacement: ToolId): void;
   /** Null without a held temporary tool. */
   heldRestoreToolId(): ToolId | null;
+  /** Whatever the active tool; null while the key belongs to a hotkey. */
+  paintHold(): PaintHold | null;
   reset(): void;
 }
 
@@ -88,6 +95,15 @@ const isAltKey = (event: KeyboardEvent): boolean =>
   (event.code === 'AltLeft' || event.code === 'AltRight') && event.key !== 'AltGraph';
 const isBboxKey = (event: KeyboardEvent): boolean =>
   event.code === 'KeyC' && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey;
+
+/** Named by its letter, as hotkeys are; the position decides only on a layout that types no Latin letter there. */
+const paintHoldFor = (event: KeyboardEvent): PaintHold | null => {
+  if (event.altKey || event.ctrlKey || event.metaKey || event.getModifierState?.('AltGraph')) {
+    return null;
+  }
+  const letter = /^[a-z]$/i.test(event.key) ? event.key.toLowerCase() : event.code;
+  return letter === 'a' || letter === 'KeyA' ? 'opacity' : letter === 'r' || letter === 'KeyR' ? 'hardness' : null;
+};
 
 /** Duck typing avoids HTMLElement globals. */
 const isEditableTarget = (target: EventTarget | null): boolean => {
@@ -179,6 +195,14 @@ export const createPointerPipeline = (deps: PointerPipelineDeps): PointerPipelin
   let altPending = false;
   // This pipeline acted on the Alt now down, so its release is prevented too.
   let altClaimed = false;
+  let paintHold: { option: PaintHold; press: KeyboardEvent } | null = null;
+
+  const setPaintHold = (hold: typeof paintHold): void => {
+    if (paintHold !== hold) {
+      paintHold = hold;
+      deps.onPaintHoldChange?.();
+    }
+  };
 
   // Held through a drag until the surface is resized: React commits between moves would make each read a forced layout.
   let heldOrigin: { left: number; top: number } | null = null;
@@ -407,6 +431,15 @@ export const createPointerPipeline = (deps: PointerPipelineDeps): PointerPipelin
       // Browsers may still report ctrlKey on the Control key's own release.
       const released = event.type === 'keyup' && event.key === 'Control';
       controlKey = !released && (event.key === 'Control' || event.ctrlKey) ? 'down' : 'up';
+      // macOS sends no keyup for a letter released under Cmd, so any such modifier ends the hold.
+      if (
+        event.altKey ||
+        event.ctrlKey ||
+        event.metaKey ||
+        (event.type === 'keyup' && event.code === paintHold?.press.code)
+      ) {
+        setPaintHold(null);
+      }
     },
     onKeyDown: (event) => {
       if (event.key === 'Escape') {
@@ -467,6 +500,10 @@ export const createPointerPipeline = (deps: PointerPipelineDeps): PointerPipelin
       if (isBboxKey(event) && !event.repeat && ownsSessionKey(event)) {
         beginBboxTempTool();
       }
+      const paintOption = event.repeat ? null : paintHoldFor(event);
+      if (paintOption && ownsSessionKey(event)) {
+        setPaintHold({ option: paintOption, press: event });
+      }
       if (event.key === 'Shift' && holdOwner(event) !== null) {
         deps.getActiveTool()?.onModifierKey?.(deps.getToolContext(), 'Shift', true);
       }
@@ -474,6 +511,8 @@ export const createPointerPipeline = (deps: PointerPipelineDeps): PointerPipelin
     controlKeyState: () => controlKey,
     heldRestoreToolId: () => (tempHold && tempSwitched ? priorToolId : null),
     hoverPoint: () => hoverPoint,
+    // A user's own binding wins; read late, because the hotkey runtime may see the press after this pipeline.
+    paintHold: () => (paintHold && !paintHold.press.defaultPrevented ? paintHold.option : null),
     isGestureActive: () => gestureActive,
     onFocusIn: (event) => {
       pointerFocused = event.target && arrivedByPointer(event.target) ? new WeakRef(event.target) : null;
@@ -667,6 +706,7 @@ export const createPointerPipeline = (deps: PointerPipelineDeps): PointerPipelin
       }
       altPending = false;
       altClaimed = false;
+      setPaintHold(null);
       hovered = false;
       hoverPoint = null;
       lastToolMove = null;
