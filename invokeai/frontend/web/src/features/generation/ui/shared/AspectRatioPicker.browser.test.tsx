@@ -175,6 +175,20 @@ describe('AspectRatioPicker saved ratios', () => {
     expect(isOpen()).toBe(true);
   });
 
+  it('scrolls to the form buttons with the wheel when the window is too short for the open form', async () => {
+    await page.viewport(1280, 300);
+    await render({ initial: [] });
+
+    await openPicker();
+    await userEvent.click(page.getByRole('button', { name: 'Add ratio' }));
+    await act(() => userEvent.wheel(dialog()!, { delta: { y: 600 } }));
+    const add = page.getByRole('button', { name: 'Add', exact: true }).element();
+
+    await expect
+      .poll(() => add.getBoundingClientRect().bottom)
+      .toBeLessThanOrEqual(dialog()!.getBoundingClientRect().bottom);
+  });
+
   it('keeps the form open with inline errors for a missing name, a zero term and a ratio past 8:1', async () => {
     await render({ initial: [] });
 

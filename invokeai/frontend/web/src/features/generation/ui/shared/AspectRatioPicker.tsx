@@ -655,6 +655,7 @@ export const AspectRatioPicker = (props: AspectRatioPickerProps) => {
             aria-labelledby={labelId}
             css={dropdownContent}
             maxW="calc(100vw - 1rem)"
+            overflowY="auto"
             p="0"
             showArrow={false}
             w="21.5rem"
