@@ -1,4 +1,4 @@
-"""Physical memory budgets for inference decisions made outside a model lock.
+"""Physical memory capacity queries for inference decisions.
 
 Attention and quantization also import this module. Keep model loading out of the import path,
 since registering the loaders imports those same kernels.
@@ -10,7 +10,12 @@ import psutil
 import torch
 
 from invokeai.backend.util import wddm
-from invokeai.backend.util.devices import TorchDevice, device_has_dedicated_vram, device_is_integrated_cuda
+from invokeai.backend.util.devices import (
+    TorchDevice,
+    _host_memory_available,
+    device_has_dedicated_vram,
+    device_is_integrated_cuda,
+)
 
 
 def execution_capacity_bytes(
@@ -92,3 +97,28 @@ def cuda_copies_fit(index: int, needed_bytes: int) -> bool:
 def device_scratch_bytes(device: torch.device, *, host_bytes: int) -> int:
     """Host temporaries compete with device allocations only in a shared pool."""
     return 0 if device_has_dedicated_vram(device) else host_bytes
+
+
+def allocation_headroom_bytes(device: torch.device) -> int:
+    """Best-effort room for an individual allocation, not a residency budget.
+
+    Credit idle allocator storage optimistically here: unlike a cache residency
+    estimate, this guard only rejects allocations that exceed even that room.
+    Fragmentation, other work and streaming can still cause a later OOM.
+    """
+    if device.type == "cpu":
+        return _host_memory_available()
+    if device.type == "cuda":
+        allocated = torch.cuda.memory_allocated(device)
+        idle = max(0, torch.cuda.memory_reserved(device) - allocated)
+        return max(0, TorchDevice.memory_available_to_process(device) - allocated + idle)
+    if device.type == "xpu":
+        allocated = torch.xpu.memory_allocated(device)
+        idle = max(0, torch.xpu.memory_reserved(device) - allocated)
+        if device_has_dedicated_vram(device):
+            return max(0, TorchDevice.memory_available_to_process(device) - allocated + idle)
+        return _host_memory_available() + idle
+    if device.type == "mps":
+        idle = max(0, torch.mps.driver_allocated_memory() - torch.mps.current_allocated_memory())
+        return _host_memory_available() + idle
+    raise ValueError(f"Unsupported allocation device: {device.type}")

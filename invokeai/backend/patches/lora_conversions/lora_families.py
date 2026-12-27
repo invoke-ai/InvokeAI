@@ -213,6 +213,25 @@ def _peft_scale_refusal(metadata: dict[str, Any], family: str) -> LoRARefusal | 
     return None
 
 
+def _owns_sensenova(p: LoRAProbe) -> bool:
+    from invokeai.backend.patches.lora_conversions.sensenova_lora_conversion_utils import (
+        has_sensenova_lora_keys,
+    )
+
+    return has_sensenova_lora_keys(p.keys)
+
+
+def _judge_sensenova(p: LoRAProbe) -> BaseModelType | LoRARefusal:
+    from invokeai.backend.patches.lora_conversions.sensenova_lora_conversion_utils import (
+        sensenova_lora_defect,
+    )
+
+    defect = sensenova_lora_defect(p.state_dict)
+    if defect is not None:
+        return LoRARefusal(f"SenseNova LoRA cannot be applied: {defect}", final=True)
+    return BaseModelType.SenseNova
+
+
 def _judge_flux3(p: LoRAProbe) -> BaseModelType | LoRARefusal:
     keys = read_flux3_lora_keys(p.state_dict)
     refused = {**keys.refused, **misshapen_flux3_layers(p.state_dict, keys)}
@@ -528,6 +547,14 @@ def _convert_moss_image(state_dict: dict[str, torch.Tensor], load: LoRALoad) -> 
     return lora_model_from_moss_image_state_dict(state_dict=state_dict, name=load.name, metadata=load.read_metadata())
 
 
+def _convert_sensenova(state_dict: dict[str, torch.Tensor], load: LoRALoad) -> "ModelPatchRaw":
+    from invokeai.backend.patches.lora_conversions.sensenova_lora_conversion_utils import (
+        lora_model_from_sensenova_state_dict,
+    )
+
+    return lora_model_from_sensenova_state_dict(state_dict)
+
+
 def _convert_ernie_image(state_dict: dict[str, torch.Tensor], load: LoRALoad) -> "ModelPatchRaw":
     from invokeai.backend.patches.lora_conversions.ernie_image_lora_conversion_utils import (
         lora_model_from_ernie_image_state_dict,
@@ -625,6 +652,14 @@ def _convert_stable_diffusion(state_dict: dict[str, torch.Tensor], load: LoRALoa
 # with markers of their own come next; Z-Image, Qwen-Image and Stable Diffusion name the most generic modules and
 # come last.
 LORA_FAMILIES: tuple[LoRAFamily, ...] = (
+    LoRAFamily(
+        "SenseNova",
+        ModelType.LoRA,
+        (BaseModelType.SenseNova,),
+        owns=_owns_sensenova,
+        judge=_judge_sensenova,
+        convert=_convert_sensenova,
+    ),
     LoRAFamily(
         "FLUX Control",
         ModelType.ControlLoRa,

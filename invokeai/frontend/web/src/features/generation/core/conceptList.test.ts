@@ -22,6 +22,24 @@ const LIST: GenerateLora[] = [
 
 describe('addConcept', () => {
   it.each([
+    [undefined, 1],
+    [0.6, 0.6],
+    [0, 0],
+  ])('uses the SenseNova default unless explicitly overridden (%s)', (weight, expected) => {
+    const model = lora('sensenova-lora', 'sensenova', {
+      default_settings: { weight },
+    });
+    const mainModel: GenerateModelConfig = {
+      base: 'sensenova',
+      key: 'sensenova-main',
+      name: 'SenseNova',
+      type: 'main',
+    };
+
+    expect(addConcept([], model, mainModel)).toEqual([{ isEnabled: true, model, weight: expected }]);
+  });
+
+  it.each([
     ['a compatible concept at the default weight', lora('glow'), 0.75],
     [
       'a compatible concept at its own default weight',

@@ -89,7 +89,12 @@ class LoRALoader(ModelLoader):
             )
             model = family.convert(state_dict, load)
 
-        model.to(dtype=self._torch_dtype)
+        # Preserve native SenseNova adapter precision. FP16 conversion
+        # can underflow small BF16 values before patch application.
+        # LayerPatcher handles compute precision separately.
+        if config.base != BaseModelType.SenseNova:
+            model.to(dtype=self._torch_dtype)
+
         return model
 
     def _get_model_path(self, config: AnyModelConfig) -> Path:

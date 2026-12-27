@@ -176,13 +176,16 @@ describe('GenerateConceptsContent', () => {
     expect(applied(onCommit.mock.calls[0]?.[0])).toMatchObject({ isEnabled: false, weight: 0.75 });
   });
 
-  it('offers the concept picker for a model family that loads LoRAs', async () => {
-    const { row } = await render(MAIN_MODEL, { ...SETTINGS, loras: [] });
+  it.each([MAIN_MODEL, { base: 'sensenova', key: 'sensenova', name: 'SenseNova', type: 'main' } as const])(
+    'offers the concept picker for $base',
+    async (model) => {
+      const { row } = await render(model, { ...SETTINGS, loras: [] });
 
-    expect(row.querySelector('[data-testid="concept-picker"]')).not.toBeNull();
-    expect(row.textContent).toContain('widgets.generate.addConceptsHelp');
-    expect(row.textContent).not.toContain('widgets.generate.conceptsUnsupported');
-  });
+      expect(row.querySelector('[data-testid="concept-picker"]')).not.toBeNull();
+      expect(row.textContent).toContain('widgets.generate.addConceptsHelp');
+      expect(row.textContent).not.toContain('widgets.generate.conceptsUnsupported');
+    }
+  );
 
   it('explains instead of offering an always-empty picker when the model cannot use concepts', async () => {
     const { row } = await render(COGVIEW4_MODEL, { ...SETTINGS, loras: [] });

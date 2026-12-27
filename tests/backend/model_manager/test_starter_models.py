@@ -279,3 +279,33 @@ def test_every_flux3_transformer_only_starter_pulls_the_vae_and_the_encoder() ->
         dependencies = model.dependencies or []
         assert {dep.type for dep in dependencies} == {ModelType.VAE, ModelType.Qwen3VLEncoder}, model.name
         assert all(dep.source in starter_sources for dep in dependencies), model.name
+
+
+def test_sensenova_starter_is_self_contained() -> None:
+    models = [m for m in STARTER_MODELS if m.base is BaseModelType.SenseNova and m.type is ModelType.Main]
+
+    assert len(models) == 1
+
+    model = models[0]
+    assert model.source == "sensenova/SenseNova-U1.6-8B-MoT"
+    assert model.type is ModelType.Main
+    assert model.format is ModelFormat.Diffusers
+    assert not model.dependencies
+
+
+def test_sensenova_acceleration_lora_starters() -> None:
+    loras = [m for m in STARTER_MODELS if m.base is BaseModelType.SenseNova and m.type is ModelType.LoRA]
+
+    repo = "https://huggingface.co/sensenova/SenseNova-U1.6-8B-MoT-LoRAs"
+
+    assert len(loras) == 2
+    assert {m.source for m in loras} == {
+        f"{repo}/resolve/main/SenseNova-U1.6-8B-MoT-LoRA-{steps}step-v1.0.safetensors" for steps in (4, 8)
+    }
+
+    for model in loras:
+        assert model.format is ModelFormat.LyCORIS
+        assert repo in model.source_urls
+        assert not model.dependencies
+        assert "CFG=1" in model.description
+        assert "LoRA strength=1" in model.description

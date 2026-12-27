@@ -1257,4 +1257,52 @@ def _built_cases() -> list[Case]:
     ]
 
 
-CASES: list[Case] = _fixture_cases() + _built_cases()
+_SENSENOVA_TARGET = "language_model.model.layers.0.self_attn.k_proj_mot_gen"
+
+_SENSENOVA_KEYS = {
+    f"{_SENSENOVA_TARGET}.lora_down.weight": ([128, 4096], "BF16"),
+    f"{_SENSENOVA_TARGET}.lora_up.weight": ([1024, 128], "BF16"),
+    f"{_SENSENOVA_TARGET}.alpha": ([], "BF16"),
+}
+
+CASES: list[Case] = (
+    _fixture_cases()
+    + _built_cases()
+    + [
+        Case(
+            "sensenova-native",
+            _SENSENOVA_KEYS,
+            lora(B.SenseNova),
+        ),
+        Case(
+            "sensenova-missing-alpha",
+            {key: value for key, value in _SENSENOVA_KEYS.items() if not key.endswith(".alpha")},
+            lora(B.SenseNova),
+        ),
+        Case(
+            "sensenova-incomplete-pair",
+            {
+                f"{_SENSENOVA_TARGET}.lora_down.weight": [128, 4096],
+            },
+            refused(B.SenseNova, "Incomplete"),
+        ),
+        Case(
+            "sensenova-incompatible-width",
+            {
+                f"{_SENSENOVA_TARGET}.lora_down.weight": [128, 4096],
+                f"{_SENSENOVA_TARGET}.lora_up.weight": [4096, 128],
+            },
+            refused(B.SenseNova, "weight shape"),
+        ),
+        Case(
+            "sensenova-mixed-experts",
+            _SENSENOVA_KEYS | {key.replace("_mot_gen", ""): value for key, value in _SENSENOVA_KEYS.items()},
+            refused(B.SenseNova, "Unsupported"),
+        ),
+        Case(
+            "sensenova-base-weight",
+            {f"{_SENSENOVA_TARGET}.weight": [1024, 4096]},
+            UNCLAIMED,
+        ),
+    ]
+)

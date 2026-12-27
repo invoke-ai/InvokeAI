@@ -488,6 +488,12 @@ class LoRA_LyCORIS_LTX2_Config(LoRA_LyCORIS_Config_Base, Config_Base):
     base: Literal[BaseModelType.LTX2] = Field(default=BaseModelType.LTX2)
 
 
+class LoRA_LyCORIS_SenseNova_Config(LoRA_LyCORIS_Config_Base, Config_Base):
+    """Native SenseNova U1.6 generation-expert LoRA."""
+
+    base: Literal[BaseModelType.SenseNova] = Field(default=BaseModelType.SenseNova)
+
+
 class LoRA_LyCORIS_ErnieImage_Config(LoRA_LyCORIS_Config_Base, Config_Base):
     """Model config for ERNIE-Image LoRA models (single file; PEFT, kohya-style or LyCORIS tensors).
 
