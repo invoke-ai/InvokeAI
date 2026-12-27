@@ -14,12 +14,19 @@ from invokeai.app.api.auth_dependencies import CurrentUserOrDefault
 from invokeai.app.api.dependencies import ApiDependencies
 from invokeai.app.services.board_access.board_access_common import (
     BoardAccess,
+    BoardAccessDeniedError,
     BoardAction,
+    BoardViewer,
     ItemAccessDeniedError,
     ItemAction,
 )
 from invokeai.app.services.board_records.board_records_common import BoardRecordNotFoundException
 from invokeai.app.services.project_records.project_records_common import ProjectRecordNotFoundError
+
+
+def board_viewer(current_user: CurrentUserOrDefault) -> BoardViewer:
+    """The caller, as the services that decide about boards take them."""
+    return BoardViewer(user_id=current_user.user_id, is_admin=current_user.is_admin)
 
 
 def _require(
@@ -40,19 +47,36 @@ def _require(
         access = ApiDependencies.invoker.services.board_access.get(
             board_id, current_user.user_id, current_user.is_admin
         )
-    except BoardRecordNotFoundException:
-        raise HTTPException(status_code=404, detail="Board not found")
+    except BoardRecordNotFoundException as error:
+        raise board_refusal(error)
     if not access.allows(BoardAction.Read):
-        raise HTTPException(
+        raise board_refusal(BoardAccessDeniedError(board_id, BoardAction.Read))
+    allows = access.role_allows if inbox_left_to_storage else access.allows
+    for action in actions:
+        if not allows(action):
+            raise board_refusal(BoardAccessDeniedError(board_id, action))
+    return access
+
+
+def board_refusal(error: BoardRecordNotFoundException | BoardAccessDeniedError) -> HTTPException:
+    """The answer to a refusal about a board, see `_require`."""
+    if isinstance(error, BoardRecordNotFoundException):
+        return HTTPException(status_code=404, detail="Board not found")
+    if error.action is BoardAction.Read:
+        return HTTPException(
             status_code=403, detail={"code": "board_unreadable", "message": "Not authorized to access this board"}
         )
-    allows = access.role_allows if inbox_left_to_storage else access.allows
-    if not all(allows(action) for action in actions):
-        raise HTTPException(
-            status_code=403,
-            detail={"code": "board_action_denied", "message": "Not authorized to change this board"},
-        )
-    return access
+    return HTTPException(
+        status_code=403,
+        detail={"code": "board_action_denied", "message": "Not authorized to change this board"},
+    )
+
+
+def board_item_refusal(error: Exception, item_detail: str) -> HTTPException:
+    """The answer to one of `BoardItemsOutcome.refused`; `item_detail` words a refusal about the item itself."""
+    if isinstance(error, (BoardRecordNotFoundException, BoardAccessDeniedError)):
+        return board_refusal(error)
+    return HTTPException(status_code=403, detail=item_detail)
 
 
 def assert_board_changes(

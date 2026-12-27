@@ -823,7 +823,7 @@ class _DummyBoardAccess:
         return None
 
 
-class _DummyBoardImages:
+class _DummyBoardImageRecords:
     def get_all_board_image_names_for_board(self, board_id: str, categories, is_intermediate: bool | None):
         if board_id == "board-1":
             return ["img-a", "img-b"]
@@ -882,7 +882,7 @@ def _build_workflow_runner(monkeypatch: pytest.MonkeyPatch, session_queue=None):
             ),
             images=SimpleNamespace(get_dto=services.images.get_dto),
             boards=SimpleNamespace(
-                get_all_image_names_for_board=services.board_images.get_all_board_image_names_for_board
+                get_all_image_names_for_board=services.board_image_records.get_all_board_image_names_for_board
             ),
         ),
     )
@@ -904,7 +904,7 @@ def _build_workflow_runner(monkeypatch: pytest.MonkeyPatch, session_queue=None):
                 "workflow_records": workflow_records,
                 "users": _DummyUsers(),
                 "board_access": _DummyBoardAccess(),
-                "board_images": _DummyBoardImages(),
+                "board_image_records": _DummyBoardImageRecords(),
                 "images": _DummyImages(),
                 "session_queue": session_queue or _DummySessionQueue(),
             },

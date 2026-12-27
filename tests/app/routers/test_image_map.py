@@ -232,7 +232,6 @@ def mock_services(
 
     services = InvocationServices(
         board_image_records=BoardImageRecordStorage(db),
-        board_images=None,  # type: ignore
         board_records=BoardRecordStorage(db),
         boards=BoardService(),
         bulk_download=BulkDownloadService(),

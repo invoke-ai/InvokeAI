@@ -667,9 +667,8 @@ def test_delete_acts_only_on_authorized_names_and_maps_the_outcome(
     the service's outcome maps onto the response, and a vanished name lands in no list."""
     images_service = prepare_image_batch_test(monkeypatch, mock_invoker)
     names = ["ok.png", "foreign.png", "undecided.png", "broken.png", "vanished.png"]
-    board_images = MagicMock()
-    board_images.get_all_board_image_names_for_board.return_value = names
-    monkeypatch.setattr(mock_invoker.services, "board_images", board_images)
+    list_names = MagicMock(return_value=names)
+    monkeypatch.setattr(mock_invoker.services.board_image_records, "get_all_board_image_names_for_board", list_names)
 
     def get_user_id(image_name: str) -> str:
         if image_name == "undecided.png":
@@ -686,7 +685,7 @@ def test_delete_acts_only_on_authorized_names_and_maps_the_outcome(
     else:
         response = client.delete("/api/v1/images/uncategorized")
         # Listed for the caller only: Delete allows a non-admin nothing else.
-        assert board_images.get_all_board_image_names_for_board.call_args.kwargs["user_id"] == "request-user"
+        assert list_names.call_args.kwargs["user_id"] == "request-user"
 
     assert response.status_code == 200
     images_service.delete_many.assert_called_once_with(["ok.png", "broken.png", "vanished.png"])
@@ -701,9 +700,8 @@ def test_uncategorized_delete_lists_every_account_for_an_admin(
     monkeypatch: Any, mock_invoker: Invoker, client: TestClient
 ) -> None:
     images_service = prepare_image_batch_test(monkeypatch, mock_invoker)
-    board_images = MagicMock()
-    board_images.get_all_board_image_names_for_board.return_value = ["theirs.png"]
-    monkeypatch.setattr(mock_invoker.services, "board_images", board_images)
+    list_names = MagicMock(return_value=["theirs.png"])
+    monkeypatch.setattr(mock_invoker.services.board_image_records, "get_all_board_image_names_for_board", list_names)
     images_service.delete_many.return_value = MediaBatchOutcome(
         done=["theirs.png"], vanished=[], failed=[], affected_boards=["none"]
     )
@@ -711,7 +709,7 @@ def test_uncategorized_delete_lists_every_account_for_an_admin(
     response = client.delete("/api/v1/images/uncategorized")
 
     assert response.status_code == 200
-    assert board_images.get_all_board_image_names_for_board.call_args.kwargs["user_id"] is None
+    assert list_names.call_args.kwargs["user_id"] is None
     images_service.delete_many.assert_called_once_with(["theirs.png"])
 
 

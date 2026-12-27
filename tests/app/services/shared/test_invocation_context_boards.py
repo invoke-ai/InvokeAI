@@ -9,8 +9,10 @@ from invokeai.app.services.board_access.board_access_common import (
     ItemAccessDeniedError,
     ItemAction,
 )
-from invokeai.app.services.board_records.board_records_common import BoardRecordOrderBy
+from invokeai.app.services.board_items.board_items_default import BoardItemsOutcome
+from invokeai.app.services.board_records.board_records_common import BoardRecordNotFoundException, BoardRecordOrderBy
 from invokeai.app.services.boards.boards_base import BoardServiceABC
+from invokeai.app.services.image_records.image_records_common import ImageRecordNotFoundException
 from invokeai.app.services.shared.invocation_context import BoardsInterface
 from invokeai.app.services.shared.pagination import SQLiteDirection
 
@@ -90,22 +92,48 @@ def test_a_node_cannot_read_a_board_its_user_cannot(read: str) -> None:
         getattr(boards, read)("board")
 
     services.boards.get_dto.assert_not_called()
-    services.board_images.get_all_board_image_names_for_board.assert_not_called()
+    services.board_image_records.get_all_board_image_names_for_board.assert_not_called()
 
 
-def test_a_node_adds_only_its_users_own_images_to_boards_they_can_add_to() -> None:
+def _add_reporting(**outcome: object) -> tuple[BoardsInterface, MagicMock]:
     boards, services = _make_interface(multiuser=True, user=ACTIVE_USER)
+    fields = {"done": [], "vanished": [], "failed": {}, "refused": {}, "affected_boards": [], **outcome}
+    services.board_items.add.return_value = BoardItemsOutcome(**fields)
+    return boards, services
+
+
+def test_a_node_adds_an_image_as_its_queue_user() -> None:
+    boards, services = _add_reporting(done=["image.png"])
 
     boards.add_image_to_board("board", "image.png")
-    services.board_access.require.assert_called_once_with("board", "queue-user", False, BoardAction.AddMedia)
-    services.board_access.require_image.assert_called_once_with("image.png", "queue-user", False, ItemAction.Edit)
-    services.board_images.add_image_to_board.assert_called_once_with("board", "image.png")
 
-    services.board_images.add_image_to_board.reset_mock()
-    services.board_access.require_image.side_effect = ItemAccessDeniedError("image.png", ItemAction.Edit)
-    with pytest.raises(PermissionError, match="not authorized"):
+    services.board_items.add.assert_called_once_with("image", ["image.png"], "board", QUEUE_USER)
+
+
+@pytest.mark.parametrize(
+    ("outcome", "raised", "message"),
+    [
+        (
+            {"refused": {"image.png": ItemAccessDeniedError("image.png", ItemAction.Edit)}},
+            PermissionError,
+            "not authorized",
+        ),
+        (
+            {"refused": {"image.png": BoardAccessDeniedError("board", BoardAction.AddMedia)}},
+            PermissionError,
+            "not authorized",
+        ),
+        ({"refused": {"image.png": BoardRecordNotFoundException()}}, BoardRecordNotFoundException, None),
+        ({"failed": {"image.png": RuntimeError("disk I/O error")}}, RuntimeError, "disk I/O error"),
+        ({"vanished": ["image.png"]}, ImageRecordNotFoundException, None),
+    ],
+    ids=["foreign image", "board refused", "missing board", "storage error", "missing image"],
+)
+def test_a_node_fails_when_its_image_was_not_added(outcome: dict, raised: type[Exception], message: str | None) -> None:
+    boards, _ = _add_reporting(**outcome)
+
+    with pytest.raises(raised, match=message):
         boards.add_image_to_board("board", "image.png")
-    services.board_images.add_image_to_board.assert_not_called()
 
 
 def test_a_deactivated_queue_user_cannot_create_or_read_boards() -> None:

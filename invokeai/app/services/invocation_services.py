@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from invokeai.app.services.board_access.board_access_default import BoardAccessService
+from invokeai.app.services.board_items.board_items_default import BoardItemsService
 from invokeai.app.services.object_serializer.object_serializer_base import ObjectSerializerBase
 from invokeai.app.services.style_preset_images.style_preset_images_base import StylePresetImageFileStorageBase
 from invokeai.app.services.style_preset_records.style_preset_records_base import StylePresetRecordsStorageBase
@@ -15,7 +16,6 @@ if TYPE_CHECKING:
     import torch
 
     from invokeai.app.services.board_image_records.board_image_records_base import BoardImageRecordStorageBase
-    from invokeai.app.services.board_images.board_images_base import BoardImagesServiceABC
     from invokeai.app.services.board_records.board_records_base import BoardRecordStorageBase
     from invokeai.app.services.board_video_records.board_video_records_base import BoardVideoRecordStorageBase
     from invokeai.app.services.boards.boards_base import BoardServiceABC
@@ -74,7 +74,6 @@ class InvocationServices:
 
     def __init__(
         self,
-        board_images: "BoardImagesServiceABC",
         board_image_records: "BoardImageRecordStorageBase",
         boards: "BoardServiceABC",
         board_records: "BoardRecordStorageBase",
@@ -125,7 +124,6 @@ class InvocationServices:
         working_memory_calibration: "WorkingMemoryCalibrationServiceBase | None" = None,
         board_access: "BoardAccessService | None" = None,
     ):
-        self.board_images = board_images
         self.board_image_records = board_image_records
         self.boards = boards
         self.board_records = board_records
@@ -181,3 +179,4 @@ class InvocationServices:
         # Stateless over the database, so a real one is the default: no caller should get looser rules by leaving it
         # out.
         self.board_access = board_access or BoardAccessService(database)
+        self.board_items = BoardItemsService(database, self.board_access)

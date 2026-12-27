@@ -24,7 +24,11 @@ from invokeai.app.services.board_records.board_records_common import BoardRecord
 from invokeai.app.services.boards.boards_common import BoardDTO
 from invokeai.app.services.config.config_default import InvokeAIAppConfig
 from invokeai.app.services.files.files_common import FileDTO
-from invokeai.app.services.image_records.image_records_common import ImageCategory, ResourceOrigin
+from invokeai.app.services.image_records.image_records_common import (
+    ImageCategory,
+    ImageRecordNotFoundException,
+    ResourceOrigin,
+)
 from invokeai.app.services.images.images_common import ImageDTO
 from invokeai.app.services.invocation_services import InvocationServices
 from invokeai.app.services.model_records.model_records_base import UnknownModelException
@@ -199,13 +203,15 @@ class BoardsInterface(InvocationContextInterface):
         """
         refusal = "Queue user is not authorized to add this image to this board"
         viewer = self._viewer(refusal)
-        self._require(board_id, viewer, BoardAction.AddMedia, refusal)
-        # Only an image's owner may put it on a board, as through the boards API.
-        try:
-            self._services.board_access.require_image(image_name, viewer.user_id, viewer.is_admin, ItemAction.Edit)
-        except ItemAccessDeniedError:
-            raise PermissionError(refusal)
-        return self._services.board_images.add_image_to_board(board_id, image_name)
+        outcome = self._services.board_items.add("image", [image_name], board_id, viewer)
+        for error in outcome.refused.values():
+            if isinstance(error, BoardRecordNotFoundException):
+                raise error
+            raise PermissionError(refusal) from error
+        for error in outcome.failed.values():
+            raise error
+        if outcome.vanished:
+            raise ImageRecordNotFoundException
 
     def get_all_image_names_for_board(self, board_id: str) -> list[str]:
         """Gets all image names for a board.
@@ -219,7 +225,7 @@ class BoardsInterface(InvocationContextInterface):
         refusal = "Queue user is not authorized to access this board"
         viewer = self._viewer(refusal)
         self._require(board_id, viewer, BoardAction.Read, refusal)
-        return self._services.board_images.get_all_board_image_names_for_board(
+        return self._services.board_image_records.get_all_board_image_names_for_board(
             board_id,
             categories=None,
             is_intermediate=None,

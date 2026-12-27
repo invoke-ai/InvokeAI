@@ -88,8 +88,8 @@ def _services():
         "Services",
         (),
         {
-            "board_images": type(
-                "BoardImages",
+            "board_image_records": type(
+                "BoardImageRecords",
                 (),
                 {
                     "get_all_board_image_names_for_board": staticmethod(
@@ -109,8 +109,8 @@ def _services_that_fail_on_image_enumeration():
         "Services",
         (),
         {
-            "board_images": type(
-                "BoardImages",
+            "board_image_records": type(
+                "BoardImageRecords",
                 (),
                 {"get_all_board_image_names_for_board": staticmethod(fail)},
             )(),

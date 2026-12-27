@@ -323,8 +323,8 @@ def test_an_image_is_on_one_board_at_a_time(
     board_images.add_image_to_board(second, image)
 
     assert board_images.get_board_for_image(image) == second
-    assert board_images.remove_image_from_board(image, first) == 0
-    assert board_images.remove_image_from_board(image, second) == 1
+    assert not database.queries.board_images.remove(image, first)
+    assert database.queries.board_images.remove(image, second)
     assert board_images.get_board_for_image(image) is None
 
 

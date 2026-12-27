@@ -135,12 +135,6 @@ def enable_multiuser(monkeypatch: Any, mock_invoker: Invoker, mock_sqlite_databa
     # exercise the actual filter SQL instead of asserting on MagicMock calls.
     mock_invoker.services.style_preset_records = StylePresetRecordsStorage(mock_sqlite_database)
 
-    # Required by board_image_records-touching helpers in some tests.
-    if mock_invoker.services.board_images is None:
-        mock_board_images = MagicMock()
-        mock_board_images.get_all_board_image_names_for_board.return_value = []
-        mock_invoker.services.board_images = mock_board_images
-
     mock_deps = MockApiDependencies(mock_invoker)
     for module_path in _PATCHED_API_DEPENDENCIES_MODULES:
         monkeypatch.setattr(f"{module_path}.ApiDependencies", mock_deps)

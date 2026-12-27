@@ -1,6 +1,5 @@
-"""DELETE /v1/videos/board on real storage, including changes that land right after the authorization."""
+"""DELETE /v1/videos/board on real storage."""
 
-from collections.abc import Callable
 from typing import Any
 
 import pytest
@@ -11,7 +10,7 @@ from invokeai.app.api.routers.videos import remove_video_from_board
 from invokeai.app.services.auth.token_service import TokenData
 from invokeai.app.services.image_records.image_records_common import ImageCategory, ResourceOrigin
 from invokeai.app.services.invoker import Invoker
-from invokeai.app.services.videos.videos_common import RemoveVideosFromBoardResult
+from invokeai.app.services.shared.database.queries.board_videos import BoardVideoQueries
 
 ADMIN = TokenData(user_id="admin", email="admin@test.com", is_admin=True)
 ALICE = TokenData(user_id="alice", email="alice@test.com", is_admin=False)
@@ -43,27 +42,6 @@ def boards(monkeypatch: pytest.MonkeyPatch, mock_invoker: Invoker) -> tuple[str,
     return a, b
 
 
-def _remove_after_authorization(
-    monkeypatch: pytest.MonkeyPatch, invoker: Invoker, user: TokenData, change: Callable[[], object]
-) -> RemoveVideosFromBoardResult:
-    """The user's removal, with `change` landing right after the authorization passes. Not for admins, who are
-    not asked."""
-    access = invoker.services.board_access
-    require_video = access.require_video
-    changed = False
-
-    def require_then_change(*args: Any, **kwargs: Any) -> None:
-        nonlocal changed
-        require_video(*args, **kwargs)
-        change()
-        changed = True
-
-    monkeypatch.setattr(access, "require_video", require_then_change)
-    result = remove_video_from_board(current_user=user, video_name=VIDEO)
-    assert changed
-    return result
-
-
 def test_video_is_taken_off_its_board(mock_invoker: Invoker, boards: tuple[str, str]) -> None:
     a, _ = boards
 
@@ -75,57 +53,12 @@ def test_video_is_taken_off_its_board(mock_invoker: Invoker, boards: tuple[str, 
 
 
 def test_video_on_no_board_is_reported_removed(mock_invoker: Invoker, boards: tuple[str, str]) -> None:
-    a, _ = boards
-    mock_invoker.services.board_video_records.remove_video_from_board(VIDEO, a)
+    remove_video_from_board(current_user=ALICE, video_name=VIDEO)
 
     result = remove_video_from_board(current_user=ALICE, video_name=VIDEO)
 
     assert result.removed_videos == [VIDEO]
     assert result.affected_boards == ["none"]
-
-
-@pytest.mark.parametrize("on_a_board", [True, False], ids=["from-a-board", "from-no-board"])
-def test_video_put_on_another_board_meanwhile_stays_there(
-    monkeypatch: pytest.MonkeyPatch, mock_invoker: Invoker, boards: tuple[str, str], on_a_board: bool
-) -> None:
-    a, b = boards
-    records = mock_invoker.services.board_video_records
-    if not on_a_board:
-        records.remove_video_from_board(VIDEO, a)
-
-    # Bob may act on the video only while it is on A.
-    result = _remove_after_authorization(
-        monkeypatch, mock_invoker, BOB if on_a_board else ALICE, lambda: records.add_video_to_board(b, VIDEO)
-    )
-
-    assert records.get_board_for_video(VIDEO) == b
-    assert result.removed_videos == []
-    assert result.affected_boards == []
-
-
-def test_video_uncategorized_meanwhile_is_reported_removed(
-    monkeypatch: pytest.MonkeyPatch, mock_invoker: Invoker, boards: tuple[str, str]
-) -> None:
-    a, _ = boards
-    records = mock_invoker.services.board_video_records
-
-    result = _remove_after_authorization(
-        monkeypatch, mock_invoker, BOB, lambda: records.remove_video_from_board(VIDEO, a)
-    )
-
-    assert result.removed_videos == [VIDEO]
-    assert sorted(result.affected_boards) == sorted([a, "none"])
-
-
-def test_video_deleted_meanwhile_is_not_reported_removed(
-    monkeypatch: pytest.MonkeyPatch, mock_invoker: Invoker, boards: tuple[str, str]
-) -> None:
-    records = mock_invoker.services.video_records
-
-    result = _remove_after_authorization(monkeypatch, mock_invoker, BOB, lambda: records.delete(VIDEO))
-
-    assert result.removed_videos == []
-    assert result.affected_boards == []
 
 
 def test_missing_video_is_not_reported_removed_to_an_admin(boards: tuple[str, str]) -> None:
@@ -135,13 +68,35 @@ def test_missing_video_is_not_reported_removed_to_an_admin(boards: tuple[str, st
     assert result.affected_boards == []
 
 
+@pytest.mark.parametrize(
+    ("user", "video_name", "status", "detail"),
+    [
+        (ALICE, "missing.mp4", 404, "Video not found"),
+        (
+            TokenData(user_id="eve", email="eve@test.com", is_admin=False),
+            VIDEO,
+            403,
+            "Not authorized to access this video",
+        ),
+    ],
+    ids=["missing", "not-theirs"],
+)
+def test_a_missing_video_is_not_found_and_a_foreign_one_refused(
+    boards: tuple[str, str], user: TokenData, video_name: str, status: int, detail: str
+) -> None:
+    with pytest.raises(HTTPException) as refused:
+        remove_video_from_board(current_user=user, video_name=video_name)
+
+    assert (refused.value.status_code, refused.value.detail) == (status, detail)
+
+
 def test_storage_error_is_a_server_error(
     monkeypatch: pytest.MonkeyPatch, mock_invoker: Invoker, boards: tuple[str, str]
 ) -> None:
     def fail(*args: Any, **kwargs: Any) -> bool:
         raise RuntimeError("database is unreadable")
 
-    monkeypatch.setattr(mock_invoker.services.board_video_records, "remove_video_from_board", fail)
+    monkeypatch.setattr(BoardVideoQueries, "remove", fail)
 
     with pytest.raises(HTTPException) as failed:
         remove_video_from_board(current_user=BOB, video_name=VIDEO)

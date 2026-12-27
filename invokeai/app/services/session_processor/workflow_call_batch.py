@@ -340,7 +340,7 @@ def _resolve_image_generator(value: Mapping[str, Any], services: Any, user_id: s
     _assert_user_can_access_board(board_id, services, user_id)
     category = value.get("category", "images")
     categories = IMAGE_CATEGORIES if category == "images" else ASSETS_CATEGORIES
-    image_names = services.board_images.get_all_board_image_names_for_board(
+    image_names = services.board_image_records.get_all_board_image_names_for_board(
         board_id=board_id,
         categories=categories,
         is_intermediate=False,
