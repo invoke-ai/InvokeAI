@@ -8,11 +8,10 @@ from invokeai.app.api.dependencies import ApiDependencies
 from invokeai.app.api.routers._access import (
     assert_board_write_access as _assert_board_write_access,
 )
-from invokeai.app.api.routers._access import board_item_refusal, board_viewer
+from invokeai.app.api.routers._access import batch_failed_names, board_item_refusal, board_viewer
 from invokeai.app.api.routers._limits import MAX_IMAGE_BATCH_SIZE
 from invokeai.app.api.routers.image_move_maintenance import assert_image_move_maintenance_inactive
 from invokeai.app.api.routers.images import ImageName
-from invokeai.app.services.board_access.board_access_common import ItemAccessDeniedError
 from invokeai.app.services.board_items.board_items_default import BoardItemsOutcome
 from invokeai.app.services.images.images_common import AddImagesToBoardResult, RemoveImagesFromBoardResult
 
@@ -131,15 +130,9 @@ def add_images_to_board(
         lambda: board_items.add("image", image_names, board_id, viewer, check_only=True), _ADD_REFUSED
     )
     outcome = board_items.add("image", image_names, board_id, viewer)
-    # A refused image is that name's own problem: a skip, as in the other batch routes, so that one foreign name
-    # does not cost the caller the rest. A destination that refuses mid-batch (access revoked, board deleted) is the
-    # request's problem: skipped, it would answer 201 with empty lists, which the client reads as success.
-    destination_refused = [
-        name for name, error in outcome.refused.items() if not isinstance(error, ItemAccessDeniedError)
-    ]
     return AddImagesToBoardResult(
         added_images=outcome.done,
-        failed_images=[*destination_refused, *outcome.failed],
+        failed_images=batch_failed_names(outcome),
         affected_boards=outcome.affected_boards,
     )
 
@@ -164,9 +157,8 @@ def remove_images_from_board(
     viewer = board_viewer(current_user)
     _assert_no_maintenance(lambda: board_items.remove("image", image_names, viewer, check_only=True), _REMOVE_REFUSED)
     outcome = board_items.remove("image", image_names, viewer)
-    # Refused names are skipped, for the same reason as in add_images_to_board.
     return RemoveImagesFromBoardResult(
         removed_images=outcome.done,
-        failed_images=list(outcome.failed),
+        failed_images=batch_failed_names(outcome),
         affected_boards=outcome.affected_boards,
     )

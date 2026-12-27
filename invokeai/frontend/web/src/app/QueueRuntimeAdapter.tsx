@@ -89,7 +89,7 @@ export const QueueRuntimeAdapter = () => {
               owner.signal
             );
             assertAccountScopeCurrent(owner);
-            // Report unconfirmed video attachments; transport does not throw non-fatal failures.
+            // moveToBoard returns failed videos instead of throwing: report them.
             if (result.failed.length > 0) {
               throw new Error(
                 `${result.failed.length} of ${videoNames.length} video(s) could not be added to the board.`

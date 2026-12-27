@@ -3308,17 +3308,15 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
         });
       }
 
-      if (path === '/api/v1/videos/board' && (method === 'POST' || method === 'DELETE')) {
+      if (
+        method === 'POST' &&
+        (path === '/api/v1/videos/board/batch' || path === '/api/v1/videos/board/batch/delete')
+      ) {
         const body = await readJsonBody(request);
-        const video = state.videos.get(body.video_name);
+        const names = Array.isArray(body.video_names) ? [...new Set(body.video_names)] : [];
+        const adding = path.endsWith('/batch');
 
-        if (!video || video.owner_user_id !== MOCK_USER_ID) {
-          return json(404, { detail: 'Video not found' });
-        }
-
-        const oldBoardId = video.board_id ?? 'none';
-
-        if (method === 'POST') {
+        if (adding) {
           if (!body.board_id || !state.boards.has(body.board_id)) {
             return json(404, { detail: 'Board not found' });
           }
@@ -3326,17 +3324,27 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
           if (attachRefusal) {
             return json(...attachRefusal);
           }
-          video.board_id = body.board_id;
-          return json(200, {
-            added_videos: [video.video_name],
-            affected_boards: [...new Set([oldBoardId, body.board_id])],
-          });
         }
 
-        video.board_id = null;
+        const succeeded = [];
+        const affectedBoards = [];
+
+        for (const name of names) {
+          const video = state.videos.get(name);
+
+          if (!video || video.owner_user_id !== MOCK_USER_ID) {
+            continue;
+          }
+          const oldBoardId = video.board_id ?? 'none';
+          video.board_id = adding ? body.board_id : null;
+          succeeded.push(name);
+          affectedBoards.push(...(adding ? [body.board_id, oldBoardId] : ['none', oldBoardId]));
+        }
+
         return json(200, {
-          affected_boards: [...new Set([oldBoardId, 'none'])],
-          removed_videos: [video.video_name],
+          affected_boards: [...new Set(affectedBoards)],
+          failed_videos: [],
+          [adding ? 'added_videos' : 'removed_videos']: succeeded,
         });
       }
 

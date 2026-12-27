@@ -30,6 +30,7 @@ from invokeai.app.api.routers._access import (
 )
 from invokeai.app.api.routers._access import (
     assert_project_owned,
+    batch_failed_names,
     board_item_refusal,
     board_viewer,
     item_action_for_changes,
@@ -1133,7 +1134,8 @@ def add_video_to_board(
     if not outcome.done:
         failure = outcome.failed.get(arg.video_name)
         raise HTTPException(status_code=500, detail="Failed to add video to board") from failure
-    return AddVideosToBoardResult(added_videos=outcome.done, affected_boards=outcome.affected_boards)
+    # Single-video route: a failure here is a 500, never a partial success.
+    return AddVideosToBoardResult(added_videos=outcome.done, failed_videos=[], affected_boards=outcome.affected_boards)
 
 
 @videos_router.delete(
@@ -1154,4 +1156,43 @@ def remove_video_from_board(
     # A missing video is a 404 to anyone but an admin, who gets empty lists.
     if outcome.vanished and not current_user.is_admin:
         raise HTTPException(status_code=404, detail="Video not found")
-    return RemoveVideosFromBoardResult(removed_videos=outcome.done, affected_boards=outcome.affected_boards)
+    return RemoveVideosFromBoardResult(
+        removed_videos=outcome.done, failed_videos=[], affected_boards=outcome.affected_boards
+    )
+
+
+@videos_router.post("/board/batch", operation_id="add_videos_to_board", response_model=AddVideosToBoardResult)
+def add_videos_to_board(
+    current_user: CurrentUserOrDefault,
+    board_id: str = Body(description="The id of the board to add to"),
+    video_names: list[VideoName] = Body(
+        description="The names of the videos to add", embed=True, max_length=MAX_VIDEO_BATCH_SIZE
+    ),
+) -> AddVideosToBoardResult:
+    """Adds a list of videos to a board"""
+    # A board the caller may not add to refuses the whole request.
+    _assert_board_write_access(board_id, current_user)
+    viewer = board_viewer(current_user)
+    outcome = ApiDependencies.invoker.services.board_items.add("video", video_names, board_id, viewer)
+    return AddVideosToBoardResult(
+        added_videos=outcome.done,
+        failed_videos=batch_failed_names(outcome),
+        affected_boards=outcome.affected_boards,
+    )
+
+
+@videos_router.post(
+    "/board/batch/delete", operation_id="remove_videos_from_board", response_model=RemoveVideosFromBoardResult
+)
+def remove_videos_from_board(
+    current_user: CurrentUserOrDefault,
+    batch: VideoNamesBatch,
+) -> RemoveVideosFromBoardResult:
+    """Removes a list of videos from their board, if they had one"""
+    viewer = board_viewer(current_user)
+    outcome = ApiDependencies.invoker.services.board_items.remove("video", batch.video_names, viewer)
+    return RemoveVideosFromBoardResult(
+        removed_videos=outcome.done,
+        failed_videos=batch_failed_names(outcome),
+        affected_boards=outcome.affected_boards,
+    )

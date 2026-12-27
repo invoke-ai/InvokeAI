@@ -11,7 +11,6 @@ vi.mock('@platform/transport/http', () => ({
   apiFetch: vi.fn(),
   apiFetchJson: mocks.apiFetchJson,
   apiFetchRaw: vi.fn(),
-  HttpRequestIdentityExpiredError: class HttpRequestIdentityExpiredError extends Error {},
   sleep: vi.fn(),
 }));
 

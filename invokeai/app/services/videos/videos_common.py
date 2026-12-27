@@ -58,7 +58,9 @@ class UnstarredVideosResult(VideoResultWithAffectedBoards):
 
 class AddVideosToBoardResult(VideoResultWithAffectedBoards):
     added_videos: list[str] = Field(description="The video names that were added to the board")
+    failed_videos: list[str] = Field(description="The video names that could not be added to the board")
 
 
 class RemoveVideosFromBoardResult(VideoResultWithAffectedBoards):
     removed_videos: list[str] = Field(description="The video names that were removed from their board")
+    failed_videos: list[str] = Field(description="The video names that could not be removed from their board")

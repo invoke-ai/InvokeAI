@@ -16,16 +16,6 @@ const MockApiError = vi.hoisted(
     }
 );
 
-const MockHttpRequestIdentityExpiredError = vi.hoisted(
-  () =>
-    class HttpRequestIdentityExpiredError extends Error {
-      constructor() {
-        super('The identity lifetime that started this HTTP request is no longer active.');
-        this.name = 'HttpRequestIdentityExpiredError';
-      }
-    }
-);
-
 const mocks = vi.hoisted(() => ({
   apiFetchJson: vi.fn(),
 }));
@@ -36,7 +26,6 @@ vi.mock('@platform/transport/http', () => ({
   apiFetch: vi.fn(),
   apiFetchJson: mocks.apiFetchJson,
   apiFetchRaw: vi.fn(),
-  HttpRequestIdentityExpiredError: MockHttpRequestIdentityExpiredError,
   sleep: vi.fn(),
 }));
 
@@ -218,25 +207,18 @@ describe('galleryItemOrganization transport and confirmed outcomes', () => {
 
   it('moves mixed media to a real board once per deduplicated item and ignores unconfirmed response effects', async () => {
     const refs = [imageRef('still.png'), videoRef('one.mp4'), videoRef('one.mp4'), videoRef('locked.mp4')];
-    mocks.apiFetchJson.mockImplementation((url: string, init?: RequestInit) => {
-      const body = JSON.parse(String(init?.body)) as { image_names?: string[]; video_name?: string };
-
+    mocks.apiFetchJson.mockImplementation((url: string) => {
       if (url === '/api/v1/board_images/batch') {
         return Promise.resolve({
           added_images: ['still.png'],
           affected_boards: ['source-image', 'destination'],
         });
       }
-      if (body.video_name === 'one.mp4') {
-        return Promise.resolve({
-          added_videos: ['one.mp4'],
-          affected_boards: ['source-video', 'destination'],
-        });
-      }
 
       return Promise.resolve({
-        added_videos: ['unexpected.mp4'],
-        affected_boards: ['must-not-be-reported'],
+        added_videos: ['one.mp4', 'unexpected.mp4'],
+        affected_boards: ['source-video', 'destination'],
+        failed_videos: ['locked.mp4'],
       });
     });
 
@@ -245,16 +227,16 @@ describe('galleryItemOrganization transport and confirmed outcomes', () => {
       failed: [videoRef('locked.mp4')],
       succeeded: [imageRef('still.png'), videoRef('one.mp4')],
     });
-    expect(mocks.apiFetchJson).toHaveBeenCalledTimes(3);
+    expect(mocks.apiFetchJson).toHaveBeenCalledTimes(2);
     expect(mocks.apiFetchJson).toHaveBeenCalledWith('/api/v1/board_images/batch', {
       body: JSON.stringify({ board_id: 'destination', image_names: ['still.png'] }),
       method: 'POST',
       signal: undefined,
     });
-    expect(mocks.apiFetchJson).toHaveBeenCalledWith('/api/v1/videos/board', {
-      body: JSON.stringify({ board_id: 'destination', video_name: 'one.mp4' }),
+    expect(mocks.apiFetchJson).toHaveBeenCalledWith('/api/v1/videos/board/batch', {
+      body: JSON.stringify({ board_id: 'destination', video_names: ['one.mp4', 'locked.mp4'] }),
       method: 'POST',
-      signal: expect.any(AbortSignal),
+      signal: undefined,
     });
   });
 
@@ -269,6 +251,7 @@ describe('galleryItemOrganization transport and confirmed outcomes', () => {
 
       return Promise.resolve({
         affected_boards: ['none', 'source-video'],
+        failed_videos: [],
         removed_videos: ['clip.mp4'],
       });
     });
@@ -285,236 +268,52 @@ describe('galleryItemOrganization transport and confirmed outcomes', () => {
       method: 'POST',
       signal: undefined,
     });
-    expect(mocks.apiFetchJson).toHaveBeenCalledWith('/api/v1/videos/board', {
-      body: JSON.stringify({ video_name: 'clip.mp4' }),
-      method: 'DELETE',
-      signal: expect.any(AbortSignal),
+    expect(mocks.apiFetchJson).toHaveBeenCalledWith('/api/v1/videos/board/batch/delete', {
+      body: JSON.stringify({ video_names: ['clip.mp4'] }),
+      method: 'POST',
+      signal: undefined,
     });
   });
 
-  it('limits video board movement to four requests in flight', async () => {
-    const refs = Array.from({ length: 9 }, (_, index) => videoRef(`clip-${index}.mp4`));
-    const releases: (() => void)[] = [];
-    let active = 0;
-    let maxActive = 0;
-    let started = 0;
+  it('keeps the image move when the video destination is refused', async () => {
+    mocks.apiFetchJson.mockImplementation((url: string) =>
+      url === '/api/v1/board_images/batch'
+        ? Promise.resolve({ added_images: ['still.png'], affected_boards: ['source-image', 'destination'] })
+        : Promise.reject(new MockApiError('Not authorized to change this board', 403))
+    );
 
-    mocks.apiFetchJson.mockImplementation((_url: string, init?: RequestInit) => {
-      const { video_name: videoName } = JSON.parse(String(init?.body)) as { video_name: string };
-      active += 1;
-      started += 1;
-      maxActive = Math.max(maxActive, active);
-
-      return new Promise((resolve) => {
-        releases.push(() => {
-          active -= 1;
-          resolve({
-            added_videos: [videoName],
-            affected_boards: ['destination'],
-          });
-        });
-      });
-    });
-
-    const movement = galleryItemOrganization.moveToBoard(refs, 'destination');
-
-    while (started < refs.length) {
-      await vi.waitFor(() => {
-        expect(releases.length).toBeGreaterThan(0);
-      });
-      releases.shift()?.();
-      await Promise.resolve();
-    }
-    while (releases.length > 0) {
-      releases.shift()?.();
-    }
-
-    await expect(movement).resolves.toEqual({
-      affectedBoardIds: ['destination'],
-      failed: [],
-      succeeded: refs,
-    });
-    expect(maxActive).toBe(4);
-    expect(mocks.apiFetchJson).toHaveBeenCalledTimes(refs.length);
-  });
-
-  it.each([
-    {
-      error: () => new MockApiError('Unauthorized', 401),
-      label: 'HTTP 401',
-    },
-    {
-      error: () => new MockHttpRequestIdentityExpiredError(),
-      label: 'expired HTTP identity',
-    },
-  ])(
-    'stops scheduling after fatal $label and discards all video outcomes while retaining the image partition',
-    async ({ error }) => {
-      const refs = [imageRef('still.png'), ...Array.from({ length: 8 }, (_, index) => videoRef(`clip-${index}.mp4`))];
-      const initialVideoReleases: (() => void)[] = [];
-      let rejectFatal: ((error: unknown) => void) | undefined;
-      let videoRequests = 0;
-
-      mocks.apiFetchJson.mockImplementation((url: string, init?: RequestInit) => {
-        if (url === '/api/v1/board_images/batch') {
-          return Promise.resolve({
-            added_images: ['still.png'],
-            affected_boards: ['source-image', 'destination'],
-          });
-        }
-
-        const { video_name: videoName } = JSON.parse(String(init?.body)) as { video_name: string };
-        const videoIndex = Number(videoName.slice('clip-'.length, -'.mp4'.length));
-
-        videoRequests += 1;
-
-        if (videoIndex === 0) {
-          return new Promise((_resolve, reject) => {
-            rejectFatal = reject;
-          });
-        }
-        if (videoIndex < 4) {
-          return new Promise((resolve) => {
-            initialVideoReleases.push(() => {
-              resolve({
-                added_videos: [videoName],
-                affected_boards: ['source-video', 'destination'],
-              });
-            });
-          });
-        }
-
-        return Promise.resolve({
-          added_videos: [videoName],
-          affected_boards: ['must-not-be-reported'],
-        });
-      });
-
-      const movement = galleryItemOrganization.moveToBoard(refs, 'destination');
-
-      await vi.waitFor(() => {
-        expect(videoRequests).toBe(4);
-        expect(rejectFatal).toBeDefined();
-        expect(initialVideoReleases).toHaveLength(3);
-      });
-      rejectFatal?.(error());
-      await Promise.resolve();
-      for (const release of initialVideoReleases) {
-        release();
-      }
-
-      await expect(movement).resolves.toEqual({
-        affectedBoardIds: ['destination', 'source-image'],
-        failed: refs.slice(1),
-        succeeded: [imageRef('still.png')],
-      });
-      expect(videoRequests).toBe(4);
-    }
-  );
-
-  it('binds video movement to the captured account lifetime when the caller omits a signal', async () => {
-    const refs = [imageRef('still.png'), ...Array.from({ length: 8 }, (_, index) => videoRef(`clip-${index}.mp4`))];
-    let videoRequests = 0;
-
-    mocks.apiFetchJson.mockImplementation((url: string, init?: RequestInit) => {
-      if (url === '/api/v1/board_images/batch') {
-        return Promise.resolve({
-          added_images: ['still.png'],
-          affected_boards: ['source-image', 'destination'],
-        });
-      }
-
-      videoRequests += 1;
-      const signal = init?.signal;
-
-      if (!signal) {
-        return Promise.reject(new Error('Video movement did not capture the account lifetime signal.'));
-      }
-
-      return new Promise((_resolve, reject) => {
-        const rejectAborted = () => reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
-
-        if (signal.aborted) {
-          rejectAborted();
-          return;
-        }
-        signal.addEventListener('abort', rejectAborted, { once: true });
-      });
-    });
-
-    const movement = galleryItemOrganization.moveToBoard(refs, 'destination');
-
-    await vi.waitFor(() => {
-      expect(videoRequests).toBe(4);
-    });
-    accountLifecycle.activate('replacement-user');
-
-    await expect(movement).resolves.toEqual({
+    await expect(
+      galleryItemOrganization.moveToBoard([imageRef('still.png'), videoRef('clip.mp4')], 'destination')
+    ).resolves.toEqual({
       affectedBoardIds: ['destination', 'source-image'],
-      failed: refs.slice(1),
+      failed: [videoRef('clip.mp4')],
       succeeded: [imageRef('still.png')],
     });
-    expect(videoRequests).toBe(4);
   });
 
-  it.each([403, 500])('keeps an isolated HTTP %s video move failure item-local', async (status) => {
-    const refs = Array.from({ length: 6 }, (_, index) => videoRef(`clip-${index}.mp4`));
-
-    mocks.apiFetchJson.mockImplementation((_url: string, init?: RequestInit) => {
-      const { video_name: videoName } = JSON.parse(String(init?.body)) as { video_name: string };
-
-      if (videoName === 'clip-0.mp4') {
-        return Promise.reject(new MockApiError('Item move failed', status));
-      }
-
-      return Promise.resolve({
-        added_videos: [videoName],
-        affected_boards: ['destination'],
-      });
-    });
-
-    await expect(galleryItemOrganization.moveToBoard(refs, 'destination')).resolves.toEqual({
-      affectedBoardIds: ['destination'],
-      failed: [videoRef('clip-0.mp4')],
-      succeeded: refs.slice(1),
-    });
-    expect(mocks.apiFetchJson).toHaveBeenCalledTimes(refs.length);
-  });
-
-  it('stops scheduling video moves after abort and leaves aborted or unstarted refs unconfirmed', async () => {
+  it('sends no further video move after abort and confirms nothing', async () => {
     const controller = new AbortController();
-    const refs = Array.from({ length: 8 }, (_, index) => videoRef(`clip-${index}.mp4`));
+    const refs = Array.from({ length: 2500 }, (_, index) => videoRef(`clip-${index}.mp4`));
+    let answer: (() => void) | undefined;
 
-    mocks.apiFetchJson.mockImplementation((_url: string, init?: RequestInit) => {
-      const signal = init?.signal;
-      if (!signal) {
-        throw new Error('Expected the caller abort signal');
-      }
+    mocks.apiFetchJson.mockImplementation((_url: string, init: { body: string }) => {
+      const { video_names: videoNames } = JSON.parse(init.body) as { video_names: string[] };
 
-      return new Promise((_resolve, reject) => {
-        const rejectAborted = () => reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
-
-        if (signal.aborted) {
-          rejectAborted();
-          return;
-        }
-        signal.addEventListener('abort', rejectAborted, { once: true });
+      return new Promise((resolve) => {
+        answer = () => resolve({ added_videos: videoNames, affected_boards: ['destination'], failed_videos: [] });
       });
     });
 
     const movement = galleryItemOrganization.moveToBoard(refs, 'destination', controller.signal);
 
     await vi.waitFor(() => {
-      expect(mocks.apiFetchJson).toHaveBeenCalledTimes(4);
+      expect(answer).toBeDefined();
     });
     controller.abort(new DOMException('Stopped', 'AbortError'));
+    answer?.();
 
-    await expect(movement).resolves.toEqual({
-      affectedBoardIds: [],
-      failed: refs,
-      succeeded: [],
-    });
-    expect(mocks.apiFetchJson).toHaveBeenCalledTimes(4);
+    await expect(movement).resolves.toEqual({ affectedBoardIds: [], failed: refs, succeeded: [] });
+    expect(mocks.apiFetchJson).toHaveBeenCalledTimes(1);
   });
 
   it.each([
@@ -561,6 +360,8 @@ describe('galleryItemOrganization past the server’s per-request name cap', () 
     '/api/v1/images/delete': 'deleted_images',
     '/api/v1/images/star': 'starred_images',
     '/api/v1/images/unstar': 'unstarred_images',
+    '/api/v1/videos/board/batch': 'added_videos',
+    '/api/v1/videos/board/batch/delete': 'removed_videos',
     '/api/v1/videos/delete': 'deleted_videos',
     '/api/v1/videos/star': 'starred_videos',
     '/api/v1/videos/unstar': 'unstarred_videos',
@@ -582,7 +383,11 @@ describe('galleryItemOrganization past the server’s per-request name cap', () 
   const sentTo = (endpoint: string): string[][] =>
     mocks.apiFetchJson.mock.calls
       .filter(([url]) => url === endpoint)
-      .map(([, init]) => Object.values(JSON.parse(String(init.body)) as Record<string, string[]>)[0]!);
+      .map(([, init]) => {
+        const body = JSON.parse(String(init.body)) as { image_names?: string[]; video_names?: string[] };
+
+        return body.image_names ?? body.video_names!;
+      });
 
   beforeEach(() => {
     accountLifecycle.activate('organization-test-user');
@@ -604,6 +409,18 @@ describe('galleryItemOrganization past the server’s per-request name cap', () 
       names(refs('video', 1200).slice(0, 1000)),
       names(refs('video', 1200).slice(1000)),
     ]);
+  });
+
+  it.each([
+    { boardId: 'board-1', endpoint: '/api/v1/videos/board/batch' },
+    { boardId: 'none', endpoint: '/api/v1/videos/board/batch/delete' },
+  ])('moves more videos than one request may name to $boardId', async ({ boardId, endpoint }) => {
+    const videos = refs('video', 1200);
+
+    const result = await galleryItemOrganization.moveToBoard(videos, boardId);
+
+    expect(result).toEqual({ affectedBoardIds: ['board-1'], failed: [], succeeded: videos });
+    expect(sentTo(endpoint)).toEqual([names(videos.slice(0, 1000)), names(videos.slice(1000))]);
   });
 
   it('sends 1,000 items of a kind in one request and 1,001 in two', async () => {

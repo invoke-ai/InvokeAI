@@ -20,6 +20,7 @@ from invokeai.app.services.board_access.board_access_common import (
     ItemAccessDeniedError,
     ItemAction,
 )
+from invokeai.app.services.board_items.board_items_default import BoardItemsOutcome
 from invokeai.app.services.board_records.board_records_common import BoardRecordNotFoundException
 from invokeai.app.services.project_records.project_records_common import ProjectRecordNotFoundError
 
@@ -77,6 +78,19 @@ def board_item_refusal(error: Exception, item_detail: str) -> HTTPException:
     if isinstance(error, (BoardRecordNotFoundException, BoardAccessDeniedError)):
         return board_refusal(error)
     return HTTPException(status_code=403, detail=item_detail)
+
+
+def batch_failed_names(outcome: BoardItemsOutcome) -> list[str]:
+    """The names a batch route reports as failed.
+
+    A refused item is that name's own problem: a skip, as in the other batch routes, so that one foreign name does not
+    cost the caller the rest. A destination that refuses mid-batch (access revoked, board deleted) is the request's
+    problem: skipped, it would answer success with empty lists, which the client reads as success.
+    """
+    destination_refused = [
+        name for name, error in outcome.refused.items() if not isinstance(error, ItemAccessDeniedError)
+    ]
+    return [*destination_refused, *outcome.failed]
 
 
 def assert_board_changes(

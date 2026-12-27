@@ -225,8 +225,24 @@ def test_removing_a_missing_image_reports_nothing(client: TestClient, method: st
     assert response.json() == {"removed_images": [], "failed_images": [], "affected_boards": []}
 
 
-def test_a_batch_add_fails_names_the_destination_refused_and_skips_refused_images(
-    monkeypatch: pytest.MonkeyPatch, mock_invoker: Invoker, client: TestClient, board_id: str
+@pytest.mark.parametrize(
+    ("path", "status", "names_field", "done_field", "failed_field"),
+    [
+        ("/api/v1/board_images/batch", 201, "image_names", "added_images", "failed_images"),
+        ("/api/v1/videos/board/batch", 200, "video_names", "added_videos", "failed_videos"),
+    ],
+    ids=["images", "videos"],
+)
+def test_a_batch_add_fails_names_the_destination_refused_and_skips_refused_items(
+    monkeypatch: pytest.MonkeyPatch,
+    mock_invoker: Invoker,
+    client: TestClient,
+    board_id: str,
+    path: str,
+    status: int,
+    names_field: str,
+    done_field: str,
+    failed_field: str,
 ) -> None:
     _report(
         monkeypatch,
@@ -242,17 +258,32 @@ def test_a_batch_add_fails_names_the_destination_refused_and_skips_refused_image
         affected_boards=[board_id, "none"],
     )
 
-    response = client.post("/api/v1/board_images/batch", json={"board_id": board_id, "image_names": ["any"]})
+    response = client.post(path, json={"board_id": board_id, names_field: ["any"]})
 
-    assert response.status_code == 201
+    assert response.status_code == status
     body = response.json()
-    assert body["added_images"] == ["done"]
-    assert sorted(body["failed_images"]) == ["broken", "deleted", "revoked"]
+    assert body[done_field] == ["done"]
+    assert sorted(body[failed_field]) == ["broken", "deleted", "revoked"]
     assert body["affected_boards"] == [board_id, "none"]
 
 
+@pytest.mark.parametrize(
+    ("path", "status", "names_field", "done_field", "failed_field"),
+    [
+        ("/api/v1/board_images/batch/delete", 201, "image_names", "removed_images", "failed_images"),
+        ("/api/v1/videos/board/batch/delete", 200, "video_names", "removed_videos", "failed_videos"),
+    ],
+    ids=["images", "videos"],
+)
 def test_a_batch_remove_lists_failed_names_and_skips_refused_ones(
-    monkeypatch: pytest.MonkeyPatch, mock_invoker: Invoker, client: TestClient
+    monkeypatch: pytest.MonkeyPatch,
+    mock_invoker: Invoker,
+    client: TestClient,
+    path: str,
+    status: int,
+    names_field: str,
+    done_field: str,
+    failed_field: str,
 ) -> None:
     _report(
         monkeypatch,
@@ -264,11 +295,11 @@ def test_a_batch_remove_lists_failed_names_and_skips_refused_ones(
         affected_boards=["none", "board-p"],
     )
 
-    response = client.post("/api/v1/board_images/batch/delete", json={"image_names": ["any"]})
+    response = client.post(path, json={names_field: ["any"]})
 
-    assert response.status_code == 201
+    assert response.status_code == status
     assert response.json() == {
-        "removed_images": ["done"],
-        "failed_images": ["broken"],
+        done_field: ["done"],
+        failed_field: ["broken"],
         "affected_boards": ["none", "board-p"],
     }
