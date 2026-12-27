@@ -1,4 +1,3 @@
-/* oxlint-disable react-perf/jsx-no-new-function-as-prop */
 import type { ProjectSummary } from '@workbench/projects/library';
 
 import { ChakraProvider } from '@chakra-ui/react';

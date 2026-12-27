@@ -1,4 +1,3 @@
-/* eslint-disable react-perf/jsx-no-new-object-as-prop */
 import type { QueueReadModel } from '@features/queue/core/types';
 
 import { ChakraProvider } from '@chakra-ui/react';

@@ -268,7 +268,6 @@ const writeConsole = (entry: LogEntry): void => {
       payload.durationMs = entry.durationMs;
     }
 
-    // oxlint-disable-next-line no-console -- the console sink is the opt-in output destination
     console[CONSOLE_METHODS[entry.level]](label, payload);
   } catch {
     // Console failures never affect the originating action.

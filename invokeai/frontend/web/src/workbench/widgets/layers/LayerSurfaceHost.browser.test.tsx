@@ -1,4 +1,3 @@
-/* oxlint-disable react-perf/jsx-no-new-function-as-prop */
 import type * as GalleryModule from '@features/gallery';
 import type { GalleryBoard } from '@features/gallery';
 import type { CanvasNodeContract } from '@workbench/canvas-engine/api';

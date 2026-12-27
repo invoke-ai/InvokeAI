@@ -217,7 +217,6 @@ vi.mock('@workbench/widget-frame', () => {
     workflows: [{ document: graph }],
   };
   const subscribe = () => () => {};
-  /* eslint-disable react-perf/jsx-no-new-object-as-prop -- Stable adapter and runtime fixtures for the mounted editor. */
   const adapter = {
     capabilities: { getSnapshot: () => ({ canUseCache: true }), subscribe },
     commands: {
@@ -272,7 +271,6 @@ vi.mock('@workbench/widget-frame', () => {
     region: 'center',
     typeId: 'workflow',
   } as const;
-  /* eslint-enable react-perf/jsx-no-new-object-as-prop */
 
   const WorkflowEditorWidget = () => (
     <WorkflowUiProvider adapter={adapter as never}>

@@ -1,4 +1,3 @@
-/* oxlint-disable react-perf/jsx-no-new-function-as-prop */
 import type { DragEndEvent, DragOverEvent } from '@dnd-kit/core';
 
 import { Box, ChakraProvider } from '@chakra-ui/react';

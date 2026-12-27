@@ -1,6 +1,5 @@
 import type { IntermediatesOperation } from '@features/intermediates/core/types';
 import type { TFunction } from 'i18next';
-/* eslint-disable react-perf/jsx-no-new-function-as-prop */
 
 import { Alert, HStack, Progress, Stack, Text } from '@chakra-ui/react';
 import {

@@ -390,7 +390,6 @@ export const CallSavedWorkflowSyncRuntime = () => {
     }
   };
 
-  /* eslint-disable react-hooks/rules-of-hooks -- useMountEffect is the repository's explicit useEffect wrapper */
   useMountEffect(() => {
     const reconciler = createDeferredCallSavedWorkflowReconciler(reconcile);
     reconciler.schedule();
@@ -436,7 +435,6 @@ export const CallSavedWorkflowSyncRuntime = () => {
       unsubscribeLibrary();
     };
   });
-  /* eslint-enable react-hooks/rules-of-hooks */
 
   return null;
 };

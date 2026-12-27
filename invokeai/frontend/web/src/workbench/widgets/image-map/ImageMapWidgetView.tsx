@@ -209,9 +209,7 @@ export const ImageMapWidgetView = ({ runtime }: WidgetViewProps) => {
         actionLabel={retainedDataError ? t('common.retry') : t('widgets.imageMap.checkAgain')}
         detail={
           canManageModels ? (
-            // oxlint-disable-next-line react-perf/jsx-no-jsx-as-prop -- one message on a cold state.
             <Trans
-              // oxlint-disable-next-line react-perf/jsx-no-jsx-as-prop, react-perf/jsx-no-new-object-as-prop -- the link sits inside the sentence.
               components={{ model: <ImageIndexModelInstallLink modelName={modelName} /> }}
               i18nKey="widgets.imageMap.modelMissingAdmin"
               t={t}

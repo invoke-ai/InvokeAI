@@ -1,4 +1,3 @@
-/* oxlint-disable react-perf/jsx-no-new-object-as-prop */
 import { ChakraProvider } from '@chakra-ui/react';
 import { compositeColors, getContrastRatio } from '@platform/ui/theme/contrastRatio.testing';
 import { system } from '@theme/system';

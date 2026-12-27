@@ -1,5 +1,4 @@
 import '@fontsource/inter/index.css';
-/* oxlint-disable react-perf/jsx-no-new-function-as-prop */
 import type { CanvasProjectMutation } from '@workbench/canvas-engine/api';
 import type { CanvasStagingSlot } from '@workbench/canvasStagingView';
 import type { WorkbenchState } from '@workbench/projectContracts';

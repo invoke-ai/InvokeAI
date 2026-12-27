@@ -1,4 +1,3 @@
-/* eslint-disable react-perf/jsx-no-jsx-as-prop, react-perf/jsx-no-new-array-as-prop, react-perf/jsx-no-new-function-as-prop, react-perf/jsx-no-new-object-as-prop */
 import type { ListRowProps } from '@platform/ui/list/List';
 
 import { Box, Flex, HStack, Icon, Text } from '@chakra-ui/react';

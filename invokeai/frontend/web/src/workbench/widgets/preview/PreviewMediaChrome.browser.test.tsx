@@ -1,4 +1,3 @@
-/* oxlint-disable react-perf/jsx-no-new-array-as-prop, react-perf/jsx-no-new-function-as-prop, react-perf/jsx-no-new-object-as-prop */
 import type { GalleryImageItem, GalleryVideoItem } from '@features/gallery';
 import type { QueueProgressSession } from '@features/queue/contracts';
 import type * as queueDevicesModule from '@features/queue/devices';

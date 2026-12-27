@@ -1,4 +1,4 @@
-/* eslint-disable react-perf/jsx-no-jsx-as-prop, react-perf/jsx-no-new-function-as-prop, react-perf/jsx-no-new-object-as-prop */
+/* eslint-disable react-perf/jsx-no-new-function-as-prop */
 import type { ModelConfig } from '@features/models/core/types';
 import type { ReactNode } from 'react';
 

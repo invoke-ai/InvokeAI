@@ -1,4 +1,3 @@
-/* oxlint-disable react-perf/jsx-no-new-object-as-prop */
 import type { GalleryItem, GalleryItemRef } from '@features/gallery/contracts';
 import type { QueueProgressSession } from '@features/queue/contracts';
 import type { ExtensionRegistry } from '@workbench/extensions/extensionRegistry';

@@ -1,4 +1,3 @@
-/* oxlint-disable react-perf/jsx-no-jsx-as-prop, react-perf/jsx-no-new-function-as-prop -- ListItem slots take JSX; the React Compiler memoizes them. */
 import type { ListContextMenuAnchor } from '@platform/ui/list/ListItem';
 import type { ReactNode } from 'react';
 

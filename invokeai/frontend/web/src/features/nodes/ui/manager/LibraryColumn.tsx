@@ -1,4 +1,3 @@
-/* eslint-disable react-perf/jsx-no-jsx-as-prop, react-perf/jsx-no-new-array-as-prop, react-perf/jsx-no-new-function-as-prop, react-perf/jsx-no-new-object-as-prop */
 import { useCustomNodesSelector } from '@features/nodes/data/nodesStore';
 import { NodePackList } from '@features/nodes/ui/library/NodePackList';
 import { openNodePackDetail, updateNodesUi, useNodesUiSelector } from '@features/nodes/ui/nodesUiStore';

@@ -5,7 +5,6 @@ import type {
   PreparedDocumentEdit,
 } from '@workbench/canvas-engine/api';
 import type { StructuralEngineStub } from '@workbench/canvas-engine/controllers/structuralEngine.testStub';
-/* oxlint-disable react-perf/jsx-no-new-function-as-prop */
 
 import { ChakraProvider } from '@chakra-ui/react';
 import { applyThemeToRoot } from '@theme/applyTheme';

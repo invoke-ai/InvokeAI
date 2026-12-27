@@ -1,4 +1,3 @@
-/* eslint-disable react-perf/jsx-no-new-function-as-prop */
 import type { GalleryItem } from '@features/gallery';
 import type { GalleryHost, GalleryPickerAccept } from '@features/gallery/picker';
 import type { ModelConfig } from '@features/models/core/types';

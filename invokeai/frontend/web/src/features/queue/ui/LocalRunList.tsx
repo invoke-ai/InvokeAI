@@ -1,5 +1,4 @@
 import type { QueueFilterId } from '@features/queue/core/queueTabs';
-/* eslint-disable react-perf/jsx-no-jsx-as-prop */
 import type { MouseEvent as ReactMouseEvent } from 'react';
 
 import { Box, Icon, Text } from '@chakra-ui/react';

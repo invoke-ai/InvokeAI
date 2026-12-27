@@ -1,5 +1,3 @@
-/* oxlint-disable react-perf/jsx-no-new-function-as-prop */
-
 import type * as PsdExportModule from '@workbench/canvas-engine/export/psdExport';
 import type { CanvasEngine } from '@workbench/canvas-operations/createCanvasEngine';
 import type { Project } from '@workbench/projectContracts';

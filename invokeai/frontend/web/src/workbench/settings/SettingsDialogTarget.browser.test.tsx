@@ -1,4 +1,3 @@
-/* oxlint-disable react-perf/jsx-no-new-object-as-prop */
 import type { Project } from '@workbench/projectContracts';
 import type * as projectsApi from '@workbench/projects/api';
 import type { WidgetRuntimeApi, WidgetViewProps } from '@workbench/widgetContracts';

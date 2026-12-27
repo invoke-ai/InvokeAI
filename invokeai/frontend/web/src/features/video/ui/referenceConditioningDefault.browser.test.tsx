@@ -1,4 +1,3 @@
-/* oxlint-disable react-perf/jsx-no-new-function-as-prop */
 import type { GalleryVideoItem } from '@features/gallery';
 import type * as GalleryModule from '@features/gallery';
 import type { VideoReferenceItem, VideoWidgetValues } from '@features/video/core/types';

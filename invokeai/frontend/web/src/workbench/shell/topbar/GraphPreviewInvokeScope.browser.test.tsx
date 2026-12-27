@@ -150,7 +150,6 @@ const PORT: WorkflowGraphPreviewPort = {
 
 const Preview = ({ onOpenChange }: { onOpenChange: (isOpen: boolean) => void }) => (
   <GraphPreviewInvokeScope
-    // oxlint-disable-next-line react-perf/jsx-no-new-function-as-prop -- one preview per test render.
     render={(invoke) => (
       <GraphPreviewDialog
         graphId="canvas-graph"

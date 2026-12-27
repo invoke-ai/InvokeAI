@@ -1,4 +1,3 @@
-/* oxlint-disable react-perf/jsx-no-new-function-as-prop */
 import { accountLifecycle, captureAccountScope } from '@platform/state/accountLifecycle';
 import { isModalPresent } from '@platform/ui/modalPresence';
 import { act } from 'react';

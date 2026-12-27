@@ -1,4 +1,3 @@
-/* oxlint-disable react-perf/jsx-no-new-function-as-prop, react-perf/jsx-no-new-array-as-prop */
 import type { ProjectSummaryDTO } from '@workbench/projects/api';
 import type * as projectsApi from '@workbench/projects/api';
 import type * as coversModule from '@workbench/projects/covers';

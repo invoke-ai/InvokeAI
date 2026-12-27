@@ -1,5 +1,4 @@
 import type { CanvasStagingAreaContractV2, CanvasStagingCandidateContract } from '@workbench/canvas-engine/api';
-/* oxlint-disable react-perf/jsx-no-new-object-as-prop, react-perf/jsx-no-new-function-as-prop */
 import type { CanvasStagingSlot } from '@workbench/canvasStagingView';
 
 import { Box, HStack, Menu, Portal, ScrollArea, Skeleton, Spinner, Stack, Text } from '@chakra-ui/react';

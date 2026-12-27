@@ -1,6 +1,5 @@
 import type { MouseEvent } from 'react';
 
-/* oxlint-disable react-perf/jsx-no-new-object-as-prop -- Menu positioning is a declarative configuration. */
 import { Icon, Menu, Portal, Text } from '@chakra-ui/react';
 import { isSafeUrl } from '@features/models/core/modelSettingsIO';
 import { Button } from '@platform/ui/Button';

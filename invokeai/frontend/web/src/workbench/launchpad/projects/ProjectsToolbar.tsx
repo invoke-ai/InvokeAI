@@ -6,7 +6,6 @@ import { ArrowUpDownIcon, CheckIcon, LayoutGridIcon, ListIcon, SearchIcon, XIcon
 import { useCallback, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
-/* eslint-disable react-perf/jsx-no-jsx-as-prop */
 import type { ProjectSortId, ProjectsViewId } from './projectLibraryView';
 
 import { isProjectsViewId, PROJECT_SORT_IDS, PROJECTS_VIEW_IDS } from './projectLibraryView';

@@ -1,4 +1,3 @@
-/* oxlint-disable react-perf/jsx-no-new-function-as-prop */
 import { Icon } from '@chakra-ui/react';
 import { GenerationSectionJumpMenu } from '@features/generation/components';
 import { useModelsSelector } from '@features/models';

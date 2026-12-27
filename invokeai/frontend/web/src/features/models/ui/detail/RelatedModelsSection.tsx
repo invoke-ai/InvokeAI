@@ -1,4 +1,4 @@
-/* eslint-disable react-perf/jsx-no-jsx-as-prop, react-perf/jsx-no-new-array-as-prop, react-perf/jsx-no-new-function-as-prop, react-perf/jsx-no-new-object-as-prop */
+/* eslint-disable react-perf/jsx-no-jsx-as-prop, react-perf/jsx-no-new-function-as-prop, react-perf/jsx-no-new-object-as-prop */
 import type { RelatableModel } from '@features/models/core/relationships';
 import type { ModelConfig } from '@features/models/core/types';
 import type { ArchitectureCapabilitiesSnapshot } from '@features/models/data/architectureCapabilitiesStore';

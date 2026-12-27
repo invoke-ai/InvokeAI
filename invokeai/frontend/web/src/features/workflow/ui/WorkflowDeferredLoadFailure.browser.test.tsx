@@ -1,4 +1,3 @@
-/* eslint-disable react-perf/jsx-no-new-object-as-prop, react-perf/jsx-no-new-function-as-prop -- explicit per-case test props */
 import type * as DeferredModuleModule from '@platform/react/deferredModule';
 
 import { ChakraProvider } from '@chakra-ui/react';

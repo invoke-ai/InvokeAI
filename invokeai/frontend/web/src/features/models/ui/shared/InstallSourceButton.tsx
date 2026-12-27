@@ -1,4 +1,3 @@
-/* eslint-disable react-perf/jsx-no-new-function-as-prop */
 import { Badge, HStack, Icon, Spinner } from '@chakra-ui/react';
 import { openInstallQueue, openModelDetail } from '@features/models/ui/uiStore';
 import { Button } from '@platform/ui';

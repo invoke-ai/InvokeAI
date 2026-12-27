@@ -1,4 +1,3 @@
-/* oxlint-disable react-perf/jsx-no-new-object-as-prop */
 import type * as draftRegistry from '@platform/react/draftRegistry';
 import type { FloatingWidgetState } from '@workbench/layoutContracts';
 import type * as settingsStore from '@workbench/settings/store';

@@ -1,4 +1,3 @@
-/* oxlint-disable react-perf/jsx-no-new-function-as-prop */
 import { ChakraProvider } from '@chakra-ui/react';
 import { Dialog } from '@platform/ui/Dialog';
 import { isModalPresent } from '@platform/ui/modalPresence';

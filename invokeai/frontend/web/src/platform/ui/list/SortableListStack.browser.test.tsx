@@ -1,4 +1,3 @@
-/* eslint-disable react-perf/jsx-no-jsx-as-prop, react-perf/jsx-no-new-function-as-prop */
 import { ChakraProvider, Portal } from '@chakra-ui/react';
 import { Dialog } from '@platform/ui/Dialog';
 import { system } from '@theme/system';

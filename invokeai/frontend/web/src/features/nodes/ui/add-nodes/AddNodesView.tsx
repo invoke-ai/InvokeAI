@@ -1,4 +1,3 @@
-/* eslint-disable react-perf/jsx-no-jsx-as-prop, react-perf/jsx-no-new-function-as-prop, react-perf/jsx-no-new-object-as-prop */
 import { Alert, Box, HStack, Icon, Input, Stack, Text } from '@chakra-ui/react';
 import { validateInstallSource } from '@features/nodes/core/installSource';
 import { useCustomNodesSelector } from '@features/nodes/data/nodesStore';

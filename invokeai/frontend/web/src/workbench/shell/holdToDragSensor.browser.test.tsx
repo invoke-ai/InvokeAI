@@ -1,4 +1,3 @@
-/* oxlint-disable react-perf/jsx-no-new-function-as-prop, react-perf/jsx-no-new-object-as-prop */
 import { DndContext, useDraggable, useSensor, useSensors } from '@dnd-kit/core';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';

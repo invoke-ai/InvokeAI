@@ -1,4 +1,3 @@
-/* oxlint-disable react-perf/jsx-no-new-object-as-prop */
 import type { ModelInstallJob, StarterModelResponse } from '@features/models/core/types';
 import type { ModelsUiAdapter } from '@features/models/ui/ModelsUiContext';
 

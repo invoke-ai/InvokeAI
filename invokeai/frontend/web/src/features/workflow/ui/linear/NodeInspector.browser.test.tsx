@@ -222,7 +222,6 @@ describe('NodeInspector outputs tab', () => {
   });
 });
 
-// Module scope: an adapter built inside the describe reads as a per-render object to the JSX prop lint.
 const detailsSnapshot = { ...projectSnapshot, workflowValues: { inspectorTab: 'details' } };
 const baseAdapter = createAdapter(createExecutionPort().port);
 const detailsAdapter = {

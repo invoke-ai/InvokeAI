@@ -1,5 +1,4 @@
 import type { IntermediatesRow } from '@features/intermediates/core/types';
-/* eslint-disable react-perf/jsx-no-new-function-as-prop, react-perf/jsx-no-jsx-as-prop */
 import type { IntermediatesSummaryParams } from '@features/intermediates/data/keys';
 import type { TFunction } from 'i18next';
 

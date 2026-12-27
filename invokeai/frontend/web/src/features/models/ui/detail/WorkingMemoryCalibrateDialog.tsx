@@ -1,4 +1,3 @@
-/* eslint-disable react-perf/jsx-no-new-function-as-prop */
 import type { WorkingMemoryPlan } from '@features/models/core/workingMemory';
 
 import { Alert, chakra, Portal, Stack, Text } from '@chakra-ui/react';

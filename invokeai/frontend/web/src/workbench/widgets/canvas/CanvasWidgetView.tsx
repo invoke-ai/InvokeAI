@@ -629,7 +629,6 @@ const CanvasStaging = ({
   );
   const canAcceptStagedImage = engine !== null && selectedCandidate !== undefined && !isDocumentEditingLocked;
 
-  /* eslint-disable react/preserve-manual-memoization -- imperative engine payload is mutable by design */
   const commitSelectedStagedImage = useCallback(
     (continueStaging: boolean) => {
       if (selectedSlot?.kind !== 'candidate' || !engine) {
@@ -686,7 +685,6 @@ const CanvasStaging = ({
       t,
     ]
   );
-  /* eslint-enable react/preserve-manual-memoization */
   const acceptStagedImage = useCallback(() => commitSelectedStagedImage(false), [commitSelectedStagedImage]);
   const saveStagedImageAndContinue = useCallback(() => commitSelectedStagedImage(true), [commitSelectedStagedImage]);
   const cycleStagedImage = useCallback(

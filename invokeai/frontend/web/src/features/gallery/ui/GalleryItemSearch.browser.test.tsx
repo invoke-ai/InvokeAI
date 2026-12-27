@@ -1,4 +1,3 @@
-/* oxlint-disable react-perf/jsx-no-new-object-as-prop */
 import type { GallerySemanticReference } from '@features/gallery/core/semanticImageQuery';
 import type { GallerySearchScope } from '@features/gallery/core/settings';
 import type { GalleryBoard } from '@features/gallery/core/types';

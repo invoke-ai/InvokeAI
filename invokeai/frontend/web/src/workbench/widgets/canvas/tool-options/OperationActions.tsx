@@ -1,4 +1,3 @@
-/* oxlint-disable react-perf/jsx-no-jsx-as-prop */
 import { Flex, Icon, Menu, Portal, Text } from '@chakra-ui/react';
 import { Button, IconButton } from '@platform/ui/Button';
 import { MenuActionItem, MenuContent } from '@platform/ui/Menu';

@@ -1,5 +1,4 @@
 import type { WidgetRegion } from '@workbench/layoutContracts';
-/* oxlint-disable react-perf/jsx-no-new-object-as-prop */
 import type { Project, WorkbenchState } from '@workbench/projectContracts';
 import type { RegisteredWidget, WidgetImplementation, WidgetViewProps } from '@workbench/widgetContracts';
 import type * as WidgetRegistry from '@workbench/widgetRegistry';

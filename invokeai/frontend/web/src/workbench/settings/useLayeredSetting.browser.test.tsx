@@ -1,4 +1,3 @@
-/* oxlint-disable react-perf/jsx-no-new-object-as-prop */
 import type { SettingDefinition, SettingsTarget } from '@platform/ui/settings/contracts';
 import type * as projectsApi from '@workbench/projects/api';
 import type { UndoableNotice } from '@workbench/useNotify';

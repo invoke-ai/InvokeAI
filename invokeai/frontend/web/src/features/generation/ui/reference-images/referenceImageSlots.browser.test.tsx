@@ -1,4 +1,3 @@
-/* oxlint-disable react-perf/jsx-no-new-array-as-prop, react-perf/jsx-no-new-function-as-prop */
 import type { GenerationIssue } from '@features/generation/core/generationIssues';
 import type { GenerateModelConfig, GenerateReferenceImage } from '@features/generation/core/types';
 

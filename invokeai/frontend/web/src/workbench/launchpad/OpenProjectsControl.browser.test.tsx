@@ -1,4 +1,3 @@
-/* oxlint-disable react-perf/jsx-no-new-object-as-prop */
 import type * as openProjects from '@workbench/projects/openProjects';
 
 import { ChakraProvider } from '@chakra-ui/react';

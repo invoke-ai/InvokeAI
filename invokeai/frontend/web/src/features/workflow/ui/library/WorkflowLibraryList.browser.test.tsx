@@ -1,4 +1,3 @@
-/* eslint-disable react-perf/jsx-no-new-object-as-prop */
 import type * as BrowseStoreModule from '@features/workflow/data/libraryBrowseStore';
 import type { WorkflowLibraryEntry } from '@features/workflow/data/libraryBrowseStore';
 import type { WorkflowUiAdapter } from '@features/workflow/ui/WorkflowUiContext';

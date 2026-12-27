@@ -1,4 +1,3 @@
-/* eslint-disable react-perf/jsx-no-new-function-as-prop, react-perf/jsx-no-new-object-as-prop */
 import type { ListContextMenuAnchor } from '@platform/ui/list/ListItem';
 
 import { Menu, Portal } from '@chakra-ui/react';

@@ -1,4 +1,3 @@
-/* oxlint-disable react-perf/jsx-no-new-array-as-prop, react-perf/jsx-no-new-function-as-prop */
 import type { PromptTemplateSnapshot } from '@features/generation/core/promptTemplates';
 import type { GenerateModelConfig } from '@features/generation/core/types';
 import type { WildcardRecord } from '@features/generation/data/wildcards';
@@ -51,7 +50,6 @@ vi.mock('@features/generation/ui/GenerationUiContext', async (importOriginal) =>
   useGenerationUi: () => ({
     promptHistory: {
       clear: ui.clearHistory,
-      // oxlint-disable-next-line react-hooks/rules-of-hooks -- the port's history is a store the adapter reads.
       items: useSyncExternalStore(ui.subscribe, ui.getHistory),
       remove: vi.fn(),
       restore: ui.restoreHistory,

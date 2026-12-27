@@ -231,7 +231,6 @@ const InvokeIssueList = ({ issues, onJump }: { issues: readonly InvocationIssue[
             size="xs"
             data-issue-action=""
             variant="outline"
-            // oxlint-disable-next-line react-perf/jsx-no-new-function-as-prop -- a few buttons per shown issue.
             onClick={() => {
               action.run();
               if (!action.stays) {
@@ -247,7 +246,6 @@ const InvokeIssueList = ({ issues, onJump }: { issues: readonly InvocationIssue[
 
         return (
           // Two issues can read the same (two nodes missing the same input), so the position keeps keys apart.
-          // oxlint-disable-next-line react/no-array-index-key -- the list is rebuilt whole on every change.
           <Stack key={`${index}:${issue.message}`} as="li" gap="1">
             <HStack align="start" gap="1.5">
               <Icon

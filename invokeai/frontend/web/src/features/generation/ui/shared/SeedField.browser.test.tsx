@@ -1,4 +1,3 @@
-/* oxlint-disable react-perf/jsx-no-new-function-as-prop */
 import type { SeedMode } from '@platform/core/seed';
 
 import { ChakraProvider } from '@chakra-ui/react';

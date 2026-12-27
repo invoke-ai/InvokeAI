@@ -1,7 +1,6 @@
 import type * as projectsApi from '@workbench/projects/api';
 
 import { ChakraProvider, Menu, Portal } from '@chakra-ui/react';
-/* oxlint-disable react-perf/jsx-no-new-function-as-prop */
 import { settleAnimations } from '@platform/browser/settleAnimations.testing';
 import { accountLifecycle, captureAccountScope } from '@platform/state/accountLifecycle';
 import { closingFrames, recordDialogExit } from '@platform/ui/dialogExit.testing';

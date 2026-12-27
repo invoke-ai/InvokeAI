@@ -2,7 +2,6 @@ import type {
   CanvasToolOptionsEngine,
   OperationPropertyForm,
 } from '@workbench/widgets/canvas/tool-presentation/toolFormContracts';
-/* oxlint-disable react-perf/jsx-no-jsx-as-prop */
 
 import { Box, Flex, Icon, Spinner, Text } from '@chakra-ui/react';
 import { IconButton } from '@platform/ui/Button';

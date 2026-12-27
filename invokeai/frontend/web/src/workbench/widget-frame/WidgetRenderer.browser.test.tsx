@@ -4,7 +4,6 @@ import type {
   WidgetImplementation,
   WidgetInstanceContract,
 } from '@workbench/widgetContracts';
-/* oxlint-disable react-perf/jsx-no-new-object-as-prop */
 import type * as workbenchContext from '@workbench/WorkbenchContext';
 
 import { Box, ChakraProvider } from '@chakra-ui/react';

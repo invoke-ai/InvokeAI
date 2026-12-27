@@ -3,7 +3,6 @@ import type * as ConnectionStoreModule from '@platform/transport/connectionStore
 import type * as HttpModule from '@platform/transport/http';
 import type * as WorkbenchContextModule from '@workbench/WorkbenchContext';
 
-/* oxlint-disable react-perf/jsx-no-new-object-as-prop, react-perf/jsx-no-new-function-as-prop */
 import { ChakraProvider } from '@chakra-ui/react';
 import { accountLifecycle } from '@platform/state/accountLifecycle';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';

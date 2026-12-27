@@ -1,4 +1,3 @@
-/* oxlint-disable react-perf/jsx-no-new-array-as-prop, react-perf/jsx-no-new-object-as-prop */
 import type { GalleryImageItem, GalleryItemRef } from '@features/gallery/contracts';
 import type { GalleryItemContextMenuTarget } from '@features/gallery/react';
 import type { ReactNode } from 'react';

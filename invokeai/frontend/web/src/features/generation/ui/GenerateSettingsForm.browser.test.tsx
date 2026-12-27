@@ -1,4 +1,3 @@
-/* oxlint-disable react-perf/jsx-no-new-object-as-prop */
 import type { GenerationModelCatalogItem } from '@features/generation/contracts';
 import type { GenerateLora, LoraModelConfig } from '@features/generation/core/types';
 import type { ComponentType } from 'react';

@@ -77,8 +77,6 @@ export const WildcardImportDialog = ({
 
   const handleConfirm = useCallback(() => onConfirm(resolutions), [onConfirm, resolutions]);
 
-  // The body changes on every resolution edit.
-  // oxlint-disable-next-line react-perf/jsx-no-jsx-as-prop
   const body = (
     <Stack gap="3">
       <Text color="fg.subtle" fontSize="md">

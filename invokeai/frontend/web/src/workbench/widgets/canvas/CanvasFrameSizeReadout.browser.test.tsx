@@ -1,4 +1,3 @@
-/* oxlint-disable react-perf/jsx-no-new-object-as-prop */
 import type { Rect } from '@workbench/canvas-engine/api';
 import type { ComponentProps } from 'react';
 

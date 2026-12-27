@@ -1,4 +1,3 @@
-/* oxlint-disable react-perf/jsx-no-new-object-as-prop, react-perf/jsx-no-new-function-as-prop */
 import type { GalleryBoard } from '@features/gallery';
 
 import { ChakraProvider, Menu, Portal } from '@chakra-ui/react';

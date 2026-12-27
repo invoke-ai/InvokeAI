@@ -1,4 +1,3 @@
-/* oxlint-disable react-perf/jsx-no-jsx-as-prop -- ListItem slots take JSX; the React Compiler memoizes them. */
 import type { WidgetRegion } from '@workbench/layoutContracts';
 import type { RegisteredWidget } from '@workbench/widgetContracts';
 

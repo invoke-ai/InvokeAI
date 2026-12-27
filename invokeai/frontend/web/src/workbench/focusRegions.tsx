@@ -1,6 +1,5 @@
 import type { WidgetRegion } from '@workbench/layoutContracts';
 import type { WidgetInstanceId } from '@workbench/widgetContracts';
-/* oxlint-disable react-perf/jsx-no-new-object-as-prop */
 import type { FocusEvent, PointerEvent, ReactNode } from 'react';
 
 import { captureAccountScope, isAccountScopeCurrent, type AccountScope } from '@platform/state/accountLifecycle';

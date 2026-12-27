@@ -1,4 +1,3 @@
-/* oxlint-disable react-perf/jsx-no-new-array-as-prop, react-perf/jsx-no-new-function-as-prop */
 import type { ExpandPromptSuggestion } from '@features/generation/core/types';
 import type { SavedPromptModels } from '@features/generation/ui/promptFields/PositivePromptActions';
 import type { ChangeEvent } from 'react';

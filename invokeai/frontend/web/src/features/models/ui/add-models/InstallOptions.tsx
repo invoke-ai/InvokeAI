@@ -1,4 +1,3 @@
-/* eslint-disable react-perf/jsx-no-new-function-as-prop */
 import { Checkbox, HStack, VisuallyHidden } from '@chakra-ui/react';
 import { Tooltip } from '@platform/ui';
 import { useId } from 'react';

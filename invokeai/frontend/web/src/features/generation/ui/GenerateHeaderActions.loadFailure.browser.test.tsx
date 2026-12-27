@@ -1,4 +1,3 @@
-/* oxlint-disable react-perf/jsx-no-new-object-as-prop */
 import type { MainModelConfig } from '@features/generation/core/types';
 import type { GenerationUiAdapter } from '@features/generation/ui/GenerationUiContext';
 import type * as MenuModule from '@platform/ui/Menu';

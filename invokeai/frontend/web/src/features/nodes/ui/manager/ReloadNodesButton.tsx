@@ -1,4 +1,3 @@
-/* eslint-disable react-perf/jsx-no-jsx-as-prop, react-perf/jsx-no-new-function-as-prop */
 import { Icon } from '@chakra-ui/react';
 import { reloadCustomNodes } from '@features/nodes/data/api';
 import { getCustomNodesSnapshot, refreshCustomNodePacks } from '@features/nodes/data/nodesStore';

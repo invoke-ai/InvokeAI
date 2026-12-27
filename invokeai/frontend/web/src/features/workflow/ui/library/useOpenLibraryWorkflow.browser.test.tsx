@@ -1,4 +1,3 @@
-/* eslint-disable react-perf/jsx-no-new-function-as-prop, react-perf/jsx-no-new-object-as-prop -- the probe wires fakes directly */
 import type * as WorkflowApi from '@features/workflow/data/api';
 import type { WorkflowUiAdapter } from '@features/workflow/ui/WorkflowUiContext';
 
