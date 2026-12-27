@@ -6,13 +6,13 @@ same shapes, applied idempotently at the class level, covering the pruned subcla
 
 import pytest
 import torch
+from diffusers.models.transformers.transformer_minimax_h3 import MiniMaxH3Attention, MiniMaxH3AttnProcessor
 
 from invokeai.backend.minimax_h3.contiguous_attention import (
     _contiguous_qkv_call,
     _head_major_contiguous,
     patch_minimax_h3_attention_contiguous_qkv,
 )
-from invokeai.backend.minimax_h3.transformer_minimax_h3 import MiniMaxH3Attention, MiniMaxH3AttnProcessor
 
 
 @pytest.fixture
@@ -65,9 +65,9 @@ def test_patch_is_class_level_and_idempotent(restore_processor):
 
 
 def test_patch_covers_pruned_transformer_blocks(restore_processor):
-    """The pruned subclass reuses the vendored attention classes, so the class-level patch
+    """The pruned subclass reuses the full model's attention classes, so the class-level patch
     must reach a block instantiated from either model class."""
-    from invokeai.backend.minimax_h3.transformer_minimax_h3 import MiniMaxH3TransformerBlock
+    from diffusers.models.transformers.transformer_minimax_h3 import MiniMaxH3TransformerBlock
 
     patch_minimax_h3_attention_contiguous_qkv()
     block = MiniMaxH3TransformerBlock(

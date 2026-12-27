@@ -3,7 +3,7 @@
 The decomposition replaces MIOpen's Im3d2Col conv3d fallback on RDNA3 (~48x
 slower than the decomposed path, measured on the Wan VAE's identical failure
 mode). These tests pin that the decomposed forward is numerically equivalent to
-the stock vendored forward on CPU — including the reflect spatial padding and
+diffusers' stock forward on CPU — including the reflect spatial padding and
 causal temporal padding — so the ROCm-gated class patch can never change
 results, only speed.
 """
@@ -12,9 +12,9 @@ import random
 
 import pytest
 import torch
+from diffusers.models.autoencoders.autoencoder_kl_minimax_h3 import MiniMaxH3VideoCausalConv3d
 
 import invokeai.backend.minimax_h3.rocm_causal_conv3d as mod
-from invokeai.backend.minimax_h3.autoencoder_kl_minimax_h3 import MiniMaxH3VideoCausalConv3d
 from invokeai.backend.minimax_h3.rocm_causal_conv3d import (
     _decomposed_conv3d,
     _decomposed_forward,

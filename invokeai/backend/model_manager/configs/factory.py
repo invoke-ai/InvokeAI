@@ -413,8 +413,8 @@ _MAX_SEARCH_DEPTH = 2
 # classes are resolved from the installed Diffusers/Transformers exports below.
 _PINNED_MODEL_CLASS_MARKERS = {
     "Krea2Pipeline",
-    # MiniMax H3 classes ship from diffusers 0.43 on (the video ones are also vendored under
-    # invokeai/backend/minimax_h3); pinned so an interpreter with an older diffusers still recognizes the folders.
+    # MiniMax H3 classes ship from diffusers 0.43 on; pinned so an interpreter with an older diffusers still
+    # recognizes the folders.
     "MiniMaxH3ModularPipeline",
     "MiniMaxH3Transformer3DModel",
     "AutoencoderKLMiniMaxH3",

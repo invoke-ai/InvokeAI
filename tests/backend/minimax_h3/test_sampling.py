@@ -5,10 +5,13 @@ from collections.abc import Iterator
 
 import pytest
 import torch
+from diffusers import MiniMaxH3Scheduler
+from diffusers.models.transformers.transformer_minimax_h3 import MiniMaxH3RotaryPosEmbed
 
 from invokeai.backend.minimax_h3.packing import (
     align_num_frames,
     audio_latent_num_frames,
+    keyframe_condition_noise,
     resolve_canvas_size,
     video_latent_num_frames,
 )
@@ -21,8 +24,6 @@ from invokeai.backend.minimax_h3.sampling import (
     validate_canvas,
     validate_num_frames,
 )
-from invokeai.backend.minimax_h3.scheduling_minimax_h3 import MiniMaxH3Scheduler
-from invokeai.backend.minimax_h3.transformer_minimax_h3 import MiniMaxH3RotaryPosEmbed
 
 
 class TestCanvas:
@@ -198,12 +199,15 @@ class TestDenoiseState:
         assert keyframed.video_rows.shape == (12, 96)  # 4 condition rows + 8 generated
         assert not torch.equal(keyframed.video_rows[4:], plain.video_rows)
 
-    def test_condition_rows_are_noise_augmented(self):
-        keyframed = _build_state(seed=7, with_keyframe=True)
-        # Clean rows were zeros; scale_noise(x0=0, t=0.999, noise) = 0.001 * noise != 0.
-        condition = keyframed.video_rows[:4]
-        assert not torch.equal(condition, torch.zeros_like(condition))
-        assert condition.abs().max() < 0.1  # 0.1% of unit-normal noise
+    def test_condition_rows_are_noise_augmented_in_float32(self):
+        # Clean rows are zeros, so what is left is the generator's first draw times 1 - t. A double precision
+        # 1 - 0.999 is another number, and would change what a seed renders.
+        noise = keyframe_condition_noise(
+            ((1, 4, 4),), (1, 2, 2), 24, generator=torch.Generator().manual_seed(7), device=torch.device("cpu")
+        )
+        condition = _build_state(seed=7, with_keyframe=True).video_rows[:4]
+        assert torch.equal(condition, (1 - torch.tensor(0.999)) * noise)
+        assert not torch.equal(condition, (1 - 0.999) * noise)
 
     def test_mismatched_condition_rows_rejected(self):
         with pytest.raises(ValueError, match="rows"):
