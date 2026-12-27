@@ -949,7 +949,7 @@ class ModelConfigFactory:
                     # raise UnicodeDecodeError under a cp1252 (Windows) locale and get mis-treated as
                     # "unrecognized", which would wrongly reject a valid model directory.
                     config = json.loads(config_path.read_text(encoding="utf-8"))
-                except (OSError, ValueError):
+                except (OSError, ValueError, RecursionError):
                     continue
                 recognized_root_config = _is_known_model_marker(config_name, config)
                 if recognized_root_config:

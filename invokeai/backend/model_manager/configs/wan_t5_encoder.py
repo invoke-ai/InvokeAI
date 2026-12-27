@@ -49,7 +49,7 @@ def _read_text_encoder_model_type(mod: ModelOnDisk) -> str | None:
             try:
                 with path.open("r", encoding="utf-8") as f:
                     config = json.load(f)
-            except (json.JSONDecodeError, OSError):
+            except (json.JSONDecodeError, OSError, RecursionError):
                 continue
             mt = config.get("model_type")
             if isinstance(mt, str):

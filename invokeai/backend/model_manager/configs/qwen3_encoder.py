@@ -710,7 +710,7 @@ class Qwen3Encoder_SDNQ_Folder_Config(Config_Base):
             try:
                 with open(cfg_path, "r", encoding="utf-8") as f:
                     cfg = json.load(f)
-            except (json.JSONDecodeError, OSError):
+            except (json.JSONDecodeError, OSError, RecursionError):
                 continue
             names: set[str] = set(cfg.get("architectures") or [])
             class_name = cfg.get("_class_name")
@@ -761,7 +761,7 @@ class Qwen3Encoder_SDNQ_Folder_Config(Config_Base):
             try:
                 with open(cfg_path, "r", encoding="utf-8") as f:
                     cfg = json.load(f)
-            except (json.JSONDecodeError, OSError):
+            except (json.JSONDecodeError, OSError, RecursionError):
                 continue
             hidden_size = cfg.get("hidden_size")
             if hidden_size == QWEN3_8B_HIDDEN_SIZE:

@@ -189,7 +189,7 @@ class T5Encoder_SDNQ_Config(Config_Base):
             try:
                 with open(quant_config_path, "r", encoding="utf-8") as f:
                     quant_config = json.load(f)
-            except (OSError, ValueError):
+            except (OSError, ValueError, RecursionError):
                 quant_config = {}
             if quant_config.get("quant_method") == "sdnq":
                 return

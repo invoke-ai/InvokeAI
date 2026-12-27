@@ -27,6 +27,7 @@ from invokeai.backend.model_manager.configs.main import (
     Main_SDNQ_Diffusers_ZImage_Config,
 )
 from invokeai.backend.model_manager.taxonomy import Flux2VariantType, SubModelType
+from tests.fixtures.nested_json import JSON_NESTED_TOO_DEEP
 
 _REQUIRED_FIELDS = {
     "hash": "blake3:fakehash",
@@ -407,6 +408,22 @@ def test_sdnq_pipeline_with_a_weight_bearing_component_that_names_no_class_is_no
     submodel = SubModelType.TextEncoder if component == "text_encoder" else SubModelType.VAE
     assert config.submodels is not None
     assert submodel not in config.submodels
+    assert not is_self_contained_sdnq_pipeline(config)
+
+
+@pytest.mark.parametrize("content", ["{not json", JSON_NESTED_TOO_DEEP], ids=["text", "nested-too-deep"])
+def test_sdnq_pipeline_with_a_weight_bearing_component_whose_config_is_unreadable_is_not_self_contained(
+    tmp_path: Path, content: str
+):
+    root = _make_flux2_pipeline(tmp_path / "flux2-unreadable-encoder", "Qwen3ForCausalLM")
+    (root / "text_encoder" / "config.json").write_text(content, encoding="utf-8")
+
+    config = Main_SDNQ_Diffusers_Flux2_Config.from_model_on_disk(
+        _mod(root), {**_REQUIRED_FIELDS, "path": root.as_posix()}
+    )
+
+    assert config.submodels is not None
+    assert SubModelType.TextEncoder not in config.submodels
     assert not is_self_contained_sdnq_pipeline(config)
 
 

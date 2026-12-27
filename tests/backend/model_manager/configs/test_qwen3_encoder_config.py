@@ -29,6 +29,7 @@ from invokeai.backend.model_manager.configs.qwen3_encoder import (
 )
 from invokeai.backend.model_manager.model_on_disk import ModelOnDisk
 from invokeai.backend.quantization.sdnq.loaders import _parse_quantization_config, sdnq_sd_loader
+from tests.fixtures.nested_json import JSON_NESTED_TOO_DEEP
 
 _OVERRIDE_FIELDS: dict[str, object] = {
     "hash": "blake3:fakehash",
@@ -327,13 +328,23 @@ class TestSdnqQwen3EncoderFolder:
         config = Qwen3Encoder_SDNQ_Folder_Config.from_model_on_disk(ModelOnDisk(root), dict(_OVERRIDE_FIELDS))
         assert config.format.value == "sdnq_quantized"
 
-    def test_unreadable_marker_falls_through_to_the_key_check(self, tmp_path: Path) -> None:
+    @pytest.mark.parametrize("marker", ["{not json", JSON_NESTED_TOO_DEEP], ids=["text", "nested-too-deep"])
+    def test_unreadable_marker_falls_through_to_the_key_check(self, tmp_path: Path, marker: str) -> None:
         """A corrupt `quantization_config.json` used to abort this probe with a JSONDecodeError."""
         root = self._make_sdnq_encoder(tmp_path / "sdnq-bad-marker", architecture="Qwen3ForCausalLM")
-        (root / "quantization_config.json").write_text("{not json")
+        (root / "quantization_config.json").write_text(marker)
 
         config = Qwen3Encoder_SDNQ_Folder_Config.from_model_on_disk(ModelOnDisk(root), dict(_OVERRIDE_FIELDS))
         assert config.format.value == "sdnq_quantized"
+
+    @pytest.mark.parametrize("content", ["{not json", JSON_NESTED_TOO_DEEP], ids=["text", "nested-too-deep"])
+    def test_unreadable_encoder_config_falls_through_to_the_key_check(self, tmp_path: Path, content: str) -> None:
+        """The tensor names then decide, and with no `hidden_size` to read the variant is the 4B default."""
+        root = self._make_sdnq_encoder(tmp_path / "sdnq-bad-config")
+        (root / "text_encoder" / "config.json").write_text(content)
+
+        config = Qwen3Encoder_SDNQ_Folder_Config.from_model_on_disk(ModelOnDisk(root), dict(_OVERRIDE_FIELDS))
+        assert config.variant.value == "qwen3_4b"
 
     def test_sharded_folder_without_declared_architecture_is_claimed(self, tmp_path: Path) -> None:
         """The Qwen3-only q_norm/k_norm fallback must read shard headers, not a single state dict.

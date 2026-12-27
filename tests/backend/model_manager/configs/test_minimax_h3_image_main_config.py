@@ -25,6 +25,7 @@ from invokeai.backend.model_manager.configs.main import (
 )
 from invokeai.backend.model_manager.model_on_disk import ModelOnDisk
 from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelType, SubModelType
+from tests.fixtures.nested_json import JSON_NESTED_TOO_DEEP
 
 _INT8_MARKER = {"format": "int8_tensorwise", "convrot": True, "convrot_groupsize": 256}
 
@@ -70,6 +71,12 @@ def _probe_checkpoint(path: Path) -> Main_Checkpoint_MiniMaxH3Image_Config:
 def test_a_pruned_image_file_is_identified(tmp_path: Path) -> None:
     config = _probe_checkpoint(_checkpoint(tmp_path))
     assert (config.base, config.type) == (BaseModelType.MiniMaxH3Image, ModelType.Main)
+
+
+@pytest.mark.parametrize("declared", ["{not json", JSON_NESTED_TOO_DEEP], ids=["text", "nested-too-deep"])
+def test_an_unreadable_header_config_does_not_stop_identification(tmp_path: Path, declared: str) -> None:
+    config = _probe_checkpoint(_checkpoint(tmp_path, metadata={"config": declared}))
+    assert config.base is BaseModelType.MiniMaxH3Image
 
 
 def test_a_decodable_int8_layer_and_the_matching_header_grid_are_accepted(tmp_path: Path) -> None:

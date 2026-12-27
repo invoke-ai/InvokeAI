@@ -43,6 +43,7 @@ from invokeai.backend.quantization.fp8_scaled import (
     translate_torchao_fp8_layers,
     warn_on_unattached_scales,
 )
+from tests.fixtures.nested_json import JSON_NESTED_TOO_DEEP
 from tests.fixtures.quantized_payloads import (
     MX_BLOCK_SIZE,
     mxfp8_marker,
@@ -155,8 +156,9 @@ class TestExtract:
         assert layers["a"].full_precision_matmul is True
         assert layers["b"].full_precision_matmul is False
 
-    def test_malformed_metadata_is_ignored(self):
-        assert parse_quantization_metadata({"_quantization_metadata": "not json"}) == {}
+    @pytest.mark.parametrize("raw", ["not json", JSON_NESTED_TOO_DEEP], ids=["text", "nested-too-deep"])
+    def test_malformed_metadata_is_ignored(self, raw: str):
+        assert parse_quantization_metadata({"_quantization_metadata": raw}) == {}
         assert parse_quantization_metadata(None) == {}
 
     def test_layer_hints_override_metadata(self):

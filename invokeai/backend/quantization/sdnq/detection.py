@@ -79,7 +79,7 @@ def folder_has_sdnq_marker(folder_path: Path) -> bool:
     try:
         with open(marker, "r", encoding="utf-8") as f:
             return json.load(f).get("quant_method") == "sdnq"
-    except (json.JSONDecodeError, OSError):
+    except (json.JSONDecodeError, OSError, RecursionError):
         return False
 
 

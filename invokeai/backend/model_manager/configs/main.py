@@ -2423,7 +2423,7 @@ class Main_Checkpoint_MiniMaxH3Image_Config(Checkpoint_Config_Base, Main_Config_
         raw = mod.metadata().get("config")
         try:
             declared = json.loads(raw)["transformer"] if raw else {}
-        except (ValueError, KeyError, TypeError):
+        except (ValueError, KeyError, TypeError, RecursionError):
             return
         if not isinstance(declared, dict):
             return
@@ -4392,7 +4392,7 @@ def _sdnq_component_declared_classes(component_path: Path) -> set[str]:
         try:
             with open(config_path, "r", encoding="utf-8") as f:
                 config = json.load(f)
-        except (json.JSONDecodeError, OSError):
+        except (json.JSONDecodeError, OSError, RecursionError):
             continue
         if not isinstance(config, dict):
             continue

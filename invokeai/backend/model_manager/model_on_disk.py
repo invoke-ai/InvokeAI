@@ -86,7 +86,7 @@ def read_safetensors_header(path: Path, *, max_header_bytes: int | None = None) 
             raise ValueError(f"{not_safetensors}: its header length exceeds the file size")
         try:
             header = json.loads(f.read(header_length))
-        except ValueError as e:  # JSONDecodeError and UnicodeDecodeError
+        except (ValueError, RecursionError) as e:  # bad JSON or UTF-8, or JSON nested past the interpreter's limit
             raise ValueError(f"{not_safetensors}: its header is not valid JSON ({e})") from e
 
     if not isinstance(header, dict):
@@ -121,7 +121,7 @@ def read_shard_index_weight_map(index_path: Path) -> dict[str, str]:
     """
     try:
         index = json.loads(index_path.read_text(encoding="utf-8"))
-    except ValueError as e:  # JSONDecodeError and UnicodeDecodeError
+    except (ValueError, RecursionError) as e:  # bad JSON or UTF-8, or JSON nested past the interpreter's limit
         raise ValueError(f"{index_path} is not valid JSON ({e})") from e
     return validate_shard_index_weight_map(index_path, index, is_contained_filename)
 
