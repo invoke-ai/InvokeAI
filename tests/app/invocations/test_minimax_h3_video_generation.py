@@ -107,9 +107,9 @@ def _image(invoker: Invoker, owner: str, color: str) -> ImageField:
 
 
 @pytest.mark.ffmpeg
-@pytest.mark.parametrize("codec", ["libx264", "mpeg4"])
+@pytest.mark.parametrize(("codec", "delete_board"), [("libx264", False), ("mpeg4", False), ("libx264", True)])
 def test_generated_video_reaches_owners_gallery_with_audio_thumbnail_and_metadata(
-    invoker: Invoker, owner: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, codec: str
+    invoker: Invoker, owner: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, codec: str, delete_board: bool
 ) -> None:
     source = tmp_path / "provider.mp4"
     subprocess.run(
@@ -152,7 +152,10 @@ def test_generated_video_reaches_owners_gallery_with_audio_thumbnail_and_metadat
             assert first.getpixel((0, 0)) == (255, 0, 0)
             assert last.getpixel((0, 0)) == (0, 0, 255)
         assert kwargs["is_canceled"]() is False
+        kwargs["on_submitted"]("task-456")
         kwargs["on_progress"]("running")
+        if delete_board:
+            assert invoker.services.board_records.delete_if_unclaimed(board.board_id)
         yield source
 
     monkeypatch.setattr(hosted, "generate_minimax_video", submit)
@@ -161,9 +164,11 @@ def test_generated_video_reaches_owners_gallery_with_audio_thumbnail_and_metadat
     assert (output.width, output.height, output.num_frames, output.fps, output.duration) == (64, 48, 8, 8.0, 1.5)
     saved = invoker.services.videos.get_dto(name)
     assert invoker.services.video_records.get_user_id(name) == owner
-    assert saved.board_id == board.board_id
+    assert saved.board_id == (None if delete_board else board.board_id)
     assert saved.has_workflow
-    assert invoker.services.gallery.get_item_names(user_id=owner, board_id=board.board_id).item_names == [name]
+    assert invoker.services.gallery.get_item_names(
+        user_id=owner, board_id=saved.board_id, media_kind="video"
+    ).item_names == [name]
     assert probe_media_streams(Path(invoker.services.videos.get_path(name))) == MediaProbe("h264", "aac")
     with Image.open(invoker.services.videos.get_path(name, thumbnail=True)) as thumb:
         assert thumb.format == "WEBP"
@@ -171,6 +176,12 @@ def test_generated_video_reaches_owners_gallery_with_audio_thumbnail_and_metadat
         "credit": "studio",
         "external_provider": "minimax",
         "external_model_id": "MiniMax-H3",
+        "external_region": "global",
+        "external_task_id": "task-456",
+        "resolution": "768P",
+        "ratio": "adaptive",
+        "duration": 5,
+        "generate_audio": True,
         "positive_prompt": "Follow the bicycle",
         "width": 64,
         "height": 48,

@@ -204,8 +204,6 @@ This same pattern works for any combination of `type`, `base`, `format`, and `va
 
 The Canvas and Generate tabs use graphs internally, but they don't expose the full graph editor UI. Instead, they provide a simplified interface for common tasks.
 
-They use "graph builder" functions, which take the user's selected settings and build a graph behind the scenes. We have one graph builder for each model architecture.
+They use "graph builder" functions, which take the user's selected settings and build a graph behind the scenes. The shared builder in `invokeai/frontend/web/src/features/generation/core/graphBuilder.ts` handles common graph operations.
 
 Updating or adding a graph builder can be a bit complex, and you'd likely need to update other UI components and state management to support the new model type.
-
-The SDXL graph builder is a good example: `invokeai/frontend/webv1/src/features/nodes/util/graph/generation/buildSDXLGraph.ts`

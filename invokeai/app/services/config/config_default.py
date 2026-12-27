@@ -40,10 +40,10 @@ SESSION_QUEUE_MODE = Literal["FIFO", "round_robin"]
 IMAGE_SUBFOLDER_STRATEGY = Literal["flat", "date", "type", "hash"]
 DB_SYNCHRONOUS = Literal["full", "normal"]
 CONFIG_SCHEMA_VERSION = "4.0.3"
+EXTERNAL_PROVIDER_CONFIG_LOCK = RLock()
 # Path prefixes owned by real routes/mounts. A `base_url` starting with one of these would collide
 # with routing and silently brick the server, so it is rejected during validation.
 RESERVED_BASE_URL_PREFIXES = {"api", "ws", "static", "docs", "redoc", "openapi.json", "locales", "assets"}
-EXTERNAL_PROVIDER_CONFIG_LOCK = RLock()
 EXTERNAL_PROVIDER_CONFIG_FIELDS = (
     "external_alibabacloud_api_key",
     "external_alibabacloud_base_url",
@@ -409,6 +409,12 @@ class InvokeAIAppConfig(BaseSettings):
 
     def minimax_credentials(self) -> tuple[str | None, str | None]:
         """Snapshot the key and its destination together before a hosted request."""
+        if hasattr(self, "external_providers"):
+            from invokeai.app.services.external_generation.credentials import CONFIG_FILES_LOCK, get_credentials
+
+            with CONFIG_FILES_LOCK:
+                credentials = get_credentials(self, "minimax")
+                return credentials.api_key, credentials.base_url
         with EXTERNAL_PROVIDER_CONFIG_LOCK:
             return self.external_minimax_api_key, self.external_minimax_base_url
 

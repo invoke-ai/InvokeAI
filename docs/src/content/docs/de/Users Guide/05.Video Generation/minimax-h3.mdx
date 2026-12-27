@@ -25,6 +25,8 @@ Während Invoke auf MiniMax wartet, belegt der Auftrag einen Generierungsplatz a
 
 Für jede Anfrage können Kosten anfallen. Ein Abbruch in Invoke beendet das Warten. MiniMax kann einen bereits eingereichten Auftrag trotzdem abschließen und berechnen. Prüfe bei einem Verbindungsabbruch vor dem erneuten Senden den Auftragsverlauf bei MiniMax.
 
+Sobald MiniMax den Auftrag annimmt, protokolliert Invoke die Auftrags-ID. Bei späteren Verbindungsproblemen wiederholt Invoke die Statusabfragen und den Download, ohne einen zweiten Auftrag zu erteilen. Ist das Board nicht mehr verfügbar, findest du das Video in der Galerie unter **Ohne Kategorie**.
+
 Aktuelle Modelloptionen findest du in der [internationalen API-Referenz](https://platform.minimax.io/docs/api-reference/video-generation-v2-create) oder in der [API-Referenz für Festlandchina](https://platform.minimax.cn/docs/api-reference/video-generation-v2-create).
 
 ## Videos mit lokalen Modellgewichten erzeugen

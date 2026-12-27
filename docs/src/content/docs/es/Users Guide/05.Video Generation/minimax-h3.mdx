@@ -25,6 +25,8 @@ Mientras Invoke espera a MiniMax, la tarea ocupa una plaza de generación del se
 
 Cada solicitud puede generar cargos. Cancelar en Invoke interrumpe la espera. MiniMax puede completar y cobrar una tarea ya enviada. Si se corta la conexión al enviar la solicitud, comprueba el historial de MiniMax antes de repetirla.
 
+Invoke registra el identificador de la tarea cuando MiniMax la acepta. Si se pierde la conexión después, Invoke reintenta las consultas de estado y la descarga sin enviar otra tarea. Si el tablero deja de estar disponible, busca el video en **Sin categoría** en la galería.
+
 Consulta las opciones actuales en la [referencia de la API internacional](https://platform.minimax.io/docs/api-reference/video-generation-v2-create) o en la [referencia de la API para China continental](https://platform.minimax.cn/docs/api-reference/video-generation-v2-create).
 
 ## Generar con pesos locales

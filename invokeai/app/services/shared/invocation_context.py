@@ -489,7 +489,9 @@ class VideosInterface(InvocationContextInterface):
         except ItemAccessDeniedError:
             raise PermissionError(refusal)
 
-    def get_authorized_output_board(self, board_id: Optional[str] = None) -> Optional[str]:
+    def get_authorized_output_board(
+        self, board_id: Optional[str] = None, *, allow_unassigned: bool = False
+    ) -> Optional[str]:
         """Resolve the output board and check the queue user's current permission to save there.
 
         Paid providers may check before submitting the job. Saving checks again in case access changed.
@@ -508,6 +510,9 @@ class VideosInterface(InvocationContextInterface):
                         board_id_, viewer.user_id, viewer.is_admin, BoardAction.AddMedia
                     )
                 except (BoardAccessDeniedError, BoardRecordNotFoundException):
+                    if allow_unassigned:
+                        self._services.logger.warning("Video output board unavailable. Saving without a board.")
+                        return None
                     raise PermissionError("Queue user is not authorized to save videos to this board")
         return board_id_
 
@@ -522,6 +527,8 @@ class VideosInterface(InvocationContextInterface):
         image_category: ImageCategory = ImageCategory.GENERAL,
         metadata: Optional[MetadataField] = None,
         first_frame: Optional[Image] = None,
+        *,
+        allow_unassigned: bool = False,
     ) -> VideoDTO:
         """Save a video produced by an invocation. The file at ``source_path`` is moved into
         the videos output folder; the caller should treat the path as consumed after this
@@ -530,7 +537,8 @@ class VideosInterface(InvocationContextInterface):
         ``board_id`` falls back to the invocation's :class:`WithBoard` mixin if unset, and
         ``metadata`` falls back to the :class:`WithMetadata` mixin. Both can be overridden
         explicitly. ``image_category`` reuses the image enum since the gallery's category
-        filter is shared between kinds.
+        filter is shared between kinds. For a pre-authorized job, ``allow_unassigned``
+        preserves the result in the owner's gallery if the board becomes inaccessible.
         """
 
         self._util.signal_progress("Saving video")
@@ -541,7 +549,7 @@ class VideosInterface(InvocationContextInterface):
         elif isinstance(self._data.invocation, WithMetadata) and self._data.invocation.metadata:
             metadata_ = self._data.invocation.metadata.model_dump_json()
 
-        board_id_ = self.get_authorized_output_board(board_id)
+        board_id_ = self.get_authorized_output_board(board_id, allow_unassigned=allow_unassigned)
 
         workflow_ = self._get_workflow_json()
 

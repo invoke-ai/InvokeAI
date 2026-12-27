@@ -12,7 +12,7 @@ from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Any, Literal, get_args
+from typing import Any, Literal, TypeVar, get_args
 from urllib.parse import urlsplit
 
 import requests
@@ -44,6 +44,9 @@ GLOBAL_ONLY_MODELS = ("MiniMax-H3-Max-Turbo", "MiniMax-H3-MG", "MiniMax-H3-NC")
 _POLL_INTERVAL = 5
 _POLL_TIMEOUT = 30 * 60
 _REQUEST_TIMEOUT = 30
+# Requests also uses the connect timeout while sending the (up to 64 MB) body.
+_SUBMIT_TIMEOUT = (660, 660)
+_MAX_BACKOFF = 60
 _DOWNLOAD_TIMEOUT = 5 * 60
 MAX_VIDEO_BYTES = 256 * 1024 * 1024
 _MAX_IMAGE_BYTES = 30_000_000
@@ -100,6 +103,10 @@ class MiniMaxVideoRequest:
         ):
             raise ValueError("A specific aspect ratio is required for this MiniMax input and model.")
 
+    @property
+    def effective_ratio(self) -> MiniMaxRatio:
+        return "adaptive" if self.first_frame is not None or self.last_frame is not None else self.ratio
+
     def encode(self, region: MiniMaxRegion, is_canceled: Callable[[], bool]) -> bytes:
         self.validate(region)
         content: list[dict] = [{"type": "text", "text": self.prompt}]
@@ -122,7 +129,7 @@ class MiniMaxVideoRequest:
             "content": content,
             "resolution": self.resolution,
             "duration": self.duration,
-            "ratio": "adaptive" if self.first_frame is not None or self.last_frame is not None else self.ratio,
+            "ratio": self.effective_ratio,
             "generate_audio": self.generate_audio,
         }
         body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
@@ -163,12 +170,20 @@ def _reject_redirect(response: requests.Response, **kwargs: Any) -> None:
         raise ExternalProviderRequestError(f"MiniMax returned a redirect (HTTP {response.status_code}).")
 
 
-def _json_object(response: requests.Response, deadline: float, is_canceled: Callable[[], bool]) -> dict:
+def _json_object(
+    response: requests.Response, deadline: float, is_canceled: Callable[[], bool], *, receipt: bool = False
+) -> dict:
     body = bytearray()
     while True:
-        _check_canceled(is_canceled)
-        if time.monotonic() >= deadline:
-            raise ExternalProviderRequestError("MiniMax task response timed out.")
+        if receipt:
+            # The POST may already be billed. Take one bounded read even if canceled during upload,
+            # then try parsing the bytes in hand rather than losing a complete ID while waiting for EOF.
+            if body and (is_canceled() or time.monotonic() >= deadline):
+                break
+        else:
+            _check_canceled(is_canceled)
+            if time.monotonic() >= deadline:
+                raise ExternalProviderRequestError("MiniMax task response timed out.")
         chunk = response.raw.read1(16384, decode_content=True)
         if not chunk:
             break
@@ -184,29 +199,104 @@ def _json_object(response: requests.Response, deadline: float, is_canceled: Call
     raise ExternalProviderRequestError("MiniMax returned an invalid task response.")
 
 
+def _error_hint(error: object, status: int | None = None) -> str:
+    # Never echo provider messages, which may contain the prompt, key or signed URLs.
+    if isinstance(error, dict):
+        code = str(error.get("code"))
+        message = error.get("message")
+        if isinstance(message, str) and (match := re.search(r"\(([0-9]{4})\)\s*$", message)):
+            code = match[1]
+        if code in ("1004", "2049"):
+            status = 401
+        elif code in ("1008", "2053", "2067"):
+            status = 402
+        elif code in ("1026", "1027"):
+            status = 422
+    return {
+        400: " Check your MiniMax video settings.",
+        401: " Check your MiniMax API key and region.",
+        402: " Check your MiniMax balance, credits or plan limits.",
+        422: " MiniMax's content safety check blocked the video. Review your prompt and images.",
+        429: " A MiniMax usage limit was reached. Try again later.",
+    }.get(status, "")
+
+
+def _http_error_hint(response: requests.Response, deadline: float, is_canceled: Callable[[], bool]) -> str:
+    try:
+        error = _json_object(response, deadline, is_canceled).get("error")
+    except (ExternalProviderRequestError, requests.RequestException, HTTPError):
+        error = None
+    return _error_hint(error, response.status_code)
+
+
 def _submit(api: requests.Session, origin: str, body: bytes, is_canceled: Callable[[], bool]) -> str:
-    deadline = time.monotonic() + _REQUEST_TIMEOUT
     # An interrupted POST can have succeeded. Never retry it or follow a redirect.
     try:
         with api.post(
-            f"{origin}/v2/video_generation", data=body, stream=True, allow_redirects=False, timeout=_REQUEST_TIMEOUT
+            f"{origin}/v2/video_generation", data=body, stream=True, allow_redirects=False, timeout=_SUBMIT_TIMEOUT
         ) as response:
             if response.status_code != 200:
-                hint = " Check your MiniMax task history before retrying." if response.status_code >= 500 else ""
+                _check_canceled(is_canceled)
+                hint = (
+                    " Check your MiniMax task history before retrying."
+                    if response.status_code >= 500
+                    else _http_error_hint(response, time.monotonic() + _REQUEST_TIMEOUT, is_canceled)
+                )
                 raise ExternalProviderRequestError(f"MiniMax submission returned HTTP {response.status_code}.{hint}")
             try:
-                task_id = _json_object(response, deadline, is_canceled).get("task_id")
+                deadline = time.monotonic() + _SUBMIT_TIMEOUT[1]
+                task_id = _json_object(response, deadline, is_canceled, receipt=True).get("task_id")
             except ExternalProviderRequestError:
                 task_id = None
     except (requests.RequestException, HTTPError):
+        _check_canceled(is_canceled)
         raise ExternalProviderRequestError(
             "MiniMax submission was interrupted. Check your MiniMax task history before retrying."
         ) from None
     if not isinstance(task_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", task_id):
+        _check_canceled(is_canceled)
         raise ExternalProviderRequestError(
             "MiniMax returned no valid task ID. Check your MiniMax task history before retrying."
         )
     return task_id
+
+
+def _wait_until(until: float, is_canceled: Callable[[], bool]) -> None:
+    while (delay := until - time.monotonic()) > 0:
+        _check_canceled(is_canceled)
+        time.sleep(min(delay, 0.5))
+
+
+_T = TypeVar("_T")
+
+
+def _get_with_retry(
+    session: requests.Session,
+    url: str,
+    deadline: float,
+    is_canceled: Callable[[], bool],
+    read: Callable[[requests.Response], _T],
+    timeout_message: str,
+) -> _T:
+    # Only GETs are safe to replay. Close each response before backing off.
+    backoff = _POLL_INTERVAL
+    while (remaining := deadline - time.monotonic()) > 0:
+        _check_canceled(is_canceled)
+        try:
+            with session.get(
+                url, timeout=min(remaining, _REQUEST_TIMEOUT), allow_redirects=False, stream=True
+            ) as response:
+                if response.status_code not in (408, 429) and not 500 <= response.status_code < 600:
+                    return read(response)
+        except requests.exceptions.SSLError:
+            raise ExternalProviderRequestError("MiniMax TLS verification failed. Check your CA bundle.") from None
+        except (requests.ConnectionError, requests.Timeout, HTTPError):
+            pass
+        except requests.RequestException:
+            raise ExternalProviderRequestError("MiniMax request was interrupted.") from None
+        _wait_until(min(deadline, time.monotonic() + backoff), is_canceled)
+        backoff = min(backoff * 2, _MAX_BACKOFF)
+    raise ExternalProviderRequestError(timeout_message)
 
 
 def _poll(
@@ -218,111 +308,93 @@ def _poll(
 ) -> str:
     deadline = time.monotonic() + _POLL_TIMEOUT
     previous_status = None
-    consecutive_failures = 0
-    while (remaining := deadline - time.monotonic()) > 0:
-        _check_canceled(is_canceled)
-        task = None
+
+    def read_task(response: requests.Response) -> dict:
+        if response.status_code != 200:
+            hint = _http_error_hint(response, deadline, is_canceled)
+            raise ExternalProviderRequestError(f"MiniMax query returned HTTP {response.status_code}.{hint}")
+        task = _json_object(response, deadline, is_canceled).get("task")
+        if not isinstance(task, dict) or task.get("id") != task_id:
+            raise ExternalProviderRequestError("MiniMax returned an invalid task response.")
+        return task
+
+    while True:
         try:
-            with api.get(
+            task = _get_with_retry(
+                api,
                 f"{origin}/v2/query/video_generation/{task_id}",
-                timeout=min(remaining, _REQUEST_TIMEOUT),
-                allow_redirects=False,
-                stream=True,
-            ) as response:
-                if response.status_code == 200:
-                    try:
-                        task = _json_object(response, deadline, is_canceled).get("task")
-                    except ExternalProviderRequestError as error:
-                        raise ExternalProviderRequestError(f"MiniMax query for task {task_id}: {error}") from None
-                    if not isinstance(task, dict) or task.get("id") != task_id:
-                        raise ExternalProviderRequestError(f"MiniMax returned an invalid response for task {task_id}.")
-                elif response.status_code != 429 and not 500 <= response.status_code < 600:
-                    raise ExternalProviderRequestError(
-                        f"MiniMax query for task {task_id} returned HTTP {response.status_code}."
-                    )
-        except (requests.ConnectionError, requests.Timeout, HTTPError):
-            # Querying the known task ID can be retried without creating another paid task.
-            pass
-        except requests.RequestException:
-            raise ExternalProviderRequestError(f"MiniMax query for task {task_id} was interrupted.") from None
-        if task is None:
-            consecutive_failures += 1
-            if consecutive_failures >= 3:
-                raise ExternalProviderRequestError(
-                    f"Unable to query MiniMax task {task_id}. Check your MiniMax task history."
-                )
-        else:
-            consecutive_failures = 0
-            status = task.get("status")
-            if status in ("failed", "cancelled"):
-                raise ExternalProviderRequestError(f"MiniMax task {task_id} {status}.")
-            if status not in ("queued", "running", "succeeded"):
-                raise ExternalProviderRequestError(f"MiniMax task {task_id} returned an unknown status.")
-            if on_progress and status != previous_status:
-                on_progress(status)
-            previous_status = status
-            if status == "succeeded":
-                content = task.get("content")
-                if not isinstance(content, dict) or not isinstance(content.get("url"), str):
-                    raise ExternalProviderRequestError(f"MiniMax task {task_id} returned no video URL.")
-                return content["url"]
-        next_poll = min(deadline, time.monotonic() + _POLL_INTERVAL)
-        while (delay := next_poll - time.monotonic()) > 0:
-            _check_canceled(is_canceled)
-            time.sleep(min(delay, 0.5))
-    raise ExternalProviderRequestError(
-        f"Timed out waiting for MiniMax task {task_id}. Check your MiniMax task history."
-    )
+                deadline,
+                is_canceled,
+                read_task,
+                "Timed out waiting for the result. Check your MiniMax task history.",
+            )
+        except ExternalProviderRequestError as error:
+            raise ExternalProviderRequestError(f"MiniMax query for task {task_id}: {error}") from None
+        status = task.get("status")
+        if status in ("failed", "cancelled"):
+            hint = _error_hint(task.get("error"))
+            raise ExternalProviderRequestError(f"MiniMax task {task_id} {status}.{hint}")
+        if status not in ("queued", "running", "succeeded"):
+            raise ExternalProviderRequestError(f"MiniMax task {task_id} returned an unknown status.")
+        if on_progress and status != previous_status:
+            on_progress(status)
+        previous_status = status
+        if status == "succeeded":
+            content = task.get("content")
+            if not isinstance(content, dict) or not isinstance(content.get("url"), str):
+                raise ExternalProviderRequestError(f"MiniMax task {task_id} returned no video URL.")
+            return content["url"]
+        _wait_until(min(deadline, time.monotonic() + _POLL_INTERVAL), is_canceled)
+
+
+def _keep_explicit_auth(request: requests.PreparedRequest) -> requests.PreparedRequest:
+    # An explicit auth handler prevents .netrc credentials overriding the key or being sent to the CDN.
+    return request
 
 
 def _download(url: str, path: Path, is_canceled: Callable[[], bool]) -> None:
     deadline = time.monotonic() + _DOWNLOAD_TIMEOUT
+
+    def save(response: requests.Response) -> None:
+        if response.status_code != 200 or response.headers.get("Content-Encoding", "identity").lower() != "identity":
+            raise ExternalProviderRequestError(
+                f"MiniMax video download returned an invalid response (HTTP {response.status_code})."
+            )
+        length = response.headers.get("Content-Length")
+        expected = int(length) if length is not None else None
+        if expected is not None and not 0 < expected <= MAX_VIDEO_BYTES:
+            raise ExternalProviderRequestError("MiniMax video has an invalid or excessive size.")
+        size = 0
+        # The path is private to this task. Truncate partial bytes on each retry.
+        with path.open("wb") as output:
+            while True:
+                _check_canceled(is_canceled)
+                if time.monotonic() >= deadline:
+                    raise ExternalProviderRequestError("MiniMax video download timed out.")
+                chunk = response.raw.read1(64 * 1024)
+                if not chunk:
+                    break
+                size += len(chunk)
+                if size > MAX_VIDEO_BYTES:
+                    raise ExternalProviderRequestError("MiniMax video exceeds the download size limit.")
+                output.write(chunk)
+        if size == 0 or (expected is not None and size != expected):
+            raise requests.ConnectionError("Incomplete video download")
+
     _check_canceled(is_canceled)
     try:
         parts = urlsplit(url)
         if parts.scheme != "https" or not parts.hostname or parts.username is not None or parts.password is not None:
             raise ValueError
         validate_download_url(url)
-        # Use a fresh session so the API key, cookies and ambient netrc credentials stay off CDN requests.
+        # Keep CDN socket address checks even when the API itself uses an environment proxy.
         with build_guarded_session() as cdn:
-            cdn.trust_env = False
+            cdn.auth = _keep_explicit_auth
+            cdn.headers["Accept-Encoding"] = "identity"
             cdn.hooks["response"].append(_reject_redirect)
-            with cdn.get(
-                url,
-                headers={"Accept-Encoding": "identity"},
-                allow_redirects=False,
-                timeout=_REQUEST_TIMEOUT,
-                stream=True,
-            ) as response:
-                if (
-                    response.status_code != 200
-                    or response.headers.get("Content-Encoding", "identity").lower() != "identity"
-                ):
-                    raise ExternalProviderRequestError(
-                        f"MiniMax video download returned an invalid response (HTTP {response.status_code})."
-                    )
-                length = response.headers.get("Content-Length")
-                expected = int(length) if length is not None else None
-                if expected is not None and not 0 < expected <= MAX_VIDEO_BYTES:
-                    raise ExternalProviderRequestError("MiniMax video has an invalid or excessive size.")
-                size = 0
-                with path.open("xb") as output:
-                    while True:
-                        _check_canceled(is_canceled)
-                        if time.monotonic() >= deadline:
-                            raise ExternalProviderRequestError("MiniMax video download timed out.")
-                        # read1 returns available data so a slow, trickling body cannot hold us until a full chunk arrives.
-                        chunk = response.raw.read1(64 * 1024)
-                        if not chunk:
-                            break
-                        size += len(chunk)
-                        if size > MAX_VIDEO_BYTES:
-                            raise ExternalProviderRequestError("MiniMax video exceeds the download size limit.")
-                        output.write(chunk)
-                if size == 0 or (expected is not None and size != expected):
-                    raise ExternalProviderRequestError("MiniMax returned an empty or incomplete video.")
-    except (ValueError, requests.RequestException, HTTPError):
-        # The URL can contain a signed token; do not include it or the underlying exception in queue errors.
+            _get_with_retry(cdn, url, deadline, is_canceled, save, "MiniMax video download timed out.")
+    except ValueError:
+        # The URL can contain a signed token; never include it in queue errors.
         raise ExternalProviderRequestError("MiniMax video download failed or returned an unsafe URL.") from None
 
 
@@ -334,6 +406,7 @@ def generate_minimax_video(
     request: MiniMaxVideoRequest,
     is_canceled: Callable[[], bool],
     on_progress: Callable[[str], None] | None = None,
+    on_submitted: Callable[[str], None] | None = None,
 ) -> Iterator[Path]:
     """Yield a temporary downloaded video until the caller completes ingest or raises."""
     region = minimax_video_region(base_url)
@@ -348,12 +421,14 @@ def generate_minimax_video(
     _check_canceled(is_canceled)
     body = request.encode(region, is_canceled)
     with requests.Session() as api:
-        api.trust_env = False
+        api.auth = _keep_explicit_auth
         api.hooks["response"].append(_reject_redirect)
         api.headers.update({"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"})
         _check_canceled(is_canceled)
         task_id = _submit(api, origin, body, is_canceled)
         del body
+        if on_submitted:
+            on_submitted(task_id)
         url = _poll(api, origin, task_id, is_canceled, on_progress)
     with TemporaryDirectory(prefix="invokeai-minimax-") as directory:
         path = Path(directory) / "video.mp4"

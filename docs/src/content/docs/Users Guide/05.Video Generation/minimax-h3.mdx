@@ -25,6 +25,8 @@ While Invoke waits for MiniMax, the job occupies one generation slot on the Invo
 
 Each submitted generation can incur a charge. Canceling in Invoke stops waiting for the result. A task already submitted to MiniMax may still finish and be billed. If the connection drops during submission, check your MiniMax task history before submitting again.
 
+Invoke logs the MiniMax task ID when the provider accepts the job. If a connection fails later, Invoke retries status checks and downloads without submitting a second job. If the board becomes unavailable, look for the video under **Uncategorized** in the Gallery.
+
 See the [international API reference](https://platform.minimax.io/docs/api-reference/video-generation-v2-create) or the [mainland China API reference](https://platform.minimax.cn/docs/api-reference/video-generation-v2-create) for current model options.
 
 ## Generate with local weights

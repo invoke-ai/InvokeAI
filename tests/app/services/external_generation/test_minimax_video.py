@@ -41,8 +41,22 @@ class MiniMaxHTTP:
     def __init__(self) -> None:
         self.script: list[requests.Response | Exception] = []
         self.calls: list[requests.PreparedRequest] = []
+        self.options: list[dict] = []
+        self.times: list[float] = []
+        self.now = 0.0
+        self.upload_seconds = 0.0
 
-    def send(self, request: requests.PreparedRequest) -> requests.Response:
+    def monotonic(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.now += seconds
+
+    def send(self, request: requests.PreparedRequest, **kwargs) -> requests.Response:
+        self.times.append(self.now)
+        self.options.append(kwargs)
+        if request.method == "POST":
+            self.now += self.upload_seconds
         self.calls.append(request)
         assert self.script, f"Unexpected {request.method} request"
         result = self.script.pop(0)
@@ -56,8 +70,10 @@ class MiniMaxHTTP:
 @pytest.fixture
 def http(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> MiniMaxHTTP:
     http = MiniMaxHTTP()
-    monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", lambda _, request, **kwargs: http.send(request))
-    monkeypatch.setattr(minimax, "_POLL_INTERVAL", 0)
+    monkeypatch.setattr(
+        requests.adapters.HTTPAdapter, "send", lambda _, request, **kwargs: http.send(request, **kwargs)
+    )
+    monkeypatch.setattr(minimax, "time", http)
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
     return http
 
@@ -78,8 +94,13 @@ def test_downloads_from_both_regions_without_sending_credentials_to_cdn(
     http: MiniMaxHTTP, origin: str | None, api: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     netrc = tmp_path / "netrc"
-    netrc.write_text("machine 93.184.216.34 login localuser password local-password")
+    netrc.write_text("default login localuser password local-password")
     monkeypatch.setenv("NETRC", str(netrc))
+    monkeypatch.setenv("HTTPS_PROXY", "http://proxy.test")
+    monkeypatch.delenv("https_proxy", raising=False)
+    monkeypatch.setenv("NO_PROXY", "")
+    monkeypatch.setenv("no_proxy", "")
+    monkeypatch.setenv("REQUESTS_CA_BUNDLE", "custom-ca.pem")
     http.script = [
         _response(_CREATED),
         _response({"task": {"id": "123", "status": "queued"}}),
@@ -108,6 +129,9 @@ def test_downloads_from_both_regions_without_sending_credentials_to_cdn(
     assert all(call.headers.get("Authorization") == "Bearer test-token" for call in [create, *queries])
     assert (download.method, download.url) == ("GET", _CDN)
     assert "Authorization" not in download.headers
+    assert all(options["verify"] == "custom-ca.pem" for options in http.options)
+    assert all(options["proxies"]["https"] == "http://proxy.test" for options in http.options[:-1])
+    assert not http.options[-1]["proxies"]
     assert statuses == ["queued", "running", "succeeded"]
 
 
@@ -221,6 +245,7 @@ def test_api_key_only_targets_official_https_origins(http, origin) -> None:
         requests.Timeout("private-test-signature"),
         _response({}, 307, Location=_CDN),
         _response({"task_id": "../changed"}),
+        _response({"task_id": "123", "extra": "x" * (128 * 1024)}),
         _response({}, 500),
     ],
 )
@@ -267,7 +292,6 @@ def test_unsafe_result_urls_are_rejected_before_download(http, url) -> None:
 @pytest.mark.parametrize(
     "download",
     [
-        _response(b""),
         _response(b"tiny", **{"Content-Length": "12345"}),
         _response(b"0123456789"),
         _response(b"", 302, Location="https://127.0.0.1/"),
@@ -300,16 +324,113 @@ def test_cancellation_during_poll_or_download_stops_locally_and_removes_partial_
 def test_timed_out_task_is_recoverable_by_id_and_not_resubmitted(http, monkeypatch) -> None:
     http.script = [_response(_CREATED)]
     monkeypatch.setattr(minimax, "_POLL_TIMEOUT", 0)
-    with pytest.raises(ExternalProviderRequestError, match="Timed out.*123"), _generate():
+    with pytest.raises(ExternalProviderRequestError, match="123.*Timed out"), _generate():
         pytest.fail("Unexpected output")
     assert [call.method for call in http.calls] == ["POST"]
 
 
-def test_stops_after_repeated_query_failures_and_preserves_the_paid_task_id(http) -> None:
-    http.script = [_response(_CREATED), _response({}, 429), requests.Timeout(), _response({}, 503)]
-    with pytest.raises(ExternalProviderRequestError, match="Unable to query MiniMax task 123"), _generate():
+def test_slow_submission_retains_the_paid_id_and_starts_body_deadline_after_headers(http) -> None:
+    http.upload_seconds = 120
+    http.script = [_response(_CREATED), _response(_SUCCEEDED), _response(b"clip")]
+    submitted = []
+    with _generate(on_submitted=submitted.append) as path:
+        assert path.read_bytes() == b"clip"
+    assert submitted == ["123"]
+    assert min(http.options[0]["timeout"]) >= http.upload_seconds
+    assert [call.method for call in http.calls] == ["POST", "GET", "GET"]
+
+
+@pytest.mark.parametrize("delays", [(31, 1), (659, 2)])
+def test_slow_receipt_keeps_a_complete_id_even_if_the_last_read_crosses_the_deadline(http, monkeypatch, delays) -> None:
+    response = _response(b"")
+    parts = iter([(delays[0], b'{"task_id":'), (delays[1], b'"123"}'), (0, b"")])
+
+    def read(*args, **kwargs):
+        delay, chunk = next(parts)
+        http.sleep(delay)
+        return chunk
+
+    monkeypatch.setattr(response.raw, "read1", read)
+    http.script = [response, _response(_SUCCEEDED), _response(b"clip")]
+    submitted = []
+    with _generate(on_submitted=submitted.append) as path:
+        assert path.read_bytes() == b"clip"
+    assert submitted == ["123"]
+    assert [call.method for call in http.calls] == ["POST", "GET", "GET"]
+
+
+@pytest.mark.parametrize(("receipt", "expected"), [(b'{"task_id":"123"}', ["123"]), (b'{"task_id":', [])])
+def test_cancellation_during_post_records_received_id_without_waiting_for_more_data_or_polling(
+    http, monkeypatch, receipt, expected
+) -> None:
+    response = _response(receipt)
+    read = response.raw.read1
+
+    def read_once(*args, **kwargs):
+        monkeypatch.setattr(response.raw, "read1", lambda *a, **kw: pytest.fail("Read again after cancellation"))
+        return read(*args, **kwargs)
+
+    monkeypatch.setattr(response.raw, "read1", read_once)
+    http.script = [response]
+    submitted = []
+    with (
+        pytest.raises(CanceledException),
+        _generate(is_canceled=lambda: bool(http.calls), on_submitted=submitted.append),
+    ):
         pytest.fail("Unexpected output")
-    assert [call.method for call in http.calls] == ["POST", "GET", "GET", "GET"]
+    assert submitted == expected
+    assert [call.method for call in http.calls] == ["POST"]
+
+
+def test_transient_query_and_download_failures_back_off_and_replace_partial_bytes(http) -> None:
+    http.script = [
+        _response(_CREATED),
+        _response({}, 429),
+        requests.Timeout(),
+        _response({}, 503),
+        _response(_SUCCEEDED),
+        _response({}, 503),
+        requests.ConnectionError(_CDN),
+        _response(b"partial", **{"Content-Length": "10"}),
+        _response(b"clip"),
+    ]
+    with _generate() as path:
+        assert path.read_bytes() == b"clip"
+    assert http.times == [0, 0, 5, 15, 35, 35, 40, 50, 70]
+    assert [call.method for call in http.calls].count("POST") == 1
+
+
+@pytest.mark.parametrize("download", [False, True])
+def test_backoff_stops_at_deadline_and_cleans_up(http, tmp_path, monkeypatch, download) -> None:
+    monkeypatch.setattr(minimax, "_DOWNLOAD_TIMEOUT" if download else "_POLL_TIMEOUT", 12)
+    http.script = [_response(_CREATED)]
+    if download:
+        http.script.append(_response(_SUCCEEDED))
+    http.script.extend([_response({}, 429), _response(b"") if download else requests.Timeout()])
+    with pytest.raises(ExternalProviderRequestError, match="123"), _generate():
+        pytest.fail("Unexpected output")
+    assert http.now == 12
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize(
+    ("status", "code", "reason"),
+    [(401, 1004, "API key"), (402, 1008, "balance"), (422, 1026, "content safety"), (400, 1027, "content safety")],
+)
+def test_submission_explains_rejection_without_echoing_sensitive_detail(http, status, code, reason) -> None:
+    http.script = [_response({"error": {"message": f"{_CDN} ({code})"}}, status)]
+    with pytest.raises(ExternalProviderRequestError, match=reason) as error, _generate():
+        pytest.fail("Unexpected output")
+    assert "signature" not in str(error.value)
+    assert len(http.calls) == 1
+
+
+def test_failed_task_explains_content_refusal_without_provider_message(http) -> None:
+    failure = {"id": "123", "status": "failed", "error": {"code": 1027, "message": _CDN}}
+    http.script = [_response(_CREATED), _response({"task": failure})]
+    with pytest.raises(ExternalProviderRequestError, match="123.*content safety") as error, _generate():
+        pytest.fail("Unexpected output")
+    assert "signature" not in str(error.value)
 
 
 def test_redirect_body_is_never_buffered_before_applying_the_download_cap(http, monkeypatch) -> None:

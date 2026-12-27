@@ -84,7 +84,8 @@ class MiniMaxH3VideoGenerationInvocation(BaseInvocation, WithMetadata, WithBoard
             raise ExternalProviderNotConfiguredError(
                 "Configure a MiniMax API key in Model Manager to generate hosted video."
             )
-        if self.expected_region is not None and minimax_video_region(base_url) != self.expected_region:
+        region = minimax_video_region(base_url)
+        if self.expected_region is not None and region != self.expected_region:
             raise ExternalProviderNotConfiguredError(
                 "The MiniMax region changed after this job was queued. Review the region and queue the job again."
             )
@@ -111,6 +112,13 @@ class MiniMaxH3VideoGenerationInvocation(BaseInvocation, WithMetadata, WithBoard
             last_frame=partial(context.images.get_pil, self.last_frame.image_name) if self.last_frame else None,
             reference_images=[partial(context.images.get_pil, image.image_name) for image in self.reference_images],
         )
+
+        def record_submission(task_id: str) -> None:
+            nonlocal submitted_task_id
+            submitted_task_id = task_id
+            context.logger.info(f"Submitted MiniMax video task {task_id} ({region})")
+
+        submitted_task_id: str | None = None
         context.util.signal_progress("Submitting video to MiniMax")
         with (
             generate_minimax_video(
@@ -118,6 +126,7 @@ class MiniMaxH3VideoGenerationInvocation(BaseInvocation, WithMetadata, WithBoard
                 base_url=base_url,
                 request=request,
                 is_canceled=context.util.is_canceled,
+                on_submitted=record_submission,
                 on_progress=lambda status: context.util.signal_progress(f"MiniMax video {status}"),
             ) as path,
             ExitStack() as stack,
@@ -151,6 +160,12 @@ class MiniMaxH3VideoGenerationInvocation(BaseInvocation, WithMetadata, WithBoard
                 **(self.metadata.root if self.metadata else {}),
                 "external_provider": "minimax",
                 "external_model_id": self.model,
+                "external_region": region,
+                "external_task_id": submitted_task_id,
+                "resolution": self.resolution,
+                "ratio": request.effective_ratio,
+                "duration": self.duration,
+                "generate_audio": self.generate_audio,
                 "positive_prompt": self.prompt,
                 "width": width,
                 "height": height,
@@ -167,6 +182,7 @@ class MiniMaxH3VideoGenerationInvocation(BaseInvocation, WithMetadata, WithBoard
                 duration=duration,
                 fps=fps,
                 first_frame=thumbnail,
+                allow_unassigned=True,
                 metadata=MetadataField(root=metadata),
             )
         return VideoOutput.build(video_dto, num_frames=frames)
