@@ -45,6 +45,58 @@ from tests.backend.model_manager.load.quantized_copy_cache import fake_ram_cache
 _LAYER_SHAPE = (128, 256)
 
 
+def test_quantized_copy_options_return_busy_when_meta_model_construction_lock_is_occupied() -> None:
+    build_called = False
+
+    def build_model() -> torch.nn.Module:
+        nonlocal build_called
+        build_called = True
+        return torch.nn.Linear(1, 1)
+
+    recipe = SimpleNamespace(build_model=build_model)
+
+    with quantized_copy.MODEL_LOAD_LOCK.write_lock():
+        with pytest.raises(quantized_copy.QuantizedCopyBusyError, match="Wait for it to finish"):
+            quantized_copy._build_meta_model(recipe, wait_for_lock=False)
+
+    assert not build_called
+    assert quantized_copy.MODEL_LOAD_LOCK._writers_waiting == 0
+
+
+def test_quantized_copy_model_construction_waits_for_global_lock_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    built = threading.Event()
+    waiting = threading.Event()
+    original_wait = quantized_copy.MODEL_LOAD_LOCK._cond.wait
+
+    def build_model() -> torch.nn.Module:
+        built.set()
+        return torch.nn.Linear(1, 1)
+
+    def observe_wait(timeout=None):
+        if threading.current_thread().name == "copy-builder":
+            waiting.set()
+        return original_wait(timeout)
+
+    monkeypatch.setattr(quantized_copy.MODEL_LOAD_LOCK._cond, "wait", observe_wait)
+    result: list[torch.nn.Module] = []
+    worker = threading.Thread(
+        name="copy-builder",
+        target=lambda: result.append(quantized_copy._build_meta_model(SimpleNamespace(build_model=build_model))),
+    )
+    try:
+        with quantized_copy.MODEL_LOAD_LOCK.write_lock():
+            worker.start()
+            assert waiting.wait(timeout=2), "copy builder did not queue for the model construction lock"
+            assert not built.is_set()
+    finally:
+        if worker.ident is not None:
+            worker.join(timeout=2)
+
+    assert not worker.is_alive()
+    assert built.is_set()
+    assert len(result) == 1
+
+
 class _KreaTinyTransformer(torch.nn.Module):
     def __init__(self) -> None:
         super().__init__()

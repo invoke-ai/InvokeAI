@@ -393,6 +393,25 @@ class _ModelLoadReadWriteLock:
                 self._writer_thread_id = None
                 self._cond.notify_all()
 
+    @contextmanager
+    def try_write_lock(self) -> Generator[bool, None, None]:
+        """Take the write lock only when it is free and no writer is already queued."""
+        with self._cond:
+            acquired = not self._writer_active and self._writers_waiting == 0 and self._readers == 0
+            if acquired:
+                self._writer_active = True
+                self._writer_thread_id = threading.get_ident()
+        if not acquired:
+            yield False
+            return
+        try:
+            yield True
+        finally:
+            with self._cond:
+                self._writer_active = False
+                self._writer_thread_id = None
+                self._cond.notify_all()
+
     def write_lock_held_by_current_thread(self) -> bool:
         """True only when the calling thread is the one currently holding the write lock.
 

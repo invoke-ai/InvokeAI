@@ -84,6 +84,7 @@ const JOBS: ModelInstallJob[] = [
     } as ModelInstallJob['config_out'],
     id: 5,
     source: { path: '/mnt/models/Lora/Elegance_Niji_KR2.safetensors', type: 'local' },
+    skipped_weight_storage: 'nvfp4',
     status: 'completed',
   },
   {
@@ -182,6 +183,33 @@ afterEach(async () => {
 });
 
 describe('InstallQueueBar', () => {
+  it('keeps the requested storage preference when retry resubmits an Install all job', async () => {
+    const retryable: ModelInstallJob = {
+      config_in: { name: 'Imported checkpoint' },
+      id: 9,
+      source: 'https://example.com/imported.safetensors',
+      status: 'cancelled',
+      weight_storage_if_supported: true,
+    };
+    api.listModelInstalls.mockResolvedValue([retryable]);
+    updateModelsUi({ queueExpanded: true, queueMaximized: false });
+    await render();
+
+    await click('Retry install', rowByStatus('cancelled'));
+    await settle();
+
+    expect(api.installModel).toHaveBeenCalledWith(
+      {
+        accessToken: undefined,
+        config: retryable.config_in,
+        inplace: undefined,
+        source: retryable.source,
+        weightStorageIfSupported: true,
+      },
+      expect.any(AbortSignal)
+    );
+  });
+
   it('renders one row per job with grouped ordering, captions, and status badges', async () => {
     updateModelsUi({ queueExpanded: true, queueMaximized: false });
     await render();
@@ -214,6 +242,9 @@ describe('InstallQueueBar', () => {
     );
     expect(rowByStatus('unauthorized')?.textContent).toContain('Not started · 335.0 MB');
     expect(rowByStatus('installed')?.textContent).toContain('Done · LoRA');
+    expect(rowByStatus('installed')?.textContent).toContain(
+      'Requested weight storage was skipped because the identified model does not support it.'
+    );
     expect(rowByStatus('cancelled')?.textContent).toContain('Cancelled · 12.0 MB copied');
 
     expect(await auditAccessibility(host!)).toEqual([]);

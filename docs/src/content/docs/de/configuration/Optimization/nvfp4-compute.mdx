@@ -18,7 +18,10 @@ nvfp4_compute: true
 Für gepackte NVFP4-Gewichte mit BF16-Berechnung lass `nvfp4_compute: false` eingestellt und verwende BF16-Eingaben.
 InvokeAI dekodiert jede Schicht für den jeweiligen Aufruf und gibt die temporären Gewichte danach frei. FP16- und
 FP32-Eingaben behalten ihre jeweilige Präzision. Um nach einem Test zur Dekodierung zurückzukehren, setze den
-Schalter auf `false` und starte InvokeAI neu. Native Berechnung kann Bilder bei gleichem Seed verändern.
+Schalter auf `false` und starte InvokeAI neu. Native Berechnung kann Bilder bei gleichem Seed verändern. Bei `nvfp4_compute: false` wendet der Decoder jede
+Blockskala in FP32 an und konvertiert das dekodierte Gewicht erst einmal in den Compute-Dtype. Frühere Releases
+konvertierten zuerst das Skalengitter; daher können sich Ergebnisse auch bei deaktivierter nativer Berechnung
+gegenüber früheren Releases unterscheiden.
 
 ## Die besten Ergebnisse auf Blackwell oder anderen NVFP4-fähigen GPUs
 
@@ -43,12 +46,12 @@ GPU und einer der folgenden exakten Konfigurationen.
 | System | GPU | PyTorch | CUDA | NVIDIA-Treiber |
 | --- | --- | --- | --- | --- |
 | Linux aarch64 | NVIDIA GB10 | `2.14.1+cu130` | 13.0 | 580.178.04 |
-| Windows x64 | NVIDIA GeForce RTX 5090 (SM 12.0) | `2.14.1+cu130` | 13.0 | 621.47 |
 | Windows ARM64 | NVIDIA RTX Spark N1X | `2.14.0+cu134` | 13.4 | 621.47 |
 
 Bei anderen Konfigurationen, ungeeigneten Layouts oder zu hohem Speicherbedarf für die Prüfung dekodiert
-InvokeAI die Gewichte. Andere diskrete RTX-50-Karten, RTX 4090 und Mehr-GPU-Systeme sind nicht qualifiziert und verwenden dekodierte Gewichte. Die Markierung `full_precision_matrix_mult` im
-Checkpoint erzwingt für die jeweilige Schicht immer die Dekodierung, auch bei `fp8_compute_full_precision_hints: false`.
+InvokeAI die Gewichte. Die RTX 5090 und alle anderen diskreten RTX-50-Karten, die RTX 4090 und Mehr-GPU-Systeme
+sind nicht qualifiziert und verwenden dekodierte Gewichte. Die Markierung `full_precision_matrix_mult` im Checkpoint
+erzwingt für die jeweilige Schicht immer die Dekodierung, auch bei `fp8_compute_full_precision_hints: false`.
 
 Partielles Laden ändert die native Berechnung nicht. InvokeAI überträgt bei Bedarf gepackte Gewichte und Skalen
 aus dem RAM und verwendet dieselbe Aktivierungsskala und dieselben Zeilengruppen wie bei Gewichten auf der GPU.
@@ -61,10 +64,12 @@ optionale Triton-Kompilierung können bei einer neuen Größe die erste Generier
 
 - Scheitert der GPU-Test vorübergehend, wiederholt ihn InvokeAI erst beim nächsten Laden des Modells. Bei
   nicht unterstützten Formen und unsicheren Skalenprodukten dekodiert es die Gewichte nur für die betroffenen Eingaben.
-- Besteht der optionale Triton-Packer für Aktivierungen eine Prüfung nicht, verwirft InvokeAI das Teilergebnis und
-  wiederholt die gesamte Schicht mit dem Standard-Packer von PyTorch.
-- Der fusionierte Aktivierungs-Packer unter Windows x64 benötigt Triton 3.8.0, bereitgestellt durch
-  `triton-windows==3.8.0.post29`.
+- Der eager PyTorch-Pfad zum Packen von Aktivierungen ist langsamer als der fusionierte Triton-Pfad. Besteht der
+  optionale Triton-Packer eine Prüfung nicht, verwirft InvokeAI das Teilergebnis und wiederholt die ganze Schicht mit
+  dem Standard-Packer von PyTorch.
+- Für das fusionierte Aktivierungs-Packverfahren ist bei den qualifizierten Konfigurationen Linux GB10 und Windows
+  N1X Triton 3.8.0 erforderlich. Der Windows-Build benötigt zusätzlich `triton-windows==3.8.0.post29`; andernfalls
+  verwendet InvokeAI den langsameren eager PyTorch-Packer.
 - Bei einem Prüffehler der nativen Multiplikation oder einem bekannten behebbaren Backend-Fehler warnt InvokeAI
   einmal (`Native NVFP4 scaled_mm disabled on <device> until restart.`), deaktiviert die native NVFP4-Multiplikation auf dieser GPU bis zum Neustart und berechnet die Schicht
   aus der ursprünglichen Eingabe mit dekodierten Gewichten neu. Andere Formate bleiben verfügbar.

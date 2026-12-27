@@ -17,11 +17,12 @@ from invokeai.backend.model_manager.load.load_default import ModelLoader
 from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCache
 from invokeai.backend.model_manager.load.model_cache.ram_budget import RamBudget
 from invokeai.backend.model_manager.load.model_cache.shared_cpu_weights import SharedCpuWeightsStore
+from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.custom_modules import custom_linear
 from invokeai.backend.model_manager.load.model_loaders import krea2, z_image
 from invokeai.backend.model_manager.load.model_loaders.krea2 import Krea2CheckpointModel
 from invokeai.backend.model_manager.load.model_loaders.z_image import ZImageCheckpointModel
 from invokeai.backend.model_manager.taxonomy import Krea2VariantType, SubModelType
-from invokeai.backend.quantization import dense_weights, nvfp4_matmul
+from invokeai.backend.quantization import dense_weights, fp8_scaled, nvfp4_matmul, single_file_checkpoint
 from invokeai.backend.quantization.int8_convrot import Int8ConvrotLinear
 from invokeai.backend.quantization.nvfp4 import NVFP4Linear
 from invokeai.backend.util.devices import TorchDevice
@@ -102,7 +103,7 @@ _CASES = {
 def _fixture(
     family: str,
     path,
-    settings: MainModelDefaultSettings,
+    settings: MainModelDefaultSettings | None,
     *,
     mixed: bool = False,
     source_scheme: str | None = None,
@@ -136,9 +137,11 @@ def _fixture(
         if source_scheme == "fp8":
             payload = quantize_scaled_fp8(dense_weight)
             tensors[source_key] = payload.codes
-            tensors[f"{source_path}.weight_scale"] = payload.scale
+            scale_suffix = "scale_weight" if family == "z_image" else "weight_scale"
+            tensors[f"{source_path}.{scale_suffix}"] = payload.scale
+            if family == "z_image":
+                tensors["scaled_fp8"] = torch.zeros(2, dtype=torch.float8_e4m3fn)
             source_expected = payload.dequantized
-            metadata_layers[source_path] = {"format": "float8_e4m3fn"}
         elif source_scheme == "int8":
             scale = dense_weight.abs().amax(dim=1, keepdim=True).clamp_min(1e-10) / 127
             codes = torch.clamp(torch.round(dense_weight / scale), -128, 127).to(torch.int8)
@@ -588,6 +591,14 @@ def test_dense_storage_decodes_supported_published_weights_once_at_load(
     settings = MainModelDefaultSettings(weight_storage="dense", cpu_only=True)
     loader_cls, config, keys, _packed_path, expected, _ = _fixture(family, path, settings, source_scheme=source_scheme)
     _patch_model(monkeypatch, family)
+    fp8_decodes = []
+    original_dequantize_fp8 = single_file_checkpoint.dequantize_fp8_scaled
+
+    def count_fp8_decode(state_dict, layers, *args, **kwargs):
+        fp8_decodes.extend(layers)
+        return original_dequantize_fp8(state_dict, layers, *args, **kwargs)
+
+    monkeypatch.setattr(single_file_checkpoint, "dequantize_fp8_scaled", count_fp8_decode)
     monkeypatch.setattr(load_default, "should_keep_fp8_weights", lambda *_args: pytest.fail("Dense probed fp8 compute"))
     monkeypatch.setattr(
         load_default, "_device_supports_fp8_storage", lambda *_args: pytest.fail("Dense probed fp8 storage")
@@ -609,6 +620,13 @@ def test_dense_storage_decodes_supported_published_weights_once_at_load(
         assert source_module.weight.dtype is torch.float32
         assert getattr(source_module, "weight_scale", None) is None
         torch.testing.assert_close(source_module.weight, expected)
+        if source_scheme == "fp8":
+            assert len(fp8_decodes) == 1
+            input = torch.linspace(-1, 1, _COLS).reshape(1, _COLS)
+            torch.testing.assert_close(
+                source_module(input), torch.nn.functional.linear(input, expected, source_module.bias)
+            )
+            assert len(fp8_decodes) == 1, "Dense storage decoded the source again during forward"
         assert not any(isinstance(module, (NVFP4Linear, Int8ConvrotLinear)) for module in model.modules())
         assert not any(
             module.weight.dtype in {torch.float8_e4m3fn, torch.float8_e5m2}
@@ -632,9 +650,27 @@ def test_dense_storage_decodes_supported_published_weights_once_at_load(
 
 
 @pytest.mark.parametrize("family", list(_CASES))
-def test_default_retains_supported_scaled_fp8_while_dense_decodes_it(family, monkeypatch, tmp_path, caplog):
+@pytest.mark.parametrize(
+    ("settings", "expected_storage"),
+    [
+        pytest.param(None, "default", id="settings-absent"),
+        pytest.param(MainModelDefaultSettings(), "default", id="legacy-null"),
+        pytest.param(MainModelDefaultSettings(fp8_storage=False), "default", id="legacy-false"),
+        pytest.param(MainModelDefaultSettings(fp8_storage=True), "fp8", id="legacy-true"),
+        pytest.param(
+            MainModelDefaultSettings(fp8_storage=True, weight_storage="default"), "default", id="explicit-default"
+        ),
+        pytest.param(
+            MainModelDefaultSettings(fp8_storage=False, weight_storage="fp8_invokeai"),
+            "fp8_invokeai",
+            id="explicit-scaled-fp8",
+        ),
+    ],
+)
+def test_published_scaled_fp8_storage_is_independent_of_compute(
+    family, settings, expected_storage, monkeypatch, tmp_path, caplog
+):
     path = tmp_path / f"{family}-fp8-storage-choice.safetensors"
-    settings = MainModelDefaultSettings(weight_storage="default", cpu_only=True)
     loader_cls, default_config, keys, _packed_path, expected, _ = _fixture(family, path, settings, source_scheme="fp8")
     _patch_model(monkeypatch, family)
     monkeypatch.setattr(load_default, "should_keep_fp8_weights", lambda _device: False)
@@ -651,13 +687,39 @@ def test_default_retains_supported_scaled_fp8_while_dense_decodes_it(family, mon
         source_path = keys[source_key]
         retained = default_model.get_submodule(source_path)
         decoded = dense_model.get_submodule(source_path)
+        decision = loader._decision(default_config, SubModelType.Transformer)
+        assert decision.weight_storage == expected_storage
+        assert decision.fp8_compute is False
+        assert decision.keep_checkpoint_fp8 is True
         assert retained.weight.dtype is torch.float8_e4m3fn
         assert retained.weight_scale.dtype is torch.float32
         torch.testing.assert_close(retained.weight.float() * retained.weight_scale, expected)
+        assert not getattr(retained, "_fp8_generated", False), "a published payload was re-quantized"
+
+        decode_calls = 0
+        dequantize = custom_linear.dequantize_weight
+
+        def count_decode(*args, **kwargs):
+            nonlocal decode_calls
+            decode_calls += 1
+            return dequantize(*args, **kwargs)
+
+        monkeypatch.setattr(custom_linear, "dequantize_weight", count_decode)
+        input = torch.linspace(-1, 1, _COLS).reshape(1, _COLS)
+        expected_output = torch.nn.functional.linear(input, expected, retained.bias)
+        try:
+            for enabled in (False, True):
+                fp8_scaled.set_fp8_matmul_enabled(enabled)
+                torch.testing.assert_close(retained(input), expected_output)
+                assert decode_calls == (2 if enabled else 1)
+                assert retained.weight.dtype is torch.float8_e4m3fn
+                torch.testing.assert_close(retained.weight.float() * retained.weight_scale, expected)
+        finally:
+            fp8_scaled.set_fp8_matmul_enabled(None)
+
         assert isinstance(decoded, torch.nn.Linear)
         assert decoded.weight.dtype is torch.float32
         torch.testing.assert_close(decoded.weight, expected)
-        assert loader._decision(default_config, SubModelType.Transformer).fp8_compute is False
         assert loader._decision(dense_config, SubModelType.Transformer).weight_storage == "dense"
         assert "1 published from checkpoint" in caplog.text
     finally:

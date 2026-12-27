@@ -149,7 +149,8 @@ export const validateImportData = (data: unknown): data is Record<string, unknow
 /** PATCH only supported config fields and report incompatible ones; upload cover images separately. */
 export const partitionImportableFields = (
   data: Record<string, unknown>,
-  model: ModelConfig
+  model: ModelConfig,
+  fp8StorageSupported = false
 ): { body: Record<string, unknown>; skipped: string[] } => {
   const body: Record<string, unknown> = {};
   const skipped: string[] = [];
@@ -159,10 +160,40 @@ export const partitionImportableFields = (
       continue;
     }
 
-    if (field in model) {
-      body[field] = data[field];
-    } else {
+    if (!(field in model)) {
       skipped.push(field);
+    } else if (field === 'default_settings') {
+      const settings = data.default_settings as Record<string, unknown>;
+      const storageOptions = model.weight_storage_options ?? [];
+      const imported: Record<string, unknown> = { ...settings };
+      const hasStorageSelector = settings.weight_storage !== undefined && settings.weight_storage !== null;
+      const storageSelector = settings.weight_storage === 'fp8_scaled' ? 'fp8_invokeai' : settings.weight_storage;
+      const selectorAvailable =
+        typeof storageSelector === 'string' && storageOptions.some((option) => option === storageSelector);
+      const hasFp8Shadow = Object.hasOwn(settings, 'fp8_storage') && settings.fp8_storage !== undefined;
+
+      if (hasStorageSelector && !selectorAvailable) {
+        delete imported.weight_storage;
+        skipped.push('default_settings.weight_storage');
+        if (hasFp8Shadow) {
+          delete imported.fp8_storage;
+          skipped.push('default_settings.fp8_storage');
+        }
+      } else {
+        if (settings.weight_storage === 'fp8_scaled' && selectorAvailable) {
+          imported.weight_storage = storageSelector;
+        }
+        if (hasFp8Shadow && !fp8StorageSupported) {
+          delete imported.fp8_storage;
+          skipped.push('default_settings.fp8_storage');
+        }
+      }
+
+      if (Object.keys(imported).length > 0) {
+        body.default_settings = imported;
+      }
+    } else {
+      body[field] = data[field];
     }
   }
 

@@ -163,8 +163,8 @@ def test_int8_cuda_probe_rejects_a_qualified_but_discrete_device_without_samplin
     monkeypatch.delenv("TORCH_ALLOW_TF32_CUBLAS_OVERRIDE", raising=False)
     monkeypatch.setattr(dense_weights, "is_linux_gb10_build", lambda: build == "linux")
     monkeypatch.setattr(dense_weights, "is_windows_n1x_build", lambda: build == "windows")
-    name = "NVIDIA GB10" if build == "linux" else dense_weights._INT8_CUDA_N1X_NAME
-    driver = dense_weights._INT8_CUDA_GB10_DRIVER if build == "linux" else dense_weights._INT8_CUDA_N1X_DRIVER
+    name = "NVIDIA GB10" if build == "linux" else "NVIDIA RTX Spark N1X (6144-core Blackwell RTX GPU)"
+    driver = "580.178.04" if build == "linux" else "621.47"
     monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
     monkeypatch.setattr(torch.cuda, "current_device", lambda: 0)
     monkeypatch.setattr(

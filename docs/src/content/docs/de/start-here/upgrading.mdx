@@ -41,6 +41,12 @@ Wenn v7 zum ersten Mal auf einer bestehenden Installation startet, aktualisiert 
 
 Stellen Sie eine Sicherung wieder her, bevor Sie eine ältere Version auf dieser Installation ausführen.
 
+Ein Quellcode-Checkout enthält außerdem `scripts/export_model_records_for_downgrade.py`, das einen Kompatibilitätsexport der Speichereinstellungen erstellt. Beenden Sie Invoke vor dem Ausführen: Das Skript kopiert die SQLite-Datenbank samt Sidecar-Dateien und verweigert den Export, wenn sich die Quelldateien während des Kopierens ändern. Es schreibt in ein neues Verzeichnis, lässt die Quelle unverändert, passt die Modellspeicher-Einstellungen an das Format vor dem Selector an und entfernt `nvfp4_compute` aus der kopierten YAML-Datei. Die Datenbankschema-Migration von v7 wird dadurch nicht rückgängig gemacht; die exportierte Datenbank kann weiterhin nicht von einer älteren Version verwendet werden. Verwenden Sie dafür die oben genannte Sicherung vor v7. Mit `--dry-run` können Sie die Änderungen zuerst prüfen, ohne einen Export zu veröffentlichen.
+
+```bash
+uv run --no-sync python scripts/export_model_records_for_downgrade.py --database "/path/to/root/databases/invokeai.db" --config "/path/to/root/invokeai.yaml" --output "/path/to/new-export" --dry-run
+```
+
 Das Update ändert nur die Datenbank. Ihre Bilder in `outputs/` und Ihre Modelle bleiben unverändert.
 
 ## Sicherungen

@@ -116,13 +116,13 @@ def peak_fp8_cast_transient_bytes(model: torch.nn.Module, compute_dtype: torch.d
             ):
                 raise ValueError("A generated scaled fp8 Linear must retain its FP8 weight and FP32 scalar scale.")
             # Imported here to keep this storage helper independent of quantization at import time.
-            from invokeai.backend.quantization.fp8_scaled import (
-                _GENERATED_FP8_DECODE_SLAB_ELEMENTS,
-                fold_transient_bytes,
-            )
+            from invokeai.backend.model_manager.memory_capacity import generated_fp8_decode_slab_elements
+            from invokeai.backend.quantization.fp8_scaled import fold_transient_bytes
 
+            # CPU-stored weights can stream to either CUDA class, so reserve the discrete maximum.
+            target = None if weight.device.type == "cpu" else weight.device
             transient = weight.numel() * compute_dtype.itemsize + fold_transient_bytes(
-                weight, scale, slab_elements=_GENERATED_FP8_DECODE_SLAB_ELEMENTS
+                weight, scale, slab_elements=generated_fp8_decode_slab_elements(target)
             )
             if weight.device.type == "cpu":
                 transient += weight.numel() * weight.element_size()

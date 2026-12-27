@@ -42,6 +42,7 @@ from invokeai.backend.model_manager.configs.qwen3_vl_encoder import (
     Qwen3VLEncoder_Checkpoint_MiniMaxH3_Config,
     Qwen3VLEncoder_Qwen3VLEncoder_Config,
 )
+from invokeai.backend.model_manager.configs.t2i_adapter import T2IAdapter_Diffusers_SDXL_Config
 from invokeai.backend.model_manager.configs.text_llm import TextLLM_Checkpoint_Config, TextLLM_Diffusers_Config
 from invokeai.backend.model_manager.configs.textual_inversion import TI_File_SD1_Config
 from invokeai.backend.model_manager.configs.unknown import Unknown_Config
@@ -812,6 +813,87 @@ def test_model_record_changes():
 
     changes = ModelRecordChanges.model_validate({"default_settings": {"vae": "value"}})
     assert isinstance(changes.default_settings, MainModelDefaultSettings)
+
+
+@pytest.mark.parametrize("preprocessor", ["canny_image_processor", None])
+@pytest.mark.parametrize("fp8_storage", [True, False, None])
+def test_partial_main_settings_patch_updates_control_adapter_fp8_in_sql(
+    store: ModelRecordServiceSQL, preprocessor: str | None, fp8_storage: bool | None
+) -> None:
+    store.add_model(
+        T2IAdapter_Diffusers_SDXL_Config(
+            key="adapter",
+            source="local-source",
+            source_type=ModelSourceType.Path,
+            path="/tmp/adapter",
+            file_size=1,
+            name="SDXL T2I adapter",
+            hash="adapter-hash",
+            default_settings=(ControlAdapterDefaultSettings(preprocessor=preprocessor) if preprocessor else None),
+        )
+    )
+    changes = ModelRecordChanges.model_validate({"default_settings": {"fp8_storage": fp8_storage}})
+    assert isinstance(changes.default_settings, MainModelDefaultSettings)
+
+    updated = store.update_model("adapter", changes, allow_class_change=True)
+
+    expected = ControlAdapterDefaultSettings(preprocessor=preprocessor, fp8_storage=fp8_storage)
+    assert updated.default_settings == expected
+    assert store.get_model("adapter").default_settings == expected
+
+
+def test_partial_main_settings_patch_does_not_add_unsupported_control_adapter_fields(
+    store: ModelRecordServiceSQL,
+) -> None:
+    store.add_model(
+        T2IAdapter_Diffusers_SDXL_Config(
+            key="adapter",
+            source="local-source",
+            source_type=ModelSourceType.Path,
+            path="/tmp/adapter",
+            file_size=1,
+            name="SDXL T2I adapter",
+            hash="adapter-hash",
+            default_settings=ControlAdapterDefaultSettings(preprocessor=None),
+        )
+    )
+
+    changes = ModelRecordChanges.model_validate({"default_settings": {"vae": "unsupported"}})
+    with pytest.raises(ValidationError):
+        store.update_model("adapter", changes, allow_class_change=True)
+
+    assert store.get_model("adapter").default_settings == ControlAdapterDefaultSettings(preprocessor=None)
+
+
+def test_control_adapter_fp8_patch_does_not_override_settings_when_changing_to_main(
+    store: ModelRecordServiceSQL,
+) -> None:
+    store.add_model(
+        T2IAdapter_Diffusers_SDXL_Config(
+            key="adapter",
+            source="local-source",
+            source_type=ModelSourceType.Path,
+            path="/tmp/adapter",
+            file_size=1,
+            name="SDXL T2I adapter",
+            hash="adapter-hash",
+            default_settings=ControlAdapterDefaultSettings(preprocessor="canny_image_processor"),
+        )
+    )
+    changes = ModelRecordChanges.model_validate(
+        {
+            "type": "main",
+            "variant": "normal",
+            "prediction_type": "epsilon",
+            "default_settings": {"fp8_storage": True},
+        }
+    )
+
+    updated = store.update_model("adapter", changes, allow_class_change=True)
+
+    assert isinstance(updated, Main_Diffusers_SDXL_Config)
+    assert updated.default_settings == MainModelDefaultSettings(fp8_storage=True)
+    assert store.get_model("adapter").default_settings == MainModelDefaultSettings(fp8_storage=True)
 
 
 def _embedding(key: str, *, name: str = "embedding") -> TI_File_SD1_Config:

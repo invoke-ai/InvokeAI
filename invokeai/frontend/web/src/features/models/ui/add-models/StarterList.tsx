@@ -8,7 +8,6 @@ import { Badge, Flex, Icon, Spinner, Stack, Text } from '@chakra-ui/react';
 import { getModelBaseColorPalette, getModelBaseLabel } from '@features/models/core/baseIdentity';
 import { getModelTypeLabel } from '@features/models/core/taxonomy';
 import {
-  getWeightStorageOptions,
   type Fp8StorageSupportSnapshot,
   useFp8StorageSupportSelector,
 } from '@features/models/data/fp8StorageSupportStore';
@@ -29,6 +28,7 @@ import { useTranslation } from 'react-i18next';
 
 import { WeightStorageSelect } from './InstallOptions';
 import { StarterSourceLinks } from './StarterSourceLinks';
+import { getStarterWeightStorageOptions, getStarterWeightStorageSelection } from './starterWeightStorage';
 
 const getExternalProviderId = (source: string): string | null => {
   if (!source.startsWith('external://')) {
@@ -39,23 +39,6 @@ const getExternalProviderId = (source: string): string | null => {
 };
 
 const selectModels = (snapshot: { models: readonly ModelConfig[] }): readonly ModelConfig[] => snapshot.models;
-
-const getStarterWeightStorageOptions = (
-  snapshot: Fp8StorageSupportSnapshot,
-  model: StarterModel
-): readonly string[] | null => {
-  if (model.type !== 'main') {
-    return null;
-  }
-
-  const options = getWeightStorageOptions(snapshot, { ...model, format: model.format ?? 'checkpoint' });
-
-  if (!options?.includes('dense')) {
-    return null;
-  }
-
-  return options.includes('fp8') ? options.filter((option) => option !== 'fp8') : options;
-};
 
 export const StarterList = ({
   configuredExternalProviders,
@@ -147,6 +130,7 @@ export const StarterList = ({
                 isMenuOpen={menuModel === model}
                 model={model}
                 source={model.source}
+                storageSupport={storageSupport}
                 storageBySource={storageBySource}
                 storageOptions={getStarterWeightStorageOptions(storageSupport, model)}
                 setStorageBySource={setStorageBySource}
@@ -189,7 +173,10 @@ export const StarterList = ({
         onExitComplete={menu.release}
         onInstall={() => {
           if (menuModel) {
-            onInstall(menuModel, storageBySource[menuModel.source]);
+            onInstall(
+              menuModel,
+              getStarterWeightStorageSelection(storageSupport, menuModel, storageBySource[menuModel.source])
+            );
           }
         }}
       />
@@ -220,6 +207,7 @@ const StarterSourceRow = memo(function StarterSourceRow({
   description,
   model,
   onInstall,
+  storageSupport,
   storageBySource,
   storageOptions,
   setStorageBySource,
@@ -228,6 +216,7 @@ const StarterSourceRow = memo(function StarterSourceRow({
   description: string;
   isMenuOpen: boolean;
   model: StarterModel;
+  storageSupport: Fp8StorageSupportSnapshot;
   onInstall: (model: StarterModel, weightStorage?: WeightStorage) => void;
   onOpenMenu: (source: string, anchor: ListContextMenuAnchor) => void;
   source: string;
@@ -260,7 +249,7 @@ const StarterSourceRow = memo(function StarterSourceRow({
       description={<StarterDescription text={description} />}
       name={model.name}
       title={model.name}
-      onInstall={() => onInstall(model, weightStorage)}
+      onInstall={() => onInstall(model, getStarterWeightStorageSelection(storageSupport, model, weightStorage))}
     />
   );
 });

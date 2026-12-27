@@ -167,6 +167,8 @@ Invoke reads the original checkpoint and writes a separate safetensors copy. The
 
 The operation is administrator-only. Progress appears in the model operation queue, where the job can be cancelled. Invoke verifies the staged copy before adding it to the library. If conversion, verification or registration fails, the error is shown and incomplete output is cleaned up. The copy needs additional disk space while it is written, so ensure the model folder has room for another checkpoint.
 
+Before encoding, Invoke tests atomic no-replace publishing on the models filesystem and stops early if that support is unavailable. A forced shutdown can leave a marked staging folder under `.convert_tmp`; startup removes abandoned folders only when their marker and contents match the expected safe layout and the folder is not registered or claimed. Unexpected contents are preserved.
+
 **Source URL** records where a model came from, such as its Civitai or HuggingFace page, and shows as a link in the model's details. It doesn't affect loading or updates.
 
 :::caution[Re-identify resets settings]

@@ -167,6 +167,8 @@ Invoke liest den ursprünglichen Checkpoint und schreibt eine separate Safetenso
 
 Der Vorgang ist Administratoren vorbehalten. Der Fortschritt wird in der Vorgangswarteschlange angezeigt, wo der Auftrag abgebrochen werden kann. Invoke überprüft die bereitgestellte Kopie, bevor sie der Bibliothek hinzugefügt wird. Schlägt Konvertierung, Überprüfung oder Registrierung fehl, wird der Fehler angezeigt und unvollständige Ausgabe bereinigt. Während des Schreibens benötigt die Kopie zusätzlichen Speicherplatz. Stellen Sie sicher, dass der Modellordner Platz für einen weiteren Checkpoint bietet.
 
+Vor dem Kodieren prüft Invoke die atomare Veröffentlichung ohne Überschreiben auf dem Modell-Dateisystem und bricht früh ab, wenn sie nicht unterstützt wird. Ein erzwungenes Beenden kann einen markierten Staging-Ordner unter `.convert_tmp` hinterlassen. Beim Start entfernt Invoke verwaiste Ordner nur, wenn Marker und Inhalt dem erwarteten sicheren Aufbau entsprechen und der Ordner weder registriert noch beansprucht ist. Unerwartete Inhalte bleiben erhalten.
+
 **Source URL** hält fest, woher ein Modell stammt, etwa seine Civitai- oder HuggingFace-Seite, und wird in den Details des Modells als Link angezeigt. Sie beeinflusst weder das Laden noch Updates.
 
 :::caution[Re-identify setzt Einstellungen zurück]

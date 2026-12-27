@@ -2,7 +2,7 @@ import type { FoundModel } from '@features/models/core/types';
 import type { ReactNode } from 'react';
 
 import { ChakraProvider } from '@chakra-ui/react';
-import { getFp8StorageSupport, scanFolderForModels } from '@features/models/data/api';
+import { getFp8StorageSupport, getHuggingFaceModels, scanFolderForModels } from '@features/models/data/api';
 import { setModelsSnapshotForTests } from '@features/models/data/modelsStore';
 import { type ModelsUiAdapter, ModelsUiProvider, NO_DEFAULTS_RULES } from '@features/models/ui/ModelsUiContext';
 import { getModelsUiSnapshotForTests, setAddModelsQuery, updateModelsUi } from '@features/models/ui/uiStore';
@@ -113,6 +113,8 @@ describe('AddModelsView search box', () => {
   let root: Root;
 
   const searchBox = () => document.querySelector<HTMLInputElement>('input[aria-label="models.searchOrAdd"]');
+  const buttonNamed = (label: string) =>
+    [...document.querySelectorAll('button')].find((button) => button.textContent === label) ?? null;
 
   const mount = async () => {
     root = createRoot(host);
@@ -217,6 +219,48 @@ describe('AddModelsView search box', () => {
         source,
       })
     );
+
+    await unmount();
+  });
+
+  it('makes Install all apply a selected modern storage choice only after identifying each repo file', async () => {
+    vi.mocked(getFp8StorageSupport).mockResolvedValue([
+      {
+        base: 'krea-2',
+        format: 'checkpoint',
+        supported: false,
+        type: 'main',
+        weight_storage: ['default', 'dense', 'nvfp4'],
+      },
+    ]);
+    vi.mocked(getHuggingFaceModels).mockResolvedValue({
+      is_diffusers: false,
+      urls: ['https://example.test/model-a.safetensors', 'https://example.test/model-b.safetensors'],
+    });
+    installActions.installMany.mockReset().mockResolvedValue(2);
+    await mount();
+
+    await act(() => userEvent.fill(searchBox()!, 'example/repo'));
+    await act(() => userEvent.click(buttonNamed('models.pull')!));
+    const storageSelect = document.querySelector<HTMLElement>('[aria-haspopup="listbox"]');
+    expect(storageSelect).toBeDefined();
+    await act(() => userEvent.click(storageSelect!));
+    await expect.poll(() => document.querySelectorAll('[role="option"]').length).toBeGreaterThan(0);
+    await act(() => userEvent.keyboard('{End}{Enter}'));
+    await act(() => userEvent.click(buttonNamed('models.installAllCount')!));
+
+    expect(installActions.installMany).toHaveBeenCalledWith([
+      expect.objectContaining({
+        config: { default_settings: { weight_storage: 'nvfp4' } },
+        source: 'https://example.test/model-a.safetensors',
+        weightStorageIfSupported: true,
+      }),
+      expect.objectContaining({
+        config: { default_settings: { weight_storage: 'nvfp4' } },
+        source: 'https://example.test/model-b.safetensors',
+        weightStorageIfSupported: true,
+      }),
+    ]);
 
     await unmount();
   });
@@ -413,6 +457,7 @@ describe('AddModelsView bundle preview decoder', () => {
     name: 'Z-Image Turbo',
     source: 'https://example/z-image-turbo',
     type: 'main',
+    format: 'checkpoint',
   };
   const Z_IMAGE_ENCODER = {
     ...Z_IMAGE,

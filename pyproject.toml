@@ -163,7 +163,6 @@ dependencies = [
 # and `xpu`. Windows ARM64 gets NVIDIA's build, the only torch there, in every extra. macOS is
 # capped below torch 2.8 (see the base requirement).
 #
-# Native NVFP4 on Windows x64 is qualified for the RTX 5090 (SM 12.0) with the cu130 build below and NVIDIA driver 621.47.
 # cu130 builds cover compute capability 7.5 and newer (Turing through Blackwell) and need
 # an NVIDIA driver from the R580 series or newer. CUDA 13 cannot build for Maxwell, Pascal
 # or Volta; the cu126 builds that still can have no Blackwell kernels, and cu128 stops at

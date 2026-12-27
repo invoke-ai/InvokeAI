@@ -132,6 +132,8 @@ export const deleteModelImage = async (key: string, signal?: AbortSignal): Promi
 export interface InstallModelRequest {
   source: string;
   inplace?: boolean;
+  /** Ask the backend to skip an unsupported storage choice after it identifies the downloaded model. */
+  weightStorageIfSupported?: boolean;
   /** Access token for protected remote sources (e.g. Civitai API key). */
   accessToken?: string;
   /** Overrides for auto-probed config fields (name, base, type, ...). */
@@ -158,7 +160,7 @@ export const saveQuantizedCopy = (
   });
 
 export const installModel = (
-  { accessToken, config, inplace, source }: InstallModelRequest,
+  { accessToken, config, inplace, source, weightStorageIfSupported }: InstallModelRequest,
   signal?: AbortSignal
 ): Promise<ModelInstallJob> => {
   const params = new URLSearchParams({ source });
@@ -166,6 +168,10 @@ export const installModel = (
 
   if (inplace !== undefined) {
     params.set('inplace', String(inplace));
+  }
+
+  if (weightStorageIfSupported) {
+    params.set('weight_storage_if_supported', 'true');
   }
 
   if (accessToken) {

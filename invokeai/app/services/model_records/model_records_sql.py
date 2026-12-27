@@ -49,6 +49,7 @@ from invokeai.app.services.shared.database.queries import Queries
 from invokeai.app.services.shared.database.queries.models import MAX_KEY_LENGTH, MAX_PATH_LENGTH
 from invokeai.app.services.shared.pagination import SQLiteDirection
 from invokeai.backend.model_manager.configs.base import Checkpoint_Config_Base, Config_Base
+from invokeai.backend.model_manager.configs.controlnet import ControlAdapterDefaultSettings
 from invokeai.backend.model_manager.configs.default_settings import (
     LEGACY_FP8_SWITCH_CHOICES,
     MainModelDefaultSettings,
@@ -114,6 +115,16 @@ def _changed_value(changes: ModelRecordChanges, field_name: str, record: AnyMode
     """
     value = getattr(changes, field_name)
     stored = getattr(record, field_name, None)
+    if (
+        field_name == "default_settings"
+        and isinstance(value, MainModelDefaultSettings)
+        and value.model_fields_set == {"fp8_storage"}
+        and record.type in (ModelType.ControlNet, ModelType.T2IAdapter)
+        and changes.type in (None, record.type)
+    ):
+        return ControlAdapterDefaultSettings(
+            preprocessor=getattr(stored, "preprocessor", None), fp8_storage=value.fp8_storage
+        )
     if field_name == "default_settings" and isinstance(value, MainModelDefaultSettings):
         if not isinstance(stored, MainModelDefaultSettings):
             stored = MainModelDefaultSettings()

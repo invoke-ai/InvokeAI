@@ -767,6 +767,10 @@ def test_api2_rejects_storage_choices_unavailable_for_the_model(client: TestClie
         f"/api/v2/models/i/{key}?weight_storage_api=2",
         json={"default_settings": {"weight_storage": "dense"}},
     )
+    patch_with_bulk_policy = client.patch(
+        f"/api/v2/models/i/{key}?weight_storage_api=2&weight_storage_if_supported=true",
+        json={"default_settings": {"weight_storage": "dense"}},
+    )
     install_request = {
         "base": "sd-1",
         "type": "main",
@@ -779,7 +783,7 @@ def test_api2_rejects_storage_choices_unavailable_for_the_model(client: TestClie
     legacy_install = client.post("/api/v2/models/install?source=%2Ftmp%2Fnot-a-real-model", json=install_request)
 
     assert legacy_api.status_code == 409
-    assert patch.status_code == 409
+    assert patch.status_code == patch_with_bulk_policy.status_code == 409
     assert "dense" in legacy_api.json()["detail"]
     assert "Supported choices" in patch.json()["detail"]
     assert model_record_routes.store.get_model(key).default_settings is None
@@ -1030,6 +1034,62 @@ def test_install_checks_an_explicit_storage_choice_against_the_identified_record
     assert stored.default_settings is not None
     assert stored.default_settings.weight_storage == storage
     assert stored.default_settings.fp8_storage is None
+
+
+def test_bulk_install_skips_an_unsupported_storage_preference_after_identification(
+    client: TestClient, model_record_routes: Any, tmp_path: Path
+) -> None:
+    import torch
+    from safetensors.torch import save_file
+
+    checkpoint = tmp_path / "sd1_vae.safetensors"
+    save_file(
+        {
+            "encoder.conv_in.weight": torch.zeros(8, 3, 3, 3),
+            "decoder.conv_in.weight": torch.zeros(8, 4, 3, 3),
+        },
+        checkpoint,
+    )
+
+    response = client.post(
+        "/api/v2/models/install",
+        params={
+            "source": checkpoint.as_posix(),
+            "inplace": "true",
+            "weight_storage_api": "2",
+            "weight_storage_if_supported": "true",
+        },
+        json={
+            "name": "Bulk VAE",
+            "default_settings": {"weight_storage": "nvfp4", "fp8_storage": True},
+            "description": "Retained during storage preference handling",
+        },
+    )
+
+    assert response.status_code == 201
+    job = model_record_routes.install.get_job_by_id(response.json()["id"])
+    model_record_routes.install.wait_for_job(job, timeout=10)
+
+    assert job.complete
+    assert job.weight_storage_if_supported
+    assert job.skipped_weight_storage == "nvfp4"
+    assert job.config_in.default_settings is not None
+    assert job.config_in.default_settings.weight_storage == "nvfp4"
+    assert job.config_out is not None
+    assert job.config_out.type.value == "vae"
+    assert job.config_out.name == "Bulk VAE"
+    assert job.config_out.description == "Retained during storage preference handling"
+
+
+def test_bulk_storage_preference_requires_api_v2(client: TestClient, model_record_routes: Any) -> None:
+    response = client.post(
+        "/api/v2/models/install",
+        params={"source": "/tmp/not-a-model.safetensors", "weight_storage_if_supported": "true"},
+        json={"default_settings": {"weight_storage": "nvfp4"}},
+    )
+
+    assert response.status_code == 422
+    assert response.json()["detail"] == "weight_storage_if_supported requires weight_storage_api=2"
 
 
 def test_reidentify_model_answers_with_the_service_outcome(
@@ -2341,6 +2401,25 @@ def test_quantized_copy_options_returns_reasons_for_unsupported_models(quantized
             for storage in ("fp8_invokeai", "int8", "nvfp4")
         ]
     }
+
+
+def test_quantized_copy_options_returns_retryable_conflict_when_model_construction_is_busy(
+    quantized_copy_api: Any,
+) -> None:
+    from invokeai.app.services.model_operations import ModelOperationConflictError
+
+    client, installer, tokens = quantized_copy_api
+    installer.quantized_copy_options.side_effect = ModelOperationConflictError(
+        "Model construction is busy. Wait for it to finish and retry the options request."
+    )
+
+    response = client.get(
+        "/api/v2/models/i/source-key/quantized-copy/options", headers={"Authorization": f"Bearer {tokens['admin']}"}
+    )
+
+    assert response.status_code == 409
+    assert "Wait for it to finish" in response.json()["detail"]
+    installer.quantized_copy_options.assert_called_once_with("source-key")
 
 
 @pytest.mark.parametrize(

@@ -73,6 +73,7 @@ export const useInstallJobActions = (job: ModelInstallJob) => {
         config: job.config_in ?? undefined,
         inplace: job.inplace,
         source,
+        weightStorageIfSupported: job.weight_storage_if_supported,
       },
       owner.signal
     );

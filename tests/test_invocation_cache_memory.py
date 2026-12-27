@@ -12,6 +12,7 @@ from invokeai.app.invocations.fields import ImageField, InputField
 from invokeai.app.invocations.primitives import ImageOutput
 from invokeai.app.services.invocation_cache.invocation_cache_memory import MemoryInvocationCache
 from invokeai.app.services.shared.invocation_context import InvocationContext
+from invokeai.backend.model_manager.load.model_cache.model_cache import MODEL_LOAD_LOCK
 from tests.test_nodes import PromptTestInvocation, PromptTestInvocationOutput
 
 
@@ -278,6 +279,46 @@ def test_nested_stable_read_can_finish_while_a_writer_waits():
         assert revision == 1
 
 
+def test_try_stable_revision_fails_fast_for_other_readers_and_reenters_for_current_reader():
+    cache = MemoryInvocationCache()
+    writer_finished = Event()
+    tried = Event()
+    try_revisions: list[int | None] = []
+
+    def update() -> None:
+        cache.begin_update()
+        cache.end_update(changed=True)
+        writer_finished.set()
+
+    with cache.stable_revision() as revision:
+        writer = Thread(target=update)
+        writer.start()
+        with cache._settings:
+            assert cache._settings.wait_for(lambda: cache._writers == 1, timeout=2)
+
+        def try_read() -> None:
+            with cache.try_stable_revision() as try_revision:
+                try_revisions.append(try_revision)
+            tried.set()
+
+        reader = Thread(target=try_read)
+        reader.start()
+        assert tried.wait(timeout=2)
+        reader.join(timeout=2)
+        assert not reader.is_alive()
+        assert try_revisions == [None]
+
+        with cache.try_stable_revision() as nested_revision:
+            assert nested_revision == revision
+        assert not writer_finished.is_set()
+
+    writer.join(timeout=2)
+    assert not writer.is_alive()
+    assert writer_finished.is_set()
+    with cache.stable_revision() as new_revision:
+        assert new_revision == revision + 1
+
+
 def test_invocation_cache_memory_disables_and_enables():
     output_1 = ImageOutput(image=ImageField(image_name="foo"), width=512, height=512)
     output_2 = ImageOutput(image=ImageField(image_name="bar"), width=512, height=512)
@@ -463,6 +504,67 @@ CACHE_SCOPE_NODE_CLASSES = [
     CacheScopeCustomOverrideInvocation,
     CacheScopeContextServicesOverrideInvocation,
 ]
+
+
+@pytest.mark.parametrize("node_class", CACHE_SCOPE_NODE_CLASSES)
+def test_node_bypasses_cache_while_model_edit_waits_for_construction_lock(
+    monkeypatch: pytest.MonkeyPatch, node_class: type[CacheScopeRecorderInvocation]
+) -> None:
+    services = _cache_services(multiuser=False)
+    CacheScopeRecorderInvocation.calls.clear()
+    calls = 0
+
+    def record_call(invocation: CacheScopeRecorderInvocation, context: InvocationContext) -> PromptTestInvocationOutput:
+        nonlocal calls
+        calls += 1
+        return PromptTestInvocationOutput(prompt=f"call {calls}")
+
+    monkeypatch.setattr(CacheScopeRecorderInvocation, "invoke", record_call)
+    assert _run(services, None, node_class=node_class) == "call 1"
+    writer_ready = Event()
+    editor_finished = Event()
+
+    def edit_model() -> None:
+        services.invocation_cache.begin_update()
+        writer_ready.set()
+        try:
+            with MODEL_LOAD_LOCK.write_lock():
+                pass
+        finally:
+            services.invocation_cache.end_update(changed=True)
+        editor_finished.set()
+
+    with MODEL_LOAD_LOCK.write_lock():
+        editor = Thread(target=edit_model)
+        editor.start()
+        assert writer_ready.wait(timeout=2)
+        with services.invocation_cache._settings:
+            assert services.invocation_cache._settings.wait_for(
+                lambda: services.invocation_cache._writers == 1, timeout=2
+            )
+
+        result: list[str] = []
+        node_finished = Event()
+
+        def run_node() -> None:
+            result.append(_run(services, None, node_class=node_class))
+            node_finished.set()
+
+        node = Thread(target=run_node)
+        node.start()
+        assert node_finished.wait(timeout=2), "node blocked behind the pending model edit"
+        node.join(timeout=2)
+        assert not node.is_alive()
+        assert result == ["call 2"]
+        assert services.invocation_cache._hits == 0
+        assert services.invocation_cache._misses == 1
+
+    editor.join(timeout=2)
+    assert not editor.is_alive()
+    assert editor_finished.is_set()
+    assert _run(services, None, node_class=node_class) == "call 3"
+    assert _run(services, None, node_class=node_class) == "call 3"
+    assert calls == 3
 
 
 def _cache_services(*, multiuser: bool) -> SimpleNamespace:

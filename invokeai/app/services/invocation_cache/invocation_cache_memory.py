@@ -40,27 +40,48 @@ class MemoryInvocationCache(InvocationCacheBase):
 
     @contextmanager
     def stable_revision(self) -> Iterator[int]:
+        with self._stable_revision(blocking=True) as revision:
+            assert revision is not None
+            yield revision
+
+    @contextmanager
+    def try_stable_revision(self) -> Iterator[Optional[int]]:
+        with self._stable_revision(blocking=False) as revision:
+            yield revision
+
+    @contextmanager
+    def _stable_revision(self, *, blocking: bool) -> Iterator[Optional[int]]:
         depth = getattr(self._reader_state, "depth", 0)
         if depth:
             self._reader_state.depth = depth + 1
             revision = self._reader_state.revision
-        else:
-            with self._settings:
+            try:
+                yield revision
+            finally:
+                self._reader_state.depth -= 1
+            return
+
+        with self._settings:
+            if blocking:
                 self._settings.wait_for(lambda: self._writers == 0)
+            if self._writers:
+                revision = None
+            else:
                 self._readers += 1
                 revision = self._revision
                 self._reader_state.depth = 1
                 self._reader_state.revision = revision
+        if revision is None:
+            yield None
+            return
         try:
             yield revision
         finally:
-            depth = self._reader_state.depth - 1
-            self._reader_state.depth = depth
-            if depth == 0:
-                del self._reader_state.revision
-                with self._settings:
-                    self._readers -= 1
-                    self._settings.notify_all()
+            del self._reader_state.depth
+            del self._reader_state.revision
+            with self._settings:
+                self._readers -= 1
+                self._settings.notify_all()
 
     def begin_update(self) -> None:
         with self._settings:

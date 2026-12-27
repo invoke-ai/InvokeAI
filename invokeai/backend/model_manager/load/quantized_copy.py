@@ -33,6 +33,10 @@ from invokeai.backend.util.logging import InvokeAILogger
 _CPU = torch.device("cpu")
 
 
+class QuantizedCopyBusyError(RuntimeError):
+    """The options probe could not acquire the model construction lock."""
+
+
 def quantized_copy_formats(config: AnyModelConfig) -> tuple[DenseStorage, ...]:
     """The copy formats this record offers: its weight-storage choices that a copy can be written in."""
     options = weight_storage_options_for_config(config)
@@ -52,9 +56,17 @@ def _recipe_for_copy(config: AnyModelConfig, source_path: Path | None) -> DenseW
     return recipe
 
 
-def _build_meta_model(recipe: DenseWeightsRecipe) -> torch.nn.Module:
+def _build_meta_model(recipe: DenseWeightsRecipe, *, wait_for_lock: bool = True) -> torch.nn.Module:
     """Build the loader's model shape while serializing accelerate's process-global init patches."""
-    with MODEL_LOAD_LOCK.write_lock():
+    if wait_for_lock:
+        with MODEL_LOAD_LOCK.write_lock():
+            return recipe.build_model()
+
+    with MODEL_LOAD_LOCK.try_write_lock() as acquired:
+        if not acquired:
+            raise QuantizedCopyBusyError(
+                "Model construction is busy. Wait for it to finish and retry the options request."
+            )
         return recipe.build_model()
 
 
@@ -84,7 +96,7 @@ def _require_source(source_path: Path) -> None:
 
 
 def quantized_copy_options(
-    config: AnyModelConfig, source_path: Path, *, execution_device: torch.device
+    config: AnyModelConfig, source_path: Path, *, execution_device: torch.device, wait_for_model_lock: bool = True
 ) -> dict[str, str | None]:
     """Report supported formats from checkpoint headers using the loader's execution dtype, without payload reads."""
     _require_source(source_path)
@@ -93,7 +105,7 @@ def quantized_copy_options(
     except (SafetensorError, OSError, RuntimeError, ValueError, MemoryError) as error:
         return {storage: str(error) for storage in DENSE_STORAGES}
     formats = quantized_copy_formats(config)
-    model = _build_meta_model(recipe)
+    model = _build_meta_model(recipe, wait_for_lock=wait_for_model_lock)
     dtype = TorchDevice.choose_bfloat16_safe_dtype(execution_device)
     choices: dict[str, str | None] = {}
     for storage in DENSE_STORAGES:

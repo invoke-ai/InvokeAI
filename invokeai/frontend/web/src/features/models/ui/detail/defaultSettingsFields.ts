@@ -253,14 +253,16 @@ export const getFieldsForModel = (
   const selected = selectedWeightStorage(model);
   const hasSavedSelector = typeof model.default_settings?.weight_storage === 'string';
   const hasModernStorage = weightStorageOptions?.some((option) => isModernWeightStorage(option));
-  const showWeightStorage = hasModernStorage || (hasSavedSelector && selected !== 'fp8');
+  const hasLegacyStorageOnly = weightStorageOptions?.includes('fp8') && !hasModernStorage;
+  const normalizedLegacyDefault = hasLegacyStorageOnly && selected === 'default';
+  const showWeightStorage = hasModernStorage || (hasSavedSelector && selected !== 'fp8' && !normalizedLegacyDefault);
 
   if (model.type === 'main') {
     const storageFields = showWeightStorage
       ? [weightStorageField(model.base, weightStorageOptions, selected)]
       : fp8StorageSupported
         ? [FP8_STORAGE_FIELD]
-        : selected !== null
+        : selected !== null && !normalizedLegacyDefault
           ? [weightStorageField(model.base, weightStorageOptions, selected)]
           : [];
     const storedScheduler = model.default_settings?.scheduler ?? null;

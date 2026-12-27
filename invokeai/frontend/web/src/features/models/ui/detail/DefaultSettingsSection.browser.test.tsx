@@ -223,6 +223,57 @@ describe('DefaultSettingsSection FP8 Storage row', () => {
     );
   });
 
+  it('keeps the legacy FP8 switch off when the v2 response normalizes it to Default', async () => {
+    api.getFp8StorageSupport.mockResolvedValue([row('flux', 'main', 'checkpoint', true, ['default', 'fp8'])]);
+    const normalized = { fp8_storage: null, weight_storage: 'default' };
+    api.updateModel.mockResolvedValue({ ...settingsModel({}), default_settings: normalized });
+
+    await render(
+      settingsModel({
+        default_settings: { fp8_storage: true },
+        weight_storage_options: ['default', 'fp8'],
+      })
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    const fp8Switch = [...host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].find((input) =>
+      input.closest('div')?.textContent?.includes(FP8_LABEL)
+    );
+    await act(async () => {
+      fp8Switch!.click();
+      await Promise.resolve();
+    });
+    const save = [...host.querySelectorAll('button')].find((button) => button.textContent === 'models.saveDefaults');
+    await act(async () => {
+      save!.click();
+      await Promise.resolve();
+    });
+    expect(api.updateModel.mock.calls[0][1].default_settings).toEqual({ fp8_storage: null });
+
+    await act(() => {
+      root.render(
+        <ChakraProvider value={system}>
+          <DefaultSettingsSection
+            model={settingsModel({
+              default_settings: normalized,
+              weight_storage_options: ['default', 'fp8'],
+            })}
+            onError={vi.fn()}
+            onSaved={vi.fn()}
+          />
+        </ChakraProvider>
+      );
+    });
+    const reloadedSwitch = [...host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].find((input) =>
+      input.closest('div')?.textContent?.includes(FP8_LABEL)
+    );
+    expect(reloadedSwitch).toBeDefined();
+    expect(reloadedSwitch?.checked).toBe(false);
+    expect(host.querySelector('[aria-label="models.defaultFields.weightStorage"]')).toBeNull();
+  });
+
   it('saves all LoRA defaults when one bound changes', async () => {
     const defaults = { weight: 3, weight_max: 6, weight_min: -4 };
     api.getFp8StorageSupport.mockResolvedValue([]);
@@ -418,7 +469,10 @@ describe('DefaultSettingsSection FP8 Storage row', () => {
 
   it('resets a legacy selection explicitly when the migrated selector is disabled', async () => {
     api.getFp8StorageSupport.mockResolvedValue([row('z-image', 'main', 'checkpoint', false)]);
-    api.updateModel.mockResolvedValue({ ...settingsModel({ base: 'z-image' }), default_settings: {} });
+    api.updateModel.mockResolvedValue({
+      ...settingsModel({ base: 'z-image' }),
+      default_settings: { fp8_storage: null, weight_storage: 'default' },
+    });
 
     await render(
       settingsModel({

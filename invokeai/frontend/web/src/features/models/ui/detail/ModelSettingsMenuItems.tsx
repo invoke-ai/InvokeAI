@@ -11,6 +11,11 @@ import {
   validateImportData,
 } from '@features/models/core/modelSettingsIO';
 import { getModelImageUrl, updateModel, updateModelImage } from '@features/models/data/api';
+import {
+  ensureFp8StorageSupportLoaded,
+  getFp8StorageSupportSnapshot,
+  isFp8StorageSupported,
+} from '@features/models/data/fp8StorageSupportStore';
 import { getModelsSnapshot, markCoverImageChanged, replaceModelInStore } from '@features/models/data/modelsStore';
 import { useNotify } from '@features/models/ui/useModelsNotify';
 import { useScopedAction } from '@platform/react/useScopedAction';
@@ -91,13 +96,26 @@ export const ModelSettingsImportInput = ({
   const applyImport = (data: Record<string, unknown>) =>
     run(
       async (owner) => {
-        const model = findModel(modelKey);
+        const defaultSettings = data.default_settings;
+        const hasLegacyFp8Field =
+          typeof defaultSettings === 'object' &&
+          defaultSettings !== null &&
+          !Array.isArray(defaultSettings) &&
+          Object.hasOwn(defaultSettings, 'fp8_storage');
+        if (hasLegacyFp8Field) {
+          await ensureFp8StorageSupportLoaded();
+          assertAccountScopeCurrent(owner);
+        }
 
+        const model = findModel(modelKey);
         if (!model) {
           return;
         }
-
-        const { body, skipped } = partitionImportableFields(data, model);
+        const { body, skipped } = partitionImportableFields(
+          data,
+          model,
+          hasLegacyFp8Field && isFp8StorageSupported(getFp8StorageSupportSnapshot(), model)
+        );
         const coverImageDataUrl =
           typeof data.cover_image === 'string' && isImageDataUrl(data.cover_image) ? data.cover_image : null;
 

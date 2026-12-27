@@ -1,6 +1,7 @@
 import contextlib
 import json
 import logging
+import sys
 import weakref
 from unittest import mock
 
@@ -9,6 +10,7 @@ import torch
 from torch.utils._python_dispatch import TorchDispatchMode
 from torch.utils._pytree import tree_flatten
 
+from invokeai.backend.model_manager import memory_capacity
 from invokeai.backend.quantization import fp8_scaled
 from invokeai.backend.quantization.block_scale_tiles import unblock_scale_grid
 from invokeai.backend.quantization.fp8_scaled import (
@@ -370,6 +372,35 @@ class TestInputScale:
 
 
 class TestFp8ActivationNormalization:
+    def test_cuda_activation_chunk_budget_tracks_integrated_memory_class_without_changing_cpu(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(sys, "platform", "linux")
+        monkeypatch.setattr(torch.version, "hip", None, raising=False)
+        monkeypatch.setattr(memory_capacity, "device_is_integrated_cuda", lambda _device: True)
+
+        assert memory_capacity.fp8_activation_chunk_elements(torch.device("cuda")) == 1 << 19
+        assert memory_capacity.fp8_activation_chunk_elements(torch.device("cpu")) == 1 << 20
+
+        monkeypatch.setattr(memory_capacity, "device_is_integrated_cuda", lambda _device: False)
+        assert memory_capacity.fp8_activation_chunk_elements(torch.device("cuda")) == 1 << 22
+
+    def test_windows_integrated_cuda_uses_discrete_sized_activation_chunks(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(sys, "platform", "win32")
+        monkeypatch.setattr(torch.version, "hip", None, raising=False)
+        monkeypatch.setattr(memory_capacity, "device_is_integrated_cuda", lambda _device: True)
+
+        assert memory_capacity.fp8_activation_chunk_elements(torch.device("cuda")) == 1 << 22
+        assert memory_capacity.fp8_activation_chunk_elements(torch.device("cpu")) == 1 << 20
+
+    def test_rocm_keeps_activation_decode_budget_unchanged(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(torch.version, "hip", "6.2", raising=False)
+        monkeypatch.setattr(memory_capacity, "device_is_integrated_cuda", lambda _device: False)
+
+        assert memory_capacity.fp8_activation_chunk_elements(torch.device("cuda")) == 1 << 20
+
     @pytest.mark.parametrize("dtype", [torch.float16, torch.bfloat16], ids=["fp16", "bf16"])
     @pytest.mark.parametrize("magnitude", [0.0, 1e-6, 1e-5, 1.4e-5, 1e-3, 0.027, 1.0, 65504.0])
     def test_dynamic_codes_and_scale_match_independent_reference(self, dtype: torch.dtype, magnitude: float):
@@ -408,7 +439,7 @@ class TestFp8ActivationNormalization:
 
     @pytest.mark.parametrize("calibrated", [False, True], ids=["dynamic", "calibrated"])
     def test_strided_activations_are_chunked_without_full_sized_copy(self, calibrated: bool, monkeypatch):
-        monkeypatch.setattr(fp8_scaled, "_FP8_ACTIVATION_CHUNK_ELEMENTS", 1 << 18)
+        monkeypatch.setattr(memory_capacity, "_FP8_CPU_ACTIVATION_CHUNK_ELEMENTS", 1 << 18)
         storage = torch.full((4096, 1040), 0.125, dtype=torch.float16)
         x = storage[:, :1024]
         x[-1, -1] = -2.0  # Put the global peak in the final row chunk.
@@ -479,7 +510,7 @@ class TestFp8ActivationNormalization:
         torch.testing.assert_close(output, bias.expand(3, 16), rtol=0, atol=0)
 
     def test_dynamic_peak_and_code_generation_cross_chunk_boundaries(self, monkeypatch):
-        monkeypatch.setattr(fp8_scaled, "_FP8_ACTIVATION_CHUNK_ELEMENTS", 2)
+        monkeypatch.setattr(memory_capacity, "_FP8_CPU_ACTIVATION_CHUNK_ELEMENTS", 2)
         original_float = torch.Tensor.float
         converted_sizes = []
 
@@ -1071,7 +1102,8 @@ class TestGeneratedScaledFp8:
     def test_disabled_compute_decodes_generated_weight_in_bounded_fp32_slabs(
         self, monkeypatch, device_autocasting: bool
     ):
-        monkeypatch.setattr(fp8_scaled, "_GENERATED_FP8_DECODE_SLAB_ELEMENTS", 64)
+        monkeypatch.setattr(memory_capacity, "_GENERATED_FP8_DISCRETE_DECODE_SLAB_ELEMENTS", 64)
+        monkeypatch.setattr(memory_capacity, "_GENERATED_FP8_CPU_DECODE_SLAB_ELEMENTS", 64)
         q = torch.full((16, 16), 448.0).to(FP8_DTYPE)
         q[0, 1] = -448
         q[1, 0] = 0
@@ -1095,6 +1127,13 @@ class TestGeneratedScaledFp8:
         assert torch.equal(decoded_fp16, expected_fp16)
         assert decoded_fp16[0, 0] != 0  # Casting the scale to fp16 first would underflow it to zero.
         assert converted_sizes and max(converted_sizes) <= 64
+        from invokeai.backend.util.fp8 import peak_fp8_cast_transient_bytes
+
+        fold_peak = fold_transient_bytes(q, scale, slab_elements=64)
+        assert fold_peak == 64 * torch.float32.itemsize * 2
+        assert peak_fp8_cast_transient_bytes(model, torch.float32) == (
+            q.numel() * torch.float32.itemsize + fold_peak + q.nbytes + scale.nbytes
+        )
 
         set_fp8_matmul_enabled(False)
         x = torch.randn((3, 16), dtype=torch.float32)
@@ -1104,6 +1143,36 @@ class TestGeneratedScaledFp8:
         assert custom.weight.dtype is FP8_DTYPE
         assert custom.weight_scale.dtype is torch.float32
         assert "0.weight_scale" not in model.state_dict()
+
+    def test_generated_decode_uses_smaller_budget_for_integrated_cuda(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(torch.version, "hip", None, raising=False)
+        monkeypatch.setattr(memory_capacity, "device_is_integrated_cuda", lambda _device: True)
+
+        assert memory_capacity.generated_fp8_decode_slab_elements(torch.device("cuda")) == 1 << 19
+        assert memory_capacity.generated_fp8_decode_slab_elements(torch.device("cpu")) == 1 << 17
+        assert memory_capacity.generated_fp8_decode_slab_elements(None) == 1 << 23
+
+        monkeypatch.setattr(memory_capacity, "device_is_integrated_cuda", lambda _device: False)
+        assert memory_capacity.generated_fp8_decode_slab_elements(torch.device("cuda")) == 1 << 23
+
+    def test_rocm_keeps_generated_fp8_decode_budget_unchanged(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(torch.version, "hip", "6.2", raising=False)
+        monkeypatch.setattr(memory_capacity, "device_is_integrated_cuda", lambda _device: False)
+
+        assert memory_capacity.generated_fp8_decode_slab_elements(torch.device("cuda")) == 1 << 17
+        assert memory_capacity.generated_fp8_decode_slab_elements(None) == 1 << 17
+
+    def test_generated_decode_keeps_fp32_math_at_the_fp16_finite_limit(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(memory_capacity, "_GENERATED_FP8_DISCRETE_DECODE_SLAB_ELEMENTS", 64)
+        monkeypatch.setattr(memory_capacity, "_GENERATED_FP8_CPU_DECODE_SLAB_ELEMENTS", 64)
+        q = torch.full((8, 16), 448.0).to(FP8_DTYPE)
+        scale = torch.tensor(65504.0 / 448.0, dtype=torch.float32)
+
+        decoded = dequantize_generated_fp8_weight(q, scale, torch.float16)
+
+        expected = torch.full((8, 16), 65504.0, dtype=torch.float16)
+        assert torch.isfinite(decoded).all()
+        assert torch.equal(decoded, expected)
 
     def test_device_only_apply_does_not_recopied_generated_weight_or_scale(self):
         q = torch.arange(16 * 16, dtype=torch.float32).reshape(16, 16).remainder(448).to(FP8_DTYPE)

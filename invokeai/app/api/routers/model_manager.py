@@ -246,6 +246,8 @@ def _project_model_record_changes(changes: ModelRecordChanges, weight_storage_ap
 def _project_install_job(job: ModelInstallJob, weight_storage_api: int) -> ModelInstallJob:
     return job.model_copy(
         update={
+            "weight_storage_if_supported": job.weight_storage_if_supported if weight_storage_api == 2 else False,
+            "skipped_weight_storage": job.skipped_weight_storage if weight_storage_api == 2 else None,
             "config_in": _project_model_record_changes(job.config_in, weight_storage_api),
             "config_out": (
                 _project_model_config(job.config_out, weight_storage_api) if job.config_out is not None else None
@@ -1042,6 +1044,10 @@ def install_model(
         examples=[{"name": "string", "description": "string"}],
     ),
     weight_storage_api: WeightStorageApi = None,
+    weight_storage_if_supported: bool = Query(
+        default=False,
+        description="Allow a known unsupported requested weight_storage choice to be skipped for this install.",
+    ),
 ) -> ModelInstallJob:
     """Install a model using a string identifier.
 
@@ -1072,6 +1078,8 @@ def install_model(
     """
     logger = ApiDependencies.invoker.services.logger
     api_version = _weight_storage_api_version(weight_storage_api)
+    if weight_storage_if_supported and api_version != 2:
+        raise HTTPException(status_code=422, detail="weight_storage_if_supported requires weight_storage_api=2")
 
     # A caller may name the key it wants, and the key names the directory the model is moved into and the file its
     # cover image is written to. Reject an unusable one here, where it is being chosen, rather than letting the
@@ -1080,13 +1088,15 @@ def install_model(
         raise HTTPException(status_code=422, detail=f"Invalid model key {config.key!r}: it must be a plain filename")
 
     try:
-        _validate_install_storage_choice(config)
+        if not weight_storage_if_supported:
+            _validate_install_storage_choice(config)
         installer = ApiDependencies.invoker.services.model_manager.install
         result: ModelInstallJob = installer.heuristic_import(
             source=source,
             config=config,
             access_token=source_access_token or access_token,
             inplace=bool(inplace),
+            weight_storage_if_supported=weight_storage_if_supported,
         )
         logger.info(f"Started installation of {source}")
     except UnknownModelException as e:
@@ -1122,6 +1132,7 @@ class QuantizedCopyRequest(BaseModel):
     responses={
         200: {"description": "Available quantized-copy formats for this model"},
         404: {"description": "Model not found"},
+        409: {"description": "Model construction is busy; retry the options request"},
     },
 )
 def get_quantized_copy_options(
@@ -1134,6 +1145,8 @@ def get_quantized_copy_options(
         reasons = installer.quantized_copy_options(key)
     except UnknownModelException as e:
         raise HTTPException(status_code=404, detail=str(e)) from e
+    except ModelOperationConflictError as e:
+        raise HTTPException(status_code=409, detail=str(e)) from e
     except InvalidModelConfigException as e:
         reasons = {storage: str(e) for storage in DENSE_STORAGES}
 

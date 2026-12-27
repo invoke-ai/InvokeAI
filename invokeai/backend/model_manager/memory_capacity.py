@@ -4,6 +4,7 @@ Attention and quantization also import this module. Keep model loading out of th
 since registering the loaders imports those same kernels.
 """
 
+import sys
 from typing import Literal
 
 import psutil
@@ -11,6 +12,55 @@ import torch
 
 from invokeai.backend.util import wddm
 from invokeai.backend.util.devices import TorchDevice, device_has_dedicated_vram, device_is_integrated_cuda
+
+_NVFP4_DISCRETE_DECODE_SLAB_ELEMENTS = 1 << 22
+_NVFP4_UMA_DECODE_SLAB_ELEMENTS = 1 << 20
+_GENERATED_FP8_DISCRETE_DECODE_SLAB_ELEMENTS = 1 << 23
+_GENERATED_FP8_UMA_DECODE_SLAB_ELEMENTS = 1 << 19
+_GENERATED_FP8_CPU_DECODE_SLAB_ELEMENTS = 1 << 17
+_FP8_CPU_ACTIVATION_CHUNK_ELEMENTS = 1 << 20
+_FP8_CUDA_ACTIVATION_CHUNK_ELEMENTS = 1 << 22
+_FP8_CUDA_UMA_ACTIVATION_CHUNK_ELEMENTS = 1 << 19
+
+
+def nvfp4_decode_slab_elements(device: torch.device | None) -> int | None:
+    """NVFP4 decode budget: one tile band on CPU/ROCm, or the measured CUDA device-class budget.
+
+    `None` selects the conservative discrete NVIDIA budget when a streamed forward target is unknown.
+    """
+    if torch.version.hip is not None:
+        return None
+    if device is None:
+        return _NVFP4_DISCRETE_DECODE_SLAB_ELEMENTS
+    if device.type != "cuda":
+        return None
+    return (
+        _NVFP4_UMA_DECODE_SLAB_ELEMENTS if device_is_integrated_cuda(device) else _NVFP4_DISCRETE_DECODE_SLAB_ELEMENTS
+    )
+
+
+def generated_fp8_decode_slab_elements(device: torch.device | None) -> int:
+    """Generated FP8 decode budget, preserving CPU/ROCm bounds and reserving for unknown CUDA targets."""
+    if torch.version.hip is not None:
+        return _GENERATED_FP8_CPU_DECODE_SLAB_ELEMENTS
+    if device is None:
+        return _GENERATED_FP8_DISCRETE_DECODE_SLAB_ELEMENTS
+    if device.type == "cuda":
+        return (
+            _GENERATED_FP8_UMA_DECODE_SLAB_ELEMENTS
+            if device_is_integrated_cuda(device)
+            else _GENERATED_FP8_DISCRETE_DECODE_SLAB_ELEMENTS
+        )
+    return _GENERATED_FP8_CPU_DECODE_SLAB_ELEMENTS
+
+
+def fp8_activation_chunk_elements(device: torch.device) -> int:
+    """FP8 activation budget: preserve CPU/ROCm, use discrete sizing on Windows and discrete CUDA."""
+    if device.type != "cuda" or torch.version.hip is not None:
+        return _FP8_CPU_ACTIVATION_CHUNK_ELEMENTS
+    if sys.platform == "win32" or not device_is_integrated_cuda(device):
+        return _FP8_CUDA_ACTIVATION_CHUNK_ELEMENTS
+    return _FP8_CUDA_UMA_ACTIVATION_CHUNK_ELEMENTS
 
 
 def execution_capacity_bytes(

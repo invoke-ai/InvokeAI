@@ -53,6 +53,16 @@ describe('installModel', () => {
     expect(JSON.parse(init.body as string)).toEqual({ name: 'Model' });
     expect(init.signal).toBe(controller.signal);
   });
+
+  it('asks supported loaders to apply modern storage to the identified model', async () => {
+    const { installModel } = await import('./api');
+
+    await installModel({ source: '/models/candidates', weightStorageIfSupported: true });
+
+    expect(mocks.apiFetchJson.mock.calls[0]?.[0]).toBe(
+      '/api/v2/models/install?source=%2Fmodels%2Fcandidates&weight_storage_if_supported=true&weight_storage_api=2'
+    );
+  });
 });
 
 describe('cancelModelInstall', () => {

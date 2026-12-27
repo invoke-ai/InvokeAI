@@ -162,6 +162,11 @@ export const InstallJobRow = ({ row }: { row: InstallQueueRow }) => {
               </Button>
             </HStack>
           ) : null}
+          {job.skipped_weight_storage ? (
+            <Text color="fg.muted" fontSize="xs" pt="0.5">
+              {t('models.installWeightStorageSkipped')}
+            </Text>
+          ) : null}
           {problemParts.map((part) => (
             <Stack key={part.key} gap="0" pt="0.5">
               <HStack gap="1.5">

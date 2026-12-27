@@ -112,8 +112,10 @@ jobs:
           - '3.12'
         platform:
           - linux-cpu
+          - linux-cuda
           - macos-default
           - windows-cpu
+          - windows-cuda
           - windows-ffmpeg
         include:
           - platform: linux-cpu
@@ -122,6 +124,12 @@ jobs:
             extra-index-url: 'https://download.pytorch.org/whl/cpu'
             github-env: $GITHUB_ENV
             pytest-workers: logical
+            timeout-minutes: 30
+          - platform: linux-cuda
+            os: blacksmith-4vcpu-ubuntu-2404
+            dedupe: true
+            github-env: $GITHUB_ENV
+            cuda: true
             timeout-minutes: 30
           - platform: macos-default
             os: blacksmith-6vcpu-macos-15
@@ -142,6 +150,13 @@ jobs:
             pytest-markers: 'not slow and not platform_independent and not ffmpeg'
             prepare-server-core: true
             # Job takes 10-15 min (runner prep ~3.5, pytest startup ~2, tests ~5-8); 30 leaves linux's and macOS's room.
+            timeout-minutes: 30
+          - platform: windows-cuda
+            os: blacksmith-8vcpu-windows-2025
+            dedupe: true
+            github-env: $env:GITHUB_ENV
+            cuda: true
+            prepare-server-core: true
             timeout-minutes: 30
           - platform: windows-ffmpeg
             os: windows-2022
@@ -252,14 +267,15 @@ jobs:
         uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
         with:
           version: '0.11.28'  # When updating this, make sure the version in launcher's package.json gets updated too.
-          enable-cache: true
+          # CUDA wheels add several GB and would crowd out the shared platform cache.
+          enable-cache: ${{ matrix.cuda != true }}
           python-version: ${{ matrix.python-version }}
 
       - name: install dependencies
         if: ${{ steps.changed-files.outputs.python_any_changed == 'true' || inputs.always_run == true }}
         env:
           UV_INDEX: ${{ matrix.extra-index-url }}
-        run: uv sync --no-progress --locked --extra test
+        run: uv sync --no-progress --locked --extra test ${{ matrix.cuda == true && '--extra cuda' || '' }}
 
       # Windows Server Core lacks two things the suite imports. The non-headless opencv build needs
       # Media Foundation at `import cv2`; the feature installs in ~30 s without a reboot. There is
@@ -279,12 +295,34 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'cv2 or mediapipe still fails to import after preparing the runner' }
 
       - name: run pytest
-        if: ${{ steps.changed-files.outputs.python_any_changed == 'true' || inputs.always_run == true }}
+        if: ${{ matrix.cuda != true && (steps.changed-files.outputs.python_any_changed == 'true' || inputs.always_run == true) }}
         # `logical`, not `auto`: xdist's `auto` asks psutil for *physical* cores, which is half
         # the vCPUs a standard runner exposes. Much of the suite waits on timers and polls, so
         # one worker per vCPU is the right level where the runner has the headroom for it. The
         # matrix carries the count, because windows-ffmpeg needs a lower one.
         run: uv run --no-sync pytest -n ${{ matrix.pytest-workers }} --max-worker-restart=0 -m "${{ matrix.pytest-markers || 'not slow' }}"
+
+      - name: verify CUDA package versions
+        if: ${{ matrix.cuda == true && (steps.changed-files.outputs.python_any_changed == 'true' || inputs.always_run == true) }}
+        run: >-
+          uv run --no-sync python -c "import importlib.metadata as m, platform, torch, torchvision;
+          assert torch.__version__ == '2.14.1+cu130', torch.__version__;
+          assert torchvision.__version__ == '0.29.1+cu130', torchvision.__version__;
+          assert torch.version.cuda == '13.0', torch.version.cuda;
+          name, version = ('triton-windows', '3.8.0.post29') if platform.system() == 'Windows' else ('triton', '3.8.0');
+          assert m.version(name) == version, (name, m.version(name));
+          print(torch.__version__, torchvision.__version__, 'triton ok')"
+
+      - name: run pytest
+        if: ${{ matrix.cuda == true && (steps.changed-files.outputs.python_any_changed == 'true' || inputs.always_run == true) }}
+        run: >-
+          uv run --no-sync pytest -q
+          tests/backend/quantization/test_nvfp4.py
+          tests/backend/quantization/test_fp8_scaled.py
+          tests/backend/model_manager/load/test_krea2_nvfp4_loader.py
+          tests/backend/model_manager/load/test_z_image_loader_boundaries.py
+          tests/backend/model_manager/load/test_tiny_autoencoder_loader.py
+          tests/backend/model_manager/model_loading/test_model_load.py
 
   # Decides whether the ARM64 jobs run: always with `always_run`; otherwise for every change the matrix's Python
   # filter matches, on every event. ARM64 has failures of its own that no other platform shows.

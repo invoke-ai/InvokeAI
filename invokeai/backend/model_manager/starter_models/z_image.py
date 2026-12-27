@@ -19,6 +19,7 @@ z_image_turbo = StarterModel(
     source="Tongyi-MAI/Z-Image-Turbo",
     description="Z-Image Turbo - fast 6B parameter text-to-image model with 8 inference steps. Supports bilingual prompts (English & Chinese). ~33GB",
     type=ModelType.Main,
+    format=ModelFormat.Diffusers,
 )
 
 z_image_turbo_quantized = StarterModel(
@@ -50,6 +51,7 @@ z_image_turbo_nvfp4 = StarterModel(
     source="https://huggingface.co/Comfy-Org/z_image_turbo/resolve/main/split_files/diffusion_models/z_image_turbo_nvfp4.safetensors",
     description="Z-Image Turbo in Comfy-Org's nvfp4 build. Its quantized layers stay packed, so it needs about a third of the full-precision transformer's memory. Requires standalone Qwen3 text encoder and Flux VAE. ~4.5GB",
     type=ModelType.Main,
+    format=ModelFormat.Checkpoint,
     dependencies=[z_image_qwen3_encoder_fp4, flux_vae],
 )
 
@@ -62,6 +64,7 @@ z_image_turbo_int8 = StarterModel(
     "about 6.2GB once loaded; int8 Compute can run them on NVIDIA int8 tensor cores. Requires standalone Qwen3 text "
     "encoder and Flux VAE. ~6.2GB",
     type=ModelType.Main,
+    format=ModelFormat.Checkpoint,
     dependencies=[z_image_qwen3_encoder_fp4, flux_vae],
 )
 
@@ -71,9 +74,10 @@ z_image_turbo_fp8 = StarterModel(
     base=BaseModelType.ZImage,
     source="https://huggingface.co/Kijai/Z-Image_comfy_fp8_scaled/resolve/952c72754beb38038a35c87a03a6da85d8232278/"
     "z-image-turbo_fp8_scaled_e4m3fn_KJ.safetensors",
-    description="Z-Image Turbo in Kijai's scaled fp8 build, about half the size of the bf16 transformer. "
-    "FP8 Storage is switched on when it is installed. Requires standalone Qwen3 text encoder and Flux VAE. ~6.2GB",
+    description="Z-Image Turbo in Kijai's scaled fp8 build, about half the size of the bf16 transformer. Default weight "
+    "storage keeps its published fp8 layers as-is. Requires standalone Qwen3 text encoder and Flux VAE. ~6.2GB",
     type=ModelType.Main,
+    format=ModelFormat.Checkpoint,
     dependencies=[z_image_qwen3_encoder_fp4, flux_vae],
 )
 
@@ -95,6 +99,7 @@ z_image_controlnet_union = StarterModel(
     source="https://huggingface.co/alibaba-pai/Z-Image-Turbo-Fun-Controlnet-Union-2.1/resolve/main/Z-Image-Turbo-Fun-Controlnet-Union-2.1-8steps.safetensors",
     description="Unified ControlNet for Z-Image Turbo supporting Canny, HED, Depth, Pose and MLSD control images.",
     type=ModelType.ControlNet,
+    format=ModelFormat.Checkpoint,
 )
 
 z_image_controlnet_tile = StarterModel(
@@ -104,4 +109,5 @@ z_image_controlnet_tile = StarterModel(
     source="https://huggingface.co/alibaba-pai/Z-Image-Turbo-Fun-Controlnet-Union-2.1/resolve/main/Z-Image-Turbo-Fun-Controlnet-Tile-2.1-8steps.safetensors",
     description="Dedicated Tile ControlNet for Z-Image Turbo. Useful for upscaling and adding detail. ~6.7GB",
     type=ModelType.ControlNet,
+    format=ModelFormat.Checkpoint,
 )

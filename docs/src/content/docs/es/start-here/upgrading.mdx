@@ -41,6 +41,12 @@ La primera vez que v7 se inicia en una instalación existente, actualiza en el m
 
 Restaura una copia de seguridad antes de ejecutar cualquier versión anterior en esta instalación.
 
+El código fuente también incluye `scripts/export_model_records_for_downgrade.py`, que prepara una exportación compatible de los ajustes de almacenamiento. Detén Invoke antes de ejecutarlo: el script copia la base de datos SQLite y sus archivos auxiliares, y rechaza la copia si los archivos de origen cambian mientras se copian. Escribe en un directorio nuevo, no modifica el origen, adapta los ajustes de almacenamiento de los modelos al formato anterior al selector y elimina `nvfp4_compute` del YAML copiado. No revierte la migración del esquema de la base de datos de v7, así que una versión anterior sigue sin poder usar la base exportada. Para ejecutar una versión anterior, usa la copia de seguridad previa a v7 indicada arriba. Ejecuta primero `--dry-run` para validar e informar de los cambios sin publicar una exportación.
+
+```bash
+uv run --no-sync python scripts/export_model_records_for_downgrade.py --database "/path/to/root/databases/invokeai.db" --config "/path/to/root/invokeai.yaml" --output "/path/to/new-export" --dry-run
+```
+
 La actualización solo cambia la base de datos. Tus imágenes en `outputs/` y tus modelos se quedan como están.
 
 ## Copias de seguridad

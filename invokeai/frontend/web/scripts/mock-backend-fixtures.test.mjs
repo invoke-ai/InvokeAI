@@ -331,6 +331,55 @@ test('model API2 capability and partial default-settings routes accept negotiate
   });
 });
 
+test('model API2 rewrites cleared legacy FP8 storage to Default and preserves paired updates', async () => {
+  await withRepresentativeBackend(async (backend) => {
+    await getJson(backend, '/__models', {
+      body: JSON.stringify({
+        models: [
+          {
+            base: 'flux',
+            default_settings: { cfg_scale: 3, fp8_storage: true, steps: 24 },
+            format: 'checkpoint',
+            key: 'fixture-flux-main',
+            name: 'Fixture FLUX Main',
+            type: 'main',
+          },
+        ],
+      }),
+      headers: { 'content-type': 'application/json' },
+      method: 'POST',
+    });
+
+    const path = '/api/v2/models/i/fixture-flux-main?weight_storage_api=2';
+    const disabled = await getJson(backend, path, {
+      body: JSON.stringify({ default_settings: { fp8_storage: null } }),
+      headers: { 'content-type': 'application/json' },
+      method: 'PATCH',
+    });
+
+    assert.equal(disabled.default_settings.steps, 24);
+    assert.equal(disabled.default_settings.cfg_scale, 3);
+    assert.equal(disabled.default_settings.fp8_storage, null);
+    assert.equal(disabled.default_settings.weight_storage, 'default');
+
+    const paired = await getJson(backend, path, {
+      body: JSON.stringify({ default_settings: { fp8_storage: null, weight_storage: 'fp8' } }),
+      headers: { 'content-type': 'application/json' },
+      method: 'PATCH',
+    });
+    assert.equal(paired.default_settings.weight_storage, 'fp8');
+    assert.equal(paired.default_settings.fp8_storage, true);
+
+    const noOpLegacyOff = await getJson(backend, path, {
+      body: JSON.stringify({ default_settings: { fp8_storage: false } }),
+      headers: { 'content-type': 'application/json' },
+      method: 'PATCH',
+    });
+    assert.equal(noOpLegacyOff.default_settings.weight_storage, 'default');
+    assert.equal(noOpLegacyOff.default_settings.fp8_storage, null);
+  });
+});
+
 test('merged gallery list and names share qualified ordering, filters, ownership, totals, and pagination', async () => {
   await withRepresentativeBackend(async (backend) => {
     const defaultPage = await getJson(

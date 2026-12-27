@@ -71,6 +71,13 @@ class _InvocationCacheBypass:
         return getattr(self._cache, name)
 
 
+def _try_cache_revision(cache: Any) -> AbstractContextManager[Optional[int]]:
+    try_stable_revision = getattr(cache, "try_stable_revision", None)
+    if callable(try_stable_revision):
+        return try_stable_revision()
+    return cache.stable_revision()
+
+
 def _services_with_invocation_cache_bypassed(services: "InvocationServices") -> "InvocationServices":
     """Copy services for one effectful dispatch with cache reads and writes disabled."""
     effect_services = copy(services)
@@ -91,6 +98,9 @@ class _UserScopedInvocationCache:
     def stable_revision(self) -> AbstractContextManager[int]:
         return self._cache.stable_revision()
 
+    def try_stable_revision(self) -> AbstractContextManager[Optional[int]]:
+        return _try_cache_revision(self._cache)
+
     def __getattr__(self, name: str) -> Any:
         return getattr(self._cache, name)
 
@@ -98,9 +108,10 @@ class _UserScopedInvocationCache:
 class _RevisionScopedInvocationCache:
     """Invocation cache facade that keeps raw node-pack keys within one model revision."""
 
-    def __init__(self, cache: Any, revision: int) -> None:
+    def __init__(self, cache: Any, revision: Optional[int], *, wait_for_writer: bool = False) -> None:
         self._cache = cache
         self.revision = revision
+        self.wait_for_writer = wait_for_writer
 
     def create_key(self, invocation: "BaseInvocation") -> int:
         return self._cache.create_key(invocation)
@@ -108,28 +119,48 @@ class _RevisionScopedInvocationCache:
     def stable_revision(self) -> AbstractContextManager[int]:
         return self._cache.stable_revision()
 
+    def try_stable_revision(self) -> AbstractContextManager[Optional[int]]:
+        if self.revision is None:
+            return nullcontext(None)
+        return _try_cache_revision(self._cache)
+
     def _revision_key(self, key: int | str) -> int:
         return hash((self.revision, key))
 
     def get(self, key: int | str) -> Optional[BaseInvocationOutput]:
-        with self._cache.stable_revision() as revision:
+        if self.revision is None:
+            return None
+        with _try_cache_revision(self._cache) as revision:
+            if revision is None:
+                return None
             if revision != self.revision:
                 return None
             return self._cache.get(self._revision_key(key))
 
     def save(self, key: int | str, invocation_output: BaseInvocationOutput) -> None:
-        with self._cache.stable_revision() as revision:
+        if self.revision is None:
+            return
+        revision_context = self._cache.stable_revision() if self.wait_for_writer else _try_cache_revision(self._cache)
+        with revision_context as revision:
+            if revision is None:
+                return
             if revision == self.revision:
                 self._cache.save(self._revision_key(key), invocation_output)
 
     def delete(self, key: int | str) -> None:
-        self._cache.delete(self._revision_key(key))
+        if self.revision is None:
+            return
+        with _try_cache_revision(self._cache) as revision:
+            if revision == self.revision:
+                self._cache.delete(self._revision_key(key))
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._cache, name)
 
 
-def _revision_scoped_cache(services: "InvocationServices") -> _RevisionScopedInvocationCache | None:
+def _revision_scoped_cache(
+    services: "InvocationServices", *, wait_for_writer: bool = False
+) -> _RevisionScopedInvocationCache | None:
     """The revision-scoped view of the services' invocation cache.
 
     None when there is no revision-aware cache (a missing cache, or one whose type has no
@@ -139,13 +170,20 @@ def _revision_scoped_cache(services: "InvocationServices") -> _RevisionScopedInv
     if not callable(getattr(type(cache), "stable_revision", None)):
         return None
     if isinstance(cache, _RevisionScopedInvocationCache):
-        return cache
-    with cache.stable_revision() as revision:
-        return _RevisionScopedInvocationCache(cache, revision)
+        if not wait_for_writer or cache.wait_for_writer:
+            return cache
+        if cache.revision is not None:
+            return _RevisionScopedInvocationCache(cache._cache, cache.revision, wait_for_writer=True)
+        cache = cache._cache
+    revision_context = cache.stable_revision() if wait_for_writer else _try_cache_revision(cache)
+    with revision_context as revision:
+        return _RevisionScopedInvocationCache(cache, revision, wait_for_writer=wait_for_writer)
 
 
-def _revision_scoped_services(services: "InvocationServices") -> tuple["InvocationServices", Any | None]:
-    scoped_cache = _revision_scoped_cache(services)
+def _revision_scoped_services(
+    services: "InvocationServices", *, wait_for_writer: bool = False
+) -> tuple["InvocationServices", Any | None]:
+    scoped_cache = _revision_scoped_cache(services, wait_for_writer=wait_for_writer)
     if scoped_cache is None or scoped_cache is services.invocation_cache:
         return services, scoped_cache
     scoped_services = copy(services)
@@ -155,9 +193,9 @@ def _revision_scoped_services(services: "InvocationServices") -> tuple["Invocati
 
 @contextmanager
 def _invocation_cache_revision_scope(
-    context: InvocationContext, services: "InvocationServices"
+    context: InvocationContext, services: "InvocationServices", *, wait_for_writer: bool = False
 ) -> Iterator["InvocationServices"]:
-    scoped_services, scoped_cache = _revision_scoped_services(services)
+    scoped_services, scoped_cache = _revision_scoped_services(services, wait_for_writer=wait_for_writer)
     previous_context_services = getattr(context, "_services", None)
     context_services_changed = False
     if scoped_cache is not None and previous_context_services is not None:
@@ -172,6 +210,21 @@ def _invocation_cache_revision_scope(
     finally:
         if context_services_changed:
             context._services = previous_context_services
+
+
+def _get_cached_invocation_output(
+    context: InvocationContext, services: "InvocationServices", cache: Any, key: int | str
+) -> Optional[BaseInvocationOutput]:
+    cached_value = cache.get(key)
+    if cached_value is None:
+        return None
+    references = extract_media_references(cached_value.model_dump(mode="json"))
+    if not references.is_empty() and not services.intermediates.hold_cached_media(
+        context._data.queue_item.session_id, references
+    ):
+        cache.delete(key)
+        return None
+    return cached_value
 
 
 def services_for_queue_user(services: "InvocationServices", user_id: Optional[str]) -> "InvocationServices":
@@ -388,30 +441,32 @@ class BaseInvocation(ABC, BaseModel):
 
         output: BaseInvocationOutput
         if self.use_cache:
-            cache = services.invocation_cache
-            revision_hold: AbstractContextManager[Any] = nullcontext()
-            scoped_cache = _revision_scoped_cache(services)
-            if scoped_cache is not None:
-                cache = scoped_cache
-                revision_hold = scoped_cache.stable_revision()
+            scoped_cache = _revision_scoped_cache(services, wait_for_writer=self.wait_for_cache_revision)
+            cache = scoped_cache if scoped_cache is not None else services.invocation_cache
             key = cache.create_key(self)
-            with revision_hold:
-                cached_value = cache.get(key)
-                if cached_value is not None:
-                    references = extract_media_references(cached_value.model_dump(mode="json"))
-                    if not references.is_empty() and not services.intermediates.hold_cached_media(
-                        context._data.queue_item.session_id, references
-                    ):
-                        cache.delete(key)
-                        cached_value = None
-                if cached_value is not None:
-                    services.logger.debug(f'Invocation cache hit for type "{self.get_type()}": {self.id}')
-                    return self._on_cache_hit(context, cached_value)
-            if cached_value is None:
-                services.logger.debug(f'Invocation cache miss for type "{self.get_type()}": {self.id}')
-                output = self.invoke(context)
-                cache.save(key, output)
-                return output
+            cache_admitted = scoped_cache is None
+            if scoped_cache is None:
+                cached_value = _get_cached_invocation_output(context, services, cache, key)
+            else:
+                revision_context = (
+                    scoped_cache.stable_revision()
+                    if self.wait_for_cache_revision
+                    else scoped_cache.try_stable_revision()
+                )
+                with revision_context as revision:
+                    cache_admitted = revision is not None and scoped_cache.revision is not None
+                    cached_value = (
+                        _get_cached_invocation_output(context, services, cache, key) if cache_admitted else None
+                    )
+            if cached_value is not None:
+                services.logger.debug(f'Invocation cache hit for type "{self.get_type()}": {self.id}')
+                return self._on_cache_hit(context, cached_value)
+            if not cache_admitted:
+                return self.invoke(context)
+            services.logger.debug(f'Invocation cache miss for type "{self.get_type()}": {self.id}')
+            output = self.invoke(context)
+            cache.save(key, output)
+            return output
         else:
             services.logger.debug(f'Skipping invocation cache for "{self.get_type()}": {self.id}')
             return self.invoke(context)
@@ -433,7 +488,9 @@ class BaseInvocation(ABC, BaseModel):
         Overrides must access the cache through the supplied services object.
         """
         if not self.execution_effects_enabled:
-            with _invocation_cache_revision_scope(context, services) as scoped_services:
+            with _invocation_cache_revision_scope(
+                context, services, wait_for_writer=self.wait_for_cache_revision
+            ) as scoped_services:
                 output = self.invoke_internal(context, scoped_services)
             return InvocationRunResult(output=output, effects=())
 
@@ -469,6 +526,9 @@ class BaseInvocation(ABC, BaseModel):
 
     execution_effects_enabled: ClassVar[bool] = False
     """Whether this invocation may declare and emit execution effects."""
+
+    wait_for_cache_revision: ClassVar[bool] = False
+    """Whether to wait for a pending cache revision update before checking for an output hit."""
 
     execution_activation_fields: ClassVar[frozenset[str]] = frozenset()
     """Activation ports this invocation may emit as execution effects."""

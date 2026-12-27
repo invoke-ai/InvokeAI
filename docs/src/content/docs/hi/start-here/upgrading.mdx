@@ -41,6 +41,12 @@ Compose फ़ाइलें अपडेट करने के बाद, द
 
 इस इंस्टॉल पर कोई भी पुराना वर्ज़न चलाने से पहले एक बैकअप रीस्टोर करें।
 
+Source checkout में storage-settings compatibility export के लिए `scripts/export_model_records_for_downgrade.py` भी है। इसे चलाने से पहले Invoke बंद करें: script SQLite database और उसके sidecar files की copy बनाता है और copy के दौरान source बदलने पर रुक जाता है। यह नई directory में लिखता है, source को नहीं बदलता, model storage settings को पुराने selector-रहित format में बदलता है और copied YAML से `nvfp4_compute` हटाता है। यह v7 की database-schema migration वापस नहीं करता, इसलिए पुराना release exported database को फिर भी इस्तेमाल नहीं कर सकता। पुराना version चलाने के लिए ऊपर दिया गया pre-v7 backup restore करें। Export प्रकाशित किए बिना बदलाव जाँचने और रिपोर्ट देखने के लिए पहले `--dry-run` चलाएँ।
+
+```bash
+uv run --no-sync python scripts/export_model_records_for_downgrade.py --database "/path/to/root/databases/invokeai.db" --config "/path/to/root/invokeai.yaml" --output "/path/to/new-export" --dry-run
+```
+
 अपडेट केवल डेटाबेस को बदलता है। `outputs/` में आपकी इमेज और आपके models जैसे हैं वैसे ही रहते हैं।
 
 ## बैकअप

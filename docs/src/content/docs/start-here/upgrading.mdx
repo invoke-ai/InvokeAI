@@ -41,6 +41,12 @@ The first time v7 starts on an existing install, it updates the database at `<ro
 
 Restore a backup before you run any older version on this install.
 
+A source checkout also includes `scripts/export_model_records_for_downgrade.py` for a storage-settings compatibility export. Stop Invoke before running it: the script copies the SQLite database and its sidecars and refuses a source that changes during the copy. It writes a new directory, leaves the source untouched, adjusts model storage settings to the pre-selector format, and removes `nvfp4_compute` from the copied YAML. It does not reverse v7's database schema migration, so the exported database is still not usable by an older release. Use the pre-v7 backup above to run an older version. Run `--dry-run` first to validate and print the changes without publishing an export.
+
+```bash
+uv run --no-sync python scripts/export_model_records_for_downgrade.py --database "/path/to/root/databases/invokeai.db" --config "/path/to/root/invokeai.yaml" --output "/path/to/new-export" --dry-run
+```
+
 The update changes the database only. Your images in `outputs/` and your models are left as they are.
 
 ## Backups

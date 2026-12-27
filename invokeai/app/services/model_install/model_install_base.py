@@ -116,6 +116,7 @@ class ModelInstallServiceBase(ABC):
         config: Optional[ModelRecordChanges] = None,
         access_token: Optional[str] = None,
         inplace: Optional[bool] = False,
+        weight_storage_if_supported: bool = False,
     ) -> ModelInstallJob:
         r"""Install the indicated model using heuristics to interpret user intentions.
 
@@ -124,6 +125,7 @@ class ModelInstallServiceBase(ABC):
          will override corresponding autoassigned probe fields in the
          model's config record as described in `import_model()`.
         :param access_token: Optional access token for remote sources.
+        :param weight_storage_if_supported: Skip a known unsupported requested weight storage after identification.
 
         The source can be:
         1. A local file path in posix() format (`/foo/bar` or `C:\foo\bar`)
@@ -160,6 +162,8 @@ class ModelInstallServiceBase(ABC):
         self,
         source: ModelSource,
         config: Optional[ModelRecordChanges] = None,
+        *,
+        weight_storage_if_supported: bool = False,
     ) -> ModelInstallJob:
         """Install the indicated model.
 
@@ -170,6 +174,7 @@ class ModelInstallServiceBase(ABC):
          model's config record. Use it to override
          `name`, `description`, `base_type`, `model_type`, `format`,
          `prediction_type`, and/or `image_size`.
+        :param weight_storage_if_supported: Skip a known unsupported requested weight storage after identification.
 
         This will download the model located at `source`,
         probe it, and install it into the models directory.

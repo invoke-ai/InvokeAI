@@ -40,11 +40,22 @@ Esta tabla describe los selectores migrados cuando están disponibles. Otros car
 | INT8 o NVFP4 publicado | Conservar la representación publicada | Decodificar una vez si es compatible | Conservar la representación publicada; no se aplica una segunda cuantización. |
 | Formatos mixtos o incompatibles | Seguir la política del cargador | Solo disponible si se pueden decodificar con seguridad todos los pesos cuantizados pertinentes | Las capas protegidas conservan su representación original o densa. |
 
-MXFP8 y otros formatos de checkpoint no compatibles mantienen el tratamiento actual del cargador. No deduzcas el almacenamiento por el nombre del archivo. La disponibilidad depende del modelo identificado y de su cargador.
+Los checkpoints MXFP8 mantienen el tratamiento actual del cargador y se expanden a BF16; Weight Storage no conserva
+sus escalas de bloque. En **Install all** desde un repositorio o un análisis de carpeta, la opción **Weight Storage**
+elegida es una preferencia que se aplica después de identificar cada modelo, solo si su cargador la admite. Si no, Invoke
+conserva los ajustes predeterminados normales y la cola de instalación indica que se omitió esa opción. Una elección
+explícita para un solo modelo se valida y se rechaza si el cargador no la ofrece. No deduzcas el almacenamiento por el
+nombre del archivo. La disponibilidad depende del modelo identificado y de su cargador.
+
+:::caution[MXFP8 y FP8 (legacy)]
+Un checkpoint cuyas ponderaciones FP8 son todas MXFP8 no se convierte a FP8 escalado. **FP8 (legacy)** vuelve a codificar los pesos decodificados a BF16 sin las escalas de bloque MXFP8; los valores de bloques con escalas pequeñas pueden caer a cero por underflow y reducir la calidad. Wan 2.2 es la excepción: su cargador conserva las capas MXFP8 desempaquetadas en la precisión de cómputo, así que FP8 Storage no las vuelve a codificar. Consulta [Según el formato del archivo](#by-file-format).
+:::
 
 ## Checkpoints que ya están en FP8
 
 En los cargadores migrados, **Default conserva los pesos FP8 publicados compatibles y las escalas del checkpoint**. Con `fp8_compute` desactivado, las capas aptas usan la ruta decodificada en cada pasada. Activado, las capas cualificadas pueden usar multiplicación matricial FP8 nativa. **Dense** expande expresamente una vez al cargar los pesos FP8 publicados compatibles y puede requerir mucha más memoria. El archivo del checkpoint no se modifica.
+
+En el FP8 escalado publicado de Krea-2 y Z-Image, si `fp8_storage` está ausente, es `null` o es `false`, se usa **Default**: los pesos y las escalas siguen empaquetados aunque `fp8_compute` esté desactivado, y las capas aptas se decodifican en cada pasada. **Dense** los expande una vez al cargar. `fp8_compute` solo controla la ejecución; nunca elige el almacenamiento. Una elección explícita de `weight_storage` tiene prioridad sobre `fp8_storage`; sin ese selector, `fp8_storage: true` conserva su significado heredado de conversión FP8 sin escala para los pesos densos aptos.
 
 En los cargadores sin el selector, como FLUX, Ideogram 4 y Wan, `fp8_compute` también decide qué permanece empaquetado. Un checkpoint FP8 publicado sigue en FP8 si `fp8_compute` está activado y el dispositivo supera la comprobación de multiplicación FP8, o si el interruptor heredado **FP8 storage** está activado y es compatible. Si no se da ninguno, InvokeAI pliega los pesos al dtype de cómputo al cargar, lo que ocupa aproximadamente el doble de memoria.
 
@@ -85,6 +96,18 @@ Krea-2 Turbo en Linux aarch64 con una NVIDIA GB10, 1024x1024, 8 pasos y tamaño 
 | NVFP4 guardado | `nvfp4_compute` | 12,12 s | 20,50 GiB |
 
 En este hardware la copia FP8 escalada fue más lenta que BF16, mientras que las copias INT8 y NVFP4 fueron más rápidas. Las tres copias usaron menos memoria muestreada del proceso en GPU que BF16. Los resultados de LTX-2.5 están en [NVFP4 Compute](/configuration/optimization/nvfp4-compute/#measured-results). Los tiempos de INT8 en una RTX 4090 están en [INT8 Compute](/configuration/optimization/int8-compute/).
+
+Para comparar las opciones de actualización, cargamos cada checkpoint FP8 escalado publicado una vez con Default y otra con Dense en Linux GB10 con PyTorch 2.14.1+cu130. `fp8_compute` estaba desactivado y el lote era 1. Krea-2 usó 1024x1024 durante 8 pasos. Z-Image usó 1024x1024 durante 9 pasos. La tabla muestra la mediana del tiempo por paso de cinco imágenes en caliente después de un calentamiento. La memoria es la mediana de los picos muestreados del proceso en GPU de esas imágenes. Estos resultados locales describen esta configuración y no comparan versiones de software.
+
+| Modelo | Pasos | Weight Storage | Mediana por paso | Pico mediano de memoria del proceso en GPU |
+| --- | ---: | --- | ---: | ---: |
+| Krea-2 Turbo | 8 | Default (`fp8_storage: false`) | 2,330 s | 25,68 GiB |
+| Krea-2 Turbo | 8 | Dense (restaura la expansión anterior) | 1,908 s | 37,25 GiB |
+| Z-Image Turbo | 9 | Default (`fp8_storage: false`) | 1,478 s | 18,17 GiB |
+| Z-Image Turbo | 9 | Dense (restaura la expansión anterior) | 1,281 s | 23,93 GiB |
+
+Por separado, con el procedimiento de Krea-2, convertir pesos BF16 a Invoke FP8 en memoria midió 2,455 s por paso y 25,66 GiB de pico mediano de memoria del proceso en GPU.
+
 ## Leer el registro de carga
 
 Una carga registra dos tipos de línea. La línea de almacenamiento indica qué instaló Invoke: qué conservó, convirtió o decodificó, y por qué. Por ejemplo, `Krea-2: kept 380 of 400 marked int8/int4 layer(s) packed (int8_tensorwise checkpoint; 0 int4, 380 int8); decoded 20 to bfloat16 (protected module paths).` En las capas NVFP4 e INT8 empaquetadas, la línea de almacenamiento no afirma nada sobre el cómputo.

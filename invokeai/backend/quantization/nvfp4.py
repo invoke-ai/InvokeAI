@@ -35,7 +35,7 @@ handling, and :func:`install_nvfp4_layers` swaps :class:`NVFP4Linear` modules in
 then occupies about 0.56 bytes per weight element against bf16's 2 and dequantizes per forward.
 
 :func:`quantize_dense_to_nvfp4` is the other end of it: an eligible dense weight encoded into exactly this
-layout, following the project checklist's independent reference encoder.
+layout, following an independent reference encoder.
 
 AWQ builds (``pre_quant_scale``) are refused: their input channels were rescaled before quantization, so a
 plain decode would produce wrong weights.
@@ -50,6 +50,7 @@ from typing import Any
 import torch
 import torch.nn.functional as F
 
+from invokeai.backend.model_manager.memory_capacity import nvfp4_decode_slab_elements
 from invokeai.backend.quantization import nvfp4_capability, nvfp4_health
 from invokeai.backend.quantization.block_scale_tiles import (
     TILE_BLOCKS,
@@ -175,11 +176,10 @@ def _validate_block_scales(weight_scale: torch.Tensor) -> None:
         raise ValueError("weight_scale must contain finite, nonnegative E4M3FN block scales")
 
 
-# The decode walks the weight in chunks of this many rows -- a whole scale-tile band, so no chunk boundary
-# splits a tile. A valid payload always has whole tile rows (`check_tile_layout`), so every chunk is full and
-# the `min` in `_decode` is defensive; a one-tile-row layer decodes in a single pass. No byte of the result
-# depends on it: every chunk is the same row-slice arithmetic, and the chunk only bounds the scratch.
-_DECODE_ROW_CHUNK = TILE_ROWS
+def _decode_chunk_rows(n: int, k: int, slab_elements: int | None) -> int:
+    if slab_elements is None:
+        return min(n, TILE_ROWS)
+    return min(n, max(TILE_ROWS, slab_elements // (TILE_ROWS * k) * TILE_ROWS))
 
 
 def _decode(
@@ -192,8 +192,7 @@ def _decode(
     is cast to ``dtype`` once, in the copy into the preallocated result. Widening the grid to ``dtype``
     before the multiply overflows at the fp16 extremes -- ``6 * fl16(448 g)`` leaves the finite range for a
     layer of 65504 -- and a whole-layer FP32 copy would double the result's footprint, so rows are decoded
-    in chunks of :data:`_DECODE_ROW_CHUNK`, which bounds the transient without any byte of the result
-    depending on it (see :meth:`NVFP4Linear.dequant_transient_bytes`).
+    in tile-aligned chunks bounded by the memory-capacity policy (see :meth:`NVFP4Linear.dequant_transient_bytes`).
     """
     device = weight.device
     out_features, blocks = scale_bytes.shape
@@ -203,8 +202,9 @@ def _decode(
     grid = grid.mul_(copy_weight_to_device(weight_scale_2, device, dtype=torch.float32).reshape(()))
     values = torch.empty(out_features, blocks * NVFP4_BLOCK_SIZE, dtype=dtype, device=device)
     pairs = _e2m1_pairs_on(device, torch.float32)
-    for start in range(0, out_features, _DECODE_ROW_CHUNK):
-        stop = min(start + _DECODE_ROW_CHUNK, out_features)
+    chunk_rows = _decode_chunk_rows(out_features, blocks * NVFP4_BLOCK_SIZE, nvfp4_decode_slab_elements(device))
+    for start in range(0, out_features, chunk_rows):
+        stop = min(start + chunk_rows, out_features)
         chunk = F.embedding(weight[start:stop].to(torch.int32), pairs)
         chunk = chunk.view(stop - start, blocks, NVFP4_BLOCK_SIZE).mul_(grid[start:stop])
         values[start:stop].view(stop - start, blocks, NVFP4_BLOCK_SIZE).copy_(chunk)
@@ -212,9 +212,10 @@ def _decode(
     return values
 
 
-def _decode_transient_bytes(n: int, k: int, dtype: torch.dtype) -> int:
-    # Dense result, FP32 block grid and a single row band's int32 pair indices plus FP32 values.
-    return n * k * dtype.itemsize + n * k // NVFP4_BLOCK_SIZE * 4 + min(n, _DECODE_ROW_CHUNK) * k * (2 + 4)
+def _decode_transient_bytes(n: int, k: int, dtype: torch.dtype, device: torch.device | None = None) -> int:
+    # Dense result, FP32 block grid and the largest chunk's int32 pair indices plus FP32 values.
+    chunk_rows = _decode_chunk_rows(n, k, nvfp4_decode_slab_elements(device))
+    return n * k * dtype.itemsize + n * k // NVFP4_BLOCK_SIZE * 4 + chunk_rows * k * (2 + 4)
 
 
 class NVFP4Linear(DequantizingLinear):
@@ -302,8 +303,10 @@ class NVFP4Linear(DequantizingLinear):
         return _decode(copy_weight_to_device(self.weight, device), self.weight_scale, self.weight_scale_2, dtype)
 
     def dequant_transient_bytes(self, compute_dtype: torch.dtype) -> int:
-        """Decode-only scratch, also used for CPU installation."""
-        return _decode_transient_bytes(self.out_features, self.in_features, compute_dtype)
+        """Decode-only scratch; CPU-stored weights reserve for the unknown forward target."""
+        # A CPU-stored module may stream to either CUDA memory class, so reserve the larger one.
+        device = None if self.weight.device.type == "cpu" else self.weight.device
+        return _decode_transient_bytes(self.out_features, self.in_features, compute_dtype, device)
 
     def forward_transient_bytes(self, compute_dtype: torch.dtype, *, include_streamed_weights: bool) -> int:
         """Reserve the larger of the two mutually exclusive attempts before selecting resident weights."""
@@ -385,14 +388,13 @@ def quantize_dense_to_nvfp4(
     """Encode one eligible dense linear weight ``W[N, K]`` into the packed payload this module stores.
 
     The result is ComfyUI's layout -- the upper nibble first, the block-scale grid in cuBLAS tiles
-    (:func:`block_scale_grid`), one FP32 global scale -- and the numbers are the independent reference encoder
-    of the project checklist's runnable reference (``encode_nv``), byte for byte: IEEE FP32 throughout,
+    (:func:`block_scale_grid`), one FP32 global scale -- and the numbers match an independent reference encoder
+    (``encode_nv``), byte for byte: IEEE FP32 throughout,
     autocast off, with correctly rounded division. The global scale is the one maximum over the whole layer,
     ``g = max(amax / 2688, FP32 tiny)``; each 16-element block rounds ``peak / (6 g)`` to E4M3FN clamped to
     bytes 1..126, normalizes by ``g`` times that scale, clamps to ±6, and rounds to nearest-even E2M1 with the
-    sign in bit 3. FP32 is what the checklist's boundary case turns on: its second value normalizes to the
-    exact tie 0.75, which nearest-even resolves upward; the checklist notes FP64 division lands below the tie
-    instead.
+    sign in bit 3. FP32 matters at the exact tie: the second value in ``[1, 0.125]`` normalizes to 0.75,
+    which nearest-even resolves upward; FP64 division lands below the tie instead.
 
     Rows are converted in chunks of ``row_chunk`` rows so a whole layer never has an FP32 copy at once, and no
     byte of the payload depends on that chunk size. ``N`` must be a positive multiple of 128 and ``K`` a
@@ -810,7 +812,7 @@ def predict_nvfp4_install_host_size(
             completed_outputs += relayout_bytes
             continue
         output_bytes = payload.out_features * payload.in_features * dtype.itemsize
-        transient_bytes = _decode_transient_bytes(payload.out_features, payload.in_features, dtype)
+        transient_bytes = _decode_transient_bytes(payload.out_features, payload.in_features, dtype, torch.device("cpu"))
         peak = max(peak, completed_outputs + relayout_bytes + transient_bytes)
         if dense:
             peak = max(

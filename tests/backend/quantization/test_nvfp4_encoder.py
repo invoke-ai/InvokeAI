@@ -1,11 +1,10 @@
 """The automatic NVFP4 weight encoder: a dense weight in, the packed payload the loaders read out.
 
-No expected value here comes from ``nvfp4.py``. Every byte is held to the independent numpy reference the
-project checklist ships as its runnable reference -- ``encode_nv``, ``decode_nv``, ``nearest`` and their
-E4M3FN/E2M1 tables, mirrored below -- and the boundary matrix of checklist §4 pins the two decisions a
+No expected value here comes from ``nvfp4.py``. Every byte is held to the independent numpy reference below --
+``encode_nv``, ``decode_nv``, ``nearest`` and their E4M3FN/E2M1 tables -- and the boundary matrix pins the two decisions a
 plausible implementation gets wrong: FP32 division and nearest-even ties. Under FP32 the second value of
 ``[1, 0.125]`` normalizes to the exact tie 0.75, which resolves up to E2M1 index 2 (byte 0x72); the
-checklist notes FP64 division lands below the tie instead (byte 0x71). These two bytes pin the arithmetic
+FP64 division lands below the tie instead (byte 0x71). These two bytes pin the arithmetic
 width of the encoder, not just its packing.
 """
 
@@ -19,7 +18,7 @@ from invokeai.backend.quantization.nvfp4 import (
     quantize_dense_to_nvfp4,
 )
 
-# --- The checklist's runnable reference, mirrored. Independent of the module under test by construction. ---
+# --- Independent reference encoder and decoder, separate from the module under test. ---
 
 # Positive, finite E4M3FN values by byte index. Byte 127 is NaN.
 _i = np.arange(127)
@@ -84,7 +83,7 @@ def _make_weight(rows: int, cols: int, seed: int, flavor: str, dtype: torch.dtyp
 
 
 def test_the_boundary_matrix_encodes_the_fp32_tie_to_scale_byte_0x7e_and_data_byte_0x72() -> None:
-    """Checklist §4: a [128, 64] matrix starting with [1, 0.125] and zeros elsewhere. The first block's
+    """A [128, 64] matrix starting with [1, 0.125] and zeros elsewhere. The first block's
     scale code lands on 448 (byte 0x7E), and the second value normalizes to the exact tie 0.75, which
     nearest-even resolves up to index 2: the first packed byte is 6 then 2, 0x72."""
     weight = torch.zeros(128, 64)
@@ -215,7 +214,7 @@ def test_an_all_zero_layer_encodes_and_decodes_to_all_zeros() -> None:
 
 
 def test_the_fp16_maximum_layer_decodes_to_finite_fp16_values() -> None:
-    """Checklist §4: a matrix filled with 65504 -- the largest finite fp16 value -- must decode to finite
+    """A matrix filled with 65504 -- the largest finite fp16 value -- must decode to finite
     fp16. The encoder half is already met: the payload below is byte for byte the reference encoder's. What
     overflows today is the decode's fp16 intermediate math: the block-scale grid rounds ``448 * g = 65504 / 6``
     up to 10920 in fp16, and ``6 * 10920`` leaves the finite range -- while the reference's own fp32 decode
@@ -234,7 +233,7 @@ def test_the_fp16_maximum_layer_decodes_to_finite_fp16_values() -> None:
 
 @pytest.mark.parametrize("dtype", [torch.float16, torch.bfloat16], ids=["fp16", "bf16"])
 def test_a_narrow_decode_is_the_fp32_decode_with_one_final_cast(dtype: torch.dtype) -> None:
-    """Checklist §4: the decode multiplies the two scales and the E2M1 value in FP32 and casts once at the
+    """The decode multiplies the two scales and the E2M1 value in FP32 and casts once at the
     end, so a narrow decode is exactly the FP32 decode cast to it -- no intermediate rounding of the
     scale grid at the narrow width. An ordinary random layer exercises every E2M1 level under a grid
     that is not exact at the narrow width, which is where a per-dtype intermediate diverges."""
@@ -250,7 +249,7 @@ def test_a_narrow_decode_is_the_fp32_decode_with_one_final_cast(dtype: torch.dty
 
 
 def test_the_fp16_maximum_layer_decodes_to_a_finite_bf16_value() -> None:
-    """Checklist §4 at the bf16 width: 65504 decodes finite, and the one final cast lands on the nearest
+    """At bf16 width, 65504 decodes finite, and the one final cast lands on the nearest
     bf16 value, 65536.0 -- the FP32 decode's own cast, not a round trip through fp16 intermediates."""
     weight = torch.full((128, 64), 65504.0, dtype=torch.float16)
 

@@ -276,6 +276,23 @@ def test_migrated_loader_leaves_automatic_fp8_unset_and_honors_explicit_storage(
         _identify(path, {"default_settings": {"weight_storage": "fp8_invokeai"}})
 
 
+def test_skipped_bulk_selector_keeps_the_detected_fp8_default(tmp_path: Path) -> None:
+    path = _qwen_image_checkpoint(tmp_path / "qwen_image.safetensors", torch.float8_e4m3fn)
+
+    result = ModelConfigFactory.from_model_on_disk(
+        path,
+        {"default_settings": {"weight_storage": "nvfp4", "fp8_storage": True}},
+        allow_unknown=False,
+        weight_storage_if_supported=True,
+    )
+
+    assert isinstance(result.config, Main_Checkpoint_QwenImage_Config), result.details
+    assert result.config.default_settings is not None
+    assert result.config.default_settings.fp8_storage is True
+    assert result.config.default_settings.weight_storage is None
+    assert "weight_storage" not in result.config.default_settings.model_fields_set
+
+
 def test_an_install_setting_keeps_the_architectures_other_defaults(tmp_path: Path) -> None:
     path = _qwen_image_checkpoint(tmp_path / "bf16.safetensors", torch.bfloat16)
     probed = _identify(path).default_settings

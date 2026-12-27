@@ -15,6 +15,7 @@ import pytest
 import torch
 from safetensors.torch import load_file
 
+from invokeai.backend.model_manager import memory_capacity
 from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.torch_module_autocast import (
     apply_custom_layers_to_model,
 )
@@ -23,6 +24,7 @@ from invokeai.backend.patches.layer_patcher import LayerPatcher
 from invokeai.backend.patches.layers.full_layer import FullLayer
 from invokeai.backend.patches.layers.lora_layer import LoRALayer
 from invokeai.backend.patches.model_patch_raw import ModelPatchRaw
+from invokeai.backend.quantization import nvfp4
 from invokeai.backend.quantization.dequantizing_linear import requires_sidecar_patching
 from invokeai.backend.quantization.nvfp4 import (
     NVFP4Linear,
@@ -198,6 +200,74 @@ def test_the_decode_lands_in_the_dtype_it_was_asked_for(dtype: torch.dtype) -> N
 
     assert weight.dtype is dtype
     assert torch.equal(weight, torch.where(positive, 0.5, -0.5).to(dtype))
+
+
+def test_decode_uses_tile_aligned_chunks_from_its_element_budget(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(nvfp4, "nvfp4_decode_slab_elements", lambda _device: 1 << 15)
+    rows, width = 512, 128
+    weight = torch.zeros((rows, width // 2), dtype=torch.uint8)
+    scale = torch.ones((rows, width // 16), dtype=torch.float8_e4m3fn)
+    module = NVFP4Linear(weight, scale, torch.tensor(1.0))
+    embedded_rows: list[int] = []
+    embedding = nvfp4.F.embedding
+
+    def record_weight_chunks(indices: torch.Tensor, table: torch.Tensor) -> torch.Tensor:
+        if indices.shape[1] == width // 2:
+            embedded_rows.append(indices.shape[0])
+        return embedding(indices, table)
+
+    monkeypatch.setattr(nvfp4.F, "embedding", record_weight_chunks)
+
+    decoded = module._dequantized_weight(torch.device("cpu"), torch.bfloat16)
+
+    assert decoded.shape == (rows, width)
+    assert embedded_rows == [256, 256]
+    assert module.dequant_transient_bytes(torch.bfloat16) == (
+        rows * width * torch.bfloat16.itemsize + rows * (width // 16) * 4 + 256 * width * (2 + 4)
+    )
+
+
+def test_nvfp4_decode_uses_smaller_budget_for_integrated_cuda(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(torch.version, "hip", None, raising=False)
+    monkeypatch.setattr(memory_capacity, "device_is_integrated_cuda", lambda _device: True)
+
+    integrated_budget = memory_capacity.nvfp4_decode_slab_elements(torch.device("cuda"))
+    cpu_budget = memory_capacity.nvfp4_decode_slab_elements(torch.device("cpu"))
+    unknown_budget = memory_capacity.nvfp4_decode_slab_elements(None)
+    assert integrated_budget == 1 << 20
+    assert cpu_budget is None
+    assert unknown_budget == 1 << 22
+    assert nvfp4._decode_chunk_rows(2048, 4096, cpu_budget) == 128
+    assert nvfp4._decode_chunk_rows(2048, 4096, unknown_budget) == 1024
+
+    monkeypatch.setattr(memory_capacity, "device_is_integrated_cuda", lambda _device: False)
+    assert memory_capacity.nvfp4_decode_slab_elements(torch.device("cuda")) == 1 << 22
+
+
+def test_rocm_keeps_nvfp4_decode_at_one_tile_band(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(torch.version, "hip", "6.2", raising=False)
+    monkeypatch.setattr(memory_capacity, "device_is_integrated_cuda", lambda _device: False)
+
+    cuda_budget = memory_capacity.nvfp4_decode_slab_elements(torch.device("cuda"))
+    assert cuda_budget is None
+    assert memory_capacity.nvfp4_decode_slab_elements(None) is None
+    assert nvfp4._decode_chunk_rows(2048, 4096, cuda_budget) == 128
+    assert nvfp4._decode_transient_bytes(2048, 4096, torch.bfloat16) == (
+        2048 * 4096 * torch.bfloat16.itemsize + 2048 * 256 * 4 + 128 * 4096 * (2 + 4)
+    )
+
+
+def test_nvfp4_decode_keeps_fp32_math_at_the_fp16_finite_limit() -> None:
+    rows, width = 256, 64
+    weight = torch.full((rows, width // 2), 0x77, dtype=torch.uint8)
+    scale = torch.full((rows, width // 16), 448.0).to(torch.float8_e4m3fn)
+    global_scale = torch.tensor(65504.0 / (6.0 * 448.0), dtype=torch.float32)
+
+    decoded = dequantize_nvfp4_weight(weight, scale, global_scale, torch.float16)
+
+    expected = torch.full((rows, width), 65504.0, dtype=torch.float16)
+    assert torch.isfinite(decoded).all()
+    assert torch.equal(decoded, expected)
 
 
 def test_popped_layers_keep_their_tensors_as_stored_and_leave_the_rest_for_the_fp8_path() -> None:

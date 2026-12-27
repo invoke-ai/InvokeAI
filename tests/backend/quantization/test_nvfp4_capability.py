@@ -119,16 +119,14 @@ def test_only_measured_builds_probe_once_across_loads(monkeypatch, hardware, pro
     assert len(probes) == 2
 
 
-def test_windows_x64_rtx5090_exact_stack_probes_once(monkeypatch, windows_rtx5090, probes):
-    key = _key()
+def test_windows_x64_rtx5090_exact_stack_remains_closed_to_production_dispatch(monkeypatch, windows_rtx5090, probes):
+    monkeypatch.setattr(torch.cuda, "get_device_properties", lambda _: pytest.fail("production gate queried GPU"))
     assert is_windows_rtx5090_build()
-    assert caps.safe_nvfp4_execution_context()
-    assert caps._fast_dispatch_build_family()
-    assert caps.check_launch(key)
-    assert caps._native_compute_available(key)
-    caps.begin_nvfp4_load()
-    assert caps._native_compute_available(_key())
-    assert probes == [key]
+    assert caps._build_device_profile() is None
+    assert not caps.safe_nvfp4_execution_context()
+    assert not caps.check_launch(_key())
+    assert not caps._native_compute_available(_key())
+    assert probes == []
 
 
 @pytest.mark.parametrize(
@@ -161,7 +159,7 @@ def test_windows_x64_rtx5090_near_misses_never_probe(monkeypatch, windows_rtx509
             windows_rtx5090.driver = "621.48"
 
     assert is_windows_rtx5090_build() is build_supported
-    assert caps.safe_nvfp4_execution_context() is build_supported
+    assert not caps.safe_nvfp4_execution_context()
     assert not caps._native_compute_available(_key())
     assert probes == []
 

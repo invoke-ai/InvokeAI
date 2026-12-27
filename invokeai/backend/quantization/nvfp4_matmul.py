@@ -126,6 +126,49 @@ _fused_variant_locks_guard = threading.Lock()
 _fused_missing_logged: set[torch.device] = set()
 _group_guard_health = TritonKernelHealth()
 
+_TRITON_C_COMPILER_ERRORS = {
+    "failed to find c compiler. please specify via cc environment variable or set triton.knobs.build.impl.",
+    "no c compiler found",
+    "no c compiler was found",
+}
+_TRITON_CXX_COMPILER_ERROR = (
+    "failed to find c++ compiler. please specify via cxx environment variable or set triton.knobs.build.impl."
+)
+_TRITON_COMPILER_EXECUTABLES = {"cl.exe", "gcc", "g++", "cc", "c++", "clang", "clang++"}
+
+
+def _missing_triton_compiler(error: Exception) -> str | None:
+    if type(error) is RuntimeError:
+        message = str(error)
+        lowered_message = message.lower()
+        if lowered_message in _TRITON_C_COMPILER_ERRORS or lowered_message.startswith(
+            ("no c compiler found.", "no c compiler was found.")
+        ):
+            return "C compiler"
+        if lowered_message == _TRITON_CXX_COMPILER_ERROR:
+            return "C++ compiler"
+    if isinstance(error, FileNotFoundError):
+        executable = (error.filename or "").lower().replace("\\", "/").rsplit("/", 1)[-1]
+        if executable in _TRITON_COMPILER_EXECUTABLES:
+            return "C or C++ compiler"
+    return None
+
+
+def _triton_import_failure(error: Exception) -> str | None:
+    if isinstance(error, ModuleNotFoundError) and is_missing_triton(error):
+        return f"it needs {TRITON_REQUIREMENT}"
+    if compiler := _missing_triton_compiler(error):
+        return f"Triton could not load because the {compiler} is unavailable"
+    if isinstance(error, ImportError) and "triton" in str(error).lower():
+        return "Triton could not be imported; install a working Triton build for this platform"
+    if isinstance(error, OSError):
+        message = f"{error} {error.filename or ''}".lower()
+        if "triton" in message and any(
+            marker in message for marker in ("dll", "shared object", "undefined symbol", "image not found")
+        ):
+            return "Triton could not load its binary module; install a working Triton build for this platform"
+    return None
+
 
 def _check_global_scale_pair(activation_scale: torch.Tensor, weight_scale_2: torch.Tensor) -> None:
     """Propagate invalid factors and recoverably refuse a valid pair its FP4 multiply cannot carry.
@@ -159,14 +202,13 @@ def _pack_activation(
 
     ``x`` is ``[M, K]`` on the execution device in any accepted dtype; ``K`` a multiple of 64 is
     guaranteed by layer eligibility (the weight's own scale grid divides only whole tiles). The
-    numbers follow the checklist's runnable reference (``encode_nv``) in FP32 on the input's device:
+    numbers follow the weight encoder's quantization rules in FP32 on the input's device:
     per-16-block peaks; a global scale derived from the whole input's peak (``max(amax / 2688, fp32
     tiny)``) or -- where the layer carries a validated static ``input_scale`` -- that scale in its
     place, the per-block scales still rounding ``peak / (6 g)`` to E4M3FN bytes 1..126 either way;
     E2M1 codes nearest-even with the sign in bit 3; the earlier of each element pair in the HIGH
-    nibble, the order Invoke's stored weights use (line 229). The tables and the rounding rule are
-    the weight encoder's, lazy-imported: this module must not import nvfp4 at module level (M05's
-    one-way rule), and the seam is only reached from nvfp4's forward path.
+    nibble, matching Invoke's stored weights. The tables and rounding rule are lazy-imported from
+    the weight encoder so the dependency remains one-way: nvfp4 calls this module's forward path.
 
     ``M`` is arbitrary: the scale grid pads to whole 128-row tiles (zero bytes -- ``block_scale_grid``
     refuses unaligned grids) and the data rows pad to :data:`_GEMM_ROW_ALIGNMENT` zero rows, so the
@@ -220,9 +262,9 @@ def _load_fused_activation_kernels() -> ModuleType | str:
     """Load the optional Triton module without making it an import-time dependency."""
     try:
         kernels = importlib.import_module(_FUSED_KERNELS_MODULE)
-    except ModuleNotFoundError as exc:
-        if is_missing_triton(exc):
-            return f"it needs {TRITON_REQUIREMENT}"
+    except (ImportError, OSError, RuntimeError) as exc:
+        if reason := _triton_import_failure(exc):
+            return reason
         raise
     if not callable(getattr(kernels, "fused_activation", None)) or not callable(
         getattr(kernels, "global_scale_and_check", None)
@@ -246,7 +288,7 @@ def _fused_activation_supported(x: torch.Tensor) -> bool:
 
 
 @functools.cache
-def _fused_device_qualified(device_index: int) -> bool:
+def _fused_device_qualified(device_index: int) -> bool | str:
     profile = caps._build_device_profile()
     if profile is None:
         return False
@@ -256,25 +298,25 @@ def _fused_device_qualified(device_index: int) -> bool:
         return False
     try:
         triton = importlib.import_module("triton")
-    except ModuleNotFoundError as exc:
-        if is_missing_triton(exc):
-            return False
+    except (ImportError, OSError, RuntimeError) as exc:
+        if reason := _triton_import_failure(exc):
+            return reason
         raise
     triton_version = str(getattr(triton, "__version__", ""))
+    if triton_version != "3.8.0":
+        return "it needs Triton 3.8.0 for fused NVFP4 activation packing"
     if platform.system() == "Windows":
         try:
             triton_windows_version = metadata.version("triton-windows")
         except metadata.PackageNotFoundError:
-            return False
-        if triton_version != "3.8.0" or triton_windows_version != "3.8.0.post29":
-            return False
-    elif triton_version != "3.8.0":
-        return False
+            return "it needs triton-windows 3.8.0.post29 for fused NVFP4 activation packing"
+        if triton_windows_version != "3.8.0.post29":
+            return "it needs triton-windows 3.8.0.post29 for fused NVFP4 activation packing"
     return True
 
 
-def _fused_activation_qualified(x: torch.Tensor) -> bool:
-    """Whether this exact fused packer/build/device has benchmark evidence to be enabled."""
+def _fused_activation_qualified(x: torch.Tensor) -> bool | str:
+    """Whether this exact fused packer/build/device qualifies, or why it cannot be loaded."""
     if x.dtype is not torch.bfloat16 or x.device.type != "cuda" or torch.version.hip is not None:
         return False
     index = x.device.index if x.device.index is not None else torch.cuda.current_device()
@@ -406,6 +448,22 @@ def _is_recoverable_fused_error(error: Exception) -> bool:
     return False
 
 
+def _select_fused_kernels(x: torch.Tensor, input_scale: torch.Tensor | None) -> ModuleType | None:
+    if (input_scale is not None and input_scale.is_neg()) or _fused_pack_health.is_retired(x.device):
+        return None
+    qualification = _fused_activation_qualified(x)
+    if isinstance(qualification, str):
+        _retire_fused_unavailable(x.device, qualification)
+        return None
+    if not qualification:
+        return None
+    kernels = _load_fused_activation_kernels()
+    if isinstance(kernels, str):
+        _retire_fused_unavailable(x.device, kernels)
+        return None
+    return kernels
+
+
 def _record_group_guard_failure(health_key: tuple[torch.device, int], error: Exception) -> None:
     if _group_guard_health.record_failure(health_key, error) is FailureOutcome.RETIRED:
         logger.warning(
@@ -419,7 +477,15 @@ def _log_fused_unavailable_once(device: torch.device, reason: str) -> None:
         if device in _fused_missing_logged:
             return
         _fused_missing_logged.add(device)
-    logger.info(f"nvfp4 fused activation packing is unavailable on {device}: {reason}. Using eager packing.")
+    logger.info(
+        f"nvfp4 fused activation packing is unavailable on {device}: {reason}. "
+        "Using eager packing; this may reduce throughput."
+    )
+
+
+def _retire_fused_unavailable(device: torch.device, reason: str) -> None:
+    if _fused_pack_health.record_failure(device, RuntimeError(reason)) is FailureOutcome.RETIRED:
+        _log_fused_unavailable_once(device, reason)
 
 
 def _run_fused_kernel(
@@ -434,6 +500,9 @@ def _run_fused_kernel(
     except (OSError, RuntimeError) as exc:
         if is_oom_error(exc):
             raise
+        if compiler := _missing_triton_compiler(exc):
+            _retire_fused_unavailable(device, f"Triton could not compile because the {compiler} is unavailable")
+            raise _RetryWithEager from None
         if not ((isinstance(exc, OSError) and _is_triton_cache_error(exc)) or _is_recoverable_fused_error(exc)):
             raise
         if group_guard_key is None:
@@ -441,20 +510,6 @@ def _run_fused_kernel(
         else:
             _record_group_guard_failure(group_guard_key, exc)
         raise _RetryWithEager from None
-
-
-def _select_fused_kernels(x: torch.Tensor, input_scale: torch.Tensor | None) -> ModuleType | None:
-    if (
-        (input_scale is not None and input_scale.is_neg())
-        or not _fused_activation_qualified(x)
-        or _fused_pack_health.is_retired(x.device)
-    ):
-        return None
-    kernels = _load_fused_activation_kernels()
-    if isinstance(kernels, str):
-        _log_fused_unavailable_once(x.device, kernels)
-        return None
-    return kernels
 
 
 def _pack_fused(

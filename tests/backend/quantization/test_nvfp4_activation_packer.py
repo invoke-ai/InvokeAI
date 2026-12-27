@@ -1,7 +1,7 @@
 """The activation packer behind the native NVFP4 launch (`nvfp4_matmul._pack_activation`).
 
 No expected value here comes from production code. Every byte is held to the independent numpy
-reference the project checklist ships as its runnable reference -- ``encode_nv``, ``nearest`` and
+reference implemented below -- ``encode_nv``, ``nearest`` and
 their E4M3FN/E2M1 tables, mirrored below -- the same oracle ``test_nvfp4_encoder.py` pins the weight
 encoder against, so the two operands of the native multiply are pinned against the SAME statement of
 the packing: Invoke's nibble order (the earlier value in the HIGH nibble), the FP32 global-scale
@@ -22,7 +22,7 @@ from invokeai.backend.quantization.block_scale_tiles import unblock_scale_grid
 from invokeai.backend.quantization.nvfp4 import quantize_dense_to_nvfp4
 from invokeai.backend.quantization.nvfp4_matmul import _pack_activation
 
-# --- The checklist's runnable reference, mirrored. Independent of the module under test by construction. ---
+# --- Independent reference encoder, separate from the module under test. ---
 
 # Positive, finite E4M3FN values by byte index. Byte 127 is NaN.
 _i = np.arange(127)
@@ -81,7 +81,7 @@ def _make_activation(rows: int, cols: int, seed: int, flavor: str, dtype: torch.
 
 
 def test_the_boundary_matrix_encodes_the_fp32_tie_to_scale_byte_0x7e_and_data_byte_0x72() -> None:
-    """The checklist's boundary case, on the activation side: a [128, 64] input starting with
+    """A [128, 64] input starting with
     [1, 0.125] and zeros elsewhere. The first block's scale code lands on 448 (byte 0x7E), and the
     second value normalizes to the exact tie 0.75, which nearest-even resolves up to E2M1 index 2:
     the first packed byte is 6 then 2, 0x72. Under FP32 -- the arithmetic width is pinned here too."""
@@ -127,7 +127,7 @@ def test_the_payload_matches_the_reference_encoder_byte_for_byte(
 
 
 def test_the_earlier_value_lands_in_the_high_nibble() -> None:
-    """The packing detail (checklist line 229): Invoke stores the earlier value in the HIGH nibble,
+    """Invoke stores the earlier value in the HIGH nibble,
     so the activation must be packed in the same order as the stored weights. The codes are worked
     out independently of the oracle: a static global scale of 0.25 with a block peak of 6.0 rounds
     peak / (6 g) = 4.0 -- exactly E4M3FN byte 72 -- so the block's effective scale is 1.0 and the

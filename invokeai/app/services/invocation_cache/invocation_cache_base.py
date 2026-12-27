@@ -1,6 +1,6 @@
 from abc import ABC, abstractmethod
-from contextlib import AbstractContextManager
-from typing import Optional, Union
+from contextlib import AbstractContextManager, contextmanager
+from typing import Iterator, Optional, Union
 
 from invokeai.app.invocations.baseinvocation import BaseInvocation, BaseInvocationOutput
 from invokeai.app.services.invocation_cache.invocation_cache_common import InvocationCacheStatus
@@ -31,6 +31,12 @@ class InvocationCacheBase(ABC):
     def stable_revision(self) -> AbstractContextManager[int]:
         """Hold output lookup/save stable against record edits."""
         pass
+
+    @contextmanager
+    def try_stable_revision(self) -> Iterator[Optional[int]]:
+        """Try to hold output lookup/save stable without waiting for an active record edit."""
+        with self.stable_revision() as revision:
+            yield revision
 
     @abstractmethod
     def begin_update(self) -> None:

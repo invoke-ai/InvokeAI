@@ -54,8 +54,8 @@ PYTORCH_CU130_REGISTRY = "https://download.pytorch.org/whl/cu130"
 # `uv lock` can float them; check_x64_pair fails CI if they leave it.
 X64_PINNED_TORCH = {"torch": "2.13.0", "torchvision": "0.28.0"}
 X64_PINNED_REGISTRY = PYPI_REGISTRY
-# Interpreter facts for evaluating the lockfile's environment markers on the two x64 platforms. No wheel
-# or registry expectations beyond the pinned pair: the x64 lanes install and run there.
+X64_CUDA_PINNED = {"torch": "2.14.1+cu130", "torchvision": "0.29.1+cu130"}
+# Interpreter facts for evaluating the lockfile's environment markers on the two x64 platforms.
 X64_TARGETS: tuple[tuple[str, dict[str, str]], ...] = (
     (
         "linux/x86_64",
@@ -427,27 +427,38 @@ def check_platform(lock: Lock, key: str) -> int:
 
 
 def check_x64_pair(lock: Lock) -> int:
-    """The x64 test lanes install and run, so they need no installability check -- but the global
-    `constraint-dependencies` only hold the no-extra/test torch pair inside a range, and a clean
-    `uv lock` may float it. Vouch for torch 2.13.0 / torchvision 0.28.0 from PyPI on linux/x86_64
-    and win32/x64, in the no-extra and test universes, and fail CI if the lock leaves it."""
+    """Guard the x64 no-extra, test, and CUDA resolutions the CI lanes install."""
     root = next((p for p in lock.data["package"] if p["name"] == ROOT_NAME), None)
     if root is None:
         print(f"no {ROOT_NAME!r} package in uv.lock -- has the project been renamed?")
         return 1
     python_versions = supported_python_versions(lock.data["requires-python"])
-    test_token = f"extra-{len(ROOT_NAME)}-{ROOT_NAME}-test"
+    extra_tokens = {name: f"extra-{len(ROOT_NAME)}-{ROOT_NAME}-{name}" for name in ("test", "cuda")}
     optional = root.get("optional-dependencies", {})
     problems: list[str] = []
-    # Without the test extra there is no test-only universe to guard; the coverage would evaporate silently.
-    if "test" not in optional:
-        problems.append("uv.lock has no `test` extra; the x64 test-only guard would guard nothing")
-    print("linux/x86_64 and win32/x64: the pair the x64 test jobs vouch for must not drift")
+    for name in ("test", "cuda"):
+        if name not in optional:
+            problems.append(f"uv.lock has no `{name}` extra; the x64 {name} guard would guard nothing")
+    print("linux/x86_64 and win32/x64: the CI torch resolutions must not drift")
     for target, base_env in X64_TARGETS:
-        for universe, extra in (("no extra", None), ("test", test_token)):
+        wheel_platform = Platform(
+            name=target,
+            description="",
+            env=base_env,
+            accepts_tag=(
+                (lambda tag: tag.platform == "win_amd64")
+                if target == "win32/x64"
+                else (lambda tag: "x86_64" in tag.platform and tag.platform.startswith("manylinux"))
+            ),
+        )
+        for universe, extra, pinned, expected_registry, require_wheel in (
+            ("no extra", None, X64_PINNED_TORCH, X64_PINNED_REGISTRY, False),
+            ("test", extra_tokens["test"], X64_PINNED_TORCH, X64_PINNED_REGISTRY, False),
+            ("cuda", extra_tokens["cuda"], X64_CUDA_PINNED, PYTORCH_CU130_REGISTRY, True),
+        ):
             deps = root.get("dependencies", [])
             if extra is not None:
-                deps = deps + optional.get("test", [])
+                deps = deps + optional.get(universe, [])
             for python_version in python_versions:
                 env = env_with(base_env, python_version, extra)
                 for name in REQUIRED:
@@ -478,23 +489,31 @@ def check_x64_pair(lock: Lock) -> int:
                     for package in found.values():
                         registry = (package.get("source") or {}).get("registry", "?")
                         where = f"{name}=={package.get('version')} from {registry}"
-                        pinned = X64_PINNED_TORCH[name]
-                        if package.get("version") != pinned:
+                        expected = pinned[name]
+                        if package.get("version") != expected:
                             problems.append(
-                                f"  [{target} | {universe}] py{python_version}: {where} -- expected {name}=={pinned}"
+                                f"  [{target} | {universe}] py{python_version}: {where} -- expected {name}=={expected}"
                             )
-                        elif registry != X64_PINNED_REGISTRY:
+                        elif registry != expected_registry:
                             problems.append(
                                 f"  [{target} | {universe}] py{python_version}: {where} -- expected "
-                                f"{name}=={pinned} from {X64_PINNED_REGISTRY}"
+                                f"{name}=={expected} from {expected_registry}"
+                            )
+                        elif require_wheel and not has_wheel(
+                            package,
+                            python_version,
+                            wheel_platform,
+                            allow_pure=False,
+                        ):
+                            problems.append(
+                                f"  [{target} | {universe}] py{python_version}: {where} -- no installable x64 wheel"
                             )
                         else:
                             print(f"  [{target} | {universe}] py{python_version}: {where}")
     if problems:
-        print("\nuv.lock's x64 resolutions left the pair the x64 test jobs vouch for:")
+        print("\nuv.lock's x64 resolutions left the torch stacks the CI jobs vouch for:")
         print("\n".join(problems))
-        print("\nRestore the last good lock (torch 2.13.0 / torchvision 0.28.0 from PyPI on x64) and")
-        print("repeat the targeted update; the constraint range in pyproject.toml only holds it.")
+        print("\nRestore the expected x64 PyPI pair and cu130 CUDA pair, then re-run the targeted update.")
         return 1
     return 0
 

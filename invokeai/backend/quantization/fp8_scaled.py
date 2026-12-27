@@ -24,6 +24,10 @@ from typing import Any, Callable, Iterable, Literal, Mapping
 
 import torch
 
+from invokeai.backend.model_manager.memory_capacity import (
+    fp8_activation_chunk_elements,
+    generated_fp8_decode_slab_elements,
+)
 from invokeai.backend.quantization.block_scale_tiles import check_tile_layout, unblock_scale_grid
 from invokeai.backend.util.ram import HostMemoryReserver, reserve_host_room
 
@@ -975,7 +979,6 @@ def dequantize_fp8_scaled(
 # on, so folding a tensor whole peaks at 10 bytes per element in RAM: 5.8 GiB for the 151936x4096 token
 # table of Comfy's nvfp4 Qwen3-VL 8B, against a 1.2 GiB result and a reservation sized for that result.
 _FOLD_SLAB_ELEMENTS = 1 << 24
-_GENERATED_FP8_DECODE_SLAB_ELEMENTS = 1 << 17
 
 
 def _fold_scale(
@@ -1110,7 +1113,6 @@ def warn_on_unattached_scales(logger: Logger, what: str, attached: int, layers: 
 # ----------------------------------------------------------------------------------- runtime path
 
 FP8_MAX = torch.finfo(FP8_DTYPE).max
-_FP8_ACTIVATION_CHUNK_ELEMENTS = 1 << 20
 
 # torch._scaled_mm requires every GEMM dimension to be a multiple of 16.
 _MM_ALIGNMENT = 16
@@ -1563,7 +1565,7 @@ def dequantize_generated_fp8_weight(
         weight_scale.to(device=weight.device),
         dtype,
         "<generated fp8>",
-        slab_elements=_GENERATED_FP8_DECODE_SLAB_ELEMENTS,
+        slab_elements=generated_fp8_decode_slab_elements(weight.device),
     )
 
 
@@ -1573,8 +1575,9 @@ def _fp8_activation_codes(
     """Normalize activations in float32 using bounded chunks, then convert only clamped values to fp8."""
     with torch.autocast(device_type=input.device.type, enabled=False):
         rows, columns = input.shape
-        chunk_columns = min(columns, _FP8_ACTIVATION_CHUNK_ELEMENTS)
-        chunk_rows = max(1, _FP8_ACTIVATION_CHUNK_ELEMENTS // chunk_columns)
+        chunk_elements = fp8_activation_chunk_elements(input.device)
+        chunk_columns = min(columns, chunk_elements)
+        chunk_rows = max(1, chunk_elements // chunk_columns)
 
         def slices():
             for row_start in range(0, rows, chunk_rows):

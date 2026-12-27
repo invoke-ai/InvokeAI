@@ -166,8 +166,11 @@ def test_a_dense_bf16_file_loads_every_tensor_reserving_before_the_cast(monkeypa
     ("loader_type", "variant", "prefix"),
     [(LTX2CheckpointModel, LTX2VariantType.Dev, PREFIX), (LTX2FolderModel, LTX2VariantType.Distilled, "")],
 )
+@pytest.mark.parametrize(
+    "unrelated_quantization_metadata", [False, True], ids=["transformer-only", "bundled-component"]
+)
 def test_nvfp4_storage_packs_only_eligible_bf16_transformer_blocks(
-    monkeypatch, tmp_path, loader_type, variant, prefix
+    monkeypatch, tmp_path, loader_type, variant, prefix, unrelated_quantization_metadata
 ) -> None:
     folder = loader_type is LTX2FolderModel
     geometry = K_QUANT_TRANSFORMER if folder else TINY_TRANSFORMER
@@ -178,7 +181,14 @@ def test_nvfp4_storage_packs_only_eligible_bf16_transformer_blocks(
     }
     sd[prefix + "video_embeddings_connector.learnable_registers"] = torch.ones(4, dtype=torch.int8)
     path = tmp_path / f"ltx-2.5-{variant.value}.safetensors"
-    safetensors.torch.save_file(sd, path)
+    metadata = None
+    if unrelated_quantization_metadata:
+        metadata = {
+            "_quantization_metadata": json.dumps(
+                {"layers": {"video_embeddings_connector.output_proj": {"format": "nvfp4"}}}
+            )
+        }
+    safetensors.torch.save_file(sd, path, metadata=metadata)
     settings = MainModelDefaultSettings(weight_storage="nvfp4")
     if folder:
         config = Main_Diffusers_LTX2_Config.model_construct(

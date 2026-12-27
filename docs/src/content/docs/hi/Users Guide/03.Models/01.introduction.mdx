@@ -167,6 +167,8 @@ Invoke मूल checkpoint पढ़ता है और अलग safetensors 
 
 यह काम केवल प्रशासक कर सकते हैं। Progress operation queue में दिखता है, जहाँ job cancel किया जा सकता है। Invoke copy को library में जोड़ने से पहले अस्थायी output verify करता है। Conversion, verification या registration विफल होने पर error दिखता है और अधूरी files साफ़ की जाती हैं। लिखते समय copy के लिए अतिरिक्त disk space चाहिए। सुनिश्चित करें कि model folder में एक और checkpoint के लिए जगह हो।
 
+Encode करने से पहले Invoke, models filesystem पर atomic no-replace publication की जाँच करता है और समर्थन न मिलने पर जल्दी रुक जाता है। जबरन बंद होने पर `.convert_tmp` में marked staging folder बच सकता है। Startup केवल वही abandoned folders हटाता है जिनका marker और contents अपेक्षित सुरक्षित संरचना से मेल खाते हैं और जो registered या claimed नहीं हैं। अनपेक्षित contents सुरक्षित रखे जाते हैं।
+
 **Source URL** दर्ज करता है कि model कहाँ से आया, जैसे उसका Civitai या HuggingFace पेज, और model के विवरण में एक लिंक के रूप में दिखता है। यह लोडिंग या अपडेट को प्रभावित नहीं करता।
 
 :::caution[Re-identify सेटिंग्स रीसेट करता है]

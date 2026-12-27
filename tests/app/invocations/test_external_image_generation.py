@@ -1,3 +1,4 @@
+import threading
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -11,8 +12,10 @@ from invokeai.app.services.external_generation.external_generation_common import
     ExternalGeneratedImage,
     ExternalGenerationResult,
 )
+from invokeai.app.services.invocation_cache.invocation_cache_memory import MemoryInvocationCache
 from invokeai.app.services.shared.graph import Graph, GraphExecutionState
 from invokeai.backend.model_manager.configs.external_api import ExternalApiModelConfig, ExternalModelCapabilities
+from invokeai.backend.model_manager.load.model_cache.model_cache import MODEL_LOAD_LOCK
 
 
 def _build_model() -> ExternalApiModelConfig:
@@ -172,3 +175,119 @@ def test_external_invocation_cache_uses_current_model_revision() -> None:
     run()
 
     assert generate.call_count == 2
+
+
+@pytest.mark.parametrize(
+    ("edit_order", "edit_changed"),
+    [
+        ("before-cache-read", False),
+        ("before-cache-read", True),
+        ("during-provider", False),
+        ("during-provider", True),
+    ],
+    ids=["noop-before-read", "change-before-read", "noop-during-provider", "change-during-provider"],
+)
+@pytest.mark.parametrize("dispatch_with_effects", [False, True], ids=["direct", "session-dispatch"])
+def test_paid_external_generation_preserves_cache_revision_across_model_edit(
+    monkeypatch: pytest.MonkeyPatch, edit_order: str, edit_changed: bool, dispatch_with_effects: bool
+) -> None:
+    model_config = _build_model()
+    context = _build_context(model_config, Image.new("RGB", (16, 16), color="black"))
+    provider = context._services.external_generation
+    cache = MemoryInvocationCache(max_cache_size=5)
+    services = SimpleNamespace(
+        configuration=SimpleNamespace(node_cache_size=5, multiuser=False),
+        invocation_cache=cache,
+        intermediates=MagicMock(),
+        logger=MagicMock(),
+        external_generation=provider,
+    )
+    context._services = services
+    context._data.queue_item.user_id = "alice"
+    context._data.queue_item.session_id = "session"
+    invocation = OpenAIImageGenerationInvocation(
+        id="external_node", model=ModelIdentifierField.from_config(model_config), mode="txt2img", prompt="p"
+    )
+    provider_entered = threading.Event()
+    release_provider = threading.Event()
+
+    def generate(_request) -> ExternalGenerationResult:
+        if edit_order == "during-provider":
+            provider_entered.set()
+            assert release_provider.wait(timeout=3), "test did not release the fake provider"
+        return provider.generate.return_value
+
+    provider.generate.side_effect = generate
+
+    def run() -> None:
+        if dispatch_with_effects:
+            invocation.invoke_internal_with_effects(context, services)
+        else:
+            invocation.invoke_internal(context, services)
+
+    node_waiting = threading.Event()
+    writer_ready = threading.Event()
+    editor_finished = threading.Event()
+    node_finished = threading.Event()
+    results: list[BaseException | None] = []
+    original_wait_for = cache._settings.wait_for
+
+    def observe_wait_for(predicate, timeout=None):
+        if threading.current_thread().name == "paid-node" and cache._writers:
+            node_waiting.set()
+        return original_wait_for(predicate, timeout)
+
+    monkeypatch.setattr(cache._settings, "wait_for", observe_wait_for)
+
+    def edit_record() -> None:
+        cache.begin_update()
+        writer_ready.set()
+        try:
+            with MODEL_LOAD_LOCK.write_lock():
+                pass
+        finally:
+            cache.end_update(changed=edit_changed)
+            editor_finished.set()
+
+    def run_node() -> None:
+        try:
+            run()
+            results.append(None)
+        except BaseException as error:
+            results.append(error)
+        finally:
+            node_finished.set()
+
+    editor = threading.Thread(target=edit_record, name="record-editor")
+    node = threading.Thread(target=run_node, name="paid-node")
+    if edit_order == "before-cache-read":
+        run()
+        assert provider.generate.call_count == 1
+    try:
+        if edit_order == "during-provider":
+            node.start()
+            assert provider_entered.wait(timeout=2), "paid node did not reach the fake provider"
+        with MODEL_LOAD_LOCK.write_lock():
+            editor.start()
+            assert writer_ready.wait(timeout=2)
+            with cache._settings:
+                assert cache._settings.wait_for(lambda: cache._writers == 1, timeout=2)
+            if edit_order == "before-cache-read":
+                node.start()
+            else:
+                release_provider.set()
+            assert node_waiting.wait(timeout=2), "paid node did not wait for its pending cache revision"
+            assert not node_finished.is_set()
+    finally:
+        release_provider.set()
+        if editor.ident is not None:
+            editor.join(timeout=3)
+        node.join(timeout=3)
+
+    assert not editor.is_alive()
+    assert not node.is_alive()
+    assert editor_finished.is_set()
+    assert results == [None]
+    assert cache._revision == int(edit_changed)
+    run()
+    assert provider.generate.call_count == (2 if edit_changed else 1)

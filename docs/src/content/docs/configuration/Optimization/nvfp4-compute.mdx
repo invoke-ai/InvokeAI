@@ -18,7 +18,9 @@ nvfp4_compute: true
 To keep NVFP4 weights packed and compute in BF16, leave `nvfp4_compute: false` and use BF16 inputs. InvokeAI
 decodes each layer for the current call, then releases the temporary weights. FP16 and FP32 inputs keep their
 respective precision. To return to this behavior after trying native compute, set the switch to `false` and
-restart InvokeAI. Native compute can change images at the same seed.
+restart InvokeAI. Native compute can change images at the same seed. With `nvfp4_compute: false`, the decoder applies each block
+scale in FP32 and casts the decoded weight once to the compute dtype. Earlier releases cast the scale grid
+first, so outputs can differ from earlier releases even with native compute off.
 
 ## For best results on Blackwell or other NVFP4-capable GPUs
 
@@ -43,12 +45,12 @@ and one of these exact configurations.
 | System | GPU | PyTorch | CUDA | NVIDIA driver |
 | --- | --- | --- | --- | --- |
 | Linux aarch64 | NVIDIA GB10 | `2.14.1+cu130` | 13.0 | 580.178.04 |
-| Windows x64 | NVIDIA GeForce RTX 5090 (SM 12.0) | `2.14.1+cu130` | 13.0 | 621.47 |
 | Windows ARM64 | NVIDIA RTX Spark N1X | `2.14.0+cu134` | 13.4 | 621.47 |
 
 Other configurations, unsupported layouts and layers that exceed the validation memory budget use decoded
-weights. Other discrete RTX 50-series cards, RTX 4090 and multi-GPU systems are not qualified and use decoded weights. A checkpoint's `full_precision_matrix_mult` hint always keeps that
-layer on the decoded path, even with `fp8_compute_full_precision_hints: false`.
+weights. The RTX 5090 and other discrete RTX 50-series cards, the RTX 4090 and multi-GPU systems are not qualified
+and use decoded weights. A checkpoint's `full_precision_matrix_mult` hint always keeps that layer on the decoded
+path, even with `fp8_compute_full_precision_hints: false`.
 
 Partial loading keeps the same native computation. InvokeAI transfers packed weights and scales from RAM as needed
 and uses the same activation scale and row groups as when the weights are already on the GPU.
@@ -67,9 +69,11 @@ successful GPU test alone confirms native execution or a speedup. See
 
 - A temporary GPU test failure defers another test until the next model load. Unsupported shapes and unsafe
   scale products use decoded weights without disabling other inputs.
-- If the optional Triton activation packer fails a check, InvokeAI discards the partial result and retries the
-  whole layer with the standard PyTorch packer.
-- The Windows x64 fused activation packer requires Triton 3.8.0, provided by `triton-windows==3.8.0.post29`.
+- The eager PyTorch activation-packing fallback is slower than the fused Triton path. If the optional Triton
+  activation packer fails a check, InvokeAI discards the partial result and retries the whole layer with the standard
+  PyTorch packer.
+- Fused activation packing requires Triton 3.8.0 on the qualified Linux GB10 and Windows N1X configurations. The
+  Windows build also requires `triton-windows==3.8.0.post29`; otherwise InvokeAI uses the slower PyTorch eager packer.
 - If native multiplication fails validation or encounters a known recoverable backend fault, InvokeAI warns once (`Native NVFP4 scaled_mm disabled on <device> until restart.`),
   disables native NVFP4 multiplication on that GPU until restart and recomputes the layer from the original input
   with decoded weights. Other formats remain available.

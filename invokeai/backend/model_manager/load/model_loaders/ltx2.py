@@ -638,7 +638,7 @@ class _LTX2ComponentLoading:
             if decision.int8_storage
             else None
         )
-        if dense_storage is not None and (dense_storage != "nvfp4" or not layers):
+        if dense_storage is not None:
             from invokeai.backend.quantization.dense_weights import read_dense_weights
 
             try:

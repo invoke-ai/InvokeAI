@@ -27,7 +27,12 @@ from invokeai.backend.quantization.int8_convrot import (
 )
 from invokeai.backend.quantization.load_plan import reserve_for_load
 from invokeai.backend.quantization.nvfp4 import NVFP4Payload, dequantize_nvfp4_weight, quantize_dense_to_nvfp4
-from invokeai.backend.quantization.torch_builds import is_linux_gb10_build, is_windows_n1x_build
+from invokeai.backend.quantization.torch_builds import (
+    LINUX_GB10_DEVICE_PROFILE,
+    WINDOWS_N1X_DEVICE_PROFILE,
+    is_linux_gb10_build,
+    is_windows_n1x_build,
+)
 from invokeai.backend.util import nvml
 from invokeai.backend.util.oom import is_oom_error
 from invokeai.backend.util.ram import HostMemoryReserver
@@ -46,9 +51,6 @@ _CPU_ROW_CHUNK = 128
 _INT8_ROW_CHUNK = 256
 _INT8_CUDA_ROW_CHUNK_ELEMENTS = 4_194_304
 _INT8_CUDA_WIDTHS = frozenset({2048, 4096, 8192, 16384})
-_INT8_CUDA_GB10_DRIVER = "580.178.04"
-_INT8_CUDA_N1X_NAME = "NVIDIA RTX Spark N1X (6144-core Blackwell RTX GPU)"
-_INT8_CUDA_N1X_DRIVER = "621.47"
 _SCRATCH_BYTES_PER_ELEMENT = 64
 _CUDA_HEADROOM_SLACK = 512 * 2**20
 _INT8_MARKER_BYTES = b'{"format":"int8_tensorwise","convrot":true,"convrot_groupsize":256}'
@@ -935,15 +937,13 @@ def _integrated_cuda_memory_free(device: torch.device, storage: Literal["fp8_inv
             return None
         properties = torch.cuda.get_device_properties(device)
         name = getattr(properties, "name", None)
-        if (
-            (properties.major, properties.minor) != (12, 1)
-            or (linux_gb10 and name != "NVIDIA GB10")
-            or (storage == "int8" and windows_n1x and name != _INT8_CUDA_N1X_NAME)
+        expected_profile = WINDOWS_N1X_DEVICE_PROFILE if windows_n1x else LINUX_GB10_DEVICE_PROFILE
+        if (properties.major, properties.minor) != expected_profile[1] or (
+            (linux_gb10 or storage == "int8") and name != expected_profile[0]
         ):
             return None
         if storage == "int8":
-            expected_driver = _INT8_CUDA_N1X_DRIVER if windows_n1x else _INT8_CUDA_GB10_DRIVER
-            if nvml.driver_version() != expected_driver:
+            if nvml.driver_version() != expected_profile[2]:
                 return None
             matmul = torch.backends.cuda.matmul
             precision = getattr(matmul, "fp32_precision", None)

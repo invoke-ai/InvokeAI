@@ -12,9 +12,10 @@ from invokeai.backend.quantization import nvfp4_health
 from invokeai.backend.quantization.nvfp4_health import classify_scaled_mm_error
 from invokeai.backend.quantization.nvfp4_validation import NVFP4ValidationError, validate_nvfp4_output
 from invokeai.backend.quantization.torch_builds import (
+    LINUX_GB10_DEVICE_PROFILE,
+    WINDOWS_N1X_DEVICE_PROFILE,
     is_linux_gb10_build,
     is_windows_n1x_build,
-    is_windows_rtx5090_build,
 )
 from invokeai.backend.util import nvml
 from invokeai.backend.util.logging import InvokeAILogger
@@ -22,18 +23,13 @@ from invokeai.backend.util.oom import is_oom_error
 
 logger = InvokeAILogger.get_logger(__name__)
 _SERIAL = "single-device default stream"
-_GB10 = ("NVIDIA GB10", (12, 1), "580.178.04")
-_N1X = ("NVIDIA RTX Spark N1X (6144-core Blackwell RTX GPU)", (12, 1), "621.47")
-_RTX5090 = ("NVIDIA GeForce RTX 5090", (12, 0), "621.47")
 
 
 def _build_device_profile() -> tuple[str, tuple[int, int], str] | None:
     if is_windows_n1x_build():
-        return _N1X
+        return WINDOWS_N1X_DEVICE_PROFILE
     if is_linux_gb10_build():
-        return _GB10
-    if is_windows_rtx5090_build():
-        return _RTX5090
+        return LINUX_GB10_DEVICE_PROFILE
     return None
 
 

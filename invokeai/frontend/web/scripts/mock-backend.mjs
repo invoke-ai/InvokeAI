@@ -84,6 +84,13 @@ const ARCHITECTURE_CAPABILITIES = JSON.parse(
 
 const FP8_STORAGE_SUPPORT_ROWS = [
   {
+    base: 'flux',
+    type: 'main',
+    format: 'checkpoint',
+    supported: true,
+    weight_storage: ['default', 'fp8'],
+  },
+  {
     base: 'krea-2',
     type: 'main',
     format: 'checkpoint',
@@ -98,6 +105,7 @@ const FP8_STORAGE_SUPPORT_ROWS = [
     weight_storage: ['default', 'dense', 'fp8_invokeai', 'int8', 'nvfp4'],
   },
 ];
+const LEGACY_FP8_CHOICES = new Set(['fp8', 'fp8_invokeai']);
 
 // Like the server: with weight_storage_api=2, main records carry the class choices of their support-table row.
 const withWeightStorageOptions = (model, url) => {
@@ -116,6 +124,26 @@ const mergeModelUpdate = (model, changes) => {
 
   if (incoming !== null && incoming !== undefined && typeof incoming === 'object' && !Array.isArray(incoming)) {
     updated.default_settings = { ...model.default_settings, ...incoming };
+
+    if (Object.hasOwn(incoming, 'weight_storage')) {
+      updated.default_settings.fp8_storage = incoming.weight_storage === 'fp8' ? true : null;
+    } else if (Object.hasOwn(incoming, 'fp8_storage')) {
+      const currentStorage =
+        model.default_settings?.weight_storage ?? (model.default_settings?.fp8_storage === true ? 'fp8' : 'default');
+      if (incoming.fp8_storage === true) {
+        if (!LEGACY_FP8_CHOICES.has(currentStorage)) {
+          updated.default_settings.weight_storage = null;
+          updated.default_settings.fp8_storage = true;
+        } else {
+          updated.default_settings.fp8_storage = currentStorage === 'fp8' ? true : null;
+        }
+      } else if (LEGACY_FP8_CHOICES.has(currentStorage)) {
+        updated.default_settings.weight_storage = 'default';
+        updated.default_settings.fp8_storage = null;
+      } else {
+        updated.default_settings.fp8_storage = null;
+      }
+    }
   }
 
   return updated;

@@ -248,7 +248,7 @@ def _measure_layer(sample):
 
     n, k = 4096, 2048
     device = sample.device
-    fused = mm._fused_activation_qualified(sample)
+    fused = mm._fused_activation_qualified(sample) is True
     chunk = nvfp4_chunk_rows(n, k, fused=fused)
     assert chunk > 1
     m = chunk + min(129, chunk - 1)

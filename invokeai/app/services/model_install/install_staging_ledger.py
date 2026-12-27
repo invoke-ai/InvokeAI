@@ -361,6 +361,7 @@ class RecoverableInstall:
     source: Any
     access_token: Any
     config_in: Any
+    weight_storage_if_supported: bool
     files: list[Any]
     revision: Optional[str]
     hf_endpoint: Optional[str]
@@ -458,6 +459,7 @@ class InstallStaging:
         download_parts: Iterable[DownloadJob],
         resume_files: Optional[dict[str, dict[str, Any]]],
         recovery_required: bool,
+        weight_storage_if_supported: bool = False,
         revision: Optional[str] = None,
         hf_endpoint: Optional[str] = None,
     ) -> None:
@@ -477,6 +479,7 @@ class InstallStaging:
             "source": str(source),
             "access_token": source.access_token if isinstance(source, (HFModelSource, URLModelSource)) else None,
             "config_in": serialized_config,
+            "weight_storage_if_supported": weight_storage_if_supported,
             "status": status.value,
             "updated_at": get_iso_timestamp(),
             "files": files,
@@ -853,6 +856,7 @@ class InstallStagingLedger:
                 source=marker.get("source"),
                 access_token=marker.get("access_token"),
                 config_in=marker.get("config_in"),
+                weight_storage_if_supported=marker.get("weight_storage_if_supported") is True,
                 files=[_restored_file_entry(entry) for entry in marker.get("files") or []],
                 revision=_marker_revision(marker),
                 hf_endpoint=_marker_hf_endpoint(marker),

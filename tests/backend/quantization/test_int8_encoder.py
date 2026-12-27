@@ -1,7 +1,7 @@
 """The automatic INT8 convrot weight encoder, and the fp16 fallback decode it must feed.
 
 No expected value here comes from ``int8_convrot.py``. The encoder's codes and scales are held byte
-for byte to the independent numpy reference the project checklist ships as its runnable reference --
+for byte to the independent numpy reference below --
 ``encode_int8``, mirrored below -- wherever the fp32 rotation is exact. That condition is why the
 fixtures are built on a dyadic grid (see ``_make_weight``): the encoder and the decode rotate with an
 fp32 BLAS matmul, and when the rotation is inexact its last bit follows the platform's BLAS (library,
@@ -54,7 +54,7 @@ from invokeai.backend.util.triton_kernels import TritonKernelHealth
 GROUP = CONVROT_GROUP_SIZE
 CPU = torch.device("cpu")
 
-# --- The checklist's runnable reference, mirrored. Independent of the module under test by construction. ---
+# --- Independent reference encoder, separate from the module under test. ---
 
 
 def _reference_encode(w: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -267,7 +267,7 @@ def test_an_exact_tie_rounds_to_even_and_the_codes_stay_within_127() -> None:
 def test_the_payload_matches_the_reference_encoder_byte_for_byte(
     rows: int, cols: int, seed: int, flavor: str, dtype: torch.dtype
 ) -> None:
-    """Checklist §3: zero rows, outliers, multiple groups, single and many groups, at three source
+    """Zero rows, outliers, multiple groups, single and many groups, at three source
     widths -- the codes and the scales byte for byte the reference's, and the payload shaped as the
     storage contract says: int8 codes [N, K], fp32 scales [N, 1], one resident byte per element plus
     4 per row. The fixtures rotate exactly (see ``_make_weight``), so the comparison holds on any
@@ -484,7 +484,7 @@ def test_a_nonpositive_row_chunk_is_refused(row_chunk: int) -> None:
 
 
 def test_a_constant_fp16_row_survives_the_round_trip() -> None:
-    """Checklist §3: a constant FP16 row of width 256 and value 1e-6 must survive the round trip.
+    """A constant FP16 row of width 256 and value 1e-6 must survive the round trip.
     Its scale is 1e-6/127 ~ 7.9e-9 -- below fp16's smallest subnormal (5.96e-8) -- so widening the
     codes and multiplying the scale in fp16 flushes the product to zero and the decode is zeros.
     The reference's own fp32 round trip is exact; the fallback must meet the same criterion."""
@@ -508,7 +508,7 @@ def test_a_constant_fp16_row_survives_the_round_trip() -> None:
     ids=["zero", "tiny", "normal", "maximum_finite"],
 )
 def test_the_fp16_fallback_decode_is_the_fp32_decode_with_one_final_cast(rows: int, cols: int, flavor: str) -> None:
-    """Checklist's verification table, INT8 row: the fp16 decode is the FP32 decode with a single
+    """The fp16 decode is the FP32 decode with a single
     final cast -- no intermediate rounding at the narrow width. The scales have 8 significant bits
     (``code * scale`` needs at most 15, so the fp32 decode is exact in any order, and the fp16
     decode's row chunks and the whole-weight fp32 matmul agree bit for bit on any BLAS), while the
@@ -633,7 +633,7 @@ def test_the_fp32_fallback_decode_is_unchanged() -> None:
 
 
 def test_the_encoded_layer_matches_the_dense_weight_with_int8_compute_off() -> None:
-    """Checklist §3 bullet 4: encode a dense weight, install it as Int8ConvrotLinear (convrot, group
+    """Encode a dense weight, install it as Int8ConvrotLinear (convrot, group
     256), and with int8_compute off the forward matches the dense reference within the int8 floor:
     the per-element weight error stays under 2x the row scale, the zero row stays exactly zero, the
     round trip meets the reference's own relative bound, and the output error is bounded by the
@@ -673,7 +673,7 @@ def test_int8_compute_on_routes_the_encoded_layer_to_the_kernels(fake_kernels, c
 
 
 def test_the_fallback_leaves_the_activation_unmodified() -> None:
-    """Checklist §3's exit condition: the original activation reaches the fallback unmodified."""
+    """The original activation reaches the fallback unmodified."""
     weight = _make_weight(48, 512, 45, "normal", torch.float32)
     payload = int8_convrot.quantize_dense_to_int8convrot(weight, "layer")
     layer = Int8ConvrotLinear(payload.weight, payload.weight_scale, convrot=True, group_size=256)

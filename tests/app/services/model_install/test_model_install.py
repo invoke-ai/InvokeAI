@@ -104,6 +104,147 @@ from tests.test_nodes import TestEventService
 OS = platform.uname().system
 
 
+def test_bulk_install_storage_preference_is_part_of_the_job_state(tmp_path: Path) -> None:
+    job = ModelInstallJob(
+        id=1,
+        source=LocalModelSource(path=tmp_path),
+        local_path=tmp_path,
+        weight_storage_if_supported=True,
+        skipped_weight_storage="nvfp4",
+    )
+
+    assert job.weight_storage_if_supported
+    assert job.skipped_weight_storage == "nvfp4"
+    restored = ModelInstallJob.model_validate(job.model_dump())
+    assert restored.weight_storage_if_supported
+    assert restored.skipped_weight_storage == "nvfp4"
+
+
+def test_probe_skips_an_unsupported_lora_storage_preference_but_keeps_strict_mode(
+    mm2_installer: ModelInstallServiceBase, tmp_path: Path
+) -> None:
+    from safetensors.torch import save_file
+
+    from invokeai.backend.model_manager.configs.default_settings import MainModelDefaultSettings
+    from invokeai.backend.model_manager.configs.factory import unsupported_weight_storage_preference
+    from invokeai.backend.model_manager.taxonomy import ModelType
+    from tests.backend.model_manager.configs.test_anima_diffusers_lora_config import ANIMA_LAYERS, _lora_layers
+
+    checkpoint = tmp_path / "anima_lora.safetensors"
+    save_file(_lora_layers("transformer.", ANIMA_LAYERS), checkpoint)
+    requested = ModelRecordChanges(default_settings=MainModelDefaultSettings(weight_storage="nvfp4", fp8_storage=True))
+
+    with pytest.raises(ValueError, match="Weight storage choice 'nvfp4' is unavailable"):
+        mm2_installer._probe(checkpoint, requested)
+
+    identified = mm2_installer._probe(checkpoint, requested, weight_storage_if_supported=True)
+
+    assert identified.type is ModelType.LoRA
+    assert unsupported_weight_storage_preference(identified, "nvfp4", True) == "nvfp4"
+    assert identified.default_settings is not None
+    assert not hasattr(identified.default_settings, "weight_storage")
+
+
+def test_supported_weight_storage_is_not_reported_as_skipped(
+    mm2_installer: ModelInstallServiceBase, tmp_path: Path
+) -> None:
+    import torch
+    from safetensors.torch import save_file
+
+    from invokeai.backend.model_manager.configs.default_settings import MainModelDefaultSettings
+    from invokeai.backend.model_manager.configs.factory import unsupported_weight_storage_preference
+
+    # A Z-Image checkpoint header is sufficient for identification; install itself does not convert its file.
+    checkpoint = tmp_path / "z_image.safetensors"
+    save_file({"cap_embedder.0.weight": torch.ones(1, dtype=torch.float8_e4m3fn)}, checkpoint)
+    requested = ModelRecordChanges(default_settings=MainModelDefaultSettings(weight_storage="nvfp4"))
+    identified = mm2_installer._probe(checkpoint, requested, weight_storage_if_supported=True)
+
+    assert identified.default_settings is not None
+    assert identified.default_settings.weight_storage == "nvfp4"
+    assert unsupported_weight_storage_preference(identified, "nvfp4", True) is None
+
+
+def test_probe_keeps_other_main_settings_when_skipping_an_unsupported_selector(
+    mm2_installer: ModelInstallServiceBase, tmp_path: Path
+) -> None:
+    from safetensors.torch import save_file
+
+    from invokeai.backend.model_manager.configs.default_settings import MainModelDefaultSettings
+    from invokeai.backend.model_manager.configs.factory import unsupported_weight_storage_preference
+    from tests.backend.model_manager.load.ltx2_transformer_fixture import tiny_transformer_checkpoint
+
+    checkpoint = tmp_path / "ltx-2.5-22b-bulk-preference.safetensors"
+    save_file({key: tensor.bfloat16() for key, tensor in tiny_transformer_checkpoint().items()}, checkpoint)
+    requested = ModelRecordChanges(
+        default_settings=MainModelDefaultSettings(weight_storage="dense", fp8_storage=True, steps=37)
+    )
+
+    identified = mm2_installer._probe(checkpoint, requested, weight_storage_if_supported=True)
+
+    assert identified.default_settings is not None
+    assert identified.default_settings.steps == 37
+    assert identified.default_settings.weight_storage is None
+    assert identified.default_settings.fp8_storage is None
+    assert unsupported_weight_storage_preference(identified, "dense", True) == "dense"
+
+
+def test_a_narrowed_record_can_skip_only_a_known_selector() -> None:
+    from invokeai.backend.model_manager.configs.factory import unsupported_weight_storage_preference
+    from invokeai.backend.model_manager.configs.main import Main_Checkpoint_LTX2_Config
+    from invokeai.backend.model_manager.load.fp8_capability import weight_storage_options_for_config
+
+    config = Main_Checkpoint_LTX2_Config.model_construct(generation="2.0", variant="dev")
+
+    assert "nvfp4" not in weight_storage_options_for_config(config)
+    assert unsupported_weight_storage_preference(config, "nvfp4", True) == "nvfp4"
+    assert unsupported_weight_storage_preference(config, "not-a-storage", True) is None
+
+
+def test_bulk_storage_policy_survives_restore_and_is_kept_for_retry(
+    mm2_installer: ModelInstallServiceBase, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from invokeai.backend.model_manager.configs.default_settings import MainModelDefaultSettings
+
+    assert isinstance(mm2_installer, ModelInstallService)
+    source = URLModelSource(url=Url("https://example.com/bulk-model.safetensors"))
+    settings = MainModelDefaultSettings(weight_storage="nvfp4")
+    staging = mm2_installer._ledger.create_staging(str(source))
+    assert staging.tmpdir is not None
+    tmpdir = staging.tmpdir
+    staging.persist(
+        source=source,
+        config_in=ModelRecordChanges(default_settings=settings),
+        status=InstallStatus.PAUSED,
+        download_parts=[],
+        resume_files=None,
+        recovery_required=False,
+        weight_storage_if_supported=True,
+    )
+
+    restored: ModelInstallJob | None = None
+    try:
+        mm2_installer._restore_incomplete_installs()
+        [restored] = mm2_installer.get_job_by_source(source)
+        assert restored.paused
+        assert restored.weight_storage_if_supported
+        assert restored.config_in.default_settings is not None
+        assert restored.config_in.default_settings.weight_storage == "nvfp4"
+
+        part = DownloadJob(source=source.url, dest=tmpdir / "model.safetensors", resume_required=True)
+        restored.download_parts = {part}
+        retry = MagicMock()
+        monkeypatch.setattr(mm2_installer, "_restart_remote_download", retry)
+        mm2_installer.restart_failed(restored)
+
+        retry.assert_called_once_with(restored, source)
+        assert restored.weight_storage_if_supported
+    finally:
+        if restored is not None and restored._staging is not None:
+            restored._staging.release_claim()
+        shutil.rmtree(tmpdir, ignore_errors=True)
+
+
 def _claim_path(root: Path) -> Path:
     return root.parent / f".{root.name}{INSTALL_ACTIVE_SENTINEL}"
 
@@ -435,13 +576,15 @@ def test_managed_local_source_is_hidden_from_orphan_cleanup_during_install(
     real_probe = mm2_installer._probe
     real_move_with_retries = mm2_installer._move_with_retries
 
-    def observe_source_during_operation(path: Path, config: ModelRecordChanges):
+    def observe_source_during_operation(
+        path: Path, config: ModelRecordChanges, *, weight_storage_if_supported: bool = False
+    ):
         assert path == source_root
         protected = _claim_path(source_root).exists()
         orphan_keys = {orphan.path for orphan in orphan_service.find_orphaned_models()}
         delete_result = orphan_service.delete_orphaned_models([source_root.name])[source_root.name]
         observations.append((protected, orphan_keys, delete_result))
-        return real_probe(path, config)
+        return real_probe(path, config, weight_storage_if_supported=weight_storage_if_supported)
 
     def observe_source_during_transfer(src: Path, dst: Path) -> None:
         assert _claim_path(source_root).exists()
@@ -1873,10 +2016,10 @@ def test_cancel_during_install_preflight_waits_for_probe_then_cleans_safely(
     release_probe = threading.Event()
     real_probe = installer._probe
 
-    def blocked_probe(path: Path, config: ModelRecordChanges):
+    def blocked_probe(path: Path, config: ModelRecordChanges, *, weight_storage_if_supported: bool = False):
         probe_started.set()
         assert release_probe.wait(timeout=5)
-        return real_probe(path, config)
+        return real_probe(path, config, weight_storage_if_supported=weight_storage_if_supported)
 
     monkeypatch.setattr(installer, "_probe", blocked_probe)
 
@@ -2509,7 +2652,9 @@ def test_concurrent_imports_of_same_source_return_one_job(
         return condition_wait(timeout)
 
     def _synchronized_import_from_url(
-        import_source: URLModelSource, config: ModelRecordChanges | None = None
+        import_source: URLModelSource,
+        config: ModelRecordChanges | None = None,
+        weight_storage_if_supported: bool = False,
     ) -> ModelInstallJob:
         nonlocal helper_calls
         with helper_calls_lock:
@@ -2520,7 +2665,7 @@ def test_concurrent_imports_of_same_source_return_one_job(
             assert release_first_import.wait(timeout=5)
         else:
             second_helper_entered.set()
-        return import_from_url(import_source, config)
+        return import_from_url(import_source, config, weight_storage_if_supported)
 
     def _import() -> None:
         try:
@@ -2561,7 +2706,11 @@ def test_failed_import_releases_source_reservation(
     source = URLModelSource(url=Url("https://www.test.foo/download/test_embedding.safetensors"))
     import_attempts = 0
 
-    def _import_from_url(import_source: URLModelSource, config: ModelRecordChanges | None = None) -> ModelInstallJob:
+    def _import_from_url(
+        import_source: URLModelSource,
+        config: ModelRecordChanges | None = None,
+        weight_storage_if_supported: bool = False,
+    ) -> ModelInstallJob:
         nonlocal import_attempts
         import_attempts += 1
         if import_attempts == 1:
@@ -2571,6 +2720,7 @@ def test_failed_import_releases_source_reservation(
             source=import_source,
             config_in=config or ModelRecordChanges(),
             local_path=mm2_app_config.models_path,
+            weight_storage_if_supported=weight_storage_if_supported,
         )
         _stage(job, None, mm2_app_config.models_path)
         return job
@@ -6597,7 +6747,13 @@ def test_single_file_hugging_face_resume_does_not_append_a_moved_unpinned_branch
     mm2_session.mount(_ti_url("main"), branch)
 
     real_probe = mm2_installer._probe
-    monkeypatch.setattr(mm2_installer, "_probe", lambda _path, config=None: real_probe(embedding_file, config))
+
+    def probe_fixture_file(
+        _path: Path, config: ModelRecordChanges | None = None, *, weight_storage_if_supported: bool = False
+    ):
+        return real_probe(embedding_file, config, weight_storage_if_supported=weight_storage_if_supported)
+
+    monkeypatch.setattr(mm2_installer, "_probe", probe_fixture_file)
 
     job = mm2_installer.import_model(URLModelSource(url=Url(_ti_url("main"))))
     mm2_installer.wait_for_job(job, timeout=10)
@@ -6658,7 +6814,13 @@ def test_restore_does_not_reuse_direct_hf_file_staging_from_an_old_endpoint(
         event_bus=TestEventService(),
         session=mm2_session,
     )
-    monkeypatch.setattr(restored_installer, "_probe", lambda _path, config=None: real_probe(embedding_file, config))
+
+    def probe_fixture_file(
+        _path: Path, config: ModelRecordChanges | None = None, *, weight_storage_if_supported: bool = False
+    ):
+        return real_probe(embedding_file, config, weight_storage_if_supported=weight_storage_if_supported)
+
+    monkeypatch.setattr(restored_installer, "_probe", probe_fixture_file)
     restored_installer.start()
     try:
         assert restored_installer._wait_for_restore_complete(timeout=10)
@@ -6727,7 +6889,13 @@ def test_restore_direct_hf_file_uses_recorded_old_mirror_endpoint(
         session=mm2_session,
     )
     real_probe = restored_installer._probe
-    monkeypatch.setattr(restored_installer, "_probe", lambda _path, config=None: real_probe(embedding_file, config))
+
+    def probe_fixture_file(
+        _path: Path, config: ModelRecordChanges | None = None, *, weight_storage_if_supported: bool = False
+    ):
+        return real_probe(embedding_file, config, weight_storage_if_supported=weight_storage_if_supported)
+
+    monkeypatch.setattr(restored_installer, "_probe", probe_fixture_file)
     restored_installer.start()
     try:
         assert restored_installer._wait_for_restore_complete(timeout=10)

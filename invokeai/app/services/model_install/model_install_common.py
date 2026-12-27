@@ -10,6 +10,7 @@ from typing_extensions import Annotated
 
 from invokeai.app.services.download import DownloadJob, MultiFileDownloadJob
 from invokeai.app.services.model_records import ModelRecordChanges
+from invokeai.backend.model_manager.configs.default_settings import WEIGHT_STORAGE
 from invokeai.backend.model_manager.configs.factory import AnyModelConfig
 from invokeai.backend.model_manager.metadata import AnyModelRepoMetadata
 from invokeai.backend.model_manager.taxonomy import ModelRepoVariant, ModelSourceType
@@ -198,6 +199,12 @@ class ModelInstallJob(BaseModel):
     source_model_key: str | None = Field(default=None, description="Source model key for a quantized-copy job.")
     quantized_copy_weight_storage: DenseStorage | None = Field(
         default=None, description="Requested storage format for a quantized-copy job."
+    )
+    weight_storage_if_supported: bool = Field(
+        default=False, description="Whether an unsupported requested weight storage may be skipped for this install."
+    )
+    skipped_weight_storage: WEIGHT_STORAGE | None = Field(
+        default=None, description="Requested weight storage skipped because the identified model does not support it."
     )
     status: InstallStatus = Field(default=InstallStatus.WAITING, description="Current status of install process")
     error_reason: Optional[str] = Field(default=None, description="Information about why the job failed")

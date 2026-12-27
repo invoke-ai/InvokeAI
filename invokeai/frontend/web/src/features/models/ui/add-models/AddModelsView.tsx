@@ -20,7 +20,6 @@ import {
 import {
   ensureFp8StorageSupportLoaded,
   getInstallWeightStorageOptions,
-  getWeightStorageOptions,
   useFp8StorageSupportSelector,
 } from '@features/models/data/fp8StorageSupportStore';
 import { useModelsSelector } from '@features/models/data/modelsStore';
@@ -62,6 +61,7 @@ import { classifySource } from './sourceClassifier';
 import { StarterFilterMenu } from './StarterFilterMenu';
 import { StarterList } from './StarterList';
 import { getStarterBundleInstallSources, getStarterModelInstallSources } from './starterModelInstallSources';
+import { getStarterWeightStorageSelection } from './starterWeightStorage';
 import { useInstallActions } from './useInstallActions';
 
 /** Keyed by the classifier's label so icon and label can never disagree. */
@@ -250,10 +250,11 @@ export const AddModelsView = () => {
 
   const installStarter = async (model: StarterModel, selectedStorage?: WeightStorage) => {
     const owner = captureAccountScope();
+    const storage = getStarterWeightStorageSelection(storageSupport, model, selectedStorage);
     const sources = getStarterModelInstallSources(model, { dependencySourcesToSkip: selectedBundleSources }).map(
       (entry) =>
-        selectedStorage !== undefined && entry.source === model.source
-          ? { ...entry, config: { ...entry.config, default_settings: { weight_storage: selectedStorage } } }
+        storage !== undefined && entry.source === model.source
+          ? { ...entry, config: { ...entry.config, default_settings: { weight_storage: storage } } }
           : entry
     );
     const queued = await installMany(sources);
@@ -280,18 +281,11 @@ export const AddModelsView = () => {
       const modelBySource = new Map(bundle.models.map((model) => [model.source, model]));
       const sources = getStarterBundleInstallSources(bundle).map((entry) => {
         const model = modelBySource.get(entry.source);
-        const selection = storageBySource[entry.source];
+        const selection = model
+          ? getStarterWeightStorageSelection(storageSupport, model, storageBySource[entry.source])
+          : undefined;
 
         if (model?.type !== 'main' || selection === undefined) {
-          return entry;
-        }
-
-        const options = getWeightStorageOptions(storageSupport, {
-          ...model,
-          format: model.format ?? 'checkpoint',
-        });
-
-        if (selection === 'fp8' || !options?.includes('dense') || !options.includes(selection)) {
           return entry;
         }
 
@@ -321,7 +315,11 @@ export const AddModelsView = () => {
   // Bulk installs queue silently and emit one summary notice rather than per-file toasts.
   const installAllSources = async (requests: InstallModelRequest[]) => {
     const owner = captureAccountScope();
-    const queued = await installMany(requests);
+    const queued = await installMany(
+      weightStorageOptions && weightStorage
+        ? requests.map((request) => ({ ...request, weightStorageIfSupported: true }))
+        : requests
+    );
 
     if (queued > 0 && isAccountScopeCurrent(owner)) {
       notify.success(t('models.installAllQueued'), t('models.installAllQueuedDescription', { count: queued }));

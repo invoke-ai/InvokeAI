@@ -37,7 +37,11 @@ from invokeai.backend.model_manager.configs.controlnet import (
     ControlNet_Diffusers_SD2_Config,
     ControlNet_Diffusers_SDXL_Config,
 )
-from invokeai.backend.model_manager.configs.default_settings import MainModelDefaultSettings
+from invokeai.backend.model_manager.configs.default_settings import (
+    WEIGHT_STORAGE,
+    WEIGHT_STORAGE_VALUES,
+    MainModelDefaultSettings,
+)
 from invokeai.backend.model_manager.configs.external_api import ExternalApiModelConfig
 from invokeai.backend.model_manager.configs.flux_redux import FLUXRedux_Checkpoint_Config
 from invokeai.backend.model_manager.configs.gemma2_encoder import (
@@ -351,6 +355,7 @@ def _identified_default_settings(
     # this module. `Config_Base` would not do — it declares none of base/type/format, which only a concrete
     # class does (enforced by `__pydantic_init_subclass__`).
     config: "AnyModelConfig",
+    weight_storage_if_supported: bool = False,
 ) -> SettingsT | None:
     """Layer install settings and applicable storage defaults over the model's recommendations.
 
@@ -384,8 +389,15 @@ def _identified_default_settings(
     selector_requested = "weight_storage" in requested
     selector_reset = selector_requested and requested["weight_storage"] is None
     selector_supported = "weight_storage" in settings_cls.model_fields
+    skipped = unsupported_weight_storage_preference(
+        config, requested.get("weight_storage"), weight_storage_if_supported, options=options
+    )
 
-    if selector_requested and not selector_reset:
+    if skipped is not None:
+        selector_requested = False
+        update.pop("weight_storage", None)
+        update.pop("fp8_storage", None)
+    elif selector_requested and not selector_reset:
         choice = requested["weight_storage"]
         if choice != "default" and choice not in options:
             available = ", ".join(options)
@@ -434,7 +446,28 @@ def _identified_default_settings(
     return settings_cls.model_validate({**current, **update})
 
 
-def _validate_weight_storage_choice(config: "AnyModelConfig", override_fields: dict[str, Any] | None) -> None:
+def unsupported_weight_storage_preference(
+    config: "AnyModelConfig",
+    choice: Any,
+    weight_storage_if_supported: bool,
+    *,
+    options: tuple[WEIGHT_STORAGE, ...] | None = None,
+) -> WEIGHT_STORAGE | None:
+    """Return a known, unsupported storage token only when an install explicitly allows skipping it."""
+    if not weight_storage_if_supported or choice not in WEIGHT_STORAGE_VALUES or choice == "default":
+        return None
+
+    if options is None:
+        from invokeai.backend.model_manager.load.fp8_capability import weight_storage_options_for_config
+
+        options = weight_storage_options_for_config(config)
+
+    return choice if choice not in options else None
+
+
+def _validate_weight_storage_choice(
+    config: "AnyModelConfig", override_fields: dict[str, Any] | None, weight_storage_if_supported: bool = False
+) -> None:
     requested = (override_fields or {}).get("default_settings") or {}
     if not isinstance(requested, dict) or "weight_storage" not in requested:
         return
@@ -446,7 +479,10 @@ def _validate_weight_storage_choice(config: "AnyModelConfig", override_fields: d
     from invokeai.backend.model_manager.load.fp8_capability import weight_storage_options_for_config
 
     options = weight_storage_options_for_config(config)
-    if choice not in options:
+    if (
+        choice not in options
+        and unsupported_weight_storage_preference(config, choice, weight_storage_if_supported, options=options) is None
+    ):
         available = ", ".join(options)
         raise ValueError(
             f"Weight storage choice {choice!r} is unavailable for {config.base.value}/{config.type.value}/"
@@ -1098,6 +1134,7 @@ class ModelConfigFactory:
         override_fields: dict[str, Any] | None = None,
         hash_algo: HASHING_ALGORITHMS = "blake3_single",
         allow_unknown: bool = True,
+        weight_storage_if_supported: bool = False,
     ) -> ModelClassificationResult:
         """Classify a model on disk and return the best matching model config.
 
@@ -1189,14 +1226,14 @@ class ModelConfigFactory:
                 # Fall back to Unknown_Config
                 # This should always succeed as Unknown_Config.from_model_on_disk never raises NotAMatch
                 config = Unknown_Config.from_model_on_disk(mod, fields)
-                _validate_weight_storage_choice(config, override_fields)
+                _validate_weight_storage_choice(config, override_fields, weight_storage_if_supported)
                 details[Unknown_Config.__name__] = config
                 return ModelClassificationResult(config=config, details=details)
 
         matches.sort(key=ModelConfigFactory.matches_sort_key)
         config = matches[0]
 
-        _validate_weight_storage_choice(config, override_fields)
+        _validate_weight_storage_choice(config, override_fields, weight_storage_if_supported)
 
         # Now do any post-processing needed for specific model types/bases/etc.
         match config.type:
@@ -1212,6 +1249,7 @@ class ModelConfigFactory:
                     mod,
                     override_fields,
                     config=config,
+                    weight_storage_if_supported=weight_storage_if_supported,
                 )
             case ModelType.ControlNet | ModelType.T2IAdapter | ModelType.ControlLoRa:
                 config.default_settings = _identified_default_settings(
@@ -1220,6 +1258,7 @@ class ModelConfigFactory:
                     mod,
                     override_fields,
                     config=config,
+                    weight_storage_if_supported=weight_storage_if_supported,
                 )
             case ModelType.LoRA:
                 config.default_settings = _identified_default_settings(
@@ -1228,6 +1267,7 @@ class ModelConfigFactory:
                     mod,
                     override_fields,
                     config=config,
+                    weight_storage_if_supported=weight_storage_if_supported,
                 )
             case _:
                 pass

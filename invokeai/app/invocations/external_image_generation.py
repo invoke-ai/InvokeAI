@@ -27,6 +27,7 @@ class BaseExternalImageGenerationInvocation(BaseInvocation, WithMetadata, WithBo
     """Generate images using an external provider."""
 
     provider_id: ClassVar[str | None] = None
+    wait_for_cache_revision: ClassVar[bool] = True
 
     model: ModelIdentifierField = InputField(
         description=FieldDescriptions.main_model,

@@ -37,13 +37,13 @@ NO_BACKEND_EXTRA = (
     "extra != 'extra-8-invokeai-cpu' and extra != 'extra-8-invokeai-cuda' "
     "and extra != 'extra-8-invokeai-rocm' and extra != 'extra-8-invokeai-xpu'"
 )
-# The CUDA extra's pinned pair (M07: torch 2.14.1 / torchvision 0.29.1 from the cu130 index).
+# The CUDA extra's pinned pair from the cu130 index.
 TORCH_CUDA_VERSION = "2.14.1+cu130"
 TORCHVISION_CUDA_VERSION = "0.29.1+cu130"
 # The pair the CUDA extra used to pin; a lock still carrying it must now be rejected.
 PREVIOUS_TORCH_CUDA_VERSION = "2.13.0+cu130"
 PREVIOUS_TORCHVISION_CUDA_VERSION = "0.28.0+cu130"
-# Windows ARM64 keeps NVIDIA's build (M07 §0); the checker pins these versions too.
+# Windows ARM64 keeps NVIDIA's build; the checker pins these versions too.
 WIN_ARM_TORCH_VERSION = "2.14.0+cu134"
 WIN_ARM_TORCHVISION_VERSION = "0.29.0+cu134"
 # The x64 no-extra/test-only pair the CI x64 lanes vouch for; check_platform_locks.py's x64 guard
@@ -121,6 +121,10 @@ def make_lock(
     aarch64_cuda_registry: str = CU130,
     aarch64_cuda_torch_tag: str = "cp312-cp312-manylinux_2_28_aarch64",
     aarch64_cuda_torchvision_tag: str = "cp312-cp312-manylinux_2_28_aarch64",
+    x64_cuda_torch_tag: str = "cp312-cp312-manylinux_2_28_x86_64",
+    x64_cuda_torchvision_tag: str = "cp312-cp312-manylinux_2_28_x86_64",
+    win_x64_cuda_torch_tag: str = "cp312-cp312-win_amd64",
+    win_x64_cuda_torchvision_tag: str = "cp312-cp312-win_amd64",
     extra_cuda_torch_edge: str | None = None,
     x64_torch_version: str = X64_TORCH_VERSION,
     x64_torchvision_version: str = X64_TORCHVISION_VERSION,
@@ -228,14 +232,14 @@ cpu = [
 {package("blake3", "1.0.9", SELF_BUILT, [wheel("blake3", "1.0.9", closure_tag, SELF_BUILT)])}
 {package("blake3", "1.0.9", PYPI, [wheel("blake3", "1.0.9", "cp312-cp312-win_amd64", PYPI)])}
 {package("torch", aarch64_cpu_torch_version, aarch64_cpu_registry, [wheel("torch", aarch64_cpu_torch_version, aarch64_torch_tag, aarch64_cpu_registry)])}
-{package("torch", aarch64_cuda_torch_version, aarch64_cuda_registry, [wheel("torch", aarch64_cuda_torch_version, aarch64_cuda_torch_tag, aarch64_cuda_registry)])}
+{package("torch", aarch64_cuda_torch_version, aarch64_cuda_registry, [wheel("torch", aarch64_cuda_torch_version, aarch64_cuda_torch_tag, aarch64_cuda_registry), wheel("torch", aarch64_cuda_torch_version, x64_cuda_torch_tag, aarch64_cuda_registry), wheel("torch", aarch64_cuda_torch_version, win_x64_cuda_torch_tag, aarch64_cuda_registry)])}
 {package("torch", win_arm_torch_version, win_arm_torch_registry, [wheel("torch", win_arm_torch_version, win_arm_torch_tag, win_arm_torch_registry)])}
 {package("torch", x64_torch_version, x64_torch_registry, [wheel("torch", x64_torch_version, "cp312-cp312-manylinux_2_28_x86_64", x64_torch_registry), wheel("torch", x64_torch_version, "cp312-cp312-win_amd64", x64_torch_registry)])}
 {package("torch", extra_cuda_torch_edge, CU130, [wheel("torch", extra_cuda_torch_edge, aarch64_cuda_torch_tag, CU130)]) if extra_cuda_torch_edge else ""}
 {package("torch", win_arm_torch_duplicate, win_arm_torch_registry, [wheel("torch", win_arm_torch_duplicate, win_arm_torch_tag, win_arm_torch_registry)]) if win_arm_torch_duplicate else ""}
 {package("torch", test_extra_torch_version, PYPI, [wheel("torch", test_extra_torch_version, "cp312-cp312-manylinux_2_28_x86_64", PYPI)]) if test_extra_torch_version else ""}
 {package("torchvision", aarch64_cpu_torchvision_version, aarch64_cpu_registry, [wheel("torchvision", aarch64_cpu_torchvision_version, aarch64_torchvision_tag, aarch64_cpu_registry)])}
-{package("torchvision", aarch64_cuda_torchvision_version, aarch64_cuda_registry, [wheel("torchvision", aarch64_cuda_torchvision_version, aarch64_cuda_torchvision_tag, aarch64_cuda_registry)])}
+{package("torchvision", aarch64_cuda_torchvision_version, aarch64_cuda_registry, [wheel("torchvision", aarch64_cuda_torchvision_version, aarch64_cuda_torchvision_tag, aarch64_cuda_registry), wheel("torchvision", aarch64_cuda_torchvision_version, x64_cuda_torchvision_tag, aarch64_cuda_registry), wheel("torchvision", aarch64_cuda_torchvision_version, win_x64_cuda_torchvision_tag, aarch64_cuda_registry)])}
 {package("torchvision", win_arm_torchvision_version, win_arm_torch_registry, [wheel("torchvision", win_arm_torchvision_version, win_arm_torch_tag, win_arm_torch_registry)])}
 {package("torchvision", x64_torchvision_version, x64_torch_registry, [wheel("torchvision", x64_torchvision_version, "cp312-cp312-manylinux_2_28_x86_64", x64_torch_registry), wheel("torchvision", x64_torchvision_version, "cp312-cp312-win_amd64", x64_torch_registry)])}
 """
@@ -273,7 +277,7 @@ def test_win_arm64_torch_without_arm64_wheel_fails(tmp_path: Path):
     ids=["torch", "torchvision"],
 )
 def test_win_arm64_torch_version_must_not_move(tmp_path: Path, kwargs: dict):
-    """Windows ARM64 keeps NVIDIA 2.14.0+cu134 / 0.29.0+cu134 (M07 §0). The registry and wheel checks
+    """Windows ARM64 keeps NVIDIA 2.14.0+cu134 / 0.29.0+cu134. The registry and wheel checks
     above do not catch a version move on the same index, so the checker pins the versions too."""
     assert run(tmp_path, make_lock(**kwargs), "win_arm64") == 1
 
@@ -439,6 +443,42 @@ def test_x64_guard_reports_the_pinned_pair(tmp_path: Path, capsys: pytest.Captur
     assert f"torchvision=={X64_TORCHVISION_VERSION} from {PYPI}" in out
     assert "[linux/x86_64 | no extra]" in out
     assert "[win32/x64 | test]" in out
+
+
+def test_x64_cuda_extra_is_guarded(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
+    assert run(tmp_path, make_lock(), "win_arm64") == 0
+    out = capsys.readouterr().out
+    assert f"torch=={TORCH_CUDA_VERSION} from {CU130}" in out
+    assert f"torchvision=={TORCHVISION_CUDA_VERSION} from {CU130}" in out
+    assert "[linux/x86_64 | cuda]" in out
+    assert "[win32/x64 | cuda]" in out
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"aarch64_cuda_torch_version": "2.14.0+cu130"},
+        {"aarch64_cuda_torchvision_version": "0.29.0+cu130"},
+        {"aarch64_cuda_torch_version": "2.14.1+cu128"},
+        {"aarch64_cuda_registry": PYPI},
+        {"x64_cuda_torch_tag": "cp312-cp312-manylinux_2_28_aarch64"},
+        {"x64_cuda_torchvision_tag": "cp312-cp312-manylinux_2_28_aarch64"},
+        {"win_x64_cuda_torch_tag": "cp312-cp312-win_arm64"},
+        {"win_x64_cuda_torchvision_tag": "cp312-cp312-win_arm64"},
+    ],
+    ids=[
+        "torch-version",
+        "torchvision-version",
+        "torch-build",
+        "registry",
+        "linux-torch-wheel",
+        "linux-torchvision-wheel",
+        "windows-torch-wheel",
+        "windows-torchvision-wheel",
+    ],
+)
+def test_x64_cuda_drift_or_missing_wheel_fails(tmp_path: Path, kwargs: dict):
+    assert run(tmp_path, make_lock(**kwargs), "win_arm64") == 1
 
 
 @pytest.mark.parametrize(

@@ -444,8 +444,8 @@ def quantize_dense_to_int8convrot(
 ) -> Int8ConvrotPayload:
     """Encode one eligible dense linear weight ``W[N, K]`` into the int8 convrot payload this scheme stores.
 
-    The numbers are those of the independent reference encoder of the project checklist's runnable
-    reference (``encode_int8``): the normalized regular Hadamard rotated in groups of 256 along K, one
+    The numbers match an independent reference encoder (``encode_int8``): the normalized regular Hadamard
+    rotated in groups of 256 along K, one
     fp32 scale per rotated output row -- ``max(abs(row).max(), 1e-8) / 127`` -- codes rounded to
     nearest even and clamped to [-127, 127], IEEE fp32 throughout with autocast off. They match the
     reference byte for byte wherever the fp32 rotation is exact. The rotation is an fp32 BLAS matmul,
@@ -677,8 +677,8 @@ def _dequantize_fp16_rows(
     row's scale: a constant row of 1e-6 has the scale 1e-6/127 ~ 7.9e-9, below fp16's smallest
     subnormal (5.96e-8), so the widened codes times that scale flush to zero and the round trip decodes
     zeros. Here the codes are widened in fp32, scaled and derotated in fp32, and each row chunk cast to
-    fp16 once -- the fp32 decode's arithmetic, cast once per chunk instead of once for the weight,
-    which is what the checklist's fp16 boundary cases pin. A row chunk can take another BLAS kernel
+    fp16 once -- the fp32 decode's arithmetic, cast once per chunk instead of once for the weight.
+    A row chunk can take another BLAS kernel
     than the whole-weight fp32 decode, so where the derotation is inexact the last bits can differ.
 
     Autocast is off around it: the model cache forwards under autocast, and autocast recasts the

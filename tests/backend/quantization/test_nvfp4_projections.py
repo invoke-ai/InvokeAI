@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import importlib
 import threading
 import weakref
 from types import SimpleNamespace
@@ -11,6 +12,22 @@ import torch
 from invokeai.backend.quantization import nvfp4_matmul as mmod
 from invokeai.backend.quantization.nvfp4 import NVFP4Linear
 from invokeai.backend.util.triton_kernels import TritonKernelHealth
+
+_TRITON_COMPILER_FAILURES = (
+    RuntimeError(
+        "Failed to find C compiler. Please specify via CC environment variable or set triton.knobs.build.impl."
+    ),
+    RuntimeError(
+        "Failed to find C++ compiler. Please specify via CXX environment variable or set triton.knobs.build.impl."
+    ),
+    RuntimeError("No C compiler found"),
+    RuntimeError("No C compiler found. Set CC to a working compiler."),
+    RuntimeError("No C compiler was found"),
+    *(
+        FileNotFoundError(2, "No such file or directory", name)
+        for name in ("cl.exe", "gcc", "g++", "cc", "c++", "clang", "clang++")
+    ),
+)
 
 
 class _Context(NamedTuple):
@@ -130,6 +147,7 @@ def _mock_group_runtime(
     monkeypatch.setattr(mmod, "_select_fused_kernels", lambda *_: Kernels)
     monkeypatch.setattr(mmod, "_group_guard_launch_ready", lambda _context: True)
     monkeypatch.setattr(mmod, "_fused_pack_health", TritonKernelHealth())
+    monkeypatch.setattr(mmod, "_fused_missing_logged", set())
     monkeypatch.setattr(mmod, "_fused_variant_locks", {})
     monkeypatch.setattr(mmod, "_fused_variant_locks_guard", threading.Lock())
     monkeypatch.setattr(mmod, "_group_guard_health", TritonKernelHealth())
@@ -187,6 +205,71 @@ def test_group_oom_propagates(monkeypatch: pytest.MonkeyPatch):
     probe = _mock_group_runtime(monkeypatch, oom_at=2)
     with torch.no_grad(), pytest.raises(torch.OutOfMemoryError, match="injected OOM"):
         mmod.try_nvfp4_projections(probe.x, probe.modules)
+
+
+@pytest.mark.parametrize(
+    "failure, reason",
+    [
+        (ModuleNotFoundError("No module named 'triton'", name="triton"), "triton"),
+        (ImportError("DLL load failed while importing triton._C"), "triton"),
+    ]
+    + [(failure, "compiler") for failure in _TRITON_COMPILER_FAILURES],
+)
+def test_unavailable_triton_logs_once_and_declines_grouped_path(
+    monkeypatch: pytest.MonkeyPatch, caplog, failure, reason
+):
+    caplog.set_level("INFO", logger=mmod.__name__)
+    original_select = mmod._select_fused_kernels
+    probe = _mock_group_runtime(monkeypatch)
+    loader = mmod._load_fused_activation_kernels
+    original_import = importlib.import_module
+
+    def import_kernel(name):
+        if name == mmod._FUSED_KERNELS_MODULE:
+            raise failure
+        return original_import(name)
+
+    monkeypatch.setattr(mmod, "_select_fused_kernels", original_select)
+    monkeypatch.setattr(mmod, "_fused_activation_qualified", lambda _x: True)
+    monkeypatch.setattr(mmod.importlib, "import_module", import_kernel)
+    loader.cache_clear()
+    try:
+        with torch.no_grad():
+            assert mmod.try_nvfp4_projections(probe.x, probe.modules) is None
+            assert mmod.try_nvfp4_projections(probe.x, probe.modules) is None
+    finally:
+        loader.cache_clear()
+
+    records = [record for record in caplog.records if record.name == mmod.__name__]
+    assert len(records) == 1
+    assert reason in records[0].message.lower() and "eager" in records[0].message.lower()
+    assert probe.group_guard_calls == [] and probe.pack_calls == [] and probe.matmul_calls == []
+
+
+@pytest.mark.parametrize(
+    "failure",
+    _TRITON_COMPILER_FAILURES,
+)
+def test_lazy_compiler_failure_retires_grouped_fused_path_once(monkeypatch: pytest.MonkeyPatch, caplog, failure):
+    caplog.set_level("INFO", logger=mmod.__name__)
+    probe = _mock_group_runtime(monkeypatch)
+    calls = []
+
+    class Kernels:
+        @staticmethod
+        def group_global_scale_and_check(*_args):
+            calls.append(True)
+            raise failure
+
+    monkeypatch.setattr(mmod, "_select_fused_kernels", lambda *_args: Kernels)
+    with torch.no_grad():
+        assert mmod.try_nvfp4_projections(probe.x, probe.modules) is None
+        assert mmod.try_nvfp4_projections(probe.x, probe.modules) is None
+
+    assert calls == [True]
+    assert mmod._fused_pack_health.is_retired(probe.x.device)
+    records = [record for record in caplog.records if record.name == mmod.__name__]
+    assert len(records) == 1 and "compiler" in records[0].message.lower() and "throughput" in records[0].message.lower()
 
 
 def test_group_cache_failures_retire_even_when_ordinary_fallback_succeeds(monkeypatch: pytest.MonkeyPatch):

@@ -36,7 +36,10 @@ from invokeai.backend.quantization.nvfp4 import (
     dequantize_nvfp4_weight,
     quantize_dense_to_nvfp4,
 )
-from invokeai.backend.quantization.torch_builds import is_windows_n1x_build, is_windows_rtx5090_build
+from invokeai.backend.quantization.torch_builds import (
+    is_windows_n1x_build,
+    is_windows_rtx5090_build,
+)
 from tests.fixtures.quantized_payloads import nvfp4_signed_tensors
 
 # Added to the faked native output: a result the dequantized fallback cannot produce, so a test can tell
@@ -44,6 +47,7 @@ from tests.fixtures.quantized_payloads import nvfp4_signed_tensors
 MARK = 0.01
 # The smallest nvfp4 layer: a whole tile row of 64 logical columns.
 ROWS, COLS = 128, 64
+_WINDOWS_RTX5090_EXPERIMENTAL_PROFILE = ("NVIDIA GeForce RTX 5090", (12, 0), "621.47")
 
 
 class CancellationRequested(Exception):
@@ -123,7 +127,7 @@ def past_the_gates(monkeypatch, nvfp4_compute):
 
 
 def test_with_compute_off_the_forward_decodes_runs_the_linear_and_drops_its_temporary():
-    """Checklist line 52: packed weights stay in the cache; each forward decodes to the compute dtype,
+    """Packed weights stay in the cache; each forward decodes to the compute dtype,
     multiplies, and drops the temporary. Bias applied exactly once; packed buffers untouched."""
     assert nvfp4_matmul.is_nvfp4_compute_enabled() is False  # the default outside a configured app
     torch.manual_seed(0)
@@ -288,8 +292,7 @@ class TestTheLayerDispatch:
         assert not [r for r in caplog.records if r.name == nvfp4_matmul.__name__]  # silent
 
     def test_the_static_input_scale_reaches_the_launch_body(self, native_reachable, monkeypatch):
-        """The layer's captured input_scale buffer rides the seam to the launch body (checklist
-        line 217's capture, consumed by the native path)."""
+        """The layer's captured input_scale buffer reaches the native launch body."""
         torch.manual_seed(39)
         tensors, dense = nvfp4_signed_tensors("proj", torch.rand(ROWS, COLS) > 0.5)
         module = NVFP4Linear(
@@ -449,7 +452,7 @@ class TestTheFailureContract:
         assert "nvfp4_compute: false" in records[0].message
 
     def test_the_call_time_recheck_rejects_before_any_launch(self, nvfp4_compute, monkeypatch, caplog):
-        """Checklist line 219: the safe execution context is checked again at every native call -- a
+        """The safe execution context is checked again at every native call -- a
         decision does not outlive the moment it is made. The build is faked to the 2.13 line, which
         the REAL gate rejects, so a direct seam call never reaches the launch body: it logs the
         named reason once and dequantizes with the original input. VERSION-INDEPENDENT: the
@@ -493,7 +496,7 @@ class TestTheFailureContract:
         ids=["out-of-memory", "cancellation", "corrupt-input", "fatal-device-fault"],
     )
     def test_a_fatal_failure_propagates_instead_of_falling_back(self, native_reachable, monkeypatch, caplog, error):
-        """Checklist line 226: an OOM is inconclusive evidence of device support, and the fallback
+        """An OOM is inconclusive evidence of device support, and the fallback
         would not fit either; cancellation, corrupt input and fatal device faults are not the layer's
         to absorb. None of them may be swallowed into a log or a fallback."""
         caplog.set_level(logging.WARNING, logger=nvfp4_matmul.__name__)
@@ -519,7 +522,7 @@ class TestTheFailureContract:
 
 
 # ---------------------------------------------------------------------------------------
-# The scale-product precheck (checklist line 224) and the real launch body (lines 223-225).
+# The scale-product precheck and real launch body.
 
 
 def _layer_with_scales(input_scale: float | None, weight_scale_2: float) -> tuple[NVFP4Linear, torch.Tensor]:
@@ -676,7 +679,7 @@ class TestTheLaunchBody:
     tensor cores here), and mocking it is how the policy around it is pinned -- the recipe values,
     the operand views, bias-once, the padding the kernel sees and the shape the caller gets back.
     The numerics under test -- the packing -- are pinned byte-exact against the reference oracle in
-    test_nvfp4_activation_packer.py, not here; the kernel's own arithmetic is phase (c)'s."""
+    test_nvfp4_activation_packer.py, not here; the kernel's own arithmetic is covered on supported hardware."""
 
     @pytest.fixture
     def kernel(self, monkeypatch):
@@ -850,7 +853,7 @@ class TestTheLaunchBody:
 
 
 class TestImportBoundaries:
-    """The one-way dependency rule (M05) and the macOS lane's torch 2.7.1: the nvfp4 back-import
+    """The one-way dependency rule and the macOS lane's torch 2.7.1: the nvfp4 back-import
     and the whole kernel surface (ScalingType, SwizzleType, scaled_mm) resolve at FUNCTION level
     inside the launch body / packer, never at module level."""
 
@@ -885,7 +888,7 @@ class TestImportBoundaries:
 
 
 def test_the_bare_layer_reaches_the_seam(monkeypatch, native_reachable):
-    """Checklist line 218: the override itself decides per forward; with the gates faked to pass and a
+    """The override itself decides per forward; with the gates faked to pass and a
     fake launch, the output is the native route's, not the decode's."""
     launch = FakeLaunch()
     monkeypatch.setattr(nvfp4_matmul, "_launch_scaled_mm", launch)
@@ -962,7 +965,7 @@ def test_the_wrapper_reaches_the_override_under_a_dora_sidecar(monkeypatch, nati
 
 
 def test_the_wrapper_reaches_the_seam_under_a_lora_sidecar(monkeypatch, native_reachable):
-    """Checklist line 218, with and without LoRA: the sidecar's residual rides in activation space on
+    """With and without LoRA, the sidecar's residual rides in activation space on
     top of the override's output."""
     launch = FakeLaunch()
     monkeypatch.setattr(nvfp4_matmul, "_launch_scaled_mm", launch)
@@ -987,7 +990,7 @@ def test_the_wrapper_reaches_the_seam_under_a_lora_sidecar(monkeypatch, native_r
 
 
 # ---------------------------------------------------------------------------------------
-# The phase-(c) instrument: the real hardware contract. Everything above fakes the gates, the kernel
+# The real hardware contract. Everything above fakes the gates, the kernel
 # or the probe; this class fakes nothing -- it is the codified verification the CPU tests hand off to
 # a Blackwell machine (runs only with `-m ""`; the slow mark excludes it by default and in CI).
 
@@ -1003,18 +1006,19 @@ def _nvidia_gpu_unavailable_reason() -> str | None:
         return "needs an NVIDIA GPU"
     if torch.cuda.get_device_capability(0) < (10, 0):
         return "needs compute capability 10.0 or newer (Blackwell)"
+    if is_windows_rtx5090_build():
+        name = torch.cuda.get_device_properties(0).name
+        if name != _WINDOWS_RTX5090_EXPERIMENTAL_PROFILE[0]:
+            return f"needs the exact {_WINDOWS_RTX5090_EXPERIMENTAL_PROFILE[0]} device"
+        if torch.cuda.get_device_capability(0) != _WINDOWS_RTX5090_EXPERIMENTAL_PROFILE[1]:
+            return f"needs compute capability {_WINDOWS_RTX5090_EXPERIMENTAL_PROFILE[1][0]}.{_WINDOWS_RTX5090_EXPERIMENTAL_PROFILE[1][1]}"
+        return None  # This opt-in test is the raw qualification lane; production dispatch stays closed.
     if not caps.safe_nvfp4_execution_context():
         return "needs a qualified NVFP4 build"
     if is_windows_n1x_build():
         name = torch.cuda.get_device_properties(0).name
         if name != "NVIDIA RTX Spark N1X (6144-core Blackwell RTX GPU)":
             return "needs the exact NVIDIA RTX Spark N1X device"
-    if is_windows_rtx5090_build():
-        name = torch.cuda.get_device_properties(0).name
-        if name != "NVIDIA GeForce RTX 5090":
-            return "needs the exact NVIDIA GeForce RTX 5090 device"
-        if torch.cuda.get_device_capability(0) != (12, 0):
-            return "needs compute capability 12.0"
     return None
 
 
@@ -1053,7 +1057,9 @@ class TestOnNvidiaGpu:
     DEVICE = torch.device("cuda:0")
 
     @pytest.fixture(autouse=True)
-    def qualified_device(self, nvfp4_compute):
+    def qualified_device(self, nvfp4_compute, monkeypatch):
+        if is_windows_rtx5090_build():
+            monkeypatch.setattr(caps, "_build_device_profile", lambda: _WINDOWS_RTX5090_EXPERIMENTAL_PROFILE)
         x = torch.empty((1, COLS), device=self.DEVICE, dtype=torch.bfloat16)
         key = caps._capability_key(x)
         if refusal := caps._unavailable_reason(key):
@@ -1071,12 +1077,11 @@ class TestOnNvidiaGpu:
         return payload, decoded
 
     def test_the_real_probe_qualifies_this_device(self, monkeypatch):
-        """The machinery tests mock the probe body (hardware qualification); this runs the REAL
+        """The machinery tests mock the probe body (hardware qualification); this runs the real
         one. The probe body raises if its result deviates from the independently decoded product
         by the probe margin, so its None return IS the probe's agreement margin verified on a
-        real kernel (handoff §4's item 5); the decision chain then qualifies the device for real
-        -- every gate, the probe, and the once-per-key cache -- with no fake anywhere (item 1's
-        probe half)."""
+        real kernel; the decision chain then qualifies the device through every gate, the probe,
+        and the once-per-key cache."""
         monkeypatch.setattr(caps, "_capability", {})  # a fresh decision: the probe must run
         key = caps._capability_key(torch.zeros(16, COLS, device=self.DEVICE, dtype=torch.bfloat16))
 
@@ -1089,7 +1094,7 @@ class TestOnNvidiaGpu:
     )
     def test_the_real_launch_agrees_with_the_decoded_product(self, rows):
         """Real packer + real scaled_mm on every arbitrary-M shape the launch body must pad, crop
-        and restore (item 1's launch half): the activation quantizes to itself on this data, so
+        and restore: the activation quantizes to itself on this data, so
         the margin isolates the kernel -- the operand views, scale reads, the padding the
         kernel sees, the crop, the accumulation -- against the independently decoded product."""
         x = _exactly_representable(rows, self.DEVICE).to(torch.bfloat16)
@@ -1134,8 +1139,7 @@ class TestOnNvidiaGpu:
         assert _relative((out + bias).float(), expected) > 0.01
 
     def test_both_operands_in_invoke_order_agree_and_a_one_sided_swap_corrupts(self):
-        """Checklist line 229's both-same-order invariant on the real kernel, transposed to
-        tensors from the reference `check_boundaries` (item 3): both operands packed in Invoke's
+        """Both operands are packed in Invoke's order. On the real kernel,
         order produce the true dot product; swapping BOTH operands' nibbles leaves every pair's
         products unchanged -- commuted, not lost -- so the product is unchanged within the
         margin; swapping ONE operand's alone corrupts it beyond the margin. The kernel's own
@@ -1175,7 +1179,7 @@ class TestOnNvidiaGpu:
         assert _relative(one_sided.float(), expected) >= 0.01  # corrupt
 
     def test_a_static_input_scale_replaces_the_derived_global_within_the_margin(self):
-        """The reading recorded for phase (c) (item 4): a layer carrying a calibrated static scale
+        """A layer carrying a calibrated static scale
         uses it as the activation global IN PLACE OF the derivation -- the per-block scales still
         round peak / (6 g). On the exactly-representable data a 0.5 global keeps the quantization
         exact (a block peak of 6 gives 6 / (6 * 0.5) = 2.0, an exact E4M3FN value, effective

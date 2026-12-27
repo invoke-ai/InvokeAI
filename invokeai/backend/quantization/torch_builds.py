@@ -4,6 +4,9 @@ import platform
 
 import torch
 
+LINUX_GB10_DEVICE_PROFILE = ("NVIDIA GB10", (12, 1), "580.178.04")
+WINDOWS_N1X_DEVICE_PROFILE = ("NVIDIA RTX Spark N1X (6144-core Blackwell RTX GPU)", (12, 1), "621.47")
+
 
 def is_windows_n1x_build() -> bool:
     # TorchVersion equality parses and normalizes both operands. Only exact build strings qualify.

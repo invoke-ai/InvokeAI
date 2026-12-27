@@ -5,6 +5,7 @@ health retirement, and fallback ownership with a fake kernel backed by the eager
 """
 
 import errno
+import importlib
 import platform
 import threading
 import weakref
@@ -17,6 +18,22 @@ import torch
 import invokeai.backend.quantization.nvfp4_matmul as nvfp4_matmul
 from invokeai.backend.quantization.nvfp4_matmul import _pack_activation
 from invokeai.backend.util.triton_kernels import MAX_CACHE_FAILURES, TritonKernelHealth
+
+_TRITON_COMPILER_FAILURES = (
+    RuntimeError(
+        "Failed to find C compiler. Please specify via CC environment variable or set triton.knobs.build.impl."
+    ),
+    RuntimeError(
+        "Failed to find C++ compiler. Please specify via CXX environment variable or set triton.knobs.build.impl."
+    ),
+    RuntimeError("No C compiler found"),
+    RuntimeError("No C compiler found. Set CC to a working compiler."),
+    RuntimeError("No C compiler was found"),
+    *(
+        FileNotFoundError(2, "No such file or directory", name)
+        for name in ("cl.exe", "gcc", "g++", "cc", "c++", "clang", "clang++")
+    ),
+)
 
 
 @pytest.fixture
@@ -192,7 +209,7 @@ def test_a_triton_cache_write_error_uses_eager_and_retries_on_a_later_call(packe
     assert not nvfp4_matmul._fused_pack_health.is_retired(x.device)
 
 
-def test_missing_triton_uses_eager_without_retiring_device(packed_operands, monkeypatch):
+def test_missing_triton_uses_eager_and_retires_fused_packer(packed_operands, monkeypatch):
     x = torch.randn(32, 64)
     monkeypatch.setattr(nvfp4_matmul, "_load_fused_activation_kernels", lambda: "it needs Triton")
 
@@ -200,7 +217,122 @@ def test_missing_triton_uses_eager_without_retiring_device(packed_operands, monk
     expected = _pack_activation(x, None)
 
     assert all(torch.equal(a, e) for a, e in zip(actual, expected, strict=True))
-    assert not nvfp4_matmul._fused_pack_health.is_retired(x.device)
+    assert nvfp4_matmul._fused_pack_health.is_retired(x.device)
+
+
+@pytest.mark.parametrize(
+    "failure, reason",
+    [
+        (ModuleNotFoundError("No module named 'triton'", name="triton"), "triton"),
+        (ImportError("DLL load failed while importing triton._C"), "triton"),
+    ]
+    + [(failure, "compiler") for failure in _TRITON_COMPILER_FAILURES],
+)
+def test_unavailable_triton_uses_eager_and_logs_once(packed_operands, monkeypatch, caplog, failure, reason):
+    x = torch.randn(32, 64)
+    caplog.set_level("INFO", logger=nvfp4_matmul.__name__)
+    original_import = importlib.import_module
+    loader = nvfp4_matmul._load_fused_activation_kernels
+
+    def import_kernel(name):
+        if name == nvfp4_matmul._FUSED_KERNELS_MODULE:
+            raise failure
+        return original_import(name)
+
+    monkeypatch.setattr(nvfp4_matmul.importlib, "import_module", import_kernel)
+    loader.cache_clear()
+    try:
+        first = packed_operands(x, None)
+        second = packed_operands(x, None)
+    finally:
+        loader.cache_clear()
+
+    expected = _pack_activation(x, None)
+    assert all(torch.equal(a, e) for a, e in zip(first, expected, strict=True))
+    assert all(torch.equal(a, e) for a, e in zip(second, expected, strict=True))
+    records = [record for record in caplog.records if record.name == nvfp4_matmul.__name__]
+    assert len(records) == 1
+    assert reason in records[0].message.lower() and "eager" in records[0].message.lower()
+    assert "throughput" in records[0].message.lower()
+    assert nvfp4_matmul._fused_pack_health.is_retired(x.device)
+
+
+def test_unmatched_triton_version_logs_once_and_uses_eager(packed_operands, monkeypatch, caplog):
+    x = torch.randn(32, 64)
+    caplog.set_level("INFO", logger=nvfp4_matmul.__name__)
+    monkeypatch.setattr(nvfp4_matmul, "_fused_activation_qualified", lambda _: "it needs Triton 3.8.0")
+    monkeypatch.setattr(
+        nvfp4_matmul,
+        "_load_fused_activation_kernels",
+        lambda: pytest.fail("unmatched Triton must not import fused kernels"),
+    )
+
+    first = packed_operands(x, None)
+    second = packed_operands(x, None)
+    expected = _pack_activation(x, None)
+
+    assert all(torch.equal(a, e) for a, e in zip(first, expected, strict=True))
+    assert all(torch.equal(a, e) for a, e in zip(second, expected, strict=True))
+    records = [record for record in caplog.records if record.name == nvfp4_matmul.__name__]
+    assert len(records) == 1 and "throughput" in records[0].message.lower()
+    assert nvfp4_matmul._fused_pack_health.is_retired(x.device)
+
+
+@pytest.mark.parametrize(
+    "failure",
+    _TRITON_COMPILER_FAILURES,
+)
+def test_lazy_compiler_failure_retires_only_fused_packing_and_retries_eager_once(
+    packed_operands, monkeypatch, caplog, failure
+):
+    x = torch.randn(32, 64)
+    caplog.set_level("INFO", logger=nvfp4_matmul.__name__)
+    calls = 0
+
+    def compile_on_launch(rows, input_scale=None, **kwargs):
+        nonlocal calls
+        calls += 1
+        raise failure
+
+    monkeypatch.setattr(nvfp4_matmul, "_load_fused_activation_kernels", lambda: _fake_kernels(compile_on_launch))
+    expected = _pack_activation(x, None)
+    first = packed_operands(x, None)
+    second = packed_operands(x, None)
+
+    assert all(torch.equal(a, e) for a, e in zip(first, expected, strict=True))
+    assert all(torch.equal(a, e) for a, e in zip(second, expected, strict=True))
+    assert calls == 1
+    assert nvfp4_matmul._fused_pack_health.is_retired(x.device)
+    records = [record for record in caplog.records if record.name == nvfp4_matmul.__name__]
+    assert len(records) == 1 and "compiler" in records[0].message.lower() and "throughput" in records[0].message.lower()
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        RuntimeError("unrelated runtime failure"),
+        OSError("unrelated storage failure"),
+        OSError("Triton cache load failed"),
+        FileNotFoundError(2, "No such file or directory", "ld.gold"),
+        FileNotFoundError(2, "No such file or directory", "model.safetensors"),
+    ],
+)
+def test_unrelated_optional_kernel_import_failures_propagate(monkeypatch, error):
+    loader = nvfp4_matmul._load_fused_activation_kernels
+    original_import = importlib.import_module
+
+    def fail_import(name):
+        if name == nvfp4_matmul._FUSED_KERNELS_MODULE:
+            raise error
+        return original_import(name)
+
+    monkeypatch.setattr(nvfp4_matmul.importlib, "import_module", fail_import)
+    loader.cache_clear()
+    try:
+        with pytest.raises(type(error)):
+            loader()
+    finally:
+        loader.cache_clear()
 
 
 def test_a_known_recoverable_triton_launch_error_retires_only_fused_packing(packed_operands, monkeypatch):
@@ -489,7 +621,7 @@ def test_a_subnormal_scale_product_retries_the_same_layer_on_its_next_input(fuse
             "3.8.0.post29",
             "NVIDIA RTX Spark N1X (6144-core Blackwell RTX GPU)",
             (12, 1),
-            False,
+            "it needs Triton 3.8.0 for fused NVFP4 activation packing",
         ),
         (
             "Windows",
@@ -498,7 +630,7 @@ def test_a_subnormal_scale_product_retries_the_same_layer_on_its_next_input(fuse
             "3.8.0.post29",
             "NVIDIA GeForce RTX 5090",
             (12, 0),
-            True,
+            False,
         ),
         (
             "Windows",
@@ -534,7 +666,7 @@ def test_a_subnormal_scale_product_retries_the_same_layer_on_its_next_input(fuse
             "3.8.0",
             "NVIDIA RTX Spark N1X (6144-core Blackwell RTX GPU)",
             (12, 1),
-            False,
+            "it needs triton-windows 3.8.0.post29 for fused NVFP4 activation packing",
         ),
         (
             "Windows",
@@ -543,7 +675,7 @@ def test_a_subnormal_scale_product_retries_the_same_layer_on_its_next_input(fuse
             "missing",
             "NVIDIA RTX Spark N1X (6144-core Blackwell RTX GPU)",
             (12, 1),
-            False,
+            "it needs triton-windows 3.8.0.post29 for fused NVFP4 activation packing",
         ),
         (
             "Windows",
@@ -555,7 +687,15 @@ def test_a_subnormal_scale_product_retries_the_same_layer_on_its_next_input(fuse
             False,
         ),
         ("Linux", "2.14.0+cu130", "3.8.0", None, "NVIDIA GB10", (12, 1), False),
-        ("Linux", "2.14.1+cu130", "3.8.1", None, "NVIDIA GB10", (12, 1), False),
+        (
+            "Linux",
+            "2.14.1+cu130",
+            "3.8.1",
+            None,
+            "NVIDIA GB10",
+            (12, 1),
+            "it needs Triton 3.8.0 for fused NVFP4 activation packing",
+        ),
         ("Linux", "2.14.1+cu130", "3.8.0", None, "NVIDIA GB10X", (12, 1), False),
         ("Linux", "2.14.1+cu130", "3.8.0", None, "NVIDIA GB10", (12, 0), False),
     ],
@@ -589,8 +729,8 @@ def test_the_cached_profile_gate_admits_only_the_measured_combination(
     monkeypatch.setattr(nvfp4_matmul.metadata, "version", distribution_version)
     nvfp4_matmul._fused_device_qualified.cache_clear()
     try:
-        assert nvfp4_matmul._fused_device_qualified(0) is expected
-        assert nvfp4_matmul._fused_device_qualified(0) is expected
+        assert nvfp4_matmul._fused_device_qualified(0) == expected
+        assert nvfp4_matmul._fused_device_qualified(0) == expected
     finally:
         nvfp4_matmul._fused_device_qualified.cache_clear()
 

@@ -255,6 +255,25 @@ def test_weight_storage_presence_round_trips_through_startup_recovery(
     assert recovered.default_settings.fp8_storage is True
 
 
+def test_bulk_weight_storage_policy_round_trips_through_startup_recovery(ledger: InstallStagingLedger) -> None:
+    staging = ledger.create_staging(SOURCE)
+    settings = MainModelDefaultSettings(weight_storage="nvfp4", fp8_storage=True)
+    _persist(
+        staging,
+        InstallStatus.PAUSED,
+        config_in=ModelRecordChanges(default_settings=settings),
+        weight_storage_if_supported=True,
+    )
+
+    marker = _read_marker(staging.tmpdir)
+    assert marker is not None
+    assert marker["weight_storage_if_supported"] is True
+    assert marker["config_in"]["default_settings"]["weight_storage"] == "nvfp4"
+    [entry] = ledger.recoverable_installs()
+    assert entry.weight_storage_if_supported
+    assert entry.config_in["default_settings"]["weight_storage"] == "nvfp4"
+
+
 def test_a_failed_marker_write_keeps_the_previous_marker(
     ledger: InstallStagingLedger, models_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

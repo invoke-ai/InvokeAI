@@ -317,6 +317,8 @@ export interface ModelInstallJob {
   inplace?: boolean;
   config_in?: ModelRecordChanges | null;
   config_out?: ModelConfig | null;
+  weight_storage_if_supported?: boolean;
+  skipped_weight_storage?: string | null;
   download_parts?: ModelInstallDownloadPart[];
   [key: string]: unknown;
 }

@@ -40,11 +40,22 @@ GPU conversion उपलब्ध न होने या staging memory मे�
 | प्रकाशित INT8 या NVFP4 | प्रकाशित representation रखें | समर्थन होने पर एक बार decode करें | प्रकाशित representation रखें; दूसरी quantization नहीं होती। |
 | Mixed या असमर्थित formats | Loader की नीति अपनाएँ | तभी उपलब्ध जब सभी संबंधित quantized weights सुरक्षित रूप से decode हो सकें | Protected layers अपनी source या dense representation में रहती हैं। |
 
-MXFP8 और अन्य असमर्थित checkpoint layouts loader के मौजूदा व्यवहार में रहते हैं। Filename से storage behavior न मानें। उपलब्धता पहचाने गए model और उसके loader से तय होती है।
+MXFP8 checkpoints loader के मौजूदा व्यवहार का पालन करते हैं और BF16 में expand होते हैं; Weight Storage उनकी block
+scales सुरक्षित नहीं रखता। Repository या folder scan से **Install all** करते समय चुना गया **Weight Storage** विकल्प एक
+preference है, जो पहचान के बाद केवल समर्थित loader पर लागू होता है। समर्थन न होने पर Invoke model के सामान्य defaults
+रखता है और install queue बताती है कि चयन छोड़ दिया गया। किसी एक model के लिए स्पष्ट चयन जाँचा जाता है और loader द्वारा
+न दिए जाने पर अस्वीकार होता है। Filename से storage behavior न मानें। उपलब्धता पहचाने गए model और उसके loader से तय
+होती है।
+
+:::caution[MXFP8 और FP8 (legacy)]
+जिस checkpoint के सभी FP8 weights MXFP8 हैं, उसे scaled FP8 में convert नहीं किया जाता। **FP8 (legacy)** decoded BF16 weights को MXFP8 block scales के बिना फिर encode करता है; छोटे scale वाले blocks के values underflow होकर शून्य हो सकते हैं और quality घट सकती है। Wan 2.2 अपवाद है: उसका loader unpacked MXFP8 layers को compute precision में रखता है, इसलिए FP8 Storage उन्हें फिर encode नहीं करता। [File format के अनुसार](#by-file-format) देखें।
+:::
 
 ## पहले से FP8 में मौजूद checkpoints
 
 Migrated loaders में **Default समर्थित प्रकाशित FP8 weights और checkpoint scales को बनाए रखता है**। `fp8_compute` बंद हो तो योग्य layers हर forward पर decoded path लेती हैं। चालू होने पर qualified eligible layers native FP8 matmul कर सकती हैं। **Dense** समर्थित प्रकाशित FP8 weights को load पर स्पष्ट रूप से एक बार expand करता है और इसमें काफी अधिक memory लग सकती है। Checkpoint file नहीं बदलती।
+
+Krea-2 और Z-Image के प्रकाशित scaled FP8 में `fp8_storage` मौजूद न हो, `null` हो या `false` हो, तो **Default** लागू होता है: `fp8_compute` बंद होने पर भी weights और scales packed रहते हैं, और योग्य layers हर forward पर decode होती हैं। **Dense** उन्हें load के समय एक बार expand करता है। `fp8_compute` केवल execution नियंत्रित करता है; यह storage नहीं चुनता। स्पष्ट `weight_storage` चयन को `fp8_storage` पर प्राथमिकता मिलती है; यह selector न हो तो `fp8_storage: true` योग्य dense weights के लिए पुराने unscaled cast का अर्थ रखता है।
 
 चयनकर्ता के बिना loaders पर, जैसे FLUX, Ideogram 4 और Wan, `fp8_compute` यह भी तय करता है कि क्या packed रहेगा। प्रकाशित FP8 checkpoint तब FP8 रहता है जब `fp8_compute` चालू हो और device FP8 matmul जाँच पास करे, या legacy **FP8 storage** toggle चालू और समर्थित हो। दोनों न हों, तो InvokeAI weights को load पर compute dtype में मोड़ देता है, जिसमें लगभग दोगुनी memory लगती है।
 
@@ -85,6 +96,18 @@ Linux aarch64 पर NVIDIA GB10 के साथ Krea-2 Turbo, 1024x1024, 8 ste
 | Saved NVFP4 | `nvfp4_compute` | 12.12 s | 20.50 GiB |
 
 इस hardware पर scaled FP8 copy BF16 से धीमी थी, जबकि INT8 और NVFP4 copies तेज़ थीं। तीनों copies ने BF16 से कम sampled GPU process memory इस्तेमाल की। LTX-2.5 के परिणाम [NVFP4 Compute](/configuration/optimization/nvfp4-compute/#measured-results) में हैं। RTX 4090 पर INT8 timings [INT8 Compute](/configuration/optimization/int8-compute/) में हैं।
+
+Upgrade विकल्पों की तुलना के लिए, हमने हर published scaled FP8 checkpoint को Linux GB10 पर PyTorch 2.14.1+cu130 के साथ एक बार Default और एक बार Dense में load किया। `fp8_compute` बंद था और batch size 1 थी। Krea-2 में 1024x1024 पर 8 steps थे। Z-Image में 1024x1024 पर 9 steps थे। तालिका में एक warm-up के बाद पाँच warm images का प्रति-step median है। Memory उन images के sampled GPU process peaks का median है। ये स्थानीय माप इसी configuration को दिखाते हैं और software versions की तुलना नहीं करते।
+
+| Model | Steps | Weight Storage | प्रति-step median | Median peak GPU process memory |
+| --- | ---: | --- | ---: | ---: |
+| Krea-2 Turbo | 8 | Default (`fp8_storage: false`) | 2.330 s | 25.68 GiB |
+| Krea-2 Turbo | 8 | Dense (पहले वाला expansion व्यवहार लौटाता है) | 1.908 s | 37.25 GiB |
+| Z-Image Turbo | 9 | Default (`fp8_storage: false`) | 1.478 s | 18.17 GiB |
+| Z-Image Turbo | 9 | Dense (पहले वाला expansion व्यवहार लौटाता है) | 1.281 s | 23.93 GiB |
+
+अलग Krea-2 workload में, BF16 weights को memory में Invoke FP8 में convert करने पर 2.455 s प्रति step और 25.66 GiB median peak GPU process memory मिली।
+
 ## Load log पढ़ना
 
 एक load दो तरह की पंक्तियाँ लिखता है। Storage पंक्ति बताती है कि Invoke ने क्या install किया: क्या रखा, convert या decode किया, और क्यों। उदाहरण के लिए `Krea-2: kept 380 of 400 marked int8/int4 layer(s) packed (int8_tensorwise checkpoint; 0 int4, 380 int8); decoded 20 to bfloat16 (protected module paths).` Packed NVFP4 और INT8 layers के लिए storage पंक्ति compute के बारे में कोई दावा नहीं करती।
