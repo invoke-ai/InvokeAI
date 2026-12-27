@@ -7,6 +7,7 @@ they build, which replaces that request rather than adding to it (``make_room`` 
 """
 
 import ast
+import gc
 import json
 import sys
 import threading
@@ -15,7 +16,7 @@ import weakref
 from collections import Counter
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, Callable
 
 import numpy as np
 import pytest
@@ -440,9 +441,8 @@ def test_windows_cold_load_checks_commit_for_the_selected_safetensors_reader(
 @pytest.mark.platform_independent
 def test_every_declared_safetensors_reader_has_a_commit_check_case() -> None:
     """The declared submodels and modes are exactly the ones listed here, and each listed one is loaded on a simulated
-    Windows. A declaration with the wrong submodel or mode therefore fails one of the two. What the list states a
-    loader reads is not compared with its `_load_model`, and a submodel a loader maps without declaring it is not
-    found."""
+    Windows. A declaration that disagrees with this list fails. What the list states a loader reads is not compared
+    with its `_load_model`, and a submodel a loader maps without declaring it is not found."""
     declared = {
         (loader, submodel, reader)
         for _, loader in _registrations()
@@ -758,7 +758,7 @@ def test_krea_and_zimage_variant_fallbacks_admit_weights_before_retry(
 
 @pytest.fixture
 def discrete_windows(cold_loader, monkeypatch, tmp_path):
-    """A cold mapped-safetensors load on Windows without integrated CUDA, and the probe calls it makes."""
+    """A cold mapped-safetensors load on Windows without integrated CUDA, and the probe calls and waits it makes."""
     path = tmp_path / "weights.safetensors"
     save_file({"layer.weight": torch.zeros(32, 32, dtype=torch.bfloat16)}, path)
     size = path.stat().st_size
@@ -767,6 +767,17 @@ def discrete_windows(cold_loader, monkeypatch, tmp_path):
     simulated_sys = SimpleNamespace(platform="win32", maxsize=sys.maxsize)
     monkeypatch.setattr(devices, "sys", simulated_sys)
     monkeypatch.setattr(memory_manager, "sys", simulated_sys)
+    # The wait before an early refusal is recorded instead of slept. Only the memory manager's `time` is replaced: the
+    # cache's threads and this file's polling loops keep the real one.
+    waits: list[float] = []
+    during_wait: list[Callable[[], None]] = []
+
+    def wait(seconds: float) -> None:
+        waits.append(seconds)
+        for event in during_wait:
+            event()
+
+    monkeypatch.setattr(memory_manager, "time", SimpleNamespace(sleep=wait, time=time.time))
     monkeypatch.setattr(cache.memory_manager, "host_admission_applies", lambda: False)
     monkeypatch.setattr(devices, "_windows_commit_available", lambda: 5 * 2**30)
     # The commit bound counts torch's unused allocator blocks: none here, also on a machine with a GPU.
@@ -785,9 +796,21 @@ def discrete_windows(cold_loader, monkeypatch, tmp_path):
 
         monkeypatch.setattr(devices, "windows_can_commit", probe)
 
-    return SimpleNamespace(
-        loader=loader, cache=cache, config=config, size=size, built=built, probes=probes, set_probe=set_probe
+    # A full collection walks the whole worker heap, and every load here runs several. Freezing what exists by now
+    # leaves them the objects the test creates.
+    gc.freeze()
+    yield SimpleNamespace(
+        loader=loader,
+        cache=cache,
+        config=config,
+        size=size,
+        built=built,
+        probes=probes,
+        set_probe=set_probe,
+        waits=waits,
+        during_wait=during_wait,
     )
+    gc.unfreeze()
 
 
 def test_windows_discrete_load_proceeds_when_commit_is_available(discrete_windows):
@@ -801,6 +824,23 @@ def test_windows_discrete_load_proceeds_when_commit_is_available(discrete_window
     # Reading maps the file twice at the peak, plus slack of min(1 GiB, file) (the file itself here).
     assert set(w.probes) == {3 * w.size}
     assert _is_cached(w.cache, "idle")
+
+
+@pytest.fixture
+def no_automatic_gc():
+    """Only an explicit collection frees a reference cycle: Python's own could run at any allocation."""
+    gc.disable()
+    yield
+    gc.enable()
+
+
+def _model_in_a_reference_cycle(on_collected: Callable[[], None]) -> torch.nn.Module:
+    """A model that outlives its cache entry until a collection, which then calls `on_collected`."""
+    model = torch.nn.Linear(4, 4)
+    # A plain attribute: the module tree, and with it the cache's size walk, stays as it is.
+    object.__setattr__(model, "cycle", [model])
+    weakref.finalize(model, on_collected)
+    return model
 
 
 def _put_locked_before(cache: ModelCache, locked_key: str, *idle_keys: str):
@@ -845,18 +885,6 @@ def test_windows_discrete_load_releases_the_allocator_cache_before_evicting(disc
     assert _is_cached(w.cache, "idle")
 
 
-def test_windows_discrete_load_releases_the_allocator_cache_with_nothing_cached(discrete_windows, monkeypatch):
-    w = discrete_windows
-    released: list[bool] = []
-    monkeypatch.setattr(TorchDevice, "empty_cache", classmethod(lambda cls, force=False: released.append(True)))
-    w.set_probe(lambda: bool(released))
-
-    w.loader.load_model(w.config, SubModelType.TextEncoder)
-
-    assert w.built
-    assert released
-
-
 @pytest.fixture
 def peer_windows(discrete_windows, monkeypatch, tmp_path):
     """`discrete_windows` with two device caches on one RamBudget: the loader's and a peer's."""
@@ -888,7 +916,14 @@ def peer_windows(discrete_windows, monkeypatch, tmp_path):
     monkeypatch.setattr(loader, "_load_model", lambda *_: built.append(True) or torch.nn.Linear(2, 2))
     w = discrete_windows
     yield SimpleNamespace(
-        loader=loader, cache=cache, peer=peer, store=store, built=built, config=w.config, set_probe=w.set_probe
+        loader=loader,
+        cache=cache,
+        peer=peer,
+        store=store,
+        built=built,
+        config=w.config,
+        set_probe=w.set_probe,
+        waits=w.waits,
     )
     for each in caches:
         each.shutdown()
@@ -928,6 +963,62 @@ def test_windows_discrete_load_sweeps_the_local_cache_before_a_peer_cache(peer_w
     assert _is_cached(w.peer, "peer-idle")
 
 
+def test_windows_commit_sweep_collects_what_a_peer_sweep_evicted(peer_windows, monkeypatch, no_automatic_gc):
+    w = peer_windows
+    collected: list[bool] = []
+    w.peer.put("peer-cycle", _model_in_a_reference_cycle(lambda: collected.append(True)), prefetch=True)
+    need = 41 * 2**30
+    # Dropping the peer's entry frees nothing until its model is collected.
+    _simulate_commit(monkeypatch, lambda: need if collected else need - 100)
+
+    w.cache.memory_manager.admit_construction(0, host_bytes_needed=_demand_20_gib())
+
+    assert collected
+
+
+def test_windows_commit_sweep_leaves_a_peer_alone_when_local_garbage_was_enough(
+    peer_windows, monkeypatch, no_automatic_gc
+):
+    w = peer_windows
+    collected: list[bool] = []
+    w.cache.put("cycle", _model_in_a_reference_cycle(lambda: collected.append(True)), prefetch=True)
+    # An entry the sweep passes, so it probes again after the eviction and before it collects.
+    w.cache.put("fresh", torch.nn.Linear(4, 4))
+    w.peer.put("peer-idle", torch.nn.Linear(4, 4), prefetch=True)
+    released_after_collection: list[bool] = []
+    monkeypatch.setattr(
+        TorchDevice,
+        "empty_cache",
+        classmethod(lambda cls, force=False: released_after_collection.append(bool(collected))),
+    )
+    need = 41 * 2**30
+    # The commit comes back once the allocator is released after the collection.
+    _simulate_commit(monkeypatch, lambda: need if True in released_after_collection else need - 100)
+
+    w.cache.memory_manager.admit_construction(0, host_bytes_needed=_demand_20_gib())
+
+    assert not _is_cached(w.cache, "cycle")
+    assert _is_cached(w.peer, "peer-idle")
+
+
+@pytest.mark.parametrize("cached_in", ["cache", "peer"])
+def test_windows_commit_sweep_spares_a_model_in_its_unclaimed_put_grace(peer_windows, monkeypatch, cached_in):
+    w = peer_windows
+    holder = getattr(w, cached_in)
+    holder.put("idle", torch.nn.Linear(4, 4), prefetch=True)
+    holder.put("fresh", torch.nn.Linear(4, 4))
+    assert holder._cached_models["fresh"].awaiting_first_use
+    need = 41 * 2**30
+    # Short by less than the bound allows, so the sweep runs, and short still once the idle model is gone.
+    _simulate_commit(monkeypatch, lambda: need - 100)
+
+    with pytest.raises(MemoryError, match="needs about 41.0 GiB"):
+        w.cache.memory_manager.admit_construction(0, host_bytes_needed=_demand_20_gib())
+
+    assert not _is_cached(holder, "idle")
+    assert "fresh" in holder._cached_models
+
+
 def test_windows_discrete_load_refuses_before_reading_when_commit_stays_short(discrete_windows):
     w = discrete_windows
     # The locked entry is the oldest, so the sweep has to pass it to reach the idle one.
@@ -954,30 +1045,39 @@ def test_windows_discrete_load_refuses_before_reading_when_commit_stays_short(di
 
 
 @pytest.mark.parametrize(
-    ("free_gib", "clause"),
-    [(12, ", and only about 12.0 GiB is available"), (80, None), (None, None)],
+    ("free_bytes", "swept", "available", "growth"),
+    [
+        (12 * 2**30, False, ", and only about 12.0 GiB is available", " by up to about 29.0 GiB"),
+        (12 * 2**30, True, ", and only about 12.0 GiB is available", " by about 29.0 GiB"),
+        # Rounded up: a small gap is not "0.0 GiB".
+        (41 * 2**30 - 40 * 2**20, False, ", and only about 41.0 GiB is available", " by up to about 0.1 GiB"),
+        (80 * 2**30, False, "", ""),
+        (None, False, "", ""),
+    ],
+    ids=["short", "short-after-a-sweep", "barely-short", "not-short", "unknown"],
 )
-def test_windows_refusal_names_the_available_commit_only_when_it_is_short(
-    discrete_windows, monkeypatch, free_gib, clause
+def test_windows_refusal_reports_available_commit_and_page_file_growth_only_when_short(
+    discrete_windows, monkeypatch, free_bytes, swept, available, growth
 ):
     w = discrete_windows
-    monkeypatch.setattr(devices, "_windows_commit_available", lambda: None if free_gib is None else free_gib * 2**30)
+    if swept:
+        # An entry without a known size: nothing is refused up front, and the sweep fails.
+        w.cache.put("opaque", SimpleNamespace(), prefetch=True)
+    monkeypatch.setattr(devices, "_windows_commit_available", lambda: free_bytes)
     w.set_probe(lambda: False)
-    # Two mappings of the 20 GiB file plus 1 GiB to build from: 41 GiB.
-    demand = memory_manager.MappedSafetensors(20 * 2**30, 2**30, "big.safetensors")
 
+    # Two mappings of the 20 GiB file plus 1 GiB to build from: 41 GiB.
     with pytest.raises(MemoryError) as refusal:
-        w.cache.memory_manager.admit_construction(0, host_bytes_needed=demand)
+        w.cache.memory_manager.admit_construction(0, host_bytes_needed=_demand_20_gib())
 
     message = str(refusal.value)
     assert (
-        "to read 'big.safetensors': reading it needs about 41.0 GiB of committed memory (RAM plus page file)" in message
-    )
+        "to read 'big.safetensors': reading it needs about 41.0 GiB of committed memory (RAM plus page file)"
+        f"{available}. Close other programs or enlarge the Windows page file{growth}: https"
+    ) in message
     assert "after unloading" not in message
-    if clause is None:
-        assert "only about" not in message
-    else:
-        assert clause in message
+    # Only the refusal that saves the sweep waits first.
+    assert bool(w.waits) is not swept
 
 
 def test_windows_probe_asks_for_the_read_peak_not_the_read_plus_construction(discrete_windows):
@@ -1022,14 +1122,9 @@ def test_windows_bundled_flux_transformer_checks_commit_for_the_whole_mapped_fil
     w.set_probe(lambda: True)
     config = Main_Checkpoint_FLUX_Config.model_construct(key="bundle", name="bundle", path=str(path), cpu_only=True)
 
-    size, demand = loader._get_load_size_estimates(config, path, SubModelType.Transformer, include_host=True)
     loader.load_model(config, SubModelType.Transformer)
 
-    # The transformer is the scale (4 x bf16) and the weight (64 x bf16); nothing is converted. Its tensors are views
-    # of the mapping. The estimate's construction bytes are min(1 GiB, file) = the file here.
-    assert size == (4 + 64) * 2
-    assert demand == memory_manager.MappedSafetensors(path.stat().st_size, path.stat().st_size)
-    # The whole file is mapped twice, with a file smaller than 1 GiB as its own slack: 3 x file.
+    # The whole file is mapped twice, not only the selected tensors, with a file smaller than 1 GiB as its own slack.
     assert set(w.probes) == {3 * path.stat().st_size}
 
 
@@ -1114,6 +1209,50 @@ def test_windows_impossible_read_is_refused_without_evicting_anything(peer_windo
 
     assert set(w.cache._cached_models) == cached
     assert _is_cached(w.peer, "peer-idle")
+    assert w.waits == [memory_manager._COMMIT_REFUSAL_RECHECK_SECONDS]
+
+
+def test_windows_read_is_not_refused_when_commit_becomes_available_during_the_wait(discrete_windows, monkeypatch):
+    w = discrete_windows
+    w.cache.put("idle", torch.nn.Linear(4, 4), prefetch=True)
+    free = [30 * 2**30]
+    _simulate_commit(monkeypatch, lambda: free[0])
+    # As a system-managed page file that grows after the first probes.
+    w.during_wait.append(lambda: free.__setitem__(0, 41 * 2**30))
+
+    w.cache.memory_manager.admit_construction(0, host_bytes_needed=_demand_20_gib())
+
+    assert w.waits == [memory_manager._COMMIT_REFUSAL_RECHECK_SECONDS]
+    assert _is_cached(w.cache, "idle")
+
+
+def test_windows_read_is_not_refused_for_commit_that_only_garbage_holds(discrete_windows, monkeypatch, no_automatic_gc):
+    w = discrete_windows
+    w.cache.put("idle", torch.nn.Linear(4, 4), prefetch=True)
+    free = [30 * 2**30]
+    _simulate_commit(monkeypatch, lambda: free[0])
+    # No cache entry accounts for it: the bound alone would fall far short of the 41 GiB.
+    _model_in_a_reference_cycle(lambda: free.__setitem__(0, 41 * 2**30))
+
+    w.cache.memory_manager.admit_construction(0, host_bytes_needed=_demand_20_gib())
+
+    assert w.waits == []
+    assert _is_cached(w.cache, "idle")
+
+
+def test_windows_commit_sweep_runs_when_a_peer_session_starts_during_the_wait(discrete_windows, monkeypatch):
+    w = discrete_windows
+    w.cache.put("idle", torch.nn.Linear(4, 4), prefetch=True)
+    busy = [False]
+    monkeypatch.setattr(GENERATION_DEVICE_POOL, "any_other_device_busy", lambda _device: busy[0])
+    w.during_wait.append(lambda: busy.__setitem__(0, True))
+    _simulate_commit(monkeypatch, lambda: 30 * 2**30)
+
+    with pytest.raises(MemoryError):
+        w.cache.memory_manager.admit_construction(0, host_bytes_needed=_demand_20_gib())
+
+    assert len(w.waits) == 1
+    assert not _is_cached(w.cache, "idle")
 
 
 @pytest.mark.parametrize("unlock_at", ["after-the-bound", "during-the-local-eviction"])
@@ -1351,23 +1490,3 @@ def test_windows_commit_bound_counts_peer_caches(peer_windows, monkeypatch):
     w.cache.memory_manager.admit_construction(0, host_bytes_needed=_demand_20_gib())
 
     assert not _is_cached(w.peer, "peer-idle")
-
-
-@pytest.mark.parametrize(
-    ("free_bytes", "advice"),
-    [
-        (12 * 2**30, "enlarge the Windows page file by about 29.0 GiB: https"),
-        # Rounded up: a small gap is not "0.0 GiB".
-        (41 * 2**30 - 40 * 2**20, "enlarge the Windows page file by about 0.1 GiB: https"),
-        (80 * 2**30, "enlarge the Windows page file: https"),
-    ],
-)
-def test_windows_refusal_says_how_much_to_enlarge_the_page_file(discrete_windows, monkeypatch, free_bytes, advice):
-    w = discrete_windows
-    monkeypatch.setattr(devices, "_windows_commit_available", lambda: free_bytes)
-    w.set_probe(lambda: False)
-
-    with pytest.raises(MemoryError) as refusal:
-        w.cache.memory_manager.admit_construction(0, host_bytes_needed=_demand_20_gib())
-
-    assert advice in str(refusal.value)

@@ -474,7 +474,7 @@ generation इस error के साथ रुकती है (मूल अ�
 Windows cannot provide enough virtual memory to read '<file>': reading it needs about N GiB of committed memory (RAM plus page file), and only about M GiB is available. Close other programs or enlarge the Windows page file by about D GiB: https://invoke.ai/configuration/optimization/low-vram-mode/#windows-page-file
 ```
 
-"and only about M GiB is available" और "by about D GiB" वाले हिस्से तभी आते हैं जब Windows पढ़ने की ज़रूरत से कम memory बताता है। D दोनों का अंतर है: पेज फ़ाइल को कम से कम उतना बढ़ाना इस read के लिए काफ़ी है। अगर सब कुछ unload करने से भी जगह नहीं बन सकती, तो Invoke तुरंत रुक सकता है और cached models को बनाए रख सकता है; तब D उन models के cached रहते हुए मापा जाता है, इसलिए वह न्यूनतम से ज़्यादा हो सकता है। जब तक इस cache का कोई दूसरा model उपयोग में हो, कोई दूसरा device काम कर रहा हो, या किसी cached entry का आकार अज्ञात हो (जैसे कोई LoRA), तब तक वह पहले ही नहीं रुकता। UI संदेश को `Loading model '<name>' failed:` उपसर्ग के साथ दिखाती है। Integrated GPUs
+"and only about M GiB is available" और "by about D GiB" वाले हिस्से तभी आते हैं जब Windows पढ़ने की ज़रूरत से कम memory बताता है। D दोनों का अंतर है: पेज फ़ाइल को कम से कम उतना बढ़ाना इस read के लिए काफ़ी है। अगर सब कुछ unload करने से भी जगह नहीं बन सकती, तो Invoke कुछ भी unload किए बिना रुक जाता है और cached models को बनाए रखता है। तब संदेश "by up to about D GiB" कहता है: D उन models के cached रहते हुए मापा जाता है, इसलिए वह न्यूनतम से ज़्यादा हो सकता है। जब तक कोई दूसरा cached model उपयोग में हो, कोई दूसरा device काम कर रहा हो, या किसी cached entry का आकार अज्ञात हो (जैसे कोई LoRA), तब तक Invoke पहले ही नहीं रुकता। UI संदेश को `Loading model '<name>' failed:` उपसर्ग के साथ दिखाती है। Integrated GPUs
 (जैसे RTX Spark) पर इसके बजाय एक पुरानी host-memory जाँच ऐसे loads को अस्वीकार करती है, "Insufficient host memory for a mapped safetensors load …" के साथ।
 
 यह जाँच उन बड़े single-file models को कवर करती है जिन्हें Invoke खुद पढ़ता है, जैसे FLUX, Qwen-Image, Krea-2, MiniMax-H3 और LTX-2, और उनके text encoders। यह SD 1.5 और SDXL के single-file checkpoints को कवर नहीं करती, जिन्हें
@@ -496,7 +496,7 @@ Windows error code `3221225477` के साथ, या बिना किस�
   "Automatically manage paging file size for all drives" का निशान हटाएँ, drive चुनें और Custom size चुनें। Invoke शुरू करने से पहले देखें कि पहले से कितनी memory committed है:
   Task Manager > Performance > Memory > "Committed"। Initial size को कम से कम Invoke के peak और उस मान के जोड़ में से आपकी RAM घटाकर रखें, और maximum को कम से कम initial size जितना
   (बड़ा maximum उसे और बढ़ने देता है)। उदाहरण: 16 GB कार्ड पर MiniMax-H3-Image का peak लगभग 62 GiB है। 64 GB RAM और पहले से committed 15 GB के साथ यह लगभग 13 GB बनता है, इसलिए उदारता से ऊपर गोल करें,
-  जैसे 32 GB initial। Initial size सेट होने पर Windows को read के बीच में पेज फ़ाइल बढ़ानी नहीं पड़ती। Set, फिर OK पर क्लिक करें, और Windows को restart करें।
+  जैसे 32 GB initial। अगर संदेश में D दिया गया था, तो initial size को कम से कम अभी allocated size में D जोड़कर भी रख सकते हैं। वही dialog यह size सबसे नीचे "Currently allocated" के रूप में दिखाता है (वह MB में गिनता है; 1 GiB = 1024 MB)। इसे Windows restart करने से पहले पढ़ लें: restart के बाद system-managed पेज फ़ाइल छोटी हो सकती है। Initial size सेट होने पर Windows को read के बीच में पेज फ़ाइल बढ़ानी नहीं पड़ती। Set, फिर OK पर क्लिक करें, और Windows को restart करें।
 
 :::note[ARM64 पर Windows (RTX Spark)]
 Spark के GPU का memory बजट खत्म होने से पहले ही Windows अपनी commit limit तक पहुँच सकता है।

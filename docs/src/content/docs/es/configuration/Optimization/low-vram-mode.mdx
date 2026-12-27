@@ -479,7 +479,7 @@ Windows cannot provide enough virtual memory to read '<file>': reading it needs 
 
 Las partes «and only about M GiB is available» y «by about D GiB» solo aparecen cuando Windows informa de menos de lo que necesita la lectura. D es la diferencia:
 ampliar el archivo de paginación al menos en esa cantidad basta para esta lectura. Si ni siquiera descargar todo podría hacer sitio,
-Invoke puede detenerse enseguida y conservar los modelos en caché; D se mide entonces con esos modelos aún en caché, así que puede ser mayor que el mínimo. No se detiene antes de tiempo mientras otro modelo de esta caché esté en uso, otro dispositivo esté trabajando o se desconozca el tamaño de una entrada en caché (un LoRA, por ejemplo). La interfaz muestra el mensaje con el prefijo
+Invoke se detiene sin descargar nada y conserva los modelos en caché. El mensaje dice entonces «by up to about D GiB»: D se mide con esos modelos aún en caché, así que puede ser mayor que el mínimo. Invoke no se detiene antes de tiempo mientras otro modelo en caché esté en uso, otro dispositivo esté trabajando o se desconozca el tamaño de una entrada en caché (un LoRA, por ejemplo). La interfaz muestra el mensaje con el prefijo
 `Loading model '<name>' failed:`. En las GPU integradas (por ejemplo RTX Spark), en su lugar una comprobación anterior de memoria del host rechaza esas cargas, con
 «Insufficient host memory for a mapped safetensors load …».
 
@@ -504,6 +504,7 @@ aproximadamente el doble del mayor archivo de modelo individual que lee, más lo
   Desmarca «Administrar automáticamente el tamaño del archivo de paginación para todas las unidades», elige la unidad y selecciona «Tamaño personalizado». Antes de iniciar Invoke, mira cuánta memoria ya está confirmada:
   Administrador de tareas > Rendimiento > Memoria > «Confirmada». Pon el tamaño inicial en al menos el pico de Invoke más ese valor, menos tu RAM, y el máximo en al menos el tamaño inicial (un máximo mayor permite que siga creciendo).
   Por ejemplo, MiniMax-H3-Image en una tarjeta de 16 GB alcanza un pico de unos 62 GiB. Con 64 GB de RAM y 15 GB ya confirmados, son unos 13 GB, así que redondea con holgura, por ejemplo 32 GB de tamaño inicial.
+  Si el mensaje te dio D, también puedes poner el tamaño inicial en al menos el tamaño asignado actualmente más D. El mismo cuadro de diálogo muestra ese tamaño en la parte inferior, como «Asignado actualmente» (cuenta en MB; 1 GiB son 1024 MB). Léelo antes de reiniciar Windows: después, un archivo de paginación administrado por el sistema puede ser más pequeño.
   Con el tamaño inicial establecido, Windows no tiene que ampliar el archivo de paginación en mitad de una lectura. Pulsa «Establecer», luego «Aceptar», y reinicia Windows.
 
 :::note[Windows en ARM64 (RTX Spark)]

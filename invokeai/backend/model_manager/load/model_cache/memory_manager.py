@@ -176,6 +176,12 @@ _TENSORLESS_ENTRY_BOUND = GB
 # state dict, allocator bookkeeping): a bound that is too low refuses a load that would have worked.
 _COMMIT_BOUND_SLACK = GB
 
+# Wait before a load is refused without a sweep: a system-managed page file may still be growing after the failed
+# probes. Only a load that the first evaluation would refuse waits, but its caller holds MODEL_LOAD_LOCK, so other loads
+# and moves to VRAM wait with it. The length is a choice, not a measurement: how long Windows needs to grow a page file
+# is not known.
+_COMMIT_REFUSAL_RECHECK_SECONDS = 1.0
+
 
 @dataclass(frozen=True)
 class CacheClearResult:
@@ -1001,27 +1007,37 @@ class MemoryManager:
     def _refuse_impossible_windows_read(self, demand: MappedSafetensors) -> None:
         """Refuse, before anything is evicted, a mapped read that giving back every cached model could not cover.
 
-        Without a bound on what a sweep could free, it passes and `_ensure_windows_commit` sweeps and probes.
+        Without a bound on what a sweep could free, it passes and `_ensure_windows_commit` sweeps and probes. A refusal
+        takes two evaluations that agree, a short wait apart.
         """
-        cache = self._cache
         need = demand.windows_read_peak_bytes
-        if devices.windows_can_commit(need) is not False:
+        if not self._windows_read_is_out_of_reach(need):
             return
+        time.sleep(_COMMIT_REFUSAL_RECHECK_SECONDS)
+        # The whole conclusion again, not only the probe: the bound stays as fresh at the raise as without the wait.
+        if self._windows_read_is_out_of_reach(need):
+            raise self._windows_commit_refusal(demand, before_eviction=True)
+
+    def _windows_read_is_out_of_reach(self, need: int) -> bool:
+        """Whether, as things stand, no sweep of this cache and its peers could make `need` bytes committable."""
+        cache = self._cache
+        if devices.windows_can_commit(need) is not False:
+            return False
         # Garbage and unused allocator blocks hold commit that no cache entry accounts for.
         self.reclaim_unused_memory()
         if cache.shared_cpu_weights is not None:
             # A finalizer run by that collection only queued its shared weights' release; this read applies the queue.
             cache.shared_cpu_weights.total_bytes_in_use()
         if devices.windows_can_commit(need) is not False:
-            return
+            return False
         releasable = self._windows_releasable_commit_bound()
         # A sweep frees at most `releasable`, so if the rest of the demand cannot be committed now, no sweep makes the
         # whole of it fit. Probing that rest, rather than comparing with the system's free commit, counts page-file
         # growth and job limits as the final probe does.
-        if releasable is not None and releasable < need and devices.windows_can_commit(need - releasable) is False:
-            # Read once more: a peer session that started since the bound was taken may hold what the sweep would get.
-            if not TorchDevice._another_generation_device_busy():
-                raise self._windows_commit_refusal(demand)
+        if releasable is None or releasable >= need or devices.windows_can_commit(need - releasable) is not False:
+            return False
+        # Read once more: a peer session that started since the bound was taken may hold what the sweep would get.
+        return not TorchDevice._another_generation_device_busy()
 
     def _windows_releasable_commit_bound(self) -> int | None:
         """An upper bound on the commit a sweep of `_ensure_windows_commit` could free, or None without one.
@@ -1080,15 +1096,17 @@ class MemoryManager:
         )
 
     @staticmethod
-    def _windows_commit_refusal(demand: MappedSafetensors) -> MemoryError:
+    def _windows_commit_refusal(demand: MappedSafetensors, *, before_eviction: bool = False) -> MemoryError:
         need = demand.windows_read_peak_bytes
         free = devices._windows_commit_available()
         available = growth = ""
         # The probe also sees job and per-process limits, so the system-wide reading can exceed the need.
         if free is not None and free < need:
             available = f", and only about {free / GB:.1f} GiB is available"
-            # Rounded up, so that enlarging by the figure is never short of the gap.
-            growth = f" by about {math.ceil((need - free) / GB * 10) / 10:.1f} GiB"
+            # Rounded up, so that enlarging by the figure is never short of the gap. With the idle models still loaded
+            # the gap is measured too large by whatever they would give back.
+            about = "up to about" if before_eviction else "about"
+            growth = f" by {about} {math.ceil((need - free) / GB * 10) / 10:.1f} GiB"
         return MemoryError(
             f"Windows cannot provide enough virtual memory to read '{demand.file_name or 'the model file'}': "
             f"reading it needs about {need / GB:.1f} GiB of committed memory (RAM plus page file){available}. "

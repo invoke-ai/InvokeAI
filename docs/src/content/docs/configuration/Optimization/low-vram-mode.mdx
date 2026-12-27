@@ -489,9 +489,10 @@ Windows cannot provide enough virtual memory to read '<file>': reading it needs 
 
 The "and only about M GiB is available" and "by about D GiB" parts appear only when Windows reports less than the read
 needs. D is the difference: enlarging the page file by at least that much covers this read. When even unloading
-everything could not make room, Invoke can stop right away and keep the cached models; D is then measured with those
-models still cached, so it can be more than the minimum. It does not stop early while another model of this cache is in
-use, another device is working, or the size of a cached entry is unknown (a LoRA, for example). The UI shows
+everything could not make room, Invoke stops without unloading anything and keeps the cached models. The message then
+says "by up to about D GiB": D is measured with those models still cached, so it can be more than the minimum. Invoke
+does not stop early while another cached model is in use, another device is working, or the size of a cached entry is
+unknown (a LoRA, for example). The UI shows
 the message prefixed with `Loading model '<name>' failed:`. On integrated GPUs (for example RTX Spark) an older
 host-memory check refuses such loads instead, with "Insufficient host memory for a mapped safetensors load …".
 
@@ -524,8 +525,10 @@ about twice the largest single model file it reads, plus the models it holds in 
   > "Committed". Set the initial size to at least Invoke's peak plus that value, minus your RAM, and the maximum to at
   least the initial size (a larger maximum lets it grow further). For example, MiniMax-H3-Image on a 16 GB card peaks at
   about 62 GiB. With 64 GB RAM and 15 GB already committed, that is about 13 GB, so round up generously, for example
-  32 GB initial. With the initial size set, Windows does not have to grow the page file in the middle of a read. Click
-  Set, then OK, and restart Windows.
+  32 GB initial. If the message gave you D, you can also set the initial size to at least the size currently allocated
+  plus D. The same dialog shows that size at the bottom, as "Currently allocated" (it counts in MB; 1 GiB is 1024 MB).
+  Read it before you restart Windows: a system-managed page file can be smaller afterwards. With the initial size set,
+  Windows does not have to grow the page file in the middle of a read. Click Set, then OK, and restart Windows.
 
 :::note[Windows on ARM64 (RTX Spark)]
 Windows can run out of system commit before CUDA exhausts the Spark GPU memory budget. A [reply on NVIDIA's Developer Forum](https://forums.developer.nvidia.com/t/rtx-spark-on-windows-cuda-allocations-consume-system-commit-even-with-96-gib-dedicated-gpu-memory/386453/6)
