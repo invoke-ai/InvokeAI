@@ -106,6 +106,11 @@ no necesita ninguno de los dos.
 En las instalaciones de archivo único y GGUF, la variante Edit se reconoce por un tensor marcador del archivo o,
 para los conversores que no escriben el marcador, por la palabra "edit" en el nombre del archivo. Conserva los nombres
 de archivo publicados al instalar un checkpoint Edit convertido.
+
+El mismo marcador distingue Edit 2511 de las versiones anteriores 2508 y 2509, que condicionan la imagen de
+referencia de otra forma. Un archivo 2511 sin él (varias exportaciones fp8 y Lightning) se reconoce por `2511` en su
+nombre de archivo o de modelo. Un modelo Edit sin ninguno de los dos se ejecuta como 2508/2509 y lo indica en una
+línea del log; cambia el nombre de un modelo 2511 para que incluya `2511`.
 :::
 
 ## Ajustes de generación
@@ -123,9 +128,10 @@ control **Scheduler** está oculto.
 Qwen Image dedica más pasos a niveles de ruido altos cuanto más grande es la imagen, hasta un área de unos 1448×1448
 (2.1 megapíxeles). Las imágenes más grandes conservan ese calendario. Sin ese límite, una pasada de imagen a imagen con intensidad
 0.5 empezaría con un 77% de ruido en una imagen de 2048×2048 y con un 95%, casi ruido puro, en una de 4096×4096, así que
-reemplazaría la imagen en lugar de refinarla. Para muestrear con otro calendario, establece **Shift** en el
-nodo **Denoise - Qwen Image** del editor de workflows (Generate y Canvas no lo envían). En este nodo,
-Shift es el desplazamiento exponencial e^mu, no mu como en Krea-2: unos 3.72 reproducen el calendario sin límite a
+reemplazaría la imagen en lugar de refinarla. Para muestrear con otro calendario, activa la anulación **Shift** en la
+sección Render del panel Generate, que Generate y Canvas envían, o establece **Shift** en el nodo
+**Denoise - Qwen Image** del editor de workflows. La pasada de detalle de Upscale no lo envía. Shift es el
+desplazamiento exponencial e^mu, no mu como en Krea-2: unos 3.72 reproducen el calendario sin límite a
 2048×2048, y las imágenes más grandes necesitan valores mayores, unos 44 a 4096×4096.
 :::
 
@@ -185,7 +191,7 @@ En la estructura simple con puntos (`transformer_blocks.` o `transformer.transfo
 en la estructura de Kohya (`lora_unet_transformer_blocks_`), los archivos LoHA y los archivos LoKR con matrices factorizadas
 (`lokr_w1_a`, `lokr_w2_a`) también se reconocen con esa condición, mientras que los LoRA y los archivos LoKR con matrices completas
 (`lokr_w1`, `lokr_w2`) se reconocen como antes. Un LoHA o LoKR que además incluye magnitudes DoRA
-(`dora_scale`) se aplica sin ellas, como un LoHA o LoKR simple, así que puede verse distinto de las muestras del entrenador.
+(`dora_scale`) las aplica, en los mismos formatos de pesos que DoRA.
 La intensidad de un adaptador PEFT sin procesar se establece en
 su `adapter_config.json`, que no se lee, así que un adaptador entrenado con un `lora_alpha` distinto de `r`, o
 con rsLoRA, se aplica con una intensidad distinta.

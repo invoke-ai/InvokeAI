@@ -128,9 +128,10 @@ There is no scheduler choice — Qwen Image always uses its own flow-matching sc
 Qwen Image puts more of its steps at high noise the larger the image, up to the area of about 1448×1448
 (2.1 megapixels). Larger images keep that schedule. Without the limit, an image-to-image pass at strength
 0.5 would start at 77% noise on a 2048×2048 image and at 95%, almost pure noise, on a 4096×4096 one, so it
-would replace the image instead of refining it. To sample with a different schedule, set **Shift** on the
-**Denoise - Qwen Image** node in the workflow editor (Generate and Canvas don't send it). On this node
-Shift is the exponential shift e^mu, not mu as on Krea-2: about 3.72 reproduces the unlimited schedule at
+would replace the image instead of refining it. To sample with a different schedule, turn on the **Shift**
+override in the Generate panel's Render section, which Generate and the Canvas send, or set **Shift** on the
+**Denoise - Qwen Image** node in the workflow editor. Upscale's detail pass does not send it. Shift is the
+exponential shift e^mu, not mu as on Krea-2: about 3.72 reproduces the unlimited schedule at
 2048×2048, and larger images need larger values, about 44 at 4096×4096.
 :::
 
