@@ -111,6 +111,7 @@ def test_krea2_standalone_dtype_is_partitioned_at_the_loading_and_shared_cache_b
     monkeypatch.setattr(torch.version, "hip", None)
     monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
     monkeypatch.setattr(torch.cuda, "get_device_capability", capability)
+    monkeypatch.setattr(torch.cuda, "get_device_name", lambda _device=None: "NVIDIA GeForce RTX 2080")
     monkeypatch.setattr(
         "invokeai.backend.model_manager.load.load_default._device_supports_fp8_storage", lambda *_args: False
     )
