@@ -173,7 +173,7 @@ export const toastSlotRecipe = defineSlotRecipe({
       borderWidth: '1px',
       pe: '3',
       ps: '3',
-      py: '3',
+      py: '1.5',
       '&[data-overlap][data-sibling]': { overflow: 'hidden' },
       '&[data-overlap][data-sibling] > *': {
         opacity: 0,
@@ -190,12 +190,12 @@ export const toastSlotRecipe = defineSlotRecipe({
         transition: 'none',
         _closed: { transition: 'none' },
       },
-      // Every type shares one neutral card; the kind tile alone carries the status.
+      // Every type shares one neutral card; the kind icon alone carries the status.
       '&[data-type=error]': NEUTRAL_TOAST,
       '&[data-type=success]': NEUTRAL_TOAST,
       '&[data-type=warning]': NEUTRAL_TOAST,
     },
-    title: { ...chakraSlotRecipes.toast.base?.title, fontWeight: 'semibold', marginEnd: '0', textStyle: 'md' },
+    title: { ...chakraSlotRecipes.toast.base?.title, fontWeight: 'medium', marginEnd: '0', textStyle: 'md' },
     description: { ...chakraSlotRecipes.toast.base?.description, color: 'fg.muted', opacity: 1, textStyle: 'md' },
     // In the card's flow, so text never runs under it. Chakra merges its own recipe in, so an omitted `position` stays.
     closeTrigger: { position: 'static' },

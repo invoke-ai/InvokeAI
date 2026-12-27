@@ -13,7 +13,7 @@ import { List } from '@platform/ui/list/List';
 import { ListItem } from '@platform/ui/list/ListItem';
 import { listRowsFromItems } from '@platform/ui/list/listRows';
 import { MenuActionItem, MenuContent } from '@platform/ui/Menu';
-import { NoticeActions, NoticeKindTile } from '@platform/ui/toaster';
+import { NoticeActions, NoticeKindIcon } from '@platform/ui/toaster';
 import { useWorkbenchFocus } from '@workbench/focusRegions';
 import { formatRelativeTime } from '@workbench/launchpad/formatRelativeTime';
 import { createEditorNotificationActionContext } from '@workbench/shell/notifications/editorNotificationActions';
@@ -340,7 +340,7 @@ const NotificationRow = memo(
         <ListItem
           actions={
             // Level with the title rather than centred on a message that wraps over several lines.
-            <Box alignSelf="flex-start" display="flex" pt="1">
+            <Box alignSelf="flex-start" display="flex" pt="0.5">
               <IconButton
                 {...INSET_BUTTON_PROPS}
                 aria-label={t('common.dismissNotification')}
@@ -373,19 +373,18 @@ const NotificationRow = memo(
           }
           detail={
             actions.length > 0 ? (
-              // Inset past the kind tile, under the text the actions belong to.
-              <NoticeActions actions={actions} ps="10" />
+              // Inset past the kind icon, under the text the actions belong to.
+              <NoticeActions actions={actions} ps="6" />
             ) : undefined
           }
           isMenuOpen={isMenuOpen}
           itemKey={itemKey}
           leading={
             <>
-              {/* The row pads 8px at the side but 6px above and below; the margin evens the tile's inset. */}
-              <chakra.span alignSelf="flex-start" my="0.5">
-                <NoticeKindTile isUnread={!notification.isRead} kind={notification.kind} />
+              <chakra.span alignSelf="flex-start">
+                <NoticeKindIcon isUnread={!notification.isRead} kind={notification.kind} />
               </chakra.span>
-              {/* Kind and unread state lead the row's name; the tile's icon shape and dot are their visual cues. */}
+              {/* Kind and unread state lead the row's name; the icon's shape and dot are their visual cues. */}
               <VisuallyHidden>
                 {notification.isRead ? null : `${t('notifications.unread')}, `}
                 {`${t(`notifications.kind.${notification.kind}`)}: `}
