@@ -40,10 +40,11 @@ resolution and adapters you normally use, and keep BF16 if the differences matte
 ## Native eligibility
 
 InvokeAI tries native multiplication only for BF16 inference on the default CUDA stream with one visible GPU.
-Eligible devices have Blackwell compute capability SM 12.x (currently SM 12.0 and 12.1) and match the exact
-platform stack below.
+Eligible devices have Blackwell compute capability SM 12.x (currently SM 12.0 and 12.1). The OS, CPU architecture,
+PyTorch and CUDA builds must match the table. InvokeAI checks drivers at or above the listed minimum at runtime.
+It uses decoded weights if the driver version is older, missing or malformed.
 
-| OS | CPU architecture | PyTorch | CUDA | NVIDIA driver |
+| OS | CPU architecture | PyTorch | CUDA | Minimum NVIDIA driver |
 | --- | --- | --- | --- | --- |
 | Linux | aarch64 | `2.14.1+cu130` | 13.0 | 580.178.04 |
 | Linux | x86_64 | `2.14.1+cu130` | 13.0 | 620.70.06 |
@@ -52,8 +53,9 @@ platform stack below.
 
 Direct Invoke hardware runs cover both Linux and Windows ARM64 Spark systems. Linux x86_64 SM 12.0 coverage
 comes from a community RTX 5080 run using a temporary qualification profile; Windows x86_64 RTX 5090 results
-are exploratory from an earlier patched build. Other GPUs matching the listed architecture and platform rules
-are inferred from the architecture and validated software stack. SM 10.x and 11.x, other software tuples,
+are exploratory from an earlier patched build. Other GPUs matching the listed architecture, platform and minimum
+driver rules are inferred from the architecture and validated software stack. Newer drivers have not all been
+tested directly. SM 10.x and 11.x, other software tuples,
 unsupported layouts and layers that exceed the validation memory budget use decoded weights. Systems with more than one visible GPU use decoded weights. A checkpoint's `full_precision_matrix_mult` hint always keeps that layer on the decoded
 path, even with `fp8_compute_full_precision_hints: false`.
 

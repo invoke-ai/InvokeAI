@@ -26,6 +26,31 @@ def nvfp4_driver_for_build() -> str | None:
     )
 
 
+def nvfp4_driver_comparison(driver: str | None) -> int | None:
+    """Compare a platform's NVML driver version with its validated NVFP4 minimum.
+
+    Return -1 below, 0 equal, 1 above, or None for an unsupported build or malformed version.
+    Linux NVML versions may omit the zero patch component; Windows versions have two components.
+    """
+    minimum = nvfp4_driver_for_build()
+    if minimum is None or not isinstance(driver, str):
+        return None
+    parts = driver.split(".")
+    minimum_parts = minimum.split(".")
+    component_counts = {len(minimum_parts)}
+    if platform.system() == "Linux":
+        component_counts.add(len(minimum_parts) - 1)
+    if len(parts) not in component_counts or not all(part.isascii() and part.isdigit() for part in parts):
+        return None
+    if len(parts) < len(minimum_parts):
+        parts.append("0")
+    try:
+        actual, baseline = tuple(map(int, parts)), tuple(map(int, minimum_parts))
+    except ValueError:
+        return None
+    return (actual > baseline) - (actual < baseline)
+
+
 def is_windows_n1x_build() -> bool:
     # TorchVersion equality parses and normalizes both operands. Only exact build strings qualify.
     return (

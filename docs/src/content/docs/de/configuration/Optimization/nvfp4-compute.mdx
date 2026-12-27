@@ -42,14 +42,16 @@ für Geräteanforderungen und Laufzeitbestätigung. Vergleiche Laufzeit und Ausg
 
 InvokeAI versucht die native Multiplikation nur bei BF16-Inferenz im CUDA-Standardstream mit genau einer sichtbaren GPU. Voraussetzung ist Blackwell mit Compute Capability SM 12.x (derzeit SM 12.0 und 12.1) und einer passenden Plattform aus dieser Tabelle. Die GPU muss diese Architektur und Plattform erfüllen.
 
-| Betriebssystem | CPU-Architektur | PyTorch | CUDA | NVIDIA-Treiber |
+| Betriebssystem | CPU-Architektur | PyTorch | CUDA | Mindestversion des NVIDIA-Treibers |
 | --- | --- | --- | --- | --- |
 | Linux | aarch64 | `2.14.1+cu130` | 13.0 | 580.178.04 |
 | Linux | x86_64 | `2.14.1+cu130` | 13.0 | 620.70.06 |
 | Windows | ARM64 | `2.14.0+cu134` | 13.4 | 621.47 |
 | Windows | x86_64 | `2.14.1+cu130` | 13.0 | 621.47 |
 
-Direkte Invoke-Hardwaretests decken Spark-Systeme mit Linux und Windows ARM64 ab. Linux x86_64 SM 12.0 wurde von der Community mit einer RTX 5080 und einem temporären Qualifikationsprofil getestet. Windows-x86_64-Ergebnisse mit der RTX 5090 sind Erkundungsergebnisse eines früher gepatchten Builds. Die Abdeckung anderer passender GPUs wird aus Architektur und validiertem Software-Stack abgeleitet. SM 10.x und 11.x, andere Softwarekombinationen, ungeeignete Layouts oder zu hoher Speicherbedarf für die Prüfung führen zum dekodierten Pfad. Systeme mit mehr als einer sichtbaren GPU verwenden dekodierte Gewichte. Die Markierung `full_precision_matrix_mult` im Checkpoint erzwingt für diese Schicht immer die Dekodierung, auch bei `fp8_compute_full_precision_hints: false`.
+Die OS-, CPU-, PyTorch- und CUDA-Builds müssen der Tabelle entsprechen. InvokeAI prüft zur Laufzeit, ob der Treiber mindestens die angegebene Version hat. Bei fehlender, fehlerhafter oder älterer Treiberversion werden dekodierte Gewichte verwendet.
+
+Direkte Invoke-Hardwaretests decken Spark-Systeme mit Linux und Windows ARM64 ab. Linux x86_64 SM 12.0 wurde von der Community mit einer RTX 5080 und einem temporären Qualifikationsprofil getestet. Windows-x86_64-Ergebnisse mit der RTX 5090 sind Erkundungsergebnisse eines früher gepatchten Builds. Die Abdeckung anderer passender GPUs wird aus Architektur und validiertem Software-Stack abgeleitet. Neuere Treiber wurden nicht alle direkt getestet. SM 10.x und 11.x, andere Softwarekombinationen, ungeeignete Layouts oder zu hoher Speicherbedarf für die Prüfung führen zum dekodierten Pfad. Systeme mit mehr als einer sichtbaren GPU verwenden dekodierte Gewichte. Die Markierung `full_precision_matrix_mult` im Checkpoint erzwingt für diese Schicht immer die Dekodierung, auch bei `fp8_compute_full_precision_hints: false`.
 
 Partielles Laden ändert die native Berechnung nicht. InvokeAI überträgt bei Bedarf gepackte Gewichte und Skalen
 aus dem RAM und verwendet dieselbe Aktivierungsskala und dieselben Zeilengruppen wie bei Gewichten auf der GPU.

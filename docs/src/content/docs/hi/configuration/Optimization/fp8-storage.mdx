@@ -73,7 +73,7 @@ Partial loading में FP8 का गणना-पथ इस पर निर
 
 ## मापी गई configurations
 
-ये दिए गए hardware पर माप हैं, अन्य systems, models या settings की गारंटी नहीं। Native NVFP4 केवल [Native eligibility](/configuration/optimization/nvfp4-compute/#native-eligibility) में दी गई सटीक configurations तक सीमित है। अन्य configurations में decoded weights इस्तेमाल होते हैं।
+ये दिए गए hardware पर माप हैं, अन्य systems, models या settings की गारंटी नहीं। Native NVFP4 केवल [Native eligibility](/configuration/optimization/nvfp4-compute/#native-eligibility) में दिए platform और software stacks, उनके minimum driver versions समेत, तक सीमित है। अन्य configurations में decoded weights इस्तेमाल होते हैं।
 
 Z-Image Turbo, 1024x1024, 9 Euler steps, seed 42 और एक fixed prompt। समय एक GPU पर पाँच warm denoises का median है। Text encoding, model loading और VAE समय शामिल नहीं हैं। Peak allocated memory resident denoising के दौरान PyTorch allocation है।
 

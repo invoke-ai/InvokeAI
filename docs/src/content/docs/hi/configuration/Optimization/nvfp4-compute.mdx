@@ -42,14 +42,16 @@ Native compute अलग setting है और केवल Blackwell capability
 
 InvokeAI केवल default CUDA stream पर BF16 inference और एक visible GPU के साथ native multiplication आज़माता है। इसके लिए Blackwell compute capability SM 12.x (अभी SM 12.0 और 12.1) और नीचे दी गई platform stack चाहिए।
 
-| OS | CPU architecture | PyTorch | CUDA | NVIDIA driver |
+| OS | CPU architecture | PyTorch | CUDA | न्यूनतम NVIDIA driver |
 | --- | --- | --- | --- | --- |
 | Linux | aarch64 | `2.14.1+cu130` | 13.0 | 580.178.04 |
 | Linux | x86_64 | `2.14.1+cu130` | 13.0 | 620.70.06 |
 | Windows | ARM64 | `2.14.0+cu134` | 13.4 | 621.47 |
 | Windows | x86_64 | `2.14.1+cu130` | 13.0 | 621.47 |
 
-Invoke के सीधे hardware tests में Linux और Windows ARM64 Spark systems शामिल हैं। Linux x86_64 SM 12.0 की पुष्टि community RTX 5080 test में temporary qualification profile से हुई। Windows x86_64 RTX 5090 के नतीजे पुराने patched build पर exploratory हैं। अन्य matching GPU की coverage architecture और validated software stack से अनुमानित है। SM 10.x और 11.x, दूसरी software combinations, unsupported layouts और validation memory सीमा से बड़ी layers decoded weights इस्तेमाल करती हैं। एक से अधिक visible GPU होने पर भी decoded weights इस्तेमाल होते हैं। Checkpoint का `full_precision_matrix_mult` संकेत उस layer को decoded path पर रखता है, `fp8_compute_full_precision_hints: false` होने पर भी।
+OS, CPU, PyTorch और CUDA builds तालिका से मेल खाने चाहिए। InvokeAI runtime पर driver का न्यूनतम version जाँचता है। Driver version missing, malformed या इससे पुराना हो तो decoded weights इस्तेमाल होते हैं।
+
+Invoke के सीधे hardware tests में Linux और Windows ARM64 Spark systems शामिल हैं। Linux x86_64 SM 12.0 की पुष्टि community RTX 5080 test में temporary qualification profile से हुई। Windows x86_64 RTX 5090 के नतीजे पुराने patched build पर exploratory हैं। अन्य matching GPU की coverage architecture और validated software stack से अनुमानित है। नए drivers सभी सीधे hardware पर नहीं जाँचे गए हैं। SM 10.x और 11.x, दूसरी software combinations, unsupported layouts और validation memory सीमा से बड़ी layers decoded weights इस्तेमाल करती हैं। एक से अधिक visible GPU होने पर भी decoded weights इस्तेमाल होते हैं। Checkpoint का `full_precision_matrix_mult` संकेत उस layer को decoded path पर रखता है, `fp8_compute_full_precision_hints: false` होने पर भी।
 
 Partial loading से native गणना नहीं बदलती। InvokeAI ज़रूरत के अनुसार RAM से packed weights और scales ट्रांसफ़र करता है।
 Activation scale और rows के समूह वही रहते हैं जो weights के पहले से GPU पर होने पर इस्तेमाल होते हैं।

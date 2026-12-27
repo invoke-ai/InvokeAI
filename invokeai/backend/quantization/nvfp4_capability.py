@@ -11,7 +11,7 @@ import torch
 from invokeai.backend.quantization import nvfp4_health
 from invokeai.backend.quantization.nvfp4_health import classify_scaled_mm_error
 from invokeai.backend.quantization.nvfp4_validation import NVFP4ValidationError, validate_nvfp4_output
-from invokeai.backend.quantization.torch_builds import nvfp4_driver_for_build
+from invokeai.backend.quantization.torch_builds import nvfp4_driver_comparison, nvfp4_driver_for_build
 from invokeai.backend.util import nvml
 from invokeai.backend.util.logging import InvokeAILogger
 from invokeai.backend.util.oom import is_oom_error
@@ -153,8 +153,11 @@ def _device_stack_refusal(capability: tuple[int, int], driver: str | None) -> st
     if capability[0] != 12:
         major, minor = capability
         return f"it needs compute capability 12.x (Blackwell), this GPU has {major}.{minor}"
-    if driver != nvfp4_driver_for_build():
-        return f"driver {driver} is not qualified for this stack"
+    comparison = nvfp4_driver_comparison(driver)
+    if comparison is None:
+        return f"driver {driver} is missing or malformed for this stack"
+    if comparison < 0:
+        return f"driver {driver} is below the minimum {nvfp4_driver_for_build()} for this stack"
     return None
 
 
@@ -310,6 +313,11 @@ def _native_compute_available(key: _CapabilityKey) -> bool:
                 refusal = f"qualification probe failed ({exc})", logging.WARNING
             else:
                 result = True
+                if nvfp4_driver_comparison(key.driver) == 1:
+                    logger.info(
+                        f"Native NVFP4 probe passed on driver {key.driver}, newer than the platform minimum "
+                        f"{nvfp4_driver_for_build()}. This driver version is unverified."
+                    )
         _capability[key] = result
         if refusal is not None:
             reason, level = refusal

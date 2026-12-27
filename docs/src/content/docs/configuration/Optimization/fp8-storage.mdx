@@ -101,7 +101,7 @@ when the model is fully resident. Native NVFP4 and INT8 compute use the same mat
 
 ## Measured configurations
 
-These are measurements on the stated hardware, not guarantees for other systems, models or settings. Native NVFP4 is limited to the exact configurations listed under [Native eligibility](/configuration/optimization/nvfp4-compute/#native-eligibility). Other configurations use decoded weights.
+These are measurements on the stated hardware, not guarantees for other systems, models or settings. Native NVFP4 is limited to the platform and software stacks under [Native eligibility](/configuration/optimization/nvfp4-compute/#native-eligibility), including their minimum driver versions. Other configurations use decoded weights.
 
 Z-Image Turbo, 1024x1024, 9 Euler steps, seed 42 and one fixed prompt. Times are the median of five warm denoises on one GPU. Text encoding, model loading and VAE work are excluded. Peak allocated memory is the PyTorch allocation during resident denoising.
 

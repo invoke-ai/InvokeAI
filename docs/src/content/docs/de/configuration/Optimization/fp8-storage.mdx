@@ -74,7 +74,7 @@ Beim partiellen Laden hängt der FP8-Rechenpfad davon ab, welche Gewichte auf di
 
 ## Gemessene Konfigurationen
 
-Dies sind Messungen auf der genannten Hardware und keine Zusagen für andere Systeme, Modelle oder Einstellungen. Natives NVFP4 ist auf die exakten Konfigurationen unter [Voraussetzungen für native Ausführung](/configuration/optimization/nvfp4-compute/#native-eligibility) beschränkt. Andere Konfigurationen verwenden dekodierte Gewichte.
+Dies sind Messungen auf der genannten Hardware und keine Zusagen für andere Systeme, Modelle oder Einstellungen. Natives NVFP4 ist auf die Plattform- und Software-Stacks unter [Voraussetzungen für native Ausführung](/configuration/optimization/nvfp4-compute/#native-eligibility) einschließlich ihrer Mindestversionen für Treiber beschränkt. Andere Konfigurationen verwenden dekodierte Gewichte.
 
 Z-Image Turbo mit 1024x1024, 9 Euler-Schritten, Seed 42 und einem festen Prompt. Die Zeiten sind der Median aus fünf warmen Denoising-Läufen auf einer GPU. Textkodierung, Modellladen und VAE-Arbeit sind nicht enthalten. Der zugewiesene Spitzenspeicher ist die PyTorch-Zuweisung während des Denoisings mit residentem Modell.
 

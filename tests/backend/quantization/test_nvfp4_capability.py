@@ -148,26 +148,86 @@ def test_validated_stack_near_misses_never_probe(monkeypatch, validated_stack, p
         case "cuda-runtime":
             monkeypatch.setattr(torch.version, "cuda", "13.1")
         case "os":
-            if validated_stack.system == "Linux" and validated_stack.arch == "aarch64":
-                validated_stack.system, validated_stack.arch = "Windows", "ARM64"
-            elif validated_stack.system == "Linux":
-                validated_stack.system, validated_stack.arch = "Windows", "AMD64"
-            elif validated_stack.arch in {"ARM64", "aarch64"}:
-                validated_stack.system, validated_stack.arch = "Linux", "aarch64"
-            else:
-                validated_stack.system, validated_stack.arch = "Linux", "x86_64"
+            validated_stack.system = "Darwin"
         case "platform-architecture":
             validated_stack.arch = "other-architecture"
         case "driver":
-            validated_stack.driver = "621.48" if validated_stack.driver != "621.48" else "621.49"
+            validated_stack.driver = {
+                ("Linux", "aarch64"): "580.178.03",
+                ("Linux", "x86_64"): "620.70.05",
+                ("Windows", "ARM64"): "621.46",
+                ("Windows", "aarch64"): "621.46",
+                ("Windows", "AMD64"): "621.46",
+                ("Windows", "x86_64"): "621.46",
+            }[(validated_stack.system, validated_stack.arch)]
 
-    # The x64 PyTorch build is identical on Linux and Windows; only its exact driver differs.
-    build_is_valid = condition == "driver" or (
-        condition == "os" and validated_stack.arch in {"AMD64", "x86_64"} and torch.__version__ == "2.14.1+cu130"
-    )
+    build_is_valid = condition == "driver"
     assert caps.safe_nvfp4_execution_context() is build_is_valid
     assert not caps._native_compute_available(_key())
     assert probes == []
+
+
+def test_a_newer_driver_passes_the_native_probe_once_and_logs_its_unverified_status(
+    monkeypatch, validated_stack, probes, caplog
+):
+    minimum = validated_stack.driver
+    parts = minimum.split(".")
+    parts[-1] = f"{int(parts[-1]) + 1:0{len(parts[-1])}d}"
+    validated_stack.driver = ".".join(parts)
+    caps._device_identity.cache_clear()
+
+    key = _key()
+    assert caps._native_compute_available(key)
+    caps.begin_nvfp4_load()
+    assert caps._native_compute_available(_key())
+    assert probes == [key]
+
+    records = _messages(caplog)
+    assert len(records) == 1
+    assert validated_stack.driver in records[0]
+    assert minimum in records[0]
+    assert "probe passed" in records[0].lower()
+    assert "newer" in records[0].lower() and "unverified" in records[0].lower()
+
+
+@pytest.mark.parametrize(
+    "system,arch,driver,admitted",
+    [
+        ("Linux", "x86_64", "621.47", True),  # Linux NVML can omit a zero patch component.
+        ("Linux", "x86_64", "620.70.6", True),  # Components compare numerically, not lexicographically.
+        ("Linux", "x86_64", "620.70.05", False),
+        ("Linux", "x86_64", "621.47.0", True),  # Linux accepts two or three components, not four or more.
+        ("Linux", "x86_64", "620.70.06.0", False),
+        ("Linux", "x86_64", "620.70", False),  # An omitted patch component is zero.
+        ("Linux", "x86_64", "620.100.01", True),
+        ("Linux", "aarch64", "580.99.99", False),
+        ("Linux", "aarch64", "580.178.4", True),
+        ("Linux", "aarch64", "580.179.0", True),
+        ("Linux", "aarch64", "580.178", False),
+        ("Windows", "AMD64", "621.47", True),
+        ("Windows", "AMD64", "621.48", True),
+        ("Windows", "AMD64", "621.46", False),
+        ("Windows", "AMD64", "620.70.06", False),  # The Linux x64 floor does not cross into Windows.
+        ("Windows", "AMD64", "621.47.0", False),
+        ("Windows", "AMD64", " 621.47", False),
+        ("Windows", "AMD64", "621.47 ", False),
+        ("Windows", "AMD64", "621.47rc1", False),
+        ("Windows", "AMD64", "621..47", False),
+        ("Windows", "AMD64", "６２１.４７", False),  # Only ASCII digits are accepted.
+        ("Windows", "AMD64", 62147, False),
+        ("Windows", "AMD64", None, False),
+    ],
+)
+def test_driver_versions_are_strict_and_compared_by_numeric_component(
+    monkeypatch, hardware, system, arch, driver, admitted
+):
+    hardware.system, hardware.arch = system, arch
+    monkeypatch.setattr(torch, "__version__", "2.14.1+cu130")
+    monkeypatch.setattr(torch.version, "cuda", "13.0")
+
+    refusal = caps._device_stack_refusal((12, 1), driver)
+
+    assert (refusal is None) is admitted
 
 
 @pytest.mark.parametrize(
@@ -266,7 +326,7 @@ def test_rejects_before_probe_and_explains_once(monkeypatch, hardware, probes, c
         case "unknown-driver":
             hardware.driver = None
         case "wrong-driver":
-            hardware.driver = "580.178.05"
+            hardware.driver = "580.178.03"
         case "multi-device":
             hardware.count = 2
         case "zero-devices":

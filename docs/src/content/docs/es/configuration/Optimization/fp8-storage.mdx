@@ -73,7 +73,7 @@ Con carga parcial, la ruta de cálculo FP8 depende de qué pesos caben en la GPU
 
 ## Configuraciones medidas
 
-Son mediciones en el hardware indicado, no garantías para otros sistemas, modelos o ajustes. NVFP4 nativo se limita a las configuraciones exactas de [Elegibilidad nativa](/configuration/optimization/nvfp4-compute/#native-eligibility). Las demás configuraciones usan pesos decodificados.
+Son mediciones en el hardware indicado, no garantías para otros sistemas, modelos o ajustes. NVFP4 nativo se limita a las plataformas y pilas de software de [Elegibilidad nativa](/configuration/optimization/nvfp4-compute/#native-eligibility), incluidos sus requisitos mínimos de controlador. Las demás configuraciones usan pesos decodificados.
 
 Z-Image Turbo a 1024x1024, 9 pasos Euler, semilla 42 y un único prompt fijo. Los tiempos son la mediana de cinco ejecuciones de denoising en caliente con una GPU. Se excluyen la codificación de texto, la carga del modelo y el trabajo del VAE. La memoria máxima asignada es la asignación de PyTorch durante el denoising con el modelo residente.
 
