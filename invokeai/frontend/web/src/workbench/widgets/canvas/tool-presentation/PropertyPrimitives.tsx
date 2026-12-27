@@ -10,6 +10,13 @@ import { useTranslation } from 'react-i18next';
 
 import { setPropertyGroupCollapsed, usePropertyGroupCollapsed } from './propertyGroupStore';
 
+/** Mid grays in every theme: black and white both keep at least 3.8:1 against either square. */
+export const COLOR_PREVIEW_SURFACE = {
+  bg: '#6b6b6b',
+  bgImage: 'conic-gradient(#767676 25%, transparent 0 50%, #767676 0 75%, transparent 0)',
+  bgSize: '1rem 1rem',
+} as const;
+
 const GROUP_HEADER_HOVER = { color: 'fg' } as const;
 
 /** A row label with a tooltip only while hovered and truncated, so rows at rest mount no portal. */
@@ -113,7 +120,7 @@ export const PropertyGroup = ({
   const onToggle = useCallback(() => setPropertyGroupCollapsed(id, !collapsed), [collapsed, id]);
   const open = !collapsible || !collapsed;
   return (
-    <Stack aria-label={label} gap="1" role="group">
+    <Stack aria-label={label} gap="1" position="relative" role="group">
       {collapsible ? (
         <chakra.button
           alignItems="center"
@@ -187,11 +194,13 @@ export const PropertySegmentedRow = <Value extends string>({
   );
 };
 
-/** Identify whether the form edits creation defaults or selected content. */
-export const EditTargetChip = ({ layerName }: { layerName: string | null }) => {
+const CHIP_ON_HEADING_CSS = { insetEnd: '0', maxW: '60%', position: 'absolute', top: '-0.5' } as const;
+
+/** Identify whether the form edits creation defaults or selected content; `onHeading` shares its group's title line. */
+export const EditTargetChip = ({ layerName, onHeading = false }: { layerName: string | null; onHeading?: boolean }) => {
   const { t } = useTranslation();
   return (
-    <Flex justify="flex-end">
+    <Flex css={onHeading ? CHIP_ON_HEADING_CSS : undefined} justify="flex-end">
       <Badge
         colorPalette={layerName === null ? 'gray' : 'blue'}
         maxW="full"

@@ -366,7 +366,7 @@ const GradientSettings = ({ engine }: ToolFormProps) => {
   const angleGesture = useSliderGesture(Math.round(editor.angle), setAngle, previewAngle);
   return (
     <>
-      <EditTargetChip layerName={editor.selectedName} />
+      <EditTargetChip onHeading layerName={editor.selectedName} />
       <PropertySegmentedRow
         label={t('widgets.properties.rows.kind')}
         options={kindOptions}

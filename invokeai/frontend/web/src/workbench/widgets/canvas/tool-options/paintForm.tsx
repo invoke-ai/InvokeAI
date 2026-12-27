@@ -16,7 +16,7 @@ import { useTranslation } from 'react-i18next';
 import { PaintPercentControl, PaintSizeControl, PaintStrokePreview } from './BrushOptions';
 
 /** The eraser preview's neutral ink: it erases, so no project color applies. */
-const ERASER_PREVIEW_COLOR = '#9aa2b1';
+const ERASER_PREVIEW_COLOR = '#e6e6e6';
 
 /** Share components/group ids across brush and eraser so switching tools preserves form DOM and geometry. */
 const usePaintOptions = (engine: ToolFormProps['engine']) => {

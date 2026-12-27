@@ -966,7 +966,8 @@ export const colorPickerSlotRecipe = defineSlotRecipe({
     swatch: {
       ...chakraSlotRecipes.colorPicker.base?.swatch,
       borderRadius: 'xs',
-      boxShadow: 'inset 0 0 0 1px {colors.border.image}',
+      // Outside the fill, so a swatch near the panel's own color still shows its edge.
+      boxShadow: '0 0 0 1px {colors.border.emphasized}',
     },
     swatchTrigger: {
       ...chakraSlotRecipes.colorPicker.base?.swatchTrigger,

@@ -146,7 +146,7 @@ const ShapeDefaultAppearanceSettings = ({ engine }: ToolFormProps) => {
   const setStrokeColor = useCallback((hex: string) => colorCommands.setPairColor('background', hex), [colorCommands]);
   return (
     <>
-      <EditTargetChip layerName={null} />
+      <EditTargetChip onHeading layerName={null} />
       <ShapeAppearanceControls
         engine={engine}
         fill={options.fillEnabled ? pair.foreground : null}

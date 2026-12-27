@@ -195,7 +195,7 @@ const TransformResamplingSettings = ({ engine }: ToolFormProps) => {
             value={fitValue}
             onValueChange={setFitMode}
           />
-          <Button disabled={!editable} onClick={onFit}>
+          <Button disabled={!editable} variant="outline" onClick={onFit}>
             {t('widgets.transform.fitToBbox')}
           </Button>
         </Flex>
