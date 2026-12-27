@@ -124,10 +124,10 @@ if TYPE_CHECKING:
 
 
 def _read_json(path: Path) -> Any:
-    """The parsed file, or None where it is missing, unreadable or not JSON."""
+    """The parsed file, or None where it is missing, unreadable, not JSON or nested too deeply to parse."""
     try:
         return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return None
 
 
@@ -139,7 +139,7 @@ def _checkpoint_vae_config(path: Path) -> dict[str, Any]:
         header = read_safetensors_header(path)
         shapes = {key: entry["shape"] for key, entry in header.items()}
         encoder, decoder = flux2_vae_widths(shapes)
-    except (OSError, ValueError, TypeError, KeyError, IndexError, OverflowError):
+    except (OSError, ValueError, TypeError, KeyError, IndexError, OverflowError, RecursionError):
         encoder = decoder = FLUX2_VAE_STOCK_WIDTHS
     return {"block_out_channels": encoder, "decoder_block_out_channels": decoder}
 
