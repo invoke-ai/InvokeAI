@@ -1,9 +1,10 @@
-import type { NumberInput as ChakraNumberInput, SelectValueChangeDetails } from '@chakra-ui/react';
+import type { SelectValueChangeDetails } from '@chakra-ui/react';
 import type { CanvasCoherenceMode, CanvasInfillMethod } from '@workbench/widgets/canvas/invoke/canvasCompositing';
 
-import { createListCollection, NumberInput, Stack } from '@chakra-ui/react';
+import { createListCollection, Stack } from '@chakra-ui/react';
 import { GenerationSettingsSection } from '@features/generation/components';
 import { ColorPicker, Field, formatHexColor, parseHexColor, Select } from '@platform/ui';
+import { ScrubberField } from '@platform/ui/ScrubberField';
 import { getCanvasEngine } from '@workbench/canvas-operations/api';
 import {
   CANVAS_COHERENCE_EDGE_SIZE_MAX,
@@ -31,6 +32,11 @@ const INFILL_COLOR_CHANNELS = ['r', 'g', 'b', 'a'] as const;
 
 // Match full-width menus to the trigger width and start edge.
 const SELECT_POSITIONING = { placement: 'bottom-start', sameWidth: true } as const;
+/** The track covers the useful edge and blur sizes; typing reaches their full limits. */
+const PIXEL_TRACK_MAX = 128;
+
+const formatPx = (value: number): string => `${value}px`;
+const formatDenoise = (value: number): string => value.toFixed(2);
 
 export const GenerateCanvasCompositingSection = () => {
   const { t } = useTranslation();
@@ -92,29 +98,17 @@ export const GenerateCanvasCompositingSection = () => {
   );
 
   const handleEdgeSizeChange = useCallback(
-    ({ valueAsNumber }: ChakraNumberInput.ValueChangeDetails) => {
-      if (Number.isFinite(valueAsNumber)) {
-        patch({ [CANVAS_COMPOSITING_KEYS.coherenceEdgeSize]: valueAsNumber });
-      }
-    },
+    (value: number) => patch({ [CANVAS_COMPOSITING_KEYS.coherenceEdgeSize]: value }),
     [patch]
   );
 
   const handleMinDenoiseChange = useCallback(
-    ({ valueAsNumber }: ChakraNumberInput.ValueChangeDetails) => {
-      if (Number.isFinite(valueAsNumber)) {
-        patch({ [CANVAS_COMPOSITING_KEYS.coherenceMinDenoise]: valueAsNumber });
-      }
-    },
+    (value: number) => patch({ [CANVAS_COMPOSITING_KEYS.coherenceMinDenoise]: value }),
     [patch]
   );
 
   const handleMaskBlurChange = useCallback(
-    ({ valueAsNumber }: ChakraNumberInput.ValueChangeDetails) => {
-      if (Number.isFinite(valueAsNumber)) {
-        patch({ [CANVAS_COMPOSITING_KEYS.maskBlur]: valueAsNumber });
-      }
-    },
+    (value: number) => patch({ [CANVAS_COMPOSITING_KEYS.maskBlur]: value }),
     [patch]
   );
 
@@ -200,42 +194,38 @@ export const GenerateCanvasCompositingSection = () => {
             onValueChange={handleCoherenceModeChange}
           />
         </Field>
-        <Field label={opt('coherenceEdgeSize')}>
-          <NumberInput.Root
-            max={CANVAS_COHERENCE_EDGE_SIZE_MAX}
-            min={0}
-            step={1}
-            value={String(settings.coherenceEdgeSize)}
-            onValueChange={handleEdgeSizeChange}
-          >
-            <NumberInput.Control />
-            <NumberInput.Input aria-label={opt('coherenceEdgeSize')} />
-          </NumberInput.Root>
-        </Field>
-        <Field label={opt('coherenceMinDenoise')}>
-          <NumberInput.Root
-            max={1}
-            min={0}
-            step={0.01}
-            value={settings.coherenceMinDenoise.toFixed(2)}
-            onValueChange={handleMinDenoiseChange}
-          >
-            <NumberInput.Control />
-            <NumberInput.Input aria-label={opt('coherenceMinDenoise')} />
-          </NumberInput.Root>
-        </Field>
-        <Field label={opt('maskBlur')}>
-          <NumberInput.Root
-            max={CANVAS_MASK_BLUR_MAX}
-            min={0}
-            step={1}
-            value={String(settings.maskBlur)}
-            onValueChange={handleMaskBlurChange}
-          >
-            <NumberInput.Control />
-            <NumberInput.Input aria-label={opt('maskBlur')} />
-          </NumberInput.Root>
-        </Field>
+        <ScrubberField
+          defaultValue={defaults.coherenceEdgeSize}
+          formatValue={formatPx}
+          inputMax={CANVAS_COHERENCE_EDGE_SIZE_MAX}
+          label={opt('coherenceEdgeSize')}
+          max={PIXEL_TRACK_MAX}
+          min={0}
+          step={1}
+          value={settings.coherenceEdgeSize}
+          onChange={handleEdgeSizeChange}
+        />
+        <ScrubberField
+          defaultValue={defaults.coherenceMinDenoise}
+          formatValue={formatDenoise}
+          label={opt('coherenceMinDenoise')}
+          max={1}
+          min={0}
+          step={0.01}
+          value={settings.coherenceMinDenoise}
+          onChange={handleMinDenoiseChange}
+        />
+        <ScrubberField
+          defaultValue={defaults.maskBlur}
+          formatValue={formatPx}
+          inputMax={CANVAS_MASK_BLUR_MAX}
+          label={opt('maskBlur')}
+          max={PIXEL_TRACK_MAX}
+          min={0}
+          step={1}
+          value={settings.maskBlur}
+          onChange={handleMaskBlurChange}
+        />
       </Stack>
     </GenerationSettingsSection>
   );

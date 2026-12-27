@@ -284,23 +284,27 @@ describe('Size section in canvas mode', () => {
     expect(ghostSize()).toEqual([88, 88]);
   });
 
-  it('snaps a custom render size to the model grid on commit and persists it', async () => {
+  const renderSide = (name: string) => page.getByRole('slider', { exact: true, name });
+  const typeSide = async (name: string, value: string) => {
+    await act(() => (renderSide(name).element() as HTMLElement).focus());
+    await userEvent.keyboard('{Enter}');
+    await userEvent.fill(page.getByRole('textbox', { exact: true, name }), value);
+    await userEvent.keyboard('{Enter}');
+  };
+
+  it('snaps a custom render size to the model grid and persists it', async () => {
     await renderSizeSection(createProject({ frame: { height: 384, width: 384 }, model: SD1_MODEL }));
 
     await chooseRenderAt('Custom');
 
-    const width = page.getByRole('spinbutton', { name: 'Render width' });
-    const height = page.getByRole('spinbutton', { name: 'Render height' });
-    await expect.element(width).toHaveValue('512');
-    await expect.element(height).toHaveValue('512');
+    await expect.element(renderSide('Render width')).toHaveAttribute('aria-valuenow', '512');
+    await expect.element(renderSide('Render height')).toHaveAttribute('aria-valuenow', '512');
     expect(canvasValues()).toMatchObject({ scaleMethod: 'manual', scaledHeight: 512, scaledWidth: 512 });
 
-    await userEvent.fill(width, '1023');
-    expect(canvasValues().scaledWidth).toBe(1023);
-    await userEvent.keyboard('{Enter}');
+    await typeSide('Render width', '1023');
 
     expect(canvasValues().scaledWidth).toBe(1024);
-    await expect.element(width).toHaveValue('1024');
+    await expect.element(renderSide('Render width')).toHaveAttribute('aria-valuenow', '1024');
     expect(badgeText()).toBe('384×384 → 1024×512');
     expect(statusText()).toMatch(/^1024×512 · 0\.52 MP/);
     // The preview spans the wider render size: 88px for 1024px, so the ghost is 44px tall.
@@ -316,24 +320,18 @@ describe('Size section in canvas mode', () => {
         model: SD1_MODEL,
       })
     );
-    const width = page.getByRole('spinbutton', { name: 'Render width' });
-    const height = page.getByRole('spinbutton', { name: 'Render height' });
 
-    await userEvent.fill(width, '1023');
-    // While typing, the other side follows unsnapped: 1023 × 9/16 ≈ 575.4.
-    expect(canvasValues()).toMatchObject({ scaledHeight: 575, scaledWidth: 1023 });
-    await userEvent.keyboard('{Enter}');
+    await typeSide('Render width', '1023');
 
     // 1024 wide at 16:9 is exactly 576 tall.
     expect(canvasValues()).toMatchObject({ scaledHeight: 576, scaledWidth: 1024 });
-    await expect.element(height).toHaveValue('576');
+    await expect.element(renderSide('Render height')).toHaveAttribute('aria-valuenow', '576');
 
-    await userEvent.fill(height, '900');
-    await userEvent.keyboard('{Enter}');
+    await typeSide('Render height', '900');
 
     // 900 snaps to 904; 904 × 16/9 ≈ 1607.1, which snaps to 1608.
     expect(canvasValues()).toMatchObject({ scaledHeight: 904, scaledWidth: 1608 });
-    await expect.element(width).toHaveValue('1608');
+    await expect.element(renderSide('Render width')).toHaveAttribute('aria-valuenow', '1608');
   });
 
   it('offers the Reset size menu in every render mode, without a footer optimal-size button', async () => {

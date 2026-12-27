@@ -9,6 +9,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { I18nextProvider, initReactI18next } from 'react-i18next';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { page, userEvent } from 'vitest/browser';
 
 import { VideoPromptFields } from './VideoFormFields';
 import { VideoUiProvider, type VideoUiAdapter } from './VideoUiContext';
@@ -50,7 +51,7 @@ const NO_LORAS: [] = [];
 const DYNAMIC_PROMPTS: DynamicPromptsConfig = {
   combinatorial: true,
   enabled: true,
-  maxPrompts: 10,
+  maxPrompts: 40,
   resample: true,
   sampleSeed: 0,
   seedBehaviour: 'per-iteration',
@@ -73,41 +74,45 @@ afterEach(async () => {
   host.remove();
 });
 
+const render = async (onPatchValues: (patch: object) => void) => {
+  await act(() =>
+    root.render(
+      <I18nextProvider i18n={i18n}>
+        <QueryClientProvider client={new QueryClient()}>
+          <ChakraProvider value={system}>
+            <DndContext>
+              <VideoUiProvider adapter={adapter}>
+                <VideoPromptFields
+                  batchCount={1}
+                  dynamicPrompts={DYNAMIC_PROMPTS}
+                  expandPromptSuggestion={null}
+                  isSeedFixed={false}
+                  loras={NO_LORAS}
+                  model={null}
+                  negativePrompt=""
+                  negativePromptEnabled
+                  negativePromptHeightPx={56}
+                  negativeVisible={false}
+                  positivePrompt="wall painted #ff0000"
+                  positivePromptHeightPx={96}
+                  projectId="project-1"
+                  showSyntaxHighlighting={false}
+                  onPatchValues={onPatchValues}
+                />
+              </VideoUiProvider>
+            </DndContext>
+          </ChakraProvider>
+        </QueryClientProvider>
+      </I18nextProvider>
+    )
+  );
+};
+
 describe('Video prompt dynamic prompts', () => {
   it('stores turning dynamic prompts off as the Video setting', async () => {
     const onPatchValues = vi.fn();
 
-    await act(() =>
-      root.render(
-        <I18nextProvider i18n={i18n}>
-          <QueryClientProvider client={new QueryClient()}>
-            <ChakraProvider value={system}>
-              <DndContext>
-                <VideoUiProvider adapter={adapter}>
-                  <VideoPromptFields
-                    batchCount={1}
-                    dynamicPrompts={DYNAMIC_PROMPTS}
-                    expandPromptSuggestion={null}
-                    isSeedFixed={false}
-                    loras={NO_LORAS}
-                    model={null}
-                    negativePrompt=""
-                    negativePromptEnabled
-                    negativePromptHeightPx={56}
-                    negativeVisible={false}
-                    positivePrompt="wall painted #ff0000"
-                    positivePromptHeightPx={96}
-                    projectId="project-1"
-                    showSyntaxHighlighting={false}
-                    onPatchValues={onPatchValues}
-                  />
-                </VideoUiProvider>
-              </DndContext>
-            </ChakraProvider>
-          </QueryClientProvider>
-        </I18nextProvider>
-      )
-    );
+    await render(onPatchValues);
 
     const turnOff = [...document.querySelectorAll<HTMLButtonElement>('button')].find(
       (button) => button.textContent === 'widgets.generate.dynamicPrompts.turnOff'
@@ -117,5 +122,21 @@ describe('Video prompt dynamic prompts', () => {
     await act(() => turnOff!.click());
 
     expect(onPatchValues).toHaveBeenCalledWith({ dynamicPromptsEnabled: false });
+  });
+
+  it('resets the prompt limit to the Video default, not the one Generate uses', async () => {
+    const onPatchValues = vi.fn();
+
+    await render(onPatchValues);
+    await act(() => page.getByRole('button', { name: 'widgets.generate.dynamicPrompts.showPrompts' }).click());
+
+    const limit = page.getByRole('slider', { name: 'widgets.generate.dynamicPrompts.maxPrompts' });
+
+    await act(async () => {
+      limit.element().focus();
+      await userEvent.keyboard('{Delete}');
+    });
+
+    expect(onPatchValues).toHaveBeenCalledWith({ dynamicPromptsMaxPrompts: 10 });
   });
 });

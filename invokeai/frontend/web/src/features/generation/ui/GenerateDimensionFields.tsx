@@ -8,7 +8,7 @@ import {
   matchAspectRatio,
 } from '@features/generation/core/aspectRatioPresets';
 import { getDefaultGenerateSettings, getGenerationDimensions } from '@features/generation/core/baseGenerationPolicies';
-import { DEFAULT_MAX_DIMENSION, MIN_DIMENSION } from '@features/generation/core/dimensionLimits';
+import { getDimensionSliderMax, MIN_DIMENSION } from '@features/generation/core/dimensionLimits';
 import {
   ASPECT_RATIO_MAP,
   calculateNewSize,
@@ -71,14 +71,6 @@ const SIZE_HANDLE_CSS = {
   '&:hover::after': { bg: 'fg' },
   '&:focus-visible': { outline: '2px solid', outlineColor: 'accent.solid', outlineOffset: '-2px' },
 } as const;
-/** The scrub range covers everyday sizes; typing still reaches the architecture's maximum. */
-const DIMENSION_SLIDER_MAX = 2048;
-
-/** An architecture that renders past the default cap gets a track reaching twice its native side, so its range stays usable. */
-const getSliderMax = ({ grid, max, optimal }: { grid: number; max: number; optimal: number }): number =>
-  max > DEFAULT_MAX_DIMENSION
-    ? Math.min(max, Math.max(DIMENSION_SLIDER_MAX, Math.floor((optimal * 2) / grid) * grid))
-    : DIMENSION_SLIDER_MAX;
 /** Vertical gap between the width and height rows; the lock bracket's geometry assumes it. */
 const DIMENSION_ROW_GAP = '2';
 
@@ -653,7 +645,7 @@ export const GenerateDimensionFields = ({
       inputMax={dimensionMax}
       label={key === 'width' ? t('widgets.generate.width') : t('widgets.generate.height')}
       marks={[dimensions.optimal, recommendedDimensions[key]]}
-      max={getSliderMax(dimensions)}
+      max={getDimensionSliderMax(dimensions)}
       min={MIN_DIMENSION}
       step={dimensionGrid}
       value={displayDimensions[key]}

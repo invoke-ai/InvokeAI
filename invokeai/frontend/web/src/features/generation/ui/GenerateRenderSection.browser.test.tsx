@@ -299,7 +299,7 @@ const slidersNamed = (label: string): Element[] =>
 const guidanceSlider = (label = 'Guidance'): Element | undefined => slidersNamed(label)[0];
 const guidanceFrame = (label = 'Guidance'): Element | null =>
   guidanceSlider(label)?.closest('[data-scope="scrubber"]') ?? null;
-const openAndBlurEditor = async (label = 'Guidance') => {
+const typeIntoEditor = async (text: string, label = 'Guidance') => {
   await settle(() => guidanceFrame(label)?.querySelector<HTMLButtonElement>('button[data-part="value"]')?.click());
   const editor = guidanceFrame(label)?.querySelector<HTMLInputElement>('input[data-part="value"]');
 
@@ -307,6 +307,7 @@ const openAndBlurEditor = async (label = 'Guidance') => {
     throw new Error(`The ${label} scrubber did not open its editor`);
   }
 
+  await act(() => userEvent.fill(editor, text));
   await settle(() => editor.blur());
 };
 
@@ -316,7 +317,7 @@ describe('GenerateRenderSection guidance field', () => {
   it('clamps a typed guidance to the ceiling the architecture declares', async () => {
     const onCommit = await render(flux2Model, { cfgScale: 30 });
 
-    await openAndBlurEditor();
+    await typeIntoEditor('45');
 
     expect(onCommit).toHaveBeenCalledWith({ cfgScale: 20 });
   });
@@ -395,13 +396,13 @@ describe('GenerateRenderSection model-family tuning', () => {
   it('toggles the shift override from its label without handing focus to the slider it pairs with', async () => {
     const onCommit = await render(zImageModel, { zImageShift: 2.5 }, true);
     const label = () => switchNamed('Shift')?.querySelector<HTMLElement>('[data-part="label"]');
-    const shiftInput = host?.querySelector<HTMLInputElement>('input[aria-label="Shift"]');
+    const [shiftSlider] = slidersNamed('Shift');
 
-    expect(shiftInput).not.toBeNull();
+    expect(shiftSlider).toBeDefined();
     await act(() => userEvent.click(label()!));
 
     expect(onCommit).toHaveBeenCalledWith({ zImageShift: null });
-    expect(document.activeElement).not.toBe(shiftInput);
+    expect(document.activeElement).not.toBe(shiftSlider);
     expect(slidersNamed('Shift')).toHaveLength(0);
 
     await act(() => userEvent.click(label()!));

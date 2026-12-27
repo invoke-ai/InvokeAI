@@ -51,7 +51,6 @@ import { Combobox } from '@platform/ui/Combobox';
 import { Field } from '@platform/ui/Field';
 import { ScrubberField } from '@platform/ui/ScrubberField';
 import { Select } from '@platform/ui/Select';
-import { SliderNumberField } from '@platform/ui/SliderNumberField';
 import { Tooltip } from '@platform/ui/Tooltip';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -73,10 +72,11 @@ import { SeedField as SharedSeedField, useIdenticalIterationsStatus } from './sh
 import { useDynamicPrompts } from './useDynamicPrompts';
 
 const STEPS_SLIDER_MAX = 100;
+/** Limits entry only: stored, recalled and model-default step counts above it stay as they are. */
+const STEPS_INPUT_MAX = 500;
 /** The useful shift range; the input accepts the node's full `ge=0` span up to 10. */
 const TIMESTEP_SHIFT_SLIDER_MIN = 1;
 const TIMESTEP_SHIFT_SLIDER_MAX = 7;
-const TIMESTEP_SHIFT_MARKS = [{ label: String(DEFAULT_TIMESTEP_SHIFT), value: DEFAULT_TIMESTEP_SHIFT }];
 /** The exponent's `le=1000` bound is far beyond any documented recipe (0.5–2), so the track stops at 10. */
 const DYPE_EXPONENT_SLIDER_MAX = 10;
 const formatPercent = (value: number): string => `${value}%`;
@@ -134,6 +134,9 @@ interface RenderFieldsProps {
   onCommit: GenerateRenderSectionProps['onCommit'];
 }
 
+/** Where each preset override starts when its switch turns on. */
+const IDEOGRAM4_OVERRIDE_DEFAULTS = { guidanceScale: 5, mu: 1, steps: 48 } as const;
+
 const IDEOGRAM4_PRESET_LABELS: Record<Ideogram4SamplerPreset, string> = {
   V4_DEFAULT_20: 'Default',
   V4_QUALITY_48: 'Quality',
@@ -171,11 +174,13 @@ const Ideogram4SamplingFields = ({ onCommit, settings }: RenderFieldsProps) => {
         checked={settings.ideogram4Steps !== null}
         helpText={t('widgets.generate.ideogram4PresetDerived')}
         label={t('widgets.generate.ideogram4Steps')}
-        onCheckedChange={(checked) => onCommit({ ideogram4Steps: checked ? 48 : null })}
+        onCheckedChange={(checked) => onCommit({ ideogram4Steps: checked ? IDEOGRAM4_OVERRIDE_DEFAULTS.steps : null })}
       >
         {settings.ideogram4Steps !== null ? (
-          <SliderNumberField
-            ariaLabel={t('widgets.generate.ideogram4Steps')}
+          <ScrubberField
+            defaultValue={IDEOGRAM4_OVERRIDE_DEFAULTS.steps}
+            label={t('widgets.generate.ideogram4Steps')}
+            labelHidden
             max={IDEOGRAM4_STEPS_MAX}
             min={IDEOGRAM4_STEPS_MIN}
             step={1}
@@ -188,11 +193,15 @@ const Ideogram4SamplingFields = ({ onCommit, settings }: RenderFieldsProps) => {
         checked={settings.ideogram4GuidanceScale !== null}
         helpText={t('widgets.generate.ideogram4PresetDerived')}
         label={t('widgets.generate.ideogram4GuidanceScale')}
-        onCheckedChange={(checked) => onCommit({ ideogram4GuidanceScale: checked ? 5 : null })}
+        onCheckedChange={(checked) =>
+          onCommit({ ideogram4GuidanceScale: checked ? IDEOGRAM4_OVERRIDE_DEFAULTS.guidanceScale : null })
+        }
       >
         {settings.ideogram4GuidanceScale !== null ? (
-          <SliderNumberField
-            ariaLabel={t('widgets.generate.ideogram4GuidanceScale')}
+          <ScrubberField
+            defaultValue={IDEOGRAM4_OVERRIDE_DEFAULTS.guidanceScale}
+            label={t('widgets.generate.ideogram4GuidanceScale')}
+            labelHidden
             max={IDEOGRAM4_GUIDANCE_MAX}
             min={IDEOGRAM4_GUIDANCE_MIN}
             step={0.1}
@@ -206,11 +215,13 @@ const Ideogram4SamplingFields = ({ onCommit, settings }: RenderFieldsProps) => {
         helpText={t('widgets.generate.ideogram4PresetDerived')}
         hint="ideogram4Mu"
         label={t('widgets.generate.ideogram4Mu')}
-        onCheckedChange={(checked) => onCommit({ ideogram4Mu: checked ? 1 : null })}
+        onCheckedChange={(checked) => onCommit({ ideogram4Mu: checked ? IDEOGRAM4_OVERRIDE_DEFAULTS.mu : null })}
       >
         {settings.ideogram4Mu !== null ? (
-          <SliderNumberField
-            ariaLabel={t('widgets.generate.ideogram4Mu')}
+          <ScrubberField
+            defaultValue={IDEOGRAM4_OVERRIDE_DEFAULTS.mu}
+            label={t('widgets.generate.ideogram4Mu')}
+            labelHidden
             max={IDEOGRAM4_MU_MAX}
             min={IDEOGRAM4_MU_MIN}
             step={0.1}
@@ -335,8 +346,9 @@ const WanLowNoiseGuidanceField = ({ onCommit, settings }: RenderFieldsProps) => 
       onCheckedChange={(checked) => onCommit({ wanGuidanceScaleLowNoise: checked ? settings.cfgScale : null })}
     >
       {settings.wanGuidanceScaleLowNoise !== null ? (
-        <SliderNumberField
-          ariaLabel={t('widgets.generate.wanGuidanceLowNoise')}
+        <ScrubberField
+          label={t('widgets.generate.wanGuidanceLowNoise')}
+          labelHidden
           max={20}
           min={1}
           step={0.1}
@@ -535,22 +547,17 @@ const TimestepShiftField = ({
       onCheckedChange={(checked) => onChange(checked ? DEFAULT_TIMESTEP_SHIFT : null)}
     >
       {shift !== null ? (
-        <SliderNumberField
-          ariaLabel={t('widgets.generate.timestepShift')}
-          marks={TIMESTEP_SHIFT_MARKS}
+        <ScrubberField
+          defaultValue={DEFAULT_TIMESTEP_SHIFT}
+          inputMax={MAX_TIMESTEP_SHIFT}
+          inputMin={MIN_TIMESTEP_SHIFT}
+          label={t('widgets.generate.timestepShift')}
+          labelHidden
           max={TIMESTEP_SHIFT_SLIDER_MAX}
           min={TIMESTEP_SHIFT_SLIDER_MIN}
-          numberInputMax={MAX_TIMESTEP_SHIFT}
-          numberInputMin={MIN_TIMESTEP_SHIFT}
           step={0.1}
           value={shift}
-          // The input reports each keystroke, so typing 0.5 passes through 0. Settings read a shift outside its bounds
-          // as auto, which would drop the override mid-edit; the input clamps it on blur instead.
-          onChange={(next) => {
-            if (next >= MIN_TIMESTEP_SHIFT && next <= MAX_TIMESTEP_SHIFT) {
-              onChange(next);
-            }
-          }}
+          onChange={onChange}
         />
       ) : null}
     </GenerateToggleSwitch>
@@ -708,7 +715,7 @@ export const GenerateRenderSection = ({
             <ScrubberField
               defaultValue={modelDefaults?.steps}
               hint="steps"
-              inputMax={Number.MAX_SAFE_INTEGER}
+              inputMax={STEPS_INPUT_MAX}
               label={t('widgets.generate.steps')}
               marks={modelDefaults ? [modelDefaults.steps] : undefined}
               max={STEPS_SLIDER_MAX}

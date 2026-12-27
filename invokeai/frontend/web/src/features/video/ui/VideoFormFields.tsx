@@ -10,7 +10,7 @@ import type { VideoWidgetValues } from '@features/video/core/types';
 import { Stack } from '@chakra-ui/react';
 import { NegativePromptField, PositivePromptField } from '@features/generation/components';
 import { getDynamicPromptsSettingsPatch } from '@features/generation/settings';
-import { normalizeVideoWidgetValues } from '@features/video/core/settings';
+import { normalizeVideoWidgetValues, VIDEO_DYNAMIC_PROMPTS_DEFAULTS } from '@features/video/core/settings';
 import { flushWorkbenchDrafts } from '@platform/react/draftRegistry';
 import { memo, useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -154,7 +154,12 @@ export const VideoPromptFields = memo(
       [onPatchValues]
     );
     const dynamicPromptsField = useMemo(
-      () => ({ ...dynamicPrompts, isSeedFixed, onChange: handleDynamicPromptsChange }),
+      () => ({
+        ...dynamicPrompts,
+        defaultMaxPrompts: VIDEO_DYNAMIC_PROMPTS_DEFAULTS.dynamicPromptsMaxPrompts,
+        isSeedFixed,
+        onChange: handleDynamicPromptsChange,
+      }),
       [dynamicPrompts, handleDynamicPromptsChange, isSeedFixed]
     );
     const handleNegativeResizeEnd = useCallback(
