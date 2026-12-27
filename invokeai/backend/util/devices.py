@@ -337,14 +337,19 @@ class TorchDevice:
             device = CPU_DEVICE
         return cls.normalize(device)
 
+    @staticmethod
+    def _has_limited_float16_support(device: torch.device) -> bool:
+        """True for the GTX 1650/1660 cards, which the shared policy keeps out of float16."""
+        device_name = torch.cuda.get_device_name(device)
+        return "GeForce GTX 1660" in device_name or "GeForce GTX 1650" in device_name
+
     @classmethod
     def choose_torch_dtype(cls, device: Optional[torch.device] = None) -> torch.dtype:
         """Return the precision to use for accelerated inference."""
         device = device or cls.choose_torch_device()
         config = get_config()
         if device.type == "cuda" and torch.cuda.is_available():
-            device_name = torch.cuda.get_device_name(device)
-            if "GeForce GTX 1660" in device_name or "GeForce GTX 1650" in device_name:
+            if cls._has_limited_float16_support(device):
                 # These GPUs have limited support for float16
                 return cls._to_dtype("float32")
             elif config.precision == "auto":
@@ -927,7 +932,8 @@ class TorchDevice:
 
     @classmethod
     def choose_float16_on_pre_ampere_dtype(cls, device: Optional[torch.device] = None) -> torch.dtype:
-        """`choose_bfloat16_safe_dtype`, except float16 on NVIDIA GPUs older than Ampere.
+        """`choose_bfloat16_safe_dtype`, except float16 on NVIDIA GPUs older than Ampere,
+        except the GTX 1650/1660 that `choose_torch_dtype` keeps out of float16 (they stay on the default).
 
         Those GPUs accept bfloat16 tensors but emulate bfloat16 math through float32, which is much slower
         than their float16 path. Many families overflow or fail in float16, so this is opt-in per family: only a family
@@ -941,6 +947,7 @@ class TorchDevice:
             and torch.version.hip is None
             and torch.cuda.is_available()
             and torch.cuda.get_device_capability(device)[0] < 8
+            and not cls._has_limited_float16_support(device)
         ):
             return torch.float16
         return cls.choose_bfloat16_safe_dtype(device)

@@ -772,6 +772,15 @@ class Krea2GGUFCheckpointModel(ModelLoader):
     whatever GGML-quantized layers the same file mixes in.
     """
 
+    # The compute dtype is baked into the GGUF tensors, so the cache key must carry it: a second device with
+    # a different dtype would otherwise adopt the first device's CPU weights.
+    _bfloat16_safe = True
+
+    def _select_model_dtype(
+        self, config: AnyModelConfig, submodel_type: Optional[SubModelType], device: torch.device
+    ) -> torch.dtype:
+        return TorchDevice.choose_krea2_transformer_dtype(is_gguf=True, device=device)
+
     def _load_model(
         self,
         config: AnyModelConfig,
@@ -792,8 +801,7 @@ class Krea2GGUFCheckpointModel(ModelLoader):
             raise TypeError(f"Expected Main_GGUF_Krea2_Config, got {type(config).__name__}.")
 
         model_path = Path(config.path)
-        target_device = TorchDevice.choose_torch_device()
-        compute_dtype = TorchDevice.choose_krea2_transformer_dtype(is_gguf=True, device=target_device)
+        compute_dtype = self._decision(config, SubModelType.Transformer).dtype
 
         # GGMLTensor wrappers (kept on CPU; dequantized on-the-fly by the cache during inference).
         sd = gguf_sd_loader(model_path, compute_dtype=compute_dtype, convrot="decode")

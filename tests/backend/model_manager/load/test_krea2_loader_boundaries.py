@@ -23,6 +23,7 @@ from invokeai.backend.model_manager.load.model_loaders.krea2 import (
 )
 from invokeai.backend.model_manager.taxonomy import BaseModelType, Krea2VariantType, Qwen3VLVariantType, SubModelType
 from invokeai.backend.quantization.int8_convrot import CONVROT_GROUP_SIZE, Int4ConvrotLinear, Int8ConvrotLinear
+from invokeai.backend.util.devices import TorchDevice
 from tests.fixtures.loader_seams import admission_cache
 from tests.fixtures.safetensors_files import record_reads, served_checkpoint
 
@@ -343,13 +344,22 @@ def test_pre_ampere_float16_reaches_krea2_checkpoints_and_opted_in_qwen3_vl_enco
     assert loader._select_model_dtype(encoder, SubModelType.TextEncoder, device) is torch.float16
 
 
+def _bare_gguf_loader(device: str = "cpu") -> Krea2GGUFCheckpointModel:
+    """A GGUF loader with just the state `_decision` reads: the device it loads for."""
+    loader = object.__new__(Krea2GGUFCheckpointModel)
+    loader._torch_device = torch.device(device)
+    loader._load_decision = None
+    loader._logger = MagicMock()
+    return loader
+
+
 def test_gguf_loader_constructs_and_materializes_model(monkeypatch, tmp_path) -> None:
     import diffusers
 
     checkpoint_path = tmp_path / "krea2.gguf"
     checkpoint_path.touch()
     config = Main_GGUF_Krea2_Config.model_construct(path=str(checkpoint_path), variant=Krea2VariantType.Turbo)
-    loader = object.__new__(Krea2GGUFCheckpointModel)
+    loader = _bare_gguf_loader()
 
     monkeypatch.setattr(diffusers, "Krea2Transformer2DModel", _TinyKrea2Transformer, raising=False)
     monkeypatch.setattr(
@@ -396,17 +406,64 @@ def test_gguf_loader_dequantizes_to_the_dtype_denoise_feeds_it(monkeypatch, tmp_
     )
 
     with pytest.raises(_Stop):
-        object.__new__(Krea2GGUFCheckpointModel)._load_from_gguf(config)
+        _bare_gguf_loader(device_type)._load_from_gguf(config)
 
     assert compute_dtypes == [expected]
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_gguf_cache_does_not_share_weights_between_pre_ampere_and_ampere_gpus(monkeypatch, tmp_path, reverse) -> None:
+    """The GGUF compute dtype is baked into the tensors, so a 7.5 and an 8.6 card must not adopt one another's copy."""
+    import diffusers
+
+    from invokeai.backend.model_manager.load.model_cache.ram_budget import RamBudget
+    from invokeai.backend.model_manager.load.model_cache.shared_cpu_weights import SharedCpuWeightsStore
+    from tests.backend.model_manager.load.test_fp8_shared_weight_variants import _load, _loader
+
+    capabilities = {"cuda:0": (7, 5), "cuda:1": (8, 6)}
+    monkeypatch.setattr(torch.version, "hip", None)
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "get_device_capability", lambda device=None: capabilities[str(device)])
+    monkeypatch.setattr(torch.cuda, "get_device_name", lambda device=None: "NVIDIA GeForce RTX 2080")
+    monkeypatch.setattr(TorchDevice, "choose_bfloat16_safe_dtype", staticmethod(lambda device=None: torch.bfloat16))
+    monkeypatch.setattr(diffusers, "Krea2Transformer2DModel", _TinyKrea2Transformer, raising=False)
+    reads: list[torch.dtype] = []
+
+    def _read(_path, *, compute_dtype, **_kwargs):
+        reads.append(compute_dtype)
+        return {"weight": torch.ones(2, 2, dtype=compute_dtype)}
+
+    monkeypatch.setattr(krea2_module, "gguf_sd_loader", _read)
+    path = tmp_path / "krea2.gguf"
+    path.touch()
+    config = Main_GGUF_Krea2_Config.model_construct(
+        key="krea2", name="krea2", path=str(path), variant=Krea2VariantType.Turbo
+    )
+    store = SharedCpuWeightsStore()
+    budget = RamBudget(10**9, store)
+    old = _loader(Krea2GGUFCheckpointModel, store, budget, "cuda:0", tmp_path)
+    new = _loader(Krea2GGUFCheckpointModel, store, budget, "cuda:1", tmp_path)
+    try:
+        models = {
+            loader: _load(loader, config, SubModelType.Transformer)
+            for loader in ([new, old] if reverse else [old, new])
+        }
+        assert models[old].weight.dtype == torch.float16
+        assert models[new].weight.dtype == torch.bfloat16
+        assert old._get_cache_key(config, SubModelType.Transformer) != new._get_cache_key(
+            config, SubModelType.Transformer
+        )
+        assert sorted(reads, key=str) == [torch.bfloat16, torch.float16]
+    finally:
+        for loader in (old, new):
+            loader._ram_cache.shutdown()
 
 
 def _gguf_driver(monkeypatch, path, model_class):
     import diffusers
 
     config = Main_GGUF_Krea2_Config.model_construct(path=str(path), variant=Krea2VariantType.Turbo)
-    loader = object.__new__(Krea2GGUFCheckpointModel)
-    loader._logger = MagicMock()
+    loader = _bare_gguf_loader()
     monkeypatch.setattr(diffusers, "Krea2Transformer2DModel", model_class, raising=False)
     monkeypatch.setattr(
         "invokeai.backend.model_manager.load.model_loaders.krea2.TorchDevice.choose_torch_device",

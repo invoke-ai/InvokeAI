@@ -692,6 +692,7 @@ def _nvidia_gpus(monkeypatch, capabilities: dict[str, tuple[int, int]]) -> list[
     monkeypatch.setattr(torch.version, "hip", None)
     monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
     monkeypatch.setattr(torch.cuda, "get_device_capability", lambda device=None: capabilities[str(device)])
+    monkeypatch.setattr(torch.cuda, "get_device_name", lambda device=None: "NVIDIA GeForce RTX 2080")
     return asked
 
 
@@ -712,6 +713,18 @@ def test_pre_ampere_float16_follows_the_target_gpu_capability(monkeypatch, capab
     finally:
         if use_session_device:
             TorchDevice.clear_session_device()
+
+
+@pytest.mark.parametrize("name", ["NVIDIA GeForce GTX 1650", "NVIDIA GeForce GTX 1660 Ti"])
+def test_gtx_16_series_stays_off_the_pre_ampere_float16_opt_in(monkeypatch, name):
+    """`choose_torch_dtype` keeps these cards out of float16; the opt-in helper uses the same check."""
+    _nvidia_gpus(monkeypatch, {"cuda:0": (7, 5)})
+    monkeypatch.setattr(torch.cuda, "get_device_name", lambda device=None: name)
+    device = torch.device("cuda:0")
+
+    assert TorchDevice.choose_torch_dtype(device) is torch.float32
+    assert TorchDevice.choose_float16_on_pre_ampere_dtype(device) is TorchDevice.choose_bfloat16_safe_dtype(device)
+    assert TorchDevice.choose_krea2_transformer_dtype(is_gguf=True, device=device) is torch.bfloat16
 
 
 def test_the_shared_bfloat16_policy_keeps_bfloat16_on_pre_ampere_gpus(monkeypatch):
