@@ -21,8 +21,7 @@ from invokeai.app.services.users.users_common import UserCreateRequest
 
 
 @pytest.fixture
-def client(monkeypatch: pytest.MonkeyPatch, invokeai_root_dir) -> TestClient:
-    monkeypatch.setenv("INVOKEAI_ROOT", invokeai_root_dir.as_posix())
+def client() -> TestClient:
     return TestClient(app)
 
 

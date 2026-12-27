@@ -2,6 +2,17 @@
 # without needing to explicitly import them. (https://docs.pytest.org/en/6.2.x/fixture.html)
 import logging
 import os
+import re
+import tempfile
+
+# The suite works in a root of its own, never in an installation the environment names or implies (the active venv's
+# parent, ~/invokeai): opening a database migrates it, and migrations 11, 12 and 24 delete files below the models
+# directory. Variables that put a directory, the database or the log elsewhere are blanked, which the config ignores.
+# Set before the imports below, for the reason given next. Each xdist worker has its own root.
+os.environ["INVOKEAI_ROOT"] = (_SUITE_ROOT := os.path.realpath(tempfile.mkdtemp(prefix="invokeai-test-root-")))
+os.environ.update(
+    {name: "" for name in os.environ if re.fullmatch(r"INVOKEAI_(\w+_DIR|DB_URL|LOG_HANDLERS)", name.upper())}
+)
 
 # Multiuser is the app's default; the suite tests single-user behavior unless a test passes `multiuser=True`, which
 # beats this environment value. Set before the imports below: some read `get_config()` at import time, which caches it.
@@ -131,6 +142,11 @@ def pytest_configure(config: pytest.Config) -> None:
     imageio_ffmpeg._utils._get_ffmpeg_exe = lambda: None
     # OpenCV reads backend priorities on first use; 0 disables its bundled ffmpeg backend.
     os.environ["OPENCV_VIDEOIO_PRIORITY_FFMPEG"] = "0"
+
+
+def pytest_unconfigure() -> None:
+    # The directory made above, never the one the variable names by now: that could be an installation.
+    shutil.rmtree(_SUITE_ROOT, ignore_errors=True)
 
 
 # Fixtures that put a test on the backend under test, which `-m uses_database` selects.

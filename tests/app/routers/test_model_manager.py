@@ -19,8 +19,7 @@ from invokeai.backend.model_manager.taxonomy import ModelSourceType, ModelType
 
 
 @pytest.fixture(autouse=True, scope="module")
-def client(invokeai_root_dir: Path) -> TestClient:
-    os.environ["INVOKEAI_ROOT"] = invokeai_root_dir.as_posix()
+def client() -> TestClient:
     return TestClient(app)
 
 

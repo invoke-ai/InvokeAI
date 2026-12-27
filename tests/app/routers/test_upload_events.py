@@ -1,8 +1,6 @@
 """The upload routes announce gallery-visible uploads so open galleries refresh without polling."""
 
 import io
-import os
-from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock
@@ -22,8 +20,7 @@ from invokeai.app.services.videos.videos_common import VideoDTO
 
 
 @pytest.fixture(autouse=True, scope="module")
-def client(invokeai_root_dir: Path) -> TestClient:
-    os.environ["INVOKEAI_ROOT"] = invokeai_root_dir.as_posix()
+def client() -> TestClient:
     return TestClient(app)
 
 

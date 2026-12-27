@@ -1,9 +1,7 @@
 """Integration tests for authentication router endpoints."""
 
 import json
-import os
 from datetime import datetime, timezone
-from pathlib import Path
 from typing import Any, Callable
 from unittest.mock import MagicMock
 from uuid import uuid4
@@ -40,9 +38,8 @@ def setup_jwt_secret():
 
 
 @pytest.fixture(autouse=True, scope="module")
-def client(invokeai_root_dir: Path) -> TestClient:
+def client() -> TestClient:
     """Create a test client for the FastAPI app."""
-    os.environ["INVOKEAI_ROOT"] = invokeai_root_dir.as_posix()
     return TestClient(app)
 
 

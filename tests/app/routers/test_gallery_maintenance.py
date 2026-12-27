@@ -1,7 +1,5 @@
 import asyncio
-import os
 from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
 from threading import Event, Lock
 from typing import Any
 from unittest.mock import Mock
@@ -39,8 +37,7 @@ def test_gallery_maintenance_openapi_contract() -> None:
 
 
 @pytest.fixture(scope="module")
-def client(invokeai_root_dir: Path) -> TestClient:
-    os.environ["INVOKEAI_ROOT"] = invokeai_root_dir.as_posix()
+def client() -> TestClient:
     return TestClient(app)
 
 

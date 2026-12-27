@@ -4,8 +4,6 @@ Tests to ensure users can only access their own data and cannot access
 other users' data unless explicitly shared.
 """
 
-import os
-from pathlib import Path
 from typing import Any
 
 import pytest
@@ -21,9 +19,8 @@ from invokeai.app.services.users.users_common import UserCreateRequest
 
 
 @pytest.fixture(autouse=True, scope="module")
-def client(invokeai_root_dir: Path) -> TestClient:
+def client() -> TestClient:
     """Create a test client for the FastAPI app."""
-    os.environ["INVOKEAI_ROOT"] = invokeai_root_dir.as_posix()
     return TestClient(app)
 
 
