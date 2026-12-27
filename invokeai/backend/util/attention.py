@@ -26,12 +26,12 @@ from invokeai.backend.util.sdpa_scope import (
 )
 
 
-def auto_detect_slice_size(latents: torch.Tensor, *, device: torch.device | None = None) -> str:
-    """Choose slicing for the attention device, which can differ from the current latent storage."""
+def auto_detect_slice_size(latents: torch.Tensor) -> str:
+    """Choose slicing by what is free on the latents' device."""
     positions = latents.size(dim=2) * latents.size(dim=3)
     # Sixteen attention matrices plus the four-byte temporary per element used by baddbmm.
     needed = 16 * positions * positions * (latents.element_size() + 4)
-    free = raw_free_bytes(device if device is not None else latents.device)
+    free = raw_free_bytes(latents.device)
     return "max" if needed > free * 3.0 / 4.0 or torch.backends.mps.is_available() else "balanced"
 
 
