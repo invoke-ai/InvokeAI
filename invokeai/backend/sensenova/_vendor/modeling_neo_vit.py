@@ -1,3 +1,6 @@
+# Modified by InvokeAI: use local absolute package imports.
+# See ../NOTICE.md for upstream provenance and local modifications.
+
 from typing import Optional, Tuple, Union
 
 import torch
