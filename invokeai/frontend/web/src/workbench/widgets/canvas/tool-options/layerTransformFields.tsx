@@ -1,8 +1,15 @@
-import type { CanvasLayerContract, LayerTransform, TransformAnchor, Vec2 } from '@workbench/canvas-engine/api';
+import type {
+  CanvasLayerContract,
+  CanvasLayerPreviewMutation,
+  LayerTransform,
+  TransformAnchor,
+  Vec2,
+} from '@workbench/canvas-engine/api';
 import type { ToolFormProps } from '@workbench/widgets/canvas/tool-presentation/toolFormContracts';
 
 import { Box, Flex, Stack } from '@chakra-ui/react';
 import { AspectRatioLockButton } from '@features/generation/components';
+import { AngleDial } from '@platform/ui/AngleDial';
 import { IconButton } from '@platform/ui/Button';
 import {
   hittableLayerRect,
@@ -25,7 +32,12 @@ import {
 } from '@workbench/widgets/canvas/engineStoreHooks';
 import { FormNumberField, useNumberCommit } from '@workbench/widgets/canvas/tool-presentation/FormControls';
 import { PropertyControlRow, PropertyRowLabel } from '@workbench/widgets/canvas/tool-presentation/PropertyPrimitives';
-import { reportFlipLayer, usePreparedCommit } from '@workbench/widgets/canvas/useStructuralCommit';
+import {
+  baselinePatch,
+  reportFlipLayer,
+  usePreparedCommit,
+  useStructuralPreview,
+} from '@workbench/widgets/canvas/useStructuralCommit';
 import { useActiveProjectSelector } from '@workbench/WorkbenchContext';
 import { TrianglesCenterlineDashedVerticalIcon, TrianglesCenterlineDashedHorizontalIcon } from 'lucide-react';
 import { type ReactNode, useCallback, useMemo } from 'react';
@@ -46,6 +58,18 @@ const wrapDegrees = (degrees: number): number => {
   return wrapped === -180 ? 180 : wrapped;
 };
 
+const toDegrees = (transform: LayerTransform): number => wrapDegrees(transform.rotation * RAD_TO_DEG);
+/** Turned about `local` to `degrees`; the transform itself, exactly, when it is already there. */
+const turnedTo = (transform: LayerTransform, local: Vec2, degrees: number): LayerTransform =>
+  degrees === toDegrees(transform)
+    ? transform
+    : retransformAbout(transform, local, { rotation: wrapDegrees(degrees) * DEG_TO_RAD });
+/** The transform a rotation preview replaced, which its later steps and its undo step start from. */
+const baselineTransform = (
+  baseline: CanvasLayerPreviewMutation | null,
+  transform: LayerTransform
+): LayerTransform | undefined => baselinePatch(baseline, { transform })?.transform as LayerTransform | undefined;
+
 interface SelectedLeaf {
   layer: CanvasLayerContract;
   locked: boolean;
@@ -60,6 +84,12 @@ type Axis = 'x' | 'y';
 export const useLayerTransformEditor = (engine: ToolFormProps['engine'], labelKey = 'widgets.transform.edit') => {
   const { t } = useTranslation();
   const commitPrepared = usePreparedCommit(engine);
+  const {
+    baseline: rotationBaseline,
+    cancel: cancelRotation,
+    commit: commitRotation,
+    preview: previewRotation,
+  } = useStructuralPreview(engine);
   const notify = useNotify();
   const session = useTransformSession(engine);
   const options = useTransformOptions(engine);
@@ -162,10 +192,57 @@ export const useLayerTransformEditor = (engine: ToolFormProps['engine'], labelKe
   const setRotation = useCallback(
     (degrees: number) => {
       if (transform) {
-        patch(retransformAbout(transform, local, { rotation: wrapDegrees(degrees) * DEG_TO_RAD }));
+        patch(turnedTo(transform, local, degrees));
       }
     },
     [local, patch, transform]
+  );
+  // The dial keeps the handlers a drag started with, so both read the layer as it is at each step. A session absorbs
+  // the turn; otherwise it previews on the layer and settles as one undo step.
+  const rotateLive = useCallback(
+    (degrees: number) => {
+      if (session) {
+        setRotation(degrees);
+        return;
+      }
+      if (!editable || !selected) {
+        return;
+      }
+      const { id } = selected.layer;
+      const live = rotationBaseline() ? null : engine.document.model()?.getLayer(id);
+      const start = baselineTransform(rotationBaseline(), selected.layer.transform) ?? live?.transform;
+      if (!start) {
+        return;
+      }
+      if (degrees === toDegrees(start)) {
+        cancelRotation();
+        return;
+      }
+      previewRotation({ id, patch: { transform: turnedTo(start, local, degrees) }, type: 'updateCanvasLayer' });
+    },
+    [cancelRotation, editable, engine, local, previewRotation, rotationBaseline, selected, session, setRotation]
+  );
+  const settleRotation = useCallback(
+    (degrees: number) => {
+      if (session || !editable || !selected) {
+        return;
+      }
+      const { id } = selected.layer;
+      commitRotation(t(labelKey), (model, baseline) => {
+        const current = model.getLayer(id);
+        if (!current) {
+          return { ids: [id], status: 'missing' };
+        }
+        const next = turnedTo(baselineTransform(baseline, current.transform) ?? current.transform, local, degrees);
+        return model.prepare({
+          before: baselinePatch(baseline, { transform: next }),
+          id,
+          patch: { transform: next },
+          type: 'patch',
+        });
+      });
+    },
+    [commitRotation, editable, labelKey, local, selected, session, t]
   );
   const setReferencePoint = useCallback(
     (referencePoint: TransformAnchor) => engine.interaction.set('transformOptions', { ...options, referencePoint }),
@@ -182,10 +259,12 @@ export const useLayerTransformEditor = (engine: ToolFormProps['engine'], labelKe
     hasContentBox: rect !== null,
     position,
     referencePoint: options.referencePoint,
+    rotateLive,
     setPosition,
     setReferencePoint,
     setRotation,
     setSize,
+    settleRotation,
     size,
     toggleAspectLink,
     transform,
@@ -289,7 +368,7 @@ export const LayerPositionRow = ({ engine, showLabel }: ToolFormProps & { showLa
 export const LayerTransformRows = ({ engine }: ToolFormProps) => {
   const { t } = useTranslation();
   const editor = useLayerTransformEditor(engine);
-  const { editable, flip, setRotation, setSize, size, transform } = editor;
+  const { editable, flip, rotateLive, setRotation, setSize, settleRotation, size, transform } = editor;
   const onWidth = useNumberCommit(useCallback((value: number) => setSize('x', value), [setSize]));
   const onHeight = useNumberCommit(useCallback((value: number) => setSize('y', value), [setSize]));
   const onRotation = useNumberCommit(setRotation);
@@ -327,9 +406,20 @@ export const LayerTransformRows = ({ engine }: ToolFormProps) => {
             aria-label={t('widgets.canvas.toolOptions.rotation')}
             disabled={!editable}
             suffix="°"
-            value={transform ? String(round2(wrapDegrees(transform.rotation * RAD_TO_DEG))) : ''}
+            value={transform ? String(round2(toDegrees(transform))) : ''}
             onValueCommit={onRotation}
           />
+          <Box flexShrink={0} ms="1">
+            <AngleDial
+              defaultValue={0}
+              disabled={!editable || !transform}
+              label={t('widgets.canvas.toolOptions.rotation')}
+              signed
+              value={transform ? toDegrees(transform) : 0}
+              onChange={rotateLive}
+              onChangeEnd={settleRotation}
+            />
+          </Box>
           <IconButton
             aria-label={t('widgets.transform.flipHorizontal')}
             disabled={flipDisabled}

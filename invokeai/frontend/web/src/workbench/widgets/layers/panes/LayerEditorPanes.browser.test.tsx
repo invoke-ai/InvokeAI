@@ -373,6 +373,23 @@ afterEach(async () => {
   harness.engine = null;
 });
 
+/** Fires on the dial at `degrees` clockwise from 12 o'clock, outside its rim. */
+const turnDial = (name: string, type: 'pointerdown' | 'pointermove' | 'pointerup', degrees: number) => {
+  const dial = page.getByRole('slider', { exact: true, name }).element().parentElement!;
+  const rect = dial.getBoundingClientRect();
+  const radians = (degrees * Math.PI) / 180;
+  return act(() =>
+    (type === 'pointerdown' ? dial : window).dispatchEvent(
+      new PointerEvent(type, {
+        bubbles: true,
+        button: 0,
+        clientX: rect.left + rect.width / 2 + Math.sin(radians) * 40,
+        clientY: rect.top + rect.height / 2 - Math.cos(radians) * 40,
+      })
+    )
+  );
+};
+
 let paneHarnessLayout: LayerEditorPaneLayout = { ...LAYER_EDITOR_PANE_DEFAULTS };
 const LayerEditorPanesHarness = () => {
   const [layout, setLayout] = useState(paneHarnessLayout);
@@ -704,6 +721,43 @@ describe('Tool property scrubbers', () => {
   });
 });
 
+describe('Gradient angle', () => {
+  it('previews a dial drag, records one step, and leaves an equivalent stored angle alone', async () => {
+    await mount(PropertiesPane, 'gradient');
+    harness.appliesMutations = true;
+    const source = () => {
+      const layer = getDocumentLayer(engine!.document.getDocument()!, 'l0');
+      return layer?.type === 'raster' && layer.source.type === 'gradient' ? layer.source : null;
+    };
+    await act(() => {
+      harness.project = applyCanvasProjectMutation(harness.project!, {
+        id: 'l0',
+        source: { ...GRADIENT_SOURCE, angle: -90 },
+        type: 'updateCanvasLayerSource',
+      });
+      harness.listeners.forEach((listener) => listener());
+      engine!.tools.setTool('gradient');
+    });
+    await settle();
+    const field = page.getByRole('spinbutton', { exact: true, name: 'Angle' });
+    await expect.element(field).toHaveValue('270');
+    await act(async () => {
+      await userEvent.fill(field, '270');
+      await userEvent.keyboard('{Enter}');
+    });
+    expect(source()?.angle).toBe(-90);
+
+    await turnDial('Angle', 'pointerdown', 0);
+    await turnDial('Angle', 'pointermove', 120);
+    await expect.element(field).toHaveValue('30');
+    expect(engine!.interaction.get('gradientOptions').angle).toBe(30);
+    expect(source()?.angle).toBe(-90);
+    await turnDial('Angle', 'pointerup', 120);
+    expect(source()?.angle).toBe(30);
+    expect(engine!.history.getEntries().past).toHaveLength(1);
+  });
+});
+
 describe('Transform tool options', () => {
   const selectPixelLayer = async (width = 450) => {
     await mount(PropertiesPane, 'layer', { width });
@@ -753,6 +807,17 @@ describe('Transform tool options', () => {
     for (const edge of rightEdges) {
       expect(edge).toBeLessThanOrEqual(right);
     }
+  });
+
+  it('turns the open session live from the dial, recording nothing until Apply', async () => {
+    await selectPixelLayer();
+    const start = engine!.interaction.get('transformSession')!.transform;
+    await turnDial('Rotation', 'pointerdown', 0);
+    await turnDial('Rotation', 'pointermove', 31);
+    expect(engine!.interaction.get('transformSession')!.transform.rotation).toBeCloseTo((60 * Math.PI) / 180);
+    await act(() => userEvent.keyboard('{Escape}'));
+    expect(engine!.interaction.get('transformSession')!.transform).toEqual(start);
+    expect(engine!.history.getEntries().past).toEqual([]);
   });
 
   it('places resampling above Position in the actual tool form and edits the active session', async () => {
@@ -902,6 +967,44 @@ describe('Transform pane', () => {
     await expect.element(width).toHaveValue('50');
     await act(() => userEvent.keyboard('{Enter}'));
     await expect.element(width).toHaveValue('100');
+  });
+
+  it('turns the layer live from the dial about its centre, as one undo step or none', async () => {
+    await mount(TransformPane, 'layer');
+    harness.appliesMutations = true;
+    await act(() => {
+      harness.project = applyCanvasProjectMutation(harness.project!, {
+        type: 'updateCanvasLayerSource',
+        id: 'l0',
+        source: { type: 'paint', bitmap: { imageName: 'test.png', width: 100, height: 50 } },
+      });
+      harness.listeners.forEach((listener) => listener());
+    });
+    const transform = () => getDocumentLayer(harness.project!.canvas.document, 'l0')!.transform;
+    const start = transform();
+    const x = page.getByRole('spinbutton', { exact: true, name: 'X' });
+    await turnDial('Rotation', 'pointerdown', 0);
+    await turnDial('Rotation', 'pointermove', 31);
+    await settle();
+    expect(transform().rotation).toBeCloseTo((60 * Math.PI) / 180);
+    await expect.element(page.getByRole('spinbutton', { exact: true, name: 'Rotation' })).toHaveValue('60');
+    await expect.element(x).toHaveValue('42.29');
+    expect(engine!.history.getEntries().past).toEqual([]);
+
+    await act(() => userEvent.keyboard('{Escape}'));
+    await settle();
+    expect(transform()).toEqual(start);
+    expect(engine!.history.getEntries().past).toEqual([]);
+
+    await turnDial('Rotation', 'pointerdown', 0);
+    await turnDial('Rotation', 'pointermove', 20);
+    await turnDial('Rotation', 'pointermove', 31);
+    await turnDial('Rotation', 'pointerup', 31);
+    await settle();
+    expect(transform().rotation).toBeCloseTo((60 * Math.PI) / 180);
+    expect(engine!.history.getEntries().past).toEqual(['Transform layer']);
+    await act(() => engine!.history.undo());
+    expect(transform()).toEqual(start);
   });
 
   it('keeps resampling controls in the tool options rather than layer properties', async () => {
