@@ -197,7 +197,15 @@ def test_native_checkpoint_rejects_unsupported_dtype(tiny_checkpoint):
         load_sensenova_checkpoint(directory)
 
 
-def test_native_checkpoint_rejects_path_traversal(tiny_checkpoint):
+@pytest.mark.parametrize(
+    ("filename", "message"),
+    [
+        ("../outside.safetensors", "not a relative path inside the model folder"),
+        ("weights/model.safetensors", "Invalid SenseNova shard filename"),
+        ("model.bin", "Invalid SenseNova shard filename"),
+    ],
+)
+def test_native_checkpoint_rejects_invalid_shard_names(tiny_checkpoint, filename, message):
     from invokeai.backend.sensenova.checkpoint import load_sensenova_checkpoint
 
     directory, _ = tiny_checkpoint
@@ -205,11 +213,11 @@ def test_native_checkpoint_rejects_path_traversal(tiny_checkpoint):
     index = json.loads(index_path.read_text(encoding="utf-8"))
 
     name = next(iter(index["weight_map"]))
-    index["weight_map"][name] = "../outside.safetensors"
+    index["weight_map"][name] = filename
 
     index_path.write_text(json.dumps(index), encoding="utf-8")
 
-    with pytest.raises(ValueError, match="Invalid SenseNova shard filename"):
+    with pytest.raises(ValueError, match=message):
         load_sensenova_checkpoint(directory)
 
 

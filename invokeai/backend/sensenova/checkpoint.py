@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any
 from invokeai.app.util.path_safety import is_plain_filename
 from invokeai.backend.model_manager.model_on_disk import (
     read_safetensors_header,
+    read_shard_index_weight_map,
     safetensors_payload_bytes,
 )
 
@@ -24,20 +25,12 @@ def checkpoint_shards(directory: Path) -> dict[Path, set[str]]:
             "Install the native SenseNova BF16 checkpoint."
         )
 
-    index = json.loads(index_path.read_text(encoding="utf-8"))
-
-    if not isinstance(index, dict):
-        raise ValueError(f"{index_path} is not a JSON object.")
-
-    weight_map = index.get("weight_map")
-
-    if not isinstance(weight_map, dict) or not weight_map:
-        raise ValueError(f"{index_path} has no valid weight_map.")
+    weight_map = read_shard_index_weight_map(index_path)
 
     shards: dict[Path, set[str]] = {}
 
     for key, filename in weight_map.items():
-        if not isinstance(filename, str) or not is_plain_filename(filename) or not filename.endswith(".safetensors"):
+        if not is_plain_filename(filename) or not filename.endswith(".safetensors"):
             raise ValueError(f"Invalid SenseNova shard filename: {filename!r}")
 
         shard = directory / filename

@@ -1,6 +1,6 @@
 ---
 title: New Model Type Integration Checklist
-description: A step-by-step checklist for integrating a new model architecture into InvokeAI, from the model manager to the webv2 frontend and the tests that enforce completeness.
+description: A step-by-step checklist for integrating a new model architecture into InvokeAI, from the model manager to the frontend and the tests that enforce completeness.
 lastUpdated: 2026-10-28
 ---
 
@@ -11,7 +11,7 @@ This guide covers every step needed to add a new model architecture to InvokeAI:
 - the model manager, which identifies and loads the files
 - the architecture declaration
 - the invocations that form the generation graph
-- the webv2 frontend
+- the frontend
 - the tests and CI gates that enforce completeness
 
 :::note
@@ -31,7 +31,7 @@ Start with [Extending an existing architecture](#14-extending-an-existing-archit
 :::
 
 :::caution[Frontend scope]
-Frontend work targets **webv2** (`invokeai/frontend/webv2`) only. The legacy UI in `invokeai/frontend/webv1` gets no graph builders or UI for new architectures. Shared generated OpenAPI artifacts live in `invokeai/frontend/api`, which CI checks; see [Tests and CI gates](#13-tests-and-ci-gates).
+The frontend lives in `invokeai/frontend/web`. Shared generated OpenAPI artifacts live in `invokeai/frontend/api`, which CI checks; see [Tests and CI gates](#13-tests-and-ci-gates).
 :::
 
 :::tip[Start with the scaffolder]
@@ -161,7 +161,7 @@ It checks only that the facets are *present*, not that their values are right.
 | `ConditioningFacet` | yes | The `*ConditioningInfo` class the text encoder writes | The safe-globals list for conditioning deserialization |
 | `DefaultSettingsFacet` | yes | Steps, CFG or guidance, scheduler and size per variant (`None` is the fallback); optional `by_name_hint` | Stored on the model config at identification; prefills the UI |
 | `ModalityFacet` | yes | Modes (`txt2img`, `img2img`, `inpaint`, `outpaint`, video modes) and `metadata_slug` | Must equal `GENERATION_MODES`; which canvas tools the UI offers |
-| `FeaturesFacet` | yes | Negative prompt, `dimension_grid`, `max_dimension`, guidance label and range, scheduler set, control kinds, reference images, regional guidance, and more | Served to webv2 at `GET /api/v2/models/capabilities` |
+| `FeaturesFacet` | yes | Negative prompt, `dimension_grid`, `max_dimension`, guidance label and range, scheduler set, control kinds, reference images, regional guidance, and more | Served to the frontend at `GET /api/v2/models/capabilities` |
 | `VaeFacet` | no | VAE bases (and channel counts) the architecture decodes with | Model loader VAE field, the Generate VAE picker, which VAEs Related Models lets you link, loader validation |
 | `VariantFacet` | no | Variant enum per `ModelType` | Variant consistency tests |
 | `UNetDownscaleFacet` | no | UNet downscale factor | SD-family UNets only |
@@ -222,7 +222,7 @@ Things to get right:
   Otherwise, declare a new `LatentSpace` in that file. Compute its projection with `scripts/generate_vae_linear_approximation.py` rather than guessing it.
 - **Grid and guidance** are pinned to the denoise node by tests:
   - `dimension_grid` must equal the `multiple_of` on the node's width and height.
-  - `max_dimension` (default 4096) is the largest width or height the architecture offers. It is served in the capabilities, and webv2 clamps every dimension input to it. It must equal the `le` on the denoise node's width and height, and must be a multiple of `dimension_grid` and of every `dimension_grid_by_variant` value. `tests/backend/architectures/test_features.py` pins both. An architecture that raises it, as MiniMax-H3-Image does (6272), must bound its node to match.
+  - `max_dimension` (default 4096) is the largest width or height the architecture offers. It is served in the capabilities, and the frontend clamps every dimension input to it. It must equal the `le` on the denoise node's width and height, and must be a multiple of `dimension_grid` and of every `dimension_grid_by_variant` value. `tests/backend/architectures/test_features.py` pins both. An architecture that raises it, as MiniMax-H3-Image does (6272), must bound its node to match.
   - `guidance_min` and `guidance_max` must match the `ge` and `le` of the guidance field.
   - A constraint that the node only enforces inside `invoke()`, per variant, goes in `dimension_grid_by_variant`.
 - **`VaeFacet`** replaces the default rule, under which an architecture accepts only its own base. List every accepted base explicitly, including the architecture's own if it applies. Z-Image, for example, accepts only FLUX VAEs.
@@ -658,7 +658,7 @@ Packages are discovered automatically. A directory of node modules without an `_
 
 5. **LoRA loaders** (if LoRA is supported, see [Optional features](#12-optional-features))
 
-   `new_model_lora_loader` and `new_model_lora_collection_loader`. webv2 uses the collection loader.
+   `new_model_lora_loader` and `new_model_lora_collection_loader`. The frontend uses the collection loader.
 </Steps>
 
 :::tip[Checklist: Invocations]{icon="approve-check"}
@@ -700,7 +700,7 @@ File: `invokeai/app/invocations/metadata.py`
    ]
    ```
 
-   They must equal the `ModalityFacet` declaration: `<metadata_slug>_<mode>` for each mode. `tests/backend/architectures/test_modality.py` compares the two. webv2 writes `<slug>_txt2img`, and the canvas derives the other modes by replacing `txt2img`, so declare all four image modes if the canvas supports them.
+   They must equal the `ModalityFacet` declaration: `<metadata_slug>_<mode>` for each mode. `tests/backend/architectures/test_modality.py` compares the two. The frontend writes `<slug>_txt2img`, and the canvas derives the other modes by replacing `txt2img`, so declare all four image modes if the canvas supports them.
 
 2. **Register metadata labels and submodels in `CORE_METADATA_REGISTRY`.**
 
@@ -787,11 +787,11 @@ Put license restrictions in the description; the Ideogram 4 and MiniMax H3 descr
 
 ---
 
-## 11. Frontend (webv2)
+## 11. Frontend
 
-webv2 does not keep per-architecture tables of its own. Grid, default settings, negative-prompt behavior, guidance label and range, scheduler set, VAE acceptance, control kinds and reference-image limits all come from the backend's `FeaturesFacet`, `DefaultSettingsFacet` and `VaeFacet`, served at `GET /api/v2/models/capabilities`. What webv2 owns is the graph topology and the per-family UI.
+The frontend does not keep per-architecture tables of its own. Grid, default settings, negative-prompt behavior, guidance label and range, scheduler set, VAE acceptance, control kinds and reference-image limits all come from the backend's `FeaturesFacet`, `DefaultSettingsFacet` and `VaeFacet`, served at `GET /api/v2/models/capabilities`. What the frontend owns is the graph topology and the per-family UI.
 
-Paths below are relative to `invokeai/frontend/webv2/src/features/generation/core/` unless stated otherwise.
+Paths below are relative to `invokeai/frontend/web/src/features/generation/core/` unless stated otherwise.
 
 <Steps>
 1. **Regenerate the capabilities fixture**
@@ -800,7 +800,7 @@ Paths below are relative to `invokeai/frontend/webv2/src/features/generation/cor
    REGEN_CAPABILITIES_FIXTURE=1 uv run --no-sync pytest tests/backend/architectures/test_capabilities_fixture.py
    ```
 
-   This rewrites `invokeai/frontend/webv2/src/features/models/core/__fixtures__/architectureCapabilities.json`. The mock backend and the unit tests read it. The Models feature owns the served table; Generation maps it onto its policy, and the Generate VAE picker and Related Models' VAE links both read the base's `VaeFacet` from it.
+   This rewrites `invokeai/frontend/web/src/features/models/core/__fixtures__/architectureCapabilities.json`. The mock backend and the unit tests read it. The Models feature owns the served table; Generation maps it onto its policy, and the Generate VAE picker and Related Models' VAE links both read the base's `VaeFacet` from it.
 
 2. **Mark the base as buildable**
 
@@ -812,7 +812,7 @@ Paths below are relative to `invokeai/frontend/webv2/src/features/generation/cor
 
    Add `buildNewModelGraph` and register it in `GRAPH_BUILDERS`, which `satisfies Record<SupportedGenerateBase, …>`, so the compiler reports a missing entry. `buildZImageGraph` and `buildKrea2Graph` are good templates:
 
-   ```ts title="invokeai/frontend/webv2/src/features/generation/core/graph.ts"
+   ```ts title="invokeai/frontend/web/src/features/generation/core/graph.ts"
    const buildNewModelGraph = (
      settings: GenerateSettings,
      model: MainModelConfig,
@@ -924,7 +924,7 @@ Paths below are relative to `invokeai/frontend/webv2/src/features/generation/cor
    - `src/features/models/core/types.ts`: `ModelBase`
    - `src/features/models/core/taxonomy.ts`: variant values -- labels in `MODEL_VARIANT_LABELS`, main-model variants in `MAIN_VARIANTS_BY_BASE`, the variants of other types in `VARIANTS_BY_TYPE`
    - `src/features/models/core/relationships.ts`: which encoder types may link to the base (VAE links follow the served `VaeFacet`)
-   - New user-facing strings go in `invokeai/frontend/webv2/public/locales/en.json`.
+   - New user-facing strings go in `invokeai/frontend/web/public/locales/en.json`.
 
    A new **model type** (an encoder family) has its own set:
    - `ModelTaxonomyType` in `types.ts`, and its label in the type list at the top of `taxonomy.ts`
@@ -940,14 +940,14 @@ Paths below are relative to `invokeai/frontend/webv2/src/features/generation/cor
 9. **Regenerate the graph contract**
 
    ```sh
-   cd invokeai/frontend/webv2
+   cd invokeai/frontend/web
    pnpm test src/features/generation/core/graphCoverage.test.ts -u
    ```
 
    This rewrites `__snapshots__/generateGraphNodeTypes.json`. Graph coverage and the image recall contract compile each base in the shapes listed in `graphCoverage.testing.ts`; a variant that changes the graph needs its own entry in `SHAPE_OVERRIDES`, and a component variant a slot filters for needs to be in `CANDIDATE_VARIANTS`, or neither test ever builds that graph. Then raise `SUPPORTED_BASE_COUNTS["generate"]` in `tests/app/invocations/test_frontend_graph_node_types.py`, and `LITERAL_FLOORS` if needed. That Python test checks every node type, edge field and literal value the builders emit against the backend's invocation registry.
 </Steps>
 
-:::tip[Checklist: webv2]{icon="approve-check"}
+:::tip[Checklist: frontend]{icon="approve-check"}
 - [ ] Capabilities fixture regenerated
 - [ ] `contracts.ts`, `supportedBases.ts` and its test
 - [ ] Builder in `graph.ts` and registered in `GRAPH_BUILDERS`
@@ -958,7 +958,7 @@ Paths below are relative to `invokeai/frontend/webv2/src/features/generation/cor
 - [ ] Model registry, labels, `en.json`
 - [ ] `SHAPE_OVERRIDES` / `CANDIDATE_VARIANTS` for variant-dependent graphs
 - [ ] Graph snapshot regenerated, `SUPPORTED_BASE_COUNTS` raised
-- [ ] Changed interactions verified in the browser (`--webv2`)
+- [ ] Changed interactions verified in the browser
 :::
 
 ---
@@ -972,21 +972,21 @@ Paths below are relative to `invokeai/frontend/webv2/src/features/generation/cor
 - **Backend config:** add `LoRA_LyCORIS_NewModel_Config(LoRA_LyCORIS_Config_Base, Config_Base)` in `configs/lora.py`, a record with the family's base (and a `LoRA_Diffusers_*` one if trainers save it as a diffusers folder). It reads the recognition and adds nothing but its own fields, such as a variant. Cover it with stripped LoRA fixtures in `tests/model_identification/stripped_models/`, and add the new layouts to the LoRA family corpus, which checks that every case is claimed by exactly one family or refused as recorded. Its cases live in the data module `tests/backend/model_manager/configs/lora_family_corpus.py`; a fixture under `tests/backend/patches/lora_conversions/lora_state_dicts/` joins it by itself once its file-name prefix is listed in `_FIXTURE_FAMILIES` there, with the outcome that prefix names.
 - **Conversion:** add a `lora_model_from_new_model_state_dict` in `invokeai/backend/patches/lora_conversions/` and make it the entry's `convert`, imported inside the function. `LoRALoader` converts with the family registered for the model's stored base. Handle every naming convention in circulation: diffusers/PEFT, Kohya, and ComfyUI, including fused projections. Test that every layer of a real layout resolves to a module of the transformer built on the meta device.
 - **Nodes** use `new_model_lora_loader` and `new_model_lora_collection_loader`. The denoise node patches the transformer and uses sidecar patching on quantized weights (`requires_sidecar_patching`). A sidecar patch stays on the device for the whole run, including on fp8 weights where the patcher selects it automatically. Include its size in the activation estimate. For a plain byte reservation, pass `handle.working_memory_with_extra(patch_bytes, working_mem_bytes=transient_bytes)` as `working_mem_bytes` to `model_on_device()`. The handle adds the patch above the larger of the transient and the configured floor.
-- **webv2:** `addTransformerLoraCollectionLoader(...)` in the builder, and add the base to `LORA_SUPPORTED_BASES` (`baseGenerationPolicies.ts`), which decides whether Generate offers concepts at all. Add variant rules in `isLoraCompatibleWithModel` (`settings.ts`).
+- **frontend:** `addTransformerLoraCollectionLoader(...)` in the builder, and add the base to `LORA_SUPPORTED_BASES` (`baseGenerationPolicies.ts`), which decides whether Generate offers concepts at all. Add variant rules in `isLoraCompatibleWithModel` (`settings.ts`).
 
 ### Reference images
 
 - Backend: set `FeaturesFacet.max_reference_images`, plus `reference_images_require_variant` if only one variant supports them or `reference_images_require_vision_tower` if the images are read by a Qwen3-VL vision tower the effective encoder must carry. Wire the images into the text encoder and/or the denoise node, as the reference pipeline does.
-- webv2: extend the reference-image config union (`types.ts`); the config-type set and the normalize, clone and sync switches in `settings.ts`; the persisted union in `src/workbench/canvasMigration.ts`; and `getDefaultReferenceImageConfig` and `getReferenceImageConfigSupported` (`baseGenerationPolicies.ts`). Wire the images in the builder, and report any setting that keeps them from running in `getReferenceImageValidationReasons`, not only from the builder.
+- frontend: extend the reference-image config union (`types.ts`); the config-type set and the normalize, clone and sync switches in `settings.ts`; the persisted union in `src/workbench/canvasMigration.ts`; and `getDefaultReferenceImageConfig` and `getReferenceImageConfigSupported` (`baseGenerationPolicies.ts`). Wire the images in the builder, and report any setting that keeps them from running in `getReferenceImageValidationReasons`, not only from the builder.
 
 ### Control and regional guidance
 
-- Control: set `FeaturesFacet.control_kinds`. Add the config (`configs/controlnet.py`, base class `ControlNet_Checkpoint_Config_Base`) and the node. In webv2, update `canvas/controlValidation.ts`, `canvas/addControlLayers.ts` and `src/workbench/widgets/layers/controlModelOptions.ts`.
-- Regional guidance: set `FeaturesFacet.supports_regional_guidance` and honor the conditioning `mask` in the denoise node. In webv2, update `canvas/addRegionalGuidance.ts`. For mask-based regions, the builder must also return non-null `FamilyGraph.conditioning` naming the global prompt nodes and the collectors they join. Layout-based regions instead name `FamilyGraph.layoutPrompt`. Cover the new wiring through `generateGraphCases` and the `family graph facts` tests in `graph.test.ts`.
+- Control: set `FeaturesFacet.control_kinds`. Add the config (`configs/controlnet.py`, base class `ControlNet_Checkpoint_Config_Base`) and the node. In the frontend, update `canvas/controlValidation.ts`, `canvas/addControlLayers.ts` and `src/workbench/widgets/layers/controlModelOptions.ts`.
+- Regional guidance: set `FeaturesFacet.supports_regional_guidance` and honor the conditioning `mask` in the denoise node. In the frontend, update `canvas/addRegionalGuidance.ts`. For mask-based regions, the builder must also return non-null `FamilyGraph.conditioning` naming the global prompt nodes and the collectors they join. Layout-based regions instead name `FamilyGraph.layoutPrompt`. Cover the new wiring through `generateGraphCases` and the `family graph facts` tests in `graph.test.ts`.
 
 ### PiD decoding
 
-Declare `PiDDecoderVariantType` in the `VariantFacet`, and extend `configs/pid_decoder.py`, `load/model_loaders/pid_decoder.py` and `backend/pid/decode.py`. In webv2, update `pid.ts` and `pidGraph.ts`.
+Declare `PiDDecoderVariantType` in the `VariantFacet`, and extend `configs/pid_decoder.py`, `load/model_loaders/pid_decoder.py` and `backend/pid/decode.py`. In the frontend, update `pid.ts` and `pidGraph.ts`.
 
 ### Tiny AutoEncoder previews
 
@@ -1020,16 +1020,16 @@ Several tests pin hand-maintained tables, so a new architecture has to extend th
 | `tests/backend/architectures/test_conditioning.py` | The pinned numbers of conditioning types and architectures |
 | `tests/backend/architectures/test_variants.py` | A `base=Any` variant enum in `BASE_AGNOSTIC_VARIANT_ENUMS`; an architecture that gains variants out of the pinned list of variant-less ones. Otherwise it checks the variant lists and unique values itself |
 | `tests/backend/architectures/test_modality.py` | Nothing if `GENERATION_MODES` matches `ModalityFacet` |
-| `tests/backend/architectures/test_capabilities_fixture.py` | Regenerate the webv2 fixture (see section 11) |
+| `tests/backend/architectures/test_capabilities_fixture.py` | Regenerate the frontend fixture (see section 11) |
 | `tests/app/invocations/test_denoise_metadata.py` | Automatically checks `WithMetadata` and `MetadataOutput` on every `*denoise*` node; add a per-node metadata contract test for the new denoise node |
 | `tests/app/invocations/test_frontend_graph_node_types.py` | `SUPPORTED_BASE_COUNTS`, possibly `LITERAL_FLOORS` |
 | `tests/app/invocations/test_ideal_size.py` | A row in `IDEAL_SIZE_AT_NODE_DEFAULTS`: the size Ideal Size returns for the base at the node's defaults, derived by hand from the declared default size and `dimension_grid` |
 | `tests/backend/model_manager/load/test_diffusers_0XX_compatibility.py` | New classes, when the dependency is bumped |
 | `tests/test_package_data.py` | Nothing if `package-data` covers the vendored files; it checks them |
-| `src/features/generation/core/graphCoverage.testing.ts` (webv2) | `SHAPE_OVERRIDES` and `CANDIDATE_VARIANTS` for variant-dependent graphs; a non-default value in `recallTunedSettingsFor` for a new recalled setting |
-| `src/workbench/image-actions/imageRecallContract.test.ts` (webv2) | An `IMAGE_RECALL_CONTRACT` entry for every metadata key the builder writes |
-| `src/features/generation/core/graphBuilder.ts` (webv2) | A `RECORDED_COMPONENT_FIELDS` entry for every component field of the loader node |
-| `src/workbench/image-actions/imageRecordWriteGate.test.ts` (webv2) | A `VARIATIONS` entry for a new `GenerateSettings` key |
+| `src/features/generation/core/graphCoverage.testing.ts` (frontend) | `SHAPE_OVERRIDES` and `CANDIDATE_VARIANTS` for variant-dependent graphs; a non-default value in `recallTunedSettingsFor` for a new recalled setting |
+| `src/workbench/image-actions/imageRecallContract.test.ts` (frontend) | An `IMAGE_RECALL_CONTRACT` entry for every metadata key the builder writes |
+| `src/features/generation/core/graphBuilder.ts` (frontend) | A `RECORDED_COMPONENT_FIELDS` entry for every component field of the loader node |
+| `src/workbench/image-actions/imageRecordWriteGate.test.ts` (frontend) | A `VARIATIONS` entry for a new `GenerateSettings` key |
 
 Beyond those tables, test what can silently go wrong:
 - detection of every format, including negative cases against similar architectures
@@ -1052,9 +1052,9 @@ python ../../../scripts/generate_openapi_schema.py | pnpm typegen
 **Before review:**
 - Ruff (`uv tool run ruff@0.11.2 check` and `format --check`)
 - the focused tests, then the full Python suite
-- webv2 `lint:oxc`, `lint:tsc`, `architecture:check` and Vitest
+- frontend `lint:oxc`, `lint:tsc`, `architecture:check` and Vitest
 - a real generation in every mode on a GPU, compared against the reference pipeline with the same seed and settings
-- the browser flows in webv2: install, generate, canvas modes, recall
+- the frontend browser flows: install, generate, canvas modes, recall
 
 ---
 
@@ -1082,7 +1082,7 @@ Anima-2.9B (40 blocks instead of 28) needed only the second row. Anima-3.8B (52 
 
 4. **Invocations.** New inputs optional, so existing workflows keep validating; node version bumps. The model loader checks the main model's variant and fails with a message naming what is missing, rather than letting the denoise node meet a `None`.
 
-5. **Frontend.** The per-variant slot and builder branch ([11.4](#11-frontend-webv2)), the variant in `MAIN_VARIANTS_BY_BASE` and `MODEL_VARIANT_LABELS`, `SHAPE_OVERRIDES` for both variants.
+5. **Frontend.** The per-variant slot and builder branch ([11.4](#11-frontend)), the variant in `MAIN_VARIANTS_BY_BASE` and `MODEL_VARIANT_LABELS`, `SHAPE_OVERRIDES` for both variants.
 
 6. **Unsupported releases.** Refuse a recognized checkpoint you do not support with `InvalidMatchError` and a pointer to the one you do.
 
@@ -1135,7 +1135,7 @@ A minimal txt2img integration with a Diffusers main model, reusing an existing V
         - \_\_init\_\_.py
     - stable_diffusion/diffusion/conditioning_data.py
   - invocation_api/\_\_init\_\_.py
-  - frontend/webv2/src/features
+  - frontend/web/src/features
     - generation/core
       - contracts.ts
       - supportedBases.ts
@@ -1157,7 +1157,7 @@ For **img2img, inpaint and outpaint**, add:
 - invokeai
   - app/invocations/vae
     - new_model_image_to_latents.py
-  - frontend/webv2/src/features/generation/core
+  - frontend/web/src/features/generation/core
     - graph.ts the builder's `latents`
     - canvas/compileCanvasGraph.test.ts `BASE_CASES`
 </FileTree>

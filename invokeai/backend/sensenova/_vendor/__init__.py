@@ -1,3 +1,6 @@
+# Modified by InvokeAI: adapt package imports and exports and omit unused auto-registration.
+# See ../NOTICE.md for upstream provenance and local modifications.
+
 from __future__ import annotations
 
 from invokeai.backend.sensenova._vendor.configuration_neo_chat import NEOChatConfig, NEOLLMConfig
