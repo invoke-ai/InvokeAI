@@ -149,7 +149,7 @@ class TestAuthenticationOverhead:
         start_time = time.time()
         for _ in range(iterations):
             # Simulate login flow
-            user = user_service.authenticate("perf@example.com", "TestPass123")
+            user = user_service.verify_credentials("perf@example.com", "TestPass123")
             assert user is not None
 
             # Create token
@@ -345,7 +345,7 @@ class TestConcurrentAuthOperations:
 
         def authenticate_user(user_index: int):
             # Authenticate
-            user = user_service.authenticate(f"concurrent{user_index}@example.com", "TestPass123")
+            user = user_service.verify_credentials(f"concurrent{user_index}@example.com", "TestPass123")
             if user is None:
                 return False
 
@@ -391,7 +391,7 @@ class TestScalabilityBenchmarks:
             success_count = 0
             for _ in range(num_requests):
                 # Authenticate
-                user = user_service.authenticate(f"load{user_index}@example.com", "TestPass123")
+                user = user_service.verify_credentials(f"load{user_index}@example.com", "TestPass123")
                 if user is None:
                     continue
 

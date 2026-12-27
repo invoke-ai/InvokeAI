@@ -7,6 +7,7 @@ import {
   getAuthSession,
   getCapabilities,
   LoginScreen,
+  ProxySignInGate,
   readLoginReturnPath,
   SessionExpiryNotice,
   SetupScreen,
@@ -85,7 +86,14 @@ const RouterError = ({ error, reset }: ErrorComponentProps) => {
   );
 };
 
-const rootRoute = createRootRoute({ component: Outlet, errorComponent: RouterError });
+const RootLayout = () => (
+  <>
+    <Outlet />
+    <ProxySignInGate />
+  </>
+);
+
+const rootRoute = createRootRoute({ component: RootLayout, errorComponent: RouterError });
 
 const DEFAULTS_RULES_LOADING: ModelDefaultsRulesState = { status: 'loading' };
 const DEFAULTS_RULES_UNAVAILABLE: ModelDefaultsRulesState = { status: 'unavailable' };
