@@ -1,6 +1,6 @@
-"""The Anima ControlNet-LLLite canvas graphs webv2 compiles are graphs this backend accepts.
+"""The Anima ControlNet-LLLite canvas graphs the frontend compiles are graphs this backend accepts.
 
-`animaLLLiteCanvasGraphs.json` is written by webv2's `compileCanvasGraph.test.ts` (regenerate with
+`animaLLLiteCanvasGraphs.json` is written by the frontend's `compileCanvasGraph.test.ts` (regenerate with
 `vitest -u`) from the real canvas compiler: a complete inpainting submission with three control-layer
 adapters, an inpainting submission with the optional 4-channel inpaint adapter alone, and an outpainting
 submission that adds that adapter beside a control layer. The frontend routes any number of adapters through
@@ -28,7 +28,7 @@ FIXTURE_PATH = (
     Path(__file__).parents[3]
     / "invokeai"
     / "frontend"
-    / "webv2"
+    / "web"
     / "src"
     / "features"
     / "generation"

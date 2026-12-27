@@ -182,7 +182,7 @@ cython_debug/
 .DS_Store
 
 # Let the frontend manage its own gitignore
-!invokeai/frontend/webv1/*
+!invokeai/frontend/web/*
 
 # Scratch folder
 .scratch/
