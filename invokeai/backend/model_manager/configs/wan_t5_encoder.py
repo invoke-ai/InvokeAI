@@ -11,7 +11,6 @@ Two layouts are accepted: the diffusers folder, and a single llama.cpp GGUF
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from typing import Any, Literal, Self
 
@@ -34,6 +33,7 @@ from invokeai.backend.model_manager.util.llamacpp_t5 import (
     is_llamacpp_t5_encoder_state_dict,
 )
 from invokeai.backend.quantization.gguf.ggml_tensor import GGMLTensor
+from invokeai.backend.util.json_file import read_json_object
 
 
 def _read_text_encoder_model_type(mod: ModelOnDisk) -> str | None:
@@ -47,9 +47,8 @@ def _read_text_encoder_model_type(mod: ModelOnDisk) -> str | None:
     for path in candidates:
         if path.exists():
             try:
-                with path.open("r", encoding="utf-8") as f:
-                    config = json.load(f)
-            except (json.JSONDecodeError, OSError, RecursionError):
+                config = read_json_object(path)
+            except (OSError, ValueError):
                 continue
             mt = config.get("model_type")
             if isinstance(mt, str):

@@ -1,4 +1,3 @@
-import json
 from pathlib import Path
 from typing import Any, Literal, Optional, Self
 
@@ -22,6 +21,7 @@ from invokeai.backend.model_manager.util.llamacpp_t5 import is_llamacpp_t5_encod
 from invokeai.backend.quantization.gguf.ggml_tensor import GGMLTensor
 from invokeai.backend.quantization.sdnq.detection import folder_has_sdnq_keys
 from invokeai.backend.t5.t5_tokenizer import T5_VOCAB_SIZE
+from invokeai.backend.util.json_file import read_json_object
 
 # The width of T5 v1.1 XXL, the encoder FLUX.1 and SD 3 condition on.
 T5_XXL_D_MODEL = 4096
@@ -187,9 +187,8 @@ class T5Encoder_SDNQ_Config(Config_Base):
         quant_config_path = te_dir / "quantization_config.json"
         if quant_config_path.exists():
             try:
-                with open(quant_config_path, "r", encoding="utf-8") as f:
-                    quant_config = json.load(f)
-            except (OSError, ValueError, RecursionError):
+                quant_config = read_json_object(quant_config_path)
+            except (OSError, ValueError):
                 quant_config = {}
             if quant_config.get("quant_method") == "sdnq":
                 return

@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 
 from invokeai.backend.model_manager.configs.factory import _MAX_FILES_IN_MODEL_DIR, ModelConfigFactory
-from tests.fixtures.nested_json import JSON_NESTED_TOO_DEEP
+from tests.fixtures.unreadable_json import UNREADABLE_JSON_FILES
 
 
 def _fill_directory(path: Path) -> None:
@@ -20,9 +20,9 @@ def test_large_directory_with_generic_config_is_rejected(tmp_path: Path) -> None
         ModelConfigFactory._validate_path_looks_like_model(tmp_path)
 
 
-@pytest.mark.parametrize("config", ["[]", "{not json", JSON_NESTED_TOO_DEEP], ids=["array", "text", "nested-too-deep"])
-def test_large_directory_with_an_unusable_config_is_rejected(tmp_path: Path, config: str) -> None:
-    (tmp_path / "config.json").write_text(config)
+@pytest.mark.parametrize("config", UNREADABLE_JSON_FILES)
+def test_large_directory_with_an_unusable_config_is_rejected(tmp_path: Path, config: bytes) -> None:
+    (tmp_path / "config.json").write_bytes(config)
     _fill_directory(tmp_path)
 
     with pytest.raises(ValueError, match="general-purpose directory"):

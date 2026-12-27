@@ -23,7 +23,7 @@ from safetensors.torch import save_file
 from invokeai.backend.model_manager.configs.identification_utils import NotAMatchError
 from invokeai.backend.model_manager.configs.t5_encoder import T5Encoder_SDNQ_Config
 from invokeai.backend.model_manager.model_on_disk import ModelOnDisk
-from tests.fixtures.nested_json import JSON_NESTED_TOO_DEEP
+from tests.fixtures.unreadable_json import UNREADABLE_JSON_FILES
 
 _REQUIRED_FIELDS = {
     "hash": "blake3:fakehash",
@@ -146,10 +146,10 @@ def test_sharded_sdnq_encoder_is_identified_even_when_the_pair_straddles_shards(
     assert config is not None
 
 
-@pytest.mark.parametrize("marker", ["{not json", JSON_NESTED_TOO_DEEP], ids=["text", "nested-too-deep"])
-def test_unreadable_marker_still_identifies_by_the_keys(tmp_path: Path, marker: str):
+@pytest.mark.parametrize("marker", UNREADABLE_JSON_FILES)
+def test_unreadable_marker_still_identifies_by_the_keys(tmp_path: Path, marker: bytes):
     root = _make_standalone_bundle(tmp_path / "bundle")
-    (root / "text_encoder_2" / "quantization_config.json").write_text(marker, encoding="utf-8")
+    (root / "text_encoder_2" / "quantization_config.json").write_bytes(marker)
 
     config = T5Encoder_SDNQ_Config.from_model_on_disk(ModelOnDisk(root), {**_REQUIRED_FIELDS, "path": root.as_posix()})
     assert config.format.value == "sdnq_quantized"

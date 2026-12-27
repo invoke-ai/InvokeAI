@@ -1,4 +1,3 @@
-import json
 from functools import cache
 from pathlib import Path
 
@@ -7,6 +6,7 @@ from pydantic_core import CoreSchema, SchemaValidator
 from typing_extensions import Any
 
 from invokeai.backend.model_manager.model_on_disk import ModelOnDisk
+from invokeai.backend.util.json_file import read_json_object
 
 
 class NotAMatchError(Exception):
@@ -66,11 +66,8 @@ def get_config_dict_or_raise(config_path: Path | set[Path]) -> dict[str, Any]:
             continue
 
         try:
-            with open(p, "r") as file:
-                config = json.load(file)
-
-            return config
-        except Exception as e:
+            return read_json_object(p)
+        except (OSError, ValueError) as e:
             problems[p] = str(e)
             continue
 

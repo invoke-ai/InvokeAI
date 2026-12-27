@@ -103,6 +103,7 @@ from invokeai.backend.quantization.nvfp4 import WEIGHT_SCALE_2_SUFFIX
 from invokeai.backend.quantization.sdnq.detection import is_sdnq_folder
 from invokeai.backend.quantization.sdnq.sdnq_tensor import SDNQTensor
 from invokeai.backend.sd3.checkpoint_layout import is_sd3_mmdit, sd3_transformer_config
+from invokeai.backend.util.json_file import read_json_object
 
 
 class Main_Config_Base(ABC, BaseModel):
@@ -2983,12 +2984,9 @@ class Main_Diffusers_QwenImage_Config(Diffusers_Config_Base, Main_Config_Base, C
     @classmethod
     def _get_qwen_image_variant(cls, mod: ModelOnDisk) -> QwenImageVariantType:
         """Detect whether this is an edit or txt2img model from the pipeline class name."""
-        import json
-
         model_index = mod.path / "model_index.json"
         if model_index.exists():
-            with open(model_index) as f:
-                config = json.load(f)
+            config = get_config_dict_or_raise(model_index)
             class_name = config.get("_class_name", "")
             if "Edit" in class_name:
                 return QwenImageVariantType.Edit
@@ -4382,19 +4380,14 @@ _COMPONENT_CLASS_CONFIG_FILENAMES = ("config.json", "model_index.json", "tokeniz
 
 def _sdnq_component_declared_classes(component_path: Path) -> set[str]:
     """Class names the component's *own* config files declare, if any."""
-    import json
-
     declared: set[str] = set()
     for filename in _COMPONENT_CLASS_CONFIG_FILENAMES:
         config_path = component_path / filename
         if not config_path.is_file():
             continue
         try:
-            with open(config_path, "r", encoding="utf-8") as f:
-                config = json.load(f)
-        except (json.JSONDecodeError, OSError, RecursionError):
-            continue
-        if not isinstance(config, dict):
+            config = read_json_object(config_path)
+        except (OSError, ValueError):
             continue
         architectures = config.get("architectures")
         if isinstance(architectures, list):

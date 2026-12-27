@@ -144,6 +144,7 @@ from invokeai.backend.t5.t5_encoder import (
     t5_dtype_for_device,
 )
 from invokeai.backend.t5.t5_tokenizer import _TOKENIZER_DIR as _T5_TOKENIZER_DIR
+from invokeai.backend.util.json_file import read_json_object
 from invokeai.backend.util.logging import InvokeAILogger
 from invokeai.backend.util.silence_warnings import SilenceWarnings
 from invokeai.backend.util.state_dict_loading import load_state_dict_ignoring_extras
@@ -1248,10 +1249,7 @@ class Flux2DiffusersModel(GenericDiffusersLoader):
             # Check if this is a Klein model without guidance (guidance_embeds=False in config)
             transformer_config_path = model_path / "config.json"
             if transformer_config_path.exists():
-                import json
-
-                with open(transformer_config_path, "r") as f:
-                    transformer_config = json.load(f)
+                transformer_config = read_json_object(transformer_config_path)
                 if not transformer_config.get("guidance_embeds", True):
                     # Zero out the guidance embedder weights
                     guidance_emb = result.time_guidance_embed.guidance_embedder

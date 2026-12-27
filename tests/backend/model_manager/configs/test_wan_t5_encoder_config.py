@@ -10,7 +10,7 @@ import pytest
 from invokeai.backend.model_manager.configs.identification_utils import NotAMatchError
 from invokeai.backend.model_manager.configs.wan_t5_encoder import WanT5Encoder_WanT5Encoder_Config
 from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelFormat, ModelType
-from tests.fixtures.nested_json import JSON_NESTED_TOO_DEEP
+from tests.fixtures.unreadable_json import UNREADABLE_JSON_FILES
 
 
 def _build_overrides(model_path: Path, name: str) -> dict:
@@ -64,13 +64,13 @@ class TestWanT5EncoderProbe:
             )
             assert cfg.format == ModelFormat.WanT5Encoder
 
-    @pytest.mark.parametrize("content", ["{not json", JSON_NESTED_TOO_DEEP], ids=["text", "nested-too-deep"])
-    def test_unreadable_nested_config_falls_back_to_the_root_config(self, content: str):
+    @pytest.mark.parametrize("content", UNREADABLE_JSON_FILES)
+    def test_unreadable_nested_config_falls_back_to_the_root_config(self, content: bytes):
         with TemporaryDirectory() as tmp:
             root = Path(tmp) / "umt5-xxl"
             _write_encoder_config(root / "config.json", "umt5")
             (root / "text_encoder").mkdir()
-            (root / "text_encoder" / "config.json").write_text(content)
+            (root / "text_encoder" / "config.json").write_bytes(content)
 
             cfg = WanT5Encoder_WanT5Encoder_Config.from_model_on_disk(
                 _make_mod(root), _build_overrides(root, "umt5-xxl")

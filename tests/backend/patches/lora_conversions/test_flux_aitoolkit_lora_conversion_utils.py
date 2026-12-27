@@ -40,7 +40,9 @@ def test_is_state_dict_likely_in_flux_kohya_format_false(sd_keys: dict[str, list
     assert not is_state_dict_likely_in_flux_aitoolkit_format(state_dict)
 
 
-@pytest.mark.parametrize("software", ["{not json", JSON_NESTED_TOO_DEEP], ids=["text", "nested-too-deep"])
+@pytest.mark.parametrize(
+    "software", ["{not json", JSON_NESTED_TOO_DEEP, "[]"], ids=["text", "nested-too-deep", "not-an-object"]
+)
 def test_unreadable_software_metadata_is_not_the_aitoolkit_format(software: str):
     state_dict = keys_to_mock_state_dict(flux_aitoolkit_state_dict_keys)
     assert not is_state_dict_likely_in_flux_aitoolkit_format(state_dict, metadata={"software": software})

@@ -61,7 +61,7 @@ def is_state_dict_likely_in_flux_aitoolkit_format(
             software = json.loads(metadata.get("software", "{}"))
         except (json.JSONDecodeError, RecursionError):
             return False
-        return software.get("name") == "ai-toolkit"
+        return isinstance(software, dict) and software.get("name") == "ai-toolkit"
 
     # No metadata - if it has Flux layer structure, assume it's AI Toolkit format
     return True

@@ -21,7 +21,7 @@ from invokeai.backend.model_manager.configs.qwen_vl_encoder import (
     _read_safetensors_keys,
 )
 from invokeai.backend.model_manager.model_on_disk import ModelOnDisk
-from tests.fixtures.nested_json import JSON_NESTED_TOO_DEEP
+from tests.fixtures.unreadable_json import UNREADABLE_JSON_FILES
 
 _OVERRIDE_FIELDS: dict[str, object] = {
     "hash": "blake3:fakehash",
@@ -125,11 +125,11 @@ def test_checkpoint_config_rejects_qwen3_vl_safetensors() -> None:
             QwenVLEncoder_Checkpoint_Config.from_model_on_disk(mod, dict(_OVERRIDE_FIELDS))
 
 
-@pytest.mark.parametrize("content", ["{not json", JSON_NESTED_TOO_DEEP], ids=["text", "nested-too-deep"])
-def test_diffusers_config_refuses_an_unreadable_encoder_config(tmp_path: Path, content: str) -> None:
+@pytest.mark.parametrize("content", UNREADABLE_JSON_FILES)
+def test_diffusers_config_refuses_an_unreadable_encoder_config(tmp_path: Path, content: bytes) -> None:
     (tmp_path / "text_encoder").mkdir()
     (tmp_path / "tokenizer").mkdir()
-    (tmp_path / "text_encoder" / "config.json").write_text(content)
+    (tmp_path / "text_encoder" / "config.json").write_bytes(content)
 
     with pytest.raises(NotAMatchError, match="could not read text_encoder/config.json"):
         QwenVLEncoder_Diffusers_Config.from_model_on_disk(ModelOnDisk(tmp_path), dict(_OVERRIDE_FIELDS))

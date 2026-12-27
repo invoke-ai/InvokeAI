@@ -1,4 +1,3 @@
-import json
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Any, Literal, Optional, Self
@@ -8,6 +7,7 @@ from pydantic import Field
 from invokeai.backend.model_manager.configs.base import Checkpoint_Config_Base, Config_Base
 from invokeai.backend.model_manager.configs.identification_utils import (
     NotAMatchError,
+    get_config_dict_or_raise,
     raise_for_class_name,
     raise_for_override_fields,
     raise_if_not_dir,
@@ -23,6 +23,7 @@ from invokeai.backend.quantization.sdnq.detection import (
     safetensors_tensor_names,
 )
 from invokeai.backend.quantization.sdnq.sdnq_tensor import SDNQTensor
+from invokeai.backend.util.json_file import read_json_object
 
 
 def _has_qwen3_keys(state_dict: dict[str | int, Any]) -> bool:
@@ -434,11 +435,7 @@ class Qwen3Encoder_Qwen3Encoder_Config(Config_Base):
     @classmethod
     def _get_variant_from_config(cls, config_path) -> Qwen3VariantType:
         """Get variant from config.json based on hidden_size, or raise NotAMatch if unknown."""
-        try:
-            with open(config_path, "r", encoding="utf-8") as f:
-                config = json.load(f)
-        except (json.JSONDecodeError, OSError) as e:
-            raise NotAMatchError(f"unable to read Qwen3 config.json: {e}") from e
+        config = get_config_dict_or_raise(config_path)
 
         hidden_size = config.get("hidden_size")
         variant = qwen3_variant_from_hidden_size(hidden_size)
@@ -708,9 +705,8 @@ class Qwen3Encoder_SDNQ_Folder_Config(Config_Base):
             if not cfg_path.exists():
                 continue
             try:
-                with open(cfg_path, "r", encoding="utf-8") as f:
-                    cfg = json.load(f)
-            except (json.JSONDecodeError, OSError, RecursionError):
+                cfg = read_json_object(cfg_path)
+            except (OSError, ValueError):
                 continue
             names: set[str] = set(cfg.get("architectures") or [])
             class_name = cfg.get("_class_name")
@@ -759,9 +755,8 @@ class Qwen3Encoder_SDNQ_Folder_Config(Config_Base):
             if not cfg_path.exists():
                 continue
             try:
-                with open(cfg_path, "r", encoding="utf-8") as f:
-                    cfg = json.load(f)
-            except (json.JSONDecodeError, OSError, RecursionError):
+                cfg = read_json_object(cfg_path)
+            except (OSError, ValueError):
                 continue
             hidden_size = cfg.get("hidden_size")
             if hidden_size == QWEN3_8B_HIDDEN_SIZE:
