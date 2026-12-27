@@ -11,26 +11,13 @@ import torch
 from invokeai.backend.quantization import nvfp4_health
 from invokeai.backend.quantization.nvfp4_health import classify_scaled_mm_error
 from invokeai.backend.quantization.nvfp4_validation import NVFP4ValidationError, validate_nvfp4_output
-from invokeai.backend.quantization.torch_builds import (
-    LINUX_GB10_DEVICE_PROFILE,
-    WINDOWS_N1X_DEVICE_PROFILE,
-    is_linux_gb10_build,
-    is_windows_n1x_build,
-)
+from invokeai.backend.quantization.torch_builds import nvfp4_driver_for_build
 from invokeai.backend.util import nvml
 from invokeai.backend.util.logging import InvokeAILogger
 from invokeai.backend.util.oom import is_oom_error
 
 logger = InvokeAILogger.get_logger(__name__)
 _SERIAL = "single-device default stream"
-
-
-def _build_device_profile() -> tuple[str, tuple[int, int], str] | None:
-    if is_windows_n1x_build():
-        return WINDOWS_N1X_DEVICE_PROFILE
-    if is_linux_gb10_build():
-        return LINUX_GB10_DEVICE_PROFILE
-    return None
 
 
 @functools.cache
@@ -126,7 +113,7 @@ def _scaled_mm_v2_recipe() -> tuple[list[int], list[int]] | None:
 
 def safe_nvfp4_execution_context() -> bool:
     """The build gate alone. Each launch must also check the device, dtype and current stream."""
-    return _build_device_profile() is not None
+    return nvfp4_driver_for_build() is not None
 
 
 def _build_gate_reason() -> str | None:
@@ -153,12 +140,22 @@ class _CapabilityKey:
 
 
 @functools.cache
-def _device_identity(device: torch.device) -> tuple[tuple[str, str], tuple[int, int], str | None]:
+def _device_identity(device: torch.device) -> tuple[tuple[str, str], tuple[int, int] | None, str | None]:
     # A CUDA process cannot swap its driver or remap an initialized ordinal between forwards.
     properties = torch.cuda.get_device_properties(device)
     identity = properties.name, str(getattr(properties, "uuid", ""))
-    capability = properties.major, properties.minor
-    return identity, capability, nvml.driver_version() if capability >= (10, 0) else None
+    major, minor = getattr(properties, "major", None), getattr(properties, "minor", None)
+    capability = (major, minor) if isinstance(major, int) and isinstance(minor, int) else None
+    return identity, capability, nvml.driver_version() if capability is not None and capability[0] == 12 else None
+
+
+def _device_stack_refusal(capability: tuple[int, int], driver: str | None) -> str | None:
+    if capability[0] != 12:
+        major, minor = capability
+        return f"it needs compute capability 12.x (Blackwell), this GPU has {major}.{minor}"
+    if driver != nvfp4_driver_for_build():
+        return f"driver {driver} is not qualified for this stack"
+    return None
 
 
 def _execution_mode(device: torch.device) -> str:
@@ -201,12 +198,9 @@ def _unavailable_reason(key: _CapabilityKey) -> tuple[str, int] | None:
         return key.concurrency_mode, logging.INFO
     if key.capability is None or key.identity is None:
         return "unknown CUDA device", logging.INFO
-    if key.capability < (10, 0):
-        major, minor = key.capability
-        return f"it needs compute capability 10.0 or newer, this GPU has {major}.{minor}", logging.INFO
-    if (key.identity[0], key.capability, key.driver) != _build_device_profile():
+    if stack_refusal := _device_stack_refusal(key.capability, key.driver):
         return (
-            f"{key.identity[0]} with capability {key.capability} and driver {key.driver} is not qualified",
+            f"{key.identity[0]} with capability {key.capability}: {stack_refusal}",
             logging.INFO,
         )
     functional = torch.nn.functional

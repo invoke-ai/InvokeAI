@@ -5,7 +5,6 @@ fully qualified NVIDIA device and runs the real probe and BF16 launch with the s
 """
 
 import logging
-import platform
 import weakref
 from types import SimpleNamespace
 
@@ -36,10 +35,6 @@ from invokeai.backend.quantization.nvfp4 import (
     dequantize_nvfp4_weight,
     quantize_dense_to_nvfp4,
 )
-from invokeai.backend.quantization.torch_builds import (
-    is_windows_n1x_build,
-    is_windows_rtx5090_build,
-)
 from tests.fixtures.quantized_payloads import nvfp4_signed_tensors
 
 # Added to the faked native output: a result the dequantized fallback cannot produce, so a test can tell
@@ -47,7 +42,6 @@ from tests.fixtures.quantized_payloads import nvfp4_signed_tensors
 MARK = 0.01
 # The smallest nvfp4 layer: a whole tile row of 64 logical columns.
 ROWS, COLS = 128, 64
-_WINDOWS_RTX5090_EXPERIMENTAL_PROFILE = ("NVIDIA GeForce RTX 5090", (12, 0), "621.47")
 
 
 class CancellationRequested(Exception):
@@ -329,100 +323,6 @@ class TestTheGates:
             assert caps._capability == {}
         finally:
             nvfp4_matmul.set_nvfp4_compute_enabled(None)
-
-    @pytest.mark.parametrize(
-        "system, machine, version, cuda, device_name, device_capability, expected",
-        [
-            (
-                "Windows",
-                "ARM64",
-                "2.14.0+cu134",
-                "13.0",
-                "NVIDIA RTX Spark N1X (6144-core Blackwell RTX GPU)",
-                (12, 1),
-                "needs a qualified NVFP4 build",
-            ),
-            (
-                "Windows",
-                "ARM64",
-                "2.14.0+cu134",
-                "13.4",
-                "NVIDIA RTX",
-                (12, 1),
-                "needs the exact NVIDIA RTX Spark N1X device",
-            ),
-            (
-                "Windows",
-                "ARM64",
-                "2.14.0+cu134",
-                "13.4",
-                "NVIDIA RTX Spark N1X (6144-core Blackwell RTX GPU)",
-                (12, 1),
-                None,
-            ),
-            (
-                "Windows",
-                "AMD64",
-                "2.14.0+cu134",
-                "13.4",
-                "NVIDIA RTX Spark N1X (6144-core Blackwell RTX GPU)",
-                (12, 1),
-                "needs a qualified NVFP4 build",
-            ),
-            (
-                "Windows",
-                "AMD64",
-                "2.14.1+cu130",
-                "13.0",
-                "NVIDIA GeForce RTX 5090",
-                (12, 0),
-                None,
-            ),
-            (
-                "Windows",
-                "AMD64",
-                "2.14.1+cu130",
-                "13.0",
-                "NVIDIA GeForce RTX 5080",
-                (12, 0),
-                "needs the exact NVIDIA GeForce RTX 5090 device",
-            ),
-            (
-                "Windows",
-                "AMD64",
-                "2.14.1+cu130",
-                "13.0",
-                "NVIDIA GeForce RTX 5090",
-                (12, 1),
-                "needs compute capability 12.0",
-            ),
-            (
-                "Windows",
-                "ARM64",
-                "2.14.1+cu130",
-                "13.0",
-                "NVIDIA GeForce RTX 5090",
-                (12, 0),
-                "needs a qualified NVFP4 build",
-            ),
-        ],
-    )
-    def test_gpu_test_gate_admits_only_the_validated_build_or_exact_device(
-        self, monkeypatch, system, machine, version, cuda, device_name, device_capability, expected
-    ):
-        monkeypatch.setattr(platform, "system", lambda: system)
-        monkeypatch.setattr(platform, "machine", lambda: machine)
-        monkeypatch.setattr(torch, "__version__", version)
-        monkeypatch.setattr(torch.version, "cuda", cuda)
-        monkeypatch.setattr(torch.version, "hip", None)
-        monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
-        monkeypatch.setattr(torch.cuda, "get_device_capability", lambda device: device_capability)
-        monkeypatch.setattr(
-            torch.cuda,
-            "get_device_properties",
-            lambda device: SimpleNamespace(name=device_name),
-        )
-        assert _nvidia_gpu_unavailable_reason() == expected
 
 
 # ---------------------------------------------------------------------------------------
@@ -995,33 +895,6 @@ def test_the_wrapper_reaches_the_seam_under_a_lora_sidecar(monkeypatch, native_r
 # a Blackwell machine (runs only with `-m ""`; the slow mark excludes it by default and in CI).
 
 
-def _nvidia_gpu_unavailable_reason() -> str | None:
-    """Why `TestOnNvidiaGpu` cannot run on this machine, and why; None where it can.
-
-    The hardware prerequisites (tests/AGENTS.md: state them; CPU or mocked passes do not prove
-    CUDA behavior): an NVIDIA GPU -- not ROCm/HIP -- with FP4 tensor cores (compute capability
-    10.0 or newer) and a qualified build. Check the exact device and driver in the fixture.
-    """
-    if not torch.cuda.is_available() or torch.version.hip is not None:
-        return "needs an NVIDIA GPU"
-    if torch.cuda.get_device_capability(0) < (10, 0):
-        return "needs compute capability 10.0 or newer (Blackwell)"
-    if is_windows_rtx5090_build():
-        name = torch.cuda.get_device_properties(0).name
-        if name != _WINDOWS_RTX5090_EXPERIMENTAL_PROFILE[0]:
-            return f"needs the exact {_WINDOWS_RTX5090_EXPERIMENTAL_PROFILE[0]} device"
-        if torch.cuda.get_device_capability(0) != _WINDOWS_RTX5090_EXPERIMENTAL_PROFILE[1]:
-            return f"needs compute capability {_WINDOWS_RTX5090_EXPERIMENTAL_PROFILE[1][0]}.{_WINDOWS_RTX5090_EXPERIMENTAL_PROFILE[1][1]}"
-        return None  # This opt-in test is the raw qualification lane; production dispatch stays closed.
-    if not caps.safe_nvfp4_execution_context():
-        return "needs a qualified NVFP4 build"
-    if is_windows_n1x_build():
-        name = torch.cuda.get_device_properties(0).name
-        if name != "NVIDIA RTX Spark N1X (6144-core Blackwell RTX GPU)":
-            return "needs the exact NVIDIA RTX Spark N1X device"
-    return None
-
-
 def _relative(actual: torch.Tensor, expected: torch.Tensor) -> float:
     """The relative L2 the agreement margins are stated in (`test_int8_matmul`'s helper)."""
     return ((actual.double() - expected.double()).norm() / expected.double().norm()).item()
@@ -1041,7 +914,6 @@ def _exactly_representable(rows: int, device: torch.device) -> torch.Tensor:
 
 
 @pytest.mark.slow
-@pytest.mark.skipif(_nvidia_gpu_unavailable_reason() is not None, reason=str(_nvidia_gpu_unavailable_reason()))
 class TestOnNvidiaGpu:
     """The native path's contracts on REAL Blackwell hardware -- nothing in this class is faked.
 
@@ -1057,13 +929,11 @@ class TestOnNvidiaGpu:
     DEVICE = torch.device("cuda:0")
 
     @pytest.fixture(autouse=True)
-    def qualified_device(self, nvfp4_compute, monkeypatch):
-        if is_windows_rtx5090_build():
-            monkeypatch.setattr(caps, "_build_device_profile", lambda: _WINDOWS_RTX5090_EXPERIMENTAL_PROFILE)
+    def qualified_device(self, nvfp4_compute):
+        if refusal := caps.static_refusal_reason(self.DEVICE):
+            pytest.skip(refusal)
         x = torch.empty((1, COLS), device=self.DEVICE, dtype=torch.bfloat16)
         key = caps._capability_key(x)
-        if refusal := caps._unavailable_reason(key):
-            pytest.skip(refusal[0])
         assert caps._native_compute_available(key)
 
     @staticmethod

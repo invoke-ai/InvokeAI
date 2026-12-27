@@ -40,21 +40,21 @@ für Geräteanforderungen und Laufzeitbestätigung. Vergleiche Laufzeit und Ausg
 
 ## Voraussetzungen für native Ausführung
 
-InvokeAI versucht die native Multiplikation nur bei BF16-Inferenz im CUDA-Standardstream mit genau einer sichtbaren
-GPU und einer der folgenden exakten Konfigurationen.
+InvokeAI versucht die native Multiplikation nur bei BF16-Inferenz im CUDA-Standardstream mit genau einer sichtbaren GPU. Voraussetzung ist Blackwell mit Compute Capability SM 12.x (derzeit SM 12.0 und 12.1) und einer passenden Plattform aus dieser Tabelle. Die GPU muss diese Architektur und Plattform erfüllen.
 
-| System | GPU | PyTorch | CUDA | NVIDIA-Treiber |
+| Betriebssystem | CPU-Architektur | PyTorch | CUDA | NVIDIA-Treiber |
 | --- | --- | --- | --- | --- |
-| Linux aarch64 | NVIDIA GB10 | `2.14.1+cu130` | 13.0 | 580.178.04 |
-| Windows ARM64 | NVIDIA RTX Spark N1X | `2.14.0+cu134` | 13.4 | 621.47 |
+| Linux | aarch64 | `2.14.1+cu130` | 13.0 | 580.178.04 |
+| Linux | x86_64 | `2.14.1+cu130` | 13.0 | 620.70.06 |
+| Windows | ARM64 | `2.14.0+cu134` | 13.4 | 621.47 |
+| Windows | x86_64 | `2.14.1+cu130` | 13.0 | 621.47 |
 
-Bei anderen Konfigurationen, ungeeigneten Layouts oder zu hohem Speicherbedarf für die Prüfung dekodiert
-InvokeAI die Gewichte. Die RTX 5090 und alle anderen diskreten RTX-50-Karten, die RTX 4090 und Mehr-GPU-Systeme
-sind nicht qualifiziert und verwenden dekodierte Gewichte. Die Markierung `full_precision_matrix_mult` im Checkpoint
-erzwingt für die jeweilige Schicht immer die Dekodierung, auch bei `fp8_compute_full_precision_hints: false`.
+Direkte Invoke-Hardwaretests decken Spark-Systeme mit Linux und Windows ARM64 ab. Linux x86_64 SM 12.0 wurde von der Community mit einer RTX 5080 und einem temporären Qualifikationsprofil getestet. Windows-x86_64-Ergebnisse mit der RTX 5090 sind Erkundungsergebnisse eines früher gepatchten Builds. Die Abdeckung anderer passender GPUs wird aus Architektur und validiertem Software-Stack abgeleitet. SM 10.x und 11.x, andere Softwarekombinationen, ungeeignete Layouts oder zu hoher Speicherbedarf für die Prüfung führen zum dekodierten Pfad. Systeme mit mehr als einer sichtbaren GPU verwenden dekodierte Gewichte. Die Markierung `full_precision_matrix_mult` im Checkpoint erzwingt für diese Schicht immer die Dekodierung, auch bei `fp8_compute_full_precision_hints: false`.
 
 Partielles Laden ändert die native Berechnung nicht. InvokeAI überträgt bei Bedarf gepackte Gewichte und Skalen
 aus dem RAM und verwendet dieselbe Aktivierungsskala und dieselben Zeilengruppen wie bei Gewichten auf der GPU.
+
+Der Erkundungslauf auf einer Windows-x86_64-RTX-5090 mit dem früher gepatchten Build `42c93f7dcd` maß Z-Image Turbo bei 1024² mit BF16 in 3,88 s und mit nativem NVFP4 in 4,18 s. Bei 2048² waren es 22,08 s mit BF16 und 15,56 s mit nativem NVFP4, während BF16-Komponenten ausgelagert wurden. Die Pose änderte sich bei gleichem Seed. Das sind weder ein kontrollierter Leistungsvergleich noch eine umfassende Qualitätsprüfung. Siehe den [Windows-x64-Bericht](https://github.com/invoke-ai/InvokeAI/pull/10670#issuecomment-8102507872) und das [Follow-up](https://github.com/invoke-ai/InvokeAI/pull/10670#issuecomment-8102630652). Die Linux-RTX-5080-Qualifikation verwendete ein temporäres Profil ([Bericht](https://github.com/invoke-ai/InvokeAI/pull/10670#issuecomment-8112252935)).
 
 ## Erste Nutzung und Fehlerbehandlung
 
@@ -67,8 +67,8 @@ optionale Triton-Kompilierung können bei einer neuen Größe die erste Generier
 - Der eager PyTorch-Pfad zum Packen von Aktivierungen ist langsamer als der fusionierte Triton-Pfad. Besteht der
   optionale Triton-Packer eine Prüfung nicht, verwirft InvokeAI das Teilergebnis und wiederholt die ganze Schicht mit
   dem Standard-Packer von PyTorch.
-- Für das fusionierte Aktivierungs-Packverfahren ist bei den qualifizierten Konfigurationen Linux GB10 und Windows
-  N1X Triton 3.8.0 erforderlich. Der Windows-Build benötigt zusätzlich `triton-windows==3.8.0.post29`; andernfalls
+- Für das fusionierte Aktivierungs-Packverfahren ist auf unterstützten Blackwell-Systemen unter Linux und Windows
+  Triton 3.8.0 erforderlich. Der Windows-Build benötigt zusätzlich `triton-windows==3.8.0.post29`; andernfalls
   verwendet InvokeAI den langsameren eager PyTorch-Packer.
 - Bei einem Prüffehler der nativen Multiplikation oder einem bekannten behebbaren Backend-Fehler warnt InvokeAI
   einmal (`Native NVFP4 scaled_mm disabled on <device> until restart.`), deaktiviert die native NVFP4-Multiplikation auf dieser GPU bis zum Neustart und berechnet die Schicht

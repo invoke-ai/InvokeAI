@@ -289,12 +289,10 @@ def _fused_activation_supported(x: torch.Tensor) -> bool:
 
 @functools.cache
 def _fused_device_qualified(device_index: int) -> bool | str:
-    profile = caps._build_device_profile()
-    if profile is None:
+    if caps.nvfp4_driver_for_build() is None:
         return False
-    name, capability, _ = profile
-    properties = torch.cuda.get_device_properties(device_index)
-    if properties.name != name or (properties.major, properties.minor) != capability:
+    _, capability, driver = caps._device_identity(torch.device("cuda", device_index))
+    if capability is None or caps._device_stack_refusal(capability, driver) is not None:
         return False
     try:
         triton = importlib.import_module("triton")

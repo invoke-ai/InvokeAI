@@ -141,7 +141,7 @@ Windows x64 से अंतर, ये सभी इसलिए क्यो�
 - `xformers` उपलब्ध नहीं है; torch के अपने attention kernels उपयोग होते हैं।
 - `.woff2` fonts पढ़े नहीं जा सकते: font list उन्हें छोड़ देती है, और अपलोड इस message के साथ अस्वीकार होता है कि यह format इस platform पर supported नहीं है। `.ttf`, `.otf` और `.woff` काम करते हैं।
 
-RTX Spark पर GPU जनरेशन को Invoke team ने अभी तक hardware पर validate नहीं किया है; इंस्टॉलेशन और CPU code paths, Windows ARM64 runners पर CI में परखे जाते हैं।
+Linux और Windows ARM64 Spark systems पर GPU generation का परीक्षण हुआ है; installation और CPU code paths भी Windows ARM64 runners पर CI में जाँचे जाते हैं। [NVFP4 Compute](/configuration/optimization/nvfp4-compute/) में दूसरी Blackwell platforms के evidence का विवरण है।
 
 #### Windows के लिए Nvidia cuDNN DLL
 

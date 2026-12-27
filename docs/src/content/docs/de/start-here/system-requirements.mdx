@@ -141,7 +141,7 @@ Unterschiede zu Windows x64, alle darin begründet, dass das zugrunde liegende P
 - `xformers` ist nicht verfügbar; es werden die eigenen Attention-Kernel von torch verwendet.
 - `.woff2`-Schriften können nicht gelesen werden: Die Schriftliste überspringt sie, und ein Upload wird mit dem Hinweis abgelehnt, dass das Format auf dieser Plattform nicht unterstützt wird. `.ttf`, `.otf` und `.woff` funktionieren.
 
-GPU-Generierung auf RTX Spark wurde vom Invoke-Team noch nicht auf Hardware validiert; die Installation und die CPU-Codepfade werden in der CI auf Windows-ARM64-Runnern geprüft.
+GPU-Generierung wurde auf Linux- und Windows-ARM64-Spark-Systemen getestet; Installation und CPU-Codepfade werden außerdem in der CI auf Windows-ARM64-Runnern geprüft. Für andere in [NVFP4 Compute](/configuration/optimization/nvfp4-compute/) aufgeführte Blackwell-Plattformen gibt es Community- oder Erkundungsergebnisse, die dort beschrieben sind.
 
 #### Windows - Nvidia-cuDNN-DLLs
 

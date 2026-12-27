@@ -40,21 +40,21 @@ Native compute अलग setting है और केवल Blackwell capability
 
 ## Native execution की पात्रता
 
-InvokeAI केवल BF16 inference में, CUDA के default stream पर, एक ही visible GPU के साथ और नीचे दिए गए सटीक
-configurations में से किसी एक पर native multiplication आज़माता है।
+InvokeAI केवल default CUDA stream पर BF16 inference और एक visible GPU के साथ native multiplication आज़माता है। इसके लिए Blackwell compute capability SM 12.x (अभी SM 12.0 और 12.1) और नीचे दी गई platform stack चाहिए।
 
-| सिस्टम | GPU | PyTorch | CUDA | NVIDIA ड्राइवर |
+| OS | CPU architecture | PyTorch | CUDA | NVIDIA driver |
 | --- | --- | --- | --- | --- |
-| Linux aarch64 | NVIDIA GB10 | `2.14.1+cu130` | 13.0 | 580.178.04 |
-| Windows ARM64 | NVIDIA RTX Spark N1X | `2.14.0+cu134` | 13.4 | 621.47 |
+| Linux | aarch64 | `2.14.1+cu130` | 13.0 | 580.178.04 |
+| Linux | x86_64 | `2.14.1+cu130` | 13.0 | 620.70.06 |
+| Windows | ARM64 | `2.14.0+cu134` | 13.4 | 621.47 |
+| Windows | x86_64 | `2.14.1+cu130` | 13.0 | 621.47 |
 
-बाकी configurations में, असमर्थित layout होने पर या जाँच के लिए तय memory सीमा से अधिक की ज़रूरत होने पर
-weights decode होते हैं। RTX 5090 और अन्य सभी discrete RTX 50-series cards, RTX 4090 और multi-GPU systems qualified
-नहीं हैं और decoded weights इस्तेमाल करते हैं। Checkpoint में किसी layer पर `full_precision_matrix_mult` का संकेत
-हो, तो उस layer के weights हमेशा decode होते हैं, भले ही `fp8_compute_full_precision_hints: false` हो।
+Invoke के सीधे hardware tests में Linux और Windows ARM64 Spark systems शामिल हैं। Linux x86_64 SM 12.0 की पुष्टि community RTX 5080 test में temporary qualification profile से हुई। Windows x86_64 RTX 5090 के नतीजे पुराने patched build पर exploratory हैं। अन्य matching GPU की coverage architecture और validated software stack से अनुमानित है। SM 10.x और 11.x, दूसरी software combinations, unsupported layouts और validation memory सीमा से बड़ी layers decoded weights इस्तेमाल करती हैं। एक से अधिक visible GPU होने पर भी decoded weights इस्तेमाल होते हैं। Checkpoint का `full_precision_matrix_mult` संकेत उस layer को decoded path पर रखता है, `fp8_compute_full_precision_hints: false` होने पर भी।
 
 Partial loading से native गणना नहीं बदलती। InvokeAI ज़रूरत के अनुसार RAM से packed weights और scales ट्रांसफ़र करता है।
 Activation scale और rows के समूह वही रहते हैं जो weights के पहले से GPU पर होने पर इस्तेमाल होते हैं।
+
+पुराने patched build `42c93f7dcd` पर Windows x86_64 RTX 5090 की exploratory run में Z-Image Turbo का समय 1024² पर BF16 के लिए 3.88 s और native NVFP4 के लिए 4.18 s था। 2048² पर BF16 22.08 s और native NVFP4 15.56 s था, जब BF16 components evict हुए। समान seed पर pose बदली। ये न controlled performance comparison है, न व्यापक quality assessment। [Windows x64 report](https://github.com/invoke-ai/InvokeAI/pull/10670#issuecomment-8102507872) और उसका [follow-up](https://github.com/invoke-ai/InvokeAI/pull/10670#issuecomment-8102630652) देखें। Linux RTX 5080 qualification में temporary profile इस्तेमाल हुई ([report](https://github.com/invoke-ai/InvokeAI/pull/10670#issuecomment-8112252935)).
 
 ## पहली बार इस्तेमाल और त्रुटियाँ
 
@@ -66,7 +66,7 @@ InvokeAI पहले GPU पर एक छोटा multiplication आज़म
   असुरक्षित गुणनफल पर केवल प्रभावित inputs के लिए weights decode होते हैं।
 - Activation packing का PyTorch eager fallback fused Triton path से धीमा है। वैकल्पिक Triton activation packer
   की जाँच विफल हो तो InvokeAI आंशिक परिणाम हटाकर पूरी layer को PyTorch के सामान्य packer से फिर चलाता है।
-- Qualified Linux GB10 और Windows N1X configurations में fused activation packing के लिए Triton 3.8.0 चाहिए। Windows
+- Supported Blackwell Linux और Windows configurations में fused activation packing के लिए Triton 3.8.0 चाहिए। Windows
   build में `triton-windows==3.8.0.post29` भी चाहिए; अन्यथा InvokeAI धीमा PyTorch eager packer इस्तेमाल करता है।
 - Native multiplication की जाँच विफल हो या backend में कोई ज्ञात सुधार योग्य त्रुटि हो, तो InvokeAI एक बार चेतावनी देता है (`Native NVFP4 scaled_mm disabled on <device> until restart.`)।
   उस GPU पर अगले restart तक native NVFP4 multiplication बंद रहता है और मूल input व decoded weights से layer की गणना

@@ -39,21 +39,34 @@ resolution and adapters you normally use, and keep BF16 if the differences matte
 
 ## Native eligibility
 
-InvokeAI tries native multiplication only for BF16 inference on the default CUDA stream with one visible GPU
-and one of these exact configurations.
+InvokeAI tries native multiplication only for BF16 inference on the default CUDA stream with one visible GPU.
+Eligible devices have Blackwell compute capability SM 12.x (currently SM 12.0 and 12.1) and match the exact
+platform stack below.
 
-| System | GPU | PyTorch | CUDA | NVIDIA driver |
+| OS | CPU architecture | PyTorch | CUDA | NVIDIA driver |
 | --- | --- | --- | --- | --- |
-| Linux aarch64 | NVIDIA GB10 | `2.14.1+cu130` | 13.0 | 580.178.04 |
-| Windows ARM64 | NVIDIA RTX Spark N1X | `2.14.0+cu134` | 13.4 | 621.47 |
+| Linux | aarch64 | `2.14.1+cu130` | 13.0 | 580.178.04 |
+| Linux | x86_64 | `2.14.1+cu130` | 13.0 | 620.70.06 |
+| Windows | ARM64 | `2.14.0+cu134` | 13.4 | 621.47 |
+| Windows | x86_64 | `2.14.1+cu130` | 13.0 | 621.47 |
 
-Other configurations, unsupported layouts and layers that exceed the validation memory budget use decoded
-weights. The RTX 5090 and other discrete RTX 50-series cards, the RTX 4090 and multi-GPU systems are not qualified
-and use decoded weights. A checkpoint's `full_precision_matrix_mult` hint always keeps that layer on the decoded
+Direct Invoke hardware runs cover both Linux and Windows ARM64 Spark systems. Linux x86_64 SM 12.0 coverage
+comes from a community RTX 5080 run using a temporary qualification profile; Windows x86_64 RTX 5090 results
+are exploratory from an earlier patched build. Other GPUs matching the listed architecture and platform rules
+are inferred from the architecture and validated software stack. SM 10.x and 11.x, other software tuples,
+unsupported layouts and layers that exceed the validation memory budget use decoded weights. Systems with more than one visible GPU use decoded weights. A checkpoint's `full_precision_matrix_mult` hint always keeps that layer on the decoded
 path, even with `fp8_compute_full_precision_hints: false`.
 
 Partial loading keeps the same native computation. InvokeAI transfers packed weights and scales from RAM as needed
 and uses the same activation scale and row groups as when the weights are already on the GPU.
+
+The exploratory Windows x86_64 RTX 5090 run on earlier patched build `42c93f7dcd` measured Z-Image Turbo at
+1024² in 3.88 s for BF16 and 4.18 s for native NVFP4. At 2048² it measured 22.08 s for BF16 and 15.56 s for
+native NVFP4 while BF16 components were evicted. A fixed-seed pose changed. These observations are not a controlled
+performance comparison or broad quality assessment. See the [Windows x64 report](https://github.com/invoke-ai/InvokeAI/pull/10670#issuecomment-8102507872)
+and its [follow-up](https://github.com/invoke-ai/InvokeAI/pull/10670#issuecomment-8102630652). The Linux RTX 5080
+qualification used a temporary profile ([report](https://github.com/invoke-ai/InvokeAI/pull/10670#issuecomment-8112252935)).
+Architecture names follow [NVIDIA's CUDA GPU table](https://developer.nvidia.com/cuda/gpus).
 
 ## First use and fallback
 
@@ -72,8 +85,8 @@ successful GPU test alone confirms native execution or a speedup. See
 - The eager PyTorch activation-packing fallback is slower than the fused Triton path. If the optional Triton
   activation packer fails a check, InvokeAI discards the partial result and retries the whole layer with the standard
   PyTorch packer.
-- Fused activation packing requires Triton 3.8.0 on the qualified Linux GB10 and Windows N1X configurations. The
-  Windows build also requires `triton-windows==3.8.0.post29`; otherwise InvokeAI uses the slower PyTorch eager packer.
+- Fused activation packing requires Triton 3.8.0 on supported Blackwell Linux and Windows configurations. The Windows build
+  also requires `triton-windows==3.8.0.post29`; otherwise InvokeAI uses the slower PyTorch eager packer.
 - If native multiplication fails validation or encounters a known recoverable backend fault, InvokeAI warns once (`Native NVFP4 scaled_mm disabled on <device> until restart.`),
   disables native NVFP4 multiplication on that GPU until restart and recomputes the layer from the original input
   with decoded weights. Other formats remain available.

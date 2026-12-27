@@ -11,7 +11,6 @@ import torch
 from invokeai.backend.quantization import nvfp4_capability as caps
 from invokeai.backend.quantization import nvfp4_matmul as matmul
 from invokeai.backend.quantization.nvfp4 import dequantize_nvfp4_weight
-from invokeai.backend.quantization.torch_builds import is_windows_n1x_build, is_windows_rtx5090_build
 from invokeai.backend.util import nvml
 
 _fast_dispatch_build_family_cache = caps._fast_dispatch_build_family
@@ -67,10 +66,20 @@ def hardware(monkeypatch):
     return machine
 
 
-@pytest.fixture(params=["AMD64", "x86_64"])
-def windows_rtx5090(hardware, request):
-    hardware.system, hardware.arch, hardware.driver = "Windows", request.param, "621.47"
-    hardware.properties = SimpleNamespace(name="NVIDIA GeForce RTX 5090", uuid="GPU-5090", major=12, minor=0)
+@pytest.fixture(
+    params=[
+        ("Linux", "aarch64", "2.14.1+cu130", "13.0", "580.178.04"),
+        ("Linux", "x86_64", "2.14.1+cu130", "13.0", "620.70.06"),
+        ("Windows", "ARM64", "2.14.0+cu134", "13.4", "621.47"),
+        ("Windows", "aarch64", "2.14.0+cu134", "13.4", "621.47"),
+        ("Windows", "AMD64", "2.14.1+cu130", "13.0", "621.47"),
+        ("Windows", "x86_64", "2.14.1+cu130", "13.0", "621.47"),
+    ]
+)
+def validated_stack(hardware, request, monkeypatch):
+    hardware.system, hardware.arch, torch_build, cuda, hardware.driver = request.param
+    monkeypatch.setattr(torch, "__version__", torch_build)
+    monkeypatch.setattr(torch.version, "cuda", cuda)
     return hardware
 
 
@@ -89,17 +98,28 @@ def _messages(caplog):
     return [r.message for r in caplog.records if r.name == caps.__name__]
 
 
-@pytest.mark.parametrize("windows", [False, True])
-def test_only_measured_builds_probe_once_across_loads(monkeypatch, hardware, probes, windows):
-    if windows:
-        hardware.system, hardware.arch, hardware.driver = "Windows", "ARM64", "621.47"
-        hardware.properties.name = "NVIDIA RTX Spark N1X (6144-core Blackwell RTX GPU)"
-        monkeypatch.setattr(torch, "__version__", "2.14.0+cu134")
-        monkeypatch.setattr(torch.version, "cuda", "13.4")
-
+@pytest.mark.parametrize(
+    "name",
+    [
+        "NVIDIA GB10",
+        "NVIDIA RTX Spark N1X (6144-core Blackwell RTX GPU)",
+        "NVIDIA GeForce RTX 5080",
+        "unrecognized NVIDIA Blackwell model",
+    ],
+)
+@pytest.mark.parametrize("minor", [0, 1])
+def test_sm12_admission_does_not_depend_on_product_name(validated_stack, name, minor):
+    validated_stack.properties.name = name
+    validated_stack.properties.minor = minor
     key = _key()
-    assert is_windows_n1x_build() is windows
     assert caps.safe_nvfp4_execution_context()
+    assert caps._unavailable_reason(key) is None
+
+
+@pytest.mark.parametrize("minor", [0, 1])
+def test_qualified_sm12_probe_is_cached_across_loads(monkeypatch, validated_stack, probes, minor):
+    validated_stack.properties.minor = minor
+    key = _key()
     assert caps.check_launch(key)
     with ThreadPoolExecutor(max_workers=4) as pool:
         assert all(pool.map(caps._native_compute_available, [key] * 8))
@@ -108,58 +128,44 @@ def test_only_measured_builds_probe_once_across_loads(monkeypatch, hardware, pro
     assert probes == [key]
 
     # A different device at the same ordinal must establish its own qualification.
-    hardware.properties.uuid = "GPU-B"
+    validated_stack.properties.name = "NVIDIA RTX Spark N1X (6144-core Blackwell RTX GPU)"
+    validated_stack.properties.uuid = "GPU-B"
     caps._device_identity.cache_clear()
     assert not caps.check_launch(key)
     assert caps._native_compute_available(_key())
     assert len(probes) == 2
-    hardware.driver = "unknown"
+    validated_stack.driver = "unknown"
     caps._device_identity.cache_clear()
     assert not caps._native_compute_available(_key())
     assert len(probes) == 2
 
 
-def test_windows_x64_rtx5090_exact_stack_remains_closed_to_production_dispatch(monkeypatch, windows_rtx5090, probes):
-    monkeypatch.setattr(torch.cuda, "get_device_properties", lambda _: pytest.fail("production gate queried GPU"))
-    assert is_windows_rtx5090_build()
-    assert caps._build_device_profile() is None
-    assert not caps.safe_nvfp4_execution_context()
-    assert not caps.check_launch(_key())
-    assert not caps._native_compute_available(_key())
-    assert probes == []
-
-
-@pytest.mark.parametrize(
-    "condition,build_supported",
-    [
-        ("torch-build", False),
-        ("cuda-runtime", False),
-        ("os", False),
-        ("platform-architecture", False),
-        ("gpu-name", True),
-        ("gpu-architecture", True),
-        ("driver", True),
-    ],
-)
-def test_windows_x64_rtx5090_near_misses_never_probe(monkeypatch, windows_rtx5090, probes, condition, build_supported):
+@pytest.mark.parametrize("condition", ["torch-build", "cuda-runtime", "os", "platform-architecture", "driver"])
+def test_validated_stack_near_misses_never_probe(monkeypatch, validated_stack, probes, condition):
     match condition:
         case "torch-build":
             monkeypatch.setattr(torch, "__version__", "2.14.1+cu131")
         case "cuda-runtime":
             monkeypatch.setattr(torch.version, "cuda", "13.1")
         case "os":
-            windows_rtx5090.system = "Linux"
+            if validated_stack.system == "Linux" and validated_stack.arch == "aarch64":
+                validated_stack.system, validated_stack.arch = "Windows", "ARM64"
+            elif validated_stack.system == "Linux":
+                validated_stack.system, validated_stack.arch = "Windows", "AMD64"
+            elif validated_stack.arch in {"ARM64", "aarch64"}:
+                validated_stack.system, validated_stack.arch = "Linux", "aarch64"
+            else:
+                validated_stack.system, validated_stack.arch = "Linux", "x86_64"
         case "platform-architecture":
-            windows_rtx5090.arch = "ARM64"
-        case "gpu-name":
-            windows_rtx5090.properties.name = "NVIDIA GeForce RTX 5080"
-        case "gpu-architecture":
-            windows_rtx5090.properties.minor = 1
+            validated_stack.arch = "other-architecture"
         case "driver":
-            windows_rtx5090.driver = "621.48"
+            validated_stack.driver = "621.48" if validated_stack.driver != "621.48" else "621.49"
 
-    assert is_windows_rtx5090_build() is build_supported
-    assert not caps.safe_nvfp4_execution_context()
+    # The x64 PyTorch build is identical on Linux and Windows; only its exact driver differs.
+    build_is_valid = condition == "driver" or (
+        condition == "os" and validated_stack.arch in {"AMD64", "x86_64"} and torch.__version__ == "2.14.1+cu130"
+    )
+    assert caps.safe_nvfp4_execution_context() is build_is_valid
     assert not caps._native_compute_available(_key())
     assert probes == []
 
@@ -212,8 +218,10 @@ def test_non_cuda_backends_explain_once_per_dtype_without_cuda(monkeypatch, hard
         "fp16",
         "fp32",
         "old-gpu",
-        "wrong-capability",
-        "unverified-gpu",
+        "sm-10",
+        "sm-11",
+        "sm-13",
+        "unknown-architecture",
         "unknown-driver",
         "wrong-driver",
         "multi-device",
@@ -228,6 +236,8 @@ def test_non_cuda_backends_explain_once_per_dtype_without_cuda(monkeypatch, hard
 )
 def test_rejects_before_probe_and_explains_once(monkeypatch, hardware, probes, caplog, condition):
     dtype = torch.bfloat16
+    driver_calls = []
+    monkeypatch.setattr(nvml, "driver_version", lambda: driver_calls.append(hardware.driver) or hardware.driver)
     match condition:
         case "rocm":
             monkeypatch.setattr(torch.version, "hip", "7.0")
@@ -245,10 +255,14 @@ def test_rejects_before_probe_and_explains_once(monkeypatch, hardware, probes, c
             dtype = torch.float32
         case "old-gpu":
             hardware.properties.major = 9
-        case "wrong-capability":
-            hardware.properties.minor = 0
-        case "unverified-gpu":
-            hardware.properties.name = "NVIDIA GeForce RTX 5090"
+        case "sm-10":
+            hardware.properties.major, hardware.properties.minor = 10, 0
+        case "sm-11":
+            hardware.properties.major, hardware.properties.minor = 11, 0
+        case "sm-13":
+            hardware.properties.major, hardware.properties.minor = 13, 0
+        case "unknown-architecture":
+            hardware.properties.major = hardware.properties.minor = None
         case "unknown-driver":
             hardware.driver = None
         case "wrong-driver":
@@ -275,9 +289,11 @@ def test_rejects_before_probe_and_explains_once(monkeypatch, hardware, probes, c
         assert not caps.check_launch(key)
         assert not caps._native_compute_available(key)
     assert not probes
+    if condition in {"old-gpu", "sm-10", "sm-11", "sm-13", "unknown-architecture"}:
+        assert driver_calls == []
     (message,) = _messages(caplog)
-    if condition == "old-gpu":
-        assert "9.1" in message and "10.0" in message
+    if condition in {"old-gpu", "sm-10", "sm-11", "sm-13"}:
+        assert "12.x" in message
     if condition in {"packed-dtype", "scaled-mm", "legacy-signature", "scaling", "swizzle"}:
         assert caplog.records[-1].levelno == logging.WARNING
 
