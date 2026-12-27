@@ -8,7 +8,7 @@ import type {
   MouseEvent as ReactMouseEvent,
 } from 'react';
 
-import { Box, Stack, Text } from '@chakra-ui/react';
+import { Box, Stack, Text, VisuallyHidden } from '@chakra-ui/react';
 import { useMountEffect } from '@platform/react/useMountEffect';
 import { INSIDE_LABEL_INSET } from '@platform/ui/Field';
 import { FEATURE_HINT_ANCHOR_SELECTOR, FEATURE_HINT_FIELD_PROPS, FeatureHint } from '@platform/ui/hints';
@@ -41,6 +41,8 @@ type TextExtents = { labelEnd: number; valueStart: number; width: number };
 
 type OwnProps = {
   label: string;
+  /** For a row that already shows the label beside the field; it stays the accessible name. */
+  labelHidden?: boolean;
   value: number;
   min: number;
   max: number;
@@ -187,14 +189,14 @@ const readTextExtents = (root: HTMLElement): TextExtents | null => {
   const label = root.querySelector('[data-part="label"]');
   const value = root.querySelector('[data-part="value"]');
 
-  if (!label || !value) {
+  if (!value) {
     return null;
   }
 
   const rootRect = root.getBoundingClientRect();
 
   return {
-    labelEnd: label.getBoundingClientRect().right - rootRect.left,
+    labelEnd: label ? label.getBoundingClientRect().right - rootRect.left : Number.NEGATIVE_INFINITY,
     valueStart: value.getBoundingClientRect().left - rootRect.left,
     width: rootRect.width,
   };
@@ -213,6 +215,7 @@ export const ScrubberField = ({
   inputMax,
   inputMin,
   label,
+  labelHidden = false,
   marks,
   max,
   min,
@@ -402,12 +405,13 @@ export const ScrubberField = ({
       if (commit && edit) {
         const parsed = Number(edit.draft.trim());
 
-        if (edit.draft.trim() !== '' && Number.isFinite(parsed)) {
+        // An untouched draft must not clamp a stored value that lies beyond the typed bounds.
+        if (edit.draft.trim() !== '' && Number.isFinite(parsed) && parsed !== value) {
           commitValue(clamp(parsed, typedMin, typedMax));
         }
       }
     },
-    [commitValue, edit, typedMax, typedMin]
+    [commitValue, edit, typedMax, typedMin, value]
   );
 
   const handlePointerDown = useCallback(
@@ -573,7 +577,7 @@ export const ScrubberField = ({
 
       event.preventDefault();
       event.stopPropagation();
-      stepTo(clamp(roundTo(next, precision), typedMin, typedMax));
+      stepTo(clamp(roundTo(next, precision), Math.min(typedMin, value), Math.max(typedMax, value)));
     },
     [
       commitValue,
@@ -651,7 +655,9 @@ export const ScrubberField = ({
   );
 
   const message = error ?? helpText;
-  const labelElement = (
+  const labelElement = labelHidden ? (
+    <VisuallyHidden id={labelId}>{label}</VisuallyHidden>
+  ) : (
     <span ref={observeText} data-part="label" id={labelId}>
       {label}
     </span>

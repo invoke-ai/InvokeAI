@@ -242,6 +242,33 @@ describe('ScrubberField', () => {
     expect(document.activeElement).toBe(slider);
   });
 
+  it('keeps a stored value above the typed limit through stray clicks and steps from it', async () => {
+    const { frame, onChange, slider } = await mount({ inputMax: 500, value: 800 });
+
+    expect(valueButton()?.textContent).toBe('800');
+
+    await pointer(frame, 'pointerdown', { clientX: trackX(frame, 0.5) });
+    await pointer(window, 'pointerup', { clientX: trackX(frame, 0.5) });
+    await act(() => userEvent.click(valueButton()!));
+    await act(() => editor()?.blur());
+
+    expect(onChange).not.toHaveBeenCalled();
+    expect(valueButton()?.textContent).toBe('800');
+
+    await act(() => slider.focus());
+    await act(() => userEvent.keyboard('{ArrowLeft}'));
+    expect(onChange).toHaveBeenLastCalledWith(799);
+  });
+
+  it('keeps a hidden label as the accessible name without hiding the marks where it would sit', async () => {
+    const { frame } = await mount({ labelHidden: true, marks: [5, 60] });
+    const mark = () => frame.querySelector('[data-part="mark"]');
+
+    await expect.element(page.getByRole('slider', { exact: true, name: 'Steps' })).toBeInTheDocument();
+    expect(frame.querySelector('[data-part="label"]')).toBeNull();
+    await expect.poll(() => mark()?.hasAttribute('data-hidden')).toBe(false);
+  });
+
   it('leaves focus where a blur sent it and only returns to the slider on Enter or Escape', async () => {
     const { onChange, slider } = await mount({ inputMax: 500 });
     const next = document.createElement('button');
