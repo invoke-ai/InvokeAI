@@ -1,6 +1,5 @@
 """Loaders for Qwen-Image-2.1 main models: diffusers pipelines, single-file and GGUF transformers."""
 
-import json
 import math
 from pathlib import Path
 from typing import Any, Optional
@@ -23,6 +22,7 @@ from invokeai.backend.model_manager.load.model_util import (
     TOKENIZER_RUNTIME_OVERHEAD_BYTES,
     TokenizerSizing,
 )
+from invokeai.backend.model_manager.model_on_disk import read_shard_index_weight_map
 from invokeai.backend.model_manager.taxonomy import AnyModel, BaseModelType, ModelFormat, ModelType, SubModelType
 from invokeai.backend.model_manager.util.qwen3_vl import drop_qwen3vl_visual_tower
 from invokeai.backend.quantization.fp8_scaled import (
@@ -153,7 +153,7 @@ def _vision_tower_tensors(folder: Path) -> list[tuple[Path, str, list[int]]]:
 
     index = folder / "model.safetensors.index.json"
     if index.exists():
-        weight_map: dict[str, str] = json.loads(index.read_text(encoding="utf-8"))["weight_map"]
+        weight_map = read_shard_index_weight_map(index)
         shards = sorted({folder / shard for key, shard in weight_map.items() if key.startswith(_VISION_TOWER_PREFIXES)})
     else:
         shards = sorted(folder.glob("*.safetensors"))

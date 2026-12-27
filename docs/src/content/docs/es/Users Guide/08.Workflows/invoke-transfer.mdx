@@ -1,0 +1,64 @@
+---
+title: Transferir workflows y modelos
+description: Usa Invoke Transfer para copiar workflows guardados, los workflows a los que llaman y modelos locales entre instalaciones de Invoke en un archivo ZIP.
+---
+
+Con `invoke-transfer` puedes transferir workflows guardados, modelos locales o ambos a otra instalación de Invoke. Tú eliges qué incluir en el ZIP y qué importar en el otro equipo. Los workflows importados se guardan en **My library**. Tus proyectos quedan intactos.
+
+## Iniciar la herramienta
+
+En cada equipo, inicia Invoke v7, abre una terminal en el entorno de Python de Invoke y ejecuta `invoke-transfer`. La herramienta se conecta al servidor local en `127.0.0.1`. Si el comando no está disponible, puedes ejecutar una [copia portátil](/development/guides/invoke-transfer/) con Python 3.11 o posterior.
+
+Para transferir modelos necesitas permisos de administrador. La herramienta e Invoke deben poder acceder a los archivos mediante las mismas rutas locales.
+
+## Exportar
+
+1. Elige **E**, introduce el puerto local de Invoke (`9090` por defecto) e inicia sesión si se te solicita. Elige una ruta nueva para el ZIP (`invoke-transfer.zip` por defecto).
+2. Selecciona workflows de **My library**, **Shared** o de proyectos individuales. La lista excluye las plantillas incluidas con Invoke, las copias de proyecto vinculadas a esas plantillas y los workflows de proyecto sin nodos.
+3. Selecciona los modelos que quieras incluir y pulsa **Enter**. En cada pregunta con `[y/N]`, escribe `y` o `yes` para añadir los elementos o pulsa **Enter** para omitirlos.
+4. Si los nodos **Call Saved Workflow** hacen referencia a otros workflows guardados, también puedes incluirlos. La herramienta sigue las llamadas anidadas y añade una sola vez cada workflow al que tienes acceso. Omite las plantillas incluidas con Invoke.
+5. Los administradores también pueden añadir los modelos que usan los workflows. Esta búsqueda incluye los modelos de las llamadas anidadas aunque hayas omitido los workflows a los que llaman.
+6. Revisa la lista y los avisos sobre workflows no disponibles, modelos que faltan o tienen varias coincidencias, modelos no compatibles y workflows no válidos. Se omiten los modelos no compatibles y los workflows no válidos, pero los elementos válidos se mantienen en la exportación. La búsqueda se detiene tras 256 workflows adicionales. Escribe `yes` para crear el ZIP.
+
+Las listas de exportación e importación usan los mismos controles.
+
+| Entrada | Acción |
+| --- | --- |
+| `1,3-6` | Marcar o desmarcar el elemento 1 y los elementos del 3 al 6 |
+| `/text` o `/` | Filtrar la lista o quitar el filtro |
+| `n` o `p` | Mostrar la página siguiente o anterior |
+| `all` o `clear` | Seleccionar todas las coincidencias o borrar toda la selección |
+| `q` | Cancelar |
+
+:::caution
+El ZIP no está cifrado. Antes de compartirlo, revisa los prompts, las notas y las demás entradas de los workflows por si contienen información privada. Importa solo archivos ZIP de fuentes de confianza. Las sumas de comprobación detectan daños en los datos, pero no verifican la identidad del remitente.
+:::
+
+## Importar
+
+1. Copia el ZIP al equipo de destino y ejecuta allí `invoke-transfer`. Elige **I**, introduce el puerto local, inicia sesión si se te solicita e indica la ruta del ZIP.
+2. Selecciona los workflows, los workflows guardados a los que llaman y los modelos que necesites. Usa `all` con la lista sin filtrar para seleccionarlo todo. Pulsa **Enter** y revisa los cambios previstos y los avisos. Para importar modelos necesitas espacio libre y permisos de escritura para crear una carpeta temporal privada junto a la carpeta de modelos de Invoke.
+3. Escribe `yes` para continuar. Tras comprobar los archivos seleccionados, Invoke Transfer instala primero los modelos y luego añade los workflows a **My library**. Los modelos están disponibles en todo el servidor. En instalaciones con varios usuarios, tus copias de los workflows son privadas.
+
+Los nodos **Call Saved Workflow** se vinculan a las copias importadas por ID, incluso cuando coinciden los nombres. Si omites un workflow al que se llama, la herramienta te avisa antes de usar una copia importada previamente cuyo contenido no puede verificar. Si falta la copia, te lo indica. Las llamadas a plantillas incluidas con Invoke conservan sus ID.
+
+Si repites una importación idéntica, se reutilizan las mismas copias de los workflows. Si alguna copia ha cambiado, la importación se detiene para conservar tus cambios.
+
+Si se interrumpe la transferencia, los elementos ya importados permanecen en Invoke. Revisa el Model Manager y la biblioteca de workflows antes de volver a intentarlo. Si la herramienta no puede confirmar que una instalación haya finalizado y muestra la ruta de una carpeta temporal, conserva esa carpeta hasta que Invoke termine de usarla.
+
+### Si el modelo ya está instalado
+
+Antes de confirmar, comprueba si la vista previa indica **Reuse model** (reutilizar modelo) o **Install model** (instalar modelo). Para cada entrada de modelo seleccionada, la herramienta deja intacto el modelo instalado y vincula los workflows importados a su nombre y clave locales, aunque tenga otro nombre en el ZIP. La vista previa identifica el modelo del ZIP y el modelo de destino al que se vinculará. Un administrador puede instalar los modelos una vez; después, otras cuentas pueden importar workflows seleccionados del mismo ZIP y vincularlos a esos modelos instalados. Los ID de transferencia permiten hacerlo aunque las instalaciones usen ajustes de hash distintos. Si varias entradas seleccionadas coinciden según una de las dos reglas siguientes, la herramienta instala el modelo una sola vez.
+
+- **Transferencia repetida.** Las rutas relativas y las sumas de verificación de los archivos del modelo determinan un ID de transferencia estable. Así se reconoce una importación anterior aunque las dos instalaciones usen ajustes de hash distintos.
+- **Coincidencia por hash.** Sin un ID de transferencia conocido, la herramienta busca un único modelo con el mismo hash de Invoke, base y tipo. También sirve un modelo que incluya el tipo solicitado entre sus funciones compatibles. El nombre por sí solo no basta.
+
+Si los hashes son aleatorios o se calculan con algoritmos diferentes, no se pueden comparar. Si además el modelo tiene otro nombre y no se conoce su ID de transferencia, la herramienta puede proponer instalarlo de nuevo. La importación se detiene si hay varias coincidencias, faltan archivos de una importación anterior u otro modelo de la misma base y tipo ya usa ese nombre.
+
+## Contenido y límites del ZIP
+
+- **Modelos.** El ZIP incluye nombres, pesos en formato `.safetensors` o `.gguf` y archivos de configuración y tokenización compatibles, incluidas las plantillas de chat. Los cambios que hayas hecho en el Model Manager en las descripciones, frases de activación, ajustes predeterminados y vistas previas se quedan en el equipo de origen. Invoke puede recuperar algunos metadatos de los pesos.
+- **Archivos excluidos.** La herramienta omite los proveedores externos y los modelos enlazados mediante enlaces simbólicos. Los enlaces simbólicos visibles, el código fuente de Python y los pesos serializados con Pickle dentro de una carpeta de modelo generan un aviso y hacen que se omita ese modelo. Los archivos auxiliares no relacionados se ignoran sin aviso.
+- **Archivos multimedia y nodos personalizados.** El ZIP no incluye ninguno de los dos. Instala los nodos personalizados por separado y vuelve a conectar las entradas que falten antes de ejecutar un workflow. Para transferir un proyecto completo con sus archivos multimedia, usa la [exportación e importación de proyectos](/users-guide/projects/introduction/#exporting-and-importing) con un archivo `.invk`.
+
+La herramienta solo acepta archivos ZIP de Invoke Transfer. Cada ZIP admite hasta 10 000 archivos, incluido el manifiesto, y hasta 32 MiB de JSON de workflows en total. El manifiesto y el directorio central del ZIP tienen un límite de 4 MiB cada uno. Divide las selecciones más grandes en varios ZIP.
