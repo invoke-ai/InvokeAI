@@ -1,40 +1,14 @@
-import type { ReactNode } from 'react';
-
 import { Portal, Slider as ChakraSlider, Tooltip as ChakraTooltip } from '@chakra-ui/react';
 import { useCallback, useId, useMemo, useState } from 'react';
 
 import { createTipStacking } from './Tooltip';
 
-export type SliderMark = number | { label: ReactNode; value: number };
-
 export interface SliderProps extends Omit<ChakraSlider.RootProps, 'children'> {
   /** Formats a thumb's value for its tooltip. */
   formatValue?: (value: number, index: number) => string;
-  /** Marks under the track, revealed while the slider is hovered or dragged. */
-  marks?: SliderMark[];
   /** Show the formatted value above each thumb while the slider is hovered or a thumb is dragged. */
   withThumbTooltip?: boolean;
 }
-
-// Keep marks mounted to preserve height; show them on hover or data-dragging.
-const INTERACTION_REVEAL_CSS = {
-  '& [data-part="marker-group"]': {
-    opacity: 0,
-    transition: 'opacity var(--wb-motion-duration-fast)',
-  },
-  '&:hover [data-part="marker-group"], &[data-dragging] [data-part="marker-group"]': {
-    opacity: 1,
-  },
-};
-
-const RANGE_MARKER_CSS = {
-  '& [data-part="marker"][data-state="under-value"], & [data-part="marker"][data-state="over-value"]': {
-    '--marker-bg': 'white',
-  },
-  '& [data-part="marker"][data-state="at-value"]': {
-    '--marker-bg': 'colors.bg',
-  },
-};
 
 const TOOLTIP_POSITIONING = {
   gutter: 4,
@@ -75,15 +49,9 @@ const SliderThumb = ({ index, isTooltipOpen, label }: { index: number; isTooltip
   );
 };
 
-/** One thumb per value, with hover/drag tooltips and hover-revealed marks; supports single and range values. */
-export const Slider = ({
-  formatValue = formatValueDefault,
-  marks,
-  withThumbTooltip = true,
-  ...rootProps
-}: SliderProps) => {
+/** One thumb per value, with hover/drag tooltips; supports single and range values. */
+export const Slider = ({ formatValue = formatValueDefault, withThumbTooltip = true, ...rootProps }: SliderProps) => {
   const {
-    css,
     onBlurCapture,
     onFocusCapture,
     onPointerDown,
@@ -98,11 +66,6 @@ export const Slider = ({
   const [isFocused, setIsFocused] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
 
-  const rootCss = useMemo(() => {
-    const baseCss = values.length > 1 ? [INTERACTION_REVEAL_CSS, RANGE_MARKER_CSS] : [INTERACTION_REVEAL_CSS];
-
-    return css ? [...baseCss, css] : baseCss;
-  }, [css, values.length]);
   const isTooltipOpen = withThumbTooltip && (isHovering || isFocused || isDragging);
   const handleBlurCapture: NonNullable<ChakraSlider.RootProps['onBlurCapture']> = useCallback(
     (event) => {
@@ -156,7 +119,6 @@ export const Slider = ({
 
   return (
     <ChakraSlider.Root
-      css={rootCss}
       {...rest}
       onBlurCapture={handleBlurCapture}
       onFocusCapture={handleFocusCapture}
@@ -175,7 +137,6 @@ export const Slider = ({
           <SliderThumb key={index} index={index} isTooltipOpen={isTooltipOpen} label={formatValue(value, index)} />
         ))}
       </ChakraSlider.Control>
-      {marks?.length ? <ChakraSlider.Marks marks={marks} /> : null}
     </ChakraSlider.Root>
   );
 };
