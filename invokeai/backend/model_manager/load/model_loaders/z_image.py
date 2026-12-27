@@ -1,11 +1,13 @@
 """Class for Z-Image model loading in InvokeAI."""
 
+import json
 from pathlib import Path
 from typing import Any, Optional
 
 import accelerate
 import torch
 from transformers import AutoTokenizer, Qwen3ForCausalLM
+from transformers.tokenization_utils_base import get_fast_tokenizer_file
 
 from invokeai.backend.fun_controlnet.z_image import ZImageFunControl
 from invokeai.backend.model_manager.checkpoint_prefix import CheckpointPrefix
@@ -903,6 +905,22 @@ class _Qwen3BundledTokenizerLoader(ModelLoader):
         return super()._tokenizer_sizing(config, model_path, submodel_type)
 
 
+def _fast_vocabulary_names(tokenizer_dir: Path) -> list[str]:
+    """The names a fast vocabulary counts under: the file tokenizer_config.json selects, else tokenizer.json."""
+    config_path = tokenizer_dir / "tokenizer_config.json"
+    if not config_path.is_file():
+        return ["tokenizer.json"]
+    try:
+        tokenizer_config = json.loads(config_path.read_text(encoding="utf-8"))
+        if "fast_tokenizer_files" in tokenizer_config:
+            # Transformers' own rule, so a versioned tokenizer.<version>.json counts exactly when it gets read.
+            return [get_fast_tokenizer_file(tokenizer_config["fast_tokenizer_files"])]
+    except (ValueError, TypeError):
+        # AutoTokenizer raises on this config too. Count every fast vocabulary, so a folder that has one gets there.
+        return ["tokenizer.json", *(path.name for path in tokenizer_dir.glob("tokenizer.*.json"))]
+    return ["tokenizer.json"]
+
+
 def _local_qwen3_tokenizer_dir(model_path: Path) -> Path | None:
     """The tokenizer directory of a Qwen3 encoder folder, or None if it holds no vocabulary."""
     is_nested = resolve_qwen3_encoder_dir(model_path) != model_path
@@ -910,7 +928,7 @@ def _local_qwen3_tokenizer_dir(model_path: Path) -> Path | None:
     # Checked here because AutoTokenizer does not fail without a vocabulary: next to a config.json it returns an
     # empty tokenizer that encodes every prompt to [].
     complete_vocabularies = (
-        ("tokenizer.json",),
+        *((name,) for name in _fast_vocabulary_names(tokenizer_dir)),
         ("tokenizer.model",),
         ("tiktoken.model",),
         ("vocab.json", "merges.txt"),
