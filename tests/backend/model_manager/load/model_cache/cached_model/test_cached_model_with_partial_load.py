@@ -241,6 +241,83 @@ def test_nf4_partial_unload_admits_exact_group(keep_ram_copy: bool, monkeypatch:
     assert cached_model.cur_vram_bytes() == 0
 
 
+def test_nf4_sidecar_on_another_device_costs_host_bytes_without_freeing_local_bytes(monkeypatch: pytest.MonkeyPatch):
+    from torch._subclasses.fake_tensor import FakeTensorMode
+
+    layer, cached = _nf4_cached_model(keep_ram_copy=False)
+    cpu_state_dict = layer.state_dict()
+    total = cached.full_load_to_vram()
+    with FakeTensorMode():
+        layer.absmax = torch.empty(4, dtype=torch.uint8, device="cuda:1")
+    assert cached.cur_vram_bytes() == total - 4
+    with pytest.raises(HostMemoryAdmissionError):
+        cached.partial_unload_from_vram(total, host_bytes_available=total - 1)
+
+    # The synthetic accelerator tensors have no backing storage to copy to the host.
+    monkeypatch.setattr(
+        cached, "_load_state_dict_with_device_conversion", lambda *_: layer.load_state_dict(cpu_state_dict)
+    )
+    assert cached.partial_unload_from_vram(total, host_bytes_available=total) == total - 4
+    assert cached.cur_vram_bytes() == 0
+
+
+def test_failed_streamed_nf4_forward_keeps_nested_scales_in_the_cache(monkeypatch: pytest.MonkeyPatch) -> None:
+    model = torch.nn.Sequential(real_nf4_layer(compress_statistics=True))
+    apply_custom_layers_to_model(model, device_autocasting_enabled=True)
+    quant_state = model[0].weight.quant_state
+    move = type(quant_state).to
+
+    def fail_after_scales(state, device):
+        move(state, device)
+        raise torch.OutOfMemoryError("packed weight")
+
+    monkeypatch.setattr(type(quant_state), "to", fail_after_scales)
+    with pytest.raises(torch.OutOfMemoryError, match="packed weight"):
+        model(torch.empty(1, 256, device="meta"))
+    state = model[0].weight.quant_state
+    assert state.absmax.device.type == state.state2.absmax.device.type == state.offset.device.type == "cpu"
+
+
+def test_nf4_vector_streams_weight_and_scales_across_gpu_indices(monkeypatch: pytest.MonkeyPatch) -> None:
+    model = torch.nn.Sequential(real_nf4_layer(compress_statistics=True))
+    apply_custom_layers_to_model(model, device_autocasting_enabled=True)
+    cached_weight = model[0].weight
+    source, target = torch.device("cuda:0"), torch.device("cuda:1")
+
+    class IndexedDevices(torch.overrides.TorchFunctionMode):
+        """Expose CPU and meta as two GPUs while letting Params4bit move its own nested state."""
+
+        def __torch_function__(self, func, types, args=(), kwargs=None):
+            kwargs = kwargs or {}
+            if func == torch.Tensor.device.__get__:
+                return target if args[0].is_meta else source
+            if func is torch.Tensor.to:
+                device = kwargs.get("device", args[1] if len(args) > 1 else None)
+                if isinstance(device, (str, torch.device)):
+                    assert torch.device(device) == target
+                    return func(args[0], "meta")
+            return func(*args, **kwargs)
+
+    def devices(weight, state):
+        return {
+            t.device for t in (weight, state.absmax, state.code, state.offset, state.state2.absmax, state.state2.code)
+        }
+
+    def dequantize(weight, quant_state):
+        assert devices(weight, quant_state) == {target}
+        return torch.empty(quant_state.shape, device="meta")
+
+    def unsafe_matmul(*_args, **_kwargs):
+        pytest.fail("a streamed single vector must bypass bitsandbytes gemv_4bit")
+
+    monkeypatch.setattr("bitsandbytes.functional.dequantize_4bit", dequantize)
+    monkeypatch.setattr("bitsandbytes.matmul_4bit", unsafe_matmul)
+    with IndexedDevices():
+        assert model(torch.empty(1, 256, device="meta")).device == target
+        assert model[0].weight is cached_weight
+        assert devices(cached_weight, cached_weight.quant_state) == {source}
+
+
 def test_nf4_residency_recount_does_not_serialize_state_dict(monkeypatch: pytest.MonkeyPatch) -> None:
     model, _, cached_model, _ = _real_nf4_cached_model(keep_ram_copy=False, compress_statistics=True)
     total_bytes = cached_model.total_bytes()
@@ -698,9 +775,12 @@ def test_torchscript_module_state_dict_keys_are_grouped_by_module():
 
 @pytest.fixture
 def model():
-    model = DummyModule()
-    apply_custom_layers_to_model(model)
-    return model
+    # Keep the weights and inference inputs reproducible across test orders.
+    with torch.random.fork_rng(devices=[]):
+        torch.default_generator.manual_seed(0)
+        model = DummyModule()
+        apply_custom_layers_to_model(model)
+        yield model
 
 
 @parameterize_mps_and_cuda
@@ -772,6 +852,127 @@ def test_a_tied_group_with_a_required_member_is_kept_on_the_device():
     assert freed_bytes == 0
     assert model.required.is_meta
     assert model.linear.weight.is_meta
+
+
+def test_only_the_selected_gpu_contributes_residency_and_offload_bytes():
+    from torch._subclasses.fake_tensor import FakeTensorMode
+
+    model = torch.nn.Module()
+    model.register_buffer("foreign", torch.ones(8))
+    model.register_buffer("local", torch.ones(4))
+    cached = CachedModelWithPartialLoad(model, torch.device("cuda:1"), keep_ram_copy=True)
+    with FakeTensorMode():
+        model.foreign = torch.empty(8, device="cuda:0")
+        model.local = torch.empty(4, device="cuda:1")
+
+    assert cached.cur_vram_bytes() == 16
+    assert cached.required_weight_bytes_to_load() == 32
+    assert cached.partial_unload_from_vram(cached.total_bytes()) == 16
+    assert cached.cur_vram_bytes() == 0
+    assert model.local.device.type == "cpu"
+    assert model.foreign.device == torch.device("cuda:0")
+
+
+@pytest.mark.parametrize("budget,cap,moved,truncated", [(0, None, 0, False), (16, None, 16, False), (48, 16, 16, True)])
+def test_partial_load_counts_only_local_weights_after_external_move(budget, cap, moved, truncated):
+    from torch._subclasses.fake_tensor import FakeTensorMode
+
+    with FakeTensorMode():
+        model = torch.nn.Sequential(*(torch.nn.Linear(2, 2, bias=False) for _ in range(3)))
+        apply_custom_layers_to_model(model)
+        cached = CachedModelWithPartialLoad(model, torch.device("cuda:0"))
+        model[-1].weight = torch.nn.Parameter(torch.empty(2, 2, device="cuda:0"), requires_grad=False)
+        assert cached.cur_vram_bytes() == 16
+        model[-1].weight = torch.nn.Parameter(model[-1].weight.to("cuda:1"), requires_grad=False)
+
+        assert cached.partial_load_to_vram_chunk(budget, cap) == (moved, truncated)
+        assert model[-1].weight.device == torch.device("cuda:1")
+        assert cached.cur_vram_bytes() == moved
+
+
+@pytest.mark.parametrize("target,freed,remaining", [(0, 0, 24), (1, 16, 8)])
+def test_partial_unload_recounts_after_external_move(target: int, freed: int, remaining: int):
+    model = torch.nn.Module()
+    model.register_buffer("local", torch.ones(4))
+    model.register_buffer("moved", torch.ones(8))
+    model.register_buffer("tied", torch.ones(2))
+    model.register_buffer("alias", model.tied)
+    cached = CachedModelWithPartialLoad(model, torch.device("meta"), keep_ram_copy=True)
+    cached.full_load_to_vram()
+    assert cached.cur_vram_bytes() == 56
+
+    # The holder moved one weight and split a tie. The other name still occupies device memory.
+    model.moved = torch.ones(8)
+    model.tied = torch.ones(2)
+    assert cached.partial_unload_from_vram(target) == freed
+    assert cached.cur_vram_bytes() == remaining
+    assert model.alias.is_meta
+
+
+def test_partial_unload_restores_device_autocasting(model: DummyModule):
+    cached = CachedModelWithPartialLoad(model, torch.device("meta"), keep_ram_copy=True)
+    cached.full_load_to_vram()
+    assert not model.linear1.is_device_autocasting_enabled()
+
+    assert 0 < cached.partial_unload_from_vram(1, keep_required_weights_in_vram=True) < cached.total_bytes()
+    assert model.linear1.is_device_autocasting_enabled()
+    assert model.linear2.is_device_autocasting_enabled()
+
+
+def test_full_unload_restores_both_gpus_and_resets_stale_residency():
+    from torch._subclasses.fake_tensor import FakeTensorMode
+
+    model = torch.nn.Module()
+    model.register_buffer("local", torch.ones(4))
+    model.register_buffer("foreign", torch.ones(8))
+    cached = CachedModelWithPartialLoad(model, torch.device("cuda:1"), keep_ram_copy=True)
+    with FakeTensorMode():
+        model.local = torch.empty(4, device="cuda:1")
+        model.foreign = torch.empty(8, device="cuda:1")
+        assert cached.cur_vram_bytes() == 48
+        model.foreign = torch.empty(8, device="cuda:0")
+
+    assert cached.full_unload_from_vram() == 16
+    assert model.local.device.type == model.foreign.device.type == "cpu"
+    assert cached.cur_vram_bytes() == 0
+
+
+@pytest.mark.parametrize(
+    "target,first,second,host_bytes,local_bytes",
+    [
+        (None, "cpu", "cuda:0", 0, 0),
+        (None, "cuda:1", "cpu", 0, 16),
+        (None, "cuda:0", "cuda:1", 16, 16),
+        (None, "cuda:1", "cuda:1", 16, 16),
+        (16, "cuda:0", "cuda:1", 16, 16),
+    ],
+)
+def test_unload_restores_a_split_tie_with_at_most_one_host_copy(target, first, second, host_bytes, local_bytes):
+    from torch._subclasses.fake_tensor import FakeTensorMode
+
+    model = torch.nn.Module()
+    weight = torch.ones(4)
+    model.register_buffer("a", weight)
+    model.register_buffer("b", weight)
+    cached = CachedModelWithPartialLoad(model, torch.device("cuda:1"), keep_ram_copy=False)
+    with FakeTensorMode():
+        if first != "cpu":
+            model.a = torch.empty(4, device=first)
+        if second != "cpu":
+            model.b = torch.empty(4, device=second)
+
+    assert cached.cur_vram_bytes() == local_bytes
+    if host_bytes:
+        with pytest.raises(HostMemoryAdmissionError):
+            cached.partial_unload_from_vram(target, host_bytes_available=host_bytes - 1)
+        assert (model.a.device, model.b.device) == (torch.device(first), torch.device(second))
+
+    assert cached.partial_unload_from_vram(target, host_bytes_available=host_bytes) == local_bytes
+    assert cached.cur_vram_bytes() == 0
+    assert model.a.device.type == model.b.device.type == "cpu"
+    assert model.a.untyped_storage() is model.b.untyped_storage()
+    if not host_bytes:
+        assert model.a.untyped_storage() is weight.untyped_storage()
 
 
 def test_partial_unload_checks_selected_host_bytes_before_transfer():

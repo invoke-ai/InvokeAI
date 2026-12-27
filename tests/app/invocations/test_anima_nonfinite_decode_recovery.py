@@ -10,10 +10,13 @@ import logging
 import math
 from types import SimpleNamespace
 
+import pytest
 import torch
 
 import invokeai.app.invocations.vae.anima_latents_to_image as anima_l2i
 from invokeai.app.invocations.vae.anima_latents_to_image import AnimaLatentsToImageInvocation
+from invokeai.backend.util.device_pool import GENERATION_DEVICE_POOL
+from invokeai.backend.util.devices import EmptyCacheOutcome, TorchDevice, install_peer_aware_empty_cache
 
 
 class _StubWanVae(torch.nn.Module):
@@ -66,30 +69,52 @@ def test_corrupt_weights_short_circuit_no_retry():
     assert vae.decode_calls == 0
 
 
-def test_plain_retry_heals(monkeypatch):
-    flush_calls = {"n": 0}
-    monkeypatch.setattr(anima_l2i, "force_real_empty_cache", lambda: flush_calls.__setitem__("n", flush_calls["n"] + 1))
+@pytest.fixture
+def cuda_releases(monkeypatch):
+    releases = []
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "empty_cache", lambda: releases.append("released"))
+    monkeypatch.setattr(torch.backends.mps, "is_available", lambda: False)
+    monkeypatch.setattr("invokeai.backend.util.devices._xpu_is_available", lambda: False)
+    return releases
+
+
+def test_plain_retry_heals(cuda_releases):
     good = torch.zeros(1, 3, 1, 4, 4)
     vae = _StubWanVae([good])
     out = _recover(vae, _nan_image(), latents_finite=True)
     assert out is good
     assert vae.decode_calls == 1
-    assert flush_calls["n"] == 0  # the forced flush must not run when a plain retry suffices
+    assert not cuda_releases
 
 
-def test_forced_empty_cache_retry_heals(monkeypatch):
-    flush_calls = {"n": 0}
-    monkeypatch.setattr(anima_l2i, "force_real_empty_cache", lambda: flush_calls.__setitem__("n", flush_calls["n"] + 1))
+@pytest.mark.parametrize("wrapped", [False, True])
+def test_forced_empty_cache_retry_heals(cuda_releases, wrapped):
+    if wrapped:
+        install_peer_aware_empty_cache()
     good = torch.zeros(1, 3, 1, 4, 4)
     vae = _StubWanVae([_nan_image(), good])
-    out = _recover(vae, _nan_image(), latents_finite=True)
+    before = TorchDevice.release_epoch()
+    peer = torch.device("cuda:1")
+    GENERATION_DEVICE_POOL.reset()
+    GENERATION_DEVICE_POOL.set_generation_devices([torch.device("cuda:0"), peer])
+    GENERATION_DEVICE_POOL.acquire_session(peer)
+    try:
+        if wrapped:
+            torch.cuda.empty_cache()
+            assert not cuda_releases
+        out = _recover(vae, _nan_image(), latents_finite=True)
+    finally:
+        GENERATION_DEVICE_POOL.release_session(peer)
+        GENERATION_DEVICE_POOL.reset()
+    TorchDevice.flush_deferred_empty_cache()
     assert out is good
     assert vae.decode_calls == 2
-    assert flush_calls["n"] == 1
+    assert cuda_releases == ["released"]
+    assert TorchDevice.release_epoch() == before + 1
 
 
-def test_unrecoverable_returns_last_retry(monkeypatch):
-    monkeypatch.setattr(anima_l2i, "force_real_empty_cache", lambda: None)
+def test_unrecoverable_returns_last_retry(cuda_releases):
     still_bad = _nan_image()
     vae = _StubWanVae([_nan_image(), still_bad])
     out = _recover(vae, _nan_image(), latents_finite=True)
@@ -97,9 +122,33 @@ def test_unrecoverable_returns_last_retry(monkeypatch):
     assert vae.decode_calls == 2
 
 
-def test_retry_runtime_error_returns_original_decode(monkeypatch):
-    monkeypatch.setattr(anima_l2i, "force_real_empty_cache", lambda: None)
+def test_refused_recovery_flush_preserves_a_peers_deferred_release(monkeypatch, cuda_releases):
+    busy = True
+    releases = []
 
+    def release():
+        releases.append("attempt")
+        if busy:
+            raise RuntimeError("device refused to release allocator blocks")
+
+    monkeypatch.setattr(torch.cuda, "empty_cache", release)
+    monkeypatch.setattr(TorchDevice, "_another_generation_device_busy", lambda: busy)
+    assert TorchDevice.empty_cache() is EmptyCacheOutcome.DEFERRED
+    before = TorchDevice.release_epoch()
+    vae = _StubWanVae([_nan_image()])
+    decoded = _nan_image()
+    assert _recover(vae, decoded, latents_finite=True) is decoded
+    assert vae.decode_calls == 1
+    assert releases == ["attempt"]
+    assert TorchDevice.release_epoch() == before
+
+    busy = False
+    TorchDevice.flush_deferred_empty_cache()
+    assert releases == ["attempt", "attempt"]
+    assert TorchDevice.release_epoch() == before + 1
+
+
+def test_retry_runtime_error_returns_original_decode(cuda_releases):
     class _RaisingVae(_StubWanVae):
         def decode(self, latents, return_dict=True):
             self.decode_calls += 1

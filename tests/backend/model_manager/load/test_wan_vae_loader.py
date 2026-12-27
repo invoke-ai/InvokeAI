@@ -14,6 +14,7 @@ import torch
 from diffusers.models.autoencoders.autoencoder_kl_wan import AutoencoderKLWan
 
 from invokeai.backend.model_manager.load.model_loaders.vae import VAELoader, _wan_vae_init_kwargs_for
+from tests.fixtures.loader_seams import admission_cache
 
 
 def test_a14b_returns_default_z_dim_only() -> None:
@@ -66,7 +67,7 @@ def test_wan_vae_checkpoint_loads_bfloat16_even_when_loader_dtype_is_fp16() -> N
     float16 request to bfloat16 like ``_load_wan_vae_diffusers`` does — ``precision: auto``
     resolves the loader's default dtype to float16 on CUDA."""
     loader = VAELoader.__new__(VAELoader)
-    loader._ram_cache = MagicMock()
+    loader._ram_cache = admission_cache()
     loader._torch_dtype = torch.float16  # what `precision: auto` yields on CUDA
 
     sd = {
@@ -96,7 +97,7 @@ def test_wan_vae_checkpoint_loads_bfloat16_even_when_loader_dtype_is_fp16() -> N
 
 def test_wan_vae_same_dtype_does_not_reserve_checkpoint_again() -> None:
     loader = VAELoader.__new__(VAELoader)
-    loader._ram_cache = MagicMock()
+    loader._ram_cache = admission_cache()
     loader._ram_cache.make_room.return_value = MagicMock(ram_headroom_satisfied=True)
     loader._torch_dtype = torch.bfloat16
     config = MagicMock(path="wan-vae.safetensors", latent_channels=16)

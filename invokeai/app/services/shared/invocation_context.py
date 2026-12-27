@@ -1,9 +1,10 @@
-from contextlib import ExitStack
+from contextlib import AbstractContextManager, ExitStack
 from copy import deepcopy
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import IO, TYPE_CHECKING, Any, Callable, Optional, Union
 
+import torch
 from dynamicprompts.wildcards import WildcardManager
 from PIL.Image import Image
 from pydantic.networks import AnyHttpUrl
@@ -39,6 +40,7 @@ from invokeai.backend.model_manager.configs.factory import AnyModelConfig
 from invokeai.backend.model_manager.configs.roles import serves_as, view_as
 from invokeai.backend.model_manager.load.load_base import LoadedModel, LoadedModelWithoutConfig
 from invokeai.backend.model_manager.load.model_cache.model_cache import MODEL_LOAD_LOCK
+from invokeai.backend.model_manager.load.model_cache.uncached_construction import UncachedConstruction
 from invokeai.backend.model_manager.taxonomy import AnyModel, BaseModelType, ModelFormat, ModelType, SubModelType
 from invokeai.backend.stable_diffusion.diffusers_pipeline import PipelineIntermediateState
 from invokeai.backend.stable_diffusion.diffusion.conditioning_data import ConditioningFieldData
@@ -630,6 +632,14 @@ class ModelsInterface(InvocationContextInterface):
         super().__init__(services, data)
         self._util = util
 
+    @property
+    def execution_device(self) -> torch.device:
+        """The selected cache's default device for loaders that must bind a session during construction.
+
+        Use the loaded handle's `compute_device` for model inputs, as individual models can override this default.
+        """
+        return self._services.model_manager.load.ram_cache.execution_device
+
     def _resolve(self, identifier: Union[str, "ModelIdentifierField"]) -> AnyModelConfig:
         """The record an identifier names, or its view in the role the identifier asks for.
 
@@ -737,6 +747,26 @@ class ModelsInterface(InvocationContextInterface):
         key = identifier if isinstance(identifier, str) else identifier.key
         with MODEL_LOAD_LOCK.read_lock():
             return self._services.model_manager.load.ram_cache.offload_model_from_vram(key)
+
+    def temporary_host_allocation(self, estimate: Callable[[], int]) -> AbstractContextManager[None]:
+        """Admit a temporary CPU allocation on this worker before acquiring a model handle.
+
+        Only shared host pools evaluate the estimate. Exit the scope before loading a model
+        so the construction lock is released.
+        """
+        return self._services.model_manager.load.ram_cache.memory_manager.temporary_host_allocation(estimate)
+
+    def uncached_construction(self, *, estimated_bytes: int, description: str) -> UncachedConstruction:
+        """Prepare a model that must be built directly on this worker's device outside the cache.
+
+        Call `check_before_read()` before reading the checkpoint, build under `construct()`, and
+        call `release()` after dropping the model and any partial allocations on failure.
+        """
+        return self._services.model_manager.load.ram_cache.memory_manager.uncached_construction(
+            estimated_bytes=estimated_bytes,
+            description=description,
+            warn=self._services.logger.warning,
+        )
 
     def make_room_in_vram(self, vram_bytes_needed: int) -> int:
         """Offload unlocked cached models from VRAM until `vram_bytes_needed` bytes are free on this thread's
@@ -863,22 +893,18 @@ class ModelsInterface(InvocationContextInterface):
         estimate_host_bytes: Callable[[Path], int] | None = None,
     ) -> LoadedModelWithoutConfig:
         """
-        Load the model file located at the indicated path
-
-        If a loader callable is provided, it will be invoked to load the model. Otherwise,
-        `safetensors.torch.load_file()` or `torch.load()` will be called to load the model.
-
-        Be aware that the LoadedModelWithoutConfig object has no `config` attribute
+        Load and cache a local model using the default loader for its format or a custom loader.
 
         Args:
-            path: A model Path
-            loader: A Callable that expects a Path and returns a dict[str|int, Any]
+            model_path: Path to the model file or directory.
+            loader: Callable that takes a `Path`. For managed device placement, return a CPU `torch.nn.Module`.
+                A plain checkpoint dictionary stays in RAM and its handle reports CPU as `compute_device`.
             part_of: (model key, part name) for a part of an installed model, dropped along with that model.
             estimate_host_bytes: Optional function that estimates a custom loader's peak new host allocation from
                 the path. Called only on a cache miss when host-memory admission applies.
 
         Returns:
-            A LoadedModelWithoutConfig object.
+            A `LoadedModelWithoutConfig` handle without a `config` attribute.
         """
 
         self._util.signal_progress(f"Loading model {model_path.name}")
@@ -892,21 +918,16 @@ class ModelsInterface(InvocationContextInterface):
         loader: Optional[Callable[[Path], AnyModel]] = None,
     ) -> LoadedModelWithoutConfig:
         """
-        Download, cache, and load the model file located at the indicated URL or repo_id.
-
-        If the model is already downloaded, it will be loaded from the cache.
-
-        If the a loader callable is provided, it will be invoked to load the model. Otherwise,
-        `safetensors.torch.load_file()` or `torch.load()` will be called to load the model.
-
-        Be aware that the LoadedModelWithoutConfig object has no `config` attribute
+        Download and cache a model if needed, then load it as in `load_local_model()`.
 
         Args:
-            source: A URL or huggingface repoid.
-            loader: A Callable that expects a Path and returns a dict[str|int, Any]
+            source: A URL or Hugging Face repository ID.
+            loader: Callable that takes the downloaded `Path`. For managed device placement, return a CPU
+                `torch.nn.Module`. A plain checkpoint dictionary stays in RAM and its handle reports CPU as
+                `compute_device`.
 
         Returns:
-            A LoadedModelWithoutConfig object.
+            A `LoadedModelWithoutConfig` handle without a `config` attribute.
         """
         model_path = self._services.model_manager.install.download_and_cache_model(source=str(source))
 

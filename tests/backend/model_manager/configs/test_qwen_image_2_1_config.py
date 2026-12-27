@@ -19,6 +19,7 @@ from invokeai.backend.model_manager.configs.identification_utils import InvalidM
 from invokeai.backend.model_manager.configs.lora import LoRA_LyCORIS_QwenImage21_Config, LoRA_LyCORIS_QwenImage_Config
 from invokeai.backend.model_manager.configs.main import Main_Checkpoint_QwenImage21_Config
 from invokeai.backend.model_manager.taxonomy import BaseModelType, QwenImage21VariantType
+from invokeai.backend.quantization.int8_convrot import read_comfy_quant_markers
 
 _FIELDS = {
     "hash": "blake3:fakehash",
@@ -47,6 +48,7 @@ def _identify(sd: dict[str, Any], path: Path) -> Main_Checkpoint_QwenImage21_Con
     mod = MagicMock()
     mod.path = path
     mod.load_state_dict.return_value = sd
+    mod.comfy_quant_markers.side_effect = lambda path=None: read_comfy_quant_markers(path or mod.path)
     with (
         patch("invokeai.backend.model_manager.configs.main.raise_if_not_file"),
         patch("invokeai.backend.model_manager.configs.main.raise_for_override_fields"),

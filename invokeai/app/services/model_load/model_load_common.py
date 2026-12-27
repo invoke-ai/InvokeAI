@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any, Iterable, Optional, TypeVar
 
 from invokeai.backend.model_manager.configs.factory import AnyModelConfig
+from invokeai.backend.model_manager.configs.qwen_image_variant import names_qwen_image_edit_2511
 
 _LOAD_AFFECTING_SETTINGS: tuple[str, ...] = ("fp8_storage", "cpu_only")
 _MODEL_METADATA_FIELDS: tuple[str, ...] = (
@@ -28,6 +29,10 @@ def _model_load_fingerprint(config: AnyModelConfig, models_path: Optional[Path])
         fingerprint = vars(config).copy()
     for field in _MODEL_METADATA_FIELDS:
         fingerprint.pop(field, None)
+
+    # The name is metadata, but the Qwen Image loader derives zero_cond_t from it. Keep that derived value, not the
+    # name, so a rename that leaves it unchanged does not evict the cached transformer.
+    fingerprint["names_qwen_image_edit_2511"] = names_qwen_image_edit_2511(config)
 
     # Keep hash and file_size: re-identification recomputes them from disk, and a changed value can mean
     # the bytes at an unchanged path no longer match the loaded module.

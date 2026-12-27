@@ -1,7 +1,7 @@
 ---
 title: Multi-User गाइड
 description: किसी साझा InvokeAI server में sign in करें, boards और workflows साझा करें, और दूसरे users के साथ काम करें।
-lastUpdated: 2026-11-20
+lastUpdated: 2026-12-14
 sidebar:
   order: 3
 ---
@@ -14,7 +14,7 @@ Multi-user मोड में, कई लोग एक ही InvokeAI server �
 
 ## Sign in करना
 
-आपका administrator आपको एक ईमेल पता और पासवर्ड देता है। अपने browser में server का पता खोलें और उन्हें **Welcome to Invoke** पर डालें। सिर्फ़ उस कंप्यूटर पर **Keep me signed in for a week** चुनें जिसे केवल आप इस्तेमाल करते हैं।
+आपका administrator आपको एक username या ईमेल पता, और एक पासवर्ड देता है। अपने browser में server का पता खोलें और **Welcome to Invoke** पर **Username or email** में username या ईमेल, और पासवर्ड डालें। सिर्फ़ उस कंप्यूटर पर **Keep me signed in for a week** चुनें जिसे केवल आप इस्तेमाल करते हैं।
 
 आप अपने आखिरी बदलाव के बाद 24 घंटे तक sign in रहते हैं, या **Keep me signed in for a week** के साथ एक हफ़्ते तक। आपका हर बदलाव इसे फिर से बढ़ा देता है, और किसी निष्क्रिय session के खत्म होने से पाँच मिनट पहले, Invoke समय के साथ **Your session ends soon** दिखाता है। उसी अकाउंट से फिर sign in करने पर आप उसी पेज पर लौटते हैं जिस पर आप थे, अपने खुले projects के साथ; किसी और के रूप में sign in करने पर शुरुआत Home से होती है। आप एक साथ कई browsers और डिवाइस से sign in कर सकते हैं।
 
@@ -22,7 +22,7 @@ Multi-user मोड में, कई लोग एक ही InvokeAI server �
 
 अकाउंट मेनू खोलें: Launchpad के sidebar में सबसे नीचे आपका नाम (sidebar संकरा होने पर सिर्फ़ आपके initials)। किसी project के अंदर से, पहले Launchpad पर जाएँ: app मेनू (ऊपर बाईं ओर Invoke logo) खोलें और **Launchpad** चुनें। मेनू में ये हैं:
 
-- **Account settings**: अपना display name बदलें, जो दूसरे users को आपके ईमेल के बजाय दिखता है, और अपना पासवर्ड बदलें। पासवर्ड बदलने के लिए आपका मौजूदा पासवर्ड चाहिए, और इससे आपके दूसरे browsers और डिवाइस sign out हो जाते हैं। आपका ईमेल बदला नहीं जा सकता।
+- **Account settings**: अपना username बदलें, जो दूसरे users को दिखता है, अपना ईमेल (वैकल्पिक) और अपना पासवर्ड बदलें। Account के पास username या ईमेल बना रहता है। पासवर्ड बदलने के लिए आपका मौजूदा पासवर्ड चाहिए, और इससे आपके दूसरे browsers और डिवाइस sign out हो जाते हैं। अपना username या ईमेल बदलने पर आपसे आपका मौजूदा पासवर्ड माँगा जाता है।
 - **Manage users**: सिर्फ़ administrators को दिखता है, जिन्हें अपने नाम के नीचे एक **Admin** badge भी दिखता है।
 - **Sign out**।
 
@@ -100,13 +100,13 @@ Library workflows की एक visibility होती है:
 
 ### Single-User और Multi-User मोड के बीच बदलना
 
-पहले administrator को single-user mode में बनाया गया काम मिलता है; वापस बदलने से पहले, कोई administrator उसे `invoke-usermod --email <their email> --return-to-single-user` से लौटाता है। इसके अलावा, मोड बदलने से यह नहीं बदलता कि किस चीज़ का owner कौन है, लेकिन यह बदल जाता है कि उसे कौन देख सकता है। Administrator गाइड बताती है कि [मौजूदा डेटा का क्या होता है](/configuration/multi-user-mode/admin-guide/#what-happens-to-existing-data)।
+पहले administrator को single-user mode में बनाया गया काम मिलता है; वापस बदलने से पहले, कोई administrator उसे `invoke-usermod --user <their username or email> --return-to-single-user` से लौटाता है। इसके अलावा, मोड बदलने से यह नहीं बदलता कि किस चीज़ का owner कौन है, लेकिन यह बदल जाता है कि उसे कौन देख सकता है। Administrator गाइड बताती है कि [मौजूदा डेटा का क्या होता है](/configuration/multi-user-mode/admin-guide/#what-happens-to-existing-data)।
 
 ## समस्या निवारण
 
 | लक्षण | समाधान |
 | --- | --- |
-| "Incorrect email or password" | ईमेल पता और Caps Lock जाँचें। अगर आप अपना पासवर्ड भूल गए हैं, तो किसी administrator से उसे रीसेट करने को कहें; sign-in स्क्रीन फ़ॉर्म के नीचे यही बताती है। |
+| "Incorrect username, email or password" | username या ईमेल पता और Caps Lock जाँचें। अगर आप अपना पासवर्ड भूल गए हैं, तो किसी administrator से उसे रीसेट करने को कहें; sign-in स्क्रीन फ़ॉर्म के नीचे यही बताती है। |
 | "User account is disabled" | किसी administrator ने आपका अकाउंट निष्क्रिय कर दिया है। किसी administrator से उसे फिर से सक्रिय करने को कहें। |
 | "Your session expired. Sign in again to pick up where you left off." | आप 24 घंटे तक निष्क्रिय रहे (**Keep me signed in for a week** के साथ एक हफ़्ता), आपका पासवर्ड बदला गया, या आपका अकाउंट निष्क्रिय या डिलीट कर दिया गया। फिर से sign in करें; निष्क्रिय अकाउंट "User account is disabled" दिखाता है। |
 | Launchpad में **Models**, **Nodes** या **Users** नहीं हैं | ये administrators के लिए हैं। आप फिर भी हर इंस्टॉल किए गए model से जनरेट कर सकते हैं; कोई model इंस्टॉल करने या बदलने के लिए किसी administrator से कहें। इनमें से किसी पेज का लिंक **Projects** खोलता है, एक सूचना के साथ कि इसके लिए ऐसी अनुमति चाहिए जो आपके पास नहीं है। जब तक कोई model इंस्टॉल नहीं है, **Home** आपसे किसी administrator से पूछने को कहता है, और **Start something** tiles बताती हैं कि जनरेट करने के लिए एक model चाहिए। |

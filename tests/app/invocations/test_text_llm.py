@@ -5,6 +5,7 @@ cannot load: there is no folder. Its loader serves a vendored one, as a submodel
 `_run_text_llm`.
 """
 
+from contextlib import nullcontext
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -13,24 +14,22 @@ import torch
 from transformers import PreTrainedTokenizerBase
 
 from invokeai.app.invocations import text_llm as text_llm_module
+from invokeai.app.invocations.fields import SystemPromptField
 from invokeai.app.invocations.model import ModelIdentifierField
-from invokeai.app.invocations.text_llm import TextLLMInvocation
+from invokeai.app.invocations.text_llm import TextLLMInvocation, TextLLMWithPresetInvocation
 from invokeai.backend.model_manager.taxonomy import SubModelType
 
 
-class _RecordingPipeline:
-    """Stands in for `TextLLMPipeline`, which would generate: records the tokenizer it was handed."""
-
-    received: list[Any] = []
-
-    def __init__(self, model: Any, tokenizer: Any, processor: Any = None) -> None:
-        _RecordingPipeline.received.append(tokenizer)
-
-    def run(self, **kwargs: Any) -> str:
-        return "expanded"
+@pytest.fixture
+def pipeline(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
+    pipeline = MagicMock()
+    pipeline.return_value.run.return_value = "expanded"
+    monkeypatch.setattr(text_llm_module, "TextLLMPipeline", pipeline)
+    return pipeline
 
 
-def test_the_node_takes_its_tokenizer_from_the_model_loader(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("with_preset", [False, True])
+def test_the_node_uses_the_model_loaders_tokenizer_and_compute_device(pipeline: MagicMock, with_preset: bool) -> None:
     tokenizer = MagicMock(spec=PreTrainedTokenizerBase)
     requested: list[SubModelType | None] = []
 
@@ -38,32 +37,39 @@ def test_the_node_takes_its_tokenizer_from_the_model_loader(monkeypatch: pytest.
         requested.append(submodel_type)
         loaded = MagicMock()
         if submodel_type is SubModelType.Tokenizer:
-            loaded.model = tokenizer
+            loaded.model_in_ram.return_value = nullcontext(tokenizer)
         else:
+            loaded.compute_device = torch.device("meta")
             loaded.model_on_device.return_value.__enter__.return_value = (None, torch.nn.Linear(1, 1))
         return loaded
 
     context = MagicMock()
     context.models.load.side_effect = load
-    monkeypatch.setattr(text_llm_module, "TextLLMPipeline", _RecordingPipeline)
-    _RecordingPipeline.received.clear()
-    node = TextLLMInvocation(
-        id="text-llm",
-        prompt="a fox",
-        text_llm_model=ModelIdentifierField(key="pup", hash="x", name="pup", base="any", type="text_llm"),
-        seed=1,
-    )
+    model = ModelIdentifierField(key="pup", hash="x", name="pup", base="any", type="text_llm")
+    if with_preset:
+        context._services.configuration.multiuser = False
+        context._services.system_prompt_records.get.return_value.content = "expand"
+        node = TextLLMWithPresetInvocation(
+            prompt="a fox",
+            text_llm_model=model,
+            system_prompt=SystemPromptField(system_prompt_id="preset"),
+            max_tokens=50,
+        )
+    else:
+        node = TextLLMInvocation(prompt="a fox", text_llm_model=model)
 
     result = node.invoke(context)
 
     assert result.value == "expanded"
     # The tokenizer first, so reading it does not hold the model on the device; nothing read from a path.
     assert requested == [SubModelType.Tokenizer, None]
-    assert _RecordingPipeline.received == [tokenizer]
+    assert pipeline.call_args.args[1] == tokenizer
+    # CPU-resident weights do not imply CPU execution when streaming.
+    assert pipeline.return_value.run.call_args.kwargs["device"] == torch.device("meta")
     context.models.get_absolute_path.assert_not_called()
 
 
-def test_the_node_asks_for_the_model_as_a_text_llm(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_node_asks_for_the_model_as_a_text_llm(pipeline: MagicMock) -> None:
     # A Qwen3.5 encoder record whose whole-model file serves as a Text LLM is offered in the field with its own type.
     asked: list[tuple[str, str]] = []
 
@@ -71,14 +77,14 @@ def test_the_node_asks_for_the_model_as_a_text_llm(monkeypatch: pytest.MonkeyPat
         asked.append((identifier.key, identifier.type.value))
         loaded = MagicMock()
         if submodel_type is SubModelType.Tokenizer:
-            loaded.model = MagicMock(spec=PreTrainedTokenizerBase)
+            loaded.model_in_ram.return_value = nullcontext(MagicMock(spec=PreTrainedTokenizerBase))
         else:
+            loaded.compute_device = torch.device("cpu")
             loaded.model_on_device.return_value.__enter__.return_value = (None, torch.nn.Linear(1, 1))
         return loaded
 
     context = MagicMock()
     context.models.load.side_effect = load
-    monkeypatch.setattr(text_llm_module, "TextLLMPipeline", _RecordingPipeline)
     node = TextLLMInvocation(
         id="text-llm",
         prompt="a fox",

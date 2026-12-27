@@ -1,7 +1,7 @@
 ---
 title: Low-VRAM mode
 description: Invoke आपके GPU की memory से बड़े models कैसे चलाता है, इसे tune करने वाली invokeai.yaml सेटिंग्स, और memory फिर भी खत्म होने पर क्या करें।
-lastUpdated: 2026-11-14
+lastUpdated: 2026-12-12
 sidebar:
   order: 2
 ---
@@ -88,12 +88,13 @@ memory इस्तेमाल करने के लिए, model का क�
 | `enable_partial_loading` | `true` | आपके इस्तेमाल किए जाने वाले हर model VRAM में समा जाते हैं और आप उन्हें पूरा लोड करना चाहते हैं। | बंद होने पर, free VRAM से बड़े model की memory खत्म हो जाती है। |
 | `device_working_mem_gb` | `3` | जनरेशन के दौरान आपको out-of-memory errors मिलते हैं। | ज़्यादा working memory model layers के लिए कम VRAM छोड़ती है, इसलिए उनमें से ज़्यादा RAM से stream होती हैं। |
 | `reserve_vram_gb` | `0` | किसी दूसरे GPU program को ऐसी VRAM चाहिए जिसे Invoke को नहीं छूना चाहिए। | Models जल्दी offload या आंशिक रूप से लोड होते हैं। |
-| `max_cache_vram_gb` | unset: मापा जाता है | आप चाहते हैं कि Invoke जितनी VRAM इस्तेमाल कर सकता है उससे कम करे। | Invoke GPU को मापना बंद कर देता है, इसलिए दूसरे programs द्वारा इस्तेमाल की गई VRAM नहीं दिखती। |
-| `max_cache_ram_gb` | unset: आपकी आधी RAM में से 2 GB कम, सीमाओं के भीतर | आप ज़्यादा inactive models RAM में रखना चाहते हैं, या चाहते हैं कि Invoke कम RAM इस्तेमाल करे। | ज़्यादा: तेज़ reloads, ज़्यादा RAM उपयोग में। |
-| `keep_ram_copy_of_weights` | `true` | RAM लगातार कम पड़ती है। | बंद: औसत RAM उपयोग कम, model switching और LoRA patching धीमे। |
+| `max_cache_vram_gb` | unset: मापा जाता है | आप चाहते हैं कि Invoke जितनी VRAM इस्तेमाल कर सकता है उससे कम करे। | Dedicated GPU पर cache दूसरे programs के memory उपयोग को नज़रअंदाज़ कर सकता है। |
+| `max_cache_ram_gb` | डिफ़ॉल्ट रूप से कुछ सीमाओं के साथ आधी RAM से 2 GB कम। Spark साझा memory इस्तेमाल करता है। | आप ज़्यादा model weights cache करना चाहते हैं या RAM का उपयोग घटाना चाहते हैं। | ज़्यादा models लोड रखने पर ज़्यादा RAM लगती है। Spark जैसे integrated GPU भी यही memory इस्तेमाल करते हैं। |
+| `model_cache_keep_alive_min` | `0` (समय सीमा नहीं) | आप चाहते हैं कि खाली समय में Invoke दूसरे programs के लिए memory खाली करे। | तय समय के बाद अगली बार model के weights फिर लोड होते हैं। |
+| `keep_ram_copy_of_weights` | Key छोड़ने या `null` सेट करने पर अपने-आप तय होता है (integrated CUDA पर `false`, बाकी पर `true`) | आप integrated CUDA पर गति और memory उपयोग के बीच संतुलन चाहते हैं। | `true` पर CPU copy से model बदलना और LoRA patching तेज़ होते हैं। `false` पर ज़्यादा साझा memory खाली रहती है। |
 | [`async_weight_streaming`](/configuration/optimization/async-weight-streaming/) | `false` | कोई model NVIDIA या AMD (ROCm) GPU पर आंशिक रूप से load होकर चलता है। | चालू: तेज़ steps, एक जैसी इमेज; copies के लिए लगभग 384MB VRAM खाली रखी जाती है, इसलिए model का थोड़ा कम हिस्सा VRAM में होता है, और stream होने वाली layers की RAM page-locked होती है। RAM cache में एक जनरेशन के models के लिए जगह चाहिए। |
-| `offload_on_architecture_switch` | `true` | आप ऐसे model architectures के बीच बारी-बारी से काम करते हैं जो VRAM में एक साथ समा जाते हैं। | बंद: दूसरे architectures के models VRAM में तब तक रहते हैं जब तक किसी load को जगह की ज़रूरत न हो। |
-| `clear_vram_after_session` | `false` | एक बार ठीक चलने वाली जनरेशन दोहराने पर memory खत्म हो जाती है, या बहुत धीमी हो जाती है। | RAM से models reload करने के लिए हर queue item पर कुछ seconds। |
+| `offload_on_architecture_switch` | `true` | आप ऐसे model architectures के बीच स्विच करते हैं जो एक साथ VRAM में समा जाते हैं। | अलग VRAM होने पर models RAM में चले जाते हैं। Integrated CUDA पर डिफ़ॉल्ट रूप से वे तब तक लोड रहते हैं जब तक cache या साझा memory में जगह की ज़रूरत न हो। |
+| `clear_vram_after_session` | `false` | जनरेशन दोहराने पर ही memory खत्म होती है या गति बहुत कम हो जाती है। Integrated CUDA पर `keep_ram_copy_of_weights` चालू हो तो अतिरिक्त CUDA copy हट सकती है। | RAM से models दोबारा लोड करने में हर queue item के लिए कुछ सेकंड लगते हैं। Integrated CUDA पर असर hardware पर निर्भर है। |
 | `pytorch_cuda_alloc_conf` | unset | आप peak reserved VRAM को tune करना चाहते हैं, उदाहरण के लिए `backend:cudaMallocAsync` से। | सबसे अच्छी value GPU, driver और CUDA version पर निर्भर करती है: इसे test करें। |
 | `auto_tiled_decode` | `true` | आप कभी नहीं चाहते कि decode tile हो जब तक आप खुद न कहें। | Card के लिए बहुत बड़े decodes की memory खत्म हो जाती है। |
 | `force_tiled_decode` | `false` | आप चाहते हैं कि हर supported decode और encode tile हो। | धीमा, और untiled decode के pixel-identical नहीं। |
@@ -127,18 +128,16 @@ Invoke computation के लिए working memory के रूप में �
 device_working_mem_gb: 4
 ```
 
-कुछ operations अपनी ज़रूरतें पहले से जानते हैं और ज़्यादा माँगते हैं। VAE decode, जो जनरेशन के output को
-इमेज में बदलता है, बड़ी इमेज के लिए 3GB से ज़्यादा माँग सकता है: Invoke गणना करता है कि कितनी, और model cache model layers
-को VRAM से बाहर ले जाता है जब तक उतनी जगह खाली न हो जाए। बड़ा reservation सिर्फ़ उसी operation तक रहता है। `device_working_mem_gb`
-न्यूनतम सीमा है: किसी operation को कभी इससे कम नहीं मिलता।
+बड़े VAE decode के लिए 3 GiB से ज़्यादा जगह लग सकती है। हर operation के लिए Invoke उसके अनुमान और
+`device_working_mem_gb` में से बड़ी वैल्यू चुनता है और उसमें `reserve_vram_gb` जोड़ता है। असल में उपलब्ध memory फिर भी कम पड़ सकती है।
 
 </details>
 
 <details>
 <summary><span>`reserve_vram_gb`: model cache के बाहर रखी गई VRAM</span></summary>
 
-इतनी VRAM को model cache से दूर रखता है, उन दूसरे GPU workloads के लिए जिन्हें cache manage नहीं करता। यह
-`device_working_mem_gb` और किसी भी operation की अपनी माँग के ऊपर आती है। 1GB reserve करने के लिए:
+यह reserve दूसरे GPU programs के लिए VRAM खाली रखता है। इस उदाहरण में working memory के अलावा 1 GiB की जगह
+अलग रखी जाती है।
 
 ```yaml
 reserve_vram_gb: 1
@@ -149,14 +148,22 @@ reserve_vram_gb: 1
 <details>
 <summary><span>`max_cache_vram_gb` और `max_cache_ram_gb`: cache sizes</span></summary>
 
-Invoke models को RAM और VRAM में cache करता है ताकि उसे उन्हें disk से कम ही लोड करना पड़े, और दोनों caches का size खुद तय करता है।
+एक Invoke process के सभी GPU का `max_cache_ram_gb` बजट साझा होता है। साझा CPU weights सिर्फ़ एक बार गिने जाते हैं।
+`max_cache_vram_gb` हर GPU पर अलग से लागू होता है। दोनों सेटिंग्स model cache के लिए हैं। दूसरे allocations की वजह से
+कुल memory उपयोग इन बजट से ज़्यादा हो सकता है।
 
 - **VRAM**: जब तक आप `max_cache_vram_gb` सेट नहीं करते, Invoke हर load से पहले free VRAM मापता है, इस बात का ध्यान रखते हुए
   कि दूसरे programs कितनी इस्तेमाल करते हैं (Windows पर ROCm build के साथ, वह budget जो Windows Invoke को देता है)।
-- **RAM**: जब तक आप `max_cache_ram_gb` सेट नहीं करते, cache को आपकी आधी system RAM में से 2GB कम मिलती है। NVIDIA, AMD या
-  dedicated Intel GPU वाली machine पर इसकी सीमा GPU की VRAM में से `device_working_mem_gb` घटाकर होती है (या
-  `max_cache_vram_gb` अगर आपने वह सेट किया है), बाकी जगह 32GB, और यह कभी 4GB से कम नहीं होती। Log startup पर result
-  दिखाता है: `Calculated model RAM cache size: … MB`।
+- **RAM** के लिए `max_cache_ram_gb` सेट न होने पर cache को आधी system RAM से 2 GB कम मिलता है। Dedicated memory वाले GPU पर
+  ऊपरी सीमा VRAM से `device_working_mem_gb` घटाकर मिलती है, या `max_cache_vram_gb` सेट होने पर वही सीमा होती है।
+  बाकी जगह ऊपरी सीमा 32 GB है। कम से कम 4 GB मिलते हैं। शुरू होने पर log में `Calculated model RAM cache size: … MB` दिखता है।
+  Native integrated CUDA पर Invoke उस memory pool से `device_working_mem_gb` घटाता है जिसे CUDA उपलब्ध बताता है।
+  कम से कम 4 GB मिलते हैं। अगर आप `max_cache_vram_gb` सेट करते हैं, तो घटाने से पहले pool पर यह सीमा लागू होती है
+  और न्यूनतम सीमा 0 GB हो जाती है। GPU पर लोड हुए weights भी इस बजट में गिने जाते हैं। यह बजट cache की क्षमता बताता है।
+  असल memory उपयोग अलग हो सकता है। नया model लोड करते समय जगह कम पड़ने पर Invoke Spark के निष्क्रिय models को cache से हटा देता है।
+
+Integrated CUDA पर Invoke एक process के अंदर model लोड करने का तालमेल रखता है। जाँच और allocation के बीच दूसरे
+process साझा RAM इस्तेमाल कर सकते हैं।
 
 उदाहरण के लिए, बिना किसी दूसरे भारी program वाली 32GB machine पर, `max_cache_ram_gb: 28` models को ज़्यादा cache करता है, इसलिए
 वे तेज़ी से reload होते हैं।
@@ -167,12 +174,28 @@ Invoke models को RAM और VRAM में cache करता है ता�
 </details>
 
 <details>
+<summary><span>`model_cache_keep_alive_min` – खाली समय में models हटाना</span></summary>
+
+डिफ़ॉल्ट वैल्यू `0` पर कोई समय सीमा नहीं होती। धनात्मक वैल्यू तय करती है कि किसी device का cache कितने मिनट तक
+इस्तेमाल न होने पर Invoke उससे बिना लॉक वाले models हटाए। Integrated CUDA पर दूसरे programs इस तरह खाली हुई
+साझा memory इस्तेमाल कर सकते हैं। अगली बार ज़रूरत पड़ने पर Invoke weights फिर लोड करता है।
+
+```yaml
+model_cache_keep_alive_min: 10
+```
+
+</details>
+
+<details>
 <summary><span>`keep_ram_copy_of_weights`: लोड हुए models की एक RAM copy</span></summary>
 
-Default रूप से चालू: जब कोई model VRAM में होता है, तो Invoke उसके weights की एक RAM copy रखता है, जिससे models स्विच करना
-और LoRAs patch करना तेज़ होता है। इसे बंद करने से औसत RAM उपयोग कम होता है (peak शायद वैसा ही रहता है), बदले में
-model switching और LoRA patching धीमे होते हैं। Integrated Intel GPUs पर यह सेटिंग अनदेखी की जाती है, और log एक बार
-यह बताता है।
+अपने-आप चयन के लिए key छोड़ दें या `null` सेट करें। `auto` मान्य वैल्यू नहीं है। अलग VRAM वाले devices पर Invoke
+एक copy RAM में रखता है। Integrated CUDA पर दोनों copies एक ही memory इस्तेमाल करती हैं, इसलिए Invoke अतिरिक्त copy नहीं रखता।
+Spark पर ज़्यादा साझा memory इस्तेमाल करके model switching और LoRA patching तेज़ करने के लिए `true` सेट करें।
+अगर GPU पर model ले जाते समय जगह कम पड़ती है तो Invoke पहले किसी निष्क्रिय model की GPU copy हटाता है और RAM copy रखता है।
+फिर भी जगह कम पड़े तो वह RAM copy भी हटा देता है और अगली बार model को disk से लोड करता है। Disk से नया model लोड करते समय
+memory कम पड़े तो Invoke निष्क्रिय models सीधे हटा देता है। Memory बचाने के लिए `false` सेट करें। Integrated Intel GPU
+इस सेटिंग को अनदेखा करते हैं और log में एक बार इसकी सूचना देते हैं।
 
 ```yaml
 keep_ram_copy_of_weights: false
@@ -200,10 +223,11 @@ async_weight_streaming: true
 <details>
 <summary><span>`offload_on_architecture_switch`: model architectures के बीच स्विच करना</span></summary>
 
-जब कोई जनरेशन उसी GPU पर पिछली जनरेशन से अलग architecture के main models इस्तेमाल करती है (मान लीजिए, SDXL के बाद
-FLUX.1), तो Invoke पहले हर उस model को VRAM से RAM में ले जाता है जिसे नई जनरेशन इस्तेमाल नहीं करती। दोनों द्वारा इस्तेमाल किए जाने वाले models, जैसे
-shared VAE या text encoder, बने रहते हैं। Models को वापस ले जाने में हर switch पर कुछ seconds लगते हैं,
-`keep_ram_copy_of_weights: false` के साथ ज़्यादा। अगर आप ऐसे architectures के बीच बारी-बारी से काम करते हैं जो VRAM में एक साथ समा जाते हैं, तो इसे बंद करें:
+एक ही GPU पर architecture बदलने पर (जैसे SDXL के बाद FLUX.1), Invoke जिन models की अब ज़रूरत नहीं है उन्हें अलग VRAM से
+RAM में ले जाता है। दोनों में इस्तेमाल होने वाले VAE या text encoder जैसे models GPU पर रहते हैं। Integrated CUDA पर डिफ़ॉल्ट
+`keep_ram_copy_of_weights: false` के साथ बिना लॉक वाले models तब तक लोड रहते हैं जब तक cache या साझा memory में जगह कम न पड़े।
+`keep_ram_copy_of_weights: true` पर Invoke GPU copy हटाकर RAM copy रख सकता है। अगर आप ऐसे architectures के बीच स्विच करते हैं
+जो एक साथ VRAM में समा जाते हैं, तो यह विकल्प बंद कर सकते हैं।
 
 ```yaml
 offload_on_architecture_switch: false
@@ -214,11 +238,12 @@ offload_on_architecture_switch: false
 <details>
 <summary><span>`clear_vram_after_session`: हर जनरेशन के बाद VRAM साफ़ करना</span></summary>
 
-हर queue item (batch की हर इमेज) के बाद, Invoke VRAM में रखे models को RAM में ले जाता है और खाली हुई
-memory GPU driver को वापस दे देता है। Models RAM में cached रहते हैं, इसलिए फिर हर queue item में उन्हें reload करने के लिए कुछ seconds लगते हैं,
-disk से load नहीं; `keep_ram_copy_of_weights: false` के साथ उन्हें वापस RAM में कॉपी करने का समय भी। कई
-GPUs के साथ, memory वापस देना किसी दूसरे GPU पर चल रही जनरेशन को थोड़ी देर रोक देता है। CPU, Apple silicon और
-integrated Intel GPUs पर, जिनकी VRAM system memory ही है, यह कुछ नहीं बदलता।
+हर queue item (batch की हर इमेज) के बाद Invoke अलग VRAM से models को RAM में ले जाता है और खाली memory GPU driver
+को लौटा देता है। RAM से models दोबारा लोड करने में हर item के लिए कुछ सेकंड लगते हैं। `keep_ram_copy_of_weights: false`
+पर RAM में वापस कॉपी करने का समय भी लगता है। Integrated NVIDIA CUDA पर अतिरिक्त CUDA copy तभी हट सकती है जब
+`keep_ram_copy_of_weights: true` हो। अपने-आप चयन या `false` पर लौटाने के लिए अलग GPU memory नहीं होती।
+असल system memory पर असर hardware पर निर्भर है और Spark पर इसकी पुष्टि अभी बाकी है। कई GPU होने पर memory लौटाते समय
+दूसरे GPU पर चल रही जनरेशन थोड़ी देर रुक सकती है।
 
 ```yaml
 clear_vram_after_session: true
@@ -347,15 +372,15 @@ Calibration मापता है कि किसी model का VAE decode �
 
 ## VRAM का बँटवारा
 
-ज़्यादातर users को `max_cache_vram_gb` को unset छोड़ देना चाहिए। अगर आप इसे सेट करते हैं, तो यह उन सभी चीज़ों की सीमा तय करता है जिनकी model cache
-GPU पर योजना बनाता है, और cache किसी भी model को लोड करने से पहले इसमें से working memory और reserve घटा देता है:
+आम तौर पर `max_cache_vram_gb` को unset छोड़ें। कोई भी वैल्यू सेट करने पर, चाहे वह शून्य हो, GPU cache का बजट तय हो जाता है।
+GPU पर कितने model weights रखे जा सकते हैं, यह तय करने से पहले Invoke working memory और reserve घटाता है।
 
 <VramBudget title="12GB सीमा और default सेटिंग्स के साथ model cache क्या भर सकता है" cap={12} working={3} reserve={0} />
 
-- इसे उस VRAM से ज़्यादा सेट न करें जिसे Invoke वास्तव में इस्तेमाल कर सकता है। सीमा free VRAM के माप की जगह ले लेती है, इसलिए दूसरे
-  programs द्वारा ली गई memory का अब हिसाब नहीं रखा जाता।
-- `device_working_mem_gb` और `reserve_vram_gb` के योग के बराबर या उससे कम की सीमा models के लिए कोई जगह नहीं छोड़ती, जिससे बहुत ज़्यादा
-  offloading होती है। `device_working_mem_gb: 4` और `reserve_vram_gb: 1` के साथ, 12GB की सीमा models के लिए 7GB छोड़ती है।
+- Dedicated GPU पर cache में लोड करते समय खाली VRAM के माप की जगह तय सीमा इस्तेमाल होती है। दूसरे programs के लिए जगह छोड़ें।
+  Integrated NVIDIA CUDA पर सीमा तय होने पर भी Invoke जाँचता है कि इस समय कितनी साझा memory उपलब्ध है।
+- 12 GiB की सीमा, कम से कम 4 GiB working memory और 1 GiB reserve के साथ weights के लिए ज़्यादा से ज़्यादा 7 GiB बचते हैं।
+  अगर operation का अनुमान 6 GiB है, तो 5 GiB बचते हैं। पहले से लोड हुए weights और streaming की अतिरिक्त memory भी इसी में से घटती है।
 - इसे सेट करने वाले ज़्यादातर लोग चाहते हैं कि Invoke बहुत कम VRAM इस्तेमाल करे, और इसे अपने GPU की VRAM से काफ़ी नीचे सेट करते हैं।
 
 ## Tiled VAE decode और encode
@@ -425,7 +450,7 @@ VAE पूरी इमेज को एक साथ देखता है, �
 | जनरेशन के दौरान out-of-memory errors | `device_working_mem_gb` को 4 या उससे ज़्यादा करें। जाँचें कि `max_cache_vram_gb` बहुत ऊँचा सेट नहीं है ([VRAM budget](#the-vram-budget) देखें)। |
 | बड़ी इमेज decode करते समय memory खत्म | [Tiling table](#tiled-vae-decode-and-encode) देखें: `force_tiled_decode: true` सेट करें, या node में **Tiled** चालू करें। SD 1.5 और SDXL अपने-आप tile नहीं होते। |
 | एक जनरेशन एक बार ठीक चलती है, फिर दोहराने पर memory खत्म हो जाती है या बहुत धीमी हो जाती है | `clear_vram_after_session: true`। |
-| जनरेशन बहुत धीमी है और Task Manager shared GPU memory को इस्तेमाल में दिखाता है (Windows) | NVIDIA: sysmem fallback बंद करें। AMD: GPU इस्तेमाल करने वाले दूसरे programs बंद करें और AMD notes देखें। दोनों [Platform नोट्स](#platform-notes) के अंतर्गत। |
+| जनरेशन बहुत धीमी है और Task Manager shared GPU memory को इस्तेमाल में दिखाता है (Windows) | Discrete NVIDIA GPU पर sysmem fallback बंद करें। AMD पर GPU इस्तेमाल करने वाले दूसरे programs बंद करें और AMD के नोट्स देखें। दोनों के लिए [Platform नोट्स](#platform-notes) पढ़ें। |
 | मान लीजिए, SDXL और FLUX.1 के बीच स्विच करने में हर बार कुछ seconds लगते हैं | अगर दोनों VRAM में एक साथ समा जाते हैं, तो `offload_on_architecture_switch: false`। |
 | RAM उपयोग लगातार ऊँचा है | `keep_ram_copy_of_weights: false`, या कम `max_cache_ram_gb`। |
 | Windows पर Invoke error code `3221225477` के साथ बंद हो जाता है, या `eventvwr.msc` में `0xc0000005` के साथ crash होता है | Windows पेज फ़ाइल खत्म हो गई: नीचे देखें। |
@@ -439,4 +464,14 @@ code hex में) के साथ।
 
 - सुनिश्चित करें कि disk पर पेज फ़ाइल के बढ़ने के लिए जगह है। Invoke चलते समय disk usage पर नज़र रखें: अगर crash से पहले यह लगभग 100%
   तक चढ़ जाता है, तो बहुत संभव है कि यही कारण है। Disk space खाली करें।
-- सुनिश्चित करें कि पेज फ़ाइल **System managed size** (default) पर set है, custom size पर नहीं, ताकि वह ज़रूरत के अनुसार बढ़े।
+- पेज फ़ाइल को **System managed** (डिफ़ॉल्ट) पर रखें ताकि Windows ज़रूरत के अनुसार इसे बढ़ा सके।
+  RTX Spark पर बड़े CUDA allocations फिर भी commit limit तक पहुँच सकते हैं।
+
+:::note[ARM64 पर Windows (RTX Spark)]
+Spark के GPU का memory बजट खत्म होने से पहले ही Windows अपनी commit limit तक पहुँच सकता है।
+[NVIDIA के Developer Forum पर एक जवाब](https://forums.developer.nvidia.com/t/rtx-spark-on-windows-cuda-allocations-consume-system-commit-even-with-96-gib-dedicated-gpu-memory/386453/6)
+के मुताबिक NVIDIA के एक Spark इंजीनियर ने इस व्यवहार की पुष्टि की है। जवाब में बताया गया है कि एक 128 GB Spark पर,
+जिसमें GPU को 96 GiB दिए गए थे, पेज फ़ाइल का शुरुआती और अधिकतम आकार **98,304 MB** रखने से समस्या हल हो गई।
+यह उपाय उस खास सेटअप के लिए था। कितनी commit capacity खाली चाहिए, यह GPU और CPU के बीच memory के बँटवारे और
+दूसरे processes पर निर्भर करता है। बड़ी पेज फ़ाइल से Windows की commit limit बढ़ती है। GPU की भौतिक memory वही रहती है।
+:::

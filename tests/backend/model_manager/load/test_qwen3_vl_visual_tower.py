@@ -37,6 +37,7 @@ from invokeai.backend.model_manager.util.qwen3_vl import (
 )
 from invokeai.backend.quantization.int8_convrot import CONVROT_GROUP_SIZE, build_regular_hadamard
 from tests.backend.model_manager.load.qwen3vl_gguf_fixture import tiny_qwen3vl_config
+from tests.fixtures.loader_seams import admission_cache
 from tests.fixtures.safetensors_files import needs_mapping_that_shows_file_writes, tensors_reading_the_file
 
 # --- the key filter -------------------------------------------------------------------------------
@@ -176,7 +177,7 @@ def _assert_tower_gone(model) -> None:
 
 def _checkpoint_loader(monkeypatch, te_config) -> Qwen3VLEncoderCheckpointLoader:
     loader = object.__new__(Qwen3VLEncoderCheckpointLoader)
-    loader._ram_cache = SimpleNamespace(make_room=MagicMock())
+    loader._ram_cache = admission_cache()
     loader._torch_device = torch.device("cpu")
     loader._logger = MagicMock()
     loader._load_te_config = lambda _config: te_config
