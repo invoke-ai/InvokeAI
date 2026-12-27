@@ -5038,6 +5038,43 @@ def test_sdxl_refiner_preserves_base_adapters_and_non_refiner_clears_stale_refin
     assert merged_refiner_md["t2iAdapters"] == base_t2is
     assert merged_refiner_md["ref_images"] == base_refs
 
+    # Chained refiner with both refiner UNet LoRA and refiner conditioning LoRA keeps base-pass LoRAs
+    # alongside the refiner LoRAs without mutating existing_md.root.
+    ref_lora = _make_model_id(key="rl", base=BaseModelType.StableDiffusionXLRefiner, model_type=ModelType.LoRA)
+    ref_enc_lora_entry = LoRAMetadataField(model=ref_lora, weight=0.5, target="text_encoder_2")
+    base_md_before_unet_refiner = base_md.root.copy()
+    unet_merged_refiner_md = (
+        DenoiseLatentsInvocation.model_construct(
+            unet=UNetField(unet=refiner_model, scheduler=base_model, loras=[LoRAField(lora=ref_lora, weight=0.5)]),
+            positive_conditioning=SimpleNamespace(prompt="refiner prompt", loras=[ref_enc_lora_entry]),
+            negative_conditioning=None,
+            steps=10,
+            cfg_scale=5.0,
+            scheduler="euler",
+            denoising_start=0.8,
+            denoising_end=1.0,
+            cfg_rescale_multiplier=0.0,
+            hidiffusion=False,
+            hidiffusion_raunet=False,
+            hidiffusion_window_attn=False,
+            hidiffusion_auto_ratios=True,
+            hidiffusion_t1_ratio=0.0,
+            hidiffusion_t2_ratio=0.0,
+            control=None,
+            ip_adapter=None,
+            t2i_adapter=None,
+            metadata=base_md,
+        )
+        ._build_metadata(width=1024, height=1024)
+        .root
+    )
+    assert base_md.root == base_md_before_unet_refiner
+    assert [(item["model"]["key"], item["weight"], item.get("target")) for item in unet_merged_refiner_md["loras"]] == [
+        ("base-lora", 0.7, "unet"),
+        ("rl", 0.5, "unet"),
+        ("rl", 0.5, "text_encoder_2"),
+    ]
+
     # Standalone refiner (existing_md=None) keeps authoritative empty lists.
     standalone_refiner_md = (
         DenoiseLatentsInvocation.model_construct(

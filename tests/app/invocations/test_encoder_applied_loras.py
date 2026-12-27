@@ -670,6 +670,27 @@ def test_compel_invocations_record_only_applied_loras(monkeypatch: pytest.Monkey
     ).invoke(ctx)
     assert refiner_out.conditioning.loras is None
 
+    # SDXLRefinerCompelPromptInvocation only takes clip2, so any applied LoRA must be tagged text_encoder_2.
+    def _fake_refiner_run(self, _ctx, clip_field, *_args, **_kwargs):
+        with track_patch_candidates() as on_applied:
+            assert on_applied is not None
+            for idx, lora in enumerate(clip_field.loras):
+                record_candidate_lora(lora)
+                on_applied(idx)
+        return torch.zeros(1, 4, HIDDEN), torch.zeros(1, HIDDEN)
+
+    monkeypatch.setattr(SDXLRefinerCompelPromptInvocation, "run_clip_compel", _fake_refiner_run)
+    refiner_applied_out = SDXLRefinerCompelPromptInvocation(
+        style="crisp",
+        clip2=CLIPField(
+            tokenizer=tok_id,
+            text_encoder=clip2_id,
+            skipped_layers=0,
+            loras=[_lora_field("te2-applied", base, 0.7)],
+        ),
+    ).invoke(ctx)
+    assert _lora_entries(refiner_applied_out) == [("te2-applied", 0.7, "text_encoder_2")]
+
 
 def test_sdxl_split_clip_loras_round_trip_through_denoise_metadata_and_reader(
     monkeypatch: pytest.MonkeyPatch,

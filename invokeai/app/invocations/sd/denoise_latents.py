@@ -1029,8 +1029,11 @@ class DenoiseLatentsInvocation(BaseInvocation, WithMetadata):
                     if not updates.get(list_key):
                         updates.pop(list_key, None)
                 base_loras = existing_root.get("loras")
-                if "loras" not in updates and cond_updates.get("loras") and isinstance(base_loras, list) and base_loras:
-                    updates["loras"] = list(base_loras)
+                if isinstance(base_loras, list) and base_loras:
+                    if "loras" not in updates and cond_updates.get("loras"):
+                        updates["loras"] = list(base_loras)
+                    elif updates.get("loras"):
+                        updates["loras"] = serialize_lora_metadata(base_loras, updates["loras"])
             return build_denoise_metadata(existing_md, updates, cond_updates=cond_updates)
 
         result = build_denoise_metadata(

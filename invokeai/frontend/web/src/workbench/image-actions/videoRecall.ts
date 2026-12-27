@@ -12,7 +12,7 @@ import type {
 } from '@features/video';
 import type { TFunction } from 'i18next';
 
-import { isLoraCompatibleWithModel, isLoraModelConfig } from '@features/generation/settings';
+import { isLoraCompatibleWithModel, isLoraModelConfig, isWanLoraTarget } from '@features/generation/settings';
 import {
   findAcceleratorLorasIn,
   getAcceleratorToggleResult,
@@ -290,14 +290,8 @@ const getLoras = (
       continue;
     }
 
-    // Single-component targets cannot be faithfully recalled onto video models without merging or shifting weights.
-    if (
-      entry.target === 'text_encoder' ||
-      entry.target === 'text_encoder_1' ||
-      entry.target === 'text_encoder_2' ||
-      entry.target === 'transformer' ||
-      entry.target === 'unet'
-    ) {
+    // Any target outside Wan's `'high' | 'low' | 'both'` cannot be faithfully recalled onto video models.
+    if (entry.target !== undefined && entry.target !== null && !isWanLoraTarget(entry.target)) {
       continue;
     }
 

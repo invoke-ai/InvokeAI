@@ -40,6 +40,7 @@ import {
   isMainModelConfig,
   isModelIdentifierConfig,
   isVaeCompatibleWithGenerateModel,
+  isWanLoraTarget,
   isGeminiThinkingLevel,
   isOpenAIImageBackground,
   isOpenAIImageQuality,
@@ -1306,16 +1307,14 @@ const getMetadataConcepts = (
       skipped.push({ name: installed.name, reason: 'incompatible', subject: 'concept' });
     } else if (
       isRecord(entry) &&
-      (entry.target === 'text_encoder' ||
-        entry.target === 'text_encoder_1' ||
-        entry.target === 'text_encoder_2' ||
-        entry.target === 'transformer' ||
-        entry.target === 'unet')
+      entry.target !== undefined &&
+      entry.target !== null &&
+      !isWanLoraTarget(entry.target)
     ) {
       // On dual-component families (where both denoiser and text encoder accept LoRAs), Generate connects every
-      // recalled LoRA to both components and cannot tell whether a denoiser-only entry came from a mixed LoRA file
-      // containing encoder layers, so single-component targets are skipped. Transformer-only families (no encoder LoRA
-      // support) emit untargeted entries and remain recallable.
+      // recalled LoRA to both components and cannot tell whether a targeted entry came from a single-component or
+      // mixed LoRA file, so any target outside Wan's `'high' | 'low' | 'both'` is skipped. Transformer-only families
+      // emit untargeted entries and remain recallable.
       skipped.push({ name: installed.name, reason: 'unsupportedTarget', subject: 'concept' });
     } else {
       const targetFields = isRecord(entry) ? readMetadataLoraTarget(entry, weight) : {};

@@ -954,23 +954,29 @@ describe('Wan LoRA expert target recall', () => {
     ]);
   });
 
-  it('skips single-component LoRA targets instead of stripping them onto the video transformer', () => {
+  it('skips unsupported LoRA targets instead of stripping them onto the video transformer', () => {
     const encoderLora = lora('Wan Encoder Only');
     const encoder1Lora = lora('Wan CLIP 1 Only');
     const encoder2Lora = lora('Wan CLIP 2 Only');
+    const encoder3Lora = lora('Wan Encoder 3 Only');
+    const clipLLora = lora('Wan CLIP L Only');
     const transformerLora = lora('Wan Transformer Only');
     const unetLora = lora('Wan UNet Only');
+    const nullTargetLora = lora('Wan Null Target');
     const metadata = wanMetadata({
       loras: [
         { model: { key: encoderLora.key }, target: 'text_encoder', weight: 0.7 },
         { model: { key: encoder1Lora.key }, target: 'text_encoder_1', weight: 0.65 },
         { model: { key: encoder2Lora.key }, target: 'text_encoder_2', weight: 0.55 },
+        { model: { key: encoder3Lora.key }, target: 'text_encoder_3', weight: 0.45 },
+        { model: { key: clipLLora.key }, target: 'clip_l', weight: 0.35 },
         { model: { key: transformerLora.key }, target: 'transformer', weight: 0.6 },
         { model: { key: unetLora.key }, target: 'unet', weight: 0.5 },
         { model: { key: dualLora.key }, target: 'text_encoder', weight: 0.4 },
         { model: { key: highLora.key }, target: 'high', weight: 0.9 },
         { model: { key: lowLora.key }, target: 'low', weight: 0.5 },
         { low_noise_weight: 0.3, model: { key: dualLora.key }, target: 'both', weight: 0.8 },
+        { model: { key: nullTargetLora.key }, target: null, weight: 0.75 },
         { model: { key: LIGHTNING_HIGH.key }, weight: 1 },
       ],
     });
@@ -979,6 +985,7 @@ describe('Wan LoRA expert target recall', () => {
       highLora.key,
       lowLora.key,
       dualLora.key,
+      nullTargetLora.key,
       LIGHTNING_HIGH.key,
     ]);
 
@@ -991,8 +998,11 @@ describe('Wan LoRA expert target recall', () => {
         encoderLora,
         encoder1Lora,
         encoder2Lora,
+        encoder3Lora,
+        clipLLora,
         transformerLora,
         unetLora,
+        nullTargetLora,
         highLora,
         lowLora,
         dualLora,
@@ -1004,6 +1014,7 @@ describe('Wan LoRA expert target recall', () => {
       { isEnabled: true, model: highLora, target: 'high', weight: 0.9 },
       { isEnabled: true, model: lowLora, target: 'low', weight: 0.5 },
       { isEnabled: true, lowNoiseWeight: 0.3, model: dualLora, target: 'both', weight: 0.8 },
+      { isEnabled: true, model: nullTargetLora, weight: 0.75 },
       { isEnabled: true, model: LIGHTNING_HIGH, weight: 1 },
     ]);
   });

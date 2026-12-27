@@ -491,7 +491,8 @@ def serialize_lora_metadata(
         for item in lora_list:
             if isinstance(item, dict):
                 model_val = item.get("model")
-                weight = float(item.get("weight", 1.0))
+                raw_weight = item.get("weight", 1.0)
+                weight: Optional[float] = None if raw_weight is None else float(raw_weight)
                 item_target = item.get("target")
                 low_noise_weight = item.get("low_noise_weight")
                 if item_target is None and target is not None:
@@ -502,7 +503,10 @@ def serialize_lora_metadata(
                     entry = item
             else:
                 model_val = getattr(item, "model", None) or getattr(item, "lora", None)
-                weight = float(getattr(item, "weight", 1.0))
+                raw_weight = getattr(item, "weight", 1.0)
+                if raw_weight is None:
+                    continue
+                weight = float(raw_weight)
                 item_target = getattr(item, "target", None)
                 if item_target is None and target is not None:
                     item_target = target
@@ -518,7 +522,7 @@ def serialize_lora_metadata(
             is_denoiser = item_target in _DENOISER_COMPONENT_TARGETS
             is_te1 = item_target in ("text_encoder", "text_encoder_1")
             is_te2 = item_target in ("text_encoder", "text_encoder_2")
-            if low_noise_weight is None and (is_denoiser or is_te1 or is_te2):
+            if weight is not None and low_noise_weight is None and (is_denoiser or is_te1 or is_te2):
                 pair_key = (key, weight)
                 existing_slot = component_slots.get(pair_key)
                 if existing_slot is not None:
@@ -925,26 +929,6 @@ _POSITIVE_COND_DERIVED_KEYS: tuple[str, ...] = (
     "ideogram4_caption",
 )
 
-_CONDITIONING_PROVENANCE_ATTRS: tuple[str, ...] = (
-    "prompt",
-    "style_prompt",
-    "skipped_layers",
-    "aesthetic_score",
-    *_STANDALONE_ENCODER_ATTRS,
-    "rebalance_enabled",
-    "rebalance_multiplier",
-    "rebalance_weights",
-    "seed_variance_enabled",
-    "seed_variance_strength",
-    "seed_variance_randomize_percent",
-    "seed_variance_seed",
-    "color_palette",
-    "quantization",
-    "flux3_caption",
-    "layout_prompt",
-    "ideogram4_caption",
-)
-
 
 def _get_cond_attr(item: Any, key: str) -> Any:
     if isinstance(item, dict):
@@ -953,12 +937,10 @@ def _get_cond_attr(item: Any, key: str) -> Any:
 
 
 def _has_conditioning_provenance(item: Any) -> bool:
-    """Return True if a conditioning item carries any Stage 2 metadata field or truthy LoRAs."""
+    """Return True if a conditioning item establishes prompt provenance (including empty prompt="")."""
     if item is None:
         return False
-    if any(_get_cond_attr(item, attr) is not None for attr in _CONDITIONING_PROVENANCE_ATTRS):
-        return True
-    return bool(_get_cond_attr(item, "loras"))
+    return _get_cond_attr(item, "prompt") is not None
 
 
 def extract_conditioning_metadata(

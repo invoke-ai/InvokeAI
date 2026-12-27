@@ -3354,7 +3354,7 @@ def test_build_denoise_metadata_clears_stale_self_matching_source_and_conditioni
     assert "negative_style_prompt" not in neg_only_md
     assert "negative_aesthetic_score" not in neg_only_md
 
-    # Negative-only replacement with provenance (style_prompt) and prompt=None drops regions and stale negative prompts.
+    # Negative-only partial provenance (style_prompt with prompt=None) updates style without clearing prompts/regions.
     neg_promptless_md = build_denoise_metadata(
         MetadataField.model_validate(
             {
@@ -3368,9 +3368,9 @@ def test_build_denoise_metadata_clears_stale_self_matching_source_and_conditioni
         positive_conditioning=None,
         negative_conditioning=SimpleNamespace(prompt=None, style_prompt="new neg style"),
     ).root
-    assert "negative_prompt" not in neg_promptless_md
-    assert "negative_prompts" not in neg_promptless_md
-    assert "regions" not in neg_promptless_md
+    assert neg_promptless_md["negative_prompt"] == "old neg"
+    assert neg_promptless_md["negative_prompts"] == ["old neg 1"]
+    assert neg_promptless_md["regions"] == [{"negative_prompt": "old neg region"}]
     assert neg_promptless_md["negative_style_prompt"] == "new neg style"
 
     # 3b-4: seed=0 vs seed_variance_seed=0 (omitted) and seed=0 vs seed_variance_seed=7 (preserved).
@@ -3614,3 +3614,125 @@ def test_serialize_lora_metadata_text_encoder_slot_collapsing() -> None:
     assert te1_04["target"] == "text_encoder_1"
     assert te2_04["target"] == "text_encoder_2"
     assert unet_04["target"] == "unet"
+
+
+def test_partial_provenance_conditioning_preserves_unrelated_metadata() -> None:
+    """Partial conditioning nodes with prompt=None update their own keys without wiping unrelated
+    encoders, prompts, clip_skip, regions, or negative metadata; prompt='' still establishes provenance."""
+    vl_enc = _make_model_id(key="qwen3-vl", name="Qwen3 VL", model_type=ModelType.QwenVLEncoder)
+    qwen3_enc = _make_model_id(key="qwen3", name="Qwen3", model_type=ModelType.Qwen3Encoder)
+    lora_denoise = _make_model_id(key="denoise-lora", name="Denoise LoRA", model_type=ModelType.LoRA)
+    lora_cond = _make_model_id(key="cond-lora", name="Cond LoRA", model_type=ModelType.LoRA)
+
+    existing = MetadataField.model_validate(
+        {
+            "positive_prompt": "legacy pos",
+            "negative_prompt": "legacy neg",
+            "qwen3_vl_encoder": vl_enc.model_dump(),
+            "qwen3_encoder": qwen3_enc.model_dump(),
+            "clip_skip": 2,
+            "positive_style_prompt": "old pos style",
+            "regions": [
+                {"positive_prompt": "pos region"},
+                {"negative_prompt": "neg region"},
+            ],
+        }
+    )
+
+    # Krea-2 modifier over legacy conditioning
+    krea_md = build_denoise_metadata(
+        existing,
+        {},
+        positive_conditioning=SimpleNamespace(prompt=None, rebalance_enabled=True),
+    ).root
+    assert krea_md["krea2_rebalance_enabled"] is True
+    assert krea_md["qwen3_vl_encoder"] == vl_enc.model_dump()
+    assert krea_md["qwen3_encoder"] == qwen3_enc.model_dump()
+    assert krea_md["positive_prompt"] == "legacy pos"
+    assert krea_md["regions"] == existing.root["regions"]
+    assert krea_md["negative_prompt"] == "legacy neg"
+
+    # Z-Image seed variance modifier over legacy conditioning
+    z_md = build_denoise_metadata(
+        existing,
+        {},
+        positive_conditioning=SimpleNamespace(prompt=None, seed_variance_enabled=False, seed_variance_strength=0.0),
+    ).root
+    assert z_md["z_image_seed_variance_enabled"] is False
+    assert z_md["z_image_seed_variance_strength"] == 0.0
+    assert z_md["qwen3_vl_encoder"] == vl_enc.model_dump()
+    assert z_md["qwen3_encoder"] == qwen3_enc.model_dump()
+    assert z_md["positive_prompt"] == "legacy pos"
+    assert z_md["regions"] == existing.root["regions"]
+    assert z_md["negative_prompt"] == "legacy neg"
+
+    # sdxl_refiner_compel_prompt-style conditioning on a non-refiner pass
+    refiner_style_md = build_denoise_metadata(
+        existing,
+        {},
+        positive_conditioning=SimpleNamespace(prompt=None, style_prompt="s", aesthetic_score=7.0),
+    ).root
+    assert refiner_style_md["positive_style_prompt"] == "s"
+    assert refiner_style_md["positive_aesthetic_score"] == 7.0
+    assert refiner_style_md["clip_skip"] == 2
+    assert refiner_style_md["regions"] == existing.root["regions"]
+
+    # LoRA-only conditioning merges loras while preserving prompt, encoders, regions, and negative prompt
+    lora_md = build_denoise_metadata(
+        existing,
+        {"loras": [{"model": lora_denoise.model_dump(exclude_none=True), "weight": 0.5}]},
+        positive_conditioning=SimpleNamespace(
+            prompt=None,
+            loras=[{"model": lora_cond.model_dump(exclude_none=True), "weight": 0.8}],
+        ),
+    ).root
+    assert len(lora_md["loras"]) == 2
+    assert {entry["model"]["key"] for entry in lora_md["loras"]} == {"denoise-lora", "cond-lora"}
+    assert lora_md["positive_prompt"] == "legacy pos"
+    assert lora_md["qwen3_vl_encoder"] == vl_enc.model_dump()
+    assert lora_md["qwen3_encoder"] == qwen3_enc.model_dump()
+    assert lora_md["regions"] == existing.root["regions"]
+    assert lora_md["negative_prompt"] == "legacy neg"
+
+    # Empty string prompt="" still establishes provenance and clears stale keys
+    empty_prompt_md = build_denoise_metadata(
+        existing,
+        {},
+        positive_conditioning=SimpleNamespace(prompt=""),
+        negative_conditioning=None,
+    ).root
+    assert empty_prompt_md["positive_prompt"] == ""
+    for cleared_key in (
+        "qwen3_vl_encoder",
+        "qwen3_encoder",
+        "clip_skip",
+        "positive_style_prompt",
+        "regions",
+        "negative_prompt",
+    ):
+        assert cleared_key not in empty_prompt_md, f"Expected stale key {cleared_key} to be cleared"
+
+
+def test_serialize_lora_metadata_handles_none_and_zero_weight() -> None:
+    """serialize_lora_metadata preserves explicit dict weight=None (never fabricating 1.0 so downstream
+    readers still warn/skip), skips non-dict weight=None objects, and preserves explicit 0.0 weights."""
+    lora_id = _make_model_id(key="weight-test-lora", name="Weight LoRA", model_type=ModelType.LoRA)
+    lora_dict = lora_id.model_dump(exclude_none=True)
+
+    none_dict = {"model": lora_dict, "weight": None, "target": "unet"}
+    none_untargeted = {"model": lora_dict, "weight": None}
+    zero_dict = {"model": lora_dict, "weight": 0.0, "target": "unet"}
+
+    res_none = serialize_lora_metadata([none_dict])
+    assert res_none == [{"model": lora_dict, "weight": None, "target": "unet"}]
+    assert none_dict["weight"] is None
+
+    res_none_tagged = serialize_lora_metadata([none_untargeted], target="unet")
+    assert res_none_tagged == [{"model": lora_dict, "weight": None, "target": "unet"}]
+    assert "target" not in none_untargeted
+
+    res_zero = serialize_lora_metadata([zero_dict])
+    assert res_zero == [{"model": lora_dict, "weight": 0.0, "target": "unet"}]
+
+    res_obj = serialize_lora_metadata([SimpleNamespace(model=lora_id, weight=None, target="unet")])
+    assert res_obj == []

@@ -375,7 +375,7 @@ class SDXLRefinerCompelPromptInvocation(BaseInvocation, SDXLPromptInvocationBase
 
         conditioning_name = context.conditioning.save(conditioning_data)
 
-        loras = extract_loras_metadata(applied_loras, target="text_encoder")
+        loras = extract_loras_metadata(applied_loras, target="text_encoder_2")
         return ConditioningOutput(
             conditioning=ConditioningField(
                 conditioning_name=conditioning_name,

@@ -921,50 +921,79 @@ describe('image recall', () => {
       expect(loraWeights(recalled.backendGraph)).toEqual(loraWeights(generated));
     });
 
-    it.each(['text_encoder', 'text_encoder_1', 'text_encoder_2', 'transformer', 'unet'] as const)(
-      'skips single-component %s LoRAs with no compiled LoRA nodes or edges',
-      (target) => {
-        const { model, settings } = satisfiedSettingsFor('sdxl', {
-          label: 'diffusers',
-          overrides: { format: 'diffusers' },
-        });
-        const result = buildImageRecallSettings({
-          mayBeWorkflowRun: false,
-          currentValues: { ...settings, loras: [{ isEnabled: true, model: staleLora, weight: 0.9 }], model },
-          image,
-          kind: 'all',
-          metadata: {
-            generation_mode: 'sdxl_txt2img',
-            loras: [{ model: inkLora, target, weight: 0.7 }],
-            model,
-          },
-          models: [model, inkLora, staleLora],
-          supportedModels: [model],
-          vaeModels: [],
-        });
+    it.each([
+      'text_encoder',
+      'text_encoder_1',
+      'text_encoder_2',
+      'text_encoder_3',
+      'clip_l',
+      'transformer',
+      'unet',
+    ] as const)('skips unsupported %s LoRAs with no compiled LoRA nodes or edges', (target) => {
+      const { model, settings } = satisfiedSettingsFor('sdxl', {
+        label: 'diffusers',
+        overrides: { format: 'diffusers' },
+      });
+      const result = buildImageRecallSettings({
+        mayBeWorkflowRun: false,
+        currentValues: { ...settings, loras: [{ isEnabled: true, model: staleLora, weight: 0.9 }], model },
+        image,
+        kind: 'all',
+        metadata: {
+          generation_mode: 'sdxl_txt2img',
+          loras: [{ model: inkLora, target, weight: 0.7 }],
+          model,
+        },
+        models: [model, inkLora, staleLora],
+        supportedModels: [model],
+        vaeModels: [],
+      });
 
-        expect(result?.values.loras).toEqual([]);
-        expect(result?.skipped).toEqual([{ name: 'Ink', reason: 'unsupportedTarget', subject: 'concept' }]);
+      expect(result?.values.loras).toEqual([]);
+      expect(result?.skipped).toEqual([{ name: 'Ink', reason: 'unsupportedTarget', subject: 'concept' }]);
 
-        const { backendGraph } = compileGenerateGraph(result!.values, result!.values.model, 'gallery', {
-          useCpuNoise: true,
-          useNsfwChecker: false,
-          useWatermark: false,
-        });
-        const loraNodeIds = new Set(
-          Object.values(backendGraph.nodes)
-            .filter((node) => node.type === 'lora_selector' || node.type === 'sdxl_lora_collection_loader')
-            .map((node) => String(node.id))
-        );
+      const { backendGraph } = compileGenerateGraph(result!.values, result!.values.model, 'gallery', {
+        useCpuNoise: true,
+        useNsfwChecker: false,
+        useWatermark: false,
+      });
+      const loraNodeIds = new Set(
+        Object.values(backendGraph.nodes)
+          .filter((node) => node.type === 'lora_selector' || node.type === 'sdxl_lora_collection_loader')
+          .map((node) => String(node.id))
+      );
 
-        expect([...loraNodeIds]).toEqual([]);
-        expect(
-          backendGraph.edges.filter(
-            (edge) => loraNodeIds.has(edge.source.node_id) || loraNodeIds.has(edge.destination.node_id)
-          )
-        ).toEqual([]);
-      }
-    );
+      expect([...loraNodeIds]).toEqual([]);
+      expect(
+        backendGraph.edges.filter(
+          (edge) => loraNodeIds.has(edge.source.node_id) || loraNodeIds.has(edge.destination.node_id)
+        )
+      ).toEqual([]);
+    });
+
+    it('recalls LoRAs with explicit null target as untargeted', () => {
+      const { model, settings } = satisfiedSettingsFor('sdxl', {
+        label: 'diffusers',
+        overrides: { format: 'diffusers' },
+      });
+      const result = buildImageRecallSettings({
+        mayBeWorkflowRun: false,
+        currentValues: { ...settings, loras: [{ isEnabled: true, model: staleLora, weight: 0.9 }], model },
+        image,
+        kind: 'all',
+        metadata: {
+          generation_mode: 'sdxl_txt2img',
+          loras: [{ model: grainLora, target: null, weight: 0.4 }],
+          model,
+        },
+        models: [model, grainLora, staleLora],
+        supportedModels: [model],
+        vaeModels: [],
+      });
+
+      expect(result?.skipped).toEqual([]);
+      expect(result?.values.loras).toEqual([{ isEnabled: true, model: grainLora, weight: 0.4 }]);
+    });
 
     it('recalls untargeted shared LoRAs while skipping single-component entries and wires both denoiser and encoder edges', () => {
       const { model, settings } = satisfiedSettingsFor('sdxl', {

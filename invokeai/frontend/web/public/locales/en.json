@@ -6541,7 +6541,7 @@
             "invalid": "{{name}} (unreadable metadata)",
             "modelUnavailable": "{{name}} (the image's model is not available)",
             "unresolved": "{{name}} (not installed)",
-            "unsupportedTarget": "{{name}} (single-component LoRA targeting is not supported by Generate)"
+            "unsupportedTarget": "{{name}} (LoRA target is not supported by Generate)"
           },
           "skippedRefiner": {
             "ambiguous": "Refiner not restored: {{name}} matches more than one installed model; the current refiner settings were kept.",
