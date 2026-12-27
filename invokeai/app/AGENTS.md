@@ -6,7 +6,7 @@
 - Before changing flows, read `api/dependencies.py`, affected routers, service base/default/storage implementations, tests. Keep dependency/start/stop lifecycles. No parallel global services.
 - Server-authorize every account-owned resource, including queries, writes, events, exports, recovery. UI guards are not enough.
 - Before changing Pydantic models, invocation fields/versions, HTTP DTOs, or socket-event names/defaults/validation/errors: trace frontend and saved-workflow consumers.
-- API changes may need regenerated `frontend/api/openapi.json` and `frontend/api/schema.ts` under `invokeai/`, webv2 included. Follow shared API package generation guidance. Never hand-edit output.
+- API changes may need regenerated `frontend/api/openapi.json` and `frontend/api/schema.ts` under `invokeai/`. Follow shared API package generation guidance. Never hand-edit output.
 
 ## Persistence and lifecycle
 

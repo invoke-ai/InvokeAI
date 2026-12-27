@@ -1,3 +1,6 @@
+# Modified by InvokeAI.
+# See ../NOTICE.md for upstream provenance and local modifications.
+
 import os
 from typing import Union
 
