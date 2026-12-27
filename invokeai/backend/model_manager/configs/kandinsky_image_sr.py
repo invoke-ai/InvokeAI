@@ -18,11 +18,11 @@ from collections.abc import Collection, Mapping
 from pathlib import Path
 from typing import Any, Literal, Self
 
-import gguf
 import torch
 from diffusers import AutoencoderKL
 from pydantic import BaseModel, Field
 
+from invokeai.backend.flux.util import is_flux_family_vae_config, is_rgb_vae_config
 from invokeai.backend.kandinsky_image_sr.checkpoint import (
     GGUF_ARCHITECTURE,
     TABLE_LAYOUT_CONFIG_KEY,
@@ -57,7 +57,7 @@ from invokeai.backend.model_manager.model_on_disk import (
 from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelFormat, ModelType
 from invokeai.backend.quantization.fp8_scaled import COMFY_QUANT_SUFFIX, float_scale_layout_problem
 from invokeai.backend.quantization.gguf.ggml_tensor import GGMLTensor
-from invokeai.backend.quantization.gguf.loaders import UNQUANTIZED_GGML_TYPES
+from invokeai.backend.quantization.gguf.utils import has_ggml_decoder
 from invokeai.backend.quantization.int8_convrot import (
     accepted_convrot_formats,
 )
@@ -193,7 +193,8 @@ def raise_for_unloadable_vae_folder(mod: ModelOnDisk) -> None:
 
     `from_pretrained` only warns about a missing tensor, leaving its parameter uninitialized, and about one the model
     does not have, so that a config describing a smaller model than the weights decodes wrong. It casts whatever a
-    tensor holds. This VAE is the FLUX.1 VAE, so the fields no weight can contradict are held to its values."""
+    tensor holds. This VAE is the FLUX.1 VAE, so the fields no weight can contradict are held to its values, and the
+    model the config builds has to encode RGB into the FLUX.1 latent space and decode it to RGB."""
     folder = mod.path / "vae"
     # The pipeline always includes its VAE, so a folder without it is an incomplete copy.
     if not folder.is_dir():
@@ -227,6 +228,20 @@ def raise_for_unloadable_vae_folder(mod: ModelOnDisk) -> None:
             model = AutoencoderKL.from_config(config)
     except Exception as e:
         raise ValueError(f"its vae config does not build an AutoencoderKL ({e})") from None
+    # Of the built model's config, which has diffusers' defaults for what the file leaves out.
+    built = model.config
+    # The test the upscale node puts to the loaded VAE.
+    if not is_flux_family_vae_config(built):
+        raise ValueError(
+            f"its vae config has latent_channels {built['latent_channels']!r}, scaling_factor "
+            f"{built['scaling_factor']!r} and shift_factor {built['shift_factor']!r}, not the FLUX.1 VAE's latent space"
+        )
+    # The node would broadcast a single decoded channel over red, green and blue.
+    if not is_rgb_vae_config(built):
+        raise ValueError(
+            f"its vae config has in_channels {built['in_channels']!r} and out_channels {built['out_channels']!r}, "
+            "an RGB VAE has 3 and 3"
+        )
     expected = {key: tuple(tensor.shape) for key, tensor in model.state_dict().items()}
     problem = _state_dict_mismatch("the vae folder", _shapes(tensors), expected, model="VAE")
     if problem:
@@ -333,8 +348,8 @@ def raise_for_unloadable_transformer_file(mod: ModelOnDisk) -> dict[str, Any]:
     )
     if gguf_file:
         return config
-    # Markers are read from the file, a seek each. Read here first: the int8 check below takes markers it cannot read
-    # for missing ones.
+    # Markers are read from the file, a seek each. Read once, here, and handed to the int8 check below, which
+    # takes markers it cannot read for missing ones.
     markers = mod.comfy_quant_markers()
     if table_layout:
         for layer in sorted(layers):
@@ -360,6 +375,7 @@ def raise_for_unloadable_transformer_file(mod: ModelOnDisk) -> dict[str, Any]:
             tensors,
             accepted_convrot_formats(accept_int4=False),
             read_header=False,
+            markers=markers,
             what="Kandinsky ImageSR transformer",
             supported="Only the int8_tensorwise (INT8 ConvRot) build is supported.",
         )
@@ -391,18 +407,20 @@ def _raise_for_dtypes(
     int8_weights_explained_by_markers: bool = False,
 ) -> None:
     """Raise `ValueError` for a tensor stored as anything but what is read as written: codes of `code_dtype` and a
-    uint8 marker for the marked `layers`, a GGML block quantization in a GGUF, and float16, bfloat16 or float32 for
-    everything else, `weight_scale` included.
+    uint8 marker for the marked `layers`, a GGML block quantization that can be decoded in a GGUF, and float16,
+    bfloat16 or float32 for everything else, `weight_scale` included.
 
     `int8_weights_explained_by_markers` leaves an int8 `.weight` outside `layers` to the marker check, which names the
     format it is missing or declares."""
     for key, tensor in tensors.items():
         if isinstance(tensor, GGMLTensor):
             qtype = tensor._ggml_quantization_type
-            # The integer and float64 storage types are GGML tensor types too, with one element per block.
-            if qtype not in UNQUANTIZED_GGML_TYPES and gguf.GGML_QUANT_SIZES[qtype][0] == 1:
+            # The integer and float64 storage types are GGML tensor types too. Those have no decoder, and nor do some
+            # block quantizations.
+            if not has_ggml_decoder(qtype):
                 raise ValueError(
-                    f"{where}: {key!r} is stored as {qtype.name}, not F32, F16, BF16 or a block quantization"
+                    f"{where}: {key!r} is stored as {qtype.name}, not F32, F16, BF16 or a block quantization that "
+                    "can be decoded"
                 )
             continue
         layer, _, name = str(key).rpartition(".")

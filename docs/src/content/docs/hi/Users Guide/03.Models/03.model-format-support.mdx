@@ -268,16 +268,19 @@ starter models करते हैं, उसे किसी नाम की �
   fp8 में रहते हैं, वरना bf16 में बदल दिए जाते हैं। उसी repository की bf16 फ़ाइल अपना modulation run time पर निकालती है और
   अस्वीकार की जाती है (**R**), वैसे ही FP8 फ़ाइल के layout वाली हर वह फ़ाइल जो baked नहीं है या float8_e4m3fn नहीं है।
 - **int8** का मतलब प्रकाशित INT8 ConvRot build (`int8_tensorwise`) है; अन्य quantization markers, int4 सहित,
-  अस्वीकार किए जाते हैं (**R**)। **GGUF** में llama.cpp के types आते हैं; ComfyUI-GGUF के `Q8_CR` और `Q4_CR`
-  अस्वीकार किए जाते हैं (**R**)।
+  अस्वीकार किए जाते हैं (**R**)। **GGUF** block quantizations तब स्वीकार की जाती हैं जब InvokeAI उन्हें
+  decode कर सके (उदाहरण के लिए Q4_0 से Q8_0 तक और Q2_K से Q6_K तक); Q8_1, Q8_K और Q1_0, जिन्हें वह decode नहीं कर
+  सकता, अस्वीकार की जाती हैं (**R**), और ComfyUI-GGUF के `Q8_CR` तथा `Q4_CR` भी।
 - केवल baked releases लोड होते हैं: जिस transformer की config baked नहीं है (`baked_visual_modulation` false या
   अनुपस्थित), वह अस्वीकार किया जाता है (**R**), और TorchAO-quantized भी, ऐसे संदेश के साथ जो quantization का नाम बताता है।
 - Tensors FP16, BF16 या FP32 में stored होने चाहिए; अपवाद हैं INT8 build के int8 weights और उनके markers, FP8 फ़ाइल के
-  float8_e4m3fn weights और उनके scales व markers, तथा GGUF के block-quantized types। बाकी सब, FP64, अन्य FP8 tensors और
+  float8_e4m3fn weights और उनके scales व markers, तथा GGUF के वे block quantizations जिन्हें decode किया जा सकता है। बाकी सब, FP64, अन्य FP8 tensors और
   plain integers सहित, अस्वीकार किया जाता है (**R**), Diffusers फ़ोल्डर के VAE में भी। Model लोड होते समय यह जाँच दोबारा
   चलती है।
   वह VAE unquantized safetensors weights होने चाहिए जो उसकी config से ठीक-ठीक मेल खाएँ, कोई tensor न कम हो न ज़्यादा, और
-  config में FLUX.1 VAE के `act_fn`, `norm_num_groups` और block types बने रहें; `.bin` weights अस्वीकार किए जाते हैं (**R**)। अपने `vae`
+  config में FLUX.1 VAE के `act_fn`, `norm_num_groups`, block types और latent space (`latent_channels`,
+  `scaling_factor`, `shift_factor`) बने रहें, तीन input और तीन output channels के साथ; `.bin` weights अस्वीकार किए
+  जाते हैं (**R**)। अपने `vae`
   फ़ोल्डर के बिना pipeline फ़ोल्डर अधूरा मानकर अस्वीकार किया जाता है (**R**)।
 
 ## LoRAs और adapters

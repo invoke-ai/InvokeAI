@@ -289,16 +289,19 @@ starter models do, needs no name. TAEF2, TAEQI2.1 and TAEW2.2 are recognized by 
   supports it and are widened to bf16 otherwise. The bf16 file of the same repository computes its modulation at run
   time and is refused (**R**), like any file in the FP8 file's layout that is not baked or not float8_e4m3fn.
 - **int8** means the published INT8 ConvRot build (`int8_tensorwise`); other quantization markers, int4 included, are
-  refused (**R**). **GGUF** covers the llama.cpp types; ComfyUI-GGUF's `Q8_CR` and `Q4_CR` are refused (**R**).
+  refused (**R**). **GGUF** block quantizations are accepted when InvokeAI can decode
+  them (Q4_0 to Q8_0 and Q2_K to Q6_K, for example); Q8_1, Q8_K and Q1_0, which it cannot decode, are refused
+  (**R**), and so are ComfyUI-GGUF's `Q8_CR` and `Q4_CR`.
 - Only the baked releases load: a transformer whose config is not baked (`baked_visual_modulation` false or absent)
   is refused (**R**), and so is a TorchAO-quantized one, with a message naming the quantization.
 - Tensors must be stored as FP16, BF16 or FP32, apart from the INT8 build's int8 weights with their markers, the FP8
-  file's float8_e4m3fn weights with their scales and markers, and the GGUF's block-quantized types. Anything else, FP64,
+  file's float8_e4m3fn weights with their scales and markers, and the GGUF's block quantizations that can be decoded. Anything else, FP64,
   other FP8 tensors and plain integers included, is refused (**R**), in the Diffusers folder's VAE too. The check runs
   again when the model is loaded.
   That VAE must be unquantized safetensors weights that match its config exactly, with no tensor missing or extra, and
-  its config must keep the FLUX.1 VAE's `act_fn`, `norm_num_groups` and block types; `.bin` weights are refused (**R**). A pipeline
-  folder without its `vae` folder is refused as incomplete (**R**).
+  its config must keep the FLUX.1 VAE's `act_fn`, `norm_num_groups`, block types and latent space (`latent_channels`,
+  `scaling_factor`, `shift_factor`), with three input and three output channels; `.bin` weights are refused (**R**). A
+  pipeline folder without its `vae` folder is refused as incomplete (**R**).
 
 ## LoRAs and adapters
 

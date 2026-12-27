@@ -1,3 +1,4 @@
+import copy
 import json
 import os
 from collections.abc import Mapping
@@ -230,6 +231,8 @@ class ModelOnDisk:
         self._metadata_errors: dict[_CacheKey, str] = {}
         self._gguf_duplicate_header_errors: dict[_CacheKey, str] = {}
         self._gguf_state_errors: dict[_CacheKey, str] = {}
+        # For `header_state_dict`, which tells a file that cannot be read from one that does not parse.
+        self._gguf_os_errors: dict[_CacheKey, OSError] = {}
 
     def hash(self) -> str:
         return ModelHash(algorithm=self.hash_algo).hash(self.path)
@@ -272,6 +275,8 @@ class ModelOnDisk:
             metadata = {}
             # Keep only the message so the error never retains the reader through traceback frames.
             self._metadata_errors[key] = f"{type(e).__name__}: {e}"
+            if isinstance(e, OSError):
+                self._gguf_os_errors[key] = copy.copy(e)  # a copy has no traceback
 
         self._metadata_cache[key] = metadata
 
@@ -353,7 +358,12 @@ class ModelOnDisk:
         """
         path = self.resolve_weight_file(path)
         if path.suffix.lower() == ".gguf":
-            return self.load_state_dict(path)
+            try:
+                return self.load_state_dict(path)
+            except ValueError:
+                if (error := self._gguf_os_errors.get(_cache_key(path))) is not None:
+                    raise copy.copy(error) from None
+                raise
         return safetensors_meta_state_dict(path)
 
     def header_metadata(self, path: Optional[Path] = None) -> dict[str, Any]:
