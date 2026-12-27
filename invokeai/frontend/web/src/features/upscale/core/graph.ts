@@ -280,8 +280,9 @@ export interface ModelOnlyUpscaleRequest {
   sourceMetadata: Record<string, unknown> | null;
 }
 
-const isModelConfig = (value: Record<string, unknown>): value is Parameters<typeof toModelIdentifier>[0] =>
-  ['base', 'key', 'name', 'type'].every((field) => typeof value[field] === 'string');
+// Asks for no more than `path`: a partial config must not leak it, even if a workflow's own look-alike is reduced too.
+const isModelConfigWithPath = (value: Record<string, unknown>): value is Parameters<typeof toModelIdentifier>[0] =>
+  ['base', 'key', 'name', 'path', 'type'].every((field) => typeof value[field] === 'string');
 
 // Older records hold full model configs, local paths included, in shapes no current writer still produces.
 const withModelIdentifiers = (value: unknown): unknown => {
@@ -293,10 +294,11 @@ const withModelIdentifiers = (value: unknown): unknown => {
   }
   const record = value as Record<string, unknown>;
 
-  return isModelConfig(record)
-    ? toModelIdentifier(record)
-    : Object.fromEntries(Object.entries(record).map(([field, nested]) => [field, withModelIdentifiers(nested)]));
+  return isModelConfigWithPath(record) ? toModelIdentifier(record) : withFieldModelIdentifiers(record);
 };
+
+const withFieldModelIdentifiers = (record: Record<string, unknown>): Record<string, unknown> =>
+  Object.fromEntries(Object.entries(record).map(([field, nested]) => [field, withModelIdentifiers(nested)]));
 
 /**
  * The upscaler alone. Source metadata sits on the output node as a literal: a `core_metadata` node would
@@ -328,7 +330,7 @@ export const compileModelOnlyUpscaleGraph = ({
     ...copiedMetadata
   } = sourceMetadata ?? {};
   const metadata = {
-    ...(withModelIdentifiers(copiedMetadata) as Record<string, unknown>),
+    ...withFieldModelIdentifiers(copiedMetadata),
     upscale_initial_image: { height: image.height, image_name: image.image_name, width: image.width },
     upscale_model: toModelIdentifier(upscaleModel),
     ...(upscaleScale === null ? {} : { upscale_scale: upscaleScale }),

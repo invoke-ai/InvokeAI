@@ -259,7 +259,7 @@ describe('model-only upscale graph', () => {
   });
 
   it('copies the models an older source recorded as full configs by identifier, without their local paths', () => {
-    const files = { file_size: 1, path: '/models/x', source: '/models/x' };
+    const files = { file_size: 1, path: '/models/x', source: '/models/x', source_type: 'path' };
     const t5 = { base: 'any', hash: 'blake3:t5', key: 't5', name: 'T5', type: 't5_encoder' };
     const adapter = { base: 'sdxl', key: 'ip', name: 'IP', type: 'ip_adapter' };
     const reference = { config: { image: { image_name: 'ref.png' }, type: 'ip_adapter', weight: 0.5 }, id: 'ref' };
@@ -269,7 +269,7 @@ describe('model-only upscale graph', () => {
       scale: 2,
       sourceMetadata: {
         positive_prompt: 'a lighthouse',
-        ref_images: [{ ...reference, config: { ...reference.config, model: { ...adapter, ...files } } }],
+        ref_images: [{ ...reference, config: { ...reference.config, model: { ...adapter, path: files.path } } }],
         t5_encoder: { ...t5, ...files },
       },
       upscaleModel: upscaler(4),
@@ -281,6 +281,28 @@ describe('model-only upscale graph', () => {
       t5_encoder: t5,
     });
     expect(JSON.stringify(metadata)).not.toContain('/models/x');
+  });
+
+  it("keeps a workflow's own fields that share a model's field names, at the root and nested", () => {
+    const custom = { base: 'run-a', key: 'k1', name: 'Trial', type: 'experiment' };
+    const sourceMetadata = {
+      ...custom,
+      // The root stays a record even when its own fields look like a config with a path.
+      metadata_version: 1,
+      path: 'trials/a',
+      positive_prompt: 'a lighthouse',
+      seed: 42,
+      trial: { ...custom, notes: 'warm', seed: 7 },
+    };
+    const metadata = compileModelOnlyUpscaleGraph({
+      destination: 'gallery',
+      image,
+      scale: 2,
+      sourceMetadata,
+      upscaleModel: upscaler(4),
+    }).backendGraph.nodes.upscale_output?.metadata;
+
+    expect(metadata).toMatchObject(sourceMetadata);
   });
 
   it('records only the upscale for a source with no metadata, and no scale when the model never recorded one', () => {
