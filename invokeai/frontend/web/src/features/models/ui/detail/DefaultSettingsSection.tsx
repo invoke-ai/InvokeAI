@@ -2,7 +2,7 @@
 import type { AnyModelDefaultSettings, ModelConfig } from '@features/models/core/types';
 import type { DefaultComponentSlotPolicy, ModelDefaultsRulesState } from '@features/models/ui/ModelsUiContext';
 
-import { createListCollection, Grid, HStack, Icon, NumberInput, Stack, Switch, Text } from '@chakra-ui/react';
+import { createListCollection, Grid, HStack, Stack, Switch, Text } from '@chakra-ui/react';
 import { hasModelPickerCandidates } from '@features/models/core/library';
 import { updateModel } from '@features/models/data/api';
 import {
@@ -10,7 +10,7 @@ import {
   isFp8StorageSupported,
   useFp8StorageSupportSelector,
 } from '@features/models/data/fp8StorageSupportStore';
-import { replaceModelInStore, useModelsSelector } from '@features/models/data/modelsStore';
+import { getModelsSnapshot, replaceModelInStore, useModelsSelector } from '@features/models/data/modelsStore';
 import { ModelSelect } from '@features/models/ui/components/ModelSelect';
 import {
   applyModelDraftFields,
@@ -18,6 +18,7 @@ import {
   discardModelDraft,
   failModelDraftSave,
   finishModelDraftSave,
+  getModelDraft,
   hasDraftFields,
   hasModelDraftConflict,
   recordModelDraftFields,
@@ -30,7 +31,7 @@ import { useScopedAction } from '@platform/react/useScopedAction';
 import { assertAccountScopeCurrent } from '@platform/state/accountLifecycle';
 import { Button, Combobox, FieldLabel, Panel, Select } from '@platform/ui';
 import { Field } from '@platform/ui/Field';
-import { MoveHorizontalIcon } from 'lucide-react';
+import { ScrubberField } from '@platform/ui/ScrubberField';
 import { useCallback, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -54,6 +55,7 @@ interface FieldControlProps {
   /** Generate's VAE rule for the edited model; absent until the rules arrive. */
   acceptsVae: ((candidate: ModelConfig) => boolean) | null;
   control: DefaultSettingsControl;
+  defaultValue: unknown;
   disabled: boolean;
   label: string;
   /** Key of the model being edited; its links rank the model pickers. */
@@ -80,7 +82,16 @@ const useMissingModelLabel = () => {
   );
 };
 
-const FieldControl = ({ acceptsVae, control, disabled, label, modelKey, setValue, value }: FieldControlProps) => {
+const FieldControl = ({
+  acceptsVae,
+  control,
+  defaultValue,
+  disabled,
+  label,
+  modelKey,
+  setValue,
+  value,
+}: FieldControlProps) => {
   const { t } = useTranslation();
   const getMissingLabel = useMissingModelLabel();
   const storedKey = typeof value === 'string' && value !== 'default' ? value : null;
@@ -100,39 +111,22 @@ const FieldControl = ({ acceptsVae, control, disabled, label, modelKey, setValue
 
   if (control.kind === 'number') {
     return (
-      <NumberInput.Root
+      <ScrubberField
+        defaultValue={typeof defaultValue === 'number' ? defaultValue : undefined}
         disabled={disabled}
+        inputMax={control.inputMax}
+        inputMin={control.inputMin}
+        // As tall as the selects in the neighbouring cards, so the notes under a row line up.
+        justifyContent="center"
+        label={label}
+        labelHidden
         max={control.max}
         min={control.min}
-        position="relative"
-        size="lg"
+        minH="control.lg"
         step={control.step ?? 1}
-        value={typeof value === 'number' ? String(value) : ''}
-        w="full"
-        onValueChange={(details) => {
-          // Empty/partial input is transient; only commit finite numbers so the field never silently flips back to
-          // "off".
-          if (Number.isFinite(details.valueAsNumber)) {
-            setValue(details.valueAsNumber);
-          }
-        }}
-      >
-        <NumberInput.Control />
-        {/* Drag horizontally on the handle to scrub the value. */}
-        <NumberInput.Scrubber
-          alignItems="center"
-          bottom="0"
-          cursor="ew-resize"
-          display="flex"
-          left="2"
-          position="absolute"
-          top="0"
-          zIndex={1}
-        >
-          <Icon as={MoveHorizontalIcon} boxSize="3" color="fg.subtle" />
-        </NumberInput.Scrubber>
-        <NumberInput.Input aria-label={label} ps="7" />
-      </NumberInput.Root>
+        value={typeof value === 'number' ? value : control.min}
+        onChange={setValue}
+      />
     );
   }
 
@@ -292,7 +286,11 @@ export const DefaultSettingsSection = ({
   const isDirty = hasDraftFields(draft);
 
   const setFieldValue = (key: keyof AnyModelDefaultSettings, value: unknown) => {
-    recordModelDraftFields(model.key, 'defaults', { ...settings, [key]: value }, saved);
+    // Read now, not from this render: a scrubber drag keeps the handler it started with, and a save may land meanwhile.
+    const current = getModelsSnapshot().modelsByKey.get(model.key) ?? model;
+    const server = current.default_settings ?? EMPTY_SETTINGS;
+    const edited = applyModelDraftFields(server, getModelDraft(model.key)?.defaults);
+    recordModelDraftFields(model.key, 'defaults', { ...edited, [key]: value }, server);
     setError(null);
   };
 
@@ -449,6 +447,7 @@ export const DefaultSettingsSection = ({
               {field.control ? (
                 <FieldControl
                   control={field.control}
+                  defaultValue={field.defaultValue}
                   disabled={!isEnabled || field.pending !== undefined}
                   label={t(field.labelKey)}
                   acceptsVae={acceptsVae}

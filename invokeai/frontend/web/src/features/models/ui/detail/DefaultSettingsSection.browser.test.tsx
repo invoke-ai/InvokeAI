@@ -194,6 +194,43 @@ describe('DefaultSettingsSection FP8 Storage row', () => {
     );
   });
 
+  it('keeps a default changed while another one is being dragged', async () => {
+    api.getFp8StorageSupport.mockResolvedValue([]);
+    api.updateModel.mockReturnValue(new Promise(() => {}));
+    await render(settingsModel({ default_settings: { steps: 30 }, key: 'dragged-model' }));
+    const switchOf = (label: string) =>
+      [...host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].find((input) =>
+        input.closest('div')?.textContent?.includes(label)
+      )!;
+    const frame = [...host.querySelectorAll('[role="slider"]')]
+      .find(
+        (slider) =>
+          document.getElementById(slider.getAttribute('aria-labelledby')!)?.textContent === 'models.defaultFields.steps'
+      )!
+      .closest('[data-scope="scrubber"]')!;
+    const { left, width } = frame.getBoundingClientRect();
+    const pointer = (target: EventTarget, type: string, fraction: number) =>
+      act(() =>
+        target.dispatchEvent(
+          new PointerEvent(type, { bubbles: true, button: 0, clientX: left + width * fraction, pointerId: 1 })
+        )
+      );
+
+    await pointer(frame, 'pointerdown', 0.3);
+    await pointer(window, 'pointermove', 0.5);
+    await act(() => switchOf('models.defaultFields.cfgScale').click());
+    await pointer(window, 'pointermove', 0.6);
+    await pointer(window, 'pointerup', 0.6);
+    await act(async () => {
+      [...host.querySelectorAll('button')].find((button) => button.textContent === 'models.saveDefaults')!.click();
+      await Promise.resolve();
+    });
+
+    const saved = api.updateModel.mock.calls[0]![1].default_settings;
+    expect(saved.cfg_scale).toBe(7);
+    expect(saved.steps).toBeGreaterThan(50);
+  });
+
   it('asks the backend once, not once per model the user opens', async () => {
     api.getFp8StorageSupport.mockResolvedValue([row('flux', 'main', 'checkpoint', true)]);
 

@@ -32,7 +32,8 @@ const PREPROCESSORS = [
 
 /** How the section renders a field's value; the component maps kind -> widget. */
 export type DefaultSettingsControl =
-  | { kind: 'number'; max?: number; min?: number; step?: number }
+  /** `min`/`max` bound the scrub track; the input bounds, where wider, are the backend's own limits. */
+  | { kind: 'number'; inputMax?: number; inputMin?: number; max: number; min: number; step?: number }
   | { kind: 'select'; options: readonly string[] }
   | { kind: 'combobox'; options: readonly SchedulerChoice[] }
   | {
@@ -87,14 +88,14 @@ const VAE_FIELD: FieldSpec = {
 /** Main-model fields after the VAE and scheduler rows. */
 const MAIN_FIELDS: FieldSpec[] = [
   {
-    control: { kind: 'number', max: 10000, min: 1 },
+    control: { kind: 'number', inputMax: 10000, max: 100, min: 1 },
     defaultValue: 30,
     inheritLabelKey: 'models.defaultFieldInherited.steps',
     key: 'steps',
     labelKey: 'models.defaultFields.steps',
   },
   {
-    control: { kind: 'number', max: 200, min: 1, step: 0.5 },
+    control: { kind: 'number', inputMax: 200, max: 20, min: 1, step: 0.5 },
     defaultValue: 7,
     inheritLabelKey: 'models.defaultFieldInherited.cfgScale',
     key: 'cfg_scale',
@@ -115,14 +116,14 @@ const MAIN_FIELDS: FieldSpec[] = [
     labelKey: 'models.defaultFields.guidance',
   },
   {
-    control: { kind: 'number', max: 8192, min: 64, step: 8 },
+    control: { kind: 'number', inputMax: 8192, max: 2048, min: 64, step: 8 },
     defaultValue: 1024,
     inheritLabelKey: 'models.defaultFieldInherited.width',
     key: 'width',
     labelKey: 'models.defaultFields.width',
   },
   {
-    control: { kind: 'number', max: 8192, min: 64, step: 8 },
+    control: { kind: 'number', inputMax: 8192, max: 2048, min: 64, step: 8 },
     defaultValue: 1024,
     inheritLabelKey: 'models.defaultFieldInherited.height',
     key: 'height',
@@ -157,21 +158,21 @@ const getSchedulerField = (rules: SchedulerFieldRules, stored: string | null): F
 
 const LORA_FIELDS: FieldSpec[] = [
   {
-    control: { kind: 'number', max: 10, min: -10, step: 0.05 },
+    control: { kind: 'number', inputMax: 10, inputMin: -10, max: 2, min: -1, step: 0.05 },
     defaultValue: 0.75,
     inheritLabelKey: 'models.defaultFieldInherited.weight',
     key: 'weight',
     labelKey: 'models.defaultFields.weight',
   },
   {
-    control: { kind: 'number', max: 10, min: -10, step: 0.05 },
+    control: { kind: 'number', inputMax: 10, inputMin: -10, max: 2, min: -1, step: 0.05 },
     defaultValue: -1,
     inheritLabelKey: 'models.defaultFieldInherited.weightMin',
     key: 'weight_min',
     labelKey: 'models.defaultFields.weightMin',
   },
   {
-    control: { kind: 'number', max: 10, min: -10, step: 0.05 },
+    control: { kind: 'number', inputMax: 10, inputMin: -10, max: 2, min: -1, step: 0.05 },
     defaultValue: 2,
     inheritLabelKey: 'models.defaultFieldInherited.weightMax',
     key: 'weight_max',

@@ -161,7 +161,6 @@ const EDITOR_BOOT_SHARED_MODULES = [
   '/features/generation/ui/promptFields/promptAttentionHotkeys.ts',
   '/platform/ui/ResizeHandle.tsx',
   '/platform/ui/SeedInput.tsx',
-  '/platform/ui/ScrubberField.tsx',
   '/workbench/shell/topbar/LayoutPresetAdminDialogs.tsx',
   '/workbench/shell/topbar/LayoutPresetStrip.tsx',
   '/workbench/shell/topbar/ProjectSwitcher.tsx',
@@ -222,6 +221,8 @@ const WORKBENCH_RUNTIME_SHARED_MODULES = [
   '/features/models/architecturesStore.ts',
   '/features/models/data/architectureCapabilitiesApi.ts',
   '/features/models/data/architectureCapabilitiesStore.ts',
+  // The Model Manager's default settings use it too.
+  '/platform/ui/ScrubberField.tsx',
   '/features/queue/core/deviceLabels.ts',
   '/features/queue/devices.ts',
   '/features/queue/core/graphInputMedia.ts',
