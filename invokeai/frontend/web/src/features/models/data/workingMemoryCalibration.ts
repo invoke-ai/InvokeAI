@@ -146,7 +146,7 @@ const postStep = async (
  */
 const invalidateAfterChange = async (queryClient: QueryClient, owner: AccountScope) => {
   markWorkingMemoryChanged();
-  // A read under way repeats itself for the change. Restarting it can reject whoever waits for it.
+  // Cancelling a fetch under way would reject whoever waits for it; `fenced` repeats its request within it instead.
   const keepPending = { cancelRefetch: false };
   await Promise.all([
     queryClient.invalidateQueries({ queryKey: workingMemoryKeys.summaries(owner) }, keepPending),

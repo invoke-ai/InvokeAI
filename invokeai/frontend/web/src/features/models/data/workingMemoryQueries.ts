@@ -1,7 +1,7 @@
 import type { WorkingMemoryStatus, WorkingMemorySummary } from '@features/models/core/workingMemory';
 
 import { assertAccountScopeCurrent, captureAccountScope, type AccountScope } from '@platform/state/accountLifecycle';
-import { ApiError } from '@platform/transport/http';
+import { ApiError, withRequestDeadline } from '@platform/transport/http';
 import { type Query, type QueryFunctionContext, queryOptions } from '@tanstack/react-query';
 
 import { getWorkingMemoryPlan, getWorkingMemoryStatus, getWorkingMemorySummary } from './workingMemoryApi';
@@ -10,6 +10,17 @@ import { getWorkingMemoryPlan, getWorkingMemoryStatus, getWorkingMemorySummary }
 export const WORKING_MEMORY_POLL_MS = 2_000;
 /** With a socket, its events drive updates; this only catches a missed one. */
 export const WORKING_MEMORY_FALLBACK_POLL_MS = 30_000;
+/**
+ * When a request for a summary or the status is given up; a read is joined, not replaced, so it needs an end. Longer
+ * than one wait for the server's calibration store lock (`LOCK_TIMEOUT_S`, 30 s, then 503). Reads queued behind each
+ * other there can take longer and are then given up here.
+ */
+const READ_TIMEOUT_MS = 45_000;
+/**
+ * Longer for a plan: the server answers one even after waiting at that lock, and only then looks over the installed
+ * models' files, which is slow on a sleeping disk. Plan reads queued there can outlast this too.
+ */
+const PLAN_TIMEOUT_MS = 120_000;
 
 const accountKey = (owner: AccountScope) => ({ accountId: owner.accountId, epoch: owner.epoch });
 
@@ -35,16 +46,20 @@ export const workingMemoryKeys = {
  * restores the flag of before it.
  */
 let changes = 0;
+/** Aborted and replaced at every change, which ends the requests then under way. */
+let untilNextChange = new AbortController();
 const askedAt = new WeakMap<Query, number>();
 /** The count at which each query's latest answer was requested, until it is stored. */
 const answeredAt = new WeakMap<Query, number>();
 
-/**
- * What the server answers may have changed. A request under way repeats itself once per change that arrives while it
- * runs, so it sends at most one request more than there were changes.
- */
+/** What the server answers may have changed, so no answer to a request under way can count any more. */
 export const markWorkingMemoryChanged = (): void => {
+  const overtaken = untilNextChange;
+
   changes += 1;
+  // Replaced first, so that no request starts on an aborted signal.
+  untilNextChange = new AbortController();
+  overtaken.abort();
 };
 
 export const markWorkingMemoryAnswerStored = (query: Query): void => {
@@ -54,14 +69,14 @@ export const markWorkingMemoryAnswerStored = (query: Query): void => {
 export const isWorkingMemoryOutdated = (query: Query): boolean => (askedAt.get(query) ?? changes) < changes;
 
 /**
- * Repeats a request that a change overtook, so that whoever waits for it gets a current answer. Only this makes it
- * current where a refetch joins the pending request: a summary or status one kept by `invalidateAfterChange`, or any of
- * a query with no data yet. Each repeat needs a new change during the request before it, so there are at most
- * changes + 1 requests. An abandoned request is not repeated.
+ * Repeats a request that a change overtook, also one whose answer or failure was not processed yet, so that whoever
+ * waits for it gets a current one: at most changes + 1 requests. An abandoned request is not repeated, and one
+ * unanswered after `timeoutMs` fails like any other.
  */
 const fenced = async <T>(
   owner: AccountScope,
   { client, queryKey, signal }: Pick<QueryFunctionContext, 'client' | 'queryKey' | 'signal'>,
+  timeoutMs: number,
   request: (signal: AbortSignal) => Promise<T>
 ) => {
   const query = client.getQueryCache().find({ exact: true, queryKey })!;
@@ -71,7 +86,8 @@ const fenced = async <T>(
     const requestedAt = changes;
 
     try {
-      const result = await request(abort);
+      const attempt = AbortSignal.any([abort, untilNextChange.signal]);
+      const result = await withRequestDeadline(request, timeoutMs, attempt);
 
       assertAccountScopeCurrent(owner);
       if (abort.aborted || requestedAt === changes) {
@@ -106,7 +122,7 @@ const runPollMs = (isConnected: boolean): number =>
  */
 export const workingMemoryPlanQueryOptions = (modelKey: string, owner = captureAccountScope()) =>
   queryOptions({
-    queryFn: (context) => fenced(owner, context, (signal) => getWorkingMemoryPlan(modelKey, signal)),
+    queryFn: (context) => fenced(owner, context, PLAN_TIMEOUT_MS, (signal) => getWorkingMemoryPlan(modelKey, signal)),
     queryKey: workingMemoryKeys.plan(owner, modelKey),
     staleTime: 60_000,
   });
@@ -119,7 +135,7 @@ export const workingMemorySummaryQueryOptions = (
 ) =>
   queryOptions({
     queryFn: (context) =>
-      fenced(owner, context, (signal) =>
+      fenced(owner, context, READ_TIMEOUT_MS, (signal) =>
         getWorkingMemorySummary(modelKey, signal).catch((error: unknown) => {
           if (error instanceof ApiError && error.status === 409) {
             return null;
@@ -138,7 +154,7 @@ export const workingMemoryStatusQueryOptions = (
   owner = captureAccountScope()
 ) =>
   queryOptions({
-    queryFn: (context) => fenced(owner, context, (signal) => getWorkingMemoryStatus(signal)),
+    queryFn: (context) => fenced(owner, context, READ_TIMEOUT_MS, (signal) => getWorkingMemoryStatus(signal)),
     queryKey: workingMemoryKeys.status(owner),
     refetchInterval: (query) => (runningDeviceRunIds(query.state.data).length > 0 ? runPollMs(isConnected) : false),
     staleTime: 15_000,

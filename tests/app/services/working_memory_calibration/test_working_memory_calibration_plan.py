@@ -1383,15 +1383,19 @@ def _flux2_vae_layouts(models_dir: Path) -> list[SimpleNamespace]:
         b'"encoder.conv_norm_out.weight": {"dtype": "F32", "shape": [512], "data_offsets": [0, 4]}}'
     )
     (models_dir / "ckpt-infinite-width.safetensors").write_bytes(len(header).to_bytes(8, "little") + header + bytes(4))
+    # Valid JSON nested past what Python's parser follows.
+    nested = "[" * 100_000 + "]" * 100_000
+    (models_dir / "ckpt-nested-header.safetensors").write_bytes(len(nested).to_bytes(8, "little") + nested.encode())
     models = [
         _model(name, BaseModelType.Flux2, ModelType.VAE, format=ModelFormat.Checkpoint, path=f"{name}.safetensors")
-        for name in (*checkpoints, "ckpt-not-safetensors", "ckpt-infinite-width")
+        for name in (*checkpoints, "ckpt-not-safetensors", "ckpt-infinite-width", "ckpt-nested-header")
     ]
+    _write_json(models_dir, "vae-nested-json/config.json", nested)
     _write_json(models_dir, "vae-broken/config.json", "{")
     _write_json(models_dir, "vae-not-an-object/config.json", "[1]")
     models += [
         _model(name, BaseModelType.Flux2, ModelType.VAE, format=diffusers)
-        for name in (*vaes, "vae-broken", "vae-not-an-object")
+        for name in (*vaes, "vae-broken", "vae-not-an-object", "vae-nested-json")
     ]
 
     klein = {"variant": Flux2VariantType.Klein4B}
@@ -1406,6 +1410,7 @@ def _flux2_vae_layouts(models_dir: Path) -> list[SimpleNamespace]:
         "pipe-kl-class-wider": (_model_index("AutoencoderKL"), {"block_out_channels": [192, 384, 512, 512]}),
         "pipe-no-index": (None, {"act_fn": "gelu"}),
         "pipe-bad-index": ({"vae": "AutoencoderKL"}, {}),
+        "pipe-nested-index": (nested, {"act_fn": "gelu"}),
     }
     for name, (index, layers) in pipelines.items():
         if index is not None:
@@ -1442,6 +1447,8 @@ def _flux2_vae_layouts(models_dir: Path) -> list[SimpleNamespace]:
     for name, config in sdnq.items():
         _write_json(models_dir, f"{name}/vae/config.json", config)
         models.append(_sdnq_pipeline(name, BaseModelType.Flux2, **klein))
+    _write_json(models_dir, "sdnq-nested/vae/config.json", nested)
+    models.append(_sdnq_pipeline("sdnq-nested", BaseModelType.Flux2, **klein))
     _write_json(models_dir, "sdnq-broken/vae/config.json", "{")
     models.append(_sdnq_pipeline("sdnq-broken", BaseModelType.Flux2, **klein))
     # Identification can record another folder for the component; the loader follows it.
