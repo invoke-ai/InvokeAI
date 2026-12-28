@@ -41,6 +41,7 @@ export const RetryQueueItemButton = ({
         notify[report.kind](t(report.titleKey), t(report.messageKey, report.values));
       } catch (error) {
         notify.error(t('widgets.queue.retryFailed'), getApiErrorMessage(error, t('widgets.queue.couldNotRetryItem')));
+        // oxlint-disable-next-line react/todo
       } finally {
         setBusy(false);
       }

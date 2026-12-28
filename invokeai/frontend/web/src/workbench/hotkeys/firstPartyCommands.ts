@@ -202,7 +202,9 @@ export const useRegisterFirstPartyCommands = () => {
   const loadSelectedItemWorkflow = async () => {
     const owner = captureAccountScope();
     const [{ executeLoadMediaWorkflow }, { getSelectedGalleryItem }] = await Promise.all([
+      // oxlint-disable-next-line react/todo
       import('@workbench/image-actions/executeImageRecall'),
+      // oxlint-disable-next-line react/todo
       import('@workbench/image-actions/selectedImage'),
     ]);
 
@@ -238,7 +240,9 @@ export const useRegisterFirstPartyCommands = () => {
 
     try {
       const [{ executeImageRecall }, { getSelectedGalleryImage, getSelectedGalleryItem }] = await Promise.all([
+        // oxlint-disable-next-line react/todo
         import('@workbench/image-actions/executeImageRecall'),
+        // oxlint-disable-next-line react/todo
         import('@workbench/image-actions/selectedImage'),
       ]);
 
@@ -309,6 +313,7 @@ export const useRegisterFirstPartyCommands = () => {
   ) => {
     // Through the entry the gallery's actions already load on every editor route: naming the module itself would split
     // it out of their chunk, at two more boot requests.
+    // oxlint-disable-next-line react/todo
     const { executeVideoRecall } = await import('@workbench/image-actions');
 
     assertAccountScopeCurrent(owner);

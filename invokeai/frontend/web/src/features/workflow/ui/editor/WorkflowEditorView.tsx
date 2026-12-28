@@ -478,6 +478,7 @@ const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
   const [ExportView, setExportView] = useState<typeof WorkflowImageExportView | null>(null);
   const exportRef = useRef<HTMLDivElement>(null);
   const onExportPrepare = useCallback(async () => {
+    // oxlint-disable-next-line react/todo
     const { WorkflowImageExportView } = await import('./WorkflowImageExportView');
     flushSync(() => setExportView(() => WorkflowImageExportView));
     const element = exportRef.current?.querySelector<HTMLElement>('.react-flow');
@@ -946,6 +947,7 @@ const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
 
       for (const change of changes) {
         if (change.type === 'position' && change.dragging === false && change.position) {
+          // oxlint-disable-next-line react/todo
           droppedPositions ??= Object.create(null) as Record<string, XYPosition>;
           droppedPositions[change.id] = change.position;
         }

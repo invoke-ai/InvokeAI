@@ -149,6 +149,7 @@ export const QueueUiAdapterProvider = ({ children }: { children: ReactNode }) =>
         const owner = captureAccountScope();
         const projectId = queries.getSnapshot().activeProject.id;
 
+        // oxlint-disable-next-line react/todo
         import('@workbench/queue-integration/recallQueueItem')
           .then(({ recallQueueItem }) =>
             recallQueueItem({

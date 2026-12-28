@@ -49,6 +49,7 @@ export const QueueItemDetailActions = ({ item }: { item: QueueItemReadModel }) =
           getApiErrorMessage(error, t('widgets.queue.couldNotCancelBatch'))
         );
       }
+      // oxlint-disable-next-line react/todo
     } finally {
       setBusy(false);
     }

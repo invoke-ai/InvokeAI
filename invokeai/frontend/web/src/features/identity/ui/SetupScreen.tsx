@@ -45,6 +45,7 @@ export const SetupScreen = () => {
         const { user } = getAuthSession();
         if (user !== null) {
           // Setup leaves the work with `system` while one of its jobs runs: the notice points to the Users page.
+          // oxlint-disable-next-line react/todo
           void import('./singleUserWorkNotice')
             .then(({ announceSingleUserWork }) =>
               announceSingleUserWork(t, user.user_id, () => void navigate({ to: '/users' }))

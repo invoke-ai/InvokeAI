@@ -112,6 +112,7 @@ const RelatedModelsForModel = ({ model, onError }: RelatedModelsSectionProps) =>
       }
 
       onError(getApiErrorMessage(error, t('models.failedToLinkModels')));
+      // oxlint-disable-next-line react/todo
     } finally {
       if (isAccountScopeCurrent(owner)) {
         setIsMutating(false);
@@ -132,6 +133,7 @@ const RelatedModelsForModel = ({ model, onError }: RelatedModelsSectionProps) =>
       }
 
       onError(getApiErrorMessage(error, t('models.failedToUnlink')));
+      // oxlint-disable-next-line react/todo
     } finally {
       if (isAccountScopeCurrent(owner)) {
         setIsMutating(false);

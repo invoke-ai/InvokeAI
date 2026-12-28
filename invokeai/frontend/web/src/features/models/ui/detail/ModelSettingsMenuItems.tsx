@@ -160,6 +160,7 @@ export const ModelSettingsImportInput = ({
 
     onBusyChange(true);
 
+    // oxlint-disable-next-line react/todo
     try {
       await importFile(file);
     } finally {

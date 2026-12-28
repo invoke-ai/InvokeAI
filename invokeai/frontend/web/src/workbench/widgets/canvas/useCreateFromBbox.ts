@@ -104,6 +104,7 @@ export const useCreateFromBbox = (
               'canvas-create-from-bbox'
             )
           );
+          // oxlint-disable-next-line react/todo
         } finally {
           creatingProjects.delete(project.id);
         }

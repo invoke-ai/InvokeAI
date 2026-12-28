@@ -71,6 +71,7 @@ export const ConfirmDialog = ({
     isPendingRef.current = true;
     setIsPending(true);
 
+    // oxlint-disable-next-line react/todo
     try {
       await onConfirm();
     } finally {

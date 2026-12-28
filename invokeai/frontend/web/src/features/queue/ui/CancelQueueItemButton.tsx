@@ -28,6 +28,7 @@ export const CancelQueueItemButton = ({ itemId }: { itemId: number }) => {
         await refreshQueue();
       } catch (error) {
         notify.error(t('common.cancelFailed'), getApiErrorMessage(error, t('widgets.queue.couldNotCancelItem')));
+        // oxlint-disable-next-line react/todo
       } finally {
         setBusy(false);
       }

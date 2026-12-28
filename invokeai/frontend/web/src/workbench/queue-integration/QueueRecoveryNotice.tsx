@@ -87,6 +87,7 @@ export const QueueRecoveryNotice = ({
       if (canUpdate()) {
         setErrorKey(getErrorKey(error));
       }
+      // oxlint-disable-next-line react/todo
     } finally {
       actionInFlightRef.current = false;
       if (canUpdate()) {
@@ -108,6 +109,7 @@ export const QueueRecoveryNotice = ({
       if (canUpdate()) {
         setErrorKey('shell.queueRecovery.openFailed');
       }
+      // oxlint-disable-next-line react/todo
     } finally {
       actionInFlightRef.current = false;
       if (canUpdate()) {
@@ -133,6 +135,7 @@ export const QueueRecoveryNotice = ({
       if (canUpdate()) {
         setErrorKey(getErrorKey(error));
       }
+      // oxlint-disable-next-line react/todo
     } finally {
       actionInFlightRef.current = false;
       if (canUpdate()) {

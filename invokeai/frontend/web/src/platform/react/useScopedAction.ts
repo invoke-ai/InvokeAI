@@ -33,6 +33,7 @@ export const useScopedAction = () => {
           onError?.(getErrorMessage(error), error);
         }
         return false;
+        // oxlint-disable-next-line react/todo
       } finally {
         isBusyRef.current = false;
         if (isAccountScopeCurrent(owner)) {

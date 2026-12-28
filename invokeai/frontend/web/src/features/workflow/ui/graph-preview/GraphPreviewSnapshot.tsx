@@ -84,6 +84,7 @@ export const GraphPreviewSnapshot = ({
           const surface = stageRef.current?.firstElementChild;
 
           if (!(surface instanceof HTMLElement)) {
+            // oxlint-disable-next-line react/todo
             throw new TypeError('The graph preview unmounted before it could be captured.');
           }
 

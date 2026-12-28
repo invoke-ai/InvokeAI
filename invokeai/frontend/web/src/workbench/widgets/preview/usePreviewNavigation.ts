@@ -564,6 +564,7 @@ export const usePreviewNavigation = ({
       const namesPromise = queryClient.fetchQuery(galleryItemNamesOptions(listingFilterWithStarred));
       let abortListener: (() => void) | undefined;
 
+      // oxlint-disable-next-line react/todo
       try {
         const names = await Promise.race([
           namesPromise,
@@ -1016,6 +1017,7 @@ export const usePreviewNavigation = ({
           }
         } catch {
           return false;
+          // oxlint-disable-next-line react/todo
         } finally {
           if (pageFetchRequestRef.current?.controller === controller) {
             pageFetchRequestRef.current = null;

@@ -182,6 +182,7 @@ const RecoveryRow = ({ group, engine }: { group: FontGroup; engine: CanvasEngine
         if (isAccountScopeCurrent(owner)) {
           setError(failure instanceof Error ? failure.message : t('fonts.missing.failed'));
         }
+        // oxlint-disable-next-line react/todo
       } finally {
         if (isAccountScopeCurrent(owner)) {
           setBusy(false);

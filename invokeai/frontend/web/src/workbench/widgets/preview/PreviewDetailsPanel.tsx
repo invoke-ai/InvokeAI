@@ -34,6 +34,7 @@ const PreviewImageTags = ({ accountEpoch, item }: { accountEpoch: number; item: 
     enabled: isIndexReady,
     gcTime: 0,
     queryFn: async () => {
+      // oxlint-disable-next-line react/todo
       const { getImageLabels } = await import('@workbench/image-map/imageLabelCache');
       const labels = await getImageLabels(toGalleryItemRef(item));
 

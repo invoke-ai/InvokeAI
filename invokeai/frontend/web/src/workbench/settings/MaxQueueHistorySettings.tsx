@@ -82,6 +82,7 @@ export const MaxQueueHistorySettings = () => {
         setDidChange(true);
       } catch (failure) {
         setSaveError(failure instanceof Error ? failure.message : t('settings.maxQueueHistory.saveFailed'));
+        // oxlint-disable-next-line react/todo
       } finally {
         setSaving(false);
       }

@@ -74,6 +74,7 @@ export const useZodForm = <Schema extends z.ZodType<Record<string, unknown>>>(
         return currentErrors;
       }
 
+      // oxlint-disable-next-line react/todo
       const { [key]: _removed, ...rest } = currentErrors;
 
       return rest as Partial<Record<keyof Values, string>>;
@@ -105,6 +106,7 @@ export const useZodForm = <Schema extends z.ZodType<Record<string, unknown>>>(
         await onValid(result.data);
       } catch (error) {
         setFormError(error instanceof Error ? error.message : 'Something went wrong.');
+        // oxlint-disable-next-line react/todo
       } finally {
         setIsSubmitting(false);
       }

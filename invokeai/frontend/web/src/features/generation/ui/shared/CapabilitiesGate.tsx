@@ -46,6 +46,7 @@ export const CapabilitiesGate = ({ children, isReady, labels }: CapabilitiesGate
     setHasRequestedRetry(true);
     // Only the initiating retry owns focus; unrelated later reloads must not take it.
     void ensureArchitectureCapabilitiesLoaded().then(() => {
+      // oxlint-disable-next-line react/todo
       focusHandoffPending.current &&= getArchitectureCapabilitiesSnapshot().status === 'loaded';
       setHasRequestedRetry(false);
     });

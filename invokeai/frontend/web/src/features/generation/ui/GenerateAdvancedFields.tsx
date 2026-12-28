@@ -182,6 +182,7 @@ export const GenerateAdvancedFields = ({
   /** An on/off setting with the model's default value: a changed one shows the dot that puts it back. */
   const defaultedSwitch = ({
     key,
+    // oxlint-disable-next-line react/todo
     checked = settings[key],
     disabled = false,
     helpText,

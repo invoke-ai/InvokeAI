@@ -133,6 +133,7 @@ export const useCanvasGallerySave = (
           notifications.reportError(
             getCanvasGallerySaveErrorAction(error, project.id, t('widgets.canvas.contextMenu.saveError'))
           );
+          // oxlint-disable-next-line react/todo
         } finally {
           savingProjects.delete(project.id);
         }

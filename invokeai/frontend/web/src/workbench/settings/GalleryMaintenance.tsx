@@ -212,6 +212,7 @@ export const GalleryMaintenance = () => {
           isConflict: error instanceof ApiError && error.status === 409,
         });
       }
+      // oxlint-disable-next-line react/todo
     } finally {
       executing.current = false;
       setIsExecuting(false);

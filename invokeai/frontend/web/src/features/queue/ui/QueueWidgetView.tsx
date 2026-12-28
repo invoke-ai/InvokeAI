@@ -144,15 +144,14 @@ const QueueRecallAllCommand = ({ runtime }: { runtime: QueueWidgetRuntime }) => 
     }
   });
 
-  /* eslint-disable react-hooks/rules-of-hooks -- useMountEffect is the repository's explicit useEffect wrapper */
+  // The linter cannot see useMountEffect as an effect, so it rejects calling the effect events from it.
   useMountEffect(() =>
     runtime.commands.register({
-      handler: () => recallFocusedItem(),
+      handler: () => recallFocusedItem(), // oxlint-disable-line react-hooks/rules-of-hooks
       id: QUEUE_RECALL_ALL_COMMAND,
       title: t('widgets.queue.recallAll'),
     })
   );
-  /* eslint-enable react-hooks/rules-of-hooks */
 
   return null;
 };

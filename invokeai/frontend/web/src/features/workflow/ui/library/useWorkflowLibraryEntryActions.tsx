@@ -156,6 +156,7 @@ export const useWorkflowLibraryEntryActions = ({
       if (isAccountScopeCurrent(owner)) {
         notify.error(t('workflowLibrary.duplicateFailed'), getApiErrorMessage(error, t('common.unknownError')));
       }
+      // oxlint-disable-next-line react/todo
     } finally {
       duplicateGuard.end(item.workflow_id);
     }

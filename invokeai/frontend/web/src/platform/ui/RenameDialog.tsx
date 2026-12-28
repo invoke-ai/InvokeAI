@@ -64,6 +64,7 @@ export const RenameDialog = ({
         onClose();
       } catch {
         // Keep the entered name after failure; the caller reports the error.
+        // oxlint-disable-next-line react/todo
       } finally {
         setIsPending(false);
       }

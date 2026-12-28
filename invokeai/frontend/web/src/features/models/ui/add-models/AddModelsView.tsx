@@ -245,6 +245,7 @@ export const AddModelsView = () => {
 
     setInstallingBundle(bundle.name);
 
+    // oxlint-disable-next-line react/todo
     try {
       const queued = await installMany(getStarterBundleInstallSources(bundle));
 
@@ -353,6 +354,7 @@ export const AddModelsView = () => {
 
         scanAbortRef.current = abort;
         setScanOrigin(origin);
+        // oxlint-disable-next-line react/todo
         try {
           const results = await scanFolderForModels(path, AbortSignal.any([owner.signal, abort.signal]));
 

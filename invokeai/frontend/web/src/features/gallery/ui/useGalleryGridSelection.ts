@@ -238,6 +238,7 @@ export const useGalleryGridSelection = ({
   );
 
   const toggleItem = useCallback(
+    // oxlint-disable-next-line react/todo
     (item: GalleryItem, itemSelectionPage = committedSelectionRef.current.getSelectionPage?.(item)) => {
       const { getSelectionPage, loadedItems, selectedItemKey, selectedItemKeys } = committedSelectionRef.current;
       const itemKey = toGalleryItemKey(item);

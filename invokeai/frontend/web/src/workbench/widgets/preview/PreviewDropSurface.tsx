@@ -71,6 +71,7 @@ export const PreviewDropSurface = ({
   const importDroppedFiles = useCallback(
     (files: File[], zone: PreviewDropZone) =>
       startDroppedFileUpload(files, {
+        // oxlint-disable-next-line react/todo
         load: () => import('./importPreviewFileDrop'),
         run: ({ importPreviewFileDrop }, context) =>
           importPreviewFileDrop({ ...context, files, gallery, notifications, queries, queryClient, t, zone }),

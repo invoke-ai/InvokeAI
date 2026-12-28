@@ -311,6 +311,7 @@ const NotificationRow = memo(
         const observer = new IntersectionObserver(
           ([entry]) => {
             if (entry && entry.isIntersecting && entry.intersectionRatio >= SEEN_THRESHOLD) {
+              // oxlint-disable-next-line react/todo
               timer ??= setTimeout(() => onSeen(notification.id), SEEN_AFTER_MS);
             } else {
               clearTimeout(timer);

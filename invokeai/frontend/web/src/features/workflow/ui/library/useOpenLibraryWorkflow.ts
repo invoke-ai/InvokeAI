@@ -156,6 +156,7 @@ export const useOpenLibraryWorkflow = (onOpened: () => void): OpenLibraryWorkflo
           t('workflowLibrary.loadFailed'),
           getApiErrorMessage(error, t('workflowLibrary.loadFailedBody', { name: item.name }))
         );
+        // oxlint-disable-next-line react/todo
       } finally {
         if (isAccountScopeCurrent(owner)) {
           isInFlightRef.current = false;

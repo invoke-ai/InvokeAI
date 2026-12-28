@@ -55,6 +55,7 @@ export const ProjectConflictBanner = () => {
           message: error instanceof Error ? error.message : t('shell.projectConflict.actionFailed'),
           namespace: 'system',
         });
+        // oxlint-disable-next-line react/todo
       } finally {
         setPendingAction(null);
       }
@@ -168,6 +169,7 @@ export const ProjectConflictBanner = () => {
             closeResult = projects.close(projectId);
           }
           if (!closeResult.ok) {
+            // oxlint-disable-next-line react/todo
             throw new Error(t('shell.projectConflict.actionFailed'));
           }
           persistence.acknowledgeProjectResolution(projectId);

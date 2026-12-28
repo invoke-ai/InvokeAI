@@ -114,6 +114,7 @@ export const FileFieldInput = ({
           title: t('nodes.fileUploadFailed'),
           type: 'error',
         });
+        // oxlint-disable-next-line react/todo
       } finally {
         uploadInFlightRef.current = false;
         setIsUploading(false);

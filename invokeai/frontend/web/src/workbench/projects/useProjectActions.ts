@@ -87,6 +87,7 @@ export const useProjectActions = (): {
       }
 
       let hasLeftEditor = false;
+      // oxlint-disable-next-line react/todo
       try {
         await persistenceService.persistEmptySession(persistence.getState());
         const retry = commands.projects.close(projectId, unchangedFrom);

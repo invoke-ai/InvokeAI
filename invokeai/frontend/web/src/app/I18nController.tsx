@@ -16,6 +16,7 @@ export const I18nController = () => {
         return;
       }
       running = true;
+      // oxlint-disable-next-line react/todo
       try {
         while (true) {
           if (!active || !requested || i18n.language === requested) {

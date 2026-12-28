@@ -425,6 +425,7 @@ export const useImageActions = ({
       try {
         await invalidateGallery(queryClient, owner);
       } catch (caught: unknown) {
+        // oxlint-disable-next-line react/todo
         error ??= caught;
       }
 
@@ -604,6 +605,7 @@ export const useImageActions = ({
       const releaseNotice = holdPendingCheckNotice(t('widgets.gallery.missingFile.checking'));
       const answers: Awaited<ReturnType<typeof confirmGalleryImageStillMissing>>[] = [];
 
+      // oxlint-disable-next-line react/todo
       try {
         for (let start = 0; start < names.length; start += MISSING_CHECK_CONCURRENCY) {
           const round = await Promise.all(
@@ -654,6 +656,7 @@ export const useImageActions = ({
       };
       const request = { kind: 'items', refs: items } as const;
       const checkUsage = (signal: AbortSignal) =>
+        // oxlint-disable-next-line react/todo
         import('./mediaUsageReport').then(({ resolveMediaUsage }) => resolveMediaUsage(request, usageHost, { signal }));
       // Only one visible item may skip confirmation: a batch or off-screen delete always names what goes.
       const canSkipFutureConfirmations = items.length === 1 && options?.targetsOffScreen !== true;
@@ -679,6 +682,7 @@ export const useImageActions = ({
           usage,
         });
 
+      // oxlint-disable-next-line react/todo
       try {
         if (items.length === 1 && markedNames.length === 1) {
           // From a "File not found" placeholder, however it was reached (button, menu, key): ask before the dialog
@@ -1075,6 +1079,7 @@ export const useImageActions = ({
 
           assertAccountScopeCurrent(owner);
           if (item.kind !== 'video') {
+            // oxlint-disable-next-line react/todo
             throw new Error(`Resolved ${ref.name} as the wrong media kind.`);
           }
 

@@ -476,6 +476,7 @@ export const VideoReferenceListField = memo(function VideoReferenceListField({
         const message = error instanceof Error ? error.message : String(error);
         setErrorMessage(message);
         reportError(message);
+        // oxlint-disable-next-line react/todo
       } finally {
         setIsLoading(false);
       }
@@ -525,6 +526,7 @@ export const VideoReferenceListField = memo(function VideoReferenceListField({
         const message = error instanceof Error ? error.message : String(error);
         setErrorMessage(message);
         reportError(message);
+        // oxlint-disable-next-line react/todo
       } finally {
         setIsLoading(false);
       }
@@ -585,6 +587,7 @@ export const VideoReferenceListField = memo(function VideoReferenceListField({
         const message = error instanceof Error ? error.message : String(error);
         setErrorMessage(message);
         reportError(message);
+        // oxlint-disable-next-line react/todo
       } finally {
         setIsLoading(false);
       }

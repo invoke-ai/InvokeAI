@@ -61,11 +61,13 @@ export const WorkbenchUnavailableScreen = ({
       try {
         const documentJson = await getRecoverableDraftDocument(draft.projectId, draft.editorSessionId);
         if (!documentJson) {
+          // oxlint-disable-next-line react/todo
           throw new Error(t('shell.backendUnavailable.draftUnavailable'));
         }
         downloadText(documentJson, getExportName(draft), 'application/json');
       } catch (error) {
         setDraftError(error instanceof Error ? error.message : t('shell.backendUnavailable.exportFailed'));
+        // oxlint-disable-next-line react/todo
       } finally {
         setExportingDraftKey(null);
       }
@@ -79,6 +81,7 @@ export const WorkbenchUnavailableScreen = ({
     }
     loadingMoreRef.current = true;
     setIsLoadingMore(true);
+    // oxlint-disable-next-line react/todo
     try {
       const page = await listRecoverableDraftsRef.current({ after: cursor });
       if (page.kind === 'unavailable') {

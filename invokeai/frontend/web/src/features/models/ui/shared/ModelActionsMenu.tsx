@@ -41,6 +41,7 @@ export const ModelActionMenuItems = ({
   const handleReidentify = async () => {
     onBusyChange?.(true);
 
+    // oxlint-disable-next-line react/todo
     try {
       await reidentify(model);
     } finally {

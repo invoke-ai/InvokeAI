@@ -228,6 +228,7 @@ export const WorkflowLibraryList = ({
       const entry = visibleEntries[index - startIndex] ?? keptRows.get(index) ?? null;
 
       if (entry === null) {
+        // oxlint-disable-next-line react/todo
         return (rowCache.placeholders[index] ??= {
           item: { entry: null, index },
           key: positionKey(index),

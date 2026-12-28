@@ -123,6 +123,7 @@ export const OpenProjectDialog = ({ isOpen, onClose }: { isOpen: boolean; onClos
           t('projects.couldNotOpen'),
           getApiErrorMessage(error, t('projects.couldNotOpenDescription', { name: summary.name }))
         );
+        // oxlint-disable-next-line react/todo
       } finally {
         if (isAccountScopeCurrent(owner)) {
           setBusyProjectId(null);

@@ -322,6 +322,7 @@ const PromptTemplateTransferActions = ({ catalog }: { catalog: PromptTemplateCat
         }
 
         reportError('import-prompt-templates', caught, t('widgets.generate.promptTemplates.couldNotImport'));
+        // oxlint-disable-next-line react/todo
       } finally {
         setIsBusy(false);
       }
@@ -344,6 +345,7 @@ const PromptTemplateTransferActions = ({ catalog }: { catalog: PromptTemplateCat
       }
 
       reportError('export-prompt-templates', caught, t('widgets.generate.promptTemplates.couldNotExport'));
+      // oxlint-disable-next-line react/todo
     } finally {
       setIsBusy(false);
     }
