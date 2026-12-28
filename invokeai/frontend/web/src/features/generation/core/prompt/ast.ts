@@ -40,6 +40,11 @@ export type PromptAstNode =
     };
 
 const WORD_CHAR = /[\p{L}\p{N}\p{M}_]/u;
+/**
+ * A word as Compel reads it: `razor-sharp+` weights all of `razor-sharp`. A joiner next to `_` stays out because `_`
+ * delimits wildcards, as in `__color__-ish`.
+ */
+const WORD = /[\p{L}\p{N}\p{M}_]+(?:(?<!_)[-+'\u2019](?!_)[\p{L}\p{N}\p{M}_]+)*/uy;
 const WHITESPACE = /\s/;
 const NUMERIC_WEIGHT = /^[+-]?\d+(?:\.\d+)?/;
 const SYMBOLIC_WEIGHT = /^(?:\++|-+)/;
@@ -135,16 +140,8 @@ const readNumericAttention = (prompt: string, start: number): { value: number; e
 
 const readWord = (prompt: string, start: number): { token: PromptToken; extraToken?: PromptToken; end: number } => {
   const first = String.fromCodePoint(prompt.codePointAt(start) ?? 0);
-  let end = start + first.length;
-
-  while (isWordChar(first) && end < prompt.length) {
-    const next = String.fromCodePoint(prompt.codePointAt(end) ?? 0);
-    if (!isWordChar(next)) {
-      break;
-    }
-    end += next.length;
-  }
-
+  WORD.lastIndex = start;
+  const end = start + (WORD.exec(prompt)?.[0] ?? first).length;
   const token: PromptToken = { type: 'word', value: prompt.slice(start, end), range: range(start, end) };
   const symbolic = readSymbolicAttention(prompt, end);
 
@@ -763,9 +760,15 @@ const appendAttention = (attention: PromptAttention | undefined): string => {
     : `${sign}${digits.slice(0, point)}.${digits.slice(point)}`;
 };
 
+/** Punctuation that can directly follow a weighted word. Before any other, as in `wow+!`, Compel reads the `+` as text. */
+const WEIGHTED_WORD_END = new Set(['.', ',', '"', '=', '|']);
+
 const needsAttentionBoundary = (node: PromptAstNode, next: PromptAstNode | undefined): boolean => {
   if ((node.type !== 'word' && node.type !== 'group') || node.attention === undefined || !next) {
     return false;
+  }
+  if (node.type === 'word' && next.type === 'punct') {
+    return !WEIGHTED_WORD_END.has(next.value);
   }
   const nextText = next.type === 'word' ? next.text : next.type === 'punct' ? next.value : '';
   return (

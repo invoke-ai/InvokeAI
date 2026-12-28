@@ -80,7 +80,12 @@ describe('prompt attention adjustment', () => {
     ['café landscape', 'café', 'increment', 'café+ landscape'],
     ['🌄 landscape', '🌄', 'increment', '🌄+ landscape'],
     ['🌄+ landscape', '🌄+', 'decrement', '🌄 landscape'],
-    ['razor-sharp teeth', 'razor', 'increment', '(razor+)-sharp teeth'],
+    ['razor-sharp teeth', 'razor', 'increment', 'razor-sharp+ teeth'],
+    ['razor-sharp+ teeth', 'razor', 'decrement', 'razor-sharp teeth'],
+    ["a cat's eye", 'cat', 'decrement', "a cat's- eye"],
+    ['wow! a cat', 'wow', 'increment', '(wow+)! a cat'],
+    ['well-{lit|dressed} cat', 'cat', 'increment', 'well-{lit|dressed} cat+'],
+    ['{red|green} ball', 'red', 'increment', '{red+|green} ball'],
     ['(a)0.0000001 b', 'b', 'increment', '(a)0.0000001 b+'],
     ['a (unfinished', 'a', 'increment', 'a+ (unfinished'],
     ['a <unfinished', 'a', 'increment', 'a+ <unfinished'],
@@ -201,6 +206,7 @@ describe('prompt attention adjustment', () => {
   it('supports project numeric attention style for new weights', () => {
     expect(adjust('hello world', 'hello', 'increment', true).prompt).toBe('(hello)1.1 world');
     expect(adjust('hello world', [0, 11], 'decrement', true).prompt).toBe('(hello world)0.9');
+    expect(adjust('hyper-detailed fur', 'detailed', 'increment', true).prompt).toBe('(hyper-detailed)1.1 fur');
     expect(adjust("('one two', 'three four').and()", 'one', 'increment', true).prompt).toBe(
       "('(one)1.1 two', 'three four').and()"
     );

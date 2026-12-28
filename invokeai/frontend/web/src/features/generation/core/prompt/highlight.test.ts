@@ -49,9 +49,7 @@ describe('prompt highlight segments', () => {
   });
 
   it('does not mark hyphenated words as attention', () => {
-    const prompt = 'razor-sharp teeth';
-
-    expect(kindForText(prompt, '-')).toBe('punctuation');
+    expect(buildPromptHighlightSegments('razor-sharp teeth').map(({ kind }) => kind)).toEqual(['text']);
   });
 
   describe('dynamic prompt syntax', () => {
@@ -72,6 +70,7 @@ describe('prompt highlight segments', () => {
       expect(dynamicKindForText('{2::red|green}', '2::')).toBe('variantWeight');
       expect(dynamicKindForText('{1-2$$red|green}', '1-2$$')).toBe('variantRange');
       expect(dynamicKindForText('a __color__ ball', '__color__')).toBe('wildcard');
+      expect(dynamicKindForText('a __color__-ish ball', '__color__')).toBe('wildcard');
       expect(dynamicKindForText(`\${colour} ball`, `\${colour}`)).toBe('promptVariable');
     });
 
