@@ -392,12 +392,12 @@ export const validateArchitectureBaseline = (value) => {
 
   assertExactKeys(
     value.structural,
-    ['editorForbiddenInitialChunkNames', 'launchpadForbiddenInitialSources'],
+    ['editorForbiddenInitialSources', 'launchpadForbiddenInitialSources'],
     'architecture baseline.structural'
   );
   assertStringArray(
-    value.structural.editorForbiddenInitialChunkNames,
-    'architecture baseline.structural.editorForbiddenInitialChunkNames'
+    value.structural.editorForbiddenInitialSources,
+    'architecture baseline.structural.editorForbiddenInitialSources'
   );
   assertStringArray(
     value.structural.launchpadForbiddenInitialSources,
@@ -471,8 +471,6 @@ const collectStaticImports = (manifest, source, collected = new Set()) => {
   }
   return collected;
 };
-
-const getChunkName = (source, chunk) => chunk.name ?? chunk.src ?? source;
 
 const getAssetKind = (file) => {
   const extension = file.split('.').pop()?.toLowerCase();
@@ -562,7 +560,6 @@ export const measureRouteBuild = (manifest, chunkSourceManifest, routeId, source
 
   return {
     brotliBytes: assets.reduce((total, asset) => total + getCompressedBytes(asset, 'brotli'), 0),
-    chunkNames: manifestSources.map((manifestSource) => getChunkName(manifestSource, manifest[manifestSource])).sort(),
     cssRawBytes: sumBytesByKind(assets, 'css'),
     files: assets.map((asset) => asset.file).sort(),
     fontRawBytes: sumBytesByKind(assets, 'font'),
@@ -604,10 +601,10 @@ const createFailure = (measurement, budget, message, actual, limit) => ({
   routeId: measurement.routeId,
 });
 
-/** A source that shares a chunk has no manifest entry of its own; only the chunk's source owners name it. */
+/** `source` is a path or `package:<name>`. One that shares a chunk is named only by the chunk's source owners. */
 export const loadsSource = (measurement, source) =>
   measurement.sources.some((loaded) => loaded.startsWith(source)) ||
-  measurement.sourceOwners.includes(`source:${source}`);
+  measurement.sourceOwners.includes(source.startsWith('package:') ? source : `source:${source}`);
 
 export const checkRouteBudget = (measurement, budget) => {
   const failures = [];

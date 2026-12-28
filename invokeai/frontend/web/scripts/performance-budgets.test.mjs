@@ -87,7 +87,7 @@ const createArchitectureBaseline = (measurement) => ({
   },
   schemaVersion: 2,
   structural: {
-    editorForbiddenInitialChunkNames: ['ag-psd'],
+    editorForbiddenInitialSources: ['package:ag-psd'],
     launchpadForbiddenInitialSources: ['src/app/WorkbenchApp.tsx'],
   },
 });
@@ -160,6 +160,8 @@ describe('forbidden initial sources', () => {
     assert.ok(loadsSource(measurement, 'src/folded.ts'));
     assert.ok(loadsSource(measurement, 'entry.ts'));
     assert.ok(!loadsSource(measurement, 'src/lazy.ts'));
+    assert.ok(loadsSource(measurement, 'package:react'));
+    assert.ok(!loadsSource(measurement, 'package:ag-psd'));
   });
 });
 

@@ -79,7 +79,7 @@ if (updateBaseline) {
     developmentInvalidation: baselineInput.developmentInvalidation,
     schemaVersion: 2,
     structural: {
-      editorForbiddenInitialChunkNames: [...baselineInput.structural.editorForbiddenInitialChunkNames].sort(),
+      editorForbiddenInitialSources: [...baselineInput.structural.editorForbiddenInitialSources].sort(),
       launchpadForbiddenInitialSources: [...baselineInput.structural.launchpadForbiddenInitialSources].sort(),
     },
   };
@@ -184,8 +184,8 @@ for (const forbidden of baseline.structural.launchpadForbiddenInitialSources) {
     });
   }
 }
-for (const forbidden of baseline.structural.editorForbiddenInitialChunkNames) {
-  if (editor.chunkNames.includes(forbidden)) {
+for (const forbidden of baseline.structural.editorForbiddenInitialSources) {
+  if (loadsSource(editor, forbidden)) {
     failures.push({
       message: `editor eagerly includes ${forbidden}.`,
       owner: 'workbench',

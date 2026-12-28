@@ -73,7 +73,7 @@
   "schemaVersion": 2,
   "structural": {
     "launchpadForbiddenInitialSources": [
-      "_ag-psd",
+      "package:ag-psd",
       "src/app/WorkbenchApp.tsx",
       "src/features/gallery/ui/launchpad/RecentOutputs.tsx",
       "src/features/intermediates/ui/IntermediatesManager.tsx",
@@ -83,6 +83,6 @@
       "src/features/queue/ui/launchpad/QueueStatusBand.tsx",
       "src/workbench/launchpad/home/livePanels.ts"
     ],
-    "editorForbiddenInitialChunkNames": ["ag-psd"]
+    "editorForbiddenInitialSources": ["package:ag-psd"]
   }
 }
