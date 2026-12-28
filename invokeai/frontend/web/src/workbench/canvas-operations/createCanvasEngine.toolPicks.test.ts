@@ -1,6 +1,9 @@
+import type { CanvasLayerContract } from '@workbench/canvas-engine/contracts';
 import type { ToolId } from '@workbench/canvas-engine/types';
 
+import { layerContract, stacksFrom } from '@workbench/canvas-engine/document-model/documentFixtures.testStub';
 import { createTestStubRasterBackend } from '@workbench/canvas-engine/render/raster.testStub';
+import { createEmptyCanvasDocument } from '@workbench/canvasMigration';
 import { createCanvasProjectMutationPort } from '@workbench/canvasProjectMutationPort';
 import { createWorkbenchStore } from '@workbench/workbenchStore';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -10,9 +13,13 @@ import { getCanvasOperations } from './operationAccess';
 
 describe('canvas tool picks', () => {
   let engine: ReturnType<typeof createCanvasEngine>;
-  const setup = () => {
+  const setup = (layers: CanvasLayerContract[] = []) => {
     const store = createWorkbenchStore();
     const projectId = store.getState().activeProjectId;
+    store.commands.canvas.apply(projectId, {
+      document: { ...createEmptyCanvasDocument(), stacks: stacksFrom(layers) },
+      type: 'replaceCanvasDocument',
+    });
     engine = createCanvasEngine({
       backend: createTestStubRasterBackend(),
       ensureProjectOnServer: () => Promise.resolve(),
@@ -24,7 +31,34 @@ describe('canvas tool picks', () => {
     const operations = getCanvasOperations(engine);
     const picks: string[] = [];
     operations.subscribePickedTool(() => picks.push(operations.getPickedTool()));
-    return { operations, picks };
+    const select = (id: string) => store.commands.canvas.apply(projectId, { id, type: 'setCanvasSelectedLayer' });
+    return { operations, picks, select };
+  };
+
+  /** `setup` on an attached surface the pointer is over, driven by real key events. */
+  const setupWithKeys = () => {
+    vi.useFakeTimers();
+    const listeners: [string, (event: object) => void][] = [];
+    const listen = (type: string, listener: (event: object) => void) => listeners.push([type, listener]);
+    const fire = (type: string, event: object) =>
+      listeners.forEach(([name, listener]) => name === type && listener({ preventDefault: () => {}, type, ...event }));
+    const key = (type: string, pressed: string) => fire(type, { code: pressed, key: pressed, target: null });
+    vi.stubGlobal('addEventListener', listen);
+    vi.stubGlobal('removeEventListener', () => {});
+    const harness = setup();
+    const { ctx } = createTestStubRasterBackend().createSurface(100, 100);
+    const canvas = () =>
+      ({
+        addEventListener: listen,
+        getBoundingClientRect: () => ({ height: 100, left: 0, top: 0, width: 100 }),
+        getContext: () => ctx,
+        height: 100,
+        removeEventListener: () => {},
+        width: 100,
+      }) as unknown as HTMLCanvasElement;
+    engine.surface.attach(canvas(), canvas());
+    fire('pointerenter', {});
+    return { ...harness, key };
   };
 
   afterEach(() => {
@@ -47,6 +81,46 @@ describe('canvas tool picks', () => {
     engine.tools.setTool('colorPicker');
     engine.tools.setTool('eraser');
     expect(picks).toEqual(['brush', 'eraser', 'colorPicker', 'eraser']);
+  });
+
+  it('reports picking the picked tool again, but not a hold, a settled sample or a pick of a held tool', () => {
+    const { key, picks } = setupWithKeys();
+    engine.tools.setTool('shape');
+    void engine.tools.requestColorSample();
+    key('keydown', 'Escape');
+    key('keydown', 'Space');
+    engine.tools.setTool('view');
+    key('keyup', 'Space');
+    expect(engine.stores.activeTool.get()).toBe('shape');
+    expect(picks).toEqual(['shape']);
+
+    engine.tools.setTool('shape');
+    expect(picks).toEqual(['shape', 'shape']);
+  });
+
+  it('reports a C tap while the frame tool is picked, but not a C hold', () => {
+    const { key, picks } = setupWithKeys();
+    engine.tools.setTool('bbox');
+    key('keydown', 'KeyC');
+    vi.advanceTimersByTime(1000);
+    key('keyup', 'KeyC');
+    expect(picks).toEqual(['bbox']);
+
+    key('keydown', 'KeyC');
+    key('keyup', 'KeyC');
+    expect(picks).toEqual(['bbox', 'bbox']);
+  });
+
+  it('reports every Transform command, but not the session a new selection opens', () => {
+    const source = { fill: '#fff', height: 4, kind: 'rect', stroke: null, strokeWidth: 0, type: 'shape', width: 4 };
+    const { picks, select } = setup(['a', 'b'].map((id) => layerContract(id, 'raster', { source } as never)));
+    expect(engine.layers.beginTransform('a')).toBe('started');
+    select('b');
+    expect(engine.stores.transformSession.get()?.layerId).toBe('b');
+    expect(picks).toEqual(['transform']);
+
+    engine.layers.beginTransform('b');
+    expect(picks).toEqual(['transform', 'transform']);
   });
 
   it('keeps a sample armed through a temporary hold, so Escape still returns to the picked tool', async () => {
@@ -89,29 +163,7 @@ describe('canvas tool picks', () => {
   ])(
     'lands on $landsOn when $end ends a sample armed from $armedFrom during a $code hold',
     async ({ armedFrom, code, end, landsOn }) => {
-      vi.useFakeTimers();
-      const listeners: [string, (event: object) => void][] = [];
-      const listen = (type: string, listener: (event: object) => void) => listeners.push([type, listener]);
-      const fire = (type: string, event: object) =>
-        listeners.forEach(
-          ([name, listener]) => name === type && listener({ preventDefault: () => {}, type, ...event })
-        );
-      const key = (type: string, pressed: string) => fire(type, { code: pressed, key: pressed, target: null });
-      vi.stubGlobal('addEventListener', listen);
-      vi.stubGlobal('removeEventListener', () => {});
-      const { operations } = setup();
-      const { ctx } = createTestStubRasterBackend().createSurface(100, 100);
-      const canvas = () =>
-        ({
-          addEventListener: listen,
-          getBoundingClientRect: () => ({ height: 100, left: 0, top: 0, width: 100 }),
-          getContext: () => ctx,
-          height: 100,
-          removeEventListener: () => {},
-          width: 100,
-        }) as unknown as HTMLCanvasElement;
-      engine.surface.attach(canvas(), canvas());
-      fire('pointerenter', {});
+      const { key, operations } = setupWithKeys();
       engine.tools.setTool(armedFrom);
       const sampled = engine.tools.requestColorSample();
 

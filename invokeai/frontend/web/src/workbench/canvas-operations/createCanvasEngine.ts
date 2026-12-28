@@ -335,34 +335,16 @@ export const createCanvasEngine = (options: CanvasEngineOptions): CanvasEngine =
   const unsubscribeSamInteraction = stores.samSession.subscribe(syncSamInteraction);
   const pickedToolListeners = new Set<() => void>();
   let pickedTool: ToolId = core.stores.activeTool.get();
-  // An eyedropper sample arms the picker and restores the prior tool with real switches; neither is a pick.
-  let armingColorSample = false;
-  let colorSampleReturnTool: string | null = null;
-  const recordToolPick = (toolId: ToolId): void => {
-    colorSampleReturnTool = null;
-    if (toolId !== pickedTool) {
-      pickedTool = toolId;
+  const unsubscribeToolChanges = host.subscribeToolChanges(({ cause, from, to }) => {
+    if (from === 'sam' && to !== 'sam' && cause !== 'hold' && selectObjectCoordinator.isActive()) {
+      selectObjectCoordinator.cancel();
+    }
+    if (cause === 'pick' || (cause === 'operation' && to !== pickedTool)) {
+      pickedTool = to;
       for (const listener of pickedToolListeners) {
         listener();
       }
     }
-  };
-  const unsubscribeToolChanges = host.subscribeToolChanges(({ from, temporary, to }) => {
-    if (from === 'sam' && to !== 'sam' && !temporary && selectObjectCoordinator.isActive()) {
-      selectObjectCoordinator.cancel();
-    }
-    if (temporary) {
-      return;
-    }
-    if (armingColorSample && to === 'colorPicker') {
-      colorSampleReturnTool = from;
-      return;
-    }
-    if (from === 'colorPicker' && to === colorSampleReturnTool) {
-      colorSampleReturnTool = null;
-      return;
-    }
-    recordToolPick(to as ToolId);
   });
   host.setSamInputHandler((input) => selectObjectCoordinator.update({ input }));
   host.setEscapeHandler((gestureWasActive) => {
@@ -504,27 +486,7 @@ export const createCanvasEngine = (options: CanvasEngineOptions): CanvasEngine =
     },
   };
 
-  const tools: CanvasEngine['tools'] = {
-    ...core.tools,
-    requestColorSample: () => {
-      armingColorSample = true;
-      try {
-        return core.tools.requestColorSample();
-      } finally {
-        armingColorSample = false;
-      }
-    },
-    setTool: (toolId, options) => {
-      // The sample already made the picker active, so picking it is no switch to observe.
-      const picksArmedPicker = toolId === 'colorPicker' && !options?.temporary && colorSampleReturnTool !== null;
-      core.tools.setTool(toolId, options);
-      if (picksArmedPicker) {
-        recordToolPick(toolId);
-      }
-    },
-  };
-
-  const engine: CanvasEngine = { ...core, diagnostics, lifecycle, tools };
+  const engine: CanvasEngine = { ...core, diagnostics, lifecycle };
   attachCanvasOperations(engine, operations);
   return engine;
 };

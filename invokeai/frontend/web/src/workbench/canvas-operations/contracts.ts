@@ -71,6 +71,7 @@ export interface CanvasOperationCapability {
   subscribeOperation(listener: () => void): () => void;
   /** The tool last chosen for real; temporary holds and eyedropper samples leave it unchanged. */
   getPickedTool(): ToolId;
+  /** Notifies on every pick, including the picked tool again, and when an operation switches to another tool. */
   subscribePickedTool(listener: () => void): () => void;
   getFilterSessionState(): FilterOperationSessionState | null;
   subscribeFilterSession(listener: () => void): () => void;

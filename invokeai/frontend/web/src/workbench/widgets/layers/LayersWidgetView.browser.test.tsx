@@ -65,6 +65,7 @@ vi.mock('@workbench/canvas-operations/react', async (importOriginal) => ({
 }));
 
 const { LayersWidgetView } = await import('./LayersWidgetView');
+const { ToolStrip } = await import('@workbench/widgets/canvas/ToolStrip');
 const { requestLayerProperties } = await import('./layerPropertiesRequestStore');
 const { PanelBodySlot } = await import('@workbench/widget-frame/WidgetRenderer');
 const { layersWidgetManifest } = await import('./manifest');
@@ -238,6 +239,29 @@ describe('layer editor panes', () => {
     await act(() => requestLayerProperties('art'));
     await expect.poll(selectedTab).toBe('Layer');
     expect(page.getByRole('group', { exact: true, name: 'Layer' }).element().textContent).toContain('Art');
+  });
+
+  it('brings Tool forward when another shape kind is chosen while Shape is picked', async () => {
+    await mountPanel({
+      wrap: (view) => (
+        <>
+          <ToolStrip engine={harness.engine!} />
+          {view}
+        </>
+      ),
+    });
+    await userEvent.click(page.getByRole('treeitem', { name: /Art/ }));
+    await act(() => harness.engine!.tools.setTool('shape'));
+    await userEvent.click(page.getByRole('tab', { exact: true, name: 'Layer' }));
+    await expect
+      .element(page.getByRole('tab', { exact: true, name: 'Layer' }))
+      .toHaveAttribute('aria-selected', 'true');
+
+    await userEvent.click(page.getByRole('button', { exact: true, name: 'Shape' }), { button: 'right' });
+    await userEvent.click(page.getByRole('menuitemradio', { name: 'Ellipse' }));
+
+    expect(harness.engine!.interaction.get('shapeOptions').kind).toBe('ellipse');
+    await expect.element(page.getByRole('tab', { exact: true, name: 'Tool' })).toHaveAttribute('aria-selected', 'true');
   });
 
   it("keeps the picked eraser's options in the Tool pane while another tool is held", async () => {

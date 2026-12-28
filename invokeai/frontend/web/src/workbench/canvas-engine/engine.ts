@@ -82,7 +82,7 @@ export type {
   CommitRasterFilterOptions,
   CommitRasterFilterResult,
 } from '@workbench/canvas-engine/controllers/filterResultController';
-import type { CanvasApplicationHost } from '@workbench/canvas-engine/applicationHost';
+import type { CanvasApplicationHost, CanvasToolChange } from '@workbench/canvas-engine/applicationHost';
 import type {
   CanvasImageRef,
   CanvasDocumentContractV3,
@@ -113,7 +113,10 @@ import { EditingController } from '@workbench/canvas-engine/controllers/editingC
 import { FilterResultController } from '@workbench/canvas-engine/controllers/filterResultController';
 import { GeneratedResultController } from '@workbench/canvas-engine/controllers/generatedResultController';
 import { HistoryController } from '@workbench/canvas-engine/controllers/historyController';
-import { InteractionController } from '@workbench/canvas-engine/controllers/interactionController';
+import {
+  InteractionController,
+  type ToolSwitchOptions,
+} from '@workbench/canvas-engine/controllers/interactionController';
 import { LayerController } from '@workbench/canvas-engine/controllers/layerController';
 import {
   type CapturedLayerCache,
@@ -517,7 +520,7 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
   };
 
   const strokeListeners = new Set<(event: StrokeCommittedEvent) => void>();
-  const toolChangeListeners = new Set<(change: { from: string; to: string; temporary: boolean }) => void>();
+  const toolChangeListeners = new Set<(change: CanvasToolChange) => void>();
   let samInputHandler: ((input: SamVisualInput) => void) | null = null;
   let applicationEscapeHandler: ((gestureWasActive: boolean) => boolean) | null = null;
 
@@ -1004,7 +1007,7 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
       canEdit: () => canEditDocument(),
       commitStructural: (label, forward, inverse) => commitStructural(label, forward, inverse),
       ctx: mutationContext,
-      enterTool: () => setTool('transform'),
+      enterTool: () => pickTool('transform'),
       getCache: (layerId) => layerCache.get(layerId) ?? null,
       getDocument: () => mirror.getDocument(),
       getUserToolId: () => pipeline.heldRestoreToolId() ?? interactionController.getActiveToolId(),
@@ -1075,7 +1078,7 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
   const colorSamples = new ColorSampleController({
     endHeldTool: () => pipeline.endForToolSwitch(),
     getActiveToolId: () => interactionController.getActiveToolId(),
-    setTool: (toolId) => interactionController.setTool(toolId),
+    setTool: (toolId) => interactionController.setTool(toolId, { cause: 'sample' }),
   });
   const paintLineEnds = new PaintLineEndController({
     getLayer: (layerId) => getDocumentLayer(mirror.getDocument(), layerId),
@@ -1950,6 +1953,12 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
     }
   };
 
+  const notifyToolChange = (change: CanvasToolChange): void => {
+    for (const listener of toolChangeListeners) {
+      listener(change);
+    }
+  };
+
   const interactionController = new InteractionController({
     beforeSwitch: (from, to, switchOptions) => {
       // Real switches bank a float; a temporary modifier hold (space to pan) must not.
@@ -1957,9 +1966,7 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
         floatingSelection.commit();
         editingController.transform.onToolSwitch(to);
       }
-      for (const listener of toolChangeListeners) {
-        listener({ from, temporary: switchOptions?.temporary === true, to });
-      }
+      notifyToolChange({ cause: switchOptions?.temporary ? 'hold' : (switchOptions?.cause ?? 'operation'), from, to });
     },
     cancelGesture: () => pipeline.endForToolSwitch(),
     getTool: (toolId) => tools.get(toolId),
@@ -1975,9 +1982,22 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
       updateCursor();
     }
   });
-  const setTool = (toolId: ToolId, options?: { temporary?: boolean }): void => {
+  const setTool = (toolId: ToolId, options?: ToolSwitchOptions): boolean => {
     colorSamples.onToolChange(toolId, options);
-    interactionController.setTool(toolId, options);
+    return interactionController.setTool(toolId, options);
+  };
+  /** The user's own choice of a tool, reported even when they are already on it. */
+  const pickTool = (toolId: ToolId, options?: { temporary?: boolean }): void => {
+    if (options?.temporary) {
+      setTool(toolId, { temporary: true });
+      return;
+    }
+    const switched = setTool(toolId, { cause: 'pick' });
+    // Picking a tool that is only held does not land: its release returns to the tool under the hold.
+    const userToolId = pipeline.heldRestoreToolId() ?? interactionController.getActiveToolId();
+    if (!switched && userToolId === toolId) {
+      notifyToolChange({ cause: 'pick', from: toolId, to: toolId });
+    }
   };
 
   /** Escape order: text edit, transform, float, tool session, operation, then selection. */
@@ -2045,7 +2065,7 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
           ? containsPoint(shown, input.documentPoint)
           : !!write && intersect(shown, write) !== null;
       }),
-    setTool: (id, opts) => setTool(id, opts),
+    setTool: pickTool,
     updateCursor,
     viewport,
   });
@@ -3027,7 +3047,7 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
   };
   const toolsCapability: CanvasEngineToolCapability = {
     ...interactionController.tools,
-    setTool,
+    setTool: pickTool,
     canTargetLayerFromContextMenu,
     claimContextMenu: () => pipeline.claimContextMenu(),
     handleEscapePriority,

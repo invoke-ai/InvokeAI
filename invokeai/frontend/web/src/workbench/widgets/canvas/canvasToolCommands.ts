@@ -298,9 +298,8 @@ export const executeCanvasToolCommand = (commandId: CanvasToolCommandId, ctx: Ca
           ...lasso,
           shape: lasso.shape === 'freehand' ? 'polygon' : 'freehand',
         });
-      } else {
-        engine.tools.setTool('lasso');
       }
+      engine.tools.setTool('lasso');
       return;
     case 'canvas.tool.marquee':
       if (engine.interaction.get('activeTool') === 'marquee') {
@@ -309,9 +308,8 @@ export const executeCanvasToolCommand = (commandId: CanvasToolCommandId, ctx: Ca
           ...marquee,
           kind: marquee.kind === 'rect' ? 'ellipse' : 'rect',
         });
-      } else {
-        engine.tools.setTool('marquee');
       }
+      engine.tools.setTool('marquee');
       return;
     case 'canvas.tool.shape':
       if (engine.interaction.get('activeTool') === 'shape') {
@@ -319,9 +317,8 @@ export const executeCanvasToolCommand = (commandId: CanvasToolCommandId, ctx: Ca
         const shape = engine.interaction.get('shapeOptions');
         const next = SHAPE_KIND_ORDER[(SHAPE_KIND_ORDER.indexOf(shape.kind) + 1) % SHAPE_KIND_ORDER.length]!;
         engine.interaction.set('shapeOptions', { ...shape, kind: next });
-      } else {
-        engine.tools.setTool('shape');
       }
+      engine.tools.setTool('shape');
       return;
     case 'canvas.tool.text':
       engine.tools.setTool('text');
