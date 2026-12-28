@@ -1,3 +1,5 @@
+# Modified by InvokeAI: reduced to decoder inference. See LICENSE-PiD.txt.
+#
 # PixelDiT T2I — consolidated network architecture.
 # Copied from the original PixelDiT repo, merged into a single file.
 # Sources:

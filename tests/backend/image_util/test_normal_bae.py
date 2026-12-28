@@ -26,6 +26,7 @@ def test_the_encoder_is_tensorflow_efficientnet_b5(model: NNET) -> None:
     assert [len(stage) for stage in encoder.blocks] == [3, 5, 5, 7, 7, 9, 3]
     assert [stage[-1].bn3.num_features for stage in encoder.blocks[1:]] == [40, 64, 128, 176, 304, 512]
     assert [stage[0].conv_dw.kernel_size[0] for stage in encoder.blocks] == [3, 3, 5, 3, 5, 5, 3]
+    assert [stage[0].conv_dw.stride[0] for stage in encoder.blocks] == [1, 2, 2, 2, 1, 2, 1]
     assert encoder.conv_head.out_channels == 2048
     assert isinstance(encoder.act1, torch.nn.SiLU)
     assert {type(block.act1) for stage in encoder.blocks for block in stage} == {torch.nn.SiLU}
