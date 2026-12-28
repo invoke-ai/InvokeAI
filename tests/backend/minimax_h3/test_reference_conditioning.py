@@ -358,6 +358,8 @@ def tiny_vae() -> AutoencoderKLMiniMaxH3:
             decoder_num_layers=1,
             decoder_num_attention_heads=2,
             decoder_attention_head_dim=16,
+            latents_mean=tuple(0.05 * i for i in range(24)),
+            latents_std=tuple(0.5 + 0.05 * i for i in range(24)),
         ).eval()
 
 
