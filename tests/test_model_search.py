@@ -179,3 +179,79 @@ def test_model_search_stops_when_asked(tmp_path: Path):
         search.search(tmp_path)
 
     assert len(visited) == 1
+
+
+def _write_files(root: Path, *relative_paths: str) -> None:
+    for relative_path in relative_paths:
+        file = root / relative_path
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text("")
+
+
+@pytest.mark.parametrize("extra_files", [(), ("processor/preprocessor_config.json",)], ids=["pair", "processor"])
+@pytest.mark.parametrize("suffix", ["", "_2"])
+def test_model_search_offers_an_encoder_with_its_tokenizer_as_one_model(
+    tmp_path: Path, suffix: str, extra_files: tuple[str, ...]
+):
+    encoder_dir = tmp_path / "encoder"
+    _write_files(
+        encoder_dir,
+        f"text_encoder{suffix}/config.json",
+        f"text_encoder{suffix}/model.safetensors",
+        f"tokenizer{suffix}/tokenizer_config.json",
+        *extra_files,
+    )
+    if suffix == "_2":
+        (encoder_dir / "text_encoder_2" / "config.json").write_text('{"architectures": ["T5EncoderModel"]}')
+
+    # Scanning the folder itself and scanning the folder that contains it.
+    for scanned in (encoder_dir, tmp_path):
+        search = ModelSearch()
+        assert search.search(scanned) == {encoder_dir}
+        assert search.stats.models_found == 1
+
+
+@pytest.mark.parametrize(
+    ("files", "offered"),
+    [
+        (("text_encoder/config.json",), "text_encoder"),
+        (("text_encoder/config.json", "tokenizer/vocab.txt"), "text_encoder"),
+        (("text_encoder/model.safetensors", "tokenizer/tokenizer.json"), "text_encoder/model.safetensors"),
+    ],
+    ids=["no_tokenizer_folder", "no_tokenizer_file", "no_encoder_config"],
+)
+def test_model_search_keeps_descending_into_an_incomplete_encoder_pair(
+    tmp_path: Path, files: tuple[str, ...], offered: str
+):
+    _write_files(tmp_path / "model", *files)
+
+    assert ModelSearch().search(tmp_path) == {tmp_path / "model" / offered}
+
+
+@pytest.mark.parametrize(
+    "config", ['{"architectures": ["CLIPTextModelWithProjection"]}', "{not json"], ids=["clip_g", "malformed"]
+)
+def test_model_search_offers_text_encoder_2_alone_unless_it_is_t5(tmp_path: Path, config: str):
+    _write_files(tmp_path, "model/text_encoder_2/config.json", "model/tokenizer_2/tokenizer_config.json")
+    (tmp_path / "model" / "text_encoder_2" / "config.json").write_text(config)
+
+    assert ModelSearch().search(tmp_path) == {tmp_path / "model" / "text_encoder_2"}
+
+
+@pytest.mark.parametrize(
+    ("neighbour_files", "neighbours"),
+    [
+        (("other/config.json",), ("other",)),
+        (("loose.safetensors",), ("loose.safetensors",)),
+        (("transformer/config.json", "vae/config.json"), ("transformer", "vae")),
+    ],
+    ids=["model_folder", "weight_file", "pipeline_without_index"],
+)
+def test_model_search_keeps_offering_the_neighbours_of_an_encoder_pair(
+    tmp_path: Path, neighbour_files: tuple[str, ...], neighbours: tuple[str, ...]
+):
+    _write_files(tmp_path, "text_encoder/config.json", "tokenizer/tokenizer.json", *neighbour_files)
+
+    found = ModelSearch().search(tmp_path)
+
+    assert found == {tmp_path / name for name in ("text_encoder", *neighbours)}
