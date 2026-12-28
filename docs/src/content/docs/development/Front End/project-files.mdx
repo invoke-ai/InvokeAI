@@ -2,11 +2,11 @@
 title: Project Files (.invk)
 ---
 
-Workbench projects export to a portable `.invk` archive. The feature lives in `invokeai/frontend/webv2/src/workbench/projects/` and is exposed as **Import…** on the Launchpad's Home and Projects pages, **Open project…** in the editor's tab bar, and **Export** in the project switcher and each project card's action menu.
+Workbench projects export to a portable `.invk` archive. The feature lives in `invokeai/frontend/web/src/workbench/projects/` and is exposed as **Import…** on the Launchpad's Home and Projects pages, **Open project…** in the editor's tab bar, and **Export** in the project switcher and each project card's action menu.
 
-Import also accepts the `.invokeproject.json` envelope shipped by earlier webv2 builds. New exports use `.invk`; the JSON path remains read-only compatibility.
+Import also accepts the `.invokeproject.json` envelope shipped by earlier Workbench builds. New exports use `.invk`; the JSON path remains read-only compatibility.
 
-`.invk` is shared with the previous frontend's [canvas projects](/development/front-end/canvas-projects/), which write version 1 of the same container. Workbench projects write version 3, and still read version 2. The two are deliberately not interchangeable — see [Versions](#versions).
+Workbench exports version 3 of the `.invk` format and reads versions 2 and 3. Older canvas-only archives use version 1 and cannot be imported. See [Versions](#versions).
 
 ## Project ids
 
@@ -98,7 +98,7 @@ Each half indexes the media it names separately (`project` and `project_workspac
 
 ## Custom fonts
 
-Webv2 exports font dependencies in the manifest's optional `fonts` array. Each dependency records a SHA-256 content hash, readable family and face labels, source reference IDs, and an optional `fonts/<hash>.<extension>` entry. The Canvas schema compatibility floor protects the newer editable text fields. Fonts are matched against the canvas of each half the archive carries, the workspace's staging area included.
+Workbench exports font dependencies in the manifest's optional `fonts` array. Each dependency records a SHA-256 content hash, readable family and face labels, source reference IDs, and an optional `fonts/<hash>.<extension>` entry. The Canvas schema compatibility floor protects the newer editable text fields. Fonts are matched against the canvas of each half the archive carries, the workspace's staging area included.
 
 **Include font files** is unchecked by default. When selected, export authenticates and verifies every required font download, bundles each original file once, and fails if a requested font is missing or changed. Variable fonts travel as their original files, preserving editable axes. Export does not infer redistribution rights from metadata.
 
@@ -142,7 +142,7 @@ An item can be either or both, and the union is fetched once. What travels in `b
 
 Which document references is decided by `collectLiveAssetRefs()` in `projects/projectAssets.ts`. It walks the document collecting every string found under `imageName` and `image_name` as an image, and under `video_name` as a video — the only keys in the document that hold an asset name. Collecting by key rather than by path is what makes it complete: a new control-adapter kind or node field is picked up without touching the collector.
 
-`video_name` reaches a document through an imported workflow whose node value was authored elsewhere (`VideoField` in the backend's `fields.py`, consumed by `video_frame_extract` and friends). webv2 cannot author one yet — `VideoField` is absent from `STATEFUL_FIELD_TYPE_NAMES` — but it round-trips one verbatim, so a project file has to carry it.
+`video_name` reaches a document through an imported workflow whose node value was authored elsewhere (`VideoField` in the backend's `fields.py`, consumed by `video_frame_extract` and friends). The editor cannot author one yet — `VideoField` is absent from `STATEFUL_FIELD_TYPE_NAMES` — but it round-trips one verbatim, so a project file has to carry it.
 
 **Installation state is excluded.** `stripInstallationState()` removes the gallery's `projectBoardId` and `selectedBoardId` along with its selection, at any depth, before the document is serialized. Both describe *this install*: the board ids mean nothing elsewhere, and the receiving server assigns its own.
 
@@ -176,7 +176,7 @@ Restoration checks which referenced assets the server already has, uploads only 
 
 The existence check is the one place the two kinds are not symmetric. Images have a bulk `POST /images/images_by_names`; videos have no equivalent, so that check fans out one `GET /videos/i/{name}` per name behind the same concurrency limit of 5. For video lookup, only `403` and `404` mean the asset is absent; every other non-success status aborts the import rather than being mistaken for a missing video. This is what `hydrateVideoRefs` in the gallery's data layer already does for the same reason. A project with no video references never issues the video check at all.
 
-Restored assets upload with the category `'other'`, the canvas's private category: they appear in no gallery view and no board count. The previous frontend used `general`, which empties a stranger's project into your gallery.
+Restored assets upload with the category `'other'`, the canvas's private category: they appear in no gallery view and no board count.
 
 ### Duplication
 
@@ -226,7 +226,7 @@ On import the cover prefers an image the restore already put on this server — 
 
 ## Versions
 
-Adding `board.json` did **not** bump the manifest version. A version tells a reader what it may assume about a file *somebody else wrote*, and webv2 has not shipped — no archive exists anywhere that predates the entry except the ones dev builds produced, and those are read exactly as what they are: an archive that names no board, whose import restores document references and lets the server create the new project an empty board. Inventing an empty board for such a file would claim knowledge it does not contain, which is why "absent" and "empty" stay distinguishable in the reader.
+The manifest version does not require `board.json`. When the entry is absent, import restores document references and lets the server create an empty board for the project. An explicitly empty board and an absent entry remain distinguishable.
 
 The v2 and v3 manifests may carry `minimumCanvasSchemaVersion`. This is the source project's monotonic compatibility floor, not merely the version of its live canvas. It may conservatively retain a higher requirement inherited from a legacy server record whose queue history is removed during canonical export. Export copies the acknowledged server floor, and import creates the new project with the greater of that floor and the requirement derived from the canonical imported document. An archive above this client's maximum is refused as soon as its manifest is read, before any other entry is parsed and before a staging board or any media upload exists. Older v2 archives omit the field and continue to derive their requirement from their document.
 
@@ -234,9 +234,7 @@ A malformed `board.json` is a different matter and is refused as `damaged`: half
 
 Manifests parse through a zod discriminated union on `version`, so a version 1 archive is recognized and refused _as what it is_ — `InvkFormatError` carries a `reason` (`legacy-canvas-project`, `unsupported-version`, `not-a-project`, `damaged`, `too-large`) that `describeProjectFileError()` maps to a translated string. There is no translation layer from legacy canvas state to `CanvasStateContractV3`.
 
-The legacy reader is the mirror image: it pins `version: 1` and refuses everything this app writes.
-
-Version 3 is such a member: it carries `documentSchemaVersion` and the optional `workspace.json`, and version 2 stays readable as it was. Future format changes should add another member rather than widen an existing one, so that every version this app has ever written can be named precisely when refused.
+Version 3 carries `documentSchemaVersion` and the optional `workspace.json`, and version 2 stays readable as it was. Future format changes should add another member rather than widen an existing one, so that every version this app has ever written can be named precisely when refused.
 
 ## Guards
 
@@ -258,7 +256,7 @@ This verifies the request and persistence contracts, including server-assigned a
 
 ## Compatibility notes
 
-Earlier webv2 builds exported `*.invokeproject.json` files containing a version 1 `invokeai-project` envelope. Import detects that exact extension, validates the envelope, mints a fresh identity, canonicalizes the embedded document and creates it without attempting media restoration. The picker offers both `.invk` and `.invokeproject.json`.
+Earlier Workbench builds exported `*.invokeproject.json` files containing a version 1 `invokeai-project` envelope. Import detects that exact extension, validates the envelope, mints a fresh identity, canonicalizes the embedded document and creates it without attempting media restoration. The picker offers both `.invk` and `.invokeproject.json`.
 
 The archive stores references to models, LoRAs and other generation resources, not the model files themselves. Loading a project on another install restores its canvas and images, but missing models still need to be installed or replaced.
 

@@ -65,6 +65,9 @@ class ModelPatcher:
         # For references to the current discussion please see https://github.com/invoke-ai/InvokeAI/pull/4817
         pad_to_multiple_of = 8
 
+        def _skip_init_weights(module: torch.nn.Module) -> None:
+            pass
+
         def _resize_embeddings(
             new_num_tokens: int | None, *, restore: torch.Tensor | None = None
         ) -> torch.nn.Embedding:
@@ -78,7 +81,14 @@ class ModelPatcher:
                 if restore is not None:
                     # Rebind before the same-size resize refreshes metadata. Cleanup cannot assume room for a new table.
                     text_encoder.get_input_embeddings().weight.data = restore
-                return text_encoder.resize_token_embeddings(new_num_tokens, pad_to_multiple_of, mean_resizing=False)
+                # mean_resizing=False still calls the model's _init_weights on the new table. Whether that reaches a
+                # random init depends on the transformers version (CLIP's override ignores a bare embedding in 5.10
+                # but chains to the base class's normal init in 5.24), so skip it explicitly.
+                text_encoder._init_weights = _skip_init_weights
+                try:
+                    return text_encoder.resize_token_embeddings(new_num_tokens, pad_to_multiple_of, mean_resizing=False)
+                finally:
+                    del text_encoder._init_weights
 
         embedding_dim = text_encoder.get_input_embeddings().weight.shape[1]
 

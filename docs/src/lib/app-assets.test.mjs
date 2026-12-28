@@ -7,7 +7,7 @@ import { it } from 'node:test';
 it('keeps the V7 logo identical to the app', () => {
   const docsCopy = readFileSync(new URL('../assets/v7-logo.webp', import.meta.url));
   const appOriginal = readFileSync(
-    new URL('../../../invokeai/frontend/webv2/src/assets/V7Logo.webp', import.meta.url),
+    new URL('../../../invokeai/frontend/web/src/assets/V7Logo.webp', import.meta.url),
   );
-  assert.ok(docsCopy.equals(appOriginal), 'Copy invokeai/frontend/webv2/src/assets/V7Logo.webp to docs/src/assets/v7-logo.webp.');
+  assert.ok(docsCopy.equals(appOriginal), 'Copy invokeai/frontend/web/src/assets/V7Logo.webp to docs/src/assets/v7-logo.webp.');
 });
