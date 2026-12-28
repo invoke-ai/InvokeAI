@@ -121,6 +121,28 @@ class InvocationContextInterface:
             raise PermissionError(refusal)
         return viewer
 
+    def _resolve_save_board(self, board_id: str | None, media: str) -> str | None:
+        if not board_id:
+            if isinstance(self._data.invocation, WithBoard) and self._data.invocation.board:
+                board_id = self._data.invocation.board.board_id
+            else:
+                board_id = None
+
+        # Single-user mode saves to any board: the queue runs as the one account.
+        if self._services.configuration.multiuser:
+            refusal = f"Queue user is not authorized to save {media}"
+            viewer = self._viewer(refusal)
+            if board_id is not None:
+                try:
+                    self._services.board_access.require(board_id, viewer.user_id, viewer.is_admin, BoardAction.AddMedia)
+                except BoardRecordNotFoundException:
+                    # A board may have been deleted since the job was queued.
+                    return None
+                except BoardAccessDeniedError:
+                    raise PermissionError(f"{refusal} to this board")
+
+        return board_id
+
     def _get_workflow_json(self) -> str | None:
         queue_item = self._data.queue_item
         if not queue_item._workflow_json_loaded:
@@ -352,25 +374,7 @@ class ImagesInterface(InvocationContextInterface):
         elif isinstance(self._data.invocation, WithMetadata) and self._data.invocation.metadata:
             metadata_ = self._data.invocation.metadata.model_dump_json()
 
-        # If `board_id` is provided directly, use that. Else, use the board provided by `WithBoard`, falling back to None.
-        board_id_ = None
-        if board_id:
-            board_id_ = board_id
-        elif isinstance(self._data.invocation, WithBoard) and self._data.invocation.board:
-            board_id_ = self._data.invocation.board.board_id
-
-        # Single-user mode saves to any board: the queue runs as the one account.
-        if self._services.configuration.multiuser:
-            # A deactivated or deleted account must not save outputs, even uncategorized ones.
-            viewer = self._viewer("Queue user is not authorized to save images")
-            if board_id_ is not None:
-                # Checked when the output is saved, against the role the user has now.
-                try:
-                    self._services.board_access.require(
-                        board_id_, viewer.user_id, viewer.is_admin, BoardAction.AddMedia
-                    )
-                except (BoardAccessDeniedError, BoardRecordNotFoundException):
-                    raise PermissionError("Queue user is not authorized to save images to this board")
+        board_id_ = self._resolve_save_board(board_id, "images")
 
         workflow_ = self._get_workflow_json()
 
@@ -518,23 +522,7 @@ class VideosInterface(InvocationContextInterface):
         elif isinstance(self._data.invocation, WithMetadata) and self._data.invocation.metadata:
             metadata_ = self._data.invocation.metadata.model_dump_json()
 
-        board_id_ = None
-        if board_id:
-            board_id_ = board_id
-        elif isinstance(self._data.invocation, WithBoard) and self._data.invocation.board:
-            board_id_ = self._data.invocation.board.board_id
-
-        # See ImagesInterface.save.
-        if self._services.configuration.multiuser:
-            viewer = self._viewer("Queue user is not authorized to save videos")
-            if board_id_ is not None:
-                # Checked when the output is saved, against the role the user has now.
-                try:
-                    self._services.board_access.require(
-                        board_id_, viewer.user_id, viewer.is_admin, BoardAction.AddMedia
-                    )
-                except (BoardAccessDeniedError, BoardRecordNotFoundException):
-                    raise PermissionError("Queue user is not authorized to save videos to this board")
+        board_id_ = self._resolve_save_board(board_id, "videos")
 
         workflow_ = self._get_workflow_json()
 
