@@ -103,7 +103,7 @@ none of them.
 | `pytorch_cuda_alloc_conf` | unset | You want to tune peak reserved VRAM, for example with `backend:cudaMallocAsync`. | The best value depends on the GPU, driver and CUDA version: test it. |
 | `auto_tiled_decode` | `true` | You never want a decode tiled unless you ask for it. | Decodes too large for the card run out of memory. |
 | `force_tiled_decode` | `false` | You want every supported decode and encode tiled. | Slower, and not pixel-identical to an untiled decode. |
-| `vae_strips` | `true` | Your AMD GPU's memory fits the whole FLUX.2 VAE pass and you want it faster. | Off, the VAE needs several times the memory, so large FLUX.2 decodes are tiled much sooner. Takes a restart. |
+| `vae_strips` | `true` | Strips cause a problem. | Off, the VAE needs several times the memory. That can push the model out of VRAM and slow generations down, and large FLUX.2 decodes are tiled much sooner. Takes a restart. |
 | `wan_memory_optimization` | `false` | Wan videos run out of memory. | Much slower, and not bit-identical at the same seed. |
 | `pid_memory_optimization` | `false` | PiD decodes run out of memory. | Not bit-identical at the same seed. |
 
@@ -421,12 +421,15 @@ then only starts at very large images. On the CPU, Apple GPUs and Intel GPUs the
 than the stock FLUX.2 VAE has (another activation, or attention blocks in its up or down blocks) or wider blocks than its
 (128, 256, 512, 512) channels.
 
-`vae_strips: false` runs the whole image in one pass instead, after a restart. It is worth it on an AMD GPU whose memory
-fits the whole pass: on an RX 9060 XT, strips take about 10 to 20% longer than a whole pass that fits in VRAM. On an RTX
-4090, strips are faster. A whole pass needs several times the memory, so large FLUX.2 decodes are tiled much sooner, and
-on NVIDIA GPUs large FLUX.3 reference images too, which changes the edit slightly. FLUX.2 encodes and the decodes of
-ERNIE-Image and Ideogram 4 are not tiled automatically, so a large one can run out of memory, or be paged into system
-memory on Windows. A FLUX.2 encode that runs out of memory is retried in tiles. Working-memory calibration then uses the
+`vae_strips: false` runs the whole image in one pass instead, after a restart. Turn strips off only
+if they cause a problem. A whole pass needs several times the memory, which can push the model out of VRAM, so that it is
+loaded again for every image. On a 16 GB RX 9060 XT, strips make the VAE pass itself about 10 to 20% slower, but whole
+FLUX.2 Klein 4B image-to-image generations at 1024x1024 are faster with them: 7.3 instead of 8.5 seconds. On an RTX 4090,
+strips are faster, and generations at that size take about as long either way. On Windows, a whole pass that fills the
+GPU's memory can also stall a generation for minutes. Large FLUX.2 decodes are tiled much sooner, and on NVIDIA GPUs
+large FLUX.3 reference images too, which changes the edit slightly. FLUX.2 encodes and the decodes of ERNIE-Image and
+Ideogram 4 are not tiled automatically, so a large one can run out of memory, or be paged into system memory on Windows.
+A FLUX.2 encode that runs out of memory is retried in tiles. Working-memory calibration then uses the
 whole-pass measurements for FLUX.2 and Ideogram 4 models, so a calibration made in strips is not used until strips are
 on again.
 

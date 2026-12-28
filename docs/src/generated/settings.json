@@ -907,7 +907,7 @@
     {
       "category": "GENERATION",
       "default": true,
-      "description": "Run untiled FLUX.2 VAE decodes and encodes in row strips on NVIDIA and AMD GPUs (FLUX.2, FLUX.3, ERNIE-Image, MOSS-Image and Ideogram 4 with a standalone VAE): the same image up to rounding, at about a quarter of the memory. Turn off to run the whole image in one pass. Measured on an RX 9060 XT, strips take about 10 to 20% longer than a whole pass that fits in VRAM; on an RTX 4090 they are faster. A whole pass needs several times the memory, so with this off large FLUX.2 decodes are tiled much sooner, and on NVIDIA GPUs large FLUX.3 reference images too. Tiling changes the result slightly.",
+      "description": "Run untiled FLUX.2 VAE decodes and encodes in row strips on NVIDIA and AMD GPUs (FLUX.2, FLUX.3, ERNIE-Image, MOSS-Image and Ideogram 4 with a standalone VAE): the same image up to rounding, at about a quarter of the memory. Turn off only if strips cause a problem: the whole image then runs in one pass, which needs several times the memory. That can push the model out of VRAM and slow generations down, and large FLUX.2 decodes are tiled much sooner, on NVIDIA GPUs large FLUX.3 reference images too. Tiling changes the result slightly.",
       "env_var": "INVOKEAI_VAE_STRIPS",
       "literal_values": [],
       "name": "vae_strips",
