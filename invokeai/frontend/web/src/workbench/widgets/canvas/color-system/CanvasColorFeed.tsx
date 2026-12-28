@@ -180,15 +180,13 @@ const ColorSampleRouting = ({ engine }: { engine: CanvasEngineHandle }) => {
   });
 
   // The linter cannot see useMountEffect as an effect, so it rejects calling the effect events from it.
-  /* eslint-disable react-hooks/rules-of-hooks -- useMountEffect is the repository's explicit useEffect wrapper */
   useMountEffect(() => {
-    const dispose = engine.tools.setColorSampleRouter((hex, phase) => routeSample(hex, phase));
+    const dispose = engine.tools.setColorSampleRouter((hex, phase) => routeSample(hex, phase)); // oxlint-disable-line react-hooks/rules-of-hooks
     return () => {
       dispose();
-      abandonPick();
+      abandonPick(); // oxlint-disable-line react-hooks/rules-of-hooks
     };
   });
-  /* eslint-enable react-hooks/rules-of-hooks */
 
   return null;
 };

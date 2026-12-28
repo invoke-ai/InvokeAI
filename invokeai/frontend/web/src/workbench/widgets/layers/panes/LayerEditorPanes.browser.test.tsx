@@ -1,4 +1,3 @@
-/* oxlint-disable react-perf/jsx-no-new-function-as-prop */
 import type * as fonts from '@features/fonts';
 import type {
   CanvasDocumentContractV3,

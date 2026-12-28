@@ -245,6 +245,7 @@ export const GraphPreviewMoreMenu = ({
 
       activePublicationRef.current = activePublication;
       setIsSavePending(true);
+      // oxlint-disable-next-line react/todo
       try {
         const result = await saveDocumentAsNew(saveRequest.document, name, isPublic);
 
@@ -275,6 +276,7 @@ export const GraphPreviewMoreMenu = ({
 
     const activePublication = activePublicationRef.current;
     setIsSavePending(true);
+    // oxlint-disable-next-line react/todo
     try {
       const result = await retryPublication(saveRequest.failure);
 

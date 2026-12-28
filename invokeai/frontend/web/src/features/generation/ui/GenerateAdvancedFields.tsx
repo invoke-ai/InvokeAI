@@ -1,4 +1,4 @@
-/* oxlint-disable react-perf/jsx-no-new-object-as-prop, react-perf/jsx-no-new-function-as-prop, react-perf/jsx-no-new-array-as-prop, react-perf/jsx-no-jsx-as-prop */
+/* oxlint-disable react-perf/jsx-no-new-object-as-prop, react-perf/jsx-no-new-function-as-prop, react-perf/jsx-no-new-array-as-prop */
 import type {
   GenerateModelConfig,
   GenerateSettings,
@@ -182,6 +182,7 @@ export const GenerateAdvancedFields = ({
   /** An on/off setting with the model's default value: a changed one shows the dot that puts it back. */
   const defaultedSwitch = ({
     key,
+    // oxlint-disable-next-line react/todo
     checked = settings[key],
     disabled = false,
     helpText,

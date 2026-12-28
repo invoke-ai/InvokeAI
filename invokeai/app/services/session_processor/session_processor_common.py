@@ -12,8 +12,6 @@ class SessionProcessorStatus(BaseModel):
 class CanceledException(Exception):
     """Execution canceled by user."""
 
-    pass
-
 
 class ProgressImage(BaseModel):
     """The progress image sent intermittently during processing"""

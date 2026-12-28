@@ -1,4 +1,4 @@
-/* eslint-disable react/refs, react/immutability */
+/* eslint-disable react/refs */
 import type { GalleryItemKey, GalleryItemRef } from '@features/gallery';
 import type { StreamingImageSource } from '@platform/ui/streaming-image/streamingImageSource';
 import type * as VideoPlayerModule from '@platform/ui/video-player/VideoPlayer';

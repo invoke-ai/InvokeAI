@@ -70,6 +70,7 @@ export const useFindGalleryItem = (): ((ref: GalleryItemRef, options?: FindGalle
         openWorkbenchWidget('gallery', { preferredRegions: panelRegions.length > 0 ? panelRegions : PANEL_REGIONS });
       }
 
+      // oxlint-disable-next-line react/todo
       void import('@workbench/image-actions/revealGalleryItem')
         .then(({ revealGalleryItem }) => revealGalleryItem({ commands, queries, queryClient }, ref, ticket))
         .catch((error: unknown) => {

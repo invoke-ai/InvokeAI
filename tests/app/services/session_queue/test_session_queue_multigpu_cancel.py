@@ -259,7 +259,7 @@ def test_concurrent_bulk_cancels_count_each_item_once(
     def run() -> None:
         try:
             results.append(session_queue.cancel_by_batch_ids("default", [batch_id]))
-        except Exception as e:  # noqa: BLE001 - surface any thread failure in the assertion below
+        except Exception as e:
             errors.append(e)
 
     threads = [threading.Thread(target=run) for _ in range(2)]

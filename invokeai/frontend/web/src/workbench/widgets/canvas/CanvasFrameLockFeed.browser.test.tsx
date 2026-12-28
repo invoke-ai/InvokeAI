@@ -1,4 +1,3 @@
-/* oxlint-disable react-perf/jsx-no-new-object-as-prop */
 import type * as WorkbenchContextModule from '@workbench/WorkbenchContext';
 
 import { createEngineStores } from '@workbench/canvas-engine/engineStores';

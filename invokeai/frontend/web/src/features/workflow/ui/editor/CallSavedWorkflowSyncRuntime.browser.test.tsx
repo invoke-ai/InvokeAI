@@ -286,7 +286,6 @@ describe('CallSavedWorkflowSyncRuntime', () => {
       workflows: [{ document: graph }],
     });
     let current = snapshot();
-    // eslint-disable-next-line react-perf/jsx-no-new-object-as-prop -- intentionally stable for this render lifetime
     const adapter = {
       commands: {
         editGraph: (action: ProjectGraphAction) => {

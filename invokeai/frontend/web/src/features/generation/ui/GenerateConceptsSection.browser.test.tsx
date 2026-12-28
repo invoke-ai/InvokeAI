@@ -1,4 +1,3 @@
-/* oxlint-disable react-perf/jsx-no-new-object-as-prop, react-perf/jsx-no-new-array-as-prop */
 import type {
   GenerateLora,
   GenerateModelConfig,

@@ -127,6 +127,7 @@ export const PromptTemplateEditor = ({
     } catch (caught) {
       setError(getApiErrorMessage(caught, t('widgets.generate.promptTemplates.couldNotSave')));
       return;
+      // oxlint-disable-next-line react/todo
     } finally {
       setIsSaving(false);
     }

@@ -67,6 +67,7 @@ export const QueueRuntimeAdapter = () => {
         destinations: {
           addImagesToGalleryBoard: async (boardId, imageNames) => {
             assertAccountScopeCurrent(owner);
+            // oxlint-disable-next-line react/todo
             const { galleryOrganization } = await import('@features/gallery');
 
             assertAccountScopeCurrent(owner);
@@ -75,6 +76,7 @@ export const QueueRuntimeAdapter = () => {
           },
           addVideosToGalleryBoard: async (boardId, videoNames) => {
             assertAccountScopeCurrent(owner);
+            // oxlint-disable-next-line react/todo
             const { galleryItemOrganization, isGalleryBoardAttachable } = await import('@features/gallery');
 
             // Skip virtual destinations: attachment transport no-ops would otherwise be reported as video failures.

@@ -29,6 +29,7 @@ const selectControlModelMemory = (preferences: WorkbenchPreferences) => preferen
 /** Spinner while detecting, else a warning judged as Properties does; group-gated layers are not validated. */
 export const ControlLayerStatusIcon = ({
   layer,
+  // oxlint-disable-next-line react/todo
   contributing = layer.isEnabled,
   engine,
 }: {

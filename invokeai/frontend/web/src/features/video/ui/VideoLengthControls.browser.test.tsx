@@ -1,4 +1,3 @@
-/* oxlint-disable react-perf/jsx-no-new-object-as-prop */
 import { ChakraProvider } from '@chakra-ui/react';
 import { system } from '@theme/system';
 import { createInstance } from 'i18next';

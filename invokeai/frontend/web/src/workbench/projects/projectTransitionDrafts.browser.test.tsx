@@ -18,7 +18,6 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-/* oxlint-disable react-perf/jsx-no-new-object-as-prop */
 import type * as libraryModule from './library';
 import type { ProjectPushOutcome } from './projectFlush';
 

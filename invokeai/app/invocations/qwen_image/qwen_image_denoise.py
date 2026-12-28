@@ -169,10 +169,10 @@ class QwenImageDenoiseInvocation(BaseInvocation, WithMetadata):
             updates["vae"] = self.vae.vae
             updates["qwen_image_vae"] = self.vae.vae
 
-        updates["loras"] = serialize_lora_metadata(getattr(self.transformer, "loras", None))
+        updates["loras"] = serialize_lora_metadata(self.transformer.loras)
         updates["controlnets"] = serialize_adapter_metadata(self.control)
 
-        return build_denoise_metadata(getattr(self, "metadata", None), updates)
+        return build_denoise_metadata(self.metadata, updates)
 
     @torch.no_grad()
     def invoke(self, context: InvocationContext) -> LatentsMetaOutput:

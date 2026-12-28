@@ -155,7 +155,7 @@ def _pause_after(monkeypatch: pytest.MonkeyPatch, method: str, while_paused: Cal
     def run() -> None:
         try:
             while_paused()
-        except BaseException as e:  # noqa: BLE001 - raised again by the returned function
+        except BaseException as e:
             errors.append(e)
         finally:
             finished.set()

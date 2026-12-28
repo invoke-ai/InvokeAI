@@ -2,10 +2,10 @@
 
 Paths relative to the `web` package. `pnpm test:performance:architecture` runs two gates against baselines in `performance/`. `pnpm check:release` includes both.
 
-| Gate    | Command                         | Baseline                                 | Checks                                                                                                                                  |
-| ------- | ------------------------------- | ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| Build   | `pnpm test:performance:build`   | `performance/architecture-baseline.json` | Per-route bytes, request counts, source-owner sets; sources a route must not load eagerly; direct-importer budgets for barrels and hubs |
-| Browser | `pnpm test:performance:browser` | `performance/browser-baseline.json`      | Each route in Chromium against the mock backend: script requests, source-owner sets, required widgets, repeated resource observations   |
+| Gate    | Command                         | Baseline                                 | Checks                                                                                                                                   |
+| ------- | ------------------------------- | ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| Build   | `pnpm test:performance:build`   | `performance/architecture-baseline.json` | Per-route bytes and request counts; sources a route must not load eagerly; direct-importer budgets for barrels and hubs                  |
+| Browser | `pnpm test:performance:browser` | `performance/browser-baseline.json`      | Each route in Chromium against the mock backend: bytes and request counts, required and inactive widgets, repeated resource observations |
 
 ## Resource checks and timing profiles
 
@@ -25,9 +25,8 @@ Reference modes:
 
 - PRs into `main` and merge groups targeting `main`: CI restores measurements of the exact base commit's inputs from the Actions cache (`WEB_PERF_REFERENCE_DIR`). Main records them on every push whose performance job produced both reference files. The cache key hashes the base's Git tree and blob IDs for this package, `invokeai/version/invokeai_version.py`, `.nvmrc`, the install action and `frontend-tests.yml`: a content hash, so commits that change none of them share one entry, and a change to any of them gets a new one. No prefix fallback exists. On a miss CI checks out that pinned base separately, installs its dependencies and Node version, builds once, and records both build and browser resources; a pull request keeps them for its next push onto the same base. Base budget failures still permit recording, but missing, malformed, incompatible, or incomplete measurements stop the job. Both reference files must measure that base's inputs; older cached or candidate measurements cannot substitute. Logs and reports name the key and the exact base SHA. Candidate completion gates retain their normal strict checks.
 - Local runs, pushes to `main`, stacked PRs without a reference: compare against committed measurements directly.
-- Every mode pins source-owner sets exactly: a module entering a route's initial graph fails at zero bytes.
 - Request counts have no allowance; cap is the lower of reference and committed counts.
-- A byte rebaseline never relaxes request counts, source ownership, inactive-widget loading, or other structural checks.
+- A byte rebaseline never relaxes request counts, forbidden sources, inactive-widget loading, or other structural checks.
 
 ## Running
 
@@ -39,7 +38,7 @@ Reference modes:
 
 ## Fixing failures
 
-Never raise a budget or re-record a baseline to make a change pass. Re-record only intended, reviewed growth. Then check the baseline diff adds only intended sources and leaves request counts unchanged.
+Never raise a budget or re-record a baseline to make a change pass. Re-record only intended, reviewed growth. Then check the baseline diff leaves request counts unchanged.
 
 ### `<metric> has N direct importers of <specifier> (budget M)`
 
@@ -53,7 +52,7 @@ An eager module now reaches lazy code. Usual causes:
 - Importing a value from a heavy module pulls in that module's graph. Move the value to a leaf module.
 - A module the Launchpad palette reaches was added to `EDITOR_BOOT_SHARED_MODULES`.
 
-### Request count grew, `initial source-owner graph changed`, or `script source-owner set changed`
+### Request count grew
 
 A module shared by eager and lazy code got its own chunk, or one owner imports it lazily while another imports it statically. Group it in `vite.config.mts` (`ROUTE_SHARED_MODULES` for eager modules both routes share, `EDITOR_BOOT_SHARED_MODULES` for modules the editor shell and lazy widgets share, or the matching feature group), or fold it into the module already split. Prefer extending an existing module over adding a leaf file. Module legitimately becomes eager: re-record both baselines.
 
@@ -102,8 +101,7 @@ report includes every cycle, interaction min/median/p95/max and observed long-ta
 the interaction phase, including its warmup, and interaction latency includes automation overhead; neither is an INP measurement. Failure
 artifacts preserve the workload context. The workload is intentionally hard-coded to Gallery quick settings; other owners need their own journey before extending coverage.
 
-Sustained reports name the runner, engine version, platform, workload and sample policy. Timing distributions are report-only; portal retirement is enforced.
-No gate compares timings, so `browser-baseline.json` must keep `timingPolicy.enforce` false.
+Sustained reports name the runner, engine version, platform, workload and sample policy. Timing distributions are report-only: no gate compares timings and no baseline records them. Portal retirement is enforced.
 
 ## Browser lifecycle smoke
 

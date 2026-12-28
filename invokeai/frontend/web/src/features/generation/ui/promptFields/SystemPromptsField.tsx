@@ -169,6 +169,7 @@ export const SystemPromptsField = ({ catalog, onSelect, selectedId }: SystemProm
       // Unwrap errors inline; this popover has no toast surface.
       setError(getApiErrorMessage(caught, t('widgets.generate.systemPrompts.couldNotSave')));
       return;
+      // oxlint-disable-next-line react/todo
     } finally {
       setIsSaving(false);
     }
@@ -213,6 +214,7 @@ export const SystemPromptsField = ({ catalog, onSelect, selectedId }: SystemProm
     } catch (caught) {
       setError(getApiErrorMessage(caught, t('widgets.generate.systemPrompts.couldNotDelete')));
       return;
+      // oxlint-disable-next-line react/todo
     } finally {
       setPendingDelete(null);
     }

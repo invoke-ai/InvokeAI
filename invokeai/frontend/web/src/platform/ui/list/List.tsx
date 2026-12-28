@@ -193,6 +193,7 @@ export const List = <T,>({
         headerIndexes.push(index);
         ordinals.push(0);
       } else {
+        // oxlint-disable-next-line react/todo
         firstItemKey ??= row.key;
         itemCount += 1;
         ordinals.push(itemCount);

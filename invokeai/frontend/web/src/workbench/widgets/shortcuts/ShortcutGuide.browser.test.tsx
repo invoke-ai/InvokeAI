@@ -1,5 +1,4 @@
 import type { ExtensionRegistry } from '@workbench/extensions/extensionRegistry';
-/* oxlint-disable react-perf/jsx-no-new-object-as-prop */
 import type { Project } from '@workbench/projectContracts';
 import type * as SettingsStoreModule from '@workbench/settings/store';
 import type * as WidgetFrameModule from '@workbench/widget-frame';

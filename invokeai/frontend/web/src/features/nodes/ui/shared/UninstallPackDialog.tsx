@@ -1,4 +1,3 @@
-/* eslint-disable react-perf/jsx-no-new-function-as-prop */
 import type { NodePackInfo } from '@features/nodes/core/catalog';
 
 import { getPackWorkflowCount } from '@features/nodes/data/api';

@@ -1,7 +1,6 @@
 import type { GalleryItemRef } from '@features/gallery/core/items';
 
 import { ChakraProvider } from '@chakra-ui/react';
-/* oxlint-disable react-perf/jsx-no-new-function-as-prop, react-perf/jsx-no-new-object-as-prop */
 import { DndContext, PointerSensor, useDraggable, useSensor, useSensors } from '@dnd-kit/core';
 import { DropTargetOverlay } from '@platform/ui/DropTargetOverlay';
 import { system } from '@theme/system';

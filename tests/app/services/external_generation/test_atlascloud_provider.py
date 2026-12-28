@@ -65,7 +65,7 @@ def _png_bytes() -> bytes:
 class _ImageHandler(http.server.BaseHTTPRequestHandler):
     requests_served = 0
 
-    def do_GET(self) -> None:  # noqa: N802
+    def do_GET(self) -> None:
         type(self).requests_served += 1
         body = _png_bytes()
         self.send_response(200)

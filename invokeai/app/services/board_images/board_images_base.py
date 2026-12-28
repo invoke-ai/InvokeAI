@@ -14,7 +14,6 @@ class BoardImagesServiceABC(ABC):
         image_name: str,
     ) -> None:
         """Adds an image to a board."""
-        pass
 
     @abstractmethod
     def remove_image_from_board(
@@ -23,7 +22,6 @@ class BoardImagesServiceABC(ABC):
         board_id: str,
     ) -> int:
         """Removes an image from the given board. Returns the number of rows removed."""
-        pass
 
     @abstractmethod
     def get_all_board_image_names_for_board(
@@ -38,7 +36,6 @@ class BoardImagesServiceABC(ABC):
         When ``user_id`` is provided, results are restricted to images owned by that user;
         pass ``None`` for the admin path (no per-user restriction).
         """
-        pass
 
     @abstractmethod
     def get_board_for_image(
@@ -46,4 +43,3 @@ class BoardImagesServiceABC(ABC):
         image_name: str,
     ) -> Optional[str]:
         """Gets an image's board id, if it has one."""
-        pass

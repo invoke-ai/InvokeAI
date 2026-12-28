@@ -1,4 +1,3 @@
-/* eslint-disable react-perf/jsx-no-jsx-as-prop, react-perf/jsx-no-new-function-as-prop, react-perf/jsx-no-new-object-as-prop */
 import { Icon, Menu, Portal } from '@chakra-ui/react';
 import { emptyModelCache } from '@features/models/data/api';
 import { getModelsSnapshot, refreshModels } from '@features/models/data/modelsStore';

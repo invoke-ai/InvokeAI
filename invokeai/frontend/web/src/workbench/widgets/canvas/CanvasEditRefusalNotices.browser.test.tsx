@@ -1,4 +1,3 @@
-/* oxlint-disable react-perf/jsx-no-new-object-as-prop */
 import type { CanvasEditRefusal, CanvasLayerEditRefusal, CanvasNodeContract } from '@workbench/canvas-engine/api';
 
 import { ChakraProvider } from '@chakra-ui/react';

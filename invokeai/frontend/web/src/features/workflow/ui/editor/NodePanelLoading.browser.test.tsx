@@ -2,7 +2,6 @@ import type { InvocationTemplate, WorkflowInvocationNode } from '@features/workf
 import type { WorkflowUiAdapter } from '@features/workflow/ui/WorkflowUiContext';
 import type * as DeferredModuleModule from '@platform/react/deferredModule';
 
-/* eslint-disable react-perf/jsx-no-new-object-as-prop, react-perf/jsx-no-new-array-as-prop -- each test mounts a fresh flow */
 import { ChakraProvider } from '@chakra-ui/react';
 import { WorkflowUiProvider } from '@features/workflow/ui/WorkflowUiContext';
 import { createProjectGraph } from '@features/workflow/utility';

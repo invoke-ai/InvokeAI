@@ -370,6 +370,7 @@ const RecommendedBundle = ({
 
     setIsInstalling(true);
 
+    // oxlint-disable-next-line react/todo
     try {
       const queued = await installMany(getStarterBundleInstallSources(bundle));
 

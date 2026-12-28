@@ -168,6 +168,7 @@ export const GalleryMediaSlot = ({
         if (isAccountScopeCurrent(owner)) {
           fail(error);
         }
+        // oxlint-disable-next-line react/todo
       } finally {
         if (isAccountScopeCurrent(owner)) {
           setIsResolving(false);

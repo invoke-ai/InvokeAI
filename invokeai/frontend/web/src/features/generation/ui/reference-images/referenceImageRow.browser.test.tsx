@@ -1,4 +1,3 @@
-/* oxlint-disable react-perf/jsx-no-new-function-as-prop */
 import type { GenerationModelCatalogItem } from '@features/generation/contracts';
 import type { GenerationIssue, GenerationIssueFix } from '@features/generation/core/generationIssues';
 import type { GenerateModelConfig, GenerateReferenceImage, GenerateSettings } from '@features/generation/core/types';

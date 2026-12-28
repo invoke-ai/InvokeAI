@@ -34,7 +34,6 @@ class ModelMetadataFetchBase(ABC):
         By providing a configurable Session object, we can support unit tests on
         this module without an internet connection.
         """
-        pass
 
     @abstractmethod
     def from_url(
@@ -49,7 +48,6 @@ class ModelMetadataFetchBase(ABC):
         This method will raise a `UnknownMetadataException`
         in the event that the requested model metadata is not found at the provided location.
         """
-        pass
 
     @abstractmethod
     def from_id(
@@ -70,7 +68,6 @@ class ModelMetadataFetchBase(ABC):
         This method will raise a `UnknownMetadataException`
         in the event that the requested model's metadata is not found at the provided id.
         """
-        pass
 
     @classmethod
     def from_json(cls, json: str) -> AnyModelRepoMetadata:

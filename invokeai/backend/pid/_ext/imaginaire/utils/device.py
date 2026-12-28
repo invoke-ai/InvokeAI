@@ -62,8 +62,6 @@ class GPUArchitectureNotSupported(Exception):
     Custom exception raised when the expected GPU architecture is not supported.
     """
 
-    pass
-
 
 def print_gpu_mem(str=None):
     import pynvml

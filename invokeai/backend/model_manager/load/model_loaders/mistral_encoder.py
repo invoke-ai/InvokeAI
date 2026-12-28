@@ -920,7 +920,7 @@ def _tekken_adapter_from_file(tekken_path: Path, description: str, logger: Any) 
 
     try:
         mistral_tok = MistralTokenizer.from_file(str(tekken_path))
-    except Exception as e:  # noqa: BLE001 - parser incompatibility falls through to the next rung
+    except Exception as e:  # parser incompatibility falls through to the next rung
         reraise_allocation_failure(e)
         logger.warning(
             f"Failed to load the Tekken tokenizer at {tekken_path}: {type(e).__name__}: {e}. "
@@ -945,7 +945,7 @@ def _tekken_backend_from_dir(path: Path, description: str, logger: Any) -> Optio
         tokenizer = MistralCommonBackend.from_pretrained(
             path, local_files_only=True, model_max_length=_MINISTRAL_3B_MAX_PROMPT_TOKENS
         )
-    except Exception as e:  # noqa: BLE001 - parser incompatibility falls through to the next rung
+    except Exception as e:  # parser incompatibility falls through to the next rung
         reraise_allocation_failure(e)
         logger.warning(
             f"Failed to load the Tekken tokenizer from {description}: {type(e).__name__}: {e}. "
@@ -1045,7 +1045,7 @@ def _try_load_tokenizer_from_dir(path: Path, description: str, logger: Any, *, f
     for loader_cls in _TOKENIZER_LOADER_CLASSES:
         try:
             obj = loader_cls.from_pretrained(path, local_files_only=True)
-        except Exception as e:  # noqa: BLE001 - parser incompatibility falls through to the next rung
+        except Exception as e:  # parser incompatibility falls through to the next rung
             reraise_allocation_failure(e)
             _log_tokenizer_probe_failure(loader_cls, description, e, logger)
             continue
@@ -1066,7 +1066,7 @@ def _load_tokenizer_from_hf(logger: Any, *, policy: _TokenizerPolicy) -> AnyMode
             description = f"{source}:{subfolder} (local_only={local_only})"
             try:
                 obj = loader_cls.from_pretrained(source, subfolder=subfolder, local_files_only=local_only)
-            except Exception as e:  # noqa: BLE001 - keep trying the remaining rungs, then raise below
+            except Exception as e:  # keep trying the remaining rungs, then raise below
                 reraise_allocation_failure(e)
                 _log_tokenizer_probe_failure(loader_cls, description, e, logger)
                 attempts.append(f"{loader_cls.__name__}(local_only={local_only}): {type(e).__name__}")

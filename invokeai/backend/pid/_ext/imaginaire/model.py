@@ -103,7 +103,6 @@ class ImaginaireModel(torch.nn.Module):
         Args:
             memory_format (torch.memory_format): Memory format of the model.
         """
-        pass
 
     def on_before_zero_grad(
         self, optimizer: torch.optim.Optimizer, scheduler: torch.optim.lr_scheduler.LRScheduler, iteration: int
@@ -115,7 +114,6 @@ class ImaginaireModel(torch.nn.Module):
             scheduler (torch.optim.lr_scheduler.LRScheduler): The optimization scheduler.
             iteration (int): Current iteration number.
         """
-        pass
 
     def on_after_backward(self, iteration: int = 0) -> None:
         """Hook after loss.backward() is called.
@@ -126,4 +124,3 @@ class ImaginaireModel(torch.nn.Module):
         Args:
             iteration (int): Current iteration number.
         """
-        pass

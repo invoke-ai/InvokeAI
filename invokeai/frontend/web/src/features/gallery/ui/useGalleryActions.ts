@@ -273,6 +273,7 @@ export const useGalleryActions = ({
           }
 
           recordBoardError(boardId, error);
+          // oxlint-disable-next-line react/todo
         } finally {
           if (progressToastId !== null) {
             toaster.dismiss(progressToastId);

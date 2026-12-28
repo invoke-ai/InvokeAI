@@ -263,7 +263,6 @@ class BaseInvocation(ABC, BaseModel):
     @abstractmethod
     def invoke(self, context: InvocationContext) -> BaseInvocationOutput:
         """Invoke with provided context and return outputs."""
-        pass
 
     def get_event_invocation(self) -> "BaseInvocation":
         """Returns the invocation representation included in execution events."""
@@ -704,8 +703,6 @@ def validate_fields(model_fields: dict[str, FieldInfo], model_type: str) -> None
             elif ui_type.startswith("DEPRECATED_"):
                 logger.warning(f'{model_type}.{name}: Deprecated "ui_type" "{human_readable_name}", ignoring')
                 field.json_schema_extra.pop("ui_type")
-
-    return None
 
 
 class NoDefaultSentinel:

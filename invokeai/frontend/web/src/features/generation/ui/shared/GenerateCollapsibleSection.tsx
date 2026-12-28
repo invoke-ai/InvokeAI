@@ -1,5 +1,3 @@
-/* oxlint-disable react-perf/jsx-no-new-function-as-prop, react-perf/jsx-no-new-object-as-prop -- one menu per section;
-   its content and items mount only while it is open (lazyMount, unmountOnExit). */
 import type { KeyboardEvent, MouseEvent, ReactNode } from 'react';
 
 import { Box, Collapsible, Flex, Icon, Menu, Portal, Stack, Text } from '@chakra-ui/react';
@@ -347,7 +345,6 @@ export const GenerateCollapsibleSection = ({
                 truncate
               >
                 {shownSummary.map((item, index) => (
-                  // oxlint-disable-next-line react/no-array-index-key -- positional values with no identity of their own.
                   <span key={index}>{item}</span>
                 ))}
               </Text>

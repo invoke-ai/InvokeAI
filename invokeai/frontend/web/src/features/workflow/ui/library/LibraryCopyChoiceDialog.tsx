@@ -49,7 +49,6 @@ export const LibraryCopyChoiceHost = () => {
   // Opening is the safe default: Enter on arrival must never replace a copy.
   const getInitialFocus = useCallback(() => openButtonRef.current, []);
 
-  /* eslint-disable react-hooks/rules-of-hooks -- useMountEffect is the repository's explicit useEffect wrapper */
   // A question about another project's copies ends when that project stops being active.
   useMountEffect(() =>
     project.subscribe(() => {
@@ -60,7 +59,6 @@ export const LibraryCopyChoiceHost = () => {
       }
     })
   );
-  /* eslint-enable react-hooks/rules-of-hooks */
 
   return (
     <Dialog.Root

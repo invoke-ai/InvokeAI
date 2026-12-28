@@ -204,7 +204,7 @@ def _load_upstream_keyframe_coords():
     module = ast.Module(body=[node], type_ignores=[])
     ast.fix_missing_locations(module)
     namespace: dict = {"torch": torch}
-    exec(compile(module, "<upstream>", "exec"), namespace)  # noqa: S102
+    exec(compile(module, "<upstream>", "exec"), namespace)
 
     return namespace["_prepare_keyframe_coords"]
 

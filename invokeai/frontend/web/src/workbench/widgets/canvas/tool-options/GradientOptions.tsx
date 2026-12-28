@@ -257,7 +257,6 @@ const GradientStopStrip = ({
       {shown.map((stop, index) => (
         <StopHandle
           // Offsets can collide mid-drag, so position in the list is the identity.
-          // oxlint-disable-next-line react/no-array-index-key
           key={index}
           index={index}
           selected={index === selectedIndex}

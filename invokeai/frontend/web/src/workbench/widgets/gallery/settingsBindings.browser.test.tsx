@@ -1,4 +1,3 @@
-/* oxlint-disable react-perf/jsx-no-new-object-as-prop */
 import type { SettingsTarget } from '@platform/ui/settings/contracts';
 import type * as projectsApi from '@workbench/projects/api';
 import type * as workbenchContext from '@workbench/WorkbenchContext';

@@ -1,5 +1,4 @@
 import '@fontsource/inter/index.css';
-/* oxlint-disable react-perf/jsx-no-new-object-as-prop */
 import type { GalleryItem } from '@features/gallery';
 import type * as WorkbenchContextModule from '@workbench/WorkbenchContext';
 

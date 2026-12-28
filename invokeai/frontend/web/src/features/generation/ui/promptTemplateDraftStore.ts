@@ -48,10 +48,9 @@ export const useOnPendingPromptTemplateDraft = (
     }
   });
 
-  /* eslint-disable react-hooks/rules-of-hooks -- useMountEffect is the repository's explicit useEffect wrapper */
+  // The linter cannot see useMountEffect as an effect, so it rejects calling the effect events from it.
   useMountEffect(() => {
-    deliver();
-    return store.subscribe(deliver);
+    deliver(); // oxlint-disable-line react-hooks/rules-of-hooks
+    return store.subscribe(deliver); // oxlint-disable-line react-hooks/rules-of-hooks
   });
-  /* eslint-enable react-hooks/rules-of-hooks */
 };

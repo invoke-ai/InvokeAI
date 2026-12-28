@@ -31,7 +31,6 @@ const GenerateSwitchRoot = ({
   ...rootProps
 }: GenerateSwitchControlProps & Omit<Switch.RootProps, keyof GenerateSwitchControlProps>) => {
   const ids = useMemo(() => ({ hiddenInput: inputId, label: `${inputId}-label` }), [inputId]);
-  // Memoized for the repo's `react-perf/jsx-no-new-function-as-prop` lint, not for render cost.
   const handleChange = useCallback(
     (details: { checked: boolean }) => onCheckedChange(details.checked),
     [onCheckedChange]

@@ -243,6 +243,7 @@ export const InvokeButton = ({
 
       if (control) {
         control.focus();
+        // oxlint-disable-next-line react/todo
       } else if (++frames < FOCUS_WAIT_FRAMES) {
         requestAnimationFrame(attempt);
       }

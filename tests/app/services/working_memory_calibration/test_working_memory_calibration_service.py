@@ -1153,7 +1153,7 @@ def _in_thread(work) -> tuple[threading.Thread, list]:
     def run() -> None:
         try:
             outcome.append(work())
-        except BaseException as error:  # noqa: BLE001 - returned to the test
+        except BaseException as error:
             outcome.append(error)
 
     thread = threading.Thread(target=run)

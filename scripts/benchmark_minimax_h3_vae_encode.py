@@ -32,25 +32,25 @@ from pathlib import Path
 # warm-up encode spends minutes in MIOpen's exhaustive kernel search on ROCm. Inert elsewhere.
 os.environ.setdefault("MIOPEN_FIND_MODE", "FAST")
 
-import numpy as np  # noqa: E402
-import torch  # noqa: E402
+import numpy as np
+import torch
 
 # Direct script execution puts ``scripts/`` on sys.path, not the repository root.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from invokeai.backend.minimax_h3 import keyframe_conditioning, reference_conditioning  # noqa: E402
-from invokeai.backend.minimax_h3.autoencoder_kl_minimax_h3 import (  # noqa: E402
+from invokeai.backend.minimax_h3 import keyframe_conditioning, reference_conditioning
+from invokeai.backend.minimax_h3.autoencoder_kl_minimax_h3 import (
     AutoencoderKLMiniMaxH3,
     MiniMaxH3VideoCausalConv3d,
 )
-from invokeai.backend.minimax_h3.reference_conditioning import (  # noqa: E402
+from invokeai.backend.minimax_h3.reference_conditioning import (
     encode_reference_video,
     snap_reference_num_frames,
 )
-from invokeai.backend.minimax_h3.rocm_causal_conv3d import (  # noqa: E402
+from invokeai.backend.minimax_h3.rocm_causal_conv3d import (
     _SENTINEL as ROCM_DECOMPOSITION_SENTINEL,
 )
-from invokeai.backend.minimax_h3.rocm_causal_conv3d import (  # noqa: E402
+from invokeai.backend.minimax_h3.rocm_causal_conv3d import (
     _patch_minimax_h3_causal_conv3d,
     patch_minimax_h3_causal_conv3d_for_rocm,
 )

@@ -1,4 +1,3 @@
-/* oxlint-disable react-perf/jsx-no-new-object-as-prop */
 import type { GalleryItem } from '@features/gallery/contracts';
 import type { GalleryBoard } from '@features/gallery/core/types';
 

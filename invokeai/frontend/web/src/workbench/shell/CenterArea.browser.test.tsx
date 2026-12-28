@@ -1,4 +1,3 @@
-/* oxlint-disable react-perf/jsx-no-new-object-as-prop */
 import { Box, ChakraProvider, HStack, Menu, Portal, Text } from '@chakra-ui/react';
 import { system } from '@theme/system';
 import { createWidgetRecovery } from '@workbench/widget-frame/widgetRecoveryStore';

@@ -1,4 +1,3 @@
-/* oxlint-disable react-perf/jsx-no-new-array-as-prop, react-perf/jsx-no-new-object-as-prop -- Test fixtures deliberately vary for each render. */
 import type { StarterModel } from '@features/models/core/types';
 
 import { ChakraProvider } from '@chakra-ui/react';

@@ -1,4 +1,3 @@
-/* oxlint-disable react-perf/jsx-no-new-object-as-prop */
 import type { GalleryItemKey } from '@features/gallery';
 
 import { ChakraProvider } from '@chakra-ui/react';

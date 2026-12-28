@@ -3,7 +3,6 @@ import type {
   IntermediatesCleanupMode,
   IntermediatesPreview,
 } from '@features/intermediates/core/types';
-/* eslint-disable react-perf/jsx-no-new-function-as-prop */
 
 import { Alert, Box, chakra, Checkbox, Input, Portal, Spinner, Stack, Text } from '@chakra-ui/react';
 import { getUserLabel } from '@features/identity';

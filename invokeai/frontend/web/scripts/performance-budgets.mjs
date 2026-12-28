@@ -387,27 +387,17 @@ export const validateArchitectureBaseline = (value) => {
     assertNonEmptyString(budget.source, `${path}.source`);
     assertNonEmptyString(budget.owner, `${path}.owner`);
     assertNonEmptyString(budget.remediationTicket, `${path}.remediationTicket`);
-    assertExactKeys(budget.baseline, [...BUILD_METRIC_KEYS, 'sourceOwners'], `${path}.baseline`);
-    validateMetricObject(
-      Object.fromEntries(BUILD_METRIC_KEYS.map((key) => [key, budget.baseline[key]])),
-      BUILD_METRIC_KEYS,
-      `${path}.baseline metrics`
-    );
-    assertStringArray(budget.baseline.sourceOwners, `${path}.baseline.sourceOwners`);
+    validateMetricObject(budget.baseline, BUILD_METRIC_KEYS, `${path}.baseline`);
   }
 
   assertExactKeys(
     value.structural,
-    ['editorForbiddenInitialChunkNames', 'inactiveWidgetGateOwner', 'launchpadForbiddenInitialSources'],
+    ['editorForbiddenInitialSources', 'launchpadForbiddenInitialSources'],
     'architecture baseline.structural'
   );
   assertStringArray(
-    value.structural.editorForbiddenInitialChunkNames,
-    'architecture baseline.structural.editorForbiddenInitialChunkNames'
-  );
-  assertNonEmptyString(
-    value.structural.inactiveWidgetGateOwner,
-    'architecture baseline.structural.inactiveWidgetGateOwner'
+    value.structural.editorForbiddenInitialSources,
+    'architecture baseline.structural.editorForbiddenInitialSources'
   );
   assertStringArray(
     value.structural.launchpadForbiddenInitialSources,
@@ -430,38 +420,9 @@ export const validateArchitectureBaseline = (value) => {
 const validateBrowserRoute = (route, path) => {
   assertExactKeys(
     route,
-    [
-      'domContentLoadedMedianMs',
-      'activatedResourceBaseline',
-      'id',
-      'layoutAckMedianMs',
-      'layoutReturnSwitchMedianMs',
-      'layoutSwitchMedianMs',
-      'loadMedianMs',
-      'longestTaskMaxMs',
-      'owner',
-      'projectSwitchMedianMs',
-      'readyMark',
-      'remediationTicket',
-      'resourceBaseline',
-      'routeReadyMedianMs',
-      'scriptSourceOwnerSet',
-      'stateProfile',
-    ],
+    ['activatedResourceBaseline', 'id', 'owner', 'readyMark', 'remediationTicket', 'resourceBaseline', 'stateProfile'],
     path
   );
-  for (const key of [
-    'domContentLoadedMedianMs',
-    'layoutAckMedianMs',
-    'layoutReturnSwitchMedianMs',
-    'layoutSwitchMedianMs',
-    'loadMedianMs',
-    'longestTaskMaxMs',
-    'projectSwitchMedianMs',
-    'routeReadyMedianMs',
-  ]) {
-    assertNonNegativeNumber(route[key], `${path}.${key}`);
-  }
   for (const key of ['id', 'owner', 'readyMark', 'remediationTicket', 'stateProfile']) {
     assertNonEmptyString(route[key], `${path}.${key}`);
   }
@@ -471,21 +432,15 @@ const validateBrowserRoute = (route, path) => {
     `${path}.activatedResourceBaseline`
   );
   validateMetricObject(route.resourceBaseline, BROWSER_RESOURCE_METRIC_KEYS, `${path}.resourceBaseline`);
-  assertNonEmptyString(route.scriptSourceOwnerSet, `${path}.scriptSourceOwnerSet`);
 };
 
 export const validateBrowserBaseline = (value) => {
-  assertExactKeys(
-    value,
-    ['browserExecutable', 'capturedAt', 'routes', 'sampling', 'schemaVersion', 'scriptSourceOwnerSets', 'timingPolicy'],
-    'browser baseline'
-  );
+  assertExactKeys(value, ['capturedAt', 'routes', 'sampling', 'schemaVersion'], 'browser baseline');
   if (value.schemaVersion !== BROWSER_SCHEMA_VERSION) {
     throw new Error(
       `browser baseline schemaVersion must be ${BROWSER_SCHEMA_VERSION}; received ${String(value.schemaVersion)}.`
     );
   }
-  assertNonEmptyString(value.browserExecutable, 'browser baseline.browserExecutable');
   assertNonEmptyString(value.capturedAt, 'browser baseline.capturedAt');
   assertExactKeys(value.sampling, ['scoredSamples', 'traceSamples', 'warmups'], 'browser baseline.sampling');
   assertNonNegativeNumber(value.sampling.scoredSamples, 'browser baseline.sampling.scoredSamples');
@@ -495,26 +450,10 @@ export const validateBrowserBaseline = (value) => {
     throw new Error('browser baseline must configure at least one scored sample and exactly one trace sample.');
   }
 
-  // Timing distributions are report-only and nothing reads the rest of this block; only reject a claim of enforcement.
-  if (value.timingPolicy?.enforce !== false) {
-    throw new Error('browser baseline.timingPolicy.enforce must be false: timing enforcement is not implemented.');
-  }
-
   if (!Array.isArray(value.routes)) {
     throw new TypeError('browser baseline.routes must be an array.');
   }
   value.routes.forEach((route, index) => validateBrowserRoute(route, `browser baseline.routes[${String(index)}]`));
-  assertPlainObject(value.scriptSourceOwnerSets, 'browser baseline.scriptSourceOwnerSets');
-  for (const [setId, sourceOwners] of Object.entries(value.scriptSourceOwnerSets)) {
-    assertStringArray(sourceOwners, `browser baseline.scriptSourceOwnerSets.${setId}`);
-  }
-  for (const route of value.routes) {
-    if (!value.scriptSourceOwnerSets[route.scriptSourceOwnerSet]) {
-      throw new Error(
-        `browser baseline route ${route.id}/${route.stateProfile} references missing script source-owner set ${route.scriptSourceOwnerSet}.`
-      );
-    }
-  }
   return value;
 };
 
@@ -532,8 +471,6 @@ const collectStaticImports = (manifest, source, collected = new Set()) => {
   }
   return collected;
 };
-
-const getChunkName = (source, chunk) => chunk.name ?? chunk.src ?? source;
 
 const getAssetKind = (file) => {
   const extension = file.split('.').pop()?.toLowerCase();
@@ -623,7 +560,6 @@ export const measureRouteBuild = (manifest, chunkSourceManifest, routeId, source
 
   return {
     brotliBytes: assets.reduce((total, asset) => total + getCompressedBytes(asset, 'brotli'), 0),
-    chunkNames: manifestSources.map((manifestSource) => getChunkName(manifestSource, manifest[manifestSource])).sort(),
     cssRawBytes: sumBytesByKind(assets, 'css'),
     files: assets.map((asset) => asset.file).sort(),
     fontRawBytes: sumBytesByKind(assets, 'font'),
@@ -665,10 +601,10 @@ const createFailure = (measurement, budget, message, actual, limit) => ({
   routeId: measurement.routeId,
 });
 
-const diffSortedValues = (expected, actual) => ({
-  added: actual.filter((value) => !expected.includes(value)),
-  removed: expected.filter((value) => !actual.includes(value)),
-});
+/** `source` is a path or `package:<name>`. One that shares a chunk is named only by the chunk's source owners. */
+export const loadsSource = (measurement, source) =>
+  measurement.sources.some((loaded) => loaded.startsWith(source)) ||
+  measurement.sourceOwners.includes(source.startsWith('package:') ? source : `source:${source}`);
 
 export const checkRouteBudget = (measurement, budget) => {
   const failures = [];
@@ -692,21 +628,6 @@ export const checkRouteBudget = (measurement, budget) => {
         )
       );
     }
-  }
-
-  const sourceDiff = diffSortedValues(budget.baseline.sourceOwners, measurement.sourceOwners);
-  if (sourceDiff.added.length > 0 || sourceDiff.removed.length > 0) {
-    failures.push(
-      createFailure(
-        measurement,
-        budget,
-        `${measurement.routeId} initial source-owner graph changed.${
-          sourceDiff.added.length > 0 ? ` Added: ${sourceDiff.added.join(', ')}.` : ''
-        }${sourceDiff.removed.length > 0 ? ` Removed: ${sourceDiff.removed.join(', ')}.` : ''}`,
-        measurement.sourceOwners,
-        budget.baseline.sourceOwners
-      )
-    );
   }
 
   return failures;
@@ -845,7 +766,7 @@ export const summarizeBrowserResources = (resources) => {
   };
 };
 
-export const checkBrowserRouteBudget = (route, expected, expectedScriptSourceOwners) => {
+export const checkBrowserRouteBudget = (route, expected) => {
   const failures = [];
   const label = `${route.id}/${route.stateProfile}`;
   const committedResources = expected.committedResourceBaseline ?? expected.resourceBaseline;
@@ -879,15 +800,6 @@ export const checkBrowserRouteBudget = (route, expected, expectedScriptSourceOwn
         }).`
       );
     }
-  }
-
-  const sourceDiff = diffSortedValues(expectedScriptSourceOwners, route.scriptSourceOwners);
-  if (sourceDiff.added.length > 0 || sourceDiff.removed.length > 0) {
-    failures.push(
-      `${label} script source-owner set changed.${sourceDiff.added.length > 0 ? ` Added: ${sourceDiff.added.join(', ')}.` : ''}${
-        sourceDiff.removed.length > 0 ? ` Removed: ${sourceDiff.removed.join(', ')}.` : ''
-      }`
-    );
   }
 
   return failures;

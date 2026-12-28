@@ -131,13 +131,12 @@ const CanvasHotkeyRegistration = ({
 }: Pick<WidgetRuntimeApi, 'commands' | 'hotkeys'> & { execute: (commandId: string) => void; t: TFunction }) => {
   const executeCommand = useEffectEvent(execute);
   // useMountEffect is the repository's mount/unmount effect boundary.
-  /* eslint-disable react-hooks/rules-of-hooks */
   useMountEffect(() => {
     const entries: readonly HotkeyTableEntry[] = [...CANVAS_COMPANION_HOTKEYS, ...CANVAS_ONLY_HOTKEYS];
     const disposers = entries.flatMap(([id, titleKey, defaultKeys, options]) => {
       const title = t(titleKey);
       return [
-        commands.register({ handler: () => executeCommand(id), id, title }),
+        commands.register({ handler: () => executeCommand(id), id, title }), // oxlint-disable-line react-hooks/rules-of-hooks
         hotkeys.register({
           allowInEditable: false,
           commandId: id,
@@ -150,7 +149,6 @@ const CanvasHotkeyRegistration = ({
     });
     return () => disposers.forEach((dispose) => dispose());
   });
-  /* eslint-enable react-hooks/rules-of-hooks */
   return null;
 };
 
@@ -249,6 +247,7 @@ export const CanvasWidgetView = ({ runtime, instance }: WidgetViewProps) => {
         return;
       }
       startDroppedFileUpload(images, {
+        // oxlint-disable-next-line react/todo
         load: () => import('./importCanvasFileDrop'),
         run: ({ importCanvasFileDrop }, context) =>
           importCanvasFileDrop({
@@ -629,7 +628,7 @@ const CanvasStaging = ({
   );
   const canAcceptStagedImage = engine !== null && selectedCandidate !== undefined && !isDocumentEditingLocked;
 
-  /* eslint-disable react/preserve-manual-memoization -- imperative engine payload is mutable by design */
+  // oxlint-disable-next-line react/preserve-manual-memoization
   const commitSelectedStagedImage = useCallback(
     (continueStaging: boolean) => {
       if (selectedSlot?.kind !== 'candidate' || !engine) {
@@ -679,6 +678,7 @@ const CanvasStaging = ({
       projectId,
       queue,
       queueItems,
+      // oxlint-disable-next-line react/preserve-manual-memoization
       selectedSlot,
       stagingArea.pendingImages,
       stagingArea.selectedImageIndex,
@@ -686,7 +686,6 @@ const CanvasStaging = ({
       t,
     ]
   );
-  /* eslint-enable react/preserve-manual-memoization */
   const acceptStagedImage = useCallback(() => commitSelectedStagedImage(false), [commitSelectedStagedImage]);
   const saveStagedImageAndContinue = useCallback(() => commitSelectedStagedImage(true), [commitSelectedStagedImage]);
   const cycleStagedImage = useCallback(

@@ -600,7 +600,6 @@ class ModelLoaderBase(ABC):
         ram_cache: ModelCache,
     ):
         """Initialize the loader."""
-        pass
 
     @abstractmethod
     def load_model(self, model_config: AnyModelConfig, submodel_type: Optional[SubModelType] = None) -> LoadedModel:
@@ -614,17 +613,14 @@ class ModelLoaderBase(ABC):
         :param submodel_type: an ModelType enum indicating the portion of
                the model to retrieve (e.g. ModelType.Vae)
         """
-        pass
 
     @abstractmethod
     def get_size_fs(
         self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
     ) -> int:
         """Return size in bytes of the model, calculated before loading."""
-        pass
 
     @property
     @abstractmethod
     def ram_cache(self) -> ModelCache:
         """Return the ram cache associated with this loader."""
-        pass

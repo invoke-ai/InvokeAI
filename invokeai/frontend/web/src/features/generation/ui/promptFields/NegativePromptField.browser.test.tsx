@@ -1,4 +1,3 @@
-/* oxlint-disable react-perf/jsx-no-new-array-as-prop, react-perf/jsx-no-new-function-as-prop */
 import { ChakraProvider } from '@chakra-ui/react';
 import { NegativePromptField } from '@features/generation/ui/promptFields/NegativePromptField';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';

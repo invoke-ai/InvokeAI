@@ -37,25 +37,21 @@ class ModelManagerServiceBase(ABC):
         Use it rather than the __init__ constructor. This class
         method simplifies the construction considerably.
         """
-        pass
 
     @property
     @abstractmethod
     def store(self) -> ModelRecordServiceBase:
         """Return the ModelRecordServiceBase used to store and retrieve configuration records."""
-        pass
 
     @property
     @abstractmethod
     def load(self) -> ModelLoadServiceBase:
         """Return the ModelLoadServiceBase used to load models from their configuration records."""
-        pass
 
     @property
     @abstractmethod
     def install(self) -> ModelInstallServiceBase:
         """Return the ModelInstallServiceBase used to download and manipulate model files."""
-        pass
 
     @abstractmethod
     def update_model_record(self, key: str, changes: ModelRecordChanges) -> AnyModelConfig:

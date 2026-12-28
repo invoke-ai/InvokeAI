@@ -115,14 +115,14 @@ class ErnieImageDenoiseInvocation(BaseInvocation, WithMetadata):
             "add_noise": self.add_noise,
             "model": self.transformer.transformer,
         }
-        updates["loras"] = serialize_lora_metadata(getattr(self.transformer, "loras", None))
+        updates["loras"] = serialize_lora_metadata(self.transformer.loras)
 
         if self.seed is not None:
             updates["seed"] = self.seed
         elif self.latents and self.latents.seed is not None:
             updates["seed"] = self.latents.seed
 
-        return build_denoise_metadata(getattr(self, "metadata", None), updates)
+        return build_denoise_metadata(self.metadata, updates)
 
     @torch.no_grad()
     def invoke(self, context: InvocationContext) -> LatentsMetaOutput:

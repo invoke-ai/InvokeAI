@@ -1,5 +1,4 @@
 import type * as Languages from '@platform/i18n/languages';
-/* oxlint-disable react-perf/jsx-no-new-object-as-prop, react-perf/jsx-no-new-function-as-prop */
 import type { SettingFieldProps } from '@platform/ui/settings/contracts';
 import type * as projectsApi from '@workbench/projects/api';
 

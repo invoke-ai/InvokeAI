@@ -106,7 +106,6 @@ describe('WorkflowDialogHost rename', () => {
 
   const renderHost = async (workflows: readonly ProjectWorkflowEntry[]) => {
     project = createMutablePort(projectSnapshot(workflows));
-    // eslint-disable-next-line react-perf/jsx-no-new-object-as-prop -- intentionally stable for this render lifetime
     const adapter = {
       commands,
       getProjectGraph: () => project.port.getSnapshot().projectGraph,

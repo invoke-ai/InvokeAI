@@ -108,6 +108,7 @@ const ProfileForm = ({ onClose, user }: { onClose: () => void; user: UserDTO }) 
       notify.info(t('users.passwordGenerated'), t('auth.passwordGeneratedDescription'));
     } catch (error) {
       notify.error(t('users.couldNotGeneratePassword'), getApiErrorMessage(error, t('users.backendRejectedRequest')));
+      // oxlint-disable-next-line react/todo
     } finally {
       setIsGenerating(false);
     }

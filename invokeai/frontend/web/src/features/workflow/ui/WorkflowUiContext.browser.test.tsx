@@ -93,7 +93,6 @@ describe('Workflow UI read-port isolation', () => {
     const preferences = createMutablePort(preferencesState());
     const capabilities = createMutablePort({ canUseCache: true });
     const counts = { capability: 0, graph: 0, preferences: 0, project: 0, projectEqual: 0, services: 0 };
-    // eslint-disable-next-line react-perf/jsx-no-new-object-as-prop -- intentionally stable for this render lifetime
     const adapter = {
       capabilities: capabilities.port,
       commands: {},
@@ -207,7 +206,6 @@ describe('Workflow UI read-port isolation', () => {
       origin = next;
       originListeners.forEach((listener) => listener());
     };
-    // eslint-disable-next-line react-perf/jsx-no-new-object-as-prop -- intentionally stable for this render lifetime
     const adapter = {
       capabilities: createMutablePort({ canUseCache: true }).port,
       commands: {},

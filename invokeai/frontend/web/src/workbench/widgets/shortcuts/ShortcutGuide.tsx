@@ -1,4 +1,3 @@
-/* oxlint-disable react-perf/jsx-no-new-array-as-prop -- hint arrays are memoized from live focus and binding snapshots. */
 import type { ShortcutHint, ShortcutHintSnapshot } from '@workbench/hotkeys/hintSources';
 import type { ResolvedShortcutHint } from '@workbench/hotkeys/shortcutHints';
 import type { WidgetViewProps } from '@workbench/widgetContracts';

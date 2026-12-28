@@ -944,11 +944,11 @@ class TqdmProgress(object):
     _bars: Dict[int, tqdm]  # type: ignore
     _last: Dict[int, int]  # last bytes downloaded
 
-    def __init__(self) -> None:  # noqa D107
+    def __init__(self) -> None:
         self._bars = {}
         self._last = {}
 
-    def update(self, job: DownloadJob) -> None:  # noqa D102
+    def update(self, job: DownloadJob) -> None:
         job_id = job.id
         # new job
         if job_id not in self._bars:

@@ -1,4 +1,3 @@
-/* eslint-disable react-perf/jsx-no-new-function-as-prop */
 import type { ImageIndexCounts } from '@workbench/image-map/indexProgress';
 import type { ImageMapVocab } from '@workbench/image-map/vocabulary';
 

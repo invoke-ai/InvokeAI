@@ -64,7 +64,6 @@ class ImageServiceABC(ABC):
         created_at: Optional[datetime] = None,
     ) -> ImageDTO:
         """Creates an image, storing its metadata and optional per-image resolved-input Graph JSON."""
-        pass
 
     @abstractmethod
     def copy(
@@ -79,7 +78,6 @@ class ImageServiceABC(ABC):
         embedded metadata, workflow and graph travel with it. The copy is never intermediate and
         is never starred.
         """
-        pass
 
     @abstractmethod
     def update(
@@ -88,52 +86,42 @@ class ImageServiceABC(ABC):
         changes: ImageRecordChanges,
     ) -> ImageDTO:
         """Updates an image."""
-        pass
 
     @abstractmethod
     def set_starred(self, image_names: list[str], starred: bool) -> MediaBatchOutcome:
         """Stars or unstars each image through `update`, classifying every name (see `media_batch`)."""
-        pass
 
     @abstractmethod
     def get_pil_image(self, image_name: str) -> PILImageType:
         """Gets an image as a PIL image."""
-        pass
 
     @abstractmethod
     def get_record(self, image_name: str) -> ImageRecord:
         """Gets an image record."""
-        pass
 
     @abstractmethod
     def get_dto(self, image_name: str) -> ImageDTO:
         """Gets an image DTO."""
-        pass
 
     @abstractmethod
     def get_metadata(self, image_name: str) -> Optional[MetadataField]:
         """Gets an image's metadata."""
-        pass
 
     @abstractmethod
     def get_workflow(self, image_name: str) -> Optional[str]:
         """Gets an image's workflow."""
-        pass
 
     @abstractmethod
     def get_graph(self, image_name: str) -> Optional[str]:
         """Gets an image's workflow."""
-        pass
 
     @abstractmethod
     def get_resolved_inputs(self, image_name: str) -> Optional[str]:
         """Gets an image's resolved-input Graph JSON, when present."""
-        pass
 
     @abstractmethod
     def get_path(self, image_name: str, thumbnail: bool = False) -> str:
         """Gets an image's path."""
-        pass
 
     @abstractmethod
     def get_served_path(self, image_name: str, thumbnail: bool = False) -> str:
@@ -143,17 +131,14 @@ class ImageServiceABC(ABC):
         record exists but its original file does not (the thumbnail alone cannot stand in for it), and
         `ImageStorageUnavailableException` when the storage folder itself is missing.
         """
-        pass
 
     @abstractmethod
     def validate_path(self, path: str) -> bool:
         """Validates an image's path."""
-        pass
 
     @abstractmethod
     def get_url(self, image_name: str, thumbnail: bool = False) -> str:
         """Gets an image's or thumbnail's URL."""
-        pass
 
     @abstractmethod
     def get_many(
@@ -176,12 +161,10 @@ class ImageServiceABC(ABC):
 
         created_from/created_to are inclusive YYYY-MM-DD bounds on created_at (UTC days).
         """
-        pass
 
     @abstractmethod
     def delete(self, image_name: str):
         """Deletes an image."""
-        pass
 
     @abstractmethod
     def delete_intermediates_by_names(
@@ -192,12 +175,10 @@ class ImageServiceABC(ABC):
         ``guard`` is consulted on the deleting transaction so the cleanup policy's final check and
         the record removal are one atomic step.
         """
-        pass
 
     @abstractmethod
     def delete_many(self, image_names: list[str]) -> MediaBatchOutcome:
         """Deletes these images' records and files in journaled units, classifying every name (see `media_batch`)."""
-        pass
 
     @abstractmethod
     def get_image_names(
@@ -218,4 +199,3 @@ class ImageServiceABC(ABC):
 
         created_from/created_to are inclusive YYYY-MM-DD bounds on created_at (UTC days).
         """
-        pass

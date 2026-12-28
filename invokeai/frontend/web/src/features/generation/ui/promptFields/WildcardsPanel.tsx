@@ -1,4 +1,3 @@
-/* oxlint-disable react-perf/jsx-no-new-function-as-prop, react-perf/jsx-no-jsx-as-prop */
 import type { WildcardRecord } from '@features/generation/data/wildcards';
 import type { WildcardCatalog } from '@features/generation/ui/useWildcards';
 import type { ListRowProps } from '@platform/ui/list/List';

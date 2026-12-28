@@ -6,7 +6,7 @@ from invokeai.app.services.shared.sqlite_migrator.sqlite_migrator_common import 
 class Migration4Callback:
     """Callback to do step 4 of migration."""
 
-    def __call__(self, cursor: sqlite3.Cursor) -> None:  # noqa D102
+    def __call__(self, cursor: sqlite3.Cursor) -> None:
         self._create_model_metadata(cursor)
         self._create_model_tags(cursor)
         self._create_tags(cursor)

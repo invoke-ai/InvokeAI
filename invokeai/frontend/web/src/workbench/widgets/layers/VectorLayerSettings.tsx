@@ -178,6 +178,7 @@ const VectorTraceSettings = ({
     }
     setFailure(null);
     setRunning(true);
+    // oxlint-disable-next-line react/todo
     try {
       setFailure(vectorTraceErrorKey(await engine.layers.traceFillVectorLayer(layer.id)));
     } finally {

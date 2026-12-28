@@ -1,5 +1,4 @@
 import type { GalleryImage, GalleryImageItem, GalleryItemsPage, GalleryVideoItem } from '@features/gallery';
-/* oxlint-disable react-perf/jsx-no-new-object-as-prop */
 import type * as IdentityModule from '@features/identity';
 import type { InvocationProgressEvent, QueueItem, QueueItemStatusChangedEvent } from '@features/queue/contracts';
 import type { ExtensionRegistry } from '@workbench/extensions/extensionRegistry';

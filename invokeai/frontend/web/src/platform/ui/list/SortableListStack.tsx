@@ -1,4 +1,3 @@
-/* oxlint-disable react-perf/jsx-no-jsx-as-prop -- ListItem slots take JSX; the React Compiler memoizes them. */
 import type { Announcements, DragEndEvent, KeyboardSensorOptions } from '@dnd-kit/core';
 import type { ReactNode } from 'react';
 

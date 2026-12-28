@@ -1,4 +1,3 @@
-/* eslint-disable react-perf/jsx-no-new-object-as-prop */
 import type { InvocationCacheStatusDTO } from '@features/queue/data/serverTypes';
 import type * as Http from '@platform/transport/http';
 

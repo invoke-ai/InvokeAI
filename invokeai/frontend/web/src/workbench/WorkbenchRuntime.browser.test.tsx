@@ -1,4 +1,3 @@
-/* oxlint-disable react-perf/jsx-no-new-object-as-prop */
 import type { WorkbenchFocusController } from '@workbench/focusRegions';
 import type { WorkbenchInternalStore } from '@workbench/workbenchStore';
 

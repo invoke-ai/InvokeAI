@@ -134,7 +134,7 @@ def test_pipeline_reraises_generation_error_without_hanging():
                 device=torch.device("cpu"),
                 dtype=torch.float32,
             )
-        except BaseException as e:  # noqa: BLE001 - capture whatever run() raises
+        except BaseException as e:
             result.append(e)
 
     thread = threading.Thread(target=_run, daemon=True)

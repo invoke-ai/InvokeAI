@@ -296,7 +296,7 @@ def test_download_image_rejects_unsafe_provider_url(monkeypatch: pytest.MonkeyPa
 class _LoopbackImageHandler(http.server.BaseHTTPRequestHandler):
     """Serves a valid PNG, so a successful fetch is indistinguishable from a real one."""
 
-    def do_GET(self):  # noqa: N802
+    def do_GET(self):
         body = _png_bytes(_make_image("red"))
         self.send_response(200)
         self.send_header("Content-Type", "image/png")

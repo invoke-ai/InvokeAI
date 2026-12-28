@@ -37,7 +37,6 @@ import { ChevronDownIcon, CircleStopIcon, PauseIcon, PlayIcon, RefreshCcwIcon } 
 import { useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
-/* eslint-disable react-perf/jsx-no-jsx-as-prop, react-perf/jsx-no-new-function-as-prop, react-perf/jsx-no-new-object-as-prop */
 import type { InstallQueueRow, InstallQueueSummary } from './queueModel';
 
 import { getInstallProgressValue, useInstallProgressCaption } from './InstallProgressCell';

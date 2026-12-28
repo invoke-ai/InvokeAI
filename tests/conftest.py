@@ -63,7 +63,7 @@ from tests.fixtures.database import (  # noqa: F401
 )
 from tests.fixtures.model_offload import offload_race  # noqa: F401
 from tests.fixtures.races import lost_races  # noqa: F401
-from tests.fixtures.sqlite_database import create_mock_sqlite_database  # noqa: F401
+from tests.fixtures.sqlite_database import create_mock_sqlite_database
 from tests.test_nodes import TestEventService
 
 # Splits CI runs by test file (`--shard`); inert without that option.
@@ -366,13 +366,13 @@ def pytest_sessionfinish(session: pytest.Session) -> None:
         output["peak_rss_bytes"] = _peak_rss_bytes()
 
 
-def pytest_testnodedown(node, error) -> None:  # noqa: ANN001  # xdist types are not exported
+def pytest_testnodedown(node, error) -> None:  # xdist types are not exported
     peak = getattr(node, "workeroutput", {}).get("peak_rss_bytes")
     if peak is not None:
         _worker_peak_rss[node.gateway.id] = peak
 
 
-def pytest_terminal_summary(terminalreporter) -> None:  # noqa: ANN001
+def pytest_terminal_summary(terminalreporter) -> None:
     if not _worker_peak_rss:
         return
     peaks = _worker_peak_rss.values()

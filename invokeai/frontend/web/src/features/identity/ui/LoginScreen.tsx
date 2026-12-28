@@ -61,6 +61,7 @@ export const LoginScreen = () => {
         const { user } = getAuthSession();
         if (user?.is_admin === true) {
           // Loaded on demand: the sign-in screen is in the initial bundle, and only an administrator gets the notice.
+          // oxlint-disable-next-line react/todo
           void import('./singleUserWorkNotice')
             .then(({ announceSingleUserWork }) =>
               announceSingleUserWork(t, user.user_id, () => void navigate({ to: '/users' }))

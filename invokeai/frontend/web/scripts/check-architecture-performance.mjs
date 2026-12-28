@@ -14,6 +14,7 @@ import {
   IMPORTER_REMEDY,
   isBudgetFailure,
   loadPerformanceReference,
+  loadsSource,
   measureRouteBuild,
   PERFORMANCE_GUIDE,
   PERFORMANCE_REFERENCE_DIR_VARIABLE,
@@ -64,10 +65,7 @@ if (updateBaseline) {
       return [
         routeId,
         {
-          baseline: {
-            ...Object.fromEntries(BUILD_METRIC_KEYS.map((key) => [key, measurement[key]])),
-            sourceOwners: measurement.sourceOwners,
-          },
+          baseline: Object.fromEntries(BUILD_METRIC_KEYS.map((key) => [key, measurement[key]])),
           owner: previousBudget.owner,
           remediationTicket: previousBudget.remediationTicket,
           source: previousBudget.source,
@@ -81,8 +79,7 @@ if (updateBaseline) {
     developmentInvalidation: baselineInput.developmentInvalidation,
     schemaVersion: 2,
     structural: {
-      ...baselineInput.structural,
-      editorForbiddenInitialChunkNames: [...baselineInput.structural.editorForbiddenInitialChunkNames].sort(),
+      editorForbiddenInitialSources: [...baselineInput.structural.editorForbiddenInitialSources].sort(),
       launchpadForbiddenInitialSources: [...baselineInput.structural.launchpadForbiddenInitialSources].sort(),
     },
   };
@@ -178,7 +175,7 @@ assert.equal(
 );
 failures.push(...getInactiveWidgetFailures(editor.sources));
 for (const forbidden of baseline.structural.launchpadForbiddenInitialSources) {
-  if (launchpad.sources.some((source) => source === forbidden || source.startsWith(forbidden))) {
+  if (loadsSource(launchpad, forbidden)) {
     failures.push({
       message: `launchpad eagerly includes ${forbidden}.`,
       owner: 'app',
@@ -187,8 +184,8 @@ for (const forbidden of baseline.structural.launchpadForbiddenInitialSources) {
     });
   }
 }
-for (const forbidden of baseline.structural.editorForbiddenInitialChunkNames) {
-  if (editor.chunkNames.includes(forbidden)) {
+for (const forbidden of baseline.structural.editorForbiddenInitialSources) {
+  if (loadsSource(editor, forbidden)) {
     failures.push({
       message: `editor eagerly includes ${forbidden}.`,
       owner: 'workbench',

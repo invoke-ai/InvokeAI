@@ -51,6 +51,7 @@ export const useInstallActions = () => {
         notify.error(t('models.modelInstallFailedToStart'), getApiErrorMessage(error, t('common.unknownError')));
 
         return false;
+        // oxlint-disable-next-line react/todo
       } finally {
         if (isAccountScopeCurrent(owner)) {
           setPendingSources((current) => {

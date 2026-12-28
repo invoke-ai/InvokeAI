@@ -68,6 +68,7 @@ const useLazyRelatedModelKeys = (modelKey: string | null): readonly string[] | n
     let disposed = false;
     let unsubscribe: (() => void) | undefined;
 
+    // oxlint-disable-next-line react/todo
     void import('@features/models/data/relationshipsStore').then((relationships) => {
       if (disposed) {
         return;

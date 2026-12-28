@@ -320,6 +320,7 @@ export const ScrubberField = ({
         return undefined;
       }
 
+      // oxlint-disable-next-line react/todo
       textObserverRef.current ??= new ResizeObserver(() => measureText(root));
       const observer = textObserverRef.current;
 

@@ -35,7 +35,6 @@ class ImageIndexRecordsBase(ABC):
         zero, non-floating dtype, or containing NaN/inf — since any of those poisons every
         batch it later appears in.
         """
-        pass
 
     @abstractmethod
     def get_embeddings(self, items: list[IndexedItem], model_id: str) -> tuple[list[IndexedItem], np.ndarray]:
@@ -52,12 +51,10 @@ class ImageIndexRecordsBase(ABC):
             there is no dim to report. Callers that need the dim must get it elsewhere rather
             than from `matrix.shape[1]`.
         """
-        pass
 
     @abstractmethod
     def delete_embedding(self, item: IndexedItem) -> None:
         """Delete all stored embeddings for an item (across all models)."""
-        pass
 
     @abstractmethod
     def delete_embeddings_for_other_models(self, model_id: str) -> int:
@@ -69,7 +66,6 @@ class ImageIndexRecordsBase(ABC):
         Returns:
             The number of rows deleted.
         """
-        pass
 
     @abstractmethod
     def list_unembedded_items(self, model_id: str, limit: int) -> list[IndexedItem]:
@@ -80,12 +76,10 @@ class ImageIndexRecordsBase(ABC):
         FIFO, not a per-kind quota: a large backlog of old images is indexed before newer
         videos, exactly as an all-image backlog is indexed in order.
         """
-        pass
 
     @abstractmethod
     def count_index_status(self, model_id: str) -> ImageIndexStatus:
         """Count eligible items of both kinds and how many are embedded under the given model."""
-        pass
 
     @abstractmethod
     def list_accessible_embedded_items(self, user_id: str | None, model_id: str) -> list[IndexedItem]:
@@ -102,7 +96,6 @@ class ImageIndexRecordsBase(ABC):
         The result is the input to the projection scope hash, so the ordering
         here must stay stable.
         """
-        pass
 
     @abstractmethod
     def get_custom_vocab_terms(self) -> list[str]:
@@ -112,7 +105,6 @@ class ImageIndexRecordsBase(ABC):
         merged with the bundled vocabulary at embedding-build time. The sorted
         order feeds the vocabulary fingerprint, so it must stay stable.
         """
-        pass
 
     @abstractmethod
     def set_custom_vocab_terms(self, terms: list[str]) -> None:
@@ -123,12 +115,10 @@ class ImageIndexRecordsBase(ABC):
         the vocabulary is a single small list edited as a whole, and replace
         semantics make the API idempotent.
         """
-        pass
 
     @abstractmethod
     def get_projection(self, user_id: str, model_id: str) -> ProjectionRecord | None:
         """Get the user's cached projection, or None if one was never computed."""
-        pass
 
     @abstractmethod
     def set_projection(
@@ -152,9 +142,7 @@ class ImageIndexRecordsBase(ABC):
             items: Indexed items, row-aligned with coords.
             coords: float32 array of shape (len(items), 2).
         """
-        pass
 
     @abstractmethod
     def delete_projection(self, user_id: str, model_id: str) -> None:
         """Delete the user's cached projection. Idempotent."""
-        pass

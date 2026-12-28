@@ -1,5 +1,4 @@
 import type { WidgetInstanceRuntimeMeta, WidgetRuntimeApi } from '@workbench/widgetContracts';
-/* oxlint-disable react-perf/jsx-no-jsx-as-prop */
 import type * as workbenchContext from '@workbench/WorkbenchContext';
 
 import { ChakraProvider } from '@chakra-ui/react';

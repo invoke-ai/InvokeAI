@@ -240,6 +240,7 @@ export const FontsRuntimeProvider = ({ children, runtime }: { children: ReactNod
 
     const deferredRuntime = ownedRuntime as DeferredFontRuntime;
     let cancelled = false;
+    // oxlint-disable-next-line react/todo
     void import('./runtime')
       .then(({ createFontRuntime }) => {
         const implementation = createFontRuntime();

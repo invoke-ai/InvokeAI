@@ -142,6 +142,7 @@ export const GalleryUiAdapterProvider = ({ children }: { children: ReactNode }) 
   });
   // Preload row dependencies here to avoid a second fetch wave after the gallery mounts.
   useMountEffect(() => {
+    // oxlint-disable-next-line react/todo
     void import('./GalleryImageActionsBridge');
 
     return itemMenu.dispose;
@@ -184,6 +185,7 @@ export const GalleryUiAdapterProvider = ({ children }: { children: ReactNode }) 
       galleryValues,
       // Loaded on first use, beside the item actions it shares with the item deletion dialog.
       getBoardMediaUsage: (boardId, signal) =>
+        // oxlint-disable-next-line react/todo
         import('@workbench/image-actions/mediaUsageReport').then(({ resolveMediaUsage }) =>
           resolveMediaUsage(
             { boardId, kind: 'board' },

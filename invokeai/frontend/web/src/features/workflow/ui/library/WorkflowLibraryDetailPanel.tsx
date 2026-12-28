@@ -336,6 +336,7 @@ export const WorkflowLibraryDetailPanel = memo(function WorkflowLibraryDetailPan
           isPublic,
           getApiErrorMessage(error, t('common.unknownError'))
         );
+        // oxlint-disable-next-line react/todo
       } finally {
         setVisibilityStates((current) => {
           const request = current.get(workflowId);

@@ -1,4 +1,3 @@
-/* oxlint-disable react-perf/jsx-no-new-object-as-prop */
 import type { GalleryUiAdapter } from '@features/gallery/react';
 
 import { getGallerySettings } from '@features/gallery/core/settings';

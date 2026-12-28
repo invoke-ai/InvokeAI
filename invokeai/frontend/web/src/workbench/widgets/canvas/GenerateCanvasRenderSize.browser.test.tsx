@@ -1,4 +1,3 @@
-/* oxlint-disable react-perf/jsx-no-new-function-as-prop, react-perf/jsx-no-new-object-as-prop */
 import type { CanvasRenderSize } from '@features/generation/react';
 import type { ReactNode } from 'react';
 

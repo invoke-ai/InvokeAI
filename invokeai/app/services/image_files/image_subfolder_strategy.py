@@ -20,7 +20,6 @@ class ImageSubfolderStrategy(ABC):
 
         `created_at` is the UTC moment the record will say the image was created, when it states one rather than
         being created now; the date strategy files under it, as the move planner does."""
-        pass
 
 
 class FlatStrategy(ImageSubfolderStrategy):

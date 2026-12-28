@@ -27,7 +27,6 @@ def test_reading_latent_statistics_does_not_request_vae_placement(node: str, mon
         @property
         def bn(self) -> None:
             assert handle._cache_record.is_locked
-            return None
 
     # A missing BN is optional for FLUX.2. The other nodes must reject it before loading anything else.
     with recording_model(NoStatsVAE(), requests, floor_gb=0) as handle:

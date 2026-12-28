@@ -114,7 +114,6 @@ const LoopBodyBoundaries = ({ boundaries }: { boundaries: LoopBodyBoundary[] }) 
             pointerEvents="none"
             position="absolute"
             // Inline, so moving a body node changes no generated class.
-            // eslint-disable-next-line react-perf/jsx-no-new-object-as-prop -- geometry; changes whenever this renders
             style={{
               height: bounds.height + BOUNDARY_PADDING * 2,
               transform: `translate(${bounds.x - BOUNDARY_PADDING}px, ${bounds.y - BOUNDARY_PADDING}px)`,

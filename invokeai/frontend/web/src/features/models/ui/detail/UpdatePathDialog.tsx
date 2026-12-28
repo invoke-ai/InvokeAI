@@ -1,4 +1,3 @@
-/* eslint-disable react-perf/jsx-no-jsx-as-prop, react-perf/jsx-no-new-function-as-prop */
 import type { ModelConfig } from '@features/models/core/types';
 
 import { Input, Portal, Stack, Text } from '@chakra-ui/react';

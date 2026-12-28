@@ -25,7 +25,6 @@ class ItemStorageABC(ABC, Generic[T]):
         :param item_id: the id of the item to get
         :raises ItemNotFoundError: if the item is not found
         """
-        pass
 
     @abstractmethod
     def set(self, item: T) -> None:
@@ -33,14 +32,12 @@ class ItemStorageABC(ABC, Generic[T]):
         Sets the item.
         :param item: the item to set
         """
-        pass
 
     @abstractmethod
     def delete(self, item_id: str) -> None:
         """
         Deletes the item, if it exists.
         """
-        pass
 
     def on_changed(self, on_changed: Callable[[T], None]) -> None:
         """Register a callback for when an item is changed"""

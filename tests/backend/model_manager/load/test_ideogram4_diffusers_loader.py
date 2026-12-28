@@ -593,7 +593,7 @@ def test_an_nf4_text_encoder_gets_past_the_guards(monkeypatch: pytest.MonkeyPatc
 
     try:
         run.load(root)
-    except Exception as exc:  # noqa: BLE001 - the point is *which* failure, not whether one happens
+    except Exception as exc:  # the point is *which* failure, not whether one happens
         assert "quantization side channel" not in str(exc), f"the guard fired on an nf4 encoder: {exc}"
         assert "reads only" not in str(exc), f"the spelling guard fired on an nf4 encoder: {exc}"
 
@@ -705,5 +705,5 @@ def test_a_dense_vae_gets_past_the_guard(monkeypatch: pytest.MonkeyPatch, tmp_pa
 
     try:
         run.load(tmp_path)
-    except Exception as exc:  # noqa: BLE001 - the point is *which* failure, not whether one happens
+    except Exception as exc:  # the point is *which* failure, not whether one happens
         assert "quantization side channel" not in str(exc), f"the guard fired on a dense VAE: {exc}"

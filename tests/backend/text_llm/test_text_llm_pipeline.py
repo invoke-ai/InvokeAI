@@ -238,7 +238,7 @@ def test_seeded_multinomial_is_repeatable_despite_concurrent_global_rng_use():
     def _interfere() -> None:
         try:
             torch.multinomial(probabilities, num_samples=10, replacement=True)
-        except BaseException as exc:  # noqa: BLE001 - re-raised on the main thread below
+        except BaseException as exc:
             worker_errors.append(exc)
 
     with _SeededMultinomialMode(seed=42):
@@ -345,7 +345,7 @@ def test_pipeline_seeded_generations_are_isolated_when_concurrent():
             try:
                 barrier.wait(timeout=5)
                 actual[seed] = _run(seed)
-            except BaseException as e:  # noqa: BLE001 - surface worker failures below
+            except BaseException as e:
                 errors.append(e)
 
         threads = [threading.Thread(target=_run_concurrently, args=(seed,), daemon=True) for seed in seeds]
@@ -524,7 +524,7 @@ def test_pipeline_reraises_generation_error_without_hanging():
     def _run() -> None:
         try:
             pipeline.run(prompt="test", device=torch.device("cpu"), dtype=torch.float32)
-        except BaseException as e:  # noqa: BLE001 - capture whatever run() raises
+        except BaseException as e:
             result.append(e)
 
     thread = threading.Thread(target=_run, daemon=True)

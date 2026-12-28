@@ -13,7 +13,6 @@ class WildcardRecordsStorageBase(ABC):
     @abstractmethod
     def get(self, wildcard_id: str) -> WildcardRecordDTO:
         """Gets a wildcard by id. Authorization is the caller's responsibility."""
-        pass
 
     @abstractmethod
     def create(self, wildcard: WildcardWithoutId, user_id: str) -> WildcardRecordDTO:
@@ -21,7 +20,6 @@ class WildcardRecordsStorageBase(ABC):
 
         Raises WildcardNameConflictError if the user already owns that name.
         """
-        pass
 
     @abstractmethod
     def update(self, wildcard_id: str, changes: WildcardChanges) -> WildcardRecordDTO:
@@ -29,12 +27,10 @@ class WildcardRecordsStorageBase(ABC):
 
         Raises WildcardNameConflictError if the rename collides with another of the owner's names.
         """
-        pass
 
     @abstractmethod
     def delete(self, wildcard_id: str) -> None:
         """Deletes a wildcard. Authorization is the caller's responsibility."""
-        pass
 
     @abstractmethod
     def delete_many(self, user_id: str, wildcard_ids: list[str]) -> list[str]:
@@ -42,9 +38,7 @@ class WildcardRecordsStorageBase(ABC):
 
         Unknown ids and other accounts' ids are skipped, so the result never confirms that they exist.
         """
-        pass
 
     @abstractmethod
     def get_many(self, user_id: str) -> list[WildcardRecordDTO]:
         """Gets every wildcard owned by user_id, ordered by name."""
-        pass

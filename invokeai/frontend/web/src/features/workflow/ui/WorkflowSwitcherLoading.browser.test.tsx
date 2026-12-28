@@ -74,7 +74,6 @@ describe('the workflow switcher while its scrolling list loads', () => {
     root = createRoot(host);
     commands.createWorkflow.mockClear();
     setWorkflowLibraryOpen(false);
-    // eslint-disable-next-line react-perf/jsx-no-new-object-as-prop -- intentionally minimal test adapter
     const adapter = {
       commands,
       project: { getSnapshot: () => SNAPSHOT, subscribe: () => () => {} },

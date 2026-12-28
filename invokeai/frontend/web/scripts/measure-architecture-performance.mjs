@@ -210,33 +210,6 @@ const getScriptSourceOwners = (scripts) => {
   return [...owners].sort();
 };
 
-const createSourceOwnerSets = (routes) => {
-  const sets = {};
-  const setIdByFingerprint = new Map();
-  const routeSetIds = new Map();
-
-  for (const route of routes) {
-    const fingerprint = JSON.stringify(route.scriptSourceOwners);
-    let setId = setIdByFingerprint.get(fingerprint);
-
-    if (!setId) {
-      const baseId = `${route.id}-static`;
-      setId = baseId;
-      let suffix = 2;
-      while (sets[setId]) {
-        setId = `${baseId}-${String(suffix)}`;
-        suffix += 1;
-      }
-      sets[setId] = route.scriptSourceOwners;
-      setIdByFingerprint.set(fingerprint, setId);
-    }
-
-    routeSetIds.set(`${route.id}:${route.stateProfile}`, setId);
-  }
-
-  return { routeSetIds, sets };
-};
-
 /** Wait for main-thread idle between switches so the next sample excludes the previous switch's work. */
 const settleMainThread = (page) =>
   page.evaluate(
@@ -758,46 +731,19 @@ try {
     schemaVersion: 2,
   };
   if (updateBaseline) {
-    const previousBaseline = JSON.parse(await readFile(baselinePath, 'utf8'));
-    const sourceOwnerSets = createSourceOwnerSets(routeReports);
     const baseline = {
-      browserExecutable: report.browserExecutable,
       capturedAt: new Date().toISOString().slice(0, 10),
       routes: routeReports.map((route) => ({
         activatedResourceBaseline: route.activatedResources,
-        domContentLoadedMedianMs: route.domContentLoadedMedianMs,
         id: route.id,
-        layoutAckMedianMs: route.layoutAckMedianMs,
-        layoutReturnSwitchMedianMs: route.layoutReturnSwitchMedianMs,
-        layoutSwitchMedianMs: route.layoutSwitchMedianMs,
-        loadMedianMs: route.loadMedianMs,
-        longestTaskMaxMs: route.longestTaskMaxMs,
         owner: route.owner,
-        projectSwitchMedianMs: route.projectSwitchMedianMs,
         readyMark: route.readyMark,
         remediationTicket: route.remediationTicket,
         resourceBaseline: route.resources,
-        routeReadyMedianMs: route.routeReadyMedianMs,
-        scriptSourceOwnerSet: sourceOwnerSets.routeSetIds.get(`${route.id}:${route.stateProfile}`),
         stateProfile: route.stateProfile,
       })),
       sampling: sampleConfig,
       schemaVersion: 2,
-      scriptSourceOwnerSets: sourceOwnerSets.sets,
-      timingPolicy:
-        previousBaseline.schemaVersion === 2
-          ? previousBaseline.timingPolicy
-          : {
-              enforce: false,
-              longTaskTargetMs: 50,
-              runner: {
-                id: 'unconfigured',
-                minimumStableRuns: 20,
-                observedStableRuns: 0,
-                stable: false,
-              },
-              tolerancePercent: 0.1,
-            },
     };
     validateBrowserBaseline(baseline);
     await writeFile(baselinePath, `${JSON.stringify(baseline, null, 2)}\n`);
@@ -834,11 +780,7 @@ try {
           `${route.id}/${route.stateProfile} semantic-ready mark changed from ${expected.readyMark} to ${route.readyMark}.`
         );
       }
-      const routeFailures = checkBrowserRouteBudget(
-        route,
-        expected,
-        baseline.scriptSourceOwnerSets[expected.scriptSourceOwnerSet]
-      );
+      const routeFailures = checkBrowserRouteBudget(route, expected);
       failures.push(...routeFailures);
       if (routeFailures.length > 0) {
         await captureFailureTrace(

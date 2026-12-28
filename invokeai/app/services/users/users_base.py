@@ -31,7 +31,6 @@ class UserServiceBase(ABC):
         Raises:
             ValueError: If neither username nor email is given, either already exists, or (when strict) password is weak
         """
-        pass
 
     @abstractmethod
     def get(self, user_id: str) -> UserDTO | None:
@@ -43,7 +42,6 @@ class UserServiceBase(ABC):
         Returns:
             UserDTO if found, None otherwise
         """
-        pass
 
     @abstractmethod
     def get_many(self, user_ids: Sequence[str]) -> dict[str, UserDTO]:
@@ -55,7 +53,6 @@ class UserServiceBase(ABC):
         Returns:
             A dict keyed by user_id; ids with no matching user are absent.
         """
-        pass
 
     @abstractmethod
     def get_by_email(self, email: str) -> UserDTO | None:
@@ -67,7 +64,6 @@ class UserServiceBase(ABC):
         Returns:
             UserDTO if found, None otherwise
         """
-        pass
 
     @abstractmethod
     def get_by_username(self, username: str) -> UserDTO | None:
@@ -79,7 +75,6 @@ class UserServiceBase(ABC):
         Returns:
             UserDTO if found, None otherwise
         """
-        pass
 
     @abstractmethod
     def update(self, user_id: str, changes: UserUpdateRequest, strict_password_checking: bool = True) -> UserDTO:
@@ -102,7 +97,6 @@ class UserServiceBase(ABC):
             LastAdministratorError: If demoting or deactivating this user would leave the
                 instance with no active administrator
         """
-        pass
 
     @abstractmethod
     def delete(self, user_id: str) -> None:
@@ -116,7 +110,6 @@ class UserServiceBase(ABC):
             LastAdministratorError: If deleting this user would leave the instance with no
                 active administrator
         """
-        pass
 
     @abstractmethod
     def authenticate(self, identifier: str, password: str) -> UserDTO | None:
@@ -129,7 +122,6 @@ class UserServiceBase(ABC):
         Returns:
             UserDTO if authentication successful, None otherwise
         """
-        pass
 
     @abstractmethod
     def verify_password(self, user_id: str, password: str) -> bool:
@@ -142,7 +134,6 @@ class UserServiceBase(ABC):
         Returns:
             True if it matches; False if not, or for an unknown account or the `system` account
         """
-        pass
 
     @abstractmethod
     def has_admin(self) -> bool:
@@ -151,7 +142,6 @@ class UserServiceBase(ABC):
         Returns:
             True if at least one admin user exists, False otherwise
         """
-        pass
 
     @abstractmethod
     def create_admin(self, user_data: UserCreateRequest, strict_password_checking: bool = True) -> UserDTO:
@@ -170,7 +160,6 @@ class UserServiceBase(ABC):
         Raises:
             ValueError: If admin already exists or (when strict) password is weak
         """
-        pass
 
     @abstractmethod
     def list_users(self, limit: int = 100, offset: int = 0) -> list[UserDTO]:
@@ -183,12 +172,10 @@ class UserServiceBase(ABC):
         Returns:
             List of users
         """
-        pass
 
     @abstractmethod
     def get_first_admin(self) -> UserDTO | None:
         """The first active administrator, by creation; None if there is none."""
-        pass
 
     @abstractmethod
     def has_single_user_work(self) -> bool:
@@ -197,12 +184,10 @@ class UserServiceBase(ABC):
         Returns:
             True if the internal `system` account owns work a transfer would move
         """
-        pass
 
     @abstractmethod
     def single_user_work(self, admin_id: str) -> SingleUserWork:
         """What `transfer_single_user_work` would move to this administrator, by kind."""
-        pass
 
     @abstractmethod
     def transfer_single_user_work(
@@ -220,7 +205,6 @@ class UserServiceBase(ABC):
             ValueError: If a job of `system`'s is running, or the administrator wrote a conflicting row meanwhile;
                 nothing moved
         """
-        pass
 
     @abstractmethod
     def return_work_to_single_user(self, user_id: str) -> tuple[SingleUserWorkTransfer, ClientStateTransfer]:
@@ -232,7 +216,6 @@ class UserServiceBase(ABC):
             ValueError: If there is no such account, it has queued or running jobs, or the account wrote a
                 conflicting row meanwhile; nothing moved
         """
-        pass
 
     @abstractmethod
     def count_admins(self) -> int:
@@ -241,4 +224,3 @@ class UserServiceBase(ABC):
         Returns:
             The number of active admin users
         """
-        pass

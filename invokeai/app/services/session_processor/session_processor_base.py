@@ -24,7 +24,6 @@ class SessionRunnerBase(ABC):
             profiler: The profiler to use for session profiling via cProfile. Omit to disable profiling. Basic session
                 stats will be still be recorded and logged when profiling is disabled.
         """
-        pass
 
     @abstractmethod
     def run(self, queue_item: SessionQueueItem) -> None:
@@ -33,7 +32,6 @@ class SessionRunnerBase(ABC):
         Args:
             queue_item: The session to run.
         """
-        pass
 
     @abstractmethod
     def run_node(self, invocation: BaseInvocation, queue_item: SessionQueueItem) -> None:
@@ -43,7 +41,6 @@ class SessionRunnerBase(ABC):
             invocation: The invocation to run.
             queue_item: The session queue item.
         """
-        pass
 
 
 class SessionProcessorBase(ABC):
@@ -58,17 +55,14 @@ class SessionProcessorBase(ABC):
     @abstractmethod
     def resume(self) -> SessionProcessorStatus:
         """Starts or resumes the session processor"""
-        pass
 
     @abstractmethod
     def pause(self) -> SessionProcessorStatus:
         """Pauses the session processor"""
-        pass
 
     @abstractmethod
     def get_status(self) -> SessionProcessorStatus:
         """Gets the status of the session processor"""
-        pass
 
     @abstractmethod
     def get_running_queue_item_owners(self) -> set[str]:
@@ -79,7 +73,6 @@ class SessionProcessorBase(ABC):
         the connected users — an account can be deleted out-of-process while its only
         evidence on this server is the node it is executing.
         """
-        pass
 
 
 class OnBeforeRunNode(Protocol):

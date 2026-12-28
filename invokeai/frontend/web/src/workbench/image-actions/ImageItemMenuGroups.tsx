@@ -705,6 +705,7 @@ const ModelOnlyUpscaleFactorItem = ({
     const owner = captureAccountScope();
 
     // Loaded on pick: the menu is part of the editor's startup graph.
+    // oxlint-disable-next-line react/todo
     void import('./modelOnlyUpscale')
       .then(({ queueModelOnlyUpscale }) =>
         queueModelOnlyUpscale({

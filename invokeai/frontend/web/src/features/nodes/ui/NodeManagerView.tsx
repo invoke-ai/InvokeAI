@@ -1,4 +1,3 @@
-/* eslint-disable react-perf/jsx-no-jsx-as-prop */
 import { ensureCustomNodePacksLoaded, getCustomNodesSnapshot } from '@features/nodes/data/nodesStore';
 import { NodeInstallQueue } from '@features/nodes/ui/install-queue/NodeInstallQueue';
 import {

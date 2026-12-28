@@ -1,4 +1,3 @@
-/* eslint-disable react-perf/jsx-no-new-object-as-prop -- test injects a fake workflow UI adapter */
 import type { InvocationTemplate } from '@features/workflow/contracts';
 import type { WorkflowUiAdapter } from '@features/workflow/ui/WorkflowUiContext';
 import type { AddNodeConnectionFilter } from '@features/workflow/ui/workflowUiStore';

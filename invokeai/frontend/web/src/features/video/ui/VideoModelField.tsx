@@ -1,4 +1,3 @@
-/* oxlint-disable react-perf/jsx-no-new-function-as-prop, react-perf/jsx-no-jsx-as-prop -- the React Compiler memoizes these handlers and elements, as in GenerateModelCard. */
 import type { MainModelConfig } from '@features/generation/contracts';
 import type { ModelConfig, ModelTaxonomyType } from '@features/models';
 import type { VideoWidgetValues } from '@features/video/core/types';

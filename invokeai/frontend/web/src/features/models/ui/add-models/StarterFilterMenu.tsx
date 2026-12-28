@@ -2,7 +2,6 @@ import type { StarterModelFilters, StarterSortField } from '@features/models/cor
 import type { ModelTaxonomyType } from '@features/models/core/types';
 import type { ModelFilterSortOption } from '@features/models/ui/shared/ModelFilterMenu';
 
-/* eslint-disable react-perf/jsx-no-jsx-as-prop, react-perf/jsx-no-new-array-as-prop, react-perf/jsx-no-new-function-as-prop, react-perf/jsx-no-new-object-as-prop */
 import { ModelFilterMenu } from '@features/models/ui/shared/ModelFilterMenu';
 import { useTranslation } from 'react-i18next';
 

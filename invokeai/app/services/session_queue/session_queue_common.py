@@ -616,8 +616,6 @@ class ClearResult(BaseModel):
 class PruneResult(ClearResult):
     """Result of pruning the session queue"""
 
-    pass
-
 
 class CancelByBatchIDsResult(BaseModel):
     """Result of canceling by list of batch ids"""
@@ -627,8 +625,6 @@ class CancelByBatchIDsResult(BaseModel):
 
 class CancelByDestinationResult(CancelByBatchIDsResult):
     """Result of canceling by a destination"""
-
-    pass
 
 
 class DeleteByDestinationResult(BaseModel):
@@ -640,19 +636,13 @@ class DeleteByDestinationResult(BaseModel):
 class DeleteAllExceptCurrentResult(DeleteByDestinationResult):
     """Result of deleting all except current"""
 
-    pass
-
 
 class CancelByQueueIDResult(CancelByBatchIDsResult):
     """Result of canceling by queue id"""
 
-    pass
-
 
 class CancelAllExceptCurrentResult(CancelByBatchIDsResult):
     """Result of canceling all except current"""
-
-    pass
 
 
 class IsEmptyResult(BaseModel):

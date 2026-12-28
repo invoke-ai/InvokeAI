@@ -1,4 +1,3 @@
-/* eslint-disable react-perf/jsx-no-jsx-as-prop */
 import type { SystemStyleObject } from '@chakra-ui/react';
 import type { ProjectRecordDTO } from '@workbench/projects/api';
 

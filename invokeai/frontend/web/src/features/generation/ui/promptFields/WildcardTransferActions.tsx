@@ -89,6 +89,7 @@ export const WildcardTransferActions = ({ catalog }: { catalog: WildcardCatalog 
             ? t('widgets.generate.dynamicPrompts.couldNotImportAfter', { done, total: actionCount })
             : t('widgets.generate.dynamicPrompts.couldNotImport')
         );
+        // oxlint-disable-next-line react/todo
       } finally {
         setIsBusy(false);
         setPendingImport(null);
@@ -127,6 +128,7 @@ export const WildcardTransferActions = ({ catalog }: { catalog: WildcardCatalog 
             ? t('widgets.generate.dynamicPrompts.couldNotReadFile', { name: caught.fileName })
             : t('widgets.generate.dynamicPrompts.couldNotImport')
         );
+        // oxlint-disable-next-line react/todo
       } finally {
         setIsBusy(false);
       }

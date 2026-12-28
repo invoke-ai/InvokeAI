@@ -212,7 +212,7 @@ class TextLLMPipeline:
                 formatted_prompt: str = self._tokenizer.apply_chat_template(
                     messages, tokenize=False, add_generation_prompt=True, enable_thinking=False
                 )
-            except Exception as e:  # noqa: BLE001 - jinja2 TemplateError is not importable here
+            except Exception as e:  # jinja2 TemplateError is not importable here
                 # Some chat templates (notably Gemma) reject a dedicated "system" role. Fold the
                 # system prompt into the first user turn and retry instead of failing the expansion.
                 if system_prompt and "system role" in str(e).lower():

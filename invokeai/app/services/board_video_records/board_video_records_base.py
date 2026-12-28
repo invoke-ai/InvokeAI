@@ -10,12 +10,10 @@ class BoardVideoRecordStorageBase(ABC):
     @abstractmethod
     def add_video_to_board(self, board_id: str, video_name: str) -> None:
         """Adds a video to a board."""
-        pass
 
     @abstractmethod
     def remove_video_from_board(self, video_name: str) -> None:
         """Removes a video from a board."""
-        pass
 
     @abstractmethod
     def get_all_board_video_names_for_board(
@@ -30,15 +28,12 @@ class BoardVideoRecordStorageBase(ABC):
         When ``user_id`` is provided, results are restricted to videos owned by that user;
         pass ``None`` for the admin path (no per-user restriction).
         """
-        pass
 
     @abstractmethod
     def get_board_for_video(self, video_name: str) -> Optional[str]:
         """Gets a video's board id, if it has one."""
-        pass
 
     @abstractmethod
     def get_counts_for_board(self, board_id: str) -> tuple[int, int]:
         """Gets the numbers of videos and of asset-category (non-'general') videos on a board, intermediates not
         counted."""
-        pass

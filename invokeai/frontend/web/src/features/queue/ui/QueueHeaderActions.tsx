@@ -195,6 +195,7 @@ const InvocationCacheSection = ({ children }: { children: ReactNode }) => {
           t(`widgets.queue.invocationCache.${command}Failed`),
           getApiErrorMessage(error, t('widgets.queue.invocationCache.couldNotChange'))
         );
+        // oxlint-disable-next-line react/todo
       } finally {
         setBusy(null);
       }
@@ -305,6 +306,7 @@ const ModelCacheRow = () => {
         t('widgets.queue.modelCache.clearFailed'),
         getApiErrorMessage(clearError, t('widgets.queue.modelCache.couldNotClear'))
       );
+      // oxlint-disable-next-line react/todo
     } finally {
       setBusy(false);
     }

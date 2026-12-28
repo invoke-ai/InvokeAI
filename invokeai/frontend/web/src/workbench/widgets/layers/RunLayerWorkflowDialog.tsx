@@ -414,6 +414,7 @@ export const RunLayerWorkflowDialog = ({
       if (session.isCurrent(request.token)) {
         setError(t('widgets.layers.runWorkflow.failed', { message: messageOf(error) }));
       }
+      // oxlint-disable-next-line react/todo
     } finally {
       if (session.isCurrent(request.token)) {
         setIsRunning(false);

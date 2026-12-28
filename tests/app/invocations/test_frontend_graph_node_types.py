@@ -30,7 +30,7 @@ import pytest
 from pydantic import TypeAdapter, ValidationError
 
 from invokeai.app.invocations.baseinvocation import BaseInvocation, InvocationRegistry
-from invokeai.app.services.shared.graph import *  # noqa: F401 F403 -- imports all invocations, populating the registry
+from invokeai.app.services.shared.graph import *  # noqa: F403 -- imports all invocations, populating the registry
 from invokeai.app.services.shared.graph import are_connection_types_compatible
 
 _WEB_SRC = Path(__file__).parents[3] / "invokeai" / "frontend" / "web" / "src"

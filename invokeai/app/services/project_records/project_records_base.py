@@ -81,7 +81,6 @@ class ProjectRecordsStorageBase(ABC):
             ProjectDocumentInvalidError: The document or the workspace is not standards-compliant UTF-8 JSON.
             ProjectDocumentTooLargeError: The project document or the workspace exceeds the storage limit.
         """
-        pass
 
     @abstractmethod
     def get(
@@ -98,12 +97,10 @@ class ProjectRecordsStorageBase(ABC):
             ProjectCanvasSchemaUnsupportedError: The caller cannot safely edit the stored schema.
             ProjectDocumentSchemaUnsupportedError: The caller does not understand the stored document schema.
         """
-        pass
 
     @abstractmethod
     def list(self, user_id: str) -> list[ProjectSummaryDTO]:
         """List the user's projects as lightweight summaries, oldest first."""
-        pass
 
     @abstractmethod
     def update(
@@ -142,7 +139,6 @@ class ProjectRecordsStorageBase(ABC):
             ProjectDocumentInvalidError: The document is not standards-compliant UTF-8 JSON.
             ProjectDocumentTooLargeError: The project document exceeds the storage limit.
         """
-        pass
 
     @abstractmethod
     def save_workspace(
@@ -167,7 +163,6 @@ class ProjectRecordsStorageBase(ABC):
             ProjectDocumentInvalidError: The workspace is not standards-compliant UTF-8 JSON.
             ProjectDocumentTooLargeError: The workspace exceeds the storage limit.
         """
-        pass
 
     @abstractmethod
     def delete(self, user_id: str, project_id: str, boards: Literal["release", "delete"] = "release") -> None:
@@ -177,7 +172,6 @@ class ProjectRecordsStorageBase(ABC):
         released to the Library, where they keep their media, or deleted with the project. No media
         is ever deleted here — losing a board returns its items to Uncategorized.
         """
-        pass
 
     @abstractmethod
     def get_board_snapshot(self, user_id: str, project_id: str) -> ProjectBoardSnapshotDTO:
@@ -190,7 +184,6 @@ class ProjectRecordsStorageBase(ABC):
         Raises:
             ProjectRecordNotFoundError: No such project for this user.
         """
-        pass
 
     @abstractmethod
     def get_board_id(self, user_id: str, project_id: str) -> str:
@@ -199,4 +192,3 @@ class ProjectRecordsStorageBase(ABC):
         Raises:
             ProjectRecordNotFoundError: No such project for this user.
         """
-        pass

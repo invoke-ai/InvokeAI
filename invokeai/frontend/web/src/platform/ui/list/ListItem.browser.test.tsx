@@ -1,4 +1,3 @@
-/* eslint-disable react-perf/jsx-no-jsx-as-prop, react-perf/jsx-no-new-function-as-prop */
 import { ChakraProvider, Field, Input } from '@chakra-ui/react';
 import { system } from '@theme/system';
 import { act, type ReactElement } from 'react';

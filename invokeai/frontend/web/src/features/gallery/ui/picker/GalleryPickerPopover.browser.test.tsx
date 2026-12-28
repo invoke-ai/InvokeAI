@@ -1,4 +1,3 @@
-/* oxlint-disable react-perf/jsx-no-new-object-as-prop, react-perf/jsx-no-jsx-as-prop, react-perf/jsx-no-new-array-as-prop */
 import type { GalleryItem } from '@features/gallery/core/items';
 import type { GalleryBoard } from '@features/gallery/core/types';
 import type { GalleryItemContextMenuRequest, GalleryUiAdapter } from '@features/gallery/react';

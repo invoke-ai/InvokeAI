@@ -1,4 +1,3 @@
-/* oxlint-disable react-perf/jsx-no-jsx-as-prop */
 import type { NumberInput as ChakraNumberInput } from '@chakra-ui/react';
 import type { ClipboardEvent, InputEvent, KeyboardEvent, ReactNode, SyntheticEvent } from 'react';
 

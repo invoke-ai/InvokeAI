@@ -271,9 +271,9 @@ class QwenImage21DenoiseInvocation(BaseInvocation, WithMetadata):
         }
         if used_prefix_cache is not None:
             updates[PREFIX_CACHE_METADATA_KEY] = used_prefix_cache
-        updates["loras"] = serialize_lora_metadata(getattr(self.transformer, "loras", None))
+        updates["loras"] = serialize_lora_metadata(self.transformer.loras)
 
-        return build_denoise_metadata(getattr(self, "metadata", None), updates)
+        return build_denoise_metadata(self.metadata, updates)
 
     @torch.no_grad()
     def invoke(self, context: InvocationContext) -> LatentsMetaOutput:

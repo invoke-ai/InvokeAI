@@ -145,6 +145,7 @@ export const useStagedResultGallerySave = (
             type: 'error',
           });
         }
+        // oxlint-disable-next-line react/todo
       } finally {
         savingImages.delete(name);
       }

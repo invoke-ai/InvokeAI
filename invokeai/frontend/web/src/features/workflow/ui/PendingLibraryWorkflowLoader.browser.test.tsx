@@ -1,4 +1,3 @@
-/* eslint-disable react-perf/jsx-no-new-object-as-prop -- the test wires a fake adapter directly */
 import type { ProjectWorkflowEntry } from '@features/workflow/core/types';
 import type { WorkflowUiAdapter } from '@features/workflow/ui/WorkflowUiContext';
 

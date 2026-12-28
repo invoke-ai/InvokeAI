@@ -231,7 +231,6 @@ describe('WorkflowMenuItems', () => {
 
   const renderMenu = async (graph: ProjectGraphState, source?: ProjectWorkflowSource) => {
     const project = createMutablePort(projectSnapshot(graph, source));
-    // eslint-disable-next-line react-perf/jsx-no-new-object-as-prop -- intentionally minimal test adapter
     const adapter = {
       commands,
       getProjectGraph: () => graph,
@@ -412,7 +411,6 @@ describe('WorkflowHeaderActions', () => {
     const graph = createProjectGraph('workflow-1');
     project = createMutablePort({ ...projectSnapshot(graph, source), ...history });
     commands = createCommands();
-    // eslint-disable-next-line react-perf/jsx-no-new-object-as-prop -- intentionally minimal test adapter
     const adapter = {
       CommandShortcut: ({ commandId }: { commandId: string }) => <kbd>{commandId}</kbd>,
       commands,
@@ -540,7 +538,6 @@ describe('WorkflowWidgetLabel', () => {
 
   const renderProject = async (snapshot: ReturnType<typeof projectWithWorkflows>) => {
     project = createMutablePort(snapshot);
-    // eslint-disable-next-line react-perf/jsx-no-new-object-as-prop -- intentionally minimal test adapter
     const adapter = { commands, project: project.port } as unknown as WorkflowUiAdapter;
 
     await act(() => {

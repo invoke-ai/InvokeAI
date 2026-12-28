@@ -1,4 +1,3 @@
-/* oxlint-disable react-perf/jsx-no-jsx-as-prop -- ListItem slots take JSX; the React Compiler memoizes them. */
 import type { LayoutPreset } from '@workbench/layoutContracts';
 
 import { Box, Icon, Portal } from '@chakra-ui/react';

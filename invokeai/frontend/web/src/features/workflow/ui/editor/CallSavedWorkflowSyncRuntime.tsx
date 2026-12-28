@@ -150,6 +150,9 @@ const needsDynamicFieldSync = (
 
 /** Reconciles asynchronously loaded child workflow forms into the project document. */
 export const CallSavedWorkflowSyncRuntime = () => {
+  // Mounts once and renders nothing, so memoized handlers would only add bytes to the workflow route.
+  'use no memo';
+
   const queryClient = useQueryClient();
   const { t } = useTranslation();
   const { commands, notifications: notify, project: projectPort } = useWorkflowUi();
@@ -390,7 +393,6 @@ export const CallSavedWorkflowSyncRuntime = () => {
     }
   };
 
-  /* eslint-disable react-hooks/rules-of-hooks -- useMountEffect is the repository's explicit useEffect wrapper */
   useMountEffect(() => {
     const reconciler = createDeferredCallSavedWorkflowReconciler(reconcile);
     reconciler.schedule();
@@ -436,7 +438,6 @@ export const CallSavedWorkflowSyncRuntime = () => {
       unsubscribeLibrary();
     };
   });
-  /* eslint-enable react-hooks/rules-of-hooks */
 
   return null;
 };

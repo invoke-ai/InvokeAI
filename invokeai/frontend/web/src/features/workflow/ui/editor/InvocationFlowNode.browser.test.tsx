@@ -9,7 +9,6 @@ import type { WorkflowUiAdapter } from '@features/workflow/ui/WorkflowUiContext'
 import type { ProjectGraphAction } from '@features/workflow/utility';
 
 import openapi from '@api/openapi.json';
-/* eslint-disable react-perf/jsx-no-new-object-as-prop, react-perf/jsx-no-new-array-as-prop -- each render mounts a fresh flow on purpose */
 import { Box, ChakraProvider } from '@chakra-ui/react';
 import { DndContext, type DragStartEvent } from '@dnd-kit/core';
 import { GalleryUiProvider, type GalleryUiAdapter } from '@features/gallery/react';

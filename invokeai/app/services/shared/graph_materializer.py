@@ -4195,5 +4195,3 @@ class _ExecutionNodeBuilder:
 
 class _ExecutionMaterializer(_ExecutionNodeBuilder):
     """Compatibility planner facade for unsupported and legacy graphs."""
-
-    pass

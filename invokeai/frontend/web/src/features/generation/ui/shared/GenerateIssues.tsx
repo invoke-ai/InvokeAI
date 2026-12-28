@@ -249,7 +249,6 @@ const IssueFixButton = ({
     flexShrink={0}
     size="xs"
     variant="outline"
-    // oxlint-disable-next-line react-perf/jsx-no-new-function-as-prop -- one button per shown issue.
     onClick={(event) => {
       const button = event.currentTarget;
 

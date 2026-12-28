@@ -1,4 +1,3 @@
-/* oxlint-disable react-perf/jsx-no-new-object-as-prop, react-perf/jsx-no-new-function-as-prop, react-perf/jsx-no-new-array-as-prop */
 import type { AspectRatioPresetsPort } from '@features/generation/contracts';
 import type { StoredAspectRatioPreset } from '@workbench/settings/contracts';
 

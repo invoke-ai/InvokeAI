@@ -1,5 +1,4 @@
 import type { GenerationModelCatalogItem as ModelConfig } from '@features/generation/contracts';
-/* oxlint-disable react-perf/jsx-no-new-object-as-prop, react-perf/jsx-no-new-function-as-prop, react-perf/jsx-no-new-array-as-prop, react-perf/jsx-no-jsx-as-prop */
 import type { GenerateLora, GenerateModelConfig, LoraModelConfig } from '@features/generation/core/types';
 
 import { Box, Stack, Text } from '@chakra-ui/react';

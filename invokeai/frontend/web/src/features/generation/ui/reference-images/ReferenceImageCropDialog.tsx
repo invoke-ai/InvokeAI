@@ -488,6 +488,7 @@ export const ReferenceImageCropDialog = ({
         message: error instanceof Error ? error.message : String(error),
         namespace: 'generation',
       });
+      // oxlint-disable-next-line react/todo
     } finally {
       if (!isFullCrop && isAccountScopeCurrent(owner)) {
         setIsApplying(false);
@@ -521,6 +522,7 @@ export const ReferenceImageCropDialog = ({
         message: error instanceof Error ? error.message : String(error),
         namespace: 'generation',
       });
+      // oxlint-disable-next-line react/todo
     } finally {
       if (isAccountScopeCurrent(owner)) {
         setIsSaving(false);

@@ -1,4 +1,3 @@
-/* oxlint-disable react-perf/jsx-no-new-function-as-prop */
 import type { GenerateModelConfig, GenerateSettings } from '@features/generation/core/types';
 
 import { MenuActionItem } from '@platform/ui/Menu';

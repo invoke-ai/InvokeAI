@@ -3,7 +3,6 @@ import { ManagerQueueTable } from '@platform/ui/ManagerQueue';
 import { DownloadIcon } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
-/* eslint-disable react-perf/jsx-no-new-function-as-prop, react-perf/jsx-no-new-object-as-prop */
 import type { InstallQueueRow } from './queueModel';
 
 import { InstallJobRow } from './InstallJobRow';

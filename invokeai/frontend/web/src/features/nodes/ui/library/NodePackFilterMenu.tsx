@@ -1,6 +1,5 @@
 import type { NodePackFilters, NodePackSortField } from '@features/nodes/core/library';
 
-/* eslint-disable react-perf/jsx-no-jsx-as-prop, react-perf/jsx-no-new-function-as-prop, react-perf/jsx-no-new-object-as-prop */
 import { Icon, Menu, Portal, Text } from '@chakra-ui/react';
 import { ManagerFilterMenu, ManagerFilterResetItem } from '@platform/ui/ManagerLayout';
 import { MenuContent } from '@platform/ui/Menu';

@@ -29,7 +29,6 @@ import {
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
-/* eslint-disable react-perf/jsx-no-jsx-as-prop, react-perf/jsx-no-new-array-as-prop, react-perf/jsx-no-new-function-as-prop, react-perf/jsx-no-new-object-as-prop */
 import type { InstallQueueRow, InstallRowStatus } from './queueModel';
 
 import { hasInstallProgressBar, InstallProgressBar, useInstallProgressCaption } from './InstallProgressCell';

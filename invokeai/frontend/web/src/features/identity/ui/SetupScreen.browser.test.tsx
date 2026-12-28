@@ -1,4 +1,3 @@
-/* oxlint-disable react-perf/jsx-no-new-function-as-prop */
 import type { AuthSession } from '@features/identity/session';
 
 import { ChakraProvider } from '@chakra-ui/react';

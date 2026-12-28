@@ -174,6 +174,7 @@ export const WorkflowSelectionRequestRuntime = ({
     }
 
     if (pendingMountFit.current) {
+      // oxlint-disable-next-line react/todo
       mountTransform.current ??= transform;
 
       if (mountTransform.current.some((value, index) => value !== transform[index])) {
@@ -200,12 +201,12 @@ export const WorkflowSelectionRequestRuntime = ({
     return pendingMountFit.current !== null || (requestTargets !== null && requestTargets.length > 0);
   });
 
-  /* eslint-disable react-hooks/rules-of-hooks -- useMountEffect is the repository's explicit useEffect wrapper */
+  // The linter cannot see useMountEffect as an effect, so it rejects calling the effect events from it.
   useMountEffect(() => {
     // The flow store ticks on every node mount, measure, and drag frame; it is watched only while a fit waits on it.
     let unsubscribeFlow: (() => void) | null = null;
     const onFitInputChange = () => {
-      const isPending = applyRequestedFit();
+      const isPending = applyRequestedFit(); // oxlint-disable-line react-hooks/rules-of-hooks
 
       if (isPending && !unsubscribeFlow) {
         unsubscribeFlow = store.subscribe(onFitInputChange);
@@ -215,10 +216,10 @@ export const WorkflowSelectionRequestRuntime = ({
       }
     };
     const pendingRequestTimer = window.setTimeout(() => {
-      applyRequestedSelection();
+      applyRequestedSelection(); // oxlint-disable-line react-hooks/rules-of-hooks
       onFitInputChange();
     }, 0);
-    const unsubscribeSelection = workflowSelectionStore.subscribe(applyRequestedSelection);
+    const unsubscribeSelection = workflowSelectionStore.subscribe(applyRequestedSelection); // oxlint-disable-line react-hooks/rules-of-hooks
     const unsubscribeFitRequests = workflowFitViewRequestStore.subscribe(onFitInputChange);
     const unsubscribeTemplates = subscribeInvocationTemplates(onFitInputChange);
 
@@ -239,7 +240,6 @@ export const WorkflowSelectionRequestRuntime = ({
       unsubscribeFlow?.();
     };
   });
-  /* eslint-enable react-hooks/rules-of-hooks */
 
   return null;
 };

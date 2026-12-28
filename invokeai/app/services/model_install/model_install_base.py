@@ -141,7 +141,6 @@ class ModelInstallServiceBase(ABC):
         The previous support for recursing into a local folder and loading all model-like files
         has been removed.
         """
-        pass
 
     @abstractmethod
     def import_model(
@@ -192,7 +191,7 @@ class ModelInstallServiceBase(ABC):
         """Return the ModelInstallJob corresponding to the provided id. Raises ValueError if no job has that ID."""
 
     @abstractmethod
-    def list_jobs(self) -> List[ModelInstallJob]:  # noqa D102
+    def list_jobs(self) -> List[ModelInstallJob]:
         """
         List active and complete install jobs.
         """

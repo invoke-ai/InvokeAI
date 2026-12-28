@@ -89,6 +89,7 @@ export const GalleryBoardsPanel = () => {
     let boardIds: Map<GalleryItemKey, string> | undefined;
 
     return (itemKey: GalleryItemKey) =>
+      // oxlint-disable-next-line react/todo
       (boardIds ??= new Map(gallery.items.map((item) => [toGalleryItemKey(item), item.boardId]))).get(itemKey);
   }, [gallery.items]);
 

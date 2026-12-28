@@ -339,6 +339,7 @@ const FontLibrary = () => {
       const scope = canManageSharedFonts ? uploadScope : 'private';
       const owner = captureAccountScope();
       const next = selected.map<UploadItem>((file) => ({
+        // oxlint-disable-next-line react/todo
         id: `upload-${nextUploadId++}`,
         name: file.name,
         status: 'queued',
@@ -452,6 +453,7 @@ const FontLibrary = () => {
           ...current,
         ].slice(0, 12)
       );
+      // oxlint-disable-next-line react/todo
     } finally {
       setIsRescanning(false);
     }

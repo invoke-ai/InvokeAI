@@ -1,5 +1,4 @@
 import type { ExternalProviderConfig } from '@features/models/data/api';
-/* eslint-disable react-perf/jsx-no-jsx-as-prop, react-perf/jsx-no-new-array-as-prop, react-perf/jsx-no-new-function-as-prop, react-perf/jsx-no-new-object-as-prop */
 import type { ElementType } from 'react';
 
 import { HStack, Input, Stack, Switch, Text } from '@chakra-ui/react';

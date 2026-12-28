@@ -29,13 +29,11 @@ class IntermediatesServiceBase(ABC):
     @abstractmethod
     def hold_cached_media(self, session_id: str, references: MediaReferences) -> bool:
         """Pin existing cached media until the consuming queue session ends; False means recompute."""
-        pass
 
     @abstractmethod
     def get_active_queue_uses(self, references: MediaReferences) -> list[ActiveQueueMediaUse]:
         """The active queue items whose sessions name any of these media, with each item's account: the work the
         cleanup treats as active."""
-        pass
 
     @abstractmethod
     def replace_browser_hold(
@@ -79,14 +77,11 @@ class IntermediatesServiceBase(ABC):
     @abstractmethod
     def list_operations(self, caller: IntermediatesCaller) -> list[IntermediatesOperation]:
         """The caller's retained operations, newest first."""
-        pass
 
     @abstractmethod
     def clear_all_images_now(self, caller: IntermediatesCaller) -> int:
         """The legacy instance-wide clear: every safe intermediate image, synchronously. Admin only."""
-        pass
 
     @abstractmethod
     def count_safe_images(self, caller: IntermediatesCaller) -> int:
         """The legacy count: the intermediate images `clear_all_images_now` would delete, within the caller's view."""
-        pass

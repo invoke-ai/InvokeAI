@@ -184,9 +184,8 @@ class Ideogram4DenoiseInvocation(BaseInvocation, WithMetadata):
             "guidance": effective_guidance,
             "ideogram4_sampler_preset": self.sampler_preset,
             "seed": self.seed,
+            "model": self.transformer.transformer,
         }
-        if getattr(self, "transformer", None) is not None:
-            updates["model"] = self.transformer.transformer
         if self.steps is not None:
             updates["ideogram4_steps"] = self.steps
         if self.guidance_scale is not None:
@@ -197,13 +196,11 @@ class Ideogram4DenoiseInvocation(BaseInvocation, WithMetadata):
             updates["ideogram4_unconditional_model"] = self.unconditional_transformer.transformer
 
         updates["loras"] = serialize_lora_metadata(
-            getattr(self.transformer, "loras", None),
-            getattr(self.unconditional_transformer, "loras", None)
-            if self.unconditional_transformer is not None
-            else None,
+            self.transformer.loras,
+            self.unconditional_transformer.loras if self.unconditional_transformer is not None else None,
         )
 
-        metadata = build_denoise_metadata(getattr(self, "metadata", None), updates)
+        metadata = build_denoise_metadata(self.metadata, updates)
         if _explicit_mu(self.mu) is None:
             # The node runs the preset's mu, so a mu recorded by an upstream node does not describe this image.
             metadata.root.pop("ideogram4_mu", None)

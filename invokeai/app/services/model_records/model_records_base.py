@@ -186,7 +186,6 @@ class ModelRecordServiceBase(ABC):
 
         Raises DuplicateModelException when a model with the same path or key is installed.
         """
-        pass
 
     @abstractmethod
     def del_model(self, key: str) -> None:
@@ -197,7 +196,6 @@ class ModelRecordServiceBase(ABC):
 
         Can raise an UnknownModelException
         """
-        pass
 
     @abstractmethod
     def update_model(self, key: str, changes: ModelRecordChanges, allow_class_change: bool = False) -> AnyModelConfig:
@@ -212,7 +210,6 @@ class ModelRecordServiceBase(ABC):
         A non-null change to a field that neither the current nor the resulting config class has raises ValueError
         and nothing is written.
         """
-        pass
 
     @abstractmethod
     def replace_model(self, key: str, new_config: AnyModelConfig) -> AnyModelConfig:
@@ -224,7 +221,6 @@ class ModelRecordServiceBase(ABC):
         :param key: Unique key for the model to be updated.
         :param new_config: The new model config to write.
         """
-        pass
 
     @abstractmethod
     def get_model(self, key: str) -> AnyModelConfig:
@@ -235,12 +231,10 @@ class ModelRecordServiceBase(ABC):
 
         Exceptions: UnknownModelException
         """
-        pass
 
     @abstractmethod
     def get_model_paths(self) -> list[str]:
         """Return the path of every model record, also of a record whose config no longer validates."""
-        pass
 
     @abstractmethod
     def exists(self, key: str) -> bool:
@@ -249,7 +243,6 @@ class ModelRecordServiceBase(ABC):
 
         :param key: Unique key for the model to be deleted
         """
-        pass
 
     @abstractmethod
     def search_by_path(
@@ -257,7 +250,6 @@ class ModelRecordServiceBase(ABC):
         path: Union[str, Path],
     ) -> List[AnyModelConfig]:
         """Return the model(s) having the indicated path."""
-        pass
 
     @abstractmethod
     def search_by_hash(
@@ -265,7 +257,6 @@ class ModelRecordServiceBase(ABC):
         hash: str,
     ) -> List[AnyModelConfig]:
         """Return the model(s) having the indicated original hash."""
-        pass
 
     @abstractmethod
     def search_by_attr(
@@ -288,7 +279,6 @@ class ModelRecordServiceBase(ABC):
         If none of the optional filters are passed, will return all
         models in the database.
         """
-        pass
 
     def all_models(self) -> List[AnyModelConfig]:
         """Return all the model configs in the database."""

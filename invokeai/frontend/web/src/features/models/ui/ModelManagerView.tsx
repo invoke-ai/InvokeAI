@@ -1,4 +1,3 @@
-/* eslint-disable react-perf/jsx-no-jsx-as-prop */
 import { ensureModelsLoaded, getModelsSnapshot } from '@features/models/data/modelsStore';
 import { InstallQueueBar } from '@features/models/ui/install-queue/InstallQueueBar';
 import {

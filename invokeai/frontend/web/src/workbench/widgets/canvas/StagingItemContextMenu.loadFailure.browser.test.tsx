@@ -1,4 +1,3 @@
-/* oxlint-disable react-perf/jsx-no-new-object-as-prop */
 import type * as MenuModule from '@platform/ui/Menu';
 import type { CanvasCandidateSlot } from '@workbench/canvasStagingView';
 import type * as WorkbenchContextModule from '@workbench/WorkbenchContext';

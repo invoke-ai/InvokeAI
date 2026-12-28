@@ -1,4 +1,4 @@
-/* eslint-disable react-perf/jsx-no-jsx-as-prop, react-perf/jsx-no-new-array-as-prop, react-perf/jsx-no-new-function-as-prop, react-perf/jsx-no-new-object-as-prop */
+/* eslint-disable react-perf/jsx-no-jsx-as-prop, react-perf/jsx-no-new-function-as-prop */
 import type { ModelRecordChanges, StarterModel } from '@features/models/core/types';
 import type { ElementType } from 'react';
 
@@ -245,6 +245,7 @@ export const AddModelsView = () => {
 
     setInstallingBundle(bundle.name);
 
+    // oxlint-disable-next-line react/todo
     try {
       const queued = await installMany(getStarterBundleInstallSources(bundle));
 
@@ -353,6 +354,7 @@ export const AddModelsView = () => {
 
         scanAbortRef.current = abort;
         setScanOrigin(origin);
+        // oxlint-disable-next-line react/todo
         try {
           const results = await scanFolderForModels(path, AbortSignal.any([owner.signal, abort.signal]));
 

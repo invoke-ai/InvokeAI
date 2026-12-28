@@ -1,4 +1,3 @@
-/* oxlint-disable react-perf/jsx-no-new-object-as-prop */
 import type { GenerateWidgetValues, MainModelConfig } from '@features/generation/contracts';
 import type * as ModelsModule from '@features/models';
 import type { QueueItemReadModel } from '@features/queue/contracts';

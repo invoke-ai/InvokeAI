@@ -135,6 +135,7 @@ export const useControlSourceActions = ({
         t('widgets.layers.control.source.frameFailed'),
         error instanceof Error ? error.message : String(error)
       );
+      // oxlint-disable-next-line react/todo
     } finally {
       setIsFillingFromFrame(false);
     }

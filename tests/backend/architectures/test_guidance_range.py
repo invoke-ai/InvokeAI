@@ -18,7 +18,7 @@ from typing import Any
 import pytest
 
 from invokeai.app.invocations.baseinvocation import InvocationRegistry
-from invokeai.app.services.shared.graph import *  # noqa: F401 F403 -- imports all invocations, populating the registry
+from invokeai.app.services.shared.graph import *  # noqa: F403 -- imports all invocations, populating the registry
 from invokeai.backend.architectures import generative_bases
 from invokeai.backend.architectures.capabilities import architecture_capabilities
 from invokeai.backend.architectures.facets.default_settings import DefaultSettingsFacet

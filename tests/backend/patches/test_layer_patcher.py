@@ -68,7 +68,6 @@ def test_apply_smart_model_patches_retains_patch_cache_handle_for_context_lifeti
 
         def __exit__(self, *args):
             self.is_entered = False
-            return None
 
     handle_ref: weakref.ReferenceType[CacheHandle] | None = None
 
@@ -101,7 +100,6 @@ class _PinTracker:
 
     def __exit__(self, *args):
         self.exit_count += 1
-        return None
 
 
 def test_apply_smart_model_patches_exits_every_pin_on_normal_exit():

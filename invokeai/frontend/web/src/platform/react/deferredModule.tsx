@@ -86,7 +86,6 @@ export const createDeferredModule = <Module,>(importModule: () => Promise<Module
   let loaded: Module | null = null;
   let pending: Promise<Module> | null = null;
   // Made once per deferred module, so `Deferred` passes the same object on every render.
-  // eslint-disable-next-line react-perf/jsx-no-new-object-as-prop
   const source: DeferredSource<Module> = {
     getLoaded: () => loaded,
     load: () =>

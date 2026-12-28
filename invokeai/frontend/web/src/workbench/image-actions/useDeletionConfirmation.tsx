@@ -270,6 +270,7 @@ export const useDeletionConfirmation = (): {
           : null
     );
 
+    // oxlint-disable-next-line react/todo
     try {
       await pending.executeDeletion();
     } finally {

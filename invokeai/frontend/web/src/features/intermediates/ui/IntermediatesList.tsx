@@ -1,4 +1,3 @@
-/* eslint-disable react-perf/jsx-no-jsx-as-prop, react-perf/jsx-no-new-function-as-prop */
 import type { IntermediatesRow } from '@features/intermediates/core/types';
 import type { ListRowProps } from '@platform/ui/list/List';
 import type { TFunction } from 'i18next';

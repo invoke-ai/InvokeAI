@@ -13,9 +13,10 @@ import torch
 from invokeai.app.invocations.fields import Ideogram4ConditioningField
 from invokeai.app.invocations.ideogram4 import ideogram4_denoise
 from invokeai.app.invocations.ideogram4.ideogram4_denoise import Ideogram4DenoiseInvocation
+from invokeai.app.invocations.model import ModelIdentifierField, TransformerField
 from invokeai.backend.ideogram4.modeling_ideogram4 import Ideogram4Config, Ideogram4Transformer
 from invokeai.backend.ideogram4.sampling_utils import LATENT_DIM
-from invokeai.backend.model_manager.taxonomy import BaseModelType
+from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelType
 from invokeai.backend.stable_diffusion.diffusion.conditioning_data import (
     ConditioningFieldData,
     Ideogram4ConditioningInfo,
@@ -66,7 +67,16 @@ def test_each_step_previews_the_flux2_space_latent_through_the_shared_callback(
         ),
     )
     invocation = Ideogram4DenoiseInvocation.model_construct(
-        positive_conditioning=Ideogram4ConditioningField(conditioning_name="c"), width=64, height=32, steps=2
+        transformer=TransformerField(
+            transformer=ModelIdentifierField(
+                key="m", hash="h", name="Ideogram 4", base=BaseModelType.Ideogram4, type=ModelType.Main
+            ),
+            loras=[],
+        ),
+        positive_conditioning=Ideogram4ConditioningField(conditioning_name="c"),
+        width=64,
+        height=32,
+        steps=2,
     )
 
     invocation.invoke(context)  # type: ignore[arg-type]

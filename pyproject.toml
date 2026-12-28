@@ -698,7 +698,7 @@ ignore = [
   "B008", # https://docs.astral.sh/ruff/rules/function-call-in-default-argument/
   "B904", # https://docs.astral.sh/ruff/rules/raise-without-from-inside-except/
 ]
-select = ["B", "C", "E", "F", "W", "I", "TID"]
+select = ["B", "C", "E", "F", "W", "I", "TID", "PIE790", "PLR1711", "RUF100"]
 
 [tool.ruff.lint.per-file-ignores]
 # Vendored from the diffusers MiniMax-H3 branch (see invokeai/backend/minimax_h3/__init__.py);

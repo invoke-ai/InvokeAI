@@ -218,6 +218,7 @@ export const GenerateReferenceImagesContent = ({
           return currentSettings;
         }
 
+        // oxlint-disable-next-line react/todo
         found ??= { at, referenceImage };
         return {
           ...currentSettings,

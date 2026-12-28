@@ -17,7 +17,6 @@ class ObjectSerializerBase(ABC, Generic[T]):
         :param name: The name of the object to load.
         :raises ObjectNotFoundError: if the object is not found
         """
-        pass
 
     @abstractmethod
     def save(self, obj: T) -> str:
@@ -25,7 +24,6 @@ class ObjectSerializerBase(ABC, Generic[T]):
         Saves the object, returning its name.
         :param obj: The object to save.
         """
-        pass
 
     @abstractmethod
     def delete(self, name: str) -> None:
@@ -33,7 +31,6 @@ class ObjectSerializerBase(ABC, Generic[T]):
         Deletes the object, if it exists.
         :param name: The name of the object to delete.
         """
-        pass
 
     def on_deleted(self, on_deleted: Callable[[str], None]) -> None:
         """Register a callback for when an object is deleted"""

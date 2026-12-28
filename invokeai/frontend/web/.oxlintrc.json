@@ -1,6 +1,9 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
   "plugins": ["typescript", "react", "import", "unicorn", "oxc", "react-perf", "jsx-a11y", "eslint"],
+  "options": {
+    "reportUnusedDisableDirectives": "error"
+  },
   "categories": {
     "correctness": "error"
   },
@@ -79,8 +82,7 @@
     "react/jsx-no-useless-fragment": "error",
     "react/exhaustive-deps": "error",
 
-    // Omit optimization-only todo and suppression diagnostics. Identity-trigger/ref-only dependencies use
-    // react/exhaustive-deps rather than compiler dependency rules.
+    // Identity-trigger/ref-only dependencies use react/exhaustive-deps rather than compiler dependency rules.
     "react/capitalized-calls": "error",
     "react/error-boundaries": "error",
     "react/globals": "error",
@@ -92,10 +94,12 @@
     "react/preserve-manual-memoization": "error",
     "react/purity": "error",
     "react/refs": "error",
+    "react/rule-suppression": "error",
     "react/set-state-in-effect": "error",
     "react/set-state-in-render": "error",
     "react/static-components": "error",
     "react/syntax": "error",
+    "react/todo": "error",
     "react/unsupported-syntax": "error",
     "react/use-memo": "error",
     "react/void-use-memo": "error",
@@ -107,30 +111,11 @@
     // checks the resulting tree.
     "jsx-a11y/prefer-tag-over-role": "off",
 
-    "react-perf/jsx-no-new-object-as-prop": [
-      "error",
-      {
-        "nativeAllowList": "all"
-      }
-    ],
-    "react-perf/jsx-no-new-function-as-prop": [
-      "error",
-      {
-        "nativeAllowList": "all"
-      }
-    ],
-    "react-perf/jsx-no-new-array-as-prop": [
-      "error",
-      {
-        "nativeAllowList": "all"
-      }
-    ],
-    "react-perf/jsx-no-jsx-as-prop": [
-      "error",
-      {
-        "nativeAllowList": "all"
-      }
-    ],
+    // The React Compiler caches these; the overrides below keep them on where it skips code.
+    "react-perf/jsx-no-new-object-as-prop": "off",
+    "react-perf/jsx-no-new-function-as-prop": "off",
+    "react-perf/jsx-no-new-array-as-prop": "off",
+    "react-perf/jsx-no-jsx-as-prop": "off",
 
     "require-await": "error",
 
@@ -164,6 +149,116 @@
     "vitest/require-mock-type-parameters": "off"
   },
   "overrides": [
+    {
+      // The React Compiler skips code in these files, so inline props there still need stable identities by hand.
+      // scripts/react-compiler-skips.test.mjs keeps the list exact.
+      "files": [
+        "src/app/GalleryUiAdapter.tsx",
+        "src/app/GenerationUiAdapter.tsx",
+        "src/app/I18nController.tsx",
+        "src/app/QueueRuntimeAdapter.tsx",
+        "src/app/QueueUiAdapter.tsx",
+        "src/app/router.tsx",
+        "src/features/fonts/react.tsx",
+        "src/features/fonts/ui/FontsPage.tsx",
+        "src/features/gallery/ui/GalleryBoardMenu.tsx",
+        "src/features/gallery/ui/GalleryBoardsPanel.tsx",
+        "src/features/gallery/ui/GalleryWidgetView.tsx",
+        "src/features/gallery/ui/picker/GalleryMediaSlot.tsx",
+        "src/features/gallery/ui/picker/GalleryPickerView.tsx",
+        "src/features/generation/ui/GenerateAdvancedFields.tsx",
+        "src/features/generation/ui/promptFields/PositivePromptActions.tsx",
+        "src/features/generation/ui/promptFields/PositivePromptField.tsx",
+        "src/features/generation/ui/promptFields/PromptTemplateEditor.tsx",
+        "src/features/generation/ui/promptFields/PromptTemplatesPanel.tsx",
+        "src/features/generation/ui/promptFields/SystemPromptsField.tsx",
+        "src/features/generation/ui/promptFields/WildcardTransferActions.tsx",
+        "src/features/generation/ui/reference-images/GenerateReferenceImagesSection.tsx",
+        "src/features/generation/ui/reference-images/ReferenceImageCropDialog.tsx",
+        "src/features/generation/ui/shared/CapabilitiesGate.tsx",
+        "src/features/identity/ui/LoginScreen.tsx",
+        "src/features/identity/ui/ProfileDialog.tsx",
+        "src/features/identity/ui/SetupScreen.tsx",
+        "src/features/identity/ui/SingleUserWorkBanner.tsx",
+        "src/features/identity/ui/UserFormDialog.tsx",
+        "src/features/models/ui/ModelsUiContext.tsx",
+        "src/features/models/ui/add-models/AddModelsView.tsx",
+        "src/features/models/ui/components/ModelSelect.tsx",
+        "src/features/models/ui/detail/ModelDetail.tsx",
+        "src/features/models/ui/detail/ModelEditForm.tsx",
+        "src/features/models/ui/detail/ModelSettingsMenuItems.tsx",
+        "src/features/models/ui/detail/RelatedModelsSection.tsx",
+        "src/features/models/ui/launchpad/ModelsNotice.tsx",
+        "src/features/models/ui/shared/ModelActionsMenu.tsx",
+        "src/features/queue/ui/CancelQueueItemButton.tsx",
+        "src/features/queue/ui/QueueHeaderActions.tsx",
+        "src/features/queue/ui/QueueItemDetailActions.tsx",
+        "src/features/queue/ui/QueueItemRow.tsx",
+        "src/features/queue/ui/RetryQueueItemButton.tsx",
+        "src/features/video/ui/VideoReferenceListField.tsx",
+        "src/features/workflow/ui/PendingLibraryWorkflowLoader.tsx",
+        "src/features/workflow/ui/editor/CallSavedWorkflowSyncRuntime.tsx",
+        "src/features/workflow/ui/editor/WorkflowEditorView.tsx",
+        "src/features/workflow/ui/editor/WorkflowSelectionRequestRuntime.tsx",
+        "src/features/workflow/ui/fields/FileFieldInput.tsx",
+        "src/features/workflow/ui/fields/WorkflowFieldInput.tsx",
+        "src/features/workflow/ui/graph-preview/GraphPreviewMoreMenu.tsx",
+        "src/features/workflow/ui/graph-preview/GraphPreviewSnapshot.tsx",
+        "src/features/workflow/ui/library/WorkflowLibraryBrowsePanes.tsx",
+        "src/features/workflow/ui/library/WorkflowLibraryDetailPanel.tsx",
+        "src/features/workflow/ui/library/WorkflowLibraryList.tsx",
+        "src/features/workflow/ui/library/WorkflowLibraryThumbnail.tsx",
+        "src/features/workflow/ui/library/WorkflowPublicationHost.tsx",
+        "src/features/workflow/ui/library/useWorkflowLibraryEntryActions.tsx",
+        "src/features/workflow/ui/library/workflowLibraryCollection.tsx",
+        "src/platform/ui/ConfirmDialog.tsx",
+        "src/platform/ui/RenameDialog.tsx",
+        "src/platform/ui/ScrubberField.tsx",
+        "src/platform/ui/SeedInput.tsx",
+        "src/platform/ui/Select.tsx",
+        "src/platform/ui/Tooltip.tsx",
+        "src/platform/ui/list/List.tsx",
+        "src/workbench/components/WorkbenchUnavailableScreen.tsx",
+        "src/workbench/image-actions/ImageContextMenu.tsx",
+        "src/workbench/image-actions/ImageItemMenuGroups.tsx",
+        "src/workbench/image-actions/useDeletionConfirmation.tsx",
+        "src/workbench/palette/CommandPaletteRows.tsx",
+        "src/workbench/projects/components/OpenProjectDialog.tsx",
+        "src/workbench/queue-integration/QueueRecoveryNotice.tsx",
+        "src/workbench/settings/GalleryMaintenance.tsx",
+        "src/workbench/settings/ImageStorageSettings.tsx",
+        "src/workbench/settings/MaxQueueHistorySettings.tsx",
+        "src/workbench/settings/WidgetSettingsButton.tsx",
+        "src/workbench/shell/CenterArea.tsx",
+        "src/workbench/shell/PasteMediaRuntime.tsx",
+        "src/workbench/shell/ProjectConflictBanner.tsx",
+        "src/workbench/shell/topbar/InvokeButton.tsx",
+        "src/workbench/shell/topbar/LayoutPresetStrip.tsx",
+        "src/workbench/widgets/canvas/CanvasWidgetView.tsx",
+        "src/workbench/widgets/canvas/MissingFontsDialog.tsx",
+        "src/workbench/widgets/canvas/tool-options/FilterOptions.tsx",
+        "src/workbench/widgets/canvas/tool-options/GradientOptions.tsx",
+        "src/workbench/widgets/canvas/tool-options/TextOptions.tsx",
+        "src/workbench/widgets/canvas/tool-options/geometryForm.tsx",
+        "src/workbench/widgets/canvas/tool-options/layerTransformFields.tsx",
+        "src/workbench/widgets/layers/ControlLayerStatusIcon.tsx",
+        "src/workbench/widgets/layers/RegionalGuidanceSettings.tsx",
+        "src/workbench/widgets/layers/RunLayerWorkflowDialog.tsx",
+        "src/workbench/widgets/layers/VectorLayerSettings.tsx",
+        "src/workbench/widgets/layers/panes/OverviewPane.tsx",
+        "src/workbench/widgets/layers/panes/TransformPane.tsx",
+        "src/workbench/widgets/notifications/NotificationsList.tsx",
+        "src/workbench/widgets/preview/PreviewDetailsPanel.tsx",
+        "src/workbench/widgets/preview/PreviewDropSurface.tsx",
+        "src/workbench/widgets/preview/PreviewFrame.tsx"
+      ],
+      "rules": {
+        "react-perf/jsx-no-new-object-as-prop": ["error", { "nativeAllowList": "all" }],
+        "react-perf/jsx-no-new-function-as-prop": ["error", { "nativeAllowList": "all" }],
+        "react-perf/jsx-no-new-array-as-prop": ["error", { "nativeAllowList": "all" }],
+        "react-perf/jsx-no-jsx-as-prop": ["error", { "nativeAllowList": "all" }]
+      }
+    },
     {
       // Allow scoped autofocus for task-entry dialogs, authentication, and inline rename.
       "files": [

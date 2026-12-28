@@ -1,4 +1,3 @@
-/* oxlint-disable react-perf/jsx-no-new-object-as-prop, react-perf/jsx-no-new-function-as-prop */
 import { Box, ChakraProvider, Flex } from '@chakra-ui/react';
 import { system } from '@theme/system';
 import { act, useRef, useState } from 'react';

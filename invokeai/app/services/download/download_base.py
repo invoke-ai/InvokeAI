@@ -323,7 +323,6 @@ class DownloadQueueServiceBase(ABC):
            the end of the existing file.
 
         """
-        pass
 
     @abstractmethod
     def multifile_download(
@@ -357,7 +356,6 @@ class DownloadQueueServiceBase(ABC):
         MultiFileDownloadJob. `on_start` runs as each part starts, once its response
         headers have arrived; the first call is the job's start.
         """
-        pass
 
     @abstractmethod
     def submit_multifile_download(self, job: MultiFileDownloadJob) -> None:
@@ -366,7 +364,6 @@ class DownloadQueueServiceBase(ABC):
 
         :param job: A MultiFileDownloadJob created with multifile_download()
         """
-        pass
 
     @abstractmethod
     def submit_download_job(
@@ -385,7 +382,6 @@ class DownloadQueueServiceBase(ABC):
         :param on_start, on_progress, on_complete, on_error: Callbacks for the indicated
          events.
         """
-        pass
 
     @abstractmethod
     def list_jobs(self) -> List[DownloadJob]:
@@ -394,7 +390,6 @@ class DownloadQueueServiceBase(ABC):
 
         :returns List[DownloadJob]: List of download jobs whose state is not "completed."
         """
-        pass
 
     @abstractmethod
     def id_to_job(self, id: int) -> DownloadJob:
@@ -406,31 +401,26 @@ class DownloadQueueServiceBase(ABC):
         Exceptions:
         * UnknownJobIDException
         """
-        pass
 
     @abstractmethod
     def cancel_all_jobs(self) -> None:
         """Cancel all active and enquedjobs."""
-        pass
 
     @abstractmethod
     def prune_jobs(self) -> None:
         """Prune completed and errored queue items from the job list."""
-        pass
 
     @abstractmethod
     def cancel_job(self, job: DownloadJobBase) -> None:
         """Cancel the job, clearing partial downloads and putting it into ERROR state."""
-        pass
 
-    def pause_job(self, job: DownloadJobBase) -> None:  # noqa D401
+    def pause_job(self, job: DownloadJobBase) -> None:
         """Pause the job, preserving partial downloads."""
         raise NotImplementedError
 
     @abstractmethod
     def join(self) -> None:
         """Wait until all jobs are off the queue."""
-        pass
 
     @abstractmethod
     def wait_for_job(self, job: DownloadJobBase, timeout: int = 0) -> DownloadJobBase:
@@ -443,4 +433,3 @@ class DownloadQueueServiceBase(ABC):
         :param timeout: Wait up to indicated number of seconds. Raise a TimeoutError if
         the job hasn't completed within the indicated time.
         """
-        pass

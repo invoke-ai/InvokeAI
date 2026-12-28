@@ -86,7 +86,7 @@ def test_concurrent_lazy_init_downloads_and_constructs_exactly_once(
         try:
             barrier.wait(timeout=10)
             SafetyChecker._load_safety_checker()
-        except BaseException as e:  # noqa: BLE001 - surface anything the thread hit
+        except BaseException as e:
             errors.append(e)
 
     threads = [threading.Thread(target=worker) for _ in range(8)]

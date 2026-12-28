@@ -143,8 +143,6 @@ class Config:
         self.database_path = database_path
         self.outputs_path = outputs_path
 
-        return
-
 
 class ImportStats:
     """DTO for tracking work progress."""

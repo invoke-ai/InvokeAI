@@ -23,6 +23,7 @@ Shared generated API contracts and their CI gates: [../api/AGENTS.md](../api/AGE
 
 - Polished desktop experience: deliberate layouts, responsive interactions, cohesive accessible controls, complete loading/empty/error/recovery states.
 - No direct `useEffect`, adapters included; existing effects are not precedent. Derive during render, act in event handlers, fetch through Query, subscribe via external-store adapters; `@platform/react/useMountEffect` only for stable mount/unmount registration. Changing an effect's behavior: migrate it, without unrelated sweeps. Rationale, layout effects, identity resets, and what lint does not catch: [React adapters](ARCHITECTURE.md#react-adapters).
+- No hand-written `useMemo`, `useCallback` or `memo` in files the React Compiler compiles, except where correctness needs a cached identity or the cache deliberately coarsens recomputation. Skipped code carries a `react/todo` suppression or sits in a file listed in [the lint configuration](.oxlintrc.json); keep both shrinking.
 - Reuse Platform controls, Chakra/theme tokens, icons, interactions. No second styling system, no generic Next.js/SWR patterns. Import controls by subpath (`@platform/ui/Button`): the `@platform/ui` barrel's importer budget is full.
 - Include disabled states. Keep keyboard operation, visible and restored focus, accessible names, pointer alternatives.
 - Icon-only controls get the platform `Tooltip`, menu and popover triggers included (share `useTooltipTriggerIds` between root and Tooltip). Never native `title`.
@@ -38,16 +39,15 @@ No Python backend: `pnpm dev:mock` serves the app against the in-repo mock backe
 - Stop servers by PID (`ss -ltnp`), not `pkill -f`: its pattern can match the invoking shell. Restart after merges that add mock endpoints.
 - Provider/context error from a `?t=` module after source edits: full reload before calling it a product bug. HMR can split context modules.
 
-## Tests and comments
+## Tests
 
-The package keeps a lean suite and lets code speak for itself. These rules tighten the root standard.
+The package keeps a lean suite. This rule tightens the root standard.
 
 - Test each owner's core contract and its costliest failures: persisted-data compatibility, account/project isolation, security, destructive operations, recall contracts. Not every edge case, caller, past bug or layout detail. One test per behavior, at the cheapest level that proves it. Browser tests only for what needs a real browser: focus, pointer, storage, rendering. A marginal test is deleted, not kept just in case.
-- Names, types and structure carry meaning. Comment only what a reader would otherwise get wrong or undo: a hidden constraint, compatibility rule, backend/external parity, or workaround. One line where possible. No doc comments that restate a name or type, no test narration, no history.
 
 ## Performance and validation
 
-- Check rendering/subscriptions, galleries/lists, pointer handlers, Canvas resources, lazy loading, request scheduling. Use existing virtualization/lazy boundaries. Memoize only identified costs.
+- Check rendering/subscriptions, galleries/lists, pointer handlers, Canvas resources, lazy loading, request scheduling. Use existing virtualization/lazy boundaries.
 - Preserve disposal, bounded memory, account transitions, responsive input. Never update goldens/baselines to hide regressions.
 - Install from this directory: `pnpm install --frozen-lockfile`.
 - Shared development machine: use the [bounded local verification profile](VERIFICATION.md#bounded-local-verification). Same gates, fewer test workers.

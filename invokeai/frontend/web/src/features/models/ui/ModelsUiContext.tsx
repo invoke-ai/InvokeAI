@@ -157,6 +157,7 @@ export const useOpenModelInManager = (): ((modelKey: string) => void) | null => 
     (modelKey: string) => {
       const owner = captureAccountScope();
       const location = router.state.location;
+      // oxlint-disable-next-line react/todo
       void import('./uiStore').then(({ openModelDetail }) => {
         if (
           !isAccountScopeCurrent(owner) ||
@@ -184,6 +185,7 @@ export const useOpenAddModelsSearch = (): ((query: string) => void) | null => {
     (query: string) => {
       const owner = captureAccountScope();
       const location = router.state.location;
+      // oxlint-disable-next-line react/todo
       void import('./uiStore').then(({ requestAddModelsSearch }) => {
         if (
           !isAccountScopeCurrent(owner) ||

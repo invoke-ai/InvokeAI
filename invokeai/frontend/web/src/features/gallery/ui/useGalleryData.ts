@@ -476,6 +476,7 @@ export const useGalleryData = ({
         setRetryingSparseErrors((current) => new Map(current).set(errorKey, error));
       }
 
+      // oxlint-disable-next-line react/todo
       try {
         await refetchPage();
       } finally {

@@ -1,4 +1,3 @@
-/* oxlint-disable react-perf/jsx-no-new-object-as-prop */
 import type { FieldInputTemplate } from '@features/workflow/contracts';
 import type { WorkflowFieldInputProps } from '@features/workflow/ui/fields/WorkflowFieldInput';
 

@@ -141,7 +141,7 @@ def rank0_only(func: Callable) -> Callable:
     """
 
     @functools.wraps(func)
-    def wrapper(*args, **kwargs):  # noqa: ANN202
+    def wrapper(*args, **kwargs):
         if is_rank0():
             return func(*args, **kwargs)
         else:
@@ -160,7 +160,7 @@ def rank0_first(func: Callable) -> Callable:
     """run the function on rank 0 first, then on other ranks."""
 
     @functools.wraps(func)
-    def wrapper(*args, **kwargs):  # noqa: ANN202
+    def wrapper(*args, **kwargs):
         if is_rank0():
             result = func(*args, **kwargs)
         barrier()
@@ -220,7 +220,7 @@ class DistributedDataParallel(torch.nn.parallel.DistributedDataParallel):
         # Cache the original model.forward() method.
         original_forward = self.module.forward
 
-        def wrapped_training_step(*_args, **_kwargs):  # noqa: ANN202
+        def wrapped_training_step(*_args, **_kwargs):
             # Unpatch immediately before calling training_step() because itself may want to call the real forward.
             self.module.forward = original_forward
             # The actual .training_step().

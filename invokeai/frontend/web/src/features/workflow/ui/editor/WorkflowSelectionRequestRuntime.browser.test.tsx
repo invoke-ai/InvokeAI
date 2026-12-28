@@ -2,7 +2,6 @@ import type { InvocationTemplatesSnapshot } from '@features/workflow/react';
 
 import { useMountEffect } from '@platform/react/useMountEffect';
 import { ReactFlowProvider, useStoreApi, type Node } from '@xyflow/react';
-/* eslint-disable react-perf/jsx-no-new-object-as-prop, react-perf/jsx-no-new-array-as-prop -- test injects stable fakes into the runtime */
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';

@@ -67,7 +67,7 @@ def test_the_generated_declaration_refuses_to_be_imported(monkeypatch: pytest.Mo
     monkeypatch.setattr(registry, "register", lambda *args: registered.append(args))
 
     with pytest.raises(registry.ArchitectureError, match="rgb_factors is all zeros"):
-        exec(  # noqa: S102 -- executing the generated module *is* the behaviour under test
+        exec(
             compile(defs_module("new-model", "NewModel"), "defs/new_model.py", "exec"),
             {"__name__": "invokeai.backend.architectures.defs.new_model"},
         )

@@ -200,6 +200,7 @@ const createQueueInsightsStore = (
 
 export const GenerationUiAdapterProvider = ({ children }: { children: ReactNode }) => {
   useMountEffect(() => {
+    // oxlint-disable-next-line react/todo
     void import('@features/models/react');
   });
   const store = useWorkbenchInternalStore();

@@ -178,6 +178,7 @@ describe('UsersPage', () => {
     const Other = () => {
       // Its first load answers; a reload after the transfer never does.
       useQuery({
+        // oxlint-disable-next-line react/todo
         queryFn: () => (++otherLoads === 1 ? Promise.resolve(1) : new Promise<number>(() => {})),
         queryKey: ['other'],
       });

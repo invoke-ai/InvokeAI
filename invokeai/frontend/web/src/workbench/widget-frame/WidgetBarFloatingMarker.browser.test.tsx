@@ -1,4 +1,3 @@
-/* oxlint-disable react-perf/jsx-no-new-object-as-prop */
 import type {
   NormalizedWidgetManifest,
   RegisteredWidget,

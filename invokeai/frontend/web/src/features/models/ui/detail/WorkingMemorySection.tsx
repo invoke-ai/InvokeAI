@@ -1,4 +1,3 @@
-/* eslint-disable react-perf/jsx-no-new-function-as-prop */
 import type {
   CalibrationActivity,
   CalibrationBlocker,
