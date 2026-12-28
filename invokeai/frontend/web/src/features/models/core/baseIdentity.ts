@@ -1,7 +1,9 @@
+import type { components } from '@api/schema';
+
 import type { ModelBase, ModelConfig } from './types';
 
-// Model-base identity registry: labels, colors, and scalar display facts only. Generation behavior keyed by base lives
-// in @features/generation/settings.
+// Model identity registry: base labels, colors and scalar display facts, and the known model types.
+// Generation behavior keyed by base lives in @features/generation/settings.
 
 /** Fallback display casing for open-union taxonomy values ("t5_encoder" -> "T5 Encoder"). */
 export const toTitleCase = (value: string): string =>
@@ -205,6 +207,47 @@ export const isConvertibleToDiffusers = (model: Pick<ModelConfig, 'base' | 'form
   model.format === 'checkpoint' &&
   model.type === 'main' &&
   Boolean(getModelBaseInfo(model.base).supportsDiffusersConversion);
+
+// Move a type here when the backend drops it: old image records still hold it.
+type DroppedModelType = 'video';
+
+const KNOWN_MODEL_TYPES: Record<components['schemas']['ModelType'] | DroppedModelType, true> = {
+  onnx: true,
+  main: true,
+  vae: true,
+  lora: true,
+  control_lora: true,
+  controlnet: true,
+  embedding: true,
+  ip_adapter: true,
+  clip_vision: true,
+  clip_embed: true,
+  t2i_adapter: true,
+  t5_encoder: true,
+  qwen3_encoder: true,
+  qwen_vl_encoder: true,
+  qwen3_vl_encoder: true,
+  qwen3_vl_vision_tower: true,
+  qwen3_5_encoder: true,
+  mistral_encoder: true,
+  wan_t5_encoder: true,
+  gemma2_encoder: true,
+  gemma4_encoder: true,
+  spandrel_image_to_image: true,
+  siglip: true,
+  flux_redux: true,
+  llava_onevision: true,
+  prompt_enhancer: true,
+  text_llm: true,
+  external_image_generator: true,
+  pid_decoder: true,
+  ltx2_duration_head: true,
+  tiny_autoencoder: true,
+  unknown: true,
+  video: true,
+};
+
+export const isKnownModelType = (type: string): boolean => Object.hasOwn(KNOWN_MODEL_TYPES, type);
 
 /** FLUX.1 Fill edits an image under a mask: it needs fill conditioning, so it cannot text-to-image, upscale or take a Control LoRA. */
 export const isFluxFillModel = (model: { base: string; variant?: unknown }): boolean =>

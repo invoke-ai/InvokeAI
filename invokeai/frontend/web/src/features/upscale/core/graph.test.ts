@@ -261,6 +261,8 @@ describe('model-only upscale graph', () => {
   it('copies the models an older source recorded as full configs by identifier, without their local paths', () => {
     const files = { file_size: 1, path: '/models/x', source: '/models/x', source_type: 'path' };
     const t5 = { base: 'any', hash: 'blake3:t5', key: 't5', name: 'T5', type: 't5_encoder' };
+    // A type the backend has since dropped.
+    const video = { base: 'veo3', key: 'veo', name: 'Veo', type: 'video' };
     const adapter = { base: 'sdxl', key: 'ip', name: 'IP', type: 'ip_adapter' };
     const reference = { config: { image: { image_name: 'ref.png' }, type: 'ip_adapter', weight: 0.5 }, id: 'ref' };
     const metadata = compileModelOnlyUpscaleGraph({
@@ -271,6 +273,7 @@ describe('model-only upscale graph', () => {
         positive_prompt: 'a lighthouse',
         ref_images: [{ ...reference, config: { ...reference.config, model: { ...adapter, path: files.path } } }],
         t5_encoder: { ...t5, ...files },
+        video_model: { ...video, ...files },
       },
       upscaleModel: upscaler(4),
     }).backendGraph.nodes.upscale_output?.metadata;
@@ -279,6 +282,7 @@ describe('model-only upscale graph', () => {
       positive_prompt: 'a lighthouse',
       ref_images: [{ ...reference, config: { ...reference.config, model: adapter } }],
       t5_encoder: t5,
+      video_model: video,
     });
     expect(JSON.stringify(metadata)).not.toContain('/models/x');
   });
@@ -292,7 +296,7 @@ describe('model-only upscale graph', () => {
       path: 'trials/a',
       positive_prompt: 'a lighthouse',
       seed: 42,
-      trial: { ...custom, notes: 'warm', seed: 7 },
+      trial: { ...custom, notes: 'warm', path: 'trials/a', seed: 7 },
     };
     const metadata = compileModelOnlyUpscaleGraph({
       destination: 'gallery',

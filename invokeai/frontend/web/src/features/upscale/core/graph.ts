@@ -20,6 +20,7 @@ import {
   toModelIdentifier,
 } from '@features/generation/graph';
 import { getDenoisingStartClipping } from '@features/generation/settings';
+import { isKnownModelType } from '@features/models/architectures';
 
 import type { UpscaleTileControlNet } from './settings';
 import type { CompiledUpscaleGraph, SpandrelModelConfig, UpscaleWidgetValues } from './types';
@@ -280,9 +281,11 @@ export interface ModelOnlyUpscaleRequest {
   sourceMetadata: Record<string, unknown> | null;
 }
 
-// Asks for no more than `path`: a partial config must not leak it, even if a workflow's own look-alike is reduced too.
+// A model `type` tells a config from a workflow's own look-alike; a partial config still must not leak its `path`.
 const isModelConfigWithPath = (value: Record<string, unknown>): value is Parameters<typeof toModelIdentifier>[0] =>
-  ['base', 'key', 'name', 'path', 'type'].every((field) => typeof value[field] === 'string');
+  ['base', 'key', 'name', 'path'].every((field) => typeof value[field] === 'string') &&
+  typeof value.type === 'string' &&
+  isKnownModelType(value.type);
 
 // Older records hold full model configs, local paths included, in shapes no current writer still produces.
 const withModelIdentifiers = (value: unknown): unknown => {
