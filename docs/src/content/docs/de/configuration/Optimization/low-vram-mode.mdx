@@ -98,6 +98,7 @@ keine davon.
 | `pytorch_cuda_alloc_conf` | nicht gesetzt | Sie den maximal reservierten VRAM abstimmen möchten, zum Beispiel mit `backend:cudaMallocAsync`. | Der beste Wert hängt von GPU, Treiber und CUDA-Version ab: Testen Sie ihn. |
 | `auto_tiled_decode` | `true` | Eine Dekodierung nie gekachelt werden soll, sofern Sie es nicht verlangen. | Dekodierungen, die zu groß für die Karte sind, geht der Speicher aus. |
 | `force_tiled_decode` | `false` | Jede unterstützte Dekodierung und Kodierung gekachelt werden soll. | Langsamer und nicht pixelidentisch mit einer ungekachelten Dekodierung. |
+| `vae_strips` | `true` | Der Speicher Ihrer AMD-GPU für den ganzen Durchlauf des FLUX.2-VAE reicht und Sie ihn schneller haben möchten. | Ausgeschaltet braucht der VAE ein Mehrfaches an Speicher, sodass große FLUX.2-Dekodierungen viel früher gekachelt werden. Erfordert einen Neustart. |
 | `wan_memory_optimization` | `false` | Wan-Videos der Speicher ausgeht. | Deutlich langsamer und beim selben Seed nicht bitidentisch. |
 | `pid_memory_optimization` | `false` | PiD-Dekodierungen der Speicher ausgeht. | Beim selben Seed nicht bitidentisch. |
 
@@ -349,7 +350,7 @@ an.
   Messung und eingebauter Schätzung. Eine gekachelte Dekodierung verwendet die Messungen für jede Kachel, wo diese
   mehr als die eingebauten Werte benötigen, und behält die eingebauten Werte für das, was das Kacheln hinzufügt. Ein
   Modell, dessen ungekachelte Dekodierung in [Streifen](#tiled-vae-decode-and-encode) läuft (auf NVIDIA- und
-  AMD-GPUs jedes kalibrierte Modell außer CogView4, es sei denn, sein VAE ist ein Tiny-Autoencoder (TAESD) oder seine Konfiguration nennt andere Layer oder breitere Blöcke als der Standard-VAE, dann läuft stattdessen der ganze Durchlauf), wird
+  AMD-GPUs jedes kalibrierte Modell außer CogView4, es sei denn, `vae_strips` ist ausgeschaltet, sein VAE ist ein Tiny-Autoencoder (TAESD) oder seine Konfiguration nennt andere Layer oder breitere Blöcke als der Standard-VAE, dann läuft stattdessen der ganze Durchlauf), wird
   in Streifen gemessen, und Streifenmessungen ändern seine gekachelten Dekodierungen nicht: Diese werden mit den
   Messungen des ganzen Durchlaufs bewertet, sodass eine ältere Kalibrierung aus der Zeit vor den Streifen oder eine, die
   ein anderes Modell mit derselben Zeile gemessen hat, den Speicher pro Kachel weiterhin erhöhen kann. Ohne eine Messung des ganzen Durchlaufs gelten für Kacheln die
@@ -403,6 +404,12 @@ Nachbearbeitung kommen hinzu. Eine FLUX.1-Dekodierung mit 24576x24576 bei 512-px
 gemessen, und Invoke reserviert mindestens so viel. Kacheln kostet bei kleineren Bildern etwas Geschwindigkeit, und ein gekacheltes Ergebnis ist nicht pixelidentisch mit einem ungekachelten.
 
 Auf NVIDIA- und AMD-GPUs laufen die VAEs von SD 1.5, SDXL, SD 3, FLUX.1, FLUX.2 und Z-Image bei ausgeschalteten Kacheln in Streifen: Das Ergebnis entspricht einem Durchlauf über das ganze Bild, und bei 2048x2048 braucht eine Dekodierung weniger als 4 GiB statt 16,6 GiB (gemessen auf einer RTX 4090 in halber Präzision). In fp32, der voreingestellten **VAE Precision** von SD 1.5 und SDXL, braucht sie etwa 7 GiB. FLUX.3, ERNIE-Image, MOSS-Image und Ideogram 4 mit einem eigenständigen VAE nutzen den FLUX.2-VAE. Wo automatisch gekachelt wird (siehe die Tabelle unten), beginnt das dann erst bei sehr großen Bildern. Auf der CPU, auf Apple-GPUs und auf Intel-GPUs sowie bei Bildern mit nahtlosem Kacheln (Seamless Tiling) läuft der VAE weiterhin als Ganzes. Als Ganzes läuft auch ein VAE, der kein Standard-Autoencoder ist: ein Tiny-Autoencoder (TAESD) oder einer, dessen Konfiguration andere Layer nennt, als der Standard-VAE hat (eine andere Aktivierung oder Attention-Blöcke in den Up- oder Down-Blöcken) oder breitere Blöcke hat als der Standard-VAE mit (128, 256, 512, 512) Kanälen.
+
+Mit `vae_strips: false` läuft stattdessen nach einem Neustart das ganze Bild in einem Durchlauf. Das lohnt sich auf einer AMD-GPU, deren Speicher für den ganzen Durchlauf reicht: Auf einer RX 9060 XT brauchen Streifen etwa 10 bis 20 % länger als ein ganzer Durchlauf, der in den VRAM passt. Auf einer RTX 4090 sind Streifen schneller. Ein ganzer Durchlauf braucht ein Mehrfaches an Speicher, sodass große FLUX.2-Dekodierungen viel früher gekachelt werden, auf NVIDIA-GPUs auch große FLUX.3-Referenzbilder, was die Bearbeitung leicht verändert. FLUX.2-Kodierungen und die Dekodierungen von ERNIE-Image und Ideogram 4 werden nicht automatisch gekachelt, sodass einer großen der Speicher ausgehen kann oder sie unter Windows in den Systemspeicher ausgelagert wird. Eine FLUX.2-Kodierung, der der Speicher ausgeht, wird gekachelt wiederholt. Die Kalibrierung des Arbeitsspeichers verwendet für FLUX.2- und Ideogram-4-Modelle dann die Messungen des ganzen Durchlaufs, sodass eine in Streifen erstellte Kalibrierung erst wieder genutzt wird, wenn die Streifen eingeschaltet sind.
+
+```yaml
+vae_strips: false
+```
 
 | Modell | Automatisch (`auto_tiled_decode`) | Immer (`force_tiled_decode`) | Pro Node (Feld **Tiled**) | Nach Out-of-Memory gekachelt wiederholt |
 | --- | --- | --- | --- | --- |

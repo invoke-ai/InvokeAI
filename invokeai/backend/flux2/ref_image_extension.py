@@ -43,9 +43,9 @@ REF_ENCODE_TILE_SIZE = 512
 # memory. The rest is for what the cache cannot evict for it: the VAE itself, models locked by the running
 # graph, the CUDA context and allocator slack. A whole-pass encode of a 1 MP reference (estimated 2.2 GB, measured 2.1
 # on an RTX 4090) stays untiled on an 8 GB card; a 4 MP one (8.6 GB, measured 8.3) is tiled there and untiled on a
-# 24 GB card. On a CUDA or ROCm GPU the untiled encode runs in strips (`invokeai.backend.util.vae_strips`) and takes
-# about a quarter of that, so little is tiled on CUDA. On ROCm the score matrix is never zero, even in chunks
-# (`flux2_vae_attention_materializes`), so every reference is tiled there.
+# 24 GB card. With the `vae_strips` setting on, a CUDA or ROCm GPU runs the untiled encode in strips
+# (`invokeai.backend.util.vae_strips`) and takes about a quarter of that, so little is tiled on CUDA. On ROCm the score
+# matrix is never zero, even in chunks (`flux2_vae_attention_materializes`), so every reference is tiled there.
 UNTILED_REF_ENCODE_MAX_VRAM_FRACTION = 0.5
 
 

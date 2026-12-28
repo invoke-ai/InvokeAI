@@ -108,7 +108,7 @@ DECODE_LINES: Final[Mapping[BaseModelType, DecodeLines]] = {
 """Per base, the estimator its decode node prices with and, where fixed, the dtypes it runs in."""
 
 STRIPS_CONV_BACKENDS: Final = ("cudnn", "miopen")
-"""The convolution backends of the CUDA and ROCm GPUs, where `runs_in_strips` holds. A generation with seamless axes
+"""The convolution backends of the CUDA and ROCm GPUs, where `runs_in_strips` can hold. A generation with seamless axes
 decodes whole all the same; the plan's cases have none."""
 
 
@@ -160,14 +160,18 @@ def _generated_decoder_key(model: ModelConfig, models: Sequence[ModelConfig]) ->
 
 
 def decode_estimator(
-    model: ModelConfig, platform: Optional[Platform], models: Sequence[ModelConfig], whole_pass: frozenset[str]
+    model: ModelConfig,
+    platform: Optional[Platform],
+    models: Sequence[ModelConfig],
+    whole_pass: frozenset[Optional[str]],
 ) -> str:
     """The estimator the decode node prices `model`'s decode with on `platform`: the strips' where it runs over row
     strips, else the whole pass's, which is also the answer for no platform (`platform` None: no GPU to say).
 
     `whole_pass` holds the keys of the installed VAEs and pipelines whose VAE does not run in strips (another class than
     `AutoencoderKL` or `AutoencoderKLFlux2`, or layers `vae_strips.layers_run_in_strips` does not run), so their decode
-    is the whole pass on every device. The VAE that decodes is `decoder_key`'s.
+    is the whole pass on every device. With the `vae_strips` setting off it holds every key of a base with a strips
+    estimator, and None for a model with no VAE installed. The VAE that decodes is `decoder_key`'s.
 
     A Diffusers Ideogram 4 pipeline decodes with its vendored autoencoder, which runs the whole pass on every device,
     unless `decoder_key` names a standalone FLUX.2 VAE for it (its default VAE). Its single files and GGUFs have no VAE
@@ -632,7 +636,7 @@ def decode_lines_of(
     vae: VaeDtypes,
     models: Sequence[ModelConfig],
     platform: Optional[Platform],
-    whole_pass: frozenset[str],
+    whole_pass: frozenset[Optional[str]],
 ) -> list[tuple[str, str]]:
     """The (estimator, ``decode_<dtype>``) lines a model's decode prices on `platform`: a main model or a VAE of a base
     in `DECODE_LINES`; none for any other model, nor where its generations decode on the CPU
@@ -666,7 +670,7 @@ def _lines(
     models: Sequence[ModelConfig],
     platform: Platform,
     specs: Mapping[str, EstimatorSpec],
-    whole_pass: frozenset[str],
+    whole_pass: frozenset[Optional[str]],
 ) -> set[tuple[EntryKey, str]]:
     """The lines a model's decode prices with on `platform`."""
     estimator = decode_estimator(model, platform, models, whole_pass)
@@ -684,7 +688,7 @@ def shared_with(
     vae: VaeDtypes,
     platform: Platform,
     specs: Mapping[str, EstimatorSpec],
-    whole_pass: frozenset[str],
+    whole_pass: frozenset[Optional[str]],
 ) -> list[WorkingMemoryCalibrationSharedModel]:
     """The other installed main models and VAEs of a covered base whose generations decode on the GPU
     (`generation_decodes_on_cpu`) and price with a line the target's cases do, on this platform: a line is the shipped
@@ -794,7 +798,7 @@ def build_plan(
     capacity_bytes: Optional[int] = None,
     working_memory_floor_bytes: int = 0,
     force_tiled_decode: bool = False,
-    whole_pass: frozenset[str],
+    whole_pass: frozenset[Optional[str]],
 ) -> WorkingMemoryCalibrationPlan:
     """The plan for calibrating `target`, among the installed `models`, on the GPU of `device_class`.
 

@@ -2,9 +2,10 @@
 result at a fraction of the memory.
 
 A single pass on a CUDA or ROCm GPU runs over strips, whether no tile was asked for or one that covers the image; a pass
-that splits into tiles, or one on any other device, is diffusers' own. `decode_latents` and `encode_image` set the
-tiling state with `scoped_vae_tiling`; `decode` and `encode` run under the state the caller set (the SD1/SDXL nodes).
-The working-memory estimates read the same `runs_in_strips`, so they price the pass that runs.
+that splits into tiles, one on any other device, or any pass with the `vae_strips` setting off, is diffusers' own.
+`decode_latents` and `encode_image` set the tiling state with `scoped_vae_tiling`; `decode` and `encode` run under the
+state the caller set (the SD1/SDXL nodes). The working-memory estimates read the same `runs_in_strips`, so they price the
+pass that runs.
 
 A diffusers pass keeps whole-image activations of its widest layers, several GB at 2048 px. In strips the norms and
 convolutions of the decoder and encoder run over rows, and each result is written into the tensor that holds the layer's
@@ -42,6 +43,7 @@ from diffusers.models.autoencoders.autoencoder_tiny import AutoencoderTiny
 from diffusers.models.autoencoders.vae import DiagonalGaussianDistribution
 from diffusers.models.resnet import ResnetBlock2D
 
+from invokeai.app.services.config.config_default import get_config
 from invokeai.backend.util.vae_tiling_scope import scoped_vae_tiling
 
 StripsVae = AutoencoderKL | AutoencoderKLFlux2
@@ -103,7 +105,7 @@ def _splits(vae: StripsVae, x: torch.Tensor, tile: int) -> bool:
 
 def runs_in_strips(vae: torch.nn.Module, device: torch.device, *, seamless: bool = False) -> bool:
     """Whether a single pass of `vae` on `device` runs over strips: an `AutoencoderKL` or `AutoencoderKLFlux2` on a CUDA
-    or ROCm GPU.
+    or ROCm GPU, unless the `vae_strips` setting is off.
 
     `seamless` says that the node wraps the VAE's convolutions around the image (`SeamlessExt`), along one axis or both.
     That replaces their padding, which a strip has to set itself, so such a pass runs whole. The estimates are taken
@@ -111,7 +113,8 @@ def runs_in_strips(vae: torch.nn.Module, device: torch.device, *, seamless: bool
     on MPS and XPU nothing is measured.
     """
     return (
-        device.type == "cuda"
+        get_config().vae_strips
+        and device.type == "cuda"
         and not seamless
         and isinstance(vae, (AutoencoderKL, AutoencoderKLFlux2))
         and layers_run_in_strips(vae.config, vae.__class__)

@@ -10,16 +10,18 @@ the same blocks, and its passes are compared at every strip budget too. The stri
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 import torch
+from diffusers.configuration_utils import FrozenDict
 from diffusers.models.autoencoders.autoencoder_kl import AutoencoderKL
 from diffusers.models.autoencoders.autoencoder_kl_flux2 import AutoencoderKLFlux2
 from diffusers.models.autoencoders.autoencoder_tiny import AutoencoderTiny
 from torch.utils._python_dispatch import TorchDispatchMode
 from torch.utils._pytree import tree_leaves
 
+from invokeai.app.services.config.config_default import get_config
 from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.torch_module_autocast import (
     apply_custom_layers_to_model,
 )
@@ -530,6 +532,31 @@ def test_the_whole_pass_runs_where_strips_do_not(vae, latents, image) -> None:
     encode_strips.assert_not_called()
     assert decoded.shape == (1, 3, 192, 192)
     assert distribution.parameters.shape == (1, 64, 24, 24)
+
+
+@torch.no_grad()
+def test_with_the_setting_off_both_passes_are_diffusers_whole_pass_on_a_cuda_device(monkeypatch) -> None:
+    """The real `runs_in_strips`, told of a CUDA device by the tensors' `device` alone: they stay on the CPU."""
+
+    class OnCuda(torch.Tensor):
+        @property
+        def device(self) -> torch.device:
+            return torch.device("cuda")
+
+    vae = MagicMock(spec=AutoencoderKLFlux2)
+    vae.config = FrozenDict({})
+    vae.use_tiling, vae.tile_sample_min_size, vae.tile_latent_min_size = False, 1024, 128
+    latents, image = torch.zeros(1, 32, 8, 8).as_subclass(OnCuda), torch.zeros(1, 3, 64, 64).as_subclass(OnCuda)
+    monkeypatch.setattr(get_config(), "vae_strips", False)
+
+    with patch(f"{MODULE}.decode_in_strips") as decode_strips, patch(f"{MODULE}.encode_in_strips") as encode_strips:
+        decode_latents(vae, latents)
+        encode_image(vae, image)
+
+    decode_strips.assert_not_called()
+    encode_strips.assert_not_called()
+    vae.decode.assert_called_once()
+    vae.encode.assert_called_once()
 
 
 @pytest.mark.parametrize(("height", "width", "tile_size"), [(192, 192, 128), (192, 256, 192), (256, 192, 192)])

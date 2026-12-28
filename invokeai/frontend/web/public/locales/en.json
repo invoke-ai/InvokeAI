@@ -1983,7 +1983,7 @@
       "helpStale": "Still used, but {{facts}} changed since.",
       "helpUnusable": "Built-in estimates apply: {{facts}} differs.",
       "helpUnusableNoFacts": "Built-in estimates apply: measured on a GPU not present here.",
-      "helpUnusableEstimator": "Not used for untiled decodes: this version estimates them differently.",
+      "helpUnusableEstimator": "Not used for untiled decodes: they are now estimated differently.",
       "helpUnusableDtype": "Not used: this model's decode no longer runs in this precision here.",
       "helpUnusableCpu": "Not used: this model decodes with a VAE set to run on the CPU.",
       "helpInsufficient": "Built-in estimates apply until more sizes are measured.",

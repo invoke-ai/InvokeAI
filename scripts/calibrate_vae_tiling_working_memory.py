@@ -48,7 +48,8 @@ the node's.
   `ImageToLatentsInvocation._encode_to_tensor` (the node's own: encode, the distribution's mode), the scaling.
 - `vae.strips`, decode and encode: the same nodes and functions, given no tile, so the VAE runs over row strips: the
   untiled pass a CUDA or ROCm GPU runs. The families `flux2_strips`, `flux_strips` and `sd_strips` measure it: untiled
-  only, one point per `--sizes` side; not part of the default `--families`.
+  only, one point per `--sizes` side; not part of the default `--families`. Measured with the `vae_strips` setting on,
+  whatever it is set to.
 
 An untiled reference of the first three families is the whole pass the tiled lines sit on (`_is_whole_pass`). The nodes
 run a single pass over strips on a GPU, so the reference calls the VAE itself and is priced on its family's estimator.
@@ -563,6 +564,7 @@ def _measure(point: Point, force: bool) -> dict[str, Any]:
     """The output line of `point`, measured in this process after `fresh_points.apply_server_runtime`."""
     import torch
 
+    from invokeai.app.services.config.config_default import get_config
     from invokeai.backend.util import vae_working_memory
     from invokeai.backend.util.devices import TorchDevice
     from invokeai.backend.working_memory.measurement import measure_cold_and_warm
@@ -573,6 +575,9 @@ def _measure(point: Point, force: bool) -> dict[str, Any]:
     if device.type != "cuda":
         raise SystemExit(f"Needs a CUDA or ROCm device; this process would run on {device}.")
     dtype = getattr(torch, point.dtype)
+    if point.family in STRIPS_FAMILIES:
+        # With `vae_strips` off (INVOKEAI_VAE_STRIPS) a whole pass would be recorded as a strips point.
+        get_config().vae_strips = True
 
     # The nodes' `invoke` runs under `no_grad`; their own `inference_mode` blocks are in the operations.
     with torch.no_grad():

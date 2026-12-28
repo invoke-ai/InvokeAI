@@ -103,6 +103,7 @@ none of them.
 | `pytorch_cuda_alloc_conf` | unset | You want to tune peak reserved VRAM, for example with `backend:cudaMallocAsync`. | The best value depends on the GPU, driver and CUDA version: test it. |
 | `auto_tiled_decode` | `true` | You never want a decode tiled unless you ask for it. | Decodes too large for the card run out of memory. |
 | `force_tiled_decode` | `false` | You want every supported decode and encode tiled. | Slower, and not pixel-identical to an untiled decode. |
+| `vae_strips` | `true` | Your AMD GPU's memory fits the whole FLUX.2 VAE pass and you want it faster. | Off, the VAE needs several times the memory, so large FLUX.2 decodes are tiled much sooner. Takes a restart. |
 | `wan_memory_optimization` | `false` | Wan videos run out of memory. | Much slower, and not bit-identical at the same seed. |
 | `pid_memory_optimization` | `false` | PiD decodes run out of memory. | Not bit-identical at the same seed. |
 
@@ -361,8 +362,9 @@ on.
   on the GPU, are left out, and the Model Manager shows those sizes as not counted. Larger decodes use whichever of the
   measured and the built-in estimate is larger. A tiled decode uses the measurements for each tile where they
   need more than the built-in values, and keeps the built-in values for what tiling adds. A model whose untiled decode
-  runs in [strips](#tiled-vae-decode-and-encode) (on NVIDIA and AMD GPUs, every calibrated model except CogView4, unless its VAE is a tiny autoencoder (TAESD) or its
-  configuration names other layers or wider blocks than the standard VAE's, which run the whole pass instead) is measured in strips, and strip measurements do not change its tiled
+  runs in [strips](#tiled-vae-decode-and-encode) (on NVIDIA and AMD GPUs, every calibrated model except CogView4; the
+  whole pass runs instead when `vae_strips` is off, or its VAE is a tiny autoencoder (TAESD) or its configuration names
+  other layers or wider blocks than the standard VAE's) is measured in strips, and strip measurements do not change its tiled
   decodes: those are priced on the whole-pass measurements, so an older calibration from before strips, or one that
   another model sharing that line measured, can still raise the memory reserved per tile. Without any whole-pass
   measurement, tiles use the built-in values. Other models that decode the same way (for example, SD1.5 and SDXL models when you
@@ -418,6 +420,19 @@ the result matches a pass over the whole image, and at 2048x2048 a decode needs 
 7 GiB. FLUX.3, ERNIE-Image, MOSS-Image and Ideogram 4 with a standalone VAE use the FLUX.2 VAE. Where tiling is
 automatic (see the table below), it then only starts at very large images. The VAE still runs whole on the CPU, Apple
 GPUs and Intel GPUs, and for an image with seamless tiling. A VAE that is not a stock autoencoder runs whole too: a tiny autoencoder (TAESD), or one whose configuration names other layers than the stock VAE has (another activation, or attention blocks in its up or down blocks) or wider blocks than the standard VAE's (128, 256, 512, 512) channels.
+
+`vae_strips: false` runs the whole image in one pass instead, after a restart. It is worth it on an AMD GPU whose memory
+fits the whole pass: on an RX 9060 XT, strips take about 10 to 20% longer than a whole pass that fits in VRAM. On an RTX
+4090, strips are faster. A whole pass needs several times the memory, so large FLUX.2 decodes are tiled much sooner, and
+on NVIDIA GPUs large FLUX.3 reference images too, which changes the edit slightly. FLUX.2 encodes and the decodes of
+ERNIE-Image and Ideogram 4 are not tiled automatically, so a large one can run out of memory, or be paged into system
+memory on Windows. A FLUX.2 encode that runs out of memory is retried in tiles. Working-memory calibration then uses the
+whole-pass measurements for FLUX.2 and Ideogram 4 models, so a calibration made in strips is not used until strips are
+on again.
+
+```yaml
+vae_strips: false
+```
 
 | Model | Automatic (`auto_tiled_decode`) | Always (`force_tiled_decode`) | Per node (**Tiled** field) | Retried tiled after out of memory |
 | --- | --- | --- | --- | --- |

@@ -1704,6 +1704,25 @@ def test_a_target_shares_its_line_with_the_models_whose_vae_runs_the_same_pass_w
     assert not shared["sdxl-vae-kl"] & whole_pass
 
 
+def test_with_vae_strips_off_sd3_and_flux2_share_the_line_of_the_whole_pass(
+    tmp_path: Path, mock_invoker: Invoker
+) -> None:
+    """The whole-pass FLUX.2 line borrows SD3's entry: a calibration of either prices the other."""
+    models = [
+        _model("klein", BaseModelType.Flux2, format="diffusers", variant=Flux2VariantType.Klein4B),
+        _model("sd3", BaseModelType.StableDiffusion3, format="diffusers"),
+    ]
+    mock_invoker.services.configuration.precision = "bfloat16"
+    mock_invoker.services.configuration.vae_strips = False
+    service = _flux2_vae_service(tmp_path, mock_invoker, models)
+    try:
+        shared = {key: [model.key for model in service.get_plan(key).shared_with] for key in ("klein", "sd3")}
+    finally:
+        service.stop(mock_invoker)
+
+    assert shared == {"klein": ["sd3"], "sd3": ["klein"]}
+
+
 @pytest.mark.parametrize(
     "layers",
     [{}, {"act_fn": "gelu"}, {"up_block_types": ["UpDecoderBlock2D"] * 3 + ["AttnUpDecoderBlock2D"]}],
@@ -2132,6 +2151,29 @@ def _service_plan(tmp_path: Path, mock_invoker: Invoker, target, models=(), **co
         return service.get_plan(target.key)
     finally:
         service.stop(mock_invoker)
+
+
+_KLEIN_GGUF = _model("klein", BaseModelType.Flux2, format="gguf_quantized", variant=Flux2VariantType.Klein4B)
+_FLUX2_AE = _model("ae", BaseModelType.Flux2, ModelType.VAE)
+
+
+@pytest.mark.parametrize(
+    "target, models",
+    [
+        (_KLEIN_GGUF, []),
+        (_KLEIN_GGUF, [_FLUX2_AE]),
+        (_FLUX2_AE, [_KLEIN_GGUF]),
+        (_model("klein-pipe", BaseModelType.Flux2, format="diffusers", variant=Flux2VariantType.Klein4B), []),
+        (_model("ideogram", BaseModelType.Ideogram4, format="checkpoint"), [_FLUX2_AE]),
+    ],
+    ids=["no-vae-installed", "standalone-vae", "vae", "pipeline", "ideogram4-with-flux2-vae"],
+)
+def test_with_vae_strips_off_a_flux2_decode_is_planned_as_the_whole_pass(
+    tmp_path: Path, mock_invoker: Invoker, target, models
+) -> None:
+    plan = _service_plan(tmp_path, mock_invoker, target, [*models, QWEN3_4B], vae_strips=False)
+
+    assert plan.estimators == ["vae.flux2"]
 
 
 @pytest.mark.parametrize(

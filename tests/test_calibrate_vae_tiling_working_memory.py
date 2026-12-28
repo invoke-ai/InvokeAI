@@ -21,8 +21,10 @@ from diffusers.models.autoencoders.autoencoder_kl_flux2 import AutoencoderKLFlux
 
 from invokeai.app.invocations.vae.image_to_latents import ImageToLatentsInvocation
 from invokeai.app.invocations.vae.z_image_latents_to_image import ZImageLatentsToImageInvocation
+from invokeai.app.services.config.config_default import get_config
 from invokeai.backend.stable_diffusion.vae_tiling import patch_vae_tiling_params
-from invokeai.backend.util import vae_strips
+from invokeai.backend.util import vae_strips, vae_working_memory
+from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.vae_tiling_scope import scoped_vae_tiling
 from invokeai.backend.working_memory.bounds import evaluate_point
 from invokeai.backend.working_memory.coefficients import MeasuredPoint, shipped_data
@@ -371,3 +373,17 @@ def test_a_tiled_point_above_its_estimate_raises_its_estimators_tiled_line(tmp_p
     out = capsys.readouterr().out
     assert "line vae.json: vae.sd {'conv_backend': 'cudnn', 'allocator': 'native'} tiled_encode_fp16:" in out
     assert "raised" in out and " encode_fp16:" not in out
+
+
+def test_a_strips_point_is_measured_in_strips_with_the_vae_strips_setting_off(monkeypatch) -> None:
+    """The measuring process up to its point's line, on a GPU without free memory, so nothing runs on it."""
+    monkeypatch.setattr(get_config(), "vae_strips", False)
+    monkeypatch.setattr(TorchDevice, "choose_torch_device", lambda *_: torch.device("cuda"))
+    monkeypatch.setattr(TorchDevice, "cuda_mem_get_info", lambda *_: (0, 0))
+    monkeypatch.setattr(script, "build_vae", lambda family: _tiny_vae("flux2"))
+    monkeypatch.setattr(fresh_points, "runtime_facts", lambda *_: {"device": "a GPU"})
+    monkeypatch.setattr(vae_working_memory, "sdpa_score_matrix_bytes", lambda **_: 0)
+
+    line = script._measure(Point("flux2_strips", "decode", "float32", SIDE, None), force=False)
+
+    assert (line["status"], line["estimator"]) == ("skipped", "vae.strips")
