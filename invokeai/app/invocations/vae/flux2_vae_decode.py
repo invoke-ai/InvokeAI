@@ -18,7 +18,9 @@ from invokeai.app.invocations.fields import (
 )
 from invokeai.app.invocations.model import VAEField
 from invokeai.app.invocations.primitives import ImageOutput
+from invokeai.app.invocations.vae.precise_io import precise_signed_decode_raster, save_decoded_image
 from invokeai.app.services.shared.invocation_context import InvocationContext
+from invokeai.backend.image_util.raster.raster import RasterImage
 from invokeai.backend.model_manager.load.load_base import LoadedModel
 from invokeai.backend.model_manager.load.model_cache.memory_manager import MemoryManager
 from invokeai.backend.util.oom import is_oom_error
@@ -60,8 +62,10 @@ class Flux2VaeDecodeInvocation(BaseInvocation, WithMetadata, WithBoard):
         f"{MIN_TILE_SAMPLE_SIZE} are raised to {MIN_TILE_SAMPLE_SIZE}.",
     )
 
-    def _vae_decode(self, context: InvocationContext, vae_info: LoadedModel, latents: torch.Tensor) -> Image.Image:
-        """Decode latents to image using FLUX.2 VAE.
+    def _vae_decode(
+        self, context: InvocationContext, vae_info: LoadedModel, latents: torch.Tensor
+    ) -> tuple[Image.Image, RasterImage | None]:
+        """The legacy 8-bit image and, when precise storage is on and the output is finite, the unclamped raster.
 
         Input latents should already be in the correct space after BN denormalization
         was applied in the denoiser. The VAE expects (B, 32, H, W) format.
@@ -124,6 +128,9 @@ class Flux2VaeDecodeInvocation(BaseInvocation, WithMetadata, WithBoard):
                 with scoped_vae_tiling(vae, 0):
                     decoded = decode()
 
+        # Copies the sample to the host; before the quantizer below, which works in place.
+        raster = precise_signed_decode_raster(context, decoded)
+
         # [-1, 1] -> [0, 255], widened to float32 first and rounded to the nearest level: `.byte()` truncates, which
         # left roughly 40% of a random bf16 decode's values one level dark and none brighter. In place after the
         # widening copy (`decoded` is not used again; for a float32 VAE `.float()` is `decoded` itself), so the peak is
@@ -132,7 +139,7 @@ class Flux2VaeDecodeInvocation(BaseInvocation, WithMetadata, WithBoard):
         img_np = rearrange(img, "c h w -> h w c").byte().cpu().numpy()
         # Explicitly create RGB image (not grayscale)
         img_pil = Image.fromarray(img_np, mode="RGB")
-        return img_pil
+        return img_pil, raster
 
     @torch.no_grad()
     def invoke(self, context: InvocationContext) -> ImageOutput:
@@ -154,8 +161,8 @@ class Flux2VaeDecodeInvocation(BaseInvocation, WithMetadata, WithBoard):
 
         vae_info = context.models.load(self.vae.vae)
         context.util.signal_progress("Running VAE")
-        image = self._vae_decode(context=context, vae_info=vae_info, latents=latents)
+        image, raster = self._vae_decode(context=context, vae_info=vae_info, latents=latents)
 
         MemoryManager.reclaim_unused_memory(collect_cycles=False)
-        image_dto = context.images.save(image=image)
+        image_dto = save_decoded_image(context, image, raster)
         return ImageOutput.build(image_dto)

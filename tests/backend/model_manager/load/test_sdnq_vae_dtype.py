@@ -8,6 +8,7 @@ disk would meet an input of another one.
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import torch
@@ -60,6 +61,7 @@ def _load(folder: Path, config_class: type, configured: torch.dtype) -> Autoenco
     loader = VAELoader.__new__(VAELoader)
     loader._torch_dtype = configured
     loader._torch_device = torch.device("cpu")
+    loader._app_config = SimpleNamespace(precise_image_storage=False)
     return loader._load_model(config_class.model_construct(path=str(folder), name="vae"), SubModelType.VAE)
 
 
@@ -106,6 +108,9 @@ def test_an_sdnq_vae_with_unpacked_tensors_stored_in_another_dtype_runs(sdnq_vae
 
 def test_a_flux_sdnq_pipelines_sdnq_vae_dequantizes_to_bf16_and_casts_the_rest(sdnq_vae_folder) -> None:
     loader = FluxSDNQDiffusersModel.__new__(FluxSDNQDiffusersModel)
+    loader._torch_dtype = torch.float16
+    loader._torch_device = torch.device("cpu")
+    loader._app_config = SimpleNamespace(precise_image_storage=False)
 
     vae = loader._load_sdnq_vae(sdnq_vae_folder)
 

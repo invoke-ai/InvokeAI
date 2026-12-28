@@ -10,8 +10,6 @@ AutoEncoder's conv decoder consumes.
 """
 
 import torch
-from einops import rearrange
-from PIL import Image
 
 from invokeai.app.invocations.baseinvocation import BaseInvocation, Classification, invocation
 from invokeai.app.invocations.fields import (
@@ -25,6 +23,7 @@ from invokeai.app.invocations.fields import (
 )
 from invokeai.app.invocations.model import Gemma2EncoderField, PiDDecoderField
 from invokeai.app.invocations.pid._caption import encode_pid_caption
+from invokeai.app.invocations.pid.pid_output import save_pid_image
 from invokeai.app.invocations.primitives import ImageOutput
 from invokeai.app.services.shared.invocation_context import InvocationContext
 from invokeai.backend.model_manager.load.model_cache.memory_manager import MemoryManager
@@ -127,7 +126,4 @@ class FluxPiDDecodeInvocation(BaseInvocation, WithMetadata, WithBoard):
 
         MemoryManager.reclaim_unused_memory(collect_cycles=False)
 
-        img = rearrange(x0[0].clamp(-1, 1), "c h w -> h w c")
-        img_pil = Image.fromarray((127.5 * (img + 1.0)).byte().cpu().numpy())
-        image_dto = context.images.save(image=img_pil)
-        return ImageOutput.build(image_dto)
+        return ImageOutput.build(save_pid_image(context, x0))

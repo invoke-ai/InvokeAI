@@ -33,6 +33,8 @@ def upscaling(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     context = MagicMock()
     context.models = ModelsInterface(services, MagicMock(), MagicMock())
     context.config.get.return_value = config
+    context.images.precise_storage_enabled = False
+    context.images.has_precise_asset.return_value = False
     context.images.get_pil.return_value = Image.new("RGB", (13, 11), (252, 128, 7))
     context.images.save.side_effect = lambda image: SimpleNamespace(
         image_name="result", width=image.width, height=image.height

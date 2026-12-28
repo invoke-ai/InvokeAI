@@ -123,7 +123,9 @@ class _TextLLMLoader(ModelLoader):
         # float32 for CPU-only models: CPU float16 is emulated and slow.
         if cpu_only is True:
             return torch.float32
-        return self._torch_dtype_avoiding_float16() if avoid_float16 else self._torch_dtype
+        if avoid_float16:
+            return TorchDevice.dtype_avoiding_float16(self._torch_dtype, self._torch_device)
+        return self._torch_dtype
 
 
 @ModelLoaderRegistry.register(base=BaseModelType.Any, type=ModelType.TextLLM, format=ModelFormat.Diffusers)

@@ -26,6 +26,7 @@ from invokeai.app.invocations.fields import (
 )
 from invokeai.app.invocations.model import VAEField
 from invokeai.app.invocations.primitives import ImageOutput
+from invokeai.app.invocations.vae.precise_io import precise_signed_decode_raster, save_decoded_image
 from invokeai.app.services.shared.invocation_context import InvocationContext
 from invokeai.backend.model_manager.load.model_cache.memory_manager import MemoryManager
 from invokeai.backend.model_manager.load.model_cache.utils import get_effective_device
@@ -111,11 +112,13 @@ class WanLatentsToImageInvocation(BaseInvocation, WithMetadata, WithBoard):
                 if decoded.ndim == 5:
                     decoded = decoded.squeeze(2)
 
+            raster = precise_signed_decode_raster(context, decoded)
+
             img = decoded.clamp(-1, 1)
             img = rearrange(img[0], "c h w -> h w c")
             img_pil = Image.fromarray((127.5 * (img + 1.0)).byte().cpu().numpy())
 
         MemoryManager.reclaim_unused_memory(collect_cycles=False)
 
-        image_dto = context.images.save(image=img_pil)
+        image_dto = save_decoded_image(context, img_pil, raster)
         return ImageOutput.build(image_dto)

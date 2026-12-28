@@ -57,23 +57,29 @@ class DecodeLines:
     precision_setting: bool = False
 
 
+IDEOGRAM4_PIPELINE_VAE_DTYPE: Final = "bf16"
+"""The VAE of an Ideogram 4 Diffusers pipeline, which `Ideogram4DiffusersModel._load_vae` loads in the device's
+bfloat16-safe dtype. `precise_image_storage` does not move it: its vendored autoencoder cannot tile."""
+
+
 @dataclass(frozen=True)
 class VaeDtypes:
     """What the VAE loaders choose on the calibration device, with dtypes named as the lines are (`fp16`, `bf16`,
     `fp32`). The service reads them through the loaders' own rules, so the plan sizes the decode that runs."""
 
     standalone_flux: str
-    """A standalone FLUX.1 or FLUX.2 VAE, and the FLUX.1 VAE Z-Image decodes with: the configured dtype, except fp16
-    (`TorchDevice.dtype_avoiding_float16`). A configured fp32 stays fp32."""
+    """A standalone FLUX.1 or FLUX.2 VAE, and the FLUX.1 VAE Z-Image decodes with (`TorchDevice.autoencoder_dtype`):
+    fp32 under `precise_image_storage`, else the configured dtype except fp16."""
     z_image_pipeline: str
-    """The VAE of a Z-Image Diffusers or SDNQ pipeline: `TorchDevice.choose_bfloat16_safe_dtype`."""
+    """The VAE of a Z-Image Diffusers or SDNQ pipeline: `TorchDevice.choose_bfloat16_safe_dtype`, fp32 under
+    `precise_image_storage`."""
+    flux_pipeline: str
+    """The VAE a FLUX.2 pipeline (Diffusers or self-contained SDNQ) or a self-contained FLUX.1 SDNQ pipeline decodes
+    with, which the loaders give bf16 whatever the configured dtype: `Flux2DiffusersModel`,
+    `Flux2SDNQCheckpointModel._load_vae`, and `FluxSDNQDiffusersModel._load_vae` and `_load_sdnq_vae` (a plain or an
+    SDNQ-quantized VAE folder). fp32 under `precise_image_storage`. A FLUX.1 Diffusers pipeline decodes with a
+    standalone VAE, never its own."""
 
-
-FLUX_PIPELINE_VAE_DTYPE: Final = "bf16"
-"""The VAE a FLUX.2 pipeline (Diffusers or self-contained SDNQ) or a self-contained FLUX.1 SDNQ pipeline decodes with,
-which the loaders give bf16 whatever the configured dtype: `Flux2DiffusersModel`, `Flux2SDNQCheckpointModel._load_vae`,
-and `FluxSDNQDiffusersModel._load_vae` and `_load_sdnq_vae` (a plain or an SDNQ-quantized VAE folder). A FLUX.1
-Diffusers pipeline decodes with a standalone VAE, never its own."""
 
 _SD = DecodeLines("vae.sd", ("fp16", "fp32"), precision_setting=True)
 _FLUX = DecodeLines("vae.flux")
@@ -106,10 +112,13 @@ FORCE_TILED_BASES: Final = frozenset(
         BaseModelType.Flux,
         BaseModelType.ZImage,
         BaseModelType.Flux2,
+        BaseModelType.Ideogram4,
     }
 )
-"""Bases whose decode node tiles every decode under `force_tiled_decode` (`latents_to_image`, `flux_vae_decode`,
-`z_image_latents_to_image`, `flux2_vae_decode`). The SD3, CogView4 and Ideogram 4 nodes ignore the setting."""
+"""Bases whose decode node reads `force_tiled_decode` (`latents_to_image`, `flux_vae_decode`,
+`z_image_latents_to_image`, `flux2_vae_decode`, `ideogram4_latents_to_image`). The SD3 and CogView4 nodes ignore the
+setting. Ideogram 4 tiles only with a standalone `AutoencoderKLFlux2`; no plan reaches such a decode, since an
+Ideogram 4 model is no calibration target and its pipeline's vendored autoencoder cannot tile."""
 
 PLANNABLE_BASES: Final = frozenset(
     {
@@ -405,7 +414,11 @@ def vae_source(model: ModelConfig, models: Sequence[ModelConfig]) -> Optional[Mo
 def own_vae_dtype(pipeline: ModelConfig, vae: VaeDtypes) -> str:
     """The dtype a pipeline's own VAE loads in (`vae_source`), as its loader yields it. Never asked for an SD3
     pipeline: its decode runs in the `precision` setting's dtype (`decode_dtypes`) whichever VAE decodes."""
-    return vae.z_image_pipeline if pipeline.base == BaseModelType.ZImage else FLUX_PIPELINE_VAE_DTYPE
+    if pipeline.base == BaseModelType.ZImage:
+        return vae.z_image_pipeline
+    if pipeline.base == BaseModelType.Ideogram4:
+        return IDEOGRAM4_PIPELINE_VAE_DTYPE
+    return vae.flux_pipeline
 
 
 def decode_dtypes(model: ModelConfig, precision: str, vae: VaeDtypes, models: Sequence[ModelConfig]) -> tuple[str, ...]:

@@ -13,6 +13,7 @@ from invokeai.app.invocations.mask import ApplyMaskTensorToImageInvocation
 
 def _apply_tensor_mask(image: Image.Image, mask: torch.Tensor, invert: bool = False) -> numpy.ndarray:
     context = MagicMock()
+    context.images.has_precise_asset.return_value = False
     context.images.get_pil.return_value = image
     context.tensors.load.return_value = mask
     saved: list[Image.Image] = []

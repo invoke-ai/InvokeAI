@@ -1,9 +1,29 @@
 from abc import ABC, abstractmethod
 from typing import Optional
 
+from invokeai.app.services.images.images_common import ImageExportFormat
+
 
 class BulkDownloadBase(ABC):
     """Responsible for creating a zip file containing the images specified by the given image names or board id."""
+
+    @abstractmethod
+    def start_job(
+        self,
+        image_names: Optional[list[str]],
+        board_id: Optional[str],
+        bulk_download_item_id: str,
+        user_id: str,
+        export_format: Optional[ImageExportFormat] = None,
+        uncategorized_owner_id: Optional[str] = None,
+    ) -> None:
+        """
+        Register the download (`register`), so the fetch endpoint can answer for it at once, and build it on a
+        thread the service owns, which `stop` ends between two images. Raises BulkDownloadBusyError for a `png16`
+        download while another one is being built.
+
+        `uncategorized_owner_id` is passed on to `handler`.
+        """
 
     @abstractmethod
     def handler(
@@ -12,6 +32,7 @@ class BulkDownloadBase(ABC):
         board_id: Optional[str],
         bulk_download_item_id: Optional[str],
         user_id: str = "system",
+        export_format: Optional[ImageExportFormat] = None,
         uncategorized_owner_id: Optional[str] = None,
     ) -> None:
         """
@@ -21,6 +42,10 @@ class BulkDownloadBase(ABC):
         :param board_id: The ID of the board. If provided, all images associated with the board will be included in the zip file.
         :param bulk_download_item_id: The bulk_download_item_id that will be used to retrieve the bulk download item when it is prepared, if none is provided a uuid will be generated.
         :param user_id: The ID of the user who initiated the download.
+        :param export_format: With `png16`, every image with an exportable precise asset is stored as
+            `<category>/<stem>-16bit.png` (the bytes of the single-image export) instead of its gallery file.
+            An image whose export fails keeps its gallery file and one warning is logged. None stores the
+            gallery files.
         :param uncategorized_owner_id: For board_id "none", include only this user's uncategorized images. None includes every account's (admins).
         """
 
