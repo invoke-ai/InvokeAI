@@ -2422,12 +2422,23 @@ class Main_Checkpoint_MiniMaxH3Image_Config(Checkpoint_Config_Base, Main_Config_
         at the wrong noise levels and render noise without any error.
         """
         raw = mod.metadata().get("config")
+        if not raw:
+            return
+        # A header config that is there but cannot be read may declare any grid, so it is refused, not skipped.
+        unreadable = (
+            "this MiniMax-H3-Image file's header `config` cannot be read, so its PDD sampling grid cannot be checked"
+        )
         try:
-            declared = json.loads(raw)["transformer"] if raw else {}
-        except (ValueError, KeyError, TypeError, RecursionError):
+            config = json.loads(raw)
+        except (ValueError, RecursionError) as e:
+            raise InvalidMatchError(f"{unreadable} ({e}).") from e
+        if not isinstance(config, dict):
+            raise InvalidMatchError(f"{unreadable} (it is not a JSON object).")
+        declared = config.get("transformer")
+        if declared is None:
             return
         if not isinstance(declared, dict):
-            return
+            raise InvalidMatchError(f"{unreadable} (its `transformer` entry is not a JSON object).")
         steps, sigmas = declared.get("pdd_steps"), declared.get("pdd_sigmas")
         if steps is not None and steps != NUM_STEPS:
             raise InvalidMatchError(

@@ -156,10 +156,14 @@ class TestExtract:
         assert layers["a"].full_precision_matmul is True
         assert layers["b"].full_precision_matmul is False
 
-    @pytest.mark.parametrize("raw", ["not json", JSON_NESTED_TOO_DEEP], ids=["text", "nested-too-deep"])
-    def test_malformed_metadata_is_ignored(self, raw: str):
-        assert parse_quantization_metadata({"_quantization_metadata": raw}) == {}
+    def test_malformed_metadata_is_ignored(self):
+        assert parse_quantization_metadata({"_quantization_metadata": "not json"}) == {}
         assert parse_quantization_metadata(None) == {}
+
+    def test_metadata_nested_too_deep_is_not_read_as_no_declaration(self):
+        """Identification's guards refuse formats declared here, so a file that may declare one stops with the error."""
+        with pytest.raises(RecursionError):
+            parse_quantization_metadata({"_quantization_metadata": JSON_NESTED_TOO_DEEP})
 
     def test_layer_hints_override_metadata(self):
         q, scale = _fp8_weight(32, 16)

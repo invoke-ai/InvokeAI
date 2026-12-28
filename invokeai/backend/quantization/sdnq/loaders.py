@@ -1,7 +1,6 @@
 """SDNQ State Dict Loader - loads SDNQ quantized safetensors files."""
 
 import gc
-import json
 import logging
 from collections.abc import Iterable
 from pathlib import Path
@@ -12,6 +11,7 @@ from safetensors.torch import load_file
 
 from invokeai.backend.quantization.sdnq.sdnq_tensor import SDNQTensor
 from invokeai.backend.quantization.sdnq.utils import SDNQQuantizationType
+from invokeai.backend.util.json_file import read_json_object
 from invokeai.backend.util.state_dict_loading import log_unexpected_keys
 
 logger = logging.getLogger(__name__)
@@ -67,8 +67,24 @@ def _parse_quantization_config(config_path: Path) -> dict[str, Any]:
     if not config_path.exists():
         return {}
 
-    with open(config_path, "r", encoding="utf-8") as f:
-        return json.load(f)
+    try:
+        return read_json_object(config_path)
+    except RecursionError as e:  # the callers refuse settings they cannot read as a `ValueError`
+        raise ValueError(f"{config_path} is not valid JSON ({e})") from e
+
+
+def read_sdnq_quantization_config(weights_path: Path) -> dict[str, Any]:
+    """The settings `sdnq_sd_loader` unpacks `weights_path` (a folder or one file) with: the
+    `quantization_config.json` beside the weights, or {} where there is none.
+
+    Identification reads them through here too, so that it refuses weights the loader cannot unpack.
+
+    Raises:
+        OSError: The file could not be read.
+        ValueError: The file is there but its content is not a JSON object.
+    """
+    folder = weights_path if weights_path.is_dir() else weights_path.parent
+    return _parse_quantization_config(folder / "quantization_config.json")
 
 
 _DTYPE_NAME_TO_QUANT_TYPE = {
@@ -231,13 +247,11 @@ def sdnq_sd_loader(
         safetensors_files = sorted(model_path.glob("*.safetensors"))
         if not safetensors_files:
             raise ValueError(f"No safetensors files found in {model_path}")
-        config_path = model_path / "quantization_config.json"
     else:
         safetensors_files = [model_path]
-        config_path = model_path.parent / "quantization_config.json"
 
     # Load quantization config if available
-    quant_config = _parse_quantization_config(config_path)
+    quant_config = read_sdnq_quantization_config(model_path)
 
     # Get group_size from config (default: 128 for SDNQ)
     # Note: group_size=0 in config means per-tensor quantization or it needs to be inferred
