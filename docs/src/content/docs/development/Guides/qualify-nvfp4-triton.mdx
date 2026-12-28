@@ -1,0 +1,63 @@
+---
+title: Qualify Triton NVFP4
+description: Compare the experimental Triton native NVFP4 strategy with the protected PyTorch strategy.
+lastUpdated: 2026-12-28
+---
+
+Run qualification from the repository root on the exact Blackwell device and software stack you want to
+test, with one visible GPU and no competing generation. See [NVFP4 native eligibility](/configuration/optimization/nvfp4-compute/#native-eligibility)
+for the required CUDA, PyTorch and driver builds. The benchmark uses resident, unpatched synthetic weights
+and BF16 inputs.
+
+## Measure the projection strategies
+
+```sh
+uv run --no-sync python -m scripts.benchmark_nvfp4 --list
+uv run --no-sync python -m scripts.benchmark_nvfp4 --case smoke --case smoke-group --case smoke-cross \
+  --fixtures 2 --iterations 2 --top 1 --output nvfp4-smoke.json
+```
+
+Use the listed cases to select projections for LTX-2.5 Dev, Krea-2 or Z-Image Turbo. Use `--single`, `--group`
+or `--cross` for a custom shape. The runner first compares Triton and PyTorch with identical prepacked
+operands and checks that Triton compiled to native NVFP4 instructions. It checks packed bytes, scales
+and output against the reference, then compares warm
+projection timings in alternating pairs. The whole projection includes validation, packing, multiplication,
+and normal layout and bias handling. With `--host-control`, both arms run the same live scale guard and
+identical prepacked Triton multiply. Each reads the status on the host once, either before or after the multiply.
+
+The report separates compilation or cache lookup, the first synchronized production sweep for each arm
+and repeated warm timings. Prepacked validation can compile kernels before the first production sweep.
+The report labels which caches were already warm. Its preparation timings break out activation extrema,
+scale checks and packing, including immediate and combined status reads. Warm sweep counts record actual
+status reads, scale checks, packs and multiplies. Compare allocated and reserved memory alongside warm
+timings. Retest candidate tiles with fresh inputs:
+
+```sh
+uv run --no-sync python -m scripts.benchmark_nvfp4 --recheck nvfp4-smoke.json --seed 1 \
+  --fixtures 2 --iterations 2 --top 1 --output nvfp4-rechecked.json
+```
+
+The runner considers a candidate if it is more than 2% faster by the median paired ratio and wins at
+least five of six pairs. Look for `rechecked_profile` to find tile plans that qualify on both seeds.
+Repeat the custom shape arguments when rechecking a custom case.
+
+## Preliminary synthetic results
+
+On Linux aarch64 with an NVIDIA GB10 (SM 12.1), driver 580.178.04, PyTorch 2.14.1+cu130, CUDA 13.0
+and Triton 3.8.0, 17 of 39 tested projection stage signatures met the runner's parity and warm timing
+criteria on both seeds. They included 12 LTX-2.5 signatures. These results cover synthetic projections
+with resident weights. Real-checkpoint denoising requires separate validation before any production profile
+is enabled.
+
+## Qualify a production profile
+
+Adding a profile requires review and a source change. InvokeAI selects Triton only when a profile matches
+the GPU, software stack and projection shape, including grouping, effective chunk sizes and tails. Before
+adding a profile, check real checkpoints against the protected PyTorch path and measure warm denoising separately
+from startup, model loading and conversion. Use the [family E2E runner](/development/guides/family-e2e/)
+for the relevant configured families.
+
+Exercise the fallback with unsupported shapes, streamed weights and adapters. Check that invalid
+activations and scales still stop execution, that unsafe products recover through the protected path, and
+that a failure late in a chunked or grouped operation discards all provisional results. Enable profile entries
+only for combinations with repeatable end-to-end gains and preserved numerical behavior.

@@ -1,4 +1,4 @@
-"""Fused Triton activation packing for native NVFP4 matmuls.
+"""Triton scale validation and activation packing for native NVFP4 matmuls.
 
 This module imports Triton at definition time and is loaded only by the NVFP4 matmul policy after its lazy
 availability check. The eager packer remains the reference and fallback.
@@ -124,6 +124,17 @@ def global_scale_and_check(
 
     Status bits are activation-invalid, weight-invalid, product-unsafe, then static-input-nonfinite.
     """
+    global_scale, status = global_scale_and_check_device(minimum, maximum, weight_scale_2, input_scale)
+    return global_scale, int(status.item())
+
+
+def global_scale_and_check_device(
+    minimum: torch.Tensor,
+    maximum: torch.Tensor,
+    weight_scale_2: torch.Tensor,
+    input_scale: torch.Tensor | None = None,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Queue the single-scale check on the current stream and return a fresh device status word."""
     dynamic = input_scale is None
     if dynamic:
         global_scale = torch.empty((), dtype=torch.float32, device=minimum.device)
@@ -145,7 +156,7 @@ def global_scale_and_check(
             num_warps=1,
             enable_fp_fusion=False,
         )
-    return global_scale, int(status.item())
+    return global_scale, status
 
 
 def group_global_scale_and_check(
@@ -154,6 +165,16 @@ def group_global_scale_and_check(
     factors: tuple[torch.Tensor, ...],
 ) -> tuple[torch.Tensor, int]:
     """Derive one dynamic scale and OR 2 or 3 FP32 factor statuses with one Triton launch/read."""
+    global_scale, status = group_global_scale_and_check_device(minimum, maximum, factors)
+    return global_scale, int(status.item())
+
+
+def group_global_scale_and_check_device(
+    minimum: torch.Tensor,
+    maximum: torch.Tensor,
+    factors: tuple[torch.Tensor, ...],
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Queue the grouped check on the current stream and return a fresh device status word."""
     if not isinstance(factors, tuple) or len(factors) not in (2, 3):
         raise ValueError("factors must be a tuple of two or three scalar FP32 tensors")
     if (
@@ -192,7 +213,7 @@ def group_global_scale_and_check(
             num_warps=1,
             enable_fp_fusion=False,
         )
-    return global_scale, int(status.item())
+    return global_scale, status
 
 
 @triton.jit
@@ -243,9 +264,18 @@ def _nearest_e2m1_index(value):
 
 
 @triton.jit
+def _scale_grid_offset(row, block, blocks):
+    return (row // 128) * blocks * 128 + (block // 4) * 512 + (row % 32) * 16 + ((row % 128) // 32) * 4 + (block % 4)
+
+
+@triton.jit
 def _pack_activation_kernel(
-    X, PACKED, GRID, GLOBAL_SCALE, M, K, BLOCKS, DATA_ROWS, BLOCK_GROUPS, BLOCKS_PER_PROGRAM: tl.constexpr
+    X, PACKED, GRID, GLOBAL_SCALE, STATUS, M, K, BLOCKS, DATA_ROWS, BLOCK_GROUPS, BLOCKS_PER_PROGRAM: tl.constexpr
 ):
+    if STATUS is not None:
+        if tl.load(STATUS) != 0:
+            return
+
     program = tl.program_id(0)
     row = program // BLOCK_GROUPS
     block_offsets = (program % BLOCK_GROUPS) * BLOCKS_PER_PROGRAM + tl.arange(0, BLOCKS_PER_PROGRAM)
@@ -280,13 +310,7 @@ def _pack_activation_kernel(
     tl.store(PACKED + packed_offset, packed, mask=valid_blocks[:, None] & (row < DATA_ROWS))
 
     padded_code = tl.where(valid_row, scale_code, 0).to(tl.uint8)
-    grid_offset = (
-        (row64 // 128) * BLOCKS * 128
-        + (block64 // 4) * 512
-        + (row64 % 32) * 16
-        + ((row64 % 128) // 32) * 4
-        + (block64 % 4)
-    )
+    grid_offset = _scale_grid_offset(row64, block64, BLOCKS)
     tl.store(GRID + grid_offset, padded_code, mask=valid_blocks)
 
 
@@ -317,11 +341,6 @@ def fused_activation(
         if input_scale.is_neg():
             raise ValueError("input_scale must not be a lazy negative view")
 
-    data_rows = triton.cdiv(rows, 16) * 16
-    grid_rows = triton.cdiv(rows, 128) * 128
-    blocks = cols // 16
-    blocks_per_program = 16
-    block_groups = triton.cdiv(blocks, blocks_per_program)
     with torch.no_grad(), torch.cuda.device(x.device):
         if input_scale is None or not source_checked:
             minimum, maximum = torch.aminmax(x)
@@ -340,20 +359,42 @@ def fused_activation(
         else:
             global_scale = input_scale
 
-        packed = torch.empty((data_rows, cols // 2), dtype=torch.uint8, device=x.device)
-        grid = torch.empty((grid_rows, blocks), dtype=torch.uint8, device=x.device)
-        _pack_activation_kernel[(grid_rows * block_groups,)](
-            x,
-            packed,
-            grid,
-            global_scale,
-            rows,
-            cols,
-            blocks,
-            data_rows,
-            block_groups,
-            blocks_per_program,
-            num_warps=4,
-            enable_fp_fusion=False,
-        )
+        packed, grid = _pack_activation(x, global_scale, None)
     return packed, grid, global_scale
+
+
+def guarded_pack_activation(
+    x: torch.Tensor, global_scale: torch.Tensor, status: torch.Tensor
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Pack an eligible activation, writing buffers only after a successful device scale check."""
+    with torch.cuda.device(x.device):
+        return _pack_activation(x, global_scale, status)
+
+
+def _pack_activation(
+    x: torch.Tensor, global_scale: torch.Tensor, status: torch.Tensor | None
+) -> tuple[torch.Tensor, torch.Tensor]:
+    rows, cols = x.shape
+    data_rows = triton.cdiv(rows, 16) * 16
+    grid_rows = triton.cdiv(rows, 128) * 128
+    blocks = cols // 16
+    blocks_per_program = 16
+    block_groups = triton.cdiv(blocks, blocks_per_program)
+    packed = torch.empty((data_rows, cols // 2), dtype=torch.uint8, device=x.device)
+    grid = torch.empty((grid_rows, blocks), dtype=torch.uint8, device=x.device)
+    _pack_activation_kernel[(grid_rows * block_groups,)](
+        x,
+        packed,
+        grid,
+        global_scale,
+        status,
+        rows,
+        cols,
+        blocks,
+        data_rows,
+        block_groups,
+        blocks_per_program,
+        num_warps=4,
+        enable_fp_fusion=False,
+    )
+    return packed, grid

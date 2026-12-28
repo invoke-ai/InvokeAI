@@ -1,4 +1,4 @@
-"""Real-device comparisons for the lazily imported fused NVFP4 activation packer."""
+"""Real-device comparisons for the lazily imported Triton NVFP4 kernels."""
 
 import importlib
 import importlib.util
@@ -7,8 +7,8 @@ import math
 import pytest
 import torch
 
-from invokeai.backend.quantization.block_scale_tiles import unblock_scale_grid
-from invokeai.backend.quantization.nvfp4_matmul import _check_global_scale_pair, _pack_activation
+from invokeai.backend.quantization.block_scale_tiles import block_scale_grid, unblock_scale_grid
+from invokeai.backend.quantization.nvfp4_matmul import _check_global_scale_pair, _pack_activation, _scaled_mm
 
 _HAS_CUDA_TRITON = (
     torch.cuda.is_available() and torch.version.hip is None and importlib.util.find_spec("triton") is not None
@@ -390,3 +390,154 @@ def test_fused_packer_rejects_lazy_negative_activations_and_scale_views() -> Non
     assert negative_scale.item() == 0.25
     with pytest.raises(ValueError, match="lazy negative view"):
         _fused_activation()(x, negative_scale)
+
+
+@pytest.mark.parametrize("calibrated", [False, True], ids=["dynamic-group", "calibrated-single"])
+def test_device_guarded_packer_preserves_bytes_for_full_and_tail_chunks(calibrated: bool) -> None:
+    from invokeai.backend.quantization import nvfp4_matmul_kernels as kernels
+
+    generator = torch.Generator(device="cpu").manual_seed(337)
+    x = torch.randn((257, 192), generator=generator).to(device="cuda", dtype=torch.bfloat16)
+    x[0, 1] = -0.0
+    x[-1, -1] = 2048.0
+    minimum, maximum = torch.aminmax(x)
+    factors = _offset_factors([0.75, 1.125, 1.375])
+    input_scale = _offset_factors([0.25])[0] if calibrated else None
+    if calibrated:
+        g, status = kernels.global_scale_and_check_device(minimum, maximum, factors[0], input_scale)
+    else:
+        g, status = kernels.group_global_scale_and_check_device(minimum, maximum, factors)
+    _, _, expected_g = _pack_activation(x, input_scale)
+    for chunk in x.split(128):
+        packed, grid = kernels.guarded_pack_activation(chunk, g, status)
+        expected_packed, expected_grid, _ = _pack_activation(chunk, expected_g)
+        assert torch.equal(packed, expected_packed)
+        assert torch.equal(grid, expected_grid)
+    assert status.dtype is torch.int32
+    assert status.device == x.device
+    assert status.item() == 0
+    assert torch.equal(g, expected_g)
+    if input_scale is not None:
+        assert g.data_ptr() == input_scale.data_ptr()
+
+
+@pytest.mark.parametrize(
+    "mode,bad_source,factors,expected_status",
+    [
+        ("dynamic", float("nan"), [1.0], 1),
+        ("calibrated", float("inf"), [1.0], 8),
+        ("group", 1.0, [1.0, 2.0, 0.0], 6),
+        ("group", 1.0, [1.0, 2.0**-126, 2.0], 4),
+    ],
+)
+def test_validation_failure_skips_packing_and_next_call_gets_fresh_status(
+    mode: str, bad_source: float, factors: list[float], expected_status: int
+) -> None:
+    from invokeai.backend.quantization import nvfp4_matmul_kernels as kernels
+
+    x = torch.ones((17, 64), dtype=torch.bfloat16, device="cuda")
+    x[-1, -1] = bad_source
+    minimum, maximum = torch.aminmax(x)
+    weight_factors = _offset_factors(factors)
+    if mode == "group":
+        g, status = kernels.group_global_scale_and_check_device(minimum, maximum, weight_factors)
+    else:
+        input_scale = _offset_factors([1.0])[0] if mode == "calibrated" else None
+        g, status = kernels.global_scale_and_check_device(minimum, maximum, weight_factors[0], input_scale)
+    packed = torch.full((32, 32), 0xFF, dtype=torch.uint8, device=x.device)
+    grid = torch.full((128, 4), 0xFF, dtype=torch.uint8, device=x.device)
+    # Launch with prefilled buffers to see whether any CTA executes the packing body.
+    kernels._pack_activation_kernel[(128,)](
+        x, packed, grid, g, status, 17, 64, 4, 32, 1, 16, num_warps=4, enable_fp_fusion=False
+    )
+    x[-1, -1] = 2.0
+    (good_factor,) = _offset_factors([2.0])
+    good_g, good_status = kernels.global_scale_and_check_device(*torch.aminmax(x), good_factor)
+    retried_packed, retried_grid = kernels.guarded_pack_activation(x, good_g, good_status)
+
+    assert torch.all(packed == 0xFF)
+    assert torch.all(grid == 0xFF)
+    assert status.item() & expected_status == expected_status
+    assert good_status.item() == 0
+    expected_packed, expected_grid, _ = _pack_activation(x, None)
+    assert torch.equal(retried_packed, expected_packed)
+    assert torch.equal(retried_grid, expected_grid)
+
+
+def _require_sm12x() -> None:
+    if torch.cuda.get_device_capability() not in ((12, 0), (12, 1)):
+        pytest.skip("requires NVIDIA SM 12.0 or SM 12.1 for native Triton NVFP4")
+
+
+@pytest.mark.parametrize(
+    "m,n,k,tile,has_bias",
+    [
+        (16, 128, 128, (16, 128, 128, 4, 2), False),
+        (129, 384, 192, (32, 256, 128, 4, 2), True),
+    ],
+    ids=["aligned", "m-n-k-tails-and-bias"],
+)
+def test_device_guarded_native_matmul_matches_protected_bits(
+    m: int, n: int, k: int, tile: tuple[int, int, int, int, int], has_bias: bool
+) -> None:
+    _require_sm12x()
+    from invokeai.backend.quantization.nvfp4_matmul_kernels import global_scale_and_check_device
+    from invokeai.backend.quantization.nvfp4_triton_matmul import triton_matmul
+
+    generator = torch.Generator(device="cuda").manual_seed(911)
+    # Keep the block scales close in exponent to make the FP32 dot exact across reduction orders.
+    packed = torch.randint(0, 256, ((m + 15) // 16 * 16, k // 2), dtype=torch.uint8, device="cuda", generator=generator)
+    grid = block_scale_grid(
+        torch.randint(44, 62, ((m + 127) // 128 * 128, k // 16), dtype=torch.uint8, device="cuda", generator=generator)
+    )
+    weight = torch.randint(0, 256, (n, k // 2), dtype=torch.uint8, device="cuda", generator=generator)
+    weight_grid = block_scale_grid(
+        torch.randint(44, 62, (n, k // 16), dtype=torch.uint8, device="cuda", generator=generator)
+    )
+    bias = torch.randn(n, dtype=torch.bfloat16, device="cuda", generator=generator) if has_bias else None
+    g, factor = _offset_factors([0.15, 0.55])
+    extrema = torch.tensor(1.0, dtype=torch.bfloat16, device="cuda")
+    _, status = global_scale_and_check_device(extrema, extrema, factor, g)
+    output = torch.full((m + 2, n), 256, dtype=torch.bfloat16, device="cuda")
+    pt = []
+    y = triton_matmul(
+        packed,
+        grid,
+        g,
+        weight,
+        weight_grid.view(torch.float8_e4m3fn),
+        factor,
+        bias,
+        status,
+        rows=m,
+        tile=tile,
+        out=output[1:-1],
+        inspect_kernel=pt.append,
+    )
+    expected = _scaled_mm(packed, grid, g, weight, weight_grid, factor, bias, torch.bfloat16)[:m]
+
+    assert status.item() == 0
+    assert len(pt) == 1 and "mma.sync.aligned" in pt[0] and "kind::mxf4nvf4" in pt[0] and "ue4m3" in pt[0]
+    assert y.data_ptr() == output[1].data_ptr()
+    assert torch.equal(y.view(torch.int16), expected.view(torch.int16))
+    assert torch.all(output[0] == 256) and torch.all(output[-1] == 256)
+
+
+def test_device_guarded_native_matmul_leaves_failed_output_unwritten() -> None:
+    _require_sm12x()
+    from invokeai.backend.quantization.nvfp4_matmul_kernels import global_scale_and_check_device
+    from invokeai.backend.quantization.nvfp4_triton_matmul import triton_matmul
+
+    x = torch.ones((17, 64), dtype=torch.bfloat16, device="cuda")
+    x[-1, -1] = float("inf")
+    (factor,) = _offset_factors([0.25])
+    g, status = global_scale_and_check_device(*torch.aminmax(x), factor)
+    packed = torch.empty((32, 32), dtype=torch.uint8, device=x.device)
+    weight = torch.empty((128, 32), dtype=torch.uint8, device=x.device)
+    grid = torch.empty((128, 4), dtype=torch.uint8, device=x.device)
+    out = torch.full((17, 128), 43, dtype=torch.bfloat16, device=x.device)
+
+    triton_matmul(packed, grid, g, weight, grid, factor, None, status, rows=17, tile=(16, 64, 64, 4, 2), out=out)
+
+    assert status.item() & 1
+    assert torch.all(out == 43)

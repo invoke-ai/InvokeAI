@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from contextlib import contextmanager
+
 import pytest
 import torch
 from diffusers.models.transformers.transformer_ltx2 import (
@@ -27,18 +29,38 @@ def _attention(processor=None):
     ).eval()
 
 
-def _install_fake_group(monkeypatch, result=True):
+def _install_fake_group(monkeypatch, *, outcome="success"):
     calls = []
 
-    def project(x, modules):
+    def project(x, modules, *, report_replay):
         calls.append((x, tuple(modules)))
-        return tuple(module(x) for module in modules) if result else None
+        if outcome == "replay" and report_replay:
+            return nvfp4_attention.nvfp4_matmul.NVFP4_PROJECTION_REPLAY
+        return tuple(module(x) for module in modules) if outcome == "success" else None
 
     monkeypatch.setattr(nvfp4_attention.nvfp4_matmul, "is_nvfp4_compute_enabled", lambda: True)
+    monkeypatch.setattr(nvfp4_attention.nvfp4_matmul, "has_deferred_nvfp4_cross_profiles", lambda: False)
     monkeypatch.setattr(nvfp4_attention, "_input_can_group", lambda _x: True)
     monkeypatch.setattr(nvfp4_attention, "_attention_is_eligible", lambda _attn: True)
     monkeypatch.setattr(nvfp4_attention.nvfp4_matmul, "try_nvfp4_projections", project)
     return calls
+
+
+@pytest.fixture
+def reference_strategy_active(monkeypatch):
+    active = False
+
+    @contextmanager
+    def use_reference_strategy():
+        nonlocal active
+        active = True
+        try:
+            yield
+        finally:
+            active = False
+
+    monkeypatch.setattr(nvfp4_attention.nvfp4_matmul, "use_nvfp4_reference_strategy", use_reference_strategy)
+    return lambda: active
 
 
 @pytest.mark.parametrize("cross", [False, True], ids=["self-qkv", "cross-kv"])
@@ -73,6 +95,82 @@ def test_perturbed_cross_attention_shares_value_then_key(monkeypatch):
     assert modules == (attention.to_v, attention.to_k)
 
 
+@pytest.mark.parametrize(
+    ("processor_type", "wrapped_type", "order"),
+    [
+        (LTX2AudioVideoAttnProcessor, nvfp4_attention.NVFP4LTX2AudioVideoAttnProcessor, (0, 1, 2)),
+        (LTX2PerturbedAttnProcessor, nvfp4_attention.NVFP4LTX2PerturbedAttnProcessor, (2, 0, 1)),
+    ],
+    ids=["audio-video", "perturbed"],
+)
+@pytest.mark.parametrize("outcome", ["success", "decline", "replay"])
+def test_cross_attention_preserves_inputs_outputs_and_original_projection_order(
+    monkeypatch, processor_type, wrapped_type, order, outcome, reference_strategy_active
+):
+    processor = processor_type()
+    attention = LTX2Attention(query_dim=8, heads=2, kv_heads=2, dim_head=4, cross_attention_dim=12, processor=processor)
+    attention.eval()
+    wrapped = wrapped_type(processor)
+    hidden, encoder = torch.randn(2, 3, 8), torch.randn(2, 5, 12)
+    modules = (attention.to_q, attention.to_k, attention.to_v)
+    projection_inputs = (hidden, encoder, encoder)
+    original_calls = []
+    deferred_calls = []
+    shared_calls = []
+
+    def project(value, module):
+        return torch.nn.functional.linear(value, module.weight, module.bias)
+
+    def shared(value, group, *, report_replay):
+        shared_calls.append(group)
+        assert value is encoder
+        return tuple(project(value, module) for module in group)
+
+    def deferred(query, context, group, *, order):
+        deferred_calls.append((group, order))
+        assert query is hidden
+        assert context is encoder
+        if outcome == "decline":
+            return None
+        if outcome == "replay":
+            return nvfp4_attention.nvfp4_matmul.NVFP4_PROJECTION_REPLAY
+        q, k, v = group
+        return project(query, q), project(context, k), project(context, v)
+
+    def record_original(module, inputs):
+        index = modules.index(module)
+        assert inputs[0] is projection_inputs[index]
+        original_calls.append((index, reference_strategy_active()))
+
+    monkeypatch.setattr(nvfp4_attention.nvfp4_matmul, "is_nvfp4_compute_enabled", lambda: True)
+    monkeypatch.setattr(nvfp4_attention.nvfp4_matmul, "has_deferred_nvfp4_cross_profiles", lambda: True)
+    monkeypatch.setattr(nvfp4_attention.nvfp4_matmul, "try_nvfp4_cross_projections", deferred)
+    monkeypatch.setattr(nvfp4_attention.nvfp4_matmul, "try_nvfp4_projections", shared)
+    monkeypatch.setattr(nvfp4_attention, "_input_can_group", lambda _x: True)
+    monkeypatch.setattr(nvfp4_attention, "_attention_is_eligible", lambda _attn: True)
+    for module in modules:
+        module.register_forward_pre_hook(record_original)
+
+    with torch.no_grad():
+        expected = processor(attention, hidden, encoder)
+        assert original_calls == [(index, False) for index in order]
+        original_calls.clear()
+        actual = wrapped(attention, hidden, encoder)
+
+    assert torch.equal(actual, expected)
+    assert deferred_calls == [(modules, order)]
+    assert (
+        original_calls
+        == {
+            "success": [],
+            "decline": [(0, False)],
+            "replay": [(index, True) for index in order],
+        }[outcome]
+    )
+    assert shared_calls == ([tuple(modules[index] for index in order if index != 0)] if outcome == "decline" else [])
+    assert not reference_strategy_active()
+
+
 def test_perturbed_self_attention_shares_value_query_key(monkeypatch):
     attention = _attention(LTX2PerturbedAttnProcessor())
     calls = _install_fake_group(monkeypatch)
@@ -92,30 +190,46 @@ def test_perturbed_self_attention_shares_value_query_key(monkeypatch):
     [(True, None), (None, torch.zeros(1, 3, 1))],
     ids=["value-only", "uncertain-mask"],
 )
-def test_perturbed_value_only_and_uncertain_mask_do_not_group(all_perturbed, mask, monkeypatch):
+@pytest.mark.parametrize("cross", [False, True], ids=["self", "cross"])
+def test_perturbed_value_only_and_uncertain_mask_do_not_group(cross, all_perturbed, mask, monkeypatch):
     attention = _attention(LTX2PerturbedAttnProcessor())
     calls = _install_fake_group(monkeypatch)
+    monkeypatch.setattr(nvfp4_attention.nvfp4_matmul, "has_deferred_nvfp4_cross_profiles", lambda: True)
+    monkeypatch.setattr(
+        nvfp4_attention.nvfp4_matmul, "try_nvfp4_cross_projections", lambda *_args, **_kwargs: calls.append("cross")
+    )
     hidden = torch.randn(1, 3, 8)
+    encoder = torch.randn(1, 5, 8) if cross else None
     processor = attention.processor
     with torch.no_grad():
-        expected = processor(attention, hidden, perturbation_mask=mask, all_perturbed=all_perturbed)
+        expected = processor(attention, hidden, encoder, perturbation_mask=mask, all_perturbed=all_perturbed)
         actual = nvfp4_attention.NVFP4LTX2PerturbedAttnProcessor(processor)(
-            attention, hidden, perturbation_mask=mask, all_perturbed=all_perturbed
+            attention, hidden, encoder, perturbation_mask=mask, all_perturbed=all_perturbed
         )
     assert torch.equal(actual, expected)
     assert calls == []
 
 
-def test_declined_group_uses_all_original_projections(monkeypatch):
+@pytest.mark.parametrize("outcome", ["decline", "replay"])
+def test_incomplete_shared_group_uses_original_projections(monkeypatch, outcome, reference_strategy_active):
     attention = _attention()
     processor = attention.processor
-    calls = _install_fake_group(monkeypatch, result=False)
+    calls = _install_fake_group(monkeypatch, outcome=outcome)
     hidden = torch.randn(1, 4, 8)
+    modules = (attention.to_q, attention.to_k, attention.to_v)
+    original_calls = []
+    for projection in modules:
+        projection.register_forward_pre_hook(
+            lambda module, _inputs: original_calls.append((module, reference_strategy_active()))
+        )
     with torch.no_grad():
         expected = processor(attention, hidden)
+        original_calls.clear()
         actual = nvfp4_attention.NVFP4LTX2AudioVideoAttnProcessor(processor)(attention, hidden)
     assert torch.equal(actual, expected)
     assert len(calls) == 1
+    assert original_calls == [(module, outcome == "replay") for module in modules]
+    assert not reference_strategy_active()
 
 
 def test_processor_subclass_preserves_backend_attributes_and_signature():
@@ -181,13 +295,15 @@ def _custom_packed_linear(name):
     return linear
 
 
-def test_installed_real_nvfp4_attention_shares_and_rechecks_late_hooks(monkeypatch):
+@pytest.mark.parametrize("cross", [False, True], ids=["self", "cross"])
+def test_installed_real_nvfp4_attention_shares_and_rechecks_hooks_added_by_gate(monkeypatch, cross):
     attention = LTX2Attention(
         query_dim=64,
         heads=2,
         kv_heads=2,
         dim_head=64,
         cross_attention_dim=64,
+        apply_gated_attention=True,
         processor=LTX2PerturbedAttnProcessor(),
     )
     attention.to_q = _packed_linear("q")
@@ -201,45 +317,68 @@ def test_installed_real_nvfp4_attention_shares_and_rechecks_late_hooks(monkeypat
 
     calls = []
 
-    def fake_group(x, modules):
-        calls.append(tuple(modules))
-        return tuple(
-            torch.nn.functional.linear(
-                x,
-                dequantize_nvfp4_weight(
-                    module.weight,
-                    module.weight_scale.view(torch.float8_e4m3fn),
-                    module.weight_scale_2,
-                    x.dtype,
-                ),
-                module.bias,
-            )
-            for module in modules
+    def project(x, module):
+        return torch.nn.functional.linear(
+            x,
+            dequantize_nvfp4_weight(
+                module.weight,
+                module.weight_scale.view(torch.float8_e4m3fn),
+                module.weight_scale_2,
+                x.dtype,
+            ),
+            module.bias,
         )
 
+    def fake_group(x, modules, *, report_replay):
+        calls.append(tuple(modules))
+        return tuple(project(x, module) for module in modules)
+
+    def fake_cross(query, context, modules, *, order):
+        calls.append(tuple(modules[index] for index in order))
+        q, k, v = modules
+        return project(query, q), project(context, k), project(context, v)
+
     monkeypatch.setattr(nvfp4_attention.nvfp4_matmul, "is_nvfp4_compute_enabled", lambda: True)
+    monkeypatch.setattr(nvfp4_attention.nvfp4_matmul, "has_deferred_nvfp4_cross_profiles", lambda: True)
     monkeypatch.setattr(nvfp4_attention, "_input_can_group", lambda _x: True)
     monkeypatch.setattr(nvfp4_attention.nvfp4_matmul, "try_nvfp4_projections", fake_group)
+    monkeypatch.setattr(nvfp4_attention.nvfp4_matmul, "try_nvfp4_cross_projections", fake_cross)
     hidden = torch.randn(1, 3, 64)
+    encoder = torch.randn(1, 3, 64) if cross else None
+    perturbation_mask = torch.tensor([[[0.0], [0.5], [1.0]]])
     with torch.no_grad():
-        expected = original_processor(attention, hidden, all_perturbed=False)
-        actual = attention(hidden, all_perturbed=False)
+        expected = original_processor(
+            attention, hidden, encoder, perturbation_mask=perturbation_mask, all_perturbed=False
+        )
+        actual = attention(hidden, encoder, perturbation_mask=perturbation_mask, all_perturbed=False)
     assert torch.equal(actual, expected)
     assert calls == [(attention.to_v, attention.to_q, attention.to_k)]
 
     calls.clear()
-    hook = attention.to_q.register_forward_hook(lambda _module, _inputs, output: output + 1)
+    hook = None
+
+    def attach_query_hook(_module, _inputs, _output):
+        nonlocal hook
+        if hook is None:
+            hook = attention.to_q.register_forward_hook(lambda _module, _inputs, output: output + 1)
+
+    gate_hook = attention.to_gate_logits.register_forward_hook(attach_query_hook)
     try:
         with torch.no_grad():
-            hooked_reference = original_processor(attention, hidden, all_perturbed=False)
-            hooked_actual = attention(hidden, all_perturbed=False)
+            hooked_actual = attention(hidden, encoder, perturbation_mask=perturbation_mask, all_perturbed=False)
+            hooked_reference = original_processor(
+                attention, hidden, encoder, perturbation_mask=perturbation_mask, all_perturbed=False
+            )
     finally:
-        hook.remove()
+        gate_hook.remove()
+        if hook is not None:
+            hook.remove()
     assert torch.equal(hooked_actual, hooked_reference)
     assert calls == []
 
 
-def test_custom_layer_inherited_forward_patch_declines_grouping(monkeypatch):
+@pytest.mark.parametrize("cross", [False, True], ids=["self", "cross"])
+def test_custom_layer_inherited_forward_patch_declines_grouping(monkeypatch, cross):
     attention = LTX2Attention(
         query_dim=64,
         heads=2,
@@ -271,16 +410,21 @@ def test_custom_layer_inherited_forward_patch_declines_grouping(monkeypatch):
 
     calls = []
     monkeypatch.setattr(nvfp4_attention.nvfp4_matmul, "is_nvfp4_compute_enabled", lambda: True)
+    monkeypatch.setattr(nvfp4_attention.nvfp4_matmul, "has_deferred_nvfp4_cross_profiles", lambda: True)
     monkeypatch.setattr(nvfp4_attention, "_input_can_group", lambda _x: True)
     monkeypatch.setattr(
         nvfp4_attention.nvfp4_matmul,
         "try_nvfp4_projections",
         lambda *_args: calls.append("group"),
     )
+    monkeypatch.setattr(
+        nvfp4_attention.nvfp4_matmul, "try_nvfp4_cross_projections", lambda *_args, **_kwargs: calls.append("cross")
+    )
     hidden = torch.randn(1, 3, 64)
+    encoder = torch.randn(1, 5, 64) if cross else None
     with torch.no_grad():
-        expected = original_processor(attention, hidden, all_perturbed=False)
-        actual = attention(hidden, all_perturbed=False)
+        expected = original_processor(attention, hidden, encoder, all_perturbed=False)
+        actual = attention(hidden, encoder, all_perturbed=False)
     assert torch.equal(actual, expected)
     assert calls == []
 

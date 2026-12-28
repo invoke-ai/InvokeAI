@@ -18,6 +18,7 @@ from invokeai.backend.quantization import nvfp4_matmul
 from invokeai.backend.quantization.nvfp4 import NVFP4_LINEAR_CALL, NVFP4_LINEAR_FORWARD, NVFP4Linear
 
 _LINEAR_TYPES = (NVFP4Linear, CustomNVFP4Linear)
+_PROJECTION_NAMES = ("to_q", "to_k", "to_v")
 _ORIGINAL_ATTENTION_FORWARD = LTX2Attention.forward
 _ORIGINAL_PROCESSOR_CALLS = {
     LTX2AudioVideoAttnProcessor: LTX2AudioVideoAttnProcessor.__call__,
@@ -89,8 +90,7 @@ def _attention_is_eligible(attn: LTX2Attention) -> bool:
     # Q must qualify even for cross-attention KV sharing: it runs between V and K in the
     # perturbed processor, so a user hook or patched Q would make moving K observable.
     return all(
-        not getattr(attn, name).training and _linear_is_unmodified(getattr(attn, name))
-        for name in ("to_q", "to_k", "to_v")
+        not getattr(attn, name).training and _linear_is_unmodified(getattr(attn, name)) for name in _PROJECTION_NAMES
     )
 
 
@@ -123,6 +123,7 @@ class _AttentionProxy:
         self._x = x
         self._outputs: list[torch.Tensor | None] | None = None
         self._declined = False
+        self._replay = False
 
     def __getattr__(self, name: str):
         if name in self._names:
@@ -133,12 +134,17 @@ class _AttentionProxy:
                         self._declined = True
                     else:
                         modules = tuple(getattr(self._attn, key) for key in self._names)
-                        result = nvfp4_matmul.try_nvfp4_projections(self._x, modules)
+                        result = nvfp4_matmul.try_nvfp4_projections(self._x, modules, report_replay=True)
                         if result is None:
                             self._declined = True
+                        elif result is nvfp4_matmul.NVFP4_PROJECTION_REPLAY:
+                            self._declined = self._replay = True
                         else:
                             self._outputs = list(result)
                 if self._declined or value is not self._x:
+                    if self._replay:
+                        with nvfp4_matmul.use_nvfp4_reference_strategy():
+                            return getattr(self._attn, name)(value)
                     return getattr(self._attn, name)(value)
                 assert self._outputs is not None
                 output = self._outputs[self._names.index(name)]
@@ -150,6 +156,49 @@ class _AttentionProxy:
 
             return project
         return getattr(self._attn, name)
+
+
+class _CrossAttentionProxy:
+    def __init__(
+        self, attn: LTX2Attention, query: torch.Tensor, context: torch.Tensor, shared_names: tuple[str, str]
+    ) -> None:
+        self._attn = attn
+        self._query = query
+        self._context = context
+        self._shared_names = shared_names
+        self._fallback: LTX2Attention | _AttentionProxy | None = None
+        self._replay = False
+        self._outputs: dict[str, torch.Tensor] = {}
+
+    def __getattr__(self, name: str):
+        if name not in _PROJECTION_NAMES:
+            return getattr(self._attn, name)
+
+        def project(value: torch.Tensor) -> torch.Tensor:
+            expected = self._query if name == "to_q" else self._context
+            if self._fallback is None:
+                # Check live after Diffusers has prepared the mask and run the gate projection.
+                self._fallback = self._attn
+                if value is expected and _attention_is_eligible(self._attn):
+                    attn = self._attn
+                    order = (2, 0, 1) if self._shared_names[0] == "to_v" else (0, 1, 2)
+                    result = nvfp4_matmul.try_nvfp4_cross_projections(
+                        self._query, self._context, (attn.to_q, attn.to_k, attn.to_v), order=order
+                    )
+                    if result is None:
+                        self._fallback = _AttentionProxy(attn, self._shared_names, self._context)
+                    elif result is nvfp4_matmul.NVFP4_PROJECTION_REPLAY:
+                        self._replay = True
+                    else:
+                        self._outputs = dict(zip(_PROJECTION_NAMES, result, strict=True))
+            if value is expected and (output := self._outputs.pop(name, None)) is not None:
+                return output
+            if self._replay:
+                with nvfp4_matmul.use_nvfp4_reference_strategy():
+                    return getattr(self._attn, name)(value)
+            return getattr(self._fallback, name)(value)
+
+        return project
 
 
 class NVFP4LTX2AudioVideoAttnProcessor(LTX2AudioVideoAttnProcessor):
@@ -169,8 +218,12 @@ class NVFP4LTX2AudioVideoAttnProcessor(LTX2AudioVideoAttnProcessor):
     ) -> torch.Tensor:
         x = hidden_states if encoder_hidden_states is None else encoder_hidden_states
         if _can_attempt_group(type(self), attn, x):
-            names = ("to_q", "to_k", "to_v") if encoder_hidden_states is None else ("to_k", "to_v")
-            attn = _AttentionProxy(attn, names, x)
+            if encoder_hidden_states is None:
+                attn = _AttentionProxy(attn, _PROJECTION_NAMES, x)
+            elif nvfp4_matmul.has_deferred_nvfp4_cross_profiles() and _input_can_group(hidden_states):
+                attn = _CrossAttentionProxy(attn, hidden_states, x, ("to_k", "to_v"))
+            else:
+                attn = _AttentionProxy(attn, ("to_k", "to_v"), x)
         return super().__call__(
             attn, hidden_states, encoder_hidden_states, attention_mask, query_rotary_emb, key_rotary_emb
         )
@@ -196,8 +249,12 @@ class NVFP4LTX2PerturbedAttnProcessor(LTX2PerturbedAttnProcessor):
         can_compute_qk = all_perturbed is False or (all_perturbed is None and perturbation_mask is None)
         x = hidden_states if encoder_hidden_states is None else encoder_hidden_states
         if can_compute_qk and _can_attempt_group(type(self), attn, x):
-            names = ("to_v", "to_q", "to_k") if encoder_hidden_states is None else ("to_v", "to_k")
-            attn = _AttentionProxy(attn, names, x)
+            if encoder_hidden_states is None:
+                attn = _AttentionProxy(attn, ("to_v", "to_q", "to_k"), x)
+            elif nvfp4_matmul.has_deferred_nvfp4_cross_profiles() and _input_can_group(hidden_states):
+                attn = _CrossAttentionProxy(attn, hidden_states, x, ("to_v", "to_k"))
+            else:
+                attn = _AttentionProxy(attn, ("to_v", "to_k"), x)
         return super().__call__(
             attn,
             hidden_states,
@@ -227,7 +284,7 @@ def install_nvfp4_attention_processors(model: torch.nn.Module) -> int:
             replacement = NVFP4LTX2PerturbedAttnProcessor(processor)
         else:
             continue
-        if not all(_linear_is_unmodified(getattr(module, name)) for name in ("to_q", "to_k", "to_v")):
+        if not all(_linear_is_unmodified(getattr(module, name)) for name in _PROJECTION_NAMES):
             continue
         module.set_processor(replacement)
         installed += 1

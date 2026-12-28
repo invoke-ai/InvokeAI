@@ -1,7 +1,7 @@
 ---
 title: Cómputo NVFP4
 description: Ejecuta capas NVFP4 compatibles con multiplicación matricial FP4 nativa cuando haya hardware cualificado.
-lastUpdated: 2026-12-26
+lastUpdated: 2026-12-28
 sidebar:
   order: 8
 ---
@@ -66,14 +66,25 @@ y las combinaciones de software probadas. No se han probado directamente todos l
 La carga parcial mantiene el mismo cálculo nativo. InvokeAI transfiere los pesos empaquetados y las escalas desde la
 RAM según sea necesario y usa la misma escala de activación y los mismos grupos de filas que si los pesos ya estuvieran en la GPU.
 
+La tabla de perfiles de multiplicación con Triton está vacía en esta versión. NVFP4 nativo usa
+la ruta protegida `scaled_mm` de PyTorch en las configuraciones aptas. Las GPU de AMD y otras
+configuraciones que no cumplen los requisitos nativos usan pesos decodificados. La multiplicación
+experimental con Triton se evalúa fuera de línea con pesos sin modificar que ya residen en la GPU y tras la
+validación del primer uso. Las pruebas comprueban la salida y el tiempo total de las proyecciones en caliente
+para cada forma y combinación de hardware y software. Consulta
+[Validar Triton NVFP4](/development/guides/qualify-nvfp4-triton/).
+
 ## Primer uso y gestión de fallos
 
 InvokeAI prueba una pequeña multiplicación en la GPU. Para cada combinación nueva de dimensiones, disposición y
 método de empaquetado, compara muestras del primer resultado real con un cálculo independiente. La validación y la
 compilación opcional de Triton pueden demorar la primera generación con un tamaño nuevo. Solo el mensaje en tiempo de ejecución `Native NVFP4 scaled_mm is active on <device>.`, que se registra una vez por dispositivo tras la primera llamada nativa correcta, confirma que se ejecutó código nativo. El informe de cómputo al cargar, por ejemplo `nvfp4_compute is on and cuda:0 passes the static NVFP4 checks: 440 of 448 packed layer(s) are eligible for native execution with bfloat16 activations once the first-use validation succeeds; 8 decode per forward (6 marked full_precision_matrix_mult, 2 over the validation workspace).`, solo cuenta capas aptas. Ni ese recuento ni una prueba de GPU satisfactoria por sí solos confirman la ejecución nativa ni una mejora de velocidad. Consulta [Leer el registro de carga](/configuration/optimization/fp8-storage/#reading-the-load-log).
 
-- Si la prueba de GPU falla temporalmente, InvokeAI espera a la siguiente carga del modelo para repetirla. Si las
-  dimensiones no son compatibles o el producto de las escalas es inseguro, decodifica los pesos solo para las entradas afectadas.
+- Si la prueba de GPU falla temporalmente, InvokeAI espera a la siguiente carga del modelo para repetirla.
+  Antes de una multiplicación nativa, comprueba toda la entrada y todos los factores de escala aplicables.
+  Si las dimensiones no admiten NVFP4 nativo o el producto FP32 de escalas válidas es cero, subnormal o
+  produce un desbordamiento, decodifica los pesos para la entrada afectada. La siguiente entrada válida puede usar
+  la multiplicación nativa.
 - La ruta eager de PyTorch para empaquetar activaciones es más lenta que la ruta Triton fusionada. Si el
   empaquetador opcional de Triton falla una comprobación, InvokeAI descarta el resultado parcial y repite toda la
   capa con el empaquetador estándar de PyTorch.

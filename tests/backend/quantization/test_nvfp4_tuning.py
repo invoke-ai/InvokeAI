@@ -1,0 +1,175 @@
+import sys
+from argparse import Namespace
+from dataclasses import replace
+
+import pytest
+import torch
+
+from invokeai.backend.quantization import nvfp4_tuning as tuning
+from invokeai.backend.quantization.nvfp4_capability import _CapabilityKey
+from scripts import benchmark_nvfp4 as bench
+
+
+@pytest.fixture
+def profiled_stack(monkeypatch):
+    monkeypatch.setattr(tuning.platform, "system", lambda: "Linux")
+    monkeypatch.setattr(tuning.platform, "machine", lambda: "aarch64")
+    monkeypatch.setattr(torch.version, "git_version", "torch-commit")
+    monkeypatch.setattr(tuning, "version", lambda name: {"triton": "3.8.0"}[name])
+    tuning.stack_fingerprint.cache_clear()
+    context = _CapabilityKey(
+        "2.14.1+cu130",
+        torch.device("cuda:0"),
+        torch.bfloat16,
+        "single-device default stream",
+        "13.0",
+        ("GPU", "uuid"),
+        (12, 1),
+        "580.178.04",
+    )
+    fingerprint = tuning.stack_fingerprint(context)
+    yield context, fingerprint
+    tuning.stack_fingerprint.cache_clear()
+
+
+def test_empty_profile_reads_no_device_or_package_information(monkeypatch):
+    monkeypatch.setattr(tuning, "_PROFILES", {})
+
+    def unexpected(_):
+        pytest.fail("the selector consulted the stack with no qualified profiles")
+
+    monkeypatch.setattr(tuning, "stack_fingerprint", unexpected)
+    assert not tuning.has_triton_profiles("cross")
+    assert tuning.select_triton_tiles(None, "single", ()) is None
+
+
+def test_selector_matches_the_entire_ordered_stage(monkeypatch, profiled_stack):
+    context, fingerprint = profiled_stack
+    q = tuning.ProjectionShape(1920, 2048, 4096, 1760, True, False)
+    kv = tuning.ProjectionShape(34, 2048, 2048, 34, True, False)
+    projections = (q, kv, kv)
+    order = (0, 1, 2)
+    tile = (64, 128, 128, 4, 2)
+    tiles = (tile, (16, 64, 128, 4, 2), tile)
+    monkeypatch.setattr(tuning, "_PROFILES", {"cross": {fingerprint: {("cross", projections, order): tiles}}})
+    assert tuning.has_triton_profiles("cross")
+    assert tuning.has_triton_profiles("cross", context=context)
+    assert not tuning.has_triton_profiles("cross", context=replace(context, driver="different"))
+    assert not tuning.has_triton_profiles("group")
+    assert tuning.select_triton_tiles(context, "cross", projections, order=order) == tiles
+    assert tuning.select_triton_tiles(context, "group", projections) is None
+    assert tuning.select_triton_tiles(context, "cross", projections, order=(2, 0, 1)) is None
+    assert tuning.select_triton_tiles(context, "cross", (kv, q, kv), order=order) is None
+    for changed in (
+        q._replace(rows=1904),
+        q._replace(n=4096),
+        q._replace(k=2048),
+        q._replace(chunk_rows=1744),
+        q._replace(bias=False),
+        q._replace(calibrated=True),
+    ):
+        assert tuning.select_triton_tiles(context, "cross", (changed, kv, kv), order=order) is None
+
+
+def test_only_exact_installed_stack_reuses_profile(monkeypatch, profiled_stack):
+    context, fingerprint = profiled_stack
+    projections = (tuning.ProjectionShape(19, 128, 64, 19, False, False),)
+    tiles = ((32, 64, 64, 4, 2),)
+    monkeypatch.setattr(tuning, "_PROFILES", {"single": {fingerprint: {("single", projections, ()): tiles}}})
+    assert tuning.select_triton_tiles(context, "single", projections) == tiles
+    assert tuning.select_triton_tiles(replace(context, identity=("GPU", "uuid2")), "single", projections) == tiles
+    for changed in (
+        replace(context, identity=("different GPU", "uuid")),
+        replace(context, capability=(12, 0)),
+        replace(context, driver="580.178.05"),
+        replace(context, runtime="13.1"),
+        replace(context, build="2.14.2+cu130"),
+    ):
+        assert tuning.select_triton_tiles(changed, "single", projections) is None
+    monkeypatch.setattr(torch.version, "git_version", "different-commit")
+    tuning.stack_fingerprint.cache_clear()
+    assert tuning.select_triton_tiles(context, "single", projections) is None
+    monkeypatch.setattr(torch.version, "git_version", "torch-commit")
+    monkeypatch.setattr(tuning, "version", lambda name: "3.8.0.post1")
+    tuning.stack_fingerprint.cache_clear()
+    assert tuning.select_triton_tiles(context, "single", projections) is None
+
+
+@pytest.mark.parametrize(
+    ("candidate", "wins", "qualified"),
+    [
+        ([90, 91, 92, 93, 94, 110], 5, True),
+        ([90, 91, 92, 93, 110, 110], 4, False),
+        ([98, 98, 98, 98, 98, 98], 6, False),
+    ],
+)
+def test_stage_needs_both_paired_speedup_and_five_wins(candidate, wins, qualified):
+    _, actual_wins, actual_qualified = bench._paired_result([100] * 6, candidate)
+    assert (actual_wins, actual_qualified) == (wins, qualified)
+    with pytest.raises(ValueError, match="six complete"):
+        bench._paired_result([100] * 5, candidate[:5])
+
+
+def test_pairs_reverse_order_and_use_profiles_only_for_candidate(monkeypatch):
+    observed = []
+    profile = {"single": {}}
+    monkeypatch.setattr(tuning, "_PROFILES", {})
+
+    def measure(fn, fixtures, iterations, device):
+        fn()
+        return bench._Timing(100.0, 1, 2, 3, 4)
+
+    def reference():
+        assert not tuning.has_triton_profiles("single")
+        observed.append("reference")
+
+    def candidate():
+        assert tuning.has_triton_profiles("single")
+        observed.append("candidate")
+
+    monkeypatch.setattr(bench, "_time", measure)
+    result = bench._pairs(reference, candidate, (None, None), Namespace(iterations=4), None, candidate_profile=profile)
+    assert observed == ["reference", "candidate", "candidate", "reference"] * 3
+    assert result["calls_per_arm"] == 48
+    assert not tuning.has_triton_profiles("single")
+
+
+def test_first_fixture_sweep_waits_for_existing_and_queued_work(monkeypatch):
+    clock = 0
+    queued = 100
+
+    def synchronize(device):
+        nonlocal clock, queued
+        clock += queued
+        queued = 0
+
+    def run(fixture):
+        nonlocal clock, queued
+        clock += 5
+        queued += 10
+        return (fixture,)
+
+    monkeypatch.setattr(torch.cuda, "synchronize", synchronize)
+    monkeypatch.setattr(bench.time, "perf_counter", lambda: clock)
+    outputs, seconds = bench._first_fixture_sweep(run, (1, 2), torch.device("cuda"))
+    assert outputs == ((1,), (2,))
+    assert seconds == 30
+
+
+@pytest.mark.parametrize("seed", ["-1", str(2**64)])
+def test_cli_rejects_seeds_outside_the_unsigned_range(monkeypatch, capsys, seed):
+    monkeypatch.setattr(sys, "argv", ["benchmark_nvfp4", "--list", "--seed", seed])
+    with pytest.raises(SystemExit) as error:
+        bench.main()
+    assert error.value.code == 2
+    assert "--seed must be an unsigned 64-bit integer" in capsys.readouterr().err
+
+
+def test_recheck_rejects_negative_alias_for_maximum_unsigned_seed(monkeypatch, capsys, tmp_path):
+    report = tmp_path / "legacy.json"
+    report.write_text('{"seed": -1}', encoding="utf-8")
+    monkeypatch.setattr(sys, "argv", ["benchmark_nvfp4", "--seed", str(2**64 - 1), "--recheck", str(report)])
+    with pytest.raises(SystemExit) as error:
+        bench.main()
+    assert error.value.code == 2
+    assert "previous report's seed must be an unsigned 64-bit integer" in capsys.readouterr().err

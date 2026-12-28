@@ -21,6 +21,29 @@ class NVFP4PackingError(NVFP4ValidationError):
 
 
 @torch.no_grad()
+def validate_nvfp4_device_guard(
+    *,
+    minimum: torch.Tensor,
+    maximum: torch.Tensor,
+    g: torch.Tensor,
+    factors: tuple[torch.Tensor, ...],
+    calibrated: bool,
+    status: int,
+) -> None:
+    """Check the deferred scale verdict with independent FP32 Torch operations."""
+    nonfinite = ~(torch.isfinite(minimum) & torch.isfinite(maximum))
+    expected = (~torch.isfinite(g) | (g <= 0)).int()
+    expected = expected | (nonfinite.int() << (3 if calibrated else 0))
+    for factor in factors:
+        invalid_weight = ~torch.isfinite(factor) | (factor <= 0)
+        product = factor * g
+        unsafe_product = ~torch.isfinite(product) | (product.abs() < torch.finfo(torch.float32).tiny)
+        expected = expected | (invalid_weight.int() << 1) | (unsafe_product.int() << 2)
+    if int(expected.item()) != status:
+        raise NVFP4ValidationError("deferred scale status differs from the protected scale checks")
+
+
+@torch.no_grad()
 def validate_nvfp4_global_scale(*, x: torch.Tensor, g: torch.Tensor, input_scale: torch.Tensor | None) -> None:
     """Check the full, possibly strided, input before validating individual chunks."""
     with torch.autocast(device_type=x.device.type, enabled=False):

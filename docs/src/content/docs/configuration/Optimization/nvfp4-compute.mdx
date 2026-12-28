@@ -1,7 +1,7 @@
 ---
 title: NVFP4 Compute
 description: Run supported NVFP4 transformer layers with native FP4 matrix multiplication when qualified hardware is available.
-lastUpdated: 2026-12-26
+lastUpdated: 2026-12-28
 sidebar:
   order: 8
 ---
@@ -68,6 +68,12 @@ path, even with `fp8_compute_full_precision_hints: false`.
 Partial loading keeps the same native computation. InvokeAI transfers packed weights and scales from RAM as needed
 and uses the same activation scale and row groups as when the weights are already on the GPU.
 
+The release ships with an empty Triton multiplication profile table, so qualified native NVFP4 uses
+the protected PyTorch `scaled_mm` path. AMD GPUs and other configurations outside the native requirements
+use decoded weights. The experimental Triton multiply is evaluated offline with resident, unpatched weights
+after first-use validation. Qualification checks output and total warm projection time for specific shapes and
+hardware and software combinations. See [Triton NVFP4 qualification](/development/guides/qualify-nvfp4-triton/).
+
 ## First use and fallback
 
 InvokeAI tests a small multiplication on the GPU, then checks samples from the first real result for each new
@@ -80,8 +86,10 @@ full_precision_matrix_mult, 2 over the validation workspace).`, counts eligible 
 successful GPU test alone confirms native execution or a speedup. See
 [Reading the load log](/configuration/optimization/fp8-storage/#reading-the-load-log).
 
-- A temporary GPU test failure defers another test until the next model load. Unsupported shapes and unsafe
-  scale products use decoded weights without disabling other inputs.
+- A temporary GPU test failure defers another test until the next model load. Before a native multiply,
+  InvokeAI checks the full input and all applicable scale factors. Shapes unsupported by native NVFP4 or valid
+  scales whose FP32 product is zero, subnormal or overflows use decoded weights for the affected input. The next valid
+  input can use native multiplication.
 - The eager PyTorch activation-packing fallback is slower than the fused Triton path. If the optional Triton
   activation packer fails a check, InvokeAI discards the partial result and retries the whole layer with the standard
   PyTorch packer.
