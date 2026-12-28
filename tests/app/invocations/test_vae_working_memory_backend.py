@@ -19,6 +19,7 @@ from diffusers.models.autoencoders.autoencoder_tiny import AutoencoderTiny
 
 from invokeai.app.invocations.vae.image_to_latents import ImageToLatentsInvocation
 from invokeai.app.invocations.vae.latents_to_image import LatentsToImageInvocation
+from invokeai.app.services.config.config_default import get_config
 from invokeai.backend.model_manager.load.load_base import LoadedModel
 from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCache
 from invokeai.backend.quantization.sdnq.sdnq_tensor import SDNQTensor
@@ -502,6 +503,20 @@ def test_a_tile_covering_the_image_is_priced_as_the_single_pass_it_runs(
     assert result.features["tile"] is None
     assert result.estimator == single_pass.id
     assert result.reservation_bytes == int(_line(single_pass, platform, "decode", dtype, 1024 * 1024) + growth)
+
+
+@pytest.mark.parametrize("strips, spec", [(True, VAE_STRIPS_SPEC), (False, VAE_FLUX2_SPEC)], ids=["on", "off"])
+def test_the_vae_strips_setting_decides_the_line_an_untiled_flux2_decode_is_priced_on(
+    on, monkeypatch, strips, spec
+) -> None:
+    platform = Platform("miopen", "native", "windows")
+    monkeypatch.setattr(get_config(), "vae_strips", strips)
+    vae = _vae(AutoencoderKLFlux2, torch.bfloat16)
+
+    result = estimate_vae_working_memory_flux2("decode", _image("decode", 1024, 1024, 32), vae, None, on(platform))
+
+    assert result.estimator == spec.id
+    assert result.reservation_bytes == int(_line(spec, platform, "decode", "bf16", 1024 * 1024))
 
 
 @pytest.mark.parametrize("platform", MEASURED, ids=str)

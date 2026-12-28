@@ -45,7 +45,8 @@ the node's.
   single pass over strips on a GPU, so the reference calls the VAE itself and is priced on `vae.flux2`.
 - `vae.strips`, decode and encode: the same nodes and functions, given no tile, so the FLUX.2 VAE runs over row
   strips (`invokeai/backend/util/vae_strips.py`): the untiled pass a CUDA or ROCm GPU runs. Untiled only, one point per
-  `--sizes` side, in bf16 and fp32; not part of the default `--families`.
+  `--sizes` side, in bf16 and fp32; not part of the default `--families`. Measured with the `vae_strips` setting on,
+  whatever it is set to.
 - `vae.sd`, decode: `l2i`: the latents moved to the device and cast to `sd_vae_run_dtype`, the tiling switched on or
   off, `patch_vae_tiling_params` for a tile field above 0, `TorchDevice.empty_cache()`, the scaling, `vae.decode`, the
   denormalization and clamp, the copy to the host and the PIL image.
@@ -534,6 +535,7 @@ def _measure(point: Point, force: bool) -> dict[str, Any]:
     """The output line of `point`, measured in this process after `fresh_points.apply_server_runtime`."""
     import torch
 
+    from invokeai.app.services.config.config_default import get_config
     from invokeai.backend.util import vae_working_memory
     from invokeai.backend.util.devices import TorchDevice
     from invokeai.backend.working_memory.measurement import measure_cold_and_warm
@@ -544,6 +546,9 @@ def _measure(point: Point, force: bool) -> dict[str, Any]:
     if device.type != "cuda":
         raise SystemExit(f"Needs a CUDA or ROCm device; this process would run on {device}.")
     dtype = getattr(torch, point.dtype)
+    if point.family == "flux2_strips":
+        # With `vae_strips` off (INVOKEAI_VAE_STRIPS) a whole pass would be recorded as a strips point.
+        get_config().vae_strips = True
 
     # The nodes' `invoke` runs under `no_grad`; their own `inference_mode` blocks are in the operations.
     with torch.no_grad():

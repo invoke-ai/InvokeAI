@@ -2572,6 +2572,29 @@ def test_windows_of_the_whole_pass_price_no_line_of_a_flux2_decode_that_runs_in_
     assert all(size.user_bytes is not None for size in lines["vae.strips"].sizes)
 
 
+def test_with_vae_strips_off_the_summary_prices_a_flux2_decode_on_the_whole_pass(
+    tmp_path: Path, started, mock_invoker: Invoker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A FLUX.2 main model with no VAE installed, whose decoder is unknown: its windows of the whole pass feed the line
+    in use, and those of the strips are of an estimator the decode no longer reads."""
+    mock_invoker.services.configuration.vae_strips = False
+    _install_flux2(monkeypatch)
+    service = started(tmp_path)
+    run_id = _create(service, "flux2")
+    service.record_windows(
+        run_id,
+        [
+            _flux2_window(run_id, spec, side, demand * side**2 + 300 * MIB)
+            for spec, demand in ((VAE_FLUX2_SPEC, 4100), (VAE_STRIPS_SPEC, 900))
+            for side in (512, 1024, 2048)
+        ],
+    )
+
+    lines = {line.estimator: line.state for line in service.get_model_summary("flux2").lines}
+
+    assert lines == {"vae.flux2": "in_use", "vae.strips": "unusable"}
+
+
 def test_a_whole_pass_line_stays_unpriced_once_the_decode_runs_in_another_dtype(
     tmp_path: Path, started, monkeypatch: pytest.MonkeyPatch
 ) -> None:

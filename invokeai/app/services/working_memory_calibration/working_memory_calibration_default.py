@@ -201,7 +201,8 @@ MEMORY_SETTINGS: Final = (
     "rocm_aotriton_experimental",
 )
 """The InvokeAI settings that change how much working memory an operation takes; hard facts of a measurement's
-environment."""
+environment. `vae_strips` is not one: the strips and the whole pass have estimators of their own, which already keeps
+their measurements apart, and listing it would change the environment of every stored calibration."""
 
 _RUN_ID_NAMESPACE: Final = uuid.UUID("3c1f6a52-8d0e-4b6f-9a57-2f0d5c8e41b3")
 """Derives a run id from an owner, a retry key and the request's fingerprint."""
@@ -1919,16 +1920,17 @@ class WorkingMemoryCalibrationService(WorkingMemoryCalibrationServiceBase):
             if not self._is_model_missing(model, models_path)
         ]
 
-    def _whole_pass_vaes(self, models: Iterable[AnyModelConfig]) -> frozenset[str]:
-        """The keys of the FLUX.2 VAEs and pipelines whose VAE does not run in strips, read as the loaders build them
-        (`_flux2_vae_runs_whole_pass`). Every target needs them: the whole-pass FLUX.2 line borrows another family's
-        entry (SD3's), so a target of that family shares its line with them."""
+    def _whole_pass_vaes(self, models: Iterable[AnyModelConfig]) -> frozenset[Optional[str]]:
+        """The `decoder_key`s among `models` that decode in the whole pass: the keys of the FLUX.2 VAEs and pipelines
+        whose VAE does not run in strips, read as the loaders build them (`_flux2_vae_runs_whole_pass`). With the
+        `vae_strips` setting off none does: the keys of all FLUX.2 models, and None, the `decoder_key` of a model with no
+        VAE installed, without reading a file. Every target needs them: the whole-pass FLUX.2 line borrows another
+        family's entry (SD3's), so a target of that family shares its line with them."""
+        flux2 = [model for model in models if getattr(model, "base", None) == BaseModelType.Flux2]
+        if not self._services.configuration.vae_strips:
+            return frozenset({None, *(model.key for model in flux2)})
         models_path = self._services.configuration.models_path
-        return frozenset(
-            model.key
-            for model in models
-            if getattr(model, "base", None) == BaseModelType.Flux2 and _flux2_vae_runs_whole_pass(model, models_path)
-        )
+        return frozenset(model.key for model in flux2 if _flux2_vae_runs_whole_pass(model, models_path))
 
     def _vae_dtypes_on(self, device: Optional[torch.device]) -> VaeDtypes:
         """What the VAE loaders choose on `device`, by default the one models load onto."""

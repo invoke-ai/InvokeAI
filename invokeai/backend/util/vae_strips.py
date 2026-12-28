@@ -2,8 +2,9 @@
 of the memory.
 
 A single pass on a CUDA or ROCm GPU runs over strips (`decode_latents`, `encode_image`), whether no tile was asked for
-or one that covers the image; a pass that splits into tiles, or one on any other device, is diffusers' own under
-`scoped_vae_tiling`. The working-memory estimate reads the same `runs_in_strips`, so it prices the pass that runs.
+or one that covers the image; a pass that splits into tiles, one on any other device, or any pass with the `vae_strips`
+setting off, is diffusers' own under `scoped_vae_tiling`. The working-memory estimate reads the same `runs_in_strips`, so
+it prices the pass that runs.
 
 A diffusers pass keeps whole-image activations of its widest layers, several GB at 2048 px. In strips the norms and
 convolutions of the decoder and encoder run over rows, and each result is written into the tensor that holds the layer's
@@ -37,6 +38,7 @@ from diffusers.models.autoencoders.autoencoder_kl_flux2 import AutoencoderKLFlux
 from diffusers.models.autoencoders.vae import DiagonalGaussianDistribution
 from diffusers.models.resnet import ResnetBlock2D
 
+from invokeai.app.services.config.config_default import get_config
 from invokeai.backend.util.vae_tiling_scope import scoped_vae_tiling
 
 STRIP_ELEMENTS = 2**23
@@ -84,11 +86,17 @@ def _splits(vae: AutoencoderKLFlux2, x: torch.Tensor, tile: int) -> bool:
 
 
 def runs_in_strips(vae: torch.nn.Module, device: torch.device) -> bool:
-    """Whether a single pass of `vae` on `device` runs over strips: the FLUX.2 autoencoder on a CUDA or ROCm GPU.
+    """Whether a single pass of `vae` on `device` runs over strips: the FLUX.2 autoencoder on a CUDA or ROCm GPU, unless
+    the `vae_strips` setting is off.
 
     On the CPU strips measured up to 50 % slower in bf16, and on MPS and XPU nothing is measured.
     """
-    return device.type == "cuda" and isinstance(vae, AutoencoderKLFlux2) and layers_run_in_strips(vae.config)
+    return (
+        get_config().vae_strips
+        and device.type == "cuda"
+        and isinstance(vae, AutoencoderKLFlux2)
+        and layers_run_in_strips(vae.config)
+    )
 
 
 def layers_run_in_strips(config: Mapping[str, Any]) -> bool:
