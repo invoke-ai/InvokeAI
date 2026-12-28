@@ -1,3 +1,5 @@
+# Modified by InvokeAI: reduced to decoder inference. See LICENSE-PiD.txt.
+#
 # PidNet — Super-resolution variant of PixDiT_T2I.
 #
 # Extends the text-to-image PixDiT model with LQ (low-quality) image/latent

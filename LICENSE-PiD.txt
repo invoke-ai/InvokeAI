@@ -12,8 +12,8 @@ License, Version 2.0.
 
 Copyright 2026 NVIDIA CORPORATION & AFFILIATES.
 
-Files vendored into invokeai/backend/pid/ retain their original SPDX-License-Identifier
-headers. The Apache 2.0 license text is available at:
+The upstream network files carry no SPDX headers. Each vendored file that InvokeAI changed
+says so at its top. The Apache 2.0 license text is available at:
 
     http://www.apache.org/licenses/LICENSE-2.0
 

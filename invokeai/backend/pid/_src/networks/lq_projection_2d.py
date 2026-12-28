@@ -1,3 +1,5 @@
+# Modified by InvokeAI: reduced to decoder inference. See LICENSE-PiD.txt.
+#
 # 2D LQ projection for pixel-space image super-resolution.
 #
 # Takes LQ image [B, 3, H_lq, W_lq] at original low resolution and/or

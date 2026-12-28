@@ -1,3 +1,4 @@
+# Modified by InvokeAI. See LICENSE-HiDiffusion.txt.
 import torch
 
 

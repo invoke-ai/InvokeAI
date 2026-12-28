@@ -1,3 +1,4 @@
+# Modified by InvokeAI. See LICENSE-HiDiffusion.txt.
 import importlib.resources
 import math
 from typing import Any, Dict, Optional, Tuple, Type, Union
