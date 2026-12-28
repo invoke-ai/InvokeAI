@@ -312,18 +312,20 @@ class TestDevicePortableState:
 
 
 def test_each_stream_steps_its_own_shifted_grid_with_the_blend_update() -> None:
-    steps = 6
+    steps = 50
     generator = torch.Generator().manual_seed(0)
-    sample, velocity = (torch.randn(4, 8, generator=generator) for _ in range(2))
+    velocity = torch.randn(4, 8, generator=generator)
     base = torch.linspace(1.0, 0.0, steps, dtype=torch.float32)
 
     for scheduler, shift in zip(build_schedulers(steps, torch.device("cpu")), (12.0, 3.0), strict=True):
         sigmas = shift * base / (1 + (shift - 1) * base)
         assert torch.equal(scheduler.sigmas, sigmas)
 
-        timestep = scheduler.timesteps[2]
-        scheduler.set_begin_index(2)
-        ratio = sigmas[3] / sigmas[2]
-        # The "velocity" form of the same update rounds differently, which is enough to change what a seed renders.
-        blended = ratio * sample + (1 - ratio) * (sample + (1 - timestep) * velocity)
-        assert torch.equal(scheduler.step(velocity, timestep, sample).prev_sample, blended)
+        sample = torch.randn(4, 8, generator=generator)
+        for index, timestep in enumerate(scheduler.timesteps):
+            ratio = sigmas[index + 1] / sigmas[index]
+            # Taking x0 from the sigma, or the "velocity" form of the update, rounds differently at some steps, which
+            # is enough to change what a seed renders.
+            blended = ratio * sample + (1 - ratio) * (sample + (1 - timestep) * velocity)
+            sample = scheduler.step(velocity, timestep, sample).prev_sample
+            assert torch.equal(sample, blended), f"step {index}"
