@@ -1,3 +1,4 @@
+import contextlib
 import copy
 import warnings
 from types import SimpleNamespace
@@ -21,7 +22,9 @@ from invokeai.backend.hidiffusion.hidiffusion import (
 from invokeai.backend.hidiffusion.hidiffusion import (
     remove_hidiffusion as real_remove_hidiffusion,
 )
+from invokeai.backend.stable_diffusion.diffusion.conditioning_data import BasicConditioningInfo, ConditioningFieldData
 from invokeai.backend.stable_diffusion.hidiffusion_utils import hidiffusion_patch
+from invokeai.backend.util.devices import TorchDevice
 
 
 class DummySubmodule:
@@ -973,3 +976,54 @@ def test_denoise_rejects_invalid_resolved_ratios_before_context_access():
         # A rejected workflow leaves the worker's warning filters alone.
         with pytest.raises(RuntimeWarning):
             warnings.warn("later work", RuntimeWarning, stacklevel=1)
+
+
+def test_a_partial_denoise_tells_hidiffusion_its_schedule_offset_and_logical_step(monkeypatch):
+    unet = UNet2DConditionModel(
+        sample_size=8,
+        down_block_types=("CrossAttnDownBlock2D", "DownBlock2D"),
+        up_block_types=("UpBlock2D", "CrossAttnUpBlock2D"),
+        block_out_channels=(4, 8),
+        layers_per_block=1,
+        cross_attention_dim=8,
+        attention_head_dim=1,
+        norm_num_groups=1,
+    )
+    model_field = {"hash": "h", "name": "sd", "base": "sd-1", "type": "main"}
+    scheduler = MagicMock()
+    scheduler.__enter__.return_value = DDIMScheduler()
+    unet_info = MagicMock()
+    unet_info.model_on_device.return_value = contextlib.nullcontext((None, unet))
+    context = MagicMock()
+    context.models.load.side_effect = lambda field: {"unet": unet_info, "scheduler": scheduler}[field.key]
+    context.models.get_config.return_value = SimpleNamespace(base="sd-1", name="runwayml/stable-diffusion-v1-5")
+    context.tensors.load.return_value = torch.randn(1, 4, 8, 8)
+    context.tensors.save.return_value = "result"
+    context.conditioning.load.side_effect = lambda _name: ConditioningFieldData(
+        conditionings=[BasicConditioningInfo(embeds=torch.randn(1, 2, 8))]
+    )
+    monkeypatch.setattr(TorchDevice, "choose_torch_device", lambda: torch.device("cpu"))
+
+    seen = []
+    unet.register_forward_pre_hook(
+        lambda module, _args: seen.append((module.info["start_step_index"], module.info["step_index"]))
+    )
+    DenoiseLatentsInvocation(
+        positive_conditioning={"conditioning_name": "positive"},
+        negative_conditioning={"conditioning_name": "negative"},
+        noise={"latents_name": "noise"},
+        unet={
+            "unet": {"key": "unet", **model_field},
+            "scheduler": {"key": "scheduler", **model_field},
+            "loras": [],
+        },
+        steps=4,
+        denoising_start=0.5,
+        scheduler="ddim",
+        hidiffusion=True,
+        # The tiny UNet has too few blocks for the RAU-Net key tables; the schedule is shared either way.
+        hidiffusion_raunet=False,
+    ).invoke(context)
+
+    # DDIM's 4 steps are at 750, 500, 250 and 0; starting at 0.5 skips the first two.
+    assert sorted(set(seen)) == [(2, 0), (2, 1)]
