@@ -197,6 +197,7 @@
         "src/features/queue/ui/RetryQueueItemButton.tsx",
         "src/features/video/ui/VideoReferenceListField.tsx",
         "src/features/workflow/ui/PendingLibraryWorkflowLoader.tsx",
+        "src/features/workflow/ui/editor/CallSavedWorkflowSyncRuntime.tsx",
         "src/features/workflow/ui/editor/WorkflowEditorView.tsx",
         "src/features/workflow/ui/editor/WorkflowSelectionRequestRuntime.tsx",
         "src/features/workflow/ui/fields/FileFieldInput.tsx",

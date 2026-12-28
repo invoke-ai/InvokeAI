@@ -150,6 +150,9 @@ const needsDynamicFieldSync = (
 
 /** Reconciles asynchronously loaded child workflow forms into the project document. */
 export const CallSavedWorkflowSyncRuntime = () => {
+  // Mounts once and renders nothing, so memoized handlers would only add bytes to the workflow route.
+  'use no memo';
+
   const queryClient = useQueryClient();
   const { t } = useTranslation();
   const { commands, notifications: notify, project: projectPort } = useWorkflowUi();
