@@ -58,6 +58,11 @@ export interface SelectionState {
   replaceMask(mask: PlacedSurface): void;
   /** Replaces, adds or subtracts an alpha-bearing document-space surface, keeping its partial coverage. */
   applyMask(mask: PlacedSurface, op: Exclude<SelectionOp, 'intersect'>): ApplyMaskOutcome;
+  /**
+   * The mask extent {@link applyMask} would allocate for the same arguments, or null when the source has no pixels or
+   * there is nothing to subtract from.
+   */
+  applyMaskExtent(mask: PlacedSurface, op: Exclude<SelectionOp, 'intersect'>): Rect | null;
   /** Selects the whole `domain` rectangle (the engine passes `content ∪ bbox`). */
   selectAll(domain: Rect): void;
   /** Complements within a bounded domain; empty selection selects it. Engine domain is content union bbox. */
@@ -306,24 +311,38 @@ export const createSelectionState = (deps: SelectionStateDeps): SelectionState =
     return true;
   };
 
-  const applyMask = (next: PlacedSurface, op: Exclude<SelectionOp, 'intersect'>): ApplyMaskOutcome => {
+  const currentMask = (): { bounds: Rect; mask: RasterSurface; maskRect: Rect } | null =>
+    selected && mask && maskRect && selectionBounds ? { bounds: selectionBounds, mask, maskRect } : null;
+
+  const hasNoPixels = ({ rect, surface }: PlacedSurface): boolean =>
+    isEmpty(roundOut(rect)) || surface.width <= 0 || surface.height <= 0;
+
+  const applyMaskExtent: SelectionState['applyMaskExtent'] = (next, op) => {
+    if (hasNoPixels(next)) {
+      return null;
+    }
     const rect = roundOut(next.rect);
-    if (isEmpty(rect) || next.surface.width <= 0 || next.surface.height <= 0) {
-      return 'empty';
+    const current = currentMask();
+    if (op === 'subtract') {
+      return current?.maskRect ?? null;
     }
-    const current =
-      selected && mask && maskRect && selectionBounds ? { bounds: selectionBounds, mask, maskRect } : null;
-    if (op === 'subtract' && !current) {
-      return 'no-selection';
+    return op === 'add' && current ? union(current.maskRect, rect) : rect;
+  };
+
+  const applyMask: SelectionState['applyMask'] = (next, op) => {
+    const nextRect = applyMaskExtent(next, op);
+    if (!nextRect) {
+      return hasNoPixels(next) ? 'empty' : 'no-selection';
     }
+    const rect = roundOut(next.rect);
+    const current = currentMask();
     const source = next.surface.ctx.getImageData(0, 0, next.surface.width, next.surface.height);
     if (!hasAnyAlpha(source.data)) {
       return 'empty';
     }
     if (op === 'replace' || !current) {
-      return publishReplacement(rect, next.surface, source) ? 'applied' : 'empty';
+      return publishReplacement(nextRect, next.surface, source) ? 'applied' : 'empty';
     }
-    const nextRect = op === 'add' ? union(current.maskRect, rect) : current.maskRect;
     const published = publishStaged(
       nextRect,
       op === 'add' ? union(current.bounds, rect) : current.bounds,
@@ -336,6 +355,10 @@ export const createSelectionState = (deps: SelectionStateDeps): SelectionState =
       null
     );
     if (!published) {
+      // Added coverage cannot vanish: a blank result means the browser gave an unusable canvas, as past its side limit.
+      if (op === 'add') {
+        throw new Error('The browser could not draw the combined selection.');
+      }
       publishEmpty();
     }
     return 'applied';
@@ -503,6 +526,7 @@ export const createSelectionState = (deps: SelectionStateDeps): SelectionState =
     antsPaths: () => commits.map((entry) => entry.path),
     bounds: () => selectionBounds,
     applyMask,
+    applyMaskExtent,
     clear,
     commit,
     containsPoint,

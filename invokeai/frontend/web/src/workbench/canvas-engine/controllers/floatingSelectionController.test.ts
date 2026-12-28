@@ -51,6 +51,7 @@ const createHarness = (
   const selection = {
     antsPaths: () => [],
     applyMask: vi.fn(),
+    applyMaskExtent: () => null,
     bounds: () => maskRect,
     clear: vi.fn(),
     commit: vi.fn(),

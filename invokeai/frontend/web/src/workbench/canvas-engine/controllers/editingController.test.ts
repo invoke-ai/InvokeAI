@@ -11,6 +11,7 @@ const createSelection = (): SelectionState => ({
   antsPaths: () => [],
   bounds: () => null,
   applyMask: vi.fn(),
+  applyMaskExtent: () => null,
   clear: vi.fn(),
   commit: vi.fn(),
   containsPoint: () => false,
