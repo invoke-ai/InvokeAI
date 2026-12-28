@@ -43,6 +43,7 @@ import { isHiDiffusionNode, isHiDiffusionRatioField, normalizeHiDiffusionInputs 
 import { LOOP_LINKAGE_FIELD } from './forLoops';
 import { createWorkflowGraphIndex, type WorkflowGraphIndex } from './graphIndex';
 import { isConnectorNode, isInvocationNode, isNotesNode, isWorkflowBranches } from './types';
+import { canBeBranchMember } from './validation';
 
 const now = (): string => new Date().toISOString();
 
@@ -78,6 +79,84 @@ export const createProjectGraph = (id: string, name = 'Untitled Workflow'): Proj
 export const cloneProjectGraph = (document: ProjectGraphState): ProjectGraphState => structuredClone(document);
 
 export type WorkflowGraphElements = Pick<ProjectGraphState, 'branches' | 'nodes' | 'edges'>;
+
+export const WORKFLOW_BRANCH_ARMS = ['true', 'false'] as const;
+type WorkflowBranchArm = (typeof WORKFLOW_BRANCH_ARMS)[number];
+
+export const countBranchAssignableNodes = (
+  { branches, nodes, edges }: WorkflowGraphElements,
+  nodeIds: readonly string[] | null
+): number => {
+  if (!nodeIds?.length || !branches || !Object.keys(branches).length) {
+    return 0;
+  }
+  const { nodesById } = createWorkflowGraphIndex(nodes, edges);
+  return nodeIds.reduce((count, id) => {
+    const node = nodesById.get(id);
+    return node && canBeBranchMember(node) ? count + 1 : count;
+  }, 0);
+};
+
+export const getWorkflowBranchPairs = (
+  { branches, nodes, edges }: WorkflowGraphElements,
+  index?: WorkflowGraphIndex
+) => {
+  if (!branches) {
+    return [];
+  }
+  const { nodesById } = index ?? createWorkflowGraphIndex(nodes, edges);
+  return Object.entries(branches).map(([ownerId, pair], index) => {
+    const entry = nodesById.get(ownerId);
+    const join = nodesById.get(pair.return_id);
+    const position = index + 1;
+    return {
+      ownerId,
+      pair,
+      position,
+      branchName: entry?.data.label.trim() || position,
+      complete:
+        entry?.type === 'invocation' &&
+        entry.data.type === 'branch' &&
+        join?.type === 'invocation' &&
+        join.data.type === 'branch_return',
+    };
+  });
+};
+
+export const getWorkflowBranchNodes = (document: WorkflowGraphElements, index: WorkflowGraphIndex) => {
+  const branchNodes = new Map<string, { branchName: number | string; branchArm?: WorkflowBranchArm }>();
+  for (const { ownerId, pair, branchName, position } of getWorkflowBranchPairs(document, index)) {
+    branchNodes.set(ownerId, { branchName: position });
+    branchNodes.set(pair.return_id, { branchName });
+    for (const branchArm of WORKFLOW_BRANCH_ARMS) {
+      const member = { branchName, branchArm };
+      for (const id of pair[`${branchArm}_members`]) {
+        branchNodes.set(id, member);
+      }
+    }
+  }
+  return branchNodes;
+};
+
+export interface WorkflowBranchBody {
+  arm: WorkflowBranchArm;
+  bodyNodeIds: string[];
+  branchName: number | string;
+  ownerId: string;
+}
+
+export const getWorkflowBranchBodies = (document: WorkflowGraphElements): WorkflowBranchBody[] => {
+  const bodies: WorkflowBranchBody[] = [];
+  for (const { ownerId, pair, branchName } of getWorkflowBranchPairs(document)) {
+    for (const arm of WORKFLOW_BRANCH_ARMS) {
+      const bodyNodeIds = pair[`${arm}_members`];
+      if (bodyNodeIds.length) {
+        bodies.push({ arm, bodyNodeIds, branchName, ownerId });
+      }
+    }
+  }
+  return bodies;
+};
 
 export interface WorkflowGraphSelection extends WorkflowGraphElements {
   /** Wires from outside the selection, kept only when pasting with connections. */

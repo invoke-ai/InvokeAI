@@ -203,8 +203,9 @@ Runs a sequence of checks:
    - For `Branch.value`, check every possible result against every consumer, including through another `Branch` or
      `If`. Either or both return sockets may be unwired. An unwired result is `None`, so a consumer must accept
      `None` at invocation time. Optional inputs, non-required `Any` inputs and `Collect.item` can accept it.
-     `Iterate.collection` and `Collect.collection` require lists. Collecting a nullable item preserves its
-     nullability for downstream typed collections and iterator item consumers.
+     `Iterate.collection`, `For.collection`, and `Collect.collection` require lists. `Collect.item` and
+     `ForReturn.output` each add one list level, and `Collect.collection` preserves the existing nesting.
+     `Iterate.item` and `For.item` remove one list level. The receiving input type must accept `None` at that depth.
    - For `IfInvocation.value`, resolve both branch inputs to their source ports, following nested `If` outputs and
      deduplicating shared sources. Check every resolved source against the destination using the existing compatibility
      hooks; the current condition value does not narrow the possible types.

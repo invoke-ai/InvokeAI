@@ -1266,28 +1266,40 @@ const MissingNodeTypeAction = () => {
   );
 };
 
+const BRANCH_LABEL_CSS = {
+  '& > span': WORKFLOW_NODE_LABEL_TEXT_CSS,
+  '& > span:not([data-branch-name])': { flexShrink: 0, whiteSpace: 'pre' },
+} as const;
+
 const BranchLabel = ({ data }: { data: InvocationFlowNodeType['data'] }) => {
   const { t } = useTranslation();
   const { branchArm, branchName } = data;
   if (!branchName || (!branchArm && branchName === data.documentNode.data.label.trim())) {
     return null;
   }
+  // Keep the translated arm on either side of the only text that can shrink.
+  const [before, after] = branchArm ? getBranchArmLabel(t, '\0', branchArm).split('\0') : [];
+  const name =
+    typeof branchName === 'string'
+      ? branchName
+      : branchArm
+        ? t('nodes.branchNumber', { number: branchName })
+        : `#${branchName}`;
   return (
     <Text
+      alignItems="baseline"
       color="fg.muted"
-      css={WORKFLOW_NODE_LABEL_TEXT_CSS}
+      css={BRANCH_LABEL_CSS}
+      display="flex"
       flexShrink={0}
       fontSize="sm"
       fontWeight="600"
       ms="1"
       maxW="50%"
-      truncate
     >
-      {branchArm
-        ? getBranchArmLabel(t, branchName, branchArm)
-        : typeof branchName === 'string'
-          ? branchName
-          : `#${branchName}`}
+      {before && <span>{before}</span>}
+      <span data-branch-name>{name}</span>
+      {after && <span>{after}</span>}
     </Text>
   );
 };

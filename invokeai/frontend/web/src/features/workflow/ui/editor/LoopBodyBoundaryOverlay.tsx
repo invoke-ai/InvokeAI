@@ -1,17 +1,18 @@
-import type { ProjectGraphState } from '@features/workflow/contracts';
-
 import { Box, Text } from '@chakra-ui/react';
 import { useIsWorkflowImageExport } from '@features/workflow/ui/nodeChrome';
 import {
   getForLoopBodyBoundaries,
+  getWorkflowBranchBodies,
   type LoopBodyBoundary,
   type LoopBodyBoundaryStatus,
+  type WorkflowBranchBody,
+  type WorkflowGraphElements,
 } from '@features/workflow/utility';
 import { type ReactFlowState, useStore, ViewportPortal } from '@xyflow/react';
 import { memo, useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { getBranchArmLabel, getBranchViews } from './flowAdapters';
+import { getBranchArmLabel } from './flowAdapters';
 
 const BOUNDARY_PADDING = 24;
 
@@ -69,37 +70,15 @@ const areSameRects = (a: (BoundaryRect | null)[], b: (BoundaryRect | null)[]): b
           rect.height === other.height;
   });
 
-type BodyBoundary =
-  | LoopBodyBoundary
-  | {
-      arm: 'true' | 'false';
-      bodyNodeIds: string[];
-      branchName: number | string;
-      ownerId: string;
-    };
+type BodyBoundary = LoopBodyBoundary | WorkflowBranchBody;
 
 /** Empty arms and ordinary graphs need no subscription to xyflow's live geometry. */
-export const LoopBodyBoundaryOverlay = ({
-  nodes,
-  edges,
-  branches,
-}: Pick<ProjectGraphState, 'nodes' | 'edges' | 'branches'>) => {
+export const LoopBodyBoundaryOverlay = ({ nodes, edges, branches }: WorkflowGraphElements) => {
   const loops = getForLoopBodyBoundaries(nodes, edges);
-  const boundaries = useMemo(() => {
-    if (!branches) {
-      return loops;
-    }
-    const bodies: BodyBoundary[] = [...loops];
-    for (const { ownerId, pair, branchName } of getBranchViews({ branches, edges, nodes })) {
-      for (const arm of ['true', 'false'] as const) {
-        const bodyNodeIds = pair[`${arm}_members`];
-        if (bodyNodeIds.length) {
-          bodies.push({ arm, bodyNodeIds, branchName, ownerId });
-        }
-      }
-    }
-    return bodies;
-  }, [branches, edges, loops, nodes]);
+  const boundaries = useMemo(
+    () => (branches ? [...loops, ...getWorkflowBranchBodies({ branches, edges, nodes })] : loops),
+    [branches, edges, loops, nodes]
+  );
 
   return boundaries.length > 0 ? <BodyBoundaries boundaries={boundaries} /> : null;
 };
@@ -177,6 +156,8 @@ const BodyBoundaries = memo(({ boundaries }: { boundaries: BodyBoundary[] }) => 
               color={colors.text}
               fontSize="md"
               lineHeight="short"
+              maxW={isBranch ? 'calc(100% - {spacing.10})' : undefined}
+              truncate={isBranch}
               whiteSpace="nowrap"
             >
               {label}

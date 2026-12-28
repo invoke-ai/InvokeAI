@@ -22,16 +22,18 @@ import {
 import { setAddNodeOpen } from '@features/workflow/ui/workflowUiStore';
 import {
   buildConnectorNode,
-  canBeBranchMember,
+  countBranchAssignableNodes,
   createWorkflowGraphIndex,
   createWorkflowId,
   getNodeUpdateStatus,
   getUpdatableNodeIds,
+  getWorkflowBranchPairs,
   getWorkflowSourceFieldType,
   getWorkflowTargetFieldType,
   isNamedAutoBoard,
   LOOP_LINKAGE_FIELD,
   validateConnection,
+  WORKFLOW_BRANCH_ARMS,
 } from '@features/workflow/utility';
 import { useModifierHeld } from '@platform/react/useModifierHeld';
 import { useMountEffect } from '@platform/react/useMountEffect';
@@ -73,6 +75,7 @@ import {
   useState,
   startTransition,
   type ComponentProps,
+  type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
@@ -94,7 +97,6 @@ import { EditorToolbar, type EditorTool } from './EditorToolbar';
 import { fitWorkflowBounds } from './fitWorkflowBounds';
 import {
   getBranchArmLabel,
-  getBranchViews,
   toFlowEdges,
   toFlowNodes,
   withCollapsedGroupSelection,
@@ -374,20 +376,21 @@ export const getRenderedFlowModel = (
 
 const NO_BRANCH_SELECTION: string[] = [];
 
-const canAssignBranch = (graph: ProjectGraphState, nodeIds: string[]) => {
-  const { nodesById } = createWorkflowGraphIndex(graph.nodes, graph.edges);
-  return nodeIds.every((id) => {
-    const node = nodesById.get(id);
-    return node && canBeBranchMember(node);
-  });
+// React events from the portalled list bubble here before the graph's global shortcuts.
+const stopGraphDelete = (event: ReactKeyboardEvent) => {
+  if (DELETE_KEY_CODES.includes(event.key)) {
+    event.stopPropagation();
+  }
 };
 
 const BranchAssignment = ({
+  disabled,
   graph,
   nodeIds,
   open,
   onOpenChange,
 }: {
+  disabled: boolean;
   graph: ProjectGraphState;
   nodeIds: string[];
   open: boolean;
@@ -395,25 +398,26 @@ const BranchAssignment = ({
 }) => {
   const { editGraph } = useProjectGraphCommands();
   const { t } = useTranslation();
-  const disabled = !canAssignBranch(graph, nodeIds);
   const collection = useMemo(() => {
-    const items = getBranchViews(graph).flatMap(({ ownerId, branchName, complete }) =>
-      complete
-        ? (['true', 'false'] as const).map((arm) => ({
-            ownerId,
-            arm,
-            value: `${arm}:${ownerId}`,
-            label: getBranchArmLabel(t, branchName, arm),
-          }))
-        : []
-    );
+    const items = getWorkflowBranchPairs(graph).flatMap(({ ownerId, branchName, position, complete }) => {
+      if (!complete) {
+        return [];
+      }
+      const name = typeof branchName === 'string' ? `${branchName} (#${position})` : branchName;
+      return WORKFLOW_BRANCH_ARMS.map((arm) => ({
+        ownerId,
+        arm,
+        value: `${arm}:${ownerId}`,
+        label: getBranchArmLabel(t, name, arm),
+      }));
+    });
     return createListCollection({
       items: [...items, { ownerId: null, arm: 'false' as const, value: 'outside', label: t('nodes.branchOutside') }],
     });
   }, [graph, t]);
   const assign = useCallback(
-    ({ value }: { value: string[] }) => {
-      const choice = collection.find(value[0]!);
+    ({ value }: { value: string }) => {
+      const choice = collection.find(value);
       if (choice) {
         editGraph({ type: 'setBranchMembership', nodeIds, ownerId: choice.ownerId, arm: choice.arm });
       }
@@ -438,13 +442,14 @@ const BranchAssignment = ({
       w="13rem"
       maxW="80%"
       zIndex="5"
+      onKeyDown={stopGraphDelete}
     >
       <Select
         collection={collection}
-        open={open}
+        open={open && !disabled}
         value={NO_BRANCH_SELECTION}
         onOpenChange={onOpenChange}
-        onValueChange={assign}
+        onSelect={assign}
       />
     </Field>
   );
@@ -575,8 +580,12 @@ const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
   const onExportComplete = useCallback(() => setExportView(null), []);
   const [tool, setTool] = useState<EditorTool>('pan');
   const [isMinimapReady, setIsMinimapReady] = useState(!isLargeGraph);
-  const [branchPickerOpen, setBranchPickerOpen] = useState(false);
-  const onBranchPickerChange = useCallback(({ open }: { open: boolean }) => setBranchPickerOpen(open), []);
+  const [branchPickerSelection, setBranchPickerSelection] = useState<string[] | null>(null);
+  const onBranchPickerChange = useCallback(
+    ({ open }: { open: boolean }) =>
+      setBranchPickerSelection(open ? workflowSelectionStore.getSnapshot().selectedNodeIds : null),
+    []
+  );
   const [contextMenu, setContextMenu] = useState<WorkflowContextMenuState | null>(null);
   const isSnapHeld = useModifierHeld('Control');
   const hasClipboardNodes = useHasClipboardNodes();
@@ -1436,15 +1445,17 @@ const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
     },
     [addConnector]
   );
-  const hasBranches = projectGraph.branches && Object.keys(projectGraph.branches).length > 0;
-  const menuNodeIds = hasBranches && contextMenu?.kind === 'node' ? getActionNodeIds(contextMenu.nodeId) : null;
+  const branchAssignableCount = countBranchAssignableNodes(projectGraph, selectedNodeIds);
+  const menuNodeIds =
+    projectGraph.branches && contextMenu?.kind === 'node' ? getActionNodeIds(contextMenu.nodeId) : null;
+  const menuBranchAssignableCount = countBranchAssignableNodes(projectGraph, menuNodeIds);
   const onContextMenuAssignBranch = useCallback(() => {
     if (menuNodeIds) {
       // Mount a newly selected node's picker closed first, so opening it moves focus into the list.
       flushSync(() => selectNodes(menuNodeIds));
-      setBranchPickerOpen(true);
+      onBranchPickerChange({ open: true });
     }
-  }, [menuNodeIds, selectNodes]);
+  }, [menuNodeIds, onBranchPickerChange, selectNodes]);
   const onContextMenuClose = useCallback(() => setContextMenu(null), []);
   const onContextMenuCopy = useCallback(() => {
     copyNodes(contextMenu?.kind === 'node' ? contextMenu.nodeId : undefined);
@@ -1586,11 +1597,12 @@ const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
       {...pointerToolHandlers}
     >
       {flowInstance ? <WorkflowPngExportRegistration complete={onExportComplete} prepare={onExportPrepare} /> : null}
-      {hasBranches && selectedNodeIds.length > 0 ? (
+      {branchAssignableCount > 0 ? (
         <BranchAssignment
+          disabled={branchAssignableCount !== selectedNodeIds.length}
           graph={projectGraph}
           nodeIds={selectedNodeIds}
-          open={branchPickerOpen}
+          open={branchPickerSelection === selectedNodeIds}
           onOpenChange={onBranchPickerChange}
         />
       ) : null}
@@ -1696,13 +1708,13 @@ const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
         onToggleOpen={onContextMenuToggleOpen}
         onUpdate={onContextMenuUpdate}
       >
-        {menuNodeIds ? (
+        {menuNodeIds && menuBranchAssignableCount > 0 ? (
           <MenuActionItem
             icon={WorkflowIcon}
             value="assign-branch"
             label={t('nodes.assignBranch')}
             unavailableReason={
-              canAssignBranch(projectGraph, menuNodeIds) ? undefined : t('nodes.branchAssignmentUnavailable')
+              menuBranchAssignableCount === menuNodeIds.length ? undefined : t('nodes.branchAssignmentUnavailable')
             }
             onSelect={onContextMenuAssignBranch}
           />

@@ -3670,7 +3670,9 @@ class _ExecutionNodeBuilder:
             return None
         return [(edge, prepared[0])]
 
-    def validate_branch_return(self, join_id: str, output: BaseInvocationOutput | None) -> str:
+    def validate_branch_return(
+        self, join_id: str, output: BaseInvocationOutput | None, *, restored: bool = False
+    ) -> str:
         state = self._state
         entry = self._branch_owners[state.prepared_source_mapping[join_id]]
         entry_id = state._prepared_registry().get_prepared_id_at_path(entry, ())
@@ -3685,7 +3687,15 @@ class _ExecutionNodeBuilder:
             raise ValueError(f"Invalid Branch Return inputs for {join_id}")
         if output is not None:
             value = getattr(state.results[edges[0].source.node_id], edges[0].source.field) if edges else None
-            if not isinstance(output, BranchReturnOutput) or not state._payload_values_match(output.value, value):
+            # Typed parents restore nullable model fields that are omitted from the persisted Any value.
+            if not isinstance(output, BranchReturnOutput) or not (
+                state._payload_values_match(output.value, value)
+                or restored
+                and state._payload_values_match(
+                    output.value,
+                    BranchReturnOutput(value=value).model_dump(mode="json", exclude_none=True).get("value"),
+                )
+            ):
                 raise ValueError(f"Conflicting Branch Return output for {join_id}")
         return entry_id
 
@@ -3706,7 +3716,7 @@ class _ExecutionNodeBuilder:
             if isinstance(node, BranchInvocation) and exec_id in state.results:
                 self.validate_branch_choice(exec_id, state.results[exec_id])
             elif isinstance(node, BranchReturnInvocation):
-                self.validate_branch_return(exec_id, state.results.get(exec_id))
+                self.validate_branch_return(exec_id, state.results.get(exec_id), restored=True)
 
     def _prepare_branch_return(self) -> str | None:
         for entry, spec in self._state.graph.branches.items():

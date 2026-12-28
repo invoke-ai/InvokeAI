@@ -37,6 +37,7 @@ from invokeai.app.invocations.call_saved_workflow import (
     CallSavedWorkflowInvocation,
     is_call_saved_workflow_dynamic_input,
 )
+from invokeai.app.invocations.collections import CollectionConcatInvocation
 from invokeai.app.invocations.fields import Input, InputField, OutputField, OutputScope, UIType
 from invokeai.app.invocations.logic import BRANCH_LINKAGE_FIELD, BranchInvocation, BranchReturnInvocation, IfInvocation
 from invokeai.app.invocations.loops import (
@@ -275,14 +276,24 @@ def _is_subtype(sub: Any, sup: Any) -> bool:
         return False
 
 
-def _accepts_unwired_result(node: BaseInvocation, field: str, as_item: bool) -> bool:
+def _accepts_none_at_depth(annotation: Any, depth: int) -> bool:
+    if annotation is Any:
+        return True
+    if not depth:
+        return _is_subtype(NoneType, annotation)
+    origin = get_origin(annotation)
+    if origin is list:
+        return any(_accepts_none_at_depth(item, depth - 1) for item in get_args(annotation))
+    return origin in (Union, UnionType) and any(_accepts_none_at_depth(arg, depth) for arg in get_args(annotation))
+
+
+def _accepts_unwired_result(node: BaseInvocation, field: str, depth: int) -> bool:
     if isinstance(node, CallSavedWorkflowInvocation) and is_call_saved_workflow_dynamic_input(field):
         return True
-    annotation = get_input_field_type(node, field)
-    if as_item:
-        return any(item is Any or _is_subtype(NoneType, item) for item in extract_collection_item_types(annotation))
-    if annotation is not Any and not _is_subtype(NoneType, annotation):
+    if not _accepts_none_at_depth(get_input_field_type(node, field), depth):
         return False
+    if depth:
+        return True
     # BaseInvocation checks required inputs separately, even for Any or nullable annotations.
     extra = type(node).model_fields[field].json_schema_extra
     return not (isinstance(extra, dict) and extra.get("orig_required"))
@@ -1037,8 +1048,10 @@ class Graph(BaseModel):
                     raise InvalidEdgeError(f"Unpaired Branch Return '{node.id}'")
 
         # A For's final values also depend on its ForReturn, even when the path back is a detached branch leaf.
+        for_by_return: dict[str, str] = {}
         for link in self._get_loop_linkage_edges():
             loop = self.nodes[link.source.node_id]
+            for_by_return[link.destination.node_id] = loop.id
             outputs = self._get_for_final_output_edges(loop.id)
             if (
                 new_edge is not None
@@ -1059,22 +1072,24 @@ class Graph(BaseModel):
 
         if any(isinstance(node, (ForInvocation, IterateInvocation)) for node in self.nodes.values()):
             self._validate_branch_frames(graph, owners.keys() | self.branches.keys() | entry_by_return.keys(), new_edge)
-        self._validate_unwired_branch_results(entry_by_return, new_edge)
+        self._validate_unwired_branch_results(entry_by_return, for_by_return, new_edge)
 
-    def _validate_unwired_branch_results(self, entry_by_return: dict[str, str], new_edge: Edge | None) -> None:
-        """Follow only outputs that can forward an explicit unwired result, including collected None items."""
+    def _validate_unwired_branch_results(
+        self, entry_by_return: dict[str, str], for_by_return: dict[str, str], new_edge: Edge | None
+    ) -> None:
+        """Follow an unwired result, tracking how many collections enclose it along each path."""
         pending = [
-            (entry, "value", False, new_edge is None)
+            (entry, "value", 0, new_edge is None)
             for return_id, entry in entry_by_return.items()
             if len(self._get_input_edges(return_id)) < 2
         ]
-        visited: set[tuple[str, str, bool, bool]] = set()
+        visited: set[tuple[str, str, int, bool]] = set()
         while pending:
             source = pending.pop()
             if source in visited:
                 continue
             visited.add(source)
-            node_id, field, as_item, affected = source
+            node_id, field, depth, affected = source
             outputs = self._get_output_edges(node_id, field)
             if new_edge is not None and (new_edge.source.node_id, new_edge.source.field) == (node_id, field):
                 outputs.append(new_edge)
@@ -1083,14 +1098,20 @@ class Graph(BaseModel):
                 port = edge.destination.field
                 # During edits, only validate paths through the proposed wire. Other arms may still be under construction.
                 check = affected or edge is new_edge
-                if check and not _accepts_unwired_result(node, port, as_item):
+                if check and not _accepts_unwired_result(node, port, depth):
                     raise InvalidEdgeError(f"Unwired Branch result may be None ({edge})")
                 if isinstance(node, _ConditionalInputs) and port in ("true_input", "false_input"):
-                    pending.append((entry_by_return.get(node.id, node.id), "value", as_item, check))
-                elif isinstance(node, CollectInvocation) and port in (ITEM_FIELD, COLLECTION_FIELD):
-                    pending.append((node.id, COLLECTION_FIELD, True, check))
-                elif isinstance(node, IterateInvocation) and port == COLLECTION_FIELD and as_item:
-                    pending.append((node.id, ITEM_FIELD, False, check))
+                    pending.append((entry_by_return.get(node.id, node.id), "value", depth, check))
+                elif isinstance(node, CollectInvocation) and (
+                    port == ITEM_FIELD or (port == COLLECTION_FIELD and depth)
+                ):
+                    pending.append((node.id, COLLECTION_FIELD, depth + (port == ITEM_FIELD), check))
+                elif isinstance(node, CollectionConcatInvocation) and port in ("first", "second") and depth:
+                    pending.append((node.id, COLLECTION_FIELD, depth, check))
+                elif isinstance(node, (IterateInvocation, ForInvocation)) and port == COLLECTION_FIELD and depth:
+                    pending.append((node.id, ITEM_FIELD, depth - 1, check))
+                elif isinstance(node, ForReturnInvocation) and port == "output" and node.id in for_by_return:
+                    pending.append((for_by_return[node.id], "output_collection", depth + 1, check))
 
     def _validate_branch_frames(self, graph: "nx.DiGraph", scoped: set[str], new_edge: Edge | None) -> None:
         # Collect.item closes one Iterate stream. Only a For's final outputs leave its body.
@@ -1800,32 +1821,33 @@ class Graph(BaseModel):
             return "Iterator collection type must match all iterator output types"
         return None
 
-    def _get_effective_output_connections(self, node_id: str, field: str) -> list[EdgeConnection] | None:
-        """Resolve a conditional value to its unique branch sources, or None when a branch is unresolved.
+    def _get_effective_output_connections(self, node_id: str, field: str) -> dict[EdgeConnection, bool] | None:
+        """Resolve each source port and whether any path from it passes through a structured Branch.
 
-        Callers validate acyclicity before resolving connections.
+        Return None to fall back to the declared port type. Callers validate acyclicity before resolving connections.
         """
-        pending = [(node_id, field)]
-        visited: set[tuple[str, str]] = set()
-        sources: list[EdgeConnection] = []
+        pending = [(EdgeConnection(node_id=node_id, field=field), False)]
+        visited: set[tuple[EdgeConnection, bool]] = set()
+        sources: dict[EdgeConnection, bool] = {}
         while pending:
-            source_node_id, source_field = pending.pop()
-            source = (source_node_id, source_field)
-            if source in visited:
+            state = pending.pop()
+            if state in visited:
                 continue
-            visited.add(source)
+            visited.add(state)
+            source, from_branch = state
 
-            node = self.get_node(source_node_id)
-            if not isinstance(node, _ConditionalValue) or source_field != "value":
-                sources.append(EdgeConnection(node_id=source_node_id, field=source_field))
+            node = self.get_node(source.node_id)
+            if not isinstance(node, _ConditionalValue) or source.field != "value":
+                sources[source] = from_branch or sources.get(source, False)
                 continue
 
-            input_id = source_node_id
+            input_id = source.node_id
             if isinstance(node, BranchInvocation):
-                if source_node_id not in self.branches:
+                if input_id not in self.branches:
                     return None
-                input_id = self.branches[source_node_id].return_id
-            branch_sources: list[tuple[str, str]] = []
+                input_id = self.branches[input_id].return_id
+                from_branch = True
+            arm_sources: list[EdgeConnection] = []
             for branch_field in ("true_input", "false_input"):
                 branch_edges = self._get_input_edges(input_id, branch_field)
                 if not branch_edges and isinstance(node, BranchInvocation):
@@ -1833,14 +1855,13 @@ class Graph(BaseModel):
                 if len(branch_edges) != 1:
                     if isinstance(self.nodes[node_id], BranchInvocation) and isinstance(node, IfInvocation):
                         # A dynamic legacy If must not hide the other arm's concrete type.
-                        sources.append(EdgeConnection(node_id=source_node_id, field=source_field))
-                        branch_sources.clear()
+                        sources[source] = True
+                        arm_sources.clear()
                         break
                     return None
-                branch_edge = branch_edges[0]
-                branch_sources.append((branch_edge.source.node_id, branch_edge.source.field))
+                arm_sources.append(branch_edges[0].source)
 
-            pending.extend(reversed(branch_sources))
+            pending.extend((arm_source, from_branch) for arm_source in reversed(arm_sources))
 
         return sources
 
@@ -1880,9 +1901,9 @@ class Graph(BaseModel):
         destination_type = get_input_field_type(destination_node, destination_field)
         destination_item_types = extract_collection_item_types(destination_type)
         check_collector_roots = bool(destination_item_types) and Any not in destination_item_types
-        for source in sources:
+        for source, from_branch in sources.items():
             branch_node = self.get_node(source.node_id)
-            if isinstance(source_node, BranchInvocation) or isinstance(destination_node, BranchInvocation):
+            if from_branch or isinstance(destination_node, BranchInvocation):
                 # The general compatibility hook also accepts a list's element type as a scalar.
                 branch_type = get_output_field_type(branch_node, source.field)
                 if get_origin(branch_type) is list and not (
@@ -2035,15 +2056,13 @@ class Graph(BaseModel):
         input_field_types: set[Any] = set()
         for input_conn in collection_inputs:
             source_node = self.get_node(input_conn.node_id)
+            sources: Iterable[EdgeConnection] = (input_conn,)
             if isinstance(source_node, _ConditionalValue) and input_conn.field == "value":
-                sources = self._get_effective_output_connections(input_conn.node_id, input_conn.field)
-                if sources is None:
-                    output_field_types = self._get_effective_output_field_types(input_conn.node_id, input_conn.field)
-                    for output_field_type in output_field_types:
-                        input_field_types.update(extract_collection_item_types(output_field_type))
+                conditional_sources = self._get_effective_output_connections(input_conn.node_id, input_conn.field)
+                if conditional_sources is None:
+                    input_field_types.update(extract_collection_item_types(Any))
                     continue
-            else:
-                sources = [input_conn]
+                sources = conditional_sources
 
             for source in sources:
                 branch_source_node = self.get_node(source.node_id)

@@ -222,13 +222,15 @@ const indexBranchOwners = (
   return owners;
 };
 
+const isKnownBranchType = (type: FieldType): boolean =>
+  !['AnyField', 'CollectionField', 'CollectionItemField', 'EnumField'].includes(type.originalType?.name ?? type.name);
+
 // Collect requires one item type even without a typed consumer. Unknown values add no constraint.
-const hasMixedCollectorTypes = (types: Set<FieldType>): boolean => {
+const hasMixedCollectorTypes = (types: ReadonlySet<FieldType>): boolean => {
   const names = new Set<string>();
   for (const type of types) {
-    const name = type.originalType?.name ?? type.name;
-    if (!['AnyField', 'CollectionField', 'CollectionItemField', 'EnumField'].includes(name)) {
-      names.add(name);
+    if (isKnownBranchType(type)) {
+      names.add(type.originalType?.name ?? type.name);
     }
   }
   if (names.size === 2 && names.has('IntegerField') && (names.has('FloatField') || names.has('BooleanField'))) {
@@ -237,12 +239,16 @@ const hasMixedCollectorTypes = (types: Set<FieldType>): boolean => {
   return names.size > 1;
 };
 
+interface BranchFieldType extends FieldType {
+  // A collected item can itself be a collection.
+  itemType?: BranchFieldType;
+}
+
 interface BranchResult {
-  types?: Set<FieldType>;
+  types?: Set<BranchFieldType>;
   branchId?: string;
-  // Keep the offending return for both a missing result and an item collected from one.
-  missingValue?: string;
-  missingItem?: string;
+  // Collection depth (zero for a bare None) to the offending Branch Return.
+  missingResults?: Map<number, string>;
 }
 
 export const resolveWorkflowBranches = (
@@ -288,9 +294,17 @@ export const resolveWorkflowBranches = (
   }
   const edges = getCanonicalWorkflowEdges(document);
   const incoming = new Map<string, (typeof edges)[number][]>();
+  const loopReturns = new Map<string, string>();
   for (const edge of edges) {
     const { source, destination } = edge;
     if (edge.type === 'loop_linkage') {
+      if (
+        source.field === LOOP_LINKAGE_FIELD &&
+        destination.field === LOOP_LINKAGE_FIELD &&
+        byId.get(destination.node_id)?.data.type === 'for_return'
+      ) {
+        loopReturns.set(source.node_id, destination.node_id);
+      }
       continue;
     }
     if (
@@ -318,6 +332,39 @@ export const resolveWorkflowBranches = (
   // conceal a concrete result that is incompatible with a destination further downstream.
   const depths = new Map<string, number>();
   const merged = new Map<string, BranchResult>();
+  // Reuse equivalent types so reconverging paths cannot multiply entries.
+  const typesByShape = new Map<string, BranchFieldType>();
+  const collectedTypes = new Map<BranchFieldType, BranchFieldType>();
+  const normalizeType = (type: FieldType): BranchFieldType => {
+    const original = type.originalType;
+    const key = JSON.stringify([
+      type.name,
+      type.cardinality,
+      type.batch,
+      type.nullable === true,
+      original?.name,
+      original?.cardinality,
+      original?.batch,
+      original?.nullable === true,
+    ]);
+    const normalized = typesByShape.get(key) ?? type;
+    typesByShape.set(key, normalized);
+    return normalized;
+  };
+  const collectType = (itemType: BranchFieldType): BranchFieldType => {
+    const existing = collectedTypes.get(itemType);
+    if (existing) {
+      return existing;
+    }
+    const collection: BranchFieldType = {
+      name: itemType.originalType?.name ?? itemType.name,
+      cardinality: 'COLLECTION',
+      batch: false,
+      itemType,
+    };
+    collectedTypes.set(itemType, collection);
+    return collection;
+  };
   for (const id of plan.order) {
     const node = byId.get(id)!;
     const type = node.data.type;
@@ -344,15 +391,17 @@ export const resolveWorkflowBranches = (
       return issue('branchResult', id);
     }
     const propagates = type === 'branch_return' || type === 'collect' || (type === 'if' && armInputs.length === 2);
-    const types = propagates ? new Set<FieldType>() : undefined;
+    let types = propagates ? new Set<BranchFieldType>() : undefined;
     let branchId = type === 'branch_return' ? id : undefined;
-    let missingValue = mode === 'execution' && type === 'branch_return' && armInputs.length < 2 ? id : undefined;
-    let missingItem: string | undefined;
+    let missingResults =
+      mode === 'execution' && type === 'branch_return' && armInputs.length < 2 ? new Map([[0, id]]) : undefined;
     let depth = 0;
     for (const { source, destination } of inputs) {
       const upstream = byId.get(source.node_id)!;
       const sourceType = upstream.data.type;
       const field = destination.field;
+      const collectsItem = type === 'collect' && field === 'item';
+      const iteratesCollection = type === 'iterate' && field === 'collection';
       const output = templates[sourceType]?.outputs[source.field];
       if (type === 'branch_return' && (!output || !isExecutableInvocationType(sourceType))) {
         return issue('branchResult', id);
@@ -365,20 +414,30 @@ export const resolveWorkflowBranches = (
       if (sourceType === 'iterate') {
         inputDepth++;
       }
-      if (type === 'collect' && field === 'item' && sourceType !== 'for') {
+      if (collectsItem && sourceType !== 'for') {
         inputDepth--;
       }
       depth = Math.max(depth, inputDepth);
 
-      // Branch owns the public output, but the pair's result inputs determine its possible types.
-      const origin =
-        sourceType === 'iterate' && source.field !== 'item'
-          ? undefined
-          : merged.get(document.branches?.[upstream.id]?.return_id ?? upstream.id);
+      // Branch and For publish results from their paired return nodes.
+      let originId: string | undefined = document.branches?.[upstream.id]?.return_id ?? upstream.id;
+      if (sourceType === 'for' && source.field === 'output_collection') {
+        originId = loopReturns.get(upstream.id);
+      } else if (
+        sourceType === 'for_return' ||
+        ((sourceType === 'iterate' || sourceType === 'for') && source.field !== 'item')
+      ) {
+        originId = undefined;
+      }
+      const origin = originId !== undefined ? merged.get(originId) : undefined;
       if (!types && !origin && type !== 'branch') {
         continue;
       }
-      const possible = origin?.types?.size ? origin.types : output ? [output.type] : [];
+      const possible: Iterable<BranchFieldType> = origin?.types?.size
+        ? origin.types
+        : output
+          ? [types ? normalizeType(output.type) : output.type]
+          : [];
       const target = getNodeInputTemplate(node, templates[type], field);
       if (
         type === 'branch' &&
@@ -391,45 +450,69 @@ export const resolveWorkflowBranches = (
         return invalidCondition(node);
       }
       for (const value of possible) {
-        if (origin?.branchId && target && !validateConnectionTypes(value, target.type)) {
+        // Collect.item accepts whole lists even though its editor type describes a scalar item.
+        if (origin?.branchId && target && !collectsItem && !validateConnectionTypes(value, target.type)) {
           return issue('branchResult', origin.branchId);
         }
-        if (type === 'collect' || field === 'true_input' || field === 'false_input') {
+        if (iteratesCollection && origin?.branchId && isKnownBranchType(value)) {
+          const declared = value.originalType ?? value;
+          const item =
+            value.itemType ??
+            (isCollection(declared)
+              ? normalizeType({ name: declared.name, cardinality: 'SINGLE', batch: declared.batch })
+              : undefined);
+          if (item) {
+            branchId = origin.branchId;
+            (types ??= new Set()).add(item);
+          }
+        } else if (type === 'collect' || field === 'true_input' || field === 'false_input') {
           branchId ??= origin?.branchId;
-          types?.add(
-            type === 'collect' && field === 'item'
-              ? { name: value.originalType?.name ?? value.name, cardinality: 'COLLECTION', batch: false }
-              : value
-          );
+          types?.add(collectsItem ? collectType(value) : value);
         }
       }
-      if (!origin?.missingValue && !origin?.missingItem) {
+      if (!origin?.missingResults) {
         continue;
       }
-      if (origin.missingValue && target && target.type.nullable !== true) {
-        return issue('branchMissingResult', origin.missingValue);
+      let depthChange: number | undefined;
+      if (collectsItem || (type === 'for_return' && field === 'output')) {
+        depthChange = 1;
+      } else if (iteratesCollection || (type === 'for' && field === 'collection')) {
+        depthChange = -1;
+      } else if (
+        (type === 'collect' && field === 'collection') ||
+        (type === 'collection_concat' && (field === 'first' || field === 'second')) ||
+        ((type === 'branch_return' || type === 'if') && (field === 'true_input' || field === 'false_input'))
+      ) {
+        depthChange = 0;
       }
-      if (origin.missingItem && target && !['AnyField', 'CollectionField'].includes(target.type.name)) {
-        return issue('branchMissingResult', origin.missingItem);
-      }
-      if (type === 'collect') {
-        missingItem ??= origin.missingValue ?? origin.missingItem;
-      } else if (type === 'iterate' && field === 'collection') {
-        missingValue ??= origin.missingItem;
-      } else if (field === 'true_input' || field === 'false_input') {
-        missingValue ??= origin.missingValue;
-        missingItem ??= origin.missingItem;
+      for (const [missingDepth, branchReturn] of origin.missingResults) {
+        if (
+          target &&
+          (missingDepth === 0
+            ? target.type.nullable !== true
+            : !collectsItem && !['AnyField', 'CollectionField'].includes(target.type.name))
+        ) {
+          return issue('branchMissingResult', branchReturn);
+        }
+        if (depthChange === undefined || missingDepth + depthChange < 0) {
+          continue;
+        }
+        const outputDepth = missingDepth + depthChange;
+        missingResults ??= new Map();
+        if (!missingResults.has(outputDepth)) {
+          missingResults.set(outputDepth, branchReturn);
+        }
       }
     }
     depths.set(id, depth);
     if (depth && (type === 'branch' || type === 'branch_return' || owners.has(id))) {
       return issue('branchFrame', id);
     }
-    if (types || missingValue || missingItem) {
+    if (types || missingResults) {
       if (type === 'collect' && branchId && types && hasMixedCollectorTypes(types)) {
         return issue('branchResult', branchId);
       }
-      merged.set(id, { types, branchId, missingValue, missingItem });
+      merged.set(id, { types, branchId, missingResults });
     }
   }
   return { owners, merged };

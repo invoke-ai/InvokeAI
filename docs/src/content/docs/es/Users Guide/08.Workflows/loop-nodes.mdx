@@ -280,10 +280,13 @@ No necesitas un bucle.
 
 ### Cambiar la asignación de ramas
 
-- **Selecciona uno o varios nodos** y usa **Assign branch**. Con el teclado, sitúa el foco en un nodo, pulsa
-  **Shift+F10** y elige **Assign branch**. Si la opción está desactivada, quita de la selección las notas, los
-  conectores y los nodos de control. Al cambiar el nombre de **Branch**, se actualizan las etiquetas de los miembros
-  y de los contornos. Arrastrar un nodo fuera o dentro del contorno no cambia su asignación.
+- **Selecciona uno o varios nodos** y usa **Assign branch**. Con **Tab** o **Shift+Tab**, sitúa el foco en
+  **Assign branch** en la barra de herramientas inferior y pulsa **Enter** para abrir el menú. También puedes situar
+  el foco en un nodo, pulsar **Shift+F10** y elegir **Assign branch**. Si la opción está desactivada, quita de la
+  selección las notas, los conectores, los nodos de lote, los nodos generadores y cualquier nodo **Branch**,
+  **Branch Return**, **For**, **ForReturn**, **Iterate** o **Workflow Return**.
+  Al cambiar el nombre de **Branch**, se actualizan las etiquetas de los miembros y de los contornos. Arrastrar un
+  nodo fuera o dentro del contorno no cambia su asignación.
 - **Mantén el par y sus miembros fuera de los bucles y de otras ramas.** Usa las salidas finales de un bucle o reúne
   los elementos con **Collect** primero. Deja fuera los controles de lotes y generadores. Para evitar ciclos, deja
   fuera del par los nodos que alimentan **Condition** o leen **Output**.

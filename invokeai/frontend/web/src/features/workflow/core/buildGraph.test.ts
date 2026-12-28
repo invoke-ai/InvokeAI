@@ -24,6 +24,7 @@ import {
 import { isNamedAutoBoard } from './fields';
 import { previewGraphToDocument, storedGraphToDocument } from './graphToDocument';
 import { formatWorkflowReadinessReason } from './readinessIssues';
+import { resolveWorkflowBranches } from './validation';
 import {
   parseWorkflowJson,
   serializeWorkflowJson,
@@ -976,6 +977,152 @@ describe('structured branches', () => {
     }
     expect.soft(readinessInEnglish(doc, snapshot).reasons.join(' ')).toContain('Wire both arms');
     expect(() => compileProjectGraph(doc, real)).toThrow(/Wire both arms/);
+  });
+
+  const unwired = (): ProjectGraphState => ({
+    ...createProjectGraph('unwired-result'),
+    branches: { entry: { return_id: 'join', true_members: [], false_members: [] } },
+    nodes: [node('entry', 'branch', { condition: false }), node('join', 'branch_return'), node('int', 'integer')],
+    edges: [wire('int', 'join', 'true_input')],
+  });
+
+  it('deduplicates equivalent collection types as paths reconverge', () => {
+    const doc = unwired();
+    let sources = ['entry'];
+    for (let level = 0; level < 4; level++) {
+      const targets = [`left-${level}`, `right-${level}`];
+      for (const target of targets) {
+        doc.nodes.push(node(target, 'collect'));
+        doc.edges.push(...sources.map((source) => wire(source, target, 'item', level ? 'collection' : 'value')));
+      }
+      sources = targets;
+    }
+    const result = resolveWorkflowBranches(doc, real);
+    expect(result && 'merged' in result && result.merged.get('left-3')?.types?.size).toBe(1);
+  });
+
+  it.each(['direct', 'collected'])('checks %s branch collection item types through Iterate', (path) => {
+    const doc = unwired();
+    const direct = path === 'direct';
+    doc.nodes.push(
+      direct ? node('text', 'string_collection', { collection: ['text'] }) : node('text', 'string', { value: 'text' }),
+      node('iterator', 'iterate'),
+      node('sum', 'add')
+    );
+    const output = direct ? 'collection' : 'value';
+    doc.edges = [wire('text', 'join', 'true_input', output), wire('text', 'join', 'false_input', output)];
+    if (direct) {
+      doc.edges.push(wire('entry', 'iterator', 'collection'));
+    } else {
+      doc.nodes.push(node('collect', 'collect'));
+      doc.edges.push(wire('entry', 'collect', 'item'), wire('collect', 'iterator', 'collection', 'collection'));
+    }
+    doc.edges.push(wire('iterator', 'sum', 'a', 'item'));
+    expect.soft(readinessInEnglish(doc, snapshot).reasons.join(' ')).toContain('match every destination');
+    expect.soft(() => compileProjectGraph(doc, real)).toThrow(/match every destination/);
+
+    doc.edges = doc.edges.map((edge) => (edge.source === 'iterator' ? { ...edge, sourceHandle: 'index' } : edge));
+    expect(readinessInEnglish(doc, snapshot).reasons).toEqual([]);
+  });
+
+  it.each(['first', 'second'])('checks missing results passed through collection concatenation via %s', (port) => {
+    const doc = unwired();
+    doc.nodes.push(
+      node('collect', 'collect'),
+      node('concat', 'collection_concat'),
+      node('items', 'iterate'),
+      node('sum', 'add')
+    );
+    doc.edges.push(
+      wire('entry', 'collect', 'item'),
+      wire('collect', 'concat', port, 'collection'),
+      wire('concat', 'items', 'collection', 'collection'),
+      wire('items', 'sum', 'a', 'item')
+    );
+    expect.soft(readinessInEnglish(doc, snapshot).reasons.join(' ')).toContain('Wire both arms');
+    expect(() => compileProjectGraph(doc, real)).toThrow(/Wire both arms/);
+  });
+
+  it('checks For.item through an If and leaves the other iteration outputs usable', () => {
+    const doc = unwired();
+    doc.nodes.push(
+      node('collect', 'collect'),
+      node('loop', 'for'),
+      node('end', 'for_return'),
+      node('legacy', 'if', { condition: true, false_input: 0 }),
+      node('sum', 'add'),
+      node('read', 'state_get', { default: true }),
+      { ...buildConnectorNode({ x: 0, y: 0 }), id: 'pass' }
+    );
+    doc.edges.push(
+      wire('entry', 'collect', 'item'),
+      wire('collect', 'loop', 'collection', 'collection'),
+      { ...wire('loop', 'end', 'loop_linkage', 'loop_linkage'), type: 'loop_linkage' },
+      wire('loop', 'pass', 'in', 'item'),
+      wire('pass', 'legacy', 'true_input', 'out'),
+      wire('legacy', 'sum', 'a'),
+      wire('sum', 'end', 'output'),
+      wire('loop', 'sum', 'b', 'total'),
+      wire('loop', 'read', 'state', 'state'),
+      wire('read', 'end', 'continue_condition')
+    );
+    expect
+      .soft(getProjectGraphReadiness(doc, snapshot, { hasAutoBoard: false }).reasons)
+      .toMatchObject([{ workflowIssue: { messageKey: 'nodes.readiness.branchMissingResult', nodeId: 'join' } }]);
+    expect.soft(() => compileProjectGraph(doc, real)).toThrow(/Wire both arms/);
+
+    doc.edges = doc.edges.map((edge) => (edge.target === 'pass' ? { ...edge, sourceHandle: 'index' } : edge));
+    expect(readinessInEnglish(doc, snapshot).reasons).toEqual([]);
+    expect(() => compileProjectGraph(doc, real)).not.toThrow();
+  });
+
+  it('checks values appended by the matching For Return through an Iterate', () => {
+    const doc = unwired();
+    doc.nodes.push(
+      node('loop', 'for', { collection: [1] }),
+      node('end', 'for_return'),
+      node('iterator', 'iterate'),
+      node('sum', 'add'),
+      node('read', 'state_get'),
+      { ...buildConnectorNode({ x: 0, y: 0 }), id: 'link' }
+    );
+    doc.edges.push(
+      wire('loop', 'link', 'in', 'loop_linkage'),
+      wire('link', 'end', 'loop_linkage', 'out'),
+      wire('loop', 'end', 'state', 'state'),
+      wire('entry', 'end', 'output'),
+      wire('loop', 'iterator', 'collection', 'output_collection'),
+      wire('iterator', 'sum', 'a', 'item'),
+      wire('loop', 'read', 'state', 'final_state')
+    );
+    expect
+      .soft(getProjectGraphReadiness(doc, snapshot, { hasAutoBoard: false }).reasons)
+      .toMatchObject([{ workflowIssue: { messageKey: 'nodes.readiness.branchMissingResult', nodeId: 'join' } }]);
+    expect.soft(() => compileProjectGraph(doc, real)).toThrow(/Wire both arms/);
+
+    doc.edges = doc.edges.map((edge) => (edge.source === 'iterator' ? { ...edge, sourceHandle: 'index' } : edge));
+    expect(readinessInEnglish(doc, snapshot).reasons).toEqual([]);
+    expect(() => compileProjectGraph(doc, real)).not.toThrow();
+  });
+
+  it('preserves nested collections containing an unwired result through Collect and Iterate', () => {
+    const doc = unwired();
+    doc.nodes.push(
+      node('inner', 'collect'),
+      node('outer', 'collect'),
+      node('append', 'collect'),
+      node('iterator', 'iterate'),
+      node('concat', 'collection_concat')
+    );
+    doc.edges.push(
+      wire('entry', 'inner', 'item'),
+      wire('inner', 'outer', 'item', 'collection'),
+      wire('outer', 'append', 'collection', 'collection'),
+      wire('append', 'iterator', 'collection', 'collection'),
+      wire('iterator', 'concat', 'first', 'item')
+    );
+    expect.soft(readinessInEnglish(doc, snapshot).reasons).toEqual([]);
+    expect(() => compileProjectGraph(doc, real)).not.toThrow();
   });
 
   it.each([

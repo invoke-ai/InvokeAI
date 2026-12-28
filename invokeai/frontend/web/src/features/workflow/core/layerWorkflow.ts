@@ -151,19 +151,30 @@ export const getLayerWorkflowInputs = (
   return bindings;
 };
 
-/** Returns scalar ImageField outputs in document/field order, excluding the image echo primitive. */
-export const getLayerWorkflowOutputs = (
+export const getLayerWorkflowOutputAvailability = (
   document: ProjectGraphState,
   templates: InvocationTemplates
-): WorkflowImageBinding[] => {
+): { hasOutputBindings: boolean; outputs: WorkflowImageBinding[] } => {
   const bindings: WorkflowImageBinding[] = [];
-  const branches = resolveWorkflowBranches(document, templates);
-  if (isWorkflowIssueReason(branches)) {
-    return [];
-  }
+  const resolvedBranches = resolveWorkflowBranches(document, templates);
+  const invalidBranches = isWorkflowIssueReason(resolvedBranches);
+  const branches = invalidBranches ? null : resolvedBranches;
+  const privateNodes = invalidBranches
+    ? new Set(
+        Object.values(document.branches ?? {}).flatMap(({ true_members, false_members }) => [
+          ...true_members,
+          ...false_members,
+        ])
+      )
+    : branches?.owners;
 
   for (const candidate of document.nodes) {
-    if (!isInvocationNode(candidate) || candidate.data.type === 'image' || branches?.owners.has(candidate.id)) {
+    if (
+      !isInvocationNode(candidate) ||
+      candidate.data.type === 'image' ||
+      candidate.data.type === 'branch_return' ||
+      privateNodes?.has(candidate.id)
+    ) {
       continue;
     }
 
@@ -179,7 +190,7 @@ export const getLayerWorkflowOutputs = (
       const imageOutput =
         candidate.data.type === 'branch'
           ? field.name === 'value' &&
-            !result?.missingValue &&
+            !result?.missingResults?.has(0) &&
             result?.types?.size &&
             [...result.types].every((type) => !type.nullable && isSingleImageField(type.originalType ?? type))
           : isSingleImageField(field.type);
@@ -187,12 +198,23 @@ export const getLayerWorkflowOutputs = (
         continue;
       }
 
+      // Keep the layer action visible while an invalid Branch graph blocks every binding.
+      if (invalidBranches) {
+        return { hasOutputBindings: true, outputs: [] };
+      }
+
       bindings.push(toBinding(candidate, field.name, field.title || field.name, getNodeLabel(candidate, templates)));
     }
   }
 
-  return bindings;
+  return { hasOutputBindings: bindings.length > 0, outputs: bindings };
 };
+
+/** Returns selectable scalar ImageField outputs in document/field order. */
+export const getLayerWorkflowOutputs = (
+  document: ProjectGraphState,
+  templates: InvocationTemplates
+): WorkflowImageBinding[] => getLayerWorkflowOutputAvailability(document, templates).outputs;
 
 const getAvailableBinding = (
   bindings: WorkflowImageBinding[],

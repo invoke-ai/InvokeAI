@@ -2045,7 +2045,7 @@
   },
   "nodes": {
     "assignBranch": "Assign branch",
-    "branchAssignmentUnavailable": "Deselect notes, connectors and control nodes to assign a branch.",
+    "branchAssignmentUnavailable": "Deselect notes, connectors, Current Image, Branch and Branch Return, loop, Workflow Return, batch, and generator nodes to assign a branch.",
     "branchNumber": "Branch {{number}}",
     "branchTrue": "{{branch}} · True",
     "branchFalse": "{{branch}} · False",

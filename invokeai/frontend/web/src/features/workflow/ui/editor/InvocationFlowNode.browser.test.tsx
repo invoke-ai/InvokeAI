@@ -363,6 +363,37 @@ describe('InvocationFlowNode chrome and export', () => {
     }
   });
 
+  it.each([false, true])('keeps both branch arms visible beside a long name (compact: %s)', async (isCompact) => {
+    host.style.width = '320px';
+    const label = 'Sehr lange benutzerdefinierte Verzweigungsbeschriftung '.repeat(8).trim();
+    const entry = { ...documentNode, id: 'entry', data: { ...documentNode.data, label }, position: { x: 10, y: 420 } };
+    const other = { ...documentNode, id: 'other', position: { x: 20, y: 180 } };
+    const graph = {
+      ...projectGraph,
+      nodes: [entry, documentNode, other],
+      branches: { entry: { return_id: 'join', true_members: [NODE_ID], false_members: ['other'] } },
+    };
+    await render(
+      createAdapter(createExecutionPort().port),
+      1,
+      false,
+      toFlowNodes(graph, [], { preview: template }, undefined, isCompact)
+    );
+    for (const arm of ['True', 'False']) {
+      const badge = [...host.querySelectorAll('p')].find((p) => p.textContent === `${label} · ${arm}`)!;
+      const suffix = document.createTreeWalker(badge, NodeFilter.SHOW_TEXT).lastChild()!;
+      const range = document.createRange();
+      range.setStart(suffix, suffix.textContent!.length - arm.length);
+      range.setEnd(suffix, suffix.textContent!.length);
+      const visible = range.getBoundingClientRect();
+      const bounds = badge.getBoundingClientRect();
+      expect(visible.width).toBeGreaterThan(0);
+      expect(visible.left).toBeGreaterThanOrEqual(bounds.left);
+      expect(visible.right).toBeLessThanOrEqual(bounds.right);
+      expect(bounds.right).toBeLessThan(host.getBoundingClientRect().right);
+    }
+  });
+
   it('disables both HiDiffusion numeric controls under one Auto switch and retains manual values', async () => {
     const denoiseTemplates = parseOpenApiToTemplates(openapi);
     const node = buildInvocationNode(denoiseTemplates.denoise_latents!, { x: 0, y: 0 });

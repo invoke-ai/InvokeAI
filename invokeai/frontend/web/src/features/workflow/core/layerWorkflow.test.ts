@@ -18,6 +18,7 @@ import {
   buildLayerWorkflowGraph,
   getDefaultLayerWorkflowSelection,
   getLayerWorkflowInputs,
+  getLayerWorkflowOutputAvailability,
   getLayerWorkflowOutputs,
   getRunnableLayerWorkflowInputs,
   reconcileLayerWorkflowSelection,
@@ -121,6 +122,18 @@ describe('layer workflow binding discovery', () => {
     const doc = document([node('process', processor), node('orphan', orphan)]);
 
     expect(getLayerWorkflowOutputs(doc, { processor, [type]: orphan })).toEqual([]);
+  });
+
+  it('does not count private image outputs toward availability when the Branch pair is broken', () => {
+    const processor = template('processor', {}, { image: output('image') });
+    const branch = template('branch');
+    const doc = document([node('branch', branch), node('private', processor)]);
+    doc.branches = { branch: { return_id: 'missing', true_members: ['private'], false_members: [] } };
+
+    expect(getLayerWorkflowOutputAvailability(doc, { branch, processor })).toEqual({
+      hasOutputBindings: false,
+      outputs: [],
+    });
   });
 
   it('captures the image guaranteed by both arms, never a member or a stale Branch output', () => {

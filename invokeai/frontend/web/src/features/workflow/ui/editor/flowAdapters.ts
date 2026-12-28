@@ -27,6 +27,8 @@ import {
   getFieldTypeLabel,
   getEdgesWithLoopLinkageAliases,
   getNodeInputTemplates,
+  getWorkflowBranchNodes,
+  getWorkflowBranchPairs,
   getWorkflowSourceFieldType,
   getWorkflowTargetFieldType,
   judgeWorkflowFields,
@@ -209,25 +211,6 @@ const getExposedFieldsByNode = (document: ProjectGraphState): Map<string, string
 const reuseUnchanged = <T>(next: T[], previous: readonly T[]): T[] =>
   next.length === previous.length && next.every((item, index) => item === previous[index]) ? (previous as T[]) : next;
 
-export const getBranchViews = (
-  { branches, nodes, edges }: Pick<ProjectGraphState, 'branches' | 'nodes' | 'edges'>,
-  { nodesById } = createWorkflowGraphIndex(nodes, edges)
-) =>
-  Object.entries(branches ?? {}).map(([ownerId, pair], index) => {
-    const entry = nodesById.get(ownerId);
-    const join = nodesById.get(pair.return_id);
-    return {
-      ownerId,
-      pair,
-      branchName: entry?.data.label.trim() || index + 1,
-      complete:
-        entry?.type === 'invocation' &&
-        entry.data.type === 'branch' &&
-        join?.type === 'invocation' &&
-        join.data.type === 'branch_return',
-    };
-  });
-
 export const getBranchArmLabel = (t: TFunction, name: number | string, arm: 'true' | 'false') =>
   t(arm === 'true' ? 'nodes.branchTrue' : 'nodes.branchFalse', {
     branch: typeof name === 'string' ? name : t('nodes.branchNumber', { number: name }),
@@ -248,16 +231,7 @@ export const toFlowNodes = (
   const connectedSourcesByNode = getConnectedSourceHandlesByNode(document);
   const exposedByNode = getExposedFieldsByNode(document);
   const templateViews = getInvocationNodeTemplateViews(templates);
-  const branchNodes = new Map<string, { branchName: number | string; branchArm?: 'true' | 'false' }>();
-  for (const { ownerId, pair, branchName } of getBranchViews(document, index)) {
-    branchNodes.set(ownerId, { branchName });
-    branchNodes.set(pair.return_id, { branchName });
-    for (const branchArm of ['true', 'false'] as const) {
-      for (const id of pair[`${branchArm}_members`]) {
-        branchNodes.set(id, { branchName, branchArm });
-      }
-    }
-  }
+  const branchNodes = getWorkflowBranchNodes(document, index);
 
   const nodes = document.nodes.map((documentNode): WorkflowFlowNode => {
     const previous = previousById.get(documentNode.id);
@@ -705,7 +679,7 @@ export const toFlowEdges = (
       ownerId: source,
       pair: { return_id: target },
       complete,
-    } of getBranchViews(document, index)) {
+    } of getWorkflowBranchPairs(document, index)) {
       if (!complete) {
         continue;
       }

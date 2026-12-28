@@ -20,6 +20,7 @@ import '@xyflow/react/dist/style.css';
 import { clearWorkflowClipboard, copyNodesToClipboard } from './clipboard';
 import { getWorkflowFlowInstance } from './flowInstanceStore';
 import { CONTENT_VISIBILITY_ZOOM } from './InvocationFlowNode';
+import { requestNodeSelection } from './selectionStore';
 import { WorkflowEditorView } from './WorkflowEditorView';
 import { useWorkflowPngExportState } from './workflowPngExport';
 import { clearWorkflowViewports, getWorkflowViewport, getWorkflowViewportKey } from './workflowViewportStore';
@@ -89,6 +90,9 @@ vi.mock('@platform/browser/downloadBlob', () => ({ downloadBlob: vi.fn() }));
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const i18n = createInstance();
+const english = (await fetch('/locales/en.json').then((response) => response.json())) as {
+  nodes: { branchAssignmentUnavailable: string };
+};
 void i18n.use(initReactI18next).init({
   fallbackLng: 'en',
   initAsync: false,
@@ -102,7 +106,7 @@ void i18n.use(initReactI18next).init({
           branchTrue: '{{branch}} · True',
           branchFalse: '{{branch}} · False',
           branchOutside: 'Outside any branch',
-          branchAssignmentUnavailable: 'Deselect notes, connectors and control nodes to assign a branch.',
+          branchAssignmentUnavailable: english.nodes.branchAssignmentUnavailable,
         },
       },
     },
@@ -389,17 +393,29 @@ describe('WorkflowEditorView first open', () => {
     await expect.poll(minimap).not.toBeNull();
   });
 
-  const openBranchEditor = async () => {
+  const openBranchEditor = async (duplicateLabel?: string) => {
     const entry = { ...buildInvocationNode(branch!, { x: 0, y: 0 }), id: 'entry' };
-    entry.data.label = 'Lighting';
+    entry.data.label = duplicateLabel ?? 'Lighting';
     const join = { ...buildInvocationNode(branch_return!, { x: 360, y: 0 }), id: 'join' };
     const graph = {
       ...createProjectGraph('branch'),
       branches: {
         broken: { false_members: [], return_id: 'missing', true_members: ['member'] },
         entry: { false_members: [], return_id: 'join', true_members: [] },
+        ...(duplicateLabel ? { other: { false_members: [], return_id: 'other-join', true_members: [] } } : {}),
       },
-      nodes: [entry, join, addNode('member', 0, 250), addNode('leaf', 360, 250)],
+      nodes: [
+        entry,
+        join,
+        addNode('member', 0, 250),
+        addNode('leaf', 360, 250),
+        ...(duplicateLabel
+          ? [
+              { ...entry, id: 'other', position: { x: 0, y: 500 } },
+              { ...join, id: 'other-join', position: { x: 360, y: 500 } },
+            ]
+          : []),
+      ],
     };
     const project = createProjectStore(graph);
     const adapter = await renderEditor(root, project);
@@ -413,8 +429,62 @@ describe('WorkflowEditorView first open', () => {
     return { adapter, member, project };
   };
 
+  const getBranchTrigger = () => page.getByRole('combobox', { name: 'Assign branch' });
+
+  const focusBranchTrigger = async () => {
+    await act(() => requestNodeSelection(['member']));
+    await expect.poll(getSelectedNodes).toEqual(['member']);
+    const trigger = getBranchTrigger();
+    await expect.element(trigger).toBeEnabled();
+    (trigger.element() as HTMLElement).focus();
+    return trigger;
+  };
+
+  it.each(['Delete', 'Backspace'])('keeps the selection when %s is pressed on the branch picker', async (key) => {
+    const { adapter } = await openBranchEditor();
+    const trigger = await focusBranchTrigger();
+    await act(() => userEvent.keyboard('{Enter}'));
+    const list = page.getByRole('listbox', { name: 'Assign branch' });
+    await expect.element(list).toHaveFocus();
+    await act(() => userEvent.keyboard(`{${key}}`));
+    expect(adapter.commands.editGraph).not.toHaveBeenCalled();
+    await expect.element(list).toHaveFocus();
+    await act(() => userEvent.keyboard('{Escape}'));
+    await expect.element(trigger).toHaveFocus();
+    await act(() => userEvent.keyboard(`{${key}}`));
+    expect(getSelectedNodes()).toEqual(['member']);
+    expect(adapter.commands.editGraph).not.toHaveBeenCalled();
+  });
+
+  it.each(['ArrowRight', 'Home', 'ArrowLeft', 'End'])(
+    'keeps branch membership on a closed picker with %s',
+    async (key) => {
+      const { adapter } = await openBranchEditor();
+      const trigger = await focusBranchTrigger();
+      await act(() => userEvent.keyboard(`{${key}}`));
+      await expect.element(trigger).toHaveAttribute('aria-expanded', 'false');
+      expect(adapter.commands.editGraph).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each([false, true])('closes a stale branch picker on a selection change (cleared first: %s)', async (clear) => {
+    await openBranchEditor();
+    const trigger = await focusBranchTrigger();
+    await act(() => userEvent.keyboard('{Enter}'));
+    await expect.element(page.getByRole('listbox', { name: 'Assign branch' })).toHaveFocus();
+    if (clear) {
+      await act(() => requestNodeSelection([]));
+      await expect.element(trigger).not.toBeInTheDocument();
+    }
+    await act(() => requestNodeSelection(['leaf']));
+    await expect.poll(getSelectedNodes).toEqual(['leaf']);
+    await expect.element(trigger).toHaveAttribute('aria-expanded', 'false');
+  });
+
   it('offers live pairs, reassigns a surviving member by keyboard and follows the owner title', async () => {
     const { adapter, member, project } = await openBranchEditor();
+    const owner = host.querySelector('.react-flow__node[data-id="entry"]')!;
+    expect(owner.textContent).toContain('#2');
     member.focus();
     await act(() => userEvent.keyboard('{Enter}'));
     await expect.poll(getSelectedNodes).toEqual(['member']);
@@ -423,13 +493,14 @@ describe('WorkflowEditorView first open', () => {
     await act(() => userEvent.keyboard('{Enter}'));
     await expect.element(page.getByRole('listbox')).toHaveFocus();
     expect([...document.querySelectorAll('[role="option"]')].map((option) => option.textContent)).toEqual([
-      'Lighting · True',
-      'Lighting · False',
+      'Lighting (#2) · True',
+      'Lighting (#2) · False',
       'Outside any branch',
     ]);
     await act(() => userEvent.keyboard('{Home}{Enter}'));
     await expect.poll(() => document.activeElement).toBe(trigger);
     await expect.poll(() => project.getSnapshot().projectGraph.branches?.entry?.true_members).toEqual(['member']);
+    expect(project.getSnapshot().projectGraph.branches?.broken).toBeUndefined();
     await expect.poll(() => member.textContent).toContain('Lighting · True');
     await act(() => commandHandlers.get('workflows.copySelection')!());
     expect(adapter.notifications.success).toHaveBeenCalledWith('widgets.workflow.copiedNodes');
@@ -437,8 +508,40 @@ describe('WorkflowEditorView first open', () => {
     await act(async () => {
       await getWorkflowFlowInstance()!.zoomTo(CONTENT_VISIBILITY_ZOOM / 2);
     });
+    expect(owner.textContent).toContain('#1');
     expect(member.textContent).toContain('Sunlight · True');
     expect(host.querySelector('[data-branch-arm="true"]')?.textContent).toBe('Sunlight · True');
+  });
+
+  it.each([
+    {
+      kind: 'duplicate custom names',
+      label: 'Lighting for the active layer and its reflected foreground',
+      auto: false,
+    },
+    { kind: 'a custom name matching a numbered branch', label: 'Branch 2', auto: true },
+  ])('keeps $kind distinguishable and clickable in a narrow editor', async ({ label, auto }) => {
+    host.style.width = '320px';
+    const { adapter, project } = await openBranchEditor(label);
+    if (auto) {
+      await act(() => adapter.commands.editGraph({ type: 'setNodeLabel', nodeId: 'entry', label: '' }));
+    }
+    const trigger = await focusBranchTrigger();
+    await act(() => userEvent.keyboard('{Enter}'));
+    await expect.element(page.getByRole('listbox', { name: 'Assign branch' })).toHaveFocus();
+    const firstLabel = auto ? label : `${label} (#2)`;
+    await expect.element(page.getByRole('option', { name: `${firstLabel} · False`, exact: true })).toBeVisible();
+    const choice = page.getByRole('option', { name: `${label} (#3) · False`, exact: true });
+    await expect.element(choice).toBeVisible();
+    const option = choice.element();
+    const { left, right, top, bottom } = option.getBoundingClientRect();
+    expect(left).toBeGreaterThanOrEqual(0);
+    expect(right).toBeLessThanOrEqual(document.documentElement.clientWidth);
+    expect(option.contains(document.elementFromPoint((left + right) / 2, (top + bottom) / 2))).toBe(true);
+    await act(() => userEvent.click(choice));
+    await expect.element(trigger).toHaveFocus();
+    expect(project.getSnapshot().projectGraph.branches?.entry?.false_members).toEqual([]);
+    expect(project.getSnapshot().projectGraph.branches?.other?.false_members).toEqual(['member']);
   });
 
   const openBranchPickerFromMenu = async (member: HTMLElement) => {
@@ -477,10 +580,21 @@ describe('WorkflowEditorView first open', () => {
     await expect.poll(getSelectedNodes).toEqual(['entry', 'member']);
     await expect.element(page.getByRole('combobox', { name: 'Assign branch' })).toBeDisabled();
     await expect
-      .element(page.getByText('Deselect notes, connectors and control nodes to assign a branch.'))
+      .element(page.getByText(/Deselect notes, connectors, Current Image, Branch and Branch Return, loop/))
       .toBeVisible();
     await act(() => commandHandlers.get('workflows.copySelection')!());
     expect(adapter.notifications.error).toHaveBeenCalledWith('nodes.branchCopyWhole');
+  });
+
+  it('hides branch assignment for a selection with no eligible nodes', async () => {
+    await openBranchEditor();
+    await act(() => requestNodeSelection(['entry']));
+    await expect.poll(getSelectedNodes).toEqual(['entry']);
+    await expect.element(getBranchTrigger()).not.toBeInTheDocument();
+    host.querySelector<HTMLElement>('.react-flow__node[data-id="entry"]')!.focus();
+    await act(() => userEvent.keyboard('{Shift>}{F10}{/Shift}'));
+    await expect.element(page.getByRole('menu')).toHaveFocus();
+    await expect.element(page.getByRole('menuitem', { name: 'Assign branch' })).not.toBeInTheDocument();
   });
 
   it('outlines only measured arm members, following detached nodes, zoom and reassignment', async () => {
@@ -526,6 +640,11 @@ describe('WorkflowEditorView first open', () => {
     expect(leftInset(no)).toBeCloseTo(leftInset(yes), 0);
     expect(topInset(no)).toBeCloseTo(topInset(yes), 0);
     expect(caption(no).bottom).toBeLessThan(no.getBoundingClientRect().top);
+    const label = 'Sehr lange benutzerdefinierte Verzweigungsbeschriftung '.repeat(8).trim();
+    await act(() => project.setGraph(projectGraphReducer(graph, { type: 'setNodeLabel', nodeId: 'entry', label })));
+    expect(no.getAttribute('aria-label')).toBe(`${label} · False`);
+    expect(caption(no).right).toBeLessThanOrEqual(no.getBoundingClientRect().right);
+    await act(() => project.setGraph(graph));
     await act(() => flow.updateNode('other', { position: { x: 0, y: 0 } }));
     await expect.poll(() => no.getBoundingClientRect().left).toBeCloseTo(yes.getBoundingClientRect().left, 0);
     expect(caption(no).bottom).toBeLessThanOrEqual(caption(yes).top);

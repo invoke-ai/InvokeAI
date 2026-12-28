@@ -4,6 +4,7 @@ from unittest.mock import Mock
 import pytest
 
 from invokeai.app.invocations.call_saved_workflow import CallSavedWorkflowInvocation
+from invokeai.app.invocations.fields import LatentsField
 from invokeai.app.invocations.logic import (
     BranchInvocation,
     BranchOutput,
@@ -13,7 +14,12 @@ from invokeai.app.invocations.logic import (
 )
 from invokeai.app.invocations.loops import ForInvocation, ForReturnInvocation
 from invokeai.app.invocations.math import AddInvocation, MultiplyInvocation
-from invokeai.app.invocations.primitives import BooleanCollectionInvocation, BooleanInvocation, StringInvocation
+from invokeai.app.invocations.primitives import (
+    BooleanCollectionInvocation,
+    BooleanInvocation,
+    LatentsCollectionInvocation,
+    StringInvocation,
+)
 from invokeai.app.invocations.strings import StringReplaceInvocation
 from invokeai.app.services.shared.execution_effects import InvocationRunResult
 from invokeai.app.services.shared.execution_state_migration import dump_execution_state, load_execution_state
@@ -836,6 +842,46 @@ def test_structured_branch_consumers_wait_for_final_value_across_checkpoints() -
     assert outputs["second"].selected is outputs["receiver"].value is True
     assert outputs["legacy"].value == "yes"
     assert state.is_complete()
+
+
+@pytest.mark.parametrize("seed", [None, 23])
+def test_structured_branch_restores_typed_collection_and_resumes_consumer(seed: int | None) -> None:
+    latents = LatentsField(latents_name="x", seed=seed)
+    graph = Graph(
+        nodes={
+            "entry": BranchInvocation(id="entry", condition=True),
+            "data": LatentsCollectionInvocation(id="data", collection=[latents]),
+            "fallback": LatentsCollectionInvocation(id="fallback", collection=[]),
+            "join": BranchReturnInvocation(id="join"),
+            "consumer": LatentsCollectionInvocation(id="consumer"),
+        },
+        edges=[
+            create_edge("data", "collection", "join", "true_input"),
+            create_edge("fallback", "collection", "join", "false_input"),
+            create_edge("entry", "value", "consumer", "collection"),
+        ],
+        branches={"entry": BranchSpec(return_id="join", true_members=["data"], false_members=["fallback"])},
+    )
+    state = GraphExecutionState(graph=graph)
+    while (node := state.next()) is not None:
+        if isinstance(node, BranchReturnInvocation):
+            with pytest.raises(ValueError, match="Conflicting Branch Return output"):
+                state.complete(node.id, BranchReturnOutput(value=[{"latents_name": "x"}]))
+        state.complete(node.id, node.invoke(Mock()))
+        if isinstance(node, BranchReturnInvocation):
+            state = load_execution_state(dump_execution_state(state))
+
+    snapshot = dump_execution_state(state)
+    restored = load_execution_state(snapshot)
+    [consumer_id] = restored.source_prepared_mapping["consumer"]
+    assert restored.results[consumer_id].collection == [latents]
+    assert restored.is_complete()
+
+    for source in ("entry", "join"):
+        [exec_id] = restored.source_prepared_mapping[source]
+        snapshot["results"][exec_id]["value"][0]["forged"] = None
+    with pytest.raises(ValueError, match="Conflicting Branch Return output"):
+        load_execution_state(snapshot)
 
 
 @pytest.mark.parametrize("change", ["premature", "entry", "return", "both"])
