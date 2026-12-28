@@ -53126,6 +53126,11 @@ export type components = {
              */
             status_sequence?: number | null;
             /**
+             * Remote Model Transfer Attempt Id
+             * @description Live model transfer attempt for this claim, provided only by the owner's queue detail read
+             */
+            remote_model_transfer_attempt_id?: string | null;
+            /**
              * Priority
              * @description The priority of this queue item
              * @default 0

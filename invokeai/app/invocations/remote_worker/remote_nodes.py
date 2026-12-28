@@ -42,6 +42,7 @@ def _remote_client(remote_url: str, user_id: str = "") -> "RemoteInvokeClient":
 
 def _emit_model_transfer_progress(
     *,
+    transfer_id: int,
     transfer_attempt_id: str,
     claim_sequence: int,
     attempt_sequence: int,
@@ -77,8 +78,25 @@ def _emit_model_transfer_progress(
         payload["error"] = str(error)[:2048]
 
     try:
+        from invokeai.app.invocations.remote_worker.model_transfer_state import (
+            ModelTransferNotification,
+            set_model_transfer_notification,
+        )
         from invokeai.app.services.events.events_common import InvocationProgressEvent
 
+        # Clear the proof before publishing settlement or retry; unregister also clears it on every exit.
+        notification = (
+            ModelTransferNotification(
+                queue_id=queue_item.queue_id,
+                user_id=queue_item.user_id,
+                item_id=backend_item_id,
+                claim_sequence=claim_sequence,
+                attempt_id=transfer_attempt_id,
+            )
+            if phase in {"preparing", "waiting", "downloading", "installing", "verifying"}
+            else None
+        )
+        set_model_transfer_notification(transfer_id, notification)
         source_id = queue_item.session.prepared_source_mapping.get(invocation.id, invocation.id)
         context._services.events.dispatch(
             InvocationProgressEvent(
@@ -234,6 +252,7 @@ def _transfer_missing_model_to_remote(
             return
         cancel_notified = True
         _emit_model_transfer_progress(
+            transfer_id=transfer_id,
             transfer_attempt_id=transfer_attempt_id,
             claim_sequence=claim_sequence,
             attempt_sequence=attempt_sequence,
@@ -326,6 +345,7 @@ def _transfer_missing_model_to_remote(
             "completed": "verifying",
         }.get(status, "waiting")
         _emit_model_transfer_progress(
+            transfer_id=transfer_id,
             transfer_attempt_id=transfer_attempt_id,
             claim_sequence=claim_sequence,
             attempt_sequence=attempt_sequence,
@@ -349,6 +369,7 @@ def _transfer_missing_model_to_remote(
             return
         check_cancellation()
         _emit_model_transfer_progress(
+            transfer_id=transfer_id,
             transfer_attempt_id=transfer_attempt_id,
             claim_sequence=claim_sequence,
             attempt_sequence=attempt_sequence,
@@ -473,6 +494,7 @@ def _transfer_missing_model_to_remote(
                 "was not found in the remote model manager"
             )
         _emit_model_transfer_progress(
+            transfer_id=transfer_id,
             transfer_attempt_id=transfer_attempt_id,
             claim_sequence=claim_sequence,
             attempt_sequence=attempt_sequence,
@@ -500,6 +522,7 @@ def _transfer_missing_model_to_remote(
             raise RemoteModelTransferCancelled("Remote model transfer cancelled") from exc
         retrying = isinstance(exc, RemoteModelTransferCapacityError) or is_transient_remote_error(exc)
         _emit_model_transfer_progress(
+            transfer_id=transfer_id,
             transfer_attempt_id=transfer_attempt_id,
             claim_sequence=claim_sequence,
             attempt_sequence=attempt_sequence,

@@ -384,6 +384,16 @@ class SessionQueueBase(ABC):
         """Gets a queue item in the response projection used by API reads."""
         return self.get_queue_item(item_id=item_id)
 
+    def matches_in_progress_claim(self, *, item_id: int, queue_id: str, user_id: str, status_sequence: int) -> bool:
+        """Verify the exact active claim; storage implementations may use a metadata-only read."""
+        item = self.get_queue_item(item_id)
+        return (item.queue_id, item.user_id, item.status, item.status_sequence) == (
+            queue_id,
+            user_id,
+            "in_progress",
+            status_sequence,
+        )
+
     @abstractmethod
     def get_queue_item_owner(self, item_id: int) -> QueueItemOwner:
         """Gets a queue item's queue and owner without reading its session, for authorizing frequent requests."""

@@ -656,6 +656,7 @@ def _claim_for_worker(
         return None
     queue = services.session_queue
     reserved = 0
+    excluded = excluded | _admission_retry_exclusions(services, worker)
     for item_id in _queue_item_ids(services, queue_id=queue_id, user_id=user_id, statuses=("pending", "waiting")):
         if item_id in excluded:
             continue
@@ -719,13 +720,14 @@ def _has_eligible_item(
     worker: WorkerSpec,
     excluded: set[int] | None = None,
 ) -> bool:
+    excluded = (excluded or set()) | _admission_retry_exclusions(services, worker)
     for item_id in _queue_item_ids(
         services,
         queue_id=queue_id,
         user_id=user_id,
         statuses=("pending", "waiting"),
     ):
-        if excluded is not None and item_id in excluded:
+        if item_id in excluded:
             continue
         item = _queue_item_for_scan(services, item_id)
         if item is None:
@@ -2047,11 +2049,12 @@ class _RemoteWorkerPool:
     def _pending_worker_ids(self, worker: WorkerSpec, excluded: set[int] | None = None) -> list[int]:
         # Use persisted roots, not just the submission which happened to wake
         # this pool. That submission may be claimed or canceled before retry.
+        excluded = (excluded or set()) | _admission_retry_exclusions(self.services, worker)
         item_ids = []
         for item_id in _queue_item_ids(
             self.services, queue_id=self.queue_id, user_id=self.user_id, statuses=("pending", "waiting")
         ):
-            if excluded is not None and item_id in excluded:
+            if item_id in excluded:
                 continue
             item = _queue_item_for_scan(self.services, item_id)
             if item is None:
@@ -2072,20 +2075,21 @@ class _RemoteWorkerPool:
         # Otherwise a concurrent submission can see this lane as live after
         # the snapshot and skip starting its own lane, stranding that job.
         current = threading.current_thread()
-        with self._guard:
-            item_ids = self._pending_worker_ids(worker, excluded)
-            if retry_item_id is not None and retry_item_id not in item_ids:
-                # A committed requeue is a valid scheduling hint even if a
-                # transient read failure hid it from the pending snapshot.
-                item_ids.append(retry_item_id)
-            for lane_key, thread in tuple(self._lanes.items()):
-                if thread is current:
-                    self._forget_lane_locked(lane_key, current)
-                    break
-        if retry_item_id is None:
-            _defer_worker_lanes(item_ids, self.services, _worker_key(worker.url))
-        else:
-            _defer_worker_lanes(item_ids, self.services, _worker_key(worker.url), retry_delay=_ADMISSION_RETRY_SECONDS)
+        worker_key = _worker_key(worker.url)
+        try:
+            with self._guard:
+                item_ids = self._pending_worker_ids(worker, excluded)
+                for lane_key, thread in tuple(self._lanes.items()):
+                    if thread is current:
+                        self._forget_lane_locked(lane_key, current)
+                        break
+        finally:
+            if retry_item_id is not None:
+                # A committed requeue needs its own deadline even if scanning
+                # other roots failed. The caller still owns the active claim.
+                _defer_worker_lanes([retry_item_id], self.services, worker_key, retry_delay=_ADMISSION_RETRY_SECONDS)
+        if item_ids:
+            _defer_worker_lanes(item_ids, self.services, worker_key)
 
     def ensure_workers(self, workers: tuple[WorkerSpec, ...]) -> None:
         with self._guard:
@@ -2480,23 +2484,25 @@ class _RemoteWorkerPool:
                     # fallback, but continue processing this lane's remaining work.
                     continue
                 finally:
-                    with self._claim_guard:
-                        item_id = int(queue_item.item_id)
-                        self._active_item_ids.discard(item_id)
-                        if item_id in self._permanent_failures or item_id in self._transient_handoffs:
-                            if _status(self.services, item_id) in {"completed", "failed", "canceled", "cancelled"}:
-                                self._permanent_failures.pop(item_id, None)
-                                self._transient_handoffs.discard(item_id)
-
-                    if requeued:
-                        for worker_key in sorted(retry_workers):
-                            _defer_worker_lanes([item_id], self.services, worker_key)
-                        if retry_admission:
+                    item_id = int(queue_item.item_id)
+                    try:
+                        if requeued and retry_admission:
+                            # Publish the deadline before releasing active ownership;
+                            # another GPU lane must not reclaim the waiting root early.
                             with self._claim_guard:
-                                retry_excluded = self._excluded_for_worker(
-                                    worker, excluded - {item_id}, include_active=False
-                                )
+                                retry_excluded = self._excluded_for_worker(worker, excluded, include_active=False)
                             self._yield_registered_lane(worker, retry_excluded, retry_item_id=item_id)
+                    finally:
+                        with self._claim_guard:
+                            self._active_item_ids.discard(item_id)
+                            if item_id in self._permanent_failures or item_id in self._transient_handoffs:
+                                if _status(self.services, item_id) in {"completed", "failed", "canceled", "cancelled"}:
+                                    self._permanent_failures.pop(item_id, None)
+                                    self._transient_handoffs.discard(item_id)
+
+                        if requeued:
+                            for worker_key in sorted(retry_workers):
+                                _defer_worker_lanes([item_id], self.services, worker_key)
 
                 if outcome == "canceled":
                     continue
@@ -2652,6 +2658,7 @@ def ensure_remote_worker_pool(services: Any, item_id: int, *, worker_key: str | 
 # The database remains the source of truth when submission bursts exceed the
 # bounded in-memory wakeup queue. One asynchronous scheduler per queue service.
 _MAX_PENDING_SCHEDULE_IDS = 1024
+_MAX_ADMISSION_RETRIES = 1024
 _DEFERRED_LANE_RETRY_SECONDS = 0.25
 _ADMISSION_RETRY_SECONDS = 2.0
 _ScheduleRequest = int | tuple[int, str]
@@ -2662,6 +2669,9 @@ class _PoolScheduler:
         # None is an immediate submission. A float is a monotonic deadline.
         # Both forms share the existing bounded wakeup budget.
         self.pending: dict[_ScheduleRequest, float | None] = {}
+        # Only unexpired eligibility fences need separate storage. Expired
+        # fences become ordinary bounded wakeups (or a persisted-root rescan).
+        self.admission_retries: dict[tuple[int, str], float] = {}
         self.rescan = False
         self.rescan_not_before = 0.0
         self.wakeup = threading.Condition(_POOL_LOCK)
@@ -2670,6 +2680,21 @@ class _PoolScheduler:
 
 
 _SCHEDULERS: dict[int, _PoolScheduler] = {}
+
+
+def _admission_retry_exclusions(services: Any, worker: WorkerSpec) -> set[int]:
+    queue = services.session_queue
+    worker_key = _worker_key(worker.url)
+    with _POOL_LOCK:
+        state = _SCHEDULERS.get(id(queue))
+        if state is None:
+            return set()
+        now = time.monotonic()
+        return {
+            item_id
+            for (item_id, key), deadline in state.admission_retries.items()
+            if key == worker_key and deadline > now
+        }
 
 
 def _schedule_item(services: Any, request: _ScheduleRequest) -> None:
@@ -2692,6 +2717,28 @@ def _schedule_item(services: Any, request: _ScheduleRequest) -> None:
         _enqueue_pool_requests([item_id], services, worker_key=worker_key, retry_delay=_DEFERRED_LANE_RETRY_SECONDS)
 
 
+def _add_pool_request_locked(state: _PoolScheduler, request: _ScheduleRequest, due: float | None) -> None:
+    if state.rescan:
+        return
+    # Duplicate hints cannot postpone an existing wakeup.
+    existing_due = state.pending.get(request)
+    if request not in state.pending or due is None or (existing_due is not None and due < existing_due):
+        state.pending[request] = due
+    if len(state.pending) > _MAX_PENDING_SCHEDULE_IDS:
+        state.pending.clear()
+        state.rescan = True
+        state.rescan_not_before = due if due is not None else 0.0
+
+
+def _promote_expired_admission_retries_locked(state: _PoolScheduler, now: float) -> None:
+    # Expiry grants eligibility, not priority. Keep recovery work in the
+    # ordinary FIFO and use its persisted-root fallback on overflow.
+    for request, deadline in tuple(state.admission_retries.items()):
+        if deadline <= now:
+            del state.admission_retries[request]
+            _add_pool_request_locked(state, request, None)
+
+
 def _run_pool_scheduler(services: Any, state: _PoolScheduler) -> None:
     key = id(services.session_queue)
     try:
@@ -2703,6 +2750,7 @@ def _run_pool_scheduler(services: Any, state: _PoolScheduler) -> None:
                 if _remote_shutdown_requested(services):
                     return
                 now = time.monotonic()
+                _promote_expired_admission_retries_locked(state, now)
                 if state.rescan:
                     if now < state.rescan_not_before:
                         delay = min(_DEFERRED_LANE_RETRY_SECONDS, state.rescan_not_before - now)
@@ -2725,6 +2773,8 @@ def _run_pool_scheduler(services: Any, state: _PoolScheduler) -> None:
                         )
                     else:
                         del state.pending[request]
+                elif state.admission_retries:
+                    delay = min(_DEFERRED_LANE_RETRY_SECONDS, min(state.admission_retries.values()) - now)
                 else:
                     # Retire atomically with admission, so a concurrent wakeup
                     # cannot be appended to a scheduler that is about to exit.
@@ -2733,6 +2783,8 @@ def _run_pool_scheduler(services: Any, state: _PoolScheduler) -> None:
                     return
 
                 if delay > 0:
+                    if state.admission_retries:
+                        delay = min(delay, min(state.admission_retries.values()) - now)
                     # Wait using the same lock as request admission. A new
                     # request or shutdown can wake us without a lost signal
                     # between deciding to sleep and releasing the lock.
@@ -2758,7 +2810,15 @@ def _run_pool_scheduler(services: Any, state: _PoolScheduler) -> None:
     finally:
         with _POOL_LOCK:
             if _SCHEDULERS.get(key) is state:
-                del _SCHEDULERS[key]
+                if _remote_shutdown_requested(services):
+                    del _SCHEDULERS[key]
+                else:
+                    # Normal retirement removed this state above. An unexpected
+                    # exit must leave its fences and recovery for native polling.
+                    state.thread = None
+                    state.rescan = True
+                    state.rescan_not_before = time.monotonic() + _DEFERRED_LANE_RETRY_SECONDS
+                    state.wakeup.notify_all()
 
             retained_pools = [
                 pool
@@ -2780,7 +2840,9 @@ def _defer_worker_lanes(
     item_ids: list[int], services: Any, worker_key: str, *, retry_delay: float | None = None
 ) -> None:
     """Retry an authorized worker later using persisted queue roots."""
-    _enqueue_pool_requests(item_ids, services, worker_key=worker_key, retry_delay=retry_delay)
+    _enqueue_pool_requests(
+        item_ids, services, worker_key=worker_key, retry_delay=retry_delay, admission_retry=retry_delay is not None
+    )
 
 
 def _request_pool_rescan(services: Any) -> None:
@@ -2800,7 +2862,12 @@ def _request_pool_rescan(services: Any) -> None:
 
 
 def _enqueue_pool_requests(
-    item_ids: list[int], services: Any, *, worker_key: str | None = None, retry_delay: float | None = None
+    item_ids: list[int],
+    services: Any,
+    *,
+    worker_key: str | None = None,
+    retry_delay: float | None = None,
+    admission_retry: bool = False,
 ) -> bool:
     if not item_ids or _remote_shutdown_requested(services):
         return False
@@ -2812,36 +2879,42 @@ def _enqueue_pool_requests(
 
     key = id(queue)
     with _POOL_LOCK:
-        if _remote_shutdown_requested(services):
-            return False
-        state = _SCHEDULERS.get(key)
-        if state is None:
-            state = _PoolScheduler()
-            _SCHEDULERS[key] = state
-        if not state.rescan:
-            delay = _DEFERRED_LANE_RETRY_SECONDS if retry_delay is None else retry_delay
-            due = time.monotonic() + delay if worker_key is not None or retry_delay is not None else None
-            for item_id in item_ids:
-                request = int(item_id) if worker_key is None else (int(item_id), worker_key)
-                # Duplicate hints cannot postpone an existing wakeup; a fresh
-                # immediate submission may promote a delayed general retry.
-                existing_due = state.pending.get(request)
-                if request not in state.pending or due is None or (existing_due is not None and due < existing_due):
-                    state.pending[request] = due
-                if len(state.pending) > _MAX_PENDING_SCHEDULE_IDS:
-                    state.pending.clear()
-                    state.rescan = True
-                    # Recovery reads the full persisted graph and rechecks its
-                    # destinations. Throttle repeated overflow during contention.
-                    state.rescan_not_before = due if due is not None else 0.0
-                    break
-        return _start_pool_scheduler_locked(services, state)
+        while not _remote_shutdown_requested(services):
+            state = _SCHEDULERS.get(key)
+            if state is None:
+                state = _PoolScheduler()
+                _SCHEDULERS[key] = state
+            now = time.monotonic()
+            if admission_retry:
+                assert worker_key is not None and retry_delay is not None
+                # A lane publishes one committed requeue while retaining its
+                # active ownership. Never evict a live fence to make space.
+                assert len(item_ids) == 1
+                request = (int(item_ids[0]), worker_key)
+                _promote_expired_admission_retries_locked(state, now)
+                if request not in state.admission_retries and len(state.admission_retries) >= _MAX_ADMISSION_RETRIES:
+                    _start_pool_scheduler_locked(services, state)
+                    # Condition.wait releases _POOL_LOCK. At saturation only,
+                    # the publishing lane retains ownership until space opens.
+                    state.wakeup.wait(timeout=min(state.admission_retries.values()) - now)
+                    continue
+                state.admission_retries[request] = now + retry_delay
+            else:
+                delay = _DEFERRED_LANE_RETRY_SECONDS if retry_delay is None else retry_delay
+                due = now + delay if worker_key is not None or retry_delay is not None else None
+                for item_id in item_ids:
+                    request = int(item_id) if worker_key is None else (int(item_id), worker_key)
+                    _add_pool_request_locked(state, request, due)
+                    if state.rescan:
+                        break
+            return _start_pool_scheduler_locked(services, state)
+        return False
 
 
 def _start_pool_scheduler_locked(services: Any, state: _PoolScheduler) -> bool:
     """Start or wake the single scheduler with _POOL_LOCK held."""
     if state.thread is not None:
-        state.wakeup.notify()
+        state.wakeup.notify_all()
         return True
     if time.monotonic() < state.start_retry_not_before:
         return False
@@ -2907,8 +2980,9 @@ def stop_remote_worker_pools(services: Any) -> None:
         scheduler = _SCHEDULERS.pop(id(queue), None)
         if scheduler is not None:
             scheduler.pending.clear()
+            scheduler.admission_retries.clear()
             scheduler.rescan = False
-            scheduler.wakeup.notify()
+            scheduler.wakeup.notify_all()
 
         keys = [key for key in _POOLS if key[0] == id(queue)]
         pools = [_POOLS.pop(key) for key in keys]

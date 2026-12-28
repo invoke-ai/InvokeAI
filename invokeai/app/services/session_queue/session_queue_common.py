@@ -344,6 +344,11 @@ class SessionQueueItem(BaseModel):
         # Fallback for rows serialized before migration_28 added the DB-level default of 0.
         description="A monotonically increasing version for this queue item's visible status lifecycle",
     )
+    remote_model_transfer_attempt_id: str | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="Live model transfer attempt for this claim, provided only by the owner's queue detail read",
+    )
     priority: int = Field(default=0, description="The priority of this queue item")
     batch_id: str = Field(description="The ID of the batch associated with this queue item")
     origin: str | None = Field(

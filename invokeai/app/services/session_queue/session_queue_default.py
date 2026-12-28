@@ -1032,6 +1032,11 @@ class SessionQueue(SessionQueueBase):
     def get_queue_item_workflow_json(self, item_id: int) -> str | None:
         return self._queries.session_queue.workflow(item_id)
 
+    def matches_in_progress_claim(self, *, item_id: int, queue_id: str, user_id: str, status_sequence: int) -> bool:
+        return self._queries.session_queue.matches_in_progress_claim(
+            item_id, queue_id=queue_id, user_id=user_id, status_sequence=status_sequence
+        )
+
     def get_queue_item_owner(self, item_id: int) -> QueueItemOwner:
         owner = self._queries.session_queue.owner(item_id)
         if owner is None:

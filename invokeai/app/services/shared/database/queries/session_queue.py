@@ -88,6 +88,9 @@ _RECEIPT = select(_R.batch_id, _R.requested, _R.enqueued, _R.item_ids).where(
     _R.idempotency_key == bindparam("idempotency_key"),
 )
 _ITEM_BY_ID = select(*_ITEM).select_from(_ITEMS).where(_Q.item_id == bindparam("item_id"))
+_CLAIM_IDENTITY = select(_Q.queue_id, _Q.user_id, _Q.status, _Q.status_sequence).where(
+    _Q.item_id == bindparam("item_id")
+)
 _WORKFLOW = select(_Q.workflow).where(_Q.item_id == bindparam("item_id"))
 _PARENT = select(_Q.parent_item_id).where(_Q.item_id == bindparam("item_id"))
 _CHILDREN = select(_Q.item_id).where(_Q.parent_item_id == bindparam("item_id")).order_by(_Q.item_id)
@@ -1304,6 +1307,14 @@ class SessionQueueQueries(QueryModule):
     def release_delivery(self, conn: Connection, item_id: int, claimant: str) -> bool:
         """Drops `claimant`'s claim of the item's undelivered results; whether it held one."""
         return conn.execute(_RELEASE_DELIVERY, {"target_item_id": item_id, "claimant": claimant}).rowcount != 0
+
+    @read
+    def matches_in_progress_claim(
+        self, conn: Connection, item_id: int, *, queue_id: str, user_id: str, status_sequence: int
+    ) -> bool:
+        """Read only the persisted claim identity, without loading its graph or workflow."""
+        row = conn.execute(_CLAIM_IDENTITY, {"item_id": item_id}).first()
+        return row is not None and tuple(row) == (queue_id, user_id, "in_progress", status_sequence)
 
     @read
     def owner(self, conn: Connection, item_id: int) -> Optional[ItemOwner]:

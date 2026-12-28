@@ -86,6 +86,137 @@ def test_immediate_submission_can_overtake_delayed_request(
     assert observed == [(2, None), (1, "http://a.test")]
 
 
+@pytest.mark.parametrize("rescan", [False, True])
+def test_due_admission_retries_do_not_starve_other_scheduler_work(remote_scheduler_services, monkeypatch, rescan):
+    services = remote_scheduler_services
+    clock = [100.0]
+    monkeypatch.setattr(pool, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    monkeypatch.setattr(pool, "_SCHEDULERS", {})
+    monkeypatch.setattr(pool, "_start_pool_scheduler_locked", Mock(return_value=True))
+    worker_key = "http://a.test"
+    for item_id in (1, 2):
+        pool._defer_worker_lanes([item_id], services, worker_key, retry_delay=2.0)
+    state = pool._SCHEDULERS[id(services.session_queue)]
+    clock[0] += 2.0
+    calls = []
+    services.session_queue.get_recoverable_remote_worker_item_ids.return_value = [3]
+
+    def ensure(_services, item_id, *, worker_key=None):
+        calls.append(item_id)
+        assert len(calls) <= 10, "Ready ordinary work or recovery scan starved"
+        clock[0] += 2.5
+        if item_id in (1, 2) and 3 not in calls:
+            pool._defer_worker_lanes([item_id], services, worker_key, retry_delay=2.0)
+        if len(calls) == 1:
+            if rescan:
+                pool._request_pool_rescan(services)
+                clock[0] += pool._DEFERRED_LANE_RETRY_SECONDS
+            else:
+                pool.schedule_remote_worker_pools([3], services)
+
+    monkeypatch.setattr(pool, "ensure_remote_worker_pool", ensure)
+    monkeypatch.setattr(state.wakeup, "wait", lambda timeout: clock.__setitem__(0, clock[0] + timeout))
+    pool._run_pool_scheduler(services, state)
+    assert 3 in calls[:3]
+    assert not pool._SCHEDULERS
+    if rescan:
+        services.session_queue.get_recoverable_remote_worker_item_ids.assert_called_once()
+
+
+def test_due_admission_retry_receives_service_under_ordinary_submission_pressure(
+    remote_scheduler_services, monkeypatch
+):
+    services = remote_scheduler_services
+    clock = [100.0]
+    monkeypatch.setattr(pool, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    monkeypatch.setattr(pool, "_SCHEDULERS", {})
+    monkeypatch.setattr(pool, "_start_pool_scheduler_locked", Mock(return_value=True))
+    pool.schedule_remote_worker_pools([1, 2], services)
+    pool._defer_worker_lanes([3], services, "http://a.test", retry_delay=2.0)
+    state = pool._SCHEDULERS[id(services.session_queue)]
+    clock[0] += 2.0
+    calls = []
+
+    def ensure(_services, item_id, *, worker_key=None):
+        calls.append((item_id, worker_key))
+        assert len(calls) <= 10, "Due admission retry starved"
+        if not any(item == 3 for item, _ in calls):
+            pool.schedule_remote_worker_pools([item_id + 10], services)
+
+    monkeypatch.setattr(pool, "ensure_remote_worker_pool", ensure)
+    pool._run_pool_scheduler(services, state)
+    assert calls[:3] == [(1, None), (2, None), (3, "http://a.test")]
+    assert not pool._SCHEDULERS
+
+
+def test_admission_deadline_churn_preserves_live_fences_and_bounded_recovery(remote_scheduler_services, monkeypatch):
+    services = remote_scheduler_services
+    clock = [100.0]
+    monkeypatch.setattr(pool, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    monkeypatch.setattr(pool, "_SCHEDULERS", {})
+    monkeypatch.setattr(pool, "_MAX_PENDING_SCHEDULE_IDS", 3)
+    monkeypatch.setattr(pool, "_MAX_ADMISSION_RETRIES", 4)
+    monkeypatch.setattr(pool, "_start_pool_scheduler_locked", Mock(return_value=True))
+    worker_key = "http://a.test"
+    # Model canceled/deleted roots while the scheduler cannot drain. Only the
+    # last two roots survive, and both still have unexpired eligibility fences.
+    for item_id in range(1, 65):
+        pool._defer_worker_lanes([item_id], services, worker_key, retry_delay=2.0)
+        state = pool._SCHEDULERS[id(services.session_queue)]
+        assert len(state.admission_retries) <= 2
+        assert len(state.pending) <= 3
+        clock[0] += 1.0
+    assert state.rescan
+    assert state.admission_retries == {(63, worker_key): 164.0, (64, worker_key): 165.0}
+    services.session_queue.get_recoverable_remote_worker_item_ids.return_value = [63, 64]
+    scheduled = []
+
+    def ensure(_services, item_id, *, worker_key=None):
+        # A rescan can inspect live roots, but eligibility is independent.
+        worker = SimpleNamespace(url="http://a.test")
+        if item_id not in pool._admission_retry_exclusions(services, worker):
+            scheduled.append(item_id)
+
+    monkeypatch.setattr(pool, "ensure_remote_worker_pool", ensure)
+    monkeypatch.setattr(state.wakeup, "wait", lambda timeout: clock.__setitem__(0, clock[0] + timeout))
+    pool._run_pool_scheduler(services, state)
+    assert sorted(set(scheduled)) == [63, 64]
+    assert not state.admission_retries
+    assert not pool._SCHEDULERS
+
+
+def test_admission_deadline_capacity_waits_without_evicting_live_fences(remote_scheduler_services, monkeypatch):
+    services = remote_scheduler_services
+    clock = [100.0]
+    monkeypatch.setattr(pool, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    monkeypatch.setattr(pool, "_SCHEDULERS", {})
+    monkeypatch.setattr(pool, "_MAX_ADMISSION_RETRIES", 2)
+    monkeypatch.setattr(pool, "_start_pool_scheduler_locked", Mock(return_value=True))
+    worker_key = "http://a.test"
+    pool._defer_worker_lanes([1], services, worker_key, retry_delay=2.0)
+    pool._defer_worker_lanes([2], services, worker_key, retry_delay=2.0)
+    state = pool._SCHEDULERS[id(services.session_queue)]
+    clock[0] += 0.5
+    waits = []
+
+    def wait(timeout):
+        assert state.admission_retries == {(1, worker_key): 102.0, (2, worker_key): 102.0}
+        waits.append(timeout)
+        clock[0] += timeout
+
+    monkeypatch.setattr(state.wakeup, "wait", wait)
+    pool._defer_worker_lanes([3], services, worker_key, retry_delay=2.0)
+    assert waits == [1.5]
+    assert state.admission_retries == {(3, worker_key): 104.0}
+    assert state.pending == {(1, worker_key): None, (2, worker_key): None}
+    ensure = Mock()
+    monkeypatch.setattr(pool, "ensure_remote_worker_pool", ensure)
+    monkeypatch.setattr(state.wakeup, "wait", lambda timeout: clock.__setitem__(0, clock[0] + timeout))
+    pool._run_pool_scheduler(services, state)
+    assert [c.args[1] for c in ensure.call_args_list] == [1, 2, 3]
+    assert not pool._SCHEDULERS
+
+
 def test_deferred_retries_do_not_create_additional_scheduler_threads(
     remote_scheduler_wait_idle, remote_scheduler_services, monkeypatch
 ):

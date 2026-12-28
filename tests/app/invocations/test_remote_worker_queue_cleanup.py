@@ -2407,7 +2407,7 @@ def test_lane_reconciles_failed_settlement_before_releasing_claim(
 
     if retryable:
         scheduler = worker_pool._SCHEDULERS[id(env.queue)]
-        assert list(scheduler.pending) == [(item.item_id, worker_pool._worker_key(env.first.url))]
+        assert list(scheduler.admission_retries) == [(item.item_id, worker_pool._worker_key(env.first.url))]
         start_scheduler.assert_called_once_with(env.services, scheduler)
         # Consume the actual scheduler wakeup, without creating a background thread.
         monkeypatch.setattr(instance, "ensure_workers", lambda workers: instance._run_lane(workers[0]))
@@ -2698,7 +2698,7 @@ def test_concurrent_worker_failure_handoff(
             assert not instance._transient_handoffs
         if transient_first:
             with worker_pool._POOL_LOCK:
-                pending = worker_pool._SCHEDULERS[id(env.queue)].pending
+                pending = worker_pool._SCHEDULERS[id(env.queue)].admission_retries
                 assert (item.item_id, worker_pool._worker_key(env.first.url)) in pending
                 if not alternate_succeeds:
                     assert (item.item_id, worker_pool._worker_key(env.second.url)) in pending
@@ -2909,14 +2909,107 @@ def test_transient_rejection_wakes_retired_alternate(alternate_worker_environmen
     assert not instance._permanent_failures
 
     assert wake.call_args_list == [
-        call([env.item.item_id], env.services, second_key),
         call(
             [env.item.item_id],
             env.services,
             worker_pool._worker_key(env.first.url),
             retry_delay=worker_pool._ADMISSION_RETRY_SECONDS,
         ),
+        call([env.item.item_id], env.services, second_key),
     ]
+
+
+@pytest.mark.parametrize("failure", ["capacity", "lost_handle", "transport"])
+@pytest.mark.parametrize("rescan", [False, True])
+def test_new_job_runs_during_another_jobs_worker_backoff(alternate_worker_environment, monkeypatch, failure, rescan):
+    from copy import copy
+    from dataclasses import replace
+
+    from invokeai.app.invocations.remote_worker.errors import RemoteRetryableError
+
+    env = alternate_worker_environment
+    first = env.item
+    first.queue_id = "default"
+    first.status_sequence = 0
+    second = copy(first)
+    second.item_id += 1
+    second.status = "waiting"
+    items = {first.item_id: first, second.item_id: second}
+    visible = [first.item_id]
+    settings = replace(env.settings, workers=(env.first,))
+    monkeypatch.setattr(worker_pool, "_settings_for_queue_item", lambda _: settings)
+    monkeypatch.setattr(worker_pool, "_POOLS", {(id(env.queue), "default", "user-1"): env.instance})
+    monkeypatch.setattr(worker_pool, "_SCHEDULERS", {})
+    monkeypatch.setattr(worker_pool, "_LANE_THREAD_BUDGET", worker_pool._LaneThreadBudget())
+    monkeypatch.setattr(worker_pool, "_EXECUTION_SLOTS", worker_pool._RemoteExecutionSlots())
+    monkeypatch.setattr(worker_pool, "_start_pool_scheduler_locked", Mock(return_value=True))
+    clock = [100.0]
+    monkeypatch.setattr(worker_pool, "time", SimpleNamespace(monotonic=lambda: clock[0], sleep=Mock()))
+    env.queue.get_queue_item.side_effect = lambda item_id: items[item_id]
+    env.queue.get_root_queue_item_ids.side_effect = lambda _q, _u, statuses: [
+        item_id for item_id in visible if items[item_id].status in statuses
+    ]
+    env.queue.get_recoverable_remote_worker_item_ids = Mock(
+        side_effect=lambda: [item_id for item_id in visible if items[item_id].status == "waiting"]
+    )
+
+    def transition(item_id, status, expected, **kwargs):
+        item = items[item_id]
+        if item.status not in expected or kwargs.get("expected_status_sequence") != item.status_sequence:
+            return None
+        item.status = status
+        item.status_sequence += 1
+        return item
+
+    env.queue.transition_queue_item_if_status.side_effect = transition
+    attempts = []
+
+    def run_job(_services, item, _settings, _worker):
+        attempts.append(item.item_id)
+        if item is first and attempts.count(first.item_id) == 1:
+            if failure == "capacity":
+                raise RemoteModelTransferCapacityError("Transfer capacity exhausted")
+            if failure == "lost_handle":
+                raise RemoteRetryableError("Transfer handle disappeared after receiver restart")
+            raise RemoteInvokeError("Temporary transfer failure") from TimeoutError("Polling timed out")
+        item.status = "completed"
+        return "completed"
+
+    monkeypatch.setattr(worker_pool, "_run_remote_job", run_job)
+    env.instance._run_lane(env.first)
+    assert first.status == "waiting"
+    assert attempts == [first.item_id]
+    scheduler = worker_pool._SCHEDULERS[id(env.queue)]
+    key = (first.item_id, worker_pool._worker_key(env.first.url))
+    deadline = scheduler.admission_retries[key]
+    assert deadline > clock[0]
+    # A replacement pool must not lose the deadline, even if ordinary hints
+    # are discarded for a full persisted-root rescan.
+    worker_pool._reclaim_idle_pool(env.instance)
+    if rescan:
+        worker_pool._request_pool_rescan(env.services)
+    clock[0] += 0.25
+    visible.append(second.item_id)
+    monkeypatch.setattr(
+        worker_pool._RemoteWorkerPool, "ensure_workers", lambda pool, workers: pool._run_lane(workers[0])
+    )
+    worker_pool.schedule_remote_worker_pools([second.item_id], env.services)
+
+    def wait_for_deadline(timeout):
+        assert second.status == "completed"
+        assert first.status == "waiting"
+        assert attempts == [first.item_id, second.item_id]
+        assert scheduler.admission_retries[key] == deadline
+        assert timeout > 0
+        clock[0] = deadline
+
+    # Drain real scheduler requests. Both ordinary submission and persisted
+    # rescan must let the new job run before the admission retry is due.
+    monkeypatch.setattr(scheduler.wakeup, "wait", wait_for_deadline)
+    worker_pool._run_pool_scheduler(env.services, scheduler)
+    assert first.status == "completed"
+    assert attempts == [first.item_id, second.item_id, first.item_id]
+    assert not worker_pool._SCHEDULERS
 
 
 @pytest.mark.parametrize("mode", ["Remote Only", "Distributed"])
@@ -2996,7 +3089,7 @@ def test_model_transfer_rejection_settles_or_retries_without_submission(
         scheduler = worker_pool._SCHEDULERS[id(env.queue)]
         key = (item.item_id, worker_pool._worker_key(env.first.url))
         due = clock[0] + worker_pool._ADMISSION_RETRY_SECONDS
-        assert scheduler.pending == {key: due}
+        assert scheduler.admission_retries == {key: due}
         start_scheduler.assert_called_once_with(env.services, scheduler)
         assert due > clock[0]
         # Capacity becomes available, with no new scheduling request. Drain
@@ -3138,7 +3231,7 @@ def test_model_transfer_retry_waits_do_not_emit_failure_before_settlement(
         assert item.status == "waiting"
         scheduler = worker_pool._SCHEDULERS[id(env.queue)]
         key = (item.item_id, worker_pool._worker_key(env.first.url))
-        due = scheduler.pending[key]
+        due = scheduler.admission_retries[key]
         assert due is not None and due > clock[0]
         clock[0] = due
 
@@ -3449,8 +3542,8 @@ def test_remote_only_pre_admission_failure_has_recovery_or_terminal_outcome(
             scheduler = worker_pool._SCHEDULERS.get(id(env.queue))
             assert scheduler is not None, "Waiting job has no scheduled recovery"
             key = (item.item_id, worker_pool._worker_key(env.first.url))
-            assert key in scheduler.pending
-            due = scheduler.pending[key]
+            assert key in scheduler.admission_retries
+            due = scheduler.admission_retries[key]
             assert due is not None and due > clock[0]
             # The next lane must wait if the worker is still temporarily
             # offline, then recheck model availability without a new submission.

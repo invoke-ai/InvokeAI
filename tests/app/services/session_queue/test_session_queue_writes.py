@@ -153,6 +153,39 @@ def _status_events(events: TestEventService) -> list[tuple[int, str]]:
     return [(event.item_id, event.status) for event in events.events if isinstance(event, QueueItemStatusChangedEvent)]
 
 
+def test_matches_in_progress_claim_reads_current_identity(database: Database, queue: SessionQueue) -> None:
+    item_id = _item(database, status="in_progress")
+
+    def matches(sequence=0, user_id="alice", queue_id=QUEUE):
+        return queue.matches_in_progress_claim(
+            item_id=item_id, queue_id=queue_id, user_id=user_id, status_sequence=sequence
+        )
+
+    assert matches()
+    assert not matches(sequence=1)
+    assert not matches(user_id="bob")
+    assert not matches(queue_id="other")
+    with database.begin(write=True) as conn:
+        conn.execute(
+            update(session_queue).where(session_queue.c.item_id == item_id).values(status="waiting", status_sequence=1)
+        )
+    assert not matches()
+    assert not matches(sequence=1)
+    with database.begin(write=True) as conn:
+        conn.execute(
+            update(session_queue)
+            .where(session_queue.c.item_id == item_id)
+            .values(status="in_progress", status_sequence=2)
+        )
+    assert not matches()
+    assert matches(sequence=2)
+    queue.cancel_queue_item(item_id)
+    assert not matches(sequence=2)
+    assert not matches(sequence=3)
+    queue.clear(QUEUE, user_id="alice")
+    assert not matches(sequence=3)
+
+
 class TestEnqueue:
     def test_an_enqueue_stamps_its_items_and_a_retry_with_its_key_returns_them(
         self, database: Database, queue: SessionQueue, events: TestEventService

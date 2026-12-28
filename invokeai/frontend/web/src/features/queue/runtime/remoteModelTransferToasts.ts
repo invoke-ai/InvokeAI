@@ -180,6 +180,23 @@ const compareAttempts = (a: RemoteModelTransferProgress, b: RemoteModelTransferP
 const isResult = (value: RemoteModelTransferProgress): boolean =>
   value.phase === 'completed' || value.phase === 'failed' || value.phase === 'cancelled';
 
+type QueueVersion = { sequence: number; status: QueueItemStatusChangedEvent['status'] };
+
+const obsoleteProgress = (value: RemoteModelTransferProgress, version: QueueVersion | undefined): boolean => {
+  if (!version || isResult(value) || version.sequence < value.claimSequence) {
+    return false;
+  }
+  if (version.status === 'in_progress') {
+    return version.sequence > value.claimSequence;
+  }
+  // A retry belongs to the immediately following pending/waiting version, not a later claim.
+  return !(
+    value.phase === 'retrying' &&
+    (version.status === 'waiting' || version.status === 'pending') &&
+    version.sequence === value.claimSequence + 1
+  );
+};
+
 /** Transfer attempts for one claimed queue item execute serially, but their events may arrive out of order. */
 export const createRemoteModelTransferToasts = (toaster: RemoteModelTransferToastPort) => {
   type Transfer = {
@@ -198,6 +215,7 @@ export const createRemoteModelTransferToasts = (toaster: RemoteModelTransferToas
   const recent = new Map<number, Transfer>();
   const closedItems = new Map<number, Settlement>();
   const executionStarts = new Map<number, number>();
+  const queueVersions = new Map<number, QueueVersion>();
   const terminal = new Map<string, string>();
   const retired = new Set<string>();
   let evictedThrough = 0;
@@ -289,9 +307,12 @@ export const createRemoteModelTransferToasts = (toaster: RemoteModelTransferToas
     );
   };
 
-  const executionStarted = (value: RemoteModelTransferProgress): boolean => {
+  const executionStarted = (value: RemoteModelTransferProgress, observedSequence?: number): boolean => {
     const sequence = executionStarts.get(value.backendItemId);
-    return sequence !== undefined && value.claimSequence <= sequence;
+    return (
+      (sequence !== undefined && value.claimSequence <= sequence) ||
+      (observedSequence !== undefined && value.claimSequence <= observedSequence)
+    );
   };
 
   const receive = (value: RemoteModelTransferProgress, queueId = 'default', executionUncertain = false): void => {
@@ -362,7 +383,13 @@ export const createRemoteModelTransferToasts = (toaster: RemoteModelTransferToas
       return;
     }
 
-    if (settlement || executionStarted(value) || order < 0 || (order === 0 && current?.blocked)) {
+    if (
+      settlement ||
+      executionStarted(value) ||
+      obsoleteProgress(value, queueVersions.get(itemId)) ||
+      order < 0 ||
+      (order === 0 && current?.blocked)
+    ) {
       return;
     }
     if (
@@ -430,6 +457,29 @@ export const createRemoteModelTransferToasts = (toaster: RemoteModelTransferToas
     if (current && !current.blocked && (sequence === undefined || current.value.claimSequence <= sequence)) {
       retireRetry(current.value);
       hide(itemId, current, true);
+    }
+  };
+
+  const observeQueueVersion = (itemId: number, version: QueueVersion, reconciling: boolean): void => {
+    const previous = queueVersions.get(itemId);
+    const current = active.get(itemId) ?? recent.get(itemId);
+    if (previous && previous.sequence >= version.sequence) {
+      return;
+    }
+    // Ordinary first native claims do not displace useful remote lifecycle history.
+    if (
+      !previous &&
+      !current &&
+      !reconciling &&
+      (version.sequence === 0 || (version.sequence === 1 && version.status === 'in_progress'))
+    ) {
+      return;
+    }
+    rememberItem(queueVersions, itemId, version);
+    if (current && !current.blocked && obsoleteProgress(current.value, version)) {
+      // Preparation may legitimately become a retry wait at the next version.
+      // Keep that possibility uncertain, rather than retiring the entire attempt.
+      hide(itemId, current, false);
     }
   };
 
@@ -506,6 +556,7 @@ export const createRemoteModelTransferToasts = (toaster: RemoteModelTransferToas
     recent.clear();
     closedItems.clear();
     executionStarts.clear();
+    queueVersions.clear();
     invalidatedQueues.clear();
   };
 
@@ -515,6 +566,9 @@ export const createRemoteModelTransferToasts = (toaster: RemoteModelTransferToas
     closeItem,
     invocationStarted,
     executionStarted,
+    executionStartSequence: (itemId: number) => executionStarts.get(itemId),
+    observeQueueVersion,
+    queueVersion: (itemId: number) => queueVersions.get(itemId),
     tracked,
     invalidateQueue,
     suspendProgress,
@@ -543,6 +597,9 @@ export const subscribeRemoteModelTransferToasts = (
     controller?: AbortController;
     queueId: string;
     progress?: RemoteModelTransferProgress;
+    observedVersion?: QueueVersion;
+    // Execution evidence must outlive a bounded history entry while this read is pending.
+    executionStartSequence?: number;
     results: Map<string, RemoteModelTransferProgress>;
     // A dropped result still establishes an ordering boundary for progress.
     overflowedResult?: RemoteModelTransferProgress;
@@ -597,6 +654,12 @@ export const subscribeRemoteModelTransferToasts = (
           warnRecovery();
         }
       }
+      return;
+    }
+    if (
+      sink.executionStarted(value, request.executionStartSequence) ||
+      obsoleteProgress(value, request.observedVersion)
+    ) {
       return;
     }
     if (request.overflowedResult && compareAttempts(value, request.overflowedResult) <= 0) {
@@ -666,7 +729,17 @@ export const subscribeRemoteModelTransferToasts = (
           if (!current()) {
             return;
           }
-          if (item.item_id !== itemId || !owns(item.user_id) || item.status === 'canceled') {
+          if (item.item_id !== itemId || !owns(item.user_id)) {
+            pending.delete(itemId);
+            sink.closeItem(itemId, 'cancelled');
+            return;
+          }
+          const observed = request.observedVersion;
+          if (observed && (typeof item.status_sequence !== 'number' || item.status_sequence < observed.sequence)) {
+            retry();
+            return;
+          }
+          if (item.status === 'canceled') {
             pending.delete(itemId);
             sink.closeItem(itemId, 'cancelled');
             return;
@@ -698,13 +771,22 @@ export const subscribeRemoteModelTransferToasts = (
             return;
           }
           publishResults(request);
-          if (latest && !request.results.has(attemptId(latest))) {
-            if (retryWait && !sink.executionStarted(latest)) {
+          if (
+            latest &&
+            !sink.executionStarted(latest, request.executionStartSequence) &&
+            !obsoleteProgress(latest, observed) &&
+            !request.results.has(attemptId(latest))
+          ) {
+            if (retryWait) {
               sink.receive(latest, request.queueId);
             } else if (item.status === 'in_progress' && sequence === latest.claimSequence) {
-              // This snapshot cannot distinguish preparation from execution. Hide unverified
-              // progress without retiring an attempt that may subsequently enter a confirmed wait.
-              sink.suspendProgress(latest, request.queueId);
+              if (item.remote_model_transfer_attempt_id === latest.transferAttemptId) {
+                // The owner-scoped snapshot confirms the exact live logical transfer, not just the claim.
+                sink.receive(latest, request.queueId);
+              } else {
+                // Without live attempt evidence the claim could already be executing.
+                sink.suspendProgress(latest, request.queueId);
+              }
             } else {
               sink.invalidateProgress(latest, request.queueId);
             }
@@ -741,10 +823,14 @@ export const subscribeRemoteModelTransferToasts = (
   };
   const reconcile = (value: RemoteModelTransferProgress, queueId: string, force = false, start = true): void => {
     const itemId = value.backendItemId;
-    if (!isResult(value) && sink.executionStarted(value)) {
+    const existing = pending.get(itemId);
+    if (
+      !isResult(value) &&
+      (sink.executionStarted(value, existing?.executionStartSequence) ||
+        obsoleteProgress(value, sink.queueVersion(itemId)))
+    ) {
       return;
     }
-    const existing = pending.get(itemId);
     if (existing) {
       if (existing.queueId === queueId) {
         buffer(existing, value);
@@ -758,7 +844,14 @@ export const subscribeRemoteModelTransferToasts = (
         warnRecovery();
         return;
       }
-      const request: PendingRead = { queueId, results: new Map(), failures: 0, readyAt: 0 };
+      const request: PendingRead = {
+        queueId,
+        results: new Map(),
+        failures: 0,
+        readyAt: 0,
+        observedVersion: sink.queueVersion(itemId),
+        executionStartSequence: sink.executionStartSequence(itemId),
+      };
       pending.set(itemId, request);
       buffer(request, value);
     } else {
@@ -797,14 +890,40 @@ export const subscribeRemoteModelTransferToasts = (
     }),
     socket.on('queue_item_status_changed', (payload) => {
       const event = payload as unknown as QueueItemStatusChangedEvent | null;
-      if (
-        isActive() &&
-        event &&
-        owns(event.user_id) &&
-        Number.isSafeInteger(event.item_id) &&
-        (event.status === 'completed' || event.status === 'failed' || event.status === 'canceled')
-      ) {
-        closeItem(event.item_id, event.status === 'canceled' ? 'cancelled' : event.status);
+      if (isActive() && event && owns(event.user_id) && Number.isSafeInteger(event.item_id)) {
+        if (event.status === 'completed' || event.status === 'failed' || event.status === 'canceled') {
+          closeItem(event.item_id, event.status === 'canceled' ? 'cancelled' : event.status);
+          return;
+        }
+        if (event.status !== 'pending' && event.status !== 'waiting' && event.status !== 'in_progress') {
+          return;
+        }
+        const sequence = event.status_sequence;
+        if (typeof sequence !== 'number' || !Number.isSafeInteger(sequence) || sequence < 0) {
+          return;
+        }
+        const itemId = event.item_id;
+        const request = pending.get(itemId);
+        if (request && request.queueId !== event.queue_id) {
+          return;
+        }
+        const version = { sequence, status: event.status };
+        const previous = request?.observedVersion ?? sink.queueVersion(itemId);
+        if (previous && previous.sequence >= sequence) {
+          return;
+        }
+        sink.observeQueueVersion(itemId, version, request !== undefined);
+        if (request) {
+          request.observedVersion = version;
+          if (request.progress && obsoleteProgress(request.progress, version)) {
+            delete request.progress;
+            if (!request.results.size && !request.overflowedResult) {
+              pending.delete(itemId);
+              request.controller?.abort();
+              pump();
+            }
+          }
+        }
       }
     }),
     socket.on('queue_items_canceled', (payload) => {
@@ -847,11 +966,14 @@ export const subscribeRemoteModelTransferToasts = (
         const boundary =
           typeof sequence === 'number' && Number.isSafeInteger(sequence) && sequence >= 0 ? sequence : undefined;
         const request = pending.get(event.item_id);
-        if (request?.progress && boundary !== undefined && request.progress.claimSequence <= boundary) {
-          delete request.progress;
-          if (!request.results.size) {
-            pending.delete(event.item_id);
-            request.controller?.abort();
+        if (request && boundary !== undefined) {
+          request.executionStartSequence = Math.max(request.executionStartSequence ?? boundary, boundary);
+          if (request.progress && sink.executionStarted(request.progress, request.executionStartSequence)) {
+            delete request.progress;
+            if (!request.results.size && !request.overflowedResult) {
+              pending.delete(event.item_id);
+              request.controller?.abort();
+            }
           }
         }
         sink.invocationStarted(

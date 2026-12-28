@@ -321,54 +321,67 @@ describe('remote model transfer notifications', () => {
 });
 
 describe('remote model transfer realtime progress isolation', () => {
-  it('preserves native generation progress for valid and malformed transfer messages', () => {
-    accountLifecycle.activate('user-1');
-    const on = vi.fn((_event: string, _handler: (payload: never) => void) => vi.fn());
-    const progress = { clear: vi.fn(), clearAll: vi.fn(), set: vi.fn() };
-    const runtime = createQueueRealtimeRuntime({
-      applyStatusChange: vi.fn(),
-      backend: { on, onConnectionChange: vi.fn(() => vi.fn()) },
-      invalidate: vi.fn(),
-      progress,
-      refreshModelCache: vi.fn(),
-    });
-    try {
-      runtime.start();
-      const handler = on.mock.calls.find(([event]) => event === 'invocation_progress')?.[1];
-      expect(handler).toBeTypeOf('function');
-      handler?.({ item_id: 10, message: 'Generating', percentage: 0.4 } as never);
-      expect(progress.set).toHaveBeenCalledTimes(1);
-      expect(progress.set).toHaveBeenCalledWith(
-        10,
-        expect.objectContaining({ message: 'Generating', percentage: 0.4 })
-      );
-      handler?.({ item_id: 10, message: envelope(), percentage: null } as never);
-      handler?.({ item_id: 10, message: '[[IRW_MODEL_TRANSFER]]{', percentage: null } as never);
-      expect(progress.set).toHaveBeenCalledTimes(1);
-      handler?.({ item_id: 10, message: 'Generating', percentage: 0.6 } as never);
-      expect(progress.set).toHaveBeenCalledTimes(2);
-    } finally {
-      runtime.dispose();
-      accountLifecycle.invalidate();
+  it.each([undefined, false, true])(
+    'preserves native generation progress for valid and malformed transfer messages (enabled: %s)',
+    (enabled) => {
+      setServerRemoteWorkersEnabled(enabled);
+      accountLifecycle.activate('user-1');
+      const on = vi.fn((_event: string, _handler: (payload: never) => void) => vi.fn());
+      const progress = { clear: vi.fn(), clearAll: vi.fn(), set: vi.fn() };
+      const runtime = createQueueRealtimeRuntime({
+        applyStatusChange: vi.fn(),
+        backend: { on, onConnectionChange: vi.fn(() => vi.fn()) },
+        invalidate: vi.fn(),
+        progress,
+        refreshModelCache: vi.fn(),
+      });
+      try {
+        runtime.start();
+        const handler = on.mock.calls.find(([event]) => event === 'invocation_progress')?.[1];
+        expect(handler).toBeTypeOf('function');
+        handler?.({ item_id: 10, message: 'Generating', percentage: 0.4 } as never);
+        expect(progress.set).toHaveBeenCalledTimes(1);
+        expect(progress.set).toHaveBeenCalledWith(
+          10,
+          expect.objectContaining({ message: 'Generating', percentage: 0.4 })
+        );
+        handler?.({ item_id: 10, message: envelope(), percentage: null } as never);
+        handler?.({ item_id: 10, message: '[[IRW_MODEL_TRANSFER]]{', percentage: null } as never);
+        expect(progress.set).toHaveBeenCalledTimes(1);
+        handler?.({ item_id: 10, message: 'Generating', percentage: 0.6 } as never);
+        expect(progress.set).toHaveBeenCalledTimes(2);
+      } finally {
+        runtime.dispose();
+        accountLifecycle.invalidate();
+        setServerRemoteWorkersEnabled(undefined);
+      }
     }
-  });
+  );
 });
 
 describe('remote model transfer socket subscription', () => {
-  it('does not subscribe to the socket on a server with Remote Workers disabled', () => {
-    setServerRemoteWorkersEnabled(false);
-    accountLifecycle.activate('single-user');
-    const socket = { on: vi.fn(() => vi.fn()), onConnectionChange: vi.fn(() => vi.fn()) };
-    try {
-      const dispose = subscribeRemoteModelTransferToasts(socket, toaster);
-      expect(socket.on).not.toHaveBeenCalled();
-      expect(socket.onConnectionChange).not.toHaveBeenCalled();
-      dispose();
-    } finally {
-      accountLifecycle.invalidate();
-      setServerRemoteWorkersEnabled(undefined);
+  it.each(['single-user', 'user-1'])(
+    'does not subscribe to the socket on a server with Remote Workers disabled (%s)',
+    (accountId) => {
+      vi.clearAllMocks();
+      setServerRemoteWorkersEnabled(false);
+      accountLifecycle.activate(accountId);
+      const socket = { on: vi.fn(() => vi.fn()), onConnectionChange: vi.fn(() => vi.fn()) };
+      try {
+        const dispose = subscribeRemoteModelTransferToasts(socket, toaster);
+        expect(socket.on).not.toHaveBeenCalled();
+        expect(socket.onConnectionChange).not.toHaveBeenCalled();
+        dispose();
+        expect(getQueueItem).not.toHaveBeenCalled();
+        expect(toaster.create).not.toHaveBeenCalled();
+        expect(toaster.update).not.toHaveBeenCalled();
+        expect(toaster.dismiss).not.toHaveBeenCalled();
+      } finally {
+        accountLifecycle.invalidate();
+        setServerRemoteWorkersEnabled(undefined);
+      }
     }
-  });
+  );
 
   it('dismisses interrupted loading toasts and preserves subsequent terminal results', async () => {
     vi.clearAllMocks();
@@ -1298,6 +1311,248 @@ describe('remote model transfer socket subscription', () => {
         );
       });
     });
+
+    it.each(['reconnect', 'clear'] as const)(
+      'restores live progress for consecutive fresh transfers after %s',
+      async (invalidation) => {
+        await withSubscription(async (emit, connection) => {
+          if (invalidation === 'reconnect') {
+            connection('disconnected');
+            connection('connected');
+          } else {
+            emit('queue_cleared', cleared);
+          }
+
+          vi.mocked(getQueueItem).mockImplementation((itemId) =>
+            Promise.resolve({
+              ...queueItem(itemId),
+              remote_model_transfer_attempt_id: 'a'.repeat(32),
+            })
+          );
+
+          for (const itemId of [20, 21]) {
+            emit('queue_item_status_changed', {
+              ...status(itemId, 'in_progress'),
+              status_sequence: 1,
+            });
+
+            emit('invocation_progress', transfer(itemId, 'preparing'));
+            await flushReconciliation();
+
+            emit('invocation_progress', transfer(itemId, 'downloading'));
+            await flushReconciliation();
+
+            emit('invocation_progress', transfer(itemId, 'installing'));
+            await flushReconciliation();
+
+            emit('invocation_progress', transfer(itemId, 'completed'));
+            await flushReconciliation();
+          }
+
+          const created = vi.mocked(toaster.create).mock.calls.map(([options]) => options);
+          expect.soft(created.filter(({ type }) => type === 'loading')).toHaveLength(2);
+          expect.soft(created.filter(({ type }) => type === 'success')).toHaveLength(2);
+          expect.soft(toaster.update).toHaveBeenCalledTimes(4);
+          expect.soft(getQueueItem).toHaveBeenCalledTimes(2);
+        });
+      }
+    );
+
+    it.each(['reconnect', 'clear'] as const)(
+      'does not trust a delayed claim or another active attempt after %s',
+      async (invalidation) => {
+        await withSubscription(async (emit, connection) => {
+          if (invalidation === 'reconnect') {
+            connection('disconnected');
+            connection('connected');
+          } else {
+            emit('queue_cleared', cleared);
+          }
+          emit('queue_item_status_changed', { ...status(20, 'in_progress'), status_sequence: 1 });
+          vi.mocked(getQueueItem).mockResolvedValueOnce(queueItem(20));
+          emit('invocation_progress', transfer(20, 'preparing'));
+          await flushReconciliation();
+          expect(toaster.create).not.toHaveBeenCalled();
+
+          vi.mocked(getQueueItem).mockResolvedValueOnce({
+            ...queueItem(20),
+            remote_model_transfer_attempt_id: 'b'.repeat(32),
+          });
+          emit('invocation_progress', transfer(20, 'downloading'));
+          await flushReconciliation();
+          expect(toaster.create).not.toHaveBeenCalled();
+
+          vi.mocked(getQueueItem).mockResolvedValueOnce({
+            ...queueItem(20),
+            remote_model_transfer_attempt_id: 'b'.repeat(32),
+          });
+          emit('invocation_progress', transfer(20, 'preparing', 'b'));
+          await flushReconciliation();
+          expect(toaster.create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ type: 'loading' }));
+          emit('queue_items_canceled', deleted([20]));
+          emit('invocation_progress', transfer(20, 'downloading', 'b'));
+          expect(toaster.dismiss).toHaveBeenCalledTimes(1);
+          expect(toaster.update).not.toHaveBeenCalled();
+        });
+      }
+    );
+
+    it.each(['preparing', 'retrying'] as const)(
+      'rejects a matching old transfer response after a newer queue claim (%s)',
+      async (phase) => {
+        await withSubscription(async (emit, connection) => {
+          connection('disconnected');
+          connection('connected');
+          let resolve: ((item: QueueServerItemDTO) => void) | undefined;
+          vi.mocked(getQueueItem)
+            .mockReturnValueOnce(
+              new Promise((done) => {
+                resolve = done;
+              })
+            )
+            .mockResolvedValue(queueItem(10, 'in_progress', 3));
+          emit('invocation_progress', transfer(10, 'preparing'));
+          expect(resolve).toBeDefined();
+          if (phase === 'retrying') {
+            emit('invocation_progress', transfer(10, 'retrying'));
+          }
+          emit('queue_item_status_changed', { ...status(10, 'waiting'), status_sequence: 2 });
+          emit('queue_item_status_changed', { ...status(10, 'in_progress'), status_sequence: 3 });
+          resolve?.({ ...queueItem(10), remote_model_transfer_attempt_id: 'a'.repeat(32) });
+          await flushReconciliation();
+          await flushReconciliation();
+          expect(toaster.create).not.toHaveBeenCalled();
+        });
+      }
+    );
+
+    it('keeps a confirmed retry wait but retires it on a newer claim', async () => {
+      await withSubscription(async (emit, connection) => {
+        connection('disconnected');
+        connection('connected');
+        emit('queue_item_status_changed', { ...status(10, 'waiting'), status_sequence: 2 });
+        vi.mocked(getQueueItem).mockResolvedValueOnce(queueItem(10, 'waiting', 2));
+        emit('invocation_progress', transfer(10, 'retrying'));
+        await flushReconciliation();
+        expect(toaster.create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ type: 'loading' }));
+        emit('queue_item_status_changed', { ...status(10, 'in_progress'), status_sequence: 3 });
+        expect(toaster.dismiss).toHaveBeenCalledTimes(1);
+        emit('invocation_progress', transfer(10, 'retrying'));
+        expect(toaster.create).toHaveBeenCalledTimes(1);
+        vi.mocked(getQueueItem).mockResolvedValueOnce({
+          ...queueItem(10, 'in_progress', 3),
+          remote_model_transfer_attempt_id: 'b'.repeat(32),
+        });
+        emit('invocation_progress', transfer(10, 'preparing', 'b', undefined, 3));
+        await flushReconciliation();
+        expect(toaster.create).toHaveBeenCalledTimes(2);
+        emit('queue_item_status_changed', { ...status(10, 'waiting'), status_sequence: 2 });
+        emit('invocation_progress', transfer(10, 'downloading', 'b', undefined, 3));
+        expect(toaster.dismiss).toHaveBeenCalledTimes(1);
+        expect(toaster.update).toHaveBeenCalledTimes(1);
+      });
+    });
+
+    it('retains the observed waiting version across history eviction while a read is pending', async () => {
+      vi.useFakeTimers();
+      try {
+        await withSubscription(async (emit, connection) => {
+          connection('disconnected');
+          connection('connected');
+          let resolve: ((item: QueueServerItemDTO) => void) | undefined;
+          vi.mocked(getQueueItem)
+            .mockReturnValueOnce(
+              new Promise((done) => {
+                resolve = done;
+              })
+            )
+            .mockResolvedValueOnce(queueItem(10, 'waiting', 2));
+          emit('invocation_progress', transfer(10, 'retrying'));
+          emit('queue_item_status_changed', { ...status(10, 'waiting'), status_sequence: 2 });
+          for (let id = 100; id < 400; id++) {
+            emit('queue_item_status_changed', { ...status(id, 'in_progress'), status_sequence: 3 });
+          }
+          emit('queue_item_status_changed', { ...status(10, 'in_progress'), status_sequence: 1 });
+          resolve?.({ ...queueItem(10), remote_model_transfer_attempt_id: 'a'.repeat(32) });
+          await flushReconciliation();
+          expect(toaster.create).not.toHaveBeenCalled();
+          await vi.advanceTimersByTimeAsync(500);
+          await flushReconciliation();
+          expect(getQueueItem).toHaveBeenCalledTimes(2);
+          expect(toaster.create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ type: 'loading' }));
+        });
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('retains delayed results while rejecting obsolete buffered progress', async () => {
+      await withSubscription(async (emit, connection) => {
+        connection('disconnected');
+        connection('connected');
+        let resolve: ((item: QueueServerItemDTO) => void) | undefined;
+        vi.mocked(getQueueItem).mockReturnValueOnce(
+          new Promise((done) => {
+            resolve = done;
+          })
+        );
+        emit('invocation_progress', transfer(10, 'preparing', 'b'));
+        emit('invocation_progress', transfer(10, 'completed', 'a'));
+        emit('queue_item_status_changed', { ...status(10, 'in_progress'), status_sequence: 3 });
+        resolve?.(queueItem(10, 'in_progress', 3));
+        await flushReconciliation();
+        expect(toaster.create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ type: 'success' }));
+      });
+    });
+
+    it.each([false, true])(
+      'retains execution-start evidence across eviction while a result keeps reconciliation pending (delayed start: %s)',
+      async (delayedStart) => {
+        await withSubscription(async (emit, connection) => {
+          connection('disconnected');
+          connection('connected');
+          let resolve: ((item: QueueServerItemDTO) => void) | undefined;
+          vi.mocked(getQueueItem)
+            .mockReturnValueOnce(
+              new Promise((done) => {
+                resolve = done;
+              })
+            )
+            .mockResolvedValueOnce({
+              ...queueItem(10, 'in_progress', 5),
+              remote_model_transfer_attempt_id: 'c'.repeat(32),
+            });
+          emit('invocation_progress', transfer(10, 'completed', 'a', undefined, 3));
+          emit('invocation_progress', transfer(10, 'preparing', 'b', undefined, 3));
+          expect(resolve).toBeDefined();
+          expect(getQueueItem).toHaveBeenCalledTimes(1);
+          emit('invocation_started', { ...status(10, 'in_progress'), status_sequence: 3 });
+          for (let id = 100; id < 400; id++) {
+            emit('invocation_started', { ...status(id, 'in_progress'), status_sequence: 3 });
+          }
+          if (delayedStart) {
+            emit('invocation_started', { ...status(10, 'in_progress'), status_sequence: 1 });
+          }
+          emit('invocation_progress', transfer(10, 'downloading', 'b', undefined, 3));
+          resolve?.({
+            ...queueItem(10, 'in_progress', 3),
+            remote_model_transfer_attempt_id: 'b'.repeat(32),
+          });
+          await flushReconciliation();
+          expect(getQueueItem).toHaveBeenCalledTimes(1);
+          expect(toaster.create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ type: 'success' }));
+
+          // The execution fence belongs to claim 3, not a genuinely newer claim.
+          emit('invocation_progress', transfer(10, 'preparing', 'c', undefined, 5));
+          await flushReconciliation();
+          expect(getQueueItem).toHaveBeenCalledTimes(2);
+          expect(toaster.create).toHaveBeenCalledTimes(2);
+          expect(toaster.create).toHaveBeenLastCalledWith(
+            expect.objectContaining({ type: 'loading', id: expect.stringContaining('c'.repeat(32)) })
+          );
+        });
+      }
+    );
 
     it('cancellation removes deferred retry work before the retry timer fires', async () => {
       vi.useFakeTimers();

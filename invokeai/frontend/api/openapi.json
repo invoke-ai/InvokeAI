@@ -121080,6 +121080,18 @@
             "title": "Status Sequence",
             "description": "A monotonically increasing version for this queue item's visible status lifecycle"
           },
+          "remote_model_transfer_attempt_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Remote Model Transfer Attempt Id",
+            "description": "Live model transfer attempt for this claim, provided only by the owner's queue detail read"
+          },
           "priority": {
             "type": "integer",
             "title": "Priority",
