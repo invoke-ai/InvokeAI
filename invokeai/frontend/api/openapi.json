@@ -22621,7 +22621,7 @@
         "category": "mask",
         "class": "invocation",
         "classification": "stable",
-        "description": "Extracts a region from a generated image using a mask and blends it seamlessly onto a source image.\nThe mask uses black to indicate areas to keep from the generated image and white for areas to discard.",
+        "description": "Applies a grayscale mask to an image's alpha while preserving its RGB channels.",
         "node_pack": "invokeai",
         "properties": {
           "board": {
@@ -22705,7 +22705,7 @@
               }
             ],
             "default": null,
-            "description": "The mask defining the region (black=keep, white=discard)",
+            "description": "The mask defining the region (white=keep, black=discard)",
             "field_kind": "input",
             "input": "any",
             "orig_required": true
@@ -22720,6 +22720,16 @@
             "title": "Invert Mask",
             "type": "boolean"
           },
+          "replace_alpha": {
+            "default": false,
+            "description": "Replace the original alpha with the mask instead of multiplying them",
+            "field_kind": "input",
+            "input": "any",
+            "orig_default": false,
+            "orig_required": false,
+            "title": "Replace Alpha",
+            "type": "boolean"
+          },
           "type": {
             "const": "apply_mask_to_image",
             "default": "apply_mask_to_image",
@@ -22732,7 +22742,7 @@
         "tags": ["image", "mask", "blend"],
         "title": "Apply Mask to Image",
         "type": "object",
-        "version": "1.0.0",
+        "version": "1.1.0",
         "output": {
           "$ref": "#/components/schemas/ImageOutput"
         }

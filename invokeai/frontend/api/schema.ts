@@ -6189,8 +6189,7 @@ export type components = {
         };
         /**
          * Apply Mask to Image
-         * @description Extracts a region from a generated image using a mask and blends it seamlessly onto a source image.
-         *     The mask uses black to indicate areas to keep from the generated image and white for areas to discard.
+         * @description Applies a grayscale mask to an image's alpha while preserving its RGB channels.
          */
         ApplyMaskToImageInvocation: {
             /**
@@ -6226,7 +6225,7 @@ export type components = {
              */
             image?: components["schemas"]["ImageField"] | null;
             /**
-             * @description The mask defining the region (black=keep, white=discard)
+             * @description The mask defining the region (white=keep, black=discard)
              * @default null
              */
             mask?: components["schemas"]["ImageField"] | null;
@@ -6236,6 +6235,12 @@ export type components = {
              * @default false
              */
             invert_mask?: boolean;
+            /**
+             * Replace Alpha
+             * @description Replace the original alpha with the mask instead of multiplying them
+             * @default false
+             */
+            replace_alpha?: boolean;
             /**
              * type
              * @default apply_mask_to_image

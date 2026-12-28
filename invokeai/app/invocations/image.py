@@ -1492,37 +1492,37 @@ class ExpandMaskWithFadeInvocation(BaseInvocation, WithMetadata, WithBoard):
     title="Apply Mask to Image",
     tags=["image", "mask", "blend"],
     category="mask",
-    version="1.0.0",
+    version="1.1.0",
 )
 class ApplyMaskToImageInvocation(BaseInvocation, WithMetadata, WithBoard):
-    """
-    Extracts a region from a generated image using a mask and blends it seamlessly onto a source image.
-    The mask uses black to indicate areas to keep from the generated image and white for areas to discard.
-    """
+    """Applies a grayscale mask to an image's alpha while preserving its RGB channels."""
 
     image: ImageField = InputField(description="The image from which to extract the masked region")
-    mask: ImageField = InputField(description="The mask defining the region (black=keep, white=discard)")
+    mask: ImageField = InputField(description="The mask defining the region (white=keep, black=discard)")
     invert_mask: bool = InputField(
         default=False,
         description="Whether to invert the mask before applying it",
     )
+    replace_alpha: bool = InputField(
+        default=False,
+        description="Replace the original alpha with the mask instead of multiplying them",
+    )
 
     def invoke(self, context: InvocationContext) -> ImageOutput:
-        # Load images
         image = context.images.get_pil(self.image.image_name, mode="RGBA")
         mask = context.images.get_pil(self.mask.image_name, mode="L")
 
+        if mask.size != image.size:
+            raise ValueError("size mismatch")
         if self.invert_mask:
-            # Invert the mask if requested
-            mask = ImageOps.invert(mask.copy())
+            mask = ImageOps.invert(mask)
 
-        # Combine the mask as the alpha channel of the image
-        r, g, b, _ = image.split()  # Split the image into RGB and alpha channels
-        result_image = Image.merge("RGBA", (r, g, b, mask))  # Use the mask as the new alpha channel
+        r, g, b, alpha = image.split()
+        if not self.replace_alpha:
+            mask = ImageChops.multiply(alpha, mask)
+        result_image = Image.merge("RGBA", (r, g, b, mask))
 
-        # Save the resulting image
         image_dto = context.images.save(image=result_image)
-
         return ImageOutput.build(image_dto)
 
 

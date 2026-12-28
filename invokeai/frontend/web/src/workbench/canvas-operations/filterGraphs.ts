@@ -495,6 +495,7 @@ export const buildFilterGraph = (
       id: 'control_filter_restore_alpha',
       invert_mask: false,
       is_intermediate: true,
+      replace_alpha: true,
       type: 'apply_mask_to_image',
       use_cache: true,
     };

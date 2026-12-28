@@ -235,6 +235,9 @@
         "is_intermediate": [
           true
         ],
+        "replace_alpha": [
+          true
+        ],
         "use_cache": [
           true
         ]

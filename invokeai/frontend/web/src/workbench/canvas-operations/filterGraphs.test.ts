@@ -116,6 +116,7 @@ describe('buildFilterGraph', () => {
     });
     expect(graph.nodes.control_filter_restore_alpha).toMatchObject({
       is_intermediate: true,
+      replace_alpha: true,
       type: 'apply_mask_to_image',
     });
     expect(graph.nodes[FILTER_NODE_ID]).not.toHaveProperty('image');
