@@ -1,5 +1,10 @@
 import { Alert, chakra, Flex, Icon, Input, Link, Stack, Text } from '@chakra-ui/react';
-import { createSetupSchema, PASSWORD_RULES_HINT, type SetupFormValues } from '@features/identity/core/schemas';
+import {
+  createSetupSchema,
+  PASSWORD_RULES_HINT,
+  type SetupFormValues,
+  usableUsername,
+} from '@features/identity/core/schemas';
 import {
   completeAdminSetup,
   getAuthSession,
@@ -26,7 +31,19 @@ export const SetupScreen = () => {
   const { t } = useTranslation();
   const session = useAuthSession();
   const schema = useMemo(() => createSetupSchema(session.strictPasswordChecking), [session.strictPasswordChecking]);
-  const form = useZodForm(schema, INITIAL_VALUES);
+  const identity = session.setupIdentity;
+  // The email names the proxy's account: the administrator is that person, so it is not editable.
+  const emailLocked = identity?.by_email === true;
+  const form = useZodForm(
+    schema,
+    identity === null
+      ? INITIAL_VALUES
+      : {
+          ...INITIAL_VALUES,
+          username: usableUsername(identity.name),
+          email: identity.email ?? (identity.by_email ? identity.subject : ''),
+        }
+  );
   const earlierWorkDescriptionId = useId();
   const navigate = useNavigate();
 
@@ -99,7 +116,12 @@ export const SetupScreen = () => {
             onChange={handleUsernameChange}
           />
         </Field>
-        <Field error={form.errors.email} helpText={t('auth.setupEmailHelp')} label={t('users.emailOptional')}>
+        <Field
+          disabled={emailLocked}
+          error={form.errors.email}
+          helpText={emailLocked ? t('auth.external.setupEmailLocked') : t('auth.setupEmailHelp')}
+          label={emailLocked ? t('users.email') : t('users.emailOptional')}
+        >
           <Input
             aria-invalid={form.errors.email ? true : undefined}
             autoComplete="email"
@@ -134,6 +156,16 @@ export const SetupScreen = () => {
             onChange={handleConfirmPasswordChange}
           />
         </Field>
+        {identity !== null ? (
+          <AuthFormAlert
+            message={
+              emailLocked
+                ? t('auth.external.setupByEmail')
+                : t('auth.external.setupLinked', { identity: identity.subject })
+            }
+            tone="info"
+          />
+        ) : null}
         {/* Above the submit, which it describes, so keyboard and screen-reader users hear it on reaching the button. */}
         {session.hasSingleUserWork ? <EarlierWorkNotice descriptionId={earlierWorkDescriptionId} /> : null}
         <Button
