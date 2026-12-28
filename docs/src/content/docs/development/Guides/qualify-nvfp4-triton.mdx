@@ -30,7 +30,7 @@ and repeated warm timings. Prepacked validation can compile kernels before the f
 The report labels which caches were already warm. Its preparation timings break out activation extrema,
 scale checks and packing, including immediate and combined status reads. Warm sweep counts record actual
 status reads, scale checks, packs and multiplies. Compare allocated and reserved memory alongside warm
-timings. Retest candidate tiles with fresh inputs:
+timings. Retest candidate tiles with fresh inputs.
 
 ```sh
 uv run --no-sync python -m scripts.benchmark_nvfp4 --recheck nvfp4-smoke.json --seed 1 \
@@ -40,6 +40,64 @@ uv run --no-sync python -m scripts.benchmark_nvfp4 --recheck nvfp4-smoke.json --
 The runner considers a candidate if it is more than 2% faster by the median paired ratio and wins at
 least five of six pairs. Look for `rechecked_profile` to find tile plans that qualify on both seeds.
 Repeat the custom shape arguments when rechecking a custom case.
+
+## Screen shared activation packing
+
+`--shared-presets` selects 12 groups from Z-Image Turbo and Krea-2 Turbo. The Z-Image cases cover
+Q/K/V and feed-forward `w1` and `w3` in joint blocks and image refiners at 1024×1024 and 2048×2048,
+plus the 512-token context refiner. The Krea-2 cases cover K/V and feed-forward gate/up in the main
+blocks at 1024×1024 with 512 conditioning tokens. `--model-presets` selects the original 46 cases.
+
+```sh
+uv run --no-sync python -m scripts.benchmark_nvfp4 --shared-presets --seed 0 \
+  --fixtures 3 --iterations 4 --top 2 --output nvfp4-shared.json
+uv run --no-sync python -m scripts.benchmark_nvfp4 --recheck nvfp4-shared.json --seed 10728 \
+  --fixtures 3 --iterations 4 --top 2 --output nvfp4-shared-rechecked.json
+```
+
+Both benchmark arms share activation packing. The protected arm uses PyTorch multiplication and
+the guarded arm uses Triton multiplication. A passing candidate needs exact packing and BF16 output,
+the expected native route and operation counts, and the timing threshold on each seed. Benchmark
+the ungrouped calls separately to determine whether sharing improves on the existing selector.
+
+## Trace an installed model
+
+Run `scripts/trace_nvfp4.py` through its `trace_nvfp4` context manager in a dedicated Python process.
+From the repository root, warm up the workload with `nvfp4_compute` enabled. Wrap the existing forward
+or denoising call on the thread that submits it, in its usual inference context and on the same CUDA
+stream throughout.
+
+```python
+from pathlib import Path
+
+from scripts.trace_nvfp4 import trace_nvfp4
+
+with trace_nvfp4(latents.device) as trace:
+    output = model(latents, **conditioning)
+
+trace.write_report(Path("nvfp4-trace.json"))
+trace.write_shapes(Path("nvfp4-shapes.json"))
+```
+
+The report groups observations by the ordered stage signature, weight residency and selected route.
+It records input source slots, bias and calibration flags, rows and widths, chunk and tail padding,
+call counts, scale checks, packs, multiplies, host reads and fallback activity. Native coverage is
+the share of observed NVFP4 projection outputs completed on native routes. CUDA event spans include
+idle time and host dispatch gaps between markers, so use the elapsed time and workload share to
+find expensive stages. Measure performance in separate, uninstrumented runs.
+
+The shape file contains ordered shape metadata for compatible resident native stages. Export requires
+completed native work and at least one compatible stage. The benchmark builds fresh synthetic
+activations and weights for those shapes. Use the same shape file for both seeds.
+
+```sh
+uv run --no-sync python -m scripts.benchmark_nvfp4 --trace-shapes nvfp4-shapes.json \
+  --bias-control --seed 0 --output nvfp4-traced.json
+uv run --no-sync python -m scripts.benchmark_nvfp4 --recheck nvfp4-traced.json \
+  --trace-shapes nvfp4-shapes.json --bias-control --seed 10728 --output nvfp4-traced-rechecked.json
+```
+
+Use a real checkpoint to test output parity and performance on the workload that produced the trace.
 
 ## RTX 50-series qualification
 
@@ -219,12 +277,28 @@ uv run --no-sync pytest -m slow tests/backend/quantization/test_nvfp4_tuning.py 
 ```
 
 Adding a profile requires review and a source change. InvokeAI selects Triton only when a profile matches
-the GPU, software stack and projection shape, including grouping, effective chunk sizes and tails. Before
-adding a profile, check real checkpoints against the protected PyTorch path and measure warm denoising separately
-from startup, model loading and conversion. Use the [family E2E runner](/development/guides/family-e2e/)
-for the relevant configured families.
+the GPU, software stack, layout revision and ordered projection shape, including grouping, chunk sizes
+and tails. Requalify affected profiles when the kernels or the workspace partition change.
 
-Exercise the fallback with unsupported shapes, streamed weights and adapters. Check that invalid
-activations and scales still stop execution, that unsafe products recover through the protected path, and
-that a failure late in a chunked or grouped operation discards all provisional results. Enable profile entries
-only for combinations with repeatable end-to-end gains and preserved numerical behavior.
+For a shared image profile, compare the parent build, the current automatic selector, separate protected
+calls and the proposed shared route on identical weights, conditioning, seed and residency. Measure attention
+and feed-forward groups independently before combining them. Alternate order, repeat in fresh processes and
+include held-out inputs such as another resolution, prompt length or seed. Record cold compilation, warm
+median and spread, total generation time, fallback counts, peak allocated and reserved GPU memory, host
+memory and evictions. Require bit-identical outputs on the same device, a repeatable end-to-end win over
+the current selector, zero unexpected fallbacks and preserved memory savings. Verify that the normal
+selector ran the proposed route. Use the
+[family E2E runner](/development/guides/family-e2e/) for the relevant configured families.
+
+Check default-off and decoded runs separately. Test unsupported shapes, streamed weights, calibrated scales,
+adapters, hooks and custom processors through the original module calls. A shareable group uses resident,
+unmodified NVFP4 projections with compatible layouts and the same dynamic activation input. Keep first-use
+validation and check all input values and scales, including tail rows. Invalid data stops execution. Unsafe
+FP32 scale products use the decoded path for the affected input, and the next valid input can still use native
+multiplication.
+
+Inject recoverable failures in the first, middle and final chunks. For grouped Triton execution, verify that
+provisional outputs are discarded and the original projections replay once in order through the protected
+path. Check eager packing after packer retirement, independent retirement of each strategy and fresh status
+on the next call. Exercise concurrent calls and stream changes. Verify that cancellation, out-of-memory errors
+and fatal backend faults propagate.

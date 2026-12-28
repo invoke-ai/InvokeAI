@@ -9,12 +9,14 @@ from types import SimpleNamespace
 import pytest
 import torch
 
+from invokeai.backend import quantization
 from scripts import benchmark_nvfp4 as bench
 
 _TILE = (16, 64, 64, 4, 2)
 
 
-def test_model_presets_exclude_smoke_and_recheck_loads_the_report(monkeypatch, tmp_path):
+@pytest.fixture
+def benchmark_cli(monkeypatch):
     fingerprint = bench.tuning._GB10_STACK
     monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
     monkeypatch.setattr(bench.TorchDevice, "normalize", lambda _: torch.device("cpu"))
@@ -25,24 +27,47 @@ def test_model_presets_exclude_smoke_and_recheck_loads_the_report(monkeypatch, t
 
     def case_record(stage, _fingerprint, args, rng, _device, previous, *, bias_rng):
         assert rng.initial_seed() == args.seed
-        assert bias_rng.initial_seed() == args.seed + 1_000_003
+        if args.bias_control:
+            assert bias_rng.initial_seed() == args.seed + 1_000_003
         seen.append(previous)
         return {"stage": stage}
 
     monkeypatch.setattr(bench, "_case_record", case_record)
+    return seen
+
+
+@pytest.mark.parametrize("option", ["--model-presets", "--shared-presets"])
+def test_model_presets_exclude_smoke_and_recheck_loads_the_report(monkeypatch, tmp_path, benchmark_cli, option):
     candidate = tmp_path / "candidate.json"
-    monkeypatch.setattr(
-        sys, "argv", ["benchmark_nvfp4", "--model-presets", "--bias-control", "--output", str(candidate)]
-    )
+    monkeypatch.setattr(sys, "argv", ["benchmark_nvfp4", option, "--bias-control", "--output", str(candidate)])
     bench.main()
     first = json.loads(candidate.read_text(encoding="utf-8"))
-    cases = bench._cases()
-    assert set(first["cases"]) == set(cases) - {"smoke", "smoke-group", "smoke-cross"}
-    assert seen == [None] * len(first["cases"])
+    if option == "--model-presets":
+        assert len(first["cases"]) == 46
+        assert set(first["cases"]) == set(bench._cases()) - {"smoke", "smoke-group", "smoke-cross"}
+    else:
+        # Expected geometries from the protected model dispatches, with the actual shared projection arities.
+        z_image = (
+            ("1024-joint-text512", 4608, 2960, 4128),
+            ("2048-joint-text512", 16896, 2960, 4128),
+            ("1024-image-refiner", 4096, 2960, 4096),
+            ("2048-image-refiner", 16384, 2960, 4128),
+            ("context-refiner-text512", 512, 512, 512),
+        )
+        expected = {}
+        for suffix, rows, qkv_chunk, ff_chunk in z_image:
+            expected[f"z-image-{suffix}-qkv"] = [[rows, 3840, 3840, qkv_chunk, False, False]] * 3
+            expected[f"z-image-{suffix}-w1-w3"] = [[rows, 10240, 3840, ff_chunk, False, False]] * 2
+        expected["krea2-1024-joint-text512-kv"] = [[4608, 1536, 6144, 1584, False, False]] * 2
+        expected["krea2-1024-joint-text512-gate-up"] = [[4608, 16384, 6144, 2560, False, False]] * 2
+        assert {label: case["stage"] for label, case in first["cases"].items()} == {
+            label: ["group", shapes, []] for label, shapes in expected.items()
+        }
+    assert benchmark_cli == [None] * len(first["cases"])
     assert first["bias_control"]["seed"] == 1_000_003
 
     second_path = tmp_path / "recheck.json"
-    seen.clear()
+    benchmark_cli.clear()
     monkeypatch.setattr(
         sys,
         "argv",
@@ -59,8 +84,73 @@ def test_model_presets_exclude_smoke_and_recheck_loads_the_report(monkeypatch, t
     )
     bench.main()
     second = json.loads(second_path.read_text(encoding="utf-8"))
-    assert seen == list(first["cases"].values())
+    assert benchmark_cli == list(first["cases"].values())
     assert second["cases"] == first["cases"]
+
+
+def test_trace_replay_preserves_stage_and_projection_order_on_recheck(monkeypatch, tmp_path, benchmark_cli):
+    trace = tmp_path / "trace.json"
+    biased = bench.ProjectionShape(19, 256, 128, 19, True, False)
+    unbiased = biased._replace(bias=False)
+    single = biased._replace(calibrated=True)
+    query = bench.ProjectionShape(7, 128, 64, 7, False, False)
+    stages = {
+        "trace-003": ("single", (single,), ()),
+        "trace-002": ("group", (unbiased, biased), ()),
+        "trace-001": ("cross", (query, biased, unbiased), (2, 0, 1)),
+    }
+    bench.write_trace_shapes(trace, stages)
+    candidate = tmp_path / "candidate.json"
+    replay = ["benchmark_nvfp4", "--trace-shapes", str(trace)]
+    monkeypatch.setattr(sys, "argv", replay + ["--output", str(candidate)])
+    bench.main()
+    first = json.loads(candidate.read_text(encoding="utf-8"))["cases"]
+    assert list(first) == list(stages)
+    assert [v["stage"] for v in first.values()] == json.loads(json.dumps(list(stages.values())))
+
+    benchmark_cli.clear()
+    recheck = tmp_path / "recheck.json"
+    monkeypatch.setattr(
+        sys, "argv", replay + ["--recheck", str(candidate), "--seed", "10728", "--output", str(recheck)]
+    )
+    bench.main()
+    assert benchmark_cli == list(first.values())
+    assert json.loads(recheck.read_text(encoding="utf-8"))["cases"] == first
+
+
+@pytest.mark.parametrize(
+    ("payload", "message"),
+    [
+        (b" " * (256 * 1024 + 1), "exceeds 262144 bytes"),
+        (b"[]", "expected 1 to 512 trace stages"),
+        (
+            b'[{"label":"trace-001","kind":"single","projections":[[19,128,64,16,false,false]],"order":[]}]',
+            "chunk rows do not match",
+        ),
+        (
+            b'[{"label":"trace-001","kind":"group","projections":[[19,128,64,19,false,false],'
+            b'[19,256,64,19,false,false]],"order":[]}]',
+            "shared projections must have the same",
+        ),
+        (
+            b'[{"label":"trace-001","kind":"single","projections":[[19,128,64,19,1,false]],"order":[]}]',
+            "flags must be booleans",
+        ),
+        (
+            b'[{"label":"trace-001","kind":"single","projections":[[65536,16384,6144,2560,false,false]],"order":[]}]',
+            "size limit",
+        ),
+    ],
+)
+def test_trace_rejects_invalid_or_unbounded_metadata_before_cuda(monkeypatch, tmp_path, capsys, payload, message):
+    trace = tmp_path / "trace.json"
+    trace.write_bytes(payload)
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: pytest.fail("invalid metadata reached CUDA"))
+    monkeypatch.setattr(sys, "argv", ["benchmark_nvfp4", "--trace-shapes", str(trace)])
+    with pytest.raises(SystemExit) as stopped:
+        bench.main()
+    assert stopped.value.code == 2
+    assert message in capsys.readouterr().err
 
 
 class _Unsupported(RuntimeError):
@@ -73,6 +163,65 @@ def _patch_triton(monkeypatch, run):
         "invokeai.backend.quantization.nvfp4_triton_matmul",
         SimpleNamespace(UnsupportedTritonNVFP4Error=_Unsupported, triton_matmul=run),
     )
+
+
+def test_group_preflight_checks_shared_packed_bytes_and_reuses_them_for_each_multiply(monkeypatch):
+    first = bench.ProjectionShape(19, 128, 64, 16, False, False)
+    second = first._replace(bias=True)
+    stage = ("group", (first, second), ())
+    fixture = bench._fixture(stage, torch.device("cpu"), torch.Generator().manual_seed(9))
+    scale = torch.tensor(0.01)
+    checks = []
+    packs = []
+    multiplies = []
+
+    def guard(_minimum, _maximum, factors):
+        checks.append(factors)
+        return scale, torch.zeros((), dtype=torch.int32)
+
+    def pack(x, _g, *, source_checked):
+        assert source_checked
+        packs.append(len(x))
+        return x.abs().to(torch.uint8), x[:, :1].abs().to(torch.uint8), scale
+
+    corrupt_pack = False
+
+    def guarded_pack(x, _g, _status):
+        activation = x.abs().to(torch.uint8)
+        if corrupt_pack:
+            activation[0, 0] ^= 1
+        return activation, x[:, :1].abs().to(torch.uint8)
+
+    def multiply(packed, grid, g, weight, _weight_scale, factor, _bias, dtype):
+        multiplies.append((packed, grid, g, weight))
+        return factor.to(dtype).expand(len(packed), weight.shape[0])
+
+    kernels = SimpleNamespace(
+        group_global_scale_and_check_device=guard,
+        group_global_scale_and_check=lambda *args: (guard(*args)[0], 0),
+        fused_activation=pack,
+        guarded_pack_activation=guarded_pack,
+    )
+    monkeypatch.setattr(quantization, "nvfp4_matmul_kernels", kernels, raising=False)
+    monkeypatch.setattr(bench.matmul, "_scaled_mm", multiply)
+    packed = bench._prepack(stage, (fixture,))
+    assert packs == [16, 3]
+    assert len(checks) == 2
+    for factors in checks:
+        assert len(factors) == 2
+        assert all(factor is module.weight_scale_2 for factor, module in zip(factors, fixture.modules, strict=True))
+    assert len(multiplies) == 4
+    for i, (left, right) in enumerate(zip(packed[first], packed[second], strict=True)):
+        assert left.rows == right.rows == packs[i]
+        assert left.activation is right.activation
+        assert all(t is used for t, used in zip(left.activation, multiplies[i * 2][:3], strict=True))
+        assert all(t is used for t, used in zip(right.activation, multiplies[i * 2 + 1][:3], strict=True))
+        assert multiplies[i * 2][3] is fixture.modules[0].weight
+        assert multiplies[i * 2 + 1][3] is fixture.modules[1].weight
+
+    corrupt_pack = True
+    with pytest.raises(bench._Rejected, match="pack bytes differ"):
+        bench._prepack(stage, (fixture,))
 
 
 @pytest.mark.slow
@@ -105,7 +254,17 @@ def test_smoke_presets_time_native_candidates_with_unmeasured_bias_rounding(monk
             any(row.get("native_ptx") and row.get("byte_parity") for row in projection["results"])
             for projection in case["prepacked"]
         ), case
-        assert any(row.get("timings") for row in case["stages"]), case
+        assert case["packing_byte_parity"], case
+        measured = [row for row in case["stages"] if row.get("timings")]
+        assert measured, case
+        for row in measured:
+            counts = row["warm_counts_per_fixture_sweep"]
+            reference, candidate = counts["reference"], counts["candidate"]
+            projections, groups = {"smoke": (1, 1), "smoke-group": (3, 1), "smoke-cross": (3, 2)}[label]
+            assert reference["_scaled_mm"] == candidate["triton_matmul"] == 2 * projections
+            assert reference["fused_activation"] == candidate["guarded_pack_activation"] == 2 * groups
+            assert reference["scale_guard_launches"] == candidate["scale_guard_launches"] == 2 * groups
+            assert reference["status_reads"] == 2 * groups and candidate["status_reads"] == 2
 
 
 def _packed_samples():

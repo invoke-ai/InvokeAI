@@ -6,6 +6,7 @@ import argparse
 import itertools
 import json
 import math
+import re
 import sys
 import time
 from collections import Counter
@@ -29,6 +30,10 @@ from invokeai.backend.util.devices import TorchDevice
 _PAIRS = 6
 _MAX_SEED = 2**64 - 1
 _BIAS_SEED_OFFSET = 1_000_003
+_MAX_TRACE_BYTES = 256 * 1024
+_MAX_TRACE_STAGES = 512
+_MAX_TRACE_DIMENSION = 65_536
+_MAX_TRACE_FIXTURE_ELEMENTS = 512 * 2**20
 
 
 def _shape(rows: int, n: int, k: int, bias: bool = True, calibrated: bool = False) -> ProjectionShape:
@@ -81,6 +86,22 @@ def _cases() -> dict[str, Stage]:
         cases[f"{name}-attention"] = single(rows, 3840, 3840, bias=False)
         cases[f"{name}-ff-in"] = single(rows, 10240, 3840, bias=False)
         cases[f"{name}-ff-out"] = single(rows, 3840, 10240, bias=False)
+    return cases
+
+
+def _shared_cases() -> dict[str, Stage]:
+    cases: dict[str, Stage] = {}
+    for name, rows in (
+        ("z-image-1024-joint-text512", 4608),
+        ("z-image-2048-joint-text512", 16896),
+        ("z-image-1024-image-refiner", 4096),
+        ("z-image-2048-image-refiner", 16384),
+        ("z-image-context-refiner-text512", 512),
+    ):
+        cases[f"{name}-qkv"] = ("group", (_shape(rows, 3840, 3840, bias=False),) * 3, ())
+        cases[f"{name}-w1-w3"] = ("group", (_shape(rows, 10240, 3840, bias=False),) * 2, ())
+    cases["krea2-1024-joint-text512-kv"] = ("group", (_shape(4608, 1536, 6144, bias=False),) * 2, ())
+    cases["krea2-1024-joint-text512-gate-up"] = ("group", (_shape(4608, 16384, 6144, bias=False),) * 2, ())
     return cases
 
 
@@ -156,6 +177,17 @@ def _fixture(stage: Stage, device: torch.device, rng: torch.Generator) -> _Fixtu
     return _Fixture(query, context, tuple(modules))
 
 
+def _input_groups(stage: Stage, fixture: _Fixture) -> tuple:
+    kind, shapes, order = stage
+    query, context, modules = fixture
+    if kind != "cross":
+        return ((query, shapes, modules),)
+    q = (query, shapes[:1], modules[:1])
+    if order[0] == 2:
+        return (context, shapes[:0:-1], modules[:0:-1]), q
+    return q, (context, shapes[1:], modules[1:])
+
+
 def _same_bits(a: torch.Tensor, b: torch.Tensor) -> bool:
     return (
         a.shape == b.shape
@@ -203,41 +235,51 @@ class _Rejected(Exception):
 class _Packed(NamedTuple):
     activation: tuple[torch.Tensor, torch.Tensor, torch.Tensor]
     weight: tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor | None]
-    guard_inputs: tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor | None]
+    guard_inputs: tuple[torch.Tensor, torch.Tensor, tuple[torch.Tensor, ...], torch.Tensor | None]
     status: torch.Tensor
     rows: int
     expected: torch.Tensor
+
+
+def _scale_check(kernels, minimum, maximum, factors, input_scale, *, deferred: bool):
+    if len(factors) == 1:
+        check = kernels.global_scale_and_check_device if deferred else kernels.global_scale_and_check
+        return check(minimum, maximum, factors[0], input_scale)
+    check = kernels.group_global_scale_and_check_device if deferred else kernels.group_global_scale_and_check
+    return check(minimum, maximum, factors)
 
 
 def _prepack(stage: Stage, fixtures: tuple[_Fixture, ...]) -> dict[ProjectionShape, list[_Packed]]:
     from invokeai.backend.quantization import nvfp4_matmul_kernels as kernels
 
     packed: dict[ProjectionShape, list[_Packed]] = {}
-    for query, context, modules in fixtures:
-        for i, (shape, module) in enumerate(zip(stage[1], modules, strict=True)):
-            x = (query if i == 0 else context).view(-1, shape.k)
+    for fixture in fixtures:
+        for activation, shapes, modules in _input_groups(stage, fixture):
+            x = activation.view(-1, shapes[0].k)
             minimum, maximum = torch.aminmax(x)
-            input_scale = getattr(module, "input_scale", None)
-            weight = (module.weight, module.weight_scale, module.weight_scale_2, module.bias)
-            ref_g, ref_status = kernels.global_scale_and_check(minimum, maximum, weight[2], input_scale)
-            g, status = kernels.global_scale_and_check_device(minimum, maximum, weight[2], input_scale)
+            weights = tuple((m.weight, m.weight_scale, m.weight_scale_2, m.bias) for m in modules)
+            guard_inputs = (minimum, maximum, tuple(w[2] for w in weights), getattr(modules[0], "input_scale", None))
+            ref_g, ref_status = _scale_check(kernels, *guard_inputs, deferred=False)
+            g, status = _scale_check(kernels, *guard_inputs, deferred=True)
             if ref_status or status.item() or not _same_bits(g.reshape(1), ref_g.reshape(1)):
                 raise _Rejected("the guarded global scale did not match the protected scale")
-            for chunk in x.split(shape.chunk_rows):
+            for chunk in x.split(shapes[0].chunk_rows):
                 a, grid, _ = kernels.fused_activation(chunk, ref_g, source_checked=True)
                 guarded_a, guarded_grid = kernels.guarded_pack_activation(chunk, g, status)
                 if not (torch.equal(a, guarded_a) and torch.equal(grid, guarded_grid)):
                     raise _Rejected("guarded and protected pack bytes differ")
-                packed.setdefault(shape, []).append(
-                    _Packed(
-                        (a, grid, g),
-                        weight,
-                        (minimum, maximum, weight[2], input_scale),
-                        status,
-                        len(chunk),
-                        matmul._scaled_mm(a, grid, g, *weight, torch.bfloat16)[: len(chunk)],
+                operands = (a, grid, g)
+                for shape, weight in zip(shapes, weights, strict=True):
+                    packed.setdefault(shape, []).append(
+                        _Packed(
+                            operands,
+                            weight,
+                            guard_inputs,
+                            status,
+                            len(chunk),
+                            matmul._scaled_mm(*operands, *weight, torch.bfloat16)[: len(chunk)],
+                        )
                     )
-                )
     return packed
 
 
@@ -284,21 +326,16 @@ def _preparation_timings(
     """Isolate completed extrema, scale checks/readback, and packs on the stage's real input groups."""
     from invokeai.backend.quantization import nvfp4_matmul_kernels as kernels
 
-    def projection(x, modules, shape):
-        return (
-            x.view(-1, shape.k),
-            tuple(m.weight_scale_2 for m in modules),
-            getattr(modules[0], "input_scale", None),
-            shape.chunk_rows,
-        )
-
     def groups(fixture: _Fixture) -> tuple:
-        query, context, modules = fixture
-        if stage[0] != "cross":
-            return (projection(query, modules, stage[1][0]),)
-        q = projection(query, modules[:1], stage[1][0])
-        kv = projection(context, modules[1:], stage[1][1])
-        return (kv, q) if stage[2][0] == 2 else (q, kv)
+        return tuple(
+            (
+                x.view(-1, shapes[0].k),
+                tuple(m.weight_scale_2 for m in modules),
+                getattr(modules[0], "input_scale", None),
+                shapes[0].chunk_rows,
+            )
+            for x, shapes, modules in _input_groups(stage, fixture)
+        )
 
     def extrema(sample: tuple) -> tuple:
         return tuple(torch.aminmax(x) for x, _, _, _ in sample)
@@ -307,14 +344,7 @@ def _preparation_timings(
         groups, values = sample
         result = []
         for (_, factors, input_scale, _), (minimum, maximum) in zip(groups, values, strict=True):
-            if len(factors) == 1:
-                check = kernels.global_scale_and_check_device if deferred else kernels.global_scale_and_check
-                g, status = check(minimum, maximum, factors[0], input_scale)
-            else:
-                check = (
-                    kernels.group_global_scale_and_check_device if deferred else kernels.group_global_scale_and_check
-                )
-                g, status = check(minimum, maximum, factors)
+            g, status = _scale_check(kernels, minimum, maximum, factors, input_scale, deferred=deferred)
             result.append(matmul._DeviceGuard(minimum, maximum, g, status) if deferred else (g, status))
         return tuple(result)
 
@@ -393,7 +423,7 @@ def _rank_tiles(
     device: torch.device,
     choices: tuple[Tile, ...],
 ) -> list[dict]:
-    from invokeai.backend.quantization.nvfp4_matmul_kernels import global_scale_and_check_device
+    from invokeai.backend.quantization import nvfp4_matmul_kernels as kernels
     from invokeai.backend.quantization.nvfp4_triton_matmul import UnsupportedTritonNVFP4Error, triton_matmul
 
     def reference(sample: _Packed) -> torch.Tensor:
@@ -445,7 +475,7 @@ def _rank_tiles(
         if args.host_control:
 
             def guard_and_multiply(sample: _Packed, *, early: bool, tile: Tile = tile) -> torch.Tensor:
-                g, status = global_scale_and_check_device(*sample.guard_inputs)
+                g, status = _scale_check(kernels, *sample.guard_inputs, deferred=True)
                 if early and status.item():
                     raise _Rejected("invalid input in the host status control")
                 a, grid, _ = sample.activation
@@ -577,16 +607,31 @@ def _verify_warm_route(fn: Callable, fixtures: tuple[_Fixture, ...], stage: Stag
             stack.enter_context(count(owner, name))
         for fixture in fixtures:
             fn(fixture)
-    multiplies = len(fixtures) * sum(math.ceil(shape.rows / shape.chunk_rows) for shape in stage[1])
-    actual = counts["triton_matmul" if custom else "_scaled_mm"]
-    other = counts["_scaled_mm" if custom else "triton_matmul"]
-    pack = counts["guarded_pack_activation" if custom else "fused_activation"]
-    if actual != multiplies or other or not pack or counts["_dequantized_weight"]:
-        raise _Rejected(f"expected {multiplies} warm native multiplies, observed {dict(counts)}")
+    kind, shapes, _ = stage
+    fixture_count = len(fixtures)
+    chunk_counts = [math.ceil(shape.rows / shape.chunk_rows) for shape in shapes]
+    multiplies = fixture_count * sum(chunk_counts)
+    packs = fixture_count * (chunk_counts[0] + (chunk_counts[1] if kind == "cross" else 0))
+    reads = fixture_count * (2 if kind == "cross" and not custom else 1)
+    status_reads = counts["item"] + counts["tolist"]
+    expected = {
+        "_scaled_mm": 0 if custom else multiplies,
+        "triton_matmul": multiplies if custom else 0,
+        "fused_activation": 0 if custom else packs,
+        "guarded_pack_activation": packs if custom else 0,
+        "global_scale_and_check_device": fixture_count if kind != "group" else 0,
+        "group_global_scale_and_check_device": fixture_count if kind != "single" else 0,
+        "_dequantized_weight": 0,
+    }
+    if any(counts[name] != count for name, count in expected.items()) or status_reads != reads:
+        raise _Rejected(
+            f"expected {multiplies} warm native multiplies, {packs} packs and {reads} status reads, "
+            f"observed {dict(counts)}"
+        )
     return {
         **counts,
         "scale_guard_launches": counts["global_scale_and_check_device"] + counts["group_global_scale_and_check_device"],
-        "status_reads": counts["item"] + counts["tolist"],
+        "status_reads": status_reads,
     }
 
 
@@ -734,9 +779,91 @@ def _json_equivalent(a, b) -> bool:
     return json.dumps(a, sort_keys=True) == json.dumps(b, sort_keys=True)
 
 
+def trace_replay_stage(kind, projections, order) -> Stage:
+    """Validate one captured stage against the benchmark's fixture and workspace limits."""
+    if kind not in ("single", "group", "cross") or not isinstance(projections, (list, tuple)):
+        raise ValueError("expected a single, group or cross stage with projections")
+    if len(projections) not in {"single": (1,), "group": (2, 3), "cross": (3,)}[kind]:
+        raise ValueError(f"unexpected projection count for {kind}")
+    if not isinstance(order, (list, tuple)) or any(type(index) is not int for index in order):
+        raise ValueError("expected an integer execution order")
+    order = tuple(order)
+    if order not in (((0, 1, 2), (2, 0, 1)) if kind == "cross" else ((),)):
+        raise ValueError(f"unsupported execution order for {kind}")
+    shapes = []
+    for projection in projections:
+        if not isinstance(projection, (list, tuple)) or len(projection) != 6:
+            raise ValueError("expected rows, N, K, chunk rows, bias and calibration")
+        rows, n, k, chunk, bias, calibrated = projection
+        if any(type(dim) is not int or not 0 < dim <= _MAX_TRACE_DIMENSION for dim in (rows, n, k, chunk)):
+            raise ValueError(f"trace dimensions must be positive integers up to {_MAX_TRACE_DIMENSION}")
+        if type(bias) is not bool or type(calibrated) is not bool:
+            raise ValueError("trace bias and calibration flags must be booleans")
+        if calibrated and kind != "single":
+            raise ValueError("calibrated activation scales are supported for a single projection only")
+        shape = _shape(rows, n, k, bias=bias, calibrated=calibrated)
+        if shape.chunk_rows != chunk:
+            raise ValueError("trace chunk rows do not match the fused workspace partition")
+        shapes.append(shape)
+    shared = shapes[1:] if kind == "cross" else shapes
+    if any(shape[:4] != shared[0][:4] for shape in shared[1:]):
+        raise ValueError("shared projections must have the same rows, N, K and chunk rows")
+    inputs = (shapes[0], shapes[1]) if kind == "cross" else (shapes[0],)
+    elements = sum(s.rows * s.k for s in inputs) + sum(s.n * (s.rows + s.k) for s in shapes)
+    if elements > _MAX_TRACE_FIXTURE_ELEMENTS:
+        raise ValueError("trace stage exceeds the synthetic fixture size limit")
+    return kind, tuple(shapes), order
+
+
+def _trace_cases(rows) -> dict[str, Stage]:
+    if not isinstance(rows, list) or not 1 <= len(rows) <= _MAX_TRACE_STAGES:
+        raise ValueError(f"expected 1 to {_MAX_TRACE_STAGES} trace stages")
+    cases = {}
+    for entry in rows:
+        if not isinstance(entry, dict) or entry.keys() != {"label", "kind", "projections", "order"}:
+            raise ValueError("expected a trace stage with label, kind, projections and order")
+        label = entry["label"]
+        if not isinstance(label, str) or not re.fullmatch(r"trace-[0-9]{3}", label) or label == "trace-000":
+            raise ValueError("expected a numeric trace label from trace-001 through trace-999")
+        if label in cases:
+            raise ValueError(f"duplicate label {label}")
+        try:
+            cases[label] = trace_replay_stage(entry["kind"], entry["projections"], entry["order"])
+        except ValueError as error:
+            raise ValueError(f"{label}: {error}") from error
+    return cases
+
+
+def write_trace_shapes(path: Path, cases: dict[str, Stage]) -> None:
+    """Write the bounded shape metadata accepted by --trace-shapes, in capture order."""
+    rows = [
+        {"label": label, "kind": kind, "projections": shapes, "order": order}
+        for label, (kind, shapes, order) in cases.items()
+    ]
+    _trace_cases(rows)
+    payload = (json.dumps(rows, separators=(",", ":")) + "\n").encode("utf-8")
+    if len(payload) > _MAX_TRACE_BYTES:
+        raise ValueError(f"trace shape file exceeds {_MAX_TRACE_BYTES} bytes")
+    path.write_bytes(payload)
+
+
+def _read_trace_shapes(path: Path) -> dict[str, Stage]:
+    with path.open("rb") as source:
+        payload = source.read(_MAX_TRACE_BYTES + 1)
+    if len(payload) > _MAX_TRACE_BYTES:
+        raise ValueError(f"trace shape file exceeds {_MAX_TRACE_BYTES} bytes")
+    try:
+        rows = json.loads(payload.decode("utf-8"))
+    except (ValueError, RecursionError) as error:
+        raise ValueError("expected a UTF-8 JSON trace shape file") from error
+    return _trace_cases(rows)
+
+
 @torch.inference_mode()
 def main() -> None:
-    cases = _cases()
+    presets = _cases()
+    shared = _shared_cases()
+    cases = presets | shared
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--list", action="store_true", help="list preset projection stages and exit")
     parser.add_argument(
@@ -745,10 +872,12 @@ def main() -> None:
     parser.add_argument(
         "--model-presets", action="store_true", help="select all LTX-2.5, Krea-2 and Z-Image Turbo presets"
     )
+    parser.add_argument("--shared-presets", action="store_true", help="select traced Krea-2 and Z-Image Turbo groups")
     custom = parser.add_mutually_exclusive_group()
     custom.add_argument("--single", nargs=3, type=int, metavar=("ROWS", "N", "K"))
     custom.add_argument("--group", nargs=4, type=int, metavar=("ROWS", "N", "K", "COUNT"))
     custom.add_argument("--cross", nargs=5, type=int, metavar=("Q_ROWS", "N", "Q_K", "KV_ROWS", "KV_K"))
+    parser.add_argument("--trace-shapes", type=Path, help="replay ordered shape metadata from a trace JSON file")
     parser.add_argument("--no-bias", action="store_true", help="omit bias from a custom stage")
     parser.add_argument("--calibrated", action="store_true", help="use a static activation scale for a custom single")
     parser.add_argument("--perturbed", action="store_true", help="use V,Q,K execution order for a custom cross stage")
@@ -788,10 +917,12 @@ def main() -> None:
         if args.seed == previous_seed:
             parser.error("--recheck requires a different --seed")
     requested = (
-        {label: stage for label, stage in cases.items() if label.startswith(("ltx-", "krea2-", "z-image-"))}
+        {label: stage for label, stage in presets.items() if label.startswith(("ltx-", "krea2-", "z-image-"))}
         if args.model_presets
         else {}
     )
+    if args.shared_presets:
+        requested.update(shared)
     requested.update((label, cases[label]) for label in args.case or ())
     for kind, values in (("single", args.single), ("group", args.group), ("cross", args.cross)):
         if values is not None:
@@ -801,6 +932,13 @@ def main() -> None:
                 )
             except ValueError as error:
                 parser.error(str(error))
+    if args.trace_shapes is not None:
+        try:
+            requested.update(_read_trace_shapes(args.trace_shapes))
+        except OSError:
+            parser.error("could not read --trace-shapes")
+        except ValueError as error:
+            parser.error(str(error))
     if not requested:
         if previous is None:
             requested = {"smoke": cases["smoke"]}
@@ -808,6 +946,8 @@ def main() -> None:
             for label in previous["cases"]:
                 if label in cases:
                     requested[label] = cases[label]
+                elif label.startswith("trace-"):
+                    parser.error("repeat --trace-shapes when rechecking a traced stage")
                 else:
                     parser.error("repeat the custom shape arguments when rechecking a custom stage")
     if previous is not None:
