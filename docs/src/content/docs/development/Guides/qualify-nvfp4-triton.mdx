@@ -44,12 +44,94 @@ Repeat the custom shape arguments when rechecking a custom case.
 ## Preliminary synthetic results
 
 On Linux aarch64 with an NVIDIA GB10 (SM 12.1), driver 580.178.04, PyTorch 2.14.1+cu130, CUDA 13.0
-and Triton 3.8.0, 17 of 39 tested projection stage signatures met the runner's parity and warm timing
-criteria on both seeds. They included 12 LTX-2.5 signatures. These results cover synthetic projections
-with resident weights. Real-checkpoint denoising requires separate validation before any production profile
-is enabled.
+and Triton 3.8.0, 21 of 46 synthetic projection stage signatures met the parity and warm timing criteria
+on seeds 0 and 10728. Those signatures covered 11 LTX-2.5, two Krea-2 and eight Z-Image cases.
+On Windows ARM64 with an NVIDIA RTX Spark N1X (SM 12.1), driver 621.47, PyTorch 2.14.0+cu134,
+CUDA 13.4 and `triton-windows==3.8.0.post29`, 19 of 46 signatures qualified on both seeds. Those
+covered 10 LTX-2.5, three Krea-2 and six Z-Image cases.
+
+Both stacks ran every `ltx-`, `krea2-` and `z-image-` preset with `--fixtures 3 --iterations 4 --top 2` on both
+seeds and `--host-control` on seed 0. Seven joint image and text presets cover projection shapes that
+depend on text token counts.
+
+Activation packing matched byte for byte in all 46 cases on each stack. With identical prepacked inputs,
+all 642 tile checks matched on GB10. On N1X, 88 of 642 checks differed. All 11 tested tiles differed for
+each of eight prepacked operand comparisons.
+
+On GB10, activation extrema in the nine-frame LTX-2.5 audio-to-text cross-attention case took a mean
+13.98 µs on seed 0. The table reports the other measurements for those three fixtures.
+
+| Measurement | Protected PyTorch | Guarded Triton |
+| --- | ---: | ---: |
+| Scale checks with immediate or combined status reads, mean | 38.08 µs | 44.38 µs |
+| Activation packing, mean | 53.44 µs | 47.79 µs |
+| Prepacked query multiply, median | 17.41 µs | 15.37 µs |
+| Full warm projection stage, median | 389.96 µs | 337.22 µs |
+| Host status reads per three-fixture sweep | 6 | 3 |
+
+The separate prepacked query control used the same Triton multiply in both arms. Its median time was
+33.24 µs with the status read before the multiply and 44.46 µs with the read after it.
+
+Offline compilation with CUDA devices hidden on Linux x86-64 used Triton 3.8.0 and `ptxas` 13.3.33.
+It emitted native NVFP4 PTX for small, large and tail cases on `sm_120a` and `sm_121a`. Runtime
+measurements here cover SM 12.1.
+
+## LTX-2.5 Dev denoising
+
+On the same GB10 stack, both strategies ran native NVFP4 on a single resident LTX-2.5 Dev model.
+The loader converted 1,344 layers from the BF16 checkpoint. The run used cached conditioning,
+seed 42, 30 denoising steps and four guidance passes. Timings cover denoising and exclude model
+loading, encoding and decoding. The protected strategy ran first, then automatic selection used the
+candidate profiles with shared caches.
+Two warm pairs alternated strategy order. Video and audio latents matched bit for bit and there were
+no fallbacks.
+
+Peak warm PyTorch allocation and reservation matched between strategies. Separate untimed dispatch
+runs counted the host status reads.
+
+| Clip | Protected first run | Automatic first run | Protected warm median | Automatic warm median | Peak allocated / reserved | Host status reads, protected → automatic |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 9 frames, 512×320 | 39.80 s | 37.26 s | 37.71 s | 35.93 s | 10.684 / 10.713 GiB | 106,560 → 100,800 |
+| 33 frames, 768×512 | 128.26 s | 126.72 s | 128.07 s | 125.65 s | 10.909 / 11.041 GiB | 106,560 → 92,160 |
+
+Automatic selection was faster in both warm pairs for each clip. Its medians were 4.7% lower for
+nine frames and 1.9% lower for 33 frames in the same-process comparison. A separate unchanged
+`weight-storage-compute` build at `20d608d163` took a warm median of 38.32 s for nine frames and
+128.47 s for 33 frames across two runs each. Its video and audio latent digests matched every paired
+run for the corresponding clip. These results are preliminary until the baseline branch merges.
+
+On Windows N1X, both real clips failed the exact video and audio latent parity check. The 33-frame run
+stopped before warm measurements. An independent protected-only nine-frame repeat matched the earlier
+protected latent digests on its first and warm runs. Same-input replay of the first three steps found BF16
+differences in single, grouped and cross-attention projections. The first divergent single projection differed
+in one of 18,432 output values. N1X uses the protected PyTorch strategy.
+
+## Krea-2 Turbo and Z-Image Turbo transformer forwards
+
+On the GB10 stack, both strategies ran one transformer forward per trial using real resident weights, a
+synthetic latent and 512-token conditioning generated with seed 10729, batch size one and no adapters.
+The first forwards shared caches. Automatic selection won all six alternating warm pairs in each case,
+with bit-identical output and zero fallback.
+
+| Model and size | Protected first forward | Automatic first forward | Protected warm median | Automatic warm median | Peak warm allocated / reserved, both arms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Krea-2 Turbo, 1024×1024 | 3.151 s | 2.187 s | 1.651 s | 1.526 s | 7.864 / 8.607 GiB |
+| Z-Image Turbo, 1024×1024 | 2.648 s | 2.427 s | 1.279 s | 1.212 s | 3.988 / 4.828 GiB |
+| Z-Image Turbo, 2048×2048 | 6.070 s | 5.744 s | 5.788 s | 5.465 s | 5.377 / 8.656 GiB |
+
+These single-projection routes kept one host status read per projection. The untimed counts were
+256 per forward on Krea-2 and 238 at either resolution on Z-Image.
 
 ## Qualify a production profile
+
+The shipped GB10 table contains 17 entries rechecked offline and exercised by the checkpoint runs
+above. Seven cover LTX-2.5, two cover Krea-2 Turbo and eight cover Z-Image Turbo.
+
+On the exact supported device and build, run this opt-in parity check from the repository root.
+
+```sh
+uv run --no-sync pytest -m slow tests/backend/quantization/test_nvfp4_tuning.py -k shipped_profiles
+```
 
 Adding a profile requires review and a source change. InvokeAI selects Triton only when a profile matches
 the GPU, software stack and projection shape, including grouping, effective chunk sizes and tails. Before

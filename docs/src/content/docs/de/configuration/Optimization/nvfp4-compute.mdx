@@ -63,22 +63,23 @@ nutzte Z-Image Turbo natives NVFP4 und fusioniertes Packen der Aktivierungen.
 Die Unterstützung weiterer passender GPUs lässt sich aus [NVIDIAs GPU-Architekturtabelle](https://developer.nvidia.com/cuda/gpus)
 und den getesteten Softwarekombinationen ableiten. Neuere Treiber wurden nicht alle direkt getestet. SM 10.x und 11.x, andere Softwarekombinationen, ungeeignete Layouts oder zu hoher Speicherbedarf für die Prüfung führen zum dekodierten Pfad. Systeme mit mehr als einer sichtbaren GPU verwenden dekodierte Gewichte. Die Markierung `full_precision_matrix_mult` im Checkpoint erzwingt für diese Schicht immer die Dekodierung, auch bei `fp8_compute_full_precision_hints: false`.
 
-Partielles Laden ändert die native Berechnung nicht. InvokeAI überträgt bei Bedarf gepackte Gewichte und Skalen
-aus dem RAM und verwendet dieselbe Aktivierungsskala und dieselben Zeilengruppen wie bei Gewichten auf der GPU.
+Mit `nvfp4_compute: true` verwendet InvokeAI für qualifizierte Projektionsformen automatisch die
+Triton-Multiplikation auf Linux aarch64 mit NVIDIA GB10 (SM 12.1), Treiber 580.178.04, PyTorch
+`2.14.1+cu130`, CUDA 13.0 und Triton 3.8.0. Die Profile beruhen auf Messungen mit Krea-2 Turbo,
+Z-Image Turbo und LTX-2.5. InvokeAI gleicht die tatsächliche Projektion zur Laufzeit mit den offline
+abgestimmten Profilen ab.
 
-Die Profiltabelle für die Triton-Multiplikation ist in dieser Version leer. Qualifizierte native
-NVFP4-Berechnungen nutzen den abgesicherten PyTorch-Pfad `scaled_mm`. GPUs von AMD und andere
-Konfigurationen außerhalb der Voraussetzungen für native Ausführung verwenden dekodierte Gewichte. Die
-experimentelle Triton-Multiplikation wird offline mit unveränderten, im GPU-Speicher liegenden Gewichten und
-nach der Erstprüfung bewertet. Die Qualifikation prüft die Ausgabe und die gesamte Laufzeit warmer
-Projektionen für bestimmte Formen sowie Hardware- und Softwarekombinationen. Siehe
-[Triton NVFP4 qualifizieren](/development/guides/qualify-nvfp4-triton/).
+Andere geeignete native Berechnungen, auch unter Windows, nutzen den abgesicherten PyTorch-Pfad
+`scaled_mm`. Dies gilt auch für geeignete Schichten, die aus dem RAM gestreamt oder durch Adapter
+verändert werden. GPUs von AMD und andere Konfigurationen außerhalb der Voraussetzungen für natives
+NVFP4 verwenden dekodierte Gewichte. Beide nativen Pfade prüfen die erste Nutzung und die Skalen. Nach einem behebbaren Triton-Fehler
+wiederholt InvokeAI die Berechnung über den abgesicherten Pfad. Siehe [Triton NVFP4 qualifizieren](/development/guides/qualify-nvfp4-triton/).
 
 ## Erste Nutzung und Fehlerbehandlung
 
 InvokeAI testet eine kleine Multiplikation auf der GPU. Für jede neue Kombination aus Form, Layout und Packverfahren
 prüft es dann Stichproben des ersten echten Ergebnisses anhand einer unabhängigen Berechnung. Diese Prüfung und die
-optionale Triton-Kompilierung können bei einer neuen Größe die erste Generierung verzögern. Nur die Laufzeitmeldung `Native NVFP4 scaled_mm is active on <device>.`, einmal pro Gerät nach dem ersten erfolgreichen nativen Aufruf protokolliert, bestätigt, dass nativer Code lief. Der Compute-Bericht beim Laden, zum Beispiel `nvfp4_compute is on and cuda:0 passes the static NVFP4 checks: 440 of 448 packed layer(s) are eligible for native execution with bfloat16 activations once the first-use validation succeeds; 8 decode per forward (6 marked full_precision_matrix_mult, 2 over the validation workspace).`, zählt nur geeignete Schichten. Weder diese Zahl noch ein erfolgreicher GPU-Test allein belegt native Ausführung oder einen Geschwindigkeitsvorteil. Siehe [Das Lade-Log lesen](/configuration/optimization/fp8-storage/#reading-the-load-log).
+optionale Triton-Kompilierung können bei einer neuen Größe die erste Generierung verzögern. Die Laufzeitmeldung `Native NVFP4 scaled_mm is active on <device>.`, einmal pro Gerät nach dem ersten erfolgreichen nativen Aufruf protokolliert, bestätigt, dass nativer Code lief. Der Compute-Bericht beim Laden, zum Beispiel `nvfp4_compute is on and cuda:0 passes the static NVFP4 checks: 440 of 448 packed layer(s) are eligible for native execution with bfloat16 activations once the first-use validation succeeds; 8 decode per forward (6 marked full_precision_matrix_mult, 2 over the validation workspace).`, zählt nur geeignete Schichten. Weder diese Zahl noch ein erfolgreicher GPU-Test allein belegt native Ausführung oder einen Geschwindigkeitsvorteil. Siehe [Das Lade-Log lesen](/configuration/optimization/fp8-storage/#reading-the-load-log).
 
 - Scheitert der GPU-Test vorübergehend, wiederholt ihn InvokeAI erst beim nächsten Laden des Modells. Vor
   einer nativen Multiplikation prüft InvokeAI die vollständige Eingabe und alle relevanten Skalenfaktoren.
@@ -91,7 +92,7 @@ optionale Triton-Kompilierung können bei einer neuen Größe die erste Generier
 - Für das fusionierte Aktivierungs-Packverfahren ist auf unterstützten Blackwell-Systemen unter Linux und Windows
   Triton 3.8.0 erforderlich. Der Windows-Build benötigt zusätzlich `triton-windows==3.8.0.post29`; andernfalls
   verwendet InvokeAI den langsameren eager PyTorch-Packer.
-- Bei einem Prüffehler der nativen Multiplikation oder einem bekannten behebbaren Backend-Fehler warnt InvokeAI
+- Bei einem Prüffehler der abgesicherten nativen Multiplikation oder einem bekannten behebbaren Backend-Fehler warnt InvokeAI
   einmal (`Native NVFP4 scaled_mm disabled on <device> until restart.`), deaktiviert die native NVFP4-Multiplikation auf dieser GPU bis zum Neustart und berechnet die Schicht
   aus der ursprünglichen Eingabe mit dekodierten Gewichten neu. Andere Formate bleiben verfügbar.
 - Speichermangel, Abbruch, ungültige Daten, fatale GPU-Fehler und unerwartete Fehler stoppen die Ausführung.

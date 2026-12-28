@@ -65,20 +65,21 @@ and the tested software combinations. Newer drivers have not all been tested dir
 unsupported layouts and layers that exceed the validation memory budget use decoded weights. Systems with more than one visible GPU use decoded weights. A checkpoint's `full_precision_matrix_mult` hint always keeps that layer on the decoded
 path, even with `fp8_compute_full_precision_hints: false`.
 
-Partial loading keeps the same native computation. InvokeAI transfers packed weights and scales from RAM as needed
-and uses the same activation scale and row groups as when the weights are already on the GPU.
+With `nvfp4_compute: true`, InvokeAI automatically uses Triton multiplication for qualified projection
+shapes on Linux aarch64 NVIDIA GB10 (SM 12.1) with driver 580.178.04, PyTorch `2.14.1+cu130`, CUDA 13.0
+and Triton 3.8.0. The profiled shapes come from Krea-2 Turbo, Z-Image Turbo and LTX-2.5 measurements.
+InvokeAI matches the actual projection at runtime and uses profiles tuned offline.
 
-The release ships with an empty Triton multiplication profile table, so qualified native NVFP4 uses
-the protected PyTorch `scaled_mm` path. AMD GPUs and other configurations outside the native requirements
-use decoded weights. The experimental Triton multiply is evaluated offline with resident, unpatched weights
-after first-use validation. Qualification checks output and total warm projection time for specific shapes and
-hardware and software combinations. See [Triton NVFP4 qualification](/development/guides/qualify-nvfp4-triton/).
+Other eligible native workloads, including Windows, use the protected PyTorch `scaled_mm` path.
+Layers streamed from RAM or modified by adapters also use that path when eligible. AMD GPUs and other
+configurations outside native NVFP4 requirements use decoded weights. First-use and scale checks apply
+to both native paths. Recoverable Triton failures retry through the protected path. See [Triton NVFP4 qualification](/development/guides/qualify-nvfp4-triton/).
 
 ## First use and fallback
 
 InvokeAI tests a small multiplication on the GPU, then checks samples from the first real result for each new
 combination of shape, layout and packing method against an independent calculation. Validation and optional Triton
-compilation can pause the first generation at a new size. Only the runtime message `Native NVFP4 scaled_mm is active on <device>.`,
+compilation can pause the first generation at a new size. The runtime message `Native NVFP4 scaled_mm is active on <device>.`,
 logged once per device after the first successful native call, confirms that native code ran. The compute report at
 load, for example `nvfp4_compute is on and cuda:0 passes the static NVFP4 checks: 440 of 448 packed layer(s) are
 eligible for native execution with bfloat16 activations once the first-use validation succeeds; 8 decode per forward (6 marked
@@ -95,7 +96,7 @@ successful GPU test alone confirms native execution or a speedup. See
   PyTorch packer.
 - Fused activation packing requires Triton 3.8.0 on supported Blackwell Linux and Windows configurations. The Windows build
   also requires `triton-windows==3.8.0.post29`; otherwise InvokeAI uses the slower PyTorch eager packer.
-- If native multiplication fails validation or encounters a known recoverable backend fault, InvokeAI warns once (`Native NVFP4 scaled_mm disabled on <device> until restart.`),
+- If the protected native multiplication fails validation or encounters a known recoverable backend fault, InvokeAI warns once (`Native NVFP4 scaled_mm disabled on <device> until restart.`),
   disables native NVFP4 multiplication on that GPU until restart and recomputes the layer from the original input
   with decoded weights. Other formats remain available.
 - Out-of-memory errors, cancellation, invalid data, fatal GPU faults and unexpected errors stop the operation.

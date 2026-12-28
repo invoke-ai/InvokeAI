@@ -5,6 +5,8 @@ from dataclasses import replace
 import pytest
 import torch
 
+from invokeai.backend.quantization import nvfp4_capability as caps
+from invokeai.backend.quantization import nvfp4_matmul as matmul
 from invokeai.backend.quantization import nvfp4_tuning as tuning
 from invokeai.backend.quantization.nvfp4_capability import _CapabilityKey
 from invokeai.backend.quantization.nvfp4_matmul import _triton_projection_shapes
@@ -94,6 +96,38 @@ def test_only_exact_installed_stack_reuses_profile(monkeypatch, profiled_stack):
     monkeypatch.setattr(tuning, "version", lambda name: "3.8.0.post1")
     tuning.stack_fingerprint.cache_clear()
     assert tuning.select_triton_tiles(context, "single", projections) is None
+
+
+def test_gb10_release_profile_selects_only_the_measured_variant(monkeypatch, profiled_stack):
+    context, _ = profiled_stack
+    monkeypatch.setattr(torch, "__version__", context.build)
+    monkeypatch.setattr(torch.version, "cuda", context.runtime)
+    monkeypatch.setattr(torch.version, "hip", None)
+    monkeypatch.setattr(torch.version, "git_version", tuning._GB10_STACK.torch_commit)
+    tuning.stack_fingerprint.cache_clear()
+    monkeypatch.setattr(tuning, "_PROFILES", tuning._release_profiles())
+    context = replace(context, identity=("NVIDIA GB10", "uuid"))
+    joint_attention = tuning.ProjectionShape(4608, 3840, 3840, 2960, False, False)
+
+    assert tuning.select_triton_tiles(context, "single", (joint_attention,)) == ((128, 128, 128, 4, 2),)
+    assert not tuning.has_triton_stage(("single", (joint_attention._replace(rows=4640),), ()))
+    assert tuning.select_triton_tiles(replace(context, driver="580.178.05"), "single", (joint_attention,)) is None
+    monkeypatch.setattr(tuning, "version", lambda name: "3.8.1")
+    assert not tuning._release_profiles()
+
+
+def test_n1x_does_not_expose_unqualified_release_profiles(monkeypatch):
+    monkeypatch.setattr(tuning.platform, "system", lambda: "Windows")
+    monkeypatch.setattr(tuning.platform, "machine", lambda: "ARM64")
+    monkeypatch.setattr(torch, "__version__", "2.14.0+cu134")
+    monkeypatch.setattr(torch.version, "cuda", "13.4")
+    monkeypatch.setattr(torch.version, "hip", None)
+
+    def unexpected(_):
+        pytest.fail("an unqualified release build consulted Triton package metadata")
+
+    monkeypatch.setattr(tuning, "version", unexpected)
+    assert not tuning._release_profiles()
 
 
 @pytest.mark.parametrize(
@@ -186,3 +220,42 @@ def test_joint_image_presets_match_projection_shapes_observed_in_forward():
     for label, rows, n, k in workloads:
         activation = torch.empty((1, rows, k), device="meta", dtype=torch.bfloat16)
         assert cases[label] == ("single", _triton_projection_shapes(activation, n, (False,)), ())
+
+
+@pytest.mark.slow
+@torch.inference_mode()
+def test_shipped_profiles_match_protected_pytorch_on_hardware(monkeypatch):
+    if not tuning._PROFILES:
+        pytest.skip("This build has no shipped NVFP4 Triton profiles")
+    device = torch.device("cuda:0")
+    if refusal := caps.static_refusal_reason(device):
+        pytest.skip(refusal)
+    context = caps._capability_key_for(device, torch.bfloat16)
+    fingerprint = tuning.stack_fingerprint(context)
+    stages = [stage for by_stack in tuning._PROFILES.values() for stage in by_stack.get(fingerprint, ())]
+    if not stages:
+        pytest.skip("This exact device and software stack has no shipped NVFP4 Triton profiles")
+    assert caps._native_compute_available(context)
+    monkeypatch.setattr(matmul, "_nvfp4_compute_override", True)
+    rng = torch.Generator(device=device).manual_seed(10729)
+
+    def check_stage(stage):
+        fixture = bench._fixture(stage, device, rng)
+
+        def observed_outputs(*, custom):
+            outputs = []
+            bench._verify_warm_route(
+                lambda f: outputs.extend(bench._stage_call(stage, f)), (fixture,), stage, custom=custom
+            )
+            return outputs
+
+        with monkeypatch.context() as protected:
+            protected.setattr(tuning, "_PROFILES", {})
+            expected = observed_outputs(custom=False)
+        actual = observed_outputs(custom=True)
+        assert all(
+            a.dtype == torch.bfloat16 and bench._same_bits(a, b) for a, b in zip(actual, expected, strict=True)
+        ), stage
+
+    for stage in stages:
+        check_stage(stage)

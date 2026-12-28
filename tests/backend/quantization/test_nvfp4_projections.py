@@ -5,13 +5,13 @@ import threading
 import weakref
 from subprocess import CalledProcessError
 from types import SimpleNamespace
-from typing import NamedTuple
 
 import pytest
 import torch
 
 from invokeai.backend.quantization import nvfp4_matmul as mmod
 from invokeai.backend.quantization.nvfp4 import NVFP4Linear
+from invokeai.backend.quantization.nvfp4_capability import _CapabilityKey
 from invokeai.backend.util.triton_kernels import TritonKernelHealth
 
 _TRITON_COMPILER_FAILURES = (
@@ -29,10 +29,6 @@ _TRITON_COMPILER_FAILURES = (
         for name in ("cl.exe", "gcc", "g++", "cc", "c++", "clang", "clang++")
     ),
 )
-
-
-class _Context(NamedTuple):
-    device: torch.device
 
 
 def _layer(value: float = 1.0) -> NVFP4Linear:
@@ -88,7 +84,7 @@ def _mock_group_runtime(
 ):
     modules = tuple(_layer(float(index + 1)) for index in range(module_count))
     x = torch.arange(input_rows * 64, dtype=torch.float32).reshape(input_rows, 64).to(torch.bfloat16)
-    context = _Context(x.device)
+    context = _CapabilityKey("test", x.device, x.dtype, "serial")
     group_scale = torch.tensor(0.125, dtype=torch.float32)
     factor_statuses = factor_statuses + (0,) * max(0, module_count - len(factor_statuses))
     stats_by_factor = {id(module.weight_scale_2): factor_statuses[index] for index, module in enumerate(modules)}
@@ -169,6 +165,12 @@ def _mock_group_runtime(
 @pytest.mark.parametrize("inference_mode", (False, True))
 def test_group_projects_once_in_order_under_no_grad_or_inference(monkeypatch, inference_mode):
     probe = _mock_group_runtime(monkeypatch)
+    shape = mmod.tuning.ProjectionShape(3, 128, 64, 3, True, False)
+    monkeypatch.setattr(
+        mmod.tuning,
+        "_PROFILES",
+        {"group": {mmod.tuning._GB10_STACK: {("group", (shape,) * 2, ()): ((16, 64, 64, 4, 2),) * 2}}},
+    )
     mode = torch.inference_mode() if inference_mode else torch.no_grad()
     with mode:
         outputs = mmod.try_nvfp4_projections(probe.x, probe.modules)
