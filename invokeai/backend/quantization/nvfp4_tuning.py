@@ -189,10 +189,13 @@ def _release_profiles() -> dict[StageKind, dict[StackFingerprint, dict[Stage, tu
     ):
         return {}
 
-    # Independently rechecked offline, then observed on real LTX-2.5, Krea-2 and Z-Image Turbo forwards.
+    # Independently rechecked offline, then observed on real model forwards.
     square_tile = (128, 128, 128, 4, 3)
     singles = {
         ProjectionShape(320, 16384, 4096, 320, False, False): (128, 64, 256, 4, 2),
+        ProjectionShape(512, 12288, 4096, 512, False, False): (64, 128, 128, 4, 3),  # Qwen3 and Qwen3-VL 8B MLP
+        ProjectionShape(4096, 3072, 3072, 2144, True, True): square_tile,  # Qwen-Image calibrated projections
+        ProjectionShape(4096, 12288, 3072, 3856, True, True): square_tile,
         ProjectionShape(4608, 6144, 6144, 4464, False, False): square_tile,
         ProjectionShape(4608, 16384, 6144, 2560, False, False): square_tile,
         ProjectionShape(4096, 3840, 3840, 2960, False, False): square_tile,

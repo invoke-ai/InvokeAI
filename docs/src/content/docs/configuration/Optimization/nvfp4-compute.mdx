@@ -66,11 +66,12 @@ unsupported layouts and layers that exceed the validation memory budget use deco
 path, even with `fp8_compute_full_precision_hints: false`.
 
 With `nvfp4_compute: true`, InvokeAI automatically uses Triton multiplication for qualified projection
-shapes from LTX-2.5 Dev, Krea-2 Turbo and Z-Image Turbo on two measured stacks. Profiles match the
-actual projection shape and exact device and software builds.
+shapes on two measured stacks. Profiles match the actual projection shape and exact device and
+software builds.
 
 - **Linux aarch64 with NVIDIA GB10 (SM 12.1).** Driver 580.178.04, PyTorch `2.14.1+cu130`, CUDA 13.0
-  and Triton 3.8.0. The 27 profiles include individual and grouped image projections.
+  and Triton 3.8.0. The 30 profiles cover LTX-2.5 Dev, Krea-2 Turbo, Z-Image Turbo, two calibrated
+  Qwen-Image projection shapes and one feed-forward shape measured in both Qwen3 8B and Qwen3-VL 8B.
 - **Windows ARM64 with NVIDIA RTX Spark N1X (SM 12.1).** Driver 621.47, PyTorch `2.14.0+cu134`, CUDA 13.4
   and `triton-windows==3.8.0.post29`. The 17 profiles include grouped image projections, LTX-2.5 Dev
   grouped and cross-attention projections, and an LTX-2.5 Dev video feed-forward projection.
@@ -142,6 +143,14 @@ every step. GB10 used the release selector, and N1X used the same grouped profil
 table. In separate GB10 single-forward tests with the same multiplication profiles in both arms,
 native activation conversion lowered the warm paired median by 0.45% to 1.69% with identical output
 and peak GPU memory. See [Triton NVFP4 qualification](/development/guides/qualify-nvfp4-triton/).
+
+**Qwen3 8B and Qwen3-VL 8B on Linux GB10.** At 512 tokens, the individual feed-forward profile reduced
+median prefill time from 241.479 ms to 231.609 ms on Qwen3 8B and from 114.871 ms to 87.752 ms on
+Qwen3-VL 8B. Qwen3-VL first-token time went from 123.652 ms to 97.060 ms. Outputs and peak GPU
+memory matched the prior selector in these tests.
+
+**Qwen-Image on Linux GB10.** With 512 conditioning tokens at 1024×1024, two calibrated single-projection
+profiles reduced median forward time from 2.081 s to 1.996 s with bit-identical output.
 
 ## Scales, adapters, and batches
 

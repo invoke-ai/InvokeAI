@@ -40,15 +40,29 @@ def benchmark_cli(monkeypatch, admitted_cuda):
     return seen
 
 
-@pytest.mark.parametrize("option", ["--model-presets", "--shared-presets"])
-def test_model_presets_exclude_smoke_and_recheck_loads_the_report(monkeypatch, tmp_path, benchmark_cli, option):
+@pytest.mark.parametrize(
+    ("option", "legacy_report"),
+    [("--model-presets", False), ("--model-presets", True), ("--shared-presets", False)],
+)
+def test_preset_cases_exclude_smoke_and_recheck_saved_labels(
+    monkeypatch, tmp_path, benchmark_cli, option, legacy_report
+):
     candidate = tmp_path / "candidate.json"
     monkeypatch.setattr(sys, "argv", ["benchmark_nvfp4", option, "--bias-control", "--output", str(candidate)])
     bench.main()
     first = json.loads(candidate.read_text(encoding="utf-8"))
     if option == "--model-presets":
-        assert len(first["cases"]) == 46
+        assert len(first["cases"]) == 49
         assert set(first["cases"]) == set(bench._cases()) - {"smoke", "smoke-group", "smoke-cross"}
+        qwen = {
+            "qwen3-8b-prefill512-ff-in": [512, 12288, 4096, 512, False, False],
+            "qwen-image-4096-attention": [4096, 3072, 3072, 2144, True, True],
+            "qwen-image-4096-ff-in": [4096, 12288, 3072, 3856, True, True],
+        }
+        assert list(first["cases"])[-3:] == list(qwen)
+        assert {label: first["cases"][label]["stage"] for label in qwen} == {
+            label: ["single", [shape], []] for label, shape in qwen.items()
+        }
     else:
         # Expected geometries from the protected model dispatches, with the actual shared projection arities.
         z_image = (
@@ -69,6 +83,10 @@ def test_model_presets_exclude_smoke_and_recheck_loads_the_report(monkeypatch, t
         }
     assert benchmark_cli == [None] * len(first["cases"])
     assert first["bias_control"]["seed"] == 1_000_003
+
+    if legacy_report:
+        first["cases"] = dict(list(first["cases"].items())[:46])
+        candidate.write_text(json.dumps(first), encoding="utf-8")
 
     second_path = tmp_path / "recheck.json"
     benchmark_cli.clear()

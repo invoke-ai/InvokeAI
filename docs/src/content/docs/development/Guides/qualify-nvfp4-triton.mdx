@@ -17,8 +17,8 @@ uv run --no-sync python -m scripts.benchmark_nvfp4 --case smoke --case smoke-gro
   --fixtures 2 --iterations 2 --top 1 --output nvfp4-smoke.json
 ```
 
-Use the listed cases to select projections for LTX-2.5 Dev, Krea-2 or Z-Image Turbo. Use `--single`, `--group`
-or `--cross` for a custom shape. The runner first compares Triton and PyTorch with identical prepacked
+Use the listed cases to select projections from LTX-2.5 Dev, Krea-2 Turbo, Z-Image Turbo and Qwen workloads.
+Use `--single`, `--group` or `--cross` for a custom shape. The runner first compares Triton and PyTorch with identical prepacked
 operands and checks that Triton compiled to native NVFP4 instructions. It checks packed bytes, scales
 and output against the reference, then compares warm
 projection timings in alternating pairs. The whole projection includes validation, packing, multiplication,
@@ -47,7 +47,7 @@ timed candidates keeps the per-case diagnostics in its report and exits with a n
 `--shared-presets` selects 12 groups from Z-Image Turbo and Krea-2 Turbo. The Z-Image cases cover
 Q/K/V and feed-forward `w1` and `w3` in joint blocks and image refiners at 1024×1024 and 2048×2048,
 plus the 512-token context refiner. The Krea-2 cases cover K/V and feed-forward gate/up in the main
-blocks at 1024×1024 with 512 conditioning tokens. `--model-presets` selects the original 46 cases.
+blocks at 1024×1024 with 512 conditioning tokens.
 
 ```sh
 uv run --no-sync python -m scripts.benchmark_nvfp4 --shared-presets --seed 0 \
@@ -61,8 +61,8 @@ the guarded arm uses Triton multiplication. A passing candidate needs exact pack
 the expected native route and operation counts, and the timing threshold on each seed. Benchmark
 the ungrouped calls separately to determine whether sharing improves on the existing selector.
 
-On the GB10 and N1X stacks described below, 10 of 12 groups on GB10 and 9 of 12 on N1X met
-the synthetic screening criteria on both seeds. The two Z-Image context refiner groups missed the
+In the separate shared-preset screen, 10 of 12 GB10 groups and 9 of 12 N1X groups met the synthetic
+screening criteria on both seeds. The two Z-Image context refiner groups missed the
 threshold on both stacks. The 1024×1024 Z-Image image refiner `w1` and `w3` group also missed it on N1X.
 
 ## Trace an installed model
@@ -117,7 +117,10 @@ Use your existing InvokeAI Python and CUDA environment on a system that meets th
 [native eligibility requirements](/configuration/optimization/nvfp4-compute/#native-eligibility).
 Run both commands from the repository root on the same hardware and software stack. The standalone
 benchmark supplies its own synthetic weights and inputs and runs independently of the UI and database.
-The first pass covers 58 cases across the 46 model presets and the 12 shared image groups.
+The first pass covers 61 cases across 49 model presets and 12 shared image groups. The model presets
+include the original 46 cases plus one Qwen3 8B and Qwen3-VL 8B feed-forward shape and two calibrated
+Qwen-Image shapes. The recheck command uses the cases recorded in `first.json`, including when that
+file comes from an earlier preset run.
 
 ```sh
 uv run --no-sync python -m scripts.benchmark_nvfp4 --model-presets --shared-presets \
@@ -147,9 +150,10 @@ On Windows ARM64 with an NVIDIA RTX Spark N1X (SM 12.1), driver 621.47, PyTorch 
 CUDA 13.4 and `triton-windows==3.8.0.post29`, 19 of 46 signatures qualified on both seeds. Those
 covered 10 LTX-2.5, three Krea-2 and six Z-Image cases.
 
-Both stacks ran the 46 `--model-presets` cases with `--fixtures 3 --iterations 4 --top 2` on both seeds and
+Both stacks ran the original 46 model presets with `--fixtures 3 --iterations 4 --top 2` on both seeds and
 `--host-control` on seed 0. Seven joint image and text presets cover projection shapes that depend on text
-token counts. The separate 12-group screen is described under [Screen shared activation packing](#screen-shared-activation-packing).
+token counts. A later GB10 screen combined those 46 cases with the 12 shared groups for 58 cases. The
+N1X group results come from the [separate shared-preset screen](#screen-shared-activation-packing).
 
 Activation packing matched byte for byte in all 46 cases on each stack. With identical prepacked inputs,
 all 642 tile checks matched on GB10. On N1X, 88 of 642 checks differed. All 11 tested tiles differed for
@@ -350,6 +354,17 @@ and there were no fallbacks. The table reports native conversion launches from s
 | Z-Image Turbo, 1024×1024 | 1.107 s | 1.100 s | 0.70% | 120 |
 | Z-Image Turbo, 2048×2048 | 5.148 s | 5.132 s | 0.45% | 684 |
 
+GB10 Krea-2 K/V missed the 2% software packing threshold in the 58-case screen. With native
+conversion enabled, the release group matched output bit for bit and won all six warm pairs on each of
+three seeds. The median paired time fell by 10.01%–11.42% against protected grouping and 39.83%–39.95%
+against automatic single projections.
+
+With fresh seed 32716 and 512-token conditioning, the release selector combined shared projections and
+native conversion and won all six warm pairs against automatic single projections with software packing.
+Single-forward medians went from 1.551 s to 1.501 s for Krea-2 Turbo at 1024×1024, from 1.167 s
+to 1.108 s for Z-Image Turbo at 1024×1024, and from 5.428 s to 5.219 s for Z-Image Turbo at
+2048×2048. Outputs and peak GPU memory matched in each pair, with zero fallbacks.
+
 ## Checkpoint-specific eligibility
 
 Trace the installed checkpoint before evaluating shared packing. Projections can read the same input
@@ -360,23 +375,51 @@ On GB10, the same Qwen-Image generation checkpoint ran at 1024×1024 and at 1024
 512×512 reference. It had calibrated scales in 359 of 360 packed layers. All 60 image Q/K/V groups
 were ineligible for sharing. The tested Qwen2.5-VL 7B checkpoint had calibrated scales in all 196
 packed layers. The tested Qwen2.5-VL 7B and Qwen3-VL 8B checkpoints had no packed vision layers.
+The published calibrated Z-Image Turbo checkpoint used protected PyTorch for its 1024×1024 and
+1024×768 forwards at 128 tokens, with bit-identical output under automatic selection.
 
 Qwen3 4B and 8B, Qwen3-VL 8B and Mistral Small 3 used dynamic scaling in the tested checkpoints.
-At 128 and 512 tokens, automatic selection kept the protected routes and matched protected-only
-prefill bit for bit. Qwen3-VL 8B also matched the first token ID and the next token ID with a populated
-KV cache at both lengths. The Qwen-Image and Qwen2.5-VL trials likewise matched on protected routes.
+The tested Qwen3 4B and Mistral Small 3 prefill calls used protected PyTorch at 128 and 512 tokens
+and matched bit for bit under automatic selection. Qwen2.5-VL also matched on protected routes.
 
 For FLUX.3, qualify on actual NVFP4 checkpoint files and verify the packed weight and scale layouts
 of Q/K/V after the loader splits fused projections.
+
+### Qwen single-projection profiles on GB10
+
+A separate two-seed screen tested 46 single-projection signatures traced from Qwen and Mistral
+checkpoints. The three signatures that qualified on both seeds are included in `--model-presets`. The
+512×12288×4096 signature (rows × output width × input width) matched individual feed-forward gate
+and up projections in the tested Qwen3 8B and Qwen3-VL 8B checkpoints. Both models reached it through
+their normal module calls. The tested 128-token calls and single-row cached decode used the protected route.
+
+At 512 tokens, the compared hidden states matched bit for bit and the Qwen3-VL first token ID matched.
+Peak allocated and reserved GPU memory matched across the six alternating warm pairs.
+
+| GB10 workload | Prior selector warm median | Profile warm median | Pairs won | Profile calls |
+| --- | ---: | ---: | ---: | ---: |
+| Qwen3 8B prefill | 241.479 ms | 231.609 ms | 5 of 6 | 30 |
+| Qwen3-VL 8B prefill | 114.871 ms | 87.752 ms | 6 of 6 | 72 |
+| Qwen3-VL 8B first token | 123.652 ms | 97.060 ms | 6 of 6 | 72 |
+
+A repeat at seed 147517 matched outputs exactly and won all six 512-token prefill pairs for each
+model. Median paired time fell by 4.53% on Qwen3 8B and 23.41% on Qwen3-VL 8B.
+
+Qwen-Image qualified two calibrated single-projection signatures at 4096×3072×3072 and
+4096×12288×3072. Each forward completed 240 calls of the first shape and 60 of the second. The
+profiles won all six warm pairs for each case with bit-identical output. The warm median fell from
+2.081 s to 1.996 s at 1024×1024 with 512 conditioning tokens, and from 1.842 s to 1.749 s at
+1024×768 with 128 tokens and a 512×512 reference. Peak reserved memory matched and peak allocated
+memory fell by 0.75 MiB in both cases.
 
 ## Qualify a production profile
 
 The release table contains the following qualified projection signatures for the measured stacks.
 
-| Stack | LTX-2.5 Dev | Krea-2 Turbo | Z-Image Turbo | Total |
-| --- | ---: | ---: | ---: | ---: |
-| Linux aarch64 GB10 | 7 | 4 | 16 | 27 |
-| Windows ARM64 N1X | 8 | 2 | 7 | 17 |
+| Stack | LTX-2.5 Dev | Krea-2 Turbo | Z-Image Turbo | Qwen-Image | Qwen3 and Qwen3-VL | Total |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Linux aarch64 GB10 | 7 | 4 | 16 | 2 | 1 | 30 |
+| Windows ARM64 N1X | 8 | 2 | 7 | 0 | 0 | 17 |
 
 On GB10, Krea-2 contributes two individual and two grouped signatures, and Z-Image contributes eight
 individual and eight grouped signatures. All nine image signatures on N1X are grouped. The runtime checks

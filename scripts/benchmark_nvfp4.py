@@ -44,8 +44,8 @@ def _shape(rows: int, n: int, k: int, bias: bool = True, calibrated: bool = Fals
 
 
 def _cases() -> dict[str, Stage]:
-    def single(rows: int, n: int, k: int, *, bias: bool = True) -> Stage:
-        return ("single", (_shape(rows, n, k, bias),), ())
+    def single(rows: int, n: int, k: int, *, bias: bool = True, calibrated: bool = False) -> Stage:
+        return ("single", (_shape(rows, n, k, bias=bias, calibrated=calibrated),), ())
 
     cases = {
         # Keep synthetic smoke shapes independent of the measured bias-rounding table.
@@ -86,6 +86,9 @@ def _cases() -> dict[str, Stage]:
         cases[f"{name}-attention"] = single(rows, 3840, 3840, bias=False)
         cases[f"{name}-ff-in"] = single(rows, 10240, 3840, bias=False)
         cases[f"{name}-ff-out"] = single(rows, 3840, 10240, bias=False)
+    cases["qwen3-8b-prefill512-ff-in"] = single(512, 12288, 4096, bias=False)
+    cases["qwen-image-4096-attention"] = single(4096, 3072, 3072, calibrated=True)
+    cases["qwen-image-4096-ff-in"] = single(4096, 12288, 3072, calibrated=True)
     return cases
 
 
@@ -880,7 +883,9 @@ def main() -> None:
         "--case", action="append", choices=cases, metavar="NAME", help="select a preset; repeat for multiple stages"
     )
     parser.add_argument(
-        "--model-presets", action="store_true", help="select all LTX-2.5, Krea-2 and Z-Image Turbo presets"
+        "--model-presets",
+        action="store_true",
+        help="select measured presets for LTX-2.5, Krea-2, Z-Image Turbo, Qwen3, Qwen3-VL and Qwen-Image",
     )
     parser.add_argument("--shared-presets", action="store_true", help="select traced Krea-2 and Z-Image Turbo groups")
     custom = parser.add_mutually_exclusive_group()
@@ -927,7 +932,11 @@ def main() -> None:
         if args.seed == previous_seed:
             parser.error("--recheck requires a different --seed")
     requested = (
-        {label: stage for label, stage in presets.items() if label.startswith(("ltx-", "krea2-", "z-image-"))}
+        {
+            label: stage
+            for label, stage in presets.items()
+            if label.startswith(("ltx-", "krea2-", "z-image-", "qwen3-", "qwen-image-"))
+        }
         if args.model_presets
         else {}
     )

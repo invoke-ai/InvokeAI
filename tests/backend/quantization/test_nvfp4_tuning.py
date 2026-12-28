@@ -25,6 +25,11 @@ _NATIVE_PACK_CASES = (
     "z-image-2048-joint-text512-w1-w3",
     "z-image-2048-image-refiner-qkv",
 )
+_QWEN_SINGLE_PROFILES = (
+    (tuning.ProjectionShape(512, 12288, 4096, 512, False, False), ((64, 128, 128, 4, 3),)),
+    (tuning.ProjectionShape(4096, 3072, 3072, 2144, True, True), ((128, 128, 128, 4, 3),)),
+    (tuning.ProjectionShape(4096, 12288, 3072, 3856, True, True), ((128, 128, 128, 4, 3),)),
+)
 
 
 @pytest.fixture
@@ -133,6 +138,26 @@ def test_gb10_release_profile_selects_only_the_measured_variant(monkeypatch, gb1
     assert tuning.select_triton_tiles(replace(context, driver="580.178.05"), "single", (joint_attention,)) is None
     monkeypatch.setattr(tuning, "version", lambda name: "3.8.1")
     assert not tuning._release_profiles()
+
+
+@pytest.mark.parametrize(("shape", "tiles"), _QWEN_SINGLE_PROFILES)
+def test_gb10_qwen_single_profiles_require_the_exact_software_packed_stage(monkeypatch, gb10_build, shape, tiles):
+    context = gb10_build
+    profiles = tuning._release_profiles()
+    monkeypatch.setattr(tuning, "_RELEASE_PROFILES", profiles)
+    monkeypatch.setattr(tuning, "_PROFILES", profiles)
+    assert tuning.select_triton_tiles(context, "single", (shape,)) == tiles
+    assert not tuning._uses_native_packing(context, ("single", (shape,), ()), tiles)
+
+    for variant in (
+        shape._replace(bias=not shape.bias),
+        shape._replace(calibrated=not shape.calibrated),
+        shape._replace(rows=shape.rows + 1),
+        shape._replace(chunk_rows=shape.chunk_rows - 16),
+    ):
+        assert tuning.select_triton_tiles(context, "single", (variant,)) is None
+    assert tuning.select_triton_tiles(replace(context, driver="580.178.05"), "single", (shape,)) is None
+    assert tuning.select_triton_tiles(context, "single", (shape,)) == tiles
 
 
 def test_release_native_packing_matches_only_rechecked_reachable_stages(monkeypatch, gb10_build):
@@ -313,6 +338,8 @@ def test_n1x_release_selects_only_screened_ltx_stages(monkeypatch, n1x_build):
 
     video_ff_out = tuning.ProjectionShape(320, 4096, 16384, 320, False, False)
     assert tuning.select_triton_tiles(context, "single", (video_ff_out,)) == ((128, 64, 256, 4, 2),)
+    for shape, _ in _QWEN_SINGLE_PROFILES:
+        assert tuning.select_triton_tiles(context, "single", (shape,)) is None
     assert tuning.select_triton_tiles(context, "group", (audio,) * 3) == (audio_tile,) * 3
     for projections, tiles in (
         ((audio_9, video_9, video_9), (audio_tile, short_video_tile, short_video_tile)),
