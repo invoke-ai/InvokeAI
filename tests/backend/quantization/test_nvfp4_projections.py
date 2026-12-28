@@ -3,6 +3,7 @@ from __future__ import annotations
 import importlib
 import threading
 import weakref
+from subprocess import CalledProcessError
 from types import SimpleNamespace
 from typing import NamedTuple
 
@@ -248,7 +249,7 @@ def test_unavailable_triton_logs_once_and_declines_grouped_path(
 
 @pytest.mark.parametrize(
     "failure",
-    _TRITON_COMPILER_FAILURES,
+    (*_TRITON_COMPILER_FAILURES, CalledProcessError(1, ["gcc", "driver.c", "-shared", "-o", "cuda_utils.so"])),
 )
 def test_lazy_compiler_failure_retires_grouped_fused_path_once(monkeypatch: pytest.MonkeyPatch, caplog, failure):
     caplog.set_level("INFO", logger=mmod.__name__)

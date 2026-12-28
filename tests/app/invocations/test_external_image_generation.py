@@ -5,9 +5,11 @@ from unittest.mock import MagicMock
 import pytest
 from PIL import Image
 
+from invokeai.app.invocations import baseinvocation
 from invokeai.app.invocations.external_image_generation import OpenAIImageGenerationInvocation
 from invokeai.app.invocations.fields import ImageField
 from invokeai.app.invocations.model import ModelIdentifierField
+from invokeai.app.invocations.primitives import ImageCollectionOutput
 from invokeai.app.services.external_generation.external_generation_common import (
     ExternalGeneratedImage,
     ExternalGenerationResult,
@@ -232,14 +234,13 @@ def test_paid_external_generation_preserves_cache_revision_across_model_edit(
     editor_finished = threading.Event()
     node_finished = threading.Event()
     results: list[BaseException | None] = []
-    original_wait_for = cache._settings.wait_for
+    original_sleep = baseinvocation.sleep
 
-    def observe_wait_for(predicate, timeout=None):
-        if threading.current_thread().name == "paid-node" and cache._writers:
-            node_waiting.set()
-        return original_wait_for(predicate, timeout)
+    def observe_wait(seconds: float) -> None:
+        node_waiting.set()
+        original_sleep(seconds)
 
-    monkeypatch.setattr(cache._settings, "wait_for", observe_wait_for)
+    monkeypatch.setattr(baseinvocation, "sleep", observe_wait)
 
     def edit_record() -> None:
         cache.begin_update()
@@ -364,7 +365,7 @@ def test_paid_external_generation_without_cache_does_not_wait_for_model_edit(
         assert provider.generate.call_count == 2
 
 
-def test_paid_external_generation_canceled_after_cache_revision_wait_does_not_dispatch(
+def test_paid_external_generation_cancels_before_the_model_edit_finishes(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     model_config = _build_model()
@@ -386,14 +387,13 @@ def test_paid_external_generation_canceled_after_cache_revision_wait_does_not_di
         prompt="p",
     )
     node_waiting = threading.Event()
-    original_wait_for = cache._settings.wait_for
+    original_sleep = baseinvocation.sleep
 
-    def observe_wait_for(predicate, timeout=None):
-        if threading.current_thread().name == "paid-node" and cache._writers:
-            node_waiting.set()
-        return original_wait_for(predicate, timeout)
+    def observe_wait(seconds: float) -> None:
+        node_waiting.set()
+        original_sleep(seconds)
 
-    monkeypatch.setattr(cache._settings, "wait_for", observe_wait_for)
+    monkeypatch.setattr(baseinvocation, "sleep", observe_wait)
     results: list[BaseException | None] = []
 
     def run() -> None:
@@ -409,6 +409,8 @@ def test_paid_external_generation_canceled_after_cache_revision_wait_does_not_di
         node.start()
         assert node_waiting.wait(timeout=2), "paid node did not wait for its pending cache revision"
         context.util.is_canceled.return_value = True
+        node.join(timeout=1)
+        assert not node.is_alive(), "canceling a paid node should release the worker during a model edit"
     finally:
         cache.end_update(changed=False)
         node.join(timeout=2)
@@ -416,3 +418,75 @@ def test_paid_external_generation_canceled_after_cache_revision_wait_does_not_di
     assert not node.is_alive()
     assert len(results) == 1 and isinstance(results[0], CanceledException)
     provider.generate.assert_not_called()
+
+
+@pytest.mark.parametrize("edit_starts_before_provider", [True, False], ids=["lookup", "save"])
+def test_paid_external_generation_wait_times_out_while_the_model_edit_is_open(
+    monkeypatch: pytest.MonkeyPatch, edit_starts_before_provider: bool
+) -> None:
+    monkeypatch.setattr(baseinvocation, "_PAID_CACHE_REVISION_TIMEOUT", 0)
+    model_config = _build_model()
+    context = _build_context(model_config, Image.new("RGB", (16, 16)))
+    provider = context._services.external_generation
+    cache = MemoryInvocationCache(max_cache_size=5)
+    services = SimpleNamespace(
+        configuration=SimpleNamespace(node_cache_size=5, multiuser=False),
+        invocation_cache=cache,
+        intermediates=MagicMock(),
+        logger=MagicMock(),
+        external_generation=provider,
+    )
+    context._services = services
+    invocation = OpenAIImageGenerationInvocation(
+        id="external_node",
+        model=ModelIdentifierField.from_config(model_config),
+        mode="txt2img",
+        prompt="p",
+    )
+    writer_ready = threading.Event()
+
+    def begin_edit() -> None:
+        cache.begin_update()
+        writer_ready.set()
+
+    editor = threading.Thread(target=begin_edit)
+
+    def generate(_request) -> ExternalGenerationResult:
+        editor.start()
+        assert writer_ready.wait(timeout=2), "the cache read guard survived provider dispatch"
+        return provider.generate.return_value
+
+    if edit_starts_before_provider:
+        begin_edit()
+    else:
+        provider.generate.side_effect = generate
+
+    results: list[BaseException | baseinvocation.BaseInvocationOutput] = []
+
+    def run() -> None:
+        try:
+            results.append(invocation.invoke_internal_with_effects(context, services).output)
+        except BaseException as error:
+            results.append(error)
+
+    node = threading.Thread(target=run)
+    try:
+        node.start()
+        assert writer_ready.wait(timeout=2)
+        node.join(timeout=1)
+        assert not node.is_alive(), "the cache revision wait exceeded its deadline"
+    finally:
+        if editor.ident is not None:
+            editor.join(timeout=3)
+        if writer_ready.is_set():
+            cache.end_update(changed=True)
+        node.join(timeout=2)
+
+    assert len(results) == 1
+    if edit_starts_before_provider:
+        assert isinstance(results[0], TimeoutError)
+        provider.generate.assert_not_called()
+    else:
+        assert isinstance(results[0], ImageCollectionOutput)
+        assert results[0].collection == [ImageField(image_name="result.png")]
+        provider.generate.assert_called_once()

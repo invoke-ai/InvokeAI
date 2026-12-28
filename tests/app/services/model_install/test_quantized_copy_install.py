@@ -4,6 +4,7 @@ import gc
 import json
 import logging
 import multiprocessing
+import os
 import threading
 import time
 import weakref
@@ -53,7 +54,7 @@ def _hold_quantized_copy_scratch_claim(models_root_text: str, job_id: int, suffi
     scratch_root = models_root / ".convert_tmp"
     scratch_root.mkdir(parents=True, exist_ok=True)
     ledger = InstallStagingLedger(models_root, logging.getLogger("test-quantized-copy-recovery"))
-    with ledger.claim(scratch_root):
+    with model_install_default._quantized_copy_scratch_lock(scratch_root), ledger.claim(scratch_root):
         staging_path = scratch_root / f"quantized_copy_{job_id}_{suffix}"
         staging_path.mkdir()
         _write_owned_quantized_staging_marker(staging_path, job_id)
@@ -754,6 +755,44 @@ def test_quantized_copy_cancel_during_encoding_cleans_only_its_temporary_output(
         mm2_installer.restart_failed(job)
 
 
+def test_quantized_copy_recovery_preserves_live_writer_when_its_pid_is_invisible(
+    mm2_installer, installed_source, mm2_app_config, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source, _ = installed_source
+    entered = threading.Event()
+    resume = threading.Event()
+
+    def block_writer() -> None:
+        entered.set()
+        assert resume.wait(timeout=5)
+
+    _install_fake_backend(monkeypatch, mm2_installer, write=block_writer)
+    job = mm2_installer.save_quantized_copy(source.key, "Copy in another PID namespace", "int8")
+    try:
+        assert entered.wait(timeout=5)
+        scratch_root = mm2_app_config.models_path / ".convert_tmp"
+        (staging_path,) = scratch_root.glob(f"quantized_copy_{job.id}_*")
+        claim_path = scratch_root.with_name(f".{scratch_root.name}{INSTALL_ACTIVE_SENTINEL}")
+        real_process = install_staging_ledger.psutil.Process
+
+        def process_from_other_namespace(pid: int | None = None):
+            if pid == os.getpid():
+                raise install_staging_ledger.psutil.NoSuchProcess(pid)
+            return real_process(pid)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(install_staging_ledger.psutil, "Process", process_from_other_namespace)
+            mm2_installer._ledger.sweep_stale_claims()
+        assert not claim_path.exists()
+
+        mm2_installer._recover_abandoned_quantized_copy_staging()
+        assert staging_path.is_dir()
+    finally:
+        resume.set()
+
+    assert mm2_installer.wait_for_job(job, timeout=5).status is InstallStatus.COMPLETED
+
+
 def test_quantized_copy_verification_failure_does_not_register_or_leave_staging(
     mm2_installer, installed_source, mm2_app_config, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -947,7 +986,8 @@ def test_quantized_copy_rolls_back_output_when_name_collides_after_queue(
     assert len(mm2_installer.record_store.all_models()) == 2
     assert list((mm2_app_config.models_path / ".convert_tmp").iterdir()) == []
     assert set(mm2_app_config.models_path.iterdir()) == initial_models_entries | {
-        mm2_app_config.models_path / ".convert_tmp"
+        mm2_app_config.models_path / ".convert_tmp",
+        mm2_app_config.models_path / ".invokeai_quantized_copy.lock",
     }
 
 
@@ -1192,8 +1232,16 @@ def test_quantized_copy_startup_removes_only_abandoned_staging_and_is_idempotent
         active_claim.release()
 
 
+@pytest.mark.parametrize(
+    "serializer_contents",
+    [
+        {".tmp4caeAB": b"interrupted serializer output"},
+        {".tmp000000": b"must remain", "checkpoint.safetensors": b"preflight"},
+    ],
+    ids=["encoding", "preflight"],
+)
 def test_quantized_copy_startup_removes_only_owned_serializer_temporary_files(
-    mm2_installer, mm2_app_config, monkeypatch: pytest.MonkeyPatch
+    mm2_installer, mm2_app_config, serializer_contents: dict[str, bytes], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     scratch_root = mm2_app_config.models_path / ".convert_tmp"
     scratch_root.mkdir()
@@ -1208,8 +1256,8 @@ def test_quantized_copy_startup_removes_only_owned_serializer_temporary_files(
     (serializer_dir / ".invokeai_quantized_copy_serializer_owner").write_bytes(
         b"invokeai-quantized-copy-serializer-v1\n34\ncheckpoint.safetensors\n"
     )
-    temporary_file = serializer_dir / ".tmp4caeAB"
-    temporary_file.write_bytes(b"interrupted serializer output")
+    for name, contents in serializer_contents.items():
+        (serializer_dir / name).write_bytes(contents)
 
     unsafe = scratch_root / "quantized_copy_35_cd34ef56"
     unsafe.mkdir()
@@ -1408,6 +1456,9 @@ def test_quantized_copy_startup_reclaims_killed_owner_and_preserves_live_cross_p
     live_staging = mm2_app_config.models_path / ".convert_tmp" / "quantized_copy_27_gg34hh56"
     try:
         assert live_ready.wait(timeout=30)
+        # Losing visibility of a live owner can remove its PID-based claim without releasing its kernel lock.
+        scratch_root = live_staging.parent
+        scratch_root.with_name(f".{scratch_root.name}{INSTALL_ACTIVE_SENTINEL}").unlink()
         restart()
         assert (live_staging / "checkpoint.safetensors").read_bytes() == b"partial checkpoint"
         live_release.set()
@@ -1422,17 +1473,25 @@ def test_quantized_copy_startup_reclaims_killed_owner_and_preserves_live_cross_p
             live_owner.join(timeout=30)
 
 
+@pytest.mark.parametrize("failure", ["unsupported", "replaces_collision"])
 def test_quantized_copy_requires_atomic_noreplace_before_encoding(
-    mm2_installer, installed_source, mm2_app_config, monkeypatch: pytest.MonkeyPatch
+    mm2_installer, installed_source, mm2_app_config, failure: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     source, source_path = installed_source
     writer_called = threading.Event()
     _install_fake_backend(monkeypatch, mm2_installer, write=writer_called.set)
 
-    def unsupported_rename(_src: Path, _dst: Path) -> None:
-        raise OSError("atomic no-replace rename is unsupported")
+    real_rename = model_install_default.rename_noreplace
 
-    monkeypatch.setattr(model_install_default, "rename_noreplace", unsupported_rename)
+    def unsafe_rename(src: Path, dst: Path) -> None:
+        if failure == "unsupported":
+            raise OSError("atomic no-replace rename is unsupported")
+        if dst.exists():
+            src.replace(dst)
+        else:
+            real_rename(src, dst)
+
+    monkeypatch.setattr(model_install_default, "rename_noreplace", unsafe_rename)
     job = mm2_installer.save_quantized_copy(source.key, "Unsupported filesystem", "int8")
 
     assert mm2_installer.wait_for_job(job, timeout=5).status is InstallStatus.ERROR
@@ -1443,3 +1502,35 @@ def test_quantized_copy_requires_atomic_noreplace_before_encoding(
     assert mm2_installer.record_store.get_model(source.key) == source
     assert len(mm2_installer.record_store.all_models()) == 1
     assert list((mm2_app_config.models_path / ".convert_tmp").iterdir()) == []
+
+
+@pytest.mark.parametrize("lock_type", ["symlink", "hardlink", "fifo"])
+def test_quantized_copy_rejects_an_unsafe_staging_lock(
+    mm2_installer, installed_source, mm2_app_config, tmp_path: Path, lock_type: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source, _ = installed_source
+    writer_called = threading.Event()
+    _install_fake_backend(monkeypatch, mm2_installer, write=writer_called.set)
+    target = tmp_path / "unrelated"
+    target.write_bytes(b"do not truncate")
+    lock_path = mm2_app_config.models_path / ".invokeai_quantized_copy.lock"
+    assert not lock_path.exists()
+    if lock_type == "fifo" and not hasattr(os, "mkfifo"):
+        pytest.skip("This platform cannot create a FIFO.")
+    try:
+        if lock_type == "symlink":
+            lock_path.symlink_to(target)
+        elif lock_type == "hardlink":
+            lock_path.hardlink_to(target)
+        else:
+            os.mkfifo(lock_path)
+    except (OSError, NotImplementedError):
+        pytest.skip(f"This filesystem cannot create a {lock_type}.")
+    lock_stat = lock_path.lstat()
+
+    job = mm2_installer.save_quantized_copy(source.key, "Unsafe staging lock", "int8")
+
+    assert mm2_installer.wait_for_job(job, timeout=5).status is InstallStatus.ERROR
+    assert not writer_called.is_set()
+    assert lock_path.lstat() == lock_stat
+    assert target.read_bytes() == b"do not truncate"

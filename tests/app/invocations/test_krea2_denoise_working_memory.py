@@ -19,6 +19,7 @@ from unittest.mock import patch
 import gguf
 import pytest
 import torch
+from diffusers.models.transformers.transformer_krea2 import Krea2Transformer2DModel
 from torch.profiler import ProfilerActivity, profile
 
 from invokeai.backend.krea2 import denoise_working_memory
@@ -469,20 +470,58 @@ class TestSidecarResidual:
         assert output.nbytes <= peak <= reserved, f"CPU sidecar peak {peak:,} bytes, reserved {reserved:,} bytes"
 
     @pytest.mark.parametrize(
-        ("path", "rows"),
-        [("time_mod_proj", 1), ("text_fusion.layerwise_blocks.0.attn.to_q", 3072)],
-        ids=["timestep-projection", "text-fusion"],
+        "path",
+        [
+            pytest.param("text_fusion.layerwise_blocks.0.attn.to_q", id="layerwise"),
+            pytest.param("text_fusion.projector", id="projector"),
+            pytest.param("text_fusion.refiner_blocks.0.ff.down", id="refiner"),
+        ],
     )
-    def test_outer_dora_uses_logical_dimensions_and_its_activation_rows(self, nvfp4_dora, path: str, rows: int) -> None:
-        layer, dora = nvfp4_dora
-        text_fusion = torch.nn.Module()
-        text_fusion.layerwise_blocks = torch.nn.ModuleList([_attention_block(layer)])
-        model = _transformer(**({"time_mod_proj": layer} if path == "time_mod_proj" else {"text_fusion": text_fusion}))
-        features = _features(model, image=256, text=3072, loras=[_patch((path, dora))])
+    @pytest.mark.parametrize(("text", "style_text"), [(7, 0), (3, 7)], ids=["target-caption", "longer-style-caption"])
+    def test_text_fusion_dora_reserves_the_actual_linear_output(self, path: str, text: int, style_text: int) -> None:
+        model = Krea2Transformer2DModel(
+            num_layers=0,
+            attention_head_dim=8,
+            num_attention_heads=1,
+            num_key_value_heads=1,
+            intermediate_size=16,
+            text_hidden_dim=8,
+            num_text_layers=3,
+            text_num_attention_heads=2,
+            text_num_key_value_heads=2,
+            text_intermediate_size=16,
+            num_layerwise_text_blocks=1,
+            num_refiner_text_blocks=1,
+            axes_dims_rope=(2, 2, 4),
+        )
+        linear = model.get_submodule(path)
+        output_sizes = []
+        with (
+            torch.no_grad(),
+            linear.register_forward_hook(lambda _module, _args, output: output_sizes.append(output.nbytes)),
+        ):
+            model.text_fusion(torch.zeros(1, 7, 3, 8))
 
-        weight_elements = 128 * 64
-        factor_elements = 4 * (128 + 64)
-        expected = weight_elements * (2 + 5 * 4) + factor_elements * 4 + rows * 128 * 2
+        dora = DoRALayer(
+            up=torch.ones(linear.out_features, 2),
+            down=torch.ones(2, linear.in_features),
+            dora_scale=torch.ones(linear.out_features, 1),
+            alpha=None,
+            bias=None,
+            magnitude_is_out_dim=True,
+        )
+        features = _features(
+            model,
+            image=256,
+            text=text,
+            style_text_seq_len=style_text,
+            resident=False,
+            dtype=torch.float32,
+            loras=[_patch((path, dora))],
+        )
+
+        # Streamed weights, five FP32 workspace copies, and one output of the patched linear.
+        expected = module_bytes(linear) + 5 * linear.weight.nbytes + output_sizes[0]
         assert _terms(features)["sidecar_patch_residual"] == expected
 
     def test_outer_nvfp4_dora_reservation_covers_the_full_time_projection_shape(self) -> None:

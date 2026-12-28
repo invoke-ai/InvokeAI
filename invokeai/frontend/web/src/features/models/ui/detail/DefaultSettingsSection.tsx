@@ -210,12 +210,13 @@ export const DefaultSettingsSection = ({
   onSaved: () => void;
 }) => {
   const { t } = useTranslation();
-  // The backend answers whether FP8 Storage reaches this model; fetched here because this section is the only thing
-  // that asks. While unknown the row stays hidden: a control that arrives late beats one that does nothing.
+  // The support table distinguishes a legacy FP8 selection that may still work from one that needs recovery.
   useMountEffect(() => {
     void ensureFp8StorageSupportLoaded();
   });
-  const fp8StorageSupported = useFp8StorageSupportSelector((snapshot) => isFp8StorageSupported(snapshot, model));
+  const fp8StorageSupported = useFp8StorageSupportSelector((snapshot) =>
+    snapshot.status === 'loaded' ? isFp8StorageSupported(snapshot, model) : null
+  );
   // Component rules need the full record, including LTX-2 generation and folder contents.
   const isMain = model.type === 'main';
   const catalog = useModelsSelector((snapshot) => (isMain ? snapshot.models : EMPTY_CATALOG));
@@ -393,12 +394,13 @@ export const DefaultSettingsSection = ({
 
     const submitted = settings;
     const settingsToSave = isMain ? { ...draft?.fields } : { ...submitted };
-    // Clearing the v2 legacy shadow also writes Default unless the current selector is sent with it.
+    // Re-send a reselected selector with its cleared FP8 shadow to keep the backend from resetting it to Default.
     if (
       isMain &&
       saved.fp8_storage === true &&
       draft?.fields.fp8_storage === null &&
-      typeof settings.weight_storage === 'string'
+      typeof settings.weight_storage === 'string' &&
+      fields.some((field) => field.key === 'weight_storage')
     ) {
       settingsToSave.weight_storage = settings.weight_storage;
     }

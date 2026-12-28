@@ -171,16 +171,22 @@ export const partitionImportableFields = (
       const selectorAvailable =
         typeof storageSelector === 'string' && storageOptions.some((option) => option === storageSelector);
       const hasFp8Shadow = Object.hasOwn(settings, 'fp8_storage') && settings.fp8_storage !== undefined;
+      const hasFp8Setting = hasFp8Shadow && settings.fp8_storage !== null;
       const hasLegacySelectorPair = settings.weight_storage === null && hasFp8Shadow;
       const conflictsWithSavedSelector =
         !hasStorageSelector &&
         settings.fp8_storage === true &&
         model.default_settings?.weight_storage === 'fp8_invokeai';
 
+      // Record exports include a null FP8 shadow. Sending it as a patch can clear the target's FP8 choice.
+      if (hasFp8Shadow && !hasFp8Setting) {
+        delete imported.fp8_storage;
+      }
+
       if (hasStorageSelector && !selectorAvailable) {
         delete imported.weight_storage;
         skipped.push('default_settings.weight_storage');
-        if (hasFp8Shadow) {
+        if (hasFp8Setting) {
           delete imported.fp8_storage;
           skipped.push('default_settings.fp8_storage');
         }
@@ -195,11 +201,11 @@ export const partitionImportableFields = (
         } else {
           if (hasLegacySelectorPair) {
             delete imported.weight_storage;
-            if (!fp8StorageSupported) {
+            if (hasFp8Setting && !fp8StorageSupported) {
               skipped.push('default_settings.weight_storage');
             }
           }
-          if (hasFp8Shadow && !fp8StorageSupported) {
+          if (hasFp8Setting && !fp8StorageSupported) {
             delete imported.fp8_storage;
             skipped.push('default_settings.fp8_storage');
           }

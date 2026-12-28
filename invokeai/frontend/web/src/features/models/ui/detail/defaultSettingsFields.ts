@@ -96,13 +96,13 @@ const weightStorageField = (
   base: ModelConfig['base'],
   options: readonly string[] | null,
   selected: string | null,
-  supportedLegacyShadow: boolean
+  legacyShadowMayBeSupported: boolean
 ): FieldSpec => {
   const allowed = new Set(['default', ...(options ?? [])]);
   const values = new Set(['default', ...(options ?? []), ...(selected === null ? [] : [selected])]);
 
   const unsupportedSelection =
-    selected !== null && !allowed.has(selected) && !(selected === 'fp8' && supportedLegacyShadow);
+    selected !== null && !allowed.has(selected) && !(selected === 'fp8' && legacyShadowMayBeSupported);
 
   return {
     control: { kind: 'select', optionLabelKeys: WEIGHT_STORAGE_LABEL_KEYS, options: [...values] },
@@ -243,8 +243,7 @@ const CONTROL_ADAPTER_FIELDS: FieldSpec[] = [
 ];
 
 /**
- * `fp8StorageSupported` is the backend's answer (see `data/fp8StorageSupportStore`), not a rule applied here: it
- * depends on the model's type, its format and whether its loader implements the cast, which this module cannot see.
+ * `fp8StorageSupported` is the backend's answer from `data/fp8StorageSupportStore`, or null while it is unknown.
  *
  * `schedulerRules` is Generate's rule set for a main model's base. Where the base's graph ignores the scheduler the row
  * is left out, as Generate hides it, unless a stored value needs a row to be cleared. While the rules load or after
@@ -252,14 +251,14 @@ const CONTROL_ADAPTER_FIELDS: FieldSpec[] = [
  */
 export const getFieldsForModel = (
   model: Pick<ModelConfig, 'base' | 'default_settings' | 'type'>,
-  fp8StorageSupported: boolean,
+  fp8StorageSupported: boolean | null,
   schedulerRules: SchedulerFieldRules | null,
   weightStorageOptions: readonly string[] | null = null
 ): FieldSpec[] => {
   const selected = selectedWeightStorage(model);
   const hasSavedSelector = typeof model.default_settings?.weight_storage === 'string';
-  const supportedLegacyShadow =
-    !hasSavedSelector && model.default_settings?.fp8_storage === true && fp8StorageSupported;
+  const hasLegacyShadow = !hasSavedSelector && model.default_settings?.fp8_storage === true;
+  const legacyShadowMayBeSupported = hasLegacyShadow && fp8StorageSupported !== false;
   const hasModernStorage = weightStorageOptions?.some((option) => isModernWeightStorage(option));
   const hasLegacyStorageOnly = weightStorageOptions?.includes('fp8') && !hasModernStorage;
   const normalizedLegacyDefault = hasLegacyStorageOnly && selected === 'default';
@@ -267,11 +266,11 @@ export const getFieldsForModel = (
 
   if (model.type === 'main') {
     const storageFields = showWeightStorage
-      ? [weightStorageField(model.base, weightStorageOptions, selected, supportedLegacyShadow)]
+      ? [weightStorageField(model.base, weightStorageOptions, selected, legacyShadowMayBeSupported)]
       : fp8StorageSupported
         ? [FP8_STORAGE_FIELD]
-        : selected !== null && !normalizedLegacyDefault
-          ? [weightStorageField(model.base, weightStorageOptions, selected, supportedLegacyShadow)]
+        : selected !== null && !normalizedLegacyDefault && !(hasLegacyShadow && fp8StorageSupported === null)
+          ? [weightStorageField(model.base, weightStorageOptions, selected, legacyShadowMayBeSupported)]
           : [];
     const storedScheduler = model.default_settings?.scheduler ?? null;
     const schedulerFields =

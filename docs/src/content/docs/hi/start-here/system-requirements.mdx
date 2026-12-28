@@ -141,7 +141,9 @@ Windows x64 से अंतर, ये सभी इसलिए क्यो�
 - `xformers` उपलब्ध नहीं है; torch के अपने attention kernels उपयोग होते हैं।
 - `.woff2` fonts पढ़े नहीं जा सकते: font list उन्हें छोड़ देती है, और अपलोड इस message के साथ अस्वीकार होता है कि यह format इस platform पर supported नहीं है। `.ttf`, `.otf` और `.woff` काम करते हैं।
 
-Linux और Windows ARM64 Spark systems पर GPU generation का परीक्षण हुआ है; installation और CPU code paths भी Windows ARM64 runners पर CI में जाँचे जाते हैं। [NVFP4 Compute](/configuration/optimization/nvfp4-compute/) में दूसरी Blackwell platforms के evidence का विवरण है।
+Linux और Windows ARM64 Spark systems पर GPU generation का परीक्षण हुआ है; installation और CPU code paths भी Windows ARM64 runners पर CI में जाँचे जाते हैं।
+
+समुदाय ने Linux पर RTX 5080 के साथ एक अस्थायी qualification profile में और Windows 11 पर RTX 5090 के साथ बिना बदले हुए builds में native NVFP4 का परीक्षण किया। समान architecture और software की शर्तें पूरी करने वाले अन्य GPU के लिए समर्थन का अनुमान इन परीक्षणों से लगाया गया है। WSL2 को native NVFP4 के लिए अभी qualify नहीं किया गया है। वहाँ Invoke, NVML से मिली Windows host की NVIDIA driver version पर Linux stack की जाँच लागू करता है। [NVFP4 Compute](/configuration/optimization/nvfp4-compute/#native-eligibility) देखें।
 
 #### Windows के लिए Nvidia cuDNN DLL
 

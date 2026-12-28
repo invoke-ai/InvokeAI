@@ -437,7 +437,9 @@ describe('ModelDetail', () => {
 
   it('shows the duplicate-name message in the open dialog and allows retry', async () => {
     const errorMessage = "A model with name 'z_image_turbo_nvfp4' is already installed";
-    saveQuantizedCopy.mockRejectedValue(new ApiError(JSON.stringify({ detail: errorMessage }), 409));
+    saveQuantizedCopy
+      .mockRejectedValueOnce(new ApiError(JSON.stringify({ detail: errorMessage }), 409))
+      .mockResolvedValueOnce(queuedCopy(Z_IMAGE_MAIN.key));
     setModelsSnapshotForTests({ models: [Z_IMAGE_MAIN], status: 'loaded' });
     await renderDetail(Z_IMAGE_MAIN.key);
 
@@ -451,8 +453,21 @@ describe('ModelDetail', () => {
     await userEvent.keyboard('{Enter}');
 
     await expect.element(dialog.getByRole('alert').getByText(errorMessage, { exact: true })).toBeVisible();
+    const save = dialog.getByRole('button', { name: 'models.saveQuantizedCopy' });
     await expect.element(name).toBeEnabled();
-    await expect.element(dialog.getByRole('button', { name: 'models.saveQuantizedCopy' })).toBeEnabled();
+    await expect.element(save).toBeEnabled();
+    expect(saveQuantizedCopy).toHaveBeenCalledTimes(1);
+
+    await userEvent.fill(name, 'z_image_turbo_nvfp4_2');
+    await userEvent.click(save);
+
+    await expect.element(dialog).not.toBeInTheDocument();
+    expect(saveQuantizedCopy).toHaveBeenCalledTimes(2);
+    expect(saveQuantizedCopy).toHaveBeenLastCalledWith(
+      Z_IMAGE_MAIN.key,
+      expect.objectContaining({ name: 'z_image_turbo_nvfp4_2' }),
+      expect.any(AbortSignal)
+    );
   });
 
   it('warns before retrying an uncertain POST and recovers after the user edits', async () => {

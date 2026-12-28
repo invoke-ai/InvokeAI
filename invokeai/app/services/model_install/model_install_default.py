@@ -186,6 +186,7 @@ class _QuantizedCopyCancelled(Exception):
 # (an LTX-2 component folder names eight) would otherwise produce a folder name that cannot be
 # created; the combined name is only a label, so it is shortened past this point with a count.
 _MAX_COMBINED_SUBFOLDER_NAME = 96
+_QUANTIZED_COPY_LOCK = ".invokeai_quantized_copy.lock"
 _QUANTIZED_COPY_STAGING_MARKER = ".invokeai_quantized_copy_owner"
 _QUANTIZED_COPY_STAGING_RE = re.compile(r"quantized_copy_([0-9]+)_([a-z0-9_]{8})\Z")
 _QUANTIZED_COPY_SERIALIZER_DIRNAME = ".serializer"
@@ -199,6 +200,45 @@ def _quantized_copy_staging_marker(job_id: int, checkpoint_name: str) -> bytes:
 
 def _quantized_copy_serializer_marker(job_id: int, checkpoint_name: str) -> bytes:
     return f"invokeai-quantized-copy-serializer-v1\n{job_id}\n{checkpoint_name}\n".encode("ascii")
+
+
+@contextmanager
+def _quantized_copy_scratch_lock(scratch_root: Path) -> Iterator[None]:
+    """Serialize writing and recovery even when the two processes see different PIDs."""
+    lock_path = scratch_root.with_name(_QUANTIZED_COPY_LOCK)
+    if lock_path.is_symlink():
+        raise InvalidModelConfigException(f"Quantized-copy lock cannot be a symbolic link: {lock_path}")
+    # Keep a stable file outside the scratch tree and never truncate an existing path.
+    flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    fd = os.open(lock_path, flags, 0o666)
+    try:
+        opened = os.fstat(fd)
+        if not stat.S_ISREG(opened.st_mode) or opened.st_nlink != 1:
+            raise InvalidModelConfigException(f"Quantized-copy lock must be a regular file with one link: {lock_path}")
+        try:
+            if os.name == "nt":
+                import msvcrt
+
+                msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as e:
+            if e.errno in {errno.EACCES, errno.EAGAIN, errno.EDEADLK, errno.EWOULDBLOCK}:
+                raise ModelOperationConflictError("Quantized-copy staging is in use. Retry later.") from e
+            raise
+        current = lock_path.lstat()
+        if (
+            not stat.S_ISREG(current.st_mode)
+            or getattr(current, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+            or current.st_nlink != 1
+            or (opened.st_dev, opened.st_ino) != (current.st_dev, current.st_ino)
+        ):
+            raise InvalidModelConfigException(f"Quantized-copy lock changed or is not a regular file: {lock_path}")
+        yield
+    finally:
+        os.close(fd)
 
 
 def _read_owned_marker(path: Path) -> tuple[os.stat_result, bytes] | None:
@@ -1257,46 +1297,38 @@ class ModelInstallService(ModelInstallServiceBase):
         return scratch_root
 
     @staticmethod
-    def _preflight_quantized_copy_noreplace(scratch_root: Path) -> None:
+    def _preflight_quantized_copy_noreplace(destination: Path) -> None:
         """Exercise both atomic no-replace publication and its collision refusal on the models filesystem."""
-        with TemporaryDirectory(prefix=".quantized_copy_preflight_", dir=scratch_root) as temp_name:
-            temp_root = Path(temp_name)
-            source = temp_root / "source"
-            destination = temp_root / "destination"
-            collision_source = temp_root / "collision-source"
-            with source.open("xb") as file:
-                file.write(b"preflight")
-            try:
-                rename_noreplace(source, destination)
-            except OSError as e:
-                raise InvalidModelConfigException(
-                    "Quantized-copy publication requires atomic no-replace rename support on the models filesystem; "
-                    "use a filesystem that supports atomic no-replace rename, then retry."
-                ) from e
-            if source.exists() or destination.read_bytes() != b"preflight":
-                raise InvalidModelConfigException(
-                    "Quantized-copy publication requires atomic no-replace rename support on the models filesystem."
-                )
+        unsupported = "Quantized-copy publication requires atomic no-replace rename support on the models filesystem."
+        # An interrupted probe leaves only the names owned serializer cleanup already recognizes.
+        source = destination.with_name(".tmp000000")
+        with source.open("xb") as file:
+            file.write(b"preflight")
+        try:
+            rename_noreplace(source, destination)
+        except OSError as e:
+            raise InvalidModelConfigException(
+                f"{unsupported} Use a filesystem that supports atomic no-replace rename, then retry."
+            ) from e
+        if source.exists() or destination.read_bytes() != b"preflight":
+            raise InvalidModelConfigException(unsupported)
 
-            with collision_source.open("xb") as file:
-                file.write(b"must remain")
-            try:
-                rename_noreplace(collision_source, destination)
-            except FileExistsError:
-                pass
-            except OSError as e:
-                raise InvalidModelConfigException(
-                    "Quantized-copy publication requires atomic no-replace rename support on the models filesystem; "
-                    "use a filesystem that supports atomic no-replace rename, then retry."
-                ) from e
-            else:
-                raise InvalidModelConfigException(
-                    "Quantized-copy publication requires atomic no-replace rename support on the models filesystem."
-                )
-            if collision_source.read_bytes() != b"must remain" or destination.read_bytes() != b"preflight":
-                raise InvalidModelConfigException(
-                    "Quantized-copy publication requires atomic no-replace rename support on the models filesystem."
-                )
+        with source.open("xb") as file:
+            file.write(b"must remain")
+        try:
+            rename_noreplace(source, destination)
+        except FileExistsError:
+            pass
+        except OSError as e:
+            raise InvalidModelConfigException(
+                f"{unsupported} Use a filesystem that supports atomic no-replace rename, then retry."
+            ) from e
+        else:
+            raise InvalidModelConfigException(unsupported)
+        if source.read_bytes() != b"must remain" or destination.read_bytes() != b"preflight":
+            raise InvalidModelConfigException(unsupported)
+        source.unlink()
+        destination.unlink()
 
     def _assert_quantized_copy_name_available_locked(self, name: str, excluding: ModelInstallJob | None = None) -> None:
         """Reject a normalized name already held by a non-terminal quantized-copy job; caller holds _lock."""
@@ -1330,7 +1362,9 @@ class ModelInstallService(ModelInstallServiceBase):
         root_recovery_sentinel = scratch_root.parent / f".{scratch_root.name}{INSTALL_RECOVERY_SENTINEL}"
 
         try:
-            with self._ledger.claim(scratch_root):
+            if not any(_QUANTIZED_COPY_STAGING_RE.fullmatch(path.name) for path in scratch_root.iterdir()):
+                return
+            with _quantized_copy_scratch_lock(scratch_root), self._ledger.claim(scratch_root):
                 if root_recovery_sentinel.exists() or root_recovery_sentinel.is_symlink():
                     self._logger.warning(f"Preserving recovery-protected quantized-copy scratch root {scratch_root}")
                     return
@@ -1507,7 +1541,7 @@ class ModelInstallService(ModelInstallServiceBase):
                             staging_path.rmdir()
                     except OSError as e:
                         self._logger.warning(f"Could not safely recover quantized-copy staging {staging_path}: {e}")
-        except FileExistsError:
+        except (FileExistsError, ModelOperationConflictError):
             self._logger.info(f"Preserving quantized-copy staging while scratch root is claimed: {scratch_root}")
 
     # The installer remains usable on its own in scripts and tests.
@@ -3175,7 +3209,7 @@ class ModelInstallService(ModelInstallServiceBase):
             source_record, source_path = self._assert_quantized_copy_source_unchanged(job)
 
             scratch_root = self._quantized_copy_scratch_root()
-            with self._ledger.claim(scratch_root):
+            with _quantized_copy_scratch_lock(scratch_root), self._ledger.claim(scratch_root):
                 # The global scratch root is reserved while creating and removing this private directory, so orphan
                 # cleanup and other Invoke operations cannot interfere with a checkpoint under construction.
                 if scratch_root.is_symlink() or not scratch_root.resolve().is_relative_to(
@@ -3184,7 +3218,6 @@ class ModelInstallService(ModelInstallServiceBase):
                     raise InvalidModelConfigException(
                         "Quantized-copy scratch path changed outside the models directory."
                     )
-                self._preflight_quantized_copy_noreplace(scratch_root)
                 with TemporaryDirectory(prefix=f"quantized_copy_{job.id}_", dir=scratch_root) as staging_name:
                     staging_path = Path(staging_name)
                     checkpoint_name = (
@@ -3207,6 +3240,7 @@ class ModelInstallService(ModelInstallServiceBase):
                     with serializer_marker.open("xb") as marker:
                         marker.write(_quantized_copy_serializer_marker(job.id, checkpoint_name))
                     serialized_checkpoint_path = serializer_dir / checkpoint_name
+                    self._preflight_quantized_copy_noreplace(serialized_checkpoint_path)
                     try:
                         self._check_quantized_copy_cancelled(job)
                         self._set_quantized_copy_progress(job, "encoding", 0)

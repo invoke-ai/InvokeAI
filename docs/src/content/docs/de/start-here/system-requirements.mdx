@@ -141,7 +141,9 @@ Unterschiede zu Windows x64, alle darin begründet, dass das zugrunde liegende P
 - `xformers` ist nicht verfügbar; es werden die eigenen Attention-Kernel von torch verwendet.
 - `.woff2`-Schriften können nicht gelesen werden: Die Schriftliste überspringt sie, und ein Upload wird mit dem Hinweis abgelehnt, dass das Format auf dieser Plattform nicht unterstützt wird. `.ttf`, `.otf` und `.woff` funktionieren.
 
-GPU-Generierung wurde auf Linux- und Windows-ARM64-Spark-Systemen getestet; Installation und CPU-Codepfade werden außerdem in der CI auf Windows-ARM64-Runnern geprüft. Für andere in [NVFP4 Compute](/configuration/optimization/nvfp4-compute/) aufgeführte Blackwell-Plattformen gibt es Community- oder Erkundungsergebnisse, die dort beschrieben sind.
+GPU-Generierung wurde auf Linux- und Windows-ARM64-Spark-Systemen getestet; Installation und CPU-Codepfade werden außerdem in der CI auf Windows-ARM64-Runnern geprüft.
+
+Die Community hat natives NVFP4 auf einer RTX 5080 unter Linux mit einem vorläufigen Qualifizierungsprofil und auf einer RTX 5090 unter Windows 11 mit unveränderten Builds getestet. Die Unterstützung für weitere GPUs, die dieselben Anforderungen an Architektur und Software erfüllen, ist daraus abgeleitet. WSL2 wurde für natives NVFP4 noch nicht qualifiziert. Invoke verwendet dort die Linux-Prüfungen und die NVIDIA-Treiberversion, die NVML vom Windows-Host meldet. Siehe [NVFP4 Compute](/configuration/optimization/nvfp4-compute/#native-eligibility).
 
 #### Windows - Nvidia-cuDNN-DLLs
 

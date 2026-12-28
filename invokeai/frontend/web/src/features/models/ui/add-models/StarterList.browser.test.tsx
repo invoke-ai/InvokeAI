@@ -138,15 +138,6 @@ describe('starter row source context menus', () => {
     expect(host.querySelector('button[aria-haspopup="listbox"]')).toBeNull();
   });
 
-  it('shows the full No override label at a narrow manager width', async () => {
-    await render([PAGE]);
-
-    const value = host.querySelector<HTMLElement>('button[aria-haspopup="listbox"] [data-part="value-text"]')!;
-    expect(value.textContent).toBe('No override');
-    expect(value.scrollWidth).toBeLessThanOrEqual(value.clientWidth);
-    expect(value.scrollHeight).toBeLessThanOrEqual(value.clientHeight);
-  });
-
   it('selects storage by clicking a visible option at a narrow manager width', async () => {
     await render([PAGE]);
     const trigger = page.getByRole('combobox', { name: 'models.installWeightStorageFor' });

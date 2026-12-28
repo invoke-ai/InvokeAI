@@ -49,6 +49,8 @@ uv run --no-sync python scripts/export_model_records_for_downgrade.py --database
 
 The update changes the database only. Your images in `outputs/` and your models are left as they are.
 
+**Published scaled FP8 checkpoints for Krea-2 and Z-Image.** Existing model records without an explicit `weight_storage` choice use **Default** when `fp8_storage` is absent, `null` or `false`. On devices that pass the FP8 storage probe, **Default** now keeps the published weights and scales packed even with `fp8_compute` off. Earlier releases expanded them at load with both FP8 settings off. To keep that load behavior, select **Weight Storage** → **Dense** in Model Manager. An explicit `weight_storage` choice takes precedence. Without one, `fp8_storage: true` still requests the legacy unscaled cast for eligible dense weights. See [Weight Storage](/configuration/optimization/fp8-storage/#checkpoints-that-are-already-fp8).
+
 ## Backups
 
 Before every update of the database, Invoke copies it to a backup in the same folder, `<root>/databases/`:

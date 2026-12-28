@@ -141,7 +141,9 @@ Diferencias con Windows x64, todas debidas a que el paquete subyacente no tiene 
 - `xformers` no está disponible; se usan los kernels de atención propios de torch.
 - Las fuentes `.woff2` no se pueden leer: la lista de fuentes las omite, y una subida se rechaza con un mensaje que indica que el formato no es compatible en esta plataforma. `.ttf`, `.otf` y `.woff` funcionan.
 
-Se ha probado la generación con GPU en sistemas Spark Linux y Windows ARM64; la instalación y las rutas de código de CPU también se prueban en CI en runners de Windows ARM64. Otras plataformas Blackwell incluidas en [NVFP4 Compute](/configuration/optimization/nvfp4-compute/) cuentan con pruebas comunitarias o exploratorias, descritas allí.
+Se ha probado la generación con GPU en sistemas Spark Linux y Windows ARM64; la instalación y las rutas de código de CPU también se prueban en CI en runners de Windows ARM64.
+
+La comunidad probó el cálculo nativo NVFP4 en una RTX 5080 con Linux y un perfil de validación temporal, y en una RTX 5090 con Windows 11 y compilaciones sin modificar. La compatibilidad de otras GPU que cumplen los mismos requisitos de arquitectura y software se infiere de esas pruebas. Aún no se ha validado el cálculo nativo NVFP4 en WSL2. En ese entorno, Invoke aplica las comprobaciones de Linux a la versión del controlador de NVIDIA que NVML comunica desde el host de Windows. Consulta [NVFP4 Compute](/configuration/optimization/nvfp4-compute/#native-eligibility).
 
 #### Windows: DLL de Nvidia cuDNN
 

@@ -132,10 +132,12 @@ The analytic terms:
 - For DoRA sidecars on denoise blocks and the outer `time_mod_proj` and `text_fusion` linears, the reservation uses the
   unpacked logical weight dimensions and shared workspace estimate for the base, promoted weights and factors, live
   residuals and one sidecar output. Activation rows are the joint target tokens for blocks, one timestep row for
-  `time_mod_proj`, and the larger text or style caption for `text_fusion`. The block bound is derived from the code path
-  and checked against small FP32 CPU forwards; the large outer projection is checked with shape-only tensors. For other
-  dense sidecars, the fallback prices one float32 and one compute-dtype copy of the stored weight's shape, plus its
-  dequantization or fp8 cast transient. For packed NVFP4 and INT4 weights that shape has half the logical input width.
+  `time_mod_proj`, and the longer target or style caption for `text_fusion`. Each caption token has one row per tapped
+  text layer in the layerwise blocks, one per text hidden channel in the projector, and one in the refiner blocks
+  after the projector collapses the layer axis. The block bound is derived from the code path and checked against
+  small FP32 CPU forwards. The timestep projection is checked with shape-only tensors. For other dense sidecars, the
+  fallback prices one float32 and one compute-dtype copy of the stored weight's shape, plus its dequantization or fp8
+  cast transient. For packed NVFP4 and INT4 weights that shape has half the logical input width.
   Only the largest layer's sidecar workspace counts.
 
 Known and not priced: on a dense bf16 or fp16 build a LoRA on a resident layer is patched directly, once, before the
@@ -347,14 +349,19 @@ def estimate_krea2_denoise_working_memory(
     has_attention_mask = regional_mask_bytes > 0
     blocks = cast(torch.nn.ModuleList, transformer.transformer_blocks)
     patches = [patch for patch, _ in loras]
+    caption_tokens = max(text_seq_len, style_text_seq_len)
 
     def sidecar_rows(path: str) -> int | None:
         if path.startswith("transformer_blocks."):
             return tokens
         if path == "time_mod_proj":
             return 1
-        if path.startswith("text_fusion."):
-            return max(text_seq_len, style_text_seq_len)
+        if path.startswith("text_fusion.layerwise_blocks."):
+            return caption_tokens * config.num_text_layers
+        if path == "text_fusion.projector":
+            return caption_tokens * config.text_hidden_dim
+        if path.startswith("text_fusion.refiner_blocks."):
+            return caption_tokens
         return None
 
     features: dict[str, FeatureValue] = {

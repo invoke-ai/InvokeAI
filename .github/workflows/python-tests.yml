@@ -315,9 +315,14 @@ jobs:
 
       - name: run pytest
         if: ${{ matrix.cuda == true && (steps.changed-files.outputs.python_any_changed == 'true' || inputs.always_run == true) }}
+        # These runners exercise the CUDA wheels on CPU. Hardware tests use the slow marker.
         run: >-
           uv run --no-sync pytest -q
           tests/backend/quantization/test_nvfp4.py
+          tests/backend/quantization/test_nvfp4_capability.py
+          tests/backend/quantization/test_nvfp4_fused_packing.py
+          tests/backend/quantization/test_nvfp4_matmul.py
+          tests/backend/quantization/test_nvfp4_projections.py
           tests/backend/quantization/test_fp8_scaled.py
           tests/backend/model_manager/load/test_krea2_nvfp4_loader.py
           tests/backend/model_manager/load/test_z_image_loader_boundaries.py

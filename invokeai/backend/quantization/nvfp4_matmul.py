@@ -8,11 +8,13 @@ uses one packer for every chunk. Only a complete attempt can publish its output.
 import errno
 import functools
 import importlib
+import os
 import platform
 import threading
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from importlib import metadata
+from subprocess import CalledProcessError
 from types import ModuleType
 from typing import TypeVar
 
@@ -134,31 +136,46 @@ _TRITON_C_COMPILER_ERRORS = {
 _TRITON_CXX_COMPILER_ERROR = (
     "failed to find c++ compiler. please specify via cxx environment variable or set triton.knobs.build.impl."
 )
-_TRITON_COMPILER_EXECUTABLES = {"cl.exe", "gcc", "g++", "cc", "c++", "clang", "clang++"}
+_TRITON_COMPILER_EXECUTABLES = {"cl", "tcc", "clang-cl", "gcc", "g++", "cc", "c++", "clang", "clang++"}
 
 
-def _missing_triton_compiler(error: Exception) -> str | None:
+def _is_triton_compiler_executable(executable: str) -> bool:
+    name = executable.lower().replace("\\", "/").rsplit("/", 1)[-1].removesuffix(".exe")
+    return name in _TRITON_COMPILER_EXECUTABLES or executable in (os.getenv("CC"), os.getenv("CXX"))
+
+
+def _triton_compiler_failure(error: Exception) -> str | None:
     if type(error) is RuntimeError:
         message = str(error)
         lowered_message = message.lower()
         if lowered_message in _TRITON_C_COMPILER_ERRORS or lowered_message.startswith(
             ("no c compiler found.", "no c compiler was found.")
         ):
-            return "C compiler"
+            return "the C compiler is unavailable"
         if lowered_message == _TRITON_CXX_COMPILER_ERROR:
-            return "C++ compiler"
-    if isinstance(error, FileNotFoundError):
-        executable = (error.filename or "").lower().replace("\\", "/").rsplit("/", 1)[-1]
-        if executable in _TRITON_COMPILER_EXECUTABLES:
-            return "C or C++ compiler"
+            return "the C++ compiler is unavailable"
+    if isinstance(error, FileNotFoundError) and isinstance(error.filename, str):
+        if _is_triton_compiler_executable(error.filename):
+            return "the C or C++ compiler is unavailable"
+    if isinstance(error, CalledProcessError) and 0 < error.returncode < 0x80000000:
+        # Both pinned Triton builds create a shared library. Signals and Windows NTSTATUS failures propagate.
+        command = error.cmd
+        if (
+            isinstance(command, (list, tuple))
+            and command
+            and isinstance(command[0], str)
+            and _is_triton_compiler_executable(command[0])
+            and ("-shared" in command or "/LD" in command)
+        ):
+            return f"the C or C++ compiler exited with status {error.returncode}"
     return None
 
 
 def _triton_import_failure(error: Exception) -> str | None:
     if isinstance(error, ModuleNotFoundError) and is_missing_triton(error):
         return f"it needs {TRITON_REQUIREMENT}"
-    if compiler := _missing_triton_compiler(error):
-        return f"Triton could not load because the {compiler} is unavailable"
+    if compiler_failure := _triton_compiler_failure(error):
+        return f"Triton could not load because {compiler_failure}"
     if isinstance(error, ImportError) and "triton" in str(error).lower():
         return "Triton could not be imported; install a working Triton build for this platform"
     if isinstance(error, OSError):
@@ -262,7 +279,7 @@ def _load_fused_activation_kernels() -> ModuleType | str:
     """Load the optional Triton module without making it an import-time dependency."""
     try:
         kernels = importlib.import_module(_FUSED_KERNELS_MODULE)
-    except (ImportError, OSError, RuntimeError) as exc:
+    except (ImportError, OSError, RuntimeError, CalledProcessError) as exc:
         if reason := _triton_import_failure(exc):
             return reason
         raise
@@ -296,7 +313,7 @@ def _fused_device_qualified(device_index: int) -> bool | str:
         return False
     try:
         triton = importlib.import_module("triton")
-    except (ImportError, OSError, RuntimeError) as exc:
+    except (ImportError, OSError, RuntimeError, CalledProcessError) as exc:
         if reason := _triton_import_failure(exc):
             return reason
         raise
@@ -495,11 +512,11 @@ def _run_fused_kernel(
     """Retry only the same narrow Triton failures handled by the fused activation packer."""
     try:
         return run()
-    except (OSError, RuntimeError) as exc:
-        if is_oom_error(exc):
+    except (OSError, RuntimeError, CalledProcessError) as exc:
+        if isinstance(exc, (OSError, RuntimeError)) and is_oom_error(exc):
             raise
-        if compiler := _missing_triton_compiler(exc):
-            _retire_fused_unavailable(device, f"Triton could not compile because the {compiler} is unavailable")
+        if compiler_failure := _triton_compiler_failure(exc):
+            _retire_fused_unavailable(device, f"Triton could not compile because {compiler_failure}")
             raise _RetryWithEager from None
         if not ((isinstance(exc, OSError) and _is_triton_cache_error(exc)) or _is_recoverable_fused_error(exc)):
             raise

@@ -10,6 +10,7 @@ import platform
 import threading
 import weakref
 from concurrent.futures import ThreadPoolExecutor
+from subprocess import CalledProcessError
 from types import SimpleNamespace
 
 import pytest
@@ -29,6 +30,8 @@ _TRITON_COMPILER_FAILURES = (
     RuntimeError("No C compiler found"),
     RuntimeError("No C compiler found. Set CC to a working compiler."),
     RuntimeError("No C compiler was found"),
+    CalledProcessError(1, ["gcc", "driver.c", "-shared", "-o", "cuda_utils.so"]),
+    CalledProcessError(2, ["cl.exe", "driver.c", "/LD", "/OUT:cuda_utils.pyd"]),
     *(
         FileNotFoundError(2, "No such file or directory", name)
         for name in ("cl.exe", "gcc", "g++", "cc", "c++", "clang", "clang++")
@@ -303,8 +306,28 @@ def test_lazy_compiler_failure_retires_only_fused_packing_and_retries_eager_once
     assert all(torch.equal(a, e) for a, e in zip(second, expected, strict=True))
     assert calls == 1
     assert nvfp4_matmul._fused_pack_health.is_retired(x.device)
+    assert not nvfp4_matmul.health.matmul_health.is_retired(x.device)
     records = [record for record in caplog.records if record.name == nvfp4_matmul.__name__]
     assert len(records) == 1 and "compiler" in records[0].message.lower() and "throughput" in records[0].message.lower()
+
+
+@pytest.mark.parametrize(
+    "variable, executable",
+    [("CC", "gcc-13"), ("CXX", "aarch64-linux-gnu-g++"), ("CC", r"C:\Build Tools\compiler-wrapper.exe")],
+)
+def test_a_missing_configured_triton_compiler_uses_eager_packing(packed_operands, monkeypatch, variable, executable):
+    monkeypatch.setenv(variable, executable)
+    x = torch.randn(32, 64)
+
+    def compile_on_launch(*args, **kwargs):
+        raise FileNotFoundError(errno.ENOENT, "No such file or directory", executable)
+
+    monkeypatch.setattr(nvfp4_matmul, "_load_fused_activation_kernels", lambda: _fake_kernels(compile_on_launch))
+    actual = packed_operands(x, None)
+    expected = _pack_activation(x, None)
+
+    assert all(torch.equal(a, e) for a, e in zip(actual, expected, strict=True))
+    assert nvfp4_matmul._fused_pack_health.is_retired(x.device)
 
 
 @pytest.mark.parametrize(
@@ -315,6 +338,7 @@ def test_lazy_compiler_failure_retires_only_fused_packing_and_retries_eager_once
         OSError("Triton cache load failed"),
         FileNotFoundError(2, "No such file or directory", "ld.gold"),
         FileNotFoundError(2, "No such file or directory", "model.safetensors"),
+        CalledProcessError(1, ["/sbin/ldconfig", "-p"]),
     ],
 )
 def test_unrelated_optional_kernel_import_failures_propagate(monkeypatch, error):
@@ -429,8 +453,20 @@ def test_adjacent_calibrated_fp32_views_get_separate_first_use_validation(packed
         RuntimeError("CUDA error: an illegal memory access was encountered"),
         ValueError("activation metadata is corrupt"),
         OSError("unrelated storage failure"),
+        CalledProcessError(1, ["/sbin/ldconfig", "-p"]),
+        CalledProcessError(1, ["gcc", "--version"]),
+        CalledProcessError(-9, ["gcc", "driver.c", "-shared", "-o", "cuda_utils.so"]),
+        CalledProcessError(0xC0000017, ["cl.exe", "driver.c", "/LD", "/OUT:cuda_utils.pyd"]),
     ],
-    ids=["fatal-cuda", "corrupt-input", "unknown-os-error"],
+    ids=[
+        "fatal-cuda",
+        "corrupt-input",
+        "unknown-os-error",
+        "ldconfig",
+        "unrelated-gcc",
+        "killed-compiler",
+        "compiler-out-of-memory-ntstatus",
+    ],
 )
 def test_unknown_and_fatal_errors_propagate_without_retiring(packed_operands, monkeypatch, error):
     x = torch.randn(32, 64)

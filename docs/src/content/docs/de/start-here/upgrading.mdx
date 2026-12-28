@@ -49,6 +49,8 @@ uv run --no-sync python scripts/export_model_records_for_downgrade.py --database
 
 Das Update ändert nur die Datenbank. Ihre Bilder in `outputs/` und Ihre Modelle bleiben unverändert.
 
+**Veröffentlichte skalierte FP8-Checkpoints für Krea-2 und Z-Image.** Bestehende Modelleinträge ohne ausdrückliche `weight_storage`-Auswahl verwenden **Default**, wenn `fp8_storage` fehlt, `null` oder `false` ist. Auf Geräten, die den FP8-Speichertest bestehen, behält **Default** die veröffentlichten Gewichte und Skalierungsfaktoren jetzt auch bei deaktiviertem `fp8_compute` gepackt. Frühere Versionen haben sie beim Laden expandiert, wenn beide FP8-Einstellungen deaktiviert waren. Wählen Sie im Model Manager **Weight Storage** → **Dense**, um das bisherige Ladeverhalten beizubehalten. Eine ausdrückliche `weight_storage`-Auswahl hat Vorrang. Ohne diese Auswahl fordert `fp8_storage: true` für geeignete dichte Gewichte weiterhin die bisherige unskalierte FP8-Umwandlung an. Siehe [Weight Storage](/configuration/optimization/fp8-storage/#checkpoints-that-are-already-fp8).
+
 ## Sicherungen
 
 Vor jedem Update der Datenbank kopiert Invoke sie in eine Sicherung im selben Ordner, `<root>/databases/`:

@@ -208,16 +208,49 @@ describe('partitionImportableFields', () => {
     expect(skipped).toEqual(['default_settings.fp8_storage']);
   });
 
-  it('imports standalone legacy FP8 settings when the loader supports them without advertising an FP8 selector', () => {
-    const { body, skipped } = partitionImportableFields(
-      { default_settings: { steps: 28, fp8_storage: true } },
-      model({ default_settings: null, weight_storage_options: ['default', 'dense'] }),
-      true
-    );
+  it.each([false, true])('ignores the null FP8 shadow from a settings export (FP8 support: %s)', (supported) => {
+    const payload = buildExportData(model({ default_settings: { steps: 28, fp8_storage: null } }));
 
-    expect(body).toEqual({ default_settings: { steps: 28, fp8_storage: true } });
-    expect(skipped).toEqual([]);
+    expect(
+      partitionImportableFields(
+        payload,
+        model({
+          default_settings: { weight_storage: supported ? 'fp8_invokeai' : 'dense' },
+          weight_storage_options: supported ? ['default', 'fp8_invokeai'] : ['default', 'dense'],
+        }),
+        supported
+      )
+    ).toEqual({ body: { default_settings: { steps: 28 }, name: 'Model' }, skipped: [] });
   });
+
+  it('ignores an empty legacy storage pair but retains a standalone selector clear', () => {
+    const target = model({
+      default_settings: { weight_storage: 'dense' },
+      weight_storage_options: ['default', 'dense'],
+    });
+
+    expect(
+      partitionImportableFields({ default_settings: { weight_storage: null, fp8_storage: null } }, target)
+    ).toEqual({ body: {}, skipped: [] });
+    expect(partitionImportableFields({ default_settings: { weight_storage: null } }, target)).toEqual({
+      body: { default_settings: { weight_storage: null } },
+      skipped: [],
+    });
+  });
+
+  it.each([true, false])(
+    'imports an explicit legacy FP8 setting (%s) when the loader supports it without advertising an FP8 selector',
+    (fp8_storage) => {
+      const { body, skipped } = partitionImportableFields(
+        { default_settings: { steps: 28, fp8_storage } },
+        model({ default_settings: null, weight_storage_options: ['default', 'dense'] }),
+        true
+      );
+
+      expect(body).toEqual({ default_settings: { steps: 28, fp8_storage } });
+      expect(skipped).toEqual([]);
+    }
+  );
 
   it('round trips a real selector-free legacy FP8 export onto a Dense-capable target', () => {
     const payload = buildExportData(
@@ -289,19 +322,26 @@ describe('partitionImportableFields', () => {
     }
   );
 
-  it.each([null, false, true])('skips an unavailable storage selector and its fp8 shadow (%s)', (fp8_storage) => {
-    const { body, skipped } = partitionImportableFields(
-      {
-        name: 'Renamed',
-        default_settings: { steps: 28, weight_storage: 'nvfp4', fp8_storage },
-      },
-      model({ default_settings: {}, weight_storage_options: ['default', 'fp8'] }),
-      true
-    );
+  it.each([
+    [null, ['default_settings.weight_storage']],
+    [false, ['default_settings.weight_storage', 'default_settings.fp8_storage']],
+    [true, ['default_settings.weight_storage', 'default_settings.fp8_storage']],
+  ] as const)(
+    'skips unavailable storage without reporting an empty fp8 shadow (%s)',
+    (fp8_storage, expectedSkipped) => {
+      const { body, skipped } = partitionImportableFields(
+        {
+          name: 'Renamed',
+          default_settings: { steps: 28, weight_storage: 'nvfp4', fp8_storage },
+        },
+        model({ default_settings: {}, weight_storage_options: ['default', 'fp8'] }),
+        true
+      );
 
-    expect(body).toEqual({ name: 'Renamed', default_settings: { steps: 28 } });
-    expect(skipped).toEqual(['default_settings.weight_storage', 'default_settings.fp8_storage']);
-  });
+      expect(body).toEqual({ name: 'Renamed', default_settings: { steps: 28 } });
+      expect(skipped).toEqual(expectedSkipped);
+    }
+  );
 
   it('still skips default settings when the target config does not carry them', () => {
     const target = model({});

@@ -178,21 +178,61 @@ describe('DefaultSettingsSection FP8 Storage row', () => {
     expect(showsFp8Row(host)).toBe(false);
   });
 
-  it('waits for the table rather than showing a row it cannot vouch for', async () => {
-    const request = deferred<ReturnType<typeof row>[]>();
-    api.getFp8StorageSupport.mockReturnValue(request.promise);
+  it.each([null, { fp8_storage: true }])(
+    'waits for FP8 support before rendering the legacy row (%j)',
+    async (defaults) => {
+      const request = deferred<ReturnType<typeof row>[]>();
+      api.getFp8StorageSupport.mockReturnValue(request.promise);
 
-    await render(settingsModel({}));
+      await render(settingsModel({ default_settings: defaults }));
 
-    expect(showsFp8Row(host)).toBe(false);
+      expect(showsFp8Row(host)).toBe(false);
+      expect(labels(host)).not.toContain('models.weightStorageUnavailable');
 
-    await act(async () => {
-      request.resolve([row('flux', 'main', 'checkpoint', true)]);
-      await request.promise;
-    });
+      await act(async () => {
+        request.resolve([row('flux', 'main', 'checkpoint', true)]);
+        await request.promise;
+      });
 
-    expect(showsFp8Row(host)).toBe(true);
-  });
+      expect(showsFp8Row(host)).toBe(true);
+    }
+  );
+
+  it.each(['supported', 'unsupported', 'request failed'] as const)(
+    'shows recovery for a saved legacy shadow only if FP8 support is ruled out (%s)',
+    async (result) => {
+      const request = deferred<ReturnType<typeof row>[]>();
+      api.getFp8StorageSupport.mockReturnValue(request.promise);
+
+      await render(
+        settingsModel({
+          base: 'z-image',
+          default_settings: { fp8_storage: true },
+          weight_storage_options: ['default', 'dense'],
+        })
+      );
+      const picker = storagePicker(host);
+      const resetButton = () =>
+        [...host.querySelectorAll('button')].find((button) => button.textContent === 'models.resetWeightStorage');
+      expect(picker.textContent).toContain('models.weightStorageOption.legacyFp8');
+      expect(labels(host)).not.toContain('models.weightStorageUnavailable');
+      expect(resetButton()).toBeUndefined();
+
+      await act(async () => {
+        if (result === 'request failed') {
+          request.reject(new Error('FP8 support unavailable'));
+        } else {
+          request.resolve([row('z-image', 'main', 'checkpoint', result === 'supported')]);
+        }
+        await request.promise.catch(() => undefined);
+      });
+
+      expect(storagePicker(host)).toBe(picker);
+      expect(picker.textContent).toContain('models.weightStorageOption.legacyFp8');
+      expect(labels(host).includes('models.weightStorageUnavailable')).toBe(result === 'unsupported');
+      expect(resetButton() !== undefined).toBe(result === 'unsupported');
+    }
+  );
 
   it('saves the setting the row turns on', async () => {
     api.getFp8StorageSupport.mockResolvedValue([row('flux', 'main', 'checkpoint', true)]);
@@ -225,14 +265,19 @@ describe('DefaultSettingsSection FP8 Storage row', () => {
     );
   });
 
-  it('keeps the legacy FP8 switch off when the v2 response normalizes it to Default', async () => {
-    api.getFp8StorageSupport.mockResolvedValue([row('flux', 'main', 'checkpoint', true, ['default', 'fp8'])]);
+  it.each([
+    { base: 'flux', stored: { fp8_storage: true } },
+    { base: 'flux', stored: { fp8_storage: true, weight_storage: 'fp8' } },
+    { base: 'sdxl', stored: { fp8_storage: true, weight_storage: 'fp8' } },
+  ] as const)('keeps the legacy FP8 switch off after v2 normalization for $base $stored', async ({ base, stored }) => {
+    api.getFp8StorageSupport.mockResolvedValue([row(base, 'main', 'checkpoint', true, ['default', 'fp8'])]);
     const normalized = { fp8_storage: null, weight_storage: 'default' };
-    api.updateModel.mockResolvedValue({ ...settingsModel({}), default_settings: normalized });
+    api.updateModel.mockResolvedValue({ ...settingsModel({ base }), default_settings: normalized });
 
     await render(
       settingsModel({
-        default_settings: { fp8_storage: true },
+        base,
+        default_settings: stored,
         weight_storage_options: ['default', 'fp8'],
       })
     );
@@ -259,6 +304,7 @@ describe('DefaultSettingsSection FP8 Storage row', () => {
         <ChakraProvider value={system}>
           <DefaultSettingsSection
             model={settingsModel({
+              base,
               default_settings: normalized,
               weight_storage_options: ['default', 'fp8'],
             })}
