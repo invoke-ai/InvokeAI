@@ -272,7 +272,12 @@ class AnimaTextEncoderInvocation(BaseInvocation):
         from invokeai.backend.qwen3_5.qwen3_5_encoder import Qwen35Encoder
 
         encoder_info = context.models.load(self.qwen3_5_encoder.text_encoder)
-        with encoder_info.model_on_device() as (_, encoder):
+        # A quantized build dequantizes each packed Linear per forward, a transient its resident size does not cover.
+        # Read from the unlocked model, before the lock the reservation applies to; zero for a dense build.
+        dequant_bytes = peak_dequant_transient_bytes(
+            encoder_info.model, TorchDevice.choose_bfloat16_safe_dtype(encoder_info.compute_device)
+        )
+        with encoder_info.model_on_device(working_mem_bytes=dequant_bytes) as (_, encoder):
             if not isinstance(encoder, Qwen35Encoder):
                 raise TypeError(f"Expected a Qwen3.5 encoder, got {type(encoder).__name__}.")
             input_ids = torch.tensor([token_ids], device=encoder_info.compute_device)

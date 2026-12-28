@@ -1862,6 +1862,9 @@
                       "$ref": "#/components/schemas/Qwen35Encoder_Checkpoint_Config"
                     },
                     {
+                      "$ref": "#/components/schemas/Qwen35Encoder_GGUF_Config"
+                    },
+                    {
                       "$ref": "#/components/schemas/Qwen3Encoder_Qwen3Encoder_Config"
                     },
                     {
@@ -2485,6 +2488,9 @@
                       "$ref": "#/components/schemas/Qwen35Encoder_Checkpoint_Config"
                     },
                     {
+                      "$ref": "#/components/schemas/Qwen35Encoder_GGUF_Config"
+                    },
+                    {
                       "$ref": "#/components/schemas/Qwen3Encoder_Qwen3Encoder_Config"
                     },
                     {
@@ -3106,6 +3112,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/Qwen35Encoder_Checkpoint_Config"
+                    },
+                    {
+                      "$ref": "#/components/schemas/Qwen35Encoder_GGUF_Config"
                     },
                     {
                       "$ref": "#/components/schemas/Qwen3Encoder_Qwen3Encoder_Config"
@@ -3773,6 +3782,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/Qwen35Encoder_Checkpoint_Config"
+                    },
+                    {
+                      "$ref": "#/components/schemas/Qwen35Encoder_GGUF_Config"
                     },
                     {
                       "$ref": "#/components/schemas/Qwen3Encoder_Qwen3Encoder_Config"
@@ -4467,6 +4479,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/Qwen35Encoder_Checkpoint_Config"
+                    },
+                    {
+                      "$ref": "#/components/schemas/Qwen35Encoder_GGUF_Config"
                     },
                     {
                       "$ref": "#/components/schemas/Qwen3Encoder_Qwen3Encoder_Config"
@@ -6036,6 +6051,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/Qwen35Encoder_Checkpoint_Config"
+                    },
+                    {
+                      "$ref": "#/components/schemas/Qwen35Encoder_GGUF_Config"
                     },
                     {
                       "$ref": "#/components/schemas/Qwen3Encoder_Qwen3Encoder_Config"
@@ -22340,6 +22358,9 @@
           },
           {
             "$ref": "#/components/schemas/Qwen35Encoder_Checkpoint_Config"
+          },
+          {
+            "$ref": "#/components/schemas/Qwen35Encoder_GGUF_Config"
           },
           {
             "$ref": "#/components/schemas/Qwen3Encoder_Qwen3Encoder_Config"
@@ -101563,6 +101584,9 @@
                 "$ref": "#/components/schemas/Qwen35Encoder_Checkpoint_Config"
               },
               {
+                "$ref": "#/components/schemas/Qwen35Encoder_GGUF_Config"
+              },
+              {
                 "$ref": "#/components/schemas/Qwen3Encoder_Qwen3Encoder_Config"
               },
               {
@@ -102432,6 +102456,9 @@
                     "$ref": "#/components/schemas/Qwen35Encoder_Checkpoint_Config"
                   },
                   {
+                    "$ref": "#/components/schemas/Qwen35Encoder_GGUF_Config"
+                  },
+                  {
                     "$ref": "#/components/schemas/Qwen3Encoder_Qwen3Encoder_Config"
                   },
                   {
@@ -103231,6 +103258,9 @@
                 "$ref": "#/components/schemas/Qwen35Encoder_Checkpoint_Config"
               },
               {
+                "$ref": "#/components/schemas/Qwen35Encoder_GGUF_Config"
+              },
+              {
                 "$ref": "#/components/schemas/Qwen3Encoder_Qwen3Encoder_Config"
               },
               {
@@ -103839,6 +103869,9 @@
               },
               {
                 "$ref": "#/components/schemas/Qwen35Encoder_Checkpoint_Config"
+              },
+              {
+                "$ref": "#/components/schemas/Qwen35Encoder_GGUF_Config"
               },
               {
                 "$ref": "#/components/schemas/Qwen3Encoder_Qwen3Encoder_Config"
@@ -105045,6 +105078,9 @@
                 },
                 {
                   "$ref": "#/components/schemas/Qwen35Encoder_Checkpoint_Config"
+                },
+                {
+                  "$ref": "#/components/schemas/Qwen35Encoder_GGUF_Config"
                 },
                 {
                   "$ref": "#/components/schemas/Qwen3Encoder_Qwen3Encoder_Config"
@@ -110305,6 +110341,179 @@
         ],
         "title": "Qwen35Encoder_Checkpoint_Config",
         "description": "Configuration for single-file Qwen3.5 text encoders (safetensors)."
+      },
+      "Qwen35Encoder_GGUF_Config": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key",
+            "description": "A unique key for this model."
+          },
+          "hash": {
+            "type": "string",
+            "title": "Hash",
+            "description": "The hash of the model file(s)."
+          },
+          "path": {
+            "type": "string",
+            "title": "Path",
+            "description": "Path to the model on the filesystem. Relative paths are relative to the Invoke root directory."
+          },
+          "file_size": {
+            "type": "integer",
+            "title": "File Size",
+            "description": "The size of the model in bytes."
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "Name of the model."
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description",
+            "description": "Model description"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source",
+            "description": "The original source of the model (path, URL or repo_id)."
+          },
+          "source_type": {
+            "$ref": "#/components/schemas/ModelSourceType",
+            "description": "The type of source"
+          },
+          "source_api_response": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Api Response",
+            "description": "The original API response from the source, as stringified JSON."
+          },
+          "source_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Url",
+            "description": "User-editable URL for the model (e.g. download page or model page)."
+          },
+          "source_urls": {
+            "items": {
+              "type": "string",
+              "pattern": "^https?://[^\\s/?#]+(?:[/?#][^\\s]*)?$"
+            },
+            "type": "array",
+            "title": "Source Urls",
+            "description": "Web pages about the model, set by starters and installs. Users edit source_url instead."
+          },
+          "cover_image": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cover Image",
+            "description": "Url for image to preview model"
+          },
+          "roles": {
+            "items": {
+              "$ref": "#/components/schemas/ModelRole"
+            },
+            "type": "array",
+            "title": "Roles",
+            "description": "Other model types this model serves as, besides `type`. Derived from its files at identification; re-identify to refresh."
+          },
+          "config_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Config Path",
+            "description": "Path to the config for this model, if any."
+          },
+          "base": {
+            "type": "string",
+            "const": "any",
+            "title": "Base",
+            "default": "any"
+          },
+          "type": {
+            "type": "string",
+            "const": "qwen3_5_encoder",
+            "title": "Type",
+            "default": "qwen3_5_encoder"
+          },
+          "format": {
+            "type": "string",
+            "const": "gguf_quantized",
+            "title": "Format",
+            "default": "gguf_quantized"
+          },
+          "cpu_only": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cpu Only",
+            "description": "Whether this model should run on CPU only"
+          },
+          "variant": {
+            "$ref": "#/components/schemas/Qwen35VariantType",
+            "description": "Qwen3.5 model size variant"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "hash",
+          "path",
+          "file_size",
+          "name",
+          "description",
+          "source",
+          "source_type",
+          "source_api_response",
+          "source_url",
+          "source_urls",
+          "cover_image",
+          "roles",
+          "config_path",
+          "base",
+          "type",
+          "format",
+          "cpu_only",
+          "variant"
+        ],
+        "title": "Qwen35Encoder_GGUF_Config",
+        "description": "Configuration for a llama.cpp GGUF of a Qwen3.5 language model, used as a text encoder.\n\nllama.cpp keeps the vision tower in a companion `mmproj-*.gguf`, which text encoding does not read and this config\ndoes not accept. No Text LLM role, although the file is the whole language model: that loader builds safetensors."
       },
       "Qwen35VariantType": {
         "type": "string",

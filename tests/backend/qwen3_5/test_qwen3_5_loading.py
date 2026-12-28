@@ -5,6 +5,7 @@ MOSS-Image ships it (`language_model.*` beside a `visual.*` tower, final norm in
 encoder (bare keys, a projection head under `norm.*`, the last layer without its MLP).
 """
 
+import json
 import logging
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -20,6 +21,9 @@ from invokeai.backend.model_manager.configs.qwen3_5_encoder import Qwen35Encoder
 from invokeai.backend.model_manager.configs.roles import view_as
 from invokeai.backend.model_manager.load import load_default
 from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCache
+from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.torch_module_autocast import (
+    apply_custom_layers_to_model,
+)
 from invokeai.backend.model_manager.load.model_loaders import qwen3_5_encoder as loader_module
 from invokeai.backend.model_manager.load.model_loaders.qwen3_5_encoder import (
     Qwen35EncoderCheckpointLoader,
@@ -28,6 +32,7 @@ from invokeai.backend.model_manager.load.model_loaders.qwen3_5_encoder import (
 from invokeai.backend.model_manager.taxonomy import ModelType, Qwen35VariantType, SubModelType
 from invokeai.backend.quantization import single_file_checkpoint
 from invokeai.backend.quantization.int8_convrot import Int8ConvrotLinear
+from invokeai.backend.quantization.nvfp4 import NVFP4Linear
 from invokeai.backend.qwen3_5.qwen3_5_encoder import (
     _TOKENIZER_DIR,
     Qwen35Encoder,
@@ -35,14 +40,21 @@ from invokeai.backend.qwen3_5.qwen3_5_encoder import (
 )
 from tests.fixtures.loader_seams import admission_cache
 from tests.fixtures.model_roles import text_llm_file
-from tests.fixtures.quantized_payloads import comfy_quant_marker, quantize_convrot
+from tests.fixtures.quantized_payloads import (
+    comfy_quant_marker,
+    mxfp8_marker,
+    mxfp8_tensors,
+    nvfp4_signed_tensors,
+    quantize_convrot,
+    quantize_scaled_fp8,
+)
 
 _LAST = 3
 _PROJECTION_HEAD = {"norm.0.weight": [8, 32], "norm.0.bias": [8], "norm.1.weight": [8], "norm.3.weight": [8, 8]}
 _VISION_TOWER = {"visual.patch_embed.proj.weight": [16, 3, 2, 2], "visual.blocks.0.attn.qkv.weight": [48, 16]}
 
 
-def _config() -> Qwen3_5TextConfig:
+def _config(**overrides: int) -> Qwen3_5TextConfig:
     return qwen3_5_text_config_from_config_json(
         {
             "text_config": {
@@ -64,14 +76,15 @@ def _config() -> Qwen3_5TextConfig:
                     "mrope_section": [1, 1, 0],
                     "mrope_interleaved": True,
                 },
+                **overrides,
             }
         }
     )
 
 
-def _reference(final_norm: bool) -> Qwen35Encoder:
+def _reference(final_norm: bool, **overrides: int) -> Qwen35Encoder:
     torch.manual_seed(0)
-    reference = Qwen35Encoder(_config(), final_norm=final_norm).eval()
+    reference = Qwen35Encoder(_config(**overrides), final_norm=final_norm).eval()
     for parameter in reference.parameters():
         torch.nn.init.normal_(parameter, std=0.1)
     return reference
@@ -111,6 +124,9 @@ def tensors_read(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 
         def keys(self) -> list[str]:
             return self._file.keys()
+
+        def metadata(self) -> dict[str, str] | None:
+            return self._file.metadata()
 
         def get_tensor(self, key: str) -> torch.Tensor:
             read.append(key)
@@ -447,17 +463,117 @@ def test_a_w4a8_layer_is_refused_naming_its_format(tmp_path: Path, loader) -> No
     loader._ram_cache.make_room.assert_not_called()
 
 
-def test_a_scaled_fp8_layer_is_refused_before_room_is_reserved(tmp_path: Path, loader) -> None:
-    weights = {f"{_PREFIX}{k}": v for k, v in _reference(final_norm=True).state_dict().items()}
-    gate = f"{_PREFIX}layers.0.mlp.gate_proj"
-    weights[f"{gate}.weight"] = weights[f"{gate}.weight"].to(torch.float8_e4m3fn)
-    weights[f"{gate}.weight_scale"] = torch.tensor(0.01)
-    path = tmp_path / "qwen3.5_9b_fp8_scaled.safetensors"
-    save_file(weights, path)
+# -- ComfyUI's float8 builds: scaled fp8, mxfp8 and nvfp4. --
 
-    with pytest.raises(ValueError, match="quantization side channel"):
-        load_qwen3_5_text_encoder(loader, [path], _config(), final_norm=True, keep_fp8=False, what="test")
+_GATE = "layers.0.mlp.gate_proj"
+# Wide enough for one whole nvfp4 and mxfp8 scale tile.
+_WIDE = {"hidden_size": 128, "intermediate_size": 128}
+
+
+def _whole_model(reference: Qwen35Encoder) -> dict[str, torch.Tensor]:
+    return {f"{_PREFIX}{key}": value.detach().clone() for key, value in reference.state_dict().items()}
+
+
+def _header(formats: dict[str, dict]) -> dict[str, str]:
+    return {"_quantization_metadata": json.dumps({"format_version": "1.0", "layers": formats})}
+
+
+def _assert_encodes_like(model: Qwen35Encoder, reference: Qwen35Encoder) -> None:
+    apply_custom_layers_to_model(model)
+    input_ids = torch.randint(0, 64, (1, 9))
+    expected = reference.last_hidden_state(input_ids)
+    assert expected.abs().max() > 0.1
+    torch.testing.assert_close(model.last_hidden_state(input_ids), expected, rtol=1e-4, atol=1e-5)
+
+
+@pytest.mark.parametrize("keep_fp8", [True, False], ids=["kept", "folded"])
+@pytest.mark.parametrize("evidence", ["marker", "header", "scales only"])
+def test_a_scaled_fp8_whole_model_file_encodes_like_its_decoded_weights(
+    tmp_path: Path, loader, tensors_read: list[str], evidence: str, keep_fp8: bool
+) -> None:
+    """Every Linear, `in_proj_a/b` included, and the embedding are quantized, as the published 9B builds do."""
+    reference = _reference(final_norm=True)
+    sd = _whole_model(reference)
+    linears = {name for name, module in reference.named_modules() if isinstance(module, torch.nn.Linear)}
+    formats = {}
+    for path in [*linears, "embed_tokens"]:
+        payload = quantize_scaled_fp8(sd[f"{_PREFIX}{path}.weight"])
+        sd[f"{_PREFIX}{path}.weight"], sd[f"{_PREFIX}{path}.weight_scale"] = payload.codes, payload.scale
+        sd[f"{_PREFIX}{path}.input_scale"] = torch.tensor(0.5)
+        formats[f"{_PREFIX}{path}"] = {"format": "float8_e4m3fn"}
+        with torch.no_grad():
+            reference.get_submodule(path).weight.copy_(payload.dequantized)
+    head = quantize_scaled_fp8(torch.randn(64, 32))
+    sd |= {"lm_head.weight": head.codes, "lm_head.weight_scale": head.scale}
+    formats["lm_head"] = {"format": "float8_e4m3fn"}
+    if evidence == "marker":
+        sd |= {f"{path}.comfy_quant": comfy_quant_marker(entry) for path, entry in formats.items()}
+    path = tmp_path / "qwen3.5_9b_fp8_scaled.safetensors"
+    save_file(sd, path, metadata=_header(formats) if evidence == "header" else None)
+
+    model = load_qwen3_5_text_encoder(loader, [path], _config(), final_norm=True, keep_fp8=keep_fp8, what="test")
+
+    kept = {name for name, tensor in model.named_parameters() if tensor.dtype is torch.float8_e4m3fn}
+    assert kept == ({f"{name}.weight" for name in linears} if keep_fp8 else set())
+    assert model.dtype is torch.float32
+    if keep_fp8:
+        # Held in float8, multiplied in the compute dtype: the fp8 matmul would quantize the activations too.
+        assert all(model.get_submodule(name)._fp8_full_precision_matmul is True for name in linears)
+    assert all(key.startswith(_PREFIX) for key in tensors_read)
+    _assert_encodes_like(model, reference)
+
+
+@pytest.mark.parametrize("evidence", ["marker", "header"])
+def test_nvfp4_layers_stay_packed_beside_scaled_fp8_ones(tmp_path: Path, loader, evidence: str) -> None:
+    reference = _reference(final_norm=True, **_WIDE)
+    sd = _whole_model(reference)
+    nvfp4, decoded = nvfp4_signed_tensors(f"{_PREFIX}{_GATE}", torch.rand(128, 128) > 0.5)
+    fp8_path = "layers.0.mlp.up_proj"
+    fp8 = quantize_scaled_fp8(sd[f"{_PREFIX}{fp8_path}.weight"])
+    sd |= nvfp4 | {f"{_PREFIX}{fp8_path}.weight": fp8.codes, f"{_PREFIX}{fp8_path}.weight_scale": fp8.scale}
+    formats = {f"{_PREFIX}{_GATE}": {"format": "nvfp4"}, f"{_PREFIX}{fp8_path}": {"format": "float8_e4m3fn"}}
+    if evidence == "marker":
+        sd |= {f"{path}.comfy_quant": comfy_quant_marker(entry) for path, entry in formats.items()}
+    with torch.no_grad():
+        reference.get_submodule(_GATE).weight.copy_(decoded)
+        reference.get_submodule(fp8_path).weight.copy_(fp8.dequantized)
+    path = tmp_path / "qwen3.5_9b_nvfp4.safetensors"
+    save_file(sd, path, metadata=_header(formats) if evidence == "header" else None)
+
+    model = load_qwen3_5_text_encoder(loader, [path], _config(**_WIDE), final_norm=True, keep_fp8=True, what="test")
+
+    assert [name for name, module in model.named_modules() if isinstance(module, NVFP4Linear)] == [_GATE]
+    assert model.get_submodule(fp8_path).weight.dtype is torch.float8_e4m3fn
+    _assert_encodes_like(model, reference)
+
+
+def test_an_nvfp4_layer_nothing_names_is_refused_before_room_is_reserved(tmp_path: Path, loader) -> None:
+    sd = _whole_model(_reference(final_norm=True, **_WIDE))
+    sd |= nvfp4_signed_tensors(f"{_PREFIX}{_GATE}", torch.rand(128, 128) > 0.5)[0]
+    path = tmp_path / "qwen3.5_9b_nvfp4.safetensors"
+    save_file(sd, path)
+
+    with pytest.raises(ValueError, match="nvfp4"):
+        load_qwen3_5_text_encoder(loader, [path], _config(**_WIDE), final_norm=True, keep_fp8=False, what="test")
     loader._ram_cache.make_room.assert_not_called()
+
+
+@pytest.mark.parametrize("evidence", ["marker", "header"])
+def test_an_mxfp8_layer_is_decoded_with_its_block_scales(tmp_path: Path, loader, evidence: str) -> None:
+    reference = _reference(final_norm=True, **_WIDE)
+    sd = _whole_model(reference)
+    mxfp8, scale = mxfp8_tensors(f"{_PREFIX}{_GATE}", torch.randint(122, 126, (128, 4)))
+    sd |= mxfp8
+    if evidence == "marker":
+        sd[f"{_PREFIX}{_GATE}.comfy_quant"] = comfy_quant_marker(mxfp8_marker())
+    with torch.no_grad():
+        reference.get_submodule(_GATE).weight.copy_(scale.repeat_interleave(32, dim=1))
+    path = tmp_path / "qwen3.5_9b_mxfp8.safetensors"
+    save_file(sd, path, metadata=_header({f"{_PREFIX}{_GATE}": mxfp8_marker()}) if evidence == "header" else None)
+
+    model = load_qwen3_5_text_encoder(loader, [path], _config(**_WIDE), final_norm=True, keep_fp8=True, what="test")
+
+    _assert_encodes_like(model, reference)
 
 
 def test_a_shard_with_float8_weights_is_read_into_owned_storage_and_a_plain_shard_stays_mapped(

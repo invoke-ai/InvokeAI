@@ -295,8 +295,8 @@ of 21.3. To keep the model entirely on the GPU, lower
 [`device_working_mem_gb`](/configuration/optimization/low-vram-mode/#settings) (on the 4090, the default 3 GB
 left room for the bf16 model) or use the int8 file, which fit entirely in both runs.
 
-ComfyUI's w4a8 build and single files in fp8 scaled, nvfp4 or mxfp8 are refused at install, and a GGUF of the
-upsampler is not recognized; [Model Format Support](/users-guide/models/model-format-support/#text-llms) lists what
+ComfyUI's w4a8 build is refused at install. Single files in fp8 scaled, nvfp4 or mxfp8, and GGUFs of the upsampler,
+install as a Qwen3.5 encoder and do not work as the upsampler; [Model Format Support](/users-guide/models/model-format-support/#text-llms) lists what
 loads.
 
 The two ComfyUI single files also serve as a Qwen3.5 9B encoder, so MOSS-Image's encoder picker lists them. MOSS-Image

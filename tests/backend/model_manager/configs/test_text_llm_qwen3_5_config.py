@@ -64,7 +64,8 @@ def _matches(result: ModelClassificationResult) -> list[str]:
 def _compact_checkpoint(path: Path, keys: Keys, markers: dict | None = None) -> Path:
     compact = {}
     for key, (shape, dtype) in keys.items():
-        extents = [min(extent, 4) for extent in shape]
+        # The nvfp4 check reads the geometry of the layer the quantized variants are written onto.
+        extents = shape if key.startswith(f"{_LAYER}.") else [min(extent, 4) for extent in shape]
         if key.endswith("embed_tokens.weight") and len(shape) == 2:
             extents[1] = shape[1]
         compact[key] = (extents, dtype)
@@ -103,6 +104,33 @@ def _with_layer(keys: Keys, **tensors: tuple[list[int], str]) -> Keys:
     return replaced | {f"{_LAYER}.{name}": value for name, value in tensors.items()}
 
 
+_NVFP4 = _with_layer(
+    _BF16,
+    weight=([12288, 2048], "U8"),
+    weight_scale=([12288, 256], "F8_E4M3"),
+    weight_scale_2=([], "F32"),
+    input_scale=([], "F32"),
+)
+# What the encoder loader decodes and the Text LLM loader does not: keys, markers, and the scheme the refusal names.
+_FLOAT8_BUILDS = pytest.mark.parametrize(
+    ("keys", "marker", "scheme"),
+    [
+        (
+            _with_layer(_BF16, weight=([12288, 4096], "F8_E4M3"), weight_scale=([], "F32"), input_scale=([], "F32")),
+            {"format": "float8_e4m3fn"},
+            "scaled fp8",
+        ),
+        (
+            _with_layer(_BF16, weight=([12288, 4096], "F8_E4M3"), weight_scale=([12288, 128], "U8")),
+            {"format": "mxfp8"},
+            "mxfp8",
+        ),
+        (_NVFP4, {"format": "nvfp4"}, "nvfp4"),
+    ],
+    ids=["scaled fp8", "mxfp8", "nvfp4"],
+)
+
+
 class TestComfyUISingleFiles:
     @pytest.mark.parametrize(
         ("keys", "markers"),
@@ -124,25 +152,13 @@ class TestComfyUISingleFiles:
         ("keys", "scheme"),
         [
             (flux3_pup_w4a8_keys.state_dict_keys, "asym_w4a8_int8"),
-            (_with_layer(_BF16, weight=([12288, 4096], "F8_E4M3"), weight_scale=([], "F32")), "scaled fp8"),
-            (_with_layer(_BF16, weight=([12288, 4096], "F8_E4M3"), weight_scale=([12288, 128], "U8")), "mxfp8"),
-            (
-                _with_layer(
-                    _BF16,
-                    weight=([12288, 2048], "U8"),
-                    weight_scale=([12288, 256], "F8_E4M3"),
-                    weight_scale_2=([], "F32"),
-                    input_scale=([], "F32"),
-                ),
-                "nvfp4",
-            ),
             # An int8 build whose markers are gone: nothing says how to decode it.
             (
                 {key: value for key, value in _INT8.items() if not key.endswith(".comfy_quant")},
                 "int8 without an int8_tensorwise marker",
             ),
         ],
-        ids=["w4a8", "scaled fp8", "mxfp8", "nvfp4", "unmarked int8"],
+        ids=["w4a8", "unmarked int8"],
     )
     def test_a_build_the_loader_cannot_decode_is_refused_naming_its_scheme(
         self, tmp_path: Path, keys: Keys, scheme: str
@@ -154,6 +170,29 @@ class TestComfyUISingleFiles:
         refusal = result.details[TextLLM_Checkpoint_Config.__name__]
         assert isinstance(refusal, InvalidMatchError)
         assert scheme in str(refusal)
+
+    @_FLOAT8_BUILDS
+    def test_a_build_only_the_encoder_loader_decodes_is_an_encoder_without_the_text_llm_role(
+        self, tmp_path: Path, keys: Keys, marker: dict, scheme: str
+    ) -> None:
+        result = _identify(_compact_checkpoint(tmp_path / "upsampler.safetensors", keys, {_LAYER: marker}))
+
+        assert _matches(result) == [Qwen35Encoder_Checkpoint_Config.__name__]
+        assert isinstance(result.config, Qwen35Encoder_Checkpoint_Config)
+        assert result.config.variant is Qwen35VariantType.Qwen35_9B
+        assert result.config.roles == []
+        refusal = result.details[TextLLM_Checkpoint_Config.__name__]
+        assert isinstance(refusal, InvalidMatchError)
+        assert scheme in str(refusal)
+
+    def test_an_nvfp4_layer_nothing_names_is_refused_at_install(self, tmp_path: Path) -> None:
+        """The loader would refuse it too, but only at the first generation."""
+        result = _identify(_compact_checkpoint(tmp_path / "encoder.safetensors", _NVFP4), allow_unknown=True)
+
+        assert result.config is None
+        refusal = result.details[Qwen35Encoder_Checkpoint_Config.__name__]
+        assert isinstance(refusal, InvalidMatchError)
+        assert "nvfp4" in str(refusal)
 
 
 class TestTheLineBetweenTheUpsamplerAndAQwen3_5Encoder:
@@ -233,8 +272,8 @@ class TestTheLineBetweenTheUpsamplerAndAQwen3_5Encoder:
 
 class TestQuantizedQwen3_5Encoders:
     """ComfyUI's int8 build of the Qwen3.5-9B text encoder has the key set of the FLUX.3 upsampler's, so the file serves
-    both roles and only an explicit type (the starter model's) files it as the encoder; the quantization schemes the encoder loader cannot build are refused
-    at install, as the Text LLM config refuses them."""
+    both roles and only an explicit type (the starter model's) files it as the encoder; the quantization schemes the
+    encoder loader cannot build are refused at install."""
 
     @staticmethod
     def _starter_fields() -> dict[str, Any]:
@@ -303,27 +342,27 @@ class TestQuantizedQwen3_5Encoders:
         assert _matches(result) == [Qwen35Encoder_Checkpoint_Config.__name__]
         assert result.config is not None and result.config.roles == []
 
+    @_FLOAT8_BUILDS
+    def test_an_explicit_encoder_type_files_a_float8_build_without_the_text_llm_role(
+        self, tmp_path: Path, keys: Keys, marker: dict, scheme: str
+    ) -> None:
+        path = _compact_checkpoint(tmp_path / "encoder.safetensors", keys, {_LAYER: marker})
+
+        result = _identify(path, self._starter_fields())
+
+        assert _matches(result) == [Qwen35Encoder_Checkpoint_Config.__name__]
+        assert result.config is not None and result.config.roles == []
+
     @pytest.mark.parametrize(
         ("keys", "scheme"),
         [
             (flux3_pup_w4a8_keys.state_dict_keys, "asym_w4a8_int8"),
-            (_with_layer(_BF16, weight=([12288, 4096], "F8_E4M3"), weight_scale=([], "F32")), "scaled fp8"),
-            (
-                _with_layer(
-                    _BF16,
-                    weight=([12288, 2048], "U8"),
-                    weight_scale=([12288, 256], "F8_E4M3"),
-                    weight_scale_2=([], "F32"),
-                    input_scale=([], "F32"),
-                ),
-                "nvfp4",
-            ),
             (
                 {key: value for key, value in _INT8.items() if not key.endswith(".comfy_quant")},
                 "int8 without an int8_tensorwise marker",
             ),
         ],
-        ids=["w4a8", "scaled fp8", "nvfp4", "unmarked int8"],
+        ids=["w4a8", "unmarked int8"],
     )
     def test_a_build_the_loader_cannot_decode_is_refused_naming_its_scheme(
         self, tmp_path: Path, keys: Keys, scheme: str
