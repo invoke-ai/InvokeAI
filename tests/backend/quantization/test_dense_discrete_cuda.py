@@ -9,7 +9,7 @@ import torch
 from safetensors.torch import save_file
 
 from invokeai.app.services.config import InvokeAIAppConfig
-from invokeai.backend.quantization import dense_weights, torch_builds
+from invokeai.backend.quantization import dense_weights
 from invokeai.backend.util import logging as invokeai_logging
 
 _MIB = 2**20
@@ -19,7 +19,6 @@ _TOTAL_BYTES = 12 * 2**30 - _MIB // 2
 
 @pytest.fixture
 def rtx3060(monkeypatch):
-    monkeypatch.setattr(torch_builds, "_ENABLE_WSL2_RTX3060_CONVERSION", True)
     monkeypatch.setattr(platform, "system", lambda: "Linux")
     monkeypatch.setattr(platform, "machine", lambda: "x86_64")
     monkeypatch.setattr(platform, "release", lambda: "6.18.58.1-microsoft-standard-WSL2")
@@ -85,19 +84,12 @@ def _plan(monkeypatch, shapes, storage, *, raw_shapes=None, convert=None):
     return plan
 
 
-def test_disabled_rtx3060_profile_uses_cpu_without_querying_cuda(monkeypatch, rtx3060):
-    monkeypatch.setattr(torch_builds, "_ENABLE_WSL2_RTX3060_CONVERSION", False)
-
-    plan = _plan(monkeypatch, {"proj": (513, 2048)}, "fp8_invokeai")
-
-    assert plan._candidates[0].encode_device.type == "cpu"
-    assert rtx3060.properties_calls == rtx3060.memory_calls == []
-
-
 @pytest.mark.parametrize(
     ("field", "value", "queried"),
     [
-        ("kernel", "6.18.58-generic", False),
+        ("system", "Windows", False),
+        ("machine", "riscv64", False),
+        ("release", "6.18.58-generic", False),
         ("torch", "2.14.1+cu131", False),
         ("cuda", "13.1", False),
         ("hip", "7.1", False),
@@ -109,8 +101,8 @@ def test_disabled_rtx3060_profile_uses_cpu_without_querying_cuda(monkeypatch, rt
     ],
 )
 def test_unqualified_rtx3060_profiles_use_cpu_before_sampling_free_vram(monkeypatch, rtx3060, field, value, queried):
-    if field == "kernel":
-        monkeypatch.setattr(platform, "release", lambda: value)
+    if field in ("system", "machine", "release"):
+        monkeypatch.setattr(platform, field, lambda: value)
     elif field == "torch":
         monkeypatch.setattr(torch, "__version__", value)
     elif field in ("cuda", "hip"):

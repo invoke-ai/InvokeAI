@@ -25,10 +25,11 @@ casting them to the compute dtype. If that device probe fails, InvokeAI uses a f
 matmul support is checked separately.
 
 Choose **FP8** (scaled) or **INT8** under **Weight Storage** to convert eligible BF16 transformer weights at load.
-InvokeAI can do the conversion on a qualified GPU when compute precision is BF16:
+InvokeAI automatically uses a qualified GPU for conversion when compute precision is BF16:
 
 - Windows ARM64 with an integrated NVIDIA N1X GPU (compute capability 12.1), PyTorch 2.14.0+cu134 (CUDA 13.4).
 - Linux aarch64 with an integrated NVIDIA GB10 GPU (SM 12.1), PyTorch 2.14.1+cu130 (CUDA 13.0).
+- Linux x86-64 under WSL2 with a discrete GeForce RTX 3060 12 GiB (SM 8.6), PyTorch 2.14.1+cu130 (CUDA 13.0).
 
 The integrated INT8 tests used LTX-2.5 Dev with driver 621.47 on Windows N1X and 580.178.04 on Linux GB10.
 
@@ -36,10 +37,9 @@ InvokeAI checks live host headroom for integrated CUDA because the CPU and GPU s
 conversion planner estimates the source weights and packed results in host RAM separately from its live free
 VRAM check for copies and temporary work. The model cache applies its usual size policy on discrete GPUs.
 
-Discrete GPU conversion is disabled pending qualification. The candidate was tested on Linux x86-64 under
-WSL2 with a GeForce RTX 3060 12 GiB (SM 8.6), PyTorch 2.14.1+cu130 and CUDA 13.0. Driver 621.47 is
-recorded for reproducibility. The candidate uses the GPU for scaled FP8 only when a weight exceeds 2 MiB
-and fits its staging budget. [CUDA conversion qualification](/development/guides/qualify-cuda-weight-conversion/)
+On the WSL2 profile, scaled FP8 conversion uses the GPU if the BF16 source weight exceeds 2 MiB and the
+conversion fits the staging budget. Driver 621.47 is the recorded test version. Automatic selection checks the listed platform, GPU and
+PyTorch/CUDA build. [CUDA conversion qualification](/development/guides/qualify-cuda-weight-conversion/)
 
 FP8 can choose the CPU or GPU for each eligible weight. Rotated INT8 uses the GPU only if every eligible
 layer has dimensions and chunk sizes validated against CPU output and the largest planned allocation fits.

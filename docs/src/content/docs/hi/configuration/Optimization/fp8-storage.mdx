@@ -23,10 +23,11 @@ FP8 conversion और retention के लिए load target पर float8 stora
 FP8 matmul की जाँच अलग से होती है।
 
 योग्य BF16 transformer weights को load करते समय बदलने के लिए **Weight Storage** में **FP8** (scaled) या
-**INT8** चुनें। BF16 compute precision होने पर InvokeAI यह conversion किसी सत्यापित GPU पर कर सकता है:
+**INT8** चुनें। BF16 compute precision होने पर InvokeAI अपने-आप योग्य GPU पर conversion करता है:
 
 - Windows ARM64 पर integrated NVIDIA N1X GPU (compute capability 12.1), PyTorch 2.14.0+cu134 (CUDA 13.4) के साथ।
 - Linux aarch64 पर integrated NVIDIA GB10 GPU (SM 12.1), PyTorch 2.14.1+cu130 (CUDA 13.0) के साथ।
+- WSL2 के तहत Linux x86-64 पर discrete GeForce RTX 3060 12 GiB (SM 8.6), PyTorch 2.14.1+cu130 (CUDA 13.0) के साथ।
 
 Integrated GPU के INT8 परीक्षणों में LTX-2.5 Dev के साथ Windows N1X पर driver 621.47 और Linux GB10
 पर driver 580.178.04 इस्तेमाल हुआ।
@@ -36,10 +37,10 @@ Integrated CUDA पर InvokeAI उस समय उपलब्ध host RAM क
 का अनुमान लगाता है। वह प्रतियों और अस्थायी काम के लिए उस समय उपलब्ध VRAM की अलग जाँच करता है। Discrete GPU
 के लिए model cache की सामान्य आकार सीमा लागू होती है।
 
-जाँच पूरी होने तक discrete GPU पर conversion बंद है। इसका परीक्षण WSL2 के तहत Linux x86-64 पर GeForce
-RTX 3060 12 GiB (SM 8.6), PyTorch 2.14.1+cu130 और CUDA 13.0 के साथ हुआ। जाँच दोहराने के लिए driver
-621.47 दर्ज है। परीक्षण वाले profile में scaled FP8 के लिए GPU तभी इस्तेमाल होता है जब weight 2 MiB से बड़ा हो
-और अस्थायी memory के बजट में समा जाए। [CUDA conversion की जाँच](/development/guides/qualify-cuda-weight-conversion/)
+WSL2 profile पर scaled FP8 conversion GPU पर तभी चलता है जब BF16 source weight 2 MiB से बड़ा हो और
+conversion अस्थायी memory के बजट में समा जाए। परीक्षण में driver 621.47 इस्तेमाल हुआ। अपने-आप चयन के लिए InvokeAI ऊपर
+दिए platform, GPU और PyTorch/CUDA build की जाँच करता है।
+[CUDA conversion की जाँच](/development/guides/qualify-cuda-weight-conversion/)
 
 FP8 के लिए हर योग्य weight पर CPU या GPU चुना जा सकता है। Rotated INT8 तभी GPU इस्तेमाल करता है जब
 सभी योग्य layers के dimensions और chunk sizes CPU output से सत्यापित हों और सबसे बड़ा ज़रूरी allocation

@@ -7,15 +7,15 @@ lastUpdated: 2026-12-28
 Start with exact output parity in the production weight reader, then measure cold loads and generations
 with actual checkpoints. Run the following commands from the repository root, with no other generation or
 tuning work on the device. The tested profile uses Linux x86-64 under WSL2, a GeForce RTX 3060 12 GiB
-(SM 8.6), PyTorch 2.14.1+cu130 and CUDA 13.0. Driver 621.47 is recorded for reproducibility. Discrete
-conversion is disabled in the application pending qualification. The qualification flag activates the candidate
-profile for the benchmark process and keeps its hardware and memory checks.
+(SM 8.6), PyTorch 2.14.1+cu130 and CUDA 13.0. That profile selects GPU conversion automatically for
+eligible BF16 loads. The benchmark uses the same hardware and memory checks. Driver 621.47 is the recorded
+test version.
 
 ## Measure the weight reader
 
 ```sh
-uv run --no-sync python -m scripts.benchmark_dense_weight_conversion --qualify-rtx3060 --device cuda:0 > conversion.jsonl
-uv run --no-sync python -m scripts.benchmark_dense_weight_conversion --qualify-rtx3060 --device cuda:0 --fp8-cutoff > fp8-cutoff.jsonl
+uv run --no-sync python -m scripts.benchmark_dense_weight_conversion --device cuda:0 > conversion.jsonl
+uv run --no-sync python -m scripts.benchmark_dense_weight_conversion --device cuda:0 --fp8-cutoff > fp8-cutoff.jsonl
 ```
 
 The first command creates synthetic BF16 weights for Krea-2, Z-Image and LTX-2.5 projection shapes and a
@@ -38,7 +38,7 @@ per-weight allocation evidence.
 ## Qualify an actual model load
 
 ```sh
-uv run --no-sync python -m scripts.benchmark_dense_weight_conversion --qualify-rtx3060 \
+uv run --no-sync python -m scripts.benchmark_dense_weight_conversion \
   --checkpoint /path/to/model.safetensors --storage fp8_invokeai --warmups 0 --pairs 1 > fp8-cold-load.jsonl
 ```
 
@@ -63,16 +63,28 @@ planner checks live free VRAM on the selected device. The live host headroom che
 ### Z-Image Turbo cold-load check
 
 On the WSL2 stack above, both backends converted 238 layers of the same BF16 transformer and produced
-matching installed digests for each format. Each arm ran once in a fresh process with the OS file cache
-left in place. All warm cache hits took less than 1 ms and every planned layer converted.
+matching installed digests for each format. The paired comparison used one fresh process per arm, with
+the OS file cache left in place. Every planned layer converted and cache hits took less than 1 ms.
 
-| Storage | CPU load | CPU encoding | CUDA load | CUDA encoding |
+| Storage | CPU load | CPU encoding | CUDA load | CUDA encoding | Peak RSS, CPU / CUDA | Peak CUDA allocated / reserved |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Scaled FP8 | 33.03 s | 26.87 s | 14.81 s | 8.04 s | 7.25 / 7.38 GiB | 194 / 250 MiB |
+| Rotated INT8 | 36.57 s | 30.75 s | 21.42 s | 9.98 s | 7.30 / 7.36 GiB | 153 / 202 MiB |
+
+An additional FP8 CUDA load in another fresh process took 18.00 s.
+
+### Krea-2 Turbo cold-load check
+
+CUDA converted all 256 planned layers for both formats. The installed digests matched a CPU-only reference
+forced to retain packed weights. That reference was used only for parity. CUDA cache hits took at most 1.5 ms.
+
+| Storage | CUDA loads in fresh processes | Instrumented encoding | Peak process RSS | Peak CUDA allocated / reserved |
 | --- | ---: | ---: | ---: | ---: |
-| Scaled FP8 | 33.03 s | 26.87 s | 14.81 s | 8.04 s |
-| Rotated INT8 | 36.57 s | 30.75 s | 21.42 s | 9.98 s |
+| Scaled FP8 | 60.38 s, 36.39 s | 15.11 s | 14.30 GiB | 368 / 488 MiB |
+| Rotated INT8 | 51.31 s, 40.03 s | 16.34 s | 14.38 GiB | 345 / 454 MiB |
 
-These measurements cover the transformer loader and its cache. Generation and other checkpoints require
-separate qualification.
+These timings cover transformer loading and encoding. LTX-2.5 evidence on this stack covers synthetic
+projection shapes. The results are provisional pending reproduction on the merged Weight Storage baseline.
 
 Qualify only the tested GPU and software combination with reproducible gains and preserved output.
 See [Weight Storage](/configuration/optimization/fp8-storage/) for the currently supported configurations.

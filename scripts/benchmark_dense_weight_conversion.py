@@ -441,11 +441,6 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument("--backend", choices=("cpu", "cuda"), help="Measure just this backend with --checkpoint")
     parser.add_argument(
-        "--qualify-rtx3060",
-        action="store_true",
-        help="Enable the experimental WSL2 RTX 3060 profile for this process, with its normal hardware and memory checks",
-    )
-    parser.add_argument(
         "--fixture-dir",
         type=Path,
         default=Path(".scratch/agents/10719"),
@@ -491,6 +486,8 @@ def main() -> None:
     device = torch.device(args.device)
     if device.type != "cuda" or device.index is None or not torch.cuda.is_available():
         raise SystemExit("A qualified CUDA device with an explicit index is required")
+    if not torch_builds.is_wsl2_rtx3060_build():
+        raise SystemExit("This benchmark requires the qualified WSL2 RTX 3060 PyTorch build")
     torch.set_num_threads(args.threads)
     torch.set_num_interop_threads(1)
     emit(
@@ -507,14 +504,8 @@ def main() -> None:
             "pairs": args.pairs,
         }
     )
-    profile = (
-        patch.object(torch_builds, "_ENABLE_WSL2_RTX3060_CONVERSION", True) if args.qualify_rtx3060 else nullcontext()
-    )
-    with profile:
-        if not torch_builds.is_wsl2_rtx3060_build():
-            raise SystemExit("The WSL2 RTX 3060 build profile is disabled or does not match this PyTorch build")
-        runner = run_checkpoint if args.checkpoint else run_projection_cases
-        runner(args, device)
+    runner = run_checkpoint if args.checkpoint else run_projection_cases
+    runner(args, device)
 
 
 if __name__ == "__main__":

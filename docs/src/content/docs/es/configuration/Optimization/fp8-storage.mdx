@@ -23,11 +23,11 @@ CPU y convertirlos al tipo de cálculo. Si falla la comprobación del dispositiv
 ancho completo. La multiplicación matricial FP8 nativa se comprueba por separado.
 
 Elige **FP8** (scaled) o **INT8** en **Weight Storage** para convertir los pesos BF16 aptos del transformer
-durante la carga. Si la precisión de cálculo es BF16, InvokeAI puede realizar la conversión en una GPU
-validada:
+durante la carga. Si la precisión de cálculo es BF16, InvokeAI usa automáticamente una GPU validada:
 
 - Windows ARM64 con una GPU NVIDIA N1X integrada (capacidad de cómputo 12.1), PyTorch 2.14.0+cu134 (CUDA 13.4).
 - Linux aarch64 con una GPU NVIDIA GB10 integrada (SM 12.1), PyTorch 2.14.1+cu130 (CUDA 13.0).
+- Linux x86-64 bajo WSL2 con una GPU dedicada GeForce RTX 3060 de 12 GiB (SM 8.6), PyTorch 2.14.1+cu130 (CUDA 13.0).
 
 Las pruebas de INT8 en GPU integradas usaron LTX-2.5 Dev con el controlador 621.47 en Windows con N1X
 y 580.178.04 en Linux con GB10.
@@ -37,10 +37,9 @@ memoria. En GPU dedicadas, el plan estima la RAM para los pesos de origen y los 
 comprueba por separado la VRAM libre en ese momento para las copias y los datos temporales. En las GPU
 dedicadas, la caché de modelos aplica sus límites de tamaño habituales.
 
-La conversión en GPU dedicadas está desactivada mientras se completa la validación. El perfil candidato
-se probó en Linux x86-64 bajo WSL2 con una GeForce RTX 3060 de 12 GiB (SM 8.6), PyTorch 2.14.1+cu130
-y CUDA 13.0. Se indica el controlador 621.47 para reproducir la prueba. Para FP8 escalado, el perfil
-candidato solo usa la GPU si el peso supera 2 MiB y cabe en el presupuesto de memoria temporal.
+Con el perfil de WSL2, la GPU convierte a FP8 escalado si el peso BF16 de origen supera 2 MiB y la
+conversión cabe en el presupuesto de memoria temporal. Las pruebas usaron el controlador 621.47. La selección automática
+comprueba la plataforma, la GPU y la compilación de PyTorch/CUDA indicadas.
 [Validar la conversión con CUDA](/development/guides/qualify-cuda-weight-conversion/)
 
 Para FP8, InvokeAI puede elegir entre CPU y GPU para cada peso apto. INT8 rotado solo usa la GPU si las
