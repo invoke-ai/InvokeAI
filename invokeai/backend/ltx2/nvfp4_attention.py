@@ -19,6 +19,8 @@ from invokeai.backend.quantization.nvfp4 import NVFP4_LINEAR_CALL, NVFP4_LINEAR_
 
 _LINEAR_TYPES = (NVFP4Linear, CustomNVFP4Linear)
 _PROJECTION_NAMES = ("to_q", "to_k", "to_v")
+_QKV_ORDER = (0, 1, 2)
+_VQK_ORDER = (2, 0, 1)
 _ORIGINAL_ATTENTION_FORWARD = LTX2Attention.forward
 _ORIGINAL_PROCESSOR_CALLS = {
     LTX2AudioVideoAttnProcessor: LTX2AudioVideoAttnProcessor.__call__,
@@ -116,6 +118,17 @@ def _can_attempt_group(processor_type: type, attn: LTX2Attention, x: torch.Tenso
     )
 
 
+def _can_attempt_cross(
+    attn: LTX2Attention, query: torch.Tensor, context: torch.Tensor, order: tuple[int, int, int]
+) -> bool:
+    return (
+        type(attn) is LTX2Attention
+        and nvfp4_matmul.has_deferred_nvfp4_cross_profiles()
+        and _input_can_group(query)
+        and nvfp4_matmul.has_deferred_nvfp4_cross_shape(query, context, (attn.to_q, attn.to_k, attn.to_v), order=order)
+    )
+
+
 class _AttentionProxy:
     def __init__(self, attn: LTX2Attention, names: tuple[str, ...], x: torch.Tensor) -> None:
         self._attn = attn
@@ -181,7 +194,7 @@ class _CrossAttentionProxy:
                 self._fallback = self._attn
                 if value is expected and _attention_is_eligible(self._attn):
                     attn = self._attn
-                    order = (2, 0, 1) if self._shared_names[0] == "to_v" else (0, 1, 2)
+                    order = _VQK_ORDER if self._shared_names[0] == "to_v" else _QKV_ORDER
                     result = nvfp4_matmul.try_nvfp4_cross_projections(
                         self._query, self._context, (attn.to_q, attn.to_k, attn.to_v), order=order
                     )
@@ -220,7 +233,7 @@ class NVFP4LTX2AudioVideoAttnProcessor(LTX2AudioVideoAttnProcessor):
         if _can_attempt_group(type(self), attn, x):
             if encoder_hidden_states is None:
                 attn = _AttentionProxy(attn, _PROJECTION_NAMES, x)
-            elif nvfp4_matmul.has_deferred_nvfp4_cross_profiles() and _input_can_group(hidden_states):
+            elif _can_attempt_cross(attn, hidden_states, x, _QKV_ORDER):
                 attn = _CrossAttentionProxy(attn, hidden_states, x, ("to_k", "to_v"))
             else:
                 attn = _AttentionProxy(attn, ("to_k", "to_v"), x)
@@ -251,7 +264,7 @@ class NVFP4LTX2PerturbedAttnProcessor(LTX2PerturbedAttnProcessor):
         if can_compute_qk and _can_attempt_group(type(self), attn, x):
             if encoder_hidden_states is None:
                 attn = _AttentionProxy(attn, ("to_v", "to_q", "to_k"), x)
-            elif nvfp4_matmul.has_deferred_nvfp4_cross_profiles() and _input_can_group(hidden_states):
+            elif _can_attempt_cross(attn, hidden_states, x, _VQK_ORDER):
                 attn = _CrossAttentionProxy(attn, hidden_states, x, ("to_v", "to_k"))
             else:
                 attn = _AttentionProxy(attn, ("to_v", "to_k"), x)

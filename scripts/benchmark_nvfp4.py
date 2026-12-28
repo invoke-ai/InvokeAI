@@ -68,6 +68,13 @@ def _cases() -> dict[str, Stage]:
                 cases[f"{name}-{label}"] = ("cross", shapes, (0, 1, 2))
                 cases[f"{name}-{label}-perturbed"] = ("cross", shapes, (2, 0, 1))
         cases[f"ltx-{frames}-video-av-out"] = single(video_rows, 4096, 2048)
+    cases["krea2-1024-joint-text512-attention-kv"] = single(4096 + 512, 1536, 6144, bias=False)
+    for px, image_rows in ((1024, 4096), (2048, 16384)):
+        name = f"z-image-{px}-joint-text512"
+        rows = image_rows + 512
+        cases[f"{name}-attention"] = single(rows, 3840, 3840, bias=False)
+        cases[f"{name}-ff-in"] = single(rows, 10240, 3840, bias=False)
+        cases[f"{name}-ff-out"] = single(rows, 3840, 10240, bias=False)
     return cases
 
 

@@ -103,7 +103,7 @@ def test_perturbed_cross_attention_shares_value_then_key(monkeypatch):
     ],
     ids=["audio-video", "perturbed"],
 )
-@pytest.mark.parametrize("outcome", ["success", "decline", "replay"])
+@pytest.mark.parametrize("outcome", ["success", "decline", "replay", "unprofiled"])
 def test_cross_attention_preserves_inputs_outputs_and_original_projection_order(
     monkeypatch, processor_type, wrapped_type, order, outcome, reference_strategy_active
 ):
@@ -144,6 +144,11 @@ def test_cross_attention_preserves_inputs_outputs_and_original_projection_order(
 
     monkeypatch.setattr(nvfp4_attention.nvfp4_matmul, "is_nvfp4_compute_enabled", lambda: True)
     monkeypatch.setattr(nvfp4_attention.nvfp4_matmul, "has_deferred_nvfp4_cross_profiles", lambda: True)
+    monkeypatch.setattr(
+        nvfp4_attention.nvfp4_matmul,
+        "has_deferred_nvfp4_cross_shape",
+        lambda *_args, **_kwargs: outcome != "unprofiled",
+    )
     monkeypatch.setattr(nvfp4_attention.nvfp4_matmul, "try_nvfp4_cross_projections", deferred)
     monkeypatch.setattr(nvfp4_attention.nvfp4_matmul, "try_nvfp4_projections", shared)
     monkeypatch.setattr(nvfp4_attention, "_input_can_group", lambda _x: True)
@@ -158,16 +163,19 @@ def test_cross_attention_preserves_inputs_outputs_and_original_projection_order(
         actual = wrapped(attention, hidden, encoder)
 
     assert torch.equal(actual, expected)
-    assert deferred_calls == [(modules, order)]
+    assert deferred_calls == ([] if outcome == "unprofiled" else [(modules, order)])
     assert (
         original_calls
         == {
             "success": [],
             "decline": [(0, False)],
             "replay": [(index, True) for index in order],
+            "unprofiled": [(0, False)],
         }[outcome]
     )
-    assert shared_calls == ([tuple(modules[index] for index in order if index != 0)] if outcome == "decline" else [])
+    assert shared_calls == (
+        [tuple(modules[index] for index in order if index != 0)] if outcome in ("decline", "unprofiled") else []
+    )
     assert not reference_strategy_active()
 
 
@@ -340,6 +348,7 @@ def test_installed_real_nvfp4_attention_shares_and_rechecks_hooks_added_by_gate(
 
     monkeypatch.setattr(nvfp4_attention.nvfp4_matmul, "is_nvfp4_compute_enabled", lambda: True)
     monkeypatch.setattr(nvfp4_attention.nvfp4_matmul, "has_deferred_nvfp4_cross_profiles", lambda: True)
+    monkeypatch.setattr(nvfp4_attention.nvfp4_matmul, "has_deferred_nvfp4_cross_shape", lambda *_args, **_kwargs: True)
     monkeypatch.setattr(nvfp4_attention, "_input_can_group", lambda _x: True)
     monkeypatch.setattr(nvfp4_attention.nvfp4_matmul, "try_nvfp4_projections", fake_group)
     monkeypatch.setattr(nvfp4_attention.nvfp4_matmul, "try_nvfp4_cross_projections", fake_cross)

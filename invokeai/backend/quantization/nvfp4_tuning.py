@@ -79,6 +79,12 @@ def stack_fingerprint(context: _CapabilityKey) -> StackFingerprint | None:
     )
 
 
+def has_triton_stage(stage: Stage) -> bool:
+    """Reject unprofiled stages before consulting live device qualification."""
+    by_stack = _PROFILES.get(stage[0])
+    return by_stack is not None and any(stage in profile for profile in by_stack.values())
+
+
 def select_triton_tiles(
     context: _CapabilityKey, stage: StageKind, projections: tuple[ProjectionShape, ...], *, order: tuple[int, ...] = ()
 ) -> tuple[Tile, ...] | None:

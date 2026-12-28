@@ -845,13 +845,17 @@ def nvfp4_native_linear(
                 and not _force_reference.get()
                 and not getattr(module, "_patches_and_weights", ())
             ):
-                deferred = _triton_strategy.run(projection)
-                if isinstance(deferred, tuple):
-                    return deferred[0]
-                context = _qualified_context(x, weight.shape[-1] * 2)
-                if context is None:
+                if (selected := _select_triton_stage(projection)) is not None:
+                    deferred = _triton_strategy.run(selected, projection)
+                    if isinstance(deferred, tuple):
+                        return deferred[0]
+                    context = _qualified_context(x, weight.shape[-1] * 2)
+                    if context is None:
+                        break
+                    projection = _Projection(x, projection.operands, context, input_scale)
+                elif not is_nvfp4_compute_enabled():
+                    health.matmul_health.count_fallback("disabled")
                     break
-                projection = _Projection(x, projection.operands, context, input_scale)
             result = _reference_strategy.run(projection, use_fused_activation=use_fused)
         except _RetryWithEager:
             health.matmul_health.count_fallback("fused_packing")
@@ -875,6 +879,16 @@ def nvfp4_native_linear(
     return fallback(x)
 
 
+@functools.cache
+def _projection_types() -> tuple[type[torch.nn.Module], type[torch.nn.Module]]:
+    from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.custom_modules.custom_dequantizing_linear import (
+        CustomNVFP4Linear,
+    )
+    from invokeai.backend.quantization.nvfp4 import NVFP4Linear
+
+    return NVFP4Linear, CustomNVFP4Linear
+
+
 def _projection_group_layout(x: torch.Tensor, modules: tuple[torch.nn.Module, ...]) -> tuple[int, int] | None:
     """Return ``(n, k)`` only for the exact resident NVFP4 projection contract."""
     if not isinstance(modules, tuple) or len(modules) not in (1, 2, 3):
@@ -891,12 +905,9 @@ def _projection_group_layout(x: torch.Tensor, modules: tuple[torch.nn.Module, ..
     ):
         return None
 
-    from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.custom_modules.custom_dequantizing_linear import (
-        CustomNVFP4Linear,
-    )
-    from invokeai.backend.quantization.nvfp4 import NVFP4Linear
-
-    if any(type(module) not in (NVFP4Linear, CustomNVFP4Linear) for module in modules):
+    projection_types = _projection_types()
+    _, custom_linear = projection_types
+    if any(type(module) not in projection_types for module in modules):
         return None
     if len({id(module) for module in modules}) != len(modules):
         return None
@@ -930,7 +941,7 @@ def _projection_group_layout(x: torch.Tensor, modules: tuple[torch.nn.Module, ..
                     "_backward_pre_hooks",
                 )
             )
-            or (type(module) is CustomNVFP4Linear and getattr(module, "_patches_and_weights", ()))
+            or (type(module) is custom_linear and getattr(module, "_patches_and_weights", ()))
             or module.native_ineligibility_reason is not None
             or module.full_precision_matmul
             or getattr(module, "input_scale", None) is not None
@@ -1043,9 +1054,10 @@ def try_nvfp4_projections(
 
     projection = _Projection(x, tuple(map(_module_operands, modules)), context)
     if tuning.has_triton_profiles("group") and not _force_reference.get():
-        deferred = _triton_strategy.run(projection)
-        if deferred is not None:
-            return deferred if isinstance(deferred, tuple) or report_replay else None
+        if (selected := _select_triton_stage(projection)) is not None:
+            deferred = _triton_strategy.run(selected, projection)
+            if deferred is not None:
+                return deferred if isinstance(deferred, tuple) or report_replay else None
     return _reference_strategy.run(projection)
 
 
@@ -1087,6 +1099,26 @@ def has_deferred_nvfp4_cross_profiles() -> bool:
     return tuning.has_triton_profiles("cross") and not _force_reference.get()
 
 
+def has_deferred_nvfp4_cross_shape(
+    query: torch.Tensor,
+    context: torch.Tensor,
+    modules: tuple[torch.nn.Module, ...],
+    *,
+    order: tuple[int, int, int],
+) -> bool:
+    if query.device != context.device or len(modules) != 3:
+        return False
+    projection_types = _projection_types()
+    if any(type(module) not in projection_types for module in modules):
+        return False
+    q, k, v = modules
+    if k.out_features != v.out_features:
+        return False
+    q_shapes = _triton_projection_shapes(query, q.out_features, (q.bias is not None,))
+    kv_shapes = _triton_projection_shapes(context, k.out_features, (k.bias is not None, v.bias is not None))
+    return bool(q_shapes and kv_shapes and tuning.has_triton_stage(("cross", q_shapes + kv_shapes, order)))
+
+
 def try_nvfp4_cross_projections(
     query: torch.Tensor,
     context: torch.Tensor,
@@ -1112,11 +1144,13 @@ def try_nvfp4_cross_projections(
     if query_context is None or key_context != query_context:
         return None
     operands = tuple(map(_module_operands, modules))
-    return _triton_strategy.run(
+    projections = (
         _Projection(query, operands[:1], query_context),
         _Projection(context, operands[1:], key_context),
-        order=order,
     )
+    if (selected := _select_triton_stage(*projections, order=order)) is None:
+        return None
+    return _triton_strategy.run(selected, *projections, order=order)
 
 
 class _GuardRejected(Exception):
@@ -1143,7 +1177,43 @@ def _load_triton_matmul() -> ModuleType:
     return importlib.import_module("invokeai.backend.quantization.nvfp4_triton_matmul")
 
 
-def _triton_projection_shape(projection: _Projection) -> tuple[tuning.ProjectionShape, ...] | None:
+def _triton_projection_shapes(
+    x: torch.Tensor, n: int, biases: tuple[bool, ...], calibrated: bool = False
+) -> tuple[tuning.ProjectionShape, ...]:
+    if x.ndim == 0 or not (k := x.shape[-1]) or not n:
+        return ()
+    rows = x.numel() // k
+    chunk_rows = min(rows, nvfp4_chunk_rows(n, k, fused=True))
+    if not chunk_rows:
+        return ()
+    return tuple(tuning.ProjectionShape(rows, n, k, chunk_rows, bias, calibrated) for bias in biases)
+
+
+class _TritonSelection(NamedTuple):
+    stage: tuning.StageKind
+    shapes: tuple[tuning.ProjectionShape, ...]
+    tiles: tuple[tuning.Tile, ...]
+
+
+def _select_triton_stage(*projections: _Projection, order: tuple[int, ...] = ()) -> _TritonSelection | None:
+    _, operands, context, _ = projections[0]
+    stage: tuning.StageKind = "cross" if len(projections) == 2 else "group" if len(operands) > 1 else "single"
+    if not tuning.has_triton_profiles(stage, context=context):
+        return None
+    shape_list: list[tuning.ProjectionShape] = []
+    for x, operands, _, input_scale in projections:
+        shapes = _triton_projection_shapes(
+            x, operands[0][0].shape[0], tuple(bias is not None for _, _, _, bias in operands), input_scale is not None
+        )
+        if not shapes:
+            return None
+        shape_list.extend(shapes)
+    shapes = tuple(shape_list)
+    tiles = tuning.select_triton_tiles(context, stage, shapes, order=order)
+    return _TritonSelection(stage, shapes, tiles) if tiles is not None else None
+
+
+def _triton_projection_supported(projection: _Projection) -> bool:
     x, operands, _, input_scale = projection
     n, k = operands[0][0].shape[0], x.shape[-1]
     if (
@@ -1153,25 +1223,18 @@ def _triton_projection_shape(projection: _Projection) -> tuple[tuning.Projection
         or n % TILE_ROWS
         or any(not _resident_operands(x, n, k, operand) for operand in operands)
     ):
-        return None
+        return False
     if input_scale is not None and (
         input_scale.device != x.device
         or input_scale.dtype is not torch.float32
         or input_scale.numel() != 1
         or input_scale.is_neg()
     ):
-        return None
+        return False
     for tensor in (x, input_scale, *(t for operand in operands for t in operand)):
         if tensor is not None and (tensor.data_ptr() % 16 or (torch.is_grad_enabled() and tensor.requires_grad)):
-            return None
-    rows = x.numel() // k
-    chunk_rows = min(rows, nvfp4_chunk_rows(n, k, fused=True))
-    if not chunk_rows:
-        return None
-    return tuple(
-        tuning.ProjectionShape(rows, n, k, chunk_rows, bias is not None, input_scale is not None)
-        for _, _, _, bias in operands
-    )
+            return False
+    return True
 
 
 def _read_device_guards(guards: tuple[_DeviceGuard, ...]) -> list[int]:
@@ -1209,24 +1272,15 @@ class _TritonStrategy:
 
     def run(
         self,
+        selected: _TritonSelection,
         *projections: _Projection,
         order: tuple[int, ...] = (),
     ) -> tuple[torch.Tensor, ...] | _ProjectionOutcome | None:
-        x, operands, context, input_scale = projections[0]
-        stage: tuning.StageKind = "cross" if len(projections) == 2 else "group" if len(operands) > 1 else "single"
-        if not tuning.has_triton_profiles(stage, context=context):
-            return None
-        shape_list: list[tuning.ProjectionShape] = []
-        for projection in projections:
-            projection_shapes = _triton_projection_shape(projection)
-            if projection_shapes is None:
-                return None
-            shape_list.extend(projection_shapes)
-        shapes = tuple(shape_list)
-        tiles = tuning.select_triton_tiles(context, stage, shapes, order=order)
+        x, _, context, input_scale = projections[0]
+        stage, shapes, tiles = selected
         arity = len(projections[-1].operands)
         group_key = (context.device, arity) if arity > 1 else None
-        if tiles is None or not self._ready(context, group_key):
+        if not self._ready(context, group_key) or not all(map(_triton_projection_supported, projections)):
             return None
         key = context, stage, shapes, tiles, order
         kernels = _select_fused_kernels(x.view(-1, x.shape[-1]), input_scale)

@@ -7,6 +7,7 @@ import torch
 
 from invokeai.backend.quantization import nvfp4_tuning as tuning
 from invokeai.backend.quantization.nvfp4_capability import _CapabilityKey
+from invokeai.backend.quantization.nvfp4_matmul import _triton_projection_shapes
 from scripts import benchmark_nvfp4 as bench
 
 
@@ -173,3 +174,15 @@ def test_recheck_rejects_negative_alias_for_maximum_unsigned_seed(monkeypatch, c
         bench.main()
     assert error.value.code == 2
     assert "previous report's seed must be an unsigned 64-bit integer" in capsys.readouterr().err
+
+
+def test_joint_image_presets_match_projection_shapes_observed_in_forward():
+    cases = bench._cases()
+    workloads = [("krea2-1024-joint-text512-attention-kv", 4608, 1536, 6144)]
+    for px, rows in ((1024, 4608), (2048, 16896)):
+        for label, n, k in (("attention", 3840, 3840), ("ff-in", 10240, 3840), ("ff-out", 3840, 10240)):
+            workloads.append((f"z-image-{px}-joint-text512-{label}", rows, n, k))
+
+    for label, rows, n, k in workloads:
+        activation = torch.empty((1, rows, k), device="meta", dtype=torch.bfloat16)
+        assert cases[label] == ("single", _triton_projection_shapes(activation, n, (False,)), ())

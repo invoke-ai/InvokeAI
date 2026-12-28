@@ -50,6 +50,7 @@ def runtime(monkeypatch: pytest.MonkeyPatch):
     context = mm.caps._CapabilityKey("test", torch.device("cpu"), torch.bfloat16, "serial")
     read_guards = mm._read_device_guards
     real_reference = mm._launch_scaled_mm
+    real_selector = mm.tuning.select_triton_tiles
     chunk_rows = 2
 
     def guard(minimum, maximum, factors, input_scale=None):
@@ -157,6 +158,7 @@ def runtime(monkeypatch: pytest.MonkeyPatch):
         strategy=strategy,
         reference=reference,
         real_reference=real_reference,
+        real_selector=real_selector,
     )
 
 
@@ -321,10 +323,19 @@ def test_reference_group_retirement_during_warm_cross_discards_the_stage(runtime
     assert not mm._fused_pack_health.is_retired(x.device)
 
 
-def test_single_opt_out_after_pack_decodes_without_attempting_reference_native(runtime):
+@pytest.mark.parametrize("during_pack", [True, False], ids=["after-pack", "unmatched-profile"])
+def test_single_opt_out_decodes_without_attempting_reference_native(runtime, during_pack, monkeypatch):
     x = torch.ones((5, 64), dtype=torch.bfloat16)
     layer = _layer(1)
-    runtime.state.opt_out = True
+    if during_pack:
+        runtime.state.opt_out = True
+    else:
+
+        def unmatched(*_args, **_kwargs):
+            mm.set_nvfp4_compute_enabled(False)
+            return None
+
+        monkeypatch.setattr(mm.tuning, "select_triton_tiles", unmatched)
 
     def fallback(value):
         assert value is x
@@ -335,7 +346,8 @@ def test_single_opt_out_after_pack_decodes_without_attempting_reference_native(r
         x, layer.weight, layer.weight_scale, layer.weight_scale_2, layer.bias, fallback=fallback, module=layer
     )
     assert not y.any()
-    assert [event[0] for event in runtime.trace] == ["guard", "resolve", "pack", "decode"]
+    expected = ["guard", "resolve", "pack", "decode"] if during_pack else ["decode"]
+    assert [event[0] for event in runtime.trace] == expected
 
 
 def test_size_one_rank_three_factors_and_calibration_use_scalar_views(runtime):
@@ -514,6 +526,44 @@ def test_unprofiled_patched_or_strided_single_uses_protected_execution(runtime, 
     monkeypatch.setattr(mm.tuning, "has_triton_profiles", lambda *_: False)
     assert (layer(x[:, ::2].contiguous()) == 15).all()
     assert runtime.trace == [("reference",)] * 3
+
+
+def test_unrelated_single_profile_skips_deferred_layout_and_second_admission(runtime, monkeypatch):
+    x = torch.ones((5, 64), dtype=torch.bfloat16)
+    layer = _layer(1)
+    shape = mm.tuning.ProjectionShape(5, 128, 64, 2, True, False)
+    fingerprint = object()
+    profile = {("single", (shape,), ()): ((16, 64, 64, 4, 2),)}
+    monkeypatch.setattr(mm.tuning, "stack_fingerprint", lambda _: fingerprint)
+    monkeypatch.setattr(mm.tuning, "_PROFILES", {"single": {fingerprint: profile}})
+    monkeypatch.setattr(mm.tuning, "select_triton_tiles", runtime.real_selector)
+    assert (layer(x) == 1).all()
+
+    profile[("single", (shape._replace(rows=7),), ())] = profile.pop(("single", (shape,), ()))
+    admit = mm._qualified_context
+    admitted = []
+
+    def counted_admission(*args):
+        admitted.append(True)
+        return admit(*args)
+
+    monkeypatch.setattr(mm, "_qualified_context", counted_admission)
+    monkeypatch.setattr(mm, "_triton_projection_supported", lambda *_: pytest.fail("deferred layout was inspected"))
+    assert (layer(x) == 15).all()
+    assert admitted == [True]
+
+
+def test_unrelated_cross_shape_is_rejected_by_profile_filter(runtime, monkeypatch):
+    x = torch.ones((5, 64), dtype=torch.bfloat16)
+    modules = (_layer(1), _layer(2), _layer(3))
+    other = mm.tuning.ProjectionShape(7, 128, 64, 2, True, False)
+    key = ("cross", (other,) * 3, (0, 1, 2))
+    monkeypatch.setattr(mm.tuning, "_PROFILES", {"cross": {object(): {key: ((16, 64, 64, 4, 2),) * 3}}})
+    monkeypatch.setattr(mm, "_projection_group_layout", lambda *_: pytest.fail("group layout was inspected"))
+    monkeypatch.setattr(mm, "_qualified_context", lambda *_: pytest.fail("device admission was consulted"))
+    assert not mm.has_deferred_nvfp4_cross_shape(x, x, modules, order=(0, 1, 2))
+    matching_x = torch.ones((7, 64), dtype=x.dtype)
+    assert mm.has_deferred_nvfp4_cross_shape(matching_x, matching_x, modules, order=(0, 1, 2))
 
 
 @pytest.mark.slow
