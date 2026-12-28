@@ -69,9 +69,12 @@ Triton-Multiplikation auf Linux aarch64 mit NVIDIA GB10 (SM 12.1), Treiber 580.1
 Z-Image Turbo und LTX-2.5. InvokeAI gleicht die tatsächliche Projektion zur Laufzeit mit den offline
 abgestimmten Profilen ab.
 
-Andere geeignete native Berechnungen, auch unter Windows, nutzen den abgesicherten PyTorch-Pfad
-`scaled_mm`. Dies gilt auch für geeignete Schichten, die aus dem RAM gestreamt oder durch Adapter
-verändert werden. GPUs von AMD und andere Konfigurationen außerhalb der Voraussetzungen für natives
+Unter Windows ARM64 mit NVIDIA RTX Spark N1X (SM 12.1), Treiber 621.47, PyTorch `2.14.0+cu134`,
+CUDA 13.4 und `triton-windows==3.8.0.post29` nutzt InvokeAI die Triton-Multiplikation nur für
+qualifizierte gruppierte Projektionen, Cross-Attention-Projektionen und eine Feedforward-Projektion
+für Video aus LTX-2.5 Dev. Einzelne Audio-Ausgabeprojektionen und andere geeignete Berechnungen außerhalb
+eines Profils verwenden den abgesicherten PyTorch-Pfad `scaled_mm`. Dies gilt auch für geeignete Schichten, die aus dem RAM gestreamt oder durch
+Adapter verändert werden. GPUs von AMD und andere Konfigurationen außerhalb der Voraussetzungen für natives
 NVFP4 verwenden dekodierte Gewichte. Beide nativen Pfade prüfen die erste Nutzung und die Skalen. Nach einem behebbaren Triton-Fehler
 wiederholt InvokeAI die Berechnung über den abgesicherten Pfad. Siehe [Triton NVFP4 qualifizieren](/development/guides/qualify-nvfp4-triton/).
 

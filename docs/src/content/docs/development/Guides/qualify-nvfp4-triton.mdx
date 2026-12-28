@@ -41,6 +41,32 @@ The runner considers a candidate if it is more than 2% faster by the median pair
 least five of six pairs. Look for `rechecked_profile` to find tile plans that qualify on both seeds.
 Repeat the custom shape arguments when rechecking a custom case.
 
+## RTX 50-series qualification
+
+Use your existing InvokeAI Python and CUDA environment on a system that meets the
+[native eligibility requirements](/configuration/optimization/nvfp4-compute/#native-eligibility).
+Run both commands from the repository root on the same hardware and software stack. The standalone
+benchmark supplies its own synthetic weights and inputs and runs independently of the UI and database.
+
+```sh
+uv run --no-sync python -m scripts.benchmark_nvfp4 --model-presets --bias-control --host-control --fixtures 3 --iterations 4 --top 2 --seed 0 --output first.json
+uv run --no-sync python -m scripts.benchmark_nvfp4 --recheck first.json --bias-control --fixtures 3 --iterations 4 --top 2 --seed 10728 --output second.json
+```
+
+For each padded GEMM shape with bias, the untimed `bias_control` compares fused and separate
+rounding against protected PyTorch over the logical output rows. It draws bias independently of the
+other inputs, scales it by `sqrt(K)` and casts it to BF16. It also compares Triton and protected PyTorch
+with bias removed, using the same packed operands and Triton tile as the biased probe. The report
+counts bitwise mismatches for each control. Look for `rechecked_profile` for synthetic timing and parity
+candidates. Desktop RTX
+50-series native multiplication uses protected PyTorch by default. Qualification runs offline, and
+generation uses the release profile table.
+
+Report `first.json` and `second.json` with the run date, InvokeAI revision and OS version. The files
+record the GPU, driver and software builds. Compare different RTX 50-series models on the same OS
+and builds, and validate any shared choice on desktop GPUs held out from tuning. Qualify Windows
+and Linux separately.
+
 ## Preliminary synthetic results
 
 On Linux aarch64 with an NVIDIA GB10 (SM 12.1), driver 580.178.04, PyTorch 2.14.1+cu130, CUDA 13.0
@@ -73,8 +99,8 @@ The separate prepacked query control used the same Triton multiply in both arms.
 33.24 µs with the status read before the multiply and 44.46 µs with the read after it.
 
 Offline compilation with CUDA devices hidden on Linux x86-64 used Triton 3.8.0 and `ptxas` 13.3.33.
-It emitted native NVFP4 PTX for small, large and tail cases on `sm_120a` and `sm_121a`. Runtime
-measurements here cover SM 12.1.
+It emitted native NVFP4 PTX in both rounding modes for small, large and tail cases on `sm_120a`
+and `sm_121a`. Runtime measurements here cover SM 12.1.
 
 ## LTX-2.5 Dev denoising
 
@@ -100,11 +126,39 @@ nine frames and 1.9% lower for 33 frames in the same-process comparison. A separ
 128.47 s for 33 frames across two runs each. Its video and audio latent digests matched every paired
 run for the corresponding clip. These results are preliminary until the baseline branch merges.
 
-On Windows N1X, both real clips failed the exact video and audio latent parity check. The 33-frame run
-stopped before warm measurements. An independent protected-only nine-frame repeat matched the earlier
-protected latent digests on its first and warm runs. Same-input replay of the first three steps found BF16
-differences in single, grouped and cross-attention projections. The first divergent single projection differed
-in one of 18,432 output values. N1X uses the protected PyTorch strategy.
+### Windows N1X
+
+The measured bias rounding map made all 510 prepacked LTX checks on seed 0 and all 91 rechecks
+on seed 10728 bitwise exact. The initial 30-step clip runs still differed in both video and audio latents
+with the standalone 9×2048×2048 and 34×2048×2048 audio output projections active. Two-step replay
+with identical inputs found 138 and 194 differing calls, respectively. Of those, 81 and 131 still
+differed with bias removed. Standalone audio output projections use protected PyTorch.
+
+A cross-stack replay of one captured 9×2048×2048 standalone multiply used the same packed inputs,
+tile and Triton code. Its 18,432 BF16 outputs matched across GB10 and N1X separately with fused bias,
+separate rounding and no bias. Protected `aten._scaled_mm_v2` outputs differed across the two systems
+at three values with bias and two without. On GB10, protected PyTorch matched fused Triton with bias
+and matched Triton in the no-bias control. On N1X, protected PyTorch differed from both biased
+variants and the no-bias control. The underlying cause remains undetermined.
+
+With standalone audio projections protected on the nine-frame schedule, an audio self-attention key
+differed by one BF16 value at step five in one of 5,730 grouped calls. This group uses protected
+PyTorch on N1X.
+
+With those projections protected, eight signatures qualified on the N1X stack above. The nine-frame
+clip qualified three perturbed cross-attention signatures and one 320×4096×16384 video feed-forward
+output without bias. The 33-frame clip qualified three perturbed cross-attention signatures and one
+grouped signature. The tests followed the GB10 paired methodology and used fixed cached conditioning
+generated on Windows. Both strategies produced bit-identical video and audio latents in every run,
+with zero fallback. Separate untimed dispatch runs counted host status reads.
+
+| Clip | Protected first run | Automatic first run | Protected warm median | Automatic warm median | Peak warm allocated / reserved, both arms | Host status reads, protected → automatic |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 9 frames, 512×320 | 64.110 s | 60.393 s | 61.598 s | 60.539 s | 10.684 / 10.713 GiB | 106,560 → 92,160 |
+| 33 frames, 768×512 | 145.576 s | 139.140 s | 143.048 s | 138.026 s | 10.912 / 11.025 GiB | 106,560 → 92,160 |
+
+Automatic selection was faster in both warm pairs for each clip. The medians were 1.72% lower for
+nine frames and 3.5% lower for 33 frames.
 
 ### N1X bias rounding
 
@@ -155,7 +209,8 @@ These single-projection routes kept one host status read per projection. The unt
 ## Qualify a production profile
 
 The shipped GB10 table contains 17 entries rechecked offline and exercised by the checkpoint runs
-above. Seven cover LTX-2.5, two cover Krea-2 Turbo and eight cover Z-Image Turbo.
+above. Seven cover LTX-2.5, two cover Krea-2 Turbo and eight cover Z-Image Turbo. The N1X profile
+contains the eight qualified LTX-2.5 signatures above.
 
 On the exact supported device and build, run this opt-in parity check from the repository root.
 

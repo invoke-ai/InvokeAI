@@ -68,7 +68,11 @@ Z-Image Turbo ने native NVFP4 और fused activation packing का इस�
 CUDA 13.0 और Triton 3.8.0 चाहिए। Profiles Krea-2 Turbo, Z-Image Turbo और LTX-2.5 के मापों पर आधारित हैं।
 InvokeAI runtime पर वास्तविक projection को ऑफ़लाइन tune किए गए profiles से मिलाता है।
 
-Windows समेत बाकी योग्य native workloads PyTorch का सुरक्षित `scaled_mm` path इस्तेमाल करते हैं।
+Windows ARM64 पर NVIDIA RTX Spark N1X (SM 12.1), driver 621.47, PyTorch `2.14.0+cu134`, CUDA 13.4
+और `triton-windows==3.8.0.post29` के साथ Triton multiplication सिर्फ़ LTX-2.5 Dev के सत्यापित grouped
+और cross-attention projections तथा एक video feed-forward projection पर चलता है। अलग से चलने वाले
+audio output projections और profile के बाहर के अन्य योग्य workloads PyTorch का सुरक्षित `scaled_mm`
+path इस्तेमाल करते हैं।
 RAM से stream की गई या adapters से बदली गई layers भी योग्य होने पर यही path इस्तेमाल करती हैं।
 AMD GPUs और native NVFP4 की शर्तें पूरी न करने वाले अन्य configurations में decoded weights इस्तेमाल
 होते हैं। दोनों native paths में पहली बार इस्तेमाल और scales की जाँच होती है। Triton में सुधार योग्य त्रुटि

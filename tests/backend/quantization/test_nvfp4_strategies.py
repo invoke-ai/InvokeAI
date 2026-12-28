@@ -587,6 +587,8 @@ def test_cuda_cross_parity_and_replay_with_a_nonfinite_final_chunk(monkeypatch: 
     monkeypatch.setattr(
         mm.tuning, "select_triton_tiles", lambda _context, _stage, shapes, **_: ((16, 128, 128, 4, 2),) * len(shapes)
     )
+    # The synthetic profile also needs a bias entry for its 16-row-padded chunks.
+    monkeypatch.setattr(mm.tuning, "_N1X_BIAS_ROUNDING", {(16, 128, 128): False})
     weight_grid = torch.ones((128, 8), dtype=torch.float8_e4m3fn, device=device)
     weights = torch.full((128, 64), 0x31, dtype=torch.uint8, device=device)
     modules = tuple(

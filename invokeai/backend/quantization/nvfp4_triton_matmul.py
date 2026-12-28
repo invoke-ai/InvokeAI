@@ -9,6 +9,7 @@ import triton.language as tl
 from triton.compiler.errors import CompilationError
 from triton.runtime.errors import OutOfResources
 
+from invokeai.backend.quantization import nvfp4_tuning
 from invokeai.backend.quantization.nvfp4_matmul_kernels import _scale_grid_offset
 
 
@@ -37,6 +38,7 @@ def _matmul_kernel(
     BM: tl.constexpr,
     BN: tl.constexpr,
     BK: tl.constexpr,
+    SEPARATE_BIAS: tl.constexpr,
 ):
     if STATUS is not None:
         if tl.load(STATUS) != 0:
@@ -68,7 +70,10 @@ def _matmul_kernel(
         result = acc * alpha
     else:
         bias = tl.load(BIAS + n, n < N, 0).to(tl.float32)
-        result = tl.fma(acc, alpha, bias[None, :])
+        if SEPARATE_BIAS:
+            result = acc * alpha + bias[None, :]
+        else:
+            result = tl.fma(acc, alpha, bias[None, :])
     tl.store(OUT + m[:, None] * N + n[None, :], result, (m[:, None] < M) & (n[None, :] < N))
 
 
@@ -99,6 +104,13 @@ def triton_matmul(
     status requires the caller to have checked the scales already.
     """
     n, packed_k = weight.shape
+    separate_bias = False
+    if bias is not None:
+        # The protected multiply sees the 16-row-padded activation, including for the last chunk.
+        packed_rows = packed.shape[0]
+        separate_bias = nvfp4_tuning.separate_bias_rounding(packed_rows, n, packed_k * 2)
+        if separate_bias is None:
+            raise UnsupportedTritonNVFP4Error(f"unmeasured NVFP4 bias rounding for {(packed_rows, n, packed_k * 2)}")
     bm, bn, bk, warps, stages = tile
     if out is None:
         out = torch.empty((rows, n), dtype=torch.bfloat16, device=weight.device)
@@ -128,12 +140,16 @@ def triton_matmul(
         bm,
         bn,
         bk,
+        separate_bias,
     )
+    compile_options = {"num_warps": warps, "num_stages": stages}
+    if separate_bias:
+        compile_options["enable_fp_fusion"] = False
     with torch.cuda.device(weight.device):
         try:
             # Inspect the specialization for the actual pointer alignments before launching it.
             try:
-                compiled = _matmul_kernel.warmup(*args, grid=launch_grid, num_warps=warps, num_stages=stages)
+                compiled = _matmul_kernel.warmup(*args, grid=launch_grid, **compile_options)
             except CompilationError as error:
                 # Triton wraps Python failures raised during lowering, sometimes suppressing their context.
                 cause = error

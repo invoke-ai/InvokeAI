@@ -8,7 +8,7 @@ from typing import Literal, NamedTuple
 import torch
 
 from invokeai.backend.quantization.nvfp4_capability import _CapabilityKey
-from invokeai.backend.quantization.torch_builds import is_linux_gb10_build
+from invokeai.backend.quantization.torch_builds import is_linux_gb10_build, is_windows_n1x_build
 
 Tile = tuple[int, int, int, int, int]  # M, N, K, warps, stages
 StageKind = Literal["single", "group", "cross"]
@@ -55,6 +55,19 @@ _GB10_STACK = StackFingerprint(
     triton_build="3.8.0",
     layout_revision=1,
 )
+_N1X_STACK = StackFingerprint(
+    system="Windows",
+    machine="ARM64",
+    gpu="NVIDIA RTX Spark N1X (6144-core Blackwell RTX GPU)",
+    capability=(12, 1),
+    driver="621.47",
+    cuda="13.4",
+    torch_build="2.14.0+cu134",
+    torch_commit="2b3ec34829036a65cd9d1398ea72a0167dc37470",
+    triton_distribution="triton-windows",
+    triton_build="3.8.0.post29",
+    layout_revision=1,
+)
 
 
 def _installed_triton_build(distribution: str) -> str | None:
@@ -64,7 +77,91 @@ def _installed_triton_build(distribution: str) -> str | None:
         return None
 
 
+def _n1x_bias_rounding() -> dict[tuple[int, int, int], bool] | None:
+    if not is_windows_n1x_build():
+        return None
+    if (
+        platform.machine() != _N1X_STACK.machine
+        or torch.version.git_version != _N1X_STACK.torch_commit
+        or _LAYOUT_REVISION != _N1X_STACK.layout_revision
+        or _installed_triton_build(_N1X_STACK.triton_distribution) != _N1X_STACK.triton_build
+    ):
+        return {}
+
+    # Match observed PyTorch bias rounding for the padded multiply dimensions, including tails.
+    return {
+        (16, 2048, 2048): True,
+        (16, 2048, 8192): True,
+        (16, 8192, 2048): True,
+        (48, 2048, 2048): True,
+        (48, 2048, 8192): True,
+        (48, 8192, 2048): True,
+        (112, 2048, 2048): True,
+        (160, 2048, 4096): True,
+        (320, 2048, 4096): True,
+        (320, 4096, 2048): False,
+        (320, 4096, 4096): True,
+        (912, 2048, 2048): False,
+        (1024, 4096, 4096): False,
+        (1760, 2048, 4096): False,
+        (1920, 4096, 2048): False,
+        (1920, 4096, 4096): False,
+    }
+
+
+_N1X_BIAS_ROUNDING = _n1x_bias_rounding()
+
+
+def separate_bias_rounding(padded_m: int, n: int, k: int) -> bool | None:
+    """Select the bias epilogue for an admitted packed multiply, or decline an unmeasured N1X shape."""
+    if _N1X_BIAS_ROUNDING is None:
+        return False
+    return _N1X_BIAS_ROUNDING.get((padded_m, n, k))
+
+
+def _n1x_release_profiles() -> dict[StageKind, dict[StackFingerprint, dict[Stage, tuple[Tile, ...]]]]:
+    if not _N1X_BIAS_ROUNDING:
+        return {}
+
+    # Successful dispatches from the paired 9- and 33-frame LTX-2.5 comparisons.
+    audio_9 = ProjectionShape(9, 2048, 2048, 9, True, False)
+    video_9 = ProjectionShape(320, 2048, 4096, 320, True, False)
+    video_ff_out = ProjectionShape(320, 4096, 16384, 320, False, False)
+    audio = ProjectionShape(34, 2048, 2048, 34, True, False)
+    text = ProjectionShape(1024, 2048, 2048, 912, True, False)
+    video = ProjectionShape(1920, 2048, 4096, 1760, True, False)
+    perturbed_order = (2, 0, 1)
+    audio_tile = (32, 128, 128, 4, 2)
+    short_audio_tile = (16, 64, 128, 4, 2)
+    short_video_tile = (64, 128, 128, 4, 3)
+    square_tile = (128, 128, 128, 4, 3)
+    return {
+        "single": {_N1X_STACK: {("single", (video_ff_out,), ()): ((128, 64, 256, 4, 2),)}},
+        "group": {_N1X_STACK: {("group", (audio,) * 3, ()): (audio_tile,) * 3}},
+        "cross": {
+            _N1X_STACK: {
+                ("cross", (audio_9, video_9, video_9), perturbed_order): (
+                    audio_tile,
+                    short_video_tile,
+                    short_video_tile,
+                ),
+                ("cross", (audio_9, text, text), perturbed_order): (short_audio_tile, square_tile, square_tile),
+                ("cross", (video_9, audio_9, audio_9), perturbed_order): (
+                    short_video_tile,
+                    short_audio_tile,
+                    short_audio_tile,
+                ),
+                ("cross", (audio, text, text), perturbed_order): ((64, 128, 128, 4, 3), square_tile, square_tile),
+                ("cross", (audio, video, video), perturbed_order): ((64, 64, 128, 4, 3), square_tile, square_tile),
+                ("cross", (video, audio, audio), perturbed_order): ((128, 128, 128, 4, 2), audio_tile, audio_tile),
+            }
+        },
+    }
+
+
 def _release_profiles() -> dict[StageKind, dict[StackFingerprint, dict[Stage, tuple[Tile, ...]]]]:
+    if is_windows_n1x_build():
+        return _n1x_release_profiles()
     if (
         not is_linux_gb10_build()
         or torch.version.git_version != _GB10_STACK.torch_commit

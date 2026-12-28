@@ -3,6 +3,7 @@
 import importlib
 import importlib.util
 import math
+from contextlib import nullcontext
 
 import pytest
 import torch
@@ -482,7 +483,8 @@ def test_device_guarded_native_matmul_matches_protected_bits(
 ) -> None:
     _require_sm12x()
     from invokeai.backend.quantization.nvfp4_matmul_kernels import global_scale_and_check_device
-    from invokeai.backend.quantization.nvfp4_triton_matmul import triton_matmul
+    from invokeai.backend.quantization.nvfp4_triton_matmul import UnsupportedTritonNVFP4Error, triton_matmul
+    from invokeai.backend.quantization.torch_builds import is_windows_n1x_build
 
     generator = torch.Generator(device="cuda").manual_seed(911)
     # Keep the block scales close in exponent to make the FP32 dot exact across reduction orders.
@@ -500,6 +502,63 @@ def test_device_guarded_native_matmul_matches_protected_bits(
     _, status = global_scale_and_check_device(extrema, extrema, factor, g)
     output = torch.full((m + 2, n), 256, dtype=torch.bfloat16, device="cuda")
     pt = []
+    refuse = has_bias and is_windows_n1x_build()
+    with (
+        pytest.raises(UnsupportedTritonNVFP4Error, match="unmeasured NVFP4 bias rounding") if refuse else nullcontext()
+    ):
+        y = triton_matmul(
+            packed,
+            grid,
+            g,
+            weight,
+            weight_grid.view(torch.float8_e4m3fn),
+            factor,
+            bias,
+            status,
+            rows=m,
+            tile=tile,
+            out=output[1:-1],
+            inspect_kernel=pt.append,
+        )
+    assert status.item() == 0
+    if refuse:
+        assert not pt
+        assert torch.all(output == 256)
+        return
+
+    expected = _scaled_mm(packed, grid, g, weight, weight_grid, factor, bias, torch.bfloat16)[:m]
+
+    assert len(pt) == 1 and "mma.sync.aligned" in pt[0] and "kind::mxf4nvf4" in pt[0] and "ue4m3" in pt[0]
+    assert y.data_ptr() == output[1].data_ptr()
+    assert torch.equal(y.view(torch.int16), expected.view(torch.int16))
+    assert torch.all(output[0] == 256) and torch.all(output[-1] == 256)
+
+
+def test_measured_n1x_padded_chunk_matches_protected_bias_rounding() -> None:
+    _require_sm12x()
+    from invokeai.backend.quantization import nvfp4_capability, nvfp4_tuning
+    from invokeai.backend.quantization.nvfp4_matmul_kernels import global_scale_and_check_device
+    from invokeai.backend.quantization.nvfp4_triton_matmul import triton_matmul
+
+    device = torch.device("cuda", torch.cuda.current_device())
+    context = nvfp4_capability._capability_key_for(device, torch.bfloat16)
+    if nvfp4_tuning.stack_fingerprint(context) != nvfp4_tuning._N1X_STACK:
+        pytest.skip("requires the measured Windows N1X build and device")
+
+    m, n, k = 9, 2048, 2048
+    packed = torch.zeros((16, k // 2), dtype=torch.uint8, device=device)
+    weight = torch.zeros((n, k // 2), dtype=torch.uint8, device=device)
+    packed[:m, 0] = 0x50
+    weight[:, 0] = 0x20
+    grid = torch.full((128, k // 16), 0x38, dtype=torch.uint8, device=device)
+    weight_grid = torch.full((n, k // 16), 0x38, dtype=torch.uint8, device=device)
+    scale = torch.tensor(1.0, dtype=torch.float32, device=device)
+    factor = torch.tensor(1 / 3, dtype=torch.float32, device=device)
+    extrema = torch.tensor(1.0, dtype=torch.bfloat16, device=device)
+    bias = torch.full((n,), -1.0, dtype=torch.bfloat16, device=device)
+    g, status = global_scale_and_check_device(extrema, extrema, factor, scale)
+    output = torch.full((m + 2, n), 256, dtype=torch.bfloat16, device=device)
+    pt = []
     y = triton_matmul(
         packed,
         grid,
@@ -510,7 +569,7 @@ def test_device_guarded_native_matmul_matches_protected_bits(
         bias,
         status,
         rows=m,
-        tile=tile,
+        tile=(16, 64, 64, 4, 2),
         out=output[1:-1],
         inspect_kernel=pt.append,
     )
@@ -518,7 +577,10 @@ def test_device_guarded_native_matmul_matches_protected_bits(
 
     assert status.item() == 0
     assert len(pt) == 1 and "mma.sync.aligned" in pt[0] and "kind::mxf4nvf4" in pt[0] and "ue4m3" in pt[0]
+    assert "mul.rn.f32" in pt[0] and "add.rn.f32" in pt[0] and "fma.rn.f32" not in pt[0]
     assert y.data_ptr() == output[1].data_ptr()
+    # Every logical dot is exactly 3. A separate FP32 multiply rounds 3 * FP32(1/3) to 1 before adding -1.
+    assert torch.equal(expected.view(torch.int16), torch.zeros_like(expected, dtype=torch.int16))
     assert torch.equal(y.view(torch.int16), expected.view(torch.int16))
     assert torch.all(output[0] == 256) and torch.all(output[-1] == 256)
 

@@ -69,9 +69,12 @@ PyTorch `2.14.1+cu130`, CUDA 13.0 y Triton 3.8.0. Los perfiles se basan en medic
 Z-Image Turbo y LTX-2.5. InvokeAI busca un perfil ajustado fuera de línea que coincida con la proyección
 en tiempo de ejecución.
 
-Las demás tareas aptas para NVFP4 nativo, incluidas las de Windows, usan la ruta protegida `scaled_mm` de
-PyTorch. Las capas que se transfieren desde la RAM o se modifican con adaptadores también usan esa ruta
-si son aptas. Las GPU de AMD y otras configuraciones que no cumplen los requisitos de NVFP4 nativo usan
+En Windows ARM64 con NVIDIA RTX Spark N1X (SM 12.1), controlador 621.47, PyTorch `2.14.0+cu134`,
+CUDA 13.4 y `triton-windows==3.8.0.post29`, la multiplicación con Triton se limita a las proyecciones
+agrupadas y de atención cruzada validadas y a una proyección feed-forward de vídeo de LTX-2.5 Dev.
+Las proyecciones de salida de audio individuales y las demás tareas aptas fuera de un perfil usan la ruta
+protegida `scaled_mm` de PyTorch. Las capas aptas que se transfieren desde la RAM o se modifican con adaptadores
+también usan esa ruta. Las GPU de AMD y otras configuraciones que no cumplen los requisitos de NVFP4 nativo usan
 pesos decodificados. Ambas rutas nativas conservan la validación del primer uso y de las escalas. Tras un fallo recuperable
 de Triton, InvokeAI reintenta el cálculo con la ruta protegida. Consulta
 [Validar Triton NVFP4](/development/guides/qualify-nvfp4-triton/).

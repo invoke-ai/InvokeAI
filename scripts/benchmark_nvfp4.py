@@ -28,6 +28,7 @@ from invokeai.backend.util.devices import TorchDevice
 
 _PAIRS = 6
 _MAX_SEED = 2**64 - 1
+_BIAS_SEED_OFFSET = 1_000_003
 
 
 def _shape(rows: int, n: int, k: int, bias: bool = True, calibrated: bool = False) -> ProjectionShape:
@@ -42,9 +43,14 @@ def _cases() -> dict[str, Stage]:
         return ("single", (_shape(rows, n, k, bias),), ())
 
     cases = {
-        "smoke": single(19, 128, 64),
-        "smoke-group": ("group", (_shape(19, 128, 64),) * 3, ()),
-        "smoke-cross": ("cross", (_shape(19, 128, 64), *(_shape(27, 128, 128),) * 2), (0, 1, 2)),
+        # Keep synthetic smoke shapes independent of the measured bias-rounding table.
+        "smoke": single(19, 128, 64, bias=False),
+        "smoke-group": ("group", (_shape(19, 128, 64, bias=False),) * 3, ()),
+        "smoke-cross": (
+            "cross",
+            (_shape(19, 128, 64, bias=False), *(_shape(27, 128, 128, bias=False),) * 2),
+            (0, 1, 2),
+        ),
         "krea2-attention-out": single(4608, 6144, 6144, bias=False),
         "krea2-ff-in": single(4608, 16384, 6144, bias=False),
         "krea2-ff-out": single(4608, 6144, 16384, bias=False),
@@ -459,6 +465,87 @@ def _rank_tiles(
     return records
 
 
+def _bias_control(
+    packed: list[_Packed],
+    choices: tuple[Tile, ...],
+    rng: torch.Generator,
+    totals: dict[tuple[int, int, int], dict],
+) -> None:
+    from invokeai.backend.quantization.nvfp4_triton_matmul import UnsupportedTritonNVFP4Error, triton_matmul
+
+    def mismatch_count(actual: torch.Tensor, expected: torch.Tensor) -> int:
+        if actual.shape != expected.shape or actual.dtype != torch.bfloat16 or expected.dtype != torch.bfloat16:
+            raise RuntimeError("Expected matching BF16 result geometry for bias control")
+        return int((actual.view(torch.int16) != expected.view(torch.int16)).count_nonzero().item())
+
+    biases: dict[int, torch.Tensor] = {}
+    native_tiles: dict[tuple[int, int, int], Tile] = {}
+    for sample in packed:
+        weight, grid, factor, original_bias = sample.weight
+        if original_bias is None:
+            continue
+        n, packed_k = weight.shape
+        k = packed_k * 2
+        key = (sample.activation[0].shape[0], n, k)
+        stats = totals.setdefault(
+            key, {"padded_shape": key, "logical_rows": [], "tiles": [], "comparisons": {}, "unsupported": {}}
+        )
+        if sample.rows not in stats["logical_rows"]:
+            stats["logical_rows"].append(sample.rows)
+        operand = id(sample.weight)
+        if operand not in biases:
+            bias = torch.randn(n, dtype=torch.float32, device=weight.device, generator=rng)
+            biases[operand] = bias.mul_(math.sqrt(k)).to(torch.bfloat16)
+        operands = (*sample.activation, weight, grid, factor, biases[operand])
+        expected = matmul._scaled_mm(*operands, torch.bfloat16)[: sample.rows]
+        mismatches: dict[str, int] = {}
+        unsupported: dict[str, str] = {}
+        tiles = (native_tiles[key],) if key in native_tiles else choices
+        if not tiles:
+            continue
+        for tile in tiles:
+            mismatches.clear()
+            unsupported.clear()
+            for method, separate in (("fused", False), ("separate", True)):
+                try:
+                    with patch.object(tuning, "separate_bias_rounding", return_value=separate):
+                        actual = triton_matmul(*operands, sample.status, rows=sample.rows, tile=tile)
+                except UnsupportedTritonNVFP4Error as error:
+                    unsupported[method] = str(error)
+                    continue
+                mismatches[method] = mismatch_count(actual, expected)
+                del actual
+            if mismatches:
+                native_tiles[key] = tile
+                break
+
+        elements = expected.numel()
+        del expected
+        no_bias_operands = (*operands[:-1], None)
+        expected_no_bias = matmul._scaled_mm(*no_bias_operands, torch.bfloat16)[: sample.rows]
+        try:
+            actual = triton_matmul(*no_bias_operands, sample.status, rows=sample.rows, tile=tile)
+        except UnsupportedTritonNVFP4Error as error:
+            unsupported["no_bias"] = str(error)
+        else:
+            mismatches["no_bias"] = mismatch_count(actual, expected_no_bias)
+            del actual
+        del expected_no_bias
+        if mismatches and tile not in stats["tiles"]:
+            stats["tiles"].append(tile)
+
+        for method, count in mismatches.items():
+            comparison = stats["comparisons"].setdefault(
+                method, {"chunks": 0, "elements": 0, "mismatched_chunks": 0, "mismatched_elements": 0}
+            )
+            comparison["chunks"] += 1
+            comparison["elements"] += elements
+            comparison["mismatched_chunks"] += bool(count)
+            comparison["mismatched_elements"] += count
+        for method, reason in unsupported.items():
+            stats["unsupported"].setdefault(method, Counter())[reason] += 1
+
+
 def _verify_warm_route(fn: Callable, fixtures: tuple[_Fixture, ...], stage: Stage, *, custom: bool) -> dict[str, int]:
     from invokeai.backend.quantization import nvfp4_matmul_kernels as kernels
     from invokeai.backend.quantization import nvfp4_triton_matmul as triton
@@ -551,6 +638,8 @@ def _case_record(
     generator: torch.Generator,
     device: torch.device,
     previous: dict | None,
+    *,
+    bias_rng: torch.Generator | None = None,
 ) -> dict:
     record = {"stage": stage, "prepacked": [], "stages": []}
     fixtures = tuple(_fixture(stage, device, generator) for _ in range(args.fixtures))
@@ -598,6 +687,17 @@ def _case_record(
         plans = [
             plan for plan in plans if all(tile in ranked[shape] for shape, tile in zip(stage[1], plan, strict=True))
         ]
+    if bias_rng is not None:
+        bias_totals: dict[tuple[int, int, int], dict] = {}
+        for row in record["prepacked"]:
+            shape = row["shape"]
+            if shape.bias:
+                first_native = next((result["tile"] for result in row["results"] if result.get("native_ptx")), None)
+                candidates = _tiles(shape)
+                if first_native is not None:
+                    candidates = (first_native, *(tile for tile in candidates if tile != first_native))
+                _bias_control(packed[shape], candidates, bias_rng, bias_totals)
+        record["bias_control"] = [bias_totals[key] for key in sorted(bias_totals)]
     del packed
     for plan in plans:
         record["stages"].append(_stage_record(stage, fixtures, plan, reference, counts, fingerprint, args, device))
@@ -642,6 +742,9 @@ def main() -> None:
     parser.add_argument(
         "--case", action="append", choices=cases, metavar="NAME", help="select a preset; repeat for multiple stages"
     )
+    parser.add_argument(
+        "--model-presets", action="store_true", help="select all LTX-2.5, Krea-2 and Z-Image Turbo presets"
+    )
     custom = parser.add_mutually_exclusive_group()
     custom.add_argument("--single", nargs=3, type=int, metavar=("ROWS", "N", "K"))
     custom.add_argument("--group", nargs=4, type=int, metavar=("ROWS", "N", "K", "COUNT"))
@@ -654,6 +757,7 @@ def main() -> None:
         action="store_true",
         help="compare resolving status before and after the same prepacked Triton multiply",
     )
+    parser.add_argument("--bias-control", action="store_true", help="compare BF16 bias rounding outside timings")
     parser.add_argument("--fixtures", type=int, choices=range(2, 9), default=4)
     parser.add_argument("--iterations", type=int, choices=range(1, 101), default=4, metavar="1-100")
     parser.add_argument("--top", type=int, choices=range(1, 5), default=2)
@@ -683,7 +787,12 @@ def main() -> None:
             parser.error("the previous report's seed must be an unsigned 64-bit integer")
         if args.seed == previous_seed:
             parser.error("--recheck requires a different --seed")
-    requested = {label: cases[label] for label in args.case or ()}
+    requested = (
+        {label: stage for label, stage in cases.items() if label.startswith(("ltx-", "krea2-", "z-image-"))}
+        if args.model_presets
+        else {}
+    )
+    requested.update((label, cases[label]) for label in args.case or ())
     for kind, values in (("single", args.single), ("group", args.group), ("cross", args.cross)):
         if values is not None:
             try:
@@ -731,11 +840,31 @@ def main() -> None:
         "cases": {},
     }
     generator = torch.Generator(device=device).manual_seed(args.seed)
+    bias_rng = None
+    if args.bias_control:
+        bias_seed = (args.seed + _BIAS_SEED_OFFSET) % (_MAX_SEED + 1)
+        bias_rng = torch.Generator(device=device).manual_seed(bias_seed)
+        report["bias_control"] = {
+            "seed": bias_seed,
+            "bias": "Sample standard normal in FP32, multiply by sqrt(K), cast to BF16 once per operand.",
+            "reference": "Protected PyTorch scaled_mm, compared bitwise over logical output rows.",
+            "methods": {
+                "fused": "FP32 fused multiply-add",
+                "separate": "Separate FP32 multiply and add",
+                "no_bias": "Same packed operands and tile with no bias in either multiply",
+            },
+        }
     with patch.object(tuning, "_PROFILES", {}):
         for label, stage in requested.items():
             print(f"Benchmarking {label}", file=sys.stderr, flush=True)
             record = _case_record(
-                stage, fingerprint, args, generator, device, previous["cases"][label] if previous else None
+                stage,
+                fingerprint,
+                args,
+                generator,
+                device,
+                previous["cases"][label] if previous else None,
+                bias_rng=bias_rng,
             )
             report["cases"][label] = record
             print(

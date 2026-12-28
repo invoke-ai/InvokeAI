@@ -70,7 +70,10 @@ shapes on Linux aarch64 NVIDIA GB10 (SM 12.1) with driver 580.178.04, PyTorch `2
 and Triton 3.8.0. The profiled shapes come from Krea-2 Turbo, Z-Image Turbo and LTX-2.5 measurements.
 InvokeAI matches the actual projection at runtime and uses profiles tuned offline.
 
-Other eligible native workloads, including Windows, use the protected PyTorch `scaled_mm` path.
+On Windows ARM64 with NVIDIA RTX Spark N1X (SM 12.1), driver 621.47, PyTorch `2.14.0+cu134`,
+CUDA 13.4 and `triton-windows==3.8.0.post29`, Triton multiplication is limited to qualified grouped
+and cross-attention projections and a video feed-forward projection from LTX-2.5 Dev. Standalone
+audio outputs use the protected PyTorch `scaled_mm` path, as do other eligible workloads outside a profile.
 Layers streamed from RAM or modified by adapters also use that path when eligible. AMD GPUs and other
 configurations outside native NVFP4 requirements use decoded weights. First-use and scale checks apply
 to both native paths. Recoverable Triton failures retry through the protected path. See [Triton NVFP4 qualification](/development/guides/qualify-nvfp4-triton/).

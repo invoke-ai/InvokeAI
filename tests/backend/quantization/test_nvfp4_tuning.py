@@ -116,18 +116,93 @@ def test_gb10_release_profile_selects_only_the_measured_variant(monkeypatch, pro
     assert not tuning._release_profiles()
 
 
-def test_n1x_does_not_expose_unqualified_release_profiles(monkeypatch):
+@pytest.fixture
+def n1x_build(monkeypatch):
     monkeypatch.setattr(tuning.platform, "system", lambda: "Windows")
     monkeypatch.setattr(tuning.platform, "machine", lambda: "ARM64")
     monkeypatch.setattr(torch, "__version__", "2.14.0+cu134")
     monkeypatch.setattr(torch.version, "cuda", "13.4")
     monkeypatch.setattr(torch.version, "hip", None)
+    monkeypatch.setattr(torch.version, "git_version", tuning._N1X_STACK.torch_commit)
+    monkeypatch.setattr(tuning, "version", lambda name: {"triton-windows": "3.8.0.post29"}[name])
 
-    def unexpected(_):
-        pytest.fail("an unqualified release build consulted Triton package metadata")
 
-    monkeypatch.setattr(tuning, "version", unexpected)
+def test_n1x_bias_rounding_uses_the_exact_padded_multiply_shape(monkeypatch, n1x_build):
+    monkeypatch.setattr(tuning, "_N1X_BIAS_ROUNDING", tuning._n1x_bias_rounding())
+    assert tuning.separate_bias_rounding(112, 2048, 2048) is True
+    assert tuning.separate_bias_rounding(912, 2048, 2048) is False
+    assert tuning.separate_bias_rounding(320, 2048, 4096) is True
+    assert tuning.separate_bias_rounding(320, 4096, 2048) is False
+    assert tuning.separate_bias_rounding(34, 2048, 2048) is None
+    assert tuning.separate_bias_rounding(64, 2048, 2048) is None
+
+
+@pytest.mark.parametrize("different_build", ["torch", "triton"])
+def test_n1x_on_unmeasured_software_declines_rounding_and_release_profiles(monkeypatch, n1x_build, different_build):
+    if different_build == "torch":
+        monkeypatch.setattr(torch.version, "git_version", "different-commit")
+    else:
+        monkeypatch.setattr(tuning, "version", lambda name: "3.8.0.post28")
+    monkeypatch.setattr(tuning, "_N1X_BIAS_ROUNDING", tuning._n1x_bias_rounding())
+    assert tuning.separate_bias_rounding(112, 2048, 2048) is None
     assert not tuning._release_profiles()
+
+
+def test_n1x_release_selects_only_screened_ltx_stages(monkeypatch, n1x_build):
+    monkeypatch.setattr(tuning, "_N1X_BIAS_ROUNDING", tuning._n1x_bias_rounding())
+    monkeypatch.setattr(tuning, "_PROFILES", tuning._release_profiles())
+    stack = tuning._N1X_STACK
+    context = _CapabilityKey(
+        stack.torch_build,
+        torch.device("cuda:0"),
+        torch.bfloat16,
+        "single-device default stream",
+        stack.cuda,
+        (stack.gpu, "uuid"),
+        stack.capability,
+        stack.driver,
+    )
+    audio_9 = tuning.ProjectionShape(9, 2048, 2048, 9, True, False)
+    video_9 = tuning.ProjectionShape(320, 2048, 4096, 320, True, False)
+    audio = tuning.ProjectionShape(34, 2048, 2048, 34, True, False)
+    text = tuning.ProjectionShape(1024, 2048, 2048, 912, True, False)
+    video = tuning.ProjectionShape(1920, 2048, 4096, 1760, True, False)
+    square_tile = (128, 128, 128, 4, 3)
+    audio_tile = (32, 128, 128, 4, 2)
+    short_audio_tile = (16, 64, 128, 4, 2)
+    short_video_tile = (64, 128, 128, 4, 3)
+
+    video_ff_out = tuning.ProjectionShape(320, 4096, 16384, 320, False, False)
+    assert tuning.select_triton_tiles(context, "single", (video_ff_out,)) == ((128, 64, 256, 4, 2),)
+    assert tuning.select_triton_tiles(context, "group", (audio,) * 3) == (audio_tile,) * 3
+    for projections, tiles in (
+        ((audio_9, video_9, video_9), (audio_tile, short_video_tile, short_video_tile)),
+        ((audio_9, text, text), (short_audio_tile, square_tile, square_tile)),
+        ((video_9, audio_9, audio_9), (short_video_tile, short_audio_tile, short_audio_tile)),
+        ((audio, text, text), ((64, 128, 128, 4, 3), square_tile, square_tile)),
+        ((audio, video, video), ((64, 64, 128, 4, 3), square_tile, square_tile)),
+        ((video, audio, audio), ((128, 128, 128, 4, 2), audio_tile, audio_tile)),
+    ):
+        assert tuning.select_triton_tiles(context, "cross", projections, order=(2, 0, 1)) == tiles
+        assert tuning.select_triton_tiles(context, "cross", projections, order=(0, 1, 2)) is None
+    assert tuning.select_triton_tiles(replace(context, driver="622.03"), "group", (audio,) * 3) is None
+    assert tuning.select_triton_tiles(replace(context, identity=("NVIDIA GB10", "uuid")), "group", (audio,) * 3) is None
+
+    assert not tuning.has_triton_stage(("group", (audio_9,) * 3, ()))
+    assert tuning.select_triton_tiles(context, "group", (audio_9,) * 3) is None
+    for audio_shape in (audio_9, audio):
+        for bias in (False, True):
+            shape = audio_shape._replace(bias=bias)
+            assert not tuning.has_triton_stage(("single", (shape,), ()))
+            assert tuning.select_triton_tiles(context, "single", (shape,)) is None
+    video_self = video._replace(n=4096, chunk_rows=1920)
+    assert tuning.select_triton_tiles(context, "group", (video_self,) * 3) is None
+
+
+def test_other_platforms_keep_fused_bias_rounding(monkeypatch, profiled_stack):
+    monkeypatch.setattr(tuning, "_N1X_BIAS_ROUNDING", tuning._n1x_bias_rounding())
+    assert tuning.separate_bias_rounding(112, 2048, 2048) is False
+    assert tuning.separate_bias_rounding(34, 2048, 2048) is False
 
 
 @pytest.mark.parametrize(
