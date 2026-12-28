@@ -86,6 +86,10 @@ export const recordCanvasMetadata = (
             reference.config.image.imageUrl = '';
             reference.config.image.thumbnailUrl = '';
           }
+          // Projects saved by older builds hold the full model config here, local path included.
+          if (reference.config.model) {
+            reference.config.model = toModelIdentifier(reference.config.model);
+          }
         }
       }
     }
