@@ -4339,7 +4339,7 @@ def test_cfg_1_omits_negative_conditioning_metadata() -> None:
     assert q_cfg1["loras"] == []
     assert q_cfg4["negative_prompt"] == "neg qwen"
     assert q_cfg4["loras"] == [
-        {"model": lora_id.model_dump(exclude_none=True), "weight": 0.7, "target": "text_encoder"}
+        {"model": lora_id.model_dump(exclude_none=True), "weight": 0.7, "target": "text_encoder", "branch": "negative"}
     ]
 
     # Z-Image: CFG 1.0 vs 4.0 with negative-only seed variance
@@ -5237,8 +5237,9 @@ def test_sdxl_refiner_preserves_split_text_encoder_loras_in_refiner_loras() -> N
         .root
     )
     assert refiner_md["loras"] == base_loras
-    assert [(e["model"]["key"], e["weight"], e.get("target")) for e in refiner_md["refiner_loras"]] == [
-        ("rl", 0.5, "unet"),
-        ("rl", 0.5, "text_encoder_1"),
-        ("rl", 0.5, "text_encoder_2"),
+    assert [
+        (e["model"]["key"], e["weight"], e.get("target"), e.get("branch")) for e in refiner_md["refiner_loras"]
+    ] == [
+        ("rl", 0.5, "unet", None),
+        ("rl", 0.5, "text_encoder", "positive"),
     ]

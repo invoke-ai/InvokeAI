@@ -3882,8 +3882,9 @@ def test_global_vs_regional_independence_and_polarity_region_merging() -> None:
         assert md["regions"] == [{"positive_prompt": "cat"}, {"negative_prompt": "fog"}]
         assert "negative_style_prompt" not in md
 
-    # Combined region dicts survive only when neither polarity is replaced.
+    # Combined region dicts slice out only the replaced polarity without mutating existing.root.
     existing_combined = MetadataField.model_validate({"regions": [{"positive_prompt": "a", "negative_prompt": "b"}]})
+    combined_snapshot = [dict(r) for r in existing_combined.root["regions"]]
     md_untouched = build_denoise_metadata(
         existing_combined,
         {},
@@ -3898,31 +3899,156 @@ def test_global_vs_regional_independence_and_polarity_region_merging() -> None:
         positive_conditioning=[pos_masked_cat],
         negative_conditioning=[tensor_only],
     ).root
-    assert md_pos_replaces["regions"] == [{"positive_prompt": "cat"}]
+    assert md_pos_replaces["regions"] == [{"positive_prompt": "cat"}, {"negative_prompt": "b"}]
+    assert existing_combined.root["regions"] == combined_snapshot
+
+    md_neg_replaces = build_denoise_metadata(
+        existing_combined,
+        {},
+        positive_conditioning=[tensor_only],
+        negative_conditioning=[neg_masked_fog],
+    ).root
+    assert md_neg_replaces["regions"] == [{"positive_prompt": "a"}, {"negative_prompt": "fog"}]
+    assert existing_combined.root["regions"] == combined_snapshot
+
+    # Canvas-format combined region dicts preserve the surviving polarity slice and extra keys.
+    existing_canvas = MetadataField.model_validate(
+        {"regions": [{"id": "r1", "positivePrompt": "canvas a", "negativePrompt": "canvas b"}]}
+    )
+    canvas_snapshot = [dict(r) for r in existing_canvas.root["regions"]]
+    md_canvas_pos = build_denoise_metadata(
+        existing_canvas,
+        {},
+        positive_conditioning=[pos_masked_cat],
+        negative_conditioning=[tensor_only],
+    ).root
+    assert md_canvas_pos["regions"] == [{"positive_prompt": "cat"}, {"id": "r1", "negativePrompt": "canvas b"}]
+    md_canvas_neg = build_denoise_metadata(
+        existing_canvas,
+        {},
+        positive_conditioning=[tensor_only],
+        negative_conditioning=[neg_masked_fog],
+    ).root
+    assert md_canvas_neg["regions"] == [{"id": "r1", "positivePrompt": "canvas a"}, {"negative_prompt": "fog"}]
+    assert existing_canvas.root["regions"] == canvas_snapshot
+
+    # Tensor-only masked conditioning paired with a global prompt in either order does NOT erase wired regions.
+    masked_tensor_only = SimpleNamespace(prompt=None, mask=m1)
+    for pos_order in ([pos_global, masked_tensor_only], [masked_tensor_only, pos_global]):
+        md_keep_pos_wired = build_denoise_metadata(
+            existing_combined,
+            {},
+            positive_conditioning=pos_order,
+            negative_conditioning=[tensor_only],
+        ).root
+        assert md_keep_pos_wired["positive_prompt"] == "forest"
+        assert md_keep_pos_wired["regions"] == [{"positive_prompt": "a", "negative_prompt": "b"}]
+
+    for neg_order in ([neg_global, masked_tensor_only], [masked_tensor_only, neg_global]):
+        md_keep_neg_wired = build_denoise_metadata(
+            existing_combined,
+            {},
+            positive_conditioning=[tensor_only],
+            negative_conditioning=neg_order,
+        ).root
+        assert md_keep_neg_wired["negative_prompt"] == "ugly"
+        assert md_keep_neg_wired["regions"] == [{"positive_prompt": "a", "negative_prompt": "b"}]
+
+    # Replacing global positive (no mask) while negative has a masked tensor-only item keeps only neg slice.
+    md_pos_global_neg_masked = build_denoise_metadata(
+        existing_combined,
+        {},
+        positive_conditioning=[pos_global],
+        negative_conditioning=[masked_tensor_only],
+    ).root
+    assert md_pos_global_neg_masked["regions"] == [{"negative_prompt": "b"}]
+
+    # Masked opaque positive tensor paired with global positive and negative_conditioning=None
+    # must NOT erase existing negative regions.
+    existing_with_neg_regions = MetadataField.model_validate(
+        {"regions": [{"positive_prompt": "old pos", "negative_prompt": "old neg"}, {"negative_prompt": "old neg only"}]}
+    )
+    md_pos_masked_neg_none = build_denoise_metadata(
+        existing_with_neg_regions,
+        {},
+        positive_conditioning=[pos_global, masked_tensor_only],
+        negative_conditioning=None,
+    ).root
+    assert md_pos_masked_neg_none["regions"] == [
+        {"positive_prompt": "old pos", "negative_prompt": "old neg"},
+        {"negative_prompt": "old neg only"},
+    ]
+
+    # Canvas regions with null or empty-string non-surviving keys must NOT leak ghost slices.
+    existing_canvas_ghost = MetadataField.model_validate(
+        {
+            "regions": [
+                {"id": "rg-1", "positivePrompt": "a cat", "negativePrompt": None},
+                {"id": "r1", "positivePrompt": "", "negativePrompt": "old neg"},
+            ]
+        }
+    )
+    md_ghost_pos_replaces = build_denoise_metadata(
+        existing_canvas_ghost,
+        {},
+        positive_conditioning=[pos_masked_cat],
+        negative_conditioning=[tensor_only],
+    ).root
+    assert md_ghost_pos_replaces["regions"] == [
+        {"positive_prompt": "cat"},
+        {"id": "r1", "negativePrompt": "old neg"},
+    ]
+    md_ghost_neg_replaces = build_denoise_metadata(
+        existing_canvas_ghost,
+        {},
+        positive_conditioning=[tensor_only],
+        negative_conditioning=[neg_masked_fog],
+    ).root
+    assert md_ghost_neg_replaces["regions"] == [
+        {"id": "rg-1", "positivePrompt": "a cat"},
+        {"negative_prompt": "fog"},
+    ]
 
 
 def test_conditioning_lora_branches_keep_split_text_encoders_distinct() -> None:
-    """Split SDXL/multi-encoder LoRA targets do not collapse across positive and negative branches
-    unless both branches cover both text_encoder_1 and text_encoder_2."""
+    """Split SDXL/multi-encoder LoRA targets preserve branch identity across positive and negative
+    branches unless both branches cover both text_encoder_1 and text_encoder_2."""
     lora_id = _make_model_id(key="sdxl-branch-lora", name="Branch LoRA", model_type=ModelType.LoRA)
     lora_dict = lora_id.model_dump(exclude_none=True)
     unet_04 = {"model": lora_dict, "weight": 0.4, "target": "unet"}
     te1_04 = {"model": lora_dict, "weight": 0.4, "target": "text_encoder_1"}
     te2_04 = {"model": lora_dict, "weight": 0.4, "target": "text_encoder_2"}
     te_04 = {"model": lora_dict, "weight": 0.4, "target": "text_encoder"}
+    te1_04_pos = {**te1_04, "branch": "positive"}
+    te2_04_neg = {**te2_04, "branch": "negative"}
+    te2_04_pos = {**te2_04, "branch": "positive"}
+    te1_04_neg = {**te1_04, "branch": "negative"}
+    te_04_pos = {**te_04, "branch": "positive"}
 
-    # Graph A: pos has te1@0.4, neg has te2@0.4 -> stays split through extract and build_denoise_metadata.
+    # Graph A: pos has te1@0.4, neg has te2@0.4 -> distinct branch-tagged entries; swapped order differs.
     pos_a = SimpleNamespace(prompt="p", loras=[te1_04])
     neg_a = SimpleNamespace(prompt="n", loras=[te2_04])
     ext_a = extract_conditioning_metadata(positive_conditioning=pos_a, negative_conditioning=neg_a)
-    assert ext_a["loras"] == [te1_04, te2_04]
+    assert ext_a["loras"] == [te1_04_pos, te2_04_neg]
     md_a = build_denoise_metadata(
         None,
         {"loras": [unet_04]},
         positive_conditioning=pos_a,
         negative_conditioning=neg_a,
     ).root
-    assert md_a["loras"] == [unet_04, te1_04, te2_04]
+    assert md_a["loras"] == [unet_04, te1_04_pos, te2_04_neg]
+
+    ext_a_swapped = extract_conditioning_metadata(positive_conditioning=neg_a, negative_conditioning=pos_a)
+    assert ext_a_swapped["loras"] == [te2_04_pos, te1_04_neg]
+    assert ext_a_swapped["loras"] != ext_a["loras"]
+
+    # Same encoder with different weights across branches gets distinct branch tags.
+    te1_08 = {"model": lora_dict, "weight": 0.8, "target": "text_encoder_1"}
+    ext_diff_w = extract_conditioning_metadata(
+        positive_conditioning=SimpleNamespace(prompt="p", loras=[te1_04]),
+        negative_conditioning=SimpleNamespace(prompt="n", loras=[te1_08]),
+    )
+    assert ext_diff_w["loras"] == [te1_04_pos, {**te1_08, "branch": "negative"}]
 
     # Graph B: pos has te1+te2@0.4, neg has te1+te2@0.4 -> collapses to text_encoder, then untargeted with unet.
     pos_b = SimpleNamespace(prompt="p", loras=[te1_04, te2_04])
@@ -3937,19 +4063,19 @@ def test_conditioning_lora_branches_keep_split_text_encoders_distinct() -> None:
     ).root
     assert md_b["loras"] == [{"model": lora_dict, "weight": 0.4}]
 
-    # Non-empty negative branch without LoRAs keeps pos te1+te2@0.4 split and distinct from unet@0.4.
+    # Non-empty negative branch without LoRAs keeps pos te@0.4 branch-tagged and distinct from unet@0.4.
     neg_empty = SimpleNamespace(prompt=None, loras=[])
     ext_asym = extract_conditioning_metadata(positive_conditioning=pos_b, negative_conditioning=neg_empty)
-    assert ext_asym["loras"] == [te1_04, te2_04]
+    assert ext_asym["loras"] == [te_04_pos]
     md_asym = build_denoise_metadata(
         None,
         {"loras": [unet_04]},
         positive_conditioning=pos_b,
         negative_conditioning=neg_empty,
     ).root
-    assert md_asym["loras"] == [unet_04, te1_04, te2_04]
+    assert md_asym["loras"] == [unet_04, te_04_pos]
 
-    # Asymmetric te vs te1 stays split; non-encoder entries survive without duplicates.
+    # Asymmetric te vs te1 preserves branch identity; non-encoder entries survive without duplicates.
     other_lora = {
         "model": _make_model_id(key="other-lora", model_type=ModelType.LoRA).model_dump(exclude_none=True),
         "weight": 0.6,
@@ -3964,18 +4090,23 @@ def test_conditioning_lora_branches_keep_split_text_encoders_distinct() -> None:
         positive_conditioning=SimpleNamespace(prompt="p", loras=[te_04, other_lora, wan_high]),
         negative_conditioning=SimpleNamespace(prompt="n", loras=[te1_04, other_lora, wan_high]),
     )
-    assert ext_mixed["loras"] == [te1_04, te2_04, other_lora, wan_high]
+    assert ext_mixed["loras"] == [te_04_pos, te1_04_neg, other_lora, wan_high]
 
     # Caller dicts remain unmutated.
     assert te1_04["target"] == "text_encoder_1"
+    assert "branch" not in te1_04
     assert te2_04["target"] == "text_encoder_2"
+    assert "branch" not in te2_04
     assert te_04["target"] == "text_encoder"
+    assert "branch" not in te_04
 
 
-def test_single_encoder_asymmetric_branches_and_string_weights_stay_distinct() -> None:
+def test_single_encoder_asymmetric_branches_and_string_weights_stay_distinct(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
     """Single-encoder asymmetric pos/neg branches must not collapse with the denoiser, numeric-string
     weights must normalize to float without mutating callers, and deeply unhashable/circular dicts
-    plus empty models/targets must not crash serialize_lora_metadata."""
+    plus empty models/targets/branches must not crash serialize_lora_metadata."""
     lora_id = _make_model_id(key="asym-lora", model_type=ModelType.LoRA)
     lora_dict = lora_id.model_dump(exclude_none=True)
 
@@ -3988,7 +4119,7 @@ def test_single_encoder_asymmetric_branches_and_string_weights_stay_distinct() -
         positive_conditioning=SimpleNamespace(prompt="p", loras=[te_04]),
         negative_conditioning=SimpleNamespace(prompt="n", loras=[]),
     ).root
-    assert md_single_asym["loras"] == [tf_04, te_04]
+    assert md_single_asym["loras"] == [tf_04, {**te_04, "branch": "positive"}]
 
     # Single-encoder symmetric: both pos and neg have text_encoder@0.4 -> collapses with transformer@0.4.
     md_single_sym = build_denoise_metadata(
@@ -3999,7 +4130,7 @@ def test_single_encoder_asymmetric_branches_and_string_weights_stay_distinct() -
     ).root
     assert md_single_sym["loras"] == [{"model": lora_dict, "weight": 0.4}]
 
-    # Numeric-string weights normalize to float (no caller mutation) and keep split_pairs distinct.
+    # Numeric-string weights normalize to float (no caller mutation) and keep branch-distinct entries.
     str_te1 = {"model": lora_dict, "weight": "0.5", "target": "text_encoder_1"}
     str_te2 = {"model": lora_dict, "weight": "0.5", "target": "text_encoder_2"}
     str_wan = {"model": lora_dict, "weight": "0.5", "target": "both", "low_noise_weight": "0.2"}
@@ -4012,11 +4143,11 @@ def test_single_encoder_asymmetric_branches_and_string_weights_stay_distinct() -
         negative_conditioning=SimpleNamespace(prompt="n", loras=[str_te2]),
     )
     assert ext_str["loras"] == [
-        {"model": lora_dict, "weight": 0.5, "target": "text_encoder_1"},
-        {"model": lora_dict, "weight": 0.5, "target": "text_encoder_2"},
+        {"model": lora_dict, "weight": 0.5, "target": "text_encoder_1", "branch": "positive"},
+        {"model": lora_dict, "weight": 0.5, "target": "text_encoder_2", "branch": "negative"},
     ]
 
-    # Deeply unhashable tuple-of-list key, circular dict, empty model, and empty target do not crash.
+    # Deeply unhashable tuple-of-list key, circular dict, empty model, and empty target/branch do not crash.
     circular: dict[str, object] = {}
     circular["self"] = circular
     bad_entries = [
@@ -4025,6 +4156,8 @@ def test_single_encoder_asymmetric_branches_and_string_weights_stay_distinct() -
         {"model": {}, "weight": 0.5, "target": "unet"},
         {"model": "", "weight": 0.5, "target": "unet"},
         {"model": lora_dict, "weight": 0.5, "target": ""},
+        {"model": lora_dict, "weight": 0.5, "target": "unet", "branch": ""},
+        {"model": lora_dict, "weight": 0.5, "target": "unet", "branch": 123},
         {"model": lora_dict, "weight": 10**400, "target": "unet"},
         {"model": lora_dict, "weight": 0.5, "target": {"a": 1}},
         {"model": lora_dict, "weight": 0.5, "target": 123},
@@ -4032,4 +4165,230 @@ def test_single_encoder_asymmetric_branches_and_string_weights_stay_distinct() -
     ]
     cleaned = serialize_lora_metadata([*bad_entries, te_04])
     assert te_04 in cleaned
-    assert not any(e.get("model") in ({}, "") or e.get("target") == "" for e in cleaned)
+    assert not any(e.get("model") in ({}, "") or e.get("target") == "" or e.get("branch") == "" for e in cleaned)
+
+    # Distinct branch values never collapse with each other or with unbranched denoiser entries.
+    pos_branch_te1 = {"model": lora_dict, "weight": 0.4, "target": "text_encoder_1", "branch": "positive"}
+    neg_branch_te2 = {"model": lora_dict, "weight": 0.4, "target": "text_encoder_2", "branch": "negative"}
+    assert serialize_lora_metadata([tf_04, pos_branch_te1, neg_branch_te2]) == [
+        tf_04,
+        pos_branch_te1,
+        neg_branch_te2,
+    ]
+
+    # Invalid branch values (dict and object) warn and are skipped without raising ValidationError.
+    import logging
+
+    invalid_branch_entries = [
+        {"model": lora_dict, "weight": 0.8, "target": "unet", "branch": "unknown"},
+        {"model": lora_dict, "weight": 0.8, "target": "unet", "branch": "   "},
+        SimpleNamespace(model=lora_id, weight=0.8, target="unet", branch="unknown"),
+    ]
+    with caplog.at_level(logging.WARNING, logger="invokeai.app.invocations.metadata"):
+        caplog.clear()
+        assert serialize_lora_metadata([*invalid_branch_entries, te_04]) == [te_04]
+    assert len(caplog.records) == len(invalid_branch_entries)
+
+
+def test_regional_only_lora_does_not_collapse_to_untargeted() -> None:
+    """Text-encoder LoRAs applied to only a masked regional conditioning (or missing from a region)
+    must not collapse with the denoiser LoRA into an untargeted entry, regardless of collection order."""
+    lora_dict = _make_model_id(key="flux-reg-lora", name="FLUX Reg LoRA", model_type=ModelType.LoRA).model_dump(
+        exclude_none=True
+    )
+    tf_08 = {"model": lora_dict, "weight": 0.8, "target": "transformer"}
+    clip_08 = {"model": lora_dict, "weight": 0.8, "target": "text_encoder_1"}
+    t5_08 = {"model": lora_dict, "weight": 0.8, "target": "text_encoder_2"}
+    te_08 = {"model": lora_dict, "weight": 0.8, "target": "text_encoder"}
+    m1 = TensorField(tensor_name="reg-mask-1")
+
+    global_no_lora = SimpleNamespace(prompt="forest", mask=None, loras=None)
+    regional_with_lora = SimpleNamespace(prompt="cat", mask=m1, loras=[clip_08, t5_08])
+
+    for pos_order in ([global_no_lora, regional_with_lora], [regional_with_lora, global_no_lora]):
+        md = build_denoise_metadata(
+            None,
+            {"loras": [tf_08]},
+            positive_conditioning=pos_order,
+            negative_conditioning=None,
+        ).root
+        assert md["loras"] == [tf_08, te_08]
+
+    # When both global and regional conditionings carry both encoders at the same weight, collapse.
+    global_with_lora = SimpleNamespace(prompt="forest", mask=None, loras=[clip_08, t5_08])
+    for pos_order in ([global_with_lora, regional_with_lora], [regional_with_lora, global_with_lora]):
+        md = build_denoise_metadata(
+            None,
+            {"loras": [tf_08]},
+            positive_conditioning=pos_order,
+            negative_conditioning=None,
+        ).root
+        assert md["loras"] == [{"model": lora_dict, "weight": 0.8}]
+
+    # Global has both encoders while regional has none -> must stay separate.
+    regional_no_lora = SimpleNamespace(prompt="cat", mask=m1, loras=None)
+    for pos_order in ([global_with_lora, regional_no_lora], [regional_no_lora, global_with_lora]):
+        md = build_denoise_metadata(
+            None,
+            {"loras": [tf_08]},
+            positive_conditioning=pos_order,
+            negative_conditioning=None,
+        ).root
+        assert md["loras"] == [tf_08, te_08]
+
+    # Split across items in the same polarity (te1 on global, te2 on masked) must NEVER collapse
+    # into "text_encoder" or untargeted.
+    split_pos = [
+        SimpleNamespace(prompt="forest", mask=None, loras=[clip_08]),
+        SimpleNamespace(prompt="cat", mask=m1, loras=[t5_08]),
+    ]
+    md_cross_item = build_denoise_metadata(
+        None,
+        {"loras": [tf_08]},
+        positive_conditioning=split_pos,
+        negative_conditioning=None,
+    ).root
+    assert md_cross_item["loras"] == [tf_08, clip_08, t5_08]
+
+    # Counterexample 3B: mirrored pos and neg each splitting te1/te2 across two items stay split (branch=None).
+    split_neg = [
+        SimpleNamespace(prompt="ng", mask=None, loras=[clip_08]),
+        SimpleNamespace(prompt="nreg", mask=m1, loras=[t5_08]),
+    ]
+    md_cross_item_mirrored = build_denoise_metadata(
+        None,
+        {"loras": [tf_08]},
+        positive_conditioning=split_pos,
+        negative_conditioning=split_neg,
+    ).root
+    assert md_cross_item_mirrored["loras"] == [tf_08, clip_08, t5_08]
+
+    # Counterexample 3C: split pos with active empty neg stays split with branch="positive".
+    md_cross_item_active_neg = build_denoise_metadata(
+        None,
+        {"loras": [tf_08]},
+        positive_conditioning=split_pos,
+        negative_conditioning=[SimpleNamespace(prompt="ng", mask=None, loras=[])],
+    ).root
+    assert md_cross_item_active_neg["loras"] == [
+        tf_08,
+        {**clip_08, "branch": "positive"},
+        {**t5_08, "branch": "positive"},
+    ]
+
+    # Uniform regression: when every active item across both branches covers both encoders, collapse to untargeted.
+    both_enc = [clip_08, t5_08]
+    md_uniform_both_branches = build_denoise_metadata(
+        None,
+        {"loras": [tf_08]},
+        positive_conditioning=[
+            SimpleNamespace(prompt="forest", mask=None, loras=both_enc),
+            SimpleNamespace(prompt="cat", mask=m1, loras=both_enc),
+        ],
+        negative_conditioning=[SimpleNamespace(prompt="ng", mask=None, loras=both_enc)],
+    ).root
+    assert md_uniform_both_branches["loras"] == [{"model": lora_dict, "weight": 0.8}]
+
+
+def test_merge_denoise_and_conditioning_loras_preserves_first_occurrence_order() -> None:
+    """Loading A on all SDXL components then B on unet + te1 emits A before B so UNet and CLIP-L
+    both preserve [A, B] adapter order."""
+    lora_a = _make_model_id(key="lora-a", name="LoRA A", model_type=ModelType.LoRA).model_dump(exclude_none=True)
+    lora_b = _make_model_id(key="lora-b", name="LoRA B", model_type=ModelType.LoRA).model_dump(exclude_none=True)
+    a_unet = {"model": lora_a, "weight": 0.5, "target": "unet"}
+    a_te1 = {"model": lora_a, "weight": 0.5, "target": "text_encoder_1"}
+    a_te2 = {"model": lora_a, "weight": 0.5, "target": "text_encoder_2"}
+    b_unet = {"model": lora_b, "weight": 0.7, "target": "unet"}
+    b_te1 = {"model": lora_b, "weight": 0.7, "target": "text_encoder_1"}
+
+    md = build_denoise_metadata(
+        None,
+        {"loras": [a_unet, b_unet]},
+        positive_conditioning=SimpleNamespace(prompt="p", style_prompt="", loras=[a_te1, a_te2, b_te1]),
+        negative_conditioning=SimpleNamespace(prompt="", style_prompt="", loras=None),
+    ).root
+    assert md["loras"] == [
+        {"model": lora_a, "weight": 0.5},
+        b_unet,
+        b_te1,
+    ]
+
+    # Same ordering guarantee with an active negative branch carrying A (both encoders) without B.
+    md_with_neg = build_denoise_metadata(
+        None,
+        {"loras": [a_unet, b_unet]},
+        positive_conditioning=SimpleNamespace(prompt="p", style_prompt="", loras=[a_te1, a_te2, b_te1]),
+        negative_conditioning=SimpleNamespace(prompt="bad", style_prompt="", loras=[a_te1, a_te2]),
+    ).root
+    assert md_with_neg["loras"] == [
+        {"model": lora_a, "weight": 0.5},
+        b_unet,
+        {**b_te1, "branch": "positive"},
+    ]
+
+    # Reversed [B, A] order on both UNet and conditioning keeps B before A on both components.
+    md_b_before_a = build_denoise_metadata(
+        None,
+        {"loras": [b_unet, a_unet]},
+        positive_conditioning=SimpleNamespace(prompt="p", style_prompt="", loras=[b_te1, a_te1, a_te2]),
+        negative_conditioning=SimpleNamespace(prompt="", style_prompt="", loras=None),
+    ).root
+    assert md_b_before_a["loras"] == [
+        b_unet,
+        b_te1,
+        {"model": lora_a, "weight": 0.5},
+    ]
+
+    # Conditioning-only protected B before A with A on UNet keeps [B@te1, A] (UNet=[A], CLIP-L=[B, A]).
+    md_b_cond_only = build_denoise_metadata(
+        None,
+        {"loras": [a_unet]},
+        positive_conditioning=SimpleNamespace(prompt="p", style_prompt="", loras=[b_te1, a_te1, a_te2]),
+        negative_conditioning=SimpleNamespace(prompt="", style_prompt="", loras=None),
+    ).root
+    assert md_b_cond_only["loras"] == [
+        b_te1,
+        {"model": lora_a, "weight": 0.5},
+    ]
+
+
+def test_zeroed_empty_sdxl_negative_collapses_positive_lora() -> None:
+    """An SDXL negative prompt with prompt='' and whitespace-only style_prompt zeroed before
+    patching, so positive's [te1, te2] collapses with unet to a single untargeted entry.
+    A non-empty SDXL negative or a non-SDXL empty prompt (style_prompt=None) stays asymmetric."""
+    lora_dict = _make_model_id(key="sdxl-empty-neg-lora", name="SDXL LoRA", model_type=ModelType.LoRA).model_dump(
+        exclude_none=True
+    )
+    unet_07 = {"model": lora_dict, "weight": 0.7, "target": "unet"}
+    te1_07 = {"model": lora_dict, "weight": 0.7, "target": "text_encoder_1"}
+    te2_07 = {"model": lora_dict, "weight": 0.7, "target": "text_encoder_2"}
+    te_07_pos = {"model": lora_dict, "weight": 0.7, "target": "text_encoder", "branch": "positive"}
+
+    pos_sdxl = SimpleNamespace(prompt="cat", style_prompt="", loras=[te1_07, te2_07])
+
+    # Empty SDXL negative -> collapses cleanly to 1 untargeted entry.
+    md_empty = build_denoise_metadata(
+        None,
+        {"loras": [unet_07]},
+        positive_conditioning=pos_sdxl,
+        negative_conditioning=SimpleNamespace(prompt="", style_prompt="   ", loras=None),
+    ).root
+    assert md_empty["loras"] == [{"model": lora_dict, "weight": 0.7}]
+
+    # Non-empty SDXL negative -> stays asymmetric with branch="positive".
+    md_non_empty = build_denoise_metadata(
+        None,
+        {"loras": [unet_07]},
+        positive_conditioning=pos_sdxl,
+        negative_conditioning=SimpleNamespace(prompt="ugly", style_prompt="", loras=None),
+    ).root
+    assert md_non_empty["loras"] == [unet_07, te_07_pos]
+
+    # Non-SDXL empty negative (style_prompt=None) -> NOT treated as zeroed SDXL, stays asymmetric.
+    md_non_sdxl = build_denoise_metadata(
+        None,
+        {"loras": [unet_07]},
+        positive_conditioning=pos_sdxl,
+        negative_conditioning=SimpleNamespace(prompt="", style_prompt=None, loras=None),
+    ).root
+    assert md_non_sdxl["loras"] == [unet_07, te_07_pos]

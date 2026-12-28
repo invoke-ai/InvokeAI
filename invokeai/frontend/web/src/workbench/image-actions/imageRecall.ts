@@ -176,7 +176,7 @@ export type ImageRecallSkip =
     }
   | {
       name: string | null;
-      reason: ImageRecallSkipReason;
+      reason: ImageRecallSkipReason | 'unsupportedAdapters';
       subject: 'refiner';
     }
   | {
@@ -1229,6 +1229,10 @@ const getRefinerRecall = (
     MAX_REFINER_AESTHETIC_SCORE
   );
 
+  const hasRefinerLoras = Array.isArray(metadata.refiner_loras)
+    ? metadata.refiner_loras.length > 0
+    : metadata.refiner_loras !== undefined && metadata.refiner_loras !== null;
+
   return {
     patch: {
       ...patch,
@@ -1239,7 +1243,10 @@ const getRefinerRecall = (
       ...(positiveScore !== null ? { refinerPositiveAestheticScore: positiveScore } : {}),
       ...(negativeScore !== null ? { refinerNegativeAestheticScore: negativeScore } : {}),
     },
-    skipped: null,
+    skipped:
+      patch.refinerModel && hasRefinerLoras
+        ? { name: patch.refinerModel.name, reason: 'unsupportedAdapters', subject: 'refiner' }
+        : null,
   };
 };
 
@@ -1307,14 +1314,14 @@ const getMetadataConcepts = (
       skipped.push({ name: installed.name, reason: 'incompatible', subject: 'concept' });
     } else if (
       isRecord(entry) &&
-      entry.target !== undefined &&
-      entry.target !== null &&
-      !isWanLoraTarget(entry.target)
+      ((entry.target !== undefined && entry.target !== null && !isWanLoraTarget(entry.target)) ||
+        (entry.branch !== undefined && entry.branch !== null))
     ) {
       // On dual-component families (where both denoiser and text encoder accept LoRAs), Generate connects every
       // recalled LoRA to both components and cannot tell whether a targeted entry came from a single-component or
-      // mixed LoRA file, so any target outside Wan's `'high' | 'low' | 'both'` is skipped. Transformer-only families
-      // emit untargeted entries and remain recallable.
+      // mixed LoRA file, so any target outside Wan's `'high' | 'low' | 'both'` is skipped. Prompt-branch-specific
+      // entries (`branch: "positive" | "negative"`) cannot be represented either. Transformer-only families emit
+      // untargeted entries and remain recallable.
       skipped.push({ name: installed.name, reason: 'unsupportedTarget', subject: 'concept' });
     } else {
       const targetFields = isRecord(entry) ? readMetadataLoraTarget(entry, weight) : {};

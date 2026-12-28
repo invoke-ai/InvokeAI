@@ -860,6 +860,56 @@ def _extract_lora_target(lora: Any) -> Optional[str]:
     return lora.get("target") if isinstance(lora, dict) else getattr(lora, "target", None)
 
 
+def _extract_lora_branch(lora: Any) -> Any:
+    return lora.get("branch") if isinstance(lora, dict) else getattr(lora, "branch", None)
+
+
+def _is_sdxl_refiner_model(model: Any) -> bool:
+    base = model.get("base") if isinstance(model, dict) else getattr(model, "base", None)
+    return base == BaseModelType.StableDiffusionXLRefiner
+
+
+def _apply_resolved_component_loras(
+    resolved_entries: list[tuple[str, float, list[str]]],
+    component_fields: dict[str, UNetField | CLIPField],
+    existing_keys: dict[str, set[str]],
+    weights_by_component_key: dict[tuple[str, str], set[float]],
+    reader_title: str,
+    context: InvocationContext,
+) -> None:
+    warned_conflicts: set[tuple[str, str]] = set()
+    added_keys: dict[str, set[str]] = {comp: set(keys) for comp, keys in existing_keys.items()}
+    resolved_models: dict[str, ModelIdentifierField] = {}
+    for model_key, weight, components in resolved_entries:
+        targets_to_apply: list[str] = []
+        for comp in components:
+            if model_key in existing_keys[comp]:
+                context.logger.info(f'LoRA "{model_key}" already applied to {comp}')
+                continue
+            key_weights = weights_by_component_key[(comp, model_key)]
+            if len(key_weights) > 1:
+                if (comp, model_key) not in warned_conflicts:
+                    _warn(
+                        context,
+                        f'Skipping LoRA "{model_key}" on {comp} with conflicting weights {sorted(key_weights)} '
+                        f"in {reader_title}",
+                    )
+                    warned_conflicts.add((comp, model_key))
+                continue
+            if model_key in added_keys[comp]:
+                continue
+            targets_to_apply.append(comp)
+        if not targets_to_apply:
+            continue
+        model = resolved_models.get(model_key)
+        if model is None:
+            model = get_model(model_key, context)
+            resolved_models[model_key] = model
+        for comp in targets_to_apply:
+            component_fields[comp].loras.append(LoRAField(lora=model, weight=weight))
+            added_keys[comp].add(model_key)
+
+
 def _extract_raw_lora_list(data: dict[str, Any], key: str, context: InvocationContext) -> list[Any]:
     raw = data.get(key)
     if raw is None:
@@ -959,6 +1009,14 @@ class MetadataToLorasCollectionInvocation(BaseInvocation, WithMetadata):
             model_key = _extract_lora_model_key(lora, context)
             if not model_key:
                 continue
+            branch = _extract_lora_branch(lora)
+            if branch is not None:
+                _warn(
+                    context,
+                    f'Skipping branch-scoped LoRA "{model_key}" (branch={branch!r}) in Metadata To LoRA Collection '
+                    "(workflow reader cannot route separate positive/negative conditioning branches)",
+                )
+                continue
             target = _extract_lora_target(lora)
             if target in _WAN_LORA_TARGETS:
                 _warn(
@@ -1043,9 +1101,30 @@ class MetadataToLorasInvocation(BaseInvocation, WithMetadata):
         if self.clip is not None:
             output.clip = copy.deepcopy(self.clip)
 
+        component_fields: dict[str, UNetField | CLIPField] = {}
+        existing_keys: dict[str, set[str]] = {}
+        if output.unet is not None:
+            component_fields["unet"] = output.unet
+            existing_keys["unet"] = {existing.lora.key for existing in output.unet.loras}
+        if output.clip is not None:
+            component_fields["clip"] = output.clip
+            existing_keys["clip"] = {existing.lora.key for existing in output.clip.loras}
+
+        resolved_entries: list[tuple[str, float, list[str]]] = []
+        weights_by_component_key: dict[tuple[str, str], set[float]] = {}
+
         for lora in loras:
             model_key = _extract_lora_model_key(lora, context)
             if not model_key:
+                continue
+
+            branch = _extract_lora_branch(lora)
+            if branch is not None:
+                _warn(
+                    context,
+                    f'Skipping branch-scoped LoRA "{model_key}" (branch={branch!r}) in Metadata To LoRAs '
+                    "(workflow reader cannot route separate positive/negative conditioning branches)",
+                )
                 continue
 
             target = _extract_lora_target(lora)
@@ -1067,36 +1146,31 @@ class MetadataToLorasInvocation(BaseInvocation, WithMetadata):
                         context, f'Skipping LoRA "{model_key}" with unsupported target={target!r} in Metadata To LoRAs'
                     )
                 continue
-            if not ((apply_unet and output.unet is not None) or (apply_clip and output.clip is not None)):
+            components = [
+                comp
+                for comp, applies in (("unet", apply_unet), ("clip", apply_clip))
+                if applies and comp in existing_keys
+            ]
+            if not components:
                 continue
 
             raw_weight = lora.get("weight") if isinstance(lora, dict) else getattr(lora, "weight", None)
             weight = _parse_finite_lora_weight(raw_weight, model_key, context)
             if weight is None:
                 continue
-            model = get_model(model_key, context)
+            resolved_entries.append((model_key, weight, components))
+            for comp in components:
+                if model_key not in existing_keys[comp]:
+                    weights_by_component_key.setdefault((comp, model_key), set()).add(weight)
 
-            if apply_unet and output.unet is not None:
-                if any(existing.lora.key == model_key for existing in output.unet.loras):
-                    context.logger.info(f'LoRA "{model_key}" already applied to unet')
-                else:
-                    output.unet.loras.append(
-                        LoRAField(
-                            lora=model,
-                            weight=weight,
-                        )
-                    )
-
-            if apply_clip and output.clip is not None:
-                if any(existing.lora.key == model_key for existing in output.clip.loras):
-                    context.logger.info(f'LoRA "{model_key}" already applied to clip')
-                else:
-                    output.clip.loras.append(
-                        LoRAField(
-                            lora=model,
-                            weight=weight,
-                        )
-                    )
+        _apply_resolved_component_loras(
+            resolved_entries,
+            component_fields,
+            existing_keys,
+            weights_by_component_key,
+            "Metadata To LoRAs",
+            context,
+        )
 
         return output
 
@@ -1133,15 +1207,17 @@ class MetadataToSDXLLorasInvocation(BaseInvocation, WithMetadata):
 
     def invoke(self, context: InvocationContext) -> SDXLLoRALoaderOutput:
         data = {} if self.metadata is None else self.metadata.root
-        lora_key = (
-            "refiner_loras"
-            if (
-                self.unet is not None
-                and getattr(self.unet.unet, "base", None) == BaseModelType.StableDiffusionXLRefiner
-            )
-            else "loras"
-        )
-        loras = _extract_raw_lora_list(data, lora_key, context)
+        is_refiner_unet = self.unet is not None and _is_sdxl_refiner_model(self.unet.unet)
+        if is_refiner_unet:
+            if "refiner_loras" in data:
+                loras = _extract_raw_lora_list(data, "refiner_loras", context)
+            elif _is_sdxl_refiner_model(data.get("model")):
+                # Pre-refiner_loras (metadata <= 1.5.0) standalone refiner records stored adapters under "loras".
+                loras = _extract_raw_lora_list(data, "loras", context)
+            else:
+                loras = []
+        else:
+            loras = _extract_raw_lora_list(data, "loras", context)
 
         output = SDXLLoRALoaderOutput()
 
@@ -1154,9 +1230,33 @@ class MetadataToSDXLLorasInvocation(BaseInvocation, WithMetadata):
         if self.clip2 is not None:
             output.clip2 = copy.deepcopy(self.clip2)
 
+        component_fields: dict[str, UNetField | CLIPField] = {}
+        existing_keys: dict[str, set[str]] = {}
+        if output.unet is not None:
+            component_fields["unet"] = output.unet
+            existing_keys["unet"] = {existing.lora.key for existing in output.unet.loras}
+        if output.clip is not None:
+            component_fields["clip"] = output.clip
+            existing_keys["clip"] = {existing.lora.key for existing in output.clip.loras}
+        if output.clip2 is not None:
+            component_fields["clip2"] = output.clip2
+            existing_keys["clip2"] = {existing.lora.key for existing in output.clip2.loras}
+
+        resolved_entries: list[tuple[str, float, list[str]]] = []
+        weights_by_component_key: dict[tuple[str, str], set[float]] = {}
+
         for lora in loras:
             model_key = _extract_lora_model_key(lora, context)
             if not model_key:
+                continue
+
+            branch = _extract_lora_branch(lora)
+            if branch is not None:
+                _warn(
+                    context,
+                    f'Skipping branch-scoped LoRA "{model_key}" (branch={branch!r}) in Metadata To SDXL LoRAs '
+                    "(workflow reader cannot route separate positive/negative conditioning branches)",
+                )
                 continue
 
             target = _extract_lora_target(lora)
@@ -1176,51 +1276,31 @@ class MetadataToSDXLLorasInvocation(BaseInvocation, WithMetadata):
                     f'Skipping LoRA "{model_key}" with unsupported target={target!r} in Metadata To SDXL LoRAs',
                 )
                 continue
-            if not (
-                (apply_unet and output.unet is not None)
-                or (apply_clip and output.clip is not None)
-                or (apply_clip2 and output.clip2 is not None)
-            ):
+            components = [
+                comp
+                for comp, applies in (("unet", apply_unet), ("clip", apply_clip), ("clip2", apply_clip2))
+                if applies and comp in existing_keys
+            ]
+            if not components:
                 continue
 
             raw_weight = lora.get("weight") if isinstance(lora, dict) else getattr(lora, "weight", None)
             weight = _parse_finite_lora_weight(raw_weight, model_key, context)
             if weight is None:
                 continue
-            model = get_model(model_key, context)
+            resolved_entries.append((model_key, weight, components))
+            for comp in components:
+                if model_key not in existing_keys[comp]:
+                    weights_by_component_key.setdefault((comp, model_key), set()).add(weight)
 
-            if apply_unet and output.unet is not None:
-                if any(existing.lora.key == model_key for existing in output.unet.loras):
-                    context.logger.info(f'LoRA "{model_key}" already applied to unet')
-                else:
-                    output.unet.loras.append(
-                        LoRAField(
-                            lora=model,
-                            weight=weight,
-                        )
-                    )
-
-            if apply_clip and output.clip is not None:
-                if any(existing.lora.key == model_key for existing in output.clip.loras):
-                    context.logger.info(f'LoRA "{model_key}" already applied to clip')
-                else:
-                    output.clip.loras.append(
-                        LoRAField(
-                            lora=model,
-                            weight=weight,
-                        )
-                    )
-
-            if apply_clip2 and output.clip2 is not None:
-                if any(existing.lora.key == model_key for existing in output.clip2.loras):
-                    context.logger.info(f'LoRA "{model_key}" already applied to clip2')
-                else:
-                    output.clip2.loras.append(
-                        LoRAField(
-                            lora=model,
-                            weight=weight,
-                        )
-                    )
+        _apply_resolved_component_loras(
+            resolved_entries,
+            component_fields,
+            existing_keys,
+            weights_by_component_key,
+            "Metadata To SDXL LoRAs",
+            context,
+        )
 
         return output
 
@@ -1266,7 +1346,18 @@ class MetadataToWanLorasInvocation(BaseInvocation, WithMetadata):
                 _warn(context, f"Skipping invalid Wan LoRA metadata entry: {entry}")
                 continue
             model_key = _extract_lora_model_key(entry, context)
-            if not model_key or not context.models.exists(model_key):
+            if not model_key:
+                _warn(context, f"Could not resolve Wan LoRA model from metadata: {entry}")
+                continue
+            branch = _extract_lora_branch(entry)
+            if branch is not None:
+                _warn(
+                    context,
+                    f'Skipping branch-scoped LoRA "{model_key}" (branch={branch!r}) in Metadata To Wan LoRAs '
+                    "(workflow reader cannot route separate positive/negative conditioning branches)",
+                )
+                continue
+            if not context.models.exists(model_key):
                 _warn(context, f"Could not resolve Wan LoRA model from metadata: {entry}")
                 continue
 

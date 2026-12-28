@@ -30627,6 +30627,12 @@ export type components = {
              * @default null
              */
             low_noise_weight?: number | null;
+            /**
+             * Branch
+             * @description Conditioning branch targeted by this LoRA when positive and negative branches differ.
+             * @default null
+             */
+            branch?: ("positive" | "negative") | null;
         };
         /**
          * LoRARecallParameter

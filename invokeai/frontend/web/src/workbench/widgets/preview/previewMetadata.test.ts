@@ -566,3 +566,39 @@ it('displays refiner_loras with name, weight, target label, and low-noise weight
     },
   ]);
 });
+
+it('displays localized branch labels for loras and refiner_loras when present', () => {
+  const entries = parsePreviewMetadata(
+    {
+      loras: [
+        { branch: 'positive', model: { name: 'Pos' }, target: 'text_encoder_1', weight: 0.6 },
+        { branch: 'negative', model: { name: 'Neg' }, target: 'text_encoder', weight: 0.4 },
+        { branch: null, model: { name: 'Null Branch' }, weight: 0.5 },
+        { model: { name: 'Omitted Branch' }, weight: 0.7 },
+      ],
+      refiner_loras: [
+        { branch: 'positive', model: { name: 'Refiner Pos' }, target: 'unet', weight: 0.8 },
+        { branch: 'negative', model: { name: 'Refiner Neg' }, weight: 0.3 },
+        { branch: null, model: { name: 'Refiner Null' }, weight: 0.2 },
+        { model: { name: 'Refiner Omitted' }, weight: 0.1 },
+      ],
+    },
+    image
+  );
+
+  expect(entries).toEqual([
+    { key: 'loras-0', label: 'LoRAs', value: 'Pos · Weight 0.6 · Text encoder 1 · Positive', isMultiline: true },
+    { key: 'loras-1', label: 'LoRAs', value: 'Neg · Weight 0.4 · Text encoder · Negative', isMultiline: true },
+    { key: 'loras-2', label: 'LoRAs', value: 'Null Branch · Weight 0.5', isMultiline: true },
+    { key: 'loras-3', label: 'LoRAs', value: 'Omitted Branch · Weight 0.7', isMultiline: true },
+    {
+      key: 'refiner_loras-0',
+      label: 'Refiner LoRAs',
+      value: 'Refiner Pos · Weight 0.8 · UNet · Positive',
+      isMultiline: true,
+    },
+    { key: 'refiner_loras-1', label: 'Refiner LoRAs', value: 'Refiner Neg · Weight 0.3 · Negative', isMultiline: true },
+    { key: 'refiner_loras-2', label: 'Refiner LoRAs', value: 'Refiner Null · Weight 0.2', isMultiline: true },
+    { key: 'refiner_loras-3', label: 'Refiner LoRAs', value: 'Refiner Omitted · Weight 0.1', isMultiline: true },
+  ]);
+});

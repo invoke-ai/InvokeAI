@@ -378,6 +378,10 @@ export const parsePreviewMetadata = (
         if (target === 'both' && typeof lowNoiseWeight === 'number' && Number.isFinite(lowNoiseWeight)) {
           parts.push(t('widgets.preview.metadataLowNoiseWeight', { weight: lowNoiseWeight }));
         }
+        const branch = config.branch;
+        if (branch === 'positive' || branch === 'negative') {
+          parts.push(t(`widgets.preview.metadataLoraBranches.${branch}`));
+        }
       }
       const [begin, end] = Array.isArray(config.beginEndStepPct)
         ? config.beginEndStepPct

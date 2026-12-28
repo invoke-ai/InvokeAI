@@ -33,10 +33,17 @@ def _make_mock_context(models: dict[str, ModelIdentifierField]) -> MagicMock:
     return ctx
 
 
-def _entry(model: ModelIdentifierField, weight: float, target: str | None = None) -> dict[str, Any]:
+def _entry(
+    model: ModelIdentifierField,
+    weight: float,
+    target: str | None = None,
+    branch: str | None = None,
+) -> dict[str, Any]:
     data: dict[str, Any] = {"model": model.model_dump(exclude_none=True), "weight": weight}
     if target is not None:
         data["target"] = target
+    if branch is not None:
+        data["branch"] = branch
     return data
 
 
@@ -62,9 +69,10 @@ def test_metadata_to_loras_routes_component_targets_and_skips_wan() -> None:
                 _entry(unet_only, 0.4, "unet"),
                 _entry(tf_only, 0.5, "transformer"),
                 _entry(shared, 0.6),
+                _entry(shared, 0.6),  # exact duplicate deduplicated silently
                 _entry(split, 0.4, "unet"),
                 _entry(split, 0.8, "text_encoder"),
-                _entry(split, 0.9, "unet"),  # duplicate on unet must be deduplicated
+                _entry(split, 0.9, "unet"),  # conflicts on unet; clip keeps 0.8
                 _entry(wan_high, 1.0, "high"),
                 _entry(wan_low, 1.0, "low"),
                 _entry(wan_both, 1.0, "both"),
@@ -84,14 +92,16 @@ def test_metadata_to_loras_routes_component_targets_and_skips_wan() -> None:
         ("unet-only", 0.4),
         ("tf-only", 0.5),
         ("shared", 0.6),
-        ("split", 0.4),
     ]
     assert [(item.lora.key, item.weight) for item in result.clip.loras] == [
         ("enc-only", 0.8),
         ("shared", 0.6),
         ("split", 0.8),
     ]
-    assert ctx.logger.warning.call_count == 3
+    warnings = [call.args[0] for call in ctx.logger.warning.call_args_list]
+    assert len(warnings) == 4
+    assert sum("Wan-targeted" in msg for msg in warnings) == 3
+    assert sum("conflicting weights" in msg and "unet" in msg and "split" in msg for msg in warnings) == 1
 
 
 def test_metadata_to_sdxl_loras_routes_component_targets_and_skips_wan() -> None:
@@ -116,9 +126,10 @@ def test_metadata_to_sdxl_loras_routes_component_targets_and_skips_wan() -> None
                 _entry(unet_only, 0.4, "unet"),
                 _entry(tf_only, 0.5, "transformer"),
                 _entry(shared, 0.6),
+                _entry(shared, 0.6),  # exact duplicate deduplicated silently
                 _entry(split, 0.4, "unet"),
                 _entry(split, 0.8, "text_encoder"),
-                _entry(split, 0.9, "text_encoder"),  # duplicate on clip/clip2 must be deduplicated
+                _entry(split, 0.9, "text_encoder"),  # conflicts on clip/clip2; unet keeps 0.4
                 _entry(wan_high, 1.0, "high"),
                 _entry(wan_low, 1.0, "low"),
                 _entry(wan_both, 1.0, "both"),
@@ -145,11 +156,14 @@ def test_metadata_to_sdxl_loras_routes_component_targets_and_skips_wan() -> None
     expected_clip = [
         ("enc-only", 0.8),
         ("shared", 0.6),
-        ("split", 0.8),
     ]
     assert [(item.lora.key, item.weight) for item in result.clip.loras] == expected_clip
     assert [(item.lora.key, item.weight) for item in result.clip2.loras] == expected_clip
-    assert ctx.logger.warning.call_count == 3
+    warnings = [call.args[0] for call in ctx.logger.warning.call_args_list]
+    assert len(warnings) == 5
+    assert sum("Wan-targeted" in msg for msg in warnings) == 3
+    assert sum("conflicting weights" in msg and "on clip " in msg and "split" in msg for msg in warnings) == 1
+    assert sum("conflicting weights" in msg and "on clip2 " in msg and "split" in msg for msg in warnings) == 1
 
 
 def test_metadata_to_lora_collection_skips_targeted_wan_and_conflicting_weights() -> None:
@@ -821,3 +835,323 @@ def test_metadata_to_sdxl_loras_separates_base_and_refiner_loras() -> None:
     assert [(x.lora.key, x.weight) for x in no_unet_out.clip.loras] == [("base-te1-lora", 0.4)]
     assert no_unet_out.clip2.loras == []
     ctx.logger.warning.assert_not_called()
+
+
+def test_metadata_to_sdxl_loras_skips_branch_scoped_entries_and_restores_unbranched() -> None:
+    pos_lora = _make_lora_model("pos-lora", BaseModelType.StableDiffusionXL)
+    neg_lora = _make_lora_model("neg-lora", BaseModelType.StableDiffusionXL)
+    unbranched = _make_lora_model("unbranched", BaseModelType.StableDiffusionXL)
+    models = {m.key: m for m in (pos_lora, neg_lora, unbranched)}
+    ctx = _make_mock_context(models)
+    base_model = ModelIdentifierField(
+        key="sdxl-base", hash="h", name="SDXL", base=BaseModelType.StableDiffusionXL, type=ModelType.Main
+    )
+    md = MetadataField.model_validate(
+        {
+            "loras": [
+                _entry(pos_lora, 0.5, "text_encoder_1", branch="positive"),
+                _entry(neg_lora, 0.6, "text_encoder_2", branch="negative"),
+                _entry(unbranched, 0.7, "text_encoder_1", branch=None),
+            ]
+        }
+    )
+
+    out = MetadataToSDXLLorasInvocation(
+        metadata=md,
+        unet=UNetField(unet=base_model, scheduler=base_model, loras=[]),
+        clip=CLIPField(tokenizer=base_model, text_encoder=base_model, skipped_layers=0, loras=[]),
+        clip2=CLIPField(tokenizer=base_model, text_encoder=base_model, skipped_layers=0, loras=[]),
+    ).invoke(ctx)
+
+    assert out.unet is not None and out.unet.loras == []
+    assert out.clip is not None and [(x.lora.key, x.weight) for x in out.clip.loras] == [("unbranched", 0.7)]
+    assert out.clip2 is not None and out.clip2.loras == []
+    warnings = [call.args[0] for call in ctx.logger.warning.call_args_list]
+    assert len(warnings) == 2
+    assert any("branch-scoped" in msg and "pos-lora" in msg and "'positive'" in msg for msg in warnings)
+    assert any("branch-scoped" in msg and "neg-lora" in msg and "'negative'" in msg for msg in warnings)
+
+
+@pytest.mark.parametrize(
+    ("pos_target", "neg_target"),
+    [
+        ("text_encoder_1", "text_encoder_2"),
+        ("text_encoder_2", "text_encoder_1"),
+    ],
+)
+def test_metadata_to_sdxl_loras_skips_swapped_branch_scoped_entries_without_guessing(
+    pos_target: str, neg_target: str
+) -> None:
+    shared_lora = _make_lora_model("shared-lora", BaseModelType.StableDiffusionXL)
+    ctx = _make_mock_context({shared_lora.key: shared_lora})
+    base_model = ModelIdentifierField(
+        key="sdxl-base", hash="h", name="SDXL", base=BaseModelType.StableDiffusionXL, type=ModelType.Main
+    )
+    md = MetadataField.model_validate(
+        {
+            "loras": [
+                _entry(shared_lora, 0.4, pos_target, branch="positive"),
+                _entry(shared_lora, 0.4, neg_target, branch="negative"),
+            ]
+        }
+    )
+
+    out = MetadataToSDXLLorasInvocation(
+        metadata=md,
+        unet=UNetField(unet=base_model, scheduler=base_model, loras=[]),
+        clip=CLIPField(tokenizer=base_model, text_encoder=base_model, skipped_layers=0, loras=[]),
+        clip2=CLIPField(tokenizer=base_model, text_encoder=base_model, skipped_layers=0, loras=[]),
+    ).invoke(ctx)
+
+    assert out.unet is not None and out.unet.loras == []
+    assert out.clip is not None and out.clip.loras == []
+    assert out.clip2 is not None and out.clip2.loras == []
+    warnings = [call.args[0] for call in ctx.logger.warning.call_args_list]
+    assert len(warnings) == 2
+    assert all("branch-scoped" in msg for msg in warnings)
+    assert not any("conflicting weights" in msg for msg in warnings)
+
+
+def test_metadata_to_sdxl_loras_skips_conflicting_component_weights_and_keeps_non_conflicting() -> None:
+    conflict = _make_lora_model("conflict-lora", BaseModelType.StableDiffusionXL)
+    shadowed = _make_lora_model("shadowed-lora", BaseModelType.StableDiffusionXL)
+    unwired_ok = _make_lora_model("unwired-ok", BaseModelType.StableDiffusionXL)
+    models = {m.key: m for m in (conflict, shadowed, unwired_ok)}
+    ctx = _make_mock_context(models)
+    base_model = ModelIdentifierField(
+        key="sdxl-base", hash="h", name="SDXL", base=BaseModelType.StableDiffusionXL, type=ModelType.Main
+    )
+    md = MetadataField.model_validate(
+        {
+            "loras": [
+                _entry(conflict, 0.5, "unet"),
+                _entry(conflict, 0.4, "text_encoder_1"),
+                _entry(conflict, 0.8, "text_encoder_1"),
+                _entry(shadowed, 0.2, "text_encoder_1"),
+                _entry(shadowed, 0.9, "text_encoder_1"),
+            ]
+        }
+    )
+
+    out = MetadataToSDXLLorasInvocation(
+        metadata=md,
+        unet=UNetField(unet=base_model, scheduler=base_model, loras=[]),
+        clip=CLIPField(
+            tokenizer=base_model,
+            text_encoder=base_model,
+            skipped_layers=0,
+            loras=[LoRAField(lora=shadowed, weight=0.33)],
+        ),
+        clip2=CLIPField(tokenizer=base_model, text_encoder=base_model, skipped_layers=0, loras=[]),
+    ).invoke(ctx)
+
+    assert out.unet is not None and [(x.lora.key, x.weight) for x in out.unet.loras] == [("conflict-lora", 0.5)]
+    assert out.clip is not None and [(x.lora.key, x.weight) for x in out.clip.loras] == [("shadowed-lora", 0.33)]
+    assert out.clip2 is not None and out.clip2.loras == []
+    warnings = [call.args[0] for call in ctx.logger.warning.call_args_list]
+    assert len(warnings) == 1
+    assert "conflict-lora" in warnings[0] and "clip" in warnings[0] and "conflicting weights" in warnings[0]
+    assert "[0.4, 0.8]" in warnings[0]
+
+    # Entry targeting an unwired component must not poison conflict detection on wired components.
+    ctx_unwired = _make_mock_context(models)
+    md_unwired = MetadataField.model_validate(
+        {
+            "loras": [
+                _entry(unwired_ok, 0.4, "text_encoder_1"),
+                _entry(unwired_ok, 0.8, "text_encoder"),
+            ]
+        }
+    )
+    out_unwired = MetadataToSDXLLorasInvocation(
+        metadata=md_unwired,
+        clip2=CLIPField(tokenizer=base_model, text_encoder=base_model, skipped_layers=0, loras=[]),
+    ).invoke(ctx_unwired)
+    assert out_unwired.clip is None
+    assert out_unwired.clip2 is not None
+    assert [(x.lora.key, x.weight) for x in out_unwired.clip2.loras] == [("unwired-ok", 0.8)]
+    ctx_unwired.logger.warning.assert_not_called()
+
+
+def test_metadata_to_sdxl_loras_preserves_adapter_order() -> None:
+    lora_a = _make_lora_model("lora-a", BaseModelType.StableDiffusionXL)
+    lora_b = _make_lora_model("lora-b", BaseModelType.StableDiffusionXL)
+    models = {m.key: m for m in (lora_a, lora_b)}
+    ctx = _make_mock_context(models)
+    base_model = ModelIdentifierField(
+        key="sdxl-base", hash="h", name="SDXL", base=BaseModelType.StableDiffusionXL, type=ModelType.Main
+    )
+    md = MetadataField.model_validate(
+        {
+            "loras": [
+                _entry(lora_a, 0.3, "unet"),
+                _entry(lora_a, 0.4, "text_encoder_1"),
+                _entry(lora_b, 0.6, "unet"),
+                _entry(lora_b, 0.8, "text_encoder_1"),
+            ]
+        }
+    )
+
+    out = MetadataToSDXLLorasInvocation(
+        metadata=md,
+        unet=UNetField(unet=base_model, scheduler=base_model, loras=[]),
+        clip=CLIPField(tokenizer=base_model, text_encoder=base_model, skipped_layers=0, loras=[]),
+        clip2=CLIPField(tokenizer=base_model, text_encoder=base_model, skipped_layers=0, loras=[]),
+    ).invoke(ctx)
+
+    assert out.unet is not None and [(x.lora.key, x.weight) for x in out.unet.loras] == [
+        ("lora-a", 0.3),
+        ("lora-b", 0.6),
+    ]
+    assert out.clip is not None and [(x.lora.key, x.weight) for x in out.clip.loras] == [
+        ("lora-a", 0.4),
+        ("lora-b", 0.8),
+    ]
+    assert out.clip2 is not None and out.clip2.loras == []
+    ctx.logger.warning.assert_not_called()
+
+
+def test_metadata_to_sdxl_loras_legacy_standalone_refiner_fallback_rules() -> None:
+    refiner_lora = _make_lora_model("ref-lora", BaseModelType.StableDiffusionXLRefiner)
+    ctx = _make_mock_context({refiner_lora.key: refiner_lora})
+    refiner_model = ModelIdentifierField(
+        key="sdxl-refiner",
+        hash="h-r",
+        name="SDXL Refiner",
+        base=BaseModelType.StableDiffusionXLRefiner,
+        type=ModelType.Main,
+    )
+    base_model = ModelIdentifierField(
+        key="sdxl-base",
+        hash="h-b",
+        name="SDXL Base",
+        base=BaseModelType.StableDiffusionXL,
+        type=ModelType.Main,
+    )
+
+    def _run_on_refiner(md: MetadataField) -> Any:
+        return MetadataToSDXLLorasInvocation(
+            metadata=md,
+            unet=UNetField(unet=refiner_model, scheduler=refiner_model, loras=[]),
+            clip=CLIPField(tokenizer=refiner_model, text_encoder=refiner_model, skipped_layers=0, loras=[]),
+            clip2=CLIPField(tokenizer=refiner_model, text_encoder=refiner_model, skipped_layers=0, loras=[]),
+        ).invoke(ctx)
+
+    # Legacy standalone refiner record (metadata 1.5.0, no refiner_loras key): falls back to "loras".
+    legacy_md = MetadataField.model_validate(
+        {
+            "model": refiner_model.model_dump(exclude_none=True),
+            "loras": [_entry(refiner_lora, 0.7)],
+            "_metadata_version": "1.5.0",
+        }
+    )
+    legacy_out = _run_on_refiner(legacy_md)
+    assert [(x.lora.key, x.weight) for x in legacy_out.unet.loras] == [("ref-lora", 0.7)]
+    assert [(x.lora.key, x.weight) for x in legacy_out.clip.loras] == [("ref-lora", 0.7)]
+    assert [(x.lora.key, x.weight) for x in legacy_out.clip2.loras] == [("ref-lora", 0.7)]
+
+    # Explicit empty refiner_loras overrides fallback even for a refiner model record.
+    explicit_empty_md = MetadataField.model_validate(
+        {
+            "model": refiner_model.model_dump(exclude_none=True),
+            "loras": [_entry(refiner_lora, 0.7)],
+            "refiner_loras": [],
+        }
+    )
+    explicit_empty_out = _run_on_refiner(explicit_empty_md)
+    assert explicit_empty_out.unet.loras == []
+    assert explicit_empty_out.clip.loras == []
+    assert explicit_empty_out.clip2.loras == []
+
+    # Base-only SDXL record lacking refiner_loras must never supply refiner adapters.
+    base_only_md = MetadataField.model_validate(
+        {
+            "model": base_model.model_dump(exclude_none=True),
+            "loras": [_entry(refiner_lora, 0.7)],
+        }
+    )
+    base_only_out = _run_on_refiner(base_only_md)
+    assert base_only_out.unet.loras == []
+    assert base_only_out.clip.loras == []
+    assert base_only_out.clip2.loras == []
+    ctx.logger.warning.assert_not_called()
+
+
+def test_sibling_lora_readers_skip_branch_scoped_entries_and_handle_conflicts() -> None:
+    branch_lora = _make_lora_model("branch-lora")
+    conflict = _make_lora_model("conflict")
+    shadowed = _make_lora_model("shadowed")
+    valid = _make_lora_model("valid")
+    models = {m.key: m for m in (branch_lora, conflict, shadowed, valid)}
+    base_model = ModelIdentifierField(
+        key="sd1-base", hash="h", name="SD1", base=BaseModelType.StableDiffusion1, type=ModelType.Main
+    )
+
+    # MetadataToLorasInvocation: branch skipped, conflict skips clip while keeping unet, shadowed wins silently.
+    ctx_single = _make_mock_context(models)
+    md_single = MetadataField.model_validate(
+        {
+            "loras": [
+                _entry(branch_lora, 0.5, branch="positive"),
+                _entry(conflict, 0.5, "unet"),
+                _entry(conflict, 0.4, "text_encoder"),
+                _entry(conflict, 0.8, "text_encoder"),
+                _entry(shadowed, 0.2, "text_encoder"),
+                _entry(shadowed, 0.9, "text_encoder"),
+                _entry(valid, 0.6),
+            ]
+        }
+    )
+    out_single = MetadataToLorasInvocation(
+        metadata=md_single,
+        unet=UNetField(unet=base_model, scheduler=base_model, loras=[]),
+        clip=CLIPField(
+            tokenizer=base_model,
+            text_encoder=base_model,
+            skipped_layers=0,
+            loras=[LoRAField(lora=shadowed, weight=0.33)],
+        ),
+    ).invoke(ctx_single)
+    assert out_single.unet is not None
+    assert [(x.lora.key, x.weight) for x in out_single.unet.loras] == [("conflict", 0.5), ("valid", 0.6)]
+    assert out_single.clip is not None
+    assert [(x.lora.key, x.weight) for x in out_single.clip.loras] == [("shadowed", 0.33), ("valid", 0.6)]
+    single_warnings = [call.args[0] for call in ctx_single.logger.warning.call_args_list]
+    assert len(single_warnings) == 2
+    assert any("branch-scoped" in msg and "branch-lora" in msg for msg in single_warnings)
+    assert any("conflicting weights" in msg and "clip" in msg and "conflict" in msg for msg in single_warnings)
+
+    # MetadataToLorasCollectionInvocation: branch skipped without poisoning unbranched entry.
+    ctx_col = _make_mock_context(models)
+    md_col = MetadataField.model_validate(
+        {
+            "loras": [
+                _entry(branch_lora, 0.5, branch="negative"),
+                _entry(valid, 0.6),
+                _entry(valid, 0.9, branch="positive"),
+            ]
+        }
+    )
+    out_col = MetadataToLorasCollectionInvocation(metadata=md_col, loras=[]).invoke(ctx_col)
+    assert [(x.lora.key, x.weight) for x in out_col.lora] == [("valid", 0.6)]
+    col_warnings = [call.args[0] for call in ctx_col.logger.warning.call_args_list]
+    assert len(col_warnings) == 2
+    assert all("branch-scoped" in msg for msg in col_warnings)
+
+    # MetadataToWanLorasInvocation: branch skipped.
+    tf, ctx_wan = _make_wan_context(["wan-branch", "wan-ok"])
+    md_wan = MetadataField.model_validate(
+        {
+            "loras": [
+                _wan_entry("wan-branch", 0.5, "high", branch="positive"),
+                _wan_entry("wan-ok", 0.7, "low"),
+            ]
+        }
+    )
+    out_wan = MetadataToWanLorasInvocation(metadata=md_wan, transformer=tf).invoke(ctx_wan)
+    assert out_wan.transformer is not None
+    assert out_wan.transformer.loras == []
+    assert [(x.lora.key, x.weight) for x in out_wan.transformer.loras_low_noise] == [("wan-ok", 0.7)]
+    wan_warnings = [call.args[0] for call in ctx_wan.logger.warning.call_args_list]
+    assert len(wan_warnings) == 1
+    assert "branch-scoped" in wan_warnings[0] and "wan-branch" in wan_warnings[0]

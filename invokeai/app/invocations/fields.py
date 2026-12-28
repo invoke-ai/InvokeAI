@@ -396,6 +396,10 @@ class LoRAMetadataField(BaseModel):
         default=None,
         description="Weight for the low-noise expert when target is 'both' and it differs from the high-noise weight",
     )
+    branch: Optional[Literal["positive", "negative"]] = Field(
+        default=None,
+        description="Conditioning branch targeted by this LoRA when positive and negative branches differ.",
+    )
 
 
 class FluxConditioningField(BaseModel):

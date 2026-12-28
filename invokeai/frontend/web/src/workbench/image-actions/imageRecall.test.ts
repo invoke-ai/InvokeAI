@@ -1150,6 +1150,91 @@ describe('image recall', () => {
       expect(selectors.map((node) => [(node.lora as { key: string }).key, node.weight])).toEqual([[inkLora.key, 0.4]]);
       expect(loaders).toHaveLength(1);
     });
+
+    it('skips prompt-branch-specific LoRAs while recalling null or omitted branch entries', () => {
+      const { model, settings } = satisfiedSettingsFor('sdxl', {
+        label: 'diffusers',
+        overrides: { format: 'diffusers' },
+      });
+      const result = buildImageRecallSettings({
+        mayBeWorkflowRun: false,
+        currentValues: { ...settings, loras: [{ isEnabled: true, model: staleLora, weight: 0.9 }], model },
+        image,
+        kind: 'all',
+        metadata: {
+          generation_mode: 'sdxl_txt2img',
+          loras: [
+            { branch: 'positive', model: inkLora, weight: 0.7 },
+            { branch: 'negative', model: grainLora, weight: 0.5 },
+            { branch: null, model: inkLora, weight: 0.4 },
+            { model: grainLora, weight: 0.6 },
+          ],
+          model,
+        },
+        models: [model, inkLora, grainLora, staleLora],
+        supportedModels: [model],
+        vaeModels: [],
+      });
+
+      expect(result?.skipped).toEqual([
+        { name: 'Ink', reason: 'unsupportedTarget', subject: 'concept' },
+        { name: 'Grain', reason: 'unsupportedTarget', subject: 'concept' },
+      ]);
+      expect(result?.values.loras).toEqual([
+        { isEnabled: true, model: inkLora, weight: 0.4 },
+        { isEnabled: true, model: grainLora, weight: 0.6 },
+      ]);
+    });
+
+    it('skips regional-only FLUX transformer/text_encoder pairs while recalling shared untargeted entries', () => {
+      const { model, settings } = satisfiedSettingsFor('flux', {
+        label: 'diffusers',
+        overrides: { format: 'diffusers' },
+      });
+      const fluxLora = { ...inkLora, base: 'flux' as const, key: 'flux-ink', name: 'Flux Ink' };
+      const currentValues = { ...settings, loras: [], model };
+      const split = buildImageRecallSettings({
+        mayBeWorkflowRun: false,
+        currentValues,
+        image,
+        kind: 'all',
+        metadata: {
+          generation_mode: 'flux_txt2img',
+          loras: [
+            { model: fluxLora, target: 'transformer', weight: 0.8 },
+            { model: fluxLora, target: 'text_encoder', weight: 0.8 },
+          ],
+          model,
+        },
+        models: [model, fluxLora],
+        supportedModels: [model],
+        vaeModels: [],
+      });
+
+      expect(split?.values.loras).toEqual([]);
+      expect(split?.skipped).toEqual([
+        { name: 'Flux Ink', reason: 'unsupportedTarget', subject: 'concept' },
+        { name: 'Flux Ink', reason: 'unsupportedTarget', subject: 'concept' },
+      ]);
+
+      const shared = buildImageRecallSettings({
+        mayBeWorkflowRun: false,
+        currentValues,
+        image,
+        kind: 'all',
+        metadata: {
+          generation_mode: 'flux_txt2img',
+          loras: [{ model: fluxLora, weight: 0.8 }],
+          model,
+        },
+        models: [model, fluxLora],
+        supportedModels: [model],
+        vaeModels: [],
+      });
+
+      expect(shared?.skipped).toEqual([]);
+      expect(shared?.values.loras).toEqual([{ isEnabled: true, model: fluxLora, weight: 0.8 }]);
+    });
   });
 
   describe('external provider options', () => {
@@ -1726,6 +1811,38 @@ describe('SDXL Refiner recall', () => {
         vaeModels: [],
       })
     ).toMatchObject({ all: true, remix: true });
+  });
+
+  it('restores the refiner and reports unsupportedAdapters when refiner_loras is non-empty', () => {
+    const withRefinerLoras = recall(
+      {
+        ...recordedRefiner,
+        refiner_loras: [{ model: { base: 'sdxl', key: 'refiner-lora', name: 'Refiner Style' }, weight: 0.7 }],
+      },
+      [refiner]
+    );
+
+    expect(withRefinerLoras?.values.refinerModel).toEqual(refiner);
+    expect(withRefinerLoras?.values.refinerStart).toBe(0.7);
+    expect(withRefinerLoras?.skipped).toEqual([
+      { name: refiner.name, reason: 'unsupportedAdapters', subject: 'refiner' },
+    ]);
+
+    const malformedRefinerLoras = recall({ ...recordedRefiner, refiner_loras: { bad: true } }, [refiner]);
+    const nullRefinerLoras = recall({ ...recordedRefiner, refiner_loras: null }, [refiner]);
+    const emptyRefinerLoras = recall({ ...recordedRefiner, refiner_loras: [] }, [refiner]);
+    const absentRefinerLoras = recall(recordedRefiner, [refiner]);
+
+    expect(malformedRefinerLoras?.values.refinerModel).toEqual(refiner);
+    expect(malformedRefinerLoras?.skipped).toEqual([
+      { name: refiner.name, reason: 'unsupportedAdapters', subject: 'refiner' },
+    ]);
+    expect(nullRefinerLoras?.values.refinerModel).toEqual(refiner);
+    expect(nullRefinerLoras?.skipped).toEqual([]);
+    expect(emptyRefinerLoras?.values.refinerModel).toEqual(refiner);
+    expect(emptyRefinerLoras?.skipped).toEqual([]);
+    expect(absentRefinerLoras?.values.refinerModel).toEqual(refiner);
+    expect(absentRefinerLoras?.skipped).toEqual([]);
   });
 });
 

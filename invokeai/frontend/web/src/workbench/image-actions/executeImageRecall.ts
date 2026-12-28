@@ -65,6 +65,8 @@ const getSkippedRefinerMessage = (
       return t('widgets.gallery.itemActions.recall.skippedRefiner.invalid', values);
     case 'modelUnavailable':
       return t('widgets.gallery.itemActions.recall.skippedRefiner.modelUnavailable', values);
+    case 'unsupportedAdapters':
+      return t('widgets.gallery.itemActions.recall.skippedRefiner.unsupportedAdapters', values);
     default:
       return t('widgets.gallery.itemActions.recall.skippedRefiner.unresolved', values);
   }

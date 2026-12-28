@@ -1018,4 +1018,35 @@ describe('Wan LoRA expert target recall', () => {
       { isEnabled: true, model: LIGHTNING_HIGH, weight: 1 },
     ]);
   });
+
+  it('silently omits prompt-branch-specific LoRAs while recalling null or omitted branch entries', () => {
+    const positiveOnly = lora('Wan Positive Branch');
+    const negativeOnly = lora('Wan Negative Branch');
+    const nullBranch = lora('Wan Null Branch');
+    const metadata = wanMetadata({
+      loras: [
+        { branch: 'positive', model: { key: positiveOnly.key }, weight: 0.7 },
+        { branch: 'negative', model: { key: negativeOnly.key }, weight: 0.5 },
+        { branch: null, model: { key: nullBranch.key }, weight: 0.6 },
+        { model: { key: LIGHTNING_HIGH.key }, weight: 1 },
+      ],
+    });
+
+    expect(parseVideoRecallRecord(metadata)?.loras.map((entry) => entry.model.key)).toEqual([
+      nullBranch.key,
+      LIGHTNING_HIGH.key,
+    ]);
+
+    const result = buildVideoRecallSettings({
+      currentValues,
+      kind: 'all',
+      metadata,
+      models: [WAN_T2V, positiveOnly, negativeOnly, nullBranch, LIGHTNING_HIGH],
+    });
+
+    expect(result?.values.loras).toEqual([
+      { isEnabled: true, model: nullBranch, weight: 0.6 },
+      { isEnabled: true, model: LIGHTNING_HIGH, weight: 1 },
+    ]);
+  });
 });

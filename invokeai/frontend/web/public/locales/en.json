@@ -4121,6 +4121,10 @@
       "showGallery": "Show Gallery",
       "metadataWeight": "Weight {{weight}}",
       "metadataLowNoiseWeight": "Low-noise weight {{weight}}",
+      "metadataLoraBranches": {
+        "negative": "Negative",
+        "positive": "Positive"
+      },
       "metadataLoraTargets": {
         "both": "Both experts",
         "high": "High-noise expert",
@@ -6542,13 +6546,14 @@
             "invalid": "{{name}} (unreadable metadata)",
             "modelUnavailable": "{{name}} (the image's model is not available)",
             "unresolved": "{{name}} (not installed)",
-            "unsupportedTarget": "{{name}} (LoRA target is not supported by Generate)"
+            "unsupportedTarget": "{{name}} (LoRA target or prompt branch is not supported by Generate)"
           },
           "skippedRefiner": {
             "ambiguous": "Refiner not restored: {{name}} matches more than one installed model; the current refiner settings were kept.",
             "invalid": "Refiner not restored: unreadable metadata; the current refiner settings were kept.",
             "modelUnavailable": "Refiner not restored: the image's model is not available; the current refiner settings were kept.",
-            "unresolved": "Refiner not restored: {{name}} is not installed; the current refiner settings were kept."
+            "unresolved": "Refiner not restored: {{name}} is not installed; the current refiner settings were kept.",
+            "unsupportedAdapters": "{{name}} uses refiner LoRAs, which are not restored by Generate."
           },
           "verbs": {
             "all": "Recall all",
