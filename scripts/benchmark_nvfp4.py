@@ -6,15 +6,17 @@ import argparse
 import itertools
 import json
 import math
+import os
 import re
 import sys
 import time
 from collections import Counter
 from collections.abc import Callable, Iterable
-from contextlib import ExitStack, nullcontext
+from contextlib import ExitStack, nullcontext, suppress
 from pathlib import Path
 from statistics import median
-from typing import NamedTuple
+from tempfile import NamedTemporaryFile, TemporaryDirectory
+from typing import NamedTuple, TextIO
 from unittest.mock import patch
 
 import torch
@@ -872,8 +874,135 @@ def _read_trace_shapes(path: Path) -> dict[str, Stage]:
     return _trace_cases(rows)
 
 
+def _timed_plans(record: dict) -> int:
+    return sum(bool(row.get("timings")) for row in record["stages"])
+
+
+def _run_pass(requested, fingerprint, args, device, previous, *, pending: TextIO | None = None) -> tuple[dict, int]:
+    report = {
+        "stack": fingerprint._asdict(),
+        "seed": args.seed,
+        "fixtures": args.fixtures,
+        "iterations": args.iterations,
+        "top": args.top,
+        "recheck_seed": previous["seed"] if previous else None,
+        "first_use_timing_scope": {
+            "reference": "Synchronized first production fixture sweep for this case with current caches.",
+            "candidate": "Same sweep after prepacked Triton preflight. Compiler entries may already be warm.",
+        },
+        "cases": {},
+    }
+    generator = torch.Generator(device=device).manual_seed(args.seed)
+    bias_rng = None
+    if args.bias_control:
+        bias_seed = (args.seed + _BIAS_SEED_OFFSET) % (_MAX_SEED + 1)
+        bias_rng = torch.Generator(device=device).manual_seed(bias_seed)
+        report["bias_control"] = {
+            "seed": bias_seed,
+            "bias": "Sample standard normal in FP32, multiply by sqrt(K), cast to BF16 once per operand.",
+            "reference": "Protected PyTorch scaled_mm, compared bitwise over logical output rows.",
+            "methods": {
+                "fused": "FP32 fused multiply-add",
+                "separate": "Separate FP32 multiply and add",
+                "no_bias": "Same packed operands and tile with no bias in either multiply",
+            },
+        }
+    total_timed_plans = 0
+    with patch.object(tuning, "_PROFILES", {}):
+        if pending is not None:
+            print(json.dumps(report, allow_nan=False), file=pending, flush=True)
+        for label, stage in requested.items():
+            message = f"Benchmarking {label}"
+            if pending is not None:
+                message += f" (seed {args.seed})"
+            print(message, file=sys.stderr, flush=True)
+            record = _case_record(
+                stage,
+                fingerprint,
+                args,
+                generator,
+                device,
+                previous["cases"][label] if previous else None,
+                bias_rng=bias_rng,
+            )
+            report["cases"][label] = record
+            timed_plans = _timed_plans(record)
+            total_timed_plans += timed_plans
+            if pending is not None:
+                print(json.dumps({"case": label, "record": record}, allow_nan=False), file=pending, flush=True)
+            else:
+                print(
+                    json.dumps(
+                        {
+                            "case": label,
+                            "timed_plans": timed_plans,
+                            "selected": record.get("selected"),
+                            "rejected": record.get("rejected"),
+                        }
+                    ),
+                    file=sys.stderr,
+                )
+    return report, total_timed_plans
+
+
+def _publish_report(path: Path, report: dict) -> None:
+    temporary = None
+    try:
+        with NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as stream:
+            temporary = Path(stream.name)
+            json.dump(report, stream, indent=2, allow_nan=False)
+            stream.write("\n")
+        os.link(temporary, path)
+    finally:
+        if temporary is not None:
+            with suppress(OSError):
+                temporary.unlink(missing_ok=True)
+
+
+def _sweep_paths(output: Path) -> tuple[Path, Path, Path]:
+    rechecked = output.with_name(f"{output.stem}-rechecked.json")
+    first_progress = output.with_name(f"{output.stem}.partial.jsonl")
+    second_progress = rechecked.with_name(f"{rechecked.stem}.partial.jsonl")
+    return rechecked, first_progress, second_progress
+
+
+def _run_sweep_pass(requested, fingerprint, args, device, previous, output: Path, progress: Path) -> tuple[dict, int]:
+    with progress.open("x", encoding="utf-8") as pending:
+        identity = os.fstat(pending.fileno())
+        report, timed = _run_pass(requested, fingerprint, args, device, previous, pending=pending)
+    _publish_report(output, report)
+    with suppress(OSError):
+        if os.path.samestat(identity, progress.lstat()):
+            progress.unlink()
+    return report, timed
+
+
+def _print_sweep_summary(first: dict, second: dict) -> None:
+    for label, candidate in first["cases"].items():
+        rechecked = second["cases"][label]
+        summary = {
+            "case": label,
+            "first_timed_plans": _timed_plans(candidate),
+            "recheck_timed_plans": _timed_plans(rechecked),
+        }
+        if profile := rechecked.get("rechecked_profile"):
+            summary["rechecked_profile"] = profile
+        elif reason := candidate.get("rejected") or rechecked.get("rejected"):
+            summary["rejected"] = reason
+        elif candidate.get("selected"):
+            summary["unqualified"] = "first-pass selection was not confirmed on the second seed"
+        else:
+            summary["unqualified"] = "no first-pass selection"
+        print(json.dumps(summary), file=sys.stderr)
+
+
+def _benchmark_fingerprint(device: torch.device) -> tuning.StackFingerprint | None:
+    context = matmul._qualified_context(torch.empty((1, 64), dtype=torch.bfloat16, device=device), 64)
+    return tuning.stack_fingerprint(context) if context is not None else None
+
+
 @torch.inference_mode()
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
     presets = _cases()
     shared = _shared_cases()
     cases = presets | shared
@@ -906,13 +1035,33 @@ def main() -> None:
     parser.add_argument("--iterations", type=int, choices=range(1, 101), default=4, metavar="1-100")
     parser.add_argument("--top", type=int, choices=range(1, 5), default=2)
     parser.add_argument("--seed", type=int, default=0, help="a nonnegative 64-bit seed")
-    parser.add_argument(
+    recheck = parser.add_mutually_exclusive_group()
+    recheck.add_argument(
         "--recheck", type=Path, help="revisit top complete stages from an earlier report on fresh inputs"
     )
+    recheck.add_argument(
+        "--recheck-seed",
+        type=int,
+        help="sweep both seeds and save a companion -rechecked.json report (requires --output)",
+    )
     parser.add_argument("--output", type=Path, help="save JSON here; default is stdout")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if not 0 <= args.seed <= _MAX_SEED:
         parser.error("--seed must be an unsigned 64-bit integer")
+    sweep_paths = None
+    if args.recheck_seed is not None:
+        if not 0 <= args.recheck_seed <= _MAX_SEED:
+            parser.error("--recheck-seed must be an unsigned 64-bit integer")
+        if args.recheck_seed == args.seed:
+            parser.error("--recheck-seed requires a different seed from --seed")
+        if args.output is None or not args.output.name:
+            parser.error("--recheck-seed requires --output with a report filename")
+        sweep_paths = _sweep_paths(args.output)
+        for path in (args.output, *sweep_paths):
+            if path.exists() or path.is_symlink():
+                parser.error(f"sweep requires unused report and progress paths: {path}")
+            if args.trace_shapes is not None and path.resolve() == args.trace_shapes.resolve():
+                parser.error(f"sweep report and progress paths must differ from --trace-shapes: {path}")
     if args.list:
         for name, stage in cases.items():
             print(name, json.dumps(stage))
@@ -974,78 +1123,48 @@ def main() -> None:
             if label not in previous["cases"] or not _json_equivalent(stage, previous["cases"][label]["stage"]):
                 parser.error(f"stage {label} does not match the previous report")
 
+    if sweep_paths is not None:
+        try:
+            with TemporaryDirectory(dir=args.output.parent) as directory:
+                source = Path(directory) / "report"
+                source.touch()
+                os.link(source, source.with_name("link"))
+        except OSError as error:
+            parser.error(
+                f"sweep requires a writable output directory with hard-link support at {args.output.parent} ({error})"
+            )
+
     if not torch.cuda.is_available():
         parser.error("qualification requires a supported CUDA device")
     device = TorchDevice.normalize(torch.device("cuda"))
     matmul.set_nvfp4_compute_enabled(True)
-    context = matmul._qualified_context(torch.empty((1, 64), dtype=torch.bfloat16, device=device), 64)
-    fingerprint = tuning.stack_fingerprint(context) if context is not None else None
+    fingerprint = _benchmark_fingerprint(device)
     if fingerprint is None:
         parser.error("the current CUDA and Triton stack did not qualify")
     if previous is not None and not _json_equivalent(previous["stack"], fingerprint._asdict()):
         parser.error("the previous report's device and software fingerprint differs from the current stack")
 
-    report = {
-        "stack": fingerprint._asdict(),
-        "seed": args.seed,
-        "fixtures": args.fixtures,
-        "iterations": args.iterations,
-        "top": args.top,
-        "recheck_seed": previous["seed"] if previous else None,
-        "first_use_timing_scope": {
-            "reference": "Synchronized first production fixture sweep for this case with current caches.",
-            "candidate": "Same sweep after prepacked Triton preflight. Compiler entries may already be warm.",
-        },
-        "cases": {},
-    }
-    generator = torch.Generator(device=device).manual_seed(args.seed)
-    bias_rng = None
-    if args.bias_control:
-        bias_seed = (args.seed + _BIAS_SEED_OFFSET) % (_MAX_SEED + 1)
-        bias_rng = torch.Generator(device=device).manual_seed(bias_seed)
-        report["bias_control"] = {
-            "seed": bias_seed,
-            "bias": "Sample standard normal in FP32, multiply by sqrt(K), cast to BF16 once per operand.",
-            "reference": "Protected PyTorch scaled_mm, compared bitwise over logical output rows.",
-            "methods": {
-                "fused": "FP32 fused multiply-add",
-                "separate": "Separate FP32 multiply and add",
-                "no_bias": "Same packed operands and tile with no bias in either multiply",
-            },
-        }
-    total_timed_plans = 0
-    with patch.object(tuning, "_PROFILES", {}):
-        for label, stage in requested.items():
-            print(f"Benchmarking {label}", file=sys.stderr, flush=True)
-            record = _case_record(
-                stage,
-                fingerprint,
-                args,
-                generator,
-                device,
-                previous["cases"][label] if previous else None,
-                bias_rng=bias_rng,
+    if sweep_paths is not None:
+        rechecked, first_progress, second_progress = sweep_paths
+        first, first_timed = _run_sweep_pass(requested, fingerprint, args, device, None, args.output, first_progress)
+        if _benchmark_fingerprint(device) != fingerprint:
+            parser.error("the device and software fingerprint changed before recheck")
+        args.seed = args.recheck_seed
+        second, second_timed = _run_sweep_pass(requested, fingerprint, args, device, first, rechecked, second_progress)
+        _print_sweep_summary(first, second)
+        if not first_timed or not second_timed:
+            parser.exit(
+                1, "A sweep pass timed no guarded projection stages. See the per-case diagnostics in both reports.\n"
             )
-            report["cases"][label] = record
-            timed_plans = sum(bool(row.get("timings")) for row in record["stages"])
-            total_timed_plans += timed_plans
-            print(
-                json.dumps(
-                    {
-                        "case": label,
-                        "timed_plans": timed_plans,
-                        "selected": record.get("selected"),
-                        "rejected": record.get("rejected"),
-                    }
-                ),
-                file=sys.stderr,
-            )
+        return
+
+    report, timed = _run_pass(requested, fingerprint, args, device, previous)
     rendered = json.dumps(report, indent=2, allow_nan=False)
     if args.output:
         args.output.write_text(rendered + "\n", encoding="utf-8")
     else:
         print(rendered)
-    if not total_timed_plans:
+    if not timed:
         parser.exit(1, "No guarded projection stages were timed. See the per-case diagnostics in the report.\n")
 
 

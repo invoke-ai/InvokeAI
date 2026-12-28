@@ -13,6 +13,7 @@ from invokeai.backend import quantization
 from scripts import benchmark_nvfp4 as bench
 
 _TILE = (16, 64, 64, 4, 2)
+_ALTERNATE_TILE = (16, 64, 128, 4, 2)
 
 
 @pytest.fixture
@@ -148,6 +149,236 @@ def completed_reference(monkeypatch, admitted_cuda):
     monkeypatch.setattr(bench, "_prepack", lambda stage, _: {shape: [] for shape in stage[1]})
     monkeypatch.setattr(bench, "_preparation_timings", lambda *_: {})
     monkeypatch.setattr(bench, "_tiles", lambda _: (_TILE,))
+
+
+def test_one_command_rechecks_same_cases_and_fresh_inputs_as_manual_cli(
+    monkeypatch, capsys, tmp_path, completed_reference
+):
+    model = ("single", (bench._shape(19, 128, 64),), ())
+    shared = ("group", (bench._shape(20, 128, 64, bias=False),) * 2, ())
+    smoke = ("single", (bench._shape(21, 128, 64, bias=False),), ())
+    traced = ("single", (bench._shape(22, 128, 64, bias=False),), ())
+    monkeypatch.setattr(bench, "_cases", lambda: {"ltx-small": model, "smoke": smoke})
+    monkeypatch.setattr(bench, "_shared_cases", lambda: {"z-image-small-qkv": shared})
+    trace = tmp_path / "trace.json"
+    bench.write_trace_shapes(trace, {"trace-002": traced})
+    received = []
+
+    def fixture(stage, _device, generator):
+        received.append((stage, generator.initial_seed(), torch.rand(1, generator=generator).item()))
+
+    def rank(_packed, _args, _device, choices):
+        return [
+            {"tile": tile, "byte_parity": True, "prepacked_multiply": {"candidate": [{"us": i + 1}]}}
+            for i, tile in enumerate(choices)
+        ]
+
+    def stage_record(stage, _fixtures, plan, _reference, _counts, _fingerprint, args, _device):
+        if stage == smoke:
+            return {"tiles": plan, "rejected": "full projection stage differs"}
+        if args.seed == 0:
+            ratio = 1.1 if stage == traced else 0.8 if plan[0] == _TILE else 0.9
+        else:
+            ratio = 0.85 if plan[0] == _ALTERNATE_TILE else 0.9 if stage == model else 1.1
+        return {"tiles": plan, "timings": {"qualified": ratio < 0.98, "median_ratio": ratio}}
+
+    def bias_control(_packed, _choices, generator, totals):
+        totals[(32, 128, 64)] = {"value": torch.rand(1, generator=generator).item()}
+
+    monkeypatch.setattr(bench, "_fixture", fixture)
+    monkeypatch.setattr(bench, "_tiles", lambda _: (_TILE, _ALTERNATE_TILE))
+    monkeypatch.setattr(bench, "_rank_tiles", rank)
+    monkeypatch.setattr(bench, "_stage_record", stage_record)
+    monkeypatch.setattr(bench, "_bias_control", bias_control)
+    first = tmp_path / "first.json"
+    second = tmp_path / "first-rechecked.json"
+    common = [
+        "--model-presets",
+        "--shared-presets",
+        "--case=smoke",
+        f"--trace-shapes={trace}",
+        "--fixtures=2",
+        "--iterations=1",
+        "--top=2",
+        "--bias-control",
+    ]
+    bench.main([*common, f"--output={first}", "--recheck-seed=10728"])
+    summary = [json.loads(line) for line in capsys.readouterr().err.splitlines() if line.startswith("{")]
+    assert [(row["case"], row["first_timed_plans"], row["recheck_timed_plans"]) for row in summary] == [
+        ("ltx-small", 2, 2),
+        ("z-image-small-qkv", 2, 2),
+        ("smoke", 0, 0),
+        ("trace-002", 2, 2),
+    ]
+    assert summary[0]["rechecked_profile"] == [list(_TILE)]
+    assert summary[1]["unqualified"] == "first-pass selection was not confirmed on the second seed"
+    assert "rechecked_profile" not in summary[1]
+    assert "rejected" in summary[2]
+    assert summary[3]["unqualified"] == "no first-pass selection"
+    assert "rechecked_profile" not in summary[3]
+    assert not list(tmp_path.glob("*.partial.jsonl"))
+    sweep_inputs = received.copy()
+    assert [seed for _, seed, _ in sweep_inputs] == [0] * 8 + [10728] * 8
+    assert [sample for _, _, sample in sweep_inputs[:8]] != [sample for _, _, sample in sweep_inputs[8:]]
+    second_cases = json.loads(second.read_text(encoding="utf-8"))["cases"]
+    assert second_cases["ltx-small"]["selected"] == [list(_ALTERNATE_TILE)]
+    assert second_cases["z-image-small-qkv"]["selected"] == [list(_ALTERNATE_TILE)] * 2
+
+    received.clear()
+    manual_first = tmp_path / "manual-first.json"
+    manual_second = tmp_path / "manual-second.json"
+    bench.main([*common, f"--output={manual_first}"])
+    bench.main([*common, f"--recheck={manual_first}", "--seed=10728", f"--output={manual_second}"])
+    assert received == sweep_inputs
+    assert first.read_bytes() == manual_first.read_bytes()
+    assert second.read_bytes() == manual_second.read_bytes()
+
+
+@pytest.mark.parametrize("interrupted_seed", [0, 10728], ids=["screening", "recheck"])
+def test_sweep_retains_progress_and_completed_first_pass_on_interruption(
+    monkeypatch, tmp_path, admitted_cuda, interrupted_seed
+):
+    first = tmp_path / "first.json"
+    second = tmp_path / "first-rechecked.json"
+    progress = tmp_path / ("first.partial.jsonl" if interrupted_seed == 0 else "first-rechecked.partial.jsonl")
+
+    def case_record(stage, _fingerprint, args, _rng, _device, _previous, *, bias_rng):
+        if args.seed == interrupted_seed and stage[0] == "group":
+            assert not second.exists()
+            header, finished = (json.loads(line) for line in progress.read_text(encoding="utf-8").splitlines())
+            assert header["seed"] == interrupted_seed
+            assert finished["case"] == "smoke"
+            assert finished["record"]["stages"][0]["timings"]["qualified"] is False
+            raise KeyboardInterrupt
+        return {"stage": stage, "stages": [{"timings": {"qualified": False}}]}
+
+    monkeypatch.setattr(bench, "_case_record", case_record)
+    with pytest.raises(KeyboardInterrupt):
+        bench.main(["--case=smoke", "--case=smoke-group", f"--output={first}", "--recheck-seed=10728"])
+    assert not second.exists()
+    assert progress.exists()
+    if interrupted_seed == 0:
+        assert not first.exists()
+    else:
+        assert list(json.loads(first.read_text(encoding="utf-8"))["cases"]) == ["smoke", "smoke-group"]
+        assert not (tmp_path / "first.partial.jsonl").exists()
+
+
+def test_sweep_zero_timed_recheck_writes_diagnostics_before_failing(monkeypatch, capsys, tmp_path, completed_reference):
+    def rank(_packed, args, _device, choices):
+        if args.seed == 0:
+            return [{"tile": _TILE, "byte_parity": True, "prepacked_multiply": {"candidate": [{"us": 1}]}}]
+        assert choices == (_TILE,)
+        return [{"tile": _TILE, "rejected": "specialization unavailable"}]
+
+    monkeypatch.setattr(bench, "_rank_tiles", rank)
+    monkeypatch.setattr(
+        bench, "_stage_record", lambda *_: {"tiles": (_TILE,), "timings": {"qualified": True, "median_ratio": 0.9}}
+    )
+    first = tmp_path / "first.json"
+    with pytest.raises(SystemExit) as stopped:
+        bench.main([f"--output={first}", "--recheck-seed=1"])
+    assert stopped.value.code == 1
+    assert json.loads(first.read_text(encoding="utf-8"))["cases"]["smoke"]["selected"] == [list(_TILE)]
+    second = json.loads((tmp_path / "first-rechecked.json").read_text(encoding="utf-8"))["cases"]["smoke"]
+    assert second["prepacked"][0]["results"][0]["rejected"] == "specialization unavailable"
+    assert "rechecked_profile" not in second
+    stderr = capsys.readouterr().err
+    assert '"first_timed_plans": 1, "recheck_timed_plans": 0' in stderr
+    assert "A sweep pass timed no guarded projection stages" in stderr
+    assert not list(tmp_path.glob("*.partial.jsonl"))
+
+
+@pytest.mark.parametrize(
+    ("options", "message"),
+    [
+        (["--recheck-seed", "-1"], "unsigned 64-bit"),
+        (["--recheck-seed", str(2**64)], "unsigned 64-bit"),
+        (["--recheck-seed", "0"], "different seed"),
+        (["--recheck-seed", "1", "--recheck", "previous.json"], "not allowed with argument"),
+        (["--recheck-seed", "1"], "requires --output"),
+    ],
+    ids=["negative", "overflow", "same-seed", "manual-recheck", "missing-output"],
+)
+def test_sweep_rejects_invalid_arguments_before_running_passes(monkeypatch, capsys, options, message):
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: pytest.fail("started a sweep pass"))
+    with pytest.raises(SystemExit) as stopped:
+        bench.main(options)
+    assert stopped.value.code == 2
+    assert message in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "name", ["first.json", "first-rechecked.json", "first.partial.jsonl", "first-rechecked.partial.jsonl"]
+)
+def test_sweep_preserves_existing_report_progress_and_input_paths(monkeypatch, capsys, tmp_path, name):
+    first = tmp_path / "first.json"
+    input_path = tmp_path / name
+    input_path.write_text("trace input\n", encoding="utf-8")
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: pytest.fail("started a sweep pass"))
+    with pytest.raises(SystemExit) as stopped:
+        bench.main([f"--output={first}", "--recheck-seed=1", f"--trace-shapes={input_path}"])
+    assert stopped.value.code == 2
+    assert "requires unused report and progress paths" in capsys.readouterr().err
+    assert input_path.read_text(encoding="utf-8") == "trace input\n"
+
+
+def test_sweep_checks_hard_link_support_before_cuda_and_cleans_probe(monkeypatch, capsys, tmp_path):
+    first = tmp_path / "first.json"
+
+    def unsupported(source, target):
+        assert source.is_file() and source.parent == target.parent
+        assert source.parent.parent == tmp_path
+        raise OSError("hard links are unavailable on this volume")
+
+    monkeypatch.setattr(bench.os, "link", unsupported)
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: pytest.fail("started CUDA admission"))
+    with pytest.raises(SystemExit) as stopped:
+        bench.main([f"--output={first}", "--recheck-seed=1"])
+    assert stopped.value.code == 2
+    stderr = capsys.readouterr().err
+    assert "requires a writable output directory with hard-link support" in stderr
+    assert "hard links are unavailable on this volume" in stderr
+    assert not list(tmp_path.iterdir())
+
+
+def test_sweep_never_overwrites_a_report_created_at_publication(monkeypatch, tmp_path, benchmark_cli):
+    first = tmp_path / "first.json"
+    progress = tmp_path / "first.partial.jsonl"
+    link = bench.os.link
+
+    def concurrent_publish(source, target):
+        if target == first:
+            with target.open("x", encoding="utf-8") as stream:
+                stream.write("concurrent report\n")
+        return link(source, target)
+
+    monkeypatch.setattr(bench.os, "link", concurrent_publish)
+    with pytest.raises(FileExistsError):
+        bench.main([f"--output={first}", "--recheck-seed=1"])
+    assert first.read_text(encoding="utf-8") == "concurrent report\n"
+    assert json.loads(progress.read_text(encoding="utf-8").splitlines()[1])["case"] == "smoke"
+    assert set(tmp_path.iterdir()) == {first, progress}
+
+
+def test_sweep_leaves_replaced_progress_file_alone(monkeypatch, tmp_path, benchmark_cli):
+    first = tmp_path / "first.json"
+    progress = tmp_path / "first.partial.jsonl"
+    displaced = tmp_path / "displaced-progress.jsonl"
+    link = bench.os.link
+
+    def replace_progress(source, target):
+        if target == first:
+            progress.rename(displaced)
+            progress.write_text("other file\n", encoding="utf-8")
+        return link(source, target)
+
+    monkeypatch.setattr(bench.os, "link", replace_progress)
+    bench.main([f"--output={first}", "--recheck-seed=1"])
+    assert progress.read_text(encoding="utf-8") == "other file\n"
+    assert json.loads(displaced.read_text(encoding="utf-8").splitlines()[1])["case"] == "smoke"
+    assert json.loads(first.read_text(encoding="utf-8"))["seed"] == 0
+    assert json.loads((tmp_path / "first-rechecked.json").read_text(encoding="utf-8"))["seed"] == 1
 
 
 def test_no_fully_timed_stage_saves_preflight_diagnostics_before_exiting(monkeypatch, capsys, completed_reference):

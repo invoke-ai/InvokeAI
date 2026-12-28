@@ -9,6 +9,35 @@ test, with one visible GPU and no competing generation. See [NVFP4 native eligib
 for the required CUDA, PyTorch and driver builds. The benchmark uses resident, unpatched synthetic weights
 and BF16 inputs.
 
+## Run the two-seed sweep
+
+```sh
+uv run --no-sync python -m scripts.benchmark_nvfp4 --model-presets --shared-presets \
+  --bias-control --fixtures 3 --iterations 4 --top 2 --seed 0 --recheck-seed 10728 --output first.json
+```
+
+This screens 61 cases across 49 model presets and 12 shared image groups, then rechecks the top timed
+plans. Both passes run in one Python process with fresh random inputs for each seed. The second pass
+shares the warm allocator, qualification caches and health state with the first.
+
+Choose a fresh `--output` basename in a directory that supports hard links. Both JSON reports (`first.json`
+and `first-rechecked.json`) and both progress files (`first.partial.jsonl` and `first-rechecked.partial.jsonl`)
+must be unused. The runner prints the case name and seed to stderr and records each completed case on a
+separate line in the progress file. When a pass finishes, the runner publishes its report and removes its
+progress file. To restart an interrupted sweep, choose a fresh basename. If the first pass finished, use the
+separate recheck command under [RTX 50-series qualification](#rtx-50-series-qualification) to rerun the
+second pass from its saved report.
+
+The final stderr summary gives `first_timed_plans` and `recheck_timed_plans` for each case. Separate
+commands report `timed_plans`. Positive counts confirm that guarded Triton passed preflight and completed
+timing. A `selected` plan must be more than 2% faster by the median paired ratio and win at least five of
+six pairs. `rechecked_profile` identifies the first pass's selected plan when it also qualifies on the
+second seed. Read `rejected` entries for failed checks. `unqualified` means the first pass selected no plan
+or its selected plan failed to qualify again. An alternative can still qualify on both seeds. If either pass
+times zero plans, the sweep saves the reports and exits with status 1. Before adding a profile, verify parity
+and performance on a real checkpoint through the normal selector. See
+[Qualify a production profile](#qualify-a-production-profile).
+
 ## Measure the projection strategies
 
 ```sh
@@ -17,30 +46,28 @@ uv run --no-sync python -m scripts.benchmark_nvfp4 --case smoke --case smoke-gro
   --fixtures 2 --iterations 2 --top 1 --output nvfp4-smoke.json
 ```
 
-Use the listed cases to select projections from LTX-2.5 Dev, Krea-2 Turbo, Z-Image Turbo and Qwen workloads.
-Use `--single`, `--group` or `--cross` for a custom shape. The runner first compares Triton and PyTorch with identical prepacked
-operands and checks that Triton compiled to native NVFP4 instructions. It checks packed bytes, scales
-and output against the reference, then compares warm
-projection timings in alternating pairs. The whole projection includes validation, packing, multiplication,
-and normal layout and bias handling. With `--host-control`, both arms run the same live scale guard and
-identical prepacked Triton multiply. Each reads the status on the host once, either before or after the multiply.
+Use `--case` to select individual presets and `--single`, `--group` or `--cross` for a custom shape.
+The runner first compares Triton and PyTorch with identical prepacked operands and checks that Triton
+compiled to native NVFP4 instructions. It checks packed bytes, scales and output against the reference,
+then compares warm projection timings in alternating pairs. The whole projection includes validation,
+packing, multiplication, and normal layout and bias handling. With `--host-control`, both arms run the same
+live scale guard and identical prepacked Triton multiply. Each reads the status on the host once, either
+before or after the multiply.
 
 The report separates compilation or cache lookup, the first synchronized production sweep for each arm
 and repeated warm timings. Prepacked validation can compile kernels before the first production sweep.
 The report labels which caches were already warm. Its preparation timings break out activation extrema,
 scale checks and packing, including immediate and combined status reads. Warm sweep counts record actual
 status reads, scale checks, packs and multiplies. Compare allocated and reserved memory alongside warm
-timings. Retest candidate tiles with fresh inputs.
+timings. Use `--recheck` in a separate command to retest from a saved report.
 
 ```sh
 uv run --no-sync python -m scripts.benchmark_nvfp4 --recheck nvfp4-smoke.json --seed 1 \
   --fixtures 2 --iterations 2 --top 1 --output nvfp4-rechecked.json
 ```
 
-The runner considers a candidate if it is more than 2% faster by the median paired ratio and wins at
-least five of six pairs. Look for `rechecked_profile` to find tile plans that qualify on both seeds.
-Repeat the custom shape arguments when rechecking a custom case. A suite with zero successfully
-timed candidates keeps the per-case diagnostics in its report and exits with a nonzero status.
+Repeat the custom shape arguments when rechecking a custom case. To run both passes in one command,
+use `--recheck-seed` with a seed distinct from `--seed` and supply `--output`.
 
 ## Screen shared activation packing
 
@@ -50,10 +77,8 @@ plus the 512-token context refiner. The Krea-2 cases cover K/V and feed-forward 
 blocks at 1024×1024 with 512 conditioning tokens.
 
 ```sh
-uv run --no-sync python -m scripts.benchmark_nvfp4 --shared-presets --seed 0 \
+uv run --no-sync python -m scripts.benchmark_nvfp4 --shared-presets --seed 0 --recheck-seed 10728 \
   --fixtures 3 --iterations 4 --top 2 --output nvfp4-shared.json
-uv run --no-sync python -m scripts.benchmark_nvfp4 --recheck nvfp4-shared.json --seed 10728 \
-  --fixtures 3 --iterations 4 --top 2 --output nvfp4-shared-rechecked.json
 ```
 
 Both benchmark arms share activation packing. The protected arm uses PyTorch multiplication and
@@ -104,23 +129,22 @@ activations and weights for those shapes. Use the same shape file for both seeds
 
 ```sh
 uv run --no-sync python -m scripts.benchmark_nvfp4 --trace-shapes nvfp4-shapes.json \
-  --bias-control --seed 0 --output nvfp4-traced.json
-uv run --no-sync python -m scripts.benchmark_nvfp4 --recheck nvfp4-traced.json \
-  --trace-shapes nvfp4-shapes.json --bias-control --seed 10728 --output nvfp4-traced-rechecked.json
+  --bias-control --seed 0 --recheck-seed 10728 --output nvfp4-traced.json
 ```
 
-Use a real checkpoint to test output parity and performance on the workload that produced the trace.
+You can add `--trace-shapes` to the preset sweep to test captured stages alongside the presets. For a
+separate `--recheck`, repeat the original case-selection flags and use the same shape file. Use a real
+checkpoint to test output parity and performance on the workload that produced the trace.
 
 ## RTX 50-series qualification
 
 Use your existing InvokeAI Python and CUDA environment on a system that meets the
 [native eligibility requirements](/configuration/optimization/nvfp4-compute/#native-eligibility).
-Run both commands from the repository root on the same hardware and software stack. The standalone
-benchmark supplies its own synthetic weights and inputs and runs independently of the UI and database.
-The first pass covers 61 cases across 49 model presets and 12 shared image groups. The model presets
-include the original 46 cases plus one Qwen3 8B and Qwen3-VL 8B feed-forward shape and two calibrated
-Qwen-Image shapes. The recheck command uses the cases recorded in `first.json`, including when that
-file comes from an earlier preset run.
+The standalone benchmark supplies its own synthetic weights and inputs and runs independently of the UI
+and database. The 49 model presets include the original 46 cases plus one Qwen3 8B and Qwen3-VL 8B
+feed-forward shape and two calibrated Qwen-Image shapes. Use the separate commands below for independent
+Python processes on the same hardware and software stack. `--recheck first.json` uses the case list in the
+report, including when that file comes from an earlier preset run.
 
 ```sh
 uv run --no-sync python -m scripts.benchmark_nvfp4 --model-presets --shared-presets \
