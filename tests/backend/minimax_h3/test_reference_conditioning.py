@@ -348,16 +348,17 @@ def test_vae_encode_autocast_is_fp16_on_cuda_devices_and_a_no_op_elsewhere() -> 
 
 @pytest.fixture(scope="module")
 def tiny_vae() -> AutoencoderKLMiniMaxH3:
-    torch.manual_seed(0)
-    return AutoencoderKLMiniMaxH3(
-        latent_channels=24,
-        block_out_channels=(8,) * 6,
-        norm_num_groups=8,
-        layers_per_block=1,
-        decoder_num_layers=1,
-        decoder_num_attention_heads=2,
-        decoder_attention_head_dim=16,
-    ).eval()
+    with torch.random.fork_rng(devices=[]):
+        torch.default_generator.manual_seed(0)
+        return AutoencoderKLMiniMaxH3(
+            latent_channels=24,
+            block_out_channels=(8,) * 6,
+            norm_num_groups=8,
+            layers_per_block=1,
+            decoder_num_layers=1,
+            decoder_num_attention_heads=2,
+            decoder_attention_head_dim=16,
+        ).eval()
 
 
 def test_a_reference_video_encodes_like_the_vae_encodes_the_whole_stack(tiny_vae: AutoencoderKLMiniMaxH3) -> None:

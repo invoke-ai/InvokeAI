@@ -68,9 +68,10 @@ def test_the_kernel_gets_head_major_contiguous_qkv(monkeypatch):
         return value
 
     monkeypatch.setattr("invokeai.backend.minimax_h3.contiguous_attention.dispatch_attention_fn", dispatch)
-    attn = MiniMaxH3Attention(hidden_size=32, heads=4, dim_head=8).eval()
+    with torch.random.fork_rng(devices=[]):
+        attn = MiniMaxH3Attention(hidden_size=32, heads=4, dim_head=8).eval()
 
-    _contiguous_qkv_call(MiniMaxH3AttnProcessor(), attn, torch.randn(1, 64, 32))
+        _contiguous_qkv_call(MiniMaxH3AttnProcessor(), attn, torch.randn(1, 64, 32))
 
     assert [x.transpose(1, 2).is_contiguous() for x in seen] == [True] * 3
 

@@ -187,7 +187,6 @@ def test_pruned_model_runs_the_denoise_loop() -> None:
 
 def test_pruned_forward_matches_the_diffusers_forward_it_copies(monkeypatch) -> None:
     """Equal weights and an equal timestep embedding must give equal outputs, or the copied body is out of date."""
-    torch.manual_seed(5)
     config = {
         "num_attention_heads": 2,
         "attention_head_dim": 16,
@@ -198,8 +197,10 @@ def test_pruned_forward_matches_the_diffusers_forward_it_copies(monkeypatch) -> 
         "text_dim": 8,
         "rope_freq_dim": 2,
     }
-    full = MiniMaxH3Transformer3DModel(**config, freq_dim=16, time_embed_hidden_dim=8, time_embed_dim=3)
-    pruned = MiniMaxH3PrunedTransformer3DModel(**config, adaln_curve_grid=2, adaln_curve_dim=3)
+    with torch.random.fork_rng(devices=[]):
+        torch.default_generator.manual_seed(5)
+        full = MiniMaxH3Transformer3DModel(**config, freq_dim=16, time_embed_hidden_dim=8, time_embed_dim=3)
+        pruned = MiniMaxH3PrunedTransformer3DModel(**config, adaln_curve_grid=2, adaln_curve_dim=3)
     pruned.load_state_dict(full.state_dict(), strict=False)
     set_curve_modulation_dtype(pruned, torch.float32)
     # The curve holds the embedding after its activation.

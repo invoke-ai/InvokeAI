@@ -35,37 +35,39 @@ def _assert_reference(x: torch.Tensor, expected: float) -> None:
 
 @pytest.fixture(scope="module")
 def video_vae() -> AutoencoderKLMiniMaxH3:
-    torch.manual_seed(0)
-    vae = AutoencoderKLMiniMaxH3(
-        latent_channels=24,
-        block_out_channels=(8,) * 6,
-        norm_num_groups=4,
-        layers_per_block=1,
-        decoder_num_layers=2,
-        decoder_num_attention_heads=2,
-        decoder_attention_head_dim=16,
-        latents_mean=tuple(0.05 * i for i in range(24)),
-        latents_std=tuple(0.5 + 0.05 * i for i in range(24)),
-    ).eval()
-    # The decoder starts with its residual branches gated off and its register tokens at zero.
-    with torch.no_grad():
-        for parameter in vae.decoder.parameters():
-            if not parameter.any():
-                parameter.normal_()
+    with torch.random.fork_rng(devices=[]):
+        torch.default_generator.manual_seed(0)
+        vae = AutoencoderKLMiniMaxH3(
+            latent_channels=24,
+            block_out_channels=(8,) * 6,
+            norm_num_groups=4,
+            layers_per_block=1,
+            decoder_num_layers=2,
+            decoder_num_attention_heads=2,
+            decoder_attention_head_dim=16,
+            latents_mean=tuple(0.05 * i for i in range(24)),
+            latents_std=tuple(0.5 + 0.05 * i for i in range(24)),
+        ).eval()
+        # The decoder starts with its residual branches gated off and its register tokens at zero.
+        with torch.no_grad():
+            for parameter in vae.decoder.parameters():
+                if not parameter.any():
+                    parameter.normal_()
     return vae
 
 
 @pytest.fixture(scope="module")
 def audio_vae() -> AutoencoderKLMiniMaxH3Audio:
-    torch.manual_seed(0)
-    return AutoencoderKLMiniMaxH3Audio(
-        encoder_dim=2,
-        latent_dim=64,
-        num_attention_heads=2,
-        decoder_dim=128,
-        latents_mean=[0.01 * i for i in range(32)],
-        latents_std=[0.5 + 0.05 * i for i in range(32)],
-    ).eval()
+    with torch.random.fork_rng(devices=[]):
+        torch.default_generator.manual_seed(0)
+        return AutoencoderKLMiniMaxH3Audio(
+            encoder_dim=2,
+            latent_dim=64,
+            num_attention_heads=2,
+            decoder_dim=128,
+            latents_mean=[0.01 * i for i in range(32)],
+            latents_std=[0.5 + 0.05 * i for i in range(32)],
+        ).eval()
 
 
 def test_an_image_larger_than_a_tile_encodes_to_the_same_rows(video_vae: AutoencoderKLMiniMaxH3) -> None:
@@ -113,23 +115,24 @@ def test_audio_encodes_and_decodes_to_the_same_values(audio_vae: AutoencoderKLMi
 
 
 def test_a_denoise_with_a_keyframe_ends_on_the_same_latents() -> None:
-    torch.manual_seed(0)
-    transformer = MiniMaxH3Transformer3DModel(
-        num_attention_heads=2,
-        attention_head_dim=16,
-        hidden_size=32,
-        num_layers=2,
-        num_refiner_layers=1,
-        ffn_dim=64,
-        in_channels=24,
-        audio_in_channels=32,
-        patch_size=(1, 2, 2),
-        text_dim=8,
-        freq_dim=16,
-        time_embed_hidden_dim=32,
-        time_embed_dim=16,
-        rope_freq_dim=2,
-    ).eval()
+    with torch.random.fork_rng(devices=[]):
+        torch.default_generator.manual_seed(0)
+        transformer = MiniMaxH3Transformer3DModel(
+            num_attention_heads=2,
+            attention_head_dim=16,
+            hidden_size=32,
+            num_layers=2,
+            num_refiner_layers=1,
+            ffn_dim=64,
+            in_channels=24,
+            audio_in_channels=32,
+            patch_size=(1, 2, 2),
+            text_dim=8,
+            freq_dim=16,
+            time_embed_hidden_dim=32,
+            time_embed_dim=16,
+            rope_freq_dim=2,
+        ).eval()
     generator = torch.Generator().manual_seed(1)
     state = build_denoise_state(
         text_token_tags=torch.tensor([1, 1, 0]),

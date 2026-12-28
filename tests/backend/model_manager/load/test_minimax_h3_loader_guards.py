@@ -72,15 +72,16 @@ def test_transformer_with_weight_shards_passes_guard(
 def test_the_video_vae_loads_float32_whatever_the_compute_dtype(
     loader: MiniMaxH3DiffusersModel, tmp_path: Path, monkeypatch
 ) -> None:
-    AutoencoderKLMiniMaxH3(
-        latent_channels=4,
-        block_out_channels=(8,) * 6,
-        norm_num_groups=8,
-        layers_per_block=1,
-        decoder_num_layers=1,
-        decoder_num_attention_heads=2,
-        decoder_attention_head_dim=16,
-    ).save_pretrained(tmp_path / "vae")
+    with torch.random.fork_rng(devices=[]):
+        AutoencoderKLMiniMaxH3(
+            latent_channels=4,
+            block_out_channels=(8,) * 6,
+            norm_num_groups=8,
+            layers_per_block=1,
+            decoder_num_layers=1,
+            decoder_num_attention_heads=2,
+            decoder_attention_head_dim=16,
+        ).save_pretrained(tmp_path / "vae")
     monkeypatch.setattr(
         "invokeai.backend.model_manager.load.model_loaders.minimax_h3.TorchDevice.choose_bfloat16_safe_dtype",
         lambda _device: torch.bfloat16,
