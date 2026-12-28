@@ -6,15 +6,21 @@ import type {
 /* oxlint-disable react-perf/jsx-no-jsx-as-prop, react-perf/jsx-no-new-function-as-prop, react-perf/jsx-no-new-object-as-prop, react-perf/jsx-no-new-array-as-prop */
 import type { KeyboardEvent } from 'react';
 
-import { createListCollection, Input, Text, VisuallyHidden } from '@chakra-ui/react';
+import { Box, createListCollection, Icon, Input, Text, VisuallyHidden } from '@chakra-ui/react';
+import { openModelManager, useModelsSelector, useModelsUi } from '@features/models';
+import { getModelPurpose, ModelSelect } from '@features/models/react';
 import { isImeComposing } from '@platform/browser/imeComposition';
 import { Button } from '@platform/ui/Button';
 import { Select } from '@platform/ui/Select';
 import {
   getCanvasOperations,
+  isSam3Model,
   isSamDocumentInputValid,
   isSamRunError,
+  toBirefnetModelIdentifier,
+  toSam3ModelIdentifier,
   type CanvasOperationCapability,
+  type SamModel,
   type SamSessionErrorCode,
   type SamSessionSnapshot,
   type SelectObjectSaveTarget,
@@ -26,6 +32,7 @@ import {
   PropertySegmentedRow,
   PropertySwitchRow,
 } from '@workbench/widgets/canvas/tool-presentation/PropertyPrimitives';
+import { DownloadIcon } from 'lucide-react';
 import { useId, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -61,6 +68,7 @@ const SAM_ERROR_TRANSLATION_KEYS: Record<SamSessionErrorCode, string> = {
   empty: 'widgets.layers.selectObject.errorEmpty',
   invalid: 'widgets.layers.selectObject.errorInvalid',
   locked: 'widgets.layers.selectObject.errorLocked',
+  'no-model': 'widgets.layers.selectObject.errorNoModel',
   'no-output': 'widgets.layers.selectObject.errorNoOutput',
   'not-ready': 'widgets.layers.selectObject.errorNotReady',
   'output-dimension': 'widgets.layers.selectObject.errorOutputDimension',
@@ -70,6 +78,8 @@ const SAM_ERROR_TRANSLATION_KEYS: Record<SamSessionErrorCode, string> = {
   unreadable: 'widgets.layers.selectObject.errorUnreadable',
   upload: 'widgets.layers.selectObject.errorUpload',
 };
+
+const BIREFNET_MODEL_TYPES = ['birefnet'] as const;
 
 const SAVE_TARGETS: readonly SelectObjectSaveTarget[] = [
   'selection',
@@ -126,6 +136,19 @@ export const getSamActionEligibility = (session: SamSessionSnapshot): SamActionE
   };
 };
 
+/** What the chosen model is for, from its description, so "BiRefNet" is never a bare name. */
+const ModelPurpose = ({ modelKey }: { modelKey: string | null }) => {
+  const description = useModelsSelector((snapshot) =>
+    modelKey ? (snapshot.modelsByKey.get(modelKey)?.description ?? null) : null
+  );
+  const purpose = getModelPurpose(description);
+  return purpose ? (
+    <Text color="fg.muted" fontSize="sm" mt="1">
+      {purpose}
+    </Text>
+  ) : null;
+};
+
 const PointCount = ({ children }: { children: string }) => (
   <Text as="span" fontVariantNumeric="tabular-nums">
     {children}
@@ -159,11 +182,40 @@ const SamInputSettings = ({ engine }: ToolFormProps) => {
         options={[
           { label: t('widgets.layers.selectObject.visual'), value: 'visual' },
           { label: t('widgets.layers.selectObject.promptMode'), value: 'prompt' },
+          { label: t('widgets.layers.selectObject.automaticMode'), value: 'automatic' },
         ]}
         value={input.type}
         onValueChange={(inputType) => operations.updateSelectObjectSession({ inputType })}
       />
-      {input.type === 'prompt' ? (
+      {input.type === 'automatic' ? (
+        <Text color="fg.muted" fontSize="sm">
+          {t('widgets.layers.selectObject.automaticGuidance')}
+        </Text>
+      ) : null}
+      {input.type === 'automatic' ? (
+        <PropertyControlRow label={t('widgets.layers.selectObject.birefnetModel')}>
+          <Box gridColumn="2 / -1" minW="0">
+            <ModelSelect
+              disabled={disabled}
+              installAction
+              invalid={!input.model}
+              modelTypes={BIREFNET_MODEL_TYPES}
+              showPurpose
+              placeholder={t('widgets.layers.selectObject.birefnetModel')}
+              value={input.model?.key ?? null}
+              onChange={(model) =>
+                operations.updateSelectObjectSession({
+                  input: {
+                    model: model ? toBirefnetModelIdentifier(model) : null,
+                    type: 'automatic',
+                  },
+                })
+              }
+            />
+            <ModelPurpose modelKey={input.model?.key ?? null} />
+          </Box>
+        </PropertyControlRow>
+      ) : input.type === 'prompt' ? (
         <PropertyControlRow label={t('widgets.layers.selectObject.prompt')} labelId={promptLabelId}>
           <Input
             aria-labelledby={promptLabelId}
@@ -223,15 +275,54 @@ const SamInputSettings = ({ engine }: ToolFormProps) => {
           </PropertyControlRow>
         </>
       )}
-      <PropertySwitchRow
-        checked={session.invert}
-        disabled={disabled}
-        label={t('widgets.layers.selectObject.invert')}
-        onCheckedChange={(invert) => operations.updateSelectObjectSession({ invert })}
-      />
+      {input.type === 'automatic' ? null : (
+        <PropertySwitchRow
+          checked={session.invert}
+          disabled={disabled}
+          label={t('widgets.layers.selectObject.invert')}
+          onCheckedChange={(invert) => operations.updateSelectObjectSession({ invert })}
+        />
+      )}
     </>
   );
 };
+
+/** Asks for the way to get a SAM 3 model: it is gated, so access is requested on Hugging Face before it installs. */
+const Sam3InstallHint = () => {
+  const { t } = useTranslation();
+  const { canManageModels, managerProjectId } = useModelsUi();
+  return (
+    <Box gridColumn="1 / -1">
+      <Text color="fg.muted" fontSize="xs">
+        {t('widgets.layers.selectObject.sam3Hint')}
+      </Text>
+      {canManageModels ? (
+        <Button
+          mt="1.5"
+          size="sm"
+          variant="outline"
+          onClick={() => openModelManager({ modelType: 'sam3', projectId: managerProjectId })}
+        >
+          <Icon as={DownloadIcon} boxSize="3.5" />
+          {t('models.installAModel')}
+        </Button>
+      ) : (
+        <Text color="fg.muted" fontSize="xs" mt="1.5">
+          {t('models.askAdminToInstall')}
+        </Text>
+      )}
+    </Box>
+  );
+};
+
+/**
+ * A SAM 3 model reads "SAM 3" like the built-ins when its record name is only a spelling of that ("sam3" from an
+ * in-place install's folder name, "SAM_3"); any other name is kept after it so distinct installs stay apart.
+ */
+export const getSam3ModelLabel = (recordName: string, sam3Label: string): string =>
+  recordName.toLowerCase().replace(/[\s_.-]/g, '') === 'sam3' ? sam3Label : `${sam3Label} · ${recordName}`;
+
+const samModelValue = (model: SamModel): string => (isSam3Model(model) ? model.key : model);
 
 /** Set-once session settings: model, refinement, preview behavior. */
 const SamSettingsGroup = ({ engine }: ToolFormProps) => {
@@ -239,15 +330,26 @@ const SamSettingsGroup = ({ engine }: ToolFormProps) => {
   const session = useSamSession(engine);
   const operations = getCanvasOperations(engine);
   const modelLabelId = useId();
+  const models = useModelsSelector((snapshot) => snapshot.models);
+  const modelsLoaded = useModelsSelector((snapshot) => snapshot.status === 'loaded');
+  const sam3Models = useMemo(() => models.filter((model) => model.type === 'sam3'), [models]);
+  // SAM 3 only segments from a text prompt, so visual mode lists the built-in models alone.
+  const isPrompt = session?.input.type === 'prompt';
   const modelCollection = useMemo(
     () =>
       createListCollection({
         items: [
           { label: t('widgets.layers.selectObject.modelSam2Large'), value: 'segment-anything-2-large' },
           { label: t('widgets.layers.selectObject.modelHuge'), value: 'segment-anything-huge' },
-        ] as const,
+          ...(isPrompt
+            ? sam3Models.map((model) => ({
+                label: getSam3ModelLabel(model.name, t('widgets.layers.selectObject.modelSam3')),
+                value: model.key,
+              }))
+            : []),
+        ],
       }),
-    [t]
+    [isPrompt, sam3Models, t]
   );
   if (!session) {
     return null;
@@ -255,29 +357,47 @@ const SamSettingsGroup = ({ engine }: ToolFormProps) => {
   const eligibility = getSamActionEligibility(session);
   const settingsLocked = !eligibility.canEditInputs;
   const processingLocked = settingsLocked || isSamProcessingStatus(session.status);
+  const isSam = session.input.type !== 'automatic';
   return (
     <>
-      <PropertyControlRow label={t('widgets.layers.selectObject.model')} labelId={modelLabelId}>
-        <Select
-          collection={modelCollection}
+      {isSam ? (
+        <PropertyControlRow label={t('widgets.layers.selectObject.model')} labelId={modelLabelId}>
+          <Select
+            collection={modelCollection}
+            disabled={processingLocked}
+            gridColumn="2 / -1"
+            ids={{ label: modelLabelId }}
+            value={[samModelValue(session.model)]}
+            onValueChange={({ value }) => {
+              const picked = value[0];
+              const sam3 = sam3Models.find((model) => model.key === picked);
+              const model: SamModel | null = sam3
+                ? toSam3ModelIdentifier(sam3)
+                : picked === 'segment-anything-2-large' || picked === 'segment-anything-huge'
+                  ? picked
+                  : null;
+              // Only prompt-mode picks are remembered: visual mode always uses the built-in models.
+              if (model && operations.updateSelectObjectSession({ model }) === 'updated' && isPrompt) {
+                void patchWorkbenchPreferences({ selectObjectPromptModel: model });
+              }
+            }}
+          />
+        </PropertyControlRow>
+      ) : null}
+      {isSam && isSam3Model(session.model) ? (
+        <Box gridColumn="1 / -1">
+          <ModelPurpose modelKey={session.model.key} />
+        </Box>
+      ) : null}
+      {isSam && isPrompt && modelsLoaded && sam3Models.length === 0 ? <Sam3InstallHint /> : null}
+      {isSam ? (
+        <PropertySwitchRow
+          checked={session.applyPolygonRefinement}
           disabled={processingLocked}
-          gridColumn="2 / -1"
-          ids={{ label: modelLabelId }}
-          value={[session.model]}
-          onValueChange={({ value }) => {
-            const model = value[0];
-            if (model === 'segment-anything-2-large' || model === 'segment-anything-huge') {
-              operations.updateSelectObjectSession({ model });
-            }
-          }}
+          label={t('widgets.layers.selectObject.refine')}
+          onCheckedChange={(value) => toggleSamSetting(operations, 'applyPolygonRefinement', value)}
         />
-      </PropertyControlRow>
-      <PropertySwitchRow
-        checked={session.applyPolygonRefinement}
-        disabled={processingLocked}
-        label={t('widgets.layers.selectObject.refine')}
-        onCheckedChange={(value) => toggleSamSetting(operations, 'applyPolygonRefinement', value)}
-      />
+      ) : null}
       <PropertySwitchRow
         checked={session.autoProcess}
         disabled={settingsLocked}

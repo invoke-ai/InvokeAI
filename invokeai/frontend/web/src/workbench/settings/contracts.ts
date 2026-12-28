@@ -12,6 +12,12 @@ export type { ProjectSortId, ProjectsViewId } from '@workbench/launchpad/project
 
 export type { WorkbenchLanguage } from '@platform/i18n/languages';
 
+/** Mirrors `SamModel` (`Sam3ModelIdentifier`) in canvas-operations, which settings cannot import. Select Object's prompt-mode model: a built-in Segment Anything model or an installed SAM 3 model as the graph carries it. */
+export type SelectObjectPromptModelPreference =
+  | 'segment-anything-2-large'
+  | 'segment-anything-huge'
+  | { base: string; hash: string; key: string; name: string; type: 'sam3' };
+
 export type WorkflowLibrarySortId = 'updated' | 'opened' | 'created' | 'name' | 'lastRun';
 
 /** The library order's direction; changing the key resets it to the key's natural one (dates newest first, names A to Z). */
@@ -106,6 +112,8 @@ export interface WorkbenchPreferences {
   highContrast: boolean;
   /** Renamed from `selectObjectAutoProcess`, whose stored `false` cannot tell a choice from the old default. */
   selectObjectAutoUpdate: boolean;
+  /** The last model picked in Select Object's prompt mode; visual mode only offers the built-in models. */
+  selectObjectPromptModel: SelectObjectPromptModelPreference;
   customHotkeys: Record<string, string[]>;
   /** Generate panel section open/closed overrides keyed by section id; absent = section default. */
   generateSectionsOpen: Record<string, boolean>;

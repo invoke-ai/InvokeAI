@@ -73,6 +73,7 @@ from invokeai.backend.working_memory.spec import ESTIMATOR_MODULES, EstimatorSpe
 OUT_OF_FIT = {
     ((("allocator", "native"), ("conv_backend", "cudnn")), "RTX 4090", "reserved_peak"): 6,
     ((("allocator", "native"), ("conv_backend", "cudnn")), "RTX 4090", "demand_peak"): 4,
+    ((("allocator", "native"), ("conv_backend", "cudnn")), "RTX 4090", "device_peak"): 6,
     (
         (("allocator", "expandable"), ("conv_backend", "miopen"), ("os", "windows")),
         "RX 9060 XT (gfx1200)",
@@ -122,6 +123,9 @@ which check that the SDPA lines cover a SageAttention denoise.
 
 The Qwen-Image checks are, per platform, the real model's forwards (the 2511 Q4_K_M GGUF on every card, the fp8 build
 on the RTX 4090), their long captions, the random-weight long captions and the 4-block forward.
+
+The BiRefNet checks are the Swin-T (BiRefNet_lite) forwards on the RTX 4090 at three sizes in float16 and float32, which hold the
+Swin-L lines to cover the smaller backbone from below.
 
 A point that leaves the fit needs an edit here."""
 

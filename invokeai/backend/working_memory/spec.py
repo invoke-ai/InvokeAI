@@ -18,6 +18,7 @@ LegacyFormula = Callable[[Mapping[str, FeatureValue], Mapping[str, float]], floa
 """A hand-set formula an estimator replaced, in bytes, priced with the same features and coefficient values."""
 
 ESTIMATOR_MODULES: Final = (
+    "invokeai.backend.birefnet.working_memory",
     "invokeai.backend.minimax_h3_image.vae",
     "invokeai.backend.moss_image.working_memory",
     "invokeai.backend.qwen_image_2_1.vae",
@@ -27,6 +28,7 @@ ESTIMATOR_MODULES: Final = (
     "invokeai.backend.flux3.denoise_working_memory",
     "invokeai.backend.krea2.denoise_working_memory",
     "invokeai.backend.qwen_image.denoise_working_memory",
+    "invokeai.backend.image_util.segment_anything.sam3_working_memory",
     "invokeai.backend.wan.working_memory",
 )
 """Every module that registers an `EstimatorSpec`. The registry holds only the specs of modules imported so far, so a

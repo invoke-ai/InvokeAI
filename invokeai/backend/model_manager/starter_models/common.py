@@ -244,6 +244,61 @@ siglip2_base_512 = StarterModel(
     type=ModelType.SigLIP,
 )
 
+# region BiRefNet (background removal)
+birefnet = StarterModel(
+    source_urls=["https://huggingface.co/ZhengPeng7/BiRefNet"],
+    name="BiRefNet",
+    base=BaseModelType.Any,
+    source="ZhengPeng7/BiRefNet",
+    description="General-purpose background removal, the default choice. 1024 px. MIT license. (~0.4GB)",
+    type=ModelType.BiRefNet,
+    format=ModelFormat.Diffusers,
+)
+
+birefnet_hr = StarterModel(
+    source_urls=["https://huggingface.co/ZhengPeng7/BiRefNet_HR"],
+    name="BiRefNet HR",
+    base=BaseModelType.Any,
+    source="ZhengPeng7/BiRefNet_HR",
+    description="Large images with fine detail, at 2048 px. MIT license. (~0.4GB)",
+    type=ModelType.BiRefNet,
+    format=ModelFormat.Diffusers,
+)
+
+birefnet_matting = StarterModel(
+    source_urls=["https://huggingface.co/ZhengPeng7/BiRefNet-matting"],
+    name="BiRefNet Matting",
+    base=BaseModelType.Any,
+    source="ZhengPeng7/BiRefNet-matting",
+    description="Soft edges such as hair, fur and glass. 1024 px, stored in full precision. MIT license. (~0.9GB)",
+    type=ModelType.BiRefNet,
+    format=ModelFormat.Diffusers,
+)
+
+birefnet_lite = StarterModel(
+    source_urls=["https://huggingface.co/ZhengPeng7/BiRefNet_lite"],
+    name="BiRefNet Lite",
+    base=BaseModelType.Any,
+    source="ZhengPeng7/BiRefNet_lite",
+    description="Smaller and faster. 1024 px, Swin-T backbone. MIT license. (~0.2GB)",
+    type=ModelType.BiRefNet,
+    format=ModelFormat.Diffusers,
+)
+# endregion
+# region SAM 3 (text-prompted segmentation)
+sam3 = StarterModel(
+    source_urls=["https://huggingface.co/facebook/sam3"],
+    name="SAM 3",
+    base=BaseModelType.Any,
+    source="facebook/sam3",
+    description="Segment Anything 3: finds every instance of a text prompt or example box in an image. Used by the "
+    "Segment Anything 3 node in the workflow editor. ~3.4GB. SAM License. Gated: request access on the Hugging Face "
+    "page, wait for Meta's approval, then add your HuggingFace token under API Keys in the Model Manager.",
+    type=ModelType.SAM3,
+    format=ModelFormat.Diffusers,
+)
+# endregion
+
 # region LlavaOnevisionModel (vision-language models for Image-to-Prompt)
 llava_onevision = StarterModel(
     source_urls=["https://huggingface.co/llava-hf/llava-onevision-qwen2-0.5b-ov-hf"],
