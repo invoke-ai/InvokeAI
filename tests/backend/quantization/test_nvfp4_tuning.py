@@ -214,9 +214,9 @@ def test_image_group_profiles_admit_only_the_exact_group_on_their_stack(
 
     with FakeTensorMode():
         x = torch.empty((1, 4608, 3840), device="cuda:0", dtype=torch.bfloat16)
-        wrong_rows = x[:, :-1, :]
-        wrong_k = x[..., :-64]
-        wrong_dtype = x.float()
+        wrong_rows = torch.empty((1, 4607, 3840), device="cuda:0", dtype=torch.bfloat16)
+        wrong_k = torch.empty((1, 4608, 3776), device="cuda:0", dtype=torch.bfloat16)
+        wrong_dtype = torch.empty((1, 4608, 3840), device="cuda:0", dtype=torch.float32)
     assert not matmul.has_nvfp4_image_group_profile(x, 3840, count)
     group[stage] = tiles
     assert matmul.has_nvfp4_image_group_profile(x, 3840, count)

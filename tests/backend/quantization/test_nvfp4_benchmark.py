@@ -263,6 +263,14 @@ def test_cli_requires_cuda_before_creating_a_report(monkeypatch, capsys, tmp_pat
             "size limit",
         ),
     ],
+    ids=(
+        "trace-byte-limit",
+        "empty-trace",
+        "wrong-chunk",
+        "mixed-group-shapes",
+        "nonboolean-bias",
+        "fixture-size-limit",
+    ),
 )
 def test_trace_rejects_invalid_or_unbounded_metadata_before_cuda(monkeypatch, tmp_path, capsys, payload, message):
     trace = tmp_path / "trace.json"
