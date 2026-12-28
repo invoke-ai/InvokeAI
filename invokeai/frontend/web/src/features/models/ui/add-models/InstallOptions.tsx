@@ -3,15 +3,20 @@ import type { SelectTriggerProps } from '@chakra-ui/react';
 import type { WeightStorage } from '@features/models/core/types';
 
 import { Checkbox, createListCollection, HStack, VisuallyHidden } from '@chakra-ui/react';
-import { Select, Tooltip } from '@platform/ui';
+import { Select } from '@platform/ui/Select';
+import { Tooltip, useTooltipTriggerIds } from '@platform/ui/Tooltip';
 import { useId, useMemo, type Ref } from 'react';
 import { useTranslation } from 'react-i18next';
+
+const WEIGHT_STORAGE_POSITIONING = { fitViewport: true, sameWidth: false };
+const WEIGHT_STORAGE_CONTENT_PROPS = { maxW: 'var(--available-width)' };
 
 /**
  * The legacy FP8 switch remains for loaders that still use the original storage behavior. Modern choices are offered
  * only when the backend advertises them and are checked against the identified model during install.
  */
 export const WeightStorageSelect = ({
+  ids,
   label,
   onChange,
   options,
@@ -19,6 +24,7 @@ export const WeightStorageSelect = ({
   value,
   ...triggerProps
 }: {
+  ids: ReturnType<typeof useTooltipTriggerIds>;
   label: string;
   onChange: (value: WeightStorage | undefined) => void;
   options: readonly string[];
@@ -47,6 +53,12 @@ export const WeightStorageSelect = ({
     <Select
       aria-label={label}
       collection={collection}
+      contentProps={WEIGHT_STORAGE_CONTENT_PROPS}
+      fitContent
+      flexShrink="0"
+      ids={ids}
+      maxW="full"
+      positioning={WEIGHT_STORAGE_POSITIONING}
       size={size}
       triggerProps={triggerProps}
       value={selectValue}
@@ -83,9 +95,10 @@ export const InstallOptions = ({
   // A tooltip describes its trigger, the label; the focusable input needs the same text to be announced.
   const fp8StorageDescriptionId = useId();
   const inplaceLockedDescriptionId = useId();
+  const weightStorageIds = useTooltipTriggerIds();
 
   return (
-    <HStack gap="3">
+    <HStack gap="3" minW="0" wrap="wrap">
       {inplace === undefined || onSetInplace === undefined ? null : (
         <>
           <Tooltip content={t('models.installInPlaceLockedTooltip')} disabled={!inplaceLocked}>
@@ -93,6 +106,8 @@ export const InstallOptions = ({
               checked={inplace || inplaceLocked}
               colorPalette="accent"
               disabled={inplaceLocked}
+              flexShrink="0"
+              maxW="full"
               size="sm"
               onCheckedChange={(event) => onSetInplace(event.checked === true)}
             >
@@ -110,6 +125,8 @@ export const InstallOptions = ({
         <Checkbox.Root
           checked={fp8Storage}
           colorPalette="accent"
+          flexShrink="0"
+          maxW="full"
           size="sm"
           onCheckedChange={(event) => onSetFp8Storage(event.checked === true)}
         >
@@ -120,8 +137,9 @@ export const InstallOptions = ({
       </Tooltip>
       <VisuallyHidden id={fp8StorageDescriptionId}>{t('models.installFp8StorageTooltip')}</VisuallyHidden>
       {weightStorageOptions && onSetWeightStorage ? (
-        <Tooltip content={t('models.installWeightStorageTooltip')}>
+        <Tooltip content={t('models.installWeightStorageTooltip')} ids={weightStorageIds}>
           <WeightStorageSelect
+            ids={weightStorageIds}
             label={t('models.installWeightStorage')}
             options={weightStorageOptions}
             value={weightStorage}

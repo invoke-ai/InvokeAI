@@ -84,19 +84,7 @@ compilación opcional de Triton pueden demorar la primera generación con un tam
 
 ## Resultados medidos
 
-**Z-Image Turbo en Windows 11 x64 con una RTX 5090.** La [prueba de la comunidad](https://github.com/invoke-ai/InvokeAI/pull/10670#issuecomment-8128235894)
-usó una copia guardada en NVFP4, un único prompt, una semilla fija y nueve pasos de Euler.
-Los tiempos indican la mediana de la duración total de tres solicitudes después de la primera ejecución.
-
-| Resolución | BF16 | NVFP4 nativo |
-| --- | ---: | ---: |
-| 1024×1024 | 3,942 s | 4,407 s |
-| 2048×2048 | 23,469 s | 15,562 s |
-
-BF16 fue más rápido a 1024×1024. A 2048×2048, con BF16, Invoke retiró modelos de la memoria de la GPU
-y volvió a cargar el codificador de texto en cada solicitud. NVFP4 nativo evitó ambas operaciones.
-Con la misma semilla, los dos modos produjeron imágenes distintas. El PSNR de NVFP4 nativo frente a BF16 fue de
-18,59 dB a 1024×1024 y de 15,90 dB a 2048×2048.
+**Z-Image Turbo en Windows 11 x64 con una RTX 5090.** La [comparación con BF16, FP8 escalado e INT8](/configuration/optimization/fp8-storage/#measured-configurations) recoge los tiempos, la similitud de imagen y los tamaños de los checkpoints para NVFP4 nativo.
 
 **LTX-2.5 Dev en sistemas Spark ARM64.** La tabla muestra los tiempos de denoising con semilla fija y 30 pasos. Los valores BF16 son controles anteriores en el mismo dispositivo. Los valores de NVFP4 nativo convertido son medias de dos ejecuciones en caliente. El clip de 9 fotogramas es 512x320 y el de 33 es 768x512. Se excluyen la carga, la conversión, la codificación y la decodificación.
 

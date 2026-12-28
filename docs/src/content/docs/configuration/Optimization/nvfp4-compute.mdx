@@ -91,18 +91,7 @@ successful GPU test alone confirms native execution or a speedup. See
 
 ## Measured results
 
-**Z-Image Turbo on Windows 11 x64, RTX 5090.** The [community test](https://github.com/invoke-ai/InvokeAI/pull/10670#issuecomment-8128235894)
-used a saved NVFP4 copy, one prompt, a fixed seed and nine Euler steps. Each time is the median of three
-end-to-end requests after the first run.
-
-| Resolution | BF16 | Native NVFP4 |
-| --- | ---: | ---: |
-| 1024×1024 | 3.942 s | 4.407 s |
-| 2048×2048 | 23.469 s | 15.562 s |
-
-BF16 was faster at 1024×1024. At 2048×2048, BF16 evicted models from GPU memory and reloaded the text encoder
-on every request. Native NVFP4 avoided both costs. The same seed produced different images across modes.
-PSNR for native NVFP4 against BF16 was 18.59 dB at 1024×1024 and 15.90 dB at 2048×2048.
+**Z-Image Turbo on Windows 11 x64, RTX 5090.** See the [comparison with BF16, scaled FP8 and INT8](/configuration/optimization/fp8-storage/#measured-configurations) for native NVFP4 timings, image similarity and checkpoint sizes.
 
 **LTX-2.5 Dev on ARM64 Spark systems.** The table shows denoising times at a fixed seed and 30 steps. The BF16 values are earlier same-device controls. The converted NVFP4 native values are means of two warm runs. The 9-frame clip is 512x320 and the 33-frame clip is 768x512. Loading, conversion, encoding and decoding are excluded.
 

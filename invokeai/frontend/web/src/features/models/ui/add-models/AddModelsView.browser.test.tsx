@@ -179,6 +179,7 @@ describe('AddModelsView search box', () => {
   });
 
   it('offers API-advertised storage choices for unknown sources and lets the server verify the selection', async () => {
+    host.style.width = '360px';
     vi.mocked(getFp8StorageSupport).mockResolvedValue([
       {
         base: 'krea-2',
@@ -197,10 +198,16 @@ describe('AddModelsView search box', () => {
     expect(selectors).toHaveLength(1);
     await act(() => selectors[0]!.focus());
     await expect
-      .poll(() => document.querySelector('[role="tooltip"]')?.textContent)
+      .poll(() => document.getElementById(selectors[0]!.getAttribute('aria-describedby') ?? '')?.textContent)
       .toBe('models.installWeightStorageTooltip');
     await act(() => userEvent.click(selectors[0]!));
-    await expect.poll(() => document.querySelectorAll('[role="option"]').length).toBeGreaterThan(0);
+    await vi.waitFor(() => {
+      const listbox = document.querySelector('[role="listbox"]')!;
+      const rect = listbox.getBoundingClientRect();
+      expect(rect.top).toBeGreaterThanOrEqual(0);
+      expect(rect.bottom).toBeLessThanOrEqual(window.innerHeight);
+      expect(rect.height).toBeGreaterThan(0);
+    });
     expect([...document.querySelectorAll('[role="option"]')].map((option) => option.textContent)).toContain(
       'models.weightStorageOption.fp8_invokeai'
     );
@@ -210,6 +217,7 @@ describe('AddModelsView search box', () => {
     await act(async () => {
       await userEvent.keyboard('{End}{Enter}');
     });
+    await expect.poll(() => document.activeElement).toBe(selectors[0]);
     const pull = [...document.querySelectorAll('button')].find((button) => button.textContent === 'models.pull');
     await act(() => userEvent.click(pull!));
 

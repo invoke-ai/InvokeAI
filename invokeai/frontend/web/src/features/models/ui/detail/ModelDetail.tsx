@@ -557,10 +557,11 @@ const ModelDetailActions = ({
           }
         }
       },
-      (message, error) => {
+      (_message, error) => {
         setIsSavingCopy(false);
         const isDefiniteRejection =
           error instanceof ApiError && error.status < 500 && error.status !== 408 && error.status !== 429;
+        const message = getApiErrorMessage(error, t('common.unknownError'));
         const displayMessage = isDefiniteRejection
           ? message
           : t('models.quantizedCopyRequestUncertain', { error: message });

@@ -4,7 +4,7 @@ import type { StartersSnapshot } from '@features/models/data/startersStore';
 import type { ListContextMenuAnchor } from '@platform/ui/list/ListItem';
 import type { Dispatch, SetStateAction } from 'react';
 
-import { Badge, Flex, Icon, Spinner, Stack, Text } from '@chakra-ui/react';
+import { Badge, Box, Flex, Icon, Spinner, Stack, Text } from '@chakra-ui/react';
 import { getModelBaseColorPalette, getModelBaseLabel } from '@features/models/core/baseIdentity';
 import { getModelTypeLabel } from '@features/models/core/taxonomy';
 import {
@@ -20,9 +20,10 @@ import {
 } from '@features/models/ui/shared/InstallSourceMenu';
 import { InstallSourceRow } from '@features/models/ui/shared/InstallSourceRow';
 import { findInstalledStarterModelKey, useInstalledSourceKeys } from '@features/models/ui/shared/useInstalledSources';
-import { Button, Tooltip } from '@platform/ui';
+import { Button } from '@platform/ui/Button';
 import { ListItem } from '@platform/ui/list/ListItem';
 import { ListStack } from '@platform/ui/list/ListStack';
+import { Tooltip, useTooltipTriggerIds } from '@platform/ui/Tooltip';
 import { KeyRoundIcon } from 'lucide-react';
 import { memo } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -40,6 +41,17 @@ const getExternalProviderId = (source: string): string | null => {
 };
 
 const selectModels = (snapshot: { models: readonly ModelConfig[] }): readonly ModelConfig[] => snapshot.models;
+
+// Keep room for the variant name and badges before the controls share the row.
+const STARTER_ROW_LAYOUT = {
+  '& [data-list-row]': {
+    justifyContent: 'flex-end',
+    rowGap: '1',
+    '& > [data-list-primary]': { flexBasis: '18rem' },
+    // ListItem renders the action slot immediately after the primary slot.
+    '& > [data-list-primary] + div': { flexWrap: 'wrap', justifyContent: 'flex-end', maxW: 'full', rowGap: '1' },
+  },
+} as const;
 
 export const StarterList = ({
   configuredExternalProviders,
@@ -111,7 +123,7 @@ export const StarterList = ({
   }
 
   return (
-    <>
+    <Box css={STARTER_ROW_LAYOUT}>
       <ListStack dividers label={t('models.starterModelsList')}>
         {models.map((model) => {
           const externalProviderId = getExternalProviderId(model.source);
@@ -181,7 +193,7 @@ export const StarterList = ({
           }
         }}
       />
-    </>
+    </Box>
   );
 };
 
@@ -228,6 +240,7 @@ const StarterSourceRow = memo(function StarterSourceRow({
   const { t } = useTranslation();
   const installStage = useInstallSourceStage(model.source, row);
   const weightStorage = storageBySource[model.source];
+  const weightStorageIds = useTooltipTriggerIds();
 
   return (
     <InstallSourceRow
@@ -235,8 +248,9 @@ const StarterSourceRow = memo(function StarterSourceRow({
       actions={
         <>
           {storageOptions && installStage.kind === 'available' ? (
-            <Tooltip content={t('models.installWeightStorageTooltip')}>
+            <Tooltip content={t('models.installWeightStorageTooltip')} ids={weightStorageIds}>
               <WeightStorageSelect
+                ids={weightStorageIds}
                 label={t('models.installWeightStorageFor', { name: model.name })}
                 options={storageOptions}
                 value={weightStorage}

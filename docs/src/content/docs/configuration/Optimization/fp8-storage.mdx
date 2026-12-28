@@ -108,7 +108,24 @@ when the model is fully resident. Native NVFP4 and INT8 compute use the same mat
 
 These are measurements on the stated hardware, not guarantees for other systems, models or settings. Native NVFP4 is limited to the platform and software stacks under [Native eligibility](/configuration/optimization/nvfp4-compute/#native-eligibility), including their minimum driver versions. Other configurations use decoded weights.
 
-Z-Image Turbo, 1024x1024, 9 Euler steps, seed 42 and one fixed prompt. Times are the median of five warm denoises on one GPU. Text encoding, model loading and VAE work are excluded. Peak allocated memory is the PyTorch allocation during resident denoising.
+**Z-Image Turbo on Windows 11 x64 with an RTX 5090.** The test used saved quantized copies, driver 621.47, PyTorch 2.14.1+cu130 and nine Euler steps per image. The table compares warm graph execution times for the dog prompt at both resolutions. PSNR measures pixel similarity to the BF16 image at the same seed. The teapot prompt used a different fixed seed and was tested at 1024×1024. [Community benchmark](https://github.com/invoke-ai/InvokeAI/pull/10670#issuecomment-8130089110)
+
+| Mode | 1024×1024 time | Dog PSNR at 1024×1024 | 2048×2048 time | Dog PSNR at 2048×2048 | Teapot PSNR | Disk savings vs BF16 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| BF16 | 3.88–4.13 s | Reference | 21.55–24.77 s | Reference | Reference | — |
+| Scaled FP8, decoded | 4.06–4.09 s | 26.48 dB | 20.01–21.38 s (one run at 37.82 s) | 20.56 dB | 32.55 dB | 48.9% |
+| Scaled FP8, native | 3.79–3.86 s | 20.41 dB | 18.69–18.77 s | 19.97 dB | 20.40 dB | 48.9% |
+| INT8, native | 2.57–2.61 s | 28.43 dB | 14.30–14.43 s | 27.53 dB | 31.93 dB | 48.8% |
+| NVFP4, decoded | 4.72–4.90 s | 20.55 dB | — | — | — | 70.3% |
+| NVFP4, native | 4.12–4.45 s | 18.59 dB | 15.26–15.66 s | 15.90 dB | 15.58 dB | 70.3% |
+
+For the dog prompt, native INT8 had the shortest warm times in the table at both resolutions. Its first runs took 32.52 s at 1024×1024 and 23.33 s at 2048×2048 with Triton tuning. The NVFP4 copy saved the most disk space. At 2048×2048, BF16 evicted models from GPU memory and reloaded the text encoder on each run. Native NVFP4 avoided both costs.
+
+For the teapot prompt, decoded scaled FP8 and native INT8 were closer to BF16 by PSNR than native scaled FP8 and native NVFP4. Use the timings and PSNR as a starting point, then compare images and speed with your own prompts and settings.
+
+Decoded INT8 took 4.78–4.84 s including queue overhead and reached 29.86 dB on the dog prompt at 1024×1024.
+
+**Z-Image Turbo on ARM64 Spark systems.** This test used 1024x1024, nine Euler steps, seed 42 and one fixed prompt. Times are the median of five warm denoises on one GPU. Text encoding, model loading and VAE work are excluded. Peak allocated memory is the PyTorch allocation during resident denoising.
 
 | Variant | Linux GB10 | Windows N1X | Peak allocated GiB |
 | --- | ---: | ---: | ---: |

@@ -80,7 +80,24 @@ Beim partiellen Laden hängt der FP8-Rechenpfad davon ab, welche Gewichte auf di
 
 Dies sind Messungen auf der genannten Hardware und keine Zusagen für andere Systeme, Modelle oder Einstellungen. Natives NVFP4 ist auf die Plattform- und Software-Stacks unter [Voraussetzungen für native Ausführung](/configuration/optimization/nvfp4-compute/#native-eligibility) einschließlich ihrer Mindestversionen für Treiber beschränkt. Andere Konfigurationen verwenden dekodierte Gewichte.
 
-Z-Image Turbo mit 1024x1024, 9 Euler-Schritten, Seed 42 und einem festen Prompt. Die Zeiten sind der Median aus fünf warmen Denoising-Läufen auf einer GPU. Textkodierung, Modellladen und VAE-Arbeit sind nicht enthalten. Der zugewiesene Spitzenspeicher ist die PyTorch-Zuweisung während des Denoisings mit residentem Modell.
+**Z-Image Turbo unter Windows 11 x64 mit einer RTX 5090.** Der Test lief mit gespeicherten quantisierten Kopien, Treiber 621.47, PyTorch 2.14.1+cu130 und neun Euler-Schritten pro Bild. Die Tabelle vergleicht die Ausführungszeiten des Graphen nach dem Aufwärmen für den Hunde-Prompt bei beiden Auflösungen. Der PSNR-Wert misst die Pixelähnlichkeit zum BF16-Bild mit demselben Seed. Für den Teekannen-Prompt kam ein anderer fester Seed zum Einsatz. Er wurde bei 1024×1024 getestet. [Community-Benchmark](https://github.com/invoke-ai/InvokeAI/pull/10670#issuecomment-8130089110)
+
+| Modus | Zeit bei 1024×1024 | PSNR (Hund) bei 1024×1024 | Zeit bei 2048×2048 | PSNR (Hund) bei 2048×2048 | PSNR (Teekanne) | Speicherplatzersparnis gegenüber BF16 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| BF16 | 3,88–4,13 s | Referenz | 21,55–24,77 s | Referenz | Referenz | — |
+| Skaliertes FP8, dekodiert | 4,06–4,09 s | 26,48 dB | 20,01–21,38 s (ein Lauf mit 37,82 s) | 20,56 dB | 32,55 dB | 48,9 % |
+| Skaliertes FP8, nativ | 3,79–3,86 s | 20,41 dB | 18,69–18,77 s | 19,97 dB | 20,40 dB | 48,9 % |
+| INT8, nativ | 2,57–2,61 s | 28,43 dB | 14,30–14,43 s | 27,53 dB | 31,93 dB | 48,8 % |
+| NVFP4, dekodiert | 4,72–4,90 s | 20,55 dB | — | — | — | 70,3 % |
+| NVFP4, nativ | 4,12–4,45 s | 18,59 dB | 15,26–15,66 s | 15,90 dB | 15,58 dB | 70,3 % |
+
+Beim Hunde-Prompt hatte natives INT8 nach dem Aufwärmen bei beiden Auflösungen die kürzeste Laufzeit in der Tabelle. Die ersten Läufe mit Triton-Tuning dauerten 32,52 s bei 1024×1024 und 23,33 s bei 2048×2048. Die NVFP4-Kopie sparte am meisten Platz auf dem Datenträger. Bei 2048×2048 lagerte Invoke mit BF16 bei jedem Lauf Modelle aus dem Grafikspeicher aus und lud den Textencoder erneut. Mit nativem NVFP4 entfiel beides.
+
+Beim Teekannen-Prompt lagen dekodiertes skaliertes FP8 und natives INT8 nach PSNR näher an BF16 als natives skaliertes FP8 und natives NVFP4. Nutze die Zeiten und PSNR-Werte zur Orientierung und vergleiche die Bilder und Laufzeiten mit deinen eigenen Prompts und Einstellungen.
+
+Dekodiertes INT8 brauchte beim Hunde-Prompt mit 1024×1024 einschließlich der Zeit in der Warteschlange 4,78–4,84 s und erreichte 29,86 dB.
+
+**Z-Image Turbo auf ARM64-Spark-Systemen.** Dieser Test lief mit 1024x1024, neun Euler-Schritten, Seed 42 und einem festen Prompt. Die Zeiten sind der Median aus fünf warmen Denoising-Läufen auf einer GPU. Textkodierung, Modellladen und VAE-Arbeit sind nicht enthalten. Der zugewiesene Spitzenspeicher ist die PyTorch-Zuweisung während des Denoisings mit residentem Modell.
 
 | Variante | Linux GB10 | Windows N1X | Zugewiesener Spitzenspeicher in GiB |
 | --- | ---: | ---: | ---: |

@@ -82,18 +82,7 @@ InvokeAI पहले GPU पर एक छोटा multiplication आज़म
 
 ## मापे गए परिणाम
 
-**Windows 11 x64 पर RTX 5090 के साथ Z-Image Turbo।** [समुदाय के परीक्षण](https://github.com/invoke-ai/InvokeAI/pull/10670#issuecomment-8128235894)
-में NVFP4 की पहले से सहेजी गई कॉपी, एक ही प्रॉम्प्ट, एक तय सीड और Euler के नौ चरण इस्तेमाल हुए।
-तालिका में पहली बार चलाने के बाद किए गए तीन अनुरोधों के कुल समय का माध्यक दिया गया है।
-
-| रिज़ॉल्यूशन | BF16 | Native NVFP4 |
-| --- | ---: | ---: |
-| 1024×1024 | 3.942 s | 4.407 s |
-| 2048×2048 | 23.469 s | 15.562 s |
-
-1024×1024 पर BF16 तेज़ था। 2048×2048 पर BF16 में हर अनुरोध पर मॉडल को GPU की मेमोरी से हटाना पड़ा और टेक्स्ट एनकोडर को फिर से लोड करना पड़ा।
-Native NVFP4 में इन दोनों की ज़रूरत नहीं पड़ी। एक ही सीड पर भी दोनों मोड की छवियाँ अलग थीं।
-BF16 की तुलना में native NVFP4 का PSNR 1024×1024 पर 18.59 dB और 2048×2048 पर 15.90 dB था।
+**Windows 11 x64 पर RTX 5090 के साथ Z-Image Turbo।** Native NVFP4 का समय, छवि की समानता और checkpoint का आकार जानने के लिए [BF16, scaled FP8 और INT8 के साथ तुलना](/configuration/optimization/fp8-storage/#measured-configurations) देखें।
 
 **ARM64 Spark सिस्टम पर LTX-2.5 Dev।** तालिका में एक तय सीड और 30 चरणों के साथ denoising का समय दिया गया है। BF16 मान उसी device के पुराने controls हैं। Convert किए NVFP4 native मान दो warm runs का औसत हैं। 9-frame clip 512x320 और 33-frame clip 768x512 है। Loading, conversion, encoding और decoding शामिल नहीं हैं।
 

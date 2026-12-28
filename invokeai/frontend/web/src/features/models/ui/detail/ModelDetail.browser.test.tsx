@@ -435,11 +435,11 @@ describe('ModelDetail', () => {
     expect(saveQuantizedCopy).not.toHaveBeenCalled();
   });
 
-  it('keeps server validation errors in the open dialog', async () => {
-    const errorMessage = 'This checkpoint cannot be encoded with the selected format.';
-    saveQuantizedCopy.mockRejectedValue(new ApiError(errorMessage, 422));
-    setModelsSnapshotForTests({ models: [KREA2_MAIN], status: 'loaded' });
-    await renderDetail(KREA2_MAIN.key);
+  it('shows the duplicate-name message in the open dialog and allows retry', async () => {
+    const errorMessage = "A model with name 'z_image_turbo_nvfp4' is already installed";
+    saveQuantizedCopy.mockRejectedValue(new ApiError(JSON.stringify({ detail: errorMessage }), 409));
+    setModelsSnapshotForTests({ models: [Z_IMAGE_MAIN], status: 'loaded' });
+    await renderDetail(Z_IMAGE_MAIN.key);
 
     await userEvent.click(page.getByRole('button', { name: 'models.actions' }));
     await userEvent.click(page.getByRole('menuitem', { name: 'models.saveQuantizedCopy' }));
@@ -447,13 +447,12 @@ describe('ModelDetail', () => {
 
     const dialog = page.getByRole('dialog');
     const name = dialog.getByRole('textbox', { name: 'models.quantizedCopyName' });
-    await userEvent.fill(name, 'Compact copy');
+    await userEvent.fill(name, 'z_image_turbo_nvfp4');
     await userEvent.keyboard('{Enter}');
 
-    await vi.waitFor(() => expect(dialog.getByRole('alert').element().textContent).toContain(errorMessage));
-    await expect.element(page.getByRole('dialog')).toBeVisible();
-    expect(name).toBeEnabled();
-    expect(dialog.getByRole('button', { name: 'models.saveQuantizedCopy' })).toBeEnabled();
+    await expect.element(dialog.getByRole('alert').getByText(errorMessage, { exact: true })).toBeVisible();
+    await expect.element(name).toBeEnabled();
+    await expect.element(dialog.getByRole('button', { name: 'models.saveQuantizedCopy' })).toBeEnabled();
   });
 
   it('warns before retrying an uncertain POST and recovers after the user edits', async () => {
