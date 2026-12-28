@@ -89,8 +89,9 @@ def upscale_tiles(
             corrected.append(lq - timestep * prediction)
     del latents
 
-    accumulator = torch.zeros(1, 3, out_height, out_width)
-    weights = torch.zeros(1, 1, out_height, out_width)
+    # torch's default dtype is process-wide, and another thread's model load changes it while it builds its model.
+    accumulator = torch.zeros(1, 3, out_height, out_width, dtype=torch.float32)
+    weights = torch.zeros(1, 1, out_height, out_width, dtype=torch.float32)
     with decode as decode_function:
         for index, (row, col) in enumerate(cells):
             on_tile("Decoding", 2 * len(cells) + index, total)

@@ -89,9 +89,11 @@ def boundary_aware_window(
     right: bool,
     device: torch.device | None = None,
 ) -> torch.Tensor:
-    """A Hann window for blending one output tile, flattened to 1 on the halves that face the image's edges."""
-    wy = 0.5 - 0.5 * torch.cos(2 * math.pi * torch.arange(height, device=device) / height)
-    wx = 0.5 - 0.5 * torch.cos(2 * math.pi * torch.arange(width, device=device) / width)
+    """A float32 Hann window for blending one output tile, flattened to 1 on the halves that face the image's
+    edges."""
+    # With integer positions the window would take torch's default dtype, which is process-wide.
+    wy = 0.5 - 0.5 * torch.cos(2 * math.pi * torch.arange(height, device=device, dtype=torch.float32) / height)
+    wx = 0.5 - 0.5 * torch.cos(2 * math.pi * torch.arange(width, device=device, dtype=torch.float32) / width)
     if top:
         wy[: height // 2] = 1.0
     if bottom:
