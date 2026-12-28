@@ -1,8 +1,8 @@
 # Modified by InvokeAI: the activation function factory was removed; only the layer factory is used.
-from geffnet import config
-from geffnet.activations.activations_me import *
-from geffnet.activations.activations_jit import *
-from geffnet.activations.activations import *
+from .. import config
+from .activations_me import *
+from .activations_jit import *
+from .activations import *
 import torch
 
 _has_silu = 'silu' in dir(torch.nn.functional)
