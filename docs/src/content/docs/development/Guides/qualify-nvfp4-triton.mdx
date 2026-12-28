@@ -106,6 +106,36 @@ protected latent digests on its first and warm runs. Same-input replay of the fi
 differences in single, grouped and cross-attention projections. The first divergent single projection differed
 in one of 18,432 output values. N1X uses the protected PyTorch strategy.
 
+### N1X bias rounding
+
+A synthetic replay reused identical prepacked operands and compared BF16 outputs with protected PyTorch.
+PTX inspection confirmed native NVFP4 MMA in each variant and verified the fused FP32 multiply-add
+(`fma.rn.f32`) or separately rounded product and addition (`mul.rn.f32`, `add.rn.f32`). A second
+separate control disabled compiler fusion and produced the same mismatch counts. Across seeds 0 and
+10728, always fusing differed at 33 of 861,474,816 biased values. Separately rounding differed at 396.
+Both variants matched all 4,755,886,080 values in the no-bias controls.
+
+The stress replay scaled a standard-normal FP32 draw by `sqrt(K) × i` before casting the bias to BF16,
+where `i` is the one-based projection index. It used three fixtures per seed and an independent bias RNG
+seeded at the replay seed plus 1,000,003. On seeds 0 and 10728, the fixed offline map used separate
+rounding for 10 padded GEMM shapes and fused rounding for six. For example, the 912×2048×2048
+chunk matched with fused rounding, while the 112-row tail at the same widths matched with separate
+rounding.
+
+| N | K | Padded M, separate | Padded M, fused |
+| ---: | ---: | ---: | ---: |
+| 2048 | 2048 | 16, 48, 112 | 912 |
+| 2048 | 4096 | 160, 320 | 1760 |
+| 2048 | 8192 | 16, 48 | — |
+| 4096 | 2048 | — | 320, 1920 |
+| 4096 | 4096 | 320 | 1024, 1920 |
+| 8192 | 2048 | 16, 48 | — |
+
+On fresh seeds 20391 and 20392 with four fixtures each, always fusing differed at 3,812 of
+1,148,633,088 biased values and always rounding separately differed at 28,557. Selecting between the
+two recorded outputs offline by the fixed padded GEMM shape map matched every value in that synthetic
+replay.
+
 ## Krea-2 Turbo and Z-Image Turbo transformer forwards
 
 On the GB10 stack, both strategies ran one transformer forward per trial using real resident weights, a
