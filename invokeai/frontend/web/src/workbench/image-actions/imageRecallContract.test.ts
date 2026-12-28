@@ -275,6 +275,27 @@ const IMAGE_RECALL_CONTRACT = {
   krea2_reference_kv_cache: { restores: ['krea2ReferenceKvCache'] },
   moss_image_uncond_skip_layers: { restores: ['mossImageUncondSkipLayers'] },
   moss_image_layout_prompt: { ignored: RUNTIME_VALUE },
+  sensenova_img_cfg_scale: {
+    absent: (model) => (model.base === 'sensenova' ? { sensenovaImageCfgScale: 1 } : null),
+    restores: ['sensenovaImageCfgScale'],
+  },
+  sensenova_max_revisions: {
+    absent: (model) => (model.base === 'sensenova' ? { sensenovaMaxRevisions: 1 } : null),
+    restores: ['sensenovaMaxRevisions'],
+  },
+  sensenova_critique_token_limit: {
+    absent: (model) => (model.base === 'sensenova' ? { sensenovaCritiqueTokenLimit: 2048 } : null),
+    restores: ['sensenovaCritiqueTokenLimit'],
+  },
+  sensenova_self_correction: {
+    absent: (model) => (model.base === 'sensenova' ? { sensenovaSelfCorrection: false } : null),
+    expected: (written) => ({ sensenovaSelfCorrection: written.sensenova_self_correction === true }),
+    restores: ['sensenovaSelfCorrection'],
+  },
+  sensenova_timestep_shift: {
+    absent: (model) => (model.base === 'sensenova' ? { sensenovaTimestepShift: 3 } : null),
+    restores: ['sensenovaTimestepShift'],
+  },
   flux3_caption: { ignored: RUNTIME_VALUE },
   pid_mode: {
     absent: (model) => (getGenerationUiPolicy(model).pidVisible ? { pidMode: 'off' } : null),
@@ -474,6 +495,11 @@ const offDefaultBaselineValues = (): GenerateWidgetValues => ({
   pidMode: 'fit',
   qwenImageEncoderQuantization: 'nf4',
   qwenImageShift: 2,
+  sensenovaImageCfgScale: 2,
+  sensenovaSelfCorrection: true,
+  sensenovaMaxRevisions: 3,
+  sensenovaCritiqueTokenLimit: 4096,
+  sensenovaTimestepShift: 2,
   refinerModel: { base: 'sdxl-refiner', key: 'baseline-refiner', name: 'Baseline refiner', type: 'main' },
   wanGuidanceScaleLowNoise: 3.5,
   zImageSeedVarianceEnabled: true,
@@ -607,11 +633,44 @@ const modelOnlyUpscaleCase = (source: RecallCase): RecallCase => {
 
 const buildCases = (): RecallCase[] => {
   const baseline = baselineValues();
-  const generate = generateRecordCases().map((testCase) => generateCase(testCase, baseline));
+  const generateFixtures = generateRecordCases();
+  const canvasFixtures = canvasRecordCases();
+  // SenseNova's reference-conditioned fixtures suspend self-correction.
+  const editingBaseline = { ...baseline, sensenovaSelfCorrection: true };
+  // Recalling an enabled record must restore all three settings from different values.
+  const selfCorrectionBaseline = {
+    ...baseline,
+    sensenovaSelfCorrection: false,
+    sensenovaMaxRevisions: 3,
+    sensenovaCritiqueTokenLimit: 4096,
+  };
+  const generate = generateFixtures.map((testCase) =>
+    generateCase(testCase, testCase.model.base === 'sensenova' ? editingBaseline : baseline)
+  );
+  const senseNova = generateFixtures.find(({ model }) => model.base === 'sensenova')!;
+  const senseNovaCanvas = canvasFixtures.find(({ model, mode }) => model.base === 'sensenova' && mode === 'txt2img')!;
 
   return [
     ...generate,
-    ...canvasRecordCases().map((testCase) => canvasCase(testCase, baseline)),
+    ...canvasFixtures.map((testCase) =>
+      canvasCase(testCase, testCase.model.base === 'sensenova' ? editingBaseline : baseline)
+    ),
+    generateCase(
+      {
+        ...senseNova,
+        label: `${senseNova.label} / self-correction`,
+        settings: { ...senseNova.settings, referenceImages: [], sensenovaSelfCorrection: true },
+      },
+      selfCorrectionBaseline
+    ),
+    canvasCase(
+      {
+        ...senseNovaCanvas,
+        label: `${senseNovaCanvas.label} / self-correction`,
+        settings: { ...senseNovaCanvas.settings, referenceImages: [], sensenovaSelfCorrection: true },
+      },
+      selfCorrectionBaseline
+    ),
     ...UPSCALE_CASES.map((testCase) => upscaleCase(testCase, baseline)),
     modelOnlyUpscaleCase(generate.find(({ label }) => label === 'sdxl / diffusers')!),
   ];
@@ -906,6 +965,32 @@ describe('image recall contract', () => {
       .map(({ label }) => label);
 
     expect(missing).toEqual([]);
+  });
+
+  it('restores self-correction defaults for older SenseNova generation records', () => {
+    const testCase = getCases().find(({ model }) => model.base === 'sensenova')!;
+    const {
+      sensenova_self_correction: _enabled,
+      sensenova_max_revisions: _revisions,
+      sensenova_critique_token_limit: _tokens,
+      ...metadata
+    } = testCase.record;
+
+    const result = recall(testCase, 'all', {
+      currentValues: {
+        ...testCase.baseline,
+        sensenovaSelfCorrection: true,
+        sensenovaMaxRevisions: 3,
+        sensenovaCritiqueTokenLimit: 4096,
+      },
+      metadata,
+    });
+
+    expect(result?.values).toMatchObject({
+      sensenovaSelfCorrection: false,
+      sensenovaMaxRevisions: 1,
+      sensenovaCritiqueTokenLimit: 2048,
+    });
   });
 
   it('G8: restores the default a generation record implies for each key it lacks', () => {

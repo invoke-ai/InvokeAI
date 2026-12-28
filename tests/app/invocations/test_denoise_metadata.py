@@ -3409,7 +3409,7 @@ def test_metadata_to_wan_loras_guards_malformed_weights() -> None:
 
 
 def test_all_denoise_build_metadata_keys_registered_in_core_registry() -> None:
-    """JP-6: Every scalar/model key emitted across _build_metadata() in all 20 active denoise nodes
+    """JP-6: Every scalar/model key emitted by all 21 active denoise nodes
     must be registered in CORE_METADATA_REGISTRY."""
     import ast
     import inspect
@@ -3427,10 +3427,11 @@ def test_all_denoise_build_metadata_keys_registered_in_core_registry() -> None:
         for cls in _discover_denoise_invocations()
         if not cls.get_type().endswith(("_denoise_meta", "_latents_meta"))
     ]
-    assert len(active_denoise) == 20
+    assert len(active_denoise) == 21
 
     for cls in active_denoise:
-        src = textwrap.dedent(inspect.getsource(cls._build_metadata))
+        metadata_builder = getattr(cls, "_build_metadata", cls.invoke)
+        src = textwrap.dedent(inspect.getsource(inspect.unwrap(metadata_builder)))
         tree = ast.parse(src)
         emitted_keys: set[str] = set()
         for node in ast.walk(tree):
@@ -3442,7 +3443,9 @@ def test_all_denoise_build_metadata_keys_registered_in_core_registry() -> None:
                 if isinstance(node.slice, ast.Constant) and isinstance(node.slice.value, str):
                     emitted_keys.add(node.slice.value)
         unregistered = emitted_keys - registry_keys - non_registry_collection_keys
-        assert not unregistered, f"{cls.get_type()}._build_metadata emits unregistered keys: {sorted(unregistered)}"
+        assert not unregistered, (
+            f"{cls.get_type()}.{metadata_builder.__name__} emits unregistered keys: {sorted(unregistered)}"
+        )
 
 
 def test_wan_lora_loader_ti2v_5b_single_vs_chained_target() -> None:

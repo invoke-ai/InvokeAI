@@ -16,6 +16,12 @@ import {
   fitDimensions,
   clampPidSteps,
   DEFAULT_COMPONENT_SLOTS,
+  DEFAULT_SENSENOVA_IMAGE_CFG_SCALE,
+  DEFAULT_SENSENOVA_CRITIQUE_TOKEN_LIMIT,
+  DEFAULT_SENSENOVA_MAX_REVISIONS,
+  DEFAULT_SENSENOVA_TIMESTEP_SHIFT,
+  isSenseNovaCritiqueTokenLimit,
+  isSenseNovaMaxRevisions,
   type DefaultComponentSlot,
   cloneGenerateWidgetValues,
   getComponentSlot,
@@ -710,6 +716,46 @@ const getFamilyTuning = (
       ...(enabled === undefined ? {} : { zImageSeedVarianceEnabled: enabled }),
       ...(strength === null ? {} : { zImageSeedVarianceStrength: strength }),
       ...(randomizePercent === null ? {} : { zImageSeedVarianceRandomizePercent: randomizePercent }),
+    };
+  }
+
+  if (model.base === 'sensenova') {
+    const shift = recordedOrDefault(
+      'sensenova_timestep_shift',
+      getBoundedNumber(metadata, 'sensenova_timestep_shift', MIN_TIMESTEP_SHIFT, MAX_TIMESTEP_SHIFT) ?? undefined,
+      DEFAULT_SENSENOVA_TIMESTEP_SHIFT
+    );
+
+    const imageCfg = recordedOrDefault(
+      'sensenova_img_cfg_scale',
+      getBoundedNumber(metadata, 'sensenova_img_cfg_scale', 1, Number.MAX_VALUE) ?? undefined,
+      DEFAULT_SENSENOVA_IMAGE_CFG_SCALE
+    );
+
+    const selfCorrection = recordedOrDefault(
+      'sensenova_self_correction',
+      getBoolean(metadata, 'sensenova_self_correction') ?? undefined,
+      false
+    );
+    const maxRevisions = recordedOrDefault(
+      'sensenova_max_revisions',
+      isSenseNovaMaxRevisions(metadata.sensenova_max_revisions) ? metadata.sensenova_max_revisions : undefined,
+      DEFAULT_SENSENOVA_MAX_REVISIONS
+    );
+    const critiqueTokenLimit = recordedOrDefault(
+      'sensenova_critique_token_limit',
+      isSenseNovaCritiqueTokenLimit(metadata.sensenova_critique_token_limit)
+        ? metadata.sensenova_critique_token_limit
+        : undefined,
+      DEFAULT_SENSENOVA_CRITIQUE_TOKEN_LIMIT
+    );
+
+    return {
+      ...(imageCfg === undefined ? {} : { sensenovaImageCfgScale: imageCfg }),
+      ...(selfCorrection === undefined ? {} : { sensenovaSelfCorrection: selfCorrection }),
+      ...(maxRevisions === undefined ? {} : { sensenovaMaxRevisions: maxRevisions }),
+      ...(critiqueTokenLimit === undefined ? {} : { sensenovaCritiqueTokenLimit: critiqueTokenLimit }),
+      ...(shift === undefined ? {} : { sensenovaTimestepShift: shift }),
     };
   }
 

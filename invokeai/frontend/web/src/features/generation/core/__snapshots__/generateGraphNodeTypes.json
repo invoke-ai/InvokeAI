@@ -474,6 +474,24 @@
         "minimax_h3_image_text_encoder",
         "string"
       ]
+    },
+    "sensenova": {
+      "componentsFilled": {
+        "diffusers": [],
+        "canvas-img2img": []
+      },
+      "nodeTypes": [
+        "core_metadata",
+        "img_nsfw",
+        "img_resize",
+        "img_watermark",
+        "integer",
+        "sensenova_denoise",
+        "sensenova_model_loader",
+        "sensenova_prompt",
+        "sensenova_rgb_to_image",
+        "string"
+      ]
     }
   },
   "fieldsByNodeType": {
@@ -822,6 +840,8 @@
           "sd3_txt2img",
           "sdxl_img2img",
           "sdxl_txt2img",
+          "sensenova_img2img",
+          "sensenova_txt2img",
           "txt2img",
           "wan_txt2img",
           "z_image_txt2img"
@@ -948,6 +968,21 @@
         ],
         "seamless_y": [
           false
+        ],
+        "sensenova_critique_token_limit": [
+          2048
+        ],
+        "sensenova_img_cfg_scale": [
+          1
+        ],
+        "sensenova_max_revisions": [
+          1
+        ],
+        "sensenova_self_correction": [
+          false
+        ],
+        "sensenova_timestep_shift": [
+          3
         ],
         "steps": [
           16,
@@ -1902,6 +1937,27 @@
       "outputs": [
         "image"
       ]
+    },
+    "img_resize": {
+      "inputs": [
+        "image",
+        "metadata"
+      ],
+      "literalInputs": {
+        "height": [
+          512
+        ],
+        "is_intermediate": [
+          true
+        ],
+        "use_cache": [
+          false
+        ],
+        "width": [
+          512
+        ]
+      },
+      "outputs": []
     },
     "img_watermark": {
       "inputs": [
@@ -2927,6 +2983,102 @@
       "outputs": [
         "clip2",
         "unet"
+      ]
+    },
+    "sensenova_denoise": {
+      "inputs": [
+        "conditioning",
+        "model",
+        "seed"
+      ],
+      "literalInputs": {
+        "cfg_scale": [
+          4
+        ],
+        "critique_token_limit": [
+          2048
+        ],
+        "height": [
+          1024
+        ],
+        "img_cfg_scale": [
+          1
+        ],
+        "is_intermediate": [
+          true
+        ],
+        "max_revisions": [
+          1
+        ],
+        "self_correction": [
+          false
+        ],
+        "steps": [
+          50
+        ],
+        "timestep_shift": [
+          3
+        ],
+        "use_cache": [
+          true
+        ],
+        "width": [
+          1024
+        ]
+      },
+      "outputs": [
+        "latents"
+      ]
+    },
+    "sensenova_model_loader": {
+      "inputs": [],
+      "literalInputs": {
+        "is_intermediate": [
+          true
+        ],
+        "model": [],
+        "use_cache": [
+          true
+        ]
+      },
+      "outputs": [
+        "model"
+      ]
+    },
+    "sensenova_prompt": {
+      "inputs": [
+        "model",
+        "prompt"
+      ],
+      "literalInputs": {
+        "is_intermediate": [
+          true
+        ],
+        "reference_images": [],
+        "use_cache": [
+          true
+        ]
+      },
+      "outputs": [
+        "conditioning"
+      ]
+    },
+    "sensenova_rgb_to_image": {
+      "inputs": [
+        "latents",
+        "metadata"
+      ],
+      "literalInputs": {
+        "is_intermediate": [
+          false,
+          true
+        ],
+        "use_cache": [
+          false
+        ]
+      },
+      "outputs": [
+        "image"
       ]
     },
     "string": {
