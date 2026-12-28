@@ -73,6 +73,7 @@ Die Zeilen beschreiben Dateien in voller Präzision, sofern eine Zeile nichts an
 | FLUX.3 | Ja |
 | Z-Image, Anima, Krea-2, Qwen-Image, Qwen-Image-2.1, ERNIE-Image, MOSS-Image | Ja |
 | Ideogram 4, Einzeldatei-safetensors | Ja, für die Datei jedes Transformer-Zweigs |
+| Ideogram 4.6, bf16-Diffusers-Ordner und bf16-Einzeldatei | Ja |
 | LTX-2 | Ja |
 | Wan (Checkpoint und Diffusers) | Ja |
 | ControlNet (SD1, SD2, SDXL), T2I-Adapter | Ja |
@@ -82,7 +83,11 @@ Die Zeilen beschreiben Dateien in voller Präzision, sofern eine Zeile nichts an
 | ControlNets von FLUX.1, FLUX.2, Z-Image und Qwen-Image | Nein: noch nicht implementiert |
 | MiniMax H3 | Nein: noch nicht implementiert |
 | Ideogram 4, Diffusers-Ordner | Nein: nur als nf4 oder fp8 veröffentlicht |
+| Ideogram 4.6, fp8-Ordner | Nein: speichert bereits float8 |
+| Ideogram 4.6, nf4-Ordner und int8-Einzeldatei | Nein: sie behalten ihre quantisierten Schichten wie gespeichert |
 | LoRA, ControlLoRA | Nein: wird in das Basismodell eingerechnet, nicht eigenständig ausgeführt |
+
+Der Model Manager bietet die Einstellung bei jedem Ideogram-4.6-Modell an, eine Ausnahme von der Regel oben, sie nur dort zu zeigen, wo sie etwas ändert. Beim fp8- und beim nf4-Ordner und bei der int8-Einzeldatei bewirkt sie nichts: Sie behalten ihre quantisierten Schichten wie gespeichert, und die Ordner protokollieren `FP8 Storage skipped for <model> - this quantized build keeps its quantized layers as stored …`, wenn sie eingeschaltet ist.
 
 <details>
 <summary>Welche Schichten innerhalb eines Modells in voller Präzision bleiben</summary>

@@ -481,6 +481,15 @@ def _qwen_image21(prefix: str, mlp: tuple[str, ...]) -> Keys:
 # --- Built layouts ---------------------------------------------------------------------------------------------------
 
 _IDEOGRAM4 = _keys("ideogram4_lora_aitoolkit_format")
+_SPLIT_LOKR = {
+    **{
+        f"transformer.layers.0.attention.{p}.{k}": shape
+        for p in ("to_q", "to_k", "to_v")
+        for k, shape in (("lokr_w1", [8, 8]), ("lokr_w2", [576, 576]))
+    },
+    "transformer.layers.0.attention.to_out.0.lokr_w1": [8, 8],
+    "transformer.layers.0.attention.to_out.0.lokr_w2": [576, 576],
+}
 _ERNIE = _keys("ernie_image_lora_aitoolkit_format")
 _ERNIE_Q = "diffusion_model.layers.5.self_attention.to_q"
 _ERNIE_K = "diffusion_model.layers.5.self_attention.to_k"
@@ -521,6 +530,7 @@ def _built_cases() -> list[Case]:
     wan, anima, h3, ltx2 = lora(B.Wan), lora(B.Anima), lora(B.MiniMaxH3), lora(B.LTX2)
     h3_image = lora(B.MiniMaxH3Image)
     ideogram4, ernie, z_image, qwen = lora(B.Ideogram4), lora(B.ErnieImage), lora(B.ZImage), lora(B.QwenImage)
+    ideogram46 = lora(B.Ideogram46)
     flux, flux2, sd3 = lora(B.Flux), lora(B.Flux2), lora(B.StableDiffusion3)
     return [
         # Krea-2 and Qwen-Image-2.1 name `transformer_blocks.N.attn` as Qwen-Image does, whose fingerprint fires on
@@ -766,6 +776,75 @@ def _built_cases() -> list[Case]:
             _IDEOGRAM4 | {"diffusion_model.layers.0.attention.o.lora_magnitude_vector.weight": [4608]},
             refused(B.Ideogram4, "lora_magnitude_vector"),
             folder=True,
+        ),
+        # Ideogram 4.6 shares Ideogram 4's block names and widths, so its LoRAs are the same files. They are told apart by
+        # what the file says: `ref_latent_proj` (the one module only 4.6 has), its header, or, last, its name.
+        Case(
+            "ideogram46-reference-projection",
+            _IDEOGRAM4 | _pair("diffusion_model.ref_latent_proj", 4608, 512, rank=16),
+            ideogram46,
+        ),
+        Case(
+            "ideogram46-diffusers-peft-reference-projection",
+            _reprefixed(_IDEOGRAM4, "transformer.") | _pair("transformer.ref_latent_proj", 4608, 512, rank=16),
+            ideogram46,
+        ),
+        Case(
+            "ideogram46-header",
+            _IDEOGRAM4,
+            ideogram46,
+            metadata={"ss_base_model_version": "Ideogram-4.6-dev"},
+        ),
+        Case("ideogram46-file-name", _IDEOGRAM4, ideogram46, file_name="my_style_ideogram_4.6_dev.safetensors"),
+        Case("ideogram46-source-name-ideogram46", _IDEOGRAM4, ideogram46, file_name="Ideogram46-lora.safetensors"),
+        Case(
+            "ideogram46-folder-name",
+            _keys("ideogram4_lora_diffusers_format"),
+            folder_lora(B.Ideogram46),
+            folder=True,
+            file_name="Ideogram-4.6-dev-style-lora",
+        ),
+        # A name that merely has the digits is not the model: "ideogram 4" with a 6 elsewhere, or 4.60.
+        Case("ideogram4-name-with-other-digits", _IDEOGRAM4, ideogram4, file_name="ideogram4_v6_4.60.safetensors"),
+        Case(
+            "ideogram46-dora",
+            _IDEOGRAM4
+            | _pair("diffusion_model.ref_latent_proj", 4608, 512, rank=16)
+            | {"diffusion_model.layers.0.attention.o.lora_magnitude_vector.weight": [4608]},
+            refused(B.Ideogram4, "Ideogram 4.6 LoRA cannot be applied", "lora_magnitude_vector"),
+        ),
+        # A diffusers header that sets the rank per module cannot be scaled as PEFT would: refused at install.
+        Case(
+            "ideogram46-per-module-rank",
+            _IDEOGRAM4 | _pair("diffusion_model.ref_latent_proj", 4608, 512, rank=16),
+            refused(B.Ideogram4, "rank or alpha per module"),
+            metadata={"lora_adapter_metadata": '{"r": 16, "rank_pattern": {"to_q": 8}}'},
+        ),
+        # A LoKR over split projections is the one layout only 4.6 can apply (Ideogram 4 fuses them, which needs low-rank), but
+        # nothing in an unnamed file says it is 4.6's, and 7.0.x refused it as Ideogram 4's: refused until it says so.
+        Case(
+            "ideogram46-split-lokr-without-evidence",
+            _SPLIT_LOKR,
+            refused(
+                B.Ideogram4,
+                "Ideogram 4 LoRA cannot be applied",
+                "A file meant for Ideogram 4.6 installs as such when its file name or header names that model",
+            ),
+        ),
+        Case("ideogram46-split-lokr-named", _SPLIT_LOKR, ideogram46, file_name="style_ideogram-4.6-dev.safetensors"),
+        # Named 4.6, but a Kronecker product over the fused rows: refused at install, by the 4.6 config that claims it.
+        Case(
+            "ideogram46-fused-lokr-named",
+            _keys("ideogram4_lokr_aitoolkit_format"),
+            refused(B.Ideogram46, "LoKR layer over the fused `attention.qkv`"),
+            file_name="style_ideogram-4.6-dev.safetensors",
+        ),
+        Case("ideogram4-fused-lokr-unnamed", _keys("ideogram4_lokr_aitoolkit_format"), ideogram4),
+        # The transformer keeps q, k and v apart; a Kronecker product over their fused rows cannot be split.
+        Case(
+            "ideogram46-lokr-over-fused-qkv",
+            _keys("ideogram4_lokr_aitoolkit_format") | _pair("diffusion_model.ref_latent_proj", 4608, 512, rank=16),
+            refused(B.Ideogram4, "LoKR layer over the fused `attention.qkv`"),
         ),
         Case(
             "z-image-fused-attention",

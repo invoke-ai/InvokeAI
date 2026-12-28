@@ -1,0 +1,325 @@
+{
+  "schema_version": 1,
+  "coefficients": [
+    {
+      "estimator": "denoise.ideogram46",
+      "version": 1,
+      "platform": {},
+      "values": {
+        "k_token": 232567,
+        "b_token": 157286400
+      },
+      "provenance": "Peak device bytes of one Ideogram 4.6 transformer forward: k_token per attended token (image, reference and prompt tokens of the longer pass, in bf16 equivalents) and b_token once. The shipped fit (fit.py, 5% margin) of the 12 in-fit denoise.ideogram46 points: RTX 4090 (CUDA, Ada), PyTorch native caching allocator, bf16, the real bf16 transformer fully resident, 304 to 18480 attended tokens (256 px to 2048 px with two 1024 px references, guidance 1 and 3, 48 to 2048 prompt tokens), device_peak where the free-memory poller ran and reserved_peak for the two 2048 px forwards. The points came from one process per file with the model loaded once, not one fresh process per point. Measured per attended token: 0.21-0.22 MiB on large images in reserved memory (allocated alone 0.14-0.15). The analytic text_conditioning term (llm_cond_norm's float32 upcast and square, 10 bytes per feature in bf16) is the larger term for long prompts on small images (256 px with 2048 tokens: 1.16 GB measured, 1.09 GB analytic) and is reserved instead of the line there. Not measured off CUDA or in float16/float32; the entry is unkeyed because the term is GEMM and fused-attention activations rather than convolution workspaces, and the analytic score-matrix term prices a backend without a fused kernel. Float16 and float32 forwards scale the token count by the dtype's width in bf16 equivalents, which is a judgement, not a measurement."
+    }
+  ],
+  "points": [
+    {
+      "estimator": "denoise.ideogram46",
+      "version": 1,
+      "platform": {},
+      "features": {
+        "image_tokens": 256,
+        "reference_tokens": 0,
+        "text_tokens": 48,
+        "attended_tokens": 304,
+        "dtype_bytes": 2,
+        "llm_features_dim": 53248,
+        "score_matrix_bytes": 0,
+        "dequant_bytes": 0,
+        "fp8_cast_bytes": 0,
+        "lora_sidecar_bytes": 0
+      },
+      "measured_bytes": 217092096,
+      "method": "device_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "RTX 4090 (CUDA, Ada), PyTorch native caching allocator, bf16, the real Ideogram-4.6-dev transformer fully resident, run_ideogram46_denoise over 2 steps with random bf16 text features (the text encoder is not in the peak). device_peak: the drop of torch.cuda.mem_get_info free memory, polled every 20 ms during the run, below its value just before. One process measured every case of its file with the model loaded once and empty_cache before each case, not one fresh process per point. Case: 256 t2i text48.",
+      "in_fit": true
+    },
+    {
+      "estimator": "denoise.ideogram46",
+      "version": 1,
+      "platform": {},
+      "features": {
+        "image_tokens": 256,
+        "reference_tokens": 0,
+        "text_tokens": 2048,
+        "attended_tokens": 2304,
+        "dtype_bytes": 2,
+        "llm_features_dim": 53248,
+        "score_matrix_bytes": 0,
+        "dequant_bytes": 0,
+        "fp8_cast_bytes": 0,
+        "lora_sidecar_bytes": 0
+      },
+      "measured_bytes": 1157562368,
+      "method": "device_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "RTX 4090 (CUDA, Ada), PyTorch native caching allocator, bf16, the real Ideogram-4.6-dev transformer fully resident, run_ideogram46_denoise over 2 steps with random bf16 text features (the text encoder is not in the peak). device_peak: the drop of torch.cuda.mem_get_info free memory, polled every 20 ms during the run, below its value just before. One process measured every case of its file with the model loaded once and empty_cache before each case, not one fresh process per point. Case: 256 t2i text2048. Out of fit: the prompt's conditioning (text_tokens x 53248 x 10 bytes), not the token line, decides this forward; it bounds the estimate from below.",
+      "in_fit": false
+    },
+    {
+      "estimator": "denoise.ideogram46",
+      "version": 1,
+      "platform": {},
+      "features": {
+        "image_tokens": 1024,
+        "reference_tokens": 0,
+        "text_tokens": 2048,
+        "attended_tokens": 3072,
+        "dtype_bytes": 2,
+        "llm_features_dim": 53248,
+        "score_matrix_bytes": 0,
+        "dequant_bytes": 0,
+        "fp8_cast_bytes": 0,
+        "lora_sidecar_bytes": 0
+      },
+      "measured_bytes": 1206149120,
+      "method": "device_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "RTX 4090 (CUDA, Ada), PyTorch native caching allocator, bf16, the real Ideogram-4.6-dev transformer fully resident, run_ideogram46_denoise over 2 steps with random bf16 text features (the text encoder is not in the peak). device_peak: the drop of torch.cuda.mem_get_info free memory, polled every 20 ms during the run, below its value just before. One process measured every case of its file with the model loaded once and empty_cache before each case, not one fresh process per point. Case: 512 t2i text2048. Out of fit: the prompt's conditioning (text_tokens x 53248 x 10 bytes), not the token line, decides this forward; it bounds the estimate from below.",
+      "in_fit": false
+    },
+    {
+      "estimator": "denoise.ideogram46",
+      "version": 1,
+      "platform": {},
+      "features": {
+        "image_tokens": 4096,
+        "reference_tokens": 0,
+        "text_tokens": 48,
+        "attended_tokens": 4144,
+        "dtype_bytes": 2,
+        "llm_features_dim": 53248,
+        "score_matrix_bytes": 0,
+        "dequant_bytes": 0,
+        "fp8_cast_bytes": 0,
+        "lora_sidecar_bytes": 0
+      },
+      "measured_bytes": 911998976,
+      "method": "device_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "RTX 4090 (CUDA, Ada), PyTorch native caching allocator, bf16, the real Ideogram-4.6-dev transformer fully resident, run_ideogram46_denoise over 2 steps with random bf16 text features (the text encoder is not in the peak). device_peak: the drop of torch.cuda.mem_get_info free memory, polled every 20 ms during the run, below its value just before. One process measured every case of its file with the model loaded once and empty_cache before each case, not one fresh process per point. Case: 1024 t2i text48.",
+      "in_fit": true
+    },
+    {
+      "estimator": "denoise.ideogram46",
+      "version": 1,
+      "platform": {},
+      "features": {
+        "image_tokens": 4096,
+        "reference_tokens": 0,
+        "text_tokens": 512,
+        "attended_tokens": 4608,
+        "dtype_bytes": 2,
+        "llm_features_dim": 53248,
+        "score_matrix_bytes": 0,
+        "dequant_bytes": 0,
+        "fp8_cast_bytes": 0,
+        "lora_sidecar_bytes": 0
+      },
+      "measured_bytes": 1053319168,
+      "method": "device_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "RTX 4090 (CUDA, Ada), PyTorch native caching allocator, bf16, the real Ideogram-4.6-dev transformer fully resident, run_ideogram46_denoise over 2 steps with random bf16 text features (the text encoder is not in the peak). device_peak: the drop of torch.cuda.mem_get_info free memory, polled every 20 ms during the run, below its value just before. One process measured every case of its file with the model loaded once and empty_cache before each case, not one fresh process per point. Case: 1024 t2i text512.",
+      "in_fit": true
+    },
+    {
+      "estimator": "denoise.ideogram46",
+      "version": 1,
+      "platform": {},
+      "features": {
+        "image_tokens": 4096,
+        "reference_tokens": 0,
+        "text_tokens": 1024,
+        "attended_tokens": 5120,
+        "dtype_bytes": 2,
+        "llm_features_dim": 53248,
+        "score_matrix_bytes": 0,
+        "dequant_bytes": 0,
+        "fp8_cast_bytes": 0,
+        "lora_sidecar_bytes": 0
+      },
+      "measured_bytes": 1162117120,
+      "method": "device_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "RTX 4090 (CUDA, Ada), PyTorch native caching allocator, bf16, the real Ideogram-4.6-dev transformer fully resident, run_ideogram46_denoise over 2 steps with random bf16 text features (the text encoder is not in the peak). device_peak: the drop of torch.cuda.mem_get_info free memory, polled every 20 ms during the run, below its value just before. One process measured every case of its file with the model loaded once and empty_cache before each case, not one fresh process per point. Case: 1024 t2i text1024.",
+      "in_fit": true
+    },
+    {
+      "estimator": "denoise.ideogram46",
+      "version": 1,
+      "platform": {},
+      "features": {
+        "image_tokens": 4096,
+        "reference_tokens": 0,
+        "text_tokens": 2048,
+        "attended_tokens": 6144,
+        "dtype_bytes": 2,
+        "llm_features_dim": 53248,
+        "score_matrix_bytes": 0,
+        "dequant_bytes": 0,
+        "fp8_cast_bytes": 0,
+        "lora_sidecar_bytes": 0
+      },
+      "measured_bytes": 1259364352,
+      "method": "device_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "RTX 4090 (CUDA, Ada), PyTorch native caching allocator, bf16, the real Ideogram-4.6-dev transformer fully resident, run_ideogram46_denoise over 2 steps with random bf16 text features (the text encoder is not in the peak). device_peak: the drop of torch.cuda.mem_get_info free memory, polled every 20 ms during the run, below its value just before. One process measured every case of its file with the model loaded once and empty_cache before each case, not one fresh process per point. Case: 1024 t2i text2048.",
+      "in_fit": true
+    },
+    {
+      "estimator": "denoise.ideogram46",
+      "version": 1,
+      "platform": {},
+      "features": {
+        "image_tokens": 4096,
+        "reference_tokens": 0,
+        "text_tokens": 48,
+        "attended_tokens": 4144,
+        "dtype_bytes": 2,
+        "llm_features_dim": 53248,
+        "score_matrix_bytes": 0,
+        "dequant_bytes": 0,
+        "fp8_cast_bytes": 0,
+        "lora_sidecar_bytes": 0
+      },
+      "measured_bytes": 912916480,
+      "method": "device_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "RTX 4090 (CUDA, Ada), PyTorch native caching allocator, bf16, the real Ideogram-4.6-dev transformer fully resident, run_ideogram46_denoise over 2 steps with random bf16 text features (the text encoder is not in the peak). device_peak: the drop of torch.cuda.mem_get_info free memory, polled every 20 ms during the run, below its value just before. One process measured every case of its file with the model loaded once and empty_cache before each case, not one fresh process per point. Case: 1024 cfg3 text48 neg12.",
+      "in_fit": true
+    },
+    {
+      "estimator": "denoise.ideogram46",
+      "version": 1,
+      "platform": {},
+      "features": {
+        "image_tokens": 4096,
+        "reference_tokens": 0,
+        "text_tokens": 2048,
+        "attended_tokens": 6144,
+        "dtype_bytes": 2,
+        "llm_features_dim": 53248,
+        "score_matrix_bytes": 0,
+        "dequant_bytes": 0,
+        "fp8_cast_bytes": 0,
+        "lora_sidecar_bytes": 0
+      },
+      "measured_bytes": 1261395968,
+      "method": "device_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "RTX 4090 (CUDA, Ada), PyTorch native caching allocator, bf16, the real Ideogram-4.6-dev transformer fully resident, run_ideogram46_denoise over 2 steps with random bf16 text features (the text encoder is not in the peak). device_peak: the drop of torch.cuda.mem_get_info free memory, polled every 20 ms during the run, below its value just before. One process measured every case of its file with the model loaded once and empty_cache before each case, not one fresh process per point. Case: 1024 cfg3 text2048 neg2048.",
+      "in_fit": true
+    },
+    {
+      "estimator": "denoise.ideogram46",
+      "version": 1,
+      "platform": {},
+      "features": {
+        "image_tokens": 4096,
+        "reference_tokens": 1024,
+        "text_tokens": 1024,
+        "attended_tokens": 6144,
+        "dtype_bytes": 2,
+        "llm_features_dim": 53248,
+        "score_matrix_bytes": 0,
+        "dequant_bytes": 0,
+        "fp8_cast_bytes": 0,
+        "lora_sidecar_bytes": 0
+      },
+      "measured_bytes": 1244422144,
+      "method": "device_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "RTX 4090 (CUDA, Ada), PyTorch native caching allocator, bf16, the real Ideogram-4.6-dev transformer fully resident, run_ideogram46_denoise over 2 steps with random bf16 text features (the text encoder is not in the peak). device_peak: the drop of torch.cuda.mem_get_info free memory, polled every 20 ms during the run, below its value just before. One process measured every case of its file with the model loaded once and empty_cache before each case, not one fresh process per point. Case: 1024 + 1 ref text1024.",
+      "in_fit": true
+    },
+    {
+      "estimator": "denoise.ideogram46",
+      "version": 1,
+      "platform": {},
+      "features": {
+        "image_tokens": 6144,
+        "reference_tokens": 0,
+        "text_tokens": 512,
+        "attended_tokens": 6656,
+        "dtype_bytes": 2,
+        "llm_features_dim": 53248,
+        "score_matrix_bytes": 0,
+        "dequant_bytes": 0,
+        "fp8_cast_bytes": 0,
+        "lora_sidecar_bytes": 0
+      },
+      "measured_bytes": 1624006656,
+      "method": "device_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "RTX 4090 (CUDA, Ada), PyTorch native caching allocator, bf16, the real Ideogram-4.6-dev transformer fully resident, run_ideogram46_denoise over 2 steps with random bf16 text features (the text encoder is not in the peak). device_peak: the drop of torch.cuda.mem_get_info free memory, polled every 20 ms during the run, below its value just before. One process measured every case of its file with the model loaded once and empty_cache before each case, not one fresh process per point. Case: 1536x1024 t2i text512.",
+      "in_fit": true
+    },
+    {
+      "estimator": "denoise.ideogram46",
+      "version": 1,
+      "platform": {},
+      "features": {
+        "image_tokens": 9216,
+        "reference_tokens": 0,
+        "text_tokens": 1024,
+        "attended_tokens": 10240,
+        "dtype_bytes": 2,
+        "llm_features_dim": 53248,
+        "score_matrix_bytes": 0,
+        "dequant_bytes": 0,
+        "fp8_cast_bytes": 0,
+        "lora_sidecar_bytes": 0
+      },
+      "measured_bytes": 2301583360,
+      "method": "device_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "RTX 4090 (CUDA, Ada), PyTorch native caching allocator, bf16, the real Ideogram-4.6-dev transformer fully resident, run_ideogram46_denoise over 2 steps with random bf16 text features (the text encoder is not in the peak). device_peak: the drop of torch.cuda.mem_get_info free memory, polled every 20 ms during the run, below its value just before. One process measured every case of its file with the model loaded once and empty_cache before each case, not one fresh process per point. Case: 1536 t2i text1024.",
+      "in_fit": true
+    },
+    {
+      "estimator": "denoise.ideogram46",
+      "version": 1,
+      "platform": {},
+      "features": {
+        "image_tokens": 16384,
+        "reference_tokens": 0,
+        "text_tokens": 48,
+        "attended_tokens": 16432,
+        "dtype_bytes": 2,
+        "llm_features_dim": 53248,
+        "score_matrix_bytes": 0,
+        "dequant_bytes": 0,
+        "fp8_cast_bytes": 0,
+        "lora_sidecar_bytes": 0
+      },
+      "measured_bytes": 3523215360,
+      "method": "reserved_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "RTX 4090 (CUDA, Ada), PyTorch native caching allocator, bf16, the real Ideogram-4.6-dev transformer fully resident, run_ideogram46_denoise over 2 steps with random bf16 text features (the text encoder is not in the peak). reserved_peak: torch.cuda.max_memory_reserved above its value just before the run (the 2048 px cases ran without the free-memory poller, which hung on large cases). One process measured every case of its file with the model loaded once and empty_cache before each case, not one fresh process per point. Case: 2048 t2i text48.",
+      "in_fit": true
+    },
+    {
+      "estimator": "denoise.ideogram46",
+      "version": 1,
+      "platform": {},
+      "features": {
+        "image_tokens": 16384,
+        "reference_tokens": 2048,
+        "text_tokens": 48,
+        "attended_tokens": 18480,
+        "dtype_bytes": 2,
+        "llm_features_dim": 53248,
+        "score_matrix_bytes": 0,
+        "dequant_bytes": 0,
+        "fp8_cast_bytes": 0,
+        "lora_sidecar_bytes": 0
+      },
+      "measured_bytes": 4108320768,
+      "method": "reserved_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "RTX 4090 (CUDA, Ada), PyTorch native caching allocator, bf16, the real Ideogram-4.6-dev transformer fully resident, run_ideogram46_denoise over 2 steps with random bf16 text features (the text encoder is not in the peak). reserved_peak: torch.cuda.max_memory_reserved above its value just before the run (the 2048 px cases ran without the free-memory poller, which hung on large cases). One process measured every case of its file with the model loaded once and empty_cache before each case, not one fresh process per point. Case: 2048 + 2 refs cfg3 text48 neg12.",
+      "in_fit": true
+    }
+  ]
+}

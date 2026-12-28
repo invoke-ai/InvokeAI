@@ -213,6 +213,13 @@ from invokeai.backend.model_manager.starter_models.ideogram_4 import (
     ideogram_4_unconditional_int8,
     ideogram_4_unconditional_single_file,
 )
+from invokeai.backend.model_manager.starter_models.ideogram_4_6 import (
+    ideogram_4_6_bf16,
+    ideogram_4_6_fp8,
+    ideogram_4_6_int8,
+    ideogram_4_6_nf4,
+    ideogram_4_6_single_file,
+)
 from invokeai.backend.model_manager.starter_models.krea_2 import (
     krea2_raw,
     krea2_raw_fp8,
@@ -434,6 +441,11 @@ STARTER_MODELS: list[StarterModel] = [
     ideogram_4_unconditional_gguf_q5_k,
     ideogram_4_gguf_q5_1,
     ideogram_4_unconditional_gguf_q5_1,
+    ideogram_4_6_nf4,
+    ideogram_4_6_fp8,
+    ideogram_4_6_bf16,
+    ideogram_4_6_single_file,
+    ideogram_4_6_int8,
     cyberrealistic_sd1,
     rev_animated_sd1,
     dreamshaper_8_sd1,
@@ -901,6 +913,11 @@ ideogram_bundle: list[StarterModel] = [
     ideogram_4_nf4,
 ]
 
+# Same reasoning as Ideogram 4's bundle: the nf4 build is the 24GB CUDA path.
+ideogram_4_6_bundle: list[StarterModel] = [
+    ideogram_4_6_nf4,
+]
+
 # The working set for MiniMax H3 video+audio generation (~85 GB): shared components from
 # the official repo plus Comfy-Org's int8 single-file FL2VA and Ref2VA transformers and the
 # text encoder, and the three turbo (step-distillation) LoRAs for fast low-step rendering.
@@ -952,6 +969,7 @@ STARTER_BUNDLES: dict[str, StarterModelBundle] = {
     BaseModelType.MiniMaxH3Image: StarterModelBundle(name="MiniMax-H3-Image", models=minimax_h3_image_bundle),
     BaseModelType.LTX2: StarterModelBundle(name="LTX 2.5", models=ltx2_bundle),
     BaseModelType.Ideogram4: StarterModelBundle(name="Ideogram 4", models=ideogram_bundle),
+    BaseModelType.Ideogram46: StarterModelBundle(name="Ideogram 4.6", models=ideogram_4_6_bundle),
     BaseModelType.MossImage: StarterModelBundle(name="MOSS-Image", models=moss_image_bundle),
 }
 

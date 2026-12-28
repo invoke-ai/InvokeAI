@@ -22,6 +22,7 @@ export type ModelBase =
   | 'qwen-image-2-1'
   | 'z-image'
   | 'ideogram-4'
+  | 'ideogram-4-6'
   | 'krea-2'
   | 'anima'
   | 'moss-image'

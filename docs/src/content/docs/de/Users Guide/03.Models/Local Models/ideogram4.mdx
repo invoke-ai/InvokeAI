@@ -9,6 +9,8 @@ sidebar:
 
 Ideogram 4 ist ein Text-zu-Bild-Modell mit offenen Gewichten und einem besonderen **strukturierten JSON-Prompt**: Statt eines einzelnen Satzes ist das Modell darauf trainiert, eine Gesamtbeschreibung der Szene plus eine Liste von Regionen zu lesen, jede mit einer Bounding Box und eigenem Text. Invoke stellt dieses JSON für Sie zusammen.
 
+Sie suchen Bildbearbeitung mit Referenzbildern? Das ist [Ideogram 4.6](/users-guide/models/local-models/ideogram-4-6/), ein eigenes Modell mit eigener Seite.
+
 ### Lizenz
 
 Ideogram 4 wird unter der **Ideogram 4 Non-Commercial License** veröffentlicht. Die Gewichte dürfen nicht kommerziell genutzt werden, und Ausgaben dürfen nicht zum Aufbau konkurrierender Modelle verwendet werden. Ideogram beansprucht keine Rechte an den Bildern, die Sie generieren, aber die Lizenz erlaubt deren kommerzielle Nutzung nicht ausdrücklich. Die ideogram-ai-Repositories sind zugangsbeschränkt; die Kopie von Comfy-Org nicht, es gilt aber dieselbe Lizenz.
@@ -117,7 +119,7 @@ getrennte Attention-Projektionen, die Invoke fusioniert), als Einzeldateien oder
 abgeflachte Datei, die auch `input_proj`, `final_layer` oder die anderen Module der obersten Ebene trainiert, wird nicht erkannt.
 DoRA-Dateien und Dateien mit Schichten, die zu keinem
 Ideogram-4-Transformer-Modul passen, werden bei der Installation abgelehnt; LoHA-Dateien werden nicht erkannt. Fügen Sie sie im Abschnitt **Guidance**
-hinzu wie jedes andere Konzept.
+hinzu wie jedes andere Konzept. Eine für [Ideogram 4.6](/users-guide/models/local-models/ideogram-4-6/#lora) trainierte LoRA gehört zu diesem Modell und funktioniert nicht mit Ideogram 4; die Seite dort erklärt, wie InvokeAI beide unterscheidet.
 
 - **Beide Zweige.** Jede veröffentlichte Ideogram-4-LoRA ist ein Satz von Gewichten, der auf dem konditionalen Modell trainiert wurde. Invoke
   wendet sie auch auf den unkonditionalen Zweig an, so wie ai-toolkit beim Sampling vorgeht: Nur auf den konditionalen Zweig angewendet,

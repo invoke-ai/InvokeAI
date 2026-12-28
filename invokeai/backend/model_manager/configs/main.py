@@ -1711,7 +1711,24 @@ def _has_ideogram4_keys(state_dict: dict[str | int, Any]) -> bool:
             "adaln_proj.weight",
             "final_layer.linear.weight",
         )
-    )
+    ) and not _has_ideogram46_keys(state_dict)
+
+
+def _has_ideogram46_keys(state_dict: dict[str | int, Any]) -> bool:
+    """Fingerprint for Ideogram 4.6 single-file transformers, in the ComfyUI or the diffusers layout.
+
+    4.6 is Ideogram 4's transformer plus the reference-image path: ``ref_latent_proj`` projects the 4x4-patchified
+    reference latents. Every other tensor name Ideogram 4 has, so that one is what tells the files apart, in both
+    directions: Ideogram 4's fingerprint refuses it too. A ComfyUI ``model.diffusion_model.`` prefix is read through.
+    """
+    keys = {_strip_comfyui_key_prefix(key) for key in state_dict if isinstance(key, str)}
+    return {
+        "ref_latent_proj.weight",
+        "embed_image_indicator.weight",
+        "input_proj.weight",
+        "adaln_proj.weight",
+        "final_layer.linear.weight",
+    } <= keys
 
 
 def _ideogram4_branch_from_filename(filename: str) -> Ideogram4Branch:
@@ -1873,6 +1890,12 @@ def _raise_for_unsupported_comfy_quantization(
     )
 
 
+# What the 4.6 refusals offer instead: the builds that exist and load. No GGUF, no fp8_scaled single file.
+_IDEOGRAM46_SUPPORTED = (
+    "Install the bf16 or Comfy int8_convrot single file, or the Diffusers pipeline folder (bf16, fp8 or nf4)."
+)
+
+
 class Main_Checkpoint_Ideogram4_Config(Checkpoint_Config_Base, Main_Config_Base, Config_Base):
     """Model config for Ideogram 4 single-file transformer checkpoints (safetensors).
 
@@ -1948,6 +1971,63 @@ class Main_GGUF_Ideogram4_Config(Checkpoint_Config_Base, Main_Config_Base, Confi
         branch = override_fields.pop("branch", None) or _ideogram4_branch_or_raise(mod)
 
         return cls(**override_fields, branch=branch)
+
+
+class Main_Diffusers_Ideogram46_Config(Diffusers_Config_Base, Main_Config_Base, Config_Base):
+    """Model config for Ideogram 4.6 dev diffusers models (bf16, nf4 or fp8).
+
+    One ``transformer/`` (Ideogram 4 pairs two), a Qwen3-VL ``text_encoder/`` + ``tokenizer/`` and a FLUX.2-style
+    ``vae/``. The quantization of the component folders is read by the loader, not here.
+    """
+
+    base: Literal[BaseModelType.Ideogram46] = Field(BaseModelType.Ideogram46)
+
+    @classmethod
+    def from_model_on_disk(cls, mod: ModelOnDisk, override_fields: dict[str, Any]) -> Self:
+        raise_if_not_dir(mod)
+
+        raise_for_override_fields(cls, override_fields)
+
+        # The pipeline class name in model_index.json tells 4.6 from Ideogram 4 ("Ideogram4Pipeline").
+        raise_for_class_name(common_config_paths(mod.path), {"Ideogram46Pipeline"})
+
+        repo_variant = override_fields.pop("repo_variant", None) or cls._get_repo_variant_or_raise(mod)
+
+        return cls(**override_fields, repo_variant=repo_variant)
+
+
+class Main_Checkpoint_Ideogram46_Config(Checkpoint_Config_Base, Main_Config_Base, Config_Base):
+    """Model config for Ideogram 4.6 dev single-file transformers (safetensors).
+
+    ComfyUI's layout (fused ``attention.qkv`` / ``attention.o``, optionally behind ``model.diffusion_model.``) or
+    diffusers'. One file is the whole transformer; the Qwen3-VL 8B encoder and the FLUX.2 VAE are separate models,
+    selected on the loader node. bf16, ComfyUI scaled fp8 and ``int8_tensorwise`` (+convrot) load; nvfp4 is refused.
+    """
+
+    base: Literal[BaseModelType.Ideogram46] = Field(default=BaseModelType.Ideogram46)
+    format: Literal[ModelFormat.Checkpoint] = Field(default=ModelFormat.Checkpoint)
+
+    @classmethod
+    def from_model_on_disk(cls, mod: ModelOnDisk, override_fields: dict[str, Any]) -> Self:
+        raise_if_not_file(mod)
+
+        raise_for_override_fields(cls, override_fields)
+
+        state_dict = mod.load_state_dict()
+        if not _has_ideogram46_keys(state_dict):
+            raise NotAMatchError("state dict does not look like an Ideogram 4.6 transformer")
+
+        if _has_ggml_tensors(state_dict):
+            # `InvalidMatchError`, like nvfp4 below: no 4.6 GGUF loader exists, and falling through to `Unknown_Config`
+            # would register a multi-GiB model that nothing can load.
+            raise InvalidMatchError(
+                "this is a GGUF build of Ideogram 4.6, which is not supported. Install the bf16 or int8_convrot "
+                "single file, or the Diffusers pipeline (bf16, fp8 or nf4)."
+            )
+
+        _raise_for_unsupported_comfy_quantization(mod, state_dict, "Ideogram 4.6", supported=_IDEOGRAM46_SUPPORTED)
+
+        return cls(**override_fields)
 
 
 class Main_Diffusers_Krea2_Config(Diffusers_Config_Base, Main_Config_Base, Config_Base):

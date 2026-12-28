@@ -9,6 +9,8 @@ sidebar:
 
 Ideogram 4 es un modelo de texto a imagen de pesos abiertos con un característico **prompt JSON estructurado**: en lugar de una sola frase, el modelo está entrenado para leer una descripción general de la escena más una lista de regiones, cada una con un cuadro delimitador y su propio texto. Invoke ensambla este JSON por ti.
 
+¿Buscas edición de imágenes a partir de imágenes de referencia? Eso es [Ideogram 4.6](/users-guide/models/local-models/ideogram-4-6/), un modelo distinto con su propia página.
+
 ### Licencia
 
 Ideogram 4 se publica bajo la **Ideogram 4 Non-Commercial License**. Los pesos no se pueden usar con fines comerciales, y los resultados no se pueden usar para crear modelos de la competencia. Ideogram no reclama ningún derecho sobre las imágenes que generas, pero la licencia no concede explícitamente su uso comercial. Los repositorios de ideogram-ai tienen acceso restringido; la copia de Comfy-Org no, pero se aplica la misma licencia.
@@ -117,7 +119,7 @@ proyecciones de atención separadas, que Invoke fusiona), como archivos únicos 
 archivo aplanado que también entrena `input_proj`, `final_layer` u otros módulos de nivel superior no se reconoce.
 Los archivos DoRA, y los archivos con capas que no coinciden con ningún módulo del transformer de
 Ideogram 4, se rechazan al instalarlos; los archivos LoHA no se reconocen. Añádelos en la sección **Guidance**
-como cualquier otro concepto.
+como cualquier otro concepto. Una LoRA entrenada para [Ideogram 4.6](/users-guide/models/local-models/ideogram-4-6/#lora) pertenece a ese modelo y no funciona con Ideogram 4; la página correspondiente explica cómo InvokeAI distingue ambos.
 
 - **Ambas ramas.** Todos los LoRAs de Ideogram 4 publicados son un único conjunto de pesos entrenado sobre el modelo condicional. Invoke
   también lo aplica a la rama incondicional, igual que hace el muestreo de ai-toolkit: aplicado solo a la rama condicional, la

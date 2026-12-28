@@ -15,6 +15,7 @@ export const SUPPORTED_GENERATE_BASES = [
   'qwen-image',
   'z-image',
   'ideogram-4',
+  'ideogram-4-6',
   'krea-2',
   'qwen-image-2-1',
   'wan',

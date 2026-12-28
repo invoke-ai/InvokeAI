@@ -55,7 +55,7 @@ describe('variant options', () => {
 
   it('offers both Qwen3-VL sizes, because the field is required on the config', () => {
     expect(getVariantOptionsFor('any', 'qwen3_vl_encoder')).toEqual(['qwen3_vl_4b', 'qwen3_vl_8b']);
-    expect(getModelVariantLabel('qwen3_vl_8b')).toBe('Qwen3-VL 8B (Ideogram 4, Qwen-Image-2.1)');
+    expect(getModelVariantLabel('qwen3_vl_8b')).toBe('Qwen3-VL 8B (Ideogram 4, Ideogram 4.6, Qwen-Image-2.1)');
     expect(getVariantOptionsFor('minimax-h3', 'qwen3_vl_encoder')).toEqual([]);
     expect(getVariantOptionsFor('any', 'qwen3_vl_vision_tower')).toEqual(['qwen3_vl_4b', 'qwen3_vl_8b']);
   });

@@ -37,6 +37,28 @@ def encode_qwen3vl_prompt(
     part: its first parameter can then sit in RAM, and inputs placed next to it would run every
     streamed layer on the CPU. Defaults to that first parameter's device.
     """
+    if device is None:
+        device = next(text_encoder.parameters()).device
+
+    # Chat-format and tokenize, matching Ideogram4Pipeline._tokenize.
+    messages = [{"role": "user", "content": [{"type": "text", "text": prompt}]}]
+    text = tokenizer.apply_chat_template(messages, add_generation_prompt=True, tokenize=False)
+    return encode_qwen3vl_text(text, tokenizer, text_encoder, max_text_tokens=max_text_tokens, device=device)
+
+
+def encode_qwen3vl_text(
+    text: str,
+    tokenizer,
+    text_encoder,
+    *,
+    max_text_tokens: int = MAX_TEXT_TOKENS,
+    device: torch.device | None = None,
+) -> torch.Tensor:
+    """Encode an already templated prompt into the stacked hidden-state features, ``(num_text_tokens, 53248)``.
+
+    What differs between Ideogram 4 and Ideogram 4.6 is only the text they template (see
+    :func:`encode_qwen3vl_prompt` and ``ideogram46.text_encoding``); the encoder pass is the same.
+    """
     # Importing here keeps module import cheap and tolerant of transformers versions
     # that lay out the masking utilities differently.
     from transformers.masking_utils import create_causal_mask
@@ -44,9 +66,6 @@ def encode_qwen3vl_prompt(
     if device is None:
         device = next(text_encoder.parameters()).device
 
-    # Chat-format and tokenize, matching Ideogram4Pipeline._tokenize.
-    messages = [{"role": "user", "content": [{"type": "text", "text": prompt}]}]
-    text = tokenizer.apply_chat_template(messages, add_generation_prompt=True, tokenize=False)
     encoded = tokenizer(text, return_tensors="pt", add_special_tokens=False)
     token_ids = encoded["input_ids"].to(device)  # (1, L)
     num_text_tokens = int(token_ids.shape[1])
@@ -68,7 +87,7 @@ def encode_qwen3vl_prompt(
         config=language_model.config,
         inputs_embeds=inputs_embeds,
         attention_mask=attention_mask,
-        past_key_values=None,
+        cache=None,
         position_ids=text_position_ids,
     )
     position_embeddings = language_model.rotary_emb(inputs_embeds, mrope_position_ids)
@@ -81,7 +100,6 @@ def encode_qwen3vl_prompt(
             hidden_states,
             attention_mask=causal_mask,
             position_ids=text_position_ids,
-            past_key_values=None,
             position_embeddings=position_embeddings,
         )
         if layer_idx in tap_set:

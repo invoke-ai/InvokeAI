@@ -73,6 +73,7 @@ The rows describe full-precision files, unless a row says otherwise. Quantized s
 | FLUX.3 | Yes |
 | Z-Image, Anima, Krea-2, Qwen-Image, Qwen-Image-2.1, ERNIE-Image, MOSS-Image | Yes |
 | Ideogram 4, single-file safetensors | Yes, for each transformer branch's file |
+| Ideogram 4.6, bf16 Diffusers folder and bf16 single file | Yes |
 | LTX-2 | Yes |
 | Wan (checkpoint and Diffusers) | Yes |
 | ControlNet (SD1, SD2, SDXL), T2I-Adapter | Yes |
@@ -82,7 +83,11 @@ The rows describe full-precision files, unless a row says otherwise. Quantized s
 | FLUX.1, FLUX.2, Z-Image and Qwen-Image ControlNets | No: not implemented yet |
 | MiniMax H3 | No: not implemented yet |
 | Ideogram 4, Diffusers folder | No: published only as nf4 or fp8 |
+| Ideogram 4.6, fp8 folder | No: stores float8 already |
+| Ideogram 4.6, nf4 folder and int8 single file | No: they keep their quantized layers as stored |
 | LoRA, ControlLoRA | No: patched into the base model, not run alone |
+
+The Model Manager offers the setting on every Ideogram 4.6 model, an exception to the rule above that it is shown only where it changes something. On the fp8 and nf4 folders and the int8 single file it does nothing: they keep their quantized layers as stored, and the folders log `FP8 Storage skipped for <model> - this quantized build keeps its quantized layers as stored …` when it is on.
 
 <details>
 <summary>Which layers inside a model stay at full precision</summary>

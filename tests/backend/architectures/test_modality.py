@@ -27,7 +27,7 @@ def test_every_architecture_declares_its_modality() -> None:
 
 
 def test_the_slug_is_not_the_base_value() -> None:
-    """Seven of fourteen slugs differ from the enum value, which is why they are declared.
+    """Eight of fifteen slugs differ from the enum value, which is why they are declared.
 
     These strings sit in the metadata of every image a user has generated. Deriving them — by
     replacing `-` with `_`, say — would produce `ideogram_4` where the truth is `ideogram4`, and
@@ -38,6 +38,7 @@ def test_the_slug_is_not_the_base_value() -> None:
         BaseModelType.ZImage: "z_image",
         BaseModelType.ErnieImage: "ernie_image",
         BaseModelType.Ideogram4: "ideogram4",
+        BaseModelType.Ideogram46: "ideogram46",
         BaseModelType.QwenImage: "qwen_image",
         BaseModelType.Krea2: "krea2",
         BaseModelType.MiniMaxH3: "minimax_h3",

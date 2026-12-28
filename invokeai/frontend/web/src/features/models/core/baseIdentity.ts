@@ -21,6 +21,7 @@ export type ModelBaseColorPalette =
   | 'lime'
   | 'mint'
   | 'orange'
+  | 'orchid'
   | 'peach'
   | 'periwinkle'
   | 'pink'
@@ -122,6 +123,12 @@ export const MODEL_BASES = {
     base: 'ideogram-4',
     label: 'Ideogram 4',
     colorPalette: 'lavender',
+  },
+  'ideogram-4-6': {
+    base: 'ideogram-4-6',
+    label: 'Ideogram 4.6',
+    // A magenta step on from Ideogram 4's lavender: their models and LoRAs do not mix.
+    colorPalette: 'orchid',
   },
   'krea-2': {
     base: 'krea-2',

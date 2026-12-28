@@ -9,6 +9,8 @@ sidebar:
 
 Ideogram 4 is an open-weight text-to-image model with a distinctive **structured JSON prompt**: instead of a single sentence, the model is trained to read an overall scene description plus a list of regions, each with a bounding box and its own text. Invoke assembles this JSON for you.
 
+Looking for image editing from reference images? That is [Ideogram 4.6](/users-guide/models/local-models/ideogram-4-6/), a separate model with its own page.
+
 ### License
 
 Ideogram 4 is released under the **Ideogram 4 Non-Commercial License**. The weights may not be used commercially, and outputs may not be used to build competing models. Ideogram claims no rights in images you generate, but the license does not explicitly grant commercial use of them. The ideogram-ai repositories are gated; the Comfy-Org copy is not, but the same license applies.
@@ -118,7 +120,7 @@ split attention projections, which Invoke fuses), as single files or as a
 flattened file that also trains `input_proj`, `final_layer` or the other top-level modules is not recognized.
 DoRA files, and files with layers that match no Ideogram 4
 transformer module, are refused when you install them; LoHA files are not recognized. Add them in the **Guidance**
-section like any other concept.
+section like any other concept. A LoRA trained for [Ideogram 4.6](/users-guide/models/local-models/ideogram-4-6/#lora) belongs to that model and does not work with Ideogram 4; the page there explains how InvokeAI tells the two apart.
 
 - **Both branches.** Every published Ideogram 4 LoRA is one set of weights trained on the conditional model. Invoke
   applies it to the unconditional branch as well, the way ai-toolkit samples: applied to the conditional branch alone,

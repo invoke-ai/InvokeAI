@@ -835,7 +835,7 @@ def test_the_connector_map_is_a_bijection_onto_the_real_connectors() -> None:
 
 def test_the_vocoder_map_is_a_bijection_onto_the_real_vocoder() -> None:
     from accelerate import init_empty_weights
-    from diffusers.pipelines.ltx2.vocoder import LTX2VocoderWithBWE
+    from diffusers import LTX2VocoderWithBWE
 
     with init_empty_weights():
         model = LTX2VocoderWithBWE(in_channels=4, hidden_channels=8, bwe_in_channels=4, bwe_hidden_channels=8)

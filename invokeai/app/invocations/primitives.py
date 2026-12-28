@@ -21,6 +21,7 @@ from invokeai.app.invocations.fields import (
     Flux3ConditioningField,
     FluxConditioningField,
     Ideogram4ConditioningField,
+    Ideogram46ConditioningField,
     ImageField,
     Input,
     InputField,
@@ -519,6 +520,17 @@ class Ideogram4ConditioningOutput(BaseInvocationOutput):
     @classmethod
     def build(cls, conditioning_name: str) -> "Ideogram4ConditioningOutput":
         return cls(conditioning=Ideogram4ConditioningField(conditioning_name=conditioning_name))
+
+
+@invocation_output("ideogram46_conditioning_output")
+class Ideogram46ConditioningOutput(BaseInvocationOutput):
+    """Base class for nodes that output an Ideogram 4.6 text conditioning tensor."""
+
+    conditioning: Ideogram46ConditioningField = OutputField(description=FieldDescriptions.cond)
+
+    @classmethod
+    def build(cls, conditioning_name: str) -> "Ideogram46ConditioningOutput":
+        return cls(conditioning=Ideogram46ConditioningField(conditioning_name=conditioning_name))
 
 
 @invocation_output("qwen_image_conditioning_output")

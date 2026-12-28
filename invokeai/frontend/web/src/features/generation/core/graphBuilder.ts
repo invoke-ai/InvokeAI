@@ -236,6 +236,7 @@ export const RECORDED_COMPONENT_FIELDS: Readonly<Record<string, Readonly<Record<
     unconditional_model: ['ideogram4_unconditional_model'],
     vae_model: ['vae'],
   },
+  ideogram46_model_loader: { qwen3_vl_encoder_model: ['qwen3_vl_encoder'], vae_model: ['vae'] },
   krea2_model_loader: {
     qwen3_vl_encoder_model: ['qwen3_vl_encoder'],
     qwen3_vl_vision_tower_model: ['qwen3_vl_vision_tower'],

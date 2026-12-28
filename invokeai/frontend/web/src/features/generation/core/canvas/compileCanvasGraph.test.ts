@@ -44,6 +44,13 @@ const flux3Model: MainModelConfig = {
   type: 'main',
   variant: 'flux3_klein',
 };
+const ideogram46Model: MainModelConfig = {
+  base: 'ideogram-4-6',
+  format: 'diffusers',
+  key: 'ideogram46-model',
+  name: 'Ideogram 4.6',
+  type: 'main',
+};
 const cogView4Model: MainModelConfig = { base: 'cogview4', key: 'cog-model', name: 'CogView4', type: 'main' };
 const qwenImageModel: MainModelConfig = {
   base: 'qwen-image',
@@ -196,6 +203,15 @@ const BASE_CASES: BaseCase[] = [
     denoiseType: 'flux3_denoise',
     txt2imgMode: 'flux3_txt2img',
     img2imgMode: 'flux3_img2img',
+    optimizedDenoising: true,
+  },
+  {
+    model: ideogram46Model,
+    encodeType: 'flux2_vae_encode',
+    outputType: 'flux2_vae_decode',
+    denoiseType: 'ideogram46_denoise',
+    txt2imgMode: 'ideogram46_txt2img',
+    img2imgMode: 'ideogram46_img2img',
     optimizedDenoising: true,
   },
   {

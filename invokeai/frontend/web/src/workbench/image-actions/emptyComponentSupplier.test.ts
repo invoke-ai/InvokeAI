@@ -303,6 +303,7 @@ describe('empty component supplier', () => {
         'flux2',
         'flux3',
         'ideogram-4',
+        'ideogram-4-6',
         'krea-2',
         'minimax-h3-image',
         'moss-image',

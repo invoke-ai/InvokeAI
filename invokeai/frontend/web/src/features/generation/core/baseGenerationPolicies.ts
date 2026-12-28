@@ -104,6 +104,7 @@ import {
   getPidDecoderBaseForMainBase,
   getPidDimensionOverrides,
 } from './pid';
+import { getEffectiveReferenceImage } from './referenceImage';
 import {
   DEFAULT_REFINER_CFG_SCALE,
   DEFAULT_REFINER_NEGATIVE_AESTHETIC_SCORE,
@@ -1158,6 +1159,7 @@ const BUNDLED_MAIN_SLOTS: Partial<Record<string, readonly GenerateComponentValue
   flux: ['t5EncoderModel', 'clipEmbedModel', 'vae'],
   flux3: ['qwen3VLEncoderModel', 'vae'],
   'ideogram-4': ['ideogram4UnconditionalModel', 'qwen3VLEncoderModel', 'vae'],
+  'ideogram-4-6': ['qwen3VLEncoderModel', 'vae'],
   'krea-2': ['qwen3VLEncoderModel', 'vae'],
   'moss-image': ['qwen35EncoderModel', 'vae'],
   'qwen-image-2-1': ['qwen3VLEncoderModel', 'vae'],
@@ -1734,6 +1736,27 @@ const getBaseComponentSectionPolicy = (
           missingMessage: 'Generate needs a VAE for non-Diffusers Ideogram 4 models.',
         },
       ]);
+    case 'ideogram-4-6':
+      return createPolicy(model.format !== 'diffusers', [
+        {
+          ...qwen3VlEncoderSlot(
+            'Ideogram 4.6 conditions on the Qwen3-VL 8B encoder. Required for non-Diffusers Ideogram 4.6 models; ' +
+              'otherwise an optional override.',
+            isQwen3Vl8bEncoder
+          ),
+          required: (ctx) => ctx.model.format !== 'diffusers',
+          missingMessage: 'Generate needs a Qwen3-VL 8B Encoder for non-Diffusers Ideogram 4.6 models.',
+        },
+        {
+          ...vaeSlot(
+            'Ideogram 4.6 decodes with the 32-channel FLUX.2 VAE. Required for non-Diffusers Ideogram 4.6 models; ' +
+              'otherwise an optional override.',
+            isAcceptedVae
+          ),
+          required: (ctx) => ctx.model.format !== 'diffusers',
+          missingMessage: 'Generate needs a VAE for non-Diffusers Ideogram 4.6 models.',
+        },
+      ]);
     case 'wan':
       return createPolicy(model.format !== 'diffusers', [
         {
@@ -2204,6 +2227,7 @@ const LORA_SUPPORTED_BASES: ReadonlySet<string> = new Set<SupportedGenerateBase>
   'flux2',
   'flux3',
   'ideogram-4',
+  'ideogram-4-6',
   'krea-2',
   'minimax-h3-image',
   'moss-image',
@@ -2382,8 +2406,8 @@ const getFamilyDefaultReferenceImageConfig = (
     return { image, type: 'external_reference_image' };
   }
 
-  // FLUX.3 takes its references exactly as FLUX.2 does: plain images, VAE-encoded by the denoiser.
-  if (modelBase === 'flux2' || modelBase === 'flux3') {
+  // FLUX.3 and Ideogram 4.6 take their references exactly as FLUX.2 does: plain images, VAE-encoded by the denoiser.
+  if (modelBase === 'flux2' || modelBase === 'flux3' || modelBase === 'ideogram-4-6') {
     return { image, type: 'flux2_reference_image' };
   }
 
@@ -2420,7 +2444,10 @@ const getReferenceImageConfigSupported = (
     case 'external_reference_image':
       return model.type === 'external_image_generator' && model.capabilities?.supports_reference_images === true;
     case 'flux2_reference_image':
-      return model.type !== 'external_image_generator' && (model.base === 'flux2' || model.base === 'flux3');
+      return (
+        model.type !== 'external_image_generator' &&
+        (model.base === 'flux2' || model.base === 'flux3' || model.base === 'ideogram-4-6')
+      );
     case 'qwen_image_reference_image':
       return model.type !== 'external_image_generator' && model.base === 'qwen-image' && model.variant === 'edit';
     case 'krea2_edit_reference_image':
@@ -3134,6 +3161,34 @@ export const getGenerationModelAvailabilityReasons = (
   models: readonly ModelConfig[]
 ): string[] => getGenerationModelAvailabilityIssues(model, settings, models).map(({ message }) => message);
 
+// Ideogram 4.6's size limits, mirroring invokeai/backend/ideogram46/layout.py (`MIN_IMAGE_SIDE`, `MAX_IMAGE_SIDE`, `MAX_IMAGE_PIXELS`, `MAX_ASPECT_RATIO`,
+// `MAX_REFERENCE_TOKENS`, `MAX_REFERENCE_PIXELS`, `PIXELS_PER_REFERENCE_TOKEN`). The denoise node refuses a size outside them.
+const IDEOGRAM46_MIN_SIDE = 256;
+const IDEOGRAM46_MAX_SIDE = 8192;
+const IDEOGRAM46_MAX_IMAGE_PIXELS = 4096 * 4096;
+const IDEOGRAM46_MAX_ASPECT = 6;
+const IDEOGRAM46_MAX_REFERENCE_TOKENS = 20480;
+const IDEOGRAM46_MAX_REFERENCE_PIXELS = 4096 * 4096;
+const IDEOGRAM46_PIXELS_PER_REFERENCE_TOKEN = 32;
+
+/** A reference image's size after the backend snaps it down to the reference token grid (`snap_reference_size`). */
+const snapIdeogram46ReferenceSize = (width: number, height: number): { height: number; width: number } => {
+  const step = IDEOGRAM46_PIXELS_PER_REFERENCE_TOKEN;
+  const scale = Math.min(1, Math.sqrt(IDEOGRAM46_MAX_REFERENCE_PIXELS / (width * height)));
+
+  return {
+    height: Math.max(step, Math.floor(Math.floor(height * scale) / step) * step),
+    width: Math.max(step, Math.floor(Math.floor(width * scale) / step) * step),
+  };
+};
+
+/** Every check of `check_image_size`. A reference image is held to it after the snap, so a very wide one can fail on its side. */
+const isIdeogram46SizeSupported = ({ height, width }: { height: number; width: number }): boolean =>
+  Math.min(width, height) >= IDEOGRAM46_MIN_SIDE &&
+  Math.max(width, height) <= IDEOGRAM46_MAX_SIDE &&
+  width * height <= IDEOGRAM46_MAX_IMAGE_PIXELS &&
+  Math.max(width, height) <= IDEOGRAM46_MAX_ASPECT * Math.min(width, height);
+
 const getDimensionValidationIssues = (model: GenerateModelConfig, settings: GenerateSettings): GenerationIssue[] => {
   const issues: GenerationIssue[] = [];
   // Native target dimensions must be divisible by model grid × 4.
@@ -3240,6 +3295,20 @@ const getDimensionValidationIssues = (model: GenerateModelConfig, settings: Gene
     }
   }
 
+  if (issues.length === 0 && model.type !== 'external_image_generator' && model.base === 'ideogram-4-6') {
+    if (!isIdeogram46SizeSupported(settings)) {
+      issues.push(
+        issue(
+          'dimensions:ideogram46Size',
+          'ideogram46Size',
+          `Ideogram 4.6 needs each side to be at least ${IDEOGRAM46_MIN_SIDE} pixels and an aspect ratio of at most ${IDEOGRAM46_MAX_ASPECT}:1.`,
+          target,
+          { aspect: IDEOGRAM46_MAX_ASPECT, min: IDEOGRAM46_MIN_SIDE }
+        )
+      );
+    }
+  }
+
   return issues;
 };
 
@@ -3309,6 +3378,58 @@ const getReferenceImageValidationIssues = (
         }
       )
     );
+  }
+
+  if (model.type !== 'external_image_generator' && model.base === 'ideogram-4-6') {
+    const snapped: { height: number; width: number }[] = [];
+
+    for (const [position, referenceImage] of settings.referenceImages.entries()) {
+      const { image } = referenceImage.config;
+
+      if (!referenceImage.isEnabled || !image || !getReferenceImageConfigSupported(model, referenceImage)) {
+        continue;
+      }
+
+      const { height, width } = getEffectiveReferenceImage(image);
+      const size = snapIdeogram46ReferenceSize(width, height);
+
+      if (isIdeogram46SizeSupported(size)) {
+        snapped.push(size);
+      } else {
+        issues.push(
+          issue(
+            `referenceImages:ideogram46Size:${referenceImage.id}`,
+            'ideogram46ReferenceSize',
+            `${englishReferenceName(referenceImage, position + 1)} is ${width}×${height}, which Ideogram 4.6 cannot use: each side must be between ${IDEOGRAM46_MIN_SIDE} and ${IDEOGRAM46_MAX_SIDE} pixels and the aspect ratio at most ${IDEOGRAM46_MAX_ASPECT}:1. Turn it off, or replace it.`,
+            referenceImageTarget(referenceImage.id),
+            {
+              ...referenceNameValues(referenceImage, position + 1),
+              aspect: IDEOGRAM46_MAX_ASPECT,
+              height,
+              max: IDEOGRAM46_MAX_SIDE,
+              min: IDEOGRAM46_MIN_SIDE,
+              width,
+            },
+            { kind: 'turnOffReferenceImages', referenceImageIds: [referenceImage.id] }
+          )
+        );
+      }
+    }
+
+    const step = IDEOGRAM46_PIXELS_PER_REFERENCE_TOKEN;
+    const tokens = snapped.reduce((sum, { height, width }) => sum + (width / step) * (height / step), 0);
+
+    if (tokens > IDEOGRAM46_MAX_REFERENCE_TOKENS) {
+      issues.push(
+        issue(
+          'referenceImages:ideogram46Tokens',
+          'ideogram46ReferenceTokens',
+          `The reference images need ${tokens} of the ${IDEOGRAM46_MAX_REFERENCE_TOKENS} tokens Ideogram 4.6 takes. Use fewer or smaller reference images.`,
+          REFERENCE_IMAGES_TARGET,
+          { max: IDEOGRAM46_MAX_REFERENCE_TOKENS, tokens }
+        )
+      );
+    }
   }
 
   settings.referenceImages.forEach((referenceImage, position) => {
@@ -3940,6 +4061,7 @@ const DENOISING_START_CLIPPING: Partial<Record<string, DenoisingStartClipping>> 
   flux: SIGMA_CLIPPING,
   flux2: SIGMA_CLIPPING,
   flux3: SIGMA_CLIPPING,
+  'ideogram-4-6': SIGMA_CLIPPING,
   'krea-2': {
     kind: 'step',
     rounding: 'round',
