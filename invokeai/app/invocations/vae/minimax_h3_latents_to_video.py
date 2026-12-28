@@ -47,6 +47,18 @@ def _iter_decoded_frames(decoded: torch.Tensor) -> Iterator[np.ndarray]:
         yield (255.0 * frame).round().clamp(0, 255).byte().numpy()
 
 
+def _decode_under_autocast(vae: AutoencoderKLMiniMaxH3, latents: torch.Tensor, device_type: str) -> torch.Tensor:
+    """Upstream's verified decode recipe: float16 autocast over the fp32 weights."""
+    # Autocast makes `proj_in` emit fp16, and the decoder would round its register tokens to match. A float32 output
+    # keeps them, and the residual stream, in full precision.
+    keep_float32 = vae.decoder.proj_in.register_forward_hook(lambda _module, _args, output: output.float())
+    # cache_enabled=False: autocast's weight-cast cache would otherwise pin fp16 copies of the whole fp32 decoder
+    # (~4.5 GiB) for the full decode — a cost the working-memory estimate does not budget, which on ROCm is a hard
+    # hipBLAS failure when partial loading has packed VRAM to the reservation. Per-op recasts are transient.
+    with keep_float32, torch.autocast(device_type=device_type, dtype=torch.float16, cache_enabled=False):
+        return vae.decode(latents, return_dict=False)[0]
+
+
 def decode_video_latents(
     context: InvocationContext,
     vae_field: VAEField,
@@ -107,16 +119,10 @@ def decode_video_latents(
             latents = latents * latents_std + latents_mean
 
             if device.type == "cuda":
-                # Upstream's verified decode recipe: float16 autocast over the fp32 weights.
                 # ROCm devices also report as "cuda" and take this path: fp32 decode there falls
                 # back to math-backend attention (AOTriton's fused SDPA kernels are fp16/bf16 only),
                 # making the ViT decoder many times slower than the same decode under autocast.
-                # cache_enabled=False: autocast's weight-cast cache would otherwise pin fp16 copies
-                # of the whole fp32 decoder (~4.5 GiB) for the full decode — a cost the working-
-                # memory estimate does not budget, which on ROCm is a hard hipBLAS failure when
-                # partial loading has packed VRAM to the reservation. Per-op recasts are transient.
-                with torch.autocast(device_type="cuda", dtype=torch.float16, cache_enabled=False):
-                    decoded = vae.decode(latents, return_dict=False)[0]
+                decoded = _decode_under_autocast(vae, latents, "cuda")
             else:
                 # MPS/CPU: fp16 autocast is unverified there; decode in the weights' dtype.
                 decoded = vae.decode(latents, return_dict=False)[0]

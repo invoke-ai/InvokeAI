@@ -274,8 +274,8 @@ def encode_reference_video(
     Returns ``(rows, (num_latent_frames, latent_height, latent_width))``. The frame count is
     snapped DOWN to ``17 * n + 5`` first, then the stack goes through the VAE's temporal
     chunking. The pixels move to the device one 17-frame chunk at a time — each chunk encodes
-    independently, so the result is bit-identical to ``vae._encode`` over the whole stack under
-    the same :func:`vae_encode_autocast` precision, while never materializing the full float32
+    independently, so the result is bit-identical to ``vae._encode`` over the whole (multi-frame)
+    stack under the same :func:`vae_encode_autocast` precision, while never materializing the full float32
     pixel tensor on the device.
     """
     frames = frames[: snap_reference_num_frames(frames.shape[0])]
