@@ -1581,7 +1581,18 @@ describe('CurrentImageFlowNode', () => {
     const frame = host.querySelector('.react-flow__node img')!.getBoundingClientRect();
     const from = { x: frame.left + frame.width / 2, y: frame.top + frame.height / 2 };
 
-    await commands.mouseDragPath([from, { x: from.x + 30, y: from.y + 30 }], window.innerWidth);
+    try {
+      await commands.mouseDragPath([from, { x: from.x + 30, y: from.y + 30 }], window.innerWidth);
+    } finally {
+      // dnd-kit removes its document click blocker asynchronously after a drop.
+      await vi.waitFor(() => {
+        const reachedHost = vi.fn();
+        host.addEventListener('click', reachedHost);
+        host.dispatchEvent(new Event('click'));
+        host.removeEventListener('click', reachedHost);
+        expect(reachedHost).toHaveBeenCalledOnce();
+      });
+    }
     expect(onDragStart).toHaveBeenCalledOnce();
     expect(onDragStart.mock.calls[0]![0].active.data.current).toEqual({
       items: [{ kind: 'image', name: 'recent.png' }],
@@ -1618,6 +1629,7 @@ describe('CurrentImageFlowNode', () => {
 
     // A pointer press opens it below the button too, not at the pointer.
     await act(() => userEvent.click(menuButton()!));
+    expect(openItemContextMenu).toHaveBeenCalledTimes(2);
     expect(openItemContextMenu.mock.lastCall![0]).toMatchObject({ x: button.left, y: button.bottom });
 
     exportMocks.progressImage = { dataUrl: outputImage(1, 1), height: 1, width: 1 };
