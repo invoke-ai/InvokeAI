@@ -1,19 +1,25 @@
-from contextlib import ExitStack
+import json
 
 import torch
 
 from invokeai.app.invocations.baseinvocation import BaseInvocation, Classification, invocation
-from invokeai.app.invocations.fields import FieldDescriptions, Input, InputField, UIComponent
+from invokeai.app.invocations.fields import (
+    FieldDescriptions,
+    Ideogram4ConditioningField,
+    Input,
+    InputField,
+    UIComponent,
+)
+from invokeai.app.invocations.metadata import extract_encoder_model
 from invokeai.app.invocations.model import Qwen3EncoderField
 from invokeai.app.invocations.primitives import Ideogram4ConditioningOutput
 from invokeai.app.services.shared.invocation_context import InvocationContext
 from invokeai.backend.ideogram4.text_encoding import encode_qwen3vl_prompt
-from invokeai.backend.quantization.dequantizing_linear import peak_dequant_transient_bytes
 from invokeai.backend.stable_diffusion.diffusion.conditioning_data import (
     ConditioningFieldData,
     Ideogram4ConditioningInfo,
 )
-from invokeai.backend.util.devices import TorchDevice
+from invokeai.backend.text_encoder import text_encoder_on_device
 
 
 @invocation(
@@ -21,7 +27,7 @@ from invokeai.backend.util.devices import TorchDevice
     title="Prompt - Ideogram 4",
     tags=["prompt", "conditioning", "ideogram4"],
     category="conditioning",
-    version="1.0.0",
+    version="1.1.0",
     classification=Classification.Prototype,
     idle_gpu_offloadable=True,
 )
@@ -46,22 +52,11 @@ class Ideogram4TextEncoderInvocation(BaseInvocation):
     def invoke(self, context: InvocationContext) -> Ideogram4ConditioningOutput:
         text_encoder_info = context.models.load(self.qwen3_encoder.text_encoder)
         tokenizer_info = context.models.load(self.qwen3_encoder.tokenizer)
+        tokenizer = tokenizer_info.model
 
-        # A GGUF build dequantizes each Linear per forward, a transient its resident size does not cover;
-        # zero for other builds.
-        dequant_bytes = peak_dequant_transient_bytes(
-            text_encoder_info.model, TorchDevice.choose_bfloat16_safe_dtype(text_encoder_info.compute_device)
-        )
-        with ExitStack() as exit_stack:
-            (_, text_encoder) = exit_stack.enter_context(
-                text_encoder_info.model_on_device(working_mem_bytes=dequant_bytes)
-            )
-            (_, tokenizer) = exit_stack.enter_context(tokenizer_info.model_on_device())
-
+        with text_encoder_on_device(text_encoder_info) as encoder:
             context.util.signal_progress("Running Qwen3-VL text encoder")
-            prompt_embeds = encode_qwen3vl_prompt(
-                self.prompt, tokenizer, text_encoder, device=text_encoder_info.compute_device
-            )
+            prompt_embeds = encode_qwen3vl_prompt(self.prompt, tokenizer, encoder.model, device=encoder.device)
 
         # Move to CPU for storage to save VRAM.
         prompt_embeds = prompt_embeds.detach().to("cpu")
@@ -69,4 +64,35 @@ class Ideogram4TextEncoderInvocation(BaseInvocation):
             conditionings=[Ideogram4ConditioningInfo(prompt_embeds=prompt_embeds)]
         )
         conditioning_name = context.conditioning.save(conditioning_data)
-        return Ideogram4ConditioningOutput.build(conditioning_name)
+        typed_prompt, ideogram4_caption, color_palette = self._extract_caption(self.prompt)
+        return Ideogram4ConditioningOutput(
+            conditioning=Ideogram4ConditioningField(
+                conditioning_name=conditioning_name,
+                prompt=typed_prompt,
+                ideogram4_caption=ideogram4_caption,
+                color_palette=color_palette,
+                qwen3_vl_encoder=extract_encoder_model(self.qwen3_encoder),
+            )
+        )
+
+    @staticmethod
+    def _extract_caption(prompt: str) -> tuple[str, str | None, list[str] | None]:
+        trimmed = prompt.strip()
+        if not trimmed.startswith("{"):
+            return prompt, None, None
+        try:
+            parsed = json.loads(trimmed)
+        except ValueError:
+            return prompt, None, None
+        if isinstance(parsed, dict) and "high_level_description" in parsed and "compositional_deconstruction" in parsed:
+            raw_desc = parsed.get("high_level_description")
+            typed_prompt = raw_desc if isinstance(raw_desc, str) else prompt
+            style_desc = parsed.get("style_description")
+            raw_palette = style_desc.get("color_palette") if isinstance(style_desc, dict) else None
+            palette = (
+                [c for c in raw_palette if isinstance(c, str)]
+                if isinstance(raw_palette, list) and all(isinstance(c, str) for c in raw_palette) and raw_palette
+                else None
+            )
+            return typed_prompt, prompt, palette
+        return prompt, None, None

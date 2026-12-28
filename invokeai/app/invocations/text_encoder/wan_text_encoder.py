@@ -6,17 +6,17 @@ from invokeai.app.invocations.fields import (
     Input,
     InputField,
     UIComponent,
+    WanConditioningField,
 )
+from invokeai.app.invocations.metadata import extract_standalone_encoder_and_source
 from invokeai.app.invocations.model import WanT5EncoderField
 from invokeai.app.invocations.primitives import WanConditioningOutput
 from invokeai.app.services.shared.invocation_context import InvocationContext
-from invokeai.backend.model_manager.load.model_cache.utils import get_effective_device
-from invokeai.backend.quantization.dequantizing_linear import peak_dequant_transient_bytes
 from invokeai.backend.stable_diffusion.diffusion.conditioning_data import (
     ConditioningFieldData,
     WanConditioningInfo,
 )
-from invokeai.backend.util.devices import TorchDevice
+from invokeai.backend.text_encoder import text_encoder_on_device
 
 # Wan models are trained with 512-token text sequences (matches the
 # upstream config.json's ``text_len: 512`` and the WanPipeline.__call__
@@ -31,7 +31,7 @@ WAN_T5_MAX_SEQ_LEN = 512
     title="Prompt - Wan 2.2",
     tags=["prompt", "conditioning", "wan"],
     category="conditioning",
-    version="1.0.0",
+    version="1.1.0",
     classification=Classification.Prototype,
     idle_gpu_offloadable=True,
 )
@@ -62,7 +62,15 @@ class WanTextEncoderInvocation(BaseInvocation):
             conditionings=[WanConditioningInfo(prompt_embeds=prompt_embeds, prompt_attention_mask=attention_mask)]
         )
         conditioning_name = context.conditioning.save(conditioning_data)
-        return WanConditioningOutput.build(conditioning_name)
+        wan_t5_encoder_model, wan_component_source = extract_standalone_encoder_and_source(self.wan_t5_encoder)
+        return WanConditioningOutput(
+            conditioning=WanConditioningField(
+                conditioning_name=conditioning_name,
+                prompt=self.prompt,
+                wan_t5_encoder_model=wan_t5_encoder_model,
+                wan_component_source=wan_component_source,
+            )
+        )
 
     def _encode(self, context: InvocationContext) -> tuple[torch.Tensor, torch.Tensor | None]:
         from diffusers.pipelines.wan.pipeline_wan import prompt_clean
@@ -75,26 +83,21 @@ class WanTextEncoderInvocation(BaseInvocation):
         # (main-model layout: <root>/tokenizer/ + <root>/text_encoder/;
         # standalone WanT5Encoder layout may also be flat).
         tokenizer_info = context.models.load(self.wan_t5_encoder.tokenizer)
-        with tokenizer_info.model_on_device() as (_, tokenizer):
-            text_inputs = tokenizer(
-                [cleaned],
-                padding="max_length",
-                max_length=WAN_T5_MAX_SEQ_LEN,
-                truncation=True,
-                add_special_tokens=True,
-                return_attention_mask=True,
-                return_tensors="pt",
-            )
+        tokenizer = tokenizer_info.model
+        text_inputs = tokenizer(
+            [cleaned],
+            padding="max_length",
+            max_length=WAN_T5_MAX_SEQ_LEN,
+            truncation=True,
+            add_special_tokens=True,
+            return_attention_mask=True,
+            return_tensors="pt",
+        )
 
         text_encoder_info = context.models.load(self.wan_t5_encoder.text_encoder)
-        # A GGUF build dequantizes each Linear per forward, a transient its resident size does not cover;
-        # zero for the folder build.
-        dequant_bytes = peak_dequant_transient_bytes(
-            text_encoder_info.model, TorchDevice.choose_bfloat16_safe_dtype(text_encoder_info.compute_device)
-        )
-        with text_encoder_info.model_on_device(working_mem_bytes=dequant_bytes) as (_, text_encoder):
+        with text_encoder_on_device(text_encoder_info) as encoder:
+            text_encoder, device = encoder.model, encoder.device
             assert isinstance(text_encoder, UMT5EncoderModel)
-            device = get_effective_device(text_encoder)
 
             input_ids = text_inputs.input_ids.to(device)
             attention_mask = text_inputs.attention_mask.to(device)

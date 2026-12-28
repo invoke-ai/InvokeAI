@@ -5,6 +5,7 @@ from unittest.mock import MagicMock
 import torch
 
 from invokeai.app.invocations.text_encoder.anima_text_encoder import AnimaTextEncoderInvocation
+from invokeai.backend.model_manager.taxonomy import ModelFormat
 
 
 class FakeQwen3Encoder(torch.nn.Module):
@@ -52,6 +53,7 @@ class FakeT5Tokenizer:
 class FakeLoadedModel:
     def __init__(self, model, compute_device=torch.device("cpu")):
         self.model = model
+        self.config = SimpleNamespace(format=ModelFormat.Checkpoint)
         self._compute_device = compute_device
 
     @property
@@ -78,7 +80,9 @@ def _run_encode(monkeypatch, compute_device: torch.device) -> FakeQwen3Encoder:
     # isinstance() guards in the invocation must accept the fakes.
     monkeypatch.setattr(f"{module_path}.PreTrainedModel", FakeQwen3Encoder)
     monkeypatch.setattr(f"{module_path}.PreTrainedTokenizerBase", FakeQwen3Tokenizer)
-    monkeypatch.setattr(f"{module_path}.LayerPatcher.apply_smart_model_patches", lambda **kwargs: nullcontext())
+    monkeypatch.setattr(
+        "invokeai.backend.text_encoder.LayerPatcher.apply_smart_model_patches", lambda **kwargs: nullcontext()
+    )
     # Step 2 tokenizes with the bundled T5-XXL tokenizer; avoid touching the real bundled files.
     monkeypatch.setattr(f"{module_path}.load_bundled_t5_tokenizer", lambda: FakeT5Tokenizer())
 
@@ -88,7 +92,7 @@ def _run_encode(monkeypatch, compute_device: torch.device) -> FakeQwen3Encoder:
         mask=None,
     )
 
-    invocation._encode_prompt(mock_context)
+    invocation._encode_prompt(mock_context, [])
     return text_encoder
 
 

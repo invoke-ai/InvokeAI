@@ -36,6 +36,7 @@ from invokeai.app.invocations.fields import (
 from invokeai.app.invocations.metadata import (
     LatentsMetaOutput,
     build_denoise_metadata,
+    extract_conditioning_metadata,
     serialize_adapter_metadata,
     serialize_ip_adapter_ref_images,
     serialize_lora_metadata,
@@ -155,7 +156,7 @@ def get_scheduler(
     title="Denoise - SD1.5, SDXL",
     tags=["latents", "denoise", "txt2img", "t2i", "t2l", "img2img", "i2i", "l2l"],
     category="latents",
-    version="1.9.0",
+    version="1.10.0",
 )
 class DenoiseLatentsInvocation(BaseInvocation, WithMetadata):
     """Denoises noisy latents to decodable images"""
@@ -974,7 +975,7 @@ class DenoiseLatentsInvocation(BaseInvocation, WithMetadata):
             updates["freeu_b1"] = self.unet.freeu_config.b1
             updates["freeu_b2"] = self.unet.freeu_config.b2
 
-        updates["loras"] = serialize_lora_metadata(getattr(self.unet, "loras", None))
+        updates["loras"] = serialize_lora_metadata(getattr(self.unet, "loras", None), target="unet")
         updates["controlnets"] = serialize_adapter_metadata(self.control)
         updates["ref_images"] = serialize_ip_adapter_ref_images(
             getattr(self, "ip_adapter", None), context=context, default_width=width, default_height=height
@@ -986,7 +987,74 @@ class DenoiseLatentsInvocation(BaseInvocation, WithMetadata):
         elif self.latents and self.latents.seed is not None:
             updates["seed"] = self.latents.seed
 
-        return build_denoise_metadata(getattr(self, "metadata", None), updates)
+        pos_cond = getattr(self, "positive_conditioning", None)
+        neg_cond = getattr(self, "negative_conditioning", None)
+        existing_md = getattr(self, "metadata", None)
+        existing_root = existing_md.root if existing_md is not None else {}
+        is_refiner = getattr(self.unet.unet, "base", None) == BaseModelType.StableDiffusionXLRefiner
+        if is_refiner:
+            cond_updates = extract_conditioning_metadata(pos_cond, neg_cond)
+            updates["refiner_model"] = self.unet.unet
+            updates["refiner_cfg_scale"] = self.cfg_scale
+            updates["refiner_steps"] = self.steps
+            updates["refiner_scheduler"] = self.scheduler
+            updates["refiner_start"] = self.denoising_start
+            updates.pop("model", None)
+            updates.pop("cfg_scale", None)
+            updates.pop("steps", None)
+            updates.pop("scheduler", None)
+            updates.pop("denoising_start", None)
+            updates.pop("denoising_end", None)
+            if "positive_aesthetic_score" in cond_updates:
+                updates["refiner_positive_aesthetic_score"] = cond_updates.pop("positive_aesthetic_score")
+            if "negative_aesthetic_score" in cond_updates:
+                updates["refiner_negative_aesthetic_score"] = cond_updates.pop("negative_aesthetic_score")
+            if "positive_style_prompt" in cond_updates:
+                updates["refiner_positive_style_prompt"] = cond_updates.pop("positive_style_prompt")
+            if "negative_style_prompt" in cond_updates:
+                updates["refiner_negative_style_prompt"] = cond_updates.pop("negative_style_prompt")
+            has_base_pos = "positive_prompt" in existing_root or "positive_prompts" in existing_root
+            has_base_neg = "negative_prompt" in existing_root or "negative_prompts" in existing_root
+            if has_base_pos or "regions" in existing_root:
+                cond_updates.pop("positive_prompt", None)
+                cond_updates.pop("positive_prompts", None)
+            if has_base_neg:
+                cond_updates.pop("negative_prompt", None)
+                cond_updates.pop("negative_prompts", None)
+            if has_base_pos or has_base_neg or "regions" in existing_root:
+                cond_updates.pop("regions", None)
+            # When chained after a base pass, empty refiner lists must not wipe the base pass's adapters/LoRAs.
+            if existing_md is not None:
+                for list_key in ("loras", "controlnets", "t2iAdapters", "ref_images"):
+                    if not updates.get(list_key):
+                        updates.pop(list_key, None)
+                base_loras = existing_root.get("loras")
+                if "loras" not in updates and cond_updates.get("loras") and isinstance(base_loras, list) and base_loras:
+                    updates["loras"] = list(base_loras)
+            return build_denoise_metadata(existing_md, updates, cond_updates=cond_updates)
+
+        result = build_denoise_metadata(
+            existing_md,
+            updates,
+            positive_conditioning=pos_cond,
+            negative_conditioning=neg_cond,
+        )
+        if pos_cond is not None or neg_cond is not None:
+            stale_refiner_keys = (
+                "refiner_model",
+                "refiner_cfg_scale",
+                "refiner_steps",
+                "refiner_scheduler",
+                "refiner_start",
+                "refiner_positive_aesthetic_score",
+                "refiner_negative_aesthetic_score",
+                "refiner_positive_style_prompt",
+                "refiner_negative_style_prompt",
+            )
+            cleaned = {k: v for k, v in result.root.items() if k not in stale_refiner_keys}
+            if len(cleaned) != len(result.root):
+                result = MetadataField.model_validate(cleaned)
+        return result
 
     def invoke(self, context: InvocationContext) -> LatentsMetaOutput:
         self.validate_hidiffusion_ratio_order()

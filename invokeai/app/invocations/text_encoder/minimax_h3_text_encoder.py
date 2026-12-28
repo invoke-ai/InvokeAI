@@ -6,9 +6,11 @@ from invokeai.app.invocations.fields import (
     ImageField,
     Input,
     InputField,
+    MiniMaxH3ConditioningField,
     MiniMaxH3ReferenceMediaField,
     UIComponent,
 )
+from invokeai.app.invocations.metadata import extract_standalone_encoder_and_source
 from invokeai.app.invocations.minimax_h3.minimax_h3_reference import (
     _ResolvedVideoRange,
     load_reference_video_frames,
@@ -31,11 +33,11 @@ from invokeai.backend.minimax_h3.text_conditioning import (
     encode_prompt,
     encode_prompt_ref2va,
 )
-from invokeai.backend.model_manager.load.model_cache.utils import get_effective_device
 from invokeai.backend.stable_diffusion.diffusion.conditioning_data import (
     ConditioningFieldData,
     MiniMaxH3ConditioningInfo,
 )
+from invokeai.backend.text_encoder import text_encoder_on_device
 
 
 @invocation(
@@ -43,7 +45,7 @@ from invokeai.backend.stable_diffusion.diffusion.conditioning_data import (
     title="Prompt - MiniMax H3",
     tags=["prompt", "conditioning", "minimax", "video"],
     category="conditioning",
-    version="1.1.0",
+    version="1.2.0",
     classification=Classification.Prototype,
     idle_gpu_offloadable=True,
 )
@@ -155,18 +157,13 @@ class MiniMaxH3TextEncoderInvocation(BaseInvocation):
             text_references, signatures = self._build_text_references(context, reference_list, self.num_frames)
             reference_signature = tuple(signatures)
 
-        # Load the largest model first: loading the ~22 GB text encoder evicts unlocked small
-        # entries from the RAM cache, so tokenizer/processor loaded before it would be dropped
-        # and re-read ("model loading order is non-optimal", issue #7513).
         text_encoder_info = context.models.load(self.text_encoder.text_encoder)
         tokenizer_info = context.models.load(self.text_encoder.tokenizer)
+        tokenizer = tokenizer_info.model
         processor_info = context.models.load(self.text_encoder.processor)
-        with (
-            tokenizer_info.model_on_device() as (_, tokenizer),
-            processor_info.model_on_device() as (_, processor),
-            text_encoder_info.model_on_device() as (_, text_encoder),
-        ):
-            device = get_effective_device(text_encoder)
+        processor = processor_info.model
+        with text_encoder_on_device(text_encoder_info) as encoder:
+            text_encoder, device = encoder.model, encoder.device
             context.util.signal_progress("Running Qwen3-VL text encoder")
             if text_references:
                 prompt_embeds, text_token_tags = encode_prompt_ref2va(
@@ -202,4 +199,12 @@ class MiniMaxH3TextEncoderInvocation(BaseInvocation):
             ]
         )
         conditioning_name = context.conditioning.save(conditioning_data)
-        return MiniMaxH3ConditioningOutput.build(conditioning_name)
+        encoder_model, component_source = extract_standalone_encoder_and_source(self.text_encoder)
+        return MiniMaxH3ConditioningOutput(
+            conditioning=MiniMaxH3ConditioningField(
+                conditioning_name=conditioning_name,
+                prompt=self.prompt,
+                minimax_h3_text_encoder_model=encoder_model,
+                minimax_h3_component_source=component_source,
+            )
+        )

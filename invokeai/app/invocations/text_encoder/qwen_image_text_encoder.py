@@ -2,7 +2,7 @@ import mmap
 import traceback
 from contextlib import ExitStack
 from pathlib import Path
-from typing import Any, Callable, Iterator, Literal
+from typing import Any, Callable, Literal
 
 import torch
 from PIL import Image as PILImage
@@ -13,10 +13,13 @@ from invokeai.app.invocations.fields import (
     ImageField,
     Input,
     InputField,
+    QwenImageConditioningField,
     UIComponent,
 )
-from invokeai.app.invocations.model import QwenVLEncoderField
+from invokeai.app.invocations.metadata import extract_loras_metadata, extract_standalone_encoder_and_source
+from invokeai.app.invocations.model import LoRAField, QwenVLEncoderField
 from invokeai.app.invocations.primitives import QwenImageConditioningOutput
+from invokeai.app.invocations.text_encoder.encoder_loras import iter_encoder_loras
 from invokeai.app.services.shared.invocation_context import InvocationContext
 from invokeai.backend.model_manager.load.model_cache.memory_manager import MB
 from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.torch_module_autocast import (
@@ -27,11 +30,9 @@ from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.torch
 from invokeai.backend.model_manager.load.model_util import calc_model_size_by_fs
 from invokeai.backend.model_manager.model_on_disk import read_shard_index_weight_map
 from invokeai.backend.model_manager.taxonomy import ModelFormat
-from invokeai.backend.patches.layer_patcher import LayerPatcher, PatchSpec
+from invokeai.backend.patches.layer_patcher import LayerPatcher
 from invokeai.backend.patches.lora_conversions.qwen_image_lora_constants import QWEN_IMAGE_LORA_QWEN_VL_PREFIX
-from invokeai.backend.patches.model_patch_raw import ModelPatchRaw
 from invokeai.backend.quantization.bnb_cast_notice import silence_int8_cast_notice
-from invokeai.backend.quantization.dequantizing_linear import peak_dequant_transient_bytes, requires_sidecar_patching
 from invokeai.backend.qwen2_5_vl.qwen2_5_vl_assets import (
     load_bundled_qwen2_5_vl_preprocessor_config_dict,
     tokenizer_can_encode,
@@ -40,6 +41,7 @@ from invokeai.backend.stable_diffusion.diffusion.conditioning_data import (
     ConditioningFieldData,
     QwenImageConditioningInfo,
 )
+from invokeai.backend.text_encoder import EncoderLoras, LoraRecorder, text_encoder_on_device
 from invokeai.backend.util.devices import TorchDevice
 
 # Prompt templates and drop indices for the two Qwen Image model modes.
@@ -144,7 +146,7 @@ def _build_prompt(user_prompt: str, num_images: int) -> str:
     title="Prompt - Qwen Image",
     tags=["prompt", "conditioning", "qwen_image"],
     category="conditioning",
-    version="1.2.0",
+    version="1.3.0",
     classification=Classification.Prototype,
     idle_gpu_offloadable=True,
 )
@@ -200,7 +202,8 @@ class QwenImageTextEncoderInvocation(BaseInvocation):
             pil_img = self._resize_for_vl_encoder(pil_img.convert("RGB"))
             pil_images.append(pil_img)
 
-        prompt_embeds, prompt_mask = self._encode(context, pil_images)
+        applied_loras: list[LoRAField] = []
+        prompt_embeds, prompt_mask = self._encode(context, pil_images, applied_loras)
         prompt_embeds = prompt_embeds.detach().to("cpu")
         prompt_mask = prompt_mask.detach().to("cpu") if prompt_mask is not None else None
 
@@ -208,7 +211,17 @@ class QwenImageTextEncoderInvocation(BaseInvocation):
             conditionings=[QwenImageConditioningInfo(prompt_embeds=prompt_embeds, prompt_embeds_mask=prompt_mask)]
         )
         conditioning_name = context.conditioning.save(conditioning_data)
-        return QwenImageConditioningOutput.build(conditioning_name)
+        qwen_vl_encoder_model, component_source = extract_standalone_encoder_and_source(self.qwen_vl_encoder)
+        return QwenImageConditioningOutput(
+            conditioning=QwenImageConditioningField(
+                conditioning_name=conditioning_name,
+                prompt=self.prompt,
+                quantization=self.quantization,
+                qwen_image_qwen_vl_encoder=qwen_vl_encoder_model,
+                qwen_image_component_source=component_source,
+                loras=extract_loras_metadata(applied_loras, target="text_encoder"),
+            )
+        )
 
     def _raise_if_encoder_cannot_see_images(self, context: InvocationContext) -> None:
         """Refuse reference images for an encoder without a vision tower, before anything is loaded.
@@ -289,7 +302,10 @@ class QwenImageTextEncoderInvocation(BaseInvocation):
         )
 
     def _encode(
-        self, context: InvocationContext, images: list[PILImage.Image]
+        self,
+        context: InvocationContext,
+        images: list[PILImage.Image],
+        applied_loras: list[LoRAField],
     ) -> tuple[torch.Tensor, torch.Tensor | None]:
         """Encode text prompt and reference images using Qwen2.5-VL.
 
@@ -311,15 +327,16 @@ class QwenImageTextEncoderInvocation(BaseInvocation):
         # move, and it has to outlive this statement anyway -- the processor holds it until the
         # encode below. Holding the reference is what keeps it alive; eviction only drops the cache
         # record.
-        tokenizer = context.models.load(self.qwen_vl_encoder.tokenizer).model
+        tokenizer_info = context.models.load(self.qwen_vl_encoder.tokenizer)
+        tokenizer = tokenizer_info.model
         processor = self._build_processor(tokenizer, context.models.get_absolute_path(tokenizer_config))
 
         context.util.signal_progress("Running Qwen2.5-VL text/vision encoder")
 
         if self.quantization != "none":
-            text_encoder, device, cleanup = self._load_quantized_encoder(context)
+            text_encoder, device, cleanup = self._load_quantized_encoder(context, applied_loras)
         else:
-            text_encoder, device, cleanup = self._load_cached_encoder(context)
+            text_encoder, device, cleanup = self._load_cached_encoder(context, applied_loras)
 
         try:
             model_inputs = processor(
@@ -403,79 +420,56 @@ class QwenImageTextEncoderInvocation(BaseInvocation):
 
         return prompt_embeds.to(dtype=torch.bfloat16), encoder_attention_mask
 
-    def _load_cached_encoder(self, context: InvocationContext) -> _LoadedEncoder:
+    def _load_cached_encoder(self, context: InvocationContext, applied_loras: list[LoRAField]) -> _LoadedEncoder:
         """Load the text encoder through the model cache (no quantization). The cache stays the model's owner."""
         from transformers import Qwen2_5_VLForConditionalGeneration
 
         text_encoder_info = context.models.load(self.qwen_vl_encoder.text_encoder)
-        # An nvfp4, int8 or GGUF build dequantizes each packed Linear per forward, a transient its resident size does not
-        # cover. The cache holds back the larger of this and its default working memory, not their sum. Read from the
-        # unlocked model, before the lock; zero for every other build.
-        dequant_bytes = peak_dequant_transient_bytes(
-            text_encoder_info.model, TorchDevice.choose_bfloat16_safe_dtype(text_encoder_info.compute_device)
+        loras = EncoderLoras(
+            iter_encoder_loras(context, self.qwen_vl_encoder.loras),
+            QWEN_IMAGE_LORA_QWEN_VL_PREFIX,
+            # The pipeline loader fixes bfloat16; patch weights stay in what the device supports.
+            dtype=TorchDevice.choose_bfloat16_safe_dtype(text_encoder_info.compute_device),
         )
-        encoder_format = context.models.get_config(self.qwen_vl_encoder.text_encoder).format
-        # The stack holds the model lock and then the patches, so closing it undoes the patches before the lock is
-        # released. `pop_all` hands that over to the caller only once everything succeeded; a failure while patching
-        # still releases the lock here.
+        # `pop_all` hands the lock over to the caller only once everything succeeded.
         with ExitStack() as stack:
-            cached_weights, text_encoder = stack.enter_context(
-                text_encoder_info.model_on_device(working_mem_bytes=dequant_bytes)
-            )
-            # Use the encoder's intended compute device, not its current parameter residency: partial loading may have
-            # temporarily offloaded all weights to RAM, which would wrongly run the whole encode on the CPU.
-            device = text_encoder_info.compute_device
-            assert isinstance(text_encoder, Qwen2_5_VLForConditionalGeneration)
-            # A packed build (nvfp4, GGUF) cannot be patched in place, so its LoRA goes in as a sidecar.
-            self._apply_lora_patches(
-                context,
-                stack,
-                text_encoder,
-                device,
-                cached_weights=cached_weights,
-                force_sidecar_patching=requires_sidecar_patching(text_encoder, encoder_format),
-            )
+            encoder = stack.enter_context(text_encoder_on_device(text_encoder_info, loras=loras))
+            assert isinstance(encoder.model, Qwen2_5_VLForConditionalGeneration)
+            applied_loras.extend(encoder.applied_loras)
             release = stack.pop_all().close
 
-        return text_encoder, device, release
+        return encoder.model, encoder.device, release
 
-    def _lora_iterator(self, context: InvocationContext) -> Iterator[PatchSpec]:
-        """Iterate over the LoRA models to apply to the Qwen2.5-VL text encoder."""
-        for lora in self.qwen_vl_encoder.loras:
-            lora_info = context.models.load(lora.lora)
-            if not isinstance(lora_info.model, ModelPatchRaw):
-                raise TypeError(
-                    f"Expected ModelPatchRaw for LoRA '{lora.lora.key}', got {type(lora_info.model).__name__}."
-                )
-            yield (lora_info.model, lora.weight, lora_info.model_in_ram())
-
-    def _apply_lora_patches(
+    def _apply_bnb_lora_patches(
         self,
         context: InvocationContext,
         stack: ExitStack,
         text_encoder: torch.nn.Module,
         device: torch.device,
+        applied_loras: list[LoRAField],
         *,
-        cached_weights: dict[str, torch.Tensor] | None,
-        force_sidecar_patching: bool,
-        exclusive_model_load_lock: bool = False,
+        exclusive_model_load_lock: bool,
     ) -> None:
-        """Patch the encoder with the connected LoRAs until `stack` closes. The caller says whether the layers are
-        quantized (`force_sidecar_patching`): the patcher does not detect that itself."""
+        """Patch the BitsAndBytes encoder, which no cache lock covers, with the connected LoRAs until `stack` closes.
+
+        Its quantized layers cannot be patched in place, and there are no cached weights to restore from.
+        """
+        recorder = LoraRecorder(iter_encoder_loras(context, self.qwen_vl_encoder.loras))
         stack.enter_context(
             LayerPatcher.apply_smart_model_patches(
                 model=text_encoder,
-                patches=self._lora_iterator(context),
+                patches=recorder.patches(),
                 prefix=QWEN_IMAGE_LORA_QWEN_VL_PREFIX,
                 dtype=TorchDevice.choose_bfloat16_safe_dtype(device),
-                cached_weights=cached_weights,
-                force_sidecar_patching=force_sidecar_patching,
+                force_sidecar_patching=True,
                 admission_device=device,
                 exclusive_model_load_lock=exclusive_model_load_lock,
+                on_patch_applied=recorder.on_patch_applied,
             )
         )
+        applied_loras.extend(recorder.applied)
 
-    def _load_quantized_encoder(self, context: InvocationContext) -> _LoadedEncoder:
+    def _load_quantized_encoder(self, context: InvocationContext, applied_loras: list[LoRAField]) -> _LoadedEncoder:
         """Load the text encoder with BitsAndBytes quantization, bypassing the model cache.
 
         BnB-quantized models are pinned to GPU and can't be moved between devices,
@@ -498,7 +492,7 @@ class QwenImageTextEncoderInvocation(BaseInvocation):
         if model_root.is_file():
             # Single-file checkpoint (e.g. ComfyUI fp8_scaled, nvfp4 or int8): BnB can't load from a single file. Fall
             # back to the cached path, which folds fp8 layers to bf16 and keeps nvfp4 and int8 layers packed.
-            return self._load_cached_encoder(context)
+            return self._load_cached_encoder(context, applied_loras)
         encoder_path = model_root / "text_encoder"
 
         if self.quantization == "nf4":
@@ -549,14 +543,12 @@ class QwenImageTextEncoderInvocation(BaseInvocation):
 
             if self.qwen_vl_encoder.loras:
                 _make_bnb_layers_patchable(text_encoder)
-                # Quantized layers cannot be patched in place, and there are no cached weights to restore from.
-                self._apply_lora_patches(
+                self._apply_bnb_lora_patches(
                     context,
                     cleanup,
                     text_encoder,
                     device,
-                    cached_weights=None,
-                    force_sidecar_patching=True,
+                    applied_loras,
                     exclusive_model_load_lock=construction.exclusive_model_load_lock,
                 )
         except BaseException as exc:

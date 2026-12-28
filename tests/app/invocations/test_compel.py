@@ -7,7 +7,11 @@ import pytest
 import torch
 from transformers import CLIPTextConfig, CLIPTextModel, CLIPTextModelWithProjection, CLIPTokenizer
 
-from invokeai.app.invocations.text_encoder.compel import CompelInvocation, SDXLPromptInvocationBase
+from invokeai.app.invocations.text_encoder.compel import (
+    CompelInvocation,
+    SDXLCompelPromptInvocation,
+    SDXLPromptInvocationBase,
+)
 from invokeai.app.services.model_records import UnknownModelException
 from invokeai.backend.model_manager.load.load_base import LoadedModel
 from invokeai.backend.model_manager.load.model_cache.memory_manager import CacheClearResult
@@ -15,7 +19,7 @@ from invokeai.backend.model_manager.load.model_cache.model_cache import MODEL_LO
 from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.torch_module_autocast import (
     apply_custom_layers_to_model,
 )
-from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelType
+from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelFormat, ModelType
 from invokeai.backend.patches.layers.lora_layer import LoRALayer
 from invokeai.backend.patches.model_patch_raw import ModelPatchRaw
 from invokeai.backend.textual_inversion import TextualInversionModelRaw
@@ -47,18 +51,16 @@ class FakeLoadedModel:
     def compute_device(self) -> torch.device:
         return self._compute_device
 
+    @property
+    def model(self):
+        return self._model
+
     @contextmanager
-    def model_on_device(self):
+    def model_on_device(self, working_mem_bytes=None):
         yield (None, self._model)
 
     def temporary_host_allocation(self, estimate):
         pytest.fail("No textual inversion was requested")
-
-    def __enter__(self):
-        return self._model
-
-    def __exit__(self, exc_type, exc, tb):
-        return False
 
 
 class FakeCompel:
@@ -100,7 +102,7 @@ def test_compel_pins_textual_inversions_by_key_and_name_until_conditioning_finis
             pad_token_id=1,
         )
     ).to(dtype=dtype)
-    config = SimpleNamespace(base=base)
+    config = SimpleNamespace(base=base, format=ModelFormat.Diffusers)
     clip = SimpleNamespace(text_encoder="encoder", tokenizer="tokenizer", loras=[], skipped_layers=0)
     cache = ModelCache(
         execution_device="cpu",
@@ -159,7 +161,7 @@ def test_compel_pins_textual_inversions_by_key_and_name_until_conditioning_finis
         if base == BaseModelType.StableDiffusion1:
             CompelInvocation.model_construct(prompt=prompt, clip=clip).invoke(context)
         else:
-            SDXLPromptInvocationBase().run_clip_compel(context, clip, prompt, True, "lora_te2_", False)
+            SDXLPromptInvocationBase().run_clip_compel(context, clip, prompt, True, "lora_te2_", False, [])
 
     try:
         cache.put("encoder", encoder, prefetch=True)
@@ -228,12 +230,14 @@ def test_sdxl_conditioning_applies_lora_and_clip_skip_then_restores_encoder(enco
     context = MagicMock()
     context.config.get.return_value.log_tokenization = False
     context.models.load.side_effect = {
-        "encoder": FakeLoadedModel(encoder, config=SimpleNamespace(base=BaseModelType.StableDiffusionXL)),
+        "encoder": FakeLoadedModel(
+            encoder, config=SimpleNamespace(base=BaseModelType.StableDiffusionXL, format=ModelFormat.Diffusers)
+        ),
         "tokenizer": FakeLoadedModel(tokenizer),
         "lora": SimpleNamespace(model=patch, model_in_ram=nullcontext),
     }.__getitem__
 
-    cond, _ = SDXLPromptInvocationBase().run_clip_compel(context, clip, "a", projected, lora_prefix, False)
+    cond, _ = SDXLPromptInvocationBase().run_clip_compel(context, clip, "a", projected, lora_prefix, False, [])
 
     reference.encoder.layers[0].mlp.fc1.weight[:, 0] += 0.5
     # SDXL takes the penultimate hidden state after skipping the last layer.
@@ -251,7 +255,7 @@ def test_sdxl_run_clip_compel_uses_compute_device_for_partially_loaded_model(mon
     text_encoder = FakeClipTextEncoder(effective_device=torch.device("cpu"))
     tokenizer = FakeTokenizer()
     text_encoder_info = FakeLoadedModel(
-        text_encoder, config=SimpleNamespace(base="sdxl"), compute_device=compute_device
+        text_encoder, config=SimpleNamespace(base="sdxl", format=ModelFormat.Diffusers), compute_device=compute_device
     )
     tokenizer_info = FakeLoadedModel(tokenizer)
 
@@ -264,7 +268,9 @@ def test_sdxl_run_clip_compel_uses_compute_device_for_partially_loaded_model(mon
     monkeypatch.setattr(f"{module_path}.CLIPTextModelWithProjection", FakeClipTextEncoder)
     monkeypatch.setattr(f"{module_path}.CLIPTokenizer", FakeTokenizer)
     monkeypatch.setattr(f"{module_path}.Compel", FakeCompel)
-    monkeypatch.setattr(f"{module_path}.LayerPatcher.apply_smart_model_patches", lambda **kwargs: nullcontext())
+    monkeypatch.setattr(
+        "invokeai.backend.text_encoder.LayerPatcher.apply_smart_model_patches", lambda **kwargs: nullcontext()
+    )
     monkeypatch.setattr(f"{module_path}.ModelPatcher.apply_clip_skip", lambda *args, **kwargs: nullcontext())
 
     base = SDXLPromptInvocationBase()
@@ -277,6 +283,7 @@ def test_sdxl_run_clip_compel_uses_compute_device_for_partially_loaded_model(mon
         get_pooled=False,
         lora_prefix="lora_te1_",
         zero_on_empty=False,
+        applied_loras=[],
     )
 
     assert FakeCompel.last_init_device == compute_device
@@ -290,7 +297,9 @@ def test_sdxl_run_clip_compel_uses_cpu_for_cpu_only_model(monkeypatch):
     text_encoder = FakeClipTextEncoder(effective_device=torch.device("cpu"))
     tokenizer = FakeTokenizer()
     text_encoder_info = FakeLoadedModel(
-        text_encoder, config=SimpleNamespace(base="sdxl"), compute_device=torch.device("cpu")
+        text_encoder,
+        config=SimpleNamespace(base="sdxl", format=ModelFormat.Diffusers),
+        compute_device=torch.device("cpu"),
     )
     tokenizer_info = FakeLoadedModel(tokenizer)
 
@@ -303,7 +312,9 @@ def test_sdxl_run_clip_compel_uses_cpu_for_cpu_only_model(monkeypatch):
     monkeypatch.setattr(f"{module_path}.CLIPTextModelWithProjection", FakeClipTextEncoder)
     monkeypatch.setattr(f"{module_path}.CLIPTokenizer", FakeTokenizer)
     monkeypatch.setattr(f"{module_path}.Compel", FakeCompel)
-    monkeypatch.setattr(f"{module_path}.LayerPatcher.apply_smart_model_patches", lambda **kwargs: nullcontext())
+    monkeypatch.setattr(
+        "invokeai.backend.text_encoder.LayerPatcher.apply_smart_model_patches", lambda **kwargs: nullcontext()
+    )
     monkeypatch.setattr(f"{module_path}.ModelPatcher.apply_clip_skip", lambda *args, **kwargs: nullcontext())
 
     base = SDXLPromptInvocationBase()
@@ -316,6 +327,33 @@ def test_sdxl_run_clip_compel_uses_cpu_for_cpu_only_model(monkeypatch):
         get_pooled=False,
         lora_prefix="lora_te1_",
         zero_on_empty=False,
+        applied_loras=[],
     )
 
     assert FakeCompel.last_init_device == torch.device("cpu")
+
+
+@pytest.mark.parametrize(("style", "second_prompt"), [("", "a fox"), ("  ", "a fox"), ("oil painting", "oil painting")])
+def test_sdxl_hands_the_second_encoder_the_style_or_else_the_prompt(
+    monkeypatch: pytest.MonkeyPatch, style: str, second_prompt: str
+) -> None:
+    class _Reached(Exception):
+        pass
+
+    encoded: list[tuple[str, str]] = []
+
+    def run_clip_compel(_self, _context, clip_field, prompt, *_args, **_kwargs):
+        encoded.append((clip_field.name, prompt))
+        if clip_field.name == "second":
+            raise _Reached
+        return torch.zeros(1, 77, 768), None
+
+    monkeypatch.setattr(SDXLPromptInvocationBase, "run_clip_compel", run_clip_compel)
+    node = SDXLCompelPromptInvocation.model_construct(
+        prompt="a fox", style=style, clip=SimpleNamespace(name="first"), clip2=SimpleNamespace(name="second")
+    )
+
+    with pytest.raises(_Reached):
+        node.invoke(MagicMock())
+
+    assert encoded == [("first", "a fox"), ("second", second_prompt)]

@@ -301,7 +301,7 @@ class TestQuantizedEncoderLoad:
             ThreadPoolExecutor(max_workers=1) as worker,
             patch.object(Qwen2_5_VLForConditionalGeneration, "from_pretrained", return_value=encoder),
         ):
-            loaded, _, cleanup = invocation._load_quantized_encoder(context)
+            loaded, _, cleanup = invocation._load_quantized_encoder(context, [])
             try:
                 patched_layer = loaded.model.language_model.layers[0].mlp.down_proj
                 assert patched_layer.get_num_patches() == 1
@@ -335,7 +335,7 @@ class TestQuantizedEncoderLoad:
             patch.object(context.cache, "_execution_device", device),
         ):
             text_encoder, returned_device, cleanup = self._make_invocation(quantization)._load_quantized_encoder(
-                context
+                context, []
             )
 
         assert events == ["make_room", "from_pretrained"]
@@ -383,7 +383,7 @@ class TestQuantizedEncoderLoad:
             patch.object(Qwen2_5_VLForConditionalGeneration, "from_pretrained", side_effect=fake_from_pretrained),
             patch.object(context.cache, "_execution_device", device),
         ):
-            self._make_invocation("int8")._load_quantized_encoder(context)
+            self._make_invocation("int8")._load_quantized_encoder(context, [])
 
         assert events == [
             "make_room",
@@ -405,7 +405,7 @@ class TestQuantizedEncoderLoad:
             patch.object(Qwen2_5_VLForConditionalGeneration, "from_pretrained", return_value=MagicMock()),
             patch.object(context.cache, "_execution_device", torch.device("cuda:0")),
         ):
-            self._make_invocation("int8")._load_quantized_encoder(context)
+            self._make_invocation("int8")._load_quantized_encoder(context, [])
 
         context.logger.warning.assert_called_once()
         message = context.logger.warning.call_args.args[0]
@@ -434,7 +434,7 @@ class TestQuantizedEncoderLoad:
             patch.object(context.cache, "_execution_device", device),
             pytest.raises(torch.OutOfMemoryError) as excinfo,
         ):
-            self._make_invocation("int8")._load_quantized_encoder(context)
+            self._make_invocation("int8")._load_quantized_encoder(context, [])
 
         assert events == ["make_room"]
         context.logger.warning.assert_not_called()
@@ -485,7 +485,7 @@ class TestQuantizedEncoderLoad:
             ThreadPoolExecutor(max_workers=1) as worker,
             pytest.raises(torch.OutOfMemoryError) as excinfo,
         ):
-            self._make_invocation("int8")._load_quantized_encoder(context)
+            self._make_invocation("int8")._load_quantized_encoder(context, [])
 
         expected = ["read", "read", "write"] if concurrent_load == "offload" else ["read", "write"]
         assert lock_modes == expected
@@ -516,7 +516,7 @@ class TestQuantizedEncoderLoad:
             ),
             patch("transformers.BitsAndBytesConfig", return_value=None),
         ):
-            text_encoder, _, cleanup = invocation._load_quantized_encoder(context)
+            text_encoder, _, cleanup = invocation._load_quantized_encoder(context, [])
 
         assert "lm_head.weight" not in read
         assert list(text_encoder.lm_head.parameters()) == []
@@ -559,7 +559,7 @@ class TestQuantizedEncoderLoad:
             patch.object(TorchDevice, "empty_cache", side_effect=empty_cache),
             pytest.raises(error_type) as excinfo,
         ):
-            self._make_invocation("int8")._load_quantized_encoder(context)
+            self._make_invocation("int8")._load_quantized_encoder(context, [])
 
         assert alive_at_empty_cache == [False], "empty_cache() ran while the traceback still referenced the model"
         assert partial_ref[0]() is None
@@ -594,7 +594,7 @@ class TestQuantizedEncoderLoad:
         with (
             patch.object(Qwen2_5_VLForConditionalGeneration, "from_pretrained", side_effect=fake_from_pretrained),
         ):
-            self._make_invocation("int8")._load_quantized_encoder(context)
+            self._make_invocation("int8")._load_quantized_encoder(context, [])
 
         context.cache.make_room_in_vram.assert_not_called()
         context.logger.warning.assert_not_called()
@@ -623,7 +623,7 @@ class TestQuantizedEncoderLoad:
             patch.object(Qwen2_5_VLForConditionalGeneration, "from_pretrained", side_effect=fake_from_pretrained),
             patch.object(context.cache, "_execution_device", torch.device("cuda:0")),
         ):
-            self._make_invocation("int8")._load_quantized_encoder(context)
+            self._make_invocation("int8")._load_quantized_encoder(context, [])
 
         context.cache.make_room_in_vram.assert_not_called()
         context.logger.warning.assert_called_once()
@@ -642,10 +642,10 @@ class TestQuantizedEncoderLoad:
             patch.object(invocation, "_load_cached_encoder", return_value=sentinel) as cached,
             patch.object(Qwen2_5_VLForConditionalGeneration, "from_pretrained") as from_pretrained,
         ):
-            result = invocation._load_quantized_encoder(context)
+            result = invocation._load_quantized_encoder(context, [])
 
         assert result is sentinel
-        cached.assert_called_once_with(context)
+        cached.assert_called_once_with(context, [])
         from_pretrained.assert_not_called()
         context.cache.make_room_in_vram.assert_not_called()
 
@@ -807,13 +807,13 @@ class TestQuantizedEncoderRelease:
             patch.object(
                 invocation,
                 loader,
-                side_effect=lambda _ctx: (handoff.pop(), torch.device("cpu"), cleanup),
+                side_effect=lambda _ctx, _applied: (handoff.pop(), torch.device("cpu"), cleanup),
             ),
             # The node takes its tokenizer from the model cache now, so `context` (a MagicMock)
             # supplies it; nothing here reads one off disk.
             patch("transformers.Qwen2_5_VLProcessor", return_value=processor),
         ):
-            return invocation._encode(context, images=[])
+            return invocation._encode(context, images=[], applied_loras=[])
 
     @staticmethod
     def _run_encoder_frame_locals(tb) -> dict:

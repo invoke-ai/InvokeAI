@@ -112,6 +112,14 @@ def test_core_metadata_custom_label_at_index_zero_across_all_literals() -> None:
         assert len(args) == len(set(args)), f"Duplicates found in literal {lit}"
 
 
+def test_refiner_style_prompt_keys_registered_as_string_labels() -> None:
+    string_labels = set(get_args(CORE_LABELS_STRING))
+    all_labels = set(get_args(CORE_LABELS))
+    for key in ("refiner_positive_style_prompt", "refiner_negative_style_prompt"):
+        assert key in string_labels
+        assert key in all_labels
+
+
 def test_core_model_labels_parity_with_model_and_vae_literals() -> None:
     model_labels = set(get_args(CORE_LABELS_MODEL)) - {CUSTOM_LABEL}
     vae_labels = set(get_args(CORE_LABELS_VAE)) - {CUSTOM_LABEL}
@@ -182,7 +190,10 @@ def test_unwrap_metadata_value_for_new_core_model_labels() -> None:
         assert unwrapped_dict["key"] == model_id.key
         assert "loras" not in unwrapped_dict
 
-    for custom_label in (CUSTOM_LABEL, "user_custom_model_label"):
+    assert "component_source" not in CORE_MODEL_LABELS
+    assert "component_source" not in {label for label, _ in CORE_METADATA_REGISTRY}
+
+    for custom_label in (CUSTOM_LABEL, "user_custom_model_label", "component_source"):
         kept_field = unwrap_metadata_value(wrapper_field, label=custom_label)
         assert isinstance(kept_field, TransformerField)
         assert len(kept_field.loras) == 1
@@ -436,7 +447,7 @@ def test_core_metadata_cfg_scale_schedule_and_hidiffusion_auto_ratios_parity() -
         MetadataToFloatInvocation,
     )
 
-    assert CORE_METADATA_VERSION == "1.5.0"
+    assert CORE_METADATA_VERSION == "1.6.0"
     assert "hidiffusion_auto_ratios" in get_args(CORE_LABELS_BOOL)
     assert "hidiffusion_auto_ratios" in CORE_BOOL_LABELS
 
@@ -649,3 +660,96 @@ def test_unwrap_metadata_value_custom_label_preserves_extra_wrapper_fields_witho
     assert unwrap_metadata_value(vae_seamless, label="vae") == vae_id
     assert isinstance(unwrap_metadata_value(vae_seamless, label=CUSTOM_LABEL), VAEField)
     assert unwrap_metadata_value(vae_seamless.model_dump(), label=CUSTOM_LABEL)["seamless_axes"] == ["x", "y"]
+
+
+def test_custom_component_source_preserves_lora_bearing_wrapper_in_metadata_items() -> None:
+    from invokeai.app.invocations.metadata import MetadataItemInvocation
+    from invokeai.app.invocations.metadata_linked import MetadataItemLinkedInvocation
+
+    assert "component_source" not in CORE_MODEL_LABELS
+    assert "component_source" not in {label for label, _ in CORE_METADATA_REGISTRY}
+
+    model_id = ModelIdentifierField(
+        key="enc-key",
+        hash="enc-hash",
+        name="Qwen VL Encoder",
+        base=BaseModelType.QwenImage,
+        type=ModelType.Main,
+    )
+    lora_id = ModelIdentifierField(
+        key="lora-key",
+        hash="lora-hash",
+        name="Encoder LoRA",
+        base=BaseModelType.QwenImage,
+        type=ModelType.LoRA,
+    )
+    wrapper_dict = {
+        "text_encoder": model_id.model_dump(),
+        "tokenizer": model_id.model_dump(),
+        "loras": [{"lora": lora_id.model_dump(), "weight": 0.9}],
+    }
+    ctx = SimpleNamespace()
+
+    # Bare "component_source" is not a registered core label.
+    with pytest.raises(ValidationError):
+        MetadataItemLinkedInvocation(id="bad-src", label="component_source", value=wrapper_dict)  # type: ignore[arg-type]
+
+    item_out = MetadataItemInvocation(id="item-src", label="component_source", value=wrapper_dict).invoke(ctx)
+    assert isinstance(item_out.item.value, dict)
+    assert item_out.item.value["text_encoder"]["key"] == "enc-key"
+    assert item_out.item.value["loras"] == [{"lora": lora_id.model_dump(), "weight": 0.9}]
+
+    linked_out = MetadataItemLinkedInvocation(
+        id="linked-src",
+        label=CUSTOM_LABEL,
+        custom_label="component_source",
+        value=wrapper_dict,
+    ).invoke(ctx)
+    saved = linked_out.metadata.root["component_source"]
+    assert isinstance(saved, dict)
+    assert saved["text_encoder"]["key"] == "enc-key"
+    assert saved["loras"] == [{"lora": lora_id.model_dump(), "weight": 0.9}]
+
+
+def test_seed_variance_randomize_percent_accepts_integer_and_float_extractors() -> None:
+    from invokeai.app.invocations.metadata_constants import CORE_FLOAT_LABELS, CORE_INTEGER_LABELS
+    from invokeai.app.invocations.metadata_linked import MetadataToFloatInvocation, MetadataToIntegerInvocation
+
+    ctx = SimpleNamespace()
+    for key in ("krea2_seed_variance_randomize_percent", "z_image_seed_variance_randomize_percent"):
+        assert key in CORE_INTEGER_LABELS
+        assert key in CORE_FLOAT_LABELS
+        assert key in get_args(CORE_LABELS_INTEGER)
+        assert key in get_args(CORE_LABELS_FLOAT)
+
+        int_md = MetadataField.model_validate({key: 25})
+        assert (
+            MetadataToIntegerInvocation(id=f"int-{key}", label=key, default_value=0, metadata=int_md).invoke(ctx).value
+            == 25
+        )
+        assert (
+            MetadataToFloatInvocation(id=f"flt-int-{key}", label=key, default_value=0.0, metadata=int_md)
+            .invoke(ctx)
+            .value
+            == 25.0
+        )
+
+        flt_md = MetadataField.model_validate({key: 12.5})
+        assert (
+            MetadataToFloatInvocation(id=f"flt-{key}", label=key, default_value=0.0, metadata=flt_md).invoke(ctx).value
+            == 12.5
+        )
+        assert (
+            MetadataToIntegerInvocation(id=f"int-flt-{key}", label=key, default_value=0, metadata=flt_md)
+            .invoke(ctx)
+            .value
+            == 12
+        )
+
+
+def test_seed_variance_seed_registered_as_integer() -> None:
+    from invokeai.app.invocations.metadata_constants import CORE_INTEGER_LABELS
+
+    for key in ("krea2_seed_variance_seed", "z_image_seed_variance_seed"):
+        assert key in CORE_INTEGER_LABELS
+        assert key in get_args(CORE_LABELS_INTEGER)

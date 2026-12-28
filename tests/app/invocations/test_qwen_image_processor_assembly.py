@@ -173,7 +173,7 @@ def test_the_node_takes_its_tokenizer_from_the_model_cache(tmp_path: Path, token
     monkeypatch.setattr(
         QwenImageTextEncoderInvocation,
         "_load_cached_encoder",
-        lambda _self, _ctx: (torch.nn.Identity(), torch.device("cpu"), lambda: None),
+        lambda _self, _ctx, _applied: (torch.nn.Identity(), torch.device("cpu"), lambda: None),
     )
     monkeypatch.setattr(
         QwenImageTextEncoderInvocation,
@@ -181,7 +181,7 @@ def test_the_node_takes_its_tokenizer_from_the_model_cache(tmp_path: Path, token
         staticmethod(lambda *_a, **_k: (torch.zeros(1, 2, 4), torch.ones(1, 2, dtype=torch.long))),
     )
 
-    invocation._encode(context, images=[])
+    invocation._encode(context, images=[], applied_loras=[])
 
     context.models.load.assert_called_once_with(invocation.qwen_vl_encoder.tokenizer)
     assert seen["tokenizer"] is tokenizer, "the node built its own tokenizer instead of using the cached one"

@@ -115,18 +115,12 @@ def _lora_field(weight: float) -> LoRAField:
     return LoRAField(lora=_identifier("lora", ModelType.LoRA), weight=weight)
 
 
-def _context(
-    model_root: Path,
-    text_encoder_info: object | None = None,
-    model_format: ModelFormat = ModelFormat.Diffusers,
-    *,
-    context: MagicMock | None = None,
-):
+def _context(model_root: Path, text_encoder_info: object | None = None, *, context: MagicMock | None = None):
     """A context whose model loads serve the LoRA, the tokenizer (opaque to the node) and the cached encoder."""
     if context is None:
         context = MagicMock()
     context.models.get_absolute_path.return_value = model_root
-    context.models.get_config.return_value = SimpleNamespace(format=model_format)
+    context.models.get_config.return_value = SimpleNamespace(format=ModelFormat.Diffusers)
 
     def load(identifier):
         if identifier.type == ModelType.LoRA:
@@ -139,7 +133,12 @@ def _context(
     return context
 
 
-def _cached_info(encoder: torch.nn.Module, events: list, cached_weights: object = None) -> SimpleNamespace:
+def _cached_info(
+    encoder: torch.nn.Module,
+    events: list,
+    cached_weights: object = None,
+    model_format: ModelFormat = ModelFormat.Diffusers,
+) -> SimpleNamespace:
     @contextmanager
     def model_on_device(working_mem_bytes=None):
         events.append("lock")
@@ -148,7 +147,12 @@ def _cached_info(encoder: torch.nn.Module, events: list, cached_weights: object 
         finally:
             events.append(("release", getattr(encoder.proj, "get_num_patches", lambda: None)()))
 
-    return SimpleNamespace(model=encoder, compute_device=torch.device("cpu"), model_on_device=model_on_device)
+    return SimpleNamespace(
+        model=encoder,
+        compute_device=torch.device("cpu"),
+        model_on_device=model_on_device,
+        config=SimpleNamespace(format=model_format),
+    )
 
 
 def _processor() -> MagicMock:
@@ -161,7 +165,7 @@ def _processor() -> MagicMock:
 
 def _encode(node: QwenImageTextEncoderInvocation, context: MagicMock) -> torch.Tensor:
     with patch.object(QwenImageTextEncoderInvocation, "_build_processor", return_value=_processor()):
-        prompt_embeds, _ = node._encode(context, images=[])
+        prompt_embeds, _ = node._encode(context, images=[], applied_loras=[])
     return prompt_embeds
 
 
@@ -218,10 +222,10 @@ def test_cached_path_hands_prefix_weights_and_cached_weights_to_the_patcher(
 
     monkeypatch.setattr(LayerPatcher, "apply_smart_model_patches", record)
     events: list = []
-    context = _context(tmp_path, _cached_info(encoder, events, cached_weights), model_format)
+    context = _context(tmp_path, _cached_info(encoder, events, cached_weights, model_format))
 
     with pytest.raises(_RecordedPatching):
-        _node([_lora_field(0.7)])._load_cached_encoder(context)
+        _node([_lora_field(0.7)])._load_cached_encoder(context, [])
 
     assert seen["prefix"] == "lora_qwen_vl-"
     assert seen["cached_weights"] is cached_weights
@@ -289,7 +293,7 @@ def _quantized_load(handoff: list):
 def test_quantized_path_without_loras_leaves_the_layers_unwrapped(quantized_context: MagicMock) -> None:
     encoder = _encoder_module()
     with _quantized_load([encoder]):
-        loaded, _, cleanup = _node([], "int8")._load_quantized_encoder(quantized_context)
+        loaded, _, cleanup = _node([], "int8")._load_quantized_encoder(quantized_context, [])
 
     assert loaded is encoder
     assert type(encoder.proj) is torch.nn.Linear
@@ -346,7 +350,7 @@ def test_an_oom_while_patching_is_not_reported_as_the_encoder_not_fitting(
         patch.object(TorchDevice, "empty_cache", side_effect=lambda: freed_at_release.append(encoder_ref() is None)),
         pytest.raises(torch.OutOfMemoryError) as excinfo,
     ):
-        _node([_lora_field(0.5)], "int8")._load_quantized_encoder(quantized_context)
+        _node([_lora_field(0.5)], "int8")._load_quantized_encoder(quantized_context, [])
 
     assert str(excinfo.value) == "oom while moving the LoRA"
     assert freed_at_release == [True]
@@ -363,6 +367,8 @@ def test_quantized_path_uses_exclusive_lock_only_on_integrated_cuda(
         raise _RecordedPatching
 
     monkeypatch.setattr(LayerPatcher, "apply_smart_model_patches", record)
+    # float64 is what neither the encoder nor any real device answers.
+    monkeypatch.setattr(TorchDevice, "choose_bfloat16_safe_dtype", lambda _device: torch.float64)
 
     with (
         _quantized_load([_encoder_module()]),
@@ -373,12 +379,14 @@ def test_quantized_path_uses_exclusive_lock_only_on_integrated_cuda(
         ),
         pytest.raises(_RecordedPatching),
     ):
-        _node([_lora_field(0.5)], "int8")._load_quantized_encoder(quantized_context)
+        _node([_lora_field(0.5)], "int8")._load_quantized_encoder(quantized_context, [])
 
     assert seen["prefix"] == "lora_qwen_vl-"
+    assert seen["dtype"] == torch.float64
     assert seen["force_sidecar_patching"] is True
-    assert seen["cached_weights"] is None
+    assert seen.get("cached_weights") is None
     assert seen["exclusive_model_load_lock"] is integrated
+    assert seen["admission_device"] == torch.device("cuda:0")
 
 
 def test_quantized_path_changes_the_output_by_the_lora_contribution(quantized_context: MagicMock) -> None:
@@ -410,3 +418,85 @@ def test_quantized_single_file_fallback_patches_once(monkeypatch: pytest.MonkeyP
     _encode(_node([_lora_field(1.0)], "int8"), context)
 
     assert calls == ["lora_qwen_vl-"]
+
+
+@pytest.mark.usefixtures("_tiny_encoder_class")
+def test_invoke_records_only_applied_loras_through_real_layer_patcher(tmp_path: Path) -> None:
+    """Only LoRAs that LayerPatcher actually applies reach conditioning.loras."""
+    encoder = _encoder_module()
+    apply_custom_layers_to_model(encoder)
+    down, up = _lora_weights()
+    patches_by_key = {
+        "lora-unmatched": lora_model_from_qwen_image_state_dict(
+            {
+                "text_encoder.model.language_model.layers.0.mlp.missing_proj.lora_A.weight": down,
+                "text_encoder.model.language_model.layers.0.mlp.missing_proj.lora_B.weight": up,
+            }
+        ),
+        "lora-zero": lora_model_from_qwen_image_state_dict(
+            {
+                f"text_encoder.{_PROJ_PATH}.lora_A.weight": down,
+                f"text_encoder.{_PROJ_PATH}.lora_B.weight": up,
+            }
+        ),
+        "lora-applied": lora_model_from_qwen_image_state_dict(
+            {
+                f"text_encoder.{_PROJ_PATH}.lora_A.weight": down,
+                f"text_encoder.{_PROJ_PATH}.lora_B.weight": up,
+            }
+        ),
+    }
+
+    context = MagicMock()
+    context.models.get_absolute_path.return_value = tmp_path
+    context.models.get_config.return_value = SimpleNamespace(format=ModelFormat.Diffusers)
+    context.conditioning.save.return_value = "cond-0"
+    enc_info = _cached_info(encoder, [])
+
+    def load(identifier: ModelIdentifierField):
+        if identifier.type == ModelType.LoRA:
+            return SimpleNamespace(model=patches_by_key[identifier.key], model_in_ram=lambda: _PIN)
+        if identifier.submodel_type is None:
+            return enc_info
+        return SimpleNamespace(model=MagicMock())
+
+    context.models.load.side_effect = load
+    loras = [
+        LoRAField(lora=_identifier("lora-unmatched", ModelType.LoRA), weight=0.7),
+        LoRAField(lora=_identifier("lora-zero", ModelType.LoRA), weight=0.0),
+        LoRAField(lora=_identifier("lora-applied", ModelType.LoRA), weight=0.5),
+    ]
+    node = _node(loras)
+
+    with patch.object(QwenImageTextEncoderInvocation, "_build_processor", return_value=_processor()):
+        output = node.invoke(context)
+
+    assert output.conditioning.loras is not None
+    assert [(entry.model.key, entry.weight, entry.target) for entry in output.conditioning.loras] == [
+        ("lora-applied", 0.5, "text_encoder")
+    ]
+
+
+def test_quantized_path_records_the_applied_loras(quantized_context: MagicMock) -> None:
+    applied: list[LoRAField] = []
+    with _quantized_load([_encoder_module()]):
+        node = _node([_lora_field(0.0), _lora_field(0.5)], "int8")
+        _, _, cleanup = node._load_quantized_encoder(quantized_context, applied)
+    cleanup()
+
+    assert [lora.weight for lora in applied] == [0.5]
+
+
+@pytest.mark.usefixtures("_tiny_encoder_class")
+def test_quantized_single_file_fallback_records_the_applied_loras(tmp_path: Path) -> None:
+    single_file = tmp_path / "encoder.safetensors"
+    single_file.write_bytes(b"")
+    encoder = _encoder_module()
+    apply_custom_layers_to_model(encoder)
+    context = _context(single_file, _cached_info(encoder, []))
+    applied: list[LoRAField] = []
+
+    _, _, release = _node([_lora_field(0.5)], "int8")._load_quantized_encoder(context, applied)
+    release()
+
+    assert [lora.weight for lora in applied] == [0.5]

@@ -2,7 +2,14 @@ import torch
 from transformers import GlmModel, PreTrainedTokenizerFast
 
 from invokeai.app.invocations.baseinvocation import BaseInvocation, Classification, invocation
-from invokeai.app.invocations.fields import FieldDescriptions, Input, InputField, UIComponent
+from invokeai.app.invocations.fields import (
+    CogView4ConditioningField,
+    FieldDescriptions,
+    Input,
+    InputField,
+    UIComponent,
+)
+from invokeai.app.invocations.metadata import extract_encoder_model
 from invokeai.app.invocations.model import GlmEncoderField
 from invokeai.app.invocations.primitives import CogView4ConditioningOutput
 from invokeai.app.services.shared.invocation_context import InvocationContext
@@ -10,6 +17,7 @@ from invokeai.backend.stable_diffusion.diffusion.conditioning_data import (
     CogView4ConditioningInfo,
     ConditioningFieldData,
 )
+from invokeai.backend.text_encoder import text_encoder_on_device
 
 # The CogView4 GLM Text Encoder max sequence length set based on the default in diffusers.
 COGVIEW4_GLM_MAX_SEQ_LEN = 1024
@@ -20,7 +28,7 @@ COGVIEW4_GLM_MAX_SEQ_LEN = 1024
     title="Prompt - CogView4",
     tags=["prompt", "conditioning", "cogview4"],
     category="prompt",
-    version="1.0.0",
+    version="1.1.0",
     classification=Classification.Prototype,
     idle_gpu_offloadable=True,
 )
@@ -41,27 +49,23 @@ class CogView4TextEncoderInvocation(BaseInvocation):
         glm_embeds = glm_embeds.detach().to("cpu")
         conditioning_data = ConditioningFieldData(conditionings=[CogView4ConditioningInfo(glm_embeds=glm_embeds)])
         conditioning_name = context.conditioning.save(conditioning_data)
-        return CogView4ConditioningOutput.build(conditioning_name)
+        return CogView4ConditioningOutput(
+            conditioning=CogView4ConditioningField(
+                conditioning_name=conditioning_name,
+                prompt=self.prompt,
+                glm_encoder=extract_encoder_model(self.glm_encoder),
+            )
+        )
 
     def _glm_encode(self, context: InvocationContext, max_seq_len: int) -> torch.Tensor:
         prompt = [self.prompt]
 
         # TODO(ryand): Add model inputs to the invocation rather than hard-coding.
         glm_text_encoder_info = context.models.load(self.glm_encoder.text_encoder)
-        with (
-            glm_text_encoder_info.model_on_device() as (_, glm_text_encoder),
-            context.models.load(self.glm_encoder.tokenizer).model_on_device() as (_, glm_tokenizer),
-        ):
-            # Repair any required tensors left on the CPU by a previous interrupted run, then run on the encoder's
-            # intended compute device. Do NOT infer the device from current parameter residency: partial loading may
-            # have temporarily offloaded all weights to RAM, which would wrongly run the whole encode on the CPU.
-            repaired_tensors = glm_text_encoder_info.repair_required_tensors_on_device()
-            device = glm_text_encoder_info.compute_device
-            if repaired_tensors > 0:
-                context.logger.warning(
-                    f"Recovered {repaired_tensors} required GLM tensor(s) onto {device} after a partial device mismatch."
-                )
-
+        glm_tokenizer_info = context.models.load(self.glm_encoder.tokenizer)
+        glm_tokenizer = glm_tokenizer_info.model
+        with text_encoder_on_device(glm_text_encoder_info) as encoder:
+            glm_text_encoder, device = encoder.model, encoder.device
             context.util.signal_progress("Running GLM text encoder")
             assert isinstance(glm_text_encoder, GlmModel)
             assert isinstance(glm_tokenizer, PreTrainedTokenizerFast)

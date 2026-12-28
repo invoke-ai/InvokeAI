@@ -38,17 +38,14 @@ class _TextEncoder(torch.nn.Module):
 
 
 class _TokenizerInfo:
-    def __enter__(self):
-        return _Tokenizer()
-
-    def __exit__(self, *_args):
-        return None
+    model = _Tokenizer()
 
 
 class _TextEncoderInfo:
     # `model` and `compute_device` are read before the lock, to size the dequant transient the node
     # reserves for a packed encoder.
     model = _TextEncoder()
+    config = _ENCODER_CONFIG
     compute_device = torch.device("cpu")
 
     @contextmanager
@@ -114,16 +111,14 @@ def test_encode_applies_qwen3_vl_lora_and_returns_selected_hidden_layers(monkeyp
         captured["patches"] = list(kwargs["patches"])
         return nullcontext()
 
-    monkeypatch.setattr(
-        "invokeai.app.invocations.text_encoder.krea2_text_encoder.LayerPatcher.apply_smart_model_patches", apply_patches
-    )
+    monkeypatch.setattr("invokeai.backend.text_encoder.LayerPatcher.apply_smart_model_patches", apply_patches)
     monkeypatch.setattr(
         "invokeai.app.invocations.text_encoder.krea2_text_encoder.TorchDevice.choose_bfloat16_safe_dtype",
         lambda _device: torch.float32,
     )
 
     lora_infos: list[_LoRAInfo] = []
-    embeds, mask = _invocation()._encode(_context(ModelPatchRaw(layers={}), lora_infos))
+    embeds, mask = _invocation()._encode(_context(ModelPatchRaw(layers={}), lora_infos), [])
 
     assert embeds.shape == (1, 512, 12, 4)
     assert mask is not None
@@ -145,12 +140,10 @@ def test_encode_rejects_a_loaded_non_patch_lora(monkeypatch) -> None:
         list(kwargs["patches"])
         return nullcontext()
 
-    monkeypatch.setattr(
-        "invokeai.app.invocations.text_encoder.krea2_text_encoder.LayerPatcher.apply_smart_model_patches", apply_patches
-    )
+    monkeypatch.setattr("invokeai.backend.text_encoder.LayerPatcher.apply_smart_model_patches", apply_patches)
 
     with pytest.raises(TypeError, match="Expected ModelPatchRaw"):
-        _invocation()._encode(_context(object()))
+        _invocation()._encode(_context(object()), [])
 
 
 def test_encode_preserves_suffix_for_a_prompt_that_overflows_truncation(monkeypatch) -> None:
@@ -203,6 +196,7 @@ def test_encode_preserves_suffix_for_a_prompt_that_overflows_truncation(monkeypa
 
     class _CapturingEncoderInfo:
         model = encoder
+        config = _ENCODER_CONFIG
         compute_device = torch.device("cpu")
 
         @contextmanager
@@ -210,11 +204,7 @@ def test_encode_preserves_suffix_for_a_prompt_that_overflows_truncation(monkeypa
             yield ({}, encoder)
 
     class _TruncatingTokenizerInfo:
-        def __enter__(self):
-            return _TruncatingTokenizer()
-
-        def __exit__(self, *_args):
-            return None
+        model = _TruncatingTokenizer()
 
     def load(identifier):
         if identifier.submodel_type is SubModelType.Tokenizer:
@@ -227,7 +217,7 @@ def test_encode_preserves_suffix_for_a_prompt_that_overflows_truncation(monkeypa
     )
 
     monkeypatch.setattr(
-        "invokeai.app.invocations.text_encoder.krea2_text_encoder.LayerPatcher.apply_smart_model_patches",
+        "invokeai.backend.text_encoder.LayerPatcher.apply_smart_model_patches",
         lambda **_kwargs: nullcontext(),
     )
     monkeypatch.setattr(
@@ -244,7 +234,7 @@ def test_encode_preserves_suffix_for_a_prompt_that_overflows_truncation(monkeypa
     long_prompt = " ".join(["word"] * 2000)  # far exceeds the ~541-token budget
     invocation = Krea2TextEncoderInvocation.model_construct(prompt=long_prompt, qwen3_vl_encoder=field)
 
-    invocation._encode(context)
+    invocation._encode(context, [])
 
     final_ids = captured["input_ids"][0].tolist()
     # The suffix survives at the very end even though the body was truncated.
@@ -295,16 +285,13 @@ def test_encode_uses_reference_fixed_length_layout_and_position_ids(monkeypatch)
             return SimpleNamespace(hidden_states=hidden_states)
 
     class _ReferenceLayoutTokenizerInfo:
-        def __enter__(self):
-            return _ReferenceLayoutTokenizer()
-
-        def __exit__(self, *_args):
-            return None
+        model = _ReferenceLayoutTokenizer()
 
     encoder = _ReferenceLayoutEncoder()
 
     class _ReferenceLayoutEncoderInfo:
         model = encoder
+        config = _ENCODER_CONFIG
         compute_device = torch.device("cpu")
 
         @contextmanager
@@ -330,7 +317,7 @@ def test_encode_uses_reference_fixed_length_layout_and_position_ids(monkeypatch)
     )
 
     monkeypatch.setattr(
-        "invokeai.app.invocations.text_encoder.krea2_text_encoder.LayerPatcher.apply_smart_model_patches",
+        "invokeai.backend.text_encoder.LayerPatcher.apply_smart_model_patches",
         lambda **_kwargs: nullcontext(),
     )
     monkeypatch.setattr(
@@ -338,7 +325,7 @@ def test_encode_uses_reference_fixed_length_layout_and_position_ids(monkeypatch)
         lambda _device: torch.float32,
     )
 
-    embeds, mask = invocation._encode(context)
+    embeds, mask = invocation._encode(context, [])
 
     assert embeds.shape == (1, 512, 12, 4)
     assert mask is not None
@@ -367,11 +354,11 @@ def test_visual_tower_lora_layers_are_skipped_without_blaming_the_adapter(monkey
         return nullcontext()
 
     monkeypatch.setattr(
-        "invokeai.app.invocations.text_encoder.krea2_text_encoder.LayerPatcher.apply_smart_model_patches",
+        "invokeai.backend.text_encoder.LayerPatcher.apply_smart_model_patches",
         capture,
     )
 
-    _invocation()._encode(_context(ModelPatchRaw(layers={})))
+    _invocation()._encode(_context(ModelPatchRaw(layers={})), [])
 
     pattern = captured["suppress_warning_layers"]
     assert isinstance(pattern, re.Pattern)
@@ -387,7 +374,7 @@ def test_invoke_preserves_the_regional_mask_on_its_conditioning_output(monkeypat
     monkeypatch.setattr(
         invocation,
         "_encode",
-        lambda _context: (torch.zeros(1, 2, 12, 4), torch.ones(1, 2, dtype=torch.bool)),
+        lambda *_args: (torch.zeros(1, 2, 12, 4), torch.ones(1, 2, dtype=torch.bool)),
     )
     context = SimpleNamespace(conditioning=SimpleNamespace(save=lambda _data: "conditioning-name"))
 
@@ -408,6 +395,7 @@ class _RecordingInfo:
     def __init__(self, name: str, model, events: list[str]) -> None:
         self.name = name
         self.model = model
+        self.config = _ENCODER_CONFIG
         self.compute_device = torch.device("cpu")
         self._events = events
         self.working_mem_bytes: list[int | None] = []
@@ -420,12 +408,6 @@ class _RecordingInfo:
             yield ({}, self.model)
         finally:
             self._events.append(f"unlock {self.name}")
-
-    def __enter__(self):
-        return self.model
-
-    def __exit__(self, *_args):
-        return None
 
 
 # "strip" keeps its 6000 px width and is held at 28 px tall: an aspect ratio over the Qwen3-VL processor's 200.
@@ -496,7 +478,9 @@ def _edit_invocation(*image_names: str, vision_tower: ModelIdentifierField | Non
 
 @pytest.fixture
 def _no_lora_patching(monkeypatch):
-    monkeypatch.setattr(f"{_INVOCATION_MODULE}.LayerPatcher.apply_smart_model_patches", lambda **_kwargs: nullcontext())
+    monkeypatch.setattr(
+        "invokeai.backend.text_encoder.LayerPatcher.apply_smart_model_patches", lambda **_kwargs: nullcontext()
+    )
     monkeypatch.setattr(f"{_INVOCATION_MODULE}.TorchDevice.choose_bfloat16_safe_dtype", lambda _device: torch.float32)
 
 
@@ -505,7 +489,7 @@ def test_a_text_only_prompt_loads_neither_the_tower_nor_the_processor(_no_lora_p
     events: list[str] = []
     infos: dict = {}
 
-    embeds, _ = _edit_invocation()._encode(_edit_context(events, loaded, infos))
+    embeds, _ = _edit_invocation()._encode(_edit_context(events, loaded, infos), [])
 
     assert {identifier.submodel_type for identifier in loaded} == {SubModelType.Tokenizer, SubModelType.TextEncoder}
     assert embeds.shape == (1, 512, 12, 4)
@@ -527,7 +511,7 @@ def test_reference_images_lend_the_tower_to_the_locked_encoder(monkeypatch, _no_
         captured.update(prompt=prompt, images=images, processor=processor)
         return {"input_ids": torch.zeros(1, 300, dtype=torch.long)}
 
-    def encode(inputs, text_encoder, vision_tower):
+    def encode(inputs, text_encoder, vision_tower, device=None):
         events.append("encode")
         captured.update(text_encoder=text_encoder, vision_tower=vision_tower)
         return torch.zeros(1, 266, 12, 4), torch.ones(1, 266, dtype=torch.bool)
@@ -535,7 +519,7 @@ def test_reference_images_lend_the_tower_to_the_locked_encoder(monkeypatch, _no_
     monkeypatch.setattr(f"{_INVOCATION_MODULE}.tokenize_krea2_prompt_with_images", tokenize)
     monkeypatch.setattr(f"{_INVOCATION_MODULE}.encode_krea2_prompt_with_images", encode)
 
-    embeds, mask = _edit_invocation("big", "small")._encode(_edit_context(events, loaded, infos))
+    embeds, mask = _edit_invocation("big", "small")._encode(_edit_context(events, loaded, infos), [])
 
     by_type = {identifier.submodel_type: identifier for identifier in loaded}
     assert by_type[SubModelType.VisionEncoder].key == "encoder"
@@ -566,17 +550,17 @@ def test_the_tower_is_locked_with_the_encoders_reservation(monkeypatch, _no_lora
 
     infos: dict = {}
     dequant_bytes = 7 * 2**20
-    monkeypatch.setattr(f"{_INVOCATION_MODULE}.peak_dequant_transient_bytes", lambda _model, _dtype: dequant_bytes)
+    monkeypatch.setattr("invokeai.backend.text_encoder.transient_bytes", lambda _model, _dtype: dequant_bytes)
     monkeypatch.setattr(
         f"{_INVOCATION_MODULE}.tokenize_krea2_prompt_with_images",
         lambda *_args: {"input_ids": torch.zeros(1, 300, dtype=torch.long)},
     )
     monkeypatch.setattr(
         f"{_INVOCATION_MODULE}.encode_krea2_prompt_with_images",
-        lambda *_args: (torch.zeros(1, 266, 12, 4), torch.ones(1, 266, dtype=torch.bool)),
+        lambda *_args, **_kwargs: (torch.zeros(1, 266, 12, 4), torch.ones(1, 266, dtype=torch.bool)),
     )
 
-    _edit_invocation("small")._encode(_edit_context([], [], infos))
+    _edit_invocation("small")._encode(_edit_context([], [], infos), [])
 
     reservation = dequant_bytes + working_memory_bytes(300)
     assert infos["text_encoder"].working_mem_bytes == [reservation]
@@ -589,7 +573,7 @@ def test_a_reference_the_processor_refuses_fails_before_either_tower_is_read(_no
     loaded: list = []
 
     with pytest.raises(ValueError, match="reference image 2 cannot be read by the Qwen3-VL vision tower"):
-        _edit_invocation("small", "strip")._encode(_edit_context([], loaded, {}, processing=processing))
+        _edit_invocation("small", "strip")._encode(_edit_context([], loaded, {}, processing=processing), [])
 
     assert [identifier.submodel_type for identifier in loaded] == [SubModelType.Tokenizer, SubModelType.Processor]
 
@@ -601,7 +585,7 @@ def test_a_non_gguf_encoder_without_vision_weights_fails_before_the_encoder_is_r
 
     with pytest.raises(ValueError, match="has no vision weights"):
         _edit_invocation("small")._encode(
-            _edit_context([], loaded, {}, refuse_vision_weights=True, processing=processing)
+            _edit_context([], loaded, {}, refuse_vision_weights=True, processing=processing), []
         )
 
     assert SubModelType.TextEncoder not in {identifier.submodel_type for identifier in loaded}
@@ -619,7 +603,7 @@ def test_the_conditioning_records_how_many_references_it_read(monkeypatch, image
     saved: dict = {}
     invocation = _edit_invocation(*image_names)
     monkeypatch.setattr(
-        invocation, "_encode", lambda _context: (torch.zeros(1, 2, 12, 4), torch.ones(1, 2, dtype=torch.bool))
+        invocation, "_encode", lambda *_args: (torch.zeros(1, 2, 12, 4), torch.ones(1, 2, dtype=torch.bool))
     )
     context = SimpleNamespace(conditioning=SimpleNamespace(save=lambda data: saved.setdefault("data", data) and "c"))
 
@@ -640,7 +624,7 @@ def test_a_gguf_encoder_reads_references_through_the_selected_tower_model(monkey
     infos: dict = {}
     captured: dict = {}
 
-    def encode(inputs, text_encoder, vision_tower):
+    def encode(inputs, text_encoder, vision_tower, device=None):
         events.append("encode")
         captured["vision_tower"] = vision_tower
         return torch.zeros(1, 266, 12, 4), torch.ones(1, 266, dtype=torch.bool)
@@ -651,7 +635,9 @@ def test_a_gguf_encoder_reads_references_through_the_selected_tower_model(monkey
     )
     monkeypatch.setattr(f"{_INVOCATION_MODULE}.encode_krea2_prompt_with_images", encode)
 
-    _edit_invocation("small", vision_tower=_MMPROJ)._encode(_edit_context(events, loaded, infos, config=_GGUF_CONFIG))
+    _edit_invocation("small", vision_tower=_MMPROJ)._encode(
+        _edit_context(events, loaded, infos, config=_GGUF_CONFIG), []
+    )
 
     tower_loads = [identifier for identifier in loaded if identifier.key == "mmproj"]
     assert len(tower_loads) == 1 and tower_loads[0].submodel_type is None
@@ -671,7 +657,7 @@ def test_a_gguf_encoder_without_a_tower_model_fails_before_anything_loads(_no_lo
     loaded: list = []
 
     with pytest.raises(ValueError, match="Select the Vision Tower model"):
-        _edit_invocation("small")._encode(_edit_context([], loaded, {}, config=_GGUF_CONFIG))
+        _edit_invocation("small")._encode(_edit_context([], loaded, {}, config=_GGUF_CONFIG), [])
 
     assert loaded == []
 
@@ -679,7 +665,7 @@ def test_a_gguf_encoder_without_a_tower_model_fails_before_anything_loads(_no_lo
 def test_a_gguf_text_only_prompt_never_loads_the_tower_model(_no_lora_patching) -> None:
     loaded: list = []
 
-    _edit_invocation(vision_tower=_MMPROJ)._encode(_edit_context([], loaded, {}, config=_GGUF_CONFIG))
+    _edit_invocation(vision_tower=_MMPROJ)._encode(_edit_context([], loaded, {}, config=_GGUF_CONFIG), [])
 
     assert "mmproj" not in {identifier.key for identifier in loaded if identifier.submodel_type is None}
     assert {identifier.submodel_type for identifier in loaded} == {SubModelType.Tokenizer, SubModelType.TextEncoder}
@@ -693,5 +679,5 @@ def test_a_tower_on_another_device_than_the_encoder_is_refused(monkeypatch, _no_
 
     with pytest.raises(RuntimeError, match="need one device"):
         _edit_invocation("small", vision_tower=_MMPROJ)._encode(
-            _edit_context([], [], {}, config=_GGUF_CONFIG, tower_device="meta")
+            _edit_context([], [], {}, config=_GGUF_CONFIG, tower_device="meta"), []
         )

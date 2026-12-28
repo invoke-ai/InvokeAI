@@ -199,7 +199,7 @@ class AnimaInpaintExtension(RectifiedFlowInpaintExtension):
     title="Denoise - Anima",
     tags=["image", "anima"],
     category="image",
-    version="1.10.0",
+    version="1.11.0",
     classification=Classification.Prototype,
 )
 class AnimaDenoiseInvocation(BaseInvocation, WithMetadata):
@@ -280,7 +280,7 @@ class AnimaDenoiseInvocation(BaseInvocation, WithMetadata):
             "add_noise": self.add_noise,
             "model": self.transformer.transformer,
         }
-        updates["loras"] = serialize_lora_metadata(getattr(self.transformer, "loras", None))
+        updates["loras"] = serialize_lora_metadata(getattr(self.transformer, "loras", None), target="transformer")
         updates["controlnets"] = serialize_adapter_metadata(self.control_lllite)
         updates["ref_images"] = serialize_ip_adapter_ref_images(
             getattr(self, "ip_adapter", None), context=context, default_width=self.width, default_height=self.height
@@ -309,7 +309,13 @@ class AnimaDenoiseInvocation(BaseInvocation, WithMetadata):
         elif self.latents and self.latents.seed is not None:
             updates["seed"] = self.latents.seed
 
-        return build_denoise_metadata(getattr(self, "metadata", None), updates)
+        do_cfg = not math.isclose(getattr(self, "guidance_scale", 1.0), 1.0)
+        return build_denoise_metadata(
+            getattr(self, "metadata", None),
+            updates,
+            positive_conditioning=self.positive_conditioning,
+            negative_conditioning=getattr(self, "negative_conditioning", None) if do_cfg else None,
+        )
 
     @torch.no_grad()
     def invoke(self, context: InvocationContext) -> LatentsMetaOutput:

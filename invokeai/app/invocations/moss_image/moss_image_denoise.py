@@ -50,7 +50,7 @@ MOSS_IMAGE_RAW_LATENT_SCALE = 8
     title="Denoise - MOSS-Image",
     tags=["image", "moss_image", "moss-image"],
     category="image",
-    version="1.2.0",
+    version="1.3.0",
     classification=Classification.Prototype,
 )
 class MossImageDenoiseInvocation(BaseInvocation, WithMetadata):
@@ -120,7 +120,13 @@ class MossImageDenoiseInvocation(BaseInvocation, WithMetadata):
             updates["vae"] = self.vae.vae
         updates["loras"] = serialize_lora_metadata(getattr(self.transformer, "loras", None))
 
-        return build_denoise_metadata(getattr(self, "metadata", None), updates)
+        use_cfg = getattr(self, "cfg_scale", 1.0) > 1.0
+        return build_denoise_metadata(
+            getattr(self, "metadata", None),
+            updates,
+            positive_conditioning=self.positive_conditioning,
+            negative_conditioning=getattr(self, "negative_conditioning", None) if use_cfg else None,
+        )
 
     @torch.no_grad()
     def invoke(self, context: InvocationContext) -> LatentsMetaOutput:

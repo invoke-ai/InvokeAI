@@ -54,9 +54,6 @@ class _LoadedModel:
             raise _StopOnDevice
         yield (None, self.model)
 
-    def repair_required_tensors_on_device(self) -> int:
-        return 0
-
 
 def _encoder(kind: str) -> torch.nn.Module:
     encoder = torch.nn.Module()
@@ -80,18 +77,18 @@ NODES = {
     "z_image": (
         ZImageTextEncoderInvocation,
         "qwen3_encoder",
-        lambda node, context: node._encode_prompt(context, max_seq_len=512),
+        lambda node, context: node._encode_prompt(context, max_seq_len=512, applied_loras=[]),
     ),
     "flux2_klein": (
         Flux2KleinTextEncoderInvocation,
         "qwen3_encoder",
-        lambda node, context: node._encode_prompt(context, ExitStack()),
+        lambda node, context: node._encode_prompt(context, ExitStack(), []),
     ),
-    "anima": (AnimaTextEncoderInvocation, "qwen3_encoder", lambda node, context: node._encode_prompt(context)),
+    "anima": (AnimaTextEncoderInvocation, "qwen3_encoder", lambda node, context: node._encode_prompt(context, [])),
     "flux2_dev": (
         Flux2DevTextEncoderInvocation,
         "mistral_encoder",
-        lambda node, context: node._encode_prompt(context, ExitStack()),
+        lambda node, context: node._encode_prompt(context, ExitStack(), []),
     ),
 }
 
@@ -115,10 +112,9 @@ def test_the_node_reserves_the_dequant_transient_and_patches_quantized_encoders_
     working_memory: bool,
 ) -> None:
     invocation_class, encoder_field, encode = NODES[node_name]
-    encoder = _LoadedModel(_encoder(kind))
+    encoder = _LoadedModel(_encoder(kind), model_format)
     context = MagicMock()
     context.models.load.side_effect = [encoder, _LoadedModel(object())]
-    context.models.get_config.return_value = SimpleNamespace(format=model_format)
     patching: dict = {}
 
     def stop(**kwargs):
@@ -166,22 +162,14 @@ def test_the_krea2_node_reserves_the_dequant_transient_and_patches_quantized_enc
     layers left on CPU the patcher picks the sidecar anyway -- so the same graph would otherwise
     produce different images under memory pressure.
 
-    Kept out of the table above because this node loads its tokenizer first and enters that handle
-    as a context manager, which the shared harness does not model.
+    Kept out of the table above because this node loads its tokenizer first.
     """
     from invokeai.app.invocations.text_encoder.krea2_text_encoder import Krea2TextEncoderInvocation
 
-    class _LoadedTokenizer:
-        def __enter__(self):
-            return MagicMock()
-
-        def __exit__(self, *_exc):
-            return False
-
-    encoder = _LoadedModel(_encoder(kind))
+    encoder = _LoadedModel(_encoder(kind), model_format)
     context = MagicMock()
     # The node loads the tokenizer first, then the encoder.
-    context.models.load.side_effect = [_LoadedTokenizer(), encoder]
+    context.models.load.side_effect = [_LoadedModel(MagicMock()), encoder]
     context.models.get_config.return_value = SimpleNamespace(format=model_format)
     patching: dict = {}
 
@@ -197,7 +185,7 @@ def test_the_krea2_node_reserves_the_dequant_transient_and_patches_quantized_enc
     )
 
     with pytest.raises(_StopAtPatching):
-        node._encode(context)
+        node._encode(context, [])
 
     assert patching["force_sidecar_patching"] is sidecar
     assert bool(encoder.working_mem_bytes) is working_memory
@@ -209,7 +197,7 @@ GGUF_ONLY_NODES = {
     "flux_t5": (
         FluxTextEncoderInvocation,
         {"t5_encoder": SimpleNamespace(text_encoder=SimpleNamespace(), tokenizer=SimpleNamespace(), loras=[])},
-        lambda node, context: node._t5_encode(context),
+        lambda node, context: node._t5_encode(context, []),
     ),
     "sd3_t5": (
         Sd3TextEncoderInvocation,
@@ -276,10 +264,9 @@ def test_the_wan_node_reserves_a_gguf_encoders_dequant_transient(kind: str) -> N
 
 
 @pytest.mark.parametrize("kind", ["gguf", "nvfp4", "dense"])
-def test_the_ltx2_tower_reserves_a_gguf_transient_on_top_of_its_estimate(kind: str) -> None:
-    """LTX-2 reserves its measured tower estimate for every build. It was measured on the int8 tower, so a
-    module-quantized tower's dequant transient is already in it (nvfp4 stands in here); only a GGUF tower,
-    which dequantizes through its weights instead, adds one on top."""
+def test_the_ltx2_tower_reserves_a_packed_transient_on_top_of_its_estimate(kind: str) -> None:
+    """LTX-2 reserves its measured tower estimate for every build, and on top of it what every encoder reserves for
+    a packed one."""
     model_format = ModelFormat.GGUFQuantized if kind == "gguf" else ModelFormat.Checkpoint
     tower = _LoadedModel(_encoder(kind), model_format)
     tower.stop_on_device = True
@@ -295,11 +282,11 @@ def test_the_ltx2_tower_reserves_a_gguf_transient_on_top_of_its_estimate(kind: s
         node._encode_with_tower(context, ["a prompt"])
 
     estimate = estimate_tower_working_memory(tower.model, 1024)
-    if kind == "gguf":
-        # At least the bfloat16 copy of the one packed 128x64 weight.
-        assert tower.working_mem_bytes is not None and tower.working_mem_bytes - estimate > 128 * 64 * 2
-    else:
+    if kind == "dense":
         assert tower.working_mem_bytes == estimate
+    else:
+        # At least the bfloat16 copy of the one packed 128x64 weight.
+        assert tower.working_mem_bytes is not None and tower.working_mem_bytes - estimate >= 128 * 64 * 2
 
 
 @pytest.mark.parametrize("node_name", ["flux_t5", "sd3_t5"])

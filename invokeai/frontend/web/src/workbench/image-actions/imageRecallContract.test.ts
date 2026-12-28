@@ -239,6 +239,10 @@ const IMAGE_RECALL_CONTRACT = {
   },
   z_image_seed_variance_strength: { restores: ['zImageSeedVarianceStrength'] },
   z_image_seed_variance_randomize_percent: { restores: ['zImageSeedVarianceRandomizePercent'] },
+  z_image_seed_variance_seed: {
+    declaredOnly: true,
+    ignored: 'Generate reuses the denoise seed for variance noise; a differing recorded seed surfaces a recall notice.',
+  },
   qwen_image_shift: {
     absent: (model) => (model.base === 'qwen-image' ? { qwenImageShift: null } : null),
     restores: ['qwenImageShift'],
@@ -272,6 +276,10 @@ const IMAGE_RECALL_CONTRACT = {
   krea2_seed_variance_enabled: { restores: ['krea2SeedVarianceEnabled'] },
   krea2_seed_variance_strength: { restores: ['krea2SeedVarianceStrength'] },
   krea2_seed_variance_randomize_percent: { restores: ['krea2SeedVarianceRandomizePercent'] },
+  krea2_seed_variance_seed: {
+    declaredOnly: true,
+    ignored: 'Generate reuses the denoise seed for variance noise; a differing recorded seed surfaces a recall notice.',
+  },
   krea2_reference_kv_cache: { restores: ['krea2ReferenceKvCache'] },
   moss_image_uncond_skip_layers: { restores: ['mossImageUncondSkipLayers'] },
   moss_image_layout_prompt: { ignored: RUNTIME_VALUE },

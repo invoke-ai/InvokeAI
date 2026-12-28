@@ -70,6 +70,8 @@ def encode_krea2_prompt(
     tokenizer,
     text_encoder,
     build_token_values: BuildTokenValues | None = None,
+    *,
+    device: torch.device | None = None,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor | None]:
     """Encode a prompt into Krea-2 conditioning.
 
@@ -83,7 +85,7 @@ def encode_krea2_prompt(
     aligned by construction. Requires a fast tokenizer; ``None`` is returned when the callback yields
     nothing. Callers that do not need this leave it unset, and the tokenizer call is unchanged.
     """
-    device = get_effective_device(text_encoder)
+    device = device or get_effective_device(text_encoder)
 
     # diffusers tokenizes (prefix + prompt) and the assistant-turn suffix separately, then concatenates -
     # so the suffix always survives truncation. Building one string and truncating it (right-truncation)
@@ -240,7 +242,11 @@ def working_memory_bytes(num_tokens: int) -> int:
 
 
 def encode_krea2_prompt_with_images(
-    inputs: dict[str, torch.Tensor], text_encoder: torch.nn.Module, vision_tower: torch.nn.Module
+    inputs: dict[str, torch.Tensor],
+    text_encoder: torch.nn.Module,
+    vision_tower: torch.nn.Module,
+    *,
+    device: torch.device | None = None,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Encode `tokenize_krea2_prompt_with_images` output into Krea-2 conditioning.
 
@@ -252,7 +258,7 @@ def encode_krea2_prompt_with_images(
     the model builds its 3-D M-RoPE from ``image_grid_thw`` and ``mm_token_type_ids``, where the text-only path
     passes explicit 1-D positions because its padding sits inside the sequence.
     """
-    device = get_effective_device(text_encoder)
+    device = device or get_effective_device(text_encoder)
     with attach_qwen3vl_visual_tower(text_encoder, vision_tower):
         outputs = text_encoder(
             **{name: tensor.to(device) for name, tensor in inputs.items()},

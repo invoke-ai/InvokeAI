@@ -121,6 +121,8 @@ def test_the_text_encoder_reserves_the_dequant_transient_of_a_packed_encoder(mon
     import transformers
 
     class _TinyQwenVL(torch.nn.Module):
+        dtype = torch.bfloat16
+
         def __init__(self) -> None:
             super().__init__()
             self.inner = _module(packed=True)
@@ -134,14 +136,19 @@ def test_the_text_encoder_reserves_the_dequant_transient_of_a_packed_encoder(mon
         reserved["working_mem_bytes"] = working_mem_bytes
         yield (None, encoder)
 
-    loaded = SimpleNamespace(model=encoder, compute_device=torch.device("cpu"), model_on_device=model_on_device)
+    loaded = SimpleNamespace(
+        model=encoder,
+        compute_device=torch.device("cpu"),
+        model_on_device=model_on_device,
+        config=SimpleNamespace(format=ModelFormat.Checkpoint),
+    )
     context = MagicMock()
     context.models.load.return_value = loaded
     node = QwenImageTextEncoderInvocation.model_construct(
         qwen_vl_encoder=SimpleNamespace(text_encoder=SimpleNamespace(), tokenizer=SimpleNamespace(), loras=[])
     )
 
-    _, _, cleanup = node._load_cached_encoder(context)
+    _, _, cleanup = node._load_cached_encoder(context, [])
     cleanup()
 
     assert reserved["working_mem_bytes"] == PACKED_TRANSIENT_BYTES

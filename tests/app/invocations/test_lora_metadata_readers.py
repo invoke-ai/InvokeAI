@@ -1,0 +1,660 @@
+from types import SimpleNamespace
+from typing import Any
+from unittest.mock import MagicMock
+
+import pytest
+
+from invokeai.app.invocations.fields import MetadataField
+from invokeai.app.invocations.metadata_linked import (
+    MetadataToLorasCollectionInvocation,
+    MetadataToLorasInvocation,
+    MetadataToSDXLLorasInvocation,
+    MetadataToWanLorasInvocation,
+)
+from invokeai.app.invocations.model import CLIPField, LoRAField, ModelIdentifierField, UNetField, WanTransformerField
+from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelType, WanLoRAVariantType, WanVariantType
+
+
+def _make_lora_model(key: str, base: BaseModelType = BaseModelType.StableDiffusion1) -> ModelIdentifierField:
+    return ModelIdentifierField(
+        key=key,
+        hash=f"hash-{key}",
+        name=f"LoRA {key}",
+        base=base,
+        type=ModelType.LoRA,
+    )
+
+
+def _make_mock_context(models: dict[str, ModelIdentifierField]) -> MagicMock:
+    ctx = MagicMock()
+    ctx.logger = MagicMock()
+    ctx.models.exists = MagicMock(side_effect=lambda k: k in models)
+    ctx.models.get_config = MagicMock(side_effect=lambda k: models[k])
+    return ctx
+
+
+def _entry(model: ModelIdentifierField, weight: float, target: str | None = None) -> dict[str, Any]:
+    data: dict[str, Any] = {"model": model.model_dump(exclude_none=True), "weight": weight}
+    if target is not None:
+        data["target"] = target
+    return data
+
+
+def test_metadata_to_loras_routes_component_targets_and_skips_wan() -> None:
+    enc_only = _make_lora_model("enc-only")
+    unet_only = _make_lora_model("unet-only")
+    tf_only = _make_lora_model("tf-only")
+    shared = _make_lora_model("shared")
+    split = _make_lora_model("split")
+    wan_high = _make_lora_model("wan-high")
+    wan_low = _make_lora_model("wan-low")
+    wan_both = _make_lora_model("wan-both")
+    models = {m.key: m for m in (enc_only, unet_only, tf_only, shared, split, wan_high, wan_low, wan_both)}
+    ctx = _make_mock_context(models)
+
+    base_model = ModelIdentifierField(
+        key="sd1-base", hash="h", name="SD1", base=BaseModelType.StableDiffusion1, type=ModelType.Main
+    )
+    md = MetadataField.model_validate(
+        {
+            "loras": [
+                _entry(enc_only, 0.8, "text_encoder"),
+                _entry(unet_only, 0.4, "unet"),
+                _entry(tf_only, 0.5, "transformer"),
+                _entry(shared, 0.6),
+                _entry(split, 0.4, "unet"),
+                _entry(split, 0.8, "text_encoder"),
+                _entry(split, 0.9, "unet"),  # duplicate on unet must be deduplicated
+                _entry(wan_high, 1.0, "high"),
+                _entry(wan_low, 1.0, "low"),
+                _entry(wan_both, 1.0, "both"),
+            ]
+        }
+    )
+
+    result = MetadataToLorasInvocation(
+        metadata=md,
+        unet=UNetField(unet=base_model, scheduler=base_model, loras=[]),
+        clip=CLIPField(tokenizer=base_model, text_encoder=base_model, skipped_layers=0, loras=[]),
+    ).invoke(ctx)
+
+    assert result.unet is not None
+    assert result.clip is not None
+    assert [(item.lora.key, item.weight) for item in result.unet.loras] == [
+        ("unet-only", 0.4),
+        ("tf-only", 0.5),
+        ("shared", 0.6),
+        ("split", 0.4),
+    ]
+    assert [(item.lora.key, item.weight) for item in result.clip.loras] == [
+        ("enc-only", 0.8),
+        ("shared", 0.6),
+        ("split", 0.8),
+    ]
+    assert ctx.logger.warning.call_count == 3
+
+
+def test_metadata_to_sdxl_loras_routes_component_targets_and_skips_wan() -> None:
+    enc_only = _make_lora_model("enc-only", BaseModelType.StableDiffusionXL)
+    unet_only = _make_lora_model("unet-only", BaseModelType.StableDiffusionXL)
+    tf_only = _make_lora_model("tf-only", BaseModelType.StableDiffusionXL)
+    shared = _make_lora_model("shared", BaseModelType.StableDiffusionXL)
+    split = _make_lora_model("split", BaseModelType.StableDiffusionXL)
+    wan_high = _make_lora_model("wan-high", BaseModelType.StableDiffusionXL)
+    wan_low = _make_lora_model("wan-low", BaseModelType.StableDiffusionXL)
+    wan_both = _make_lora_model("wan-both", BaseModelType.StableDiffusionXL)
+    models = {m.key: m for m in (enc_only, unet_only, tf_only, shared, split, wan_high, wan_low, wan_both)}
+    ctx = _make_mock_context(models)
+
+    base_model = ModelIdentifierField(
+        key="sdxl-base", hash="h", name="SDXL", base=BaseModelType.StableDiffusionXL, type=ModelType.Main
+    )
+    md = MetadataField.model_validate(
+        {
+            "loras": [
+                _entry(enc_only, 0.8, "text_encoder"),
+                _entry(unet_only, 0.4, "unet"),
+                _entry(tf_only, 0.5, "transformer"),
+                _entry(shared, 0.6),
+                _entry(split, 0.4, "unet"),
+                _entry(split, 0.8, "text_encoder"),
+                _entry(split, 0.9, "text_encoder"),  # duplicate on clip/clip2 must be deduplicated
+                _entry(wan_high, 1.0, "high"),
+                _entry(wan_low, 1.0, "low"),
+                _entry(wan_both, 1.0, "both"),
+            ]
+        }
+    )
+
+    result = MetadataToSDXLLorasInvocation(
+        metadata=md,
+        unet=UNetField(unet=base_model, scheduler=base_model, loras=[]),
+        clip=CLIPField(tokenizer=base_model, text_encoder=base_model, skipped_layers=0, loras=[]),
+        clip2=CLIPField(tokenizer=base_model, text_encoder=base_model, skipped_layers=0, loras=[]),
+    ).invoke(ctx)
+
+    assert result.unet is not None
+    assert result.clip is not None
+    assert result.clip2 is not None
+    assert [(item.lora.key, item.weight) for item in result.unet.loras] == [
+        ("unet-only", 0.4),
+        ("tf-only", 0.5),
+        ("shared", 0.6),
+        ("split", 0.4),
+    ]
+    expected_clip = [
+        ("enc-only", 0.8),
+        ("shared", 0.6),
+        ("split", 0.8),
+    ]
+    assert [(item.lora.key, item.weight) for item in result.clip.loras] == expected_clip
+    assert [(item.lora.key, item.weight) for item in result.clip2.loras] == expected_clip
+    assert ctx.logger.warning.call_count == 3
+
+
+def test_metadata_to_lora_collection_skips_targeted_wan_and_conflicting_weights() -> None:
+    wired = _make_lora_model("wired")
+    shared = _make_lora_model("shared")
+    enc_only = _make_lora_model("enc-only")
+    unet_only = _make_lora_model("unet-only")
+    tf_only = _make_lora_model("tf-only")
+    split = _make_lora_model("split")
+    conflict = _make_lora_model("conflict")
+    wan_high = _make_lora_model("wan-high")
+    wan_low = _make_lora_model("wan-low")
+    wan_both = _make_lora_model("wan-both")
+    models = {
+        m.key: m for m in (wired, shared, enc_only, unet_only, tf_only, split, conflict, wan_high, wan_low, wan_both)
+    }
+    ctx = _make_mock_context(models)
+
+    md = MetadataField.model_validate(
+        {
+            "loras": [
+                _entry(shared, 0.6),
+                _entry(shared, 0.6),  # exact duplicate deduplicated
+                _entry(wired, 0.9),  # shadowed by wired input
+                _entry(enc_only, 0.8, "text_encoder"),
+                _entry(unet_only, 0.4, "unet"),
+                _entry(tf_only, 0.5, "transformer"),
+                _entry(split, 0.4, "unet"),
+                _entry(split, 0.8, "text_encoder"),
+                _entry(conflict, 0.4),
+                _entry(conflict, 0.8),
+                _entry(wan_high, 1.0, "high"),
+                _entry(wan_low, 1.0, "low"),
+                _entry(wan_both, 1.0, "both"),
+            ]
+        }
+    )
+
+    result = MetadataToLorasCollectionInvocation(
+        metadata=md,
+        loras=LoRAField(lora=wired, weight=0.25),
+    ).invoke(ctx)
+
+    assert [(item.lora.key, item.weight) for item in result.lora] == [
+        ("wired", 0.25),
+        ("shared", 0.6),
+    ]
+    assert ctx.logger.warning.call_count == 9
+    # Verify None input does not raise AssertionError (was previously `assert lora is LoRAField`).
+    none_result = MetadataToLorasCollectionInvocation(metadata=md, loras=None).invoke(ctx)
+    assert [(item.lora.key, item.weight) for item in none_result.lora] == [
+        ("shared", 0.6),
+        ("wired", 0.9),
+    ]
+
+
+@pytest.mark.parametrize(
+    "node_cls",
+    [MetadataToLorasInvocation, MetadataToSDXLLorasInvocation, MetadataToLorasCollectionInvocation],
+)
+def test_metadata_to_lora_readers_handle_empty_metadata(node_cls: type[Any]) -> None:
+    ctx = _make_mock_context({})
+    output = node_cls(metadata=None).invoke(ctx)
+    assert output is not None
+    ctx.logger.warning.assert_not_called()
+
+
+def test_metadata_to_lora_collection_skipped_targeted_entry_does_not_poison_untargeted_key() -> None:
+    shared = _make_lora_model("shared-x")
+    ctx = _make_mock_context({shared.key: shared})
+    md = MetadataField.model_validate(
+        {
+            "loras": [
+                _entry(shared, 0.6),
+                _entry(shared, 0.8, "text_encoder"),
+                _entry(shared, 0.4, "high"),
+            ]
+        }
+    )
+
+    result = MetadataToLorasCollectionInvocation(metadata=md, loras=[]).invoke(ctx)
+
+    assert [(item.lora.key, item.weight) for item in result.lora] == [("shared-x", 0.6)]
+    warnings = [call.args[0] for call in ctx.logger.warning.call_args_list]
+    assert len(warnings) == 2
+    assert any("component-targeted" in msg for msg in warnings)
+    assert any("Wan-targeted" in msg for msg in warnings)
+    assert not any("conflicting weights" in msg for msg in warnings)
+
+
+def test_metadata_to_lora_collection_wired_input_shadows_conflicting_metadata_without_warning() -> None:
+    shadowed = _make_lora_model("shadowed-x")
+    ctx = _make_mock_context({shadowed.key: shadowed})
+    md = MetadataField.model_validate(
+        {
+            "loras": [
+                _entry(shadowed, 0.4),
+                _entry(shadowed, 0.8),
+            ]
+        }
+    )
+
+    result = MetadataToLorasCollectionInvocation(
+        metadata=md,
+        loras=[LoRAField(lora=shadowed, weight=0.25)],
+    ).invoke(ctx)
+
+    assert [(item.lora.key, item.weight) for item in result.lora] == [("shadowed-x", 0.25)]
+    ctx.logger.warning.assert_not_called()
+
+
+def test_metadata_to_lora_collection_handles_missing_invalid_weights_and_unknown_target() -> None:
+    skipped_bad = _make_lora_model("skipped-bad")
+    missing_w = _make_lora_model("missing-w")
+    invalid_w = _make_lora_model("invalid-w")
+    bool_w = _make_lora_model("bool-w")
+    unknown_t = _make_lora_model("unknown-t")
+    valid = _make_lora_model("valid")
+    models = {m.key: m for m in (skipped_bad, missing_w, invalid_w, bool_w, unknown_t, valid)}
+    ctx = _make_mock_context(models)
+    md = MetadataField.model_validate(
+        {
+            "loras": [
+                {"model": skipped_bad.model_dump(exclude_none=True), "target": "text_encoder", "weight": "bad"},
+                {"model": missing_w.model_dump(exclude_none=True)},
+                {"model": invalid_w.model_dump(exclude_none=True), "weight": "not-a-float"},
+                {"model": bool_w.model_dump(exclude_none=True), "weight": True},
+                _entry(unknown_t, 0.5, "vae"),
+                _entry(valid, 0.7),
+            ]
+        }
+    )
+
+    result = MetadataToLorasCollectionInvocation(metadata=md, loras=[]).invoke(ctx)
+
+    assert [(item.lora.key, item.weight) for item in result.lora] == [("valid", 0.7)]
+    warnings = [call.args[0] for call in ctx.logger.warning.call_args_list]
+    assert len(warnings) == 5
+    assert any("unsupported target" in msg and "'vae'" in msg for msg in warnings)
+    assert any("component-targeted" in msg for msg in warnings)
+    assert any("missing weight" in msg for msg in warnings)
+    assert any("invalid weight" in msg for msg in warnings)
+
+
+def _make_wan_context(lora_keys: list[str]) -> tuple[WanTransformerField, MagicMock]:
+    high_tf = ModelIdentifierField(
+        key="wan-high", hash="h-high", name="Wan High", base=BaseModelType.Wan, type=ModelType.Main
+    )
+    low_tf = ModelIdentifierField(
+        key="wan-low", hash="h-low", name="Wan Low", base=BaseModelType.Wan, type=ModelType.Main
+    )
+    configs: dict[str, Any] = {
+        "wan-high": SimpleNamespace(
+            key="wan-high",
+            hash=high_tf.hash,
+            name=high_tf.name,
+            base=BaseModelType.Wan,
+            type=ModelType.Main,
+            variant=WanVariantType.T2V_A14B,
+        ),
+    }
+    for key in lora_keys:
+        configs[key] = SimpleNamespace(
+            key=key,
+            hash=f"hash-{key}",
+            name=f"LoRA {key}",
+            base=BaseModelType.Wan,
+            type=ModelType.LoRA,
+            expert=None,
+            variant=WanLoRAVariantType.A14B,
+        )
+    ctx = MagicMock()
+    ctx.logger = MagicMock()
+    ctx.models.exists = MagicMock(side_effect=lambda k: k in configs)
+    ctx.models.get_config = MagicMock(side_effect=lambda ident: configs[ident.key if hasattr(ident, "key") else ident])
+    ctx.models.search_by_attrs = MagicMock(return_value=[])
+    tf = WanTransformerField(transformer=high_tf, transformer_low_noise=low_tf, loras=[], loras_low_noise=[])
+    return tf, ctx
+
+
+def _wan_entry(key: str, weight: Any = 0.5, target: str | None = None, **extra: Any) -> dict[str, Any]:
+    data: dict[str, Any] = {
+        "model": {
+            "key": key,
+            "hash": f"hash-{key}",
+            "name": f"LoRA {key}",
+            "base": BaseModelType.Wan.value,
+            "type": ModelType.LoRA.value,
+        },
+        "weight": weight,
+    }
+    if target is not None:
+        data["target"] = target
+    data.update(extra)
+    return data
+
+
+@pytest.mark.parametrize("raw_value", [None, "bad", {}])
+@pytest.mark.parametrize(
+    "node_cls",
+    [
+        MetadataToLorasCollectionInvocation,
+        MetadataToLorasInvocation,
+        MetadataToSDXLLorasInvocation,
+        MetadataToWanLorasInvocation,
+    ],
+)
+def test_all_lora_readers_handle_null_and_non_list_loras(node_cls: type[Any], raw_value: Any) -> None:
+    md = MetadataField.model_validate({"loras": raw_value})
+    if node_cls is MetadataToWanLorasInvocation:
+        tf, ctx = _make_wan_context([])
+        out = node_cls(metadata=md, transformer=tf).invoke(ctx)
+        assert out.transformer is not None
+        assert out.transformer.loras == []
+        assert out.transformer.loras_low_noise == []
+    elif node_cls is MetadataToLorasCollectionInvocation:
+        ctx = _make_mock_context({})
+        out = node_cls(metadata=md, loras=[]).invoke(ctx)
+        assert out.lora == []
+    else:
+        base_model = ModelIdentifierField(
+            key="base", hash="h", name="Base", base=BaseModelType.StableDiffusion1, type=ModelType.Main
+        )
+        ctx = _make_mock_context({})
+        kwargs: dict[str, Any] = {
+            "metadata": md,
+            "unet": UNetField(unet=base_model, scheduler=base_model, loras=[]),
+            "clip": CLIPField(tokenizer=base_model, text_encoder=base_model, skipped_layers=0, loras=[]),
+        }
+        if node_cls is MetadataToSDXLLorasInvocation:
+            kwargs["clip2"] = CLIPField(tokenizer=base_model, text_encoder=base_model, skipped_layers=0, loras=[])
+        out = node_cls(**kwargs).invoke(ctx)
+        assert out.unet is not None and out.unet.loras == []
+        assert out.clip is not None and out.clip.loras == []
+
+    if raw_value is None:
+        ctx.logger.warning.assert_not_called()
+    else:
+        ctx.logger.warning.assert_called_once()
+        assert "Expected list" in ctx.logger.warning.call_args[0][0]
+
+
+def test_metadata_to_wan_loras_skips_non_wan_targets_and_non_finite_weights() -> None:
+    keys = [
+        "comp-te",
+        "comp-tf",
+        "comp-unet",
+        "bogus-t",
+        "w-nan",
+        "w-inf",
+        "w-ninf",
+        "w-bool",
+        "valid-low",
+        "valid-both",
+    ]
+    tf, ctx = _make_wan_context(keys)
+    # Add a non-Wan model with component target to ensure target filtering happens before _assert_is_wan_lora.
+    sd_te = _make_lora_model("sd-te")
+    orig_exists = ctx.models.exists.side_effect
+    orig_get_config = ctx.models.get_config.side_effect
+    ctx.models.exists.side_effect = lambda k: k == sd_te.key or orig_exists(k)
+    ctx.models.get_config.side_effect = (
+        lambda ident: sd_te if (ident.key if hasattr(ident, "key") else ident) == sd_te.key else orig_get_config(ident)
+    )
+
+    md = MetadataField.model_validate(
+        {
+            "loras": [
+                _wan_entry("comp-te", 0.5, "text_encoder"),
+                _wan_entry("comp-tf", 0.5, "transformer"),
+                _wan_entry("comp-unet", 0.5, "unet"),
+                _entry(sd_te, 0.5, "text_encoder"),
+                _wan_entry("bogus-t", 0.5, "bogus"),
+                _wan_entry("w-nan", float("nan"), "high"),
+                _wan_entry("w-inf", float("inf"), "high"),
+                _wan_entry("w-ninf", float("-inf"), "low"),
+                _wan_entry("w-bool", True, "low"),
+                _wan_entry("valid-low", 0.4, "low"),
+                _wan_entry("valid-both", 0.8, "both", low_noise_weight=0.3),
+            ]
+        }
+    )
+
+    out = MetadataToWanLorasInvocation(metadata=md, transformer=tf).invoke(ctx).transformer
+    assert out is not None
+    assert [(x.lora.key, x.weight) for x in out.loras] == [("valid-both", 0.8)]
+    assert [(x.lora.key, x.weight) for x in out.loras_low_noise] == [("valid-low", 0.4), ("valid-both", 0.3)]
+
+    warnings = [call.args[0] for call in ctx.logger.warning.call_args_list]
+    assert len(warnings) == 9
+    assert sum("component-targeted" in msg for msg in warnings) == 4
+    assert sum("unsupported target" in msg and "'bogus'" in msg for msg in warnings) == 1
+    assert sum("non-finite weight" in msg for msg in warnings) == 3
+    assert sum("invalid weight" in msg for msg in warnings) == 1
+
+
+def test_metadata_to_wan_loras_warns_on_conflicting_duplicate_weights_and_bad_low_noise_weight() -> None:
+    tf, ctx = _make_wan_context(
+        ["dup-high", "dup-low", "dup-both", "same-high", "bad-low-nan", "bad-low-inf", "bad-low-bool"]
+    )
+    md = MetadataField.model_validate(
+        {
+            "loras": [
+                _wan_entry("dup-high", 0.5, "high"),
+                _wan_entry("dup-high", 0.9, "high"),
+                _wan_entry("dup-low", 0.4, "low"),
+                _wan_entry("dup-low", 0.7, "low"),
+                _wan_entry("dup-both", 0.6, "both", low_noise_weight=0.2),
+                _wan_entry("dup-both", 0.9, "both", low_noise_weight=0.8),
+                _wan_entry("same-high", 0.5, "high"),
+                _wan_entry("same-high", 0.5, "high"),
+                _wan_entry("bad-low-nan", 0.7, "both", low_noise_weight=float("nan")),
+                _wan_entry("bad-low-inf", 0.6, "both", low_noise_weight=float("inf")),
+                _wan_entry("bad-low-bool", 0.5, "both", low_noise_weight=False),
+            ]
+        }
+    )
+
+    out = MetadataToWanLorasInvocation(metadata=md, transformer=tf).invoke(ctx).transformer
+    assert out is not None
+    assert [(x.lora.key, x.weight) for x in out.loras] == [
+        ("dup-high", 0.5),
+        ("dup-both", 0.6),
+        ("same-high", 0.5),
+        ("bad-low-nan", 0.7),
+        ("bad-low-inf", 0.6),
+        ("bad-low-bool", 0.5),
+    ]
+    assert [(x.lora.key, x.weight) for x in out.loras_low_noise] == [
+        ("dup-low", 0.4),
+        ("dup-both", 0.2),
+        ("bad-low-nan", 0.7),
+        ("bad-low-inf", 0.6),
+        ("bad-low-bool", 0.5),
+    ]
+
+    warnings = [call.args[0] for call in ctx.logger.warning.call_args_list]
+    assert len(warnings) == 7
+    assert sum("high-noise expert with conflicting weight" in msg for msg in warnings) == 2
+    assert sum("low-noise expert with conflicting weight" in msg for msg in warnings) == 2
+    assert sum("non-finite low_noise_weight" in msg for msg in warnings) == 2
+    assert sum("invalid low_noise_weight" in msg for msg in warnings) == 1
+
+
+@pytest.mark.parametrize("node_cls", [MetadataToLorasInvocation, MetadataToSDXLLorasInvocation])
+def test_metadata_to_sd_loras_guards_weights_and_supports_legacy_lora_key(node_cls: type[Any]) -> None:
+    base_type = (
+        BaseModelType.StableDiffusionXL if node_cls is MetadataToSDXLLorasInvocation else BaseModelType.StableDiffusion1
+    )
+    missing_w = _make_lora_model("missing-w", base_type)
+    none_w = _make_lora_model("none-w", base_type)
+    bool_w = _make_lora_model("bool-w", base_type)
+    nan_w = _make_lora_model("nan-w", base_type)
+    inf_w = _make_lora_model("inf-w", base_type)
+    ninf_w = _make_lora_model("ninf-w", base_type)
+    str_w = _make_lora_model("str-w", base_type)
+    legacy = _make_lora_model("legacy", base_type)
+    models = {m.key: m for m in (missing_w, none_w, bool_w, nan_w, inf_w, ninf_w, str_w, legacy)}
+    ctx = _make_mock_context(models)
+
+    base_model = ModelIdentifierField(key="base", hash="h", name="Base", base=base_type, type=ModelType.Main)
+    md = MetadataField.model_validate(
+        {
+            "loras": [
+                {"model": missing_w.model_dump(exclude_none=True)},
+                {"model": none_w.model_dump(exclude_none=True), "weight": None},
+                {"model": bool_w.model_dump(exclude_none=True), "weight": True},
+                _entry(nan_w, float("nan")),
+                _entry(inf_w, float("inf")),
+                _entry(ninf_w, float("-inf")),
+                {"model": str_w.model_dump(exclude_none=True), "weight": "bad"},
+                {"lora": legacy.model_dump(exclude_none=True), "weight": 0.65},
+            ]
+        }
+    )
+
+    kwargs: dict[str, Any] = {
+        "metadata": md,
+        "unet": UNetField(unet=base_model, scheduler=base_model, loras=[]),
+        "clip": CLIPField(tokenizer=base_model, text_encoder=base_model, skipped_layers=0, loras=[]),
+    }
+    if node_cls is MetadataToSDXLLorasInvocation:
+        kwargs["clip2"] = CLIPField(tokenizer=base_model, text_encoder=base_model, skipped_layers=0, loras=[])
+    result = node_cls(**kwargs).invoke(ctx)
+
+    assert result.unet is not None
+    assert result.clip is not None
+    assert [(item.lora.key, item.weight) for item in result.unet.loras] == [("legacy", 0.65)]
+    assert [(item.lora.key, item.weight) for item in result.clip.loras] == [("legacy", 0.65)]
+    if node_cls is MetadataToSDXLLorasInvocation:
+        assert result.clip2 is not None
+        assert [(item.lora.key, item.weight) for item in result.clip2.loras] == [("legacy", 0.65)]
+
+    warnings = [call.args[0] for call in ctx.logger.warning.call_args_list]
+    assert len(warnings) == 7
+    assert sum("missing weight" in msg for msg in warnings) == 2
+    assert sum("invalid weight" in msg for msg in warnings) == 2
+    assert sum("non-finite weight" in msg for msg in warnings) == 3
+
+
+def test_metadata_to_lora_collection_rejects_non_finite_and_bool_weights_without_false_conflict() -> None:
+    nan_w = _make_lora_model("nan-w")
+    inf_w = _make_lora_model("inf-w")
+    ninf_w = _make_lora_model("ninf-w")
+    bool_w = _make_lora_model("bool-w")
+    valid = _make_lora_model("valid")
+    models = {m.key: m for m in (nan_w, inf_w, ninf_w, bool_w, valid)}
+    ctx = _make_mock_context(models)
+    md = MetadataField.model_validate(
+        {
+            "loras": [
+                _entry(nan_w, float("nan")),
+                _entry(nan_w, float("nan")),
+                _entry(inf_w, float("inf")),
+                _entry(ninf_w, float("-inf")),
+                {"model": bool_w.model_dump(exclude_none=True), "weight": True},
+                _entry(valid, 0.7),
+            ]
+        }
+    )
+
+    result = MetadataToLorasCollectionInvocation(metadata=md, loras=[]).invoke(ctx)
+
+    assert [(item.lora.key, item.weight) for item in result.lora] == [("valid", 0.7)]
+    warnings = [call.args[0] for call in ctx.logger.warning.call_args_list]
+    assert len(warnings) == 5
+    assert sum("non-finite weight" in msg for msg in warnings) == 4
+    assert sum("invalid weight" in msg and "True" in msg for msg in warnings) == 1
+    assert not any("missing weight" in msg for msg in warnings)
+    assert not any("conflicting weights" in msg for msg in warnings)
+
+
+def test_lora_weight_edge_cases_and_invalid_then_valid_duplicates() -> None:
+    zero_int = _make_lora_model("zero-int")
+    zero_float = _make_lora_model("zero-float")
+    neg_half = _make_lora_model("neg-half")
+    str_nan = _make_lora_model("str-nan")
+    str_inf = _make_lora_model("str-inf")
+    list_w = _make_lora_model("list-w")
+    dict_w = _make_lora_model("dict-w")
+    huge_int = _make_lora_model("huge-int")
+    inv_then_val = _make_lora_model("inv-then-val")
+    models = {
+        m.key: m for m in (zero_int, zero_float, neg_half, str_nan, str_inf, list_w, dict_w, huge_int, inv_then_val)
+    }
+    ctx = _make_mock_context(models)
+    md = MetadataField.model_validate(
+        {
+            "loras": [
+                _entry(zero_int, 0),
+                _entry(zero_float, 0.0),
+                _entry(neg_half, -0.5),
+                {"model": str_nan.model_dump(exclude_none=True), "weight": "nan"},
+                {"model": str_inf.model_dump(exclude_none=True), "weight": "inf"},
+                {"model": list_w.model_dump(exclude_none=True), "weight": []},
+                {"model": dict_w.model_dump(exclude_none=True), "weight": {}},
+                {"model": huge_int.model_dump(exclude_none=True), "weight": 10**400},
+                {"model": inv_then_val.model_dump(exclude_none=True), "weight": "bad"},
+                _entry(inv_then_val, 0.4),
+            ]
+        }
+    )
+
+    result = MetadataToLorasCollectionInvocation(metadata=md, loras=[]).invoke(ctx)
+    assert [(item.lora.key, item.weight) for item in result.lora] == [
+        ("zero-int", 0.0),
+        ("zero-float", 0.0),
+        ("neg-half", -0.5),
+        ("inv-then-val", 0.4),
+    ]
+    warnings = [call.args[0] for call in ctx.logger.warning.call_args_list]
+    assert len(warnings) == 6
+    assert sum("non-finite weight" in msg for msg in warnings) == 2
+    assert sum("invalid weight" in msg for msg in warnings) == 4
+    assert not any("conflicting weights" in msg for msg in warnings)
+
+
+def test_metadata_to_wan_loras_single_expert_conflict_and_invalid_then_valid_duplicate() -> None:
+    tf, ctx = _make_wan_context(["high-only-conflict", "low-only-conflict", "inv-then-val"])
+    md = MetadataField.model_validate(
+        {
+            "loras": [
+                _wan_entry("high-only-conflict", 0.6, "both", low_noise_weight=0.2),
+                _wan_entry("high-only-conflict", 0.9, "both", low_noise_weight=0.2),
+                _wan_entry("low-only-conflict", 0.6, "both", low_noise_weight=0.2),
+                _wan_entry("low-only-conflict", 0.6, "both", low_noise_weight=0.8),
+                _wan_entry("inv-then-val", 10**400, "high"),
+                _wan_entry("inv-then-val", 0.35, "high"),
+            ]
+        }
+    )
+
+    out = MetadataToWanLorasInvocation(metadata=md, transformer=tf).invoke(ctx).transformer
+    assert out is not None
+    assert [(x.lora.key, x.weight) for x in out.loras] == [
+        ("high-only-conflict", 0.6),
+        ("low-only-conflict", 0.6),
+        ("inv-then-val", 0.35),
+    ]
+    assert [(x.lora.key, x.weight) for x in out.loras_low_noise] == [
+        ("high-only-conflict", 0.2),
+        ("low-only-conflict", 0.2),
+    ]
+    warnings = [call.args[0] for call in ctx.logger.warning.call_args_list]
+    assert len(warnings) == 3
+    assert sum("high-noise expert with conflicting weight" in msg for msg in warnings) == 1
+    assert sum("low-noise expert with conflicting weight" in msg for msg in warnings) == 1
+    assert sum("invalid weight" in msg for msg in warnings) == 1

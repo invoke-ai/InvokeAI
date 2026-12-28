@@ -571,7 +571,9 @@ Packages are discovered automatically. A directory of node modules without an `_
 
 2. **Text encoder** (`text_encoder/new_model_text_encoder.py`)
 
-   Loads tokenizer and encoder through `context.models.load(...)`, applies LoRAs to the encoder if the architecture has any, extracts the hidden states the transformer was trained on, and saves the conditioning:
+   Loads tokenizer and encoder through `context.models.load(...)`, applies LoRAs to the encoder if the architecture has any, extracts the hidden states the transformer was trained on, and saves the conditioning.
+
+   Run the encoder inside `text_encoder_on_device` (`invokeai/backend/text_encoder.py`). It locks the encoder, gives you its compute device, reserves what packed and fp8 weights allocate per forward plus your `activation_bytes`, and patches the LoRAs you pass as `EncoderLoras(iter_encoder_loras(context, field.loras), prefix)`. Do not lock, reserve or patch in the node. `tests/app/invocations/test_text_encoder_layering.py` rejects a loaded handle used in `with`, `model_on_device` except on the second models it names, such as a vision tower, `.model` taken straight from the load, and imports of what the helper is made of: `LayerPatcher`, `requires_sidecar_patching`, the transient-size functions and `get_effective_device`. It does not check which device your inputs go to. Tokenizers and processors need no lock: keep their handle in a local and use its `.model`, which stays valid even if the cache evicts its record.
 
    ```python title="invokeai/app/invocations/text_encoder/new_model_text_encoder.py"
    @invocation("new_model_text_encoder", title="Prompt - NewModel", tags=["prompt", "conditioning", "new_model"],

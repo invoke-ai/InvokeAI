@@ -352,12 +352,9 @@ class TestTextEncoderGuards:
         saved = []
         context.conditioning.save.side_effect = lambda data: saved.append(data) or "cond"
         module = "invokeai.app.invocations.text_encoder.minimax_h3_text_encoder"
-        with (
-            patch(
-                f"{module}.encode_prompt_ref2va", return_value=(torch.zeros(1, 3, 8), torch.tensor([1, 0, 0]))
-            ) as ref,
-            patch(f"{module}.get_effective_device", return_value=torch.device("cpu")),
-        ):
+        with patch(
+            f"{module}.encode_prompt_ref2va", return_value=(torch.zeros(1, 3, 8), torch.tensor([1, 0, 0]))
+        ) as ref:
             node.invoke(context)
         return ref.call_args.kwargs, saved[0].conditionings[0]
 

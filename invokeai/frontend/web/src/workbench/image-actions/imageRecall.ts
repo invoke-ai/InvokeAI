@@ -163,14 +163,26 @@ export type ImageRecallSkipReason =
   | 'incompatible'
   | 'invalid'
   | 'modelUnavailable'
-  | 'unresolved';
+  | 'unresolved'
+  | 'unsupportedTarget';
 
 /** `name` is the best label the record or catalog offers. */
-export interface ImageRecallSkip {
-  name: string | null;
-  reason: ImageRecallSkipReason;
-  subject: 'concept' | 'refiner';
-}
+export type ImageRecallSkip =
+  | {
+      name: string | null;
+      reason: ImageRecallSkipReason;
+      subject: 'concept';
+    }
+  | {
+      name: string | null;
+      reason: ImageRecallSkipReason;
+      subject: 'refiner';
+    }
+  | {
+      name: string;
+      reason: 'unsupported';
+      subject: 'seedVarianceSeed';
+    };
 
 export interface ImageRecallResult {
   /** The component settings recall set from the image, an explicit empty one included; a pick it rejected is not. */
@@ -598,6 +610,30 @@ const getMetadataKrea2SeedVariance = (
 
 const hasKrea2SeedVariance = (metadata: unknown, model: GenerateModelConfig | undefined): boolean =>
   Object.keys(getMetadataKrea2SeedVariance(metadata, model)).length > 0;
+
+/** Generate reuses the denoise seed for variance noise; report a recorded variance seed that differs from it. */
+const getSkippedSeedVarianceSeed = (
+  metadata: unknown,
+  model: GenerateModelConfig,
+  recalledSeed: number
+): ImageRecallSkip | null => {
+  if (model.base !== 'krea-2' && model.base !== 'z-image') {
+    return null;
+  }
+
+  const enabledKey = model.base === 'krea-2' ? 'krea2_seed_variance_enabled' : 'z_image_seed_variance_enabled';
+  const seedKey = model.base === 'krea-2' ? 'krea2_seed_variance_seed' : 'z_image_seed_variance_seed';
+
+  if (getBoolean(metadata, enabledKey) === false) {
+    return null;
+  }
+
+  const varianceSeed = getInteger(metadata, seedKey);
+
+  return varianceSeed !== null && varianceSeed !== recalledSeed
+    ? { name: String(varianceSeed), reason: 'unsupported', subject: 'seedVarianceSeed' }
+    : null;
+};
 
 /** An empty list is a recorded choice; a list naming a block MOSS-Image lacks keeps the current setting. */
 const getMetadataMossImageSkipLayers = (
@@ -1268,6 +1304,15 @@ const getMetadataConcepts = (
       });
     } else if (!isLoraCompatibleWithModel(installed, model)) {
       skipped.push({ name: installed.name, reason: 'incompatible', subject: 'concept' });
+    } else if (
+      isRecord(entry) &&
+      (entry.target === 'text_encoder' || entry.target === 'transformer' || entry.target === 'unet')
+    ) {
+      // On dual-component families (where both denoiser and text encoder accept LoRAs), Generate connects every
+      // recalled LoRA to both components and cannot tell whether a denoiser-only entry came from a mixed LoRA file
+      // containing encoder layers, so single-component targets are skipped. Transformer-only families (no encoder LoRA
+      // support) emit untargeted entries and remain recallable.
+      skipped.push({ name: installed.name, reason: 'unsupportedTarget', subject: 'concept' });
     } else {
       const targetFields = isRecord(entry) ? readMetadataLoraTarget(entry, weight) : {};
       const entryEnabled =
@@ -1922,6 +1967,14 @@ export const buildImageRecallSettings = ({
     if (seed !== null) {
       values = { ...values, seed, seedMode: 'fixed' };
       fields.push('seed');
+
+      if (kind === 'all') {
+        const skippedSeedVarianceSeed = getSkippedSeedVarianceSeed(metadata, values.model, seed);
+
+        if (skippedSeedVarianceSeed) {
+          skipped.push(skippedSeedVarianceSeed);
+        }
+      }
     }
   } else if (kind === 'remix') {
     values = withRemixSeedMode(values);

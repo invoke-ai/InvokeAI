@@ -1535,6 +1535,7 @@ describe('FLUX.3 graphs', () => {
     expect(getEdge(plain, 'pos_cond', 'prompt')?.source).toEqual({ field: 'value', node_id: 'layout_prompt' });
     expect(plain.nodes.layout_prompt).toMatchObject({ type: 'flux3_layout_prompt' });
     expect(plain.nodes.layout_prompt).not.toHaveProperty('regions');
+    expect(plain.nodes.pos_cond).not.toHaveProperty('is_compiled_caption');
     expect(getEdge(plain, getNodeByType(plain, 'core_metadata')!.id, 'flux3_caption')).toBeUndefined();
     expect(plain.nodes.layout_prompt).not.toHaveProperty('edit_targets');
     expect(withReference.nodes.layout_prompt?.edit_targets).toBe(true);
@@ -1569,6 +1570,7 @@ describe('FLUX.3 graphs', () => {
         node_id: 'positive_prompt',
       });
       expect(getEdge(graph, 'pos_cond', 'prompt')?.source).toEqual({ field: 'value', node_id: 'prompt_upsampler' });
+      expect(graph.nodes.pos_cond).toMatchObject({ is_compiled_caption: true, type: 'flux3_text_encoder' });
       expect(getEdge(graph, metadata.id, 'flux3_caption')?.source).toEqual({
         field: 'value',
         node_id: 'prompt_upsampler',
@@ -1576,6 +1578,10 @@ describe('FLUX.3 graphs', () => {
       expect(getEdge(graph, metadata.id, 'positive_prompt')?.source.node_id).toBe('positive_prompt');
       expect(metadata.flux3_prompt_upsampler).toMatchObject({ key: 'pup' });
       expect(getEdge(graph, 'prompt_upsampler', 'reference_images')).toBeUndefined();
+
+      const withCfg = upsample({ ...kleinModel, variant: 'flux3_klein_base' }, { cfgScale: 4 });
+      expect(withCfg.nodes.pos_cond).toMatchObject({ is_compiled_caption: true, type: 'flux3_text_encoder' });
+      expect(withCfg.nodes.neg_cond).not.toHaveProperty('is_compiled_caption');
     });
   });
 });

@@ -290,6 +290,11 @@ const getLoras = (
       continue;
     }
 
+    // Single-component targets cannot be faithfully recalled onto video models without merging or shifting weights.
+    if (entry.target === 'text_encoder' || entry.target === 'transformer' || entry.target === 'unet') {
+      continue;
+    }
+
     const weight = typeof entry.weight === 'number' && Number.isFinite(entry.weight) ? entry.weight : 1;
     const targetFields = isRecord(entry) ? readMetadataLoraTarget(entry, weight) : {};
     const existingIndex = model.key ? loras.findIndex((lora) => lora.model.key === model.key) : -1;

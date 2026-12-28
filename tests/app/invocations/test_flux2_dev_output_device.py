@@ -21,7 +21,7 @@ def test_flux2_dev_conditioning_is_saved_on_cpu(monkeypatch):
     cpu_mistral = torch.zeros(1, 8, 15360, dtype=torch.bfloat16)
     gpu_mistral.detach.return_value.to.return_value = cpu_mistral
 
-    monkeypatch.setattr(invocation, "_encode_prompt", lambda context, exit_stack: gpu_mistral)
+    monkeypatch.setattr(invocation, "_encode_prompt", lambda context, exit_stack, applied_loras: gpu_mistral)
 
     context = MagicMock()
     context.conditioning.save.return_value = "cond-name"

@@ -77,7 +77,6 @@ def seen(monkeypatch: pytest.MonkeyPatch) -> list[dict]:
 
     monkeypatch.setattr(node_module, "build_request_presentation", build_request_presentation)
     monkeypatch.setattr(node_module, "encode_presentation", encode_presentation)
-    monkeypatch.setattr(node_module, "get_effective_device", lambda _model: torch.device("cpu"))
     return calls
 
 
@@ -106,8 +105,8 @@ def test_references_reach_the_vision_tower_in_order_and_are_recorded_by_name(see
     sent = seen[0]["vision_images"]
     assert [(image.mode, min(image.size)) for image in sent] == [("RGB", VISION_SHORT_EDGE)] * 2
     assert sent[0].width < sent[0].height and sent[1].width > sent[1].height
-    # The 32B encoder is locked first, so loading it does not evict the small tokenizer and processor.
-    assert events[-2] == "lock text_encoder"
+    # Only the encoder is locked: the tokenizer and processor have no device residency.
+    assert [event for event in events if event.startswith("lock")] == ["lock text_encoder"]
 
 
 def test_a_text_to_image_prompt_records_no_references(seen) -> None:

@@ -78,7 +78,7 @@ def _with_lora(field, lora: LoRAField):
     title="Apply LoRA - SD3",
     tags=["lora", "model", "sd3"],
     category="model",
-    version="1.0.0",
+    version="1.1.0",
     classification=Classification.Prototype,
 )
 class SD3LoRALoaderInvocation(BaseInvocation):
@@ -126,7 +126,7 @@ class SD3LoRALoaderInvocation(BaseInvocation):
     title="Apply LoRA Collection - SD3",
     tags=["lora", "model", "sd3"],
     category="model",
-    version="1.0.0",
+    version="1.1.0",
     classification=Classification.Prototype,
 )
 class SD3LoRACollectionLoader(BaseInvocation):

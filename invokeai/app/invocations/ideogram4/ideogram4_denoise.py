@@ -119,7 +119,7 @@ def _explicit_mu(mu: float | None) -> float | None:
     title="Denoise - Ideogram 4",
     tags=["image", "ideogram4"],
     category="latents",
-    version="1.3.1",
+    version="1.4.0",
     classification=Classification.Prototype,
 )
 class Ideogram4DenoiseInvocation(BaseInvocation, WithMetadata):
@@ -203,7 +203,11 @@ class Ideogram4DenoiseInvocation(BaseInvocation, WithMetadata):
             else None,
         )
 
-        metadata = build_denoise_metadata(getattr(self, "metadata", None), updates)
+        metadata = build_denoise_metadata(
+            getattr(self, "metadata", None),
+            updates,
+            positive_conditioning=self.positive_conditioning,
+        )
         if _explicit_mu(self.mu) is None:
             # The node runs the preset's mu, so a mu recorded by an upstream node does not describe this image.
             metadata.root.pop("ideogram4_mu", None)
