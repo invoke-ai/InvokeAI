@@ -192,7 +192,7 @@ def parse_quantization_metadata(metadata: Mapping[str, Any] | None) -> dict[str,
 
         try:
             raw = json.loads(raw)
-        except (ValueError, RecursionError):
+        except ValueError:
             return {}
     if not isinstance(raw, dict):
         return {}

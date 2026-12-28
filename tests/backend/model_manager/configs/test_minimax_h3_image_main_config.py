@@ -73,10 +73,25 @@ def test_a_pruned_image_file_is_identified(tmp_path: Path) -> None:
     assert (config.base, config.type) == (BaseModelType.MiniMaxH3Image, ModelType.Main)
 
 
-@pytest.mark.parametrize("declared", ["{not json", JSON_NESTED_TOO_DEEP], ids=["text", "nested-too-deep"])
-def test_an_unreadable_header_config_does_not_stop_identification(tmp_path: Path, declared: str) -> None:
-    config = _probe_checkpoint(_checkpoint(tmp_path, metadata={"config": declared}))
-    assert config.base is BaseModelType.MiniMaxH3Image
+@pytest.mark.parametrize(
+    "declared",
+    [
+        "{not json",
+        JSON_NESTED_TOO_DEEP,
+        # A foreign grid stays refused when something else in the same object makes it undecodable.
+        '{"transformer": {"pdd_sigmas": [1.0, 0.5]}, "unrelated": ' + JSON_NESTED_TOO_DEEP + "}",
+        "[]",
+        '{"transformer": 4}',
+    ],
+    ids=["text", "too-deep", "foreign-grid-beside-too-deep", "array", "transformer-not-an-object"],
+)
+def test_a_header_config_that_cannot_be_read_is_refused(tmp_path: Path, declared: str) -> None:
+    with pytest.raises(InvalidMatchError, match="sampling grid cannot be checked"):
+        _probe_checkpoint(_checkpoint(tmp_path, metadata={"config": declared}))
+
+
+def test_a_header_config_without_a_transformer_entry_declares_no_grid(tmp_path: Path) -> None:
+    assert _probe_checkpoint(_checkpoint(tmp_path, metadata={"config": '{"vae": {}}'}))
 
 
 def test_a_decodable_int8_layer_and_the_matching_header_grid_are_accepted(tmp_path: Path) -> None:
