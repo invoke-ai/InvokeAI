@@ -184,9 +184,8 @@ class Ideogram4DenoiseInvocation(BaseInvocation, WithMetadata):
             "guidance": effective_guidance,
             "ideogram4_sampler_preset": self.sampler_preset,
             "seed": self.seed,
+            "model": self.transformer.transformer,
         }
-        if getattr(self, "transformer", None) is not None:
-            updates["model"] = self.transformer.transformer
         if self.steps is not None:
             updates["ideogram4_steps"] = self.steps
         if self.guidance_scale is not None:
