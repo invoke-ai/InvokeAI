@@ -98,7 +98,7 @@ memory इस्तेमाल करने के लिए, model का क�
 | `pytorch_cuda_alloc_conf` | unset | आप peak reserved VRAM को tune करना चाहते हैं, उदाहरण के लिए `backend:cudaMallocAsync` से। | सबसे अच्छी value GPU, driver और CUDA version पर निर्भर करती है: इसे test करें। |
 | `auto_tiled_decode` | `true` | आप कभी नहीं चाहते कि decode tile हो जब तक आप खुद न कहें। | Card के लिए बहुत बड़े decodes की memory खत्म हो जाती है। |
 | `force_tiled_decode` | `false` | आप चाहते हैं कि हर supported decode और encode tile हो। | धीमा, और untiled decode के pixel-identical नहीं। |
-| `vae_strips` | `true` | आपके AMD GPU की memory में FLUX.2 VAE का पूरा pass समा जाता है और आप उसे तेज़ चाहते हैं। | बंद करने पर VAE को कई गुना memory चाहिए, इसलिए बड़े FLUX.2 decodes बहुत पहले tile होने लगते हैं। Restart ज़रूरी है। |
+| `vae_strips` | `true` | आपके AMD GPU की memory में VAE का पूरा pass समा जाता है और आप उसे तेज़ चाहते हैं। | बंद करने पर VAE को लगभग दो से सात गुना memory चाहिए, इसलिए बड़े FLUX.1, FLUX.2 और Z-Image decodes बहुत पहले tile होने लगते हैं। Restart ज़रूरी है। |
 | `wan_memory_optimization` | `false` | Wan वीडियो की memory खत्म हो जाती है। | बहुत धीमा, और उसी seed पर bit-identical नहीं। |
 | `pid_memory_optimization` | `false` | PiD decodes की memory खत्म हो जाती है। | उसी seed पर bit-identical नहीं। |
 
@@ -349,7 +349,7 @@ Calibration मापता है कि किसी model का VAE decode �
   GPU पर था, उन्हें छोड़ दिया जाता है, और Model Manager उन sizes को गिने न गए के रूप में दिखाता है। बड़े decodes मापे गए और
   built-in estimate में से जो बड़ा हो, वह इस्तेमाल करते हैं। Tiled decode हर tile के लिए माप इस्तेमाल करता है जहाँ उन्हें
   built-in values से ज़्यादा चाहिए, और tiling जो जोड़ता है उसके लिए built-in values रखता है। जिस model का untiled decode
-  [strips](#tiled-vae-decode-and-encode) में चलता है (NVIDIA और AMD GPUs पर CogView4 को छोड़कर calibrate होने वाला हर model, सिवाय इसके कि `vae_strips` बंद हो, या उसका VAE tiny autoencoder (TAESD) हो या उसका config दूसरी layers का नाम ले या standard VAE से चौड़े blocks का नाम ले, तब पूरा pass चलता है) उसे strips में मापा जाता है,
+  [strips](#tiled-vae-decode-and-encode) में चलता है (NVIDIA और AMD GPUs पर CogView4 को छोड़कर calibrate होने वाला हर model; लेकिन अगर `vae_strips` बंद हो, उसका VAE tiny autoencoder (TAESD) हो, या उसका config दूसरी layers या standard VAE से चौड़े blocks का नाम ले, तो पूरा pass चलता है) उसे strips में मापा जाता है,
   और strips के माप उसके tiled decodes को नहीं बदलते: वे whole-pass मापों पर आँके जाते हैं, इसलिए strips से पहले की कोई पुरानी calibration, या वह जो उसी line को
   साझा करने वाले किसी दूसरे model ने मापी, अब भी हर tile के लिए आरक्षित memory बढ़ा सकती है। whole-pass का कोई माप न हो, तो tiles built-in values इस्तेमाल करते हैं। एक ही तरीके से decode करने वाले दूसरे models (उदाहरण के लिए, SDXL model calibrate करने पर SD1.5 और SDXL
   models) भी माप इस्तेमाल करते हैं। क्योंकि estimate तय करता है कि किसी बड़े decode को पहले से tiles में कब
@@ -399,7 +399,7 @@ post-processing इसके ऊपर आते हैं। 512 px tile पर
 
 NVIDIA और AMD GPU पर, tiling बंद होने पर SD 1.5, SDXL, SD 3, FLUX.1, FLUX.2 और Z-Image के VAE strips में चलते हैं: नतीजा पूरी इमेज पर चले pass जैसा ही रहता है, और 2048x2048 पर एक decode को 16.6 GiB की जगह 4 GiB से कम चाहिए (RTX 4090 पर half precision में मापा गया)। fp32 में, जो SD 1.5 और SDXL की default **VAE Precision** है, उसे लगभग 7 GiB चाहिए। FLUX.3, ERNIE-Image, MOSS-Image और standalone VAE वाला Ideogram 4 FLUX.2 VAE इस्तेमाल करते हैं। जहाँ tiling automatic है (नीचे की table देखें), वहाँ वह तब सिर्फ़ बहुत बड़ी इमेज पर शुरू होती है। CPU, Apple GPU और Intel GPU पर, और seamless tiling वाली इमेज के लिए, VAE अब भी पूरा चलता है। वह VAE भी पूरा चलता है जो standard autoencoder नहीं है: tiny autoencoder (TAESD), या ऐसा जिसका config standard VAE से अलग layers (दूसरा activation, या up/down blocks में attention blocks) का नाम लेता है, या जिसके blocks standard VAE के (128, 256, 512, 512) channels से चौड़े हैं।
 
-`vae_strips: false` सेट करने पर, restart के बाद, पूरी इमेज एक ही pass में चलती है। यह उस AMD GPU पर फ़ायदेमंद है जिसकी memory में पूरा pass समा जाता है: RX 9060 XT पर strips, VRAM में समाने वाले पूरे pass से लगभग 10 से 20% ज़्यादा समय लेती हैं। RTX 4090 पर strips तेज़ हैं। पूरे pass को कई गुना memory चाहिए, इसलिए बड़े FLUX.2 decodes बहुत पहले tile होने लगते हैं, और NVIDIA GPUs पर बड़ी FLUX.3 reference इमेज भी, जिससे एडिट थोड़ा बदल जाता है। FLUX.2 के encodes और ERNIE-Image तथा Ideogram 4 के decodes अपने-आप tile नहीं होते, इसलिए किसी बड़े decode की memory खत्म हो सकती है, या Windows पर वह system memory में page हो सकता है। जिस FLUX.2 encode की memory खत्म हो जाती है, उसे tiled के साथ दोबारा चलाया जाता है। तब FLUX.2 और Ideogram 4 models के लिए working memory calibration whole-pass के माप इस्तेमाल करता है, इसलिए strips में किया गया calibration तब तक इस्तेमाल नहीं होता जब तक strips फिर से चालू न हों।
+`vae_strips: false` सेट करने पर, restart के बाद, पूरी इमेज एक ही pass में चलती है। यह उस AMD GPU पर फ़ायदेमंद है जिसकी memory में पूरा pass समा जाता है: RX 9060 XT पर strips, VRAM में समाने वाले पूरे pass से 22% तक ज़्यादा समय लेती हैं। RTX 4090 पर strips तेज़ हैं। पूरे pass को लगभग दो से सात गुना memory चाहिए, इसलिए बड़े FLUX.1, FLUX.2 और Z-Image decodes बहुत पहले tile होने लगते हैं, और NVIDIA GPUs पर बड़ी FLUX.3 reference इमेज भी, जिससे एडिट थोड़ा बदल जाता है। दूसरे encodes और SD 1.5, SDXL, SD 3, ERNIE-Image तथा Ideogram 4 के decodes अपने-आप tile नहीं होते, इसलिए किसी बड़े encode या decode की memory खत्म हो सकती है, या Windows पर वह system memory में page हो सकता है। Memory खत्म होने पर FLUX.2 के encodes, FLUX.1 का **Image to Latents** node और FLUX.1 Kontext की reference इमेज tiled के साथ दोबारा चलाई जाती हैं; FLUX.1 Fill, Control LoRA, InstantX ControlNet और PiD Upscale के encodes नहीं। तब calibration के दायरे वाले हर model के लिए working memory calibration whole-pass के माप इस्तेमाल करता है, इसलिए strips में किया गया calibration तब तक इस्तेमाल नहीं होता जब तक strips फिर से चालू न हों।
 
 ```yaml
 vae_strips: false
@@ -420,7 +420,7 @@ vae_strips: false
 
 - **Automatic** tiling सिर्फ़ तब शुरू होती है जब untiled decode उस memory का ज़्यादातर हिस्सा ले लेता जो GPU resident रखता है, इसलिए यह
   सिर्फ़ card के लिए बहुत बड़ी इमेज के लिए लागू होती है: 16GB GPU पर FLUX.1, FLUX.2 और Z-Image के लिए, NVIDIA पर लगभग 3950x3950 से और
-  Windows के साथ AMD पर लगभग 4100x4100 से। Anima काफ़ी पहले tile करता है, 16GB GPU पर लगभग 1440x1440 से,
+  Windows के साथ AMD पर लगभग 4100x4100 से। `vae_strips: false` होने पर यह NVIDIA पर लगभग 1850x1850 और AMD पर लगभग 1500x1500 से होता है। Anima काफ़ी पहले tile करता है, 16GB GPU पर लगभग 1440x1440 से,
   क्योंकि इसका untiled decode 8GB cards पर Anima model को VRAM से बाहर धकेल देता है। Wan वीडियो 8GB cards पर 832x480
   से और 16GB cards पर 720p से tile होते हैं।
 - **Krea-2** Qwen-Image **Latents to Image** node से decode करता है, इसलिए यह उस node की सेटिंग्स और field का पालन करता है।

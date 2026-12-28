@@ -16,7 +16,7 @@ subprocess isolation, same reserved-delta method, same output shape, so the numb
 What it measures
 ----------------
 What the nodes run (`invokeai/backend/util/vae_strips.py`). Without a tile that is one pass over row
-strips, which the estimator prices on `vae.strips`.
+strips, which the estimator prices on `vae.strips` (with the `vae_strips` setting off, the whole pass on `vae.flux`).
 
 The **tiled** rows are what its ancestors did not measure: FLUX.1 gained a tiled encode when its VAE
 became a diffusers ``AutoencoderKL``. The estimator prices a tiled operation on its tile, on the

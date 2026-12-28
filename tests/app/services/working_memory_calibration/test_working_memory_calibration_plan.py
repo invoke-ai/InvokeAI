@@ -2158,22 +2158,42 @@ _FLUX2_AE = _model("ae", BaseModelType.Flux2, ModelType.VAE)
 
 
 @pytest.mark.parametrize(
-    "target, models",
+    "target, models, estimator",
     [
-        (_KLEIN_GGUF, []),
-        (_KLEIN_GGUF, [_FLUX2_AE]),
-        (_FLUX2_AE, [_KLEIN_GGUF]),
-        (_model("klein-pipe", BaseModelType.Flux2, format="diffusers", variant=Flux2VariantType.Klein4B), []),
-        (_model("ideogram", BaseModelType.Ideogram4, format="checkpoint"), [_FLUX2_AE]),
+        (_KLEIN_GGUF, [], "vae.flux2"),
+        (_KLEIN_GGUF, [_FLUX2_AE], "vae.flux2"),
+        (_FLUX2_AE, [_KLEIN_GGUF], "vae.flux2"),
+        (
+            _model("klein-pipe", BaseModelType.Flux2, format="diffusers", variant=Flux2VariantType.Klein4B),
+            [],
+            "vae.flux2",
+        ),
+        (_model("ideogram", BaseModelType.Ideogram4, format="checkpoint"), [_FLUX2_AE], "vae.flux2"),
+        (_model("sdxl", BaseModelType.StableDiffusionXL), [], "vae.sd"),
+        (_model("sd3", BaseModelType.StableDiffusion3, format="diffusers"), [], "vae.sd3"),
+        (_model("flux", BaseModelType.Flux), [_model("ae", BaseModelType.Flux, ModelType.VAE)], "vae.flux"),
+        (_model("flux", BaseModelType.Flux), [], "vae.flux"),
+        (_model("z-image", BaseModelType.ZImage, format="diffusers"), [], "vae.flux"),
     ],
-    ids=["no-vae-installed", "standalone-vae", "vae", "pipeline", "ideogram4-with-flux2-vae"],
+    ids=[
+        "no-vae-installed",
+        "standalone-vae",
+        "vae",
+        "pipeline",
+        "ideogram4-with-flux2-vae",
+        "sdxl",
+        "sd3",
+        "flux",
+        "flux-no-vae-installed",
+        "z-image",
+    ],
 )
-def test_with_vae_strips_off_a_flux2_decode_is_planned_as_the_whole_pass(
-    tmp_path: Path, mock_invoker: Invoker, target, models
+def test_with_vae_strips_off_a_decode_is_planned_as_the_whole_pass(
+    tmp_path: Path, mock_invoker: Invoker, target, models, estimator
 ) -> None:
     plan = _service_plan(tmp_path, mock_invoker, target, [*models, QWEN3_4B], vae_strips=False)
 
-    assert plan.estimators == ["vae.flux2"]
+    assert plan.estimators == [estimator]
 
 
 @pytest.mark.parametrize(

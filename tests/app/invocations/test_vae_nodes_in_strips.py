@@ -1,5 +1,6 @@
 """The SD1/SDXL, SD3, FLUX.1 and Z-Image VAE nodes run a single pass in strips on a GPU and reserve what that pass needs.
-A tiled pass, and a decode with seamless axes, stays diffusers' own on the lines of its family.
+A tiled pass, a decode with seamless axes, and every pass with the `vae_strips` setting off stays diffusers' own on the
+lines of its family.
 
 A CPU stands in for the GPU, with the same arithmetic: `runs_in_strips` answers as for a `cuda` device. The VAE is a
 real, tiny `AutoencoderKL`. The FLUX.2 nodes are covered in `test_flux2_vae_tiling.py`.
@@ -23,6 +24,7 @@ from invokeai.app.invocations.vae.sd3_image_to_latents import SD3ImageToLatentsI
 from invokeai.app.invocations.vae.sd3_latents_to_image import SD3LatentsToImageInvocation
 from invokeai.app.invocations.vae.z_image_image_to_latents import ZImageImageToLatentsInvocation
 from invokeai.app.invocations.vae.z_image_latents_to_image import ZImageLatentsToImageInvocation
+from invokeai.app.services.config.config_default import get_config
 from invokeai.backend.util import vae_strips
 
 CPU = torch.device("cpu")
@@ -134,30 +136,41 @@ def _image(side: int = 256) -> torch.Tensor:
     return torch.rand(1, 3, side, side, generator=torch.Generator().manual_seed(2)) * 2 - 1
 
 
+SETTING = pytest.mark.parametrize("setting", [True, False], ids=["vae_strips-on", "vae_strips-off"])
+
+
+@SETTING
 @pytest.mark.parametrize("node", DECODE_NODES)
-def test_a_decode_runs_in_strips_to_the_whole_passes_image(node: str, vae: AutoencoderKL) -> None:
+def test_a_decode_runs_in_strips_to_the_whole_passes_image_unless_turned_off(
+    node: str, setting: bool, vae: AutoencoderKL, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(get_config(), "vae_strips", setting)
     on_gpu, elsewhere = _loaded(vae), _loaded(vae)
     with _on_a_gpu() as strips:
         image = _decode(node, on_gpu, _latents())
-    strips.decode.assert_called_once()
+    assert strips.decode.call_count == int(setting)
     whole = _decode(node, elsewhere, _latents())
 
-    assert _estimators(on_gpu) == ["vae.strips"]
+    assert _estimators(on_gpu) == ["vae.strips" if setting else DECODE_NODES[node][1]]
     assert _estimators(elsewhere) == [DECODE_NODES[node][1]]
     assert image.std() > 1, "an image that is all one value compares equal to anything like it"
     assert np.abs(image - whole).max() <= 1
 
 
+@SETTING
 @pytest.mark.parametrize("node", ENCODES)
-def test_an_encode_runs_in_strips_to_the_whole_passes_latents(node: str, vae: AutoencoderKL) -> None:
+def test_an_encode_runs_in_strips_to_the_whole_passes_latents_unless_turned_off(
+    node: str, setting: bool, vae: AutoencoderKL, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(get_config(), "vae_strips", setting)
     encode, family = ENCODES[node]
     on_gpu, elsewhere = _loaded(vae), _loaded(vae)
     with _on_a_gpu() as strips:
         latents = encode(on_gpu, _image(), False, 0)
-    strips.encode.assert_called_once()
+    assert strips.encode.call_count == int(setting)
     whole = encode(elsewhere, _image(), False, 0)
 
-    assert _estimators(on_gpu) == ["vae.strips"]
+    assert _estimators(on_gpu) == ["vae.strips" if setting else family]
     assert _estimators(elsewhere) == [family]
     torch.testing.assert_close(latents, whole, rtol=1e-4, atol=1e-4)
 

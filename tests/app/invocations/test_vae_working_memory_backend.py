@@ -554,18 +554,56 @@ def test_a_tile_covering_the_image_is_priced_as_the_single_pass_it_runs(
     assert result.reservation_bytes == int(_line(VAE_STRIPS_SPEC, platform, "decode", dtype, 1024 * 1024) + growth)
 
 
-@pytest.mark.parametrize("strips, spec", [(True, VAE_STRIPS_SPEC), (False, VAE_FLUX2_SPEC)], ids=["on", "off"])
-def test_the_vae_strips_setting_decides_the_line_an_untiled_flux2_decode_is_priced_on(
-    on, monkeypatch, strips, spec
+@pytest.mark.parametrize("setting", [True, False], ids=["on", "off"])
+@pytest.mark.parametrize(
+    "spec, estimate, cls, channels, dtype",
+    [
+        pytest.param(
+            VAE_SD_SPEC,
+            lambda image, vae, device: estimate_vae_working_memory_sd15_sdxl("decode", image, vae, None, False, device),
+            AutoencoderKL,
+            4,
+            "fp16",
+            id="sd",
+        ),
+        pytest.param(
+            VAE_SD3_SPEC,
+            lambda image, vae, device: estimate_vae_working_memory_sd3("decode", image, vae, device),
+            AutoencoderKL,
+            16,
+            "bf16",
+            id="sd3",
+        ),
+        pytest.param(
+            VAE_FLUX_SPEC,
+            lambda image, vae, device: estimate_vae_working_memory_flux("decode", image, vae, None, device),
+            AutoencoderKL,
+            16,
+            "bf16",
+            id="flux",
+        ),
+        pytest.param(
+            VAE_FLUX2_SPEC,
+            lambda image, vae, device: estimate_vae_working_memory_flux2("decode", image, vae, None, device),
+            AutoencoderKLFlux2,
+            32,
+            "bf16",
+            id="flux2",
+        ),
+    ],
+)
+def test_the_vae_strips_setting_decides_the_line_an_untiled_decode_is_priced_on(
+    on, monkeypatch, setting, spec, estimate, cls, channels, dtype
 ) -> None:
     platform = Platform("miopen", "native", "windows")
-    monkeypatch.setattr(get_config(), "vae_strips", strips)
-    vae = _vae(AutoencoderKLFlux2, torch.bfloat16)
+    monkeypatch.setattr(get_config(), "vae_strips", setting)
+    vae = _vae(cls, torch.float16 if spec is VAE_SD_SPEC else torch.bfloat16)
 
-    result = estimate_vae_working_memory_flux2("decode", _image("decode", 1024, 1024, 32), vae, None, on(platform))
+    result = estimate(_image("decode", 1024, 1024, channels), vae, on(platform))
 
-    assert result.estimator == spec.id
-    assert result.reservation_bytes == int(_line(spec, platform, "decode", "bf16", 1024 * 1024))
+    priced_on = VAE_STRIPS_SPEC if setting else spec
+    assert result.estimator == priced_on.id
+    assert result.reservation_bytes == int(_line(priced_on, platform, "decode", dtype, 1024 * 1024))
 
 
 @pytest.mark.parametrize("platform", MEASURED, ids=str)

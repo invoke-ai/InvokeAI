@@ -869,8 +869,8 @@ def estimate_vae_working_memory_flux2(
     A single pass of an `AutoencoderKLFlux2` on a CUDA or ROCm device -- untiled, or with a tile that covers the
     image -- runs over row strips (`runs_in_strips`) and is priced on `vae.strips`, which fits a pass through
     `vae_strips.decode_latents` or `encode_image` only: a plain `vae.decode` takes about four times as much. Every other
-    pass -- a tiled one, the vendored `AutoEncoder`, the CPU, MPS and XPU -- runs whole layers and is priced on
-    `vae.flux2`, which the rest of this docstring describes.
+    pass -- a tiled one, the vendored `AutoEncoder`, the CPU, MPS and XPU, any with `vae_strips` off -- runs whole
+    layers and is priced on `vae.flux2`, which the rest of this docstring describes.
 
     Peak memory is a line in pixel area per dtype, as it is for the FLUX.1 VAE, from 512 to 2048px on
     every backend measured. The line itself is not one: MIOpen's bf16 convolution workspaces cost ~1.5x

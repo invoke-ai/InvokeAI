@@ -103,7 +103,7 @@ none of them.
 | `pytorch_cuda_alloc_conf` | unset | You want to tune peak reserved VRAM, for example with `backend:cudaMallocAsync`. | The best value depends on the GPU, driver and CUDA version: test it. |
 | `auto_tiled_decode` | `true` | You never want a decode tiled unless you ask for it. | Decodes too large for the card run out of memory. |
 | `force_tiled_decode` | `false` | You want every supported decode and encode tiled. | Slower, and not pixel-identical to an untiled decode. |
-| `vae_strips` | `true` | Your AMD GPU's memory fits the whole FLUX.2 VAE pass and you want it faster. | Off, the VAE needs several times the memory, so large FLUX.2 decodes are tiled much sooner. Takes a restart. |
+| `vae_strips` | `true` | Your AMD GPU's memory fits the whole VAE pass and you want it faster. | Off, the VAE needs about two to seven times the memory, so large FLUX.1, FLUX.2 and Z-Image decodes are tiled much sooner. Takes a restart. |
 | `wan_memory_optimization` | `false` | Wan videos run out of memory. | Much slower, and not bit-identical at the same seed. |
 | `pid_memory_optimization` | `false` | PiD decodes run out of memory. | Not bit-identical at the same seed. |
 
@@ -364,8 +364,8 @@ on.
   need more than the built-in values, and keeps the built-in values for what tiling adds. A model whose untiled decode
   runs in [strips](#tiled-vae-decode-and-encode) (on NVIDIA and AMD GPUs, every calibrated model except CogView4; the
   whole pass runs instead when `vae_strips` is off, or its VAE is a tiny autoencoder (TAESD) or its configuration names
-  other layers or wider blocks than the standard VAE's) is measured in strips, and strip measurements do not change its tiled
-  decodes: those are priced on the whole-pass measurements, so an older calibration from before strips, or one that
+  other layers or wider blocks than the standard VAE's) is measured in strips, and strip measurements do not change its
+  tiled decodes: those are priced on the whole-pass measurements, so an older calibration from before strips, or one that
   another model sharing that line measured, can still raise the memory reserved per tile. Without any whole-pass
   measurement, tiles use the built-in values. Other models that decode the same way (for example, SD1.5 and SDXL models when you
   calibrate an SDXL model) use the measurements too. Because the estimate decides when a large decode is split into
@@ -422,13 +422,14 @@ automatic (see the table below), it then only starts at very large images. The V
 GPUs and Intel GPUs, and for an image with seamless tiling. A VAE that is not a stock autoencoder runs whole too: a tiny autoencoder (TAESD), or one whose configuration names other layers than the stock VAE has (another activation, or attention blocks in its up or down blocks) or wider blocks than the standard VAE's (128, 256, 512, 512) channels.
 
 `vae_strips: false` runs the whole image in one pass instead, after a restart. It is worth it on an AMD GPU whose memory
-fits the whole pass: on an RX 9060 XT, strips take about 10 to 20% longer than a whole pass that fits in VRAM. On an RTX
-4090, strips are faster. A whole pass needs several times the memory, so large FLUX.2 decodes are tiled much sooner, and
-on NVIDIA GPUs large FLUX.3 reference images too, which changes the edit slightly. FLUX.2 encodes and the decodes of
-ERNIE-Image and Ideogram 4 are not tiled automatically, so a large one can run out of memory, or be paged into system
-memory on Windows. A FLUX.2 encode that runs out of memory is retried in tiles. Working-memory calibration then uses the
-whole-pass measurements for FLUX.2 and Ideogram 4 models, so a calibration made in strips is not used until strips are
-on again.
+fits the whole pass: on an RX 9060 XT, strips take up to 22% longer than a whole pass that fits in VRAM. On an RTX 4090,
+strips are faster. A whole pass needs about two to seven times the memory, so large FLUX.1, FLUX.2 and Z-Image decodes
+are tiled much sooner, and on NVIDIA GPUs large FLUX.3 reference images too, which changes the edit slightly. Other
+encodes and the decodes of SD 1.5, SDXL, SD 3, ERNIE-Image and Ideogram 4 are not tiled automatically, so a large one
+can run out of memory, or be paged into system memory on Windows. After running out of memory, FLUX.2 encodes, the
+FLUX.1 **Image to Latents** node and FLUX.1 Kontext reference images are retried in tiles; the encodes of FLUX.1 Fill,
+Control LoRA, InstantX ControlNet and PiD Upscale are not. Working-memory calibration then uses the whole-pass
+measurements for every model it covers, so a calibration made in strips is not used until strips are on again.
 
 ```yaml
 vae_strips: false
@@ -449,9 +450,10 @@ vae_strips: false
 
 - **Automatic** tiling starts only when an untiled decode would take most of the memory the GPU keeps resident, so it
   kicks in only for images too large for the card: for FLUX.1, FLUX.2 and Z-Image on a 16GB GPU, from about 3950x3950
-  on NVIDIA and from about 4100x4100 on AMD under Windows. Anima tiles much earlier, from about 1440x1440 on a
-  16GB GPU, because its untiled decode pushes the Anima model out of VRAM on 8GB cards. Wan videos tile from 832x480 on
-  8GB cards and from 720p on 16GB cards.
+  on NVIDIA and from about 4100x4100 on AMD under Windows. With `vae_strips: false`, it is from about 1850x1850 on
+  NVIDIA and about 1500x1500 on AMD. Anima tiles much earlier, from about 1440x1440 on a 16GB GPU, because its untiled
+  decode pushes the Anima model out of VRAM on 8GB cards. Wan videos tile from 832x480 on 8GB cards and from 720p on
+  16GB cards.
 - **Krea-2** decodes with the Qwen-Image **Latents to Image** node, so it follows that node's settings and field.
 - **MOSS-Image** encodes and decodes with the FLUX.2 **Latents to Image** and **Image to Latents** nodes, so it
   follows the FLUX.2 row for decodes and encodes.

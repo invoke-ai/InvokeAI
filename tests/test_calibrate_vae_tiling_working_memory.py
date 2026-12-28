@@ -375,15 +375,16 @@ def test_a_tiled_point_above_its_estimate_raises_its_estimators_tiled_line(tmp_p
     assert "raised" in out and " encode_fp16:" not in out
 
 
-def test_a_strips_point_is_measured_in_strips_with_the_vae_strips_setting_off(monkeypatch) -> None:
+@pytest.mark.parametrize("family", script.STRIPS_FAMILIES)
+def test_a_strips_point_is_measured_in_strips_with_the_vae_strips_setting_off(family, monkeypatch) -> None:
     """The measuring process up to its point's line, on a GPU without free memory, so nothing runs on it."""
     monkeypatch.setattr(get_config(), "vae_strips", False)
     monkeypatch.setattr(TorchDevice, "choose_torch_device", lambda *_: torch.device("cuda"))
     monkeypatch.setattr(TorchDevice, "cuda_mem_get_info", lambda *_: (0, 0))
-    monkeypatch.setattr(script, "build_vae", lambda family: _tiny_vae("flux2"))
+    monkeypatch.setattr(script, "build_vae", lambda family: _tiny_vae(family.removesuffix("_strips")))
     monkeypatch.setattr(fresh_points, "runtime_facts", lambda *_: {"device": "a GPU"})
     monkeypatch.setattr(vae_working_memory, "sdpa_score_matrix_bytes", lambda **_: 0)
 
-    line = script._measure(Point("flux2_strips", "decode", "float32", SIDE, None), force=False)
+    line = script._measure(Point(family, "decode", "float32", SIDE, None), force=False)
 
     assert (line["status"], line["estimator"]) == ("skipped", "vae.strips")
