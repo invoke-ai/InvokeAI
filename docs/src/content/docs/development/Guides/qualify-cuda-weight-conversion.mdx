@@ -1,0 +1,78 @@
+---
+title: Qualify CUDA Weight Conversion
+description: Compare discrete CUDA and CPU weight conversion before qualifying a device and software stack.
+lastUpdated: 2026-12-28
+---
+
+Start with exact output parity in the production weight reader, then measure cold loads and generations
+with actual checkpoints. Run the following commands from the repository root, with no other generation or
+tuning work on the device. The tested profile uses Linux x86-64 under WSL2, a GeForce RTX 3060 12 GiB
+(SM 8.6), PyTorch 2.14.1+cu130 and CUDA 13.0. Driver 621.47 is recorded for reproducibility. Discrete
+conversion is disabled in the application pending qualification. The qualification flag activates the candidate
+profile for the benchmark process and keeps its hardware and memory checks.
+
+## Measure the weight reader
+
+```sh
+uv run --no-sync python -m scripts.benchmark_dense_weight_conversion --qualify-rtx3060 --device cuda:0 > conversion.jsonl
+uv run --no-sync python -m scripts.benchmark_dense_weight_conversion --qualify-rtx3060 --device cuda:0 --fp8-cutoff > fp8-cutoff.jsonl
+```
+
+The first command creates synthetic BF16 weights for Krea-2, Z-Image and LTX-2.5 projection shapes and a
+weight at the 256 MiB staging limit. It checks the production planner's selected device and compares CPU
+and GPU runs through the same reader. The second command probes the FP8 transfer cutoff. At or below 2 MiB it
+checks that the planner chooses CPU, then overrides the cutoff locally to measure the GPU control. Use
+`--shape`, `--distribution` and `--storage` to isolate a case.
+
+Each case reports the planned row chunk sizes, wall times for alternating CPU/GPU pairs, and exact parity
+for the packed bytes and scales. The timers include fixture reads and transfers. A stub reservation callback
+records the host memory the reader requests. Host RSS is sampled and may miss short peaks. Compare PyTorch
+allocated and reserved GPU peaks to the corresponding pre-read values. The first record includes the platform,
+device, PyTorch and CUDA builds and NVIDIA driver.
+
+On the tested WSL2 stack, all 76 synthetic cases matched CPU bytes and scales exactly across 19 shapes, two
+input distributions and both formats. Peak extra PyTorch GPU allocation was 464 MiB for scaled FP8 and
+432.28 MiB for rotated INT8. The CPU was contended in these trials. Use the results for parity and
+per-weight allocation evidence.
+
+## Qualify an actual model load
+
+```sh
+uv run --no-sync python -m scripts.benchmark_dense_weight_conversion --qualify-rtx3060 \
+  --checkpoint /path/to/model.safetensors --storage fp8_invokeai --warmups 0 --pairs 1 > fp8-cold-load.jsonl
+```
+
+Use a local BF16 transformer checkpoint. Select `--storage int8` for rotated INT8, or omit `--storage` to
+measure both formats. The runner alternates CPU and CUDA loads and evicts the model between runs.
+The runner verifies the installed packed layers and checks that an immediate second request reuses that model
+without converting again. Timed loads report a SHA-256 digest of the installed packed weights and scales.
+The default paired run checks that both backends match. To measure each backend in a fresh process, run
+`--backend cpu` and `--backend cuda` separately and compare the `packed_sha256` fields. Report the OS file-cache
+state separately from the application cache. On discrete CUDA, the reader
+estimates source and packed host costs, the model cache applies its ordinary size policy, and the conversion
+planner checks live free VRAM on the selected device. The live host headroom check applies only to integrated CUDA.
+
+- Report total checkpoint load time and `encode_seconds` separately. Include peak process RSS, PyTorch
+  allocated and reserved GPU memory, and the counts of successfully converted layers by device.
+- Check that protected layers stay dense and installed packed weights and scales are identical. Exercise
+  low-VRAM fallback, unsupported rotated INT8 shapes, cancellation, repeated loads and cache hits.
+- Compare warm output and inference time with the same prompts, seeds and settings. Use the
+  [family E2E runner](/development/guides/family-e2e/) for the relevant configured families. Keep these
+  warm results separate from the cold conversion measurements.
+
+### Z-Image Turbo cold-load check
+
+On the WSL2 stack above, both backends converted 238 layers of the same BF16 transformer and produced
+matching installed digests for each format. Each arm ran once in a fresh process with the OS file cache
+left in place. All warm cache hits took less than 1 ms and every planned layer converted.
+
+| Storage | CPU load | CPU encoding | CUDA load | CUDA encoding |
+| --- | ---: | ---: | ---: | ---: |
+| Scaled FP8 | 33.03 s | 26.87 s | 14.81 s | 8.04 s |
+| Rotated INT8 | 36.57 s | 30.75 s | 21.42 s | 9.98 s |
+
+These measurements cover the transformer loader and its cache. Generation and other checkpoints require
+separate qualification.
+
+Qualify only the tested GPU and software combination with reproducible gains and preserved output.
+See [Weight Storage](/configuration/optimization/fp8-storage/) for the currently supported configurations.

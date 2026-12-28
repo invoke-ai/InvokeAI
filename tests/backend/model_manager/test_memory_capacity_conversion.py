@@ -14,7 +14,11 @@ def _cuda_device(monkeypatch: pytest.MonkeyPatch, *, integrated: bool, free_byte
     monkeypatch.setattr(torch.version, "hip", None)
     monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
     monkeypatch.setattr(torch.cuda, "current_device", lambda: 0)
-    monkeypatch.setattr(torch.cuda, "get_device_properties", lambda _device: SimpleNamespace(is_integrated=integrated))
+    monkeypatch.setattr(
+        torch.cuda,
+        "get_device_properties",
+        lambda _device: SimpleNamespace(major=12, minor=1, is_integrated=integrated),
+    )
 
     def mem_get_info(device):
         asked.append(device)
@@ -49,7 +53,7 @@ def test_conversion_driver_free_has_no_room_to_report_off_nvidia_cuda(monkeypatc
     assert asked == []
 
 
-def test_integrated_cuda_conversion_free_samples_the_live_pool_only_on_integrated_nvidia(
+def test_qualified_cuda_conversion_free_samples_the_live_pool_on_integrated_nvidia(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _cuda_device(monkeypatch, integrated=True)
@@ -61,11 +65,11 @@ def test_integrated_cuda_conversion_free_samples_the_live_pool_only_on_integrate
     )
     device = torch.device("cuda", 0)
 
-    assert memory_capacity.integrated_cuda_conversion_free(device) == 7 * 2**30
+    assert memory_capacity.qualified_cuda_conversion_free(device, capability=(12, 1), name=None) == 7 * 2**30
     assert sampled == [device]
 
 
-def test_integrated_cuda_conversion_free_is_none_without_sampling_elsewhere(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_qualified_integrated_conversion_has_no_headroom_off_integrated_nvidia(monkeypatch: pytest.MonkeyPatch) -> None:
     _cuda_device(monkeypatch, integrated=False)
     monkeypatch.setattr(
         memory_capacity.TorchDevice,
@@ -73,9 +77,10 @@ def test_integrated_cuda_conversion_free_is_none_without_sampling_elsewhere(monk
         classmethod(lambda *_: pytest.fail("a discrete, CPU or HIP device must not sample the shared pool")),
     )
 
-    assert memory_capacity.integrated_cuda_conversion_free(torch.device("cuda", 0)) is None
-    assert memory_capacity.integrated_cuda_conversion_free(torch.device("cpu")) is None
+    device = torch.device("cuda", 0)
+    assert memory_capacity.qualified_cuda_conversion_free(device, capability=(12, 1), name=None) is None
+    assert memory_capacity.qualified_cuda_conversion_free(torch.device("cpu"), capability=(12, 1), name=None) is None
 
     _cuda_device(monkeypatch, integrated=True)
     monkeypatch.setattr(torch.version, "hip", "6.4")
-    assert memory_capacity.integrated_cuda_conversion_free(torch.device("cuda", 0)) is None
+    assert memory_capacity.qualified_cuda_conversion_free(device, capability=(12, 1), name=None) is None

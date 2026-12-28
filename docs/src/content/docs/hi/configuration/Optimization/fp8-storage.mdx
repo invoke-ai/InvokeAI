@@ -1,7 +1,7 @@
 ---
 title: Weight Storage
 description: लोड करते समय समर्थित model weights को रखने या convert करने का तरीका चुनें।
-lastUpdated: 2026-12-26
+lastUpdated: 2026-12-28
 sidebar:
   order: 3
 ---
@@ -22,14 +22,37 @@ FP8 conversion और retention के लिए load target पर float8 stora
 में cast करने का समर्थन होना आवश्यक है। Device probe विफल होने पर InvokeAI full-width representation लोड करता है। Native
 FP8 matmul की जाँच अलग से होती है।
 
-योग्य load में BF16 source weights और BF16 compute precision होने पर, load के दौरान weights encode करने के लिए model का **Weight Storage** **FP8** (scaled) पर सेट करें। GPU encoding इन platforms पर उपलब्ध है:
+योग्य BF16 transformer weights को load करते समय बदलने के लिए **Weight Storage** में **FP8** (scaled) या
+**INT8** चुनें। BF16 compute precision होने पर InvokeAI यह conversion किसी सत्यापित GPU पर कर सकता है:
 
 - Windows ARM64 पर integrated NVIDIA N1X GPU (compute capability 12.1), PyTorch 2.14.0+cu134 (CUDA 13.4) के साथ।
 - Linux aarch64 पर integrated NVIDIA GB10 GPU (SM 12.1), PyTorch 2.14.1+cu130 (CUDA 13.0) के साथ।
 
-**INT8** के लिए, InvokeAI ऊपर दी गई दोनों configurations के साथ GPU पर BF16 weights convert कर सकता है। GPU FP8 या INT8 conversion के लिए InvokeAI किसी खास driver version की माँग नहीं करता। INT8 conversion को LTX-2.5 Dev के साथ Windows N1X पर driver 621.47 और Linux GB10 पर driver 580.178.04 के साथ जाँचा गया। BF16 compute, full-precision FP32 cuBLAS और हर योग्य layer के समर्थित dimensions होने पर conversion अपने-आप होता है।
+Integrated GPU के INT8 परीक्षणों में LTX-2.5 Dev के साथ Windows N1X पर driver 621.47 और Linux GB10
+पर driver 580.178.04 इस्तेमाल हुआ।
 
-GPU conversion उपलब्ध न होने या staging memory में फिट न होने पर, InvokeAI CPU इस्तेमाल करता है यदि CPU plan memory में फिट हो। INT8 के लिए यह निर्णय पूरे model पर लागू होता है। Conversion के दौरान विफलता पर load रुक जाता है। ये storage विकल्प FP8, INT8 या NVFP4 compute चालू नहीं करते। **Save quantized copy** CPU पर चलता है।
+Integrated CUDA पर InvokeAI उस समय उपलब्ध host RAM की जाँच करता है, क्योंकि CPU और GPU एक ही memory
+का इस्तेमाल करते हैं। Discrete GPU पर conversion planner source weights और packed परिणामों की host RAM
+का अनुमान लगाता है। वह प्रतियों और अस्थायी काम के लिए उस समय उपलब्ध VRAM की अलग जाँच करता है। Discrete GPU
+के लिए model cache की सामान्य आकार सीमा लागू होती है।
+
+जाँच पूरी होने तक discrete GPU पर conversion बंद है। इसका परीक्षण WSL2 के तहत Linux x86-64 पर GeForce
+RTX 3060 12 GiB (SM 8.6), PyTorch 2.14.1+cu130 और CUDA 13.0 के साथ हुआ। जाँच दोहराने के लिए driver
+621.47 दर्ज है। परीक्षण वाले profile में scaled FP8 के लिए GPU तभी इस्तेमाल होता है जब weight 2 MiB से बड़ा हो
+और अस्थायी memory के बजट में समा जाए। [CUDA conversion की जाँच](/development/guides/qualify-cuda-weight-conversion/)
+
+FP8 के लिए हर योग्य weight पर CPU या GPU चुना जा सकता है। Rotated INT8 तभी GPU इस्तेमाल करता है जब
+सभी योग्य layers के dimensions और chunk sizes CPU output से सत्यापित हों और सबसे बड़ा ज़रूरी allocation
+GPU memory में समा जाए। इसके लिए TF32 बंद और cuBLAS की पूरी FP32 precision ज़रूरी है।
+
+GPU उपयुक्त न हो या उसकी memory कम पड़े, तो InvokeAI model cache के सामान्य नियमों के तहत CPU इस्तेमाल
+करता है। INT8 में यह फ़ैसला पूरे conversion के लिए encoding शुरू होने से पहले लिया जाता है। Conversion के
+दौरान त्रुटि होने पर load रुक जाता है। Source file और सुरक्षित layers बनी रहती हैं। पहले से quantized weights
+पर loader के सामान्य नियम लागू होते हैं।
+
+Conversion डिस्क से load करते समय होता है। जब तक model memory में रहता है, अगली generations उन्हीं
+weights का इस्तेमाल कर सकती हैं। Conversion के लिए चुना गया device native compute settings से स्वतंत्र है।
+**Save quantized copy** CPU पर चलता है।
 
 **BF16 models के लिए Weight storage।** LTX-2.5 Dev और Distilled में memory use और output quality जाँचने के लिए load पर योग्य BF16 transformer layers का conversion आज़माएँ। Krea-2, Z-Image और LTX-2.5 के योग्य models के लिए [**Save quantized copy**](/users-guide/models/introduction/#save-a-quantized-copy) FP8 (scaled), INT8 या NVFP4 में reuse योग्य file बनाता है। LTX-2.5 में यह स्वतंत्र single-file transformer सेव करता है और Dev या Distilled variant बनाए रखता है। Components सेव नहीं होते। बार-बार उपयोग के लिए compatible saved file चुनें और **Weight Storage** को **Default** पर रखें। Storage native compute से अलग है। **FP8 (legacy)** केवल load विकल्प है और quantized copy के रूप में सेव नहीं किया जा सकता।
 

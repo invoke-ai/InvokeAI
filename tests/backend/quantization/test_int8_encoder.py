@@ -334,7 +334,7 @@ def test_integrated_cuda_candidate_matches_cpu_payload_bytes(cols: int) -> None:
     if not torch.cuda.is_available():
         pytest.skip("requires a validated integrated-CUDA PyTorch build and CUDA")
     device = torch.device("cuda")
-    free_bytes = dense_weights._integrated_cuda_memory_free(device, "int8")
+    free_bytes = dense_weights._cuda_conversion_memory_free(device, "int8")
     if free_bytes is None:
         pytest.skip("requires the validated GB10 or N1X build, device, and CuBLAS settings")
 

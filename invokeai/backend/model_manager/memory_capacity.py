@@ -189,14 +189,27 @@ def conversion_driver_free(device: torch.device) -> tuple[int | None, bool]:
     return int(free_bytes), device_is_integrated_cuda(device)
 
 
-def integrated_cuda_conversion_free(device: torch.device) -> int | None:
-    """Live shared-pool room for encoding on integrated NVIDIA CUDA, None on every other device.
-
-    This is the plain driver sample. It deliberately leaves pending page registrations out, unlike the
-    pin-aware `MemoryManager.integrated_cuda_free` that `execution_capacity_bytes` reads, because the encoder
-    plans were measured against this figure. Host admission (`admit_construction`) still backstops the plan.
-    Do not "fix" or copy this into other budgets without measuring on integrated hardware.
-    """
-    if not device_is_integrated_cuda(device):
+def qualified_cuda_conversion_free(
+    device: torch.device, *, capability: tuple[int, int], name: str | None, dedicated_mib: int | None = None
+) -> int | None:
+    """Headroom on a known NVIDIA CUDA device. An omitted capacity requires a shared pool."""
+    if device.type != "cuda" or torch.version.hip is not None or not torch.cuda.is_available():
         return None
-    return int(TorchDevice.integrated_cuda_memory_free(device))
+    properties = torch.cuda.get_device_properties(device)
+    if (properties.major, properties.minor) != capability or (
+        name is not None and getattr(properties, "name", None) != name
+    ):
+        return None
+    integrated = getattr(properties, "is_integrated", None)
+    if dedicated_mib is None:
+        if integrated != 1:
+            return None
+        # Integrated encoder plans were measured against this limit before pending page registrations.
+        return int(TorchDevice.integrated_cuda_memory_free(device))
+    if integrated != 0:
+        return None
+    # CUDA can report slightly less than nominal VRAM. Round the identity only, never the live budget.
+    total_bytes = getattr(properties, "total_memory", 0)
+    if (total_bytes + 2**19) // 2**20 != dedicated_mib:
+        return None
+    return int(torch.cuda.mem_get_info(device)[0])

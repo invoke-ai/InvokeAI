@@ -12,6 +12,11 @@ from invokeai.backend.quantization.int8_convrot import CONVROT_GROUP_SIZE, Int8C
 from invokeai.backend.util import nvml
 
 
+@pytest.fixture(autouse=True)
+def integrated_cuda_plan(monkeypatch):
+    monkeypatch.setattr(dense_weights, "is_wsl2_rtx3060_build", lambda: False)
+
+
 def _metadata_model(shapes: dict[str, tuple[int, int]]) -> tuple[torch.nn.Module, dict, dict]:
     model = torch.nn.Module()
     attention = torch.nn.Module()
@@ -40,7 +45,7 @@ def _metadata_model(shapes: dict[str, tuple[int, int]]) -> tuple[torch.nn.Module
 def _select(monkeypatch, shapes, free_bytes=None):
     model, output_views, by_raw = _metadata_model(shapes)
     if free_bytes is not None:
-        monkeypatch.setattr(dense_weights, "_integrated_cuda_memory_free", lambda *_args: free_bytes)
+        monkeypatch.setattr(dense_weights, "_cuda_conversion_memory_free", lambda *_args: free_bytes)
     return dense_weights._select_candidates(
         model,
         output_views,
@@ -57,7 +62,7 @@ def test_int8_cuda_plan_requires_every_eligible_layer_to_fit(monkeypatch) -> Non
     queried = []
     monkeypatch.setattr(
         dense_weights,
-        "_integrated_cuda_memory_free",
+        "_cuda_conversion_memory_free",
         lambda *_args: queried.append(True) or 2**40,
     )
 
@@ -104,7 +109,7 @@ def test_int8_cuda_plan_skips_probe_when_input_exceeds_staging_cap(monkeypatch) 
     queried = []
     monkeypatch.setattr(
         dense_weights,
-        "_integrated_cuda_memory_free",
+        "_cuda_conversion_memory_free",
         lambda *_args: queried.append(True) or 2**40,
     )
 
@@ -142,18 +147,18 @@ def test_int8_cuda_probe_rejects_tf32_and_override_before_legacy_queries(monkeyp
     )
     monkeypatch.setattr(memory_capacity.TorchDevice, "integrated_cuda_memory_free", classmethod(lambda *_: 2**40))
 
-    assert dense_weights._integrated_cuda_memory_free(torch.device("cuda"), "int8") is None
+    assert dense_weights._cuda_conversion_memory_free(torch.device("cuda"), "int8") is None
 
     matmul.fp32_precision = "ieee"
     monkeypatch.setenv("TORCH_ALLOW_TF32_CUBLAS_OVERRIDE", "1")
-    assert dense_weights._integrated_cuda_memory_free(torch.device("cuda"), "int8") is None
+    assert dense_weights._cuda_conversion_memory_free(torch.device("cuda"), "int8") is None
 
     monkeypatch.delenv("TORCH_ALLOW_TF32_CUBLAS_OVERRIDE")
     matmul.fp32_precision = "ieee"
-    assert dense_weights._integrated_cuda_memory_free(torch.device("cuda"), "int8") == 2**40
+    assert dense_weights._cuda_conversion_memory_free(torch.device("cuda"), "int8") == 2**40
 
     matmul.fp32_precision = "none"
-    assert dense_weights._integrated_cuda_memory_free(torch.device("cuda"), "int8") == 2**40
+    assert dense_weights._cuda_conversion_memory_free(torch.device("cuda"), "int8") == 2**40
 
 
 @pytest.mark.parametrize("build", ["windows", "linux"])
@@ -187,7 +192,7 @@ def test_int8_cuda_probe_rejects_a_qualified_but_discrete_device_without_samplin
         classmethod(lambda *_: pytest.fail("a discrete device must not sample the shared pool")),
     )
 
-    assert dense_weights._integrated_cuda_memory_free(torch.device("cuda:0"), "int8") is None
+    assert dense_weights._cuda_conversion_memory_free(torch.device("cuda:0"), "int8") is None
 
 
 @pytest.mark.parametrize(
@@ -245,12 +250,10 @@ def test_int8_cuda_probe_requires_integrated_build_device_and_precision(
     )
 
     device = torch.device("cuda:2")
-    free_bytes = dense_weights._integrated_cuda_memory_free(device, "int8")
+    free_bytes = dense_weights._cuda_conversion_memory_free(device, "int8")
 
     assert free_bytes == (2**40 if expected else None)
-    assert {getattr(entry, "index", entry) for entry in properties_devices} == (
-        {device.index} if build in {"windows", "linux"} else set()
-    )
+    assert properties_devices == ([device] if build in {"windows", "linux"} else [])
     assert memory_devices == ([device] if expected else [])
 
 
@@ -261,7 +264,7 @@ def test_int8_cuda_host_admission_retries_as_one_cpu_plan_before_reads(tmp_path,
     model = torch.nn.Module()
     model.add_module("attention", torch.nn.Module())
     model.attention.add_module("proj", torch.nn.Linear(2048, 2048, bias=False, dtype=torch.bfloat16))
-    monkeypatch.setattr(dense_weights, "_integrated_cuda_memory_free", lambda *_args: 2**40)
+    monkeypatch.setattr(dense_weights, "_cuda_conversion_memory_free", lambda *_args: 2**40)
     monkeypatch.setattr(dense_weights, "_int8_decoded_fits_dtype", lambda *_args: True)
     encoded = []
 
@@ -345,7 +348,7 @@ def test_int8_reader_uses_cpu_for_all_layers_when_one_shape_has_a_tail(tmp_path,
     model.attention.add_module("tail", torch.nn.Linear(4096, 1025, bias=False, dtype=torch.bfloat16))
     monkeypatch.setattr(
         dense_weights,
-        "_integrated_cuda_memory_free",
+        "_cuda_conversion_memory_free",
         lambda *_args: pytest.fail("metadata rejection must happen before the CUDA probe"),
     )
     monkeypatch.setattr(dense_weights, "_int8_decoded_fits_dtype", lambda *_args: True)
@@ -383,7 +386,7 @@ def test_int8_cuda_failure_after_admission_propagates_without_cpu_retry(tmp_path
     model = torch.nn.Module()
     model.add_module("attention", torch.nn.Module())
     model.attention.add_module("proj", torch.nn.Linear(2048, 2048, bias=False, dtype=torch.bfloat16))
-    monkeypatch.setattr(dense_weights, "_integrated_cuda_memory_free", lambda *_args: 2**40)
+    monkeypatch.setattr(dense_weights, "_cuda_conversion_memory_free", lambda *_args: 2**40)
     admissions = []
 
     def reserve(_cache_bytes, *, host_bytes_needed):

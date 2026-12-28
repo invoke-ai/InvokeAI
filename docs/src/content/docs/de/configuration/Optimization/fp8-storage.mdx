@@ -1,7 +1,7 @@
 ---
 title: Gewichtsspeicherung
 description: Legen Sie fest, wie unterstützte Modellgewichte beim Laden gespeichert oder konvertiert werden.
-lastUpdated: 2026-12-26
+lastUpdated: 2026-12-28
 sidebar:
   order: 3
 ---
@@ -22,14 +22,40 @@ FP8-Konvertierung und -Beibehaltung erfordern, dass das Ladegerät Float8-Speich
 von der CPU und die Umwandlung in den Compute-Dtype unterstützt. Schlägt die Geräteprüfung fehl, verwendet InvokeAI
 eine vollbreite Darstellung. Native FP8-Matmul wird separat geprüft.
 
-Bei geeigneten Ladevorgängen mit BF16-Ausgangsgewichten und BF16-Rechengenauigkeit wähle beim Modell **Weight Storage** und **FP8** (scaled), um die Gewichte beim Laden zu kodieren. GPU-Kodierung ist auf diesen Plattformen verfügbar:
+Wähle unter **Weight Storage** **FP8** (scaled) oder **INT8**, um geeignete BF16-Transformer-Gewichte beim
+Laden zu konvertieren. Bei BF16-Rechengenauigkeit kann InvokeAI dafür eine qualifizierte GPU verwenden:
 
 - Windows ARM64 mit integrierter NVIDIA-N1X-GPU (Compute Capability 12.1), PyTorch 2.14.0+cu134 (CUDA 13.4).
 - Linux aarch64 mit integrierter NVIDIA-GB10-GPU (SM 12.1), PyTorch 2.14.1+cu130 (CUDA 13.0).
 
-Für **INT8** kann InvokeAI BF16-Gewichte auch mit den beiden oben aufgeführten Konfigurationen auf der GPU konvertieren. InvokeAI verlangt für die GPU-Konvertierung von FP8 oder INT8 keine bestimmte Treiberversion. Die INT8-Konvertierung wurde mit LTX-2.5 Dev auf Windows N1X mit Treiber 621.47 und auf Linux GB10 mit Treiber 580.178.04 getestet. Bei BF16-Berechnung, vollständiger FP32-cuBLAS-Präzision und unterstützten Dimensionen aller geeigneten Schichten erfolgt die Konvertierung automatisch.
+Die INT8-Tests auf integrierten GPUs nutzten LTX-2.5 Dev mit Treiber 621.47 unter Windows auf N1X
+und 580.178.04 unter Linux auf GB10.
 
-Wenn GPU-Konvertierung nicht verfügbar ist oder das Staging nicht in den Speicher passt, verwendet InvokeAI die CPU, sofern der CPU-Plan in den Speicher passt. Bei INT8 gilt diese Entscheidung für das gesamte Modell. Ein Fehler während der Konvertierung bricht das Laden ab. Diese Speicheroptionen aktivieren weder FP8-, INT8- noch NVFP4-Berechnung. **Save quantized copy** läuft weiterhin auf der CPU.
+Für integrierte CUDA-GPUs prüft InvokeAI den freien RAM, weil sich CPU und GPU den Speicher teilen. Für
+dedizierte GPUs schätzt der Konvertierungsplaner den RAM-Bedarf der Ausgangsgewichte und gepackten
+Ergebnisse und prüft separat den aktuell freien VRAM für Kopien und temporäre Daten. Für den Modell-Cache
+gelten bei dedizierten GPUs die üblichen Größenregeln.
+
+Die Konvertierung auf dedizierten GPUs ist bis zum Abschluss der Qualifikation deaktiviert. Getestet wurde
+sie auf Linux x86-64 unter WSL2 mit einer GeForce RTX 3060 mit 12 GiB (SM 8.6), PyTorch 2.14.1+cu130
+und CUDA 13.0. Treiber 621.47 ist für die Reproduzierbarkeit angegeben. Das Kandidatenprofil konvertiert
+skalierte FP8-Gewichte nur dann auf der GPU, wenn sie größer als 2 MiB sind und der temporäre
+Speicherbedarf ins Budget passt. [CUDA-Konvertierung qualifizieren](/development/guides/qualify-cuda-weight-conversion/)
+
+Für FP8 kann InvokeAI pro geeignetem Gewicht zwischen CPU und GPU wählen. Rotiertes INT8 verwendet
+die GPU nur, wenn die Dimensionen und Blockgrößen aller geeigneten Schichten anhand der CPU-Ausgabe
+geprüft wurden und die größte geplante Belegung in den GPU-Speicher passt. Außerdem benötigt es cuBLAS
+mit voller FP32-Genauigkeit und deaktiviertem TF32.
+
+Wenn die GPU ungeeignet ist oder der GPU-Speicher nicht ausreicht, verwendet InvokeAI die CPU nach den
+üblichen Regeln des Modell-Caches. Bei INT8 gilt diese Entscheidung für die gesamte Konvertierung und
+fällt vor der Kodierung. Ein Fehler während der Konvertierung bricht das Laden ab. Die Quelldatei und
+geschützte Schichten bleiben erhalten. Für bereits quantisierte Gewichte gelten die Regeln des jeweiligen
+Loaders.
+
+Die Konvertierung läuft beim Laden von der Festplatte. Weitere Generierungen können die geladenen Gewichte
+nutzen, solange das Modell im Speicher bleibt. Das Gerät für die Konvertierung ist unabhängig von den
+Einstellungen für native Berechnung. **Save quantized copy** läuft auf der CPU.
 
 **Weight storage für BF16-Modelle.** Probiere bei LTX-2.5 Dev und Distilled die Konvertierung geeigneter BF16-Transformerschichten beim Laden zuerst aus, um Speicherbedarf und Ausgabequalität zu prüfen. Für geeignete Modelle von Krea-2, Z-Image und LTX-2.5 erstellt [**Save quantized copy**](/users-guide/models/introduction/#save-a-quantized-copy) eine wiederverwendbare Datei in FP8 (scaled), INT8 oder NVFP4. Bei LTX-2.5 wird ein unabhängiger Transformer als Einzeldatei gespeichert, der Dev oder Distilled beibehält. Komponenten werden nicht gespeichert. Für wiederholte Nutzung wähle eine kompatible gespeicherte Datei und lasse **Weight Storage** auf **Default**. Die Speicherung ist unabhängig von nativer Berechnung. **FP8 (legacy)** ist nur eine Ladeoption und lässt sich nicht als quantisierte Kopie speichern.
 

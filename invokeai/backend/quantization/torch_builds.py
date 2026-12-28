@@ -6,6 +6,8 @@ import torch
 
 LINUX_GB10_DEVICE_PROFILE = ("NVIDIA GB10", (12, 1), "580.178.04")
 WINDOWS_N1X_DEVICE_PROFILE = ("NVIDIA RTX Spark N1X (6144-core Blackwell RTX GPU)", (12, 1), "621.47")
+WSL2_RTX3060_DEVICE_PROFILE = ("NVIDIA GeForce RTX 3060", (8, 6), 12 * 2**10)
+_ENABLE_WSL2_RTX3060_CONVERSION = False
 
 _NVFP4_X64_BUILD_DRIVERS = {
     ("Windows", "AMD64", "2.14.1+cu130", "13.0"): "621.47",
@@ -69,4 +71,16 @@ def is_linux_gb10_build() -> bool:
         and torch.version.hip is None
         and platform.system() == "Linux"
         and platform.machine() == "aarch64"
+    )
+
+
+def is_wsl2_rtx3060_build() -> bool:
+    return (
+        _ENABLE_WSL2_RTX3060_CONVERSION
+        and str(torch.__version__) == "2.14.1+cu130"
+        and torch.version.cuda == "13.0"
+        and torch.version.hip is None
+        and platform.system() == "Linux"
+        and platform.machine() == "x86_64"
+        and platform.release().casefold().endswith("-microsoft-standard-wsl2")
     )
