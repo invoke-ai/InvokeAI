@@ -1279,12 +1279,32 @@ class SaveImageToFileInvocation(BaseInvocation, WithMetadata, WithBoard):
         return ImageOutput.build(image_dto)
 
 
+def _composite_canvas_overlay(base: Image.Image, overlay: Image.Image, mask: Image.Image) -> Image.Image:
+    if mask.size != overlay.size:
+        raise ValueError(f"Mask size {mask.size} does not match image size {overlay.size}")
+
+    if overlay.has_transparency_data:
+        layer = overlay if overlay.mode == "RGBA" else overlay.convert("RGBA")
+        alpha = layer.getchannel("A")
+        # Keep the existing masked blend for fully opaque overlays.
+        if alpha.getextrema() != (255, 255):
+            mask = ImageChops.multiply(alpha, mask)
+            if base.has_transparency_data:
+                layer.putalpha(mask)
+                result = base if base.mode == "RGBA" else base.convert("RGBA")
+                result.alpha_composite(layer)
+                return result.convert("LA") if base.mode == "LA" else result
+
+    base.paste(overlay, (0, 0), mask)
+    return base
+
+
 @invocation(
     "canvas_paste_back",
     title="Canvas Paste Back",
     tags=["image", "combine"],
     category="canvas",
-    version="1.0.1",
+    version="1.0.2",
 )
 class CanvasPasteBackInvocation(BaseInvocation, WithMetadata, WithBoard):
     """Combines two images by using the mask provided. Intended for use on the Unified Canvas."""
@@ -1310,7 +1330,7 @@ class CanvasPasteBackInvocation(BaseInvocation, WithMetadata, WithBoard):
         target_image = context.images.get_pil(self.target_image.image_name)
         mask = self._prepare_mask(context.images.get_pil(self.mask.image_name))
 
-        source_image.paste(target_image, (0, 0), mask)
+        source_image = _composite_canvas_overlay(source_image, target_image, mask)
 
         image_dto = context.images.save(image=source_image)
         return ImageOutput.build(image_dto)
@@ -1358,7 +1378,7 @@ class MaskFromIDInvocation(BaseInvocation, WithMetadata, WithBoard):
     title="Canvas V2 Mask and Crop",
     tags=["image", "mask", "id"],
     category="canvas",
-    version="1.0.0",
+    version="1.0.1",
     classification=Classification.Deprecated,
 )
 class CanvasV2MaskAndCropInvocation(BaseInvocation, WithMetadata, WithBoard):
@@ -1387,7 +1407,7 @@ class CanvasV2MaskAndCropInvocation(BaseInvocation, WithMetadata, WithBoard):
         if self.source_image:
             generated_image = context.images.get_pil(self.generated_image.image_name)
             source_image = context.images.get_pil(self.source_image.image_name)
-            source_image.paste(generated_image, (0, 0), mask)
+            source_image = _composite_canvas_overlay(source_image, generated_image, mask)
             image_dto = context.images.save(image=source_image)
         else:
             generated_image = context.images.get_pil(self.generated_image.image_name)
@@ -1638,7 +1658,7 @@ class CropImageToBoundingBoxInvocation(BaseInvocation, WithMetadata, WithBoard):
     "paste_image_into_bounding_box",
     title="Paste Image into Bounding Box",
     category="image",
-    version="1.0.0",
+    version="1.0.1",
     tags=["image", "crop"],
 )
 class PasteImageIntoBoundingBoxInvocation(BaseInvocation, WithMetadata, WithBoard):
@@ -1654,9 +1674,12 @@ class PasteImageIntoBoundingBoxInvocation(BaseInvocation, WithMetadata, WithBoar
         source_image = context.images.get_pil(self.source_image.image_name, mode="RGBA")
         target_image = context.images.get_pil(self.target_image.image_name, mode="RGBA")
 
-        bounding_box = self.bounding_box.tuple()
+        left, top, right, bottom = self.bounding_box.tuple()
+        box_size = (right - left, bottom - top)
+        if source_image.size != box_size:
+            raise ValueError(f"Source image size {source_image.size} does not match bounding box size {box_size}")
 
-        target_image.paste(source_image, bounding_box, source_image)
+        target_image.alpha_composite(source_image, dest=(left, top))
 
         image_dto = context.images.save(image=target_image)
         return ImageOutput.build(image_dto)

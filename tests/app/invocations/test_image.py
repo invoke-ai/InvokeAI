@@ -14,7 +14,10 @@ from PIL import Image, ImageFilter
 from transformers import BatchFeature
 
 import invokeai.backend.image_util.safety_checker as safety
+from invokeai.app.invocations.fields import BoundingBoxField
 from invokeai.app.invocations.image import (
+    CanvasPasteBackInvocation,
+    CanvasV2MaskAndCropInvocation,
     ImageChannelMultiplyInvocation,
     ImageChannelOffsetInvocation,
     ImageField,
@@ -24,6 +27,7 @@ from invokeai.app.invocations.image import (
     MaskFromAlphaInvocation,
     OklabUnsharpMaskInvocation,
     OklchImageHueAdjustmentInvocation,
+    PasteImageIntoBoundingBoxInvocation,
 )
 from invokeai.app.invocations.primitives import ImageCollectionInvocation
 from invokeai.app.services.model_load import ModelLoadService
@@ -354,6 +358,86 @@ def test_image_paste_rejects_a_mask_that_does_not_match_the_image_size(mask_size
             Image.new("RGBA", (2, 2), (255, 0, 0, 255)),
             Image.new("L", mask_size, 0),
         )
+
+
+def _composite_context(**images: Image.Image) -> MagicMock:
+    context = _build_context(images["base"])
+    context.images.get_pil.side_effect = lambda image_name, mode=None: (
+        images[image_name].convert(mode) if mode else images[image_name].copy()
+    )
+    return context
+
+
+@pytest.mark.parametrize(("alpha", "expected"), [(128, (128, 0, 127, 255)), (255, (255, 0, 0, 255))])
+def test_bbox_paste_composites_over_an_opaque_base(alpha: int, expected: tuple[int, int, int, int]) -> None:
+    base_color = (0, 0, 255, 255)
+    context = _composite_context(
+        base=Image.new("RGB", (3, 2), base_color[:3]),
+        overlay=Image.new("RGBA", (2, 1), (255, 0, 0, alpha)),
+    )
+    PasteImageIntoBoundingBoxInvocation(
+        source_image=ImageField(image_name="overlay"),
+        target_image=ImageField(image_name="base"),
+        bounding_box=BoundingBoxField(x_min=1, y_min=1, x_max=3, y_max=2),
+    ).invoke(context)
+    result = context.images.save.call_args.kwargs["image"]
+    assert result.size == (3, 2)
+    assert numpy.asarray(result).reshape(-1, 4).tolist() == [list(base_color)] * 4 + [list(expected)] * 2
+
+
+def test_bbox_paste_rejects_source_size_mismatch() -> None:
+    context = _composite_context(base=Image.new("RGB", (3, 2)), overlay=Image.new("RGBA", (1, 1)))
+    node = PasteImageIntoBoundingBoxInvocation(
+        source_image=ImageField(image_name="overlay"),
+        target_image=ImageField(image_name="base"),
+        bounding_box=BoundingBoxField(x_min=1, y_min=1, x_max=3, y_max=2),
+    )
+    with pytest.raises(ValueError):
+        node.invoke(context)
+    context.images.save.assert_not_called()
+
+
+@pytest.fixture(params=[CanvasPasteBackInvocation, CanvasV2MaskAndCropInvocation])
+def canvas_composite(request: pytest.FixtureRequest):
+    base = ImageField(image_name="base")
+    overlay = ImageField(image_name="overlay")
+    mask = ImageField(image_name="mask")
+    if request.param is CanvasPasteBackInvocation:
+        return CanvasPasteBackInvocation(source_image=base, target_image=overlay, mask=mask)
+    return CanvasV2MaskAndCropInvocation(source_image=base, generated_image=overlay, mask=mask)
+
+
+@pytest.mark.parametrize(
+    ("base_alpha", "overlay_alpha", "expected"),
+    [
+        (255, 128, (64, 0, 191, 255)),
+        (0, 128, (255, 0, 0, 64)),
+        (64, 255, (128, 0, 127, 160)),
+    ],
+)
+def test_canvas_composite_respects_overlay_alpha(canvas_composite, base_alpha, overlay_alpha, expected) -> None:
+    base_color = (0, 0, 255, base_alpha)
+    mask = Image.new("L", (2, 1), 127)
+    mask.putpixel((1, 0), 255)
+    context = _composite_context(
+        base=Image.new("RGBA", (2, 1), base_color),
+        overlay=Image.new("RGBA", (2, 1), (255, 0, 0, overlay_alpha)),
+        mask=mask,
+    )
+    canvas_composite.invoke(context)
+    result = context.images.save.call_args.kwargs["image"]
+    assert numpy.asarray(result).tolist() == [[list(expected), list(base_color)]]
+
+
+def test_canvas_composite_rejects_mask_size_mismatch(canvas_composite) -> None:
+    context = _composite_context(
+        base=Image.new("RGBA", (3, 2)),
+        overlay=Image.new("RGBA", (2, 2), (255, 0, 0, 128)),
+        mask=Image.new("L", (3, 2)),
+    )
+    with pytest.raises(ValueError):
+        canvas_composite.invoke(context)
+    context.images.save.assert_not_called()
 
 
 def test_image_collection_invocation_preserves_existing_collection_values() -> None:

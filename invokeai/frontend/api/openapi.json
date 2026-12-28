@@ -27422,7 +27422,7 @@
         "tags": ["image", "combine"],
         "title": "Canvas Paste Back",
         "type": "object",
-        "version": "1.0.1",
+        "version": "1.0.2",
         "output": {
           "$ref": "#/components/schemas/ImageOutput"
         }
@@ -27559,7 +27559,7 @@
         "tags": ["image", "mask", "id"],
         "title": "Canvas V2 Mask and Crop",
         "type": "object",
-        "version": "1.0.0",
+        "version": "1.0.1",
         "output": {
           "$ref": "#/components/schemas/ImageOutput"
         }
@@ -107615,7 +107615,7 @@
         "tags": ["image", "crop"],
         "title": "Paste Image into Bounding Box",
         "type": "object",
-        "version": "1.0.0",
+        "version": "1.0.1",
         "output": {
           "$ref": "#/components/schemas/ImageOutput"
         }
