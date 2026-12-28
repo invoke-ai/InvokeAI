@@ -212,7 +212,7 @@ class ImageService(ImageServiceABC):
         removed without a journal would leave them orphaned for good.
         """
         with self._image_mutation_lock():
-            # A subfolder move that ran while the file save was failing may have relocated the
+            # A subfolder move that ran while the save was failing may have relocated the
             # just-saved record, and partial files can be left at either path. Journal both the
             # captured subfolder and the one the record names now. A record that is already gone
             # (a concurrent delete won the race) or a faulting record store leaves us only the
@@ -223,8 +223,8 @@ class ImageService(ImageServiceABC):
                 if record.image_subfolder != image_subfolder:
                     delete_subfolders.append(record.image_subfolder)
             except Exception as lookup_error:
-                # Best effort: a record-store fault here must not mask the ImageFileSaveException
-                # this cleanup is running for. We may then purge only the captured subfolder, so
+                # Best effort: a record-store fault here must not mask the save error this
+                # cleanup is running for. We may then purge only the captured subfolder, so
                 # say so — if the record had been relocated, its files need a manual sweep.
                 self.__invoker.services.logger.warning(
                     f"Could not confirm the subfolder of {image_name} during save-failure cleanup: {str(lookup_error)}"
