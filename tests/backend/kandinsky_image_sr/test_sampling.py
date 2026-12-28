@@ -10,6 +10,7 @@ from invokeai.backend.kandinsky_image_sr.sampling import (
     DEFAULT_CREATIVITY,
     MAX_CREATIVITY,
     UPSCALE_FACTORS,
+    boundary_aware_window,
     pad_to_min_tile,
     plan_tile_grid,
     resolve_timestep,
@@ -87,6 +88,20 @@ def test_a_lone_tile_is_weighted_one_everywhere() -> None:
     grid = plan_tile_grid(256, 256, 4)
     assert grid.cells == [(0, 0)]
     assert torch.equal(grid.window(0, 0), torch.ones(grid.tile_size, grid.tile_size))
+
+
+def test_the_window_does_not_follow_torchs_default_dtype() -> None:
+    """The default is process-wide, and another thread's model load changes it while it builds its model."""
+    edges = {"top": False, "bottom": False, "left": False, "right": False}
+    control = boundary_aware_window(64, 48, **edges)
+    previous = torch.get_default_dtype()
+    try:
+        torch.set_default_dtype(torch.bfloat16)
+        window = boundary_aware_window(64, 48, **edges)
+    finally:
+        torch.set_default_dtype(previous)
+    assert window.dtype == torch.float32
+    torch.testing.assert_close(window, control, rtol=0, atol=0)
 
 
 def test_padding_replicates_the_last_row_and_column_and_records_the_original_size() -> None:

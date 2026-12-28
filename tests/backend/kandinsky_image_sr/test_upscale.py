@@ -119,6 +119,72 @@ def test_three_phases_give_the_per_tile_result_at_input_size_times_factor(height
     torch.testing.assert_close(output, reference_upscale(pil_to_tensor(image), factor), rtol=0, atol=0)
 
 
+@pytest.fixture
+def restored_default_dtype() -> Iterator[torch.dtype]:
+    """torch's default dtype is process-wide: a test that changes it must not leave it changed for the others."""
+    previous = torch.get_default_dtype()
+    yield previous
+    torch.set_default_dtype(previous)
+
+
+@pytest.mark.parametrize("other", [torch.bfloat16, torch.float16], ids=["bf16", "fp16"])
+@pytest.mark.parametrize("while_", ["the_blend_buffers_are_allocated", "a_window_is_built", "the_whole_run"])
+def test_blending_stays_float32_when_the_default_dtype_changes(
+    while_: str, other: torch.dtype, restored_default_dtype: torch.dtype
+) -> None:
+    """Another thread's `from_pretrained(torch_dtype=...)` changes torch's process-wide default dtype while it builds
+    its model. The two points are apart, so each change is undone before the next one could hide it. The whole run
+    holds wherever in it those tensors are created."""
+    # 2x2 overlapping tiles, so every window keeps a Hann half on both axes.
+    image = random_image(28, 28)
+    control = run(image, 4)
+    changes = 0
+
+    def change() -> None:
+        nonlocal changes
+        changes += 1
+        torch.set_default_dtype(other)
+
+    def restore() -> None:
+        torch.set_default_dtype(restored_default_dtype)
+
+    # The buffers are allocated between the end of the transformer phase and the start of the decode.
+    @contextmanager
+    def predict_phase() -> Iterator[Callable]:
+        yield predict
+        if while_ == "the_blend_buffers_are_allocated":
+            change()
+
+    # A tile's window is built between its decode and the next `on_tile`, or the end of the phase for the last one.
+    @contextmanager
+    def decode_phase() -> Iterator[Callable]:
+        if while_ == "the_blend_buffers_are_allocated":
+            restore()
+
+        def decode_then_change(latent: torch.Tensor) -> torch.Tensor:
+            pixels = decode(latent)
+            if while_ == "a_window_is_built":
+                change()
+            return pixels
+
+        yield decode_then_change
+        restore()
+
+    try:
+        if while_ == "the_whole_run":
+            change()
+            output = run(image, 4)
+            assert torch.get_default_dtype() == other  # nothing in the run put it back
+        else:
+            output = run(image, 4, predict=predict_phase(), decode=decode_phase(), on_tile=lambda *_: restore())
+    finally:
+        restore()
+
+    assert changes == {"the_blend_buffers_are_allocated": 1, "a_window_is_built": 4, "the_whole_run": 1}[while_]
+    assert output.dtype == torch.float32
+    torch.testing.assert_close(output, control, rtol=0, atol=0)
+
+
 def test_an_identity_model_at_1x_returns_the_input() -> None:
     """Blending normalizes: whatever the overlaps, a model that changes nothing leaves the image as it was."""
     image = random_image(90, 133, seed=1)
