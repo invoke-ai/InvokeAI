@@ -5,6 +5,9 @@
  * Replace uses its path; boolean operations retrace actual mask edges. Add may fall back to source paths when stub
  * pixels cannot be read; empty subtract/intersect results clear selection. Replace/add emptiness is structural, while
  * subtract/intersect inspect alpha.
+ *
+ * `applyMask` reserves its working memory from the raster budget before it allocates; no other change reserves, and the
+ * resident mask is not accounted.
  */
 
 import type { CreatePath2D } from '@workbench/canvas-engine/freehand';
@@ -37,7 +40,8 @@ export interface SelectionSnapshot {
 
 /**
  * `empty`: the surface has no coverage; `no-selection`: nothing to subtract from. Neither changes the selection.
- * `busy` and `over-budget` come from the history wrapper, which refuses or rolls the change back.
+ * `over-budget`: the raster budget lacks the working memory, or history could never keep the step. `busy` comes only from
+ * the history wrapper. Both leave the selection as it was.
  */
 export type ApplyMaskOutcome = 'applied' | 'empty' | 'no-selection' | 'busy' | 'over-budget';
 
@@ -83,6 +87,8 @@ export interface SelectionStateDeps {
   createPath2D: CreatePath2D;
   /** Current document pixel size (the mask surface size), or `null` when no document. */
   getDocumentSize(): { width: number; height: number } | null;
+  /** Reserves raster working memory until released; null when it does not fit. */
+  reserveRaster(bytes: number): { release(): void } | null;
   /** Called after every mutation (engine syncs the `hasSelection` store + overlay/ants). */
   onChange(): void;
 }
@@ -127,6 +133,20 @@ const traceOutline = (pixels: ImageData, origin: Vec2): string | null =>
     ? traceMaskOutlinePath(pixels, origin) || traceMaskOutlinePath(pixels, origin, 1) || null
     : null;
 
+const sameSize = (left: { width: number; height: number }, right: { width: number; height: number }): boolean =>
+  left.width === right.width && left.height === right.height;
+
+/**
+ * What `applyMask` allocates at a known size: the source readback, the staged surface and its readback, the tracer's
+ * corner grid (a faint mask's second trace replaces the first) and the alpha plane. The tracer's vertex list and path are
+ * not counted: they follow the edge, not the extent.
+ */
+const applyMaskBytes = (source: RasterSurface, extent: Rect, readsBack: boolean): number => {
+  const pixels = extent.width * extent.height;
+  const cornerGrid = (extent.width + 1) * (extent.height + 1);
+  return source.width * source.height * 4 + pixels * (readsBack ? 8 : 4) + cornerGrid + pixels;
+};
+
 /** Builds a closed rectangle `Path2D` (document space) via the injected factory. */
 const rectPath = (createPath2D: CreatePath2D, r: Rect): Path2D => createPath2D(rectPathData(r));
 
@@ -144,7 +164,7 @@ const compositeForOp = (op: SelectionOp): GlobalCompositeOperation => {
 };
 
 export const createSelectionState = (deps: SelectionStateDeps): SelectionState => {
-  const { backend, createPath2D, getDocumentSize, onChange } = deps;
+  const { backend, createPath2D, getDocumentSize, onChange, reserveRaster } = deps;
 
   let mask: RasterSurface | null = null;
   // The mask surface's document-space bounds (its origin/extent). The mask is bounded to the selection, not the
@@ -266,12 +286,7 @@ export const createSelectionState = (deps: SelectionStateDeps): SelectionState =
   };
 
   const publishReplacement = (rect: Rect, surface: RasterSurface, source: ImageData): boolean =>
-    publishStaged(
-      rect,
-      rect,
-      (ctx) => ctx.drawImage(surface.canvas, 0, 0),
-      source.width === rect.width && source.height === rect.height ? source : null
-    );
+    publishStaged(rect, rect, (ctx) => ctx.drawImage(surface.canvas, 0, 0), sameSize(source, rect) ? source : null);
 
   /**
    * Draws and captures the next mask off to the side, then publishes it whole; anything that throws leaves the prior
@@ -334,6 +349,23 @@ export const createSelectionState = (deps: SelectionStateDeps): SelectionState =
     if (!nextRect) {
       return hasNoPixels(next) ? 'empty' : 'no-selection';
     }
+    const readsBack = (op !== 'replace' && currentMask() !== null) || !sameSize(next.surface, nextRect);
+    const reservation = reserveRaster(applyMaskBytes(next.surface, nextRect, readsBack));
+    if (!reservation) {
+      return 'over-budget';
+    }
+    try {
+      return drawMask(next, op, nextRect);
+    } finally {
+      reservation.release();
+    }
+  };
+
+  const drawMask = (
+    next: PlacedSurface,
+    op: Exclude<SelectionOp, 'intersect'>,
+    nextRect: Rect
+  ): 'applied' | 'empty' => {
     const rect = roundOut(next.rect);
     const current = currentMask();
     const source = next.surface.ctx.getImageData(0, 0, next.surface.width, next.surface.height);

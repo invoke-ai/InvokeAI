@@ -9,6 +9,7 @@ it('replaceMask keeps exact partial coverage, isolated from later edits to the s
     createPath2D: (d) => new Path2D(d),
     getDocumentSize: () => ({ height: 100, width: 100 }),
     onChange: () => undefined,
+    reserveRaster: () => ({ release: () => undefined }),
   });
   const source = backend.createSurface(2, 2);
   const pixels = source.ctx.createImageData(2, 2);
@@ -33,6 +34,7 @@ it('applyMask adds and subtracts placed coverage, growing the mask to take an ad
     createPath2D: (d) => new Path2D(d),
     getDocumentSize: () => ({ height: 100, width: 100 }),
     onChange: () => undefined,
+    reserveRaster: () => ({ release: () => undefined }),
   });
   const opaque = (width: number, height: number) => {
     const surface = backend.createSurface(width, height);

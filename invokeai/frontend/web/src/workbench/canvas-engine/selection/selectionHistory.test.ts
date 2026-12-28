@@ -1,5 +1,6 @@
 import type { Rect } from '@workbench/canvas-engine/types';
 
+import { RasterMemoryBudgetController } from '@workbench/canvas-engine/controllers/rasterMemoryBudgetController';
 import { createHistory } from '@workbench/canvas-engine/history/history';
 import { createTestStubRasterBackend, type StubRasterSurface } from '@workbench/canvas-engine/render/raster.testStub';
 import { createSelectionState } from '@workbench/canvas-engine/selection/selectionState';
@@ -11,7 +12,21 @@ const DOC = { height: 100, width: 100 };
 const rectBounds = (x: number, y: number, w: number, h: number): Rect => ({ height: h, width: w, x, y });
 const fakePath = (id: string): Path2D => ({ id }) as unknown as Path2D;
 
-const createHarness = (options: Parameters<typeof createHistory>[0] = {}, readbackAlpha = 0) => {
+const createRaster = (budgetBytes?: number) => {
+  const memory = new RasterMemoryBudgetController({ budgetBytes });
+  const reserveRaster = vi.fn((bytes: number) => {
+    const reservation = memory.reserveOperation(bytes, { purpose: 'layer-operation' });
+    return reservation.status === 'ok' ? reservation.lease : null;
+  });
+  return { memory, reserveRaster };
+};
+
+const createHarness = (
+  options: Parameters<typeof createHistory>[0] = {},
+  readbackAlpha = 0,
+  rasterBudgetBytes?: number
+) => {
+  const { memory, reserveRaster } = createRaster(rasterBudgetBytes);
   const history = createHistory(options);
   const backend = createTestStubRasterBackend({ readbackAlpha });
   const createSurface = vi.fn(backend.createSurface);
@@ -22,10 +37,11 @@ const createHarness = (options: Parameters<typeof createHistory>[0] = {}, readba
       createPath2D: (d) => ({ d }) as unknown as Path2D,
       getDocumentSize: () => DOC,
       onChange,
+      reserveRaster,
     }),
     history
   );
-  return { createSurface, history, onChange, selection };
+  return { createSurface, history, memory, onChange, reserveRaster, selection };
 };
 
 describe('withSelectionHistory', () => {
@@ -151,8 +167,11 @@ describe('withSelectionHistory', () => {
     expect(history.entries()).toEqual({ evicted: 0, future: [], past: ['Select', 'Add to selection'] });
   });
 
-  it('refuses an Add spanning more than history can keep before requesting a surface for it', () => {
+  it('refuses an Add whose working memory exceeds the raster budget before allocating, then takes a near one', () => {
+    // Both budgets are the real ones: the combined alpha plane fits history's 256 MiB exactly, but the RGBA surface alone
+    // is 1 GiB against the raster budget's 512 MiB.
     const backend = createTestStubRasterBackend();
+    const { memory, reserveRaster } = createRaster();
     const history = createHistory();
     const requested: string[] = [];
     const selection = withSelectionHistory(
@@ -170,28 +189,59 @@ describe('withSelectionHistory', () => {
         createPath2D: (d) => ({ d }) as unknown as Path2D,
         getDocumentSize: () => DOC,
         onChange: () => undefined,
+        reserveRaster,
       }),
       history
     );
-    const add = (x: number, y: number) =>
-      selection.applyMask({ rect: rectBounds(x, y, 2, 2), surface: backend.createSurface(2, 2) }, 'add');
+    const add = (x: number, y: number, surface = backend.createSurface(2, 2)) =>
+      selection.applyMask({ rect: rectBounds(x, y, 2, 2), surface }, 'add');
     expect(add(0, 0)).toBe('applied');
     const before = selection.snapshot();
     const bytes = history.byteSize();
+    const { callLog } = selection.mask()!.surface as StubRasterSurface;
+    const calls = callLog.length;
+    const farSource = backend.createSurface(2, 2);
 
-    expect(add(19_998, 19_998)).toBe('over-budget');
+    expect(add(16_382, 16_382, farSource)).toBe('over-budget');
 
+    // The only surfaces in existence, so no readback or resize was requested anywhere.
     expect(requested).toEqual(['2x2']);
+    expect(callLog).toHaveLength(calls);
+    expect(farSource.callLog).toEqual([]);
+    expect(selection.bounds()).toEqual(rectBounds(0, 0, 2, 2));
     expect(selection.snapshot()).toEqual(before);
     expect(history.entries().past).toEqual(['Add to selection']);
     expect(history.byteSize()).toBe(bytes);
+    expect(memory.snapshot().reservedBytes).toBe(0);
+
     expect(add(2, 0)).toBe('applied');
     expect(selection.bounds()).toEqual(rectBounds(0, 0, 4, 2));
+    expect(history.entries().past).toEqual(['Add to selection', 'Add to selection']);
+  });
+
+  it('reserves every buffer an applyMask allocates', () => {
+    const { reserveRaster, selection } = createHarness({}, 255);
+    const apply = (rect: Rect, op: 'add' | 'replace') =>
+      selection.applyMask({ rect, surface: createTestStubRasterBackend().createSurface(2, 2) }, op);
+
+    apply(rectBounds(0, 0, 2, 2), 'replace');
+    apply(rectBounds(0, 0, 2, 2), 'add');
+    apply(rectBounds(2, 0, 2, 2), 'add');
+    apply(rectBounds(0.5, 0, 2, 2), 'replace');
+
+    // Source readback + staged surface + staged readback + corner grid + alpha.
+    expect(reserveRaster.mock.calls).toEqual([
+      [16 + 16 + 0 + 9 + 4], // the source readback serves as the staged one
+      [16 + 16 + 16 + 9 + 4], // same extent, but combined with the selection
+      [16 + 32 + 32 + 15 + 8], // 4×2
+      [16 + 24 + 24 + 12 + 6], // rounded out to 3×2, so the source no longer matches
+    ]);
   });
 
   it('returns the reserved capacity when a mask changes nothing or fails', () => {
-    // Exactly one 2×2 plane fits, so any capacity still held would refuse the last call.
-    const { history, selection } = createHarness({ byteBudget: 4 });
+    // Exactly one 2×2 replace fits either budget (a 4-byte plane; 45 bytes of readback, surface, corner grid and alpha),
+    // so any capacity still held would refuse the last call.
+    const { history, memory, selection } = createHarness({ byteBudget: 4 }, 0, 45);
     const rect = rectBounds(0, 0, 2, 2);
     const blank = createTestStubRasterBackend({ readbackAlpha: 0 }).createSurface(2, 2);
     const broken = createTestStubRasterBackend().createSurface(2, 2);
@@ -207,6 +257,7 @@ describe('withSelectionHistory', () => {
     expect(selection.applyMask({ rect, surface: createTestStubRasterBackend().createSurface(2, 2) }, 'replace')).toBe(
       'applied'
     );
+    expect(memory.snapshot().reservedBytes).toBe(0);
   });
 
   it.each(['readback', 'path', 'blank canvas'] as const)(
@@ -242,6 +293,7 @@ describe('withSelectionHistory', () => {
           },
           getDocumentSize: () => DOC,
           onChange: () => undefined,
+          reserveRaster: createRaster().reserveRaster,
         }),
         history
       );
@@ -285,6 +337,7 @@ describe('withSelectionHistory', () => {
         createPath2D: (d) => ({ d }) as unknown as Path2D,
         getDocumentSize: () => DOC,
         onChange: () => undefined,
+        reserveRaster: createRaster().reserveRaster,
       }),
       history
     );

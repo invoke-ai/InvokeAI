@@ -5332,7 +5332,7 @@
         "opacity": "Opacity",
         "opacitySlider": "Opacity slider",
         "operationFailed": "The canvas could not apply this change, so nothing was changed.",
-        "overBudget": "There is not enough canvas memory to make this change undoable, so nothing was changed.",
+        "overBudget": "There is not enough canvas memory for this change, so nothing was changed.",
         "stale": "The layer changed before this action finished, so nothing was changed. Try again.",
         "properties": "Layer properties",
         "rasterize": "Rasterize layer",

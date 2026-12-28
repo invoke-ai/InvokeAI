@@ -21,6 +21,7 @@ const createHarness = () => {
       createPath2D: (d) => ({ d }) as unknown as Path2D,
       getDocumentSize: () => ({ height: 100, width: 100 }),
       onChange: () => undefined,
+      reserveRaster: () => ({ release: () => undefined }),
     }),
     history
   );

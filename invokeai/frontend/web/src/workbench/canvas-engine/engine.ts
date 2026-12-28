@@ -956,6 +956,7 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
         return doc ? { height: doc.height, width: doc.width } : null;
       },
       onChange: () => onSelectionChanged(),
+      reserveRaster: (bytes) => mutationContext.reserveRaster(bytes),
     },
     selectionPixels: {
       applyImagePatch,

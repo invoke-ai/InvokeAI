@@ -39,6 +39,7 @@ const createHarness = (docSize: { width: number; height: number } | null = DOC, 
     createPath2D: (d) => ({ d }) as unknown as Path2D,
     getDocumentSize: () => docSize,
     onChange,
+    reserveRaster: () => ({ release: () => undefined }),
   });
   return { backend, onChange, selection };
 };
@@ -324,6 +325,7 @@ describe('selectionState: replaceMask', () => {
       },
       getDocumentSize: () => DOC,
       onChange,
+      reserveRaster: () => ({ release: () => undefined }),
     });
     selection.selectAll(rectBounds(1, 2, 30, 40));
     const before = selection.mask()!;
