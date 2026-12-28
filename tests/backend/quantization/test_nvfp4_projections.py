@@ -46,7 +46,7 @@ def test_cpu_and_unsupported_group_shape_decline_before_native_admission(monkeyp
     x = torch.ones((2, 64), dtype=torch.bfloat16)
     modules = (_layer(), _layer(2.0))
 
-    assert mmod.try_nvfp4_projections(x, modules) is None
+    assert mmod.try_nvfp4_projections(x, modules, report_replay=True) is None
     assert mmod.try_nvfp4_projections(x, modules[:1]) is None
 
 
@@ -92,6 +92,7 @@ def _mock_group_runtime(
     pack_calls = []
     matmul_calls = []
     packed_refs: list[weakref.ReferenceType[torch.Tensor]] = []
+    output_refs: list[weakref.ReferenceType[torch.Tensor]] = []
     health_runs = 0
 
     class MatmulHealth:
@@ -135,7 +136,11 @@ def _mock_group_runtime(
 
     def scaled_mm(packed, _grid, _g, _weight, _weight_scale, _weight_scale_2, bias, dtype):
         matmul_calls.append(len(packed))
-        return bias.expand(len(packed), -1).clone() if bias is not None else torch.zeros(len(packed), 128, dtype=dtype)
+        output = (
+            bias.expand(len(packed), -1).clone() if bias is not None else torch.zeros(len(packed), 128, dtype=dtype)
+        )
+        output_refs.append(weakref.ref(output))
+        return output
 
     monkeypatch.setattr(mmod, "_projection_group_layout", lambda _x, _modules: (128, 64))
     monkeypatch.setattr(mmod, "_qualified_context", lambda *_: context)
@@ -159,6 +164,7 @@ def _mock_group_runtime(
         pack_calls=pack_calls,
         matmul_calls=matmul_calls,
         packed_refs=packed_refs,
+        output_refs=output_refs,
     )
 
 
@@ -194,20 +200,23 @@ def test_unsafe_or_status_declines_before_pack_or_matmul(monkeypatch: pytest.Mon
     assert probe.matmul_calls == []
 
 
-def test_partial_group_failure_releases_chunk_buffers_before_next_pack(monkeypatch: pytest.MonkeyPatch):
-    probe = _mock_group_runtime(monkeypatch, chunk_rows=2, input_rows=5, health_none_at=5)
+@pytest.mark.parametrize(("failure_at", "chunks"), [(2, [2]), (4, [2, 2]), (6, [2, 2, 1])])
+@pytest.mark.parametrize("report_replay", [False, True])
+def test_partial_group_failure_releases_provisional_results_for_replay(monkeypatch, failure_at, chunks, report_replay):
+    probe = _mock_group_runtime(monkeypatch, chunk_rows=2, input_rows=5, health_none_at=failure_at)
     with torch.no_grad():
-        outputs = mmod.try_nvfp4_projections(probe.x, probe.modules)
+        outputs = mmod.try_nvfp4_projections(probe.x, probe.modules, report_replay=report_replay)
 
-    assert outputs is None
-    assert [rows for rows, _ in probe.pack_calls] == [2, 2, 1]
-    assert all(reference() is None for reference in probe.packed_refs)
+    assert outputs is (mmod.NVFP4_PROJECTION_REPLAY if report_replay else None)
+    assert [rows for rows, _ in probe.pack_calls] == chunks
+    assert len(probe.matmul_calls) == failure_at - 1
+    assert all(reference() is None for reference in (*probe.packed_refs, *probe.output_refs))
 
 
 def test_group_oom_propagates(monkeypatch: pytest.MonkeyPatch):
     probe = _mock_group_runtime(monkeypatch, oom_at=2)
     with torch.no_grad(), pytest.raises(torch.OutOfMemoryError, match="injected OOM"):
-        mmod.try_nvfp4_projections(probe.x, probe.modules)
+        mmod.try_nvfp4_projections(probe.x, probe.modules, report_replay=True)
 
 
 @pytest.mark.parametrize(

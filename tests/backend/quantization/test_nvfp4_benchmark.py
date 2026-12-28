@@ -16,13 +16,17 @@ _TILE = (16, 64, 64, 4, 2)
 
 
 @pytest.fixture
-def benchmark_cli(monkeypatch):
+def admitted_cuda(monkeypatch):
     fingerprint = bench.tuning._GB10_STACK
     monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
     monkeypatch.setattr(bench.TorchDevice, "normalize", lambda _: torch.device("cpu"))
     monkeypatch.setattr(bench.matmul, "set_nvfp4_compute_enabled", lambda _: None)
     monkeypatch.setattr(bench.matmul, "_qualified_context", lambda *_: object())
     monkeypatch.setattr(bench.tuning, "stack_fingerprint", lambda _: fingerprint)
+
+
+@pytest.fixture
+def benchmark_cli(monkeypatch, admitted_cuda):
     seen = []
 
     def case_record(stage, _fingerprint, args, rng, _device, previous, *, bias_rng):
@@ -30,7 +34,7 @@ def benchmark_cli(monkeypatch):
         if args.bias_control:
             assert bias_rng.initial_seed() == args.seed + 1_000_003
         seen.append(previous)
-        return {"stage": stage}
+        return {"stage": stage, "stages": [{"timings": {"qualified": False, "median_ratio": 1.1}}]}
 
     monkeypatch.setattr(bench, "_case_record", case_record)
     return seen
@@ -116,6 +120,106 @@ def test_trace_replay_preserves_stage_and_projection_order_on_recheck(monkeypatc
     bench.main()
     assert benchmark_cli == list(first.values())
     assert json.loads(recheck.read_text(encoding="utf-8"))["cases"] == first
+
+
+@pytest.fixture
+def completed_reference(monkeypatch, admitted_cuda):
+    monkeypatch.setattr(bench, "_fixture", lambda *_: None)
+    monkeypatch.setattr(bench, "_first_fixture_sweep", lambda *_: ((), 0.001))
+    monkeypatch.setattr(bench, "_verify_warm_route", lambda *_args, **_kwargs: {})
+    monkeypatch.setattr(bench, "_prepack", lambda stage, _: {shape: [] for shape in stage[1]})
+    monkeypatch.setattr(bench, "_preparation_timings", lambda *_: {})
+    monkeypatch.setattr(bench, "_tiles", lambda _: (_TILE,))
+
+
+def test_no_fully_timed_stage_saves_preflight_diagnostics_before_exiting(monkeypatch, capsys, completed_reference):
+    monkeypatch.setattr(
+        bench,
+        "_rank_tiles",
+        lambda *_: [{"tile": _TILE, "byte_parity": True, "prepacked_multiply": {"candidate": [{"us": 1}]}}],
+    )
+    monkeypatch.setattr(
+        bench, "_stage_record", lambda *_: {"tiles": (_TILE,), "rejected": "full projection stage differs"}
+    )
+    monkeypatch.setattr(sys, "argv", ["benchmark_nvfp4"])
+    with pytest.raises(SystemExit) as stopped:
+        bench.main()
+    assert stopped.value.code == 1
+    out = capsys.readouterr()
+    record = json.loads(out.out)["cases"]["smoke"]
+    assert record["rejected"] == "no guarded stage passed full projection preflight and timing"
+    assert record["stages"][0]["rejected"] == "full projection stage differs"
+    assert record["prepacked"][0]["results"][0]["byte_parity"] is True
+    assert '"timed_plans": 0' in out.err
+    assert "No guarded projection stages were timed" in out.err
+
+
+def test_mixed_suite_times_slow_candidate_and_reports_unsupported_recheck(
+    monkeypatch, capsys, tmp_path, completed_reference
+):
+    def rank(_packed, args, _device, choices):
+        assert args.host_control
+        if args.seed == 0:
+            return [
+                {"tile": tile, "byte_parity": True, "prepacked_multiply": {"candidate": [{"us": 1}]}}
+                for tile in choices
+            ]
+        return [{"tile": tile, "rejected": "specialization unavailable"} for tile in choices]
+
+    def time_stage(stage, *_):
+        if stage[0] == "group":
+            return {"tiles": (_TILE,) * 3, "rejected": "shared projection declined"}
+        return {"tiles": (_TILE,), "timings": {"qualified": False, "median_ratio": 1.1}}
+
+    def bias_control(_packed, choices, rng, results):
+        assert choices == (_TILE,)
+        results[(32, 128, 64)] = {"seed": rng.initial_seed()}
+
+    monkeypatch.setattr(bench, "_rank_tiles", rank)
+    monkeypatch.setattr(bench, "_stage_record", time_stage)
+    monkeypatch.setattr(bench, "_bias_control", bias_control)
+    first = tmp_path / "first.json"
+    common = [
+        "benchmark_nvfp4",
+        "--single",
+        "19",
+        "128",
+        "64",
+        "--case",
+        "smoke-group",
+        "--bias-control",
+        "--host-control",
+    ]
+    monkeypatch.setattr(sys, "argv", common + ["--output", str(first)])
+    bench.main()
+    first_cases = json.loads(first.read_text(encoding="utf-8"))["cases"]
+    assert first_cases["custom-single"]["stages"][0]["timings"]["qualified"] is False
+    assert "selected" not in first_cases["custom-single"]
+    assert first_cases["smoke-group"]["stages"][0]["rejected"] == "shared projection declined"
+    assert '"case": "custom-single", "timed_plans": 1' in capsys.readouterr().err
+
+    second = tmp_path / "second.json"
+    monkeypatch.setattr(sys, "argv", common + ["--recheck", str(first), "--seed", "1", "--output", str(second)])
+    with pytest.raises(SystemExit) as stopped:
+        bench.main()
+    assert stopped.value.code == 1
+    cases = json.loads(second.read_text(encoding="utf-8"))["cases"]
+    assert cases["custom-single"]["rejected"] == "no complete guarded stage passed prepacked preflight"
+    assert cases["custom-single"]["prepacked"][0]["results"][0]["rejected"] == "specialization unavailable"
+    assert cases["custom-single"]["bias_control"] == [{"seed": 1_000_004}]
+    assert cases["smoke-group"]["rejected"] == "previous report contains no timed guarded stage to recheck"
+    assert "No guarded projection stages were timed" in capsys.readouterr().err
+
+
+def test_cli_requires_cuda_before_creating_a_report(monkeypatch, capsys, tmp_path):
+    output = tmp_path / "benchmark.json"
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+    monkeypatch.setattr(sys, "argv", ["benchmark_nvfp4", "--output", str(output)])
+    with pytest.raises(SystemExit) as stopped:
+        bench.main()
+    assert stopped.value.code == 2
+    assert "qualification requires a supported CUDA device" in capsys.readouterr().err
+    assert not output.exists()
 
 
 @pytest.mark.parametrize(

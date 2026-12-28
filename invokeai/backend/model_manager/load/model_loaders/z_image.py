@@ -785,6 +785,11 @@ class ZImageCheckpointModel(ModelLoader):
                 )
             )
 
+        if installed.nvfp4_packed:
+            from invokeai.backend.z_image.nvfp4_projections import install_nvfp4_projections
+
+            install_nvfp4_projections(model)
+
         fp8_layers = installed.fp8_layers
         if fp8_layers:
             generated_count = len(generated_fp8)

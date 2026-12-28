@@ -747,7 +747,17 @@ def _case_record(
     for plan in plans:
         record["stages"].append(_stage_record(stage, fixtures, plan, reference, counts, fingerprint, args, device))
 
-    winners = [row for row in record["stages"] if row.get("timings", {}).get("qualified")]
+    timed = [row for row in record["stages"] if row.get("timings")]
+    if not timed:
+        if previous is not None and not prior:
+            record["rejected"] = "previous report contains no timed guarded stage to recheck"
+        elif not plans:
+            record["rejected"] = "no complete guarded stage passed prepacked preflight"
+        else:
+            record["rejected"] = "no guarded stage passed full projection preflight and timing"
+        return record
+
+    winners = [row for row in timed if row["timings"]["qualified"]]
     if winners:
         record["selected"] = min(winners, key=lambda row: row["timings"]["median_ratio"])["tiles"]
     if previous is not None:
@@ -994,6 +1004,7 @@ def main() -> None:
                 "no_bias": "Same packed operands and tile with no bias in either multiply",
             },
         }
+    total_timed_plans = 0
     with patch.object(tuning, "_PROFILES", {}):
         for label, stage in requested.items():
             print(f"Benchmarking {label}", file=sys.stderr, flush=True)
@@ -1007,8 +1018,17 @@ def main() -> None:
                 bias_rng=bias_rng,
             )
             report["cases"][label] = record
+            timed_plans = sum(bool(row.get("timings")) for row in record["stages"])
+            total_timed_plans += timed_plans
             print(
-                json.dumps({"case": label, "selected": record.get("selected"), "rejected": record.get("rejected")}),
+                json.dumps(
+                    {
+                        "case": label,
+                        "timed_plans": timed_plans,
+                        "selected": record.get("selected"),
+                        "rejected": record.get("rejected"),
+                    }
+                ),
                 file=sys.stderr,
             )
     rendered = json.dumps(report, indent=2, allow_nan=False)
@@ -1016,6 +1036,8 @@ def main() -> None:
         args.output.write_text(rendered + "\n", encoding="utf-8")
     else:
         print(rendered)
+    if not total_timed_plans:
+        parser.exit(1, "No guarded projection stages were timed. See the per-case diagnostics in the report.\n")
 
 
 if __name__ == "__main__":

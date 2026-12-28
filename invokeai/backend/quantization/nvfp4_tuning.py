@@ -7,7 +7,7 @@ from typing import Literal, NamedTuple
 
 import torch
 
-from invokeai.backend.quantization.nvfp4_capability import _CapabilityKey
+from invokeai.backend.quantization.nvfp4_capability import _CapabilityKey, _device_identity
 from invokeai.backend.quantization.torch_builds import is_linux_gb10_build, is_windows_n1x_build
 
 Tile = tuple[int, int, int, int, int]  # M, N, K, warps, stages
@@ -119,6 +119,25 @@ def separate_bias_rounding(padded_m: int, n: int, k: int) -> bool | None:
     return _N1X_BIAS_ROUNDING.get((padded_m, n, k))
 
 
+def _image_group_profiles() -> dict[Stage, tuple[Tile, ...]]:
+    # Rechecked on both release stacks and observed on Z-Image Turbo and Krea-2 Turbo forwards.
+    tile = (128, 128, 128, 4, 3)
+    return {
+        ("group", (ProjectionShape(rows, n, k, chunk_rows, False, False),) * count, ()): (tile,) * count
+        for rows, n, k, chunk_rows, count in (
+            (4096, 3840, 3840, 2960, 3),
+            (4608, 3840, 3840, 2960, 3),
+            (16384, 3840, 3840, 2960, 3),
+            (16896, 3840, 3840, 2960, 3),
+            (4608, 10240, 3840, 4128, 2),
+            (16384, 10240, 3840, 4128, 2),
+            (16896, 10240, 3840, 4128, 2),
+            (4608, 1536, 6144, 1584, 2),
+            (4608, 16384, 6144, 2560, 2),
+        )
+    }
+
+
 def _n1x_release_profiles() -> dict[StageKind, dict[StackFingerprint, dict[Stage, tuple[Tile, ...]]]]:
     if not _N1X_BIAS_ROUNDING:
         return {}
@@ -137,7 +156,7 @@ def _n1x_release_profiles() -> dict[StageKind, dict[StackFingerprint, dict[Stage
     square_tile = (128, 128, 128, 4, 3)
     return {
         "single": {_N1X_STACK: {("single", (video_ff_out,), ()): ((128, 64, 256, 4, 2),)}},
-        "group": {_N1X_STACK: {("group", (audio,) * 3, ()): (audio_tile,) * 3}},
+        "group": {_N1X_STACK: {("group", (audio,) * 3, ()): (audio_tile,) * 3, **_image_group_profiles()}},
         "cross": {
             _N1X_STACK: {
                 ("cross", (audio_9, video_9, video_9), perturbed_order): (
@@ -190,6 +209,7 @@ def _release_profiles() -> dict[StageKind, dict[StackFingerprint, dict[Stage, tu
     audio_text = ProjectionShape(1024, 2048, 2048, 912, True, False)
     video_cross = ProjectionShape(1920, 2048, 4096, 1760, True, False)
     video_self = ProjectionShape(1920, 4096, 4096, 1920, True, False)
+    image_refiner_ff = ProjectionShape(4096, 10240, 3840, 4096, False, False)
     perturbed_order = (2, 0, 1)
     audio_cross_tile = (64, 64, 128, 4, 3)
     return {
@@ -198,6 +218,8 @@ def _release_profiles() -> dict[StageKind, dict[StackFingerprint, dict[Stage, tu
             _GB10_STACK: {
                 ("group", (audio_9,) * 3, ()): ((16, 128, 256, 4, 2),) * 3,
                 ("group", (video_self,) * 3, ()): (square_tile,) * 3,
+                ("group", (image_refiner_ff,) * 2, ()): (square_tile,) * 2,
+                **_image_group_profiles(),
             }
         },
         "cross": {
@@ -217,6 +239,14 @@ def _release_profiles() -> dict[StageKind, dict[StackFingerprint, dict[Stage, tu
 _PROFILES = _release_profiles()
 
 
+def has_image_group_stage(device: torch.device, projections: tuple[ProjectionShape, ...]) -> bool:
+    """Check group shape and static device identity before live NVFP4 admission."""
+    if (by_stack := _PROFILES.get("group")) is None:
+        return False
+    stage = ("group", projections, ())
+    return any(profile.get(stage) and stack == _device_fingerprint(device) for stack, profile in by_stack.items())
+
+
 def has_triton_profiles(stage: StageKind, *, context: _CapabilityKey | None = None) -> bool:
     if (by_stack := _PROFILES.get(stage)) is None:
         return False
@@ -226,9 +256,23 @@ def has_triton_profiles(stage: StageKind, *, context: _CapabilityKey | None = No
 @functools.lru_cache(maxsize=32)
 def stack_fingerprint(context: _CapabilityKey) -> StackFingerprint | None:
     """Describe a qualified stack without importing Triton or querying the driver again."""
-    if not (
-        context.identity and context.capability and context.driver and context.runtime and torch.version.git_version
-    ):
+    return _stack_fingerprint(context.build, context.runtime, context.identity, context.capability, context.driver)
+
+
+@functools.lru_cache(maxsize=32)
+def _device_fingerprint(device: torch.device) -> StackFingerprint | None:
+    # Device, driver and installed build are process-static. Stream admission is checked by the caller.
+    return _stack_fingerprint(str(torch.__version__), torch.version.cuda, *_device_identity(device))
+
+
+def _stack_fingerprint(
+    build: str,
+    runtime: str | None,
+    identity: tuple[str, str] | None,
+    capability: tuple[int, int] | None,
+    driver: str | None,
+) -> StackFingerprint | None:
+    if not (identity and capability and driver and runtime and torch.version.git_version):
         return None
     system = platform.system()
     distribution = "triton-windows" if system == "Windows" else "triton"
@@ -237,11 +281,11 @@ def stack_fingerprint(context: _CapabilityKey) -> StackFingerprint | None:
     return StackFingerprint(
         system,
         platform.machine(),
-        context.identity[0],
-        context.capability,
-        context.driver,
-        context.runtime,
-        context.build,
+        identity[0],
+        capability,
+        driver,
+        runtime,
+        build,
         torch.version.git_version,
         distribution,
         triton_build,

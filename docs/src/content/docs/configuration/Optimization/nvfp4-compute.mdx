@@ -66,17 +66,28 @@ unsupported layouts and layers that exceed the validation memory budget use deco
 path, even with `fp8_compute_full_precision_hints: false`.
 
 With `nvfp4_compute: true`, InvokeAI automatically uses Triton multiplication for qualified projection
-shapes on Linux aarch64 NVIDIA GB10 (SM 12.1) with driver 580.178.04, PyTorch `2.14.1+cu130`, CUDA 13.0
-and Triton 3.8.0. The profiled shapes come from Krea-2 Turbo, Z-Image Turbo and LTX-2.5 measurements.
-InvokeAI matches the actual projection at runtime and uses profiles tuned offline.
+shapes from LTX-2.5 Dev, Krea-2 Turbo and Z-Image Turbo on two measured stacks. Profiles match the
+actual projection shape and exact device and software builds.
 
-On Windows ARM64 with NVIDIA RTX Spark N1X (SM 12.1), driver 621.47, PyTorch `2.14.0+cu134`,
-CUDA 13.4 and `triton-windows==3.8.0.post29`, Triton multiplication is limited to qualified grouped
-and cross-attention projections and a video feed-forward projection from LTX-2.5 Dev. Standalone
-audio outputs use the protected PyTorch `scaled_mm` path, as do other eligible workloads outside a profile.
-Layers streamed from RAM or modified by adapters also use that path when eligible. AMD GPUs and other
-configurations outside native NVFP4 requirements use decoded weights. First-use and scale checks apply
-to both native paths. Recoverable Triton failures retry through the protected path. See [Triton NVFP4 qualification](/development/guides/qualify-nvfp4-triton/).
+- **Linux aarch64 with NVIDIA GB10 (SM 12.1).** Driver 580.178.04, PyTorch `2.14.1+cu130`, CUDA 13.0
+  and Triton 3.8.0. The 27 profiles include individual and grouped image projections.
+- **Windows ARM64 with NVIDIA RTX Spark N1X (SM 12.1).** Driver 621.47, PyTorch `2.14.0+cu134`, CUDA 13.4
+  and `triton-windows==3.8.0.post29`. The 17 profiles include grouped image projections, LTX-2.5 Dev
+  grouped and cross-attention projections, and an LTX-2.5 Dev video feed-forward projection.
+
+On both stacks, the image groups cover Krea-2 K/V and gate/up in the main blocks, and Z-Image Q/K/V and
+feed-forward input projections in joint blocks and image refiners. Z-Image context refiners use separate
+projections, as does the 1024×1024 image refiner feed-forward pair on N1X.
+
+Standalone LTX-2.5 audio outputs on N1X and other eligible projections outside a Triton profile use protected
+PyTorch `scaled_mm`. Layers streamed from RAM or modified by adapters also use that path when eligible.
+AMD GPUs and other configurations outside native NVFP4 requirements use decoded weights. First-use and
+scale checks apply to both native paths. Recoverable Triton failures retry through the protected path.
+See [Triton NVFP4 qualification](/development/guides/qualify-nvfp4-triton/).
+
+Eligible projections that use the same dynamically scaled input can share activation packing when their
+weights are resident on the GPU and have compatible layouts. A recoverable failure after grouped Triton
+execution starts discards provisional results and retries the original projections through protected PyTorch.
 
 ## First use and fallback
 

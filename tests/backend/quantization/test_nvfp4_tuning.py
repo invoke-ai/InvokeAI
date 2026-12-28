@@ -4,6 +4,7 @@ from dataclasses import replace
 
 import pytest
 import torch
+from torch._subclasses.fake_tensor import FakeTensorMode
 
 from invokeai.backend.quantization import nvfp4_capability as caps
 from invokeai.backend.quantization import nvfp4_matmul as matmul
@@ -98,15 +99,20 @@ def test_only_exact_installed_stack_reuses_profile(monkeypatch, profiled_stack):
     assert tuning.select_triton_tiles(context, "single", projections) is None
 
 
-def test_gb10_release_profile_selects_only_the_measured_variant(monkeypatch, profiled_stack):
+@pytest.fixture
+def gb10_build(monkeypatch, profiled_stack):
     context, _ = profiled_stack
     monkeypatch.setattr(torch, "__version__", context.build)
     monkeypatch.setattr(torch.version, "cuda", context.runtime)
     monkeypatch.setattr(torch.version, "hip", None)
     monkeypatch.setattr(torch.version, "git_version", tuning._GB10_STACK.torch_commit)
     tuning.stack_fingerprint.cache_clear()
+    return replace(context, identity=("NVIDIA GB10", "uuid"))
+
+
+def test_gb10_release_profile_selects_only_the_measured_variant(monkeypatch, gb10_build):
+    context = gb10_build
     monkeypatch.setattr(tuning, "_PROFILES", tuning._release_profiles())
-    context = replace(context, identity=("NVIDIA GB10", "uuid"))
     joint_attention = tuning.ProjectionShape(4608, 3840, 3840, 2960, False, False)
 
     assert tuning.select_triton_tiles(context, "single", (joint_attention,)) == ((128, 128, 128, 4, 2),)
@@ -114,6 +120,94 @@ def test_gb10_release_profile_selects_only_the_measured_variant(monkeypatch, pro
     assert tuning.select_triton_tiles(replace(context, driver="580.178.05"), "single", (joint_attention,)) is None
     monkeypatch.setattr(tuning, "version", lambda name: "3.8.1")
     assert not tuning._release_profiles()
+
+
+@pytest.fixture
+def uncached_device_fingerprint():
+    tuning._device_fingerprint.cache_clear()
+    yield
+    tuning._device_fingerprint.cache_clear()
+
+
+@pytest.mark.parametrize(("build_fixture", "count"), [("gb10_build", 2), ("n1x_build", 3)])
+def test_image_group_profiles_admit_only_the_exact_group_on_their_stack(
+    monkeypatch, request, uncached_device_fingerprint, build_fixture, count
+):
+    context = request.getfixturevalue(build_fixture)
+    fingerprint = tuning.stack_fingerprint(context)
+    assert fingerprint in (tuning._GB10_STACK, tuning._N1X_STACK)
+    exact = tuning.ProjectionShape(4608, 3840, 3840, 2960, False, False)
+    stage = ("group", (exact,) * count, ())
+    tiles = ((128, 128, 128, 4, 2),) * count
+    group = {}
+    monkeypatch.setattr(tuning, "_PROFILES", {"group": {fingerprint: group}})
+    monkeypatch.setattr(tuning, "_device_identity", lambda _: (context.identity, context.capability, context.driver))
+
+    with FakeTensorMode():
+        x = torch.empty((1, 4608, 3840), device="cuda:0", dtype=torch.bfloat16)
+        wrong_rows = x[:, :-1, :]
+        wrong_k = x[..., :-64]
+        wrong_dtype = x.float()
+    assert not matmul.has_nvfp4_image_group_profile(x, 3840, count)
+    group[stage] = tiles
+    assert matmul.has_nvfp4_image_group_profile(x, 3840, count)
+    with matmul.use_nvfp4_reference_strategy():
+        assert not matmul.has_nvfp4_image_group_profile(x, 3840, count)
+    other_count = 3 if count == 2 else 2
+    assert not matmul.has_nvfp4_image_group_profile(x, 3840, other_count)
+    assert not matmul.has_nvfp4_image_group_profile(x, 10240, count)
+    for activation in (wrong_rows, wrong_k, wrong_dtype):
+        assert not matmul.has_nvfp4_image_group_profile(activation, 3840, count)
+
+    for device_identity in (
+        (("Other GPU", "uuid"), (12, 1), context.driver),
+        (context.identity, (12, 0), context.driver),
+        (context.identity, (12, 1), "580.178.03"),
+    ):
+        tuning._device_fingerprint.cache_clear()
+        monkeypatch.setattr(tuning, "_device_identity", lambda _, value=device_identity: value)
+        assert not matmul.has_nvfp4_image_group_profile(x, 3840, count)
+
+    tuning._device_fingerprint.cache_clear()
+    monkeypatch.setattr(tuning, "_device_identity", lambda _: (context.identity, context.capability, context.driver))
+    with monkeypatch.context() as different_build:
+        different_build.setattr(torch.version, "git_version", "different-commit")
+        assert not matmul.has_nvfp4_image_group_profile(x, 3840, count)
+
+    other_stack = tuning._N1X_STACK if fingerprint == tuning._GB10_STACK else tuning._GB10_STACK
+    tuning._device_fingerprint.cache_clear()
+    monkeypatch.setattr(tuning, "_PROFILES", {"group": {other_stack: group}})
+    assert not matmul.has_nvfp4_image_group_profile(x, 3840, count)
+
+
+def test_image_group_declines_bias_calibration_other_order_and_missing_triton(
+    monkeypatch, gb10_build, uncached_device_fingerprint
+):
+    exact = tuning.ProjectionShape(4608, 3840, 3840, 2960, False, False)
+    exact_stage = ("group", (exact,) * 3, ())
+    tile = ((128, 128, 128, 4, 2),) * 3
+    by_stack = {
+        tuning._GB10_STACK: {
+            ("group", (exact, exact._replace(bias=True), exact), ()): tile,
+            ("group", (exact._replace(calibrated=True),) * 3, ()): tile,
+            ("group", (exact._replace(chunk_rows=2944),) * 3, ()): tile,
+            ("group", (exact,) * 3, (2, 0, 1)): tile,
+        },
+    }
+    with FakeTensorMode():
+        x = torch.empty((1, 4608, 3840), device="cuda:0", dtype=torch.bfloat16)
+    monkeypatch.setattr(tuning, "_PROFILES", {"group": by_stack})
+    monkeypatch.setattr(tuning, "_device_identity", lambda _: pytest.fail("read device identity without a profile"))
+    assert not matmul.has_nvfp4_image_group_profile(x, 3840, 3)
+
+    def missing_triton(name):
+        raise tuning.PackageNotFoundError(name)
+
+    monkeypatch.setattr(tuning, "version", missing_triton)
+    context = gb10_build
+    monkeypatch.setattr(tuning, "_device_identity", lambda _: (context.identity, context.capability, context.driver))
+    by_stack[tuning._GB10_STACK][exact_stage] = tile
+    assert not matmul.has_nvfp4_image_group_profile(x, 3840, 3)
 
 
 @pytest.fixture
@@ -125,6 +219,17 @@ def n1x_build(monkeypatch):
     monkeypatch.setattr(torch.version, "hip", None)
     monkeypatch.setattr(torch.version, "git_version", tuning._N1X_STACK.torch_commit)
     monkeypatch.setattr(tuning, "version", lambda name: {"triton-windows": "3.8.0.post29"}[name])
+    stack = tuning._N1X_STACK
+    return _CapabilityKey(
+        stack.torch_build,
+        torch.device("cuda:0"),
+        torch.bfloat16,
+        "single-device default stream",
+        stack.cuda,
+        (stack.gpu, "uuid"),
+        stack.capability,
+        stack.driver,
+    )
 
 
 def test_n1x_bias_rounding_uses_the_exact_padded_multiply_shape(monkeypatch, n1x_build):
@@ -151,17 +256,7 @@ def test_n1x_on_unmeasured_software_declines_rounding_and_release_profiles(monke
 def test_n1x_release_selects_only_screened_ltx_stages(monkeypatch, n1x_build):
     monkeypatch.setattr(tuning, "_N1X_BIAS_ROUNDING", tuning._n1x_bias_rounding())
     monkeypatch.setattr(tuning, "_PROFILES", tuning._release_profiles())
-    stack = tuning._N1X_STACK
-    context = _CapabilityKey(
-        stack.torch_build,
-        torch.device("cuda:0"),
-        torch.bfloat16,
-        "single-device default stream",
-        stack.cuda,
-        (stack.gpu, "uuid"),
-        stack.capability,
-        stack.driver,
-    )
+    context = n1x_build
     audio_9 = tuning.ProjectionShape(9, 2048, 2048, 9, True, False)
     video_9 = tuning.ProjectionShape(320, 2048, 4096, 320, True, False)
     audio = tuning.ProjectionShape(34, 2048, 2048, 34, True, False)
@@ -197,6 +292,21 @@ def test_n1x_release_selects_only_screened_ltx_stages(monkeypatch, n1x_build):
             assert tuning.select_triton_tiles(context, "single", (shape,)) is None
     video_self = video._replace(n=4096, chunk_rows=1920)
     assert tuning.select_triton_tiles(context, "group", (video_self,) * 3) is None
+
+
+@pytest.mark.parametrize("build_fixture", ["gb10_build", "n1x_build"])
+def test_release_enables_only_rechecked_image_groups(monkeypatch, request, build_fixture):
+    context = request.getfixturevalue(build_fixture)
+    monkeypatch.setattr(tuning, "_N1X_BIAS_ROUNDING", tuning._n1x_bias_rounding())
+    fingerprint = tuning.stack_fingerprint(context)
+    shipped = tuning._release_profiles()["group"][fingerprint]
+    excluded = {"z-image-context-refiner-text512-qkv", "z-image-context-refiner-text512-w1-w3"}
+    if fingerprint == tuning._N1X_STACK:
+        excluded.add("z-image-1024-image-refiner-w1-w3")
+    tile = (128, 128, 128, 4, 3)
+    assert {stage: tiles for stage, tiles in shipped.items() if not any(shape.bias for shape in stage[1])} == {
+        stage: (tile,) * len(stage[1]) for name, stage in bench._shared_cases().items() if name not in excluded
+    }
 
 
 def test_other_platforms_keep_fused_bias_rounding(monkeypatch, profiled_stack):
@@ -316,21 +426,41 @@ def test_shipped_profiles_match_protected_pytorch_on_hardware(monkeypatch):
 
     def check_stage(stage):
         fixture = bench._fixture(stage, device, rng)
+        image_group = stage[0] == "group" and all(not shape.bias for shape in stage[1])
+        if image_group:
+            assert matmul.has_nvfp4_image_group_profile(fixture.query, stage[1][0].n, len(stage[1]))
 
-        def observed_outputs(*, custom):
-            outputs = []
-            bench._verify_warm_route(
-                lambda f: outputs.extend(bench._stage_call(stage, f)), (fixture,), stage, custom=custom
-            )
-            return outputs
+        def candidate(f):
+            return bench._stage_call(stage, f)
+
+        def reference(f):
+            return tuple(module(f.query) for module in f.modules) if image_group else candidate(f)
+
+        initial_fallbacks = matmul.health.matmul_health.fallback_counts()
 
         with monkeypatch.context() as protected:
             protected.setattr(tuning, "_PROFILES", {})
-            expected = observed_outputs(custom=False)
-        actual = observed_outputs(custom=True)
+            (expected,), _ = bench._first_fixture_sweep(reference, (fixture,), device)
+        assert matmul.health.matmul_health.fallback_counts() == initial_fallbacks, (stage, "reference first use")
+        (actual,), _ = bench._first_fixture_sweep(candidate, (fixture,), device)
+        assert matmul.health.matmul_health.fallback_counts() == initial_fallbacks, (stage, "candidate first use")
         assert all(
             a.dtype == torch.bfloat16 and bench._same_bits(a, b) for a, b in zip(actual, expected, strict=True)
         ), stage
+        del actual, expected
+
+        with monkeypatch.context() as protected:
+            protected.setattr(tuning, "_PROFILES", {})
+            if image_group:
+                for module, shape in zip(fixture.modules, stage[1], strict=True):
+                    bench._verify_warm_route(
+                        lambda f, linear=module: linear(f.query), (fixture,), ("single", (shape,), ()), custom=False
+                    )
+            else:
+                bench._verify_warm_route(reference, (fixture,), stage, custom=False)
+        assert matmul.health.matmul_health.fallback_counts() == initial_fallbacks, (stage, "warm reference")
+        bench._verify_warm_route(candidate, (fixture,), stage, custom=True)
+        assert matmul.health.matmul_health.fallback_counts() == initial_fallbacks, (stage, "warm candidate")
 
     for stage in stages:
         check_stage(stage)

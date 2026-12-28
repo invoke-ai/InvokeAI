@@ -873,7 +873,7 @@ def nvfp4_native_linear(
                         "still attempted on later forwards. Set nvfp4_compute: false to disable it."
                     )
             break
-        if result is not None:
+        if isinstance(result, tuple):
             return result[0]
         break
     return fallback(x)
@@ -1040,7 +1040,7 @@ def try_nvfp4_projections(
     Returns outputs in module order, or ``None`` before exposing any partial result. The caller then
     invokes its original projections. Existing compute qualification, grouped scale status, fused
     pack checks, per-matmul health validation and eager/decode fallback ownership remain in force.
-    With ``report_replay``, a failed deferred attempt requests protected individual replay.
+    With ``report_replay``, a failed grouped launch requests protected individual replay.
     """
     if not isinstance(modules, tuple) or len(modules) not in (2, 3):
         return None
@@ -1058,13 +1058,16 @@ def try_nvfp4_projections(
             deferred = _triton_strategy.run(selected, projection)
             if deferred is not None:
                 return deferred if isinstance(deferred, tuple) or report_replay else None
-    return _reference_strategy.run(projection)
+    protected = _reference_strategy.run(projection)
+    return protected if isinstance(protected, tuple) or report_replay else None
 
 
 class _ReferenceStrategy:
     """Protected PyTorch scaled_mm, using eager or independently qualified fused packing."""
 
-    def run(self, projection: _Projection, *, use_fused_activation: bool = True) -> tuple[torch.Tensor, ...] | None:
+    def run(
+        self, projection: _Projection, *, use_fused_activation: bool = True
+    ) -> tuple[torch.Tensor, ...] | _ProjectionOutcome | None:
         x, operands, context, input_scale = projection
         if len(operands) == 1:
             output = _launch_scaled_mm(
@@ -1097,6 +1100,16 @@ def use_nvfp4_reference_strategy() -> Iterator[None]:
 
 def has_deferred_nvfp4_cross_profiles() -> bool:
     return tuning.has_triton_profiles("cross") and not _force_reference.get()
+
+
+def has_nvfp4_image_group_profile(x: torch.Tensor, n: int, count: int) -> bool:
+    if not tuning.has_triton_profiles("group") or _force_reference.get() or count not in (2, 3):
+        return False
+    device = x.device
+    if device.type != "cuda" or x.dtype is not torch.bfloat16:
+        return False
+    shapes = _triton_projection_shapes(x, n, (False,))
+    return bool(shapes and tuning.has_image_group_stage(device, shapes * count))
 
 
 def has_deferred_nvfp4_cross_shape(
@@ -1504,7 +1517,7 @@ class _TritonStrategy:
 _triton_strategy = _TritonStrategy()
 
 
-def _launch_reference_group(projection: _Projection) -> tuple[torch.Tensor, ...] | None:
+def _launch_reference_group(projection: _Projection) -> tuple[torch.Tensor, ...] | _ProjectionOutcome | None:
     x, operands, context, _ = projection
     n, k = operands[0][0].shape[0], x.shape[-1]
     activation = x.view(-1, k)
@@ -1519,7 +1532,11 @@ def _launch_reference_group(projection: _Projection) -> tuple[torch.Tensor, ...]
         return None
     if _fused_pack_health.is_retired(x.device):
         return None
+    chunk_rows = nvfp4_chunk_rows(n, k, fused=True)
+    if not chunk_rows:
+        return None
     guard_key = _group_guard_key(context, x, factors)
+    guard_started = False
 
     try:
         with _fused_first_use(guard_key) as validate_group_guard:
@@ -1529,6 +1546,7 @@ def _launch_reference_group(projection: _Projection) -> tuple[torch.Tensor, ...]
             minimum, maximum = torch.aminmax(activation)
             if not _group_guard_launch_ready(context):
                 raise _ContextChanged
+            guard_started = True
             global_scale, status = _run_fused_kernel(
                 x.device,
                 lambda: kernels.group_global_scale_and_check(minimum, maximum, factors),
@@ -1547,17 +1565,13 @@ def _launch_reference_group(projection: _Projection) -> tuple[torch.Tensor, ...]
             _group_guard_health.record_success(guard_health_key)
     except _RetryWithEager:
         health.matmul_health.count_fallback("fused_packing")
-        return None
+        return NVFP4_PROJECTION_REPLAY if guard_started else None
     except _ContextChanged:
         health.matmul_health.count_fallback("execution_mode")
-        return None
+        return NVFP4_PROJECTION_REPLAY if guard_started else None
 
     if status != 0:
-        return None
-
-    chunk_rows = nvfp4_chunk_rows(n, k, fused=True)
-    if not chunk_rows:
-        return None
+        return NVFP4_PROJECTION_REPLAY
 
     operands = tuple(
         (
@@ -1650,7 +1664,7 @@ def _launch_reference_group(projection: _Projection) -> tuple[torch.Tensor, ...]
                 )
                 result = health.matmul_health.run(key, launch=launch, validate=validate)
                 if result is None:
-                    return None
+                    return NVFP4_PROJECTION_REPLAY
                 if rows > chunk_rows:
                     if outputs[index] is None:
                         outputs[index] = x.new_empty((rows, n))
@@ -1663,16 +1677,16 @@ def _launch_reference_group(projection: _Projection) -> tuple[torch.Tensor, ...]
             del packed, grid, chunk
     except _ContextChanged:
         health.matmul_health.count_fallback("execution_mode")
-        return None
+        return NVFP4_PROJECTION_REPLAY
     except _RetryWithEager:
         health.matmul_health.count_fallback("fused_packing")
-        return None
+        return NVFP4_PROJECTION_REPLAY
 
     if _fused_pack_health.is_retired(x.device) or _group_guard_health.is_retired(guard_health_key):
-        return None
+        return NVFP4_PROJECTION_REPLAY
     _fused_pack_health.record_success(x.device)
     if _fused_pack_health.first_use(x.device):
         logger.info(f"Fused NVFP4 activation packing is active for grouped projections on {x.device}.")
     if any(output is None for output in outputs):
-        return None
+        return NVFP4_PROJECTION_REPLAY
     return tuple(output.view(*x.shape[:-1], n) for output in outputs if output is not None)

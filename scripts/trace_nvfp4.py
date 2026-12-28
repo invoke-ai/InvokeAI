@@ -14,6 +14,7 @@ Pass the shapes file to ``python -m scripts.benchmark_nvfp4 --trace-shapes``. Th
 spans include any idle/dispatch gaps between markers on the workload stream. They are diagnostic
 attribution, so use a separate, uninstrumented run to measure model performance. Warm the actual
 routes before entering the context to keep initialization and first-use validation out of the trace.
+Launch counts include provisional or device-predicated work. Coverage counts published outputs.
 """
 
 from __future__ import annotations
@@ -133,6 +134,7 @@ class NVFP4Trace:
         self._stages: dict[tuple[Stage, tuple[bool, ...], str], _Totals] = defaultdict(_Totals)
         self._model_ms: float | None = None
         self._wall_ms: float = 0
+        self._health_fallback_counts: dict[str, int] = {}
 
     def report(self) -> dict:
         if self._model_ms is None:
@@ -168,6 +170,7 @@ class NVFP4Trace:
             "decoded_projections": decoded,
             "native_coverage": native / (native + decoded),
             "native_model_share": native_ms / self._model_ms,
+            "health_fallback_counts": self._health_fallback_counts,
             "stages": rows,
         }
 
@@ -288,15 +291,15 @@ def _trace(device: torch.device) -> Iterator[NVFP4Trace]:
             sample = current()
             if sample is None:
                 return original(projection, **kwargs)
-            before = sample.counts["fused_packs"]
+            before = sample.counts["fused_pack_calls"]
             sample.strategy = True
             try:
                 result = original(projection, **kwargs)
             finally:
                 sample.strategy = False
-            sample.counts["reference_hits" if result is not None else "reference_misses"] += 1
-            if result is not None:
-                fused = sample.counts["fused_packs"] > before
+            if isinstance(result, tuple):
+                sample.counts["reference_hits"] += 1
+                fused = sample.counts["fused_pack_calls"] > before
                 kind, shapes, order = sample.stage
                 sample.stage = (
                     kind,
@@ -304,6 +307,8 @@ def _trace(device: torch.device) -> Iterator[NVFP4Trace]:
                     order,
                 )
                 sample.route = "reference_fused" if fused else "reference_eager"
+            else:
+                sample.counts["reference_misses" if result is None else "reference_retries"] += 1
             return result
 
         def triton(original, selected, *projections, **kwargs):
@@ -350,8 +355,9 @@ def _trace(device: torch.device) -> Iterator[NVFP4Trace]:
             return result
 
         def scale_guard(original, *args, **kwargs):
-            if (sample := current()) is None:
+            if (sample := current()) is None or not sample.strategy:
                 return original(*args, **kwargs)
+            sample.counts["scale_checks"] += 1
             sample.scale_guard = True
             try:
                 return original(*args, **kwargs)
@@ -387,14 +393,21 @@ def _trace(device: torch.device) -> Iterator[NVFP4Trace]:
                 matmul,
                 "_load_fused_activation_kernels",
                 lambda original: load(
-                    original, (("fused_activation", "fused_packs"), ("guarded_pack_activation", "guarded_packs"))
+                    original,
+                    (
+                        ("fused_activation", "fused_pack_calls"),
+                        ("guarded_pack_activation", "guarded_pack_launches"),
+                        ("global_scale_and_check_device", "scale_checks"),
+                        ("group_global_scale_and_check_device", "scale_checks"),
+                    ),
                 ),
             )
             wrap(
                 matmul,
                 "_load_triton_matmul",
-                lambda original: load(original, (("triton_matmul", "triton_multiplies"),)),
+                lambda original: load(original, (("triton_matmul", "triton_matmul_launches"),)),
             )
+            matmul_health = matmul.health.matmul_health
             for owner, name, handler in (
                 (nvfp4, "nvfp4_native_linear", single),
                 (matmul, "try_nvfp4_projections", group),
@@ -403,34 +416,37 @@ def _trace(device: torch.device) -> Iterator[NVFP4Trace]:
                 (matmul._reference_strategy, "run", reference),
                 (matmul._triton_strategy, "run", triton),
                 (matmul, "_select_triton_stage", select),
-                (matmul, "_pack_activation", count("eager_packs")),
-                (matmul, "_scaled_mm", count("reference_multiplies")),
+                (matmul, "_pack_activation", count("eager_pack_calls")),
+                (matmul, "_scaled_mm", count("reference_matmul_launches")),
                 (matmul, "_check_global_scale_pair", scale_guard),
-                (matmul.health.matmul_health, "count_fallback", fallback),
+                (matmul_health, "count_fallback", fallback),
                 (torch.Tensor, "item", read),
                 (torch.Tensor, "tolist", read),
             ):
                 wrap(owner, name, handler)
 
             torch.cuda.synchronize(device)
+            fallbacks_before = Counter(matmul_health.fallback_counts())
             wall_start = time.perf_counter()
             model_start = timeline.mark()
             yield trace
             model_end = timeline.mark()
             torch.cuda.synchronize(device)
             trace._wall_ms = (time.perf_counter() - wall_start) * 1000
+            trace._health_fallback_counts = dict(Counter(matmul_health.fallback_counts()) - fallbacks_before)
         timeline.collect_completed()
         model_ms = model_start.elapsed_time(model_end)
-        native = [totals for (_, _, route), totals in trace._stages.items() if route in _NATIVE_ROUTES]
+        native = [(route, totals) for (_, _, route), totals in trace._stages.items() if route in _NATIVE_ROUTES]
         if (
             model_ms <= 0
             or not native
             or any(
-                totals.counts["reference_multiplies"] + totals.counts["triton_multiplies"] < totals.calls
-                for totals in native
+                totals.counts["triton_matmul_launches" if route == "triton" else "reference_matmul_launches"]
+                < totals.calls
+                for route, totals in native
             )
         ):
-            raise RuntimeError("NVFP4 trace observed no completed native multiplies; use a qualified enabled workload")
+            raise RuntimeError("NVFP4 trace observed no published native work; use a qualified enabled workload")
         trace._model_ms = model_ms
     finally:
         _TRACE_LOCK.release()
