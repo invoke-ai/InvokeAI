@@ -13,6 +13,19 @@ from invokeai.backend.quantization.nvfp4_capability import _CapabilityKey
 from invokeai.backend.quantization.nvfp4_matmul import _triton_projection_shapes
 from scripts import benchmark_nvfp4 as bench
 
+_NATIVE_PACK_CASES = (
+    "krea2-attention-out",
+    "krea2-1024-joint-text512-kv",
+    "z-image-1024-joint-text512-ff-out",
+    "z-image-1024-joint-text512-qkv",
+    "z-image-2048-attention-out",
+    "z-image-2048-joint-text512-attention",
+    "z-image-2048-joint-text512-ff-out",
+    "z-image-2048-joint-text512-qkv",
+    "z-image-2048-joint-text512-w1-w3",
+    "z-image-2048-image-refiner-qkv",
+)
+
 
 @pytest.fixture
 def profiled_stack(monkeypatch):
@@ -120,6 +133,37 @@ def test_gb10_release_profile_selects_only_the_measured_variant(monkeypatch, gb1
     assert tuning.select_triton_tiles(replace(context, driver="580.178.05"), "single", (joint_attention,)) is None
     monkeypatch.setattr(tuning, "version", lambda name: "3.8.1")
     assert not tuning._release_profiles()
+
+
+def test_release_native_packing_matches_only_rechecked_reachable_stages(monkeypatch, gb10_build):
+    context = gb10_build
+    profiles = tuning._release_profiles()
+    monkeypatch.setattr(tuning, "_RELEASE_PROFILES", profiles)
+    monkeypatch.setattr(tuning, "_PROFILES", profiles)
+    cases = bench._cases() | bench._shared_cases()
+    expected = {cases[label] for label in _NATIVE_PACK_CASES}
+    assert {
+        stage
+        for by_stack in profiles.values()
+        for stage, tiles in by_stack[tuning._GB10_STACK].items()
+        if tuning._uses_native_packing(context, stage, tiles)
+    } == expected
+
+    stage = cases["z-image-2048-joint-text512-qkv"]
+    kind, shapes, order = stage
+    tiles = tuning.select_triton_tiles(context, kind, shapes, order=order)
+    assert tiles is not None and tuning._uses_native_packing(context, stage, tiles)
+    assert not tuning._uses_native_packing(context, stage, ((128, 128, 128, 4, 2),) + tiles[1:])
+    assert not tuning._uses_native_packing(context, (kind, shapes, (2, 0, 1)), tiles)
+    assert not tuning._uses_native_packing(context, (kind, (shapes[0]._replace(rows=16928),) * 3, order), tiles)
+    for unqualified in (replace(context, driver="580.178.05"), replace(context, identity=("Other SM 12.1 GPU", "id"))):
+        assert not tuning._uses_native_packing(unqualified, stage, tiles)
+
+    with monkeypatch.context() as screening:
+        screening.setattr(tuning, "_PROFILES", profiles.copy())
+        assert tuning.select_triton_tiles(context, kind, shapes, order=order) == tiles
+        assert not tuning._uses_native_packing(context, stage, tiles)
+    assert tuning._uses_native_packing(context, stage, tiles)
 
 
 @pytest.fixture
@@ -299,10 +343,14 @@ def test_release_enables_only_rechecked_image_groups(monkeypatch, request, build
     context = request.getfixturevalue(build_fixture)
     monkeypatch.setattr(tuning, "_N1X_BIAS_ROUNDING", tuning._n1x_bias_rounding())
     fingerprint = tuning.stack_fingerprint(context)
-    shipped = tuning._release_profiles()["group"][fingerprint]
+    profiles = tuning._release_profiles()
+    monkeypatch.setattr(tuning, "_RELEASE_PROFILES", profiles)
+    monkeypatch.setattr(tuning, "_PROFILES", profiles)
+    shipped = profiles["group"][fingerprint]
     excluded = {"z-image-context-refiner-text512-qkv", "z-image-context-refiner-text512-w1-w3"}
     if fingerprint == tuning._N1X_STACK:
         excluded.add("z-image-1024-image-refiner-w1-w3")
+        assert not any(tuning._uses_native_packing(context, stage, tiles) for stage, tiles in shipped.items())
     tile = (128, 128, 128, 4, 3)
     assert {stage: tiles for stage, tiles in shipped.items() if not any(shape.bias for shape in stage[1])} == {
         stage: (tile,) * len(stage[1]) for name, stage in bench._shared_cases().items() if name not in excluded
@@ -420,9 +468,14 @@ def test_shipped_profiles_match_protected_pytorch_on_hardware(monkeypatch):
     stages = [stage for by_stack in tuning._PROFILES.values() for stage in by_stack.get(fingerprint, ())]
     if not stages:
         pytest.skip("This exact device and software stack has no shipped NVFP4 Triton profiles")
+
+    from invokeai.backend.quantization import nvfp4_matmul_kernels as kernels
+
     assert caps._native_compute_available(context)
     monkeypatch.setattr(matmul, "_nvfp4_compute_override", True)
     rng = torch.Generator(device=device).manual_seed(10729)
+    cases = bench._cases() | bench._shared_cases()
+    native_stages = {cases[label] for label in _NATIVE_PACK_CASES} if fingerprint == tuning._GB10_STACK else set()
 
     def check_stage(stage):
         fixture = bench._fixture(stage, device, rng)
@@ -459,8 +512,36 @@ def test_shipped_profiles_match_protected_pytorch_on_hardware(monkeypatch):
             else:
                 bench._verify_warm_route(reference, (fixture,), stage, custom=False)
         assert matmul.health.matmul_health.fallback_counts() == initial_fallbacks, (stage, "warm reference")
-        bench._verify_warm_route(candidate, (fixture,), stage, custom=True)
+        pack_modes = []
+        pack = kernels._pack_activation
+
+        def observe_pack(x, scale, status, *, native_conversion=False):
+            pack_modes.append(native_conversion)
+            return pack(x, scale, status, native_conversion=native_conversion)
+
+        with monkeypatch.context() as warm:
+            warm.setattr(kernels, "_pack_activation", observe_pack)
+            bench._verify_warm_route(candidate, (fixture,), stage, custom=True)
+        assert set(pack_modes) == {stage in native_stages}, stage
         assert matmul.health.matmul_health.fallback_counts() == initial_fallbacks, (stage, "warm candidate")
+
+        if stage in native_stages:
+            expected_chunks = len(pack_modes)
+            pack_modes.clear()
+
+            def compare_pack(x, scale, status, *, native_conversion=False):
+                assert native_conversion and status is not None
+                packed, grid = observe_pack(x, scale, status, native_conversion=True)
+                software_packed, software_grid = pack(x, scale, status, native_conversion=False)
+                assert torch.equal(packed, software_packed), (stage, x.shape, "packed bytes")
+                assert torch.equal(grid, software_grid), (stage, x.shape, "scale grid")
+                return packed, grid
+
+            with monkeypatch.context() as parity:
+                parity.setattr(kernels, "_pack_activation", compare_pack)
+                candidate(fixture)
+            assert pack_modes == [True] * expected_chunks, stage
+            assert matmul.health.matmul_health.fallback_counts() == initial_fallbacks, (stage, "full pack parity")
 
     for stage in stages:
         check_stage(stage)

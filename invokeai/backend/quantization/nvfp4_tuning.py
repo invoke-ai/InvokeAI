@@ -236,7 +236,34 @@ def _release_profiles() -> dict[StageKind, dict[StackFingerprint, dict[Stage, tu
     }
 
 
-_PROFILES = _release_profiles()
+_RELEASE_PROFILES = _release_profiles()
+_PROFILES = _RELEASE_PROFILES
+
+# Both screening seeds and paired model forwards qualified these guarded native packing variants.
+_GB10_NATIVE_PACK_PROFILES: dict[Stage, tuple[Tile, ...]] = {
+    (kind, (ProjectionShape(rows, n, k, chunk_rows, False, False),) * count, ()): ((128, 128, 128, 4, 3),) * count
+    for kind, rows, n, k, chunk_rows, count in (
+        ("single", 4608, 6144, 6144, 4464, 1),  # Krea-2 attention output
+        ("group", 4608, 1536, 6144, 1584, 2),  # Krea-2 K/V
+        ("single", 4608, 3840, 10240, 3680, 1),  # Z-Image joint feed-forward output
+        ("group", 4608, 3840, 3840, 2960, 3),  # Z-Image joint Q/K/V
+        ("single", 16384, 3840, 3840, 2960, 1),  # Z-Image image-refiner attention output
+        ("single", 16896, 3840, 3840, 2960, 1),
+        ("single", 16896, 3840, 10240, 3680, 1),
+        ("group", 16896, 3840, 3840, 2960, 3),
+        ("group", 16896, 10240, 3840, 4128, 2),  # Z-Image joint w1/w3
+        ("group", 16384, 3840, 3840, 2960, 3),  # Z-Image image-refiner Q/K/V
+    )
+}
+
+
+def _uses_native_packing(context: _CapabilityKey, stage: Stage, tiles: tuple[Tile, ...]) -> bool:
+    # Offline tile screening replaces the profile table and keeps the software packer as its control.
+    return (
+        _PROFILES is _RELEASE_PROFILES
+        and _GB10_NATIVE_PACK_PROFILES.get(stage) == tiles
+        and stack_fingerprint(context) == _GB10_STACK
+    )
 
 
 def has_image_group_stage(device: torch.device, projections: tuple[ProjectionShape, ...]) -> bool:

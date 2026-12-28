@@ -4,6 +4,7 @@ import importlib
 import importlib.util
 import math
 from contextlib import nullcontext
+from unittest.mock import Mock
 
 import pytest
 import torch
@@ -394,9 +395,14 @@ def test_fused_packer_rejects_lazy_negative_activations_and_scale_views() -> Non
 
 
 @pytest.mark.parametrize("calibrated", [False, True], ids=["dynamic-group", "calibrated-single"])
-def test_device_guarded_packer_preserves_bytes_for_full_and_tail_chunks(calibrated: bool) -> None:
+@pytest.mark.parametrize("native_conversion", [False, True], ids=["software", "native"])
+def test_device_guarded_packer_preserves_bytes_for_full_and_tail_chunks(
+    calibrated: bool, native_conversion: bool
+) -> None:
     from invokeai.backend.quantization import nvfp4_matmul_kernels as kernels
 
+    if native_conversion:
+        _require_sm12x()
     generator = torch.Generator(device="cpu").manual_seed(337)
     x = torch.randn((257, 192), generator=generator).to(device="cuda", dtype=torch.bfloat16)
     x[0, 1] = -0.0
@@ -410,7 +416,7 @@ def test_device_guarded_packer_preserves_bytes_for_full_and_tail_chunks(calibrat
         g, status = kernels.group_global_scale_and_check_device(minimum, maximum, factors)
     _, _, expected_g = _pack_activation(x, input_scale)
     for chunk in x.split(128):
-        packed, grid = kernels.guarded_pack_activation(chunk, g, status)
+        packed, grid = kernels.guarded_pack_activation(chunk, g, status, native_conversion=native_conversion)
         expected_packed, expected_grid, _ = _pack_activation(chunk, expected_g)
         assert torch.equal(packed, expected_packed)
         assert torch.equal(grid, expected_grid)
@@ -431,11 +437,14 @@ def test_device_guarded_packer_preserves_bytes_for_full_and_tail_chunks(calibrat
         ("group", 1.0, [1.0, 2.0**-126, 2.0], 4),
     ],
 )
+@pytest.mark.parametrize("native_conversion", [False, True], ids=["software", "native"])
 def test_validation_failure_skips_packing_and_next_call_gets_fresh_status(
-    mode: str, bad_source: float, factors: list[float], expected_status: int
+    mode: str, bad_source: float, factors: list[float], expected_status: int, native_conversion: bool
 ) -> None:
     from invokeai.backend.quantization import nvfp4_matmul_kernels as kernels
 
+    if native_conversion:
+        _require_sm12x()
     x = torch.ones((17, 64), dtype=torch.bfloat16, device="cuda")
     x[-1, -1] = bad_source
     minimum, maximum = torch.aminmax(x)
@@ -449,12 +458,14 @@ def test_validation_failure_skips_packing_and_next_call_gets_fresh_status(
     grid = torch.full((128, 4), 0xFF, dtype=torch.uint8, device=x.device)
     # Launch with prefilled buffers to see whether any CTA executes the packing body.
     kernels._pack_activation_kernel[(128,)](
-        x, packed, grid, g, status, 17, 64, 4, 32, 1, 16, num_warps=4, enable_fp_fusion=False
+        x, packed, grid, g, status, 17, 64, 4, 32, 1, 16, native_conversion, num_warps=4, enable_fp_fusion=False
     )
     x[-1, -1] = 2.0
     (good_factor,) = _offset_factors([2.0])
     good_g, good_status = kernels.global_scale_and_check_device(*torch.aminmax(x), good_factor)
-    retried_packed, retried_grid = kernels.guarded_pack_activation(x, good_g, good_status)
+    retried_packed, retried_grid = kernels.guarded_pack_activation(
+        x, good_g, good_status, native_conversion=native_conversion
+    )
 
     assert torch.all(packed == 0xFF)
     assert torch.all(grid == 0xFF)
@@ -468,6 +479,93 @@ def test_validation_failure_skips_packing_and_next_call_gets_fresh_status(
 def _require_sm12x() -> None:
     if torch.cuda.get_device_capability() not in ((12, 0), (12, 1)):
         pytest.skip("requires NVIDIA SM 12.0 or SM 12.1 for native Triton NVFP4")
+
+
+def test_native_packer_matches_eager_at_both_conversion_boundaries() -> None:
+    _require_sm12x()
+    from invokeai.backend.quantization import nvfp4_matmul_kernels as kernels
+
+    x = torch.zeros((129, 320), device="cuda", dtype=torch.bfloat16)
+    x[0, :16] = x.new_tensor([0.25, -0.25, 0.75, -0.75, 1.25, -1.25, 1.75, -1.75, 2.5, -2.5, 3.5, -3.5, 5, -5, -0.0, 6])
+    g, factor = _offset_factors([1.0, 1.0])
+    _, status = kernels.global_scale_and_check_device(*torch.aminmax(x), factor, g)
+    packed, grid = kernels.guarded_pack_activation(x, g, status, native_conversion=True)
+    expected_packed, expected_grid, _ = _pack_activation(x, g)
+    assert status.item() == 0
+    assert packed[0, :8].tolist() == [0x08, 0x2A, 0x2A, 0x4C, 0x4C, 0x6E, 0x6E, 0x87]
+    assert torch.equal(packed, expected_packed)
+    assert torch.equal(grid, expected_grid)
+
+    levels = torch.arange(127, device="cuda", dtype=torch.uint8).view(torch.float8_e4m3fn).float()
+    ties = ((levels[:-1] + levels[1:]) * 0.5).to(torch.bfloat16).view(torch.int16)
+    peaks = torch.stack((ties - 1, ties, ties + 1), dim=1).flatten().view(torch.bfloat16)
+    blocks = x.view(-1, 16)
+    blocks.zero_()
+    blocks[: peaks.numel(), 0] = peaks
+    g.fill_(1.0 / 6.0)
+    _, status = kernels.global_scale_and_check_device(*torch.aminmax(x), factor, g)
+    packed, grid = kernels.guarded_pack_activation(x, g, status, native_conversion=True)
+    expected_packed, expected_grid, _ = _pack_activation(x, g)
+    assert status.item() == 0
+    assert torch.equal(packed, expected_packed)
+    assert torch.equal(grid, expected_grid)
+
+
+@pytest.mark.parametrize(
+    "scale,weight_factor",
+    [(2.0**-149, 2.0**24), (2.0**-126, 2.0), (torch.finfo(torch.float32).max, 0.25)],
+    ids=["effective-scale-rounds-to-zero", "quotient-overflows", "quotient-underflows"],
+)
+def test_native_packer_matches_software_for_all_finite_bf16_values(scale: float, weight_factor: float) -> None:
+    _require_sm12x()
+    from invokeai.backend.quantization import nvfp4_matmul_kernels as kernels
+
+    bits = torch.arange(2**16, device="cuda", dtype=torch.int32)
+    bits = torch.where((bits & 0x7FFF) < 0x7F80, bits, bits & 0x8000)
+    x = bits.to(torch.int16).view(torch.bfloat16).view(-1, 64)
+    g, factor = _offset_factors([scale, weight_factor])
+    _, status = kernels.global_scale_and_check_device(*torch.aminmax(x), factor, g)
+
+    packed, grid = kernels.guarded_pack_activation(x, g, status, native_conversion=True)
+    expected_packed, expected_grid = kernels.guarded_pack_activation(x, g, status)
+
+    assert status.item() == 0
+    assert torch.equal(packed, expected_packed)
+    assert torch.equal(grid, expected_grid)
+
+
+@pytest.mark.parametrize(
+    "dtype,offset",
+    [(torch.bfloat16, 1), (torch.float16, 0)],
+    ids=["unaligned-bf16-uses-software", "fp16-uses-software"],
+)
+def test_guarded_packer_accepts_native_conversion_request_for_offset_views_and_fp16(
+    monkeypatch: pytest.MonkeyPatch, dtype: torch.dtype, offset: int
+) -> None:
+    _require_sm12x()
+    from invokeai.backend.quantization import nvfp4_matmul_kernels as kernels
+
+    generator = torch.Generator(device="cuda").manual_seed(123)
+    storage = torch.randn((17 * 320 + 2,), device="cuda", dtype=torch.bfloat16, generator=generator)
+    aligned = storage[2:].view(17, 320)
+    assert aligned.data_ptr() % 16 == 4
+    fallback_storage = torch.empty((aligned.numel() + offset,), device="cuda", dtype=dtype)
+    fallback = fallback_storage[offset:].view_as(aligned).copy_(aligned)
+    assert fallback.data_ptr() % 16 == offset * fallback.element_size()
+    (factor,) = _offset_factors([0.25])
+    pack = Mock(wraps=kernels._pack_activation)
+    monkeypatch.setattr(kernels, "_pack_activation", pack)
+
+    for x, native in ((aligned, True), (fallback, False), (aligned, True)):
+        pack.reset_mock()
+        g, status = kernels.global_scale_and_check_device(*torch.aminmax(x), factor)
+        packed, grid = kernels.guarded_pack_activation(x, g, status, native_conversion=True)
+        expected_packed, expected_grid, _ = _pack_activation(x, None)
+
+        pack.assert_called_once_with(x, g, status, native_conversion=native)
+        assert status.item() == 0
+        assert torch.equal(packed, expected_packed)
+        assert torch.equal(grid, expected_grid)
 
 
 @pytest.mark.parametrize(

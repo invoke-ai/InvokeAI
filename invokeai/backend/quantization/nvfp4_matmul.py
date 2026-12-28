@@ -1295,7 +1295,8 @@ class _TritonStrategy:
         group_key = (context.device, arity) if arity > 1 else None
         if not self._ready(context, group_key) or not all(map(_triton_projection_supported, projections)):
             return None
-        key = context, stage, shapes, tiles, order
+        native_conversion = tuning._uses_native_packing(context, (stage, shapes, order), tiles)
+        key = context, stage, shapes, tiles, order, native_conversion
         kernels = _select_fused_kernels(x.view(-1, x.shape[-1]), input_scale)
         if kernels is None:
             return None
@@ -1326,7 +1327,16 @@ class _TritonStrategy:
                 started = True
                 try:
                     result = self._launch(
-                        projections, shapes, tiles, order, context, kernels, mm, group_key, first=first
+                        projections,
+                        shapes,
+                        tiles,
+                        order,
+                        context,
+                        kernels,
+                        mm,
+                        group_key,
+                        first=first,
+                        native_conversion=native_conversion,
                     )
                 except (OSError, RuntimeError, CalledProcessError) as error:
                     self._recover_launch(device=x.device, key=key, error=error, mm=mm)
@@ -1375,7 +1385,20 @@ class _TritonStrategy:
         else:
             raise error
 
-    def _launch(self, projections, shapes, tiles, order, context, kernels, mm, group_key, *, first: bool):
+    def _launch(
+        self,
+        projections,
+        shapes,
+        tiles,
+        order,
+        context,
+        kernels,
+        mm,
+        group_key,
+        *,
+        first: bool,
+        native_conversion=False,
+    ):
         projections = tuple(
             _Projection(
                 x,
@@ -1415,6 +1438,9 @@ class _TritonStrategy:
             self._check_ready(context, group_key)
             self._resolve_guards(projections, guards, group_key, first=True)
 
+        pack = kernels.guarded_pack_activation
+        if native_conversion:
+            pack = functools.partial(pack, native_conversion=True)
         outputs: list[tuple[torch.Tensor, ...]] = [()] * len(projections)
         for i in group_order:
             x, operands, _, input_scale = projections[i]
@@ -1432,7 +1458,7 @@ class _TritonStrategy:
                     self._check_ready(context, group_key)
                     _pack_fused(kernels, chunk, g, context, input_scale is not None)
                 self._check_ready(context, group_key)
-                packed, grid = kernels.guarded_pack_activation(chunk, g, status)
+                packed, grid = pack(chunk, g, status)
                 if first:
                     _validate_fused_activation(chunk, packed, grid, g, g)
                 for j in operand_order:

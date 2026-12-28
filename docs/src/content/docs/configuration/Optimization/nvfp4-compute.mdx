@@ -89,6 +89,11 @@ Eligible projections that use the same dynamically scaled input can share activa
 weights are resident on the GPU and have compatible layouts. A recoverable failure after grouped Triton
 execution starts discards provisional results and retries the original projections through protected PyTorch.
 
+On the Linux GB10 stack listed above, 10 Krea-2 and Z-Image signatures also use native FP8 and FP4
+conversion when the stage and multiply tiles match a release profile and the BF16 activation meets the
+alignment requirements. Other guarded packs, including those on N1X, use software conversion. Both
+modes use the same packed layout and scale checks.
+
 ## First use and fallback
 
 InvokeAI tests a small multiplication on the GPU, then checks samples from the first real result for each new
@@ -129,6 +134,14 @@ successful GPU test alone confirms native execution or a speedup. See
 | Windows ARM64, NVIDIA RTX Spark N1X | 33 | 187.04 s | 143.62 s | 10.91 GiB |
 
 The small Windows clip remains slower than BF16. The larger clip is faster on both systems. These two workloads do not establish a general speedup or a crossover point. Native NVFP4 can change image details at the same seed. For Z-Image and Krea-2 measurements, see [Weight Storage](/configuration/optimization/fp8-storage/#measured-configurations).
+
+**Z-Image Turbo and Krea-2 Turbo on ARM64 Spark systems.** With resident weights and synthetic
+conditioning, shared projections lowered the warm paired median by 2.8% to 9.3% across five
+eight-step denoising tests against automatic single projections. Latents matched bit for bit at
+every step. GB10 used the release selector, and N1X used the same grouped profiles via a temporary
+table. In separate GB10 single-forward tests with the same multiplication profiles in both arms,
+native activation conversion lowered the warm paired median by 0.45% to 1.69% with identical output
+and peak GPU memory. See [Triton NVFP4 qualification](/development/guides/qualify-nvfp4-triton/).
 
 ## Scales, adapters, and batches
 

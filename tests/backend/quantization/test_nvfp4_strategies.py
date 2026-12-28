@@ -36,6 +36,7 @@ def _layer(
 def runtime(monkeypatch: pytest.MonkeyPatch):
     trace = []
     output_refs = []
+    native_pack_requests = []
     state = SimpleNamespace(
         error_at=None,
         error=None,
@@ -78,7 +79,8 @@ def runtime(monkeypatch: pytest.MonkeyPatch):
         trace.append(("guard", int(device_status), id(device_status), float(g)))
         return g, device_status
 
-    def guarded_pack(x, g, status):
+    def guarded_pack(x, g, status, *, native_conversion=False):
+        native_pack_requests.append(native_conversion)
         trace.append(("pack", len(x), id(status)))
         if state.lose_context:
             state.ready = False
@@ -154,12 +156,60 @@ def runtime(monkeypatch: pytest.MonkeyPatch):
     return SimpleNamespace(
         trace=trace,
         outputs=output_refs,
+        native_pack_requests=native_pack_requests,
         state=state,
         strategy=strategy,
         reference=reference,
         real_reference=real_reference,
         real_selector=real_selector,
     )
+
+
+@pytest.mark.parametrize("corrupt", [False, True], ids=["transient-cache-failure", "invalid-packed-bytes"])
+def test_native_packing_requalifies_a_software_stage_and_replays_before_retry(runtime, monkeypatch, corrupt):
+    x = torch.ones((5, 64), dtype=torch.bfloat16)
+    modules = (_layer(1), _layer(2))
+    shape = mm.tuning.ProjectionShape(5, 128, 64, 2, True, False)
+    stage = ("group", (shape,) * 2, ())
+    tiles = ((16, 64, 64, 4, 2),) * 2
+    fingerprint = mm.tuning._GB10_STACK
+    profiles = {"group": {fingerprint: {stage: tiles}}}
+    monkeypatch.setattr(mm.tuning, "_RELEASE_PROFILES", profiles)
+    monkeypatch.setattr(mm.tuning, "_PROFILES", profiles)
+    monkeypatch.setattr(mm.tuning, "_GB10_NATIVE_PACK_PROFILES", {stage: tiles})
+    monkeypatch.setattr(mm.tuning, "stack_fingerprint", lambda _: fingerprint)
+    monkeypatch.setattr(mm.tuning, "select_triton_tiles", runtime.real_selector)
+
+    def project():
+        return mm.try_nvfp4_projections(x, modules, report_replay=True)
+
+    with monkeypatch.context() as screening:
+        screening.setattr(mm.tuning, "_PROFILES", profiles.copy())
+        assert isinstance(project(), tuple)
+    assert runtime.native_pack_requests == [False] * 3
+    runtime.native_pack_requests.clear()
+    runtime.trace.clear()
+
+    runtime.state.corrupt_pack = corrupt
+    if not corrupt:
+        runtime.state.error_at = len(runtime.outputs) + 2
+        runtime.state.error = lambda: OSError("Triton cache write failed")
+    assert project() is mm.NVFP4_PROJECTION_REPLAY
+    assert runtime.native_pack_requests == [True]
+    assert [event[0] for event in runtime.trace[:3]] == ["guard", "resolve", "pack"]
+    assert all(ref() is None for ref in runtime.outputs)
+    with mm.use_nvfp4_reference_strategy():
+        assert all(torch.all(module(x) == 15) for module in modules)
+    assert runtime.native_pack_requests == [True]
+
+    assert runtime.strategy._health.is_retired(x.device) is corrupt
+    if not corrupt:
+        runtime.state.error_at = None
+        runtime.native_pack_requests.clear()
+        outputs = project()
+        assert isinstance(outputs, tuple)
+        assert all(torch.all(output == value) for value, output in enumerate(outputs, 1))
+        assert runtime.native_pack_requests == [True] * 3
 
 
 @pytest.mark.parametrize("calibrated", [False, True])

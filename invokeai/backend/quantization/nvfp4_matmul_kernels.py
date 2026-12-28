@@ -264,13 +264,31 @@ def _nearest_e2m1_index(value):
 
 
 @triton.jit
+def _fp4_nan_as_signed_max(value):
+    # The software packer encodes NaN as signed magnitude 7, while PTX converts it to zero.
+    signed_max = tl.where(value.to(tl.int32, bitcast=True) < 0, -6.0, 6.0)
+    return tl.where(value == value, value, signed_max)
+
+
+@triton.jit
 def _scale_grid_offset(row, block, blocks):
     return (row // 128) * blocks * 128 + (block // 4) * 512 + (row % 32) * 16 + ((row % 128) // 32) * 4 + (block % 4)
 
 
 @triton.jit
 def _pack_activation_kernel(
-    X, PACKED, GRID, GLOBAL_SCALE, STATUS, M, K, BLOCKS, DATA_ROWS, BLOCK_GROUPS, BLOCKS_PER_PROGRAM: tl.constexpr
+    X,
+    PACKED,
+    GRID,
+    GLOBAL_SCALE,
+    STATUS,
+    M,
+    K,
+    BLOCKS,
+    DATA_ROWS,
+    BLOCK_GROUPS,
+    BLOCKS_PER_PROGRAM: tl.constexpr,
+    NATIVE_CONVERSION: tl.constexpr = False,
 ):
     if STATUS is not None:
         if tl.load(STATUS) != 0:
@@ -279,34 +297,68 @@ def _pack_activation_kernel(
     program = tl.program_id(0)
     row = program // BLOCK_GROUPS
     block_offsets = (program % BLOCK_GROUPS) * BLOCKS_PER_PROGRAM + tl.arange(0, BLOCKS_PER_PROGRAM)
-    lanes = tl.arange(0, 16)
     valid_row = row < M
     valid_blocks = block_offsets < BLOCKS
     row64 = row.to(tl.int64)
     block64 = block_offsets.to(tl.int64)
-    x_offset = row64 * K + block64[:, None] * 16 + lanes[None, :]
-    values = tl.load(X + x_offset, mask=valid_row & valid_blocks[:, None], other=0.0).to(tl.float32)
-    peak = tl.max(tl.abs(values), axis=1)
+    pairs = tl.arange(0, 8)
+    packed_offset = row64 * (K // 2) + block64[:, None] * 8 + pairs[None, :]
+    if NATIVE_CONVERSION:
+        pair_bits = tl.load(
+            X.to(tl.pointer_type(tl.uint32)) + packed_offset, valid_row & valid_blocks[:, None], other=0
+        )
+        first = (pair_bits << 16).to(tl.float32, bitcast=True)
+        second = (pair_bits & 0xFFFF0000).to(tl.float32, bitcast=True)
+        peak = tl.max(tl.maximum(tl.abs(first), tl.abs(second)), axis=1)
+    else:
+        lanes = tl.arange(0, 16)
+        x_offset = row64 * K + block64[:, None] * 16 + lanes[None, :]
+        values = tl.load(X + x_offset, mask=valid_row & valid_blocks[:, None], other=0.0).to(tl.float32)
+        peak = tl.max(tl.abs(values), axis=1)
 
     global_scale = tl.load(GLOBAL_SCALE)
     block_scale = 6.0 * global_scale
     scale_value = tl.div_rn(peak, block_scale)
-    scale_code = tl.minimum(tl.maximum(_nearest_e4m3_index(scale_value), 1), 126)
+    if NATIVE_CONVERSION:
+        scale_code = (
+            tl.minimum(scale_value, 448.0)
+            .to(tl.float8e4nv, fp_downcast_rounding="rtne")
+            .to(tl.uint8, bitcast=True)
+            .to(tl.int32)
+        )
+    else:
+        scale_code = _nearest_e4m3_index(scale_value)
+    scale_code = tl.minimum(tl.maximum(scale_code, 1), 126)
     scale = _e4m3_value(scale_code)
     effective = tl.where(valid_row, global_scale * scale, 1.0)
 
-    normalized = tl.div_rn(values, effective[:, None])
-    normalized = tl.where(normalized > 6.0, 6.0, tl.where(normalized < -6.0, -6.0, normalized))
-    magnitude_code = _nearest_e2m1_index(tl.abs(normalized))
-    sign = ((normalized.to(tl.int32, bitcast=True) >> 31) & 1) << 3
-    codes = magnitude_code | sign
-
-    pairs = tl.arange(0, 8)
-    pair_indices = tl.broadcast_to(pairs[None, :], (BLOCKS_PER_PROGRAM, 8))
-    high = tl.gather(codes, pair_indices * 2, axis=1)
-    low = tl.gather(codes, pair_indices * 2 + 1, axis=1)
-    packed = tl.where(valid_row, (high << 4) | low, 0).to(tl.uint8)
-    packed_offset = row64 * (K // 2) + block64[:, None] * 8 + pairs[None, :]
+    if NATIVE_CONVERSION:
+        first = tl.div_rn(first, effective[:, None])
+        second = tl.div_rn(second, effective[:, None])
+        if global_scale.to(tl.int32, bitcast=True) <= 0x100:
+            # At g <= 2^-141, g * (1 / 512) can round to zero.
+            first = _fp4_nan_as_signed_max(first)
+            second = _fp4_nan_as_signed_max(second)
+        # PTX puts the first operand in the high nibble, matching the stored FP4 layout.
+        codes = tl.inline_asm_elementwise(
+            "{ .reg .b8 pair; cvt.rn.satfinite.e2m1x2.f32 pair, $1, $2; cvt.u32.u8 $0, pair; }",
+            constraints="=r,f,f",
+            args=(first, second),
+            dtype=tl.uint32,
+            is_pure=True,
+            pack=1,
+        )
+    else:
+        normalized = tl.div_rn(values, effective[:, None])
+        normalized = tl.where(normalized > 6.0, 6.0, tl.where(normalized < -6.0, -6.0, normalized))
+        magnitude_code = _nearest_e2m1_index(tl.abs(normalized))
+        sign = ((normalized.to(tl.int32, bitcast=True) >> 31) & 1) << 3
+        codes = magnitude_code | sign
+        pair_indices = tl.broadcast_to(pairs[None, :], (BLOCKS_PER_PROGRAM, 8))
+        high = tl.gather(codes, pair_indices * 2, axis=1)
+        low = tl.gather(codes, pair_indices * 2 + 1, axis=1)
+        codes = (high << 4) | low
+    packed = tl.where(valid_row, codes, 0).to(tl.uint8)
     tl.store(PACKED + packed_offset, packed, mask=valid_blocks[:, None] & (row < DATA_ROWS))
 
     padded_code = tl.where(valid_row, scale_code, 0).to(tl.uint8)
@@ -364,15 +416,20 @@ def fused_activation(
 
 
 def guarded_pack_activation(
-    x: torch.Tensor, global_scale: torch.Tensor, status: torch.Tensor
+    x: torch.Tensor, global_scale: torch.Tensor, status: torch.Tensor, *, native_conversion: bool = False
 ) -> tuple[torch.Tensor, torch.Tensor]:
-    """Pack an eligible activation, writing buffers only after a successful device scale check."""
+    """Pack an eligible activation, writing buffers only after a successful device scale check.
+
+    The caller qualifies the native conversion path for its device and build. Paired loads require
+    BF16 with four-byte alignment, so other eligible inputs use the software conversion.
+    """
+    native_conversion = native_conversion and x.dtype is torch.bfloat16 and x.data_ptr() % 4 == 0
     with torch.cuda.device(x.device):
-        return _pack_activation(x, global_scale, status)
+        return _pack_activation(x, global_scale, status, native_conversion=native_conversion)
 
 
 def _pack_activation(
-    x: torch.Tensor, global_scale: torch.Tensor, status: torch.Tensor | None
+    x: torch.Tensor, global_scale: torch.Tensor, status: torch.Tensor | None, *, native_conversion: bool = False
 ) -> tuple[torch.Tensor, torch.Tensor]:
     rows, cols = x.shape
     data_rows = triton.cdiv(rows, 16) * 16
@@ -394,6 +451,7 @@ def _pack_activation(
         data_rows,
         block_groups,
         blocks_per_program,
+        native_conversion,
         num_warps=4,
         enable_fp_fusion=False,
     )

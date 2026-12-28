@@ -197,6 +197,11 @@ nine frames and 1.9% lower for 33 frames in the same-process comparison. A separ
 128.47 s for 33 frames across two runs each. Its video and audio latent digests matched every paired
 run for the corresponding clip. These results are preliminary until the baseline branch merges.
 
+A separate two-step check on GB10 matched protected PyTorch video and audio latents bit for bit for
+the 9- and 33-frame clips and an unprofiled 17-frame clip at 544×352. The installed selector used its
+Triton profiles on the two original clips and protected PyTorch on the 17-frame clip. Each traced
+forward completed all 1,344 NVFP4 projections on native routes without decoding weights.
+
 ### Windows N1X
 
 The measured bias rounding map made all 510 prepacked LTX checks on seed 0 and all 91 rechecks
@@ -281,10 +286,10 @@ These single-projection routes kept one host status read per projection. The unt
 
 The grouped trials used resident NVFP4 weights converted from BF16 checkpoints, synthetic latents
 and 512-token conditioning. Runs used seed 10729, batch size one and no adapters or reference images.
-The control used the automatic single-projection routes from `05bcb4448c`. Each grouped configuration won all six
-alternating warm pairs and matched the protected PyTorch output bit for bit with zero fallbacks. Peak
-allocated and reserved GPU memory and native multiply counts matched the control. The dispatch counts
-come from separate untimed forwards.
+The control used the automatic single-projection routes from `05bcb4448c`. Each grouped configuration won
+all six alternating warm pairs and matched the protected PyTorch output bit for bit with zero fallbacks. Peak
+allocated and reserved GPU memory and native multiply counts matched the control. Dispatch counts come
+from separate untimed forwards.
 
 | System | Model and grouping | Control warm median | Grouped warm median | Host status reads | Activation packs |
 | --- | --- | ---: | ---: | ---: | ---: |
@@ -301,15 +306,68 @@ The context refiner used separate calls on both stacks, as did `w1` and `w3` in 
 refiner on N1X. The Krea-2 ablation measured K/V and gate/up independently before combining them
 in the 28 main blocks.
 
-### Krea-2 Turbo denoising on N1X
+### Eight-step denoising with shared projections
 
-A separate trial used the 1024×1024 Krea-2 Turbo checkpoint, seed 19173, 512-token synthetic
-conditioning and eight Euler steps. The control ran the automatic single-projection routes from
-`05bcb4448c`. The grouped run used K/V and gate/up and won both warm pairs. Median denoising
-time went from 13.131 s to 12.268 s. The latent matched protected PyTorch at every step, with zero
-fallbacks and unchanged peak GPU memory. Over the eight steps, host status reads went from 2,048 to
-1,600 and activation packs from 4,816 to 3,696, with 4,816 native multiplies in both arms. These
-timings cover denoising with resident weights and precomputed conditioning.
+Separate trials ran eight Euler steps with the resident Turbo checkpoints converted to NVFP4, seed 19173
+and precomputed 512-token synthetic conditioning. The control used the automatic single-projection routes
+from `05bcb4448c`. GB10 used the release group selector with software guarded packing. N1X ran the
+exact group profiles through a temporary profile table before their inclusion in the release table.
+
+Every grouped run won both alternating warm pairs. Untimed checks matched protected PyTorch latents
+bit for bit at every step, with zero fallbacks. Allocated and reserved GPU memory peaks and native multiply
+counts matched between arms. Timings cover denoising with the model already loaded.
+
+| System | Model and size | Control warm median | Grouped warm median | Host status reads | Activation packs |
+| --- | --- | ---: | ---: | ---: | ---: |
+| GB10 | Krea-2 Turbo, 1024×1024 | 12.535 s | 12.189 s | 2,048 → 1,600 | 4,816 → 3,696 |
+| GB10 | Z-Image Turbo, 1024×1024 | 9.536 s | 9.121 s | 1,904 → 1,136 | 3,664 → 2,144 |
+| N1X | Krea-2 Turbo, 1024×1024 | 13.131 s | 12.268 s | 2,048 → 1,600 | 4,816 → 3,696 |
+| N1X | Z-Image Turbo, 1024×1024 | 9.741 s | 8.838 s | 1,904 → 1,152 | 3,664 → 2,160 |
+| N1X | Z-Image Turbo, 2048×2048 | 45.416 s | 42.188 s | 1,904 → 1,136 | 10,064 → 5,728 |
+
+### Native activation conversion on GB10
+
+On the exact Linux GB10 stack above, the native packing screen compared hardware FP8 and FP4
+conversion with software guarded packing at the same stage shape, chunk partition and multiply tiles.
+Twelve of 20 image stage signatures met the output parity and warm timing criteria on both seeds
+0 and 10728. The grouped model forwards used 10 of those signatures. The other two qualifying signatures
+were individual Z-Image feed-forward inputs handled by shared packing in the model forward.
+
+The release selects native conversion for those 10 signatures only when the ordered stage and multiply tile
+plan match and the BF16 activation meets the packer's four-byte alignment requirement. Other guarded packs,
+including those on N1X and those in the offline tile screen, use software conversion. Both packers share
+layout revision 1, with the same packed and scale-grid buffers and chunk partition. First-use validation
+checks each conversion mode separately, with the usual scale checks and recovery.
+
+The model comparison used identical release profiles in both arms and switched only the packing conversion.
+With seed 10730, real resident weights and 512-token synthetic conditioning, native conversion won all six
+warm pairs for each single forward. Outputs were bit-identical, allocation and reservation peaks matched,
+and there were no fallbacks. The table reports native conversion launches from separate untimed forwards.
+
+| GB10 model and size | Software warm median | Native warm median | Median paired improvement | Native pack launches |
+| --- | ---: | ---: | ---: | ---: |
+| Krea-2 Turbo, 1024×1024 | 1.570 s | 1.543 s | 1.69% | 252 |
+| Z-Image Turbo, 1024×1024 | 1.107 s | 1.100 s | 0.70% | 120 |
+| Z-Image Turbo, 2048×2048 | 5.148 s | 5.132 s | 0.45% | 684 |
+
+## Checkpoint-specific eligibility
+
+Trace the installed checkpoint before evaluating shared packing. Projections can read the same input
+and still have calibrated scales that make them ineligible for dynamic sharing. Text and vision layers
+can also use different weight formats.
+
+On GB10, the same Qwen-Image generation checkpoint ran at 1024×1024 and at 1024×768 with a
+512×512 reference. It had calibrated scales in 359 of 360 packed layers. All 60 image Q/K/V groups
+were ineligible for sharing. The tested Qwen2.5-VL 7B checkpoint had calibrated scales in all 196
+packed layers. The tested Qwen2.5-VL 7B and Qwen3-VL 8B checkpoints had no packed vision layers.
+
+Qwen3 4B and 8B, Qwen3-VL 8B and Mistral Small 3 used dynamic scaling in the tested checkpoints.
+At 128 and 512 tokens, automatic selection kept the protected routes and matched protected-only
+prefill bit for bit. Qwen3-VL 8B also matched the first token ID and the next token ID with a populated
+KV cache at both lengths. The Qwen-Image and Qwen2.5-VL trials likewise matched on protected routes.
+
+For FLUX.3, qualify on actual NVFP4 checkpoint files and verify the packed weight and scale layouts
+of Q/K/V after the loader splits fused projections.
 
 ## Qualify a production profile
 
@@ -332,7 +390,9 @@ uv run --no-sync pytest -m slow tests/backend/quantization/test_nvfp4_tuning.py 
 
 Adding a profile requires review and a source change. InvokeAI selects Triton only when a profile matches
 the GPU, software stack, layout revision and ordered projection shape, including grouping, chunk sizes
-and tails. Requalify affected profiles when the kernels or the workspace partition change.
+and tails. A native conversion qualification also fixes the multiply tile plan and checks the packed bytes,
+scale grid and BF16 output against the software packer. Requalify affected profiles when the kernels,
+packing rules, layout or workspace partition change.
 
 For a shared image profile, compare the parent build, the current automatic selector, separate protected
 calls and the proposed shared route on identical weights, conditioning, seed and residency. Measure attention
