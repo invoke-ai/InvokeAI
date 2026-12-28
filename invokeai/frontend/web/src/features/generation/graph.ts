@@ -19,6 +19,7 @@ export {
   getRecordedComponents,
   getRecordedVaePrecision,
   hasDistinctWanLowNoiseWeight,
+  RECORDED_COMPONENT_KEYS,
   toGraphContract,
   toMetadataLora,
   toMetadataReferenceImage,

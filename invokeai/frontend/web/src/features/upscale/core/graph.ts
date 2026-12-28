@@ -16,11 +16,12 @@ import {
   getLoadedLoras,
   getRecordedComponents,
   getRecordedVaePrecision,
+  RECORDED_COMPONENT_KEYS,
   toGraphContract,
+  toMetadataReferenceImage,
   toModelIdentifier,
 } from '@features/generation/graph';
 import { getDenoisingStartClipping } from '@features/generation/settings';
-import { isKnownModelType } from '@features/models/architectures';
 
 import type { UpscaleTileControlNet } from './settings';
 import type { CompiledUpscaleGraph, SpandrelModelConfig, UpscaleWidgetValues } from './types';
@@ -281,27 +282,35 @@ export interface ModelOnlyUpscaleRequest {
   sourceMetadata: Record<string, unknown> | null;
 }
 
-// A model `type` tells a config from a workflow's own look-alike; a partial config still must not leak its `path`.
-const isModelConfigWithPath = (value: Record<string, unknown>): value is Parameters<typeof toModelIdentifier>[0] =>
-  ['base', 'key', 'name', 'path'].every((field) => typeof value[field] === 'string') &&
-  typeof value.type === 'string' &&
-  isKnownModelType(value.type);
+const isModelConfigWithPath = (value: unknown): value is Parameters<typeof toModelIdentifier>[0] =>
+  typeof value === 'object' &&
+  value !== null &&
+  ['base', 'key', 'name', 'path', 'type'].every(
+    (field) => typeof (value as Record<string, unknown>)[field] === 'string'
+  );
 
-// Older records hold full model configs, local paths included, in shapes no current writer still produces.
-const withModelIdentifiers = (value: unknown): unknown => {
-  if (Array.isArray(value)) {
-    return value.map(withModelIdentifiers);
-  }
-  if (!value || typeof value !== 'object') {
-    return value;
-  }
-  const record = value as Record<string, unknown>;
+type RecordedReferenceImage = Parameters<typeof toMetadataReferenceImage>[0];
 
-  return isModelConfigWithPath(record) ? toModelIdentifier(record) : withFieldModelIdentifiers(record);
-};
+const withReferenceModelIdentifier = (reference: unknown): unknown =>
+  isModelConfigWithPath((reference as { config?: { model?: unknown } | null } | null)?.config?.model)
+    ? toMetadataReferenceImage(reference as RecordedReferenceImage)
+    : reference;
 
-const withFieldModelIdentifiers = (record: Record<string, unknown>): Record<string, unknown> =>
-  Object.fromEntries(Object.entries(record).map(([field, nested]) => [field, withModelIdentifiers(nested)]));
+// Older builds could record a model as its full config, local path included. A workflow can write its own data in the
+// same shape under any other key, so only the keys the app records component and reference models under are reduced.
+const withRecordedModelIdentifiers = (record: Record<string, unknown>): Record<string, unknown> =>
+  Object.fromEntries(
+    Object.entries(record).map(([field, value]) => {
+      if (field === 'ref_images' && Array.isArray(value)) {
+        return [field, value.map(withReferenceModelIdentifier)];
+      }
+
+      return [
+        field,
+        RECORDED_COMPONENT_KEYS.has(field) && isModelConfigWithPath(value) ? toModelIdentifier(value) : value,
+      ];
+    })
+  );
 
 /**
  * The upscaler alone. Source metadata sits on the output node as a literal: a `core_metadata` node would
@@ -333,7 +342,7 @@ export const compileModelOnlyUpscaleGraph = ({
     ...copiedMetadata
   } = sourceMetadata ?? {};
   const metadata = {
-    ...withFieldModelIdentifiers(copiedMetadata),
+    ...withRecordedModelIdentifiers(copiedMetadata),
     upscale_initial_image: { height: image.height, image_name: image.image_name, width: image.width },
     upscale_model: toModelIdentifier(upscaleModel),
     ...(upscaleScale === null ? {} : { upscale_scale: upscaleScale }),

@@ -258,55 +258,62 @@ describe('model-only upscale graph', () => {
     });
   });
 
-  it('copies the models an older source recorded as full configs by identifier, without their local paths', () => {
-    const files = { file_size: 1, path: '/models/x', source: '/models/x', source_type: 'path' };
-    const t5 = { base: 'any', hash: 'blake3:t5', key: 't5', name: 'T5', type: 't5_encoder' };
-    // A type the backend has since dropped.
-    const video = { base: 'veo3', key: 'veo', name: 'Veo', type: 'video' };
-    const adapter = { base: 'sdxl', key: 'ip', name: 'IP', type: 'ip_adapter' };
-    const reference = { config: { image: { image_name: 'ref.png' }, type: 'ip_adapter', weight: 0.5 }, id: 'ref' };
-    const metadata = compileModelOnlyUpscaleGraph({
-      destination: 'gallery',
-      image,
-      scale: 2,
-      sourceMetadata: {
-        positive_prompt: 'a lighthouse',
-        ref_images: [{ ...reference, config: { ...reference.config, model: { ...adapter, path: files.path } } }],
-        t5_encoder: { ...t5, ...files },
-        video_model: { ...video, ...files },
-      },
-      upscaleModel: upscaler(4),
-    }).backendGraph.nodes.upscale_output?.metadata;
+  // What a full model config holds beyond its identifier.
+  const files = { file_size: 1, path: '/models/x', source: '/models/x', source_type: 'path' };
+  const upscaleFields = {
+    upscale_initial_image: { height: 101, image_name: 'input.png', width: 203 },
+    upscale_model: UPSCALER_ID,
+    upscale_scale: 2,
+  };
+  const copyMetadata = (sourceMetadata: Record<string, unknown>) =>
+    compileModelOnlyUpscaleGraph({ destination: 'gallery', image, scale: 2, sourceMetadata, upscaleModel: upscaler(4) })
+      .backendGraph.nodes.upscale_output?.metadata;
 
-    expect(metadata).toMatchObject({
-      positive_prompt: 'a lighthouse',
-      ref_images: [{ ...reference, config: { ...reference.config, model: adapter } }],
+  it("keeps a workflow's clip that looks like a model config, beside an old full config it reduces to an identifier", () => {
+    const clip = {
+      base: 'shots',
+      key: 'c1',
+      name: 'Opening',
+      type: 'video',
+      path: 'shots/intro.mp4',
+      seed: 7,
+      notes: 'warm',
+      frame: 42,
+    };
+    const t5 = { base: 'any', hash: 'blake3:t5', key: 't5', name: 'T5', type: 't5_encoder' };
+
+    expect(copyMetadata({ clips: [clip], t5_encoder: { ...t5, ...files } })).toEqual({
+      ...upscaleFields,
+      clips: [clip],
       t5_encoder: t5,
-      video_model: video,
     });
-    expect(JSON.stringify(metadata)).not.toContain('/models/x');
   });
 
-  it("keeps a workflow's own fields that share a model's field names, at the root and nested", () => {
-    const custom = { base: 'run-a', key: 'k1', name: 'Trial', type: 'experiment' };
-    const sourceMetadata = {
-      ...custom,
-      // The root stays a record even when its own fields look like a config with a path.
-      metadata_version: 1,
-      path: 'trials/a',
-      positive_prompt: 'a lighthouse',
-      seed: 42,
-      trial: { ...custom, notes: 'warm', path: 'trials/a', seed: 7 },
-    };
-    const metadata = compileModelOnlyUpscaleGraph({
-      destination: 'gallery',
-      image,
-      scale: 2,
-      sourceMetadata,
-      upscaleModel: upscaler(4),
-    }).backendGraph.nodes.upscale_output?.metadata;
+  it('reduces the inpaint adapter and reference models too, but no other value under a model key or at the root', () => {
+    const inpaint = { base: 'anima', key: 'lllite', name: 'LLLite', type: 'controlnet' };
+    const adapter = { base: 'sdxl', key: 'ip', name: 'IP', type: 'ip_adapter' };
+    const reference = (model: unknown) => ({
+      config: { image: { image_name: 'ref.png' }, model, type: 'ip_adapter', weight: 0.5 },
+      id: 'ref',
+    });
+    const notAConfig = { notes: 'warm', path: 'trials/a' };
+    // Together these make the record itself look like a model config.
+    const rootFields = { base: 'run-a', key: 'k1', name: 'Trial', path: 'trials/a', type: 'main' };
 
-    expect(metadata).toMatchObject(sourceMetadata);
+    expect(
+      copyMetadata({
+        ...rootFields,
+        anima_inpaint_adapter: { ...inpaint, ...files },
+        qwen3_encoder: notAConfig,
+        ref_images: [reference({ ...adapter, ...files })],
+      })
+    ).toEqual({
+      ...upscaleFields,
+      ...rootFields,
+      anima_inpaint_adapter: inpaint,
+      qwen3_encoder: notAConfig,
+      ref_images: [reference(adapter)],
+    });
   });
 
   it('records only the upscale for a source with no metadata, and no scale when the model never recorded one', () => {

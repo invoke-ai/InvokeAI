@@ -296,6 +296,13 @@ export const RECORDED_COMPONENT_FIELDS: Readonly<Record<string, Readonly<Record<
   },
 };
 
+/** Every metadata key a component model is recorded under. */
+export const RECORDED_COMPONENT_KEYS: ReadonlySet<string> = new Set([
+  ...Object.values(RECORDED_COMPONENT_FIELDS).flatMap((fields) => Object.values(fields).flat()),
+  // Canvas records its inpaint adapter from the adapter node, not from a loader.
+  'anima_inpaint_adapter',
+]);
+
 /**
  * The component models a graph loads, under the metadata keys recall reads. Read from the graph rather than the
  * settings, so a record names only what reached a loader; a loader field without a value records nothing.
