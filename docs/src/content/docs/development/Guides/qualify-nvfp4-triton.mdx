@@ -81,10 +81,18 @@ uv run --no-sync python -m scripts.benchmark_nvfp4 --shared-presets --seed 0 --r
   --fixtures 3 --iterations 4 --top 2 --output nvfp4-shared.json
 ```
 
-Both benchmark arms share activation packing. The protected arm uses PyTorch multiplication and
-the guarded arm uses Triton multiplication. A passing candidate needs exact packing and BF16 output,
-the expected native route and operation counts, and the timing threshold on each seed. Benchmark
-the ungrouped calls separately to determine whether sharing improves on the existing selector.
+For these dynamic presets, both benchmark arms share activation packing. The protected arm uses
+PyTorch multiplication and the guarded arm uses Triton multiplication. A passing candidate needs exact
+packing and BF16 output, the expected native route and operation counts, and the timing threshold on each
+seed. Benchmark the ungrouped calls separately to determine whether sharing improves on the existing
+selector.
+
+Use `--group ROWS N K COUNT --calibrated` to screen a group with equal synthetic calibration scales.
+Add `--no-bias` for the measured Z-Image shapes.
+The benchmark checks the guarded group's packed bytes and BF16 outputs against separate protected
+projections, then times the two routes. For this comparison, `reference_activation_extrema` reports the
+scans for the individual calls. Use a real checkpoint to verify that the measured projections share an
+input and their live scales match.
 
 In the separate shared-preset screen, 10 of 12 GB10 groups and 9 of 12 N1X groups met the synthetic
 screening criteria on both seeds. The two Z-Image context refiner groups missed the
@@ -125,7 +133,8 @@ find expensive stages and measure performance in separate, uninstrumented runs.
 
 The shape file contains ordered shape metadata for compatible resident native stages. Export requires
 completed native work and at least one compatible stage. The benchmark builds fresh synthetic
-activations and weights for those shapes. Use the same shape file for both seeds.
+activations and weights for those shapes. It uses one synthetic scale value across the projections of
+a calibrated group. Use the same shape file for both seeds.
 
 ```sh
 uv run --no-sync python -m scripts.benchmark_nvfp4 --trace-shapes nvfp4-shapes.json \
@@ -361,11 +370,11 @@ Twelve of 20 image stage signatures met the output parity and warm timing criter
 0 and 10728. The grouped model forwards used 10 of those signatures. The other two qualifying signatures
 were individual Z-Image feed-forward inputs handled by shared packing in the model forward.
 
-The release selects native conversion for those 10 signatures only when the ordered stage and multiply tile
-plan match and the BF16 activation meets the packer's four-byte alignment requirement. Other guarded packs,
-including those on N1X and those in the offline tile screen, use software conversion. Both packers share
-layout revision 1, with the same packed and scale-grid buffers and chunk partition. First-use validation
-checks each conversion mode separately, with the usual scale checks and recovery.
+Native conversion requires an exact release match for the ordered stage and multiply tile plan and
+BF16 activation that meets the packer's four-byte alignment requirement. The offline tile screen uses
+software conversion. Both packers share layout revision 1, with the same packed and scale-grid buffers
+and chunk partition. First-use validation checks each conversion mode separately, with the usual scale
+checks and recovery.
 
 The model comparison used identical release profiles in both arms and switched only the packing conversion.
 With seed 10730, real resident weights and 512-token synthetic conditioning, native conversion won all six
@@ -389,18 +398,35 @@ Single-forward medians went from 1.551 s to 1.501 s for Krea-2 Turbo at 1024×10
 to 1.108 s for Z-Image Turbo at 1024×1024, and from 5.428 s to 5.219 s for Z-Image Turbo at
 2048×2048. Outputs and peak GPU memory matched in each pair, with zero fallbacks.
 
+### Calibrated Z-Image Turbo forwards
+
+The benchmark used the published Comfy-Org Z-Image Turbo NVFP4 checkpoint, seed 32719 and 128-token
+synthetic conditioning. The control ran the same build with the new calibrated Z-Image profiles disabled.
+The release selector won all six alternating warm pairs at each size on both stacks. Outputs matched bit for
+bit, peak allocated and reserved GPU memory matched, and there were zero fallbacks. Dispatch counts come from
+separate untimed forwards.
+
+| System | Size | Control warm median | Release warm median | Median paired improvement | Host status reads | Activation packs |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| GB10 | 1024×1024 | 1.172 s | 1.043 s | 10.91% | 240 → 150 | 450 → 270 |
+| GB10 | 1024×768 | 0.834 s | 0.771 s | 7.51% | 240 → 150 | 360 → 210 |
+| N1X | 1024×1024 | 1.122 s | 0.999 s | 10.58% | 240 → 150 | 450 → 270 |
+| N1X | 1024×768 | 0.850 s | 0.783 s | 8.21% | 240 → 150 | 360 → 210 |
+
 ## Checkpoint-specific eligibility
 
-Trace the installed checkpoint before evaluating shared packing. Projections can read the same input
-and still have calibrated scales that make them ineligible for dynamic sharing. Text and vision layers
-can also use different weight formats.
+Trace the installed checkpoint before evaluating shared packing. Projections can read the same input and
+use different calibrated scales. A qualified calibrated group checks the live FP32 scales for exact equality
+on the GPU before using a shared pack. A mismatch or mixed calibration modes leaves the original individual
+projections in place. Text and vision layers can also use different weight formats.
 
 On GB10, the same Qwen-Image generation checkpoint ran at 1024×1024 and at 1024×768 with a
 512×512 reference. It had calibrated scales in 359 of 360 packed layers. All 60 image Q/K/V groups
 were ineligible for sharing. The tested Qwen2.5-VL 7B checkpoint had calibrated scales in all 196
 packed layers. The tested Qwen2.5-VL 7B and Qwen3-VL 8B checkpoints had no packed vision layers.
-The published calibrated Z-Image Turbo checkpoint used protected PyTorch for its 1024×1024 and
-1024×768 forwards at 128 tokens, with bit-identical output under automatic selection.
+Earlier protected PyTorch controls for the published calibrated Z-Image Turbo checkpoint covered 1024×1024
+and 1024×768 forwards at 128 tokens. These workloads supply the matching joint-block shapes for calibrated
+Q/K/V and `w1`/`w3` groups on GB10 and N1X.
 
 Qwen3 4B and 8B, Qwen3-VL 8B and Mistral Small 3 used dynamic scaling in the tested checkpoints.
 The tested Qwen3 4B and Mistral Small 3 prefill calls used protected PyTorch at 128 and 512 tokens
@@ -438,16 +464,16 @@ memory fell by 0.75 MiB in both cases.
 
 ## Qualify a production profile
 
-The release table contains the following qualified projection signatures for the measured stacks.
+The release profiles cover the following projection signatures on the measured stacks.
 
 | Stack | LTX-2.5 Dev | Krea-2 Turbo | Z-Image Turbo | Qwen-Image | Qwen3 and Qwen3-VL | Total |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Linux aarch64 GB10 | 7 | 4 | 16 | 2 | 1 | 30 |
-| Windows ARM64 N1X | 8 | 2 | 7 | 0 | 0 | 17 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Linux aarch64 GB10 | 7 | 4 | 26 | 2 | 1 | 40 |
+| Windows ARM64 N1X | 8 | 2 | 16 | 0 | 0 | 26 |
 
-On GB10, Krea-2 contributes two individual and two grouped signatures, and Z-Image contributes eight
-individual and eight grouped signatures. All nine image signatures on N1X are grouped. The runtime checks
-the exact device and software fingerprint, including the driver and PyTorch commit.
+The calibrated Z-Image profiles include four groups per stack and six individual signatures on GB10 or
+five on N1X. Native activation conversion is enabled for 20 GB10 signatures and nine N1X signatures.
+The runtime checks the exact device and software fingerprint, including the driver and PyTorch commit.
 
 On the exact supported device and build, run this opt-in parity check from the repository root.
 
@@ -471,12 +497,13 @@ the current selector, zero unexpected fallbacks and preserved memory savings. Ve
 selector ran the proposed route. Use the
 [family E2E runner](/development/guides/family-e2e/) for the relevant configured families.
 
-Check default-off and decoded runs separately. Test unsupported shapes, streamed weights, calibrated scales,
-adapters, hooks and custom processors through the original module calls. A shareable group uses resident,
-unmodified NVFP4 projections with compatible layouts and the same dynamic activation input. Keep first-use
-validation and check all input values and scales, including tail rows. Invalid data stops execution. Unsafe
-FP32 scale products use the decoded path for the affected input, and the next valid input can still use native
-multiplication.
+Check default-off and decoded runs separately. Test unsupported shapes, streamed weights, adapters,
+hooks and custom processors through the original module calls. A shareable group uses resident, unmodified
+NVFP4 projections with compatible layouts and the same input. A calibrated group also needs an exact profile
+and live scale equality. Check equal and unequal scales and mixed calibration modes. Verify that the group
+can run again after the equal scales are restored. Keep first-use validation and check all input values
+and scales, including tail rows. Invalid data stops execution. Unsafe FP32 scale products use the decoded
+path for the affected input, and the next valid input can still use native multiplication.
 
 Inject recoverable failures in the first, middle and final chunks. For grouped Triton execution, verify that
 provisional outputs are discarded and the original projections replay once in order through the protected

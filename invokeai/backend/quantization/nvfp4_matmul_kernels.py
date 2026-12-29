@@ -94,23 +94,43 @@ def _group_scale_and_check_kernel(
     FACTOR_1,
     FACTOR_2,
     GLOBAL_SCALE,
+    INPUT_SCALE_1,
+    INPUT_SCALE_2,
     STATUS,
     COUNT: tl.constexpr,
+    DYNAMIC: tl.constexpr,
     FP32_TINY: tl.constexpr,
     FP32_MAX: tl.constexpr,
 ):
     minimum = tl.load(MINIMUM).to(tl.float32)
     maximum = tl.load(MAXIMUM).to(tl.float32)
-    global_scale, source_finite = _dynamic_scale(minimum, maximum, FP32_TINY, FP32_MAX)
+    if DYNAMIC:
+        global_scale, source_finite = _dynamic_scale(minimum, maximum, FP32_TINY, FP32_MAX)
+        scale_1 = global_scale
+    else:
+        source_finite = _source_finite(minimum, maximum, FP32_MAX)
+        global_scale = tl.load(GLOBAL_SCALE).to(tl.float32)
+        scale_1 = tl.load(INPUT_SCALE_1).to(tl.float32)
     factor_0 = tl.load(FACTOR_0).to(tl.float32)
     factor_1 = tl.load(FACTOR_1).to(tl.float32)
-    combined_status = _common_scale_status(global_scale, source_finite, True, FP32_MAX)
+    combined_status = _common_scale_status(global_scale, source_finite, DYNAMIC, FP32_MAX)
     combined_status = combined_status | _factor_status(global_scale, factor_0, FP32_TINY, FP32_MAX)
-    combined_status = combined_status | _factor_status(global_scale, factor_1, FP32_TINY, FP32_MAX)
+    combined_status = combined_status | _factor_status(scale_1, factor_1, FP32_TINY, FP32_MAX)
+    if not DYNAMIC:
+        scale_bits = global_scale.to(tl.int32, bitcast=True)
+        different = scale_bits != scale_1.to(tl.int32, bitcast=True)
     if COUNT == 3:
         factor_2 = tl.load(FACTOR_2).to(tl.float32)
-        combined_status = combined_status | _factor_status(global_scale, factor_2, FP32_TINY, FP32_MAX)
-    tl.store(GLOBAL_SCALE, global_scale)
+        if DYNAMIC:
+            scale_2 = global_scale
+        else:
+            scale_2 = tl.load(INPUT_SCALE_2).to(tl.float32)
+            different = different | (scale_bits != scale_2.to(tl.int32, bitcast=True))
+        combined_status = combined_status | _factor_status(scale_2, factor_2, FP32_TINY, FP32_MAX)
+    if DYNAMIC:
+        tl.store(GLOBAL_SCALE, global_scale)
+    else:
+        combined_status = combined_status | (different.to(tl.int32) << 4)
     tl.store(STATUS, combined_status)
 
 
@@ -173,8 +193,10 @@ def group_global_scale_and_check_device(
     minimum: torch.Tensor,
     maximum: torch.Tensor,
     factors: tuple[torch.Tensor, ...],
+    *,
+    input_scales: tuple[torch.Tensor, ...] | None = None,
 ) -> tuple[torch.Tensor, torch.Tensor]:
-    """Queue the grouped check on the current stream and return a fresh device status word."""
+    """Queue the grouped check on the current stream. Bit 4 flags unequal calibrated scales."""
     if not isinstance(factors, tuple) or len(factors) not in (2, 3):
         raise ValueError("factors must be a tuple of two or three scalar FP32 tensors")
     if (
@@ -195,7 +217,28 @@ def group_global_scale_and_check_device(
         ):
             raise ValueError("factors must be scalar FP32 tensors on the extrema device")
 
-    global_scale = torch.empty((), dtype=torch.float32, device=minimum.device)
+    dynamic = input_scales is None
+    if input_scales is None:
+        global_scale = torch.empty((), dtype=torch.float32, device=minimum.device)
+        scale_1 = scale_2 = global_scale
+    else:
+        if (
+            not isinstance(input_scales, tuple)
+            or len(input_scales) != len(factors)
+            or any(
+                not isinstance(scale, torch.Tensor)
+                or scale.device != minimum.device
+                or scale.dtype is not torch.float32
+                or scale.layout != torch.strided
+                or scale.numel() != 1
+                or scale.is_neg()
+                or scale.data_ptr() % 4
+                for scale in input_scales
+            )
+        ):
+            raise ValueError("input scales must be scalar FP32 tensors on the extrema device, one per factor")
+        global_scale = input_scales[0].reshape(())
+        scale_1, scale_2 = input_scales[1], input_scales[-1]
     status = torch.empty((), dtype=torch.int32, device=minimum.device)
     factor_2 = factors[2] if len(factors) == 3 else factors[0]
     with torch.cuda.device(minimum.device):
@@ -206,8 +249,11 @@ def group_global_scale_and_check_device(
             factors[1],
             factor_2,
             global_scale,
+            scale_1,
+            scale_2,
             status,
             len(factors),
+            dynamic,
             _FP32_TINY,
             _FP32_MAX,
             num_warps=1,

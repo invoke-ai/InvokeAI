@@ -25,6 +25,40 @@ _NATIVE_PACK_CASES = (
     "z-image-2048-joint-text512-w1-w3",
     "z-image-2048-image-refiner-qkv",
 )
+_SQUARE_TILE = (128, 128, 128, 4, 3)
+_GB10_Z_GROUPS = {
+    ("group", (tuning.ProjectionShape(rows, n, 3840, chunk, False, True),) * count, ()): (_SQUARE_TILE,) * count
+    for rows, n, chunk, count in (
+        (4224, 3840, 2960, 3),
+        (4224, 10240, 4128, 2),
+        (3200, 3840, 2960, 3),
+        (3200, 10240, 3200, 2),
+    )
+}
+_N1X_Z_GROUPS = _GB10_Z_GROUPS | {
+    ("group", (tuning.ProjectionShape(4224, 10240, 3840, 4128, False, True),) * 2, ()): ((128, 128, 128, 4, 2),) * 2
+}
+_GB10_Z_SINGLES = {
+    ("single", (tuning.ProjectionShape(rows, n, k, chunk, False, True),), ()): (_SQUARE_TILE,)
+    for rows, n, k, chunk in (
+        (4224, 3840, 3840, 2960),
+        (4224, 10240, 3840, 4128),
+        (4224, 3840, 10240, 3680),
+        (3200, 3840, 3840, 2960),
+        (3200, 10240, 3840, 3200),
+        (3200, 3840, 10240, 3200),
+    )
+}
+_N1X_Z_SINGLES = {
+    ("single", (tuning.ProjectionShape(rows, n, k, chunk, False, True),), ()): (tile,)
+    for rows, n, k, chunk, tile in (
+        (4224, 3840, 3840, 2960, _SQUARE_TILE),
+        (4224, 10240, 3840, 4128, (128, 128, 128, 4, 2)),
+        (4224, 3840, 10240, 3680, (64, 128, 128, 4, 3)),
+        (3200, 3840, 3840, 2960, _SQUARE_TILE),
+        (3200, 3840, 10240, 3200, _SQUARE_TILE),
+    )
+}
 _QWEN_SINGLE_PROFILES = (
     (tuning.ProjectionShape(512, 12288, 4096, 512, False, False), ((64, 128, 128, 4, 3),)),
     (tuning.ProjectionShape(4096, 3072, 3072, 2144, True, True), ((128, 128, 128, 4, 3),)),
@@ -166,7 +200,7 @@ def test_release_native_packing_matches_only_rechecked_reachable_stages(monkeypa
     monkeypatch.setattr(tuning, "_RELEASE_PROFILES", profiles)
     monkeypatch.setattr(tuning, "_PROFILES", profiles)
     cases = bench._cases() | bench._shared_cases()
-    expected = {cases[label] for label in _NATIVE_PACK_CASES}
+    expected = {cases[label] for label in _NATIVE_PACK_CASES} | _GB10_Z_GROUPS.keys() | _GB10_Z_SINGLES.keys()
     assert {
         stage
         for by_stack in profiles.values()
@@ -377,11 +411,48 @@ def test_release_enables_only_rechecked_image_groups(monkeypatch, request, build
     excluded = {"z-image-context-refiner-text512-qkv", "z-image-context-refiner-text512-w1-w3"}
     if fingerprint == tuning._N1X_STACK:
         excluded.add("z-image-1024-image-refiner-w1-w3")
-        assert not any(tuning._uses_native_packing(context, stage, tiles) for stage, tiles in shipped.items())
     tile = (128, 128, 128, 4, 3)
-    assert {stage: tiles for stage, tiles in shipped.items() if not any(shape.bias for shape in stage[1])} == {
-        stage: (tile,) * len(stage[1]) for name, stage in bench._shared_cases().items() if name not in excluded
-    }
+    expected = {stage: (tile,) * len(stage[1]) for name, stage in bench._shared_cases().items() if name not in excluded}
+    expected.update(_GB10_Z_GROUPS if fingerprint == tuning._GB10_STACK else _N1X_Z_GROUPS)
+    assert {stage: tiles for stage, tiles in shipped.items() if not any(shape.bias for shape in stage[1])} == expected
+
+
+@pytest.mark.parametrize("build_fixture", ["gb10_build", "n1x_build"])
+def test_calibrated_z_profiles_require_exact_stack_shapes_and_tiles(monkeypatch, request, build_fixture):
+    context = request.getfixturevalue(build_fixture)
+    monkeypatch.setattr(tuning, "_N1X_BIAS_ROUNDING", tuning._n1x_bias_rounding())
+    fingerprint = tuning.stack_fingerprint(context)
+    profiles = tuning._release_profiles()
+    monkeypatch.setattr(tuning, "_RELEASE_PROFILES", profiles)
+    monkeypatch.setattr(tuning, "_PROFILES", profiles)
+    expected = _GB10_Z_GROUPS | _GB10_Z_SINGLES if fingerprint == tuning._GB10_STACK else _N1X_Z_GROUPS | _N1X_Z_SINGLES
+    assert {
+        stage: tiles
+        for table in profiles.values()
+        for stage, tiles in table.get(fingerprint, {}).items()
+        if all(shape.calibrated and not shape.bias for shape in stage[1])
+    } == expected
+    if fingerprint == tuning._N1X_STACK:
+        assert {
+            stage
+            for table in profiles.values()
+            for stage, tiles in table.get(fingerprint, {}).items()
+            if tuning._uses_native_packing(context, stage, tiles)
+        } == expected.keys()
+    for stage, tiles in expected.items():
+        kind, shapes, order = stage
+        shape = shapes[0]
+        assert tuning.select_triton_tiles(context, kind, shapes, order=order) == tiles
+        assert tuning._uses_native_packing(context, stage, tiles)
+        assert not tuning._uses_native_packing(context, stage, ((32, 64, 64, 4, 2),) * len(shapes))
+        assert tuning.select_triton_tiles(replace(context, driver="different"), kind, shapes, order=order) is None
+        for variant in (
+            shape._replace(rows=shape.rows - 16),
+            shape._replace(chunk_rows=shape.chunk_rows - 16),
+            shape._replace(bias=True),
+            shape._replace(calibrated=False),
+        ):
+            assert tuning.select_triton_tiles(context, kind, (variant,) + shapes[1:], order=order) is None
 
 
 def test_other_platforms_keep_fused_bias_rounding(monkeypatch, profiled_stack):
@@ -502,19 +573,26 @@ def test_shipped_profiles_match_protected_pytorch_on_hardware(monkeypatch):
     monkeypatch.setattr(matmul, "_nvfp4_compute_override", True)
     rng = torch.Generator(device=device).manual_seed(10729)
     cases = bench._cases() | bench._shared_cases()
-    native_stages = {cases[label] for label in _NATIVE_PACK_CASES} if fingerprint == tuning._GB10_STACK else set()
+    native_stages = (
+        {cases[label] for label in _NATIVE_PACK_CASES} | _GB10_Z_GROUPS.keys() | _GB10_Z_SINGLES.keys()
+        if fingerprint == tuning._GB10_STACK
+        else _N1X_Z_GROUPS.keys() | _N1X_Z_SINGLES.keys()
+    )
 
     def check_stage(stage):
         fixture = bench._fixture(stage, device, rng)
         image_group = stage[0] == "group" and all(not shape.bias for shape in stage[1])
+        dynamic_image_group = image_group and not bench._calibrated_group(stage)
         if image_group:
-            assert matmul.has_nvfp4_image_group_profile(fixture.query, stage[1][0].n, len(stage[1]))
+            assert matmul.has_nvfp4_image_group_profile(
+                fixture.query, stage[1][0].n, len(stage[1]), calibrated=stage[1][0].calibrated
+            )
 
         def candidate(f):
             return bench._stage_call(stage, f)
 
         def reference(f):
-            return tuple(module(f.query) for module in f.modules) if image_group else candidate(f)
+            return tuple(module(f.query) for module in f.modules) if dynamic_image_group else candidate(f)
 
         initial_fallbacks = matmul.health.matmul_health.fallback_counts()
 
@@ -531,7 +609,7 @@ def test_shipped_profiles_match_protected_pytorch_on_hardware(monkeypatch):
 
         with monkeypatch.context() as protected:
             protected.setattr(tuning, "_PROFILES", {})
-            if image_group:
+            if dynamic_image_group:
                 for module, shape in zip(fixture.modules, stage[1], strict=True):
                     bench._verify_warm_route(
                         lambda f, linear=module: linear(f.query), (fixture,), ("single", (shape,), ()), custom=False
@@ -540,34 +618,41 @@ def test_shipped_profiles_match_protected_pytorch_on_hardware(monkeypatch):
                 bench._verify_warm_route(reference, (fixture,), stage, custom=False)
         assert matmul.health.matmul_health.fallback_counts() == initial_fallbacks, (stage, "warm reference")
         pack_modes = []
+        kernel = kernels._pack_activation_kernel
+        launch = kernel.run
+        status_index = kernel.arg_names.index("STATUS")
+        native_index = kernel.arg_names.index("NATIVE_CONVERSION")
         pack = kernels._pack_activation
 
-        def observe_pack(x, scale, status, *, native_conversion=False):
-            pack_modes.append(native_conversion)
-            return pack(x, scale, status, native_conversion=native_conversion)
+        def observe_pack(*args, **kwargs):
+            result = launch(*args, **kwargs)
+            if args[status_index] is not None:
+                pack_modes.append(args[native_index])
+            return result
 
         with monkeypatch.context() as warm:
-            warm.setattr(kernels, "_pack_activation", observe_pack)
-            bench._verify_warm_route(candidate, (fixture,), stage, custom=True)
-        assert set(pack_modes) == {stage in native_stages}, stage
+            warm.setattr(kernel, "run", observe_pack)
+            route = bench._verify_warm_route(candidate, (fixture,), stage, custom=True)
+        expected_chunks = route["guarded_pack_activation"]
+        assert expected_chunks and pack_modes == [stage in native_stages] * expected_chunks, stage
         assert matmul.health.matmul_health.fallback_counts() == initial_fallbacks, (stage, "warm candidate")
 
         if stage in native_stages:
-            expected_chunks = len(pack_modes)
             pack_modes.clear()
 
             def compare_pack(x, scale, status, *, native_conversion=False):
                 assert native_conversion and status is not None
-                packed, grid = observe_pack(x, scale, status, native_conversion=True)
+                packed, grid = pack(x, scale, status, native_conversion=True)
                 software_packed, software_grid = pack(x, scale, status, native_conversion=False)
                 assert torch.equal(packed, software_packed), (stage, x.shape, "packed bytes")
                 assert torch.equal(grid, software_grid), (stage, x.shape, "scale grid")
                 return packed, grid
 
             with monkeypatch.context() as parity:
+                parity.setattr(kernel, "run", observe_pack)
                 parity.setattr(kernels, "_pack_activation", compare_pack)
                 candidate(fixture)
-            assert pack_modes == [True] * expected_chunks, stage
+            assert pack_modes == [True, False] * expected_chunks, stage
             assert matmul.health.matmul_health.fallback_counts() == initial_fallbacks, (stage, "full pack parity")
 
     for stage in stages:

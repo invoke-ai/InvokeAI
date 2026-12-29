@@ -53,12 +53,13 @@ def traced_cpu(monkeypatch):
     return device
 
 
-def _linear(*, bias=False, decoded=False):
+def _linear(*, bias=False, decoded=False, input_scale=None):
     return nvfp4.NVFP4Linear(
         torch.zeros(128, 32, dtype=torch.uint8),
         torch.zeros(128, 4, dtype=torch.uint8).view(torch.float8_e4m3fn),
         torch.ones(()),
         torch.zeros(128) if bias else None,
+        input_scale=input_scale,
         full_precision_matmul=decoded,
     )
 
@@ -219,6 +220,43 @@ def test_trace_attributes_completed_ordered_routes_and_exports_replay_shapes(mon
     replay = benchmark_nvfp4._read_trace_shapes(shapes_path)
     assert [stage[0] for stage in replay.values()] == ["group", "cross", "single"]
     assert replay["trace-002"][2] == (2, 0, 1)
+
+
+def test_trace_exports_published_calibrated_groups_and_retains_declines(monkeypatch, tmp_path, traced_cpu):
+    x = torch.zeros(19, 64)
+    modules = (_linear(input_scale=torch.tensor(0.02)), _linear(input_scale=torch.tensor(0.02)))
+    marker = _CapabilityKey(build="test", device=traced_cpu, dtype=x.dtype, concurrency_mode="serial")
+    triton = SimpleNamespace(triton_matmul=lambda activation: activation.new_zeros(len(activation), 128))
+
+    def deferred(selected, projection, *, input_scales):
+        assert all(shape.calibrated for shape in selected.shapes)
+        assert input_scales[0] is projection.input_scale
+        if not torch.equal(*input_scales):
+            return None
+        native = matmul._load_triton_matmul()
+        return tuple(native.triton_matmul(projection.x) for _ in projection.operands)
+
+    monkeypatch.setattr(matmul, "_qualified_context", lambda *args: marker)
+    monkeypatch.setattr(matmul, "_projection_group_layout", lambda *args: (128, 64))
+    monkeypatch.setattr(matmul, "_load_triton_matmul", lambda: triton)
+    monkeypatch.setattr(matmul.tuning, "has_triton_profiles", lambda kind, **kwargs: kind == "group")
+    monkeypatch.setattr(matmul.tuning, "select_triton_tiles", lambda *args, **kwargs: ((16, 64, 64, 4, 2),) * 2)
+    monkeypatch.setattr(matmul._triton_strategy, "run", deferred)
+    with trace_nvfp4._trace(traced_cpu) as trace:
+        assert isinstance(matmul.try_nvfp4_projections(x, modules), tuple)
+        modules[1].input_scale.fill_(0.04)
+        assert matmul.try_nvfp4_projections(x, modules) is None
+    published, declined = trace.report()["stages"]
+    expected = benchmark_nvfp4._custom("group", [19, 128, 64, 2], bias=False, calibrated=True, perturbed=False)
+    assert published["stage"] == expected and published["replayable"]
+    assert published["counts"]["triton_hits"] == 1
+    assert declined["route"] == "declined" and not declined["replayable"]
+    assert all(shape.calibrated for shape in declined["stage"][1])
+    assert declined["counts"]["triton_misses"] == 1
+    assert declined["counts"].get("triton_retries", 0) == 0
+    path = tmp_path / "shapes.json"
+    trace.write_shapes(path)
+    assert benchmark_nvfp4._read_trace_shapes(path) == {"trace-001": expected}
 
 
 def test_trace_restores_dispatch_when_forward_raises_and_rejects_decode_only(monkeypatch, traced_cpu):

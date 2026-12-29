@@ -1,4 +1,4 @@
-"""Share dynamic NVFP4 packs across Z-Image's built-in attention and feed-forward projections."""
+"""Share compatible NVFP4 packs across Z-Image's built-in attention and feed-forward projections."""
 
 import torch
 from diffusers.models.attention_processor import Attention
@@ -39,7 +39,7 @@ class NVFP4ZSingleStreamAttnProcessor(ZSingleStreamAttnProcessor):
             and ZSingleStreamAttnProcessor.__call__ is _PROCESSOR_CALL
         ):
             modules = (attn.to_q, attn.to_k, attn.to_v)
-            if image_group_is_profiled(hidden_states, modules):
+            if image_group_is_profiled(hidden_states, modules, allow_calibrated=True):
                 attn = GroupedAttentionProjections(attn, _ATTENTION_FORWARD, ("to_q", "to_k", "to_v"), hidden_states)
         return super().__call__(attn, hidden_states, encoder_hidden_states, attention_mask, freqs_cis)
 
@@ -52,7 +52,7 @@ class _NVFP4FeedForward(FeedForward):
         modules = (self.w1, self.w3)
         if (
             type(self) is _NVFP4FeedForward
-            and image_group_is_profiled(x, modules)
+            and image_group_is_profiled(x, modules, allow_calibrated=True)
             and module_allows_grouping(self, _NVFP4_FEED_FORWARD)
             and FeedForward.forward is _FEED_FORWARD
             and type(self)._forward_silu_gating is _SILU_GATING

@@ -51,12 +51,18 @@ def is_biasless_nvfp4(module: torch.nn.Module) -> bool:
     return type(module) in (NVFP4Linear, CustomNVFP4Linear) and module.bias is None
 
 
-def image_group_is_profiled(x: torch.Tensor, modules: tuple[torch.nn.Module, ...]) -> bool:
+def image_group_is_profiled(
+    x: torch.Tensor, modules: tuple[torch.nn.Module, ...], *, allow_calibrated: bool = False
+) -> bool:
+    first = modules[0]
+    if torch.is_grad_enabled() or not is_biasless_nvfp4(first):
+        return False
+    calibrated = getattr(first, "input_scale", None) is not None
     return (
-        not torch.is_grad_enabled()
-        and is_biasless_nvfp4(modules[0])
-        and nvfp4_matmul.has_nvfp4_image_group_profile(x, modules[0].out_features, len(modules))
+        (allow_calibrated or not calibrated)
+        and nvfp4_matmul.has_nvfp4_image_group_profile(x, first.out_features, len(modules), calibrated=calibrated)
         and nvfp4_matmul.is_nvfp4_compute_enabled()
+        and all((getattr(module, "input_scale", None) is not None) == calibrated for module in modules[1:])
     )
 
 

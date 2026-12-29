@@ -132,6 +132,8 @@ class _Projection(NamedTuple):
 _GEMM_ROW_ALIGNMENT = 16
 _FUSED_KERNELS_MODULE = "invokeai.backend.quantization.nvfp4_matmul_kernels"
 _FusedResult = TypeVar("_FusedResult")
+_GroupGuardKey = tuple[torch.device, int] | tuple[torch.device, int, bool]
+_GROUP_SCALE_MISMATCH = 1 << 4
 _MAX_FUSED_VARIANTS = 128
 _FUSED_VALIDATION_ROWS = 256
 
@@ -541,7 +543,7 @@ def _select_fused_kernels(x: torch.Tensor, input_scale: torch.Tensor | None) -> 
     return kernels
 
 
-def _record_group_guard_failure(health_key: tuple[torch.device, int], error: Exception) -> None:
+def _record_group_guard_failure(health_key: _GroupGuardKey, error: Exception) -> None:
     if _group_guard_health.record_failure(health_key, error) is FailureOutcome.RETIRED:
         logger.warning(
             f"nvfp4 grouped scale guard failed for {health_key} ({error}); that grouped path is disabled "
@@ -569,7 +571,7 @@ def _run_fused_kernel(
     device: torch.device,
     run: Callable[[], _FusedResult],
     *,
-    group_guard_key: tuple[torch.device, int] | None = None,
+    group_guard_key: _GroupGuardKey | None = None,
 ) -> _FusedResult:
     """Retry only the same narrow Triton failures handled by the fused activation packer."""
     try:
@@ -944,7 +946,6 @@ def _projection_group_layout(x: torch.Tensor, modules: tuple[torch.nn.Module, ..
             or (type(module) is custom_linear and getattr(module, "_patches_and_weights", ()))
             or module.native_ineligibility_reason is not None
             or module.full_precision_matmul
-            or getattr(module, "input_scale", None) is not None
             or any(parameter is not None for parameter in module.parameters(recurse=False))
         ):
             return None
@@ -995,7 +996,7 @@ def _same_fp32_bits(left: torch.Tensor, right: torch.Tensor) -> bool:
         and left.dtype is torch.float32
         and right.dtype is torch.float32
         and left.numel() == right.numel() == 1
-        and torch.equal(left.reshape(1).view(torch.uint8), right.reshape(1).view(torch.uint8))
+        and torch.equal(left.reshape(()).view(torch.int32), right.reshape(()).view(torch.int32))
     )
 
 
@@ -1035,7 +1036,7 @@ def _group_guard_launch_ready(context: caps._CapabilityKey) -> bool:
 def try_nvfp4_projections(
     x: torch.Tensor, modules: tuple[torch.nn.Module, ...], *, report_replay: bool = False
 ) -> tuple[torch.Tensor, ...] | _ProjectionOutcome | None:
-    """Try 2 or 3 resident dynamic NVFP4 projections over the same activation.
+    """Try 2 or 3 resident NVFP4 projections over the same activation.
 
     Returns outputs in module order, or ``None`` before exposing any partial result. The caller then
     invokes its original projections. Existing compute qualification, grouped scale status, fused
@@ -1047,17 +1048,41 @@ def try_nvfp4_projections(
     layout = _projection_group_layout(x, modules)
     if layout is None:
         return None
+    input_scales = tuple(scale for module in modules if (scale := getattr(module, "input_scale", None)) is not None)
+    if input_scales and (
+        len(input_scales) != len(modules)
+        or any(
+            not isinstance(scale, torch.Tensor)
+            or scale.device != x.device
+            or scale.dtype is not torch.float32
+            or scale.layout != torch.strided
+            or scale.numel() != 1
+            or scale.is_neg()
+            or scale.data_ptr() % 16
+            or (torch.is_grad_enabled() and scale.requires_grad)
+            for scale in input_scales
+        )
+    ):
+        return None
     _, k = layout
     context = _qualified_context(x, k)
     if context is None:
         return None
 
-    projection = _Projection(x, tuple(map(_module_operands, modules)), context)
+    projection = _Projection(
+        x, tuple(map(_module_operands, modules)), context, input_scales[0] if input_scales else None
+    )
     if tuning.has_triton_profiles("group") and not _force_reference.get():
         if (selected := _select_triton_stage(projection)) is not None:
-            deferred = _triton_strategy.run(selected, projection)
+            deferred = (
+                _triton_strategy.run(selected, projection, input_scales=input_scales)
+                if input_scales
+                else _triton_strategy.run(selected, projection)
+            )
             if deferred is not None:
                 return deferred if isinstance(deferred, tuple) or report_replay else None
+    if input_scales:
+        return None
     protected = _reference_strategy.run(projection)
     return protected if isinstance(protected, tuple) or report_replay else None
 
@@ -1074,6 +1099,8 @@ class _ReferenceStrategy:
                 x, *operands[0], context=context, input_scale=input_scale, use_fused_activation=use_fused_activation
             )
             return None if output is None else (output,)
+        if input_scale is not None:
+            return None
         return _launch_reference_group(projection)
 
 
@@ -1102,13 +1129,13 @@ def has_deferred_nvfp4_cross_profiles() -> bool:
     return tuning.has_triton_profiles("cross") and not _force_reference.get()
 
 
-def has_nvfp4_image_group_profile(x: torch.Tensor, n: int, count: int) -> bool:
+def has_nvfp4_image_group_profile(x: torch.Tensor, n: int, count: int, *, calibrated: bool = False) -> bool:
     if not tuning.has_triton_profiles("group") or _force_reference.get() or count not in (2, 3):
         return False
     device = x.device
     if device.type != "cuda" or x.dtype is not torch.bfloat16:
         return False
-    shapes = _triton_projection_shapes(x, n, (False,))
+    shapes = _triton_projection_shapes(x, n, (False,), calibrated)
     return bool(shapes and tuning.has_image_group_stage(device, shapes * count))
 
 
@@ -1150,7 +1177,11 @@ def try_nvfp4_cross_projections(
         return None
     query_layout = _projection_group_layout(query, modules[:1])
     context_layout = _projection_group_layout(context, modules[1:])
-    if query_layout is None or context_layout is None:
+    if (
+        query_layout is None
+        or context_layout is None
+        or any(getattr(module, "input_scale", None) is not None for module in modules)
+    ):
         return None
     query_context = _qualified_context(query, query_layout[1])
     key_context = _qualified_context(context, context_layout[1])
@@ -1171,7 +1202,7 @@ class _GuardRejected(Exception):
 
 
 class _TritonDeclined(Exception):
-    """The stage became ineligible before submitting any work."""
+    """The stage declined without publishing outputs."""
 
 
 class _TritonRetry(Exception):
@@ -1265,7 +1296,7 @@ class _TritonStrategy:
         self._unsupported: OrderedDict[tuple, None] = OrderedDict()
         self._lock = threading.Lock()
 
-    def _ready(self, context: caps._CapabilityKey, group_key: tuple[torch.device, int] | None) -> bool:
+    def _ready(self, context: caps._CapabilityKey, group_key: _GroupGuardKey | None) -> bool:
         return (
             is_nvfp4_compute_enabled()
             and not self._health.is_retired(context.device)
@@ -1275,7 +1306,7 @@ class _TritonStrategy:
             and caps.check_launch(context)
         )
 
-    def _check_ready(self, context: caps._CapabilityKey, group_key: tuple[torch.device, int] | None) -> None:
+    def _check_ready(self, context: caps._CapabilityKey, group_key: _GroupGuardKey | None) -> None:
         if not self._ready(context, group_key):
             raise _ContextChanged
 
@@ -1288,11 +1319,19 @@ class _TritonStrategy:
         selected: _TritonSelection,
         *projections: _Projection,
         order: tuple[int, ...] = (),
+        input_scales: tuple[torch.Tensor, ...] = (),
     ) -> tuple[torch.Tensor, ...] | _ProjectionOutcome | None:
         x, _, context, input_scale = projections[0]
         stage, shapes, tiles = selected
         arity = len(projections[-1].operands)
-        group_key = (context.device, arity) if arity > 1 else None
+        calibrated_group = stage == "group" and input_scale is not None
+        if bool(input_scales) != calibrated_group or (
+            input_scales and (len(input_scales) != arity or input_scale is not input_scales[0])
+        ):
+            return None
+        group_key: _GroupGuardKey | None = (context.device, arity) if arity > 1 else None
+        if calibrated_group:
+            group_key = (context.device, arity, True)
         if not self._ready(context, group_key) or not all(map(_triton_projection_supported, projections)):
             return None
         native_conversion = tuning._uses_native_packing(context, (stage, shapes, order), tiles)
@@ -1337,6 +1376,7 @@ class _TritonStrategy:
                         group_key,
                         first=first,
                         native_conversion=native_conversion,
+                        input_scales=input_scales,
                     )
                 except (OSError, RuntimeError, CalledProcessError) as error:
                     self._recover_launch(device=x.device, key=key, error=error, mm=mm)
@@ -1398,6 +1438,7 @@ class _TritonStrategy:
         *,
         first: bool,
         native_conversion=False,
+        input_scales: tuple[torch.Tensor, ...] = (),
     ):
         projections = tuple(
             _Projection(
@@ -1426,9 +1467,12 @@ class _TritonStrategy:
                     functools.partial(kernels.global_scale_and_check_device, minimum, maximum, factors[0], input_scale),
                 )
             else:
+                check = functools.partial(kernels.group_global_scale_and_check_device, minimum, maximum, factors)
+                if input_scales:
+                    check = functools.partial(check, input_scales=input_scales)
                 g, status = _run_fused_kernel(
                     x.device,
-                    functools.partial(kernels.group_global_scale_and_check_device, minimum, maximum, factors),
+                    check,
                     group_guard_key=group_key,
                 )
             guards[i] = _DeviceGuard(minimum, maximum, g, status)
@@ -1436,7 +1480,7 @@ class _TritonStrategy:
         guards = tuple(guard for guard in guards if guard is not None)
         if first:
             self._check_ready(context, group_key)
-            self._resolve_guards(projections, guards, group_key, first=True)
+            self._resolve_guards(projections, guards, group_key, first=True, input_scales=input_scales)
 
         pack = kernels.guarded_pack_activation
         if native_conversion:
@@ -1494,7 +1538,7 @@ class _TritonStrategy:
             outputs[i] = tuple(output.view(*x.shape[:-1], n) for output in result)
         self._check_ready(context, group_key)
         if not first:
-            self._resolve_guards(projections, guards, group_key)
+            self._resolve_guards(projections, guards, group_key, input_scales=input_scales)
         self._check_ready(context, group_key)
         return tuple(output for group in outputs for output in group)
 
@@ -1502,17 +1546,31 @@ class _TritonStrategy:
         self,
         projections: tuple[_Projection, ...],
         guards: tuple[_DeviceGuard, ...],
-        group_key: tuple[torch.device, int] | None,
+        group_key: _GroupGuardKey | None,
         *,
         first: bool = False,
+        input_scales: tuple[torch.Tensor, ...] = (),
     ) -> None:
         statuses = _read_device_guards(guards)
         for (x, operands, context, input_scale), (minimum, maximum, g, _), status in zip(
             projections, guards, statuses, strict=True
         ):
             try:
-                if status & ~15:
+                known_bits = 15 | _GROUP_SCALE_MISMATCH if input_scales else 15
+                if status & ~known_bits:
                     raise validation.NVFP4ValidationError("unexpected deferred scale status")
+                mismatch = bool(status & _GROUP_SCALE_MISMATCH)
+                if first and input_scales:
+                    self._check_ready(context, group_key)
+                    shares_scale = all(_same_fp32_bits(input_scales[0], scale) for scale in input_scales[1:])
+                    if mismatch == shares_scale:
+                        raise validation.NVFP4ValidationError(
+                            "calibrated group scale equality differs from live scales"
+                        )
+                if mismatch:
+                    assert group_key is not None
+                    _group_guard_health.record_success(group_key)
+                    raise _TritonDeclined
                 if first:
                     self._check_ready(context, group_key)
                     validation.validate_nvfp4_device_guard(
@@ -1530,7 +1588,8 @@ class _TritonStrategy:
                 if len(operands) == 1:
                     _record_fused_failure(x.device, error)
                 else:
-                    _record_group_guard_failure((x.device, len(operands)), error)
+                    assert group_key is not None
+                    _record_group_guard_failure(group_key, error)
                 raise _RetryWithEager from None
         if group_key is not None:
             _group_guard_health.record_success(group_key)

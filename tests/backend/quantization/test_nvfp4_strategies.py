@@ -13,7 +13,7 @@ import torch
 from invokeai.backend.quantization import nvfp4_health
 from invokeai.backend.quantization import nvfp4_matmul as mm
 from invokeai.backend.quantization.nvfp4 import NVFP4Linear
-from invokeai.backend.util.triton_kernels import TritonKernelHealth
+from invokeai.backend.util.triton_kernels import MAX_CACHE_FAILURES, TritonKernelHealth
 
 
 class _Unsupported(RuntimeError):
@@ -43,6 +43,7 @@ def runtime(monkeypatch: pytest.MonkeyPatch):
         corrupt=False,
         corrupt_pack=False,
         bad_arities=set(),
+        calibrated_status_override=None,
         ready=True,
         lose_context=False,
         opt_out=False,
@@ -54,7 +55,9 @@ def runtime(monkeypatch: pytest.MonkeyPatch):
     real_selector = mm.tuning.select_triton_tiles
     chunk_rows = 2
 
-    def guard(minimum, maximum, factors, input_scale=None):
+    def guard(minimum, maximum, factors, input_scale=None, *, input_scales=()):
+        if input_scales:
+            input_scale = input_scales[0]
         dynamic = input_scale is None
         source_finite = bool(torch.isfinite(minimum) & torch.isfinite(maximum))
         g = (
@@ -75,6 +78,12 @@ def runtime(monkeypatch: pytest.MonkeyPatch):
             product = g * factor
             if not torch.isfinite(product) or product.abs() < torch.finfo(torch.float32).tiny:
                 status |= 4
+        if input_scales and any(
+            not torch.equal(input_scales[0].view(torch.int32), scale.view(torch.int32)) for scale in input_scales[1:]
+        ):
+            status |= 16
+        if input_scales and state.calibrated_status_override is not None:
+            status = state.calibrated_status_override
         device_status = torch.tensor(0 if len(factors) in state.bad_arities else status, dtype=torch.int32)
         trace.append(("guard", int(device_status), id(device_status), float(g)))
         return g, device_status
@@ -325,6 +334,108 @@ def test_first_use_group_false_zero_retires_only_its_shared_arity(runtime):
     assert not mm._fused_pack_health.is_retired(x.device)
     assert not runtime.strategy._health.is_retired(x.device)
     assert not nvfp4_health.matmul_health.is_retired(x.device)
+
+
+def test_calibrated_group_mismatch_discards_results_and_next_equal_call_qualifies(runtime):
+    x = torch.ones((5, 64), dtype=torch.bfloat16)
+    scales = (torch.full((3,), 0.125)[::3], torch.full((3,), 0.25)[::3])
+    assert all(scale.is_contiguous() and scale.stride() == (3,) for scale in scales)
+    modules = (_layer(1, input_scale=scales[0]), _layer(2, input_scale=scales[1]))
+
+    def project():
+        return mm.try_nvfp4_projections(x, modules, report_replay=True)
+
+    assert project() is None
+    assert [entry[0] for entry in runtime.trace] == ["guard", "resolve"]
+    modules[1].input_scale.copy_(modules[0].input_scale)
+    runtime.trace.clear()
+    outputs = project()
+    assert isinstance(outputs, tuple)
+    assert all(torch.all(output == value) for value, output in enumerate(outputs, 1))
+    assert [entry[0] for entry in runtime.trace[:3]] == ["guard", "resolve", "pack"]
+    del outputs
+
+    modules[1].input_scale.fill_(0.25)
+    assert project() is None
+    assert all(ref() is None for ref in runtime.outputs)
+    assert not mm._group_guard_health.is_retired((x.device, 2, True))
+    assert not nvfp4_health.matmul_health.fallback_counts()
+    modules[1].input_scale.copy_(modules[0].input_scale)
+    x[-1, -1] = float("nan")
+    assert project() is mm.NVFP4_PROJECTION_REPLAY
+    assert nvfp4_health.matmul_health.fallback_counts() == {"triton_input_range": 1}
+    x[-1, -1] = 1
+    assert isinstance(project(), tuple)
+
+
+def test_calibrated_group_checks_alignment_of_a_warmed_later_scale(runtime):
+    x = torch.ones((5, 64), dtype=torch.bfloat16)
+    aligned = torch.tensor(0.125)
+    modules = (_layer(1, input_scale=torch.tensor(0.125)), _layer(2, input_scale=aligned))
+
+    def project():
+        return mm.try_nvfp4_projections(x, modules, report_replay=True)
+
+    assert isinstance(project(), tuple)
+    unaligned = torch.full((2,), 0.125)[1:]
+    assert unaligned.data_ptr() % 16 and unaligned.data_ptr() % 4 == 0
+    modules[1].input_scale = unaligned
+    runtime.trace.clear()
+    assert project() is None
+    assert runtime.trace == []
+    modules[1].input_scale = aligned
+    assert isinstance(project(), tuple)
+
+
+def test_calibrated_mismatch_clears_guard_failure_streak_without_retiring_it(runtime, monkeypatch):
+    x = torch.ones((5, 64), dtype=torch.bfloat16)
+    modules = (_layer(1, input_scale=torch.tensor(0.125)), _layer(2, input_scale=torch.tensor(0.125)))
+    kernels = mm._load_fused_activation_kernels()
+    guard = kernels.group_global_scale_and_check_device
+    cache_failure = False
+
+    def intermittent_guard(*args, **kwargs):
+        if cache_failure:
+            raise OSError(5, "Triton cache write failed")
+        return guard(*args, **kwargs)
+
+    def project():
+        return mm.try_nvfp4_projections(x, modules, report_replay=True)
+
+    monkeypatch.setattr(kernels, "group_global_scale_and_check_device", intermittent_guard)
+    assert isinstance(project(), tuple)
+    guard_key = (x.device, 2, True)
+    for _ in range(MAX_CACHE_FAILURES + 1):
+        cache_failure = True
+        assert project() is mm.NVFP4_PROJECTION_REPLAY
+        cache_failure = False
+        modules[1].input_scale.fill_(0.25)
+        assert project() is None
+        assert not mm._group_guard_health.is_retired(guard_key)
+    cache_failure = True
+    assert project() is mm.NVFP4_PROJECTION_REPLAY
+    cache_failure = False
+    modules[1].input_scale.fill_(0.125)
+    assert isinstance(project(), tuple)
+    cache_failure = True
+    for _ in range(MAX_CACHE_FAILURES):
+        assert project() is mm.NVFP4_PROJECTION_REPLAY
+    assert mm._group_guard_health.is_retired(guard_key)
+    assert not mm._group_guard_health.is_retired((x.device, 2))
+    cache_failure = False
+    assert project() is None
+
+
+@pytest.mark.parametrize("status", [0, 48], ids=["false-equality", "unknown-bit-with-mismatch"])
+def test_calibrated_group_wrong_status_retires_static_guard_before_writing_outputs(runtime, status):
+    x = torch.ones((5, 64), dtype=torch.bfloat16)
+    modules = (_layer(1, input_scale=torch.tensor(0.125)), _layer(2, input_scale=torch.tensor(0.25)))
+    runtime.state.calibrated_status_override = status
+    assert mm.try_nvfp4_projections(x, modules, report_replay=True) is mm.NVFP4_PROJECTION_REPLAY
+    assert [entry[0] for entry in runtime.trace] == ["guard", "resolve"]
+    assert mm._group_guard_health.is_retired((x.device, 2, True))
+    assert not mm._group_guard_health.is_retired((x.device, 2))
+    assert isinstance(mm.try_nvfp4_projections(x, (_layer(1), _layer(2))), tuple)
 
 
 def test_first_use_scalar_false_zero_replays_real_eager_guard_before_multiply(runtime, monkeypatch):

@@ -119,7 +119,7 @@ def test_trace_replay_preserves_stage_and_projection_order_on_recheck(monkeypatc
     query = bench.ProjectionShape(7, 128, 64, 7, False, False)
     stages = {
         "trace-003": ("single", (single,), ()),
-        "trace-002": ("group", (unbiased, biased), ()),
+        "trace-002": ("group", (unbiased._replace(calibrated=True), single), ()),
         "trace-001": ("cross", (query, biased, unbiased), (2, 0, 1)),
     }
     bench.write_trace_shapes(trace, stages)
@@ -139,6 +139,12 @@ def test_trace_replay_preserves_stage_and_projection_order_on_recheck(monkeypatc
     bench.main()
     assert benchmark_cli == list(first.values())
     assert json.loads(recheck.read_text(encoding="utf-8"))["cases"] == first
+
+
+def test_custom_calibrated_group_preserves_each_projection_flag(capsys, benchmark_cli):
+    bench.main(["--group", "19", "128", "64", "2", "--no-bias", "--calibrated"])
+    record = json.loads(capsys.readouterr().out)["cases"]["custom-group"]
+    assert record["stage"] == ["group", [[19, 128, 64, 19, False, True]] * 2, []]
 
 
 @pytest.fixture
@@ -490,6 +496,16 @@ def test_cli_requires_cuda_before_creating_a_report(monkeypatch, capsys, tmp_pat
             "flags must be booleans",
         ),
         (
+            b'[{"label":"trace-001","kind":"group","projections":[[19,128,64,19,false,true],'
+            b'[19,128,64,19,false,false]],"order":[]}]',
+            "same calibration mode",
+        ),
+        (
+            b'[{"label":"trace-001","kind":"cross","projections":[[19,128,64,19,false,true],'
+            b'[19,128,64,19,false,false],[19,128,64,19,false,false]],"order":[0,1,2]}]',
+            "supported for singles and groups",
+        ),
+        (
             b'[{"label":"trace-001","kind":"single","projections":[[65536,16384,6144,2560,false,false]],"order":[]}]',
             "size limit",
         ),
@@ -500,6 +516,8 @@ def test_cli_requires_cuda_before_creating_a_report(monkeypatch, capsys, tmp_pat
         "wrong-chunk",
         "mixed-group-shapes",
         "nonboolean-bias",
+        "mixed-calibration",
+        "calibrated-cross",
         "fixture-size-limit",
     ),
 )
@@ -526,19 +544,27 @@ def _patch_triton(monkeypatch, run):
     )
 
 
-def test_group_preflight_checks_shared_packed_bytes_and_reuses_them_for_each_multiply(monkeypatch):
-    first = bench.ProjectionShape(19, 128, 64, 16, False, False)
+@pytest.mark.parametrize("calibrated", [False, True], ids=["dynamic", "calibrated"])
+def test_group_preflight_checks_shared_packed_bytes_and_reuses_them_for_each_multiply(monkeypatch, calibrated):
+    first = bench.ProjectionShape(19, 128, 64, 16, False, calibrated)
     second = first._replace(bias=True)
     stage = ("group", (first, second), ())
     fixture = bench._fixture(stage, torch.device("cpu"), torch.Generator().manual_seed(9))
     scale = torch.tensor(0.01)
     checks = []
+    singles = []
     packs = []
     multiplies = []
 
-    def guard(_minimum, _maximum, factors):
-        checks.append(factors)
-        return scale, torch.zeros((), dtype=torch.int32)
+    def guard(_minimum, _maximum, factors, *, input_scales=None):
+        checks.append((factors, input_scales))
+        if input_scales is None:
+            return scale, torch.zeros((), dtype=torch.int32)
+        return input_scales[0], torch.tensor(0 if torch.equal(*input_scales) else 16, dtype=torch.int32)
+
+    def single(_minimum, _maximum, factor, input_scale):
+        singles.append((factor, input_scale))
+        return input_scale, 0
 
     def pack(x, _g, *, source_checked):
         assert source_checked
@@ -560,17 +586,46 @@ def test_group_preflight_checks_shared_packed_bytes_and_reuses_them_for_each_mul
     kernels = SimpleNamespace(
         group_global_scale_and_check_device=guard,
         group_global_scale_and_check=lambda *args: (guard(*args)[0], 0),
+        global_scale_and_check=single,
+        global_scale_and_check_device=lambda *args: (single(*args)[0], torch.zeros((), dtype=torch.int32)),
         fused_activation=pack,
         guarded_pack_activation=guarded_pack,
     )
     monkeypatch.setattr(quantization, "nvfp4_matmul_kernels", kernels, raising=False)
     monkeypatch.setattr(bench.matmul, "_scaled_mm", multiply)
     packed = bench._prepack(stage, (fixture,))
-    assert packs == [16, 3]
-    assert len(checks) == 2
-    for factors in checks:
+    assert packs == ([16, 16, 3, 3] if calibrated else [16, 3])
+    assert len(checks) == (1 if calibrated else 2)
+    for factors, input_scales in checks:
         assert len(factors) == 2
         assert all(factor is module.weight_scale_2 for factor, module in zip(factors, fixture.modules, strict=True))
+        if calibrated:
+            assert all(g is module.input_scale for g, module in zip(input_scales, fixture.modules, strict=True))
+        else:
+            assert input_scales is None
+    if calibrated:
+        assert len(singles) == 2
+        for (factor, g), module in zip(singles, fixture.modules, strict=True):
+            assert factor is module.weight_scale_2 and g is module.input_scale
+        assert fixture.modules[0].input_scale is not fixture.modules[1].input_scale
+        fixture.modules[1].input_scale.fill_(0.004)
+        with pytest.raises(bench._Rejected, match="status 16"):
+            bench._prepack(stage, (fixture,))
+        fixture.modules[1].input_scale.copy_(fixture.modules[0].input_scale)
+
+        def measure(fn, samples, *_):
+            fn(samples[0])
+            return bench._Timing(1, 0, 0, 0, 0)
+
+        monkeypatch.setattr(bench, "_time", measure)
+        checks.clear()
+        singles.clear()
+        packs.clear()
+        report = bench._preparation_timings(stage, (fixture,), SimpleNamespace(iterations=1), torch.device("cpu"))
+        assert "reference_activation_extrema" in report
+        assert len(checks) == 3
+        assert len(singles) == 4
+        assert packs == [16, 3, 16, 3]
     assert len(multiplies) == 4
     for i, (left, right) in enumerate(zip(packed[first], packed[second], strict=True)):
         assert left.rows == right.rows == packs[i]
@@ -583,6 +638,62 @@ def test_group_preflight_checks_shared_packed_bytes_and_reuses_them_for_each_mul
     corrupt_pack = True
     with pytest.raises(bench._Rejected, match="pack bytes differ"):
         bench._prepack(stage, (fixture,))
+
+
+def test_calibrated_group_warm_routes_measure_independent_singles_and_shared_candidate(monkeypatch):
+    stage = bench._custom("group", [19, 128, 64, 2], bias=False, calibrated=True, perturbed=False)
+    fixture = bench._fixture(stage, torch.device("cpu"), torch.Generator().manual_seed(9))
+    active = False
+    used_scales = []
+
+    def guard(*_args):
+        return torch.zeros((), dtype=torch.int32)
+
+    kernels = SimpleNamespace(
+        global_scale_and_check_device=guard,
+        group_global_scale_and_check_device=guard,
+        fused_activation=lambda x: x,
+        guarded_pack_activation=lambda x: x,
+    )
+    native = SimpleNamespace(triton_matmul=lambda x: x.new_zeros((*x.shape[:-1], 128)))
+
+    def protected(module, x):
+        used_scales.append(module.input_scale)
+        assert kernels.global_scale_and_check_device(module.input_scale).item() == 0
+        return bench.matmul._scaled_mm(kernels.fused_activation(x))
+
+    def candidate(x, modules):
+        assert kernels.group_global_scale_and_check_device(tuple(m.input_scale for m in modules)).item() == 0
+        packed = kernels.guarded_pack_activation(x)
+        return tuple(native.triton_matmul(packed) for _ in modules)
+
+    monkeypatch.setattr(bench.tuning, "has_triton_profiles", lambda kind: active and kind == "group")
+    monkeypatch.setattr(quantization, "nvfp4_matmul_kernels", kernels, raising=False)
+    monkeypatch.setattr(quantization, "nvfp4_triton_matmul", native, raising=False)
+    monkeypatch.setattr(torch.Tensor, "is_cuda", property(lambda _: True))
+    monkeypatch.setattr(bench.NVFP4Linear, "forward", protected)
+    monkeypatch.setattr(bench.matmul, "_scaled_mm", lambda x: x.new_zeros((*x.shape[:-1], 128)))
+    monkeypatch.setattr(bench.matmul, "try_nvfp4_projections", candidate)
+
+    def run(fixture):
+        return bench._stage_call(stage, fixture)
+
+    reference = bench._verify_warm_route(run, (fixture,), stage, custom=False)
+    assert reference["status_reads"] == reference["global_scale_and_check_device"] == reference["fused_activation"] == 2
+    assert all(scale is module.input_scale for scale, module in zip(used_scales, fixture.modules, strict=True))
+
+    active = True
+    grouped = bench._verify_warm_route(run, (fixture,), stage, custom=True)
+    assert (
+        grouped["status_reads"]
+        == grouped["group_global_scale_and_check_device"]
+        == grouped["guarded_pack_activation"]
+        == 1
+    )
+    assert reference["_scaled_mm"] == grouped["triton_matmul"] == 2
+    monkeypatch.setattr(bench.matmul, "try_nvfp4_projections", lambda *_: bench.matmul.NVFP4_PROJECTION_REPLAY)
+    with pytest.raises(bench._Rejected, match="declined or replayed"):
+        run(fixture)
 
 
 @pytest.mark.slow

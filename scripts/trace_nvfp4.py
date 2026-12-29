@@ -75,6 +75,9 @@ def _replayable(stage: Stage, resident: tuple[bool, ...], route: str) -> bool:
 
     if route not in _NATIVE_ROUTES or not all(resident):
         return False
+    kind, shapes, _ = stage
+    if kind == "group" and shapes[0].calibrated and route != "triton":
+        return False
     try:
         trace_replay_stage(*stage)
     except ValueError:

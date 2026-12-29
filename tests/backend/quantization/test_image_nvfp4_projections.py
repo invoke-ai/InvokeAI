@@ -1,4 +1,4 @@
-"""Model integration for dynamic image projection groups with a CPU stand-in for native dispatch."""
+"""Model integration for NVFP4 image projection groups with a CPU stand-in for native dispatch."""
 
 from functools import wraps
 from importlib.util import module_from_spec, spec_from_file_location
@@ -25,14 +25,17 @@ from invokeai.backend.z_image import nvfp4_projections as z_image_projections
 from tests.fixtures.quantized_payloads import nvfp4_signed_tensors
 
 
-def _pack(module, *names):
+def _pack(module, *names, input_scale=None):
     for name in names:
         tensors, _ = nvfp4_signed_tensors(name, getattr(module, name).weight >= 0)
         setattr(
             module,
             name,
             nvfp4.NVFP4Linear(
-                tensors[f"{name}.weight"], tensors[f"{name}.weight_scale"], tensors[f"{name}.weight_scale_2"]
+                tensors[f"{name}.weight"],
+                tensors[f"{name}.weight_scale"],
+                tensors[f"{name}.weight_scale_2"],
+                input_scale=torch.tensor(input_scale) if input_scale is not None else None,
             ),
         )
 
@@ -51,7 +54,9 @@ def dispatch(monkeypatch):
         return tuple(F.linear(x, module._dequantized_weight(x.device, x.dtype)) for module in modules)
 
     monkeypatch.setattr(
-        nvfp4_matmul, "has_nvfp4_image_group_profile", lambda _x, _n, _count: not nvfp4_matmul._force_reference.get()
+        nvfp4_matmul,
+        "has_nvfp4_image_group_profile",
+        lambda _x, _n, _count, *, calibrated=False: not nvfp4_matmul._force_reference.get(),
     )
     monkeypatch.setattr(nvfp4_matmul, "is_nvfp4_compute_enabled", lambda: True)
     monkeypatch.setattr(nvfp4, "nvfp4_native_linear", single)
@@ -105,10 +110,11 @@ def test_z_image_groups_joint_and_refiner_projections_in_forward_order(dispatch)
     ]
 
 
+@pytest.mark.parametrize("scale", [None, 0.5], ids=["dynamic", "calibrated"])
 @torch.no_grad()
-def test_z_image_runs_sidecars_hooks_and_changed_linears_individually(dispatch, monkeypatch):
+def test_z_image_runs_sidecars_hooks_and_changed_linears_individually(dispatch, monkeypatch, scale):
     ff = FeedForward(128, 128)
-    _pack(ff, "w1", "w3")
+    _pack(ff, "w1", "w3", input_scale=scale)
     ff.eval()
     z_image_projections.install_nvfp4_projections(ff)
     apply_custom_layers_to_model(ff)
@@ -146,12 +152,88 @@ def test_z_image_runs_sidecars_hooks_and_changed_linears_individually(dispatch, 
     assert_group_recovers()
 
 
-@pytest.mark.parametrize("processor", ["stock", "regional", "reference", "custom"])
+@pytest.mark.parametrize("site", ["qkv", "w1-w3"])
+@torch.no_grad()
+def test_z_image_calibrated_group_dispatch_preserves_original_fallbacks(dispatch, monkeypatch, site):
+    block = ZImageTransformerBlock(0, 128, 4, 4, 1e-5, True)
+    block.feed_forward = FeedForward(128, 128)
+    target, names = (block.attention, ("to_q", "to_k", "to_v")) if site == "qkv" else (block.feed_forward, ("w1", "w3"))
+    _pack(target, *names, input_scale=0.5)
+    block.eval()
+    z_image_projections.install_nvfp4_projections(block)
+    apply_custom_layers_to_model(block)
+    modules = tuple(getattr(target, name) for name in names)
+    x = torch.randn(1, 5, 128)
+    short_input = x[:, :-1]
+    requested_modes = []
+
+    def profiled(value, n, count, *, calibrated=False):
+        requested_modes.append(calibrated)
+        return not nvfp4_matmul._force_reference.get() and value.shape == x.shape and n == 128 and count == len(modules)
+
+    monkeypatch.setattr(nvfp4_matmul, "has_nvfp4_image_group_profile", profiled)
+    with nvfp4_matmul.use_nvfp4_reference_strategy():
+        expected = target(x)
+        expected_short = target(short_input)
+    dispatch.clear()
+
+    def check_group():
+        assert torch.equal(target(x), expected)
+        assert dispatch == [modules]
+        assert requested_modes[-1] is True
+        dispatch.clear()
+
+    check_group()
+    for index in (0, -1):
+        with monkeypatch.context() as patch:
+            patch.setattr(modules[index], "input_scale", None)
+            assert torch.equal(target(x), expected)
+        assert dispatch == [(module, False) for module in modules]
+        dispatch.clear()
+        check_group()
+
+    assert torch.equal(target(short_input), expected_short)
+    assert dispatch == [(module, False) for module in modules]
+    dispatch.clear()
+    check_group()
+
+    group = nvfp4_matmul.try_nvfp4_projections
+
+    def reject_unequal(value, chosen, *, report_replay):
+        # The CPU stand-in returns the production guard's outcome for unequal live scales.
+        if not torch.equal(chosen[0].input_scale, chosen[-1].input_scale):
+            dispatch.append(chosen)
+            return None
+        return group(value, chosen, report_replay=report_replay)
+
+    monkeypatch.setattr(nvfp4_matmul, "try_nvfp4_projections", reject_unequal)
+    modules[-1].input_scale.fill_(0.75)
+    assert torch.equal(target(x), expected)
+    assert dispatch == [modules, *((module, False) for module in modules)]
+    dispatch.clear()
+    modules[-1].input_scale.fill_(0.5)
+    check_group()
+
+    def replay(_x, chosen, *, report_replay):
+        assert report_replay
+        dispatch.append(chosen)
+        return nvfp4_matmul.NVFP4_PROJECTION_REPLAY
+
+    with monkeypatch.context() as patch:
+        patch.setattr(nvfp4_matmul, "try_nvfp4_projections", replay)
+        assert torch.equal(target(x), expected)
+    assert dispatch == [modules, *((module, True) for module in modules)]
+    dispatch.clear()
+    check_group()
+
+
+@pytest.mark.parametrize("processor", ["stock", "regional", "reference", "custom", "calibrated"])
 @torch.no_grad()
 def test_krea2_groups_only_kv_and_main_gate_up_with_identical_output(dispatch, processor):
     model = Krea2TransformerBlock(256, 256, 2, 1, 1e-5)
-    _pack(model.attn, "to_q", "to_k", "to_v", "to_gate")
-    _pack(model.ff, "gate", "up", "down")
+    scale = 0.5 if processor == "calibrated" else None
+    _pack(model.attn, "to_q", "to_k", "to_v", "to_gate", input_scale=scale)
+    _pack(model.ff, "gate", "up", "down", input_scale=scale)
     model.eval()
     krea2_projections.install_nvfp4_projections(model)
     if processor == "regional":
@@ -182,10 +264,11 @@ def test_krea2_groups_only_kv_and_main_gate_up_with_identical_output(dispatch, p
     actual = forward()
     assert torch.equal(actual, expected)
     attn, ff = model.attn, model.ff
-    kv = [(attn.to_k, False), (attn.to_v, False)] if processor == "custom" else [(attn.to_k, attn.to_v)]
+    kv = [(attn.to_k, False), (attn.to_v, False)] if processor in ("custom", "calibrated") else [(attn.to_k, attn.to_v)]
     attention = [(attn.to_q, False), *kv, (attn.to_gate, False)]
     reference = attention if processor == "reference" else []
-    assert dispatch == reference + attention + [(ff.gate, ff.up), (ff.down, False)]
+    gate_up = [(ff.gate, False), (ff.up, False)] if processor == "calibrated" else [(ff.gate, ff.up)]
+    assert dispatch == reference + attention + gate_up + [(ff.down, False)]
 
 
 @pytest.mark.parametrize("replay", [False, True], ids=["decline", "replay"])

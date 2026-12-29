@@ -182,9 +182,15 @@ def _fixture(stage: Stage, device: torch.device, rng: torch.Generator) -> _Fixtu
     return _Fixture(query, context, tuple(modules))
 
 
-def _input_groups(stage: Stage, fixture: _Fixture) -> tuple:
+def _calibrated_group(stage: Stage) -> bool:
+    return stage[0] == "group" and stage[1][0].calibrated
+
+
+def _input_groups(stage: Stage, fixture: _Fixture, *, protected: bool = False) -> tuple:
     kind, shapes, order = stage
     query, context, modules = fixture
+    if protected and _calibrated_group(stage):
+        return tuple((query, (shape,), (module,)) for shape, module in zip(shapes, modules, strict=True))
     if kind != "cross":
         return ((query, shapes, modules),)
     q = (query, shapes[:1], modules[:1])
@@ -208,9 +214,11 @@ def _stage_call(stage: Stage, fixture: _Fixture) -> tuple[torch.Tensor, ...]:
     if kind == "single":
         return (modules[0](query),)
     if kind == "group":
+        if _calibrated_group(stage) and not tuning.has_triton_profiles("group"):
+            return tuple(module(query) for module in modules)
         outputs = matmul.try_nvfp4_projections(query, modules)
-        if outputs is None:
-            raise _Rejected("production grouped projection declined")
+        if not isinstance(outputs, tuple):
+            raise _Rejected("production grouped projection declined or replayed")
         return outputs
     if tuning.has_triton_profiles("cross"):
         outputs = matmul.try_nvfp4_cross_projections(query, context, modules, order=order)
@@ -240,16 +248,19 @@ class _Rejected(Exception):
 class _Packed(NamedTuple):
     activation: tuple[torch.Tensor, torch.Tensor, torch.Tensor]
     weight: tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor | None]
-    guard_inputs: tuple[torch.Tensor, torch.Tensor, tuple[torch.Tensor, ...], torch.Tensor | None]
+    guard_inputs: tuple[torch.Tensor, torch.Tensor, tuple[torch.Tensor, ...], tuple[torch.Tensor | None, ...]]
     status: torch.Tensor
     rows: int
     expected: torch.Tensor
 
 
-def _scale_check(kernels, minimum, maximum, factors, input_scale, *, deferred: bool):
+def _scale_check(kernels, minimum, maximum, factors, input_scales, *, deferred: bool):
     if len(factors) == 1:
         check = kernels.global_scale_and_check_device if deferred else kernels.global_scale_and_check
-        return check(minimum, maximum, factors[0], input_scale)
+        return check(minimum, maximum, factors[0], input_scales[0])
+    if any(scale is not None for scale in input_scales):
+        g, status = kernels.group_global_scale_and_check_device(minimum, maximum, factors, input_scales=input_scales)
+        return g, status if deferred else int(status.item())
     check = kernels.group_global_scale_and_check_device if deferred else kernels.group_global_scale_and_check
     return check(minimum, maximum, factors)
 
@@ -263,16 +274,29 @@ def _prepack(stage: Stage, fixtures: tuple[_Fixture, ...]) -> dict[ProjectionSha
             x = activation.view(-1, shapes[0].k)
             minimum, maximum = torch.aminmax(x)
             weights = tuple((m.weight, m.weight_scale, m.weight_scale_2, m.bias) for m in modules)
-            guard_inputs = (minimum, maximum, tuple(w[2] for w in weights), getattr(modules[0], "input_scale", None))
-            ref_g, ref_status = _scale_check(kernels, *guard_inputs, deferred=False)
+            factors = tuple(w[2] for w in weights)
+            input_scales = tuple(getattr(m, "input_scale", None) for m in modules)
+            guard_inputs = (minimum, maximum, factors, input_scales)
+            protected = (
+                tuple(((factor,), (scale,)) for factor, scale in zip(factors, input_scales, strict=True))
+                if _calibrated_group(stage)
+                else ((factors, input_scales),)
+            )
             g, status = _scale_check(kernels, *guard_inputs, deferred=True)
-            if ref_status or status.item() or not _same_bits(g.reshape(1), ref_g.reshape(1)):
-                raise _Rejected("the guarded global scale did not match the protected scale")
+            if code := status.item():
+                raise _Rejected(f"the guarded scale check rejected projection inputs (status {code})")
+            references = []
+            for ref_factors, ref_scales in protected:
+                ref_g, ref_status = _scale_check(kernels, minimum, maximum, ref_factors, ref_scales, deferred=False)
+                if ref_status or not _same_bits(g.reshape(1), ref_g.reshape(1)):
+                    raise _Rejected("the guarded global scale did not match the protected scale")
+                references.append(ref_g)
             for chunk in x.split(shapes[0].chunk_rows):
-                a, grid, _ = kernels.fused_activation(chunk, ref_g, source_checked=True)
                 guarded_a, guarded_grid = kernels.guarded_pack_activation(chunk, g, status)
-                if not (torch.equal(a, guarded_a) and torch.equal(grid, guarded_grid)):
-                    raise _Rejected("guarded and protected pack bytes differ")
+                for ref_g in references:
+                    a, grid, _ = kernels.fused_activation(chunk, ref_g, source_checked=True)
+                    if not (torch.equal(a, guarded_a) and torch.equal(grid, guarded_grid)):
+                        raise _Rejected("guarded and protected pack bytes differ")
                 operands = (a, grid, g)
                 for shape, weight in zip(shapes, weights, strict=True):
                     packed.setdefault(shape, []).append(
@@ -331,15 +355,15 @@ def _preparation_timings(
     """Isolate completed extrema, scale checks/readback, and packs on the stage's real input groups."""
     from invokeai.backend.quantization import nvfp4_matmul_kernels as kernels
 
-    def groups(fixture: _Fixture) -> tuple:
+    def groups(fixture: _Fixture, *, protected: bool = False) -> tuple:
         return tuple(
             (
                 x.view(-1, shapes[0].k),
                 tuple(m.weight_scale_2 for m in modules),
-                getattr(modules[0], "input_scale", None),
+                tuple(getattr(m, "input_scale", None) for m in modules),
                 shapes[0].chunk_rows,
             )
-            for x, shapes, modules in _input_groups(stage, fixture)
+            for x, shapes, modules in _input_groups(stage, fixture, protected=protected)
         )
 
     def extrema(sample: tuple) -> tuple:
@@ -348,8 +372,8 @@ def _preparation_timings(
     def guards(sample: tuple, *, deferred: bool) -> tuple:
         groups, values = sample
         result = []
-        for (_, factors, input_scale, _), (minimum, maximum) in zip(groups, values, strict=True):
-            g, status = _scale_check(kernels, minimum, maximum, factors, input_scale, deferred=deferred)
+        for (_, factors, input_scales, _), (minimum, maximum) in zip(groups, values, strict=True):
+            g, status = _scale_check(kernels, minimum, maximum, factors, input_scales, deferred=deferred)
             result.append(matmul._DeviceGuard(minimum, maximum, g, status) if deferred else (g, status))
         return tuple(result)
 
@@ -364,7 +388,12 @@ def _preparation_timings(
 
     inputs = tuple(map(groups, fixtures))
     guarded_inputs = tuple((sample, extrema(sample)) for sample in inputs)
-    protected = tuple(guards(sample, deferred=False) for sample in guarded_inputs)
+    reference_groups = inputs
+    reference_inputs = guarded_inputs
+    if _calibrated_group(stage):
+        reference_groups = tuple(groups(fixture, protected=True) for fixture in fixtures)
+        reference_inputs = tuple((sample, extrema(sample)) for sample in reference_groups)
+    protected = tuple(guards(sample, deferred=False) for sample in reference_inputs)
     deferred = tuple(guards(sample, deferred=True) for sample in guarded_inputs)
     if any(status for results in protected for _, status in results) or any(
         status for results in deferred for status in matmul._read_device_guards(results)
@@ -374,11 +403,11 @@ def _preparation_timings(
     def measure(fn, samples):
         return _time(fn, samples, args.iterations, device)._asdict()
 
-    return {
+    report = {
         "fixture_calls_per_arm": len(fixtures) * args.iterations,
         "activation_extrema": measure(extrema, inputs),
         "scale_guard_and_read": {
-            "reference": measure(lambda sample: guards(sample, deferred=False), guarded_inputs),
+            "reference": measure(lambda sample: guards(sample, deferred=False), reference_inputs),
             "candidate_combined_read": measure(
                 lambda sample: matmul._read_device_guards(guards(sample, deferred=True)), guarded_inputs
             ),
@@ -386,13 +415,17 @@ def _preparation_timings(
         },
         "activation_pack": {
             "reference": measure(
-                lambda sample: packs(sample, deferred=False), tuple(zip(inputs, protected, strict=True))
+                lambda sample: packs(sample, deferred=False),
+                tuple(zip(reference_groups, protected, strict=True)),
             ),
             "candidate": measure(
                 lambda sample: packs(sample, deferred=True), tuple(zip(inputs, deferred, strict=True))
             ),
         },
     }
+    if _calibrated_group(stage):
+        report["reference_activation_extrema"] = measure(extrema, reference_groups)
+    return report
 
 
 def _pairs(
@@ -616,16 +649,19 @@ def _verify_warm_route(fn: Callable, fixtures: tuple[_Fixture, ...], stage: Stag
     fixture_count = len(fixtures)
     chunk_counts = [math.ceil(shape.rows / shape.chunk_rows) for shape in shapes]
     multiplies = fixture_count * sum(chunk_counts)
-    packs = fixture_count * (chunk_counts[0] + (chunk_counts[1] if kind == "cross" else 0))
-    reads = fixture_count * (2 if kind == "cross" and not custom else 1)
+    reference_singles = not custom and _calibrated_group(stage)
+    packs = multiplies if reference_singles else fixture_count * sum(chunk_counts[: 2 if kind == "cross" else 1])
+    single_checks = fixture_count * (len(shapes) if reference_singles else int(kind != "group"))
+    group_checks = fixture_count if kind != "single" and not reference_singles else 0
+    reads = fixture_count if custom else single_checks + group_checks
     status_reads = counts["item"] + counts["tolist"]
     expected = {
         "_scaled_mm": 0 if custom else multiplies,
         "triton_matmul": multiplies if custom else 0,
         "fused_activation": 0 if custom else packs,
         "guarded_pack_activation": packs if custom else 0,
-        "global_scale_and_check_device": fixture_count if kind != "group" else 0,
-        "group_global_scale_and_check_device": fixture_count if kind != "single" else 0,
+        "global_scale_and_check_device": single_checks,
+        "group_global_scale_and_check_device": group_checks,
         "_dequantized_weight": 0,
     }
     if any(counts[name] != count for name, count in expected.items()) or status_reads != reads:
@@ -775,13 +811,13 @@ def _case_record(
 def _custom(kind: StageKind, values: list[int], *, bias: bool, calibrated: bool, perturbed: bool) -> Stage:
     if kind == "single":
         return kind, (_shape(*values, bias=bias, calibrated=calibrated),), ()
-    if calibrated:
-        raise ValueError("calibrated activation scales are supported for a single projection only")
     if kind == "group":
         rows, n, k, count = values
         if count not in (2, 3):
             raise ValueError("a grouped stage requires two or three projections")
-        return kind, (_shape(rows, n, k, bias),) * count, ()
+        return kind, (_shape(rows, n, k, bias, calibrated),) * count, ()
+    if calibrated:
+        raise ValueError("calibrated activation scales are supported for singles and groups")
     q_rows, n, q_k, kv_rows, kv_k = values
     return (
         kind,
@@ -814,8 +850,8 @@ def trace_replay_stage(kind, projections, order) -> Stage:
             raise ValueError(f"trace dimensions must be positive integers up to {_MAX_TRACE_DIMENSION}")
         if type(bias) is not bool or type(calibrated) is not bool:
             raise ValueError("trace bias and calibration flags must be booleans")
-        if calibrated and kind != "single":
-            raise ValueError("calibrated activation scales are supported for a single projection only")
+        if calibrated and kind == "cross":
+            raise ValueError("calibrated activation scales are supported for singles and groups")
         shape = _shape(rows, n, k, bias=bias, calibrated=calibrated)
         if shape.chunk_rows != chunk:
             raise ValueError("trace chunk rows do not match the fused workspace partition")
@@ -823,6 +859,8 @@ def trace_replay_stage(kind, projections, order) -> Stage:
     shared = shapes[1:] if kind == "cross" else shapes
     if any(shape[:4] != shared[0][:4] for shape in shared[1:]):
         raise ValueError("shared projections must have the same rows, N, K and chunk rows")
+    if kind == "group" and any(shape.calibrated != shared[0].calibrated for shape in shared[1:]):
+        raise ValueError("grouped projections must all use the same calibration mode")
     inputs = (shapes[0], shapes[1]) if kind == "cross" else (shapes[0],)
     elements = sum(s.rows * s.k for s in inputs) + sum(s.n * (s.rows + s.k) for s in shapes)
     if elements > _MAX_TRACE_FIXTURE_ELEMENTS:
@@ -1023,7 +1061,9 @@ def main(argv: list[str] | None = None) -> None:
     custom.add_argument("--cross", nargs=5, type=int, metavar=("Q_ROWS", "N", "Q_K", "KV_ROWS", "KV_K"))
     parser.add_argument("--trace-shapes", type=Path, help="replay ordered shape metadata from a trace JSON file")
     parser.add_argument("--no-bias", action="store_true", help="omit bias from a custom stage")
-    parser.add_argument("--calibrated", action="store_true", help="use a static activation scale for a custom single")
+    parser.add_argument(
+        "--calibrated", action="store_true", help="use equal static activation scales for a custom stage"
+    )
     parser.add_argument("--perturbed", action="store_true", help="use V,Q,K execution order for a custom cross stage")
     parser.add_argument(
         "--host-control",
@@ -1069,8 +1109,8 @@ def main(argv: list[str] | None = None) -> None:
 
     if args.no_bias and not (args.single or args.group or args.cross):
         parser.error("--no-bias requires a custom projection stage")
-    if args.calibrated and args.single is None:
-        parser.error("--calibrated requires --single")
+    if args.calibrated and args.single is None and args.group is None:
+        parser.error("--calibrated requires --single or --group")
     if args.perturbed and args.cross is None:
         parser.error("--perturbed requires --cross")
     previous = json.loads(args.recheck.read_text(encoding="utf-8")) if args.recheck else None

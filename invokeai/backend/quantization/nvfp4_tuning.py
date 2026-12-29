@@ -138,6 +138,44 @@ def _image_group_profiles() -> dict[Stage, tuple[Tile, ...]]:
     }
 
 
+_SQUARE_IMAGE_TILE = (128, 128, 128, 4, 3)
+
+
+def _calibrated_z_profiles(
+    kind: Literal["single", "group"], signatures: tuple[tuple[int, int, int, int, int, Tile | None], ...]
+) -> tuple[dict[Stage, tuple[Tile, ...]], dict[Stage, tuple[Tile, ...]]]:
+    gb10: dict[Stage, tuple[Tile, ...]] = {}
+    n1x: dict[Stage, tuple[Tile, ...]] = {}
+    for rows, n, k, chunk_rows, count, n1x_tile in signatures:
+        stage = (kind, (ProjectionShape(rows, n, k, chunk_rows, False, True),) * count, ())
+        gb10[stage] = (_SQUARE_IMAGE_TILE,) * count
+        if n1x_tile is not None:
+            n1x[stage] = (n1x_tile,) * count
+    return gb10, n1x
+
+
+_GB10_CALIBRATED_Z_GROUPS, _N1X_CALIBRATED_Z_GROUPS = _calibrated_z_profiles(
+    "group",
+    (
+        (4224, 3840, 3840, 2960, 3, _SQUARE_IMAGE_TILE),
+        (4224, 10240, 3840, 4128, 2, (128, 128, 128, 4, 2)),
+        (3200, 3840, 3840, 2960, 3, _SQUARE_IMAGE_TILE),
+        (3200, 10240, 3840, 3200, 2, _SQUARE_IMAGE_TILE),
+    ),
+)
+_GB10_CALIBRATED_Z_SINGLES, _N1X_CALIBRATED_Z_SINGLES = _calibrated_z_profiles(
+    "single",
+    (
+        (4224, 3840, 3840, 2960, 1, _SQUARE_IMAGE_TILE),
+        (4224, 10240, 3840, 4128, 1, (128, 128, 128, 4, 2)),
+        (4224, 3840, 10240, 3680, 1, (64, 128, 128, 4, 3)),
+        (3200, 3840, 3840, 2960, 1, _SQUARE_IMAGE_TILE),
+        (3200, 10240, 3840, 3200, 1, None),
+        (3200, 3840, 10240, 3200, 1, _SQUARE_IMAGE_TILE),
+    ),
+)
+
+
 def _n1x_release_profiles() -> dict[StageKind, dict[StackFingerprint, dict[Stage, tuple[Tile, ...]]]]:
     if not _N1X_BIAS_ROUNDING:
         return {}
@@ -155,8 +193,19 @@ def _n1x_release_profiles() -> dict[StageKind, dict[StackFingerprint, dict[Stage
     short_video_tile = (64, 128, 128, 4, 3)
     square_tile = (128, 128, 128, 4, 3)
     return {
-        "single": {_N1X_STACK: {("single", (video_ff_out,), ()): ((128, 64, 256, 4, 2),)}},
-        "group": {_N1X_STACK: {("group", (audio,) * 3, ()): (audio_tile,) * 3, **_image_group_profiles()}},
+        "single": {
+            _N1X_STACK: {
+                ("single", (video_ff_out,), ()): ((128, 64, 256, 4, 2),),
+                **_N1X_CALIBRATED_Z_SINGLES,
+            }
+        },
+        "group": {
+            _N1X_STACK: {
+                ("group", (audio,) * 3, ()): (audio_tile,) * 3,
+                **_image_group_profiles(),
+                **_N1X_CALIBRATED_Z_GROUPS,
+            }
+        },
         "cross": {
             _N1X_STACK: {
                 ("cross", (audio_9, video_9, video_9), perturbed_order): (
@@ -216,13 +265,17 @@ def _release_profiles() -> dict[StageKind, dict[StackFingerprint, dict[Stage, tu
     perturbed_order = (2, 0, 1)
     audio_cross_tile = (64, 64, 128, 4, 3)
     return {
-        "single": {_GB10_STACK: {("single", (shape,), ()): (tile,) for shape, tile in singles.items()}},
+        "single": {
+            _GB10_STACK: {("single", (shape,), ()): (tile,) for shape, tile in singles.items()}
+            | _GB10_CALIBRATED_Z_SINGLES
+        },
         "group": {
             _GB10_STACK: {
                 ("group", (audio_9,) * 3, ()): ((16, 128, 256, 4, 2),) * 3,
                 ("group", (video_self,) * 3, ()): (square_tile,) * 3,
                 ("group", (image_refiner_ff,) * 2, ()): (square_tile,) * 2,
                 **_image_group_profiles(),
+                **_GB10_CALIBRATED_Z_GROUPS,
             }
         },
         "cross": {
@@ -243,30 +296,35 @@ _RELEASE_PROFILES = _release_profiles()
 _PROFILES = _RELEASE_PROFILES
 
 # Both screening seeds and paired model forwards qualified these guarded native packing variants.
-_GB10_NATIVE_PACK_PROFILES: dict[Stage, tuple[Tile, ...]] = {
-    (kind, (ProjectionShape(rows, n, k, chunk_rows, False, False),) * count, ()): ((128, 128, 128, 4, 3),) * count
-    for kind, rows, n, k, chunk_rows, count in (
-        ("single", 4608, 6144, 6144, 4464, 1),  # Krea-2 attention output
-        ("group", 4608, 1536, 6144, 1584, 2),  # Krea-2 K/V
-        ("single", 4608, 3840, 10240, 3680, 1),  # Z-Image joint feed-forward output
-        ("group", 4608, 3840, 3840, 2960, 3),  # Z-Image joint Q/K/V
-        ("single", 16384, 3840, 3840, 2960, 1),  # Z-Image image-refiner attention output
-        ("single", 16896, 3840, 3840, 2960, 1),
-        ("single", 16896, 3840, 10240, 3680, 1),
-        ("group", 16896, 3840, 3840, 2960, 3),
-        ("group", 16896, 10240, 3840, 4128, 2),  # Z-Image joint w1/w3
-        ("group", 16384, 3840, 3840, 2960, 3),  # Z-Image image-refiner Q/K/V
-    )
-}
+_GB10_NATIVE_PACK_PROFILES: dict[Stage, tuple[Tile, ...]] = (
+    {
+        (kind, (ProjectionShape(rows, n, k, chunk_rows, False, False),) * count, ()): (_SQUARE_IMAGE_TILE,) * count
+        for kind, rows, n, k, chunk_rows, count in (
+            ("single", 4608, 6144, 6144, 4464, 1),  # Krea-2 attention output
+            ("group", 4608, 1536, 6144, 1584, 2),  # Krea-2 K/V
+            ("single", 4608, 3840, 10240, 3680, 1),  # Z-Image joint feed-forward output
+            ("group", 4608, 3840, 3840, 2960, 3),  # Z-Image joint Q/K/V
+            ("single", 16384, 3840, 3840, 2960, 1),  # Z-Image image-refiner attention output
+            ("single", 16896, 3840, 3840, 2960, 1),
+            ("single", 16896, 3840, 10240, 3680, 1),
+            ("group", 16896, 3840, 3840, 2960, 3),
+            ("group", 16896, 10240, 3840, 4128, 2),  # Z-Image joint w1/w3
+            ("group", 16384, 3840, 3840, 2960, 3),  # Z-Image image-refiner Q/K/V
+        )
+    }
+    | _GB10_CALIBRATED_Z_GROUPS
+    | _GB10_CALIBRATED_Z_SINGLES
+)
+_N1X_NATIVE_PACK_PROFILES = _N1X_CALIBRATED_Z_GROUPS | _N1X_CALIBRATED_Z_SINGLES
 
 
 def _uses_native_packing(context: _CapabilityKey, stage: Stage, tiles: tuple[Tile, ...]) -> bool:
     # Offline tile screening replaces the profile table and keeps the software packer as its control.
-    return (
-        _PROFILES is _RELEASE_PROFILES
-        and _GB10_NATIVE_PACK_PROFILES.get(stage) == tiles
-        and stack_fingerprint(context) == _GB10_STACK
-    )
+    if _PROFILES is not _RELEASE_PROFILES:
+        return False
+    if _GB10_NATIVE_PACK_PROFILES.get(stage) == tiles and stack_fingerprint(context) == _GB10_STACK:
+        return True
+    return _N1X_NATIVE_PACK_PROFILES.get(stage) == tiles and stack_fingerprint(context) == _N1X_STACK
 
 
 def has_image_group_stage(device: torch.device, projections: tuple[ProjectionShape, ...]) -> bool:

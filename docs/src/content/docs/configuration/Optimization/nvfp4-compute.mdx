@@ -70,10 +70,10 @@ shapes on two measured stacks. Profiles match the actual projection shape and ex
 software builds.
 
 - **Linux aarch64 with NVIDIA GB10 (SM 12.1).** Driver 580.178.04, PyTorch `2.14.1+cu130`, CUDA 13.0
-  and Triton 3.8.0. The 30 profiles cover LTX-2.5 Dev, Krea-2 Turbo, Z-Image Turbo, two calibrated
+  and Triton 3.8.0. The 40 profiles cover LTX-2.5 Dev, Krea-2 Turbo, Z-Image Turbo, two calibrated
   Qwen-Image projection shapes and one feed-forward shape measured in both Qwen3 8B and Qwen3-VL 8B.
 - **Windows ARM64 with NVIDIA RTX Spark N1X (SM 12.1).** Driver 621.47, PyTorch `2.14.0+cu134`, CUDA 13.4
-  and `triton-windows==3.8.0.post29`. The 17 profiles include grouped image projections, LTX-2.5 Dev
+  and `triton-windows==3.8.0.post29`. The 26 profiles include individual and grouped image projections, LTX-2.5 Dev
   grouped and cross-attention projections, and an LTX-2.5 Dev video feed-forward projection.
 
 On both stacks, the image groups cover Krea-2 K/V and gate/up in the main blocks, and Z-Image Q/K/V and
@@ -86,14 +86,16 @@ AMD GPUs and other configurations outside native NVFP4 requirements use decoded 
 scale checks apply to both native paths. Recoverable Triton failures retry through the protected path.
 See [Triton NVFP4 qualification](/development/guides/qualify-nvfp4-triton/).
 
-Eligible projections that use the same dynamically scaled input can share activation packing when their
-weights are resident on the GPU and have compatible layouts. A recoverable failure after grouped Triton
-execution starts discards provisional results and retries the original projections through protected PyTorch.
+Eligible projections that read the same input can share activation packing when their weights are resident
+on the GPU and have compatible layouts. On both profiled stacks, qualified calibrated Z-Image Turbo groups
+can share packing when the GPU verifies that their live activation scales match exactly. Individual calls remain
+in place when the profile is missing, calibration modes are mixed, or scales differ. A recoverable failure
+after grouped Triton execution starts discards provisional results and retries the original projections
+through protected PyTorch.
 
-On the Linux GB10 stack listed above, 10 Krea-2 and Z-Image signatures also use native FP8 and FP4
-conversion when the stage and multiply tiles match a release profile and the BF16 activation meets the
-alignment requirements. Other guarded packs, including those on N1X, use software conversion. Both
-modes use the same packed layout and scale checks.
+Qualified guarded packs can use native FP8 and FP4 conversion when the stage and multiply tiles match a
+release profile and the BF16 activation meets its alignment requirements. Other guarded packs use software
+conversion. Both modes use the same packed layout and scale checks.
 
 ## First use and fallback
 
@@ -143,6 +145,11 @@ every step. GB10 used the release selector, and N1X used the same grouped profil
 table. In separate GB10 single-forward tests with the same multiplication profiles in both arms,
 native activation conversion lowered the warm paired median by 0.45% to 1.69% with identical output
 and peak GPU memory. See [Triton NVFP4 qualification](/development/guides/qualify-nvfp4-triton/).
+
+**Published calibrated Z-Image Turbo on GB10 and N1X.** With 128-token synthetic conditioning, the
+calibrated profiles reduced warm forward time by 7.51% to 10.91% by the median paired ratio across
+1024×1024 and 1024×768. Outputs and peak GPU memory matched the prior selector on each device.
+See [Calibrated Z-Image Turbo forwards](/development/guides/qualify-nvfp4-triton/#calibrated-z-image-turbo-forwards).
 
 **Qwen3 8B and Qwen3-VL 8B on Linux GB10.** At 512 tokens, the individual feed-forward profile reduced
 median prefill time from 241.479 ms to 231.609 ms on Qwen3 8B and from 114.871 ms to 87.752 ms on

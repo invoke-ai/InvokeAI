@@ -187,6 +187,22 @@ def test_group_guard_rejects_lazy_negative_views_before_launch() -> None:
         _group_global_scale_and_check()(minimum, maximum, (negative_factor, factors[1]))
 
 
+def test_calibrated_group_guard_checks_the_product_of_each_live_scale() -> None:
+    from invokeai.backend.quantization import nvfp4_matmul_kernels as kernels
+
+    x = torch.ones((17, 64), dtype=torch.bfloat16, device="cuda")
+    extrema = torch.aminmax(x)
+    factors = _offset_factors([1.0, 1.0, torch.finfo(torch.float32).tiny])
+    scales = _offset_factors([1.0, 1.0, 0.5])
+    g, status = kernels.group_global_scale_and_check_device(*extrema, factors, input_scales=scales)
+    assert g.data_ptr() == scales[0].data_ptr()
+    assert status.item() == 16 | 4
+
+    scales[-1].copy_(scales[0])
+    _, recovered = kernels.group_global_scale_and_check_device(*extrema, factors, input_scales=scales)
+    assert recovered.item() == 0
+
+
 @pytest.mark.parametrize(
     ("source_min", "source_max", "factor", "required_status"),
     [
@@ -394,11 +410,9 @@ def test_fused_packer_rejects_lazy_negative_activations_and_scale_views() -> Non
         _fused_activation()(x, negative_scale)
 
 
-@pytest.mark.parametrize("calibrated", [False, True], ids=["dynamic-group", "calibrated-single"])
+@pytest.mark.parametrize("mode", ["dynamic-group", "calibrated-single", "calibrated-group"])
 @pytest.mark.parametrize("native_conversion", [False, True], ids=["software", "native"])
-def test_device_guarded_packer_preserves_bytes_for_full_and_tail_chunks(
-    calibrated: bool, native_conversion: bool
-) -> None:
+def test_device_guarded_packer_preserves_bytes_for_full_and_tail_chunks(mode: str, native_conversion: bool) -> None:
     from invokeai.backend.quantization import nvfp4_matmul_kernels as kernels
 
     if native_conversion:
@@ -409,11 +423,12 @@ def test_device_guarded_packer_preserves_bytes_for_full_and_tail_chunks(
     x[-1, -1] = 2048.0
     minimum, maximum = torch.aminmax(x)
     factors = _offset_factors([0.75, 1.125, 1.375])
-    input_scale = _offset_factors([0.25])[0] if calibrated else None
-    if calibrated:
+    input_scales = _offset_factors([0.25] * 3) if mode != "dynamic-group" else None
+    input_scale = input_scales[0] if input_scales is not None else None
+    if mode == "calibrated-single":
         g, status = kernels.global_scale_and_check_device(minimum, maximum, factors[0], input_scale)
     else:
-        g, status = kernels.group_global_scale_and_check_device(minimum, maximum, factors)
+        g, status = kernels.group_global_scale_and_check_device(minimum, maximum, factors, input_scales=input_scales)
     _, _, expected_g = _pack_activation(x, input_scale)
     for chunk in x.split(128):
         packed, grid = kernels.guarded_pack_activation(chunk, g, status, native_conversion=native_conversion)
@@ -435,6 +450,7 @@ def test_device_guarded_packer_preserves_bytes_for_full_and_tail_chunks(
         ("calibrated", float("inf"), [1.0], 8),
         ("group", 1.0, [1.0, 2.0, 0.0], 6),
         ("group", 1.0, [1.0, 2.0**-126, 2.0], 4),
+        ("unequal-calibrated-group", 1.0, [1.0, 2.0], 16),
     ],
 )
 @pytest.mark.parametrize("native_conversion", [False, True], ids=["software", "native"])
@@ -451,6 +467,11 @@ def test_validation_failure_skips_packing_and_next_call_gets_fresh_status(
     weight_factors = _offset_factors(factors)
     if mode == "group":
         g, status = kernels.group_global_scale_and_check_device(minimum, maximum, weight_factors)
+    elif mode == "unequal-calibrated-group":
+        input_scales = _offset_factors([1.0, 1.0 + 2.0**-23])
+        g, status = kernels.group_global_scale_and_check_device(
+            minimum, maximum, weight_factors, input_scales=input_scales
+        )
     else:
         input_scale = _offset_factors([1.0])[0] if mode == "calibrated" else None
         g, status = kernels.global_scale_and_check_device(minimum, maximum, weight_factors[0], input_scale)
@@ -461,8 +482,16 @@ def test_validation_failure_skips_packing_and_next_call_gets_fresh_status(
         x, packed, grid, g, status, 17, 64, 4, 32, 1, 16, native_conversion, num_warps=4, enable_fp_fusion=False
     )
     x[-1, -1] = 2.0
-    (good_factor,) = _offset_factors([2.0])
-    good_g, good_status = kernels.global_scale_and_check_device(*torch.aminmax(x), good_factor)
+    retry_input_scale = None
+    if mode == "unequal-calibrated-group":
+        input_scales[-1].copy_(input_scales[0])
+        retry_input_scale = input_scales[0]
+        good_g, good_status = kernels.group_global_scale_and_check_device(
+            *torch.aminmax(x), weight_factors, input_scales=input_scales
+        )
+    else:
+        (good_factor,) = _offset_factors([2.0])
+        good_g, good_status = kernels.global_scale_and_check_device(*torch.aminmax(x), good_factor)
     retried_packed, retried_grid = kernels.guarded_pack_activation(
         x, good_g, good_status, native_conversion=native_conversion
     )
@@ -471,7 +500,8 @@ def test_validation_failure_skips_packing_and_next_call_gets_fresh_status(
     assert torch.all(grid == 0xFF)
     assert status.item() & expected_status == expected_status
     assert good_status.item() == 0
-    expected_packed, expected_grid, _ = _pack_activation(x, None)
+    expected_packed, expected_grid, expected_g = _pack_activation(x, retry_input_scale)
+    assert torch.equal(good_g, expected_g)
     assert torch.equal(retried_packed, expected_packed)
     assert torch.equal(retried_grid, expected_grid)
 
