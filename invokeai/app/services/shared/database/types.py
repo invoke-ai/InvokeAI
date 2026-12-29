@@ -68,7 +68,11 @@ def timestamp_text(moment: datetime) -> str:
     sort and compare as text, on every backend. The application is the only clock, so a server's clock and
     time zone never enter a timestamp.
     """
-    return moment.strftime("%Y-%m-%d %H:%M:%S.%f")[:23]
+    # Not strftime: glibc leaves a year below 1000 unpadded, and the text must sort the same on every platform.
+    return (
+        f"{moment.year:04d}-{moment.month:02d}-{moment.day:02d} "
+        f"{moment.hour:02d}:{moment.minute:02d}:{moment.second:02d}.{moment.microsecond // 1000:03d}"
+    )
 
 
 def now_text() -> str:

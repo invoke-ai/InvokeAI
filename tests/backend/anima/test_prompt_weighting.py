@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import pytest
 import torch
 
+from invokeai.app.util.dynamicprompts import expand_dynamic_prompt
 from invokeai.backend.anima.prompt_weighting import parse_prompt_attention, tokenize_t5_with_weights
 from invokeai.backend.t5.t5_tokenizer import load_bundled_t5_tokenizer
 
@@ -174,6 +175,28 @@ def test_weighted_t5_tokenization_keeps_clean_ids_and_unweighted_none() -> None:
     assert weighted_weights is not None
 
 
+@pytest.mark.parametrize("authored", ["a {long hair+|short hair} cat", "a {long (hair)1.1|short hair} cat"])
+def test_dynamic_choice_weights_only_the_edited_word_after_expansion(authored: str) -> None:
+    expanded = expand_dynamic_prompt(authored, combinatorial=True, max_prompts=3)
+    assert expanded.error is None
+    tokenizer = load_bundled_t5_tokenizer()
+    for prompt, expected in zip(sorted(expanded.prompts), ["a long hair cat", "a short hair cat"], strict=True):
+        cleaned, ranges = parse_prompt_attention(prompt)
+        assert cleaned == expected
+        ids, weights = tokenize_t5_with_weights(tokenizer, cleaned, ranges, max_length=512)
+        reference = tokenizer(expected, return_offsets_mapping=True)
+        assert ids.tolist() == reference.input_ids
+        if expected == "a short hair cat":
+            assert weights is None
+            continue
+        assert _spans(cleaned, ranges) == [("a long ", 1.0), ("hair", 1.1), (" cat", 1.0)]
+        start = expected.index("hair")
+        end = start + len("hair")
+        assert weights is not None
+        expected_weights = [1.1 if right > start and left < end else 1.0 for left, right in reference.offset_mapping]
+        torch.testing.assert_close(weights, torch.tensor(expected_weights))
+
+
 def test_partial_token_overlap_averages_character_weights() -> None:
     class CombinedTokenTokenizer:
         def __call__(self, prompt, **kwargs):
@@ -209,13 +232,13 @@ def test_t5_truncation_keeps_ids_and_weights_aligned() -> None:
 _CORPUS = json.loads(
     (
         Path(__file__).resolve().parents[3]
-        / "invokeai/frontend/webv2/src/features/generation/core/__fixtures__/animaPromptAttention.json"
+        / "invokeai/frontend/web/src/features/generation/core/__fixtures__/animaPromptAttention.json"
     ).read_text(encoding="utf-8")
 )["cases"]
 
 
 @pytest.mark.parametrize("case", _CORPUS, ids=lambda case: case["input"])
-def test_shared_compel_attention_corpus(case: dict) -> None:
+def test_shared_anima_attention_corpus(case: dict) -> None:
     cleaned, ranges = parse_prompt_attention(case["input"])
     assert re.sub(r"[ \t\r\n\v\f]+", " ", cleaned).strip(" ") == re.sub(r"[ \t\r\n\v\f]+", " ", case["text"]).strip(" ")
     actual = [
@@ -266,6 +289,7 @@ def test_local_weight_bound_is_enforced_even_when_composition_is_zero(source: st
     ("authored", "expected_text", "weighted_word", "expected_weight"),
     [
         ("red+(blue)2", "red blue", "blue", 2.0),
+        ("(about (1.5m)1.5 tall)2", "about 1.5m tall", "1.5m", 3.0),
         ("(foo.bar+)2", "foo . bar", "bar", 2.2),
         ('"red (blue)2"+', "red blue", "blue", 2.2),
         ("target .attend (2)", "target", "target", 2.0),
@@ -354,7 +378,7 @@ def test_quoted_whitespace_decodes_before_word_attention_and_real_t5_tokenizatio
     offsets = tokenizer(cleaned, return_offsets_mapping=True).offset_mapping
     for index, (start, end) in enumerate(offsets):
         if end > start:
-            assert weights[index].item() == pytest.approx(2.0 if start < 4 else 2.2)
+            assert weights[index].item() == pytest.approx(2.2 if end > 4 else 2.0)
 
 
 def test_whitespace_only_quoted_form_feed_has_no_weighted_t5_tokens() -> None:

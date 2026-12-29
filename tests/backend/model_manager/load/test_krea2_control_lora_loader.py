@@ -30,7 +30,6 @@ def test_a_control_lora_file_loads_as_a_krea2_control_lora_patch(tmp_path) -> No
     implementation, _, _ = ModelLoaderRegistry.get_implementation(config, None)
     loader = implementation.__new__(implementation)
     loader._logger = MagicMock(spec=Logger)
-    loader._model_base = config.base
     loader._torch_dtype = torch.float32
 
     patch = loader._load_model(config)

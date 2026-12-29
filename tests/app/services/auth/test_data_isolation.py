@@ -56,7 +56,7 @@ def create_user_and_login(
     user_service = mock_invoker.services.users
     user_data = UserCreateRequest(
         email=email,
-        display_name=f"User {email}",
+        username=f"User {email.split('@')[0]}",
         password=password,
         is_admin=is_admin,
     )
@@ -138,14 +138,14 @@ class TestAdminAuthorization:
 
         # Create first admin
         admin_data = UserCreateRequest(
-            email="admin@example.com", display_name="Admin", password="AdminPass123", is_admin=True
+            email="admin@example.com", username="Admin", password="AdminPass123", is_admin=True
         )
         user_service.create(admin_data)
 
         # Try to create another admin (should fail)
         with pytest.raises(ValueError, match="already exists"):
             another_admin_data = UserCreateRequest(
-                email="another@example.com", display_name="Another Admin", password="AdminPass123"
+                email="another@example.com", username="Another Admin", password="AdminPass123"
             )
             user_service.create_admin(another_admin_data)
 
@@ -158,7 +158,7 @@ class TestDataIntegrity:
         user_service = mock_invoker.services.users
         board_service = mock_invoker.services.boards
         user = user_service.create(
-            UserCreateRequest(email="deleteme@example.com", display_name="Delete Me", password="TestPass123")
+            UserCreateRequest(email="deleteme@example.com", username="Delete Me", password="TestPass123")
         )
         project = mock_invoker.services.project_records.create(user.user_id, "Project", {})
         board = board_service.create(
@@ -184,12 +184,12 @@ class TestDataIntegrity:
 
         # Create two users
         user1_data = UserCreateRequest(
-            email="user1@example.com", display_name="User 1", password="TestPass123", is_admin=False
+            email="user1@example.com", username="User 1", password="TestPass123", is_admin=False
         )
         user1 = user_service.create(user1_data)
 
         user2_data = UserCreateRequest(
-            email="user2@example.com", display_name="User 2", password="TestPass123", is_admin=False
+            email="user2@example.com", username="User 2", password="TestPass123", is_admin=False
         )
         user2 = user_service.create(user2_data)
 

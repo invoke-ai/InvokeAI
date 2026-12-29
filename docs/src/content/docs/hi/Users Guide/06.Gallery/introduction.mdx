@@ -1,0 +1,183 @@
+---
+title: अपने media को व्यवस्थित करना
+description: Gallery से इमेज और वीडियो को boards में व्यवस्थित करें, चुनें कि नए नतीजे कहाँ जाएँ, metadata या content से खोजें, media अपलोड करें, और उसे move, star, डाउनलोड या डिलीट करें।
+lastUpdated: 2026-10-19
+sidebar:
+  order: 1
+---
+
+import { Image } from 'astro:assets';
+import overview from '../assets/gallery-overview.webp';
+import createBoard from '../assets/gallery-create-board.png';
+import boardFilters from '../assets/gallery-board-filters.png';
+import searchHelp from '../assets/gallery-search-help.png';
+import semanticSearch from '../assets/gallery-semantic-search.png';
+import selection from '../assets/gallery-selection.webp';
+
+**Gallery** में वह हर इमेज और वीडियो रहता है जिसे आप जनरेट या अपलोड करते हैं। यह **boards** में व्यवस्थित है। हर board या तो किसी project का होता है — हर project में नए नतीजों के लिए एक **Inbox** होता है, साथ में वे boards जो आप उसमें जोड़ते हैं — या **Library** का, जिसके boards हर project से उपलब्ध हैं और जिसमें हमेशा मौजूद रहने वाला **Uncategorized** board शामिल है। Gallery से आप चुनते हैं कि नए नतीजे कहाँ जाएँ, media को उसके prompt से या उसमें दिखने वाली चीज़ से ढूँढते हैं, और उसे move, star, डाउनलोड या डिलीट करते हैं।
+
+<Image src={overview} alt="Concept Art board चुना हुआ Gallery: ऊपर board list, Media और Uploads टैब, search field, और इमेज का grid जिसमें starred items सबसे ऊपर pinned हैं।" width={420} />
+
+## Gallery एक नज़र में
+
+Gallery के तीन हिस्से हैं:
+
+* **Header** *Gallery /* के बाद चुना गया board दिखाता है। Board list छिपाने या दिखाने के लिए board के नाम पर क्लिक करें। Gear बटन [Gallery सेटिंग्स](/users-guide/gallery/gallery-reference/#gallery-settings) खोलता है।
+* **Board list** में एक search field (**Search or create boards**), एक **Filter & sort boards** बटन, और खुद boards होते हैं, जो खुले project के नाम, **Library** और, चालू होने पर, **Other projects**, **By Date** और **Archived** के तहत समूहों में होते हैं। हर समूह collapse किया जा सकता है; project समूह दिखाता है कि उसमें कितने boards हैं, Inbox सहित, **Library** दिखाती है कि **Uncategorized** के अलावा उसमें कितने हैं, और **Other projects** दिखाता है कि वह कितने projects की सूची देता है।
+* **Media क्षेत्र** चुने गए board का content दो टैबों पर दिखाता है:
+  * **Media** — InvokeAI में जनरेट की गई इमेज और वीडियो।
+  * **Uploads** — आपके अपलोड किए गए इमेज, वीडियो और audio।
+
+  Grid के ऊपर **Search items** field, **Starred only** filter, **Filter & sort media** बटन और अपलोड बटन होते हैं।
+
+जब Gallery संकरी हो, या किसी side rail में docked हो, तो board list media grid के ऊपर होती है। जब यह चौड़ी हो, तो board list बाईं ओर एक column बन जाती है। List का size बदलने के लिए इनके बीच का divider खींचें।
+
+हर board अपनी cover इमेज, अपना नाम और **76 | 12** जैसी गिनती दिखाता है: Media टैब पर 76 items और Uploads टैब पर 12। किसी project का Inbox उसके समूह के सबसे ऊपर inbox icon के साथ pinned होता है। Multi-user इंस्टॉलेशन पर, जो boards दूसरे लोग आपको खोलने देते हैं, वे **Shared with me** के तहत सूचीबद्ध होते हैं, हर एक अपने owner और आप क्या कर सकते हैं के साथ, जैसे **Ana · Can view**; administrators को **Other users' boards** भी दिखते हैं।
+
+## Boards
+
+### Board बनाना
+
+**Search or create boards** में एक नाम टाइप करें। अगर किसी board का वह नाम नहीं है, तो खुले project के समूह और **Library** समूह दोनों में एक **Create board "…" in …** row दिखती है; उस पर क्लिक करें जहाँ board रहना चाहिए, या project में बनाने के लिए **Enter** दबाएँ। इन दोनों समूहों में एक **+** बटन भी है, जो board का नाम पूछता है और उसे उस समूह में बनाता है; search field में पहले से टाइप की गई कोई भी चीज़ आपके लिए भर दी जाती है।
+
+<Image src={createBoard} alt="Board search field में Seascapes टाइप करने पर एक Create board &quot;Seascapes&quot; row दिखती है।" width={420} />
+
+नया board तुरंत चुन लिया जाता है, इसलिए वह नए नतीजों का destination भी बन जाता है। Board का cover अपने-आप चुना जाता है: उसका सबसे नया starred item, या अगर कुछ starred नहीं है तो उसका सबसे नया item।
+
+### चुनना कि नया media कहाँ जाए
+
+**नए नतीजे उस board पर जाते हैं जिसका नाम Gallery header में Saving to के तहत है**, default रूप से खुले project का **Inbox**, जिसे board list उसी icon से चिह्नित करती है जो **Saving to** का है। जब तक **Follow the selected board** बंद है, दूसरे boards browse करना, **Find in Gallery**, किसी picker का **Open Gallery** और दूसरे apps से दिखाए गए नतीजे इसे कभी नहीं बदलते। Invoke दबाते समय destination तय हो जाता है, इसलिए आप इसे बदल सकते हैं और पहले के jobs चलते रहने के दौरान और काम queue कर सकते हैं, उन्हें दूसरी जगह भेजे बिना।
+
+* नतीजों को कहीं और भेजने के लिए, **Saving to** खोलें और एक board चुनें, या किसी board के मेनू से **Save new results here** चुनें। नए जनरेशन, Canvas saves, पेस्ट किया गया media और उन workflow nodes के नतीजे जिनका **Board** **Auto** पर सेट है, सभी वहीं जाते हैं। उस board के मेनू पर **Stop saving new results here** फिर से Inbox पर ले जाता है।
+* नतीजों को उस board के साथ चलाने के लिए जिसे आप देख रहे हैं, **Saving to** मेनू में या [Gallery सेटिंग्स](/users-guide/gallery/gallery-reference/#gallery-settings) में **Follow the selected board** चालू करें। इसके चालू रहने पर, date board नतीजे project के Inbox पर भेजता है, क्योंकि date boards सिर्फ़ एक view हैं। **Saving to** के तहत कोई board चुनने पर यह बंद हो जाता है।
+* अगर destination ऐसा board है जिसे कोई और आपके साथ साझा करता है और आप उसे सिर्फ़ देख सकते हैं, तो नतीजे project के Inbox पर जाते हैं, जिसे board list उसकी जगह उस icon से चिह्नित करती है।
+* अगर आप उस board को archive या डिलीट करते हैं जिस पर नतीजे जाते हैं, तो वे वापस Inbox पर जाते हैं।
+* पहली बार जब आप destination से दूर browse करते हैं, तो एक notice बताता है कि browse करने से नए नतीजे नहीं हटते।
+
+Gallery में किए गए अपलोड चुने गए board पर जाते हैं; जिस board को आप सिर्फ़ देख सकते हैं, वह अपलोड नहीं लेता।
+
+### Boards को ढूँढना, filter और sort करना
+
+**Search or create boards** में टाइप करने से सूची उन boards तक सीमित हो जाती है जिनके नामों में वह text है। कोई board चुनने पर search साफ़ हो जाती है।
+
+Search field के बगल वाला **Filter & sort boards** बटन नियंत्रित करता है कि कौन-से boards सूचीबद्ध हों और किस क्रम में:
+
+<Image src={boardFilters} alt="Board visibility विकल्पों (Date boards, Archived boards, Other projects' boards) और Sort by विकल्पों वाला Filter & sort boards मेनू।" width={420} />
+
+* **Board visibility**
+  * **Date boards** — एक **By Date** समूह जोड़ता है जिसमें हर उस दिन के लिए एक board होता है जिस दिन आपने media बनाया। Date boards सिर्फ़ पढ़ने वाले views हैं: आप उन पर अपलोड नहीं कर सकते, उन पर media drop नहीं कर सकते, या उनका नाम नहीं बदल सकते या उन्हें डिलीट नहीं कर सकते।
+  * **Archived boards** — एक **Archived** समूह जोड़ता है जिसमें आपके archive किए गए boards की सूची होती है।
+  * **Other projects' boards** — एक **Other projects** समूह जोड़ता है जिसमें आपके दूसरे projects के boards, project के अनुसार समूहों में होते हैं। सूची को केंद्रित रखने के लिए ये default रूप से छिपे होते हैं; खुले project के boards हमेशा दिखाए जाते हैं। किसी project के boards को अलग से collapse या expand करने के लिए उसके नाम पर क्लिक करें, या उस पर focus करके **Enter** या **Space** दबाएँ। जब आप boards खोजते हैं, तो मेल खाने वाले board वाला हर project expanded दिखता है, और collapsed projects बाद में collapsed ही रहते हैं। आप फिर भी किसी board को collapsed project के नाम पर खींचकर वहाँ move कर सकते हैं।
+* **Sort by** — **Created** (default) या **Name**, घटते या बढ़ते क्रम में। हर project का **Inbox** और Library का **Uncategorized** हमेशा अपने समूह के सबसे ऊपर रहते हैं।
+
+ये विकल्प, और **Other projects** के तहत कौन-से projects collapsed हैं, project के साथ सहेजे जाते हैं, इसलिए हर project boards को अलग तरह से सूचीबद्ध कर सकता है।
+
+### Boards का नाम बदलना, archive, डाउनलोड और डिलीट करना
+
+किसी board का नाम बदलने, उसे move, archive, डाउनलोड या डिलीट करने के लिए उस पर राइट-क्लिक करें, या उस पर hover करके उसका **⋯** बटन क्लिक करें। Gallery Reference में [Managing boards](/users-guide/gallery/gallery-reference/#managing-boards) हर action का वर्णन करता है, जिसमें यह भी शामिल है कि board डिलीट करने से उसके media का क्या होता है।
+
+## Board में media ढूँढना
+
+Search, starred filter और sort order चुने गए board और मौजूदा टैब (Media या Uploads) पर लागू होते हैं। Search हर board में भी देख सकती है; [सभी boards में खोजना](#searching-all-boards) देखें।
+
+### Metadata से खोजना
+
+ऐसा media ढूँढने के लिए जिसके जनरेशन metadata में कोई text हो, जैसे prompt का कोई शब्द, model का नाम या seed, **Search items** में टाइप करें। Search case-sensitive नहीं है और text से ठीक वैसे ही मेल खाती है जैसा टाइप किया गया, spaces सहित। बिना metadata वाला media, जैसे ज़्यादातर अपलोड, सिर्फ़ तारीख से ढूँढा जा सकता है।
+
+नतीजों को तारीख से सीमित करने के लिए, एक date token जोड़ें। Search field में **?** बटन syntax दिखाता है:
+
+<Image src={searchHelp} alt="Search syntax help, जिसमें उदाहरणों के साथ from:, to: और date: tokens सूचीबद्ध हैं।" width={420} />
+
+* `from:` — किसी दिन या उसके बाद, जैसे `from:2026-07-14`
+* `to:` — किसी दिन या उससे पहले, जैसे `to:yesterday`
+* `date:` — एक ही दिन, जैसे `date:today`
+
+दिन `YYYY-MM-DD`, `today`, `yesterday` के रूप में, या आज के सापेक्ष लिखे जा सकते हैं: `7d`, `2w` और `1m` का मतलब 7 दिन, 2 हफ़्ते और 1 महीना पहले है। उदाहरण के लिए, `lighthouse from:2w` पिछले दो हफ़्तों का ऐसा media ढूँढता है जिसके metadata में lighthouse का ज़िक्र हो। जो token पढ़ा नहीं जा सकता, वह लाल रंग में दिखता है।
+
+### Content से खोजना
+
+जब इमेज indexing चालू हो, तो Gallery इससे भी खोज सकती है कि media में क्या *दिखता* है, prompt में चाहे जो कहा गया हो: "sunset on the beach" उन इमेज में भी ढूँढें जिन्हें कभी उन शब्दों से prompt नहीं किया गया। यह **semantic search** वही index इस्तेमाल करती है जो [Image Map](/users-guide/image-map/introduction/) करता है। Indexing शुरू करने के लिए, starter models से `DFN2B-CLIP-ViT-L-14-39B` model इंस्टॉल करें; रीस्टार्ट की ज़रूरत नहीं। [Image Map को सक्रिय करना](/users-guide/image-map/introduction/#activating-the-image-map) देखें। जब indexing बंद हो, तो semantic search बटन नहीं दिखता।
+
+<Image src={semanticSearch} alt="&quot;a wizard holding a torch&quot; के लिए semantic search, जिसमें सबसे मिलती-जुलती इमेज पहले हैं।" width={420} />
+
+* **Text से खोजें।** Search field के दाएँ सिरे पर sparkle बटन (**Search semantically**) क्लिक करें। Field **Describe what to find…** में बदल जाता है; जो आप ढूँढ रहे हैं उसका वर्णन करें। Field में पहले से मौजूद कोई भी text तुरंत इस्तेमाल होता है।
+* **Image से खोजें।** किसी इमेज को search field पर खींचें: Gallery का कोई thumbnail, Preview की कोई इमेज, आपके computer की कोई इमेज फ़ाइल, या किसी दूसरे browser टैब की इमेज। तब Gallery उससे सबसे मिलता-जुलता media दिखाती है, **Similar to …** label के साथ।
+
+नतीजे समानता के अनुसार क्रम में होते हैं, सबसे मिलते-जुलते पहले, चुने गए board से 500 items तक, या [All boards](#searching-all-boards) के साथ हर board से। वीडियो शामिल होते हैं, जब तक media type filter उन्हें न छिपाए। Media और Uploads टैब, sort order, starred filter और date tokens क्रमबद्ध नतीजों पर लागू नहीं होते।
+
+Semantic search छोड़ने के लिए, search field में **✕** क्लिक करें, sparkle बटन फिर से क्लिक करें (**Exit semantic search**), या टैब बदलें। अगर index model इंस्टॉल नहीं है, तो खोजने की कोशिश करने पर Gallery यह बताती है। Archived boards index नहीं किए जाते।
+
+### सभी boards में खोजना
+
+जब कोई search सक्रिय हो, metadata से या content से, तो search field के अंदर, field के दूसरे बटनों के बगल में एक **All boards** toggle दिखता है; इसका tooltip बताता है कि search कहाँ देखती है (**Search in: This board** या **Search in: All boards**)। हर उस जगह खोजने के लिए जिसे आप देख सकते हैं, इसे चालू करें: आपका **Uncategorized** media और हर वह board जिसे आप खोल सकते हैं और जो archived नहीं है, दूसरे projects के boards और दूसरों द्वारा आपके साथ साझा किए गए boards सहित। बाकी सब एक board की तरह ही काम करता है: टैब, starred और media type filters, sort order और date tokens metadata search पर पहले की तरह लागू होते हैं। कोई नतीजा चुनने पर आप search में ही रहते हैं: arrow keys और Preview उसके नतीजों में आगे-पीछे जाते हैं।
+
+सभी boards में खोजने से न चुना गया board बदलता है, न यह कि नए नतीजे कहाँ जाते हैं। इसके चालू रहने पर आप अपलोड नहीं कर सकते, क्योंकि search का अपना कोई board नहीं है। Search साफ़ करने पर, या कोई और चीज़ जो उसे साफ़ करती है, जैसे **Find in Gallery**, यह **This board** पर लौट आता है।
+
+### Sort और filter करना
+
+Star बटन (**Starred only**) सिर्फ़ starred items दिखाता है। इसके बगल वाला **Filter & sort media** बटन दो समूहों वाला एक मेनू खोलता है:
+
+* **Show** चुनता है कि Gallery किस तरह का media दिखाए: **Both** (default), **Images only**, या **Videos only**। जब यह किसी एक तरह को छिपाता है, तो बटन highlighted रहता है।
+* **Sort by** media को बनाए जाने के समय से क्रम में रखता है, **Newest** पहले (default) या **Oldest** पहले।
+
+Media type का चुनाव project के साथ सहेजा जाता है और [Image Map](/users-guide/image-map/introduction/) पर भी लागू होता है। अगर किसी board में चुनी गई तरह का कुछ नहीं है, तो Gallery यह बताती है और **Show all media** देती है। Filter द्वारा छिपाए गए किसी item को दिखाने पर, उदाहरण के लिए Preview से **Find in Gallery** के साथ, filter वापस **Both** पर आ जाता है। जो Gallery picker दूसरे features के लिए media चुनता है, वह हमेशा दोनों तरह सूचीबद्ध करता है।
+
+### बड़े boards browse करना
+
+Scroll करते समय media grid पूरी सूची में आगे बढ़ता रहता है, पहली कुछ screens से आगे के पुराने items सहित। सूची के किसी दूर के हिस्से पर जाने के लिए आप scrollbar भी खींच सकते हैं; Gallery बीच के हर item को पहले लोड किए बिना उस जगह के आसपास के items लोड करती है। पहले की जगहें browse करने के लिए वापस ऊपर scroll करें।
+
+जब सूची का कोई हिस्सा लोड होता है, तो उसकी tiles की जगहें बनी रहती हैं। अगर कोई पेज लोड नहीं हो पाता, तो Gallery उसकी पहली खाली tile को error और **Retry** से चिह्नित करती है, जबकि आसपास के लोड हो चुके items उपलब्ध रहते हैं।
+
+## पसंदीदा items को star करना
+
+किसी item को हाथ के पास रखने के लिए उसे star करें। किसी thumbnail पर hover करके उसके कोने में star क्लिक करें, उसके मेनू से **Star image** (या **Star video**) चुनें, या items चुनकर **.** (period) दबाएँ। Starred thumbnails पर पीला star बना रहता है।
+
+Starred items board के सबसे ऊपर, बाकी media के ऊपर, एक **Starred** सेक्शन में इकट्ठे होते हैं, जिसे collapse किया जा सकता है। अगर जगह से ज़्यादा हैं, तो **Show all**, **Starred only** filter चालू कर देता है। Star करने से board का cover भी प्रभावित होता है, जो उसका सबसे नया starred item होता है।
+
+## Media अपलोड करना
+
+टैब bar के दाईं ओर अपलोड बटन (**Upload media to …**) क्लिक करें और फ़ाइलें चुनें, या अपने computer से फ़ाइलें media grid पर खींचें। खाली board पर **Drop media here or click to upload** भी दिखता है। अपलोड चुने गए board पर जाते हैं। अपलोड की गई इमेज उसके **Uploads** टैब पर और अपलोड किए गए वीडियो **Media** पर दिखते हैं; अगर आपका अपलोड किया हुआ कुछ भी उस टैब पर नहीं आता जिसे आप देख रहे हैं, तो Gallery उस टैब पर चली जाती है जिसने उसे पाया और सबसे नया अपलोड चुन लेती है। आप date board पर अपलोड नहीं कर सकते। [Canvas](/users-guide/canvas/introduction/#adding-a-gallery-image-to-a-layer) या Preview पर drop की गई फ़ाइलें भी अपलोड होती हैं, उस board पर जहाँ नए नतीजे जाते हैं।
+
+आप अपलोड कर सकते हैं:
+
+* **Images** — PNG, JPEG और WebP।
+* **Videos** — H.264/AAC MP4 के रूप में सहेजे और चलाए जाते हैं। किसी दूसरे container में H.264 वीडियो, जैसे "Most Compatible" के रूप में record किया गया iPhone `.mov`, लगभग तुरंत repackage होता है। दूसरे formats, जैसे HEVC, ProRes, VP9 और `.wmv`, convert किए जाते हैं, जिसमें एक सामान्य CPU पर लगभग clip जितना ही समय लगता है। 10-bit HDR footage बिना tone mapping के 8-bit में convert होती है, इसलिए यह मूल से ज़्यादा फीकी दिखेगी।
+* **Audio** — MP3, M4A, WAV, FLAC, OGG और इसी तरह की फ़ाइलें एक वीडियो बन जाती हैं जो waveform दिखाता है। यह किसी भी दूसरे वीडियो की तरह व्यवहार करता है, उदाहरण के लिए [audio-to-video](/users-guide/video-generation/introduction/) जनरेशन के soundtrack के रूप में।
+
+जब किसी text field पर focus न हो, तब आप clipboard से कोई इमेज या वीडियो पेस्ट भी कर सकते हैं। एक dialog पूछता है कि उसे Gallery में अपलोड करना है, Canvas में जोड़ना है, या reference इमेज के रूप में इस्तेमाल करना है।
+
+## Media चुनना, move और डिलीट करना
+
+किसी item को चुनने के लिए उस पर क्लिक करें, और उसे workbench के बीच में Preview में खोलने के लिए डबल-क्लिक करें (या उसके thumbnail पर keyboard focus होने पर **Enter** दबाएँ)। **Shift**-click एक range चुनता है, और **Ctrl**-click (macOS पर **Cmd**-click) अलग-अलग items जोड़ता या हटाता है। **Ctrl+A** पेज पर लोड हुई हर चीज़ चुनता है। किसी इमेज की चुनी गई इमेज से तुलना करने के लिए क्लिक करते समय **Alt** (macOS पर **Option**) दबाए रखें।
+
+Selection उस चीज़ से जुड़ा है जो Gallery दिखाती है: boards या टैब बदलना, search टाइप करना या साफ़ करना, या starred या media type filter बदलना इसे साफ़ कर देता है, जबकि Preview में खुला item वहीं रहता है। **Delete** जैसे keyboard actions सिर्फ़ मौजूदा view में सूचीबद्ध items पर काम करते हैं।
+
+जब कुछ भी चुना हो, तो Gallery के नीचे एक bar दिखाता है कि कितने items चुने गए हैं, selection साफ़ करने, items को star करने, उन्हें दूसरे board पर move करने, डाउनलोड करने या डिलीट करने के बटनों के साथ। आप Preview के title में item के नाम के बाद **×** से भी selection साफ़ कर सकते हैं। Star, move और archive करने पर एक **Undo** बटन के साथ बताया जाता है कि क्या किया गया, जो हर item को उस action से पहले जैसा था वैसा वापस कर देता है, भले ही आपने उसे बाद में फिर बदला हो।
+
+<Image src={selection} alt="तीन चुनी गई इमेज, Gallery के नीचे selection bar पर 3 selected दिखाते हुए।" width={420} />
+
+### Media को दूसरे board पर move करना
+
+Items को board list में किसी board पर खींचें; अगर list छिपी है, तो खींचते समय वह खुल जाती है। आप किसी item के मेनू में **Move to board** या selection bar में move बटन भी इस्तेमाल कर सकते हैं; दोनों एक ही boards देते हैं, archived boards और उस board को छोड़कर जिस पर items पहले से हैं। Move करना कभी कॉपी नहीं करता: हर item एक समय में एक ही board पर होता है। **Move to Uncategorized** items को उनके board से हटाता है; यह तब मिलता है जब उनमें से कोई किसी board पर हो।
+
+### Media डिलीट करना
+
+**Delete** (या **Backspace**) दबाएँ, मेनू से **Delete image**, **Delete video** या **Delete selection** चुनें, या selection bar में delete बटन इस्तेमाल करें। Delete करने से items हर board से और disk से स्थायी रूप से हट जाते हैं, और इसे undo नहीं किया जा सकता। पहले एक पुष्टि पूछी जाती है, जो इमेज और वीडियो गिनती है और उनके thumbnails दिखाती है। जब आप कोई एक दिखाई देने वाला item डिलीट करते हैं, तो आप **Don't ask again when deleting one item** tick करके पुष्टि कर सकते हैं ताकि उनके लिए पूछना बंद हो जाए (cancel करने पर यह चालू रहता है); कई items, या ऐसा item जो screen पर नहीं है, डिलीट करने पर हमेशा पूछा जाता है। आप Settings में Gallery के तहत **Confirm image deletion** से पुष्टि को फिर से चालू, या बंद, कर सकते हैं।
+
+Delete करने से पहले, InvokeAI जाँचता है कि items को अभी भी क्या इस्तेमाल करता है, और जब तक पता न चले, पुष्टि **Checking where this media is used…** दिखाती है। फिर यह बताती है कि कितने items इस्तेमाल में हैं, जैसे **3 of these 5 images are still in use**, और कहाँ, इसकी सूची देती है:
+
+* **This project** और आपके दूसरे projects, हर एक की जगहों के साथ: canvas layers, staged canvas नतीजे, canvas snapshots, reference इमेज, upscale या वीडियो input, project workflows, और project में उनका ज़िक्र करने वाली किसी भी दूसरी चीज़ के लिए **Elsewhere in the project**। जो project जाँचने के लिए खोला नहीं जा सका, वह उसमें मौजूद items की संख्या के साथ सूचीबद्ध होता है।
+* आपकी Library में सहेजे गए workflows, legacy editor की सहेजी गई state, और मरम्मत के लिए रखे गए projects।
+* आपके queued या running jobs जो items इस्तेमाल करते हैं। अगर आप media डिलीट करते हैं, तो वे jobs विफल हो जाते हैं।
+* **Other accounts' work**, कई accounts वाले server पर: दूसरे लोगों के projects, workflows या jobs कितने items इस्तेमाल करते हैं, बिना यह बताए कि किसके।
+
+जब कोई चीज़ items इस्तेमाल करती है, तो पुष्टि हमेशा दिखती है, भले ही आपने पुष्टियाँ बंद कर दी हों; बिना पुष्टि के कोई एक दिखाई देने वाला item डिलीट करने पर जाँच के लिए कुछ सेकंड इंतज़ार होता है और कोई इस्तेमाल मिलने या जाँच पूरी न हो पाने पर फिर भी पूछा जाता है। **Delete** उपलब्ध रहता है, इसलिए आप फिर भी डिलीट कर सकते हैं, और तब media इस्तेमाल करने वाली हर चीज़ एक गायब फ़ाइल की ओर इशारा करती है। जिन projects को InvokeAI जाँचने के लिए खोलता है, उनमें Gallery selection या इमेज search, recent results strip, compare इमेज, किसी workflow का आखिरी run और आखिरी बार submit किया गया Generate, Upscale या Video graph इस्तेमाल के रूप में नहीं गिने जाते; न ही इस session की queue, run log और undo history। इस टैब में खुला project वैसे ही जाँचा जाता है जैसा वह अभी आपके पास है, unsaved बदलावों सहित; अगर इस टैब द्वारा उसे आखिरी बार लोड या सहेजे जाने के बाद उसे किसी दूसरे टैब या device से सहेजा गया है, तो सहेजा गया version भी जाँचा जाता है, और दोनों में से किसी में इस्तेमाल गिना जाता है; अगर सहेजा गया version जाँचा नहीं जा सकता, तो project उन सभी items को रखता है जो server को उसमें मिले, इसकी जानकारी देने वाले नोट के साथ। जो project जाँचने के लिए खोला नहीं जा सका (वह बहुत बड़ा है, पढ़ा नहीं जा सका, या उन कुछ projects से आगे है जिन्हें यह खोलता है), वह उन सभी items के साथ सूचीबद्ध होता है जिनका वह ज़िक्र करता है, इन्हें भी मिलाकर, और दूसरे accounts का काम भी। अगर जाँच server तक नहीं पहुँच पाती, तो पुष्टि यह बताती है: सिर्फ़ इस टैब में खुले projects जाँचे गए। जब जाँच विफल होती है, तो **Retry** उसे फिर से चलाता है। पुष्टियाँ बंद होने पर, ऐसा deletion जिसे पूछने की ज़रूरत है जबकि कोई दूसरी पुष्टि खुली है, पूरा नहीं किया जाता, और एक notice पहले खुली पुष्टि का जवाब देने, या पहले से चल रहे deletion का इंतज़ार करने को कहता है।
+
+अगर डिलीट करने में रुकावट आती है, तो InvokeAI अगली बार शुरू होने पर बची हुई फ़ाइलें साफ़ कर देता है।
+
+## संबंधित पेज
+
+* [Gallery Reference](/users-guide/gallery/gallery-reference/) — board और media मेनू, Gallery सेटिंग्स और keyboard shortcuts।
+* [Image Map](/users-guide/image-map/introduction/) — अपनी पूरी gallery को मिलती-जुलती इमेज के map के रूप में देखें।
+* [Image Storage Maintenance](/users-guide/gallery/image-storage-maintenance/) — administrators के लिए: इमेज फ़ाइलें disk पर कैसे सहेजी जाती हैं, इसे फिर से व्यवस्थित करें।
+* [Intermediates](/users-guide/image-generation/intermediates/) — उन अस्थायी फ़ाइलों द्वारा इस्तेमाल की गई जगह वापस पाएँ जो कभी Gallery तक नहीं पहुँचीं।

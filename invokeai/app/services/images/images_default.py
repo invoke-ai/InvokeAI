@@ -1,5 +1,6 @@
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import datetime
 from typing import Optional
 
 from PIL.Image import Image as PILImageType
@@ -9,6 +10,7 @@ from invokeai.app.services.image_files.image_files_common import (
     ImageFileDeleteException,
     ImageFileNotFoundException,
     ImageFileSaveException,
+    ImageStorageUnavailableException,
 )
 from invokeai.app.services.image_files.image_subfolder_strategy import create_subfolder_strategy
 from invokeai.app.services.image_records.image_records_common import (
@@ -25,14 +27,23 @@ from invokeai.app.services.image_records.image_records_common import (
 from invokeai.app.services.images.images_base import ImageServiceABC
 from invokeai.app.services.images.images_common import ImageDTO, image_record_to_dto
 from invokeai.app.services.invoker import Invoker
-from invokeai.app.services.shared.bulk_media_delete import StagedMediaDeleteAdapter, delete_media_by_names
+from invokeai.app.services.shared.created_at import resolve_created_at, source_created_at
 from invokeai.app.services.shared.intermediate_delete import (
     IntermediateDeleteGuard,
     IntermediateDeleteResult,
     JournaledDeleteAdapter,
     delete_journaled_intermediates,
 )
+from invokeai.app.services.shared.media_batch import (
+    BatchDeleteAdapter,
+    MediaBatchOutcome,
+    delete_by_names,
+    update_by_names,
+)
 from invokeai.app.services.shared.pagination import OffsetPaginatedResults, SQLiteDirection
+
+# A create holds the lock for milliseconds; a longer wait means maintenance or a move is running.
+MISS_LOCK_TIMEOUT_SECONDS = 2.0
 
 
 class ImageService(ImageServiceABC):
@@ -40,6 +51,16 @@ class ImageService(ImageServiceABC):
 
     def start(self, invoker: Invoker) -> None:
         self.__invoker = invoker
+
+    @contextmanager
+    def _image_mutation_lock_within(self, timeout: float) -> Iterator[bool]:
+        """Like `_image_mutation_lock`, but gives up after `timeout` seconds and yields False without the lock."""
+        image_moves = getattr(self.__invoker.services, "image_moves", None)
+        if image_moves is None:
+            yield True
+            return
+        with image_moves.image_mutation_lock(timeout=timeout) as acquired:
+            yield acquired
 
     @contextmanager
     def _image_mutation_lock(self) -> Iterator[None]:
@@ -77,6 +98,7 @@ class ImageService(ImageServiceABC):
         user_id: Optional[str] = None,
         project_id: Optional[str] = None,
         resolved_inputs: Optional[str] = None,
+        created_at: Optional[datetime] = None,
     ) -> ImageDTO:
         if image_origin not in ResourceOrigin:
             raise InvalidOriginException
@@ -89,7 +111,10 @@ class ImageService(ImageServiceABC):
         # Compute subfolder based on configured strategy
         strategy_name = self.__invoker.services.configuration.image_subfolder_strategy
         strategy = create_subfolder_strategy(strategy_name)
-        image_subfolder = strategy.get_subfolder(image_name, image_category, is_intermediate or False)
+        stated_created_at = resolve_created_at(created_at, is_intermediate)
+        image_subfolder = strategy.get_subfolder(
+            image_name, image_category, is_intermediate or False, created_at=stated_created_at
+        )
 
         (width, height) = image.size
 
@@ -120,6 +145,7 @@ class ImageService(ImageServiceABC):
                     user_id=user_id,
                     image_subfolder=image_subfolder,
                     project_id=project_id,
+                    created_at=stated_created_at,
                 )
                 if board_id is not None:
                     try:
@@ -241,7 +267,8 @@ class ImageService(ImageServiceABC):
 
         New identity, same picture: the record is cloned and the file copied byte for byte, so
         embedded metadata, workflow and graph travel as file chunks rather than being re-derived.
-        The copy is never intermediate, and starring is not copied.
+        The copy is never intermediate, and starring is not copied. It keeps the source's creation time, so it sorts
+        where the source did.
 
         Board attachment is checked *before* the file is written, where the video twin writes first
         and withdraws on failure. The orders differ because `create` — which the video path reuses —
@@ -266,7 +293,8 @@ class ImageService(ImageServiceABC):
             image_name = self.__invoker.services.names.create_image_name()
             strategy_name = self.__invoker.services.configuration.image_subfolder_strategy
             strategy = create_subfolder_strategy(strategy_name)
-            image_subfolder = strategy.get_subfolder(image_name, record.image_category, False)
+            created_at = source_created_at(record.created_at)
+            image_subfolder = strategy.get_subfolder(image_name, record.image_category, False, created_at=created_at)
 
             record_saved = False
             file_copied = False
@@ -282,6 +310,7 @@ class ImageService(ImageServiceABC):
                     metadata=metadata.model_dump_json() if metadata is not None else None,
                     user_id=user_id,
                     image_subfolder=image_subfolder,
+                    created_at=created_at,
                 )
                 record_saved = True
 
@@ -338,12 +367,23 @@ class ImageService(ImageServiceABC):
             image_dto = self.get_dto(image_name)
             self._on_changed(image_dto)
             return image_dto
+        except ImageRecordNotFoundException:
+            # The UPDATE matches no row without raising; the read-back is what finds the image gone.
+            self.__invoker.services.logger.debug(f"Image record not found: {image_name}")
+            raise
         except ImageRecordSaveException:
             self.__invoker.services.logger.error("Failed to update image record")
             raise
         except Exception as e:
             self.__invoker.services.logger.error("Problem updating image record")
             raise e
+
+    def set_starred(self, image_names: list[str], starred: bool) -> MediaBatchOutcome:
+        return update_by_names(
+            image_names,
+            lambda name: self.update(name, ImageRecordChanges(starred=starred)).board_id,
+            ImageRecordNotFoundException,
+        )
 
     def get_pil_image(self, image_name: str) -> PILImageType:
         try:
@@ -457,6 +497,31 @@ class ImageService(ImageServiceABC):
             self.__invoker.services.logger.error("Problem getting image path")
             raise e
 
+    def get_served_path(self, image_name: str, thumbnail: bool = False) -> str:
+        record = self.__invoker.services.image_records.get(image_name)
+        files = self.__invoker.services.image_files
+        original = files.get_path(image_name, image_subfolder=record.image_subfolder)
+        if not files.validate_path(original):
+            # Miss path only. A create, copy or move holds the mutation lock from record write to file write, so
+            # the file may be about to appear: wait for those, then look again. Maintenance, moves and recovery
+            # raise `is_maintenance_active()` before they take the lock, so the routes answer 409 first; the
+            # timeout is reached behind a long delete or create, or in a narrow race. A busy answer is a retry,
+            # not a missing file.
+            with self._image_mutation_lock_within(MISS_LOCK_TIMEOUT_SECONDS) as acquired:
+                if not acquired:
+                    raise ImageStorageUnavailableException("Image storage is busy")
+                record = self.__invoker.services.image_records.get(image_name)
+                original = files.get_path(image_name, image_subfolder=record.image_subfolder)
+                if not files.validate_path(original):
+                    # Best effort: an unmounted drive that leaves the folders absent. The storage recreates them in
+                    # `__init__`, `save()` and `copy()`, so after a restart or a save the same drive answers 410 again.
+                    if not files.image_root.is_dir() or not files.thumbnail_root.is_dir():
+                        raise ImageStorageUnavailableException(f"Image storage folder not found: {files.image_root}")
+                    raise ImageFileNotFoundException(f"Image file not found: {image_name}")
+        if not thumbnail:
+            return str(original)
+        return str(files.get_path(image_name, thumbnail=True, image_subfolder=record.image_subfolder))
+
     def validate_path(self, path: str) -> bool:
         try:
             return self.__invoker.services.image_files.validate_path(path)
@@ -564,51 +629,34 @@ class ImageService(ImageServiceABC):
                 self.__invoker.services.logger.error("Problem deleting image record and file")
                 raise e
 
-    def delete_images_on_board(self, board_id: str, user_id: Optional[str] = None) -> tuple[list[str], list[str]]:
-        # The mutation lock spans the enumeration through the purges and rollbacks so a subfolder
-        # move cannot relocate files between a record read and its stage or commit.
-        with self._image_mutation_lock():
-            # When ``user_id`` is set the lookup filters to images owned by that user so the
-            # cascade doesn't destroy other users' contributions to a public/shared board.
-            image_names = self.__invoker.services.board_image_records.get_all_board_image_names_for_board(
-                board_id,
-                categories=None,
-                is_intermediate=None,
-                user_id=user_id,
-            )
-            return self.delete_images_by_names(image_names)
+    def delete_many(self, image_names: list[str]) -> MediaBatchOutcome:
+        records = self.__invoker.services.image_records
+        files = self.__invoker.services.image_files
+        boards = self.__invoker.services.board_image_records
 
-    def delete_images_by_names(self, image_names: list[str]) -> tuple[list[str], list[str]]:
-        """Delete exactly these images, returning ``(deleted, failed)``.
+        def read(name: str) -> tuple[str, Optional[str]]:
+            # Board first: a record deleted between the two reads is then vanished, never reported off its board.
+            board_id = boards.get_board_for_image(name)
+            subfolder = records.get(name).image_subfolder
+            files.validate_delete_paths(name, subfolder)
+            return subfolder, board_id
 
-        Split from ``delete_images_on_board`` so a caller that must decide whether the board may go
-        *before* destroying anything can enumerate first and delete second. Records whose file
-        delete fails keep their record on purpose and come back as failures.
-        """
-        # The mutation lock spans the per-image record reads through the purges and rollbacks so a
-        # subfolder move cannot relocate files between a record read and its stage or commit.
-        with self._image_mutation_lock():
-            try:
-                records = self.__invoker.services.image_records
-                files = self.__invoker.services.image_files
-                return delete_media_by_names(
-                    image_names,
-                    StagedMediaDeleteAdapter(
-                        kind="image",
-                        stage=lambda name: files.stage_delete(name, image_subfolder=records.get(name).image_subfolder),
-                        delete_records=records.delete_many,
-                        rollback=files.rollback_delete,
-                        commit=files.commit_delete,
-                        notify_deleted=self.notify_deleted,
-                        log_error=self.__invoker.services.logger.error,
-                    ),
-                )
-            except ImageFileDeleteException:
-                self.__invoker.services.logger.error("Failed to delete image files")
-                raise
-            except Exception as e:
-                self.__invoker.services.logger.error(f"Problem deleting image records and files: {str(e)}")
-                raise e
+        # A subfolder move cannot relocate files between the record reads and the purge.
+        return delete_by_names(
+            image_names,
+            BatchDeleteAdapter(
+                kind="image",
+                not_found=ImageRecordNotFoundException,
+                lock=self._image_mutation_lock,
+                read=read,
+                begin=files.begin_delete,
+                delete_records=records.delete_many,
+                abandon=files.abandon_delete,
+                commit=files.commit_delete,
+                notify_deleted=self.notify_deleted,
+                log_error=self.__invoker.services.logger.error,
+            ),
+        )
 
     def delete_intermediates_by_names(
         self, image_names: list[str], guard: Optional[IntermediateDeleteGuard] = None

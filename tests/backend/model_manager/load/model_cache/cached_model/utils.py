@@ -74,3 +74,32 @@ parameterize_mps_and_cuda = pytest.mark.parametrize(
 )
 
 parameterize_keep_ram_copy = pytest.mark.parametrize("keep_ram_copy", [True, False])
+
+
+def real_nf4_layer(compress_statistics: bool) -> torch.nn.Module:
+    pytest.importorskip("bitsandbytes")
+
+    import bitsandbytes as bnb
+
+    from invokeai.backend.quantization.bnb_nf4 import InvokeLinearNF4
+
+    layer = InvokeLinearNF4(256, 256, bias=False, compress_statistics=compress_statistics)
+    packed_weight, quant_state = bnb.functional.quantize_4bit(
+        torch.arange(256 * 256, dtype=torch.float32).reshape(256, 256),
+        blocksize=64,
+        quant_type="nf4",
+        quant_storage=torch.uint8,
+        compress_statistics=compress_statistics,
+    )
+    layer.weight = bnb.nn.Params4bit(
+        packed_weight,
+        requires_grad=False,
+        quant_state=quant_state,
+        blocksize=64,
+        compress_statistics=compress_statistics,
+        quant_type="nf4",
+        quant_storage=torch.uint8,
+        bnb_quantized=True,
+        module=layer,
+    )
+    return layer

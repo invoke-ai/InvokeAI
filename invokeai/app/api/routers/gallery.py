@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field, model_validator
 from invokeai.app.api.auth_dependencies import CurrentUserOrDefault
 from invokeai.app.api.dependencies import ApiDependencies
 from invokeai.app.api.routers._access import assert_board_changes
-from invokeai.app.api.routers._limits import MAX_IMAGE_BATCH_SIZE, MAX_VIDEO_BATCH_SIZE
+from invokeai.app.api.routers._limits import MAX_IMAGE_BATCH_SIZE, MAX_SEARCH_TEXT_LENGTH, MAX_VIDEO_BATCH_SIZE
 from invokeai.app.api.routers.images import _assert_board_read_access
 from invokeai.app.services.board_access.board_access_common import BoardAction
 from invokeai.app.services.gallery.gallery_base import GalleryMediaKind
@@ -96,7 +96,9 @@ def list_gallery_items(
         default=None,
         description="Filter by starred state: true for starred items only, false for unstarred only. Omit to include both.",
     ),
-    search_term: Optional[str] = Query(default=None, description="The term to search for"),
+    search_term: Optional[str] = Query(
+        default=None, description="The term to search for", max_length=MAX_SEARCH_TEXT_LENGTH
+    ),
     media_kind: Optional[GalleryMediaKind] = MediaKindQuery,
     created_from: Optional[date] = Query(
         default=None, description="Inclusive start date (YYYY-MM-DD) to filter by created_at."
@@ -149,7 +151,9 @@ def get_gallery_item_location(
         default=None,
         description="Filter by starred state: true for starred items only, false for unstarred only. Omit to include both.",
     ),
-    search_term: Optional[str] = Query(default=None, description="The term to search for"),
+    search_term: Optional[str] = Query(
+        default=None, description="The term to search for", max_length=MAX_SEARCH_TEXT_LENGTH
+    ),
     media_kind: Optional[GalleryMediaKind] = MediaKindQuery,
     created_from: Optional[date] = Query(
         default=None, description="Inclusive start date (YYYY-MM-DD) to filter by created_at."
@@ -213,7 +217,9 @@ def list_gallery_item_names(
         default=None,
         description="Filter by starred state: true for starred items only, false for unstarred only. Omit to include both.",
     ),
-    search_term: Optional[str] = Query(default=None, description="The term to search for"),
+    search_term: Optional[str] = Query(
+        default=None, description="The term to search for", max_length=MAX_SEARCH_TEXT_LENGTH
+    ),
     media_kind: Optional[GalleryMediaKind] = MediaKindQuery,
 ) -> GalleryItemNames:
     """Returns the ordered flat list of item names — used to drive virtualized gallery selection.
@@ -266,7 +272,9 @@ def get_gallery_item_names(
         default=None,
         description="Filter by starred state: true for starred items only, false for unstarred only. Omit to include both.",
     ),
-    search_term: Optional[str] = Query(default=None, description="The term to search for"),
+    search_term: Optional[str] = Query(
+        default=None, description="The term to search for", max_length=MAX_SEARCH_TEXT_LENGTH
+    ),
     media_kind: Optional[GalleryMediaKind] = MediaKindQuery,
     created_from: Optional[date] = Query(
         default=None, description="Inclusive start date (YYYY-MM-DD) to filter by created_at."

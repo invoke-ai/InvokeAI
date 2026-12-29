@@ -168,6 +168,7 @@ def _loaded(model, lock) -> MagicMock:
     info.model = model
     info.compute_device = torch.device("cpu")
     info.model_on_device = MagicMock(side_effect=lock)
+    info.model_in_ram.return_value = nullcontext(model)
     return info
 
 

@@ -20,6 +20,14 @@ state-dict converter in
 - ``mlp.fc2``                       -> ``ff.net.2``
 - ``adaln_proj.linear``             -> unchanged (module exists under the same path)
 - ``final_layer.adaln_proj.linear`` -> ``norm_out.linear``
+- top-level projections, as in the base converter: ``video_patch_proj`` -> ``proj_in``,
+  ``audio_patch_proj`` -> ``audio_proj_in``, ``condition_proj`` -> ``context_embedder``,
+  ``final_layer.video_out`` -> ``proj_out``, ``final_layer.audio_out`` -> ``audio_proj_out``
+
+H3-Image LoRAs (``image=True``) share all of these names, minus the audio modules, which are refused. The image
+transformer has six per-step output heads ``pdd_proj_out.{0..5}`` instead of ``proj_out``; the native layout fuses them
+into one ``final_layer.video_out`` whose rows are head 0 followed by five OFFSETS from it, so a LoRA's ``lora_up``
+``[6 * 96, rank]`` becomes six ``lora_up`` matrices ``U0 + Uk`` over the shared ``lora_down`` (exact: LoRA is linear).
 
 Note on AdaLN layers: on the *full* transformer these convert to ordinary weight
 patches. The AdaLN-pruned transformer has no full-width AdaLN projections to patch —
@@ -32,17 +40,23 @@ from typing import Dict
 
 import torch
 
+from invokeai.backend.model_manager.load.model_loaders.minimax_h3_state_dict_utils import split_pdd_head_offsets
 from invokeai.backend.patches.layers.base_layer_patch import BaseLayerPatch
 from invokeai.backend.patches.layers.utils import any_lora_layer_from_state_dict
 from invokeai.backend.patches.lora_conversions.minimax_h3_lora_constants import (
+    MINIMAX_H3_IMAGE_PDD_HEADS,
     MINIMAX_H3_LORA_TRANSFORMER_PREFIX,
+    MINIMAX_H3_PATCH_DIM,
     find_minimax_h3_lora_defect,
     group_minimax_h3_lora_keys,
+    has_minimax_h3_audio_keys,
     has_minimax_h3_lora_keys,
     has_non_minimax_h3_architecture_keys,
     has_unsupported_minimax_h3_lora_variant_keys,
 )
 from invokeai.backend.patches.model_patch_raw import ModelPatchRaw
+
+_HEAD_BANK_LAYER = "final_layer.video_out"
 
 # Layer paths of the AdaLN time-conditioning projections in the *converted* (runtime)
 # naming, without the ModelPatchRaw prefix. Used by the denoise invocation to route
@@ -61,6 +75,11 @@ _PREFIX_RENAMES: tuple[tuple[str, str], ...] = (
     ("token_refiner.blocks.", "token_refiner.refiner_blocks."),
     ("blocks.", "transformer_blocks."),
     ("final_layer.adaln_proj.linear", MINIMAX_H3_NORM_OUT_LINEAR_PATH),
+    ("final_layer.video_out", "proj_out"),
+    ("final_layer.audio_out", "audio_proj_out"),
+    ("video_patch_proj", "proj_in"),
+    ("audio_patch_proj", "audio_proj_in"),
+    ("condition_proj", "context_embedder"),
 )
 
 _SUBKEY_RENAMES: tuple[tuple[str, str], ...] = (
@@ -84,11 +103,11 @@ def is_state_dict_likely_in_minimax_h3_format(state_dict: Dict[str, torch.Tensor
 
 
 def lora_model_from_minimax_h3_state_dict(
-    state_dict: Dict[str, torch.Tensor], alpha: float | None = None
+    state_dict: Dict[str, torch.Tensor], alpha: float | None = None, image: bool = False
 ) -> ModelPatchRaw:
-    """Convert a native-layout MiniMax H3 LoRA state dict into a ``ModelPatchRaw``.
+    """Convert a native-layout MiniMax H3 (or, with ``image``, H3-Image) LoRA state dict into a ``ModelPatchRaw``.
 
-    Layer paths in the returned patch use the vendored transformer's runtime naming
+    Layer paths in the returned patch use the transformer's runtime naming
     (``transformer_blocks.N.attn.to_q`` etc.) prefixed with
     ``MINIMAX_H3_LORA_TRANSFORMER_PREFIX``.
     """
@@ -112,11 +131,32 @@ def lora_model_from_minimax_h3_state_dict(
     except ValueError as e:
         raise ValueError(f"Malformed MiniMax H3 LoRA: {e}") from e
 
+    if image and has_minimax_h3_audio_keys(str_keys):
+        raise ValueError(
+            "This LoRA touches the audio modules of the MiniMax H3 video transformer; MiniMax H3-Image has no audio "
+            "path, so it cannot be applied."
+        )
+
     layers: dict[str, BaseLayerPatch] = {}
 
     for native_layer_path, param_keys in grouped.items():
         layer_path = _rename_layer_path(native_layer_path)
         values = _normalize_lora_param_names({param: state_dict[key] for param, key in param_keys.items()}, alpha)
+
+        if image and native_layer_path == _HEAD_BANK_LAYER:
+            # The offsets of heads 1..5 are folded into each head's own lora_up; lora_down is shared.
+            up = values["lora_up.weight"]
+            if up.shape[0] != MINIMAX_H3_IMAGE_PDD_HEADS * MINIMAX_H3_PATCH_DIM:
+                raise ValueError(
+                    f"H3-Image output-head LoRA {native_layer_path!r} has {up.shape[0]} output rows, expected "
+                    f"{MINIMAX_H3_IMAGE_PDD_HEADS * MINIMAX_H3_PATCH_DIM} ({MINIMAX_H3_IMAGE_PDD_HEADS} heads of "
+                    f"{MINIMAX_H3_PATCH_DIM})"
+                )
+            for k, head_up in enumerate(split_pdd_head_offsets(up, num_heads=MINIMAX_H3_IMAGE_PDD_HEADS)):
+                layers[f"{MINIMAX_H3_LORA_TRANSFORMER_PREFIX}pdd_proj_out.{k}"] = any_lora_layer_from_state_dict(
+                    {**values, "lora_up.weight": head_up.to(up.dtype)}
+                )
+            continue
 
         if layer_path.endswith(_QKV_SUFFIX):
             # Fused QKV: row-split lora_up into thirds; lora_down (which acts on the

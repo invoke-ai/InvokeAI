@@ -53,7 +53,7 @@ def set_client_state(
 def get_client_state_keys_by_prefix(
     current_user: CurrentUserOrDefault,
     queue_id: str = Path(description="The queue id (ignored, kept for backwards compatibility)"),
-    prefix: str = Query(..., description="Prefix to filter keys by"),
+    prefix: str = Query(..., description="Prefix to filter keys by", max_length=255),
 ) -> list[str]:
     """Gets client state keys matching a prefix for the current user"""
     try:

@@ -1,0 +1,167 @@
+---
+title: Erweiterte Prompt-Syntax
+description: Feinsteuerung für Prompts – Attention-Gewichtung für SD und Anima, Mischen und Kombinieren von Prompts für SD sowie erweiterte dynamische Prompts mit Mehrfachauswahl, Gewichten, Variablen und Kommentaren.
+lastUpdated: 2026-12-29
+sidebar:
+  order: 3
+---
+
+Die meisten Prompts brauchen nicht mehr als einfachen Text, vielleicht mit einer [Prompt-Vorlage](/users-guide/image-generation/prompting-guide/#prompt-templates) oder ein paar Alternativen per [dynamischem Prompt](/users-guide/image-generation/prompting-guide/#dynamic-prompts). Diese Seite behandelt die Syntax für feinere Kontrolle: Teile eines Prompts stärker oder schwächer gewichten, Prompts mischen und die erweiterten Formen dynamischer Prompts.
+
+## Attention-Gewichtung
+
+Mit der Attention-Gewichtung können Sie einzelne Teile eines Prompts stärker oder schwächer betonen. **SD 1.5, SD 2.x und SDXL** verwenden dafür Compel. **Anima** unterstützt die unten beschriebenen Schreibweisen und gewichtet die eigene Textkonditionierung. Der Textencoder von Anima läuft unabhängig von Compel. Bei anderen Modellfamilien wie FLUX, Z-Image, CogView4 und Qwen Image gelangen die Symbole als gewöhnlicher Text zum Modell.
+
+:::note[Hinweis zur Kompatibilität]
+  Wenn eine Gewichtung keine Wirkung zu haben scheint, prüfen Sie das ausgewählte Modell. Anima unterstützt die Attention-Gewichtung, jedoch weder die Compel-Funktionen `.blend()` und `.and()` noch Embeddings. Das Prompt-Feld hebt unterstützte Gruppen und Gewichte hervor. Unbekannte Methodennamen bleiben unmarkiert, Gewichtungen in den Argumenten wirken trotzdem. Bei SD 1.5, SD 2.x und SDXL hebt das Feld auch unterstützte Embeddings und Prompt-Funktionen hervor.
+:::
+
+| Syntax | Wirkung |
+|---|---|
+| `trees+` / `fog-` | Ein einzelnes Wort verstärken oder abschwächen |
+| `(golden hour light)+` | Eine Phrase gewichten |
+| `(cinematic lighting)1.25` | Ein exaktes numerisches Gewicht verwenden |
+| `(portrait with (blue eyes)1.3)1.1` | Gewichte verschachteln |
+| `("portrait photo", "oil painting").blend(0.7, 0.3)` | Prompts mischen |
+| `("red silk dress", "studio portrait", "soft rim light").and()` | Satzteile getrennt kodieren |
+| `colored pencil \(medium\)` | Wörtliche Klammern verwenden |
+
+### Gewichtung mit `+` und `-`
+
+Hängen Sie `+` an, um den Einfluss zu erhöhen, oder `-`, um ihn zu verringern.
+
+```text
+freckles+
+background crowd-
+(soft rim light)++
+```
+
+- Einzelne Wörter können direkt gewichtet werden. Setzen Sie Phrasen aus mehreren Wörtern in Klammern.
+- Jedes weitere `+` oder `-` verstärkt die Wirkung in Schritten von etwa 10 %.
+- Ein oder zwei Schritte reichen meist aus. Extreme Gewichtung kann den Rest des Prompts überlagern.
+
+### Numerische Gewichte
+
+Verwenden Sie numerische Gewichte, wenn Sie statt wiederholter Plus- oder Minuszeichen präzise Kontrolle möchten.
+
+```text
+(cinematic lighting)1.25
+(background crowd)0.8
+```
+
+`1` ist neutral, Werte über `1` verstärken die Betonung, und Werte zwischen `0` und `1` verringern sie. Setzen Sie die gewichtete Phrase in Klammern.
+
+Gruppen können verschachtelt werden, und die Gewichte kombinieren sich. In `(portrait with (blue eyes)1.3)1.1` verstärkt die äußere Gruppe die gesamte Phrase, und `blue eyes` erhält noch mehr Betonung.
+
+### Attention-Gewichte für Anima
+
+Anima unterstützt Wortsuffixe wie in Compel (`hair+`, `hair--`), neutrale und gewichtete verschachtelte Gruppen (`(long hair)2`, `((hair)+)0.5`) und Text in doppelten Anführungszeichen (`"red blue"2`, `"red (blue)2"+`). Sie können auch `hair.attend(2)`, `(long hair).attend(++)` oder `"red blue" .attend (--)` schreiben. Um einen expliziten `.attend`-Aufruf sind Leerzeichen erlaubt. Zahlen oder Zeichen als Suffix müssen direkt auf den zu gewichtenden Text folgen.
+
+Verschachtelte Gewichte werden multipliziert. In `"red (blue)2"+` erhält red das Gewicht `1.1` und blue das Gewicht `2.2`. Auch bei entgegengesetzten Vorzeichen werden die Faktoren multipliziert, sodass `(hair-)+` das Gewicht `0.99` hat. Anima wendet die Gewichte nach der Textkodierung an. Das Gewicht `1` ist neutral, `0` setzt die betroffenen Adaptervektoren auf null.
+
+Geben Sie numerische Gewichte ohne Vorzeichen ein. Jedes einzelne und jedes kombinierte Gewicht muss endlich sein und darf höchstens `65504` betragen. Auch unterhalb dieser Grenze können große Gewichte die Generierung instabil machen. Erzeugt die Gewichtung nicht endliche Werte in der Textkonditionierung, bricht Anima vor dem Entrauschen ab. Verringern Sie die Gewichte und versuchen Sie es erneut.
+
+Klammern allein gruppieren Text ohne ausdrückliches Gewicht. Schreiben Sie `\(cosplay\)` oder `\"`, damit die Klammern bzw. doppelten Anführungszeichen als Text erhalten bleiben. Maskierte Zeichen wie in `hair\+` wirken neutral. Bei den Compel-Escapesequenzen `\+`, `\-`, `\.`, `\=` und `\,` bleibt der Backslash im Text für den Encoder erhalten. Bei maskierten Klammern und Anführungszeichen entfällt er. Eine nicht geschlossene äußere Gruppe wie `((red)2` bleibt einschließlich des scheinbaren inneren Gewichts wörtlich erhalten.
+
+In doppelten Anführungszeichen werden `\n`, `\t` und `\r` vor der Auswertung der Gewichte in Leerraum umgewandelt. So erhält in `"cat\ndog+"2` cat das Gewicht `2` und dog das Gewicht `2.2`. Im Editor bleibt die eingegebene Schreibweise auch bei Änderungen per Tastatur erhalten. Zusätzliche vorangestellte Backslashes und `\v` bleiben wörtlich erhalten. Steht `\f` zusammen mit Wörtern in Anführungszeichen, wird die ganze ungültige Zeichenfolge als neutraler Text übernommen. Außerhalb von Anführungszeichen bleiben diese Folgen aus Backslash und Buchstabe unverändert.
+
+Wie bei Compel hängen die Fragmentgrenzen vom Kontext ab. Auf oberster Ebene bleiben `a(b)2` und `foo.bar+` wörtlich erhalten. In `(a(b)2)` und `(foo.bar+)2` wirkt die innere Gewichtung. Steht zwischen benachbarten erkannten Fragmenten kein ASCII-Leerraum, wird ein Leerzeichen eingefügt. So wird `red+(blue)2` zu `red blue`, `(red)2_blue` zu `red _blue` und `(foo.bar+)2` zu `foo . bar`. Auch Kommata trennen Fragmente. Aus `red,blue+` wird `red, blue` und aus `(red)2,blue` wird `red , blue`. Eingegebener Leerraum einschließlich Zeilenumbrüchen bleibt erhalten. Ohne erkannte Gewichtungen, Gruppen oder dekodierte Escapesequenzen bleibt der Prompt unverändert. Geschützte Leerzeichen, Geviert-Leerzeichen und U+0085 gehören zum selben Textfragment und erzeugen keine ASCII-Wortgrenze.
+
+Anima führt `.and()`, `.blend()`, `.swap()` und Embeddings nicht aus. Die Satzzeichen eines Aufrufs bleiben als Text erhalten. Unterstützte Gewichtungen in den Argumenten wirken auch bei noch unvollständigen Aufrufen während der Eingabe. So gewichtet `.and(dog+)` das Wort `dog`. Der Punkt vor dem Methodennamen bleibt nach einem numerischen Suffix erhalten. In `(cat)2.and(dog+)` erhält cat das Gewicht `2` und dog das Gewicht `1.1`, ohne dass `.and()` ausgeführt wird.
+
+In Gruppen und doppelten Anführungszeichen bleibt ein Dezimalpunkt zwischen Ziffern Teil des Wortes. Bei `(about 1.5m tall)` erhält der Encoder also `about 1.5m tall`. Die Modellkarte von Anima verwendet die Doppelpunkt-Syntax von ComfyUI. In InvokeAI wird `(masterpiece:1.2)` als Text `masterpiece:1.2` mit neutralem Gewicht übergeben. Um `masterpiece` das Gewicht `1.2` zu geben, schreiben Sie `(masterpiece)1.2`.
+
+### Gewichte mit der Tastatur anpassen
+
+Markieren Sie in einem Prompt-Feld Text und drücken Sie **Ctrl+Up** oder **Ctrl+Down**, um seine Attention zu erhöhen oder zu verringern. Ohne Auswahl wirkt das Tastenkürzel auf das Wort am Cursor. Die Auswahl der Klammern oder des Gewichts einer Gruppe wirkt auf deren Inhalt. Das Tastenkürzel funktioniert mit SD 1.5, SD 2.x, SDXL und Anima. Bei anderen Modellen behalten die Tasten ihre übliche Funktion zur Textbearbeitung. Bei Anima bleiben Satzzeichen in Wörtern wie `blue-green` oder `hair!` gemäß der Compel-Syntax Teil des Wortes.
+
+- Eine Auswahl innerhalb einer Gruppe ändert nur die ausgewählten Wörter. Eine Auswahl über eine Gruppengrenze hinweg ändert die ausgewählten Wörter auf beiden Seiten.
+- Symbolische Gewichte bewegen sich um einen `+`- oder `-`-Schritt. Numerische Gewichte ändern sich um `0.1` der effektiven Attention, einschließlich geerbter Gruppengewichte.
+- Die Einstellung für numerische Attention steuert neue Gewichte; bestehende Gruppengewichte behalten ihren Stil.
+- Bei SD-Modellen werden benachbarte Inhalte mit gleichem Gewicht zusammengeführt. Bei Anima bleiben Satzzeichen, Escapesequenzen, Methodenaufrufe und effektive Gewichte außerhalb der Auswahl erhalten. Der angepasste Inhalt bleibt für den nächsten Tastendruck markiert.
+- Wenn Sie bei Anima ein Begrenzungszeichen einer Gruppe auswählen, ändert sich die ganze Gruppe. Bei unterschiedlichen numerischen Gewichten in Untergruppen ändert sich jedes ausgewählte effektive Gewicht um `0.1`. Sie können das Gewicht einer ganzen Gruppe von null auf `0.1` erhöhen. Eine Teiländerung innerhalb einer Gruppe mit Gewicht null unterbleibt, wenn sich die übrigen Gewichte nicht erhalten lassen. Ebenso unterbleiben Änderungen, die wörtlichen Text verändern, ein negatives numerisches Gewicht erzeugen oder die Gewichtsgrenzen überschreiten würden.
+- Platzieren Sie in einem einfachen dynamischen Anima-Prompt den Cursor oder die Auswahl innerhalb einer Option. Drücken Sie in `a {long hair|short hair} cat` beim ersten `hair` **Ctrl+Up**. Je nach Einstellung für numerische Attention ergibt das `a {long hair+|short hair} cat` oder `a {long (hair)1.1|short hair} cat`. Nur die Variante mit langem Haar erhält die Betonung. Bei einer Auswahl über mehrere Optionen oder bei mehrdeutigen Änderungen bleibt der Prompt unverändert.
+- Bei SD-Prompt-Funktionen passt das Tastenkürzel die Prompt-Argumente an und behält die Funktionsparameter bei. Bei Anima können Sie auch unterstützte Gewichtungen in den Argumenten wörtlich übernommener Methodenaufrufe anpassen. Mit **Ctrl+Z** machen Sie eine Gewichtsänderung rückgängig.
+
+### Mischen mit `.blend()`
+
+Verwenden Sie `.blend()`, um die Bedeutung von zwei oder mehr Prompts zu mischen.
+
+```text
+("portrait photo, 85mm lens", "oil painting, visible brushstrokes").blend(0.7, 0.3)
+```
+
+Geben Sie für jeden Prompt ein Gewicht an. Wenn die Gewichte in der Summe nahe bei `1` liegen, ist das Ergebnis leichter nachzuvollziehen, und es ist am sichersten, jeden Prompt in Anführungszeichen zu setzen, besonders wenn er Kommas enthält.
+
+### Satzteile mit `.and()` kombinieren
+
+Verwenden Sie `.and()`, wenn getrennte Prompt-Satzteile einzeln kodiert werden sollen statt als ein langer, kommagetrennter Satz.
+
+```text
+("red silk dress", "studio portrait", "soft rim light").and()
+```
+
+Das kann sich anders verhalten als `red silk dress, studio portrait, soft rim light`. Wenn ein normaler Prompt Ideen immer wieder vermischt, lohnt sich ein Test mit `.and()`.
+
+### Wörtliche Klammern
+
+Nicht maskierte Klammern werden als Gewichtungssyntax behandelt. Um echte Klammern in den Text aufzunehmen, maskieren Sie sie mit Backslashes:
+
+```text
+colored pencil \(medium\)
+A bear \(with razor-sharp teeth\) in a forest
+```
+
+## Erweiterte Syntax dynamischer Prompts
+
+Diese Ergänzungen der Syntax für [dynamische Prompts](/users-guide/image-generation/prompting-guide/#dynamic-prompts) geben Ihnen feinere Kontrolle darüber, wie Variationen gebildet werden.
+
+### Mehr als eine Option wählen
+
+Setzen Sie eine Zahl und `$$` an den Anfang einer Gruppe, um mehrere verschiedene Optionen daraus auszuwählen. Sie werden mit einem Komma verbunden:
+
+```text
+portrait, {2$$rim light|fog|rain}
+```
+
+ergibt Prompts wie `portrait, rim light,fog` und `portrait, fog,rain`. Um sie anders zu verbinden, setzen Sie das Trennzeichen zwischen zwei `$$`:
+
+```text
+portrait, {2$$ and $$rim light|fog|rain}
+```
+
+ergibt Prompts wie `portrait, rim light and fog`. Ein Bereich wählt eine wechselnde Anzahl von Optionen: `{1-3$$rim light|fog|rain}` wählt eine, zwei oder drei.
+
+### Optionen gewichten
+
+Im Modus **Random sample** können Sie manche Optionen wahrscheinlicher machen als andere, indem Sie ein Gewicht und `::` davorsetzen:
+
+```text
+a {0.7::red|0.2::green|0.1::blue} balloon
+```
+
+macht rote Ballons am häufigsten. Im Modus All combinations, in dem jede Option einmal vorkommt, werden Gewichte ignoriert.
+
+### Variablen
+
+Eine Variable gibt einer Gruppe einen Namen, sodass Sie sie einmal definieren und an mehreren Stellen verwenden können. `${name={...}}` definiert sie und `${name}` verwendet sie:
+
+```text
+${color={red|blue}} a ${color} hat with a ${color} scarf
+```
+
+Jede Verwendung variiert für sich, wie eine vollständig ausgeschriebene Gruppe, daher ergibt dies alle vier Kombinationen von `a red hat with a red scarf` bis `a blue hat with a blue scarf`. Variablen sind am nützlichsten für lange Listen, die Sie sonst wiederholen würden; für Listen, die Sie in vielen Prompts verwenden, ist eine [Wildcard](/users-guide/image-generation/prompting-guide/#wildcards) praktischer.
+
+### Kommentare
+
+Dynamische Prompts erkennen drei Kommentarzeichen und lassen den Kommentar aus dem Prompt weg:
+
+| Zeichen | Lässt weg |
+|---|---|
+| `#` | Den Rest seiner Zeile |
+| `//` | Den Rest seiner Zeile |
+| `/* … */` | Alles zwischen den Zeichen |
+
+Es gibt keine Möglichkeit, diese Zeichen zu maskieren. `#` macht jeden Prompt zu einem dynamischen Prompt, daher generiert `wall painted #ff0000` den Prompt `wall painted`; `//` und `/* */` wirken nur in einem Prompt, der aus anderen Gründen dynamisch ist, etwa weil er `{red|blue}` enthält. Wenn ein Zeichen Text verwerfen wird, erscheint unter dem Prompt eine Warnung mit einer Schaltfläche **Turn off dynamic prompts**.
+
+Um diese Zeichen als gewöhnlichen Text zu behalten, schalten Sie dynamische Prompts aus: Deaktivieren Sie **Use dynamic prompts** oben im Popover **Dynamic**. Der Prompt wird dann genau so verwendet, wie er eingegeben wurde, mit geschweiften Klammern, `__wildcards__` und Kommentarzeichen. Die Einstellung gehört zum Projekt, und **Dynamic** zeigt **Off** an, solange sie ausgeschaltet ist.

@@ -75,6 +75,10 @@ class BaseModelType(str, Enum):
     MiniMaxH3 = "minimax-h3"
     """Indicates the model is associated with the MiniMax H3 (Hailuo 3.0) omni-modal architecture, which
     generates video with jointly-denoised stereo audio."""
+    MiniMaxH3Image = "minimax-h3-image"
+    """Indicates the model is associated with MiniMax-H3-Image, the still-image model of the H3 family: a pruned
+    H3-style DiT with one output head per step of a fixed 6-step schedule, conditioned by the same Qwen3-VL-32B
+    encoder as MiniMax H3, with text-to-image and multi-reference editing."""
     LTX2 = "ltx-2"
     """Indicates the model is associated with the Lightricks LTX-2 family (LTX-2.5 in this version), a
     dual-stream video+audio DiT conditioned by a Gemma text encoder through learned connectors."""

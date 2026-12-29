@@ -1,0 +1,119 @@
+---
+title: Migración desde ComfyUI
+lastUpdated: 2026-05-23
+---
+
+import { Card, CardGrid } from '@astrojs/starlight/components';
+
+Si llegas a InvokeAI desde ComfyUI, ¡bienvenido! Verás que las cosas son parecidas pero distintas. La buena noticia es que ya sabes cómo deberían funcionar las cosas, ¡y solo es cuestión de conectarlas!
+
+<Card title="Granularidad de los nodos" icon="information">
+  Los nodos de InvokeAI suelen ser más granulares que los nodos predeterminados de Comfy. Esto significa que cada nodo de Invoke realiza una tarea concreta, y puede que necesites usar varios nodos para conseguir el mismo resultado. Esta granularidad adicional mejora el control que tienes sobre tus workflows.
+</Card>
+<Card title="Diferencias en el backend" icon="puzzle">
+  El backend de InvokeAI y el de ComfyUI son muy diferentes, lo que significa que los workflows de Comfy no se pueden importar directamente en InvokeAI. Sin embargo, hemos creado una [lista de workflows populares](../community-nodes) para que empieces a usar los nodos en InvokeAI.
+</Card>
+
+## Equivalencias de nodos
+
+Encontrar el nodo adecuado es lo más difícil del cambio. Usa las categorías siguientes para encontrar los equivalentes en InvokeAI de los nodos de ComfyUI que ya conoces.
+
+### Muestreo
+
+| Nodo de ComfyUI | Equivalente en Invoke |
+| :--- | :--- |
+| KSampler | Denoise Latents |
+| Ksampler Advanced | Denoise Latents |
+
+### Cargadores
+
+| Nodo de ComfyUI | Equivalente en Invoke |
+| :--- | :--- |
+| Load Checkpoint | Main Model Loader _o_ SDXL Main Model Loader |
+| Load VAE | VAE Loader |
+| Load Lora | LoRA Loader _o_ SDXL Lora Loader |
+| Load ControlNet Model | ControlNet |
+| Load ControlNet Model (diff) | ControlNet |
+| Load Style Model | Reference Only ControlNet llegará en una versión futura de InvokeAI |
+| unCLIPCheckpointLoader | N/D |
+| GLIGENLoader | N/D |
+| Hypernetwork Loader | N/D |
+| Load Upscale Model | Se realiza dentro de "Upscale (RealESRGAN)" |
+
+### Condicionamiento
+
+| Nodo de ComfyUI | Equivalente en Invoke |
+| :--- | :--- |
+| CLIP Text Encode (Prompt) | Compel (Prompt) o SDXL Compel (Prompt) |
+| CLIP Set Last Layer | CLIP Skip |
+| Conditioning (Average) | Usa la función .blend() de los prompts |
+| Conditioning (Combine) | N/D |
+| Conditioning (Concat) | Consulta el nodo de la comunidad Prompt Tools |
+| Conditioning (Set Area) | N/D |
+| Conditioning (Set Mask) | Mask Edge |
+| CLIP Vision Encode | N/D |
+| unCLIPConditioning | N/D |
+| Apply ControlNet | ControlNet |
+| Apply ControlNet (Advanced) | ControlNet |
+
+### Latentes
+
+| Nodo de ComfyUI | Equivalente en Invoke |
+| :--- | :--- |
+| VAE Decode | Latents to Image |
+| VAE Encode | Image to Latents |
+| Empty Latent Image | Noise |
+| Upscale Latent | Resize Latents |
+| Upscale Latent By | Scale Latents |
+| Latent Composite | Blend Latents |
+| LatentCompositeMasked | N/D |
+
+### Imagen
+
+| Nodo de ComfyUI | Equivalente en Invoke |
+| :--- | :--- |
+| Save Image | Image |
+| Preview Image | Current |
+| Load Image | Image |
+| Empty Image | Blank Image |
+| Invert Image | Invert Lerp Image |
+| Batch Images | Conecta nodos "Image" a un nodo "Image Collection" |
+| Pad Image for Outpainting | El outpainting se hace fácilmente en el Unified Canvas |
+| ImageCompositeMasked | Paste Image |
+| Upscale Image | Resize Image |
+| Upscale Image By | Upscale Image |
+| Upscale Image (using Model) | Upscale Image |
+| ImageBlur | Blur Image |
+| ImageQuantize | N/D |
+| ImageSharpen | N/D |
+| Canny | Canny Processor |
+
+### Máscara
+
+| Nodo de ComfyUI | Equivalente en Invoke |
+| :--- | :--- |
+| Load Image (as Mask) | Image |
+| Convert Mask to Image | Image |
+| Convert Image to Mask | Image |
+| SolidMask | N/D |
+| InvertMask | Invert Lerp Image |
+| CropMask | Crop Image |
+| MaskComposite | Combine Mask |
+| FeatherMask | Blur Image |
+
+### Avanzado
+
+| Nodo de ComfyUI | Equivalente en Invoke |
+| :--- | :--- |
+| Load CLIP | Main Model Loader _o_ SDXL Main Model Loader |
+| UNETLoader | Main Model Loader _o_ SDXL Main Model Loader |
+| DualCLIPLoader | Main Model Loader _o_ SDXL Main Model Loader |
+| Load Checkpoint | Main Model Loader _o_ SDXL Main Model Loader |
+| ConditioningZeroOut | N/D |
+| ConditioningSetTimestepRange | N/D |
+| CLIPTextEncodeSDXLRefiner | Compel (Prompt) o SDXL Compel (Prompt) |
+| CLIPTextEncodeSDXL | Compel (Prompt) o SDXL Compel (Prompt) |
+| ModelMergeSimple | La fusión de modelos está disponible en el Model Manager |
+| ModelMergeBlocks | La fusión de modelos está disponible en el Model Manager |
+| CheckpointSave | El guardado de modelos está disponible en el Model Manager |
+| CLIPMergeSimple | N/D |

@@ -36,6 +36,8 @@ from unittest.mock import MagicMock
 import pytest
 import torch
 
+from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCache
+from invokeai.backend.quantization import single_file_checkpoint
 from invokeai.backend.util.devices import TorchDevice
 from tests.fixtures.safetensors_files import served_checkpoint
 
@@ -88,6 +90,8 @@ class SeamRun:
     #: already widened here was widened before it was paid for. Empty when the loader reads a real
     #: file, because then there is no served dict to watch.
     dtypes_at_make_room: dict[str, torch.dtype] = field(default_factory=dict)
+    #: Keyword accounting passed through the cache seam, including mapped-source disposition.
+    reservation_kwargs: list[dict[str, Any]] = field(default_factory=list)
     #: ``(name, rooms_reserved)`` for each observed step, in call order -- how many times
     #: ``make_room`` had been called by the time that step ran.
     order: list[tuple[str, int]] = field(default_factory=list)
@@ -97,6 +101,20 @@ class SeamRun:
         """Call the seam's entry point. Most take the config alone; ``_load_model`` also takes the
         submodel, which is the argument deciding which part of a checkpoint is being asked for."""
         return getattr(self.loader, self.seam.entry)(*args)
+
+
+def admission_cache(make_room: Callable[..., Any] | None = None) -> ModelCache:
+    """Exercise the real admission policy while recording cache requests instead of evicting weights."""
+    cache = ModelCache(
+        execution_device="cpu",
+        execution_device_working_mem_gb=0,
+        enable_partial_loading=False,
+        keep_ram_copy_of_weights=True,
+        max_ram_cache_size_gb=1,
+        shared_cpu_weights=None,
+    )
+    cache.make_room = make_room if make_room is not None else MagicMock(return_value=None)
+    return cache
 
 
 def prepare(
@@ -120,7 +138,7 @@ def prepare(
     exercise ``read_safetensors_metadata`` for real. Seven loaders call it and almost every test
     stubs it out; of the seams driven here today only the Mistral encoder writes a real file.
 
-    ``observe`` names module-level steps of the loader to wrap, so that :attr:`SeamRun.order` says
+    ``observe`` names module-level steps of the loader or its shared checkpoint sequence to wrap, so that :attr:`SeamRun.order` says
     how much room had been reserved by the time each one ran.
     """
     run = SeamRun(seam=seam, loader=None)
@@ -130,7 +148,7 @@ def prepare(
         served.append(served_checkpoint(dict(state_dict or {}))(_path, select=select, owned=owned))
         return served[-1]
 
-    def make_room(reserve: int) -> None:
+    def make_room(reserve: int, **_kwargs: Any) -> None:
         if not run.reserved and served:
             run.dtypes_at_make_room = {key: value.dtype for key, value in served[-1].items()}
         run.reserved.append(reserve)
@@ -140,7 +158,7 @@ def prepare(
         return model
 
     loader = object.__new__(seam.loader)
-    loader._ram_cache = MagicMock(make_room=make_room)
+    loader._ram_cache = admission_cache(make_room)
     loader._logger = MagicMock()
     loader._torch_device = torch.device("cpu")
     if seam.sets_torch_dtype:
@@ -148,6 +166,20 @@ def prepare(
     if seam.casts_fp8_storage:
         loader._apply_fp8_layerwise_casting = apply_casting
     run.loader = loader
+
+    step_hosts = [seam.module]
+    if getattr(seam.module, "SingleFileCheckpoint", None) is single_file_checkpoint.SingleFileCheckpoint:
+        step_hosts.append(single_file_checkpoint)
+    for host in step_hosts:
+        for name in ("reserve_for_load", "install_int8_convrot_layers"):
+            reserve_step = getattr(host, name, None)
+            if reserve_step is not None:
+
+                def recording_reservation(*args: Any, _reserve=reserve_step, **kwargs: Any) -> Any:
+                    run.reservation_kwargs.append(kwargs)
+                    return _reserve(*args, **kwargs)
+
+                monkeypatch.setattr(host, name, recording_reservation)
 
     if state_dict is not None:
         has_helper = hasattr(seam.module, "load_safetensors_checkpoint")
@@ -167,13 +199,14 @@ def prepare(
     geometry(monkeypatch)
 
     for name in observe:
-        original = getattr(seam.module, name)
+        host = next((candidate for candidate in step_hosts if hasattr(candidate, name)), seam.module)
+        original = getattr(host, name)
 
         def step(*args, _name=name, _original=original, **kwargs):
             run.order.append((_name, len(run.reserved)))
             return _original(*args, **kwargs)
 
-        monkeypatch.setattr(seam.module, name, step)
+        monkeypatch.setattr(host, name, step)
 
     return run
 

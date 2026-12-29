@@ -1,0 +1,131 @@
+---
+title: Image Map – Indexierung und Suche
+---
+
+## Image Map
+
+Die optionale Image-Map-Funktion erstellt dynamisch ein Streudiagramm
+Ihrer generierten und hochgeladenen Bilder und Videos. Sobald ihr
+Modell installiert ist, indexiert die Image Map automatisch jedes Bild
+und jedes Video in Ihrer Galerie.
+
+![ImageMap herausgezoomt](./assets/imagemap-1.png)
+
+Bilder und Videos, die einander ähneln, werden in farbigen Clustern
+gruppiert und über ein automatisches Tagging-System beschriftet. Wenn
+die Image Map aktiviert ist, steht Ihnen außerdem die semantische Suche
+in der Bildergalerie zur Verfügung. Damit können Sie Ihre Galerien nach
+Bildinhalten durchsuchen (also zum Beispiel „Sonnenuntergang am Strand“
+finden, auch bei Bildern, deren Prompt nicht genau diese Wörter
+enthielt). Sie können auch nach ähnlichen Bildern suchen, ausgehend von
+eigenen Bildern oder Bildern von Dritten.
+
+### Die Image Map aktivieren
+
+Um die Image Map zu verwenden, müssen Sie das Bild-Encoder-Modell
+`DFN2B-CLIP-ViT-L-14-39B` aus dem Bereich der Starter-Modelle im Model
+Manager installieren. Ein Neustart ist nicht nötig: Die Indexierung
+beginnt kurz darauf, während die Image Map oder die Galerie geöffnet
+ist, oder wenn Sie eine semantische Suche ausführen. Das Modell wird
+über seinen Namen gefunden (`image_index_model` in `invokeai.yaml`).
+Wenn Sie es löschen oder umbenennen, stoppt die Indexierung, und die
+Image Map bietet an, es erneut zu installieren. Wenn Sie unter diesem
+Namen ein anderes Modell installieren, wechselt die Indexierung
+automatisch zu diesem Modell. Bei einer großen Bildersammlung kann die
+erste Indexierung eine Weile dauern: Rechnen Sie bei einer Galerie mit
+20.000 Bildern mit etwa 15 Minuten. Danach wird der Index inkrementell
+im Hintergrund aktualisiert.
+
+### Speicherung der Embeddings
+
+Beim ersten Start nach diesem Update konvertiert InvokeAI die
+gespeicherten Bild- und Video-Embeddings in einer einzigen
+Datenbanktransaktion. Dabei werden gespeicherte Vektoren wiederverwendet,
+und das Embedding-Modell wird nicht erneut ausgeführt. InvokeAI erstellt
+vor der Konvertierung eine Sicherung der Datenbank. Große Indizes können
+den Start einmalig verlängern. Stellen Sie diese Sicherung von vor dem
+Upgrade wieder her, bevor Sie eine ältere Version der Anwendung
+ausführen.
+
+Neue Embeddings werden auf der Festplatte als float16 gespeichert und
+für Suche und Projektionen in float32 dekodiert. Das halbiert den
+Speicherbedarf der rohen Embedding-BLOBs. SQLite behält freigegebene
+Seiten unter Umständen bei, daher schrumpft die Datenbankdatei
+möglicherweise nicht auf die Hälfte. Such- und Projektionsberechnungen
+verwenden im Arbeitsspeicher weiterhin float32. Die Quantisierung auf
+float16 kann Ähnlichkeitswerte leicht verändern, sodass Elemente mit
+nahezu gleichen Werten die Reihenfolge tauschen können.
+
+### Die Image Map deaktivieren
+
+Wenn Sie die Indexierung der Image Map abschalten und ihr Panel
+vollständig ausblenden möchten, fügen Sie die Zeile
+`image_index_enabled: false` zu `invokeai.yaml` hinzu.
+
+Solange die Indexierung ausgeschaltet ist oder das Encoder-Modell
+fehlt, weist die Image Map darauf hin. Administratoren sehen, was sie
+ändern oder installieren müssen; andere Benutzer werden gebeten, sich
+an einen Administrator zu wenden.
+
+### Navigation in der Image Map
+
+Sie können die Karte mit der Maus, dem Mausrad oder Touchscreen-Gesten
+verschieben und zoomen. Wenn Sie mit der Maus über einen Punkt fahren,
+wird eine Miniaturansicht des zugehörigen Bildes angezeigt, zusammen
+mit Informationen darüber, zu welchem Cluster das Bild gehört, welche
+Tags dem Cluster zugewiesen sind und welche Tags dem Bild selbst
+zugewiesen sind.
+
+![ImageMap hineingezoomt](./assets/imagemap-2.png)
+
+Wenn Sie auf einen Punkt klicken, passiert je nach Modus der Image Map
+eines von zwei Dingen. Im einen Modus lädt ein Klick auf einen Punkt
+das zugehörige Bild in die Vorschau und springt zu der Stelle, an der
+das Bild in der Galerie liegt. Im anderen Modus lädt ein Klick auf
+einen Punkt den gesamten Cluster in die Galerie und das angeklickte
+Bild in die Vorschau. Sie wechseln den Modus über das „Klick“-Symbol
+oben rechts im Panel der Image Map: ![Auswahlmodus](./assets/imagemap-3.png)
+
+Wenn Sie ein Bild in der Galerie auswählen, erscheint auf der Image Map
+eine gelbe Zielmarkierung, die seine Position anzeigt. Die Markierung
+bewegt sich mit, während Sie durch die Galerie navigieren.
+
+### Tags ein- und ausblenden
+
+Sie können die Tags ein- und ausblenden, indem Sie oben rechts im Panel
+auf das „Label“-Symbol klicken.
+
+### Nur Bilder oder nur Videos anzeigen
+
+Die Schaltfläche für den Medientyp, direkt links neben dem
+Einstellungssymbol in der Titelleiste des Panels, legt fest, ob die
+Karte **Both** (Bilder und Videos), **Images only** oder **Videos only**
+darstellt. Sie teilt ihre Einstellung mit dem Medientyp-Filter in der
+Galerie, sodass eine Änderung an einer der beiden Stellen beide
+ändert. Cluster und ihre Tags werden für die angezeigten Medien neu
+berechnet.
+
+### Das Image-Map-Fenster abdocken
+
+Wenn Sie die Image Map in der rechten Seitenleiste öffnen, erscheint
+ganz rechts in ihrer Titelleiste ein Symbol für ein schwebendes
+Fenster. Klicken Sie darauf, um das Fenster abzudocken. Anschließend
+können Sie es auf dem Bildschirm verschieben und seine Größe ändern,
+indem Sie an einer beliebigen Kante oder Ecke ziehen.
+
+### Semantische Suche
+
+Wenn die Indexierung der Image Map aktiv ist, erhält die Galerie einen
+KI-Suchmodus. Klicken Sie auf die Funkel-Schaltfläche am rechten Ende
+des Suchfelds der Galerie und beschreiben Sie, wonach Sie suchen; Text,
+der bereits im Feld steht, wird sofort verwendet. Daraufhin werden die
+Bilder und Video-Standbilder angezeigt, deren Inhalt Ihrer Beschreibung
+am nächsten kommt. Einzelheiten finden Sie unter
+[Nach Inhalt suchen](/users-guide/gallery/introduction/#searching-by-content).
+
+Sie können auch nach Bildähnlichkeit suchen. Ziehen Sie ein Bild (aus
+der Galerie, der Vorschau oder einem anderen Browser-Tab) auf das
+Suchfeld. Alle ähnlichen Bilder werden in der Galerie angezeigt.
+
+Um den Suchmodus zu verlassen, klicken Sie auf das „X“ rechts neben dem
+Suchfeld.

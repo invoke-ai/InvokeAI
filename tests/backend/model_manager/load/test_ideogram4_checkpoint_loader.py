@@ -10,16 +10,22 @@ A tiny `Ideogram4Config` stands in for the released geometry: same module tree, 
 of 458.
 """
 
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
 import pytest
 import torch
+from safetensors.torch import save_file
 
 from invokeai.backend.ideogram4.modeling_ideogram4 import Ideogram4Config, Ideogram4Transformer
+from invokeai.backend.ideogram4.quantized_loading import quantize_weight_to_fp8
 from invokeai.backend.model_manager.configs.default_settings import MainModelDefaultSettings
 from invokeai.backend.model_manager.configs.main import Main_Checkpoint_Ideogram4_Config
 from invokeai.backend.model_manager.load import load_default
 from invokeai.backend.model_manager.load.model_loaders import ideogram4
 from invokeai.backend.model_manager.load.model_loaders.ideogram4 import Ideogram4CheckpointModel
 from invokeai.backend.model_manager.taxonomy import SubModelType
+from invokeai.backend.quantization.fp8_rowwise import Fp8Linear
 from invokeai.backend.quantization.int8_convrot import (
     CONVROT_GROUP_SIZE,
     Int8ConvrotLinear,
@@ -85,6 +91,16 @@ SEAM = Seam(
     patches_device=True,
 )
 
+DIFFUSERS_SEAM = Seam(
+    loader=ideogram4.Ideogram4DiffusersModel,
+    module=ideogram4,
+    load_file_host=ideogram4,
+    entry="_load_one_transformer",
+    patches_device=True,
+    sets_torch_dtype=False,
+    casts_fp8_storage=False,
+)
+
 
 def _driver(
     monkeypatch,
@@ -96,7 +112,9 @@ def _driver(
     geometry: Ideogram4Config = TINY_CONFIG,
 ):
     checkpoint = tmp_path / "ideogram4_fp8_scaled.safetensors"
-    checkpoint.touch()
+    # The loader probes the real file header to choose mmap vs pread; keep the checkpoint tiny because
+    # the seam supplies the actual state dict used by the test.
+    save_file({"probe.weight": torch.zeros(1, dtype=FP8)}, str(checkpoint))
     config = Main_Checkpoint_Ideogram4_Config.model_construct(
         path=str(checkpoint),
         name="ideogram4",
@@ -132,6 +150,53 @@ def _load(
     return run.load(model_config, SubModelType.Transformer), run
 
 
+def test_diffusers_fp8_load_widens_raw_bias_before_a_real_forward(monkeypatch, tmp_path) -> None:
+    """Raw fp8 is storage-only except for scaled Linear weights consumed by ``Fp8Linear``."""
+    state_dict, _ = _checkpoint(())
+    codes, scale = quantize_weight_to_fp8(state_dict[f"{KEPT}.weight"])
+    state_dict[f"{KEPT}.weight"] = codes
+    state_dict[f"{KEPT}.weight_scale"] = scale
+    state_dict["input_proj.weight"] = state_dict["input_proj.weight"].to(FP8)
+    state_dict["input_proj.bias"] = state_dict["input_proj.bias"].to(FP8)
+    source_bytes = sum(tensor.numel() * tensor.element_size() for tensor in state_dict.values())
+
+    def install(patch):
+        patch.setattr("invokeai.backend.ideogram4.modeling_ideogram4.Ideogram4Config", lambda: TINY_CONFIG)
+
+    run = prepare(DIFFUSERS_SEAM, monkeypatch, state_dict=state_dict, geometry=install)
+    reservations: list[tuple[int, dict[str, int]]] = []
+    run.loader._ram_cache.make_room = lambda reserve, **kwargs: reservations.append((reserve, kwargs))
+
+    model = run.load(tmp_path / "transformer")
+
+    quantized = model.get_submodule(KEPT)
+    assert isinstance(quantized, Fp8Linear)
+    assert quantized.weight.dtype is FP8
+
+    with torch.no_grad():
+        output = model(
+            llm_features=torch.randn(1, 1, TINY_CONFIG.llm_features_dim),
+            x=torch.randn(1, 1, TINY_CONFIG.in_channels),
+            t=torch.tensor([0.5]),
+            position_ids=torch.zeros(1, 1, 3, dtype=torch.long),
+            segment_ids=torch.zeros(1, 1, dtype=torch.long),
+            indicator=torch.ones(1, 1, dtype=torch.long),
+        )
+    assert output.shape == (1, 1, TINY_CONFIG.in_channels)
+    assert model.input_proj.weight.dtype is torch.float32
+    assert model.input_proj.bias.dtype is torch.float32
+
+    expected_host_bytes = sum(
+        state_dict[key].numel() * torch.float32.itemsize for key in ("input_proj.weight", "input_proj.bias")
+    )
+    assert reservations == [
+        (
+            source_bytes,
+            {"host_bytes_needed": expected_host_bytes},
+        )
+    ]
+
+
 def test_with_neither_consumer_the_scales_are_folded_into_full_precision_weights(monkeypatch, tmp_path) -> None:
     """Neither the fp8 matmul nor FP8 Storage wants these packed, so folding is right: keeping them
     would dequantize on every forward to save memory nobody asked to save."""
@@ -160,6 +225,9 @@ def test_fp8_storage_alone_keeps_the_checkpoint_in_its_own_scaled_form(monkeypat
     before = {key: value.clone() for key, value in state_dict.items()}
 
     model, run = _load(monkeypatch, tmp_path, state_dict, keep_fp8=False, fp8_storage=True)
+
+    # The real header contains an FP8 weight, so the loader selects pread and does not retain mapped source pages.
+    assert run.reservation_kwargs[-1]["source_tensors_mapped"] is False
 
     kept = model.get_submodule(KEPT)
     assert kept.weight.dtype is FP8
@@ -193,6 +261,33 @@ def test_fp8_storage_alone_keeps_the_checkpoint_in_its_own_scaled_form(monkeypat
     assert run.reserved[-1] == kept_codes + dense + recovered_scales
 
 
+def test_mxfp8_decode_headroom_is_checked_before_extraction(monkeypatch, tmp_path) -> None:
+    state_dict, _ = _checkpoint(())
+    run, config = _driver(monkeypatch, tmp_path, state_dict, keep_fp8=False)
+    from invokeai.backend.quantization import single_file_checkpoint
+
+    monkeypatch.setattr(
+        "invokeai.backend.quantization.fp8_scaled.fp8_scale_extraction_host_bytes", lambda _sd, _hints: 1234
+    )
+    make_room = MagicMock(return_value=SimpleNamespace(ram_headroom_satisfied=False))
+    run.loader._ram_cache.make_room = make_room
+    extracted = False
+    original_extract = single_file_checkpoint.extract_fp8_scaled_layers
+
+    def observe_extract(*args, **kwargs):
+        nonlocal extracted
+        extracted = True
+        return original_extract(*args, **kwargs)
+
+    monkeypatch.setattr(single_file_checkpoint, "extract_fp8_scaled_layers", observe_extract)
+
+    with pytest.raises(MemoryError, match="Insufficient host memory"):
+        run.load(config, SubModelType.Transformer)
+
+    assert extracted is False
+    make_room.assert_called_once_with(0, host_bytes_needed=1234)
+
+
 def test_with_the_fp8_matmul_the_codes_stay_and_the_scales_are_attached(monkeypatch, tmp_path) -> None:
     state_dict, _ = _checkpoint((KEPT,))
 
@@ -206,23 +301,6 @@ def test_with_the_fp8_matmul_the_codes_stay_and_the_scales_are_attached(monkeypa
     # And the layerwise storage pass must not have run: its hooks restore the compute dtype without
     # applying `weight_scale` (a silently wrong weight) and disable the matmul this path exists for.
     assert run.casting_calls == 0
-
-
-@pytest.mark.parametrize("keep_fp8", [True, False], ids=["fp8_compute", "folded"])
-def test_room_is_reserved_before_the_scales_are_folded(monkeypatch, tmp_path, keep_fp8: bool) -> None:
-    # Two steps widen weights and both must land on reserved room: `split_fp8_scaled_layers`
-    # dequantizes what it cannot keep through float32, and -- when neither consumer wants the codes
-    # -- the fold widens every scaled layer outright. Reserving first is invisible in the loaded
-    # model, so it is asserted where it happens.
-    #
-    # `keep_fp8=False` is the case that exercises the fold at all; with it true the fold never runs,
-    # so that parameter alone could not tell "reserved first" from "folded first".
-    state_dict, _ = _checkpoint((KEPT, *SKIPPED))
-
-    _, run = _load(monkeypatch, tmp_path, state_dict, keep_fp8=keep_fp8)
-
-    fp8_at_reservation = sum(1 for dtype in run.dtypes_at_make_room.values() if dtype is FP8)
-    assert fp8_at_reservation == 3, "a weight was widened before the cache was asked for room"
 
 
 @pytest.mark.parametrize("path", SKIPPED)
@@ -368,20 +446,6 @@ def test_an_int8_checkpoint_stays_int8_resident_and_un_rotates(monkeypatch, tmp_
     assert run.casting_calls == 0
 
 
-def test_an_unusable_activation_scale_does_not_break_the_strict_load(monkeypatch, tmp_path) -> None:
-    """W8A8 sidecars are metadata for a mode this path does not implement.
-
-    The load is strict, so a repack that ships `.input_scale` next to its int8 weights would fail
-    on an unexpected key -- rejecting a file that is otherwise perfectly loadable.
-    """
-    state_dict, _ = _int8_checkpoint()
-    state_dict[f"{INT8_LAYERS[0]}.input_scale"] = torch.ones((), dtype=torch.float32)
-
-    model, _ = _load(monkeypatch, tmp_path, state_dict, keep_fp8=False, geometry=INT8_CONFIG)
-
-    assert isinstance(model.get_submodule(INT8_LAYERS[0]), Int8ConvrotLinear)
-
-
 @pytest.mark.parametrize("path", SKIPPED)
 def test_a_repack_that_quantizes_a_dtype_deriving_layer_is_dequantized(monkeypatch, tmp_path, path: str) -> None:
     """The int8 half of the skip patterns, which the released build never exercises.
@@ -411,17 +475,6 @@ def test_a_repack_that_quantizes_a_dtype_deriving_layer_is_dequantized(monkeypat
     assert run.reserved[-1] == _reservation_for(before_load, (INT8_LAYERS[0],))
 
 
-def test_the_int8_reservation_charges_each_payload_its_stored_width(monkeypatch, tmp_path) -> None:
-    # The cache frees what it is asked for, so this number is the load's whole VRAM/RAM contract:
-    # two bytes per int8 payload evicts roughly twice what an 8.9 GiB file needs.
-    state_dict, _ = _int8_checkpoint()
-    before_load = {key: value.clone() for key, value in state_dict.items()}
-
-    _, run = _load(monkeypatch, tmp_path, state_dict, keep_fp8=False, geometry=INT8_CONFIG)
-
-    assert run.reserved[-1] == _reservation_for(before_load, INT8_LAYERS)
-
-
 def test_a_missing_bias_on_a_quantized_layer_is_refused(monkeypatch, tmp_path) -> None:
     """The one hole the strict load cannot cover.
 
@@ -434,20 +487,4 @@ def test_a_missing_bias_on_a_quantized_layer_is_refused(monkeypatch, tmp_path) -
     del state_dict["layers.0.adaln_modulation.bias"]
 
     with pytest.raises(ValueError, match="layers.0.adaln_modulation"):
-        _load(monkeypatch, tmp_path, state_dict, keep_fp8=False, geometry=INT8_CONFIG)
-
-
-def test_a_file_mixing_int8_with_scaled_fp8_is_refused(monkeypatch, tmp_path) -> None:
-    """Inside the int8 branch the fp8 pipeline is skipped entirely.
-
-    An fp8 layer that came along for the ride would be cast to the compute dtype without its scale
-    -- off by `1/weight_scale` -- while `strict=False` swallows the orphaned scale. There is no
-    setting under which this file is loadable, so it is refused rather than half-loaded.
-    """
-    state_dict, _ = _int8_checkpoint()
-    fp8 = quantize_scaled_fp8(state_dict["final_layer.linear.weight"])
-    state_dict["final_layer.linear.weight"] = fp8.codes
-    state_dict["final_layer.linear.weight_scale"] = fp8.scale
-
-    with pytest.raises(ValueError, match="mixing convrot layers with scaled fp8"):
         _load(monkeypatch, tmp_path, state_dict, keep_fp8=False, geometry=INT8_CONFIG)

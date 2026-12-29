@@ -1,0 +1,220 @@
+---
+title: कीबोर्ड शॉर्टकट
+description: Invoke के सभी डिफ़ॉल्ट कीबोर्ड शॉर्टकट, हर एक कहाँ काम करता है, और Settings में शॉर्टकट बदलने, जोड़ने, बंद करने या रीसेट करने का तरीका।
+lastUpdated: 2026-11-14
+---
+
+import { Steps } from '@astrojs/starlight/components';
+
+Invoke के ज़्यादातर commands का एक कीबोर्ड शॉर्टकट होता है, और आप उनमें से किसी को भी बदल सकते हैं। यह पेज बताता है कि शॉर्टकट कहाँ काम करते हैं, उन्हें कैसे बदलें, और सभी डिफ़ॉल्ट शॉर्टकट की सूची देता है।
+
+तालिकाओं में, <kbd>Mod</kbd> का मतलब Windows और Linux पर <kbd>Ctrl</kbd> और macOS पर <kbd>Cmd</kbd> है। macOS पर, <kbd>Alt</kbd> का मतलब <kbd>Option</kbd> key है। Invoke हर शॉर्टकट को आपके प्लेटफ़ॉर्म की key के नामों के साथ दिखाता है।
+
+## शॉर्टकट कहाँ काम करते हैं
+
+- **App** शॉर्टकट workbench में कहीं भी काम करते हैं।
+- **Panel** शॉर्टकट (Canvas, Workflows, Viewer, Gallery, Queue) सिर्फ़ तब काम करते हैं जब उस पैनल पर कीबोर्ड फ़ोकस हो। किसी पैनल की keys को प्राथमिकता देने के लिए, उसमें क्लिक करें या फ़ोकस उस पर ले जाएँ। Project खुलने पर बीच वाले पैनल पर फ़ोकस होता है, और जब कोई फ़ोकस वाली विंडो dock होती है या बंद होती है तो फ़ोकस उसे वापस मिल जाता है। Viewer शॉर्टकट **Preview** पैनल के हैं।
+- जब कोई पैनल शॉर्टकट और कोई App शॉर्टकट एक ही key का उपयोग करते हैं, तो जब तक उस पैनल पर फ़ोकस है, पैनल का शॉर्टकट जीतता है, और बाकी हर जगह App शॉर्टकट काम करता है। उदाहरण के लिए, <kbd>T</kbd>, Canvas पर Text tool चुनता है और दूसरी जगहों पर बाएँ पैनल को छोटा करता है।
+- जब आप किसी text फ़ील्ड में टाइप करते हैं, तो एक-key वाले शॉर्टकट कुछ नहीं करते, ताकि आपकी टाइपिंग कभी न रुके। जो शॉर्टकट prompt लिखते समय मायने रखते हैं, वे वहाँ भी काम करते हैं: Invoke, Invoke Front, Invoke To Other Destination, Focus Prompt, prompt history और prompt weight keys, Open Project Switcher, Open Settings, command palette, और region तथा widget फ़ोकस keys।
+- जब कोई dialog खुला हो, तो सिर्फ़ command palette का शॉर्टकट काम करता है।
+- खुला मेनू या सूची अपनी arrow keys, <kbd>Enter</kbd>, <kbd>Esc</kbd>, <kbd>Space</kbd> और अक्षर keys अपने पास रखती है।
+- फ़ोकस वाले बटन या tile पर सिर्फ़ <kbd>Space</kbd> या <kbd>Enter</kbd> दबाने से वह हमेशा दबता है, शॉर्टकट कुछ भी हो। इसी तरह फ़ोकस वाला slider या radio group अपनी arrow keys, <kbd>Home</kbd> और <kbd>End</kbd> अपने पास रखता है।
+- कुछ शॉर्टकट, जैसे Canvas का <kbd>Mod</kbd>+<kbd>1</kbd> zoom, browser शॉर्टकट भी हैं। ये सिर्फ़ तब काम करते हैं जब browser keys को पेज तक पहुँचने देता है।
+
+Status bar में **Shortcuts** chip, जिस चीज़ पर फ़ोकस है उसकी keys दिखाता है, जिनमें Canvas के pointer gestures और ऐसी hold keys भी शामिल हैं जिन्हें बदला नहीं जा सकता, जैसे frame tool के लिए <kbd>C</kbd> दबाए रखना।
+
+## शॉर्टकट बदलना
+
+**Settings** खोलें (<kbd>Mod</kbd>+<kbd>,</kbd>, या app मेनू) और **Keyboard shortcuts** चुनें। आप [command palette](#app) में **Keyboard Shortcuts**, या status bar के **Shortcuts** chip में **Keyboard shortcut settings** भी चुन सकते हैं।
+
+**Hotkeys** सूची हर शॉर्टकट को App, Canvas, Workflows, Viewer, Gallery और Queue के नीचे समूहों में रखती है, चाहे वह पैनल आपके layout में हो या न हो। **Search hotkeys** सूची को command के नाम या डिफ़ॉल्ट key से filter करता है। आपके शॉर्टकट आपके अकाउंट के साथ सेव होते हैं और हर project में लागू होते हैं।
+
+<Steps>
+1. किसी row पर key chip को बदलने के लिए उस पर क्लिक करें। Chip पर **Press keys** लिखा आता है: नया combination दबाएँ। Chip बदले बिना रिकॉर्डिंग रोकने के लिए <kbd>Esc</kbd> दबाएँ, या उस key को हटाने के लिए trash बटन पर क्लिक करें।
+2. Command को एक और key देने के लिए **+** (**Add hotkey**) पर क्लिक करें। एक command की कई keys हो सकती हैं।
+3. बदलाव रखने के लिए check mark (**Save hotkey edit**) पर, या उसे छोड़ने के लिए **×** (**Cancel hotkey edit**) पर क्लिक करें।
+</Steps>
+
+- **Disable** किसी command से हर key हटा देता है। तब row पर **Disabled** लिखा आता है।
+- Command के नाम के बगल में एक बिंदु ऐसे शॉर्टकट को दर्शाता है जो अपने डिफ़ॉल्ट से अलग है। Row पर **Reset hotkey** बटन उसे डिफ़ॉल्ट पर लौटा देता है; सूची के ऊपर **Reset all** हर शॉर्टकट को रीसेट करता है।
+
+Invoke हर बदलाव को सेव करने से पहले जाँचता है:
+
+- **Conflicts with …** (लाल रंग में) का मतलब है कि कोई दूसरा command उस key का उपयोग वहीं पहले से कर रहा है जहाँ यह command काम करता है, इसलिए वह key एक साथ दो काम करेगी। जब तक आप कोई दूसरी key न चुनें या पहले दूसरे command को न बदलें, check mark disabled रहता है।
+- **Duplicate binding in this hotkey** का मतलब है कि एक ही row पर एक ही key दो बार दी गई है।
+- **Takes this key from … while … has focus** और **… takes this key while … has focus** (पीले रंग में) का मतलब है कि एक पैनल शॉर्टकट और एक App शॉर्टकट एक ही key साझा करते हैं। इसकी अनुमति है: हर एक अपनी जगह पर काम करता रहता है, जैसा [शॉर्टकट कहाँ काम करते हैं](#where-shortcuts-work) में बताया गया है।
+
+## App
+
+ये workbench में कहीं भी काम करते हैं।
+
+| कुंजियाँ | कमांड | यह क्या करता है |
+| --- | --- | --- |
+| <kbd>Mod</kbd>+<kbd>K</kbd> | Open Command Palette | Command palette खोलता या बंद करता है, तब भी जब आप टाइप कर रहे हों या कोई dialog खुला हो |
+| <kbd>Mod</kbd>+<kbd>Enter</kbd> | Invoke | सक्रिय route को queue में डालता है |
+| <kbd>Mod</kbd>+<kbd>Shift</kbd>+<kbd>Enter</kbd> | Invoke Front | आपके pending items से आगे queue में डालता है |
+| <kbd>Mod</kbd>+<kbd>Alt</kbd>+<kbd>Enter</kbd> | Invoke To Other Destination | एक बार queue में डालता है और नतीजे दूसरी destination पर भेजता है (Canvas के बजाय Gallery, या Gallery के बजाय Canvas)। सेव किया गया route नहीं बदलता। |
+| <kbd>Shift</kbd>+<kbd>X</kbd> | Cancel current or next queue item | चल रहे item को रद्द करता है, या दो items के बीच में, इंतज़ार कर रहे अगले item को। Key दबाए रखने पर एक item रद्द होता है |
+| <kbd>Mod</kbd>+<kbd>Shift</kbd>+<kbd>X</kbd> | Cancel all queue items | आपकी पुष्टि के बाद, हर अधूरे item को रद्द करता है |
+| <kbd>Alt</kbd>+<kbd>A</kbd> | Focus Prompt | Generate खोलता है और cursor को prompt में रखता है |
+| <kbd>Alt</kbd>+<kbd>↑</kbd> / <kbd>Alt</kbd>+<kbd>↓</kbd> | Prompt History Prev / Prompt History Next | आपकी prompt history में एक-एक करके आगे-पीछे जाता है |
+| <kbd>Ctrl</kbd>+<kbd>↑</kbd> / <kbd>Ctrl</kbd>+<kbd>↓</kbd> | Prompt Weight Up / Prompt Weight Down | Prompt फ़ील्ड में cursor पर attention weight बढ़ाता या घटाता है। सिर्फ़ तब काम करता है जब चुना गया model attention syntax पढ़ता हो; macOS पर भी <kbd>Ctrl</kbd> का मतलब Control है। |
+| <kbd>Mod</kbd>+<kbd>P</kbd> | Open Project Switcher | Project switcher खोलता है |
+| <kbd>Mod</kbd>+<kbd>,</kbd> | Open Settings | Settings खोलता है |
+| <kbd>1</kbd> | Open Generate | Generate पैनल दिखाता है |
+| <kbd>2</kbd> | Open Canvas | बीच में Canvas दिखाता है |
+| <kbd>3</kbd> | Open Upscale | Upscale पैनल दिखाता है |
+| <kbd>4</kbd> | Open Workflow editor | बीच में Workflow editor दिखाता है |
+| <kbd>5</kbd> | Open Model Manager | Model Manager खोलता है |
+| <kbd>6</kbd> | Open Queue | Queue पैनल दिखाता है |
+
+### Layout और फ़ोकस
+
+| कुंजियाँ | कमांड | यह क्या करता है |
+| --- | --- | --- |
+| <kbd>T</kbd> या <kbd>O</kbd> | Toggle Left Panel | बाएँ पैनल को छोटा या बड़ा करता है |
+| <kbd>G</kbd> | Toggle Right Panel | दाएँ पैनल को छोटा या बड़ा करता है |
+| <kbd>F</kbd> | Toggle Panels | सभी साइड और नीचे के पैनलों को एक साथ छोटा या बड़ा करता है |
+| <kbd>Z</kbd> | Toggle Preview | Preview को बीच में लाता है या वहाँ से हटाता है |
+| <kbd>Mod</kbd>+<kbd>Alt</kbd>+<kbd>Z</kbd> | Undo layout change | Layout के आखिरी बदलाव को undo करता है |
+| <kbd>Mod</kbd>+<kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> | Redo layout change | Undo किए गए layout बदलाव को redo करता है |
+| <kbd>Alt</kbd>+<kbd>1</kbd> से <kbd>Alt</kbd>+<kbd>4</kbd> | Select Compose Preset, Select Edit Preset, Select Video Preset, Select Workflow Preset | उस built-in layout preset पर बदल देता है |
+| <kbd>Alt</kbd>+<kbd>Shift</kbd>+arrow keys (macOS पर <kbd>Ctrl</kbd>+<kbd>Cmd</kbd>+arrow keys) | Focus Region Left, Right, Up, Down | कीबोर्ड फ़ोकस को workbench के पड़ोसी region पर ले जाता है |
+| <kbd>Alt</kbd>+<kbd>Page Up</kbd> / <kbd>Alt</kbd>+<kbd>Page Down</kbd> | Select Previous Widget / Select Next Widget | फ़ोकस वाले region में पिछला या अगला पैनल दिखाता है |
+
+**Revert layout to saved preset**, **Save Layout Preset** और **Show widgets** की कोई डिफ़ॉल्ट keys नहीं हैं; अगर आप इनका अक्सर उपयोग करते हैं, तो Settings में इन्हें keys दें। Layouts और presets के लिए [गाइडेड टूर](/users-guide/workbench/introduction/) देखें।
+
+## Canvas
+
+ये तब काम करते हैं जब Canvas पर फ़ोकस हो। Tool, brush size, color और undo keys तब भी काम करती हैं जब **Layers** पैनल पर फ़ोकस हो।
+
+### Tools और colors
+
+| कुंजियाँ | कमांड | यह क्या करता है |
+| --- | --- | --- |
+| <kbd>H</kbd> | Select pan tool | Pan tool |
+| <kbd>V</kbd> | Select move tool | Move tool |
+| <kbd>Shift</kbd>+<kbd>T</kbd> | Transform selected layer | चुने गए layer को transform करना शुरू करता है, या कोई layer चुना न होने पर Transform tool चुनता है |
+| <kbd>B</kbd> | Select brush tool | Brush tool |
+| <kbd>E</kbd> | Select eraser tool | Eraser tool |
+| <kbd>L</kbd> | Select lasso tool | Lasso tool; freehand और polygon के बीच बदलने के लिए फिर से दबाएँ |
+| <kbd>M</kbd> | Select marquee tool | Marquee tool; rectangle और ellipse के बीच बदलने के लिए फिर से दबाएँ |
+| <kbd>U</kbd> | Select shape tool | Shape tool; rectangle, ellipse, triangle, star, polygon और freehand के बीच बारी-बारी से बदलने के लिए फिर से दबाएँ |
+| <kbd>T</kbd> | Select text tool | Text tool |
+| <kbd>G</kbd> | Select gradient tool | Gradient tool |
+| <kbd>I</kbd> | Select color picker | Color picker tool |
+| <kbd>[</kbd> / <kbd>]</kbd> | Decrease brush/eraser size / Increase brush/eraser size | Brush या eraser का size बदलता है |
+| <kbd>X</kbd> | Swap foreground and background colors | Color की जोड़ी को आपस में बदलता है |
+| <kbd>D</kbd> | Reset colors to black and white | Color की जोड़ी को रीसेट करता है |
+| <kbd>Mod</kbd>+<kbd>Z</kbd> | Undo canvas edit | Canvas के आखिरी एडिट को undo करता है |
+| <kbd>Mod</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> या <kbd>Mod</kbd>+<kbd>Y</kbd> | Redo canvas edit | Undo किए गए canvas एडिट को redo करता है |
+
+**Select generation frame tool** की कोई डिफ़ॉल्ट key नहीं है, क्योंकि <kbd>C</kbd> दबाए रखने पर वह पहले से frame tool चुनती है।
+
+### Layers और selection
+
+| कुंजियाँ | कमांड | यह क्या करता है |
+| --- | --- | --- |
+| <kbd>Alt</kbd>+<kbd>[</kbd> / <kbd>Alt</kbd>+<kbd>]</kbd> | Previous canvas entity / Next canvas entity | एक से ज़्यादा staged या जनरेट हो रहे नतीजे होने पर, नतीजों में एक-एक करके आगे-पीछे जाता है। वरना पिछला या अगला layer चुनता है। |
+| <kbd>Q</kbd> | Quick switch to bookmarked or previous layer | Bookmark किया गया layer चुनता है, या वह layer जो आपने पहले चुना था |
+| Arrow keys | Nudge layer left, right, up, down | चुने गए layer को 1 px खिसकाता है। एक से ज़्यादा staged या जनरेट हो रहे नतीजे होने पर, <kbd>←</kbd> और <kbd>→</kbd> इसके बजाय नतीजों में आगे-पीछे जाते हैं, जब तक Move या Transform tool सक्रिय न हो। |
+| <kbd>Shift</kbd>+arrow keys | Nudge layer left, right, up, down 10px | चुने गए layer को 10 px खिसकाता है |
+| <kbd>Delete</kbd> या <kbd>Backspace</kbd> | Delete selected canvas item | Selection होने पर चुने गए pixels मिटाता है; वरना चुने गए layers डिलीट करता है |
+| <kbd>Shift</kbd>+<kbd>C</kbd> | Clear selected mask | चुने गए mask layer को साफ़ करता है |
+| <kbd>Shift</kbd>+<kbd>H</kbd> | Hide control, guidance and mask layers | Control, guidance और mask layers को छिपाता या दिखाता है |
+| <kbd>Mod</kbd>+<kbd>C</kbd> / <kbd>Mod</kbd>+<kbd>X</kbd> | Copy selection / Cut selection | Selection को कॉपी या cut करता है |
+| <kbd>Mod</kbd>+<kbd>V</kbd> | Paste image | Clipboard से इमेज पेस्ट करता है |
+| <kbd>Mod</kbd>+<kbd>A</kbd> | Select all | Canvas की सारी सामग्री चुनता है |
+| <kbd>Mod</kbd>+<kbd>D</kbd> | Deselect | Selection हटाता है |
+| <kbd>Mod</kbd>+<kbd>Shift</kbd>+<kbd>I</kbd> | Invert selection | Selection को उलट देता है |
+| <kbd>Mod</kbd>+<kbd>J</kbd> | Duplicate layer | चुने गए layers को duplicate करता है, या selection होने पर चुने गए pixels को एक नए layer में कॉपी करता है |
+| <kbd>Mod</kbd>+<kbd>G</kbd> | Group selected layers | चुने गए layers का group बनाता है |
+| <kbd>Mod</kbd>+<kbd>Shift</kbd>+<kbd>G</kbd> | Ungroup selected layers | चुने गए group को ungroup करता है, या चुने गए layers को उनके group से बाहर ले जाता है |
+| <kbd>Mod</kbd>+<kbd>E</kbd> | Merge layer down | चुने गए layer को नीचे वाले layer में merge करता है |
+| <kbd>Mod</kbd>+<kbd>]</kbd> / <kbd>Mod</kbd>+<kbd>[</kbd> | Bring layer forward / Send layer backward | चुने गए layers को एक कदम ऊपर या नीचे ले जाता है |
+| <kbd>Mod</kbd>+<kbd>Shift</kbd>+<kbd>]</kbd> / <kbd>Mod</kbd>+<kbd>Shift</kbd>+<kbd>[</kbd> | Bring layer to front / Send layer to back | चुने गए layers को सबसे ऊपर या सबसे नीचे ले जाता है |
+
+### Frame और view
+
+| कुंजियाँ | कमांड | यह क्या करता है |
+| --- | --- | --- |
+| <kbd>Shift</kbd>+<kbd>N</kbd> | Fit frame to layers | Generation frame को layers के चारों ओर फ़िट करता है, फिर view को फ़िट करता है |
+| <kbd>Shift</kbd>+<kbd>B</kbd> | Fit frame to masks | Generation frame को masks के चारों ओर फ़िट करता है |
+| <kbd>Mod</kbd>+<kbd>Alt</kbd>+<kbd>N</kbd> | Clear canvas | Canvas साफ़ करने के लिए पूछता है |
+| <kbd>Mod</kbd>+<kbd>1</kbd> से <kbd>Mod</kbd>+<kbd>4</kbd> | Zoom to 100%, 200%, 400%, 800% | View के बीच के आसपास zoom करता है |
+
+**Crop all layers to frame**, **Flip horizontal**, **Flip vertical**, **Save Canvas to Gallery** और **Save Frame to Gallery** की कोई डिफ़ॉल्ट keys नहीं हैं।
+
+### Staging bar
+
+जब Canvas के नीचे staging bar पर फ़ोकस हो, तो Canvas की keys के बजाय उसकी अपनी keys लागू होती हैं, और इन्हें बदला नहीं जा सकता:
+
+| कुंजियाँ | यह क्या करता है |
+| --- | --- |
+| <kbd>←</kbd> / <kbd>→</kbd> | एक से ज़्यादा नतीजे होने पर, पिछले या अगले नतीजे पर जाता है |
+| <kbd>Delete</kbd> या <kbd>Backspace</kbd> | चुने गए नतीजे को हटा देता है |
+
+जब फ़ोकस staging bar में हो, तो arrow keys कभी कोई layer नहीं खिसकातीं।
+
+## Workflows
+
+ये तब काम करते हैं जब Workflow editor पर फ़ोकस हो।
+
+| कुंजियाँ | कमांड | यह क्या करता है |
+| --- | --- | --- |
+| <kbd>Shift</kbd>+<kbd>A</kbd> या <kbd>Space</kbd> | Add workflow node | Node चुनने का मेनू खोलता है |
+| <kbd>Mod</kbd>+<kbd>C</kbd> | Copy workflow selection | मौजूदा चयन कॉपी करता है |
+| <kbd>Mod</kbd>+<kbd>V</kbd> | Paste workflow selection | कॉपी किए गए nodes और उनके बीच के connections पेस्ट करता है |
+| <kbd>Mod</kbd>+<kbd>Shift</kbd>+<kbd>V</kbd> | Paste workflow selection with connections | चयन से बाहर के जो nodes अब भी workflow में हैं, उनसे आने वाले connections भी फिर जोड़ता है |
+| <kbd>Mod</kbd>+<kbd>D</kbd> | Duplicate workflow selection | चयन की एक और कॉपी बनाता है |
+| <kbd>Mod</kbd>+<kbd>A</kbd> | Select all workflow nodes | सभी nodes चुनता है |
+| <kbd>Delete</kbd> या <kbd>Backspace</kbd> | Delete workflow selection | चयन हटाता है |
+| <kbd>Mod</kbd>+<kbd>Z</kbd> | Undo workflow edit | Workflow का पिछला बदलाव वापस लेता है |
+| <kbd>Mod</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> या <kbd>Mod</kbd>+<kbd>Y</kbd> | Redo workflow edit | पिछला वापस लिया गया बदलाव फिर लागू करता है |
+
+## Viewer
+
+ये तब काम करते हैं जब Preview पर फ़ोकस हो। Recall keys और **Load Workflow**, Gallery में भी काम करते हैं; वे चुनी गई इमेज पर लागू होते हैं।
+
+| कुंजियाँ | कमांड | यह क्या करता है |
+| --- | --- | --- |
+| <kbd>←</kbd> / <kbd>→</kbd> | Show previous item / Show next item | Gallery के items में एक-एक करके आगे-पीछे जाता है, तुलना करते समय को छोड़कर |
+| <kbd>Delete</kbd> या <kbd>Backspace</kbd> | Delete preview image | दिखाए गए item को डिलीट करता है |
+| <kbd>T</kbd> | Toggle filmstrip | Filmstrip दिखाता या छिपाता है |
+| <kbd>I</kbd> | Toggle details | Details दिखाता या छिपाता है |
+| <kbd>1</kbd> | Zoom preview to 100% | इमेज को उसके असली आकार में दिखाता है |
+| <kbd>F</kbd> | Zoom preview to fit | इमेज को Preview में फ़िट करता है |
+| <kbd>C</kbd> | Swap comparison images | तुलना की जा रही दोनों इमेज की जगह आपस में बदलता है |
+| <kbd>M</kbd> | Next comparison mode | तुलना करते समय अगले comparison mode पर बदलता है |
+| <kbd>Esc</kbd> | Cancel or exit compare | जब **Select for compare** दूसरी इमेज का इंतज़ार कर रहा हो तो उसे रद्द करता है, या तुलना बंद करता है |
+| <kbd>R</kbd> | Remix | Seed को छोड़कर इमेज की सेटिंग्स वापस लाता है |
+| <kbd>A</kbd> | Recall All | इमेज की सभी सेटिंग्स वापस लाता है |
+| <kbd>S</kbd> | Recall Seed | Seed वापस लाता है |
+| <kbd>P</kbd> | Recall Prompts | Prompts वापस लाता है |
+| <kbd>D</kbd> | Use Size | इमेज का size वापस लाता है |
+| <kbd>W</kbd> | Load Workflow | इमेज या वीडियो में सेव किए गए workflow को Workflow editor में खोलता है |
+
+## Gallery
+
+ये तब काम करते हैं जब Gallery पर फ़ोकस हो। Selection कैसे काम करता है, इसके लिए [Gallery reference](/users-guide/gallery/gallery-reference/) देखें।
+
+| कुंजियाँ | कमांड | यह क्या करता है |
+| --- | --- | --- |
+| Arrow keys, या <kbd>Alt</kbd>+arrow keys | Gallery navigation up, right, down, left | अगले item पर जाता है और उसे चुनता है |
+| <kbd>Shift</kbd>+arrow keys | Extend gallery selection up, right, down, left | Selection को बढ़ाता है |
+| <kbd>Mod</kbd>+arrow keys | Move gallery focus up, right, down, left without selecting | Selection बदले बिना फ़ोकस खिसकाता है |
+| <kbd>Mod</kbd>+<kbd>A</kbd> | Select all gallery images on page | पेज के हर item को चुनता है |
+| <kbd>Delete</kbd> या <kbd>Backspace</kbd> | Delete gallery selection | चुने गए items को डिलीट करता है |
+| <kbd>R</kbd> | Remix | Seed को छोड़कर चुनी गई इमेज की सेटिंग्स वापस लाता है |
+| <kbd>.</kbd> | Toggle gallery image star | चुने गए items को star या unstar करता है |
+| <kbd>Esc</kbd> | Cancel or exit compare | जब **Select for compare** दूसरी इमेज का इंतज़ार कर रहा हो तो उसे रद्द करता है, या तुलना बंद करता है |
+
+**Clear gallery selection**, **Add or remove the focused gallery item from the selection** और **Toggle gallery starred-only filter** की कोई डिफ़ॉल्ट keys नहीं हैं।
+
+## Queue
+
+जब Queue पैनल की किसी row पर फ़ोकस हो, तो <kbd>A</kbd>, **Recall All** चलाता है: यह उस job की सभी सेटिंग्स को Generate पैनल में, या वीडियो job के लिए Video पैनल में वापस लाता है। Queue में दूसरी जगहों पर यह key कुछ नहीं करती। कोई job क्या-क्या वापस ला सकता है, इसके लिए [स्थिर इमेज जनरेट और संशोधित करना](/users-guide/image-generation/introduction/) देखें।
+
+## Image Map
+
+जब Image Map पर फ़ोकस हो, तो <kbd>Esc</kbd>, **Clear cluster selection** चलाता है। जब कोई Image Map खुला हो, तो यह Settings में App के नीचे दिखता है।

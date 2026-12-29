@@ -1,0 +1,183 @@
+---
+title: Bilder mit dem Canvas gestalten
+description: Eine Einführung in den Canvas – Layer und Masken, Generierungen an den Canvas senden, Inpainting, Outpainting, regionale Prompts, Control Layers, Zeichnen und Galeriebilder hinzufügen.
+lastUpdated: 2026-11-18
+---
+
+import { Image } from 'astro:assets';
+import { Steps } from '@astrojs/starlight/components';
+import editLayout from '../assets/canvas-edit-layout.webp';
+import addLayerMenu from '../assets/canvas-add-layer-menu.webp';
+import inpaint from '../assets/canvas-inpaint.webp';
+import outpaint from '../assets/canvas-outpaint.webp';
+import regional from '../assets/canvas-regional-guidance.webp';
+import controlLayer from '../assets/canvas-control-layer.webp';
+import inpaintResult from '../assets/canvas-inpaint-result.webp';
+
+Auf dem **Canvas** bauen Sie ein Bild in Layern auf und verfeinern es. Sie können malen, einen Teil eines Bildes neu malen lassen (Inpainting), es über seine Ränder hinaus erweitern (Outpainting), verschiedene Bereiche mit eigenen Prompts steuern und die Komposition mit Kontrollbildern lenken – dabei generieren Sie so oft Sie möchten und behalten nur die Ergebnisse, die Sie wollen.
+
+Der Canvas befindet sich im **Edit**-Layout (**Alt+2**): Der Canvas ist in der Mitte, das **Generate**-Panel links liefert Modell, Prompt und Einstellungen, und das **Layers**-Panel rechts listet die Layer des Canvas und ihre Einstellungen auf.
+
+<Image src={editLayout} alt="Das Edit-Layout: links das Generate-Panel, in der Mitte der Canvas mit einer leuchtenden Qualle über einer Stadt in der Abenddämmerung, deren Inpaint-Masken und Regional-Guidance-Bereiche sichtbar sind, und rechts das Layers-Panel mit Farbwähler, Layer-Liste und Properties." />
+
+Diese Seite stellt die wichtigsten Ideen und Aufgaben vor. Der [Canvas-Leitfaden](/users-guide/canvas/canvas-guide/) und der [Leitfaden zum Layers-Panel](/users-guide/canvas/layers-panel/) beschreiben jedes Werkzeug, Menü und jede Einstellung.
+
+## Canvas-Konzepte
+
+### Layer
+
+Ein Canvas ist ein Stapel von Layern. Jeder Layer hat einen Typ, der bestimmt, was er zu einer Generierung beiträgt:
+
+| Layer-Typ | Wofür er dient |
+|---|---|
+| **Raster layer** | Gewöhnlicher Bildinhalt: Bilder, Malerei, Formen, Verläufe und Text. Der sichtbare Rasterinhalt innerhalb des Generierungsrahmens ist das Ausgangsbild für eine Generierung. |
+| **Inpaint mask** | Markiert den neu zu generierenden Bereich. Alles außerhalb der Maske bleibt erhalten. |
+| **Regional guidance** | Markiert einen Bereich, der einen eigenen Prompt und optional ein eigenes Referenzbild erhält, sodass verschiedene Teile des Bildes unterschiedlich beschrieben werden können. |
+| **Control layer** | Enthält ein Leitbild, etwa Kanten, eine Tiefenkarte oder eine Pose, das ein Control-Modell nutzt, um die Komposition zu formen. |
+
+Das Layers-Panel gruppiert Layer nach Typ in den Stapeln **Inpaint Masks**, **Regional Guidance**, **Control Layers** und **Raster Layers**. Innerhalb eines Stapels werden höhere Layer über niedrigere gezeichnet. Fügen Sie einen Layer mit der Schaltfläche **+** über der Layer-Liste hinzu:
+
+<Image src={addLayerMenu} alt="Das Menü zum Hinzufügen von Layern mit Inpaint mask, Regional guidance, Regional reference image, Control layer, Raster layer und New group." width={500} />
+
+Jede Raster-Layer-Zeile hat rechts eine Augen-Schaltfläche: Ein ausgeblendeter Raster-Layer ist nicht auf dem Canvas und nimmt nicht an der Generierung teil. Zeilen von Masken, Regional Guidance und Control Layers haben außerdem einen Punkt vor dem Auge. Der Punkt bestimmt, ob der Layer an der Generierung teilnimmt, und das Auge blendet den Layer nur aus, während er die Generierung weiterhin beeinflusst. **Shift+H** macht das für alle gleichzeitig, sodass Sie das Bild darunter sehen können.
+
+### Einstellungen befinden sich im Bereich Properties
+
+Die Einstellungen jedes Layers, etwa ein regionaler Prompt oder das Modell eines Control Layers, befinden sich im Tab **Properties** unten im Layers-Panel. Wählen Sie den Layer aus und klicken Sie auf **Properties**: Die Überschrift oben im Tab bestätigt, welchen Layer Sie bearbeiten, zum Beispiel *Layer: Regional Guidance 1*. Die Einstellungen stehen in seinem Abschnitt **Layer**. Der Abschnitt Layer folgt auf die Einstellungen des aktiven Werkzeugs, daher **müssen Sie im Bereich Properties möglicherweise nach unten scrollen, um ihn zu sehen**. Ein Rechtsklick auf den Layer und die Auswahl von **Layer properties** öffnet den Tab und scrollt für Sie zu diesem Abschnitt. Wenn Sie den Trenner über dem Bereich Properties nach oben ziehen oder den Farbwähler einklappen, erhält er mehr Platz.
+
+### Der Generierungsrahmen
+
+Das gestrichelte Rechteck auf dem Canvas ist der **Generierungsrahmen**, auch Bounding Box genannt. Nur der Bereich darin wird generiert: Was darin liegt, ist der Ausgangspunkt des Modells, und das Ergebnis wird an derselben Stelle wieder eingefügt. Die Größe des Rahmens ist die Generierungsgröße, und sie bleibt mit dem Abschnitt **Size** des Generate-Panels synchron. Verschieben Sie den Rahmen und ändern Sie seine Größe mit dem Werkzeug **Generation frame** (drücken Sie **C**). Details finden Sie unter [Der Generierungsrahmen](/users-guide/canvas/canvas-guide/#the-generation-frame).
+
+### Was Invoke tut
+
+Wenn der Canvas die Quelle einer Generierung ist, prüft InvokeAI, was sich im Generierungsrahmen befindet, und wählt die Art der Generierung für Sie:
+
+| Im Rahmen | Generierung |
+|---|---|
+| Kein sichtbarer Rasterinhalt | **Text to image**: ein neues Bild allein aus dem Prompt. |
+| Rasterinhalt, der den ganzen Rahmen abdeckt, keine Inpaint-Maske | **Image to image**: Der Inhalt wird neu gemalt. **Denoising strength** im Generate-Panel legt fest, wie stark er sich ändert. |
+| Rasterinhalt, der den Rahmen abdeckt, und eine Inpaint-Maske | **Inpainting**: Nur der maskierte Bereich wird neu generiert. |
+| Rasterinhalt, der nur einen Teil des Rahmens abdeckt | **Outpainting**: Der leere Teil wird gefüllt und geht in den vorhandenen Inhalt über. |
+
+## Generierungen an den Canvas senden
+
+Im Edit-Layout verwendet **Invoke** den Canvas als Quelle und sendet die Ergebnisse zurück an den Canvas. Fahren Sie mit der Maus über **Invoke**, um die Route in seiner Karte zu sehen. Das Bearbeiten des Canvas schaltet die Route automatisch zurück auf den Canvas, sofern die Weiterleitung nicht gesperrt ist. Siehe [Bilder an die Galerie oder den Canvas leiten](/users-guide/image-generation/introduction/#routing-images-to-the-gallery-or-the-canvas).
+
+Ist der Canvas die Quelle, sind Breite und Höhe im Abschnitt **Size** die des Rahmens, und **Render at** unten im Abschnitt wählt die Größe, in der das Modell generiert, bevor das Ergebnis auf den Rahmen zurückskaliert wird (ältere Versionen nannten dies *Scale before processing*): die eigene Größe des Rahmens, die optimale Größe des Modells oder eine benutzerdefinierte Größe. Der Abschnitt **Render** fügt unter der Guidance-Skala **Denoising strength** hinzu: wie stark Bild-zu-Bild, Inpainting und Outpainting den vorhandenen Inhalt verändern dürfen. Der Standard ist 75 %, und die Abschnittsüberschrift zeigt den aktuellen Wert. Das Generate-Panel fügt außerdem unten einen Abschnitt **Compositing** hinzu, der festlegt, wie per Inpainting und Outpainting erzeugte Bereiche gefüllt und überblendet werden: **Infill method**, **Coherence pass mode**, **Coherence edge size**, **Coherence min denoise** und **Mask blur**.
+
+Ergebnisse landen nicht direkt auf dem Canvas. Sie erscheinen im **Staging-Bereich**, einer Leiste unten auf dem Canvas, in der Sie die Kandidaten durchgehen und dann den gewünschten mit **Accept to layer** übernehmen (er wird zu einem neuen Raster-Layer), mit **Save to gallery** speichern oder mit **Discard** verwerfen können (mit **Undo**). Sie können weiter bearbeiten, während Ergebnisse generiert werden oder auf die Prüfung warten: Jedes Werkzeug funktioniert, und jedes Ergebnis behält die Stelle, für die es generiert wurde, auch wenn Sie den Generierungsrahmen verschieben.
+
+## Inpainting
+
+Inpainting generiert einen Teil eines Bildes neu und lässt den Rest unberührt: ein Objekt entfernen, ein Gesicht korrigieren oder ändern, was in einer Ecke ist.
+
+<Image src={inpaint} alt="Eine Inpaint-Maske, als rote Überlagerung dargestellt, über einen Felsen in einer Berglandschaft gemalt." width={420} />
+
+<Steps>
+
+1. **Fügen Sie eine Inpaint-Maske hinzu** oder wählen Sie die leere Maske, mit der ein neuer Canvas beginnt, im Stapel **Inpaint Masks** aus. (Ein neuer Canvas öffnet sich ohne Auswahl und mit aktivem Brush, daher malt ein Strich dort einen neuen Raster-Layer.)
+
+2. **Malen Sie die Maske.** Wählen Sie den **Brush** (**B**) und malen Sie über den neu zu generierenden Bereich, oder zeichnen Sie ihn mit dem Werkzeug **Shape** (**U**). Die Maske erscheint als getönte Überlagerung. Der **Eraser** (**E**) entfernt Maske, und **[** und **]** ändern die Pinselgröße.
+
+3. **Beschreiben Sie das Ergebnis** im Prompt des Generate-Panels: Beschreiben Sie das ganze Bild so, wie es aussehen soll, oder nur das, was im maskierten Bereich erscheinen soll.
+
+4. **Klicken Sie auf Invoke**, wählen Sie dann im Staging-Bereich ein Ergebnis aus und klicken Sie auf **Accept to layer**.
+
+</Steps>
+
+<Image src={inpaintResult} alt="Inpainting eines Sushi-Tellers: links eine Inpaint-Maske über einem Stück; rechts das Ergebnis im Staging-Bereich, in dem dieses Stück zu Lachskaviar-Sushi geworden ist, bereit für Accept to Layer." />
+
+**Denoising strength** steuert, wie stark sich der maskierte Bereich verändern darf: Niedrigere Werte behalten seine Farben und Formen bei, höhere ersetzen ihn. Zwei optionale Modifikatoren, die Sie über das Kontextmenü der Maske hinzufügen, bieten feinere Kontrolle: **Add noise** fügt vor dem Generieren Rauschen in die Maske ein, und **Add denoise limit** begrenzt, wie stark neu gemalt werden darf. Die Schaltfläche **Invert mask** der Maske in ihren Properties vertauscht maskierte und nicht maskierte Bereiche.
+
+## Outpainting
+
+Outpainting erweitert ein Bild über seine Ränder hinaus.
+
+<Image src={outpaint} alt="Der Generierungsrahmen rechts über das Landschaftsbild hinaus erweitert, sodass ein leerer Bereich zum Füllen bleibt." width={420} />
+
+<Steps>
+
+1. **Wählen Sie das Werkzeug Generation frame** (drücken Sie **C**).
+
+2. **Erweitern Sie den Rahmen** über den Rand des Bildes hinaus, indem Sie an seinen Griffen ziehen, oder geben Sie im Abschnitt **Frame** des Bereichs Properties eine neue Breite und Höhe ein. Ein Teil des Rahmens deckt jetzt leeren Canvas ab.
+
+3. **Klicken Sie auf Invoke.** Der leere Bereich wird zuerst mit der **Infill method** aus dem Abschnitt **Compositing** des Generate-Panels gefüllt und dann so generiert, dass er in das vorhandene Bild übergeht.
+
+</Steps>
+
+Beziehen Sie einen Teil des vorhandenen Bildes in den Rahmen ein, da das Modell ihn nutzt, um die Szene fortzusetzen. Sie können Outpainting mit einer Inpaint-Maske kombinieren, um gleichzeitig einen Teil des vorhandenen Bildes neu zu generieren.
+
+## Regionale Prompts und Referenzbilder
+
+Regional Guidance gibt einem Bereich des Bildes einen eigenen Prompt. Behalten Sie zum Beispiel den Haupt-Prompt für die Landschaft bei und fügen Sie nur am Himmel Vögel hinzu.
+
+<Image src={regional} alt="Ein Regional-Guidance-Layer, grün über dem Himmel dargestellt, mit dem Prompt „a flock of birds soaring over the peaks“ im Abschnitt Layer des Bereichs Properties." />
+
+<Steps>
+
+1. **Fügen Sie einen Regional-Guidance-Layer hinzu** mit **+ → Regional guidance**.
+
+2. **Malen Sie die Region** mit dem **Brush** oder zeichnen Sie sie mit dem Werkzeug **Shape**. Sie erscheint als getönte Überlagerung.
+
+3. **Geben Sie den Prompt der Region ein.** Klicken Sie mit der rechten Maustaste auf den Layer und wählen Sie **Layer properties**: Der Tab **Properties** öffnet sich bei seinem Abschnitt **Layer**. Geben Sie Text in **Positive prompt** ein. Um außerdem etwas aus der Region fernzuhalten, klicken Sie auf **+ Negative prompt…** und geben Sie Text in **Negative prompt** ein. Jeder Prompt wird gespeichert, wenn Sie aus seinem Feld wegklicken.
+
+4. **Klicken Sie auf Invoke.** Der Haupt-Prompt beschreibt weiterhin das ganze Bild; der regionale Prompt gilt innerhalb der Region.
+
+</Steps>
+
+Um eine Region statt mit Worten oder zusätzlich dazu mit einem Bild zu steuern, wählen Sie **Add reference image** im Kontextmenü des Regional-Guidance-Layers oder fügen Sie über das Menü **+** einen Layer **Regional reference image** hinzu. Die Referenz erscheint als Zeile unter dem Layer; wählen Sie diese Zeile aus, um in Properties ihr Bild, ihr Modell und ihr Gewicht festzulegen.
+
+Regional Guidance funktioniert mit SD 1.5, SDXL, FLUX.1, FLUX.2, FLUX.3, Krea-2, Z-Image, Anima, MOSS-Image und Ideogram 4. [FLUX.3](/users-guide/models/local-models/flux-3/#layout-boxes-from-regional-guidance), MOSS-Image und Ideogram 4 platzieren jede Region als Box in einem JSON-Prompt, statt ihren Prompt zu maskieren. MOSS-Image bietet einen **Region type** (standardmäßig Object, Character oder Text); siehe [MOSS-Image](/users-guide/models/local-models/moss-image/#layout-with-canvas-regions) und [Ideogram 4](/users-guide/models/local-models/ideogram4/#prompting-ideogram-4). Regionale negative Prompts und Auto-Negative sind für SD 1.5, SDXL, Krea-2, Z-Image und Anima verfügbar. Bei Krea-2, Z-Image und Anima wirken sie nur bei einer CFG Scale über 1. Regionale Referenzbilder sind für SD 1.5, SDXL (IP-Adapter) und FLUX.1 (FLUX Redux) verfügbar. Bei anderen Modellen werden regionale Layer übersprungen, und die Properties des Layers weisen darauf hin. Für ein Referenzbild, das für das ganze Bild gilt, verwenden Sie stattdessen **Add reference image** im Generate-Panel.
+
+## Control Layers
+
+Ein Control Layer formt die Komposition mit einem Leitbild: den Kanten einer Skizze, der Tiefe einer Szene oder der Pose einer Person. Ein Control-Modell lässt das generierte Bild ihm folgen. Sie wählen, was der Layer steuert, und InvokeAI erkennt aus Ihrem Bild die passende Karte und wählt das Modell.
+
+<Image src={controlLayer} alt="Die Einstellungen eines Control Layers im Abschnitt Layer von Properties." width={420} />
+
+<Steps>
+
+1. **Fügen Sie einen Control Layer mit einem Bild hinzu.** Tun Sie eines der Folgenden:
+   * Wählen Sie **+ → Control layer** und dann **Upload** für ein Bild, verwenden Sie **Frame** (das, was innerhalb des Generierungsrahmens sichtbar ist), oder zeichnen Sie das Leitbild mit **Draw** selbst. Diese Schaltflächen befinden sich in den Properties des Layers, in seiner Zeile **Image**.
+   * Klicken Sie mit der rechten Maustaste auf ein Bild in der Galerie und wählen Sie **Use as Control**. Es füllt den ausgewählten Control Layer, wenn dieser noch kein Bild hat, und fügt andernfalls einen neuen Control Layer hinzu.
+   * Klicken Sie mit der rechten Maustaste auf einen Raster-Layer und wählen Sie **Use as control layer**, wodurch seine Pixel in einen neuen Control Layer kopiert werden.
+   * Ziehen Sie ein Bild aus der Galerie auf den Canvas und legen Sie es auf **Add as control layer** ab. Wie bei **Use as Control** füllt es den ausgewählten Control Layer, wenn dieser noch leer ist.
+   * Ziehen Sie eine Bilddatei von Ihrem Computer auf den Canvas und legen Sie sie auf **Add as control layer** ab. Sie wird zuerst in die Galerie hochgeladen und füllt dann den ausgewählten Control Layer, wenn dieser noch leer ist, so wie ein Galeriebild.
+
+2. **Wählen Sie den Type**: **Pose**, **Depth**, **Edges**, **Soft edges**, **Line art**, **Sketch**, **Color** oder **Tile**. Neben jedem Typ gibt das Menü an, wie viele installierte Modelle dafür gemacht sind, *via Union*, wenn nur ein Union-Modell ihn abdeckt, oder *Not installed*.
+
+3. **Prüfen Sie die Detection.** Der Detektor des Typs wandelt Ihr Bild im Hintergrund in die Karte um, die das Modell erwartet, etwa eine Tiefenkarte oder eine Kantenkarte. Ist Ihr Bild bereits eine solche Karte, wählen Sie die Option **None**, zum Beispiel *None: image is already a depth map*. Details finden Sie unter [Control Layer](/users-guide/canvas/layers-panel/#control-layer).
+
+4. **Prüfen Sie das Model.** InvokeAI wählt es für Sie, und die Zeile unter der Zeile **Model** gibt den Grund an. Wählen Sie bei Bedarf ein anderes Modell aus der Liste. Ein für den Typ gemachtes Modell oder ein Union-Modell, das ihn abdeckt, wird dann für diesen Typ gespeichert; jedes andere Modell wird nur für diesen Layer verwendet.
+
+5. **Passen Sie den Einfluss an** mit **Weight** (wie stark dem Leitbild gefolgt wird), **Steps** (auf welchen Teil der Generierung es wirkt) und, bei ControlNet, **Priority**. Klicken Sie dann auf Invoke.
+
+</Steps>
+
+Sobald eine Karte erkannt wurde, zeigt ein Schalter über dem Canvas den Layer als sein **Original**-Bild, die erkannte **Map** oder ein **Overlay** aus beiden. Der Schalter ändert nur, was Sie sehen; die Generierung verwendet immer die Karte.
+
+Ein leerer Control Layer oder einer ohne Typ und Modell zeigt nur eine Warnung und trägt nichts bei; Invoke bleibt verfügbar. Ein Control Layer mit einem Bild blockiert Invoke, wenn kein Modell dafür gewählt werden kann oder wenn seine Karte veraltet ist. **Invoke** zeigt dann die Anzahl der Probleme an, zum Beispiel *Invoke · 1 issue*; klicken Sie darauf, um sie aufzulisten, und wählen Sie **Show layer**, um den Layer auszuwählen, der Aufmerksamkeit benötigt.
+
+Control Layers funktionieren mit SD 1.5, SDXL, FLUX.1, FLUX.2 [dev], Qwen Image, Krea-2, Z-Image und Anima und benötigen ein Control-Modell derselben Familie, das aus den Starter-Modellen des Model Managers installiert wird. Bei Krea-2 ist das Control-Modell eine [Control LoRA](/users-guide/models/local-models/krea-2/#control-lora), die aus ihrer Hugging-Face-Datei statt aus den Starter-Modellen installiert wird. Passt kein Modell, meldet die Zeile **Model** dies, mit einem Link zum Model Manager, wenn Sie Modelle verwalten dürfen.
+
+## Auf einem Raster-Layer zeichnen
+
+Sie können direkt auf dem Canvas malen, zum Beispiel um eine Komposition für Bild-zu-Bild zu skizzieren oder ein Ergebnis auszubessern.
+
+1. **Wählen Sie einen Raster-Layer** im Layers-Panel aus oder fügen Sie einen mit **+ → Raster layer** hinzu. Beginnen Sie zu malen, ohne dass ein geeigneter Layer ausgewählt ist, wird für Sie ein neuer Raster-Layer erstellt.
+2. **Wählen Sie eine Farbe** im Farbwähler oben im Layers-Panel. Seine beiden Farbfelder sind die Vordergrundfarbe, die der Pinsel verwendet, und die Hintergrundfarbe. **X** vertauscht sie, und **D** setzt sie auf Schwarz und Weiß zurück. Halten Sie **Alt** gedrückt, um eine Farbe vom Canvas aufzunehmen.
+3. **Wählen Sie den Brush** (**B**) und malen Sie. Seine **Size**, **Opacity** und **Hardness** befinden sich im Bereich Properties; **[** und **]** ändern die Größe. Der **Eraser** (**E**) radiert.
+
+Die Werkzeugleiste enthält außerdem Form-, Verlaufs- und Textwerkzeuge, die im [Canvas-Leitfaden](/users-guide/canvas/canvas-guide/) beschrieben sind.
+
+## Ein Galeriebild zu einem Layer hinzufügen
+
+Es gibt vier Möglichkeiten, ein vorhandenes Bild auf den Canvas zu bringen:
+
+* **Aus der Galerie ziehen.** Wenn Galerie und Canvas beide auf dem Bildschirm sind (zum Beispiel das Compose-Layout mit auf Canvas umgeschalteter Mittelansicht), ziehen Sie ein Bild auf den Canvas. Ablagezonen erscheinen: **Add as raster layer**, **Add as control layer**, **Add as regional reference image**, **Add as inpaint mask** und **Add as resized control layer**, das das Bild auf die optimale Größe des Modells skaliert.
+* **Von Ihrem Computer ziehen.** Ziehen Sie eine oder mehrere Bilddateien (PNG, JPEG oder WebP) aus Ihrem Dateimanager oder vom Desktop auf den Canvas. Dieselben Ablagezonen erscheinen. Die Dateien werden in die Galerie hochgeladen, auf das Board, an das neue Ergebnisse gehen, und dann so hinzugefügt, wie die Zone angibt. Andere Dateiarten werden mit einem Hinweis abgelehnt. Während ein Vorgang wie ein Filter läuft, meldet der Canvas, dass er beschäftigt ist, und nimmt nichts an, und bis ein Upload abgeschlossen ist, wird eine weitere Ablage abgelehnt. Ein aus einer Webseite gezogenes Bild kommt oft als Link statt als Datei an; speichern Sie es zuerst und ziehen Sie dann die Datei.
+* **Das Menü des Bildes verwenden.** Klicken Sie mit der rechten Maustaste auf ein Bild in der Galerie oder der Vorschau, oder öffnen Sie **Edit** in der Kopfzeile der Vorschau. **Edit on Canvas** fügt es als Bild-Layer hinzu und öffnet den Canvas; mit **Add to Canvas as…** wählen Sie die Art des Layers. **New project from image** startet stattdessen ein neues Projekt, dessen Canvas das Bild enthält und an dessen Größe angepasst ist; das aktuelle Projekt bleibt unverändert.
+* **Einfügen.** Kopieren Sie ein Bild, klicken Sie auf den Canvas und drücken Sie **Ctrl+V** (**Cmd+V** unter macOS). Es wird als neuer Raster-Layer am Generierungsrahmen hinzugefügt.
+
+Ein neuer Raster-Layer aus einem Bild wird in voller Größe oben links im Generierungsrahmen platziert. Verwenden Sie das Werkzeug **Move** (**V**) oder **Transform** (**Shift+T**), um ihn zu positionieren und zu skalieren.

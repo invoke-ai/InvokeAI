@@ -1,0 +1,76 @@
+---
+title: OpenAI
+---
+
+import { Steps } from '@astrojs/starlight/components'
+
+Invoke admite los modelos de generación de imágenes de OpenAI (la familia GPT Image y DALL·E 3) a través de la API de OpenAI.
+
+:::note[DALL·E 2 eliminado]
+OpenAI dejó obsoleto DALL·E 2 y tiene previsto retirarlo el 2026-05-12. Ya no se ofrece como modelo inicial en Invoke.
+:::
+
+## Obtener una clave de API
+
+<Steps>
+1. Abre la [OpenAI API Platform](https://platform.openai.com/api-keys) e inicia sesión.
+2. Crea una nueva clave secreta de API.
+3. Asegúrate de que tu cuenta tenga la facturación configurada: los endpoints de imágenes se pagan por solicitud.
+</Steps>
+
+## Configuración
+
+Añade tu clave a `api_keys.yaml` en tu directorio raíz de Invoke:
+
+```yaml
+external_openai_api_key: "sk-..."
+
+# Optional — use this to point at a compatible proxy or Azure OpenAI deployment
+external_openai_base_url: "https://api.openai.com"
+```
+
+Reinicia Invoke para que el cambio surta efecto.
+
+## Modelos disponibles
+
+| Modelo | Modos | Relaciones de aspecto | Lote | Notas |
+| --- | --- | --- | --- | --- |
+| **GPT Image 1.5** | txt2img, img2img | 1:1, 3:2, 2:3 | hasta 10 | El modelo GPT Image más rápido y barato. |
+| **GPT Image 1** | txt2img, img2img | 1:1, 3:2, 2:3 | hasta 10 | La mayor calidad de la familia GPT Image. |
+| **GPT Image 1 Mini** | txt2img, img2img | 1:1, 3:2, 2:3 | hasta 10 | ~80% más barato que GPT Image 1. |
+| **DALL·E 3** | solo txt2img | 1:1, 7:4, 4:7 | 1 | Sin compatibilidad con imágenes de referencia ni edición. |
+
+Actualmente ningún modelo de OpenAI admite inpainting (edición basada en máscara) en Invoke. img2img en la familia GPT Image pasa por el endpoint `/v1/images/edits` sin máscara.
+
+## Opciones específicas del proveedor
+
+Al seleccionar un modelo GPT Image se añade una sección **Provider options** al panel Generate:
+
+- **Quality**: `low`, `medium`, `high` o `auto`. Una calidad mayor cuesta más y tarda más.
+- **Background**: `auto`, `transparent` u `opaque`. Usa `transparent` para obtener PNG con canal alfa.
+- **Input fidelity**: `low` o `high`, solo se ofrece para modelos que aceptan imágenes de entrada (img2img o imágenes de referencia). Déjalo en el valor predeterminado del proveedor para que OpenAI elija.
+
+DALL·E 2 y DALL·E 3 no ofrecen estas opciones.
+
+Se guardan en los metadatos de la imagen, así que **Recall All** y **Remix** las restauran cuando se selecciona el modelo de la imagen.
+
+La sección **Size** enumera los tamaños fijos del proveedor para cada relación de aspecto (**Provider size**). Cualquier otro tamaño se asigna al más cercano que acepte el proveedor.
+
+## Canvas
+
+Los modelos GPT Image que anuncian `img2img` pueden generar desde el Canvas: un cuadro delimitador vacío ejecuta texto a imagen, y uno con contenido envía el cuadro delimitador compuesto como imagen inicial. Invoke pide el tamaño del proveedor cuya relación de aspecto es la más cercana a la del cuadro delimitador, como 1536×1024 para un cuadro de 640×512. Un resultado de texto a imagen se escala para cubrir el cuadro delimitador y se recorta desde el centro, así que nunca se estira; cuando las proporciones difieren, se corta una franja en dos bordes opuestos. En imagen a imagen, la imagen inicial se redimensiona al tamaño del proveedor y el resultado se redimensiona de vuelta al tamaño exacto del cuadro delimitador. El tamaño de renderizado, la intensidad de eliminación de ruido, las capas de control y la guía regional no se aplican y no se ofrecen. El inpainting y el outpainting no están disponibles para los modelos de OpenAI.
+
+DALL·E 3 solo genera a partir de texto: en el Canvas, oculta las capas ráster o mueve su contenido fuera del cuadro delimitador para generar con él.
+
+## Cómo se enrutan las solicitudes
+
+- Las solicitudes de solo texto a imagen van a `/v1/images/generations`.
+- Cualquier solicitud con una imagen inicial o imágenes de referencia se envía a `/v1/images/edits`. Esto ocurre de forma transparente: no necesitas elegir un endpoint.
+
+## Consejos
+
+<Steps>
+1. Los lotes en GPT Image llegan como máximo a 10 por solicitud. Los lotes más grandes se dividen en varias llamadas a la API.
+2. Los costos pueden aumentar rápidamente con generaciones GPT Image de alta calidad. Empieza con GPT Image 1 Mini cuando estés iterando sobre los prompts.
+3. Los límites de uso de OpenAI aparecen como invocaciones fallidas: vuelve a intentarlo tras una breve espera.
+</Steps>

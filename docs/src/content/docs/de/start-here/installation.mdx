@@ -1,0 +1,84 @@
+---
+title: Einfache Installation
+banner:
+  content: Looking for the v6 docs? Go to <a href="https://v6.invoke.ai/">v6.invoke.ai</a>
+lastUpdated: 2026-11-20
+---
+
+import { LinkCard, Tabs, TabItem, Steps } from '@astrojs/starlight/components'
+import SystemRequirementsLink from '@components/SystemRequirmentsLink.astro'
+
+<SystemRequirementsLink />
+
+## Invoke Launcher
+
+Der Invoke Launcher ist der offizielle Launcher, mit dem Sie Ihre Invoke-Installation installieren, aktualisieren und verwalten.
+
+### Den Launcher herunterladen und einrichten
+
+Der Launcher verwaltet Ihre Invoke-Installation. Folgen Sie diesen Anweisungen, um den Launcher herunterzuladen und einzurichten.
+
+<Tabs syncKey="operatingSystem">
+  <TabItem label="Windows" icon="seti:windows">
+    <Steps>
+      1. [Für Windows herunterladen][Download for Windows]
+      2. Führen Sie die `EXE` aus, um den Launcher zu installieren und zu starten.
+      3. Es wird eine Desktop-Verknüpfung erstellt; verwenden Sie diese künftig, um den Launcher zu starten.
+      4. Sie können die heruntergeladene `EXE`-Datei löschen.
+    </Steps>
+  </TabItem>
+  <TabItem label="MacOS" icon="apple">
+    <Steps>
+      1. [Für MacOS herunterladen][Download for MacOS]
+      2. Öffnen Sie die `DMG` und ziehen Sie die App in `Applications`.
+      3. Starten Sie den Launcher aus `Applications`.
+      4. Sie können die heruntergeladene `DMG`-Datei löschen.
+    </Steps>
+  </TabItem>
+  <TabItem label="Linux" icon="linux">
+    <Steps>
+      1. [Für Linux herunterladen][Download for Linux]
+      2. Möglicherweise müssen Sie die Eigenschaften der `AppImage`-Datei bearbeiten und sie ausführbar machen.
+      3. Verschieben Sie die Datei optional an einen Ort, für den keine Administratorrechte erforderlich sind, und legen Sie eine Desktop-Verknüpfung dafür an.
+      4. Starten Sie den Launcher per Doppelklick auf das `AppImage` oder auf die angelegte Verknüpfung.
+    </Steps>
+  </TabItem>
+</Tabs>
+
+### Invoke installieren
+
+Starten Sie den eben eingerichteten Launcher, falls noch nicht geschehen. Klicken Sie auf **Install** und folgen Sie den Anweisungen, um Invoke zu installieren (oder zu aktualisieren).
+
+Wenn Sie Invoke zum ersten Mal öffnen, fordert **Set up Invoke** Sie auf, [das Administratorkonto anzulegen](/configuration/multi-user-mode/admin-guide/#set-up-multi-user-mode).
+
+Wenn Sie bereits eine Invoke-Installation haben, können Sie diese auswählen und vom Launcher verwalten lassen. Sie können die Installation dann aktualisieren oder starten. Wenn Sie v7 in eine bestehende Installation installieren, wird diese direkt aktualisiert, und ältere Versionen können ihre Datenbank danach nicht mehr verwenden: Lesen Sie zuerst [Upgrade auf v7](/start-here/upgrading/). Um eine Vorabversion auszuprobieren, installieren Sie sie stattdessen in einen neuen, leeren Ordner. Ihre aktuelle Installation bleibt dann unverändert.
+
+### Aktualisieren
+
+Der Launcher sucht nach Updates für sich selbst _und_ für Invoke.
+
+Wenn der Launcher ein Update für sich selbst findet, erscheint ein kleines Popup-Fenster. Klicken Sie sich hindurch, und der Launcher aktualisiert sich selbst.
+
+Wenn der Launcher ein Update für Invoke findet, sehen Sie im Launcher einen kleinen grünen Hinweis. Klicken Sie darauf und folgen Sie den Anweisungen, um Invoke zu aktualisieren.
+
+## Alternative Launcher
+
+:::caution
+  Installationen über alternative Launcher werden nicht von Invoke verwaltet, daher können wir nicht garantieren, dass sie korrekt funktionieren. Für ein stabileres Erlebnis empfehlen wir den [offiziellen Invoke Launcher](#invoke-launcher).
+:::
+
+<LinkCard
+  title="Stability Matrix"
+  description="Laden Sie die neueste Version von Stability Matrix für Ihre Plattform herunter."
+  href="https://github.com/LykosAI/StabilityMatrix"
+/>
+
+<LinkCard
+  title="LynxHub"
+  description="Laden Sie die neueste Version von LynxHub für Ihre Plattform herunter."
+  href="https://github.com/KindaBrazy/LynxHub"
+/>
+
+[Download for Windows]: https://github.com/invoke-ai/launcher/releases/latest/download/Invoke.Community.Edition.Setup.latest.exe
+[Download for MacOS]: https://github.com/invoke-ai/launcher/releases/latest/download/Invoke.Community.Edition-latest-arm64.dmg
+[Download for Linux]: https://github.com/invoke-ai/launcher/releases/latest/download/Invoke.Community.Edition-latest.AppImage

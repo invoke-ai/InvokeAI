@@ -1,0 +1,167 @@
+---
+title: उन्नत Prompt Syntax
+description: Prompts पर बारीक नियंत्रण के लिए SD और Anima में attention weighting, SD में blending और conjunctions, और कई विकल्पों, weights, variables और comments के लिए advanced dynamic prompt syntax।
+lastUpdated: 2026-12-29
+sidebar:
+  order: 3
+---
+
+ज़्यादातर prompts को सादे text से ज़्यादा कुछ नहीं चाहिए, शायद एक [prompt template](/users-guide/image-generation/prompting-guide/#prompt-templates) या कुछ [dynamic prompt](/users-guide/image-generation/prompting-guide/#dynamic-prompts) विकल्पों के साथ। यह पेज बारीक नियंत्रण का syntax कवर करता है: prompt के हिस्सों का असर बढ़ाना या घटाना, prompts को blend करना, और dynamic prompts के advanced रूप।
+
+## Attention के वज़न तय करना
+
+Attention weighting से prompt के कुछ हिस्से बाकी की तुलना में ज़्यादा या कम असर डालते हैं। **SD 1.5, SD 2.x और SDXL** इसके लिए Compel इस्तेमाल करते हैं। **Anima** नीचे दिए गए तरीकों से weights स्वीकार करता है और उन्हें अपनी text conditioning पर लागू करता है। इसका text encoder Compel से स्वतंत्र रूप से चलता है। FLUX, Z-Image, CogView4 और Qwen Image जैसी दूसरी model families को ये चिह्न सामान्य text की तरह भेजे जाते हैं।
+
+:::note[Compatibility नोट]
+  अगर किसी weighted prompt का असर न दिखे, तो देखें कि आपने कौन-सा model चुना है। Anima में attention weights काम करते हैं, लेकिन Compel के `.blend()` और `.and()` functions और embeddings काम नहीं करते। Prompt field में समर्थित groups और weights हाइलाइट होते हैं। असमर्थित methods के नाम सादे text की तरह दिखते हैं, फिर भी उनके arguments में attention काम करता है। SD 1.5, SD 2.x और SDXL में समर्थित embeddings और prompt functions भी हाइलाइट होते हैं।
+:::
+
+| Syntax | असर |
+|---|---|
+| `trees+` / `fog-` | एक शब्द का असर बढ़ाएँ या घटाएँ |
+| `(golden hour light)+` | किसी phrase को weight दें |
+| `(cinematic lighting)1.25` | सटीक numeric weight इस्तेमाल करें |
+| `(portrait with (blue eyes)1.3)1.1` | Weights को nest करें |
+| `("portrait photo", "oil painting").blend(0.7, 0.3)` | Prompts को blend करें |
+| `("red silk dress", "studio portrait", "soft rim light").and()` | Clauses को अलग-अलग encode करें |
+| `colored pencil \(medium\)` | असली parentheses इस्तेमाल करें |
+
+### `+` और `-` से weighting
+
+असर बढ़ाने के लिए `+` जोड़ें, या घटाने के लिए `-`।
+
+```text
+freckles+
+background crowd-
+(soft rim light)++
+```
+
+- एक शब्द को सीधे weight दिया जा सकता है। कई शब्दों वाले phrases को parentheses में रखें।
+- हर अतिरिक्त `+` या `-` असर को लगभग 10% के steps में बढ़ाता जाता है।
+- आमतौर पर एक या दो steps काफ़ी होते हैं। बहुत ज़्यादा weighting बाकी prompt पर हावी हो सकती है।
+
+### संख्यात्मक वज़न
+
+जब आप बार-बार plus या minus markers की जगह सटीक नियंत्रण चाहते हैं, तो numeric weights इस्तेमाल करें।
+
+```text
+(cinematic lighting)1.25
+(background crowd)0.8
+```
+
+`1` neutral है, `1` से ऊपर की values ज़ोर बढ़ाती हैं, और `0` और `1` के बीच की values इसे घटाती हैं। Weighted phrase को parentheses में रखें।
+
+Groups को nest किया जा सकता है, और weights आपस में मिल जाते हैं। `(portrait with (blue eyes)1.3)1.1` में, बाहरी group पूरे phrase को मज़बूत करता है, और `blue eyes` को और भी ज़्यादा ज़ोर मिलता है।
+
+### Anima में attention weights
+
+Anima में आप Compel की तरह शब्द के अंत में suffix लगा सकते हैं (`hair+`, `hair--`), weight के साथ या उसके बिना groups को एक-दूसरे के अंदर रख सकते हैं (`(long hair)2`, `((hair)+)0.5`) और दोहरे उद्धरण चिह्नों में लिखे text को weight दे सकते हैं (`"red blue"2`, `"red (blue)2"+`)। आप `hair.attend(2)`, `(long hair).attend(++)` या `"red blue" .attend (--)` भी लिख सकते हैं। `.attend` को सीधे कॉल करते समय उसके आसपास स्पेस दे सकते हैं। संख्या या चिह्न वाले सामान्य suffix को उस text के ठीक बाद लिखें जिसका weight बदलना है।
+
+एक-दूसरे के अंदर रखे गए weights आपस में गुणा होते हैं। `"red (blue)2"+` में red का weight `1.1` और blue का `2.2` है। विपरीत चिह्नों के गुणक भी आपस में गुणा होते हैं, इसलिए `(hair-)+` का weight `0.99` है। Anima text को encode करने के बाद weights लागू करता है। `1` का weight तटस्थ है और `0` संबंधित adapter vectors को शून्य कर देता है।
+
+Numeric weights बिना किसी चिह्न के लिखें। हर अलग weight और हर संयुक्त weight का मान परिमित होना चाहिए और `65504` से ज़्यादा नहीं हो सकता। इस सीमा के अंदर भी बड़े weights से generation अस्थिर हो सकता है। अगर weight लागू करने पर text conditioning में कोई मान अपरिमित या अमान्य हो जाए, तो Anima denoising से पहले ही रुक जाता है। Weights घटाकर फिर कोशिश करें।
+
+सिर्फ़ कोष्ठक लगाने से text का एक group बनता है और उसे अलग से कोई weight नहीं मिलता। कोष्ठक और दोहरे उद्धरण चिह्न ज्यों के त्यों रखने के लिए `\(cosplay\)` और `\"` लिखें। `hair\+` जैसे उदाहरण में escape किए गए चिह्न का असर तटस्थ रहता है। Compel के escape sequences `\+`, `\-`, `\.`, `\=` और `\,` में backslash encoder को भेजे गए text में भी रहता है। कोष्ठक और उद्धरण चिह्नों को escape करने वाला backslash हट जाता है। `((red)2` जैसा अधूरा बाहरी group उसके अंदर दिखने वाले weight समेत ज्यों का त्यों रहता है।
+
+दोहरे उद्धरण चिह्नों के अंदर `\n`, `\t` और `\r` को attention पढ़ने से पहले whitespace में बदला जाता है। `"cat\ndog+"2` में cat का weight `2` और dog का `2.2` है। Editor में और keyboard से बदलाव करते समय escape sequences वैसे ही दिखते हैं जैसे आपने लिखे थे। इनके पहले के अतिरिक्त backslash और `\v` ज्यों के त्यों रहते हैं। उद्धरण चिह्नों में शब्दों के साथ `\f` लिखने से वह पूरा अंश अमान्य हो जाता है और तटस्थ weight के साथ मूल text के रूप में रहता है। उद्धरण चिह्नों के बाहर backslash और अक्षर के ये संयोजन ज्यों के त्यों रहते हैं।
+
+Compel की तरह यहाँ भी संदर्भ तय करता है कि text के अलग-अलग हिस्से कहाँ शुरू और खत्म होते हैं। सबसे बाहरी स्तर पर `a(b)2` और `foo.bar+` ज्यों के त्यों रहते हैं। `(a(b)2)` या `(foo.bar+)2` में अंदर का attention लागू होता है। अगर पहचाने गए दो हिस्सों के बीच कोई ASCII whitespace नहीं है, तो उनके बीच एक स्पेस जुड़ता है। इस तरह `red+(blue)2` से `red blue`, `(red)2_blue` से `red _blue` और `(foo.bar+)2` से `foo . bar` बनता है। कॉमा भी हिस्सों को अलग करता है। `red,blue+` से `red, blue` और `(red)2,blue` से `red , blue` बनता है। आपके लिखे whitespace और नई पंक्तियाँ बनी रहती हैं। अगर कोई attention या group नहीं पहचाना गया और कोई escape sequence decode नहीं हुआ, तो prompt बिल्कुल वैसा ही रहता है। Nonbreaking space, em space और U+0085 उसी हिस्से में रहते हैं और ASCII स्पेस की तरह शब्द को अलग नहीं करते।
+
+Anima में `.and()`, `.blend()`, `.swap()` और embeddings निष्पादित नहीं होते। Method के विराम चिह्न मूल text में रहते हैं और उसके arguments में समर्थित attention काम करता है, भले ही लिखते समय कॉल अभी अधूरी हो। उदाहरण के लिए `.and(dog+)` में `dog` को weight मिलता है। Numeric suffix के बाद method के नाम के आगे का बिंदु बना रहता है। इसलिए `(cat)2.and(dog+)` में cat का weight `2` और dog का `1.1` होता है और `.and()` निष्पादित नहीं होता।
+
+Groups और दोहरे उद्धरण चिह्नों के अंदर अंकों के बीच का दशमलव बिंदु उसी शब्द का हिस्सा रहता है। उदाहरण के लिए `(about 1.5m tall)` लिखने पर encoder को `about 1.5m tall` मिलता है। Anima के model card में ComfyUI का कोलन वाला syntax है। InvokeAI में `(masterpiece:1.2)` लिखने पर मूल text `masterpiece:1.2` तटस्थ weight के साथ भेजा जाता है। `masterpiece` को `1.2` का weight देने के लिए `(masterpiece)1.2` लिखें।
+
+### Keyboard से weights बदलना
+
+Prompt field में text चुनें और उसका attention बढ़ाने या घटाने के लिए **Ctrl+Up** या **Ctrl+Down** दबाएँ। कुछ भी चुना न होने पर shortcut उस शब्द पर लागू होता है जहाँ cursor है। किसी group के कोष्ठक या weight को चुनने पर उसके अंदर का text बदलता है। यह shortcut SD 1.5, SD 2.x, SDXL और Anima के साथ काम करता है। दूसरे models में इन keys से सामान्य text editing होती है। Anima में Compel की तरह `blue-green` या `hair!` जैसे शब्दों के विराम चिह्न उसी शब्द का हिस्सा रहते हैं।
+
+- Group के अंदर का selection सिर्फ़ चुने गए शब्दों को बदलता है। Group की सीमा पार करने वाला selection दोनों तरफ़ के चुने गए शब्दों को बदलता है।
+- Symbolic weights एक `+` या `-` step आगे-पीछे होते हैं। Numeric weights प्रभावी attention के `0.1` से बदलते हैं, inherited group weights सहित।
+- Numeric attention preference नए weights को नियंत्रित करती है; मौजूदा group weights अपनी style बनाए रखते हैं।
+- SD models में एक जैसे weights वाले आस-पास के हिस्से मिल जाते हैं। Anima में selection के बाहर के विराम चिह्न, escape sequences, method calls और प्रभावी weights बने रहते हैं। बदला गया हिस्सा अगली बार key दबाने के लिए चुना रहता है।
+- Anima में किसी group की सीमा का चिह्न चुनने से पूरा group बदलता है। अगर अंदर के numeric weights अलग-अलग हैं तो हर चुना हुआ प्रभावी weight `0.1` से बदलता है। पूरे group का weight शून्य से बढ़ाकर `0.1` कर सकते हैं। शून्य weight वाले group के सिर्फ़ एक हिस्से को बदलने से अगर दूसरे weights बरकरार नहीं रह सकते तो बदलाव लागू नहीं होता। ऐसा बदलाव भी लागू नहीं होता जो मूल text को बदल दे, numeric weight को ऋणात्मक कर दे या weight की सीमा पार कर दे।
+- Anima के किसी सरल dynamic prompt में cursor या selection एक ही विकल्प के अंदर रखें। `a {long hair|short hair} cat` में पहले `hair` पर **Ctrl+Up** दबाने से numeric attention की सेटिंग के अनुसार `a {long hair+|short hair} cat` या `a {long (hair)1.1|short hair} cat` मिलता है। सिर्फ़ लंबे बालों वाले विकल्प में ज़ोर बढ़ता है। अगर selection कई विकल्पों में फैला हो या बदलाव स्पष्ट न हो तो shortcut कुछ नहीं बदलता।
+- SD के prompt functions में shortcut prompt arguments को बदलता है और function parameters को बनाए रखता है। Anima में मूल text की तरह रखे गए methods के arguments में भी समर्थित attention बदल सकते हैं। Weight में बदलाव को undo करने के लिए **Ctrl+Z** दबाएँ।
+
+### `.blend()` से blending
+
+दो या ज़्यादा prompts के अर्थ को मिलाने के लिए `.blend()` इस्तेमाल करें।
+
+```text
+("portrait photo, 85mm lens", "oil painting, visible brushstrokes").blend(0.7, 0.3)
+```
+
+हर prompt के लिए एक weight दें। Weights का कुल योग `1` के आसपास रखने से नतीजे को समझना आसान होता है, और हर prompt को quotes में रखना सबसे सुरक्षित है, खासकर जब उनमें commas हों।
+
+### `.and()` से clauses जोड़ना
+
+जब आप चाहते हैं कि अलग-अलग prompt clauses एक लंबे comma-separated वाक्य की जगह अलग-अलग encode हों, तो `.and()` इस्तेमाल करें।
+
+```text
+("red silk dress", "studio portrait", "soft rim light").and()
+```
+
+यह `red silk dress, studio portrait, soft rim light` से अलग व्यवहार कर सकता है। अगर सामान्य prompt बार-बार विचारों को आपस में मिला देता है, तो `.and()` आज़माने लायक है।
+
+### असली parentheses
+
+Escape न किए गए parentheses को weighting syntax माना जाता है। Text में असली parentheses शामिल करने के लिए, उन्हें backslashes से escape करें:
+
+```text
+colored pencil \(medium\)
+A bear \(with razor-sharp teeth\) in a forest
+```
+
+## Dynamic prompt का उन्नत सिंटैक्स
+
+[Dynamic prompt](/users-guide/image-generation/prompting-guide/#dynamic-prompts) syntax के ये अतिरिक्त रूप variations बनाने पर बारीक नियंत्रण देते हैं।
+
+### एक से ज़्यादा विकल्प चुनना
+
+किसी group से कई अलग-अलग विकल्प चुनने के लिए उसकी शुरुआत में एक संख्या और `$$` लगाएँ। वे comma से जोड़े जाते हैं:
+
+```text
+portrait, {2$$rim light|fog|rain}
+```
+
+इससे `portrait, rim light,fog` और `portrait, fog,rain` जैसे prompts बनते हैं। उन्हें अलग तरह से जोड़ने के लिए, दो `$$` के बीच separator रखें:
+
+```text
+portrait, {2$$ and $$rim light|fog|rain}
+```
+
+इससे `portrait, rim light and fog` जैसे prompts बनते हैं। एक range अलग-अलग संख्या में विकल्प चुनती है: `{1-3$$rim light|fog|rain}` एक, दो या तीन चुनता है।
+
+### विकल्पों को weight देना
+
+**Random sample** mode में, आप कुछ विकल्पों के आगे एक weight और `::` लगाकर उन्हें दूसरों से ज़्यादा संभावित बना सकते हैं:
+
+```text
+a {0.7::red|0.2::green|0.1::blue} balloon
+```
+
+इससे लाल balloons सबसे आम होते हैं। All combinations mode में weights अनदेखे किए जाते हैं, जहाँ हर विकल्प एक बार आता है।
+
+### वेरिएबल
+
+Variable किसी group को एक नाम देता है, ताकि आप उसे एक बार परिभाषित करके कई जगह इस्तेमाल कर सकें। `${name={...}}` उसे परिभाषित करता है और `${name}` उसे इस्तेमाल करता है:
+
+```text
+${color={red|blue}} a ${color} hat with a ${color} scarf
+```
+
+हर इस्तेमाल पूरी तरह लिखे गए group की तरह अपने-आप में बदलता है, इसलिए इससे `a red hat with a red scarf` से `a blue hat with a blue scarf` तक चारों combinations बनते हैं। Variables लंबी सूचियों के लिए सबसे उपयोगी हैं जिन्हें आप वरना दोहराते; जिन सूचियों को आप कई prompts में इस्तेमाल करते हैं, उनके लिए [wildcard](/users-guide/image-generation/prompting-guide/#wildcards) ज़्यादा सुविधाजनक है।
+
+### टिप्पणियाँ
+
+Dynamic prompts तीन comment markers पढ़ते हैं, और comment को prompt से बाहर रखते हैं:
+
+| Marker | क्या बाहर रखता है |
+|---|---|
+| `#` | अपनी line का बाकी हिस्सा |
+| `//` | अपनी line का बाकी हिस्सा |
+| `/* … */` | Markers के बीच सब कुछ |
+
+इन markers को escape करने का कोई तरीका नहीं है। `#` किसी भी prompt को dynamic prompt बना देता है, इसलिए `wall painted #ff0000` से `wall painted` जनरेट होता है; `//` और `/* */` सिर्फ़ उस prompt में काम करते हैं जो दूसरे कारणों से dynamic है, जैसे जिसमें `{red|blue}` हो। जब कोई marker text हटाएगा, तो prompt के नीचे **Turn off dynamic prompts** बटन के साथ एक warning दिखती है।
+
+इन characters को सामान्य text के रूप में रखने के लिए, dynamic prompts बंद करें: **Dynamic** popover के ऊपर **Use dynamic prompts** बंद करें। तब prompt ठीक वैसे ही इस्तेमाल होता है जैसा टाइप किया गया है, braces, `__wildcards__` और comment markers के साथ। यह सेटिंग project की होती है, और बंद रहने पर **Dynamic** पर **Off** लिखा होता है।

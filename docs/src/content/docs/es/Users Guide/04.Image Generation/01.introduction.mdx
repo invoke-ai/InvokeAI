@@ -1,0 +1,85 @@
+---
+title: Generar y modificar imágenes fijas
+description: Empieza a usar el panel Generate — elige un modelo, escribe un prompt, genera una primera imagen y envía los resultados a la galería o al Canvas.
+lastUpdated: 2026-09-30
+sidebar:
+  order: 0
+---
+import { Steps } from '@astrojs/starlight/components';
+import { Image } from 'astro:assets';
+import generatePanel from '../assets/generate-panel-overview.png';
+
+El panel **Generate** es donde creas imágenes fijas a partir de un prompt de texto. Esta página te ayuda a empezar: elegir un modelo, escribir un prompt y generar una primera imagen, y elegir si los resultados van a la galería o al Canvas. Después, la [referencia del panel Generate](/users-guide/image-generation/generate-panel/) describe en detalle cada sección del panel.
+
+El panel Generate está en la barra lateral izquierda del diseño **Compose** (**Alt+1**), donde las imágenes terminadas aparecen en la vista Preview, en el centro de la pantalla. También está en el diseño **Edit** (**Alt+2**), junto al Canvas. Pulsa **1** para traerlo al frente, o **Alt+A** para saltar directamente a su prompt. Consulta [El Workbench](/users-guide/workbench/introduction/) para ver cómo funcionan los diseños y los paneles.
+
+El panel se divide en secciones: el selector de modelo y los prompts en la parte superior, seguidos de **Size**, **Guidance**, **Render**, **Components** y **Advanced**. Las secciones y los campos que ves dependen del modelo seleccionado, y el encabezado de cada sección muestra un resumen de sus ajustes, así que puedes mantener contraídas las secciones que rara vez cambias.
+
+<Image
+  src={generatePanel}
+  alt="El panel Generate con un modelo SDXL seleccionado, un prompt y un prompt negativo introducidos, un concepto añadido y las secciones Size, Guidance y Render abiertas."
+  width={400}
+/>
+
+## Seleccionar un modelo
+
+El selector **Model** de la parte superior del panel enumera los modelos de generación de imágenes que tienes instalados, agrupados por familia de modelos. Escribe en **Search models…** para encontrar uno por nombre, familia o descripción, o usa los chips de familia para acotar la lista. Si la lista está vacía, instala primero un modelo; consulta [Gestionar los modelos de generación de medios](/users-guide/models/introduction/).
+
+Cuando cambias de modelo, el panel conserva tu prompt y tus ajustes y adapta solo lo que el nuevo modelo no puede usar. Ajusta el tamaño a la cuadrícula del nuevo modelo y desactiva los conceptos y las imágenes de referencia que el modelo no puede usar. Siguen en la lista, marcados como **Incompatible**, y vuelven a ejecutarse cuando cambias de nuevo a un modelo que pueda usarlos. Un cambio que no pierde nada se aplica de inmediato, y una notificación con **Undo** enumera lo que desactivó. Si el cambio eliminaría un componente o restablecería una opción que el nuevo modelo no tiene, un diálogo **Switch model?** enumera lo que se elimina, se restablece o se desactiva antes de que confirmes; ese cambio también se puede deshacer. Si tu modelo ya no está instalado, el selector lo indica y la generación espera hasta que elijas otro modelo; reinstalar el mismo archivo lo vuelve a seleccionar. Cambiar de modelo no carga los ajustes recomendados del nuevo modelo; usa [Apply model defaults](/users-guide/image-generation/generate-panel/#resetting-to-defaults) para eso.
+
+### Componentes del modelo
+
+Muchos modelos recientes se instalan como un único archivo que contiene solo la red principal, y necesitan modelos complementarios, como un codificador de texto y un VAE, para generar. Para estos modelos, el panel muestra una sección **Components** con una ranura para cada modelo complementario. Una instalación Diffusers del mismo modelo lleva sus propios componentes y deja las ranuras en **Model default**. [Submodelos](/users-guide/models/model-families/#submodels) explica qué hace cada componente, y la página de cada familia de modelos en [Modelos locales](/users-guide/models/model-families/#model-families) enumera los que necesita.
+
+Si falta un componente obligatorio, **Invoke** está desactivado y su tooltip indica la ranura que hay que rellenar, por ejemplo *"Generate needs a VAE for FLUX models."* Elige un modelo instalado en la ranura, o instala el paquete inicial de la familia desde el Model Manager, que incluye todo lo que la familia necesita.
+
+## Tu primera imagen
+
+<Steps>
+
+1. **Escribe un prompt.** Escribe una descripción de la imagen en el cuadro **Prompt**, por ejemplo *a lighthouse on a rocky coast at sunset, dramatic clouds, oil painting*. Describe el sujeto, el escenario, la iluminación y el estilo que quieres. La [guía de prompts](/users-guide/image-generation/prompting-guide/) tiene consejos para escribir prompts que funcionen.
+
+2. **Elige cuántas imágenes.** El campo **Iterations** de la barra superior, junto a **Invoke**, define cuántas imágenes produce una pulsación de Invoke. [Seed](/users-guide/image-generation/generate-panel/#seed) explica cómo se eligen sus semillas.
+
+3. **Pulsa Invoke** en la barra superior, o pulsa **Ctrl+Enter** (**Cmd+Enter** en macOS). El trabajo entra en la cola y la barra superior muestra su progreso. La primera ejecución con un modelo tarda más mientras se carga el modelo.
+
+4. **Mira el resultado.** La imagen terminada aparece en la vista Preview y se guarda en la galería. Para detener la imagen que se está generando, haz clic en el botón de cancelar del área de la cola de la barra superior, o pulsa **Shift+X**; entre dos imágenes detiene la siguiente, y el nombre del botón indica cuál detendrá. Haz Shift+clic en el botón para cancelar todos los elementos sin terminar, después de confirmar: los del proyecto activo o los de todos los proyectos, según cómo esté configurado **Show jobs from** en Settings.
+
+</Steps>
+
+Pasa el cursor sobre **Invoke** para ver qué se pondrá en cola, por ejemplo *1 prompt × 4 iterations → 4 generations*. Cuando Invoke está desactivado, el mismo tooltip enumera lo que lo impide. Para ejecutar un lote por delante del trabajo que ya tienes en cola, haz **Shift+clic** en Invoke, pulsa **Ctrl+Shift+Enter** (**Cmd+Shift+Enter** en macOS) o elige **Invoke (front of queue)** en la paleta de comandos. El tooltip de Invoke indica ambas opciones. Cuando varias personas comparten un servidor, la cola round-robin predeterminada sigue alternando entre usuarios, así que el lote solo se adelanta a tus propios trabajos; un servidor configurado como primero en entrar, primero en salir (`session_queue_mode: FIFO`) lo ejecuta por delante de los trabajos pendientes de todos.
+
+El panel **Queue** enumera los trabajos recientes. Cancela un trabajo pendiente, en espera o en ejecución desde su fila, y reintenta un trabajo fallido o cancelado a partir de la sesión que el servidor guardó para él, con independencia de tus ajustes actuales. Para volver a empezar desde los ajustes de un trabajo, haz clic derecho en su fila y elige **Recall all**, **Remix image**, **Use prompt**, **Use seed**, **Use size** o **Use CLIP skip** en **Recall settings**; una fila expandida ofrece **Recall all** y el mismo menú **Recall settings**, y <kbd>A</kbd> recupera todos los ajustes de una fila con el foco, igual que en la galería. Esto funciona sea cual sea el estado del trabajo, incluidos pendiente, en ejecución, fallido o cancelado. Solo el navegador que puso en cola un trabajo conserva todos sus ajustes: para un trabajo puesto en cola desde otro navegador, solo se pueden recuperar el prompt y la semilla que registró el servidor. Un trabajo de workflow no ofrece nada que recuperar, y tampoco un trabajo de Upscale puesto en cola desde este navegador. Las acciones que un trabajo no puede ofrecer siguen en la lista, no disponibles, con el motivo al lado. Los resultados de un trabajo reintentado van adonde iba el original mientras siga abierta la pestaña que lo envió: de vuelta a su sitio en el área de preparación del Canvas, o al tablero de la galería al que se envió. Esto también se cumple cuando reintentas varios elementos fallidos de un mismo lote uno tras otro. Un trabajo del Canvas reintentado se coloca en el área de preparación en una pestaña donde esté abierto su proyecto; si ese proyecto no está abierto en ninguna parte, su resultado no aparece. Una vez que esa pestaña ya no existe, por ejemplo tras recargar, o una vez que su Canvas se sustituyó por un documento nuevo, los resultados del Canvas se colocan en el área de preparación una sola vez, en el cuadro delimitador actual, en una pestaña con el proyecto abierto, y los resultados de la galería aparecen en la galería, en **Uncategorized**, a menos que el propio trabajo los guardara en un tablero. Expande una fila para cancelar todo su lote mientras otros lotes siguen ejecutándose, o para abrir **View JSON**, que muestra el grafo que el servidor ejecutó realmente, sus resultados y el workflow incrustado. El menú del panel borra los elementos fallidos, borra todos los elementos terminados conservando el trabajo en cola y en ejecución, o borra toda la cola. El botón **Cache** del encabezado del panel abre las cachés del servidor: **Models** muestra cuánta caché de modelos está en uso y con qué frecuencia un modelo ya estaba cargado, con **Clear** para descargar los modelos no bloqueados; **Invocations**, la caché de salidas de nodos que se reutilizan cuando un nodo vuelve a ejecutarse sin cambios, se puede vaciar, desactivar o volver a activar. En un servidor compartido por varias personas, solo los administradores ven el botón **Cache**.
+
+Para ver qué ejecutaría un panel, elige **View graph** en el menú de acciones de su encabezado (Generate, Canvas, Upscale, Video o Workflow). **Nodes** lo dibuja como la [biblioteca de workflows](/users-guide/workflows/editor-reference/#your-workflows) muestra la vista previa de un workflow: los nodos de valor pequeños se pliegan en etiquetas sobre los nodos a los que alimentan (**Show all** dibuja todos los nodos), unos marcadores señalan los nodos cuyos valores defines y el resultado, y al seleccionar un nodo se abre una tarjeta con sus valores. Un valor definido en Generate lleva el nombre de su ajuste y enlaza a él, como **Generate → Steps**, que cierra la vista previa y te lleva allí. **Graph** muestra el grafo compilado, el JSON que se envía al servidor, que es lo que necesita un informe de errores; cuando los ajustes del panel no se pueden compilar, ambas vistas indican por qué. Para el panel Workflow, **Nodes** muestra los nombres y las notas de tus nodos, incluso mientras el workflow no compila, e **Inputs** muestra su formulario. Junto a los nodos están los ajustes principales del panel y adónde van los resultados, y después avisos como una semilla que se genera de nuevo en cada ejecución, con **Show node**. La parte inferior de la vista previa indica si la ejecución puede empezar: **Ready to invoke** o **Can't invoke yet**. Su **Invoke** es el de la barra superior, para este panel: cuando algo lo impide, cuenta los problemas y abre la misma lista, cada problema con su solución o un acceso al lugar donde se soluciona, lo que cierra la vista previa. Invocar desde ahí pone en cola el grafo de este panel y cierra la vista previa. Para todos los paneles excepto Workflow, **Edit as workflow** abre el grafo en el editor de workflows. Las vistas de Generate y del panel Workflow siguen tus cambios mientras están abiertas, y mantienen abierta una tarjeta mientras su nodo siga existiendo; Canvas, Upscale y Video muestran el último grafo que compilaron. El menú **⋯** copia o descarga el JSON del grafo y abre el workflow en el editor de workflows, lo guarda en la biblioteca o lo bifurca en un proyecto nuevo. <kbd>Esc</kbd> cierra una tarjeta abierta y después la vista previa, igual que el botón de cerrar de su parte superior.
+
+## Enviar imágenes a la galería o al Canvas
+
+Cada pulsación de **Invoke** tiene una *ruta*: un **origen**, el panel cuyos ajustes se usan, y un **destino**, adonde van los resultados. Las imágenes pueden ir a uno de dos destinos:
+
+* **Gallery**: la imagen se guarda en la galería, en el tablero seleccionado allí, y se muestra en la vista Preview.
+* **Canvas**: la imagen llega al área de preparación del Canvas, donde puedes comparar los resultados y aceptar uno en el lienzo como una capa nueva.
+
+Cada preset de diseño empieza con la ruta que mejor se adapta a su propósito. El preset **Compose** envía el panel Generate a **Gallery**. El preset **Edit** envía a **Canvas**, usando las capas y el cuadro delimitador del Canvas como origen, de modo que los resultados vuelven al lienzo para seguir editándolos. Al cambiar de preset se cambia a la ruta del nuevo diseño, a menos que el enrutamiento esté bloqueado.
+
+La ruta está en la tarjeta de **Invoke**. Pasa el cursor sobre **Invoke** para verla, o ábrela para hacer cambios: haz clic derecho en **Invoke**, o pulsa <kbd>↓</kbd> mientras **Invoke** tiene el foco del teclado. La tarjeta permanece abierta mientras cambias la ruta:
+
+* **Source** enumera los paneles del diseño actual que pueden ejecutar una generación, como Generate, Canvas, Upscale y Video.
+* **Destination** elige **Gallery** o **Canvas**. Video siempre va a la galería, así que con Video como origen no hay nada que elegir.
+* El botón de bloqueo junto a **Source** mantiene la ruta fija. Mientras la ruta está bloqueada, aparece un pequeño punto en la esquina de **Invoke**.
+
+La ruta también sigue tu trabajo. Cuando cambias un ajuste en otro panel, ese panel pasa a ser el origen, y el destino cambia en consecuencia: el Canvas envía los resultados al Canvas, y los demás paneles los envían a la galería. Por ejemplo, editar el prompt en el panel Generate mientras estás en el diseño Edit envía los siguientes resultados a la galería. Bloquea el enrutamiento si quieres que los resultados sigan yendo al mismo sitio mientras trabajas en varios paneles. Para enviar una sola ejecución al otro destino sin cambiar la ruta, pulsa **Alt+Ctrl+Enter** (**Alt+Cmd+Enter** en macOS).
+
+La ruta se guarda con el proyecto, así que cada proyecto recuerda adónde van sus resultados. Consulta [Proyectos](/users-guide/projects/introduction/#what-a-project-keeps) para ver todo lo que guarda un proyecto.
+
+## Ir más allá
+
+La [referencia del panel Generate](/users-guide/image-generation/generate-panel/) describe en detalle el resto del panel:
+
+* **[Tamaño de imagen](/users-guide/image-generation/generate-panel/#setting-the-image-size)**: ancho, alto, relación de aspecto y tamaño óptimo del modelo.
+* **[Ajustes de render](/users-guide/image-generation/generate-panel/#render-settings)**: pasos, CFG o guidance, scheduler, semilla, prompt negativo, opciones avanzadas y **Apply model defaults**.
+* **[Conceptos](/users-guide/image-generation/generate-panel/#adding-concepts)**: añade LoRAs que enseñan al modelo un estilo, un personaje o un objeto.
+* **[Imágenes de referencia](/users-guide/image-generation/generate-panel/#adding-reference-images)**: guía la imagen con ejemplos en lugar de con palabras.
+* **[Herramientas de prompt](/users-guide/image-generation/generate-panel/#prompt-tools)**: amplía un prompt, escribe uno a partir de una imagen y reutiliza prompts anteriores.
+
+La [guía de prompts](/users-guide/image-generation/prompting-guide/) trata cómo escribir prompts que funcionen, las plantillas de prompt y los prompts dinámicos.

@@ -1,6 +1,7 @@
 """Opening the database a config names, and what a server database is checked for before the app uses it."""
 
 import logging
+import os
 import time
 from pathlib import Path
 from typing import Optional
@@ -74,12 +75,16 @@ def test_a_url_is_shown_without_its_password() -> None:
             "mysql+pymysql://invokeai:s3cret@db/invokeai?charset=utf8mb4&passwd=0ther",
             "mysql+pymysql://invokeai:***@db/invokeai?charset=utf8mb4&passwd=***",
         ),
+        (
+            "mysql+pymysql://invokeai@db/invokeai?ssl_key_password=s3cret",
+            "mysql+pymysql://invokeai@db/invokeai?ssl_key_password=***",
+        ),
     ],
 )
 def test_a_password_in_the_query_is_masked_too(
     url: str, shown: str, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # PyMySQL takes `password` and `passwd` from the query as the password.
+    # PyMySQL takes `password` and `passwd` from the query as the password, and `ssl_key_password` as a secret.
     assert redacted_database_url(url) == shown
 
     logger = logging.getLogger("test_startup_redaction")
@@ -328,3 +333,126 @@ def _take_when_free(database: Database) -> InstanceLock:
             if time.monotonic() > deadline:
                 raise
             time.sleep(0.05)
+
+
+def _identity(**settings: object) -> str:
+    config = InvokeAIAppConfig(**settings)
+    config._root = Path("/identity-root")
+    return startup.database_identity(config)
+
+
+def test_a_database_identity_is_stable_and_follows_the_database() -> None:
+    url = "mysql+pymysql://u:one@host:3306/db"
+
+    assert _identity(db_url=url) == _identity(db_url=url)
+    assert _identity(db_url=url) != _identity(db_url="mysql+pymysql://u:one@other:3306/db")
+    assert _identity(db_url=url) != _identity(db_url="mysql+pymysql://u:one@host:3307/db")
+    assert _identity(db_url=url) != _identity(db_url="mysql+pymysql://u:one@host:3306/other")
+    assert _identity(db_dir=Path("a")) == _identity(db_dir=Path("a"))
+    assert _identity(db_dir=Path("a")) != _identity(db_dir=Path("b"))
+    assert len({_identity(db_url=url), _identity(db_dir=Path("a")), _identity(use_memory_db=True)}) == 3
+
+
+def test_a_database_identity_ignores_the_user_and_credentials_only() -> None:
+    url = "mysql+pymysql://u:one@HOST:3306/db"
+
+    assert _identity(db_url=url) == _identity(db_url="mysql+pymysql://v:two@host:3306/db")
+    assert _identity(db_url=url) == _identity(db_url=url + "?ssl_key_password=SENTINEL&password=SENTINEL")
+    assert _identity(db_url=url + "?user=a") == _identity(db_url=url + "?user=b")
+    assert _identity(db_url=url + "?username=a") == _identity(db_url=url + "?username=b")
+
+
+@pytest.mark.parametrize(
+    "url",
+    ["mysql+pymysql://u:SENTINEL@123@host/db", "mysql+pymysql://us/er:SENTINEL@host/db", "mysql+pymysql://u:p@h/d@b"],
+)
+def test_a_database_identity_of_an_unreadable_url_does_not_repeat_it(url: str) -> None:
+    with pytest.raises(ValueError) as error:
+        _identity(db_url=url)
+
+    assert "SENTINEL" not in str(error.value)
+
+
+def test_a_database_identity_tells_socket_only_urls_apart_by_their_socket() -> None:
+    socket = "mysql+pymysql://u:p@/db?unix_socket=/run/a.sock"
+
+    assert _identity(db_url=socket) != _identity(db_url=socket.replace("a.sock", "b.sock"))
+    assert _identity(db_url=socket) == _identity(db_url=socket.replace(":p@", ":other@"))
+
+
+def test_a_database_identity_follows_the_socket_path_the_driver_connects_to(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name in ("a", "b"):
+        (tmp_path / name).mkdir()
+    relative = "mysql+pymysql://u:p@/db?unix_socket=mysql.sock"
+
+    monkeypatch.chdir(tmp_path / "a")
+    in_a = _identity(db_url=relative)
+    assert in_a == _identity(db_url=relative.replace("=mysql.sock", "=" + str(tmp_path / "a" / "mysql.sock")))
+    monkeypatch.chdir(tmp_path / "b")
+    assert _identity(db_url=relative) != in_a
+
+
+def test_pinning_a_socket_keeps_the_rest_of_the_url_and_the_id(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from sqlalchemy import make_url
+
+    monkeypatch.chdir(tmp_path)
+    url = "mysql+pymysql://user:p%40ss%3Aw%2Frd%25+x@dbhost:3307/db?init_command=SET+a%3D1%26b&unix_socket=mysql.sock"
+    config = InvokeAIAppConfig(db_url=url)
+    config._root = Path("/identity-root")
+    before = startup.database_identity(config)
+    original = make_url(url)
+
+    startup.pin_database_location(config)
+
+    pinned = make_url(config.db_url)
+    assert pinned.query["unix_socket"] == os.path.realpath("mysql.sock")
+    assert pinned.set(query={}) == original.set(query={})
+    assert {k: v for k, v in pinned.query.items() if k != "unix_socket"} == {"init_command": "SET a=1&b"}
+    assert pinned.password == original.password == "p@ss:w/rd%+x"
+    assert startup.database_identity(config) == before
+    once = config.db_url
+    startup.pin_database_location(config)
+    assert config.db_url == once
+
+
+def test_a_database_identity_takes_an_abstract_or_repeated_socket_as_given(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    abstract = "mysql+pymysql://u:p@/db?unix_socket=%00name"
+    repeated = "mysql+pymysql://u:p@/db?unix_socket=x.sock&unix_socket=y.sock"
+    for name in ("a", "b"):
+        (tmp_path / name).mkdir()
+
+    monkeypatch.chdir(tmp_path / "a")
+    ids = _identity(db_url=abstract), _identity(db_url=repeated)
+    monkeypatch.chdir(tmp_path / "b")
+
+    assert ids == (_identity(db_url=abstract), _identity(db_url=repeated))
+
+
+@pytest.mark.parametrize(
+    "option",
+    [
+        "database=other",
+        "host=other",
+        "port=3307",
+        "db=other",
+        "init_command=USE%20other",
+        "unix_socket=/run/b.sock",
+        "read_default_file=/etc/other.cnf",
+    ],
+)
+def test_a_database_identity_covers_every_url_option_that_changes_the_connection(option: str) -> None:
+    from sqlalchemy import make_url
+
+    base = "mysql+pymysql://u:p@host:3306/db?unix_socket=/run/a.sock"
+    changed = base + "&" + option if option.split("=")[0] != "unix_socket" else base.replace("a.sock", "b.sock")
+
+    def connect_args(url: str) -> dict:
+        parsed = make_url(url)
+        return parsed.get_dialect()().create_connect_args(parsed)[1]
+
+    assert connect_args(base) != connect_args(changed)
+    assert _identity(db_url=base) != _identity(db_url=changed)

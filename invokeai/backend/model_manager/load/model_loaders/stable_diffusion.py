@@ -22,7 +22,6 @@ from invokeai.backend.model_manager.configs.main import (
     Main_Diffusers_SDXL_Config,
     Main_Diffusers_SDXLRefiner_Config,
 )
-from invokeai.backend.model_manager.load.model_cache.model_cache import get_model_cache_key
 from invokeai.backend.model_manager.load.model_loader_registry import ModelLoaderRegistry
 from invokeai.backend.model_manager.load.model_loaders.generic_diffusers import GenericDiffusersLoader
 from invokeai.backend.model_manager.taxonomy import (
@@ -74,20 +73,9 @@ class StableDiffusionDiffusersModel(GenericDiffusersLoader):
         repo_variant = config.repo_variant if isinstance(config, Diffusers_Config_Base) else None
         variant = repo_variant.value if repo_variant else None
         model_path = model_path / submodel_type.value
-        try:
-            result: AnyModel = load_class.from_pretrained(
-                model_path,
-                torch_dtype=self._torch_dtype,
-                variant=variant,
-                local_files_only=True,
-            )
-        except OSError as e:
-            if variant and "no file named" in str(
-                e
-            ):  # try without the variant, just in case user's preferences changed
-                result = load_class.from_pretrained(model_path, torch_dtype=self._torch_dtype, local_files_only=True)
-            else:
-                raise e
+        result = self._load_pretrained_variant(
+            load_class, model_path, variant, torch_dtype=self._torch_dtype, local_files_only=True
+        )
 
         result = self._apply_fp8_layerwise_casting(result, config, submodel_type)
         return result
@@ -152,12 +140,22 @@ class StableDiffusionDiffusersModel(GenericDiffusersLoader):
             if subtype == submodel_type:
                 continue
             if submodel := getattr(pipeline, subtype.value, None):
-                self._apply_fp8_layerwise_casting(submodel, config, subtype)
+                requested_decision = self._load_decision
+                try:
+                    cache_key = self._get_cache_key(config, subtype)
+                    self._apply_fp8_layerwise_casting(submodel, config, subtype)
+                finally:
+                    self._load_decision = requested_decision
                 # prefetch: nothing will get()/lock() these submodels during this load, so they
                 # must be admitted without the post-admission grace — otherwise the never-used
                 # records would be skipped by budget reconciles until some later admission on
                 # this cache sweeps the stale flags.
-                self._ram_cache.put(get_model_cache_key(config.key, subtype), model=submodel, prefetch=True)
+                self._ram_cache.put(
+                    cache_key,
+                    model=submodel,
+                    execution_device=self._get_execution_device(config, subtype),
+                    prefetch=True,
+                )
         result = getattr(pipeline, submodel_type.value)
         result = self._apply_fp8_layerwise_casting(result, config, submodel_type)
         return result

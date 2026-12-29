@@ -1,0 +1,145 @@
+---
+title: SDNQ Quantization
+description: SDNQ-quantized FLUX.1, FLUX.2 Klein और Z-Image pipelines इंस्टॉल और इस्तेमाल करें, उनके LoRA support और quality trade-offs के साथ।
+lastUpdated: 2026-10-26
+sidebar:
+  order: 4
+---
+
+import { Steps, Tabs, TabItem } from '@astrojs/starlight/components';
+
+SDNQ ([SD.Next Quantization Engine](https://github.com/Disty0/sdnq)) एक quantization scheme है जिसमें एक वैकल्पिक low-rank
+SVD correction होता है। Published builds ज़्यादातर weights को 4 या 5 bits पर स्टोर करते हैं। InvokeAI SDNQ models लोड करता है, आमतौर पर पूरी
+Hugging Face diffusers pipelines, और जनरेशन के दौरान weights को तुरंत unpack करता है, बिना किसी अतिरिक्त Python package के।
+GGUF, int8, FP8 और दूसरे formats से इसकी तुलना
+[format comparison](/configuration/optimization/memory-options/#format-comparison) में है।
+
+## समर्थित models
+
+| Model | Formats | Starter model | Download | Inference पर लगभग VRAM | तुलना के लिए BF16 |
+| --- | --- | --- | --- | --- | --- |
+| **FLUX.1** schnell, dev | Diffusers pipeline (uint4 + SVD), single file | `Disty0/FLUX.1-schnell-SDNQ-uint4-svd-r32` | ~15GB | ~12GB | ~33GB, पूरी pipeline |
+| **FLUX.2 Klein** 4B | Diffusers pipeline (uint4 / int5 mixed), single file | `Disty0/FLUX.2-klein-4B-SDNQ-4bit-dynamic` | ~5GB | ~5GB | ~8GB, transformer |
+| **FLUX.2 Klein** 9B | Diffusers pipeline (uint4 / int5 mixed, ± SVD), single file | `Disty0/FLUX.2-klein-9B-SDNQ-4bit-dynamic-svd-r32` | ~13GB | ~11GB | ~18GB, transformer |
+| **Z-Image Turbo** | Diffusers pipeline (uint4 + SVD), single file | `Disty0/Z-Image-Turbo-SDNQ-uint4-svd-r32` | ~5GB | ~5GB | ~12GB, transformer |
+| **T5 encoder** | Folder, standalone | – | – | – | – |
+| **Qwen3 encoder** | Folder, standalone file | – | – | – | – |
+| **VAE** | फ़ोल्डर (लोड होने पर unpack होता है) | – | – | – | – |
+| **FLUX.2 [dev]** | Diffusers pipeline: FLUX.2 [dev] के रूप में इंस्टॉल होता है, लेकिन इसका Mistral text encoder pipeline फ़ोल्डर से नहीं लिया जाता, इसलिए एक standalone encoder चुनें | – | – | – | – |
+| **SD1, SD2, SDXL** | Supported नहीं: UNet pipeline conversion अभी बाकी है | – | – | – | – |
+
+Peak VRAM resolution, batch size, attention backend और [Low-VRAM mode](/configuration/optimization/low-vram-mode/) पर भी निर्भर करती है।
+
+:::caution[SDNQ, SVDQuant (Nunchaku) नहीं है]
+दोनों 4-bit weights पर SVD low-rank correction लागू करते हैं, लेकिन उनकी फ़ाइलें और inference engines अलग हैं, और InvokeAI
+सिर्फ़ SDNQ लोड करता है। `mit-han-lab` की `svdq-int4-flux.1-schnell.safetensors` जैसी फ़ाइल एक Nunchaku checkpoint है।
+
+| | SDNQ | SVDQuant ([Nunchaku](https://github.com/nunchaku-ai/nunchaku)) |
+| --- | --- | --- |
+| Tensor names | `weight`, `scale`, `zero_point`, `svd_up` | `qweight`, `wscales`, `smooth`, `lora_up` |
+| इसे कहाँ ढूँढें | Hugging Face पर `Disty0/…-SDNQ-…` repos | `mit-han-lab` और Nunchaku repos, `svdq-…` फ़ाइलें |
+| InvokeAI में लोड होता है | हाँ | नहीं |
+:::
+
+## इंस्टॉल करना
+
+<Tabs>
+<TabItem label="Starter Models">
+<Steps>
+1. **Model Manager** और उसका **Starter Models** टैब खोलें।
+2. `SDNQ` सर्च करें।
+3. जो variant आप चाहते हैं उस पर **Install** क्लिक करें। हर entry अपना Hugging Face source दिखाती है।
+</Steps>
+</TabItem>
+<TabItem label="Hugging Face">
+<Steps>
+1. **Model Manager** खोलें, फिर **Add Model** और **HuggingFace** टैब।
+2. Repo दर्ज करें, उदाहरण के लिए `Disty0/FLUX.2-klein-9B-SDNQ-4bit-dynamic-svd-r32`।
+3. **Install** पर क्लिक करें। पूरा pipeline फ़ोल्डर डाउनलोड होता है: transformer, text encoder, tokenizer और VAE।
+</Steps>
+</TabItem>
+<TabItem label="Local folder">
+बहुत बड़े models के लिए, पहले repo डाउनलोड करें, उदाहरण के लिए `huggingface-cli` से, फिर **Add Model** और **Folder** से **pipeline root**
+(वह फ़ोल्डर जिसमें `model_index.json` है, `transformer/` नहीं) इंस्टॉल करें।
+</TabItem>
+</Tabs>
+
+InvokeAI SDNQ को `transformer/quantization_config.json` में `quant_method: "sdnq"` marker से पहचानता है। बिना marker वाले
+exports उनके weights से पहचाने जाते हैं: एक SDNQ tensor `<name>.weight` को मेल खाते
+`<name>.scale` के बगल में स्टोर करता है, और यह जोड़ी तब भी मिल जाती है जब sharding दोनों को अलग-अलग फ़ाइलों में रखती है। तब Model Manager
+format को **SDNQ** के रूप में दिखाता है।
+
+Transformer में ऐसे weights होने चाहिए जिन्हें SDNQ reader खोल सके, यानी `.safetensors`। Config और
+marker वाला लेकिन बिना पढ़ने योग्य weight फ़ाइल वाला फ़ोल्डर इंस्टॉल के समय SDNQ के रूप में स्वीकार नहीं किया जाता, बजाय पहली जनरेशन पर fail होने के।
+
+## Standalone components के बिना pipeline इस्तेमाल करना
+
+एक पूरी SDNQ pipeline अपने encoders और VAE साथ लाती है, इसलिए आप standalone pickers खाली छोड़ सकते हैं: FLUX.1 के लिए **T5 Encoder**,
+**CLIP Embed** और **VAE**, और FLUX.2 Klein और Z-Image के लिए समकक्ष fields। Pipeline को
+main model के रूप में चुनें और जनरेट करें; Invoke हर component इंस्टॉल से लेता है।
+
+| आपने क्या इंस्टॉल किया | Encoder और VAE pickers |
+| --- | --- |
+| एक पूरी SDNQ pipeline | **वैकल्पिक।** आपके द्वारा चुना गया component bundled component पर प्राथमिकता लेता है: इसी तरह आप, मान लीजिए, pipeline के VAE को full-precision VAE से बदल सकते हैं। |
+| आंशिक या बीच में रुका pipeline डाउनलोड | गायब components के लिए **ज़रूरी**। |
+| एक single-file SDNQ checkpoint, या एक GGUF या BnB model | **ज़रूरी।** FLUX.2 Klein अपने components **Qwen3 Source** के रूप में सेट किए गए Diffusers model से भी ले सकता है। |
+
+"पूरी" का मतलब है कि इंस्टॉल हर component साथ लाता है, न कि यह कि उसकी `model_index.json` उन्हें सूचीबद्ध करती है। इंस्टॉल के समय, Invoke
+हर component फ़ोल्डर की जाँच करता है और सिर्फ़ उन्हें दर्ज करता है जो वहाँ मौजूद हैं, जिनमें ऐसे weights हैं जिन्हें उनका loader पढ़ सकता है, और जिनका
+अपना config उसी class का नाम बताता है जिसका index दावा करता है। इसलिए आंशिक डाउनलोड को self-contained नहीं माना जाता: उसमें जो कमी है उसके
+pickers ज़रूरी रहते हैं, बजाय जनरेशन के fail होने के। **Generate** बटन हर गायब component का नाम एक साथ
+बताता है।
+
+## क्या quantize होता है
+
+| Pipeline folder | मौजूदा Disty0 exports में |
+| --- | --- |
+| `transformer/` | ज़्यादातर बचत। uint4, या dynamic exports के लिए uint4 और int5 का per-layer mix। |
+| `text_encoder/` | FLUX.1: T5 SDNQ है, CLIP full precision रहता है। FLUX.2 Klein और Z-Image: Qwen3 SDNQ है। |
+| `vae/` | BF16: VAE इतना छोटा है कि उसे quantize करना quality के जोखिम के लायक नहीं है। |
+
+Producer की `modules_to_not_convert` सूची की layers (आमतौर पर embeddings, final projection और layer norms) full precision
+में रहती हैं। InvokeAI का SDNQ reader SDNQ के int8, uint8 और fp8 types को भी संभालता है।
+
+## LoRAs
+
+LoRAs quantized weights के साथ-साथ चलते हैं: InvokeAI हर LoRA को weight में merge करने के बजाय layer के साथ compute किए गए
+एक अलग residual के रूप में रखता है।
+
+- Standard LoRA, LoKr, DoRA, FluxControl LoRA और full-layer patches सभी काम करते हैं।
+- हर step unquantized model की तुलना में थोड़ा धीमा होता है, क्योंकि हर patched layer एक matmul जोड़ती है।
+- SDNQ weights के विरुद्ध LoRAs train करना supported नहीं है।
+
+अगर 4-bit model पर कई LoRAs stack करने से quality बिगड़ती है, तो उनके weights कम करें: 4-bit base पहले से ही accumulated changes के लिए
+कुछ headroom इस्तेमाल कर लेता है।
+
+## गुणवत्ता
+
+- **Dynamic exports** (`Disty0/FLUX.2-klein-{4B,9B}-SDNQ-4bit-dynamic…`) किसी layer को uint4 से int5 पर ले जाते हैं जब उसकी
+  quantization error एक per-group budget से ज़्यादा होती है। इससे सबसे संवेदनशील attention projections int5 पर रहते हैं, और ज़्यादातर prompts के लिए
+  BF16 की तुलना में कोई दिखने वाली गिरावट नहीं होती।
+- **Static uint4 + SVD exports** (`…-SDNQ-uint4-svd-r32`, FLUX.1 और Z-Image के लिए published) ज़्यादा
+  आक्रामक रूप से quantize करते हैं, लेकिन rank-32 SVD residuals खोई हुई precision वापस ले आते हैं। Correction मूल
+  weight size का लगभग 3% जोड़ता है और quality के अंतर को काफ़ी हद तक पाट देता है। FLUX.2 Klein सिर्फ़ dynamic exports के रूप में published है; 9B वाला
+  SVD correction जोड़ता है।
+
+SDNQ-विशिष्ट समस्याएँ ज़्यादातर Klein 4B dynamic पर **बहुत ऊँचे CFG** (8 से ऊपर) पर दिखती हैं, जहाँ 4-bit attention, BF16 से
+जल्दी saturate होता है, और **भारी LoRA stacks वाली लंबी जनरेशनों** में, जहाँ quantization noise जमा होता है।
+
+दूसरे formats की तुलना में: SDNQ models pipeline के आकार के होते हैं, इसलिए एक इंस्टॉल सब कुछ ले आता है (GGUF और BnB को आमतौर पर
+अलग से इंस्टॉल किया गया T5, Qwen3 या VAE चाहिए); dynamic exports हर layer के लिए precision tune करते हैं, जबकि GGUF हर फ़ाइल के लिए एक bit width
+चुनता है; और समान nominal bit width पर GGUF ज़्यादा memory-efficient है, क्योंकि यह छोटे groups इस्तेमाल करता है, जिसके बदले SDNQ
+SVD correction लेता है।
+
+**आपकी VRAM के लिए कौन-सा build:** 6–8GB पर, ज़्यादातर models के लिए GGUF Q4 अब भी सबसे उपयुक्त है, और Z-Image के लिए nvfp4 और
+int8 builds भी वहाँ समा जाते हैं। 12–16GB cards पर, जो FLUX-class model रख सकते हैं, SDNQ सबसे आसान विकल्प है: एक चीज़ इंस्टॉल करें
+और एक काम करती pipeline पाएँ।
+
+## समस्या निवारण
+
+| लक्षण | कारण और समाधान |
+| --- | --- |
+| Klein SDNQ pipeline के लिए **Generate** कहता है कि उसे non-Diffusers FLUX.2 model के लिए Qwen3 Encoder चाहिए | Pipeline अपना Qwen3 encoder साथ लाती है, इसलिए यह नहीं दिखना चाहिए। Model शायद SDNQ pipelines के supported होने से पहले इंस्टॉल किया गया था और गलत format के साथ दर्ज है। इसे Model Manager में डिलीट करें और फिर से इंस्टॉल करें; तब यह अपने components के साथ SDNQ के रूप में दर्ज होता है। |
+| पहचानी जा सकने वाली इमेज पर रंगीन static | Quantization-loader bug, टूटी हुई फ़ाइल नहीं। ऐतिहासिक रूप से यह diffusers-to-BFL conversion में गायब key permutations से आता था (जैसे `scale`/`shift` के अदला-बदली हुए हिस्से)। सटीक Hugging Face repo और उसी model और prompt के non-SDNQ build (उदाहरण के लिए GGUF Q4) के साथ side-by-side तुलना के साथ एक issue खोलें। |
+| `no safetensors files found` या `size mismatch for weight` | आपने एक subfolder इंस्टॉल किया। **Pipeline root** इंस्टॉल करें, यानी `model_index.json` वाला फ़ोल्डर, `transformer/` नहीं। |
+| Pipeline को अधूरा बताया जाता है | किसी quantized component में `.bin` या `.gguf` weights हैं: Invoke का SDNQ reader सिर्फ़ `.safetensors` पढ़ता है, इसलिए वह component गायब माना जाता है। Published SDNQ repos हर जगह safetensors देती हैं; यह आमतौर पर सिर्फ़ हाथ से convert किए गए model के साथ होता है। |

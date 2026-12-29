@@ -1,7 +1,7 @@
 ---
 title: Advanced Prompt Syntax
 description: Fine control over prompts — attention weighting for SD and Anima models, blending and conjunctions for SD models, and advanced dynamic prompt syntax for multiple choices, weights, variables and comments.
-lastUpdated: 2026-11-08
+lastUpdated: 2026-12-29
 sidebar:
   order: 3
 ---
@@ -57,7 +57,9 @@ Groups can be nested, and the weights combine. In `(portrait with (blue eyes)1.3
 
 Anima supports Compel-style word suffixes (`hair+`, `hair--`), neutral and weighted nested groups (`(long hair)2`, `((hair)+)0.5`), and double-quoted targets (`"red blue"2`, `"red (blue)2"+`). You can also write `hair.attend(2)`, `(long hair).attend(++)`, or `"red blue" .attend (--)`. Spaces are allowed around the explicit `.attend` call; an ordinary numeric or symbolic suffix must directly follow its target.
 
-Nested weights multiply: in `"red (blue)2"+`, red has weight `1.1` and blue has weight `2.2`. Opposite signs also multiply: `(hair-)+` has weight `0.99`. `1` is neutral; `0` clears the affected adapter vectors. Numeric attention is unsigned, and both each local weight and every composed weight must be finite and at most `65504`. Very large weights can destabilize generation. Anima applies weighting after its text encoders rather than using Compel's CLIP conditioning algorithm.
+Nested weights multiply. In `"red (blue)2"+`, red has weight `1.1` and blue has weight `2.2`. Opposite signs also multiply, so `(hair-)+` has weight `0.99`. Anima applies the weights after text encoding. A weight of `1` is neutral and `0` clears the affected adapter vectors.
+
+Numeric attention is unsigned. Each individual weight and every combined weight must be finite and at most `65504`. Even within this limit, large weights can destabilize generation. If weighting produces non-finite text conditioning, Anima stops before denoising. Reduce the weights and try again.
 
 Parentheses group text without an explicit weight. Escape parentheses and double quotes as `\(cosplay\)` and `\"` to keep them literal. Escaped signs such as `hair\+` are neutral. Compel's syntactic escapes `\+`, `\-`, `\.`, `\=`, and `\,` keep their backslash in the encoder text; escaped parentheses and quotes lose it. An unclosed enclosing group such as `((red)2` stays literal, including its apparent inner weight.
 
@@ -67,7 +69,7 @@ Fragment boundaries follow Compel's context-sensitive attention grammar. At top 
 
 Anima does not execute `.and()`, `.blend()`, `.swap()` or embeddings. Method punctuation stays literal, but supported attention in their arguments remains active, including incomplete calls while typing: `.and(dog+)` still weights `dog`. A method's leading dot is retained after a numeric suffix, so `(cat)2.and(dog+)` weights cat by `2` and dog by `1.1` without executing `.and()`.
 
-The Anima model card uses ComfyUI's `(chibi:2)` form. In InvokeAI write `(chibi)2`: `(chibi:2)` is neutral grouping and sends `chibi:2` to the encoder.
+Within groups and double quotes, a decimal point between digits stays part of the word. For example, `(about 1.5m tall)` sends `about 1.5m tall` to the encoder. The Anima model card uses ComfyUI's colon syntax. In InvokeAI, `(masterpiece:1.2)` sends the literal text `masterpiece:1.2` at neutral weight. To give `masterpiece` a weight of `1.2`, write `(masterpiece)1.2`.
 
 ### Adjusting weights with the keyboard
 
@@ -78,6 +80,7 @@ In a prompt field, select text and press **Ctrl+Up** or **Ctrl+Down** to raise o
 - The numeric attention preference controls new weights; existing group weights keep their style.
 - For SD models, adjacent content with matching weights merges. Anima edits preserve unselected source punctuation, escapes, method calls and effective weights. The adjusted content stays selected for the next keypress.
 - Selecting an Anima group delimiter changes the whole group. With differing numeric descendant weights, each selected effective weight changes by `0.1`. Whole zero-weight groups can increase to `0.1`; a partial edit under zero stays unchanged when the other weights cannot be preserved. An edit that would change literal text, produce a negative numeric weight or exceed the weight bounds also stays unchanged.
+- In a simple Anima dynamic prompt, place the cursor or selection inside one option. Pressing **Ctrl+Up** on the first `hair` in `a {long hair|short hair} cat` gives `a {long hair+|short hair} cat` or `a {long (hair)1.1|short hair} cat`, depending on the numeric attention preference. Only the long-haired option gets the emphasis. The shortcut leaves selections across options and ambiguous edits unchanged.
 - For SD prompt functions, the shortcut adjusts prompt arguments and preserves function parameters. For Anima, supported attention in literal method arguments can be adjusted too. Use **Ctrl+Z** to undo a weight change.
 
 ### Blending with `.blend()`

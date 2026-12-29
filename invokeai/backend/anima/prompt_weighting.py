@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 import re
 from dataclasses import dataclass, field
+from string import digits
 
 import torch
 from transformers import PreTrainedTokenizerBase
@@ -288,6 +289,14 @@ def parse_prompt_attention(prompt: str) -> tuple[str, list[WeightedTextRange]]:
                     index += 1
                 else:
                     break
+            elif (
+                grouped
+                and char == "."
+                and index + 1 < stop
+                and syntax[index - 1] in digits
+                and syntax[index + 1] in digits
+            ):
+                index += 1
             elif char in SPACE + SYNTAX:
                 break
             else:
@@ -389,6 +398,13 @@ def tokenize_t5_with_weights(
         if is_special or token_end <= token_start:
             token_weights.append(1.0)
             continue
+
+        # T5 can include the preceding separator in a word's offset. Keep standalone whitespace tokens intact.
+        content_start = token_start
+        while content_start < token_end and prompt[content_start] in SPACE:
+            content_start += 1
+        if content_start < token_end:
+            token_start = content_start
 
         while range_index < len(weighted_ranges) and weighted_ranges[range_index][1] <= token_start:
             range_index += 1

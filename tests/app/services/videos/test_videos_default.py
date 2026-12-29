@@ -1,15 +1,16 @@
 """Tests for VideoService (videos_default.py).
 
-Covers the board-cascade delete contract (JPPhoto PR #9163 follow-up). The old
-implementation silently swallowed per-file delete errors and then deleted every
-record anyway, which orphaned the file on disk while reporting success.
+The batch delete and star outcomes shared with images are covered in tests/app/services/shared/test_media_batch.py.
 """
 
+from datetime import datetime, timezone
+from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
 
 from invokeai.app.services.image_records.image_records_common import ImageCategory, ResourceOrigin
+from invokeai.app.services.shared.created_at import InvalidCreatedAtError
 from invokeai.app.services.video_records.video_records_common import VideoRecord
 from invokeai.app.services.videos.videos_default import VideoService
 from invokeai.app.util.misc import get_iso_timestamp
@@ -42,98 +43,63 @@ def video_service() -> VideoService:
     return svc
 
 
-class TestDeleteVideosOnBoardContract:
-    """Per JPPhoto's PR review: a file-delete failure must NOT result in the DB record being
-    deleted. Otherwise the API reports success while the file lingers on disk with no record
-    pointing at it, and the user has no way to discover or clean up the leak.
-    """
-
-    def test_record_preserved_when_file_delete_fails(self, video_service: VideoService):
+class TestCreate:
+    def _create(self, video_service: VideoService, strategy: str, **kwargs):
         invoker = video_service._VideoService__invoker  # type: ignore[attr-defined]
-        invoker.services.board_video_records.get_all_board_video_names_for_board.return_value = [
-            "good.mp4",
-            "bad.mp4",
-        ]
-        invoker.services.video_records.get.side_effect = [
-            _make_record(video_name="good.mp4", video_subfolder="general"),
-            _make_record(video_name="bad.mp4", video_subfolder="general"),
-        ]
-        invoker.services.video_files.stage_delete.side_effect = [object(), Exception("disk error")]
+        invoker.services.configuration.image_subfolder_strategy = strategy
+        invoker.services.names.create_video_name.return_value = "new.mp4"
+        video_service.get_dto = MagicMock()  # type: ignore[method-assign]
+        video_service._on_changed = MagicMock()  # type: ignore[method-assign]
+        video_service.create(
+            source_path=Path("source.mp4"),
+            width=64,
+            height=64,
+            duration=1.0,
+            fps=24.0,
+            video_origin=ResourceOrigin.EXTERNAL,
+            video_category=ImageCategory.GENERAL,
+            **kwargs,
+        )
+        return invoker.services.video_records.save.call_args.kwargs
 
-        deleted, failed = video_service.delete_videos_on_board("board-1")
+    def test_a_stated_creation_time_is_recorded_in_utc_and_files_the_video_under_its_date(
+        self, video_service: VideoService
+    ):
+        # 23:30 at UTC-5 is the next day in UTC, the day the move planner reads from the record.
+        saved = self._create(video_service, "date", created_at=datetime.fromisoformat("2020-05-06T23:30:00-05:00"))
 
-        # Only the video whose file we successfully removed should have its record deleted.
-        invoker.services.video_records.delete_many.assert_called_once_with(["good.mp4"])
-        # The method must also surface the truthful sets to the caller so the API response can
-        # avoid claiming the preserved record was deleted (JPPhoto PR #9163 May-22 follow-up)
-        # and can report the failure without racily diffing a board listing.
-        assert deleted == ["good.mp4"]
-        assert failed == ["bad.mp4"]
+        assert saved["created_at"] == datetime(2020, 5, 7, 4, 30, tzinfo=timezone.utc)
+        assert saved["video_subfolder"] == "2020/05/07"
 
-    def test_file_cleanup_failure_does_not_raise(self, video_service: VideoService):
-        """A single file-delete failure must not surface as a 500 to the user — the rest of
-        the board deletion has to keep going so other videos and the board itself can still
-        be cleaned up."""
+    def test_an_intermediate_with_a_stated_time_is_refused_before_anything_is_written(
+        self, video_service: VideoService
+    ):
         invoker = video_service._VideoService__invoker  # type: ignore[attr-defined]
-        invoker.services.board_video_records.get_all_board_video_names_for_board.return_value = ["v.mp4"]
-        invoker.services.video_records.get.return_value = _make_record(video_name="v.mp4")
-        invoker.services.video_files.stage_delete.side_effect = Exception("permission denied")
 
-        # Should not raise
-        deleted, failed = video_service.delete_videos_on_board("board-1")
+        with pytest.raises(InvalidCreatedAtError):
+            self._create(video_service, "flat", is_intermediate=True, created_at=datetime(2020, 5, 6))
 
-        # And the failing video's record must be preserved.
-        invoker.services.video_records.delete_many.assert_called_once_with([])
-        assert deleted == []
-        assert failed == ["v.mp4"]
+        invoker.services.video_records.save.assert_not_called()
+        invoker.services.video_files.save.assert_not_called()
 
-    def test_all_records_deleted_on_full_success(self, video_service: VideoService):
+    def test_no_creation_time_is_passed_on_when_none_is_stated(self, video_service: VideoService):
+        assert self._create(video_service, "flat")["created_at"] is None
+
+    def test_a_copy_keeps_the_creation_time_of_its_source(self, video_service: VideoService):
         invoker = video_service._VideoService__invoker  # type: ignore[attr-defined]
-        invoker.services.board_video_records.get_all_board_video_names_for_board.return_value = [
-            "a.mp4",
-            "b.mp4",
-        ]
-        invoker.services.video_records.get.side_effect = [
-            _make_record(video_name="a.mp4"),
-            _make_record(video_name="b.mp4"),
-        ]
-        invoker.services.video_files.stage_delete.side_effect = [object(), object()]
+        invoker.services.configuration.image_subfolder_strategy = "date"
+        invoker.services.names.create_video_name.return_value = "copy.mp4"
+        invoker.services.video_records.get.return_value = _make_record().model_copy(
+            update={"created_at": "2020-05-06 23:30:00.000"}
+        )
+        video_service.get_dto = MagicMock()  # type: ignore[method-assign]
+        video_service._on_changed = MagicMock()  # type: ignore[method-assign]
 
-        deleted, failed = video_service.delete_videos_on_board("board-1")
+        video_service.copy("abc.mp4")
 
-        invoker.services.video_records.delete_many.assert_called_once_with(["a.mp4", "b.mp4"])
-        assert deleted == ["a.mp4", "b.mp4"]
-        assert failed == []
-
-    def test_staging_cleanup_failure_is_deferred_after_records_are_deleted(self, video_service: VideoService):
-        invoker = video_service._VideoService__invoker  # type: ignore[attr-defined]
-        invoker.services.board_video_records.get_all_board_video_names_for_board.return_value = ["v.mp4"]
-        invoker.services.video_records.get.return_value = _make_record(video_name="v.mp4")
-        invoker.services.video_files.stage_delete.return_value = object()
-        invoker.services.video_files.commit_delete.side_effect = OSError("staging directory busy")
-
-        deleted, failed = video_service.delete_videos_on_board("board-1")
-
-        assert deleted == ["v.mp4"]
-        assert failed == []
-        invoker.services.video_records.delete_many.assert_called_once_with(["v.mp4"])
-        invoker.services.logger.error.assert_called()
-
-    def test_all_staged_files_are_rolled_back_when_record_delete_fails(self, video_service: VideoService):
-        invoker = video_service._VideoService__invoker  # type: ignore[attr-defined]
-        invoker.services.board_video_records.get_all_board_video_names_for_board.return_value = ["a.mp4", "b.mp4"]
-        invoker.services.video_records.get.side_effect = [_make_record("a.mp4"), _make_record("b.mp4")]
-        invoker.services.video_files.stage_delete.side_effect = ["token-a", "token-b"]
-        invoker.services.video_records.delete_many.side_effect = RuntimeError("database unavailable")
-        invoker.services.video_files.rollback_delete.side_effect = [OSError("first rollback failed"), None]
-
-        with pytest.raises(RuntimeError, match="database unavailable"):
-            video_service.delete_videos_on_board("board-1")
-
-        assert [call.args[0] for call in invoker.services.video_files.rollback_delete.call_args_list] == [
-            "token-a",
-            "token-b",
-        ]
+        saved = invoker.services.video_records.save.call_args.kwargs
+        assert saved["created_at"] == datetime(2020, 5, 6, 23, 30, tzinfo=timezone.utc)
+        assert saved["video_subfolder"] == "2020/05/06"
 
 
 class TestDeleteAtomicity:
@@ -156,6 +122,7 @@ class TestCopy:
     ) -> None:
         """The service owns fidelity and compensation, so no caller can leak or consume an identity."""
         record = MagicMock(
+            created_at="2020-05-06 08:00:00.000",
             duration=2.5,
             fps=24.0,
             height=480,

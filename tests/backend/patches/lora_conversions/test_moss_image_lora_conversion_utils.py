@@ -608,10 +608,8 @@ def test_a_lora_on_quantized_layers_runs_beside_them_as_a_sidecar(
     torch.testing.assert_close(patched, forward(reference), rtol=1e-3, atol=1e-3)
 
 
-def _loader_for(models_path: Path, config) -> LoRALoader:
-    loader = LoRALoader(app_config=MagicMock(models_path=models_path), logger=MagicMock(), ram_cache=MagicMock())
-    loader._get_model_path(config)
-    return loader
+def _loader_for(models_path: Path) -> LoRALoader:
+    return LoRALoader(app_config=MagicMock(models_path=models_path), logger=MagicMock(), ram_cache=MagicMock())
 
 
 def _released_shape_lora(path: Path, metadata: dict[str, str] | None = None) -> Path:
@@ -639,7 +637,7 @@ def test_a_peft_file_installs_and_loads_as_a_moss_image_lora_scaled_by_its_heade
 
     config = ModelConfigFactory.from_model_on_disk(path, allow_unknown=False).config
     assert isinstance(config, LoRA_LyCORIS_MossImage_Config)
-    patch = _loader_for(tmp_path, config)._load_model(config)
+    patch = _loader_for(tmp_path)._load_model(config)
 
     assert set(patch.layers) == {f"{PREFIX}layers.0.proj.{name}" for name in "qkv"} | {PREFIX + "video_embedder"}
     assert patch.layers[PREFIX + "video_embedder"].scale() == 2.0
@@ -652,4 +650,4 @@ def test_a_moss_image_lora_an_earlier_version_registered_as_z_image_asks_to_be_r
     stale = LoRA_LyCORIS_ZImage_Config.model_construct(path=str(path), name="Stale", key="stale")
 
     with pytest.raises(ValueError, match="Re-identify model"):
-        _loader_for(tmp_path, stale)._load_model(stale)
+        _loader_for(tmp_path)._load_model(stale)

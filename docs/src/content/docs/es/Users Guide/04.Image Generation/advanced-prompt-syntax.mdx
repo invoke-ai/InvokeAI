@@ -1,0 +1,167 @@
+---
+title: Sintaxis avanzada de prompts
+description: Control preciso de los prompts con ponderación de la atención para SD y Anima, mezcla y combinación de prompts para SD y sintaxis avanzada de prompts dinámicos con selección múltiple, pesos, variables y comentarios.
+lastUpdated: 2026-12-29
+sidebar:
+  order: 3
+---
+
+La mayoría de los prompts no necesitan más que texto simple, quizá con una [plantilla de prompt](/users-guide/image-generation/prompting-guide/#prompt-templates) o algunas alternativas de [prompt dinámico](/users-guide/image-generation/prompting-guide/#dynamic-prompts). Esta página trata la sintaxis para un control más preciso: hacer que partes de un prompt cuenten más o menos, mezclar prompts y las formas avanzadas de los prompts dinámicos.
+
+## Ponderación de la atención
+
+La ponderación de la atención permite dar más o menos importancia a ciertas partes del prompt. **SD 1.5, SD 2.x y SDXL** usan Compel. **Anima** admite las formas de ponderación que se muestran a continuación y aplica los pesos a su propio condicionamiento de texto. Su codificador de texto funciona sin Compel. Otras familias de modelos, como FLUX, Z-Image, CogView4 y Qwen Image, reciben estos símbolos como texto normal.
+
+:::note[Nota de compatibilidad]
+  Si parece que se ignora un prompt ponderado, comprueba qué modelo estás usando. Anima admite la ponderación de la atención, pero no las funciones `.blend()` y `.and()` de Compel ni los embeddings. El campo del prompt resalta los grupos y pesos compatibles. Los nombres de métodos no compatibles aparecen como texto simple, aunque la ponderación sigue funcionando en sus argumentos. SD 1.5, SD 2.x y SDXL también resaltan los embeddings y las funciones de prompt compatibles.
+:::
+
+| Sintaxis | Efecto |
+|---|---|
+| `trees+` / `fog-` | Aumenta o reduce una sola palabra |
+| `(golden hour light)+` | Pondera una frase |
+| `(cinematic lighting)1.25` | Usa un peso numérico exacto |
+| `(portrait with (blue eyes)1.3)1.1` | Anida pesos |
+| `("portrait photo", "oil painting").blend(0.7, 0.3)` | Mezcla prompts |
+| `("red silk dress", "studio portrait", "soft rim light").and()` | Codifica cláusulas por separado |
+| `colored pencil \(medium\)` | Usa paréntesis literales |
+
+### Ponderar con `+` y `-`
+
+Añade `+` al final para aumentar la influencia, o `-` para reducirla.
+
+```text
+freckles+
+background crowd-
+(soft rim light)++
+```
+
+- Las palabras sueltas se pueden ponderar directamente. Pon entre paréntesis las frases de varias palabras.
+- Cada `+` o `-` adicional se acumula, en pasos de aproximadamente un 10%.
+- Uno o dos pasos suelen bastar. Una ponderación extrema puede dominar el resto del prompt.
+
+### Pesos numéricos
+
+Usa pesos numéricos cuando quieras un control preciso en lugar de repetir marcadores de más o de menos.
+
+```text
+(cinematic lighting)1.25
+(background crowd)0.8
+```
+
+`1` es neutro, los valores por encima de `1` aumentan el énfasis y los valores entre `0` y `1` lo reducen. Pon la frase ponderada entre paréntesis.
+
+Los grupos se pueden anidar, y los pesos se combinan. En `(portrait with (blue eyes)1.3)1.1`, el grupo exterior refuerza toda la frase, y `blue eyes` recibe todavía más énfasis.
+
+### Pesos de atención en Anima
+
+Anima admite sufijos de palabra al estilo de Compel (`hair+`, `hair--`), grupos anidados neutros o ponderados (`(long hair)2`, `((hair)+)0.5`) y texto entre comillas dobles (`"red blue"2`, `"red (blue)2"+`). También puedes escribir `hair.attend(2)`, `(long hair).attend(++)` o `"red blue" .attend (--)`. Se permiten espacios alrededor de una llamada explícita a `.attend`. Los sufijos numéricos o simbólicos deben ir pegados al texto que ponderan.
+
+Los pesos anidados se multiplican. En `"red (blue)2"+`, red tiene un peso de `1.1` y blue de `2.2`. Los factores de signos opuestos también se multiplican, así que `(hair-)+` tiene un peso de `0.99`. Anima aplica los pesos tras codificar el texto. El peso `1` es neutro y `0` pone a cero los vectores afectados del adaptador.
+
+Escribe los pesos numéricos sin signo. Tanto los pesos individuales como los combinados deben ser finitos y no superar `65504`. Incluso dentro de este límite, los pesos altos pueden desestabilizar la generación. Si la ponderación produce valores no finitos en el condicionamiento de texto, Anima se detiene antes de la eliminación de ruido. Reduce los pesos y vuelve a intentarlo.
+
+Los paréntesis por sí solos agrupan texto sin asignarle un peso explícito. Para conservar paréntesis y comillas dobles literales, escribe `\(cosplay\)` y `\"`. Los signos escapados, como en `hair\+`, son neutros. Las secuencias de escape de Compel `\+`, `\-`, `\.`, `\=` y `\,` conservan la barra invertida en el texto que recibe el codificador. Los paréntesis y las comillas escapados la pierden. Un grupo exterior sin cerrar como `((red)2` se conserva literalmente, incluido el aparente peso interior.
+
+Dentro de comillas dobles, `\n`, `\t` y `\r` se convierten en caracteres de espacio en blanco antes de interpretar la atención. En `"cat\ndog+"2`, cat recibe un peso de `2` y dog de `2.2`. El editor conserva las secuencias de escape tal como las escribiste, incluso al usar los atajos de teclado. Las barras invertidas adicionales que las preceden y `\v` se conservan literalmente. Si mezclas `\f` con palabras dentro de las comillas, la expresión deja de ser válida y se conserva como texto literal con peso neutro. Fuera de las comillas, estas combinaciones de barra invertida y letra se conservan literalmente.
+
+Como en Compel, los límites de los fragmentos dependen del contexto. En el nivel superior, `a(b)2` y `foo.bar+` se conservan literalmente. En `(a(b)2)` o `(foo.bar+)2` se aplica la ponderación interior. Si dos fragmentos consecutivos no están separados por un carácter de espacio en blanco ASCII, se añade un espacio entre ellos. Así, `red+(blue)2` pasa a ser `red blue`, `(red)2_blue` pasa a ser `red _blue` y `(foo.bar+)2` pasa a ser `foo . bar`. Las comas también separan fragmentos. `red,blue+` da como resultado `red, blue` y `(red)2,blue` da `red , blue`. Se conservan los espacios en blanco originales, incluidos los saltos de línea. Si no se detectan pesos ni grupos ni se decodifican secuencias de escape, el texto queda intacto. Los espacios de no separación, los espacios de cuadratín y U+0085 forman parte del mismo fragmento sin delimitarlo como lo haría un espacio ASCII.
+
+Anima no ejecuta `.and()`, `.blend()`, `.swap()` ni embeddings. La puntuación de los métodos se conserva literalmente y la ponderación compatible sigue activa en sus argumentos, incluso en llamadas incompletas mientras escribes. Por ejemplo, `.and(dog+)` aplica un peso a `dog`. El punto que precede al método se conserva tras un sufijo numérico, de modo que `(cat)2.and(dog+)` da a cat un peso de `2` y a dog de `1.1` sin ejecutar `.and()`.
+
+Dentro de los grupos y las comillas dobles, el punto decimal entre dígitos sigue formando parte de la palabra. Por ejemplo, `(about 1.5m tall)` envía `about 1.5m tall` al codificador. La ficha del modelo Anima usa la sintaxis de dos puntos de ComfyUI. En InvokeAI, `(masterpiece:1.2)` envía el texto literal `masterpiece:1.2` con peso neutro. Para dar a `masterpiece` un peso de `1.2`, escribe `(masterpiece)1.2`.
+
+### Ajustar los pesos con el teclado
+
+En un campo de prompt, selecciona texto y pulsa **Ctrl+Up** o **Ctrl+Down** para subir o bajar su atención. Sin selección, el atajo actúa sobre la palabra en la que está el cursor. Seleccionar los paréntesis o el peso de un grupo actúa sobre su contenido. El atajo funciona con SD 1.5, SD 2.x, SDXL y Anima. Con otros modelos, las teclas mantienen su comportamiento habitual de edición de texto. En Anima, la puntuación de palabras al estilo de Compel como `blue-green` o `hair!` sigue formando parte de la palabra.
+
+- Una selección dentro de un grupo cambia solo las palabras seleccionadas. Una selección que cruza el límite de un grupo cambia las palabras seleccionadas a ambos lados.
+- Los pesos simbólicos se mueven un paso de `+` o `-`. Los pesos numéricos cambian en `0.1` de atención efectiva, incluidos los pesos heredados de los grupos.
+- La preferencia de atención numérica controla los pesos nuevos; los pesos de grupo existentes mantienen su estilo.
+- En los modelos SD se fusionan los fragmentos adyacentes con el mismo peso. En Anima se conservan la puntuación, las secuencias de escape, las llamadas a métodos y los pesos efectivos fuera de la selección. El contenido ajustado sigue seleccionado para la siguiente pulsación.
+- Si seleccionas un delimitador de grupo en Anima, cambia todo el grupo. Si los elementos anidados tienen pesos numéricos distintos, cada peso efectivo seleccionado cambia en `0.1`. Puedes aumentar el peso de un grupo entero de cero a `0.1`. Si solo editas parte de un grupo de peso cero y no se pueden conservar los demás pesos, no se aplica el cambio. Tampoco se aplica si alteraría texto literal, produciría un peso numérico negativo o superaría los límites de peso.
+- En un prompt dinámico sencillo de Anima, coloca el cursor o la selección dentro de una opción. Si pulsas **Ctrl+Up** sobre el primer `hair` de `a {long hair|short hair} cat`, obtendrás `a {long hair+|short hair} cat` o `a {long (hair)1.1|short hair} cat` según tu preferencia de atención numérica. Solo se añade énfasis en la opción de pelo largo. El atajo no aplica cambios ambiguos ni modifica selecciones que abarcan varias opciones.
+- En las funciones de prompt de SD, el atajo ajusta los argumentos del prompt y conserva los parámetros de la función. En Anima también puedes ajustar la ponderación compatible en los argumentos de los métodos que se conservan como texto literal. Usa **Ctrl+Z** para deshacer un cambio de peso.
+
+### Mezclar con `.blend()`
+
+Usa `.blend()` para mezclar el significado de dos o más prompts.
+
+```text
+("portrait photo, 85mm lens", "oil painting, visible brushstrokes").blend(0.7, 0.3)
+```
+
+Indica un peso para cada prompt. Mantener los pesos cerca de un total de `1` hace que el resultado sea más fácil de prever, y lo más seguro es poner cada prompt entre comillas, sobre todo cuando contienen comas.
+
+### Combinar cláusulas con `.and()`
+
+Usa `.and()` cuando quieras que las cláusulas del prompt se codifiquen por separado en lugar de como una sola frase larga separada por comas.
+
+```text
+("red silk dress", "studio portrait", "soft rim light").and()
+```
+
+Esto puede comportarse de forma diferente a `red silk dress, studio portrait, soft rim light`. Si un prompt normal sigue mezclando ideas, vale la pena probar `.and()`.
+
+### Paréntesis literales
+
+Los paréntesis sin escapar se tratan como sintaxis de ponderación. Para incluir paréntesis reales en el texto, escápalos con barras invertidas:
+
+```text
+colored pencil \(medium\)
+A bear \(with razor-sharp teeth\) in a forest
+```
+
+## Sintaxis avanzada de prompts dinámicos
+
+Estas ampliaciones de la sintaxis de [prompts dinámicos](/users-guide/image-generation/prompting-guide/#dynamic-prompts) dan un control más preciso sobre cómo se construyen las variaciones.
+
+### Elegir más de una opción
+
+Pon un número y `$$` al principio de un grupo para elegir varias opciones distintas de él. Se unen con una coma:
+
+```text
+portrait, {2$$rim light|fog|rain}
+```
+
+genera prompts como `portrait, rim light,fog` y `portrait, fog,rain`. Para unirlas de otra forma, pon el separador entre dos `$$`:
+
+```text
+portrait, {2$$ and $$rim light|fog|rain}
+```
+
+genera prompts como `portrait, rim light and fog`. Un rango elige un número variable de opciones: `{1-3$$rim light|fog|rain}` elige una, dos o tres.
+
+### Ponderar las opciones
+
+En el modo **Random sample**, puedes hacer que algunas opciones sean más probables que otras poniendo delante un peso y `::`:
+
+```text
+a {0.7::red|0.2::green|0.1::blue} balloon
+```
+
+hace que los globos rojos sean los más frecuentes. Los pesos se ignoran en el modo All combinations, donde cada opción aparece una vez.
+
+### Variables
+
+Una variable da nombre a un grupo, para que puedas definirlo una vez y usarlo en varios sitios. `${name={...}}` la define y `${name}` la usa:
+
+```text
+${color={red|blue}} a ${color} hat with a ${color} scarf
+```
+
+Cada uso varía por su cuenta, como un grupo escrito completo, así que esto genera las cuatro combinaciones, desde `a red hat with a red scarf` hasta `a blue hat with a blue scarf`. Las variables son más útiles para listas largas que de otro modo repetirías; para listas que usas en muchos prompts, un [wildcard](/users-guide/image-generation/prompting-guide/#wildcards) es más cómodo.
+
+### Comentarios
+
+Los prompts dinámicos reconocen tres marcadores de comentario y dejan el comentario fuera del prompt:
+
+| Marcador | Deja fuera |
+|---|---|
+| `#` | El resto de su línea |
+| `//` | El resto de su línea |
+| `/* … */` | Todo lo que hay entre los marcadores |
+
+No hay forma de escapar estos marcadores. `#` convierte cualquier prompt en un prompt dinámico, así que `wall painted #ff0000` genera `wall painted`; `//` y `/* */` solo actúan en un prompt que es dinámico por otros motivos, como uno que contiene `{red|blue}`. Cuando un marcador vaya a eliminar texto, aparece un aviso debajo del prompt con un botón **Turn off dynamic prompts**.
+
+Para mantener estos caracteres como texto normal, desactiva los prompts dinámicos: desactiva **Use dynamic prompts** en la parte superior del popover **Dynamic**. Así el prompt se usa exactamente como lo escribiste, con las llaves, los `__wildcards__` y los marcadores de comentario incluidos. El ajuste pertenece al proyecto, y **Dynamic** muestra **Off** mientras está desactivado.
