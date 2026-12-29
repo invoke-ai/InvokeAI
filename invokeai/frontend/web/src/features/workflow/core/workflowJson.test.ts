@@ -18,6 +18,7 @@ import {
   parseWorkflowJson,
   serializeWorkflowJson,
   serializeWorkflowJsonForSubmission,
+  stringifyWorkflowJson,
   summarizeWorkflowLoadWarnings,
 } from './workflowJson';
 
@@ -282,6 +283,53 @@ describe('workflow JSON round-trip', () => {
 
     expect(connector?.position).toEqual({ x: 5, y: 6 });
     expect(connector?.type === 'connector' && connector.data.label).toBe('');
+  });
+
+  it('writes the same file text whatever order the keys were inserted in, keeping node and edge order', () => {
+    const reversed = <T extends object>(value: T): T => Object.fromEntries(Object.entries(value).reverse()) as T;
+    const first = buildInvocationNode(template, { x: 1, y: 2 });
+    const second = buildInvocationNode(template, { x: 3, y: 4 });
+    let doc = createProjectGraph('key-order');
+
+    doc = projectGraphReducer(doc, { node: first, type: 'addNode' });
+    doc = projectGraphReducer(doc, { node: second, type: 'addNode' });
+    doc = {
+      ...doc,
+      edges: [
+        {
+          id: 'e-z',
+          source: second.id,
+          sourceHandle: 'value',
+          target: first.id,
+          targetHandle: 'prompt',
+          type: 'default',
+        },
+        {
+          id: 'e-a',
+          source: first.id,
+          sourceHandle: 'value',
+          target: second.id,
+          targetHandle: 'prompt',
+          type: 'default',
+        },
+      ],
+    };
+    const shuffled: ProjectGraphState = {
+      ...reversed(doc),
+      edges: doc.edges.map(reversed),
+      nodes: doc.nodes.map((node) =>
+        node.type === 'invocation'
+          ? { ...reversed(node), data: reversed(node.data), position: reversed(node.position) }
+          : node
+      ),
+    };
+
+    const text = stringifyWorkflowJson(doc);
+    const written = JSON.parse(text) as { edges: Array<{ id: string }>; nodes: Array<{ id: string }> };
+
+    expect(stringifyWorkflowJson(shuffled)).toBe(text);
+    expect(written.nodes.map((node) => node.id)).toEqual([first.id, second.id]);
+    expect(written.edges.map((edge) => edge.id)).toEqual(['e-z', 'e-a']);
   });
 });
 

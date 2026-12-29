@@ -35,6 +35,8 @@ import type {
   PasteImageResult,
   PsdExportResult,
   RasterizeLayerResult,
+  SelectLayerPixelsOp,
+  SelectLayerPixelsResult,
   StructuralCommitOptions,
   StructuralCommitResult,
 } from '@workbench/canvas-engine/capabilities';
@@ -80,7 +82,7 @@ export type {
   CommitRasterFilterOptions,
   CommitRasterFilterResult,
 } from '@workbench/canvas-engine/controllers/filterResultController';
-import type { CanvasApplicationHost } from '@workbench/canvas-engine/applicationHost';
+import type { CanvasApplicationHost, CanvasToolChange } from '@workbench/canvas-engine/applicationHost';
 import type {
   CanvasImageRef,
   CanvasDocumentContractV3,
@@ -111,7 +113,10 @@ import { EditingController } from '@workbench/canvas-engine/controllers/editingC
 import { FilterResultController } from '@workbench/canvas-engine/controllers/filterResultController';
 import { GeneratedResultController } from '@workbench/canvas-engine/controllers/generatedResultController';
 import { HistoryController } from '@workbench/canvas-engine/controllers/historyController';
-import { InteractionController } from '@workbench/canvas-engine/controllers/interactionController';
+import {
+  InteractionController,
+  type ToolSwitchOptions,
+} from '@workbench/canvas-engine/controllers/interactionController';
 import { LayerController } from '@workbench/canvas-engine/controllers/layerController';
 import {
   type CapturedLayerCache,
@@ -378,6 +383,7 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
     checkerboard: stores.checkerboard,
     checkerColors: stores.checkerColors,
     clipToBbox: stores.clipToBbox,
+    colorPickerOptions: stores.colorPickerOptions,
     colorPair: stores.colorPair,
     controlLayerView: stores.controlLayerView,
     documentEditingLocked: stores.documentEditingLocked,
@@ -514,7 +520,7 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
   };
 
   const strokeListeners = new Set<(event: StrokeCommittedEvent) => void>();
-  const toolChangeListeners = new Set<(change: { from: string; to: string; temporary: boolean }) => void>();
+  const toolChangeListeners = new Set<(change: CanvasToolChange) => void>();
   let samInputHandler: ((input: SamVisualInput) => void) | null = null;
   let applicationEscapeHandler: ((gestureWasActive: boolean) => boolean) | null = null;
 
@@ -950,6 +956,7 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
         return doc ? { height: doc.height, width: doc.width } : null;
       },
       onChange: () => onSelectionChanged(),
+      reserveRaster: (bytes) => mutationContext.reserveRaster(bytes),
     },
     selectionPixels: {
       applyImagePatch,
@@ -974,6 +981,9 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
     selectionImage: {
       concurrency: mutationContext,
       decodeImage: (image, options) => rasterController.decodeImage(image, options),
+      // Coverage is alpha, which adjustments leave alone; raw pixels skip their cost and refusals.
+      exportBaked: (layerId) =>
+        exportBakedLayerPixelsForStructural(layerId, { applyAdjustments: false, includeDisabled: true }),
       getDocument: () => mirror.getDocument(),
       isGuardCurrent: (guard) => isLayerExportGuardCurrent(guard),
     },
@@ -998,7 +1008,7 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
       canEdit: () => canEditDocument(),
       commitStructural: (label, forward, inverse) => commitStructural(label, forward, inverse),
       ctx: mutationContext,
-      enterTool: () => setTool('transform'),
+      enterTool: () => pickTool('transform'),
       getCache: (layerId) => layerCache.get(layerId) ?? null,
       getDocument: () => mirror.getDocument(),
       getUserToolId: () => pipeline.heldRestoreToolId() ?? interactionController.getActiveToolId(),
@@ -1069,7 +1079,7 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
   const colorSamples = new ColorSampleController({
     endHeldTool: () => pipeline.endForToolSwitch(),
     getActiveToolId: () => interactionController.getActiveToolId(),
-    setTool: (toolId) => interactionController.setTool(toolId),
+    setTool: (toolId) => interactionController.setTool(toolId, { cause: 'sample' }),
   });
   const paintLineEnds = new PaintLineEndController({
     getLayer: (layerId) => getDocumentLayer(mirror.getDocument(), layerId),
@@ -1582,6 +1592,7 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
         void getOrStartLayerRasterization(layer, doc);
       }
     },
+    requestFullRepaint: () => scheduler.invalidate({ all: true }),
     stores,
     transformOverrides,
     viewport,
@@ -1599,9 +1610,12 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
       }
       const point = viewport.screenToDocument(screenPoint);
       colorLoupeSampler ??= createColorSampler(backend);
-      const size = colorLoupePixels(viewport.getZoom());
-      const area = colorLoupeSampler.sampleArea(doc, layerCache, point, size, colorSampleProviders);
-      return area ? { checker: getCheckerboardTile(), color: area.center, pixels: area.pixels, point } : null;
+      const { sampleSize } = stores.colorPickerOptions.get();
+      const size = colorLoupePixels(viewport.getZoom(), sampleSize);
+      const area = colorLoupeSampler.sampleArea(doc, layerCache, point, size, colorSampleProviders, sampleSize);
+      return area
+        ? { checker: getCheckerboardTile(), color: area.color, pixels: area.pixels, point, sampleSize }
+        : null;
     },
     getOverlayCursor: () => overlayCursor,
     getStagedRegions: () => renderController.previews.getStagedRegions(),
@@ -1940,6 +1954,12 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
     }
   };
 
+  const notifyToolChange = (change: CanvasToolChange): void => {
+    for (const listener of toolChangeListeners) {
+      listener(change);
+    }
+  };
+
   const interactionController = new InteractionController({
     beforeSwitch: (from, to, switchOptions) => {
       // Real switches bank a float; a temporary modifier hold (space to pan) must not.
@@ -1947,9 +1967,7 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
         floatingSelection.commit();
         editingController.transform.onToolSwitch(to);
       }
-      for (const listener of toolChangeListeners) {
-        listener({ from, temporary: switchOptions?.temporary === true, to });
-      }
+      notifyToolChange({ cause: switchOptions?.temporary ? 'hold' : (switchOptions?.cause ?? 'operation'), from, to });
     },
     cancelGesture: () => pipeline.endForToolSwitch(),
     getTool: (toolId) => tools.get(toolId),
@@ -1965,9 +1983,22 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
       updateCursor();
     }
   });
-  const setTool = (toolId: ToolId, options?: { temporary?: boolean }): void => {
-    colorSamples.onToolChange(toolId);
-    interactionController.setTool(toolId, options);
+  const setTool = (toolId: ToolId, options?: ToolSwitchOptions): boolean => {
+    colorSamples.onToolChange(toolId, options);
+    return interactionController.setTool(toolId, options);
+  };
+  /** The user's own choice of a tool, reported even when they are already on it. */
+  const pickTool = (toolId: ToolId, options?: { temporary?: boolean }): void => {
+    if (options?.temporary) {
+      setTool(toolId, { temporary: true });
+      return;
+    }
+    const switched = setTool(toolId, { cause: 'pick' });
+    // Picking a tool that is only held does not land: its release returns to the tool under the hold.
+    const userToolId = pipeline.heldRestoreToolId() ?? interactionController.getActiveToolId();
+    if (!switched && userToolId === toolId) {
+      notifyToolChange({ cause: 'pick', from: toolId, to: toolId });
+    }
   };
 
   /** Escape order: text edit, transform, float, tool session, operation, then selection. */
@@ -2024,7 +2055,7 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
     getToolContext: () => toolContext,
     handleEscape: handleEscapePriority,
     hasFocus: () => typeof document === 'undefined' || document.hasFocus(),
-    hasTool: (id) => tools.has(id),
+    getTool: (id) => tools.get(id),
     isReplaying: () => history.isReplaying(),
     maybeCommitModalSession: () => commitOpenTextSession(),
     onGestureChange,
@@ -2035,7 +2066,7 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
           ? containsPoint(shown, input.documentPoint)
           : !!write && intersect(shown, write) !== null;
       }),
-    setTool: (id, opts) => setTool(id, opts),
+    setTool: pickTool,
     updateCursor,
     viewport,
   });
@@ -2585,6 +2616,10 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
     floatingSelection.commit();
     editingController.selectionPixels.run('erase');
   };
+  const selectLayerPixels = (layerId: string, op: SelectLayerPixelsOp): Promise<SelectLayerPixelsResult> => {
+    floatingSelection.commit();
+    return editingController.selectionImage.fromLayer(layerId, op);
+  };
   const admitSelectionErase = (): boolean => editingController.selectionPixels.admitErase();
 
   /** Copy reuses the float's nonmutating masked-copy path so clipboard and lift select identical pixels. */
@@ -2674,6 +2709,7 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
     cleanup.run(() => rasterExportController.dispose());
     cleanup.run(cancelAllLayerRasterizations);
     cleanup.run(detach);
+    cleanup.run(() => compositeFrame.dispose());
     cleanup.run(() => stores.textEditSession.set(null));
     cleanup.run(() => antsAnimator.stop());
     cleanup.run(() => colorSamples.dispose());
@@ -3008,11 +3044,13 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
     pasteImage,
     replaceSelectionFromImage,
     selectAll,
+    selectLayerPixels,
   };
   const toolsCapability: CanvasEngineToolCapability = {
     ...interactionController.tools,
-    setTool,
+    setTool: pickTool,
     canTargetLayerFromContextMenu,
+    claimContextMenu: () => pipeline.claimContextMenu(),
     handleEscapePriority,
     onEditRefused,
     onStrokeCommitted,

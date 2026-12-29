@@ -187,6 +187,7 @@ const createAdapter = (
       subscribe,
     },
     project: { getSnapshot: project.getSnapshot, subscribe: project.subscribe },
+    setPreferences: vi.fn(),
     widgets: { open: vi.fn(), patchValues: vi.fn() },
   } as unknown as WorkflowUiAdapter;
 };
@@ -371,6 +372,16 @@ describe('WorkflowEditorView first open', () => {
     await expect.poll(minimap).not.toBeNull();
   });
 
+  it('flips the minimap preference from its command', async () => {
+    const adapter = await renderEditor(root, createProjectStore(createProjectGraph('minimap-toggle')), {
+      showMinimap: true,
+    });
+
+    await act(() => commandHandlers.get('workflows.toggleMinimap')!());
+
+    expect(adapter.setPreferences).toHaveBeenCalledWith({ workflowShowMinimap: false });
+  });
+
   it('gives the next workflow its own flow, without errors from the outgoing one', async () => {
     const workflowA = {
       ...createProjectGraph('workflow-a'),
@@ -492,6 +503,17 @@ describe('WorkflowEditorView fit selection', () => {
     expect(adapter.commands.editGraph).not.toHaveBeenCalled();
 
     await userEvent.click(host.querySelector<HTMLElement>('button[aria-label="widgets.workflow.toolbar.fitView"]')!);
+    await expect.poll(getFullyVisibleNodes).toEqual(nodeIds);
+  });
+
+  it('fits the whole graph from the Fit view command', async () => {
+    await renderEditor(root, createProjectStore(graph));
+    await expect.poll(getFullyVisibleNodes).toEqual(nodeIds);
+    await act(() => getWorkflowFlowInstance()!.setViewport({ x: 0, y: 0, zoom: 2 }));
+    expect(getFullyVisibleNodes()).not.toEqual(nodeIds);
+
+    await act(() => commandHandlers.get('workflows.fitView')!());
+
     await expect.poll(getFullyVisibleNodes).toEqual(nodeIds);
   });
 });
