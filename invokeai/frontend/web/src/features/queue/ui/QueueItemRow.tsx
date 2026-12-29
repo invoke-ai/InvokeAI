@@ -8,7 +8,7 @@ import { parseQueueItemOriginProjectId } from '@features/queue/data/events';
 import { useItemProgress } from '@features/queue/data/itemProgressStore';
 import { useExitRetainedValue } from '@platform/react/useExitRetainedValue';
 import { ListItem, type ListContextMenuAnchor } from '@platform/ui/list/ListItem';
-import { MenuContent, MenuPartPlaceholder, useContextMenu, useMenuPart } from '@platform/ui/Menu';
+import { MenuContent, MenuPartPlaceholder, pointMenuPositioning, useContextMenu, useMenuPart } from '@platform/ui/Menu';
 import { ChevronRightIcon } from 'lucide-react';
 import { memo, useCallback, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -231,13 +231,8 @@ const QueueItemContextMenu = ({
 }) => {
   const { itemRecallMenuGroup } = useQueueUi();
   const recall = useMenuPart(itemRecallMenuGroup);
-  const positioning = useMemo(
-    () => ({
-      getAnchorRect: () => ({ height: 1, width: 1, x: anchor.x, y: anchor.y }),
-      placement: 'bottom-start' as const,
-    }),
-    [anchor.x, anchor.y]
-  );
+  const { x, y } = anchor;
+  const positioning = useMemo(() => pointMenuPositioning(() => ({ x, y })), [x, y]);
   const onOpenChange = useCallback(
     (details: { open: boolean }) => {
       if (!details.open) {

@@ -10,19 +10,24 @@ interface MaskAlphaSource {
   height: number;
 }
 
+/** The most boundary edges a trace follows; it bounds the vertex list and path strings, which the extent does not. */
+export const MAX_OUTLINE_EDGES = 1 << 20;
+
 // Directions: 0 = right, 1 = down, 2 = left, 3 = up (screen coordinates).
 const DIRECTION_X = [1, 0, -1, 0] as const;
 const DIRECTION_Y = [0, 1, 0, -1] as const;
 
 /**
  * Traces the outline of every alpha region as an SVG path in document space (`origin` offsets the mask-local pixel
- * grid). Pixels count as inside at `alpha >= threshold`. Returns an empty string for an empty mask.
+ * grid). Pixels count as inside at `alpha >= threshold`. Returns an empty string for an empty mask, and null, before
+ * building any path, for one with more than `edgeLimit` boundary edges.
  */
 export const traceMaskOutlinePath = (
   source: MaskAlphaSource,
   origin: { x: number; y: number },
-  threshold = 128
-): string => {
+  threshold = 128,
+  edgeLimit = MAX_OUTLINE_EDGES
+): string | null => {
   const { data, height, width } = source;
   if (width <= 0 || height <= 0) {
     return '';
@@ -33,7 +38,12 @@ export const traceMaskOutlinePath = (
   const stride = width + 1;
   const edges = new Uint8Array(stride * (height + 1));
   const order: number[] = [];
+  let edgeCount = 0;
   const addEdge = (x: number, y: number, direction: number): void => {
+    edgeCount += 1;
+    if (edgeCount > edgeLimit) {
+      return;
+    }
     const key = y * stride + x;
     const cell = edges[key]!;
     if (cell === 0) {
@@ -60,6 +70,9 @@ export const traceMaskOutlinePath = (
       }
       if (x === 0 || data[alpha - 4]! < threshold) {
         addEdge(x, y + 1, 3);
+      }
+      if (edgeCount > edgeLimit) {
+        return null;
       }
     }
   }

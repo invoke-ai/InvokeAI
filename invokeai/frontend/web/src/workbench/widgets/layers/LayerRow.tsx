@@ -126,6 +126,18 @@ const LayerRowComponent = ({
       commands.select(row.id, { additive: event.metaKey || event.ctrlKey, range: event.shiftKey }),
     [commands, row.id]
   );
+  // Photoshop's Ctrl/Cmd+click on a thumbnail; when Select pixels does not apply, the row toggles multi-selection.
+  const handleThumbnailClick = useCallback(
+    (event: MouseEvent<HTMLElement>) => {
+      if (!(event.metaKey || event.ctrlKey)) {
+        return;
+      }
+      if (commands.selectPixels(row.id, event.shiftKey ? 'add' : event.altKey ? 'subtract' : 'replace')) {
+        event.stopPropagation();
+      }
+    },
+    [commands, row.id]
+  );
   const handleFocus = useCallback(() => commands.focus(row.id), [commands, row.id]);
   const keepRowFocus = useCallback((event: MouseEvent<HTMLElement>) => {
     event.preventDefault();
@@ -341,12 +353,13 @@ const LayerRowComponent = ({
             display="flex"
             flexShrink={0}
             justifyContent="center"
+            onClick={handleThumbnailClick}
             rounded="sm"
           >
             <Icon as={ImageIcon} boxSize="4" />
           </Box>
         ) : (
-          <Box boxSize={THUMBNAIL_SIZE} flexShrink={0}>
+          <Box boxSize={THUMBNAIL_SIZE} flexShrink={0} onClick={handleThumbnailClick}>
             <LayerThumbnail engine={engine} layer={layer!} />
           </Box>
         )}
