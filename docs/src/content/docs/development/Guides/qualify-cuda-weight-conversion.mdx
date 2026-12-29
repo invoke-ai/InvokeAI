@@ -1,21 +1,57 @@
 ---
 title: Qualify CUDA Weight Conversion
 description: Compare discrete CUDA and CPU weight conversion before qualifying a device and software stack.
-lastUpdated: 2026-12-28
+lastUpdated: 2026-12-29
 ---
 
 Start with exact output parity in the production weight reader, then measure cold loads and generations
 with actual checkpoints. Run the following commands from the repository root, with no other generation or
 tuning work on the device. The tested profile uses Linux x86-64 under WSL2, a GeForce RTX 3060 12 GiB
 (SM 8.6), PyTorch 2.14.1+cu130 and CUDA 13.0. That profile selects GPU conversion automatically for
-eligible BF16 loads. The benchmark uses the same hardware and memory checks. Driver 621.47 is the recorded
-test version.
+eligible BF16 loads. The default benchmark uses the same hardware and memory checks. Driver 621.47 is the
+recorded test version.
 
-## Measure the weight reader
+## Screen a discrete GPU
+
+Use `--candidate` to benchmark a discrete NVIDIA GPU on Linux x86-64, including WSL2, or Windows x64.
+It requires the non-HIP PyTorch `2.14.1+cu130` build with CUDA 13.0, an explicit CUDA device index,
+native BF16, and compatible CUDA kernels in the PyTorch build. The benchmark admits the selected GPU
+for testing and applies the production staging and live free VRAM checks. Rotated INT8 also requires
+full FP32 cuBLAS with TF32 disabled. Automatic discrete CUDA conversion in InvokeAI requires the qualified
+WSL2 RTX 3060 profile.
+
+Run the smoke case first. Use a fresh filename for each command. `--output` creates an exclusive UTF-8
+JSONL file, with one JSON record per completed case after the environment record. The first record gives
+`benchmark_mode`, the selected `gpu`, and the platform, PyTorch, CUDA and driver versions.
 
 ```sh
-uv run --no-sync python -m scripts.benchmark_dense_weight_conversion --device cuda:0 > conversion.jsonl
-uv run --no-sync python -m scripts.benchmark_dense_weight_conversion --device cuda:0 --fp8-cutoff > fp8-cutoff.jsonl
+uv run --no-sync python -m scripts.benchmark_dense_weight_conversion --candidate --device cuda:0 --shape 2048x2048 --distribution normal --storage fp8_invokeai --warmups 0 --pairs 1 --output smoke.jsonl
+uv run --no-sync python -m scripts.benchmark_dense_weight_conversion --candidate --device cuda:0 --output conversion.jsonl
+uv run --no-sync python -m scripts.benchmark_dense_weight_conversion --candidate --device cuda:0 --fp8-cutoff --output fp8-cutoff.jsonl
+```
+
+Before starting the full sweep, confirm that the smoke case completed with `parity` set to `exact` and
+that `peak_gpu_allocated_bytes` exceeds `gpu_allocated_before_bytes` in `samples.cuda`. Expect 76 cases
+in `conversion.jsonl` from 19 shapes, two distributions and both formats. Expect 12 cases in
+`fp8-cutoff.jsonl` from six shapes and two distributions. `production_device` records the automatic plan.
+`cuda_plan` identifies the benchmark's CUDA route. At or below 2 MiB, the FP8 cutoff sweep compares the
+planner's CPU choice with a CUDA control and sets `fp8_cutoff_bypassed` on those cases.
+
+Compare `median_seconds` for CPU and CUDA after checking parity. `speedup` is the CPU median divided
+by the CUDA median. Each timed read includes the fixture read and transfers. Use `row_chunks`,
+`requested_host_bytes`, and the before and peak memory values in `samples` to compare staging costs.
+Sampled process RSS can miss short peaks.
+
+Keep the JSONL files and record the run date, OS, GPU model and VRAM, driver, and whether Linux ran
+under WSL2. If a sweep stops, keep the completed lines and record the failing case, exit status and
+relevant console error. Review reports and logs before sharing and remove private paths and checkpoint
+identifiers. Choose a new output filename for a retry.
+
+## Measure the weight reader on WSL2 with an RTX 3060
+
+```sh
+uv run --no-sync python -m scripts.benchmark_dense_weight_conversion --device cuda:0 --output wsl2-rtx3060-conversion.jsonl
+uv run --no-sync python -m scripts.benchmark_dense_weight_conversion --device cuda:0 --fp8-cutoff --output wsl2-rtx3060-fp8-cutoff.jsonl
 ```
 
 The first command creates synthetic BF16 weights for Krea-2, Z-Image and LTX-2.5 projection shapes and a
@@ -38,12 +74,16 @@ per-weight allocation evidence.
 ## Qualify an actual model load
 
 ```sh
-uv run --no-sync python -m scripts.benchmark_dense_weight_conversion \
-  --checkpoint /path/to/model.safetensors --storage fp8_invokeai --warmups 0 --pairs 1 > fp8-cold-load.jsonl
+uv run --no-sync python -m scripts.benchmark_dense_weight_conversion --candidate --device cuda:0 --checkpoint "path/to/model.safetensors" --storage fp8_invokeai --warmups 0 --pairs 1 --output fp8-cold-load.jsonl
 ```
 
 Use a local BF16 transformer checkpoint. Select `--storage int8` for rotated INT8, or omit `--storage` to
 measure both formats. The runner alternates CPU and CUDA loads and evicts the model between runs.
+Use the synthetic cases to check a new GPU before trying a checkpoint. On the qualified WSL2 RTX 3060
+stack, omit `--candidate` to use the default profile. Review checkpoint reports and logs for local paths
+before sharing.
+The CUDA arm requires GPU conversion of at least one FP8 layer or every planned INT8 layer, depending on
+the selected format. Compare `planned_devices` and `encoder_devices` for the layer counts by device.
 The runner verifies the installed packed layers and checks that an immediate second request reuses that model
 without converting again. Timed loads report a SHA-256 digest of the installed packed weights and scales.
 The default paired run checks that both backends match. To measure each backend in a fresh process, run
