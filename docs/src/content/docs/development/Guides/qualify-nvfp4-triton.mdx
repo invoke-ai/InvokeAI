@@ -520,6 +520,11 @@ the current selector, zero unexpected fallbacks and preserved memory savings. Ve
 selector ran the proposed route. Use the
 [family E2E runner](/development/guides/family-e2e/) for the relevant configured families.
 
+For small timing differences on heterogeneous CPUs, record which cores run the host thread that submits
+GPU work. As a diagnostic, rerun the comparison with that thread on the same core for both builds. Reverse
+the model loading order in fresh workers. Compare counts of grouped calls and activation packs in untimed
+traces to check whether dispatch changed.
+
 Check default-off and decoded runs separately. Test unsupported shapes, streamed weights, adapters,
 hooks and custom processors through the original module calls. A shareable group uses resident, unmodified
 NVFP4 projections with compatible layouts and the same input. A calibrated group also needs an exact profile
