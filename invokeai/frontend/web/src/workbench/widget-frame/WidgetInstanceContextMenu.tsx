@@ -1,7 +1,7 @@
 import type { WidgetRegion } from '@workbench/layoutContracts';
 
 import { Icon, Menu, Portal, Text } from '@chakra-ui/react';
-import { MenuContent } from '@platform/ui/Menu';
+import { MenuContent, pointMenuPositioning } from '@platform/ui/Menu';
 import { DOCK_DESTINATION_ICONS, resolveDockLabel } from '@workbench/widgetLabels';
 import { ArrowLeftToLineIcon, ArrowRightToLineIcon, XIcon } from 'lucide-react';
 import { useCallback, useMemo } from 'react';
@@ -43,13 +43,7 @@ export const WidgetInstanceContextMenu = ({
   target,
 }: WidgetInstanceContextMenuProps) => {
   const { t } = useTranslation();
-  const positioning = useMemo(
-    () => ({
-      getAnchorRect: () => (target ? { height: 1, width: 1, x: target.x, y: target.y } : null),
-      placement: 'bottom-start' as const,
-    }),
-    [target]
-  );
+  const positioning = useMemo(() => pointMenuPositioning(() => target), [target]);
   const handleOpenChange = useCallback(
     (event: { open: boolean }) => {
       if (!event.open) {

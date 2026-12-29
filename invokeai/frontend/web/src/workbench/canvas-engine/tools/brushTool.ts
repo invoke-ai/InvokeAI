@@ -11,6 +11,8 @@ export const createBrushTool = (): Tool =>
     id: 'brush',
     opacity: (ctx) => ctx.stores.brushOptions.get().opacity,
     size: (ctx) => ctx.stores.brushOptions.get().size,
+    setSizeAndHardness: (ctx, values) => ctx.stores.brushOptions.set({ ...ctx.stores.brushOptions.get(), ...values }),
     pressureOpacity: (ctx) => ctx.stores.brushOptions.get().pressureAffectsOpacity,
+    streamline: (ctx) => ctx.stores.brushOptions.get().smoothing,
     thinning: (ctx) => (ctx.stores.brushOptions.get().pressureAffectsWidth ? PRESSURE_THINNING : 0),
   });
