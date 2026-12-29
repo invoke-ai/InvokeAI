@@ -46,7 +46,7 @@ def _priority_claim_environment(monkeypatch, modes):
         index: SimpleNamespace(item_id=index, status="pending", mode=mode) for index, mode in enumerate(modes, start=1)
     }
     queue = SimpleNamespace(
-        get_root_queue_item_ids=Mock(return_value=list(items)),
+        get_root_queue_item_priorities=Mock(return_value=dict.fromkeys(items, 0)),
         get_queue_item=Mock(side_effect=items.__getitem__),
         transition_queue_item_if_status=Mock(side_effect=lambda item_id, *_args, **_kwargs: items[item_id]),
     )
@@ -69,6 +69,20 @@ def test_distributed_reserves_first_two_items_for_idle_local_gpus(monkeypatch):
     assert claimed[0] is items[3]
     queue.transition_queue_item_if_status.assert_called_once()
     assert queue.transition_queue_item_if_status.call_args.args[:3] == (3, "in_progress", ("pending",))
+
+
+def test_retry_rotation_preserves_native_reservation(monkeypatch):
+    services, worker, queue, items = _priority_claim_environment(
+        monkeypatch, ["Distributed", "Distributed", "Distributed"]
+    )
+    # Item 1 has already had a remote turn, but remains first in native
+    # insertion order. Reserve it for Local rather than reserving item 2.
+    turns = {1: 3}
+    claimed = worker_pool._claim_for_worker(
+        services, queue_id="default", user_id="user", worker=worker, excluded=set(), local_reservation=1, turns=turns
+    )
+    assert claimed[0] is items[2]
+    assert queue.transition_queue_item_if_status.call_args.args[:3] == (2, "in_progress", ("pending",))
 
 
 def test_distributed_claims_first_job_without_idle_local_gpu(monkeypatch):

@@ -121,6 +121,82 @@ def test_registered_lane_exit_reclaims_pool(registry, monkeypatch):
     assert key not in pool._POOLS
 
 
+def test_retiring_lane_preserves_retry_turn_until_wakeup_publication(registry, monkeypatch):
+    services, instance, key = registry
+    worker = pool.WorkerSpec("http://worker.test", "Worker", 1)
+    worker_key = pool._worker_key(worker.url)
+    lane_key = (worker_key, 0)
+    instance._retry_turns[1] = 2
+    state = pool._PoolScheduler()
+    monkeypatch.setattr(pool, "_SCHEDULERS", {})
+    deregistered, publish = threading.Event(), threading.Event()
+    monkeypatch.setattr(instance, "_pending_worker_ids", lambda *_: [2])
+
+    def defer(item_ids, _services, destination):
+        assert item_ids == [2] and destination == worker_key
+        deregistered.set()
+        assert publish.wait(5)
+        with pool._POOL_LOCK:
+            state.pending[(2, worker_key)] = None
+            pool._SCHEDULERS[key[0]] = state
+
+    monkeypatch.setattr(pool, "_defer_worker_lanes", defer)
+    monkeypatch.setattr(instance, "_run_lane", lambda worker: instance._yield_registered_lane(worker, set()))
+    thread = threading.Thread(target=instance._run_registered_lane, args=(worker, lane_key))
+    instance._lanes[lane_key] = thread
+    thread.start()
+    try:
+        assert deregistered.wait(5)
+        assert not instance._lanes
+        assert key[0] not in pool._SCHEDULERS
+        pool._reclaim_idle_pool(instance)
+        assert pool._POOLS[key] is instance
+    finally:
+        publish.set()
+        thread.join(5)
+    assert not thread.is_alive()
+    assert instance._starting == 0
+    assert pool._POOLS[key] is instance
+    assert instance._retry_turns == {1: 2}
+    assert state.pending == {(2, worker_key): None}
+    pool._SCHEDULERS.pop(key[0])
+    pool._reclaim_idle_pool(instance)
+    assert key not in pool._POOLS
+
+
+def test_supervisor_reclaims_canceled_turn_history_while_other_wakeups_continue(registry, monkeypatch):
+    services, instance, key = registry
+    instance._retry_turns[1] = 2
+    clock = [100.0]
+    roots = {1: 0}
+    services.session_queue.get_root_queue_item_priorities = Mock(side_effect=lambda *_: dict(roots))
+    state = pool._PoolScheduler()
+    state.pending.update({2: None, 3: None, 4: None})
+    monkeypatch.setattr(pool, "_SCHEDULERS", {key[0]: state})
+    monkeypatch.setattr(pool.time, "monotonic", lambda: clock[0])
+    seen = []
+
+    def schedule(_services, request):
+        seen.append(request)
+        if request == 2:
+            assert pool._POOLS[key] is instance
+        elif request == 3:
+            assert pool._POOLS[key] is instance
+            assert instance._retry_turns == {1: 2}
+            roots.clear()  # The previously attempted root was canceled.
+        else:
+            # The scheduler is still running, not just its retirement cleanup.
+            assert pool._SCHEDULERS[key[0]] is state
+            assert key not in pool._POOLS
+        clock[0] += 6.0
+
+    monkeypatch.setattr(pool, "_schedule_item", schedule)
+    pool._run_pool_scheduler(services, state)
+    assert seen == [2, 3, 4]
+    assert not instance._retry_turns
+    assert key not in pool._POOLS
+
+
 def test_host_limiter_survives_other_pool_retirement(registry, monkeypatch):
     services, first, _ = registry
     second = pool._RemoteWorkerPool(services, "default", "bob")
@@ -356,7 +432,7 @@ def test_worker_lane_start_failure_retries_eligible_work(registry, monkeypatch):
     worker = pool.WorkerSpec("http://worker.test", "Worker", 1)
     item = SimpleNamespace(item_id=1, queue_id="default", user_id="alice", status="pending")
     services.session_queue.get_queue_item = Mock(return_value=item)
-    services.session_queue.get_root_queue_item_ids = Mock(return_value=[1])
+    services.session_queue.get_root_queue_item_priorities = Mock(return_value={1: 0})
     monkeypatch.setattr(pool, "_SCHEDULERS", {})
     monkeypatch.setattr(pool, "_LANE_THREAD_BUDGET", pool._LaneThreadBudget())
     monkeypatch.setattr(pool, "_configured_global_capacity", lambda: 1)

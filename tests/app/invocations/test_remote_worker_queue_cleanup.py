@@ -150,7 +150,11 @@ def pool_environment(monkeypatch, tmp_path):
 
 def test_worker_lane_retries_unavailable_worker_while_eligible_work_remains(monkeypatch):
     eligibility = iter([True, False, False, False, False])
-    services = SimpleNamespace(logger=SimpleNamespace(warning=Mock()), configuration=SimpleNamespace(multiuser=False))
+    services = SimpleNamespace(
+        logger=SimpleNamespace(warning=Mock()),
+        configuration=SimpleNamespace(multiuser=False),
+        session_queue=SimpleNamespace(),
+    )
     pool = worker_pool._RemoteWorkerPool(services, "default", "user-1")
     worker = worker_pool.WorkerSpec(url="http://worker.test", name="Remote 1", slot=1)
     client = Mock()
@@ -1064,7 +1068,7 @@ def test_worker_lane_continues_after_job_failure(
     queue.transition_queue_item_if_status = Mock(side_effect=transition)
 
     def item_ids(*_args, statuses, **_kwargs):
-        return [item_id for item_id, item in items.items() if item.status in statuses]
+        return {item_id: 0 for item_id, item in items.items() if item.status in statuses}
 
     attempted = []
 
@@ -1080,7 +1084,7 @@ def test_worker_lane_continues_after_job_failure(
     lock = Mock()
     lock.acquire.return_value = True
 
-    monkeypatch.setattr(worker_pool, "_queue_item_ids", item_ids)
+    monkeypatch.setattr(worker_pool, "_queue_root_priorities", item_ids)
     monkeypatch.setattr(worker_pool, "_settings_for_queue_item", lambda _item: settings)
     monkeypatch.setattr(worker_pool, "_queue_is_paused", lambda *_args: False)
     monkeypatch.setattr(worker_pool, "_local_worker_reservation", lambda *_args: (0, None))
@@ -1134,6 +1138,104 @@ def test_worker_lane_continues_after_job_failure(
         user_id="user-1",
         worker=env.worker,
     ) == (expected_status in {"pending", "waiting"})
+
+
+@pytest.mark.parametrize("cleanup_read_fails", [False, True])
+def test_continuous_distributed_fallback_prunes_only_settled_exclusions(
+    pool_environment, monkeypatch, cleanup_read_fails
+):
+    from dataclasses import replace
+
+    env = pool_environment
+    instance = worker_pool._RemoteWorkerPool(env.services, "default", "user-1")
+    settings = replace(env.settings, mode="Distributed", workers=(env.worker,))
+    items = {i: SimpleNamespace(item_id=i, status="pending", status_sequence=0) for i in (1, 2)}
+    queue = env.services.session_queue
+    attempts = []
+    observed = []
+    failed_reads = []
+
+    def get_item(item_id):
+        if item_id not in items:
+            raise SessionQueueItemNotFoundError(str(item_id))
+        return items[item_id]
+
+    def transition(item_id, status, expected, **kwargs):
+        item = get_item(item_id)
+        sequence = kwargs.get("expected_status_sequence", item.status_sequence)
+        if item.status not in expected or item.status_sequence != sequence:
+            return None
+        item.status = status
+        item.status_sequence += 1
+        return item
+
+    def priorities(_services, *, queue_id, user_id, statuses):
+        assert (queue_id, user_id) == ("default", "user-1")
+        if cleanup_read_fails and attempts == [1, 2, 3] and "in_progress" in statuses:
+            failed_reads.append(True)
+            raise worker_pool._RemoteQueueRecoveryError("Simulated cleanup read failure")
+        return {item_id: 0 for item_id, item in items.items() if item.status in statuses}
+
+    queue.get_queue_item = get_item
+    queue.transition_queue_item_if_status = transition
+    monkeypatch.setattr(worker_pool, "_queue_root_priorities", priorities)
+    monkeypatch.setattr(worker_pool, "_settings_for_queue_item", lambda _: settings)
+    monkeypatch.setattr(worker_pool, "_queue_is_paused", lambda *_: False)
+    monkeypatch.setattr(worker_pool, "_local_worker_reservation", lambda *_: (0, None))
+    monkeypatch.setattr(worker_pool, "_configured_global_capacity", lambda: 1)
+    monkeypatch.setattr(worker_pool, "_LANE_THREAD_BUDGET", worker_pool._LaneThreadBudget())
+    monkeypatch.setattr(worker_pool, "_EXECUTION_SLOTS", worker_pool._RemoteExecutionSlots())
+    monkeypatch.setattr(remote_nodes, "_remote_client", lambda *_: env.client)
+    env.client.get_current_item.return_value = None
+    lock = Mock()
+    lock.acquire.return_value = True
+    monkeypatch.setattr(worker_pool, "_slot_lock", lambda *_: lock)
+
+    original = instance._excluded_for_worker
+
+    def observe(worker, excluded, **kwargs):
+        result = original(worker, excluded, **kwargs)
+        observed.append(set(result))
+        return result
+
+    monkeypatch.setattr(instance, "_excluded_for_worker", observe)
+
+    def run(_services, item, *_args):
+        item_id = item.item_id
+        attempts.append(item_id)
+        if item_id == 2:
+            assert transition(1, "in_progress", ("pending",)) is not None
+        if item_id == 3:
+            # A still-live fallback must remain excluded even if it temporarily
+            # disappears from the pending/waiting discovery projection.
+            assert transition(1, "pending", ("in_progress",)) is not None
+        if item_id > 2:
+            previous = item_id - 1
+            assert transition(previous, "in_progress", ("pending",)) is not None
+            assert transition(previous, "completed", ("in_progress",)) is not None
+            if previous % 2 == 0:
+                del items[previous]
+        if item_id == 20:
+            assert transition(item_id, "completed", ("in_progress",)) is not None
+            instance._stop_event.set()
+            return "completed"
+        if item_id >= 2:
+            items[item_id + 1] = SimpleNamespace(item_id=item_id + 1, status="pending", status_sequence=0)
+        raise RemoteModelUnavailableError("Simulated pre-admission fallback")
+
+    monkeypatch.setattr(worker_pool, "_run_remote_job", run)
+    instance._run_lane(env.worker)
+
+    assert attempts == list(range(1, 21))
+    assert items[1].status == "pending"
+    assert all(1 in excluded for excluded in observed[2:])
+    assert observed[-1] == {1, 19}
+    assert not instance._active_item_ids
+    if cleanup_read_fails:
+        assert failed_reads
+        assert {1, 2, 3} in observed
+    else:
+        assert all(len(excluded) <= 2 for excluded in observed)
 
 
 @pytest.mark.parametrize("admin_enabled", [False, True])
@@ -1291,9 +1393,9 @@ def test_unresolved_enqueue_preserves_inputs_and_prevents_fallback(monkeypatch, 
     monkeypatch.setattr(worker_pool, "_cancel_if_owner_revoked", lambda *_args: False)
 
     def item_ids(*args, statuses, **kwargs):
-        return [item.item_id] if item.status in statuses else []
+        return {item.item_id: 0} if item.status in statuses else {}
 
-    monkeypatch.setattr(worker_pool, "_queue_item_ids", item_ids)
+    monkeypatch.setattr(worker_pool, "_queue_root_priorities", item_ids)
     monkeypatch.setattr(worker_pool, "_queue_is_paused", lambda *_args: False)
     monkeypatch.setattr(worker_pool, "_local_worker_reservation", lambda *_args: (0, None))
 
@@ -1577,9 +1679,9 @@ def test_admitted_remote_job_never_falls_back(pool_environment, monkeypatch, mod
     queue.fail_queue_item.side_effect = lambda item_id, **kwargs: transition(item_id, "failed", ("in_progress",))
 
     def item_ids(*args, statuses, **kwargs):
-        return [item.item_id] if item.status in statuses else []
+        return {item.item_id: 0} if item.status in statuses else {}
 
-    monkeypatch.setattr(worker_pool, "_queue_item_ids", item_ids)
+    monkeypatch.setattr(worker_pool, "_queue_root_priorities", item_ids)
     monkeypatch.setattr(worker_pool, "_settings_for_queue_item", lambda *_args: settings)
     monkeypatch.setattr(worker_pool, "_queue_is_paused", lambda *_args: False)
     monkeypatch.setattr(worker_pool, "_local_worker_reservation", lambda *_args: (0, None))
@@ -2051,9 +2153,9 @@ def test_remote_only_worker_exhaustion(pool_environment, monkeypatch, mode, firs
     queue.transition_queue_item_if_status = Mock(side_effect=transition)
 
     def item_ids(*_args, statuses, **_kwargs):
-        return [item.item_id] if item.status in statuses else []
+        return {item.item_id: 0} if item.status in statuses else {}
 
-    monkeypatch.setattr(worker_pool, "_queue_item_ids", item_ids)
+    monkeypatch.setattr(worker_pool, "_queue_root_priorities", item_ids)
     monkeypatch.setattr(worker_pool, "_settings_for_queue_item", lambda _: settings)
     monkeypatch.setattr(worker_pool, "_queue_is_paused", lambda *_args: False)
     monkeypatch.setattr(
@@ -2200,9 +2302,9 @@ def alternate_worker_environment(pool_environment, monkeypatch):
     queue.transition_queue_item_if_status = Mock(side_effect=transition)
 
     def item_ids(_queue_id, _user_id, statuses):
-        return [item.item_id] if item.status in statuses else []
+        return {item.item_id: 0} if item.status in statuses else {}
 
-    queue.get_root_queue_item_ids = Mock(side_effect=item_ids)
+    queue.get_root_queue_item_priorities = Mock(side_effect=item_ids)
     monkeypatch.setattr(worker_pool, "_settings_for_queue_item", lambda _: settings)
     monkeypatch.setattr(worker_pool, "_queue_is_paused", lambda *_args: False)
     monkeypatch.setattr(
@@ -2247,7 +2349,7 @@ def test_failed_last_lane_recovers_without_new_submission(alternate_worker_envir
     monkeypatch.setattr(worker_pool, "_configured_remote_capacity", lambda *_: 1)
     monkeypatch.setattr(worker_pool, "_DEFERRED_LANE_RETRY_SECONDS", 0.01)
 
-    original_scan = env.queue.get_root_queue_item_ids.side_effect
+    original_scan = env.queue.get_root_queue_item_priorities.side_effect
     original_transition = env.queue.transition_queue_item_if_status.side_effect
     failures_remaining = 5 if failure_boundary == "item" else 1
 
@@ -2278,7 +2380,7 @@ def test_failed_last_lane_recovers_without_new_submission(alternate_worker_envir
             raise RuntimeError("temporary claim write failure before commit")
         return original_transition(item_id, status, expected, **kwargs)
 
-    env.queue.get_root_queue_item_ids.side_effect = scan
+    env.queue.get_root_queue_item_priorities.side_effect = scan
     env.queue.get_queue_item.side_effect = read_item
     env.queue.transition_queue_item_if_status.side_effect = transition
     env.queue.get_recoverable_remote_worker_item_ids = Mock(
@@ -2421,7 +2523,6 @@ def test_lane_reconciles_failed_settlement_before_releasing_claim(
     assert not worker_pool._SCHEDULERS
     assert not instance._active_item_ids
     assert not instance._permanent_failures
-    assert not instance._transient_handoffs
 
 
 @pytest.mark.parametrize("boundary", ["eligible", "claim", "defer"])
@@ -2586,10 +2687,10 @@ def test_concurrent_worker_failure_handoff(
     observed_failures = []
     observed_pool = []
 
-    original_lane = instance._run_registered_lane
+    original_lane = worker_pool._RemoteWorkerPool._run_registered_lane
     original_scheduler = worker_pool._run_pool_scheduler
 
-    def observe_lane(worker, lane_key):
+    def observe_lane(pool, worker, lane_key):
         thread = threading.current_thread()
         lane_threads.append(thread)
 
@@ -2598,7 +2699,7 @@ def test_concurrent_worker_failure_handoff(
             ordinal = len(alternate_threads)
 
         try:
-            original_lane(worker, lane_key)
+            original_lane(pool, worker, lane_key)
         finally:
             if worker == env.first:
                 first_finished.set()
@@ -2611,7 +2712,7 @@ def test_concurrent_worker_failure_handoff(
         scheduler_threads.append(threading.current_thread())
         original_scheduler(services, state)
 
-    monkeypatch.setattr(instance, "_run_registered_lane", observe_lane)
+    monkeypatch.setattr(worker_pool._RemoteWorkerPool, "_run_registered_lane", observe_lane)
     monkeypatch.setattr(worker_pool, "_run_pool_scheduler", observe_scheduler)
 
     def run_job(_services, candidate, _settings, worker):
@@ -2632,11 +2733,13 @@ def test_concurrent_worker_failure_handoff(
 
             raise RemoteModelUnavailableError("Required model unavailable on first worker")
 
-        with instance._claim_guard:
-            observed_failures.append(set(instance._permanent_failures.get(item.item_id, set())))
-
         with worker_pool._POOL_LOCK:
-            observed_pool.append(worker_pool._POOLS.get(key))
+            active_pool = worker_pool._POOLS[key]
+
+        with active_pool._claim_guard:
+            observed_failures.append(set(active_pool._permanent_failures.get(item.item_id, set())))
+
+        observed_pool.append(active_pool)
 
         alternate_started.set()
 
@@ -2674,15 +2777,16 @@ def test_concurrent_worker_failure_handoff(
         assert alternate_started.wait(5)
         assert first_finished.wait(5)
 
-        with instance._claim_guard:
-            assert instance._active_item_ids == {item.item_id}
+        active_pool = observed_pool[0]
+
+        with active_pool._claim_guard:
+            assert active_pool._active_item_ids == {item.item_id}
 
         expected_failures = set() if transient_first else {worker_pool._worker_key(env.first.url)}
         assert observed_failures == [expected_failures]
 
-        if transient_first:
-            assert item.item_id in instance._transient_handoffs
-        assert observed_pool == [instance]
+        with worker_pool._POOL_LOCK:
+            assert worker_pool._POOLS.get(key) is active_pool
 
         release_alternate.set()
         assert alternate_finished.wait(5)
@@ -2692,10 +2796,9 @@ def test_concurrent_worker_failure_handoff(
         assert item.status == expected
         assert attempted == [env.first.url, env.second.url]
         assert not instance._active_item_ids
-        assert not instance._permanent_failures
+        assert not active_pool._active_item_ids
+        assert not active_pool._permanent_failures
 
-        if alternate_succeeds:
-            assert not instance._transient_handoffs
         if transient_first:
             with worker_pool._POOL_LOCK:
                 pending = worker_pool._SCHEDULERS[id(env.queue)].admission_retries
@@ -2919,9 +3022,19 @@ def test_transient_rejection_wakes_retired_alternate(alternate_worker_environmen
     ]
 
 
-@pytest.mark.parametrize("failure", ["capacity", "lost_handle", "transport"])
+@pytest.mark.parametrize(
+    ("failure", "probe_seconds"),
+    [
+        ("capacity", 0.0),
+        ("lost_handle", 0.0),
+        ("transport", 0.0),
+        pytest.param("capacity", 1.95, id="slow-probe"),
+    ],
+)
 @pytest.mark.parametrize("rescan", [False, True])
-def test_new_job_runs_during_another_jobs_worker_backoff(alternate_worker_environment, monkeypatch, failure, rescan):
+def test_new_job_runs_during_another_jobs_worker_backoff(
+    alternate_worker_environment, pool_environment, monkeypatch, failure, probe_seconds, rescan
+):
     from copy import copy
     from dataclasses import replace
 
@@ -2946,9 +3059,9 @@ def test_new_job_runs_during_another_jobs_worker_backoff(alternate_worker_enviro
     clock = [100.0]
     monkeypatch.setattr(worker_pool, "time", SimpleNamespace(monotonic=lambda: clock[0], sleep=Mock()))
     env.queue.get_queue_item.side_effect = lambda item_id: items[item_id]
-    env.queue.get_root_queue_item_ids.side_effect = lambda _q, _u, statuses: [
-        item_id for item_id in visible if items[item_id].status in statuses
-    ]
+    env.queue.get_root_queue_item_priorities.side_effect = lambda _q, _u, statuses: {
+        item_id: 0 for item_id in visible if items[item_id].status in statuses
+    }
     env.queue.get_recoverable_remote_worker_item_ids = Mock(
         side_effect=lambda: [item_id for item_id in visible if items[item_id].status == "waiting"]
     )
@@ -2990,6 +3103,15 @@ def test_new_job_runs_during_another_jobs_worker_backoff(alternate_worker_enviro
         worker_pool._request_pool_rescan(env.services)
     clock[0] += 0.25
     visible.append(second.item_id)
+
+    if probe_seconds:
+
+        def probe():
+            clock[0] += probe_seconds
+            return None
+
+        pool_environment.client.get_current_item.side_effect = probe
+
     monkeypatch.setattr(
         worker_pool._RemoteWorkerPool, "ensure_workers", lambda pool, workers: pool._run_lane(workers[0])
     )
@@ -3010,6 +3132,270 @@ def test_new_job_runs_during_another_jobs_worker_backoff(alternate_worker_enviro
     assert first.status == "completed"
     assert attempts == [first.item_id, second.item_id, first.item_id]
     assert not worker_pool._SCHEDULERS
+
+
+def test_ready_job_runs_between_repeated_pre_admission_retries(alternate_worker_environment, monkeypatch):
+    from copy import copy
+    from dataclasses import replace
+
+    env = alternate_worker_environment
+    first = env.item
+    first.queue_id = "default"
+    first.status_sequence = 0
+    first.created_at = 100.0
+    first.started_at = None
+    first.device = None
+
+    second = copy(first)
+    second.item_id += 1
+
+    third = copy(first)
+    third.item_id += 2
+
+    items = {item.item_id: item for item in (first, second, third)}
+    settings = replace(env.settings, workers=(env.first,))
+
+    monkeypatch.setattr(worker_pool, "_settings_for_queue_item", lambda _: settings)
+    monkeypatch.setattr(
+        worker_pool,
+        "_POOLS",
+        {(id(env.queue), "default", "user-1"): env.instance},
+    )
+    monkeypatch.setattr(worker_pool, "_SCHEDULERS", {})
+    monkeypatch.setattr(
+        worker_pool,
+        "_LANE_THREAD_BUDGET",
+        worker_pool._LaneThreadBudget(),
+    )
+    monkeypatch.setattr(
+        worker_pool,
+        "_EXECUTION_SLOTS",
+        worker_pool._RemoteExecutionSlots(),
+    )
+    monkeypatch.setattr(
+        worker_pool,
+        "_start_pool_scheduler_locked",
+        Mock(return_value=True),
+    )
+
+    clock = [100.0]
+    monkeypatch.setattr(
+        worker_pool,
+        "time",
+        SimpleNamespace(monotonic=lambda: clock[0], sleep=Mock()),
+    )
+
+    env.queue.get_queue_item.side_effect = lambda item_id: items[item_id]
+
+    def ordered_roots(_queue_id, _user_id, statuses):
+        return {item_id: 0 for item_id, item in sorted(items.items()) if item.status in statuses}
+
+    env.queue.get_root_queue_item_priorities.side_effect = ordered_roots
+
+    env.queue.get_recoverable_remote_worker_item_ids = Mock(
+        side_effect=lambda: [item_id for item_id, item in items.items() if item.status == "waiting"]
+    )
+
+    def transition(item_id, status, expected, **kwargs):
+        item = items[item_id]
+        if item.status not in expected or kwargs.get("expected_status_sequence") != item.status_sequence:
+            return None
+        item.status = status
+        item.status_sequence += 1
+        if status == "in_progress":
+            item.started_at = clock[0]
+            item.device = kwargs["device"]
+        return item
+
+    env.queue.transition_queue_item_if_status.side_effect = transition
+
+    attempts = []
+
+    def run_job(_services, item, _settings, _worker):
+        attempts.append(item.item_id)
+
+        if item.item_id != third.item_id and attempts.count(item.item_id) <= 2:
+            clock[0] += 2.1
+            raise RemoteInvokeError("Temporary transfer polling failure") from TimeoutError("Polling timed out")
+
+        item.status = "completed"
+        return "completed"
+
+    monkeypatch.setattr(worker_pool, "_run_remote_job", run_job)
+
+    try:
+        env.instance._run_lane(env.first)
+        scheduler = worker_pool._SCHEDULERS[id(env.queue)]
+
+        monkeypatch.setattr(
+            worker_pool._RemoteWorkerPool,
+            "ensure_workers",
+            lambda pool, workers: pool._run_lane(workers[0]),
+        )
+
+        def advance_clock(timeout):
+            clock[0] += timeout
+
+        monkeypatch.setattr(scheduler.wakeup, "wait", advance_clock)
+
+        worker_pool._run_pool_scheduler(env.services, scheduler)
+
+        assert all(item.status == "completed" for item in items.values())
+        assert attempts[:3] == list(items), f"Ready job lost its turn. Full claim sequence: {attempts}"
+    finally:
+        worker_pool.stop_remote_worker_pools(env.services)
+
+
+def test_worker_reconsidered_after_expired_retry_and_failed_handoff(alternate_worker_environment, monkeypatch):
+    import threading
+
+    env = alternate_worker_environment
+    instance = env.instance
+    item = env.item
+    item.queue_id = "default"
+    item.root_item_id = None
+
+    monkeypatch.setattr(
+        worker_pool,
+        "_POOLS",
+        {(id(env.queue), "default", "user-1"): instance},
+    )
+    monkeypatch.setattr(worker_pool, "_SCHEDULERS", {})
+    monkeypatch.setattr(
+        worker_pool,
+        "_LANE_THREAD_BUDGET",
+        worker_pool._LaneThreadBudget(),
+    )
+    monkeypatch.setattr(
+        worker_pool,
+        "_EXECUTION_SLOTS",
+        worker_pool._RemoteExecutionSlots(),
+    )
+    monkeypatch.setattr(worker_pool, "_configured_global_capacity", lambda: 2)
+    monkeypatch.setattr(worker_pool, "_configured_remote_capacity", lambda *_: 1)
+    monkeypatch.setattr(worker_pool, "_DEFERRED_LANE_RETRY_SECONDS", 0.01)
+    monkeypatch.setattr(worker_pool, "_ADMISSION_RETRY_SECONDS", 2.0)
+
+    clock = [100.0]
+    monkeypatch.setattr(worker_pool, "time", SimpleNamespace(monotonic=lambda: clock[0], sleep=worker_pool.time.sleep))
+    started_threads: set[threading.Thread] = set()
+    original_start = threading.Thread.start
+
+    def capture_start(thread):
+        original_start(thread)
+        if thread.name.startswith("invokeai-remote-pool-"):
+            started_threads.add(thread)
+
+    monkeypatch.setattr(threading.Thread, "start", capture_start)
+
+    original_start_scheduler = worker_pool._start_pool_scheduler_locked
+
+    def start_or_wake(services, state):
+        # Deferred startup and capacity polls advance virtual time, not wall time.
+        # Admission fences are advanced explicitly by the test below.
+        deadlines = (
+            value.deadline if isinstance(value, worker_pool._CapacityWait) else value
+            for value in state.pending.values()
+        )
+        due = min((deadline for deadline in deadlines if deadline is not None), default=clock[0])
+        clock[0] = max(clock[0], due)
+        return original_start_scheduler(services, state)
+
+    monkeypatch.setattr(worker_pool, "_start_pool_scheduler_locked", start_or_wake)
+
+    alternate_started = threading.Event()
+    original_wakeup_consumed = threading.Event()
+    release_alternate = threading.Event()
+    alternate_offline = threading.Event()
+    completed = threading.Event()
+
+    first_client = Mock()
+    second_client = Mock()
+
+    def probe_alternate():
+        if alternate_offline.is_set():
+            raise RemoteInvokeError("Alternate worker disconnected") from TimeoutError("Worker offline")
+        return None
+
+    second_client.get_current_item.side_effect = probe_alternate
+
+    monkeypatch.setattr(
+        worker_pool,
+        "_authorized_remote_client",
+        lambda _services, url, _user_id: (first_client if url == env.first.url else second_client),
+    )
+
+    first_key = worker_pool._worker_key(env.first.url)
+    original_ensure = worker_pool.ensure_remote_worker_pool
+
+    def observe_wakeup(services, item_id, *, worker_key=None):
+        result = original_ensure(services, item_id, worker_key=worker_key)
+        if worker_key == first_key and alternate_started.is_set() and item.status == "in_progress":
+            original_wakeup_consumed.set()
+        return result
+
+    monkeypatch.setattr(worker_pool, "ensure_remote_worker_pool", observe_wakeup)
+
+    attempts = []
+
+    def run_job(_services, candidate, _settings, worker):
+        attempts.append(worker.url)
+
+        if worker == env.first:
+            if attempts.count(worker.url) == 1:
+                raise RemoteModelTransferCapacityError("Temporary transfer capacity rejection")
+
+            candidate.status = "completed"
+            completed.set()
+            return "completed"
+
+        alternate_started.set()
+
+        if not release_alternate.wait(10):
+            raise RuntimeError("Alternate worker was not released")
+
+        alternate_offline.set()
+
+        raise RemoteInvokeError("Alternate transfer polling failed") from TimeoutError("Worker disconnected")
+
+    monkeypatch.setattr(worker_pool, "_run_remote_job", run_job)
+
+    try:
+        instance.ensure_workers((env.first,))
+
+        assert alternate_started.wait(5), "Initial alternate-worker handoff did not occur"
+
+        # The alternate holds the root before the original retry expires,
+        # regardless of how long the runner took to start either thread.
+        with worker_pool._POOL_LOCK:
+            state = worker_pool._SCHEDULERS[id(env.queue)]
+            request = (item.item_id, first_key)
+            deadline = state.admission_retries[request]
+            assert clock[0] < deadline
+            assert item.status == "in_progress"
+            clock[0] = deadline
+            state.wakeup.notify_all()
+
+        assert original_wakeup_consumed.wait(5), "Did not reproduce retry expiry during alternate ownership"
+
+        assert item.status == "in_progress"
+        assert attempts == [env.first.url, env.second.url]
+
+        release_alternate.set()
+
+        assert completed.wait(5), f"Original worker was not reconsidered. Status: {item.status}; attempts: {attempts}"
+
+        assert item.status == "completed"
+        assert attempts == [env.first.url, env.second.url, env.first.url]
+
+    finally:
+        release_alternate.set()
+        worker_pool.stop_remote_worker_pools(env.services)
+        # A retired lane is no longer in the pool's lane registry, but its
+        # thread must still finish before the fixture restores the clock.
+        for thread in tuple(started_threads):
+            thread.join(timeout=5)
+            assert not thread.is_alive(), f"{thread.name} did not stop"
 
 
 @pytest.mark.parametrize("mode", ["Remote Only", "Distributed"])
@@ -3108,7 +3494,6 @@ def test_model_transfer_rejection_settles_or_retries_without_submission(
     assert not worker_pool._SCHEDULERS
     assert not instance._active_item_ids
     assert not instance._permanent_failures
-    assert not instance._transient_handoffs
 
 
 @pytest.mark.parametrize("rejection", ["capacity", "receiver_interrupted", "transport"])

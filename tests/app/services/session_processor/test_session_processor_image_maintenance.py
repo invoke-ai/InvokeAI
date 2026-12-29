@@ -24,8 +24,8 @@ class _Queue:
         self.dequeued = 0
         self.item = SimpleNamespace(item_id=1, session_id="session-1", queue_id="default", status="pending")
 
-    def get_root_queue_item_ids(self, queue_id, user_id, statuses):
-        return [self.item.item_id] if self.item.status in statuses else []
+    def get_root_queue_item_priorities(self, queue_id, user_id, statuses):
+        return {self.item.item_id: 0} if self.item.status in statuses else {}
 
     def get_queue_item(self, item_id):
         assert item_id == self.item.item_id

@@ -120,9 +120,18 @@ def _item(
     prompt: str = "",
     created_at: str = "2026-01-01 00:00:00.000",
     started_at: Optional[str] = None,
+    remote_only: bool = False,
 ) -> int:
     graph = Graph()
     graph.add_node(PromptTestInvocation(id="prompt", prompt=prompt))
+    if remote_only:
+        graph.add_node(
+            AAARemoteWorkerDispatchInvocation(
+                id="__irw_remote_worker_dispatch__",
+                dispatch_mode="Remote Only",
+                remote_url="http://remote-worker.test:9090",
+            )
+        )
     session = GraphExecutionState(graph=graph)
     values = {
         "queue_id": QUEUE,
@@ -247,7 +256,7 @@ class TestRemoteOnlyAdmission:
         with pytest.raises(RemoteWorkerConfigurationError):
             asyncio.run(queue.enqueue_batch(QUEUE, batch, False, "alice"))
 
-        assert queue.get_root_queue_item_ids(QUEUE, "alice", ("pending", "waiting")) == []
+        assert queue.get_root_queue_item_priorities(QUEUE, "alice", ("pending", "waiting")) == {}
 
     def test_distributed_without_workers_can_render_locally(self, queue: SessionQueue, monkeypatch) -> None:
         from invokeai.app.services.config import config_default
@@ -335,7 +344,7 @@ class TestRemoteWorkerBatchParameters:
         with pytest.raises(RemoteWorkerConfigurationError, match="Batch parameters cannot modify"):
             asyncio.run(queue.enqueue_batch(QUEUE, batch, False, "alice"))
 
-        assert queue.get_root_queue_item_ids(QUEUE, "alice", ("pending", "waiting")) == []
+        assert queue.get_root_queue_item_priorities(QUEUE, "alice", ("pending", "waiting")) == {}
 
     @pytest.mark.usefixtures("approved_remote_worker")
     def test_normal_prompt_batching_remains_supported(self, queue: SessionQueue) -> None:
@@ -1933,8 +1942,336 @@ class TestExtraExecutionLanes:
         _item(database, user_id="bob", priority=9)
         _item(database, user_id="alice", status="completed")
         _item(database, user_id="alice", parent_item_id=first, root_item_id=first)
-        assert queue.get_root_queue_item_ids("default", "alice", ("pending", "waiting")) == [first, second]
-        assert queue.get_root_queue_item_ids("default", "alice", ()) == []
+        roots = queue.get_root_queue_item_priorities("default", "alice", ("pending", "waiting"))
+        assert list(roots.items()) == [(first, 3), (second, 0)]
+        assert queue.get_root_queue_item_priorities("default", "alice", ()) == {}
+
+    @pytest.fixture
+    def remote_turn_claims(self, queue: SessionQueue, approved_remote_worker):
+        from invokeai.app.invocations.remote_worker import worker_pool
+
+        worker = worker_pool.WorkerSpec("http://remote-worker.test:9090", "R1", 1)
+        services = SimpleNamespace(session_queue=queue)
+        turns: dict[int, int] = {}
+
+        def claim(excluded=None):
+            result = worker_pool._claim_for_worker(
+                services, queue_id=QUEUE, user_id="alice", worker=worker, excluded=excluded or set(), turns=turns
+            )
+            assert result is not None
+            return result[0]
+
+        def retry(item_id, excluded=None):
+            claimed = claim(excluded)
+            assert claimed.item_id == item_id
+            parked = queue.transition_queue_item_if_status(
+                item_id,
+                "waiting",
+                ("in_progress",),
+                queue_item=claimed,
+                expected_status_sequence=claimed.status_sequence,
+            )
+            assert parked is not None
+
+        def ordered():
+            priorities = queue.get_root_queue_item_priorities(QUEUE, "alice", ("pending", "waiting"))
+            return worker_pool._ordered_root_ids(priorities, turns)
+
+        return SimpleNamespace(claim=claim, retry=retry, ordered=ordered)
+
+    @pytest.mark.parametrize(
+        "attempt_time",
+        [
+            "2026-01-01 11:00:00.000",
+            "2026-01-01 12:00:00.000",
+        ],
+        ids=["clock-rollback", "identical-timestamps"],
+    )
+    def test_remote_retry_turn_is_independent_of_wall_clock(
+        self, database: Database, queue: SessionQueue, monkeypatch, attempt_time, remote_turn_claims
+    ) -> None:
+        first, second, third = [
+            _item(
+                database,
+                status="waiting",
+                created_at="2026-01-01 12:00:00.000",
+                remote_only=True,
+            )
+            for _ in range(3)
+        ]
+
+        monkeypatch.setattr(queue_queries, "now_text", lambda: attempt_time)
+
+        # Exercise actual claims and committed requeues.
+        # The first item receives another attempt while the
+        # other roots remain waiting.
+        remote_turn_claims.retry(first)
+        remote_turn_claims.retry(second)
+        remote_turn_claims.retry(first, excluded={third})
+
+        # The descriptive execution timestamps must remain accurate.
+        assert queue.get_queue_item(first).started_at == queue.get_queue_item(second).started_at
+
+        # Fresh work receives its turn, followed by the least
+        # recently attempted retry, regardless of wall-clock order.
+        assert remote_turn_claims.ordered() == [third, second, first]
+        for expected in (third, second, first):
+            claimed = remote_turn_claims.claim()
+            assert claimed.item_id == expected
+            assert (
+                queue.transition_queue_item_if_status(
+                    expected,
+                    "completed",
+                    ("in_progress",),
+                    queue_item=claimed,
+                    expected_status_sequence=claimed.status_sequence,
+                )
+                is not None
+            )
+
+    def test_remote_retry_turn_preserves_later_arrival_order(
+        self, database: Database, queue: SessionQueue, monkeypatch, remote_turn_claims
+    ) -> None:
+        stamp = "2026-01-01 12:00:00.000"
+        monkeypatch.setattr(queue_queries, "now_text", lambda: stamp)
+
+        first = _item(database, status="waiting", created_at=stamp, remote_only=True)
+        second = _item(database, status="waiting", created_at=stamp, remote_only=True)
+
+        remote_turn_claims.retry(first)
+
+        # This job was submitted after the first retry was parked.
+        third = _item(database, status="waiting", created_at=stamp, remote_only=True)
+
+        assert remote_turn_claims.ordered() == [second, first, third]
+
+        remote_turn_claims.retry(second)
+        assert remote_turn_claims.ordered() == [first, third, second]
+
+        remote_turn_claims.retry(first)
+        assert remote_turn_claims.ordered() == [third, second, first]
+
+    def test_remote_fresh_root_order_survives_clock_rollback(self, database: Database, queue: SessionQueue) -> None:
+        first = _item(
+            database,
+            status="waiting",
+            created_at="2026-01-01 12:00:00.000",
+        )
+        second = _item(
+            database,
+            status="waiting",
+            created_at="2026-01-01 11:00:00.000",
+        )
+        high_priority = _item(
+            database,
+            status="waiting",
+            priority=3,
+            created_at="2026-01-01 13:00:00.000",
+        )
+
+        # Explicit priority wins; equal-priority fresh work
+        # retains durable insertion order.
+        roots = queue.get_root_queue_item_priorities(QUEUE, "alice", ("pending", "waiting"))
+        assert list(roots.items()) == [(high_priority, 3), (first, 0), (second, 0)]
+
+    def test_remote_root_discovery_preserves_priority_and_insertion_order(
+        self, database: Database, queue: SessionQueue
+    ) -> None:
+        retry = _item(
+            database,
+            status="waiting",
+            created_at="2026-01-01 00:00:00.000",
+            started_at="2026-01-01 00:00:02.000",
+        )
+        second_retry = _item(
+            database,
+            status="waiting",
+            created_at="2026-01-01 00:00:00.000",
+            started_at="2026-01-01 00:00:02.000",
+        )
+        distributed = _item(
+            database,
+            status="pending",
+            created_at="2026-01-01 00:00:00.000",
+            started_at="2026-01-01 00:00:05.000",
+        )
+        fresh = _item(
+            database,
+            status="waiting",
+            created_at="2026-01-01 00:00:01.000",
+        )
+        tied = _item(
+            database,
+            status="waiting",
+            created_at="2026-01-01 00:00:02.000",
+        )
+        later = _item(
+            database,
+            created_at="2026-01-01 00:00:03.000",
+        )
+        high_priority = _item(
+            database,
+            priority=3,
+            created_at="2026-01-01 00:00:04.000",
+        )
+
+        with database.begin(write=True) as conn:
+            conn.execute(
+                update(session_queue)
+                .where(session_queue.c.item_id.in_([retry, second_retry, distributed]))
+                .values(device="remote:R1")
+            )
+
+        # Discovery is deliberately independent of descriptive timestamps.
+        # The guarded claim tests above protect the logical retry order.
+        roots = queue.get_root_queue_item_priorities(QUEUE, "alice", ("pending", "waiting"))
+        assert list(roots.items()) == [
+            (high_priority, 3),
+            (retry, 0),
+            (second_retry, 0),
+            (distributed, 0),
+            (fresh, 0),
+            (tied, 0),
+            (later, 0),
+        ]
+
+    @pytest.mark.usefixtures("approved_remote_worker")
+    @pytest.mark.parametrize("wall_clock", ["normal", "rollback", "identical-with-arrivals"])
+    def test_remote_scheduler_preserves_ready_turn_with_persisted_retries(
+        self, database: Database, events: TestEventService, accounts: None, monkeypatch, wall_clock: str
+    ) -> None:
+        from datetime import datetime, timezone
+        from unittest.mock import Mock
+
+        from invokeai.app.invocations.remote_worker import worker_pool
+        from invokeai.app.invocations.remote_worker.remote_client import RemoteInvokeError
+        from invokeai.app.services.shared.database.types import timestamp_text
+
+        clock = [100.0]
+        rollback = [False]
+
+        def wall_time():
+            if wall_clock == "identical-with-arrivals":
+                return 100.0
+            if rollback[0]:
+                return 190.0 - clock[0]
+            return clock[0]
+
+        def advance(seconds):
+            clock[0] += seconds
+
+        monkeypatch.setattr(
+            queue_queries,
+            "now_text",
+            lambda: timestamp_text(datetime.fromtimestamp(wall_time(), timezone.utc)),
+        )
+        monkeypatch.setattr(
+            worker_pool,
+            "time",
+            SimpleNamespace(monotonic=lambda: clock[0], sleep=advance),
+        )
+
+        queue = _service(database, events, remote_workers_enabled=True)
+        services = SimpleNamespace(
+            session_queue=queue,
+            configuration=InvokeAIAppConfig(use_memory_db=True, remote_workers_enabled=True),
+            logger=logging.getLogger("remote-scheduler-test"),
+        )
+
+        # Control when dispatch starts, without substituting queue admission.
+        with monkeypatch.context() as patch:
+            patch.setattr(worker_pool, "schedule_remote_worker_pools", Mock())
+            result = asyncio.run(
+                queue.enqueue_batch(QUEUE, _remote_worker_batch("Remote Only", runs=3), False, "alice")
+            )
+
+        first, second, third = result.item_ids
+        rollback[0] = wall_clock == "rollback"
+        later_ids: list[int] = []
+
+        monkeypatch.setattr(worker_pool, "_POOLS", {})
+        monkeypatch.setattr(worker_pool, "_SCHEDULERS", {})
+        monkeypatch.setattr(worker_pool, "_LANE_THREAD_BUDGET", worker_pool._LaneThreadBudget())
+        monkeypatch.setattr(worker_pool, "_EXECUTION_SLOTS", worker_pool._RemoteExecutionSlots())
+        monkeypatch.setattr(worker_pool, "_SLOT_LOCKS", {})
+        monkeypatch.setattr(worker_pool, "_configured_global_capacity", lambda: 1)
+        monkeypatch.setattr(
+            worker_pool,
+            "_authorized_remote_client",
+            lambda *_: SimpleNamespace(get_current_item=lambda: None),
+        )
+
+        # Run the actual scheduler and lane loops synchronously so the
+        # virtual clock does not depend on operating-system thread timing.
+        monkeypatch.setattr(worker_pool, "_start_pool_scheduler_locked", Mock(return_value=True))
+        monkeypatch.setattr(
+            worker_pool._RemoteWorkerPool,
+            "ensure_workers",
+            lambda pool, workers: pool._run_lane(workers[0]),
+        )
+
+        attempts = []
+
+        def run_job(_services, item, _settings, _worker):
+            attempts.append(item.item_id)
+
+            if wall_clock == "rollback":
+                assert item.started_at < item.created_at
+            elif wall_clock == "identical-with-arrivals":
+                assert item.started_at == item.created_at
+
+            if wall_clock == "identical-with-arrivals" and item.item_id == third:
+                # Both earlier jobs have safely requeued. Submit fresh work
+                # after their existing turns, then expire both retry fences.
+                assert queue.get_queue_item(first).status == "waiting"
+                assert queue.get_queue_item(second).status == "waiting"
+                with monkeypatch.context() as patch:
+                    patch.setattr(worker_pool, "schedule_remote_worker_pools", Mock())
+                    later = asyncio.run(
+                        queue.enqueue_batch(QUEUE, _remote_worker_batch("Remote Only", runs=3), False, "alice")
+                    )
+                later_ids.extend(later.item_ids)
+                assert worker_pool.schedule_remote_worker_pools(later.item_ids, services)
+                advance(2.1)
+
+            if item.item_id in (first, second) and attempts.count(item.item_id) <= 2:
+                advance(2.1)
+                raise RemoteInvokeError("Temporary transfer polling failure") from TimeoutError("Polling timed out")
+
+            completed = queue.transition_queue_item_if_status(
+                item.item_id,
+                "completed",
+                ("in_progress",),
+                queue_item=item,
+                expected_status_sequence=item.status_sequence,
+            )
+            assert completed is not None
+            return "completed"
+
+        monkeypatch.setattr(worker_pool, "_run_remote_job", run_job)
+
+        try:
+            assert worker_pool.schedule_remote_worker_pools(result.item_ids, services)
+            scheduler = worker_pool._SCHEDULERS[id(queue)]
+            monkeypatch.setattr(scheduler.wakeup, "wait", lambda timeout: advance(timeout))
+
+            worker_pool._run_pool_scheduler(services, scheduler)
+
+            assert attempts[:3] == [first, second, third], attempts
+            assert attempts.count(first) == 3
+            assert attempts.count(second) == 3
+            assert attempts.count(third) == 1
+            if wall_clock == "identical-with-arrivals":
+                # A retry that is now eligible must not be overtaken by
+                # arrivals made after its turn was established.
+                assert attempts[3:5] == [first, second], attempts
+                assert len(later_ids) == 3
+                assert all(attempts.count(item_id) == 1 for item_id in later_ids)
+                assert all(queue.get_queue_item(item_id).status == "completed" for item_id in later_ids)
+            assert all(queue.get_queue_item(item_id).status == "completed" for item_id in result.item_ids)
+            assert not worker_pool._SCHEDULERS
+        finally:
+            worker_pool.stop_remote_worker_pools(services)
 
     def test_parking_and_claiming_waiting_item(self, database: Database, queue: SessionQueue) -> None:
         item_id = _item(database)
@@ -2391,7 +2728,7 @@ def test_committed_remote_retry_schedules_once_when_notification_fails(
         queue.retry_items_by_id(QUEUE, [local_id, remote_id])
 
     notification.assert_called_once()
-    pending = queue.get_root_queue_item_ids(QUEUE, "alice", ("pending",))
+    pending = queue.get_root_queue_item_priorities(QUEUE, "alice", ("pending",))
     assert len(pending) == 2
     clones = {queue.get_queue_item(item_id).retried_from_item_id: item_id for item_id in pending}
     assert set(clones) == {local_id, remote_id}
@@ -2416,7 +2753,7 @@ def test_disabled_native_retry_keeps_notification_failure_contract(
     with pytest.raises(RuntimeError, match="notification unavailable"):
         queue.retry_items_by_id(QUEUE, [item_id])
 
-    [clone_id] = queue.get_root_queue_item_ids(QUEUE, "alice", ("pending",))
+    [clone_id] = queue.get_root_queue_item_priorities(QUEUE, "alice", ("pending",))
     assert queue.get_queue_item(clone_id).retried_from_item_id == item_id
     schedule.assert_not_called()
 

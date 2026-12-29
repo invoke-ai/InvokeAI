@@ -73,7 +73,7 @@ def test_resumed_parent_never_replays_side_effect_before_workflow_call(monkeypat
 
     # Present the resumed root to the real remote claim logic while a worker is
     # available, before the next local dequeue. It must not attempt a claim.
-    monkeypatch.setattr(queue, "get_root_queue_item_ids", lambda *_: [parent.item_id], raising=False)
+    monkeypatch.setattr(queue, "get_root_queue_item_priorities", lambda *_: {parent.item_id: 0}, raising=False)
     claim = Mock(side_effect=AssertionError("A resumed primary must not be remotely claimed"))
     monkeypatch.setattr(queue, "transition_queue_item_if_status", claim, raising=False)
     assert not worker_pool._has_eligible_item(runner._services, queue_id="default", user_id="user-1", worker=worker)

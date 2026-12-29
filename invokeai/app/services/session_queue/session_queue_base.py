@@ -317,10 +317,10 @@ class SessionQueueBase(ABC):
         pass
 
     @abstractmethod
-    def get_root_queue_item_ids(
+    def get_root_queue_item_priorities(
         self, queue_id: str, user_id: str, statuses: tuple[QUEUE_ITEM_STATUS, ...]
-    ) -> list[int]:
-        """List user-owned root items eligible for additional queue execution lanes."""
+    ) -> dict[int, int]:
+        """User-owned root IDs and priorities in deterministic discovery order."""
         pass
 
     @abstractmethod

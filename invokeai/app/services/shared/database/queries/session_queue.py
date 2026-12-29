@@ -121,9 +121,10 @@ _RECOVERABLE_ROOT_IDS = (
     )
     .order_by(_Q.item_id)
 )
-# Remote execution candidates exclude workflow-call children.
-_ROOT_IDS_BY_STATUS = (
-    select(_Q.item_id)
+# Remote execution candidates exclude workflow-call children. Return only
+# identity and priority; runtime claim selection owns retry ordering.
+_ROOT_PRIORITIES_BY_STATUS = (
+    select(_Q.item_id, _Q.priority)
     .where(
         _IN_QUEUE_UNINDEXED,
         _Q.user_id == bindparam("user_id"),
@@ -904,16 +905,18 @@ class SessionQueueQueries(QueryModule):
         return [int(item_id) for item_id in conn.execute(statement).scalars()]
 
     @read
-    def root_ids_by_status(self, conn: Connection, queue_id: str, user_id: str, statuses: tuple[str, ...]) -> list[int]:
-        """Root queue item ids owned by one user, highest priority then enqueue order."""
+    def root_priorities_by_status(
+        self, conn: Connection, queue_id: str, user_id: str, statuses: tuple[str, ...]
+    ) -> dict[int, int]:
+        """User-owned roots in priority and insertion order, without graph hydration."""
         if not statuses:
-            return []
-        return [
-            int(item_id)
-            for item_id in conn.execute(
-                _ROOT_IDS_BY_STATUS, {"queue_id": queue_id, "user_id": user_id, "statuses": statuses}
-            ).scalars()
-        ]
+            return {}
+        return {
+            int(item_id): int(priority)
+            for item_id, priority in conn.execute(
+                _ROOT_PRIORITIES_BY_STATUS, {"queue_id": queue_id, "user_id": user_id, "statuses": statuses}
+            )
+        }
 
     @read
     def count(self, conn: Connection, queue_id: str) -> int:

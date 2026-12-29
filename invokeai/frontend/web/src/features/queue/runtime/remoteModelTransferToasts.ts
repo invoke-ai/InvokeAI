@@ -460,7 +460,7 @@ export const createRemoteModelTransferToasts = (toaster: RemoteModelTransferToas
     }
   };
 
-  const observeQueueVersion = (itemId: number, version: QueueVersion, reconciling: boolean): void => {
+  const observeQueueVersion = (itemId: number, version: QueueVersion, reconciling: boolean): Transfer | undefined => {
     const previous = queueVersions.get(itemId);
     const current = active.get(itemId) ?? recent.get(itemId);
     if (previous && previous.sequence >= version.sequence) {
@@ -480,6 +480,17 @@ export const createRemoteModelTransferToasts = (toaster: RemoteModelTransferToas
       // Preparation may legitimately become a retry wait at the next version.
       // Keep that possibility uncertain, rather than retiring the entire attempt.
       hide(itemId, current, false);
+    } else if (
+      !reconciling &&
+      current?.disconnected &&
+      !current.blocked &&
+      current.value.phase === 'retrying' &&
+      (version.status === 'waiting' || version.status === 'pending') &&
+      version.sequence === current.value.claimSequence + 1
+    ) {
+      // The matching queue boundary may arrive after preparation became uncertain.
+      // Reconcile the retained attempt without requiring another progress event.
+      return current;
     }
   };
 
@@ -524,8 +535,20 @@ export const createRemoteModelTransferToasts = (toaster: RemoteModelTransferToas
       hide(itemId, activeEntry, false);
     }
     if (entry && order === 0) {
-      // Preserve an existing settlement or retry boundary for the same attempt.
-      rememberItem(recent, itemId, { ...entry, toastId: undefined, disconnected: true });
+      // Retain a retry for the exact unsettled attempt, without rolling its phase back on delayed progress.
+      const advancesToRetry =
+        !entry.blocked &&
+        !isResult(entry.value) &&
+        entry.value.phase !== 'retrying' &&
+        value.phase === 'retrying' &&
+        entry.queueId === queueId &&
+        attemptId(entry.value) === attemptId(value);
+      rememberItem(recent, itemId, {
+        ...entry,
+        value: advancesToRetry ? value : entry.value,
+        toastId: undefined,
+        disconnected: true,
+      });
     } else {
       // Keep uncertainty even when no loading toast was created for this attempt.
       rememberItem(recent, itemId, { value, queueId, blocked: isResult(value), disconnected: true });
@@ -912,7 +935,10 @@ export const subscribeRemoteModelTransferToasts = (
         if (previous && previous.sequence >= sequence) {
           return;
         }
-        sink.observeQueueVersion(itemId, version, request !== undefined);
+        const retry = sink.observeQueueVersion(itemId, version, request !== undefined);
+        if (retry && retry.queueId === event.queue_id) {
+          reconcile(retry.value, retry.queueId, true);
+        }
         if (request) {
           request.observedVersion = version;
           if (request.progress && obsoleteProgress(request.progress, version)) {
@@ -922,6 +948,15 @@ export const subscribeRemoteModelTransferToasts = (
               request.controller?.abort();
               pump();
             }
+          } else if (
+            request.readyAt === Infinity &&
+            request.progress?.phase === 'retrying' &&
+            sequence === request.progress.claimSequence + 1
+          ) {
+            // The matching retry boundary is new evidence. Its version has already been recorded,
+            // so duplicate events cannot continually replenish the exhausted read budget.
+            restartRead(request);
+            pump();
           }
         }
       }

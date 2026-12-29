@@ -1114,6 +1114,236 @@ describe('remote model transfer socket subscription', () => {
         }
       );
 
+      it('restores a retry wait from its matching queue status without another progress event', async () => {
+        await withSubscription(async (emit, connection) => {
+          connection('disconnected');
+          connection('connected');
+
+          vi.mocked(getQueueItem).mockResolvedValueOnce(queueItem(10, 'in_progress', 3));
+
+          const retry = transfer(10, 'retrying', 'a', undefined, 3);
+          emit('invocation_progress', retry);
+          await flushReconciliation();
+
+          // The snapshot cannot yet confirm the retry boundary.
+          expect(toaster.create).not.toHaveBeenCalled();
+
+          vi.mocked(getQueueItem).mockResolvedValue(queueItem(10, 'waiting', 4));
+
+          const waiting = { ...status(10, 'waiting'), status_sequence: 4 };
+          emit('queue_item_status_changed', waiting);
+          await flushReconciliation();
+
+          // The matching queue version must restore the retained retry.
+          expect(toaster.create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ type: 'loading' }));
+
+          // Duplicate status events must not duplicate notifications.
+          emit('queue_item_status_changed', waiting);
+          await flushReconciliation();
+          expect(toaster.create).toHaveBeenCalledTimes(1);
+
+          // A newer claim invalidates the previous retry notice.
+          emit('queue_item_status_changed', {
+            ...status(10, 'in_progress'),
+            status_sequence: 5,
+          });
+          expect(toaster.dismiss).toHaveBeenCalledTimes(1);
+
+          // Delayed status delivery must not resurrect the old attempt.
+          emit('queue_item_status_changed', waiting);
+          await flushReconciliation();
+          expect(toaster.create).toHaveBeenCalledTimes(1);
+        });
+      });
+
+      it.each(['waiting', 'pending'] as const)(
+        'retains an uncertain retry after preparation until the matching %s version',
+        async (queueStatus) => {
+          await withSubscription(async (emit, connection) => {
+            connection('disconnected');
+            connection('connected');
+
+            const preparation = transfer(10, 'preparing', 'a', undefined, 3);
+            const retry = transfer(10, 'retrying', 'a', undefined, 3);
+
+            vi.mocked(getQueueItem).mockResolvedValueOnce(queueItem(10, 'in_progress', 3));
+            emit('invocation_progress', preparation);
+            await flushReconciliation();
+            expect(toaster.create).not.toHaveBeenCalled();
+
+            vi.mocked(getQueueItem).mockResolvedValueOnce(queueItem(10, 'in_progress', 3));
+            emit('invocation_progress', retry);
+            await flushReconciliation();
+            expect(toaster.create).not.toHaveBeenCalled();
+            expect(getQueueItem).toHaveBeenCalledTimes(2);
+
+            // Delayed preparation must not erase the retry boundary.
+            vi.mocked(getQueueItem).mockResolvedValueOnce(queueItem(10, 'in_progress', 3));
+            emit('invocation_progress', preparation);
+            await flushReconciliation();
+            expect(toaster.create).not.toHaveBeenCalled();
+
+            vi.mocked(getQueueItem).mockResolvedValueOnce(queueItem(10, queueStatus, 4));
+            emit('queue_item_status_changed', {
+              ...status(10, queueStatus),
+              status_sequence: 4,
+            });
+            await flushReconciliation();
+
+            expect(toaster.create).toHaveBeenCalledExactlyOnceWith(
+              expect.objectContaining({ type: 'loading', description: 'Waiting to retry the model transfer…' })
+            );
+          });
+        }
+      );
+
+      it.each([
+        ['waiting', true],
+        ['pending', true],
+        ['waiting', false],
+        ['pending', false],
+      ] as const)(
+        'restarts exhausted retry reconciliation at %s once (API recovered: %s)',
+        async (queueStatus, recovered) => {
+          vi.useFakeTimers();
+          try {
+            await withSubscription(async (emit, connection) => {
+              connection('disconnected');
+              connection('connected');
+              vi.mocked(getQueueItem).mockRejectedValue(new ApiError('Temporarily unavailable', 503));
+              emit('invocation_progress', transfer(10, 'retrying', 'a', undefined, 3));
+              await vi.advanceTimersByTimeAsync(60_000);
+              expect(getQueueItem).toHaveBeenCalledTimes(4);
+              const loading = () =>
+                vi.mocked(toaster.create).mock.calls.filter(([options]) => options.type === 'loading');
+              expect(loading()).toHaveLength(0);
+              expect(toaster.create).toHaveBeenCalledWith(expect.objectContaining({ type: 'error' }));
+
+              const matching = { ...status(10, queueStatus), status_sequence: 4 };
+              if (recovered) {
+                vi.mocked(getQueueItem).mockResolvedValue(queueItem(10, queueStatus, 4));
+              }
+              emit('queue_item_status_changed', { ...matching, queue_id: 'other' });
+              emit('queue_item_status_changed', { ...matching, user_id: 'user-2' });
+              await vi.advanceTimersByTimeAsync(60_000);
+              expect(getQueueItem).toHaveBeenCalledTimes(4);
+              expect(loading()).toHaveLength(0);
+
+              emit('queue_item_status_changed', matching);
+              emit('queue_item_status_changed', matching);
+              await vi.advanceTimersByTimeAsync(60_000);
+              expect(getQueueItem).toHaveBeenCalledTimes(recovered ? 5 : 8);
+              expect(loading()).toHaveLength(recovered ? 1 : 0);
+              if (recovered) {
+                expect(loading()[0]?.[0]).toMatchObject({ description: 'Waiting to retry the model transfer…' });
+              }
+
+              // The same version cannot replenish a finite read budget indefinitely.
+              emit('queue_item_status_changed', matching);
+              await vi.advanceTimersByTimeAsync(60_000);
+              expect(getQueueItem).toHaveBeenCalledTimes(recovered ? 5 : 8);
+              expect(loading()).toHaveLength(recovered ? 1 : 0);
+            });
+          } finally {
+            vi.useRealTimers();
+          }
+        }
+      );
+
+      it.each([
+        'cancellation',
+        'newer claim',
+        'account change',
+        'persisted cancellation',
+        'persisted newer claim',
+        'different owner',
+      ] as const)('does not restore an automatically reconciled retry after %s', async (outcome) => {
+        await withSubscription(async (emit, connection) => {
+          connection('disconnected');
+          connection('connected');
+
+          vi.mocked(getQueueItem).mockResolvedValueOnce(queueItem(10, 'in_progress', 3));
+
+          emit('invocation_progress', transfer(10, 'retrying', 'a', undefined, 3));
+          await flushReconciliation();
+          expect(toaster.create).not.toHaveBeenCalled();
+
+          let resolve: ((item: QueueServerItemDTO) => void) | undefined;
+
+          vi.mocked(getQueueItem).mockReturnValueOnce(
+            new Promise((done) => {
+              resolve = done;
+            })
+          );
+
+          emit('queue_item_status_changed', {
+            ...status(10, 'waiting'),
+            status_sequence: 4,
+          });
+
+          expect(getQueueItem).toHaveBeenCalledTimes(2);
+          expect(resolve).toBeDefined();
+
+          let snapshot = queueItem(10, 'waiting', 4);
+
+          switch (outcome) {
+            case 'cancellation':
+              emit('queue_item_status_changed', {
+                ...status(10, 'canceled'),
+                status_sequence: 5,
+              });
+              break;
+            case 'newer claim':
+              emit('queue_item_status_changed', {
+                ...status(10, 'in_progress'),
+                status_sequence: 5,
+              });
+              break;
+            case 'account change':
+              accountLifecycle.invalidate();
+              break;
+            case 'persisted cancellation':
+              snapshot = queueItem(10, 'canceled', 5);
+              break;
+            case 'persisted newer claim':
+              snapshot = queueItem(10, 'in_progress', 5);
+              break;
+            case 'different owner':
+              snapshot = { ...snapshot, user_id: 'user-2' };
+              break;
+          }
+
+          resolve?.(snapshot);
+          await flushReconciliation();
+
+          expect(toaster.create).not.toHaveBeenCalled();
+        });
+      });
+
+      it('restores an uncertain retry at its matching pending version', async () => {
+        await withSubscription(async (emit, connection) => {
+          connection('disconnected');
+          connection('connected');
+
+          vi.mocked(getQueueItem).mockResolvedValueOnce(queueItem(10, 'in_progress', 3));
+
+          emit('invocation_progress', transfer(10, 'retrying', 'a', undefined, 3));
+          await flushReconciliation();
+          expect(toaster.create).not.toHaveBeenCalled();
+
+          vi.mocked(getQueueItem).mockResolvedValueOnce(queueItem(10, 'pending', 4));
+
+          emit('queue_item_status_changed', {
+            ...status(10, 'pending'),
+            status_sequence: 4,
+          });
+
+          await flushReconciliation();
+
+          expect(toaster.create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ type: 'loading' }));
+        });
+      });
+
       it('restores a retry wait when a previously uncertain claim is authoritatively waiting', async () => {
         await withSubscription(async (emit, connection) => {
           connection('disconnected');

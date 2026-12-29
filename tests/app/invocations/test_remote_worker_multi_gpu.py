@@ -185,7 +185,11 @@ def test_two_gpu_pool_runs_two_remote_jobs_concurrently(monkeypatch: pytest.Monk
     monkeypatch.setattr(worker_pool, "_claim_for_worker", claim)
     monkeypatch.setattr(worker_pool, "_run_remote_job", run_job)
 
-    services = SimpleNamespace(logger=Mock(), configuration=SimpleNamespace(multiuser=False))
+    services = SimpleNamespace(
+        logger=Mock(),
+        configuration=SimpleNamespace(multiuser=False),
+        session_queue=SimpleNamespace(),
+    )
     pool = worker_pool._RemoteWorkerPool(services=services, queue_id="default", user_id="alice")
     pool.ensure_workers((_worker(),))
     threads = list(pool._lanes.values())

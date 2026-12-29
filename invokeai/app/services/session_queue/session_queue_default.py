@@ -636,10 +636,10 @@ class SessionQueue(SessionQueueBase):
     ) -> Optional[SessionQueueItem]:
         return self._get_queue_item_by_status_for_api(queue_id, "pending", origin_prefix, owner_id)
 
-    def get_root_queue_item_ids(
+    def get_root_queue_item_priorities(
         self, queue_id: str, user_id: str, statuses: tuple[QUEUE_ITEM_STATUS, ...]
-    ) -> list[int]:
-        return self._queries.session_queue.root_ids_by_status(queue_id, user_id, statuses)
+    ) -> dict[int, int]:
+        return self._queries.session_queue.root_priorities_by_status(queue_id, user_id, statuses)
 
     def transition_queue_item_if_status(
         self,

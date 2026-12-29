@@ -5,6 +5,7 @@ import re
 import threading
 import time
 import uuid
+from collections.abc import Iterable, Iterator
 from copy import deepcopy
 from dataclasses import dataclass, replace
 from typing import Any, Callable, Collection, Literal
@@ -58,6 +59,7 @@ _SLOT_LOCKS_GUARD = threading.Lock()
 _SLOT_LOCKS: WeakValueDictionary[str, "_RemoteHostSlots"] = WeakValueDictionary()
 _MAX_REMOTE_LANES = 16
 _CAPACITY_CACHE_SECONDS = 30.0
+_POOL_HISTORY_PRUNE_SECONDS = 5.0
 
 
 @dataclass(frozen=True)
@@ -543,17 +545,17 @@ class _RemoteQueueRecoveryError(RuntimeError):
     """A persisted-root scan or claim failed; the lane must leave a recovery wakeup."""
 
 
-def _queue_item_ids(
+def _queue_root_priorities(
     services: Any,
     *,
     queue_id: str,
     user_id: str,
     statuses: tuple[str, ...],
-) -> list[int]:
+) -> dict[int, int]:
     if not statuses:
-        return []
+        return {}
     try:
-        return services.session_queue.get_root_queue_item_ids(queue_id, user_id, statuses)
+        return services.session_queue.get_root_queue_item_priorities(queue_id, user_id, statuses)
     except Exception as exc:
         raise _RemoteQueueRecoveryError("Could not read remote queue roots") from exc
 
@@ -573,7 +575,7 @@ def _queue_item_for_scan(services: Any, item_id: int) -> Any | None:
 def _cancel_revoked_remote_only_items(services: Any, queue_id: str, user_id: str) -> None:
     from invokeai.app.services.session_queue.session_queue_common import SessionQueueItemNotFoundError
 
-    item_ids = _queue_item_ids(services, queue_id=queue_id, user_id=user_id, statuses=("pending", "waiting"))
+    item_ids = _queue_root_priorities(services, queue_id=queue_id, user_id=user_id, statuses=("pending", "waiting"))
     for item in iter_queued_remote_only_items(services.session_queue, user_id, item_ids):
         try:
             _cancel_if_owner_revoked(services, item)
@@ -641,23 +643,20 @@ def _settle_unacknowledged_claim(
             delay = min(delay * 2, 2.0)
 
 
-def _claim_for_worker(
+def _iter_worker_candidates(
     services: Any,
     *,
     queue_id: str,
     user_id: str,
     worker: WorkerSpec,
     excluded: set[int],
-    local_reservation: int = 0,
-) -> tuple[Any, PoolSettings, WorkerSpec] | None:
-    from invokeai.app.services.session_processor.session_processor_default import storage_maintenance_claim_guard
-
-    if _queue_is_paused(services):
-        return None
-    queue = services.session_queue
-    reserved = 0
+    item_ids: Iterable[int] | None = None,
+) -> Iterator[tuple[int, Any, PoolSettings, WorkerSpec]]:
+    """Read authorized, unclaimed roots in the supplied discovery or claim order."""
     excluded = excluded | _admission_retry_exclusions(services, worker)
-    for item_id in _queue_item_ids(services, queue_id=queue_id, user_id=user_id, statuses=("pending", "waiting")):
+    if item_ids is None:
+        item_ids = _queue_root_priorities(services, queue_id=queue_id, user_id=user_id, statuses=("pending", "waiting"))
+    for item_id in item_ids:
         if item_id in excluded:
             continue
         candidate = _queue_item_for_scan(services, item_id)
@@ -667,8 +666,66 @@ def _claim_for_worker(
         if settings is None:
             continue
         job_worker = _matching_worker(settings, worker)
-        if job_worker is None:
-            continue
+        if job_worker is not None:
+            yield item_id, candidate, settings, job_worker
+
+
+def _ordered_root_ids(priorities: dict[int, int], turns: dict[int, int]) -> list[int]:
+    # A fresh root's item ID is its insertion position. A consumed turn moves
+    # behind the existing backlog; insertion order resolves retries at the same
+    # boundary. Only attempted live roots require history, not ordinary backlog.
+    if not turns:
+        return list(priorities)
+    retry_rank = {item_id: rank for rank, item_id in enumerate(turns, 1)}
+    return sorted(
+        priorities,
+        key=lambda item_id: (-priorities[item_id], turns.get(item_id, item_id), retry_rank.get(item_id, 0)),
+    )
+
+
+def _claim_for_worker(
+    services: Any,
+    *,
+    queue_id: str,
+    user_id: str,
+    worker: WorkerSpec,
+    excluded: set[int],
+    local_reservation: int = 0,
+    turns: dict[int, int] | None = None,
+    active_item_ids: Collection[int] = (),
+) -> tuple[Any, PoolSettings, WorkerSpec] | None:
+    from invokeai.app.services.session_processor.session_processor_default import storage_maintenance_claim_guard
+
+    if _queue_is_paused(services):
+        return None
+    queue = services.session_queue
+    priorities = _queue_root_priorities(services, queue_id=queue_id, user_id=user_id, statuses=("pending", "waiting"))
+    if turns is None:
+        turns = {}
+    for item_id in tuple(turns):
+        if item_id not in priorities and item_id not in active_item_ids:
+            del turns[item_id]
+    ordered_ids = _ordered_root_ids(priorities, turns)
+
+    # Rotation must not change the existing native reservation. Only when
+    # rotation differs from discovery order during the local grace period do
+    # we need a separate eligibility scan for the reserved Distributed roots.
+    if local_reservation and ordered_ids != list(priorities):
+        reserved_ids: set[int] = set()
+        for item_id, _, settings, _ in _iter_worker_candidates(
+            services, queue_id=queue_id, user_id=user_id, worker=worker, excluded=excluded, item_ids=priorities
+        ):
+            if settings.mode == "Distributed":
+                reserved_ids.add(item_id)
+                if len(reserved_ids) == local_reservation:
+                    break
+        excluded = excluded | reserved_ids
+        local_reservation = 0
+
+    reserved = 0
+    for item_id, candidate, settings, job_worker in _iter_worker_candidates(
+        services, queue_id=queue_id, user_id=user_id, worker=worker, excluded=excluded, item_ids=ordered_ids
+    ):
         # Preserve the earliest eligible Distributed work for the idle Local GPUs.
         # Remote Only remains remote-only and never participates in this reservation.
         if settings.mode == "Distributed" and reserved < local_reservation:
@@ -708,6 +765,11 @@ def _claim_for_worker(
             )
             raise _RemoteQueueRecoveryError(f"Could not claim remote queue item {item_id}") from claim_error
         if claimed is not None:
+            # A confirmed guarded claim consumes one opportunity. Keep the
+            # boundary monotonic even when higher-ID roots were deleted.
+            boundary = max(max(priorities), max(turns.values(), default=0))
+            turns.pop(item_id, None)
+            turns[item_id] = boundary
             return claimed, settings, job_worker
     return None
 
@@ -720,22 +782,15 @@ def _has_eligible_item(
     worker: WorkerSpec,
     excluded: set[int] | None = None,
 ) -> bool:
-    excluded = (excluded or set()) | _admission_retry_exclusions(services, worker)
-    for item_id in _queue_item_ids(
-        services,
-        queue_id=queue_id,
-        user_id=user_id,
-        statuses=("pending", "waiting"),
-    ):
-        if item_id in excluded:
-            continue
-        item = _queue_item_for_scan(services, item_id)
-        if item is None:
-            continue
-        settings = _settings_for_remote_claim(item)
-        if settings is not None and _matching_worker(settings, worker) is not None:
-            return True
-    return False
+    return (
+        next(
+            _iter_worker_candidates(
+                services, queue_id=queue_id, user_id=user_id, worker=worker, excluded=excluded or set()
+            ),
+            None,
+        )
+        is not None
+    )
 
 
 def _settle_remote_claim(
@@ -1994,13 +2049,14 @@ class _RemoteWorkerPool:
         self._claim_guard = threading.Lock()
         self._stop_event = threading.Event()
         self._active_item_ids: set[int] = set()
+        self._retry_turns: dict[int, int] = {}
         self._permanent_failures: dict[int, set[str]] = {}
-        self._transient_handoffs: set[int] = set()
         self._last_failure_prune: float | None = None
         self._lanes: dict[tuple[str, int], threading.Thread] = {}
         self._capacity_cache: dict[str, tuple[int, float]] = {}
         self._host_slots: dict[str, _RemoteHostSlots] = {}
         self._starting_workers: set[str] = set()
+        # Startup and physical lane lifetimes reserve registry ownership.
         # Protected by _POOL_LOCK, not by _guard.
         self._starting = 0
 
@@ -2031,6 +2087,10 @@ class _RemoteWorkerPool:
             self._host_slots.pop(lane_key[0], None)
 
     def _run_registered_lane(self, worker: WorkerSpec, lane_key: tuple[str, int]) -> None:
+        # Lane deregistration precedes recovery publication. Keep the existing
+        # registry reservation until that handoff and settlement have finished.
+        with _POOL_LOCK:
+            self._starting += 1
         rescan = False
         try:
             self._run_lane(worker)
@@ -2038,35 +2098,38 @@ class _RemoteWorkerPool:
             rescan = True
             self.services.logger.warning(f"Remote Workers: {exc}; retrying eligible persisted roots")
         finally:
-            with self._guard:
-                self._forget_lane_locked(lane_key, threading.current_thread())
-            if rescan:
-                # Retire the lane before asking the bounded scheduler to
-                # recover eligible persisted roots after a failed scan or claim.
-                _request_pool_rescan(self.services)
-            _reclaim_idle_pool(self)
+            try:
+                with self._guard:
+                    self._forget_lane_locked(lane_key, threading.current_thread())
+                if rescan:
+                    _request_pool_rescan(self.services)
+            finally:
+                with _POOL_LOCK:
+                    self._starting -= 1
+                _reclaim_idle_pool(self)
 
     def _pending_worker_ids(self, worker: WorkerSpec, excluded: set[int] | None = None) -> list[int]:
         # Use persisted roots, not just the submission which happened to wake
         # this pool. That submission may be claimed or canceled before retry.
-        excluded = (excluded or set()) | _admission_retry_exclusions(self.services, worker)
-        item_ids = []
-        for item_id in _queue_item_ids(
-            self.services, queue_id=self.queue_id, user_id=self.user_id, statuses=("pending", "waiting")
-        ):
-            if item_id in excluded:
-                continue
-            item = _queue_item_for_scan(self.services, item_id)
-            if item is None:
-                continue
-            settings = _settings_for_remote_claim(item)
-            if settings is None or _matching_worker(settings, worker) is None:
-                continue
-            item_ids.append(item_id)
-        return item_ids
+        return [
+            item_id
+            for item_id, _, _, _ in _iter_worker_candidates(
+                self.services,
+                queue_id=self.queue_id,
+                user_id=self.user_id,
+                worker=worker,
+                excluded=excluded or set(),
+            )
+        ]
 
-    def _defer_pending_worker(self, worker: WorkerSpec, excluded: set[int] | None = None) -> None:
-        _defer_worker_lanes(self._pending_worker_ids(worker, excluded), self.services, _worker_key(worker.url))
+    def _defer_pending_worker(
+        self, worker: WorkerSpec, excluded: set[int] | None = None, *, capacity_wait: bool = False
+    ) -> None:
+        item_ids = self._pending_worker_ids(worker, excluded)
+        if capacity_wait:
+            _defer_worker_lanes(item_ids, self.services, _worker_key(worker.url), capacity_wait=True)
+        else:
+            _defer_worker_lanes(item_ids, self.services, _worker_key(worker.url))
 
     def _yield_registered_lane(
         self, worker: WorkerSpec, excluded: set[int], *, retry_item_id: int | None = None
@@ -2097,24 +2160,26 @@ class _RemoteWorkerPool:
         for worker in workers:
             if self._is_stopping():
                 return
-            if not self._ensure_worker(worker) and not self._is_stopping():
-                self._defer_pending_worker(worker)
+            result = self._ensure_worker(worker)
+            if result != "ready" and not self._is_stopping():
+                if result == "capacity":
+                    self._defer_pending_worker(worker, capacity_wait=True)
+                else:
+                    self._defer_pending_worker(worker)
 
-    def _ensure_worker(self, worker: WorkerSpec) -> bool:
-        """Reserve startup without holding the lane registry lock during a network probe.
-
-        False means the existing scheduler must retry for a lane permit or
-        a concurrent startup. Do not lose the wakeup if that startup fails.
-        """
+    def _ensure_worker(self, worker: WorkerSpec) -> Literal["ready", "retry", "capacity"]:
+        """Distinguish physical permit contention from other startup retries."""
         key = _worker_key(worker.url)
         with self._guard:
             if self._is_stopping():
-                return True
+                return "ready"
             if key in self._starting_workers:
-                return False
+                return "retry"
             limit = _configured_global_capacity()
-            if not any(url == key for url, _ in self._lanes) and not _LANE_THREAD_BUDGET.available(limit):
-                return False
+            if not any(url == key for url, _ in self._lanes) and (
+                not _LANE_THREAD_BUDGET.available(limit) or not _capacity_turn_allows_start(self.services)
+            ):
+                return "capacity"
             cached = self._capacity_cache.get(key)
             self._starting_workers.add(key)
 
@@ -2132,7 +2197,7 @@ class _RemoteWorkerPool:
         with self._guard:
             try:
                 if self._is_stopping():
-                    return True
+                    return "ready"
                 self._capacity_cache[key] = cached
                 # Share capacity across local users of the same remote URL.
                 slots = _slot_lock(worker)
@@ -2140,11 +2205,13 @@ class _RemoteWorkerPool:
                 limit = _configured_global_capacity()
                 for lane_number in range(min(capacity, limit)):
                     if self._is_stopping():
-                        return True
+                        return "ready"
                     lane_key = (key, lane_number)
                     thread = self._lanes.get(lane_key)
                     if thread is not None and thread.is_alive():
                         continue
+                    if not _capacity_turn_allows_start(self.services):
+                        return "capacity"
                     thread = threading.Thread(
                         target=self._run_registered_lane,
                         args=(worker, lane_key),
@@ -2159,11 +2226,11 @@ class _RemoteWorkerPool:
                         self._forget_lane_locked(lane_key, thread)
                         self.services.logger.warning(f"Remote Workers: could not start worker lane: {exc}")
                         # The existing scheduler retries the persisted eligible roots.
-                        return False
+                        return "retry"
                     if not started:
                         self._forget_lane_locked(lane_key, thread)
-                        return False
-                return True
+                        return "capacity"
+                return "ready"
             finally:
                 self._starting_workers.discard(key)
                 if not any(url == key for url, _ in self._lanes):
@@ -2190,24 +2257,27 @@ class _RemoteWorkerPool:
         return True
 
     def _prune_permanent_failures(self, *, force: bool = False) -> None:
-        """Remove settled failure and handoff records with _claim_guard held."""
-        if not self._permanent_failures and not self._transient_handoffs:
+        """Remove settled failure records with _claim_guard held."""
+        if not self._permanent_failures:
             return
 
         now = time.monotonic()
 
-        if not force and self._last_failure_prune is not None and now - self._last_failure_prune < 5.0:
+        if (
+            not force
+            and self._last_failure_prune is not None
+            and now - self._last_failure_prune < _POOL_HISTORY_PRUNE_SECONDS
+        ):
             return
 
         self._last_failure_prune = now
 
-        for item_id in self._permanent_failures.keys() | self._transient_handoffs:
+        for item_id in tuple(self._permanent_failures):
             if item_id in self._active_item_ids:
                 continue
 
             if _status(self.services, item_id) in {"completed", "failed", "canceled", "cancelled"}:
                 self._permanent_failures.pop(item_id, None)
-                self._transient_handoffs.discard(item_id)
 
     def _excluded_for_worker(self, worker: WorkerSpec, excluded: set[int], *, include_active: bool = True) -> set[int]:
         """Called with _claim_guard held."""
@@ -2227,24 +2297,38 @@ class _RemoteWorkerPool:
         last_unavailable_log = 0.0
         local_preference_first_seen: float | None = None
         attempted = False
-        blocked = False
 
         while not self._is_stopping():
             # Offline and paused lanes must not keep authenticating for revoked owners.
             if not _remote_owner_is_active(self.services, self.user_id):
                 _cancel_revoked_remote_only_items(self.services, self.queue_id, self.user_id)
                 return
+            if excluded:
+                # Native fallback may settle after this lane releases ownership.
+                # Keep live roots (including active native claims), but never
+                # treat a failed cleanup read as proof that a root has settled.
+                try:
+                    live = _queue_root_priorities(
+                        self.services,
+                        queue_id=self.queue_id,
+                        user_id=self.user_id,
+                        statuses=("pending", "waiting", "in_progress"),
+                    )
+                except _RemoteQueueRecoveryError:
+                    pass
+                else:
+                    excluded.intersection_update(live)
             with self._claim_guard:
                 self._prune_permanent_failures(force=not attempted)
                 worker_excluded = self._excluded_for_worker(worker, excluded, include_active=False)
 
-            # Let a deferred pool make progress at a safe job boundary. The
-            # first pass always gets a chance to claim. Preserve the local
-            # preference grace and per-lane failure exclusions during normal
-            # execution; an unavailable or paused lane can still retire.
+            # Preserve the ready turn across a slow availability probe.
+            probe_exclusions = _admission_retry_exclusions(self.services, worker)
+
+            # Failure exclusions limit candidate selection, not safe lane retirement.
+            # Preserve the local-preference grace and exclude failed roots from the wakeup scan.
             if (
                 attempted
-                and (not worker_excluded or blocked)
                 and (
                     local_preference_first_seen is None
                     or time.monotonic() - local_preference_first_seen >= _LOCAL_PREFERENCE_GRACE_SECONDS
@@ -2254,14 +2338,13 @@ class _RemoteWorkerPool:
                 self._yield_registered_lane(worker, worker_excluded)
                 return
             attempted = True
-            blocked = False
 
             if not _has_eligible_item(
                 self.services,
                 queue_id=self.queue_id,
                 user_id=self.user_id,
                 worker=worker,
-                excluded=worker_excluded,
+                excluded=worker_excluded | probe_exclusions,
             ):
                 local_preference_first_seen = None
                 idle_checks += 1
@@ -2274,14 +2357,12 @@ class _RemoteWorkerPool:
 
             idle_checks = 0
             if _queue_is_paused(self.services) or storage_maintenance_active(self.services):
-                blocked = True
                 local_preference_first_seen = None
                 time.sleep(0.25)
                 continue
 
             lock = _slot_lock(worker)
             if not lock.acquire(blocking=False):
-                blocked = True
                 time.sleep(0.05)
                 continue
 
@@ -2290,7 +2371,6 @@ class _RemoteWorkerPool:
             try:
                 execution_acquired = _EXECUTION_SLOTS.acquire(_configured_global_capacity())
                 if not execution_acquired:
-                    blocked = True
                     retry_delay = 0.05
                     continue
 
@@ -2333,7 +2413,6 @@ class _RemoteWorkerPool:
                                 f"will retry while eligible work remains: {exc}"
                             )
                             last_unavailable_log = now
-                        blocked = True
                         retry_delay = 2.0
                         continue
 
@@ -2344,7 +2423,6 @@ class _RemoteWorkerPool:
                     _cancel_revoked_remote_only_items(self.services, self.queue_id, self.user_id)
                     return
                 if _queue_is_paused(self.services):
-                    blocked = True
                     local_preference_first_seen = None
                     continue
 
@@ -2360,8 +2438,10 @@ class _RemoteWorkerPool:
                         queue_id=self.queue_id,
                         user_id=self.user_id,
                         worker=worker,
-                        excluded=worker_excluded,
+                        excluded=worker_excluded | probe_exclusions,
                         local_reservation=local_reservation,
+                        turns=self._retry_turns,
+                        active_item_ids=self._active_item_ids,
                     )
                     if claimed is not None:
                         self._active_item_ids.add(int(claimed[0].item_id))
@@ -2373,7 +2453,6 @@ class _RemoteWorkerPool:
                             _destination_policy().authorize(worker.url)
                         except RemoteWorkerPolicyError:
                             raise _RemoteQueueRecoveryError("Worker destination policy changed before claim") from None
-                    blocked = True
                     retry_delay = 0.05
                     continue
 
@@ -2382,6 +2461,7 @@ class _RemoteWorkerPool:
                 retry_workers: set[str] = set()
                 requeued = False
                 retry_admission = False
+                outcome = None
                 try:
                     if probe_rejection is not None:
                         if _cancel_if_owner_revoked(self.services, queue_item):
@@ -2463,12 +2543,9 @@ class _RemoteWorkerPool:
                         retry_admission = True
                         item_id = int(queue_item.item_id)
                         with self._claim_guard:
-                            if item_id not in self._transient_handoffs:
-                                retry_workers = {_worker_key(candidate.url) for candidate in settings.workers}
-                                retry_workers.discard(_worker_key(job_worker.url))
-                                retry_workers.difference_update(self._permanent_failures.get(item_id, set()))
-                                if retry_workers:
-                                    self._transient_handoffs.add(item_id)
+                            retry_workers = {_worker_key(candidate.url) for candidate in settings.workers}
+                            retry_workers.discard(_worker_key(job_worker.url))
+                            retry_workers.difference_update(self._permanent_failures.get(item_id, set()))
 
                     requeued = _requeue(
                         self.services,
@@ -2495,10 +2572,16 @@ class _RemoteWorkerPool:
                     finally:
                         with self._claim_guard:
                             self._active_item_ids.discard(item_id)
-                            if item_id in self._permanent_failures or item_id in self._transient_handoffs:
+                            if outcome in {"completed", "failed", "canceled", "cancelled"}:
+                                self._retry_turns.pop(item_id, None)
+                            if item_id in excluded or item_id in self._permanent_failures:
                                 if _status(self.services, item_id) in {"completed", "failed", "canceled", "cancelled"}:
                                     self._permanent_failures.pop(item_id, None)
-                                    self._transient_handoffs.discard(item_id)
+                                    self._retry_turns.pop(item_id, None)
+                                    excluded.discard(item_id)
+                                elif _worker_key(job_worker.url) in self._permanent_failures.get(item_id, set()):
+                                    # The pool owns this exclusion across lane retirement.
+                                    excluded.discard(item_id)
 
                         if requeued:
                             for worker_key in sorted(retry_workers):
@@ -2537,8 +2620,8 @@ def _reclaim_idle_pool(pool: _RemoteWorkerPool) -> None:
             # Registered lanes own their active IDs until their job is settled.
             # In particular, never reclaim a pool that still reports active work.
             if not pool._lanes and not pool._active_item_ids and not pool._starting_workers:
-                if (pool._permanent_failures or pool._transient_handoffs) and key[0] in _SCHEDULERS:
-                    # A deferred worker may still need this failure history.
+                if (pool._permanent_failures or pool._retry_turns) and key[0] in _SCHEDULERS:
+                    # Deferred work may still need its failure history and turn.
                     return
                 del _POOLS[key]
         finally:
@@ -2664,11 +2747,18 @@ _ADMISSION_RETRY_SECONDS = 2.0
 _ScheduleRequest = int | tuple[int, str]
 
 
+@dataclass
+class _CapacityWait:
+    # None means the scheduler is currently servicing this turn.
+    deadline: float | None
+    retry_due: float | None = None
+
+
 class _PoolScheduler:
     def __init__(self) -> None:
-        # None is an immediate submission. A float is a monotonic deadline.
-        # Both forms share the existing bounded wakeup budget.
-        self.pending: dict[_ScheduleRequest, float | None] = {}
+        # Immediate submissions, ordinary deadlines and capacity turns share
+        # the existing bounded wakeup budget, in insertion order.
+        self.pending: dict[_ScheduleRequest, float | None | _CapacityWait] = {}
         # Only unexpired eligibility fences need separate storage. Expired
         # fences become ordinary bounded wakeups (or a persisted-root rescan).
         self.admission_retries: dict[tuple[int, str], float] = {}
@@ -2680,6 +2770,22 @@ class _PoolScheduler:
 
 
 _SCHEDULERS: dict[int, _PoolScheduler] = {}
+
+
+def _capacity_turn_allows_start(services: Any) -> bool:
+    """Keep physical starts behind the oldest capacity turn, not queue settlement."""
+    queue = getattr(services, "session_queue", None)
+    if queue is None:
+        return True
+    with _POOL_LOCK:
+        state = _SCHEDULERS.get(id(queue))
+        if state is None:
+            return True
+        head = next((value for value in state.pending.values() if isinstance(value, _CapacityWait)), None)
+        # A turn with no deadline is currently being serviced by this queue's
+        # single scheduler. Ordinary requests can revalidate, but cannot start
+        # a new lane while an older turn awaits its poll.
+        return head is None or head.deadline is None
 
 
 def _admission_retry_exclusions(services: Any, worker: WorkerSpec) -> set[int]:
@@ -2717,17 +2823,43 @@ def _schedule_item(services: Any, request: _ScheduleRequest) -> None:
         _enqueue_pool_requests([item_id], services, worker_key=worker_key, retry_delay=_DEFERRED_LANE_RETRY_SECONDS)
 
 
-def _add_pool_request_locked(state: _PoolScheduler, request: _ScheduleRequest, due: float | None) -> None:
-    if state.rescan:
+def _add_pool_request_locked(
+    state: _PoolScheduler, request: _ScheduleRequest, due: float | None | _CapacityWait
+) -> None:
+    if request in state.admission_retries or (state.rescan and not isinstance(due, _CapacityWait)):
         return
-    # Duplicate hints cannot postpone an existing wakeup.
     existing_due = state.pending.get(request)
-    if request not in state.pending or due is None or (existing_due is not None and due < existing_due):
+    if isinstance(existing_due, _CapacityWait):
+        # Preserve the established turn until it is serviced. A repeated
+        # capacity denial updates that turn in place, not at the FIFO tail.
+        if existing_due.deadline is None:
+            if isinstance(due, _CapacityWait):
+                existing_due.deadline = due.deadline
+                existing_due.retry_due = None
+            else:
+                retry_due = due if due is not None else 0.0
+                if existing_due.retry_due is None or retry_due < existing_due.retry_due:
+                    existing_due.retry_due = retry_due
+        return
+    if (
+        isinstance(due, _CapacityWait)
+        or request not in state.pending
+        or due is None
+        or (existing_due is not None and due < existing_due)
+    ):
+        if state.rescan and request not in state.pending and len(state.pending) >= _MAX_PENDING_SCHEDULE_IDS:
+            return
+        if isinstance(due, _CapacityWait):
+            state.pending.pop(request, None)
         state.pending[request] = due
     if len(state.pending) > _MAX_PENDING_SCHEDULE_IDS:
-        state.pending.clear()
+        # Overflow still recovers persisted roots, but must not discard an
+        # older capacity turn in favor of the submission causing the rescan.
+        state.pending = {key: value for key, value in state.pending.items() if isinstance(value, _CapacityWait)}
+        while len(state.pending) > _MAX_PENDING_SCHEDULE_IDS:
+            state.pending.pop(next(reversed(state.pending)))
         state.rescan = True
-        state.rescan_not_before = due if due is not None else 0.0
+        state.rescan_not_before = (due.deadline if isinstance(due, _CapacityWait) else due) or 0.0
 
 
 def _promote_expired_admission_retries_locked(state: _PoolScheduler, now: float) -> None:
@@ -2739,48 +2871,109 @@ def _promote_expired_admission_retries_locked(state: _PoolScheduler, now: float)
             _add_pool_request_locked(state, request, None)
 
 
+def _prune_idle_pool_history(services: Any) -> None:
+    """Supervise retained retry history without blocking a live claim or probing a worker."""
+    with _POOL_LOCK:
+        pools = [
+            pool
+            for key, pool in _POOLS.items()
+            if key[0] == id(services.session_queue) and (pool._retry_turns or pool._permanent_failures)
+        ]
+    for pool in pools:
+        if not pool._claim_guard.acquire(blocking=False):
+            continue
+        try:
+            if pool._active_item_ids or not pool._guard.acquire(blocking=False):
+                continue
+            try:
+                if pool._lanes or pool._starting_workers:
+                    continue
+            finally:
+                pool._guard.release()
+            if pool._retry_turns:
+                roots = _queue_root_priorities(
+                    services, queue_id=pool.queue_id, user_id=pool.user_id, statuses=("pending", "waiting")
+                )
+                for item_id in tuple(pool._retry_turns):
+                    if item_id not in roots:
+                        del pool._retry_turns[item_id]
+            pool._prune_permanent_failures(force=True)
+        except _RemoteQueueRecoveryError as exc:
+            # A failed read is not evidence of settlement. Keep the history.
+            services.logger.warning(f"Remote Workers: could not reconcile idle pool history: {exc}")
+        finally:
+            pool._claim_guard.release()
+        _reclaim_idle_pool(pool)
+
+
 def _run_pool_scheduler(services: Any, state: _PoolScheduler) -> None:
     key = id(services.session_queue)
+    prune_at: float | None = None
+    recovered_ids: Iterator[int] | None = None
     try:
         while True:
             delay = 0.0
             request = None
+            capacity_wait = None
             scan = False
             with _POOL_LOCK:
                 if _remote_shutdown_requested(services):
                     return
                 now = time.monotonic()
                 _promote_expired_admission_retries_locked(state, now)
-                if state.rescan:
-                    if now < state.rescan_not_before:
-                        delay = min(_DEFERRED_LANE_RETRY_SECONDS, state.rescan_not_before - now)
-                    else:
-                        state.rescan = False
-                        state.rescan_not_before = 0.0
-                        state.pending.clear()
-                        scan = True
-                elif state.pending:
-                    # FIFO among ready requests. A delayed retry must not
-                    # block a new submission behind it.
+                # Poll the oldest capacity turn when due. Between polls, process
+                # ordinary work (including settlement) without stealing its permit.
+                capacity_request = next(
+                    ((key, value) for key, value in state.pending.items() if isinstance(value, _CapacityWait)),
+                    None,
+                )
+                capacity_due = None if capacity_request is None else capacity_request[1].deadline
+                if capacity_request is not None and capacity_due is not None and capacity_due <= now:
+                    request, capacity_wait = capacity_request
+                    capacity_wait.deadline = None
+                elif recovered_ids is not None:
+                    recovered_id = next(recovered_ids, None)
+                    if recovered_id is None:
+                        recovered_ids = None
+                        continue
+                    request = int(recovered_id)
+                elif state.rescan and now >= state.rescan_not_before:
+                    state.rescan = False
+                    state.rescan_not_before = 0.0
+                    state.pending = {
+                        key: value for key, value in state.pending.items() if isinstance(value, _CapacityWait)
+                    }
+                    scan = True
+                else:
+                    # FIFO among ready ordinary requests; delayed work does
+                    # not block settlement or the revalidation of fresh hints.
                     request = next(
-                        (key for key, due in state.pending.items() if due is None or due <= now),
+                        (
+                            key
+                            for key, due in state.pending.items()
+                            if not isinstance(due, _CapacityWait) and (due is None or due <= now)
+                        ),
                         None,
                     )
-                    if request is None:
-                        delay = min(
-                            _DEFERRED_LANE_RETRY_SECONDS,
-                            min(due for due in state.pending.values() if due is not None) - now,
-                        )
-                    else:
+                    if request is not None:
                         del state.pending[request]
-                elif state.admission_retries:
-                    delay = min(_DEFERRED_LANE_RETRY_SECONDS, min(state.admission_retries.values()) - now)
-                else:
-                    # Retire atomically with admission, so a concurrent wakeup
-                    # cannot be appended to a scheduler that is about to exit.
-                    if _SCHEDULERS.get(key) is state:
-                        del _SCHEDULERS[key]
-                    return
+                    else:
+                        deadlines = [
+                            due
+                            for due in state.pending.values()
+                            if due is not None and not isinstance(due, _CapacityWait)
+                        ]
+                        if capacity_due is not None:
+                            deadlines.append(capacity_due)
+                        if state.rescan:
+                            deadlines.append(state.rescan_not_before)
+                        deadlines.extend(state.admission_retries.values())
+                        if not deadlines:
+                            # Retire atomically with admission.
+                            if _SCHEDULERS.get(key) is state:
+                                del _SCHEDULERS[key]
+                            return
+                        delay = min(_DEFERRED_LANE_RETRY_SECONDS, min(deadlines) - now)
 
                 if delay > 0:
                     if state.admission_retries:
@@ -2790,23 +2983,33 @@ def _run_pool_scheduler(services: Any, state: _PoolScheduler) -> None:
                     # between deciding to sleep and releasing the lock.
                     state.wakeup.wait(timeout=delay)
                     continue
-            if not scan:
-                assert request is not None
-                _schedule_item(services, request)
-                continue
-
             try:
-                item_ids = services.session_queue.get_recoverable_remote_worker_item_ids()
-            except Exception as exc:
-                services.logger.warning(f"Remote Workers: could not rescan queued jobs: {exc}")
-                with _POOL_LOCK:
-                    state.rescan = True
-                    state.rescan_not_before = time.monotonic() + _DEFERRED_LANE_RETRY_SECONDS
-                continue
-            for recovered_id in item_ids:
-                if _remote_shutdown_requested(services):
-                    return
-                _schedule_item(services, int(recovered_id))
+                # Use the existing scheduler's ready-work loop; no housekeeping
+                # thread, extra timer wakeup or network probe is needed.
+                if prune_at is None:
+                    prune_at = now + _POOL_HISTORY_PRUNE_SECONDS
+                elif now >= prune_at:
+                    _prune_idle_pool_history(services)
+                    prune_at = now + _POOL_HISTORY_PRUNE_SECONDS
+                if not scan:
+                    assert request is not None
+                    _schedule_item(services, request)
+                    continue
+
+                try:
+                    recovered_ids = iter(services.session_queue.get_recoverable_remote_worker_item_ids())
+                except Exception as exc:
+                    services.logger.warning(f"Remote Workers: could not rescan queued jobs: {exc}")
+                    with _POOL_LOCK:
+                        state.rescan = True
+                        state.rescan_not_before = time.monotonic() + _DEFERRED_LANE_RETRY_SECONDS
+            finally:
+                if capacity_wait is not None:
+                    with _POOL_LOCK:
+                        if state.pending.get(request) is capacity_wait and capacity_wait.deadline is None:
+                            del state.pending[request]
+                            if capacity_wait.retry_due is not None:
+                                _add_pool_request_locked(state, request, capacity_wait.retry_due)
     finally:
         with _POOL_LOCK:
             if _SCHEDULERS.get(key) is state:
@@ -2823,7 +3026,7 @@ def _run_pool_scheduler(services: Any, state: _PoolScheduler) -> None:
             retained_pools = [
                 pool
                 for pool_key, pool in _POOLS.items()
-                if pool_key[0] == key and (pool._permanent_failures or pool._transient_handoffs)
+                if pool_key[0] == key and (pool._permanent_failures or pool._retry_turns)
             ]
 
         # Recheck registry ownership and activity outside the global lock.
@@ -2837,11 +3040,21 @@ def schedule_remote_worker_pools(item_ids: list[int], services: Any) -> bool:
 
 
 def _defer_worker_lanes(
-    item_ids: list[int], services: Any, worker_key: str, *, retry_delay: float | None = None
+    item_ids: list[int],
+    services: Any,
+    worker_key: str,
+    *,
+    retry_delay: float | None = None,
+    capacity_wait: bool = False,
 ) -> None:
     """Retry an authorized worker later using persisted queue roots."""
     _enqueue_pool_requests(
-        item_ids, services, worker_key=worker_key, retry_delay=retry_delay, admission_retry=retry_delay is not None
+        item_ids,
+        services,
+        worker_key=worker_key,
+        retry_delay=retry_delay,
+        admission_retry=retry_delay is not None,
+        capacity_wait=capacity_wait,
     )
 
 
@@ -2868,6 +3081,7 @@ def _enqueue_pool_requests(
     worker_key: str | None = None,
     retry_delay: float | None = None,
     admission_retry: bool = False,
+    capacity_wait: bool = False,
 ) -> bool:
     if not item_ids or _remote_shutdown_requested(services):
         return False
@@ -2899,13 +3113,15 @@ def _enqueue_pool_requests(
                     state.wakeup.wait(timeout=min(state.admission_retries.values()) - now)
                     continue
                 state.admission_retries[request] = now + retry_delay
+                if isinstance(state.pending.get(request), _CapacityWait):
+                    del state.pending[request]
             else:
                 delay = _DEFERRED_LANE_RETRY_SECONDS if retry_delay is None else retry_delay
                 due = now + delay if worker_key is not None or retry_delay is not None else None
                 for item_id in item_ids:
                     request = int(item_id) if worker_key is None else (int(item_id), worker_key)
-                    _add_pool_request_locked(state, request, due)
-                    if state.rescan:
+                    _add_pool_request_locked(state, request, _CapacityWait(now + delay) if capacity_wait else due)
+                    if state.rescan and not capacity_wait:
                         break
             return _start_pool_scheduler_locked(services, state)
         return False
