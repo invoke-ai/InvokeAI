@@ -88,7 +88,7 @@ Schriften im Schriftenverzeichnis des Servers stehen ebenfalls allen zur Verfüg
 
 Verwendet ein Projekt eine Schrift, die nicht installiert ist, können Sie in einem Dialog erneut versuchen, die Schrift hochladen oder einen Ersatz wählen. Sie können mit einer markierten Ersatzschrift weiterarbeiten, aber zum Generieren oder Speichern des betroffenen Texts wird die Schrift benötigt. Wenn Sie ein Projekt exportieren, bündelt **Include font files** die verwendeten Schriften, sofern Sie das Recht haben, sie weiterzugeben.
 
-Auswahlen beschränken das Malen: Solange ein Bereich ausgewählt ist, bleiben Pinselstriche darin. **Ctrl+A** wählt alles aus, **Ctrl+D** hebt die Auswahl auf und **Ctrl+Shift+I** kehrt die Auswahl um.
+Auswahlen beschränken das Malen: Solange ein Bereich ausgewählt ist, bleiben Pinselstriche darin. **Ctrl+A** wählt alles aus, **Ctrl+D** hebt die Auswahl auf und **Ctrl+Shift+I** kehrt die Auswahl um. Eine Auswahl mit stark zerklüftetem Rand, etwa eine, die **Select object** in verrauschten Pixeln findet, wird nicht mit ihrem tatsächlichen Rand, sondern mit einem Rechteck um ihre Grenzen umrandet. Betroffen sind nur die ausgewählten Pixel innerhalb des Rechtecks: **Fill**, **Erase** und Pinselstriche ändern nur diese Pixel.
 
 :::note[Geändert gegenüber v6]
 In InvokeAI 6 zeichnete das Lasso direkt in eine Inpaint-Maske und erstellte bei Bedarf eine. In v7 erstellen Lasso und Marquee stattdessen Pixelauswahlen auf jedem Layer. Um einen unregelmäßigen Bereich zu maskieren, wählen Sie ihn mit dem Lasso aus, wählen Sie die Inpaint-Maske oder den Regional-Guidance-Layer aus und wählen Sie **Fill** in den Aktionen der Auswahl (oder malen Sie über den Bereich: Pinselstriche bleiben innerhalb der Auswahl).

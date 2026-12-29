@@ -88,7 +88,7 @@ Las fuentes colocadas en el directorio de fuentes del servidor también están d
 
 Si un proyecto usa una fuente que no está instalada, un cuadro de diálogo te permite reintentar, subir la fuente o elegir una sustituta. Puedes seguir editando con una fuente alternativa marcada, pero generar o guardar el texto afectado necesita la fuente. Cuando exportas un proyecto, **Include font files** incluye las fuentes que usa, si tienes derecho a redistribuirlas.
 
-Las selecciones restringen la pintura: mientras hay un área seleccionada, los trazos de pincel se quedan dentro de ella. **Ctrl+A** selecciona todo, **Ctrl+D** anula la selección y **Ctrl+Shift+I** invierte la selección.
+Las selecciones restringen la pintura: mientras hay un área seleccionada, los trazos de pincel se quedan dentro de ella. **Ctrl+A** selecciona todo, **Ctrl+D** anula la selección y **Ctrl+Shift+I** invierte la selección. Una selección con un borde muy fragmentado, como la que **Select object** encuentra en píxeles con ruido, se delimita con un rectángulo alrededor de sus límites en lugar de con su borde real. Solo se ven afectados los píxeles seleccionados dentro del rectángulo: **Fill**, **Erase** y los trazos de pincel cambian únicamente esos píxeles.
 
 :::note[Cambios respecto a v6]
 En InvokeAI 6, el Lasso dibujaba directamente en una máscara de inpainting y creaba una si hacía falta. En v7, el Lasso y el Marquee crean selecciones de píxeles en cualquier capa. Para enmascarar un área irregular, selecciónala con el Lasso, selecciona la máscara de inpainting o la capa de guía regional y elige **Fill** en las acciones de la selección (o pinta sobre el área: los trazos de pincel se quedan dentro de la selección).

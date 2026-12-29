@@ -88,7 +88,7 @@ Server की fonts डायरेक्टरी में रखे गए fo
 
 अगर कोई project ऐसा font उपयोग करता है जो इंस्टॉल नहीं है, तो एक dialog आपको फिर से प्रयास करने, font अपलोड करने, या कोई विकल्प चुनने देता है। आप चिह्नित fallback के साथ editing जारी रख सकते हैं, लेकिन प्रभावित text को जनरेट या सेव करने के लिए font चाहिए। जब आप कोई project export करते हैं, तो **Include font files** उसके उपयोग किए गए fonts को साथ bundle करता है, अगर आपको उन्हें फिर से वितरित करने का अधिकार है।
 
-Selections painting को सीमित करते हैं: जब कोई क्षेत्र चुना हो, तो brush strokes उसके अंदर ही रहते हैं। **Ctrl+A** सब कुछ चुनता है, **Ctrl+D** deselect करता है और **Ctrl+Shift+I** selection को invert करता है।
+Selections painting को सीमित करते हैं: जब कोई क्षेत्र चुना हो, तो brush strokes उसके अंदर ही रहते हैं। **Ctrl+A** सब कुछ चुनता है, **Ctrl+D** deselect करता है और **Ctrl+Shift+I** selection को invert करता है। बहुत बिखरे हुए किनारे वाली selection, जैसे वह जो **Select object** noisy pixels में ढूँढता है, अपने असली किनारे की जगह अपनी सीमाओं के चारों ओर एक आयत से दिखाई जाती है। असर केवल आयत के अंदर चुने गए pixels पर होता है: **Fill**, **Erase** और brush strokes केवल उन्हीं pixels को बदलते हैं।
 
 :::note[v6 से बदलाव]
 InvokeAI 6 में, Lasso सीधे inpaint mask में बनाता था, और ज़रूरत होने पर एक बना देता था। v7 में, Lasso और Marquee इसके बजाय किसी भी layer पर pixel selections बनाते हैं। किसी अनियमित क्षेत्र को mask करने के लिए, उसे Lasso से चुनें, inpaint mask या regional guidance layer चुनें, और selection के actions में **Fill** चुनें (या क्षेत्र पर paint करें: brush strokes selection के अंदर रहते हैं)।

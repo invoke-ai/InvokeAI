@@ -88,7 +88,7 @@ Fonts placed in the server's fonts directory are also available to everyone. It 
 
 If a project uses a font that is not installed, a dialog lets you retry, upload the font, or choose a replacement. You can keep editing with a marked fallback, but generating or saving the affected text needs the font. When you export a project, **Include font files** bundles the fonts it uses, if you have the right to redistribute them.
 
-Selections restrict painting: while an area is selected, brush strokes stay inside it. **Ctrl+A** selects all, **Ctrl+D** deselects and **Ctrl+Shift+I** inverts the selection.
+Selections restrict painting: while an area is selected, brush strokes stay inside it. **Ctrl+A** selects all, **Ctrl+D** deselects and **Ctrl+Shift+I** inverts the selection. A selection with a very fragmented edge, such as one **Select object** finds in noisy pixels, is outlined with a rectangle around its bounds instead of its true edge. Only the selected pixels inside the rectangle are affected: **Fill**, **Erase** and brush strokes change those pixels alone.
 
 :::note[Changed from v6]
 In InvokeAI 6, the Lasso drew directly into an inpaint mask, and created one if needed. In v7, the Lasso and Marquee make pixel selections on any layer instead. To mask an irregular area, select it with the Lasso, select the inpaint mask or regional guidance layer, and choose **Fill** in the selection's actions (or paint over the area: brush strokes stay inside the selection).
