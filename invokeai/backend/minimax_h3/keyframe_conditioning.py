@@ -67,8 +67,8 @@ def vae_encode_autocast(device: torch.device) -> contextlib.AbstractContextManag
 
     Numerics: the autocast encode drifts ~1.5e-3 RMS (relative) from the float32 one. Visual
     conditioning rows are noise-augmented to ``t = 0.999`` before the transformer sees them, so
-    the clean encode contributes 0.1% of each row and the drift lands at ~1e-6 of the row
-    magnitude. MPS/CPU encode in the weights' dtype.
+    each row is 99.9% clean encode and 0.1% noise, and the drift reaches it almost unchanged.
+    MPS/CPU encode in the weights' dtype.
     """
     if device.type == "cuda":
         return torch.autocast(device_type="cuda", dtype=torch.float16, cache_enabled=False)
