@@ -128,13 +128,13 @@ describe('rehypeEnglishHeadingIds', () => {
     });
     await assert.rejects(
       headings('es/Users Guide/gallery.mdx'),
-      /es\/Users Guide\/gallery\.mdx has the headings h2 h4 h2, but its English page .*\/gallery\.mdx has h2 h3 h2/
+      /es[\\/]Users Guide[\\/]gallery\.mdx has the headings h2 h4 h2, but its English page .*[\\/]gallery\.mdx has h2 h3 h2/
     );
     await assert.rejects(headings('hi/Users Guide/gallery.mdx'), /has the headings h2, but .* has h2 h3 h2/);
   });
 
   it('fails a translation without an English page', async () => {
     writePages({ 'de/start-here/removed.mdx': '---\ntitle: Entfernt\n---\n\n## Weg\n' });
-    await assert.rejects(headings('de/start-here/removed.mdx'), /has no English page at .*start-here\/removed\.mdx/);
+    await assert.rejects(headings('de/start-here/removed.mdx'), /has no English page at .*start-here[\\/]removed\.mdx/);
   });
 });

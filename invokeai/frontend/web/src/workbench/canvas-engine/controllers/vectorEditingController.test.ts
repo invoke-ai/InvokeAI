@@ -467,6 +467,77 @@ describe('permanent vector editing', () => {
     h.apply(last.forward);
     expect(h.state().paths).toHaveLength(1);
   });
+  it.each([false, true])('retains the mark when welding endpoints (two contours: %s)', (separate) => {
+    const h = harness();
+    const [path] = h.state().paths;
+    const points = anchorsToBezierPoints([
+      { x: 0, y: 0 },
+      { x: 100, y: 0 },
+      { x: 100, y: 100 },
+      { x: 0, y: 5 },
+    ]);
+    points[0]!.taperMarked = true;
+    const paths = separate
+      ? [
+          { ...path!, points: points.slice(0, 2) },
+          { ...path!, id: 'target', points: points.slice(2) },
+        ]
+      : [{ ...path!, points }];
+    h.apply({ type: 'updateCanvasLayerConfig', id: 'v', config: { layerType: 'vector', paths } });
+    h.select([
+      { pathId: 'p', pointIndex: 0 },
+      { pathId: separate ? 'target' : 'p', pointIndex: separate ? 1 : 3 },
+    ]);
+    h.controller.join();
+    expect(h.state().paths).toHaveLength(1);
+    expect(
+      h
+        .state()
+        .paths[0]!.points.filter((point) => point.taperMarked)
+        .map((point) => point.anchor)
+    ).toEqual([{ x: 0, y: 5 }]);
+  });
+
+  it('snaps a contour group using its last moved node when the active node stays behind', () => {
+    const h = harness();
+    const [path] = h.state().paths;
+    const shifted = (id: string, dy: number) => ({
+      ...path!,
+      id,
+      points: path!.points.map((point) => ({ ...point, anchor: { x: point.anchor.x, y: point.anchor.y + dy } })),
+    });
+    h.apply({
+      type: 'updateCanvasLayerConfig',
+      id: 'v',
+      config: { layerType: 'vector', paths: [path!, shifted('b', 200), shifted('c', 400)] },
+    });
+    h.select([
+      ...['p', 'b'].flatMap((pathId) => [0, 1, 2].map((pointIndex) => ({ pathId, pointIndex }))),
+      { pathId: 'c', pointIndex: 0 },
+    ]);
+    h.ctx.stores.snapToGrid.set(true);
+    h.ctx.stores.bboxGrid.set(16);
+    h.controller.onPointerDown(h.ctx, pointer(50, 0));
+    h.controller.onPointerMove(h.ctx, pointer(55, 6));
+    expect(h.state().paths.map((path) => path.points.map(({ anchor }) => anchor))).toEqual([
+      [
+        { x: 12, y: 4 },
+        { x: 112, y: 4 },
+        { x: 112, y: 104 },
+      ],
+      [
+        { x: 12, y: 204 },
+        { x: 112, y: 204 },
+        { x: 112, y: 304 },
+      ],
+      [
+        { x: 0, y: 400 },
+        { x: 100, y: 400 },
+        { x: 100, y: 500 },
+      ],
+    ]);
+  });
+
   it('disables three-point welding when endpoints are close on screen despite a large local distance', () => {
     const h = harness(),
       layer = h.document().stacks.vector![0]!;

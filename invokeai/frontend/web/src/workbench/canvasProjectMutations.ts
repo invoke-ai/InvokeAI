@@ -624,7 +624,6 @@ const patchLayerConfig = (layer: CanvasNodeContract, config: CanvasLayerConfigPa
       ...(Object.hasOwn(config, 'traceTaper') ? { traceTaper: config.traceTaper } : {}),
       ...(Object.hasOwn(config, 'traceTaperLengthUnit') ? { traceTaperLengthUnit: config.traceTaperLengthUnit } : {}),
       ...(Object.hasOwn(config, 'traceTaperMode') ? { traceTaperMode: config.traceTaperMode } : {}),
-      ...(Object.hasOwn(config, 'traceTaperWidth') ? { traceTaperWidth: config.traceTaperWidth } : {}),
       ...(Object.hasOwn(config, 'traceTaperMinWidth') ? { traceTaperMinWidth: config.traceTaperMinWidth } : {}),
       ...(Object.hasOwn(config, 'strokeOpacity') ? { strokeOpacity: config.strokeOpacity } : {}),
     };

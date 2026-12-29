@@ -135,10 +135,6 @@ const CanvasHotkeyRegistration = ({
   t: TFunction;
 }) => {
   const executeCommand = useEffectEvent(execute);
-  const canRunSplineShortcut = useEffectEvent(
-    (action: NonNullable<ReturnType<typeof getSplineHotkeyAction>>) =>
-      engine?.layers.vectorEdit.canRunShortcut(action) ?? false
-  );
   // useMountEffect is the repository's mount/unmount effect boundary.
   /* eslint-disable react-hooks/rules-of-hooks */
   useMountEffect(() => {
@@ -155,7 +151,7 @@ const CanvasHotkeyRegistration = ({
           id,
           title,
           ...options,
-          ...(splineAction ? { when: () => canRunSplineShortcut(splineAction) } : {}),
+          ...(splineAction ? { when: () => engine?.layers.vectorEdit.canRunShortcut(splineAction) ?? false } : {}),
         }),
       ];
     });
@@ -384,6 +380,8 @@ export const CanvasWidgetView = ({ runtime, instance }: WidgetViewProps) => {
     [canvasCommands, engine, notifications, queries, t]
   );
 
+  const [pathMarkers] = useState(() => new WeakMap<CanvasEngineHandle, Promise<boolean>>());
+
   /** The engine produces selected pixels; widget code owns system clipboard writes and optional cutting. */
   const copySelection = useCallback(
     (cut: boolean) => {
@@ -393,12 +391,21 @@ export const CanvasWidgetView = ({ runtime, instance }: WidgetViewProps) => {
       }
       if (!cut && mountedEngine.layers.vectorEdit.copySelectedPaths()) {
         // Replace a previous system image so the most recent Canvas copy wins. Geometry stays in the Canvas clipboard.
-        void copyText('InvokeAI vector paths').catch(() => undefined);
+        pathMarkers.set(
+          mountedEngine,
+          copyText('InvokeAI vector paths').then(
+            () => true,
+            () => false
+          )
+        );
         return;
       }
       void (async () => {
         try {
-          await copyCanvasSelection(mountedEngine.selection, cut, copyImage);
+          await copyCanvasSelection(mountedEngine.selection, cut, async (blob) => {
+            await copyImage(blob);
+            pathMarkers.delete(mountedEngine);
+          });
         } catch (error) {
           notifications.add({
             kind: 'error',
@@ -408,21 +415,34 @@ export const CanvasWidgetView = ({ runtime, instance }: WidgetViewProps) => {
         }
       })();
     },
-    [engine, notifications, t]
+    [engine, notifications, pathMarkers, t]
   );
 
-  /** A system clipboard image takes precedence over the Canvas clipboard. */
   const pasteFromClipboard = useCallback(() => {
     const mountedEngine = engine;
     if (!mountedEngine) {
       return;
     }
+    const layerId = mountedEngine.document.getDocument()?.selectedLayerId;
+    const marker = pathMarkers.get(mountedEngine);
+    const isCurrent = () =>
+      mountedEngine.lifecycle.getLifecycleState() === 'active' &&
+      queries.getSnapshot().activeProject.id === projectId &&
+      mountedEngine.document.getDocument()?.selectedLayerId === layerId &&
+      pathMarkers.get(mountedEngine) === marker;
     void (async () => {
+      // A refused marker write leaves an older image on the system clipboard.
+      if (marker) {
+        const written = await marker;
+        if (!isCurrent() || (!written && mountedEngine.layers.vectorEdit.pastePaths())) {
+          return;
+        }
+      }
       let blob: Blob | null;
       try {
         blob = await readClipboardImage();
       } catch (error) {
-        if (mountedEngine.layers.vectorEdit.pastePaths()) {
+        if (!isCurrent() || mountedEngine.layers.vectorEdit.pastePaths()) {
           return;
         }
         // A missing clipboard API (plain HTTP) gets its reason; an item that fails to yield its image does not.
@@ -433,11 +453,17 @@ export const CanvasWidgetView = ({ runtime, instance }: WidgetViewProps) => {
         });
         return;
       }
+      if (!isCurrent()) {
+        return;
+      }
       if (!blob) {
         mountedEngine.layers.vectorEdit.pastePaths();
         return;
       }
       const pixels = await decodeImageBlob(blob);
+      if (!isCurrent()) {
+        return;
+      }
       if (!pixels) {
         notifications.add({ kind: 'error', title: t('widgets.canvas.clipboard.pasteFailed') });
         return;
@@ -448,7 +474,7 @@ export const CanvasWidgetView = ({ runtime, instance }: WidgetViewProps) => {
         reportLayerOperation(result.status, notify.error, t);
       }
     })();
-  }, [engine, notifications, notify.error, t]);
+  }, [engine, notifications, notify.error, pathMarkers, projectId, queries, t]);
 
   useDndMonitor({ onDragEnd: handleCanvasImageDrop });
 
@@ -537,7 +563,9 @@ export const CanvasWidgetView = ({ runtime, instance }: WidgetViewProps) => {
       {...fileDragHandlers}
     >
       <CanvasHotkeyRegistration
-        key={[runtime.commands, runtime.hotkeys, t].map(hotkeyRegistrationKey).join(':')}
+        key={[runtime.commands, runtime.hotkeys, t, engine]
+          .map((identity) => (identity ? hotkeyRegistrationKey(identity) : 0))
+          .join(':')}
         commands={runtime.commands}
         hotkeys={runtime.hotkeys}
         execute={executeCanvasHotkey}

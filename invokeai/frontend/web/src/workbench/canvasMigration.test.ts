@@ -664,7 +664,6 @@ describe('vector layer appearance persistence', () => {
       ...createVectorLayer({ id: 'a', name: 'A' }),
       strokeColor: '#123456',
       strokeWidth: 17,
-      strokeOpacity: 0,
       fillColor: '#abcdef',
       fillEnabled: true,
       traceTaperEnds: true,
@@ -691,6 +690,43 @@ describe('vector layer appearance persistence', () => {
     expect(load({ ...state, snapshots: saved.snapshots }).version).toBe(7);
     expect(writableCanvasSchemaVersion([7], { stacks: stacksFrom([]) })).toBe(7);
     expect(writableCanvasSchemaVersion([7], { stacks: { ...stacksFrom([]), vector: [] } })).toBe(7);
+  });
+
+  it.each([
+    { strokeOpacity: 0 },
+    { traceTaper: 0 },
+    { traceTaperLengthUnit: 'width' },
+    { traceTaperMode: 'off' },
+    { traceTaperMinWidth: 0 },
+    {
+      paths: [
+        {
+          id: 'marked',
+          name: 'Marked',
+          isClosed: false,
+          points: [
+            { anchor: { x: 0, y: 0 }, inHandle: null, outHandle: null, type: 'corner', taperMarked: true },
+            { anchor: { x: 50, y: 0 }, inHandle: null, outHandle: null, type: 'corner' },
+          ],
+        },
+      ],
+    },
+  ])('adopts schema 9 for enhanced vector appearance %j', (appearance) => {
+    const vector = { ...createVectorLayer({ id: 'v', name: 'Vector' }), ...appearance };
+    const state = createEmptyCanvasState();
+    const document = { ...state.document, version: 7, stacks: { ...state.document.stacks, vector: [vector] } };
+    const live = load({ ...state, version: 7, document });
+
+    expect(live.version).toBe(9);
+    expect(live.document.version).toBe(9);
+    expect(live.document.stacks.vector).toEqual([vector]);
+
+    const withSnapshot = load({ ...state, snapshots: [{ id: 'saved', name: 'Saved', createdAt: 'now', document }] });
+    expect(withSnapshot.version).toBe(9);
+    expect(withSnapshot.snapshots[0]?.document.version).toBe(9);
+    expect(withSnapshot.snapshots[0]?.document.stacks.vector).toEqual([vector]);
+    expect(load(JSON.parse(JSON.stringify(withSnapshot)))).toEqual(withSnapshot);
+    expect(writableCanvasSchemaVersion([live.version], state.document)).toBe(9);
   });
 
   it.each([

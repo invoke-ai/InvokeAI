@@ -92,13 +92,11 @@ export const resolveHotkey = ({
     .map((hotkey) => ({ hotkey, priority: getScopePriority(hotkey, context) }))
     .filter(({ priority, hotkey }) => priority >= 0 && (hotkey.when?.() ?? true));
   return (
-    candidates
-      .filter(({ hotkey }) => !candidates.some(({ hotkey: other }) => other.overrides === hotkey.id))
-      .sort(
-        (left, right) =>
-          right.priority - left.priority ||
-          Number(!!right.hotkey.preferWhenAvailable) - Number(!!left.hotkey.preferWhenAvailable) ||
-          customizedRank(right.hotkey) - customizedRank(left.hotkey)
-      )[0]?.hotkey ?? null
+    candidates.sort(
+      (left, right) =>
+        right.priority - left.priority ||
+        Number(!!right.hotkey.preferWhenAvailable) - Number(!!left.hotkey.preferWhenAvailable) ||
+        customizedRank(right.hotkey) - customizedRank(left.hotkey)
+    )[0]?.hotkey ?? null
   );
 };

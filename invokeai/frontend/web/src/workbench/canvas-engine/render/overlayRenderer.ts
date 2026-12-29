@@ -1,6 +1,10 @@
 /** Overlays draw in CSS pixels under a DPR base transform, so chrome stays constant at any zoom, matching hit tests. */
 
-import type { ParametricShapeKind } from '@workbench/canvas-engine/contracts';
+import type {
+  CanvasBezierPathContract,
+  CanvasVectorLayerContract,
+  ParametricShapeKind,
+} from '@workbench/canvas-engine/contracts';
 import type { Mat2d, Rect, Vec2 } from '@workbench/canvas-engine/types';
 
 import { applyToPoint, getScale, invert, multiply } from '@workbench/canvas-engine/math/mat2d';
@@ -13,7 +17,6 @@ import { TRANSFORM_ROTATE_NUB_PX } from '@workbench/canvas-engine/transform/tran
 import type { RgbaSample } from './colorSample';
 import type { VectorEditOverlay } from './vectorEditOverlay';
 import type { VectorGuideLayer, VectorShapePreview } from './vectorGuides';
-import type { VectorStrokePreview } from './vectorStrokePreview';
 
 import { cachedPattern, type RasterSurface } from './raster';
 import { drawPolylineVertices, SHAPE_PREVIEW_COLOR, SHAPE_PREVIEW_DASH } from './rasterizers/shapeRasterizer';
@@ -80,6 +83,12 @@ export interface ColorLoupeOverlay {
 export interface RectShapePreview {
   rect: Rect;
   kind: ParametricShapeKind;
+}
+
+export interface VectorStrokePreview {
+  layer: CanvasVectorLayerContract;
+  paths: readonly CanvasBezierPathContract[];
+  matrix: Mat2d;
 }
 
 export interface OverlayState {

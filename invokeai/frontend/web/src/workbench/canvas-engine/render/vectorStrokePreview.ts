@@ -1,4 +1,3 @@
-import type { CanvasBezierPathContract, CanvasVectorLayerContract } from '@workbench/canvas-engine/contracts';
 import type { Mat2d, Rect } from '@workbench/canvas-engine/types';
 
 import { transformBezierPath } from '@workbench/canvas-engine/math/bezierPath';
@@ -15,126 +14,139 @@ import {
   buildTraceStrokeGeometry,
   getTraceStrokeAppearance,
   sampleTraceStroke,
+  TRACE_SAMPLE_LIMIT,
+  traceSegmentSampleCount,
 } from '@workbench/canvas-engine/math/vectorTrace';
 
-import type { OverlayState } from './overlayRenderer';
+import type { OverlayState, VectorStrokePreview } from './overlayRenderer';
 import type { RasterBackend, RasterSurface } from './raster';
-
-export interface VectorStrokePreview {
-  layer: CanvasVectorLayerContract;
-  paths: readonly CanvasBezierPathContract[];
-  matrix: Mat2d;
-}
 
 const createPath = () => new Path2D();
 const MAX_PREVIEW_SIDE = 2048;
 
-const prepare = ({ layer, paths, matrix }: VectorStrokePreview) => {
+const prepare = ({ layer, paths, matrix }: VectorStrokePreview, visible: Rect) => {
+  if (traceSegmentSampleCount(paths) > TRACE_SAMPLE_LIMIT) {
+    return null;
+  }
   const appearance = getTraceStrokeAppearance(layer);
   const strokes: ReturnType<typeof buildTraceStrokeGeometry>[] = [];
   let bounds: Rect | null = null;
-  let budget = 200_000;
+  let clipped: Rect | null = null;
+  let budget = TRACE_SAMPLE_LIMIT;
   for (const source of paths) {
     if (source.points.length < 2) {
       continue;
     }
-    budget -= source.points.length;
-    if (budget <= 0) {
-      return null;
-    }
     const path = transformBezierPath(source, matrix);
+    const extent = expand(getBezierPathBounds(path.points, path.isClosed), appearance.width / 2 + 2);
+    bounds = bounds ? union(bounds, extent) : extent;
+    const visibleExtent = intersect(extent, visible);
+    if (!visibleExtent) {
+      continue;
+    }
+    clipped = clipped ? union(clipped, visibleExtent) : visibleExtent;
     const ribbon = sampleTraceStroke(path, appearance, budget);
     if (ribbon === null) {
       return null;
     }
     budget -= ribbon?.length ?? 0;
-    strokes.push(buildTraceStrokeGeometry(path, ribbon, appearance, createPath));
-    const extent = expand(getBezierPathBounds(path.points, path.isClosed), appearance.width / 2 + 2);
-    bounds = bounds ? union(bounds, extent) : extent;
+    strokes.push(buildTraceStrokeGeometry(path, ribbon, appearance, createPath, visible));
   }
-  return bounds ? { bounds, strokes, appearance } : null;
+  return bounds && clipped ? { bounds, clipped, strokes, appearance } : null;
 };
 
 const sameMatrix = (a: Mat2d, b: Mat2d) =>
   a.a === b.a && a.b === b.b && a.c === b.c && a.d === b.d && a.e === b.e && a.f === b.f;
 
+const contains = (outer: Rect, inner: Rect) =>
+  outer.x <= inner.x &&
+  outer.y <= inner.y &&
+  outer.x + outer.width >= inner.x + inner.width &&
+  outer.y + outer.height >= inner.y + inner.height;
+
 const sameRect = (a: Rect, b: Rect) => a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
 
 interface StrokePreviewCache {
   source: VectorStrokePreview;
-  prepared: ReturnType<typeof prepare>;
-  raster: { rect: Rect; surface: RasterSurface; pixelWidth: number; pixelHeight: number } | null;
+  visible: Rect;
+  maxSide: number;
+  raster: {
+    bounds: Rect;
+    rect: Rect;
+    surface: RasterSurface;
+    pixelWidth: number;
+    pixelHeight: number;
+    opacity: number;
+  } | null;
 }
 
 export const createVectorStrokePreviewRenderer = (backend: RasterBackend) => {
   const cache = new Map<string, StrokePreviewCache>();
 
-  const drawLayer = (ctx: RasterSurface['ctx'], preview: VectorStrokePreview, visible: Rect, maxSide: number) => {
-    let entry = cache.get(preview.layer.id);
-    const previous = entry?.source;
-    const geometryChanged =
-      !previous ||
-      previous.paths !== preview.paths ||
-      previous.layer !== preview.layer ||
-      !sameMatrix(previous.matrix, preview.matrix);
-    if (!entry || geometryChanged) {
-      entry = { source: preview, prepared: prepare(preview), raster: entry?.raster ?? null };
-      cache.set(preview.layer.id, entry);
-    }
-    const { prepared } = entry;
+  const rasterize = (preview: VectorStrokePreview, visible: Rect, maxSide: number, previous?: RasterSurface) => {
+    const prepared = prepare(preview, visible);
     if (!prepared) {
-      entry.raster = null;
-      return;
+      return null;
     }
-    const clipped = intersect(prepared.bounds, visible);
-    if (!clipped) {
-      entry.raster = null;
-      return;
-    }
-    const rect = roundOut(clipped);
+    const rect = roundOut(prepared.clipped);
     const scale = Math.min(1, maxSide / Math.max(rect.width, rect.height));
     const pixelWidth = Math.min(maxSide, Math.ceil(rect.width * scale));
     const pixelHeight = Math.min(maxSide, Math.ceil(rect.height * scale));
-    let { raster } = entry;
-    if (
-      geometryChanged ||
-      !raster ||
-      !sameRect(raster.rect, rect) ||
-      raster.pixelWidth !== pixelWidth ||
-      raster.pixelHeight !== pixelHeight ||
-      raster.surface.width > maxSide ||
-      raster.surface.height > maxSide
-    ) {
-      // Round allocation up so small changes to the bounds during a drag reuse the backing store.
-      const backingWidth = Math.min(maxSide, Math.ceil(pixelWidth / 64) * 64);
-      const backingHeight = Math.min(maxSide, Math.ceil(pixelHeight / 64) * 64);
-      const surface = raster?.surface ?? backend.createSurface(backingWidth, backingHeight);
-      if (surface.width !== backingWidth || surface.height !== backingHeight) {
-        surface.resize(backingWidth, backingHeight);
-      }
-      const draw = surface.ctx;
-      draw.setTransform(1, 0, 0, 1, 0, 0);
-      draw.clearRect(0, 0, pixelWidth, pixelHeight);
-      const sx = pixelWidth / rect.width;
-      const sy = pixelHeight / rect.height;
-      draw.setTransform(sx, 0, 0, sy, -rect.x * sx, -rect.y * sy);
-      draw.fillStyle = prepared.appearance.color;
-      draw.strokeStyle = prepared.appearance.color;
-      draw.lineWidth = prepared.appearance.width;
-      draw.lineJoin = 'round';
-      draw.lineCap = 'round';
-      for (const stroke of prepared.strokes) {
-        if (stroke.fill) {
-          draw.fill(stroke.path);
-        } else {
-          draw.stroke(stroke.path);
-        }
-      }
-      raster = { rect, surface, pixelWidth, pixelHeight };
-      entry.raster = raster;
+    // Round allocation up so small changes to the bounds during a drag reuse the backing store.
+    const backingWidth = Math.min(maxSide, Math.ceil(pixelWidth / 64) * 64);
+    const backingHeight = Math.min(maxSide, Math.ceil(pixelHeight / 64) * 64);
+    const surface = previous ?? backend.createSurface(backingWidth, backingHeight);
+    if (surface.width !== backingWidth || surface.height !== backingHeight) {
+      surface.resize(backingWidth, backingHeight);
     }
+    const draw = surface.ctx;
+    draw.setTransform(1, 0, 0, 1, 0, 0);
+    draw.clearRect(0, 0, pixelWidth, pixelHeight);
+    const sx = pixelWidth / rect.width;
+    const sy = pixelHeight / rect.height;
+    draw.setTransform(sx, 0, 0, sy, -rect.x * sx, -rect.y * sy);
+    draw.fillStyle = prepared.appearance.color;
+    draw.strokeStyle = prepared.appearance.color;
+    draw.lineWidth = prepared.appearance.width;
+    draw.lineJoin = 'round';
+    draw.lineCap = 'round';
+    for (const stroke of prepared.strokes) {
+      if (stroke.fill) {
+        draw.fill(stroke.path);
+      } else {
+        draw.stroke(stroke.path);
+      }
+    }
+    return { bounds: prepared.bounds, rect, surface, pixelWidth, pixelHeight, opacity: prepared.appearance.opacity };
+  };
+
+  const drawLayer = (ctx: RasterSurface['ctx'], preview: VectorStrokePreview, visible: Rect, maxSide: number) => {
+    let entry = cache.get(preview.layer.id);
+    if (
+      !entry ||
+      entry.source.paths !== preview.paths ||
+      entry.source.layer !== preview.layer ||
+      !sameMatrix(entry.source.matrix, preview.matrix) ||
+      (!sameRect(entry.visible, visible) &&
+        !(entry.raster && contains(entry.visible, entry.raster.bounds) && contains(visible, entry.raster.bounds))) ||
+      entry.maxSide !== maxSide
+    ) {
+      // Only raster pixels survive between draws. Taper ribbons can contain hundreds of thousands of triangles.
+      entry = {
+        source: preview,
+        visible,
+        maxSide,
+        raster: rasterize(preview, visible, maxSide, entry?.raster?.surface),
+      };
+      cache.set(preview.layer.id, entry);
+    }
+    const { raster } = entry;
+    if (!raster) {
+      return;
+    }
+    const { rect } = raster;
     ctx.save();
-    ctx.globalAlpha *= prepared.appearance.opacity;
+    ctx.globalAlpha *= raster.opacity;
     ctx.drawImage(
       raster.surface.canvas,
       0,

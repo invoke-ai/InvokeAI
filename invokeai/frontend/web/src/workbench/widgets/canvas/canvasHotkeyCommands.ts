@@ -18,7 +18,7 @@ import {
   isNodeHidden,
   isOverlayStack,
 } from '@workbench/canvas-engine/api';
-import { SPLINE_EDIT_HOTKEYS } from '@workbench/hotkeys';
+import { SPLINE_EDIT_HOTKEYS } from '@workbench/hotkeys/catalog';
 import {
   CANVAS_HISTORY_HOTKEYS,
   CANVAS_MERGE_DOWN_HOTKEY,

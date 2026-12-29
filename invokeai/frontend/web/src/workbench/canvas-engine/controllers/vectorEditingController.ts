@@ -405,13 +405,24 @@ export class VectorEditingController implements Tool {
     refs: VectorPointRef[],
     edit: (point: CanvasBezierPointContract, ref: VectorPointRef) => void
   ): CanvasBezierPathContract[] {
+    const refsByPath = refs.length > 1 && paths.length > 1 ? new Map<string, VectorPointRef[]>() : null;
+    if (refsByPath) {
+      for (const ref of refs) {
+        const pathRefs = refsByPath.get(ref.pathId);
+        if (pathRefs) {
+          pathRefs.push(ref);
+        } else {
+          refsByPath.set(ref.pathId, [ref]);
+        }
+      }
+    }
     return paths.map((path) => {
-      const indices = refs.filter((ref) => ref.pathId === path.id);
-      if (indices.length === 0) {
+      const pathRefs = refsByPath ? refsByPath.get(path.id) : refs.filter((ref) => ref.pathId === path.id);
+      if (!pathRefs?.length) {
         return path;
       }
       const points = [...path.points];
-      for (const ref of indices) {
+      for (const ref of pathRefs) {
         const point = points[ref.pointIndex];
         if (!point) {
           continue;
@@ -606,7 +617,6 @@ export class VectorEditingController implements Tool {
     layer.traceTaper = leaf.layer.traceTaper;
     layer.traceTaperLengthUnit = leaf.layer.traceTaperLengthUnit;
     layer.traceTaperMode = leaf.layer.traceTaperMode;
-    layer.traceTaperWidth = leaf.layer.traceTaperWidth;
     layer.traceTaperMinWidth = leaf.layer.traceTaperMinWidth;
     // Export the active draft version without committing or changing the source draft.
     const mutations = addedVectorLayerMutations(
@@ -1197,8 +1207,8 @@ export class VectorEditingController implements Tool {
       let dx = local.x - drag.start.x;
       let dy = local.y - drag.start.y;
       const grid = splinePositionGrid(ctx, input.modifiers);
-      const active = drag.before.selectedPoints.at(-1);
-      if (grid > 0 && active && (!drag.pathPoints || refs.some((ref) => sameRef(ref, active)))) {
+      const active = drag.before.selectedPoints.length > 0 ? refs.at(-1) : undefined;
+      if (grid > 0 && active) {
         const anchor = drag.before.paths.find(({ id }) => id === active.pathId)?.points[active.pointIndex]?.anchor;
         if (anchor) {
           const moved = applyToPoint(matrix, { x: anchor.x + dx, y: anchor.y + dy });

@@ -5,12 +5,9 @@ import { Box, Grid, Stack, Text } from '@chakra-ui/react';
 import { Button } from '@platform/ui/Button';
 import { SegmentedControl } from '@platform/ui/SegmentedControl';
 import { Tooltip } from '@platform/ui/Tooltip';
-import {
-  applyCustomHotkeys,
-  firstPartyHotkeyCatalog,
-  formatHotkeyLabel,
-  SPLINE_EDIT_HOTKEYS,
-} from '@workbench/hotkeys';
+import { firstPartyHotkeyCatalog, SPLINE_EDIT_HOTKEYS } from '@workbench/hotkeys/catalog';
+import { formatHotkeyLabel } from '@workbench/hotkeys/keys';
+import { applyCustomHotkeys } from '@workbench/hotkeys/resolve';
 import { useWorkbenchPreferenceSelector } from '@workbench/settings/store';
 import { useVectorEditSession } from '@workbench/widgets/canvas/engineStoreHooks';
 import { PropertyControlRow } from '@workbench/widgets/canvas/tool-presentation/PropertyPrimitives';
@@ -104,23 +101,26 @@ export const SplineSettings = ({ engine }: ToolFormProps) => {
   );
   const smoothPath = useCallback(() => api.smooth(false), [api]);
   const smoothPoints = useCallback(() => api.smooth(true), [api]);
+  const { active, selectedNodes } = useMemo(() => {
+    const paths = editing?.paths ?? [];
+    const selectedPoints = editing?.selectedPoints ?? [];
+    const pathsById =
+      selectedPoints.length > 1 && paths.length > 1 ? new Map(paths.map((path) => [path.id, path])) : null;
+    const findPath = (pathId: string) => (pathsById ? pathsById.get(pathId) : paths.find(({ id }) => id === pathId));
+    const activePathId = editing?.activePathId;
+    return {
+      active: typeof activePathId === 'string' ? findPath(activePathId) : undefined,
+      selectedNodes: selectedPoints.flatMap(({ pathId, pointIndex }) => {
+        const point = findPath(pathId)?.points[pointIndex];
+        return point ? [point] : [];
+      }),
+    };
+  }, [editing]);
   const selected = !!editing && editing.selectedPoints.length > 0;
-  const paths = editing?.paths ?? [];
-  const active = paths.find((path) => path.id === editing?.activePathId);
-  const selectedNodes =
-    editing?.selectedPoints.flatMap(({ pathId, pointIndex }) => {
-      const point = paths.find(({ id }) => id === pathId)?.points[pointIndex];
-      return point ? [point] : [];
-    }) ?? [];
   const hasHandles = selectedNodes.some((point) => point.inHandle || point.outHandle);
   const allMarked = selectedNodes.length > 0 && selectedNodes.every((point) => point.taperMarked);
   const toggleTaper = useCallback(() => api.setPointTaperMarked(!allMarked), [api, allMarked]);
-  const pointTypes = new Set(
-    editing?.selectedPoints.flatMap((ref) => {
-      const point = paths.find((path) => path.id === ref.pathId)?.points[ref.pointIndex];
-      return point ? [point.type] : [];
-    })
-  );
+  const pointTypes = new Set(selectedNodes.map(({ type }) => type));
   return (
     <Stack gap="3">
       {!editing ? (

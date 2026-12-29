@@ -104,9 +104,6 @@ const canScopesOverlap = (left: HotkeyDefinition, right: HotkeyDefinition): bool
   if (!!left.preferWhenAvailable !== !!right.preferWhenAvailable) {
     return false;
   }
-  if (left.overrides === right.id || right.overrides === left.id) {
-    return false;
-  }
   if (getScopeRank(left) !== getScopeRank(right)) {
     return false;
   }
@@ -178,6 +175,7 @@ const buildSections = ({
   const sections: ListSection<HotkeyEntry>[] = [];
 
   for (const category of CATEGORY_ORDER) {
+    const categoryLabel = t(CATEGORY_LABEL_KEYS[category]);
     const hotkeys = catalog
       .filter((hotkey) => hotkey.category === category)
       .filter((hotkey) => {
@@ -185,7 +183,13 @@ const buildSections = ({
           return true;
         }
 
-        const haystack = [getHotkeyTitle(hotkey), hotkey.description, hotkey.id, hotkey.defaultKeys.join(' ')]
+        const haystack = [
+          categoryLabel,
+          getHotkeyTitle(hotkey),
+          hotkey.description,
+          hotkey.id,
+          hotkey.defaultKeys.join(' '),
+        ]
           .filter(Boolean)
           .join(' ')
           .toLowerCase();
@@ -200,7 +204,7 @@ const buildSections = ({
         isCustomized: isHotkeyCustomized(hotkey, customHotkeys),
       })),
       key: category,
-      label: t(CATEGORY_LABEL_KEYS[category]),
+      label: categoryLabel,
     });
   }
 

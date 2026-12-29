@@ -23,6 +23,8 @@ import {
   buildBezierPath2D,
   getTraceStrokeAppearance,
   sampleTraceStroke,
+  TRACE_SAMPLE_LIMIT,
+  traceSegmentSampleCount,
 } from '@workbench/canvas-engine/math/vectorTrace';
 
 import type { CanvasMutationContext } from './mutationContext';
@@ -69,11 +71,8 @@ export const traceVectorLayer = async (o: Options): Promise<VectorTraceResult> =
     return { status: 'empty' };
   }
   const paths = o.pathId === undefined ? layer.paths : layer.paths.filter((path) => path.id === o.pathId);
-  const sampleCount = paths.reduce(
-    (sum, path) => sum + Math.max(0, path.points.length - (path.isClosed ? 0 : 1)) * 24,
-    0
-  );
-  if (sampleCount > (fill && !o.fillOnly ? VECTOR_FILL_LIMITS.segments : 200_000)) {
+  const sampleCount = traceSegmentSampleCount(paths);
+  if (sampleCount > (fill && !o.fillOnly ? VECTOR_FILL_LIMITS.segments : TRACE_SAMPLE_LIMIT)) {
     return { status: 'too-complex' };
   }
   const createPath = o.createPath ?? ((data?: string) => (data ? new Path2D(data) : new Path2D()));
@@ -86,7 +85,7 @@ export const traceVectorLayer = async (o: Options): Promise<VectorTraceResult> =
       coordinates: Vec2[];
       ribbon: ReturnType<typeof sampleTraceStroke>;
     }[] = [];
-    let taperBudget = 200_000;
+    let taperBudget = TRACE_SAMPLE_LIMIT;
     for (const source of paths) {
       o.signal?.throwIfAborted();
       if (source.points.length < 2) {

@@ -6,6 +6,7 @@ import type {
   OverlayCursor,
   OverlayState,
   TransformFrameOverlay,
+  VectorStrokePreview,
 } from '@workbench/canvas-engine/render/overlayRenderer';
 import type { FloatingSelection } from '@workbench/canvas-engine/selection/floatingSelection';
 import type { SelectionState } from '@workbench/canvas-engine/selection/selectionState';
@@ -25,7 +26,6 @@ import { transformOverlayGeometry } from '@workbench/canvas-engine/transform/tra
 import type { FloatingSelectionFrame } from './floatingSelectionFrame';
 import type { VectorEditOverlay } from './vectorEditOverlay';
 import type { VectorGuideLayer } from './vectorGuides';
-import type { VectorStrokePreview } from './vectorStrokePreview';
 
 /** The SAM preview's resting overlay opacity — it sits over the layer it describes. */
 const SAM_PREVIEW_OPACITY = 0.45;

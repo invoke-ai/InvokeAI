@@ -44,6 +44,8 @@ it('edits and undoes layer appearance independently of another vector layer and 
     ...createVectorLayer({ id: 'a', name: 'A' }),
     strokeColor: '#ff0000',
     strokeWidth: 17,
+    traceTaperEnds: true,
+    traceTaper: 500,
     fillColor: '#abcdef',
     fillEnabled: true,
   };
@@ -51,6 +53,8 @@ it('edits and undoes layer appearance independently of another vector layer and 
     ...createVectorLayer({ id: 'b', name: 'B' }),
     strokeColor: '#0000ff',
     strokeWidth: 3,
+    traceTaperEnds: false,
+    traceTaper: 50,
     fillColor: '#00ff00',
     fillEnabled: true,
   };
@@ -169,4 +173,17 @@ it('edits and undoes layer appearance independently of another vector layer and 
   await expect.element(livePreview).toHaveAttribute('aria-pressed', 'false');
   await act(() => store.commands.canvas.apply(project.id, { type: 'setCanvasSelectedLayer', id: 'b' }));
   await expect.element(livePreview).toHaveAttribute('aria-pressed', 'true');
+
+  const taperLength = page.getByRole('slider', { name: 'Taper length', exact: true });
+  await act(() => page.getByText('Ends', { exact: true }).click());
+  await expect.element(taperLength).toHaveAttribute('aria-valuetext', '3×');
+  await act(() => store.commands.canvas.apply(project.id, { type: 'setCanvasSelectedLayer', id: 'a' }));
+  await expect.element(taperLength).toHaveAttribute('aria-valuetext', '30×');
+  await taperLength.element().focus();
+  await act(() => userEvent.keyboard('{ArrowLeft}'));
+  await expect.element(taperLength).toHaveAttribute('aria-valuetext', '29.9×');
+  await act(() => userEvent.keyboard('{ArrowRight}'));
+  await expect.element(taperLength).toHaveAttribute('aria-valuetext', '29.9×');
+  await act(() => userEvent.keyboard('{End}{ArrowRight}'));
+  await expect.element(taperLength).toHaveAttribute('aria-valuetext', '10×');
 });

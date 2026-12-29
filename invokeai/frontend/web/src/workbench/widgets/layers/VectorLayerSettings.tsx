@@ -8,7 +8,11 @@ import { ColorPicker } from '@platform/ui/ColorPicker';
 import { ScrubberField } from '@platform/ui/ScrubberField';
 import { SegmentedControl } from '@platform/ui/SegmentedControl';
 import { Tooltip } from '@platform/ui/Tooltip';
-import { DEFAULT_VECTOR_GUIDE_COLOR, DEFAULT_VECTOR_STROKE_WIDTH } from '@workbench/canvas-engine/api';
+import {
+  DEFAULT_VECTOR_GUIDE_COLOR,
+  DEFAULT_VECTOR_STROKE_WIDTH,
+  resolveVectorTaperLength,
+} from '@workbench/canvas-engine/api';
 import { PropertyControlRow } from '@workbench/widgets/canvas/tool-presentation/PropertyPrimitives';
 import { useColorSampler } from '@workbench/widgets/canvas/useColorSampler';
 import {
@@ -17,7 +21,7 @@ import {
   vectorTraceErrorKey,
 } from '@workbench/widgets/canvas/useStructuralCommit';
 import { EyeIcon, EyeOffIcon, PaintBucketIcon, SquareIcon } from 'lucide-react';
-import { useCallback, useState, useSyncExternalStore } from 'react';
+import { useCallback, useMemo, useState, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
 
 type Engine = Pick<CanvasEngineHandle, 'document' | 'interaction' | 'layers' | 'tools'>;
@@ -111,9 +115,11 @@ const VectorTraceSettings = ({
   );
   const taperMode = layer.traceTaperMode ?? (layer.traceTaperEnds ? 'all' : 'off');
   const taperEnabled = taperMode !== 'off';
-  const legacyLength =
-    layer.traceTaperEnds && layer.traceTaperMode === undefined && layer.traceTaperLengthUnit === undefined;
-  const taperLengthUnit = layer.traceTaperLengthUnit ?? (legacyLength ? 'width' : 'percent');
+  const {
+    legacy: legacyLength,
+    unit: taperLengthUnit,
+    amount: taperLength,
+  } = useMemo(() => resolveVectorTaperLength(layer), [layer]);
   const label = (key: string) => t(`widgets.layers.vector.${key}`);
   const commitSettings = useCallback(
     (patch: {
@@ -187,14 +193,11 @@ const VectorTraceSettings = ({
       if (traceTaperMode === 'off' || traceTaperMode === 'all' || traceTaperMode === 'marked') {
         commitSettings({
           traceTaperMode,
-          ...(legacyLength && {
-            traceTaperLengthUnit: 'width',
-            traceTaper: Math.min(100, (layer.traceTaper ?? 100) * 0.6),
-          }),
+          ...(legacyLength && layer.traceTaperEnds === undefined && { traceTaperEnds: false }),
         });
       }
     },
-    [commitSettings, layer.traceTaper, legacyLength]
+    [commitSettings, layer.traceTaperEnds, legacyLength]
   );
   const trace = useCallback(async () => {
     if (running) {
@@ -314,14 +317,12 @@ const VectorTraceSettings = ({
       ).map(({ key, labelKey, min, defaultValue }) => {
         const asMultiplier = key === 'traceTaper' && taperLengthUnit === 'width';
         const defaultAmount = asMultiplier ? 60 : defaultValue;
-        const value = Math.min(
-          100,
-          key === 'traceTaper' && legacyLength ? (layer.traceTaper ?? 100) * 0.6 : (layer[key] ?? defaultAmount)
-        );
+        const value = key === 'traceTaper' ? taperLength : (layer[key] ?? defaultAmount);
+        const editMax = asMultiplier ? Math.max(100, value) : 100;
         const toDisplay = (amount: number) => (asMultiplier ? amount / 10 : amount);
         const toConfig = (next: number) => {
           const amount = asMultiplier ? next * 10 : next;
-          return Math.round(Math.max(min, Math.min(100, Number.isFinite(amount) ? amount : value)));
+          return Math.round(Math.max(min, Math.min(editMax, Number.isFinite(amount) ? amount : value)));
         };
         return (
           <HStack key={key} w="full" gap="2">
@@ -333,6 +334,7 @@ const VectorTraceSettings = ({
               defaultValue={toDisplay(defaultAmount)}
               min={min}
               max={toDisplay(100)}
+              inputMax={toDisplay(editMax)}
               step={asMultiplier ? 0.1 : 1}
               formatValue={asMultiplier ? formatStrokeWidths : formatPercent}
               onChange={(next) =>
@@ -368,7 +370,12 @@ const VectorTraceSettings = ({
                         variant={active ? 'subtle' : 'outline'}
                         onClick={() => {
                           if (!active) {
-                            commitSettings({ traceTaperLengthUnit: unit });
+                            commitSettings({
+                              traceTaperLengthUnit: unit,
+                              ...(legacyLength && {
+                                traceTaper: Math.round(Math.min(100, taperLength)),
+                              }),
+                            });
                           }
                         }}
                       >

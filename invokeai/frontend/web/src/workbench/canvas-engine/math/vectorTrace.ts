@@ -1,5 +1,7 @@
 import type { CanvasBezierPathContract, CanvasVectorLayerContract } from '@workbench/canvas-engine/contracts';
-import type { Vec2 } from '@workbench/canvas-engine/types';
+import type { Rect, Vec2 } from '@workbench/canvas-engine/types';
+
+import { resolveVectorTaperLength } from '@workbench/canvas-engine/vectorDefaults';
 
 import { evaluateBezierSegment } from './rect';
 
@@ -49,7 +51,7 @@ export const sampleTaperedTrace = (
     if (extent === 0) {
       continue;
     }
-    const count = Math.max(24, Math.ceil(extent / 3));
+    const count = Math.max(MIN_TRACE_SEGMENT_SAMPLES, Math.ceil(extent / 3));
     if (samples.length + count + 1 > budget) {
       return null;
     }
@@ -99,7 +101,8 @@ export const buildTaperedTracePath = (
     taperBothEnds: boolean;
     relativeToMarks?: boolean;
   },
-  createPath: (data?: string) => Path2D
+  createPath: (data?: string) => Path2D,
+  clip?: Rect
 ): Path2D => {
   const path = createPath();
   const total = samples.at(-1)?.distance ?? 0;
@@ -109,8 +112,8 @@ export const buildTaperedTracePath = (
   if (total === 0 || taperLength <= 0) {
     return path;
   }
-  const triangle = (a: Vec2, b: Vec2, c: Vec2) => {
-    const area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+  const signedArea = (a: Vec2, b: Vec2, c: Vec2) => (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+  const triangle = (a: Vec2, b: Vec2, c: Vec2, area: number) => {
     if (area === 0) {
       return;
     }
@@ -121,10 +124,43 @@ export const buildTaperedTracePath = (
     path.lineTo(last.x, last.y);
     path.closePath();
   };
+  // Adjacent positive triangles cancel their shared edge under nonzero winding. Keep folded cells separate.
+  const reverseEdge: Vec2[] = [];
+  const closeStrip = () => {
+    if (!reverseEdge.length) {
+      return;
+    }
+    for (let i = reverseEdge.length - 1; i >= 0; i--) {
+      const point = reverseEdge[i]!;
+      path.lineTo(point.x, point.y);
+    }
+    path.closePath();
+    reverseEdge.length = 0;
+  };
+  const padding = width / 2;
+  const outside = (a: Vec2, b: Vec2) =>
+    clip &&
+    (Math.max(a.x, b.x) + padding < clip.x ||
+      Math.min(a.x, b.x) - padding > clip.x + clip.width ||
+      Math.max(a.y, b.y) + padding < clip.y ||
+      Math.min(a.y, b.y) - padding > clip.y + clip.height);
   const marks = samples.filter((sample) => sample.marked).map((sample) => sample.distance);
   let nextMark = 0;
   let previous: { left: Vec2; right: Vec2 } | undefined;
   for (const [index, sample] of samples.entries()) {
+    if (sample.join) {
+      closeStrip();
+      previous = undefined;
+    }
+    if (
+      clip &&
+      outside(sample.center, samples[index - 1]?.center ?? sample.center) &&
+      outside(sample.center, samples[index + 1]?.center ?? sample.center)
+    ) {
+      closeStrip();
+      previous = undefined;
+      continue;
+    }
     while (nextMark < marks.length && marks[nextMark]! < sample.distance) {
       nextMark++;
     }
@@ -142,29 +178,47 @@ export const buildTaperedTracePath = (
     const radius = (width / 2) * (options.minWidth + (1 - options.minWidth) * t * t * (3 - 2 * t));
     const left = offset(sample, radius);
     const right = offset(sample, -radius);
-    if (previous && !sample.join) {
-      triangle(previous.right, right, left);
-      triangle(previous.right, left, previous.left);
+    if (previous) {
+      const a = signedArea(previous.right, right, left);
+      const b = signedArea(previous.right, left, previous.left);
+      if (a >= 0 && b >= 0) {
+        if (!reverseEdge.length) {
+          path.moveTo(previous.right.x, previous.right.y);
+          reverseEdge.push(previous.left);
+        }
+        path.lineTo(right.x, right.y);
+        reverseEdge.push(left);
+      } else {
+        closeStrip();
+        triangle(previous.right, right, left, a);
+        triangle(previous.right, left, previous.left, b);
+      }
     }
     if ((sample.join || (options.closed && index === samples.length - 1)) && radius > 0) {
+      closeStrip();
       path.moveTo(sample.center.x + radius, sample.center.y);
       path.arc(sample.center.x, sample.center.y, radius, 0, 2 * Math.PI);
       path.closePath();
     }
     previous = { left, right };
   }
+  closeStrip();
   return path;
 };
+
+export const TRACE_SAMPLE_LIMIT = 200_000;
+const MIN_TRACE_SEGMENT_SAMPLES = 24;
+export const traceSegmentSampleCount = (paths: readonly CanvasBezierPathContract[]): number =>
+  paths.reduce(
+    (sum, path) => sum + Math.max(0, path.points.length - (path.isClosed ? 0 : 1)) * MIN_TRACE_SEGMENT_SAMPLES,
+    0
+  );
 
 export const getTraceStrokeAppearance = (layer: CanvasVectorLayerContract) => {
   const mode = layer.traceTaperMode ?? (layer.traceTaperEnds ? 'all' : 'off');
   const width = Math.max(1, Math.min(600, Math.round(layer.strokeWidth)));
   const color = layer.strokeColor;
-  const legacyLength = layer.traceTaperMode === undefined && layer.traceTaperLengthUnit === undefined;
-  const lengthUnit = legacyLength ? 'width' : (layer.traceTaperLengthUnit ?? 'percent');
-  const taper = legacyLength
-    ? (layer.traceTaper ?? 100) * 0.6
-    : Math.min(100, layer.traceTaper ?? (lengthUnit === 'width' ? 60 : 100));
+  const { unit: lengthUnit, amount: taper } = resolveVectorTaperLength(layer);
   const opacity = (layer.strokeOpacity ?? 100) / 100;
   return { layer, mode, width, color, opacity, lengthUnit, taper };
 };
@@ -192,12 +246,8 @@ export const sampleTraceStroke = (
         marked.add(last + 1);
       }
     } else if (!path.isClosed) {
-      if (layer.traceTaperMode || !path.points[0]?.disableTaper) {
-        marked.add(0);
-      }
-      if (layer.traceTaperMode || !path.points[last]?.disableTaper) {
-        marked.add(last);
-      }
+      marked.add(0);
+      marked.add(last);
     }
     if (marked.size > 0) {
       const points = path.isClosed ? [...path.points, path.points[0]!] : path.points;
@@ -211,7 +261,8 @@ export const buildTraceStrokeGeometry = (
   path: CanvasBezierPathContract,
   ribbon: ReturnType<typeof sampleTraceStroke>,
   appearance: TraceStrokeAppearance,
-  createPath: (data?: string) => Path2D
+  createPath: (data?: string) => Path2D,
+  clip?: Rect
 ): { path: Path2D; fill: boolean } => {
   const { layer, mode, width, taper, lengthUnit } = appearance;
   if (!ribbon) {
@@ -228,11 +279,10 @@ export const buildTraceStrokeGeometry = (
         relativeToMarks: mode === 'marked',
         minWidth: (layer.traceTaperMinWidth ?? 0) / 100,
         closed: path.isClosed,
-        taperBothEnds:
-          mode === 'all' &&
-          (layer.traceTaperMode === 'all' || (!path.points[0]?.disableTaper && !path.points.at(-1)?.disableTaper)),
+        taperBothEnds: mode === 'all',
       },
-      createPath
+      createPath,
+      clip
     ),
   };
 };

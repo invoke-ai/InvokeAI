@@ -18,7 +18,7 @@ import type { WidgetHotkeyContribution, WidgetCommandContribution, WidgetViewPro
 import type * as WorkbenchContextModule from '@workbench/WorkbenchContext';
 import type { WorkbenchSnapshot } from '@workbench/workbenchStore';
 
-import { Box, ChakraProvider } from '@chakra-ui/react';
+import { Box, ChakraProvider, Popover } from '@chakra-ui/react';
 import { auditAccessibility } from '@platform/browser/auditAccessibility.testing';
 import { TINY_PNG_BASE64 } from '@platform/browser/nativeDrag.testing';
 import { accountLifecycle } from '@platform/state/accountLifecycle';
@@ -36,6 +36,7 @@ import { createExtensionRegistry } from '@workbench/extensions/extensionRegistry
 import { WorkbenchHotkeyRuntime } from '@workbench/hotkeys/WorkbenchHotkeyRuntime';
 import { DEFAULT_PREFERENCES, patchWorkbenchPreferences } from '@workbench/settings/store';
 import { runNotificationUndo } from '@workbench/shell/notifications/undoRegistry';
+import { ShortcutGuide } from '@workbench/widgets/shortcuts/ShortcutGuide';
 import { WorkbenchFocusProvider } from '@workbench/WorkbenchRuntime';
 import { createInitialWorkbenchState } from '@workbench/workbenchState';
 import { createWorkbenchStore } from '@workbench/workbenchStore';
@@ -198,6 +199,7 @@ const renderView = async (
     selectedLayer,
     staged = true,
     splineSettings = false,
+    shortcutGuide = false,
   }: {
     beforeRender?: (engine: CanvasEngine) => void;
     canvasValues?: Record<string, unknown>;
@@ -208,6 +210,7 @@ const renderView = async (
     selectedLayer?: CanvasLayerContract;
     staged?: boolean;
     splineSettings?: boolean;
+    shortcutGuide?: boolean;
   } = {}
 ) => {
   const initial = createInitialWorkbenchState();
@@ -294,6 +297,11 @@ const renderView = async (
             <QueryClientProvider client={queryClient}>
               <WorkbenchFocusProvider>
                 {hotkeys ? <WorkbenchHotkeyRuntime /> : null}
+                {shortcutGuide ? (
+                  <Popover.Root>
+                    <ShortcutGuide />
+                  </Popover.Root>
+                ) : null}
                 {splineSettings && harness.engine ? (
                   <Box ml="320px" w="340px">
                     <SplineSettings engine={harness.engine} />
@@ -679,6 +687,72 @@ describe('mounted Canvas hotkeys', () => {
     expect(vector?.type === 'vector' ? vector.paths : []).toHaveLength(4);
   });
 
+  it('waits for path copy, ignores a stale image on write failure and cancels paste on layer change', async () => {
+    accountLifecycle.activate('canvas-path-paste-test');
+    const source = createVectorLayer({ id: 'source', name: 'Source' });
+    source.paths = [
+      {
+        id: 'path',
+        name: null,
+        isClosed: false,
+        points: [60, 160].map((x) => ({ anchor: { x, y: 80 }, inHandle: null, outHandle: null, type: 'corner' })),
+      },
+    ];
+    const other = createVectorLayer({ id: 'other', name: 'Other' });
+    const { commandHandlers, store, projectId } = await renderView('completed', {
+      hotkeys: true,
+      staged: false,
+      domRaster: true,
+      selectedLayer: source,
+      nodes: [source, other],
+    });
+    const { engine, click } = await attachPointerSurface();
+    await act(() => userEvent.keyboard('s'));
+    await act(() => click(110, 80));
+    let refuse!: () => void;
+    const pending = new Promise<void>((_, reject) => {
+      refuse = () => reject(new Error('Denied'));
+    });
+    const write = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined).mockReturnValueOnce(pending);
+    const read = vi
+      .spyOn(navigator.clipboard, 'read')
+      .mockResolvedValue([new ClipboardItem({ 'image/png': new Blob([], { type: 'image/png' }) })]);
+    onTestFinished(() => {
+      read.mockRestore();
+      write.mockRestore();
+    });
+    const copy = commandHandlers.get('canvas.copySelection')!;
+    const paste = commandHandlers.get('canvas.pasteImage')!;
+    await act(() => {
+      copy();
+      paste();
+    });
+    expect(read).not.toHaveBeenCalled();
+    await act(refuse);
+    await expect.poll(() => engine.interaction.get('vectorEditSession')?.paths.length).toBe(2);
+
+    let finish!: () => void;
+    const pendingRead = new Promise<ClipboardItem[]>((resolve) => {
+      finish = () => resolve([]);
+    });
+    read.mockReturnValueOnce(pendingRead);
+    await act(() => {
+      copy();
+      paste();
+    });
+    await expect.poll(() => read.mock.calls.length).toBe(1);
+    await act(() => {
+      store.commands.canvas.apply(projectId, { type: 'setCanvasSelectedLayer', id: other.id });
+    });
+    const session = () => engine.interaction.get('vectorEditSession');
+    expect(session()?.layerId).toBe(other.id);
+    await act(async () => {
+      finish();
+      await pendingRead;
+    });
+    expect(session()?.paths).toEqual([]);
+  });
+
   it('resolves Extrude and Eraser by endpoint selection and the configured bindings', async () => {
     accountLifecycle.activate('canvas-extrude-hotkey-test');
     const layer = createVectorLayer({ id: 'extrude-layer', name: 'Extrude test' });
@@ -697,6 +771,7 @@ describe('mounted Canvas hotkeys', () => {
     ];
     await renderView('completed', {
       hotkeys: true,
+      shortcutGuide: true,
       staged: false,
       domRaster: true,
       selectedLayer: layer,
@@ -712,6 +787,7 @@ describe('mounted Canvas hotkeys', () => {
       click(160, 120);
       pointer('pointermove', 220, 150);
     });
+    await expect.poll(() => host!.querySelector('[data-shortcut-guide]')?.textContent).toContain('Extrude path');
     await act(() => userEvent.keyboard('e'));
     expect(engine.interaction.get('activeTool')).toBe('spline');
     expect(anchors()?.at(-1)).toEqual({ x: 220, y: 150 });

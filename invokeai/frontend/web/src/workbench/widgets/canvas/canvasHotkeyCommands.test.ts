@@ -485,9 +485,9 @@ describe('registration tables', () => {
     const catalogDefaults = Object.fromEntries(
       firstPartyHotkeyCatalog
         .filter((hotkey) => hotkey.category === 'canvas' || hotkey.category === 'splineEdit')
-        .map(({ id, defaultKeys, ignoreRepeat, overrides, preferWhenAvailable }) => [
+        .map(({ id, defaultKeys, ignoreRepeat, preferWhenAvailable }) => [
           id,
-          { defaultKeys, ignoreRepeat, overrides, preferWhenAvailable },
+          { defaultKeys, ignoreRepeat, preferWhenAvailable },
         ])
     );
     const registeredDefaults = Object.fromEntries(
@@ -496,7 +496,6 @@ describe('registration tables', () => {
         {
           defaultKeys: [...keys],
           ignoreRepeat: options?.ignoreRepeat,
-          overrides: options?.overrides,
           preferWhenAvailable: options?.preferWhenAvailable,
         },
       ])

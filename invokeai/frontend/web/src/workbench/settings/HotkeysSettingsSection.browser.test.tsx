@@ -80,6 +80,9 @@ describe('HotkeysSettingsSection conflicts', () => {
 
   it('lists unassigned Spline Edit commands and allows an overlapping Canvas key', async () => {
     await render();
+    await act(() => search().fill('Spline Edit'));
+    await expect.element(page.getByText('Spline Edit', { exact: true })).toBeVisible();
+    await expect.element(page.getByText('Extrude Path', { exact: true })).toBeVisible();
     await act(() => search().fill('smooth points'));
     await expect.element(page.getByText('Spline Edit', { exact: true })).toBeVisible();
     await expect.element(page.getByText('Smooth points', { exact: true })).toBeVisible();

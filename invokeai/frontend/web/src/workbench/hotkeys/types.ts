@@ -25,8 +25,6 @@ export interface HotkeyDefinition {
   /** A held key's auto-repeat does not run the command again: for commands that act once per press, such as a cancel. */
   ignoreRepeat?: boolean;
   when?: () => boolean;
-  /** A binding that yields to this command when both are eligible for the same press. */
-  overrides?: string;
   preferWhenAvailable?: boolean;
   /** Claim the key only while the press targets an element matching this selector; elsewhere it keeps its meaning. */
   targetSelector?: string;

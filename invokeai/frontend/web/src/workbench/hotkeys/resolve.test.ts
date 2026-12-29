@@ -36,7 +36,7 @@ describe('resolveHotkey', () => {
       id: 'canvas.extrudePath',
       commandId: 'canvas.extrudePath',
       title: 'Extrude Path',
-      overrides: eraser.id,
+      preferWhenAvailable: true,
       when: () => canExtrude,
     };
     const press = (matchedKey: string, custom: Record<string, string[]> = {}) =>
@@ -46,9 +46,11 @@ describe('resolveHotkey', () => {
         hotkeys: [eraser, extrude].map((hotkey) => applyCustomHotkeys({ ...hotkey, defaultKeys: ['e'] }, custom)),
         matchedKey,
       })?.id;
-    expect(press('e')).toBe(eraser.id);
+    const custom = { [eraser.id]: ['e', 'y'] };
+    expect(press('e', custom)).toBe(eraser.id);
     canExtrude = true;
-    expect(press('e', { [eraser.id]: ['e'] })).toBe(extrude.id);
+    expect(press('e', custom)).toBe(extrude.id);
+    expect(press('y', custom)).toBe(eraser.id);
     expect(press('e', { [extrude.id]: ['y'] })).toBe(eraser.id);
     expect(press('y', { [extrude.id]: ['y'] })).toBe(extrude.id);
   });

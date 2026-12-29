@@ -61,7 +61,6 @@ export type CanvasLayerConfigPatch =
 
       traceTaperLengthUnit?: 'percent' | 'width';
       traceTaperMode?: 'off' | 'all' | 'marked';
-      traceTaperWidth?: number;
       traceTaperMinWidth?: number;
       strokeOpacity?: number;
     }
