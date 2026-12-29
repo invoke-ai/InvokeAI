@@ -2,7 +2,7 @@
 
 The MiniMax/Comfy-Org single-file H3 transformers (both bf16 and int8-convrot
 quantized, full and AdaLN-pruned) use the original remote-code key layout. This
-module renames it to the vendored diffusers-style
+module renames it to the diffusers
 ``MiniMaxH3Transformer3DModel`` / ``MiniMaxH3PrunedTransformer3DModel`` layout:
 
 - ``blocks.N.*``                     -> ``transformer_blocks.N.*``
@@ -154,7 +154,7 @@ def _convert_layout(state_dict: Mapping[str, torch.Tensor]) -> dict[str, torch.T
 def convert_minimax_h3_checkpoint_to_diffusers(
     state_dict: dict[str, torch.Tensor],
 ) -> tuple[dict[str, torch.Tensor], dict[str, dict[str, Any]]]:
-    """Convert a remote-code-layout H3 state dict to the vendored diffusers layout.
+    """Convert a remote-code-layout H3 state dict to the diffusers layout.
 
     Returns ``(converted_state_dict, quant_markers)`` where ``quant_markers`` maps each
     converted quantized MODULE name (e.g. ``transformer_blocks.0.attn.to_q``) to its parsed
