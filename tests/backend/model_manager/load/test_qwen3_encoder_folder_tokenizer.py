@@ -1,7 +1,12 @@
-"""Which tokenizer a Qwen3 encoder folder loads with: its own where it has a vocabulary, else the bundled Qwen3 one."""
+"""Which tokenizer a Qwen3 encoder folder loads with: its own where it has a vocabulary, else the bundled Qwen3 one.
+
+A folder read as its own tokenizer is also sized as one.
+"""
 
 import base64
+import errno
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -11,6 +16,8 @@ from transformers import AutoTokenizer, PreTrainedTokenizerBase, Qwen3Config
 from invokeai.backend.model_manager.configs.qwen3_encoder import Qwen3Encoder_Qwen3Encoder_Config
 from invokeai.backend.model_manager.load.model_loaders.z_image import Qwen3EncoderLoader
 from invokeai.backend.model_manager.taxonomy import SubModelType
+from invokeai.backend.qwen3.qwen3_tokenizer import load_bundled_qwen3_tokenizer
+from tests.fixtures.tokenizer_admission import AdmissionCache, make_loader
 
 
 def _encoder_folder(root: Path, *, nested: bool) -> Path:
@@ -27,6 +34,17 @@ def _save_word_vocabulary(path: Path, a_id: int) -> None:
     vocabulary = Tokenizer(models.WordLevel({"<|endoftext|>": 0, "a": a_id}, unk_token="<|endoftext|>"))
     vocabulary.pre_tokenizer = pre_tokenizers.Whitespace()
     vocabulary.save(str(path))
+
+
+def _save_vocab_and_merges(tokenizer_dir: Path) -> None:
+    """A slow tokenizer's two files, which encode "a" as 1."""
+    (tokenizer_dir / "vocab.json").write_text(json.dumps({"<|endoftext|>": 0, "a": 1}))
+    (tokenizer_dir / "merges.txt").write_text("#version: 0.2\n")
+
+
+def _save_byte_ranks(path: Path) -> None:
+    """A tiktoken vocabulary with one ranked token per byte, so "a" is its byte value, 97, and not Qwen3's 64."""
+    path.write_text("".join(f"{base64.b64encode(bytes([i])).decode()} {i}\n" for i in range(256)))
 
 
 def _listing(*names: str) -> str:
@@ -100,8 +118,7 @@ def test_a_listed_but_missing_versioned_file_uses_the_bundled_tokenizer_despite_
 def test_a_folders_own_vocabulary_wins(tmp_path: Path, nested: bool, file_format: str) -> None:
     tokenizer_dir = _encoder_folder(tmp_path, nested=nested)
     if file_format == "vocab-and-merges":
-        (tokenizer_dir / "vocab.json").write_text(json.dumps({"<|endoftext|>": 0, "a": 1}))
-        (tokenizer_dir / "merges.txt").write_text("#version: 0.2\n")
+        _save_vocab_and_merges(tokenizer_dir)
     else:
         _save_word_vocabulary(tokenizer_dir / "tokenizer.json", a_id=1)
     if file_format == "with-tokenizer-config":
@@ -144,11 +161,68 @@ def test_an_unreadable_tokenizer_config_is_reported_for_a_folder_with_a_vocabula
         _load_tokenizer(tmp_path)
 
 
+def test_an_allocation_failure_while_looking_for_versioned_vocabularies_is_not_read_as_none_found(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tokenizer_dir = _encoder_folder(tmp_path, nested=False)
+    _save_word_vocabulary(tokenizer_dir / "tokenizer.4.0.0.json", a_id=1)
+    (tokenizer_dir / "tokenizer_config.json").write_text("{")
+    original_scandir = os.scandir
+    error = OSError(errno.ENOMEM, "injected scandir allocation failure")
+
+    def failing_scandir(path):
+        if isinstance(path, (str, os.PathLike)) and Path(path) == tokenizer_dir:
+            raise error
+        return original_scandir(path)
+
+    monkeypatch.setattr(os, "scandir", failing_scandir)
+
+    with pytest.raises(MemoryError, match="injected scandir allocation failure") as exc_info:
+        _load_tokenizer(tmp_path)
+
+    assert exc_info.value.__cause__ is error
+
+
 @pytest.mark.parametrize("file_name", ["tokenizer.model", "tiktoken.model"])
 def test_a_folders_own_tiktoken_vocabulary_wins(tmp_path: Path, file_name: str) -> None:
     tokenizer_dir = _encoder_folder(tmp_path, nested=False)
-    # One ranked token per byte, so "a" is its byte value here and 64 in the Qwen3 vocabulary.
-    ranks = "".join(f"{base64.b64encode(bytes([i])).decode()} {i}\n" for i in range(256))
-    (tokenizer_dir / file_name).write_text(ranks)
+    _save_byte_ranks(tokenizer_dir / file_name)
 
     assert _load_tokenizer(tmp_path)("a").input_ids == [97]
+
+
+@pytest.mark.parametrize(
+    "layout, expected_id",
+    [
+        ("tokenizer.json", 1),
+        ("vocab-and-merges", 1),
+        ("tokenizer.model", 97),
+        ("tiktoken.model", 97),
+        ("config-selected", 2),
+    ],
+)
+def test_a_folder_that_loads_its_own_vocabulary_is_charged_as_a_cold_local_parse(
+    tmp_path: Path, layout: str, expected_id: int
+) -> None:
+    tokenizer_dir = _encoder_folder(tmp_path, nested=False)
+    if layout == "tokenizer.json":
+        _save_word_vocabulary(tokenizer_dir / layout, a_id=1)
+    elif layout == "vocab-and-merges":
+        _save_vocab_and_merges(tokenizer_dir)
+    elif layout == "config-selected":
+        # Transformers searches, not full-matches, the versioned name, so this file is one it reads.
+        _save_word_vocabulary(tokenizer_dir / "my_tokenizer.4.0.0.json", a_id=2)
+        (tokenizer_dir / "tokenizer_config.json").write_text(_listing("my_tokenizer.4.0.0.json"))
+    else:
+        _save_byte_ranks(tokenizer_dir / layout)
+    config = Qwen3Encoder_Qwen3Encoder_Config.model_construct(path=str(tmp_path), name="folder", key="folder")
+    cache = AdmissionCache(integrated=True, headroom=1024 * 2**20)
+    try:
+        load_bundled_qwen3_tokenizer()  # warm, so that sizing the folder as bundled would charge nothing
+        loaded, _ = make_loader(Qwen3EncoderLoader, cache)._load_and_cache(config, SubModelType.Tokenizer)
+    finally:
+        load_bundled_qwen3_tokenizer.cache_clear()
+
+    assert loaded("a").input_ids == [expected_id]
+    [(_, host)] = cache.requests
+    assert host >= 119 * 2**20

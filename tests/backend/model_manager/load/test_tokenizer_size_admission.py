@@ -1,6 +1,9 @@
 """Cold tokenizer admission uses measured allowances, without changing the native parser."""
 
+import builtins
+import io
 import json
+import os
 import shutil
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -134,8 +137,9 @@ def admit_local_tokenizer(config, loader_cls, submodel, admission, *, disk_bytes
         (TextLLMModelLoader, TextLLM_Diffusers_Config, SubModelType.Tokenizer, "gemma4_unified_text", 407),
         (Gemma2EncoderLoader, Gemma2Encoder_Gemma2Encoder_Config, SubModelType.Tokenizer, "gemma2", 256),
         (T5EncoderCheckpointModel, T5Encoder_T5Encoder_Config, SubModelType.Tokenizer2, None, 38),
+        (Qwen3EncoderLoader, Qwen3Encoder_Qwen3Encoder_Config, SubModelType.Tokenizer, "qwen3", 119),
     ],
-    ids=["gemma3-text-llm", "gemma4-text-llm", "gemma2", "t5"],
+    ids=["gemma3-text-llm", "gemma4-text-llm", "gemma2", "t5", "qwen3-folder"],
 )
 @pytest.mark.parametrize("layout", ["oversized", "stale-override", "stale-vocab"])
 @pytest.mark.parametrize("admission", ["integrated", "dedicated", "short"])
@@ -569,3 +573,42 @@ def test_embedded_tokenizer_admits_host_before_reading_payload(
     [(size, host)] = cache.requests
     assert size != checkpoint.stat().st_size
     assert host >= measured_mib * MIB
+
+
+def test_sizing_a_qwen3_folder_tokenizer_reads_no_file(tmp_path, monkeypatch):
+    from transformers import Qwen2Tokenizer
+
+    Qwen2Tokenizer(vocab={"<|endoftext|>": 0, "a": 1}).save_pretrained(tmp_path)
+    assert (tmp_path / "tokenizer.json").is_file()
+    metadata = tmp_path / "tokenizer_config.json"
+    metadata.write_text(json.dumps(json.loads(metadata.read_text()) | {"padding_metadata": "x" * (1600 * 1024)}))
+    disk_bytes = sum(p.stat().st_size for p in tmp_path.iterdir() if p.is_file())
+    (tmp_path / "model.safetensors").write_bytes(b"weights" * 1000)
+    cache = AdmissionCache(integrated=True, headroom=0)
+    loader = make_loader(Qwen3EncoderLoader, cache)
+    parser = MagicMock(wraps=loader._load_model)
+    monkeypatch.setattr(loader, "_load_model", parser)
+    config = Qwen3Encoder_Qwen3Encoder_Config.model_construct(path=str(tmp_path), name="local", key="local")
+
+    real_open = io.open
+    opened = []
+
+    def recording_open(file, *args, **kwargs):
+        opened.append(file)
+        return real_open(file, *args, **kwargs)
+
+    # pathlib opens through io.open, a bare open() through builtins.
+    monkeypatch.setattr(io, "open", recording_open)
+    monkeypatch.setattr(builtins, "open", recording_open)
+
+    with pytest.raises(torch.OutOfMemoryError, match="host memory"):
+        loader._load_and_cache(config, SubModelType.Tokenizer)
+
+    parser.assert_not_called()
+    assert cache.model is None
+    [(size, host)] = cache.requests
+    assert size == disk_bytes
+    assert host >= disk_bytes + 119 * MIB
+    paths = [Path(file) for file in opened if isinstance(file, (str, os.PathLike))]
+    in_model_folder = [path for path in paths if path.is_relative_to(tmp_path)]
+    assert in_model_folder == []
