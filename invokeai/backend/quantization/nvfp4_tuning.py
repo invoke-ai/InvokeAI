@@ -139,6 +139,8 @@ def _image_group_profiles() -> dict[Stage, tuple[Tile, ...]]:
 
 
 _SQUARE_IMAGE_TILE = (128, 128, 128, 4, 3)
+_GB10_QWEN_GROUP: Stage = ("group", (ProjectionShape(4096, 3072, 3072, 2144, True, True),) * 3, ())
+_GB10_LTX_VIDEO_FF_OUT = ProjectionShape(1920, 4096, 16384, 1920, False, False)
 
 
 def _calibrated_z_profiles(
@@ -242,6 +244,7 @@ def _release_profiles() -> dict[StageKind, dict[StackFingerprint, dict[Stage, tu
     square_tile = (128, 128, 128, 4, 3)
     singles = {
         ProjectionShape(320, 16384, 4096, 320, False, False): (128, 64, 256, 4, 2),
+        _GB10_LTX_VIDEO_FF_OUT: square_tile,
         ProjectionShape(512, 12288, 4096, 512, False, False): (64, 128, 128, 4, 3),  # Qwen3 and Qwen3-VL 8B MLP
         ProjectionShape(4096, 3072, 3072, 2144, True, True): square_tile,  # Qwen-Image calibrated projections
         ProjectionShape(4096, 12288, 3072, 3856, True, True): square_tile,
@@ -257,6 +260,7 @@ def _release_profiles() -> dict[StageKind, dict[StackFingerprint, dict[Stage, tu
         ProjectionShape(16896, 3840, 10240, 3680, False, False): square_tile,
     }
     audio_9 = ProjectionShape(9, 2048, 2048, 9, True, False)
+    audio_18 = ProjectionShape(18, 2048, 2048, 18, True, False)
     audio_33 = ProjectionShape(34, 2048, 2048, 34, True, False)
     audio_text = ProjectionShape(1024, 2048, 2048, 912, True, False)
     video_cross = ProjectionShape(1920, 2048, 4096, 1760, True, False)
@@ -272,8 +276,11 @@ def _release_profiles() -> dict[StageKind, dict[StackFingerprint, dict[Stage, tu
         "group": {
             _GB10_STACK: {
                 ("group", (audio_9,) * 3, ()): ((16, 128, 256, 4, 2),) * 3,
+                ("group", (audio_18,) * 3, ()): ((128, 64, 256, 4, 2),) * 3,
+                ("group", (audio_text,) * 2, ()): ((64, 128, 128, 4, 3),) * 2,
                 ("group", (video_self,) * 3, ()): (square_tile,) * 3,
                 ("group", (image_refiner_ff,) * 2, ()): (square_tile,) * 2,
+                _GB10_QWEN_GROUP: (square_tile,) * 3,
                 **_image_group_profiles(),
                 **_GB10_CALIBRATED_Z_GROUPS,
             }
@@ -314,6 +321,7 @@ _GB10_NATIVE_PACK_PROFILES: dict[Stage, tuple[Tile, ...]] = (
     }
     | _GB10_CALIBRATED_Z_GROUPS
     | _GB10_CALIBRATED_Z_SINGLES
+    | {("single", (_GB10_LTX_VIDEO_FF_OUT,), ()): (_SQUARE_IMAGE_TILE,), _GB10_QWEN_GROUP: (_SQUARE_IMAGE_TILE,) * 3}
 )
 _N1X_NATIVE_PACK_PROFILES = _N1X_CALIBRATED_Z_GROUPS | _N1X_CALIBRATED_Z_SINGLES
 
@@ -333,6 +341,11 @@ def has_image_group_stage(device: torch.device, projections: tuple[ProjectionSha
         return False
     stage = ("group", projections, ())
     return any(profile.get(stage) and stack == _device_fingerprint(device) for stack, profile in by_stack.items())
+
+
+def has_calibrated_qwen_group() -> bool:
+    """Check the loaded profile table before installing the Qwen-Image processor."""
+    return _GB10_QWEN_GROUP in _PROFILES.get("group", {}).get(_GB10_STACK, {})
 
 
 def has_triton_profiles(stage: StageKind, *, context: _CapabilityKey | None = None) -> bool:

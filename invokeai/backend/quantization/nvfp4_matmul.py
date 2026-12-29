@@ -1129,13 +1129,15 @@ def has_deferred_nvfp4_cross_profiles() -> bool:
     return tuning.has_triton_profiles("cross") and not _force_reference.get()
 
 
-def has_nvfp4_image_group_profile(x: torch.Tensor, n: int, count: int, *, calibrated: bool = False) -> bool:
+def has_nvfp4_image_group_profile(
+    x: torch.Tensor, n: int, count: int, *, calibrated: bool = False, bias: bool = False
+) -> bool:
     if not tuning.has_triton_profiles("group") or _force_reference.get() or count not in (2, 3):
         return False
     device = x.device
     if device.type != "cuda" or x.dtype is not torch.bfloat16:
         return False
-    shapes = _triton_projection_shapes(x, n, (False,), calibrated)
+    shapes = _triton_projection_shapes(x, n, (bias,), calibrated)
     return bool(shapes and tuning.has_image_group_stage(device, shapes * count))
 
 

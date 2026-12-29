@@ -6,7 +6,13 @@ from importlib.util import module_from_spec, spec_from_file_location
 import pytest
 import torch
 import torch.nn.functional as F
+from diffusers.models.attention_dispatch import AttentionBackendName
 from diffusers.models.transformers.transformer_krea2 import Krea2TransformerBlock
+from diffusers.models.transformers.transformer_qwenimage import (
+    QwenDoubleStreamAttnProcessor2_0,
+    QwenImageTransformer2DModel,
+)
+from diffusers.models.transformers.transformer_qwenimage21 import QwenImage21Transformer2DModel
 from diffusers.models.transformers.transformer_z_image import (
     FeedForward,
     ZImageTransformer2DModel,
@@ -21,13 +27,15 @@ from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.torch
 )
 from invokeai.backend.patches.layers.lora_layer import LoRALayer
 from invokeai.backend.quantization import nvfp4, nvfp4_matmul
+from invokeai.backend.qwen_image import nvfp4_projections as qwen_image_projections
 from invokeai.backend.z_image import nvfp4_projections as z_image_projections
 from tests.fixtures.quantized_payloads import nvfp4_signed_tensors
 
 
 def _pack(module, *names, input_scale=None):
     for name in names:
-        tensors, _ = nvfp4_signed_tensors(name, getattr(module, name).weight >= 0)
+        linear = getattr(module, name)
+        tensors, _ = nvfp4_signed_tensors(name, linear.weight >= 0)
         setattr(
             module,
             name,
@@ -35,6 +43,7 @@ def _pack(module, *names, input_scale=None):
                 tensors[f"{name}.weight"],
                 tensors[f"{name}.weight_scale"],
                 tensors[f"{name}.weight_scale_2"],
+                bias=linear.bias.detach() if linear.bias is not None else None,
                 input_scale=torch.tensor(input_scale) if input_scale is not None else None,
             ),
         )
@@ -51,13 +60,13 @@ def dispatch(monkeypatch):
     def group(x, modules, *, report_replay):
         assert report_replay
         events.append(modules)
-        return tuple(F.linear(x, module._dequantized_weight(x.device, x.dtype)) for module in modules)
+        return tuple(F.linear(x, module._dequantized_weight(x.device, x.dtype), module.bias) for module in modules)
 
-    monkeypatch.setattr(
-        nvfp4_matmul,
-        "has_nvfp4_image_group_profile",
-        lambda _x, _n, _count, *, calibrated=False: not nvfp4_matmul._force_reference.get(),
-    )
+    def biasless_profile(_x, _n, _count, *, calibrated=False, bias=False):
+        assert not bias
+        return not nvfp4_matmul._force_reference.get()
+
+    monkeypatch.setattr(nvfp4_matmul, "has_nvfp4_image_group_profile", biasless_profile)
     monkeypatch.setattr(nvfp4_matmul, "is_nvfp4_compute_enabled", lambda: True)
     monkeypatch.setattr(nvfp4, "nvfp4_native_linear", single)
     monkeypatch.setattr(nvfp4_matmul, "try_nvfp4_projections", group)
@@ -167,7 +176,8 @@ def test_z_image_calibrated_group_dispatch_preserves_original_fallbacks(dispatch
     short_input = x[:, :-1]
     requested_modes = []
 
-    def profiled(value, n, count, *, calibrated=False):
+    def profiled(value, n, count, *, calibrated=False, bias=False):
+        assert not bias
         requested_modes.append(calibrated)
         return not nvfp4_matmul._force_reference.get() and value.shape == x.shape and n == 128 and count == len(modules)
 
@@ -360,3 +370,275 @@ def test_integration_imported_after_diffusers_patch_keeps_original_calls(dispatc
 
     assert torch.equal(target(x), expected)
     assert dispatch == [(getattr(target, name), False) for name in names]
+
+
+@pytest.fixture
+def qwen_image_model():
+    return QwenImageTransformer2DModel(
+        in_channels=16,
+        num_layers=1,
+        num_attention_heads=4,
+        attention_head_dim=32,
+        joint_attention_dim=32,
+        axes_dims_rope=(8, 12, 12),
+    )
+
+
+@torch.no_grad()
+def test_qwen_image_groups_biased_calibrated_image_projections_with_stock_mask_and_text(
+    dispatch, monkeypatch, qwen_image_model
+):
+    model = qwen_image_model
+    attn = model.transformer_blocks[0].attn
+    image_names = ("to_q", "to_k", "to_v")
+    text_names = ("add_q_proj", "add_k_proj", "add_v_proj")
+    _pack(attn, *image_names, *text_names, input_scale=0.5)
+    model.eval()
+    attn.processor._attention_backend = AttentionBackendName.NATIVE
+    x, text = torch.randn(1, 6, 128), torch.randn(1, 5, 128)
+    mask = torch.tensor([[True, True, True, False, False]])
+
+    def forward(value=x, caption=text, caption_mask=mask):
+        return attn(value, encoder_hidden_states=caption, encoder_hidden_states_mask=caption_mask)
+
+    expected = forward()
+    qwen_image_projections.install_nvfp4_projections(model)
+    apply_custom_layers_to_model(model)
+    assert attn.processor._attention_backend is AttentionBackendName.NATIVE
+    image = tuple(getattr(attn, name) for name in image_names)
+    text_calls = [(getattr(attn, name), False) for name in text_names]
+    original_calls = [(module, False) for module in image] + text_calls
+
+    def profiled(value, n, count, *, bias, calibrated):
+        return (
+            not nvfp4_matmul._force_reference.get()
+            and value.numel() // value.shape[-1] == x.shape[1]
+            and n == 128
+            and count == 3
+            and bias
+            and calibrated
+        )
+
+    monkeypatch.setattr(nvfp4_matmul, "has_nvfp4_image_group_profile", profiled)
+
+    def check(outputs):
+        assert all(torch.equal(actual, reference) for actual, reference in zip(outputs, expected, strict=True))
+
+    def check_group():
+        dispatch.clear()
+        check(forward())
+        assert dispatch == [image, *text_calls]
+        dispatch.clear()
+
+    check_group()
+    observed = []
+    with attn.to_k.register_forward_hook(lambda *_args: observed.append(True)):
+        check(forward())
+    assert observed == [True] and dispatch == original_calls
+    check_group()
+
+    adapter = LoRALayer(torch.ones(128, 1), None, torch.ones(1, 128), None, None)
+    attn.to_v.add_patch(adapter, 0.1)
+    assert not torch.equal(forward()[0], expected[0])
+    assert dispatch == original_calls
+    attn.to_v.clear_patches()
+    check_group()
+
+    with monkeypatch.context() as patch:
+        patch.setattr(attn.to_k, "input_scale", None)
+        check(forward())
+    assert dispatch == original_calls
+    check_group()
+
+    with monkeypatch.context() as patch:
+        patch.setattr(torch, "is_autocast_enabled", lambda _device_type: True)
+        check(forward())
+    assert dispatch == original_calls
+    check_group()
+
+    with torch.enable_grad():
+        check(forward())
+    assert dispatch == original_calls
+    check_group()
+
+    def replay(_value, modules, *, report_replay):
+        assert report_replay
+        dispatch.append(modules)
+        return nvfp4_matmul.NVFP4_PROJECTION_REPLAY
+
+    with monkeypatch.context() as patch:
+        patch.setattr(nvfp4_matmul, "try_nvfp4_projections", replay)
+        check(forward())
+    assert dispatch == [image, *((module, True) for module in image), *text_calls]
+    check_group()
+
+    # Keep both streams compatible while exercising an unprofiled image length.
+    shorter = x[:, :-1]
+    with nvfp4_matmul.use_nvfp4_reference_strategy():
+        expected_short = forward(shorter)
+    dispatch.clear()
+
+    def unexpected_autocast_query(_device_type):
+        pytest.fail("An unprofiled projection must not query autocast support")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(torch, "is_autocast_enabled", unexpected_autocast_query)
+        assert all(torch.equal(a, b) for a, b in zip(forward(shorter), expected_short, strict=True))
+    assert dispatch == original_calls
+    check_group()
+
+    # Batch two has the same flattened row count as the profiled batch-one input.
+    batched = x.reshape(2, 3, 128)
+    batched_text = torch.cat((text, -text), dim=0)
+    batched_mask = torch.cat((mask, mask.flip(1)), dim=0)
+    assert profiled(batched, 128, 3, bias=True, calibrated=True)
+    with nvfp4_matmul.use_nvfp4_reference_strategy():
+        expected_batch = forward(batched, batched_text, batched_mask)
+    dispatch.clear()
+    assert all(
+        torch.equal(a, b) for a, b in zip(forward(batched, batched_text, batched_mask), expected_batch, strict=True)
+    )
+    assert dispatch == original_calls
+    check_group()
+
+
+@pytest.mark.parametrize("family", ["qwen", "z_image"])
+@torch.no_grad()
+def test_grouped_processor_preserves_stock_keyword_calls_after_patch(dispatch, monkeypatch, qwen_image_model, family):
+    x = torch.randn(1, 4, 128)
+    if family == "qwen":
+        model = qwen_image_model
+        attn = model.transformer_blocks[0].attn
+        install = qwen_image_projections.install_nvfp4_projections
+        options = {
+            "encoder_hidden_states": torch.randn(1, 3, 128),
+            "encoder_hidden_states_mask": torch.tensor([[True, True, False]]),
+        }
+        expected_keys = ("encoder_hidden_states_mask",)
+    else:
+        model = ZImageTransformerBlock(0, 128, 4, 4, 1e-5, True)
+        attn = model.attention
+        install = z_image_projections.install_nvfp4_projections
+        options = {}
+        expected_keys = ()
+    _pack(attn, "to_q", "to_k", "to_v", input_scale=0.5)
+    model.eval()
+    monkeypatch.setattr(
+        nvfp4_matmul,
+        "has_nvfp4_image_group_profile",
+        lambda _x, _n, _count, *, calibrated, bias: calibrated and bias == (family == "qwen"),
+    )
+
+    def as_tuple(outputs):
+        return outputs if isinstance(outputs, tuple) else (outputs,)
+
+    def forward(call_options=options, **kwargs):
+        return as_tuple(attn(x, **call_options, **kwargs))
+
+    original = attn.processor
+    original_call = type(original).__call__
+    expected = forward()
+    image = (attn.to_q, attn.to_k, attn.to_v)
+    assert dispatch == [(module, False) for module in image]
+    install(model)
+    installed = attn.processor
+
+    def check_forward(projections):
+        dispatch.clear()
+        assert all(torch.equal(a, b) for a, b in zip(forward(), expected, strict=True))
+        assert dispatch == projections
+
+    check_forward([image])
+    unbound = type(installed).__call__
+    dispatch.clear()
+    actual = as_tuple(unbound(installed, attn, x, **options))
+    assert all(torch.equal(a, b) for a, b in zip(actual, expected, strict=True))
+    assert dispatch == [image]
+    received = []
+
+    @wraps(original_call)
+    def keyword_only(self, attn, hidden_states, *, encoder_hidden_states=None, attention_mask=None, **kwargs):
+        received.append(tuple(kwargs))
+        return original_call(
+            self,
+            attn,
+            hidden_states,
+            encoder_hidden_states=encoder_hidden_states,
+            attention_mask=attention_mask,
+            **kwargs,
+        )
+
+    with monkeypatch.context() as patch:
+        patch.setattr(type(original), "__call__", keyword_only)
+        attn.set_processor(original)
+        check_forward([(module, False) for module in image])
+        attn.set_processor(installed)
+        check_forward([(module, False) for module in image])
+    assert received == [expected_keys, expected_keys]
+    check_forward([image])
+
+    received.clear()
+
+    def changed_signature(
+        self, attn, hidden_states, *, encoder_hidden_states=None, attention_mask=None, adapter_strength=1.0
+    ):
+        received.append(adapter_strength)
+        outputs = original_call(
+            self, attn, hidden_states, encoder_hidden_states=encoder_hidden_states, attention_mask=attention_mask
+        )
+        if isinstance(outputs, tuple):
+            return tuple(output * adapter_strength for output in outputs)
+        return outputs * adapter_strength
+
+    removed_option = "encoder_hidden_states_mask" if family == "qwen" else "freqs_cis"
+    kept_options = {key: value for key, value in options.items() if key != removed_option}
+    with monkeypatch.context() as patch:
+        patch.setattr(type(original), "__call__", changed_signature)
+        for call_options in (kept_options, kept_options | {removed_option: options.get(removed_option)}):
+            attn.set_processor(original)
+            expected_patched = forward(call_options, adapter_strength=0.5)
+            attn.set_processor(installed)
+            dispatch.clear()
+            actual = forward(call_options, adapter_strength=0.5)
+            assert all(torch.equal(a, b) for a, b in zip(actual, expected_patched, strict=True))
+            assert dispatch == [(module, False) for module in image]
+        assert type(installed).__call__ is changed_signature
+        dispatch.clear()
+        actual = as_tuple(unbound(installed, attn, x, **kept_options, adapter_strength=0.5))
+        assert all(torch.equal(a, b) for a, b in zip(actual, expected_patched, strict=True))
+        assert dispatch == [(module, False) for module in image]
+    assert received == [0.5] * 5
+    assert type(installed).__call__ is unbound
+    check_forward([image])
+
+    installed.__call__ = original.__call__
+    check_forward([(module, False) for module in image])
+    del installed.__call__
+    check_forward([image])
+
+
+def test_qwen_image_nvfp4_installer_preserves_custom_and_qwen_image_21_processors(qwen_image_model):
+    class CustomProcessor(QwenDoubleStreamAttnProcessor2_0):
+        pass
+
+    model = qwen_image_model
+    attn = model.transformer_blocks[0].attn
+    _pack(attn, "to_q", "to_k", "to_v", input_scale=0.5)
+    original = CustomProcessor()
+    attn.set_processor(original)
+    qwen_image_projections.install_nvfp4_projections(model)
+    assert attn.processor is original
+
+    newer = QwenImage21Transformer2DModel(
+        in_channels=16,
+        num_layers=1,
+        num_attention_heads=4,
+        attention_head_dim=32,
+        context_in_dim=32,
+        axes_dims_rope=(8, 12, 12),
+    )
+    attn_21 = newer.transformer_blocks[0].attn
+    _pack(attn_21, "to_q", "to_k", "to_v", input_scale=0.5)
+    original_21 = attn_21.processor
+    qwen_image_projections.install_nvfp4_projections(newer)
+    assert attn_21.processor is original_21

@@ -70,8 +70,8 @@ shapes on two measured stacks. Profiles match the actual projection shape and ex
 software builds.
 
 - **Linux aarch64 with NVIDIA GB10 (SM 12.1).** Driver 580.178.04, PyTorch `2.14.1+cu130`, CUDA 13.0
-  and Triton 3.8.0. The 40 profiles cover LTX-2.5 Dev, Krea-2 Turbo, Z-Image Turbo, two calibrated
-  Qwen-Image projection shapes and one feed-forward shape measured in both Qwen3 8B and Qwen3-VL 8B.
+  and Triton 3.8.0. The 44 profiles cover LTX-2.5 Dev, Krea-2 Turbo, Z-Image Turbo, three calibrated
+  Qwen-Image signatures and one feed-forward shape measured in both Qwen3 8B and Qwen3-VL 8B.
 - **Windows ARM64 with NVIDIA RTX Spark N1X (SM 12.1).** Driver 621.47, PyTorch `2.14.0+cu134`, CUDA 13.4
   and `triton-windows==3.8.0.post29`. The 26 profiles include individual and grouped image projections, LTX-2.5 Dev
   grouped and cross-attention projections, and an LTX-2.5 Dev video feed-forward projection.
@@ -88,10 +88,11 @@ See [Triton NVFP4 qualification](/development/guides/qualify-nvfp4-triton/).
 
 Eligible projections that read the same input can share activation packing when their weights are resident
 on the GPU and have compatible layouts. On both profiled stacks, qualified calibrated Z-Image Turbo groups
-can share packing when the GPU verifies that their live activation scales match exactly. Individual calls remain
-in place when the profile is missing, calibration modes are mixed, or scales differ. A recoverable failure
-after grouped Triton execution starts discards provisional results and retries the original projections
-through protected PyTorch.
+can share packing. On GB10, this also applies to a qualified image-attention shape in the built-in Qwen-Image
+processor at batch size one. The GPU verifies exact equality of the live activation scales. Individual
+calls remain in place when the profile is missing, calibration modes are mixed, or scales differ.
+A recoverable failure after grouped Triton execution starts discards provisional results and retries
+the original projections through protected PyTorch.
 
 Qualified guarded packs can use native FP8 and FP4 conversion when the stage and multiply tiles match a
 release profile and the BF16 activation meets its alignment requirements. Other guarded packs use software
@@ -138,6 +139,9 @@ successful GPU test alone confirms native execution or a speedup. See
 
 The small Windows clip remains slower than BF16. The larger clip is faster on both systems. These two workloads do not establish a general speedup or a crossover point. Native NVFP4 can change image details at the same seed. For Z-Image and Krea-2 measurements, see [Weight Storage](/configuration/optimization/fp8-storage/#measured-configurations).
 
+Separate two-step GB10 comparisons against the prior selector found about 0.7% lower paired denoising
+time at 33 frames and 0.5% lower at 17 frames. Video and audio latents matched bit for bit.
+
 **Z-Image Turbo and Krea-2 Turbo on ARM64 Spark systems.** With resident weights and synthetic
 conditioning, shared projections lowered the warm paired median by 2.8% to 9.3% across five
 eight-step denoising tests against automatic single projections. Latents matched bit for bit at
@@ -156,8 +160,11 @@ median prefill time from 241.479 ms to 231.609 ms on Qwen3 8B and from 114.871 m
 Qwen3-VL 8B. Qwen3-VL first-token time went from 123.652 ms to 97.060 ms. Outputs and peak GPU
 memory matched the prior selector in these tests.
 
-**Qwen-Image on Linux GB10.** With 512 conditioning tokens at 1024×1024, two calibrated single-projection
-profiles reduced median forward time from 2.081 s to 1.996 s with bit-identical output.
+**Qwen-Image on Linux GB10.** In the earlier single-projection comparison with 512 conditioning tokens at
+1024×1024, two calibrated profiles reduced median forward time from 2.081 s to 1.996 s with bit-identical output.
+In separate comparisons against the same build using individual image Q/K/V calls, the grouped profile
+lowered warm forward time by 2.45% at 1024×1024 and 2.51% at 1024×768 with a 512×512 reference.
+Outputs and peak GPU memory matched.
 
 ## Scales, adapters, and batches
 

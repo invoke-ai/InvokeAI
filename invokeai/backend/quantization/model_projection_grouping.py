@@ -2,6 +2,7 @@
 
 import sys
 from collections.abc import Callable
+from functools import wraps
 from types import FunctionType
 
 import torch
@@ -47,31 +48,37 @@ def module_allows_grouping(module: torch.nn.Module, forward: Callable) -> bool:
     )
 
 
+def is_nvfp4_projection(module: torch.nn.Module, *, bias: bool) -> bool:
+    return type(module) in (NVFP4Linear, CustomNVFP4Linear) and (module.bias is not None) == bias
+
+
 def is_biasless_nvfp4(module: torch.nn.Module) -> bool:
-    return type(module) in (NVFP4Linear, CustomNVFP4Linear) and module.bias is None
+    return is_nvfp4_projection(module, bias=False)
 
 
 def image_group_is_profiled(
-    x: torch.Tensor, modules: tuple[torch.nn.Module, ...], *, allow_calibrated: bool = False
+    x: torch.Tensor, modules: tuple[torch.nn.Module, ...], *, allow_calibrated: bool = False, bias: bool = False
 ) -> bool:
     first = modules[0]
-    if torch.is_grad_enabled() or not is_biasless_nvfp4(first):
+    if torch.is_grad_enabled() or not is_nvfp4_projection(first, bias=bias):
         return False
     calibrated = getattr(first, "input_scale", None) is not None
     return (
         (allow_calibrated or not calibrated)
-        and nvfp4_matmul.has_nvfp4_image_group_profile(x, first.out_features, len(modules), calibrated=calibrated)
+        and nvfp4_matmul.has_nvfp4_image_group_profile(
+            x, first.out_features, len(modules), calibrated=calibrated, bias=bias
+        )
         and nvfp4_matmul.is_nvfp4_compute_enabled()
         and all((getattr(module, "input_scale", None) is not None) == calibrated for module in modules[1:])
     )
 
 
-def try_image_projections(x: torch.Tensor, modules: tuple[torch.nn.Module, ...]):
+def try_image_projections(x: torch.Tensor, modules: tuple[torch.nn.Module, ...], *, bias: bool = False):
     """Attempt a profiled group only while all bypassed linears still have their original behavior."""
     if any(getattr(torch.nn.modules.module, name) for name in _GLOBAL_HOOKS):
         return None
     for module in modules:
-        if not is_biasless_nvfp4(module):
+        if not is_nvfp4_projection(module, bias=bias):
             return None
         if type(module) is NVFP4Linear:
             if not module_allows_grouping(module, NVFP4_LINEAR_FORWARD):
@@ -87,14 +94,35 @@ def try_image_projections(x: torch.Tensor, modules: tuple[torch.nn.Module, ...])
     return nvfp4_matmul.try_nvfp4_projections(x, modules, report_replay=True)
 
 
+class LiveAttentionProcessorCall:
+    """Expose the callable that Diffusers should inspect and invoke for an installed processor."""
+
+    def __init__(self, base: type, stock_call: FunctionType | None, grouped_call: FunctionType) -> None:
+        self._base = base
+        self._stock_call = stock_call
+        self._grouped_call = wraps(stock_call)(grouped_call) if stock_call is not None else grouped_call
+
+    def __set_name__(self, owner: type, name: str) -> None:
+        self._owner = owner
+
+    def __get__(self, processor, owner: type):
+        # Attention.forward filters kwargs against processor.__call__ before invoking processor(...).
+        if self._base.__call__ is not self._stock_call:
+            return super(self._owner, owner if processor is None else processor).__call__
+        return self._grouped_call.__get__(processor, owner)
+
+
 class GroupedAttentionProjections:
     """Delegate to a built-in processor, sharing only its named, same-input projections."""
 
-    def __init__(self, attn: torch.nn.Module, forward: Callable, names: tuple[str, ...], x: torch.Tensor) -> None:
+    def __init__(
+        self, attn: torch.nn.Module, forward: Callable, names: tuple[str, ...], x: torch.Tensor, *, bias: bool = False
+    ) -> None:
         self._attn = attn
         self._forward = forward
         self._names = names
         self._x = x
+        self._bias = bias
         self._outputs: dict[str, torch.Tensor] = {}
         self._attempted = False
         self._replay = False
@@ -109,7 +137,7 @@ class GroupedAttentionProjections:
                 self._attempted = True
                 if value is self._x and name == self._names[0] and module_allows_grouping(self._attn, self._forward):
                     modules = tuple(getattr(self._attn, key) for key in self._names)
-                    result = try_image_projections(value, modules)
+                    result = try_image_projections(value, modules, bias=self._bias)
                     if isinstance(result, tuple):
                         self._outputs = dict(zip(self._names, result, strict=True))
                     elif result is nvfp4_matmul.NVFP4_PROJECTION_REPLAY:

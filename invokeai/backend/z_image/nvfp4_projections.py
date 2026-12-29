@@ -7,6 +7,7 @@ from diffusers.models.transformers.transformer_z_image import FeedForward, ZSing
 from invokeai.backend.quantization import nvfp4_matmul
 from invokeai.backend.quantization.model_projection_grouping import (
     GroupedAttentionProjections,
+    LiveAttentionProcessorCall,
     image_group_is_profiled,
     is_biasless_nvfp4,
     module_allows_grouping,
@@ -21,14 +22,7 @@ _SILU_GATING = stock_method(FeedForward, "_forward_silu_gating")
 
 
 class NVFP4ZSingleStreamAttnProcessor(ZSingleStreamAttnProcessor):
-    def __call__(
-        self,
-        attn: Attention,
-        hidden_states: torch.Tensor,
-        encoder_hidden_states: torch.Tensor | None = None,
-        attention_mask: torch.Tensor | None = None,
-        freqs_cis: torch.Tensor | None = None,
-    ) -> torch.Tensor:
+    def __call__(self, attn: Attention, hidden_states: torch.Tensor, *args, **kwargs) -> torch.Tensor:
         if (
             type(self) is NVFP4ZSingleStreamAttnProcessor
             and _ATTENTION_FORWARD is not None
@@ -41,7 +35,9 @@ class NVFP4ZSingleStreamAttnProcessor(ZSingleStreamAttnProcessor):
             modules = (attn.to_q, attn.to_k, attn.to_v)
             if image_group_is_profiled(hidden_states, modules, allow_calibrated=True):
                 attn = GroupedAttentionProjections(attn, _ATTENTION_FORWARD, ("to_q", "to_k", "to_v"), hidden_states)
-        return super().__call__(attn, hidden_states, encoder_hidden_states, attention_mask, freqs_cis)
+        return super().__call__(attn, hidden_states, *args, **kwargs)
+
+    __call__ = LiveAttentionProcessorCall(ZSingleStreamAttnProcessor, _PROCESSOR_CALL, __call__)
 
 
 _NVFP4_PROCESSOR_CALL = NVFP4ZSingleStreamAttnProcessor.__call__

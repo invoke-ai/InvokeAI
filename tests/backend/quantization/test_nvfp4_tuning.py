@@ -24,8 +24,10 @@ _NATIVE_PACK_CASES = (
     "z-image-2048-joint-text512-qkv",
     "z-image-2048-joint-text512-w1-w3",
     "z-image-2048-image-refiner-qkv",
+    "ltx-33-video-ff-out",
 )
 _SQUARE_TILE = (128, 128, 128, 4, 3)
+_QWEN_IMAGE_GROUP = ("group", (tuning.ProjectionShape(4096, 3072, 3072, 2144, True, True),) * 3, ())
 _GB10_Z_GROUPS = {
     ("group", (tuning.ProjectionShape(rows, n, 3840, chunk, False, True),) * count, ()): (_SQUARE_TILE,) * count
     for rows, n, chunk, count in (
@@ -201,6 +203,8 @@ def test_release_native_packing_matches_only_rechecked_reachable_stages(monkeypa
     monkeypatch.setattr(tuning, "_PROFILES", profiles)
     cases = bench._cases() | bench._shared_cases()
     expected = {cases[label] for label in _NATIVE_PACK_CASES} | _GB10_Z_GROUPS.keys() | _GB10_Z_SINGLES.keys()
+    expected.add(_QWEN_IMAGE_GROUP)
+    assert len(expected) == 22
     assert {
         stage
         for by_stack in profiles.values()
@@ -455,6 +459,37 @@ def test_calibrated_z_profiles_require_exact_stack_shapes_and_tiles(monkeypatch,
             assert tuning.select_triton_tiles(context, kind, (variant,) + shapes[1:], order=order) is None
 
 
+@pytest.mark.parametrize("build_fixture", ["gb10_build", "n1x_build"])
+def test_new_qwen_and_ltx_stages_select_only_on_gb10(monkeypatch, request, build_fixture):
+    context = request.getfixturevalue(build_fixture)
+    monkeypatch.setattr(tuning, "_N1X_BIAS_ROUNDING", tuning._n1x_bias_rounding())
+    fingerprint = tuning.stack_fingerprint(context)
+    profiles = tuning._release_profiles()
+    monkeypatch.setattr(tuning, "_RELEASE_PROFILES", profiles)
+    monkeypatch.setattr(tuning, "_PROFILES", profiles)
+    monkeypatch.setattr(tuning, "_device_identity", lambda _: pytest.fail("load-time profile check queried a device"))
+    gb10 = fingerprint == tuning._GB10_STACK
+    assert tuning.has_calibrated_qwen_group() is gb10
+    if gb10:
+        assert sum(len(table[fingerprint]) for table in profiles.values()) == 44
+    stages = {
+        _QWEN_IMAGE_GROUP: (_SQUARE_TILE,) * 3,
+        ("single", (tuning.ProjectionShape(1920, 4096, 16384, 1920, False, False),), ()): (_SQUARE_TILE,),
+        ("group", (tuning.ProjectionShape(18, 2048, 2048, 18, True, False),) * 3, ()): ((128, 64, 256, 4, 2),) * 3,
+        ("group", (tuning.ProjectionShape(1024, 2048, 2048, 912, True, False),) * 2, ()): ((64, 128, 128, 4, 3),) * 2,
+    }
+    for (kind, shapes, order), tiles in stages.items():
+        assert tuning.select_triton_tiles(context, kind, shapes, order=order) == (tiles if gb10 else None)
+        shape = shapes[0]
+        for variant in (
+            shape._replace(bias=not shape.bias),
+            shape._replace(calibrated=not shape.calibrated),
+            shape._replace(chunk_rows=shape.chunk_rows - 1),
+        ):
+            assert tuning.select_triton_tiles(context, kind, (variant,) * len(shapes), order=order) is None
+        assert tuning.select_triton_tiles(replace(context, driver="different"), kind, shapes, order=order) is None
+
+
 def test_other_platforms_keep_fused_bias_rounding(monkeypatch, profiled_stack):
     monkeypatch.setattr(tuning, "_N1X_BIAS_ROUNDING", tuning._n1x_bias_rounding())
     assert tuning.separate_bias_rounding(112, 2048, 2048) is False
@@ -574,18 +609,22 @@ def test_shipped_profiles_match_protected_pytorch_on_hardware(monkeypatch):
     rng = torch.Generator(device=device).manual_seed(10729)
     cases = bench._cases() | bench._shared_cases()
     native_stages = (
-        {cases[label] for label in _NATIVE_PACK_CASES} | _GB10_Z_GROUPS.keys() | _GB10_Z_SINGLES.keys()
+        {cases[label] for label in _NATIVE_PACK_CASES}
+        | _GB10_Z_GROUPS.keys()
+        | _GB10_Z_SINGLES.keys()
+        | {_QWEN_IMAGE_GROUP}
         if fingerprint == tuning._GB10_STACK
         else _N1X_Z_GROUPS.keys() | _N1X_Z_SINGLES.keys()
     )
 
     def check_stage(stage):
         fixture = bench._fixture(stage, device, rng)
-        image_group = stage[0] == "group" and all(not shape.bias for shape in stage[1])
+        shape = stage[1][0]
+        image_group = stage[0] == "group" and (not shape.bias or stage == _QWEN_IMAGE_GROUP)
         dynamic_image_group = image_group and not bench._calibrated_group(stage)
         if image_group:
             assert matmul.has_nvfp4_image_group_profile(
-                fixture.query, stage[1][0].n, len(stage[1]), calibrated=stage[1][0].calibrated
+                fixture.query, shape.n, len(stage[1]), calibrated=shape.calibrated, bias=shape.bias
             )
 
         def candidate(f):
