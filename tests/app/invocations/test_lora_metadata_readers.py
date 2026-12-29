@@ -38,12 +38,15 @@ def _entry(
     weight: float,
     target: str | None = None,
     branch: str | None = None,
+    scope: str | None = None,
 ) -> dict[str, Any]:
     data: dict[str, Any] = {"model": model.model_dump(exclude_none=True), "weight": weight}
     if target is not None:
         data["target"] = target
     if branch is not None:
         data["branch"] = branch
+    if scope is not None:
+        data["scope"] = scope
     return data
 
 
@@ -1155,3 +1158,168 @@ def test_sibling_lora_readers_skip_branch_scoped_entries_and_handle_conflicts() 
     wan_warnings = [call.args[0] for call in ctx_wan.logger.warning.call_args_list]
     assert len(wan_warnings) == 1
     assert "branch-scoped" in wan_warnings[0] and "wan-branch" in wan_warnings[0]
+
+
+def test_all_lora_readers_skip_global_and_regional_scoped_entries_without_conflict() -> None:
+    regional_lora = _make_lora_model("regional-lora")
+    global_lora = _make_lora_model("global-lora")
+    unscoped_lora = _make_lora_model("unscoped-lora")
+    models = {m.key: m for m in (regional_lora, global_lora, unscoped_lora)}
+    base_model = ModelIdentifierField(
+        key="sd1-base", hash="h", name="SD1", base=BaseModelType.StableDiffusion1, type=ModelType.Main
+    )
+    sdxl_base = ModelIdentifierField(
+        key="sdxl-base", hash="h-xl", name="SDXL", base=BaseModelType.StableDiffusionXL, type=ModelType.Main
+    )
+
+    md_common = MetadataField.model_validate(
+        {
+            "loras": [
+                _entry(regional_lora, 0.4, scope="regional"),
+                _entry(global_lora, 0.5, scope="global"),
+                _entry(unscoped_lora, 0.6, scope=None),
+                # Scoped entry with a different weight for the same model_key must not trigger a conflict.
+                _entry(unscoped_lora, 0.9, scope="regional"),
+                _entry(unscoped_lora, 0.2, scope="global"),
+            ]
+        }
+    )
+
+    # MetadataToSDXLLorasInvocation
+    ctx_sdxl = _make_mock_context(models)
+    out_sdxl = MetadataToSDXLLorasInvocation(
+        metadata=md_common,
+        unet=UNetField(unet=sdxl_base, scheduler=sdxl_base, loras=[]),
+        clip=CLIPField(tokenizer=sdxl_base, text_encoder=sdxl_base, skipped_layers=0, loras=[]),
+        clip2=CLIPField(tokenizer=sdxl_base, text_encoder=sdxl_base, skipped_layers=0, loras=[]),
+    ).invoke(ctx_sdxl)
+    assert out_sdxl.unet is not None and [(x.lora.key, x.weight) for x in out_sdxl.unet.loras] == [
+        ("unscoped-lora", 0.6)
+    ]
+    assert out_sdxl.clip is not None and [(x.lora.key, x.weight) for x in out_sdxl.clip.loras] == [
+        ("unscoped-lora", 0.6)
+    ]
+    assert out_sdxl.clip2 is not None and [(x.lora.key, x.weight) for x in out_sdxl.clip2.loras] == [
+        ("unscoped-lora", 0.6)
+    ]
+    sdxl_warnings = [call.args[0] for call in ctx_sdxl.logger.warning.call_args_list]
+    assert len(sdxl_warnings) == 4
+    assert sum("Skipping scoped LoRA" in msg and "scope='regional'" in msg for msg in sdxl_warnings) == 2
+    assert sum("Skipping scoped LoRA" in msg and "scope='global'" in msg for msg in sdxl_warnings) == 2
+    assert all("Metadata To SDXL LoRAs" in msg for msg in sdxl_warnings)
+    assert not any("conflicting weights" in msg for msg in sdxl_warnings)
+
+    # MetadataToLorasInvocation
+    ctx_single = _make_mock_context(models)
+    out_single = MetadataToLorasInvocation(
+        metadata=md_common,
+        unet=UNetField(unet=base_model, scheduler=base_model, loras=[]),
+        clip=CLIPField(tokenizer=base_model, text_encoder=base_model, skipped_layers=0, loras=[]),
+    ).invoke(ctx_single)
+    assert out_single.unet is not None and [(x.lora.key, x.weight) for x in out_single.unet.loras] == [
+        ("unscoped-lora", 0.6)
+    ]
+    assert out_single.clip is not None and [(x.lora.key, x.weight) for x in out_single.clip.loras] == [
+        ("unscoped-lora", 0.6)
+    ]
+    single_warnings = [call.args[0] for call in ctx_single.logger.warning.call_args_list]
+    assert len(single_warnings) == 4
+    assert sum("Skipping scoped LoRA" in msg and "scope='regional'" in msg for msg in single_warnings) == 2
+    assert sum("Skipping scoped LoRA" in msg and "scope='global'" in msg for msg in single_warnings) == 2
+    assert all("Metadata To LoRAs" in msg for msg in single_warnings)
+    assert not any("conflicting weights" in msg for msg in single_warnings)
+
+    # MetadataToLorasCollectionInvocation
+    ctx_col = _make_mock_context(models)
+    out_col = MetadataToLorasCollectionInvocation(metadata=md_common, loras=[]).invoke(ctx_col)
+    assert [(x.lora.key, x.weight) for x in out_col.lora] == [("unscoped-lora", 0.6)]
+    col_warnings = [call.args[0] for call in ctx_col.logger.warning.call_args_list]
+    assert len(col_warnings) == 4
+    assert sum("Skipping scoped LoRA" in msg and "scope='regional'" in msg for msg in col_warnings) == 2
+    assert sum("Skipping scoped LoRA" in msg and "scope='global'" in msg for msg in col_warnings) == 2
+    assert all("Metadata To LoRA Collection" in msg for msg in col_warnings)
+    assert not any("conflicting weights" in msg for msg in col_warnings)
+
+    # MetadataToWanLorasInvocation
+    tf, ctx_wan = _make_wan_context(["wan-regional", "wan-global", "wan-ok"])
+    md_wan = MetadataField.model_validate(
+        {
+            "loras": [
+                _wan_entry("wan-regional", 0.4, "high", scope="regional"),
+                _wan_entry("wan-global", 0.5, "low", scope="global"),
+                _wan_entry("wan-ok", 0.7, "low"),
+                _wan_entry("wan-ok", 0.9, "low", scope="regional"),
+                _wan_entry("wan-ok", 0.2, "low", scope="global"),
+            ]
+        }
+    )
+    out_wan = MetadataToWanLorasInvocation(metadata=md_wan, transformer=tf).invoke(ctx_wan)
+    assert out_wan.transformer is not None
+    assert out_wan.transformer.loras == []
+    assert [(x.lora.key, x.weight) for x in out_wan.transformer.loras_low_noise] == [("wan-ok", 0.7)]
+    wan_warnings = [call.args[0] for call in ctx_wan.logger.warning.call_args_list]
+    assert len(wan_warnings) == 4
+    assert sum("Skipping scoped LoRA" in msg and "scope='regional'" in msg for msg in wan_warnings) == 2
+    assert sum("Skipping scoped LoRA" in msg and "scope='global'" in msg for msg in wan_warnings) == 2
+    assert all("Metadata To Wan LoRAs" in msg for msg in wan_warnings)
+    assert not any("conflicting weight" in msg for msg in wan_warnings)
+
+
+@pytest.mark.parametrize("scope", ["regional", "global"])
+def test_metadata_to_sdxl_loras_round8_scoped_text_encoder_round_trip(scope: str) -> None:
+    lora_a = _make_lora_model("lora-a", BaseModelType.StableDiffusionXL)
+    ctx = _make_mock_context({lora_a.key: lora_a})
+    base_model = ModelIdentifierField(
+        key="sdxl-base", hash="h", name="SDXL", base=BaseModelType.StableDiffusionXL, type=ModelType.Main
+    )
+    md = MetadataField.model_validate(
+        {
+            "loras": [
+                _entry(lora_a, 0.4, "unet"),
+                _entry(lora_a, 0.4, "text_encoder", scope=scope),
+            ]
+        }
+    )
+
+    out = MetadataToSDXLLorasInvocation(
+        metadata=md,
+        unet=UNetField(unet=base_model, scheduler=base_model, loras=[]),
+        clip=CLIPField(tokenizer=base_model, text_encoder=base_model, skipped_layers=0, loras=[]),
+        clip2=CLIPField(tokenizer=base_model, text_encoder=base_model, skipped_layers=0, loras=[]),
+    ).invoke(ctx)
+
+    assert out.unet is not None and [(x.lora.key, x.weight) for x in out.unet.loras] == [("lora-a", 0.4)]
+    assert out.clip is not None and out.clip.loras == []
+    assert out.clip2 is not None and out.clip2.loras == []
+    warnings = [call.args[0] for call in ctx.logger.warning.call_args_list]
+    assert len(warnings) == 1
+    assert "Skipping scoped LoRA" in warnings[0]
+    assert f"scope={scope!r}" in warnings[0]
+    assert "lora-a" in warnings[0]
+
+
+def test_metadata_to_sdxl_loras_round8_uniform_untargeted_round_trip() -> None:
+    lora_a = _make_lora_model("lora-a", BaseModelType.StableDiffusionXL)
+    ctx = _make_mock_context({lora_a.key: lora_a})
+    base_model = ModelIdentifierField(
+        key="sdxl-base", hash="h", name="SDXL", base=BaseModelType.StableDiffusionXL, type=ModelType.Main
+    )
+    md = MetadataField.model_validate(
+        {
+            "loras": [
+                _entry(lora_a, 0.4, scope=None),
+            ]
+        }
+    )
+
+    out = MetadataToSDXLLorasInvocation(
+        metadata=md,
+        unet=UNetField(unet=base_model, scheduler=base_model, loras=[]),
+        clip=CLIPField(tokenizer=base_model, text_encoder=base_model, skipped_layers=0, loras=[]),
+        clip2=CLIPField(tokenizer=base_model, text_encoder=base_model, skipped_layers=0, loras=[]),
+    ).invoke(ctx)
+
+    assert out.unet is not None and [(x.lora.key, x.weight) for x in out.unet.loras] == [("lora-a", 0.4)]
+    assert out.clip is not None and [(x.lora.key, x.weight) for x in out.clip.loras] == [("lora-a", 0.4)]
+    assert out.clip2 is not None and [(x.lora.key, x.weight) for x in out.clip2.loras] == [("lora-a", 0.4)]
+    ctx.logger.warning.assert_not_called()

@@ -75801,6 +75801,20 @@
             "default": null,
             "description": "Conditioning branch targeted by this LoRA when positive and negative branches differ.",
             "title": "Branch"
+          },
+          "scope": {
+            "anyOf": [
+              {
+                "enum": ["global", "regional"],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Conditioning scope targeted by this LoRA when global and masked regional conditionings differ.",
+            "title": "Scope"
           }
         },
         "required": ["model", "weight"],

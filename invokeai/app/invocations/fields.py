@@ -400,6 +400,10 @@ class LoRAMetadataField(BaseModel):
         default=None,
         description="Conditioning branch targeted by this LoRA when positive and negative branches differ.",
     )
+    scope: Optional[Literal["global", "regional"]] = Field(
+        default=None,
+        description="Conditioning scope targeted by this LoRA when global and masked regional conditionings differ.",
+    )
 
 
 class FluxConditioningField(BaseModel):

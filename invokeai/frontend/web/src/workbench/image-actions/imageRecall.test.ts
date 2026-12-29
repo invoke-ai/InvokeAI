@@ -1186,6 +1186,41 @@ describe('image recall', () => {
       ]);
     });
 
+    it('skips conditioning-scope-specific LoRAs while recalling null or omitted scope entries', () => {
+      const { model, settings } = satisfiedSettingsFor('sdxl', {
+        label: 'diffusers',
+        overrides: { format: 'diffusers' },
+      });
+      const result = buildImageRecallSettings({
+        mayBeWorkflowRun: false,
+        currentValues: { ...settings, loras: [{ isEnabled: true, model: staleLora, weight: 0.9 }], model },
+        image,
+        kind: 'all',
+        metadata: {
+          generation_mode: 'sdxl_txt2img',
+          loras: [
+            { model: inkLora, scope: 'global', weight: 0.7 },
+            { model: grainLora, scope: 'regional', weight: 0.5 },
+            { model: inkLora, scope: null, weight: 0.4 },
+            { model: grainLora, weight: 0.6 },
+          ],
+          model,
+        },
+        models: [model, inkLora, grainLora, staleLora],
+        supportedModels: [model],
+        vaeModels: [],
+      });
+
+      expect(result?.skipped).toEqual([
+        { name: 'Ink', reason: 'unsupportedTarget', subject: 'concept' },
+        { name: 'Grain', reason: 'unsupportedTarget', subject: 'concept' },
+      ]);
+      expect(result?.values.loras).toEqual([
+        { isEnabled: true, model: inkLora, weight: 0.4 },
+        { isEnabled: true, model: grainLora, weight: 0.6 },
+      ]);
+    });
+
     it('skips regional-only FLUX transformer/text_encoder pairs while recalling shared untargeted entries', () => {
       const { model, settings } = satisfiedSettingsFor('flux', {
         label: 'diffusers',

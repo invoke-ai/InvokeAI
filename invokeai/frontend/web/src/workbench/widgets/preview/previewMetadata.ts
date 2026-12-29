@@ -382,6 +382,10 @@ export const parsePreviewMetadata = (
         if (branch === 'positive' || branch === 'negative') {
           parts.push(t(`widgets.preview.metadataLoraBranches.${branch}`));
         }
+        const scope = config.scope;
+        if (scope === 'global' || scope === 'regional') {
+          parts.push(t(`widgets.preview.metadataLoraScopes.${scope}`));
+        }
       }
       const [begin, end] = Array.isArray(config.beginEndStepPct)
         ? config.beginEndStepPct

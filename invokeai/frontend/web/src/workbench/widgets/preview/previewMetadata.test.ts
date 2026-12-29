@@ -602,3 +602,44 @@ it('displays localized branch labels for loras and refiner_loras when present', 
     { key: 'refiner_loras-3', label: 'Refiner LoRAs', value: 'Refiner Omitted · Weight 0.1', isMultiline: true },
   ]);
 });
+
+it('displays localized scope labels for loras and refiner_loras when present', () => {
+  const entries = parsePreviewMetadata(
+    {
+      loras: [
+        { model: { name: 'Global' }, scope: 'global', target: 'text_encoder_1', weight: 0.6 },
+        { model: { name: 'Regional' }, scope: 'regional', target: 'text_encoder', weight: 0.4 },
+        { model: { name: 'Null Scope' }, scope: null, weight: 0.5 },
+        { model: { name: 'Omitted Scope' }, weight: 0.7 },
+      ],
+      refiner_loras: [
+        { model: { name: 'Refiner Global' }, scope: 'global', target: 'unet', weight: 0.8 },
+        { model: { name: 'Refiner Regional' }, scope: 'regional', weight: 0.3 },
+        { model: { name: 'Refiner Null Scope' }, scope: null, weight: 0.2 },
+        { model: { name: 'Refiner Omitted Scope' }, weight: 0.1 },
+      ],
+    },
+    image
+  );
+
+  expect(entries).toEqual([
+    { key: 'loras-0', label: 'LoRAs', value: 'Global · Weight 0.6 · Text encoder 1 · Global', isMultiline: true },
+    { key: 'loras-1', label: 'LoRAs', value: 'Regional · Weight 0.4 · Text encoder · Regional', isMultiline: true },
+    { key: 'loras-2', label: 'LoRAs', value: 'Null Scope · Weight 0.5', isMultiline: true },
+    { key: 'loras-3', label: 'LoRAs', value: 'Omitted Scope · Weight 0.7', isMultiline: true },
+    {
+      key: 'refiner_loras-0',
+      label: 'Refiner LoRAs',
+      value: 'Refiner Global · Weight 0.8 · UNet · Global',
+      isMultiline: true,
+    },
+    {
+      key: 'refiner_loras-1',
+      label: 'Refiner LoRAs',
+      value: 'Refiner Regional · Weight 0.3 · Regional',
+      isMultiline: true,
+    },
+    { key: 'refiner_loras-2', label: 'Refiner LoRAs', value: 'Refiner Null Scope · Weight 0.2', isMultiline: true },
+    { key: 'refiner_loras-3', label: 'Refiner LoRAs', value: 'Refiner Omitted Scope · Weight 0.1', isMultiline: true },
+  ]);
+});

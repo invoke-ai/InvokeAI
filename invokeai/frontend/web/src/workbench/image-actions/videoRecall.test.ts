@@ -1049,4 +1049,35 @@ describe('Wan LoRA expert target recall', () => {
       { isEnabled: true, model: LIGHTNING_HIGH, weight: 1 },
     ]);
   });
+
+  it('silently omits conditioning-scope-specific LoRAs while recalling null or omitted scope entries', () => {
+    const globalOnly = lora('Wan Global Scope');
+    const regionalOnly = lora('Wan Regional Scope');
+    const nullScope = lora('Wan Null Scope');
+    const metadata = wanMetadata({
+      loras: [
+        { model: { key: globalOnly.key }, scope: 'global', weight: 0.7 },
+        { model: { key: regionalOnly.key }, scope: 'regional', weight: 0.5 },
+        { model: { key: nullScope.key }, scope: null, weight: 0.6 },
+        { model: { key: LIGHTNING_HIGH.key }, weight: 1 },
+      ],
+    });
+
+    expect(parseVideoRecallRecord(metadata)?.loras.map((entry) => entry.model.key)).toEqual([
+      nullScope.key,
+      LIGHTNING_HIGH.key,
+    ]);
+
+    const result = buildVideoRecallSettings({
+      currentValues,
+      kind: 'all',
+      metadata,
+      models: [WAN_T2V, globalOnly, regionalOnly, nullScope, LIGHTNING_HIGH],
+    });
+
+    expect(result?.values.loras).toEqual([
+      { isEnabled: true, model: nullScope, weight: 0.6 },
+      { isEnabled: true, model: LIGHTNING_HIGH, weight: 1 },
+    ]);
+  });
 });

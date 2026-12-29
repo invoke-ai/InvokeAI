@@ -864,6 +864,10 @@ def _extract_lora_branch(lora: Any) -> Any:
     return lora.get("branch") if isinstance(lora, dict) else getattr(lora, "branch", None)
 
 
+def _extract_lora_scope(lora: Any) -> Any:
+    return lora.get("scope") if isinstance(lora, dict) else getattr(lora, "scope", None)
+
+
 def _is_sdxl_refiner_model(model: Any) -> bool:
     base = model.get("base") if isinstance(model, dict) else getattr(model, "base", None)
     return base == BaseModelType.StableDiffusionXLRefiner
@@ -1017,6 +1021,14 @@ class MetadataToLorasCollectionInvocation(BaseInvocation, WithMetadata):
                     "(workflow reader cannot route separate positive/negative conditioning branches)",
                 )
                 continue
+            scope = _extract_lora_scope(lora)
+            if scope is not None:
+                _warn(
+                    context,
+                    f'Skipping scoped LoRA "{model_key}" (scope={scope!r}) in Metadata To LoRA Collection '
+                    "(cannot reproduce global vs. regional conditioning scope)",
+                )
+                continue
             target = _extract_lora_target(lora)
             if target in _WAN_LORA_TARGETS:
                 _warn(
@@ -1124,6 +1136,15 @@ class MetadataToLorasInvocation(BaseInvocation, WithMetadata):
                     context,
                     f'Skipping branch-scoped LoRA "{model_key}" (branch={branch!r}) in Metadata To LoRAs '
                     "(workflow reader cannot route separate positive/negative conditioning branches)",
+                )
+                continue
+
+            scope = _extract_lora_scope(lora)
+            if scope is not None:
+                _warn(
+                    context,
+                    f'Skipping scoped LoRA "{model_key}" (scope={scope!r}) in Metadata To LoRAs '
+                    "(cannot reproduce global vs. regional conditioning scope)",
                 )
                 continue
 
@@ -1259,6 +1280,15 @@ class MetadataToSDXLLorasInvocation(BaseInvocation, WithMetadata):
                 )
                 continue
 
+            scope = _extract_lora_scope(lora)
+            if scope is not None:
+                _warn(
+                    context,
+                    f'Skipping scoped LoRA "{model_key}" (scope={scope!r}) in Metadata To SDXL LoRAs '
+                    "(cannot reproduce global vs. regional conditioning scope)",
+                )
+                continue
+
             target = _extract_lora_target(lora)
             if target in _WAN_LORA_TARGETS:
                 _warn(
@@ -1355,6 +1385,14 @@ class MetadataToWanLorasInvocation(BaseInvocation, WithMetadata):
                     context,
                     f'Skipping branch-scoped LoRA "{model_key}" (branch={branch!r}) in Metadata To Wan LoRAs '
                     "(workflow reader cannot route separate positive/negative conditioning branches)",
+                )
+                continue
+            scope = _extract_lora_scope(entry)
+            if scope is not None:
+                _warn(
+                    context,
+                    f'Skipping scoped LoRA "{model_key}" (scope={scope!r}) in Metadata To Wan LoRAs '
+                    "(cannot reproduce global vs. regional conditioning scope)",
                 )
                 continue
             if not context.models.exists(model_key):

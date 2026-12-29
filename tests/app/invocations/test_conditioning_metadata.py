@@ -41,6 +41,7 @@ from invokeai.app.invocations.metadata import (
     extract_conditioning_metadata,
     extract_encoder_model,
     extract_loras_metadata,
+    merge_denoise_and_conditioning_loras,
     serialize_lora_metadata,
 )
 from invokeai.app.invocations.metadata_linked import MetadataToStringCollectionInvocation
@@ -4192,7 +4193,8 @@ def test_single_encoder_asymmetric_branches_and_string_weights_stay_distinct(
 
 def test_regional_only_lora_does_not_collapse_to_untargeted() -> None:
     """Text-encoder LoRAs applied to only a masked regional conditioning (or missing from a region)
-    must not collapse with the denoiser LoRA into an untargeted entry, regardless of collection order."""
+    must emit scope='regional'/'global' and must not collapse with the denoiser LoRA into an
+    untargeted entry, regardless of collection order."""
     lora_dict = _make_model_id(key="flux-reg-lora", name="FLUX Reg LoRA", model_type=ModelType.LoRA).model_dump(
         exclude_none=True
     )
@@ -4212,7 +4214,7 @@ def test_regional_only_lora_does_not_collapse_to_untargeted() -> None:
             positive_conditioning=pos_order,
             negative_conditioning=None,
         ).root
-        assert md["loras"] == [tf_08, te_08]
+        assert md["loras"] == [tf_08, {**te_08, "scope": "regional"}]
 
     # When both global and regional conditionings carry both encoders at the same weight, collapse.
     global_with_lora = SimpleNamespace(prompt="forest", mask=None, loras=[clip_08, t5_08])
@@ -4225,7 +4227,7 @@ def test_regional_only_lora_does_not_collapse_to_untargeted() -> None:
         ).root
         assert md["loras"] == [{"model": lora_dict, "weight": 0.8}]
 
-    # Global has both encoders while regional has none -> must stay separate.
+    # Global has both encoders while regional has none -> must stay separate with scope='global'.
     regional_no_lora = SimpleNamespace(prompt="cat", mask=m1, loras=None)
     for pos_order in ([global_with_lora, regional_no_lora], [regional_no_lora, global_with_lora]):
         md = build_denoise_metadata(
@@ -4234,10 +4236,10 @@ def test_regional_only_lora_does_not_collapse_to_untargeted() -> None:
             positive_conditioning=pos_order,
             negative_conditioning=None,
         ).root
-        assert md["loras"] == [tf_08, te_08]
+        assert md["loras"] == [tf_08, {**te_08, "scope": "global"}]
 
     # Split across items in the same polarity (te1 on global, te2 on masked) must NEVER collapse
-    # into "text_encoder" or untargeted.
+    # into "text_encoder" or untargeted, and preserves each item's scope.
     split_pos = [
         SimpleNamespace(prompt="forest", mask=None, loras=[clip_08]),
         SimpleNamespace(prompt="cat", mask=m1, loras=[t5_08]),
@@ -4248,7 +4250,11 @@ def test_regional_only_lora_does_not_collapse_to_untargeted() -> None:
         positive_conditioning=split_pos,
         negative_conditioning=None,
     ).root
-    assert md_cross_item["loras"] == [tf_08, clip_08, t5_08]
+    assert md_cross_item["loras"] == [
+        tf_08,
+        {**clip_08, "scope": "global"},
+        {**t5_08, "scope": "regional"},
+    ]
 
     # Counterexample 3B: mirrored pos and neg each splitting te1/te2 across two items stay split (branch=None).
     split_neg = [
@@ -4261,9 +4267,13 @@ def test_regional_only_lora_does_not_collapse_to_untargeted() -> None:
         positive_conditioning=split_pos,
         negative_conditioning=split_neg,
     ).root
-    assert md_cross_item_mirrored["loras"] == [tf_08, clip_08, t5_08]
+    assert md_cross_item_mirrored["loras"] == [
+        tf_08,
+        {**clip_08, "scope": "global"},
+        {**t5_08, "scope": "regional"},
+    ]
 
-    # Counterexample 3C: split pos with active empty neg stays split with branch="positive".
+    # Counterexample 3C: split pos with active empty neg stays split with branch="positive" and item scopes.
     md_cross_item_active_neg = build_denoise_metadata(
         None,
         {"loras": [tf_08]},
@@ -4272,9 +4282,14 @@ def test_regional_only_lora_does_not_collapse_to_untargeted() -> None:
     ).root
     assert md_cross_item_active_neg["loras"] == [
         tf_08,
-        {**clip_08, "branch": "positive"},
-        {**t5_08, "branch": "positive"},
+        {**clip_08, "branch": "positive", "scope": "global"},
+        {**t5_08, "branch": "positive", "scope": "regional"},
     ]
+
+    # Caller dicts remain unmutated.
+    assert "scope" not in clip_08
+    assert "scope" not in t5_08
+    assert "scope" not in te_08
 
     # Uniform regression: when every active item across both branches covers both encoders, collapse to untargeted.
     both_enc = [clip_08, t5_08]
@@ -4392,3 +4407,325 @@ def test_zeroed_empty_sdxl_negative_collapses_positive_lora() -> None:
         negative_conditioning=SimpleNamespace(prompt="", style_prompt=None, loras=None),
     ).root
     assert md_non_sdxl["loras"] == [unet_07, te_07_pos]
+
+
+def test_lora_scope_sdxl_graphs_validation_and_dedup(caplog: pytest.LogCaptureFixture) -> None:
+    """LoRAMetadataField.scope distinguishes global-only, regional-only, partial-item, and uniform
+    SDXL conditionings, validates invalid scope values with warnings, and prevents cross-scope
+    collapse or deduplication."""
+    import logging
+
+    lora_id = _make_model_id(key="sdxl-scope-lora", name="SDXL Scope LoRA", model_type=ModelType.LoRA)
+    lora_dict = lora_id.model_dump(exclude_none=True)
+    unet_04 = {"model": lora_dict, "weight": 0.4, "target": "unet"}
+    te1_04 = {"model": lora_dict, "weight": 0.4, "target": "text_encoder_1"}
+    te2_04 = {"model": lora_dict, "weight": 0.4, "target": "text_encoder_2"}
+    te_04 = {"model": lora_dict, "weight": 0.4, "target": "text_encoder"}
+    empty_sdxl_neg = SimpleNamespace(prompt="", style_prompt="   ", loras=None)
+    m1 = TensorField(tensor_name="scope-mask-1")
+    m2 = TensorField(tensor_name="scope-mask-2")
+
+    # Graph 1 (regional-only): global pos has no LoRAs, masked pos has A(te1@0.4, te2@0.4), empty SDXL neg.
+    g1_md = build_denoise_metadata(
+        None,
+        {"loras": [unet_04]},
+        positive_conditioning=[
+            SimpleNamespace(prompt="scene", style_prompt="", mask=None, loras=None),
+            SimpleNamespace(prompt="subject", style_prompt="", mask=m1, loras=[te1_04, te2_04]),
+        ],
+        negative_conditioning=empty_sdxl_neg,
+    ).root
+    assert g1_md["loras"] == [unet_04, {**te_04, "scope": "regional"}]
+
+    # Graph 2 (global-only): global pos has A(te1@0.4, te2@0.4), masked pos has no LoRAs, empty SDXL neg.
+    g2_md = build_denoise_metadata(
+        None,
+        {"loras": [unet_04]},
+        positive_conditioning=[
+            SimpleNamespace(prompt="scene", style_prompt="", mask=None, loras=[te1_04, te2_04]),
+            SimpleNamespace(prompt="subject", style_prompt="", mask=m1, loras=None),
+        ],
+        negative_conditioning=empty_sdxl_neg,
+    ).root
+    assert g2_md["loras"] == [unet_04, {**te_04, "scope": "global"}]
+
+    # Uniform (both global and masked pos have A(te1@0.4, te2@0.4), empty SDXL neg) -> scope=None, untargeted.
+    u_md = build_denoise_metadata(
+        None,
+        {"loras": [unet_04]},
+        positive_conditioning=[
+            SimpleNamespace(prompt="scene", style_prompt="", mask=None, loras=[te1_04, te2_04]),
+            SimpleNamespace(prompt="subject", style_prompt="", mask=m1, loras=[te1_04, te2_04]),
+        ],
+        negative_conditioning=empty_sdxl_neg,
+    ).root
+    assert u_md["loras"] == [{"model": lora_dict, "weight": 0.4}]
+
+    # Two unmasked global items where only one has A -> scope='global' (never uniform/untargeted).
+    two_global_md = build_denoise_metadata(
+        None,
+        {"loras": [unet_04]},
+        positive_conditioning=[
+            SimpleNamespace(prompt="a", style_prompt="", mask=None, loras=[te1_04, te2_04]),
+            SimpleNamespace(prompt="b", style_prompt="", mask=None, loras=None),
+        ],
+        negative_conditioning=empty_sdxl_neg,
+    ).root
+    assert two_global_md["loras"] == [unet_04, {**te_04, "scope": "global"}]
+
+    # Two masked regional items where only one has A -> scope='regional'.
+    two_regional_md = build_denoise_metadata(
+        None,
+        {"loras": [unet_04]},
+        positive_conditioning=[
+            SimpleNamespace(prompt="a", style_prompt="", mask=m1, loras=[te1_04, te2_04]),
+            SimpleNamespace(prompt="b", style_prompt="", mask=m2, loras=None),
+        ],
+        negative_conditioning=empty_sdxl_neg,
+    ).root
+    assert two_regional_md["loras"] == [unet_04, {**te_04, "scope": "regional"}]
+
+    # Two unmasked global items splitting te1 and te2 across items stay split with scope='global' even when mirrored.
+    split_two_global = [
+        SimpleNamespace(prompt="a", style_prompt="", mask=None, loras=[te1_04]),
+        SimpleNamespace(prompt="b", style_prompt="", mask=None, loras=[te2_04]),
+    ]
+    split_two_global_md = build_denoise_metadata(
+        None,
+        {"loras": [unet_04]},
+        positive_conditioning=split_two_global,
+        negative_conditioning=split_two_global,
+    ).root
+    assert split_two_global_md["loras"] == [
+        unet_04,
+        {**te1_04, "scope": "global"},
+        {**te2_04, "scope": "global"},
+    ]
+
+    # LoRAMetadataField round-trip with scope.
+    scoped_obj = LoRAMetadataField(model=lora_id, weight=0.4, target="text_encoder", scope="regional")
+    assert serialize_lora_metadata([scoped_obj]) == [{**te_04, "scope": "regional"}]
+
+    # Distinct scope values never collapse with each other or with unscoped entries.
+    global_te1 = {**te1_04, "scope": "global"}
+    regional_te2 = {**te2_04, "scope": "regional"}
+    global_te = {**te_04, "scope": "global"}
+    regional_te = {**te_04, "scope": "regional"}
+    assert serialize_lora_metadata([unet_04, global_te1, regional_te2]) == [unet_04, global_te1, regional_te2]
+    assert serialize_lora_metadata([global_te, regional_te, te_04]) == [global_te, regional_te, te_04]
+    assert serialize_lora_metadata([global_te, dict(global_te)]) == [global_te]
+
+    # Pre-scoped target="text_encoder" mirrored across pos/neg stays a single text_encoder entry.
+    prescoped_md = extract_conditioning_metadata(
+        positive_conditioning=SimpleNamespace(prompt="p", style_prompt="", mask=m1, loras=[regional_te]),
+        negative_conditioning=SimpleNamespace(prompt="n", style_prompt="", mask=m1, loras=[regional_te]),
+    )
+    assert prescoped_md["loras"] == [regional_te]
+
+    # Invalid scope values (dict and object) warn and are skipped without mutating neighbors.
+    invalid_scope_entries = [
+        {"model": lora_dict, "weight": 0.4, "target": "text_encoder", "scope": "both"},
+        {"model": lora_dict, "weight": 0.4, "target": "text_encoder", "scope": ""},
+        {"model": lora_dict, "weight": 0.4, "target": "text_encoder", "scope": 123},
+        SimpleNamespace(model=lora_id, weight=0.4, target="text_encoder", scope="invalid"),
+    ]
+    with caplog.at_level(logging.WARNING, logger="invokeai.app.invocations.metadata"):
+        caplog.clear()
+        assert serialize_lora_metadata([*invalid_scope_entries, global_te]) == [global_te]
+    assert len(caplog.records) == len(invalid_scope_entries)
+
+
+def test_opaque_mask_alongside_named_mask_preserves_existing_region_text() -> None:
+    """When a polarity has both an opaque (tensor-only) mask and a named mask, existing regions
+    of that polarity survive alongside incoming named regions in both orders, both polarities,
+    and both backend and Canvas dict formats (deduping exact duplicates)."""
+    m1 = TensorField(tensor_name="opaque-mask")
+    m2 = TensorField(tensor_name="named-mask")
+    tensor_only = SimpleNamespace(prompt=None, mask=None)
+    opaque_masked = SimpleNamespace(prompt=None, mask=m1)
+    pos_global = SimpleNamespace(prompt="forest", mask=None)
+    neg_global = SimpleNamespace(prompt="ugly", mask=None)
+    pos_sky = SimpleNamespace(prompt="sky", mask=m2)
+    neg_sky = SimpleNamespace(prompt="sky", mask=m2)
+
+    # Backend single-polarity: existing "fog" + incoming "sky" with opaque mask (both orders, both polarities).
+    existing_pos_fog = MetadataField.model_validate({"regions": [{"positive_prompt": "fog"}]})
+    for pos_order in ([pos_global, opaque_masked, pos_sky], [pos_global, pos_sky, opaque_masked]):
+        md = build_denoise_metadata(
+            existing_pos_fog,
+            {},
+            positive_conditioning=pos_order,
+            negative_conditioning=[tensor_only],
+        ).root
+        assert md["positive_prompt"] == "forest"
+        assert md["regions"] == [{"positive_prompt": "fog"}, {"positive_prompt": "sky"}]
+
+    existing_neg_fog = MetadataField.model_validate({"regions": [{"negative_prompt": "fog"}]})
+    for neg_order in ([neg_global, opaque_masked, neg_sky], [neg_global, neg_sky, opaque_masked]):
+        md = build_denoise_metadata(
+            existing_neg_fog,
+            {},
+            positive_conditioning=[tensor_only],
+            negative_conditioning=neg_order,
+        ).root
+        assert md["negative_prompt"] == "ugly"
+        assert md["regions"] == [{"negative_prompt": "fog"}, {"negative_prompt": "sky"}]
+
+    # Exact duplicate region is deduplicated.
+    existing_pos_sky = MetadataField.model_validate({"regions": [{"positive_prompt": "sky"}]})
+    md_dedup = build_denoise_metadata(
+        existing_pos_sky,
+        {},
+        positive_conditioning=[pos_global, opaque_masked, pos_sky],
+        negative_conditioning=[tensor_only],
+    ).root
+    assert md_dedup["regions"] == [{"positive_prompt": "sky"}]
+
+    # Combined backend dict: keeping opaque pos + untouched neg keeps combined dict intact + appends "sky".
+    existing_combined = MetadataField.model_validate(
+        {"regions": [{"positive_prompt": "fog", "negative_prompt": "blur"}]}
+    )
+    combined_snapshot = [dict(r) for r in existing_combined.root["regions"]]
+    md_combined_pos = build_denoise_metadata(
+        existing_combined,
+        {},
+        positive_conditioning=[pos_global, opaque_masked, pos_sky],
+        negative_conditioning=[tensor_only],
+    ).root
+    assert md_combined_pos["regions"] == [
+        {"positive_prompt": "fog", "negative_prompt": "blur"},
+        {"positive_prompt": "sky"},
+    ]
+
+    # Combined backend dict: opaque pos + replaced global neg keeps "fog" only (strips "blur") + appends "sky".
+    md_combined_pos_neg_replaced = build_denoise_metadata(
+        existing_combined,
+        {},
+        positive_conditioning=[pos_global, opaque_masked, pos_sky],
+        negative_conditioning=[neg_global],
+    ).root
+    assert md_combined_pos_neg_replaced["regions"] == [
+        {"positive_prompt": "fog"},
+        {"positive_prompt": "sky"},
+    ]
+
+    # Combined backend dict: opaque neg + replaced global pos keeps "blur" only (strips "fog") + appends neg "sky".
+    md_combined_neg_pos_replaced = build_denoise_metadata(
+        existing_combined,
+        {},
+        positive_conditioning=[pos_global],
+        negative_conditioning=[neg_global, opaque_masked, neg_sky],
+    ).root
+    assert md_combined_neg_pos_replaced["regions"] == [
+        {"negative_prompt": "blur"},
+        {"negative_prompt": "sky"},
+    ]
+    assert existing_combined.root["regions"] == combined_snapshot
+
+    # Canvas-format combined dict in both polarities (preserving extra keys and not mutating existing.root).
+    existing_canvas = MetadataField.model_validate(
+        {"regions": [{"id": "r1", "positivePrompt": "fog", "negativePrompt": "blur"}]}
+    )
+    canvas_snapshot = [dict(r) for r in existing_canvas.root["regions"]]
+    md_canvas_pos = build_denoise_metadata(
+        existing_canvas,
+        {},
+        positive_conditioning=[pos_global, opaque_masked, pos_sky],
+        negative_conditioning=[tensor_only],
+    ).root
+    assert md_canvas_pos["regions"] == [
+        {"id": "r1", "positivePrompt": "fog", "negativePrompt": "blur"},
+        {"positive_prompt": "sky"},
+    ]
+    md_canvas_neg = build_denoise_metadata(
+        existing_canvas,
+        {},
+        positive_conditioning=[tensor_only],
+        negative_conditioning=[neg_global, opaque_masked, neg_sky],
+    ).root
+    assert md_canvas_neg["regions"] == [
+        {"id": "r1", "positivePrompt": "fog", "negativePrompt": "blur"},
+        {"negative_prompt": "sky"},
+    ]
+    md_canvas_pos_strip_neg = build_denoise_metadata(
+        existing_canvas,
+        {},
+        positive_conditioning=[pos_global, opaque_masked, pos_sky],
+        negative_conditioning=[neg_global],
+    ).root
+    assert md_canvas_pos_strip_neg["regions"] == [
+        {"id": "r1", "positivePrompt": "fog"},
+        {"positive_prompt": "sky"},
+    ]
+    assert existing_canvas.root["regions"] == canvas_snapshot
+
+
+def test_merge_denoise_and_conditioning_loras_exhaustive_two_adapter_orders() -> None:
+    """Every combination of two adapters (A, B) across (UNet, CLIP1, CLIP2) replays in its exact
+    input order on all three components without cycle-induced inversions."""
+    from itertools import product
+
+    models = {
+        "A": _make_model_id(key="lora-a", name="LoRA A", model_type=ModelType.LoRA).model_dump(exclude_none=True),
+        "B": _make_model_id(key="lora-b", name="LoRA B", model_type=ModelType.LoRA).model_dump(exclude_none=True),
+    }
+    weights = {"A": 0.5, "B": 0.7}
+    seqs: tuple[tuple[str, ...], ...] = ((), ("A",), ("B",), ("A", "B"), ("B", "A"))
+
+    def _replay(merged: list[dict[str, object]]) -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]:
+        d_out: list[str] = []
+        e1_out: list[str] = []
+        e2_out: list[str] = []
+        for entry in merged:
+            key = entry["model"]["key"]  # type: ignore[index]
+            name = "A" if key == "lora-a" else "B"
+            tgt = entry.get("target")
+            if tgt in (None, "unet", "transformer"):
+                d_out.append(name)
+            if tgt in (None, "text_encoder", "text_encoder_1"):
+                e1_out.append(name)
+            if tgt in (None, "text_encoder", "text_encoder_2"):
+                e2_out.append(name)
+        return (tuple(d_out), tuple(e1_out), tuple(e2_out))
+
+    # All 5^3 = 125 combinations (strictly covers all 64 non-empty/ordered subsets and cycles).
+    for d_seq, e1_seq, e2_seq in product(seqs, repeat=3):
+        denoise = [{"model": models[n], "weight": weights[n], "target": "unet"} for n in d_seq]
+        # Build conditioning list matching exact e1_seq / e2_seq (collapsing to text_encoder when equal).
+        if e1_seq == e2_seq:
+            cond = [{"model": models[n], "weight": weights[n], "target": "text_encoder"} for n in e1_seq]
+        else:
+            cond = [
+                *[{"model": models[n], "weight": weights[n], "target": "text_encoder_1"} for n in e1_seq],
+                *[{"model": models[n], "weight": weights[n], "target": "text_encoder_2"} for n in e2_seq],
+            ]
+        merged = merge_denoise_and_conditioning_loras(denoise, cond)
+        assert _replay(merged) == (d_seq, e1_seq, e2_seq), (
+            f"Order mismatch for {(d_seq, e1_seq, e2_seq)}: got {_replay(merged)} from {merged}"
+        )
+
+    # Explicit JPPhoto Item 4 repro: encoder-only A before shared B (unet + text_encoder).
+    a_te = {"model": models["A"], "weight": weights["A"], "target": "text_encoder"}
+    b_unet = {"model": models["B"], "weight": weights["B"], "target": "unet"}
+    b_te = {"model": models["B"], "weight": weights["B"], "target": "text_encoder"}
+    assert merge_denoise_and_conditioning_loras([b_unet], [a_te, b_te]) == [
+        a_te,
+        {"model": models["B"], "weight": weights["B"]},
+    ]
+
+    # Explicit cycle case: UNet=[A, B], CLIP1=[B, A], CLIP2=[B, A] breaks cycle cleanly.
+    a_unet = {"model": models["A"], "weight": weights["A"], "target": "unet"}
+    cycle_merged = merge_denoise_and_conditioning_loras([a_unet, b_unet], [b_te, a_te])
+    assert _replay(cycle_merged) == (("A", "B"), ("B", "A"), ("B", "A"))
+    assert cycle_merged == [b_te, {"model": models["A"], "weight": weights["A"]}, b_unet]
+
+    # Contradictory reversed non-TE entries across denoise and cond fall back cleanly without AssertionError.
+    a_unet_04 = {"model": models["A"], "weight": 0.4, "target": "unet"}
+    b_unet_04 = {"model": models["B"], "weight": 0.4, "target": "unet"}
+    a_te_04 = {"model": models["A"], "weight": 0.4, "target": "text_encoder"}
+    b_te_04 = {"model": models["B"], "weight": 0.4, "target": "text_encoder"}
+    reversed_non_te = merge_denoise_and_conditioning_loras(
+        [a_unet_04, b_unet_04],
+        [b_unet_04, a_unet_04, b_te_04, a_te_04],
+    )
+    assert reversed_non_te == [a_unet_04, b_unet_04, b_te_04, a_te_04]

@@ -1315,13 +1315,14 @@ const getMetadataConcepts = (
     } else if (
       isRecord(entry) &&
       ((entry.target !== undefined && entry.target !== null && !isWanLoraTarget(entry.target)) ||
-        (entry.branch !== undefined && entry.branch !== null))
+        (entry.branch !== undefined && entry.branch !== null) ||
+        (entry.scope !== undefined && entry.scope !== null))
     ) {
       // On dual-component families (where both denoiser and text encoder accept LoRAs), Generate connects every
       // recalled LoRA to both components and cannot tell whether a targeted entry came from a single-component or
       // mixed LoRA file, so any target outside Wan's `'high' | 'low' | 'both'` is skipped. Prompt-branch-specific
-      // entries (`branch: "positive" | "negative"`) cannot be represented either. Transformer-only families emit
-      // untargeted entries and remain recallable.
+      // (`branch: "positive" | "negative"`) and conditioning-scope-specific (`scope: "global" | "regional"`) entries
+      // cannot be represented either. Transformer-only families emit untargeted entries and remain recallable.
       skipped.push({ name: installed.name, reason: 'unsupportedTarget', subject: 'concept' });
     } else {
       const targetFields = isRecord(entry) ? readMetadataLoraTarget(entry, weight) : {};

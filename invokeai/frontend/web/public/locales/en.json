@@ -4137,6 +4137,10 @@
         "negative": "Negative",
         "positive": "Positive"
       },
+      "metadataLoraScopes": {
+        "global": "Global",
+        "regional": "Regional"
+      },
       "metadataLoraTargets": {
         "both": "Both experts",
         "high": "High-noise expert",
@@ -6578,7 +6582,7 @@
             "invalid": "{{name}} (unreadable metadata)",
             "modelUnavailable": "{{name}} (the image's model is not available)",
             "unresolved": "{{name}} (not installed)",
-            "unsupportedTarget": "{{name}} (LoRA target or prompt branch is not supported by Generate)"
+            "unsupportedTarget": "{{name}} (LoRA target, prompt branch, or conditioning scope is not supported by Generate)"
           },
           "skippedRefiner": {
             "ambiguous": "Refiner not restored: {{name}} matches more than one installed model; the current refiner settings were kept.",

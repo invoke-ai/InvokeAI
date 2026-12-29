@@ -30633,6 +30633,12 @@ export type components = {
              * @default null
              */
             branch?: ("positive" | "negative") | null;
+            /**
+             * Scope
+             * @description Conditioning scope targeted by this LoRA when global and masked regional conditionings differ.
+             * @default null
+             */
+            scope?: ("global" | "regional") | null;
         };
         /**
          * LoRARecallParameter

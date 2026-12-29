@@ -290,10 +290,11 @@ const getLoras = (
       continue;
     }
 
-    // Any target outside Wan's `'high' | 'low' | 'both'` or prompt-branch-specific LoRA cannot be faithfully recalled onto video models.
+    // Any target outside Wan's `'high' | 'low' | 'both'`, prompt-branch-specific, or scope-specific LoRA cannot be faithfully recalled onto video models.
     if (
       (entry.target !== undefined && entry.target !== null && !isWanLoraTarget(entry.target)) ||
-      (entry.branch !== undefined && entry.branch !== null)
+      (entry.branch !== undefined && entry.branch !== null) ||
+      (entry.scope !== undefined && entry.scope !== null)
     ) {
       continue;
     }
