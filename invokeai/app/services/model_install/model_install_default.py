@@ -14,7 +14,7 @@ import threading
 import time
 import uuid
 from collections.abc import Iterator
-from contextlib import AbstractContextManager, contextmanager, nullcontext
+from contextlib import AbstractContextManager, ExitStack, contextmanager, nullcontext
 from copy import deepcopy
 from dataclasses import dataclass
 from enum import Enum
@@ -1345,21 +1345,35 @@ class ModelInstallService(ModelInstallServiceBase):
 
     @contextmanager
     def _quantized_copy_staging(
-        self, scratch_root: Path, root_identity: tuple[int, int], job_id: int
+        self, scratch_root: Path, root_identity: tuple[int, int], job_id: int, cleanup: ExitStack
     ) -> Iterator[_OwnedQuantizedCopyStaging]:
         staging_path = Path(mkdtemp(prefix=f"quantized_copy_{job_id}_", dir=scratch_root))
         staging = _OwnedQuantizedCopyStaging(staging_path, root_identity, _identity(staging_path))
+        failed = False
         try:
             yield staging
         except BaseException as e:
             # Loader frames can keep mmap-backed weights alive and prevent Windows from unlinking the checkpoint.
             _clear_exception_tracebacks(e)
+            failed = True
             raise
         finally:
             try:
                 self._recover_abandoned_quantized_copy_staging(owned_staging=staging)
             except Exception as e:
-                self._logger.warning(f"Could not safely clean quantized-copy staging {staging_path}: {e}")
+                if failed and isinstance(e, OSError):
+                    # A raising closure can still hold its mapping until the worker handles the error.
+                    cleanup.callback(self._retry_quantized_copy_staging_cleanup, staging)
+                else:
+                    self._logger.warning(f"Could not safely clean quantized-copy staging {staging_path}: {e}")
+
+    def _retry_quantized_copy_staging_cleanup(self, staging: _OwnedQuantizedCopyStaging) -> None:
+        try:
+            if not _confirmed_gone(staging.path):
+                with self._claim_quantized_copy_scratch(staging.path.parent, staging.root_identity):
+                    self._recover_abandoned_quantized_copy_staging(owned_staging=staging)
+        except Exception as e:
+            self._logger.warning(f"Could not safely clean quantized-copy staging {staging.path}: {e}")
 
     @staticmethod
     def _preflight_quantized_copy_noreplace(destination: Path) -> None:
@@ -1596,6 +1610,9 @@ class ModelInstallService(ModelInstallServiceBase):
                                 safe_tree = False
                                 break
                         if not safe_tree:
+                            self._logger.warning(
+                                f"Preserving quantized-copy staging {staging_path}: its contents changed or are unrecognized."
+                            )
                             continue
 
                         protected_paths = (root_recovery_sentinel, active_claim, recovery_claim)
@@ -1634,8 +1651,12 @@ class ModelInstallService(ModelInstallServiceBase):
                                 with marker_path.open("xb") as ownership_marker:
                                     ownership_marker.write(marker_bytes)
                     except OSError as e:
+                        if owned_staging is not None:
+                            raise
                         self._logger.warning(f"Could not safely recover quantized-copy staging {staging_path}: {e}")
         except (FileExistsError, ModelOperationConflictError):
+            if owned_staging is not None:
+                raise
             self._logger.info(f"Preserving quantized-copy staging while scratch root is claimed: {scratch_root}")
 
     # The installer remains usable on its own in scripts and tests.
@@ -3192,6 +3213,7 @@ class ModelInstallService(ModelInstallServiceBase):
                 should_process = not self._stop_event.is_set()
                 if should_process:
                     self._active_install_job = job
+            copy_cleanup = ExitStack()
             try:
                 if not should_process:
                     continue
@@ -3204,7 +3226,7 @@ class ModelInstallService(ModelInstallServiceBase):
 
                 elif job.waiting or job.downloads_done:
                     if job.operation == "quantized_copy":
-                        self._save_quantized_copy_job(job)
+                        self._save_quantized_copy_job(job, copy_cleanup)
                     else:
                         self._register_or_install(job)
 
@@ -3228,6 +3250,7 @@ class ModelInstallService(ModelInstallServiceBase):
                             )
 
             finally:
+                copy_cleanup.close()
                 if should_process:
                     with self._lock:
                         if self._active_install_job is job:
@@ -3281,7 +3304,7 @@ class ModelInstallService(ModelInstallServiceBase):
                 f"The staged quantized-copy checkpoint changed during {stage}; refusing to publish it."
             )
 
-    def _save_quantized_copy_job(self, job: ModelInstallJob) -> None:
+    def _save_quantized_copy_job(self, job: ModelInstallJob, cleanup: ExitStack) -> None:
         """Encode, probe, verify and atomically register a copy while retaining the source unchanged."""
         from invokeai.backend.model_manager.load.quantized_copy import verify_quantized_copy, write_quantized_copy
 
@@ -3306,7 +3329,7 @@ class ModelInstallService(ModelInstallServiceBase):
             root_stat = scratch_root.lstat()
             root_identity = (root_stat.st_dev, root_stat.st_ino)
             with self._claim_quantized_copy_scratch(scratch_root, root_identity):
-                with self._quantized_copy_staging(scratch_root, root_identity, job.id) as staging:
+                with self._quantized_copy_staging(scratch_root, root_identity, job.id, cleanup) as staging:
                     staging_path = staging.path
                     checkpoint_name = (
                         "checkpoint-distilled.safetensors"

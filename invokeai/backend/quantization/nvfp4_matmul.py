@@ -164,11 +164,15 @@ def _triton_compiler_failure(error: Exception) -> str | None:
             return "the C compiler is unavailable"
         if lowered_message == _TRITON_CXX_COMPILER_ERROR:
             return "the C++ compiler is unavailable"
-    if isinstance(error, FileNotFoundError):
-        if isinstance(error.filename, str) and _is_triton_compiler_executable(error.filename):
+    if isinstance(error, OSError):
+        if (
+            isinstance(error, FileNotFoundError)
+            and isinstance(error.filename, str)
+            and _is_triton_compiler_executable(error.filename)
+        ):
             return "the C or C++ compiler is unavailable"
-        # CreateProcess can omit the missing executable; identify the configured compiler in Triton's argv.
-        if error.filename is None and getattr(error, "winerror", None) in (2, 3):
+        # CreateProcess can omit the filename for missing, inaccessible or invalid executables.
+        if error.filename is None and getattr(error, "winerror", None) in (2, 3, 5, 87, 216):
             command = _triton_build_locals(error, "_build").get("cc_cmd")
             if isinstance(command, list) and command and command[0] in (os.getenv("CC"), os.getenv("CXX")):
                 return "the C or C++ compiler is unavailable"

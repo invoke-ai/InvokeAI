@@ -462,7 +462,7 @@ class BaseInvocation(ABC, BaseModel):
 
         output: BaseInvocationOutput
         if self.use_cache:
-            model_key = self._cache_revision_model_key()
+            model_key = self.cache_revision_model_key()
             scoped_cache = _revision_scoped_cache(services, model_key)
             cache = scoped_cache if scoped_cache is not None else services.invocation_cache
             revision_cache = scoped_cache._cache if scoped_cache is not None else None
@@ -513,8 +513,12 @@ class BaseInvocation(ABC, BaseModel):
         """Returns a cached output, allowing nodes to refresh output-side effects on a hit."""
         return cached_value
 
-    def _cache_revision_model_key(self) -> str | None:
-        """Use the graph-wide cache revision unless execution depends on just one model record."""
+    def cache_revision_model_key(self) -> str | None:
+        """Return a model record key when it is the invocation's only model dependency.
+
+        This hook can run before input validation. Read the key from the inputs without side effects.
+        Return None to use the global model revision if the key is unavailable or dependencies are uncertain.
+        """
         return None
 
     def invoke_internal_with_effects(
@@ -531,7 +535,7 @@ class BaseInvocation(ABC, BaseModel):
         """
         if not self.execution_effects_enabled:
             with _invocation_cache_revision_scope(
-                context, services, self._cache_revision_model_key()
+                context, services, self.cache_revision_model_key()
             ) as scoped_services:
                 output = self.invoke_internal(context, scoped_services)
             return InvocationRunResult(output=output, effects=())

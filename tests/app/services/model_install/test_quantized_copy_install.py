@@ -833,9 +833,19 @@ def test_quantized_copy_verification_failure_does_not_register_or_leave_staging(
     assert list((mm2_app_config.models_path / ".convert_tmp").iterdir()) == []
 
 
-@pytest.mark.parametrize("refuse_cleanup", [False, True], ids=["traceback-mapping", "cleanup-denied"])
+@pytest.mark.parametrize(
+    ("capture_in_closure", "refuse_cleanup"),
+    [(False, False), (True, False), (True, True)],
+    ids=["traceback-mapping", "closure-mapping", "cleanup-denied"],
+)
 def test_quantized_copy_verification_error_survives_mapped_checkpoint_cleanup(
-    mm2_installer, installed_source, mm2_app_config, monkeypatch: pytest.MonkeyPatch, refuse_cleanup: bool
+    mm2_installer,
+    installed_source,
+    mm2_app_config,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    capture_in_closure: bool,
+    refuse_cleanup: bool,
 ) -> None:
     source, source_path = installed_source
     _install_fake_backend(monkeypatch, mm2_installer)
@@ -848,6 +858,13 @@ def test_quantized_copy_verification_error_survives_mapped_checkpoint_cleanup(
         with staged_path.open("rb") as checkpoint:
             mapped_weights = mmap.mmap(checkpoint.fileno(), 0, access=mmap.ACCESS_READ)
         mapping = weakref.ref(mapped_weights)
+        if capture_in_closure:
+
+            def load() -> None:
+                assert mapped_weights[:] == b"quantized int8"
+                raise ValueError("Mapped weights could not be loaded")
+
+            load()
         raise ValueError("Mapped weights could not be loaded")
 
     def fail_verification(_config, staged_path: Path, _storage, **_kwargs) -> None:
@@ -860,7 +877,7 @@ def test_quantized_copy_verification_error_survives_mapped_checkpoint_cleanup(
         if mapping is not None and Path(path).name == "checkpoint.safetensors":
             still_mapped = mapping() is not None
             cleanup_attempts.append(still_mapped)
-            if still_mapped or refuse_cleanup:
+            if refuse_cleanup or (still_mapped and os.name != "nt"):
                 raise OSError(errno.EBUSY, "Cannot unlink the in-use staged checkpoint", path)
         real_unlink(path, dir_fd=dir_fd)
 
@@ -874,22 +891,43 @@ def test_quantized_copy_verification_error_survives_mapped_checkpoint_cleanup(
     assert job.error_type == "RuntimeError", job.error
     assert job.error == "Verification failed"
     assert "Mapped weights could not be loaded" in (job.error_traceback or "")
-    assert cleanup_attempts and not any(cleanup_attempts)
+    assert mapping is not None and mapping() is None
+    assert cleanup_attempts
+    if not capture_in_closure:
+        assert not any(cleanup_attempts)
     assert source_path.read_bytes() == b"original checkpoint bytes"
     assert mm2_installer.record_store.all_models() == [source]
 
     scratch_root = mm2_app_config.models_path / ".convert_tmp"
+    staging_warnings = [
+        record.message
+        for record in caplog.records
+        if record.levelno == logging.WARNING and str(scratch_root) in record.message
+    ]
     if refuse_cleanup:
         (staging,) = scratch_root.iterdir()
         assert (staging / ".invokeai_quantized_copy_owner").exists()
         assert (staging / "checkpoint.safetensors").read_bytes() == b"quantized int8"
+        assert len(staging_warnings) == 1 and str(staging) in staging_warnings[0]
         mm2_installer._recover_abandoned_quantized_copy_staging()
+    else:
+        assert not staging_warnings
     assert list(scratch_root.iterdir()) == []
 
 
-@pytest.mark.parametrize("verification_raises", [False, True], ids=["verifier-returns", "verifier-raises"])
-def test_quantized_copy_rejects_staged_replacement_after_verification(
-    mm2_installer, installed_source, mm2_app_config, monkeypatch: pytest.MonkeyPatch, verification_raises: bool
+@pytest.mark.parametrize(
+    ("add_sibling", "verification_raises"),
+    [(False, False), (False, True), (True, True)],
+    ids=["verifier-returns", "verifier-replaces-and-raises", "verifier-adds-sibling-and-raises"],
+)
+def test_quantized_copy_preserves_changed_staging_after_verification(
+    mm2_installer,
+    installed_source,
+    mm2_app_config,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    add_sibling: bool,
+    verification_raises: bool,
 ) -> None:
     source, source_path = installed_source
     _install_fake_backend(monkeypatch, mm2_installer)
@@ -898,11 +936,13 @@ def test_quantized_copy_rejects_staged_replacement_after_verification(
     def replace_after_verify(config, staged_path, storage, **kwargs) -> None:
         real_verify(config, staged_path, storage, **kwargs)
         staged_path = Path(staged_path)
-        staged_path.unlink()
-        staged_path.write_bytes(b"invalid replacement!")
-        assert staged_path.stat().st_size == 20
+        if add_sibling:
+            staged_path.with_name("desktop.ini").write_bytes(b"foreign sibling")
+        else:
+            staged_path.unlink()
+            staged_path.write_bytes(b"invalid replacement!")
         if verification_raises:
-            raise ValueError("Verification rejected the replaced checkpoint")
+            raise ValueError("Verification rejected the staged checkpoint")
 
     monkeypatch.setattr(quantized_copy, "verify_quantized_copy", replace_after_verify)
     job = mm2_installer.save_quantized_copy(source.key, "Changed verified copy", "int8")
@@ -910,7 +950,7 @@ def test_quantized_copy_rejects_staged_replacement_after_verification(
     assert mm2_installer.wait_for_job(job, timeout=5).status is InstallStatus.ERROR
     mm2_installer.wait_for_installs(timeout=5)
     expected_error = (
-        "Verification rejected the replaced checkpoint" if verification_raises else "changed during verification"
+        "Verification rejected the staged checkpoint" if verification_raises else "changed during verification"
     )
     assert expected_error in (job.error or "")
     assert not job._recovery_required
@@ -919,11 +959,16 @@ def test_quantized_copy_rejects_staged_replacement_after_verification(
     assert source_path.read_bytes() == b"original checkpoint bytes"
     scratch_root = mm2_app_config.models_path / ".convert_tmp"
     (staging_path,) = scratch_root.glob(f"quantized_copy_{job.id}_*")
-    replacement = staging_path / "checkpoint.safetensors"
-    assert replacement.read_bytes() == b"invalid replacement!"
+    assert any(record.levelno == logging.WARNING and str(staging_path) in record.message for record in caplog.records)
+    checkpoint = staging_path / "checkpoint.safetensors"
     for _ in range(2):
         mm2_installer._recover_abandoned_quantized_copy_staging()
-        assert replacement.read_bytes() == b"invalid replacement!"
+        assert (staging_path / ".invokeai_quantized_copy_owner").exists()
+        if add_sibling:
+            assert (staging_path / "desktop.ini").read_bytes() == b"foreign sibling"
+            assert checkpoint.read_bytes() == b"quantized int8"
+        else:
+            assert checkpoint.read_bytes() == b"invalid replacement!"
 
 
 def test_quantized_copy_preserves_collision_at_staged_checkpoint(

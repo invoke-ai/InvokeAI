@@ -42,6 +42,9 @@ für Geräteanforderungen und Laufzeitbestätigung. Vergleiche Laufzeit und Ausg
 
 InvokeAI versucht die native Multiplikation nur bei BF16-Inferenz im CUDA-Standardstream mit genau einer sichtbaren GPU. Voraussetzung ist Blackwell mit Compute Capability SM 12.x (derzeit SM 12.0 und 12.1) und einer passenden Plattform aus dieser Tabelle. Die GPU muss diese Architektur und Plattform erfüllen.
 
+Unter WSL2 verwendet InvokeAI für die Inferenz dekodierte NVFP4-Gewichte. NVML meldet den Windows-Hosttreiber.
+Daher muss WSL2 für natives NVFP4 separat qualifiziert werden.
+
 | Betriebssystem | CPU-Architektur | PyTorch | CUDA | Mindestversion des NVIDIA-Treibers |
 | --- | --- | --- | --- | --- |
 | Linux | aarch64 | `2.14.1+cu130` | 13.0 | 580.178.04 |

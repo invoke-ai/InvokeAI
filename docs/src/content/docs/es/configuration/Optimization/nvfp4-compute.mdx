@@ -42,6 +42,9 @@ con el mismo prompt, semilla, resolución y adapters que sueles usar, y conserva
 
 InvokeAI intenta la multiplicación nativa solo con inferencia BF16 en el flujo CUDA predeterminado y una sola GPU visible. Se requiere Blackwell con capacidad de cómputo SM 12.x (actualmente SM 12.0 y 12.1) y una plataforma de esta tabla.
 
+En WSL2, InvokeAI usa pesos NVFP4 decodificados para la inferencia. NVML informa del controlador del host de Windows,
+por lo que WSL2 requiere una validación específica para el cálculo nativo NVFP4.
+
 | Sistema operativo | Arquitectura de CPU | PyTorch | CUDA | Controlador NVIDIA mínimo |
 | --- | --- | --- | --- | --- |
 | Linux | aarch64 | `2.14.1+cu130` | 13.0 | 580.178.04 |

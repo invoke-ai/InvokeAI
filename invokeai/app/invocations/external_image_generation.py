@@ -50,7 +50,7 @@ class BaseExternalImageGenerationInvocation(BaseInvocation, WithMetadata, WithBo
     mask_image: ImageField | None = InputField(default=None, description="Mask image for inpaint")
     reference_images: list[ImageField] = InputField(default=[], description="Reference images")
 
-    def _cache_revision_model_key(self) -> str | None:
+    def cache_revision_model_key(self) -> str | None:
         model = getattr(self, "model", None)
         return model.key if model is not None else None
 

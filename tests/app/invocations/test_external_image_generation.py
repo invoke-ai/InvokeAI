@@ -154,6 +154,64 @@ def test_paid_cache_ignores_local_record_changes_but_invalidates_its_own_record(
     assert generate.call_count == 3
 
 
+@pytest.mark.parametrize("change", ["provider-model-id", "capabilities", "delete"])
+def test_paid_cache_observes_own_record_change_while_model_load_lock_is_held(
+    monkeypatch: pytest.MonkeyPatch, paid_model_records, change: str
+) -> None:
+    loader, store, model, invocation, context, services = paid_model_records
+    generate = services.external_generation.generate
+
+    def run():
+        return invocation.invoke_internal_with_effects(context, services).output
+
+    def edit():
+        if change == "delete":
+            loader.apply_record_deletion(model.key, lambda: store.del_model(model.key))
+        else:
+            changes = (
+                ModelRecordChanges(provider_model_id="gpt-image-1-mini")
+                if change == "provider-model-id"
+                else ModelRecordChanges(capabilities=ExternalModelCapabilities(supports_seed=False))
+            )
+            loader.apply_record_change(model.key, lambda: store.update_model(model.key, changes))
+
+    run()
+    lock_attempted = threading.Event()
+    edit_or_lock_attempt_finished = threading.Event()
+    write_lock = MODEL_LOAD_LOCK.write_lock
+
+    @contextmanager
+    def signal_lock_attempt():
+        lock_attempted.set()
+        edit_or_lock_attempt_finished.set()
+        with write_lock():
+            yield
+
+    monkeypatch.setattr(MODEL_LOAD_LOCK, "write_lock", signal_lock_attempt)
+    monkeypatch.setattr(baseinvocation, "_PAID_CACHE_REVISION_TIMEOUT", 0)
+    with ThreadPoolExecutor(max_workers=1) as executor, write_lock():
+        edit_result = executor.submit(edit)
+        edit_result.add_done_callback(lambda _: edit_or_lock_attempt_finished.set())
+        assert edit_or_lock_attempt_finished.wait(timeout=5)
+        assert not lock_attempted.is_set(), "an external record edit waited for a local model load"
+        edit_result.result(timeout=5)
+
+        if change == "delete":
+            with pytest.raises(UnknownModelException):
+                run()
+            assert generate.call_count == 1
+            store.add_model(model)
+
+        assert run().collection == [ImageField(image_name="result.png")]
+        run()
+        assert generate.call_count == 2
+        used_model = generate.call_args.args[0].model
+        if change == "provider-model-id":
+            assert used_model.provider_model_id == "gpt-image-1-mini"
+        elif change == "capabilities":
+            assert not used_model.capabilities.supports_seed
+
+
 @pytest.mark.parametrize("warm_cache", [False, True], ids=["miss-and-save", "hit"])
 def test_paid_cache_finishes_while_unrelated_deletion_waits_for_model_load_lock(
     monkeypatch: pytest.MonkeyPatch, paid_model_records, warm_cache: bool

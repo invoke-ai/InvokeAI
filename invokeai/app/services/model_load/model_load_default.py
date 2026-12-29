@@ -16,6 +16,7 @@ from invokeai.app.services.model_load.model_load_base import ModelLoadServiceBas
 from invokeai.app.services.model_load.model_load_common import distinct_caches, load_settings_changed
 from invokeai.app.services.model_records import UnknownModelException
 from invokeai.backend.model_manager.cache_key import get_model_part_cache_key
+from invokeai.backend.model_manager.configs.external_api import ExternalApiModelConfig
 from invokeai.backend.model_manager.configs.factory import AnyModelConfig
 from invokeai.backend.model_manager.configs.roles import ModelRoleError, view_as
 from invokeai.backend.model_manager.load import (
@@ -280,6 +281,7 @@ class ModelLoadService(ModelLoadServiceBase):
         invocation_cache = self._invoker.services.invocation_cache
         invocation_cache.begin_update(model_key=key)
         changed = False
+        readback_failed = False
         edit: Optional[_RecordEdit] = None
         try:
             with self._record_edits.edit(key) as edit:
@@ -295,12 +297,13 @@ class ModelLoadService(ModelLoadServiceBase):
                     except UnknownModelException:
                         stored = None
                     except Exception:
+                        readback_failed = True
                         self._logger.warning(
                             f"Could not read back the record of model {key}; dropping its cached entries.",
                             exc_info=True,
                         )
                         stored = None
-                    changed = self._settle_record_change(edit, key, previous, stored)
+                    changed = self._settle_record_change(edit, key, previous, stored, readback_failed=readback_failed)
                     raise
                 if updated is None:
                     try:
@@ -308,6 +311,7 @@ class ModelLoadService(ModelLoadServiceBase):
                     except UnknownModelException:
                         stored = None
                     except Exception:
+                        readback_failed = True
                         self._logger.warning(
                             f"Could not read back the record of model {key}; dropping its cached entries.",
                             exc_info=True,
@@ -315,19 +319,31 @@ class ModelLoadService(ModelLoadServiceBase):
                         stored = None
                 else:
                     stored = updated
-                changed = self._settle_record_change(edit, key, previous, stored)
+                changed = self._settle_record_change(edit, key, previous, stored, readback_failed=readback_failed)
         finally:
             invocation_cache.end_update(changed or (edit is not None and edit.load_affecting), model_key=key)
         return updated
 
     def _settle_record_change(
-        self, edit: _RecordEdit, key: str, previous: AnyModelConfig, stored: Optional[AnyModelConfig]
+        self,
+        edit: _RecordEdit,
+        key: str,
+        previous: AnyModelConfig,
+        stored: Optional[AnyModelConfig],
+        *,
+        readback_failed: bool,
     ) -> bool:
         """Record on `edit` whether the change made `key` load differently, and if so drop its cached entries.
         `stored` is None when the record could not be read back or is gone; the change then counts as
         load-affecting."""
         edit.load_affecting = stored is None or self._load_settings_changed(previous, stored)
-        if edit.load_affecting:
+        # External records still invalidate invocation outputs, but have no weights to evict.
+        external_only = (
+            not readback_failed
+            and isinstance(previous, ExternalApiModelConfig)
+            and (stored is None or isinstance(stored, ExternalApiModelConfig))
+        )
+        if edit.load_affecting and not external_only:
             dropped = self.drop_cached_models([key])
             if dropped:
                 self._logger.info(

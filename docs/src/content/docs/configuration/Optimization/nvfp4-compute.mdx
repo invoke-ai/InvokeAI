@@ -44,6 +44,9 @@ Eligible devices have Blackwell compute capability SM 12.x (currently SM 12.0 an
 PyTorch and CUDA builds must match the table. InvokeAI checks drivers at or above the listed minimum at runtime.
 It uses decoded weights if the driver version is older, missing or malformed.
 
+On WSL2, InvokeAI uses decoded NVFP4 weights for inference. NVML reports the Windows host driver, so WSL2
+requires separate qualification for native NVFP4.
+
 | OS | CPU architecture | PyTorch | CUDA | Minimum NVIDIA driver |
 | --- | --- | --- | --- | --- |
 | Linux | aarch64 | `2.14.1+cu130` | 13.0 | 580.178.04 |

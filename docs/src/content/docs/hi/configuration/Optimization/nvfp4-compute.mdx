@@ -42,6 +42,9 @@ Native compute अलग setting है और केवल Blackwell capability
 
 InvokeAI केवल default CUDA stream पर BF16 inference और एक visible GPU के साथ native multiplication आज़माता है। इसके लिए Blackwell compute capability SM 12.x (अभी SM 12.0 और 12.1) और नीचे दी गई platform stack चाहिए।
 
+WSL2 पर InvokeAI inference के लिए decoded NVFP4 weights इस्तेमाल करता है। NVML Windows host का driver बताता है,
+इसलिए native NVFP4 के लिए WSL2 पर अलग से जाँच ज़रूरी है।
+
 | OS | CPU architecture | PyTorch | CUDA | न्यूनतम NVIDIA driver |
 | --- | --- | --- | --- | --- |
 | Linux | aarch64 | `2.14.1+cu130` | 13.0 | 580.178.04 |

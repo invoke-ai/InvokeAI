@@ -330,21 +330,32 @@ def test_a_missing_configured_triton_compiler_uses_eager_packing(packed_operands
     assert nvfp4_matmul._fused_pack_health.is_retired(x.device)
 
 
-@pytest.mark.parametrize("compiler_launch", [True, False], ids=["configured-compiler", "unrelated-process"])
+@pytest.mark.parametrize(
+    "executable, error_number, winerror",
+    [
+        pytest.param(r"C:\Build Tools\missing.exe", errno.ENOENT, 2, id="missing"),
+        pytest.param(r"C:\Build Tools", errno.EACCES, 5, id="directory"),
+        pytest.param(r"C:\Build Tools\invalid.exe", errno.EINVAL, 216, id="invalid-program"),
+        pytest.param("", errno.EINVAL, 87, id="empty"),
+        pytest.param(r"C:\Build Tools\compiler.exe", errno.ENOMEM, 8, id="out-of-memory"),
+    ],
+)
+@pytest.mark.parametrize("source", ["configured-compiler", "unrelated-process", "outside-triton"])
 def test_filename_less_windows_launch_failure_only_retires_the_configured_compiler(
-    packed_operands, monkeypatch, compiler_launch
+    packed_operands, monkeypatch, source, executable, error_number, winerror
 ):
     x = torch.randn(32, 64)
-    executable = r"C:\Build Tools\compiler-wrapper.exe"
     monkeypatch.setenv("CC", executable)
-    command = [executable, "driver.c", "-shared"] if compiler_launch else ["/sbin/ldconfig", "-p"]
-    failure = FileNotFoundError(errno.ENOENT, "The system cannot find the file specified")
-    failure.winerror = 2
+    command = [executable, "driver.c", "-shared"] if source != "unrelated-process" else ["ldconfig", "-p"]
+    failure = OSError(error_number, "CreateProcess failed")
+    failure.winerror = winerror
 
     def _build(cc_cmd, error):
         raise error
 
-    build = FunctionType(_build.__code__, {"__name__": "triton.runtime.build"})
+    build = _build
+    if source != "outside-triton":
+        build = FunctionType(_build.__code__, {"__name__": "triton.runtime.build"})
     calls = []
 
     def launch(*_args, **_kwargs):
@@ -352,8 +363,8 @@ def test_filename_less_windows_launch_failure_only_retires_the_configured_compil
         build(command, failure)
 
     monkeypatch.setattr(nvfp4_matmul, "_load_fused_activation_kernels", lambda: _fake_kernels(launch))
-    if not compiler_launch:
-        with pytest.raises(FileNotFoundError) as caught:
+    if source != "configured-compiler" or error_number == errno.ENOMEM:
+        with pytest.raises(type(failure)) as caught:
             packed_operands(x, None)
         assert caught.value is failure
         assert not nvfp4_matmul._fused_pack_health.is_retired(x.device)

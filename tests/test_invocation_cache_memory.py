@@ -550,23 +550,19 @@ def test_node_bypasses_cache_while_model_edit_waits_for_construction_lock(
     editor_finished = Event()
 
     def edit_model() -> None:
-        services.invocation_cache.begin_update()
+        services.invocation_cache.begin_update(model_key="local")
         writer_ready.set()
         try:
             with MODEL_LOAD_LOCK.write_lock():
                 pass
         finally:
-            services.invocation_cache.end_update(changed=True)
+            services.invocation_cache.end_update(changed=True, model_key="local")
         editor_finished.set()
 
     with MODEL_LOAD_LOCK.write_lock():
         editor = Thread(target=edit_model)
         editor.start()
         assert writer_ready.wait(timeout=2)
-        with services.invocation_cache._settings:
-            assert services.invocation_cache._settings.wait_for(
-                lambda: services.invocation_cache._revision.writers == 1, timeout=2
-            )
 
         result: list[str] = []
         node_finished = Event()
@@ -649,8 +645,8 @@ def test_record_update_invalidates_cached_outputs_for_each_user(node_class: type
 
     assert _run(services, "alice", node_class=node_class) == "p for alice"
     assert _run(services, "bob", node_class=node_class) == "p for bob"
-    services.invocation_cache.begin_update()
-    services.invocation_cache.end_update(changed=True)
+    services.invocation_cache.begin_update(model_key="local")
+    services.invocation_cache.end_update(changed=True, model_key="local")
     assert _run(services, "alice", node_class=node_class) == "p for alice"
     assert _run(services, "bob", node_class=node_class) == "p for bob"
     assert CacheScopeRecorderInvocation.calls == ["alice", "bob", "alice", "bob"]
@@ -682,8 +678,8 @@ def test_custom_override_does_not_save_output_started_before_record_update(
     try:
         worker.start()
         assert entered_invoke.wait(2)
-        services.invocation_cache.begin_update()
-        services.invocation_cache.end_update(changed=True)
+        services.invocation_cache.begin_update(model_key="local")
+        services.invocation_cache.end_update(changed=True, model_key="local")
         release_invoke.set()
         worker.join(2)
         assert not worker.is_alive()

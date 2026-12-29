@@ -8,6 +8,7 @@ import time
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Callable, ContextManager, Iterator, Optional
+from unittest.mock import patch
 
 import pytest
 import torch
@@ -16,6 +17,7 @@ from invokeai.app.services.config import InvokeAIAppConfig
 from invokeai.app.services.invocation_cache.invocation_cache_memory import MemoryInvocationCache
 from invokeai.app.services.model_load.model_load_default import ModelLoadService
 from invokeai.app.services.model_records import ModelRecordChanges, ModelRecordServiceSQL, UnknownModelException
+from invokeai.backend.model_manager.configs.external_api import ExternalApiModelConfig, ExternalModelCapabilities
 from invokeai.backend.model_manager.configs.factory import AnyModelConfig
 from invokeai.backend.model_manager.configs.main import Main_GGUF_QwenImage_Config
 from invokeai.backend.model_manager.configs.qwen3_5_encoder import Qwen35Encoder_Checkpoint_Config
@@ -570,6 +572,40 @@ def test_change_that_fails_when_the_record_cannot_be_read_back_drops_the_cached_
         service.apply_record_change(KEY, write)
 
     assert not _is_cached(cache)
+
+
+def test_unreadable_external_edit_keeps_conservative_eviction_and_propagates_write_error(harness, monkeypatch):
+    service, store, _, _ = harness
+    local = store.get_model(KEY)
+    invocation_cache = service._invoker.services.invocation_cache
+    store.replace_model(
+        KEY,
+        ExternalApiModelConfig(
+            key=KEY,
+            name="External",
+            provider_id="openai",
+            provider_model_id="gpt-image-1",
+            capabilities=ExternalModelCapabilities(),
+        ),
+    )
+
+    def unreadable(key: str) -> AnyModelConfig:
+        raise OSError("database unavailable")
+
+    def write() -> AnyModelConfig:
+        store.replace_model(KEY, local)
+        monkeypatch.setattr(store, "get_model", unreadable)
+        raise RuntimeError("write failed after commit")
+
+    with invocation_cache.try_stable_revision(model_key=KEY) as previous_revision:
+        assert previous_revision is not None
+    with patch.object(MODEL_LOAD_LOCK, "write_lock", wraps=MODEL_LOAD_LOCK.write_lock) as write_lock:
+        with pytest.raises(RuntimeError, match="write failed after commit"):
+            service.apply_record_change(KEY, write)
+
+    write_lock.assert_called_once_with()
+    with invocation_cache.try_stable_revision(model_key=KEY) as revision:
+        assert revision is not None and revision != previous_revision
 
 
 def _run_with_edit_while_queued_on_construction_lock(
