@@ -103,7 +103,17 @@ def candidate_card(monkeypatch):
 
 
 @pytest.fixture
-def int8_case(monkeypatch, tmp_path, candidate_card):
+def cuda_matmul(monkeypatch):
+    matmul = SimpleNamespace(fp32_precision="ieee")
+    blas = SimpleNamespace(name="Cublas")
+    monkeypatch.setattr(torch.backends, "cuda", SimpleNamespace(matmul=matmul, preferred_blas_library=lambda: blas))
+    monkeypatch.setattr(torch.cuda, "_lazy_init", lambda: pytest.fail("initialized CUDA in a CPU test"))
+    monkeypatch.delenv("TORCH_ALLOW_TF32_CUBLAS_OVERRIDE", raising=False)
+    return matmul
+
+
+@pytest.fixture
+def int8_case(monkeypatch, tmp_path, candidate_card, cuda_matmul):
     shape = (16, 256)
     path = tmp_path / "input.safetensors"
     device = torch.device("cuda:1")
@@ -111,10 +121,6 @@ def int8_case(monkeypatch, tmp_path, candidate_card):
     write_fixture(path, shape, "normal")
     monkeypatch.setattr(dense_weights, "_INT8_RTX3060_ROW_CHUNKS", {shape: shape[0]})
     monkeypatch.setattr(dense_weights, "detect_int8_rotation", lambda: Int8Rotation.HALVES)
-    monkeypatch.setattr(torch.cuda, "_lazy_init", lambda: pytest.fail("initialized CUDA in a CPU test"))
-    monkeypatch.setattr(torch.backends.cuda.matmul, "fp32_precision", "ieee")
-    monkeypatch.setattr(torch.backends.cuda, "preferred_blas_library", lambda: torch._C._BlasBackend.Cublas)
-    monkeypatch.delenv("TORCH_ALLOW_TF32_CUBLAS_OVERRIDE", raising=False)
 
     encode = dense_weights._encode_int8_weight
     used_cuda = False
@@ -361,18 +367,12 @@ def test_candidate_refuses_unknown_or_unsupported_card_before_running(monkeypatc
 
 
 def test_candidate_conversion_context_preserves_live_planner_guards_and_restores_on_failure(
-    monkeypatch, tmp_path, candidate_card
+    monkeypatch, tmp_path, candidate_card, cuda_matmul
 ):
     device = torch.device("cuda:1")
     path = tmp_path / "input.safetensors"
     shape = (513, 2048)
     write_fixture(path, shape, "normal")
-    precision = SimpleNamespace(fp32_precision="ieee")
-    blas = SimpleNamespace(name="Cublas")
-    monkeypatch.setattr(
-        torch, "backends", SimpleNamespace(cuda=SimpleNamespace(matmul=precision, preferred_blas_library=lambda: blas))
-    )
-    monkeypatch.delenv("TORCH_ALLOW_TF32_CUBLAS_OVERRIDE", raising=False)
     monkeypatch.setattr(dense_weights, "detect_int8_rotation", lambda: Int8Rotation.FULL)
     model = torch.nn.Module()
     model.proj = torch.nn.Linear(shape[1], shape[0], bias=False, device="meta")
@@ -405,7 +405,7 @@ def test_candidate_conversion_context_preserves_live_planner_guards_and_restores
             write_fixture(path, (2048, 2048), "normal")
             model.proj = torch.nn.Linear(2048, 2048, bias=False, device="meta")
             assert plan("int8") == device
-            precision.fp32_precision = "tf32"
+            cuda_matmul.fp32_precision = "tf32"
             assert plan("int8").type == "cpu"
             assert plan() == device
             monkeypatch.setattr(torch.cuda, "mem_get_info", lambda _: (0, candidate_card.total_memory))
