@@ -5842,11 +5842,13 @@ describe('replaceSelectionFromImage', () => {
     alpha = 0,
     backend = alphaBackend(alpha),
     imageResolver = () => Promise.resolve(new Blob()),
+    layers = [sourceLayer()],
     seedSelection = true,
   }: {
     alpha?: number;
     backend?: StubRasterBackend;
     imageResolver?: (imageName: string, signal?: AbortSignal) => Promise<Blob>;
+    layers?: [CanvasRasterLayerContractV2, ...CanvasRasterLayerContractV2[]];
     seedSelection?: boolean;
   } = {}) => {
     vi.stubGlobal(
@@ -5858,8 +5860,8 @@ describe('replaceSelectionFromImage', () => {
         quadraticCurveTo() {}
       }
     );
-    const layer = sourceLayer();
-    const document = sourceDocument(layer);
+    const [layer] = layers;
+    const document = { ...sourceDocument(layer), stacks: stacksFrom(layers) };
     const reactive = createReactiveStore(document);
     const engine = createCanvasEngine({ backend, imageResolver, projectId: 'p1', store: reactive.store });
     const exported = await engine.exports.exportLayerPixels(layer.id);
@@ -5893,6 +5895,52 @@ describe('replaceSelectionFromImage', () => {
     expect(harness.engine.stores.hasSelection.get()).toBe(true);
     expect(harness.store.dispatch).not.toHaveBeenCalled();
     harness.engine.lifecycle.dispose();
+  });
+
+  it('keeps the selection and records nothing when Select pixels reads a transparent layer', async () => {
+    const harness = await createHarness({ alpha: 0 });
+    const before = harness.engine.history.getEntries();
+
+    await expect(harness.engine.selection.selectLayerPixels(harness.layer.id, 'replace')).resolves.toEqual({
+      status: 'empty',
+    });
+    expect(harness.engine.stores.hasSelection.get()).toBe(true);
+    expect(harness.engine.history.getEntries()).toEqual(before);
+    harness.engine.lifecycle.dispose();
+  });
+
+  it('refuses a Select pixels Add the raster budget cannot hold and still takes a nearer one', async () => {
+    const backend = alphaBackend(255);
+    const boxAt = (id: string, offset: number): CanvasRasterLayerContractV2 => ({
+      ...sourceLayer(),
+      id,
+      source: { fill: '#fff', height: 2, kind: 'rect', stroke: null, strokeWidth: 0, type: 'shape', width: 2 },
+      transform: { rotation: 0, scaleX: 1, scaleY: 1, x: offset, y: offset },
+    });
+    const { engine } = await createHarness({
+      backend: {
+        ...backend,
+        createSurface: (width, height) => {
+          if (width * height > 100_000_000) {
+            throw new Error('oversized surface');
+          }
+          return backend.createSurface(width, height);
+        },
+      },
+      layers: [boxAt('near', 0), boxAt('far', 16_382), boxAt('nearer', 4)],
+      seedSelection: false,
+    });
+    const selected = { status: 'selected' };
+    await expect(engine.selection.selectLayerPixels('near', 'replace')).resolves.toEqual(selected);
+    const before = engine.history.getEntries();
+
+    await expect(engine.selection.selectLayerPixels('far', 'add')).resolves.toEqual({ status: 'over-budget' });
+    expect(engine.history.getEntries()).toEqual(before);
+    expect(engine.selection.getSelectionBounds()).toEqual({ height: 2, width: 2, x: 0, y: 0 });
+
+    await expect(engine.selection.selectLayerPixels('nearer', 'add')).resolves.toEqual(selected);
+    expect(engine.selection.getSelectionBounds()).toEqual({ height: 6, width: 6, x: 0, y: 0 });
+    engine.lifecycle.dispose();
   });
 
   it('returns aborted and closes the bitmap when cancellation lands during bitmap decode', async () => {

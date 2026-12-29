@@ -50,6 +50,8 @@ const createHarness = (
   const replaceMask = vi.fn();
   const selection = {
     antsPaths: () => [],
+    applyMask: vi.fn(),
+    applyMaskExtent: () => null,
     bounds: () => maskRect,
     clear: vi.fn(),
     commit: vi.fn(),
@@ -60,6 +62,7 @@ const createHarness = (
     mask: () => maskSurface,
     replaceMask,
     restore: vi.fn(),
+    revision: () => 0,
     selectAll: vi.fn(),
     snapshot: vi.fn(() => ({ alpha: null, bounds: null, commits: [], rect: null, selected: false })),
   } as SelectionState;

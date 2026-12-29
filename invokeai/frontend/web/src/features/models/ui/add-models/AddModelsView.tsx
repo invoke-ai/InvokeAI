@@ -463,15 +463,12 @@ export const AddModelsView = () => {
           </HStack>
         ) : null}
 
-        {/* Stays while its own scan runs, so Stop cannot vanish under another result arriving. */}
-        {!hasResults || scanOrigin === 'models-folder' ? (
-          <ModelsFolderScan
-            isRunning={scanOrigin === 'models-folder'}
-            isScanning={isScanning}
-            onScan={(path) => void handleScan(path, 'models-folder')}
-            onStop={handleStopScan}
-          />
-        ) : null}
+        <ModelsFolderScan
+          isRunning={scanOrigin === 'models-folder'}
+          isScanning={isScanning}
+          onScan={(path) => void handleScan(path, 'models-folder')}
+          onStop={handleStopScan}
+        />
 
         {!hasResults ? (
           <>

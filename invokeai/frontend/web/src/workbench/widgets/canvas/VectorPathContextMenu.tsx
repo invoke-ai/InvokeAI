@@ -2,7 +2,7 @@ import type { CanvasBezierPathContract } from '@workbench/canvas-engine/api';
 import type { CanvasEngineHandle } from '@workbench/canvas-operations/react';
 
 import { Menu, Portal } from '@chakra-ui/react';
-import { MenuActionItem, MenuContent } from '@platform/ui/Menu';
+import { MenuActionItem, MenuContent, pointMenuPositioning } from '@platform/ui/Menu';
 import { useNotify } from '@workbench/useNotify';
 import {
   CopyIcon,
@@ -40,13 +40,9 @@ export const VectorPathContextMenu = ({
   const { t } = useTranslation();
   const notify = useNotify();
   const session = useVectorEditSession(engine);
-  const positioning = useMemo(
-    () => ({
-      getAnchorRect: () => ({ x: target?.x ?? 0, y: target?.y ?? 0, width: 1, height: 1 }),
-      placement: 'bottom-start' as const,
-    }),
-    [target?.x, target?.y]
-  );
+  const x = target?.x ?? 0;
+  const y = target?.y ?? 0;
+  const positioning = useMemo(() => pointMenuPositioning(() => ({ x, y })), [x, y]);
   const onOpenChange = useCallback(
     ({ open }: { open: boolean }) => {
       if (!open) {
