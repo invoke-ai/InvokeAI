@@ -22,7 +22,14 @@ import type { CanvasCompositeExecutorDeps } from '@workbench/canvas-engine/raste
 import type { AdjustmentRefusal } from '@workbench/canvas-engine/render/exactAdjustments';
 import type { RasterSurface } from '@workbench/canvas-engine/render/raster';
 import type { SamInteractionState, SamVisualInput } from '@workbench/canvas-engine/samInteraction';
-import type { Rect } from '@workbench/canvas-engine/types';
+import type { Rect, ToolId } from '@workbench/canvas-engine/types';
+
+export interface CanvasToolChange {
+  readonly from: ToolId;
+  readonly to: ToolId;
+  /** `hold` lends the surface, `sample` arms or ends an eyedropper request, `operation` is the application's own. */
+  readonly cause: 'hold' | 'operation' | 'pick' | 'sample';
+}
 
 export type SelectObjectStartContext =
   | { status: 'missing' | 'disabled' | 'locked' | 'unsupported' | 'not-ready' }
@@ -91,5 +98,6 @@ export interface CanvasApplicationHost extends CanvasControlDerivationCapability
   setSamInteraction(state: SamInteractionState | null): void;
   setSamTool(): void;
   setViewTool(): void;
-  subscribeToolChanges(listener: (change: { from: string; to: string; temporary: boolean }) => void): () => void;
+  /** Every tool switch, plus each pick of the tool the user is already on (`from === to`). */
+  subscribeToolChanges(listener: (change: CanvasToolChange) => void): () => void;
 }

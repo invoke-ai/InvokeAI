@@ -350,7 +350,6 @@ class MiniMaxH3ImageDenoiseInvocation(BaseInvocation, WithMetadata):
 
         working_memory = estimate_dit_working_memory(
             layout.position_ids.shape[0],
-            has_padding_rows=bool((layout.token_tags < 0).any()),
             num_loras=len(self.transformer.loras),
         )
         # An int8_convrot build materializes each linear's dequantized weight per forward, which the model's resident

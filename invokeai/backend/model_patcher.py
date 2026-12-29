@@ -6,7 +6,7 @@ import math
 import pickle
 from collections.abc import Callable
 from contextlib import AbstractContextManager, contextmanager, nullcontext
-from typing import Any, Generator, Iterator, List, Optional, Tuple, Type, Union
+from typing import Any, Generator, Iterator, List, Optional, Tuple, Union
 
 import torch
 from diffusers.models.unets.unet_2d_condition import UNet2DConditionModel
@@ -22,26 +22,6 @@ from invokeai.backend.util.ram import model_load_oom_boundary
 
 
 class ModelPatcher:
-    @staticmethod
-    @contextmanager
-    def patch_unet_attention_processor(unet: UNet2DConditionModel, processor_cls: Type[Any]):
-        """A context manager that patches `unet` with the provided attention processor.
-
-        Args:
-            unet (UNet2DConditionModel): The UNet model to patch.
-            processor (Type[Any]): Class which will be initialized for each key and passed to set_attn_processor(...).
-        """
-        unet_orig_processors = unet.attn_processors
-
-        # create separate instance for each attention, to be able modify each attention separately
-        unet_new_processors = {key: processor_cls() for key in unet_orig_processors.keys()}
-        try:
-            unet.set_attn_processor(unet_new_processors)
-            yield None
-
-        finally:
-            unet.set_attn_processor(unet_orig_processors)
-
     @classmethod
     @contextmanager
     def apply_ti(

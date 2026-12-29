@@ -1,7 +1,7 @@
 ---
 title: Referencia del panel Generate
 description: Cada sección del panel Generate en detalle — tamaño, ajustes de renderizado, prompts negativos, opciones avanzadas, restablecer valores predeterminados, conceptos, imágenes de referencia y las herramientas de prompt.
-lastUpdated: 2026-11-12
+lastUpdated: 2026-12-20
 sidebar:
   order: 1
 ---
@@ -116,6 +116,8 @@ Un VAE predeterminado establecido al propio del modelo ("Default VAE" en el Mode
 
 En ambos casos tus prompts y conceptos no se tocan, y una notificación enumera lo que ha cambiado y ofrece **Undo** para recuperar tus valores anteriores.
 
+Para aplicar los valores predeterminados de un modelo cada vez que cambias de modelo, activa **Apply model defaults when switching models** en los ajustes del widget Generate (el engranaje de su cabecera, o **Settings** › **Generate**). Está desactivado de forma predeterminada. Como con los filtros de salida, un cambio en un proyecto abierto se aplica solo a ese proyecto, y **Use as my default** lo convierte en tu valor predeterminado. Mientras está activado, elegir otro modelo en el panel Generate o en la paleta de comandos también aplica los valores predeterminados de ese modelo, como hace **Apply model defaults**, salvo el tamaño, que se queda como está; la notificación **Switched to …** enumera lo que han cambiado, y su **Undo** devuelve el modelo anterior y tus valores anteriores. Recuperar una imagen, aplicar un preset, abrir un proyecto y deshacer nunca los aplican.
+
 Para volver en su lugar a los ajustes de una imagen anterior, abre **Use** en la cabecera de la Preview, o haz clic derecho en la imagen en la galería o la Preview y abre **Reuse from image**. **All settings** restaura su modelo, conceptos, prompts, semilla, tamaño y ajustes de renderizado y del refinador; **Remix image** hace lo mismo con una semilla nueva; y **Use prompt**, **Use seed** y **Use size** recuperan una cosa cada vez. Los conceptos recuperados sustituyen a los del panel con los pesos que usó la imagen; los que no están instalados o no encajan con el modelo se enumeran en un aviso. Si el modelo de la imagen no está instalado, o la imagen se guardó desde el lienzo, tus conceptos actuales se conservan.
 
 Para guardar una combinación de ajustes para más adelante, usa **Presets** en la barra de título del panel para guardar los ajustes actuales con un nombre y volver a aplicarlos. Al guardar, **Include prompts** decide si el preset conserva también tus prompts; el panel recuerda tu elección. Aplicar un preset guardado sin prompts conserva los prompts que tienes. Aplicar un preset muestra una notificación con **Undo**, que restaura los ajustes que tenías antes. Después de aplicar o guardar un preset y luego cambiar los ajustes, el botón del disquete junto a **Save preset** sobrescribe ese preset con los ajustes actuales, manteniendo su elección sobre los prompts; una notificación con **Undo** devuelve los ajustes anteriores. Eliminar un preset, o una curva de conditioning rebalance de Krea-2 guardada, surte efecto de inmediato; una notificación con **Undo** lo recupera.
@@ -134,7 +136,7 @@ Los conceptos, también llamados LoRAs, son pequeños modelos complementarios qu
 
 </Steps>
 
-Puedes añadir tantos conceptos como quieras y combinarlos. Usa el interruptor de cada fila para desactivar un concepto sin quitarlo, y el botón de papelera para quitarlo. Si cambias a un modelo de otra familia, los conceptos que no puede usar permanecen en la lista, marcados como **Incompatible** y desactivados; vuelven a ejecutarse cuando vuelves a un modelo con el que encajan. Un concepto que ya no está instalado se marca como **Not installed**, con un icono de advertencia junto a su interruptor: pasa el puntero por encima para leer el problema, o haz clic en él para ver **Remove**. CogView4 y los modelos de API externos no admiten conceptos, así que con uno de ellos seleccionado la sección lo indica en lugar de ofrecer LoRAs.
+Puedes añadir tantos conceptos como quieras y combinarlos. Usa el interruptor de cada fila para desactivar un concepto sin quitarlo, y el botón de papelera para quitarlo. Si cambias a un modelo de otra familia, los conceptos que no puede usar permanecen en la lista, marcados como **Incompatible** y desactivados; vuelven a ejecutarse cuando vuelves a un modelo con el que encajan. Un concepto que ya no está instalado se marca como **Not installed**, con un icono de advertencia junto a su interruptor: pasa el puntero por encima para leer el problema, o haz clic en él para ver **Remove**. **Disable all** y **Enable all**, en el menú contextual de la sección Guidance, desactivan o activan a la vez todas las imágenes de referencia y todos los conceptos; los conceptos marcados como **Incompatible** o **Not installed** se omiten. CogView4 y los modelos de API externos no admiten conceptos, así que con uno de ellos seleccionado la sección lo indica en lugar de ofrecer LoRAs.
 
 ## Añadir imágenes de referencia
 
@@ -187,7 +189,7 @@ Necesitas tener instalado un modelo Text LLM; si no hay ninguno, la herramienta 
 
 ### Historial de prompts
 
-Cada prompt que envías con Invoke se guarda en el **Prompt history** del proyecto, junto con su prompt negativo, hasta los últimos 100. Ábrelo con el botón del reloj para buscar tus prompts anteriores, haz clic en **Use prompt** para recuperar uno, o elimina las entradas que ya no necesites. **Clear** vacía el historial de una vez, sin preguntar.
+Cada prompt que envías con Invoke se guarda en el **Prompt history** del proyecto, junto con su prompt negativo, hasta los últimos 250. Ábrelo con el botón del reloj para buscar tus prompts anteriores, haz clic en **Use prompt** para recuperar uno, o elimina las entradas que ya no necesites. **Clear** vacía el historial de una vez, sin preguntar.
 
 Para recorrer el historial sin abrirlo, pulsa **Alt+Up** y **Alt+Down** mientras el cuadro del prompt tiene el foco. Pasar más allá de la entrada más reciente recupera lo que estabas escribiendo. El historial pertenece al proyecto y lo comparten los paneles Generate, Video y Upscale.
 
