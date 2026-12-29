@@ -269,17 +269,19 @@ describe('model-only upscale graph', () => {
     compileModelOnlyUpscaleGraph({ destination: 'gallery', image, scale: 2, sourceMetadata, upscaleModel: upscaler(4) })
       .backendGraph.nodes.upscale_output?.metadata;
 
+  // A workflow's own data, shaped like a model config.
+  const clip = {
+    base: 'shots',
+    key: 'c1',
+    name: 'Opening',
+    type: 'video',
+    path: 'shots/intro.mp4',
+    seed: 7,
+    notes: 'warm',
+    frame: 42,
+  };
+
   it("keeps a workflow's clip that looks like a model config, beside an old full config it reduces to an identifier", () => {
-    const clip = {
-      base: 'shots',
-      key: 'c1',
-      name: 'Opening',
-      type: 'video',
-      path: 'shots/intro.mp4',
-      seed: 7,
-      notes: 'warm',
-      frame: 42,
-    };
     const t5 = { base: 'any', hash: 'blake3:t5', key: 't5', name: 'T5', type: 't5_encoder' };
 
     expect(copyMetadata({ clips: [clip], t5_encoder: { ...t5, ...files } })).toEqual({
@@ -289,13 +291,82 @@ describe('model-only upscale graph', () => {
     });
   });
 
-  it('reduces the inpaint adapter and reference models too, but no other value under a model key or at the root', () => {
+  it("reduces an older Canvas record's regional reference models, in groups too, and leaves the rest and the source alone", () => {
+    const adapter = { base: 'sdxl', hash: 'blake3:ip', key: 'ip', name: 'IP', type: 'ip_adapter' };
+    const redux = { base: 'flux', hash: 'blake3:redux', key: 'redux', name: 'Redux', type: 'flux_redux' };
+    const depth = { base: 'sdxl', hash: 'blake3:depth', key: 'depth', name: 'Depth', type: 'controlnet' };
+    const region = (id: string, config: Record<string, unknown>) => ({
+      id,
+      mask: { bitmap: null, fill: { color: '#ff0000', style: 'solid' } },
+      positivePrompt: 'a lighthouse',
+      referenceImages: [{ config, id: `${id}-reference`, isEnabled: true }],
+      type: 'regional_guidance',
+    });
+    const canvasRecord = (ipModel: unknown, reduxModel: unknown) => ({
+      controlModels: { control: depth },
+      document: {
+        height: 512,
+        stacks: {
+          control: [{ adapter: { kind: 'controlnet', model: 'depth', weight: 1 }, id: 'control', type: 'control' }],
+          inpaint_mask: [],
+          raster: [{ filter: { settings: { clip }, type: 'custom' }, id: 'raster', type: 'raster' }],
+          regional_guidance: [
+            region('top', { image: { imageName: 'a.png' }, model: ipModel, type: 'ip_adapter', weight: 0.5 }),
+            {
+              children: [
+                {
+                  children: [
+                    region('nested', { image: null, imageInfluence: 'high', model: reduxModel, type: 'flux_redux' }),
+                  ],
+                  id: 'inner',
+                  type: 'group',
+                },
+              ],
+              id: 'outer',
+              type: 'group',
+            },
+          ],
+        },
+        version: 3,
+      },
+      settings: { strength: 0.7 },
+      version: 1,
+    });
+    const source = {
+      canvas_v3_metadata: canvasRecord({ ...adapter, ...files }, { ...redux, ...files }),
+      clips: [clip],
+    };
+    const before = structuredClone(source);
+
+    expect(copyMetadata(source)).toEqual({
+      ...upscaleFields,
+      canvas_v3_metadata: canvasRecord(adapter, redux),
+      clips: [clip],
+    });
+    expect(source).toEqual(before);
+  });
+
+  it('copies a malformed Canvas record as it is', () => {
+    expect(copyMetadata({ canvas_v3_metadata: null })).toEqual({ ...upscaleFields, canvas_v3_metadata: null });
+    expect(copyMetadata({ canvas_v3_metadata: { document: { stacks: { regional_guidance: 'none' } } } })).toEqual({
+      ...upscaleFields,
+      canvas_v3_metadata: { document: { stacks: { regional_guidance: 'none' } } },
+    });
+    expect(copyMetadata({ canvas_v3_metadata: { document: { stacks: { regional_guidance: [null] } } } })).toEqual({
+      ...upscaleFields,
+      canvas_v3_metadata: { document: { stacks: { regional_guidance: [null] } } },
+    });
+  });
+
+  it('reduces the inpaint adapter, reference and early Wan component models too, but no other value under a model key or at the root', () => {
     const inpaint = { base: 'anima', key: 'lllite', name: 'LLLite', type: 'controlnet' };
     const adapter = { base: 'sdxl', key: 'ip', name: 'IP', type: 'ip_adapter' };
     const reference = (model: unknown) => ({
       config: { image: { image_name: 'ref.png' }, model, type: 'ip_adapter', weight: 0.5 },
       id: 'ref',
     });
+    const wanLowNoise = { base: 'wan', key: 'low', name: 'Wan low noise', type: 'main' };
+    const umt5 = { base: 'any', key: 'umt5', name: 'UMT5-XXL', type: 'wan_t5_encoder' };
     const notAConfig = { notes: 'warm', path: 'trials/a' };
     // Together these make the record itself look like a model config.
     const rootFields = { base: 'run-a', key: 'k1', name: 'Trial', path: 'trials/a', type: 'main' };
@@ -306,6 +377,8 @@ describe('model-only upscale graph', () => {
         anima_inpaint_adapter: { ...inpaint, ...files },
         qwen3_encoder: notAConfig,
         ref_images: [reference({ ...adapter, ...files })],
+        transformer_low_noise: { ...wanLowNoise, ...files },
+        wan_t5_encoder: { ...umt5, ...files },
       })
     ).toEqual({
       ...upscaleFields,
@@ -313,6 +386,8 @@ describe('model-only upscale graph', () => {
       anima_inpaint_adapter: inpaint,
       qwen3_encoder: notAConfig,
       ref_images: [reference(adapter)],
+      transformer_low_noise: wanLowNoise,
+      wan_t5_encoder: umt5,
     });
   });
 

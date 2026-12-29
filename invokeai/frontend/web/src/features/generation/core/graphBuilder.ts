@@ -301,6 +301,9 @@ export const RECORDED_COMPONENT_KEYS: ReadonlySet<string> = new Set([
   ...Object.values(RECORDED_COMPONENT_FIELDS).flatMap((fields) => Object.values(fields).flat()),
   // Canvas records its inpaint adapter from the adapter node, not from a loader.
   'anima_inpaint_adapter',
+  // Wan records from before `metadata_version` name these two components differently.
+  'transformer_low_noise',
+  'wan_t5_encoder',
 ]);
 
 /**
