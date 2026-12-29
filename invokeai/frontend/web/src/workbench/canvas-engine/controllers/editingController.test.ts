@@ -10,6 +10,8 @@ import { EditingController } from './editingController';
 const createSelection = (): SelectionState => ({
   antsPaths: () => [],
   bounds: () => null,
+  applyMask: vi.fn(),
+  applyMaskExtent: () => null,
   clear: vi.fn(),
   commit: vi.fn(),
   containsPoint: () => false,
@@ -19,6 +21,7 @@ const createSelection = (): SelectionState => ({
   mask: () => null,
   replaceMask: vi.fn(),
   restore: vi.fn(),
+  revision: () => 0,
   selectAll: vi.fn(),
   snapshot: vi.fn(() => ({ alpha: null, bounds: null, commits: [], rect: null, selected: false })),
 });
@@ -97,6 +100,7 @@ const createFloatingSelectionOptions = () => ({
 const createSelectionImageOptions = () => ({
   concurrency: createTestEditConcurrency({ capturePermit: () => null, isPermitCurrent: () => false }),
   decodeImage: vi.fn(),
+  exportBaked: vi.fn(),
   getDocument: () => null,
   isGuardCurrent: () => false,
 });

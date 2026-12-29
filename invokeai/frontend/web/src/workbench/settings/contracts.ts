@@ -27,7 +27,8 @@ export type StartupDestination = 'launchpad' | 'recentProject';
 
 /** Exported with the project; personal choices belong in {@link WorkbenchPreferences} so imports cannot overwrite them. */
 export interface ProjectSettings {
-  /** Generation flags are pins: absent follows the user's default, then built-in (`getEffectiveProjectSettings`). */
+  /** Generate cog settings are pins: absent follows the user's default, then built-in (`getEffectiveProjectSettings`). */
+  applyModelDefaultsOnSwitch?: boolean;
   useCpuNoise?: boolean;
   useNsfwChecker?: boolean;
   useWatermark?: boolean;

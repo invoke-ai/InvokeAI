@@ -4,8 +4,8 @@
 This module bridges between InvokeAI's model-manager-loaded PiD checkpoints
 (state dicts produced by `model_loaders/pid_decoder.py`) and the underlying
 `PidNet` super-resolution network. It deliberately reimplements the small
-sampling loop from `PidDistillModel.generate_samples_from_batch` (vendored
-in `_src/models/pid_distill_model.py`) so the wrapper stays free of the
+sampling loop from `PidDistillModel.generate_samples_from_batch` (upstream
+`pid/_src/models/pid_distill_model.py`) so the wrapper stays free of the
 upstream's CUDA-only, distributed-training-flavoured init paths and can be
 driven entirely by InvokeAI's per-call device / dtype choices.
 
@@ -78,8 +78,6 @@ _PID_SR4X_BASE: dict = {
     "lq_hidden_dim": 512,
     "lq_gate_type": "sigma_aware_per_token_per_dim",
     "lq_interval": 2,  # overridden by shared_config
-    "zero_init_lq": True,
-    "train_lq_proj_only": False,
     "sr_scale": 4,
     "pit_lq_inject": False,
 }

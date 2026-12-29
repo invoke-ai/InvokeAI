@@ -1,32 +1,14 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Callable, List, Optional, Tuple
 
 import torch
 import torch.nn as nn
-from diffusers import UNet2DConditionModel
 from diffusers.models.lora import LoRACompatibleConv
 
-from invokeai.backend.stable_diffusion.extensions.base import ExtensionBase
 
-
-class SeamlessExt(ExtensionBase):
-    def __init__(
-        self,
-        seamless_axes: List[str],
-    ):
-        super().__init__()
-        self._seamless_axes = seamless_axes
-
-    @contextmanager
-    def patch_unet(self, unet: UNet2DConditionModel, cached_weights: Optional[Dict[str, torch.Tensor]] = None):
-        with self.static_patch_model(
-            model=unet,
-            seamless_axes=self._seamless_axes,
-        ):
-            yield
-
+class SeamlessExt:
     @staticmethod
     @contextmanager
     def static_patch_model(
