@@ -4,6 +4,7 @@ import math
 import os
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
+from functools import lru_cache
 from logging import DEBUG
 from pathlib import Path
 from typing import Any, Literal, get_args
@@ -12,6 +13,7 @@ import torch
 
 from invokeai.backend.model_manager.memory_capacity import (
     conversion_driver_free,
+    discrete_cuda_conversion_free,
     qualified_cuda_conversion_free,
 )
 from invokeai.backend.quantization.fp8_scaled import (
@@ -30,6 +32,7 @@ from invokeai.backend.quantization.int8_convrot import (
     _scale_weight_in_place,
     dequantize_convrot_weight,
     detect_int8_rotation,
+    int8_cpu_matmul_settings,
     quantize_dense_to_int8convrot,
     shared_regular_hadamard,
 )
@@ -38,10 +41,9 @@ from invokeai.backend.quantization.nvfp4 import NVFP4Payload, dequantize_nvfp4_w
 from invokeai.backend.quantization.torch_builds import (
     LINUX_GB10_DEVICE_PROFILE,
     WINDOWS_N1X_DEVICE_PROFILE,
-    WSL2_RTX3060_DEVICE_PROFILE,
+    is_discrete_cuda_build,
     is_linux_gb10_build,
     is_windows_n1x_build,
-    is_wsl2_rtx3060_build,
 )
 from invokeai.backend.util.logging import InvokeAILogger
 from invokeai.backend.util.oom import is_oom_error
@@ -61,7 +63,7 @@ _CPU_ROW_CHUNK = 128
 _INT8_ROW_CHUNK = 256
 _INT8_CUDA_ROW_CHUNK_ELEMENTS = 4_194_304
 _INT8_CUDA_WIDTHS = frozenset({2048, 4096, 8192, 16384})
-_INT8_RTX3060_ROW_CHUNKS = {
+_INT8_DISCRETE_ROW_CHUNKS = {
     (2560, 2560): 1280,
     (6912, 2560): 1152,
     (3840, 3840): 640,
@@ -72,7 +74,7 @@ _INT8_RTX3060_ROW_CHUNKS = {
     (16384, 6144): 512,
     (3840, 10240): 256,
 }
-_FP8_RTX3060_MIN_SOURCE_BYTES = 2 * 2**20
+_FP8_DISCRETE_MIN_SOURCE_BYTES = 2 * 2**20
 _SCRATCH_BYTES_PER_ELEMENT = 64
 _CUDA_HEADROOM_SLACK = 512 * 2**20
 _INT8_MARKER_BYTES = b'{"format":"int8_tensorwise","convrot":true,"convrot_groupsize":256}'
@@ -883,16 +885,27 @@ def _select_candidates(
             if output_views[weight_key].dtype is torch.bfloat16
         }
         if bf16_views:
-            dedicated = is_wsl2_rtx3060_build()
+            dedicated = is_discrete_cuda_build()
             if storage == "int8" and len(bf16_views) == len(eligible):
                 int8_cuda_plans = _plan_int8_cuda(bf16_views, device, dedicated, check_cancelled)
                 if dedicated and int8_cuda_plans:
+                    if device.index is None:
+                        device = torch.device("cuda", torch.cuda.current_device())
                     check_cancelled and check_cancelled()
                     int8_rotation = detect_int8_rotation()
+                    if int8_rotation is not None and _discrete_cuda_parity(
+                        device, storage, int8_rotation, check_cancelled
+                    ):
+                        cuda_free = _cuda_conversion_memory_free(device, storage, dedicated)
+                        required_free = max(_cuda_headroom(peak) for _, peak in int8_cuda_plans.values())
+                        if cuda_free is None or cuda_free < required_free:
+                            int8_rotation = None
+                    else:
+                        int8_rotation = None
                     if int8_rotation is None:
                         int8_cuda_plans.clear()
             elif storage == "fp8_invokeai":
-                minimum = _FP8_RTX3060_MIN_SOURCE_BYTES if dedicated else 0
+                minimum = _FP8_DISCRETE_MIN_SOURCE_BYTES if dedicated else 0
                 for path, view in bf16_views.items():
                     check_cancelled and check_cancelled()
                     if (
@@ -901,7 +914,23 @@ def _select_candidates(
                     ):
                         fp8_cuda_paths.add(path)
                 if fp8_cuda_paths:
-                    fp8_cuda_free = _cuda_conversion_memory_free(device, "fp8_invokeai", dedicated)
+                    fp8_cuda_free = _cuda_conversion_memory_free(device, storage, dedicated)
+                if (
+                    dedicated
+                    and fp8_cuda_free is not None
+                    and any(
+                        _fp8_encoding_plan(device, view.end - view.start, view.shape, fp8_cuda_free)[1] == device
+                        for path, view in bf16_views.items()
+                        if path in fp8_cuda_paths
+                    )
+                ):
+                    if device.index is None:
+                        device = torch.device("cuda", torch.cuda.current_device())
+                    fp8_cuda_free = (
+                        _cuda_conversion_memory_free(device, storage, dedicated)
+                        if _discrete_cuda_parity(device, storage, None, check_cancelled)
+                        else None
+                    )
 
     plans: list[_Candidate] = []
     for path, (weight_key, raw_key, _module) in eligible.items():
@@ -996,7 +1025,7 @@ def _plan_int8_cuda(
         if cols in _INT8_CUDA_WIDTHS:
             row_chunk = _INT8_CUDA_ROW_CHUNK_ELEMENTS // cols
         else:
-            row_chunk = _INT8_RTX3060_ROW_CHUNKS.get((rows, cols), 0) if dedicated else 0
+            row_chunk = _INT8_DISCRETE_ROW_CHUNKS.get((rows, cols), 0) if dedicated else 0
         source_bytes = view.end - view.start
         chunk_scratch = row_chunk * cols * _SCRATCH_BYTES_PER_ELEMENT
         if (
@@ -1037,8 +1066,7 @@ def _cuda_conversion_memory_free(
             if getattr(torch.backends.cuda.preferred_blas_library(), "name", None) != "Cublas":
                 return None
         if dedicated:
-            name, capability, dedicated_mib = WSL2_RTX3060_DEVICE_PROFILE
-            return qualified_cuda_conversion_free(device, name=name, capability=capability, dedicated_mib=dedicated_mib)
+            return discrete_cuda_conversion_free(device)
         name, capability, _driver = WINDOWS_N1X_DEVICE_PROFILE if windows_n1x else LINUX_GB10_DEVICE_PROFILE
         return qualified_cuda_conversion_free(
             device, name=name if linux_gb10 or storage == "int8" else None, capability=capability
@@ -1204,7 +1232,7 @@ def _encode_candidate(
             del source
 
 
-def _encode_scaled_fp8_weight(
+def _encode_scaled_fp8(
     weight: torch.Tensor,
     path: str,
     compute_dtype: torch.dtype,
@@ -1264,6 +1292,104 @@ def _encode_scaled_fp8_weight(
     finally:
         if source is not weight:
             del source
+
+
+# The reader's layer observer does not count the parity fixture as a model layer.
+_encode_scaled_fp8_weight = _encode_scaled_fp8
+
+
+def _discrete_cuda_parity(
+    device: torch.device,
+    storage: Literal["fp8_invokeai", "int8"],
+    rotation: Int8Rotation | None,
+    check_cancelled: Callable[[], None] | None,
+) -> bool:
+    check_cancelled and check_cancelled()
+    cpu_settings = int8_cpu_matmul_settings() if rotation is not None else None
+    if storage == "int8" and cpu_settings is None:
+        return False
+    passed = _probe_discrete_cuda_parity(device, storage, rotation, cpu_settings)
+    check_cancelled and check_cancelled()
+    return passed
+
+
+@lru_cache(maxsize=16)
+@torch.no_grad()
+def _probe_discrete_cuda_parity(
+    device: torch.device,
+    storage: Literal["fp8_invokeai", "int8"],
+    rotation: Int8Rotation | None,
+    _cpu_settings: tuple[int, bool, bool, bool, tuple[str, ...]] | None,
+) -> bool:
+    cpu = torch.device("cpu")
+    try:
+        if storage == "fp8_invokeai":
+            # Scale 2 exposes a halfway rounding case and both zero signs.
+            weight = torch.tensor(
+                [[896.0, -896.0, 2.125, -2.125], [0.0, -0.0, 0.00390625, -0.00390625]],
+                dtype=torch.bfloat16,
+                device=cpu,
+            ).repeat(128, 64)
+            expected = _encode_scaled_fp8(weight, "parity probe", torch.bfloat16, _CPU_ROW_CHUNK, cpu)
+            actual = _encode_scaled_fp8(weight, "parity probe", torch.bfloat16, _CUDA_ROW_CHUNK, device)
+            return (
+                expected is not None
+                and actual is not None
+                and torch.equal(expected[0].view(torch.uint8), actual[0].view(torch.uint8))
+                and torch.equal(expected[1].view(torch.int32), actual[1].view(torch.int32))
+            )
+
+        assert rotation is not None
+        # The first code is 2 for the full FP32 sum and 3 for the separate half sums.
+        weight = torch.zeros((4, CONVROT_GROUP_SIZE), dtype=torch.bfloat16, device=cpu)
+        weight[0, [0, 128, 129, 130]] = torch.tensor([1032, 2**-14, -996, 4], dtype=weight.dtype, device=cpu)
+        weight[1] = -weight[0]
+        weight[2, 0] = 17
+        # Repeat one CPU chunk to reach a validated CUDA chunk without repeating reference work.
+        cols = 2048
+        cuda_rows = _INT8_CUDA_ROW_CHUNK_ELEMENTS // cols
+        repeats = cuda_rows // _INT8_ROW_CHUNK
+        weight = weight.repeat(_INT8_ROW_CHUNK // weight.shape[0], cols // CONVROT_GROUP_SIZE)
+        expected_int8 = quantize_dense_to_int8convrot(weight, "parity probe", row_chunk=_INT8_ROW_CHUNK)
+        actual_int8 = quantize_dense_to_int8convrot(
+            weight.repeat(repeats, 1).to(device),
+            "parity probe",
+            row_chunk=cuda_rows,
+            cuda_candidate=True,
+            rotation_strategy=rotation,
+        )
+        return torch.equal(
+            actual_int8.weight.cpu().view(repeats, *expected_int8.weight.shape),
+            expected_int8.weight.expand(repeats, -1, -1),
+        ) and torch.equal(
+            actual_int8.weight_scale.cpu().view(repeats, *expected_int8.weight_scale.shape).view(torch.int32),
+            expected_int8.weight_scale.view(torch.int32).expand(repeats, -1, -1),
+        )
+    except RuntimeError as error:
+        accelerator_error = getattr(torch, "AcceleratorError", None)
+        if type(error) in (RuntimeError, NotImplementedError, accelerator_error) and not is_oom_error(error):
+            message = str(error)
+            first_line = message.partition("\n")[0]
+            error_code = getattr(error, "error_code", None)
+            # CUDA runtime's cudaErrorNoKernelImageForDevice and cudaErrorNotSupported.
+            support_code = {
+                "CUDA error: no kernel image is available for execution on the device": 209,
+                "CUDA error: operation not supported": 801,
+            }.get(first_line)
+            if "CUDA error:" not in message.removeprefix("CUDA error: ") and (
+                (support_code is not None and error_code in (None, support_code))
+                or (
+                    error_code is None
+                    and first_line.startswith(
+                        (
+                            "CUDA error: CUBLAS_STATUS_NOT_SUPPORTED when calling ",
+                            "CUDA error: CUBLAS_STATUS_ARCH_MISMATCH when calling ",
+                        )
+                    )
+                )
+            ):
+                return False
+        raise
 
 
 def _encode_int8_weight(

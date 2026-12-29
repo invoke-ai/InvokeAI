@@ -6,7 +6,6 @@ import torch
 
 LINUX_GB10_DEVICE_PROFILE = ("NVIDIA GB10", (12, 1), "580.178.04")
 WINDOWS_N1X_DEVICE_PROFILE = ("NVIDIA RTX Spark N1X (6144-core Blackwell RTX GPU)", (12, 1), "621.47")
-WSL2_RTX3060_DEVICE_PROFILE = ("NVIDIA GeForce RTX 3060", (8, 6), 12 * 2**10)
 
 _NVFP4_X64_BUILD_DRIVERS = {
     ("Windows", "AMD64", "2.14.1+cu130", "13.0"): "621.47",
@@ -73,12 +72,8 @@ def is_linux_gb10_build() -> bool:
     )
 
 
-def is_wsl2_rtx3060_build() -> bool:
-    return (
-        str(torch.__version__) == "2.14.1+cu130"
-        and torch.version.cuda == "13.0"
-        and torch.version.hip is None
-        and platform.system() == "Linux"
-        and platform.machine() == "x86_64"
-        and platform.release().casefold().endswith("-microsoft-standard-wsl2")
-    )
+def is_discrete_cuda_build() -> bool:
+    if (str(torch.__version__), torch.version.cuda, torch.version.hip) != ("2.14.1+cu130", "13.0", None):
+        return False
+    system, machine = platform.system(), platform.machine()
+    return (system == "Linux" and machine == "x86_64") or (system == "Windows" and machine in {"AMD64", "x86_64"})

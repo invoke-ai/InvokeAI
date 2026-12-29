@@ -458,8 +458,8 @@ class Int8Rotation(StrEnum):
         return rotated
 
 
-def detect_int8_rotation() -> Int8Rotation | None:
-    """Identify the CPU GEMM reduction for a representative group-of-256 INT8 encoding shape."""
+def int8_cpu_matmul_settings() -> tuple[int, bool, bool, bool, tuple[str, ...]] | None:
+    """Return the CPU settings that can affect results of the INT8 encoder's FP32 rotation."""
     mkldnn = torch.backends.mkldnn
     precisions = tuple(
         getattr(backend, "fp32_precision", "none")
@@ -467,15 +467,19 @@ def detect_int8_rotation() -> Int8Rotation | None:
     )
     if torch.get_float32_matmul_precision() != "highest" or set(precisions) - {"none", "ieee"}:
         return None
-    return _probe_int8_rotation(
-        (
-            torch.get_num_threads(),
-            mkldnn.enabled,
-            mkldnn.deterministic,
-            torch.are_deterministic_algorithms_enabled(),
-            precisions,
-        )
+    return (
+        torch.get_num_threads(),
+        mkldnn.enabled,
+        mkldnn.deterministic,
+        torch.are_deterministic_algorithms_enabled(),
+        precisions,
     )
+
+
+def detect_int8_rotation() -> Int8Rotation | None:
+    """Identify the CPU GEMM reduction for a representative group-of-256 INT8 encoding shape."""
+    settings = int8_cpu_matmul_settings()
+    return _probe_int8_rotation(settings) if settings is not None else None
 
 
 @functools.lru_cache(maxsize=4)

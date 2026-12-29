@@ -1,7 +1,7 @@
 ---
 title: Gewichtsspeicherung
 description: Legen Sie fest, wie unterstützte Modellgewichte beim Laden gespeichert oder konvertiert werden.
-lastUpdated: 2026-12-28
+lastUpdated: 2026-12-29
 sidebar:
   order: 3
 ---
@@ -27,7 +27,8 @@ Laden zu konvertieren. Bei BF16-Rechengenauigkeit verwendet InvokeAI dafür auto
 
 - Windows ARM64 mit integrierter NVIDIA-N1X-GPU (Compute Capability 12.1), PyTorch 2.14.0+cu134 (CUDA 13.4).
 - Linux aarch64 mit integrierter NVIDIA-GB10-GPU (SM 12.1), PyTorch 2.14.1+cu130 (CUDA 13.0).
-- Linux x86-64 unter WSL2 mit einer dedizierten GeForce RTX 3060 mit 12 GiB (SM 8.6), PyTorch 2.14.1+cu130 (CUDA 13.0).
+- Linux x86-64 (einschließlich WSL2) oder Windows x64 mit PyTorch 2.14.1+cu130 (CUDA 13.0) und einer dedizierten
+  NVIDIA-GPU mit bekannten Eigenschaften, nativem BF16 (ab SM 8.0) und kompatiblen kompilierten CUDA-Kernels.
 
 Die INT8-Tests auf integrierten GPUs nutzten LTX-2.5 Dev mit Treiber 621.47 unter Windows auf N1X
 und 580.178.04 unter Linux auf GB10.
@@ -37,15 +38,16 @@ dedizierte GPUs schätzt der Konvertierungsplaner den RAM-Bedarf der Ausgangsgew
 Ergebnisse und prüft separat den aktuell freien VRAM für Kopien und temporäre Daten. Für den Modell-Cache
 gelten bei dedizierten GPUs die üblichen Größenregeln.
 
-Beim WSL2-Profil nutzt die Konvertierung in skaliertes FP8 die GPU, wenn das BF16-Ausgangsgewicht größer
-als 2 MiB ist und der temporäre Speicherbedarf ins Budget passt. Für die Tests wurde Treiber 621.47 verwendet.
-Die automatische Auswahl prüft die angegebene Plattform, die GPU und den PyTorch/CUDA-Build.
-[CUDA-Konvertierung qualifizieren](/development/guides/qualify-cuda-weight-conversion/)
+Auf dedizierten CUDA-GPUs vergleicht InvokeAI gepackte Gewichte und Skalierungsfaktoren aus einer kleinen
+Konvertierung auf CPU und GPU und speichert das Ergebnis für jedes Format im Cache. Sind die Voraussetzungen
+unklar oder schlägt der Vergleich fehl, konvertiert die CPU. Skaliertes FP8 wählt das Gerät pro Gewicht.
+Eine dedizierte GPU kann BF16-Ausgangsgewichte über 2 MiB konvertieren, wenn der temporäre Speicherbedarf ins
+Budget passt.
 
-Für FP8 kann InvokeAI pro geeignetem Gewicht zwischen CPU und GPU wählen. Rotiertes INT8 verwendet
-die GPU nur, wenn die Dimensionen und Blockgrößen aller geeigneten Schichten anhand der CPU-Ausgabe
-geprüft wurden und die größte geplante Belegung in den GPU-Speicher passt. Außerdem benötigt es cuBLAS
-mit voller FP32-Genauigkeit und deaktiviertem TF32.
+Rotiertes INT8 setzt unterstützte Dimensionen und Blockgrößen für alle geeigneten Schichten, ausreichend
+Speicher für die größte geplante Belegung und cuBLAS mit voller FP32-Genauigkeit und deaktiviertem TF32 voraus.
+Auf dedizierten CUDA-GPUs muss InvokeAI zusätzlich die Rotationsreihenfolge der CPU erkennen.
+Testergebnisse und Benchmark-Befehle findest du unter [CUDA-Konvertierung qualifizieren](/development/guides/qualify-cuda-weight-conversion/).
 
 Wenn die GPU ungeeignet ist oder der GPU-Speicher nicht ausreicht, verwendet InvokeAI die CPU nach den
 üblichen Regeln des Modell-Caches. Bei INT8 gilt diese Entscheidung für die gesamte Konvertierung und

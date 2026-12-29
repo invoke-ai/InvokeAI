@@ -29,7 +29,8 @@ InvokeAI automatically uses a qualified GPU for conversion when compute precisio
 
 - Windows ARM64 with an integrated NVIDIA N1X GPU (compute capability 12.1), PyTorch 2.14.0+cu134 (CUDA 13.4).
 - Linux aarch64 with an integrated NVIDIA GB10 GPU (SM 12.1), PyTorch 2.14.1+cu130 (CUDA 13.0).
-- Linux x86-64 under WSL2 with a discrete GeForce RTX 3060 12 GiB (SM 8.6), PyTorch 2.14.1+cu130 (CUDA 13.0).
+- Linux x86-64 (including WSL2) or Windows x64, with PyTorch 2.14.1+cu130 (CUDA 13.0) and a discrete
+  NVIDIA GPU with known properties, native BF16 (SM 8.0 or later), and compatible compiled CUDA kernels.
 
 The integrated INT8 tests used LTX-2.5 Dev with driver 621.47 on Windows N1X and 580.178.04 on Linux GB10.
 
@@ -37,13 +38,15 @@ InvokeAI checks live host headroom for integrated CUDA because the CPU and GPU s
 conversion planner estimates the source weights and packed results in host RAM separately from its live free
 VRAM check for copies and temporary work. The model cache applies its usual size policy on discrete GPUs.
 
-On the WSL2 profile, scaled FP8 conversion uses the GPU if the BF16 source weight exceeds 2 MiB and the
-conversion fits the staging budget. Driver 621.47 is the recorded test version. Automatic selection checks the listed platform, GPU and
-PyTorch/CUDA build. [CUDA conversion qualification](/development/guides/qualify-cuda-weight-conversion/)
+For discrete CUDA, InvokeAI compares packed weights and scales from a small CPU and GPU conversion and
+caches the result for each format. It selects CPU conversion if eligibility is unknown or the comparison fails.
+Scaled FP8 chooses the device for each weight. A discrete GPU can convert a BF16 source weight larger than
+2 MiB if it fits the staging budget.
 
-FP8 can choose the CPU or GPU for each eligible weight. Rotated INT8 uses the GPU only if every eligible
-layer has dimensions and chunk sizes validated against CPU output and the largest planned allocation fits.
-It also requires full-precision FP32 cuBLAS with TF32 disabled.
+Rotated INT8 requires supported dimensions and chunk sizes for every eligible layer, enough memory for the
+largest planned allocation, and full-precision FP32 cuBLAS with TF32 disabled. On discrete CUDA, it also
+requires a recognized CPU rotation order. See [CUDA conversion qualification](/development/guides/qualify-cuda-weight-conversion/)
+for test results and benchmark commands.
 
 When the GPU or its memory budget is unsuitable, InvokeAI uses the CPU subject to the model cache's usual
 admission policy. For INT8, the fallback applies to the whole conversion and is chosen before encoding

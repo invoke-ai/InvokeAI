@@ -1,34 +1,29 @@
 ---
 title: Qualify CUDA Weight Conversion
-description: Compare discrete CUDA and CPU weight conversion before qualifying a device and software stack.
+description: Verify and measure automatic discrete CUDA weight conversion against CPU conversion.
 lastUpdated: 2026-12-29
 ---
 
-Start with exact output parity in the production weight reader, then measure cold loads and generations
-with actual checkpoints. Run the following commands from the repository root, with no other generation or
-tuning work on the device. The tested profile uses Linux x86-64 under WSL2, a GeForce RTX 3060 12 GiB
-(SM 8.6), PyTorch 2.14.1+cu130 and CUDA 13.0. That profile selects GPU conversion automatically for
-eligible BF16 loads. The default benchmark uses the same hardware and memory checks. Driver 621.47 is the
-recorded test version.
+Start by comparing packed weights and scales in the production weight reader, then measure cold loads
+with actual checkpoints. Run the commands from the repository root while the device is idle.
 
 ## Screen a discrete GPU
 
-Use `--candidate` to benchmark a discrete NVIDIA GPU on Linux x86-64, including WSL2, or Windows x64.
-It requires the non-HIP PyTorch `2.14.1+cu130` build with CUDA 13.0, an explicit CUDA device index,
-native BF16, and compatible CUDA kernels in the PyTorch build. The benchmark admits the selected GPU
-for testing and applies the production staging and live free VRAM checks. Rotated INT8 also requires
-full FP32 cuBLAS with TF32 disabled. Its CUDA rotation follows the local CPU's detected reduction order.
-Automatic discrete CUDA conversion in InvokeAI requires the qualified WSL2 RTX 3060 profile. Use
-`--candidate` to test an RTX 5090 on native Windows.
+The benchmark exercises automatic conversion on Linux x86-64 (including WSL2) and Windows x64. It
+requires an explicit CUDA device index, PyTorch `2.14.1+cu130` with CUDA 13.0, and a discrete NVIDIA
+GPU with known properties, native BF16 (SM 8.0 or later), and compatible compiled kernels. The CUDA
+arm uses the production planner, including its per-format CPU/GPU parity check, staging limits, and
+live free VRAM check. Rotated INT8 requires IEEE FP32 CPU matmul and full-precision FP32 cuBLAS with
+TF32 disabled. Its CUDA rotation follows the local CPU's detected reduction order.
 
 Run the smoke case for the format you want to test before starting a sweep. Use a fresh filename for
 each command. `--output` creates an exclusive UTF-8 JSONL file, with one JSON record per completed case
-after the environment record. The first record gives `benchmark_mode`, the selected `gpu`, CPU and thread
-count, and the platform, PyTorch, CUDA and driver versions.
+after the environment record. The first record sets `benchmark_mode` to `production` and reports the
+selected `gpu`, CPU, thread count, platform, PyTorch, CUDA and driver versions.
 
 ```sh
-uv run --no-sync python -m scripts.benchmark_dense_weight_conversion --candidate --device cuda:0 --shape 2048x2048 --distribution normal --storage fp8_invokeai --warmups 0 --pairs 1 --output fp8-smoke.jsonl
-uv run --no-sync python -m scripts.benchmark_dense_weight_conversion --candidate --device cuda:0 --shape 2048x2048 --distribution normal --storage int8 --warmups 0 --pairs 1 --output int8-smoke.jsonl
+uv run --no-sync python -m scripts.benchmark_dense_weight_conversion --device cuda:0 --shape 2048x2048 --distribution normal --storage fp8_invokeai --warmups 0 --pairs 1 --output fp8-smoke.jsonl
+uv run --no-sync python -m scripts.benchmark_dense_weight_conversion --device cuda:0 --shape 2048x2048 --distribution normal --storage int8 --warmups 0 --pairs 1 --output int8-smoke.jsonl
 ```
 
 Confirm that the smoke case completed with `parity` set to `exact` and that `peak_gpu_allocated_bytes`
@@ -36,19 +31,20 @@ exceeds `gpu_allocated_before_bytes` in `samples.cuda`. A completed synthetic ca
 packed weights and scales from the CPU and CUDA reads.
 
 ```sh
-uv run --no-sync python -m scripts.benchmark_dense_weight_conversion --candidate --device cuda:0 --storage int8 --output int8-conversion.jsonl
-uv run --no-sync python -m scripts.benchmark_dense_weight_conversion --candidate --device cuda:0 --output conversion.jsonl
-uv run --no-sync python -m scripts.benchmark_dense_weight_conversion --candidate --device cuda:0 --fp8-cutoff --output fp8-cutoff.jsonl
+uv run --no-sync python -m scripts.benchmark_dense_weight_conversion --device cuda:0 --storage int8 --output int8-conversion.jsonl
+uv run --no-sync python -m scripts.benchmark_dense_weight_conversion --device cuda:0 --output conversion.jsonl
+uv run --no-sync python -m scripts.benchmark_dense_weight_conversion --device cuda:0 --fp8-cutoff --output fp8-cutoff.jsonl
 ```
 
 Expect 38 cases in the INT8 sweep and 76 in the sweep for both formats, from 19 shapes and two
-distributions. The FP8 cutoff sweep runs 12 cases from six shapes and two distributions. At or below
-2 MiB, it compares the planner's CPU choice with a CUDA control and sets `fp8_cutoff_bypassed`.
+distributions. The cases use Krea-2, Z-Image and LTX-2.5 projection shapes and a weight at the 256 MiB
+staging limit. Use `--shape`, `--distribution` and `--storage` to isolate a case.
 
-Check `production_device` for the automatic plan and `cuda_plan` for the benchmark route. On an RTX 5090
-running native Windows, expect `production_device` to be `cpu` and `cuda_plan` to be `candidate`. On the
-qualified WSL2 RTX 3060 stack, omit `--candidate` to use the production route. Eligible INT8 cases then show
-the selected CUDA device in `production_device` and `production` in `cuda_plan`.
+Check `production_device` for the automatic plan and `cuda_plan` for the timed CUDA route. Normal
+cases show the selected CUDA device in `production_device` and `production` in `cuda_plan`. The FP8
+cutoff sweep runs 12 cases from six shapes and two distributions. At or below 2 MiB, it verifies
+`production_device` is `cpu` and bypasses the cutoff for a timed CUDA control. These rows show
+`cuda_plan` as `cutoff-bypass` and set `fp8_cutoff_bypassed` to `true`.
 
 Check the INT8 case's `int8_rotation` field for `full` or `halves` and require `parity` to be `exact` across
 the completed sweep. Run the sweep on each stack whose selected rotation you want to qualify. Each run
@@ -64,44 +60,18 @@ under WSL2. If a sweep stops, keep the completed lines and record the failing ca
 relevant console error. Review reports and logs before sharing and remove private paths and checkpoint
 identifiers. Choose a new output filename for a retry.
 
-## Measure the weight reader on WSL2 with an RTX 3060
-
-```sh
-uv run --no-sync python -m scripts.benchmark_dense_weight_conversion --device cuda:0 --output wsl2-rtx3060-conversion.jsonl
-uv run --no-sync python -m scripts.benchmark_dense_weight_conversion --device cuda:0 --fp8-cutoff --output wsl2-rtx3060-fp8-cutoff.jsonl
-```
-
-The first command creates synthetic BF16 weights for Krea-2, Z-Image and LTX-2.5 projection shapes and a
-weight at the 256 MiB staging limit. It checks the production planner's selected device and compares CPU
-and GPU runs through the same reader. The second command probes the FP8 transfer cutoff. At or below 2 MiB it
-checks that the planner chooses CPU, then overrides the cutoff locally to measure the GPU control. Use
-`--shape`, `--distribution` and `--storage` to isolate a case.
-
-Each case reports the planned row chunk sizes, wall times for alternating CPU/GPU pairs, and exact parity
-for the packed bytes and scales. The timers include fixture reads and transfers. A stub reservation callback
-records the host memory the reader requests. Host RSS is sampled and may miss short peaks. Compare PyTorch
-allocated and reserved GPU peaks to the corresponding pre-read values. The first record includes the platform,
-device, PyTorch and CUDA builds and NVIDIA driver.
-
-On the tested WSL2 stack, all 76 synthetic cases matched CPU bytes and scales exactly across 19 shapes, two
-input distributions and both formats. Peak extra PyTorch GPU allocation was 464 MiB for scaled FP8 and
-432.28 MiB for rotated INT8. The CPU was contended in these trials. Use the results for parity and
-per-weight allocation evidence.
-
 ## Qualify an actual model load
 
 ```sh
-uv run --no-sync python -m scripts.benchmark_dense_weight_conversion --candidate --device cuda:0 --checkpoint "path/to/model.safetensors" --storage fp8_invokeai --warmups 0 --pairs 1 --output fp8-cold-load.jsonl
+uv run --no-sync python -m scripts.benchmark_dense_weight_conversion --device cuda:0 --checkpoint "path/to/model.safetensors" --storage fp8_invokeai --warmups 0 --pairs 1 --output fp8-cold-load.jsonl
 ```
 
 Use a local BF16 transformer checkpoint. Select `--storage int8` for rotated INT8, or omit `--storage` to
-measure both formats. The runner alternates CPU and CUDA loads and evicts the model between runs.
-Use the synthetic cases to check a new GPU before trying a checkpoint. On the qualified WSL2 RTX 3060
-stack, omit `--candidate` to use the default profile. Review checkpoint reports and logs for local paths
-before sharing.
-The CUDA arm requires GPU conversion of at least one FP8 layer or every planned INT8 layer, depending on
-the selected format. Compare `planned_devices` and `encoder_devices` for the layer counts by device.
-For INT8, check the selected rotation in `samples.cuda[].int8_rotation`.
+measure both formats. The runner alternates CPU and CUDA loads and evicts the model between runs. Run
+the synthetic cases first on a new GPU. The CUDA arm requires GPU conversion of at least one FP8 layer
+or every planned INT8 layer, depending on the selected format. Compare `planned_devices`,
+`attempted_devices` and `encoder_devices` for layer counts by device. For INT8, check the selected
+rotation in `samples.cuda[].int8_rotation`.
 The runner verifies the installed packed layers and checks that an immediate second request reuses that model
 without converting again. Timed loads report a SHA-256 digest of the installed packed weights and scales.
 The default paired run checks that both backends match. To measure each backend in a fresh process, run
@@ -118,11 +88,19 @@ planner checks live free VRAM on the selected device. The live host headroom che
   [family E2E runner](/development/guides/family-e2e/) for the relevant configured families. Keep these
   warm results separate from the cold conversion measurements.
 
-### Z-Image Turbo cold-load check
+## Measured configurations
 
-On the WSL2 stack above, both backends converted 238 layers of the same BF16 transformer and produced
-matching installed digests for each format. The paired comparison used one fresh process per arm, with
-the OS file cache left in place. Every planned layer converted and cache hits took less than 1 ms.
+These measurements used PyTorch 2.14.1+cu130 and CUDA 13.0 before capability-based automatic selection.
+
+### WSL2 with an RTX 3060 12 GiB
+
+The earlier WSL2 route on driver 621.47 matched CPU packed weights and scales in all 76 synthetic cases.
+Peak extra PyTorch GPU allocation was 464 MiB for scaled FP8 and 432.28 MiB for rotated INT8. The CPU
+was contended during the sweeps, which limits the timing comparison.
+
+For Z-Image Turbo, both backends converted 238 layers of the same BF16 transformer and produced
+matching installed digests for each format. The comparison used one fresh process per arm, with the
+OS file cache left in place. Every planned layer converted and cache hits took less than 1 ms.
 
 | Storage | CPU load | CPU encoding | CUDA load | CUDA encoding | Peak RSS, CPU / CUDA | Peak CUDA allocated / reserved |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -131,9 +109,7 @@ the OS file cache left in place. Every planned layer converted and cache hits to
 
 An additional FP8 CUDA load in another fresh process took 18.00 s.
 
-### Krea-2 Turbo cold-load check
-
-CUDA converted all 256 planned layers for both formats. The installed digests matched a CPU-only reference
+For Krea-2 Turbo, CUDA converted all 256 planned layers for both formats. The installed digests matched a CPU-only reference
 forced to retain packed weights. That reference was used only for parity. CUDA cache hits took at most 1.5 ms.
 
 | Storage | CUDA loads in fresh processes | Instrumented encoding | Peak process RSS | Peak CUDA allocated / reserved |
@@ -141,8 +117,33 @@ forced to retain packed weights. That reference was used only for parity. CUDA c
 | Scaled FP8 | 60.38 s, 36.39 s | 15.11 s | 14.30 GiB | 368 / 488 MiB |
 | Rotated INT8 | 51.31 s, 40.03 s | 16.34 s | 14.38 GiB | 345 / 454 MiB |
 
-These timings cover transformer loading and encoding. LTX-2.5 evidence on this stack covers synthetic
-projection shapes. The results are provisional pending reproduction on the merged Weight Storage baseline.
+LTX-2.5 measurements on this stack cover synthetic projection shapes.
 
-Qualify only the tested GPU and software combination with reproducible gains and preserved output.
-See [Weight Storage](/configuration/optimization/fp8-storage/) for the currently supported configurations.
+### Linux with an RTX 5080
+
+On a Ryzen 7 PRO 8845HS with an RTX 5080 over OCuLink PCIe 4.0 ×4, the candidate benchmark ran in
+an Ubuntu container on Unraid with driver 620.70.06 and eight CPU threads. The 38 scaled FP8 cases
+and 12 cutoff cases matched exactly. The regular FP8 sweep measured a median 3.28× speedup. The 38
+INT8 cases also matched, with a median 3.43× speedup using the `halves` rotation.
+[FP8 sweep](https://github.com/invoke-ai/InvokeAI/pull/10736#issuecomment-8202037803),
+[INT8 sweep](https://github.com/invoke-ai/InvokeAI/pull/10736#issuecomment-8202161236)
+
+Z-Image Turbo converted all 238 eligible layers for both formats, with matching CPU and CUDA digests,
+no dense fallbacks, and cache hits under 1 ms. One fresh process per backend and format measured the
+following loads. [Checkpoint run](https://github.com/invoke-ai/InvokeAI/pull/10736#issuecomment-8202394582)
+
+| Storage | CPU load | CPU encoding | CUDA load | CUDA encoding | Peak RSS, CPU / CUDA |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Scaled FP8 | 22.741 s | 15.896 s | 12.960 s | 5.066 s | 7.19 / 7.36 GiB |
+| Rotated INT8 | 23.375 s | 17.426 s | 12.442 s | 5.389 s | 7.22 / 7.45 GiB |
+
+### Windows x64 with an RTX 5090
+
+On a Ryzen 9 7900X with driver 621.47, the candidate runs across revisions matched CPU output in all
+88 synthetic cases, including the FP8 cutoff sweep. The INT8 `halves` sweep measured a median 3.84×
+speedup. Checkpoint results on this stack are pending.
+[FP8 and cutoff sweeps](https://github.com/invoke-ai/InvokeAI/pull/10736#issuecomment-8198704087),
+[INT8 sweep](https://github.com/invoke-ai/InvokeAI/pull/10736#issuecomment-8201622468)
+
+See [Weight Storage](/configuration/optimization/fp8-storage/) for automatic eligibility. Use the
+commands above to repeat these comparisons with the current planner on your system.

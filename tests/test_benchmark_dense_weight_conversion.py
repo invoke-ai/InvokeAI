@@ -76,7 +76,7 @@ def test_checkpoint_digest_counts_installed_layers_and_tracks_scale_bytes() -> N
 
 
 @pytest.fixture
-def candidate_card(monkeypatch):
+def discrete_card(monkeypatch):
     card = SimpleNamespace(
         name="NVIDIA GeForce RTX 4090",
         major=8,
@@ -96,6 +96,8 @@ def candidate_card(monkeypatch):
     monkeypatch.setattr(torch.cuda, "get_device_properties", lambda device: card if device.index == 1 else None)
     monkeypatch.setattr(torch.cuda, "get_arch_list", lambda: ["sm_86", "sm_120"])
     monkeypatch.setattr(torch.cuda, "mem_get_info", lambda device: (2**30, card.total_memory))
+    monkeypatch.setattr(torch.cuda, "_lazy_init", lambda: pytest.fail("initialized CUDA in a CPU test"))
+    monkeypatch.setattr(dense_weights, "_discrete_cuda_parity", lambda *_args, **_kwargs: True)
     monkeypatch.setattr(torch, "set_num_threads", lambda _: None)
     monkeypatch.setattr(torch, "set_num_interop_threads", lambda _: None)
     monkeypatch.setattr(bench, "driver_version", lambda: "620.70.06")
@@ -107,19 +109,17 @@ def cuda_matmul(monkeypatch):
     matmul = SimpleNamespace(fp32_precision="ieee")
     blas = SimpleNamespace(name="Cublas")
     monkeypatch.setattr(torch.backends, "cuda", SimpleNamespace(matmul=matmul, preferred_blas_library=lambda: blas))
-    monkeypatch.setattr(torch.cuda, "_lazy_init", lambda: pytest.fail("initialized CUDA in a CPU test"))
     monkeypatch.delenv("TORCH_ALLOW_TF32_CUBLAS_OVERRIDE", raising=False)
     return matmul
 
 
 @pytest.fixture
-def int8_case(monkeypatch, tmp_path, candidate_card, cuda_matmul):
+def int8_case(monkeypatch, tmp_path, discrete_card, cuda_matmul):
     shape = (16, 256)
     path = tmp_path / "input.safetensors"
     device = torch.device("cuda:1")
-    profile = (candidate_card.name, (8, 9), 24 * 1024)
     write_fixture(path, shape, "normal")
-    monkeypatch.setattr(dense_weights, "_INT8_RTX3060_ROW_CHUNKS", {shape: shape[0]})
+    monkeypatch.setattr(dense_weights, "_INT8_DISCRETE_ROW_CHUNKS", {shape: shape[0]})
     monkeypatch.setattr(dense_weights, "detect_int8_rotation", lambda: Int8Rotation.HALVES)
 
     encode = dense_weights._encode_int8_weight
@@ -138,12 +138,12 @@ def int8_case(monkeypatch, tmp_path, candidate_card, cuda_matmul):
     # Use real CPU encoding and bytes while simulating CUDA dispatch and allocator counters.
     monkeypatch.setattr(dense_weights, "_encode_int8_weight", encode_on_cpu)
     monkeypatch.setattr(bench, "measure", measure)
-    return path, shape, device, profile
+    return path, shape, device
 
 
 @pytest.mark.parametrize("outcome", ["exact", "changed", "unknown"])
 def test_int8_case_reports_selected_rotation_and_refuses_unverified_dispatch(monkeypatch, int8_case, outcome):
-    path, shape, device, profile = int8_case
+    path, shape, device = int8_case
     if outcome == "changed":
         rotations = iter((Int8Rotation.HALVES, Int8Rotation.FULL))
         monkeypatch.setattr(dense_weights, "detect_int8_rotation", lambda: next(rotations))
@@ -152,16 +152,17 @@ def test_int8_case_reports_selected_rotation_and_refuses_unverified_dispatch(mon
     rows = []
 
     def run():
-        bench.run_case(path, shape, "int8", "test", "normal", device, 0, 1, False, profile, rows.append)
+        bench.run_case(path, shape, "int8", "test", "normal", device, 0, 1, False, rows.append)
 
     if outcome == "exact":
         run()
         (row,) = rows
         assert row["int8_rotation"] == "halves"
-        assert row["production_device"] == "cpu"
+        assert row["production_device"] == str(device)
+        assert row["cuda_plan"] == "production"
         assert row["parity"] == "exact"
     else:
-        error = "INT8 CUDA encoder dispatched" if outcome == "changed" else "expected .*cuda:1.*conversion"
+        error = "encoder dispatch changed" if outcome == "changed" else "dispatched cpu, expected cuda:1"
         with pytest.raises(RuntimeError, match=error):
             run()
         assert rows == []
@@ -171,7 +172,9 @@ def test_checkpoint_reports_rotation_only_on_cuda_int8_trials(monkeypatch, int8_
     from invokeai.app.services.model_load.model_load_default import ModelLoadService
     from invokeai.backend.model_manager.configs.factory import ModelConfigFactory
 
-    path, shape, device, profile = int8_case
+    path, shape, device = int8_case
+    monkeypatch.setattr(platform, "system", lambda: "Windows")
+    monkeypatch.setattr(platform, "machine", lambda: "AMD64")
     model = torch.nn.Module()
     model.proj = torch.nn.Linear(shape[1], shape[0], bias=False, device="meta")
     record = SimpleNamespace(default_settings=None, model_copy=lambda *, update: SimpleNamespace(key="test", **update))
@@ -213,11 +216,14 @@ def test_checkpoint_reports_rotation_only_on_cuda_int8_trials(monkeypatch, int8_
     monkeypatch.setattr(dense_weights, "detect_int8_rotation", lambda: Int8Rotation.FULL)
     args = bench.parse_args(["--checkpoint", str(path), "--storage", "int8", "--warmups", "0", "--pairs", "1"])
     rows = []
-    bench.run_checkpoint(args, device, profile, rows.append)
+    bench.run_checkpoint(args, device, rows.append)
     (row,) = rows
     (cpu,), (cuda,) = row["samples"]["cpu"], row["samples"]["cuda"]
     assert "int8_rotation" not in cpu
     assert cuda["int8_rotation"] == "full"
+    assert row["cuda_plan"] == "production"
+    assert cpu["planned_devices"] == cpu["attempted_devices"] == cpu["encoder_devices"] == {"cpu": 1}
+    assert cuda["planned_devices"] == cuda["attempted_devices"] == cuda["encoder_devices"] == {str(device): 1}
     assert cpu["packed_sha256"] == cuda["packed_sha256"] == row["packed_sha256"]
 
 
@@ -225,31 +231,28 @@ def test_checkpoint_reports_rotation_only_on_cuda_int8_trials(monkeypatch, int8_
     ("system", "machine", "model", "gib", "checkpoint"),
     [("Linux", "x86_64", "5090", 32, False), ("Windows", "AMD64", "5080", 16, True)],
 )
-def test_candidate_emits_actual_selected_gpu_on_supported_hosts(
-    monkeypatch, capsys, candidate_card, system, machine, model, gib, checkpoint
+def test_production_emits_actual_selected_gpu_on_supported_hosts(
+    monkeypatch, capsys, discrete_card, system, machine, model, gib, checkpoint
 ):
     monkeypatch.setattr(platform, "system", lambda: system)
     monkeypatch.setattr(platform, "machine", lambda: machine)
-    candidate_card.name = f"NVIDIA GeForce RTX {model}"
-    candidate_card.major, candidate_card.minor = 12, 0
-    candidate_card.total_memory = gib * 2**30
+    discrete_card.name = f"NVIDIA GeForce RTX {model}"
+    discrete_card.major, discrete_card.minor = 12, 0
+    discrete_card.total_memory = gib * 2**30
 
-    def run(args, device, profile, emit):
+    def run(args, device, emit):
         assert bool(args.checkpoint) is checkpoint
         assert device == torch.device("cuda:1")
-        assert profile == (candidate_card.name, (12, 0), gib * 1024)
         emit({"kind": "complete"})
 
     monkeypatch.setattr(bench, "run_checkpoint" if checkpoint else "run_projection_cases", run)
-    with pytest.raises(SystemExit, match="requires the qualified WSL2"):
-        bench.main(["--device", "cuda:1"])
-    args = ["--device", "cuda:1", "--candidate"]
+    args = ["--device", "cuda:1"]
     bench.main(args + (["--checkpoint", "unused.safetensors"] if checkpoint else []))
     output = capsys.readouterr().out
     header, result = map(json.loads, output.splitlines())
-    assert header["benchmark_mode"] == "candidate"
+    assert header["benchmark_mode"] == "production"
     assert header["gpu"] == {
-        "name": candidate_card.name,
+        "name": discrete_card.name,
         "capability": [12, 0],
         "total_memory_bytes": gib * 2**30,
         "is_integrated": False,
@@ -257,7 +260,7 @@ def test_candidate_emits_actual_selected_gpu_on_supported_hosts(
     assert result == {"kind": "complete"}
 
 
-def test_native_checkpoint_candidate_plans_cuda_on_selected_device(monkeypatch, tmp_path, candidate_card):
+def test_native_checkpoint_plans_cuda_on_selected_device(monkeypatch, tmp_path, discrete_card):
     from invokeai.app.services.model_load.model_load_default import ModelLoadService
     from invokeai.backend.model_manager.configs.factory import ModelConfigFactory
     from invokeai.backend.util.devices import TorchDevice
@@ -300,7 +303,6 @@ def test_native_checkpoint_candidate_plans_cuda_on_selected_device(monkeypatch, 
     monkeypatch.setattr(bench, "measure", lambda execute, *_args, **_kwargs: execute())
     args = bench.parse_args(
         [
-            "--candidate",
             "--device",
             str(device),
             "--checkpoint",
@@ -315,19 +317,17 @@ def test_native_checkpoint_candidate_plans_cuda_on_selected_device(monkeypatch, 
             "1",
         ]
     )
-    assert planned_device("fp8_invokeai").type == "cpu"
+    assert planned_device("fp8_invokeai") == device
     with pytest.raises(StopAtEncoding):
-        bench.run_checkpoint(
-            args, device, (candidate_card.name, (8, 9), 24 * 1024), lambda _: pytest.fail("reported a timing")
-        )
+        bench.run_checkpoint(args, device, lambda _: pytest.fail("reported a timing"))
     assert TorchDevice.get_session_device() is None
-    assert planned_device("fp8_invokeai").type == "cpu"
+    assert planned_device("fp8_invokeai") == device
 
 
-def test_candidate_rejects_device_index_that_torch_wraps_before_cuda(monkeypatch, candidate_card):
+def test_production_rejects_device_index_that_torch_wraps_before_cuda(monkeypatch, discrete_card):
     monkeypatch.setattr(torch.cuda, "is_available", lambda: pytest.fail("invalid index reached CUDA"))
     with pytest.raises(SystemExit, match="explicit index"):
-        bench.main(["--candidate", "--device", "cuda:257"])
+        bench.main(["--device", "cuda:257"])
 
 
 @pytest.mark.parametrize(
@@ -335,7 +335,7 @@ def test_candidate_rejects_device_index_that_torch_wraps_before_cuda(monkeypatch
     [("torch", "2.14.1+cu131"), ("cuda", "13.1"), ("hip", "7.1"), ("system", "Darwin"), ("machine", "aarch64")],
     ids=["torch-build", "cuda-build", "hip", "os", "architecture"],
 )
-def test_candidate_rejects_unsupported_host_or_build_before_cuda(monkeypatch, candidate_card, field, value):
+def test_production_rejects_unsupported_host_or_build_before_cuda(monkeypatch, discrete_card, field, value):
     if field in {"system", "machine"}:
         monkeypatch.setattr(platform, field, lambda: value)
     elif field == "torch":
@@ -344,7 +344,7 @@ def test_candidate_rejects_unsupported_host_or_build_before_cuda(monkeypatch, ca
         monkeypatch.setattr(torch.version, field, value)
     monkeypatch.setattr(torch.cuda, "is_available", lambda: pytest.fail("unsupported host or build reached CUDA"))
     with pytest.raises(SystemExit, match=r"requires x86-64 Linux or Windows with PyTorch 2\.14\.1"):
-        bench.main(["--candidate", "--device", "cuda:1"])
+        bench.main(["--device", "cuda:1"])
 
 
 @pytest.mark.parametrize(
@@ -359,78 +359,62 @@ def test_candidate_rejects_unsupported_host_or_build_before_cuda(monkeypatch, ca
         ("total_memory", 0),
     ],
 )
-def test_candidate_refuses_unknown_or_unsupported_card_before_running(monkeypatch, candidate_card, field, value):
-    setattr(candidate_card, field, value)
+def test_production_refuses_unknown_or_unsupported_card_before_running(monkeypatch, discrete_card, field, value):
+    setattr(discrete_card, field, value)
     monkeypatch.setattr(bench, "run_projection_cases", lambda *_: pytest.fail("ran without qualifying"))
     with pytest.raises(SystemExit, match="supported discrete NVIDIA"):
-        bench.main(["--device", "cuda:1", "--candidate"])
+        bench.main(["--device", "cuda:1"])
 
 
-def test_candidate_conversion_context_preserves_live_planner_guards_and_restores_on_failure(
-    monkeypatch, tmp_path, candidate_card, cuda_matmul
+def test_cpu_reference_disables_only_the_benchmark_conversion_and_restores_on_failure(
+    monkeypatch, tmp_path, discrete_card
 ):
     device = torch.device("cuda:1")
     path = tmp_path / "input.safetensors"
     shape = (513, 2048)
     write_fixture(path, shape, "normal")
-    monkeypatch.setattr(dense_weights, "detect_int8_rotation", lambda: Int8Rotation.FULL)
     model = torch.nn.Module()
     model.proj = torch.nn.Linear(shape[1], shape[0], bias=False, device="meta")
 
-    def plan(storage="fp8_invokeai"):
-        return (
-            dense_weights.plan_dense_weights(
-                path,
-                model,
-                torch.bfloat16,
-                storage=storage,
-                device=device,
-                targets=frozenset({"proj"}),
-                skip_patterns=(),
-                select=None,
-                convert=None,
-            )
-            ._candidates[0]
-            .encode_device
+    def planned_device():
+        plan = dense_weights.plan_dense_weights(
+            path,
+            model,
+            torch.bfloat16,
+            storage="fp8_invokeai",
+            device=device,
+            targets=frozenset({"proj"}),
+            skip_patterns=(),
+            select=None,
+            convert=None,
         )
+        (candidate,) = plan._candidates
+        return candidate.encode_device
 
-    profile = (candidate_card.name, (8, 9), 24 * 1024)
-    original = dense_weights.WSL2_RTX3060_DEVICE_PROFILE
-    assert plan().type == "cpu"
-    with pytest.raises(RuntimeError, match="bench failure"):
-        with bench.conversion_route("cuda", profile):
-            assert dense_weights.WSL2_RTX3060_DEVICE_PROFILE == profile
-            assert plan() == device
-            assert plan("int8").type == "cpu"  # Row shape fails the existing guard.
-            write_fixture(path, (2048, 2048), "normal")
-            model.proj = torch.nn.Linear(2048, 2048, bias=False, device="meta")
-            assert plan("int8") == device
-            cuda_matmul.fp32_precision = "tf32"
-            assert plan("int8").type == "cpu"
-            assert plan() == device
-            monkeypatch.setattr(torch.cuda, "mem_get_info", lambda _: (0, candidate_card.total_memory))
-            assert plan().type == "cpu"
-            raise RuntimeError("bench failure")
-    assert dense_weights.WSL2_RTX3060_DEVICE_PROFILE == original
-    assert not dense_weights.is_wsl2_rtx3060_build()
-    assert plan().type == "cpu"
+    assert planned_device() == device
+    with pytest.raises(RuntimeError, match="bench failure"), bench.conversion_route("cpu"):
+        assert planned_device() == torch.device("cpu")
+        raise RuntimeError("bench failure")
+    assert planned_device() == device
+    monkeypatch.setattr(torch.cuda, "mem_get_info", lambda _: (0, discrete_card.total_memory))
+    assert planned_device() == torch.device("cpu")
 
 
-def test_output_keeps_completed_utf8_rows_on_error_and_refuses_overwrite(monkeypatch, capsys, tmp_path, candidate_card):
+def test_output_keeps_completed_utf8_rows_on_error_and_refuses_overwrite(monkeypatch, capsys, tmp_path, discrete_card):
     output = tmp_path / "test.jsonl"
 
-    def run(_args, _device, _profile, emit):
+    def run(_args, _device, emit):
         print("loader chatter")
         emit({"checkpoint": "modèle"})
         raise RuntimeError("late benchmark failure")
 
     monkeypatch.setattr(bench, "run_projection_cases", run)
-    args = ["--device", "cuda:1", "--candidate", "--output", str(output)]
+    args = ["--device", "cuda:1", "--output", str(output)]
     with pytest.raises(RuntimeError, match="late benchmark failure"):
         bench.main(args)
     content = output.read_bytes()
     header, result = map(json.loads, content.decode("utf-8").splitlines())
-    assert header["benchmark_mode"] == "candidate"
+    assert header["benchmark_mode"] == "production"
     assert result == {"checkpoint": "modèle"}
     assert "modèle".encode() in content
     out = capsys.readouterr()
@@ -441,47 +425,73 @@ def test_output_keeps_completed_utf8_rows_on_error_and_refuses_overwrite(monkeyp
     assert output.read_bytes() == content
 
 
-def test_wsl2_3060_keeps_default_and_can_explicitly_exercise_candidate(monkeypatch, capsys, candidate_card):
-    candidate_card.name = "NVIDIA GeForce RTX 3060"
-    candidate_card.minor = 6
-    candidate_card.total_memory = 12 * 2**30
+def test_candidate_alias_uses_the_same_production_benchmark(monkeypatch, capsys, discrete_card):
+    discrete_card.name = "NVIDIA GeForce RTX 3060"
+    discrete_card.minor = 6
+    discrete_card.total_memory = 12 * 2**30
     monkeypatch.setattr(platform, "release", lambda: "6.18-microsoft-standard-WSL2")
     seen = []
 
-    def run(_args, _device, profile, _emit):
-        seen.append(profile)
+    def run(_args, device, _emit):
+        seen.append(device)
 
     monkeypatch.setattr(bench, "run_projection_cases", run)
     bench.main(["--device", "cuda:1"])
     bench.main(["--device", "cuda:1", "--candidate"])
-    assert seen == [None, ("NVIDIA GeForce RTX 3060", (8, 6), 12 * 1024)]
+    assert seen == [torch.device("cuda:1"), torch.device("cuda:1")]
     assert [json.loads(line)["benchmark_mode"] for line in capsys.readouterr().out.splitlines()] == [
-        "wsl2-rtx3060",
-        "candidate",
+        "production",
+        "production",
     ]
 
 
-@pytest.mark.parametrize("outcome", ["exact", "fallback", "mismatch"])
-def test_fp8_cutoff_reports_automatic_cpu_and_refuses_invalid_candidate_samples(
-    monkeypatch, tmp_path, candidate_card, outcome
+@pytest.mark.parametrize("outcome", ["production", "cutoff", "fallback", "mismatch", "probe-rejected", "no-allocation"])
+def test_fp8_samples_measure_production_or_explicit_cutoff_and_withdraw_invalid_results(
+    monkeypatch, tmp_path, discrete_card, outcome
 ):
-    shape = (128, 2048)
+    cutoff = outcome != "production"
+    shape = (128, 2048) if cutoff else (513, 2048)
     path = tmp_path / "input.safetensors"
     write_fixture(path, shape, "outliers")
     rows = []
+    encode = dense_weights._encode_scaled_fp8_weight
+    measuring_timed_sample = False
+    used_cuda = False
+    probes = 0
+
+    def probe(device, storage, *_args, **_kwargs):
+        nonlocal probes
+        assert device == torch.device("cuda:1")
+        assert storage == "fp8_invokeai"
+        assert dense_weights._FP8_DISCRETE_MIN_SOURCE_BYTES == (0 if cutoff else 2 * 2**20)
+        if probes == 0:
+            assert measuring_timed_sample
+        probes += 1
+        return outcome != "probe-rejected"
+
+    def encode_on_cpu(weight, layer, dtype, chunk, target, *args):
+        nonlocal used_cuda
+        used_cuda = target == torch.device("cuda:1")
+        encoded = encode(weight, layer, dtype, chunk, weight.device, *args)
+        if used_cuda and outcome == "mismatch":
+            encoded[0][0, 0] = torch.tensor(-0.0).to(FP8_DTYPE)
+        return encoded
 
     def measure(operation, device, *, sample_rss):
-        experimental = dense_weights.is_wsl2_rtx3060_build()
-        assert device == torch.device("cuda:1")
-        assert (dense_weights._FP8_RTX3060_MIN_SOURCE_BYTES == 0) == experimental
-        # Keep the actual reader and numerical check on CPU, substituting only for CUDA execution.
-        with bench.conversion_route("cpu", None):
-            output = operation()
-        if experimental and outcome == "mismatch":
-            output.state_dict["proj.weight"][0, 0] = torch.tensor(-0.0).to(FP8_DTYPE)
-        used_cuda = experimental and outcome != "fallback"
-        return output, bench.Sample(1.0, 0, 0, 0, 0, int(used_cuda), 0)
+        nonlocal measuring_timed_sample, used_cuda
+        used_cuda = False
+        measuring_timed_sample = sample_rss
+        with monkeypatch.context() as patches:
+            if outcome == "fallback" and dense_weights._FP8_DISCRETE_MIN_SOURCE_BYTES == 0:
+                patches.setattr(torch.cuda, "mem_get_info", lambda _: (0, discrete_card.total_memory))
+            try:
+                output = operation()
+            finally:
+                measuring_timed_sample = False
+        return output, bench.Sample(1.0, 0, 0, 0, 0, int(used_cuda and outcome != "no-allocation"), 0)
 
+    monkeypatch.setattr(dense_weights, "_discrete_cuda_parity", probe)
+    monkeypatch.setattr(dense_weights, "_encode_scaled_fp8_weight", encode_on_cpu)
     monkeypatch.setattr(bench, "measure", measure)
 
     def run():
@@ -494,24 +504,26 @@ def test_fp8_cutoff_reports_automatic_cpu_and_refuses_invalid_candidate_samples(
             torch.device("cuda:1"),
             0,
             1,
-            True,
-            (candidate_card.name, (8, 9), 24 * 1024),
+            cutoff,
             rows.append,
         )
 
-    if outcome == "exact":
+    if outcome in {"production", "cutoff"}:
         run()
         (row,) = rows
-        assert row["cuda_plan"] == "candidate"
-        assert row["production_device"] == "cpu"
-        assert row["fp8_cutoff_bypassed"] is True
+        assert row["cuda_plan"] == ("cutoff-bypass" if cutoff else "production")
+        assert row["production_device"] == ("cpu" if cutoff else "cuda:1")
+        assert row["fp8_cutoff_bypassed"] == cutoff
         assert "int8_rotation" not in row
-    elif outcome == "fallback":
-        with pytest.raises(RuntimeError, match="Unexpected CUDA allocator activity"):
-            run()
-        assert rows == []
+        assert probes
     else:
-        with pytest.raises(AssertionError, match=r"fp8_invokeai \(128, 2048\) outliers: Result bytes differ"):
+        error, message = {
+            "fallback": (RuntimeError, "dispatched cpu, expected cuda:1"),
+            "probe-rejected": (RuntimeError, "dispatched cpu, expected cuda:1"),
+            "no-allocation": (RuntimeError, "Unexpected CUDA allocator activity"),
+            "mismatch": (AssertionError, r"fp8_invokeai \(128, 2048\) outliers: Result bytes differ"),
+        }[outcome]
+        with pytest.raises(error, match=message):
             run()
         assert rows == []
-    assert dense_weights._FP8_RTX3060_MIN_SOURCE_BYTES == 2 * 2**20
+    assert dense_weights._FP8_DISCRETE_MIN_SOURCE_BYTES == 2 * 2**20

@@ -53,15 +53,19 @@ The `weight_storage_api` query parameter decides only what a response shows. Wit
 
 On eligible dense checkpoints, loading inspects metadata first and reads one source tensor at a time for conversion. Existing quantized or mixed-precision weights, producer hints, precision-sensitive layers, and unsupported module types use ordinary loader handling or retain their normal precision. NVFP4 weights stay packed in storage. Default compute decodes them to BF16 or FP16 for each forward. The separate global `nvfp4_compute` option defaults to false. When enabled, native FP4 matmuls are used only on supported hardware and software, with decoded fallback otherwise. See [Native eligibility](/configuration/optimization/nvfp4-compute/#native-eligibility) for the listed platform stacks and driver minimums. Coverage beyond the directly tested hardware is inferred from architecture and the validated software stack. These checks do not establish comprehensive throughput or coverage on other devices.
 
-For discrete CUDA INT8 conversion, each plan checks the build, device, CUDA precision, staging limits and
-live VRAM. After those checks pass, the planner verifies CPU FP32 matmul precision before consulting a
-bounded cache of Hadamard probe results keyed by CPU intra-op thread count and PyTorch settings for
-MKLDNN, precision and determinism. It runs the CPU probe when the settings have no cached result.
-A recognized order selects one CUDA rotation for all planned INT8 layers. The `full` strategy uses
-one 256-term matrix multiplication.
-The `halves` strategy uses `bmm` for the first 128 terms and `baddbmm_` to accumulate the other 128.
-The planner uses CPU conversion if the CPU precision check fails or the reduction order is unrecognized.
-Qualification requires exact packed weights and scales for each strategy on the tested stack.
+The discrete CUDA planner for scaled FP8 and rotated INT8 requires BF16 compute, PyTorch 2.14.1+cu130
+with CUDA 13.0 on x86-64 Linux or Windows x64, and a known discrete device with native BF16 and compatible
+compiled kernels. It uses a small CPU/GPU probe to compare packed bytes and scales. A bounded process-local
+cache stores the result by indexed device and format, and by CPU matmul settings and selected rotation for
+INT8. The planner checks staging limits and live free VRAM for each load. The model cache continues to
+account for host costs through its usual size policy.
+
+Scaled FP8 can choose CUDA for individual BF16 source weights larger than 2 MiB. INT8 requires IEEE
+FP32 CPU matmul and full-precision cuBLAS with TF32 disabled. The CPU Hadamard probe selects one rotation
+for the read. `full` uses one 256-term matmul. `halves` uses `bmm` for the first 128 terms and `baddbmm_`
+to accumulate the other 128. Discrete CUDA INT8 requires every eligible layer to satisfy the shape and
+staging constraints. Unknown eligibility, a failed parity check, or insufficient VRAM sends the whole INT8
+read to the CPU before encoding.
 See [CUDA conversion qualification](/development/guides/qualify-cuda-weight-conversion/).
 
 The first load builds and caches converted in-memory weights, so cold loading takes additional work. Changing a load-affecting record setting invalidates cached model instances and fences invocation outputs. Late results from the previous settings cannot be reused. Quantization and native arithmetic can change image results, so review outputs at the same seed.

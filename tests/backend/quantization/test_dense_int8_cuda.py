@@ -14,7 +14,7 @@ from invokeai.backend.util import nvml
 
 @pytest.fixture(autouse=True)
 def integrated_cuda_plan(monkeypatch):
-    monkeypatch.setattr(dense_weights, "is_wsl2_rtx3060_build", lambda: False)
+    monkeypatch.setattr(dense_weights, "is_discrete_cuda_build", lambda: False)
     monkeypatch.setattr(torch.cuda, "_lazy_init", lambda: pytest.fail("unexpected CUDA initialization"))
     monkeypatch.setattr(
         dense_weights,

@@ -14,7 +14,7 @@ import statistics
 import sys
 from collections import Counter
 from collections.abc import Callable
-from contextlib import ExitStack, contextmanager, nullcontext, redirect_stdout
+from contextlib import nullcontext, redirect_stdout
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -26,6 +26,7 @@ import psutil
 import torch
 from safetensors.torch import save_file
 
+from invokeai.backend.model_manager.memory_capacity import discrete_cuda_supported
 from invokeai.backend.quantization import dense_weights, torch_builds
 from invokeai.backend.util.nvml import driver_version
 
@@ -54,7 +55,6 @@ PROJECTIONS = {
     ),
 }
 BOUNDARY = (8192, 16384)
-type DeviceProfile = tuple[str, tuple[int, int], int]
 
 FP8_CUTOFF_SHAPES = ((128, 2048), (256, 2048), (511, 2048), (512, 2048), (513, 2048), (1024, 2048))
 
@@ -145,18 +145,12 @@ def check_bytes(reference: dense_weights.DenseWeights, actual: dense_weights.Den
             raise AssertionError(f"Result bytes differ for {name}")
 
 
-@contextmanager
-def conversion_route(backend: str, profile: DeviceProfile | None, *, bypass_fp8_cutoff: bool = False):
-    with ExitStack() as stack:
-        if backend == "cpu":
-            stack.enter_context(patch.object(dense_weights, "is_wsl2_rtx3060_build", return_value=False))
-        elif profile is not None:
-            # Select the existing dedicated planner with this card's identity and its real live budget.
-            stack.enter_context(patch.object(dense_weights, "is_wsl2_rtx3060_build", return_value=True))
-            stack.enter_context(patch.object(dense_weights, "WSL2_RTX3060_DEVICE_PROFILE", profile))
-        if bypass_fp8_cutoff:
-            stack.enter_context(patch.object(dense_weights, "_FP8_RTX3060_MIN_SOURCE_BYTES", 0))
-        yield
+def conversion_route(backend: str, *, bypass_fp8_cutoff: bool = False):
+    if backend == "cpu":
+        return patch.object(dense_weights, "is_discrete_cuda_build", return_value=False)
+    if bypass_fp8_cutoff:
+        return patch.object(dense_weights, "_FP8_DISCRETE_MIN_SOURCE_BYTES", 0)
+    return nullcontext()
 
 
 def summarize(samples: dict[str, list[dict]]) -> dict:
@@ -228,7 +222,6 @@ def run_case(
     warmups: int,
     pairs: int,
     cutoff_probe: bool,
-    profile: DeviceProfile | None,
     emit: Callable[[dict], None],
 ) -> None:
     model = torch.nn.Module()
@@ -242,61 +235,49 @@ def run_case(
         "convert": None,
     }
     below_cutoff = (
-        cutoff_probe and shape[0] * shape[1] * torch.bfloat16.itemsize <= dense_weights._FP8_RTX3060_MIN_SOURCE_BYTES
+        cutoff_probe and shape[0] * shape[1] * torch.bfloat16.itemsize <= dense_weights._FP8_DISCRETE_MIN_SOURCE_BYTES
     )
-
-    def check_plan(*expected_devices: str) -> list[dense_weights._Candidate]:
-        plan = dense_weights.plan_dense_weights(path, model, torch.bfloat16, **kwargs)
-        planned = [(str(candidate.encode_device), candidate.row_chunk) for candidate in plan._candidates]
-        if not plan.available or len(planned) != 1 or planned[0][0] not in expected_devices:
-            raise RuntimeError(
-                f"{storage} {shape} {distribution}: expected {expected_devices} conversion, "
-                f"planner returned {planned}: {plan.reason}"
-            )
-        return plan._candidates
-
-    automatic_devices = ("cpu", str(device)) if profile is not None else ("cpu" if below_cutoff else str(device),)
-    (production,) = check_plan(*automatic_devices)
-    with conversion_route("cpu", profile):
-        (cpu,) = check_plan("cpu")
-    with conversion_route("cuda", profile, bypass_fp8_cutoff=below_cutoff):
-        cuda_plan = check_plan(str(device))
-    (cuda,) = cuda_plan
-    cuda_rotation = require_int8_cuda_rotation(cuda_plan) if storage == "int8" else None
-    encode_int8 = dense_weights._encode_int8_weight
+    encoder_name = "_encode_int8_weight" if storage == "int8" else "_encode_scaled_fp8_weight"
+    encode = getattr(dense_weights, encoder_name)
+    dispatches: dict[str, tuple[int, dense_weights.Int8Rotation | None]] = {}
 
     def read(backend: str, *, timed: bool = False) -> tuple[dense_weights.DenseWeights, dict]:
         def reserve(_cache_bytes: int, /, *, host_bytes_needed: int) -> None:
             nonlocal requested_host_bytes
             requested_host_bytes = max(requested_host_bytes, host_bytes_needed)
 
-        def observe_int8(*args, **encoder_kwargs):
-            nonlocal observed_int8
-            target = encoder_kwargs.get("encode_device")
+        def observe_encoder(weight, layer, dtype, chunk, *extra, **encoder_kwargs):
+            nonlocal observed
+            target = (encoder_kwargs.get("encode_device") or weight.device) if storage == "int8" else extra[0]
             rotation = encoder_kwargs.get("rotation_strategy")
-            if target != device or rotation != cuda_rotation:
-                raise RuntimeError(
-                    f"INT8 CUDA encoder dispatched {target} / {rotation}, expected {device} / {cuda_rotation}"
-                )
-            observed_int8 = True
-            return encode_int8(*args, **encoder_kwargs)
+            if target != expected_device:
+                raise RuntimeError(f"{storage} {shape} {distribution}: dispatched {target}, expected {expected_device}")
+            if layer != "proj" or observed:
+                raise RuntimeError(f"{storage} {shape} {distribution}: unexpected encoder call for {layer}")
+            if storage == "int8" and target.type == "cuda" and rotation is None:
+                raise RuntimeError("Expected a discrete CUDA INT8 rotation strategy")
+            if dispatches.setdefault(backend, (chunk, rotation)) != (chunk, rotation):
+                raise RuntimeError(f"{storage} {shape} {distribution}: encoder dispatch changed on {backend}")
+            observed = True
+            result = encode(weight, layer, dtype, chunk, *extra, **encoder_kwargs)
+            if result is None:
+                raise RuntimeError(f"{storage} {shape} {distribution}: encoder retained dense weights on {backend}")
+            return result
 
         requested_host_bytes = 0
-        observed_int8 = False
-        check_cuda_int8 = backend == "cuda" and cuda_rotation is not None
+        observed = False
+        expected_device = device if backend == "cuda" else torch.device("cpu")
         with (
-            conversion_route(backend, profile, bypass_fp8_cutoff=backend == "cuda" and below_cutoff),
-            patch.object(dense_weights, "_encode_int8_weight", observe_int8) if check_cuda_int8 else nullcontext(),
+            conversion_route(backend, bypass_fp8_cutoff=backend == "cuda" and below_cutoff),
+            patch.object(dense_weights, encoder_name, observe_encoder),
         ):
             output, sample = measure(
                 lambda: dense_weights.read_dense_weights(path, model, torch.bfloat16, reserve=reserve, **kwargs),
                 device,
                 sample_rss=timed,
             )
-        if output is None:
+        if output is None or not observed:
             raise RuntimeError(f"Reader declined to convert {storage} {shape} {distribution} on {backend}")
-        if check_cuda_int8 and not observed_int8:
-            raise RuntimeError(f"INT8 {shape} {distribution}: the planned CUDA encoder was not called")
         if (sample.peak_gpu_allocated_bytes > sample.gpu_allocated_before_bytes) != (backend == "cuda"):
             raise RuntimeError(
                 f"Unexpected CUDA allocator activity converting {storage} {shape} {distribution} on {backend}"
@@ -317,8 +298,12 @@ def run_case(
     candidate, _ = read("cuda")
     try:
         check_bytes(reference, candidate, storage)
+        if below_cutoff:
+            production, _ = read("production")
+            check_bytes(reference, production, storage)
     except AssertionError as error:
         raise AssertionError(f"{storage} {shape} {distribution}: {error}") from error
+    cuda_chunk, cuda_rotation = dispatches["cuda"]
     emit(
         dict(
             family=family,
@@ -326,19 +311,21 @@ def run_case(
             storage=storage,
             distribution=distribution,
             parity="exact",
-            production_device=str(production.encode_device),
-            cuda_plan="candidate" if profile is not None else "production",
+            production_device="cpu" if below_cutoff else str(device),
+            cuda_plan="cutoff-bypass" if below_cutoff else "production",
             fp8_cutoff_bypassed=below_cutoff,
-            row_chunks={"cpu": cpu.row_chunk, "cuda": cuda.row_chunk, "production": production.row_chunk},
+            row_chunks={
+                "cpu": dispatches["cpu"][0],
+                "cuda": cuda_chunk,
+                "production": dispatches["production"][0] if below_cutoff else cuda_chunk,
+            },
             **({"int8_rotation": cuda_rotation.value} if cuda_rotation is not None else {}),
             **summarize(samples),
         )
     )
 
 
-def run_checkpoint(
-    args: argparse.Namespace, device: torch.device, profile: DeviceProfile | None, emit: Callable[[dict], None]
-) -> None:
+def run_checkpoint(args: argparse.Namespace, device: torch.device, emit: Callable[[dict], None]) -> None:
     """Time the real loader through a cold application cache, then verify cache reuse."""
     from invokeai.app.services.config.config_default import InvokeAIAppConfig
     from invokeai.app.services.model_load.model_load_default import ModelLoadService
@@ -388,8 +375,7 @@ def run_checkpoint(
 
             def observe_plan(*positional, **kwargs):
                 nonlocal cuda_rotation
-                with conversion_route(backend, profile):
-                    plan = plan_dense(*positional, **kwargs)
+                plan = plan_dense(*positional, **kwargs)
                 planned.update((candidate.path, candidate.encode_device) for candidate in plan._candidates)
                 require_checkpoint_plan(planned, backend, storage, device, plan.reason)
                 if storage == "int8" and backend == "cuda":
@@ -419,6 +405,7 @@ def run_checkpoint(
                 return result
 
             with (
+                conversion_route(backend),
                 patch.object(dense_weights, "_plan_dense_weights", observe_plan),
                 patch.object(dense_weights, encoder_name, observe_encoder),
             ):
@@ -429,6 +416,8 @@ def run_checkpoint(
                         f"{storage} checkpoint failed {backend} qualification: {dict(attempted)=}, "
                         f"converted={dict(counts)}, {dense_fallbacks=}"
                     )
+                if backend == "cuda" and sample.peak_gpu_allocated_bytes <= sample.gpu_allocated_before_bytes:
+                    raise RuntimeError(f"Missing CUDA allocator activity converting {storage} checkpoint")
                 cached, cache_sample = measure(load, device, sample_rss=False)
                 if cached.model is not loaded.model or sum(attempted.values()) != len(planned):
                     raise RuntimeError("Second load did not reuse the same model cache entry")
@@ -469,7 +458,7 @@ def run_checkpoint(
         return {
             "checkpoint": str(checkpoint),
             "storage": storage,
-            "cuda_plan": ("candidate" if profile is not None else "production") if "cuda" in samples else None,
+            "cuda_plan": "production" if "cuda" in samples else None,
             "packed_sha256": expected_digest,
             **summarize(samples),
         }
@@ -487,7 +476,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--device", default="cuda:0", help="Qualified CUDA device with an explicit index (default: cuda:0)"
     )
-    parser.add_argument("--candidate", action="store_true", help="Exercise the experimental discrete CUDA plan")
+    parser.add_argument("--candidate", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--output", type=Path, help="Write JSONL to a new file (default: stdout)")
     parser.add_argument("--shape", action="append", metavar="ROWSxCOLS", help="Limit to a listed shape, repeatable")
     parser.add_argument(
@@ -522,9 +511,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return args
 
 
-def run_projection_cases(
-    args: argparse.Namespace, device: torch.device, profile: DeviceProfile | None, emit: Callable[[dict], None]
-) -> None:
+def run_projection_cases(args: argparse.Namespace, device: torch.device, emit: Callable[[dict], None]) -> None:
     cases = (
         dict.fromkeys(FP8_CUTOFF_SHAPES, "FP8 cutoff")
         if args.fp8_cutoff
@@ -552,20 +539,14 @@ def run_projection_cases(
                         args.warmups,
                         args.pairs,
                         args.fp8_cutoff,
-                        profile,
                         emit,
                     )
 
 
 def main(argv: list[str] | None = None) -> None:
     args = parse_args(argv)
-    if args.candidate:
-        system, machine = platform.system(), platform.machine()
-        x64 = (system == "Linux" and machine == "x86_64") or (system == "Windows" and machine in {"AMD64", "x86_64"})
-        if not x64 or (str(torch.__version__), torch.version.cuda, torch.version.hip) != ("2.14.1+cu130", "13.0", None):
-            raise SystemExit("--candidate requires x86-64 Linux or Windows with PyTorch 2.14.1+cu130 and CUDA 13.0")
-    elif not torch_builds.is_wsl2_rtx3060_build():
-        raise SystemExit("This benchmark requires the qualified WSL2 RTX 3060 PyTorch build")
+    if not torch_builds.is_discrete_cuda_build():
+        raise SystemExit("This benchmark requires x86-64 Linux or Windows with PyTorch 2.14.1+cu130 and CUDA 13.0")
 
     try:
         device = torch.device(args.device)
@@ -584,34 +565,8 @@ def main(argv: list[str] | None = None) -> None:
     capability = getattr(properties, "major", None), getattr(properties, "minor", None)
     total_memory = getattr(properties, "total_memory", None)
     integrated = getattr(properties, "is_integrated", None)
-    profile = None
-    if args.candidate:
-        if (
-            not isinstance(name, str)
-            or not name.strip()
-            or not name.isprintable()
-            or name.strip().casefold() in {"unknown", "n/a", "none"}
-            or integrated != 0
-            or type(total_memory) is not int
-            or total_memory < 2**20
-            or any(type(part) is not int for part in capability)
-            or capability[0] < 8
-            or not 0 <= capability[1] <= 9
-        ):
-            raise SystemExit(
-                "--candidate requires a supported discrete NVIDIA GPU with known properties and native BF16"
-            )
-        sm = 10 * capability[0] + capability[1]
-        # A base cubin can run on a higher minor SM within the same major version.
-        if not any(
-            capability[0] * 10 <= int(arch[3:]) <= sm
-            for arch in torch.cuda.get_arch_list()
-            if arch.startswith("sm_") and arch[3:].isascii() and arch[3:].isdigit()
-        ):
-            raise SystemExit(
-                "--candidate requires a supported discrete NVIDIA GPU with PyTorch CUDA kernels for its SM"
-            )
-        profile = name, capability, (total_memory + 2**19) // 2**20
+    if not discrete_cuda_supported(properties):
+        raise SystemExit("This benchmark requires a supported discrete NVIDIA GPU with native BF16 and CUDA kernels")
 
     try:
         stream = args.output.open("x", encoding="utf-8", newline="\n") if args.output else nullcontext(sys.stdout)
@@ -628,7 +583,7 @@ def main(argv: list[str] | None = None) -> None:
         torch.set_num_interop_threads(1)
         emit(
             {
-                "benchmark_mode": "candidate" if args.candidate else "wsl2-rtx3060",
+                "benchmark_mode": "production",
                 "platform": platform.platform(),
                 "cpu": platform.processor(),
                 "torch": str(torch.__version__),
@@ -647,7 +602,7 @@ def main(argv: list[str] | None = None) -> None:
             }
         )
         runner = run_checkpoint if args.checkpoint else run_projection_cases
-        runner(args, device, profile, emit)
+        runner(args, device, emit)
 
 
 if __name__ == "__main__":
