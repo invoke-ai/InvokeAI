@@ -1,6 +1,7 @@
 import gc
 import threading
 import weakref
+from contextlib import contextmanager
 from typing import Callable, Iterable
 
 import pytest
@@ -173,6 +174,62 @@ def test_apply_smart_model_patches_unwinds_entered_pins_when_a_later_load_raises
 
     assert pin_a.enter_count == 1
     assert pin_a.exit_count == 1
+
+
+@pytest.mark.parametrize("fail", [False, True], ids=["normal", "partial-application-error"])
+def test_apply_smart_model_patches_undoes_direct_and_sidecar_patches_before_releasing_the_pin(fail, monkeypatch):
+    unet = torch.nn.Sequential(torch.nn.Linear(4, 4, bias=False), torch.nn.Linear(4, 4, bias=False))
+    # An FP8 layer needs a sidecar even when direct patching is forced.
+    unet[0].weight.data = unet[0].weight.data.to(torch.float8_e4m3fn)
+    apply_custom_layers_to_model(unet)
+    original_weight = unet[1].weight.detach().clone()
+    layers = {
+        f"lora_unet_{i}": LoRALayer.from_state_dict_values(
+            {"lora_up.weight": torch.ones(4, 1, dtype=torch.float16), "lora_down.weight": torch.ones(1, 4)}
+        )
+        for i in range(2)
+    }
+    patch = ModelPatchRaw(layers)
+    sidecar = layers["lora_unet_0"]
+    original_up = sidecar.up
+    at_release = []
+
+    @contextmanager
+    def pin():
+        try:
+            yield patch
+        finally:
+            direct_change = not torch.equal(unet[1].weight, original_weight)
+            at_release.append((unet[0].get_num_patches(), sidecar.up is original_up, direct_change))
+
+    patched = LayerPatcher.apply_smart_model_patches(
+        model=unet,
+        prefix="lora_unet_",
+        patches=[(patch, 0.5, pin())],
+        dtype=torch.float32,
+        force_direct_patching=True,
+        admission_device=torch.device("cpu"),
+    )
+
+    if fail:
+
+        def reject_second_layer(*args, **kwargs):
+            assert unet[0].get_num_patches() == 1
+            assert MODEL_LOAD_LOCK._readers and not MODEL_LOAD_LOCK._writer_active
+            raise torch.OutOfMemoryError("second layer")
+
+        monkeypatch.setattr(layers["lora_unet_1"], "get_parameters", reject_second_layer)
+        with pytest.raises(torch.OutOfMemoryError, match="second layer"), patched:
+            pytest.fail("the failed patch must not enter inference")
+    else:
+        with patched:
+            assert not at_release
+            assert unet[0].get_num_patches() == 1
+            torch.testing.assert_close(unet[1].weight, original_weight + 0.5)
+            assert not MODEL_LOAD_LOCK._readers and not MODEL_LOAD_LOCK._writer_active
+
+    assert at_release == [(0, True, False)]
+    torch.testing.assert_close(unet[1].weight, original_weight)
 
 
 @torch.no_grad()
