@@ -6,6 +6,7 @@ import pytest
 import torch
 
 from invokeai.backend.quantization.sdnq.row_ops import can_cat_rows, cat_rows, cat_rows_nbytes, chunk_rows
+from invokeai.backend.quantization.sdnq.utils import SDNQQuantizationType
 from tests.fixtures.quantized_payloads import fused_sdnq, unique_storage_bytes
 
 KINDS = ["int8_sym_channel", "int8_sym_tensor", "int8_asym", "uint4_2d", "uint4_flat", "int5"]
@@ -126,16 +127,43 @@ def test_a_joined_tensor_is_not_cut_again() -> None:
         lambda p: setattr(p, "_scale", p._scale[:, :1]),
         lambda p: setattr(p, "quantized_data", p.quantized_data.reshape(-1)),
         lambda p: setattr(p, "quantized_data", p.quantized_data[:-1]),
+        lambda p: setattr(p, "_quantization_type", SDNQQuantizationType.INT5_ASYM),
+        lambda p: setattr(p, "quantized_data", p.quantized_data.to(torch.int8)),
+        lambda p: setattr(p, "_svd_blocks", ((4, 2),)),
+        lambda p: setattr(p, "_svd_up", p._svd_up.half()),
     ],
-    ids=["group size", "compute dtype", "no zero point", "scale dtype", "scale groups", "storage layout", "short data"],
+    ids=[
+        "group size",
+        "compute dtype",
+        "no zero point",
+        "scale dtype",
+        "scale groups",
+        "storage layout",
+        "short data",
+        "quantization type",
+        "data dtype",
+        "already joined",
+        "svd dtype",
+    ],
 )
 def test_parts_that_differ_are_not_joined(change) -> None:
-    parts = _parts("uint4_2d")
+    parts = _parts("uint4_2d", svd=True)
+    assert can_cat_rows(parts)
     change(parts[1])
 
     assert not can_cat_rows(parts)
     with pytest.raises(ValueError, match="without unpacking"):
         cat_rows(parts)
+
+
+def test_flat_int8_is_not_joined() -> None:
+    parts = _parts("int8_sym_tensor")
+    for part in parts:
+        part.quantized_data = part.quantized_data.reshape(-1)
+
+    # Each part decodes with its one scale. A scale per row would not broadcast against flat data.
+    assert all(p.get_dequantized_tensor().shape == p.tensor_shape for p in parts)
+    assert not can_cat_rows(parts)
 
 
 def test_other_quantization_or_plain_weights_are_not_joined() -> None:

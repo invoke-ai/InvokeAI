@@ -6,6 +6,10 @@ from collections.abc import Sequence
 import torch
 
 from invokeai.backend.quantization.sdnq.sdnq_tensor import SDNQTensor
+from invokeai.backend.quantization.sdnq.utils import SDNQQuantizationType
+
+# Packed formats, which unpack to output rows however they are stored.
+_PACKED_TYPES = (SDNQQuantizationType.UINT4_ASYM, SDNQQuantizationType.INT5_ASYM)
 
 
 def chunk_rows(value: SDNQTensor, chunks: int) -> tuple[SDNQTensor, ...]:
@@ -76,6 +80,9 @@ def can_cat_rows(parts: Sequence[torch.Tensor]) -> bool:
         )
 
     def whole_rows(p: SDNQTensor) -> bool:
+        # Other formats decode in their stored shape, where a scale per row needs the rows as a dimension.
+        if p._quantization_type not in _PACKED_TYPES:
+            return p.quantized_data.shape == p.tensor_shape
         per_row, remainder = divmod(p.quantized_data.numel(), p.tensor_shape[0])
         return remainder == 0 and per_row % math.prod(p.quantized_data.shape[1:]) == 0
 

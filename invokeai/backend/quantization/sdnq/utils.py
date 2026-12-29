@@ -385,6 +385,6 @@ def apply_svd_correction_by_block(
             part = dequantized[row : row + rows]
             up = svd_up[value : value + rows * rank].view(rows, rank)
             down = svd_down[rank_offset : rank_offset + rank]
-            part.copy_(apply_svd_correction(part, up, down, dtype))
+            part.add_(up.to(part.device, dtype) @ down.to(part.device, dtype))
         row, value, rank_offset = row + rows, value + rows * rank, rank_offset + rank
     return dequantized
