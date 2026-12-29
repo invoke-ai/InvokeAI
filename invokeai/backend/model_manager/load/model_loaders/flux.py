@@ -1908,7 +1908,7 @@ def _sdnq_fusion_peak_bytes(groups: Iterable[tuple[torch.Tensor, ...]]) -> int:
     """Completed projections stay live while the next group is joined: packed, or decoded and concatenated."""
     completed = peak = 0
     for group in groups:
-        if can_cat_rows(group):
+        if len(group) > 1 and can_cat_rows(group):
             completed += cat_rows_nbytes(group)
             peak = max(peak, completed)
             continue

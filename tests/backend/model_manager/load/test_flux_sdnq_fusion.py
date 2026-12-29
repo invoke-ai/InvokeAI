@@ -13,8 +13,11 @@ from invokeai.backend.quantization.sdnq.sdnq_tensor import SDNQTensor
 from tests.fixtures.loader_seams import admission_cache
 
 
+@pytest.mark.parametrize("quantized_norm_out", [False, True])
 @pytest.mark.parametrize("mlp", ["same layout", "other layout", "plain"])
-def test_sdnq_fusion_checks_the_peak_before_decode_and_retries_at_exact_fit(tmp_path, monkeypatch, mlp):
+def test_sdnq_fusion_checks_the_peak_before_decode_and_retries_at_exact_fit(
+    tmp_path, monkeypatch, mlp, quantized_norm_out
+):
     params = replace(
         flux.get_flux_transformers_params(FluxVariantType.Dev),
         hidden_size=4,
@@ -36,6 +39,9 @@ def test_sdnq_fusion_checks_the_peak_before_decode_and_retries_at_exact_fit(tmp_
         sd[f"single_transformer_blocks.0.attn.norm_{short}.weight"] = sd.pop(f"single_blocks.0.norm.{norm}_norm.scale")
     # Leave the original BFL projections as extras. The converted keys must take precedence.
     sd["norm_out.linear.bias"] = torch.arange(8, dtype=torch.bfloat16)
+    if quantized_norm_out:
+        sd["norm_out.linear.weight"] = (2 * torch.arange(8, dtype=torch.int8)).unsqueeze(1).repeat(1, 4)
+        sd["norm_out.linear.scale"] = torch.tensor([0.5], dtype=torch.float16)
     for i, part in enumerate(("add_q_proj", "add_k_proj", "add_v_proj", "to_q", "to_k", "to_v")):
         key = f"transformer_blocks.0.attn.{part}"
         sd[f"{key}.weight"] = torch.full((4, 4), i, dtype=torch.bfloat16)
@@ -57,6 +63,9 @@ def test_sdnq_fusion_checks_the_peak_before_decode_and_retries_at_exact_fit(tmp_
     # coexist with either the six-copy MLP decode peak or a promoted FP32 concatenation. A packed
     # fusion needs only its int8 rows and one FP32 scale per row.
     prior = (8 + 6 * (4 + 16) + 28) * 2
+    if quantized_norm_out:
+        # Swapping its halves decodes it, so it stays live at its dense size.
+        prior += 8 * 4 * 2
     extra = {
         "same layout": 28 * 4 + 28 * 4,
         "other layout": 3 * 16 * 2 + 6 * 16 * 4 * 2,
@@ -79,6 +88,8 @@ def test_sdnq_fusion_checks_the_peak_before_decode_and_retries_at_exact_fit(tmp_
     available = peak
     loaded = loader._load_model(config, SubModelType.Transformer)
     assert loaded.final_layer.adaLN_modulation[1].bias.tolist() == [4, 5, 6, 7, 0, 1, 2, 3]
+    if quantized_norm_out:
+        assert loaded.final_layer.adaLN_modulation[1].weight[:, 0].tolist() == [4, 5, 6, 7, 0, 1, 2, 3]
     assert loaded.double_blocks[0].txt_attn.qkv.weight[:, 0].tolist() == [0] * 4 + [1] * 4 + [2] * 4
     assert loaded.double_blocks[0].img_attn.qkv.bias.tolist() == [3] * 4 + [4] * 4 + [5] * 4
     fused = loaded.single_blocks[0].linear1.weight
