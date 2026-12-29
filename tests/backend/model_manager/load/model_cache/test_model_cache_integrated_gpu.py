@@ -2096,8 +2096,8 @@ def test_integrated_cuda_offload_takes_an_unused_entry_before_a_smaller_recent_o
     pool_bytes = 20 * MB
     cache, _device_bytes, asked = _scripted_integrated_pressure_cache(mock_logger)
     try:
-        for _ in range(4):
-            cache.begin_session()
+        for session in range(4):
+            cache.begin_session(f"session-{session}")
         record = _entry(cache, "small")
         with _patch_integrated_cuda():
             cache.lock_in_ram(record)

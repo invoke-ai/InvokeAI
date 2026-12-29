@@ -2364,6 +2364,31 @@ def test_run_node_records_child_execution_state_for_call_saved_workflow(monkeypa
     assert events.errors == []
 
 
+def test_a_resumed_workflow_call_parent_tells_the_model_cache_the_same_session(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The model cache ages models by distinct sessions, so a suspended parent must come back as itself."""
+    session_queue = _DummySessionQueue()
+    runner, events, _workflow_records = _build_workflow_runner(monkeypatch, session_queue=session_queue)
+    sessions: list[str] = []
+    cache = SimpleNamespace(begin_session=sessions.append)
+    runner._services.model_manager = SimpleNamespace(load=SimpleNamespace(ram_cache=cache))
+    runner._services.configuration.offload_on_architecture_switch = False
+
+    graph = Graph()
+    graph.add_node(CallSavedWorkflowInvocation(id="call-node", workflow_id="workflow-a"))
+    graph.add_node(WorkflowReturnGetInvocation(id="get-return", key="result"))
+    graph.add_edge(create_edge("call-node", "values", "get-return", "values"))
+    queue_item = session_queue._ensure_queue_item(1, GraphExecutionState(graph=graph))
+
+    _drain_workflow_call_queue(runner.workflow_call_queue_lifecycle, session_queue, queue_item)
+
+    child = session_queue.get_queue_item(100)
+    assert events.errors == []
+    assert sessions == [queue_item.session_id, child.session_id, queue_item.session_id]
+    assert child.session_id != queue_item.session_id
+
+
 def test_run_executes_child_workflow_and_completes_parent_queue_item(monkeypatch: pytest.MonkeyPatch) -> None:
     session_queue = _DummySessionQueue()
     runner, events, _workflow_records = _build_workflow_runner(monkeypatch, session_queue=session_queue)

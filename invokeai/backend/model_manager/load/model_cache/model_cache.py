@@ -48,6 +48,11 @@ from invokeai.backend.util.logging import InvokeAILogger
 from invokeai.backend.util.prefix_logger_adapter import PrefixedLoggerAdapter
 from invokeai.backend.working_memory import probe
 
+# A model that none of this many sessions on its device used, the running one included, counts as unused and leaves VRAM
+# first. A session is one queue item, usually one image, that runs on the device or borrows it. A shorter window would
+# make models that take turns (A, B, A, B, or two images each) evict each other.
+_RECENT_SESSIONS = 4
+
 _DEFERRED_RECONCILE = object()
 _DEFERRED_STOP = object()
 _SHUTDOWN_DEFERRED_STOP = object()
@@ -568,11 +573,11 @@ class ModelCache:
     resolves to off on integrated CUDA, on elsewhere). A subset of the models also have a copy on the
     execution_device.
 
-    Models are moved between the storage_device and the execution_device as necessary. Cache size limits are enforced
-    on both the storage_device and the execution_device. When the execution_device needs room, unused models (those the
-    current and the three preceding sessions on this device did not use, see `begin_session`) are offloaded before
-    recently used ones; within both, text encoders come before other models, and smaller models before larger ones. The
-    storage_device cache uses a least-recently-used (LRU) offload policy.
+    Models are moved between the storage_device and the execution_device as necessary. Cache size limits are enforced on
+    both the storage_device and the execution_device. When the execution_device needs room, unused models (those none of
+    the last four sessions on this device used, see `begin_session`) are offloaded before recently used ones; within
+    both, text encoders come before other models, and smaller models before larger ones. The storage_device cache uses a
+    least-recently-used (LRU) offload policy.
 
     A locked entry is pinned into the execution_device: `lock()` returns False only when a paced move needs
     `continue_lock()` to finish the transfer, and `unlock()` releases it.
@@ -653,8 +658,9 @@ class ModelCache:
 
         self._cached_models: Dict[str, CacheRecord] = {}
         self._cache_stack: List[str] = []
-        # Advanced by `begin_session`; records note it when they are used.
-        self._session_number = 0
+        # The cache keys each of the last `_RECENT_SESSIONS` sessions used, the running one last. None stands for what
+        # happens before the first session.
+        self._recent_sessions: dict[str | None, set[str]] = {None: set()}
         # Locks on this cache's records, detached ones included (see `locks_held`); changed only with `_lock` held.
         self._locks_held = 0
 
@@ -769,10 +775,17 @@ class ModelCache:
         return self.memory_manager.calibration_capacity()
 
     @synchronized
-    def begin_session(self) -> None:
-        """Count a session that runs on or borrows this device, so that VRAM offloading can tell the models recent
-        sessions used from unused ones."""
-        self._session_number += 1
+    def begin_session(self, session_id: str) -> None:
+        """Note that a session runs on or borrows this device from here on, so that VRAM offloading can tell the models
+        recent sessions used from unused ones. A session that comes back is the running one again, not a further one."""
+        used = self._recent_sessions.pop(session_id, set())
+        self._recent_sessions[session_id] = used
+        if len(self._recent_sessions) > _RECENT_SESSIONS:
+            del self._recent_sessions[next(iter(self._recent_sessions))]
+
+    def _note_use(self, key: str) -> None:
+        """Count `key` as used by the running session. Caller holds the lock."""
+        self._recent_sessions[next(reversed(self._recent_sessions))].add(key)
 
     @property
     @synchronized
@@ -1201,7 +1214,6 @@ class ModelCache:
         cache_record = CacheRecord(
             key=key,
             cached_model=wrapped_model,
-            last_used_session=self._session_number,
             awaiting_first_use=not prefetch and not claim_admission and worker_running and not shutting_down,
         )
         # An admission after shutdown() (reachable, see above) missed the shutdown sweep, so
@@ -1211,6 +1223,7 @@ class ModelCache:
             cache_record.is_stale = True
         self._cached_models[key] = cache_record
         self._cache_stack.append(key)
+        self._note_use(key)
         # Account this model's RAM in the global budget. Shared weights are tracked once by the
         # SharedCpuWeightsStore; only non-deduplicated models are added to the budget's non-shared
         # total (a non-shared model resident on N devices correctly counts N times).
@@ -1951,7 +1964,7 @@ class ModelCache:
                 self.memory_manager.device_reserve_bytes(working_mem_bytes), ram_only=ram_only
             )
         cache_entry.lock(ram_only=ram_only)
-        cache_entry.last_used_session = self._session_number
+        self._note_use(cache_entry.key)
         self._locks_held += 1
 
     def _unpin(self, cache_entry: CacheRecord, *, ram_only: bool = False) -> None:

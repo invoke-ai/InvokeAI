@@ -86,6 +86,8 @@ def test_cached_model_keys_does_not_block_on_contended_lock(cache: ModelCache) -
         ("model:pe", False),
         ("model", False),
         ("text_encoder", False),
+        ("storage=demo", False),
+        ("as_vae:storage=full-float32", False),
         ("model:part:text_encoder:C:\\models\\model.safetensors", False),
     ],
 )

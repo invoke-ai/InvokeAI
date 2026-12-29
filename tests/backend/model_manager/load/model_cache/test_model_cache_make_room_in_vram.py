@@ -177,8 +177,8 @@ def test_a_text_encoder_is_offloaded_before_a_smaller_transformer(gpu_accounting
 def test_models_no_recent_session_used_are_offloaded_first(gpu_accounting_cache: ModelCache):
     cache = gpu_accounting_cache
     _put(cache, "unused:transformer", 40 * MB)
-    for _ in range(4):
-        cache.begin_session()
+    for session in range(4):
+        cache.begin_session(f"session-{session}")
     _put(cache, "recent:transformer", 10 * MB)
     _put(cache, "recent:text_encoder", 20 * MB)
 
@@ -195,8 +195,8 @@ def test_a_model_is_unused_once_the_current_and_three_earlier_sessions_did_not_u
 ):
     cache = gpu_accounting_cache
     _put(cache, "large", 40 * MB)
-    for _ in range(sessions_since_use):
-        cache.begin_session()
+    for session in range(sessions_since_use):
+        cache.begin_session(f"session-{session}")
     _put(cache, "small", 10 * MB)
 
     assert _offload_order(cache) == expected
@@ -207,8 +207,8 @@ def test_locking_an_unused_model_makes_it_recent_again(gpu_accounting_cache: Mod
     cache = gpu_accounting_cache
     _put(cache, "used", 40 * MB)
     _put(cache, "unused", 50 * MB)
-    for _ in range(4):
-        cache.begin_session()
+    for session in range(4):
+        cache.begin_session(f"session-{session}")
     record = cache.get("used")
     if ram_only:
         cache.lock_in_ram(record)
@@ -265,13 +265,55 @@ def test_a_repeated_prompt_keeps_the_transformer_in_vram_across_sessions(
     _put(cache, "model:transformer", 6 * MB)
     _put(cache, "model:vae", MB // 2)
     for session in range(1, 7):
-        cache.begin_session()
+        cache.begin_session(str(session))
         if session == 1:
             run_node("model:text_encoder")
         run_node("model:transformer")
         run_node("model:vae", working_mem_bytes=4 * MB)
 
     assert [number for number, key in loads if key == "model:transformer"] == [1]
+
+
+def test_a_session_that_resumes_is_not_counted_again(gpu_accounting_cache: ModelCache):
+    """A workflow that calls a saved workflow is dispatched again after the called one ran."""
+    cache = gpu_accounting_cache
+    cache.begin_session("earlier")
+    _put(cache, "model:transformer", 40 * MB)
+    for session in ("parent", "child", "parent", "next"):
+        cache.begin_session(session)
+    _put(cache, "model:text_encoder", 10 * MB)
+
+    assert _offload_order(cache) == ["model:text_encoder", "model:transformer"]
+
+
+def test_a_resumed_session_is_the_latest_again_and_keeps_what_it_used(gpu_accounting_cache: ModelCache):
+    cache = gpu_accounting_cache
+    cache.begin_session("parent")
+    _put(cache, "model:transformer", 40 * MB)
+    for session in ("child", "parent", "next-1", "next-2", "next-3"):
+        cache.begin_session(session)
+    _put(cache, "model:text_encoder", 10 * MB)
+
+    assert _offload_order(cache) == ["model:text_encoder", "model:transformer"]
+
+
+def test_a_model_key_that_looks_like_a_suffix_does_not_break_locking(
+    gpu_accounting_cache: ModelCache, monkeypatch: pytest.MonkeyPatch
+):
+    """The install API accepts such a key, and every lock ranks every entry."""
+    cache = gpu_accounting_cache
+    manager = cache.memory_manager
+    monkeypatch.setattr(manager, "_get_vram_available", lambda working_mem_bytes=None, honor_cap=True: 1000 * MB)
+    monkeypatch.setattr(manager, "_move_model_to_vram", lambda *args, **kwargs: (0, False))
+    monkeypatch.setattr(manager, "_release_allocator_blocks_for_reserve", lambda *args, **kwargs: False)
+    monkeypatch.setattr(manager, "_uses_cuda_async_pool", lambda: False)
+    _put(cache, "storage=demo", 10 * MB)
+    _put(cache, "model:transformer", 20 * MB)
+
+    for key in ("storage=demo", "model:transformer"):
+        record = cache.get(key)
+        cache.lock(record, working_mem_bytes=None)
+        cache.unlock(record)
 
 
 def test_locked_models_are_never_offloaded(gpu_accounting_cache: ModelCache):

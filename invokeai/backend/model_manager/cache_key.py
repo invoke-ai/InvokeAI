@@ -45,6 +45,9 @@ def get_model_part_cache_key(model_key: str, part: str, path: Path) -> str:
 def is_text_encoder_cache_key(cache_key: str) -> bool:
     """Whether the key is that of a text encoder submodel, whatever its role or storage variant."""
     parts = cache_key.split(":")
+    # A model key on its own is no submodel key, whatever it spells.
+    if len(parts) == 1:
+        return False
     if parts[-1].startswith("storage="):
         parts.pop()
     if parts[-1] in _ROLE_SUFFIXES:

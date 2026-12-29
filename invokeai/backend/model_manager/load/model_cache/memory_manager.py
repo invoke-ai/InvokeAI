@@ -69,12 +69,6 @@ _MIN_RELEASABLE_FOR_RESERVE = 256 * MB
 _MIN_FOLLOW_UP_OFFLOAD = 64 * MB
 
 
-# A model that none of this many sessions on its device used, the running one included, counts as unused and leaves VRAM
-# first. A session is one queue item, usually one image, that runs on the device or borrows it. A shorter window would
-# make models that take turns (A, B, A, B, or two images each) evict each other.
-_RECENT_SESSIONS = 4
-
-
 # Stages of an integrated-CUDA offload, in the order `_offload_unlocked_models` walks them.
 _UNLOAD_SHORTFALL, _UNLOAD_REST, _DROP_IDLE, _REVISIT_CPU = range(4)
 
@@ -1399,15 +1393,15 @@ class MemoryManager:
             raise
 
     def _offload_order(self) -> list[str]:
-        """Every cache key, in the order to offload from VRAM: unused models (see `_RECENT_SESSIONS`), then recently used
-        ones. Within both, text encoders, which only a new prompt needs again, come before other models, and smaller
-        models before larger ones."""
+        """Every cache key, in the order to offload from VRAM: unused models (see `ModelCache.begin_session`), then
+        recently used ones. Within both, text encoders, which only a new prompt needs again, come before other models,
+        and smaller models before larger ones."""
         cache = self._cache
+        recent: set[str] = set().union(*cache._recent_sessions.values())
 
         def rank(key: str) -> tuple[bool, bool, int]:
-            entry = cache._cached_models[key]
-            recent = cache._session_number - entry.last_used_session < _RECENT_SESSIONS
-            return recent, not is_text_encoder_cache_key(key), entry.cached_model.total_bytes()
+            size = cache._cached_models[key].cached_model.total_bytes()
+            return key in recent, not is_text_encoder_cache_key(key), size
 
         return sorted(cache._cached_models, key=rank)
 

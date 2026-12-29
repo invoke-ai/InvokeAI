@@ -50,10 +50,10 @@ class _Cache:
 
     def __init__(self) -> None:
         self.kept: list[set[str]] = []
-        self.sessions = 0
+        self.sessions: list[str] = []
 
-    def begin_session(self) -> None:
-        self.sessions += 1
+    def begin_session(self, session_id: str) -> None:
+        self.sessions.append(session_id)
 
     def offload_models_from_vram_except(self, keep_model_keys) -> int:
         self.kept.append(set(keep_model_keys))
@@ -181,15 +181,13 @@ def test_the_setting_turns_it_off() -> None:
 
 
 @pytest.mark.parametrize("enabled", [True, False])
-def test_each_queue_item_starts_one_cache_session(enabled: bool) -> None:
-    """The cache's VRAM offload order counts sessions, whether or not a switch of architecture offloads anything."""
+def test_the_runner_tells_its_cache_which_session_runs(enabled: bool) -> None:
+    """The cache's VRAM offload order goes by sessions, whether or not a switch of architecture offloads anything."""
     cache = _Cache()
     runner, _ = _runner(SimpleNamespace(ram_cache=cache), enabled=enabled)
 
     runner._on_before_run_session(_queue_item(_graph(SD1)))  # type: ignore[arg-type]
-    assert cache.sessions == 1
-    runner._on_before_run_session(_queue_item(_graph(SD1)))  # type: ignore[arg-type]
-    assert cache.sessions == 2
+    assert cache.sessions == ["s"]
 
 
 def test_a_session_runs_without_a_load_service() -> None:
@@ -220,7 +218,7 @@ def test_a_session_advances_only_the_cache_of_its_workers_gpu() -> None:
     finally:
         TorchDevice.clear_session_device()
 
-    assert (caches["cuda:0"].sessions, caches["cuda:1"].sessions) == (4, 0)
+    assert (len(caches["cuda:0"].sessions), caches["cuda:1"].sessions) == (4, [])
 
 
 def test_each_worker_judges_only_its_own_sessions() -> None:

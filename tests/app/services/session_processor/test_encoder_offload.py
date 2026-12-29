@@ -74,7 +74,7 @@ def test_encoder_node_repins_to_idle_gpu_and_restores():
     GENERATION_DEVICE_POOL.set_generation_devices([torch.device("cuda:0"), torch.device("cuda:1")])
     TorchDevice.set_session_device("cuda:0")
 
-    with runner._maybe_offload_to_idle_gpu(_FakeInvocation(True, "flux_text_encoder")):
+    with runner._maybe_offload_to_idle_gpu(_FakeInvocation(True, "flux_text_encoder"), "s"):
         # Re-pinned to the borrowed idle GPU for the duration of the node...
         assert TorchDevice.get_session_device() == torch.device("cuda:1")
         # ...and that GPU is locked, so nothing else can borrow it.
@@ -98,7 +98,7 @@ def test_borrow_is_released_when_repinning_fails():
     target = "invokeai.backend.util.device_pool.set_torch_current_device"
     with patch(target, side_effect=RuntimeError("CUDA driver shutting down")):
         with pytest.raises(RuntimeError, match="driver shutting down"):
-            with runner._maybe_offload_to_idle_gpu(_FakeInvocation(True, "flux_text_encoder")):
+            with runner._maybe_offload_to_idle_gpu(_FakeInvocation(True, "flux_text_encoder"), "s"):
                 pass
 
     # The idle GPU is borrowable again, and the session pin was restored.
@@ -111,7 +111,7 @@ def test_non_encoder_node_is_not_offloaded():
     GENERATION_DEVICE_POOL.set_generation_devices([torch.device("cuda:0"), torch.device("cuda:1")])
     TorchDevice.set_session_device("cuda:0")
 
-    with runner._maybe_offload_to_idle_gpu(_FakeInvocation(False, "denoise_latents")):
+    with runner._maybe_offload_to_idle_gpu(_FakeInvocation(False, "denoise_latents"), "s"):
         assert TorchDevice.get_session_device() == torch.device("cuda:0")
     # Idle device was never borrowed.
     assert GENERATION_DEVICE_POOL.try_borrow(exclude=torch.device("cuda:0")) == torch.device("cuda:1")
@@ -124,7 +124,7 @@ def test_no_offload_when_target_running_a_session():
     TorchDevice.set_session_device("cuda:0")
     GENERATION_DEVICE_POOL.acquire_session(torch.device("cuda:1"))
     try:
-        with runner._maybe_offload_to_idle_gpu(_FakeInvocation(True, "flux_text_encoder")):
+        with runner._maybe_offload_to_idle_gpu(_FakeInvocation(True, "flux_text_encoder"), "s"):
             assert TorchDevice.get_session_device() == torch.device("cuda:0")
     finally:
         GENERATION_DEVICE_POOL.release_session(torch.device("cuda:1"))
@@ -135,7 +135,7 @@ def test_flag_off_disables_offload():
     GENERATION_DEVICE_POOL.set_generation_devices([torch.device("cuda:0"), torch.device("cuda:1")])
     TorchDevice.set_session_device("cuda:0")
 
-    with runner._maybe_offload_to_idle_gpu(_FakeInvocation(True, "flux_text_encoder")):
+    with runner._maybe_offload_to_idle_gpu(_FakeInvocation(True, "flux_text_encoder"), "s"):
         assert TorchDevice.get_session_device() == torch.device("cuda:0")
     assert GENERATION_DEVICE_POOL.try_borrow(exclude=torch.device("cuda:0")) == torch.device("cuda:1")
 
@@ -146,7 +146,7 @@ def test_borrow_released_on_exception():
     TorchDevice.set_session_device("cuda:0")
 
     with pytest.raises(RuntimeError):
-        with runner._maybe_offload_to_idle_gpu(_FakeInvocation(True, "flux_text_encoder")):
+        with runner._maybe_offload_to_idle_gpu(_FakeInvocation(True, "flux_text_encoder"), "s"):
             raise RuntimeError("node failed")
 
     # The pin is restored and the borrow lock released even though the node raised.
@@ -159,7 +159,7 @@ def test_single_gpu_never_offloads():
     GENERATION_DEVICE_POOL.set_generation_devices([torch.device("cuda:0")])
     TorchDevice.set_session_device("cuda:0")
 
-    with runner._maybe_offload_to_idle_gpu(_FakeInvocation(True, "flux_text_encoder")):
+    with runner._maybe_offload_to_idle_gpu(_FakeInvocation(True, "flux_text_encoder"), "s"):
         assert TorchDevice.get_session_device() == torch.device("cuda:0")
 
 
@@ -199,7 +199,7 @@ def test_concurrent_workers_never_share_a_gpu():
             TorchDevice.set_session_device(own_device)
             occupy(own)
             try:
-                with runner._maybe_offload_to_idle_gpu(encoder):
+                with runner._maybe_offload_to_idle_gpu(encoder, "s"):
                     current = str(TorchDevice.get_session_device())
                     if current != own:
                         # The node was re-pinned to a borrowed GPU; it must be exclusively ours.
@@ -235,7 +235,7 @@ def test_offloaded_encoder_stats_attributed_to_running_session():
         def __init__(self, name: str):
             self.stats = SimpleNamespace(owner=name)
 
-        def begin_session(self) -> None:
+        def begin_session(self, session_id: str) -> None:
             pass
 
     native_cache = _FakeCache("running-session")
@@ -254,7 +254,7 @@ def test_offloaded_encoder_stats_attributed_to_running_session():
     GENERATION_DEVICE_POOL.set_generation_devices([torch.device("cuda:0"), torch.device("cuda:1")])
     TorchDevice.set_session_device("cuda:0")
 
-    with runner._maybe_offload_to_idle_gpu(_FakeInvocation(True, "flux_text_encoder")):
+    with runner._maybe_offload_to_idle_gpu(_FakeInvocation(True, "flux_text_encoder"), "s"):
         # Encoder loads on the borrowed device now record into the running session's stats object.
         assert borrowed_cache.stats is native_stats
 
@@ -266,10 +266,10 @@ def test_offloaded_encoder_stats_attributed_to_running_session():
 class _CountingCache:
     def __init__(self) -> None:
         self.stats = None
-        self.sessions = 0
+        self.sessions: list[str] = []
 
-    def begin_session(self) -> None:
-        self.sessions += 1
+    def begin_session(self, session_id: str) -> None:
+        self.sessions.append(session_id)
 
 
 def _two_gpu_runner(caches: dict) -> DefaultSessionRunner:
@@ -289,40 +289,36 @@ def _two_gpu_runner(caches: dict) -> DefaultSessionRunner:
     return runner
 
 
-def _start_item(runner: DefaultSessionRunner) -> None:
-    runner._on_before_run_session(SimpleNamespace(item_id=1, session_id="s"))  # type: ignore[arg-type]
+def _start_item(runner: DefaultSessionRunner, session_id: str) -> None:
+    runner._on_before_run_session(SimpleNamespace(item_id=1, session_id=session_id))  # type: ignore[arg-type]
 
 
-def _borrowing_node(runner: DefaultSessionRunner):
-    return runner._maybe_offload_to_idle_gpu(_FakeInvocation(True, "flux_text_encoder"))
+def _borrowing_node(runner: DefaultSessionRunner, session_id: str):
+    return runner._maybe_offload_to_idle_gpu(_FakeInvocation(True, "flux_text_encoder"), session_id)
 
 
-def test_a_borrowing_item_counts_as_one_session_on_the_lent_cache():
+def test_the_lent_cache_is_told_the_session_of_each_borrow():
     native, lent = _CountingCache(), _CountingCache()
     runner = _two_gpu_runner({"cuda:0": native, "cuda:1": lent})
 
-    _start_item(runner)
-    assert (native.sessions, lent.sessions) == (1, 0)
+    _start_item(runner, "a")
+    assert (native.sessions, lent.sessions) == (["a"], [])
     for _ in range(2):
-        with _borrowing_node(runner):
+        with _borrowing_node(runner, "a"):
             pass
-    assert (native.sessions, lent.sessions) == (1, 1)
 
-    _start_item(runner)
-    with _borrowing_node(runner):
-        pass
-    assert (native.sessions, lent.sessions) == (2, 2)
+    assert (native.sessions, lent.sessions) == (["a"], ["a", "a"])
 
 
-def test_a_borrowed_device_without_a_cache_of_its_own_is_not_counted_twice():
+def test_a_borrowed_device_without_a_cache_of_its_own_is_not_told_again():
     shared = _CountingCache()
     runner = _two_gpu_runner({"cuda:0": shared, "cuda:1": shared})
 
-    _start_item(runner)
-    with _borrowing_node(runner):
+    _start_item(runner, "a")
+    with _borrowing_node(runner, "a"):
         pass
 
-    assert shared.sessions == 1
+    assert shared.sessions == ["a"]
 
 
 def test_a_lent_cache_offloads_its_leftover_transformer_before_the_borrowed_encoders(
@@ -341,14 +337,14 @@ def test_a_lent_cache_offloads_its_leftover_transformer_before_the_borrowed_enco
     runner = _two_gpu_runner({"cuda:0": _CountingCache(), "cuda:1": lent})
     encoders = ["clip:text_encoder", "t5:text_encoder_2"]
     try:
-        lent.begin_session()
+        lent.begin_session("own")
         for key, size in (("old:transformer", 3 * MB), (encoders[0], MB), (encoders[1], 2 * MB)):
             lent.put(key, torch.nn.Linear(size // 4, 1, bias=False))
 
-        for _ in range(4):
-            _start_item(runner)
+        for session_id in ("a", "b", "c", "d"):
+            _start_item(runner, session_id)
             for key in encoders:
-                with _borrowing_node(runner):
+                with _borrowing_node(runner, session_id):
                     record = lent.get(key)
                     lent.lock_in_ram(record)
                     lent.unlock(record, ram_only=True)
