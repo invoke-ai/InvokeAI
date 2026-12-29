@@ -2,6 +2,7 @@ import heapq
 import json
 import logging
 import math
+from collections import Counter
 from typing import Any, Literal, Optional, Sequence, Union
 
 import torch
@@ -493,20 +494,23 @@ def _lora_dedup_key(lora: Any) -> Any:
 def serialize_lora_metadata(
     *lora_lists: Optional[Sequence[Any]],
     target: Optional[_LORA_TARGET] = None,
+    collapse_targets: bool = True,
 ) -> list[dict[str, Any]]:
     """Serialize and deduplicate LoRA field sequences into metadata dictionaries.
 
     When keyword ``target`` is provided, entries that do not already declare an explicit ``target``
     receive it without mutating caller dicts. Malformed entries (primitives, missing ``model``,
     invalid/non-finite ``weight`` or ``low_noise_weight``, non-string/empty ``target``, ``branch``,
-    or ``scope``) log a warning and are skipped so valid neighbor entries survive. For non-Wan
-    ``(model_key, weight, branch, scope)`` pairs without ``low_noise_weight``, ``"text_encoder"``
-    covers both ``"text_encoder_1"`` and ``"text_encoder_2"``, and ``None`` / ``"transformer"`` /
-    ``"unet"`` cover the denoiser. Coverage collapses order-independently: denoiser + te1 + te2
-    collapses to a single untargeted entry (``target=None``); te1 + te2 without a denoiser collapses
-    to a single ``target="text_encoder"`` entry; partial combinations (e.g. denoiser + te1) stay
-    separate, and entries with different ``branch`` or ``scope`` values never collapse together. Wan
-    expert targets (``"high"``, ``"low"``, ``"both"``) keep their exact entries."""
+    or ``scope``) log a warning and are skipped so valid neighbor entries survive. When
+    ``collapse_targets=True`` (default), for non-Wan ``(model_key, weight, branch, scope)`` pairs
+    without ``low_noise_weight``, ``"text_encoder"`` covers both ``"text_encoder_1"`` and
+    ``"text_encoder_2"``, and ``None`` / ``"transformer"`` / ``"unet"`` cover the denoiser.
+    Coverage collapses order-independently: denoiser + te1 + te2 collapses to a single untargeted
+    entry (``target=None``); te1 + te2 without a denoiser collapses to a single
+    ``target="text_encoder"`` entry; partial combinations (e.g. denoiser + te1) stay separate, and
+    entries with different ``branch`` or ``scope`` values never collapse together. Pass
+    ``collapse_targets=False`` to preserve original per-encoder order for downstream cycle-safe
+    collapsing. Wan expert targets (``"high"``, ``"low"``, ``"both"``) keep their exact entries."""
     seen: set[tuple[Any, ...]] = set()
     # Track indices and (has_denoiser, has_te1, has_te2) for non-Wan (key, weight, branch, scope) pairs.
     # Tombstone collapsed slots with None so stored indices never shift.
@@ -623,7 +627,7 @@ def serialize_lora_metadata(
             is_denoiser = item_target in _DENOISER_COMPONENT_TARGETS
             is_te1 = item_target in ("text_encoder", "text_encoder_1")
             is_te2 = item_target in ("text_encoder", "text_encoder_2")
-            if low_noise_weight is None and (is_denoiser or is_te1 or is_te2):
+            if collapse_targets and low_noise_weight is None and (is_denoiser or is_te1 or is_te2):
                 pair_key = (key, weight, item_branch, item_scope)
                 existing_slot = component_slots.get(pair_key)
                 if existing_slot is not None:
@@ -711,12 +715,53 @@ def _scoped_text_encoder_coverage(entries: Sequence[dict[str, Any]]) -> dict[tup
     return cov
 
 
-def _target_for_te_coverage(cov: tuple[bool, bool]) -> str:
-    if cov == (True, True):
-        return "text_encoder"
-    if cov == (True, False):
-        return "text_encoder_1"
-    return "text_encoder_2"
+def _encoder_lane_sequences(
+    entries: Sequence[dict[str, Any]],
+    *,
+    scope: Optional[str] = None,
+    branch: Optional[str] = None,
+) -> tuple[tuple[tuple[Any, Any], ...], tuple[tuple[Any, Any], ...]]:
+    """Return ordered deduplicated ``(model_key, weight)`` sequences ``(te1_seq, te2_seq)``
+    for non-Wan text-encoder entries matching ``scope`` and ``branch``."""
+    te1_seq: list[tuple[Any, Any]] = []
+    te2_seq: list[tuple[Any, Any]] = []
+    seen_te1: set[tuple[Any, Any]] = set()
+    seen_te2: set[tuple[Any, Any]] = set()
+    for entry in entries:
+        if entry.get("low_noise_weight") is not None:
+            continue
+        if entry.get("scope") != scope or entry.get("branch") != branch:
+            continue
+        target = entry.get("target")
+        if target not in _TEXT_ENCODER_TARGETS:
+            continue
+        pair = (_lora_dedup_key(entry.get("model")), entry.get("weight"))
+        if target in ("text_encoder", "text_encoder_1") and pair not in seen_te1:
+            seen_te1.add(pair)
+            te1_seq.append(pair)
+        if target in ("text_encoder", "text_encoder_2") and pair not in seen_te2:
+            seen_te2.add(pair)
+            te2_seq.append(pair)
+    return (tuple(te1_seq), tuple(te2_seq))
+
+
+def _inverted_pairs(seqs: Sequence[Sequence[tuple[Any, Any]]]) -> set[tuple[Any, Any]]:
+    """Return every ``(model_key, weight)`` pair involved in a pairwise order inversion across
+    ``seqs`` (``a`` precedes ``b`` in one sequence and ``b`` precedes ``a`` in another)."""
+    precedes: set[tuple[tuple[Any, Any], tuple[Any, Any]]] = set()
+    for seq in seqs:
+        for i in range(len(seq)):
+            a = seq[i]
+            for j in range(i + 1, len(seq)):
+                b = seq[j]
+                if a != b:
+                    precedes.add((a, b))
+    inverted: set[tuple[Any, Any]] = set()
+    for a, b in precedes:
+        if (b, a) in precedes:
+            inverted.add(a)
+            inverted.add(b)
+    return inverted
 
 
 def _merge_conditioning_branch_loras(
@@ -724,106 +769,105 @@ def _merge_conditioning_branch_loras(
     neg_loras: list[dict[str, Any]],
     *,
     split_only_pairs: Optional[set[tuple[Any, Any]]] = None,
-    scoped_split_only_pairs: Optional[set[tuple[Any, Any, str]]] = None,
 ) -> tuple[list[dict[str, Any]], set[tuple[Any, Any]]]:
     """Merge serialized positive and negative branch LoRAs while preserving branch identity
-    whenever active positive and negative branches differ in text-encoder coverage.
+    and per-branch order whenever active positive and negative branches differ in text-encoder
+    coverage or encoder-lane order.
 
-    Symmetric ``(True, True)`` unscoped pairs omit ``branch`` so they can collapse with denoiser
-    LoRAs, unless listed in ``split_only_pairs`` (no single item in a branch covered both
-    encoders), in which case they stay split as ``text_encoder_1`` / ``text_encoder_2``. Symmetric
-    single-encoder pairs omit ``branch`` and are returned in ``asymmetric_te_pairs`` so denoiser
-    merging keeps them distinct. Asymmetric pairs emit ``branch="positive"`` /
-    ``branch="negative"`` entries and are returned in ``asymmetric_te_pairs``. Scoped entries
-    (``scope`` set) never collapse into unscoped or untargeted entries and preserve
-    ``scoped_split_only_pairs``."""
+    Entries are emitted in their original per-branch order without eager ``(te1, te2)`` collapse
+    so downstream cycle-safe collapsing (``_collapse_text_encoder_targets``) never introduces
+    cross-encoder inversions. Symmetric unscoped pairs omit ``branch`` (and remain eligible for
+    denoiser collapsing unless single-encoder or in ``split_only_pairs``). Asymmetric pairs (by
+    coverage or order) emit ``branch="positive"`` / ``branch="negative"`` and are returned in
+    ``asymmetric_te_pairs``. Scoped entries (``scope`` set) never collapse into unscoped or
+    untargeted entries."""
     pos_cov = _text_encoder_coverage(pos_loras)
     neg_cov = _text_encoder_coverage(neg_loras)
     scoped_pos_cov = _scoped_text_encoder_coverage(pos_loras)
     scoped_neg_cov = _scoped_text_encoder_coverage(neg_loras)
     split_only = split_only_pairs or set()
-    scoped_split_only = scoped_split_only_pairs or set()
 
-    def _targets_for_cov(cov: tuple[bool, bool], *, is_split_only: bool) -> tuple[str, ...]:
-        if cov == (True, True) and is_split_only:
-            return ("text_encoder_1", "text_encoder_2")
-        return (_target_for_te_coverage(cov),)
+    pos_u1, pos_u2 = _encoder_lane_sequences(pos_loras, scope=None, branch=None)
+    neg_u1, neg_u2 = _encoder_lane_sequences(neg_loras, scope=None, branch=None)
+    unscoped_inverted = _inverted_pairs((pos_u1, neg_u1)) | _inverted_pairs((pos_u2, neg_u2))
 
-    asymmetric_te_pairs: set[tuple[Any, Any]] = set()
-    result: list[dict[str, Any]] = []
+    all_scopes: set[str] = {sp[2] for sp in scoped_pos_cov} | {sp[2] for sp in scoped_neg_cov}
+    scoped_inverted: dict[str, set[tuple[Any, Any]]] = {}
+    for sc in all_scopes:
+        pos_s1, pos_s2 = _encoder_lane_sequences(pos_loras, scope=sc, branch=None)
+        neg_s1, neg_s2 = _encoder_lane_sequences(neg_loras, scope=sc, branch=None)
+        inv = _inverted_pairs((pos_s1, neg_s1)) | _inverted_pairs((pos_s2, neg_s2))
+        if inv:
+            scoped_inverted[sc] = inv
+
+    asymmetric_te_pairs: set[tuple[Any, Any]] = set(unscoped_inverted)
+    for inv in scoped_inverted.values():
+        asymmetric_te_pairs.update(inv)
+
+    te_result: list[dict[str, Any]] = []
+    non_te_result: list[dict[str, Any]] = []
     seen: set[tuple[Any, ...]] = set()
-    emitted_enc_pairs: set[tuple[Any, Any]] = set()
-    emitted_scoped_pairs: set[tuple[Any, Any, str]] = set()
-    for entry in (*pos_loras, *neg_loras):
-        model_val = entry.get("model")
-        weight = entry.get("weight")
-        target = entry.get("target")
-        low_noise_weight = entry.get("low_noise_weight")
-        branch = entry.get("branch")
-        scope = entry.get("scope")
-        key = _lora_dedup_key(model_val)
 
-        if low_noise_weight is None and target in _TEXT_ENCODER_TARGETS and branch is None and scope is None:
-            pair_key = (key, weight)
-            if pair_key in emitted_enc_pairs:
-                continue
-            emitted_enc_pairs.add(pair_key)
-            p_cov = pos_cov.get(pair_key, (False, False))
-            n_cov = neg_cov.get(pair_key, (False, False))
-            is_split_only = pair_key in split_only
-            if p_cov == n_cov:
-                if p_cov != (True, True) or is_split_only:
-                    asymmetric_te_pairs.add(pair_key)
-                for tgt in _targets_for_cov(p_cov, is_split_only=is_split_only):
-                    collapsed = dict(entry)
-                    collapsed["target"] = tgt
-                    collapsed.pop("branch", None)
-                    result.append(collapsed)
-            else:
-                asymmetric_te_pairs.add(pair_key)
-                for cov, branch_name in ((p_cov, "positive"), (n_cov, "negative")):
-                    if cov == (False, False):
-                        continue
-                    for tgt in _targets_for_cov(cov, is_split_only=is_split_only):
-                        branched = dict(entry)
-                        branched["target"] = tgt
-                        branched["branch"] = branch_name
-                        result.append(branched)
-            continue
-
-        if low_noise_weight is None and target in _TEXT_ENCODER_TARGETS and branch is None and scope is not None:
-            sp_key = (key, weight, scope)
-            if sp_key in emitted_scoped_pairs:
-                continue
-            emitted_scoped_pairs.add(sp_key)
-            p_cov = scoped_pos_cov.get(sp_key, (False, False))
-            n_cov = scoped_neg_cov.get(sp_key, (False, False))
-            is_split_only = sp_key in scoped_split_only
-            asymmetric_te_pairs.add((key, weight))
-            if p_cov == n_cov:
-                for tgt in _targets_for_cov(p_cov, is_split_only=is_split_only):
-                    scoped_entry = dict(entry)
-                    scoped_entry["target"] = tgt
-                    scoped_entry.pop("branch", None)
-                    result.append(scoped_entry)
-            else:
-                for cov, branch_name in ((p_cov, "positive"), (n_cov, "negative")):
-                    if cov == (False, False):
-                        continue
-                    for tgt in _targets_for_cov(cov, is_split_only=is_split_only):
-                        branched = dict(entry)
-                        branched["target"] = tgt
-                        branched["branch"] = branch_name
-                        result.append(branched)
-            continue
-
-        ident = (key, weight, target, low_noise_weight, branch, scope)
+    def _append_unique(target_list: list[dict[str, Any]], out_entry: dict[str, Any]) -> None:
+        ident = (
+            _lora_dedup_key(out_entry.get("model")),
+            out_entry.get("weight"),
+            out_entry.get("target"),
+            out_entry.get("low_noise_weight"),
+            out_entry.get("branch"),
+            out_entry.get("scope"),
+        )
         if ident in seen:
-            continue
+            return
         seen.add(ident)
-        result.append(entry)
+        target_list.append(out_entry)
 
-    return result, asymmetric_te_pairs
+    for branch_name, branch_loras in (("positive", pos_loras), ("negative", neg_loras)):
+        for entry in branch_loras:
+            model_val = entry.get("model")
+            weight = entry.get("weight")
+            target = entry.get("target")
+            low_noise_weight = entry.get("low_noise_weight")
+            branch = entry.get("branch")
+            scope = entry.get("scope")
+            key = _lora_dedup_key(model_val)
+
+            if low_noise_weight is None and target in _TEXT_ENCODER_TARGETS and branch is None and scope is None:
+                pair_key = (key, weight)
+                p_cov = pos_cov.get(pair_key, (False, False))
+                n_cov = neg_cov.get(pair_key, (False, False))
+                is_split_only = pair_key in split_only
+                if p_cov == n_cov and pair_key not in unscoped_inverted:
+                    if p_cov != (True, True) or is_split_only:
+                        asymmetric_te_pairs.add(pair_key)
+                    _append_unique(te_result, entry)
+                else:
+                    asymmetric_te_pairs.add(pair_key)
+                    branched = dict(entry)
+                    branched["branch"] = branch_name
+                    _append_unique(te_result, branched)
+                continue
+
+            if low_noise_weight is None and target in _TEXT_ENCODER_TARGETS and branch is None and scope is not None:
+                sp_key = (key, weight, scope)
+                p_cov = scoped_pos_cov.get(sp_key, (False, False))
+                n_cov = scoped_neg_cov.get(sp_key, (False, False))
+                is_inverted = (key, weight) in scoped_inverted.get(scope, ())
+                asymmetric_te_pairs.add((key, weight))
+                if p_cov == n_cov and not is_inverted:
+                    _append_unique(te_result, entry)
+                else:
+                    branched = dict(entry)
+                    branched["branch"] = branch_name
+                    _append_unique(te_result, branched)
+                continue
+
+            if low_noise_weight is None and target in _TEXT_ENCODER_TARGETS:
+                _append_unique(te_result, entry)
+            else:
+                _append_unique(non_te_result, entry)
+
+    return [*te_result, *non_te_result], asymmetric_te_pairs
 
 
 def _component_membership(entry: dict[str, Any]) -> tuple[bool, bool, bool]:
@@ -841,13 +885,19 @@ def _component_membership(entry: dict[str, Any]) -> tuple[bool, bool, bool]:
 def _topo_sort_lora_nodes(
     norm_denoise: list[dict[str, Any]],
     norm_cond: list[dict[str, Any]],
-    collapsed_pairs: set[tuple[Any, Any]],
+    collapsed_pairs: set[Any],
     eligible_denoise: set[int],
     eligible_cond: set[int],
+    *,
+    collapse_target: Optional[str] = None,
 ) -> Optional[list[dict[str, Any]]]:
     """Topologically sort denoiser and conditioning LoRA entries given ``collapsed_pairs``.
 
-    Returns ``None`` if collapsing creates a directed order cycle on any component."""
+    When ``collapse_target`` is ``None``, ``collapsed_pairs`` holds ``(model_key, weight)`` pairs
+    and collapsing removes ``"target"``. When ``collapse_target`` is set (e.g. ``"text_encoder"``),
+    ``collapsed_pairs`` holds ``((model_key, weight), branch, scope)`` tuples so distinct
+    ``(branch, scope)`` groups never merge across boundaries. Returns ``None`` if collapsing
+    creates a directed order cycle on any component lane."""
     node_entries: dict[Any, dict[str, Any]] = {}
     node_priority: dict[Any, tuple[int, int]] = {}
     denoise_nodes: list[Any] = []
@@ -857,17 +907,26 @@ def _topo_sort_lora_nodes(
         if node_id not in node_entries:
             out = dict(entry) if collapsed else entry
             if collapsed:
-                out.pop("target", None)
+                if collapse_target is None:
+                    out.pop("target", None)
+                else:
+                    out["target"] = collapse_target
             node_entries[node_id] = out
             node_priority[node_id] = priority
         elif priority < node_priority[node_id]:
             node_priority[node_id] = priority
 
+    def _collapse_key(pair: tuple[Any, Any], entry: dict[str, Any]) -> Any:
+        if collapse_target is None:
+            return pair
+        return (pair, entry.get("branch"), entry.get("scope"))
+
     for idx, entry in enumerate(norm_denoise):
         pair = (_lora_dedup_key(entry.get("model")), entry.get("weight"))
-        is_collapsed = idx in eligible_denoise and pair in collapsed_pairs
+        ckey = _collapse_key(pair, entry)
+        is_collapsed = idx in eligible_denoise and ckey in collapsed_pairs
         if is_collapsed:
-            node_id: Any = ("collapsed", pair)
+            node_id: Any = ("collapsed", ckey)
         else:
             node_id = (
                 "entry",
@@ -883,9 +942,10 @@ def _topo_sort_lora_nodes(
 
     for idx, entry in enumerate(norm_cond):
         pair = (_lora_dedup_key(entry.get("model")), entry.get("weight"))
-        is_collapsed = idx in eligible_cond and pair in collapsed_pairs
+        ckey = _collapse_key(pair, entry)
+        is_collapsed = idx in eligible_cond and ckey in collapsed_pairs
         if is_collapsed:
-            node_id = ("collapsed", pair)
+            node_id = ("collapsed", ckey)
         else:
             node_id = (
                 "entry",
@@ -1049,6 +1109,67 @@ def merge_denoise_and_conditioning_loras(
             collapsed_pairs = trial
             best_result = trial_result
     return best_result
+
+
+def _collapse_text_encoder_targets(
+    entries: list[dict[str, Any]],
+    *,
+    split_only_pairs: set[tuple[Any, Any]],
+    scoped_split_only_pairs: set[tuple[Any, Any, str]],
+    asymmetric_te_pairs: set[tuple[Any, Any]],
+) -> list[dict[str, Any]]:
+    """Collapse ``(text_encoder_1, text_encoder_2)`` pairs sharing the same
+    ``(model_key, weight, branch, scope)`` to ``target="text_encoder"`` only when
+    keeping all ``(encoder, branch, scope)`` lanes acyclic."""
+    eligible: set[int] = set()
+    cov: dict[tuple[tuple[Any, Any], Any, Any], tuple[bool, bool]] = {}
+    for idx, entry in enumerate(entries):
+        _, is_te1, is_te2 = _component_membership(entry)
+        if not (is_te1 or is_te2):
+            continue
+        pair = (_lora_dedup_key(entry.get("model")), entry.get("weight"))
+        branch = entry.get("branch")
+        scope = entry.get("scope")
+        if scope is None:
+            if pair in split_only_pairs:
+                continue
+            if branch is None and pair in asymmetric_te_pairs:
+                continue
+        elif (pair[0], pair[1], scope) in scoped_split_only_pairs:
+            continue
+        ckey = (pair, branch, scope)
+        eligible.add(idx)
+        has_te1, has_te2 = cov.get(ckey, (False, False))
+        cov[ckey] = (has_te1 or is_te1, has_te2 or is_te2)
+
+    candidates: list[tuple[tuple[Any, Any], Any, Any]] = []
+    seen_candidates: set[tuple[tuple[Any, Any], Any, Any]] = set()
+    for entry in entries:
+        _, is_te1, is_te2 = _component_membership(entry)
+        if not (is_te1 or is_te2):
+            continue
+        pair = (_lora_dedup_key(entry.get("model")), entry.get("weight"))
+        ckey = (pair, entry.get("branch"), entry.get("scope"))
+        if ckey in seen_candidates:
+            continue
+        if cov.get(ckey) == (True, True):
+            seen_candidates.add(ckey)
+            candidates.append(ckey)
+
+    if not candidates:
+        return entries
+
+    collapsed: set[Any] = set()
+    best = _topo_sort_lora_nodes([], entries, collapsed, set(), eligible, collapse_target="text_encoder")
+    if best is None:
+        return entries
+    for ckey in candidates:
+        trial = collapsed | {ckey}
+        trial_result = _topo_sort_lora_nodes([], entries, trial, set(), eligible, collapse_target="text_encoder")
+        if trial_result is not None:
+            collapsed = trial
+            best = trial_result
+    return best
 
 
 def _split_text_encoder_pairs(loras: Sequence[Any]) -> set[tuple[Any, Any]]:
@@ -1648,10 +1769,12 @@ def _extract_conditioning_metadata_impl(
     active_pos_list = [item for item in pos_list if not _is_zeroed_empty_sdxl_conditioning(item)]
     active_neg_list = [item for item in neg_list if not _is_zeroed_empty_sdxl_conditioning(item)]
     pos_item_loras = [
-        serialize_lora_metadata(item_loras) if (item_loras := _get(item, "loras")) else [] for item in active_pos_list
+        serialize_lora_metadata(item_loras, collapse_targets=False) if (item_loras := _get(item, "loras")) else []
+        for item in active_pos_list
     ]
     neg_item_loras = [
-        serialize_lora_metadata(item_loras) if (item_loras := _get(item, "loras")) else [] for item in active_neg_list
+        serialize_lora_metadata(item_loras, collapse_targets=False) if (item_loras := _get(item, "loras")) else []
+        for item in active_neg_list
     ]
     if any(pos_item_loras) or any(neg_item_loras):
         pos_item_scopes = ["regional" if _get(item, "mask") is not None else "global" for item in active_pos_list]
@@ -1685,6 +1808,31 @@ def _extract_conditioning_metadata_impl(
                 or (has_masked and len(scopes_with_pair) == 1 and len(distinct_active_scopes) > 1)
             ):
                 scope_tagged_pairs.add(pair_key)
+
+        # Within-polarity encoder-lane order inversions across items (e.g., global=[A, B] vs masked=[B, A],
+        # or mask1=[A, B] vs mask2=[B, A]) must not collapse into untargeted/unscoped entries.
+        pos_item_seqs = [_encoder_lane_sequences(entries) for entries in pos_item_loras]
+        neg_item_seqs = [_encoder_lane_sequences(entries) for entries in neg_item_loras]
+        for branch_item_loras, branch_item_seqs in (
+            (pos_item_loras, pos_item_seqs),
+            (neg_item_loras, neg_item_seqs),
+        ):
+            for lane_idx in (0, 1):
+                inv = _inverted_pairs([s[lane_idx] for s in branch_item_seqs])
+                asymmetric_te_pairs.update(inv)
+                scope_tagged_pairs.update(inv)
+            branch_scopes: set[str] = {
+                sc
+                for entries in branch_item_loras
+                for e in entries
+                if (sc := e.get("scope")) is not None and e.get("branch") is None and e.get("low_noise_weight") is None
+            }
+            for sc in branch_scopes:
+                for lane_idx in (0, 1):
+                    inv_sc = _inverted_pairs(
+                        [_encoder_lane_sequences(entries, scope=sc)[lane_idx] for entries in branch_item_loras]
+                    )
+                    asymmetric_te_pairs.update(inv_sc)
 
         # Concatenate per-item normalized lists without re-running component collapse across items,
         # so te1 on one conditioning item and te2 on another never merge into "text_encoder".
@@ -1723,39 +1871,45 @@ def _extract_conditioning_metadata_impl(
         pos_loras = _concat_dedup(pos_item_loras, pos_item_scopes)
         neg_loras = _concat_dedup(neg_item_loras, neg_item_scopes)
 
+        split_only_pairs: set[tuple[Any, Any]] = set()
+        scoped_split_only_pairs: set[tuple[Any, Any, str]] = set()
+        pos_item_scoped_covs = [_scoped_text_encoder_coverage(entries) for entries in pos_item_loras]
+        neg_item_scoped_covs = [_scoped_text_encoder_coverage(entries) for entries in neg_item_loras]
+        for branch_loras, branch_item_covs, branch_item_scoped_covs, branch_item_scopes in (
+            (pos_loras, pos_item_covs, pos_item_scoped_covs, pos_item_scopes),
+            (neg_loras, neg_item_covs, neg_item_scoped_covs, neg_item_scopes),
+        ):
+            for pk, cov in _text_encoder_coverage(branch_loras).items():
+                if cov == (True, True) and not any(c.get(pk) == (True, True) for c in branch_item_covs):
+                    split_only_pairs.add(pk)
+            for sp_key, cov in _scoped_text_encoder_coverage(branch_loras).items():
+                pk = (sp_key[0], sp_key[1])
+                scope_val = sp_key[2]
+                if cov == (True, True) and not any(
+                    sc.get(sp_key) == (True, True) or (s == scope_val and c.get(pk) == (True, True))
+                    for s, c, sc in zip(branch_item_scopes, branch_item_covs, branch_item_scoped_covs, strict=True)
+                ):
+                    scoped_split_only_pairs.add(sp_key)
+
         if not active_neg_list:
             merged_loras = pos_loras
         elif not active_pos_list:
             merged_loras = neg_loras
         else:
-            split_only_pairs: set[tuple[Any, Any]] = set()
-            scoped_split_only_pairs: set[tuple[Any, Any, str]] = set()
-            pos_item_scoped_covs = [_scoped_text_encoder_coverage(entries) for entries in pos_item_loras]
-            neg_item_scoped_covs = [_scoped_text_encoder_coverage(entries) for entries in neg_item_loras]
-            for branch_loras, branch_item_covs, branch_item_scoped_covs, branch_item_scopes in (
-                (pos_loras, pos_item_covs, pos_item_scoped_covs, pos_item_scopes),
-                (neg_loras, neg_item_covs, neg_item_scoped_covs, neg_item_scopes),
-            ):
-                for pk, cov in _text_encoder_coverage(branch_loras).items():
-                    if cov == (True, True) and not any(c.get(pk) == (True, True) for c in branch_item_covs):
-                        split_only_pairs.add(pk)
-                for sp_key, cov in _scoped_text_encoder_coverage(branch_loras).items():
-                    pk = (sp_key[0], sp_key[1])
-                    scope_val = sp_key[2]
-                    if cov == (True, True) and not any(
-                        sc.get(sp_key) == (True, True) or (s == scope_val and c.get(pk) == (True, True))
-                        for s, c, sc in zip(branch_item_scopes, branch_item_covs, branch_item_scoped_covs, strict=True)
-                    ):
-                        scoped_split_only_pairs.add(sp_key)
             merged_loras, branch_asym = _merge_conditioning_branch_loras(
                 pos_loras,
                 neg_loras,
                 split_only_pairs=split_only_pairs,
-                scoped_split_only_pairs=scoped_split_only_pairs,
             )
             asymmetric_te_pairs.update(branch_asym)
 
         if merged_loras:
+            merged_loras = _collapse_text_encoder_targets(
+                merged_loras,
+                split_only_pairs=split_only_pairs,
+                scoped_split_only_pairs=scoped_split_only_pairs,
+                asymmetric_te_pairs=asymmetric_te_pairs,
+            )
             updates["loras"] = merged_loras
 
     return updates, asymmetric_te_pairs
@@ -1933,9 +2087,7 @@ def build_denoise_metadata(
                     if isinstance(r, dict)
                     and (s := _slice_region(r, keep_p=has_opaque_pos_mask, keep_n=keep_existing_neg)) is not None
                 ]
-                candidates = (
-                    [*kept_existing, *incoming_regions] if has_opaque_pos_mask else [*incoming_regions, *kept_existing]
-                )
+                incoming_first = not has_opaque_pos_mask
             elif replaces_neg_regions and not replaces_pos_regions:
                 kept_existing = [
                     s
@@ -1943,7 +2095,7 @@ def build_denoise_metadata(
                     if isinstance(r, dict)
                     and (s := _slice_region(r, keep_p=keep_existing_pos, keep_n=has_opaque_neg_mask)) is not None
                 ]
-                candidates = [*kept_existing, *incoming_regions]
+                incoming_first = False
             elif has_opaque_pos_mask or has_opaque_neg_mask:
                 kept_existing = [
                     s
@@ -1951,18 +2103,25 @@ def build_denoise_metadata(
                     if isinstance(r, dict)
                     and (s := _slice_region(r, keep_p=keep_existing_pos, keep_n=keep_existing_neg)) is not None
                 ]
-                candidates = [*kept_existing, *incoming_regions]
+                incoming_first = False
             else:
-                candidates = list(incoming_regions)
+                kept_existing = []
+                incoming_first = False
 
-            merged_regions: list[dict[str, Any]] = []
-            seen_regions: set[str] = set()
-            for r in candidates:
+            # Deduplicate incoming regions only against overlap with kept_existing so distinct
+            # masks that share identical prompt text are all preserved.
+            overlap_counts = Counter(_region_dedup_key(r) for r in kept_existing)
+            deduped_incoming: list[dict[str, Any]] = []
+            for r in incoming_regions:
                 rk = _region_dedup_key(r)
-                if rk in seen_regions:
+                if overlap_counts[rk] > 0:
+                    overlap_counts[rk] -= 1
                     continue
-                seen_regions.add(rk)
-                merged_regions.append(r)
+                deduped_incoming.append(r)
+
+            merged_regions = (
+                [*deduped_incoming, *kept_existing] if incoming_first else [*kept_existing, *deduped_incoming]
+            )
             if merged_regions:
                 md["regions"] = merged_regions
             else:

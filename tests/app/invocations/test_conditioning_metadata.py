@@ -4660,6 +4660,94 @@ def test_opaque_mask_alongside_named_mask_preserves_existing_region_text() -> No
     assert existing_canvas.root["regions"] == canvas_snapshot
 
 
+def test_duplicate_mask_prompt_text_preserves_distinct_regions() -> None:
+    """Distinct masks that share identical prompt text are all preserved; incoming regions
+    deduplicate only against overlap with kept_existing slices."""
+    m1 = TensorField(tensor_name="dup-mask-1")
+    m2 = TensorField(tensor_name="dup-mask-2")
+    m_opaque = TensorField(tensor_name="dup-opaque-mask")
+    tensor_only = SimpleNamespace(prompt=None, mask=None)
+    opaque_masked = SimpleNamespace(prompt=None, mask=m_opaque)
+    pos_global = SimpleNamespace(prompt="forest", mask=None)
+    neg_global = SimpleNamespace(prompt="ugly", mask=None)
+    pos_sky_1 = SimpleNamespace(prompt="sky", mask=m1)
+    pos_sky_2 = SimpleNamespace(prompt="sky", mask=m2)
+    neg_sky_1 = SimpleNamespace(prompt="sky", mask=m1)
+    neg_sky_2 = SimpleNamespace(prompt="sky", mask=m2)
+
+    # existing=None, two distinct masks both "sky", both polarities, with and without a global prompt.
+    for pos_items in ([pos_sky_1, pos_sky_2], [pos_global, pos_sky_1, pos_sky_2]):
+        md = build_denoise_metadata(
+            None,
+            {},
+            positive_conditioning=pos_items,
+            negative_conditioning=[tensor_only],
+        ).root
+        assert md["regions"] == [{"positive_prompt": "sky"}, {"positive_prompt": "sky"}]
+
+    for neg_items in ([neg_sky_1, neg_sky_2], [neg_global, neg_sky_1, neg_sky_2]):
+        md = build_denoise_metadata(
+            None,
+            {},
+            positive_conditioning=[tensor_only],
+            negative_conditioning=neg_items,
+        ).root
+        assert md["regions"] == [{"negative_prompt": "sky"}, {"negative_prompt": "sky"}]
+
+    # existing=[pos:sky, neg:blur] (backend and Canvas) + two incoming positive "sky" masks (no opaque mask).
+    existing_backend = MetadataField.model_validate(
+        {"regions": [{"positive_prompt": "sky"}, {"negative_prompt": "blur"}]}
+    )
+    md_backend = build_denoise_metadata(
+        existing_backend,
+        {},
+        positive_conditioning=[pos_global, pos_sky_1, pos_sky_2],
+        negative_conditioning=[tensor_only],
+    ).root
+    assert md_backend["regions"] == [
+        {"positive_prompt": "sky"},
+        {"positive_prompt": "sky"},
+        {"negative_prompt": "blur"},
+    ]
+
+    existing_canvas = MetadataField.model_validate(
+        {"regions": [{"id": "r1", "positivePrompt": "sky", "negativePrompt": "blur"}]}
+    )
+    md_canvas = build_denoise_metadata(
+        existing_canvas,
+        {},
+        positive_conditioning=[pos_global, pos_sky_1, pos_sky_2],
+        negative_conditioning=[tensor_only],
+    ).root
+    assert md_canvas["regions"] == [
+        {"positive_prompt": "sky"},
+        {"positive_prompt": "sky"},
+        {"id": "r1", "negativePrompt": "blur"},
+    ]
+
+    # existing=[pos:sky] + opaque + two incoming "sky" masks -> 1 consumed by overlap, 1 kept.
+    existing_one_sky = MetadataField.model_validate({"regions": [{"positive_prompt": "sky"}]})
+    md_one_overlap = build_denoise_metadata(
+        existing_one_sky,
+        {},
+        positive_conditioning=[pos_global, opaque_masked, pos_sky_1, pos_sky_2],
+        negative_conditioning=[tensor_only],
+    ).root
+    assert md_one_overlap["regions"] == [{"positive_prompt": "sky"}, {"positive_prompt": "sky"}]
+
+    # existing=[pos:fog, pos:fog] + opaque -> both pre-existing duplicates preserved.
+    existing_two_fog = MetadataField.model_validate(
+        {"regions": [{"positive_prompt": "fog"}, {"positive_prompt": "fog"}]}
+    )
+    md_two_fog = build_denoise_metadata(
+        existing_two_fog,
+        {},
+        positive_conditioning=[pos_global, opaque_masked],
+        negative_conditioning=[tensor_only],
+    ).root
+    assert md_two_fog["regions"] == [{"positive_prompt": "fog"}, {"positive_prompt": "fog"}]
+
+
 def test_merge_denoise_and_conditioning_loras_exhaustive_two_adapter_orders() -> None:
     """Every combination of two adapters (A, B) across (UNet, CLIP1, CLIP2) replays in its exact
     input order on all three components without cycle-induced inversions."""
@@ -4729,3 +4817,277 @@ def test_merge_denoise_and_conditioning_loras_exhaustive_two_adapter_orders() ->
         [b_unet_04, a_unet_04, b_te_04, a_te_04],
     )
     assert reversed_non_te == [a_unet_04, b_unet_04, b_te_04, a_te_04]
+
+
+def test_build_denoise_metadata_sdxl_round_trip_preserves_all_two_adapter_orders() -> None:
+    """All 5^3 = 125 (UNet, CLIP1, CLIP2) two-adapter sequences round-trip through
+    build_denoise_metadata() and MetadataToSDXLLorasInvocation in exact input order,
+    including TE2-first (FLUX-style), standalone swapped-encoder, and single-branch split pairs."""
+    from itertools import product
+
+    from invokeai.app.invocations.metadata_linked import MetadataToSDXLLorasInvocation
+    from invokeai.app.invocations.model import CLIPField, UNetField
+    from invokeai.backend.model_manager.taxonomy import BaseModelType
+
+    model_objs = {
+        "A": _make_model_id(key="lora-a", name="LoRA A", model_type=ModelType.LoRA),
+        "B": _make_model_id(key="lora-b", name="LoRA B", model_type=ModelType.LoRA),
+    }
+    models = {k: v.model_dump(exclude_none=True) for k, v in model_objs.items()}
+    weights = {"A": 0.5, "B": 0.7}
+    seqs: tuple[tuple[str, ...], ...] = ((), ("A",), ("B",), ("A", "B"), ("B", "A"))
+    base_model = ModelIdentifierField(
+        key="sdxl-base", hash="h", name="SDXL", base=BaseModelType.StableDiffusionXL, type=ModelType.Main
+    )
+    key_to_name = {"lora-a": "A", "lora-b": "B"}
+
+    ctx = MagicMock()
+    ctx.logger = MagicMock()
+    model_map = {m.key: m for m in model_objs.values()}
+    ctx.models.exists = MagicMock(side_effect=lambda k: k in model_map)
+    ctx.models.get_config = MagicMock(side_effect=lambda k: model_map[k])
+
+    def _replay_reader(md: MetadataField) -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]:
+        out = MetadataToSDXLLorasInvocation(
+            metadata=md,
+            unet=UNetField(unet=base_model, scheduler=base_model, loras=[]),
+            clip=CLIPField(tokenizer=base_model, text_encoder=base_model, skipped_layers=0, loras=[]),
+            clip2=CLIPField(tokenizer=base_model, text_encoder=base_model, skipped_layers=0, loras=[]),
+        ).invoke(ctx)
+        assert out.unet is not None and out.clip is not None and out.clip2 is not None
+        return (
+            tuple(key_to_name[i.lora.key] for i in out.unet.loras),
+            tuple(key_to_name[i.lora.key] for i in out.clip.loras),
+            tuple(key_to_name[i.lora.key] for i in out.clip2.loras),
+        )
+
+    def _replay_entries(entries: list[dict[str, object]]) -> tuple[tuple[str, ...], tuple[str, ...]]:
+        e1_out: list[str] = []
+        e2_out: list[str] = []
+        for entry in entries:
+            name = key_to_name[entry["model"]["key"]]  # type: ignore[index]
+            tgt = entry.get("target")
+            if tgt in (None, "text_encoder", "text_encoder_1"):
+                e1_out.append(name)
+            if tgt in (None, "text_encoder", "text_encoder_2"):
+                e2_out.append(name)
+        return (tuple(e1_out), tuple(e2_out))
+
+    # Full 5^3 = 125 matrix through real SDXL-style [...clip1_loras, ...clip2_loras] -> reader round-trip.
+    for d_seq, e1_seq, e2_seq in product(seqs, repeat=3):
+        denoise = [{"model": models[n], "weight": weights[n], "target": "unet"} for n in d_seq]
+        cond_loras = [
+            *[{"model": models[n], "weight": weights[n], "target": "text_encoder_1"} for n in e1_seq],
+            *[{"model": models[n], "weight": weights[n], "target": "text_encoder_2"} for n in e2_seq],
+        ]
+        pos_cond = SimpleNamespace(prompt="scene", style_prompt="", mask=None, loras=cond_loras)
+        empty_neg = SimpleNamespace(prompt="", style_prompt="", mask=None, loras=None)
+        md = build_denoise_metadata(
+            None,
+            {"loras": denoise},
+            positive_conditioning=pos_cond,
+            negative_conditioning=empty_neg,
+        )
+        got = _replay_reader(md)
+        assert got == (d_seq, e1_seq, e2_seq), (
+            f"SDXL round-trip mismatch for {(d_seq, e1_seq, e2_seq)}: got {got} from {md.root.get('loras')}"
+        )
+
+    # Explicit TE2-first (FLUX-style [...t5_loras, ...clip_loras]): UNet=[B], TE1=[B], TE2=[A, B].
+    a_te2 = {"model": models["A"], "weight": weights["A"], "target": "text_encoder_2"}
+    b_te1 = {"model": models["B"], "weight": weights["B"], "target": "text_encoder_1"}
+    b_te2 = {"model": models["B"], "weight": weights["B"], "target": "text_encoder_2"}
+    b_unet = {"model": models["B"], "weight": weights["B"], "target": "unet"}
+    te2_first_md = build_denoise_metadata(
+        None,
+        {"loras": [b_unet]},
+        positive_conditioning=SimpleNamespace(prompt="p", style_prompt="", mask=None, loras=[a_te2, b_te2, b_te1]),
+        negative_conditioning=SimpleNamespace(prompt="", style_prompt="", mask=None, loras=None),
+    )
+    assert _replay_reader(te2_first_md) == (("B",), ("B",), ("A", "B"))
+    assert te2_first_md.root["loras"] == [a_te2, {"model": models["B"], "weight": weights["B"]}]
+
+    # Standalone extract_conditioning_metadata() with swapped CLIP1=[B, A], CLIP2=[A, B].
+    a_te1 = {"model": models["A"], "weight": weights["A"], "target": "text_encoder_1"}
+    standalone = extract_conditioning_metadata(
+        positive_conditioning=SimpleNamespace(
+            prompt="p", style_prompt="", mask=None, loras=[b_te1, a_te1, a_te2, b_te2]
+        ),
+        negative_conditioning=None,
+    )
+    assert _replay_entries(standalone["loras"]) == (("B", "A"), ("A", "B"))
+
+    # Single-branch pos=[item1:[A@te1], item2:[A@te2]], neg=None must not falsely collapse A to text_encoder.
+    single_branch_split = extract_conditioning_metadata(
+        positive_conditioning=[
+            SimpleNamespace(prompt="a", style_prompt="", mask=None, loras=[a_te1]),
+            SimpleNamespace(prompt="b", style_prompt="", mask=None, loras=[a_te2]),
+        ],
+        negative_conditioning=None,
+    )
+    assert all(entry.get("target") != "text_encoder" for entry in single_branch_split["loras"])
+    assert _replay_entries(single_branch_split["loras"]) == (("A",), ("A",))
+
+
+def test_prompt_order_inversion_preserves_branch_and_scope_isolation() -> None:
+    """Order inversions between positive/negative prompts or across masked/global items are never
+    collapsed into untargeted metadata; readers warn and skip them while restoring UNet LoRAs."""
+    from invokeai.app.invocations.metadata_linked import (
+        MetadataToLorasInvocation,
+        MetadataToSDXLLorasInvocation,
+    )
+    from invokeai.app.invocations.model import CLIPField, UNetField
+    from invokeai.backend.model_manager.taxonomy import BaseModelType
+
+    model_objs = {
+        "A": _make_model_id(key="inv-a", name="Inv A", model_type=ModelType.LoRA),
+        "B": _make_model_id(key="inv-b", name="Inv B", model_type=ModelType.LoRA),
+        "C": _make_model_id(key="inv-c", name="Inv C", model_type=ModelType.LoRA),
+    }
+    models = {k: v.model_dump(exclude_none=True) for k, v in model_objs.items()}
+    w = {"A": 0.5, "B": 0.6, "C": 0.7}
+    key_to_name = {"inv-a": "A", "inv-b": "B", "inv-c": "C"}
+
+    def _entry(name: str, target: str) -> dict[str, object]:
+        return {"model": models[name], "weight": w[name], "target": target}
+
+    def _dual(names: list[str]) -> list[dict[str, object]]:
+        return [*(_entry(n, "text_encoder_1") for n in names), *(_entry(n, "text_encoder_2") for n in names)]
+
+    def _make_ctx() -> MagicMock:
+        ctx = MagicMock()
+        ctx.logger = MagicMock()
+        model_map = {m.key: m for m in model_objs.values()}
+        ctx.models.exists = MagicMock(side_effect=lambda k: k in model_map)
+        ctx.models.get_config = MagicMock(side_effect=lambda k: model_map[k])
+        return ctx
+
+    sd1_base = ModelIdentifierField(
+        key="sd1-base", hash="h", name="SD1", base=BaseModelType.StableDiffusion1, type=ModelType.Main
+    )
+    sdxl_base = ModelIdentifierField(
+        key="sdxl-base", hash="h", name="SDXL", base=BaseModelType.StableDiffusionXL, type=ModelType.Main
+    )
+
+    # SD1.5: pos=[A, B], neg=[B, A], UNet=[A, B].
+    sd1_md = build_denoise_metadata(
+        None,
+        {"loras": [_entry("A", "unet"), _entry("B", "unet")]},
+        positive_conditioning=SimpleNamespace(
+            prompt="pos", mask=None, loras=[_entry("A", "text_encoder"), _entry("B", "text_encoder")]
+        ),
+        negative_conditioning=SimpleNamespace(
+            prompt="neg", mask=None, loras=[_entry("B", "text_encoder"), _entry("A", "text_encoder")]
+        ),
+    )
+    assert [(key_to_name[e["model"]["key"]], e.get("target"), e.get("branch")) for e in sd1_md.root["loras"]] == [
+        ("A", "unet", None),
+        ("B", "unet", None),
+        ("A", "text_encoder", "positive"),
+        ("B", "text_encoder", "positive"),
+        ("B", "text_encoder", "negative"),
+        ("A", "text_encoder", "negative"),
+    ]
+    ctx_sd1 = _make_ctx()
+    sd1_out = MetadataToLorasInvocation(
+        metadata=sd1_md,
+        unet=UNetField(unet=sd1_base, scheduler=sd1_base, loras=[]),
+        clip=CLIPField(tokenizer=sd1_base, text_encoder=sd1_base, skipped_layers=0, loras=[]),
+    ).invoke(ctx_sd1)
+    assert sd1_out.unet is not None and sd1_out.clip is not None
+    assert [key_to_name[i.lora.key] for i in sd1_out.unet.loras] == ["A", "B"]
+    assert sd1_out.clip.loras == []
+    assert len(ctx_sd1.logger.warning.call_args_list) == 4
+
+    # SDXL: pos=[A, B], neg=[B, A], UNet=[A, B].
+    sdxl_md = build_denoise_metadata(
+        None,
+        {"loras": [_entry("A", "unet"), _entry("B", "unet")]},
+        positive_conditioning=SimpleNamespace(prompt="pos", style_prompt="", mask=None, loras=_dual(["A", "B"])),
+        negative_conditioning=SimpleNamespace(prompt="neg", style_prompt="", mask=None, loras=_dual(["B", "A"])),
+    )
+    assert [(key_to_name[e["model"]["key"]], e.get("target"), e.get("branch")) for e in sdxl_md.root["loras"]] == [
+        ("A", "unet", None),
+        ("B", "unet", None),
+        ("A", "text_encoder", "positive"),
+        ("B", "text_encoder", "positive"),
+        ("B", "text_encoder", "negative"),
+        ("A", "text_encoder", "negative"),
+    ]
+    ctx_sdxl = _make_ctx()
+    sdxl_out = MetadataToSDXLLorasInvocation(
+        metadata=sdxl_md,
+        unet=UNetField(unet=sdxl_base, scheduler=sdxl_base, loras=[]),
+        clip=CLIPField(tokenizer=sdxl_base, text_encoder=sdxl_base, skipped_layers=0, loras=[]),
+        clip2=CLIPField(tokenizer=sdxl_base, text_encoder=sdxl_base, skipped_layers=0, loras=[]),
+    ).invoke(ctx_sdxl)
+    assert sdxl_out.unet is not None and sdxl_out.clip is not None and sdxl_out.clip2 is not None
+    assert [key_to_name[i.lora.key] for i in sdxl_out.unet.loras] == ["A", "B"]
+    assert sdxl_out.clip.loras == []
+    assert sdxl_out.clip2.loras == []
+    assert len(ctx_sdxl.logger.warning.call_args_list) == 4
+
+    # Partial 3-adapter inversion: pos=[A, B, C], neg=[A, C, B], UNet=[A, B, C] -> A untargeted, B/C branched.
+    partial_md = build_denoise_metadata(
+        None,
+        {"loras": [_entry("A", "unet"), _entry("B", "unet"), _entry("C", "unet")]},
+        positive_conditioning=SimpleNamespace(prompt="pos", style_prompt="", mask=None, loras=_dual(["A", "B", "C"])),
+        negative_conditioning=SimpleNamespace(prompt="neg", style_prompt="", mask=None, loras=_dual(["A", "C", "B"])),
+    )
+    partial_summary = [
+        (key_to_name[e["model"]["key"]], e.get("target"), e.get("branch")) for e in partial_md.root["loras"]
+    ]
+    assert ("A", None, None) in partial_summary
+    assert ("B", "text_encoder", "positive") in partial_summary
+    assert ("C", "text_encoder", "positive") in partial_summary
+    assert ("C", "text_encoder", "negative") in partial_summary
+    assert ("B", "text_encoder", "negative") in partial_summary
+    assert ("B", None, None) not in partial_summary
+    assert ("C", None, None) not in partial_summary
+
+    # Regional/masked stack reversals:
+    m1 = TensorField(tensor_name="inv-mask-1")
+    m2 = TensorField(tensor_name="inv-mask-2")
+    pos_global_ab = SimpleNamespace(prompt="g", style_prompt="", mask=None, loras=_dual(["A", "B"]))
+    pos_masked_ba = SimpleNamespace(prompt="m", style_prompt="", mask=m1, loras=_dual(["B", "A"]))
+    neg_global_ab = SimpleNamespace(prompt="ng", style_prompt="", mask=None, loras=_dual(["A", "B"]))
+    neg_global_ba = SimpleNamespace(prompt="ng", style_prompt="", mask=None, loras=_dual(["B", "A"]))
+    pos_m1_ab = SimpleNamespace(prompt="m1", style_prompt="", mask=m1, loras=_dual(["A", "B"]))
+    pos_m2_ba = SimpleNamespace(prompt="m2", style_prompt="", mask=m2, loras=_dual(["B", "A"]))
+
+    for label, pos_cond, neg_cond in (
+        ("two-branch-matching-global", [pos_global_ab, pos_masked_ba], neg_global_ab),
+        ("single-branch-global-vs-masked", [pos_global_ab, pos_masked_ba], None),
+        ("two-branch-inverted-global", [pos_global_ab, pos_masked_ba], neg_global_ba),
+        ("same-scope-mask-reversal", [pos_m1_ab, pos_m2_ba], None),
+    ):
+        md = build_denoise_metadata(
+            None,
+            {"loras": [_entry("A", "unet"), _entry("B", "unet")]},
+            positive_conditioning=pos_cond,
+            negative_conditioning=neg_cond,
+        )
+        ctx = _make_ctx()
+        out = MetadataToSDXLLorasInvocation(
+            metadata=md,
+            unet=UNetField(unet=sdxl_base, scheduler=sdxl_base, loras=[]),
+            clip=CLIPField(tokenizer=sdxl_base, text_encoder=sdxl_base, skipped_layers=0, loras=[]),
+            clip2=CLIPField(tokenizer=sdxl_base, text_encoder=sdxl_base, skipped_layers=0, loras=[]),
+        ).invoke(ctx)
+        assert out.unet is not None and out.clip is not None and out.clip2 is not None
+        assert [key_to_name[i.lora.key] for i in out.unet.loras] == ["A", "B"], label
+        assert out.clip.loras == [] and out.clip2.loras == [], label
+        assert ctx.logger.warning.call_count >= 1, label
+
+    # Zeroed-empty SDXL neg is still excluded, so pos=[A, B] collapses untargeted with UNet=[A, B].
+    empty_sdxl_neg = SimpleNamespace(prompt="", style_prompt="  ", loras=None)
+    collapsed_md = build_denoise_metadata(
+        None,
+        {"loras": [_entry("A", "unet"), _entry("B", "unet")]},
+        positive_conditioning=pos_global_ab,
+        negative_conditioning=empty_sdxl_neg,
+    )
+    assert collapsed_md.root["loras"] == [
+        {"model": models["A"], "weight": w["A"]},
+        {"model": models["B"], "weight": w["B"]},
+    ]
