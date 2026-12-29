@@ -63,21 +63,44 @@ Z-Image Turbo usó NVFP4 nativo y empaquetado fusionado de activaciones.
 La compatibilidad con otras GPU que cumplen los requisitos se infiere de la [tabla de arquitecturas de NVIDIA](https://developer.nvidia.com/cuda/gpus)
 y las combinaciones de software probadas. No se han probado directamente todos los controladores más recientes. SM 10.x y 11.x, otras combinaciones de software, disposiciones no compatibles o capas que superen el límite de memoria de validación usan pesos decodificados. También se usan pesos decodificados cuando hay más de una GPU visible. La marca `full_precision_matrix_mult` mantiene esa capa en la ruta decodificada, incluso con `fp8_compute_full_precision_hints: false`.
 
-Con `nvfp4_compute: true`, InvokeAI usa automáticamente la multiplicación con Triton para las
-dimensiones de proyección validadas en Linux aarch64 con NVIDIA GB10 (SM 12.1), controlador 580.178.04,
-PyTorch `2.14.1+cu130`, CUDA 13.0 y Triton 3.8.0. Los perfiles se basan en mediciones con Krea-2 Turbo,
-Z-Image Turbo y LTX-2.5. InvokeAI busca un perfil ajustado fuera de línea que coincida con la proyección
-en tiempo de ejecución.
+Con `nvfp4_compute: true`, InvokeAI usa automáticamente la multiplicación con Triton para las dimensiones de
+proyección validadas en dos configuraciones probadas. Las dimensiones reales de la proyección, el dispositivo
+y las compilaciones de software deben coincidir exactamente con el perfil.
 
-En Windows ARM64 con NVIDIA RTX Spark N1X (SM 12.1), controlador 621.47, PyTorch `2.14.0+cu134`,
-CUDA 13.4 y `triton-windows==3.8.0.post29`, la multiplicación con Triton se limita a las proyecciones
-agrupadas y de atención cruzada validadas y a una proyección feed-forward de vídeo de LTX-2.5 Dev.
-Las proyecciones de salida de audio individuales y las demás tareas aptas fuera de un perfil usan la ruta
-protegida `scaled_mm` de PyTorch. Las capas aptas que se transfieren desde la RAM o se modifican con adaptadores
-también usan esa ruta. Las GPU de AMD y otras configuraciones que no cumplen los requisitos de NVFP4 nativo usan
-pesos decodificados. Ambas rutas nativas conservan la validación del primer uso y de las escalas. Tras un fallo recuperable
-de Triton, InvokeAI reintenta el cálculo con la ruta protegida. Consulta
-[Validar Triton NVFP4](/development/guides/qualify-nvfp4-triton/).
+- **Linux aarch64 con NVIDIA GB10 (SM 12.1).** Controlador 580.178.04, PyTorch `2.14.1+cu130`, CUDA 13.0
+  y Triton 3.8.0. Los 44 perfiles cubren LTX-2.5 Dev, Krea-2 Turbo, Z-Image Turbo, tres firmas calibradas de
+  Qwen-Image y una proyección feed-forward cuyas dimensiones se midieron tanto en Qwen3 8B como en Qwen3-VL 8B.
+- **Windows ARM64 con NVIDIA RTX Spark N1X (SM 12.1).** Controlador 621.47, PyTorch `2.14.0+cu134`, CUDA 13.4
+  y `triton-windows==3.8.0.post29`. Los 26 perfiles incluyen proyecciones de imagen individuales y agrupadas,
+  además de proyecciones agrupadas, proyecciones de atención cruzada y una proyección feed-forward de vídeo
+  de LTX-2.5 Dev.
+
+En ambos sistemas, InvokeAI agrupa las proyecciones K/V y gate/up de los bloques principales de Krea-2.
+En Z-Image, agrupa las proyecciones Q/K/V y las de entrada de las redes feed-forward en los bloques conjuntos
+y los módulos de refinamiento de imagen. Los módulos de refinamiento de contexto de Z-Image usan proyecciones
+separadas. En el N1X, también se ejecutan por separado las dos proyecciones feed-forward del módulo de
+refinamiento de imagen a 1024×1024.
+
+Las salidas de audio individuales de LTX-2.5 en el N1X y las demás proyecciones aptas que no coinciden con
+ningún perfil de Triton usan la ruta protegida `scaled_mm` de PyTorch. Las capas aptas que se transfieren
+desde la RAM o se modifican con adaptadores también usan esa ruta. Las GPU de AMD y otras configuraciones
+que no cumplen los requisitos de NVFP4 nativo usan pesos decodificados. Ambas rutas nativas conservan la
+validación del primer uso y de las escalas. Tras un fallo recuperable de Triton, InvokeAI reintenta el
+cálculo con la ruta protegida. Consulta [Validar Triton NVFP4](/development/guides/qualify-nvfp4-triton/).
+
+Las proyecciones aptas que leen la misma entrada pueden compartir el empaquetado de las activaciones si los
+pesos residen en la GPU y tienen disposiciones compatibles. En ambos sistemas, esto se aplica a los grupos
+calibrados de Z-Image Turbo que han superado la validación. En el GB10, también se aplica a una combinación de
+dimensiones validada para la atención de imagen en el procesador integrado de Qwen-Image con lotes de una sola
+muestra. La GPU comprueba que las escalas de activación actuales sean exactamente iguales. Si falta el perfil,
+se mezclan modos de calibración o las escalas difieren, las llamadas se mantienen separadas. Si se produce
+un fallo recuperable después de iniciar la ejecución agrupada con Triton, InvokeAI descarta los resultados
+provisionales y vuelve a calcular las proyecciones originales con la ruta protegida de PyTorch.
+
+El empaquetado protegido admite la conversión nativa a FP8 y FP4 cuando la etapa y los bloques de la
+multiplicación coinciden con un perfil de la versión publicada y la activación BF16 cumple los requisitos de
+alineación en memoria. En los demás casos, la conversión se realiza por software. Ambos métodos usan la misma
+disposición de los datos empaquetados y las mismas comprobaciones de escala.
 
 ## Primer uso y gestión de fallos
 
@@ -115,6 +138,38 @@ compilación opcional de Triton pueden demorar la primera generación con un tam
 | Windows ARM64, NVIDIA RTX Spark N1X | 33 | 187,04 s | 143,62 s | 10,91 GiB |
 
 El clip corto de Windows sigue siendo más lento que BF16. El clip más largo es más rápido en ambos sistemas. Estos dos casos no demuestran una mejora general ni un punto de cruce. NVFP4 nativo puede cambiar detalles de la imagen con la misma semilla. Consulta las mediciones de Z-Image y Krea-2 en [Weight Storage](/configuration/optimization/fp8-storage/#measured-configurations).
+
+En comparaciones independientes de dos pasos en el GB10, el tiempo de denoising se redujo aproximadamente
+un 0,7 % con 33 fotogramas y un 0,5 % con 17 fotogramas al comparar cada ejecución con su par del selector
+anterior. Los latentes de vídeo y audio coincidieron bit a bit.
+
+**Z-Image Turbo y Krea-2 Turbo en sistemas Spark ARM64.** En cinco pruebas de denoising de ocho pasos con
+los pesos en la GPU y condicionamiento sintético, las proyecciones compartidas redujeron entre un 2,8 % y un
+9,3 % la mediana de los tiempos emparejados en caliente frente a la selección automática de proyecciones
+individuales. Los latentes coincidieron bit a bit en cada paso. El GB10 usó el selector de la versión publicada
+y el N1X usó los mismos perfiles de grupo mediante una tabla temporal. En otras pruebas de una sola pasada en
+el GB10, ambas variantes usaron los mismos perfiles de multiplicación. La conversión nativa de las activaciones
+redujo entre un 0,45 % y un 1,69 % la mediana de los tiempos emparejados en caliente. La salida y el consumo
+máximo de memoria de la GPU fueron idénticos. Consulta [Validar Triton NVFP4](/development/guides/qualify-nvfp4-triton/).
+
+**Versión calibrada publicada de Z-Image Turbo en GB10 y N1X.** Con condicionamiento sintético de 128 tokens,
+los perfiles calibrados redujeron el tiempo por pasada en caliente entre un 7,51 % y un 10,91 % a 1024×1024 y
+1024×768, según la mediana de las razones entre los tiempos de cada par. En ambos dispositivos, las salidas
+y el consumo máximo de memoria de la GPU coincidieron con los del selector anterior.
+Consulta [Pasadas de Z-Image Turbo con calibración](/development/guides/qualify-nvfp4-triton/#calibrated-z-image-turbo-forwards).
+
+**Qwen3 8B y Qwen3-VL 8B en el GB10 con Linux.** Con 512 tokens, el perfil de la proyección feed-forward
+individual redujo la mediana del tiempo de procesamiento inicial (prefill) de 241,479 ms a 231,609 ms en
+Qwen3 8B y de 114,871 ms a 87,752 ms en Qwen3-VL 8B. En Qwen3-VL, el tiempo hasta el primer token pasó de
+123,652 ms a 97,060 ms. En estas pruebas, las salidas y el consumo máximo de memoria de la GPU coincidieron
+con los del selector anterior.
+
+**Qwen-Image en el GB10 con Linux.** En la comparación anterior de proyecciones individuales a 1024×1024 con
+512 tokens de condicionamiento, dos perfiles calibrados redujeron la mediana del tiempo por pasada de 2,081 s
+a 1,996 s. La salida coincidió bit a bit. En otras comparaciones con la misma compilación y llamadas Q/K/V
+individuales para la imagen, el perfil de grupo redujo el tiempo por pasada en caliente un 2,45 % a 1024×1024
+y un 2,51 % a 1024×768 con una imagen de referencia de 512×512. Las salidas y el consumo máximo de memoria de
+la GPU coincidieron.
 
 ## Escalas, adaptadores y lotes
 
