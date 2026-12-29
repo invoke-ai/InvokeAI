@@ -26,6 +26,8 @@ export interface BrushOptions {
   opacity: number;
   /** 1 is a crisp edge; lower feathers the silhouette. */
   hardness: number;
+  /** Input stabilization, [0, 1]; 0 follows the pointer exactly. */
+  smoothing: number;
   pressureAffectsWidth: boolean;
   /** Off by default: it refills the full scratch region each frame and changes stroke appearance. */
   pressureAffectsOpacity: boolean;
@@ -37,6 +39,8 @@ export interface EraserOptions {
   opacity: number;
   /** 1 is a crisp edge; lower feathers the silhouette. */
   hardness: number;
+  /** Input stabilization, [0, 1]; 0 follows the pointer exactly. */
+  smoothing: number;
   /** Pressure never modulates erase strength. */
   pressureAffectsWidth: boolean;
 }
@@ -70,6 +74,17 @@ export const DEFAULT_MARQUEE_OPTIONS: MarqueeToolOptions = {
   kind: 'rect',
   mode: 'replace',
 };
+
+/** Side of the square of document pixels a pick averages; 1 is a point sample. */
+export type ColorSampleSize = 1 | 3 | 5;
+
+export const COLOR_SAMPLE_SIZES: readonly ColorSampleSize[] = [1, 3, 5];
+
+export interface ColorPickerOptions {
+  sampleSize: ColorSampleSize;
+}
+
+export const DEFAULT_COLOR_PICKER_OPTIONS: Readonly<ColorPickerOptions> = { sampleSize: 1 };
 
 /** Offset in [0, 1]. */
 export interface GradientStop {
@@ -211,6 +226,7 @@ export const DEFAULT_BRUSH_OPTIONS: Readonly<BrushOptions> = {
   pressureAffectsOpacity: false,
   pressureAffectsWidth: true,
   size: 50,
+  smoothing: 0.5,
 };
 
 export const DEFAULT_ERASER_OPTIONS: Readonly<EraserOptions> = {
@@ -218,6 +234,7 @@ export const DEFAULT_ERASER_OPTIONS: Readonly<EraserOptions> = {
   opacity: 1,
   pressureAffectsWidth: true,
   size: 50,
+  smoothing: 0.5,
 };
 
 export interface ControlLayerView {
@@ -414,6 +431,7 @@ export interface EngineStores {
   layerPixelEpoch: ScalarStore<number>;
   documentEpoch: ScalarStore<number>;
   brushOptions: ScalarStore<BrushOptions>;
+  colorPickerOptions: ScalarStore<ColorPickerOptions>;
   /** One-way mirror; the engine never writes it. */
   colorPair: ScalarStore<ActiveColorPairState>;
   eraserOptions: ScalarStore<EraserOptions>;
@@ -480,6 +498,7 @@ const brushOptionsEqual = (a: BrushOptions, b: BrushOptions): boolean =>
   a.color === b.color &&
   a.opacity === b.opacity &&
   a.hardness === b.hardness &&
+  a.smoothing === b.smoothing &&
   a.pressureAffectsWidth === b.pressureAffectsWidth &&
   a.pressureAffectsOpacity === b.pressureAffectsOpacity;
 
@@ -487,6 +506,7 @@ const eraserOptionsEqual = (a: EraserOptions, b: EraserOptions): boolean =>
   a.size === b.size &&
   a.opacity === b.opacity &&
   a.hardness === b.hardness &&
+  a.smoothing === b.smoothing &&
   a.pressureAffectsWidth === b.pressureAffectsWidth;
 
 const layerQuickSwitchEqual = (a: LayerQuickSwitchState, b: LayerQuickSwitchState): boolean =>
@@ -633,6 +653,10 @@ export const createEngineStores = (initialTool: ToolId = 'view'): EngineStores =
   bboxOverlay: createScalarStore<boolean>(false),
   brushOptions: createScalarStore<BrushOptions>({ ...DEFAULT_BRUSH_OPTIONS }, brushOptionsEqual),
   colorPair: createScalarStore<ActiveColorPairState>({ ...DEFAULT_COLOR_PAIR_STATE }, colorPairEqual),
+  colorPickerOptions: createScalarStore<ColorPickerOptions>(
+    { ...DEFAULT_COLOR_PICKER_OPTIONS },
+    (a, b) => a.sampleSize === b.sampleSize
+  ),
   canRedo: createScalarStore<boolean>(false),
   canUndo: createScalarStore<boolean>(false),
   historyEpoch: createScalarStore<number>(0),

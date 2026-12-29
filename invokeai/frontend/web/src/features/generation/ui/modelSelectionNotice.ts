@@ -10,8 +10,32 @@ import { registerAccountOwnedResource } from '@platform/state/accountLifecycle';
 import { createExternalStore } from '@platform/state/externalStore';
 
 import type { GenerationUiAdapter } from './GenerationUiContext';
+import type { ModelSwitchDefaults } from './shared/modelDefaultsReset';
 
 import { getGenerateSettingsUndoKey, readStillAppliedRevert } from './generateUndo';
+
+export type ModelSwitchDefaultsOutcome = { changes: string; status: 'applied' } | { status: 'failed' };
+
+let modelSwitchDefaults: Promise<ModelSwitchDefaults> | undefined;
+
+/** For a switch with "Apply model defaults when switching models" on; loads with the reset menu's plan, on demand. */
+export const loadModelSwitchDefaults = (): Promise<ModelSwitchDefaults> =>
+  (modelSwitchDefaults ??= import('./shared/modelDefaultsReset').then(
+    (module) => module.getModelSwitchDefaults,
+    (error: unknown) => {
+      modelSwitchDefaults = undefined;
+      throw error;
+    }
+  ));
+
+let latestModelSwitchPick = 0;
+
+/** Starts a model pick in any surface; its check turns false once a later pick starts. */
+export const startModelSwitchPick = (): (() => boolean) => {
+  const pick = ++latestModelSwitchPick;
+
+  return () => pick === latestModelSwitchPick;
+};
 
 /** The order a switch's changes are told in: what is lost first, then what is only set aside or moved. */
 const MODEL_SWITCH_CHANGE_KINDS: readonly GenerateModelSwitchChangeKind[] = [
@@ -70,6 +94,7 @@ interface ModelSwitchNotifier {
  * which the commit resolved and so may differ from `result.settings`.
  */
 export const notifyGenerateModelSwitched = ({
+  defaults,
   locale,
   model,
   notifications,
@@ -79,6 +104,8 @@ export const notifyGenerateModelSwitched = ({
   settings,
   t,
 }: {
+  /** With "Apply model defaults when switching models" on: what they changed, or that they could not load. */
+  defaults?: ModelSwitchDefaultsOutcome;
   locale: string | undefined;
   model: Pick<GenerateModelConfig, 'key' | 'name'>;
   notifications: ModelSwitchNotifier;
@@ -90,7 +117,14 @@ export const notifyGenerateModelSwitched = ({
   t: TFunction;
 }): void => {
   const written = settings.readGenerateValues(projectId) ?? {};
-  const message = describeModelSwitchChanges(result, t, locale).join(' ');
+  const message = [
+    ...describeModelSwitchChanges(result, t, locale),
+    ...(defaults?.status === 'failed'
+      ? [t('widgets.generate.switchChanges.defaultsFailed')]
+      : defaults?.changes
+        ? [t('widgets.generate.switchChanges.defaults', { changes: defaults.changes })]
+        : []),
+  ].join(' ');
 
   notifications.undoable(t('widgets.generate.switchedModel', { name: model.name }), {
     ...(message ? { message } : {}),
