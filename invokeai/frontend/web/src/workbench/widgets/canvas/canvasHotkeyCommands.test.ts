@@ -475,29 +475,45 @@ describe('new raster layer', () => {
 });
 
 describe('registration tables', () => {
-  const allEntries = [...CANVAS_COMPANION_HOTKEYS, ...CANVAS_ONLY_HOTKEYS, ...CANVAS_HEADER_HOTKEYS];
+  const allEntries: readonly HotkeyTableEntry[] = [
+    ...CANVAS_COMPANION_HOTKEYS,
+    ...CANVAS_ONLY_HOTKEYS,
+    ...CANVAS_HEADER_HOTKEYS,
+  ];
 
   it('mirrors registered defaults and repeat policy in the Canvas catalog', () => {
     const catalogDefaults = Object.fromEntries(
       firstPartyHotkeyCatalog
-        .filter((hotkey) => hotkey.category === 'canvas')
-        .map(({ id, defaultKeys, ignoreRepeat, overrides }) => [id, { defaultKeys, ignoreRepeat, overrides }])
+        .filter((hotkey) => hotkey.category === 'canvas' || hotkey.category === 'splineEdit')
+        .map(({ id, defaultKeys, ignoreRepeat, overrides, preferWhenAvailable }) => [
+          id,
+          { defaultKeys, ignoreRepeat, overrides, preferWhenAvailable },
+        ])
     );
     const registeredDefaults = Object.fromEntries(
-      (allEntries as readonly HotkeyTableEntry[]).map(([id, , keys, options]) => [
+      allEntries.map(([id, , keys, options]) => [
         id,
-        { defaultKeys: [...keys], ignoreRepeat: options?.ignoreRepeat, overrides: options?.overrides },
+        {
+          defaultKeys: [...keys],
+          ignoreRepeat: options?.ignoreRepeat,
+          overrides: options?.overrides,
+          preferWhenAvailable: options?.preferWhenAvailable,
+        },
       ])
     );
 
     expect(registeredDefaults).toEqual(catalogDefaults);
   });
 
-  it('uses unique ids and shares E only between Extrude and Eraser', () => {
+  it('uses unique ids and makes shared Canvas defaults contextual', () => {
     const ids = allEntries.map(([id]) => id);
     const chords = allEntries.flatMap(([, , keys]) => keys);
     expect(new Set(ids).size).toBe(ids.length);
-    expect(chords.filter((chord, index) => chords.indexOf(chord) !== index)).toEqual(['e']);
+    expect(chords.filter((chord, index) => chords.indexOf(chord) !== index).sort()).toEqual(['e', 's', 't']);
+    for (const chord of ['e', 's', 't']) {
+      const entries = allEntries.filter(([, , keys]) => (keys as readonly string[]).includes(chord));
+      expect(entries.filter(([, , , options]) => options?.preferWhenAvailable)).toHaveLength(1);
+    }
     expect(allEntries.filter(([, , keys]) => (keys as readonly string[]).includes('e')).map(([id]) => id)).toEqual([
       'canvas.tool.eraser',
       'canvas.extrudePath',

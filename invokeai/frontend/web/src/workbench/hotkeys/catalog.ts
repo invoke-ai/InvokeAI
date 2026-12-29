@@ -9,6 +9,7 @@ const categoryScopes = {
   canvas: { kind: 'widget', typeIds: ['canvas'] },
   gallery: { kind: 'widget', typeIds: ['gallery'] },
   queue: { kind: 'widget', typeIds: ['queue'] },
+  splineEdit: { kind: 'widget', typeIds: ['canvas'] },
   viewer: { kind: 'widget', typeIds: ['preview'] },
   workflows: { kind: 'widget', typeIds: ['workflow'] },
 } as const satisfies Record<HotkeyCategory, HotkeyScope>;
@@ -113,6 +114,21 @@ export const widgetCycleHotkeys = (
   scope: { kind: 'focused-region' } as const,
 }));
 
+export const SPLINE_EDIT_HOTKEYS = [
+  ['canvas.extrudePath', 'widgets.canvas.commands.extrudePath', ['e'], 'Extrude Path', 'extrude'],
+  ['canvas.splineCorner', 'widgets.layers.vector.corner', ['c'], 'Corner', 'corner'],
+  ['canvas.splineSmooth', 'widgets.layers.vector.smooth', ['s'], 'Smooth', 'smooth'],
+  ['canvas.splineSymmetric', 'widgets.layers.vector.symmetric', ['shift+s'], 'Symmetric', 'symmetric'],
+  ['canvas.splineToggleTaper', 'widgets.layers.vector.toggleTaper', ['t'], 'Toggle Taper', 'taper'],
+  ['canvas.splineResetHandles', 'widgets.layers.vector.resetHandles', ['alt+r'], 'Reset handles', 'resetHandles'],
+  ['canvas.splineSplit', 'widgets.layers.vector.split', ['k'], 'Split', 'split'],
+  ['canvas.splineJoin', 'widgets.layers.vector.join', ['j'], 'Join', 'join'],
+  ['canvas.splineSmoothPath', 'widgets.layers.vector.smoothPathLabel', [], 'Smooth path', 'smoothPath'],
+  ['canvas.splineSmoothPoints', 'widgets.layers.vector.smoothPointsLabel', [], 'Smooth points', 'smoothPoints'],
+  ['canvas.splineDuplicatePath', 'widgets.layers.vector.copyPathButton', ['shift+d'], 'Duplicate path', 'duplicate'],
+  ['canvas.splineExtract', 'widgets.layers.vector.extract', [], 'Extract', 'extract'],
+] as const;
+
 export const firstPartyHotkeyCatalog: HotkeyDefinition[] = [
   OPEN_COMMAND_PALETTE_HOTKEY,
   ...regionFocusHotkeys,
@@ -171,10 +187,12 @@ export const firstPartyHotkeyCatalog: HotkeyDefinition[] = [
   hotkey('canvas', 'tool.marquee', ['m'], { title: 'Select Marquee Tool' }),
   hotkey('canvas', 'tool.shape', ['u'], { title: 'Select Shape Tool' }),
   hotkey('canvas', 'tool.spline', ['s'], { title: 'Select Spline Edit Tool' }),
-  {
-    ...hotkey('canvas', 'extrudePath', ['e'], { ignoreRepeat: true, title: 'Extrude Path' }),
-    overrides: 'canvas.tool.eraser',
-  },
+  ...SPLINE_EDIT_HOTKEYS.map(([id, , keys, title]) => ({
+    ...hotkey('splineEdit', id, [...keys], { ignoreRepeat: true, title }),
+    id,
+    commandId: id,
+    preferWhenAvailable: true,
+  })),
   hotkey('canvas', 'tool.text', ['t'], { title: 'Select Text Tool' }),
   hotkey('canvas', 'tool.gradient', ['g'], { title: 'Select Gradient Tool' }),
   hotkey('canvas', 'tool.colorPicker', ['i'], { title: 'Select Color Picker' }),

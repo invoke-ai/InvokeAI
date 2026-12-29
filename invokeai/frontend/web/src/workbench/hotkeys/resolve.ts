@@ -41,7 +41,7 @@ const isClaimedTarget = (hotkey: RegisteredHotkey, target: EventTarget | null): 
   !hotkey.targetSelector ||
   (typeof Element !== 'undefined' && target instanceof Element && target.matches(hotkey.targetSelector));
 
-export const applyCustomHotkeys = <Hotkey extends { defaultKeys: string[]; id: string }>(
+export const applyCustomHotkeys = <Hotkey extends { defaultKeys: readonly string[]; id: string }>(
   hotkey: Hotkey,
   customHotkeys: Record<string, string[]>
 ): Hotkey & { customized: boolean; keys: string[] } => {
@@ -95,7 +95,10 @@ export const resolveHotkey = ({
     candidates
       .filter(({ hotkey }) => !candidates.some(({ hotkey: other }) => other.overrides === hotkey.id))
       .sort(
-        (left, right) => right.priority - left.priority || customizedRank(right.hotkey) - customizedRank(left.hotkey)
+        (left, right) =>
+          right.priority - left.priority ||
+          Number(!!right.hotkey.preferWhenAvailable) - Number(!!left.hotkey.preferWhenAvailable) ||
+          customizedRank(right.hotkey) - customizedRank(left.hotkey)
       )[0]?.hotkey ?? null
   );
 };

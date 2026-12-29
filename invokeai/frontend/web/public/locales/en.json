@@ -997,6 +997,7 @@
     "bindings": "Hotkey bindings",
     "cancelEdit": "Cancel hotkey edit",
     "categories": {
+      "splineEdit": "Spline Edit",
       "app": "App",
       "canvas": "Canvas",
       "gallery": "Gallery",
@@ -1022,7 +1023,7 @@
     "searchPlaceholder": "Search hotkeys",
     "shadowedBy": "{{title}} takes this key while {{scope}} has focus",
     "shadows": "Takes this key from {{title}} while {{scope}} has focus",
-    "extrudeOverridesEraser": "Takes this key from Eraser when an endpoint of an open path is selected on the active vector layer",
+    "splineContextOverlap": "Spline Edit takes this key when its action is available on Canvas.",
     "title": "Hotkeys"
   },
   "hints": {
@@ -6077,6 +6078,9 @@
         "taperMarkedHint": "Tapers all marked points",
         "toggleTaperHint": "Toggle taper at selected points",
         "splitHint": "Split at selected points",
+        "toggleTaper": "Toggle Taper",
+        "smoothPathLabel": "Smooth path",
+        "smoothPointsLabel": "Smooth points",
         "resetHandles": "Reset handles",
         "resetHandlesHint": "Collapse handles at selected points",
         "joinHint": "Join selected endpoints",

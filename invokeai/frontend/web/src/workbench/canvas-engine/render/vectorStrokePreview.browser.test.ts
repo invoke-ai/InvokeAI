@@ -33,11 +33,15 @@ it('rasterizes a marked taper and replaces its pixels when the live path moves',
     bbox: { x: 0, y: 0, width: 120, height: 100 },
     viewportSize: { width: 120, height: 100 },
   };
-  const render = (paths?: ReturnType<typeof pathAt>[]) => {
+  const otherLayer = { ...layer, id: 'other', strokeColor: '#ff0000', strokeOpacity: 100 };
+  const render = (paths?: ReturnType<typeof pathAt>[], includeOther = false) => {
     overlay.ctx.clearRect(0, 0, 120, 100);
     renderer.draw(overlay.ctx, {
       ...screen,
-      vectorStrokePreview: paths ? { layer, paths, matrix: identity() } : undefined,
+      vectorStrokePreviews: [
+        ...(paths ? [{ layer, paths, matrix: identity() }] : []),
+        ...(includeOther ? [{ layer: otherLayer, paths: [pathAt(25)], matrix: identity() }] : []),
+      ],
     });
   };
   const alpha = (x: number, y: number) => overlay.ctx.getImageData(x, y, 1, 1).data[3];
@@ -49,6 +53,12 @@ it('rasterizes a marked taper and replaces its pixels when the live path moves',
   render([pathAt(70)]);
   expect(alpha(95, 30)).toBe(0);
   expect(alpha(95, 75)).toBe(128);
+  render([pathAt(70)], true);
+  expect(alpha(95, 75)).toBe(128);
+  expect(alpha(95, 30)).toBe(255);
+  render(undefined, true);
+  expect(alpha(95, 75)).toBe(0);
+  expect(alpha(95, 30)).toBe(255);
   render();
   expect(alpha(95, 75)).toBe(0);
 });

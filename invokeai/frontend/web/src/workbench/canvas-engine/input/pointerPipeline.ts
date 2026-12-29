@@ -170,6 +170,7 @@ export const createPointerPipeline = (deps: PointerPipelineDeps): PointerPipelin
   let tempSwitched = false;
   let restoreTempAfterGesture = false;
   let bboxQuickTap = false;
+  let pendingBboxPress: { event: KeyboardEvent; timer: ReturnType<typeof setTimeout> } | null = null;
   let bboxTapTimer: ReturnType<typeof setTimeout> | null = null;
   // A cancelled gesture's pointer keeps reporting pressed moves; they reach a tool only as hover until release.
   let cancelledPointerId: number | null = null;
@@ -347,6 +348,18 @@ export const createPointerPipeline = (deps: PointerPipelineDeps): PointerPipelin
     }
   };
 
+  const finishPendingBboxPress = (start: boolean): void => {
+    const pending = pendingBboxPress;
+    if (!pending) {
+      return;
+    }
+    pendingBboxPress = null;
+    clearTimeout(pending.timer);
+    if (start && !pending.event.defaultPrevented) {
+      beginBboxTempTool();
+    }
+  };
+
   function clearTempHold(): void {
     clearBboxTapTimer();
     tempHold = null;
@@ -397,6 +410,7 @@ export const createPointerPipeline = (deps: PointerPipelineDeps): PointerPipelin
       cancelGesture();
     },
     endForToolSwitch: () => {
+      finishPendingBboxPress(false);
       altPending = false;
       cancelGesture();
       if (tempHold) {
@@ -465,7 +479,13 @@ export const createPointerPipeline = (deps: PointerPipelineDeps): PointerPipelin
         return;
       }
       if (isBboxKey(event) && !event.repeat && ownsSessionKey(event)) {
-        beginBboxTempTool();
+        if (deps.getActiveToolId() === 'spline') {
+          // Wait for the configurable Canvas shortcut to claim C before starting the built-in frame hold.
+          finishPendingBboxPress(false);
+          pendingBboxPress = { event, timer: setTimeout(() => finishPendingBboxPress(true), 0) };
+        } else {
+          beginBboxTempTool();
+        }
       }
       if (event.key === 'Shift' && holdOwner(event) !== null) {
         deps.getActiveTool()?.onModifierKey?.(deps.getToolContext(), 'Shift', true);
@@ -479,6 +499,9 @@ export const createPointerPipeline = (deps: PointerPipelineDeps): PointerPipelin
       pointerFocused = event.target && arrivedByPointer(event.target) ? new WeakRef(event.target) : null;
     },
     onKeyUp: (event) => {
+      if (event.code === 'KeyC') {
+        finishPendingBboxPress(true);
+      }
       const modifier =
         event.code === 'Space' ? 'Space' : isAltKey(event) ? 'Alt' : event.key === 'Shift' ? 'Shift' : null;
       if (modifier) {
@@ -654,6 +677,7 @@ export const createPointerPipeline = (deps: PointerPipelineDeps): PointerPipelin
       deps.getActiveTool()?.onPointerMove?.(deps.getToolContext(), input, [input]);
     },
     reset: () => {
+      finishPendingBboxPress(false);
       cancelGesture();
       if (tempHold) {
         endTempTool();

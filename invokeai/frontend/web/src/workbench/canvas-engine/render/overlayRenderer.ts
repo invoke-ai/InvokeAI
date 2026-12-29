@@ -83,7 +83,7 @@ export interface RectShapePreview {
 }
 
 export interface OverlayState {
-  vectorStrokePreview?: VectorStrokePreview;
+  vectorStrokePreviews?: readonly VectorStrokePreview[];
   vectorEdit?: VectorEditOverlay | null;
   vectorGuides?: readonly VectorGuideLayer[];
   vectorShapePreview?: VectorShapePreview | null;

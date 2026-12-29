@@ -17,10 +17,10 @@ import {
   vectorTraceErrorKey,
 } from '@workbench/widgets/canvas/useStructuralCommit';
 import { EyeIcon, EyeOffIcon, PaintBucketIcon, SquareIcon } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useState, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
 
-type Engine = Pick<CanvasEngineHandle, 'document' | 'layers' | 'tools'>;
+type Engine = Pick<CanvasEngineHandle, 'document' | 'interaction' | 'layers' | 'tools'>;
 const formatPixels = (value: number) => `${value}px`;
 const formatPercent = (value: number) => `${value}%`;
 const formatStrokeWidths = (value: number) => `${Number(value.toFixed(2))}×`;
@@ -95,16 +95,20 @@ const VectorTraceSettings = ({
   const sampleColor = useColorSampler(engine);
   const [failure, setFailure] = useState<string | null>(null);
   const [running, setRunning] = useState(false);
-  const [strokePreview, setStrokePreview] = useState(false);
-  useEffect(() => {
-    if (!strokePreview) {
-      return;
-    }
-    engine.layers.setVectorStrokePreview(layer.id, true);
-    return () => engine.layers.setVectorStrokePreview(layer.id, false);
-  }, [engine, layer.id, strokePreview]);
+  const subscribeStrokePreview = useCallback(
+    (listener: () => void) => engine.interaction.subscribe('vectorStrokePreviewLayerIds', listener),
+    [engine]
+  );
+  const readStrokePreview = useCallback(
+    () => engine.interaction.get('vectorStrokePreviewLayerIds').has(layer.id),
+    [engine, layer.id]
+  );
+  const strokePreview = useSyncExternalStore(subscribeStrokePreview, readStrokePreview, readStrokePreview);
   const { preview, commit } = useStructuralPreview(engine);
-  const toggleStrokePreview = useCallback(() => setStrokePreview((enabled) => !enabled), []);
+  const toggleStrokePreview = useCallback(
+    () => engine.layers.setVectorStrokePreview(layer.id, !readStrokePreview()),
+    [engine, layer.id, readStrokePreview]
+  );
   const taperMode = layer.traceTaperMode ?? (layer.traceTaperEnds ? 'all' : 'off');
   const taperEnabled = taperMode !== 'off';
   const legacyLength =

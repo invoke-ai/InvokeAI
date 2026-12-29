@@ -384,6 +384,7 @@ const attachPointerSurface = async () => {
 };
 
 it('resets the handles of a selected spline point in one undoable edit', async () => {
+  accountLifecycle.activate('spline-handle-tooltip-test');
   const layer = createVectorLayer({ id: 'reset-handles', name: 'Rectangle' });
   layer.paths = [
     {
@@ -411,6 +412,13 @@ it('resets the handles of a selected spline point in one undoable edit', async (
   await expect.element(reset).toBeDisabled();
   await act(() => click(60, 60));
   await expect.element(reset).toBeEnabled();
+  await act(() => reset.hover());
+  await expect.element(page.getByRole('tooltip')).toHaveTextContent('Collapse handles at selected points (Alt+R)');
+  await act(() => patchWorkbenchPreferences({ customHotkeys: { 'canvas.splineResetHandles': ['shift+r'] } }));
+  await expect.element(page.getByRole('tooltip')).toHaveTextContent('Collapse handles at selected points (Shift+R)');
+  await act(() => patchWorkbenchPreferences({ customHotkeys: { 'canvas.splineResetHandles': [] } }));
+  await expect.element(page.getByRole('tooltip')).toHaveTextContent('Collapse handles at selected points');
+  await expect.element(page.getByRole('tooltip')).not.toHaveTextContent('(Shift+R)');
   await act(() => reset.click());
 
   const points = () => engine.interaction.get('vectorEditSession')?.paths[0]?.points;
@@ -721,6 +729,58 @@ describe('mounted Canvas hotkeys', () => {
     expect(anchors()).toHaveLength(3);
     await act(() => userEvent.keyboard('e'));
     expect(engine.interaction.get('activeTool')).toBe('eraser');
+  });
+
+  it('runs Spline Edit shortcuts on the selection and falls back when unavailable', async () => {
+    accountLifecycle.activate('spline-contextual-hotkeys-test');
+    const layer = createVectorLayer({ id: 'key-paths', name: 'Spline' });
+    layer.paths = [
+      {
+        id: 'path',
+        name: null,
+        isClosed: false,
+        points: [
+          { anchor: { x: 60, y: 80 }, inHandle: null, outHandle: { x: 80, y: 70 }, type: 'corner' },
+          { anchor: { x: 140, y: 80 }, inHandle: null, outHandle: null, type: 'corner' },
+          { anchor: { x: 210, y: 100 }, inHandle: null, outHandle: null, type: 'corner' },
+        ],
+      },
+    ];
+    await renderView('completed', { hotkeys: true, staged: false, domRaster: true, selectedLayer: layer });
+    const { engine, click, pointer } = await attachPointerSurface();
+    const session = () => engine.interaction.get('vectorEditSession');
+    const point = () => session()?.paths[0]?.points[0];
+    await act(() => userEvent.keyboard('s'));
+    await act(() => {
+      pointer('pointermove', 60, 80);
+      click(60, 80);
+    });
+    await act(() => userEvent.keyboard('s'));
+    expect(point()?.type).toBe('smooth');
+    await act(() => userEvent.keyboard('{Shift>}s{/Shift}'));
+    expect(point()?.type).toBe('symmetric');
+    await act(() => userEvent.keyboard('c'));
+    expect(engine.interaction.get('activeTool')).toBe('spline');
+    expect(point()?.type).toBe('corner');
+    await act(() => userEvent.keyboard('t'));
+    expect(point()?.taperMarked).toBe(true);
+    await act(() => userEvent.keyboard('{Alt>}r{/Alt}'));
+    expect(point()?.outHandle).toBeNull();
+
+    await act(() =>
+      patchWorkbenchPreferences({
+        customHotkeys: { 'canvas.splineCorner': ['alt+c'] },
+      })
+    );
+    await act(() => userEvent.keyboard('{Delete}'));
+    expect(session()?.paths[0]?.points).toHaveLength(2);
+    await act(() => userEvent.keyboard('{Backspace}'));
+    expect(session()?.paths).toHaveLength(0);
+
+    await act(() => userEvent.keyboard('c'));
+    expect(engine.interaction.get('activeTool')).toBe('bbox');
+    await act(() => userEvent.keyboard('st'));
+    expect(engine.interaction.get('activeTool')).toBe('text');
   });
 
   it('creates one layer and undo step per press, suppresses held repeats, and keeps nudges repeating', async () => {

@@ -198,6 +198,7 @@ export interface WidgetHotkeyContribution {
   ignoreRepeat?: boolean;
   when?: () => boolean;
   overrides?: string;
+  preferWhenAvailable?: boolean;
 }
 
 export interface WidgetCommandPaletteApi {

@@ -32,6 +32,7 @@ const CHANGED_LAYER: SettingLayer = { state: 'default' };
 const SCOPE_LABEL_KEYS: Record<HotkeyCategory, string> = {
   app: 'hotkeys.scopes.focusedPanel',
   canvas: 'hotkeys.categories.canvas',
+  splineEdit: 'hotkeys.categories.canvas',
   gallery: 'hotkeys.categories.gallery',
   queue: 'hotkeys.categories.queue',
   viewer: 'hotkeys.categories.viewer',
@@ -47,13 +48,14 @@ interface HotkeyEntry {
 const CATEGORY_LABEL_KEYS: Record<HotkeyCategory, string> = {
   app: 'hotkeys.categories.app',
   canvas: 'hotkeys.categories.canvas',
+  splineEdit: 'hotkeys.categories.splineEdit',
   gallery: 'hotkeys.categories.gallery',
   queue: 'hotkeys.categories.queue',
   viewer: 'hotkeys.categories.viewer',
   workflows: 'hotkeys.categories.workflows',
 };
 
-const CATEGORY_ORDER: HotkeyCategory[] = ['app', 'canvas', 'workflows', 'viewer', 'gallery', 'queue'];
+const CATEGORY_ORDER: HotkeyCategory[] = ['app', 'canvas', 'splineEdit', 'workflows', 'viewer', 'gallery', 'queue'];
 
 const SEARCH_START_ELEMENT = <Icon as={SearchIcon} boxSize="3.5" />;
 const NO_MATCHES_ICON = <Icon as={SearchIcon} />;
@@ -99,6 +101,9 @@ const shadows = (narrow: HotkeyDefinition, broad: HotkeyDefinition): boolean =>
   (broad.scope.kind === 'global' || broad.scope.kind === 'focused-region');
 
 const canScopesOverlap = (left: HotkeyDefinition, right: HotkeyDefinition): boolean => {
+  if (!!left.preferWhenAvailable !== !!right.preferWhenAvailable) {
+    return false;
+  }
   if (left.overrides === right.id || right.overrides === left.id) {
     return false;
   }
@@ -330,10 +335,17 @@ const HotkeyListRow = ({
     .flatMap((key) => conflictMap.get(key) ?? [])
     .filter((entry) => entry.hotkey.id !== hotkey.id);
   const conflict = sameKey.find((entry) => canScopesOverlap(hotkey, entry.hotkey));
-  const sharesEraserBinding =
-    hotkey.id === 'canvas.extrudePath' && sameKey.some((entry) => entry.hotkey.id === hotkey.overrides);
+  const contextualOverlap = sameKey.find(
+    (entry) =>
+      !!hotkey.preferWhenAvailable !== !!entry.hotkey.preferWhenAvailable &&
+      (hotkey.category === 'canvas' || hotkey.category === 'splineEdit') &&
+      (entry.hotkey.category === 'canvas' || entry.hotkey.category === 'splineEdit' || entry.hotkey.category === 'app')
+  );
   const shadowed = sameKey.find((entry) => shadows(hotkey, entry.hotkey));
-  const shadowedBy = sameKey.find((entry) => shadows(entry.hotkey, hotkey));
+  const shadowedBy =
+    sameKey.find((entry) => !entry.hotkey.preferWhenAvailable && shadows(entry.hotkey, hotkey)) ??
+    sameKey.find((entry) => shadows(entry.hotkey, hotkey));
+  const showContextualOverlap = contextualOverlap && (hotkey.preferWhenAvailable || (!shadowed && !shadowedBy));
   const canSave = !hasDuplicate && !conflict && (isDirty || isEditing);
   const defaultKeys = normalizeKeys(hotkey.defaultKeys);
   const isModified =
@@ -404,9 +416,9 @@ const HotkeyListRow = ({
           <Text color="fg.error" fontSize="xs">
             {t('hotkeys.duplicateBinding')}
           </Text>
-        ) : sharesEraserBinding ? (
+        ) : showContextualOverlap ? (
           <Text color="fg.warning" fontSize="xs">
-            {t('hotkeys.extrudeOverridesEraser')}
+            {t('hotkeys.splineContextOverlap')}
           </Text>
         ) : shadowed ? (
           <Text color="fg.warning" fontSize="xs">

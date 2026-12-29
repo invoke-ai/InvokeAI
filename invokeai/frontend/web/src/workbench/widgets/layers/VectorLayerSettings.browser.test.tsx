@@ -99,8 +99,6 @@ it('edits and undoes layer appearance independently of another vector layer and 
   expect(eyeBounds.top + eyeBounds.height / 2).toBeCloseTo(strokeBounds.top + strokeBounds.height / 2);
   await act(() => livePreview.click());
   await expect.element(livePreview).toHaveAttribute('aria-pressed', 'true');
-  await act(() => livePreview.click());
-  await expect.element(livePreview).toHaveAttribute('aria-pressed', 'false');
   expect(document()).toBe(beforePreview);
 
   const opacity = page.getByRole('slider', { name: 'Stroke opacity', exact: true });
@@ -157,10 +155,18 @@ it('edits and undoes layer appearance independently of another vector layer and 
 
   await act(() => store.commands.canvas.apply(project.id, { type: 'setCanvasSelectedLayer', id: 'b' }));
   await expect.element(width).toHaveAttribute('aria-valuenow', '3');
+  await expect.element(livePreview).toHaveAttribute('aria-pressed', 'false');
+  await act(() => livePreview.click());
+  await expect.element(livePreview).toHaveAttribute('aria-pressed', 'true');
   await act(() => liveEngine.interaction.set('brushOptions', { ...brush, color: '#ff00ff', size: 80 }));
   expect(layer('a').strokeColor).toBe(previewed);
   expect(layer('a').strokeWidth).toBe(18);
   expect(layer('b')).toEqual(b);
   await act(() => store.commands.canvas.apply(project.id, { type: 'setCanvasSelectedLayer', id: 'a' }));
   await expect.element(width).toHaveAttribute('aria-valuenow', '18');
+  await expect.element(livePreview).toHaveAttribute('aria-pressed', 'true');
+  await act(() => livePreview.click());
+  await expect.element(livePreview).toHaveAttribute('aria-pressed', 'false');
+  await act(() => store.commands.canvas.apply(project.id, { type: 'setCanvasSelectedLayer', id: 'b' }));
+  await expect.element(livePreview).toHaveAttribute('aria-pressed', 'true');
 });

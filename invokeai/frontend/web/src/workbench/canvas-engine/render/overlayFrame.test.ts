@@ -141,7 +141,7 @@ describe('the transform frame', () => {
 
 it('lets the vector eye hide only guides and restores the preview when the layer is re-enabled', () => {
   const vector = createVectorLayer({ id: 'spline', name: 'Spline' });
-  harness.deps = { ...harness.deps, getVectorStrokePreviewLayerId: () => vector.id };
+  harness.stores.vectorStrokePreviewLayerIds.set(new Set([vector.id]));
   const frame = (overrides: { isEnabled?: boolean; isHidden?: boolean }) =>
     describeOverlay(
       documentOf([], {
@@ -152,23 +152,39 @@ it('lets the vector eye hide only guides and restores the preview when the layer
 
   const visible = frame({});
   expect(visible.vectorGuides).toHaveLength(1);
-  expect(visible.vectorStrokePreview?.layer.id).toBe(vector.id);
+  expect(visible.vectorStrokePreviews?.map(({ layer }) => layer.id)).toEqual([vector.id]);
 
   const guidesHidden = frame({ isHidden: true });
   expect(guidesHidden.vectorGuides).toEqual([]);
-  expect(guidesHidden.vectorStrokePreview?.layer.id).toBe(vector.id);
+  expect(guidesHidden.vectorStrokePreviews?.map(({ layer }) => layer.id)).toEqual([vector.id]);
 
   const disabled = frame({ isHidden: true, isEnabled: false });
   expect(disabled.vectorGuides).toEqual([]);
-  expect(disabled.vectorStrokePreview).toBeUndefined();
+  expect(disabled.vectorStrokePreviews).toEqual([]);
 
   const reEnabled = frame({ isHidden: true, isEnabled: true });
   expect(reEnabled.vectorGuides).toEqual([]);
-  expect(reEnabled.vectorStrokePreview?.layer.id).toBe(vector.id);
+  expect(reEnabled.vectorStrokePreviews?.map(({ layer }) => layer.id)).toEqual([vector.id]);
 
   const disabledWithGuides = frame({ isEnabled: false });
   expect(disabledWithGuides.vectorGuides).toEqual([]);
-  expect(disabledWithGuides.vectorStrokePreview).toBeUndefined();
+  expect(disabledWithGuides.vectorStrokePreviews).toEqual([]);
+});
+
+it('keeps enabled stroke previews visible when another layer is selected', () => {
+  const a = createVectorLayer({ id: 'a', name: 'A' });
+  const b = createVectorLayer({ id: 'b', name: 'B' });
+  const stacks = stacksFrom([a, b]);
+  const previews = (selectedLayerId: string) =>
+    describeOverlay(documentOf([], { stacks, selectedLayerId })).vectorStrokePreviews?.map(({ layer }) => layer.id);
+
+  harness.stores.vectorStrokePreviewLayerIds.set(new Set(['a']));
+  expect(previews('a')).toEqual(['a']);
+  expect(previews('b')).toEqual(['a']);
+
+  harness.stores.vectorStrokePreviewLayerIds.set(new Set(['a', 'b']));
+  expect(previews('b')).toEqual(['b', 'a']);
+  expect(previews('a')).toEqual(['b', 'a']);
 });
 
 describe('the marching ants', () => {

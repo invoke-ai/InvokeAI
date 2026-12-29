@@ -342,7 +342,7 @@ it('uses each layer’s stroke color and width for individual path rendering', a
         })
       ).toEqual({ status: 'committed' });
       const entry = h.installed[0]!;
-      expect(h.document().stacks.raster[0]?.transform).toMatchObject({ scaleX: 1, scaleY: 1 });
+      expect(h.document().stacks.raster[0]).toMatchObject({ transform: { scaleX: 1, scaleY: 1 } });
       const pixel = (y: number) =>
         Array.from(entry.surface.ctx.getImageData(50 - entry.rect.x, y - entry.rect.y, 1, 1).data);
       expect(pixel(0)).toEqual(expected);

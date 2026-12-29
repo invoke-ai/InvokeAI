@@ -1,9 +1,17 @@
+import type { SplineEditAction } from '@workbench/canvas-engine/api';
 import type { ToolFormProps } from '@workbench/widgets/canvas/tool-presentation/toolFormContracts';
 
 import { Box, Grid, Stack, Text } from '@chakra-ui/react';
 import { Button } from '@platform/ui/Button';
 import { SegmentedControl } from '@platform/ui/SegmentedControl';
 import { Tooltip } from '@platform/ui/Tooltip';
+import {
+  applyCustomHotkeys,
+  firstPartyHotkeyCatalog,
+  formatHotkeyLabel,
+  SPLINE_EDIT_HOTKEYS,
+} from '@workbench/hotkeys';
+import { useWorkbenchPreferenceSelector } from '@workbench/settings/store';
 import { useVectorEditSession } from '@workbench/widgets/canvas/engineStoreHooks';
 import { PropertyControlRow } from '@workbench/widgets/canvas/tool-presentation/PropertyPrimitives';
 import { useCallback, useMemo, type ReactNode } from 'react';
@@ -49,19 +57,46 @@ const SplineActionRow = ({
   </Grid>
 );
 
+const deleteBinding = firstPartyHotkeyCatalog.find(({ id }) => id === 'canvas.deleteSelected')!;
+const tooltipBindings = [
+  ...SPLINE_EDIT_HOTKEYS.map(([id, , keys, , action]) => [action, { id, defaultKeys: keys }] as const),
+  ['deletePath', deleteBinding] as const,
+];
+
 export const SplineSettings = ({ engine }: ToolFormProps) => {
   const { t } = useTranslation();
   const editing = useVectorEditSession(engine);
   const api = engine.layers.vectorEdit;
   const label = (key: string) => t(`widgets.layers.vector.${key}`);
+  const customHotkeys = useWorkbenchPreferenceSelector((preferences) => preferences.customHotkeys);
+  const shortcutLabels = useMemo(
+    () =>
+      new Map(
+        tooltipBindings.map(([action, binding]) => [
+          action,
+          applyCustomHotkeys(binding, customHotkeys)
+            .keys.map((key) => formatHotkeyLabel(key))
+            .join(' / '),
+        ])
+      ),
+    [customHotkeys]
+  );
+  const hint = useCallback(
+    (key: string, action?: SplineEditAction | 'deletePath') => {
+      const description = t(`widgets.layers.vector.${key}`);
+      const hotkey = action && shortcutLabels.get(action);
+      return hotkey ? t('widgets.canvas.tools.withHotkey', { label: description, hotkey }) : description;
+    },
+    [shortcutLabels, t]
+  );
   const pointTypeOptions = useMemo(
     () =>
       (['corner', 'smooth', 'symmetric'] as const).map((type) => ({
         value: type,
         label: t(`widgets.layers.vector.${type}`),
-        tooltip: t(`widgets.layers.vector.${type}HandlesHint`),
+        tooltip: hint(`${type}HandlesHint`, type),
       })),
-    [t]
+    [hint, t]
   );
   const setPointType = useCallback(
     (type: string) => api.setPointType(type as 'corner' | 'smooth' | 'symmetric'),
@@ -103,7 +138,7 @@ export const SplineSettings = ({ engine }: ToolFormProps) => {
             onChange={setPointType}
           />
         </Box>
-        <Tooltip content={label('toggleTaperHint')}>
+        <Tooltip content={hint('toggleTaperHint', 'taper')}>
           <Button
             aria-pressed={allMarked}
             disabled={selectedNodes.length === 0}
@@ -116,17 +151,17 @@ export const SplineSettings = ({ engine }: ToolFormProps) => {
         </Tooltip>
       </Stack>
       <SplineActionRow columns={3} label={label('pointsTitle')}>
-        <Tooltip content={label('resetHandlesHint')}>
+        <Tooltip content={hint('resetHandlesHint', 'resetHandles')}>
           <Button colorPalette="gray" disabled={!hasHandles} size="sm" variant="ghost" onClick={api.resetPointHandles}>
             {label('resetHandles')}
           </Button>
         </Tooltip>
-        <Tooltip content={label('splitHint')}>
+        <Tooltip content={hint('splitHint', 'split')}>
           <Button colorPalette="gray" disabled={!editing?.canSplit} size="sm" variant="ghost" onClick={api.split}>
             {label('split')}
           </Button>
         </Tooltip>
-        <Tooltip content={label('joinHint')}>
+        <Tooltip content={hint('joinHint', 'join')}>
           <Button colorPalette="gray" disabled={!editing?.canJoin} size="sm" variant="ghost" onClick={api.join}>
             {label('join')}
           </Button>
@@ -147,12 +182,12 @@ export const SplineSettings = ({ engine }: ToolFormProps) => {
         <PropertyControlRow label={label('smooth')}>
           <Box gridColumn="2 / -1" minW="0">
             <SplineActionRow label={label('smooth')}>
-              <Tooltip content={label('smoothPathHint')}>
+              <Tooltip content={hint('smoothPathHint', 'smoothPath')}>
                 <Button colorPalette="gray" disabled={!active} size="sm" variant="ghost" onClick={smoothPath}>
                   {label('pathPropertiesTitle')}
                 </Button>
               </Tooltip>
-              <Tooltip content={label('smoothPointsHint')}>
+              <Tooltip content={hint('smoothPointsHint', 'smoothPoints')}>
                 <Button colorPalette="gray" disabled={!selected} size="sm" variant="ghost" onClick={smoothPoints}>
                   {label('pointsTitle')}
                 </Button>
@@ -161,17 +196,17 @@ export const SplineSettings = ({ engine }: ToolFormProps) => {
           </Box>
         </PropertyControlRow>
         <SplineActionRow columns={3} label={label('pathPropertiesTitle')}>
-          <Tooltip content={label('duplicatePathHint')}>
+          <Tooltip content={hint('duplicatePathHint', 'duplicate')}>
             <Button colorPalette="gray" disabled={!active} size="sm" variant="ghost" onClick={api.copyPath}>
               {label('copyPathButton')}
             </Button>
           </Tooltip>
-          <Tooltip content={label('extractPathHint')}>
+          <Tooltip content={hint('extractPathHint', 'extract')}>
             <Button colorPalette="gray" disabled={!active} size="sm" variant="ghost" onClick={api.extractPath}>
               {label('extract')}
             </Button>
           </Tooltip>
-          <Tooltip content={label('deletePathHint')}>
+          <Tooltip content={hint('deletePathHint', selected ? undefined : 'deletePath')}>
             <Button colorPalette="gray" disabled={!active} size="sm" variant="ghost" onClick={api.deletePath}>
               {label('deletePathButton')}
             </Button>

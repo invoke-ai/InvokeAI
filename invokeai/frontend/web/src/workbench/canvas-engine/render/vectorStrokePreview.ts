@@ -60,63 +60,54 @@ const sameMatrix = (a: Mat2d, b: Mat2d) =>
 
 const sameRect = (a: Rect, b: Rect) => a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
 
+interface StrokePreviewCache {
+  source: VectorStrokePreview;
+  prepared: ReturnType<typeof prepare>;
+  raster: { rect: Rect; surface: RasterSurface; pixelWidth: number; pixelHeight: number } | null;
+}
+
 export const createVectorStrokePreviewRenderer = (backend: RasterBackend) => {
-  let previous: VectorStrokePreview | undefined;
-  let prepared: ReturnType<typeof prepare> = null;
-  let raster: { rect: Rect; surface: RasterSurface; pixelWidth: number; pixelHeight: number } | null = null;
+  const cache = new Map<string, StrokePreviewCache>();
 
-  const clear = () => {
-    previous = undefined;
-    prepared = null;
-    raster = null;
-  };
-
-  const drawPreview = (
-    ctx: RasterSurface['ctx'],
-    { vectorStrokePreview: preview, view, viewportSize }: OverlayState
-  ): void => {
-    if (!preview) {
-      clear();
-      return;
-    }
-    const inverse = invert(view);
-    if (!inverse) {
-      return;
-    }
+  const drawLayer = (ctx: RasterSurface['ctx'], preview: VectorStrokePreview, visible: Rect, maxSide: number) => {
+    let entry = cache.get(preview.layer.id);
+    const previous = entry?.source;
     const geometryChanged =
       !previous ||
       previous.paths !== preview.paths ||
       previous.layer !== preview.layer ||
       !sameMatrix(previous.matrix, preview.matrix);
-    if (geometryChanged) {
-      prepared = prepare(preview);
-      previous = preview;
+    if (!entry || geometryChanged) {
+      entry = { source: preview, prepared: prepare(preview), raster: entry?.raster ?? null };
+      cache.set(preview.layer.id, entry);
     }
+    const { prepared } = entry;
     if (!prepared) {
-      raster = null;
+      entry.raster = null;
       return;
     }
-    const { width, height } = viewportSize;
-    const visible = polygonBounds([
-      applyToPoint(inverse, { x: 0, y: 0 }),
-      applyToPoint(inverse, { x: width, y: 0 }),
-      applyToPoint(inverse, { x: width, y: height }),
-      applyToPoint(inverse, { x: 0, y: height }),
-    ]);
-    const clipped = intersect(prepared.bounds, expand(visible, 2));
+    const clipped = intersect(prepared.bounds, visible);
     if (!clipped) {
-      raster = null;
+      entry.raster = null;
       return;
     }
     const rect = roundOut(clipped);
-    if (geometryChanged || !raster || !sameRect(raster.rect, rect)) {
-      // Rasterize on the document pixel grid. At distant zoom levels, bound the backing surface.
-      const scale = Math.min(1, MAX_PREVIEW_SIDE / Math.max(rect.width, rect.height));
-      const pixelWidth = Math.ceil(rect.width * scale);
-      const pixelHeight = Math.ceil(rect.height * scale);
+    const scale = Math.min(1, maxSide / Math.max(rect.width, rect.height));
+    const pixelWidth = Math.min(maxSide, Math.ceil(rect.width * scale));
+    const pixelHeight = Math.min(maxSide, Math.ceil(rect.height * scale));
+    let { raster } = entry;
+    if (
+      geometryChanged ||
+      !raster ||
+      !sameRect(raster.rect, rect) ||
+      raster.pixelWidth !== pixelWidth ||
+      raster.pixelHeight !== pixelHeight ||
+      raster.surface.width > maxSide ||
+      raster.surface.height > maxSide
+    ) {
       // Round allocation up so small changes to the bounds during a drag reuse the backing store.
-      const backingWidth = Math.ceil(pixelWidth / 64) * 64;
-      const backingHeight = Math.ceil(pixelHeight / 64) * 64;
+      const backingWidth = Math.min(maxSide, Math.ceil(pixelWidth / 64) * 64);
+      const backingHeight = Math.min(maxSide, Math.ceil(pixelHeight / 64) * 64);
       const surface = raster?.surface ?? backend.createSurface(backingWidth, backingHeight);
       if (surface.width !== backingWidth || surface.height !== backingHeight) {
         surface.resize(backingWidth, backingHeight);
@@ -140,10 +131,9 @@ export const createVectorStrokePreviewRenderer = (backend: RasterBackend) => {
         }
       }
       raster = { rect, surface, pixelWidth, pixelHeight };
+      entry.raster = raster;
     }
     ctx.save();
-    ctx.transform(view.a, view.b, view.c, view.d, view.e, view.f);
-    ctx.imageSmoothingEnabled = false;
     ctx.globalAlpha *= prepared.appearance.opacity;
     ctx.drawImage(
       raster.surface.canvas,
@@ -158,5 +148,43 @@ export const createVectorStrokePreviewRenderer = (backend: RasterBackend) => {
     );
     ctx.restore();
   };
-  return { draw: drawPreview, clear };
+  const drawPreview = (
+    ctx: RasterSurface['ctx'],
+    { vectorStrokePreviews: previews, view, viewportSize }: OverlayState
+  ): void => {
+    if (!previews?.length) {
+      cache.clear();
+      return;
+    }
+    const inverse = invert(view);
+    if (!inverse) {
+      return;
+    }
+    const enabledIds = new Set(previews.map(({ layer }) => layer.id));
+    for (const id of cache.keys()) {
+      if (!enabledIds.has(id)) {
+        cache.delete(id);
+      }
+    }
+    const { width, height } = viewportSize;
+    const visible = expand(
+      polygonBounds([
+        applyToPoint(inverse, { x: 0, y: 0 }),
+        applyToPoint(inverse, { x: width, y: 0 }),
+        applyToPoint(inverse, { x: width, y: height }),
+        applyToPoint(inverse, { x: 0, y: height }),
+      ]),
+      2
+    );
+    // Bound the combined backing stores to the same pixel budget as a single preview.
+    const maxSide = Math.max(1, Math.floor(MAX_PREVIEW_SIDE / Math.sqrt(previews.length)));
+    ctx.save();
+    ctx.transform(view.a, view.b, view.c, view.d, view.e, view.f);
+    ctx.imageSmoothingEnabled = false;
+    for (const preview of previews) {
+      drawLayer(ctx, preview, visible, maxSide);
+    }
+    ctx.restore();
+  };
+  return { draw: drawPreview, clear: () => cache.clear() };
 };

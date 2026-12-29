@@ -1,4 +1,8 @@
-import type { CanvasEditRefusal, StructuralCommitResult } from '@workbench/canvas-engine/capabilities';
+import type {
+  CanvasEditRefusal,
+  SplineEditAction,
+  StructuralCommitResult,
+} from '@workbench/canvas-engine/capabilities';
 import type {
   CanvasBezierPathContract,
   CanvasBezierPointContract,
@@ -323,6 +327,37 @@ export class VectorEditingController implements Tool {
       return ref;
     }
   }
+
+  canRunShortcut = (action: SplineEditAction): boolean => {
+    if (action === 'extrude') {
+      return this.canExtrude() && !this.options.isGestureActive();
+    }
+    const state = this.options.session.get();
+    if (!state || !this.actionReady() || this.options.getToolId() !== 'spline') {
+      return false;
+    }
+    switch (action) {
+      case 'split':
+        return state.canSplit;
+      case 'join':
+        return state.canJoin;
+      case 'resetHandles':
+        return state.selectedPoints.some(({ pathId, pointIndex }) => {
+          const point = state.paths.find(({ id }) => id === pathId)?.points[pointIndex];
+          return point?.inHandle || point?.outHandle;
+        });
+      case 'corner':
+      case 'smooth':
+      case 'symmetric':
+      case 'taper':
+      case 'smoothPoints':
+        return state.selectedPoints.length > 0;
+      case 'smoothPath':
+      case 'duplicate':
+      case 'extract':
+        return state.activePathId !== null;
+    }
+  };
 
   canExtrude = (): boolean =>
     this.options.getToolId() === 'spline' && (this.extrusion !== null || (this.ready() && !!this.extrusionEndpoint()));

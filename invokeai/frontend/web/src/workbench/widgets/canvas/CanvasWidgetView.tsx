@@ -51,7 +51,7 @@ import { CanvasEditRefusalNotices } from './CanvasEditRefusalNotices';
 import { CanvasFrameLockFeed } from './CanvasFrameLockFeed';
 import { CanvasFrameSizeReadout } from './CanvasFrameSizeReadout';
 import { CanvasGlobalContextMenu } from './CanvasGlobalContextMenu';
-import { CANVAS_ONLY_HOTKEYS, executeCanvasHotkeyCommand } from './canvasHotkeyCommands';
+import { CANVAS_ONLY_HOTKEYS, executeCanvasHotkeyCommand, getSplineHotkeyAction } from './canvasHotkeyCommands';
 import { findCanvasImageDropDestination, resolveCanvasImageDrop, type CanvasImageDropData } from './canvasImageDnd';
 import { CanvasImageDropOverlay } from './CanvasImageDropOverlay';
 import { CanvasSaveToGallerySubmenu } from './CanvasSaveToGallerySubmenu';
@@ -135,13 +135,17 @@ const CanvasHotkeyRegistration = ({
   t: TFunction;
 }) => {
   const executeCommand = useEffectEvent(execute);
-  const canExtrude = useEffectEvent(() => engine?.layers.vectorEdit.canExtrude() ?? false);
+  const canRunSplineShortcut = useEffectEvent(
+    (action: NonNullable<ReturnType<typeof getSplineHotkeyAction>>) =>
+      engine?.layers.vectorEdit.canRunShortcut(action) ?? false
+  );
   // useMountEffect is the repository's mount/unmount effect boundary.
   /* eslint-disable react-hooks/rules-of-hooks */
   useMountEffect(() => {
     const entries: readonly HotkeyTableEntry[] = [...CANVAS_COMPANION_HOTKEYS, ...CANVAS_ONLY_HOTKEYS];
     const disposers = entries.flatMap(([id, titleKey, defaultKeys, options]) => {
       const title = t(titleKey);
+      const splineAction = getSplineHotkeyAction(id);
       return [
         commands.register({ handler: () => executeCommand(id), id, title }),
         hotkeys.register({
@@ -151,7 +155,7 @@ const CanvasHotkeyRegistration = ({
           id,
           title,
           ...options,
-          ...(id === 'canvas.extrudePath' ? { when: () => canExtrude() } : {}),
+          ...(splineAction ? { when: () => canRunSplineShortcut(splineAction) } : {}),
         }),
       ];
     });

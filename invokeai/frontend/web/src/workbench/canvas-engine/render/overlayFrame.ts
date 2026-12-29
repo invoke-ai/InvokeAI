@@ -47,7 +47,6 @@ export interface CreateOverlayFrameDeps {
   readonly stores: EngineStores;
   readonly selection: SelectionState;
   readonly transformOverrides: LayerTransformOverrides;
-  readonly getVectorStrokePreviewLayerId?: () => string | null;
   readonly getActiveToolId: () => ToolId;
   readonly getFloatingSelection: () => FloatingSelection | null;
   readonly getOverlayCursor: () => OverlayCursor | null;
@@ -166,8 +165,8 @@ export const createOverlayFrame = (deps: CreateOverlayFrameDeps): OverlayFrame =
       const samSession = stores.samInteraction.get();
       const edit = stores.vectorEditSession.get();
       let vectorEdit: VectorEditOverlay | null = null;
-      const previewLayerId = deps.getVectorStrokePreviewLayerId?.();
-      let vectorStrokePreview: VectorStrokePreview | undefined;
+      const previewLayerIds = stores.vectorStrokePreviewLayerIds.get();
+      const vectorStrokePreviews: VectorStrokePreview[] = [];
       const vectorGuides: VectorGuideLayer[] = [];
       // Hover and ants ticks describe every frame; documents without vectors skip the leaf walk.
       for (const leaf of doc.stacks.vector?.length ? compileDocumentLeaves(doc) : []) {
@@ -179,8 +178,8 @@ export const createOverlayFrame = (deps: CreateOverlayFrameDeps): OverlayFrame =
           ? fromTRS({ x: transform.x, y: transform.y }, transform.rotation, transform.scaleX, transform.scaleY)
           : leaf.worldTransform;
         const paths = edit?.layerId === leaf.id ? edit.paths : leaf.layer.paths;
-        if (leaf.id === previewLayerId && leaf.id === doc.selectedLayerId && leaf.layer.strokeEnabled !== false) {
-          vectorStrokePreview = { layer: leaf.layer, paths, matrix };
+        if (previewLayerIds.has(leaf.id) && leaf.layer.strokeEnabled !== false && leaf.layer.strokeOpacity !== 0) {
+          vectorStrokePreviews.push({ layer: leaf.layer, paths, matrix });
         }
         if (leaf.documentHidden) {
           continue;
@@ -199,7 +198,7 @@ export const createOverlayFrame = (deps: CreateOverlayFrameDeps): OverlayFrame =
       return {
         vectorEdit,
         vectorGuides,
-        vectorStrokePreview,
+        vectorStrokePreviews: vectorStrokePreviews.reverse(),
         vectorShapePreview: stores.vectorShapePreview.get(),
         bbox: bboxPreview ?? doc.bbox,
         bboxHandles: activeTool === 'bbox',

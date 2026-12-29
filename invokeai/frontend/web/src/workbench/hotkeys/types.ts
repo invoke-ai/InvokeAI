@@ -1,7 +1,7 @@
 import type { WidgetRegion } from '@workbench/layoutContracts';
 import type { WidgetContributionSource, WidgetInstanceId, WidgetTypeId } from '@workbench/widgetContracts';
 
-export type HotkeyCategory = 'app' | 'canvas' | 'gallery' | 'queue' | 'viewer' | 'workflows';
+export type HotkeyCategory = 'app' | 'canvas' | 'gallery' | 'queue' | 'splineEdit' | 'viewer' | 'workflows';
 
 export type HotkeyScope =
   | { kind: 'global' }
@@ -27,6 +27,7 @@ export interface HotkeyDefinition {
   when?: () => boolean;
   /** A binding that yields to this command when both are eligible for the same press. */
   overrides?: string;
+  preferWhenAvailable?: boolean;
   /** Claim the key only while the press targets an element matching this selector; elsewhere it keeps its meaning. */
   targetSelector?: string;
   unavailableReason?: string;

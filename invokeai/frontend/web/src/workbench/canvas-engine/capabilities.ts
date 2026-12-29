@@ -172,6 +172,7 @@ export type PsdExportStatus = 'idle' | 'preparing' | 'serializing' | 'downloadin
 
 export interface CanvasInteractionState {
   vectorEditSession: VectorEditSession | null;
+  vectorStrokePreviewLayerIds: ReadonlySet<string>;
   psdExportStatus: PsdExportStatus;
   activeTool: ToolId;
   bboxGrid: number;
@@ -677,7 +678,22 @@ export type BeginTransformResult =
   | 'ineligible'
   | SubsetOf<CanvasTransactionOutcome, 'busy'>;
 
+export type SplineEditAction =
+  | 'extrude'
+  | 'corner'
+  | 'smooth'
+  | 'symmetric'
+  | 'taper'
+  | 'resetHandles'
+  | 'split'
+  | 'join'
+  | 'smoothPath'
+  | 'smoothPoints'
+  | 'duplicate'
+  | 'extract';
+
 export interface CanvasVectorEditCapability {
+  canRunShortcut(action: SplineEditAction): boolean;
   createLayer(input: { id: string; name?: string }): CanvasVectorLayerContract | null;
   transformPath(): void;
   extractPath(): void;

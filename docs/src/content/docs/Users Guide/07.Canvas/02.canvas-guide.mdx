@@ -78,11 +78,15 @@ In the tool's Properties, **Corner**, **Smooth** and **Symmetric** apply to the 
 
 Right-click a path, or select it and press **Shift+F10** with the canvas focused, to open the path menu. **Transform Path** opens a frame around the active path or around all fully selected paths if you have selected several. Use the shared frame to move, rotate, or scale the group with the paths still separate. Each completed gesture is one undo step.
 
+The **Spline Edit** group in Shortcut Manager lets you rebind the editing commands individually. The defaults are **E** for Extrude path, **C** for Corner, **S** for Smooth, **Shift+S** for Symmetric, **T** for Toggle Taper, **Alt+R** for Reset handles, **K** for Split, **J** for Join, and **Shift+D** for Duplicate path. Smooth path, Smooth points, and Extract start without a shortcut.
+
+A spline shortcut takes precedence when Spline Edit is active and the action is available. The shared Canvas deletion shortcut (Delete or Backspace by default) removes selected nodes, or deletes the active path when no nodes are selected.
+
 Right-click a node for **Delete point** or a curve between nodes for **Delete Path**. **Delete point** is available when at least two nodes will remain on an open path or three on a closed path.
 
 To render the entire vector layer, choose **Trace/Fill** in the vector layer's Properties. **Fill** and **Stroke** determine whether this renders filled regions, traced lines, or both. **Stroke opacity** applies to the whole traced stroke, including where paths overlap, and leaves the fill unchanged. **Trace Path** always traces the individual path; **Fill Path** fills the individual closed path.
 
-Use the eye button in the **Stroke** row to preview the traced stroke and taper while editing. The preview is visible only while editing the selected layer's Properties and does not create a raster layer. In the Layers panel, the vector layer eye controls the guides, and the blue dot disables both the guides and the stroke preview.
+Use the eye button in the **Stroke** row to preview the traced stroke and taper while editing. Each vector layer remembers its preview setting during the Canvas session. An enabled preview stays visible when you select another layer and does not create a raster layer. In the Layers panel, the vector layer eye controls the guides, and the blue dot disables both the guides and the stroke preview.
 
 Right-click a closed path in **Spline Edit** to use its interior in either of these ways:
 
