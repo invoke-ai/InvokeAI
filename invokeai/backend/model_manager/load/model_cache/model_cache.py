@@ -569,12 +569,10 @@ class ModelCache:
     execution_device.
 
     Models are moved between the storage_device and the execution_device as necessary. Cache size limits are enforced
-    on both the storage_device and the execution_device. The execution_device cache uses a smallest-first offload
-    policy. The storage_device cache uses a least-recently-used (LRU) offload policy.
-
-    Note: Neither of these offload policies has really been compared against alternatives. It's likely that different
-    policies would be better, although the optimal policies are likely heavily dependent on usage patterns and HW
-    configuration.
+    on both the storage_device and the execution_device. When the execution_device needs room, unused models (those the
+    current and the three preceding sessions on this device did not use, see `begin_session`) are offloaded before
+    recently used ones; within both, text encoders come before other models, and smaller models before larger ones. The
+    storage_device cache uses a least-recently-used (LRU) offload policy.
 
     A locked entry is pinned into the execution_device: `lock()` returns False only when a paced move needs
     `continue_lock()` to finish the transfer, and `unlock()` releases it.
@@ -655,6 +653,8 @@ class ModelCache:
 
         self._cached_models: Dict[str, CacheRecord] = {}
         self._cache_stack: List[str] = []
+        # Advanced by `begin_session`; records note it when they are used.
+        self._session_number = 0
         # Locks on this cache's records, detached ones included (see `locks_held`); changed only with `_lock` held.
         self._locks_held = 0
 
@@ -767,6 +767,12 @@ class ModelCache:
     def calibration_capacity(self) -> int:
         """Capacity for the measured lock of a working-memory calibration."""
         return self.memory_manager.calibration_capacity()
+
+    @synchronized
+    def begin_session(self) -> None:
+        """Count a session that runs on or borrows this device, so that VRAM offloading can tell the models recent
+        sessions used from unused ones."""
+        self._session_number += 1
 
     @property
     @synchronized
@@ -1195,6 +1201,7 @@ class ModelCache:
         cache_record = CacheRecord(
             key=key,
             cached_model=wrapped_model,
+            last_used_session=self._session_number,
             awaiting_first_use=not prefetch and not claim_admission and worker_running and not shutting_down,
         )
         # An admission after shutdown() (reachable, see above) missed the shutdown sweep, so
@@ -1944,6 +1951,7 @@ class ModelCache:
                 self.memory_manager.device_reserve_bytes(working_mem_bytes), ram_only=ram_only
             )
         cache_entry.lock(ram_only=ram_only)
+        cache_entry.last_used_session = self._session_number
         self._locks_held += 1
 
     def _unpin(self, cache_entry: CacheRecord, *, ram_only: bool = False) -> None:

@@ -17,6 +17,7 @@ _WAN_FOLDER_STORAGE_VARIANTS = frozenset(
     f"{WAN_FOLDER_STORAGE_PREFIX}{suffix}" for suffix in ("cpu", "float32", "bfloat16", "tokenizer")
 )
 _LEGACY_T5_SUBMODELS = frozenset({SubModelType.TextEncoder2.value, SubModelType.TextEncoder3.value})
+_TEXT_ENCODER_SUBMODELS = _LEGACY_T5_SUBMODELS | {SubModelType.TextEncoder.value}
 
 
 def get_model_cache_key(
@@ -39,6 +40,16 @@ def get_model_part_cache_key(model_key: str, part: str, path: Path) -> str:
     loader's submodel, role and storage entries. The path keeps a record repointed to another file from reusing it.
     """
     return f"{model_key}:part:{part}:{path}"
+
+
+def is_text_encoder_cache_key(cache_key: str) -> bool:
+    """Whether the key is that of a text encoder submodel, whatever its role or storage variant."""
+    parts = cache_key.split(":")
+    if parts[-1].startswith("storage="):
+        parts.pop()
+    if parts[-1] in _ROLE_SUFFIXES:
+        parts.pop()
+    return len(parts) > 1 and parts[-1] in _TEXT_ENCODER_SUBMODELS
 
 
 def model_key_from_cache_key(cache_key: str) -> str:

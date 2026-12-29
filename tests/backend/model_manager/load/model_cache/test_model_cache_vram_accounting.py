@@ -493,7 +493,7 @@ def test_offloading_under_expandable_segments_stops_once_enough_is_free(
     monkeypatch.setattr(TorchDevice, "empty_cache", empty_cache)
     monkeypatch.setattr(cache.memory_manager, "_move_model_to_ram", MagicMock(side_effect=move_to_ram))
     for key in "ABC":
-        entry = MagicMock(key=key, is_locked=False)
+        entry = MagicMock(key=key, is_locked=False, last_used_session=0)
         entry.cached_model.total_bytes.return_value = 4 * GB
         cache._cached_models[key] = entry
 
@@ -674,6 +674,7 @@ class _Resident:
     """An unlocked cache entry as the offload reads it: its size and how much of it is still on the device."""
 
     is_locked = False
+    last_used_session = 0
 
     def __init__(self, key: str, size: int):
         self.key = key

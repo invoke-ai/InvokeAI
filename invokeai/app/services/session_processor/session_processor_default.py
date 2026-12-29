@@ -193,6 +193,9 @@ class DefaultSessionRunner(SessionRunnerBase):
         self.workflow_call_queue_lifecycle = WorkflowCallQueueLifecycle(self)
         # Per runner, hence per worker and device: each worker remembers the architecture it last ran.
         self._architecture_switch = ArchitectureSwitchOffload()
+        # The borrowed devices whose caches have counted the running item as a session. Devices, so that no cache is
+        # held alive.
+        self._borrowed_devices_counted: set[torch.device] = set()
         # The calibration run of the item this runner is executing, None for every other item.
         self._calibration_run_id: Optional[str] = None
         # What the outcome hooks last reported: `run_node` swallows a node's failure or cancellation, and a calibration
@@ -669,7 +672,12 @@ class DefaultSessionRunner(SessionRunnerBase):
             # already-summarized one — so without this swap the encoder's cache hits/misses would be
             # lost to (or corrupt) another session's numbers.
             borrowed_cache = load.ram_cache if load is not None else None
-            swap_stats = borrowed_cache is not None and native_cache is not None and borrowed_cache is not native_cache
+            lent = borrowed_cache is not None and borrowed_cache is not native_cache
+            # Once per item, not per node: several encode nodes must not age the lent device's other models.
+            if lent and borrowed_device not in self._borrowed_devices_counted:
+                borrowed_cache.begin_session()
+                self._borrowed_devices_counted.add(borrowed_device)
+            swap_stats = lent and native_cache is not None
             saved_borrowed_stats = borrowed_cache.stats if swap_stats else None
             try:
                 if swap_stats:
@@ -694,10 +702,22 @@ class DefaultSessionRunner(SessionRunnerBase):
         if self._profiler is not None:
             self._profiler.start(profile_id=queue_item.session_id)
 
+        self._begin_cache_session()
         self._offload_other_architectures(queue_item)
 
         for callback in self._on_before_run_session_callbacks:
             callback(queue_item=queue_item)
+
+    def _begin_cache_session(self) -> None:
+        """Tell this worker's model cache that a session starts, which its VRAM offload order goes by.
+
+        A cache this item borrows counts it at the first borrow (`_maybe_offload_to_idle_gpu`).
+        """
+        self._borrowed_devices_counted.clear()
+        model_manager = getattr(self._services, "model_manager", None)
+        load = model_manager.load if model_manager is not None else None
+        if load is not None:
+            load.ram_cache.begin_session()
 
     def _offload_other_architectures(self, queue_item: SessionQueueItem) -> None:
         """Clear this worker's VRAM of models the session does not name when it switches architecture.

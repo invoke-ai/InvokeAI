@@ -16,6 +16,8 @@ import pytest
 import torch
 
 from invokeai.app.services.session_processor.session_processor_default import DefaultSessionRunner
+from invokeai.backend.model_manager.load.model_cache import memory_manager
+from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCache
 from invokeai.backend.util.device_pool import GENERATION_DEVICE_POOL
 from invokeai.backend.util.devices import TorchDevice
 
@@ -233,6 +235,9 @@ def test_offloaded_encoder_stats_attributed_to_running_session():
         def __init__(self, name: str):
             self.stats = SimpleNamespace(owner=name)
 
+        def begin_session(self) -> None:
+            pass
+
     native_cache = _FakeCache("running-session")
     borrowed_cache = _FakeCache("stale-previous-session")
     native_stats = native_cache.stats
@@ -256,6 +261,117 @@ def test_offloaded_encoder_stats_attributed_to_running_session():
     # The borrowed cache's own stats pointer is restored; the native one was never touched.
     assert borrowed_cache.stats is borrowed_stale_stats
     assert native_cache.stats is native_stats
+
+
+class _CountingCache:
+    def __init__(self) -> None:
+        self.stats = None
+        self.sessions = 0
+
+    def begin_session(self) -> None:
+        self.sessions += 1
+
+
+def _two_gpu_runner(caches: dict) -> DefaultSessionRunner:
+    """A runner on cuda:0 of a two-GPU pool, whose model cache is the one of the calling thread's device."""
+
+    class _PerDeviceLoad:
+        @property
+        def ram_cache(self):
+            return caches[str(TorchDevice.get_session_device())]
+
+    runner = _runner()
+    runner._services.model_manager = SimpleNamespace(load=_PerDeviceLoad())  # type: ignore[attr-defined]
+    runner._services.configuration.offload_on_architecture_switch = False  # type: ignore[attr-defined]
+    runner._profiler = None
+    GENERATION_DEVICE_POOL.set_generation_devices([torch.device("cuda:0"), torch.device("cuda:1")])
+    TorchDevice.set_session_device("cuda:0")
+    return runner
+
+
+def _start_item(runner: DefaultSessionRunner) -> None:
+    runner._on_before_run_session(SimpleNamespace(item_id=1, session_id="s"))  # type: ignore[arg-type]
+
+
+def _borrowing_node(runner: DefaultSessionRunner):
+    return runner._maybe_offload_to_idle_gpu(_FakeInvocation(True, "flux_text_encoder"))
+
+
+def test_a_borrowing_item_counts_as_one_session_on_the_lent_cache():
+    native, lent = _CountingCache(), _CountingCache()
+    runner = _two_gpu_runner({"cuda:0": native, "cuda:1": lent})
+
+    _start_item(runner)
+    assert (native.sessions, lent.sessions) == (1, 0)
+    for _ in range(2):
+        with _borrowing_node(runner):
+            pass
+    assert (native.sessions, lent.sessions) == (1, 1)
+
+    _start_item(runner)
+    with _borrowing_node(runner):
+        pass
+    assert (native.sessions, lent.sessions) == (2, 2)
+
+
+def test_a_borrowed_device_without_a_cache_of_its_own_is_not_counted_twice():
+    shared = _CountingCache()
+    runner = _two_gpu_runner({"cuda:0": shared, "cuda:1": shared})
+
+    _start_item(runner)
+    with _borrowing_node(runner):
+        pass
+
+    assert shared.sessions == 1
+
+
+def test_a_lent_cache_offloads_its_leftover_transformer_before_the_borrowed_encoders(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """A GPU that only lends still ages what it ran earlier: otherwise the leftover transformer stays "recent" and the
+    encoders borrowed in turn push each other out."""
+    MB = 2**20
+    lent = ModelCache(
+        execution_device_working_mem_gb=1.0,
+        enable_partial_loading=False,
+        keep_ram_copy_of_weights=True,
+        execution_device="cpu",
+        storage_device="cpu",
+    )
+    runner = _two_gpu_runner({"cuda:0": _CountingCache(), "cuda:1": lent})
+    encoders = ["clip:text_encoder", "t5:text_encoder_2"]
+    try:
+        lent.begin_session()
+        for key, size in (("old:transformer", 3 * MB), (encoders[0], MB), (encoders[1], 2 * MB)):
+            lent.put(key, torch.nn.Linear(size // 4, 1, bias=False))
+
+        for _ in range(4):
+            _start_item(runner)
+            for key in encoders:
+                with _borrowing_node(runner):
+                    record = lent.get(key)
+                    lent.lock_in_ram(record)
+                    lent.unlock(record, ram_only=True)
+
+        moved: list[str] = []
+        free = [0]
+
+        def move_model_to_ram(entry, vram_bytes_to_free, keep_required_weights_in_vram=None):
+            moved.append(entry.key)
+            free[0] += entry.cached_model.total_bytes()
+            return entry.cached_model.total_bytes()
+
+        monkeypatch.setattr(memory_manager, "device_is_integrated_cuda", lambda device: False)
+        monkeypatch.setattr(memory_manager, "device_has_dedicated_vram", lambda device: True)
+        monkeypatch.setattr(lent.memory_manager, "_get_physical_vram_available", lambda wm=None: free[0])
+        monkeypatch.setattr(lent.memory_manager, "_move_model_to_ram", move_model_to_ram)
+        lent._execution_device = torch.device("cuda")  # policy only; every VRAM touch is patched out
+        lent.make_room_in_vram(MB)
+
+        assert moved == ["old:transformer"]
+    finally:
+        lent._execution_device = torch.device("cpu")
+        lent.shutdown()
 
 
 def test_real_nodes_declare_the_marker_correctly():

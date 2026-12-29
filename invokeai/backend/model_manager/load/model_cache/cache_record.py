@@ -23,6 +23,9 @@ class CacheRecord:
     # Handles keep an evicted model alive; retain its RAM/shared-weight accounting until they die.
     live_handles: weakref.WeakSet = field(default_factory=weakref.WeakSet, repr=False)
     detached: bool = False
+    # The ModelCache session number at which this record was last admitted or locked, by a session that ran on or
+    # borrowed its device.
+    last_used_session: int = 0
     _device_locks: int = 0
     _generation_lock: threading.Lock = field(default_factory=threading.Lock, init=False, repr=False, compare=False)
     _generation_state_lock: threading.Lock = field(
