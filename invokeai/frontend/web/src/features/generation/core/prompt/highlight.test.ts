@@ -196,11 +196,39 @@ describe('prompt highlight segments', () => {
       );
     });
 
+    it('paints Anima attention in independent alternatives at the original UTF-16 offsets', () => {
+      const prompt = '🌅 {long hair+|short hair} {(red)1.1|blue-} cat+';
+      const segments = buildPromptHighlightSegments(prompt, { syntaxProfile: 'anima', dynamicPrompts: true });
+
+      expect(segments.map(({ text }) => text).join('')).toBe(prompt);
+      expect(segments.filter(({ kind }) => kind === 'attention' || kind === 'attentionNumeric')).toEqual([
+        { kind: 'attention', range: { start: 13, end: 14 }, text: '+' },
+        { kind: 'attentionNumeric', range: { start: 33, end: 36 }, text: '1.1' },
+        { kind: 'attention', range: { start: 41, end: 42 }, text: '-' },
+        { kind: 'attention', range: { start: 47, end: 48 }, text: '+' },
+      ]);
+      expect(segments.filter(({ kind }) => kind === 'variantBrace').map(({ text }) => text)).toEqual([
+        '{',
+        '}',
+        '{',
+        '}',
+      ]);
+      expect(segments.filter(({ kind }) => kind === 'variantSeparator').map(({ text }) => text)).toEqual(['|', '|']);
+    });
+
+    it('keeps choice markers literal for Anima when dynamic prompts are disabled', () => {
+      const prompt = 'a {long hair+|short hair} cat';
+      expect(buildPromptHighlightSegments(prompt, { syntaxProfile: 'anima' })).toEqual([
+        { kind: 'text', range: { start: 0, end: prompt.length }, text: prompt },
+      ]);
+    });
+
     it('keeps dynamic expansion highlighting while Anima methods are plain', () => {
       const prompt = '{red+|blue} .and()';
       const segments = buildPromptHighlightSegments(prompt, { syntaxProfile: 'anima', dynamicPrompts: true });
 
       expect(segments.some((segment) => segment.kind === 'variantBrace')).toBe(true);
+      expect(segments.some((segment) => segment.kind === 'attention')).toBe(false);
       expect(segments.find((segment) => segment.text.includes('.and()'))?.kind).toBe('text');
     });
 

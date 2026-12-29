@@ -1,7 +1,7 @@
 ---
 title: Gestionar modelos de generación de contenido
 description: Instala modelos de imagen y video, añade sus claves de API, edítalos y mantenlos en el Model Manager.
-lastUpdated: 2026-11-10
+lastUpdated: 2026-12-20
 ---
 
 import { Card, CardGrid, LinkCard, Steps } from '@astrojs/starlight/components';
@@ -147,7 +147,7 @@ Haz clic en un modelo de la biblioteca para abrirlo. Su menú **⋯**, y el clic
 | Acción | Cómo | Qué ocurre |
 | --- | --- | --- |
 | Cambiar nombre, describir, reclasificar | **Edit** | Cambia el nombre, la descripción, la base, el tipo, la variante, el formato y la **Source URL**. Cambiar el formato reclasifica el modelo; las combinaciones no válidas se rechazan. |
-| Ajustes predeterminados | **Default Settings** y después **Save Defaults** (modelos principales, LoRAs, adaptadores de control) | Se aplican al seleccionar el modelo; un ajuste desactivado usa el valor predeterminado de la aplicación. |
+| Ajustes predeterminados | **Default Settings** y después **Save Defaults** (modelos principales, LoRAs, adaptadores de control) | Los componentes y el VAE predeterminados de un modelo principal se rellenan al cambiar a él, salvo que ya esté elegido uno que encaje. Sus demás ajustes se aplican con **Apply model defaults** en Generate o, salvo el tamaño, cada vez que cambias a ese modelo mientras **Apply model defaults when switching models** está activado. El peso predeterminado de un LoRA se aplica al añadirlo. Un ajuste desactivado usa el valor predeterminado de la aplicación. |
 | Componentes predeterminados | **Default Components** en **Default Settings** (modelos principales cuya familia usa componentes, como codificadores de texto o un component source) | Al cambiar al modelo en Generate o Canvas, cada casilla vacía o incompatible, y el VAE predeterminado, se rellena con el valor predeterminado del modelo; un componente que ya encaja se mantiene. **Apply model defaults** y **Reset everything to defaults** los ponen en lugar de tus elecciones. Un valor predeterminado cuyo modelo no está instalado, cuyo archivo falta o que ya no encaja en la casilla se omite y se indica, y tu elección se mantiene. Recuperar una imagen restaura los componentes que registró. En una imagen generada por Invoke, un componente que la imagen no nombra no se rellena con los valores predeterminados: tu elección actual se mantiene, o la casilla queda vacía. Los metadatos que no proceden de una generación, como parámetros pegados, rellenan las casillas que omiten con los valores predeterminados del modelo que establecen. Un proyecto cuyos ajustes de Generate todavía no están configurados toma los valores predeterminados del modelo solo después de leer la imagen, y solo si la imagen no establece ningún modelo. |
 | Frases activadoras | **Trigger Phrases** (modelos principales, LoRAs, embeddings) | Se ofrecen en el editor de prompts. |
 | Imagen de portada | Haz clic en la imagen del modelo | Se muestra en la biblioteca y en los selectores. PNG, JPEG o WebP. |

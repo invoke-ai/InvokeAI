@@ -2,6 +2,7 @@ import type { PromptAstNode, PromptRange, PromptToken } from './ast';
 import type { PromptSyntaxProfile } from './compel';
 
 import { parsePromptTokens, tokenizePrompt } from './ast';
+import { getAnimaAttentionSpans } from './attention';
 import { scanDynamicPromptSyntax } from './dynamicPromptSyntax';
 
 export type PromptHighlightKind =
@@ -316,8 +317,19 @@ export const buildPromptHighlightSegments = (
 
   try {
     const syntaxProfile = options.syntaxProfile ?? 'compel';
-    // Token boundaries keep dynamic annotations aligned even when the model reads plain text.
-    const tokens = tokenizePrompt(prompt, syntaxProfile === 'anima' ? 'anima' : 'compel');
+    const spans =
+      syntaxProfile === 'anima' && options.dynamicPrompts && prompt.includes('|')
+        ? getAnimaAttentionSpans(prompt)
+        : null;
+    // Mask each choice delimiter and any trailing comment with spaces to keep the original UTF-16 offsets.
+    const source =
+      spans && spans.length > 1
+        ? spans
+            .map(({ start, end }) => prompt.slice(start, end))
+            .join(' ')
+            .padEnd(prompt.length)
+        : prompt;
+    const tokens = tokenizePrompt(source, syntaxProfile === 'anima' ? 'anima' : 'compel');
     const annotations = [
       ...(syntaxProfile === 'compel'
         ? [...collectAnnotations(prompt, parsePromptTokens(tokens)), ...collectParenthesisErrors(tokens)]

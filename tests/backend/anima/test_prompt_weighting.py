@@ -358,7 +358,13 @@ def test_invalid_enclosing_group_rollback_copies_source_linearly(
         assert ranges == [(0, len(prompt), 1.0)]
 
 
-@pytest.mark.parametrize("suffix", ["2", "65505", "9" * 310, "+" * 10000])
+_LONG_SUFFIXES = (
+    pytest.param("9" * 310, id="long-numeric"),
+    pytest.param("+" * 10000, id="long-plus"),
+)
+
+
+@pytest.mark.parametrize("suffix", ["2", "65505", *_LONG_SUFFIXES])
 @pytest.mark.parametrize("child", ['"cat("', '"cat)"', '"cat\\n("'])
 def test_malformed_quoted_children_roll_back_enclosing_weight_without_validation(child: str, suffix: str) -> None:
     prompt = f"(({child}){suffix})2"
@@ -390,7 +396,7 @@ def test_whitespace_only_quoted_form_feed_has_no_weighted_t5_tokens() -> None:
     assert weights is None
 
 
-@pytest.mark.parametrize("suffix", ["65505", "9" * 310, "+" * 10000])
+@pytest.mark.parametrize("suffix", ["65505", *_LONG_SUFFIXES])
 @pytest.mark.parametrize("target", [r'"cat\fdog+"', '"cat("', '"cat)"', '"cat=dog"'])
 def test_rejected_closed_quote_discards_weight_and_preserves_following_t5_attention(target: str, suffix: str) -> None:
     literal = target + suffix

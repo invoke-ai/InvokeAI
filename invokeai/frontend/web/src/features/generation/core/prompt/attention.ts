@@ -362,14 +362,14 @@ const isIndependentAnimaSpan = (span: string): boolean => {
   return depth === 0;
 };
 
-// Expansion precedes attention parsing. Isolate a literal span without enumerating
+// Expansion precedes attention parsing. Isolate literal spans without enumerating
 // combinations or assuming that a weight enclosing a choice applies to only one option.
-const animaEditRange = (source: string, selection: PromptRange): PromptRange | null => {
+export const getAnimaAttentionSpans = (source: string): PromptRange[] | null => {
   if (isJsonPrompt(source)) {
-    return { start: 0, end: source.length };
+    return [{ start: 0, end: source.length }];
   }
   const comment = source.indexOf('#');
-  if (comment !== -1 && (selection.end > comment || source.includes('\n', comment) || /\/[/*]/.test(source))) {
+  if (comment !== -1 && (source.includes('\n', comment) || /\/[/*]/.test(source))) {
     return null;
   }
   const prompt = comment === -1 ? source : source.slice(0, comment);
@@ -383,7 +383,7 @@ const animaEditRange = (source: string, selection: PromptRange): PromptRange | n
     if ((opens || closes) && prompt.includes('|')) {
       return null;
     }
-    return scanWildcardReferences(prompt).length ? null : { start: 0, end: prompt.length };
+    return scanWildcardReferences(prompt).length ? null : [{ start: 0, end: prompt.length }];
   }
   // Only plain choices have literal boundaries that can be determined locally.
   if (/[\\$%"]|__|::|\/[/*]|\{\s*[!~@]/.test(prompt)) {
@@ -392,7 +392,7 @@ const animaEditRange = (source: string, selection: PromptRange): PromptRange | n
   let start = 0;
   let inChoice = false;
   let hasSeparator = false;
-  let target: PromptRange | null = null;
+  const spans: PromptRange[] = [];
   for (const { 0: marker, index } of prompt.matchAll(/[{}|]/g)) {
     if (marker === '|' && !inChoice) {
       continue;
@@ -401,9 +401,7 @@ const animaEditRange = (source: string, selection: PromptRange): PromptRange | n
     if ((inChoice && !span.trim()) || !isIndependentAnimaSpan(span)) {
       return null;
     }
-    if (selection.start >= start && selection.end <= index) {
-      target = { start, end: index };
-    }
+    spans.push({ start, end: index });
     if (marker === '|') {
       hasSeparator = true;
     } else if (marker === '{') {
@@ -423,7 +421,8 @@ const animaEditRange = (source: string, selection: PromptRange): PromptRange | n
   if (inChoice || !isIndependentAnimaSpan(prompt.slice(start))) {
     return null;
   }
-  return selection.start >= start ? { start, end: prompt.length } : target;
+  spans.push({ start, end: prompt.length });
+  return spans;
 };
 
 /** Change only selected source spans; ancestors and unsupported call punctuation keep their original spelling. */
@@ -643,7 +642,9 @@ export const adjustPromptAttention = (
       if (!dynamicPromptsEnabled || !/[{}#]|__/.test(prompt)) {
         return adjustAnimaAttention(prompt, selection, direction, preferNumericAttentionStyle);
       }
-      const scope = animaEditRange(prompt, selection);
+      const scope = getAnimaAttentionSpans(prompt)?.find(
+        ({ start, end }) => selection.start >= start && selection.end <= end
+      );
       if (!scope) {
         return unchanged;
       }
