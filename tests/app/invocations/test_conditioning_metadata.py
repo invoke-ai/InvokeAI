@@ -5091,3 +5091,492 @@ def test_prompt_order_inversion_preserves_branch_and_scope_isolation() -> None:
         {"model": models["A"], "weight": w["A"]},
         {"model": models["B"], "weight": w["B"]},
     ]
+
+
+def test_shared_lora_preserves_second_prompt_lane_order() -> None:
+    """Shared (deduplicated) LoRAs must preserve every prompt/item's exact lane order across
+    branches, scopes, and 3-adapter permutations without inventing false cross-branch edges."""
+    from itertools import permutations
+
+    models = {
+        "A": _make_model_id(key="r10-a", name="R10 A", model_type=ModelType.LoRA).model_dump(exclude_none=True),
+        "B": _make_model_id(key="r10-b", name="R10 B", model_type=ModelType.LoRA).model_dump(exclude_none=True),
+        "C": _make_model_id(key="r10-c", name="R10 C", model_type=ModelType.LoRA).model_dump(exclude_none=True),
+    }
+    w = {"A": 0.5, "B": 0.6, "C": 0.7}
+    key_to_name = {"r10-a": "A", "r10-b": "B", "r10-c": "C"}
+
+    def _entry(name: str, target: str) -> dict[str, object]:
+        return {"model": models[name], "weight": w[name], "target": target}
+
+    def _dual(names: list[str] | tuple[str, ...]) -> list[dict[str, object]]:
+        return [*(_entry(n, "text_encoder_1") for n in names), *(_entry(n, "text_encoder_2") for n in names)]
+
+    def _single(names: list[str] | tuple[str, ...]) -> list[dict[str, object]]:
+        return [_entry(n, "text_encoder") for n in names]
+
+    def _reconstruct_unet(merged: list[dict[str, object]]) -> tuple[str, ...]:
+        return tuple(
+            key_to_name[e["model"]["key"]]  # type: ignore[index]
+            for e in merged
+            if e.get("target") in (None, "unet", "transformer")
+        )
+
+    def _reconstruct_lane(
+        merged: list[dict[str, object]],
+        *,
+        encoder: str = "te1",
+        branch: str = "positive",
+        scope: str = "global",
+    ) -> tuple[str, ...]:
+        te_targets = (None, "text_encoder", "text_encoder_1" if encoder == "te1" else "text_encoder_2")
+        return tuple(
+            key_to_name[e["model"]["key"]]  # type: ignore[index]
+            for e in merged
+            if e.get("target") in te_targets
+            and (e.get("branch") is None or e.get("branch") == branch)
+            and (e.get("scope") is None or e.get("scope") == scope)
+        )
+
+    # 1. SD1.5 and SDXL: UNet=[A, B], pos=[B], neg=[A, B] vs neg=[B, A].
+    for mode, enc_fn in (("sd15", _single), ("sdxl", _dual)):
+        md_ab = build_denoise_metadata(
+            None,
+            {"loras": [_entry("A", "unet"), _entry("B", "unet")]},
+            positive_conditioning=SimpleNamespace(prompt="p", style_prompt="", mask=None, loras=enc_fn(["B"])),
+            negative_conditioning=SimpleNamespace(prompt="n", style_prompt="", mask=None, loras=enc_fn(["A", "B"])),
+        ).root["loras"]
+        md_ba = build_denoise_metadata(
+            None,
+            {"loras": [_entry("A", "unet"), _entry("B", "unet")]},
+            positive_conditioning=SimpleNamespace(prompt="p", style_prompt="", mask=None, loras=enc_fn(["B"])),
+            negative_conditioning=SimpleNamespace(prompt="n", style_prompt="", mask=None, loras=enc_fn(["B", "A"])),
+        ).root["loras"]
+        assert md_ab != md_ba, mode
+        assert _reconstruct_unet(md_ab) == ("A", "B"), mode
+        assert _reconstruct_unet(md_ba) == ("A", "B"), mode
+        for enc in ("te1", "te2"):
+            assert _reconstruct_lane(md_ab, encoder=enc, branch="positive") == ("B",), (mode, enc)
+            assert _reconstruct_lane(md_ab, encoder=enc, branch="negative") == ("A", "B"), (mode, enc)
+            assert _reconstruct_lane(md_ba, encoder=enc, branch="positive") == ("B",), (mode, enc)
+            assert _reconstruct_lane(md_ba, encoder=enc, branch="negative") == ("B", "A"), (mode, enc)
+
+    # 2. All 36 pairs of 3-adapter permutations with UNet=p and UNet=n (72 cases).
+    perms = list(permutations(("A", "B", "C")))
+    for p in perms:
+        for n in perms:
+            for unet_seq in (p, n):
+                merged = build_denoise_metadata(
+                    None,
+                    {"loras": [_entry(x, "unet") for x in unet_seq]},
+                    positive_conditioning=SimpleNamespace(prompt="p", style_prompt="", mask=None, loras=_dual(p)),
+                    negative_conditioning=SimpleNamespace(prompt="n", style_prompt="", mask=None, loras=_dual(n)),
+                ).root["loras"]
+                assert _reconstruct_unet(merged) == unet_seq, (p, n, unet_seq, merged)
+                for enc in ("te1", "te2"):
+                    assert _reconstruct_lane(merged, encoder=enc, branch="positive") == p, (p, n, unet_seq, enc)
+                    assert _reconstruct_lane(merged, encoder=enc, branch="negative") == n, (p, n, unet_seq, enc)
+
+    # 3. Regional equivalents.
+    m1 = TensorField(tensor_name="r10-mask-1")
+    reg_ab = build_denoise_metadata(
+        None,
+        {"loras": [_entry("A", "unet"), _entry("B", "unet")]},
+        positive_conditioning=[
+            SimpleNamespace(prompt="g", style_prompt="", mask=None, loras=_dual(["B"])),
+            SimpleNamespace(prompt="m", style_prompt="", mask=m1, loras=_dual(["A", "B"])),
+        ],
+        negative_conditioning=None,
+    ).root["loras"]
+    reg_ba = build_denoise_metadata(
+        None,
+        {"loras": [_entry("A", "unet"), _entry("B", "unet")]},
+        positive_conditioning=[
+            SimpleNamespace(prompt="g", style_prompt="", mask=None, loras=_dual(["B"])),
+            SimpleNamespace(prompt="m", style_prompt="", mask=m1, loras=_dual(["B", "A"])),
+        ],
+        negative_conditioning=None,
+    ).root["loras"]
+    assert reg_ab != reg_ba
+    assert _reconstruct_unet(reg_ab) == ("A", "B")
+    assert _reconstruct_unet(reg_ba) == ("A", "B")
+    for enc in ("te1", "te2"):
+        assert _reconstruct_lane(reg_ab, encoder=enc, scope="global") == ("B",)
+        assert _reconstruct_lane(reg_ab, encoder=enc, scope="regional") == ("A", "B")
+        assert _reconstruct_lane(reg_ba, encoder=enc, scope="global") == ("B",)
+        assert _reconstruct_lane(reg_ba, encoder=enc, scope="regional") == ("B", "A")
+
+    reg_abc = build_denoise_metadata(
+        None,
+        {"loras": [_entry("A", "unet"), _entry("B", "unet"), _entry("C", "unet")]},
+        positive_conditioning=[
+            SimpleNamespace(prompt="g", style_prompt="", mask=None, loras=_dual(["A", "B", "C"])),
+            SimpleNamespace(prompt="m", style_prompt="", mask=m1, loras=_dual(["B", "A", "C"])),
+        ],
+        negative_conditioning=None,
+    ).root["loras"]
+    assert _reconstruct_unet(reg_abc) == ("A", "B", "C")
+    for enc in ("te1", "te2"):
+        assert _reconstruct_lane(reg_abc, encoder=enc, scope="global") == ("A", "B", "C")
+        assert _reconstruct_lane(reg_abc, encoder=enc, scope="regional") == ("B", "A", "C")
+
+    # Mixed global/regional + two-branch: pos=[global:[B], masked:[A, B]], neg=[global:[A, B]].
+    mixed_md = build_denoise_metadata(
+        None,
+        {"loras": [_entry("A", "unet"), _entry("B", "unet")]},
+        positive_conditioning=[
+            SimpleNamespace(prompt="g", style_prompt="", mask=None, loras=_dual(["B"])),
+            SimpleNamespace(prompt="m", style_prompt="", mask=m1, loras=_dual(["A", "B"])),
+        ],
+        negative_conditioning=SimpleNamespace(prompt="ng", style_prompt="", mask=None, loras=_dual(["A", "B"])),
+    ).root["loras"]
+    assert _reconstruct_unet(mixed_md) == ("A", "B")
+    for enc in ("te1", "te2"):
+        assert _reconstruct_lane(mixed_md, encoder=enc, branch="positive", scope="global") == ("B",)
+        assert _reconstruct_lane(mixed_md, encoder=enc, branch="positive", scope="regional") == ("A", "B")
+        assert _reconstruct_lane(mixed_md, encoder=enc, branch="negative", scope="global") == ("A", "B")
+
+    # 4. pos=[A, B], neg=[C, A] with UNet=[A, B, C] (shared A first in pos, last in neg): no cycle.
+    cross_md = build_denoise_metadata(
+        None,
+        {"loras": [_entry("A", "unet"), _entry("B", "unet"), _entry("C", "unet")]},
+        positive_conditioning=SimpleNamespace(prompt="p", style_prompt="", mask=None, loras=_dual(["A", "B"])),
+        negative_conditioning=SimpleNamespace(prompt="n", style_prompt="", mask=None, loras=_dual(["C", "A"])),
+    ).root["loras"]
+    assert _reconstruct_unet(cross_md) == ("A", "B", "C")
+    for enc in ("te1", "te2"):
+        assert _reconstruct_lane(cross_md, encoder=enc, branch="positive") == ("A", "B")
+        assert _reconstruct_lane(cross_md, encoder=enc, branch="negative") == ("C", "A")
+
+
+def test_round10_review_edge_cases_cross_scope_same_scope_target_distinct_and_pretagged() -> None:
+    """Covers all Round 10 review and fuzz edge cases: cross-scope/cross-polarity inversions,
+    Probe 3 #1847, same-scope reversals without poisoning unrelated adapters, target-distinct
+    same-base entries (R1 & R3 Case 3d), pre-existing scope/branch tags (Cases 2a & 2b), and
+    direct _merge_conditioning_branch_loras() mixed-scope fallback (Cases 1a & 1b)."""
+    from invokeai.app.invocations.metadata import _merge_conditioning_branch_loras
+
+    models = {
+        k: _make_model_id(key=f"r10e-{k.lower()}", name=f"R10E {k}", model_type=ModelType.LoRA).model_dump(
+            exclude_none=True
+        )
+        for k in ("A", "B", "C", "D", "E", "X")
+    }
+    w = {"A": 0.5, "B": 0.6, "C": 0.7, "D": 0.4, "E": 0.8, "X": 0.3}
+    key_to_name = {f"r10e-{k.lower()}": k for k in models}
+
+    def _entry(
+        name: str,
+        target: str,
+        *,
+        branch: str | None = None,
+        scope: str | None = None,
+    ) -> dict[str, object]:
+        d: dict[str, object] = {"model": models[name], "weight": w[name], "target": target}
+        if branch is not None:
+            d["branch"] = branch
+        if scope is not None:
+            d["scope"] = scope
+        return d
+
+    def _dual(names: list[str], *, scope: str | None = None) -> list[dict[str, object]]:
+        return [
+            *(_entry(n, "text_encoder_1", scope=scope) for n in names),
+            *(_entry(n, "text_encoder_2", scope=scope) for n in names),
+        ]
+
+    def _reconstruct_unet(merged: list[dict[str, object]]) -> tuple[str, ...]:
+        return tuple(
+            key_to_name[e["model"]["key"]]  # type: ignore[index]
+            for e in merged
+            if e.get("target") in (None, "unet", "transformer")
+        )
+
+    def _reconstruct_lane(
+        merged: list[dict[str, object]],
+        *,
+        encoder: str = "te1",
+        branch: str = "positive",
+        scope: str = "global",
+    ) -> tuple[str, ...]:
+        te_targets = (None, "text_encoder", "text_encoder_1" if encoder == "te1" else "text_encoder_2")
+        return tuple(
+            key_to_name[e["model"]["key"]]  # type: ignore[index]
+            for e in merged
+            if e.get("target") in te_targets
+            and (e.get("branch") is None or e.get("branch") == branch)
+            and (e.get("scope") is None or e.get("scope") == scope)
+        )
+
+    m1 = TensorField(tensor_name="r10e-mask-1")
+    m2 = TensorField(tensor_name="r10e-mask-2")
+
+    # 1a. Cross-scope inversion: pos=[g:[A, B], m:[B]], neg=[g:[B, A]], UNet=[A, B].
+    cs_md = build_denoise_metadata(
+        None,
+        {"loras": [_entry("A", "unet"), _entry("B", "unet")]},
+        positive_conditioning=[
+            SimpleNamespace(prompt="g", style_prompt="", mask=None, loras=_dual(["A", "B"])),
+            SimpleNamespace(prompt="m", style_prompt="", mask=m1, loras=_dual(["B"])),
+        ],
+        negative_conditioning=SimpleNamespace(prompt="ng", style_prompt="", mask=None, loras=_dual(["B", "A"])),
+    ).root["loras"]
+    assert _reconstruct_unet(cs_md) == ("A", "B")
+    for enc in ("te1", "te2"):
+        assert _reconstruct_lane(cs_md, encoder=enc, branch="positive", scope="global") == ("A", "B")
+        assert _reconstruct_lane(cs_md, encoder=enc, branch="positive", scope="regional") == ("B",)
+        assert _reconstruct_lane(cs_md, encoder=enc, branch="negative", scope="global") == ("B", "A")
+
+    # 1b. Cross-scope + cross-polarity: pos=[g1:[A, C], g2:[B, C]], neg=[C, A, B], UNet=[C, B, A].
+    cs2_md = build_denoise_metadata(
+        None,
+        {"loras": [_entry("C", "unet"), _entry("B", "unet"), _entry("A", "unet")]},
+        positive_conditioning=[
+            SimpleNamespace(prompt="g1", style_prompt="", mask=None, loras=_dual(["A", "C"])),
+            SimpleNamespace(prompt="g2", style_prompt="", mask=None, loras=_dual(["B", "C"])),
+        ],
+        negative_conditioning=SimpleNamespace(prompt="n", style_prompt="", mask=None, loras=_dual(["C", "A", "B"])),
+    ).root["loras"]
+    assert _reconstruct_unet(cs2_md) == ("C", "B", "A")
+    for enc in ("te1", "te2"):
+        assert _reconstruct_lane(cs2_md, encoder=enc, branch="negative", scope="global") == ("C", "A", "B")
+
+    # 2. Probe 3 #1847: pg2=[A, C, B], pr2=[C, A, B], ng2=[B, A], nr2=[B, A, C].
+    p3_md = build_denoise_metadata(
+        None,
+        {"loras": [_entry("A", "unet"), _entry("B", "unet"), _entry("C", "unet")]},
+        positive_conditioning=[
+            SimpleNamespace(prompt="pg", style_prompt="", mask=None, loras=_dual(["A", "C", "B"])),
+            SimpleNamespace(prompt="pr", style_prompt="", mask=m1, loras=_dual(["C", "A", "B"])),
+        ],
+        negative_conditioning=[
+            SimpleNamespace(prompt="ng", style_prompt="", mask=None, loras=_dual(["B", "A"])),
+            SimpleNamespace(prompt="nr", style_prompt="", mask=m1, loras=_dual(["B", "A", "C"])),
+        ],
+    ).root["loras"]
+    assert _reconstruct_unet(p3_md) == ("A", "B", "C")
+    for enc in ("te1", "te2"):
+        assert _reconstruct_lane(p3_md, encoder=enc, branch="positive", scope="global") == ("A", "C", "B")
+        assert _reconstruct_lane(p3_md, encoder=enc, branch="positive", scope="regional") == ("C", "A", "B")
+        assert _reconstruct_lane(p3_md, encoder=enc, branch="negative", scope="global") == ("B", "A")
+        assert _reconstruct_lane(p3_md, encoder=enc, branch="negative", scope="regional") == ("B", "A", "C")
+
+    # 3. Same-scope reversal must not poison unrelated adapters with a hard cycle.
+    ss_c_md = build_denoise_metadata(
+        None,
+        {"loras": [_entry("A", "unet"), _entry("B", "unet"), _entry("C", "unet")]},
+        positive_conditioning=[
+            SimpleNamespace(prompt="m1", style_prompt="", mask=m1, loras=_dual(["A", "B", "C"])),
+            SimpleNamespace(prompt="m2", style_prompt="", mask=m2, loras=_dual(["B", "A", "C"])),
+        ],
+        negative_conditioning=None,
+    ).root["loras"]
+    assert _reconstruct_unet(ss_c_md) == ("A", "B", "C")
+    assert {"model": models["C"], "weight": w["C"]} in ss_c_md
+
+    ss_de_md = build_denoise_metadata(
+        None,
+        {"loras": [_entry("D", "unet"), _entry("E", "unet")]},
+        positive_conditioning=[
+            SimpleNamespace(prompt="m1", style_prompt="", mask=m1, loras=_dual(["A", "B"])),
+            SimpleNamespace(prompt="m2", style_prompt="", mask=m2, loras=_dual(["B", "A"])),
+        ],
+        negative_conditioning=SimpleNamespace(prompt="n", style_prompt="", mask=None, loras=_dual(["D", "E"])),
+    ).root["loras"]
+    assert _reconstruct_unet(ss_de_md) == ("D", "E")
+    assert any(
+        e["model"]["key"] == "r10e-d" and e.get("target") == "text_encoder"  # type: ignore[index]
+        for e in ss_de_md
+    )
+    assert any(
+        e["model"]["key"] == "r10e-e" and e.get("target") == "text_encoder"  # type: ignore[index]
+        for e in ss_de_md
+    )
+
+    ss_neg_md = build_denoise_metadata(
+        None,
+        {"loras": [_entry("C", "unet"), _entry("B", "unet"), _entry("A", "unet")]},
+        positive_conditioning=[
+            SimpleNamespace(prompt="g1", style_prompt="", mask=None, loras=_dual(["A", "B", "C"])),
+            SimpleNamespace(prompt="g2", style_prompt="", mask=None, loras=_dual(["B", "A", "C"])),
+        ],
+        negative_conditioning=SimpleNamespace(prompt="n", style_prompt="", mask=None, loras=_dual(["C", "A", "B"])),
+    ).root["loras"]
+    assert _reconstruct_unet(ss_neg_md) == ("C", "B", "A")
+    for enc in ("te1", "te2"):
+        assert _reconstruct_lane(ss_neg_md, encoder=enc, branch="negative", scope="global") == ("C", "A", "B")
+
+    # 4a. R1 target-distinct same-base: pos=[X(te), B(te), A(te)], neg=[n1:[X, B, A(te1)], n2:[X, B, A(te2)]].
+    r1_md = build_denoise_metadata(
+        None,
+        {"loras": [_entry("X", "unet"), _entry("B", "unet")]},
+        positive_conditioning=SimpleNamespace(
+            prompt="p",
+            style_prompt="",
+            mask=None,
+            loras=[_entry("X", "text_encoder"), _entry("B", "text_encoder"), _entry("A", "text_encoder")],
+        ),
+        negative_conditioning=[
+            SimpleNamespace(
+                prompt="n1",
+                style_prompt="",
+                mask=None,
+                loras=[_entry("X", "text_encoder"), _entry("B", "text_encoder"), _entry("A", "text_encoder_1")],
+            ),
+            SimpleNamespace(
+                prompt="n2",
+                style_prompt="",
+                mask=None,
+                loras=[_entry("X", "text_encoder"), _entry("B", "text_encoder"), _entry("A", "text_encoder_2")],
+            ),
+        ],
+    ).root["loras"]
+    b_idx = next(i for i, e in enumerate(r1_md) if e["model"]["key"] == "r10e-b")  # type: ignore[index]
+    a_te_idx = next(
+        i
+        for i, e in enumerate(r1_md)
+        if e["model"]["key"] == "r10e-a" and e.get("target") == "text_encoder"  # type: ignore[index]
+    )
+    assert a_te_idx > b_idx
+
+    # 4b. R3 Case 3d: item1=[B@te1, A@te1, C@te1, C@te2], item2=[A@te, B@te1, C@te1, C@te2], UNet=[C].
+    c3d_md = build_denoise_metadata(
+        None,
+        {"loras": [_entry("C", "unet")]},
+        positive_conditioning=[
+            SimpleNamespace(
+                prompt="i1",
+                style_prompt="",
+                mask=None,
+                loras=[
+                    _entry("B", "text_encoder_1"),
+                    _entry("A", "text_encoder_1"),
+                    _entry("C", "text_encoder_1"),
+                    _entry("C", "text_encoder_2"),
+                ],
+            ),
+            SimpleNamespace(
+                prompt="i2",
+                style_prompt="",
+                mask=None,
+                loras=[
+                    _entry("A", "text_encoder"),
+                    _entry("B", "text_encoder_1"),
+                    _entry("C", "text_encoder_1"),
+                    _entry("C", "text_encoder_2"),
+                ],
+            ),
+        ],
+        negative_conditioning=None,
+    ).root["loras"]
+    assert {"model": models["C"], "weight": w["C"]} in c3d_md
+
+    # 5a. Pre-existing scope tag (Case 2a): C still collapses untargeted.
+    c2a_md = build_denoise_metadata(
+        None,
+        {"loras": [_entry("C", "unet")]},
+        positive_conditioning=[
+            SimpleNamespace(prompt="i1", style_prompt="", mask=None, loras=_dual(["A", "B", "C"])),
+            SimpleNamespace(
+                prompt="i2",
+                style_prompt="",
+                mask=m1,
+                loras=[*_dual(["B"], scope="global"), *_dual(["A", "C"])],
+            ),
+        ],
+        negative_conditioning=None,
+    ).root["loras"]
+    assert {"model": models["C"], "weight": w["C"]} in c2a_md
+
+    # 5b. Pre-existing branch tag (Case 2b): C still collapses untargeted.
+    c2b_md = build_denoise_metadata(
+        None,
+        {"loras": [_entry("C", "unet")]},
+        positive_conditioning=SimpleNamespace(
+            prompt="p",
+            style_prompt="",
+            mask=None,
+            loras=[
+                _entry("A", "text_encoder_1", branch="positive"),
+                _entry("B", "text_encoder_1"),
+                _entry("C", "text_encoder_1"),
+                _entry("C", "text_encoder_2"),
+            ],
+        ),
+        negative_conditioning=SimpleNamespace(
+            prompt="n",
+            style_prompt="",
+            mask=None,
+            loras=[
+                _entry("B", "text_encoder_1"),
+                _entry("A", "text_encoder_1", branch="positive"),
+                _entry("C", "text_encoder_1"),
+                _entry("C", "text_encoder_2"),
+            ],
+        ),
+    ).root["loras"]
+    assert {"model": models["C"], "weight": w["C"]} in c2b_md
+
+    # 6. Direct _merge_conditioning_branch_loras(pos, neg) with mixed scopes (Cases 1a/1b).
+    direct_pos = [
+        _entry("A", "text_encoder", scope="global"),
+        _entry("B", "text_encoder", scope="global"),
+        _entry("B", "text_encoder", scope="regional"),
+        _entry("A", "text_encoder", scope="regional"),
+        _entry("C", "text_encoder"),
+    ]
+    direct_neg = [_entry("C", "text_encoder")]
+    direct_merged, direct_asym, direct_chains = _merge_conditioning_branch_loras(direct_pos, direct_neg)
+    assert (models["C"]["key"], w["C"]) not in direct_asym
+    assert any(
+        len(keys) == 1 and keys[0][0] == models["C"]["key"]  # type: ignore[index]
+        for _, keys in direct_chains
+    )
+    final_direct = merge_denoise_and_conditioning_loras(
+        [_entry("C", "unet")],
+        direct_merged,
+        asymmetric_te_pairs=direct_asym,
+        extra_lane_chains=direct_chains,
+    )
+    assert {"model": models["C"], "weight": w["C"]} in final_direct
+
+    # 7. Bug A: 3-item transitive cycle within the same scope must not prevent D from collapsing untargeted.
+    bug_a_md = build_denoise_metadata(
+        None,
+        {"loras": [_entry("A", "unet"), _entry("B", "unet"), _entry("C", "unet"), _entry("D", "unet")]},
+        positive_conditioning=[
+            SimpleNamespace(prompt="m1", style_prompt="", mask=m1, loras=_dual(["A", "B", "D"])),
+            SimpleNamespace(prompt="m2", style_prompt="", mask=m2, loras=_dual(["B", "C", "D"])),
+            SimpleNamespace(prompt="m3", style_prompt="", mask=m1, loras=_dual(["C", "A", "D"])),
+        ],
+        negative_conditioning=None,
+    ).root["loras"]
+    assert any(
+        (key_to_name[e["model"]["key"]], e.get("target"), e.get("branch"), e.get("scope")) == ("D", None, None, None)  # type: ignore[index]
+        for e in bug_a_md
+    )
+
+    # 8. Bug G: pre-existing scope="global" reversed across unmasked and masked items must not block C collapse.
+    bug_g_md = build_denoise_metadata(
+        None,
+        {"loras": [_entry("A", "unet"), _entry("B", "unet"), _entry("C", "unet")]},
+        positive_conditioning=[
+            SimpleNamespace(
+                prompt="i1",
+                style_prompt="",
+                mask=None,
+                loras=[*_dual(["A", "B"], scope="global"), *_dual(["C"])],
+            ),
+            SimpleNamespace(
+                prompt="i2",
+                style_prompt="",
+                mask=m1,
+                loras=[*_dual(["B", "A"], scope="global"), *_dual(["C"])],
+            ),
+        ],
+        negative_conditioning=None,
+    ).root["loras"]
+    assert any(
+        (key_to_name[e["model"]["key"]], e.get("target"), e.get("branch"), e.get("scope")) == ("C", None, None, None)  # type: ignore[index]
+        for e in bug_g_md
+    )
