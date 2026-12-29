@@ -6,21 +6,22 @@ import type {
 } from '@workbench/widgets/canvas/tool-presentation/toolFormContracts';
 
 import { Text } from '@chakra-ui/react';
-import { useCanvasActiveTool, useLassoOptions, useMarqueeOptions } from '@workbench/widgets/canvas/engineStoreHooks';
+import { useLassoOptions, useMarqueeOptions } from '@workbench/widgets/canvas/engineStoreHooks';
 import {
   PropertyControlRow,
   PropertySegmentedRow,
 } from '@workbench/widgets/canvas/tool-presentation/PropertyPrimitives';
+import { usePickedTool } from '@workbench/widgets/canvas/tool-presentation/usePickedTool';
 import { useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { SelectionActions, SelectionOpModeButtons } from './SelectionOptionsRow';
 
-/** Share selection rows across lasso/marquee to preserve DOM identity while active-tool stores supply values. */
+/** Share selection rows across lasso/marquee to preserve DOM identity while the picked tool's stores supply values. */
 const SelectionModeSettings = ({ engine }: ToolFormProps) => {
   const { t } = useTranslation();
-  const activeTool = useCanvasActiveTool(engine);
-  const isMarquee = activeTool === 'marquee';
+  const pickedTool = usePickedTool(engine);
+  const isMarquee = pickedTool === 'marquee';
   const lasso = useLassoOptions(engine);
   const marquee = useMarqueeOptions(engine);
 
@@ -73,7 +74,7 @@ const SelectionModeSettings = ({ engine }: ToolFormProps) => {
         value={shapeValue}
         onValueChange={onShapeChange}
       />
-      {activeTool === 'maskLasso' ? (
+      {pickedTool === 'maskLasso' ? (
         <>
           <PropertyControlRow label={t('widgets.properties.rows.mode')}>
             <SelectionOpModeButtons mode={lasso.maskMode} onModeChange={onMaskModeChange} />

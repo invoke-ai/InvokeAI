@@ -3,7 +3,7 @@ import type { WorkflowLibraryEntry } from '@features/workflow/data/libraryBrowse
 import type { WorkflowLibraryListItem } from '@features/workflow/queries';
 
 import { Menu, Portal } from '@chakra-ui/react';
-import { MenuContent } from '@platform/ui/Menu';
+import { MenuContent, pointMenuPositioning } from '@platform/ui/Menu';
 import { memo, useCallback, useMemo, useState, type ReactNode } from 'react';
 
 import { useWorkflowLibraryEntryActions, type WorkflowLibraryDuplicateGuard } from './useWorkflowLibraryEntryActions';
@@ -82,11 +82,7 @@ export const WorkflowCardContextMenu = ({ anchor, children, target, onClose }: W
       ) ?? [];
 
     return anchor?.kind === 'point'
-      ? {
-          boundary,
-          getAnchorRect: () => ({ height: 1, width: 1, x: anchor.x, y: anchor.y }),
-          placement: 'bottom-start' as const,
-        }
+      ? { ...pointMenuPositioning(() => anchor), boundary }
       : { boundary, placement: 'bottom-end' as const };
   }, [anchor, ids]);
   const handleOpenChange = useCallback(

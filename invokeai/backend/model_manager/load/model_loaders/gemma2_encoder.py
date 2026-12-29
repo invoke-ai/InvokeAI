@@ -1,7 +1,7 @@
 """Loader for the Gemma-2 text encoder used by PiD.
 
 PiD only consumes the decoder block of the causal LM (see
-`pid/_src/models/pixeldit_model.py::_load_text_encoder`:
+`_load_text_encoder` in the upstream `pid/_src/models/pixeldit_model.py`:
 `AutoModelForCausalLM.from_pretrained(...).get_decoder()`), so this loader
 returns the decoder sub-module for the `TextEncoder` submodel and the
 tokenizer for the `Tokenizer` submodel.

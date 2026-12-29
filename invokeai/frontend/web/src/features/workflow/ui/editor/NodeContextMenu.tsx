@@ -2,7 +2,7 @@ import type { XYPosition } from '@features/workflow/contracts';
 
 import { Icon, Menu, Portal } from '@chakra-ui/react';
 import { useWorkflowUi } from '@features/workflow/ui/WorkflowUiContext';
-import { MenuContent } from '@platform/ui/Menu';
+import { MenuContent, pointMenuPositioning } from '@platform/ui/Menu';
 import {
   ChevronsDownUpIcon,
   ChevronsUpDownIcon,
@@ -68,13 +68,7 @@ export const NodeContextMenu = ({
 }) => {
   const { t } = useTranslation();
   const { CommandShortcut } = useWorkflowUi();
-  const positioning = useMemo(
-    () => ({
-      getAnchorRect: () => (menuState ? { height: 1, width: 1, x: menuState.x, y: menuState.y } : null),
-      placement: 'bottom-start' as const,
-    }),
-    [menuState]
-  );
+  const positioning = useMemo(() => pointMenuPositioning(() => menuState), [menuState]);
   const onOpenChange = useCallback(
     (event: { open: boolean }) => {
       if (!event.open) {
