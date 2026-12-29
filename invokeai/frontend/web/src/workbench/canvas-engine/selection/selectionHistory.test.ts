@@ -151,6 +151,80 @@ describe('withSelectionHistory', () => {
     expect(history.entries().past).toEqual([]);
   });
 
+  it.each(['replace', 'subtract'] as const)(
+    'refuses a %s whose outline is too detailed, then selects a solid mask of the same size',
+    (op) => {
+      const backend = createTestStubRasterBackend();
+      const { memory, reserveRaster } = createRaster();
+      const history = createHistory();
+      const onChange = vi.fn();
+      const fragment = (surface: StubRasterSurface): StubRasterSurface => {
+        const data = new Uint8ClampedArray(4 * 4 * 4);
+        for (let y = 0; y < 4; y += 1) {
+          for (let x = y % 2; x < 4; x += 2) {
+            data[(y * 4 + x) * 4 + 3] = 255;
+          }
+        }
+        Object.defineProperty(surface.ctx, 'getImageData', {
+          value: () => ({ colorSpace: 'srgb', data, height: 4, width: 4 }) as ImageData,
+        });
+        return surface;
+      };
+      let fragmented = false;
+      const created: StubRasterSurface[] = [];
+      const selection = withSelectionHistory(
+        createSelectionState({
+          backend: {
+            ...backend,
+            createSurface: (width, height) => {
+              const surface = backend.createSurface(width, height);
+              created.push(surface);
+              return fragmented ? fragment(surface) : surface;
+            },
+          },
+          createPath2D: (d) => ({ d }) as unknown as Path2D,
+          getDocumentSize: () => DOC,
+          onChange,
+          // A solid 4×4 square has 16 edges, a checkerboard of that size 32.
+          outlineEdgeLimit: 16,
+          reserveRaster,
+        }),
+        history
+      );
+      selection.selectAll(rectBounds(0, 0, 4, 4));
+      const before = selection.snapshot();
+      const priorSurface = selection.mask()!.surface as StubRasterSurface;
+      const calls = priorSurface.callLog.length;
+      const bytes = history.byteSize();
+      onChange.mockClear();
+
+      fragmented = true;
+      expect(
+        selection.applyMask({ rect: rectBounds(0, 0, 4, 4), surface: fragment(backend.createSurface(4, 4)) }, op)
+      ).toBe('too-detailed');
+
+      expect(selection.mask()).toEqual({ rect: rectBounds(0, 0, 4, 4), surface: priorSurface });
+      expect(priorSurface.callLog).toHaveLength(calls);
+      expect(selection.snapshot()).toEqual(before);
+      expect(selection.antsPaths()).toEqual([{ d: 'M 0 0 L 4 0 L 4 4 L 0 4 Z' }]);
+      expect(onChange).not.toHaveBeenCalled();
+      expect(history.entries()).toEqual({ evicted: 0, future: [], past: ['Select all'] });
+      expect(history.byteSize()).toBe(bytes);
+      expect(memory.snapshot().reservedBytes).toBe(0);
+      expect(created.map(({ height, width }) => [width, height])).toEqual([
+        [4, 4],
+        [0, 0],
+      ]);
+
+      fragmented = false;
+      expect(
+        selection.applyMask({ rect: rectBounds(10, 0, 4, 4), surface: backend.createSurface(4, 4) }, 'replace')
+      ).toBe('applied');
+      expect(selection.antsPaths()).toEqual([{ d: 'M 10 0 L 14 0 L 14 4 L 10 4 Z' }]);
+      expect(history.entries().past).toEqual(['Select all', 'Select']);
+    }
+  );
+
   it('charges an Add after an undo for both planes it retains', async () => {
     const { history, selection } = createHarness({}, 255);
     const apply = (x: number, op: 'add' | 'replace') =>

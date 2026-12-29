@@ -7,7 +7,9 @@
  * subtract/intersect inspect alpha.
  *
  * `applyMask` reserves its working memory from the raster budget before it allocates; no other change reserves, and the
- * resident mask is not accounted.
+ * resident mask is not accounted. Tracing stops at an edge limit: `applyMask` then refuses, while `replaceMask` and
+ * boolean commits keep their exact mask and outline the selection bounds. Replace commits, `selectAll` and `invert` never
+ * trace.
  */
 
 import type { CreatePath2D } from '@workbench/canvas-engine/freehand';
@@ -40,10 +42,11 @@ export interface SelectionSnapshot {
 
 /**
  * `empty`: the surface has no coverage; `no-selection`: nothing to subtract from. Neither changes the selection.
- * `over-budget`: the raster budget lacks the working memory, or history could never keep the step. `busy` comes only from
- * the history wrapper. Both leave the selection as it was.
+ * `over-budget`: the raster budget lacks the working memory, or history could never keep the step. `too-detailed`: the
+ * resulting outline passes the edge limit. `busy` comes only from the history wrapper. All three leave the selection as it
+ * was.
  */
-export type ApplyMaskOutcome = 'applied' | 'empty' | 'no-selection' | 'busy' | 'over-budget';
+export type ApplyMaskOutcome = 'applied' | 'empty' | 'no-selection' | 'busy' | 'over-budget' | 'too-detailed';
 
 export interface SelectionState {
   /** Whether a selection currently exists (drives clip/fill/ants gating). */
@@ -89,6 +92,8 @@ export interface SelectionStateDeps {
   getDocumentSize(): { width: number; height: number } | null;
   /** Reserves raster working memory until released; null when it does not fit. */
   reserveRaster(bytes: number): { release(): void } | null;
+  /** Boundary edges an outline may have; the tracer's own limit when omitted. */
+  outlineEdgeLimit?: number;
   /** Called after every mutation (engine syncs the `hasSelection` store + overlay/ants). */
   onChange(): void;
 }
@@ -127,11 +132,17 @@ const pixelsOf = (alpha: Uint8ClampedArray<ArrayBuffer>, width: number, height: 
   return createImageData(data, width, height);
 };
 
-/** The coverage's edge as path data, or null without any. Coverage that is faint throughout is traced as a whole. */
-const traceOutline = (pixels: ImageData, origin: Vec2): string | null =>
-  hasAnyAlpha(pixels.data)
-    ? traceMaskOutlinePath(pixels, origin) || traceMaskOutlinePath(pixels, origin, 1) || null
-    : null;
+/**
+ * The coverage's edge as path data: '' without any coverage, null past the edge limit. Coverage that is faint throughout
+ * is traced as a whole.
+ */
+const traceOutline = (pixels: ImageData, origin: Vec2, edgeLimit?: number): string | null => {
+  if (!hasAnyAlpha(pixels.data)) {
+    return '';
+  }
+  const outline = traceMaskOutlinePath(pixels, origin, undefined, edgeLimit);
+  return outline === '' ? traceMaskOutlinePath(pixels, origin, 1, edgeLimit) : outline;
+};
 
 const sameSize = (left: { width: number; height: number }, right: { width: number; height: number }): boolean =>
   left.width === right.width && left.height === right.height;
@@ -139,7 +150,7 @@ const sameSize = (left: { width: number; height: number }, right: { width: numbe
 /**
  * What `applyMask` allocates at a known size: the source readback, the staged surface and its readback, the tracer's
  * corner grid (a faint mask's second trace replaces the first) and the alpha plane. The tracer's vertex list and path are
- * not counted: they follow the edge, not the extent.
+ * not counted: they follow the edge, and the tracer's edge limit bounds them.
  */
 const applyMaskBytes = (source: RasterSurface, extent: Rect, readsBack: boolean): number => {
   const pixels = extent.width * extent.height;
@@ -164,7 +175,7 @@ const compositeForOp = (op: SelectionOp): GlobalCompositeOperation => {
 };
 
 export const createSelectionState = (deps: SelectionStateDeps): SelectionState => {
-  const { backend, createPath2D, getDocumentSize, onChange, reserveRaster } = deps;
+  const { backend, createPath2D, getDocumentSize, onChange, outlineEdgeLimit, reserveRaster } = deps;
 
   let mask: RasterSurface | null = null;
   // The mask surface's document-space bounds (its origin/extent). The mask is bounded to the selection, not the
@@ -280,41 +291,54 @@ export const createSelectionState = (deps: SelectionStateDeps): SelectionState =
       publishEmpty();
       return;
     }
-    if (!publishReplacement(rect, next.surface, source)) {
+    if (publishReplacement(rect, next.surface, source, 'outline-bounds') === 'empty') {
       publishEmpty();
     }
   };
 
-  const publishReplacement = (rect: Rect, surface: RasterSurface, source: ImageData): boolean =>
-    publishStaged(rect, rect, (ctx) => ctx.drawImage(surface.canvas, 0, 0), sameSize(source, rect) ? source : null);
+  const publishReplacement = (
+    rect: Rect,
+    surface: RasterSurface,
+    source: ImageData,
+    whenTooDetailed: 'refuse' | 'outline-bounds'
+  ): 'applied' | 'empty' | 'too-detailed' =>
+    publishStaged(
+      rect,
+      rect,
+      (ctx) => ctx.drawImage(surface.canvas, 0, 0),
+      sameSize(source, rect) ? source : null,
+      whenTooDetailed
+    );
 
   /**
    * Draws and captures the next mask off to the side, then publishes it whole; anything that throws leaves the prior
-   * selection exact. `known` spares the readback when the drawn pixels are already in hand. False: no coverage.
+   * selection exact. `known` spares the readback when the drawn pixels are already in hand. Only `applied` publishes.
    */
   const publishStaged = (
     rect: Rect,
     bounds: Rect,
     draw: (ctx: RasterSurface['ctx']) => void,
-    known: ImageData | null
-  ): boolean => {
+    known: ImageData | null,
+    whenTooDetailed: 'refuse' | 'outline-bounds'
+  ): 'applied' | 'empty' | 'too-detailed' => {
     const staged = backend.createSurface(rect.width, rect.height);
     let captured: SelectionSnapshot | null = null;
     try {
       draw(staged.ctx);
       const pixels = known ?? staged.ctx.getImageData(0, 0, rect.width, rect.height);
-      const outline = traceOutline(pixels, rect);
-      if (outline) {
-        const path = createPath2D(outline);
-        captured = { alpha: alphaOf(pixels), bounds, commits: [{ bounds, op: 'replace', path }], rect, selected: true };
+      const outline = traceOutline(pixels, rect, outlineEdgeLimit);
+      if (outline === '') {
+        return 'empty';
       }
+      if (outline === null && whenTooDetailed === 'refuse') {
+        return 'too-detailed';
+      }
+      const path = outline === null ? rectPath(createPath2D, bounds) : createPath2D(outline);
+      captured = { alpha: alphaOf(pixels), bounds, commits: [{ bounds, op: 'replace', path }], rect, selected: true };
     } finally {
       if (!captured) {
         staged.resize(0, 0);
       }
-    }
-    if (!captured) {
-      return false;
     }
     mask = staged;
     maskRect = rect;
@@ -323,7 +347,7 @@ export const createSelectionState = (deps: SelectionStateDeps): SelectionState =
     selected = true;
     // History captures right after a change: seeding the capture means that step cannot fail on a second readback.
     changed(captured);
-    return true;
+    return 'applied';
   };
 
   const currentMask = (): { bounds: Rect; mask: RasterSurface; maskRect: Rect } | null =>
@@ -365,7 +389,7 @@ export const createSelectionState = (deps: SelectionStateDeps): SelectionState =
     next: PlacedSurface,
     op: Exclude<SelectionOp, 'intersect'>,
     nextRect: Rect
-  ): 'applied' | 'empty' => {
+  ): 'applied' | 'empty' | 'too-detailed' => {
     const rect = roundOut(next.rect);
     const current = currentMask();
     const source = next.surface.ctx.getImageData(0, 0, next.surface.width, next.surface.height);
@@ -373,9 +397,9 @@ export const createSelectionState = (deps: SelectionStateDeps): SelectionState =
       return 'empty';
     }
     if (op === 'replace' || !current) {
-      return publishReplacement(nextRect, next.surface, source) ? 'applied' : 'empty';
+      return publishReplacement(nextRect, next.surface, source, 'refuse');
     }
-    const published = publishStaged(
+    const outcome = publishStaged(
       nextRect,
       op === 'add' ? union(current.bounds, rect) : current.bounds,
       (ctx) => {
@@ -384,16 +408,18 @@ export const createSelectionState = (deps: SelectionStateDeps): SelectionState =
         ctx.drawImage(next.surface.canvas, rect.x - nextRect.x, rect.y - nextRect.y);
         ctx.globalCompositeOperation = 'source-over';
       },
-      null
+      null,
+      'refuse'
     );
-    if (!published) {
+    if (outcome === 'empty') {
       // Added coverage cannot vanish: a blank result means the browser gave an unusable canvas, as past its side limit.
       if (op === 'add') {
         throw new Error('The browser could not draw the combined selection.');
       }
       publishEmpty();
+      return 'applied';
     }
-    return 'applied';
+    return outcome;
   };
 
   const commit = (next: SelectionCommit): void => {
@@ -442,9 +468,11 @@ export const createSelectionState = (deps: SelectionStateDeps): SelectionState =
         break;
     }
 
-    const outline = selected ? traceCurrentOutline() : null;
-    if (outline) {
-      commits = [{ bounds: selectionBounds ?? roundOut(next.bounds), op: 'replace', path: createPath2D(outline) }];
+    const outline = selected ? traceCurrentOutline() : '';
+    if (outline !== '') {
+      const outlined = selectionBounds ?? roundOut(next.bounds);
+      const path = outline === null ? rectPath(createPath2D, outlined) : createPath2D(outline);
+      commits = [{ bounds: outlined, op: 'replace', path }];
     } else if (next.op === 'add') {
       commits.push(next);
     } else {
@@ -454,13 +482,13 @@ export const createSelectionState = (deps: SelectionStateDeps): SelectionState =
     changed();
   };
 
-  /** The mask's true edge as path data, or null when it holds no pixels. */
+  /** The mask's true edge as path data: '' when it holds no pixels, null past the edge limit. */
   const traceCurrentOutline = (): string | null => {
     if (!mask || !maskRect || isEmpty(maskRect)) {
-      return null;
+      return '';
     }
     const pixels = mask.ctx.getImageData(0, 0, maskRect.width, maskRect.height);
-    return traceOutline(pixels, maskRect);
+    return traceOutline(pixels, maskRect, outlineEdgeLimit);
   };
 
   const selectAll = (domain: Rect): void => {

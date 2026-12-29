@@ -5350,6 +5350,8 @@
         "selectPixelsEmptyMessage": "This layer has no pixels to select.",
         "selectPixelsNoSelection": "Nothing to subtract “{{name}}” from",
         "selectPixelsNoSelectionMessage": "Make a selection first, then subtract this layer from it.",
+        "selectPixelsTooDetailed": "Selection too detailed",
+        "selectPixelsTooDetailedMessage": "“{{name}}” would give the selection too many edges to outline, so nothing was changed.",
         "toggleAutoNegative": "Toggle auto-negative",
         "toggleHidden": "Show or hide on canvas",
         "toggleLock": "Toggle lock",

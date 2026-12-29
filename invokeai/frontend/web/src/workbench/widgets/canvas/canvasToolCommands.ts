@@ -228,6 +228,14 @@ export const reportSelectLayerPixels = (
     );
     return;
   }
+  if (result.status === 'too-detailed') {
+    report.notice(
+      `select-pixels:too-detailed:${layer.id}`,
+      t('widgets.layers.actions.selectPixelsTooDetailed'),
+      t('widgets.layers.actions.selectPixelsTooDetailedMessage', { name: layer.name })
+    );
+    return;
+  }
   reportLayerOperation(
     result.status === 'unreadable' || result.status === 'adjustment-refused' ? result : result.status,
     report.error,

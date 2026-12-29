@@ -501,6 +501,8 @@ export type SelectLayerPixelsResult =
         | SubsetOf<CanvasCommandRefusal, 'missing' | 'unsupported'>
         | 'empty'
         | 'no-selection'
+        /** The resulting selection's outline has more edges than one may be traced with. */
+        | 'too-detailed'
         /** The selection changed, or a later replace was requested, before the layer's pixels landed. */
         | 'superseded';
     }
