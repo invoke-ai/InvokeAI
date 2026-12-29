@@ -3,6 +3,7 @@ Test abstract device class.
 """
 
 import ctypes
+import platform
 import threading
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -1356,13 +1357,12 @@ def test_disable_conv_benchmark_empty_cache_flips_torch_flag():
 
 
 class TestCudaStreamCaptureShim:
-    """NVIDIA's Windows ARM64 torch crashes in is_current_stream_capturing() without a device; the shim answers False
+    """Windows CUDA builds can crash in is_current_stream_capturing() without a device. The shim answers False
     there and stays out of the way everywhere else."""
 
     @staticmethod
-    def _cuda_build_without_device(monkeypatch) -> None:
-        monkeypatch.setattr("invokeai.backend.util.devices.is_windows_arm64", lambda: True)
-        monkeypatch.setattr(torch.version, "cuda", "13.4")
+    def _cuda_build_without_device(monkeypatch, cuda="13.4") -> None:
+        monkeypatch.setattr(torch.version, "cuda", cuda)
         monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
 
         # A fresh, unshimmed stand-in for torch's function (the shim may already be live in this process), raising
@@ -1372,10 +1372,13 @@ class TestCudaStreamCaptureShim:
 
         monkeypatch.setattr(torch.cuda, "is_current_stream_capturing", is_current_stream_capturing)
 
-    def test_answers_false_without_a_device_and_installs_once(self, monkeypatch):
+    @pytest.mark.parametrize(("machine", "cuda"), [("AMD64", "13.0"), ("ARM64", "13.4")], ids=["x64", "arm64"])
+    def test_answers_false_without_a_device_and_installs_once(self, monkeypatch, machine, cuda):
         from invokeai.backend.util.devices import install_cuda_stream_capture_shim
 
-        self._cuda_build_without_device(monkeypatch)
+        monkeypatch.setattr(devices_module.sys, "platform", "win32")
+        monkeypatch.setattr(platform, "machine", lambda: machine)
+        self._cuda_build_without_device(monkeypatch, cuda)
         unshimmed = torch.cuda.is_current_stream_capturing
         install_cuda_stream_capture_shim()
         shim = torch.cuda.is_current_stream_capturing
@@ -1387,10 +1390,11 @@ class TestCudaStreamCaptureShim:
     def test_leaves_torch_alone_where_cuda_works_or_is_absent(self, monkeypatch):
         from invokeai.backend.util.devices import install_cuda_stream_capture_shim
 
+        monkeypatch.setattr(devices_module.sys, "platform", "win32")
+        monkeypatch.setattr(platform, "machine", lambda: "ARM64")
+        self._cuda_build_without_device(monkeypatch)
         original = torch.cuda.is_current_stream_capturing
-        monkeypatch.setattr(torch.cuda, "is_current_stream_capturing", original)
         monkeypatch.setattr(torch.version, "cuda", None)
-        monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
         install_cuda_stream_capture_shim()
         assert torch.cuda.is_current_stream_capturing is original
 
@@ -1399,12 +1403,11 @@ class TestCudaStreamCaptureShim:
         install_cuda_stream_capture_shim()
         assert torch.cuda.is_current_stream_capturing is original
 
-    def test_leaves_torch_alone_off_windows_arm64(self, monkeypatch):
-        """Other CUDA builds raise without a device rather than crash; they keep torch's own function."""
+    def test_leaves_torch_alone_on_linux_without_a_device(self, monkeypatch):
         from invokeai.backend.util.devices import install_cuda_stream_capture_shim
 
-        self._cuda_build_without_device(monkeypatch)
-        monkeypatch.setattr("invokeai.backend.util.devices.is_windows_arm64", lambda: False)
+        monkeypatch.setattr(devices_module.sys, "platform", "linux")
+        self._cuda_build_without_device(monkeypatch, "13.0")
         unshimmed = torch.cuda.is_current_stream_capturing
         install_cuda_stream_capture_shim()
         assert torch.cuda.is_current_stream_capturing is unshimmed
