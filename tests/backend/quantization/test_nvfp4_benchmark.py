@@ -30,7 +30,7 @@ def admitted_cuda(monkeypatch):
 def benchmark_cli(monkeypatch, admitted_cuda):
     seen = []
 
-    def case_record(stage, _fingerprint, args, rng, _device, previous, *, bias_rng):
+    def case_record(stage, _fingerprint, args, rng, _device, previous, *, bias_rng, targets):
         assert rng.initial_seed() == args.seed
         if args.bias_control:
             assert bias_rng.initial_seed() == args.seed + 1_000_003
@@ -147,6 +147,136 @@ def test_custom_calibrated_group_preserves_each_projection_flag(capsys, benchmar
     assert record["stage"] == ["group", [[19, 128, 64, 19, False, True]] * 2, []]
 
 
+@pytest.mark.parametrize(
+    "failure",
+    [None, "reference", "prepacked", "stage", "recheck-stage"],
+    ids=["complete", "reference", "prepacked", "stage", "recheck-stage"],
+)
+def test_rtx50_sweep_reports_every_ordered_plan_for_both_seeds(monkeypatch, tmp_path, capsys, admitted_cuda, failure):
+    first_label = "ltx-9-video-text-cross"
+    alternate_label = "ltx-9-video-text-cross-perturbed"
+    first_shape = bench._cases()[first_label]
+    alternate_shape = bench._cases()[alternate_label]
+    primary = ((64, 128, 128, 4, 3),) * 3
+    alternate = ((64, 128, 128, 4, 2), *primary[1:])
+    calls = []
+    bias_calls = []
+
+    def prepack(stage, _fixtures):
+        if stage == first_shape and failure == "reference":
+            raise bench._Rejected("protected reference rejected")
+        return {shape: [] for shape in stage[1]}
+
+    def rank(_packed, args, _device, choices):
+        return [
+            {"tile": tile, "rejected": "native specialization unavailable"}
+            if args.seed == 0 and tile == alternate[0] and failure == "prepacked"
+            else {"tile": tile, "byte_parity": True, "prepacked_multiply": {"candidate": [{"us": i + 1}]}}
+            for i, tile in enumerate(choices)
+        ]
+
+    def time_stage(stage, fixtures, plan, _reference, _counts, _stack, args, _device):
+        assert len(fixtures) == 3 and args.iterations == 4
+        calls.append((args.seed, stage, plan))
+        if (
+            stage == alternate_shape
+            and plan == alternate
+            and (args.seed, failure)
+            in (
+                (0, "stage"),
+                (10728, "recheck-stage"),
+            )
+        ):
+            return {"tiles": plan, "rejected": "guarded route failed"}
+        return {"tiles": plan, "timings": {"qualified": False, "median_ratio": 1.1}}
+
+    def bias_control(_packed, choices, rng, _totals):
+        assert choices
+        bias_calls.append(rng.initial_seed())
+
+    monkeypatch.setattr(bench, "_fixture", lambda *_: None)
+    monkeypatch.setattr(bench, "_first_fixture_sweep", lambda *_: ((), 0.001))
+    monkeypatch.setattr(bench, "_verify_warm_route", lambda *_args, **_kwargs: {})
+    monkeypatch.setattr(bench, "_prepack", prepack)
+    monkeypatch.setattr(bench, "_preparation_timings", lambda *_: {})
+    monkeypatch.setattr(bench, "_rank_tiles", rank)
+    monkeypatch.setattr(bench, "_stage_record", time_stage)
+    monkeypatch.setattr(bench, "_bias_control", bias_control)
+    monkeypatch.setattr(bench, "_tile_plans", lambda *_: pytest.fail("preset generated tile combinations"))
+    output = tmp_path / "first.json"
+    command = [
+        "--rtx50-targets",
+        "--bias-control",
+        "--fixtures",
+        "3",
+        "--iterations",
+        "4",
+        "--seed",
+        "0",
+        "--recheck-seed",
+        "10728",
+        "--output",
+        str(output),
+    ]
+    if failure:
+        with pytest.raises(SystemExit) as stopped:
+            bench.main(command)
+        assert stopped.value.code == 1
+        assert "incomplete" in capsys.readouterr().err
+    else:
+        bench.main(command)
+        assert [seed for seed, _, _ in calls] == [0] * 29 + [10728] * 29
+        assert [(stage, plan) for seed, stage, plan in calls if seed == 0] == [
+            (stage, plan) for seed, stage, plan in calls if seed == 10728
+        ]
+    first = json.loads(output.read_text(encoding="utf-8"))
+    second = json.loads((tmp_path / "first-rechecked.json").read_text(encoding="utf-8"))
+    assert (first["seed"], second["seed"], second["recheck_seed"]) == (0, 10728, 0)
+    assert set(bias_calls) == {1_000_003, 1_010_731}
+
+    def plans(report):
+        cases = report["cases"]
+        assert len(cases) == 15
+        assert sum(len(case["stages"]) for case in cases.values()) == 29
+        assert all("selected" not in case for case in cases.values())
+        return {label: [row["tiles"] for row in case["stages"]] for label, case in cases.items()}
+
+    assert plans(first) == plans(second)
+    assert plans(first)[first_label] == json.loads(json.dumps([primary]))
+    assert plans(first)[alternate_label] == json.loads(json.dumps([primary, alternate]))
+    assert len([stage for seed, stage, _ in calls if seed == 10728]) == (28 if failure == "reference" else 29)
+    first_rows = [row for case in first["cases"].values() for row in case["stages"]]
+    second_rows = [row for case in second["cases"].values() for row in case["stages"]]
+    assert any(row.get("rejected") for row in first_rows) == (failure in {"reference", "prepacked", "stage"})
+    assert any(row.get("rejected") for row in second_rows) == (failure in {"reference", "recheck-stage"})
+    if failure == "recheck-stage":
+        assert sum("timings" in row for row in first_rows) == 29
+        assert sum("timings" in row for row in second_rows) == 28
+        assert [row for row in second_rows if row.get("rejected")] == [
+            {"tiles": json.loads(json.dumps(alternate)), "rejected": "guarded route failed"}
+        ]
+
+
+@pytest.mark.parametrize(
+    ("options", "message"),
+    [
+        ([], "requires --recheck-seed"),
+        (["--recheck", "old.json"], "requires --recheck-seed"),
+        (["--recheck-seed", "1"], "requires --output"),
+        (["--recheck-seed", "1", "--case", "smoke"], "other case selectors"),
+        (["--recheck-seed", "1", "--trace-shapes", "old.json"], "other case selectors"),
+        (["--recheck-seed", "1", "--top", "2"], "with --top"),
+    ],
+    ids=["one-pass", "manual", "no-output", "case", "trace", "top"],
+)
+def test_rtx50_sweep_rejects_incompatible_options_before_cuda(monkeypatch, capsys, options, message):
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: pytest.fail("invalid options reached CUDA"))
+    with pytest.raises(SystemExit) as stopped:
+        bench.main(["--rtx50-targets", *options])
+    assert stopped.value.code == 2
+    assert message in capsys.readouterr().err
+
+
 @pytest.fixture
 def completed_reference(monkeypatch, admitted_cuda):
     monkeypatch.setattr(bench, "_fixture", lambda *_: None)
@@ -248,7 +378,7 @@ def test_sweep_retains_progress_and_completed_first_pass_on_interruption(
     second = tmp_path / "first-rechecked.json"
     progress = tmp_path / ("first.partial.jsonl" if interrupted_seed == 0 else "first-rechecked.partial.jsonl")
 
-    def case_record(stage, _fingerprint, args, _rng, _device, _previous, *, bias_rng):
+    def case_record(stage, _fingerprint, args, _rng, _device, _previous, *, bias_rng, targets):
         if args.seed == interrupted_seed and stage[0] == "group":
             assert not second.exists()
             header, finished = (json.loads(line) for line in progress.read_text(encoding="utf-8").splitlines())

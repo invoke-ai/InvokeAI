@@ -38,6 +38,68 @@ _MAX_TRACE_DIMENSION = 65_536
 _MAX_TRACE_FIXTURE_ELEMENTS = 512 * 2**20
 
 
+# Complete RTX 5080 plans selected for cross-device validation, in projection order.
+_RTX50_TARGETS: dict[str, tuple[tuple[Tile, ...], ...]] = {
+    "ltx-9-video-text-cross": (((64, 128, 128, 4, 3),) * 3,),
+    "ltx-9-video-text-cross-perturbed": (
+        ((64, 128, 128, 4, 3),) * 3,
+        ((64, 128, 128, 4, 2), (64, 128, 128, 4, 3), (64, 128, 128, 4, 3)),
+    ),
+    "ltx-9-video-av-cross": (
+        ((64, 128, 128, 4, 3), (32, 128, 128, 4, 2), (32, 128, 128, 4, 2)),
+        ((64, 128, 128, 4, 3), (16, 64, 128, 4, 2), (16, 64, 128, 4, 2)),
+    ),
+    "ltx-9-video-av-cross-perturbed": (
+        ((64, 128, 256, 4, 2), (16, 64, 128, 4, 2), (16, 64, 128, 4, 2)),
+        ((64, 128, 128, 4, 2), (16, 64, 128, 4, 2), (16, 64, 128, 4, 2)),
+    ),
+    "ltx-9-audio-ff-in": (
+        ((16, 128, 128, 4, 3),),
+        ((16, 256, 128, 4, 2),),
+    ),
+    "ltx-9-audio-text-cross": (
+        ((16, 128, 256, 4, 2), (64, 128, 128, 4, 2), (64, 128, 128, 4, 2)),
+        ((16, 128, 128, 4, 2), (64, 64, 128, 4, 3), (64, 64, 128, 4, 3)),
+    ),
+    "ltx-9-audio-av-cross-perturbed": (
+        ((16, 64, 128, 4, 2), (64, 128, 128, 4, 3), (64, 128, 128, 4, 3)),
+        ((16, 128, 128, 4, 2), (64, 128, 128, 4, 3), (64, 128, 128, 4, 3)),
+    ),
+    "ltx-33-video-av-cross": (
+        ((128, 128, 128, 4, 2), (32, 64, 64, 4, 2), (32, 64, 64, 4, 2)),
+        ((64, 128, 128, 4, 3), (32, 128, 128, 4, 2), (32, 128, 128, 4, 2)),
+    ),
+    "ltx-33-video-av-cross-perturbed": (
+        ((128, 128, 128, 4, 2), (128, 128, 64, 4, 4), (128, 128, 64, 4, 4)),
+        ((64, 128, 128, 4, 3), (128, 128, 64, 4, 4), (128, 128, 64, 4, 4)),
+    ),
+    "ltx-33-audio-self": (
+        ((64, 128, 256, 4, 2),) * 3,
+        ((128, 128, 64, 4, 4),) * 3,
+    ),
+    "ltx-33-audio-ff-in": (
+        ((64, 128, 128, 4, 2),),
+        ((64, 128, 128, 4, 3),),
+    ),
+    "ltx-33-audio-text-cross": (
+        ((64, 64, 128, 4, 3), (128, 64, 256, 4, 2), (128, 64, 256, 4, 2)),
+        ((128, 64, 256, 4, 2),) * 3,
+    ),
+    "ltx-33-audio-av-cross": (
+        ((64, 128, 256, 4, 2), (128, 128, 128, 4, 2), (128, 128, 128, 4, 2)),
+        ((128, 128, 128, 8, 3), (64, 128, 128, 4, 3), (64, 128, 128, 4, 3)),
+    ),
+    "ltx-33-audio-av-cross-perturbed": (
+        ((128, 128, 128, 4, 2), (64, 128, 128, 4, 3), (64, 128, 128, 4, 3)),
+        ((64, 128, 128, 4, 2), (64, 128, 128, 4, 3), (64, 128, 128, 4, 3)),
+    ),
+    "z-image-context-refiner-text512-qkv": (
+        ((64, 128, 128, 4, 3),) * 3,
+        ((64, 128, 128, 4, 2),) * 3,
+    ),
+}
+
+
 def _shape(rows: int, n: int, k: int, bias: bool = True, calibrated: bool = False) -> ProjectionShape:
     chunk = nvfp4_chunk_rows(n, k, fused=True)
     if not (rows > 0 and n > 0 and k > 0 and n % 128 == k % 64 == 0 and chunk > 0):
@@ -726,6 +788,7 @@ def _case_record(
     previous: dict | None,
     *,
     bias_rng: torch.Generator | None = None,
+    targets: tuple[tuple[Tile, ...], ...] | None = None,
 ) -> dict:
     record = {"stage": stage, "prepacked": [], "stages": []}
     fixtures = tuple(_fixture(stage, device, generator) for _ in range(args.fixtures))
@@ -744,53 +807,70 @@ def _case_record(
         record["packing_byte_parity"] = True
         record["preparation_timings"] = _preparation_timings(stage, fixtures, args, device)
     except _Rejected as error:
+        if targets is not None:
+            record["stages"] = [{"tiles": plan, "rejected": str(error)} for plan in targets]
         return {**record, "rejected": str(error)}
 
-    if previous is not None:
+    prior = []
+    if targets is not None:
+        plans = list(targets)
+    elif previous is not None:
         prior = [row for row in previous["stages"] if row.get("timings")]
         prior.sort(key=lambda row: (not row["timings"]["qualified"], row["timings"]["median_ratio"]))
         plans = [tuple(tuple(tile) for tile in row["tiles"]) for row in prior[: args.top]]
     else:
         plans = []
     ranked = {}
+    choices_by_shape = {}
     for shape in packed:
-        if previous is None:
+        if targets is not None:
+            choices = tuple(
+                dict.fromkeys(tile for plan in targets for s, tile in zip(stage[1], plan, strict=True) if s == shape)
+            )
+        elif previous is None:
             choices = _tiles(shape)
         else:
             selected = {tile for plan in plans for s, tile in zip(stage[1], plan, strict=True) if s == shape}
             if not selected.issubset(_tiles(shape)):
                 raise ValueError("the previous report contains a tile outside the enumerated candidates")
             choices = tuple(sorted(selected))
+        choices_by_shape[shape] = choices
         measured = _rank_tiles(packed[shape], args, device, choices)
         record["prepacked"].append({"shape": shape, "results": measured})
         viable = [row for row in measured if row.get("byte_parity")]
-        viable.sort(key=lambda row: median(t["us"] for t in row["prepacked_multiply"]["candidate"]))
-        ranked[shape] = [row["tile"] for row in viable[: args.top]]
+        if targets is None:
+            viable.sort(key=lambda row: median(t["us"] for t in row["prepacked_multiply"]["candidate"]))
+            viable = viable[: args.top]
+        ranked[shape] = [row["tile"] for row in viable]
 
-    if previous is None:
-        plans = list(_tile_plans(stage, ranked))
-    else:
-        plans = [
-            plan for plan in plans if all(tile in ranked[shape] for shape, tile in zip(stage[1], plan, strict=True))
-        ]
+    if targets is None:
+        if previous is None:
+            plans = list(_tile_plans(stage, ranked))
+        else:
+            plans = [
+                plan for plan in plans if all(tile in ranked[shape] for shape, tile in zip(stage[1], plan, strict=True))
+            ]
     if bias_rng is not None:
         bias_totals: dict[tuple[int, int, int], dict] = {}
         for row in record["prepacked"]:
             shape = row["shape"]
             if shape.bias:
                 first_native = next((result["tile"] for result in row["results"] if result.get("native_ptx")), None)
-                candidates = _tiles(shape)
+                candidates = choices_by_shape[shape] if targets is not None else _tiles(shape)
                 if first_native is not None:
                     candidates = (first_native, *(tile for tile in candidates if tile != first_native))
                 _bias_control(packed[shape], candidates, bias_rng, bias_totals)
         record["bias_control"] = [bias_totals[key] for key in sorted(bias_totals)]
     del packed
     for plan in plans:
-        record["stages"].append(_stage_record(stage, fixtures, plan, reference, counts, fingerprint, args, device))
+        if targets is not None and any(tile not in ranked[shape] for shape, tile in zip(stage[1], plan, strict=True)):
+            record["stages"].append({"tiles": plan, "rejected": "plan did not pass prepacked preflight"})
+        else:
+            record["stages"].append(_stage_record(stage, fixtures, plan, reference, counts, fingerprint, args, device))
 
     timed = [row for row in record["stages"] if row.get("timings")]
     if not timed:
-        if previous is not None and not prior:
+        if targets is None and previous is not None and not prior:
             record["rejected"] = "previous report contains no timed guarded stage to recheck"
         elif not plans:
             record["rejected"] = "no complete guarded stage passed prepacked preflight"
@@ -930,6 +1010,9 @@ def _run_pass(requested, fingerprint, args, device, previous, *, pending: TextIO
         },
         "cases": {},
     }
+    if args.rtx50_targets:
+        report["preset"] = "rtx50-targets"
+        report["expected_plans"] = sum(map(len, _RTX50_TARGETS.values()))
     generator = torch.Generator(device=device).manual_seed(args.seed)
     bias_rng = None
     if args.bias_control:
@@ -962,6 +1045,7 @@ def _run_pass(requested, fingerprint, args, device, previous, *, pending: TextIO
                 device,
                 previous["cases"][label] if previous else None,
                 bias_rng=bias_rng,
+                targets=_RTX50_TARGETS[label] if args.rtx50_targets else None,
             )
             report["cases"][label] = record
             timed_plans = _timed_plans(record)
@@ -1023,6 +1107,8 @@ def _print_sweep_summary(first: dict, second: dict) -> None:
             "first_timed_plans": _timed_plans(candidate),
             "recheck_timed_plans": _timed_plans(rechecked),
         }
+        if first.get("preset") == "rtx50-targets":
+            summary["expected_plans"] = len(_RTX50_TARGETS[label])
         if profile := rechecked.get("rechecked_profile"):
             summary["rechecked_profile"] = profile
         elif reason := candidate.get("rejected") or rechecked.get("rejected"):
@@ -1046,6 +1132,11 @@ def main(argv: list[str] | None = None) -> None:
     cases = presets | shared
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--list", action="store_true", help="list preset projection stages and exit")
+    parser.add_argument(
+        "--rtx50-targets",
+        action="store_true",
+        help="time the 29 ordered RTX 5080 target plans on both seeds (requires --recheck-seed and --output)",
+    )
     parser.add_argument(
         "--case", action="append", choices=cases, metavar="NAME", help="select a preset; repeat for multiple stages"
     )
@@ -1073,7 +1164,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--bias-control", action="store_true", help="compare BF16 bias rounding outside timings")
     parser.add_argument("--fixtures", type=int, choices=range(2, 9), default=4)
     parser.add_argument("--iterations", type=int, choices=range(1, 101), default=4, metavar="1-100")
-    parser.add_argument("--top", type=int, choices=range(1, 5), default=2)
+    parser.add_argument("--top", type=int, choices=range(1, 5))
     parser.add_argument("--seed", type=int, default=0, help="a nonnegative 64-bit seed")
     recheck = parser.add_mutually_exclusive_group()
     recheck.add_argument(
@@ -1088,6 +1179,29 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
     if not 0 <= args.seed <= _MAX_SEED:
         parser.error("--seed must be an unsigned 64-bit integer")
+    if args.rtx50_targets:
+        if args.recheck_seed is None:
+            parser.error("--rtx50-targets requires --recheck-seed")
+        if args.top is not None:
+            parser.error("--rtx50-targets cannot be used with --top")
+        if any(
+            (
+                args.list,
+                args.case,
+                args.model_presets,
+                args.shared_presets,
+                args.single,
+                args.group,
+                args.cross,
+                args.trace_shapes,
+                args.no_bias,
+                args.calibrated,
+                args.perturbed,
+            )
+        ):
+            parser.error("--rtx50-targets cannot be used with other case selectors or custom stage options")
+    elif args.top is None:
+        args.top = 2
     sweep_paths = None
     if args.recheck_seed is not None:
         if not 0 <= args.recheck_seed <= _MAX_SEED:
@@ -1147,6 +1261,17 @@ def main(argv: list[str] | None = None) -> None:
             parser.error("could not read --trace-shapes")
         except ValueError as error:
             parser.error(str(error))
+    if args.rtx50_targets:
+        for label, plans in _RTX50_TARGETS.items():
+            if label not in cases or not plans or len(set(plans)) != len(plans):
+                parser.error(f"invalid --rtx50-targets case or duplicate plan: {label}")
+            stage = cases[label]
+            for plan in plans:
+                if len(plan) != len(stage[1]) or any(
+                    tile not in _tiles(shape) for shape, tile in zip(stage[1], plan, strict=True)
+                ):
+                    parser.error(f"invalid --rtx50-targets plan for {label}: {plan}")
+            requested[label] = stage
     if not requested:
         if previous is None:
             requested = {"smoke": cases["smoke"]}
@@ -1192,7 +1317,16 @@ def main(argv: list[str] | None = None) -> None:
         args.seed = args.recheck_seed
         second, second_timed = _run_sweep_pass(requested, fingerprint, args, device, first, rechecked, second_progress)
         _print_sweep_summary(first, second)
-        if not first_timed or not second_timed:
+        if args.rtx50_targets:
+            expected = first["expected_plans"]
+            print(
+                f"RTX 50 targets timed {first_timed}/{expected} plans on seed {first['seed']} "
+                f"and {second_timed}/{expected} on seed {second['seed']}.",
+                file=sys.stderr,
+            )
+            if first_timed != expected or second_timed != expected:
+                parser.exit(1, "RTX 50 target sweep incomplete. See per-plan diagnostics in both reports.\n")
+        elif not first_timed or not second_timed:
             parser.exit(
                 1, "A sweep pass timed no guarded projection stages. See the per-case diagnostics in both reports.\n"
             )

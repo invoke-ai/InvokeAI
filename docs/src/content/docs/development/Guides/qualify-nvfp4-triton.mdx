@@ -174,6 +174,30 @@ Keep the run date, InvokeAI revision and OS version alongside both JSON reports.
 driver and software builds. Compare different RTX 50-series models on the same OS and builds, and validate
 any shared choice on desktop GPUs held out from tuning. Qualify Windows and Linux separately.
 
+### Targeted RTX 50-series sweep
+
+From the repository root, use the same [fresh report and progress filenames](#run-the-two-seed-sweep)
+and native eligibility checks as the full sweep. The reports record the local GPU and software fingerprint.
+
+```sh
+uv run --no-sync python -m scripts.benchmark_nvfp4 --rtx50-targets --bias-control \
+  --fixtures 3 --iterations 4 --seed 0 --recheck-seed 10728 --output first.json
+```
+
+Each seed independently attempts the same 29 ordered tile plans across 15 cases, covering 14 LTX-2.5
+cases and one Z-Image context refiner case. This includes alternatives regardless of first-pass rank.
+Fixed plans make the results comparable across GPUs that rank tiles differently. Match results by
+case label and ordered tile plan. The label distinguishes cases that run the same projections in different
+orders. The shorter case list generates a different sequence of synthetic inputs and weights than the full
+sweep, even at the same seed.
+
+In `first.json` and `first-rechecked.json`, inspect each case's `stages` and verify that all 29 plans
+have `timings` in each report. Compare `median_ratio` and `wins`, and read `rejected` entries for failures.
+The sweep exits with a nonzero status if any plan lacks timings. Slower plans count toward coverage when
+they complete timing, even if the case has no `selected` plan. After an interruption, restart
+`--rtx50-targets` with a fresh `--output` basename. Ordinary `--recheck` can skip plans. Generation uses
+the published release profile table.
+
 ## Preliminary synthetic results
 
 On Linux aarch64 with an NVIDIA GB10 (SM 12.1), driver 580.178.04, PyTorch 2.14.1+cu130, CUDA 13.0
