@@ -25,9 +25,11 @@ from invokeai.backend.quantization.fp8_scaled import (
 from invokeai.backend.quantization.int8_convrot import (
     CONVROT_GROUP_SIZE,
     Int8ConvrotPayload,
+    Int8Rotation,
     _hadamard_build_peak_bytes,
     _scale_weight_in_place,
     dequantize_convrot_weight,
+    detect_int8_rotation,
     quantize_dense_to_int8convrot,
     shared_regular_hadamard,
 )
@@ -176,6 +178,7 @@ class _Candidate:
     encode_device: torch.device
     host_scratch_bytes: int
     cuda_peak_bytes: int
+    int8_rotation: Int8Rotation | None
 
 
 def _empty_plan(storage: DenseStorage, reason: str) -> DenseWeightsPlan:
@@ -439,6 +442,7 @@ def read_dense_weights(
                     row_chunk=cpu_row_chunk,
                     encode_device=cpu,
                     cuda_peak_bytes=0,
+                    int8_rotation=None,
                     host_scratch_bytes=_candidate_host_scratch_bytes(
                         storage,
                         candidate.shape,
@@ -557,6 +561,7 @@ def read_dense_weights(
                                 check_cancelled,
                                 candidate_progress,
                                 encode_device=candidate.encode_device,
+                                rotation_strategy=candidate.int8_rotation,
                             )
                             decoded_fits = encoded_int8 is not None
                             fallback_reason = f"the FP32 rotation overflowed or decoded values do not fit {dtype}"
@@ -869,6 +874,7 @@ def _select_candidates(
     fp8_cuda_free = None
     fp8_cuda_paths: set[str] = set()
     int8_cuda_plans: dict[str, tuple[int, int]] = {}
+    int8_rotation = None
     dedicated = False
     if storage in ("fp8_invokeai", "int8") and device.type == "cuda" and compute_dtype is torch.bfloat16:
         bf16_views = {
@@ -880,6 +886,11 @@ def _select_candidates(
             dedicated = is_wsl2_rtx3060_build()
             if storage == "int8" and len(bf16_views) == len(eligible):
                 int8_cuda_plans = _plan_int8_cuda(bf16_views, device, dedicated, check_cancelled)
+                if dedicated and int8_cuda_plans:
+                    check_cancelled and check_cancelled()
+                    int8_rotation = detect_int8_rotation()
+                    if int8_rotation is None:
+                        int8_cuda_plans.clear()
             elif storage == "fp8_invokeai":
                 minimum = _FP8_RTX3060_MIN_SOURCE_BYTES if dedicated else 0
                 for path, view in bf16_views.items():
@@ -936,6 +947,7 @@ def _select_candidates(
                 encode_device=encode_device,
                 host_scratch_bytes=host_scratch,
                 cuda_peak_bytes=cuda_peak,
+                int8_rotation=int8_rotation,
             )
         )
     return plans, skipped
@@ -1263,6 +1275,7 @@ def _encode_int8_weight(
     report_progress: Callable[[float], None] | None = None,
     *,
     encode_device: torch.device | None = None,
+    rotation_strategy: Int8Rotation | None = None,
 ) -> Int8ConvrotPayload | None:
     target = weight.device if encode_device is None else encode_device
     source = weight if weight.device == target else weight.to(target)
@@ -1275,6 +1288,7 @@ def _encode_int8_weight(
                 check_cancelled=check_cancelled,
                 report_progress=report_progress,
                 cuda_candidate=target.type == "cuda",
+                rotation_strategy=rotation_strategy or Int8Rotation.FULL,
             )
         except ValueError as error:
             if "finite weights of extreme magnitude overflow the fp32 rotation" not in str(error):

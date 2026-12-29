@@ -1,5 +1,6 @@
 import json
 import platform
+from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -8,6 +9,7 @@ import torch
 
 from invokeai.backend.quantization import dense_weights
 from invokeai.backend.quantization.dense_weights import FP8_DTYPE, read_dense_weights
+from invokeai.backend.quantization.int8_convrot import Int8ConvrotLinear, Int8Rotation
 from scripts import benchmark_dense_weight_conversion as bench
 from scripts.benchmark_dense_weight_conversion import (
     check_bytes,
@@ -98,6 +100,119 @@ def candidate_card(monkeypatch):
     monkeypatch.setattr(torch, "set_num_interop_threads", lambda _: None)
     monkeypatch.setattr(bench, "driver_version", lambda: "620.70.06")
     return card
+
+
+@pytest.fixture
+def int8_case(monkeypatch, tmp_path, candidate_card):
+    shape = (16, 256)
+    path = tmp_path / "input.safetensors"
+    device = torch.device("cuda:1")
+    profile = (candidate_card.name, (8, 9), 24 * 1024)
+    write_fixture(path, shape, "normal")
+    monkeypatch.setattr(dense_weights, "_INT8_RTX3060_ROW_CHUNKS", {shape: shape[0]})
+    monkeypatch.setattr(dense_weights, "detect_int8_rotation", lambda: Int8Rotation.HALVES)
+    monkeypatch.setattr(torch.cuda, "_lazy_init", lambda: pytest.fail("initialized CUDA in a CPU test"))
+    monkeypatch.setattr(torch.backends.cuda.matmul, "fp32_precision", "ieee")
+    monkeypatch.setattr(torch.backends.cuda, "preferred_blas_library", lambda: torch._C._BlasBackend.Cublas)
+    monkeypatch.delenv("TORCH_ALLOW_TF32_CUBLAS_OVERRIDE", raising=False)
+
+    encode = dense_weights._encode_int8_weight
+    used_cuda = False
+
+    def encode_on_cpu(weight, *args, encode_device, rotation_strategy):
+        nonlocal used_cuda
+        used_cuda = encode_device == device
+        return encode(weight, *args, encode_device=weight.device)
+
+    def measure(operation, *_args, **_kwargs):
+        nonlocal used_cuda
+        used_cuda = False
+        return operation(), bench.Sample(1.0, 0, 0, 0, 0, int(used_cuda), 0)
+
+    # Use real CPU encoding and bytes while simulating CUDA dispatch and allocator counters.
+    monkeypatch.setattr(dense_weights, "_encode_int8_weight", encode_on_cpu)
+    monkeypatch.setattr(bench, "measure", measure)
+    return path, shape, device, profile
+
+
+@pytest.mark.parametrize("outcome", ["exact", "changed", "unknown"])
+def test_int8_case_reports_selected_rotation_and_refuses_unverified_dispatch(monkeypatch, int8_case, outcome):
+    path, shape, device, profile = int8_case
+    if outcome == "changed":
+        rotations = iter((Int8Rotation.HALVES, Int8Rotation.FULL))
+        monkeypatch.setattr(dense_weights, "detect_int8_rotation", lambda: next(rotations))
+    elif outcome == "unknown":
+        monkeypatch.setattr(dense_weights, "detect_int8_rotation", lambda: None)
+    rows = []
+
+    def run():
+        bench.run_case(path, shape, "int8", "test", "normal", device, 0, 1, False, profile, rows.append)
+
+    if outcome == "exact":
+        run()
+        (row,) = rows
+        assert row["int8_rotation"] == "halves"
+        assert row["production_device"] == "cpu"
+        assert row["parity"] == "exact"
+    else:
+        error = "INT8 CUDA encoder dispatched" if outcome == "changed" else "expected .*cuda:1.*conversion"
+        with pytest.raises(RuntimeError, match=error):
+            run()
+        assert rows == []
+
+
+def test_checkpoint_reports_rotation_only_on_cuda_int8_trials(monkeypatch, int8_case):
+    from invokeai.app.services.model_load.model_load_default import ModelLoadService
+    from invokeai.backend.model_manager.configs.factory import ModelConfigFactory
+
+    path, shape, device, profile = int8_case
+    model = torch.nn.Module()
+    model.proj = torch.nn.Linear(shape[1], shape[0], bias=False, device="meta")
+    record = SimpleNamespace(default_settings=None, model_copy=lambda *, update: SimpleNamespace(key="test", **update))
+    monkeypatch.setattr(
+        ModelConfigFactory, "from_model_on_disk", lambda *_args, **_kwargs: SimpleNamespace(config=record)
+    )
+    loaded = None
+
+    def load(_service, selected, _submodel):
+        nonlocal loaded
+        if loaded is None:
+            result = read_dense_weights(
+                path,
+                model,
+                torch.bfloat16,
+                storage=selected.default_settings.weight_storage,
+                device=device,
+                targets=frozenset({"proj"}),
+                skip_patterns=(),
+                reserve=lambda *_args, **_kwargs: None,
+                select=None,
+                convert=None,
+            )
+            assert result is not None
+            packed = torch.nn.Module()
+            packed.proj = Int8ConvrotLinear(
+                result.state_dict["proj.weight"], result.state_dict["proj.weight_scale"], convrot=True
+            )
+            loaded = SimpleNamespace(model=packed, model_in_ram=nullcontext)
+        return loaded
+
+    def drop(_service, _keys):
+        nonlocal loaded
+        loaded = None
+        return True
+
+    monkeypatch.setattr(ModelLoadService, "load_model", load)
+    monkeypatch.setattr(ModelLoadService, "drop_cached_models", drop)
+    monkeypatch.setattr(dense_weights, "detect_int8_rotation", lambda: Int8Rotation.FULL)
+    args = bench.parse_args(["--checkpoint", str(path), "--storage", "int8", "--warmups", "0", "--pairs", "1"])
+    rows = []
+    bench.run_checkpoint(args, device, profile, rows.append)
+    (row,) = rows
+    (cpu,), (cuda,) = row["samples"]["cpu"], row["samples"]["cuda"]
+    assert "int8_rotation" not in cpu
+    assert cuda["int8_rotation"] == "full"
+    assert cpu["packed_sha256"] == cuda["packed_sha256"] == row["packed_sha256"]
 
 
 @pytest.mark.parametrize(
@@ -258,6 +373,7 @@ def test_candidate_conversion_context_preserves_live_planner_guards_and_restores
         torch, "backends", SimpleNamespace(cuda=SimpleNamespace(matmul=precision, preferred_blas_library=lambda: blas))
     )
     monkeypatch.delenv("TORCH_ALLOW_TF32_CUBLAS_OVERRIDE", raising=False)
+    monkeypatch.setattr(dense_weights, "detect_int8_rotation", lambda: Int8Rotation.FULL)
     model = torch.nn.Module()
     model.proj = torch.nn.Linear(shape[1], shape[0], bias=False, device="meta")
 
@@ -389,6 +505,7 @@ def test_fp8_cutoff_reports_automatic_cpu_and_refuses_invalid_candidate_samples(
         assert row["cuda_plan"] == "candidate"
         assert row["production_device"] == "cpu"
         assert row["fp8_cutoff_bypassed"] is True
+        assert "int8_rotation" not in row
     elif outcome == "fallback":
         with pytest.raises(RuntimeError, match="Unexpected CUDA allocator activity"):
             run()

@@ -182,6 +182,13 @@ def require_checkpoint_plan(
         raise RuntimeError(f"{storage} checkpoint cannot qualify on {backend}: planned {dict(devices)}; {reason or ''}")
 
 
+def require_int8_cuda_rotation(candidates: list[dense_weights._Candidate]) -> dense_weights.Int8Rotation:
+    rotation = candidates[0].int8_rotation if candidates else None
+    if rotation is None or any(candidate.int8_rotation != rotation for candidate in candidates):
+        raise RuntimeError("Expected one planned discrete CUDA INT8 rotation strategy")
+    return rotation
+
+
 def installed_checkpoint_digest(
     model: torch.nn.Module, storage: str, converted: set[str], *, hash_payloads: bool
 ) -> str | None:
@@ -238,7 +245,7 @@ def run_case(
         cutoff_probe and shape[0] * shape[1] * torch.bfloat16.itemsize <= dense_weights._FP8_RTX3060_MIN_SOURCE_BYTES
     )
 
-    def check_plan(*expected_devices: str) -> tuple[str, int]:
+    def check_plan(*expected_devices: str) -> list[dense_weights._Candidate]:
         plan = dense_weights.plan_dense_weights(path, model, torch.bfloat16, **kwargs)
         planned = [(str(candidate.encode_device), candidate.row_chunk) for candidate in plan._candidates]
         if not plan.available or len(planned) != 1 or planned[0][0] not in expected_devices:
@@ -246,22 +253,41 @@ def run_case(
                 f"{storage} {shape} {distribution}: expected {expected_devices} conversion, "
                 f"planner returned {planned}: {plan.reason}"
             )
-        return planned[0]
+        return plan._candidates
 
     automatic_devices = ("cpu", str(device)) if profile is not None else ("cpu" if below_cutoff else str(device),)
-    production_device, production_chunk = check_plan(*automatic_devices)
+    (production,) = check_plan(*automatic_devices)
     with conversion_route("cpu", profile):
-        _, cpu_chunk = check_plan("cpu")
+        (cpu,) = check_plan("cpu")
     with conversion_route("cuda", profile, bypass_fp8_cutoff=below_cutoff):
-        _, gpu_chunk = check_plan(str(device))
+        cuda_plan = check_plan(str(device))
+    (cuda,) = cuda_plan
+    cuda_rotation = require_int8_cuda_rotation(cuda_plan) if storage == "int8" else None
+    encode_int8 = dense_weights._encode_int8_weight
 
     def read(backend: str, *, timed: bool = False) -> tuple[dense_weights.DenseWeights, dict]:
         def reserve(_cache_bytes: int, /, *, host_bytes_needed: int) -> None:
             nonlocal requested_host_bytes
             requested_host_bytes = max(requested_host_bytes, host_bytes_needed)
 
+        def observe_int8(*args, **encoder_kwargs):
+            nonlocal observed_int8
+            target = encoder_kwargs.get("encode_device")
+            rotation = encoder_kwargs.get("rotation_strategy")
+            if target != device or rotation != cuda_rotation:
+                raise RuntimeError(
+                    f"INT8 CUDA encoder dispatched {target} / {rotation}, expected {device} / {cuda_rotation}"
+                )
+            observed_int8 = True
+            return encode_int8(*args, **encoder_kwargs)
+
         requested_host_bytes = 0
-        with conversion_route(backend, profile, bypass_fp8_cutoff=backend == "cuda" and below_cutoff):
+        observed_int8 = False
+        check_cuda_int8 = backend == "cuda" and cuda_rotation is not None
+        with (
+            conversion_route(backend, profile, bypass_fp8_cutoff=backend == "cuda" and below_cutoff),
+            patch.object(dense_weights, "_encode_int8_weight", observe_int8) if check_cuda_int8 else nullcontext(),
+        ):
             output, sample = measure(
                 lambda: dense_weights.read_dense_weights(path, model, torch.bfloat16, reserve=reserve, **kwargs),
                 device,
@@ -269,6 +295,8 @@ def run_case(
             )
         if output is None:
             raise RuntimeError(f"Reader declined to convert {storage} {shape} {distribution} on {backend}")
+        if check_cuda_int8 and not observed_int8:
+            raise RuntimeError(f"INT8 {shape} {distribution}: the planned CUDA encoder was not called")
         if (sample.peak_gpu_allocated_bytes > sample.gpu_allocated_before_bytes) != (backend == "cuda"):
             raise RuntimeError(
                 f"Unexpected CUDA allocator activity converting {storage} {shape} {distribution} on {backend}"
@@ -298,10 +326,11 @@ def run_case(
             storage=storage,
             distribution=distribution,
             parity="exact",
-            production_device=production_device,
+            production_device=str(production.encode_device),
             cuda_plan="candidate" if profile is not None else "production",
             fp8_cutoff_bypassed=below_cutoff,
-            row_chunks={"cpu": cpu_chunk, "cuda": gpu_chunk, "production": production_chunk},
+            row_chunks={"cpu": cpu.row_chunk, "cuda": cuda.row_chunk, "production": production.row_chunk},
+            **({"int8_rotation": cuda_rotation.value} if cuda_rotation is not None else {}),
             **summarize(samples),
         )
     )
@@ -351,16 +380,23 @@ def run_checkpoint(
 
         def run_trial(backend: str, *, timed: bool) -> dict:
             planned: dict[str, torch.device] = {}
+            cuda_rotation = None
             attempted: Counter[str] = Counter()
             succeeded: dict[str, str] = {}
             dense_fallbacks: list[str] = []
             encode_seconds = 0.0
 
             def observe_plan(*positional, **kwargs):
+                nonlocal cuda_rotation
                 with conversion_route(backend, profile):
                     plan = plan_dense(*positional, **kwargs)
                 planned.update((candidate.path, candidate.encode_device) for candidate in plan._candidates)
                 require_checkpoint_plan(planned, backend, storage, device, plan.reason)
+                if storage == "int8" and backend == "cuda":
+                    rotation = require_int8_cuda_rotation(plan._candidates)
+                    if cuda_rotation is not None and rotation != cuda_rotation:
+                        raise RuntimeError(f"INT8 CUDA rotation changed from {cuda_rotation} to {rotation}")
+                    cuda_rotation = rotation
                 return plan
 
             def observe_encoder(weight, path, dtype, chunk, *extra, **kwargs):
@@ -368,6 +404,9 @@ def run_checkpoint(
                 target = (kwargs.get("encode_device") or weight.device) if storage == "int8" else extra[0]
                 if target != planned.get(path):
                     raise RuntimeError(f"{storage} layer {path} changed from {planned.get(path)} to {target}")
+                rotation = kwargs.get("rotation_strategy")
+                if cuda_rotation is not None and rotation != cuda_rotation:
+                    raise RuntimeError(f"INT8 layer {path} dispatched rotation {rotation}, expected {cuda_rotation}")
                 attempted[str(target)] += 1
                 start = perf_counter()
                 result = encode(weight, path, dtype, chunk, *extra, **kwargs)
@@ -400,6 +439,7 @@ def run_checkpoint(
                 raise RuntimeError("Could not evict the loaded benchmark model")
             return {
                 **asdict(sample),
+                **({"int8_rotation": cuda_rotation.value} if cuda_rotation is not None else {}),
                 "planned_devices": dict(Counter(map(str, planned.values()))),
                 "attempted_devices": dict(attempted),
                 "encoder_devices": dict(Counter(succeeded.values())),

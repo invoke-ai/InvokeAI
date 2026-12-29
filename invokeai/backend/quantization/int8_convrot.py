@@ -54,9 +54,11 @@ import math
 import struct
 from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass
+from enum import StrEnum
 from pathlib import Path
 from typing import Any, TypeVar
 
+import numpy as np
 import torch
 
 from invokeai.backend.quantization.dense_decode import (
@@ -158,7 +160,7 @@ def check_hadamard_size(size: int) -> None:
 def build_regular_hadamard(size: int, dtype: torch.dtype = torch.float32) -> torch.Tensor:
     """Normalized regular Hadamard matrix of a power-of-4 size (CPU tensor)."""
     check_hadamard_size(size)
-    h4 = torch.tensor(_HADAMARD_SEED, dtype=torch.float64)
+    h4 = torch.tensor(_HADAMARD_SEED, dtype=torch.float64, device="cpu")
     h = h4
     while h.shape[0] < size:
         h = torch.kron(h, h4)
@@ -437,6 +439,77 @@ class Int8ConvrotPayload:
         return sum(t.nelement() * t.element_size() for t in (self.weight, self.weight_scale))
 
 
+class Int8Rotation(StrEnum):
+    """Forward rotation reduction orders supported by the INT8 encoder."""
+
+    FULL = "full"
+    HALVES = "halves"
+
+    def _rotate(self, source: torch.Tensor, rotation: torch.Tensor) -> torch.Tensor:
+        if self is Int8Rotation.FULL:
+            return source @ rotation
+
+        # These batch dimensions pin cuBLAS to the validated reduction for two independent K halves.
+        half = CONVROT_GROUP_SIZE // 2
+        grouped = source.view(-1, 128, CONVROT_GROUP_SIZE)
+        matrix = rotation.expand(len(grouped), -1, -1)
+        rotated = torch.bmm(grouped[..., :half], matrix[:, :half, :])
+        rotated.baddbmm_(grouped[..., half:], matrix[:, half:, :])
+        return rotated
+
+
+def detect_int8_rotation() -> Int8Rotation | None:
+    """Identify the CPU GEMM reduction for a representative group-of-256 INT8 encoding shape."""
+    mkldnn = torch.backends.mkldnn
+    precisions = tuple(
+        getattr(backend, "fp32_precision", "none")
+        for backend in (torch.backends, mkldnn, getattr(mkldnn, "matmul", None))
+    )
+    if torch.get_float32_matmul_precision() != "highest" or set(precisions) - {"none", "ieee"}:
+        return None
+    return _probe_int8_rotation(
+        (
+            torch.get_num_threads(),
+            mkldnn.enabled,
+            mkldnn.deterministic,
+            torch.are_deterministic_algorithms_enabled(),
+            precisions,
+        )
+    )
+
+
+@functools.lru_cache(maxsize=4)
+def _probe_int8_rotation(_cpu_settings: tuple[int, bool, bool, bool, tuple[str, ...]]) -> Int8Rotation | None:
+    # Only the classification is reused, and only for the same CPU matmul settings.
+    with torch.no_grad(), torch.autocast(device_type="cpu", enabled=False):
+        generator = torch.Generator(device="cpu").manual_seed(0)
+        shape = (4, CONVROT_GROUP_SIZE)
+        mantissa = torch.randint(-255, 256, shape, generator=generator, dtype=torch.int32, device="cpu")
+        exponent = torch.randint(-24, 1, shape, generator=generator, dtype=torch.int32, device="cpu")
+        # These signed, eight-bit mantissas are BF16-exact and have a wide enough spread to round in FP32.
+        sample = torch.ldexp(mantissa.float(), exponent)
+        rotation = build_regular_hadamard(CONVROT_GROUP_SIZE)
+        # 256 weight rows at width 2560, with every GEMM row tile checked.
+        observed = (sample.repeat(640, 1) @ rotation).reshape(-1, *shape)
+        if observed.dtype != torch.float32:
+            return None
+
+        # Sample columns after the GEMM so it still dispatches for a full-width Hadamard.
+        columns = slice(None, None, 7)
+        # Multiplication by +/-1/16 is exact. accumulate adds in input order at the buffer's FP32 precision.
+        terms = sample.numpy()[:, None, :] * rotation.numpy().T[columns]
+        partials = np.add.accumulate(terms, axis=-1)
+        half = CONVROT_GROUP_SIZE // 2
+        full = partials[..., -1]
+        halves = partials[..., half - 1] + np.add.accumulate(terms[..., half:], axis=-1)[..., -1]
+        sampled = observed.numpy()[..., columns]
+        matches_full = np.all(sampled == full)
+        matches_halves = np.all(sampled == halves)
+        if matches_full != matches_halves:
+            return Int8Rotation.FULL if matches_full else Int8Rotation.HALVES
+        return None
+
+
 def quantize_dense_to_int8convrot(
     weight: torch.Tensor,
     name: str,
@@ -445,6 +518,7 @@ def quantize_dense_to_int8convrot(
     check_cancelled: Callable[[], None] | None = None,
     report_progress: Callable[[float], None] | None = None,
     cuda_candidate: bool = False,
+    rotation_strategy: Int8Rotation = Int8Rotation.FULL,
 ) -> Int8ConvrotPayload:
     """Encode one eligible dense linear weight ``W[N, K]`` into the int8 convrot payload this scheme stores.
 
@@ -465,6 +539,9 @@ def quantize_dense_to_int8convrot(
     The rotation is row-independent, but a chunk's shape can select another BLAS kernel, so the chunk
     size is one of the inputs of an inexact rotation's last bit: byte comparisons across runs need the
     same chunk size.
+
+    The dedicated CUDA plan may choose ``HALVES`` to match the host reduction order. This strategy
+    requires every flattened chunk to contain a multiple of 128 groups.
 
     Extreme finite magnitudes (fp32 near 2e38, or bf16's max) overflow the fp32 rotation, as they do
     the reference's, which emits a non-finite scale with undefined codes there; the encoder refuses
@@ -504,7 +581,8 @@ def quantize_dense_to_int8convrot(
             check_cancelled and check_cancelled()
             stop = min(start + row_chunk, rows)
             source = weight[start:stop]
-            rotated = (source.float().reshape(-1, CONVROT_GROUP_SIZE) @ rotation).reshape(stop - start, cols)
+            rotated = rotation_strategy._rotate(source.float().reshape(-1, CONVROT_GROUP_SIZE), rotation)
+            rotated = rotated.reshape(stop - start, cols)
             maximum = rotated.abs().amax(dim=1, keepdim=True).clamp_min(1e-8)
             scale = maximum / scale_divisor if scale_divisor is not None else maximum / 127.0
             # A non-finite scale has two causes, and the refusal says which: a NaN or an infinite

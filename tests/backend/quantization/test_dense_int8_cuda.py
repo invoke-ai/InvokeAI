@@ -15,6 +15,12 @@ from invokeai.backend.util import nvml
 @pytest.fixture(autouse=True)
 def integrated_cuda_plan(monkeypatch):
     monkeypatch.setattr(dense_weights, "is_wsl2_rtx3060_build", lambda: False)
+    monkeypatch.setattr(torch.cuda, "_lazy_init", lambda: pytest.fail("unexpected CUDA initialization"))
+    monkeypatch.setattr(
+        dense_weights,
+        "detect_int8_rotation",
+        lambda: pytest.fail("the dedicated CPU rotation probe ran on another route"),
+    )
 
 
 def _metadata_model(shapes: dict[str, tuple[int, int]]) -> tuple[torch.nn.Module, dict, dict]:

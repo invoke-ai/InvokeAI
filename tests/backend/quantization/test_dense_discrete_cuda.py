@@ -10,6 +10,7 @@ from safetensors.torch import save_file
 
 from invokeai.app.services.config import InvokeAIAppConfig
 from invokeai.backend.quantization import dense_weights
+from invokeai.backend.quantization.int8_convrot import Int8Rotation
 from invokeai.backend.util import logging as invokeai_logging
 
 _MIB = 2**20
@@ -26,6 +27,7 @@ def rtx3060(monkeypatch):
     monkeypatch.setattr(torch.version, "cuda", "13.0")
     monkeypatch.setattr(torch.version, "hip", None)
     monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "_lazy_init", lambda: pytest.fail("unexpected CUDA initialization"))
     monkeypatch.delenv("TORCH_ALLOW_TF32_CUBLAS_OVERRIDE", raising=False)
     properties = SimpleNamespace(
         name="NVIDIA GeForce RTX 3060", major=8, minor=6, total_memory=_TOTAL_BYTES, is_integrated=0
@@ -36,7 +38,14 @@ def rtx3060(monkeypatch):
         torch, "backends", SimpleNamespace(cuda=SimpleNamespace(matmul=matmul, preferred_blas_library=lambda: blas))
     )
     card = SimpleNamespace(
-        properties=properties, free=2**30, properties_calls=[], memory_calls=[], matmul=matmul, blas=blas
+        properties=properties,
+        free=2**30,
+        properties_calls=[],
+        memory_calls=[],
+        matmul=matmul,
+        blas=blas,
+        rotation=Int8Rotation.FULL,
+        detection_after_memory_queries=[],
     )
 
     def get_device_properties(device):
@@ -47,8 +56,13 @@ def rtx3060(monkeypatch):
         card.memory_calls.append(device)
         return card.free, card.properties.total_memory
 
+    def detect_int8_rotation():
+        card.detection_after_memory_queries.append(len(card.memory_calls))
+        return card.rotation
+
     monkeypatch.setattr(torch.cuda, "get_device_properties", get_device_properties)
     monkeypatch.setattr(torch.cuda, "mem_get_info", mem_get_info)
+    monkeypatch.setattr(dense_weights, "detect_int8_rotation", detect_int8_rotation)
     return card
 
 
@@ -60,7 +74,7 @@ def _meta_model(shapes):
     return model
 
 
-def _plan(monkeypatch, shapes, storage, *, raw_shapes=None, convert=None):
+def _plan(monkeypatch, shapes, storage, *, raw_shapes=None, convert=None, device=_DEVICE):
     if raw_shapes is None:
         raw_shapes = {f"attention.{name}.weight": shape for name, shape in shapes.items()}
 
@@ -73,7 +87,7 @@ def _plan(monkeypatch, shapes, storage, *, raw_shapes=None, convert=None):
         Path("weights.safetensors"),
         _meta_model(shapes),
         torch.bfloat16,
-        device=_DEVICE,
+        device=device,
         storage=storage,
         targets=frozenset({"attention"}),
         skip_patterns=(),
@@ -84,6 +98,7 @@ def _plan(monkeypatch, shapes, storage, *, raw_shapes=None, convert=None):
     return plan
 
 
+@pytest.mark.parametrize("storage", ["fp8_invokeai", "int8"])
 @pytest.mark.parametrize(
     ("field", "value", "queried"),
     [
@@ -100,7 +115,9 @@ def _plan(monkeypatch, shapes, storage, *, raw_shapes=None, convert=None):
         ("is_integrated", 1, True),
     ],
 )
-def test_unqualified_rtx3060_profiles_use_cpu_before_sampling_free_vram(monkeypatch, rtx3060, field, value, queried):
+def test_unqualified_rtx3060_profiles_use_cpu_before_sampling_free_vram(
+    monkeypatch, rtx3060, field, value, queried, storage
+):
     if field in ("system", "machine", "release"):
         monkeypatch.setattr(platform, field, lambda: value)
     elif field == "torch":
@@ -110,11 +127,12 @@ def test_unqualified_rtx3060_profiles_use_cpu_before_sampling_free_vram(monkeypa
     else:
         setattr(rtx3060.properties, field, value)
 
-    plan = _plan(monkeypatch, {"proj": (513, 2048)}, "fp8_invokeai")
+    plan = _plan(monkeypatch, {"proj": (2048, 2048)}, storage)
 
     assert plan._candidates[0].encode_device.type == "cpu"
     assert rtx3060.properties_calls == ([_DEVICE] if queried else [])
     assert rtx3060.memory_calls == []
+    assert rtx3060.detection_after_memory_queries == []
 
 
 def test_fp8_dedicated_plan_uses_per_tensor_transfer_threshold_and_free_vram(monkeypatch, rtx3060):
@@ -134,6 +152,7 @@ def test_fp8_dedicated_plan_uses_per_tensor_transfer_threshold_and_free_vram(mon
 
     assert plan._candidates[0].encode_device.type == "cpu"
     assert rtx3060.properties_calls == rtx3060.memory_calls == [_DEVICE]
+    assert rtx3060.detection_after_memory_queries == []
 
 
 @pytest.mark.parametrize("storage", ["fp8_invokeai", "int8"])
@@ -164,6 +183,7 @@ def test_projection_above_cuda_staging_limit_uses_cpu_without_querying_cuda(monk
 
     assert plan._candidates[0].encode_device.type == "cpu"
     assert rtx3060.properties_calls == rtx3060.memory_calls == []
+    assert rtx3060.detection_after_memory_queries == []
 
 
 def test_fp8_dedicated_read_reserves_host_source_and_outputs_separately(tmp_path, monkeypatch, rtx3060, capsys):
@@ -221,7 +241,8 @@ def test_fp8_dedicated_read_reserves_host_source_and_outputs_separately(tmp_path
     assert f"cpu_layers=1 cuda_layers=1 host_peak_bytes={host_peak} cuda_peak_bytes={cuda_peak}" in debug_records[0]
 
 
-def test_int8_dedicated_plan_selects_verified_chunks_for_the_entire_model(monkeypatch, rtx3060):
+@pytest.mark.parametrize("rotation", list(Int8Rotation), ids=lambda rotation: rotation.value)
+def test_int8_dedicated_plan_selects_verified_chunks_and_rotation_for_the_entire_model(monkeypatch, rtx3060, rotation):
     chunks = {
         (2048, 2048): 2048,
         (4096, 4096): 1024,
@@ -239,19 +260,38 @@ def test_int8_dedicated_plan_selects_verified_chunks_for_the_entire_model(monkey
     }
     shapes = {f"proj{i}": shape for i, shape in enumerate(chunks)}
     rtx3060.free = (256 + 128 + 256 + 512) * _MIB + 8192 * 4 + 256**2 * 4
+    rtx3060.rotation = rotation
     plan = _plan(monkeypatch, shapes, "int8")
 
     assert all(
-        candidate.encode_device == _DEVICE and candidate.row_chunk == chunks[candidate.shape]
+        candidate.encode_device == _DEVICE
+        and candidate.row_chunk == chunks[candidate.shape]
+        and candidate.int8_rotation is rotation
         for candidate in plan._candidates
     )
     assert rtx3060.properties_calls == rtx3060.memory_calls == [_DEVICE]
+    assert rtx3060.detection_after_memory_queries == [1]
 
     rtx3060.free -= 1
     plan = _plan(monkeypatch, shapes, "int8")
 
     assert all(candidate.encode_device.type == "cpu" for candidate in plan._candidates)
     assert rtx3060.properties_calls == rtx3060.memory_calls == [_DEVICE, _DEVICE]
+    assert rtx3060.detection_after_memory_queries == [1]
+
+
+def test_int8_unrecognized_cpu_rotation_uses_normal_cpu_memory_plan_for_every_layer(monkeypatch, rtx3060):
+    shapes = {"first": (2560, 2560), "second": (6912, 2560)}
+    rtx3060.rotation = None
+    reference = _plan(monkeypatch, shapes, "int8", device=torch.device("cpu"))
+    assert rtx3060.detection_after_memory_queries == []
+
+    plan = _plan(monkeypatch, shapes, "int8")
+
+    assert plan._candidates == reference._candidates
+    assert plan._max_encoder_scratch == reference._max_encoder_scratch
+    assert rtx3060.properties_calls == rtx3060.memory_calls == [_DEVICE]
+    assert rtx3060.detection_after_memory_queries == [1]
 
 
 @pytest.mark.parametrize("shape", [(2561, 2560), (2049, 2048)])
@@ -260,6 +300,7 @@ def test_int8_one_unverified_projection_keeps_all_conversions_on_cpu(monkeypatch
 
     assert all(candidate.encode_device.type == "cpu" for candidate in plan._candidates)
     assert rtx3060.properties_calls == rtx3060.memory_calls == []
+    assert rtx3060.detection_after_memory_queries == []
 
 
 @pytest.mark.parametrize("setting", ["precision", "blas", "override"])
@@ -275,3 +316,72 @@ def test_int8_dedicated_plan_requires_ieee_fp32_cublas(monkeypatch, rtx3060, set
 
     assert plan._candidates[0].encode_device.type == "cpu"
     assert rtx3060.properties_calls == rtx3060.memory_calls == []
+    assert rtx3060.detection_after_memory_queries == []
+
+
+@pytest.mark.parametrize("scenario", ["qualified", "unknown", "host-retry"])
+def test_int8_dedicated_read_uses_the_selected_rotation_or_cpu_reference(tmp_path, monkeypatch, rtx3060, scenario):
+    shape = (128, 256)
+    monkeypatch.setitem(dense_weights._INT8_RTX3060_ROW_CHUNKS, shape, 128)
+    # Simulate a higher CUDA host estimate so the reader can retry with a smaller CPU reservation.
+    monkeypatch.setattr(dense_weights, "_hadamard_build_peak_bytes", lambda _size: 3 * _MIB)
+    rtx3060.rotation = None if scenario == "unknown" else Int8Rotation.HALVES
+    values = {"first": 1.0, "second": -0.5}
+    path = tmp_path / "weights.safetensors"
+    save_file(
+        {f"attention.{name}.weight": torch.full(shape, v, dtype=torch.bfloat16) for name, v in values.items()}, path
+    )
+    real_to = torch.Tensor.to
+    real_encode = dense_weights.quantize_dense_to_int8convrot
+    transfers = []
+    encodes = []
+    admissions = []
+
+    def transfer(source, *args, **kwargs):
+        if args == (_DEVICE,):
+            transfers.append(source.shape)
+            return source
+        return real_to(source, *args, **kwargs)
+
+    def encode(source, name, **kwargs):
+        encodes.append((name, kwargs["cuda_candidate"], kwargs["rotation_strategy"]))
+        return real_encode(source, name, **kwargs)
+
+    def reserve(_cache_bytes, *, host_bytes_needed):
+        admissions.append(host_bytes_needed)
+        if scenario == "host-retry" and len(admissions) == 1:
+            raise MemoryError("dedicated staging did not fit the host reservation")
+
+    monkeypatch.setattr(torch.Tensor, "to", transfer)
+    monkeypatch.setattr(dense_weights, "quantize_dense_to_int8convrot", encode)
+    result = dense_weights.read_dense_weights(
+        path,
+        _meta_model(dict.fromkeys(values, shape)),
+        torch.bfloat16,
+        device=_DEVICE,
+        storage="int8",
+        targets=frozenset({"attention"}),
+        skip_patterns=(),
+        reserve=reserve,
+        select=None,
+        convert=None,
+    )
+
+    assert rtx3060.detection_after_memory_queries == [1]
+    use_cuda = scenario == "qualified"
+    rotation = Int8Rotation.HALVES if use_cuda else Int8Rotation.FULL
+    assert transfers == ([shape] * len(values) if use_cuda else [])
+    assert encodes == [(f"attention.{name}", use_cuda, rotation) for name in values]
+    assert len(admissions) == (2 if scenario == "host-retry" else 1)
+    if scenario == "host-retry":
+        assert admissions[0] > admissions[1]
+    assert result is not None
+    for name, value in values.items():
+        assert torch.equal(
+            result.state_dict[f"attention.{name}.weight"],
+            torch.full(shape, 127 if value > 0 else -127, dtype=torch.int8),
+        )
+        assert torch.equal(
+            result.state_dict[f"attention.{name}.weight_scale"],
+            torch.full((shape[0], 1), abs(value) / 127, dtype=torch.float32),
+        )
