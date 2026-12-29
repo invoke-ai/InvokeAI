@@ -14,11 +14,12 @@ import { getFp8StorageSupportSnapshot } from '@features/models/data/fp8StorageSu
 import { setModelsSnapshotForTests } from '@features/models/data/modelsStore';
 import { ModelsUiProvider, NO_DEFAULTS_RULES } from '@features/models/ui/ModelsUiContext';
 import { accountLifecycle } from '@platform/state/accountLifecycle';
+import { ApiError } from '@platform/transport/http';
 import { system } from '@theme/system';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { userEvent } from 'vitest/browser';
+import { page, userEvent } from 'vitest/browser';
 
 import type { DefaultSettingsModel } from './defaultSettingsFields';
 
@@ -110,18 +111,21 @@ describe('DefaultSettingsSection FP8 Storage row', () => {
   let host: HTMLDivElement;
   let root: Root;
 
-  const render = async (model: DefaultSettingsModel) => {
-    host = document.createElement('div');
-    document.body.append(host);
-    root = createRoot(host);
-
+  const renderSection = async (model: DefaultSettingsModel, onError: (message: string) => void = vi.fn()) => {
     await act(() => {
       root.render(
         <ChakraProvider value={system}>
-          <DefaultSettingsSection model={model} onError={vi.fn()} onSaved={vi.fn()} />
+          <DefaultSettingsSection model={model} onError={onError} onSaved={vi.fn()} />
         </ChakraProvider>
       );
     });
+  };
+
+  const render = (model: DefaultSettingsModel, onError?: (message: string) => void) => {
+    host = document.createElement('div');
+    document.body.append(host);
+    root = createRoot(host);
+    return renderSection(model, onError);
   };
 
   beforeEach(() => {
@@ -399,6 +403,58 @@ describe('DefaultSettingsSection FP8 Storage row', () => {
       'models.weightStorageOption.dense',
       'models.weightStorageOption.int8',
     ]);
+  });
+
+  it('discards an omitted storage choice toggled on and off before another default is saved', async () => {
+    api.getFp8StorageSupport.mockResolvedValue([]);
+    const model = settingsModel({
+      base: 'z-image',
+      default_settings: { steps: null },
+      weight_storage_options: ['default', 'dense', 'nvfp4'],
+    });
+    const updated = { ...model, default_settings: { steps: null, weight_storage: 'dense' as const } };
+    api.updateModel.mockResolvedValue({ ...updated, default_settings: { ...updated.default_settings, steps: 30 } });
+
+    await render(model);
+    const storageSwitch = [...host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].find((input) =>
+      input.closest('div')?.textContent?.includes('models.defaultFields.weightStorage')
+    )!;
+    const save = page.getByRole('button', { name: 'models.saveDefaults' });
+    const reset = page.getByRole('button', { name: 'common.reset', exact: true });
+
+    await act(() => storageSwitch.click());
+    await expect.element(save).toBeEnabled();
+    await act(() => storageSwitch.click());
+    await expect.element(save).toBeDisabled();
+    await expect.element(reset).not.toBeInTheDocument();
+
+    const stepsSwitch = [...host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].find((input) =>
+      input.closest('div')?.textContent?.includes('models.defaultFields.steps')
+    )!;
+    await act(() => stepsSwitch.click());
+    await renderSection(updated);
+
+    expect(storageSwitch.checked).toBe(true);
+    expect(storagePicker(host).textContent).toContain('models.weightStorageOption.dense');
+    await act(() => save.click());
+    expect(api.updateModel).toHaveBeenCalledTimes(1);
+    expect(api.updateModel.mock.calls[0][1].default_settings).toEqual({ steps: 30 });
+  });
+
+  it('passes the server detail from a refused storage choice to the toast', async () => {
+    api.getFp8StorageSupport.mockResolvedValue([]);
+    const detail = 'Weight storage choice is unavailable for this model.';
+    api.updateModel.mockRejectedValueOnce(new ApiError(JSON.stringify({ detail }), 422));
+    const onError = vi.fn();
+
+    await render(settingsModel({ base: 'z-image', weight_storage_options: ['default', 'dense', 'nvfp4'] }), onError);
+    const storageSwitch = [...host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].find((input) =>
+      input.closest('div')?.textContent?.includes('models.defaultFields.weightStorage')
+    )!;
+    await act(() => storageSwitch.click());
+    await act(() => page.getByRole('button', { name: 'models.saveDefaults' }).click());
+
+    expect(onError).toHaveBeenCalledExactlyOnceWith(detail);
   });
 
   it('keeps a saved weight selector when changing another default', async () => {

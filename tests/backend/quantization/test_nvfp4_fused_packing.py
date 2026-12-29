@@ -11,7 +11,7 @@ import threading
 import weakref
 from concurrent.futures import ThreadPoolExecutor
 from subprocess import CalledProcessError
-from types import SimpleNamespace
+from types import FunctionType, SimpleNamespace
 
 import pytest
 import torch
@@ -328,6 +328,81 @@ def test_a_missing_configured_triton_compiler_uses_eager_packing(packed_operands
 
     assert all(torch.equal(a, e) for a, e in zip(actual, expected, strict=True))
     assert nvfp4_matmul._fused_pack_health.is_retired(x.device)
+
+
+@pytest.mark.parametrize("compiler_launch", [True, False], ids=["configured-compiler", "unrelated-process"])
+def test_filename_less_windows_launch_failure_only_retires_the_configured_compiler(
+    packed_operands, monkeypatch, compiler_launch
+):
+    x = torch.randn(32, 64)
+    executable = r"C:\Build Tools\compiler-wrapper.exe"
+    monkeypatch.setenv("CC", executable)
+    command = [executable, "driver.c", "-shared"] if compiler_launch else ["/sbin/ldconfig", "-p"]
+    failure = FileNotFoundError(errno.ENOENT, "The system cannot find the file specified")
+    failure.winerror = 2
+
+    def _build(cc_cmd, error):
+        raise error
+
+    build = FunctionType(_build.__code__, {"__name__": "triton.runtime.build"})
+    calls = []
+
+    def launch(*_args, **_kwargs):
+        calls.append(command)
+        build(command, failure)
+
+    monkeypatch.setattr(nvfp4_matmul, "_load_fused_activation_kernels", lambda: _fake_kernels(launch))
+    if not compiler_launch:
+        with pytest.raises(FileNotFoundError) as caught:
+            packed_operands(x, None)
+        assert caught.value is failure
+        assert not nvfp4_matmul._fused_pack_health.is_retired(x.device)
+        return
+
+    expected = _pack_activation(x, None)
+    for _ in range(2):
+        actual = packed_operands(x, None)
+        assert all(torch.equal(a, e) for a, e in zip(actual, expected, strict=True))
+    assert calls == [command]
+    assert nvfp4_matmul._fused_pack_health.is_retired(x.device)
+    assert not nvfp4_matmul.health.matmul_health.is_retired(x.device)
+
+
+@pytest.mark.parametrize("from_triton", [True, False], ids=["triton-build", "unrelated-load"])
+def test_cuda_utils_load_failure_only_retires_the_triton_build(packed_operands, monkeypatch, tmp_path, from_triton):
+    x = torch.randn(32, 64)
+    binary = tmp_path / ("cuda_utils" + importlib.machinery.EXTENSION_SUFFIXES[-1])
+    binary.write_bytes(b"invalid shared library")
+    path = str(binary)
+
+    def _load_module_from_path(name, path):
+        spec = importlib.util.spec_from_file_location(name, path)
+        return importlib.util.module_from_spec(spec)
+
+    load = _load_module_from_path
+    if from_triton:
+        load = FunctionType(load.__code__, {"__name__": "triton.runtime.build", "importlib": importlib})
+    calls = []
+
+    def launch(*_args, **_kwargs):
+        calls.append(path)
+        load("cuda_utils", path)
+
+    monkeypatch.setattr(nvfp4_matmul, "_load_fused_activation_kernels", lambda: _fake_kernels(launch))
+    if not from_triton:
+        with pytest.raises(ImportError) as caught:
+            packed_operands(x, None)
+        assert (caught.value.name, caught.value.path) == ("cuda_utils", path)
+        assert not nvfp4_matmul._fused_pack_health.is_retired(x.device)
+        return
+
+    expected = _pack_activation(x, None)
+    for _ in range(2):
+        actual = packed_operands(x, None)
+        assert all(torch.equal(a, e) for a, e in zip(actual, expected, strict=True))
+    assert calls == [path]
+    assert nvfp4_matmul._fused_pack_health.is_retired(x.device)
+    assert not nvfp4_matmul.health.matmul_health.is_retired(x.device)
 
 
 @pytest.mark.parametrize(

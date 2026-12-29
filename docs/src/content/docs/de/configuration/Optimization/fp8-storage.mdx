@@ -138,8 +138,77 @@ Für gepackte NVFP4-, INT8- und INT4-Schichten protokolliert ein Kaltstart von d
 
 ## Legacy-Speicherung bei anderen Loadern
 
-Die Auswahl mit fünf Optionen gibt es nur bei migrierten Loader-Pfaden. Andere unterstützte Modelle können weiterhin den Legacy-Schalter **FP8 storage** anbieten. Er fordert den früheren unskalierten FP8-Cast an, nicht die oben beschriebene skalierte FP8-Kodierung. Die bisherigen Schichtausschlüsse gelten weiter. Nicht unterstützte Formate und Komponenten behalten ihr bisheriges Verhalten.
+**Legacy FP8 storage** ist der Schalter pro Modell für unterstützte Loader ohne die Auswahl **Weight Storage**.
+Er speichert geeignete dichte Gewichte in unskaliertem `float8_e4m3fn` und wandelt sie vor jedem Vorwärtslauf einer
+Schicht in FP16 oder BF16 um. Das halbiert den VRAM-Bedarf dieser Gewichte ungefähr und kann die Inferenz
+verlangsamen. Auf einer RTX 4090 sank der VRAM-Bedarf des FP16-Transformers von Wan 2.2 TI2V-5B von 9,5 auf
+4,9 GB. Pro Video stieg die Laufzeit von 18,4 auf 21,4 s (512², 20 Schritte).
+Der [Low-VRAM-Modus](/configuration/optimization/low-vram-mode/) kann die kleineren Schichten zusätzlich zwischen RAM
+und VRAM übertragen.
 
-Öffne bei einem Legacy-Loader das Modell im Model Manager, aktiviere unter **Default Settings** FP8 storage, speichere und lade das Modell neu. Während der Installation erscheint die Option nur bei unterstützten Installationsquellen. Geräte- und PyTorch-Unterstützung unterscheiden sich je nach Loader. Ist die Konvertierung nicht unterstützt, verwendet InvokeAI die normale Darstellung des Loaders. Bei CPU-only-Ladevorgängen wird die Einstellung nicht verwendet. Für NVFP4 Compute bleiben die gepackten Gewichte installiert; nutze dafür separat `nvfp4_compute`, sofern die native Qualifizierung verfügbar ist.
+Wähle das Modell im Model Manager, aktiviere **Legacy FP8 storage** unter **Default Settings** und klicke auf
+**Save Defaults**. Die Änderung gilt ab dem nächsten Ladevorgang. Wenn das Modell in Gebrauch ist, entlädt
+InvokeAI es erst nach Abschluss der Generierung aus dem Cache.
 
-Prüfe bei unerwarteter Darstellung oder Speichernutzung das Modell-Load-Log auf die Speicherentscheidung und übersprungene Schichten. Lade nach einer Änderung neu. Melde bei Qualitätsproblemen oder Fehlern die genaue Modelldatei und das Format, die Speicherwahl, Compute-Einstellungen, Adapter, Batch-Größe, GPU, Betriebssystem und den passenden Logauszug über [GitHub Issues](https://github.com/invoke-ai/InvokeAI/issues/new/choose).
+### Nach Modell
+
+Der Schalter steht bei unterstützten Checkpoints oder Ordnern mit voller Genauigkeit für diese Familien zur Verfügung:
+
+- **Hauptmodelle:** SD1, SD2, SDXL und SDXL Refiner, SD3 (Diffusers), CogView4, FLUX.1, FLUX.2, FLUX.3, Wan, Anima,
+  ERNIE-Image, MOSS-Image, Qwen-Image und Qwen-Image-2.1. Dazu kommen Einzeldatei-Transformer von Ideogram 4,
+  Diffusers-Modelle von Krea-2 und Z-Image sowie ältere LTX-2-Transformer.
+- **Adapter:** ControlNet für SD1, SD2 und SDXL sowie T2I-Adapter. ControlNet für FLUX.1, FLUX.2, Z-Image und
+  Qwen-Image sowie Anima ControlNet-LLLite sind ausgenommen.
+
+Die Legacy-Umwandlung überspringt Normalisierungsschichten, Positions- und Patch-Embeddings, `proj_in` und
+`proj_out` auf der obersten Modulebene sowie Schichten, die den Ausschlussmustern des Modells entsprechen. VAEs, Textencoder, Tokenizer, LoRAs und ControlLoRAs sind vom Cast ausgenommen.
+Unterstützte skalierte FP8-Encoder können ihre veröffentlichten Gewichte und Skalierungsfaktoren unabhängig vom
+Schalter auf einer GPU behalten, die die FP8-Speicherprüfung besteht. Ein reiner CPU-Encoder dekodiert sie in
+seinen Compute-Dtype. Das kann deutlich mehr Arbeitsspeicher beanspruchen.
+
+### Nach GPU
+
+NVIDIA-CUDA-GPUs, darunter RTX 20 und 30, können den Schalter ohne FP8-Tensor-Kerne verwenden. RTX 40, RTX 50 und
+Hopper nutzen denselben Speicherpfad. Informationen zur nativen FP8-Berechnung mit kompatiblen Checkpoints und
+GPUs findest du unter [FP8 Compute](/configuration/optimization/fp8-compute/).
+
+AMD-GPUs mit ROCm und Intel-GPUs mit XPU können ihn nutzen, wenn Gerät, Treiber und PyTorch-Build die
+FP8-Speicherprüfung bestehen. InvokeAI prüft die Übertragung zur GPU und die Rückumwandlung in FP16 und BF16.
+Schlägt die Prüfung fehl, überspringt InvokeAI die Legacy-FP8-Umwandlung. Reine CPU- und Apple-Silicon-Ladevorgänge
+verwenden den Schalter nicht. FP8-Gewichte in Checkpoints werden mit dem Dtype des Geräts dekodiert, auf diesen
+Geräten meist in BF16 oder in FP32, wenn BF16 nicht verfügbar ist.
+
+### Bei der Installation
+
+InvokeAI liest die Gewichtstypen des Denoisers, um den Standardwert für den Schalter zu bestimmen. Ein Dateiname
+mit FP8, ein FP8-Textencoder neben dichten Denoiser-Gewichten oder FP8-Skalierungsfaktoren allein aktivieren den
+Schalter nicht. Wenn das Installationsformular **Legacy-FP8-Speicherung** anbietet, kannst du sie für geeignete
+Modelle anfordern. Loader ohne Unterstützung verwerfen die Anforderung. Bei automatischer Aktivierung steht
+`denoiser weights are stored in float8` im Installationsprotokoll.
+
+| Datei auf einem Legacy-Loader | Standard und Wirkung des Schalters |
+| --- | --- |
+| Volle Genauigkeit (FP16, BF16 oder FP32) | Standardmäßig aus. Aktiviere den Schalter, um geeignete Gewichte in unskaliertem FP8 zu speichern. |
+| Veröffentlichtes FP8 oder skaliertes FP8 | Automatisch an. Kompatible Gewichte bleiben mit ihren veröffentlichten Skalierungsfaktoren gepackt. Sind FP8-Speicherung und FP8-Berechnung aus, werden sie beim Laden dekodiert. |
+| Alle FP8-Gewichte in MXFP8-Blöcken | Standardmäßig aus. Beim Einschalten können kleine Gewichte beim erneuten Kodieren ohne Blockskalierung zu null werden. Wan 2.2 belässt entpackte Schichten in Rechengenauigkeit und aktiviert den Schalter automatisch für andere geeignete Gewichte. |
+| Gemischtes MXFP8 und skaliertes FP8 | Automatisch an. Skalierte Gewichte bleiben auf kompatiblen Geräten gepackt. Die entpackten MXFP8-Schichten behalten ihre Rechengenauigkeit. |
+| INT8- oder INT4-Einzeldateien | Der Schalter kann erscheinen. Der Loader behält aber die quantisierten Gewichte und die Genauigkeit der anderen Schichten wie veröffentlicht bei. |
+| NVFP4-Einzeldateien | Aus, außer der Denoiser enthält auch FP8-Gewichte, wie in Qwen-Images gemischter Datei aus NVFP4 und skaliertem FP8. Unterstützte Loader können beim Einschalten geeignete dichte Schichten in FP8 umwandeln. NVFP4-Dateien von FLUX.3 und LTX-2 ignorieren den Schalter. |
+| GGUF, NF4 oder [SDNQ](/configuration/optimization/sdnq-quantization/) | Bereits quantisiert. Der Schalter ist nicht verfügbar. |
+
+### Fehlerbehebung
+
+- **Der VRAM-Bedarf sinkt nicht.** Starte nach Abschluss der laufenden Generierung eine neue. Suche nach
+  `FP8 layerwise casting enabled` oder nach einer Meldung über beibehaltene veröffentlichte FP8-Gewichte.
+  Eine Meldung zum Überspringen kann auf bereits in FP8 gespeicherte Gewichte oder einen quantisierten Build
+  hinweisen, der die Einstellung ignoriert.
+- **`FP8 storage probe failed`.** Das Gerät oder der Build hat die Speicherprüfung nicht bestanden. InvokeAI
+  hat die Legacy-FP8-Umwandlung übersprungen.
+- **Die Qualität hat sich geändert.** Vergleiche mit demselben Seed bei deaktiviertem Schalter. Veröffentlichte
+  FP8-Gewichte behalten ihre Skalierungsfaktoren. Die unskalierte Umwandlung dichter Gewichte rundet kleine Werte
+  und kann empfindliche LoRAs beeinflussen.
+
+Gib in einer [Fehlermeldung](https://github.com/invoke-ai/InvokeAI/issues/new/choose) die genaue Modelldatei
+und das Format, die Speicher- und Recheneinstellungen, eingesetzte Adapter, GPU, Treiber, Betriebssystem und den
+relevanten Lade-Logauszug an. Bei einer Qualitätsverschlechterung füge Bilder mit demselben Seed und ein- bzw.
+ausgeschaltetem Schalter bei.

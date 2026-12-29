@@ -1,3 +1,4 @@
+import json
 import logging
 import os
 from pathlib import Path
@@ -2439,6 +2440,59 @@ def test_quantized_copy_options_returns_reasons_for_unsupported_models(quantized
             for storage in ("fp8_invokeai", "int8", "nvfp4")
         ]
     }
+
+
+@pytest.mark.parametrize("method", ["GET", "POST"])
+def test_quantized_copy_rejects_invalid_saved_records_without_echoing_their_values(
+    method: str,
+    client: TestClient,
+    admin_token: str,
+    mock_invoker: Any,
+    mock_sqlite_database: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import torch
+
+    from invokeai.app.services.model_install.model_install_default import ModelInstallService
+    from invokeai.app.services.model_records.model_records_sql import ModelRecordServiceSQL
+
+    logger = logging.getLogger(__name__)
+    service = ModelInstallService(
+        app_config=mock_invoker.services.configuration,
+        record_store=ModelRecordServiceSQL(mock_sqlite_database, logger),
+        download_queue=mock_invoker.services.download_queue,
+    )
+    monkeypatch.setattr(service, "_quantized_copy_execution_device", lambda: torch.device("cpu"))
+    mock_invoker.services.model_manager.install = service
+    record = TI_File_SD1_Config(
+        key="source-key",
+        path="models/embedding.safetensors",
+        name="Source embedding",
+        hash="abc123",
+        file_size=18,
+        source="models/embedding.safetensors",
+        source_type=ModelSourceType.Path,
+    ).model_dump(mode="json")
+    record["description"] = {"private": "hidden-record-value"}
+    mock_sqlite_database.queries.models.insert("source-key", json.dumps(record))
+    url = "/api/v2/models/i/source-key/quantized-copy"
+    headers = {"Authorization": f"Bearer {admin_token}"}
+    reason = "The saved model configuration is invalid."
+
+    if method == "GET":
+        response = client.get(f"{url}/options", headers=headers)
+        assert response.status_code == 200
+        assert response.json() == {
+            "choices": [
+                {"weight_storage": storage, "available": False, "reason": reason}
+                for storage in ("fp8_invokeai", "int8", "nvfp4")
+            ]
+        }
+    else:
+        monkeypatch.setattr(service, "_wait_for_restore_complete", lambda: None)
+        response = client.post(url, json={"name": "Copy", "weight_storage": "int8"}, headers=headers)
+        assert response.status_code == 400
+        assert response.json() == {"detail": reason}
 
 
 def test_quantized_copy_options_returns_retryable_conflict_when_model_construction_is_busy(

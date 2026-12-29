@@ -43,6 +43,7 @@ def hardware(monkeypatch):
     )
     monkeypatch.setattr(platform, "system", lambda: machine.system)
     monkeypatch.setattr(platform, "machine", lambda: machine.arch)
+    monkeypatch.setattr(platform, "release", lambda: "6.8.0-52-generic")
     monkeypatch.setattr(torch, "__version__", "2.14.1+cu130")
     monkeypatch.setattr(torch.version, "cuda", "13.0")
     monkeypatch.setattr(torch.version, "hip", None)
@@ -138,6 +139,36 @@ def test_qualified_sm12_probe_is_cached_across_loads(monkeypatch, validated_stac
     caps._device_identity.cache_clear()
     assert not caps._native_compute_available(_key())
     assert len(probes) == 2
+
+
+def test_wsl2_refuses_a_windows_driver_that_meets_the_native_linux_floor(monkeypatch, hardware, probes, caplog):
+    hardware.arch = "x86_64"
+    hardware.driver = "621.47"
+    hardware.properties.name = "NVIDIA GeForce RTX 5090"
+    hardware.properties.minor = 0
+    device = torch.device("cuda:0")
+
+    assert caps.static_refusal_reason(device) is None
+    assert caps.check_launch(_key())
+
+    with monkeypatch.context() as patch:
+        patch.setattr(platform, "release", lambda: "6.18.58.1-microsoft-standard-WSL2")
+        reason = caps.static_refusal_reason(device)
+        assert reason is not None and "WSL2" in reason and "Windows host driver" in reason
+
+        patch.setattr(torch.cuda, "is_available", lambda: pytest.fail("queried CUDA on WSL2"))
+        for _ in range(2):
+            key = _key()
+            assert not caps.check_launch(key)
+            assert not caps._native_compute_available(key)
+        assert probes == []
+        (message,) = _messages(caplog)
+        assert reason in message
+
+    assert caps.static_refusal_reason(device) is None
+    key = _key()
+    assert caps._native_compute_available(key)
+    assert probes == [key]
 
 
 @pytest.mark.parametrize("condition", ["torch-build", "cuda-runtime", "os", "platform-architecture", "driver"])

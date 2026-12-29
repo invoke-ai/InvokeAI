@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+from pydantic import ValidationError
 
 from invokeai.app.services.shared.database.database import Database
 from invokeai.app.util.no_replace import rename_noreplace
@@ -59,6 +60,7 @@ class ExportSummary:
     changed_records: int
     config_removed: tuple[str, ...]
     losses: tuple[Loss, ...]
+    invalid_record_keys: tuple[str, ...]
 
 
 def _file_signature(path: Path) -> tuple[int, int, int, int, int]:
@@ -134,7 +136,7 @@ def _downgrade_record(record: dict[str, Any]) -> tuple[dict[str, Any], tuple[Los
         not isinstance(stored_choice, str)
         or stored_choice not in KNOWN_CHOICES | NEW_CHOICE_LOSSES.keys() | RENAMED_CHOICES.keys()
     ):
-        raise ValueError(f"Model {key!r} has an unknown weight_storage value {stored_choice!r}")
+        raise ValueError(f"Model {key!r} has an unknown weight_storage value")
     choice = RENAMED_CHOICES.get(stored_choice, stored_choice) if stored_choice is not None else None
 
     losses: list[Loss] = []
@@ -173,21 +175,23 @@ def _downgrade_record(record: dict[str, Any]) -> tuple[dict[str, Any], tuple[Los
             settings["fp8_storage"] = True if choice == LEGACY_FP8 else None
         del settings["weight_storage"]
 
-    ModelConfigFactory.from_dict(result)
-    if "weight_storage" in settings:
-        raise ValueError(f"Model {key!r} still contains a selector for the pre-selector target")
     return result, tuple(losses)
 
 
-def _validate_target(records: dict[str, dict[str, Any]]) -> None:
-    """Validate all records through the current config factory and the pre-selector schema contract."""
+def _validate_target(records: dict[str, dict[str, Any]], source_records: dict[str, dict[str, Any]]) -> tuple[str, ...]:
+    """Require selector-free records and preserve existing invalid configs only if unchanged."""
+    invalid_keys = []
     for key, record in records.items():
-        ModelConfigFactory.from_dict(record)
         settings = _settings(record)
-        if settings is None:
-            continue
-        if "weight_storage" in settings:
+        if settings is not None and "weight_storage" in settings:
             raise ValueError(f"Model {key!r} contains weight_storage, which the pre-selector schema forbids")
+        try:
+            ModelConfigFactory.from_dict(record)
+        except ValidationError:
+            if record != source_records[key]:
+                raise ValueError(f"Model {key!r} is invalid after storage settings conversion") from None
+            invalid_keys.append(key)
+    return tuple(invalid_keys)
 
 
 def _config_copy(source: Path, backup: Path, destination: Path) -> tuple[str, ...]:
@@ -223,7 +227,7 @@ def _build_report(summary: ExportSummary, *, dry_run: bool) -> str:
     lines = [
         "InvokeAI model-record downgrade export to the pre-selector schema",
         "Source files were not modified.",
-        f"Model records validated: {summary.record_count}",
+        f"Model records validated: {summary.record_count - len(summary.invalid_record_keys)}",
         f"Model records changed: {summary.changed_records}",
     ]
     lines.append(
@@ -233,6 +237,9 @@ def _build_report(summary: ExportSummary, *, dry_run: bool) -> str:
     )
     if summary.config_removed:
         lines.append("YAML settings removed: " + ", ".join(summary.config_removed))
+    if summary.invalid_record_keys:
+        lines.extend(("", "The export preserves these invalid records unchanged. Older releases may hide them."))
+        lines.extend(f"- {key!r} has an invalid model configuration." for key in summary.invalid_record_keys)
     if summary.losses:
         lines.extend(("", "Behavior changes in this export:"))
         for loss in summary.losses:
@@ -284,13 +291,13 @@ def export_downgrade(
             downgraded, record_losses = _downgrade_record(record)
             transformed[key] = downgraded
             losses.extend(record_losses)
-        _validate_target(transformed)
+        invalid_record_keys = _validate_target(transformed, source_records)
         changed_records = sum(transformed[key] != source_records[key] for key in source_records)
 
         output_config = stage / "invokeai.yaml"
         config_backup = stage / "invokeai.yaml.backup"
         removed = _config_copy(config_path, config_backup, output_config)
-        summary = ExportSummary(len(source_records), changed_records, removed, tuple(losses))
+        summary = ExportSummary(len(source_records), changed_records, removed, tuple(losses), invalid_record_keys)
         report = _build_report(summary, dry_run=dry_run)
 
         if dry_run:
@@ -313,7 +320,7 @@ def export_downgrade(
                 raise ValueError("The staged export changed the exact model key set")
             if exported_records != transformed:
                 raise ValueError("The staged export records differ from the validated downgrade plan")
-            _validate_target(exported_records)
+            _validate_target(exported_records, source_records)
         finally:
             working_db.dispose()
 

@@ -137,8 +137,75 @@ Para capas empaquetadas NVFP4, INT8 e INT4, una carga en frío desde disco, o qu
 
 ## Almacenamiento heredado en otros cargadores
 
-El selector de cinco opciones solo está disponible en los cargadores migrados. Otros modelos compatibles pueden seguir mostrando el interruptor heredado **FP8 storage**. Solicita la conversión FP8 anterior sin escala, no la codificación FP8 escalada descrita arriba. Se mantienen las exclusiones de capas existentes. Los formatos y componentes no compatibles conservan el comportamiento anterior.
+**Legacy FP8 storage** es el interruptor por modelo de los cargadores compatibles que no tienen el selector
+**Weight Storage**. Almacena los pesos densos aptos en `float8_e4m3fn` sin escala y los convierte a FP16 o BF16 en
+cada pasada de la capa. Esto reduce a la mitad aproximadamente la VRAM que ocupan esos pesos y puede ralentizar la
+inferencia. En una RTX 4090, el transformer FP16 de Wan 2.2 TI2V-5B pasó de 9,5 a 4,9 GB de VRAM y de 18,4 a 21,4 s
+por vídeo (512², 20 pasos). El [modo de VRAM baja](/configuration/optimization/low-vram-mode/) también puede transferir
+esas capas reducidas entre la RAM y la VRAM.
 
-En un cargador heredado, abre el modelo en Model Manager, activa FP8 storage en **Default Settings**, guarda y vuelve a cargarlo. Durante la instalación, la opción solo aparece para fuentes compatibles. La compatibilidad de dispositivos y PyTorch varía según el cargador. Si la conversión no es compatible, InvokeAI usa la representación normal del cargador. El ajuste no se utiliza en cargas solo con CPU. Para NVFP4 Compute, conserva los pesos empaquetados y usa el ajuste independiente `nvfp4_compute` cuando haya cualificación nativa.
+Selecciona el modelo en Model Manager, activa **Legacy FP8 storage** en **Default Settings** y pulsa
+**Save Defaults**. El cambio se aplica en la siguiente carga. Si el modelo está en uso, InvokeAI espera a que termine
+la generación para retirarlo de la caché.
 
-Si la representación o el uso de memoria no son los esperados, consulta el registro de carga del modelo para ver la decisión de almacenamiento y las capas omitidas, y vuelve a cargarlo tras cambiar el ajuste. Para informar de un problema de calidad o un fallo, incluye el archivo y formato exactos, la elección de almacenamiento, los ajustes de cómputo, el adaptador, el tamaño del lote, la GPU, el sistema operativo y el fragmento pertinente del registro en [GitHub Issues](https://github.com/invoke-ai/InvokeAI/issues/new/choose).
+### Según el modelo
+
+El interruptor está disponible en checkpoints o carpetas compatibles de precisión completa de estas familias:
+
+- **Modelos principales:** SD1, SD2, SDXL y SDXL Refiner, SD3 (Diffusers), CogView4, FLUX.1, FLUX.2, FLUX.3, Wan,
+  Anima, ERNIE-Image, MOSS-Image, Qwen-Image y Qwen-Image-2.1. También admite transformers de archivo individual de
+  Ideogram 4, modelos Diffusers de Krea-2 y Z-Image, y transformers LTX-2 anteriores.
+- **Adaptadores:** ControlNet de SD1, SD2 y SDXL, y T2I-Adapter. Quedan excluidos ControlNet de FLUX.1, FLUX.2,
+  Z-Image y Qwen-Image, y Anima ControlNet-LLLite.
+
+La conversión heredada omite las capas de normalización, las incrustaciones de posición y de parches,
+`proj_in` y `proj_out` en el nivel superior, y las capas que coinciden con los patrones de exclusión del modelo. La conversión excluye los VAE, los codificadores de texto,
+los tokenizadores, las LoRA y las ControlLoRA. Los codificadores compatibles en FP8 escalado pueden conservar sus
+pesos y escalas publicados en una GPU que supere la prueba de almacenamiento FP8, independientemente del
+interruptor. Un codificador que solo usa CPU los decodifica al tipo de cálculo de ese dispositivo, lo que puede
+ocupar bastante más RAM.
+
+### Según la GPU
+
+Las GPU NVIDIA CUDA, incluidas RTX 20 y 30, pueden usar el interruptor sin núcleos tensoriales FP8. Las RTX 40,
+RTX 50 y Hopper usan la misma ruta de almacenamiento. Para hacer el cálculo en FP8 nativo con checkpoints y GPU
+compatibles, consulta [FP8 Compute](/configuration/optimization/fp8-compute/).
+
+Las GPU AMD con ROCm y las Intel con XPU pueden usarlo cuando el dispositivo, el controlador y la compilación de
+PyTorch superan la prueba de almacenamiento FP8. InvokeAI comprueba la transferencia a la GPU y la conversión de
+vuelta a FP16 y BF16. Si falla la prueba, InvokeAI omite la conversión FP8 heredada. Las cargas solo con CPU
+o en Apple silicon omiten el interruptor. Los pesos FP8 de un checkpoint se decodifican según el tipo de cálculo
+del dispositivo, normalmente BF16 o FP32 cuando esos dispositivos no admiten BF16.
+
+### Al instalar
+
+InvokeAI lee los tipos de pesos del denoiser para fijar el valor inicial del interruptor. Un nombre de archivo
+con FP8, un codificador de texto FP8 junto a pesos densos del denoiser o las escalas FP8 por sí solas no lo
+activan. Cuando el formulario de instalación ofrece **Almacenamiento FP8 heredado**, puedes solicitarlo para los
+modelos aptos. Los cargadores que no lo admiten descartan la solicitud. Si se activa automáticamente,
+el registro de instalación indica `denoiser weights are stored in float8`.
+
+| Archivo en un cargador heredado | Valor predeterminado y efecto del interruptor |
+| --- | --- |
+| Precisión completa (FP16, BF16 o FP32) | Desactivado por defecto. Actívalo para almacenar los pesos aptos en FP8 sin escala. |
+| FP8 o FP8 escalado publicado | Se activa automáticamente. Los pesos compatibles siguen empaquetados con sus escalas publicadas. Con almacenamiento y cálculo FP8 desactivados, se decodifican al cargar. |
+| Todos los pesos FP8 están en bloques MXFP8 | Desactivado por defecto. Al activarlo, los pesos pequeños pueden redondearse a cero porque se vuelven a codificar sin escalas por bloque. Wan 2.2 conserva las capas desempaquetadas en la precisión de cálculo y activa el interruptor automáticamente para los demás pesos aptos. |
+| Mezcla de MXFP8 y FP8 escalado | Se activa automáticamente. Los pesos escalados se mantienen empaquetados en dispositivos compatibles. Las capas MXFP8 desempaquetadas conservan la precisión de cálculo. |
+| Archivos individuales INT8 o INT4 | Puede aparecer el interruptor, pero el cargador conserva los pesos cuantizados y la precisión de las demás capas tal como se publicaron. |
+| Archivos individuales NVFP4 | Desactivado salvo si el denoiser también contiene pesos FP8, como en el archivo mixto NVFP4 y FP8 escalado de Qwen-Image. Los cargadores compatibles pueden convertir capas densas aptas a FP8 cuando lo activas. Los NVFP4 de FLUX.3 y LTX-2 lo ignoran. |
+| GGUF, NF4 o [SDNQ](/configuration/optimization/sdnq-quantization/) | Ya están cuantizados. El interruptor no está disponible. |
+
+### Solución de problemas
+
+- **El uso de VRAM no baja.** Empieza una generación nueva cuando termine la anterior. Busca
+  `FP8 layerwise casting enabled` o una línea que indique que se conservaron los pesos FP8 publicados. Un mensaje
+  de omisión puede indicar que los pesos ya estaban en FP8 o que el archivo cuantizado ignora el ajuste.
+- **`FP8 storage probe failed`.** El dispositivo o la compilación no superó la comprobación de almacenamiento.
+  InvokeAI omitió la conversión FP8 heredada.
+- **La calidad cambia.** Compara con la misma semilla y el interruptor desactivado. Conservar pesos FP8 publicados
+  mantiene sus escalas. La conversión sin escala de pesos densos redondea valores pequeños y puede afectar a LoRA sensibles.
+
+Si [informas de un problema](https://github.com/invoke-ai/InvokeAI/issues/new/choose), indica el archivo y el
+formato exactos del modelo, los ajustes de almacenamiento y cálculo, los adaptadores, la GPU, el controlador,
+el sistema operativo y el fragmento pertinente del registro de carga. Si baja la calidad, adjunta imágenes con la
+misma semilla y el interruptor activado y desactivado.

@@ -335,6 +335,7 @@
     "installWeightStorage": "Gewichtsspeicherung",
     "installWeightStorageFor": "Gewichtsspeicherung für {{name}}",
     "installWeightStorageTooltip": "Die Auswahl gilt pro Modell. Sie wird bei der Installation anhand des erkannten Modells geprüft und funktioniert nur, wenn der Loader des Modells sie anbietet. Compute-Schalter sind getrennte globale Einstellungen und standardmäßig aus.",
+    "installWeightStorageSkipped": "Die gewünschte Gewichtsspeicherung wurde übersprungen, da das erkannte Modell sie nicht unterstützt.",
     "weightStorageHelp": "Standard behält das veröffentlichte Format bei. Dense erweitert unterstützte quantisierte Gewichte einmal beim Laden und kann deutlich mehr Speicher benötigen. FP8 (skaliert) kann Ergebnisse bei gleichem Seed verändern, besonders bei aktiviertem FP8-Compute; FP8 (Legacy) ist der frühere unskalierte Cast. Compute-Schalter sind getrennte globale Einstellungen und standardmäßig aus. INT8 und NVFP4 sind nur für unterstützte Modelle verfügbar.",
     "ltx2WeightStorageHelp": "Skaliertes FP8, INT8 und NVFP4 wandeln BF16-Transformer-Gewichte beim Laden des Modells um und können Ergebnisse bei gleichem Seed verändern. Bereits quantisierte Gewichte behalten ihr Originalformat. Compute-Schalter sind getrennt und standardmäßig aus. Die Quelldatei bleibt unverändert.",
     "weightStorageUnavailable": "Diese gespeicherte Auswahl ist für dieses Modell nicht verfügbar. Wähle ein unterstütztes Format oder setze die Auswahl zurück.",

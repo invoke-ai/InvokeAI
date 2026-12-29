@@ -14,13 +14,15 @@ import threading
 import time
 import uuid
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from copy import deepcopy
+from dataclasses import dataclass
 from enum import Enum
+from functools import partial
 from pathlib import Path
 from queue import Empty, Queue
 from shutil import copy2, copytree, move, rmtree
-from tempfile import TemporaryDirectory, mkdtemp
+from tempfile import mkdtemp
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Literal, NamedTuple, Optional, Tuple, Type, Union
 from urllib.parse import urljoin, urlparse
 
@@ -98,6 +100,7 @@ from invokeai.backend.model_manager.configs.factory import (
 )
 from invokeai.backend.model_manager.configs.main import Main_Diffusers_LTX2_Config
 from invokeai.backend.model_manager.configs.unknown import Unknown_Config
+from invokeai.backend.model_manager.load.load_default import _clear_exception_tracebacks
 from invokeai.backend.model_manager.metadata import (
     AnyModelRepoMetadata,
     HuggingFaceMetadataFetch,
@@ -194,6 +197,14 @@ _QUANTIZED_COPY_SERIALIZER_MARKER = ".invokeai_quantized_copy_serializer_owner"
 _SAFETENSORS_TEMP_FILE_RE = re.compile(r"\.tmp[A-Za-z0-9]{6}\Z")
 
 
+@dataclass
+class _OwnedQuantizedCopyStaging:
+    path: Path
+    root_identity: tuple[int, int]
+    identity: tuple[int, int]
+    checkpoint_signature: FileSignature | None = None
+
+
 def _quantized_copy_staging_marker(job_id: int, checkpoint_name: str) -> bytes:
     return f"invokeai-quantized-copy-staging-v1\n{job_id}\n{checkpoint_name}\n".encode("ascii")
 
@@ -241,6 +252,18 @@ def _quantized_copy_scratch_lock(scratch_root: Path) -> Iterator[None]:
         os.close(fd)
 
 
+def _conversion_scratch_claim_lock(models_path: Path, root: Path) -> AbstractContextManager[None] | None:
+    scratch_root = models_path.resolve() / CONVERSION_SCRATCH_DIRNAME
+    if root.absolute() == scratch_root:
+        return _quantized_copy_scratch_lock(scratch_root)
+    try:
+        if root.samefile(scratch_root):
+            return _quantized_copy_scratch_lock(scratch_root)
+    except (FileNotFoundError, NotADirectoryError):
+        pass
+    return None
+
+
 def _read_owned_marker(path: Path) -> tuple[os.stat_result, bytes] | None:
     """Read a regular no-follow ownership marker without accepting unbounded contents."""
     try:
@@ -269,7 +292,7 @@ def _directory_has_identity(path: Path, identity: tuple[int, int]) -> bool:
         current = path.lstat()
         return (
             stat.S_ISDIR(current.st_mode)
-            and not stat.S_ISLNK(current.st_mode)
+            and not getattr(current, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
             and (current.st_dev, current.st_ino) == identity
             and path.resolve(strict=True) == path
         )
@@ -659,7 +682,11 @@ class ModelInstallService(ModelInstallServiceBase):
         self._session = session
         self._install_thread: Optional[threading.Thread] = None
         self._next_job_id = 0
-        self._ledger = InstallStagingLedger(app_config.models_path, self._logger)
+        self._ledger = InstallStagingLedger(
+            app_config.models_path,
+            self._logger,
+            claim_lock=partial(_conversion_scratch_claim_lock, app_config.models_path),
+        )
 
     @staticmethod
     def _staging_of(job: ModelInstallJob) -> InstallStaging:
@@ -1296,6 +1323,44 @@ class ModelInstallService(ModelInstallServiceBase):
             )
         return scratch_root
 
+    @contextmanager
+    def _claim_quantized_copy_scratch(self, scratch_root: Path, root_identity: tuple[int, int]) -> Iterator[None]:
+        with _quantized_copy_scratch_lock(scratch_root):
+            if (
+                not _directory_has_identity(scratch_root, root_identity)
+                or scratch_root.stat().st_dev != scratch_root.parent.stat().st_dev
+            ):
+                raise InvalidModelConfigException(f"Quantized-copy scratch root changed: {scratch_root}")
+            try:
+                claim = self._ledger.claim_locked_conversion_scratch(scratch_root)
+            except FileExistsError as e:
+                raise ModelOperationConflictError("Quantized-copy staging is in use or protected for recovery.") from e
+            try:
+                yield
+            finally:
+                try:
+                    claim.release()
+                except OSError as e:
+                    self._logger.warning(f"Could not release quantized-copy scratch claim {scratch_root}: {e}")
+
+    @contextmanager
+    def _quantized_copy_staging(
+        self, scratch_root: Path, root_identity: tuple[int, int], job_id: int
+    ) -> Iterator[_OwnedQuantizedCopyStaging]:
+        staging_path = Path(mkdtemp(prefix=f"quantized_copy_{job_id}_", dir=scratch_root))
+        staging = _OwnedQuantizedCopyStaging(staging_path, root_identity, _identity(staging_path))
+        try:
+            yield staging
+        except BaseException as e:
+            # Loader frames can keep mmap-backed weights alive and prevent Windows from unlinking the checkpoint.
+            _clear_exception_tracebacks(e)
+            raise
+        finally:
+            try:
+                self._recover_abandoned_quantized_copy_staging(owned_staging=staging)
+            except Exception as e:
+                self._logger.warning(f"Could not safely clean quantized-copy staging {staging_path}: {e}")
+
     @staticmethod
     def _preflight_quantized_copy_noreplace(destination: Path) -> None:
         """Exercise both atomic no-replace publication and its collision refusal on the models filesystem."""
@@ -1343,7 +1408,9 @@ class ModelInstallService(ModelInstallServiceBase):
         if has_conflicting_model_name(names, name):
             raise DuplicateModelException(f"A quantized copy named {name!r} is already queued or running.")
 
-    def _recover_abandoned_quantized_copy_staging(self) -> None:
+    def _recover_abandoned_quantized_copy_staging(
+        self, *, owned_staging: _OwnedQuantizedCopyStaging | None = None
+    ) -> None:
         """Remove only unregistered, unprotected quantized-copy temp directories under an exclusive scratch claim."""
         models_root = self.app_config.models_path.resolve()
         scratch_root = models_root / CONVERSION_SCRATCH_DIRNAME
@@ -1354,7 +1421,10 @@ class ModelInstallService(ModelInstallServiceBase):
         except OSError as e:
             self._logger.warning(f"Could not inspect quantized-copy scratch root {scratch_root}: {e}")
             return
-        if not stat.S_ISDIR(root_stat.st_mode) or stat.S_ISLNK(root_stat.st_mode):
+        if (
+            not stat.S_ISDIR(root_stat.st_mode)
+            or getattr(root_stat, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+        ):
             self._logger.warning(f"Preserving changed or non-directory quantized-copy scratch root {scratch_root}")
             return
 
@@ -1362,9 +1432,18 @@ class ModelInstallService(ModelInstallServiceBase):
         root_recovery_sentinel = scratch_root.parent / f".{scratch_root.name}{INSTALL_RECOVERY_SENTINEL}"
 
         try:
-            if not any(_QUANTIZED_COPY_STAGING_RE.fullmatch(path.name) for path in scratch_root.iterdir()):
-                return
-            with _quantized_copy_scratch_lock(scratch_root), self._ledger.claim(scratch_root):
+            if owned_staging is None:
+                root_claim = scratch_root.with_name(f".{scratch_root.name}{INSTALL_ACTIVE_SENTINEL}")
+                if _confirmed_gone(root_claim) and not any(
+                    _QUANTIZED_COPY_STAGING_RE.fullmatch(path.name) for path in scratch_root.iterdir()
+                ):
+                    return
+                claim = self._claim_quantized_copy_scratch(scratch_root, root_identity)
+            else:
+                if root_identity != owned_staging.root_identity:
+                    return
+                claim = nullcontext()
+            with claim:
                 if root_recovery_sentinel.exists() or root_recovery_sentinel.is_symlink():
                     self._logger.warning(f"Preserving recovery-protected quantized-copy scratch root {scratch_root}")
                     return
@@ -1388,7 +1467,7 @@ class ModelInstallService(ModelInstallServiceBase):
                     if resolved != path:
                         registered_paths.append(resolved)
 
-                for staging_path in scratch_root.iterdir():
+                for staging_path in scratch_root.iterdir() if owned_staging is None else (owned_staging.path,):
                     match = _QUANTIZED_COPY_STAGING_RE.fullmatch(staging_path.name)
                     if match is None:
                         continue
@@ -1399,6 +1478,8 @@ class ModelInstallService(ModelInstallServiceBase):
                     if not stat.S_ISDIR(staging_stat.st_mode) or stat.S_ISLNK(staging_stat.st_mode):
                         continue
                     staging_identity = (staging_stat.st_dev, staging_stat.st_ino)
+                    if owned_staging is not None and staging_identity != owned_staging.identity:
+                        continue
                     active_claim = scratch_root / f".{staging_path.name}{INSTALL_ACTIVE_SENTINEL}"
                     recovery_claim = scratch_root / f".{staging_path.name}{INSTALL_RECOVERY_SENTINEL}"
                     staging_absolute = Path(os.path.abspath(staging_path))
@@ -1457,7 +1538,15 @@ class ModelInstallService(ModelInstallServiceBase):
                                 if not stat.S_ISREG(nested_stat.st_mode):
                                     safe_tree = False
                                     break
-                                outer_signatures[checkpoint_name] = file_signature(nested_stat)
+                                checkpoint_signature = file_signature(nested_stat)
+                                if (
+                                    owned_staging is not None
+                                    and checkpoint_signature != owned_staging.checkpoint_signature
+                                ):
+                                    self._ledger.retain_recovery(staging_path)
+                                    safe_tree = False
+                                    break
+                                outer_signatures[checkpoint_name] = checkpoint_signature
                             elif nested_path.name == _QUANTIZED_COPY_SERIALIZER_DIRNAME:
                                 if not stat.S_ISDIR(nested_stat.st_mode) or stat.S_ISLNK(nested_stat.st_mode):
                                     safe_tree = False
@@ -1535,10 +1624,15 @@ class ModelInstallService(ModelInstallServiceBase):
                             protected_paths,
                         ):
                             continue
-                        if _directory_has_identity(staging_path, staging_identity) and not any(
-                            path.exists() or path.is_symlink() for path in protected_paths
-                        ):
-                            staging_path.rmdir()
+                        try:
+                            if _directory_has_identity(staging_path, staging_identity) and not any(
+                                path.exists() or path.is_symlink() for path in protected_paths
+                            ):
+                                staging_path.rmdir()
+                        finally:
+                            if all(_directory_has_identity(path, identity) for path, identity in root_and_staging):
+                                with marker_path.open("xb") as ownership_marker:
+                                    ownership_marker.write(marker_bytes)
                     except OSError as e:
                         self._logger.warning(f"Could not safely recover quantized-copy staging {staging_path}: {e}")
         except (FileExistsError, ModelOperationConflictError):
@@ -1556,7 +1650,7 @@ class ModelInstallService(ModelInstallServiceBase):
             self._startup_error = None
             self._restore_completed_event.clear()
             try:
-                self._ledger.sweep_stale_claims()
+                self._ledger.sweep_stale_claims(excluded_root=self.app_config.models_path / CONVERSION_SCRATCH_DIRNAME)
                 try:
                     self._recover_abandoned_quantized_copy_staging()
                 except Exception as error:
@@ -3209,17 +3303,11 @@ class ModelInstallService(ModelInstallServiceBase):
             source_record, source_path = self._assert_quantized_copy_source_unchanged(job)
 
             scratch_root = self._quantized_copy_scratch_root()
-            with _quantized_copy_scratch_lock(scratch_root), self._ledger.claim(scratch_root):
-                # The global scratch root is reserved while creating and removing this private directory, so orphan
-                # cleanup and other Invoke operations cannot interfere with a checkpoint under construction.
-                if scratch_root.is_symlink() or not scratch_root.resolve().is_relative_to(
-                    self.app_config.models_path.resolve()
-                ):
-                    raise InvalidModelConfigException(
-                        "Quantized-copy scratch path changed outside the models directory."
-                    )
-                with TemporaryDirectory(prefix=f"quantized_copy_{job.id}_", dir=scratch_root) as staging_name:
-                    staging_path = Path(staging_name)
+            root_stat = scratch_root.lstat()
+            root_identity = (root_stat.st_dev, root_stat.st_ino)
+            with self._claim_quantized_copy_scratch(scratch_root, root_identity):
+                with self._quantized_copy_staging(scratch_root, root_identity, job.id) as staging:
+                    staging_path = staging.path
                     checkpoint_name = (
                         "checkpoint-distilled.safetensors"
                         if source_record.base is BaseModelType.LTX2
@@ -3271,10 +3359,10 @@ class ModelInstallService(ModelInstallServiceBase):
                                 "Quantized-copy encoder did not create a regular checkpoint file."
                             )
                         rename_noreplace(serialized_checkpoint_path, checkpoint_path)
+                        checkpoint_signature = file_signature(checkpoint_path.lstat())
+                        staging.checkpoint_signature = checkpoint_signature
                         serializer_marker.unlink()
                         serializer_dir.rmdir()
-                        checkpoint_stat = checkpoint_path.lstat()
-                        checkpoint_signature = file_signature(checkpoint_stat)
                         self._assert_quantized_copy_source_unchanged(job)
 
                         self._set_quantized_copy_progress(job, "probing", 0)

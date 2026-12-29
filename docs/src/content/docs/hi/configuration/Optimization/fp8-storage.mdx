@@ -137,8 +137,69 @@ Packed NVFP4, INT8 और INT4 layers के लिए disk से cold load, �
 
 ## अन्य loaders में legacy storage
 
-पाँच विकल्प वाला selector केवल migrated loader paths पर उपलब्ध है। अन्य समर्थित models में legacy **FP8 storage** toggle दिख सकता है। यह पहले वाले unscaled FP8 cast का अनुरोध करता है, ऊपर बताए scaled FP8 encoding का नहीं। पुराने layer exclusions लागू रहते हैं। असमर्थित formats और components का व्यवहार पहले जैसा रहता है।
+**Legacy FP8 storage** उन समर्थित loaders पर हर model के लिए अलग toggle है जिनमें **Weight Storage** selector
+नहीं है। यह योग्य dense weights को बिना scale के `float8_e4m3fn` में रखता है और layer के हर forward pass के लिए उन्हें
+FP16 या BF16 में cast करता है। उन weights का VRAM उपयोग लगभग आधा हो जाता है और inference धीमा हो सकता है। RTX 4090 पर
+Wan 2.2 TI2V-5B के FP16 transformer का VRAM उपयोग 9.5 से 4.9 GB हो गया और हर वीडियो का समय 18.4 से 21.4 s हो गया
+(512², 20 steps)। [Low-VRAM mode](/configuration/optimization/low-vram-mode/) इन छोटी layers को RAM और VRAM के बीच
+stream भी कर सकता है।
 
-Legacy loader पर Model Manager में model खोलें, **Default Settings** में FP8 storage चालू करें, save करें और model फिर load करें। Install करते समय यह विकल्प केवल समर्थित install sources के लिए दिखता है। Device और PyTorch support loader के अनुसार बदलता है। Conversion असमर्थित होने पर InvokeAI loader की सामान्य representation इस्तेमाल करता है। CPU-only load में यह setting उपयोग नहीं होती। NVFP4 Compute के लिए packed weights बनाए रखें और native qualification उपलब्ध होने पर अलग `nvfp4_compute` switch इस्तेमाल करें।
+Model Manager में model चुनें, **Default Settings** में **Legacy FP8 storage** चालू करें और **Save Defaults** पर क्लिक
+करें। बदलाव अगले load पर लागू होता है। अगर model उपयोग में है, तो InvokeAI generation पूरी होने के बाद उसे cache से हटाता है।
 
-Representation या memory उपयोग अपेक्षा से अलग हो तो model-load log में storage decision और छोड़ी गई layers देखें, फिर setting बदलने के बाद model reload करें। Quality regression या failure report करते समय सटीक model file और format, storage चुनाव, compute settings, adapter, batch size, GPU, OS और संबंधित log अंश [GitHub Issues](https://github.com/invoke-ai/InvokeAI/issues/new/choose) में दें।
+### Model के अनुसार
+
+यह toggle इन families के समर्थित full-precision checkpoints या folders के लिए उपलब्ध है:
+
+- **Main models:** SD1, SD2, SDXL और SDXL Refiner, SD3 (Diffusers), CogView4, FLUX.1, FLUX.2, FLUX.3, Wan, Anima,
+  ERNIE-Image, MOSS-Image, Qwen-Image और Qwen-Image-2.1। यह single-file Ideogram 4 transformers, Krea-2 और Z-Image
+  Diffusers models और पुराने LTX-2 transformers के लिए भी उपलब्ध है।
+- **Adapters:** SD1, SD2 और SDXL के ControlNet, और T2I-Adapter। FLUX.1, FLUX.2, Z-Image और Qwen-Image के
+  ControlNet और Anima ControlNet-LLLite इसमें शामिल नहीं हैं।
+
+Legacy cast normalization layers, position और patch embeddings, top-level `proj_in` और `proj_out`, और model
+के exclusion patterns से मेल खाने वाली layers को छोड़ देता है। VAE, text encoder, tokenizer, LoRA और ControlLoRA का cast नहीं होता। समर्थित scaled FP8
+encoders इस toggle से स्वतंत्र रूप से अपने प्रकाशित weights और scales उस GPU पर रख सकते हैं जो FP8 storage की जाँच
+पास करता है। CPU-only encoder उन्हें अपने compute dtype में decode करता है, जिससे काफ़ी ज़्यादा system RAM लग सकती है।
+
+### GPU के अनुसार
+
+RTX 20 और 30 सहित NVIDIA CUDA GPU बिना FP8 tensor cores के यह toggle इस्तेमाल कर सकते हैं। RTX 40, RTX 50 और
+Hopper पर यही storage path इस्तेमाल होता है। संगत checkpoints और GPU पर native FP8 गणना के लिए
+[FP8 Compute](/configuration/optimization/fp8-compute/) देखें।
+
+ROCm वाले AMD GPU और XPU वाले Intel GPU इसे इस्तेमाल कर सकते हैं, अगर device, driver और PyTorch build FP8
+storage की जाँच पास करें। InvokeAI GPU पर copy करने और वापस FP16 और BF16 में cast करने की जाँच करता है। जाँच
+विफल हो तो InvokeAI legacy FP8 cast छोड़ देता है। CPU-only और Apple silicon loads यह toggle उपयोग नहीं करते।
+Checkpoints के FP8 weights उस device के dtype नियम के अनुसार decode होते हैं। इन devices पर यह आम तौर पर BF16
+होता है या BF16 उपलब्ध न होने पर FP32।
+
+### Install करते समय
+
+InvokeAI legacy default तय करने के लिए denoiser के weight types पढ़ता है। File के नाम में FP8 होना, dense denoiser
+के साथ FP8 text encoder होना या file में सिर्फ़ FP8 scales होना toggle चालू नहीं करता। Install form में
+**Legacy FP8 storage** दिखे तो आप योग्य models के लिए उसका अनुरोध कर सकते हैं। असमर्थित loaders यह अनुरोध छोड़ देते हैं। अपने-आप चालू होने पर
+install log में `denoiser weights are stored in float8` दिखता है।
+
+| Legacy loader पर file | Toggle का default और असर |
+| --- | --- |
+| Full precision (FP16, BF16 या FP32) | Default में बंद। योग्य weights unscaled FP8 में रखने के लिए इसे चालू करें। |
+| प्रकाशित FP8 या scaled FP8 | अपने-आप चालू। संगत weights अपने प्रकाशित scales सहित packed रहते हैं। FP8 storage और compute दोनों बंद हों तो weights load के समय decode होते हैं। |
+| सभी FP8 weights MXFP8 blocks में | Default में बंद। चालू करने पर block scales के बिना दोबारा encode करते समय छोटे weights शून्य हो सकते हैं। Wan 2.2 unpack की गई layers को compute precision में रखता है और बाकी योग्य weights के लिए toggle अपने-आप चालू करता है। |
+| MXFP8 और scaled FP8 मिले हुए | अपने-आप चालू। संगत devices पर scaled weights packed रहते हैं। Unpack की गई MXFP8 layers compute precision में रहती हैं। |
+| INT8 या INT4 single files | Toggle दिख सकता है, लेकिन loader quantized weights और दूसरी layers की precision प्रकाशित file के अनुसार रखता है। |
+| NVFP4 single files | Default में बंद, सिवाय उन denoisers के जिनमें FP8 weights भी हैं, जैसे Qwen-Image की mixed NVFP4 और scaled FP8 file। समर्थित loaders पर इसे चालू करने से योग्य dense layers FP8 में cast हो सकती हैं। FLUX.3 और LTX-2 की NVFP4 files इसे अनदेखा करती हैं। |
+| GGUF, NF4 या [SDNQ](/configuration/optimization/sdnq-quantization/) | पहले से quantized हैं। Toggle उपलब्ध नहीं है। |
+
+### समस्या निवारण
+
+- **VRAM उपयोग कम नहीं हुआ।** पिछली generation पूरी होने के बाद नई generation शुरू करें। Log में
+  `FP8 layerwise casting enabled` या प्रकाशित FP8 weights बनाए रखने का संदेश देखें। Skip का संदेश ऐसे weights
+  दिखा सकता है जो पहले से FP8 में हैं, या ऐसा quantized build जो setting को अनदेखा करता है।
+- **`FP8 storage probe failed`।** Device या build storage जाँच पास नहीं कर सका। InvokeAI ने legacy FP8 cast छोड़ दिया।
+- **Quality बदल गई।** Toggle बंद करके उसी seed से तुलना करें। प्रकाशित FP8 weights बनाए रखने पर उनके scales भी
+  बने रहते हैं। Dense weights की unscaled cast छोटे values को round करती है और sensitive LoRA पर असर पड़ सकता है।
+
+[समस्या की रिपोर्ट](https://github.com/invoke-ai/InvokeAI/issues/new/choose) में सटीक model file और format, storage
+और compute settings, adapters, GPU, driver, OS और संबंधित load log दें। Quality कम होने पर toggle चालू और बंद करके
+एक ही seed से बनी इमेज भी दें।

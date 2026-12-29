@@ -16,7 +16,7 @@ import torch
 
 from invokeai.backend.patches.layer_patcher import LayerPatcher
 from invokeai.backend.patches.layers.base_layer_patch import BaseLayerPatch
-from invokeai.backend.patches.layers.dora_layer import DoRALayer
+from invokeai.backend.patches.layers.dora_layer import WeightDecomposedLayer
 from invokeai.backend.patches.layers.lora_layer import LoRALayer
 from invokeai.backend.patches.model_patch_raw import ModelPatchRaw
 from invokeai.backend.patches.sidecar_working_memory import sidecar_module_update_bytes
@@ -47,11 +47,10 @@ def sidecar_residual_bytes(
     """The largest per-forward residual a patch that is no `LoRALayer` costs on a layer patched as a sidecar; 0 without
     such a patch. For the largest layer such a patch targets: the layer's streamed copy (unless resident), its
     dequantization or fp8 cast transient, and its weight's elements at float32 plus the compute dtype. Once, since the
-    layers run one after another. A packed nvfp4 weight counts half its logical elements, so the residual reads low
-    there; its dequantization transient covers that gap for fp32 compute and, at bf16/fp16 compute, for layers up to
-    about 1024 rows — wider nvfp4 sidecar layers are not covered by this estimate. Layer keys start with `prefix` and are resolved as
-    `LayerPatcher` resolves them. A caller can supply row counts for selected DoRA linears. On those modules,
-    the dense sidecar workspace includes one sidecar output and uses the logical weight dimensions.
+    layers run one after another. This fallback uses the stored shape, so it counts half the logical elements of a
+    packed NVFP4 or INT4 weight. Layer keys start with `prefix` and are resolved as `LayerPatcher` resolves them.
+    For DoRA linears with a caller-supplied row count, the dense sidecar workspace includes one sidecar output and
+    uses the logical weight dimensions.
     """
     targets: dict[torch.nn.Module, tuple[str, list[BaseLayerPatch]]] = {}
     for patch in patches:
@@ -87,7 +86,7 @@ def sidecar_residual_bytes(
         if (
             rows is not None
             and isinstance(module, (torch.nn.Linear, DequantizingLinear))
-            and any(isinstance(layer, DoRALayer) for layer in layers)
+            and any(isinstance(layer, WeightDecomposedLayer) for layer in layers)
         ):
             # A model-specific patch such as Krea-2's bias-only diff_b can still form a zero weight residual.
             residual = sidecar_module_update_bytes(

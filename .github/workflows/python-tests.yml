@@ -112,10 +112,8 @@ jobs:
           - '3.12'
         platform:
           - linux-cpu
-          - linux-cuda
           - macos-default
           - windows-cpu
-          - windows-cuda
           - windows-ffmpeg
         include:
           - platform: linux-cpu
@@ -124,13 +122,8 @@ jobs:
             extra-index-url: 'https://download.pytorch.org/whl/cpu'
             github-env: $GITHUB_ENV
             pytest-workers: logical
-            timeout-minutes: 30
-          - platform: linux-cuda
-            os: blacksmith-4vcpu-ubuntu-2404
-            dedupe: true
-            github-env: $GITHUB_ENV
             cuda: true
-            timeout-minutes: 30
+            timeout-minutes: 45
           - platform: macos-default
             os: blacksmith-6vcpu-macos-15
             dedupe: true
@@ -149,15 +142,8 @@ jobs:
             # here than on linux, which runs it. macOS runs a different torch without bitsandbytes and keeps them.
             pytest-markers: 'not slow and not platform_independent and not ffmpeg'
             prepare-server-core: true
-            # Job takes 10-15 min (runner prep ~3.5, pytest startup ~2, tests ~5-8); 30 leaves linux's and macOS's room.
-            timeout-minutes: 30
-          - platform: windows-cuda
-            os: blacksmith-8vcpu-windows-2025
-            dedupe: true
-            github-env: $env:GITHUB_ENV
             cuda: true
-            prepare-server-core: true
-            timeout-minutes: 30
+            timeout-minutes: 45
           - platform: windows-ffmpeg
             os: windows-2022
             github-env: $env:GITHUB_ENV
@@ -172,7 +158,7 @@ jobs:
             timeout-minutes: 15
     name: 'py${{ matrix.python-version }}: ${{ matrix.platform }}'
     runs-on: "${{ (matrix.dedupe == true && contains(fromJSON(needs.merge-queue-results.outputs.verified || '[]'), format('py{0}: {1}', matrix.python-version, matrix.platform))) && 'ubuntu-24.04' || matrix.os }}"
-    # Per platform: expected run time is 8-14 min on linux and macos. See the matrix for windows.
+    # Linux and Windows CPU lanes also download and test the CUDA wheels after the full suite.
     timeout-minutes: ${{ matrix.timeout-minutes }}
     env:
       PIP_USE_PEP517: '1'
@@ -267,15 +253,14 @@ jobs:
         uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
         with:
           version: '0.11.28'  # When updating this, make sure the version in launcher's package.json gets updated too.
-          # CUDA wheels add several GB and would crowd out the shared platform cache.
-          enable-cache: ${{ matrix.cuda != true }}
+          enable-cache: true
           python-version: ${{ matrix.python-version }}
 
       - name: install dependencies
         if: ${{ steps.changed-files.outputs.python_any_changed == 'true' || inputs.always_run == true }}
         env:
           UV_INDEX: ${{ matrix.extra-index-url }}
-        run: uv sync --no-progress --locked --extra test ${{ matrix.cuda == true && '--extra cuda' || '' }}
+        run: uv sync --no-progress --locked --extra test
 
       # Windows Server Core lacks two things the suite imports. The non-headless opencv build needs
       # Media Foundation at `import cv2`; the feature installs in ~30 s without a reboot. There is
@@ -295,12 +280,19 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'cv2 or mediapipe still fails to import after preparing the runner' }
 
       - name: run pytest
-        if: ${{ matrix.cuda != true && (steps.changed-files.outputs.python_any_changed == 'true' || inputs.always_run == true) }}
+        if: ${{ steps.changed-files.outputs.python_any_changed == 'true' || inputs.always_run == true }}
         # `logical`, not `auto`: xdist's `auto` asks psutil for *physical* cores, which is half
         # the vCPUs a standard runner exposes. Much of the suite waits on timers and polls, so
         # one worker per vCPU is the right level where the runner has the headroom for it. The
         # matrix carries the count, because windows-ffmpeg needs a lower one.
         run: uv run --no-sync pytest -n ${{ matrix.pytest-workers }} --max-worker-restart=0 -m "${{ matrix.pytest-markers || 'not slow' }}"
+
+      - name: install locked CUDA packages
+        if: ${{ matrix.cuda == true && (steps.changed-files.outputs.python_any_changed == 'true' || inputs.always_run == true) }}
+        # Reuse the environment without caching the large CUDA wheels or restoring Server Core's audio module.
+        run: >-
+          uv sync --no-progress --no-cache --locked --extra test --extra cuda
+          ${{ matrix.prepare-server-core && '--no-install-package sounddevice' || '' }}
 
       - name: verify CUDA package versions
         if: ${{ matrix.cuda == true && (steps.changed-files.outputs.python_any_changed == 'true' || inputs.always_run == true) }}
@@ -313,17 +305,15 @@ jobs:
           assert m.version(name) == version, (name, m.version(name));
           print(torch.__version__, torchvision.__version__, 'triton ok')"
 
-      - name: run pytest
+      - name: run CUDA wheel pytest
         if: ${{ matrix.cuda == true && (steps.changed-files.outputs.python_any_changed == 'true' || inputs.always_run == true) }}
         # These runners exercise the CUDA wheels on CPU. Hardware tests use the slow marker.
         run: >-
-          uv run --no-sync pytest -q
-          tests/backend/quantization/test_nvfp4.py
-          tests/backend/quantization/test_nvfp4_capability.py
-          tests/backend/quantization/test_nvfp4_fused_packing.py
-          tests/backend/quantization/test_nvfp4_matmul.py
-          tests/backend/quantization/test_nvfp4_projections.py
-          tests/backend/quantization/test_fp8_scaled.py
+          uv run --no-sync pytest -q -m "not slow and not ffmpeg"
+          tests/backend/quantization
+          tests/backend/ltx2/test_nvfp4_attention.py
+          tests/backend/ltx2/test_nvfp4_projection_guards.py
+          tests/backend/model_manager/load/test_ltx2_loader.py
           tests/backend/model_manager/load/test_krea2_nvfp4_loader.py
           tests/backend/model_manager/load/test_z_image_loader_boundaries.py
           tests/backend/model_manager/load/test_tiny_autoencoder_loader.py

@@ -76,6 +76,31 @@ def test_invocation_cache_memory_is_lru():
     assert list(cache._cache.keys()) == [3, 2]
 
 
+def test_model_revision_tracking_is_bounded_by_cached_outputs_and_active_work():
+    cache = MemoryInvocationCache(max_cache_size=1)
+    output = ImageOutput(image=ImageField(image_name="foo"), width=512, height=512)
+
+    def cache_output(model_key: str) -> None:
+        with cache.try_stable_revision(model_key) as revision:
+            assert isinstance(revision, tuple)
+            cache.save((revision, "output"), output)
+
+    cache_output("cached")
+    for index in range(20):
+        key = f"deleted-{index}"
+        cache.begin_update(model_key=key)
+        cache.end_update(changed=True, model_key=key)
+    assert set(cache._model_revisions) == {"cached"}
+
+    with cache.try_stable_revision("active") as revision:
+        cache_output("replacement")
+        assert set(cache._model_revisions) == {"active", "replacement"}
+        cache.clear()
+        assert set(cache._model_revisions) == {"active"}
+    del revision
+    assert not cache._model_revisions
+
+
 def test_record_update_advances_output_revision_after_stable_read_finishes():
     cache = MemoryInvocationCache()
     read_started = Event()
@@ -190,7 +215,7 @@ def test_media_validation_keeps_cached_hit_stable_until_hold_finishes():
     writer.start()
     assert update_started.wait(2)
     with cache._settings:
-        assert cache._settings.wait_for(lambda: cache._writers == 1, timeout=2)
+        assert cache._settings.wait_for(lambda: cache._revision.writers == 1, timeout=2)
     assert not update_finished.is_set()
     release_hold.set()
     reader.join(2)
@@ -267,7 +292,7 @@ def test_nested_stable_read_can_finish_while_a_writer_waits():
     writer = Thread(target=update)
     writer.start()
     with cache._settings:
-        assert cache._settings.wait_for(lambda: cache._writers == 1, timeout=2)
+        assert cache._settings.wait_for(lambda: cache._revision.writers == 1, timeout=2)
     assert nested_read_finished.wait(2)
     assert not writer_finished.is_set()
     release_outer_read.set()
@@ -294,7 +319,7 @@ def test_try_stable_revision_fails_fast_for_other_readers_and_reenters_for_curre
         writer = Thread(target=update)
         writer.start()
         with cache._settings:
-            assert cache._settings.wait_for(lambda: cache._writers == 1, timeout=2)
+            assert cache._settings.wait_for(lambda: cache._revision.writers == 1, timeout=2)
 
         def try_read() -> None:
             with cache.try_stable_revision() as try_revision:
@@ -540,7 +565,7 @@ def test_node_bypasses_cache_while_model_edit_waits_for_construction_lock(
         assert writer_ready.wait(timeout=2)
         with services.invocation_cache._settings:
             assert services.invocation_cache._settings.wait_for(
-                lambda: services.invocation_cache._writers == 1, timeout=2
+                lambda: services.invocation_cache._revision.writers == 1, timeout=2
             )
 
         result: list[str] = []

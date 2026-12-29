@@ -144,6 +144,16 @@ def _is_triton_compiler_executable(executable: str) -> bool:
     return name in _TRITON_COMPILER_EXECUTABLES or executable in (os.getenv("CC"), os.getenv("CXX"))
 
 
+def _triton_build_locals(error: Exception, function: str) -> dict[str, object]:
+    traceback = error.__traceback__
+    while traceback is not None:
+        frame = traceback.tb_frame
+        if frame.f_globals.get("__name__") == "triton.runtime.build" and frame.f_code.co_name == function:
+            return frame.f_locals
+        traceback = traceback.tb_next
+    return {}
+
+
 def _triton_compiler_failure(error: Exception) -> str | None:
     if type(error) is RuntimeError:
         message = str(error)
@@ -154,9 +164,14 @@ def _triton_compiler_failure(error: Exception) -> str | None:
             return "the C compiler is unavailable"
         if lowered_message == _TRITON_CXX_COMPILER_ERROR:
             return "the C++ compiler is unavailable"
-    if isinstance(error, FileNotFoundError) and isinstance(error.filename, str):
-        if _is_triton_compiler_executable(error.filename):
+    if isinstance(error, FileNotFoundError):
+        if isinstance(error.filename, str) and _is_triton_compiler_executable(error.filename):
             return "the C or C++ compiler is unavailable"
+        # CreateProcess can omit the missing executable; identify the configured compiler in Triton's argv.
+        if error.filename is None and getattr(error, "winerror", None) in (2, 3):
+            command = _triton_build_locals(error, "_build").get("cc_cmd")
+            if isinstance(command, list) and command and command[0] in (os.getenv("CC"), os.getenv("CXX")):
+                return "the C or C++ compiler is unavailable"
     if isinstance(error, CalledProcessError) and 0 < error.returncode < 0x80000000:
         # Both pinned Triton builds create a shared library. Signals and Windows NTSTATUS failures propagate.
         command = error.cmd
@@ -171,11 +186,21 @@ def _triton_compiler_failure(error: Exception) -> str | None:
     return None
 
 
+def _is_triton_cuda_utils_load_failure(error: Exception) -> bool:
+    # CPython provides the failing extension's name and path even when a dependency is missing.
+    if type(error) is not ImportError or error.name != "cuda_utils" or not error.path:
+        return False
+    build_locals = _triton_build_locals(error, "_load_module_from_path")
+    return build_locals.get("name") == error.name and build_locals.get("path") == error.path
+
+
 def _triton_import_failure(error: Exception) -> str | None:
     if isinstance(error, ModuleNotFoundError) and is_missing_triton(error):
         return f"it needs {TRITON_REQUIREMENT}"
     if compiler_failure := _triton_compiler_failure(error):
         return f"Triton could not load because {compiler_failure}"
+    if _is_triton_cuda_utils_load_failure(error):
+        return "Triton could not load its cuda_utils binary module"
     if isinstance(error, ImportError) and "triton" in str(error).lower():
         return "Triton could not be imported; install a working Triton build for this platform"
     if isinstance(error, OSError):
@@ -512,11 +537,14 @@ def _run_fused_kernel(
     """Retry only the same narrow Triton failures handled by the fused activation packer."""
     try:
         return run()
-    except (OSError, RuntimeError, CalledProcessError) as exc:
+    except (ImportError, OSError, RuntimeError, CalledProcessError) as exc:
         if isinstance(exc, (OSError, RuntimeError)) and is_oom_error(exc):
             raise
         if compiler_failure := _triton_compiler_failure(exc):
             _retire_fused_unavailable(device, f"Triton could not compile because {compiler_failure}")
+            raise _RetryWithEager from None
+        if _is_triton_cuda_utils_load_failure(exc):
+            _retire_fused_unavailable(device, "Triton could not load its cuda_utils binary module")
             raise _RetryWithEager from None
         if not ((isinstance(exc, OSError) and _is_triton_cache_error(exc)) or _is_recoverable_fused_error(exc)):
             raise

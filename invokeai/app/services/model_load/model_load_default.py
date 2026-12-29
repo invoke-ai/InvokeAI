@@ -278,7 +278,7 @@ class ModelLoadService(ModelLoadServiceBase):
         # load rejected under the lock waits for the whole change, its invalidation included.
         store = self._invoker.services.model_manager.store
         invocation_cache = self._invoker.services.invocation_cache
-        invocation_cache.begin_update()
+        invocation_cache.begin_update(model_key=key)
         changed = False
         edit: Optional[_RecordEdit] = None
         try:
@@ -317,7 +317,7 @@ class ModelLoadService(ModelLoadServiceBase):
                     stored = updated
                 changed = self._settle_record_change(edit, key, previous, stored)
         finally:
-            invocation_cache.end_update(changed or (edit is not None and edit.load_affecting))
+            invocation_cache.end_update(changed or (edit is not None and edit.load_affecting), model_key=key)
         return updated
 
     def _settle_record_change(

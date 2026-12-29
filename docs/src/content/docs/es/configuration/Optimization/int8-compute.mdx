@@ -1,7 +1,7 @@
 ---
 title: int8 Compute
 description: Ejecuta las versiones int8 de ComfyUI en los tensor cores int8 de las GPU NVIDIA RTX serie 30 y posteriores, hasta el doble de rápido.
-lastUpdated: 2026-12-23
+lastUpdated: 2026-12-28
 sidebar:
   order: 6
 ---
@@ -55,14 +55,14 @@ en VRAM no cambia la imagen.
 
 - **Una GPU NVIDIA con capacidad de cómputo 8.0 o superior**: RTX serie 30, RTX serie 40, RTX serie 50, A100,
   H100. Medido en una RTX 4090.
-- **Triton.** La instalación de InvokeAI para NVIDIA en Windows x64 y Linux lo incluye (en Windows, el paquete
-  `triton-windows`). Una [instalación manual](/start-here/manual/) en Windows sin el extra `cuda` no lo tiene: instala la
-  versión de `triton-windows` que corresponda al PyTorch de InvokeAI como se describe en
+- **Triton.** El extra CUDA de InvokeAI incluye Triton en Windows x64, Windows ARM64 y Linux. En Windows, el
+  paquete se llama `triton-windows`. En una [instalación manual](/start-here/manual/) sin el extra `cuda`, instala
+  la versión compatible con el PyTorch de InvokeAI siguiendo las instrucciones de
   [SageAttention](/configuration/optimization/sage-attention/#windows).
 - **Una versión int8 cuantizada con convrot**, como lo son todas las versiones publicadas.
 
 Todo lo demás recurre automáticamente a la ruta predeterminada: AMD (ROCm), Apple silicon (MPS), Intel (XPU), la CPU,
-las GPU NVIDIA más antiguas y Windows en ARM64, cuya instalación no tiene Triton.
+las GPU NVIDIA más antiguas y las instalaciones manuales de Windows ARM64 sin el extra `cuda` en las que falta Triton.
 
 ## Activarlo
 
@@ -102,8 +102,17 @@ tamaños del mismo grupo no vuelven a pagarlo.
 | Rotada en grupos distintos de 256 | Los kernels están hechos para 256, que es lo que usan todas las versiones publicadas. |
 | Ejecutándose en FP32 | Los kernels solo funcionan en BF16 y FP16. |
 
+**Pesos decodificados a FP16.** Cuando una capa INT8 rotada decodifica sus pesos para inferencia en FP16, InvokeAI
+aplica las escalas y deshace la rotación en FP32 por bloques de filas. Luego redondea a FP16. Así conserva pesos
+pequeños que antes podían redondearse a cero. El resultado puede cambiar con la misma semilla incluso con
+`int8_compute: false`. La decodificación a BF16 conserva la misma aritmética.
+
+En una RTX 4090, la decodificación a FP16 tardó por sí sola entre 2,0 y 3,7 veces lo que tardaba antes en las capas
+probadas. Para una capa de 12 288 × 3072 pesos y 4096 tokens, la pasada hacia delante en FP16 pasó de 2,65 a
+3,18 ms, mientras que su uso máximo de memoria de GPU bajó un 25 %.
+
 Los LoRAs funcionan como siempre: se aplican junto a la capa int8 con la precisión de cálculo, nunca se cuantizan, y no cambian
-la ruta que sigue la capa. Los parches DoRA también funcionan, con o sin `int8_compute`: reciben el peso descuantizado. Las capas DoRA sobre un transformer cuantizado vuelven a descuantizar su peso en cada paso, así que son más lentas que las capas LoRA normales: con un LoRA DoRA de 400 capas, Anima-2.9B int8 hace la eliminación de ruido de 1024² en 30 pasos en unos 30 s, frente a 18 s con el mismo LoRA como LoRA normal.
+la ruta que sigue la capa. Los parches DoRA y las capas LoKr y LoHa con magnitud DoRA reciben el peso descuantizado con o sin `int8_compute`. Las capas DoRA sobre un transformer cuantizado vuelven a descuantizar su peso en cada paso, así que son más lentas que las capas LoRA normales: con un LoRA DoRA de 400 capas, Anima-2.9B int8 hace la eliminación de ruido de 1024² en 30 pasos en unos 30 s, frente a 18 s con el mismo LoRA como LoRA normal.
 
 <details>
 <summary>Memoria</summary>

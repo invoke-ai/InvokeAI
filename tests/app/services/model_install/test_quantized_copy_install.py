@@ -1,8 +1,10 @@
 """Quantized-copy worker lifecycle on real records and filesystem paths."""
 
+import errno
 import gc
 import json
 import logging
+import mmap
 import multiprocessing
 import os
 import threading
@@ -29,6 +31,7 @@ from invokeai.app.services.model_install.model_install_common import (
     LocalModelSource,
     ModelInstallJob,
 )
+from invokeai.app.services.model_operations import ModelOperationConflictError
 from invokeai.app.services.model_records import DuplicateModelException
 from invokeai.app.services.model_records.model_records_base import ModelRecordChanges
 from invokeai.backend.ltx2.checkpoint_layout import ROLE_TRANSFORMER, TRANSFORMER_PREFIX
@@ -49,18 +52,36 @@ def _write_owned_quantized_staging_marker(
         marker.write(f"invokeai-quantized-copy-staging-v1\n{job_id}\n{checkpoint_name}\n".encode("ascii"))
 
 
-def _hold_quantized_copy_scratch_claim(models_root_text: str, job_id: int, suffix: str, ready, release) -> None:
+def _hold_quantized_copy_scratch_claim(
+    models_root_text: str, job_id: int, suffix: str, ready, release, *, interrupt_claim_cleanup: bool = False
+) -> None:
     models_root = Path(models_root_text)
     scratch_root = models_root / ".convert_tmp"
     scratch_root.mkdir(parents=True, exist_ok=True)
     ledger = InstallStagingLedger(models_root, logging.getLogger("test-quantized-copy-recovery"))
-    with model_install_default._quantized_copy_scratch_lock(scratch_root), ledger.claim(scratch_root):
-        staging_path = scratch_root / f"quantized_copy_{job_id}_{suffix}"
-        staging_path.mkdir()
-        _write_owned_quantized_staging_marker(staging_path, job_id)
-        (staging_path / "checkpoint.safetensors").write_bytes(b"partial checkpoint")
-        ready.set()
-        release.wait(timeout=30)
+    claim_path = scratch_root.with_name(f".{scratch_root.name}{INSTALL_ACTIVE_SENTINEL}")
+    real_unlink = Path.unlink
+
+    def refuse_temp_claim_unlink(path: Path, *args, **kwargs) -> None:
+        if (
+            path.name.startswith(f".{claim_path.name}.")
+            and path.suffix == ".tmp"
+            and path.exists()
+            and path.samefile(claim_path)
+        ):
+            raise PermissionError("Cannot unlink the published claim's temporary alias")
+        real_unlink(path, *args, **kwargs)
+
+    with pytest.MonkeyPatch.context() as patch, model_install_default._quantized_copy_scratch_lock(scratch_root):
+        if interrupt_claim_cleanup:
+            patch.setattr(Path, "unlink", refuse_temp_claim_unlink)
+        with ledger.claim_locked_conversion_scratch(scratch_root):
+            staging_path = scratch_root / f"quantized_copy_{job_id}_{suffix}"
+            staging_path.mkdir()
+            _write_owned_quantized_staging_marker(staging_path, job_id)
+            (staging_path / "checkpoint.safetensors").write_bytes(b"partial checkpoint")
+            ready.set()
+            release.wait(timeout=120)
 
 
 def _source_record(
@@ -482,8 +503,9 @@ def test_quantized_copy_cleanup_failure_does_not_turn_registered_success_into_er
 ) -> None:
     source, source_path = installed_source
     _install_fake_backend(monkeypatch, mm2_installer)
-    real_temporary_directory = model_install_default.TemporaryDirectory
+    real_rmdir = Path.rmdir
     terminal_events: list[str] = []
+    failed_cleanup: list[Path] = []
 
     class EventBus:
         def __getattr__(self, name: str):
@@ -493,31 +515,29 @@ def test_quantized_copy_cleanup_failure_does_not_turn_registered_success_into_er
                 return lambda _job: None
             raise AttributeError(name)
 
-    class CleanupFailure:
-        def __init__(self, *args, **kwargs):
-            self._directory = real_temporary_directory(*args, **kwargs)
-            self._is_copy_staging = str(kwargs.get("prefix", args[0] if args else "")).startswith("quantized_copy_")
+    def fail_staging_rmdir(path: Path) -> None:
+        if path.name.startswith("quantized_copy_") and path.parent.name == ".convert_tmp":
+            failed_cleanup.append(path)
+            raise OSError("simulated quantized-copy staging cleanup failure")
+        real_rmdir(path)
 
-        def __enter__(self):
-            return self._directory.__enter__()
-
-        def __exit__(self, exc_type, exc_value, traceback):
-            result = self._directory.__exit__(exc_type, exc_value, traceback)
-            if self._is_copy_staging and exc_type is None:
-                raise OSError("simulated quantized-copy staging cleanup failure")
-            return result
-
-    monkeypatch.setattr(model_install_default, "TemporaryDirectory", CleanupFailure)
+    monkeypatch.setattr(Path, "rmdir", fail_staging_rmdir)
     mm2_installer._event_bus = EventBus()
     job = mm2_installer.save_quantized_copy(source.key, "Registered before cleanup", "int8")
     mm2_installer.wait_for_installs(timeout=5)
 
     assert job.status is InstallStatus.COMPLETED
+    assert len(failed_cleanup) == 1
     assert job.config_out is not None
     assert mm2_installer.record_store.get_model(job.config_out.key) == job.config_out
     assert mm2_installer.record_store.get_model(source.key) == source
     assert source_path.read_bytes() == b"original checkpoint bytes"
     assert terminal_events == ["emit_model_install_complete"]
+    (staging,) = failed_cleanup
+    assert (staging / ".invokeai_quantized_copy_owner").exists()
+    monkeypatch.setattr(Path, "rmdir", real_rmdir)
+    mm2_installer._recover_abandoned_quantized_copy_staging()
+    assert not staging.exists()
 
 
 def test_quantized_copy_destination_claim_release_failure_preserves_registered_success(
@@ -813,8 +833,63 @@ def test_quantized_copy_verification_failure_does_not_register_or_leave_staging(
     assert list((mm2_app_config.models_path / ".convert_tmp").iterdir()) == []
 
 
+@pytest.mark.parametrize("refuse_cleanup", [False, True], ids=["traceback-mapping", "cleanup-denied"])
+def test_quantized_copy_verification_error_survives_mapped_checkpoint_cleanup(
+    mm2_installer, installed_source, mm2_app_config, monkeypatch: pytest.MonkeyPatch, refuse_cleanup: bool
+) -> None:
+    source, source_path = installed_source
+    _install_fake_backend(monkeypatch, mm2_installer)
+    mapping: weakref.ReferenceType[mmap.mmap] | None = None
+    cleanup_attempts = []
+    real_unlink = os.unlink
+
+    def mapped_loader(staged_path: Path) -> None:
+        nonlocal mapping
+        with staged_path.open("rb") as checkpoint:
+            mapped_weights = mmap.mmap(checkpoint.fileno(), 0, access=mmap.ACCESS_READ)
+        mapping = weakref.ref(mapped_weights)
+        raise ValueError("Mapped weights could not be loaded")
+
+    def fail_verification(_config, staged_path: Path, _storage, **_kwargs) -> None:
+        try:
+            mapped_loader(staged_path)
+        except ValueError as exc:
+            raise RuntimeError("Verification failed") from exc
+
+    def unlink(path, *, dir_fd=None) -> None:
+        if mapping is not None and Path(path).name == "checkpoint.safetensors":
+            still_mapped = mapping() is not None
+            cleanup_attempts.append(still_mapped)
+            if still_mapped or refuse_cleanup:
+                raise OSError(errno.EBUSY, "Cannot unlink the in-use staged checkpoint", path)
+        real_unlink(path, dir_fd=dir_fd)
+
+    monkeypatch.setattr(quantized_copy, "verify_quantized_copy", fail_verification)
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "unlink", unlink)
+        job = mm2_installer.save_quantized_copy(source.key, "Failed verification", "int8")
+        mm2_installer.wait_for_installs(timeout=5)
+
+    assert job.status is InstallStatus.ERROR
+    assert job.error_type == "RuntimeError", job.error
+    assert job.error == "Verification failed"
+    assert "Mapped weights could not be loaded" in (job.error_traceback or "")
+    assert cleanup_attempts and not any(cleanup_attempts)
+    assert source_path.read_bytes() == b"original checkpoint bytes"
+    assert mm2_installer.record_store.all_models() == [source]
+
+    scratch_root = mm2_app_config.models_path / ".convert_tmp"
+    if refuse_cleanup:
+        (staging,) = scratch_root.iterdir()
+        assert (staging / ".invokeai_quantized_copy_owner").exists()
+        assert (staging / "checkpoint.safetensors").read_bytes() == b"quantized int8"
+        mm2_installer._recover_abandoned_quantized_copy_staging()
+    assert list(scratch_root.iterdir()) == []
+
+
+@pytest.mark.parametrize("verification_raises", [False, True], ids=["verifier-returns", "verifier-raises"])
 def test_quantized_copy_rejects_staged_replacement_after_verification(
-    mm2_installer, installed_source, mm2_app_config, monkeypatch: pytest.MonkeyPatch
+    mm2_installer, installed_source, mm2_app_config, monkeypatch: pytest.MonkeyPatch, verification_raises: bool
 ) -> None:
     source, source_path = installed_source
     _install_fake_backend(monkeypatch, mm2_installer)
@@ -826,17 +901,60 @@ def test_quantized_copy_rejects_staged_replacement_after_verification(
         staged_path.unlink()
         staged_path.write_bytes(b"invalid replacement!")
         assert staged_path.stat().st_size == 20
+        if verification_raises:
+            raise ValueError("Verification rejected the replaced checkpoint")
 
     monkeypatch.setattr(quantized_copy, "verify_quantized_copy", replace_after_verify)
     job = mm2_installer.save_quantized_copy(source.key, "Changed verified copy", "int8")
 
     assert mm2_installer.wait_for_job(job, timeout=5).status is InstallStatus.ERROR
-    assert "changed during verification" in (job.error or "")
+    mm2_installer.wait_for_installs(timeout=5)
+    expected_error = (
+        "Verification rejected the replaced checkpoint" if verification_raises else "changed during verification"
+    )
+    assert expected_error in (job.error or "")
     assert not job._recovery_required
     assert mm2_installer.record_store.get_model(source.key) == source
     assert len(mm2_installer.record_store.all_models()) == 1
     assert source_path.read_bytes() == b"original checkpoint bytes"
-    assert list((mm2_app_config.models_path / ".convert_tmp").iterdir()) == []
+    scratch_root = mm2_app_config.models_path / ".convert_tmp"
+    (staging_path,) = scratch_root.glob(f"quantized_copy_{job.id}_*")
+    replacement = staging_path / "checkpoint.safetensors"
+    assert replacement.read_bytes() == b"invalid replacement!"
+    for _ in range(2):
+        mm2_installer._recover_abandoned_quantized_copy_staging()
+        assert replacement.read_bytes() == b"invalid replacement!"
+
+
+def test_quantized_copy_preserves_collision_at_staged_checkpoint(
+    mm2_installer, installed_source, mm2_app_config, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source, source_path = installed_source
+    _install_fake_backend(monkeypatch, mm2_installer)
+    write_quantized_copy = quantized_copy.write_quantized_copy
+
+    def write_with_collision(config, source, destination: Path, storage, **kwargs) -> None:
+        write_quantized_copy(config, source, destination, storage, **kwargs)
+        occupant = destination.parent.parent / destination.name
+        with occupant.open("xb") as file:
+            file.write(b"foreign checkpoint")
+
+    monkeypatch.setattr(quantized_copy, "write_quantized_copy", write_with_collision)
+    job = mm2_installer.save_quantized_copy(source.key, "Copy with staging collision", "int8")
+    mm2_installer.wait_for_installs(timeout=5)
+
+    assert job.status is InstallStatus.ERROR
+    assert job.error_type == "FileExistsError"
+    assert job.stage == "encoding"
+    assert mm2_installer.record_store.all_models() == [source]
+    assert source_path.read_bytes() == b"original checkpoint bytes"
+    scratch_root = mm2_app_config.models_path / ".convert_tmp"
+    (staging_path,) = scratch_root.glob(f"quantized_copy_{job.id}_*")
+    occupant = staging_path / "checkpoint.safetensors"
+    assert occupant.read_bytes() == b"foreign checkpoint"
+    for _ in range(2):
+        mm2_installer._recover_abandoned_quantized_copy_staging()
+        assert occupant.read_bytes() == b"foreign checkpoint"
 
 
 @pytest.mark.parametrize("replacement", ["directory", "missing"])
@@ -870,7 +988,13 @@ def test_quantized_copy_transfer_revalidates_staged_file_after_before_transfer(
     assert mm2_installer.record_store.get_model(source.key) == source
     assert len(mm2_installer.record_store.all_models()) == 1
     assert source_path.read_bytes() == b"original checkpoint bytes"
-    assert list((mm2_app_config.models_path / ".convert_tmp").iterdir()) == []
+    scratch_root = mm2_app_config.models_path / ".convert_tmp"
+    if replacement == "directory":
+        (staging,) = scratch_root.iterdir()
+        assert (staging / "checkpoint.safetensors" / "unrecognized").read_bytes() == b"must not be installed"
+        assert (staging / ".invokeai_quantized_copy_owner").exists()
+    else:
+        assert list(scratch_root.iterdir()) == []
     assert [
         path for path in mm2_app_config.models_path.iterdir() if path.is_dir() and path.name != ".convert_tmp"
     ] == []
@@ -1379,6 +1503,116 @@ def test_quantized_copy_startup_does_not_follow_changed_scratch_root_symlink(
     assert (abandoned / ".invokeai_quantized_copy_owner").exists()
 
 
+@pytest.mark.parametrize(
+    "protection", ["live", "malformed", "symlink", "hardlink", "lookalike-temp", "extra-hardlink", "recovery"]
+)
+def test_quantized_copy_preserves_unsafe_or_live_scratch_claims(
+    mm2_installer, mm2_app_config, installed_source, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, protection: str
+) -> None:
+    source, _ = installed_source
+    _install_fake_backend(monkeypatch, mm2_installer)
+    scratch_root = mm2_app_config.models_path / ".convert_tmp"
+    staging = scratch_root / "quantized_copy_72_aabbccdd"
+    staging.mkdir(parents=True)
+    _write_owned_quantized_staging_marker(staging, 72)
+    checkpoint = staging / "checkpoint.safetensors"
+    checkpoint.write_bytes(b"original staged bytes")
+
+    claim = scratch_root.with_name(f".{scratch_root.name}{INSTALL_ACTIVE_SENTINEL}")
+    unrelated = tmp_path / "unrelated-claim-payload"
+    if protection == "lookalike-temp":
+        unrelated = claim.with_name(f".{claim.name}.justforeign.tmp")
+    stale_owner = f"{os.getpid()} 1.0\n".encode("ascii")
+    unrelated.write_bytes(stale_owner)
+    extra_name = claim.with_name(f".{claim.name}.aa12bb34.tmp")
+    if protection == "live":
+        started = install_staging_ledger.psutil.Process().create_time()
+        claim.write_text(f"{os.getpid()} {started!r}\n", encoding="ascii")
+    elif protection == "malformed":
+        claim.write_bytes(b"unrecognized claim")
+    elif protection == "recovery":
+        claim.write_bytes(stale_owner)
+        mm2_installer._ledger.mark_recovery_required(scratch_root)
+    else:
+        try:
+            if protection == "symlink":
+                claim.symlink_to(unrelated)
+            else:
+                claim.hardlink_to(unrelated)
+                if protection == "extra-hardlink":
+                    extra_name.hardlink_to(unrelated)
+        except (OSError, NotImplementedError):
+            pytest.skip(f"This filesystem cannot create a {protection}.")
+    original_claim = claim.read_bytes()
+    original_identity = claim.lstat().st_ino
+
+    service = model_install_default.ModelInstallService(
+        mm2_app_config, mm2_installer.record_store, mm2_installer._download_queue, session=mm2_installer._session
+    )
+    service.start()
+    service.stop()
+
+    job = mm2_installer.save_quantized_copy(source.key, "Copy with protected scratch", "int8")
+    assert mm2_installer.wait_for_job(job, timeout=5).status is InstallStatus.ERROR
+    assert job.error_type == "ModelOperationConflictError"
+    assert claim.lstat().st_ino == original_identity
+    assert claim.read_bytes() == original_claim
+    assert unrelated.read_bytes() == stale_owner
+    if protection == "extra-hardlink":
+        assert extra_name.read_bytes() == stale_owner
+    assert checkpoint.read_bytes() == b"original staged bytes"
+
+
+@pytest.mark.parametrize("spelling", ["exact", "symlink", "different-case"])
+def test_ordinary_install_paths_use_shared_conversion_scratch_lock(
+    mm2_installer, mm2_app_config, monkeypatch: pytest.MonkeyPatch, spelling: str
+) -> None:
+    _install_fake_backend(monkeypatch, mm2_installer)
+    scratch_root = mm2_app_config.models_path / ".convert_tmp"
+    scratch_root.mkdir()
+    reserved = scratch_root
+    if spelling == "symlink":
+        reserved = scratch_root.with_name("scratch-alias")
+        try:
+            reserved.symlink_to(scratch_root, target_is_directory=True)
+        except (OSError, NotImplementedError):
+            pytest.skip("This filesystem cannot create a directory symlink.")
+    elif spelling == "different-case":
+        reserved = scratch_root.with_name(scratch_root.name.upper())
+        if not reserved.exists():
+            pytest.skip("This filesystem is case-sensitive.")
+
+    real_probe = mm2_installer._probe
+    claim_path = scratch_root.with_name(f".{scratch_root.name}{INSTALL_ACTIVE_SENTINEL}")
+    probed: list[str] = []
+
+    def probe(path: Path, config: ModelRecordChanges, **kwargs):
+        assert claim_path.exists()
+        with (
+            pytest.raises(ModelOperationConflictError),
+            model_install_default._quantized_copy_scratch_lock(scratch_root),
+        ):
+            pytest.fail("quantized-copy acquired the scratch lock during an ordinary install")
+        probed.append(path.name)
+        return real_probe(path, config, **kwargs)
+
+    monkeypatch.setattr(mm2_installer, "_probe", probe)
+    registered, installed, queued = (reserved / f"{kind}.safetensors" for kind in ("register", "install", "queue"))
+    for staged_model in (registered, installed, queued):
+        staged_model.write_bytes(b"staged model")
+    mm2_installer.register_path(registered, ModelRecordChanges(key="register", name="Registered model"))
+    mm2_installer.install_path(installed, ModelRecordChanges(key="install", name="Installed model"))
+    job = mm2_installer.import_model(
+        LocalModelSource(path=queued, inplace=False), config=ModelRecordChanges(key="queue", name="Queued model")
+    )
+    assert mm2_installer.wait_for_job(job, timeout=5).status is InstallStatus.COMPLETED
+    mm2_installer.wait_for_installs(timeout=5)
+
+    assert probed == [path.name for path in (registered, installed, queued)]
+    with model_install_default._quantized_copy_scratch_lock(scratch_root):
+        assert not claim_path.exists()
+
+
 def test_quantized_copy_startup_preserves_file_added_during_staging_cleanup(
     mm2_installer, mm2_app_config, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1412,7 +1646,7 @@ def test_quantized_copy_startup_preserves_file_added_during_staging_cleanup(
 
 
 def test_quantized_copy_startup_reclaims_killed_owner_and_preserves_live_cross_process_claim(
-    mm2_installer, mm2_app_config
+    mm2_installer, installed_source, mm2_app_config, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     context = multiprocessing.get_context("spawn")
 
@@ -1431,15 +1665,38 @@ def test_quantized_copy_startup_reclaims_killed_owner_and_preserves_live_cross_p
     killed_owner = context.Process(
         target=_hold_quantized_copy_scratch_claim,
         args=(str(mm2_app_config.models_path), 26, "ee90ff12", killed_ready, killed_release),
+        kwargs={"interrupt_claim_cleanup": True},
     )
     killed_owner.start()
     killed_staging = mm2_app_config.models_path / ".convert_tmp" / "quantized_copy_26_ee90ff12"
     try:
-        assert killed_ready.wait(timeout=30)
+        assert killed_ready.wait(timeout=120)
         killed_owner.kill()
         killed_owner.join(timeout=30)
         assert not killed_owner.is_alive()
-        restart()
+        scratch_root = killed_staging.parent
+        claim_path = scratch_root.with_name(f".{scratch_root.name}{INSTALL_ACTIVE_SENTINEL}")
+        legacy_owner = " ".join(claim_path.read_text(encoding="ascii").split()[:2])
+        claim_path.write_text(f"{legacy_owner}\n", encoding="ascii")
+        real_process = install_staging_ledger.psutil.Process
+
+        def reused_pid(pid: int | None = None):
+            if pid == killed_owner.pid:
+                return real_process(os.getpid())
+            return real_process(pid)
+
+        # A replacement process is visible under the killed writer's PID at startup.
+        with monkeypatch.context() as patch:
+            patch.setattr(install_staging_ledger.psutil, "Process", reused_pid)
+            restart()
+            assert not claim_path.exists()
+            assert not list(claim_path.parent.glob(f".{claim_path.name}.*.tmp"))
+            assert not killed_staging.exists()
+
+            # The writer could also have died after removing its staging directory, before releasing the claim.
+            claim_path.write_text(f"{legacy_owner}\n", encoding="ascii")
+            restart()
+        assert not claim_path.exists()
         assert not killed_staging.exists()
     finally:
         if killed_owner.is_alive():
@@ -1455,10 +1712,13 @@ def test_quantized_copy_startup_reclaims_killed_owner_and_preserves_live_cross_p
     live_owner.start()
     live_staging = mm2_app_config.models_path / ".convert_tmp" / "quantized_copy_27_gg34hh56"
     try:
-        assert live_ready.wait(timeout=30)
+        assert live_ready.wait(timeout=120)
+        live_claim = claim_path.read_bytes()
+        restart()
+        assert claim_path.read_bytes() == live_claim
+        assert (live_staging / "checkpoint.safetensors").read_bytes() == b"partial checkpoint"
         # Losing visibility of a live owner can remove its PID-based claim without releasing its kernel lock.
-        scratch_root = live_staging.parent
-        scratch_root.with_name(f".{scratch_root.name}{INSTALL_ACTIVE_SENTINEL}").unlink()
+        claim_path.unlink()
         restart()
         assert (live_staging / "checkpoint.safetensors").read_bytes() == b"partial checkpoint"
         live_release.set()
@@ -1471,6 +1731,11 @@ def test_quantized_copy_startup_reclaims_killed_owner_and_preserves_live_cross_p
         if live_owner.is_alive():
             live_owner.terminate()
             live_owner.join(timeout=30)
+
+    _install_fake_backend(monkeypatch, mm2_installer)
+    source, _ = installed_source
+    retry = mm2_installer.save_quantized_copy(source.key, "Copy after killed writer recovery", "int8")
+    assert mm2_installer.wait_for_job(retry, timeout=5).status is InstallStatus.COMPLETED
 
 
 @pytest.mark.parametrize("failure", ["unsupported", "replaces_collision"])

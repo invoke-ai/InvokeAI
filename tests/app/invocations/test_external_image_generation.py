@@ -1,4 +1,7 @@
 import threading
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -10,15 +13,22 @@ from invokeai.app.invocations.external_image_generation import OpenAIImageGenera
 from invokeai.app.invocations.fields import ImageField
 from invokeai.app.invocations.model import ModelIdentifierField
 from invokeai.app.invocations.primitives import ImageCollectionOutput
+from invokeai.app.services.config import InvokeAIAppConfig
+from invokeai.app.services.external_generation.errors import ExternalProviderRequestError
 from invokeai.app.services.external_generation.external_generation_common import (
     ExternalGeneratedImage,
     ExternalGenerationResult,
 )
 from invokeai.app.services.invocation_cache.invocation_cache_memory import MemoryInvocationCache
+from invokeai.app.services.model_load.model_load_default import ModelLoadService
+from invokeai.app.services.model_records import ModelRecordChanges, ModelRecordServiceSQL, UnknownModelException
 from invokeai.app.services.session_processor.session_processor_common import CanceledException
 from invokeai.app.services.shared.graph import Graph, GraphExecutionState
 from invokeai.backend.model_manager.configs.external_api import ExternalApiModelConfig, ExternalModelCapabilities
-from invokeai.backend.model_manager.load.model_cache.model_cache import MODEL_LOAD_LOCK
+from invokeai.backend.model_manager.configs.siglip import SigLIP_Diffusers_Config
+from invokeai.backend.model_manager.load.model_cache.model_cache import MODEL_LOAD_LOCK, ModelCache
+from invokeai.backend.util.logging import InvokeAILogger
+from tests.fixtures.sqlite_database import create_mock_sqlite_database
 
 
 def _build_model() -> ExternalApiModelConfig:
@@ -48,6 +58,184 @@ def _build_context(model_config: ExternalApiModelConfig, generated_image: Image.
         provider_metadata={"model": model_config.provider_model_id},
     )
     return context
+
+
+@pytest.fixture
+def paid_model_records(tmp_path: Path):
+    configuration = InvokeAIAppConfig(use_memory_db=True, models_dir=tmp_path, node_cache_size=5)
+    logger = InvokeAILogger.get_logger()
+    store = ModelRecordServiceSQL(create_mock_sqlite_database(configuration, logger), logger)
+    model = _build_model()
+    store.add_model(model)
+    store.add_model(
+        SigLIP_Diffusers_Config(
+            key="local", path="siglip", name="siglip", hash="abc", file_size=1, source="test", source_type="path"
+        )
+    )
+    loader = ModelLoadService(
+        app_config=configuration,
+        ram_cache=ModelCache(
+            execution_device_working_mem_gb=1.0,
+            enable_partial_loading=False,
+            keep_ram_copy_of_weights=True,
+            max_ram_cache_size_gb=1.0,
+            max_vram_cache_size_gb=0.0,
+            execution_device="cpu",
+            shared_cpu_weights=None,
+            logger=logger,
+        ),
+    )
+    context = _build_context(model, Image.new("RGB", (16, 16)))
+    context.models.get_config.side_effect = lambda identifier: store.get_model(identifier.key)
+    services = SimpleNamespace(
+        configuration=configuration,
+        invocation_cache=MemoryInvocationCache(max_cache_size=configuration.node_cache_size),
+        intermediates=MagicMock(),
+        logger=logger,
+        model_manager=SimpleNamespace(store=store),
+        external_generation=context._services.external_generation,
+    )
+    loader.start(SimpleNamespace(services=services))
+    context._services = services
+    invocation = OpenAIImageGenerationInvocation(model=ModelIdentifierField.from_config(model), prompt="p")
+    return loader, store, model, invocation, context, services
+
+
+def test_paid_cache_ignores_local_record_changes_but_invalidates_its_own_record(paid_model_records) -> None:
+    loader, store, model, invocation, context, services = paid_model_records
+    generate = services.external_generation.generate
+
+    def run():
+        return invocation.invoke_internal_with_effects(context, services).output
+
+    run()
+    loader.apply_record_change("local", lambda: store.update_model("local", ModelRecordChanges(name="renamed")))
+    run()
+    assert generate.call_count == 1
+    loader.apply_record_change("local", lambda: store.update_model("local", ModelRecordChanges(cpu_only=True)))
+    run()
+    assert generate.call_count == 1
+    loader.apply_record_deletion("local", lambda: store.del_model("local"))
+    run()
+    assert generate.call_count == 1
+
+    other_model = ExternalApiModelConfig(
+        key="other-external",
+        name="Other external model",
+        provider_id=model.provider_id,
+        provider_model_id="other-model",
+        capabilities=model.capabilities,
+    )
+    store.add_model(other_model)
+    loader.apply_record_change(
+        other_model.key,
+        lambda: store.update_model(other_model.key, ModelRecordChanges(provider_model_id="another-model")),
+    )
+    run()
+    assert generate.call_count == 1
+
+    loader.apply_record_change(model.key, lambda: store.update_model(model.key, ModelRecordChanges(name="renamed")))
+    run()
+    assert generate.call_count == 1
+    loader.apply_record_change(
+        model.key, lambda: store.update_model(model.key, ModelRecordChanges(provider_model_id="gpt-image-1-mini"))
+    )
+    run()
+    run()
+    assert generate.call_count == 2
+    assert generate.call_args.args[0].model.provider_model_id == "gpt-image-1-mini"
+
+    loader.apply_record_deletion(model.key, lambda: store.del_model(model.key))
+    with pytest.raises(UnknownModelException):
+        run()
+    assert generate.call_count == 2
+    store.add_model(model)
+    run()
+    assert generate.call_count == 3
+
+
+@pytest.mark.parametrize("warm_cache", [False, True], ids=["miss-and-save", "hit"])
+def test_paid_cache_finishes_while_unrelated_deletion_waits_for_model_load_lock(
+    monkeypatch: pytest.MonkeyPatch, paid_model_records, warm_cache: bool
+) -> None:
+    loader, store, _, invocation, context, services = paid_model_records
+    generate = services.external_generation.generate
+
+    def run():
+        return invocation.invoke_internal_with_effects(context, services).output
+
+    if warm_cache:
+        run()
+
+    deletion_at_lock = threading.Event()
+    write_lock = MODEL_LOAD_LOCK.write_lock
+
+    @contextmanager
+    def signal_lock_attempt():
+        deletion_at_lock.set()
+        with write_lock():
+            yield
+
+    monkeypatch.setattr(MODEL_LOAD_LOCK, "write_lock", signal_lock_attempt)
+    monkeypatch.setattr(baseinvocation, "_PAID_CACHE_REVISION_TIMEOUT", 0)
+    with ThreadPoolExecutor() as executor:
+        with write_lock():
+            deletion = executor.submit(loader.apply_record_deletion, "local", lambda: store.del_model("local"))
+            assert deletion_at_lock.wait(timeout=5)
+            assert not deletion.done()
+            assert run().collection == [ImageField(image_name="result.png")]
+            assert generate.call_count == 1
+            assert not deletion.done()
+        deletion.result(timeout=5)
+
+    run()
+    assert generate.call_count == 1
+
+
+def test_paid_cache_rejects_in_flight_result_after_its_model_is_deleted_and_readded(paid_model_records) -> None:
+    loader, store, model, invocation, context, services = paid_model_records
+    generate = services.external_generation.generate
+    provider_entered = threading.Event()
+    provider_release = threading.Event()
+
+    def run():
+        return invocation.invoke_internal_with_effects(context, services).output
+
+    def complete_request(_request):
+        provider_entered.set()
+        assert provider_release.wait(timeout=5)
+        return generate.return_value
+
+    generate.side_effect = complete_request
+    with ThreadPoolExecutor() as executor:
+        in_flight = executor.submit(run)
+        try:
+            assert provider_entered.wait(timeout=5)
+            deletion = executor.submit(loader.apply_record_deletion, model.key, lambda: store.del_model(model.key))
+            deletion.result(timeout=5)
+            store.add_model(model)
+        finally:
+            provider_release.set()
+        assert in_flight.result(timeout=5).collection == [ImageField(image_name="result.png")]
+
+    run()
+    run()
+    assert generate.call_count == 2
+
+
+def test_paid_provider_failure_is_propagated_and_retry_can_cache(paid_model_records) -> None:
+    _, _, _, invocation, context, services = paid_model_records
+    generate = services.external_generation.generate
+    failure = ExternalProviderRequestError("provider failed")
+    generate.side_effect = [failure, generate.return_value]
+
+    with pytest.raises(ExternalProviderRequestError) as exc:
+        invocation.invoke_internal_with_effects(context, services)
+    assert exc.value is failure
+
+    invocation.invoke_internal_with_effects(context, services)
+    invocation.invoke_internal_with_effects(context, services)
+    assert generate.call_count == 2
 
 
 def test_external_invocation_builds_request_and_outputs() -> None:
@@ -152,8 +340,6 @@ def test_external_invocation_cache_is_scoped_to_the_queueing_user_in_multiuser()
 
 
 def test_external_invocation_cache_uses_current_model_revision() -> None:
-    from invokeai.app.services.invocation_cache.invocation_cache_memory import MemoryInvocationCache
-
     model_config = _build_model()
     context = _build_context(model_config, Image.new("RGB", (16, 16), color="black"))
     cache = MemoryInvocationCache(max_cache_size=5)
@@ -174,8 +360,8 @@ def test_external_invocation_cache_uses_current_model_revision() -> None:
     run()
     assert generate.call_count == 1
 
-    cache.begin_update()
-    cache.end_update(changed=True)
+    cache.begin_update(model_key=model_config.key)
+    cache.end_update(changed=True, model_key=model_config.key)
     run()
 
     assert generate.call_count == 2
@@ -243,13 +429,13 @@ def test_paid_external_generation_preserves_cache_revision_across_model_edit(
     monkeypatch.setattr(baseinvocation, "sleep", observe_wait)
 
     def edit_record() -> None:
-        cache.begin_update()
+        cache.begin_update(model_key=model_config.key)
         writer_ready.set()
         try:
             with MODEL_LOAD_LOCK.write_lock():
                 pass
         finally:
-            cache.end_update(changed=edit_changed)
+            cache.end_update(changed=edit_changed, model_key=model_config.key)
             editor_finished.set()
 
     def run_node() -> None:
@@ -273,8 +459,6 @@ def test_paid_external_generation_preserves_cache_revision_across_model_edit(
         with MODEL_LOAD_LOCK.write_lock():
             editor.start()
             assert writer_ready.wait(timeout=2)
-            with cache._settings:
-                assert cache._settings.wait_for(lambda: cache._writers == 1, timeout=2)
             if edit_order == "before-cache-read":
                 node.start()
             else:
@@ -291,7 +475,6 @@ def test_paid_external_generation_preserves_cache_revision_across_model_edit(
     assert not node.is_alive()
     assert editor_finished.is_set()
     assert results == [None]
-    assert cache._revision == int(edit_changed)
     run()
     assert provider.generate.call_count == (2 if edit_changed else 1)
 
@@ -342,13 +525,13 @@ def test_paid_external_generation_without_cache_does_not_wait_for_model_edit(
         except BaseException as error:
             results.append(error)
 
-    cache.begin_update()
+    cache.begin_update(model_key=model_config.key)
     node = threading.Thread(target=run)
     try:
         node.start()
         reached_provider_before_edit_finished = provider_entered.wait(timeout=1)
     finally:
-        cache.end_update(changed=False)
+        cache.end_update(changed=False, model_key=model_config.key)
         node.join(timeout=2)
 
     assert not node.is_alive()
@@ -403,7 +586,7 @@ def test_paid_external_generation_cancels_before_the_model_edit_finishes(
         except BaseException as error:
             results.append(error)
 
-    cache.begin_update()
+    cache.begin_update(model_key=model_config.key)
     node = threading.Thread(target=run, name="paid-node")
     try:
         node.start()
@@ -412,7 +595,7 @@ def test_paid_external_generation_cancels_before_the_model_edit_finishes(
         node.join(timeout=1)
         assert not node.is_alive(), "canceling a paid node should release the worker during a model edit"
     finally:
-        cache.end_update(changed=False)
+        cache.end_update(changed=False, model_key=model_config.key)
         node.join(timeout=2)
 
     assert not node.is_alive()
@@ -446,7 +629,7 @@ def test_paid_external_generation_wait_times_out_while_the_model_edit_is_open(
     writer_ready = threading.Event()
 
     def begin_edit() -> None:
-        cache.begin_update()
+        cache.begin_update(model_key=model_config.key)
         writer_ready.set()
 
     editor = threading.Thread(target=begin_edit)
@@ -479,7 +662,7 @@ def test_paid_external_generation_wait_times_out_while_the_model_edit_is_open(
         if editor.ident is not None:
             editor.join(timeout=3)
         if writer_ready.is_set():
-            cache.end_update(changed=True)
+            cache.end_update(changed=True, model_key=model_config.key)
         node.join(timeout=2)
 
     assert len(results) == 1

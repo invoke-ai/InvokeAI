@@ -1,7 +1,7 @@
 ---
 title: int8 Compute
 description: Run ComfyUI int8 builds on the int8 tensor cores of RTX 30-series and newer NVIDIA GPUs, up to twice as fast.
-lastUpdated: 2026-12-23
+lastUpdated: 2026-12-28
 sidebar:
   order: 6
 ---
@@ -108,6 +108,14 @@ sizes in the same bucket don't pay it again.
 | Marked full precision by the checkpoint (`full_precision_matrix_mult`) | A `true` value in either the layer marker or the checkpoint header takes precedence. The `fp8_compute_full_precision_hints` setting applies only to FP8. |
 | Rotated in groups other than 256 | The kernels are built for 256, which every published build uses. |
 | Running in FP32 | The kernels run in BF16 and FP16 only. |
+
+**FP16 decoded weights.** When a rotated INT8 layer decodes its weights for FP16 inference, InvokeAI applies the
+scales and reverses the rotation in FP32 row chunks, then rounds to FP16. This preserves small weights that could
+previously round to zero. Fixed-seed output can change even with `int8_compute: false`. BF16 decoding uses the same
+arithmetic as before.
+
+On an RTX 4090, FP16 decoding alone took 2.0–3.7× as long as before in the tested layers. A 12,288 × 3,072 layer's
+FP16 forward pass on 4,096 tokens went from 2.65 to 3.18 ms, while its peak GPU memory fell by 25%.
 
 LoRAs work as usual: they are applied beside the int8 layer in the compute precision, never quantized, and do not change
 which path the layer takes. DoRA patches, and LoKr and LoHa layers with a DoRA magnitude, work too, with or without `int8_compute`: they get the dequantized weight. DoRA layers on a quantized transformer dequantize their weight again on every step, so they are slower than plain LoRA layers: with a 400-layer DoRA LoRA, Anima-2.9B int8 denoises 1024² in 30 steps in about 30 s, against 18 s with the same LoRA as plain LoRA.

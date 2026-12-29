@@ -2,11 +2,16 @@ from collections import OrderedDict
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from threading import Condition, Lock, local
-from typing import Iterator, Optional, Union
+from typing import Iterator, Optional
+from weakref import WeakValueDictionary
 
 from invokeai.app.invocations.baseinvocation import BaseInvocation, BaseInvocationOutput
 from invokeai.app.services.invocation_cache.invocation_cache_base import InvocationCacheBase
-from invokeai.app.services.invocation_cache.invocation_cache_common import InvocationCacheStatus
+from invokeai.app.services.invocation_cache.invocation_cache_common import (
+    InvocationCacheKey,
+    InvocationCacheRevision,
+    InvocationCacheStatus,
+)
 from invokeai.app.services.invoker import Invoker
 
 
@@ -16,8 +21,15 @@ class CachedItem:
     invocation_output_json: str = field(compare=False)
 
 
+@dataclass(eq=False)
+class _Revision:
+    value: int = 0
+    readers: int = 0
+    writers: int = 0
+
+
 class MemoryInvocationCache(InvocationCacheBase):
-    _cache: OrderedDict[Union[int, str], CachedItem]
+    _cache: OrderedDict[InvocationCacheKey, CachedItem]
     _max_cache_size: int
     _disabled: bool
     _hits: int
@@ -32,68 +44,88 @@ class MemoryInvocationCache(InvocationCacheBase):
         self._hits = 0
         self._misses = 0
         self._lock = Lock()
-        self._revision = 0
+        self._revision = _Revision()
+        # Cache keys, active invocations and active edits keep their model revision alive.
+        self._model_revisions: WeakValueDictionary[str, _Revision] = WeakValueDictionary()
+        self._model_updates: dict[str, _Revision] = {}
         self._settings = Condition(Lock())
-        self._readers = 0
-        self._writers = 0
         self._reader_state = local()
 
     @contextmanager
     def stable_revision(self) -> Iterator[int]:
-        with self._stable_revision(blocking=True) as revision:
+        with self._stable_revision(self._revision, blocking=True) as revision:
             assert revision is not None
             yield revision
 
     @contextmanager
-    def try_stable_revision(self) -> Iterator[Optional[int]]:
-        with self._stable_revision(blocking=False) as revision:
-            yield revision
+    def try_stable_revision(self, model_key: str | None = None) -> Iterator[InvocationCacheRevision | None]:
+        if model_key is None:
+            with self._stable_revision(self._revision, blocking=False) as revision:
+                yield revision
+            return
+
+        with self._settings:
+            state = self._model_revision(model_key)
+        with self._stable_revision(state, blocking=False) as revision:
+            yield (state, revision) if revision is not None else None
+
+    def _model_revision(self, model_key: str) -> _Revision:
+        state = self._model_revisions.get(model_key)
+        if state is None:
+            state = _Revision()
+            self._model_revisions[model_key] = state
+        return state
 
     @contextmanager
-    def _stable_revision(self, *, blocking: bool) -> Iterator[Optional[int]]:
-        depth = getattr(self._reader_state, "depth", 0)
-        if depth:
-            self._reader_state.depth = depth + 1
-            revision = self._reader_state.revision
-            try:
-                yield revision
-            finally:
-                self._reader_state.depth -= 1
+    def _stable_revision(self, state: _Revision, *, blocking: bool) -> Iterator[Optional[int]]:
+        held = getattr(self._reader_state, "held", None)
+        if held is not None and state in held:
+            yield state.value
             return
 
         with self._settings:
             if blocking:
-                self._settings.wait_for(lambda: self._writers == 0)
-            if self._writers:
-                revision = None
-            else:
-                self._readers += 1
-                revision = self._revision
-                self._reader_state.depth = 1
-                self._reader_state.revision = revision
-        if revision is None:
+                self._settings.wait_for(lambda: state.writers == 0)
+            admitted = state.writers == 0
+            if admitted:
+                state.readers += 1
+        if not admitted:
             yield None
             return
+        if held is None:
+            held = self._reader_state.held = set()
+        held.add(state)
         try:
-            yield revision
+            yield state.value
         finally:
-            del self._reader_state.depth
-            del self._reader_state.revision
+            held.remove(state)
             with self._settings:
-                self._readers -= 1
+                state.readers -= 1
                 self._settings.notify_all()
 
-    def begin_update(self) -> None:
+    def begin_update(self, model_key: str | None = None) -> None:
         with self._settings:
-            self._writers += 1
+            model = None
+            if model_key is not None:
+                model = self._model_revision(model_key)
+                self._model_updates[model_key] = model
+                model.writers += 1
+            self._revision.writers += 1
             self._settings.notify_all()
-            self._settings.wait_for(lambda: self._readers == 0)
+            self._settings.wait_for(lambda: self._revision.readers == 0 and (model is None or model.readers == 0))
 
-    def end_update(self, changed: bool) -> None:
+    def end_update(self, changed: bool, model_key: str | None = None) -> None:
         with self._settings:
             if changed:
-                self._revision += 1
-            self._writers -= 1
+                self._revision.value += 1
+            self._revision.writers -= 1
+            if model_key is not None:
+                model = self._model_updates[model_key]
+                if changed:
+                    model.value += 1
+                model.writers -= 1
+                if not model.writers:
+                    del self._model_updates[model_key]
             self._settings.notify_all()
 
     def start(self, invoker: Invoker) -> None:
@@ -105,7 +137,7 @@ class MemoryInvocationCache(InvocationCacheBase):
         self._invoker.services.tensors.on_deleted(self._delete_by_match)
         self._invoker.services.conditioning.on_deleted(self._delete_by_match)
 
-    def get(self, key: Union[int, str]) -> Optional[BaseInvocationOutput]:
+    def get(self, key: InvocationCacheKey) -> Optional[BaseInvocationOutput]:
         with self._lock:
             if self._max_cache_size == 0 or self._disabled:
                 return None
@@ -117,7 +149,7 @@ class MemoryInvocationCache(InvocationCacheBase):
             self._misses += 1
             return None
 
-    def save(self, key: Union[int, str], invocation_output: BaseInvocationOutput) -> None:
+    def save(self, key: InvocationCacheKey, invocation_output: BaseInvocationOutput) -> None:
         with self._lock:
             if self._max_cache_size == 0 or self._disabled or key in self._cache:
                 return
@@ -134,13 +166,13 @@ class MemoryInvocationCache(InvocationCacheBase):
         for _ in range(number_to_delete):
             self._cache.popitem(last=False)
 
-    def _delete(self, key: Union[int, str]) -> None:
+    def _delete(self, key: InvocationCacheKey) -> None:
         if self._max_cache_size == 0:
             return
         if key in self._cache:
             del self._cache[key]
 
-    def delete(self, key: Union[int, str]) -> None:
+    def delete(self, key: InvocationCacheKey) -> None:
         with self._lock:
             return self._delete(key)
 

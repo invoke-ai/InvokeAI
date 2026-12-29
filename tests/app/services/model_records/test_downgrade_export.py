@@ -266,6 +266,7 @@ def test_invalid_selector_fails_before_export_and_keeps_source_unchanged(
     try:
         raw = json.loads(db.queries.models.get("dense"))
         raw["default_settings"]["weight_storage"] = "unknown-token"
+        raw["description"] = {"private": "invalid-input"}
         with db.queries.transaction() as q:
             assert q.models.save("dense", json.dumps(raw))
     finally:
@@ -274,12 +275,77 @@ def test_invalid_selector_fails_before_export_and_keeps_source_unchanged(
     source_config = config_path.read_bytes()
     output = tmp_path / "invalid-export"
 
-    with pytest.raises(ValueError, match="unknown weight_storage"):
+    with pytest.raises(ValueError, match="unknown weight_storage") as error:
         export_downgrade(database_path, config_path, output)
 
+    assert "unknown-token" not in str(error.value)
     assert not output.exists()
     assert _source_database_snapshot(database_path) == source_db_snapshot
     assert config_path.read_bytes() == source_config
+
+
+def test_export_preserves_and_reports_an_invalid_record_without_a_selector(
+    tmp_path: Path, source_files: tuple[Path, Path, dict[str, dict]], capsys: pytest.CaptureFixture[str]
+) -> None:
+    database_path, config_path, expected = source_files
+    invalid = {**expected["legacy"], "description": {"private": "invalid-input"}}
+    encoded = json.dumps(invalid, indent=2)
+    logger = logging.getLogger("downgrade-test")
+    db = Database.open_sqlite(database_path, logger)
+    try:
+        assert db.queries.models.save("legacy", encoded)
+    finally:
+        db.dispose()
+    source_snapshot = _source_database_snapshot(database_path)
+    output = tmp_path / "export-with-invalid-record"
+
+    dry_run = export_downgrade(database_path, config_path, output, dry_run=True)
+
+    assert not output.exists()
+    assert dry_run.invalid_record_keys == ("legacy",)
+    dry_run_report = capsys.readouterr().out
+    assert "'legacy' has an invalid model configuration" in dry_run_report
+    assert "invalid-input" not in dry_run_report
+
+    summary = export_downgrade(database_path, config_path, output)
+
+    assert summary == dry_run
+    exported = _read_records(output / "invokeai.db")
+    assert set(exported) == set(expected)
+    assert exported["fp8"]["default_settings"]["fp8_storage"] is True
+    assert "weight_storage" not in exported["fp8"]["default_settings"]
+    for filename in ("invokeai.db", "invokeai.db.backup"):
+        db = Database.open_sqlite(output / filename, logger)
+        try:
+            assert db.queries.models.get("legacy") == encoded
+        finally:
+            db.dispose()
+    assert _source_database_snapshot(database_path) == source_snapshot
+    report = (output / "downgrade-report.txt").read_text(encoding="utf-8")
+    assert "'legacy' has an invalid model configuration" in report
+    assert "invalid-input" not in report
+
+
+def test_export_refuses_a_record_that_remains_invalid_after_selector_conversion(
+    tmp_path: Path, source_files: tuple[Path, Path, dict[str, dict]]
+) -> None:
+    database_path, config_path, expected = source_files
+    invalid = {**expected["dense"], "description": {"private": "invalid-input"}}
+    db = Database.open_sqlite(database_path, logging.getLogger("downgrade-test"))
+    try:
+        assert db.queries.models.save("dense", json.dumps(invalid))
+    finally:
+        db.dispose()
+    source_snapshot = _source_database_snapshot(database_path)
+    output = tmp_path / "export-with-invalid-conversion"
+
+    with pytest.raises(ValueError, match="Model 'dense' is invalid after storage settings conversion") as error:
+        export_downgrade(database_path, config_path, output)
+
+    assert "invalid-input" not in str(error.value)
+    assert not output.exists()
+    assert not list(tmp_path.glob(".export-with-invalid-conversion.stage-*"))
+    assert _source_database_snapshot(database_path) == source_snapshot
 
 
 def test_database_symlink_snapshot_includes_committed_wal_changes(

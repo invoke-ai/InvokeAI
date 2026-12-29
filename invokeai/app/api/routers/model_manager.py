@@ -18,7 +18,7 @@ from fastapi import Body, Header, Path, Query, Request, Response, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.routing import APIRouter
 from PIL import Image
-from pydantic import AnyHttpUrl, BaseModel, ConfigDict, Field
+from pydantic import AnyHttpUrl, BaseModel, ConfigDict, Field, ValidationError
 from starlette.exceptions import HTTPException
 from typing_extensions import Annotated
 
@@ -1113,6 +1113,9 @@ def install_model(
     return _project_install_job(result, api_version)
 
 
+_INVALID_SAVED_MODEL_CONFIG = "The saved model configuration is invalid."
+
+
 class QuantizedCopyChoice(BaseModel):
     weight_storage: DenseStorage
     available: bool
@@ -1151,6 +1154,8 @@ def get_quantized_copy_options(
         raise HTTPException(status_code=409, detail=str(e)) from e
     except InvalidModelConfigException as e:
         reasons = {storage: str(e) for storage in DENSE_STORAGES}
+    except ValidationError:
+        reasons = dict.fromkeys(DENSE_STORAGES, _INVALID_SAVED_MODEL_CONFIG)
 
     choices = [
         QuantizedCopyChoice(
@@ -1192,6 +1197,8 @@ def save_quantized_copy(
         ModelOperationConflictError,
     ) as e:
         raise HTTPException(status_code=409, detail=str(e)) from e
+    except ValidationError:
+        raise HTTPException(status_code=400, detail=_INVALID_SAVED_MODEL_CONFIG) from None
     except (InvalidModelConfigException, InvalidModelException, ValueError) as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
     return _project_install_job(job, 2)

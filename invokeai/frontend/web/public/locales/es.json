@@ -313,6 +313,7 @@
     "installWeightStorage": "Almacenamiento de pesos",
     "installWeightStorageFor": "Almacenamiento de pesos para {{name}}",
     "installWeightStorageTooltip": "La opción es por modelo. La instalación la comprueba con el modelo identificado y solo funciona si el cargador de ese modelo la ofrece. Los interruptores de cómputo son ajustes globales independientes y están desactivados por defecto.",
+    "installWeightStorageSkipped": "Se omitió el almacenamiento de pesos solicitado porque el modelo identificado no lo admite.",
     "weightStorageHelp": "Predeterminado conserva el formato publicado. Dense expande una vez al cargar los pesos cuantizados compatibles y puede usar mucha más memoria. FP8 (escalado) puede cambiar los resultados con la misma semilla, sobre todo con FP8 Compute activado; FP8 (heredado) es la conversión anterior sin escala. Los interruptores de cómputo son ajustes globales independientes y están desactivados por defecto. INT8 y NVFP4 solo están disponibles en modelos compatibles.",
     "ltx2WeightStorageHelp": "FP8 escalado, INT8 y NVFP4 convierten los pesos BF16 del transformer al cargar el modelo y pueden cambiar los resultados con la misma semilla. Los pesos ya cuantizados conservan su formato original. Los interruptores de cómputo son independientes y están desactivados por defecto. El archivo de origen no cambia.",
     "weightStorageUnavailable": "Esta opción guardada no está disponible para este modelo. Elige un formato compatible o restablece la selección.",

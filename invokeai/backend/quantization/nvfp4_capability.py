@@ -3,6 +3,7 @@
 import functools
 import inspect
 import logging
+import platform
 import threading
 from dataclasses import dataclass
 
@@ -111,9 +112,13 @@ def _scaled_mm_v2_recipe() -> tuple[list[int], list[int]] | None:
     return _scaled_mm_v2_recipe_values()
 
 
+def _is_wsl2() -> bool:
+    return platform.system() == "Linux" and "microsoft" in platform.release().lower()
+
+
 def safe_nvfp4_execution_context() -> bool:
     """The build gate alone. Each launch must also check the device, dtype and current stream."""
-    return nvfp4_driver_for_build() is not None
+    return nvfp4_driver_for_build() is not None and not _is_wsl2()
 
 
 def _build_gate_reason() -> str | None:
@@ -121,6 +126,8 @@ def _build_gate_reason() -> str | None:
         return None
     if torch.__version__.startswith("2.13."):
         return f"torch {torch.__version__} uses a shared device allocation for the FP4/FP8 scale product"
+    if _is_wsl2():
+        return "WSL2 is unqualified for native NVFP4 (NVML reports the Windows host driver)"
     return (
         f"torch {torch.__version__} (CUDA {torch.version.cuda}) is not a validated native NVFP4 build on this platform"
     )

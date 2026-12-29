@@ -28,6 +28,7 @@ import { useModelsUi } from '@features/models/ui/ModelsUiContext';
 import { useMountEffect } from '@platform/react/useMountEffect';
 import { useScopedAction } from '@platform/react/useScopedAction';
 import { assertAccountScopeCurrent } from '@platform/state/accountLifecycle';
+import { getApiErrorMessage } from '@platform/transport/http';
 import { Button, Combobox, FieldLabel, Panel, Select } from '@platform/ui';
 import { Field } from '@platform/ui/Field';
 import { MoveHorizontalIcon } from 'lucide-react';
@@ -323,8 +324,13 @@ export const DefaultSettingsSection = ({
       values.weight_storage = saved.weight_storage;
       values.fp8_storage = saved.fp8_storage;
     }
-    if (key === 'weight_storage' && value === null && settings.fp8_storage === true) {
-      values.fp8_storage = null;
+    if (key === 'weight_storage' && value === null) {
+      if (saved.weight_storage === undefined && saved.fp8_storage !== true) {
+        delete values.weight_storage;
+      }
+      if (settings.fp8_storage === true) {
+        values.fp8_storage = null;
+      }
     }
     recordModelDraftFields(model.key, 'defaults', values, saved);
     setError(null);
@@ -420,7 +426,7 @@ export const DefaultSettingsSection = ({
       },
       (_message, saveError) => {
         failModelDraftSave(model.key, 'defaults', saved, null);
-        onError(saveError instanceof Error ? saveError.message : t('models.failedToSaveDefaults'));
+        onError(getApiErrorMessage(saveError, t('models.failedToSaveDefaults')));
       }
     );
   };

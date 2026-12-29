@@ -1,7 +1,7 @@
 ---
 title: int8 Compute
 description: ComfyUI के int8 builds को RTX 30-series और नए NVIDIA GPUs के int8 tensor cores पर, दोगुनी तक तेज़ी से चलाएँ।
-lastUpdated: 2026-12-23
+lastUpdated: 2026-12-28
 sidebar:
   order: 6
 ---
@@ -55,14 +55,14 @@ VRAM में है, इससे इमेज नहीं बदलती।
 
 - **Compute capability 8.0 या नए वाला NVIDIA GPU**: RTX 30-series, RTX 40-series, RTX 50-series, A100,
   H100। RTX 4090 पर मापा गया।
-- **Triton।** Windows x64 और Linux पर InvokeAI के NVIDIA इंस्टॉल में यह शामिल है (Windows पर, `triton-windows`
-  package)। `cuda` extra के बिना Windows पर [मैन्युअल इंस्टॉल](/start-here/manual/) में यह नहीं होता: InvokeAI के PyTorch से मेल खाने वाला
-  `triton-windows` संस्करण इंस्टॉल करें, जैसा
+- **Triton।** Windows x64, Windows ARM64 और Linux पर InvokeAI के CUDA extra में Triton शामिल है। Windows पर
+  package का नाम `triton-windows` है। `cuda` extra के बिना [मैन्युअल इंस्टॉल](/start-here/manual/) में InvokeAI के PyTorch
+  से मेल खाने वाला संस्करण इंस्टॉल करें, जैसा
   [SageAttention](/configuration/optimization/sage-attention/#windows) में बताया गया है।
 - **Convrot से quantize किया गया int8 build**, जैसा हर प्रकाशित build है।
 
 बाकी सब कुछ अपने-आप डिफ़ॉल्ट path पर लौट जाता है: AMD (ROCm), Apple silicon (MPS), Intel (XPU), CPU,
-पुराने NVIDIA GPUs, और ARM64 पर Windows, जिसके इंस्टॉल में Triton नहीं होता।
+पुराने NVIDIA GPUs, और `cuda` extra के बिना ऐसे मैन्युअल Windows ARM64 इंस्टॉल जिनमें Triton मौजूद नहीं है।
 
 ## इसे चालू करना
 
@@ -102,8 +102,17 @@ sizes के लिए यह फिर से नहीं करनी पड�
 | 256 के अलावा किसी और आकार के groups में rotated | Kernels 256 के लिए बने हैं, जिसका उपयोग हर प्रकाशित build करता है। |
 | FP32 में चलने वाले | Kernels सिर्फ़ BF16 और FP16 में चलते हैं। |
 
+**FP16 में decode किए गए weights।** जब कोई rotated INT8 layer FP16 inference के लिए weights decode करती है, तो
+InvokeAI rows के समूहों में FP32 precision पर scale लगाता है और rotation उलटता है। फिर वह परिणाम को FP16 में round
+करता है। इससे वे छोटे weights भी बने रहते हैं जो पहले शून्य पर round हो सकते थे। समान seed पर output बदल सकता है,
+भले ही `int8_compute: false` हो। BF16 decoding की गणना पहले जैसी रहती है।
+
+RTX 4090 पर जाँची गई layers में सिर्फ़ FP16 decoding में पहले से 2.0–3.7 गुना समय लगा। 12,288 × 3,072 weights वाली
+layer में 4,096 tokens पर FP16 forward pass का समय 2.65 से 3.18 ms हो गया, जबकि उस layer का peak GPU memory उपयोग
+25% घटा।
+
 LoRAs हमेशा की तरह काम करते हैं: वे compute precision में int8 layer के साथ लागू होते हैं, कभी quantize नहीं होते, और यह नहीं बदलते
-कि layer कौन-सा path लेता है। DoRA patches भी काम करते हैं, `int8_compute` के साथ या उसके बिना: उन्हें dequantized weight मिलता है। Quantized transformer पर DoRA layers हर step पर अपने weight को फिर से dequantize करते हैं, इसलिए वे सामान्य LoRA layers से धीमे होते हैं: 400-layer वाले DoRA LoRA के साथ, Anima-2.9B int8, 1024² को 30 steps में लगभग 30 s में denoise करता है, जबकि वही LoRA सामान्य LoRA के रूप में 18 s लेता है।
+कि layer कौन-सा path लेता है। DoRA patches और DoRA magnitude वाली LoKr और LoHa layers को `int8_compute` के साथ या उसके बिना dequantized weight मिलता है। Quantized transformer पर DoRA layers हर step पर अपने weight को फिर से dequantize करते हैं, इसलिए वे सामान्य LoRA layers से धीमे होते हैं: 400-layer वाले DoRA LoRA के साथ, Anima-2.9B int8, 1024² को 30 steps में लगभग 30 s में denoise करता है, जबकि वही LoRA सामान्य LoRA के रूप में 18 s लेता है।
 
 <details>
 <summary>Memory</summary>
