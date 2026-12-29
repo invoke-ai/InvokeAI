@@ -15,7 +15,7 @@ Nimmt Ihren kurzen Prompt und erweitert ihn zu einer detaillierten, anschauliche
 
 1. Geben Sie einen kurzen Prompt ein (z. B. „a cat in a garden“)
 2. Klicken Sie in der Prompt-Werkzeugleiste auf **Expand prompt** (die Schaltfläche mit Stift und Funken)
-3. Wählen Sie im Dropdown-Menü ein Text-LLM-Modell aus. Das Panel merkt sich Ihre Wahl für das Projekt. Die Liste enthält auch Modelle, die zusätzlich als Text LLM dienen, etwa eine Qwen3.5-9B-Encoder-Einzeldatei mit LM-Head und Vision Tower.
+3. Wählen Sie im Dropdown-Menü ein Text-LLM-Modell aus. Das Panel merkt sich Ihre Wahl für das Projekt. Die Liste enthält auch Modelle, die zusätzlich als Text LLM dienen, etwa einen Qwen3.5-9B-Encoder mit LM-Head und Vision Tower in einer einzigen Datei. Auch ein Qwen3-VL-Encoder, der das vollständige Chatmodell in einer Datei enthält, lässt sich für reine Texteingaben verwenden ([geeignete Dateien](/users-guide/models/model-format-support/#text-llms)).
 4. Wählen Sie einen **System prompt**, die Anweisungen, die dem Modell sagen, wie es Ihren Prompt umschreiben soll
 5. Klicken Sie auf **Expand**
 6. Ihr Prompt wird durch die erweiterte Version ersetzt, die Sie vor dem Generieren bearbeiten können
@@ -26,7 +26,7 @@ InvokeAI wird mit einem System-Prompt **Default** und mehreren ausgeliefert, die
 
 Sie können Ihre eigenen System-Prompts duplizieren, bearbeiten und löschen. Gemeinsam genutzte System-Prompts, einschließlich der integrierten, sind als **Shared** markiert. Bei einer Mehrbenutzerinstallation können nur Administratoren sie bearbeiten, und Änderungen gelten für alle Benutzer.
 
-**Kompatible Modelle:** Jedes HuggingFace-Modell mit einer `ForCausalLM`-Architektur sowie Gemma-4 (`Gemma4ForConditionalGeneration`) und Qwen3.5-Vision-Language-Modelle (`Qwen3_5ForConditionalGeneration`), die auch ein Bild lesen können. Der FLUX.3-Prompt-Upsampler ist eines davon, als Ordner oder als Einzeldatei von ComfyUI; siehe [Unterstützung von Modellformaten](/users-guide/models/model-format-support/#text-llms). Empfohlene Optionen:
+**Kompatible Modelle:** Jedes HuggingFace-Modell mit einer `ForCausalLM`-Architektur sowie Gemma-4 (`Gemma4ForConditionalGeneration`) und Qwen3.5-Vision-Language-Modelle (`Qwen3_5ForConditionalGeneration`), die auch ein Bild lesen können. Der FLUX.3-Prompt-Upsampler ist eines davon, als Ordner oder als Einzeldatei von ComfyUI. Die Qwen3-VL-Encoder von Krea-2, FLUX.3, Ideogram 4 und Qwen-Image-2.1 lassen sich als Einzeldatei ebenfalls als Text-LLMs für reine Texteingaben verwenden. Das gilt für alle 4B-Dateien und für 8B-Dateien mit LM-Head. Siehe [Unterstützung von Modellformaten](/users-guide/models/model-format-support/#text-llms). Empfohlene Optionen:
 
 | Modell | Größe | HuggingFace-ID |
 |-------|------|----------------|

@@ -15,7 +15,7 @@ Prompt toolbar में ऐसे टूल्स हैं जो prompts ल�
 
 1. एक छोटा prompt टाइप करें (जैसे "a cat in a garden")
 2. Prompt toolbar में **Expand prompt** (पेंसिल-और-चमक वाला बटन) पर क्लिक करें
-3. Dropdown से एक Text LLM model चुनें। पैनल, project के लिए आपकी पसंद याद रखता है। सूची में वे models भी शामिल हैं जो Text LLM के रूप में भी काम करते हैं, जैसे LM head और vision tower वाली Qwen3.5 9B encoder single file।
+3. Dropdown से एक Text LLM model चुनें। पैनल, project के लिए आपकी पसंद याद रखता है। सूची में वे models भी शामिल हैं जो Text LLM के रूप में भी काम करते हैं, जैसे LM head और vision tower वाली Qwen3.5 9B encoder single file। अगर किसी Qwen3-VL encoder की एक ही फ़ाइल में पूरा चैट मॉडल है, तो उसे भी सिर्फ़ टेक्स्ट के लिए इस्तेमाल कर सकते हैं ([संगत फ़ाइलें](/users-guide/models/model-format-support/#text-llms))।
 4. एक **System prompt** चुनें, यानी वे निर्देश जो model को बताते हैं कि आपके prompt को कैसे दोबारा लिखना है
 5. **Expand** पर क्लिक करें
 6. आपके prompt की जगह विस्तारित संस्करण आ जाता है, जिसे आप जनरेट करने से पहले एडिट कर सकते हैं
@@ -26,7 +26,7 @@ InvokeAI के साथ एक **Default** system prompt और कई ऐस�
 
 आप अपने system prompts को duplicate, एडिट और डिलीट कर सकते हैं। साझा system prompts, जिनमें built-in वाले भी शामिल हैं, **Shared** के रूप में चिह्नित होते हैं। Multi-user इंस्टॉलेशन पर सिर्फ़ administrators इन्हें एडिट कर सकते हैं, और बदलाव हर user पर लागू होते हैं।
 
-**Compatible models:** `ForCausalLM` architecture वाला कोई भी HuggingFace model, साथ में Gemma-4 (`Gemma4ForConditionalGeneration`) और Qwen3.5 vision-language models (`Qwen3_5ForConditionalGeneration`), जो इमेज भी पढ़ सकते हैं। FLUX.3 prompt upsampler इन्हीं में से एक है, फ़ोल्डर के रूप में या ComfyUI की single file के रूप में; देखें [Model Format Support](/users-guide/models/model-format-support/#text-llms)। सुझाए गए विकल्प:
+**Compatible models:** `ForCausalLM` architecture वाला कोई भी HuggingFace model, साथ में Gemma-4 (`Gemma4ForConditionalGeneration`) और Qwen3.5 vision-language models (`Qwen3_5ForConditionalGeneration`), जो इमेज भी पढ़ सकते हैं। FLUX.3 prompt upsampler इन्हीं में से एक है, फ़ोल्डर के रूप में या ComfyUI की single file के रूप में। Krea-2, FLUX.3, Ideogram 4 और Qwen-Image-2.1 के single-file Qwen3-VL encoders भी Text LLM के रूप में सिर्फ़ टेक्स्ट के लिए काम करते हैं। इनमें सभी 4B फ़ाइलें और वे 8B फ़ाइलें शामिल हैं जिनमें LM head है। देखें [Model Format Support](/users-guide/models/model-format-support/#text-llms)। सुझाए गए विकल्प:
 
 | Model | आकार | HuggingFace ID |
 |-------|------|----------------|

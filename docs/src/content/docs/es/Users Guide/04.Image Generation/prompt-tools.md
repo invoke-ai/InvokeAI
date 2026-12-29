@@ -15,7 +15,7 @@ Toma tu prompt corto y lo amplía en una descripción detallada y vívida, adecu
 
 1. Escribe un prompt breve (p. ej., "a cat in a garden")
 2. Haz clic en **Expand prompt** (el botón del lápiz con destellos) en la barra de herramientas del prompt
-3. Selecciona un modelo Text LLM en la lista desplegable. El panel recuerda tu elección para el proyecto. La lista incluye modelos que también sirven como Text LLM, como un archivo único de codificador Qwen3.5 9B con cabeza de LM y torre de visión.
+3. Selecciona un modelo Text LLM en la lista desplegable. El panel recuerda tu elección para el proyecto. La lista incluye modelos que también sirven como Text LLM, como un archivo único de codificador Qwen3.5 9B con cabeza de LM y torre de visión. También puedes usar un codificador Qwen3-VL que contenga el modelo de chat completo en un solo archivo. En este caso solo se admite texto ([archivos compatibles](/users-guide/models/model-format-support/#text-llms)).
 4. Elige un **System prompt**, las instrucciones que le dicen al modelo cómo reescribir tu prompt
 5. Haz clic en **Expand**
 6. Tu prompt se sustituye por la versión ampliada, que puedes editar antes de generar
@@ -26,7 +26,7 @@ InvokeAI incluye un prompt de sistema **Default** y varios ajustados para famili
 
 Puedes duplicar, editar y eliminar tus propios prompts de sistema. Los prompts de sistema compartidos, incluidos los integrados, se marcan como **Shared**. En una instalación multiusuario solo los administradores pueden editarlos, y los cambios se aplican a todos los usuarios.
 
-**Modelos compatibles:** cualquier modelo de HuggingFace con una arquitectura `ForCausalLM`, además de Gemma-4 (`Gemma4ForConditionalGeneration`) y los modelos de visión y lenguaje Qwen3.5 (`Qwen3_5ForConditionalGeneration`), que también pueden leer una imagen. El prompt upsampler de FLUX.3 es uno de ellos, como carpeta o como archivo único de ComfyUI; consulta [Compatibilidad de formatos de modelo](/users-guide/models/model-format-support/#text-llms). Opciones recomendadas:
+**Modelos compatibles:** cualquier modelo de HuggingFace con una arquitectura `ForCausalLM`, además de Gemma-4 (`Gemma4ForConditionalGeneration`) y los modelos de visión y lenguaje Qwen3.5 (`Qwen3_5ForConditionalGeneration`), que también pueden leer una imagen. El prompt upsampler de FLUX.3 es uno de ellos, como carpeta o como archivo único de ComfyUI. Los codificadores Qwen3-VL de Krea-2, FLUX.3, Ideogram 4 y Qwen-Image-2.1 distribuidos en un solo archivo también sirven como Text LLM, solo para texto. Son compatibles todos los archivos de 4B y los de 8B que incluyen la cabeza de LM. Consulta [Compatibilidad de formatos de modelo](/users-guide/models/model-format-support/#text-llms). Opciones recomendadas:
 
 | Modelo | Tamaño | ID de HuggingFace |
 |-------|------|----------------|
