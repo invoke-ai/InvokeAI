@@ -566,6 +566,35 @@ describe('validateConnection into node settings', () => {
         validateConnections,
       });
 
+    // The restriction is on the switch and its wiring; what an administrator wired in stays an ordinary input.
+    const wired = {
+      edges: [
+        edgeOf('e1', 'flag', 'value', 'image', 'use_cache'),
+        edgeOf('c-out', 'conn0', 'out', 'second', 'use_cache'),
+      ],
+      nodes: [...document.nodes, makeNode('second', 'blank_image'), makeConnector('conn0')],
+    };
+
+    it.each([
+      ['another Boolean into the value of the Boolean that feeds it', 'other', 'flag', 'value', undefined, false],
+      ['a Boolean into Use cache', 'flag', 'third', 'use_cache', undefined, true],
+      ['a Boolean into a connector that feeds Use cache', 'flag', 'conn0', 'in', undefined, true],
+      ['another source for the feeding edge', 'other', 'image', 'use_cache', 'e1', true],
+      ['another target for the feeding edge', 'flag', 'image', 'is_intermediate', 'e1', true],
+    ] as const)(
+      'for a non-admin, connecting %s',
+      (_case, sourceNodeId, targetNodeId, targetHandle, ignoredEdgeId, isRefused) => {
+        const from = { ...wired, nodes: [...wired.nodes, makeNode('third', 'blank_image')] };
+        const reason = refusal({ sourceNodeId, targetHandle, targetNodeId }, from, { ...nonAdmin, ignoredEdgeId });
+
+        if (isRefused) {
+          expect(reason).toMatch(/administrator/);
+        } else {
+          expect(reason).toBeNull();
+        }
+      }
+    );
+
     it('refuses a non-admin swapping the source of an existing Use cache edge, and allows an admin', () => {
       const connected = { ...document, edges: [edgeOf('e1', 'flag', 'value', 'image', 'use_cache')] };
       const swap = { sourceNodeId: 'other', targetHandle: 'use_cache', targetNodeId: 'image' };

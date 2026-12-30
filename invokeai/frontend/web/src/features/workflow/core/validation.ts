@@ -570,6 +570,10 @@ export interface ValidateConnectionOptions {
  * The rule that keeps Use cache an administrator's switch while a connection can drive it: without the right, no
  * connect gesture may feed `use_cache`, directly or through connectors, or change what already does. Re-dropping an
  * existing edge on its own two ends is a no-op and stays valid. Independent of the Validate connections preference.
+ * Guarded are the node's own switch and creating or rerouting a connection into it. Deliberately not guarded are the
+ * values wired in (a Boolean upstream and what connects into it), so those decide whether the node caches, and removing
+ * the connection: the node then uses its own switch again. A new connection needs the right; undoing the removal
+ * restores the old one.
  */
 export const getUseCacheConnectionRefusal = (
   candidate: ConnectionCandidate,

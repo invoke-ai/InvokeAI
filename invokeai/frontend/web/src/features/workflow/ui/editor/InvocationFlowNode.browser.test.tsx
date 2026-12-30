@@ -1560,7 +1560,7 @@ describe('InvocationFlowNode node settings', () => {
     await render(graphOf(true, 'is_intermediate'));
 
     expect(row('is_intermediate')!.querySelector('input[type="checkbox"]')).toBeNull();
-    expect(row('is_intermediate')!.textContent).toBe('Save to Gallery');
+    expect(row('is_intermediate')!.querySelector('[data-node-input-field-title]')!.textContent).toBe('Save to Gallery');
     expect(row('use_cache')!.querySelector('input[type="checkbox"]')).not.toBeNull();
 
     await act(() => userEvent.hover(row('is_intermediate')!.querySelector('[data-node-input-field-title]')!));
@@ -1569,6 +1569,50 @@ describe('InvocationFlowNode node settings', () => {
         'Save to GalleryProvided by connection.Intermediate: true keeps the image out of the Gallery.'
       )
     );
+  });
+
+  const title = (name: string) => row(name)!.querySelector<HTMLElement>('[data-node-input-field-title]')!;
+  const press = (keys: string) => act(() => userEvent.keyboard(keys));
+
+  it('reaches a connected Save to Gallery by keyboard, and describes its name with what true means', async () => {
+    await render(graphOf(true, 'is_intermediate'));
+    const after = document.createElement('button');
+    host.append(after);
+
+    // Described before anything opens the tooltip.
+    await expect
+      .element(title('is_intermediate'))
+      .toHaveAccessibleDescription('Intermediate: true keeps the image out of the Gallery.');
+
+    // Backwards from outside, so the name is what arms the node: it must keep the focus it was given.
+    await act(() => after.focus());
+    for (let step = 0; step < 5 && !row('is_intermediate')!.contains(document.activeElement); step += 1) {
+      await press('{Shift>}{Tab}{/Shift}');
+    }
+    expect(document.activeElement).toBe(title('is_intermediate'));
+    await vi.waitFor(() =>
+      expect(document.querySelector('[data-scope="tooltip"][data-part="content"]')?.textContent).toContain(
+        'Intermediate: true keeps the image out of the Gallery.'
+      )
+    );
+    await expect
+      .element(title('is_intermediate'))
+      .toHaveAccessibleDescription('Intermediate: true keeps the image out of the Gallery.');
+
+    // Forwards it follows the row above, in reading order.
+    await press('{Shift>}{Tab}{/Shift}');
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('Add Use cache to the form');
+    await press('{Tab}');
+    expect(document.activeElement).toBe(title('is_intermediate'));
+    // The explanation takes no room of its own.
+    expect(row('is_intermediate')!.offsetHeight).toBe(row('use_cache')!.offsetHeight);
+  });
+
+  it('adds no focus stop to a connected Use cache, which has nothing to explain', async () => {
+    await render(graphOf(true, 'use_cache', 'is_intermediate'));
+    await act(() => userEvent.hover(picture$()));
+
+    expect(row('use_cache')!.querySelector('[tabindex], [aria-describedby], button, input')).toBeNull();
   });
 
   it.each([

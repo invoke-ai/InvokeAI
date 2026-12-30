@@ -300,7 +300,7 @@ describe('compileProjectGraph', () => {
     expect(backendGraph?.nodes[sourceId]).toMatchObject({ type: 'source', use_cache: true, value: 'hello' });
     // The connected input's direct value must not be sent alongside the edge.
     expect(backendGraph?.nodes[sinkId]).not.toHaveProperty('text');
-    expect(backendGraph?.edges).toEqual([
+    expect(backendGraph?.edges).toMatchObject([
       { destination: { field: 'text', node_id: sinkId }, source: { field: 'out', node_id: sourceId }, type: 'default' },
     ]);
   });
@@ -801,6 +801,31 @@ describe('node settings in a compiled graph', () => {
     const compiled = compileProjectGraph(buildSettingsDocument([]), real);
 
     expect(compiled.backendGraph?.nodes.image).toMatchObject({ is_intermediate: false, use_cache: true });
+  });
+
+  it('keeps the Boolean that feeds Use cache an ordinary input: exposed, edited, and sent with the edge', () => {
+    let document = buildSettingsDocument([edge('e1', 'flag', 'use_cache')]);
+
+    document = projectGraphReducer(document, {
+      fieldIdentifier: { fieldName: 'value', nodeId: 'flag' },
+      type: 'exposeField',
+    });
+    document = projectGraphReducer(document, {
+      fieldName: 'value',
+      nodeId: 'flag',
+      type: 'setFieldValue',
+      value: true,
+    });
+
+    const field = judgeWorkflowFields(document, real, { hasAutoBoard: false }).nodes.get('flag')?.fields.get('value');
+    const { backendGraph } = compileProjectGraph(document, real);
+
+    expect(field).toMatchObject({ isConnected: false, isLocked: false });
+    expect(Object.values(document.form.elements).filter((element) => element.type === 'node-field')).toHaveLength(1);
+    expect(backendGraph?.nodes.flag).toMatchObject({ value: true });
+    expect(backendGraph?.edges).toMatchObject([
+      { destination: { field: 'use_cache', node_id: 'image' }, source: { field: 'value', node_id: 'flag' } },
+    ]);
   });
 
   it('agrees across footer and compiler on a connector that nothing feeds, and follows its upstream', () => {

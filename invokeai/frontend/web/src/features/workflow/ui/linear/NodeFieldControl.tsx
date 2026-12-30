@@ -10,6 +10,7 @@ import {
 import { getWorkflowFieldSeedMode, isSeedInputField } from '@features/workflow/graph';
 import { useInvocationTemplatesSelector } from '@features/workflow/react';
 import { getFieldIssueReason } from '@features/workflow/ui/editor/nodeStatusText';
+import { ExplainedTooltip } from '@features/workflow/ui/ExplainedTooltip';
 import { WorkflowFieldInput } from '@features/workflow/ui/fields/WorkflowFieldInput';
 import { getNodeSettingConnectionHint, getNodeSettingLabel } from '@features/workflow/ui/nodeSettingText';
 import { useProjectGraphCommands } from '@features/workflow/ui/useProjectGraphCommands';
@@ -139,31 +140,49 @@ const NodeSettingFieldControl = ({
     return null;
   }
 
+  // What the connection means; the name of the entry takes focus and is described by it.
+  const explanation = isConnected ? hint : null;
+  const labelInput = (
+    <Input
+      aria-label={t('nodes.fieldLabel')}
+      color="fg.muted"
+      fontSize="xs"
+      fontWeight="600"
+      h="5"
+      placeholder={defaultLabel}
+      value={draftLabel ?? label}
+      variant="flushed"
+      w="full"
+      onBlur={onLabelBlur}
+      onChange={onLabelChange}
+      onFocus={onLabelFocus}
+    />
+  );
+  const nameTooltip = [`${nodeContext} → ${defaultLabel}`, explanation].filter(Boolean).join(' · ');
+  const name = (
+    <Stack flex="1" focusVisibleRing="outside" gap="0" minW="0" rounded="l1" tabIndex={explanation ? 0 : undefined}>
+      <FieldLabel>{label}</FieldLabel>
+    </Stack>
+  );
+
   return (
     <Field.Root minW="0" w="full">
       <Stack gap="1" minW="0" w="full">
         <HStack gap="1" minH="6" minW="0" w="full">
           {isLabelEditable ? (
-            <Input
-              aria-label={t('nodes.fieldLabel')}
-              color="fg.muted"
-              fontSize="xs"
-              fontWeight="600"
-              h="5"
-              placeholder={defaultLabel}
-              value={draftLabel ?? label}
-              variant="flushed"
-              w="full"
-              onBlur={onLabelBlur}
-              onChange={onLabelChange}
-              onFocus={onLabelFocus}
-            />
+            explanation ? (
+              <ExplainedTooltip content={explanation} explanation={explanation}>
+                {labelInput}
+              </ExplainedTooltip>
+            ) : (
+              labelInput
+            )
+          ) : explanation ? (
+            <ExplainedTooltip content={nameTooltip} explanation={explanation}>
+              {name}
+            </ExplainedTooltip>
           ) : (
-            <Tooltip content={[`${nodeContext} → ${defaultLabel}`, isConnected && hint].filter(Boolean).join(' · ')}>
-              <Stack flex="1" gap="0" minW="0">
-                <FieldLabel>{label}</FieldLabel>
-              </Stack>
-            </Tooltip>
+            <Tooltip content={nameTooltip}>{name}</Tooltip>
           )}
         </HStack>
         {isConnected ? (

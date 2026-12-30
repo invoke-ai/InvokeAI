@@ -10,6 +10,7 @@ import type { TFunction } from 'i18next';
 
 import { Box, Checkbox, Field, Flex, HStack, Icon, IconButton, Input, Stack, Text } from '@chakra-ui/react';
 import { getWorkflowFieldSeedMode, isSeedInputField } from '@features/workflow/graph';
+import { ExplainedTooltip } from '@features/workflow/ui/ExplainedTooltip';
 import { FieldDescriptionPopover } from '@features/workflow/ui/fields/FieldDescriptionPopover';
 import { WorkflowFieldInput, WorkflowFieldSnapshot } from '@features/workflow/ui/fields/WorkflowFieldInput';
 import {
@@ -996,17 +997,21 @@ const NodeSettingRow = memo(function NodeSettingRow({
     );
   }
 
-  // As a connected input: the label alone, with what the connection means on its hover.
+  // As a connected input: the label alone. Where the connection needs explaining, the label takes focus for it.
   const connectedTitle = (
     <Text
       color={isExposed ? 'accent.fg' : 'fg.muted'}
       css={WORKFLOW_NODE_LABEL_TEXT_CSS}
       data-node-input-field-title="true"
+      focusVisibleRing="outside"
       fontSize="xs"
+      rounded="l1"
+      tabIndex={hint ? 0 : undefined}
     >
       {label}
     </Text>
   );
+  const connectedTooltip = <NodeSettingTooltip hint={hint} label={label} />;
 
   return (
     <Box
@@ -1019,12 +1024,13 @@ const NodeSettingRow = memo(function NodeSettingRow({
     >
       <HStack gap="1.5" h={WORKFLOW_NODE_DENSITY.labelLine} minW="0" position="relative" w="full">
         {handle}
-        {isConnected ? (
-          <Tooltip
-            content={<NodeSettingTooltip hint={hint} label={label} />}
-            disabled={!isPointerArmed}
-            positioning={INPUT_TITLE_TOOLTIP_POSITIONING}
-          >
+        {isConnected && hint ? (
+          // Never unarmed: arming on focus would replace the focused label and drop its focus.
+          <ExplainedTooltip content={connectedTooltip} explanation={hint} positioning={INPUT_TITLE_TOOLTIP_POSITIONING}>
+            {connectedTitle}
+          </ExplainedTooltip>
+        ) : isConnected ? (
+          <Tooltip content={connectedTooltip} disabled={!isPointerArmed} positioning={INPUT_TITLE_TOOLTIP_POSITIONING}>
             {connectedTitle}
           </Tooltip>
         ) : (
