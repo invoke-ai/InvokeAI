@@ -7,7 +7,7 @@ import threading
 import uuid
 import weakref
 from bisect import bisect_left, bisect_right
-from collections.abc import AsyncIterator, Callable, Iterable, Iterator, Mapping
+from collections.abc import AsyncIterator, Callable, Container, Iterable, Iterator, Mapping
 from contextlib import AbstractContextManager, ExitStack, asynccontextmanager, contextmanager
 from dataclasses import dataclass
 from functools import partial
@@ -91,6 +91,7 @@ from invokeai.app.services.working_memory_calibration.working_memory_calibration
 )
 from invokeai.app.services.working_memory_calibration.working_memory_calibration_plan import (
     DECODE_LINES,
+    EVERY_DECODER,
     VaeDtypes,
     build_plan,
     decode_lines_of,
@@ -1920,17 +1921,20 @@ class WorkingMemoryCalibrationService(WorkingMemoryCalibrationServiceBase):
             if not self._is_model_missing(model, models_path)
         ]
 
-    def _whole_pass_vaes(self, models: Iterable[AnyModelConfig]) -> frozenset[Optional[str]]:
-        """The `decoder_key`s among `models` that decode in the whole pass: the keys of the FLUX.2 VAEs and pipelines
-        whose VAE does not run in strips, read as the loaders build them (`_flux2_vae_runs_whole_pass`). With the
-        `vae_strips` setting off none does: the keys of all FLUX.2 models, and None, the `decoder_key` of a model with no
-        VAE installed, without reading a file. Every target needs them: the whole-pass FLUX.2 line borrows another
-        family's entry (SD3's), so a target of that family shares its line with them."""
-        flux2 = [model for model in models if getattr(model, "base", None) == BaseModelType.Flux2]
+    def _whole_pass_vaes(self, models: Iterable[AnyModelConfig]) -> Container[Optional[str]]:
+        """The `decoder_key`s that decode in the whole pass: those of the FLUX.2 VAEs and pipelines among `models` whose
+        VAE does not run in strips, read as the loaders build them (`_flux2_vae_runs_whole_pass`). With the
+        `vae_strips` setting off every `decoder_key` does, whatever `models` holds, and no file is read. Every target
+        needs the answer: the whole-pass FLUX.2 line borrows another family's entry (SD3's), so a target of that family
+        shares its line with those decoders."""
         if not self._services.configuration.vae_strips:
-            return frozenset({None, *(model.key for model in flux2)})
+            return EVERY_DECODER
         models_path = self._services.configuration.models_path
-        return frozenset(model.key for model in flux2 if _flux2_vae_runs_whole_pass(model, models_path))
+        return frozenset(
+            model.key
+            for model in models
+            if getattr(model, "base", None) == BaseModelType.Flux2 and _flux2_vae_runs_whole_pass(model, models_path)
+        )
 
     def _vae_dtypes_on(self, device: Optional[torch.device]) -> VaeDtypes:
         """What the VAE loaders choose on `device`, by default the one models load onto."""
