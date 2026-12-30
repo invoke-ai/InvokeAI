@@ -5,6 +5,7 @@ from unittest.mock import Mock
 import httpx
 import pytest
 from huggingface_hub.errors import HfHubHTTPError, OfflineModeIsEnabled, RevisionNotFoundError
+from pydantic.networks import AnyHttpUrl
 from requests import HTTPError, Request, Response, Timeout
 
 from invokeai.backend.model_manager.metadata.fetch.huggingface import HuggingFaceMetadataFetch
@@ -284,6 +285,28 @@ def test_pinned_lookup_reads_and_names_that_revision(monkeypatch: pytest.MonkeyP
 
     assert api.model_info.call_args.kwargs["revision"] == "abc123"
     assert isinstance(metadata, HuggingFaceMetadata)
+    assert [str(f.url) for f in metadata.files] == ["https://huggingface.co/org/repo/resolve/abc123/model.safetensors"]
+
+
+@pytest.mark.parametrize(
+    ("url", "revision"),
+    [
+        ("https://huggingface.co/org/repo/tree/main", "main"),
+        ("https://huggingface.co/org/repo/tree/v1.0/", "v1.0"),
+        ("https://huggingface.co/org/repo/tree/refs%2Fpr%2F3", "refs/pr/3"),
+    ],
+)
+def test_files_page_url_reads_its_revision_pinned_to_the_current_commit(
+    monkeypatch: pytest.MonkeyPatch, url: str, revision: str
+) -> None:
+    """A repo's "Files and versions" URL names the revision to install; the install still pins its current commit."""
+    api = _hf_api_returning(monkeypatch, sha="abc123")
+
+    metadata = HuggingFaceMetadataFetch().from_url(AnyHttpUrl(url), pin_to_commit=True)
+
+    assert api.model_info.call_args.kwargs["revision"] == revision
+    assert isinstance(metadata, HuggingFaceMetadata)
+    assert metadata.revision == "abc123"
     assert [str(f.url) for f in metadata.files] == ["https://huggingface.co/org/repo/resolve/abc123/model.safetensors"]
 
 

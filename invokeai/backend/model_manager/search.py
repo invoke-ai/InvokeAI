@@ -19,12 +19,28 @@ Example usage:
 ```
 """
 
+import json
 import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Optional
 
 from invokeai.backend.util.logging import InvokeAILogger
+
+# A folder holding any of these files is one model, whatever else is in it. Identification also spares folders
+# holding the `.safetensors` twins of the LoRA and embedding files below (see `_SAFETENSORS_FOLDER_MARKERS` in
+# the config factory), which search keeps treating as single files; it refuses every other folder that matched
+# no config class.
+MODEL_FOLDER_MARKER_FILES = frozenset(
+    {
+        "config.json",
+        "model_index.json",
+        "modular_model_index.json",
+        "learned_embeds.bin",
+        "pytorch_lora_weights.bin",
+        "image_encoder.txt",
+    }
+)
 
 
 @dataclass
@@ -44,6 +60,45 @@ class SearchStats:
 
 class ModelSearchCancelled(Exception):
     """Raised out of `ModelSearch.search` when its `should_stop` predicate turns true mid-walk."""
+
+
+_WEIGHT_FILE_SUFFIXES = (".ckpt", ".bin", ".pth", ".safetensors", ".pt", ".gguf")
+_PAIRED_ENCODER_SUBFOLDERS = (("text_encoder", "tokenizer"), ("text_encoder_2", "tokenizer_2"))
+_TOKENIZER_FILES = ("tokenizer_config.json", "tokenizer.json")
+
+
+def _is_t5_encoder_config(config_path: Path) -> bool:
+    try:
+        with open(config_path, encoding="utf-8") as f:
+            config = json.load(f)
+        class_name = config["_class_name"] if "_class_name" in config else config["architectures"][0]
+    except Exception:  # Unreadable or not a model config: the walk carries on as for any other folder.
+        return False
+    return class_name == "T5EncoderModel"
+
+
+def _is_paired_encoder_folder(path: Path, dir_names: set[str], file_names: list[str]) -> bool:
+    """Whether `path` is a standalone text encoder download: an encoder and its tokenizer side by side.
+
+    Such a folder has no marker file, but is one model: installing the encoder subfolder alone loses the
+    tokenizer. Any other neighbour means the folder is something else (a models folder, a pipeline without
+    its index) whose contents must still be offered one by one.
+    """
+    if any(name.endswith(_WEIGHT_FILE_SUFFIXES) for name in file_names):
+        return False
+    for encoder, tokenizer in _PAIRED_ENCODER_SUBFOLDERS:
+        # Qwen2.5-VL also ships a `processor` folder.
+        if {encoder, tokenizer} <= dir_names <= {encoder, tokenizer, "processor"}:
+            # os.path.isfile, unlike Path.is_file, answers False instead of raising on an unreadable folder.
+            config_path = path / encoder / "config.json"
+            if not os.path.isfile(config_path):
+                return False
+            if not any(os.path.isfile(path / tokenizer / name) for name in _TOKENIZER_FILES):
+                return False
+            # `text_encoder_2` is also where SDXL keeps CLIP-G, which only identifies from the subfolder
+            # itself. Of the encoders in that layout, only T5 identifies from the parent.
+            return encoder != "text_encoder_2" or _is_t5_encoder_config(config_path)
+    return False
 
 
 class ModelSearch:
@@ -119,17 +174,7 @@ class ModelSearch:
         entries = [entry for entry in entries if not entry.name.startswith(".")]
         dirs = [entry for entry in entries if entry.is_dir()]
         file_names = [entry.name for entry in entries if entry.is_file()]
-        if any(
-            x in file_names
-            for x in [
-                "config.json",
-                "model_index.json",
-                "modular_model_index.json",
-                "learned_embeds.bin",
-                "pytorch_lora_weights.bin",
-                "image_encoder.txt",
-            ]
-        ):
+        if MODEL_FOLDER_MARKER_FILES.intersection(file_names):
             try:
                 self.model_found(absolute_path)
                 return
@@ -139,8 +184,15 @@ class ModelSearch:
                 self.logger.warning(str(e))
                 return
 
+        if _is_paired_encoder_folder(absolute_path, {d.name for d in dirs}, file_names):
+            try:
+                self.model_found(absolute_path)
+            except Exception as e:
+                self.logger.warning(str(e))
+            return
+
         for n in file_names:
-            if n.endswith((".ckpt", ".bin", ".pth", ".safetensors", ".pt", ".gguf")):
+            if n.endswith(_WEIGHT_FILE_SUFFIXES):
                 try:
                     self.model_found(absolute_path / n)
                 except KeyboardInterrupt:

@@ -3,8 +3,7 @@
 AdaLN-pruned checkpoints replace the timestep MLP with a precomputed table ``adaln_t_table``
 (``[grid, curve_dim]``, ``[1025, 8]`` in the released files) sampled over ``t in [0, 1]``. The mixins here
 carry the parts that do not depend on the model family; each family's pruned subclass mixes them into its own
-(vendored or diffusers) AdaLN modules, so the video model's vendored file and diffusers' image file both stay
-untouched.
+diffusers AdaLN modules.
 
 ``timestep`` is the model's own scale: unscaled ``t in [0, 1]`` (``t = 1 - sigma``), one entry per distinct row
 timestep of the packed sequence, exactly the argument the full model feeds its sinusoidal embedding.

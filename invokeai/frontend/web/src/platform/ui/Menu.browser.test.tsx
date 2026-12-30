@@ -8,7 +8,15 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { page, server, userEvent } from 'vitest/browser';
 
 import { findArrowJointSeams } from './arrowJoint.testing';
-import { MenuActionItem, MenuContent, MenuHeadingGroup, MenuIconItem, MenuItem, useContextMenu } from './Menu';
+import {
+  MenuActionItem,
+  MenuContent,
+  MenuHeadingGroup,
+  MenuIconItem,
+  MenuItem,
+  pointMenuPositioning,
+  useContextMenu,
+} from './Menu';
 
 let host: HTMLDivElement | null = null;
 let root: Root | null = null;
@@ -776,5 +784,124 @@ describe('menus in a hidden section', () => {
     await expect.poll(shownMenu).toBeUndefined();
     await userEvent.click(page.getByRole('button', { name: 'Actions' }));
     await expect.poll(() => shownMenu()?.textContent).toBe('Rename');
+  });
+});
+
+const POINT_MENU_ITEMS = ['open', 'copy', 'rename', 'move', 'star', 'download', 'share', 'archive', 'delete'];
+
+const PointMenuSurface = ({ onSelect }: { onSelect: (details: { value: string }) => void }) => {
+  const { anchor, close, onRequestDismiss, open } = useContextMenu();
+  const positioning = useMemo(() => pointMenuPositioning(() => anchor), [anchor]);
+  const handleContextMenu = useCallback(
+    (event: { clientX: number; clientY: number; preventDefault: () => void }) => {
+      event.preventDefault();
+      open({ x: event.clientX, y: event.clientY });
+    },
+    [open]
+  );
+  const handleOpenChange = useCallback(
+    (event: { open: boolean }) => {
+      if (!event.open) {
+        close();
+      }
+    },
+    [close]
+  );
+  return (
+    <ChakraProvider value={system}>
+      <Box data-testid="surface" h="100vh" w="100vw" onContextMenu={handleContextMenu} />
+      <Menu.Root
+        open={anchor !== null}
+        positioning={positioning}
+        onOpenChange={handleOpenChange}
+        onRequestDismiss={onRequestDismiss}
+        onSelect={onSelect}
+      >
+        <Portal>
+          <Menu.Positioner>
+            {/* Items reach the content's edge, which sits a few pixels left of the point, so the point can be on one. */}
+            <MenuContent minW="12rem" px="0">
+              {POINT_MENU_ITEMS.map((value) => (
+                <MenuItem key={value} h="8" value={value}>
+                  {value}
+                </MenuItem>
+              ))}
+            </MenuContent>
+          </Menu.Positioner>
+        </Portal>
+      </Menu.Root>
+    </ChakraProvider>
+  );
+};
+
+describe('menus opened at a point', () => {
+  const testViewport = { height: window.innerHeight, width: window.innerWidth };
+  const onSelect = vi.fn();
+
+  const renderSurface = async () => {
+    await page.viewport(testViewport.width, 400);
+    host = document.createElement('div');
+    document.body.append(host);
+    root = createRoot(host);
+    await act(() => root?.render(<PointMenuSurface onSelect={onSelect} />));
+  };
+  const openedMenu = async () => {
+    const menu = await vi.waitFor(() => page.getByRole('menu').element() as HTMLElement);
+    await Promise.all(menu.getAnimations().map((animation) => animation.finished));
+    return menu;
+  };
+
+  afterEach(async () => {
+    onSelect.mockReset();
+    await page.viewport(testViewport.width, testViewport.height);
+  });
+
+  it('keep their corner at a point with room below, and stay whole on screen when neither side has room', async () => {
+    await renderSurface();
+    const surface = page.getByTestId('surface');
+
+    await act(() => userEvent.click(surface, { button: 'right', position: { x: 40, y: 20 } }));
+    const below = await openedMenu();
+    const corner = below.getBoundingClientRect();
+    expect(below.dataset.placement).toBe('bottom-start');
+    expect(Math.abs(corner.left - 40)).toBeLessThanOrEqual(4);
+    expect(corner.top - 21).toBeCloseTo(8, 0);
+    await act(() => userEvent.keyboard('{Escape}'));
+    await expect.poll(() => document.querySelector('[role="menu"][data-state="open"]')).toBeNull();
+
+    await act(() => userEvent.click(surface, { button: 'right', position: { x: 40, y: 200 } }));
+    const menu = await openedMenu();
+    const { bottom, top } = menu.getBoundingClientRect();
+    expect({
+      inside: top >= 0 && bottom <= window.innerHeight,
+      overPoint: top < 200 && bottom > 200,
+      scrolls: menu.scrollHeight > menu.clientHeight,
+    }).toEqual({ inside: true, overPoint: true, scrolls: false });
+  });
+
+  // Outside Windows the browser opens the menu on the press, so the release lands on whichever item slid under it.
+  it('ignore the release of the right press that opened them over an item', async () => {
+    await renderSurface();
+    const releasedOn: (Element | null)[] = [];
+    const recordRelease = (event: PointerEvent) =>
+      releasedOn.push(document.elementFromPoint(event.clientX, event.clientY)?.closest('[role="menuitem"]') ?? null);
+    document.addEventListener('pointerup', recordRelease, true);
+
+    try {
+      await act(() =>
+        userEvent.click(page.getByTestId('surface'), { button: 'right', delay: 300, position: { x: 40, y: 200 } })
+      );
+    } finally {
+      document.removeEventListener('pointerup', recordRelease, true);
+    }
+
+    expect(releasedOn).toEqual([expect.any(HTMLElement)]);
+    await new Promise((resolve) => {
+      globalThis.setTimeout(resolve, 100);
+    });
+    expect({ open: page.getByRole('menu').element().dataset.state, selected: onSelect.mock.calls }).toEqual({
+      open: 'open',
+      selected: [],
+    });
   });
 });
