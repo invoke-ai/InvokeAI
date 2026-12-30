@@ -37,11 +37,15 @@ def test_a_lock_after_other_work_in_the_transaction_is_refused(database: Databas
             q.locks.acquire(DatabaseLock.ADMIN_ACCOUNTS)
 
 
-@pytest.mark.parametrize("row", ["board", "project"])
+@pytest.mark.parametrize("row", ["board", "project", "image", "video"])
 def test_a_row_lock_outside_a_transaction_is_refused(database: Database, row: str) -> None:
     # It would be released as soon as it was taken.
+    queries = database.queries
+    locks = {
+        "board": lambda: queries.boards.lock("board"),
+        "project": lambda: queries.projects.lock("system", "project"),
+        "image": lambda: queries.images.lock("image"),
+        "video": lambda: queries.videos.lock("video"),
+    }
     with pytest.raises(RuntimeError, match="only a transaction"):
-        if row == "board":
-            database.queries.boards.lock("board")
-        else:
-            database.queries.projects.lock("system", "project")
+        locks[row]()

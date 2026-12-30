@@ -248,8 +248,11 @@ class BoardQueries(QueryModule):
 
         Locked before a transaction reads what it decides on, the row makes every transaction that changes the
         board -- its owner, access or sharing, a project claiming it, its deletion -- wait until this one has
-        ended, and this one's later reads see what such a transaction committed before. Lock the board's project
-        first, if there is one: rows are locked in that order.
+        ended, and this one's later reads see what such a transaction committed before.
+
+        Rows are locked in one order: the project, then an image or a video, then the board. Deleting several
+        items (an image may be a board's cover) and setting a board's cover can take them in another order; a
+        deadlock that follows is retried by `run`.
         """
         row: Optional[Sequence[Any]] = conn.execute(_LOCK, {"board_id": board_id}).first()
         if row is None:

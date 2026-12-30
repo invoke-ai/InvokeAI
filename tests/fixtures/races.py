@@ -94,6 +94,22 @@ def while_in_flight(
     return ended()
 
 
+def after_the_first_unit(monkeypatch: pytest.MonkeyPatch, database: Database, change: Callable[[], object]) -> None:
+    """Commits `change` once the first unit of `database.queries.run()` has ended: between the transactions of a
+    batch's first and second name."""
+    queries = database.queries
+    run = queries.run
+
+    def run_then_change(work: Callable[[Queries], object], **kwargs: object) -> object:
+        result = run(work, **kwargs)
+        # Restored first: the change may run units of its own.
+        monkeypatch.setattr(queries, "run", run)
+        change()
+        return result
+
+    monkeypatch.setattr(queries, "run", run_then_change)
+
+
 def when_called(
     monkeypatch: pytest.MonkeyPatch, cls: type, method: str, change: Callable[[], object]
 ) -> Callable[[], list[BaseException]]:

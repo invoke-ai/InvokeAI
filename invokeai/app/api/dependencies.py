@@ -7,7 +7,6 @@ import torch
 from invokeai.app.services.app_settings import AppSettingsService
 from invokeai.app.services.auth.token_service import set_jwt_secret
 from invokeai.app.services.board_image_records.board_image_records_default import BoardImageRecordStorage
-from invokeai.app.services.board_images.board_images_default import BoardImagesService
 from invokeai.app.services.board_records.board_records_default import BoardRecordStorage
 from invokeai.app.services.board_video_records.board_video_records_default import BoardVideoRecordStorage
 from invokeai.app.services.boards.boards_default import BoardService
@@ -143,7 +142,6 @@ class ApiDependencies:
         logger = logger
 
         board_image_records = BoardImageRecordStorage(database)
-        board_images = BoardImagesService()
         board_records = BoardRecordStorage(database)
         boards = BoardService()
         events = FastAPIEventService(event_handler_id, loop=loop)
@@ -231,7 +229,6 @@ class ApiDependencies:
 
         services = InvocationServices(
             board_image_records=board_image_records,
-            board_images=board_images,
             board_records=board_records,
             boards=boards,
             bulk_download=bulk_download,

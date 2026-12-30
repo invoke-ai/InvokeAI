@@ -83,10 +83,8 @@ def get_user_token(client: TestClient, email: str, password: str = "TestPass123"
 def enable_multiuser_for_tests(monkeypatch: Any, mock_invoker: Invoker):
     """Enable multiuser mode and patch ApiDependencies for all relevant routers."""
     mock_invoker.services.configuration.multiuser = True
-    # Provide a mock board_images service so delete/image_names endpoints don't 500
-    mock_board_images = MagicMock()
-    mock_board_images.get_all_board_image_names_for_board.return_value = []
-    mock_invoker.services.board_images = mock_board_images
+    # Stub the name listing the delete and image_names endpoints read, so the tests can assert on the call.
+    mock_invoker.services.board_image_records.get_all_board_image_names_for_board = MagicMock(return_value=[])
 
     # delete_board cascade-deletes videos on the board too — stub the video services
     # so the route doesn't hit AttributeError on the None placeholders in mock_services.
@@ -475,7 +473,7 @@ def test_list_board_image_names_missing_board_returns_404_for_admin(
     )
 
     assert response.status_code == status.HTTP_404_NOT_FOUND
-    mock_invoker.services.board_images.get_all_board_image_names_for_board.assert_not_called()
+    mock_invoker.services.board_image_records.get_all_board_image_names_for_board.assert_not_called()
 
 
 def test_list_board_image_names_none_board_no_auth_check(enable_multiuser_for_tests: Any, client: TestClient):
@@ -874,7 +872,7 @@ def test_delete_board_with_include_images_filters_cascade_by_user(
     # The router must pass the current user's id through to the enumeration — which is now what
     # narrows the cascade, since the names it captures are exactly the ones later destroyed.
     # Admins skip the filter (pass ``user_id=None``); this test exercises the non-admin path.
-    images_call = mock_invoker.services.board_images.get_all_board_image_names_for_board.call_args
+    images_call = mock_invoker.services.board_image_records.get_all_board_image_names_for_board.call_args
     videos_call = mock_invoker.services.board_video_records.get_all_board_video_names_for_board.call_args
     requester_id = images_call.kwargs.get("user_id")
     assert requester_id is not None
@@ -901,7 +899,7 @@ def test_an_admin_deleting_someone_elses_board_with_its_media_deletes_everyones(
     )
     assert response.status_code == status.HTTP_200_OK
 
-    images_call = mock_invoker.services.board_images.get_all_board_image_names_for_board.call_args
+    images_call = mock_invoker.services.board_image_records.get_all_board_image_names_for_board.call_args
     videos_call = mock_invoker.services.board_video_records.get_all_board_video_names_for_board.call_args
     assert images_call.kwargs.get("user_id") is None
     assert videos_call.kwargs.get("user_id") is None
@@ -921,7 +919,7 @@ def test_an_admin_deleting_their_own_board_with_its_media_deletes_only_their_own
     assert create.status_code == status.HTTP_201_CREATED
     board_id = create.json()["board_id"]
     # What the admin's own enumeration finds: a member's "theirs.png" is not among it.
-    mock_invoker.services.board_images.get_all_board_image_names_for_board.return_value = ["mine.png"]
+    mock_invoker.services.board_image_records.get_all_board_image_names_for_board.return_value = ["mine.png"]
     mock_invoker.services.board_video_records.get_all_board_video_names_for_board.return_value = ["mine.mp4"]
     mock_invoker.services.images.delete_many.return_value = _outcome(["mine.png"], [])
     mock_invoker.services.videos.delete_many.return_value = _outcome(["mine.mp4"], [])
@@ -932,7 +930,7 @@ def test_an_admin_deleting_their_own_board_with_its_media_deletes_only_their_own
     )
 
     assert response.status_code == status.HTTP_200_OK
-    images_call = mock_invoker.services.board_images.get_all_board_image_names_for_board.call_args
+    images_call = mock_invoker.services.board_image_records.get_all_board_image_names_for_board.call_args
     videos_call = mock_invoker.services.board_video_records.get_all_board_video_names_for_board.call_args
     assert images_call.kwargs.get("user_id") == admin.user_id
     assert videos_call.kwargs.get("user_id") == admin.user_id
@@ -1112,7 +1110,7 @@ def test_a_member_board_deletes_like_any_other(
         f"/api/v1/boards/?board_name=Member&project_id={project_id}",
         headers={"Authorization": f"Bearer {user1_token}"},
     ).json()
-    mock_invoker.services.board_images.get_all_board_image_names_for_board.return_value = ["member.png"]
+    mock_invoker.services.board_image_records.get_all_board_image_names_for_board.return_value = ["member.png"]
     mock_invoker.services.images.delete_many.return_value = _outcome(["member.png"], [])
 
     response = client.delete(
@@ -1140,7 +1138,7 @@ def test_generic_deletion_of_a_project_board_is_refused_without_touching_media(
     """The refusal must land before any media is destroyed — that is the whole point of
     enumerating first and deleting the board second."""
     board_id = _claim_board_for_a_project(client, mock_invoker, user1_token, "Undeletable+Board")
-    mock_invoker.services.board_images.get_all_board_image_names_for_board.return_value = ["keep.png"]
+    mock_invoker.services.board_image_records.get_all_board_image_names_for_board.return_value = ["keep.png"]
     mock_invoker.services.board_video_records.get_all_board_video_names_for_board.return_value = ["keep.mp4"]
 
     for token in (user1_token, admin_token):

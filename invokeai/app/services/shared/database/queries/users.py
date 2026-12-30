@@ -216,21 +216,21 @@ _MOVE_BY_KEY = {
     )
     .values(user_id=_TO, updated_at=session_queue.c.updated_at),
 }
-# Projects before their boards, as every transaction that changes both locks them.
+# In the order rows are locked (see `BoardQueries.lock`): projects, then images and videos, then boards.
 _MOVE = {
     "projects": _move(projects, _MOVABLE_PROJECT),
     "project_workspaces": _move(project_workspaces, _MOVABLE_WORKSPACE),
-    "boards": _move(boards, _MOVABLE_BOARD),
     "images": _move(images, _MOVABLE_IMAGE),
     "videos": _move(videos, _MOVABLE_VIDEO),
+    "boards": _move(boards, _MOVABLE_BOARD),
     "workflows": _move(workflow_library, _MOVABLE_WORKFLOW),
     "style_presets": _move(style_presets, _MOVABLE_STYLE_PRESET),
     "system_prompts": _move(system_prompts, _MOVABLE_SYSTEM_PROMPT),
 }
-# The owner of a board is never one of its members: a membership the target held on a board it receives is subsumed.
+# The owner of a board is never one of its members: a membership the target held on a board it received is subsumed.
 _DROP_SUBSUMED_MEMBERSHIPS = delete(board_members).where(
     board_members.c.user_id == _TO,
-    board_members.c.board_id.in_(select(boards.c.board_id).where(_MOVABLE_BOARD)),
+    board_members.c.board_id.in_(select(boards.c.board_id).where(boards.c.user_id == _TO)),
 )
 # A document's media references are indexed under its owner, who deletes and rewrites them with it.
 _R = media_references.c
@@ -403,9 +403,9 @@ class UserQueries(QueryModule):
         transaction: a running job reads and saves as its owner."""
         owners = {"from_user": from_user, "to_user": to_user}
         moved: dict[str, int] = {}
-        conn.execute(_DROP_SUBSUMED_MEMBERSHIPS, owners)
         for kind, statement in _MOVE.items():
             moved[kind] = conn.execute(statement, owners).rowcount
+        conn.execute(_DROP_SUBSUMED_MEMBERSHIPS, owners)
         for statement in _MOVE_DOCUMENT_REFERENCES:
             conn.execute(statement, owners)
         for kind, find in _MOVABLE_KEYS.items():

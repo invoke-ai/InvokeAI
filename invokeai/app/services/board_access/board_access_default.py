@@ -45,9 +45,12 @@ class BoardAccessService:
     def start(self, invoker: Invoker) -> None:
         self.__invoker = invoker
 
-    def get(self, board_id: str, user_id: str, is_admin: bool) -> BoardAccess:
-        """The caller's access to the board. Raises `BoardRecordNotFoundException` when there is no such board."""
-        facts = self._queries.boards.access_facts(board_id, user_id)
+    def get(self, board_id: str, user_id: str, is_admin: bool, *, q: Optional[Queries] = None) -> BoardAccess:
+        """The caller's access to the board. Raises `BoardRecordNotFoundException` when there is no such board.
+
+        Pass the queries of an open transaction as `q` to decide inside it.
+        """
+        facts = (self._queries if q is None else q).boards.access_facts(board_id, user_id)
         if facts is None:
             raise BoardRecordNotFoundException
         owner_id, general_access, member_role, is_inbox = facts
@@ -81,7 +84,9 @@ class BoardAccessService:
         services = self.__invoker.services
         is_owner = services.image_records.get_user_id(image_name) == user_id
         board_id = None if is_owner else services.board_image_records.get_board_for_image(image_name)
-        self._require_item(image_name, board_id, user_id, is_admin, is_owner, action)
+        self.require_item(
+            image_name, board_id=board_id, user_id=user_id, is_admin=is_admin, is_owner=is_owner, action=action
+        )
 
     def require_video(self, video_name: str, user_id: str, is_admin: bool, action: ItemAction) -> None:
         """Raises `ItemAccessDeniedError` unless the caller may do the action to the video."""
@@ -90,21 +95,27 @@ class BoardAccessService:
         services = self.__invoker.services
         is_owner = services.video_records.get_user_id(video_name) == user_id
         board_id = None if is_owner else services.board_video_records.get_board_for_video(video_name)
-        self._require_item(video_name, board_id, user_id, is_admin, is_owner, action)
+        self.require_item(
+            video_name, board_id=board_id, user_id=user_id, is_admin=is_admin, is_owner=is_owner, action=action
+        )
 
-    def _require_item(
+    def require_item(
         self,
         item_name: str,
+        *,
         board_id: Optional[str],
         user_id: str,
         is_admin: bool,
         is_owner: bool,
         action: ItemAction,
+        q: Optional[Queries] = None,
     ) -> None:
+        """`require_image` and `require_video` for a caller that has read the item's owner and board itself, such as
+        inside a transaction (`q`)."""
         board: Optional[BoardAccess] = None
-        if board_id is not None:
+        if board_id is not None and not (is_owner or is_admin):
             try:
-                board = self.get(board_id, user_id, is_admin)
+                board = self.get(board_id, user_id, is_admin, q=q)
             except BoardRecordNotFoundException:
                 board = None
         if not item_allows(is_item_owner=is_owner, is_admin=is_admin, board=board, action=action):

@@ -38,7 +38,15 @@ from invokeai.app.services.shared.database.dialect import (
     insert_ignore,
     like_contains,
 )
-from invokeai.app.services.shared.database.queries.base import IN_CHUNK, QueryModule, day_after, mapped, read, write
+from invokeai.app.services.shared.database.queries.base import (
+    IN_CHUNK,
+    QueryModule,
+    day_after,
+    locking,
+    mapped,
+    read,
+    write,
+)
 from invokeai.app.services.shared.database.queries.board_access import listed_board
 from invokeai.app.services.shared.database.schema.boards import board_images, boards
 from invokeai.app.services.shared.database.schema.images import images
@@ -73,6 +81,7 @@ _GET_USER_ID = select(_I.user_id).where(_I.image_name == bindparam("image_name")
 _GET_METADATA = select(_I.metadata).where(_I.image_name == bindparam("image_name"))
 _GET_CREATED_AT = select(_I.created_at).where(_I.image_name == bindparam("image_name"))
 _EXISTS = select(literal(1)).where(_I.image_name == bindparam("image_name"))
+_LOCK = select(_I.user_id).where(_I.image_name == bindparam("image_name")).with_for_update()
 _SUBFOLDERS = select(_I.image_name, _I.image_subfolder).where(
     _I.image_name.in_(bindparam("image_names", expanding=True))
 )
@@ -313,6 +322,13 @@ class ImageQueries(QueryModule):
     def metadata(self, conn: Connection, image_name: str) -> tuple[bool, Optional[str]]:
         """Whether the image exists, and its metadata as stored: JSON text, or None."""
         row = conn.execute(_GET_METADATA, {"image_name": image_name}).first()
+        return (False, None) if row is None else (True, row[0])
+
+    @locking
+    def lock(self, conn: Connection, image_name: str) -> tuple[bool, Optional[str]]:
+        """Locks the image's row until the transaction ends: whether there is such an image, and its owner. Lock it
+        before its board (see `BoardQueries.lock`)."""
+        row: Optional[Sequence[Any]] = conn.execute(_LOCK, {"image_name": image_name}).first()
         return (False, None) if row is None else (True, row[0])
 
     @read

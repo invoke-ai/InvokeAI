@@ -323,8 +323,8 @@ def test_an_image_is_on_one_board_at_a_time(
     board_images.add_image_to_board(second, image)
 
     assert board_images.get_board_for_image(image) == second
-    assert board_images.remove_image_from_board(image, first) == 0
-    assert board_images.remove_image_from_board(image, second) == 1
+    assert not database.queries.board_images.remove(image, first)
+    assert database.queries.board_images.remove(image, second)
     assert board_images.get_board_for_image(image) is None
 
 
@@ -417,8 +417,10 @@ def test_a_video_is_on_one_board_at_a_time_and_counted_by_category(
     assert board_videos.get_counts_for_board(first) == (1, 1)  # asset.mp4
     assert board_videos.get_counts_for_board(second) == (1, 0)
 
-    board_videos.remove_video_from_board(general)
+    assert board_videos.remove_video_from_board(general, first) is False
+    assert board_videos.get_board_for_video(general) == second
 
+    assert board_videos.remove_video_from_board(general, second) is True
     assert board_videos.get_board_for_video(general) is None
 
 

@@ -73,7 +73,6 @@ def mock_services(mock_sqlite_database: Database) -> InvocationServices:
 
     return InvocationServices(
         board_image_records=BoardImageRecordStorage(db),
-        board_images=None,  # type: ignore
         board_records=BoardRecordStorage(db),
         boards=BoardService(),
         bulk_download=BulkDownloadService(),
@@ -157,10 +156,6 @@ def _auth(token: str) -> dict[str, str]:
 @pytest.fixture
 def enable_multiuser(monkeypatch: Any, mock_invoker: Invoker, setup_jwt_secret: None):
     mock_invoker.services.configuration.multiuser = True
-
-    mock_board_images = MagicMock()
-    mock_board_images.get_all_board_image_names_for_board.return_value = []
-    mock_invoker.services.board_images = mock_board_images
 
     mock_deps = MockApiDependencies(mock_invoker)
     monkeypatch.setattr("invokeai.app.api.routers.auth.ApiDependencies", mock_deps)
