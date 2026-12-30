@@ -71,11 +71,16 @@ Sube una imagen y genera a partir de ella un prompt descriptivo usando un modelo
 
 1. Selecciona una imagen en la galería o la Preview, o arrastra una imagen de la galería al cuadro del prompt (**Describe this image**), lo que abre la herramienta por ti
 2. Haz clic en **Image to prompt** en la barra de herramientas del prompt si aún no está abierta
-3. Selecciona un modelo LLaVA OneVision en la lista desplegable
+3. Selecciona un modelo LLaVA OneVision o un Text LLM que lee imágenes en la lista desplegable
 4. Haz clic en **Generate Prompt**
 5. La descripción generada sustituye a tu prompt
 
-**Modelos compatibles:** modelos LLaVA OneVision (ya compatibles con InvokeAI).
+**Modelos compatibles:** modelos LLaVA OneVision y cualquier Text LLM que lea imágenes: carpetas de Gemma-4 y Qwen3.5 con
+sus archivos de procesador, archivos únicos de Qwen3.5 9B como el upsampler de prompts de FLUX.3 (también cuando está
+instalado como codificador Qwen3.5) y codificadores Qwen3-VL de archivo único que incluyen su torre de visión. Un Text LLM
+recibe la imagen junto con la instrucción y responde solo con el prompt. Un codificador Qwen3-VL instalado antes de que su
+rol de Text LLM registrara si lee imágenes aparece en cuanto se vuelve a identificar (**Re-identify** en el Model Manager).
+Consulta [Formatos de modelo compatibles](/users-guide/models/model-format-support/#text-llms).
 
 ## Sustituir tu prompt
 
@@ -124,6 +129,6 @@ El editor de workflows ofrece los nodos **Text LLM** y **Text LLM (with System P
 
 Usar la misma semilla reproduce el muestreo cuando el modelo, el prompt, los ajustes, el hardware y las versiones del software no cambian. Los resultados pueden diferir entre dispositivos o versiones del software. La herramienta **Expand Prompt** del área del prompt elige una semilla nueva en cada solicitud para que las expansiones repetidas puedan variar.
 
-Quienes llaman a la API pueden pasar una semilla opcional a **Expand Prompt**; la respuesta devuelve la semilla efectiva para poder repetirla. También pueden pasar un `image_name` para condicionar la reescritura con una imagen guardada, lo que requiere un Text LLM cuyo `supports_images` sea true.
+Quienes llaman a la API pueden pasar una semilla opcional a **Expand Prompt**; la respuesta devuelve la semilla efectiva para poder repetirla. También pueden pasar un `image_name` para condicionar la reescritura con una imagen guardada, lo que requiere un modelo que lea imágenes como Text LLM: `supports_images` es true en su registro de Text LLM o en su rol de Text LLM. **Image to Prompt** acepta un modelo LLaVA OneVision o un Text LLM de ese tipo.
 
 Cuando se migra un workflow Text LLM `1.0.0` guardado, su nueva semilla toma el valor predeterminado `0`, así que las ejecuciones repetidas pasan a ser deterministas. Conecta un nodo de entero aleatorio a **seed** si el workflow debe variar entre ejecuciones.

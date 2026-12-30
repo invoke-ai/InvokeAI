@@ -300,7 +300,9 @@ se carga.
 
 Los dos archivos únicos de ComfyUI también sirven como codificador Qwen3.5 9B, así que el selector de codificador de MOSS-Image los muestra. MOSS-Image
 se entrenó con el codificador original, así que usa con él el archivo de codificador MOSS-Image de Comfy-Org. Un archivo de upsampler instalado como
-Qwen3.5 Encoder también sirve como Text LLM una vez que se vuelve a identificar (**Re-identify** en el Model Manager).
+Qwen3.5 Encoder también sirve como Text LLM, en Expand Prompt, Image to Prompt y el
+[upsampler de prompts en la generación](#prompt-upsampler-in-generation), una vez que se vuelve a identificar
+(**Re-identify** en el Model Manager).
 
 ## Prompt upsampler en la generación
 
@@ -314,6 +316,9 @@ mientras el interruptor está activado: Invoke se bloquea hasta que eliges ahí 
 familia de modelos borra la selección como cualquier otro componente; el estado del interruptor se conserva. La ranura enumera todos los Text
 LLM instalados que leen imágenes, pero los prompts de sistema son aquellos con los que se entrenó el upsampler de Black Forest Labs, así que elige
 **FLUX.3 Prompt Upsampler** o **FLUX.3 Prompt Upsampler (int8)**. El interruptor funciona en Generate y en el Canvas.
+
+También aparece un codificador Qwen3-VL de archivo único que lee imágenes. Elegir el archivo que la generación ya usa como
+codificador de texto no ahorra memoria: se carga por segunda vez, como Text LLM con su torre de visión.
 
 Solo se reescribe el prompt positivo. El prompt negativo de Klein Base con CFG se codifica tal como lo escribiste.
 

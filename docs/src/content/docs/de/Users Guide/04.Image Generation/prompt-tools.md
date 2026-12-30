@@ -71,11 +71,16 @@ Laden Sie ein Bild hoch und generieren Sie daraus mithilfe eines Vision-Language
 
 1. Wählen Sie ein Bild in der Galerie oder Preview aus oder ziehen Sie ein Bild aus der Galerie auf das Prompt-Feld (**Describe this image**), wodurch das Werkzeug für Sie geöffnet wird
 2. Klicken Sie in der Prompt-Werkzeugleiste auf **Image to prompt**, falls es noch nicht geöffnet ist
-3. Wählen Sie im Dropdown-Menü ein LLaVA-OneVision-Modell aus
+3. Wählen Sie im Dropdown-Menü ein LLaVA-OneVision-Modell oder ein Text LLM, das Bilder liest, aus
 4. Klicken Sie auf **Generate Prompt**
 5. Die generierte Beschreibung ersetzt Ihren Prompt
 
-**Kompatible Modelle:** LLaVA-OneVision-Modelle (bereits von InvokeAI unterstützt).
+**Kompatible Modelle:** LLaVA-OneVision-Modelle und jedes Text LLM, das Bilder liest: Gemma-4- und Qwen3.5-Ordner mit
+ihren Processor-Dateien, Qwen3.5-9B-Einzeldateien wie der FLUX.3-Prompt-Upsampler (auch als Qwen3.5-Encoder
+installiert) und Qwen3-VL-Encoder als Einzeldatei, die ihren Vision Tower enthalten. Ein Text LLM erhält das Bild mit der
+Anweisung und antwortet nur mit dem Prompt. Ein Qwen3-VL-Encoder, der installiert wurde, bevor seine Text-LLM-Rolle
+festhielt, ob er Bilder liest, wird angeboten, sobald er erneut identifiziert wurde (**Re-identify** im Model Manager).
+Siehe [Unterstützte Modellformate](/users-guide/models/model-format-support/#text-llms).
 
 ## Ihren Prompt ersetzen
 
@@ -124,6 +129,6 @@ Der Workflow-Editor bietet die Nodes **Text LLM** und **Text LLM (with System Pr
 
 Derselbe Seed reproduziert das Sampling, wenn Modell, Prompt, Einstellungen, Hardware und Softwareversionen gleich bleiben. Die Ergebnisse können sich zwischen Geräten oder Softwareversionen unterscheiden. Das Werkzeug **Expand Prompt** im Prompt-Bereich wählt für jede Anfrage einen neuen Seed, sodass wiederholte Erweiterungen variieren können.
 
-API-Aufrufer können **Expand Prompt** einen optionalen Seed übergeben; die Antwort gibt den tatsächlich verwendeten Seed zur Wiederholung zurück. Sie können auch einen `image_name` übergeben, um die Umschreibung auf ein gespeichertes Bild zu konditionieren, was ein Text LLM erfordert, dessen `supports_images` true ist.
+API-Aufrufer können **Expand Prompt** einen optionalen Seed übergeben; die Antwort gibt den tatsächlich verwendeten Seed zur Wiederholung zurück. Sie können auch einen `image_name` übergeben, um die Umschreibung auf ein gespeichertes Bild zu konditionieren, was ein Modell erfordert, das als Text LLM Bilder liest: `supports_images` ist in seinem Text-LLM-Eintrag oder in seiner Text-LLM-Rolle true. **Image to Prompt** nimmt ein LLaVA-OneVision-Modell oder ein solches Text LLM.
 
 Wenn ein gespeicherter Text-LLM-Workflow der Version `1.0.0` migriert wird, ist sein neuer Seed standardmäßig `0`, sodass wiederholte Durchläufe deterministisch werden. Verbinden Sie einen Node für zufällige Ganzzahlen mit **seed**, wenn der Workflow zwischen Durchläufen variieren soll.
