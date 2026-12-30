@@ -38,9 +38,9 @@ Append Image take only the name of an image already in the gallery.
 3. **Event** — the backend emits one `video_recall_requested` socket event to the
    calling user's own room. Other users, including administrators, do not receive
    it.
-4. **Frontend** — the user's open webv2 sessions apply the event to the Video
+4. **Frontend** — the user's open editor sessions apply the event to the Video
    panel of the project that was active when it arrived. See
-   [Frontend behavior](#frontend-behavior). The legacy frontend ignores it.
+   [Frontend behavior](#frontend-behavior).
 
 ## Endpoints
 
@@ -146,7 +146,7 @@ operation in `/openapi.json`.
 
 ## Frontend behavior
 
-webv2 applies each event, in arrival order, to the Video panel of the project that
+The frontend applies each event, in arrival order, to the Video panel of the project that
 was active when the event arrived. Video recall events are ordered among themselves;
 image recall events (`POST /api/v1/recall`) are ordered separately. A notification
 reports each change applied or declined. An event whose project was closed before it
@@ -370,7 +370,7 @@ Send Image / Append Image:
 ```
 
 `success` means the event was emitted to the user's open sessions. It is not an
-acknowledgement: nothing is placed when no webv2 session is open, and a decline is
+acknowledgement: nothing is placed when no editor session is open, and a decline is
 reported only in the panel.
 
 ## Errors

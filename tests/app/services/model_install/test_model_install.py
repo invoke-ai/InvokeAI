@@ -22,6 +22,7 @@ from typing import Any, Callable, Dict, Optional
 from unittest.mock import MagicMock
 
 import pytest
+import torch
 from filelock import FileLock
 from filelock import Timeout as FileLockTimeout
 from pydantic_core import Url
@@ -30,6 +31,7 @@ from requests import HTTPError, Request, Response, Timeout
 from requests.adapters import BaseAdapter
 from requests.exceptions import SSLError
 from requests_testadapter import TestAdapter
+from safetensors.torch import save_file
 from urllib3.exceptions import MaxRetryError, ProtocolError
 from urllib3.exceptions import SSLError as Urllib3SSLError
 from urllib3.util.ssl_match_hostname import CertificateError
@@ -586,6 +588,61 @@ def test_directory_install_failure_does_not_leave_partial_destination(
 
     assert set(mm2_app_config.models_path.iterdir()) == existing_paths
     assert list(diffusers_dir.iterdir())
+    assert mm2_installer.record_store.all_models() == []
+
+
+@pytest.mark.parametrize("inplace", [False, True])
+def test_folder_of_checkpoints_is_refused_before_anything_moves_or_registers(
+    mm2_installer: ModelInstallServiceBase, mm2_app_config: InvokeAIAppConfig, tmp_path: Path, inplace: bool
+) -> None:
+    folder = tmp_path / "pack"
+    folder.mkdir()
+    for name in ("a", "b", "c"):
+        save_file({"model.diffusion_model.input_blocks.0.0.weight": torch.zeros(4, 4)}, folder / f"{name}.safetensors")
+    mm2_app_config.allow_unknown_models = True
+    existing_paths = set(mm2_app_config.models_path.iterdir())
+
+    job = mm2_installer.import_model(LocalModelSource(path=folder, inplace=inplace))
+    mm2_installer.wait_for_job(job, timeout=60)
+
+    assert job.status == InstallStatus.ERROR
+    assert job.error is not None and "Install the files in it one by one" in job.error
+    assert sorted(p.name for p in folder.iterdir()) == ["a.safetensors", "b.safetensors", "c.safetensors"]
+    assert set(mm2_app_config.models_path.iterdir()) == existing_paths
+    assert mm2_installer.record_store.all_models() == []
+
+
+@pytest.mark.parametrize(
+    ("changes", "advice"),
+    [
+        pytest.param(None, " Install the files in it one by one, for example by scanning the folder.", id="no-source"),
+        pytest.param(
+            ModelRecordChanges(source_type=ModelSourceType.Url), " Install the files in it one by one.", id="url"
+        ),
+        pytest.param(
+            ModelRecordChanges(source_type=ModelSourceType.HFRepoID), " Install the files in it one by one.", id="hf"
+        ),
+    ],
+)
+def test_folder_of_checkpoints_refusal_advice_follows_the_install_source(
+    mm2_installer: ModelInstallServiceBase,
+    mm2_app_config: InvokeAIAppConfig,
+    tmp_path: Path,
+    changes: Optional[ModelRecordChanges],
+    advice: str,
+) -> None:
+    """A downloaded staging folder is deleted, so only a local folder is told to scan it."""
+    folder = tmp_path / "pack"
+    folder.mkdir()
+    for name in ("a", "b"):
+        save_file({"model.diffusion_model.input_blocks.0.0.weight": torch.zeros(4, 4)}, folder / f"{name}.safetensors")
+    mm2_app_config.allow_unknown_models = True
+
+    with pytest.raises(InvalidModelConfigException) as error:
+        mm2_installer.install_path(folder, changes)
+
+    assert str(error.value).endswith("it is a folder of model files, not one model Invoke recognizes." + advice)
+    assert sorted(p.name for p in folder.iterdir()) == ["a.safetensors", "b.safetensors"]
     assert mm2_installer.record_store.all_models() == []
 
 
