@@ -1,7 +1,7 @@
 ---
 title: Qualify CUDA Weight Conversion
 description: Verify and measure automatic discrete CUDA weight conversion against CPU conversion.
-lastUpdated: 2026-12-29
+lastUpdated: 2026-12-30
 ---
 
 Start by comparing packed weights and scales in the production weight reader, then measure cold loads
@@ -90,7 +90,8 @@ planner checks live free VRAM on the selected device. The live host headroom che
 
 ## Measured configurations
 
-These measurements used PyTorch 2.14.1+cu130 and CUDA 13.0 before capability-based automatic selection.
+These measurements used PyTorch 2.14.1+cu130 and CUDA 13.0. Earlier candidate runs explicitly
+enabled CUDA conversion. Production runs let the planner select the device automatically.
 
 ### WSL2 with an RTX 3060 12 GiB
 
@@ -121,21 +122,40 @@ LTX-2.5 measurements on this stack cover synthetic projection shapes.
 
 ### Linux with an RTX 5080
 
-On a Ryzen 7 PRO 8845HS with an RTX 5080 over OCuLink PCIe 4.0 ×4, the candidate benchmark ran in
-an Ubuntu container on Unraid with driver 620.70.06 and eight CPU threads. The 38 scaled FP8 cases
-and 12 cutoff cases matched exactly. The regular FP8 sweep measured a median 3.28× speedup. The 38
-INT8 cases also matched, with a median 3.43× speedup using the `halves` rotation.
-[FP8 sweep](https://github.com/invoke-ai/InvokeAI/pull/10736#issuecomment-8202037803),
-[INT8 sweep](https://github.com/invoke-ai/InvokeAI/pull/10736#issuecomment-8202161236)
+The [production run](https://github.com/invoke-ai/InvokeAI/pull/10736#issuecomment-8205783911)
+used a Ryzen 7 PRO 8845HS and an RTX 5080 over OCuLink PCIe 4.0 ×4 in an Ubuntu container on
+Unraid, with driver 620.70.06 and eight CPU threads. Invoke selected CUDA automatically for all
+12 synthetic cases across Krea-2, Z-Image and LTX-2.5. Packed weights and scales matched the CPU
+byte for byte. CUDA was faster in all 36 timed pairs, with a median per-case speedup of 3.06×.
+All six INT8 cases selected `halves`.
 
-Z-Image Turbo converted all 238 eligible layers for both formats, with matching CPU and CUDA digests,
-no dense fallbacks, and cache hits under 1 ms. One fresh process per backend and format measured the
-following loads. [Checkpoint run](https://github.com/invoke-ai/InvokeAI/pull/10736#issuecomment-8202394582)
+For the Z-Image Turbo BF16 transformer, CUDA converted all 238 planned layers in each format
+without fallback. Both installed digests matched the CPU and the earlier candidate run. INT8
+used `halves`. Cache hits took less than 0.3 ms after each CUDA load.
+
+| Z-Image Turbo measurement | Scaled FP8 | Rotated INT8 |
+| --- | ---: | ---: |
+| Full load, CPU / CUDA | 22.622 / 9.744 s | 22.607 / 10.165 s |
+| Full load speedup | 2.32× | 2.22× |
+| Encoding, CPU / CUDA | 16.090 / 4.108 s | 17.210 / 4.506 s |
+| Peak RSS, CPU / CUDA | 7.19 / 7.44 GiB | 7.41 / 7.58 GiB |
+| Peak CUDA allocated / reserved | 194 / 250 MiB | 177 / 230 MiB |
+
+For each format, the benchmark loaded the model once on CPU, evicted it from the model cache
+and loaded it once with CUDA conversion in the same process. The
+[earlier candidate run](https://github.com/invoke-ai/InvokeAI/pull/10736#issuecomment-8202394582)
+used a fresh process for each load, as shown below. Compare CPU and CUDA within each run because
+process startup and file caching can affect timings.
 
 | Storage | CPU load | CPU encoding | CUDA load | CUDA encoding | Peak RSS, CPU / CUDA |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Scaled FP8 | 22.741 s | 15.896 s | 12.960 s | 5.066 s | 7.19 / 7.36 GiB |
 | Rotated INT8 | 23.375 s | 17.426 s | 12.442 s | 5.389 s | 7.22 / 7.45 GiB |
+
+The broader candidate sweeps matched CPU output in all
+[38 FP8 and 12 cutoff cases](https://github.com/invoke-ai/InvokeAI/pull/10736#issuecomment-8202037803)
+and [38 INT8 cases](https://github.com/invoke-ai/InvokeAI/pull/10736#issuecomment-8202161236).
+Median speedups across the regular cases were 3.28× for FP8 and 3.43× for INT8 with `halves`.
 
 ### Windows x64 with an RTX 5090
 
