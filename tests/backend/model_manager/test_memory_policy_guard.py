@@ -28,12 +28,6 @@ _NON_CONSUMERS = (
     "backend/working_memory/fingerprint.py",
     "backend/working_memory/measurement.py",
     "backend/working_memory/probe.py",
-    # Standalone scripts and upstream pipelines outside Invoke's inference path.
-    "backend/quantization/scripts/",
-    "backend/hidiffusion/hidiffusion.py",
-    "backend/pid/_src/inference/pipeline_registry.py",
-    "backend/pid/_src/models/pixeldit_model.py",
-    "backend/image_util/normal_bae/nets/submodules/efficientnet_repo/validate.py",
 )
 
 _DIRECT_POLICY = {

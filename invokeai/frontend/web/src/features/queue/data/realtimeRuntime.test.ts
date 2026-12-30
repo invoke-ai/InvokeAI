@@ -200,6 +200,49 @@ describe('queue realtime runtime', () => {
     runtime.dispose();
   });
 
+  it('clears only affected progress entries on bulk cancellation', () => {
+    const frames: Array<() => void> = [];
+    const runtime = createQueueRealtimeRuntime({
+      applyStatusChange,
+      backend,
+      invalidate,
+      progress,
+      refreshModelCache,
+      scheduleProgressFrame: (flush) => {
+        frames.push(flush);
+        return () => frames.splice(frames.indexOf(flush), 1);
+      },
+    });
+
+    runtime.start();
+    vi.advanceTimersByTime(50);
+    invalidate.mockClear();
+
+    for (const itemId of [42, 43, 44]) {
+      handlers.get('invocation_progress')?.({
+        item_id: itemId,
+        message: 'Denoising',
+        percentage: 0.5,
+      } as never);
+    }
+
+    handlers.get('queue_items_canceled')?.({
+      canceled_item_ids: [42, 43],
+    } as never);
+
+    frames.shift()?.();
+
+    expect(progress.clear.mock.calls).toEqual([[42], [43]]);
+    expect(progress.set).toHaveBeenCalledWith(44, expect.objectContaining({ percentage: 0.5 }));
+    expect(progress.set).not.toHaveBeenCalledWith(42, expect.anything());
+    expect(progress.set).not.toHaveBeenCalledWith(43, expect.anything());
+
+    vi.advanceTimersByTime(50);
+    expect(invalidate).toHaveBeenCalledOnce();
+
+    runtime.dispose();
+  });
+
   it('ignores timers and socket callbacks after its account scope expires', () => {
     const runtime = createQueueRealtimeRuntime({ applyStatusChange, backend, invalidate, progress, refreshModelCache });
 

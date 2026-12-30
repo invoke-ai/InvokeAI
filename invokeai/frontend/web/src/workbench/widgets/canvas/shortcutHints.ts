@@ -2,7 +2,7 @@ import type { CanvasEngine, CanvasInteractionState, ToolId } from '@workbench/ca
 import type { ShortcutHint, ShortcutHintSnapshot, ShortcutHintSource } from '@workbench/hotkeys/hintSources';
 
 import { getCanvasOperations } from '@workbench/canvas-operations/api';
-import { MOD_KEY_LABEL } from '@workbench/hotkeys/keys';
+import { IS_MAC_OS, MOD_KEY_LABEL } from '@workbench/hotkeys/keys';
 
 const gesture = (label: string, parts: readonly string[] = [], pointerKey?: string): ShortcutHint => ({
   labelKey: `workbench.shortcuts.actions.${label}`,
@@ -12,6 +12,9 @@ const gesture = (label: string, parts: readonly string[] = [], pointerKey?: stri
 const PAN = gesture('pan', ['space'], 'drag');
 const ZOOM = gesture('zoom', [], 'scroll');
 const SAMPLE = gesture('sample', ['alt'], 'click');
+const ADJUST_BRUSH = IS_MAC_OS
+  ? gesture('adjustBrush', ['ctrl', 'alt'], 'drag')
+  : gesture('adjustBrush', ['alt'], 'rightDrag');
 const CANCEL = gesture('cancel', ['esc']);
 const POLYGON_HINTS = [gesture('placePoint', [], 'click'), gesture('closePolygon', ['enter']), CANCEL];
 /** Alt held before or during a drag skips snapping to the grid (bbox, move, transform). */
@@ -103,6 +106,7 @@ export const getCanvasShortcutHints = ({
     hints.push(
       { commandId: 'canvas.brushSizeDown', labelKey: 'workbench.shortcuts.actions.smaller' },
       { commandId: 'canvas.brushSizeUp', labelKey: 'workbench.shortcuts.actions.larger' },
+      ADJUST_BRUSH,
       gesture('straightLine', ['shift'], 'click'),
       SAMPLE
     );
