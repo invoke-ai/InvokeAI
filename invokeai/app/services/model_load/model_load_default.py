@@ -75,8 +75,8 @@ def _has_weight_files(directory: Path) -> bool:
 def _estimate_path_size(model_path: Path) -> int:
     """Estimate a local model file or directory, including supported nested weights.
 
-    `calc_model_size_by_fs` covers the root only (it handles variant selection); nested weight
-    directories are added by walking, but only subdirectories that
+    `calc_model_size_by_fs` covers the root only (it handles bounded index shard selection and
+    variant selection); nested weight directories are added by walking, but only subdirectories that
     actually contain weight files are descended into. Sibling snapshot directories that do hold
     weights still over-count: this figure only feeds a conservative early host refusal, never an
     eviction budget, so over-counting risks nothing unsafe.

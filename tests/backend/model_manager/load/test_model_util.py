@@ -1,10 +1,15 @@
 import builtins
 import errno
+import json
 from pathlib import Path
 
 import pytest
 
-from invokeai.backend.model_manager.load.model_util import calc_model_size_by_fs, calc_tokenizer_size_by_fs
+from invokeai.backend.model_manager.load.model_util import (
+    _MAX_INDEX_JSON_BYTES,
+    calc_model_size_by_fs,
+    calc_tokenizer_size_by_fs,
+)
 
 
 def test_tokenizer_size_counts_known_files_only(tmp_path: Path) -> None:
@@ -65,9 +70,8 @@ def test_tokenizer_sizing_distinguishes_allocation_failure_from_missing_file(
     ids=["tiny", "zero", "negative", "huge", "deeply-nested"],
 )
 @pytest.mark.parametrize("variant", [None, "", "fp16"])
-def test_calc_model_size_by_fs_sums_shards_without_reading_index_json(
+def test_calc_model_size_by_fs_ignores_total_size_and_falls_back_on_invalid_index(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
     index_payload: str,
     variant: str | None,
 ) -> None:
@@ -75,12 +79,63 @@ def test_calc_model_size_by_fs_sums_shards_without_reading_index_json(
     if variant == "fp16":
         (tmp_path / "model.fp16-00001-of-00002.safetensors").write_bytes(b"\0" * 3000)
         (tmp_path / "model.fp16-00002-of-00002.safetensors").write_bytes(b"\0" * 5000)
-        index_file = tmp_path / "model.fp16.safetensors.index.fp16.json"
+        index_file = tmp_path / "model.safetensors.index.fp16.json"
     else:
         (tmp_path / "model-00001-of-00002.safetensors").write_bytes(b"\0" * 3000)
         (tmp_path / "model-00002-of-00002.safetensors").write_bytes(b"\0" * 5000)
         index_file = tmp_path / "model.safetensors.index.json"
     index_file.write_text(index_payload, encoding="utf-8")
+
+    assert calc_model_size_by_fs(tmp_path, variant=variant) == 8000
+
+
+@pytest.mark.parametrize("variant", [None, "", "fp16"])
+def test_calc_model_size_by_fs_uses_index_weight_map_to_avoid_double_counting_duplicate_weights(
+    tmp_path: Path,
+    variant: str | None,
+) -> None:
+    (tmp_path / "config.json").write_text("{}", encoding="utf-8")
+    if variant == "fp16":
+        shard_1 = "model.fp16-00001-of-00002.safetensors"
+        shard_2 = "model.fp16-00002-of-00002.safetensors"
+        duplicate = "model.fp16.safetensors"
+        index_file = tmp_path / "model.safetensors.index.fp16.json"
+    else:
+        shard_1 = "model-00001-of-00002.safetensors"
+        shard_2 = "model-00002-of-00002.safetensors"
+        duplicate = "model.safetensors"
+        index_file = tmp_path / "model.safetensors.index.json"
+
+    (tmp_path / shard_1).write_bytes(b"\0" * 3000)
+    (tmp_path / shard_2).write_bytes(b"\0" * 5000)
+    # Second full copy of the weights in the same directory (e.g. gemma-2-2b-it / CLIP-ViT-bigG layout).
+    (tmp_path / duplicate).write_bytes(b"\0" * 8000)
+    index_file.write_text(
+        json.dumps(
+            {
+                # Tampered total_size must be ignored in favor of on-disk sizes of indexed shards.
+                "metadata": {"total_size": 1},
+                "weight_map": {
+                    "layer.0.weight": shard_1,
+                    "layer.1.weight": shard_1,
+                    "layer.2.weight": shard_2,
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    assert calc_model_size_by_fs(tmp_path, variant=variant) == 8000
+
+
+def test_calc_model_size_by_fs_skips_opening_oversized_index_json(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    (tmp_path / "model-00001-of-00002.safetensors").write_bytes(b"\0" * 3000)
+    (tmp_path / "model-00002-of-00002.safetensors").write_bytes(b"\0" * 5000)
+    index_file = tmp_path / "model.safetensors.index.json"
+    index_file.write_bytes(b" " * (_MAX_INDEX_JSON_BYTES + 1))
 
     real_open = builtins.open
     opened_files: list[Path] = []
@@ -91,8 +146,42 @@ def test_calc_model_size_by_fs_sums_shards_without_reading_index_json(
 
     monkeypatch.setattr(builtins, "open", record_open)
 
-    assert calc_model_size_by_fs(tmp_path, variant=variant) == 8000
+    assert calc_model_size_by_fs(tmp_path) == 8000
     assert index_file not in opened_files
+
+
+@pytest.mark.parametrize("bad_target", ["../outside.safetensors", "missing-shard.safetensors"])
+def test_calc_model_size_by_fs_falls_back_when_weight_map_references_invalid_file(
+    tmp_path: Path,
+    bad_target: str,
+) -> None:
+    (tmp_path / "model-00001-of-00002.safetensors").write_bytes(b"\0" * 3000)
+    (tmp_path / "model-00002-of-00002.safetensors").write_bytes(b"\0" * 5000)
+    (tmp_path / "model.safetensors.index.json").write_text(
+        json.dumps({"metadata": {"total_size": 1}, "weight_map": {"w": bad_target}}),
+        encoding="utf-8",
+    )
+
+    assert calc_model_size_by_fs(tmp_path) == 8000
+
+
+def test_calc_model_size_by_fs_propagates_memory_error_during_index_parse(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    (tmp_path / "model-00001-of-00002.safetensors").write_bytes(b"\0" * 3000)
+    (tmp_path / "model.safetensors.index.json").write_text(
+        json.dumps({"metadata": {"total_size": 3000}, "weight_map": {"w": "model-00001-of-00002.safetensors"}}),
+        encoding="utf-8",
+    )
+
+    def raise_oom(*args, **kwargs):
+        raise MemoryError("simulated json.loads OOM")
+
+    monkeypatch.setattr(json, "loads", raise_oom)
+
+    with pytest.raises(MemoryError, match="simulated json.loads OOM"):
+        calc_model_size_by_fs(tmp_path)
 
 
 @pytest.mark.parametrize("operation", ["iterdir", "stat"])

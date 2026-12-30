@@ -1,5 +1,6 @@
 """Various utility functions needed by the loader and caching system."""
 
+import json
 import logging
 import os
 import stat
@@ -224,8 +225,76 @@ def calc_module_size(model: torch.nn.Module) -> int:
     return mem_params + mem_bufs + quant_state_bytes
 
 
+_MAX_INDEX_JSON_BYTES = 1 * 1024 * 1024
+
+
+def _select_indexed_model_files(
+    model_files: list[Path],
+    files: set[Path],
+    file_format: tuple[str, ...],
+) -> Optional[list[Path]]:
+    """Use a bounded shard index solely to select which on-disk files belong to the model.
+
+    `metadata.total_size` is never read or trusted; only filenames in `weight_map` that match
+    already-discovered weight files in `model_files` are selected. Allocation failures propagate
+    instead of being swallowed.
+    """
+    index_files = [
+        f for f in files if f.name.endswith(".json") and any(f"{ext}.index." in f.name for ext in file_format)
+    ]
+    if len(index_files) != 1:
+        return None
+    index_file = index_files[0]
+
+    try:
+        index_size = index_file.stat().st_size
+    except OSError as e:
+        reraise_allocation_failure(e)
+        return None
+
+    if index_size <= 0 or index_size > _MAX_INDEX_JSON_BYTES:
+        return None
+
+    try:
+        with open(index_file, "rb") as f:
+            raw = f.read(_MAX_INDEX_JSON_BYTES + 1)
+    except OSError as e:
+        reraise_allocation_failure(e)
+        return None
+
+    if len(raw) > _MAX_INDEX_JSON_BYTES:
+        return None
+
+    try:
+        index_data = json.loads(raw)
+    except (json.JSONDecodeError, UnicodeDecodeError, RecursionError, ValueError, TypeError):
+        return None
+
+    if not isinstance(index_data, dict):
+        return None
+    weight_map = index_data.get("weight_map")
+    if not isinstance(weight_map, dict) or not weight_map:
+        return None
+
+    model_files_by_name = {f.name: f for f in model_files}
+    selected: list[Path] = []
+    seen: set[str] = set()
+    for shard_name in weight_map.values():
+        if not isinstance(shard_name, str) or shard_name not in model_files_by_name:
+            return None
+        if shard_name not in seen:
+            seen.add(shard_name)
+            selected.append(model_files_by_name[shard_name])
+    return selected
+
+
 def calc_model_size_by_fs(model_path: Path, subfolder: Optional[str] = None, variant: Optional[str] = None) -> int:
-    """Estimate the size of a model on disk in bytes from file sizes only, without reading file contents."""
+    """Estimate the size of a model on disk in bytes from on-disk weight file sizes.
+
+    When a single shard index within the size bound is present for the selected format and variant,
+    its `weight_map` is used only to pick which files to stat (avoiding double-counting repos that
+    ship duplicate weight copies) without ever trusting `metadata.total_size`.
+    """
     try:
         if model_path.is_file():
             return model_path.stat().st_size
@@ -289,8 +358,9 @@ def calc_model_size_by_fs(model_path: Path, subfolder: Optional[str] = None, var
         if len(model_files) == 0:
             continue
 
+        selected_files = _select_indexed_model_files(model_files, files, file_format) or model_files
         model_size = 0
-        for model_file in model_files:
+        for model_file in selected_files:
             try:
                 file_stats = (model_path / model_file).stat()
             except OSError as e:
