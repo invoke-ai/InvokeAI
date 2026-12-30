@@ -306,7 +306,9 @@ because Qwen-Image and SD 3 name some of them alike. On FLUX.2 the guidance embe
 
 FLUX.1 Diffusers/PEFT LoRAs that train only the attention layers, such as the default targets of diffusers' DreamBooth
 script (`to_q`, `to_k`, `to_v`, `to_out.0`), are recognized as FLUX.1. A LoRA that trains only some of a block's query,
-key and value projections (for example `to_q` and `to_v`) applies; the untrained ones stay unchanged. A file that
+key and value projections (for example `to_q` and `to_v`) applies; the untrained ones stay unchanged.
+Recognition needs the query projection in the first block of each kind: `to_q` or `add_q_proj` in double block 0, and
+`to_q` in single block 0. A LoRA without them, for example one that trains only `to_k` and `to_v`, is not identified. A file that
 names a double block past the 19th or a single block past the 38th, as a HunyuanVideo LoRA can (20 double and 40
 single blocks), is not recognized as FLUX.1.
 

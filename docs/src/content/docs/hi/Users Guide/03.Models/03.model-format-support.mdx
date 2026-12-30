@@ -281,7 +281,9 @@ timestep, text और guidance embedders, `norm_out` और अंतिम `pro
 
 जो FLUX.1 Diffusers/PEFT LoRAs सिर्फ़ attention layers train करते हैं, जैसे diffusers की DreamBooth script के default targets
 (`to_q`, `to_k`, `to_v`, `to_out.0`), वे FLUX.1 के रूप में पहचाने जाते हैं। जो LoRA किसी block की query, key और value projections में
-से सिर्फ़ कुछ train करता है (जैसे `to_q` और `to_v`), वह लागू होता है; बिना train की गई projections अपरिवर्तित रहती हैं। जो फ़ाइल
+से सिर्फ़ कुछ train करता है (जैसे `to_q` और `to_v`), वह लागू होता है; बिना train की गई projections अपरिवर्तित रहती हैं।
+पहचान के लिए हर तरह के पहले block में query projection ज़रूरी है: double block 0 में `to_q` या `add_q_proj`, और single block 0 में
+`to_q`। जिस LoRA में ये नहीं हैं, जैसे जो सिर्फ़ `to_k` और `to_v` train करता है, वह पहचाना नहीं जाता। जो फ़ाइल
 19वें के बाद का कोई double block या 38वें के बाद का कोई single block नाम से बताती है, जैसा HunyuanVideo LoRA कर सकता है (20 double और
 40 single blocks), वह FLUX.1 के रूप में पहचानी नहीं जाती।
 

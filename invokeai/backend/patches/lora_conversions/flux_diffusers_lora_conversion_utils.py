@@ -179,10 +179,10 @@ def lora_layers_from_flux_diffusers_grouped_state_dict(
         src_keys: list[str],
         src_weight_shapes: list[tuple[int, int]],
         dst_qkv_key: str,
-        allow_missing_keys: bool = False,
     ) -> None:
         """Handle the Q, K, V matrices for a transformer block. We need special handling because the diffusers format
         stores them in separate matrices, whereas the BFL format used internally by InvokeAI concatenates them.
+        Members a LoRA does not train may be missing; their rows of the fused weight stay unchanged.
         """
         # If none of the keys are present, return early.
         keys_present = [key in grouped_state_dict for key in src_keys]
@@ -200,9 +200,6 @@ def lora_layers_from_flux_diffusers_grouped_state_dict(
                 # assert values["lora_up.weight"].shape[0] == src_weight_shape[0]
                 sub_layers.append(any_lora_layer_from_state_dict(values))
                 sub_layer_ranges.append(Range(dim_0_offset, dim_0_offset + src_weight_shape[0]))
-            else:
-                if not allow_missing_keys:
-                    raise ValueError(f"Missing LoRA layer: '{src_key}'.")
 
             dim_0_offset += src_weight_shape[0]
 
@@ -241,7 +238,6 @@ def lora_layers_from_flux_diffusers_grouped_state_dict(
             ],
             [(hidden_size, hidden_size), (hidden_size, hidden_size), (hidden_size, hidden_size)],
             f"double_blocks.{i}.img_attn.qkv",
-            allow_missing_keys=True,
         )
         add_qkv_lora_layer_if_present(
             [
@@ -251,7 +247,6 @@ def lora_layers_from_flux_diffusers_grouped_state_dict(
             ],
             [(hidden_size, hidden_size), (hidden_size, hidden_size), (hidden_size, hidden_size)],
             f"double_blocks.{i}.txt_attn.qkv",
-            allow_missing_keys=True,
         )
 
         # ff img_mlp
@@ -307,7 +302,6 @@ def lora_layers_from_flux_diffusers_grouped_state_dict(
                 (mlp_hidden_dim, hidden_size),
             ],
             f"single_blocks.{i}.linear1",
-            allow_missing_keys=True,
         )
 
         # Output projections.
