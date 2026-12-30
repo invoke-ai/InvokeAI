@@ -1,9 +1,7 @@
 import json
-from pathlib import Path
 from typing import Any, Iterable, Literal, Self
 
 from pydantic import Field
-from safetensors import safe_open
 
 from invokeai.backend.model_manager.configs.base import Checkpoint_Config_Base, Config_Base
 from invokeai.backend.model_manager.configs.identification_utils import (
@@ -14,7 +12,7 @@ from invokeai.backend.model_manager.configs.identification_utils import (
     raise_if_not_file,
 )
 from invokeai.backend.model_manager.configs.qwen3_encoder import _has_qwen3_specific_keys
-from invokeai.backend.model_manager.model_on_disk import ModelOnDisk
+from invokeai.backend.model_manager.model_on_disk import ModelOnDisk, read_safetensors_index
 from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelFormat, ModelType
 
 _RECOGNIZED_TEXT_ENCODER_CLASSES = {
@@ -38,15 +36,6 @@ def _has_qwen_vl_keys(keys: Iterable[str]) -> bool:
         if has_lm and has_vision:
             return True
     return False
-
-
-def _read_safetensors_keys(path: Path) -> list[str]:
-    """Read only the key index from a safetensors file without loading tensor data.
-
-    Avoids holding multi-GB encoder weights in RAM just to classify the file.
-    """
-    with safe_open(str(path), framework="pt", device="cpu") as f:
-        return list(f.keys())
 
 
 class QwenVLEncoder_Diffusers_Config(Config_Base):
@@ -147,15 +136,15 @@ class QwenVLEncoder_Checkpoint_Config(Checkpoint_Config_Base, Config_Base):
         # Read only the key index — a 7GB fp8 encoder weighs ~7GB on disk, but we
         # only need the key names to classify it, not the tensor data.
         try:
-            keys = _read_safetensors_keys(mod.path)
+            header, _ = read_safetensors_index(mod.path)
         except Exception as e:
             raise NotAMatchError(f"could not read safetensors header: {e}") from e
 
-        if not _has_qwen_vl_keys(keys):
+        if not _has_qwen_vl_keys(header):
             raise NotAMatchError("state dict does not look like a Qwen2.5-VL/Qwen2-VL checkpoint")
         # Qwen3-VL single files (Krea-2, Ideogram 4, MiniMax H3) share this LM + visual-tower layout; only
         # Qwen3's QK-norm tells them apart. Both configs would otherwise match, leaving the pick to set order.
-        if _has_qwen3_specific_keys(keys):
+        if _has_qwen3_specific_keys(header):
             raise NotAMatchError("state dict has Qwen3 QK-norm weights; this is a Qwen3-VL checkpoint, not Qwen2.5-VL")
 
         return cls(**override_fields)

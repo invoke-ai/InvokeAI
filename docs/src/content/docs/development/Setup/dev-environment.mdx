@@ -84,7 +84,7 @@ import SystemRequirementsLink from '@components/SystemRequirmentsLink.astro'
   8. Do a production build of the frontend:
 
         ```sh
-        cd <PATH_TO_INVOKEAI_REPO>/invokeai/frontend/webv2
+        cd <PATH_TO_INVOKEAI_REPO>/invokeai/frontend/web
         pnpm install --frozen-lockfile
         pnpm build
         ```
@@ -108,18 +108,16 @@ See the [Tests](/development/guides/tests/) documentation for information about 
 
 ## Frontend Development
 
-The default frontend is `webv2`. To use legacy `web`, build it with `make frontend-legacy-build` and launch `invokeai-web --web-legacy`.
-
 You'll need to run `pnpm build` every time you pull in new changes to the frontend.
 
 Another option is to skip the build and instead run the UI in dev mode:
 
 ```sh
-cd invokeai/frontend/webv2
+cd invokeai/frontend/web
 pnpm dev
 ```
 
-This starts a vite dev server for the UI at `127.0.0.1:5173`, which you will use instead of `127.0.0.1:9090`.
+This starts a Vite dev server for the UI at `127.0.0.1:5174`, which you will use instead of `127.0.0.1:9090`.
 
 The dev mode is substantially slower than the production build but may be more convenient if you just need to test things out. It will hot-reload the UI as you make changes to the frontend code. Sometimes the hot-reload doesn't work, and you need to manually refresh the browser tab.
 
@@ -275,7 +273,7 @@ It's also highly recommended to install the Jupyter extensions if you plan on wo
 
       To forward ports reliably, use SSH on the remote dev client:
       ```bash
-      ssh -L 9090:localhost:9090 -L 5173:localhost:5173 user@remote-dev-host
+      ssh -L 9090:localhost:9090 -L 5174:localhost:5174 user@remote-dev-host
       ```
       Run this outside the VSCode integrated terminal so it persists across VSCode restarts.
     :::

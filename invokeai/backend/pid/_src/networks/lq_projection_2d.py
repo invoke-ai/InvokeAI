@@ -1,3 +1,5 @@
+# Modified by InvokeAI: reduced to decoder inference. See LICENSE-PiD.txt.
+#
 # 2D LQ projection for pixel-space image super-resolution.
 #
 # Takes LQ image [B, 3, H_lq, W_lq] at original low resolution and/or
@@ -63,8 +65,7 @@ _GATE_DIMS = {
 }
 
 
-def _build_gate(gate_type: str, dim: int, zero_init: bool = True) -> nn.Module:
-    # zero_init is intentionally not forwarded: redundant with zero-init output_heads.
+def _build_gate(gate_type: str, dim: int) -> nn.Module:
     if gate_type not in _GATE_DIMS:
         raise ValueError(f"Unknown gate_type: {gate_type!r}. Must be one of {sorted(_GATE_DIMS)}.")
     return _SigmaAwareGate(dim, _GATE_DIMS[gate_type](dim))
@@ -136,7 +137,6 @@ class LQProjection2D(nn.Module):
             for controlnet injection.
         gate_type: "sigma_aware_per_token_per_dim" (PiD v1) or "sigma_aware_per_token" (PiD v1.5).
         interval: inject every N blocks (only relevant when num_outputs > 1).
-        zero_init: if True, zero-init all output projections for safe pretrained start.
         conv_padding_mode: padding mode of every Conv2d in the image / latent / merge branches.
         pit_output: if True, add a dedicated output head for PiT block injection.
             The PiT head output is appended as the last element of forward() output.
@@ -156,7 +156,6 @@ class LQProjection2D(nn.Module):
         num_outputs: int = 1,
         gate_type: str = "sigma_aware_per_token_per_dim",
         interval: int = 1,
-        zero_init: bool = True,
         conv_padding_mode: str = "zeros",
         pit_output: bool = False,
     ):
@@ -178,7 +177,6 @@ class LQProjection2D(nn.Module):
         self.latent_unpatchify_factor = latent_unpatchify_factor
         self.num_outputs = num_outputs
         self.interval = interval
-        self.zero_init = zero_init
         self.pit_output = pit_output
 
         # --- Image branch ---
@@ -264,47 +262,7 @@ class LQProjection2D(nn.Module):
         # --- Gate modules (one per injection point, for controlnet-style injection) ---
         # Using a ModuleList instead of a single shared module allows each block to learn
         # independent gating behaviour (different content_proj weights and log_alpha).
-        self.gate_modules = nn.ModuleList(
-            [_build_gate(gate_type, out_dim, zero_init=zero_init) for _ in range(num_outputs)]
-        )
-
-    def init_weights(self):
-        """Initialize weights. Zero-init output heads when zero_init=True.
-
-        Conv layers use truncated normal (std=0.02) instead of kaiming_normal_
-        to keep intermediate activations small under bfloat16 autocast.
-        With zero-init output heads the forward output is zero regardless of
-        conv init scale, but large conv activations cause grad overflow in
-        bfloat16 backward (output_head.weight.grad ∝ conv_features).
-        """
-        for module in self.modules():
-            if isinstance(module, nn.Conv2d):
-                nn.init.trunc_normal_(module.weight, std=0.02)
-                if module.bias is not None:
-                    nn.init.zeros_(module.bias)
-
-        for head in self.output_heads:
-            if self.zero_init:
-                nn.init.zeros_(head.weight)
-                if head.bias is not None:
-                    nn.init.zeros_(head.bias)
-            else:
-                # Small init so LQ signal is present from the start but doesn't
-                # overwhelm the pretrained base model.
-                nn.init.trunc_normal_(head.weight, std=0.02)
-                if head.bias is not None:
-                    nn.init.zeros_(head.bias)
-
-        # PiT head follows same init strategy
-        if self.pit_head is not None:
-            if self.zero_init:
-                nn.init.zeros_(self.pit_head.weight)
-                if self.pit_head.bias is not None:
-                    nn.init.zeros_(self.pit_head.bias)
-            else:
-                nn.init.trunc_normal_(self.pit_head.weight, std=0.02)
-                if self.pit_head.bias is not None:
-                    nn.init.zeros_(self.pit_head.bias)
+        self.gate_modules = nn.ModuleList([_build_gate(gate_type, out_dim) for _ in range(num_outputs)])
 
     def is_gate_active(self, block_idx: int) -> bool:
         """Whether gate() should be called for this block index."""
