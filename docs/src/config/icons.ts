@@ -15,6 +15,7 @@ import CodeXml from '@lucide/astro/icons/code-xml';
 import Container from '@lucide/astro/icons/container';
 import Cpu from '@lucide/astro/icons/cpu';
 import FileText from '@lucide/astro/icons/file-text';
+import Film from '@lucide/astro/icons/film';
 import FlaskConical from '@lucide/astro/icons/flask-conical';
 import Folder from '@lucide/astro/icons/folder';
 import Gauge from '@lucide/astro/icons/gauge';
@@ -60,6 +61,7 @@ const sectionIcons: Record<string, IconComponent> = {
   'users-guide/canvas': Brush, // Launchpad canvas intent
   'users-guide/workflows': Workflow, // Workflow widget
   'users-guide/image-map': MapIcon, // Image Map widget
+  'users-guide/video-editor': Film, // Video Edit layout preset
   'users-guide/models/local-models': Cpu,
   'users-guide/models/external-models': Cloud, // External provider keys
   'configuration/optimization': Gauge,

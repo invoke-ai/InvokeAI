@@ -67,11 +67,14 @@ const findSelectableModel = (models: readonly ModelConfig[], key: string) => {
  * applies at once and reports the values it adjusted.
  */
 export const VideoModelField = ({
+  keyframesKept = false,
   models,
   modelsLoaded,
   projectId,
   values,
 }: {
+  /** A timeline region's frames are its keyframes, which a switch never drops: its Generate says if they do not fit. */
+  keyframesKept?: boolean;
   models: readonly ModelConfig[];
   modelsLoaded: boolean;
   projectId: string;
@@ -107,8 +110,9 @@ export const VideoModelField = ({
   // panel values reconciled with the catalog; stored values are judged the same way.
   const getTransition = (current: VideoWidgetValues, model: MainModelConfig, mode: 'auto' | 'ref2va' | 'fl2va') => {
     const h3TaskOverride = mode === 'auto' ? undefined : mode;
+    const resolved = resolveVideoWidgetValues(current, modelsLoaded ? models : undefined);
     return getVideoModelSelectionResult({
-      currentSettings: resolveVideoWidgetValues(current, modelsLoaded ? models : undefined),
+      currentSettings: keyframesKept ? { ...resolved, firstFrameImage: null, lastFrameImage: null } : resolved,
       model,
       models,
       h3TaskOverride,

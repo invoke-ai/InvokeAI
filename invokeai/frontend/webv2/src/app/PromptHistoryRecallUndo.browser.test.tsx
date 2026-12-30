@@ -8,8 +8,9 @@ import { GenerationUiProvider, type GenerationUiAdapter } from '@features/genera
 import { seedArchitectureCapabilities } from '@features/models/core/architectureCapabilities.testing';
 import { createDefaultUpscaleWidgetValues } from '@features/upscale';
 import { UpscaleWidgetView } from '@features/upscale/ui/UpscaleWidgetView';
-import { createDefaultVideoWidgetValues } from '@features/video';
+import { createDefaultVideoWidgetValues, type VideoRegionBinding, VideoRegionBindingContext } from '@features/video';
 import { VideoWidgetView } from '@features/video/ui/VideoWidgetView';
+import { createExternalStoreCore } from '@platform/state/externalStore';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { system } from '@theme/system';
 import { runNotificationUndo } from '@workbench/shell/notifications/undoRegistry';
@@ -48,6 +49,11 @@ const generationAdapter = {
 } as unknown as GenerationUiAdapter;
 
 let store: WorkbenchInternalStore;
+/** The timeline region the Video panel edits, if any. */
+let bindings = createExternalStoreCore<{ binding: VideoRegionBinding | null; projectId: string | null }>({
+  binding: null,
+  projectId: null,
+});
 let host: HTMLDivElement;
 let root: Root;
 
@@ -130,11 +136,13 @@ const render = async (widget: Widget) => {
       <QueryClientProvider client={new QueryClient()}>
         <ChakraProvider value={system}>
           <GenerationUiProvider adapter={generationAdapter}>
-            <VideoUiAdapterProvider>
-              <UpscaleUiAdapterProvider>
-                {widget === 'video' ? <VideoWidgetView /> : <UpscaleWidgetView />}
-              </UpscaleUiAdapterProvider>
-            </VideoUiAdapterProvider>
+            <VideoRegionBindingContext value={bindings}>
+              <VideoUiAdapterProvider>
+                <UpscaleUiAdapterProvider>
+                  {widget === 'video' ? <VideoWidgetView /> : <UpscaleWidgetView />}
+                </UpscaleUiAdapterProvider>
+              </VideoUiAdapterProvider>
+            </VideoRegionBindingContext>
           </GenerationUiProvider>
         </ChakraProvider>
       </QueryClientProvider>
@@ -167,6 +175,10 @@ const pressUndo = () => {
 
 beforeEach(() => {
   store = createWorkbenchStore();
+  bindings = createExternalStoreCore<{ binding: VideoRegionBinding | null; projectId: string | null }>({
+    binding: null,
+    projectId: null,
+  });
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
@@ -201,5 +213,32 @@ describe('prompt history recall in Upscale and Video', () => {
     pressUndo();
 
     expect(readPrompts(widget)).toEqual({ negativePrompt: 'typed afterwards', positivePrompt: 'a harbour at noon' });
+  });
+
+  it('video: Undo goes to the values the recall replaced, not to a timeline region the panel switched to since', async () => {
+    await render('video');
+    await useHistoryEntry();
+    const write = vi.fn();
+    const region = {
+      ...createDefaultVideoWidgetValues(models),
+      negativePrompt: 'the region’s',
+      positivePrompt: 'a fox',
+    };
+    await act(() =>
+      bindings.patchSnapshot({
+        binding: {
+          read: () => ({ locked: false, lost: [], modelMissing: false, name: 'r', values: region }),
+          regionId: 'r',
+          release: noop,
+          write,
+        },
+        projectId: store.getSnapshot().activeProject.id,
+      })
+    );
+
+    pressUndo();
+
+    expect(write).not.toHaveBeenCalled();
+    expect(readPrompts('video')).toEqual({ negativePrompt: 'low quality', positivePrompt: 'a harbour at noon' });
   });
 });

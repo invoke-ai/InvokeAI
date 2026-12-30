@@ -11,6 +11,18 @@ const twoClips = makeDocument({
 });
 
 describe('timeline store', () => {
+  it('keeps the selection through a load that still holds the selected item, and drops it otherwise', () => {
+    const store = createTimelineStore();
+    const withRegion = makeDocument({ format: FORMAT_24, regions: [makeRegion('r')] });
+    store.load(withRegion);
+    store.select('r');
+
+    store.load({ ...withRegion, regions: [makeRegion('r', { prompt: 'from another tab' })] });
+    expect(store.getSnapshot().selectedId).toBe('r');
+    store.load(makeDocument({ format: FORMAT_24 }));
+    expect(store.getSnapshot().selectedId).toBeNull();
+  });
+
   it('drops redo once a new edit is made', () => {
     const store = createTimelineStore(twoClips);
     store.edit((doc) => moveClip(doc, 'v', SECOND));

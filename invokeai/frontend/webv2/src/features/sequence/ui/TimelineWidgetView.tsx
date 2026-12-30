@@ -26,6 +26,7 @@ import {
 import { TICKS_PER_SECOND } from '@features/sequence/core/ticks';
 import { pxToTicks } from '@features/sequence/core/timelineScale';
 import { createTimelineStore } from '@features/sequence/core/timelineStore';
+import { flushWorkbenchDrafts } from '@platform/react/draftRegistry';
 import { useMountEffect } from '@platform/react/useMountEffect';
 import { EmptyState } from '@platform/ui/EmptyState';
 import { ResizeHandle } from '@platform/ui/ResizeHandle';
@@ -42,6 +43,7 @@ import { useSequenceProject } from './SequenceProjectContext';
 import { TimelineBody } from './TimelineBody';
 import {
   ClipFrameGrabberProvider,
+  closeTimelineSession,
   TimelineStoreProvider,
   useTimeline,
   useTimelineEdit,
@@ -138,7 +140,15 @@ const TimelineSession = ({ port, runtime }: { port: SequenceProjectPort; runtime
     const store = createTimelineStore();
     return { store, sync: createTimelineProjectSync(store, port, measureVideo) };
   });
-  useMountEffect(() => session.sync.start());
+  useMountEffect(() => {
+    const stop = session.sync.start();
+    // Before sync stops: this cleanup runs before its children's, and typing still in a draft is a timeline edit.
+    return () => {
+      flushWorkbenchDrafts();
+      stop();
+      closeTimelineSession(session.store);
+    };
+  });
 
   return (
     <TimelineStoreProvider value={session.store}>

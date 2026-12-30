@@ -21,6 +21,7 @@ export const VideoFrameImageField = memo(
     dropLabel,
     image,
     onChange,
+    readOnly = false,
   }: {
     disabled?: boolean;
     /** Shown in place of the field's affordances while disabled (mutual exclusion). */
@@ -31,6 +32,8 @@ export const VideoFrameImageField = memo(
     dropLabel: string;
     image: ImageWithDims | null;
     onChange: (image: ImageWithDims | null) => void;
+    /** Shows the frame without a way to change or remove it. */
+    readOnly?: boolean;
   }) {
     const { findInGallery } = useVideoUiActions();
     const value = useMemo<GalleryMediaSlotValue | null>(
@@ -57,6 +60,7 @@ export const VideoFrameImageField = memo(
         disabledReason={disabledReason}
         dropId={dropId}
         labels={labels}
+        readOnly={readOnly}
         value={value}
         onChange={handleChange}
         onFind={handleFind}
@@ -67,6 +71,7 @@ export const VideoFrameImageField = memo(
     previous.onChange === next.onChange &&
     previous.disabled === next.disabled &&
     previous.disabledReason === next.disabledReason &&
+    previous.readOnly === next.readOnly &&
     previous.dropId === next.dropId &&
     previous.dropLabel === next.dropLabel &&
     areFrameImagesEquivalent(previous.image, next.image)

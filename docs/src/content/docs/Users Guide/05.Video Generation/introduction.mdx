@@ -1,7 +1,7 @@
 ---
 title: Generating and modifying short videos
 description: Generate short videos — with audio on MiniMax H3 and LTX-2 — from the Video panel. Covers the panel's controls, the Wan 2.2, MiniMax H3 and LTX-2 model families, audio-to-video and video-to-audio, and how to make longer videos.
-lastUpdated: 2026-11-02
+lastUpdated: 2026-12-18
 sidebar:
    order: 0
 ---
@@ -188,6 +188,8 @@ The record travels **inside the MP4**, the way an image's does inside its PNG. D
 Every family is trained on short clips — Wan on 81 frames (~5 s), H3 on up to 345 (~14 s), LTX-2 on 121 (~5 s at 24 fps). Asking for more frames in one generation pushes the temporal positional encoding out of distribution and coherence degrades. The way to go longer is to **extend**: generate a clip, then continue it, repeatedly.
 
 Extension is available on all three families. LTX-2's continues the soundtrack as well as the picture; see [extending with LTX-2](/users-guide/video-generation/ltx-2/#extending-with-ltx-2) for its Context Frames control.
+
+To assemble clips into one sequence on a timeline, continue them, and generate what goes between them, use the [Video editor](/users-guide/video-editor/introduction/).
 
 ### From the Video panel
 

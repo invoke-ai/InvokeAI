@@ -20,6 +20,11 @@ const TimelineStoreContext = createContext<TimelineStore | null>(null);
 
 export const TimelineStoreProvider = TimelineStoreContext.Provider;
 
+const closedSessions = new WeakSet<TimelineStore>();
+/** Ends the store's session: nothing saves or shows it any more, so work it started must not land in it. */
+export const closeTimelineSession = (store: TimelineStore) => void closedSessions.add(store);
+export const isTimelineSessionOpen = (store: TimelineStore) => !closedSessions.has(store);
+
 export const useTimelineStore = (): TimelineStore => {
   const store = use(TimelineStoreContext);
   if (!store) {
@@ -48,19 +53,22 @@ export const useTimeline = <Selected,>(
   return useExternalStoreSelector(store.subscribe, store.getSnapshot, selector, isEqual);
 };
 
-/** Runs a core edit command and tells the user when the core refuses it. */
+/** Runs a core edit command (see the store's `edit`) and tells the user when the core refuses it. */
 export const useTimelineEdit = () => {
   const store = useTimelineStore();
-  const { t } = useTranslation();
+  const { i18n } = useTranslation();
 
+  // Stable across language changes, its notices speaking the language shown when it runs: holders such as the Video
+  // panel's region binding keep it for the timeline's life.
   return useCallback(
-    (command: (document: SequenceDocument) => EditResult): EditError | null => {
+    (command: (document: SequenceDocument) => EditResult, coalesce?: string): EditError | null => {
+      const t = i18n.t.bind(i18n);
       let blockedRegionIds: string[] = [];
       const error = store.edit((document) => {
         const result = command(document);
         blockedRegionIds = result.ok ? result.blockedRegionIds : [];
         return result;
-      });
+      }, coalesce);
       const blocked = store
         .getSnapshot()
         .document.regions.filter((region) => blockedRegionIds.includes(region.id))
@@ -107,6 +115,6 @@ export const useTimelineEdit = () => {
       }
       return error;
     },
-    [store, t]
+    [i18n, store]
   );
 };

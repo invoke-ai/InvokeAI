@@ -22,6 +22,7 @@ export const VideoLengthControls = ({
   autoDurationActive,
   autoDurationCeiling,
   autoDurationSupported,
+  autoDurationDisabledReason,
   durationText,
   framesSlider,
   hasDurationHead,
@@ -39,6 +40,8 @@ export const VideoLengthControls = ({
    */
   autoDurationCeiling: { frames: number; seconds: number } | null;
   autoDurationSupported: boolean;
+  /** Why the duration head cannot be used here, in place of the mode's reason. */
+  autoDurationDisabledReason?: string;
   durationText: string | undefined;
   framesSlider: FramesSlider;
   hasDurationHead: boolean;
@@ -67,7 +70,8 @@ export const VideoLengthControls = ({
         <Field
           disabled={!autoDurationSupported}
           helpText={
-            autoDurationSupported ? t('widgets.video.autoDurationHelp') : t('widgets.video.autoDurationUnavailable')
+            autoDurationDisabledReason ??
+            (autoDurationSupported ? t('widgets.video.autoDurationHelp') : t('widgets.video.autoDurationUnavailable'))
           }
           label={t('widgets.video.autoDuration')}
         >

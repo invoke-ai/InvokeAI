@@ -41,7 +41,9 @@ export const VideoConditioningClipField = memo(
     onChange: (conditioning: VideoConditioningClip | null) => void;
   }) {
     const { t } = useTranslation();
-    const { findInGallery, readValues } = useVideoUiActions();
+    const { findInGallery, pinTarget, readValues } = useVideoUiActions();
+    // The values a drop begun now lands in, read when it lands.
+    const landing = useMemo(() => pinTarget?.().readValues ?? readValues, [pinTarget, readValues]);
     const slotLabels = useMemo<Partial<GalleryMediaSlotLabels>>(
       () => ({ drop: t('widgets.video.dropConditioningClip') }),
       [t]
@@ -81,10 +83,10 @@ export const VideoConditioningClipField = memo(
         } else if (item.kind === 'video') {
           // Read when the drop lands, not when it began: a frame picked meanwhile must not be cleared by a picture
           // role.
-          onChange(createVideoConditioningClip(item, { framesHeld: areFrameImagesHeld(readValues()) }));
+          onChange(createVideoConditioningClip(item, { framesHeld: areFrameImagesHeld(landing()) }));
         }
       },
-      [onChange, readValues]
+      [landing, onChange]
     );
     // Like every other media slot, the clip gets a way back to its gallery record.
     const videoName = conditioningClip?.clip.video_name;
