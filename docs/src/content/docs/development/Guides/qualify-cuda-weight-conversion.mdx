@@ -176,10 +176,24 @@ INT8 used `halves`. Cache hits took less than 0.8 ms.
 | Peak RSS, CPU / CUDA | 7.13 / 7.17 GiB | 7.24 / 9.07 GiB |
 | Peak CUDA allocated / reserved | 194 / 250 MiB | 177 / 230 MiB |
 
-The checkpoint run measured a single CPU-then-CUDA pair per format in the same process, with model cache
-eviction between loads. The timings and RSS reflect those pairs. Compare them within each pair, since
-the process and OS file cache can affect an independent baseline. In the INT8 pair, peak process RSS
-rose from 7.24 GiB on CPU to 9.07 GiB on CUDA.
+The original run loaded FP8 first, then INT8, with CPU before CUDA in each pair. The benchmark
+evicted the model between loads but kept the same Python process. The INT8 peak RSS difference
+was 1.84 GiB in that run.
+
+An [INT8-only follow-up](https://github.com/invoke-ai/InvokeAI/pull/10736#issuecomment-8224936061)
+on the same system measured three loads per backend in fresh processes, then three pairs in
+one process, alternating which backend went first. All 12 loads produced the same packed digest
+across 238 layers with no fallback. All six CUDA loads used `halves`.
+
+| INT8 process setup | Median load, CPU / CUDA | Load speedup | Median peak RSS, CPU / CUDA |
+| --- | ---: | ---: | ---: |
+| Fresh process per load | 22.28 / 6.47 s | 3.44× | 7.08 / 7.26 GiB |
+| Three pairs in one process | 21.73 / 5.71 s | 3.80× | 7.35 / 8.56 GiB |
+
+With a fresh process per load, the difference in median peak RSS was 181 MiB. In the shared
+process, CUDA peaks were 8.56, 8.56 and 8.01 GiB in order. The higher peaks recurred without
+FP8 and did not grow with each load. RSS alone cannot identify what kept memory resident.
+Use separate processes to compare first loads and a shared process to check repeated loads.
 
 Earlier candidate runs on this stack matched CPU output across 88 synthetic cases, including the FP8
 cutoff sweep. The INT8 `halves` sweep measured a median 3.84× speedup.
