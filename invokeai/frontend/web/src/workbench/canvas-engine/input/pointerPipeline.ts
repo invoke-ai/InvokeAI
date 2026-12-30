@@ -2,11 +2,12 @@
  Keys never act over editable fields, keyboard-navigated controls, open overlays or modal dialogs. */
 
 import type { CanvasKeyOwner } from '@workbench/canvas-engine/capabilities';
-import type { Tool, ToolContext } from '@workbench/canvas-engine/tools/tool';
+import type { Tool, ToolAdjustDrag, ToolContext } from '@workbench/canvas-engine/tools/tool';
 import type { PointerInput, ToolId, Vec2 } from '@workbench/canvas-engine/types';
 import type { Viewport } from '@workbench/canvas-engine/viewport';
 
 import { isModalPresent } from '@platform/ui/modalPresence';
+import { IS_MAC_OS } from '@workbench/hotkeys/keys';
 
 const ALT_TEMP_TOOL: ToolId = 'colorPicker';
 const SPACE_TEMP_TOOL: ToolId = 'view';
@@ -25,7 +26,7 @@ export interface PointerPipelineDeps {
   getActiveToolId(): ToolId;
   getToolContext(): ToolContext;
   setTool(id: ToolId, opts?: { temporary?: boolean }): void;
-  hasTool(id: ToolId): boolean;
+  getTool(id: ToolId): Tool | undefined;
   updateCursor(): void;
   /** `gestureWasActive` allows session teardown while preserving committed selection. */
   handleEscape?(opts: { gestureWasActive: boolean }): void;
@@ -63,6 +64,7 @@ export interface PointerPipeline {
   /** Records whether focus arrived by pointer, which decides hold-key ownership. */
   onFocusIn(event: FocusEvent): void;
   isGestureActive(): boolean;
+  claimContextMenu(): boolean;
   dropHeldOrigin(): void;
   /** CSS pixels, including middle-pan moves; null once it left outside a gesture. */
   hoverPoint(): Vec2 | null;
@@ -86,6 +88,9 @@ const toPointerType = (type: string): PointerInput['pointerType'] =>
 // AltGr reports AltRight but types characters; it is not the Alt hold.
 const isAltKey = (event: KeyboardEvent): boolean =>
   (event.code === 'AltLeft' || event.code === 'AltRight') && event.key !== 'AltGraph';
+// macOS turns Control+click into a secondary click whose pointer events still report the primary button.
+const isAdjustPress = (event: PointerEvent): boolean =>
+  event.altKey && (event.button === 2 || (IS_MAC_OS && event.button === 0 && event.ctrlKey));
 const isBboxKey = (event: KeyboardEvent): boolean =>
   event.code === 'KeyC' && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey;
 
@@ -179,6 +184,9 @@ export const createPointerPipeline = (deps: PointerPipelineDeps): PointerPipelin
   let altPending = false;
   // This pipeline acted on the Alt now down, so its release is prevented too.
   let altClaimed = false;
+  let adjustDrag: ToolAdjustDrag | null = null;
+  let adjustLeftPicker = false;
+  let contextMenuClaimed = false;
 
   // Held through a drag until the surface is resized: React commits between moves would make each read a forced layout.
   let heldOrigin: { left: number; top: number } | null = null;
@@ -289,10 +297,18 @@ export const createPointerPipeline = (deps: PointerPipelineDeps): PointerPipelin
       cancelledPointerId = activePointerId;
       activePointerId = null;
     }
-    deps.getActiveTool()?.onPointerCancel?.(deps.getToolContext());
+    const adjusted = adjustDrag !== null;
+    if (adjusted) {
+      settleAdjustDrag(false);
+    } else {
+      deps.getActiveTool()?.onPointerCancel?.(deps.getToolContext());
+    }
     deps.updateCursor();
     if (restoreTempAfterGesture && tempHold) {
       endTempTool();
+    }
+    if (adjusted) {
+      refreshHover();
     }
   };
 
@@ -317,7 +333,7 @@ export const createPointerPipeline = (deps: PointerPipelineDeps): PointerPipelin
     }
     tempHold = hold;
     priorToolId = deps.getActiveToolId();
-    if (deps.hasTool(toolId)) {
+    if (deps.getTool(toolId)) {
       deps.setTool(toolId, { temporary: true });
       tempSwitched = true;
     } else {
@@ -339,7 +355,7 @@ export const createPointerPipeline = (deps: PointerPipelineDeps): PointerPipelin
       bboxTapTimer = null;
     }, BBOX_QUICK_TAP_MS);
 
-    if (hovered && deps.hasTool(BBOX_TEMP_TOOL)) {
+    if (hovered && deps.getTool(BBOX_TEMP_TOOL)) {
       deps.setTool(BBOX_TEMP_TOOL, { temporary: true });
       tempSwitched = true;
     } else {
@@ -392,6 +408,56 @@ export const createPointerPipeline = (deps: PointerPipelineDeps): PointerPipelin
     endTempTool();
   };
 
+  const beginAdjustDrag = (event: PointerEvent): boolean => {
+    if (tempHold === 'space' || tempHold === 'bbox') {
+      return false;
+    }
+    const leavesPicker = tempHold === 'alt' && tempSwitched;
+    const tool = deps.getTool(leavesPicker ? priorToolId : deps.getActiveToolId());
+    if (!tool?.beginAdjustDrag) {
+      return false;
+    }
+    if (leavesPicker) {
+      deps.setTool(priorToolId, { temporary: true });
+      tempSwitched = false;
+    }
+    adjustLeftPicker = leavesPicker;
+    contextMenuClaimed = true;
+    cancelledPointerId = null;
+    adjustDrag = tool.beginAdjustDrag(deps.getToolContext(), buildPointerInput(event));
+    deps.getInputElement()?.setPointerCapture?.(event.pointerId);
+    activePointerId = event.pointerId;
+    setGestureActive(true);
+    event.preventDefault();
+    deps.updateCursor();
+    return true;
+  };
+
+  function settleAdjustDrag(keep: boolean): void {
+    const drag = adjustDrag;
+    adjustDrag = null;
+    drag?.end(keep);
+    if (adjustLeftPicker && tempHold === 'alt' && !restoreTempAfterGesture) {
+      deps.setTool(ALT_TEMP_TOOL, { temporary: true });
+      tempSwitched = true;
+    }
+    adjustLeftPicker = false;
+  }
+
+  function refreshHover(): void {
+    if (!hovered || !hoverPoint || !lastToolMove || gestureActive || middlePanning) {
+      return;
+    }
+    const input: PointerInput = {
+      ...lastToolMove,
+      buttons: 0,
+      documentPoint: deps.viewport.screenToDocument(hoverPoint),
+      pressure: UNREPORTED_PRESSURE,
+      screenPoint: hoverPoint,
+    };
+    deps.getActiveTool()?.onPointerMove?.(deps.getToolContext(), input, [input]);
+  }
+
   return {
     cancelActiveGesture: () => {
       cancelGesture();
@@ -411,8 +477,9 @@ export const createPointerPipeline = (deps: PointerPipelineDeps): PointerPipelin
     onKeyDown: (event) => {
       if (event.key === 'Escape') {
         const gestureWasActive = gestureActive;
+        const adjusting = adjustDrag !== null;
         cancelGesture();
-        if (ownsSessionKey(event)) {
+        if (!adjusting && ownsSessionKey(event)) {
           deps.handleEscape?.({ gestureWasActive });
         }
         return;
@@ -471,6 +538,11 @@ export const createPointerPipeline = (deps: PointerPipelineDeps): PointerPipelin
         deps.getActiveTool()?.onModifierKey?.(deps.getToolContext(), 'Shift', true);
       }
     },
+    claimContextMenu: () => {
+      const claimed = contextMenuClaimed;
+      contextMenuClaimed = false;
+      return claimed;
+    },
     controlKeyState: () => controlKey,
     heldRestoreToolId: () => (tempHold && tempSwitched ? priorToolId : null),
     hoverPoint: () => hoverPoint,
@@ -519,12 +591,16 @@ export const createPointerPipeline = (deps: PointerPipelineDeps): PointerPipelin
         return;
       }
       heldOrigin = null;
+      contextMenuClaimed = false;
       const el = deps.getInputElement();
       if (event.button === 1) {
         el?.setPointerCapture?.(event.pointerId);
         activePointerId = event.pointerId;
         middlePanning = true;
         middleLast = buildPointerInput(event).screenPoint;
+        return;
+      }
+      if (isAdjustPress(event) && beginAdjustDrag(event)) {
         return;
       }
       if (event.button !== 0) {
@@ -589,6 +665,11 @@ export const createPointerPipeline = (deps: PointerPipelineDeps): PointerPipelin
         middleLast = screenPoint;
         return;
       }
+      if (adjustDrag) {
+        lastToolMove = buildPointerInput(event, origin);
+        adjustDrag.move(lastToolMove);
+        return;
+      }
       const cancelledPress = cancelledPointerId === event.pointerId && event.buttons !== 0;
       if (cancelledPointerId === event.pointerId && !cancelledPress) {
         cancelledPointerId = null;
@@ -622,10 +703,18 @@ export const createPointerPipeline = (deps: PointerPipelineDeps): PointerPipelin
       }
       setGestureActive(false);
       activePointerId = null;
-      deps.getActiveTool()?.onPointerUp?.(deps.getToolContext(), buildPointerInput(event));
+      const adjusted = adjustDrag !== null;
+      if (adjusted) {
+        settleAdjustDrag(true);
+      } else {
+        deps.getActiveTool()?.onPointerUp?.(deps.getToolContext(), buildPointerInput(event));
+      }
       deps.updateCursor();
       if (restoreTempAfterGesture && tempHold) {
         endTempTool();
+      }
+      if (adjusted) {
+        refreshHover();
       }
     },
     dropHeldOrigin: () => {
@@ -640,19 +729,7 @@ export const createPointerPipeline = (deps: PointerPipelineDeps): PointerPipelin
         priorToolId = replacement;
       }
     },
-    refreshHover: () => {
-      if (!hovered || !hoverPoint || !lastToolMove || gestureActive || middlePanning) {
-        return;
-      }
-      const input: PointerInput = {
-        ...lastToolMove,
-        buttons: 0,
-        documentPoint: deps.viewport.screenToDocument(hoverPoint),
-        pressure: UNREPORTED_PRESSURE,
-        screenPoint: hoverPoint,
-      };
-      deps.getActiveTool()?.onPointerMove?.(deps.getToolContext(), input, [input]);
-    },
+    refreshHover,
     reset: () => {
       cancelGesture();
       if (tempHold) {
@@ -667,6 +744,7 @@ export const createPointerPipeline = (deps: PointerPipelineDeps): PointerPipelin
       }
       altPending = false;
       altClaimed = false;
+      contextMenuClaimed = false;
       hovered = false;
       hoverPoint = null;
       lastToolMove = null;

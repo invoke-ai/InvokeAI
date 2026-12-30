@@ -20,7 +20,10 @@ import { FormBuilderTab } from './FormBuilderTab';
 import { LinearFormView } from './LinearFormView';
 import { PanelModeToggle } from './WorkflowLinearPanel';
 
-const TEST_PROJECT_PORT = { getSnapshot: () => ({ id: 'project-1' }), subscribe: () => () => undefined };
+const TEST_PROJECT_PORT = {
+  getSnapshot: () => ({ id: 'project-1', workflowValues: {} }),
+  subscribe: () => () => undefined,
+};
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -66,6 +69,7 @@ const entryTemplate: InvocationTemplate = {
   inputs: {
     prompt: entryInput('prompt', 'Prompt', 'StringField'),
     scale: entryInput('scale', 'Scale', 'FloatField', false),
+    seed: entryInput('seed', 'Seed', 'IntegerField', false),
     sizes: {
       ...entryInput('sizes', 'Sizes', 'IntegerField'),
       minimum: 1,
@@ -713,7 +717,7 @@ describe('Form builder field settings', () => {
     host.remove();
   });
 
-  const renderBuilder = async (fieldName = 'steps') => {
+  const renderBuilder = async (fieldName = 'steps', settings?: Record<string, unknown>) => {
     const node = buildInvocationNode(entryTemplate, { x: 0, y: 0 });
     let latest = projectGraphReducer(createProjectGraph('form-settings-test'), { node, type: 'addNode' });
 
@@ -721,6 +725,12 @@ describe('Form builder field settings', () => {
       fieldIdentifier: { fieldName, nodeId: node.id },
       type: 'exposeField',
     });
+
+    const field = Object.values(latest.form.elements).find((candidate) => candidate.type === 'node-field');
+
+    if (field && settings) {
+      latest = projectGraphReducer(latest, { elementId: field.id, settings, type: 'setNodeFieldSettings' });
+    }
 
     const Harness = () => {
       const [projectGraph, setProjectGraph] = useState(latest);
@@ -882,6 +892,39 @@ describe('Form builder field settings', () => {
 
     await fillBound('maximum', '8');
     expect(shuffleButton()).not.toBeNull();
+  });
+
+  it('offers the settings and shuffle controls of a seed only when the form limits it', async () => {
+    const control = (key: 'fieldSettings' | 'showShuffle') =>
+      host.querySelector(`[aria-label="${i18n.t(`widgets.workflow.formBuilder.${key}`)}"]`);
+
+    await renderBuilder('seed');
+    expect(control('fieldSettings')).toBeNull();
+    expect(control('showShuffle')).toBeNull();
+
+    const { storedSettings } = await renderBuilder('seed', {
+      component: 'number-input',
+      max: 100,
+      min: 0,
+      type: 'integer-field-config',
+    });
+
+    expect(control('showShuffle')).not.toBeNull();
+    await userEvent.click(control('fieldSettings')!);
+
+    const maxInput = () =>
+      document.querySelector<HTMLInputElement>(
+        `input[aria-label="${i18n.t('widgets.workflow.formBuilder.maximum')}"]`
+      )!;
+
+    // Without its maximum the field has seed modes, which shuffle by themselves; the open popover must survive that.
+    await userEvent.fill(maxInput(), '');
+    expect(storedSettings()).not.toHaveProperty('max');
+    expect(control('showShuffle')).toBeNull();
+
+    await userEvent.fill(maxInput(), '50');
+    expect(storedSettings()).toMatchObject({ max: 50 });
+    expect(control('showShuffle')).not.toBeNull();
   });
 
   it('authors dropdown options and offers exactly those on the form', async () => {
