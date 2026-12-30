@@ -1,13 +1,13 @@
 ---
 title: Qualify Triton NVFP4
 description: Compare the experimental Triton native NVFP4 strategy with the protected PyTorch strategy.
-lastUpdated: 2026-12-28
+lastUpdated: 2026-12-30
 ---
 
 Run qualification from the repository root on the exact Blackwell device and software stack you want to
 test, with one visible GPU and no competing generation. See [NVFP4 native eligibility](/configuration/optimization/nvfp4-compute/#native-eligibility)
-for the required CUDA, PyTorch and driver builds. The benchmark uses resident, unpatched synthetic weights
-and BF16 inputs.
+for the required CUDA, PyTorch and driver builds. The projection benchmark uses resident, unpatched
+synthetic weights and BF16 inputs.
 
 ## Run the two-seed sweep
 
@@ -149,7 +149,7 @@ checkpoint to test output parity and performance on the workload that produced t
 
 Use your existing InvokeAI Python and CUDA environment on a system that meets the
 [native eligibility requirements](/configuration/optimization/nvfp4-compute/#native-eligibility).
-The standalone benchmark supplies its own synthetic weights and inputs and runs independently of the UI
+The projection benchmark supplies its own synthetic weights and inputs and runs independently of the UI
 and database. The 49 model presets include the original 46 cases plus one Qwen3 8B and Qwen3-VL 8B
 feed-forward shape and two calibrated Qwen-Image shapes. Use the separate commands below for independent
 Python processes on the same hardware and software stack. `--recheck first.json` uses the case list in the
@@ -197,6 +197,49 @@ The sweep exits with a nonzero status if any plan lacks timings. Slower plans co
 they complete timing, even if the case has no `selected` plan. After an interruption, restart
 `--rtx50-targets` with a fresh `--output` basename. Ordinary `--recheck` can skip plans. Generation uses
 the published release profile table.
+
+### RTX 50-series Z-Image checkpoint benchmark
+
+The benchmark temporarily applies six desktop Z-Image Turbo candidate profiles using guarded Triton
+with software activation packing. Normal generation uses the release selector. Each candidate passed
+projection parity and warm timing checks on two synthetic seeds on all three stacks below. The benchmark
+requires the exact fingerprint from those reports, including the GPU, driver, PyTorch commit, CUDA and
+Triton builds, and NVFP4 layout revision. All three stacks used SM 12.0, PyTorch `2.14.1+cu130` and CUDA 13.0.
+
+| GPU | Platform | Driver | Triton | Projection reports |
+| --- | --- | --- | --- | --- |
+| RTX 5080 | Linux x86-64 | `620.70.06` | `3.8.0` | [Linux 5080](https://github.com/invoke-ai/InvokeAI/issues/10728#issuecomment-8171010770) |
+| RTX 5090 | Linux x86-64 | `620.85.02` | `3.8.0` | [Linux 5090](https://github.com/invoke-ai/InvokeAI/issues/10728#issuecomment-8172262243) |
+| RTX 5090 | Windows x64 | `621.47` | `triton-windows==3.8.0.post29` | [Windows 5090](https://github.com/invoke-ai/InvokeAI/issues/10728#issuecomment-8187751429) |
+
+From the repository root, use the existing locked InvokeAI CUDA environment. Make one GPU visible and
+close other GPU workloads. Supply a local single-file `.safetensors` checkpoint from a Z-Image Turbo
+release and an unused report path in an existing directory. Check the checkpoint's source because Z-Image
+Base shares Turbo's tensor geometry.
+
+```sh
+uv run --no-sync python -m scripts.benchmark_nvfp4_z_image --checkpoint "/path/to/z-image-turbo.safetensors" --output z-image-1024.json
+```
+
+The benchmark detects the checkpoint format. It reads your local file and uses synthetic latents and
+conditioning, so you can run it without downloading other models or changing Invoke settings.
+
+| Local checkpoint | Size and synthetic text tokens | Candidate projections |
+| --- | --- | --- |
+| Comfy-Org `z_image_turbo_nvfp4.safetensors`, with calibrated activation scales | 1024×1024, 128 tokens | Joint Q/K/V (`trace-001`) and joint `w1`/`w3` (`trace-002`) |
+| Original Z-Image Turbo BF16, converted to dynamic NVFP4 for the run | 1024×1024, 512 tokens | Joint `w1`/`w3` |
+| Original Z-Image Turbo BF16, with `--size 2048` | 2048×2048, 512 tokens | Joint and image refiner `w1`/`w3`, plus a separate single-projection joint `ff-in` comparison |
+
+By default the benchmark uses three alternating warm pairs and seed 10728. Change these with `--pairs`
+and `--seed`. Each arm runs eight Euler denoising steps through the resident transformer. The benchmark writes
+the report after the eight step predictions and final latent match the protected PyTorch control bit for bit
+and the untimed trace confirms all expected guarded Triton calls, with zero fallbacks or decoded projections.
+
+Read `dispatch` for the observed routes and per-candidate call counts. In `comparisons`, a median paired
+wall-time ratio below 1 means the candidate was faster in that run. Check the individual pairs and their
+peak allocated and reserved GPU memory. `first_resident_denoise` measures the first call per arm in one
+process with shared caches. Times cover resident denoising and exclude checkpoint loading, text encoding,
+VAE decoding and the rest of generation.
 
 ## Preliminary synthetic results
 
