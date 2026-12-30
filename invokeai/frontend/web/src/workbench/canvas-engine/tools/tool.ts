@@ -148,6 +148,11 @@ export interface ToolActivationOptions {
   temporary?: boolean;
 }
 
+export interface ToolAdjustDrag {
+  move(input: PointerInput): void;
+  end(keep: boolean): void;
+}
+
 export interface Tool {
   readonly id: ToolId;
   /** A multi-press creation session may remain active between pointer gestures. */
@@ -177,4 +182,6 @@ export interface Tool {
    * nowhere; a press the tool refuses itself may answer null.
    */
   pressRasterWrite?(ctx: ToolContext, input: PointerInput): RasterWrite | null;
+  /** Alt+right-drag (Control+Option+drag on macOS) adjusts the tool's options, even from under the Alt picker hold. */
+  beginAdjustDrag?(ctx: ToolContext, input: PointerInput): ToolAdjustDrag;
 }

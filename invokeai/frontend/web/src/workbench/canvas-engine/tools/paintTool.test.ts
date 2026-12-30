@@ -597,3 +597,73 @@ describe('Shift-click straight lines', () => {
     expect(h.paintLineEnds.get('paint1')).toEqual({ x: 60, y: 10 });
   });
 });
+
+describe('Smoothing', () => {
+  // Vertical extent of the traced outline, live frame first, then the commit, for a zigzag that starts and ends at y=50.
+  const zigzagSpans = (tool: 'brush' | 'eraser', layer: CanvasLayerContract, smoothing: number): number[] => {
+    const h = createHarness(makeDoc([layer], layer.id));
+    let ys: number[] = [];
+    const ctx: ToolContext = {
+      ...h.ctx,
+      createPath2D: () =>
+        ({
+          closePath: () => {},
+          lineTo: (_x: number, y: number) => ys.push(y),
+          moveTo: (_x: number, y: number) => ys.push(y),
+          quadraticCurveTo: (_cx: number, _cy: number, _x: number, y: number) => ys.push(y),
+        }) as unknown as Path2D,
+    };
+    const options = tool === 'brush' ? ctx.stores.brushOptions : ctx.stores.eraserOptions;
+    options.set({ ...options.get(), size: 4, smoothing });
+    const paint = tool === 'brush' ? createBrushTool() : createEraserTool();
+    const span = (): number => {
+      const extent = Math.max(...ys) - Math.min(...ys);
+      ys = [];
+      return extent;
+    };
+    const zigzag = [...Array.from({ length: 15 }, (_, i) => pointer(24 + i * 4, i % 2 ? 40 : 60)), pointer(84, 50)];
+    down(paint, ctx, pointer(20, 50));
+    ys = [];
+    move(paint, ctx, pointer(84, 50), zigzag);
+    const live = span();
+    up(paint, ctx, pointer(84, 50));
+    expect(h.strokes).toHaveLength(1);
+    return [live, span()];
+  };
+
+  it.each([
+    ['brush', inpaintMaskLayer('mask1')],
+    ['eraser', paintLayer('paint1')],
+  ] as const)('%s smooths jitter out of the live stroke and the commit', (tool, layer) => {
+    const [rawLive, rawCommit] = zigzagSpans(tool, layer, 0);
+    const [smoothLive, smoothCommit] = zigzagSpans(tool, layer, 1);
+    expect(smoothLive).toBeLessThan(rawLive / 2);
+    expect(smoothCommit).toBeLessThan(rawCommit / 2);
+  });
+});
+
+describe('Alt+right-drag adjustment', () => {
+  it('sizes and hardens by screen distance around a ring held at the press, paints nothing, and can restore', () => {
+    const h = createHarness(makeDoc([paintLayer('paint1')], 'paint1'));
+    const tool = createBrushTool();
+    const options = h.ctx.stores.brushOptions;
+    options.set({ ...options.get(), hardness: 0.5, size: 40 });
+    const press = pointer(30, 30, { buttons: 2 });
+    // At 2x zoom the document moves half as far as the screen; only screen distance counts.
+    const at = (x: number, y: number) => ({ ...pointer(x, y, { buttons: 2 }), documentPoint: { x: x / 2, y: y / 2 } });
+
+    const drag = tool.beginAdjustDrag!(h.ctx, press);
+    drag.move(at(130, 70));
+    drag.end(true);
+    expect(options.get()).toMatchObject({ hardness: 0.7, size: 80 });
+    expect(h.ctx.setOverlayCursor).toHaveBeenLastCalledWith({ point: { x: 30, y: 30 }, radiusDoc: 40 });
+
+    const undone = tool.beginAdjustDrag!(h.ctx, press);
+    undone.move(at(-70, -500));
+    expect(options.get()).toMatchObject({ hardness: 0, size: 40 });
+    undone.end(false);
+    expect(options.get()).toMatchObject({ hardness: 0.7, size: 80 });
+    expect(h.strokes).toHaveLength(0);
+    expect(h.dispatched).toHaveLength(0);
+  });
+});

@@ -15,6 +15,7 @@ in row layout. A CPU-seeded generator keeps the draws identical across CUDA/ROCm
 from dataclasses import dataclass
 
 import torch
+from diffusers import MiniMaxH3Scheduler
 from diffusers.utils.torch_utils import randn_tensor
 
 from invokeai.backend.minimax_h3.packing import (
@@ -39,13 +40,12 @@ from invokeai.backend.minimax_h3.packing import (
     validate_reference_kinds,
 )
 from invokeai.backend.minimax_h3.presets import MINIMAX_H3_MIN_VIDEO_FRAMES
-from invokeai.backend.minimax_h3.scheduling_minimax_h3 import MiniMaxH3Scheduler
 
 # The released FL2VA checkpoint's two sigma shifts (scheduler/ and audio_scheduler/ configs).
 MINIMAX_H3_VIDEO_FLOW_SHIFT = 12.0
 MINIMAX_H3_AUDIO_FLOW_SHIFT = 3.0
 
-# Transformer geometry of the released checkpoints (transformer/config.json). The vendored
+# Transformer geometry of the released checkpoints (transformer/config.json). The
 # transformer validates these against its own config at forward time; keeping them as module
 # constants lets the state be built without the 33B model in memory.
 MINIMAX_H3_PATCH_SIZE = (1, 2, 2)
@@ -123,13 +123,27 @@ def validate_canvas(height: int, width: int) -> None:
         )
 
 
+def _flow_scheduler(shift: float) -> MiniMaxH3Scheduler:
+    # Spelled out because these options decide the last bits of every step, and seeds render from those.
+    return MiniMaxH3Scheduler(shift=shift, stochastic_sampling=False, euler_update_form="blend")
+
+
 def build_schedulers(num_inference_steps: int, device: torch.device) -> tuple[MiniMaxH3Scheduler, MiniMaxH3Scheduler]:
     """The two schedules of a request: video (shift 12.0) and audio (shift 3.0)."""
-    scheduler = MiniMaxH3Scheduler(shift=MINIMAX_H3_VIDEO_FLOW_SHIFT)
-    audio_scheduler = MiniMaxH3Scheduler(shift=MINIMAX_H3_AUDIO_FLOW_SHIFT)
+    scheduler = _flow_scheduler(MINIMAX_H3_VIDEO_FLOW_SHIFT)
+    audio_scheduler = _flow_scheduler(MINIMAX_H3_AUDIO_FLOW_SHIFT)
     scheduler.set_timesteps(num_inference_steps, device=device)
     audio_scheduler.set_timesteps(num_inference_steps, device=device)
     return scheduler, audio_scheduler
+
+
+def _noise_condition_rows(clean_rows: torch.Tensor, noise: torch.Tensor, device: torch.device) -> torch.Tensor:
+    """Noise clean visual conditioning rows to the level the model was trained to read them at."""
+    # A float32 tensor, not a float: for a float the scheduler takes `1 - t` in double precision, and seeds render
+    # differently.
+    t = torch.tensor(MINIMAX_H3_KEYFRAME_NOISE_AUG, dtype=torch.float32)
+    scheduler = _flow_scheduler(MINIMAX_H3_VIDEO_FLOW_SHIFT)
+    return scheduler.scale_noise(clean_rows.to(device=device, dtype=torch.float32), t, noise)
 
 
 @dataclass
@@ -206,10 +220,7 @@ def build_denoise_state(
             generator=generator,
             device=device,
         )
-        scale_noise_scheduler = MiniMaxH3Scheduler(shift=MINIMAX_H3_VIDEO_FLOW_SHIFT)
-        condition_rows = scale_noise_scheduler.scale_noise(
-            clean_condition_rows.to(device=device, dtype=torch.float32), MINIMAX_H3_KEYFRAME_NOISE_AUG, noise
-        )
+        condition_rows = _noise_condition_rows(clean_condition_rows, noise, device)
 
     # Draw 2: video noise, as a 5D latent tensor, patchified afterwards (upstream order).
     video_noise = randn_tensor(
@@ -386,10 +397,7 @@ def build_ref2va_denoise_state(
             ([clean_condition_rows] if clean_condition_rows is not None else [])
             + [r.video_rows for r in visual_references if r.video_rows is not None]
         )
-        scale_noise_scheduler = MiniMaxH3Scheduler(shift=MINIMAX_H3_VIDEO_FLOW_SHIFT)
-        condition_rows = scale_noise_scheduler.scale_noise(
-            clean_rows.to(device=device, dtype=torch.float32), MINIMAX_H3_KEYFRAME_NOISE_AUG, noise
-        )
+        condition_rows = _noise_condition_rows(clean_rows, noise, device)
 
     # Draw 2: video noise, as a 5D latent tensor, patchified afterwards (upstream order).
     video_noise = randn_tensor(
