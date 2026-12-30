@@ -18,6 +18,9 @@ from invokeai.backend.model_manager.configs.main import (
     Main_SDNQ_ZImage_Config,
 )
 from invokeai.backend.model_manager.configs.qwen3_encoder import (
+    QWEN3_EMBEDDING_WEIGHT,
+    QWEN3_HEAD_DIM,
+    QWEN3_LAYER0_WEIGHTS,
     Qwen3Encoder_Checkpoint_Config,
     Qwen3Encoder_GGUF_Config,
     Qwen3Encoder_Qwen3Encoder_Config,
@@ -1550,9 +1553,9 @@ class Qwen3EncoderSDNQLoader(_Qwen3BundledTokenizerLoader):
                         pass
 
         # Get hidden size from embed_tokens weight shape
-        embed_weight = sd.get("model.embed_tokens.weight")
+        embed_weight = sd.get(QWEN3_EMBEDDING_WEIGHT)
         if embed_weight is None:
-            raise ValueError("Could not find model.embed_tokens.weight in state dict")
+            raise ValueError(f"Could not find {QWEN3_EMBEDDING_WEIGHT} in state dict")
 
         embed_shape = embed_weight.shape if hasattr(embed_weight, "shape") else embed_weight.tensor_shape
         if len(embed_shape) != 2:
@@ -1561,9 +1564,7 @@ class Qwen3EncoderSDNQLoader(_Qwen3BundledTokenizerLoader):
         vocab_size = embed_shape[0]
 
         # Detect attention configuration from layer 0 weights
-        q_proj_weight = sd.get("model.layers.0.self_attn.q_proj.weight")
-        k_proj_weight = sd.get("model.layers.0.self_attn.k_proj.weight")
-        gate_proj_weight = sd.get("model.layers.0.mlp.gate_proj.weight")
+        q_proj_weight, k_proj_weight, gate_proj_weight = (sd.get(name) for name in QWEN3_LAYER0_WEIGHTS)
 
         if q_proj_weight is None or k_proj_weight is None or gate_proj_weight is None:
             raise ValueError("Could not find attention/mlp weights in state dict to determine configuration")
@@ -1572,7 +1573,7 @@ class Qwen3EncoderSDNQLoader(_Qwen3BundledTokenizerLoader):
         k_shape = k_proj_weight.shape if hasattr(k_proj_weight, "shape") else k_proj_weight.tensor_shape
         gate_shape = gate_proj_weight.shape if hasattr(gate_proj_weight, "shape") else gate_proj_weight.tensor_shape
 
-        head_dim = 128  # Standard head dimension for Qwen3 models
+        head_dim = QWEN3_HEAD_DIM
         num_attention_heads = q_shape[0] // head_dim
         num_kv_heads = k_shape[0] // head_dim
         intermediate_size = gate_shape[0]

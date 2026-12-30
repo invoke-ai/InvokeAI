@@ -1,8 +1,10 @@
+import re
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Any, Literal, Optional, Self
 
 from pydantic import Field
+from safetensors import SafetensorError
 
 from invokeai.backend.model_manager.configs.base import Checkpoint_Config_Base, Config_Base
 from invokeai.backend.model_manager.configs.identification_utils import (
@@ -15,7 +17,11 @@ from invokeai.backend.model_manager.configs.identification_utils import (
     raise_if_not_file,
     raise_if_sdnq_settings_unreadable,
 )
-from invokeai.backend.model_manager.model_on_disk import ModelOnDisk, read_safetensors_header
+from invokeai.backend.model_manager.model_on_disk import (
+    ModelOnDisk,
+    read_safetensors_header,
+    read_safetensors_index,
+)
 from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelFormat, ModelType, Qwen3VariantType
 from invokeai.backend.model_manager.util.llamacpp_keys import is_llamacpp_decoder_state_dict
 from invokeai.backend.quantization.gguf.ggml_tensor import GGMLTensor
@@ -284,17 +290,82 @@ def _has_expert_layers(tensor_names: Iterable[str | int]) -> bool:
     return any(isinstance(key, str) and ".mlp.experts." in key for key in tensor_names)
 
 
+def _read_shard_descriptors(file: Path) -> dict[str, Any]:
+    """The tensor descriptors of one safetensors file as objects, or {} where neither reader accepts the file.
+
+    The loader also reads a descriptor written as an array, which `read_safetensors_header` refuses.
+    `read_safetensors_index` reads both forms but wants the whole payload, which looking at shapes does not need.
+    """
+    try:
+        return read_safetensors_header(file)
+    except OSError:
+        return {}
+    except ValueError:
+        pass
+    try:
+        header, _ = read_safetensors_index(file)
+    except (OSError, SafetensorError):
+        return {}
+    return {
+        name: dict(zip(("dtype", "shape", "data_offsets"), entry, strict=True)) if isinstance(entry, list) else entry
+        for name, entry in header.items()
+    }
+
+
+def _read_folder_descriptors(folder: Path) -> dict[str, Any]:
+    """The tensor descriptors of all safetensors directly in `folder`, the files the SDNQ loader reads."""
+    descriptors: dict[str, Any] = {}
+    for file in sorted(folder.glob("*.safetensors")):
+        descriptors.update(_read_shard_descriptors(file))
+    return descriptors
+
+
+# What `Qwen3EncoderSDNQLoader` reads its model's sizes from, under exactly these names, and the attention head width
+# it builds every Qwen3 size with.
+QWEN3_EMBEDDING_WEIGHT = "model.embed_tokens.weight"
+QWEN3_LAYER0_WEIGHTS = (
+    "model.layers.0.self_attn.q_proj.weight",
+    "model.layers.0.self_attn.k_proj.weight",
+    "model.layers.0.mlp.gate_proj.weight",
+)
+QWEN3_HEAD_DIM = 128
+
+# The QK-normalization weights of that model, which are the ones the loader loads. The layer number is spelled as the
+# model spells it: a tensor under another spelling, such as "00", belongs to no layer and is ignored by the loader.
+_QWEN3_QK_NORM_WEIGHT = re.compile(r"model\.layers\.(?:0|[1-9]\d*)\.self_attn\.[qk]_norm\.weight")
+
+
+def _reject_weights_the_sdnq_loader_cannot_build(folder: Path) -> None:
+    """Refuse SDNQ weights in `folder` that `Qwen3EncoderSDNQLoader` cannot build a Qwen3 from.
+
+    It checks that the tensors the loader reads its configuration from are there, that the token embedding is
+    two-dimensional, and that the QK-normalization weights the loader loads are there and as wide as it builds them.
+    Anything else that stops a load is left to the loader.
+    """
+    headers = _read_folder_descriptors(folder)
+    missing = [name for name in (QWEN3_EMBEDDING_WEIGHT, *QWEN3_LAYER0_WEIGHTS) if name not in headers]
+    if missing:
+        raise NotAMatchError(f"the SDNQ Qwen3 encoder loader builds from {missing}, which {folder} does not hold")
+    embedding_shape = list(sdnq_weight_shape(folder, QWEN3_EMBEDDING_WEIGHT, headers))
+    if len(embedding_shape) != 2:
+        raise NotAMatchError(f"the SDNQ Qwen3 encoder loader needs a 2D token embedding, not {embedding_shape}")
+    qk_norms = sorted(name for name in headers if _QWEN3_QK_NORM_WEIGHT.fullmatch(name))
+    if not qk_norms:
+        raise NotAMatchError(f"the SDNQ Qwen3 encoder loader needs q_norm/k_norm weights, which {folder} does not hold")
+    for name in qk_norms:
+        shape = list(sdnq_weight_shape(folder, name, headers))
+        if shape != [QWEN3_HEAD_DIM]:
+            raise NotAMatchError(
+                f"{name} has shape {shape}; the SDNQ Qwen3 encoder loader builds {QWEN3_HEAD_DIM}-wide attention heads"
+            )
+
+
 def _qwen3_variant_from_sdnq_embedding(folder: Path) -> Optional[Qwen3VariantType]:
     """The variant named by the width the loader gives the token embedding of the SDNQ weights in `folder`."""
-    headers: dict[str, Any] = {}
-    for file in sorted(folder.glob("*.safetensors")):
-        try:
-            headers.update(read_safetensors_header(file))
-        except (OSError, ValueError):
-            continue
-    if "model.embed_tokens.weight" not in headers:
+    headers = _read_folder_descriptors(folder)
+    if QWEN3_EMBEDDING_WEIGHT not in headers:
         return None
-    shape = sdnq_weight_shape(folder, "model.embed_tokens.weight", headers)
+    shape = sdnq_weight_shape(folder, QWEN3_EMBEDDING_WEIGHT, headers)
     return qwen3_variant_from_hidden_size(shape[1]) if len(shape) == 2 else None
 
 
@@ -777,6 +848,10 @@ class Qwen3Encoder_SDNQ_Folder_Config(Config_Base):
                 "state dict has mixture-of-experts layers; the SDNQ Qwen3 encoder loader builds only the dense Qwen3"
             )
         if _has_qwen3_specific_keys(tensor_names):
+            folder = resolve_qwen3_encoder_dir(mod.path)
+            # First, so that such settings are named: the shapes below are read through them.
+            raise_if_sdnq_settings_unreadable(folder)
+            _reject_weights_the_sdnq_loader_cannot_build(folder)
             return
 
         raise NotAMatchError(
