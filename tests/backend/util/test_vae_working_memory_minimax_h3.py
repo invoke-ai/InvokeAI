@@ -36,7 +36,7 @@ ODD_CHUNK_FRAMES = (3 + 1) * 2
 class _FakeVAE(torch.nn.Module):
     def __init__(self, geometry: dict) -> None:
         super().__init__()
-        self.param = torch.nn.Parameter(torch.zeros(1, dtype=torch.float32))  # fp32-pinned weights
+        self.param = torch.nn.Parameter(torch.zeros(1, dtype=torch.float32))  # fp32 weights
         self.tokens_chunk_size = geometry["tokens_chunk_size"]
         self.token_overlap = geometry["token_overlap"]
         self.temporal_compression_ratio = geometry["temporal_compression_ratio"]
