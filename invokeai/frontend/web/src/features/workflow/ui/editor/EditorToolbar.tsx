@@ -1,9 +1,5 @@
 import { Box, Icon, Popover, Portal, Slider, Stack, Text } from '@chakra-ui/react';
-import {
-  useWorkflowNotifications,
-  useWorkflowPreferencesSelector,
-  useWorkflowProjectSelector,
-} from '@features/workflow/ui/WorkflowUiContext';
+import { useWorkflowNotifications, useWorkflowProjectSelector } from '@features/workflow/ui/WorkflowUiContext';
 import { IconButton, PopoverContent, Toolbar, ToolbarButton, ToolbarSeparator, Tooltip } from '@platform/ui';
 import { useReactFlow } from '@xyflow/react';
 import {
@@ -22,7 +18,6 @@ import {
 import { useCallback, useId, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { WORKFLOW_FIT_PADDING } from './flowInstanceStore';
 import { exportWorkflowPng, useWorkflowPngExportState } from './workflowPngExport';
 
 /**
@@ -53,6 +48,7 @@ export const EditorToolbar = ({
   tool,
   updatableNodeCount = 0,
   onArrangeNodes,
+  onFitView,
   onNodeOpacityChange,
   onToolChange,
   onUpdateNodes,
@@ -64,27 +60,22 @@ export const EditorToolbar = ({
   /** Nodes with a newer same-major template; the update button shows only while there are some. */
   updatableNodeCount?: number;
   onArrangeNodes?: () => void;
+  onFitView: () => void;
   onNodeOpacityChange: (opacity: number) => void;
   onToolChange: (tool: EditorTool) => void;
   onUpdateNodes?: () => void;
 }) => {
   const { t } = useTranslation();
-  const { fitView, zoomIn, zoomOut } = useReactFlow();
-  const reduceMotion = useWorkflowPreferencesSelector((preferences) => preferences.reduceMotion);
+  const { zoomIn, zoomOut } = useReactFlow();
   const workflowName = useWorkflowProjectSelector((project) => project.activeWorkflow.document.name);
   const notifications = useWorkflowNotifications();
   const opacityTriggerId = useId();
   const exportButtonRef = useRef<HTMLButtonElement>(null);
   const { isExporting: isExportingWorkflow } = useWorkflowPngExportState();
-  const fitViewDuration = reduceMotion ? 0 : 300;
   const opacityIds = useMemo(() => ({ trigger: opacityTriggerId }), [opacityTriggerId]);
   const opacityValue = useMemo(() => [Math.round(nodeOpacity * 100)], [nodeOpacity]);
   const onZoomInClick = useCallback(() => void zoomIn(), [zoomIn]);
   const onZoomOutClick = useCallback(() => void zoomOut(), [zoomOut]);
-  const onFitViewClick = useCallback(
-    () => void fitView({ duration: fitViewDuration, padding: WORKFLOW_FIT_PADDING }),
-    [fitView, fitViewDuration]
-  );
   const onExportWorkflowClick = useCallback(() => {
     const hadFocus = document.activeElement === exportButtonRef.current;
 
@@ -126,7 +117,7 @@ export const EditorToolbar = ({
           ref={fitViewRef}
           icon={MaximizeIcon}
           label={t('widgets.workflow.toolbar.fitView')}
-          onClick={onFitViewClick}
+          onClick={onFitView}
         />
         <ToolbarButton
           disabled={arrangeScope === null}
