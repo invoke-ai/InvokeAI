@@ -37,20 +37,15 @@ class LayerPatcher:
         suppress_warning_layers: Optional[re.Pattern] = None,
         admission_device: torch.device | None = None,
         exclusive_model_load_lock: bool = False,
-        *,
-        shared_original_weights: OriginalWeightsStorage | None = None,
     ):
         """Apply 'smart' model patching that chooses whether to use direct patching or a sidecar wrapper for each
         module. When ``admission_device`` is provided, patch allocations are serialized with model moves on that CUDA
         device after taking the model-load lock; integrated devices also share admission across their memory pool.
         ``exclusive_model_load_lock`` uses the write lock when the patch also requires exclusive model construction.
-        When extensions share ``shared_original_weights``, the owner restores direct changes after all extensions exit.
         """
 
         # original_weights are stored for unpatching layers that are directly patched.
-        original_weights = (
-            shared_original_weights if shared_original_weights is not None else OriginalWeightsStorage(cached_weights)
-        )
+        original_weights = OriginalWeightsStorage(cached_weights)
         # original_modules are stored for unpatching layers that are wrapped.
         original_modules: dict[str, torch.nn.Module] = {}
         # The tensors each sidecar-applied patch held before they were moved onto the device, so the `finally`
@@ -108,16 +103,15 @@ class LayerPatcher:
         finally:
             try:
                 with patch_transfer_lock(admission_device, exclusive=exclusive_model_load_lock, restoring=True):
-                    if shared_original_weights is None:
-                        for param_key, weight in original_weights.get_changed_weights():
-                            cur_param = model.get_parameter(param_key)
-                            # In place for the same reason as the patch step; a shape-expanded parameter is replaced.
-                            if cur_param.shape == weight.shape and LayerPatcher._can_update_in_place(
-                                cur_param, shared_storage, weight
-                            ):
-                                cur_param.data.copy_(weight)
-                            else:
-                                cur_param.data = weight.to(dtype=cur_param.dtype, device=cur_param.device, copy=True)
+                    for param_key, weight in original_weights.get_changed_weights():
+                        cur_param = model.get_parameter(param_key)
+                        # In place for the same reason as the patch step; a shape-expanded parameter is replaced.
+                        if cur_param.shape == weight.shape and LayerPatcher._can_update_in_place(
+                            cur_param, shared_storage, weight
+                        ):
+                            cur_param.data.copy_(weight)
+                        else:
+                            cur_param.data = weight.to(dtype=cur_param.dtype, device=cur_param.device, copy=True)
 
                     # Clear patches from all patched modules.
                     # Note: This logic assumes no nested modules in original_modules.

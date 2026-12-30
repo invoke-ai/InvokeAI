@@ -12,14 +12,18 @@ import { system } from '@theme/system';
 import { act, StrictMode, useMemo } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { userEvent } from 'vitest/browser';
+import { page, userEvent } from 'vitest/browser';
 
 import { AddModelsView } from './AddModelsView';
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
-    t: (key: string, values?: { reason?: string }) =>
-      key === 'models.scanFailedDescription' ? `${key}: ${values?.reason ?? ''}` : key,
+    t: (key: string, values?: { reason?: string; path?: string }) =>
+      key === 'models.scanFailedDescription'
+        ? `${key}: ${values?.reason ?? ''}`
+        : key === 'models.installInPlaceLocked'
+          ? `${key}: ${values?.path ?? ''}`
+          : key,
   }),
 }));
 
@@ -276,12 +280,12 @@ describe('AddModelsView models folder scan', () => {
     );
 
     const inside = `${modelsDir}/loras/inside.safetensors`;
-    await act(() => userEvent.fill(searchBox, inside));
+    const inplaceCheckbox = page.getByRole('checkbox', { name: 'models.installInPlace' });
+    // Explorer's "Copy as path" quotes the path; the install still gets it bare.
+    await act(() => userEvent.fill(searchBox, `"${inside}"`));
     expect(inplaceInput().checked).toBe(true);
     expect(inplaceInput().disabled).toBe(true);
-    expect(document.getElementById(inplaceInput().getAttribute('aria-describedby')!)?.textContent).toBe(
-      'models.installInPlaceLockedTooltip'
-    );
+    await expect.element(inplaceCheckbox).toHaveAccessibleDescription(`models.installInPlaceLocked: ${modelsDir}`);
     await act(() => userEvent.click(buttonNamed('models.pull')!));
     expect(installActions.install).toHaveBeenLastCalledWith(expect.objectContaining({ inplace: true, source: inside }));
 
@@ -289,6 +293,7 @@ describe('AddModelsView models folder scan', () => {
     await act(() => userEvent.fill(searchBox, outside));
     expect(inplaceInput().checked).toBe(false);
     expect(inplaceInput().disabled).toBe(false);
+    await expect.element(inplaceCheckbox).toHaveAccessibleDescription('');
 
     await act(() =>
       updateModelsUi({
@@ -309,6 +314,21 @@ describe('AddModelsView models folder scan', () => {
     expect(requests.map((request) => request.inplace)).toEqual([true, true]);
   });
 
+  it('scans a quoted folder path without its quotes', async () => {
+    vi.mocked(scanFolderForModels).mockResolvedValueOnce([]);
+    await mount();
+
+    await act(() =>
+      userEvent.fill(
+        document.querySelector<HTMLInputElement>('input[aria-label="models.searchOrAdd"]')!,
+        '"U:\\models\\Illustrious v1.0"'
+      )
+    );
+    await act(() => userEvent.click(buttonNamed('models.scan')!));
+
+    expect(scanFolderForModels).toHaveBeenCalledWith('U:\\models\\Illustrious v1.0', expect.anything());
+  });
+
   it('stops a models folder scan without reporting a failure, and can scan again', async () => {
     setModelsSnapshotForTests({ models: [], modelsDir: '/opt/invokeai/models', status: 'loaded' });
     const scan = holdScan();
@@ -322,6 +342,21 @@ describe('AddModelsView models folder scan', () => {
     expect(scanModelsFolder()).not.toBeDisabled();
     expect(notify.error).not.toHaveBeenCalled();
     expect(getModelsUiSnapshotForTests().scan).toBeNull();
+  });
+
+  it('rescans the models folder while another folder’s results are showing', async () => {
+    const modelsDir = '/opt/invokeai/models';
+    setModelsSnapshotForTests({ models: [], modelsDir, status: 'loaded' });
+    const found = [{ is_installed: false, path: `${modelsDir}/main/a.safetensors` }];
+    vi.mocked(scanFolderForModels).mockResolvedValueOnce(found);
+    updateModelsUi({ scan: { path: '/home/user/downloads', results: [] } });
+    await mount();
+
+    await act(() => userEvent.click(scanModelsFolder()!));
+
+    expect(scanFolderForModels).toHaveBeenCalledWith(modelsDir, expect.any(AbortSignal));
+    await vi.waitFor(() => expect(getModelsUiSnapshotForTests().scan).toEqual({ path: modelsDir, results: found }));
+    expect(scanModelsFolder()).not.toBeDisabled();
   });
 
   it('reports a failed scan with the server’s reason, not its raw response, and leaves the action ready to retry', async () => {

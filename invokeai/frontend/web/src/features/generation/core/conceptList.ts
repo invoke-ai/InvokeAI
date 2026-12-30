@@ -68,6 +68,17 @@ export const updateConcept = (loras: GenerateLora[], key: string, update: Concep
   return didUpdate ? next : loras;
 };
 
+/** Switches every concept `canToggle` allows; the rest keep their state, as their own switch is disabled. */
+export const setConceptsEnabled = (
+  loras: GenerateLora[],
+  isEnabled: boolean,
+  canToggle: (lora: GenerateLora) => boolean
+): GenerateLora[] => {
+  const flips = (lora: GenerateLora) => lora.isEnabled !== isEnabled && canToggle(lora);
+
+  return loras.some(flips) ? loras.map((lora) => (flips(lora) ? { ...lora, isEnabled } : lora)) : loras;
+};
+
 export const removeConcept = (loras: GenerateLora[], key: string): GenerateLora[] => {
   const next = loras.filter((lora) => lora.model.key !== key);
 

@@ -22,7 +22,6 @@ from invokeai.backend.image_util.segment_anything.segment_anything_2_pipeline im
 from invokeai.backend.image_util.segment_anything.segment_anything_pipeline import SegmentAnythingPipeline
 from invokeai.backend.ip_adapter.ip_adapter import IPAdapter
 from invokeai.backend.model_manager.taxonomy import AnyModel
-from invokeai.backend.onnx.onnx_runtime import IAIOnnxRuntimeModel
 from invokeai.backend.patches.model_patch_raw import ModelPatchRaw
 from invokeai.backend.quantization.gguf.ggml_tensor import GGMLTensor
 from invokeai.backend.quantization.sdnq.sdnq_tensor import SDNQTensor
@@ -71,8 +70,6 @@ def calc_model_size_by_data(logger: logging.Logger, model: AnyModel) -> int:
         return calc_module_size(model)
     elif isinstance(model, dict):
         return held_tensor_bytes(_checkpoint_tensors(model))
-    elif isinstance(model, IAIOnnxRuntimeModel):
-        return _calc_onnx_model_by_data(model)
     elif isinstance(model, SchedulerMixin):
         return 0
     elif isinstance(model, CLIPTokenizer):
@@ -226,12 +223,6 @@ def calc_module_size(model: torch.nn.Module) -> int:
                 continue
         quant_state_bytes += sum(storage.nbytes() for storage in int8_storages)
     return mem_params + mem_bufs + quant_state_bytes
-
-
-def _calc_onnx_model_by_data(model: IAIOnnxRuntimeModel) -> int:
-    tensor_size = model.tensors.size() * 2  # The session doubles this
-    mem = tensor_size  # in bytes
-    return mem
 
 
 def calc_model_size_by_fs(model_path: Path, subfolder: Optional[str] = None, variant: Optional[str] = None) -> int:
