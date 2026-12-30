@@ -24,7 +24,7 @@ class StringPosNegOutput(BaseInvocationOutput):
     version="1.0.2",
 )
 class StringSplitNegInvocation(BaseInvocation):
-    """Splits string into two strings, inside [] goes into negative string everything else goes into positive string. Each [ and ] character is replaced with a space"""
+    """Splits string into two strings, inside [] goes into negative string everything else goes into positive string. Each unescaped [ adds a space to the negative string, each unescaped ] is removed"""
 
     string: str = InputField(default="", description="String to split", ui_component=UIComponent.Textarea)
 

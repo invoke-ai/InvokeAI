@@ -54185,7 +54185,7 @@ export type components = {
         };
         /**
          * String Split Negative
-         * @description Splits string into two strings, inside [] goes into negative string everything else goes into positive string. Each [ and ] character is replaced with a space
+         * @description Splits string into two strings, inside [] goes into negative string everything else goes into positive string. Each unescaped [ adds a space to the negative string, each unescaped ] is removed
          */
         StringSplitNegInvocation: {
             /**
