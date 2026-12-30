@@ -25,6 +25,8 @@ torchao exports, and llama.cpp GGUFs of Mistral Small 3's shape that declare sca
 or an attention temperature, such as Devstral Small 2.
 Others are recognized by their layer names and fail, or misbehave, only when they load.
 
+A folder installs as one model only when Invoke treats it as one: a Diffusers or Hugging Face folder with a `model_index.json` or `config.json` at its top level, or a folder format it recognizes, such as a textual-inversion or LoRA folder. Any other folder of model files, such as several checkpoints, is refused at install with a message. Install the files in it one by one, for example by scanning the folder.
+
 Any GGUF, of any model, is refused at install with a message in two cases. A multi-part GGUF (llama.cpp's
 `...-00001-of-00003.gguf` files) has to be joined into one file first with llama.cpp's
 `llama-gguf-split --merge`, since no part loads alone. A GGUF whose header cannot be read is refused with the
@@ -317,7 +319,7 @@ starter models do, needs no name. TAEF2, TAEQI2.1 and TAEW2.2 are recognized by 
 | LTX-2, MiniMax H3, MiniMax-H3-Image | ✓ (plain low-rank; LoKR, LoHA and DoRA are refused) | ✗ | |
 | ERNIE-Image | ✓ (ai-toolkit/ComfyUI, diffusers/PEFT; LoKR and LoHA too, DoRA is refused) | ✗ | |
 | SD 3 / 3.5 | ✓ (diffusers, PEFT, SimpleTuner LyCORIS, kohya; CLIP-L/G too; DoRA is refused; on Diffusers, native safetensors and GGUF mains) | ✗ | |
-| Ideogram 4 | ✓ (ai-toolkit/ComfyUI, kohya and diffusers files and Diffusers folders, LoKR too; DoRA is refused, LoHA is not recognized) | ✗ | |
+| Ideogram 4 | ✓ (ai-toolkit/ComfyUI, kohya and diffusers files and Diffusers folders, LoKR too; DoRA is refused, LoHA is not recognized; a diffusers file's header scale is applied, and headers with `rank_pattern`/`alpha_pattern`, a non-LoRA `peft_type` or malformed JSON are refused) | ✗ | |
 | MOSS-Image | ✓ (diffusers/PEFT, ComfyUI/ai-toolkit and kohya files and Diffusers folders; LyCORIS LoKr and LoHa and DoRA too, as noted on the family page) | ✗ | |
 | CogView4 | ✗ | ✗ | |
 

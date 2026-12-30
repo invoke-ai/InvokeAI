@@ -314,14 +314,18 @@ def test_windows_bundle_accounts_for_the_entire_mapping_but_caches_only_selected
         loader._ram_cache.memory_manager.admit_construction(size, host_bytes_needed=demand)
 
 
-def test_metadata_does_not_open_a_second_mmap_over_the_payload(monkeypatch, tmp_path):
+def test_metadata_does_not_open_the_payload_again(monkeypatch, tmp_path):
     path = tmp_path / "layer.safetensors"
     save_file({"layer.weight": torch.ones(32)}, path, metadata={"hint": "keep"})
-    log = record_reads(monkeypatch)
+    log = record_reads(
+        monkeypatch,
+        "invokeai.backend.quantization.fp8_scaled",
+        "invokeai.backend.model_manager.model_on_disk",
+    )
     sd = load_safetensors_checkpoint(path)
     assert read_safetensors_metadata(path) == {"hint": "keep"}
     assert log.tensors == sd
-    assert log.backends == ["mmap", "pread"]
+    assert log.backends == ["mmap"]
 
 
 @pytest.mark.parametrize("local", [False, True], ids=["configured", "local"])
