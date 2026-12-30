@@ -146,9 +146,21 @@ entweder eine einzelne Konditionierung oder eine Sammlung davon.
 
 ## LoRA
 
-Z-Image-LoRAs werden in den Formaten Kohya, PEFT/Diffusers und LyCORIS unterstützt. Sie werden sowohl auf den
-Transformer als auch auf den Qwen3-Encoder angewendet. Verwenden Sie im Workflow-Editor **Apply LoRA - Z-Image** oder **Apply LoRA
-Collection - Z-Image**.
+Z-Image-LoRAs werden auf den Transformer und, wenn die Datei Textencoder-Layer enthält (unter `text_encoder.` oder `base_model.model.text_encoder.`), auf den
+Qwen3-Encoder angewendet. InvokeAI liest ai-toolkit- und ComfyUI-Dateien (`diffusion_model.`), diffusers- und
+PEFT-Dateien (`transformer.`, `base_model.model.transformer.`), kohya-Dateien (`lora_unet__…`), musubi-tuner-Dateien (`lora_unet_…`, wie trainiert und nach
+dem Schritt „convert to ComfyUI“) und SimpleTuners LyCORIS-Dateien (`lycoris_`). Die Module dürfen die diffusers-Namen oder Z-Images ursprüngliche ComfyUI-Namen
+(`attention.qkv`, `attention.out`, `x_embedder`, `final_layer`) tragen. Ein fusioniertes `attention.qkv` wird als die Query-, Key- und Value-Layer angewendet, für die es steht. Verwenden Sie im Workflow-Editor **Apply LoRA - Z-Image** oder **Apply LoRA Collection - Z-Image**.
+
+Jeder Schlüssel einer Datei muss einen Linear-Layer von Z-Images Transformer oder seines Qwen3-Encoders
+benennen, als Teil eines vollständigen Low-Rank-Paars mit optionalem `alpha` und optionaler DoRA-Magnitude. Eine Datei
+mit anderen Schlüsseln wird bei der Installation abgelehnt, und die Installationswarteschlange nennt den Grund: LoKr-, LoHa- oder
+Full-Diff-Layer in jeder Schreibweise, die Attention eines Blocks, die sowohl fusioniert (`attention.qkv`) als auch aufgeteilt (`attention.to_q`, ...) benannt ist, ein `dora_scale` pro Eingabespalte auf `attention.qkv`
+(PEFTs `lora_magnitude_vector`, ai-toolkits `.magnitude` und LyCORIS' `dora_scale` der Shape `(out, 1)` oder `(out,)` werden zeilenweise zerlegt und funktionieren), Schlüssel ohne ein Präfix, das Z-Image-LoRAs verwenden und die kein Modul des diffusers-Transformers benennen, ein halbes Paar, ein Layer, dessen
+Shape nicht zum benannten Linear passt, oder Tensoren, die keine LoRA-Parameter sind (ein volles Gewicht, ein Bias, eine
+Norm). Eine Datei, die nur aus solchen Layern besteht, wird nicht als Z-Image-LoRA erkannt. Eine Datei mit nur unpräfixierten Schlüsseln (`layers.0.attention.to_q`) wird ebenfalls nicht erkannt; von Hand als Z-Image-LoRA angelegt, wird sie angewendet. Eine bereits installierte Z-Image-LoRA, die bei der Installation abgelehnt würde, wendet die passenden Layer an,
+sobald eine Generierung sie verwendet, und das Log nennt den Grund mit einem Beispielschlüssel. Eine Datei, in der kein Layer einen Linear von Z-Images Transformer oder Encoder in passender Shape benennt, wird nicht als Z-Image-LoRA angewendet (darunter Lumina-2-Dateien, deren Layer schmaler sind).
+Eine Z-Image-LoRA, die früher als unbekanntes Modell installiert wurde, etwa eine musubi-tuner-Datei, wird nach **Re-identify model** im Model Manager als solche erkannt.
 
 DoRA-LoRAs werden mit ihren Magnituden im Layout `lora_A`/`lora_B` angewendet (LyCORIS `dora_scale`, PEFT
 `lora_magnitude_vector`, ai-toolkit `.magnitude`) sowie im kohya-Layout. DoRA läuft auf den GGUF-, SDNQ-, NVFP4-, fp8- und int8-Builds, aber nicht auf bitsandbytes-NF4- oder LLM.int8-Gewichten.

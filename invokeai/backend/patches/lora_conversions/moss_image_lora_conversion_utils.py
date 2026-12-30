@@ -7,9 +7,9 @@ import torch
 from invokeai.backend.patches.layers.base_layer_patch import BaseLayerPatch
 from invokeai.backend.patches.layers.merged_layer_patch import MergedLayerPatch, Range
 from invokeai.backend.patches.layers.utils import any_lora_layer_from_state_dict
+from invokeai.backend.patches.lora_conversions.lora_key_parse import describe_refusal
 from invokeai.backend.patches.lora_conversions.moss_image_lora_constants import (
     MOSS_IMAGE_LORA_TRANSFORMER_PREFIX,
-    describe_refusal,
     is_fused_qkv,
     read_moss_image_lora_keys,
     split_qkv_modules,
@@ -41,7 +41,7 @@ def lora_model_from_moss_image_state_dict(
     if keys.refused:
         # Identification refuses these files, so one reaches here only by another path; applying the rest would make a
         # partial LoRA that passes for a whole one.
-        raise ValueError(f"LoRA '{name}': {describe_refusal(keys.refused)}")
+        raise ValueError(f"LoRA '{name}': {describe_refusal('MOSS-Image', keys.refused)}")
     scale = peft_scale(metadata, family="MOSS-Image")
 
     values_by_module: dict[str, Values] = {

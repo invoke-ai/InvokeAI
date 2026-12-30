@@ -34,14 +34,17 @@ The module imports no patch layers: the model identification imports it, and the
 loaders, which import the identification.
 """
 
-import itertools
-import math
 import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
 from invokeai.backend.flux3.conversion import flux3_native_key_to_diffusers
+from invokeai.backend.patches.lora_conversions.lora_key_parse import (
+    layer_fits_weight,
+    lora_layer_value_sets,
+    tensor_shape,
+)
 
 FLUX3_LORA_TRANSFORMER_PREFIX = "lora_transformer-"
 
@@ -138,28 +141,6 @@ _FLUX3_NATIVE_SINGLE_LEAVES = frozenset({"q_proj", "k_proj", "v_proj", "attn_out
 _FLUX3_DIFFUSERS_SINGLE_LEAVES = (("ff", "linear_in"), ("ff", "linear_out"))
 
 
-def lora_layer_value_sets() -> frozenset[frozenset[str]]:
-    """Every set of value keys that builds one layer reading all of them: nothing missing, nothing it would ignore.
-
-    The kinds `any_lora_layer_from_state_dict` builds: low-rank, DoRA with either magnitude, LoKR with each operand
-    whole or factored, LoHA, and a full diff, which has no rank for an alpha to scale. LyCORIS writes Tucker cores
-    (`lokr_t2`, `hada_t1`/`hada_t2`) only for convolution kernels, and the transformers whose probes use these sets
-    (FLUX.3, MOSS-Image) have only Linears, so a layer with one is refused. No bias key is recognized, so a file with a
-    bias delta is refused rather than applied in part.
-    """
-    low_rank = frozenset({"lora_down.weight", "lora_up.weight"})
-    lokr_w1 = (frozenset({"lokr_w1"}), frozenset({"lokr_w1_a", "lokr_w1_b"}))
-    lokr_w2 = (frozenset({"lokr_w2"}), frozenset({"lokr_w2_a", "lokr_w2_b"}))
-    ranked = [
-        low_rank,
-        low_rank | {"dora_scale"},
-        low_rank | {"dora_magnitude"},
-        *(w1 | w2 for w1, w2 in itertools.product(lokr_w1, lokr_w2)),
-        frozenset({"hada_w1_a", "hada_w1_b", "hada_w2_a", "hada_w2_b"}),
-    ]
-    return frozenset([*ranked, *(layer | {"alpha"} for layer in ranked), frozenset({"diff"})])
-
-
 _LAYERS = lora_layer_value_sets()
 
 
@@ -221,17 +202,13 @@ def has_flux3_lora_keys(keys: Iterable[str | int]) -> bool:
     return any(_names_a_flux3_module(key) for key in str_keys) and any(_split_param(key) for key in str_keys)
 
 
-def _shape(value: Any) -> tuple[int, ...]:
-    return tuple(getattr(value, "shape", ()))
-
-
 def _is_pdd_head_bank(key: str | int, value: Any) -> bool:
     """Whether a tensor is a PDD few-step LoRA's bank of per-step output heads: one `proj_out` weight per step of PDD's
     trajectory, (steps, 128, 3072). NoiseToNova's PEFT export stores it as a root `proj_out.weight`, its ComfyUI
     export under `pdd.`. No parameter of the transformer has three dimensions."""
     if not isinstance(key, str) or (key != "proj_out.weight" and not key.startswith("pdd.")):
         return False
-    shape = _shape(value)
+    shape = tensor_shape(value)
     return len(shape) == 3 and shape[1:] == _TOP_LINEARS["proj_out"]
 
 
@@ -245,7 +222,7 @@ NAMED_TWICE = "name one layer more than once (under two prefixes, or under both 
 NOT_ONE_LAYER = "do not make exactly one complete layer (half a pair, a lone alpha or magnitude, two kinds at once)"
 WRONG_SHAPE = "do not update a weight of the shape the FLUX.3 layer they name has"
 # What to install instead, after the reasons, for a file refused for one of these.
-_NEXT_STEPS = {DISTILLATION_EXTRACT: "To sample with distilled weights, install FLUX.3 Klein itself."}
+NEXT_STEPS = {DISTILLATION_EXTRACT: "To sample with distilled weights, install FLUX.3 Klein itself."}
 
 
 def _refusal_without_layer(key: str | int) -> str:
@@ -316,47 +293,6 @@ def read_flux3_lora_keys(state_dict: Mapping[str | int, Any]) -> Flux3LoRAKeys:
     )
 
 
-def _product(a: Any, b: Any) -> tuple[int, ...] | None:
-    """The shape of `a @ b`, or None unless both are matrices whose inner sizes agree."""
-    a_shape, b_shape = _shape(a), _shape(b)
-    if len(a_shape) != 2 or len(b_shape) != 2 or a_shape[1] != b_shape[0]:
-        return None
-    return a_shape[0], b_shape[1]
-
-
-def update_shape(layer: Mapping[str, Any]) -> tuple[int, ...] | None:
-    """The shape of the weight update one layer's values make, or None if they make none.
-
-    A full diff is the update itself; a low-rank (or DoRA) layer's is up @ down; LoHA's the elementwise product of
-    two low-rank products, which must agree; LoKR's the Kronecker product of two matrices, each given whole or as a
-    low-rank product.
-    """
-    if "diff" in layer:
-        return _shape(layer["diff"])
-    if "lora_up.weight" in layer:
-        return _product(layer["lora_up.weight"], layer["lora_down.weight"])
-    if "hada_w1_a" in layer:
-        w1 = _product(layer["hada_w1_a"], layer["hada_w1_b"])
-        return w1 if w1 == _product(layer["hada_w2_a"], layer["hada_w2_b"]) else None
-    w1 = _shape(layer["lokr_w1"]) if "lokr_w1" in layer else _product(layer["lokr_w1_a"], layer["lokr_w1_b"])
-    w2 = _shape(layer["lokr_w2"]) if "lokr_w2" in layer else _product(layer["lokr_w2_a"], layer["lokr_w2_b"])
-    if w1 is None or w2 is None or len(w1) != 2 or len(w2) != 2:
-        return None
-    return w1[0] * w2[0], w1[1] * w2[1]
-
-
-def _magnitude_fits(layer: Mapping[str, Any], out_features: int, in_features: int) -> bool:
-    """Whether a DoRA layer's magnitude, if it has one, has an entry per row or column of its weight in the
-    orientation `DoRALayer` reads it in: PEFT's and ai-toolkit's one per output row, `(out,)` or `(out, 1)`;
-    LyCORIS's `dora_scale` one per output row as `(out, 1)`, otherwise one per input column, `(1, in)` or `(in,)`."""
-    if "dora_magnitude" in layer:
-        shape = _shape(layer["dora_magnitude"])
-        return len(shape) > 0 and shape[0] == out_features and all(size == 1 for size in shape[1:])
-    if "dora_scale" in layer:
-        return _shape(layer["dora_scale"]) in {(out_features, 1), (1, in_features), (in_features,)}
-    return True
-
-
 def misshapen_flux3_layers(state_dict: Mapping[str | int, Any], keys: Flux3LoRAKeys) -> dict[str, str]:
     """Each key of a layer whose update does not have the shape of the weight it changes in the released transformer,
     or whose DoRA magnitude does not fit that weight, or whose alpha holds more than one value, with why (`WRONG_SHAPE`)."""
@@ -365,19 +301,6 @@ def misshapen_flux3_layers(state_dict: Mapping[str | int, Any], keys: Flux3LoRAK
         weight_shape = _weight_shape(module)
         assert weight_shape is not None  # `read_flux3_lora_keys` resolved it to a Linear
         values = {value_key: state_dict[key] for value_key, key in sources.items()}
-        # Loading reads alpha with `.item()`, which only a single value survives.
-        alpha_is_scalar = "alpha" not in values or math.prod(_shape(values["alpha"])) == 1
-        if update_shape(values) != weight_shape or not _magnitude_fits(values, *weight_shape) or not alpha_is_scalar:
+        if not layer_fits_weight(values, weight_shape):
             misshapen.update(dict.fromkeys(sources.values(), WRONG_SHAPE))
     return misshapen
-
-
-def describe_refusal(refused: Mapping[str, str]) -> str:
-    """Why a FLUX.3 LoRA does not apply in full: each reason with its count of keys and one of them, then what to
-    install instead where a reason has an answer."""
-    by_reason: dict[str, list[str]] = {}
-    for key, reason in refused.items():
-        by_reason.setdefault(reason, []).append(key)
-    parts = [f"{len(keys)} key(s) {reason}, e.g. '{sorted(keys)[0]}'" for reason, keys in by_reason.items()]
-    next_steps = [_NEXT_STEPS[reason] for reason in by_reason if reason in _NEXT_STEPS]
-    return " ".join(["This FLUX.3 LoRA does not apply in full: " + "; ".join(parts) + ".", *next_steps])
