@@ -5,9 +5,17 @@ from unittest.mock import MagicMock
 
 import pytest
 import torch
+from compel import Compel
+from compel.embeddings_provider import EmbeddingsProvider
+from safetensors.torch import save_file
 from transformers import CLIPTextConfig, CLIPTextModel, CLIPTextModelWithProjection, CLIPTokenizer
 
-from invokeai.app.invocations.text_encoder.compel import CompelInvocation, SDXLPromptInvocationBase
+from invokeai.app.invocations.text_encoder import compel as compel_module
+from invokeai.app.invocations.text_encoder.compel import (
+    CompelInvocation,
+    SDXLCompelPromptInvocation,
+    SDXLPromptInvocationBase,
+)
 from invokeai.app.services.model_records import UnknownModelException
 from invokeai.backend.model_manager.load.load_base import LoadedModel
 from invokeai.backend.model_manager.load.model_cache.memory_manager import CacheClearResult
@@ -39,7 +47,7 @@ class FakeTokenizer:
 
 class FakeLoadedModel:
     def __init__(self, model, config=None, compute_device=torch.device("cpu")):
-        self._model = model
+        self.model = self._model = model
         self.config = config
         self._compute_device = compute_device
 
@@ -321,35 +329,45 @@ def test_sdxl_run_clip_compel_uses_cpu_for_cpu_only_model(monkeypatch):
     assert FakeCompel.last_init_device == torch.device("cpu")
 
 
-# "a" and "b" are words; the letter x makes a trigger left in the text visible.
-_TI_VOCAB = {"<|startoftext|>": 0, "<|endoftext|>": 1, "a</w>": 2, "b</w>": 3, "x</w>": 4, "<</w>": 5, "+</w>": 6}
+# "a" and "b" are words. The other characters are compel syntax or part of a trigger: any of them left in a prompt
+# after a trigger is removed changes the result.
+_TI_TOKENS = ["<|startoftext|>", "<|endoftext|>"] + [
+    c + end for c in 'abxy<>()",.+-015\\\ue000' for end in ("", "</w>")
+]
+_TI_VOCAB = {token: i for i, token in enumerate(_TI_TOKENS)}
 
 
-def _encode_with_embeddings(width, prompt, embeddings, base=BaseModelType.StableDiffusionXL):
-    """Run run_clip_compel on a real tiny CLIP-L (width 768) or CLIP-G (width 1280) with embeddings by name."""
+def _sdxl_context(embeddings, base=BaseModelType.StableDiffusionXL):
+    """A context with a real tiny CLIP-L (width 768), CLIP-G (width 1280), their CLIP fields and embeddings by name."""
     tokenizer = CLIPTokenizer(vocab=_TI_VOCAB, merges=[], model_max_length=16)
-    config = CLIPTextConfig(
-        vocab_size=8,
-        hidden_size=width,
-        intermediate_size=16,
-        num_hidden_layers=2,
-        num_attention_heads=2,
-        projection_dim=8,
-        bos_token_id=0,
-        eos_token_id=1,
-        pad_token_id=1,
-    )
-    encoder_type = CLIPTextModelWithProjection if width == 1280 else CLIPTextModel
-    with torch.random.fork_rng(devices=[]):
-        torch.default_generator.manual_seed(0)
-        encoder = encoder_type(config).eval()
+    models = {"tokenizer": FakeLoadedModel(tokenizer)}
+    clips = {}
+    for width, encoder_type in ((768, CLIPTextModel), (1280, CLIPTextModelWithProjection)):
+        config = CLIPTextConfig(
+            vocab_size=len(_TI_VOCAB),
+            hidden_size=width,
+            intermediate_size=16,
+            num_hidden_layers=2,
+            num_attention_heads=2,
+            projection_dim=8,
+            bos_token_id=0,
+            eos_token_id=1,
+            pad_token_id=1,
+        )
+        with torch.random.fork_rng(devices=[]):
+            torch.default_generator.manual_seed(0)
+            encoder = encoder_type(config).eval()
+        info = FakeLoadedModel(encoder, config=SimpleNamespace(base=base))
+        info.temporary_host_allocation = lambda estimate: nullcontext()
+        models[f"encoder-{width}"] = info
+        clips[width] = SimpleNamespace(
+            text_encoder=f"encoder-{width}", tokenizer="tokenizer", loras=[], skipped_layers=0
+        )
 
-    encoder_info = FakeLoadedModel(encoder, config=SimpleNamespace(base=base))
-    encoder_info.temporary_host_allocation = lambda estimate: nullcontext()
-    models = {"encoder": encoder_info, "tokenizer": FakeLoadedModel(tokenizer)}
-    for name, vectors in embeddings.items():
-        ti = TextualInversionModelRaw()
-        ti.embedding, ti.embedding_2 = vectors if isinstance(vectors, tuple) else (vectors, None)
+    for name, ti in embeddings.items():
+        if not isinstance(ti, TextualInversionModelRaw):
+            vectors, ti = ti, TextualInversionModelRaw()
+            ti.embedding, ti.embedding_2 = vectors if isinstance(vectors, tuple) else (vectors, None)
         models[name] = SimpleNamespace(
             model=ti, config=SimpleNamespace(base=base), model_in_ram=lambda m=ti: nullcontext(m)
         )
@@ -363,36 +381,195 @@ def _encode_with_embeddings(width, prompt, embeddings, base=BaseModelType.Stable
     context.models.load.side_effect = load
     context.models.load_by_attrs.side_effect = UnknownModelException
     context.config.get.return_value.log_tokenization = False
-    clip = SimpleNamespace(text_encoder="encoder", tokenizer="tokenizer", loras=[], skipped_layers=0)
-    pooled = width == 1280
-    result = SDXLPromptInvocationBase().run_clip_compel(context, clip, prompt, pooled, "lora_te_", False)
+    return context, clips
+
+
+def _encode_with_embeddings(width, prompt, embeddings, base=BaseModelType.StableDiffusionXL, zero_on_empty=False):
+    """Run run_clip_compel on the encoder of the given width. Only CLIP-G is asked for the pooled output."""
+    context, clips = _sdxl_context(embeddings, base)
+    result = SDXLPromptInvocationBase().run_clip_compel(
+        context, clips[width], prompt, width == 1280, "lora_te_", zero_on_empty
+    )
     return result, context
+
+
+def _saved_embeds(invocation_type, embeddings, **fields):
+    """Run a prompt node with CLIP-L as its first encoder and return the conditioning it saves."""
+    context, clips = _sdxl_context(embeddings)
+    context.conditioning.save.return_value = "conditioning"
+    if "clip2" in invocation_type.model_fields:
+        fields["clip2"] = clips[1280]
+    invocation_type.model_construct(clip=clips[768], **fields).invoke(context)
+    return context.conditioning.save.call_args.args[0].conditionings[0]
 
 
 def _vectors(width, seed=1):
     return torch.randn((2, width), generator=torch.Generator().manual_seed(seed))
 
 
+@pytest.mark.parametrize("zero_on_empty", [False, True])
 @pytest.mark.parametrize(("width", "other_width"), [(768, 1280), (1280, 768)])
 @pytest.mark.parametrize(
     ("prompt", "without_trigger"),
-    [("a <x> b", "a b"), ("a (<x>)0.5 b", "a ()0.5 b"), ("(<x>)0.5", ""), ("<x> a <x>", "a"), ("a <x>++ b", "a b")],
+    [
+        # A reference is the prompt with only the trigger and what applied to it alone deleted: the space stays.
+        ("a <x> b", "a  b"),
+        ("<x> a <x>", " a "),
+        ("a <x>++ b", "a  b"),
+        ("a (<x>)0.5 b", "a  b"),
+        ("(a <x>)1.5 b", "(a )1.5 b"),
+        ("a++ (<x>)0.5 b", "a++  b"),
+        ("(a)1.50 <x>- b", "(a)1.50  b"),
+        ("a <x>.attend(1.5) b", "a  b"),
+        ('"a <x>".attend(1.5) b', '"a ".attend(1.5) b'),
+        ("((<x>)1.5)0.5 b", " b"),
+        ("(<x> <x>)0.5 b", " b"),
+        # To the tokenizer ",," is not ", ,".
+        ("a, <x>, b", "a, , b"),
+        ("a, (<x>)0.5, b", "a, , b"),
+        ("a <x>, b", "a , b"),
+        ("a. <x> b", "a.  b"),
+        ("(a, <x>, b)1.5", "(a, , b)1.5"),
+        ("(<x>)", ""),
+        ("(<x>)0.5", ""),
+        ("<x>", ""),
+        ('("(<x>)0.5", "b").and()', '("", "b").and()'),
+        ("(<x>, b).and()", '("", b).and()'),
+        ('("(<x>)0.5", "b").add()', '("", "b").add()'),
+        (r"a \(<x>\) b", r"a \(\) b"),
+        # compel reads the dot of this name as syntax inside parentheses.
+        ("a (<x.1>)0.5 b", "a  b"),
+        ('"<x>"1.5 b', " b"),
+        # compel allows space before ".attend" and before its bracket.
+        ("a <x> .attend(1.5) b", "a  b"),
+        ("a (<x>) .attend(1.5) b", "a  b"),
+        ('a "<x>" .attend(1.5) b', "a  b"),
+        ("a <x>.attend (1.5) b", "a  b"),
+        ("<x> .attend(0.5)", ""),
+        # Nothing but space is left.
+        (" <x> ", ""),
+        # An escaped quote does not open a quoted part.
+        (r'\" "<x>" b', r"\"  b"),
+        (r'a \" "<x>"1.5 b', r"a \"  b"),
+        ("a \ue000 b <x>", "a \ue000 b "),
+    ],
 )
 @torch.no_grad()
-def test_sdxl_leaves_out_an_embedding_made_only_for_the_other_encoder(width, other_width, prompt, without_trigger):
-    (cond, pooled), context = _encode_with_embeddings(width, prompt, {"x": _vectors(other_width)})
-    (expected, expected_pooled), _ = _encode_with_embeddings(width, without_trigger, {})
+def test_sdxl_leaves_out_an_embedding_made_only_for_the_other_encoder(
+    width, other_width, prompt, without_trigger, zero_on_empty
+):
+    embeddings = {name: _vectors(other_width) for name in ("x", "x.1")}
+    (cond, pooled), context = _encode_with_embeddings(width, prompt, embeddings, zero_on_empty=zero_on_empty)
+    (expected, expected_pooled), _ = _encode_with_embeddings(width, without_trigger, {}, zero_on_empty=zero_on_empty)
 
     torch.testing.assert_close(cond, expected)
     torch.testing.assert_close(pooled, expected_pooled)
     context.logger.warning.assert_called_once()
     message = context.logger.warning.call_args.args[0]
-    assert '"x"' in message and str(width) in message and str(other_width) in message
+    assert '"x' in message and str(width) in message and str(other_width) in message
+
+
+@pytest.mark.parametrize("width", [768, 1280])
+@pytest.mark.parametrize(("prompt", "without_trigger"), [("<x>", ""), ("(<x>)0.5", ""), ("a (<x>)0.5 b", "a  b")])
+@torch.no_grad()
+def test_sdxl_conditioning_does_not_depend_on_finding_the_text(monkeypatch, width, prompt, without_trigger):
+    # The text without the trigger is a best effort; this is what remains when it finds no candidate.
+    monkeypatch.setattr("invokeai.app.invocations.text_encoder.compel._removal_candidates", lambda *args: iter(()))
+    (cond, _), _ = _encode_with_embeddings(width, prompt, {"x": _vectors(2048 - width)}, zero_on_empty=True)
+    (expected, _), _ = _encode_with_embeddings(width, without_trigger, {}, zero_on_empty=True)
+
+    torch.testing.assert_close(cond, expected)
 
 
 @pytest.mark.parametrize(
     ("prompt", "without_trigger"),
-    [("a <x> <y> b", "a <y> b"), ('("a <y>", "<x>").and()', '("a <y>", "").and()')],
+    [
+        ("a <x>.swap(b) b", 'a "".swap(b) b'),
+        ("a b.swap(<x> a) b", "a b.swap(a) b"),
+        ("a <x>.swap(<x>) b", "a b"),
+        ('"a <x>".swap(b)', '"a".swap(b)'),
+        # The sign belongs to the word the first trigger is glued to.
+        ("b<x>- <x>.attend(-)", "b-"),
+    ],
+)
+def test_removing_a_trigger_keeps_the_parsed_prompt(prompt, without_trigger):
+    # Structure only: compel 2.4.0 cannot encode .swap().
+    conjunction, _ = compel_module._remove_triggers(prompt, ["x"], with_text=False)
+
+    assert conjunction == Compel.parse_prompt_string(without_trigger)
+
+
+@torch.no_grad()
+def test_sdxl_prompt_node_keeps_the_clauses_of_both_encoders_aligned():
+    prompt = '("(<x>)0.5", "b").and()'
+    embeddings = {"x": _vectors(1280)}
+    embeds = _saved_embeds(SDXLCompelPromptInvocation, embeddings, prompt=prompt, style="").embeds
+    (clip_l, _), _ = _encode_with_embeddings(768, '("", "b").and()', {})
+    (clip_g, _), _ = _encode_with_embeddings(1280, prompt, embeddings)
+
+    torch.testing.assert_close(embeds[..., :768], clip_l)
+    torch.testing.assert_close(embeds[..., 768:], clip_g)
+    assert (embeds[..., :768].abs().sum(dim=-1) > 0).all()
+
+
+@pytest.mark.parametrize(
+    ("prompt", "without_trigger"),
+    [
+        ("a (<x>)0.5 b", "a  b"),
+        ("(<x>, b).and()", '("", b).and()'),
+        # compel cannot weight the parts of .and() when it is also asked for the pooled output, as CLIP-G is.
+        ('("a <x>", "b").and(1, 0.5)', '("a ", "b").and(1, 0.5)'),
+    ],
+)
+@torch.no_grad()
+def test_sd1_prompt_node_wired_to_sdxl_clip_leaves_out_the_other_encoders_embedding(prompt, without_trigger):
+    embeds = _saved_embeds(CompelInvocation, {"x": _vectors(1280)}, prompt=prompt).embeds
+    expected = _saved_embeds(CompelInvocation, {}, prompt=without_trigger).embeds
+
+    torch.testing.assert_close(embeds, expected)
+
+
+@torch.no_grad()
+def test_sdxl_reads_a_dual_embedding_with_a_one_dimensional_clip_g(tmp_path):
+    clip_l, clip_g = _vectors(768)[:1], _vectors(1280)[:1]
+    results = []
+    for name, stored_clip_g in (("flat", clip_g[0].clone()), ("matrix", clip_g)):
+        save_file({"clip_g": stored_clip_g, "clip_l": clip_l}, tmp_path / f"{name}.safetensors")
+        ti = TextualInversionModelRaw.from_checkpoint(tmp_path / f"{name}.safetensors")
+        (cond, _), _ = _encode_with_embeddings(768, "a <x> b", {"x": ti})
+        results.append(cond)
+
+    (without, _), _ = _encode_with_embeddings(768, "a b", {})
+    torch.testing.assert_close(results[0], results[1])
+    assert results[0].shape != without.shape or not torch.allclose(results[0], without)
+
+
+@torch.no_grad()
+def test_sdxl_encodes_the_prompt_as_written_when_no_embedding_is_left_out(monkeypatch):
+    prompt = "a <x>  (b)1.50"
+    parsed, pooled_texts = [], []
+    parse = Compel.parse_prompt_string
+    get_pooled = EmbeddingsProvider.get_pooled_embeddings
+
+    def record_parse(text):
+        parsed.append(text)
+        return parse(text)
+
+    def record_pooled(provider, texts, *args, **kwargs):
+        pooled_texts.extend(texts)
+        return get_pooled(provider, texts, *args, **kwargs)
+
+    monkeypatch.setattr(Compel, "parse_prompt_string", record_parse)
+    monkeypatch.setattr(EmbeddingsProvider, "get_pooled_embeddings", record_pooled)
+    _encode_with_embeddings(1280, prompt, {"x": _vectors(1280)})
+
+    assert parsed == [prompt]
+    assert pooled_texts == [prompt]
+
+
+@pytest.mark.parametrize(
+    ("prompt", "without_trigger"),
+    [("a <x> <y> b", "a  <y> b"), ('("a <y>", "<x>").and()', '("a <y>", "").and()')],
 )
 @torch.no_grad()
 def test_sdxl_still_applies_the_other_embeddings_of_a_prompt(prompt, without_trigger):

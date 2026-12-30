@@ -1,10 +1,18 @@
+import itertools
 import re
 from contextlib import contextmanager
-from typing import Iterator, List, Optional, Tuple, Union, cast
+from typing import Iterable, Iterator, List, Optional, Tuple, Union, cast
 
 import torch
 from compel import Compel, ReturnedEmbeddingsType, SplitLongTextMode
-from compel.prompt_parser import Blend, Conjunction, CrossAttentionControlSubstitute, FlattenedPrompt, Fragment
+from compel.prompt_parser import (
+    BaseFragment,
+    Blend,
+    Conjunction,
+    CrossAttentionControlSubstitute,
+    FlattenedPrompt,
+    Fragment,
+)
 from transformers import CLIPTextModel, CLIPTextModelWithProjection, CLIPTokenizer
 
 from invokeai.app.invocations.baseinvocation import BaseInvocation, BaseInvocationOutput, invocation, invocation_output
@@ -47,45 +55,160 @@ from invokeai.backend.util.devices import TorchDevice
 _OTHER_SDXL_ENCODER_WIDTH = {768: 1280, 1280: 768}
 
 
-def _skip_other_encoder_embeddings(
-    context: InvocationContext,
-    ti_list: list[tuple[str, TextualInversionModelRaw]],
-    prompt: str,
-    encoder_width: int,
-) -> str:
-    """Leave out embeddings that only have vectors for the other SDXL text encoder.
+# What compel lets follow a word or a group to weight it. Only ".attend(...)" may have space before it and its bracket.
+_WEIGHT_OPERATOR = re.compile(r"\++|-+|[ \n\t\r]*\.attend[ \n\t\r]*\([^()]*\)|-?\d*\.?\d+")
 
-    Removes them from `ti_list` in place and returns the prompt without their triggers.
+
+def _without_mark_in_fragments(fragments: list[BaseFragment], mark: str) -> list[BaseFragment]:
+    """Remove `mark` from parsed fragments, joining neighbors of equal weight as compel's parser does."""
+    result: list[BaseFragment] = []
+    for fragment in fragments:
+        if isinstance(fragment, CrossAttentionControlSubstitute):
+            original = _without_mark_in_fragments(fragment.original, mark)
+            edited = _without_mark_in_fragments(fragment.edited, mark)
+            if original or edited:
+                result.append(CrossAttentionControlSubstitute(original, edited, options=dict(fragment.options)))
+            continue
+        assert isinstance(fragment, Fragment)
+        if mark in fragment.text:
+            text = " ".join(word for word in fragment.text.replace(mark, "").split(" ") if word)
+            if not text:
+                continue
+            fragment = Fragment(text, fragment.weight)
+        previous = result[-1] if result else None
+        if isinstance(previous, Fragment) and previous.weight == fragment.weight:
+            result[-1] = Fragment(f"{previous.text} {fragment.text}", fragment.weight)
+        else:
+            result.append(fragment)
+    return result
+
+
+def _without_mark(conjunction: Conjunction, mark: str) -> Conjunction:
+    """Remove `mark` from a parsed prompt. A clause with nothing left stays, as the empty clause "" parses."""
+
+    def _clause(prompt: FlattenedPrompt) -> FlattenedPrompt:
+        return FlattenedPrompt(_without_mark_in_fragments(prompt.children, mark) or [Fragment("")])
+
+    prompts = [
+        Blend([_clause(p) for p in prompt.prompts], prompt.weights, prompt.normalize_weights)
+        if isinstance(prompt, Blend)
+        else _clause(prompt)
+        for prompt in conjunction.prompts
+    ]
+    return Conjunction(prompts, conjunction.weights, lora_weights=conjunction.lora_weights)
+
+
+def _removal_candidates(text: str, at: int) -> Iterator[str]:
+    """Ways to delete the mark at `text[at]`, the one that takes the most with it first.
+
+    A candidate may take along a weight, or brackets or quotes that hold nothing else, or leave the empty clause "". It
+    never takes space around them along: ", ," and ",," are different tokens. These are guesses: the caller keeps only
+    what compel parses as intended.
     """
+    spans: list[tuple[int, int]] = []
+    start, end = at, at + 1
+    while True:
+        spans.append((start, end))
+        if operator := _WEIGHT_OPERATOR.match(text, end):
+            end = operator.end()
+            spans.append((start, end))
+        before, after = text[:start].rstrip(), text[end:].lstrip()
+        brackets = before.endswith("(") and not before.endswith("\\(") and after.startswith(")")
+        # An even number of unescaped quotes before a quote means that it opens a quoted part.
+        quotes = before.endswith('"') and after.startswith('"') and before[:-1].replace('\\"', "").count('"') % 2 == 0
+        if not (brackets or quotes):
+            break
+        start, end = len(before) - 1, len(text) - len(after) + 1
+
+    for replacement in ("", '""'):
+        # Each span holds the one before it.
+        for start, end in reversed(spans):
+            yield text[:start] + replacement + text[end:]
+
+
+def _parses_as(text: str, conjunction: Conjunction, mark: str) -> bool:
+    try:
+        return _without_mark(Compel.parse_prompt_string(text), mark) == conjunction
+    except Exception:
+        # A candidate may be no valid prompt at all, and compel raises more than its own parsing errors for one.
+        return False
+
+
+def _remove_triggers(prompt: str, names: Iterable[str], with_text: bool) -> tuple[Conjunction, Optional[str]]:
+    """Return `prompt` as if it had been written without the triggers of `names`, parsed and as text.
+
+    The parsed form is what to encode: weights and clauses of everything else are those of the original prompt. A prompt
+    of which nothing is left to encode counts as empty, and its text is "". That includes space and empties typed next to
+    a trigger, as in `<x> ""`, `("" <x>)1.5` or `<x> " "`.
+
+    Otherwise the text is what compel reads from text, the pooled output. Finding it takes a parse per candidate, so it
+    is None unless `with_text`. It is a best effort, which the parsed form does not depend on.
+    """
+    # Stands in for the triggers while the prompt is parsed. To compel it is an ordinary word, like "<name>", but a
+    # name may also hold characters that compel reads as syntax, such as "." or ",". The prompt must not contain it.
+    mark = next(char for char in map(chr, itertools.count(0xE000)) if char not in prompt)
+    for name in names:
+        prompt = prompt.replace(f"<{name}>", mark)
+    conjunction = _without_mark(Compel.parse_prompt_string(prompt), mark)
+    if conjunction == Compel.parse_prompt_string(""):
+        return conjunction, ""
+    if not with_text:
+        return conjunction, None
+
+    while (at := prompt.find(mark)) >= 0:
+        prompt = next(
+            (text for text in _removal_candidates(prompt, at) if _parses_as(text, conjunction, mark)),
+            # No candidate parses as intended: delete the trigger alone.
+            prompt[:at] + prompt[at + 1 :],
+        )
+    return conjunction, prompt
+
+
+def _skip_other_encoder_embeddings(
+    context: InvocationContext, ti_list: list[tuple[str, TextualInversionModelRaw]], encoder_width: int
+) -> list[str]:
+    """Remove embeddings that only have vectors for the other SDXL text encoder from `ti_list`, and name them."""
     other_width = _OTHER_SDXL_ENCODER_WIDTH.get(encoder_width)
     # A dict keeps the prompt order and names a repeated trigger once. Any other width is left for apply_ti to reject.
+    # The width is the last dimension: a file may store a single vector without the first.
     skipped = dict.fromkeys(
         name
         for name, ti in ti_list
-        if {v.shape[1] for v in (ti.embedding, ti.embedding_2) if v is not None} == {other_width}
+        if {v.shape[-1:] for v in (ti.embedding, ti.embedding_2) if v is not None} == {(other_width,)}
     )
-    if not skipped:
-        return prompt
-
-    # In place: load_textual_inversions clears this list, so no other reference may keep the tensors alive.
-    ti_list[:] = [(name, ti) for name, ti in ti_list if name not in skipped]
+    if skipped:
+        # In place: load_textual_inversions clears this list, so no other reference may keep the tensors alive.
+        ti_list[:] = [(name, ti) for name, ti in ti_list if name not in skipped]
     for name in skipped:
         context.logger.warning(
             f'Skipping embedding "{name}" (token dimension {other_width}) for the text encoder with token dimension'
             f" {encoder_width}."
         )
-        # Left in the text, the trigger and its weight ("<name>++") would be read as words.
-        prompt = re.sub(rf"<{re.escape(name)}>[+-]*", " ", prompt)
-
-    # A weighted group that is now empty, e.g. "( )0.5", parses to no prompts, which compel cannot encode.
-    return prompt if Compel.parse_prompt_string(prompt).prompts else ""
+    return list(skipped)
 
 
 @contextmanager
 def _patched_clip(
-    context: InvocationContext, clip: CLIPField, text_encoder_info: LoadedModel, prompt: str, lora_prefix: str
-) -> Iterator[tuple[CLIPTextModel | CLIPTextModelWithProjection, CLIPTokenizer, TextualInversionManager, str]]:
-    """Patch the encoder for `prompt`. The yielded prompt is the one to encode with it."""
+    context: InvocationContext,
+    clip: CLIPField,
+    text_encoder_info: LoadedModel,
+    prompt: str,
+    lora_prefix: str,
+    with_text: bool,
+) -> Iterator[
+    tuple[
+        CLIPTextModel | CLIPTextModelWithProjection,
+        CLIPTokenizer,
+        TextualInversionManager,
+        Conjunction,
+        Optional[str],
+    ]
+]:
+    """Patch the encoder for `prompt`.
+
+    The yielded conjunction and text are the prompt to encode with this encoder, parsed and as text. The text is "" if
+    nothing of the prompt is left for this encoder, and may be None if `with_text` is False.
+    """
 
     def _lora_loader() -> Iterator[PatchSpec]:
         for lora in clip.loras:
@@ -109,16 +232,21 @@ def _patched_clip(
         # Apply CLIP Skip after LoRA to prevent LoRA application from failing on skipped layers.
         ModelPatcher.apply_clip_skip(text_encoder, clip.skipped_layers),
     ):
+        skipped: list[str] = []
         if ti_list and text_encoder_info.config.base == BaseModelType.StableDiffusionXL:
             encoder_width = text_encoder.get_input_embeddings().weight.shape[1]
-            prompt = _skip_other_encoder_embeddings(context, ti_list, prompt, encoder_width)
+            skipped = _skip_other_encoder_embeddings(context, ti_list, encoder_width)
 
         with ModelPatcher.apply_ti(
             tokenizer, text_encoder, ti_list, temporary_host_allocation=text_encoder_info.temporary_host_allocation
         ) as (patched_tokenizer, ti_manager):
             context.util.signal_progress("Building conditioning")
             assert isinstance(tokenizer, CLIPTokenizer)
-            yield text_encoder, patched_tokenizer, ti_manager, prompt
+            if skipped:
+                conjunction, text = _remove_triggers(prompt, skipped, with_text)
+            else:
+                conjunction, text = Compel.parse_prompt_string(prompt), prompt
+            yield text_encoder, patched_tokenizer, ti_manager, conjunction, text
 
 
 @invocation(
@@ -148,11 +276,12 @@ class CompelInvocation(BaseInvocation):
     @torch.no_grad()
     def invoke(self, context: InvocationContext) -> ConditioningOutput:
         text_encoder_info = context.models.load(self.clip.text_encoder)
-        with _patched_clip(context, self.clip, text_encoder_info, self.prompt, "lora_te_") as (
+        with _patched_clip(context, self.clip, text_encoder_info, self.prompt, "lora_te_", with_text=False) as (
             text_encoder,
             patched_tokenizer,
             ti_manager,
-            encoder_prompt,
+            conjunction,
+            _,
         ):
             assert isinstance(text_encoder, CLIPTextModel)
             compel = Compel(
@@ -164,8 +293,6 @@ class CompelInvocation(BaseInvocation):
                 device=text_encoder_info.compute_device,
                 split_long_text_mode=SplitLongTextMode.SENTENCES,
             )
-
-            conjunction = Compel.parse_prompt_string(encoder_prompt)
 
             if context.config.get().log_tokenization:
                 log_tokenization_for_conjunction(conjunction, patched_tokenizer)
@@ -190,6 +317,28 @@ class CompelInvocation(BaseInvocation):
 class SDXLPromptInvocationBase:
     """Prompt processor for SDXL models."""
 
+    def _zero_conditioning(
+        self, text_encoder_info: LoadedModel, get_pooled: bool
+    ) -> Tuple[torch.Tensor, Optional[torch.Tensor]]:
+        cpu_text_encoder = text_encoder_info.model
+        assert isinstance(cpu_text_encoder, torch.nn.Module)
+        c = torch.zeros(
+            (
+                1,
+                cpu_text_encoder.config.max_position_embeddings,
+                cpu_text_encoder.config.hidden_size,
+            ),
+            dtype=cpu_text_encoder.dtype,
+        )
+        if get_pooled:
+            c_pooled = torch.zeros(
+                (1, cpu_text_encoder.config.hidden_size),
+                dtype=c.dtype,
+            )
+        else:
+            c_pooled = None
+        return c, c_pooled
+
     def run_clip_compel(
         self,
         context: InvocationContext,
@@ -202,32 +351,19 @@ class SDXLPromptInvocationBase:
         text_encoder_info = context.models.load(clip_field.text_encoder)
         # return zero on empty
         if prompt == "" and zero_on_empty:
-            cpu_text_encoder = text_encoder_info.model
-            assert isinstance(cpu_text_encoder, torch.nn.Module)
-            c = torch.zeros(
-                (
-                    1,
-                    cpu_text_encoder.config.max_position_embeddings,
-                    cpu_text_encoder.config.hidden_size,
-                ),
-                dtype=cpu_text_encoder.dtype,
-            )
-            if get_pooled:
-                c_pooled = torch.zeros(
-                    (1, cpu_text_encoder.config.hidden_size),
-                    dtype=c.dtype,
-                )
-            else:
-                c_pooled = None
-            return c, c_pooled
+            return self._zero_conditioning(text_encoder_info, get_pooled)
 
-        with _patched_clip(context, clip_field, text_encoder_info, prompt, lora_prefix) as (
+        with _patched_clip(context, clip_field, text_encoder_info, prompt, lora_prefix, with_text=get_pooled) as (
             text_encoder,
             patched_tokenizer,
             ti_manager,
+            conjunction,
             encoder_prompt,
         ):
             assert isinstance(text_encoder, (CLIPTextModel, CLIPTextModelWithProjection))
+            # A prompt that held only left-out triggers is empty for this encoder.
+            if encoder_prompt == "" and zero_on_empty:
+                return self._zero_conditioning(text_encoder_info, get_pooled)
 
             text_encoder = cast(CLIPTextModel, text_encoder)
             compel = Compel(
@@ -242,8 +378,6 @@ class SDXLPromptInvocationBase:
                 split_long_text_mode=SplitLongTextMode.SENTENCES,
             )
 
-            conjunction = Compel.parse_prompt_string(encoder_prompt)
-
             if context.config.get().log_tokenization:
                 # TODO: better logging for and syntax
                 log_tokenization_for_conjunction(conjunction, patched_tokenizer)
@@ -251,6 +385,7 @@ class SDXLPromptInvocationBase:
             # TODO: ask for optimizations? to not run text_encoder twice
             c, _options = compel.build_conditioning_tensor_for_conjunction(conjunction)
             if get_pooled:
+                assert encoder_prompt is not None
                 c_pooled = compel.conditioning_provider.get_pooled_embeddings([encoder_prompt])
             else:
                 c_pooled = None
