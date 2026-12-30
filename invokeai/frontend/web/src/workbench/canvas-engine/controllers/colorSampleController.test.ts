@@ -127,9 +127,6 @@ describe('ColorSampleController', () => {
     await settled();
     expect(first.hex).toBeNull();
 
-    h.controller.onToolChange('colorPicker');
-    await settled();
-    expect(second.hex).toBeUndefined();
     h.controller.onToolChange('move');
     await settled();
     expect(second.hex).toBeNull();

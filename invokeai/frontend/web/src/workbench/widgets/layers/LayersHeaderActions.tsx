@@ -2,6 +2,7 @@ import type { ComponentProps } from 'react';
 
 import { HStack, Icon, Menu, Portal, Text } from '@chakra-ui/react';
 import { IconButton, MenuContent } from '@platform/ui';
+import { pointMenuPositioning } from '@platform/ui/Menu';
 import { PlusIcon } from 'lucide-react';
 import { Fragment, useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -77,10 +78,7 @@ export const LayersHeaderActions = () => {
 
 /** The same add-layer menu opened at a right-click in the tree's empty space. */
 export const AddLayerContextMenu = ({ anchor, onClose }: { anchor: LayerSurfaceAnchor; onClose: () => void }) => {
-  const positioning = useMemo<MenuPositioning>(
-    () => ({ getAnchorRect: () => anchor, placement: 'bottom-start' }),
-    [anchor]
-  );
+  const positioning = useMemo<MenuPositioning>(() => pointMenuPositioning(() => anchor), [anchor]);
   const handleOpenChange = useCallback(
     (details: { open: boolean }) => {
       if (!details.open) {

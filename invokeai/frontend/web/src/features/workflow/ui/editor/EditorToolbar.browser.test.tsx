@@ -10,7 +10,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const toolbarMocks = vi.hoisted(() => ({
   exportWorkflowAsPng: vi.fn(),
   error: vi.fn(),
-  fitView: vi.fn(),
   getNodes: vi.fn(() => [{ id: 'seed' }]),
   getNodesBounds: vi.fn(() => ({ x: 12, y: 34, width: 56, height: 78 })),
   info: vi.fn(),
@@ -106,6 +105,7 @@ const render = async (
             {...arrangeProps}
             nodeOpacity={nodeOpacity}
             tool="pan"
+            onFitView={vi.fn()}
             onNodeOpacityChange={vi.fn()}
             onToolChange={vi.fn()}
           />
@@ -179,6 +179,7 @@ describe('editor toolbar', () => {
               nodeOpacity={1}
               tool="pan"
               updatableNodeCount={2}
+              onFitView={vi.fn()}
               onNodeOpacityChange={vi.fn()}
               onToolChange={vi.fn()}
               onUpdateNodes={onUpdateNodes}

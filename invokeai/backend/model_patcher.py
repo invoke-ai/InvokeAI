@@ -6,7 +6,7 @@ import math
 import pickle
 from collections.abc import Callable
 from contextlib import AbstractContextManager, contextmanager, nullcontext
-from typing import Any, Generator, Iterator, List, Optional, Tuple, Type, Union
+from typing import Any, Generator, Iterator, List, Optional, Tuple, Union
 
 import torch
 from diffusers.models.unets.unet_2d_condition import UNet2DConditionModel
@@ -22,26 +22,6 @@ from invokeai.backend.util.ram import model_load_oom_boundary
 
 
 class ModelPatcher:
-    @staticmethod
-    @contextmanager
-    def patch_unet_attention_processor(unet: UNet2DConditionModel, processor_cls: Type[Any]):
-        """A context manager that patches `unet` with the provided attention processor.
-
-        Args:
-            unet (UNet2DConditionModel): The UNet model to patch.
-            processor (Type[Any]): Class which will be initialized for each key and passed to set_attn_processor(...).
-        """
-        unet_orig_processors = unet.attn_processors
-
-        # create separate instance for each attention, to be able modify each attention separately
-        unet_new_processors = {key: processor_cls() for key in unet_orig_processors.keys()}
-        try:
-            unet.set_attn_processor(unet_new_processors)
-            yield None
-
-        finally:
-            unet.set_attn_processor(unet_orig_processors)
-
     @classmethod
     @contextmanager
     def apply_ti(
@@ -65,6 +45,9 @@ class ModelPatcher:
         # For references to the current discussion please see https://github.com/invoke-ai/InvokeAI/pull/4817
         pad_to_multiple_of = 8
 
+        def _skip_init_weights(module: torch.nn.Module) -> None:
+            pass
+
         def _resize_embeddings(
             new_num_tokens: int | None, *, restore: torch.Tensor | None = None
         ) -> torch.nn.Embedding:
@@ -78,7 +61,14 @@ class ModelPatcher:
                 if restore is not None:
                     # Rebind before the same-size resize refreshes metadata. Cleanup cannot assume room for a new table.
                     text_encoder.get_input_embeddings().weight.data = restore
-                return text_encoder.resize_token_embeddings(new_num_tokens, pad_to_multiple_of, mean_resizing=False)
+                # mean_resizing=False still calls the model's _init_weights on the new table. Whether that reaches a
+                # random init depends on the transformers version (CLIP's override ignores a bare embedding in 5.10
+                # but chains to the base class's normal init in 5.24), so skip it explicitly.
+                text_encoder._init_weights = _skip_init_weights
+                try:
+                    return text_encoder.resize_token_embeddings(new_num_tokens, pad_to_multiple_of, mean_resizing=False)
+                finally:
+                    del text_encoder._init_weights
 
         embedding_dim = text_encoder.get_input_embeddings().weight.shape[1]
 
