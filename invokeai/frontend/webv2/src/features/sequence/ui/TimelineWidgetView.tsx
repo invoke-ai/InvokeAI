@@ -53,6 +53,7 @@ import {
   TIMELINE_ITEM_ATTRIBUTE,
   TIMELINE_ORIGIN_ATTRIBUTE,
 } from './timelineDnd';
+import { TimelineInspector } from './TimelineInspector';
 import { TimelineToolbar } from './TimelineToolbar';
 
 /** The slice of the widget runtime the timeline registers its rebindable keys with. */
@@ -368,9 +369,12 @@ export const TimelineEditor = ({ runtime }: { runtime: TimelineRuntimeApi }) => 
     >
       {/* Remounted per language so titles and the captured `edit`'s toasts follow it. */}
       <TimelineHotkeys key={i18n.language} run={runCommand} runtime={runtime} />
-      <Box ref={monitorRef} flex={`0 0 ${monitorPct}%`} minH="0">
-        <SequenceMonitor player={player} />
-      </Box>
+      <Flex ref={monitorRef} flex={`0 0 ${monitorPct}%`} minH="0">
+        <Box flex="1" minW="0">
+          <SequenceMonitor player={player} />
+        </Box>
+        <TimelineInspector />
+      </Flex>
       <ResizeHandle
         label={t('widgets.timeline.monitor.resize')}
         max={MONITOR_MAX_PCT}

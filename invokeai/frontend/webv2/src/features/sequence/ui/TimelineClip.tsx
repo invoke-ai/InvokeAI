@@ -19,6 +19,7 @@ import {
   splitClip,
   trimClip,
   unlinkClip,
+  soundBlend,
 } from '@features/sequence/core/edits';
 import { TICKS_PER_SECOND } from '@features/sequence/core/ticks';
 import {
@@ -205,6 +206,9 @@ export const TimelineClip = ({
     galleryVideoAudioPeaksOptions(captureAccountScope(), clip.source.videoName, wave !== null)
   );
   const drawsWave = wave !== null && peaks !== undefined;
+  // A blended edge fades as its transition does, whatever the clip's own fade.
+  // shortcut: drawn as a linear ramp over the blend; the render's is a qsin curve, and a dip's covers its second half.
+  const blend = useTimeline((state) => soundBlend(state.document, clip), Object.is);
   // A gesture in progress shows only pictures already grabbed, so a drag does not queue a grab per pointer move.
   const isPreviewing = useTimeline((state) => isPreviewed(state, clip) !== null);
   const isSelected = useTimeline((state) => state.selectedId === clip.id);
@@ -435,7 +439,13 @@ export const TimelineClip = ({
           />
         ))}
         {drawsWave ? (
-          <ClipWaveform fadeIn={clip.fadeIn} fadeOut={clip.fadeOut} gainDb={clip.gainDb} peaks={peaks} wave={wave} />
+          <ClipWaveform
+            fadeIn={blend.fadeIn ?? clip.fadeIn}
+            fadeOut={blend.fadeOut ?? clip.fadeOut}
+            gainDb={clip.gainDb}
+            peaks={peaks}
+            wave={wave}
+          />
         ) : null}
         {clip.hideName && clip.linkId === null ? null : (
           <HStack

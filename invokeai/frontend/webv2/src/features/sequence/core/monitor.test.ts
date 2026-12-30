@@ -179,6 +179,13 @@ describe('monitorFrame', () => {
     expect(sound([...TRACKS.slice(0, 3), track('a2', 'audio', { solo: true })])).toMatchObject({ videoName: 's2.mp4' });
     expect(sound([...TRACKS.slice(0, 3), track('a2', 'audio', { off: true, solo: true })])).toBeNull();
   });
+
+  it('plays a sound clip at its gain, a boost at full volume', () => {
+    const volume = (gainDb: number) =>
+      monitorFrame(makeDocument({ clips: [makeClip('s', { gainDb }, 'audio')], format: FORMAT_24 }), 0).sound!.volume;
+    expect(volume(-20)).toBeCloseTo(0.1);
+    expect(volume(6)).toBe(1);
+  });
 });
 
 describe('takeDocument', () => {

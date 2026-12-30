@@ -1,7 +1,15 @@
 /* oxlint-disable react-perf/jsx-no-new-object-as-prop */
 import { ChakraProvider } from '@chakra-ui/react';
 import { DndContext } from '@dnd-kit/core';
-import { acceptCandidate, markInOut, moveClip, setInOut, updateTrack } from '@features/sequence/core/edits';
+import {
+  acceptCandidate,
+  addClip,
+  markInOut,
+  moveClip,
+  setClipSound,
+  setInOut,
+  updateTrack,
+} from '@features/sequence/core/edits';
 import {
   FORMAT_24,
   FRAME_24,
@@ -299,6 +307,22 @@ describe('sequence monitor', () => {
     const { end } = store.getSnapshot().document.inOut!;
     await vi.waitFor(() => expect(playhead()).toBeGreaterThan(end + 0.2 * SECOND), { timeout: 3000 });
     expect(button('Pause')).not.toBeNull();
+  });
+
+  it('plays a sound at its gain, following a change to it while it plays', async () => {
+    const heard = host.querySelector('audio')!;
+    // Long enough that a slow machine loads it before the playhead has passed it.
+    const one = makeClip(
+      'sound',
+      { source: { in: 0, out: 4 * SECOND, stream: 'audio', videoName: 'one.mp4' } },
+      'audio'
+    );
+    await act(() => store.edit((doc) => addClip(doc, one, { fps: 24, height: 720, width: 1280 })));
+    await act(() => button('Play').click());
+    await vi.waitFor(() => expect(heard.paused).toBe(false), { timeout: 3000 });
+    expect(heard.volume).toBe(1);
+    await act(() => store.edit((doc) => setClipSound(doc, 'sound', { gainDb: -20 })));
+    await vi.waitFor(() => expect(heard.volume).toBeCloseTo(0.1));
   });
 
   it('keeps playing a one-frame loop, lap after lap', async () => {

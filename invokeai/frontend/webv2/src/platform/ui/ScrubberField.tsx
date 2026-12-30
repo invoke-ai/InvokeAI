@@ -39,6 +39,8 @@ const STEP_KEYS = new Set(['ArrowDown', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'E
 /** Where the label ends and the value begins, in px from the frame's left edge. */
 type TextExtents = { labelEnd: number; valueStart: number; width: number };
 
+export type ScrubberScale = { toTrack: (value: number) => number; fromTrack: (track: number) => number };
+
 type OwnProps = {
   label: string;
   value: number;
@@ -50,8 +52,12 @@ type OwnProps = {
   /** Looser clamps for typed and keyboard values (the track bounds apply to scrubbing). */
   inputMin?: number;
   inputMax?: number;
-  /** `value`, typing, keys and bounds stay in real units; `log` needs `min > 0`, else the track stays linear. */
-  scale?: 'linear' | 'log';
+  /**
+   * `value`, typing, keys and bounds stay in real units; `log` needs `min > 0`, else the track stays linear. A custom
+   * scale maps a value to its place on the track (`min`..`max` to 0..1) and back; both must be increasing everywhere,
+   * beyond the ends too, since a drag can run past them.
+   */
+  scale?: 'linear' | 'log' | ScrubberScale;
   stepFor?: (value: number, direction: 1 | -1) => number;
   defaultValue?: number;
   disabled?: boolean;
@@ -64,6 +70,11 @@ type OwnProps = {
   onChange: (value: number) => void;
   /** Once per gesture that called `onChange`, so previews can record one undo step; a drag keeps its first handler. */
   onChangeEnd?: (value: number) => void;
+  /**
+   * A typed value still open when the field unmounts commits as Enter would, through the handlers it was typed with,
+   * for a field that goes with what it edits (a selection) rather than stays.
+   */
+  commitTypedOnUnmount?: boolean;
 };
 
 export type ScrubberFieldProps = OwnProps & Omit<StackProps, keyof OwnProps | 'children' | 'defaultValue' | 'onChange'>;
@@ -215,6 +226,7 @@ export const ScrubberField = ({
   min,
   onChange,
   onChangeEnd,
+  commitTypedOnUnmount = false,
   scale = 'linear',
   step,
   stepFor,
@@ -233,7 +245,13 @@ export const ScrubberField = ({
   const [isDragging, setIsDragging] = useState(false);
   const [textExtents, setTextExtents] = useState<TextExtents | null>(null);
 
-  useMountEffect(() => () => gestureRef.current?.settle());
+  // With `commitTypedOnUnmount`, commits the open typed value; set as it is typed, cleared when typing ends.
+  const typedRef = useRef<(() => void) | null>(null);
+
+  useMountEffect(() => () => {
+    gestureRef.current?.settle();
+    typedRef.current?.();
+  });
 
   const measureText = useCallback((root: HTMLElement) => {
     const next = readTextExtents(root);
@@ -257,6 +275,10 @@ export const ScrubberField = ({
   // Unclamped, so a drag anchored beyond either end still moves relative to the real value.
   const toTrack = useCallback(
     (target: number): number => {
+      if (typeof scale === 'object') {
+        return scale.toTrack(target);
+      }
+
       if (!(span > 0)) {
         return 0;
       }
@@ -267,11 +289,16 @@ export const ScrubberField = ({
 
       return (target - min) / span;
     },
-    [isLog, min, span]
+    [isLog, min, scale, span]
   );
   const fromTrack = useCallback(
-    (track: number): number => (isLog ? min * Math.exp(track * span) : min + track * span),
-    [isLog, min, span]
+    (track: number): number => {
+      if (typeof scale === 'object') {
+        return scale.fromTrack(track);
+      }
+      return isLog ? min * Math.exp(track * span) : min + track * span;
+    },
+    [isLog, min, scale, span]
   );
   const fractionOf = useCallback((target: number): number => clamp(toTrack(target), 0, 1), [toTrack]);
   const trackPosition = (fraction: number): string =>
@@ -375,10 +402,27 @@ export const ScrubberField = ({
     [onChange, onChangeEnd, value]
   );
 
-  const startEditing = useCallback((draft: string, selectAll: boolean) => {
-    editSessionRef.current = { finished: false };
-    setEdit({ draft, selectAll });
-  }, []);
+  // With `commitTypedOnUnmount`, what commits the draft if the field unmounts while it is open.
+  const holdTyped = useCallback(
+    (draft: string) => {
+      const parsed = Number(draft.trim());
+
+      typedRef.current =
+        commitTypedOnUnmount && draft.trim() !== '' && Number.isFinite(parsed)
+          ? () => commitValue(clamp(parsed, typedMin, typedMax))
+          : null;
+    },
+    [commitTypedOnUnmount, commitValue, typedMax, typedMin]
+  );
+
+  const startEditing = useCallback(
+    (draft: string, selectAll: boolean) => {
+      editSessionRef.current = { finished: false };
+      holdTyped(draft);
+      setEdit({ draft, selectAll });
+    },
+    [holdTyped]
+  );
 
   // Restore slider focus on Enter/Escape, never blur: Tab and clicks already chose a destination.
   const finishEditing = useCallback(
@@ -390,6 +434,7 @@ export const ScrubberField = ({
       }
 
       session.finished = true;
+      typedRef.current = null;
       setEdit(null);
 
       if (restoreFocus) {
@@ -609,11 +654,15 @@ export const ScrubberField = ({
     }
   }, [disabled, startEditing, value]);
 
-  const handleInputChange = useCallback((event: ChangeEvent<HTMLInputElement>) => {
-    const draft = event.target.value;
+  const handleInputChange = useCallback(
+    (event: ChangeEvent<HTMLInputElement>) => {
+      const draft = event.target.value;
 
-    setEdit((current) => (current ? { ...current, draft } : current));
-  }, []);
+      holdTyped(draft);
+      setEdit((current) => (current ? { ...current, draft } : current));
+    },
+    [holdTyped]
+  );
   // Focus on attach: the editor mounts in response to the user's own click or keypress.
   const selectAll = edit?.selectAll ?? false;
   const attachEditor = useCallback(

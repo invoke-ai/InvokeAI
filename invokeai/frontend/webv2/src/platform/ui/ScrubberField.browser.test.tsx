@@ -422,6 +422,21 @@ describe('ScrubberField log scale and value-dependent steps', () => {
     expect(onChange).toHaveBeenLastCalledWith(13);
     await pointer(window, 'pointerup', { clientX: trackX(frame, 1) });
   });
+
+  it('places and scrubs the value through a custom scale', async () => {
+    // Squared, and increasing past both ends: a value of 25 sits halfway along a 0–100 track.
+    const scale = {
+      fromTrack: (track: number) => 100 * track * Math.abs(track),
+      toTrack: (value: number) => Math.sign(value) * Math.sqrt(Math.abs(value) / 100),
+    };
+    const { frame, onChange } = await mount({ max: 100, min: 0, scale, step: 1, value: 25 });
+
+    await pointer(frame, 'pointerdown', { clientX: trackX(frame, 0.5) });
+    await pointer(window, 'pointermove', { clientX: trackX(frame, 0.75) });
+
+    expect(onChange).toHaveBeenLastCalledWith(56);
+    await pointer(window, 'pointerup', { clientX: trackX(frame, 0.75) });
+  });
 });
 
 describe('ScrubberField hints', () => {
