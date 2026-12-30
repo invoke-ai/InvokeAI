@@ -1556,13 +1556,19 @@ describe('InvocationFlowNode node settings', () => {
     });
   });
 
-  it('shows a connected setting as provided by its connection, and says what true means for Save to Gallery', async () => {
+  it('shows a connected setting as its label alone, and says what true means on the label’s hover', async () => {
     await render(graphOf(true, 'is_intermediate'));
 
     expect(row('is_intermediate')!.querySelector('input[type="checkbox"]')).toBeNull();
-    expect(row('is_intermediate')!.textContent).toContain('Provided by connection.');
-    expect(row('is_intermediate')!.textContent).toContain('Intermediate: true keeps the image out of the Gallery.');
+    expect(row('is_intermediate')!.textContent).toBe('Save to Gallery');
     expect(row('use_cache')!.querySelector('input[type="checkbox"]')).not.toBeNull();
+
+    await act(() => userEvent.hover(row('is_intermediate')!.querySelector('[data-node-input-field-title]')!));
+    await vi.waitFor(() =>
+      expect(document.querySelector('[data-scope="tooltip"][data-part="content"]')?.textContent).toBe(
+        'Save to GalleryProvided by connection.Intermediate: true keeps the image out of the Gallery.'
+      )
+    );
   });
 
   it.each([

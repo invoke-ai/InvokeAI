@@ -465,6 +465,18 @@ const InputFieldTooltip = ({
   );
 };
 
+const NodeSettingTooltip = ({ hint, label }: { hint: string | null; label: string }) => {
+  const { t } = useTranslation();
+
+  return (
+    <Stack gap="0.5" maxW="18rem">
+      <Text fontWeight="600">{label}</Text>
+      <Text color="fg.subtle">{t('nodes.providedByConnection')}</Text>
+      {hint ? <Text>{hint}</Text> : null}
+    </Stack>
+  );
+};
+
 const OutputFieldTooltip = ({
   includeTitle = true,
   template,
@@ -984,6 +996,18 @@ const NodeSettingRow = memo(function NodeSettingRow({
     );
   }
 
+  // As a connected input: the label alone, with what the connection means on its hover.
+  const connectedTitle = (
+    <Text
+      color={isExposed ? 'accent.fg' : 'fg.muted'}
+      css={WORKFLOW_NODE_LABEL_TEXT_CSS}
+      data-node-input-field-title="true"
+      fontSize="xs"
+    >
+      {label}
+    </Text>
+  );
+
   return (
     <Box
       css={INPUT_ROW_CSS}
@@ -996,14 +1020,13 @@ const NodeSettingRow = memo(function NodeSettingRow({
       <HStack gap="1.5" h={WORKFLOW_NODE_DENSITY.labelLine} minW="0" position="relative" w="full">
         {handle}
         {isConnected ? (
-          <Text
-            color={isExposed ? 'accent.fg' : 'fg.muted'}
-            css={WORKFLOW_NODE_LABEL_TEXT_CSS}
-            data-node-input-field-title="true"
-            fontSize="xs"
+          <Tooltip
+            content={<NodeSettingTooltip hint={hint} label={label} />}
+            disabled={!isPointerArmed}
+            positioning={INPUT_TITLE_TOOLTIP_POSITIONING}
           >
-            {label}
-          </Text>
+            {connectedTitle}
+          </Tooltip>
         ) : (
           <Checkbox.Root
             checked={checked}
@@ -1040,16 +1063,6 @@ const NodeSettingRow = memo(function NodeSettingRow({
           </HStack>
         ) : null}
       </HStack>
-      {isConnected ? (
-        <>
-          <ProvidedByConnectionNote />
-          {hint ? (
-            <Text color="fg.subtle" fontSize="xs">
-              {hint}
-            </Text>
-          ) : null}
-        </>
-      ) : null}
     </Box>
   );
 });

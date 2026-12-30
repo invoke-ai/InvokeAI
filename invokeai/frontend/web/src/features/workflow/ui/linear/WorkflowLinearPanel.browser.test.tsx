@@ -1159,13 +1159,21 @@ describe('Node settings in the form', () => {
     expect(host.textContent).not.toContain('Intermediate: true');
   });
 
-  it('says a connected setting comes from its connection, and what true does to Save to Gallery', async () => {
+  it('says a connected setting comes from its connection, and what true does to Save to Gallery on hover', async () => {
     await render({ connected: ['is_intermediate'] });
 
     expect(host.querySelector('input[aria-label="Save to Gallery"]')).toBeNull();
     expect(host.textContent).toContain('Provided by connection.');
-    expect(host.textContent).toContain('Intermediate: true keeps the image out of the Gallery.');
+    expect(host.textContent).not.toContain('Intermediate: true');
     expect(host.querySelector('input[aria-label="Use cache"]')).not.toBeNull();
+
+    const label = [...host.querySelectorAll('span')].find((element) => element.textContent === 'Save to Gallery')!;
+    await act(() => userEvent.hover(label));
+    await vi.waitFor(() =>
+      expect(document.querySelector('[data-scope="tooltip"][data-part="content"]')?.textContent).toContain(
+        'Intermediate: true keeps the image out of the Gallery.'
+      )
+    );
   });
 
   it('shows the switch while a connector wired to Save to Gallery has nothing feeding it, and follows its upstream', async () => {

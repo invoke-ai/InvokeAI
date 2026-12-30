@@ -159,7 +159,7 @@ const NodeSettingFieldControl = ({
               onFocus={onLabelFocus}
             />
           ) : (
-            <Tooltip content={`${nodeContext} → ${defaultLabel}`}>
+            <Tooltip content={[`${nodeContext} → ${defaultLabel}`, isConnected && hint].filter(Boolean).join(' · ')}>
               <Stack flex="1" gap="0" minW="0">
                 <FieldLabel>{label}</FieldLabel>
               </Stack>
@@ -169,7 +169,6 @@ const NodeSettingFieldControl = ({
         {isConnected ? (
           <Text color="fg.subtle" fontSize="xs">
             {t('nodes.providedByConnection')}
-            {hint ? ` ${hint}` : null}
           </Text>
         ) : (
           <WorkflowFieldInput
