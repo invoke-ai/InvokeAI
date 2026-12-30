@@ -309,18 +309,23 @@ describe('PreviewCompare', () => {
       base: host!.querySelector<HTMLImageElement>('img[alt="base"]')!,
       compare: host!.querySelector<HTMLImageElement>('img[alt="compare"]')!,
     });
+    /** Wheel events carry whole pixels, so this returns the fraction of the frame the wheel really landed on. */
     const wheelAt = (frame: HTMLElement, fractionX: number, fractionY: number, deltaY: number) => {
       const rect = frame.getBoundingClientRect();
+      const clientX = Math.floor(rect.left + rect.width * fractionX);
+      const clientY = Math.floor(rect.top + rect.height * fractionY);
 
       frame.dispatchEvent(
         new WheelEvent('wheel', {
           bubbles: true,
           cancelable: true,
-          clientX: rect.left + rect.width * fractionX,
-          clientY: rect.top + rect.height * fractionY,
+          clientX,
+          clientY,
           deltaY,
         })
       );
+
+      return { x: (clientX - rect.left) / rect.width, y: (clientY - rect.top) / rect.height };
     };
     const mouse = (target: HTMLElement, type: string, clientX: number, clientY: number) =>
       target.dispatchEvent(
@@ -344,13 +349,16 @@ describe('PreviewCompare', () => {
 
       expect(baseFrame.clientWidth).not.toBe(compareFrame.clientWidth);
 
-      await interact(() => wheelAt(baseFrame, 0.75, 0.25, -Math.log(2) / WHEEL_ZOOM_STEP));
+      let anchor = { x: 0, y: 0 };
+      await interact(() => {
+        anchor = wheelAt(baseFrame, 0.75, 0.25, -Math.log(2) / WHEEL_ZOOM_STEP);
+      });
       const zoomed = readFractionTransform(base);
 
       expect(zoomed?.scale).toBeCloseTo(2, 3);
-      // The point under the cursor stays put: f + scale * 0.75 = 0.75.
-      expect(zoomed?.fx).toBeCloseTo(-0.75, 3);
-      expect(zoomed?.fy).toBeCloseTo(-0.25, 3);
+      // The point under the cursor stays put: f + scale * anchor = anchor.
+      expect(zoomed?.fx).toBeCloseTo(-anchor.x, 3);
+      expect(zoomed?.fy).toBeCloseTo(-anchor.y, 3);
       expectLinked(base, compare);
 
       const rect = compareFrame.getBoundingClientRect();
@@ -365,8 +373,8 @@ describe('PreviewCompare', () => {
       const panned = readFractionTransform(compare);
 
       expect(panned?.scale).toBeCloseTo(2, 3);
-      expect(panned?.fx).toBeCloseTo(-0.65, 3);
-      expect(panned?.fy).toBeCloseTo(-0.25, 3);
+      expect(panned?.fx).toBeCloseTo(0.1 - anchor.x, 3);
+      expect(panned?.fy).toBeCloseTo(-anchor.y, 3);
       expectLinked(compare, base);
 
       await interact(() =>

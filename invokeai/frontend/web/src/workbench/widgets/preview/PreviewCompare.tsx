@@ -18,7 +18,7 @@ import { useTranslation } from 'react-i18next';
 
 import type { PreviewComparisonMode } from './previewSettings';
 
-import { getPreviewDockBarHeight, PREVIEW_DOCK_BAR_PROPS } from './previewDockBar';
+import { getPreviewDockBarSize, PREVIEW_DOCK_BAR_PROPS } from './previewDockBar';
 import { previewStageStore, usePreviewStageDensity } from './previewHeaderStore';
 import { FittedFrame, getPreviewStagePadding, PreviewStage } from './PreviewStage';
 import { useCompareLoupe, type CompareLoupePane } from './useCompareLoupe';
@@ -233,9 +233,8 @@ export const PreviewCompare = ({
         columnGap="1"
         flexWrap="wrap"
         justify="safe center"
-        minH={getPreviewDockBarHeight(density)}
+        minH={getPreviewDockBarSize(density)}
         overflowX="auto"
-        py="1"
         rowGap="1"
       >
         <SegmentGroup.Root value={mode} onValueChange={handleModeChange}>
