@@ -392,7 +392,7 @@ GPU पर कितने model weights रखे जा सकते हैं
 ## Tiled VAE decode और encode
 
 Tiling के बिना, VAE को जितनी memory चाहिए वह इमेज size के square के साथ बढ़ती है: FLUX.1 के लिए, untiled 3072² encode
-RTX 4090 पर लगभग 4.8GiB के शिखर पर पहुँचता है, tiled वाला 0.8GiB पर, और tiled memory कहीं ज़्यादा धीरे बढ़ती है। फिर भी यह बढ़ती है: जब tiles जोड़े जाते हैं, तब
+RTX 4090 पर strips में (नीचे देखें) लगभग 4.8GiB के शिखर पर पहुँचता है और पूरे pass में 18.8GiB पर, tiled वाला 0.8GiB पर, और tiled memory कहीं ज़्यादा धीरे बढ़ती है। फिर भी यह बढ़ती है: जब tiles जोड़े जाते हैं, तब
 decoded tiles और इमेज की दो copies एक साथ रखी जाती हैं, bf16 में लगभग 23 bytes प्रति pixel, और node के latents और
 post-processing इसके ऊपर आते हैं। 512 px tile पर 24576x24576 FLUX.1 decode ने RX 9060 XT पर 13.4 GiB और RTX 4090 पर 16.5 GiB
 मापा, और Invoke कम से कम उतना reserve करता है। छोटी इमेज पर tiling में कुछ speed जाती है, और tiled result, untiled result के pixel-identical नहीं होता।

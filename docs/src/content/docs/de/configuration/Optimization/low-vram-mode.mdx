@@ -398,7 +398,7 @@ Invoke zieht den Speicher für Berechnungen und die Reserve ab, bevor es entsche
 ## Gekachelte VAE-Dekodierung und -Kodierung
 
 Ohne Kacheln wächst der Speicher, den ein VAE benötigt, mit dem Quadrat der Bildgröße: Bei FLUX.1 erreicht eine ungekachelte 3072²-Kodierung
-auf einer RTX 4090 eine Spitze von etwa 4,8GiB, eine gekachelte 0,8GiB, und gekachelter Speicher wächst weit langsamer. Er wächst dennoch: Während die Kacheln zusammengesetzt werden, werden die
+auf einer RTX 4090 in Streifen (siehe unten) eine Spitze von etwa 4,8GiB und als ganzer Durchlauf 18,8GiB, eine gekachelte 0,8GiB, und gekachelter Speicher wächst weit langsamer. Er wächst dennoch: Während die Kacheln zusammengesetzt werden, werden die
 dekodierten Kacheln und zwei Kopien des Bildes gleichzeitig gehalten, etwa 23 Byte pro Pixel in bf16, und die Latents des Nodes und die
 Nachbearbeitung kommen hinzu. Eine FLUX.1-Dekodierung mit 24576x24576 bei 512-px-Kacheln wurde auf einer RX 9060 XT mit 13,4 GiB und auf einer RTX 4090 mit 16,5 GiB
 gemessen, und Invoke reserviert mindestens so viel. Kacheln kostet bei kleineren Bildern etwas Geschwindigkeit, und ein gekacheltes Ergebnis ist nicht pixelidentisch mit einem ungekachelten.

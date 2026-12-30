@@ -409,7 +409,7 @@ Invoke subtracts working memory and the reserve before deciding how many model w
 ## Tiled VAE decode and encode
 
 Without tiling, the memory a VAE needs grows with the square of the image size: for FLUX.1, an untiled 3072² encode
-peaks at about 4.8GiB on an RTX 4090, a tiled one at 0.8GiB, and tiled memory grows far more slowly. It does still grow: while the tiles are assembled, the
+peaks at about 4.8GiB on an RTX 4090 in strips (see below) and 18.8GiB as a whole pass, a tiled one at 0.8GiB, and tiled memory grows far more slowly. It does still grow: while the tiles are assembled, the
 decoded tiles and two copies of the image are held at once, about 23 bytes per pixel in bf16, and the node's latents and
 post-processing come on top. A 24576x24576 FLUX.1 decode at a 512 px tile measured 13.4 GiB on an RX 9060 XT and 16.5 GiB
 on an RTX 4090, and Invoke reserves at least that. Tiling costs some speed on smaller images, and a tiled result is not pixel-identical to an untiled one.

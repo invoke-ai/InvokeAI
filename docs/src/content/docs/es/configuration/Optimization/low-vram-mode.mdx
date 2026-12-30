@@ -399,7 +399,7 @@ Invoke resta la memoria de trabajo y la reserva antes de decidir cuántos pesos 
 ## Decodificación y codificación con el VAE en mosaicos
 
 Sin mosaicos, la memoria que necesita un VAE crece con el cuadrado del tamaño de la imagen: con FLUX.1, una codificación de 3072² sin mosaicos
-alcanza un pico de unos 4.8GiB en una RTX 4090, y una con mosaicos 0.8GiB; además, la memoria con mosaicos crece mucho más despacio. Aun así, crece: mientras se ensamblan los mosaicos,
+alcanza en una RTX 4090 un pico de unos 4.8GiB por franjas (ver más abajo) y de 18.8GiB en un paso completo, y una con mosaicos 0.8GiB; además, la memoria con mosaicos crece mucho más despacio. Aun así, crece: mientras se ensamblan los mosaicos,
 se mantienen a la vez los mosaicos decodificados y dos copias de la imagen, unos 23 bytes por píxel en bf16, a lo que se suman los latentes del nodo y
 el posprocesamiento. Una decodificación de FLUX.1 de 24576x24576 con mosaicos de 512 px midió 13.4 GiB en una RX 9060 XT y 16.5 GiB
 en una RTX 4090, e Invoke reserva al menos esa cantidad. Los mosaicos cuestan algo de velocidad en las imágenes más pequeñas, y un resultado con mosaicos no es idéntico píxel a píxel a uno sin mosaicos.
