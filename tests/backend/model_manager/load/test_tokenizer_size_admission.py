@@ -11,6 +11,7 @@ from unittest.mock import MagicMock
 import gguf
 import pytest
 import torch
+from tokenizers import Tokenizer, models
 from transformers import GemmaTokenizer
 
 from invokeai.backend.model_manager.configs.gemma2_encoder import (
@@ -78,6 +79,7 @@ from invokeai.backend.model_manager.load.model_loaders.z_image import (
     Qwen3EncoderCheckpointLoader,
     Qwen3EncoderLoader,
 )
+from invokeai.backend.model_manager.load.model_util import TOKENIZER_RUNTIME_OVERHEAD_BYTES
 from invokeai.backend.model_manager.taxonomy import MistralVariantType, SubModelType
 from invokeai.backend.quantization.gguf import loaders as gguf_loaders
 from invokeai.backend.qwen3.qwen3_tokenizer import load_bundled_qwen3_tokenizer
@@ -612,3 +614,26 @@ def test_sizing_a_qwen3_folder_tokenizer_reads_no_file(tmp_path, monkeypatch):
     paths = [Path(file) for file in opened if isinstance(file, (str, os.PathLike))]
     in_model_folder = [path for path in paths if path.is_relative_to(tmp_path)]
     assert in_model_folder == []
+
+
+def test_a_qwen3_folders_config_selected_vocabulary_is_charged_before_it_is_parsed(tmp_path, monkeypatch):
+    # A name of the folder's own, which Transformers reads because it searches for the versioned name.
+    vocabulary = tmp_path / "my_tokenizer.4.0.0.json"
+    Tokenizer(models.WordLevel({"a": 0}, unk_token="a")).save(str(vocabulary))
+    with vocabulary.open("ab") as file:
+        file.write(b" " * (4 * MIB))
+    metadata = tmp_path / "tokenizer_config.json"
+    metadata.write_text(json.dumps({"fast_tokenizer_files": [vocabulary.name]}))
+    disk_bytes = vocabulary.stat().st_size + metadata.stat().st_size
+    # Room for the other file and the parser allowance, not for the vocabulary as well.
+    cache = AdmissionCache(integrated=True, headroom=TOKENIZER_RUNTIME_OVERHEAD_BYTES + 2 * MIB)
+    loader = make_loader(Qwen3EncoderLoader, cache)
+    parser = MagicMock(wraps=loader._load_model)
+    monkeypatch.setattr(loader, "_load_model", parser)
+    config = Qwen3Encoder_Qwen3Encoder_Config.model_construct(path=str(tmp_path), name="local", key="local")
+
+    with pytest.raises(torch.OutOfMemoryError, match="host memory"):
+        loader._load_and_cache(config, SubModelType.Tokenizer)
+
+    parser.assert_not_called()
+    assert cache.requests == [(disk_bytes, disk_bytes + TOKENIZER_RUNTIME_OVERHEAD_BYTES)]

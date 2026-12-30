@@ -38,6 +38,7 @@ from invokeai.backend.model_manager.load.model_loaders.generic_diffusers import 
 from invokeai.backend.model_manager.load.model_util import (
     TOKENIZER_RUNTIME_OVERHEAD_BYTES,
     TokenizerSizing,
+    is_fast_vocabulary_name,
     iter_tokenizer_assets,
 )
 from invokeai.backend.model_manager.load.quantized_embedding import materialize_quantized_embedding
@@ -909,43 +910,55 @@ class _Qwen3BundledTokenizerLoader(ModelLoader):
         return super()._tokenizer_sizing(config, model_path, submodel_type)
 
 
-def _fast_vocabulary_names(tokenizer_dir: Path) -> list[str]:
-    """The names a fast vocabulary counts under: the file tokenizer_config.json selects, else tokenizer.json."""
-    config_path = tokenizer_dir / "tokenizer_config.json"
-    if not config_path.is_file():
-        return ["tokenizer.json"]
-    try:
-        tokenizer_config = json.loads(config_path.read_text(encoding="utf-8"))
-        if "fast_tokenizer_files" in tokenizer_config:
-            # Transformers' own rule, so a versioned tokenizer.<version>.json counts exactly when it gets read.
-            return [get_fast_tokenizer_file(tokenizer_config["fast_tokenizer_files"])]
-    except (ValueError, TypeError):
-        # AutoTokenizer raises on this config too. Count every fast vocabulary, so a folder that has one gets there.
-        return ["tokenizer.json", *(path.name for path in iter_tokenizer_assets(tokenizer_dir, "tokenizer.*.json"))]
-    return ["tokenizer.json"]
-
-
 def _qwen3_tokenizer_dir(model_path: Path) -> Path:
     """Where a Qwen3 encoder folder keeps its tokenizer files: tokenizer/ beside text_encoder/, else the root."""
     is_nested = resolve_qwen3_encoder_dir(model_path) != model_path
     return model_path / "tokenizer" if is_nested else model_path
 
 
+def _file_names(tokenizer_dir: Path) -> set[str]:
+    """The names of the files directly in a tokenizer folder.
+
+    Sizing and the load decision match vocabulary names against this same scan, so the decision accepts no vocabulary
+    that sizing did not see. Whether there is a tokenizer_config.json is asked of the file system instead.
+    """
+    return {path.name for path in iter_tokenizer_assets(tokenizer_dir, "*") if path.is_file()}
+
+
 # Vocabularies that count whatever tokenizer_config.json says.
 _SLOW_VOCABULARIES = (("tokenizer.model",), ("tiktoken.model",), ("vocab.json", "merges.txt"))
 
 
-def _holds_any(tokenizer_dir: Path, vocabularies: Iterable[tuple[str, ...]]) -> bool:
-    return any(all((tokenizer_dir / name).is_file() for name in names) for names in vocabularies)
+def _holds_any(file_names: set[str], vocabularies: Iterable[tuple[str, ...]]) -> bool:
+    return any(file_names.issuperset(names) for names in vocabularies)
+
+
+def _selected_fast_vocabularies(tokenizer_dir: Path, file_names: set[str]) -> set[str]:
+    """Those of the folder's fast vocabularies that count: the one tokenizer_config.json selects, else tokenizer.json."""
+    fast_names = {name for name in file_names if is_fast_vocabulary_name(name)}
+    config_path = tokenizer_dir / "tokenizer_config.json"
+    # The parser opens the config by this name, so the file system decides which spelling it reads. Ask it too.
+    if config_path.is_file():
+        try:
+            tokenizer_config = json.loads(config_path.read_text(encoding="utf-8"))
+            if "fast_tokenizer_files" in tokenizer_config:
+                # Transformers' own rule, so a versioned tokenizer.<version>.json counts exactly when it gets read.
+                return fast_names & {get_fast_tokenizer_file(tokenizer_config["fast_tokenizer_files"])}
+        except (ValueError, TypeError):
+            # AutoTokenizer raises on this config too. Count every fast vocabulary, so a folder that has one gets there.
+            return fast_names
+    return fast_names & {"tokenizer.json"}
 
 
 def _local_qwen3_tokenizer_dir(model_path: Path) -> Path | None:
     """The tokenizer directory of a Qwen3 encoder folder, or None if it holds no vocabulary."""
     tokenizer_dir = _qwen3_tokenizer_dir(model_path)
+    file_names = _file_names(tokenizer_dir)
     # Checked here because AutoTokenizer does not fail without a vocabulary: next to a config.json it returns an
     # empty tokenizer that encodes every prompt to [].
-    fast_vocabularies = ((name,) for name in _fast_vocabulary_names(tokenizer_dir))
-    return tokenizer_dir if _holds_any(tokenizer_dir, (*fast_vocabularies, *_SLOW_VOCABULARIES)) else None
+    if _selected_fast_vocabularies(tokenizer_dir, file_names) or _holds_any(file_names, _SLOW_VOCABULARIES):
+        return tokenizer_dir
+    return None
 
 
 @ModelLoaderRegistry.register(base=BaseModelType.Any, type=ModelType.Qwen3Encoder, format=ModelFormat.Qwen3Encoder)
@@ -957,9 +970,14 @@ class Qwen3EncoderLoader(_Qwen3BundledTokenizerLoader):
     ) -> TokenizerSizing | None:
         if submodel_type is SubModelType.Tokenizer:
             tokenizer_dir = _qwen3_tokenizer_dir(model_path)
-            # Sizing precedes memory admission, so it opens no file. Only tokenizer_config.json names the fast
-            # vocabulary, so a folder with one is charged as local; `_load_model` reads it and decides.
-            if _holds_any(tokenizer_dir, (("tokenizer_config.json",), ("tokenizer.json",), *_SLOW_VOCABULARIES)):
+            file_names = _file_names(tokenizer_dir)
+            # Sizing precedes memory admission, so it opens no file. Only tokenizer_config.json can select a fast
+            # vocabulary other than tokenizer.json, so a folder with a config and such a file is charged as local,
+            # even if the config turns out not to select it; `_load_model` reads the config and decides.
+            # The same test as the load decision's: the file system, not the scanned names, says what the parser reads.
+            has_config = (tokenizer_dir / "tokenizer_config.json").is_file()
+            config_may_select = has_config and any(map(is_fast_vocabulary_name, file_names))
+            if config_may_select or _holds_any(file_names, (("tokenizer.json",), *_SLOW_VOCABULARIES)):
                 return TokenizerSizing(tokenizer_dir, TOKENIZER_RUNTIME_OVERHEAD_BYTES)
         return super()._tokenizer_sizing(config, model_path, submodel_type)
 

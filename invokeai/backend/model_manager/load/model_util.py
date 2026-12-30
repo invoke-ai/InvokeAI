@@ -3,6 +3,7 @@
 import json
 import logging
 import os
+import re
 import stat
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
@@ -44,6 +45,7 @@ _TOKENIZER_FILENAMES = {
     "tokenizer.model",
     "spiece.model",
     "sentencepiece.bpe.model",
+    "tiktoken.model",
     "tekken.json",
     "vocab.json",
     "vocab.txt",
@@ -59,6 +61,14 @@ _TOKENIZER_FILENAMES = {
     "video_preprocessor_config.json",
     "feature_extractor_config.json",
 }
+
+# The pattern Transformers' get_fast_tokenizer_file applies, with search(), to the names a config lists.
+_VERSIONED_TOKENIZER_PATTERN = re.compile(r"tokenizer\.(.*)\.json")
+
+
+def is_fast_vocabulary_name(name: str) -> bool:
+    """Whether Transformers can pick a file of this name as a tokenizer's fast vocabulary."""
+    return name == "tokenizer.json" or _VERSIONED_TOKENIZER_PATTERN.search(name) is not None
 
 
 def calc_model_size_by_data(logger: logging.Logger, model: AnyModel) -> int:
@@ -340,9 +350,7 @@ def calc_tokenizer_size_by_fs(
     path = model_path / subfolder if subfolder is not None else model_path
     try:
         files = [
-            file
-            for file in path.iterdir()
-            if file.name in _TOKENIZER_FILENAMES or (file.name.startswith("tokenizer.") and file.name.endswith(".json"))
+            file for file in path.iterdir() if file.name in _TOKENIZER_FILENAMES or is_fast_vocabulary_name(file.name)
         ]
     except OSError as e:
         reraise_allocation_failure(e)

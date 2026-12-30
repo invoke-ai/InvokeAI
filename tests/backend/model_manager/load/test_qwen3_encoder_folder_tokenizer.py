@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 
 import pytest
+import torch
 from tokenizers import Tokenizer, models, pre_tokenizers
 from transformers import AutoTokenizer, PreTrainedTokenizerBase, Qwen3Config
 
@@ -51,9 +52,12 @@ def _listing(*names: str) -> str:
     return json.dumps({"fast_tokenizer_files": list(names)})
 
 
+def _config(root: Path) -> Qwen3Encoder_Qwen3Encoder_Config:
+    return Qwen3Encoder_Qwen3Encoder_Config.model_construct(path=str(root), name="folder", key="folder")
+
+
 def _load_tokenizer(root: Path) -> PreTrainedTokenizerBase:
-    config = Qwen3Encoder_Qwen3Encoder_Config.model_construct(path=str(root), name="folder", key="folder")
-    return object.__new__(Qwen3EncoderLoader)._load_model(config, SubModelType.Tokenizer)
+    return object.__new__(Qwen3EncoderLoader)._load_model(_config(root), SubModelType.Tokenizer)
 
 
 @pytest.mark.parametrize(
@@ -70,6 +74,8 @@ def _load_tokenizer(root: Path) -> PreTrainedTokenizerBase:
         # AutoTokenizer would raise here, but there is no vocabulary to protect.
         (False, {"tokenizer_config.json": "{"}),
         (False, {"tokenizer_config.json": '{"fast_tokenizer_files": null}'}),
+        # Only a file directly in the tokenizer folder counts: sizing charges no other.
+        (False, {"sub/tokenizer.4.0.0.json": "{}", "tokenizer_config.json": _listing("sub/tokenizer.4.0.0.json")}),
     ],
     ids=[
         "root-config-only",
@@ -81,6 +87,7 @@ def _load_tokenizer(root: Path) -> PreTrainedTokenizerBase:
         "only-a-newer-versions-file",
         "unreadable-tokenizer-config-only",
         "invalid-file-list-only",
+        "listed-file-in-a-subfolder",
     ],
 )
 def test_a_folder_without_a_vocabulary_uses_the_bundled_qwen3_tokenizer(
@@ -88,6 +95,7 @@ def test_a_folder_without_a_vocabulary_uses_the_bundled_qwen3_tokenizer(
 ) -> None:
     tokenizer_dir = _encoder_folder(tmp_path, nested=nested)
     for name, content in files.items():
+        (tokenizer_dir / name).parent.mkdir(exist_ok=True)
         (tokenizer_dir / name).write_text(content)
 
     tokenizer = _load_tokenizer(tmp_path)
@@ -108,6 +116,39 @@ def test_a_listed_but_missing_versioned_file_uses_the_bundled_tokenizer_despite_
 
     assert AutoTokenizer.from_pretrained(tokenizer_dir, local_files_only=True)("a").input_ids == []
     assert _load_tokenizer(tmp_path)("a").input_ids == [64]
+
+
+@pytest.mark.parametrize(
+    "vocabulary_file, listed_file, expected_id",
+    [
+        # The folder's parser would return an empty tokenizer for a config that lists a missing file.
+        ("tokenizer.json", "tokenizer.4.0.0.json", 64),
+        # Only the config makes this folder's vocabulary count.
+        ("my_tokenizer.4.0.0.json", "my_tokenizer.4.0.0.json", 2),
+    ],
+    ids=["lists-a-missing-file", "selects-a-versioned-file"],
+)
+def test_a_tokenizer_config_the_file_system_finds_under_another_case_still_selects_the_vocabulary(
+    tmp_path: Path, vocabulary_file: str, listed_file: str, expected_id: int
+) -> None:
+    """Transformers opens the config by name, so on a case-folding file system it reads this one."""
+    tokenizer_dir = _encoder_folder(tmp_path, nested=False)
+    if not (tokenizer_dir / "CONFIG.JSON").is_file():
+        pytest.skip("needs a file system that folds case")
+    _save_word_vocabulary(tokenizer_dir / vocabulary_file, a_id=2)
+    (tokenizer_dir / "Tokenizer_Config.json").write_text(_listing(listed_file))
+    cache = AdmissionCache(integrated=True, headroom=1024 * 2**20)
+    try:
+        load_bundled_qwen3_tokenizer()  # warm, so that a request for memory comes from the folder
+        loaded, _ = make_loader(Qwen3EncoderLoader, cache)._load_and_cache(_config(tmp_path), SubModelType.Tokenizer)
+    finally:
+        load_bundled_qwen3_tokenizer.cache_clear()
+
+    assert loaded("a").input_ids == [expected_id]
+    # A cold local parse in both cases: sizing opens no file, so a tokenizer.json is charged even when the config does
+    # not select it.
+    [(_, host)] = cache.requests
+    assert host >= 119 * 2**20
 
 
 @pytest.mark.parametrize(
@@ -161,8 +202,9 @@ def test_an_unreadable_tokenizer_config_is_reported_for_a_folder_with_a_vocabula
         _load_tokenizer(tmp_path)
 
 
+@pytest.mark.parametrize("stage", ["sizing", "load"])
 def test_an_allocation_failure_while_looking_for_versioned_vocabularies_is_not_read_as_none_found(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stage: str
 ) -> None:
     tokenizer_dir = _encoder_folder(tmp_path, nested=False)
     _save_word_vocabulary(tokenizer_dir / "tokenizer.4.0.0.json", a_id=1)
@@ -177,10 +219,19 @@ def test_an_allocation_failure_while_looking_for_versioned_vocabularies_is_not_r
 
     monkeypatch.setattr(os, "scandir", failing_scandir)
 
-    with pytest.raises(MemoryError, match="injected scandir allocation failure") as exc_info:
-        _load_tokenizer(tmp_path)
+    cache = AdmissionCache(integrated=True, headroom=1024 * 2**20)
 
-    assert exc_info.value.__cause__ is error
+    # The cached load reports a host allocation failure as torch's out-of-memory error.
+    expected = torch.OutOfMemoryError if stage == "sizing" else MemoryError
+    with pytest.raises(expected, match="injected scandir allocation failure") as exc_info:
+        if stage == "sizing":
+            make_loader(Qwen3EncoderLoader, cache)._load_and_cache(_config(tmp_path), SubModelType.Tokenizer)
+        else:
+            _load_tokenizer(tmp_path)
+
+    failure = exc_info.value.__cause__ if stage == "sizing" else exc_info.value
+    assert failure.__cause__ is error
+    assert cache.requests == []
 
 
 @pytest.mark.parametrize("file_name", ["tokenizer.model", "tiktoken.model"])
@@ -215,14 +266,48 @@ def test_a_folder_that_loads_its_own_vocabulary_is_charged_as_a_cold_local_parse
         (tokenizer_dir / "tokenizer_config.json").write_text(_listing("my_tokenizer.4.0.0.json"))
     else:
         _save_byte_ranks(tokenizer_dir / layout)
-    config = Qwen3Encoder_Qwen3Encoder_Config.model_construct(path=str(tmp_path), name="folder", key="folder")
     cache = AdmissionCache(integrated=True, headroom=1024 * 2**20)
     try:
         load_bundled_qwen3_tokenizer()  # warm, so that sizing the folder as bundled would charge nothing
-        loaded, _ = make_loader(Qwen3EncoderLoader, cache)._load_and_cache(config, SubModelType.Tokenizer)
+        loaded, _ = make_loader(Qwen3EncoderLoader, cache)._load_and_cache(_config(tmp_path), SubModelType.Tokenizer)
     finally:
         load_bundled_qwen3_tokenizer.cache_clear()
 
     assert loaded("a").input_ids == [expected_id]
     [(_, host)] = cache.requests
     assert host >= 119 * 2**20
+
+
+@pytest.mark.parametrize(
+    "nested, file_name",
+    [(False, "tokenizer_config.json"), (True, "tokenizer_config.json"), (False, "tokenizer.4.0.0.json")],
+    ids=["root-config-only", "nested-config-only", "versioned-file-without-config"],
+)
+def test_a_folder_without_a_usable_vocabulary_costs_nothing_beside_a_warm_bundled_tokenizer(
+    tmp_path: Path, nested: bool, file_name: str
+) -> None:
+    (_encoder_folder(tmp_path, nested=nested) / file_name).write_text("{}")
+    cache = AdmissionCache(integrated=True, headroom=0)
+    try:
+        bundled = load_bundled_qwen3_tokenizer()
+        loaded, _ = make_loader(Qwen3EncoderLoader, cache)._load_and_cache(_config(tmp_path), SubModelType.Tokenizer)
+    finally:
+        load_bundled_qwen3_tokenizer.cache_clear()
+
+    assert loaded is bundled
+    assert cache.requests == [(0, 0)]
+
+
+def test_a_folder_with_only_a_tokenizer_config_is_charged_as_the_cold_bundled_tokenizer(tmp_path: Path) -> None:
+    requests = []
+    load_bundled_qwen3_tokenizer.cache_clear()
+    for name, config_text in (("config-only", "{}"), ("no-tokenizer", None)):
+        tokenizer_dir = _encoder_folder(tmp_path / name, nested=False)
+        if config_text is not None:
+            (tokenizer_dir / "tokenizer_config.json").write_text(config_text)
+        cache = AdmissionCache(integrated=True, headroom=0)
+        with pytest.raises(torch.OutOfMemoryError, match="host memory"):
+            make_loader(Qwen3EncoderLoader, cache)._load_and_cache(_config(tokenizer_dir), SubModelType.Tokenizer)
+        requests.append(cache.requests)
+
+    assert requests[0] == requests[1]

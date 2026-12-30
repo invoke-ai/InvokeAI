@@ -15,16 +15,19 @@ def test_tokenizer_size_counts_known_files_only(tmp_path: Path) -> None:
         "preprocessor_config.json": 16,
         "tokenizer.1.json": 64,
         "model.safetensors": 128,
+        # Transformers searches for the versioned name, so it reads this one too.
+        "my_tokenizer.4.0.0.json": 512,
+        "tiktoken.model": 1024,
     }
     for name, size in files.items():
         (tmp_path / name).write_bytes(b"\0" * size)
 
-    assert calc_tokenizer_size_by_fs(tmp_path) == 95
+    assert calc_tokenizer_size_by_fs(tmp_path) == 1631
     templates = tmp_path / "additional_chat_templates"
     templates.mkdir()
     (templates / "x.jinja").write_bytes(b"\0" * 32)
     (templates / "x.txt").write_bytes(b"\0" * 256)
-    assert calc_tokenizer_size_by_fs(tmp_path) == 127
+    assert calc_tokenizer_size_by_fs(tmp_path) == 1663
 
 
 @pytest.mark.parametrize("operation", ["iterdir", "stat"])
