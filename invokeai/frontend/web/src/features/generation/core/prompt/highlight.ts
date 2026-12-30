@@ -111,6 +111,47 @@ const tokenKind = (token: PromptToken): PromptHighlightKind => {
 const covers = (outer: PromptRange, inner: PromptRange): boolean =>
   outer.start <= inner.start && outer.end >= inner.end;
 
+/** Cut words where an annotation starts or ends, so that only the wildcard is marked in `__color__-ish`. */
+const cutWords = (tokens: readonly PromptToken[], annotations: readonly HighlightAnnotation[]): PromptToken[] => {
+  const cuts = new Set<number>();
+
+  for (const { range } of annotations) {
+    cuts.add(range.start).add(range.end);
+  }
+
+  const parts: PromptToken[] = [];
+
+  for (const token of tokens) {
+    if (token.type !== 'word') {
+      parts.push(token);
+      continue;
+    }
+
+    const { value } = token;
+    const { start, end } = token.range;
+    let partStart = start;
+
+    for (let index = start + 1; index < end; index++) {
+      if (cuts.has(index)) {
+        parts.push({
+          type: 'word',
+          value: value.slice(partStart - start, index - start),
+          range: { start: partStart, end: index },
+        });
+        partStart = index;
+      }
+    }
+
+    parts.push(
+      partStart === start
+        ? token
+        : { type: 'word', value: value.slice(partStart - start), range: { start: partStart, end } }
+    );
+  }
+
+  return parts;
+};
+
 /** Sweep in order and drop expired annotations to avoid rescanning them for every token. */
 const forEachTokenAnnotation = (
   tokens: readonly PromptToken[],
@@ -278,7 +319,7 @@ export const buildPromptHighlightSegments = (
     ];
     const segments: PromptHighlightSegment[] = [];
 
-    forEachTokenAnnotation(tokens, annotations, (token, annotation) => {
+    forEachTokenAnnotation(cutWords(tokens, annotations), annotations, (token, annotation) => {
       const baseKind = attentionSyntax ? tokenKind(token) : 'text';
       const kind = annotation && annotation.priority > BASE_PRIORITY[baseKind] ? annotation.kind : baseKind;
 

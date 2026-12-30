@@ -71,6 +71,8 @@ describe('prompt highlight segments', () => {
       expect(dynamicKindForText('{1-2$$red|green}', '1-2$$')).toBe('variantRange');
       expect(dynamicKindForText('a __color__ ball', '__color__')).toBe('wildcard');
       expect(dynamicKindForText('a __color__-ish ball', '__color__')).toBe('wildcard');
+      expect(dynamicKindForText('a well-__color__ ball', '__color__')).toBe('wildcard');
+      expect(dynamicKindForText('two __animal__s', '__animal__')).toBe('wildcard');
       expect(dynamicKindForText(`\${colour} ball`, `\${colour}`)).toBe('promptVariable');
     });
 

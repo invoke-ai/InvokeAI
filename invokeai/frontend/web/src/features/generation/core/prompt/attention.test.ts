@@ -83,7 +83,20 @@ describe('prompt attention adjustment', () => {
     ['razor-sharp teeth', 'razor', 'increment', 'razor-sharp+ teeth'],
     ['razor-sharp+ teeth', 'razor', 'decrement', 'razor-sharp teeth'],
     ["a cat's eye", 'cat', 'decrement', "a cat's- eye"],
+    ['a cat\u2019s eye', 'cat', 'increment', 'a cat\u2019s+ eye'],
+    ['a cat+dog hybrid', 'cat', 'increment', 'a cat+dog+ hybrid'],
     ['wow! a cat', 'wow', 'increment', '(wow+)! a cat'],
+    ['wow+! a cat', 'wow', 'increment', 'wow++! a cat'],
+    ["an 'open' sign", 'open', 'increment', "an '(open+)' sign"],
+    ["an '(open+)' sign", 'open', 'increment', "an 'open++' sign"],
+    ['(wow+)! a cat', 'cat', 'increment', '(wow+)! a cat+'],
+    ['Disney+: a cat', 'cat', 'increment', 'Disney+: a cat+'],
+    ['low-/high-angle shot of a cat', 'cat', 'increment', 'low-/high-angle shot of a cat+'],
+    ['a __color__! cat', 'color', 'increment', 'a (__color__+)! cat'],
+    ['a __hair/red__! cat', 'red', 'increment', 'a (__hair/red__+)! cat'],
+    ['two __animal__s!', 'animal', 'increment', 'two (__animal__s+)!'],
+    ['a __color__-ish cat', 'color', 'increment', 'a __color__-ish+ cat'],
+    ['a well-__color__ cat', 'well', 'increment', 'a well-__color__+ cat'],
     ['well-{lit|dressed} cat', 'cat', 'increment', 'well-{lit|dressed} cat+'],
     ['{red|green} ball', 'red', 'increment', '{red+|green} ball'],
     ['(a)0.0000001 b', 'b', 'increment', '(a)0.0000001 b+'],
@@ -96,6 +109,10 @@ describe('prompt attention adjustment', () => {
     ["(('a', 'b').and(), c).blend(0.5, 0.5)", 'a', 'increment', "(('a+', 'b').and(), c).blend(0.5, 0.5)"],
   ] as const)('handles weight and syntax boundaries: %s / %s', (prompt, selected, direction, expected) => {
     expect(adjust(prompt, selected, direction).prompt).toBe(expected);
+  });
+
+  it.each(['.', ',', '"', '=', '(', ')'])('weights a word before %s without parentheses', (next) => {
+    expect(adjust(`a cat${next} x`, 'cat', 'increment').prompt).toBe(`a cat+${next} x`);
   });
 
   it.each([' ', '\n', '().and()', "('a', 'b').blend(0.7, 0.3)"])(
@@ -207,6 +224,7 @@ describe('prompt attention adjustment', () => {
     expect(adjust('hello world', 'hello', 'increment', true).prompt).toBe('(hello)1.1 world');
     expect(adjust('hello world', [0, 11], 'decrement', true).prompt).toBe('(hello world)0.9');
     expect(adjust('hyper-detailed fur', 'detailed', 'increment', true).prompt).toBe('(hyper-detailed)1.1 fur');
+    expect(adjust('a cat. A dog', 'cat', 'increment', true).prompt).toBe('a ((cat)1.1). A dog');
     expect(adjust("('one two', 'three four').and()", 'one', 'increment', true).prompt).toBe(
       "('(one)1.1 two', 'three four').and()"
     );
