@@ -2422,7 +2422,7 @@ class Main_Checkpoint_MiniMaxH3Image_Config(Checkpoint_Config_Base, Main_Config_
         at the wrong noise levels and render noise without any error.
         """
         raw = mod.metadata().get("config")
-        if not raw:
+        if raw is None:
             return
         # A header config that is there but cannot be read may declare any grid, so it is refused, not skipped.
         unreadable = (

@@ -24,6 +24,7 @@ from invokeai.backend.quantization.sdnq.detection import (
     safetensors_have_sdnq_keys,
     safetensors_tensor_names,
 )
+from invokeai.backend.quantization.sdnq.loaders import sdnq_weight_shape
 from invokeai.backend.quantization.sdnq.sdnq_tensor import SDNQTensor
 from invokeai.backend.util.json_file import read_json_object
 
@@ -275,17 +276,26 @@ def _get_qwen3_variant_from_state_dict(state_dict: dict[str | int, Any]) -> Opti
     return qwen3_variant_from_hidden_size(hidden_size)
 
 
-def _qwen3_variant_from_embedding_header(folder: Path) -> Optional[Qwen3VariantType]:
-    """The variant the token embedding's width names, read from the safetensors headers of `folder`."""
+def _has_expert_layers(tensor_names: Iterable[str | int]) -> bool:
+    """Check for a mixture-of-experts feed-forward (`mlp.experts.*`), such as Qwen3MoE's.
+
+    It has Qwen3's q_norm/k_norm too, but the dense `mlp.gate_proj` the loader builds is not there.
+    """
+    return any(isinstance(key, str) and ".mlp.experts." in key for key in tensor_names)
+
+
+def _qwen3_variant_from_sdnq_embedding(folder: Path) -> Optional[Qwen3VariantType]:
+    """The variant named by the width the loader gives the token embedding of the SDNQ weights in `folder`."""
+    headers: dict[str, Any] = {}
     for file in sorted(folder.glob("*.safetensors")):
         try:
-            entry = read_safetensors_header(file).get("model.embed_tokens.weight")
+            headers.update(read_safetensors_header(file))
         except (OSError, ValueError):
             continue
-        if entry is not None:
-            shape = entry["shape"]
-            return qwen3_variant_from_hidden_size(shape[1]) if len(shape) == 2 else None
-    return None
+    if "model.embed_tokens.weight" not in headers:
+        return None
+    shape = sdnq_weight_shape(folder, "model.embed_tokens.weight", headers)
+    return qwen3_variant_from_hidden_size(shape[1]) if len(shape) == 2 else None
 
 
 class Qwen3Encoder_Checkpoint_Config(Checkpoint_Config_Base, Config_Base):
@@ -762,6 +772,10 @@ class Qwen3Encoder_SDNQ_Folder_Config(Config_Base):
         # Qwen3.5 has those weights too. Its config.json would say so, but it may be absent or unreadable.
         if _has_qwen3_5_layers(tensor_names):
             raise NotAMatchError("state dict has Qwen3.5 linear-attention layers; this is a Qwen3.5 encoder, not Qwen3")
+        if _has_expert_layers(tensor_names):
+            raise NotAMatchError(
+                "state dict has mixture-of-experts layers; the SDNQ Qwen3 encoder loader builds only the dense Qwen3"
+            )
         if _has_qwen3_specific_keys(tensor_names):
             return
 
@@ -774,11 +788,11 @@ class Qwen3Encoder_SDNQ_Folder_Config(Config_Base):
     def _get_variant_from_dir(cls, mod: ModelOnDisk) -> Qwen3VariantType:
         """The variant of the embedding's width, which is what the loader builds the encoder with.
 
-        `config.json`'s `hidden_size` decides where the headers show no known width (no embedding under that name, or a
-        packed one), and 4B where no config says either. A config that is there but cannot be read is not the same as
-        none: it may have named another size, so then the model is refused.
+        `config.json`'s `hidden_size` decides where the weights show no known width (no embedding under that name,
+        or one of a width no Qwen3 size has), and 4B where no config says either. A config that is there but cannot
+        be read is not the same as none: it may have named another size, so then the model is refused.
         """
-        if variant := _qwen3_variant_from_embedding_header(resolve_qwen3_encoder_dir(mod.path)):
+        if variant := _qwen3_variant_from_sdnq_embedding(resolve_qwen3_encoder_dir(mod.path)):
             return variant
 
         unreadable: list[str] = []
@@ -794,7 +808,7 @@ class Qwen3Encoder_SDNQ_Folder_Config(Config_Base):
                 return variant
         if unreadable:
             raise InvalidMatchError(
-                "the size of this Qwen3 encoder cannot be determined: its weight headers do not show it and "
-                f"{', '.join(unreadable)} cannot be read. Download the file again or replace it."
+                "the size of this Qwen3 encoder cannot be determined: its weight headers and SDNQ settings do not "
+                f"show it and {', '.join(unreadable)} cannot be read. Download the file again or replace it."
             )
         return Qwen3VariantType.Qwen3_4B
