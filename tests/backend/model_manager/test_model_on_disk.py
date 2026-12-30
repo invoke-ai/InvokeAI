@@ -139,11 +139,39 @@ def test_repeated_tensor_name_uses_the_last_layout_without_losing_metadata(tmp_p
         b'{"x":{"dtype":"U8","shape":[0],"data_offsets":[1,2],"data_offsets":[0,0]}}',
         b'{"__metadata__":null,"__metadata__":{}}',
         b'{"__metadata__":{"hint":1,"hint":"last"}}',
+        b'{"x":["U8",[-0],[0,0]]}',
+        b'{"x":{"dtype":"U8","shape":[0],"data_offsets":[0,0],"extra":NaN}}',
+        b'{"x":{"dtype":"U8","shape":[0],"data_offsets":[0,0],"extra":Infinity}}',
+        b'{"x":{"dtype":"U8","shape":[0],"data_offsets":[0,0],"extra":1e999}}',
+        rb'{"\ud800":["U8",[0],[0,0]]}',
+        rb'{"x":{"dtype":"U8","shape":[0],"data_offsets":[0,0],"extra":"\ud800"}}',
+        b'{"x":["U8",[0],[0,0],1]}',
+        b"[]",
+        b'{"x":{"dtype":"U8","shape":[0],"data_offsets":[0,0],"extra":' + b"[" * 10_000 + b"]" * 10_000 + b"}}",
+        b'{"\xff":["U8",[0],[0,0]]}',
     ],
-    ids=["missing-fields", "invalid-shape", "dtype", "shape", "offsets", "metadata", "metadata-type"],
+    ids=[
+        "missing-fields",
+        "invalid-shape",
+        "dtype",
+        "shape",
+        "offsets",
+        "metadata",
+        "metadata-type",
+        "negative-zero",
+        "nan",
+        "infinity",
+        "float-overflow",
+        "surrogate-key",
+        "surrogate-extra",
+        "long-descriptor",
+        "non-object",
+        "excessive-nesting",
+        "invalid-utf8",
+    ],
 )
-def test_repeated_fields_cannot_hide_malformed_descriptors_or_metadata(tmp_path: Path, header: bytes) -> None:
-    path = tmp_path / "repeated.safetensors"
+def test_index_rejects_malformed_headers_like_safetensors(tmp_path: Path, header: bytes) -> None:
+    path = tmp_path / "invalid.safetensors"
     path.write_bytes(len(header).to_bytes(8, "little") + header)
 
     with pytest.raises(SafetensorError), safe_open(path, framework="pt"):
@@ -161,8 +189,8 @@ def test_repeated_fields_cannot_hide_malformed_descriptors_or_metadata(tmp_path:
         ({"hint": "value"}, "U8", [True], [0, 1], 1),
         ({"hint": "value"}, "U8", [-1], [0, 1], 1),
         ({"hint": "value"}, "U8", [2**63, 2, 0], [0, 0], 0),
-        ({"hint": "value"}, "F6_E2M3", [1], [0, 1], 1),
-        ({"hint": "value"}, "U8", [1], [0, False], 1),
+        ({"hint": "value"}, "F4", [1], [0, 0], 0),
+        ({"hint": "value"}, "U8", [1], [False, 1], 1),
         ({"hint": "value"}, "U8", [1], [1, 2], 2),
         ({"hint": "value"}, "U8", [1], [0, 2], 2),
         ({"hint": "value"}, "U8", [2], [0, 2], 1),
@@ -323,6 +351,7 @@ def test_header_only_safetensors_keeps_its_marker_blobs_within_the_file(tmp_path
     assert path.stat().st_size == 8 + header_length + marker_end
 
 
+@pytest.mark.parametrize("short_reads", [False, True], ids=["normal", "short"])
 @pytest.mark.parametrize("oversized", [False, True], ids=["valid", "oversized"])
 @pytest.mark.parametrize(
     ("reader", "error"),
@@ -330,7 +359,7 @@ def test_header_only_safetensors_keeps_its_marker_blobs_within_the_file(tmp_path
     ids=["shapes", "index"],
 )
 def test_header_reads_stop_at_the_header_or_an_oversized_prefix(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, reader, error, oversized: bool
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, reader, error, oversized: bool, short_reads: bool
 ) -> None:
     path = tmp_path / "tensor.safetensors"
     header = b'{"x":{"dtype":"U8","shape":[4],"data_offsets":[0,4]}}'
@@ -357,7 +386,7 @@ def test_header_reads_stop_at_the_header_or_an_oversized_prefix(
 
         def read(self, size=-1):
             assert 0 <= size <= limit - self.file.tell()
-            data = self.file.read(size)
+            data = self.file.read(min(size, 3) if short_reads else size)
             # A buffered stream can report a logical position before bytes it already read from the payload.
             positions.append(getattr(self.file, "raw", self.file).tell())
             return data

@@ -75,8 +75,21 @@ _USIZE_MAX = sys.maxsize * 2 + 1
 def _read_safetensors_header_bytes(path: Path, *, max_header_bytes: int | None = None) -> tuple[bytes, int]:
     """Read the bounded JSON header and get the payload length from the same open file."""
     not_safetensors = f"{path} is not a safetensors file"
+
+    def read_exact(size: int) -> bytes:
+        # Raw reads avoid buffering payload bytes but may return short before EOF.
+        data = bytearray()
+        while len(data) < size:
+            chunk = f.read(size - len(data))
+            if not chunk:
+                raise ValueError(f"{not_safetensors}: its header is truncated")
+            if len(chunk) == size:
+                return chunk
+            data.extend(chunk)
+        return bytes(data)
+
     with open(path, "rb", buffering=0) as f:
-        header_length = int.from_bytes(f.read(8), "little")
+        header_length = int.from_bytes(read_exact(8), "little")
         if max_header_bytes is not None and header_length > max_header_bytes:
             raise ValueError(f"{not_safetensors}: its header exceeds {max_header_bytes} bytes")
         # Any 8 bytes decode to a length; for a file that is not safetensors that length is garbage, and reading it
@@ -86,9 +99,7 @@ def _read_safetensors_header_bytes(path: Path, *, max_header_bytes: int | None =
         payload_size = os.fstat(f.fileno()).st_size - 8 - header_length
         if payload_size < 0:
             raise ValueError(f"{not_safetensors}: its header length exceeds the file size")
-        raw_header = f.read(header_length)
-        if len(raw_header) != header_length:
-            raise ValueError(f"{not_safetensors}: its header is truncated")
+        raw_header = read_exact(header_length)
     return raw_header, payload_size
 
 

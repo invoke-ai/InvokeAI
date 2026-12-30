@@ -127,9 +127,9 @@ def record_reads(monkeypatch: pytest.MonkeyPatch, *modules: str) -> ReadLog:
 
     class _Open:
         def __init__(self, *args, **kwargs) -> None:
-            self._cm = safe_open(*args, **kwargs)
             log.backends.append(kwargs.get("backend", "mmap"))
             log.events.append(("open", log.backends[-1]))
+            self._cm = safe_open(*args, **kwargs)
 
         def __enter__(self) -> _Handle:
             return _Handle(self._cm.__enter__())
