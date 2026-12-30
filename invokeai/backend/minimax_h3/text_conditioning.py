@@ -117,20 +117,6 @@ def run_text_conditioner(
     return captured[0]
 
 
-def encode_prompt(
-    text_encoder,
-    tokenizer,
-    processor,
-    prompt: str,
-    keyframe_images: list | None = None,
-    device: torch.device | None = None,
-) -> tuple[torch.Tensor, torch.Tensor]:
-    """Encode a prompt and optional keyframes in packed order."""
-    validate_text_encoder_depth(text_encoder)
-    presentation = build_request_presentation(tokenizer, processor, prompt, keyframe_images)
-    return encode_presentation(text_encoder, processor, presentation, device)
-
-
 @dataclass(frozen=True)
 class Presentation:
     """A tokenized Qwen3-VL request and its CPU vision inputs."""
@@ -145,7 +131,8 @@ class Presentation:
 def encode_presentation(
     text_encoder, processor, presentation: Presentation, device: torch.device | None = None
 ) -> tuple[torch.Tensor, torch.Tensor]:
-    """Return the unnormalized layer-50 hidden states and CPU tags from a validated encoder."""
+    """Return the unnormalized layer-50 hidden states and CPU tags."""
+    validate_text_encoder_depth(text_encoder)
     prompt_embeds = run_text_conditioner(
         text_encoder, processor, presentation.token_ids, presentation.vision_inputs, device
     )
@@ -189,7 +176,7 @@ class MiniMaxH3TextReference:
     ``image`` is the normalized (2048-short-edge or area-matched) reference image;
     ``sampled_frames`` are the 2 fps frames sampled off the normalized 24 fps stack by
     :func:`~invokeai.backend.minimax_h3.reference_conditioning.sample_text_conditioning_frames`
-    — pass the FULL normalized stack via ``frames`` instead to have :func:`encode_prompt_ref2va`
+    — pass the FULL normalized stack via ``frames`` instead to have :func:`build_ref2va_request_presentation`
     sample them. Audio contributes only ``has_audio`` (its ``"<Audio j>: "`` label); a waveform
     never reaches the conditioner.
     """
@@ -265,20 +252,6 @@ def build_ref2va_presentation(
                 emit(vision("<|video_pad|>", video_block_token_counts[counts["video"] - 1]))
     emit(text(prompt))
     return token_ids, token_tags
-
-
-def encode_prompt_ref2va(
-    text_encoder,
-    tokenizer,
-    processor,
-    prompt: str,
-    references: list[MiniMaxH3TextReference],
-    device: torch.device | None = None,
-) -> tuple[torch.Tensor, torch.Tensor]:
-    """Encode a Ref2VA request in one conditioner call."""
-    validate_text_encoder_depth(text_encoder)
-    presentation = build_ref2va_request_presentation(tokenizer, processor, prompt, references)
-    return encode_presentation(text_encoder, processor, presentation, device)
 
 
 def build_ref2va_request_presentation(

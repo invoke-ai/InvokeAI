@@ -32,7 +32,6 @@ from invokeai.backend.minimax_h3.text_conditioning import (
     build_request_presentation,
     encode_presentation,
     estimate_conditioner_working_memory,
-    validate_text_encoder_depth,
 )
 from invokeai.backend.model_manager.load.model_cache.utils import get_effective_device
 from invokeai.backend.quantization.dequantizing_linear import peak_dequant_transient_bytes
@@ -178,7 +177,6 @@ class MiniMaxH3TextEncoderInvocation(BaseInvocation):
             with text_encoder_info.model_on_device(working_mem_bytes=working_mem_bytes) as (_, text_encoder):
                 device = get_effective_device(text_encoder)
                 context.util.signal_progress("Running Qwen3-VL text encoder")
-                validate_text_encoder_depth(text_encoder)
                 prompt_embeds, text_token_tags = encode_presentation(text_encoder, processor, presentation, device)
 
         # Persist on CPU; required by the idle-GPU-offload contract of this node.
