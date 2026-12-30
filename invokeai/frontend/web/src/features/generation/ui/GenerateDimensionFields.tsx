@@ -727,7 +727,12 @@ export const GenerateDimensionFields = ({
                     <svg aria-hidden="true" data-part="bracket" viewBox="0 0 28 64">
                       <path d={LOCK_BRACKET_PATH} />
                     </svg>
-                    <AspectRatioLockButton isLocked={isRatioConstrained} size="sm" onToggle={toggleLock} />
+                    <AspectRatioLockButton
+                      isLocked={isRatioConstrained}
+                      lockedVariant="solid"
+                      size="sm"
+                      onToggle={toggleLock}
+                    />
                   </Box>
                 </HStack>
               </GenerateFieldContextMenu>

@@ -662,18 +662,25 @@ export const AspectRatioPicker = (props: AspectRatioPickerProps) => {
 
 export interface AspectRatioLockButtonProps {
   isLocked: boolean;
+  /** `solid` where accent lines run into the button, so the two read as one shape. */
+  lockedVariant?: 'solid' | 'subtle';
   size?: 'sm' | ControlSize;
   onToggle: () => void;
 }
 
 /** Companion lock for {@link AspectRatioPicker}: a labelled icon button, not a bare dot. */
-export const AspectRatioLockButton = ({ isLocked, size = 'md', onToggle }: AspectRatioLockButtonProps) => {
+export const AspectRatioLockButton = ({
+  isLocked,
+  lockedVariant = 'subtle',
+  size = 'md',
+  onToggle,
+}: AspectRatioLockButtonProps) => {
   const { t } = useTranslation();
   const label = isLocked ? t('widgets.generate.unlockAspectRatio') : t('widgets.generate.lockAspectRatio');
 
   return (
     <Tooltip content={label}>
-      <IconButton aria-label={label} size={size} variant={isLocked ? 'subtle' : 'outline'} onClick={onToggle}>
+      <IconButton aria-label={label} size={size} variant={isLocked ? lockedVariant : 'outline'} onClick={onToggle}>
         {isLocked ? <LockIcon /> : <LockOpenIcon />}
       </IconButton>
     </Tooltip>
