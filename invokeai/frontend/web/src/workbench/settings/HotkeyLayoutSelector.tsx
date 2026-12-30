@@ -38,12 +38,14 @@ const APPLY_DISABLED_STYLE = { bg: 'bg.muted', color: 'fg.muted', opacity: 1, tr
 
 interface Props {
   catalog: readonly HotkeyDefinition[];
+  label?: string;
   onConflicts?: () => void;
   trailingAction?: ReactNode;
 }
 
-export const HotkeyLayoutSelector = ({ catalog, onConflicts, trailingAction }: Props) => {
+export const HotkeyLayoutSelector = ({ catalog, label, onConflicts, trailingAction }: Props) => {
   const { t } = useTranslation();
+  const layoutLabel = label ?? t('hotkeys.defaultLayout');
   const saved = useWorkbenchSettingsSelector((s) => s.preferences.hotkeyLayout ?? 'us');
   const customHotkeys = useWorkbenchSettingsSelector((s) => s.preferences.customHotkeys);
   const ready = useWorkbenchSettingsSelector((s) => s.status === 'ready');
@@ -78,7 +80,7 @@ export const HotkeyLayoutSelector = ({ catalog, onConflicts, trailingAction }: P
     <Stack gap="1" align="start" minW="0" flex={trailingAction ? undefined : '1 1 20rem'}>
       <HStack flexWrap="wrap" gap="1.5">
         <Text textStyle="md" fontWeight="medium">
-          {t('hotkeys.defaultLayout')}
+          {layoutLabel}
         </Text>
         <HStack gap="1.5" minW="0">
           <Tooltip
@@ -88,7 +90,7 @@ export const HotkeyLayoutSelector = ({ catalog, onConflicts, trailingAction }: P
             keepsRootWhenDisabled
           >
             <Select
-              aria-label={t('hotkeys.defaultLayout')}
+              aria-label={layoutLabel}
               collection={LAYOUT_OPTIONS}
               contentProps={LAYOUT_MENU_STYLE}
               disabled={!ready}

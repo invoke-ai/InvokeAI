@@ -995,6 +995,7 @@
   "hotkeys": {
     "addHotkey": "Add hotkey",
     "defaultLayout": "Default keyboard layout",
+    "keyboardLayout": "Keyboard layout",
     "layoutHint": "Determines the keyboard layout used for default shortcuts. Custom shortcuts are unaffected.",
     "layoutMigration": "This layout also maps older custom shortcuts to physical keys the first time you click OK.",
     "layoutMigrationPending": "Please confirm your keyboard layout.",

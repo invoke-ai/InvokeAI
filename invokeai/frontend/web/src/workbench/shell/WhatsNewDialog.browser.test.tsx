@@ -153,7 +153,7 @@ describe('WhatsNewDialog', () => {
     await setSnapshot(
       ready({ whatsNewSeenVersion: null, hotkeyLayout: 'us', customHotkeys: { 'canvas.brushSizeDown': ['х'] } })
     );
-    const layout = page.getByRole('combobox', { name: 'Default keyboard layout' });
+    const layout = page.getByRole('combobox', { name: 'Keyboard layout' });
     const ok = page.getByRole('button', { name: 'OK' });
     await expect.element(layout).toHaveTextContent('US QWERTY');
     await expect.element(ok).toBeEnabled();
@@ -175,7 +175,7 @@ describe('WhatsNewDialog', () => {
   it('previews legacy shortcuts without saving until the profile is confirmed', async () => {
     await act(() => store.loadAppVersion());
     await setSnapshot(ready({ whatsNewSeenVersion: null, customHotkeys: { 'canvas.brushSizeDown': ['ß'] } }));
-    const layout = page.getByRole('combobox', { name: 'Default keyboard layout' });
+    const layout = page.getByRole('combobox', { name: 'Keyboard layout' });
     const warning = page.getByRole('button', { name: /Shortcut conflicts detected/ });
     await expect.element(warning).toBeVisible();
     await layout.click();
@@ -193,7 +193,7 @@ describe('WhatsNewDialog', () => {
     await page.viewport(width, 860);
     await act(() => store.loadAppVersion());
     await setSnapshot(ready({ whatsNewSeenVersion: null }));
-    const layout = page.getByRole('combobox', { name: 'Default keyboard layout' });
+    const layout = page.getByRole('combobox', { name: 'Keyboard layout' });
     await layout.click();
     await page.getByRole('option', { name: 'German QWERTZ', exact: true }).click();
     const ok = page.getByRole('button', { name: 'OK' });
@@ -206,7 +206,7 @@ describe('WhatsNewDialog', () => {
     const tops = elements.map((element) => element.getBoundingClientRect().top);
     expect(Math.max(...tops) - Math.min(...tops)).toBeLessThan(1);
     const label = page
-      .getByText('Default keyboard layout', { exact: true })
+      .getByText('Keyboard layout', { exact: true })
       .elements()
       .find((element) => element.tagName === 'P')!
       .getBoundingClientRect();
@@ -220,7 +220,7 @@ describe('WhatsNewDialog', () => {
     await page.viewport(900, 1200);
     await act(() => store.loadAppVersion());
     await setSnapshot(ready({ whatsNewSeenVersion: null }));
-    const layout = page.getByRole('combobox', { name: 'Default keyboard layout' });
+    const layout = page.getByRole('combobox', { name: 'Keyboard layout' });
     await userEvent.hover(layout);
     const hint = page.getByRole('tooltip', { name: i18n.t('hotkeys.layoutHint') });
     await expect.element(hint).toBeVisible();

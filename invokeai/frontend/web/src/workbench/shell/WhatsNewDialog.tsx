@@ -179,7 +179,13 @@ export const WhatsNewDialog = ({ onExitComplete }: { onExitComplete?: () => void
               px="4"
               py="3"
             >
-              {isOpen && <HotkeyLayoutSelector catalog={firstPartyHotkeyCatalog} onConflicts={openHotkeys} />}
+              {isOpen && (
+                <HotkeyLayoutSelector
+                  catalog={firstPartyHotkeyCatalog}
+                  label={t('hotkeys.keyboardLayout')}
+                  onConflicts={openHotkeys}
+                />
+              )}
               <Flex flexWrap="wrap" justify="flex-end" gap="1.5" ms="auto" maxW="full">
                 <Button asChild size="md" textStyle="md" px="2" color="fg" variant="outline">
                   <Link href={DOCS_URL} rel="noreferrer" target="_blank">
