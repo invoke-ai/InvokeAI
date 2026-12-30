@@ -303,9 +303,10 @@ const ShuffleToggleAction = ({
 }) => {
   const { t } = useTranslation();
   const { editGraph } = useProjectGraphCommands();
-  const { template } = useNodeFieldBinding(element, projectGraph);
+  const { fieldState, template } = useNodeFieldBinding(element, projectGraph);
 
-  if (!template || !isShuffleableField(template) || isSeedInputField(template)) {
+  // Limits set on the form can leave a seed without seed modes, so that check needs the narrowed template.
+  if (!template || !isShuffleableField(template) || !fieldState || isSeedInputField(fieldState.template)) {
     return null;
   }
 

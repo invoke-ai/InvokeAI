@@ -37,14 +37,6 @@ class CustomAttnProcessor2_0(AttnProcessor2_0):
         super().__init__()
         self._ip_adapter_attention_weights = ip_adapter_attention_weights
 
-    def add_ip_adapter(self, ip_adapter_attention_weight: IPAdapterAttentionWeights):
-        if self._ip_adapter_attention_weights is None:
-            self._ip_adapter_attention_weights = []
-        self._ip_adapter_attention_weights.append(ip_adapter_attention_weight)
-
-    def remove_ip_adapter(self, weight: IPAdapterAttentionWeights):
-        self._ip_adapter_attention_weights.remove(weight)
-
     def __call__(
         self,
         attn: Attention,

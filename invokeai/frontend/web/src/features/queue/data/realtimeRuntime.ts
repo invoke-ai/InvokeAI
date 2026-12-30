@@ -2,6 +2,7 @@ import type { QueueBackendPort } from '@features/queue/core/types';
 import type {
   InvocationProgressEvent,
   InvocationStartedEvent,
+  QueueItemsCanceledEvent,
   QueueItemStatusChangedEvent,
 } from '@features/queue/data/events';
 import type { QueueItemStatusChange } from '@features/queue/data/queries';
@@ -184,7 +185,20 @@ export const createQueueRealtimeRuntime = ({
       backend.on('batch_enqueued', scheduleInvalidation),
       backend.on('queue_cleared', scheduleInvalidation),
       backend.on('queue_items_retried', scheduleInvalidation),
-      backend.on('queue_items_canceled', scheduleInvalidation),
+      backend.on('queue_items_canceled', (payload: never) => {
+        if (!isActive()) {
+          return;
+        }
+
+        const event = payload as unknown as QueueItemsCanceledEvent;
+
+        for (const itemId of event.canceled_item_ids) {
+          pendingProgress.delete(itemId);
+          progress.clear(itemId);
+        }
+
+        scheduleInvalidation();
+      }),
       backend.on('invocation_started', (payload: never) => {
         if (!isActive()) {
           return;
