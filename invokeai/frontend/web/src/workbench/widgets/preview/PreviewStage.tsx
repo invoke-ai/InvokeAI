@@ -4,7 +4,26 @@ import { Box, Flex, type BoxProps, type FlexProps, type SystemStyleObject } from
 
 import type { PreviewDensity } from './previewDensity';
 
-export const getFittedFrameCss = (width: number, height: number): SystemStyleObject => ({
+/**
+ * Paints under the media: opaque pixels cover it, so nothing sits against a finished picture's edge, while a frame
+ * still waiting for one, or a transparent image, shows where it ends. Held 1px in, so fractional scaling cannot bleed
+ * it into the picture's outermost pixels.
+ */
+const FRAME_HAIRLINE_CSS: SystemStyleObject = {
+  isolation: 'isolate',
+  _before: {
+    borderColor: 'border.emphasized',
+    borderWidth: '1px',
+    content: '""',
+    inset: '1px',
+    pointerEvents: 'none',
+    position: 'absolute',
+    zIndex: '-1',
+  },
+};
+
+const getFittedFrameCss = (width: number, height: number): SystemStyleObject => ({
+  ...FRAME_HAIRLINE_CSS,
   // The cue gallery thumbnails give when a touch hold arms their drag; only a draggable frame is ever armed.
   '&[data-drag-armed=true]': { filter: 'saturate(0)' },
   aspectRatio: `${width} / ${height}`,
@@ -40,7 +59,7 @@ export const PreviewStage = ({
     align="center"
     containerType="size"
     justify="center"
-    layerStyle="dotGrid"
+    layerStyle="checkerboard"
     p={padding}
     pb={paddingBottom}
     position="relative"
@@ -51,18 +70,11 @@ export const PreviewStage = ({
   />
 );
 
+/** The media's box, shared by the single item, its swipe neighbors and Compare. */
 export const FittedFrame = ({
   frameHeight,
   frameWidth,
   ...props
 }: BoxProps & { frameHeight: number; frameWidth: number; ref?: Ref<HTMLDivElement> }) => (
-  <Box
-    borderColor="border.emphasized"
-    borderWidth="1px"
-    boxShadow="0 24px 80px rgba(0,0,0,0.42)"
-    css={getFittedFrameCss(frameWidth, frameHeight)}
-    overflow="hidden"
-    position="relative"
-    {...props}
-  />
+  <Box css={getFittedFrameCss(frameWidth, frameHeight)} overflow="hidden" position="relative" {...props} />
 );

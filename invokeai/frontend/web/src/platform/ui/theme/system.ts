@@ -332,6 +332,13 @@ const config = defineConfig({
       },
     },
     layerStyles: {
+      // The Canvas background's checkerboard: 8px squares in the colors of `checkerColors.ts`.
+      checkerboard: {
+        value: {
+          backgroundImage: 'repeating-conic-gradient({colors.bg.inset} 0% 25%, {colors.bg.subtle} 0% 50%)',
+          backgroundSize: '16px 16px',
+        },
+      },
       // Matches the workflow editor's grid at 100% zoom (1.5px dots every 25px).
       dotGrid: {
         value: {
