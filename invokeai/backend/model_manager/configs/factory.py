@@ -48,7 +48,11 @@ from invokeai.backend.model_manager.configs.gemma4_encoder import (
     Gemma4Encoder_Gemma4Encoder_LTX2_Config,
     Gemma4Encoder_GGUF_LTX2_Config,
 )
-from invokeai.backend.model_manager.configs.identification_utils import InvalidMatchError, NotAMatchError
+from invokeai.backend.model_manager.configs.identification_utils import (
+    FolderOfModelFilesError,
+    InvalidMatchError,
+    NotAMatchError,
+)
 from invokeai.backend.model_manager.configs.ip_adapter import (
     IPAdapter_Checkpoint_Anima_Config,
     IPAdapter_Checkpoint_FLUX_Config,
@@ -253,6 +257,7 @@ from invokeai.backend.model_manager.configs.wan_t5_encoder import (
     WanT5Encoder_WanT5Encoder_Config,
 )
 from invokeai.backend.model_manager.model_on_disk import ModelOnDisk, read_safetensors_header
+from invokeai.backend.model_manager.search import MODEL_FOLDER_MARKER_FILES
 from invokeai.backend.model_manager.taxonomy import (
     BaseModelType,
     ModelFormat,
@@ -272,6 +277,10 @@ _BUNDLED_COMPONENT_KEY_PREFIXES = ("cond_stage_model.", "conditioner.", "first_s
 
 # Where a diffusers folder keeps its denoiser. A single-component folder (a ControlNet) keeps it at the root.
 _DENOISER_SUBFOLDERS = frozenset({"transformer", "unet"})
+
+# The `.safetensors` twin of the LoRA marker in MODEL_FOLDER_MARKER_FILES. Not in that set: ModelSearch treats it
+# as a single file. Identification still spares a folder that holds one.
+_SAFETENSORS_FOLDER_MARKERS = frozenset({"pytorch_lora_weights.safetensors"})
 
 SettingsT = TypeVar("SettingsT", bound=BaseModel)
 
@@ -413,15 +422,6 @@ _MAX_SEARCH_DEPTH = 2
 # classes are resolved from the installed Diffusers/Transformers exports below.
 _PINNED_MODEL_CLASS_MARKERS = {
     "Krea2Pipeline",
-    # MiniMax H3 classes ship from diffusers 0.43 on (the video ones are also vendored under
-    # invokeai/backend/minimax_h3); pinned so an interpreter with an older diffusers still recognizes the folders.
-    "MiniMaxH3ModularPipeline",
-    "MiniMaxH3Transformer3DModel",
-    "AutoencoderKLMiniMaxH3",
-    "AutoencoderKLMiniMaxH3Audio",
-    "MiniMaxH3ImageModularPipeline",
-    "MiniMaxH3ImageTransformer2DModel",
-    "AutoencoderKLMiniMaxH3Image",
     # MOSS-Image's pipeline is remote code upstream; its classes are vendored under invokeai/backend/moss_image.
     "MOSSImagePipeline",
 }
@@ -768,8 +768,9 @@ class ModelClassificationResult:
     def invalid_matches(self) -> list[InvalidMatchError]:
         """Rejections from config classes that recognised the model but found it unusable.
 
-        Non-empty means `config` is None because the file is broken, not because it is unidentifiable
-        — callers can report the specific reason instead of a generic "could not identify".
+        Non-empty means `config` is None because Invoke refused the model (a broken file, or a folder that is
+        not one model), not because it is unidentifiable — callers can report the specific reason instead of a
+        generic "could not identify".
         """
         return [r for r in self.details.values() if isinstance(r, InvalidMatchError)]
 
@@ -856,6 +857,18 @@ class ModelConfigFactory:
                 "one file with llama.cpp's `llama-gguf-split --merge`, then install the joined file."
             )
         return None
+
+    @staticmethod
+    def _plain_folder_refusal(mod: ModelOnDisk) -> FolderOfModelFilesError | None:
+        """The refusal for a folder that matched no config class and is not a model folder, or None.
+
+        Installing it as one Unknown model would move or register the whole folder for no usable model.
+        """
+        if not mod.path.is_dir() or any(
+            (mod.path / name).is_file() for name in (*MODEL_FOLDER_MARKER_FILES, *_SAFETENSORS_FOLDER_MARKERS)
+        ):
+            return None
+        return FolderOfModelFilesError("it is a folder of model files, not one model Invoke recognizes.")
 
     @staticmethod
     def from_dict(fields: dict[str, Any]) -> AnyModelConfig:
@@ -1108,6 +1121,10 @@ class ModelConfigFactory:
                 # A config class recognised the model and rejected it as unusable. That is not the same
                 # as "unidentifiable": falling back to Unknown_Config here would register a file we know
                 # to be broken as a normal model record, so the rejection wins over allow_unknown.
+                return ModelClassificationResult(config=None, details=details)
+            if refusal := ModelConfigFactory._plain_folder_refusal(mod):
+                # Whether or not Unknown is allowed, the specific reason beats the generic one.
+                details["plain_folder"] = refusal
                 return ModelClassificationResult(config=None, details=details)
             if not allow_unknown:
                 # No matches and we are not allowed to fall back to Unknown_Config

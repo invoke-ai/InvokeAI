@@ -6,6 +6,8 @@ import pytest
 import torch
 from safetensors.torch import save_file
 
+from invokeai.app.services.model_install import ModelInstallServiceBase
+from invokeai.app.services.model_install.model_install_common import InvalidModelConfigException
 from invokeai.backend.model_manager.configs.factory import ModelConfigFactory
 from invokeai.backend.model_manager.configs.identification_utils import NotAMatchError
 from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelFormat, ModelType
@@ -95,10 +97,22 @@ def test_single_embedding_not_named_learned_embeds_is_not_embedding_folder(tmp_p
 
 
 @pytest.mark.parametrize("vectors", [torch.zeros(768), torch.zeros(3, 768)], ids=["one-dim", "two-dim"])
-def test_learned_embeds_safetensors_alone_is_not_embedding_folder(tmp_path: Path, vectors: torch.Tensor) -> None:
-    save_file({"<cat-toy>": vectors}, tmp_path / "learned_embeds.safetensors")
+def test_learned_embeds_safetensors_alone_is_refused_and_nothing_is_copied(
+    mm2_installer: ModelInstallServiceBase, tmp_path: Path, vectors: torch.Tensor
+) -> None:
+    folder = tmp_path / "concept"
+    folder.mkdir()
+    save_file({"<cat-toy>": vectors}, folder / "learned_embeds.safetensors")
+    mm2_installer.app_config.allow_unknown_models = True
+    models_path = mm2_installer.app_config.models_path
+    existing_paths = set(models_path.iterdir())
 
-    _assert_not_embedding_folder(tmp_path)
+    with pytest.raises(InvalidModelConfigException, match="it is a folder of model files"):
+        mm2_installer.install_path(folder)
+
+    assert [p.name for p in folder.iterdir()] == ["learned_embeds.safetensors"]
+    assert set(models_path.iterdir()) == existing_paths
+    assert mm2_installer.record_store.all_models() == []
 
 
 def test_learned_embeds_holding_a_checkpoint_is_not_embedding_folder(tmp_path: Path) -> None:

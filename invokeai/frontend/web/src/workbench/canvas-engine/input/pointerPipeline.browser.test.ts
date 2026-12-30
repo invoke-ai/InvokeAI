@@ -69,7 +69,7 @@ const createInputHarness = () => {
     getKeyboardRoot: () => surface,
     getToolContext: () => ctx,
     handleEscape: () => events.push('escape'),
-    hasTool: (id) => id in tools,
+    getTool: (id) => tools[id],
     isReplaying: () => false,
     setTool: (id, options) => interaction.setTool(id, options),
     updateCursor: () => undefined,
