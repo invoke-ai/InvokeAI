@@ -1,13 +1,11 @@
 """Class for Z-Image model loading in InvokeAI."""
 
-import json
 from pathlib import Path
-from typing import Any, Iterable, Optional
+from typing import Any, Optional
 
 import accelerate
 import torch
-from transformers import AutoTokenizer, Qwen3ForCausalLM
-from transformers.tokenization_utils_base import get_fast_tokenizer_file
+from transformers import AutoTokenizer, PreTrainedTokenizerBase, Qwen3ForCausalLM
 
 from invokeai.backend.fun_controlnet.z_image import ZImageFunControl
 from invokeai.backend.model_manager.checkpoint_prefix import CheckpointPrefix
@@ -40,6 +38,7 @@ from invokeai.backend.model_manager.load.model_util import (
     TokenizerSizing,
     is_fast_vocabulary_name,
     iter_tokenizer_assets,
+    iter_vocabulary_files,
 )
 from invokeai.backend.model_manager.load.quantized_embedding import materialize_quantized_embedding
 from invokeai.backend.model_manager.taxonomy import (
@@ -79,6 +78,7 @@ from invokeai.backend.quantization.sdnq.sdnq_tensor import SDNQTensor
 from invokeai.backend.quantization.single_file_checkpoint import KeyConversion, SingleFileCheckpoint
 from invokeai.backend.qwen3.qwen3_tokenizer import _TOKENIZER_DIR, load_bundled_qwen3_tokenizer
 from invokeai.backend.util.devices import TorchDevice
+from invokeai.backend.util.ram import reraise_allocation_failure
 from invokeai.backend.util.state_dict_loading import load_state_dict_ignoring_extras
 
 
@@ -916,49 +916,60 @@ def _qwen3_tokenizer_dir(model_path: Path) -> Path:
     return model_path / "tokenizer" if is_nested else model_path
 
 
-def _file_names(tokenizer_dir: Path) -> set[str]:
-    """The names of the files directly in a tokenizer folder.
+def _is_usable_tokenizer(tokenizer: PreTrainedTokenizerBase) -> bool:
+    """Whether a parsed tokenizer has a vocabulary and encodes text: none that turns "a" into no tokens passes.
 
-    Sizing and the load decision match vocabulary names against this same scan, so the decision accepts no vocabulary
-    that sizing did not see. Whether there is a tokenizer_config.json is asked of the file system instead.
+    The vocabulary must hold a token that is neither added nor special. Without vocabulary files AutoTokenizer can
+    still return a tokenizer, whose `vocab_size` need not be 0 and whose tokenizer_config.json may add tokens that are
+    not special. Such a token can also be the class's own unknown token, so "a" is encoded too: it is a single byte,
+    which every byte-level BPE vocabulary (Qwen's kind) holds.
     """
-    return {path.name for path in iter_tokenizer_assets(tokenizer_dir, "*") if path.is_file()}
+    declared = set(tokenizer.get_added_vocab()) | set(tokenizer.all_special_tokens)
+    if not set(tokenizer.get_vocab()) - declared:
+        return False
+    try:
+        return bool(tokenizer("a", add_special_tokens=False).input_ids)
+    except Exception as e:
+        reraise_allocation_failure(e)
+        return False
 
 
-# Vocabularies that count whatever tokenizer_config.json says.
-_SLOW_VOCABULARIES = (("tokenizer.model",), ("tiktoken.model",), ("vocab.json", "merges.txt"))
+def _names_a_qwen3_vocabulary(names: set[str]) -> bool:
+    """Whether casefolded file names include a vocabulary Transformers reads without being told."""
+    return (
+        bool(names & {"tokenizer.json", "tokenizer.model", "tiktoken.model"}) or {"vocab.json", "merges.txt"} <= names
+    )
 
 
-def _holds_any(file_names: set[str], vocabularies: Iterable[tuple[str, ...]]) -> bool:
-    return any(file_names.issuperset(names) for names in vocabularies)
+def _has_standard_qwen3_vocabulary(tokenizer_dir: Path) -> bool:
+    """Whether such a vocabulary is directly in the tokenizer folder, in any letter case. Opens no file."""
+    files = iter_tokenizer_assets(tokenizer_dir, "*")
+    return _names_a_qwen3_vocabulary({path.name.casefold() for path in files if path.is_file()})
 
 
-def _selected_fast_vocabularies(tokenizer_dir: Path, file_names: set[str]) -> set[str]:
-    """Those of the folder's fast vocabularies that count: the one tokenizer_config.json selects, else tokenizer.json."""
-    fast_names = {name for name in file_names if is_fast_vocabulary_name(name)}
-    config_path = tokenizer_dir / "tokenizer_config.json"
-    # The parser opens the config by this name, so the file system decides which spelling it reads. Ask it too.
-    if config_path.is_file():
-        try:
-            tokenizer_config = json.loads(config_path.read_text(encoding="utf-8"))
-            if "fast_tokenizer_files" in tokenizer_config:
-                # Transformers' own rule, so a versioned tokenizer.<version>.json counts exactly when it gets read.
-                return fast_names & {get_fast_tokenizer_file(tokenizer_config["fast_tokenizer_files"])}
-        except (ValueError, TypeError):
-            # AutoTokenizer raises on this config too. Count every fast vocabulary, so a folder that has one gets there.
-            return fast_names
-    return fast_names & {"tokenizer.json"}
+def _may_load_local_qwen3_tokenizer(tokenizer_dir: Path) -> bool:
+    """Whether the folder's own tokenizer is parsed, and therefore sized. Opens no file.
+
+    That takes a standard vocabulary, or a tokenizer_config.json and, anywhere below the folder, which the config may
+    name, a standard or versioned one. The config can also name a vocabulary this does not count: outside the folder,
+    behind a link to a folder, or under another name. It is read only if the folder is parsed for another file; outside
+    the folder, behind a link, or under a name no estimate counts, its bytes are not charged. A folder with only the
+    config gets the bundled tokenizer.
+    """
+    if _has_standard_qwen3_vocabulary(tokenizer_dir):
+        return True
+    if not (tokenizer_dir / "tokenizer_config.json").is_file():
+        return False
+    names = {path.name.casefold() for path in iter_vocabulary_files(tokenizer_dir)}
+    return _names_a_qwen3_vocabulary(names) or any(map(is_fast_vocabulary_name, names))
 
 
-def _local_qwen3_tokenizer_dir(model_path: Path) -> Path | None:
-    """The tokenizer directory of a Qwen3 encoder folder, or None if it holds no vocabulary."""
-    tokenizer_dir = _qwen3_tokenizer_dir(model_path)
-    file_names = _file_names(tokenizer_dir)
-    # Checked here because AutoTokenizer does not fail without a vocabulary: next to a config.json it returns an
-    # empty tokenizer that encodes every prompt to [].
-    if _selected_fast_vocabularies(tokenizer_dir, file_names) or _holds_any(file_names, _SLOW_VOCABULARIES):
-        return tokenizer_dir
-    return None
+def _holds_tokenizer_files(tokenizer_dir: Path) -> bool:
+    """Whether the folder brings anything of a tokenizer, so that replacing it is worth a warning."""
+    metadata = {"tokenizer_config.json", "special_tokens_map.json", "added_tokens.json"}
+    if any(path.name.casefold() in metadata for path in iter_tokenizer_assets(tokenizer_dir, "*")):
+        return True
+    return any(iter_vocabulary_files(tokenizer_dir))
 
 
 @ModelLoaderRegistry.register(base=BaseModelType.Any, type=ModelType.Qwen3Encoder, format=ModelFormat.Qwen3Encoder)
@@ -970,16 +981,37 @@ class Qwen3EncoderLoader(_Qwen3BundledTokenizerLoader):
     ) -> TokenizerSizing | None:
         if submodel_type is SubModelType.Tokenizer:
             tokenizer_dir = _qwen3_tokenizer_dir(model_path)
-            file_names = _file_names(tokenizer_dir)
-            # Sizing precedes memory admission, so it opens no file. Only tokenizer_config.json can select a fast
-            # vocabulary other than tokenizer.json, so a folder with a config and such a file is charged as local,
-            # even if the config turns out not to select it; `_load_model` reads the config and decides.
-            # The same test as the load decision's: the file system, not the scanned names, says what the parser reads.
-            has_config = (tokenizer_dir / "tokenizer_config.json").is_file()
-            config_may_select = has_config and any(map(is_fast_vocabulary_name, file_names))
-            if config_may_select or _holds_any(file_names, (("tokenizer.json",), *_SLOW_VOCABULARIES)):
-                return TokenizerSizing(tokenizer_dir, TOKENIZER_RUNTIME_OVERHEAD_BYTES)
+            # Sizing precedes memory admission, so it opens no file. The load parses the folder and checks the result.
+            if _may_load_local_qwen3_tokenizer(tokenizer_dir):
+                return TokenizerSizing(tokenizer_dir, TOKENIZER_RUNTIME_OVERHEAD_BYTES, search_subfolders=True)
         return super()._tokenizer_sizing(config, model_path, submodel_type)
+
+    def _load_folder_tokenizer(self, tokenizer_dir: Path) -> PreTrainedTokenizerBase:
+        """The folder's tokenizer where it is parsed and usable, else the bundled one.
+
+        Which files the parser reads is its own business, so the result is checked rather than predicted. An error
+        surfaces if the folder has a standard vocabulary: a tokenizer of its own under a default name is not replaced
+        because it fails to load.
+        """
+        if _may_load_local_qwen3_tokenizer(tokenizer_dir):
+            try:
+                # Use local_files_only=True to prevent network requests for validation
+                tokenizer = AutoTokenizer.from_pretrained(tokenizer_dir, local_files_only=True)
+            except Exception as e:
+                reraise_allocation_failure(e)
+                if _has_standard_qwen3_vocabulary(tokenizer_dir):
+                    raise
+                problem = f"could not be loaded ({e})"
+            else:
+                if _is_usable_tokenizer(tokenizer):
+                    return tokenizer
+                problem = "yielded no usable tokenizer"
+        elif _holds_tokenizer_files(tokenizer_dir):
+            problem = "include no vocabulary that is loaded"
+        else:
+            return load_bundled_qwen3_tokenizer()
+        self._logger.warning(f"The tokenizer files in {tokenizer_dir} {problem}; using the bundled Qwen3 tokenizer.")
+        return load_bundled_qwen3_tokenizer()
 
     def _load_model(
         self,
@@ -993,11 +1025,7 @@ class Qwen3EncoderLoader(_Qwen3BundledTokenizerLoader):
 
         match submodel_type:
             case SubModelType.Tokenizer:
-                tokenizer_dir = _local_qwen3_tokenizer_dir(model_path)
-                if tokenizer_dir is None:
-                    return load_bundled_qwen3_tokenizer()
-                # Use local_files_only=True to prevent network requests for validation
-                return AutoTokenizer.from_pretrained(tokenizer_dir, local_files_only=True)
+                return self._load_folder_tokenizer(_qwen3_tokenizer_dir(model_path))
             case SubModelType.TextEncoder:
                 # Determine safe dtype based on target device capabilities
                 target_device = TorchDevice.choose_torch_device()
