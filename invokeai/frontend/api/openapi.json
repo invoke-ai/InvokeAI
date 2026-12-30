@@ -11191,6 +11191,96 @@
         ]
       }
     },
+    "/api/v1/videos/board/batch": {
+      "post": {
+        "tags": ["videos"],
+        "summary": "Add Videos To Board",
+        "description": "Adds a list of videos to a board",
+        "operationId": "add_videos_to_board",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_add_videos_to_board"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AddVideosToBoardResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/videos/board/batch/delete": {
+      "post": {
+        "tags": ["videos"],
+        "summary": "Remove Videos From Board",
+        "description": "Removes a list of videos from their board, if they had one",
+        "operationId": "remove_videos_from_board",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VideoNamesBatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RemoveVideosFromBoardResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/gallery/items/": {
       "get": {
         "tags": ["gallery"],
@@ -19580,10 +19670,18 @@
             "type": "array",
             "title": "Added Videos",
             "description": "The video names that were added to the board"
+          },
+          "failed_videos": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Failed Videos",
+            "description": "The video names that could not be added to the board"
           }
         },
         "type": "object",
-        "required": ["affected_boards", "added_videos"],
+        "required": ["affected_boards", "added_videos", "failed_videos"],
         "title": "AddVideosToBoardResult"
       },
       "AdminUserCreateRequest": {
@@ -24159,6 +24257,28 @@
         "type": "object",
         "required": ["board_id", "image_names"],
         "title": "Body_add_images_to_board"
+      },
+      "Body_add_videos_to_board": {
+        "properties": {
+          "board_id": {
+            "type": "string",
+            "title": "Board Id",
+            "description": "The id of the board to add to"
+          },
+          "video_names": {
+            "items": {
+              "type": "string",
+              "maxLength": 255
+            },
+            "type": "array",
+            "maxItems": 1000,
+            "title": "Video Names",
+            "description": "The names of the videos to add"
+          }
+        },
+        "type": "object",
+        "required": ["board_id", "video_names"],
+        "title": "Body_add_videos_to_board"
       },
       "Body_cancel_by_batch_ids": {
         "properties": {
@@ -116235,10 +116355,18 @@
             "type": "array",
             "title": "Removed Videos",
             "description": "The video names that were removed from their board"
+          },
+          "failed_videos": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Failed Videos",
+            "description": "The video names that could not be removed from their board"
           }
         },
         "type": "object",
-        "required": ["affected_boards", "removed_videos"],
+        "required": ["affected_boards", "removed_videos", "failed_videos"],
         "title": "RemoveVideosFromBoardResult"
       },
       "ResizeLatentsInvocation": {

@@ -17,18 +17,6 @@ class BoardImageRecordStorage(BoardImageRecordStorageBase):
     ) -> None:
         self._queries.board_images.add(board_id, image_name)
 
-    def remove_image_from_board(
-        self,
-        image_name: str,
-        board_id: str,
-    ) -> int:
-        # Scoped to the board the caller was authorized against, not just the image. The
-        # routes read the image's board, authorize against *that* board, and only then
-        # remove; an unscoped DELETE would follow the image if it were moved in between,
-        # applying a decision taken about one board to a different one. Zero rows means the
-        # image left this board between the caller's read and this write.
-        return int(self._queries.board_images.remove(image_name, board_id))
-
     def get_all_board_image_names_for_board(
         self,
         board_id: str,

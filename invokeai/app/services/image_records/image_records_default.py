@@ -29,7 +29,7 @@ class ImageRecordStorage(ImageRecordStorageBase):
     def get(self, image_name: str) -> ImageRecord:
         # A database error is deliberately NOT turned into ImageRecordNotFoundException: that made the exception mean
         # "the row is absent, OR the database is locked/corrupt/unreadable". Callers that treat not-found as a benign
-        # outcome -- the concurrent-deletion skips in the images and board_images batch routes -- would then swallow a
+        # outcome -- the concurrent-deletion skips in the images batch routes -- would then swallow a
         # disk I/O error as a routine race and answer 200 with the name in no result list at all.
         record = self._queries.images.get(image_name)
         if record is None:

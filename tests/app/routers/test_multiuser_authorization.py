@@ -25,9 +25,12 @@ from invokeai.app.services.invoker import Invoker
 from invokeai.app.services.project_records.project_records_default import ProjectRecordsStorage
 from invokeai.app.services.session_queue.session_queue_common import SessionQueueItem, SessionQueueItemSummary
 from invokeai.app.services.shared.database.database import Database
+from invokeai.app.services.shared.database.queries.board_images import BoardImageQueries
+from invokeai.app.services.shared.database.queries.images import ImageQueries
 from invokeai.app.services.shared.media_batch import MediaBatchOutcome
 from invokeai.app.services.users.users_common import UserCreateRequest
 from invokeai.app.services.workflow_records.workflow_records_default import WorkflowRecordsStorage
+from tests.fixtures.races import after_the_first_unit
 from tests.fixtures.sqlite_database import sqlite_cursor, sqlite_cursor_of
 
 
@@ -101,7 +104,6 @@ def mock_services(mock_sqlite_database: Database) -> InvocationServices:
 
     return InvocationServices(
         board_image_records=BoardImageRecordStorage(db),
-        board_images=None,  # type: ignore
         board_records=BoardRecordStorage(db),
         boards=BoardService(),
         bulk_download=BulkDownloadService(),
@@ -192,15 +194,6 @@ def _auth(token: str) -> dict[str, str]:
 def enable_multiuser(monkeypatch: Any, mock_invoker: Invoker):
     mock_invoker.services.configuration.multiuser = True
 
-    mock_board_images = MagicMock()
-    mock_board_images.get_all_board_image_names_for_board.return_value = []
-    # The real facade returns the scoped DELETE's row count, and the routes classify a zero-row
-    # miss as not-removed. A bare MagicMock return only passed the old `== 0` check by accident;
-    # under `> 0` it is a TypeError. One row deleted is the honest default for a mock whose
-    # remove is expected to succeed; tests that stage the miss override this per-call.
-    mock_board_images.remove_image_from_board.return_value = 1
-    mock_invoker.services.board_images = mock_board_images
-
     mock_workflow_thumbnails = MagicMock()
     mock_workflow_thumbnails.get_url.return_value = None
     mock_invoker.services.workflow_thumbnails = mock_workflow_thumbnails
@@ -236,6 +229,10 @@ def user1_token(enable_multiuser: Any, mock_invoker: Invoker, client: TestClient
 def user2_token(enable_multiuser: Any, mock_invoker: Invoker, client: TestClient, admin_token: str):
     _create_user(mock_invoker, "user2@test.com", "User Two")
     return _login(client, "user2@test.com")
+
+
+def _board_of(mock_invoker: Invoker, image_name: str) -> str | None:
+    return mock_invoker.services.board_image_records.get_board_for_image(image_name)
 
 
 def _create_board(client: TestClient, token: str, name: str = "Test Board") -> str:
@@ -440,9 +437,7 @@ class TestBoardImageMutationAuth:
         assert body["added_images"] == []
         # An auth skip is not a failure — it must not be reported (and toasted) as one.
         assert body["failed_images"] == []
-        # `board_images` is a MagicMock in this fixture, so asserting on board_image_records
-        # would pass no matter what the route did. Assert the move was never attempted.
-        mock_invoker.services.board_images.add_image_to_board.assert_not_called()
+        assert _board_of(mock_invoker, "victim-batch-img") is None
 
     def test_batch_add_keeps_partial_successes_when_one_name_is_foreign(
         self, client: TestClient, mock_invoker: Invoker, user1_token: str, user2_token: str
@@ -460,7 +455,6 @@ class TestBoardImageMutationAuth:
         _save_image(mock_invoker, "own-mixed-img", user2.user_id)
 
         board_id = _create_board(client, user2_token, "Mixed Batch Board")
-        mock_invoker.services.board_images.add_image_to_board.reset_mock()
 
         # Foreign name first, so the old `raise` would abort before reaching the owned one.
         r = client.post(
@@ -473,10 +467,9 @@ class TestBoardImageMutationAuth:
         assert body["added_images"] == ["own-mixed-img"]
         assert body["failed_images"] == []
         assert board_id in body["affected_boards"]
-        # Exactly one move attempted, and only for the caller's own image.
-        assert [
-            call.kwargs["image_name"] for call in mock_invoker.services.board_images.add_image_to_board.call_args_list
-        ] == ["own-mixed-img"]
+        # Only the caller's own image moved.
+        assert _board_of(mock_invoker, "own-mixed-img") == board_id
+        assert _board_of(mock_invoker, "victim-mixed-img") is None
 
     def test_non_owner_cannot_batch_remove_images_from_foreign_board(
         self, client: TestClient, mock_invoker: Invoker, user1_token: str, user2_token: str
@@ -491,7 +484,6 @@ class TestBoardImageMutationAuth:
         _save_image(mock_invoker, "victim-remove-img", user1.user_id)
         board_id = _create_board(client, user1_token, "User1 Private Remove Board")
         mock_invoker.services.board_image_records.add_image_to_board(board_id, "victim-remove-img")
-        mock_invoker.services.board_images.remove_image_from_board.reset_mock()
 
         r = client.post(
             "/api/v1/board_images/batch/delete",
@@ -503,7 +495,7 @@ class TestBoardImageMutationAuth:
         assert body["removed_images"] == []
         # An auth skip is not a failure — it must not be reported (and toasted) as one.
         assert body["failed_images"] == []
-        mock_invoker.services.board_images.remove_image_from_board.assert_not_called()
+        assert _board_of(mock_invoker, "victim-remove-img") == board_id
 
     def test_batch_remove_keeps_partial_successes_when_one_name_is_foreign(
         self, client: TestClient, mock_invoker: Invoker, user1_token: str, user2_token: str
@@ -518,7 +510,6 @@ class TestBoardImageMutationAuth:
         own_board = _create_board(client, user2_token, "User2 Board For Remove Mix")
         mock_invoker.services.board_image_records.add_image_to_board(victim_board, "victim-rm-mixed")
         mock_invoker.services.board_image_records.add_image_to_board(own_board, "own-rm-mixed")
-        mock_invoker.services.board_images.remove_image_from_board.reset_mock()
 
         # Foreign name first, so the old `raise` would abort before reaching the owned one.
         r = client.post(
@@ -532,10 +523,8 @@ class TestBoardImageMutationAuth:
         assert body["failed_images"] == []
         assert own_board in body["affected_boards"]
         assert victim_board not in body["affected_boards"]
-        assert [
-            call.kwargs["image_name"]
-            for call in mock_invoker.services.board_images.remove_image_from_board.call_args_list
-        ] == ["own-rm-mixed"]
+        assert _board_of(mock_invoker, "own-rm-mixed") is None
+        assert _board_of(mock_invoker, "victim-rm-mixed") == victim_board
 
     def test_batch_remove_decides_board_write_access_once_per_name_and_cheaply(
         self, client: TestClient, mock_invoker: Invoker, monkeypatch: Any, user1_token: str, user2_token: str
@@ -561,8 +550,8 @@ class TestBoardImageMutationAuth:
 
         get_dto_spy = MagicMock(side_effect=mock_invoker.services.boards.get_dto)
         monkeypatch.setattr(mock_invoker.services.boards, "get_dto", get_dto_spy)
-        decision_spy = MagicMock(side_effect=mock_invoker.services.board_access.require_image)
-        monkeypatch.setattr(mock_invoker.services.board_access, "require_image", decision_spy)
+        decision_spy = MagicMock(side_effect=mock_invoker.services.board_access.require_item)
+        monkeypatch.setattr(mock_invoker.services.board_access, "require_item", decision_spy)
 
         r = client.post(
             "/api/v1/board_images/batch/delete",
@@ -579,6 +568,7 @@ class TestBoardImageMutationAuth:
         client: TestClient,
         mock_invoker: Invoker,
         mock_sqlite_database: Database,
+        monkeypatch: Any,
         user1_token: str,
         user2_token: str,
     ):
@@ -599,14 +589,11 @@ class TestBoardImageMutationAuth:
             _save_image(mock_invoker, name, user1.user_id)
             mock_invoker.services.board_image_records.add_image_to_board(board_id, name)
 
-        def _revoke_after_first_removal(image_name: str, board_id: str) -> int:
-            _unshare_board_with_user(mock_sqlite_database, board_id, user2.user_id)
-            # One row removed: a side_effect's return value overrides the mock's return_value,
-            # and the route classifies anything else as a miss.
-            return 1
-
-        mock_invoker.services.board_images.remove_image_from_board.reset_mock()
-        mock_invoker.services.board_images.remove_image_from_board.side_effect = _revoke_after_first_removal
+        after_the_first_unit(
+            monkeypatch,
+            mock_invoker.services.database,
+            lambda: _unshare_board_with_user(mock_sqlite_database, board_id, user2.user_id),
+        )
 
         r = client.post(
             "/api/v1/board_images/batch/delete",
@@ -619,17 +606,17 @@ class TestBoardImageMutationAuth:
         assert body["removed_images"] == [names[0]]
         # The rest are an authorization skip, not a failure: absent from both lists.
         assert body["failed_images"] == []
-        assert mock_invoker.services.board_images.remove_image_from_board.call_count == 1
+        assert [_board_of(mock_invoker, name) for name in names] == [None, board_id, board_id]
 
     def test_batch_add_stops_when_board_write_access_is_revoked_mid_batch(
-        self, client: TestClient, mock_invoker: Invoker, user1_token: str, user2_token: str
+        self, client: TestClient, mock_invoker: Invoker, monkeypatch: Any, user1_token: str, user2_token: str
     ):
         """The same window on the add side, where the target board is checked before the loop.
 
         The refused names are reported as failed, not skipped: the destination is the whole
         request's problem, and skipping empties the rest of the batch into a 201 with empty
         lists, which the client reads as success and clears the user's selection over. The
-        loop must still stop *issuing adds* the moment access is gone.
+        loop must still stop adding the moment access is gone.
         """
         from invokeai.app.services.board_records.board_records_common import BoardChanges, BoardVisibility
 
@@ -641,11 +628,13 @@ class TestBoardImageMutationAuth:
         for name in names:
             _save_image(mock_invoker, name, user2.user_id)
 
-        def _revoke_after_first_add(board_id: str, image_name: str) -> None:
-            mock_invoker.services.board_records.update(board_id, BoardChanges(board_visibility=BoardVisibility.Private))
-
-        mock_invoker.services.board_images.add_image_to_board.reset_mock()
-        mock_invoker.services.board_images.add_image_to_board.side_effect = _revoke_after_first_add
+        after_the_first_unit(
+            monkeypatch,
+            mock_invoker.services.database,
+            lambda: mock_invoker.services.board_records.update(
+                board_id, BoardChanges(board_visibility=BoardVisibility.Private)
+            ),
+        )
 
         r = client.post(
             "/api/v1/board_images/batch",
@@ -657,34 +646,23 @@ class TestBoardImageMutationAuth:
         body = r.json()
         assert body["added_images"] == [names[0]]
         assert set(body["failed_images"]) == set(names[1:])
-        assert mock_invoker.services.board_images.add_image_to_board.call_count == 1
+        assert [_board_of(mock_invoker, name) for name in names] == [board_id, None, None]
 
-    def test_batch_add_skips_an_image_deleted_after_its_ownership_check(
-        self, client: TestClient, mock_invoker: Invoker, user2_token: str
+    def test_batch_add_skips_an_image_deleted_mid_batch(
+        self, client: TestClient, mock_invoker: Invoker, monkeypatch: Any, user2_token: str
     ):
-        """A name deleted mid-batch is a skip, not a failure -- even here, where it arrives
-        as a bare foreign-key error.
-
-        board_images.image_name references images.image_name, so an image deleted between the
-        ownership check and the insert fails the INSERT with sqlite3.IntegrityError. Nothing in
-        that exception says "gone", so without the record probe the name is reported (and
-        toasted) as a storage failure for an image the user themselves just deleted.
-        """
+        """A name deleted mid-batch is a skip, not a failure."""
         user2 = mock_invoker.services.users.get_by_email("user2@test.com")
         assert user2 is not None
-        names = ["fk-ok", "fk-vanished"]
+        names = ["deleted-ok", "deleted-vanished"]
         for name in names:
             _save_image(mock_invoker, name, user2.user_id)
-        board_id = _create_board(client, user2_token, "User2 FK Race Board")
-
-        def _delete_then_insert(board_id: str, image_name: str) -> None:
-            if image_name == "fk-vanished":
-                mock_invoker.services.image_records.delete(image_name)
-            # The real storage, so the foreign key fires for real rather than being simulated.
-            mock_invoker.services.board_image_records.add_image_to_board(board_id, image_name)
-
-        mock_invoker.services.board_images.add_image_to_board.reset_mock()
-        mock_invoker.services.board_images.add_image_to_board.side_effect = _delete_then_insert
+        board_id = _create_board(client, user2_token, "User2 Deleted Mid-Batch Board")
+        after_the_first_unit(
+            monkeypatch,
+            mock_invoker.services.database,
+            lambda: mock_invoker.services.image_records.delete("deleted-vanished"),
+        )
 
         r = client.post(
             "/api/v1/board_images/batch",
@@ -694,48 +672,36 @@ class TestBoardImageMutationAuth:
 
         assert r.status_code == status.HTTP_201_CREATED
         body = r.json()
-        assert body["added_images"] == ["fk-ok"]
+        assert body["added_images"] == ["deleted-ok"]
         # Absent from both lists: not moved by us, and not a failure either.
         assert body["failed_images"] == []
 
-    def test_batch_add_reports_a_failure_it_could_not_probe(
+    def test_batch_add_reports_an_image_it_could_not_read(
         self, client: TestClient, mock_invoker: Invoker, monkeypatch: Any, user2_token: str
     ):
-        """The probe's own failure path: an unreadable record must not become a skip.
-
-        The insert failure is classified by asking whether the image record is still there, so
-        the probe decides whether a name is reported. If the probe cannot answer — the same
-        locked database that broke the insert — the only safe answer is "still there": a skip
-        claims the user's own concurrent delete caused this, and says nothing at all.
-        """
+        """An unreadable image record must not become a skip."""
         import sqlite3
 
         user2 = mock_invoker.services.users.get_by_email("user2@test.com")
         assert user2 is not None
-        _save_image(mock_invoker, "unprobeable", user2.user_id)
-        board_id = _create_board(client, user2_token, "User2 Unprobeable Board")
+        _save_image(mock_invoker, "unreadable", user2.user_id)
+        board_id = _create_board(client, user2_token, "User2 Unreadable Board")
 
-        def _fail(board_id: str, image_name: str) -> None:
-            raise RuntimeError("storage is on fire")
+        def _fail(*args: Any) -> None:
+            raise sqlite3.OperationalError("database is locked")
 
-        mock_invoker.services.board_images.add_image_to_board.reset_mock()
-        mock_invoker.services.board_images.add_image_to_board.side_effect = _fail
-        monkeypatch.setattr(
-            mock_invoker.services.image_records,
-            "get",
-            MagicMock(side_effect=sqlite3.OperationalError("database is locked")),
-        )
+        monkeypatch.setattr(ImageQueries, "lock", _fail)
 
         r = client.post(
             "/api/v1/board_images/batch",
-            json={"board_id": board_id, "image_names": ["unprobeable"]},
+            json={"board_id": board_id, "image_names": ["unreadable"]},
             headers=_auth(user2_token),
         )
 
         assert r.status_code == status.HTTP_201_CREATED
         body = r.json()
         assert body["added_images"] == []
-        assert body["failed_images"] == ["unprobeable"]
+        assert body["failed_images"] == ["unreadable"]
 
     @pytest.mark.parametrize("route", ["add", "remove"])
     def test_batch_routes_report_a_name_whose_board_check_hit_a_storage_error(
@@ -770,24 +736,22 @@ class TestBoardImageMutationAuth:
             real_get = access.get
             calls = {"n": 0}
 
-            def _fail_on_the_last_decision(*args: Any):
+            def _fail_on_the_last_decision(*args: Any, **kwargs: Any):
                 calls["n"] += 1
                 if calls["n"] == 3:
                     raise sqlite3.OperationalError("database is locked")
-                return real_get(*args)
+                return real_get(*args, **kwargs)
 
             monkeypatch.setattr(access, "get", _fail_on_the_last_decision)
         else:
-            real_require_image = access.require_image
+            real_require_item = access.require_item
 
-            def _fail_for_the_broken_name(image_name: str, *args: Any):
+            def _fail_for_the_broken_name(image_name: str, **kwargs: Any):
                 if image_name == "decide-broken":
                     raise sqlite3.OperationalError("database is locked")
-                return real_require_image(image_name, *args)
+                return real_require_item(image_name, **kwargs)
 
-            monkeypatch.setattr(access, "require_image", _fail_for_the_broken_name)
-        mock_invoker.services.board_images.add_image_to_board.reset_mock()
-        mock_invoker.services.board_images.remove_image_from_board.reset_mock()
+            monkeypatch.setattr(access, "require_item", _fail_for_the_broken_name)
 
         if route == "add":
             r = client.post(
@@ -809,62 +773,12 @@ class TestBoardImageMutationAuth:
         assert body[moved_key] == ["decide-ok"]
         assert body["failed_images"] == ["decide-broken"]
 
-    def test_batch_remove_only_touches_the_board_it_authorized_against(
-        self,
-        client: TestClient,
-        mock_invoker: Invoker,
-        mock_sqlite_database: Database,
-        monkeypatch: Any,
-        user1_token: str,
-        user2_token: str,
-    ):
-        """Deciding freshly is not enough — the write has to be scoped to what was decided.
-
-        The route reads the image's board, authorizes against *that* board, then removes. An
-        unscoped `DELETE ... WHERE image_name = ?` follows the image if it is moved in between,
-        so a decision taken about one board could be applied to another: user2 is authorized as
-        an editor of P, user1 moves the image to Q (where user2 has no role), and the delete lands
-        on Q. The predicate belongs on the write.
-        """
-        user1 = mock_invoker.services.users.get_by_email("user1@test.com")
-        user2 = mock_invoker.services.users.get_by_email("user2@test.com")
-        assert user1 is not None and user2 is not None
-        source_board = _create_board(client, user1_token, "User1 Edited Source")
-        _share_board_with_user(mock_sqlite_database, source_board, user2.user_id, role="editor")
-        private_board = _create_board(client, user1_token, "User1 Private Destination")
-        _save_image(mock_invoker, "moving-target", user1.user_id)
-        mock_invoker.services.board_image_records.add_image_to_board(source_board, "moving-target")
-
-        # The image moves to the private board after the decision, before the route's delete.
-        access = mock_invoker.services.board_access
-        real_require_image = access.require_image
-
-        def _move_after_deciding(image_name: str, *args: Any) -> None:
-            real_require_image(image_name, *args)
-            mock_invoker.services.board_image_records.add_image_to_board(private_board, image_name)
-
-        monkeypatch.setattr(access, "require_image", _move_after_deciding)
-        # The real storage, so the scoping is exercised rather than asserted on a mock.
-        mock_invoker.services.board_images.remove_image_from_board.side_effect = (
-            mock_invoker.services.board_image_records.remove_image_from_board
-        )
-
-        r = client.post(
-            "/api/v1/board_images/batch/delete",
-            json={"image_names": ["moving-target"]},
-            headers=_auth(user2_token),
-        )
-
-        assert r.status_code == status.HTTP_201_CREATED
-        # The image is still on the private board: user2 was never authorized against it.
-        assert mock_invoker.services.board_image_records.get_board_for_image("moving-target") == private_board
-
     def test_batch_add_still_reports_a_genuine_storage_failure(
-        self, client: TestClient, mock_invoker: Invoker, user2_token: str
+        self, client: TestClient, mock_invoker: Invoker, monkeypatch: Any, user2_token: str
     ):
-        """The other half of the probe: a name whose record is still there stays a failure.
+        """The other half of the skip above: a name that is still there stays a failure.
 
-        Without this the skip above could be written as a blanket `continue` and nothing would
+        Without this the skip could be written as a blanket `continue` and nothing would
         notice -- a move that silently reverted on reload is exactly what failed_images exists
         to surface.
         """
@@ -875,12 +789,14 @@ class TestBoardImageMutationAuth:
             _save_image(mock_invoker, name, user2.user_id)
         board_id = _create_board(client, user2_token, "User2 Storage Failure Board")
 
-        def _fail_one(board_id: str, image_name: str) -> None:
+        add = BoardImageQueries.add
+
+        def _fail_one(queries: BoardImageQueries, board_id: str, image_name: str) -> None:
             if image_name == "storage-broken":
                 raise RuntimeError("storage is on fire")
+            add(queries, board_id, image_name)
 
-        mock_invoker.services.board_images.add_image_to_board.reset_mock()
-        mock_invoker.services.board_images.add_image_to_board.side_effect = _fail_one
+        monkeypatch.setattr(BoardImageQueries, "add", _fail_one)
 
         r = client.post(
             "/api/v1/board_images/batch",
@@ -1425,10 +1341,11 @@ class TestImageMutationAuth:
         assert user is not None
         _save_image(mock_invoker, "deleted.png", user.user_id)
         _save_image(mock_invoker, "stuck.png", user.user_id)
-        mock_invoker.services.board_images.get_all_board_image_names_for_board.return_value = [
-            "deleted.png",
-            "stuck.png",
-        ]
+        monkeypatch.setattr(
+            mock_invoker.services.board_image_records,
+            "get_all_board_image_names_for_board",
+            MagicMock(return_value=["deleted.png", "stuck.png"]),
+        )
         delete_many = create_autospec(
             mock_invoker.services.images.delete_many,
             return_value=MediaBatchOutcome(
@@ -1766,10 +1683,6 @@ class TestImageMutationAuth:
         self, client: TestClient, mock_invoker: Invoker, user1_token: str, user2_token: str
     ):
         """The uncategorized-images sentinel must not expose other users' image names."""
-        mock_invoker.services.board_images.get_all_board_image_names_for_board.side_effect = (
-            mock_invoker.services.board_image_records.get_all_board_image_names_for_board
-        )
-
         user1 = mock_invoker.services.users.get_by_email("user1@test.com")
         user2 = mock_invoker.services.users.get_by_email("user2@test.com")
         assert user1 is not None

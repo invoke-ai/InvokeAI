@@ -13,8 +13,8 @@ class BoardVideoRecordStorage(BoardVideoRecordStorageBase):
     def add_video_to_board(self, board_id: str, video_name: str) -> None:
         self._queries.board_videos.add(board_id, video_name)
 
-    def remove_video_from_board(self, video_name: str) -> None:
-        self._queries.board_videos.remove(video_name)
+    def remove_video_from_board(self, video_name: str, board_id: str) -> bool:
+        return self._queries.board_videos.remove(video_name, board_id)
 
     def get_all_board_video_names_for_board(
         self,

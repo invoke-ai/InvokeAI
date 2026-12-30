@@ -31,7 +31,7 @@ from invokeai.app.services.shared.database.dialect import (
     insert_ignore,
     like_contains,
 )
-from invokeai.app.services.shared.database.queries.base import IN_CHUNK, QueryModule, mapped, read, write
+from invokeai.app.services.shared.database.queries.base import IN_CHUNK, QueryModule, locking, mapped, read, write
 from invokeai.app.services.shared.database.schema.boards import board_videos
 from invokeai.app.services.shared.database.schema.videos import videos
 from invokeai.app.services.video_records.video_records_common import (
@@ -73,6 +73,7 @@ _GET_USER_ID = select(_V.user_id).where(_V.video_name == bindparam("video_name")
 _GET_METADATA = select(_V.metadata).where(_V.video_name == bindparam("video_name"))
 _GET_CREATED_AT = select(_V.created_at).where(_V.video_name == bindparam("video_name"))
 _EXISTS = select(literal(1)).where(_V.video_name == bindparam("video_name"))
+_LOCK = select(_V.user_id).where(_V.video_name == bindparam("video_name")).with_for_update()
 _SUBFOLDERS = select(_V.video_name, _V.video_subfolder).where(
     _V.video_name.in_(bindparam("video_names", expanding=True))
 )
@@ -277,6 +278,13 @@ class VideoQueries(QueryModule):
     def metadata(self, conn: Connection, video_name: str) -> tuple[bool, Optional[str]]:
         """Whether the video exists, and its metadata as stored: JSON text, or None."""
         row = conn.execute(_GET_METADATA, {"video_name": video_name}).first()
+        return (False, None) if row is None else (True, row[0])
+
+    @locking
+    def lock(self, conn: Connection, video_name: str) -> tuple[bool, Optional[str]]:
+        """Locks the video's row until the transaction ends: whether there is such a video, and its owner. Lock it
+        before its board (see `BoardQueries.lock`)."""
+        row: Optional[Sequence[Any]] = conn.execute(_LOCK, {"video_name": video_name}).first()
         return (False, None) if row is None else (True, row[0])
 
     @read

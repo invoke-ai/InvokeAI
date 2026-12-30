@@ -30,6 +30,9 @@ from invokeai.app.api.routers._access import (
 )
 from invokeai.app.api.routers._access import (
     assert_project_owned,
+    batch_failed_names,
+    board_item_refusal,
+    board_viewer,
     item_action_for_changes,
     partition_video_action,
     redact_project_ids,
@@ -152,20 +155,6 @@ def _get_video_cache_control() -> str:
     if ApiDependencies.invoker.services.configuration.multiuser:
         return "private, no-store"
     return f"max-age={VIDEO_MAX_AGE}"
-
-
-def _assert_video_direct_owner(video_name: str, current_user: CurrentUserOrDefault) -> None:
-    """Raise 403 if the current user is not the direct owner of the video.
-
-    Mirrors _assert_image_direct_owner in board_images.py: only a video's owner may put it on a board, whatever
-    their role on the board, otherwise a user could move someone else's video onto a board they manage.
-    """
-    if current_user.is_admin:
-        return
-    owner = ApiDependencies.invoker.services.video_records.get_user_id(video_name)
-    if owner is not None and owner == current_user.user_id:
-        return
-    raise HTTPException(status_code=403, detail="Not authorized to move this video")
 
 
 def _classify_upload(filename: Optional[str], content_type: Optional[str]) -> Optional[str]:
@@ -1138,23 +1127,15 @@ def add_video_to_board(
     current_user: CurrentUserOrDefault,
     arg: VideoBoardArg = Body(),
 ) -> AddVideosToBoardResult:
-    _assert_board_write_access(arg.board_id, current_user)
-    _assert_video_direct_owner(arg.video_name, current_user)
-    try:
-        # Capture the source board BEFORE mutating so the frontend can invalidate both
-        # the old and new board caches. Mirrors add_image_to_board.
-        old_board_id = (
-            ApiDependencies.invoker.services.board_video_records.get_board_for_video(arg.video_name) or "none"
-        )
-        ApiDependencies.invoker.services.board_video_records.add_video_to_board(
-            board_id=arg.board_id, video_name=arg.video_name
-        )
-        return AddVideosToBoardResult(
-            added_videos=[arg.video_name],
-            affected_boards=list({arg.board_id, old_board_id}),
-        )
-    except Exception:
-        raise HTTPException(status_code=500, detail="Failed to add video to board")
+    viewer = board_viewer(current_user)
+    outcome = ApiDependencies.invoker.services.board_items.add("video", [arg.video_name], arg.board_id, viewer)
+    for error in outcome.refused.values():
+        raise board_item_refusal(error, "Not authorized to move this video")
+    if not outcome.done:
+        failure = outcome.failed.get(arg.video_name)
+        raise HTTPException(status_code=500, detail="Failed to add video to board") from failure
+    # Single-video route: a failure here is a 500, never a partial success.
+    return AddVideosToBoardResult(added_videos=outcome.done, failed_videos=[], affected_boards=outcome.affected_boards)
 
 
 @videos_router.delete(
@@ -1166,15 +1147,52 @@ def remove_video_from_board(
     current_user: CurrentUserOrDefault,
     video_name: str = Body(description="The name of the video to remove from its board", embed=True),
 ) -> RemoveVideosFromBoardResult:
-    # The video's owner may always take it off a board; anyone else needs to manage the board's items, as for
-    # images.
-    old_board_id = ApiDependencies.invoker.services.board_video_records.get_board_for_video(video_name)
-    _assert_video_action(video_name, current_user, ItemAction.RemoveFromBoard)
-    try:
-        ApiDependencies.invoker.services.board_video_records.remove_video_from_board(video_name=video_name)
-        return RemoveVideosFromBoardResult(
-            removed_videos=[video_name],
-            affected_boards=list({old_board_id or "none", "none"}),
-        )
-    except Exception:
-        raise HTTPException(status_code=500, detail="Failed to remove video from board")
+    viewer = board_viewer(current_user)
+    outcome = ApiDependencies.invoker.services.board_items.remove("video", [video_name], viewer)
+    for error in outcome.refused.values():
+        raise board_item_refusal(error, "Not authorized to access this video")
+    for error in outcome.failed.values():
+        raise HTTPException(status_code=500, detail="Failed to remove video from board") from error
+    # A missing video is a 404 to anyone but an admin, who gets empty lists.
+    if outcome.vanished and not current_user.is_admin:
+        raise HTTPException(status_code=404, detail="Video not found")
+    return RemoveVideosFromBoardResult(
+        removed_videos=outcome.done, failed_videos=[], affected_boards=outcome.affected_boards
+    )
+
+
+@videos_router.post("/board/batch", operation_id="add_videos_to_board", response_model=AddVideosToBoardResult)
+def add_videos_to_board(
+    current_user: CurrentUserOrDefault,
+    board_id: str = Body(description="The id of the board to add to"),
+    video_names: list[VideoName] = Body(
+        description="The names of the videos to add", embed=True, max_length=MAX_VIDEO_BATCH_SIZE
+    ),
+) -> AddVideosToBoardResult:
+    """Adds a list of videos to a board"""
+    # A board the caller may not add to refuses the whole request.
+    _assert_board_write_access(board_id, current_user)
+    viewer = board_viewer(current_user)
+    outcome = ApiDependencies.invoker.services.board_items.add("video", video_names, board_id, viewer)
+    return AddVideosToBoardResult(
+        added_videos=outcome.done,
+        failed_videos=batch_failed_names(outcome),
+        affected_boards=outcome.affected_boards,
+    )
+
+
+@videos_router.post(
+    "/board/batch/delete", operation_id="remove_videos_from_board", response_model=RemoveVideosFromBoardResult
+)
+def remove_videos_from_board(
+    current_user: CurrentUserOrDefault,
+    batch: VideoNamesBatch,
+) -> RemoveVideosFromBoardResult:
+    """Removes a list of videos from their board, if they had one"""
+    viewer = board_viewer(current_user)
+    outcome = ApiDependencies.invoker.services.board_items.remove("video", batch.video_names, viewer)
+    return RemoveVideosFromBoardResult(
+        removed_videos=outcome.done,
+        failed_videos=batch_failed_names(outcome),
+        affected_boards=outcome.affected_boards,
+    )

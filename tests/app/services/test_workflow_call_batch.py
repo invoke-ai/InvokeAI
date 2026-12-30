@@ -381,8 +381,8 @@ def test_build_child_workflow_sessions_rejects_inaccessible_image_generator_boar
         "Services",
         (),
         {
-            "board_images": type(
-                "BoardImages",
+            "board_image_records": type(
+                "BoardImageRecords",
                 (),
                 {
                     "get_all_board_image_names_for_board": staticmethod(
@@ -463,8 +463,8 @@ def test_build_child_workflow_sessions_allows_shared_image_generator_board() -> 
         "Services",
         (),
         {
-            "board_images": type(
-                "BoardImages",
+            "board_image_records": type(
+                "BoardImageRecords",
                 (),
                 {
                     "get_all_board_image_names_for_board": staticmethod(
@@ -1447,8 +1447,8 @@ def test_build_child_workflow_sessions_supports_image_generator_from_board() -> 
         "Services",
         (),
         {
-            "board_images": type(
-                "BoardImages",
+            "board_image_records": type(
+                "BoardImageRecords",
                 (),
                 {
                     "get_all_board_image_names_for_board": staticmethod(

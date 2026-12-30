@@ -33,12 +33,11 @@ import { getExternalImageFile, getImageCluster } from '@features/gallery/core/se
 import { createLogger } from '@platform/logging/logger';
 import { isTimestampInRange } from '@platform/search/dateTokens';
 import {
-  AccountScopeExpiredError,
   assertAccountScopeCurrent,
   captureAccountScope,
   isAccountScopeCurrent,
 } from '@platform/state/accountLifecycle';
-import { absolutizeApiUrl, ApiError, apiFetchJson, HttpRequestIdentityExpiredError } from '@platform/transport/http';
+import { absolutizeApiUrl, ApiError, apiFetchJson } from '@platform/transport/http';
 
 import { getGalleryImageThumbnailUrl } from './imageUrls';
 import { getGalleryVideoThumbnailUrl } from './videoUrls';
@@ -1397,13 +1396,14 @@ export const deleteGalleryImages = async (
 
 const mutateGalleryVideoItems = (
   videoNames: string[],
-  operation: 'delete' | 'star' | 'unstar',
-  succeededField: 'deleted_videos' | 'starred_videos' | 'unstarred_videos',
-  signal?: AbortSignal
+  operation: 'board/batch' | 'board/batch/delete' | 'delete' | 'star' | 'unstar',
+  succeededField: 'added_videos' | 'deleted_videos' | 'removed_videos' | 'starred_videos' | 'unstarred_videos',
+  signal?: AbortSignal,
+  boardId?: string
 ): Promise<GalleryItemOrganizationTransportResult> =>
   mutateInNameBatches(videoNames, signal, async (batch) => {
     const body = await apiFetchJson<unknown>(`/api/v1/videos/${operation}`, {
-      body: JSON.stringify({ video_names: batch }),
+      body: JSON.stringify({ board_id: boardId, video_names: batch }),
       method: 'POST',
       signal,
     });
@@ -1430,115 +1430,18 @@ export const setGalleryVideoItemsStarred = (
     signal
   );
 
-const moveGalleryVideoItemToBoard = async (
-  videoName: string,
-  boardId: string,
-  signal?: AbortSignal
-): Promise<GalleryItemOrganizationTransportResult> => {
-  signal?.throwIfAborted();
-  const removing = boardId === 'none';
-  const body = await apiFetchJson<unknown>('/api/v1/videos/board', {
-    body: JSON.stringify(removing ? { video_name: videoName } : { board_id: boardId, video_name: videoName }),
-    method: removing ? 'DELETE' : 'POST',
-    signal,
-  });
-  signal?.throwIfAborted();
-
-  return mapGalleryItemOrganizationTransportResult(body, removing ? 'removed_videos' : 'added_videos');
-};
-
-const isFatalGalleryVideoMoveError = (error: unknown, signal: AbortSignal): boolean =>
-  signal.aborted ||
-  error instanceof AccountScopeExpiredError ||
-  error instanceof HttpRequestIdentityExpiredError ||
-  (error instanceof ApiError && error.status === 401) ||
-  (error instanceof Error && error.name === 'AbortError');
-
-export const moveGalleryVideoItemsToBoard = async (
+export const moveGalleryVideoItemsToBoard = (
   videoNames: string[],
   boardId: string,
   signal?: AbortSignal
 ): Promise<GalleryItemOrganizationTransportResult> => {
-  if (videoNames.length === 0 || isInvalidGalleryBoardDestination(boardId)) {
-    return emptyGalleryItemOrganizationTransportResult();
+  if (isInvalidGalleryBoardDestination(boardId)) {
+    return Promise.resolve(emptyGalleryItemOrganizationTransportResult());
   }
 
-  const owner = captureAccountScope();
-  const requestSignal = signal ? AbortSignal.any([signal, owner.signal]) : owner.signal;
-  const outcomes: (GalleryItemOrganizationTransportResult | undefined)[] = Array.from({
-    length: videoNames.length,
-  });
-  const fatalFailure: { error: unknown; occurred: boolean } = { error: undefined, occurred: false };
-  let nextIndex = 0;
-
-  const claimNextVideo = (): { index: number; videoName: string } | null => {
-    if (fatalFailure.occurred || requestSignal.aborted) {
-      return null;
-    }
-
-    const index = nextIndex;
-    const videoName = videoNames[index];
-
-    if (videoName === undefined) {
-      return null;
-    }
-    nextIndex += 1;
-
-    return { index, videoName };
-  };
-
-  const worker = async (): Promise<void> => {
-    while (true) {
-      const claim = claimNextVideo();
-
-      if (!claim) {
-        return;
-      }
-
-      try {
-        const outcome = await moveGalleryVideoItemToBoard(claim.videoName, boardId, requestSignal);
-
-        assertAccountScopeCurrent(owner);
-        requestSignal.throwIfAborted();
-        if (fatalFailure.occurred) {
-          return;
-        }
-        outcomes[claim.index] = outcome;
-      } catch (error: unknown) {
-        if (isFatalGalleryVideoMoveError(error, requestSignal)) {
-          if (!fatalFailure.occurred) {
-            fatalFailure.error = requestSignal.aborted ? (requestSignal.reason ?? error) : error;
-            fatalFailure.occurred = true;
-          }
-          return;
-        }
-        // A rejected single-video request is unconfirmed. Other videos may still return authoritative successes.
-      }
-    }
-  };
-
-  await Promise.all(Array.from({ length: Math.min(4, videoNames.length) }, () => worker()));
-
-  if (fatalFailure.occurred) {
-    throw fatalFailure.error;
-  }
-  assertAccountScopeCurrent(owner);
-  requestSignal.throwIfAborted();
-
-  const affectedBoardIds: string[] = [];
-  const succeededNames: string[] = [];
-
-  for (const [index, outcome] of outcomes.entries()) {
-    const videoName = videoNames[index];
-
-    if (!videoName || !outcome?.succeededNames.includes(videoName)) {
-      continue;
-    }
-    succeededNames.push(videoName);
-    affectedBoardIds.push(...outcome.affectedBoardIds);
-  }
-
-  return { affectedBoardIds, succeededNames };
+  return boardId === 'none'
+    ? mutateGalleryVideoItems(videoNames, 'board/batch/delete', 'removed_videos', signal)
+    : mutateGalleryVideoItems(videoNames, 'board/batch', 'added_videos', signal, boardId);
 };
 
 export const uploadGalleryImage = async (

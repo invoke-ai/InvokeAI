@@ -8,11 +8,9 @@ from invokeai.app.api.auth_dependencies import CurrentUserOrDefault
 from invokeai.app.api.dependencies import ApiDependencies
 from invokeai.app.api.routers._access import assert_board_changes as _assert_board_changes
 from invokeai.app.api.routers._access import assert_board_read_access as _assert_board_read_access
+from invokeai.app.api.routers._access import board_viewer
 from invokeai.app.api.routers.image_move_maintenance import assert_image_move_maintenance_inactive
-from invokeai.app.services.board_access.board_access_common import (
-    BoardAction,
-    BoardViewer,
-)
+from invokeai.app.services.board_access.board_access_common import BoardAction
 from invokeai.app.services.board_records.board_records_common import (
     BoardChanges,
     BoardRecordInboxException,
@@ -71,7 +69,10 @@ def create_board(
     """Creates a board for the current user, in one of their projects or in the Library"""
     try:
         return ApiDependencies.invoker.services.boards.create(
-            board_name=board_name, user_id=current_user.user_id, project_id=project_id, viewer=_viewer(current_user)
+            board_name=board_name,
+            user_id=current_user.user_id,
+            project_id=project_id,
+            viewer=board_viewer(current_user),
         )
     except BoardRecordProjectNotFoundException:
         raise HTTPException(status_code=404, detail="Project not found")
@@ -91,13 +92,9 @@ def get_board(
     # Only a board that is not there is a 404: clients take it as the board being gone and clear what names it. One
     # the caller cannot open answered 403 above, a refusal its owner can reverse.
     try:
-        return ApiDependencies.invoker.services.boards.get_dto(board_id=board_id, viewer=_viewer(current_user))
+        return ApiDependencies.invoker.services.boards.get_dto(board_id=board_id, viewer=board_viewer(current_user))
     except BoardRecordNotFoundException:
         raise HTTPException(status_code=404, detail="Board not found")
-
-
-def _viewer(current_user: CurrentUserOrDefault) -> BoardViewer:
-    return BoardViewer(user_id=current_user.user_id, is_admin=current_user.is_admin)
 
 
 def _actions_for(changes: BoardChanges) -> list[BoardAction]:
@@ -144,7 +141,7 @@ def update_board(
 
     try:
         return ApiDependencies.invoker.services.boards.update(
-            board_id=board_id, changes=changes, viewer=_viewer(current_user)
+            board_id=board_id, changes=changes, viewer=board_viewer(current_user)
         )
     except BoardRecordInboxException:
         raise HTTPException(
@@ -185,7 +182,7 @@ def delete_board(
         # Without `include_images` every membership is dropped regardless of who contributed it,
         # so that enumeration is deliberately unfiltered.
         enumerate_user_id = cascade_user_id if include_images is True else None
-        board_image_names = ApiDependencies.invoker.services.board_images.get_all_board_image_names_for_board(
+        board_image_names = ApiDependencies.invoker.services.board_image_records.get_all_board_image_names_for_board(
             board_id=board_id,
             categories=None,
             is_intermediate=None,
@@ -295,7 +292,7 @@ def list_all_board_image_names(
     if board_id != "none":
         _assert_board_read_access(board_id, current_user)
 
-    image_names = ApiDependencies.invoker.services.board_images.get_all_board_image_names_for_board(
+    image_names = ApiDependencies.invoker.services.board_image_records.get_all_board_image_names_for_board(
         board_id,
         categories,
         is_intermediate,

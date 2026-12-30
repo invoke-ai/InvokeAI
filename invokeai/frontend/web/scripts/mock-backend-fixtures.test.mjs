@@ -617,25 +617,27 @@ test('video upload, star, delete, board movement, counts, covers, and board dele
     );
 
     assert.deepEqual(
-      await getJson(backend, '/api/v1/videos/board', {
-        body: JSON.stringify({ board_id: 'fixture-board-03', video_name: uploaded.video_name }),
+      await getJson(backend, '/api/v1/videos/board/batch', {
+        body: JSON.stringify({ board_id: 'fixture-board-03', video_names: [uploaded.video_name, 'missing.mp4'] }),
         headers: { 'content-type': 'application/json' },
         method: 'POST',
       }),
       {
         added_videos: [uploaded.video_name],
-        affected_boards: ['fixture-board-02', 'fixture-board-03'],
+        affected_boards: ['fixture-board-03', 'fixture-board-02'],
+        failed_videos: [],
       }
     );
 
     assert.deepEqual(
-      await getJson(backend, '/api/v1/videos/board', {
-        body: JSON.stringify({ video_name: uploaded.video_name }),
+      await getJson(backend, '/api/v1/videos/board/batch/delete', {
+        body: JSON.stringify({ video_names: [uploaded.video_name, 'missing.mp4'] }),
         headers: { 'content-type': 'application/json' },
-        method: 'DELETE',
+        method: 'POST',
       }),
       {
-        affected_boards: ['fixture-board-03', 'none'],
+        affected_boards: ['none', 'fixture-board-03'],
+        failed_videos: [],
         removed_videos: [uploaded.video_name],
       }
     );

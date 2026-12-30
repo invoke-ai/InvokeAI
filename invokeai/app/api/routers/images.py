@@ -685,7 +685,7 @@ def delete_uncategorized_images(
 
     # Scoped to the caller's own images, the only ones Delete allows a non-admin, so the partition below does not
     # authorize every other account's uncategorized images just to drop them. It stays the authorization gate.
-    image_names = ApiDependencies.invoker.services.board_images.get_all_board_image_names_for_board(
+    image_names = ApiDependencies.invoker.services.board_image_records.get_all_board_image_names_for_board(
         board_id="none",
         categories=None,
         is_intermediate=None,

@@ -37,6 +37,7 @@ from invokeai.app.api.routers.videos import (
     update_video,
 )
 from invokeai.app.api_app import app
+from invokeai.app.services.image_records.image_records_common import ImageCategory, ResourceOrigin
 from invokeai.app.services.invoker import Invoker
 from invokeai.app.services.shared.database.database import Database
 from invokeai.app.services.shared.media_batch import MediaBatchOutcome
@@ -44,6 +45,7 @@ from invokeai.app.services.shared.pagination import OffsetPaginatedResults
 from invokeai.app.services.users.users_common import UserCreateRequest
 from invokeai.app.services.video_files.video_files_common import VideoFileNotFoundException
 from invokeai.app.services.video_records.video_records_common import VideoRecordNotFoundException
+from invokeai.app.services.video_records.video_records_default import VideoRecordStorage
 from invokeai.app.services.videos.videos_common import VideoDTO
 from invokeai.app.services.videos.videos_default import VideoService
 from invokeai.app.util.video_ingest import MediaProbe
@@ -104,8 +106,6 @@ def enable_multiuser_for_videos(monkeypatch: Any, mock_invoker: Invoker):
     mock_videos.get_video_names.return_value = {"video_names": [], "starred_count": 0, "total_count": 0}
     mock_invoker.services.videos = mock_videos
 
-    # board_video_records is touched by remove_video_from_board; not exercised by the
-    # list tests but stub it defensively so unrelated routes don't blow up.
     mock_invoker.services.board_video_records = MagicMock()
     # The board service computes video_count + cover_video_name on every get_dto/update;
     # an unconfigured MagicMock returns nested MagicMocks that fail Pydantic validation and
@@ -113,8 +113,6 @@ def enable_multiuser_for_videos(monkeypatch: Any, mock_invoker: Invoker):
     mock_invoker.services.board_video_records.get_counts_for_board.return_value = (0, 0)
     mock_invoker.services.video_records = MagicMock()
     mock_invoker.services.video_records.get_most_recent_video_for_board.return_value = None
-    mock_invoker.services.board_images = MagicMock()
-    mock_invoker.services.board_images.get_all_board_image_names_for_board.return_value = []
 
     mock_deps = MockApiDependencies(mock_invoker)
     monkeypatch.setattr("invokeai.app.api.routers.auth.ApiDependencies", mock_deps)
@@ -1008,11 +1006,32 @@ def test_uploaded_video_codec_must_be_browser_compatible(
 #
 # Scenario: user2 uploads to user1's Public board, user1 later flips the board to
 # Shared/Private. Without a fallback path, neither the uploader nor the board owner
-# can detach the video — _assert_video_direct_owner rejects user1, and
-# _assert_board_write_access rejects user2 because the board is no longer Public.
-# The route must accept removal from either the video owner OR a user with write
-# access to the destination board (mirrors remove_image_from_board).
+# can detach the video: user1 does not own it, and user2 no longer has access to
+# the board. The route must accept removal from either the video's owner OR a user
+# who manages the items of the board it is on (as for images).
 # ---------------------------------------------------------------------------
+
+
+def _video_on_board(mock_invoker: Invoker, video_name: str, user_id: str, board_id: str) -> None:
+    """A real record and membership: the board routes read them from the database, past the service mocks."""
+    database = mock_invoker.services.database
+    VideoRecordStorage(database).save(
+        video_name=video_name,
+        video_origin=ResourceOrigin.INTERNAL,
+        video_category=ImageCategory.GENERAL,
+        width=10,
+        height=10,
+        duration=1.0,
+        fps=8.0,
+        has_workflow=False,
+        is_intermediate=False,
+        user_id=user_id,
+    )
+    database.queries.board_videos.add(board_id, video_name)
+
+
+def _board_of(mock_invoker: Invoker, video_name: str) -> str | None:
+    return mock_invoker.services.database.queries.board_videos.board_of(video_name)
 
 
 def test_remove_video_from_board_succeeds_for_video_owner_on_foreign_private_board(
@@ -1024,10 +1043,9 @@ def test_remove_video_from_board_succeeds_for_video_owner_on_foreign_private_boa
     user2 = mock_invoker.services.users.get_by_email("user2@test.com")
     assert user1 is not None and user2 is not None
 
-    # user2 owns the video.
-    mock_invoker.services.video_records.get_user_id.return_value = user2.user_id
-    # The video lives on user1's now-private board.
-    mock_invoker.services.board_video_records.get_board_for_video.return_value = "user1-private-board"
+    # user2 owns the video, which sits on user1's private board.
+    board_id = mock_invoker.services.board_records.save("User1 private board", user1.user_id).board_id
+    _video_on_board(mock_invoker, "uploaded.mp4", user2.user_id, board_id)
 
     response = client.request(
         "DELETE",
@@ -1036,7 +1054,7 @@ def test_remove_video_from_board_succeeds_for_video_owner_on_foreign_private_boa
         headers={"Authorization": f"Bearer {user2_token}"},
     )
     assert response.status_code == status.HTTP_200_OK
-    mock_invoker.services.board_video_records.remove_video_from_board.assert_called_once_with(video_name="uploaded.mp4")
+    assert _board_of(mock_invoker, "uploaded.mp4") is None
 
 
 def test_remove_video_from_board_succeeds_for_board_owner_of_non_owned_video(
@@ -1049,8 +1067,7 @@ def test_remove_video_from_board_succeeds_for_board_owner_of_non_owned_video(
     assert user1 is not None and user2 is not None
 
     board_id = mock_invoker.services.board_records.save("User1 board", user1.user_id).board_id
-    mock_invoker.services.video_records.get_user_id.return_value = user2.user_id
-    mock_invoker.services.board_video_records.get_board_for_video.return_value = board_id
+    _video_on_board(mock_invoker, "stranded.mp4", user2.user_id, board_id)
 
     response = client.request(
         "DELETE",
@@ -1059,7 +1076,7 @@ def test_remove_video_from_board_succeeds_for_board_owner_of_non_owned_video(
         headers={"Authorization": f"Bearer {user1_token}"},
     )
     assert response.status_code == status.HTTP_200_OK
-    mock_invoker.services.board_video_records.remove_video_from_board.assert_called_once_with(video_name="stranded.mp4")
+    assert _board_of(mock_invoker, "stranded.mp4") is None
 
 
 @pytest.mark.parametrize("general_access", ["restricted", "viewer", "contributor"])
@@ -1078,8 +1095,7 @@ def test_remove_video_from_board_rejects_anyone_below_editor(
     mock_invoker.services.board_records.update(board_id, BoardChanges(general_access=GeneralAccess(general_access)))
 
     # The video is the admin's, on user1's board; user2 has only what general access gives.
-    mock_invoker.services.video_records.get_user_id.return_value = admin.user_id
-    mock_invoker.services.board_video_records.get_board_for_video.return_value = board_id
+    _video_on_board(mock_invoker, "not_mine.mp4", admin.user_id, board_id)
 
     response = client.request(
         "DELETE",
@@ -1088,7 +1104,7 @@ def test_remove_video_from_board_rejects_anyone_below_editor(
         headers={"Authorization": f"Bearer {user2_token}"},
     )
     assert response.status_code == status.HTTP_403_FORBIDDEN
-    mock_invoker.services.board_video_records.remove_video_from_board.assert_not_called()
+    assert _board_of(mock_invoker, "not_mine.mp4") == board_id
 
 
 # ---------------------------------------------------------------------------

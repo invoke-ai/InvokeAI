@@ -82,7 +82,6 @@ def mock_services(mock_sqlite_database: Database) -> InvocationServices:
 
     return InvocationServices(
         board_image_records=BoardImageRecordStorage(db),
-        board_images=None,  # type: ignore
         board_records=BoardRecordStorage(db),
         boards=BoardService(),
         bulk_download=BulkDownloadService(),

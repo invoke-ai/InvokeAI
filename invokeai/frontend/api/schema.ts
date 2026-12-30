@@ -2596,6 +2596,46 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/videos/board/batch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add Videos To Board
+         * @description Adds a list of videos to a board
+         */
+        post: operations["add_videos_to_board"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/videos/board/batch/delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Remove Videos From Board
+         * @description Removes a list of videos from their board, if they had one
+         */
+        post: operations["remove_videos_from_board"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/gallery/items/": {
         parameters: {
             query?: never;
@@ -4978,6 +5018,11 @@ export type components = {
              * @description The video names that were added to the board
              */
             added_videos: string[];
+            /**
+             * Failed Videos
+             * @description The video names that could not be added to the board
+             */
+            failed_videos: string[];
         };
         /**
          * AdminUserCreateRequest
@@ -7001,6 +7046,19 @@ export type components = {
              * @description The names of the images to add
              */
             image_names: string[];
+        };
+        /** Body_add_videos_to_board */
+        Body_add_videos_to_board: {
+            /**
+             * Board Id
+             * @description The id of the board to add to
+             */
+            board_id: string;
+            /**
+             * Video Names
+             * @description The names of the videos to add
+             */
+            video_names: string[];
         };
         /** Body_cancel_by_batch_ids */
         Body_cancel_by_batch_ids: {
@@ -50760,6 +50818,11 @@ export type components = {
              * @description The video names that were removed from their board
              */
             removed_videos: string[];
+            /**
+             * Failed Videos
+             * @description The video names that could not be removed from their board
+             */
+            failed_videos: string[];
         };
         /**
          * Resize Latents
@@ -68901,6 +68964,72 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["Body_remove_video_from_board"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RemoveVideosFromBoardResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_videos_to_board: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Body_add_videos_to_board"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AddVideosToBoardResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_videos_from_board: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VideoNamesBatch"];
             };
         };
         responses: {
