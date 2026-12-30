@@ -197,7 +197,20 @@ def test_an_fp8_folder_build_still_loads(monkeypatch: pytest.MonkeyPatch, tmp_pa
     assert output.shape == (1, 1, 8)
 
 
-def test_fp8_transformer_rope_matches_the_dense_compute_dtype(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+def _reference_frequencies() -> torch.Tensor:
+    """What the model builds itself: float32, before any cast."""
+    return Ideogram4Transformer(_tiny_config()).rotary_emb.inv_freq
+
+
+def _assert_rope_is_full_precision(model: Ideogram4Transformer) -> None:
+    expected = _reference_frequencies()
+    assert model.rotary_emb.inv_freq.dtype == torch.float32
+    torch.testing.assert_close(model.rotary_emb.inv_freq, expected, rtol=0, atol=0)
+    # The rounding is what the test is about: bf16 moves these frequencies, so equality above would fail on it.
+    assert not torch.equal(expected.to(torch.bfloat16).float(), expected)
+
+
+def test_fp8_transformer_rope_stays_float32_under_a_bf16_load(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     state_dict = _tiny_transformer_state_dict()
     codes, scale = quantize_weight_to_fp8(state_dict[f"{QUANTIZED}.weight"])
     state_dict[f"{QUANTIZED}.weight"] = codes
@@ -209,15 +222,26 @@ def test_fp8_transformer_rope_matches_the_dense_compute_dtype(monkeypatch: pytes
         geometry=_shrink_the_geometry,
     )
 
-    fp8_model = run.load(tmp_path)
-    dense_model = Ideogram4Transformer(_tiny_config()).to(dtype=torch.bfloat16)
-    positions = torch.arange(576).reshape(1, 576, 1).expand(-1, -1, 3)
-    expected_cos, expected_sin = dense_model.rotary_emb(positions)
-    actual_cos, actual_sin = fp8_model.rotary_emb(positions)
+    model = run.load(tmp_path)
 
-    assert fp8_model.rotary_emb.inv_freq.dtype == torch.bfloat16
-    torch.testing.assert_close(actual_cos, expected_cos, rtol=0, atol=0)
-    torch.testing.assert_close(actual_sin, expected_sin, rtol=0, atol=0)
+    _assert_rope_is_full_precision(model)
+    assert model.input_proj.weight.dtype == torch.bfloat16
+
+
+def test_dense_transformer_rope_stays_float32_under_a_bf16_load(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    run = prepare(
+        Seam(**{**TRANSFORMER_SEAM.__dict__, "compute_dtype": torch.bfloat16}),
+        monkeypatch,
+        state_dict=_tiny_transformer_state_dict(),
+        geometry=_shrink_the_geometry,
+    )
+
+    model = run.load(tmp_path)
+
+    _assert_rope_is_full_precision(model)
+    assert model.input_proj.weight.dtype == torch.bfloat16
 
 
 def test_fp8_transformer_reserves_prepared_weights_and_builds_on_meta(
@@ -707,3 +731,32 @@ def test_a_dense_vae_gets_past_the_guard(monkeypatch: pytest.MonkeyPatch, tmp_pa
         run.load(tmp_path)
     except Exception as exc:  # noqa: BLE001 - the point is *which* failure, not whether one happens
         assert "quantization side channel" not in str(exc), f"the guard fired on a dense VAE: {exc}"
+
+
+def test_a_bf16_text_encoder_keeps_its_rotary_frequencies_in_float32(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Qwen3-VL's rotary embedding keeps `inv_freq` and an `original_inv_freq` copy, both float32 when
+    transformers builds them and both rounded by a whole-model cast."""
+    from transformers import AutoConfig, Qwen3VLModel
+
+    from tests.backend.model_manager.load.qwen3vl_gguf_fixture import tiny_qwen3vl_config
+
+    te_config = tiny_qwen3vl_config()
+    torch.manual_seed(0)
+    state_dict = {k: v.contiguous() for k, v in Qwen3VLModel(te_config).state_dict().items()}
+    encoder = tmp_path / "text_encoder"
+    encoder.mkdir(parents=True, exist_ok=True)
+    (encoder / "config.json").write_text(json.dumps(te_config.to_dict()), encoding="utf-8")
+    save_file(state_dict, encoder / "model.safetensors")
+    reference = Qwen3VLModel(AutoConfig.from_pretrained(encoder, local_files_only=True)).language_model.rotary_emb
+
+    run = prepare(Seam(**{**ENCODER_SEAM.__dict__, "compute_dtype": torch.bfloat16}), monkeypatch)
+    model = run.load(tmp_path)
+
+    rotary = model.language_model.rotary_emb
+    assert next(model.language_model.parameters()).dtype == torch.bfloat16
+    for name in ("inv_freq", "original_inv_freq"):
+        assert getattr(rotary, name).dtype == torch.float32, name
+        torch.testing.assert_close(getattr(rotary, name), getattr(reference, name), rtol=0, atol=0)
+    assert not torch.equal(reference.inv_freq.to(torch.bfloat16).float(), reference.inv_freq)

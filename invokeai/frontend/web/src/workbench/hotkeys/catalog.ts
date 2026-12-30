@@ -223,6 +223,9 @@ export const firstPartyHotkeyCatalog: HotkeyDefinition[] = [
   hotkey('canvas', 'setZoomTo200Percent', ['mod+2'], { title: 'Zoom to 200%' }),
   hotkey('canvas', 'setZoomTo400Percent', ['mod+3'], { title: 'Zoom to 400%' }),
   hotkey('canvas', 'setZoomTo800Percent', ['mod+4'], { title: 'Zoom to 800%' }),
+  hotkey('canvas', 'zoomIn', ['=', 'shift+=']),
+  hotkey('canvas', 'zoomOut', ['-']),
+  hotkey('canvas', 'fitToView', ['mod+0'], { title: 'Fit to view' }),
   hotkey('workflows', 'addNode', ['shift+a', 'space']),
   hotkey('workflows', 'copySelection', ['mod+c']),
   hotkey('workflows', 'pasteSelection', ['mod+v']),
@@ -232,6 +235,8 @@ export const firstPartyHotkeyCatalog: HotkeyDefinition[] = [
   hotkey('workflows', 'deleteSelection', ['delete', 'backspace']),
   hotkey('workflows', 'undo', ['mod+z']),
   hotkey('workflows', 'redo', ['mod+shift+z', 'mod+y']),
+  hotkey('workflows', 'fitView', ['mod+0'], { ignoreRepeat: true }),
+  hotkey('workflows', 'toggleMinimap', ['m'], { ignoreRepeat: true }),
   hotkey('viewer', 'swapImages', ['c']),
   hotkey('viewer', 'nextComparisonMode', ['m']),
   // Bound only while Select for compare waits for a second image or a comparison is open, so Esc is otherwise free.

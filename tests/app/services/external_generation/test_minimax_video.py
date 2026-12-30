@@ -96,8 +96,9 @@ def test_downloads_from_both_regions_without_sending_credentials_to_cdn(
     netrc = tmp_path / "netrc"
     netrc.write_text("default login localuser password local-password")
     monkeypatch.setenv("NETRC", str(netrc))
-    monkeypatch.setenv("HTTPS_PROXY", "http://proxy.test")
+    # Clear the lowercase override first because Windows treats both names as the same variable.
     monkeypatch.delenv("https_proxy", raising=False)
+    monkeypatch.setenv("HTTPS_PROXY", "http://proxy.test")
     monkeypatch.setenv("NO_PROXY", "")
     monkeypatch.setenv("no_proxy", "")
     monkeypatch.setenv("REQUESTS_CA_BUNDLE", "custom-ca.pem")

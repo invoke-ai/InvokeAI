@@ -7,6 +7,7 @@ import type {
   CanvasHistoryCapability,
   CanvasHistoryEntries,
   CanvasInteractionState,
+  ColorPickerOptions,
   EraserOptions,
   GradientToolOptions,
   LassoToolOptions,
@@ -275,6 +276,9 @@ export const useLassoOptions = (engine: CanvasCoreStoreCapability): LassoToolOpt
 
 export const useMarqueeOptions = (engine: CanvasCoreStoreCapability): MarqueeToolOptions =>
   useCanvasInteractionState(engine, 'marqueeOptions');
+
+export const useColorPickerOptions = (engine: CanvasCoreStoreCapability): ColorPickerOptions =>
+  useCanvasInteractionState(engine, 'colorPickerOptions');
 
 export const useShapeOptions = (engine: CanvasCoreStoreCapability): ShapeToolOptions =>
   useCanvasInteractionState(engine, 'shapeOptions');

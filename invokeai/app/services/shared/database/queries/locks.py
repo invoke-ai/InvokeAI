@@ -30,7 +30,8 @@ class DatabaseLock(StrEnum):
     # a write that makes media protected (a reference, a hold) shares it.
     MEDIA_PROTECTION = "media_protection"
     # What the session queue admits: counting its pending items and adding some is one step, as is finding an
-    # enqueue request's receipt and writing it.
+    # enqueue request's receipt and writing it. Clearing the queue also takes this lock to serialize deletion
+    # with admission. Worker claims use conditional row updates instead.
     SESSION_QUEUE_ADMISSION = "session_queue_admission"
 
 

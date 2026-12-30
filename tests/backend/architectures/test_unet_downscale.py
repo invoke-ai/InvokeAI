@@ -1,8 +1,4 @@
-"""`get_max_unet_downscale` replaces two verbatim-duplicated dispatches.
-
-They lived in `denoise_latents.run_t2i_adapters` and `T2IAdapterExt.__init__`, identical down to
-the comment and the error string. The message is reproduced exactly, because it is user-facing.
-"""
+"""`get_max_unet_downscale` per architecture. Its error message is asserted exactly, because it is user-facing."""
 
 import pytest
 
