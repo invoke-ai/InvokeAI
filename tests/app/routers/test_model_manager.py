@@ -13,6 +13,7 @@ from invokeai.backend.model_manager.configs.external_api import (
     ExternalModelCapabilities,
     ExternalModelPanelSchema,
 )
+from invokeai.backend.model_manager.metadata import HuggingFaceMetadataFetch, UnknownMetadataException
 from invokeai.backend.model_manager.taxonomy import ModelType
 
 
@@ -943,3 +944,22 @@ def test_an_encoded_key_reaches_the_image_route_intact(client: TestClient, tmp_p
 
     assert response.status_code == 200
     deps.invoker.services.model_images.get_path.assert_called_once_with("X?y")
+
+
+def test_hugging_face_install_page_shows_the_source_as_text(
+    monkeypatch: Any, client: TestClient, mm2_app_config: Any
+) -> None:
+    services = type("Services", (), {"configuration": mm2_app_config})()
+    monkeypatch.setattr(
+        "invokeai.app.api.auth_dependencies.ApiDependencies", MockApiDependencies(DummyInvoker(services))
+    )
+
+    def unknown_repo(*_args: Any, **_kwargs: Any) -> None:
+        raise UnknownMetadataException()
+
+    monkeypatch.setattr(HuggingFaceMetadataFetch, "from_id", unknown_repo)
+
+    response = client.get("/api/v2/models/install/huggingface", params={"source": "org/repo::<b>&"})
+
+    assert response.status_code == 400
+    assert "Repo ID: org/repo::&lt;b&gt;&amp;</p>" in response.text
