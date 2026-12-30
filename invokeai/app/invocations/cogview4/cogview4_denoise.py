@@ -90,11 +90,7 @@ class CogView4DenoiseInvocation(BaseInvocation, WithMetadata):
         }
         updates["loras"] = serialize_lora_metadata(getattr(self.transformer, "loras", None))
 
-        if (
-            self.noise is not None
-            and self.noise.seed is not None
-            and (self.latents is None or getattr(self, "add_noise", True))
-        ):
+        if self.noise is not None and self.noise.seed is not None:
             updates["seed"] = self.noise.seed
         elif self.seed is not None:
             updates["seed"] = self.seed

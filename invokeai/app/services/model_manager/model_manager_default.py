@@ -25,6 +25,7 @@ from invokeai.app.services.model_records.model_records_base import (
 )
 from invokeai.backend.model_manager.configs.default_settings import MainModelDefaultSettings
 from invokeai.backend.model_manager.configs.factory import AnyModelConfig, ModelConfigFactory
+from invokeai.backend.model_manager.configs.identification_utils import FolderOfModelFilesError, InvalidMatchError
 from invokeai.backend.model_manager.configs.qwen3_5_encoder import Qwen35Encoder_Checkpoint_Config
 from invokeai.backend.model_manager.load.model_cache.memory_manager import GB, MemoryManager
 from invokeai.backend.model_manager.load.model_cache.memory_policy import (
@@ -87,7 +88,7 @@ class ModelManagerService(ModelManagerServiceBase):
     def identify_model(self, key: str) -> ModelIdentificationPreview:
         config = self._store.get_model(key)
         try:
-            identified, refusal = self._identify(config, rehash=False)
+            identified, rejection = self._identify(config, rehash=False)
         except (ValueError, OSError) as e:
             # The files are gone, unreadable, or not shaped like a model at all.
             raise InvalidModelException(f"Unable to read model files: {e}") from e
@@ -99,23 +100,40 @@ class ModelManagerService(ModelManagerServiceBase):
             getattr(identified, field, None) != getattr(config, field, None)
             for field in ("type", "format", "base", "variant")
         )
+        refusal = str(rejection) if rejection is not None else None
         return ModelIdentificationPreview(proposed=identified, changed=changed, refusal=refusal)
 
     def reidentify_model(self, key: str) -> AnyModelConfig:
         config = self._store.get_model(key)
-        identified, refusal = self._identify(config, rehash=True)
+        identified, rejection = self._identify(config, rehash=True)
         if identified is None:
             # A model that was recognised and refused as unusable names its reason; the stored record stays as it is.
-            if refusal:
-                raise InvalidModelException(f"Unable to identify model format: {refusal}")
-            raise InvalidModelException("Unable to identify model format")
+            if rejection is None:
+                raise InvalidModelException("Unable to identify model format")
+            advice = ""
+            if isinstance(rejection, FolderOfModelFilesError):
+                # Same condition as ModelInstallService.delete(): inside the models folder it removes the folder.
+                models_path = self._install.app_config.models_path
+                if (models_path / config.path).is_relative_to(models_path):
+                    advice = (
+                        " Deleting this model deletes the folder and every file in it. To install the files, "
+                        "first move the folder out of the models folder, then delete this model and scan the folder."
+                    )
+                else:
+                    advice = (
+                        " To install the files, delete this model, which leaves the folder in place, "
+                        "and scan the folder."
+                    )
+            raise InvalidModelException(f"Unable to identify model format: {rejection}{advice}")
 
         # The probe can change the config class or reset load-affecting settings.
         return self._load.apply_record_change(config.key, lambda: self._store.replace_model(config.key, identified))
 
-    def _identify(self, config: AnyModelConfig, *, rehash: bool) -> tuple[Optional[AnyModelConfig], Optional[str]]:
+    def _identify(
+        self, config: AnyModelConfig, *, rehash: bool
+    ) -> tuple[Optional[AnyModelConfig], Optional[InvalidMatchError]]:
         """Probe `config`'s files and return the record re-identification would write (None if nothing identified
-        them) and the reason a model class rejected them as unusable, if one did. Writes nothing.
+        them) and why identification refused them, if it did. Writes nothing.
 
         Re-identification hashes the files again. A preview keeps the stored hash instead: hashing reads every byte,
         which would turn a header-only probe of a safetensors or GGUF file into a read of the whole file."""
@@ -141,7 +159,7 @@ class ModelManagerService(ModelManagerServiceBase):
         result = ModelConfigFactory.from_model_on_disk(mod, override_fields)
         if result.config is None:
             invalid = result.invalid_matches
-            return None, str(invalid[0]) if invalid else None
+            return None, invalid[0] if invalid else None
 
         # Retain user-editable fields from the original config
         identified = result.config

@@ -31,7 +31,11 @@ const placedMask = (alphas: readonly number[]): { placed: PlacedSurface; pixels:
   return { pixels, placed: { rect: rectBounds(7, -3, 2, 2), surface } };
 };
 
-const createHarness = (docSize: { width: number; height: number } | null = DOC, readbackAlpha?: number) => {
+const createHarness = (
+  docSize: { width: number; height: number } | null = DOC,
+  readbackAlpha?: number,
+  outlineEdgeLimit?: number
+) => {
   const backend = createTestStubRasterBackend(readbackAlpha === undefined ? undefined : { readbackAlpha });
   const onChange = vi.fn();
   const selection: SelectionState = createSelectionState({
@@ -39,6 +43,8 @@ const createHarness = (docSize: { width: number; height: number } | null = DOC, 
     createPath2D: (d) => ({ d }) as unknown as Path2D,
     getDocumentSize: () => docSize,
     onChange,
+    outlineEdgeLimit,
+    reserveRaster: () => ({ release: () => undefined }),
   });
   return { backend, onChange, selection };
 };
@@ -324,6 +330,7 @@ describe('selectionState: replaceMask', () => {
       },
       getDocumentSize: () => DOC,
       onChange,
+      reserveRaster: () => ({ release: () => undefined }),
     });
     selection.selectAll(rectBounds(1, 2, 30, 40));
     const before = selection.mask()!;
@@ -340,6 +347,30 @@ describe('selectionState: replaceMask', () => {
     expect(selection.antsPaths()[0]).toBe(beforePaths[0]);
     expect(selection.hasSelection()).toBe(true);
     expect(onChange).not.toHaveBeenCalled();
+  });
+});
+
+describe('selectionState: an outline too detailed to trace', () => {
+  it('keeps the exact mask of a replaceMask and outlines its bounds', () => {
+    const { selection } = createHarness(DOC, undefined, 7);
+    // Two pixels touching diagonally have 8 edges.
+    selection.replaceMask(placedMask([255, 0, 0, 255]).placed);
+
+    expect([...selection.snapshot().alpha!]).toEqual([255, 0, 0, 255]);
+    expect(selection.bounds()).toEqual(rectBounds(7, -3, 2, 2));
+    expect(selection.antsPaths()).toEqual([{ d: 'M 7 -3 L 9 -3 L 9 -1 L 7 -1 Z' }]);
+  });
+
+  it('keeps the exact mask of a commit and outlines its bounds', () => {
+    const { selection } = createHarness(DOC, undefined, 7);
+    selection.commit({ bounds: rectBounds(1, 2, 2, 2), op: 'replace', path: fakePath('a') });
+    const remaining = imageData([0, 255, 255, 0]);
+    Object.defineProperty(selection.mask()!.surface.ctx, 'getImageData', { value: () => remaining });
+    selection.commit({ bounds: rectBounds(1, 2, 1, 1), op: 'subtract', path: fakePath('b') });
+
+    expect([...selection.snapshot().alpha!]).toEqual([0, 255, 255, 0]);
+    expect(compositeOpsFor(maskLog(selection))).toContain('destination-out');
+    expect(selection.antsPaths()).toEqual([{ d: 'M 1 2 L 3 2 L 3 4 L 1 4 Z' }]);
   });
 });
 

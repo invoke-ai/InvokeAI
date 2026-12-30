@@ -32,6 +32,7 @@ register(
         supports_regional_guidance=True,
         regional_negative=True,
         supports_seamless=True,
+        supports_cfg_rescale=True,
         sd_vae_override=True,
         color_compensation=True,
         vae_precision=True,

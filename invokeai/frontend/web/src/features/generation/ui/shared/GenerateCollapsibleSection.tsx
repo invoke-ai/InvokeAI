@@ -6,7 +6,7 @@ import { Box, Collapsible, Flex, Icon, Menu, Portal, Stack, Text } from '@chakra
 import { useGenerationUi } from '@features/generation/ui/GenerationUiContext';
 import { canCopyText, copyText } from '@platform/browser/clipboard';
 import { getContextMenuPoint } from '@platform/react/contextMenuPoint';
-import { MenuContent, MenuItem, useContextMenu } from '@platform/ui/Menu';
+import { MenuContent, MenuItem, pointMenuPositioning, useContextMenu } from '@platform/ui/Menu';
 import { ChevronRightIcon, CircleAlertIcon } from 'lucide-react';
 import { useCallback, useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -35,6 +35,8 @@ type Props = {
   onReset?: () => void;
   /** Names what `onReset` restores when it is less than the whole section; "Reset section to defaults" otherwise. */
   resetLabel?: string;
+  /** The section's own menu items, listed before its reset. */
+  menuItems?: ReactNode;
   children: ReactNode;
 };
 
@@ -126,6 +128,7 @@ export const GenerateCollapsibleSection = ({
   defaultOpen,
   isChanged,
   label,
+  menuItems,
   onReset,
   resetLabel,
   sectionId,
@@ -375,10 +378,7 @@ export const GenerateCollapsibleSection = ({
       <Menu.Root
         lazyMount
         open={anchor !== null}
-        positioning={{
-          getAnchorRect: () => (anchor ? { height: 1, width: 1, x: anchor.x, y: anchor.y } : null),
-          placement: 'bottom-start',
-        }}
+        positioning={pointMenuPositioning(() => anchor)}
         onOpenChange={(event) => {
           if (!event.open) {
             close();
@@ -424,6 +424,7 @@ export const GenerateCollapsibleSection = ({
                   {t('widgets.generate.sectionMenu.copySummary')}
                 </MenuItem>
               ) : null}
+              {menuItems}
               {onReset ? (
                 <MenuItem disabled={isChanged === false} value="reset" onSelect={onReset}>
                   {resetLabel ?? t('widgets.generate.sectionMenu.reset')}
