@@ -770,8 +770,8 @@ def test_a_file_that_cannot_be_read_is_not_reported_as_changed(
         monkeypatch.setattr(ModelOnDisk, "comfy_quant_markers", _denied)
     else:
         # "once" fails only the first open, which a retry or a second reader would hide.
-        opened = _denied if reader == "metadata" else _deny_first(model_on_disk.safe_open)
-        monkeypatch.setattr(model_on_disk, "safe_open", opened)
+        opened = _denied if reader == "metadata" else _deny_first(model_on_disk.read_safetensors_index)
+        monkeypatch.setattr(model_on_disk, "read_safetensors_index", opened)
 
     with pytest.raises(PermissionError, match="access denied"):
         _single_file_loader(KandinskyImageSRCheckpointLoader)(config)
