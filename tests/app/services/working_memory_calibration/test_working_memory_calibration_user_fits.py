@@ -22,6 +22,7 @@ from invokeai.app.invocations.model import LoRACollectionLoader, LoRAField, Mode
 from invokeai.app.invocations.sd.sdxl import SDXLModelLoaderInvocation
 from invokeai.app.services.invoker import Invoker
 from invokeai.app.services.model_records import UnknownModelException
+from invokeai.app.services.model_records.missing_models import is_model_missing
 from invokeai.app.services.session_queue.session_queue_common import Batch, BatchDatum
 from invokeai.app.services.session_queue.session_queue_default import SessionQueue
 from invokeai.app.services.shared.database.database import Database
@@ -49,7 +50,7 @@ from invokeai.app.services.working_memory_calibration.working_memory_calibration
 )
 from invokeai.app.services.working_memory_calibration.working_memory_calibration_plan import VaeDtypes
 from invokeai.app.services.working_memory_calibration.working_memory_calibration_store import CalibrationStore
-from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelFormat, ModelType
+from invokeai.backend.model_manager.taxonomy import BaseModelType, Flux2VariantType, ModelFormat, ModelType
 from invokeai.backend.util.vae_working_memory import VAE_FLUX2_SPEC, VAE_SD_SPEC, VAE_STRIPS_SPEC
 from invokeai.backend.working_memory.coefficients import shipped_coefficients
 from invokeai.backend.working_memory.fingerprint import DeviceClass, Environment
@@ -2600,6 +2601,60 @@ def test_with_vae_strips_off_the_summary_prices_a_flux2_decode_on_the_whole_pass
     lines = {line.estimator: line.state for line in service.get_model_summary("flux2").lines}
 
     assert lines == {"vae.flux2": "in_use", "vae.strips": "unusable"}
+
+
+@pytest.mark.parametrize("key", ["vae", "pipe"], ids=["standalone-vae", "pipeline-own-vae"])
+def test_with_vae_strips_off_a_flux2_vae_whose_files_are_gone_stays_on_the_whole_pass(
+    tmp_path: Path, started, mock_invoker: Invoker, monkeypatch: pytest.MonkeyPatch, key: str
+) -> None:
+    """The setting turns the strips off for every decode, whether or not the files of the VAE that decodes are on disk:
+    the plan and the summary say the same before they are removed, while they are gone and once they are back."""
+    models_dir = tmp_path / "models"
+    for folder in (models_dir / "vae", models_dir / "pipe" / "vae"):
+        folder.mkdir(parents=True)
+        (folder / "config.json").write_text(json.dumps({"_class_name": "AutoencoderKLFlux2"}))
+    (models_dir / "pipe" / "model_index.json").write_text(json.dumps({"vae": ["diffusers", "AutoencoderKLFlux2"]}))
+    common = {"hash": None, "base": BaseModelType.Flux2, "format": ModelFormat.Diffusers}
+    pipe = SimpleNamespace(
+        key="pipe", name="PIPE", type=ModelType.Main, path="pipe", variant=Flux2VariantType.Klein4B, **common
+    )
+    vae = SimpleNamespace(key="vae", name="VAE", type=ModelType.VAE, path="vae", cpu_only=False, **common)
+    # The standalone VAE is calibrated through the pipeline; the pipeline decodes with its own.
+    installed = [pipe, vae] if key == "vae" else [pipe]
+    for model in installed:
+        monkeypatch.setitem(MODELS, model.key, model)
+    mock_invoker.services.model_manager.store.search_by_attr.return_value = installed
+    mock_invoker.services.configuration.models_dir = models_dir
+    mock_invoker.services.configuration.vae_strips = False
+    service = started(
+        tmp_path,
+        is_model_missing=is_model_missing,
+        untiled_decode_reservation=lambda estimator, height, width, dtype, device: 1000 * height * width,
+    )
+    run_id = _create(service, key)
+    service.record_windows(
+        run_id,
+        [
+            _flux2_window(run_id, spec, side, demand * side**2 + 300 * MIB, f"{key}:vae")
+            for spec, demand in ((VAE_FLUX2_SPEC, 4100), (VAE_STRIPS_SPEC, 900))
+            for side in (512, 1024, 2048)
+        ],
+    )
+
+    def seen() -> tuple[list[str], int, dict[str, str]]:
+        plan = service.get_plan(key)
+        lines = {line.estimator: line.state for line in service.get_model_summary(key).lines}
+        return plan.estimators, max(case.width for case in plan.cases), lines
+
+    installed_answer = seen()
+    (models_dir / key).rename(models_dir / "removed")
+    removed_answer = seen()
+    (models_dir / "removed").rename(models_dir / key)
+
+    estimators, _, lines = installed_answer
+    assert (estimators, lines) == (["vae.flux2"], {"vae.flux2": "in_use", "vae.strips": "unusable"})
+    assert removed_answer == installed_answer
+    assert seen() == installed_answer
 
 
 def test_a_whole_pass_line_stays_unpriced_once_the_decode_runs_in_another_dtype(

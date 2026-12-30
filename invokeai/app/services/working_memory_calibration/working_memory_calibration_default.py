@@ -8,7 +8,7 @@ import threading
 import uuid
 import weakref
 from bisect import bisect_left, bisect_right
-from collections.abc import AsyncIterator, Callable, Iterable, Iterator, Mapping
+from collections.abc import AsyncIterator, Callable, Container, Iterable, Iterator, Mapping
 from contextlib import AbstractContextManager, ExitStack, asynccontextmanager, contextmanager
 from dataclasses import dataclass
 from functools import partial
@@ -93,6 +93,7 @@ from invokeai.app.services.working_memory_calibration.working_memory_calibration
 )
 from invokeai.app.services.working_memory_calibration.working_memory_calibration_plan import (
     DECODE_LINES,
+    EVERY_DECODER,
     VaeDtypes,
     build_plan,
     decode_lines_of,
@@ -2002,15 +2003,14 @@ class WorkingMemoryCalibrationService(WorkingMemoryCalibrationServiceBase):
             if not self._is_model_missing(model, models_path)
         ]
 
-    def _whole_pass_vaes(self, models: Iterable[AnyModelConfig]) -> frozenset[Optional[str]]:
-        """The `decoder_key`s among `models` that decode in the whole pass: the keys of the VAEs and pipelines of a base
-        with a strips estimator whose VAE does not run in strips, read as the loaders build them
-        (`_vae_runs_whole_pass`). With the `vae_strips` setting off no VAE runs in strips: the keys of all models of
-        those bases, and None, the `decoder_key` of a model with no VAE installed, without reading a file. Every target
-        needs them: the decoders of every base share the lines of the strips and, through the entries that lend their
-        values, of the whole pass."""
+    def _whole_pass_vaes(self, models: Iterable[AnyModelConfig]) -> Container[Optional[str]]:
+        """The `decoder_key`s that decode in the whole pass: those of the VAEs and pipelines among `models`, of a base
+        with a strips estimator, whose VAE does not run in strips, read as the loaders build them
+        (`_vae_runs_whole_pass`). With the `vae_strips` setting off every `decoder_key` does, whatever `models` holds,
+        and no file is read. Every target needs the answer: the decoders of every base share the lines of the strips
+        and, through the entries that lend their values, of the whole pass."""
         if not self._services.configuration.vae_strips:
-            return frozenset({None, *(model.key for model in models if getattr(model, "base", None) in _STRIPS_BASES)})
+            return EVERY_DECODER
         models_path = self._services.configuration.models_path
         return frozenset(model.key for model in models if _vae_runs_whole_pass(model, models_path))
 
