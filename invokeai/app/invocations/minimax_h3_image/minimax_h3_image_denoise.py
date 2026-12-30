@@ -151,7 +151,7 @@ class MiniMaxH3ImageDenoiseInvocation(BaseInvocation, WithMetadata):
         }
         incoming = getattr(self, "metadata", None)
         # A request below the model's minimum area is denoised on a larger canvas and the image resized back to it
-        # (webv2's Generate builder does this), so a size the graph already recorded is the image's and stays.
+        # (the frontend's Generate builder does this), so a size the graph already recorded is the image's and stays.
         if incoming is None or not {"width", "height"} <= incoming.root.keys():
             updates["width"] = self.width
             updates["height"] = self.height
@@ -350,7 +350,6 @@ class MiniMaxH3ImageDenoiseInvocation(BaseInvocation, WithMetadata):
 
         working_memory = estimate_dit_working_memory(
             layout.position_ids.shape[0],
-            has_padding_rows=bool((layout.token_tags < 0).any()),
             num_loras=len(self.transformer.loras),
         )
         # An int8_convrot build materializes each linear's dequantized weight per forward, which the model's resident

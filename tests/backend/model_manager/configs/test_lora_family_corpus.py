@@ -92,8 +92,6 @@ def test_one_family_decides_a_lora(case: Case, tmp_path: Path) -> None:
 
 # Claimed files whose conversion fails for a reason older than the family table; each is its own bug to fix.
 _KNOWN_CONVERSION_FAILURES = {
-    "flux1-folder": "`_convert_flux` raises for ModelFormat.Diffusers before any family-specific conversion",
-    "flux2-klein-folder": "`_convert_flux` raises for ModelFormat.Diffusers before any family-specific conversion",
     "flux_lokr_bfl": "identified as FLUX.2 (Klein 4B is as wide as FLUX.1), whose fused-qkv LoKr split needs rows "
     "divisible by 3; the fixture's FLUX.1 qkv LoKr has 1024",
 }

@@ -15,15 +15,12 @@ help:
 	@echo "test                     Run the unit tests."
 	@echo "frontend-install         Install the pnpm modules needed for the frontend"
 	@echo "frontend-build           Build the frontend for localhost:9090"
-	@echo "frontend-legacy-install  Install legacy frontend dependencies"
-	@echo "frontend-legacy-build    Build the legacy frontend for --web-legacy"
 	@echo "frontend-test            Run the frontend test suite once"
-	@echo "frontend-dev             Run the frontend in developer mode on localhost:5173"
-	@echo "frontend-legacy-dev      Run the legacy frontend development server"
+	@echo "frontend-dev             Run the frontend in developer mode on localhost:5174"
 	@echo "frontend-api-install     Install shared API generation dependencies"
 	@echo "frontend-openapi         Generate the OpenAPI schema"
 	@echo "frontend-typegen         Generate types for the frontend from the OpenAPI schema"
-	@echo "frontend-lint            Run frontend checks and fixable lint/format steps"
+	@echo "frontend-lint            Run frontend checks"
 	@echo "wheel                    Build the wheel for the current version"
 	@echo "tag-release              Tag the GitHub repository with the current version (use at release time only!)"
 	@echo "openapi                  Generate the OpenAPI schema for the app, outputting to stdout"
@@ -56,39 +53,20 @@ test:
 
 # Install the pnpm modules needed for the front end
 frontend-install:
-	rm -rf invokeai/frontend/webv2/node_modules
-	cd invokeai/frontend/webv2 && pnpm install
+	rm -rf invokeai/frontend/web/node_modules
+	cd invokeai/frontend/web && pnpm install
 
 # Build the frontend
 frontend-build:
-	cd invokeai/frontend/webv2 && pnpm build
-
-# Compatibility aliases and explicit legacy commands
-frontendv2-install: frontend-install
-
-frontend-legacy-install:
-	rm -rf invokeai/frontend/webv1/node_modules
-	cd invokeai/frontend/webv1 && pnpm install
-
-# Build the legacy frontend
-frontendv2-build: frontend-build
-
-frontend-legacy-build:
-	cd invokeai/frontend/webv1 && pnpm build
+	cd invokeai/frontend/web && pnpm build
 
 # Run the frontend test suite once
 frontend-test:
-	cd invokeai/frontend/webv2 && pnpm test
+	cd invokeai/frontend/web && pnpm test
 
 # Run the frontend in dev mode
 frontend-dev:
-	cd invokeai/frontend/webv2 && pnpm dev
-
-# Run the legacy frontend in dev mode
-frontendv2-dev: frontend-dev
-
-frontend-legacy-dev:
-	cd invokeai/frontend/webv1 && pnpm run dev
+	cd invokeai/frontend/web && pnpm dev
 
 # Install the shared contract generation tools
 frontend-api-install:
@@ -104,7 +82,7 @@ frontend-typegen:
 	set -o pipefail; cd invokeai/frontend/api && python ../../../scripts/generate_openapi_schema.py | pnpm typegen
 
 frontend-lint:
-	cd invokeai/frontend/webv2 && pnpm lint
+	cd invokeai/frontend/web && pnpm lint
 
 # Tag the release
 wheel:

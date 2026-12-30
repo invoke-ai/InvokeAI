@@ -7,10 +7,11 @@ regression cannot hide behind a shared rename helper.
 """
 
 import torch
+from diffusers import MiniMaxH3Transformer3DModel
 
+from invokeai.backend.minimax_h3.adaln_curves import set_curve_modulation_dtype
 from invokeai.backend.minimax_h3.denoise import denoise
 from invokeai.backend.minimax_h3.sampling import build_denoise_state
-from invokeai.backend.minimax_h3.transformer_minimax_h3 import MiniMaxH3Transformer3DModel
 from invokeai.backend.minimax_h3.transformer_minimax_h3_pruned import (
     MiniMaxH3AdaLayerNormModulationCurve,
     MiniMaxH3PrunedTransformer3DModel,
@@ -182,6 +183,51 @@ def test_pruned_model_runs_the_denoise_loop() -> None:
     video_rows, audio_rows = denoise(model, state, prompt_embeds)
     assert video_rows.shape == (2 * 2 * 2, 96)
     assert audio_rows.shape == (16, 32)
+
+
+def test_pruned_forward_matches_the_diffusers_forward_it_copies(monkeypatch) -> None:
+    """Equal weights and an equal timestep embedding must give equal outputs, or the copied body is out of date."""
+    config = {
+        "num_attention_heads": 2,
+        "attention_head_dim": 16,
+        "hidden_size": 32,
+        "num_layers": 2,
+        "num_refiner_layers": 1,
+        "ffn_dim": 64,
+        "text_dim": 8,
+        "rope_freq_dim": 2,
+    }
+    with torch.random.fork_rng(devices=[]):
+        torch.default_generator.manual_seed(5)
+        full = MiniMaxH3Transformer3DModel(**config, freq_dim=16, time_embed_hidden_dim=8, time_embed_dim=3)
+        pruned = MiniMaxH3PrunedTransformer3DModel(**config, adaln_curve_grid=2, adaln_curve_dim=3)
+    pruned.load_state_dict(full.state_dict(), strict=False)
+    set_curve_modulation_dtype(pruned, torch.float32)
+    # The curve holds the embedding after its activation.
+    monkeypatch.setattr(
+        pruned, "_curve_temb", lambda t: torch.nn.functional.silu(full.time_embedder(full.time_proj(t)))
+    )
+
+    (video, audio), (pruned_video, pruned_audio) = (
+        denoise(
+            model,
+            build_denoise_state(
+                text_token_tags=torch.tensor([1, 1, 0], dtype=torch.long),
+                num_latent_frames=2,
+                latent_height=4,
+                latent_width=4,
+                num_audio_latents=8,
+                num_inference_steps=3,
+                seed=42,
+                device=torch.device("cpu"),
+            ),
+            torch.ones(1, 3, 8),
+        )
+        for model in (full.eval(), pruned.eval())
+    )
+
+    assert torch.equal(pruned_video, video)
+    assert torch.equal(pruned_audio, audio)
 
 
 def test_converted_keys_match_full_model_exactly() -> None:

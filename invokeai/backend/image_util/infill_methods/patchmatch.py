@@ -35,6 +35,9 @@ class PatchMatch:
                 cls.patch_match = pm
             else:
                 logger.info("Patchmatch not loaded (nonfatal)")
+                logger.info(
+                    "Refer to https://invoke.ai/configuration/optimization/patchmatch/#installation for installation instructions."
+                )
         else:
             logger.info("Patchmatch loading disabled")
         cls.tried_load = True
