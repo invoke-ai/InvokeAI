@@ -14,7 +14,7 @@ import { MenuActionItem, MenuContent, MenuHeadingGroup, type MenuActionItemProps
 import { HeaderActionDivider, HeaderHistoryButton } from '@platform/ui/PanelHeader';
 import { Tooltip, useTooltipTriggerIds } from '@platform/ui/Tooltip';
 import { getBaseRasterContentBounds, getDocumentLeaves } from '@workbench/canvas-engine/api';
-import { getCanvasEngine, isBlankCanvasDocument } from '@workbench/canvas-operations/api';
+import { getCanvasEngine } from '@workbench/canvas-operations/api';
 import { useCanvasEngine } from '@workbench/canvas-operations/react';
 import { ShortcutKeycaps } from '@workbench/hotkeys/keyGlyphs';
 import { useShortcutBinding } from '@workbench/hotkeys/useShortcutBinding';
@@ -61,7 +61,7 @@ import { FitFrameToMasksIcon } from './frameIcons';
 import { readCanvasCompositingSettings } from './invoke/canvasCompositing';
 import { findCanvasSurface } from './surfaceFocus';
 import { useCanvasGallerySave } from './useCanvasGallerySave';
-import { useClearCanvas } from './useCanvasRecovery';
+import { useClearCanvas, useReadClearKeepsRestorePoint } from './useCanvasRecovery';
 import { useCreateFromBbox } from './useCreateFromBbox';
 import { reportStructuralCommit } from './useStructuralCommit';
 import { formatZoomPercent, zoomMenuOptions } from './zoomOptions';
@@ -147,19 +147,19 @@ const CanvasHeaderActionsInner = ({
   const [stopGenerations, setStopGenerations] = useState(true);
   // Read when the dialog opens: the header re-renders on every edit, and the clear itself empties the document while
   // the dialog still shows what it removes.
-  const [clearSummary, setClearSummary] = useState({ isBlank: true, layerCount: 0 });
+  const [clearSummary, setClearSummary] = useState({ keepsRestorePoint: false, layerCount: 0 });
+  const readClearKeepsRestorePoint = useReadClearKeepsRestorePoint();
   const closeNewCanvas = useCallback(() => setIsNewCanvasOpen(false), []);
   const openNewCanvas = useCallback(() => {
     if (!editingLocked) {
       setStopGenerations(true);
       setClearSummary({
-        // Nothing to bring back: Clear keeps no restore point, so the dialog does not promise one.
-        isBlank: stagedCount === 0 && isBlankCanvasDocument(document),
+        keepsRestorePoint: readClearKeepsRestorePoint(),
         layerCount: getDocumentLeaves(document).length,
       });
       setIsNewCanvasOpen(true);
     }
-  }, [document, editingLocked, stagedCount]);
+  }, [document, editingLocked, readClearKeepsRestorePoint]);
   const onStopGenerationsChange = useCallback(
     (details: { checked: boolean | 'indeterminate' }) => setStopGenerations(details.checked === true),
     []
@@ -217,7 +217,7 @@ const CanvasHeaderActionsInner = ({
         {stagedCount > 0 ? (
           <Text>{t('widgets.canvas.controls.clearConfirmStaged', { count: stagedCount })}</Text>
         ) : null}
-        {clearSummary.isBlank ? null : <Text>{t('widgets.canvas.controls.clearConfirmRestore')}</Text>}
+        {clearSummary.keepsRestorePoint ? <Text>{t('widgets.canvas.controls.clearConfirmRestore')}</Text> : null}
         {inFlightCount > 0 ? (
           <>
             <Text>{t('widgets.canvas.controls.clearConfirmInFlight', { count: inFlightCount })}</Text>
