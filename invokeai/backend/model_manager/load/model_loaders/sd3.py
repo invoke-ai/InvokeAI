@@ -23,6 +23,7 @@ from invokeai.backend.sd3.checkpoint_layout import (
 from invokeai.backend.sd3.safetensors_checkpoint import (
     build_sd3_checkpoint_transformer,
     open_sd3_checkpoint,
+    read_sd3_checkpoint_header,
 )
 from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.state_dict_loading import reject_incomplete_load
@@ -53,15 +54,14 @@ class SD3CheckpointModel(_SD3TransformerLoader):
     ) -> int:
         """Estimate the cold load's peak in the dtype chosen for this cache entry."""
         itemsize = self._decision(config, submodel_type).dtype.itemsize
-        with open_sd3_checkpoint(model_path) as checkpoint:
-            if checkpoint is None:
-                raise ValueError(f"{model_path.name} is not a native SD3 safetensors transformer")
-            header, _ = checkpoint
-            # One pread tensor is live at a time. Include the largest source or converted
-            # tensor as scratch for casting or a modulation row swap.
-            target = sum(tensor.numel for tensor in header.tensors.values()) * itemsize
-            scratch = max(max(tensor.nbytes, tensor.numel * itemsize) for tensor in header.tensors.values())
-            return target + scratch
+        header = read_sd3_checkpoint_header(model_path)
+        if header is None:
+            raise ValueError(f"{model_path.name} is not a native SD3 safetensors transformer")
+        # One pread tensor is live at a time. Include the largest source or converted
+        # tensor as scratch for casting or a modulation row swap.
+        target = sum(tensor.numel for tensor in header.tensors.values()) * itemsize
+        scratch = max(max(tensor.nbytes, tensor.numel * itemsize) for tensor in header.tensors.values())
+        return target + scratch
 
     def _load_model(self, config: AnyModelConfig, submodel_type: Optional[SubModelType] = None) -> AnyModel:
         if not isinstance(config, Main_Checkpoint_SD3_Config):
