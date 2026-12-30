@@ -18,7 +18,7 @@ In den Tabellen steht <kbd>Mod</kbd> für <kbd>Ctrl</kbd> unter Windows und Linu
 - Während Sie in ein Textfeld tippen, bewirken Einzeltasten-Kürzel nichts, damit Ihre Eingabe nie unterbrochen wird. Tastenkürzel, die beim Schreiben eines Prompts sinnvoll sind, funktionieren dort trotzdem: Invoke, Invoke Front, Invoke To Other Destination, Focus Prompt, die Tasten für den Prompt-Verlauf und die Prompt-Gewichtung, Open Project Switcher, Open Settings, die Befehlspalette sowie die Tasten zum Fokussieren von Bereichen und Widgets.
 - Während ein Dialog geöffnet ist, funktioniert nur das Tastenkürzel der Befehlspalette.
 - Ein geöffnetes Menü oder eine geöffnete Liste behält ihre eigenen Pfeiltasten, <kbd>Enter</kbd>, <kbd>Esc</kbd>, <kbd>Space</kbd> und Buchstabentasten.
-- Ein einfaches <kbd>Space</kbd> oder <kbd>Enter</kbd> auf einer fokussierten Schaltfläche oder Kachel betätigt diese immer, unabhängig vom Tastenkürzel. Ebenso behält ein fokussierter Schieberegler oder eine fokussierte Optionsgruppe ihre Pfeiltasten, <kbd>Home</kbd> und <kbd>End</kbd>.
+- Ein einfaches <kbd>Space</kbd> oder <kbd>Enter</kbd> auf einer fokussierten Schaltfläche oder Kachel betätigt diese immer, unabhängig vom Tastenkürzel. Ebenso behält ein fokussierter Schieberegler, eine fokussierte Optionsgruppe oder ein fokussierter Größengriff seine Pfeiltasten, <kbd>Home</kbd> und <kbd>End</kbd>.
 - Einige Tastenkürzel, etwa der Zoom mit <kbd>Mod</kbd>+<kbd>1</kbd> auf dem Canvas, sind auch Browser-Tastenkürzel. Sie funktionieren nur, wenn der Browser die Tasten an die Seite weitergibt.
 
 Der Chip **Shortcuts** in der Statusleiste listet die Tasten für das auf, was gerade den Fokus hat, einschließlich der Zeigergesten auf dem Canvas und der Haltetasten, die nicht anpassbar sind, etwa das Halten von <kbd>C</kbd> für das Rahmenwerkzeug.
@@ -187,7 +187,7 @@ Diese funktionieren, während die Preview den Fokus hat. Die Recall-Tasten und *
 | <kbd>C</kbd> | Swap comparison images | Vertauscht die beiden verglichenen Bilder |
 | <kbd>M</kbd> | Next comparison mode | Wechselt beim Vergleichen zum nächsten Vergleichsmodus |
 | <kbd>Esc</kbd> | Cancel or exit compare | Bricht **Select for compare** ab, solange es auf ein zweites Bild wartet, oder schließt den Vergleich |
-| <kbd>R</kbd> | Remix | Übernimmt die Einstellungen des Bildes, außer dem Seed |
+| <kbd>R</kbd> | Remix | Übernimmt die Einstellungen des Bildes, außer dem Seed, und setzt den Seed-Modus auf Random |
 | <kbd>A</kbd> | Recall All | Übernimmt alle Einstellungen des Bildes |
 | <kbd>S</kbd> | Recall Seed | Übernimmt den Seed |
 | <kbd>P</kbd> | Recall Prompts | Übernimmt die Prompts |
@@ -203,9 +203,9 @@ Diese funktionieren, während die Galerie den Fokus hat. Unter [Galerie-Referenz
 | Pfeiltasten oder <kbd>Alt</kbd>+Pfeiltasten | Gallery navigation up, right, down, left | Wechselt zum nächsten Eintrag und wählt ihn aus |
 | <kbd>Shift</kbd>+Pfeiltasten | Extend gallery selection up, right, down, left | Erweitert die Auswahl |
 | <kbd>Mod</kbd>+Pfeiltasten | Move gallery focus up, right, down, left without selecting | Verschiebt den Fokus, ohne die Auswahl zu ändern |
-| <kbd>Mod</kbd>+<kbd>A</kbd> | Select all gallery images on page | Wählt alle Einträge auf der Seite aus |
+| <kbd>Mod</kbd>+<kbd>A</kbd> | Select all gallery items | Wählt alle Einträge der aktuellen Ansicht aus, auch noch nicht geladene, bis zu 10.000 |
 | <kbd>Delete</kbd> oder <kbd>Backspace</kbd> | Delete gallery selection | Löscht die ausgewählten Einträge |
-| <kbd>R</kbd> | Remix | Übernimmt die Einstellungen des ausgewählten Bildes, außer dem Seed |
+| <kbd>R</kbd> | Remix | Übernimmt die Einstellungen des ausgewählten Bildes, außer dem Seed, und setzt den Seed-Modus auf Random |
 | <kbd>.</kbd> | Toggle gallery image star | Markiert die ausgewählten Einträge mit einem Stern oder entfernt den Stern |
 | <kbd>Esc</kbd> | Cancel or exit compare | Bricht **Select for compare** ab, solange es auf ein zweites Bild wartet, oder schließt den Vergleich |
 
@@ -221,26 +221,36 @@ Während die Image Map den Fokus hat, führt <kbd>Esc</kbd> **Clear cluster sele
 
 ## Timeline
 
-These work while a key press is aimed at the Timeline. You can change them in Settings, where they are listed under **App** with names starting "Timeline:".
+Diese Tastenkürzel wirken, wenn ein Tastendruck an die Timeline geht. Sie können sie in den Settings ändern; dort stehen sie unter **App** mit Namen, die mit „Timeline:“ beginnen.
 
-| Keys | What it does |
+| Tasten | Wirkung |
 | --- | --- |
-| <kbd>S</kbd> | Splits the selected clip, and its linked clip, at the playhead |
-| <kbd>Delete</kbd> or <kbd>Backspace</kbd> | Deletes the selected clip and its linked clip |
-| <kbd>Mod</kbd>+<kbd>Z</kbd> | Undoes the last timeline edit |
-| <kbd>Mod</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> or <kbd>Mod</kbd>+<kbd>Y</kbd> | Redoes the last timeline edit |
+| <kbd>S</kbd> | Teilt den ausgewählten Clip und seinen verknüpften Clip am Abspielkopf |
+| <kbd>R</kbd> | Schaltet das Range-Werkzeug ein oder aus. Ziehen Sie auf einem Video-Clip oder einer Region, um auszuwählen, was neu generiert wird, oder auf dem Lineal oder einem leeren Teil einer Spur, um In bis Out zu markieren |
+| <kbd>Delete</kbd> oder <kbd>Backspace</kbd> | Löscht den ausgewählten Clip und seinen verknüpften Clip oder die ausgewählte Generierungsregion |
+| <kbd>Mod</kbd>+<kbd>Z</kbd> | Macht die letzte Timeline-Bearbeitung rückgängig |
+| <kbd>Mod</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> oder <kbd>Mod</kbd>+<kbd>Y</kbd> | Stellt die letzte Timeline-Bearbeitung wieder her |
+| <kbd>Space</kbd> | Spielt die Sequenz im Monitor ab oder pausiert sie, nur von In bis Out, wenn markiert; gehalten wirkt sie einmal |
+| <kbd>K</kbd> | Pausiert die Sequenz |
+| <kbd>Home</kbd> oder <kbd>End</kbd> | Setzt den Abspielkopf an den Anfang oder das Ende der Sequenz |
+| <kbd>I</kbd> oder <kbd>O</kbd> | Markiert In oder Out am Abspielkopf; in beiden Fällen schließt der Bereich das Bild am Abspielkopf ein, sodass <kbd>I</kbd> und dann <kbd>O</kbd> ohne Bewegung genau dieses eine Bild markiert. Wird mit der Sequenz gespeichert und von „In to out“ in Render verwendet. Ohne das andere Ende, oder wenn es auf der falschen Seite liegt, reicht In bis zum Ende der Sequenz und Out ab ihrem Anfang |
+| <kbd>Alt</kbd>+<kbd>X</kbd> | Löscht In bis Out |
+| <kbd>Shift</kbd>+<kbd>L</kbd> | Schaltet die Wiedergabe in Schleife ein oder aus: Sie wiederholt In bis Out, ohne Markierung die ganze Sequenz |
 
-These act on the focused clip or the ruler and cannot be changed:
+Diese wirken auf den fokussierten Clip oder die fokussierte Generierungsregion oder auf das Lineal und lassen sich nicht ändern:
 
-| Keys | What it does |
+| Tasten | Wirkung |
 | --- | --- |
-| <kbd>Enter</kbd> | Selects the focused clip |
-| <kbd>←</kbd> or <kbd>→</kbd> | Moves the focused clip, and its linked clip, one frame earlier or later |
-| <kbd>Alt</kbd>+<kbd>←</kbd> or <kbd>Alt</kbd>+<kbd>→</kbd> | Trims the start of the focused clip by one frame |
-| <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>←</kbd> or <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>→</kbd> | Trims the end of the focused clip by one frame |
-| <kbd>Alt</kbd>+<kbd>↑</kbd> or <kbd>Alt</kbd>+<kbd>↓</kbd> | Moves the focused clip to the track of its kind above or below |
-| <kbd>Esc</kbd> | Cancels a clip drag in progress |
-| <kbd>←</kbd> or <kbd>→</kbd> on the ruler | Moves the playhead one frame; with <kbd>Shift</kbd>, one second |
-| <kbd>Home</kbd> or <kbd>End</kbd> on the ruler | Moves the playhead to the start or the end of the sequence |
+| <kbd>Enter</kbd> | Wählt den fokussierten Clip oder die fokussierte Region aus |
+| <kbd>Space</kbd> | Spielt die Sequenz ab oder pausiert sie, wie überall in der Timeline |
+| <kbd>←</kbd> oder <kbd>→</kbd> | Verschiebt den fokussierten Clip mit seinem verknüpften Clip oder die fokussierte Region um ein Bild früher oder später |
+| <kbd>Alt</kbd>+<kbd>←</kbd> oder <kbd>Alt</kbd>+<kbd>→</kbd> | Kürzt den Anfang des fokussierten Clips um ein Bild |
+| <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>←</kbd> oder <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>→</kbd> | Kürzt das Ende des fokussierten Clips oder der fokussierten Region um ein Bild |
+| <kbd>Alt</kbd>+<kbd>↑</kbd> oder <kbd>Alt</kbd>+<kbd>↓</kbd> | Verschiebt den fokussierten Clip auf die Spur seiner Art darüber oder darunter |
+| <kbd>Esc</kbd> | Bricht das Ziehen eines Clips ab |
+| <kbd>←</kbd> oder <kbd>→</kbd> auf dem Lineal | Bewegt den Abspielkopf um ein Bild, mit <kbd>Shift</kbd> um eine Sekunde |
+| <kbd>Home</kbd> oder <kbd>End</kbd> auf dem Lineal | Setzt den Abspielkopf an den Anfang oder das Ende der Sequenz |
+| <kbd>←</kbd> oder <kbd>→</kbd> auf dem In- oder Out-Griff | Verschiebt dieses Ende um ein Bild, mit <kbd>Shift</kbd> um eine Sekunde |
+| <kbd>Esc</kbd> | Bricht das Ziehen eines In- oder Out-Griffs ab |
 
-With the mouse: click the ruler or an empty part of a track to move the playhead there. Hold <kbd>Mod</kbd> and scroll the wheel, or pinch on a trackpad, to zoom about the pointer. Drag with the middle button anywhere, or with the left button on the empty area below the tracks, to pan.
+Mit der Maus: Klicken Sie auf das Lineal oder einen leeren Teil einer Spur, um den Abspielkopf dorthin zu setzen. Ist das Range-Werkzeug eingeschaltet, markieren Sie dort stattdessen durch Ziehen In bis Out; <kbd>Esc</kbd> bricht das Ziehen ab. Doppelklicken Sie mit dem Select-Werkzeug auf eine Generierungsregion oder auf einen Take im Streifen unter den Spuren, um diesen Take im Monitor abzuspielen; <kbd>Esc</kbd> kehrt zur Sequenz zurück. Halten Sie <kbd>Mod</kbd> und drehen Sie das Mausrad, oder ziehen Sie auf dem Trackpad zwei Finger zusammen oder auseinander, um um den Zeiger herum zu zoomen. Ziehen Sie mit der mittleren Maustaste irgendwo, oder mit der linken Maustaste im leeren Bereich unter den Spuren, um zu verschieben.

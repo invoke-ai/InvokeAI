@@ -7,6 +7,7 @@ import { gesturePreview, moveSpanEdge, spanBetween, spanItem, trimRange } from '
 
 const view = (document: SequenceDocument, overrides = {}) => ({
   document,
+  linkedSelection: true,
   mediaTicks: {},
   playhead: 0,
   pps: 40,
@@ -32,6 +33,26 @@ const offsetPair = makeDocument({
 });
 
 describe('trimRange', () => {
+  it('stops a picture’s edge a frame short of the far edge of a sound inside it, and not the sound’s', () => {
+    // Sound 0.25 s-1.75 s under a 0-2 s picture.
+    const doc = makeDocument({
+      clips: [
+        makeClip('v', { linkId: 'L' }),
+        makeClip(
+          'a',
+          { linkId: 'L', source: { in: 0, out: 1.5 * SECOND, stream: 'audio', videoName: 'a.mp4' }, start: SECOND / 4 },
+          'audio'
+        ),
+      ],
+      format: FORMAT_24,
+    });
+    const [picture, sound] = doc.clips;
+    expect(trimRange(doc, picture!, 'out', {}).min).toBe(SECOND / 4 + FRAME_24 - 2 * SECOND);
+    expect(trimRange(doc, picture!, 'in', {}).max).toBe(1.75 * SECOND - FRAME_24);
+    // Trimming the sound is limited by the sound alone.
+    expect(trimRange(doc, sound!, 'out', {}).min).toBe(FRAME_24 - 1.5 * SECOND);
+  });
+
   it('stops an in-edge at the first source frame of either linked clip lined up there', () => {
     // The sound starts where the picture does, from half a second into its source.
     const aligned = makeDocument({

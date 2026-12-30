@@ -1,6 +1,9 @@
 import type { Region, SequenceDocument } from './document';
 
-type Candidate = Region['segments'][number]['candidates'][number];
+import { allSegments } from './document';
+
+type Segment = Region['segments'][number];
+type Candidate = Segment['candidates'][number];
 
 /** JSON with object keys sorted, so documents built by edits and by the schema compare by content. */
 const canonical = (value: unknown): string =>
@@ -10,13 +13,13 @@ const canonical = (value: unknown): string =>
       : inner
   );
 
+const blank = ({ delivered: _delivered, ...segment }: Segment) => ({ ...segment, candidates: [] });
+
 const withoutCandidates = (doc: SequenceDocument) =>
   canonical({
     ...doc,
-    regions: doc.regions.map((region) => ({
-      ...region,
-      segments: region.segments.map(({ delivered: _delivered, ...segment }) => ({ ...segment, candidates: [] })),
-    })),
+    clips: doc.clips.map((clip) => (clip.soundtrack ? { ...clip, soundtrack: blank(clip.soundtrack) } : clip)),
+    regions: doc.regions.map((region) => ({ ...region, segments: region.segments.map(blank) })),
   });
 
 /**
@@ -30,11 +33,9 @@ export const candidateArrivals = (
   if (withoutCandidates(current) !== withoutCandidates(next)) {
     return null;
   }
-  const before = new Map(
-    current.regions.flatMap((region) => region.segments).map((segment) => [segment.id, segment.candidates])
-  );
+  const before = new Map(allSegments(current).map((segment) => [segment.id, segment.candidates]));
   const arrivals = new Map<string, Candidate[]>();
-  for (const segment of next.regions.flatMap((region) => region.segments)) {
+  for (const segment of allSegments(next)) {
     const earlier = before.get(segment.id) ?? [];
     const ids = new Set(segment.candidates.map((candidate) => candidate.id));
     if (earlier.some((candidate) => !ids.has(candidate.id))) {

@@ -18,7 +18,7 @@ In the tables, <kbd>Mod</kbd> means <kbd>Ctrl</kbd> on Windows and Linux and <kb
 - While you type in a text field, single-key shortcuts do nothing so your typing is never interrupted. Shortcuts that make sense while writing a prompt still work there: Invoke, Invoke Front, Invoke To Other Destination, Focus Prompt, the prompt history and prompt weight keys, Open Project Switcher, Open Settings, the command palette, and the region and widget focus keys.
 - While a dialog is open, only the command palette shortcut works.
 - An open menu or list keeps its own arrow keys, <kbd>Enter</kbd>, <kbd>Esc</kbd>, <kbd>Space</kbd> and letter keys.
-- A bare <kbd>Space</kbd> or <kbd>Enter</kbd> on a focused button or tile always presses it, whatever the shortcut. A focused slider or radio group likewise keeps its arrow keys, <kbd>Home</kbd> and <kbd>End</kbd>.
+- A bare <kbd>Space</kbd> or <kbd>Enter</kbd> on a focused button or tile always presses it, whatever the shortcut. A focused slider, radio group or resize handle likewise keeps its arrow keys, <kbd>Home</kbd> and <kbd>End</kbd>.
 - Some shortcuts, such as the Canvas's <kbd>Mod</kbd>+<kbd>1</kbd> zoom, are also browser shortcuts. They work only when the browser passes the keys to the page.
 
 The **Shortcuts** chip in the status bar lists the keys for whatever has focus, including Canvas pointer gestures and hold keys that are not customizable, such as holding <kbd>C</kbd> for the frame tool.
@@ -226,16 +226,23 @@ These work while a key press is aimed at the Timeline. You can change them in Se
 | Keys | What it does |
 | --- | --- |
 | <kbd>S</kbd> | Splits the selected clip, and its linked clip, at the playhead |
-| <kbd>R</kbd> | Turns the range tool on or off |
+| <kbd>R</kbd> | Turns the Range tool on or off. Drag on a video clip or region to pick what to regenerate, or on the ruler or an empty part of a track to mark in to out |
 | <kbd>Delete</kbd> or <kbd>Backspace</kbd> | Deletes the selected clip and its linked clip, or the selected generation region |
 | <kbd>Mod</kbd>+<kbd>Z</kbd> | Undoes the last timeline edit |
 | <kbd>Mod</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> or <kbd>Mod</kbd>+<kbd>Y</kbd> | Redoes the last timeline edit |
+| <kbd>Space</kbd> | Plays or pauses the sequence in the monitor, or only in to out when it is marked; held, it acts once |
+| <kbd>K</kbd> | Pauses the sequence |
+| <kbd>Home</kbd> or <kbd>End</kbd> | Moves the playhead to the start or the end of the sequence |
+| <kbd>I</kbd> or <kbd>O</kbd> | Marks in or out at the playhead; either way the range includes the frame at the playhead, so <kbd>I</kbd> then <kbd>O</kbd> without moving marks that one frame. Saved with the sequence and used by Render's "In to out". Without the other end, or with it on the wrong side, in runs to the end of the sequence and out from its start |
+| <kbd>Alt</kbd>+<kbd>X</kbd> | Clears in to out |
+| <kbd>Shift</kbd>+<kbd>L</kbd> | Turns loop playback on or off: it repeats in to out, or the whole sequence without it |
 
 These act on the focused clip or generation region, or the ruler, and cannot be changed:
 
 | Keys | What it does |
 | --- | --- |
 | <kbd>Enter</kbd> | Selects the focused clip or region |
+| <kbd>Space</kbd> | Plays or pauses the sequence, as it does anywhere in the Timeline |
 | <kbd>←</kbd> or <kbd>→</kbd> | Moves the focused clip, and its linked clip, or the focused region one frame earlier or later |
 | <kbd>Alt</kbd>+<kbd>←</kbd> or <kbd>Alt</kbd>+<kbd>→</kbd> | Trims the start of the focused clip by one frame |
 | <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>←</kbd> or <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>→</kbd> | Trims the end of the focused clip or region by one frame |
@@ -243,6 +250,8 @@ These act on the focused clip or generation region, or the ruler, and cannot be 
 | <kbd>Esc</kbd> | Cancels a clip drag in progress |
 | <kbd>←</kbd> or <kbd>→</kbd> on the ruler | Moves the playhead one frame; with <kbd>Shift</kbd>, one second |
 | <kbd>Home</kbd> or <kbd>End</kbd> on the ruler | Moves the playhead to the start or the end of the sequence |
+| <kbd>←</kbd> or <kbd>→</kbd> on the in or out handle | Moves that end one frame; with <kbd>Shift</kbd>, one second |
+| <kbd>Esc</kbd> | Cancels an in or out handle drag in progress |
 
-With the mouse: click the ruler or an empty part of a track to move the playhead there. Hold <kbd>Mod</kbd> and scroll the wheel, or pinch on a trackpad, to zoom about the pointer. Drag with the middle button anywhere, or with the left button on the empty area below the tracks, to pan.
+With the mouse: click the ruler or an empty part of a track to move the playhead there. With the Range tool on, drag there to mark in to out instead; <kbd>Esc</kbd> cancels the drag. Double-click a generation region with the Select tool, or a take in the strip below the tracks, to play that take in the monitor; <kbd>Esc</kbd> goes back to the sequence. Hold <kbd>Mod</kbd> and scroll the wheel, or pinch on a trackpad, to zoom about the pointer. Drag with the middle button anywhere, or with the left button on the empty area below the tracks, to pan.
 

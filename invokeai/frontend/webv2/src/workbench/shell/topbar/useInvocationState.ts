@@ -34,7 +34,7 @@ import {
   localizeInvocationValidationReason,
   resolveInvocationRouteInput,
 } from '@workbench/invocation';
-import { getCachedAutoBoardId, useIsInvocationPreparing } from '@workbench/invocationPreparation';
+import { getCachedAutoBoardId, useIsInvocationPreparing, useVideoInvokeClaim } from '@workbench/invocationPreparation';
 import { getWorkbenchPreferences, subscribeWorkbenchPreferences } from '@workbench/settings/store';
 import { describeCanvasInvocationFailure } from '@workbench/widgets/canvas/invoke/canvasInvocationFailure';
 import {
@@ -118,6 +118,8 @@ export interface InvocationState {
   /** Every reason Invoke cannot run right now, in the order the tooltip lists them. */
   issues: InvocationIssue[];
   invocation: InvocationRoute;
+  /** What Invoke runs instead of its route's source (the timeline's selected region); absent when it runs the source. */
+  invokeTarget?: string;
   /** Sessions one workflow run produces through batch nodes; absent without batch nodes, null while unresolved. */
   workflowBatchSize?: number | null;
   isPreparing: boolean;
@@ -163,6 +165,9 @@ export const useInvocationState = ({ sourceId }: { sourceId?: InvocationSourceId
     [routeInput.invocation, sourceId]
   );
   const isPreparing = useIsInvocationPreparing(routeInput.projectId);
+  const videoClaim = useVideoInvokeClaim();
+  // As `submitActiveInvocation` decides: the claimed run's readiness replaces the Video route's.
+  const claim = !sourceId && invocation.sourceId === 'video' ? videoClaim : null;
 
   useMountEffect(() => {
     void ensureModelsLoaded();
@@ -238,7 +243,12 @@ export const useInvocationState = ({ sourceId }: { sourceId?: InvocationSourceId
       ...(isConnected
         ? []
         : [{ message: t('topbar.invoke.serverDisconnected'), target: { kind: 'connection' } } as const]),
-      ...(expansionReason === null
+      ...(claim
+        ? claim.unavailableReason === undefined
+          ? []
+          : [{ message: claim.unavailableReason, target: { kind: 'widget', widgetId: 'timeline' } } as const]
+        : []),
+      ...(claim || expansionReason === null
         ? []
         : [
             {
@@ -252,14 +262,16 @@ export const useInvocationState = ({ sourceId }: { sourceId?: InvocationSourceId
               },
             } as const,
           ]),
-      ...resolvedRoute.validationReasons.map((reason) => ({
+      ...(claim ? [] : resolvedRoute.validationReasons).map((reason) => ({
         message: localizeInvocationValidationReason(reason, t),
         target: getInvocationIssueTarget(reason, invocation.sourceId),
       })),
     ],
-    [expansionReason, invocation.sourceId, isConnected, resolvedRoute.validationReasons, t]
+    [claim, expansionReason, invocation.sourceId, isConnected, resolvedRoute.validationReasons, t]
   );
-  const isValid = isInvocationRouteValid(resolvedRoute) && isConnected && expansionReason === null;
+  const isValid = claim
+    ? claim.unavailableReason === undefined && isConnected
+    : isInvocationRouteValid(resolvedRoute) && isConnected && expansionReason === null;
 
   const invoke = useCallback(
     ({ destinationOverride, onStarted, prepend }: InvokeOptions = {}) =>
@@ -281,6 +293,7 @@ export const useInvocationState = ({ sourceId }: { sourceId?: InvocationSourceId
     batchCount: getBatchCount(invocation.sourceId, sourceValues),
     invocation,
     invoke,
+    ...(claim ? { invokeTarget: claim.description } : {}),
     issues,
     isPreparing,
     isValid,

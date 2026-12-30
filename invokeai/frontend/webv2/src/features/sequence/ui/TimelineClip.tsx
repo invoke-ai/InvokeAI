@@ -15,6 +15,7 @@ import {
   moveClip,
   removeClip,
   setClipAppearance,
+  setInOut,
   splitClip,
   trimClip,
   unlinkClip,
@@ -29,6 +30,7 @@ import {
   partnerOf,
   spanBetween,
   trimRange,
+  trimsWith,
 } from '@features/sequence/core/timelineGesture';
 import { formatTimecode, pxToTicks, ticksToPx } from '@features/sequence/core/timelineScale';
 import { waveformColumns } from '@features/sequence/core/waveform';
@@ -39,7 +41,9 @@ import { captureAccountScope } from '@platform/state/accountLifecycle';
 import { MenuActionItem, MenuContent, MenuHeadingGroup, useContextMenu } from '@platform/ui/Menu';
 import { useQuery } from '@tanstack/react-query';
 import {
+  AudioLinesIcon,
   BlendIcon,
+  BracketsIcon,
   EyeIcon,
   EyeOffIcon,
   FastForwardIcon,
@@ -54,9 +58,10 @@ import { flushSync } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 
 import { useExtendClip, useGenerateAfterClip, useGenerateTransition } from './regionActions';
-import { useRegionRemovingEdit } from './regionGeneration';
+import { useRegionRemovingEdit, useSoundtrackGenerate } from './regionGeneration';
 import { ResizeReadout } from './ResizeReadout';
 import { useClipFrameGrabber, useTimeline, useTimelineEdit, useTimelineStore } from './TimelineContext';
+import { TIMELINE_ITEM_ATTRIBUTE } from './timelineDnd';
 
 const HANDLE_PX = 6;
 /** An expanded lane's height less the clip's insets. */
@@ -80,8 +85,16 @@ const isPreviewed = (state: TimelineState, clip: Clip): ClipPreview | null => {
   if (preview.clipId === clip.id) {
     return preview;
   }
+  if (!state.linkedSelection) {
+    return null;
+  }
   const dragged = state.document.clips.find((other) => other.id === preview.clipId);
-  return dragged && clip.linkId !== null && dragged.linkId === clip.linkId ? preview : null;
+  return dragged &&
+    clip.linkId !== null &&
+    dragged.linkId === clip.linkId &&
+    (preview.edge === 'move' || trimsWith(dragged, clip, preview.edge))
+    ? preview
+    : null;
 };
 
 /** The clip as drawn: its preview while a gesture on it or its partner is in progress. */
@@ -311,10 +324,11 @@ export const TimelineClip = ({
       return;
     }
     const { delta, edge, trackId } = preview;
+    const alone = !store.getSnapshot().linkedSelection;
     edit((doc) =>
       edge === 'move'
-        ? moveClip(doc, clip.id, clip.start + delta, trackId)
-        : trimClip(doc, clip.id, edge, clip.source[edge] + delta)
+        ? moveClip(doc, clip.id, clip.start + delta, trackId, alone)
+        : trimClip(doc, clip.id, edge, clip.source[edge] + delta, alone)
     );
   }, [clip, edit, endGesture, store]);
 
@@ -323,7 +337,8 @@ export const TimelineClip = ({
       if (event.target !== event.currentTarget || event.metaKey || event.ctrlKey) {
         return;
       }
-      const { document, mediaTicks } = store.getSnapshot();
+      const { document, linkedSelection, mediaTicks } = store.getSnapshot();
+      const alone = !linkedSelection;
       const frame = frameTicks(document);
       const step = event.key === 'ArrowLeft' ? -frame : event.key === 'ArrowRight' ? frame : 0;
       const vertical = event.key === 'ArrowUp' ? -1 : event.key === 'ArrowDown' ? 1 : 0;
@@ -333,22 +348,22 @@ export const TimelineClip = ({
         store.select(clip.id);
       } else if (step !== 0 && event.altKey) {
         const edge = event.shiftKey ? 'out' : 'in';
-        const range = trimRange(document, clip, edge, mediaTicks);
+        const range = trimRange(document, clip, edge, mediaTicks, alone);
         const delta = Math.min(range.max, Math.max(range.min, step));
         // At the limit the key is still ours: unhandled, Alt+Left navigates the browser back.
         if (delta !== 0) {
-          edit((doc) => trimClip(doc, clip.id, edge, clip.source[edge] + delta));
+          edit((doc) => trimClip(doc, clip.id, edge, clip.source[edge] + delta, alone));
         }
       } else if (step !== 0 && !event.shiftKey) {
-        const partner = partnerOf(document.clips, clip);
+        const partner = alone ? undefined : partnerOf(document.clips, clip);
         const start = Math.max(clip.start + step, clip.start - Math.min(clip.start, partner?.start ?? clip.start));
-        edit((doc) => moveClip(doc, clip.id, start));
+        edit((doc) => moveClip(doc, clip.id, start, undefined, alone));
       } else if (vertical !== 0 && event.altKey) {
         const trackId = adjacentTrackId(document, clip, vertical);
         const scroller = event.currentTarget.closest('[data-timeline-scroller]');
         if (trackId) {
           // The clip remounts in its new lane; keep keyboard focus on it.
-          flushSync(() => edit((doc) => moveClip(doc, clip.id, clip.start, trackId)));
+          flushSync(() => edit((doc) => moveClip(doc, clip.id, clip.start, trackId, alone)));
           scroller?.querySelector<HTMLElement>(`[data-clip-id="${clip.id}"]`)?.focus();
         }
       } else {
@@ -392,6 +407,7 @@ export const TimelineClip = ({
         position="absolute"
         px="2"
         role="button"
+        {...{ [TIMELINE_ITEM_ATTRIBUTE]: '' }}
         rounded="sm"
         style={style}
         tabIndex={0}
@@ -658,7 +674,14 @@ const ClipMenu = ({
   );
   // Its bridges go with it; their runs still queued stop quietly.
   const removingEdit = useRegionRemovingEdit();
-  const remove = useCallback(() => removingEdit((doc) => removeClip(doc, clip.id)), [clip.id, removingEdit]);
+  const remove = useCallback(
+    () => removingEdit((doc) => removeClip(doc, clip.id, !store.getSnapshot().linkedSelection)),
+    [clip.id, removingEdit, store]
+  );
+  const markSelection = useCallback(
+    () => edit((doc) => setInOut(doc, { end: clipEnd(clip), start: clip.start })),
+    [clip, edit]
+  );
   const hasRoomAfter = useTimeline((state) => roomAt(state.document, clip.trackId, clipEnd(clip)) > 0);
   const lockedTrack = useTimeline((state) => {
     const track = state.document.tracks.find((candidate) => candidate.id === clip.trackId);
@@ -669,6 +692,11 @@ const ClipMenu = ({
   const extender = useExtendClip();
   const extendPlan = useTimeline((state) => extender.plan(state.document, clip));
   const extend = useCallback(() => void extender.run(clip), [clip, extender]);
+  const soundtrack = useSoundtrackGenerate();
+  const soundtrackBlocker = useTimeline((state) => soundtrack.blocker(state.document, clip));
+  const generateSoundtrack = useCallback(() => void soundtrack.run(clip.id), [clip.id, soundtrack]);
+  const doc = useTimeline((state) => state.document);
+  const canUnlink = useMemo(() => clip.linkId === null || unlinkClip(doc, clip.id).ok, [clip, doc]);
   const unlink = useCallback(() => edit((doc) => unlinkClip(doc, clip.id)), [clip.id, edit]);
   const toggleName = useCallback(
     () => edit((doc) => setClipAppearance(doc, clip.id, { hideName: !clip.hideName })),
@@ -706,6 +734,7 @@ const ClipMenu = ({
               <MenuActionItem
                 icon={Link2OffIcon}
                 label={t('widgets.timeline.clipMenu.unlink')}
+                unavailableReason={canUnlink ? undefined : t('widgets.timeline.clipMenu.unlinkBlended')}
                 value="unlink"
                 onSelect={unlink}
               />
@@ -732,6 +761,15 @@ const ClipMenu = ({
                 unavailableReason={'reason' in extendPlan ? extendPlan.reason : undefined}
                 value="extend"
                 onSelect={extend}
+              />
+            ) : null}
+            {clip.source.stream === 'video' ? (
+              <MenuActionItem
+                icon={AudioLinesIcon}
+                label={t('widgets.timeline.clipMenu.generateSoundtrack')}
+                unavailableReason={soundtrackBlocker ?? undefined}
+                value="generateSoundtrack"
+                onSelect={generateSoundtrack}
               />
             ) : null}
             {clip.source.stream === 'video' ? (
@@ -774,6 +812,12 @@ const ClipMenu = ({
                 </Menu.RadioItemGroup>
               </MenuHeadingGroup>
             ) : null}
+            <MenuActionItem
+              icon={BracketsIcon}
+              label={t('widgets.timeline.markSelection')}
+              value="markSelection"
+              onSelect={markSelection}
+            />
             <MenuActionItem
               icon={clip.hideName ? EyeIcon : EyeOffIcon}
               label={t(clip.hideName ? 'widgets.timeline.clipMenu.showName' : 'widgets.timeline.clipMenu.hideName')}

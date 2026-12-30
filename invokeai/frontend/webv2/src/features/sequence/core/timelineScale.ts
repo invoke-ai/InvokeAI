@@ -3,7 +3,7 @@ import type { FrameRate } from './ticks';
 import { TICKS_PER_SECOND } from './ticks';
 
 export const MIN_PPS = 6;
-export const MAX_PPS = 160;
+export const MAX_PPS = 200;
 
 export const clampPps = (pps: number): number => Math.min(MAX_PPS, Math.max(MIN_PPS, pps));
 

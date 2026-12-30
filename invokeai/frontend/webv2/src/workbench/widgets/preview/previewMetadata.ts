@@ -269,9 +269,23 @@ export const parsePreviewMetadata = (
   }
   const mediaName = (value: unknown): string | null =>
     isRecord(value) ? (getString(value, 'image_name') ?? getString(value, 'video_name')) : null;
-  for (const key of ['first_frame_image', 'last_frame_image', 'source_video', 'ltx2_conditioning_video']) {
+  const frameRange = (record: Record<string, unknown>, startKey: string, endKey: string): string | null => {
+    const start = getFiniteNumber(record, startKey);
+    const end = getFiniteNumber(record, endKey);
+    return start !== null && end !== null ? t('widgets.preview.metadataFrameRange', { end, start }) : null;
+  };
+  for (const key of ['first_frame_image', 'last_frame_image', 'source_video']) {
     push(key, metadataLabel(key), mediaName(metadata[key]));
   }
+  const conditioningVideo = mediaName(metadata.ltx2_conditioning_video);
+  push(
+    'ltx2_conditioning_video',
+    metadataLabel('ltx2_conditioning_video'),
+    conditioningVideo &&
+      [conditioningVideo, frameRange(metadata, 'ltx2_conditioning_start_frame', 'ltx2_conditioning_end_frame')]
+        .filter(Boolean)
+        .join(' · ')
+  );
   if (Array.isArray(metadata.minimax_h3_references)) {
     metadata.minimax_h3_references.slice(0, 100).forEach((reference, index) => {
       if (!isRecord(reference)) {
@@ -281,12 +295,10 @@ export const parsePreviewMetadata = (
       if (name === null) {
         return;
       }
-      const start = getFiniteNumber(reference, 'start_frame');
-      const end = getFiniteNumber(reference, 'end_frame');
       const parts = [
         name,
         getString(reference, 'detail') ?? getString(reference, 'conditioning'),
-        start !== null && end !== null ? t('widgets.preview.metadataFrameRange', { end, start }) : null,
+        frameRange(reference, 'start_frame', 'end_frame'),
       ];
       push(`minimax_h3_references-${index}`, metadataLabel('minimax_h3_references'), parts.filter(Boolean).join(' · '));
     });

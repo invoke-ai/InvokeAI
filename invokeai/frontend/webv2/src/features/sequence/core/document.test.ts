@@ -26,8 +26,10 @@ const valid = makeDocument({
 });
 
 describe('parseSequenceDocument', () => {
-  it('accepts a consistent document', () => {
+  it('accepts a consistent document, its video and audio tracks in any order', () => {
     expect(parseSequenceDocument(valid)).toEqual({ document: valid, ok: true });
+    const audioFirst = { ...valid, tracks: [...valid.tracks].reverse() };
+    expect(parseSequenceDocument(audioFirst)).toEqual({ document: audioFirst, ok: true });
   });
 
   it('rejects a zero-length region', () => {

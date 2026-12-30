@@ -136,6 +136,19 @@ describe('candidateArrivals', () => {
     expect(candidateArrivals(current, next)?.get('r-seg0')).toHaveLength(1);
   });
 
+  it('routes a soundtrack run to its clip, with the in and out it was made for, as an arrival', () => {
+    const soundtrack = { acceptedCandidateId: null, candidates: [], id: 's', outOfDate: false };
+    const current = makeDocument({ clips: [{ ...makeClip('c'), soundtrack }], format: FORMAT_24 });
+    const target = { regionId: 'c', segmentId: 's', sequenceId: 'seq', sourceIn: 0, sourceOut: 2 * SECOND };
+    const next = addSegmentCandidates(current, target, 'q1', videos('a.mp4'), seedAt) as SequenceDocument;
+
+    expect(next.clips[0]!.soundtrack!.candidates).toEqual([
+      { id: 'candidate-a.mp4', queueItemId: 'q1', seed: 100, sourceIn: 0, sourceOut: 2 * SECOND, videoName: 'a.mp4' },
+    ]);
+    expect(parseSequenceDocument(next).ok).toBe(true);
+    expect(candidateArrivals(current, next)?.get('s')).toHaveLength(1);
+  });
+
   it('adds nothing, and keeps the document, when a value repeats', () => {
     const doc = withRegion();
     expect(withCandidates(doc, new Map([['r-seg0', []]]))).toBe(doc);

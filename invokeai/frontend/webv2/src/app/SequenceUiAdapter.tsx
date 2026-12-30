@@ -9,7 +9,8 @@ import {
   getCachedGalleryBoard,
   getGalleryBoardDestinationIds,
 } from '@features/gallery/queries';
-import { useModelsSelector } from '@features/models';
+import { getModelLoads, subscribeModelLoads, useModelsSelector } from '@features/models';
+import { getProgressRailSegmentValue } from '@features/queue/contracts';
 import { getItemProgress, subscribeItemProgress } from '@features/queue/react';
 import { SequenceGenerationProvider, SequenceProjectProvider, SequenceRenderProvider } from '@features/sequence';
 import {
@@ -18,7 +19,7 @@ import {
   syncVideoWidgetValuesWithModels,
 } from '@features/video';
 import { captureAccountScope, isAccountScopeCurrent } from '@platform/state/accountLifecycle';
-import { getCachedAutoBoardId } from '@workbench/invocationPreparation';
+import { claimVideoInvoke, getCachedAutoBoardId } from '@workbench/invocationPreparation';
 import { findWorkflowKeepingProjectWhole } from '@workbench/projects/projectHalves';
 import { getProjectWidgetValues, getResolvedProjectWidgetValues } from '@workbench/widgetState';
 import { useActiveProjectId, useActiveProjectSelector, useWorkbenchInternalStore } from '@workbench/WorkbenchContext';
@@ -119,9 +120,14 @@ type RunProgress = NonNullable<ReturnType<SequenceGenerationPort['runProgress'][
 
 const sameRunProgress = (left: RunProgress | undefined, right: RunProgress | undefined) =>
   left === right ||
-  (!!left && !!right && left.waiting === right.waiting && left.message === right.message && left.image === right.image);
+  (!!left &&
+    !!right &&
+    left.waiting === right.waiting &&
+    left.fraction === right.fraction &&
+    left.message === right.message &&
+    left.image === right.image);
 
-const WAITING: RunProgress = { image: null, message: null, waiting: true };
+const WAITING: RunProgress = { fraction: null, image: null, message: null, waiting: true };
 
 /**
  * Each region run's progress, derived on read from the project's queue and the backend items' progress, so nothing is
@@ -137,12 +143,21 @@ const createRunProgress = (store: WorkbenchInternalStore, projectId: string): Se
     if (item?.status !== 'running') {
       return undefined;
     }
-    // The last with progress in batch order is running: finished items' last progress can linger in the store.
+    // Of the unfinished ones, the last with progress in batch order: an item's last progress outlives it in the store.
     const progress = (item.backendItemIds ?? [])
+      .filter((id) => !item.completedBackendItemIds?.includes(id))
       .map((id) => getItemProgress(id))
       .filter((other) => other !== null)
       .at(-1);
-    return { image: progress?.image ?? null, message: progress?.message || null, waiting: false };
+    return {
+      fraction: getProgressRailSegmentValue({
+        isLoadingModels: getModelLoads().length > 0,
+        percentage: progress?.percentage,
+      }),
+      image: progress?.image ?? null,
+      message: progress?.message || null,
+      waiting: false,
+    };
   };
   return {
     get: (queueItemId) => {
@@ -157,7 +172,7 @@ const createRunProgress = (store: WorkbenchInternalStore, projectId: string): Se
       return next && last;
     },
     subscribe: (listener) => {
-      const offs = [store.subscribe(listener), subscribeItemProgress(listener)];
+      const offs = [store.subscribe(listener), subscribeItemProgress(listener), subscribeModelLoads(listener)];
       return () => offs.forEach((off) => off());
     },
   };
@@ -194,15 +209,28 @@ const useSequenceGenerationPort = (projectId: string): SequenceGenerationPort =>
   );
 
   return useMemo<SequenceGenerationPort>(() => {
-    const values = normalizeVideoWidgetValues(rawVideoValues);
-    const videoValues = values && models ? syncVideoWidgetValuesWithModels(values, models) : values;
+    const toPortValues = (raw: unknown) => {
+      const values = normalizeVideoWidgetValues(raw);
+      const synced = values && models ? syncVideoWidgetValuesWithModels(values, models) : values;
+      return synced?.model ? synced : null;
+    };
     return {
       ...runs,
+      claimInvoke: claimVideoInvoke,
       pending,
-      submit: (segments) =>
-        store.commands.generation.submitSequenceSegments({ backendSupportsCancellation: true, projectId, segments }),
+      readVideoValues: () => {
+        const project = store.queries.getProject(projectId);
+        return project ? toPortValues(getProjectWidgetValues(project, 'video')) : null;
+      },
+      submit: (segments, prepend) =>
+        store.commands.generation.submitSequenceSegments({
+          backendSupportsCancellation: true,
+          ...(prepend ? { prepend } : {}),
+          projectId,
+          segments,
+        }),
       validate: (candidate) => getVideoWidgetValidationReasons(candidate, models),
-      videoValues: videoValues?.model ? videoValues : null,
+      videoValues: toPortValues(rawVideoValues),
     };
   }, [models, pending, projectId, rawVideoValues, runs, store]);
 };

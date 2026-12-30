@@ -208,7 +208,8 @@ Video* and *Use as Conditioning Clip* actions for any video in the gallery.
 Field names are the keys of the video metadata record described in
 [Media Metadata](/development/architecture/media-metadata/). The request is not a
 record, though: models are given by name, LoRAs as `model_name`, and record-only
-keys such as `generation_mode`, `metadata_version` or `app_version` are rejected.
+keys such as `generation_mode`, `metadata_version`, `app_version` or
+`ltx2_conditioning_start_frame` and `ltx2_conditioning_end_frame` are rejected.
 Every field is optional.
 
 ### Scalars

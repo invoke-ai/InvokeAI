@@ -51,12 +51,13 @@ describe('isNativeControlKeyPress', () => {
     return isNativeControlKeyPress(event);
   };
 
-  it('leaves arrows, Home and End to a focused radio group or slider', () => {
+  it('leaves arrows, Home and End to a focused radio group, slider or resize handle', () => {
     expect(press('<input data-target type="radio" />', { key: 'ArrowRight' })).toBe(true);
     expect(press('<input data-target type="radio" />', { key: 'Home' })).toBe(true);
     expect(press('<input data-target type="range" />', { key: 'ArrowUp' })).toBe(true);
     expect(press('<div role="radiogroup"><span data-target>x</span></div>', { key: 'End' })).toBe(true);
     expect(press('<div data-target role="slider" tabindex="0"></div>', { key: 'ArrowLeft' })).toBe(true);
+    expect(press('<div data-target role="separator" tabindex="0"></div>', { key: 'Home' })).toBe(true);
   });
 
   it('leaves the activating Space or Enter to a focused button, toggle, link or tab', () => {

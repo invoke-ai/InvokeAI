@@ -486,13 +486,23 @@ export const VideoWidgetView = ({ instance }: { instance?: { id: string } }) => 
   );
   const otherMediaSet = Boolean(values.sourceVideo || values.references.length > 0);
   const framesSet = Boolean(values.firstFrameImage || values.lastFrameImage);
+  const conditioningTrim = values.conditioningClip?.role === 'video' ? values.conditioningClip.trim : undefined;
   const conditioningDerivedText = values.conditioningClip
-    ? t(
-        values.conditioningClip.role === 'audio'
-          ? 'widgets.video.conditioningDerivedAudio'
-          : 'widgets.video.conditioningDerivedVideo',
-        { fps: timing.fps, frames: timing.numFrames }
-      )
+    ? [
+        t(
+          values.conditioningClip.role === 'audio'
+            ? 'widgets.video.conditioningDerivedAudio'
+            : 'widgets.video.conditioningDerivedVideo',
+          { fps: timing.fps, frames: timing.numFrames }
+        ),
+        conditioningTrim &&
+          t('widgets.preview.metadataFrameRange', {
+            end: conditioningTrim.endFrame,
+            start: conditioningTrim.startFrame,
+          }),
+      ]
+        .filter(Boolean)
+        .join(' ')
     : undefined;
   const derivedSourceText = dimensions ? t(`widgets.video.dimensionSource.${dimensions.source}`) : undefined;
   // Media determines proportions; the saved preset returns when the media is removed.

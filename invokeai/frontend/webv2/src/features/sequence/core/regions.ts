@@ -1,7 +1,7 @@
-import type { Region } from './document';
+import type { Clip, Region } from './document';
 import type { FrameRate } from './ticks';
 
-import { segmentCount } from './document';
+import { clipEnd, segmentCount } from './document';
 import { floorToFrame, TICKS_PER_SECOND } from './ticks';
 
 export type RegionMode = 'txt2vid' | 'first-frame' | 'last-frame' | 'first-last' | 'extend';
@@ -87,6 +87,23 @@ export const segmentPlayTicks = (segment: AcceptedSegment, videoTicks: number | 
   videoTicks === undefined
     ? segment.span
     : Math.max(0, Math.min(segment.span, Math.floor((videoTicks - segment.in) / frame) * frame));
+
+/**
+ * Where a soundtrack take plays over its clip: the take starts at the in point its run saw, which a trim since may have
+ * moved. `length` is whole sequence frames, and not positive when the two no longer meet.
+ */
+export const placeSoundtrack = (clip: Clip, sourceIn: number | undefined, videoTicks: number, frame: number) => {
+  const offset = clip.source.in - (sourceIn ?? clip.source.in);
+  const from = Math.max(0, offset);
+  const start = clip.start + Math.max(0, -offset);
+  return { in: from, length: Math.floor(Math.min(videoTicks - from, clipEnd(clip) - start) / frame) * frame, start };
+};
+
+/** The take the staging strip acts on: the one chosen there, else the accepted one, else the newest. */
+export const highlightedTake = ({ acceptedCandidateId, candidates }: Region['segments'][number], chosenId?: string) =>
+  candidates.find((candidate) => candidate.id === chosenId) ??
+  candidates.find((candidate) => candidate.id === acceptedCandidateId) ??
+  candidates.at(-1);
 
 /**
  * The length nearest `length` ticks that the model makes as a whole run and that fits in `room` ticks, in sequence

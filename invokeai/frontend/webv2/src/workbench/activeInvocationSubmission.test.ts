@@ -18,7 +18,12 @@ import type { CanvasRegionalGuidanceLayerContract } from './canvas-engine/api';
 import type { WorkbenchCommands, WorkbenchQueries } from './workbenchStore';
 
 import { submitActiveInvocation, type ActiveInvocationSubmissionRuntime } from './activeInvocationSubmission';
-import { beginInvocationPreparation, endInvocationPreparation, isInvocationPreparing } from './invocationPreparation';
+import {
+  beginInvocationPreparation,
+  claimVideoInvoke,
+  endInvocationPreparation,
+  isInvocationPreparing,
+} from './invocationPreparation';
 import { submitResolvedInvocation } from './invocationSubmit';
 import { createInitialWorkbenchState, workbenchReducer } from './workbenchState.testing';
 import { createWorkbenchStore } from './workbenchStore';
@@ -218,6 +223,50 @@ describe('active invocation submission', () => {
       destination: 'canvas',
       destinationLocked: true,
     });
+  });
+
+  it('runs a claimed run instead on the Video route only, and only while it is ready and held', async () => {
+    const submit = vi.fn();
+    const runtime: ActiveInvocationSubmissionRuntime = {
+      assertCurrent: () => undefined,
+      capture: () => owner,
+      flushDrafts: () => undefined,
+      isCurrent: () => true,
+      loadPrepareCanvasInvocation: () => Promise.reject(new Error('No Canvas here')),
+      submit,
+    };
+    const generateState = createGenerateState();
+    const videoState = workbenchReducer(generateState, { sourceId: 'video', type: 'setInvocationSource' });
+    const run = vi.fn(() => Promise.resolve());
+    const onStarted = vi.fn();
+    const release = claimVideoInvoke({ description: 'region', run, unavailableReason: undefined });
+
+    // Another route, and a Video graph preview, run as before.
+    await submitActiveInvocation(createArgs(generateState), runtime);
+    await submitActiveInvocation({ ...createArgs(videoState), sourceId: 'video' }, runtime);
+    expect(run).not.toHaveBeenCalled();
+    expect(submit).toHaveBeenCalledTimes(1);
+
+    // Not beside a run being prepared, as the button waits; Invoke Front passes on to the claimed run.
+    const lease = beginInvocationPreparation(videoState.activeProjectId)!;
+    await submitActiveInvocation({ ...createArgs(videoState), onStarted }, runtime);
+    expect(run).not.toHaveBeenCalled();
+    endInvocationPreparation(lease);
+    await submitActiveInvocation({ ...createArgs(videoState), onStarted, prepend: true }, runtime);
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(run).toHaveBeenCalledWith(true);
+    expect(onStarted).toHaveBeenCalledTimes(1);
+    expect(isInvocationPreparing(videoState.activeProjectId)).toBe(false);
+
+    // A blocked claim starts nothing, not the panel's run either.
+    const releaseBlocked = claimVideoInvoke({ description: 'region', run, unavailableReason: 'needs a model' });
+    await submitActiveInvocation(createArgs(videoState), runtime);
+    releaseBlocked();
+    // The earlier claim's release after a later one took over leaves nothing held.
+    release();
+    await submitActiveInvocation(createArgs(videoState), runtime);
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(submit).toHaveBeenCalledTimes(1);
   });
 
   it('single-flights a canvas submission before its lazy module loads and until preparation settles', async () => {

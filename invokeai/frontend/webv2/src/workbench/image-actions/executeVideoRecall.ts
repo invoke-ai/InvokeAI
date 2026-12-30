@@ -381,18 +381,26 @@ export const applyVideoRecallMetadata = async ({
       const clipItem = conditioningClip ? resolved.videos.get(conditioningClip.name) : undefined;
 
       if (conditioningClip && clipItem) {
+        const clip = createVideoConditioningClip({
+          durationSeconds: clipItem.durationSeconds,
+          fps: clipItem.fps,
+          height: clipItem.height,
+          name: clipItem.name,
+          width: clipItem.width,
+        });
+        const lastFrame = clip.clip.numFrames - 1;
+        const { trim } = conditioningClip;
+        const startFrame = trim ? Math.min(Math.max(trim.startFrame, 0), lastFrame) : 0;
+
         // The recorded role, not a fresh drop's default: the other role is a different generation entirely.
         result.values = {
           ...result.values,
           conditioningClip: {
-            ...createVideoConditioningClip({
-              durationSeconds: clipItem.durationSeconds,
-              fps: clipItem.fps,
-              height: clipItem.height,
-              name: clipItem.name,
-              width: clipItem.width,
-            }),
+            ...clip,
             role: conditioningClip.role,
+            ...(trim
+              ? { trim: { endFrame: Math.min(Math.max(trim.endFrame, startFrame), lastFrame), startFrame } }
+              : {}),
           },
           // A soundtrack keeps its frames: they anchored the picture made for it.
           ...(isConditioningClipExcludingFrames(conditioningClip)

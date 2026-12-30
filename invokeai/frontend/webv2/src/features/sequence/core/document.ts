@@ -19,6 +19,31 @@ const zTrack = z.strictObject({
 export const CLIP_FRAMES_MODES = ['none', 'head', 'headTail', 'filmstrip'] as const;
 export type ClipFramesMode = (typeof CLIP_FRAMES_MODES)[number];
 
+const zSegment = z.strictObject({
+  acceptedCandidateId: zId.nullable(),
+  candidates: z.array(
+    z.strictObject({
+      id: zId,
+      // Ticks into the video where the take starts: an extension's video holds its source first. Absent, the take
+      // starts at the video's first frame.
+      in: zTicks.optional(),
+      queueItemId: z.string(),
+      // A soundtrack's: the in point of the clip it was made for (see `sourceOut`). Absent on other takes.
+      sourceIn: zTicks.optional(),
+      // An extension's or a soundtrack's: the out point of the clip it was made for, so a take made before the clip
+      // changed reads as stale. Absent on a region's other takes, which never go stale this way.
+      sourceOut: zTicks.optional(),
+      seed: z.number().int(),
+      videoName: z.string().min(1).nullable(),
+    })
+  ),
+  // Every video ever offered here, discarded ones too, so a run's end delivering them again brings none back. Not
+  // under `videoName`: that key pins media in the server's reference index. Absent, nothing has been offered yet.
+  delivered: z.array(z.string()).optional(),
+  id: zId,
+  outOfDate: z.boolean(),
+});
+
 const zClip = z.strictObject({
   fadeIn: zTicks.optional(),
   fadeOut: zTicks.optional(),
@@ -30,6 +55,9 @@ const zClip = z.strictObject({
   linkId: zId.nullable(),
   // Media names stay under `videoName`/`imageName`: the server's media-reference index finds only those keys.
   source: z.strictObject({ in: zTicks, out: zTicks, stream: z.enum(['video', 'audio']), videoName: z.string().min(1) }),
+  // A video clip's generated soundtrack takes; absent until one is asked for. An accepted take's sound is also a plain
+  // linked clip.
+  soundtrack: zSegment.optional(),
   start: zTicks,
   trackId: zId,
 });
@@ -53,28 +81,6 @@ const zKeyframe = z.strictObject({
     .strictObject({ clipId: zId, edge: z.enum(['first', 'last']).optional(), sourceAt: zTicks, videoName: z.string() })
     .nullable(),
   sourceChanged: z.boolean(),
-});
-
-const zSegment = z.strictObject({
-  acceptedCandidateId: zId.nullable(),
-  candidates: z.array(
-    z.strictObject({
-      id: zId,
-      // Ticks into the video where the take starts: an extension's video holds its source first. Absent, the take
-      // starts at the video's first frame.
-      in: zTicks.optional(),
-      queueItemId: z.string(),
-      // An extension's: the out point of the clip it continued, so a take made before the clip changed reads as stale.
-      sourceOut: zTicks.optional(),
-      seed: z.number().int(),
-      videoName: z.string().min(1).nullable(),
-    })
-  ),
-  // Every video ever offered here, discarded ones too, so a run's end delivering them again brings none back. Not
-  // under `videoName`: that key pins media in the server's reference index. Absent, nothing has been offered yet.
-  delivered: z.array(z.string()).optional(),
-  id: zId,
-  outOfDate: z.boolean(),
 });
 
 const zRegion = z.strictObject({
@@ -130,6 +136,16 @@ const clipLength = (clip: Clip): number => clip.source.out - clip.source.in;
 
 export const clipEnd = (clip: Clip): number => clip.start + clipLength(clip);
 
+/** The end of the last clip or region: where the timeline's content, and its playback, ends. */
+export const contentEnd = (doc: SequenceDocument): number =>
+  Math.max(0, ...doc.clips.map(clipEnd), ...doc.regions.map((region) => region.start + region.duration));
+
+/** Every segment that takes candidates: the regions' parts and the video clips' soundtracks. */
+export const allSegments = (doc: SequenceDocument) => [
+  ...doc.regions.flatMap((region) => region.segments),
+  ...doc.clips.flatMap((clip) => (clip.soundtrack ? [clip.soundtrack] : [])),
+];
+
 /** One segment per keyframe gap for a free region with 2+ keyframes; one otherwise. */
 export const segmentCount = (region: Region): number =>
   region.kind === 'free' && region.keyframes.length >= 2 ? region.keyframes.length - 1 : 1;
@@ -167,7 +183,9 @@ export const validateSequence = (doc: SequenceDocument): string[] => {
   };
 
   claim(doc.id);
-  doc.tracks.forEach((track) => claim(track.id));
+  for (const track of doc.tracks) {
+    claim(track.id);
+  }
 
   const linkGroups = new Map<string, Clip[]>();
   for (const clip of doc.clips) {
@@ -185,6 +203,13 @@ export const validateSequence = (doc: SequenceDocument): string[] => {
       issues.push(`clip ${clip.id} fades are longer than the clip`);
     }
     occupy(clip.trackId, clip.id, clip.start, clipEnd(clip));
+    if (clip.soundtrack) {
+      if (clip.source.stream !== 'video') {
+        issues.push(`clip ${clip.id} has a soundtrack but no picture`);
+      }
+      claim(clip.soundtrack.id);
+      clip.soundtrack.candidates.forEach((candidate) => claim(candidate.id));
+    }
     if (clip.linkId !== null) {
       const group = linkGroups.get(clip.linkId) ?? [];
       group.push(clip);
@@ -361,14 +386,19 @@ export const parseSequenceDocument = (value: unknown): ParseResult => {
 };
 
 // Here, not in a module of its own: the queue routes results at boot, and this module is already loaded then.
-type Candidate = Region['segments'][number]['candidates'][number];
+type Segment = Region['segments'][number];
+type Candidate = Segment['candidates'][number];
 
-/** The segment a queued region run generates for; `in` and `sourceOut` go to its candidates (see there). */
+/**
+ * The segment a queued run generates for; `in`, `sourceIn` and `sourceOut` go to its candidates (see there).
+ * `regionId` names the region, or for a soundtrack the clip.
+ */
 export interface SegmentTarget {
   in?: number;
   regionId: string;
   segmentId: string;
   sequenceId: string;
+  sourceIn?: number;
   sourceOut?: number;
 }
 
@@ -390,9 +420,12 @@ export const addSegmentCandidates = (
     return stored;
   }
   const document = parsed.document;
-  const segment = document.regions
-    .find((region) => region.id === target.regionId)
-    ?.segments.find((candidate) => candidate.id === target.segmentId);
+  const soundtrack = document.clips.find((clip) => clip.id === target.regionId)?.soundtrack;
+  const segment =
+    document.regions
+      .find((region) => region.id === target.regionId)
+      ?.segments.find((candidate) => candidate.id === target.segmentId) ??
+    (soundtrack?.id === target.segmentId ? soundtrack : undefined);
   if (!segment) {
     return stored;
   }
@@ -409,6 +442,7 @@ export const addSegmentCandidates = (
     id: `candidate-${video.videoName}`,
     ...(target.in === undefined ? {} : { in: target.in }),
     queueItemId,
+    ...(target.sourceIn === undefined ? {} : { sourceIn: target.sourceIn }),
     ...(target.sourceOut === undefined ? {} : { sourceOut: target.sourceOut }),
     // shortcut: without its batch place a video is assumed to follow the ones still offered (seed + n × step), which
     // drifts after a discard; read the video's metadata if that matters.
@@ -421,26 +455,27 @@ export const addSegmentCandidates = (
 /** `doc` with candidates appended to the segments it still has, and remembered as delivered; `doc` when none is new. */
 export const withCandidates = (doc: SequenceDocument, arrivals: ReadonlyMap<string, Candidate[]>): SequenceDocument => {
   let changed = false;
+  const add = (segment: Segment): Segment => {
+    const known = new Set(segment.candidates.map((candidate) => candidate.id));
+    const added = (arrivals.get(segment.id) ?? []).filter((candidate) => !known.has(candidate.id));
+    if (added.length === 0) {
+      return segment;
+    }
+    changed = true;
+    const names = added.flatMap((candidate) => (candidate.videoName ? [candidate.videoName] : []));
+    return {
+      ...segment,
+      candidates: [...segment.candidates, ...added],
+      delivered: [...new Set([...(segment.delivered ?? []), ...names])],
+    };
+  };
   const regions = doc.regions.map((region) =>
     region.segments.some((segment) => arrivals.has(segment.id))
-      ? {
-          ...region,
-          segments: region.segments.map((segment) => {
-            const known = new Set(segment.candidates.map((candidate) => candidate.id));
-            const added = (arrivals.get(segment.id) ?? []).filter((candidate) => !known.has(candidate.id));
-            if (added.length === 0) {
-              return segment;
-            }
-            changed = true;
-            const names = added.flatMap((candidate) => (candidate.videoName ? [candidate.videoName] : []));
-            return {
-              ...segment,
-              candidates: [...segment.candidates, ...added],
-              delivered: [...new Set([...(segment.delivered ?? []), ...names])],
-            };
-          }),
-        }
+      ? { ...region, segments: region.segments.map(add) }
       : region
   );
-  return changed ? { ...doc, regions } : doc;
+  const clips = doc.clips.map((clip) =>
+    clip.soundtrack && arrivals.has(clip.soundtrack.id) ? { ...clip, soundtrack: add(clip.soundtrack) } : clip
+  );
+  return changed ? { ...doc, clips, regions } : doc;
 };

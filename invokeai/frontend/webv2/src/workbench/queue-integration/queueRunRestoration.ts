@@ -139,6 +139,7 @@ export const normalizeRestoredQueueItem = (value: unknown): WorkbenchQueueItem |
           regionId: target.regionId as string,
           segmentId: target.segmentId as string,
           sequenceId: target.sequenceId as string,
+          ...(isTicks(target.sourceIn) ? { sourceIn: target.sourceIn } : {}),
           ...(isTicks(target.sourceOut) ? { sourceOut: target.sourceOut } : {}),
         }
       : undefined;

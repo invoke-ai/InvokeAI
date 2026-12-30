@@ -360,7 +360,7 @@ export const InvokeButton = ({
     destination: t(ROUTE_LABEL_KEYS[state.invocation.sourceId === 'video' ? 'gallery' : state.invocation.destination]),
     source: t(ROUTE_LABEL_KEYS[state.invocation.sourceId]),
   };
-  const routeDescription = `${t(
+  const routeDescription = `${state.invokeTarget ? `${state.invokeTarget} ` : ''}${t(
     isLocked ? 'topbar.invoke.routeDescriptionLocked' : 'topbar.invoke.routeDescription',
     routeLabels
   )} ${t('topbar.invoke.routeHint')}`;

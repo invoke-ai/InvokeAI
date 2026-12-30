@@ -23,6 +23,7 @@ import {
   MousePointer2Icon,
   PlusIcon,
   Redo2Icon,
+  RepeatIcon,
   ClapperboardIcon,
   ScissorsIcon,
   TextCursorInputIcon,
@@ -35,7 +36,7 @@ import { RenderDialog } from './RenderDialog';
 import { useTimeline, useTimelineEdit, useTimelineStore } from './TimelineContext';
 
 export const TIMELINE_SCROLLER_ATTRIBUTE = 'data-timeline-scroller';
-export const TRACK_HEADER_WIDTH = 168;
+export const TRACK_HEADER_WIDTH = 192;
 
 const ZOOM_STEP = 1.4;
 const SLIDER_MAX = 1000;
@@ -67,6 +68,7 @@ export const TimelineToolbar = ({ onAddVideo }: { onAddVideo: (item: GalleryItem
     [t]
   );
   const linkedSelection = useTimeline((state) => state.linkedSelection);
+  const loop = useTimeline((state) => state.loop);
   const canUndo = useTimeline((state) => state.past.length > 0);
   const canRedo = useTimeline((state) => state.future.length > 0);
   const pps = useTimeline((state) => state.pps);
@@ -81,7 +83,18 @@ export const TimelineToolbar = ({ onAddVideo }: { onAddVideo: (item: GalleryItem
   const sliderValue = useMemo(() => [Math.round(ppsToSlider(pps) * SLIDER_MAX)], [pps]);
   const sliderLabel = useMemo(() => [t('widgets.timeline.zoom')], [t]);
 
-  const addVideoTrack = useCallback(() => edit((doc) => addTrack(doc, 'video')), [edit]);
+  // Below the selected item's track, else at the end; a new audio track goes at the end.
+  const addVideoTrack = useCallback(
+    () =>
+      edit((doc) => {
+        const { selectedId } = store.getSnapshot();
+        const itemId = doc.transitions.find((transition) => transition.id === selectedId)?.fromClipId ?? selectedId;
+        const trackId = [...doc.clips, ...doc.regions].find((item) => item.id === itemId)?.trackId;
+        const index = doc.tracks.findIndex((track) => track.id === trackId);
+        return addTrack(doc, 'video', undefined, index < 0 ? undefined : index + 1);
+      }),
+    [edit, store]
+  );
   const addAudioTrack = useCallback(() => edit((doc) => addTrack(doc, 'audio')), [edit]);
   const selectTool = useCallback(() => store.setTool('select'), [store]);
   const splitTool = useCallback(() => store.setTool('split'), [store]);
@@ -139,6 +152,7 @@ export const TimelineToolbar = ({ onAddVideo }: { onAddVideo: (item: GalleryItem
         checked={tool === 'range'}
         icon={TextCursorInputIcon}
         label={t('widgets.timeline.rangeTool')}
+        tooltip={t('widgets.timeline.rangeToolHint')}
         onCheckedChange={rangeTool}
       />
       <Separator h="5" orientation="vertical" />
@@ -177,6 +191,12 @@ export const TimelineToolbar = ({ onAddVideo }: { onAddVideo: (item: GalleryItem
         })}
         value={clipFrames}
         onValueChange={store.setClipFrames}
+      />
+      <ToggleIconButton
+        checked={loop}
+        icon={RepeatIcon}
+        label={t('widgets.timeline.loop')}
+        onCheckedChange={store.setLoop}
       />
       <Separator h="5" orientation="vertical" />
       <IconButton

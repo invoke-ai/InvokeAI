@@ -37,11 +37,16 @@ export type VideoConditioningRole = 'audio' | 'video';
 
 /** One slot: LTX-2 holds one modality clean and samples the other. */
 export interface VideoConditioningClip {
-  /** Whole-clip and untrimmed: the conditioning nodes consume the whole recording. */
+  /** The whole recording; `trim` narrows it. */
   clip: VideoClipRef;
   role: VideoConditioningRole;
   /** False when the gallery record had no frame rate and `clip.fps` is the panel's guess. */
   fpsKnown: boolean;
+  /**
+   * Inclusive frame bounds the `video` role conditions on, through `extract_video_range`. Set by the sequence
+   * (a clip's Generate soundtrack) and by recall of such a run; the panel shows it but cannot edit it.
+   */
+  trim?: { startFrame: number; endFrame: number };
 }
 
 /** Reference conditioning maps directly to graph literals; audio uses the clip's soundtrack without visual rows. */

@@ -15,6 +15,9 @@ export const isTimelineLaneDropData = (value: unknown): value is TimelineLaneDro
 export const acceptsTimelineDrag = (value: unknown): boolean =>
   isGalleryItemDragData(value) && value.items.some((item) => item.kind === 'video');
 
+/** Marks a clip, region or transition on a lane: Space on one plays or pauses, Enter selects it. */
+export const TIMELINE_ITEM_ATTRIBUTE = 'data-timeline-item';
+
 /** Marks the element whose left edge is time zero; drops measure from it. */
 export const TIMELINE_ORIGIN_ATTRIBUTE = 'data-timeline-origin';
 
