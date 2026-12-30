@@ -119,6 +119,8 @@ Los archivos DoRA, y los archivos con capas que no coinciden con ningún módulo
 Ideogram 4, se rechazan al instalarlos; los archivos LoHA no se reconocen. Añádelos en la sección **Guidance**
 como cualquier otro concepto.
 
+Las capas de un archivo de diffusers sin un `.alpha` propio toman la escala que PEFT les da a partir de los ajustes de PEFT de la cabecera del archivo: `lora_alpha` dividido por el rank, o por la raíz cuadrada del rank con rsLoRA. Se rechaza al instalarlo un archivo cuya cabecera establece el rank o el alpha por capa (`rank_pattern`, `alpha_pattern`), describe un adaptador que no es un LoRA (`peft_type`) o no es JSON válido.
+
 - **Ambas ramas.** Todos los LoRAs de Ideogram 4 publicados son un único conjunto de pesos entrenado sobre el modelo condicional. Invoke
   también lo aplica a la rama incondicional, igual que hace el muestreo de ai-toolkit: aplicado solo a la rama condicional, la
   guidance amplifica el efecto del LoRA, y los LoRAs de estilo salen sobresaturados. En un workflow, conecta el cargador de LoRA

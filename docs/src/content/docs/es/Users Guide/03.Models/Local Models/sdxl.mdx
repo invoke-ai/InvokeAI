@@ -97,12 +97,14 @@ La sección **Advanced** del panel Generate añade estos controles para SDXL:
 - **VAE** y **VAE Precision**: consulta [VAE](#vae).
 - **Color Compensation**: ajusta la imagen de entrada para reducir los cambios de color durante el inpainting,
   el outpainting y la generación de imagen a imagen. Este control solo está disponible para SDXL.
+- **CFG Rescale**: pensado para modelos entrenados con zero-terminal SNR; para ellos se sugiere un valor de
+  alrededor de `0.7`. Déjalo en 0 para los modelos normales.
 - **Seamless Tiling**: genera imágenes que se repiten en mosaico sin costuras visibles, en el eje X, en el eje Y o en ambos.
 - **HiDiffusion**: mejora la estructura a resoluciones altas (se nota sobre todo a partir de 1536px).
   Consulta [HiDiffusion](/users-guide/image-generation/advanced-topics/hidiffusion/).
 - **PiD**: consulta [Decodificación PiD](#pid-decoding).
 
-CLIP Skip y CFG Rescale no están disponibles para SDXL.
+CLIP Skip no está disponible para SDXL.
 
 ### Modelos turbo
 

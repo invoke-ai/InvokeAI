@@ -97,12 +97,14 @@ Der Abschnitt **Advanced** des Generate-Panels fügt für SDXL diese Steuereleme
 - **VAE** und **VAE Precision** – siehe [VAE](#vae).
 - **Color Compensation** – passt das Eingabebild an, um Farbverschiebungen beim Inpainting,
   Outpainting und Bild-zu-Bild zu verringern. Dieses Steuerelement ist nur für SDXL verfügbar.
+- **CFG Rescale** – gedacht für Modelle, die mit Zero-Terminal-SNR trainiert wurden; für diese wird ein Wert um `0.7`
+  empfohlen. Lassen Sie es bei gewöhnlichen Modellen auf 0.
 - **Seamless Tiling** – generiert Bilder, die sich ohne sichtbare Nähte kacheln lassen, auf der X-Achse, der Y-Achse oder beiden.
 - **HiDiffusion** – verbessert die Struktur bei höheren Auflösungen (am deutlichsten ab 1536px
   und darüber). Siehe [HiDiffusion](/users-guide/image-generation/advanced-topics/hidiffusion/).
 - **PiD** – siehe [PiD-Dekodierung](#pid-decoding).
 
-CLIP Skip und CFG Rescale werden für SDXL nicht angeboten.
+CLIP Skip wird für SDXL nicht angeboten.
 
 ### Turbo-Modelle
 

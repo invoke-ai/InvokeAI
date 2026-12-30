@@ -320,7 +320,8 @@ export const NodeFieldSettingsPopover = ({
     return { max: formatBound(highest), min: formatBound(lowest), step: formatBound(template.multipleOf) };
   }, [template]);
 
-  if (!template || !hasNodeFieldFormSettings(template) || isSeedInputField(template)) {
+  // Judged by stored settings, not the narrowed template: the popover must stay open while its maximum is cleared.
+  if (!template || !hasNodeFieldFormSettings(template) || (isSeedInputField(template) && !formSettings)) {
     return null;
   }
 

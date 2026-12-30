@@ -119,6 +119,8 @@ DoRA फ़ाइलें, और ऐसी layers वाली फ़ाइल
 transformer module से मेल नहीं खातीं, इंस्टॉल करते समय अस्वीकार की जाती हैं; LoHA फ़ाइलें पहचानी नहीं जातीं। इन्हें किसी भी दूसरे concept की तरह **Guidance**
 सेक्शन में जोड़ें।
 
+किसी diffusers फ़ाइल की जिन layers में अपना `.alpha` नहीं है, वे वह scale लेती हैं जो PEFT उन्हें फ़ाइल के header की PEFT सेटिंग्स से देता है: `lora_alpha` को rank से भाग देकर, या rsLoRA के साथ rank के वर्गमूल से। जिस फ़ाइल का header rank या alpha को प्रति layer सेट करता है (`rank_pattern`, `alpha_pattern`), LoRA के अलावा किसी और adapter का वर्णन करता है (`peft_type`), या वैध JSON नहीं है, वह इंस्टॉल करते समय अस्वीकार कर दी जाती है।
+
 - **दोनों branches.** हर प्रकाशित Ideogram 4 LoRA, conditional model पर train किए गए weights का एक set है। Invoke
   इसे unconditional branch पर भी लागू करता है, उसी तरह जैसे ai-toolkit sample करता है: सिर्फ़ conditional branch पर लागू करने पर,
   guidance LoRA के असर को बढ़ा देता है, और style LoRAs oversaturated निकलते हैं। Workflow में, LoRA loader को
