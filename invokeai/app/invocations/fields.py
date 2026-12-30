@@ -212,6 +212,7 @@ class FieldDescriptions:
     ltx2_audio_conditioning = "A soundtrack to generate a picture for (audio-to-video)"
     ltx2_full_video_conditioning = "A clip to generate a soundtrack for (video-to-audio)"
     ltx2_video_conditioning = "First-frame (VAE-latent) conditioning for LTX-2"
+    ltx2_reference_conditioning = "The reference an LTX-2 IC-LoRA works from (video-to-video)"
     moss_image_model = "MOSS-Image model (Transformer) to load"
     moss_image_uncond_skip_layers = (
         "Zero-based transformer blocks the negative (unconditional) branch skips. Empty skips none. Used only when "
@@ -599,6 +600,23 @@ class LTX2AudioConditioningField(BaseModel):
     num_frames: int = Field(description="Pixel frames the soundtrack covers, snapped down to 8n + 1.")
     fps: float = Field(description="Frame rate the frame count was derived at.")
     source_video_name: str = Field(description="The clip the soundtrack was taken from, for muxing it back.")
+
+
+class LTX2ReferenceConditioningField(BaseModel):
+    """A clip an LTX-2 IC-LoRA reads beside the one it generates.
+
+    The generation's canvas rides along, not the clip's own encode size, so the denoise node can refuse a
+    mismatch by name; the IC-LoRA's downscale factor relates the two.
+    """
+
+    latents_name: str = Field(description="Name of the saved [1, 128, T, h, w] latent tensor.")
+    width: int = Field(description="Pixel width of the generation the reference was prepared for.")
+    height: int = Field(description="Pixel height of the generation the reference was prepared for.")
+    num_frames: int = Field(description="Pixel frames the reference covers, from the generation's first one.")
+    fps: float | None = Field(
+        default=None, description="The clip's own frame rate; None for a still, or if the gallery does not know it."
+    )
+    downscale_factor: int = Field(description="How many times smaller than the generation the clip was encoded.")
 
 
 class LTX2FullVideoConditioningField(BaseModel):

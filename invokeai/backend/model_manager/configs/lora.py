@@ -479,7 +479,8 @@ class LoRA_LyCORIS_LTX2_Config(LoRA_LyCORIS_Config_Base, Config_Base):
     ``LTX2VideoTransformer3DModel`` in the official Lightricks single-file layout. Detection keys
     on submodules that exist only because LTX-2 is a *dual-stream* video+audio transformer -- the
     per-block audio tower and the cross-modal attentions, or the top-level cross-modal modulation
-    heads -- and rejects any state dict carrying another architecture's signature. See
+    heads -- and rejects any state dict carrying another architecture's signature. A LoRA of the video
+    stream alone, as the IC-LoRAs are, has no such submodule; there the file's header decides. See
     ``ltx2_lora_constants`` for the exact patterns, and for why the block path alone is not
     sufficient: LTX-2 shares ``transformer_blocks.N.attn1`` with Wan's diffusers layout and with
     QwenImage.

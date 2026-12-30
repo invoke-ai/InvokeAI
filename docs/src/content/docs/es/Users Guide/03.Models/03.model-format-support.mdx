@@ -261,7 +261,8 @@ modelos iniciales, no necesita nombre. TAEF2, TAEQI2.1 y TAEW2.2 se reconocen so
 | Qwen-Image, Krea-2, Wan 2.2, Anima | ✓ (LyCORIS/kohya y Diffusers PEFT, incluido LoKR, y para Qwen-Image LoHA, donde se indica en la página de la familia) | Qwen-Image (checkpoint de archivo único: ControlNet Unions de Fun e InstantX; InstantX Inpainting se rechaza), Anima (ControlNet-LLLite) | Control LoRA de Krea-2 |
 | Qwen-Image-2.1 | ✓ (ComfyUI, diffusers/PEFT y kohya, incluidos LoKR, LoHA y DoRA, como se indica en la página de la familia) | ✗ | |
 | FLUX.3 | ✓ (archivos de diffusers/PEFT, ComfyUI y ai-toolkit y carpetas Diffusers, incluido DoRA, y LoKR y LoHA con nombres de módulo de diffusers o de BFL; los nombres aplanados `lycoris_…` de LyCORIS no se reconocen, y los adaptadores PEFT LoKr/LoHa con una cabecera de diffusers y los extractos de destilación se rechazan, como se indica en la página de la familia) | ✗ | |
-| LTX-2, MiniMax H3, MiniMax-H3-Image | ✓ (low-rank simple; LoKR, LoHA y DoRA se rechazan) | ✗ | |
+| LTX-2 | ✓ (low-rank simple; LoKR, LoHA y DoRA se rechazan) | ✗ | IC-LoRA (solo el flujo de video; se reconoce por su cabecera) |
+| MiniMax H3, MiniMax-H3-Image | ✓ (low-rank simple; LoKR, LoHA y DoRA se rechazan) | ✗ | |
 | ERNIE-Image | ✓ (ai-toolkit/ComfyUI, diffusers/PEFT; también LoKR y LoHA; DoRA se rechaza) | ✗ | |
 | SD 3 / 3.5 | ✓ (diffusers, PEFT, SimpleTuner LyCORIS, kohya; también CLIP-L/G; DoRA se rechaza; en modelos principales Diffusers, safetensors nativos y GGUF) | ✗ | |
 | Ideogram 4 | ✓ (archivos de ai-toolkit/ComfyUI, kohya y diffusers y carpetas Diffusers, también LoKR; DoRA se rechaza, LoHA no se reconoce; se aplica la escala de la cabecera de un archivo de diffusers, y se rechazan las cabeceras con `rank_pattern`/`alpha_pattern`, un `peft_type` que no sea LoRA o JSON mal formado) | ✗ | |

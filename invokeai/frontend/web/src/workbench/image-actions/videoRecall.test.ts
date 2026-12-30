@@ -88,6 +88,16 @@ describe('getVideoRecallCapabilities', () => {
     expect(getVideoRecallCapabilities({ generation_mode: 'wan_t2v', width: 1280 }).size).toBe(false);
     expect(getVideoRecallCapabilities({ generation_mode: 'wan_t2v', height: 720, width: 0 }).size).toBe(false);
   });
+
+  it('offers recall for a clip only a workflow makes', () => {
+    expect(getVideoRecallCapabilities({ generation_mode: 'ltx2_ref2v', positive_prompt: 'night', seed: 7 })).toEqual({
+      all: true,
+      prompts: true,
+      remix: true,
+      seed: true,
+      size: false,
+    });
+  });
 });
 
 describe('parseVideoRecallRecord media', () => {

@@ -14,9 +14,11 @@ is instantiated on the meta device and the tensors are zero-storage expansions.
 import pytest
 import torch
 
-from invokeai.backend.patches.lora_conversions.ltx2_lora_constants import LTX2_LORA_TRANSFORMER_PREFIX
+from invokeai.backend.patches.lora_conversions.ltx2_lora_constants import (
+    LTX2_LORA_TRANSFORMER_PREFIX,
+    read_reference_downscale_factor,
+)
 from invokeai.backend.patches.lora_conversions.ltx2_lora_conversion_utils import (
-    is_state_dict_likely_in_ltx2_format,
     lora_model_from_ltx2_state_dict,
 )
 
@@ -204,10 +206,6 @@ def test_lycoris_variants_are_refused_by_name() -> None:
         lora_model_from_ltx2_state_dict(state_dict)
 
 
-def test_the_published_layout_is_recognized_as_ltx2() -> None:
-    assert is_state_dict_likely_in_ltx2_format(_published_state_dict())
-
-
 # (diffusers path, in_features, out_features) as a PEFT `PeftModel` around `LTX2VideoTransformer3DModel` names them.
 DIFFUSERS_TOP_LEVEL_LAYERS = (
     ("time_embed.linear", 4096, 36864),
@@ -232,7 +230,6 @@ def test_diffusers_named_layers_keep_their_names_and_resolve(prefix: str) -> Non
         state_dict[f"{prefix}{path}.lora_A.weight"] = _z(8, in_features)
         state_dict[f"{prefix}{path}.lora_B.weight"] = _z(out_features, 8)
 
-    assert is_state_dict_likely_in_ltx2_format(state_dict)
     patch = lora_model_from_ltx2_state_dict(state_dict)
 
     paths = [name[len(LTX2_LORA_TRANSFORMER_PREFIX) :] for name in patch.layers]
@@ -260,3 +257,37 @@ def test_diffusers_named_layers_are_kept_out_of_the_rename(monkeypatch: pytest.M
 
     paths = [name[len(LTX2_LORA_TRANSFORMER_PREFIX) :] for name in lora_model_from_ltx2_state_dict(state_dict).layers]
     assert paths == [f"renamed.{official}", *(path for path, _in, _out in DIFFUSERS_TOP_LEVEL_LAYERS)]
+
+
+@pytest.mark.parametrize(
+    ("metadata", "factor"),
+    [
+        ({"model_version": "2.5", "reference_downscale_factor": "1"}, 1),
+        ({"reference_downscale_factor": "2"}, 2),
+        # The trainer's later name for it, and the whole float some tools write.
+        ({"reference_spatial_scale_factor": "2.0", "reference_temporal_scale_factor": "1"}, 2),
+        # musubi-tuner's name for it.
+        ({"ss_reference_downscale_factor": "2"}, 2),
+        # Not an IC-LoRA, or one published before the trainer recorded it.
+        ({"model_version": "2.5"}, None),
+    ],
+)
+def test_the_reference_scale_is_read_from_the_header(metadata: dict[str, str], factor: int | None) -> None:
+    assert read_reference_downscale_factor(metadata, "ic-lora") == factor
+
+
+@pytest.mark.parametrize(
+    ("metadata", "message"),
+    [
+        ({"reference_temporal_scale_factor": "2"}, "frame rate"),
+        ({"reference_downscale_factor": "1.5"}, "whole number"),
+        ({"reference_downscale_factor": "0"}, "whole number"),
+        ({"reference_downscale_factor": "nan"}, "whole number"),
+        ({"reference_downscale_factor": "inf"}, "whole number"),
+        ({"reference_downscale_factor": "half"}, "whole number"),
+    ],
+)
+def test_a_reference_scale_that_cannot_be_followed_is_refused(metadata: dict[str, str], message: str) -> None:
+    """Guessing 1 would encode the reference at the wrong size and place it on the wrong part of the picture."""
+    with pytest.raises(ValueError, match=message):
+        read_reference_downscale_factor(metadata, "ic-lora")

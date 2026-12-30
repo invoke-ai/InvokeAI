@@ -131,6 +131,12 @@ LTX2_IMAGE_CRF: Final = 18
 
 LTX2_MAX_SEQUENCE_LENGTH: Final = 1024
 
+# Memory a held video token costs beyond a free one. A run with nothing held shares one timestep, but a
+# conditioning mask gives every token its own, so the transformer holds its nine 4096-wide modulation
+# vectors per token twice (whole, and split inside the running block) and the timestep embedding once, in
+# bf16. Measured at 148 kB a token over 13728 of them and 156 kB over 28672 (issue 10625).
+LTX2_TOKEN_MODULATION_BYTES: Final = (2 * 9 + 1) * 4096 * 2
+
 LTX2_DEFAULT_NEGATIVE_PROMPT: Final = (
     "has_subtitles, has_blurbox, transition from black, transition to black, speech_ending_short, "
     "blurry, out of focus, overexposed, underexposed, low contrast, washed out colors, excessive noise, "
