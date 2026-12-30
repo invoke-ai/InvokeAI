@@ -50,12 +50,19 @@ from invokeai.app.services.working_memory_calibration.working_memory_calibration
 )
 from invokeai.app.services.working_memory_calibration.working_memory_calibration_plan import VaeDtypes
 from invokeai.app.services.working_memory_calibration.working_memory_calibration_store import CalibrationStore
-from invokeai.backend.model_manager.taxonomy import BaseModelType, Flux2VariantType, ModelFormat, ModelType
+from invokeai.backend.model_manager.taxonomy import (
+    BaseModelType,
+    Flux2VariantType,
+    ModelFormat,
+    ModelType,
+    ModelVariantType,
+)
 from invokeai.backend.util.vae_working_memory import VAE_FLUX2_SPEC, VAE_SD_SPEC, VAE_STRIPS_SPEC
 from invokeai.backend.working_memory.coefficients import shipped_coefficients
 from invokeai.backend.working_memory.fingerprint import DeviceClass, Environment
 from invokeai.backend.working_memory.platform import platform_for
 from invokeai.backend.working_memory.probe import CounterDelta, MeasuredWindow
+from invokeai.backend.working_memory.spec import EstimatorSpec
 from invokeai.backend.z_image.denoise_working_memory import Z_IMAGE_DENOISE_SPEC
 from tests.fixtures.working_memory_calibration import (
     GPU,
@@ -2538,9 +2545,9 @@ def _install_flux2(monkeypatch: pytest.MonkeyPatch, key: str = "flux2") -> None:
     monkeypatch.setitem(MODELS, key, model)
 
 
-def _flux2_window(run_id: str, spec, side: int, demand: int, model_key: str = "flux2:vae", dtype: str = "bf16"):
+def _decode_window(run_id: str, spec, side: int, demand: int, model_key: str = "flux2:vae", dtype: str = "bf16"):
     features = {"operation": "decode", "height": side, "width": side, "tile": None, "batch_size": 1, "dtype": dtype,
-                "score_matrix_bytes": 0}  # fmt: skip
+                "score_matrix_bytes": 0, "vae_class": "AutoencoderKL"}  # fmt: skip
     window = measured_window(run_id, model_key=model_key, estimator=spec.id, version=spec.version)
     return window.model_copy(update={"features": features, "demand_bytes": demand})
 
@@ -2556,7 +2563,7 @@ def test_windows_of_the_whole_pass_price_no_line_of_a_flux2_decode_that_runs_in_
     whole_pass = _create(service, "flux2")
     service.record_windows(
         whole_pass,
-        [_flux2_window(whole_pass, VAE_FLUX2_SPEC, side, 4100 * side**2 + 300 * MIB) for side in (512, 768, 1024)],
+        [_decode_window(whole_pass, VAE_FLUX2_SPEC, side, 4100 * side**2 + 300 * MIB) for side in (512, 768, 1024)],
     )
 
     [old] = service.get_model_summary("flux2").lines
@@ -2570,7 +2577,8 @@ def test_windows_of_the_whole_pass_price_no_line_of_a_flux2_decode_that_runs_in_
 
     strips = _create(service, "flux2")
     service.record_windows(
-        strips, [_flux2_window(strips, VAE_STRIPS_SPEC, side, 900 * side**2 + 240 * MIB) for side in (1024, 1408, 2048)]
+        strips,
+        [_decode_window(strips, VAE_STRIPS_SPEC, side, 900 * side**2 + 240 * MIB) for side in (1024, 1408, 2048)],
     )
 
     lines = {line.estimator: line for line in service.get_model_summary("flux2").lines}
@@ -2592,7 +2600,7 @@ def test_with_vae_strips_off_the_summary_prices_a_flux2_decode_on_the_whole_pass
     service.record_windows(
         run_id,
         [
-            _flux2_window(run_id, spec, side, demand * side**2 + 300 * MIB)
+            _decode_window(run_id, spec, side, demand * side**2 + 300 * MIB)
             for spec, demand in ((VAE_FLUX2_SPEC, 4100), (VAE_STRIPS_SPEC, 900))
             for side in (512, 1024, 2048)
         ],
@@ -2604,20 +2612,36 @@ def test_with_vae_strips_off_the_summary_prices_a_flux2_decode_on_the_whole_pass
 
 
 @pytest.mark.parametrize("key", ["vae", "pipe"], ids=["standalone-vae", "pipeline-own-vae"])
-def test_with_vae_strips_off_a_flux2_vae_whose_files_are_gone_stays_on_the_whole_pass(
-    tmp_path: Path, started, mock_invoker: Invoker, monkeypatch: pytest.MonkeyPatch, key: str
+@pytest.mark.parametrize(
+    "base, vae_class, variant, spec, dtype",
+    [
+        (BaseModelType.Flux2, "AutoencoderKLFlux2", Flux2VariantType.Klein4B, VAE_FLUX2_SPEC, "bf16"),
+        # An SD-family VAE: its loader takes the class from `config.json`, and its decode prices another estimator.
+        (BaseModelType.StableDiffusionXL, "AutoencoderKL", ModelVariantType.Normal, VAE_SD_SPEC, "fp16"),
+    ],
+    ids=["flux2", "sdxl"],
+)
+def test_with_vae_strips_off_a_vae_whose_files_are_gone_stays_on_the_whole_pass(
+    tmp_path: Path,
+    started,
+    mock_invoker: Invoker,
+    monkeypatch: pytest.MonkeyPatch,
+    key: str,
+    base: BaseModelType,
+    vae_class: str,
+    variant: Flux2VariantType | ModelVariantType,
+    spec: EstimatorSpec,
+    dtype: str,
 ) -> None:
     """The setting turns the strips off for every decode, whether or not the files of the VAE that decodes are on disk:
     the plan and the summary say the same before they are removed, while they are gone and once they are back."""
     models_dir = tmp_path / "models"
     for folder in (models_dir / "vae", models_dir / "pipe" / "vae"):
         folder.mkdir(parents=True)
-        (folder / "config.json").write_text(json.dumps({"_class_name": "AutoencoderKLFlux2"}))
-    (models_dir / "pipe" / "model_index.json").write_text(json.dumps({"vae": ["diffusers", "AutoencoderKLFlux2"]}))
-    common = {"hash": None, "base": BaseModelType.Flux2, "format": ModelFormat.Diffusers}
-    pipe = SimpleNamespace(
-        key="pipe", name="PIPE", type=ModelType.Main, path="pipe", variant=Flux2VariantType.Klein4B, **common
-    )
+        (folder / "config.json").write_text(json.dumps({"_class_name": vae_class}))
+    (models_dir / "pipe" / "model_index.json").write_text(json.dumps({"vae": ["diffusers", vae_class]}))
+    common = {"hash": None, "base": base, "format": ModelFormat.Diffusers}
+    pipe = SimpleNamespace(key="pipe", name="PIPE", type=ModelType.Main, path="pipe", variant=variant, **common)
     vae = SimpleNamespace(key="vae", name="VAE", type=ModelType.VAE, path="vae", cpu_only=False, **common)
     # The standalone VAE is calibrated through the pipeline; the pipeline decodes with its own.
     installed = [pipe, vae] if key == "vae" else [pipe]
@@ -2635,8 +2659,8 @@ def test_with_vae_strips_off_a_flux2_vae_whose_files_are_gone_stays_on_the_whole
     service.record_windows(
         run_id,
         [
-            _flux2_window(run_id, spec, side, demand * side**2 + 300 * MIB, f"{key}:vae")
-            for spec, demand in ((VAE_FLUX2_SPEC, 4100), (VAE_STRIPS_SPEC, 900))
+            _decode_window(run_id, measured, side, demand * side**2 + 300 * MIB, f"{key}:vae", dtype)
+            for measured, demand in ((spec, 4100), (VAE_STRIPS_SPEC, 900))
             for side in (512, 1024, 2048)
         ],
     )
@@ -2652,7 +2676,7 @@ def test_with_vae_strips_off_a_flux2_vae_whose_files_are_gone_stays_on_the_whole
     (models_dir / "removed").rename(models_dir / key)
 
     estimators, _, lines = installed_answer
-    assert (estimators, lines) == (["vae.flux2"], {"vae.flux2": "in_use", "vae.strips": "unusable"})
+    assert (estimators, lines) == ([spec.id], {spec.id: "in_use", "vae.strips": "unusable"})
     assert removed_answer == installed_answer
     assert seen() == installed_answer
 
@@ -2667,7 +2691,7 @@ def test_a_whole_pass_line_stays_unpriced_once_the_decode_runs_in_another_dtype(
     run_id = _create(service, "flux2")
     service.record_windows(
         run_id,
-        [_flux2_window(run_id, VAE_FLUX2_SPEC, side, 4100 * side**2 + 300 * MIB) for side in (512, 768, 1024)],
+        [_decode_window(run_id, VAE_FLUX2_SPEC, side, 4100 * side**2 + 300 * MIB) for side in (512, 768, 1024)],
     )
 
     [line] = service.get_model_summary("flux2").lines
@@ -2687,14 +2711,14 @@ def test_a_recalibration_in_another_dtype_leaves_the_old_dtypes_lines_historical
     old = _create(service, "flux2")
     service.record_windows(
         old,
-        [_flux2_window(old, VAE_FLUX2_SPEC, side, 4100 * side**2 + 300 * MIB) for side in (512, 768, 1024)]
-        + [_flux2_window(old, VAE_STRIPS_SPEC, side, 900 * side**2 + 240 * MIB) for side in (1024, 1408, 2048)],
+        [_decode_window(old, VAE_FLUX2_SPEC, side, 4100 * side**2 + 300 * MIB) for side in (512, 768, 1024)]
+        + [_decode_window(old, VAE_STRIPS_SPEC, side, 900 * side**2 + 240 * MIB) for side in (1024, 1408, 2048)],
     )
     new = _create(service, "flux2")
     service.record_windows(
         new,
         [
-            _flux2_window(new, VAE_STRIPS_SPEC, side, 1800 * side**2 + 240 * MIB, dtype="fp32")
+            _decode_window(new, VAE_STRIPS_SPEC, side, 1800 * side**2 + 240 * MIB, dtype="fp32")
             for side in (1024, 1408, 2048)
         ],
     )
@@ -2789,7 +2813,7 @@ def test_a_flux2_vae_of_other_layers_counts_the_whole_pass_windows_as_its_own_li
         service.record_windows(
             run_id,
             [
-                _flux2_window(run_id, VAE_FLUX2_SPEC, side, 4100 * side**2 + 300 * MIB, f"{key}:vae")
+                _decode_window(run_id, VAE_FLUX2_SPEC, side, 4100 * side**2 + 300 * MIB, f"{key}:vae")
                 for side in (512, 768, 1024)
             ],
         )
@@ -2888,7 +2912,7 @@ def test_the_lines_of_a_gpu_that_is_not_here_keep_their_range_and_estimates(
     service = started(tmp_path, environment_for=_environment(facts))
     run_id = _create(service, "flux2")
     service.record_windows(
-        run_id, [_flux2_window(run_id, spec, side, 900 * side**2 + 240 * MIB) for side in (1024, 1408, 2048)]
+        run_id, [_decode_window(run_id, spec, side, 900 * side**2 + 240 * MIB) for side in (1024, 1408, 2048)]
     )
 
     with_another_gpu = started(tmp_path, device_class=OTHER_CLASS)
@@ -2917,7 +2941,7 @@ def test_a_flux2_model_never_calibrated_sees_the_strips_line_another_flux2_model
     service.record_windows(
         run_id,
         [
-            _flux2_window(run_id, VAE_STRIPS_SPEC, side, 900 * side**2 + 240 * MIB, "flux2-b:vae")
+            _decode_window(run_id, VAE_STRIPS_SPEC, side, 900 * side**2 + 240 * MIB, "flux2-b:vae")
             for side in (1024, 1408, 2048)
         ],
     )
@@ -2966,7 +2990,7 @@ def test_a_decode_on_a_cpu_only_vae_prices_with_no_line_a_gpu_calibration_measur
     service.record_windows(
         run_id,
         [
-            _flux2_window(run_id, VAE_STRIPS_SPEC, side, 900 * side**2 + 240 * MIB, "flux2-b:vae")
+            _decode_window(run_id, VAE_STRIPS_SPEC, side, 900 * side**2 + 240 * MIB, "flux2-b:vae")
             for side in (1024, 1408, 2048)
         ],
     )
@@ -3040,7 +3064,7 @@ def test_a_cpu_only_default_vae_of_any_base_says_why_its_strips_line_goes_unused
     service.record_windows(
         run_id,
         [
-            _flux2_window(run_id, VAE_STRIPS_SPEC, side, 900 * side**2 + 240 * MIB, "main:vae", dtype)
+            _decode_window(run_id, VAE_STRIPS_SPEC, side, 900 * side**2 + 240 * MIB, "main:vae", dtype)
             for side in (1024, 1408, 2048)
         ],
     )
