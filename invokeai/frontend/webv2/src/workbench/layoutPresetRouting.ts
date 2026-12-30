@@ -2,9 +2,16 @@ import type { InvocationRoute, InvocationSourceId } from './invocationContracts'
 import type { LayoutPreset, LayoutPresetRoute, WidgetRegion } from './layoutContracts';
 
 import { getNaturalDestination, getSourceIdForWidgetTypeId, graphWidgetSources } from './graphWidgets';
-import { isInvocationSourceAvailable } from './invocation';
+import { getSourceDestinations, isInvocationSourceAvailable } from './invocation';
 
 const activeSourceRegionPriority: WidgetRegion[] = ['center', 'left', 'right', 'bottom'];
+
+/** Whether the arrangement holds the Timeline, in a region or a floating window. */
+export const placesTimeline = ({ snapshot }: Pick<LayoutPreset, 'snapshot'>): boolean =>
+  [
+    ...Object.values(snapshot.widgetRegions).flatMap((region) => region.instanceIds),
+    ...Object.keys(snapshot.floatingWidgets ?? {}),
+  ].some((instanceId) => snapshot.widgetInstances[instanceId]?.typeId === 'timeline');
 
 const getPresetSourceIds = (preset: LayoutPreset): Set<InvocationSourceId> => {
   const sourceIds = new Set<InvocationSourceId>();
@@ -58,17 +65,25 @@ const resolvePresetRouteCandidate = (invocation: InvocationRoute, preset: Layout
   const activeSourceId = getActivePresetSource(preset);
 
   return activeSourceId
-    ? { destination: getNaturalDestination(activeSourceId), sourceId: activeSourceId }
+    ? { destination: getNaturalDestination(activeSourceId, placesTimeline(preset)), sourceId: activeSourceId }
     : { destination: invocation.destination, sourceId: invocation.sourceId };
 };
 
 /** Resolves a safe preset route, then applies each unlocked field independently. */
 export const getInvocationAfterLayoutPreset = (invocation: InvocationRoute, preset: LayoutPreset): InvocationRoute => {
   const candidate = resolvePresetRouteCandidate(invocation, preset);
+  const sourceId = invocation.sourceLocked ? invocation.sourceId : candidate.sourceId;
+  const timelinePlaced = placesTimeline(preset);
+  // The Video editor needs a Timeline in the arrangement, and takes Video runs only.
+  const destination =
+    getSourceDestinations(sourceId).includes(candidate.destination) &&
+    (candidate.destination !== 'timeline' || timelinePlaced)
+      ? candidate.destination
+      : getNaturalDestination(sourceId, timelinePlaced);
 
   return {
     ...invocation,
-    destination: invocation.destinationLocked ? invocation.destination : candidate.destination,
-    sourceId: invocation.sourceLocked ? invocation.sourceId : candidate.sourceId,
+    destination: invocation.destinationLocked ? invocation.destination : destination,
+    sourceId,
   };
 };

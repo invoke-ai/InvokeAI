@@ -2,7 +2,7 @@ import type { InvocationSourceId, ResultDestination } from '@workbench/invocatio
 import type { Project } from '@workbench/projectContracts';
 import type { WidgetTypeId } from '@workbench/widgetContracts';
 
-import { autoSwitchDestinations } from './autoRoutePolicy';
+import { getAutoSwitchDestination } from './autoRoutePolicy';
 import { getSourceLabel, isInvocationSourceAvailable } from './invocation';
 
 const graphWidgetTypeIds = ['generate', 'canvas', 'upscale', 'video', 'workflow'] as const;
@@ -34,8 +34,8 @@ export const getSourceIdForWidgetTypeId = (typeId: WidgetTypeId): InvocationSour
 export const getWidgetTypeIdForSourceId = (sourceId: InvocationSourceId): GraphWidgetTypeId =>
   widgetTypeIdsBySourceId[sourceId];
 
-export const getNaturalDestination = (sourceId: InvocationSourceId): ResultDestination =>
-  autoSwitchDestinations[sourceId];
+export const getNaturalDestination = (sourceId: InvocationSourceId, timelinePlaced: boolean): ResultDestination =>
+  getAutoSwitchDestination(sourceId, timelinePlaced);
 
 export interface GraphWidgetSource {
   sourceId: InvocationSourceId;

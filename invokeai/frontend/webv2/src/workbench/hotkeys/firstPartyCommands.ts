@@ -22,6 +22,9 @@ import {
 import { useQueryClient } from '@tanstack/react-query';
 import { submitActiveInvocation } from '@workbench/activeInvocationSubmission';
 import { useWorkbenchFocus, useWorkbenchFocusTarget } from '@workbench/focusRegions';
+import { getPlacedWidgetTypeIds } from '@workbench/graphWidgets';
+import { getSourceDestinations } from '@workbench/invocation';
+import { getVideoInvokeClaim } from '@workbench/invocationPreparation';
 import { builtInLayoutPresetDescriptors } from '@workbench/layoutPresets';
 import { toggleCommandPalette } from '@workbench/palette/paletteStore';
 import { openWorkbenchSettings } from '@workbench/settings/settingsDialogStore';
@@ -439,9 +442,27 @@ export const useRegisterFirstPartyCommands = () => {
       }),
       commandApi.register({
         handler: () => {
-          const { destination } = queries.getSnapshot().activeProject.invocation;
+          const { destination, sourceId } = queries.getSnapshot().activeProject.invocation;
+          const other = getSourceDestinations(sourceId).find((candidate) => candidate !== destination) ?? 'gallery';
+          // The Invoke card shows the active route's issues, not this one's: say why the timeline cannot take it.
+          const claim = other === 'timeline' ? getVideoInvokeClaim() : null;
+          if (other === 'timeline' && (!claim || claim.unavailableReason !== undefined)) {
+            notifications.add({
+              actions: [{ kind: 'open-widget', widgetId: 'timeline' }],
+              kind: 'info',
+              message:
+                claim?.unavailableReason ??
+                t(
+                  getPlacedWidgetTypeIds(queries.getSnapshot().activeProject).has('timeline')
+                    ? 'topbar.invoke.otherDestination.timelineHidden'
+                    : 'topbar.invoke.otherDestination.timelineNotMounted'
+                ),
+              title: t('topbar.invoke.notQueued'),
+            });
+            return;
+          }
 
-          void submitInvocation(destination === 'canvas' ? 'gallery' : 'canvas');
+          void submitInvocation(other);
         },
         id: 'app.invokeToOtherDestination',
         title: 'Invoke to the other destination',

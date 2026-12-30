@@ -7,6 +7,7 @@ import type {
   InvocationRoute,
   InvocationValidationReason,
   InvocationSourceId,
+  OutputDestination,
   RouteIssue,
   ResolvedInvocationRoute,
   ResultDestination,
@@ -121,7 +122,15 @@ export const invocationSources: InvocationSourceMeta[] = [
 export const resultDestinations: ResultDestinationMeta[] = [
   { id: 'canvas', label: 'Canvas' },
   { id: 'gallery', label: 'Gallery' },
+  { id: 'timeline', label: 'Video editor' },
 ];
+
+const VIDEO_DESTINATIONS: readonly ResultDestination[] = ['gallery', 'timeline'];
+const IMAGE_DESTINATIONS: readonly ResultDestination[] = ['canvas', 'gallery'];
+
+/** The destinations a source's results can go to: Video's to the Gallery or the Video editor, others' to Canvas or Gallery. */
+export const getSourceDestinations = (sourceId: InvocationSourceId): readonly ResultDestination[] =>
+  sourceId === 'video' ? VIDEO_DESTINATIONS : IMAGE_DESTINATIONS;
 
 const sourceLabels = new Map(invocationSources.map((source) => [source.id, source.label]));
 const destinationLabels = new Map(resultDestinations.map((destination) => [destination.id, destination.label]));
@@ -132,6 +141,9 @@ export const isInvocationSourceAvailable = (id: InvocationSourceId): boolean =>
   invocationSources.some((source) => source.id === id && source.available);
 
 export const getDestinationLabel = (id: ResultDestination): string => destinationLabels.get(id) ?? 'Canvas';
+
+export const getOutputDestination = (destination: ResultDestination): OutputDestination =>
+  destination === 'timeline' ? 'gallery' : destination;
 
 /** Locking routing pins both halves; either one locked reads as a locked route. */
 export const isRoutingLocked = (route: InvocationRoute): boolean => route.sourceLocked || route.destinationLocked;
@@ -439,15 +451,24 @@ export const resolveInvocationRouteInput = (
   }
 
   const sourceValid = validationReasons.length === 0;
-  // Canvas staging accepts images only; video routes must target Gallery or their outputs would be unreachable.
-  const destinationCompatible = !(sourceId === 'video' && destination === 'canvas');
+  // Canvas staging takes images only and the Video editor Video runs only; elsewhere the outputs would be unreachable.
+  const destinationIssue: RouteIssue | null =
+    sourceId === 'video' && destination === 'canvas'
+      ? { kind: 'videoNeedsGallery' }
+      : destination !== 'timeline'
+        ? null
+        : sourceId !== 'video'
+          ? { kind: 'timelineNeedsVideo' }
+          : isWidgetMounted(input, 'timeline')
+            ? null
+            : { kind: 'timelineNotMounted' };
   const destinationAvailable = isResultDestinationAvailable(destination);
-  const destinationValid = destinationAvailable && destinationCompatible;
+  const destinationValid = destinationAvailable && destinationIssue === null;
 
   if (!destinationAvailable) {
     validationReasons.push(`${getDestinationLabel(destination)} is not an available result destination.`);
-  } else if (!destinationCompatible) {
-    validationReasons.push({ routeIssue: { kind: 'videoNeedsGallery' } });
+  } else if (destinationIssue) {
+    validationReasons.push({ routeIssue: destinationIssue });
   }
 
   return {
@@ -470,6 +491,7 @@ export const ROUTE_LABEL_KEYS: Record<InvocationSourceId | ResultDestination, st
   canvas: 'widgets.labels.canvas',
   gallery: 'widgets.labels.gallery',
   generate: 'widgets.labels.generate',
+  timeline: 'topbar.routing.videoEditor',
   upscale: 'widgets.labels.upscale',
   video: 'widgets.labels.video',
   workflow: 'widgets.labels.workflow',

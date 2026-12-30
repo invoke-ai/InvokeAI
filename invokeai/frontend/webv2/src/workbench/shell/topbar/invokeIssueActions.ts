@@ -166,15 +166,29 @@ export const useInvokeIssueActions = (): ((issue: InvocationIssue) => InvokeIssu
               ]
             : [];
         }
-        case 'destination':
-          return [
-            {
-              id: 'destination',
-              label: t('topbar.invoke.actions.sendToGallery'),
-              run: () => generation.setDestination(target.destination),
-              stays: true,
-            },
-          ];
+        case 'destination': {
+          const { open } = target;
+          const widget = open && getWidgetById(open.widgetId);
+          const send: InvokeIssueAction = {
+            id: 'destination',
+            label: t('topbar.invoke.actions.sendToGallery'),
+            run: () => generation.setDestination(target.destination),
+            stays: true,
+          };
+
+          return open && widget
+            ? [
+                open.action === 'add'
+                  ? {
+                      id: 'add',
+                      label: t('topbar.invoke.actions.addWidget', { label: resolveWidgetLabel(widget.manifest, t) }),
+                      run: () => reveal(open.widgetId),
+                    }
+                  : show(() => reveal(open.widgetId)),
+                send,
+              ]
+            : [send];
+        }
         case 'widget':
           return [show(() => reveal(target.widgetId))];
       }

@@ -26,6 +26,15 @@ describe('getInvocationIssueTarget', () => {
       destination: 'gallery',
       kind: 'destination',
     });
+    expect(getInvocationIssueTarget({ routeIssue: { kind: 'timelineNotMounted' } }, 'video')).toEqual({
+      destination: 'gallery',
+      kind: 'destination',
+      open: { action: 'add', widgetId: 'timeline' },
+    });
+    expect(getInvocationIssueTarget({ routeIssue: { kind: 'emptyCanvasFrame' } }, 'canvas')).toEqual({
+      kind: 'widget',
+      widgetId: 'canvas',
+    });
   });
 
   it('leads a blocking control layer to that layer, and a hosted refusal to the Canvas', () => {

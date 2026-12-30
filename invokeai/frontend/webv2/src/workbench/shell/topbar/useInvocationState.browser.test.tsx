@@ -117,6 +117,7 @@ vi.mock('@workbench/WorkbenchContext', () => ({
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 
 import { stacksFrom } from '@workbench/canvas-engine/document-model/documentFixtures.testStub';
+import { claimVideoInvoke } from '@workbench/invocationPreparation';
 import { createInitialWorkbenchState, workbenchReducer } from '@workbench/workbenchState.testing';
 
 import { useInvocationState } from './useInvocationState';
@@ -376,6 +377,33 @@ describe('useInvocationState and Video dynamic prompts', () => {
       'destination'
     );
     expect(project.invocation.destination).toBe('canvas');
+  });
+
+  it('blocks the Video editor route until a timeline takes the run, then follows its claim', async () => {
+    let state = workbenchReducer(createInitialWorkbenchState(), {
+      region: 'left',
+      type: 'toggleRegionWidget',
+      widgetId: 'video',
+    });
+    state = workbenchReducer(state, { region: 'bottom', type: 'toggleRegionWidget', widgetId: 'timeline' });
+    state = workbenchReducer(state, { sourceId: 'video', type: 'setInvocationSource' });
+    state = workbenchReducer(state, { destination: 'timeline', type: 'setInvocationDestination' });
+    await renderProbe(activeProject(state));
+
+    // Placed, but no timeline on screen to take the run.
+    expect(blockingReasons()).toContain('topbar.invoke.routeIssues.timelineHidden');
+
+    let release = () => {};
+    await act(() => {
+      release = claimVideoInvoke({
+        description: 'into a region',
+        run: () => Promise.resolve(),
+        unavailableReason: 'needs a model',
+      });
+    });
+    expect(blockingReasons()).toContain('needs a model');
+    expect(blockingReasons()).not.toContain('timelineHidden');
+    await act(() => release());
   });
 
   const renderVideo = async (videoValues: Record<string, unknown>) => {

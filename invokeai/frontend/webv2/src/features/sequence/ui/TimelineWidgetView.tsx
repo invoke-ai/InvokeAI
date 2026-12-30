@@ -36,7 +36,7 @@ import { useTranslation } from 'react-i18next';
 import { createClipFrameGrabber } from './clipFrameGrabber';
 import { createMonitorPlayer } from './monitorPlayer';
 import { useRegionRemovingEdit } from './regionGeneration';
-import { RegionStaging } from './RegionStaging';
+import { RefusedInvokeClaim, RegionStaging } from './RegionStaging';
 import { SequenceMonitor } from './SequenceMonitor';
 import { useSequenceProject } from './SequenceProjectContext';
 import { TimelineBody } from './TimelineBody';
@@ -152,12 +152,15 @@ const TimelineContent = ({ runtime }: { runtime: TimelineRuntimeApi }) => {
   const workflow = useTimeline((state) => state.blockingWorkflow, Object.is);
   const { t } = useTranslation();
   return refusal ? (
-    <EmptyState
-      bg="bg.panel"
-      description={t(`widgets.timeline.notices.${refusal}Description`, { workflow })}
-      h="full"
-      title={t(`widgets.timeline.notices.${refusal}`)}
-    />
+    <>
+      <RefusedInvokeClaim reason={t(`widgets.timeline.notices.${refusal}`)} />
+      <EmptyState
+        bg="bg.panel"
+        description={t(`widgets.timeline.notices.${refusal}Description`, { workflow })}
+        h="full"
+        title={t(`widgets.timeline.notices.${refusal}`)}
+      />
+    </>
   ) : (
     <TimelineEditor runtime={runtime} />
   );

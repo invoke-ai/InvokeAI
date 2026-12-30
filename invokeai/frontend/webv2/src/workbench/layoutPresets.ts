@@ -297,7 +297,7 @@ export const builtInLayoutPresetDescriptors: BuiltInLayoutPresetDescriptor[] = [
   createPresetDescriptor({
     centerViewId: 'preview',
     defaultKeys: ['alt+5'],
-    defaultRoute: { destination: 'gallery', sourceId: 'video' },
+    defaultRoute: { destination: 'timeline', sourceId: 'video' },
     hotkeyId: 'selectVideoEditPreset',
     id: 'video-edit',
     iconId: 'film',

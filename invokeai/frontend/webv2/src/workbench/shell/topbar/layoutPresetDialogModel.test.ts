@@ -15,14 +15,21 @@ describe('layout preset dialog model', () => {
       (source) => source.sourceId === 'generate' || source.sourceId === 'canvas'
     );
 
-    expect(getInitialLayoutPresetRoute({ destination: 'canvas', sourceId: 'canvas' }, options)).toEqual({
+    expect(getInitialLayoutPresetRoute({ destination: 'canvas', sourceId: 'canvas' }, options, false)).toEqual({
       destination: 'canvas',
       sourceId: 'canvas',
     });
-    expect(getInitialLayoutPresetRoute({ destination: 'gallery', sourceId: 'workflow' }, options)).toEqual({
+    expect(getInitialLayoutPresetRoute({ destination: 'gallery', sourceId: 'workflow' }, options, false)).toEqual({
       destination: 'gallery',
       sourceId: 'generate',
     });
-    expect(getInitialLayoutPresetRoute({ destination: 'gallery', sourceId: 'workflow' }, [])).toBeUndefined();
+    expect(getInitialLayoutPresetRoute({ destination: 'gallery', sourceId: 'workflow' }, [], false)).toBeUndefined();
+  });
+
+  it('starts a Video route at the Video editor only for an arrangement holding the Timeline', () => {
+    const video = graphWidgetSources.filter((source) => source.sourceId === 'video');
+
+    expect(getInitialLayoutPresetRoute(undefined, video, true)).toEqual({ destination: 'timeline', sourceId: 'video' });
+    expect(getInitialLayoutPresetRoute(undefined, video, false)).toEqual({ destination: 'gallery', sourceId: 'video' });
   });
 });

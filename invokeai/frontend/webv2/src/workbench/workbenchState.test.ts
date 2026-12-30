@@ -10,7 +10,7 @@ import type {
   CanvasStagingCandidateContract,
 } from '@workbench/canvas-engine/contracts';
 import type { GraphContract } from '@workbench/graphContracts';
-import type { InvocationSourceId } from '@workbench/invocationContracts';
+import type { InvocationRoute, InvocationSourceId } from '@workbench/invocationContracts';
 import type { Project, WorkbenchState } from '@workbench/projectContracts';
 
 import {
@@ -474,6 +474,38 @@ const submitGenerate = (state: WorkbenchState) =>
     type: 'submitResolvedInvocationSnapshot',
   });
 
+describe('setInvocationSource', () => {
+  const withRoute = (route: Partial<InvocationRoute>, timeline = false) => {
+    let state = createInitialWorkbenchState();
+    if (timeline) {
+      state = workbenchReducer(state, { region: 'bottom', type: 'toggleRegionWidget', widgetId: 'timeline' });
+    }
+    return {
+      ...state,
+      projects: state.projects.map((project) => ({ ...project, invocation: { ...project.invocation, ...route } })),
+    };
+  };
+  const switchTo = (state: WorkbenchState, sourceId: InvocationSourceId) =>
+    getActiveProject(workbenchReducer(state, { sourceId, type: 'setInvocationSource' })).invocation;
+
+  it("moves a destination the new source cannot take to that source's own, unless it is locked", () => {
+    expect(switchTo(withRoute({ destination: 'timeline', sourceId: 'video' }), 'generate')).toMatchObject({
+      destination: 'gallery',
+      sourceId: 'generate',
+    });
+    expect(switchTo(withRoute({ destination: 'canvas', sourceId: 'generate' }, true), 'video')).toMatchObject({
+      destination: 'timeline',
+      sourceId: 'video',
+    });
+    expect(switchTo(withRoute({ destination: 'canvas', sourceId: 'generate' }), 'workflow')).toMatchObject({
+      destination: 'canvas',
+    });
+    expect(
+      switchTo(withRoute({ destination: 'timeline', destinationLocked: true, sourceId: 'video' }), 'upscale')
+    ).toMatchObject({ destination: 'timeline', sourceId: 'upscale' });
+  });
+});
+
 describe('Invoke Front', () => {
   const getQueuedSnapshot = (state: WorkbenchState) => getActiveProject(state).queue.items[0]?.snapshot;
 
@@ -492,6 +524,30 @@ describe('Invoke Front', () => {
 
     expect(getQueuedSnapshot(submitResolved())).not.toHaveProperty('prepend');
     expect(getQueuedSnapshot(submitResolved(true))?.prepend).toBe(true);
+  });
+  it("leaves the project's Video editor route as set when a one-shot route is submitted", () => {
+    const primed = primeGenerate();
+    const route = {
+      destination: 'timeline',
+      destinationLocked: false,
+      sourceId: 'video',
+      sourceLocked: false,
+    } as const;
+    const state = workbenchReducer(
+      {
+        ...primed,
+        projects: primed.projects.map((project) => ({ ...project, invocation: route })),
+      },
+      {
+        backendSupportsCancellation: true,
+        projectId: primed.activeProjectId,
+        route: { destination: 'gallery', destinationLocked: false, sourceId: 'generate', sourceLocked: true },
+        type: 'submitResolvedInvocationSnapshot',
+      }
+    );
+
+    expect(getQueuedSnapshot(state)?.destination).toBe('gallery');
+    expect(getActiveProject(state).invocation).toMatchObject(route);
   });
 });
 
@@ -5568,7 +5624,11 @@ describe('workbenchReducer canvas staging auto-switch + canvas submission', () =
       seedStep: 0,
     });
     expect(queueItem?.snapshot.resultNodeIds).toEqual(['canvas_output']);
-    expect(getActiveProject(state).invocation.sourceId).toBe('canvas');
+    // A submission never rewrites the project's route; only the run it last submitted.
+    expect(getActiveProject(state).invocation).toEqual({
+      ...getActiveProject(initial).invocation,
+      lastSubmittedRunId: queueItem?.id,
+    });
 
     canvas.document.bbox.x = 999;
     recordedCanvas.settings.strength = 0.1;

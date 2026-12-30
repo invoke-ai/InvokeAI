@@ -16,7 +16,8 @@ import { compileGeneratePreviewGraph, getGenerateNodeProvenance } from '@feature
 import { getGenerationUiPolicy } from '@features/generation/settings';
 import { compileProjectGraph } from '@features/workflow/graph';
 import { ForLoopGraphValidationError } from '@features/workflow/utility';
-import { getDestinationLabel } from '@workbench/invocation';
+import { getPreviewRoute } from '@workbench/autoRoutePolicy';
+import { getDestinationLabel, getOutputDestination } from '@workbench/invocation';
 import { getActiveProjectGraph } from '@workbench/projectWorkflows';
 import { getProjectWidgetValues } from '@workbench/widgetState';
 
@@ -104,7 +105,7 @@ const buildGenerateSource = (
   // Return compile failures as preview reasons instead of throwing through widget chrome.
   try {
     result = compileGeneratePreviewGraph({
-      destination: project.invocation.destination,
+      destination: getOutputDestination(getPreviewRoute(project.invocation, 'generate').destination),
       models: models ?? [],
       projectSettings,
       storedValues: getProjectWidgetValues(project, 'generate'),
@@ -170,9 +171,7 @@ export const buildGraphPreviewSource = ({
   t,
   templates,
 }: GraphPreviewSourceDeps): GraphPreviewSourceState => {
-  const destinationLabel = getDestinationLabel(
-    surface.sourceId === 'video' ? 'gallery' : project.invocation.destination
-  );
+  const destinationLabel = getDestinationLabel(getPreviewRoute(project.invocation, surface.sourceId).destination);
 
   switch (surface.sourceId) {
     case 'workflow':

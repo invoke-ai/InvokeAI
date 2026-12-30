@@ -385,6 +385,17 @@ describe('project document serialization', () => {
     expect(deserialized.invocation.sourceId).toBe('workflow');
     expect(deserialized.queue.items).toEqual([]);
   });
+
+  it('keeps the Video editor destination and loads one this build does not know as Gallery', () => {
+    const document = serializeProjectDocument(getProject());
+    const route = { destinationLocked: true, sourceId: 'video', sourceLocked: true };
+
+    document.invocation = { ...route, destination: 'timeline' };
+    expect(loadDocument(document).invocation).toMatchObject({ ...route, destination: 'timeline' });
+
+    document.invocation = { ...route, destination: 'a-later-destination' };
+    expect(loadDocument(document).invocation).toMatchObject({ ...route, destination: 'gallery' });
+  });
 });
 
 describe('openProject', () => {

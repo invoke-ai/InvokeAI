@@ -7,7 +7,7 @@ import { VIDEO_UI_STATE_KEYS } from '@features/video';
 
 import type { CanvasProjectMutation } from './canvasProjectMutations';
 
-import { isInvocationSourceAvailable } from './invocation';
+import { getSourceDestinations, isInvocationSourceAvailable } from './invocation';
 
 export type { CanvasEditIntent };
 
@@ -23,19 +23,52 @@ export const autoSwitchDestinations: Record<InvocationSourceId, ResultDestinatio
   workflow: 'gallery',
 };
 
+/** As `autoSwitchDestinations`, but Video's results go to the Video editor while the Timeline widget is placed. */
+export const getAutoSwitchDestination = (sourceId: InvocationSourceId, timelinePlaced: boolean): ResultDestination =>
+  sourceId === 'video' && timelinePlaced ? 'timeline' : autoSwitchDestinations[sourceId];
+
+/** A manual source change: a destination the new source cannot send to, unless locked, becomes its natural one. */
+export const getRouteForSource = (
+  invocation: InvocationRoute,
+  sourceId: InvocationSourceId,
+  timelinePlaced: boolean
+): InvocationRoute =>
+  invocation.destinationLocked || getSourceDestinations(sourceId).includes(invocation.destination)
+    ? { ...invocation, sourceId }
+    : { ...invocation, destination: getAutoSwitchDestination(sourceId, timelinePlaced), sourceId };
+
+/**
+ * A graph preview's one-shot route: its source fixed, and the active destination where that source can send to it.
+ * Video previews go to the Gallery; they compile the panel's own run, never a timeline region.
+ */
+export const getPreviewRoute = <Route extends InvocationRoute>(active: Route, sourceId: InvocationSourceId): Route => ({
+  ...active,
+  destination:
+    sourceId === 'video'
+      ? 'gallery'
+      : getSourceDestinations(sourceId).includes(active.destination)
+        ? active.destination
+        : autoSwitchDestinations[sourceId],
+  sourceId,
+  sourceLocked: true,
+});
+
 /**
  * Only source transitions remap the destination; repeated edits preserve manual destinations, locks, and no-op
  * identity.
  */
 export const getRouteAfterHighConfidenceEdit = (
   invocation: InvocationRoute,
-  sourceId: InvocationSourceId
+  sourceId: InvocationSourceId,
+  timelinePlaced: boolean
 ): InvocationRoute => {
   if (invocation.sourceLocked || invocation.sourceId === sourceId || !isInvocationSourceAvailable(sourceId)) {
     return invocation;
   }
 
-  const destination = invocation.destinationLocked ? invocation.destination : autoSwitchDestinations[sourceId];
+  const destination = invocation.destinationLocked
+    ? invocation.destination
+    : getAutoSwitchDestination(sourceId, timelinePlaced);
 
   return { ...invocation, destination, sourceId };
 };

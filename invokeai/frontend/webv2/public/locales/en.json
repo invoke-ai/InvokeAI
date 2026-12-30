@@ -485,6 +485,11 @@
       "invokeFront": "Invoke (front of queue)",
       "invokeFrontHint": "{{shortcut}} or Shift+click: add to the front of the queue",
       "invokeFrontHintNoShortcut": "Shift+click: add to the front of the queue",
+      "notQueued": "Not queued",
+      "otherDestination": {
+        "timelineHidden": "Show the Timeline to generate into it.",
+        "timelineNotMounted": "The Timeline widget is not in this layout. Add it to generate into it."
+      },
       "preparing": "Preparing generation…",
       "routeDescription": "{{source}} to {{destination}}.",
       "routeDescriptionLocked": "{{source}} to {{destination}}, route locked.",
@@ -492,7 +497,10 @@
       "routeIssues": {
         "emptyCanvasFrame": "The Canvas generation frame has no area.",
         "sourceNotMounted": "The {{source}} widget is not in this layout. Add it, or run another source.",
-        "videoNeedsGallery": "Video results can only go to the Gallery."
+        "timelineHidden": "Show the Timeline to generate into it, or send results to the Gallery.",
+        "timelineNeedsVideo": "The Video editor takes Video runs only.",
+        "timelineNotMounted": "The Timeline widget is not in this layout. Add it, or send results to the Gallery.",
+        "videoNeedsGallery": "Video results go to the Gallery or the Video editor."
       },
       "summary": {
         "batch": "{{source}} × {{runs}} × {{items}} → {{generations}}",
@@ -628,7 +636,8 @@
     "routing": {
       "destination": "Destination",
       "lockRouting": "Lock routing",
-      "source": "Source"
+      "source": "Source",
+      "videoEditor": "Video editor"
     }
   },
   "projects": {
@@ -7417,6 +7426,8 @@
         "newAtPlayhead": "New generation region at playhead",
         "noRoom": "No room for a region here",
         "needsModel": "Choose a model in the Video panel first",
+        "newRegionMediaIgnored": "It leaves out the Video panel's video to extend, conditioning clip and references.",
+        "noFormat": "The Video panel's model gives no size or frame rate to start the sequence with",
         "modeUnsupported": "The Video panel model cannot make this region ({{mode}})",
         "generate_one": "Generate a video take",
         "generate_other": "Generate {{count}} video takes",
@@ -7428,6 +7439,7 @@
         "keyframeMissing": "A keyframe image is no longer in the gallery",
         "cannotGenerate": "This region cannot generate yet",
         "panelMediaIgnored": "Runs here leave out the Video panel's first and last frames, video to extend, conditioning clip and references",
+        "invokeNewTarget": "Invoke adds a timeline region at the playhead and generates into it.",
         "invokeTarget": "Invoke generates into the selected timeline region ({{label}}).",
         "grabFailed": "A frame of the clip could not be read",
         "takeMissing": "That take could not be read from the gallery.",

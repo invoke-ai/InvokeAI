@@ -27,6 +27,7 @@ import { isNamedAutoBoard } from '@features/workflow/utility';
 import { useMountEffect } from '@platform/react/useMountEffect';
 import { useExternalStoreSelector } from '@platform/state/selectors';
 import { submitActiveInvocation } from '@workbench/activeInvocationSubmission';
+import { getPreviewRoute } from '@workbench/autoRoutePolicy';
 import { getPlacedWidgetTypeIds, getVisibleWidgetTypeIds, graphWidgetSources } from '@workbench/graphWidgets';
 import {
   createInvocationRouteInputSelector,
@@ -153,21 +154,16 @@ export const useInvocationState = ({ sourceId }: { sourceId?: InvocationSourceId
   const modelsStatus = useModelsSelector((snapshot) => snapshot.status);
   const availabilityModels = modelsStatus === 'loaded' ? models : undefined;
   const invocation = useMemo(
-    () =>
-      sourceId
-        ? {
-            ...routeInput.invocation,
-            ...(sourceId === 'video' ? { destination: 'gallery' as const } : {}),
-            sourceId,
-            sourceLocked: true,
-          }
-        : routeInput.invocation,
+    () => (sourceId ? getPreviewRoute(routeInput.invocation, sourceId) : routeInput.invocation),
     [routeInput.invocation, sourceId]
   );
   const isPreparing = useIsInvocationPreparing(routeInput.projectId);
   const videoClaim = useVideoInvokeClaim();
-  // As `submitActiveInvocation` decides: the claimed run's readiness replaces the Video route's.
-  const claim = !sourceId && invocation.sourceId === 'video' ? videoClaim : null;
+  // As `submitActiveInvocation` decides: the Video editor's claimed run's readiness replaces the Video route's.
+  const intoTimeline = !sourceId && invocation.sourceId === 'video' && invocation.destination === 'timeline';
+  const claim = intoTimeline ? videoClaim : null;
+  // The Timeline is placed but not on screen, so nothing can take the run yet.
+  const timelineHidden = intoTimeline && !videoClaim && routeInput.mountedWidgetIds.includes('timeline');
 
   useMountEffect(() => {
     void ensureModelsLoaded();
@@ -243,6 +239,18 @@ export const useInvocationState = ({ sourceId }: { sourceId?: InvocationSourceId
       ...(isConnected
         ? []
         : [{ message: t('topbar.invoke.serverDisconnected'), target: { kind: 'connection' } } as const]),
+      ...(timelineHidden
+        ? [
+            {
+              message: t('topbar.invoke.routeIssues.timelineHidden'),
+              target: {
+                destination: 'gallery',
+                kind: 'destination',
+                open: { action: 'show', widgetId: 'timeline' },
+              },
+            } as const,
+          ]
+        : []),
       ...(claim
         ? claim.unavailableReason === undefined
           ? []
@@ -267,11 +275,11 @@ export const useInvocationState = ({ sourceId }: { sourceId?: InvocationSourceId
         target: getInvocationIssueTarget(reason, invocation.sourceId),
       })),
     ],
-    [claim, expansionReason, invocation.sourceId, isConnected, resolvedRoute.validationReasons, t]
+    [claim, expansionReason, invocation.sourceId, isConnected, resolvedRoute.validationReasons, t, timelineHidden]
   );
   const isValid = claim
     ? claim.unavailableReason === undefined && isConnected
-    : isInvocationRouteValid(resolvedRoute) && isConnected && expansionReason === null;
+    : !timelineHidden && isInvocationRouteValid(resolvedRoute) && isConnected && expansionReason === null;
 
   const invoke = useCallback(
     ({ destinationOverride, onStarted, prepend }: InvokeOptions = {}) =>

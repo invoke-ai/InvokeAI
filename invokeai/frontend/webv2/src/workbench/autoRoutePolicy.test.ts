@@ -27,31 +27,43 @@ const route = (overrides: Partial<InvocationRoute> = {}): InvocationRoute => ({
 
 describe('getRouteAfterHighConfidenceEdit', () => {
   it('maps each new source to its default destination', () => {
-    expect(getRouteAfterHighConfidenceEdit(route({ sourceId: 'canvas' }), 'generate')).toEqual(
+    expect(getRouteAfterHighConfidenceEdit(route({ sourceId: 'canvas' }), 'generate', false)).toEqual(
       route({ destination: 'gallery', sourceId: 'generate' })
     );
-    expect(getRouteAfterHighConfidenceEdit(route(), 'workflow')).toEqual(
+    expect(getRouteAfterHighConfidenceEdit(route(), 'workflow', false)).toEqual(
       route({ destination: 'gallery', sourceId: 'workflow' })
     );
-    expect(getRouteAfterHighConfidenceEdit(route(), 'upscale')).toEqual(
+    expect(getRouteAfterHighConfidenceEdit(route(), 'upscale', false)).toEqual(
       route({ destination: 'gallery', sourceId: 'upscale' })
     );
-    expect(getRouteAfterHighConfidenceEdit(route({ destination: 'gallery' }), 'canvas')).toEqual(
+    expect(getRouteAfterHighConfidenceEdit(route({ destination: 'gallery' }), 'canvas', false)).toEqual(
       route({ destination: 'canvas', sourceId: 'canvas' })
     );
     expect(Object.keys(autoSwitchDestinations).sort()).toEqual(['canvas', 'generate', 'upscale', 'video', 'workflow']);
+  });
+
+  it('sends Video to the Video editor only while the Timeline widget is placed', () => {
+    expect(getRouteAfterHighConfidenceEdit(route(), 'video', true)).toEqual(
+      route({ destination: 'timeline', sourceId: 'video' })
+    );
+    expect(getRouteAfterHighConfidenceEdit(route(), 'video', false)).toEqual(
+      route({ destination: 'gallery', sourceId: 'video' })
+    );
+    expect(
+      getRouteAfterHighConfidenceEdit(route({ destination: 'timeline', sourceId: 'video' }), 'generate', true)
+    ).toEqual(route({ destination: 'gallery', sourceId: 'generate' }));
   });
 
   it('preserves route identity for same-source and source-locked edits', () => {
     const sameSource = route({ destination: 'gallery' });
     const locked = route({ sourceLocked: true });
 
-    expect(getRouteAfterHighConfidenceEdit(sameSource, 'generate')).toBe(sameSource);
-    expect(getRouteAfterHighConfidenceEdit(locked, 'canvas')).toBe(locked);
+    expect(getRouteAfterHighConfidenceEdit(sameSource, 'generate', false)).toBe(sameSource);
+    expect(getRouteAfterHighConfidenceEdit(locked, 'canvas', false)).toBe(locked);
   });
 
   it('preserves a locked destination while changing source', () => {
-    expect(getRouteAfterHighConfidenceEdit(route({ destinationLocked: true }), 'workflow')).toEqual(
+    expect(getRouteAfterHighConfidenceEdit(route({ destinationLocked: true }), 'workflow', false)).toEqual(
       route({ destinationLocked: true, sourceId: 'workflow' })
     );
   });
