@@ -60053,7 +60053,8 @@ export type components = {
          *     A clip of N frames at rate R becomes ``floor(N * fps / R + 0.5)`` frames (at least one) at
          *     ``fps``; output frame j shows the input frame nearest its time, ``floor(j * R / fps + 0.5)``.
          *     Motion keeps its speed, unlike the fps inputs of Frame Range from Video and Concatenate
-         *     Videos, which retime. A video already at ``fps`` is returned as it is. A soundtrack is carried
+         *     Videos, which retime. A video already at ``fps`` is not re-encoded: an intermediate
+         *     node returns the video itself, any other node saves a copy. A soundtrack is carried
          *     over unchanged, trimmed or padded with silence to the output's length.
          */
         VideoResampleInvocation: {

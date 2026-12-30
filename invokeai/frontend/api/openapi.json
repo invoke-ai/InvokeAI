@@ -133415,7 +133415,7 @@
         "category": "video",
         "class": "invocation",
         "classification": "prototype",
-        "description": "Convert a video to a new frame rate by repeating or dropping frames, keeping its duration.\n\nA clip of N frames at rate R becomes ``floor(N * fps / R + 0.5)`` frames (at least one) at\n``fps``; output frame j shows the input frame nearest its time, ``floor(j * R / fps + 0.5)``.\nMotion keeps its speed, unlike the fps inputs of Frame Range from Video and Concatenate\nVideos, which retime. A video already at ``fps`` is returned as it is. A soundtrack is carried\nover unchanged, trimmed or padded with silence to the output's length.",
+        "description": "Convert a video to a new frame rate by repeating or dropping frames, keeping its duration.\n\nA clip of N frames at rate R becomes ``floor(N * fps / R + 0.5)`` frames (at least one) at\n``fps``; output frame j shows the input frame nearest its time, ``floor(j * R / fps + 0.5)``.\nMotion keeps its speed, unlike the fps inputs of Frame Range from Video and Concatenate\nVideos, which retime. A video already at ``fps`` is not re-encoded: an intermediate\nnode returns the video itself, any other node saves a copy. A soundtrack is carried\nover unchanged, trimmed or padded with silence to the output's length.",
         "node_pack": "invokeai",
         "properties": {
           "board": {

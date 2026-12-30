@@ -59,14 +59,14 @@ const extendedClip = (doc: SequenceDocument, region: Region): Clip | undefined =
 export const resampledFrameCount = (frames: number, inFps: number, outFps: number): number =>
   Math.max(1, Math.floor((frames * outFps) / inFps + 0.5));
 
+/** The model an extension runs: its family, and for Wan its variant, which sets the rate it makes motion for. */
+export type ExtendModel = { base: string; variant?: string | null } | undefined;
+
 /**
  * How an extension's video lines up with the timeline, by family (features/video/core/graph.ts): the rate it plays at,
  * the source frames before its take starts, the new frames the join takes, and the frames a run of `model` frames adds
  * to the video. The video is the source, then the new clip, crossfaded over the new clip's opening frames.
  */
-/** The model an extension runs: its family, and for Wan its variant, which sets the rate it makes motion for. */
-export type ExtendModel = { base: string; variant?: string | null } | undefined;
-
 const extendTiming = (model: ExtendModel, source: VideoSourceClip, contextFrames: number) => {
   const base = model?.base;
   const frames = source.endFrame - source.startFrame + 1;

@@ -13,7 +13,8 @@ from pydantic import ValidationError
 from invokeai.app.invocations.fields import VideoField
 from invokeai.app.invocations.video_resample import VideoResampleInvocation
 from invokeai.app.util.h264_splice import read_h264_layout
-from invokeai.app.util.video_audio import extract_audio_pcm
+from invokeai.app.util.mp4_metadata import read_mp4_movie_duration, read_mp4_tags, write_mp4_tags
+from invokeai.app.util.video_audio import extract_audio_pcm, mux_audio_into_video
 from invokeai.app.util.video_encoding import make_mp4_writer, write_stereo_wav
 
 NTSC_30 = 30000 / 1001
@@ -43,7 +44,9 @@ def _rate(path: Path) -> Fraction:
     return Fraction(layout.time_scale, layout.frame_duration)
 
 
-def _resample(tmp_path: Path, source: Path, fps: float) -> tuple[Path, MagicMock, object]:
+def _resample(
+    tmp_path: Path, source: Path, fps: float, is_intermediate: bool = False
+) -> tuple[Path, MagicMock, object]:
     saved = tmp_path / "saved.mp4"
     context = MagicMock()
     context.videos.get_path.return_value = source
@@ -54,7 +57,8 @@ def _resample(tmp_path: Path, source: Path, fps: float) -> tuple[Path, MagicMock
         return MagicMock(video_name="saved.mp4", width=32, height=32, duration=duration, fps=fps)
 
     context.videos.save.side_effect = _save
-    output = VideoResampleInvocation(video=VideoField(video_name="source.mp4"), fps=fps).invoke(context)
+    node = VideoResampleInvocation(video=VideoField(video_name="source.mp4"), fps=fps, is_intermediate=is_intermediate)
+    output = node.invoke(context)
     return saved, context, output
 
 
@@ -98,16 +102,46 @@ def test_two_decimal_rate_resampled_to_its_exact_rate_keeps_every_frame(tmp_path
 
 
 @pytest.mark.ffmpeg
-def test_video_already_at_the_rate_is_returned_as_is(tmp_path: Path) -> None:
+def test_video_already_at_the_rate_is_saved_as_a_copy(tmp_path: Path) -> None:
+    """The node's board and metadata apply to what it saves, so an unchanged video is saved too."""
+    source, tagged = tmp_path / "source.mp4", tmp_path / "tagged.mp4"
+    _write_source(source, 8, 16.0)
+    write_mp4_tags(source, tagged, {"invokeai_metadata": "the source's"})
+    assert read_mp4_tags(tagged)
+    saved, context, output = _resample(tmp_path, tagged, 16.0)
+
+    context.videos.save.assert_called_once()
+    assert output.video.video_name == "saved.mp4"
+    assert output.num_frames == 8
+    assert _frame_ids(saved) == list(range(8))
+    assert _rate(saved) == 16
+    assert "invokeai_metadata" not in read_mp4_tags(saved)
+
+
+@pytest.mark.ffmpeg
+def test_intermediate_video_already_at_the_rate_is_returned_as_is(tmp_path: Path) -> None:
     source = tmp_path / "source.mp4"
     _write_source(source, 8, 16.0)
-    context = MagicMock()
-    context.videos.get_path.return_value = source
-    output = VideoResampleInvocation(video=VideoField(video_name="source.mp4"), fps=16.0).invoke(context)
+    _, context, output = _resample(tmp_path, source, 16.0, is_intermediate=True)
 
     assert output.video.video_name == "source.mp4"
     assert output.num_frames == 8
     context.videos.save.assert_not_called()
+
+
+@pytest.mark.ffmpeg
+def test_sound_outlasting_a_video_already_at_the_rate_is_trimmed(tmp_path: Path) -> None:
+    wav, picture, source = tmp_path / "tone.wav", tmp_path / "picture.mp4", tmp_path / "source.mp4"
+    write_stereo_wav(wav, np.full((2, 96000), 0.25, dtype=np.float32), 48000)  # 2 s of sound
+    _write_source(picture, 8, 16.0)  # 0.5 s of picture
+    mux_audio_into_video(picture, wav, source)
+    movie_duration = read_mp4_movie_duration(source)
+    assert movie_duration is not None and movie_duration > 1.9
+    saved, context, _ = _resample(tmp_path, source, 16.0)
+
+    assert _frame_ids(saved) == list(range(8))
+    assert context.videos.save.call_args.kwargs["duration"] == 0.5
+    assert read_mp4_movie_duration(saved) == pytest.approx(0.5, abs=0.05)
 
 
 @pytest.mark.parametrize("fps", [0, -16.0])

@@ -22,6 +22,7 @@ from invokeai.app.invocations.primitives import VideoOutput
 from invokeai.app.invocations.video_frame_extract_range import _validate_even_dimensions
 from invokeai.app.services.session_processor.session_processor_common import CanceledException
 from invokeai.app.services.shared.invocation_context import InvocationContext
+from invokeai.app.util.mp4_metadata import read_mp4_movie_duration, write_mp4_tags
 from invokeai.app.util.video_audio import extract_audio_pcm, mux_audio_into_video
 from invokeai.app.util.video_encoding import make_mp4_writer, write_stereo_wav
 from invokeai.app.util.video_thumbnails import decoder_frame_count, iter_video_frames, probe_video
@@ -60,7 +61,8 @@ class VideoResampleInvocation(BaseInvocation, WithMetadata, WithBoard):
     A clip of N frames at rate R becomes ``floor(N * fps / R + 0.5)`` frames (at least one) at
     ``fps``; output frame j shows the input frame nearest its time, ``floor(j * R / fps + 0.5)``.
     Motion keeps its speed, unlike the fps inputs of Frame Range from Video and Concatenate
-    Videos, which retime. A video already at ``fps`` is returned as it is. A soundtrack is carried
+    Videos, which retime. A video already at ``fps`` is not re-encoded: an intermediate
+    node returns the video itself, any other node saves a copy. A soundtrack is carried
     over unchanged, trimmed or padded with silence to the output's length.
     """
 
@@ -86,14 +88,22 @@ class VideoResampleInvocation(BaseInvocation, WithMetadata, WithBoard):
             raise ValueError(f"Video {self.video.video_name} has no decodable frames.")
 
         if math.isclose(in_fps, self.fps, rel_tol=1e-9):
-            return VideoOutput(
-                video=self.video,
-                width=width,
-                height=height,
-                num_frames=n_frames,
-                fps=in_fps,
-                duration=n_frames / in_fps,
-            )
+            if self.is_intermediate:
+                return VideoOutput(
+                    video=self.video,
+                    width=width,
+                    height=height,
+                    num_frames=n_frames,
+                    fps=in_fps,
+                    duration=n_frames / in_fps,
+                )
+            # A copy keeps sound that outlasts the picture, or an edit list that hides frames, and would then not
+            # last as long as its frames say: those go the ordinary way, which trims the sound or refuses the file.
+            movie_duration = read_mp4_movie_duration(video_path)
+            if movie_duration is not None and all(
+                abs(d - n_frames / in_fps) <= 0.5 / in_fps + 0.01 for d in (duration, movie_duration)
+            ):
+                return self._save_unchanged(context, video_path, width, height, n_frames, in_fps)
 
         _validate_even_dimensions(width, height, self.video.video_name)
         out_frames = resampled_frame_count(n_frames, in_fps, self.fps)
@@ -117,6 +127,21 @@ class VideoResampleInvocation(BaseInvocation, WithMetadata, WithBoard):
                 source_path=saved, width=width, height=height, duration=out_frames / self.fps, fps=self.fps
             )
         return VideoOutput.build(video_dto, num_frames=out_frames)
+
+    def _save_unchanged(
+        self, context: InvocationContext, video_path: Path, width: int, height: int, n_frames: int, fps: float
+    ) -> VideoOutput:
+        """Save a copy of the source as the output, so this node's board and metadata apply to it."""
+        with tempfile.TemporaryDirectory(prefix="invokeai_video_resample_") as work:
+            copy_path = Path(work) / "source.mp4"
+            # A stream-copy remux without the source's keyed metadata: save() writes this node's own.
+            write_mp4_tags(video_path, copy_path, {}, context.util.is_canceled, first_audio_only=True)
+            if context.util.is_canceled():
+                raise CanceledException
+            video_dto = context.videos.save(
+                source_path=copy_path, width=width, height=height, duration=n_frames / fps, fps=fps
+            )
+        return VideoOutput.build(video_dto, num_frames=n_frames)
 
     def _write_resampled(
         self,
