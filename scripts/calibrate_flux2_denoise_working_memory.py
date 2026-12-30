@@ -269,7 +269,7 @@ def _estimate(point: Point, device: "torch.device") -> "WorkingMemoryEstimate":
         ref_image_seq_len=reference_tokens(point),
         text_seq_len=point.text_tokens,
         batch_size=point.batch,
-        lora_count=0,
+        lora_patches=[],
         # Measured whole on the device: nothing is streamed per forward.
         weights_resident=True,
         device=device,

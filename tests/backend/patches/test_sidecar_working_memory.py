@@ -1,5 +1,5 @@
-"""`lora_sidecar_bytes` for a layer wrapped to swap its halves or merged from row ranges, measured against what its
-sidecar forward allocates.
+"""`lora_sidecar_bytes` for a layer wrapped to swap its halves or merged from row ranges, and `sidecar_residual_bytes`
+for a GGUF layer, measured against what its sidecar forward allocates.
 
 FLUX's output modulation in BFL's row order is the swapped case (`SwappedHalvesLayerPatch`), a MOSS-Image LoKr on a
 fused qkv cut into rows the merged one (`MergedLayerPatch`). The plain kinds are
@@ -10,6 +10,8 @@ measured through the Qwen-Image-2.1 denoise node, which prices with the same hel
 import itertools
 import weakref
 
+import gguf
+import numpy as np
 import pytest
 import torch
 from torch.utils._python_dispatch import TorchDispatchMode
@@ -25,9 +27,25 @@ from invokeai.backend.patches.layers.swapped_halves_layer_patch import SwappedHa
 from invokeai.backend.patches.layers.utils import any_lora_layer_from_state_dict
 from invokeai.backend.patches.model_patch_raw import ModelPatchRaw
 from invokeai.backend.patches.sidecar_working_memory import lora_sidecar_bytes
+from invokeai.backend.quantization.dequantizing_linear import peak_dequant_transient_bytes
+from invokeai.backend.quantization.gguf.ggml_tensor import GGMLTensor
+from invokeai.backend.working_memory.sidecar_residual import sidecar_residual_bytes
 
 PREFIX = "lora_transformer-"
 _W = 64  # A Linear wide enough that only weight-sized tensors count against half a copy of its weight.
+
+
+def _untyped_storage(tensor: torch.Tensor) -> torch.UntypedStorage:
+    """`tensor`'s storage; for a `GGMLTensor`, a wrapper subclass with none of its own, its packed data's. Any other
+    storage-less tensor raises rather than going uncounted."""
+    if isinstance(tensor, GGMLTensor):
+        tensor = tensor.quantized_data
+    return tensor.untyped_storage()
+
+
+def _storage(tensor: torch.Tensor) -> int:
+    """The address of `tensor`'s storage."""
+    return _untyped_storage(tensor).data_ptr()
 
 
 class _PeakAllocation(TorchDispatchMode):
@@ -42,17 +60,17 @@ class _PeakAllocation(TorchDispatchMode):
         self._ids = itertools.count()
 
     def __torch_dispatch__(self, func, types, args=(), kwargs=None):
-        inputs = {t.untyped_storage().data_ptr() for t in tree_leaves((args, kwargs)) if isinstance(t, torch.Tensor)}
+        inputs = {_storage(t) for t in tree_leaves((args, kwargs)) if isinstance(t, torch.Tensor)}
         out = func(*args, **(kwargs or {}))
         if self.counting:
             for tensor in (t for t in tree_leaves(out) if isinstance(t, torch.Tensor)):
-                storage = tensor.untyped_storage().data_ptr()
+                storage = _storage(tensor)
                 if storage not in inputs:
                     self._made.add(storage)
                 # A view keeps its storage alive after the tensor it was taken from is gone.
                 if storage in self._made:
                     self._tensors[next(self._ids)] = tensor
-            live = {t.untyped_storage().data_ptr(): t.untyped_storage().nbytes() for t in self._tensors.values()}
+            live = {_storage(t): _untyped_storage(t).nbytes() for t in self._tensors.values()}
             self.peak = max(self.peak, sum(live.values()))
         return out
 
@@ -208,3 +226,65 @@ def test_a_decomposed_lokr_holds_no_spare_copy_of_its_update() -> None:
         layer.get_parameters({"weight": weight}, 1.0)
 
     assert mode.peak < 2.5 * weight.numel() * weight.element_size()
+
+
+def _gguf_transformer() -> torch.nn.Module:
+    """A transformer whose modulation is a `_W`-wide Q8_0 Linear computing in float32."""
+    qtype = gguf.GGMLQuantizationType.Q8_0
+    values = np.random.default_rng(0).standard_normal((_W, _W), dtype=np.float32)
+    packed = torch.from_numpy(gguf.quantize(values, qtype))
+    linear = torch.nn.Linear(_W, _W, bias=False)
+    linear.weight = torch.nn.Parameter(GGMLTensor(packed, qtype, torch.Size((_W, _W)), torch.float32), False)
+    transformer = torch.nn.Module()
+    transformer.norm_out = torch.nn.Module()
+    transformer.norm_out.linear = linear
+    return transformer
+
+
+def _gguf_patch(kind: str) -> ModelPatchRaw:
+    """One layer of `kind` on the modulation. `merged-low-rank` is a LoRA split across a fused projection whose larger
+    piece covers 7/8 of the rows."""
+    if kind == "merged-low-rank":
+        cuts = [0, _W * 7 // 8, _W]
+        ranges = [Range(start, stop) for start, stop in itertools.pairwise(cuts)]
+        pieces = [
+            any_lora_layer_from_state_dict(
+                {"lora_down.weight": torch.randn(2, _W), "lora_up.weight": torch.randn(r.end - r.start, 2)}
+            )
+            for r in ranges
+        ]
+        layer = MergedLayerPatch(pieces, ranges)
+    else:
+        layer = any_lora_layer_from_state_dict(_layer_values(kind))
+    return ModelPatchRaw(layers={PREFIX + "norm_out.linear": layer})
+
+
+@pytest.mark.parametrize("kind", ["full", "lokr", "loha", "merged-low-rank"])
+def test_a_gguf_sidecar_forward_fits_the_dequant_transient_and_the_sidecar_residual(kind: str) -> None:
+    """Measured: one forward of a Q8_0 Linear with a sidecar that is no low-rank layer, its own dequantization and the
+    sidecar's included, fits the plain dequant transient plus `sidecar_residual_bytes`, the pair a denoise estimate
+    charges. The sidecar dequantizes the weight a second time and builds its full-size update beside it: 2 float32
+    weight copies for a full layer, 3 for LoKR, 4 for LoHA, 3.2 for the merge, against the plain forward's 1.
+
+    Three dense layers stacked on one Linear measured 6 copies, above this float32 bound of 5.5; at the bf16 FLUX.2
+    and Krea-2 compute in the bound is 8 copies and covers them. Not run here: no CPU bf16 matmul in tests."""
+    transformer = _gguf_transformer()
+    patch = _gguf_patch(kind)
+    reserved = peak_dequant_transient_bytes(transformer, torch.float32) + sidecar_residual_bytes(
+        transformer, [patch], PREFIX, torch.float32, weights_resident=True
+    )
+
+    apply_custom_layers_to_model(transformer)
+    mode = _PeakAllocation()
+    with (
+        torch.no_grad(),
+        LayerPatcher.apply_smart_model_patches(
+            model=transformer, patches=[(patch, 1.0)], prefix=PREFIX, dtype=torch.float32, force_sidecar_patching=True
+        ),
+    ):
+        x = torch.randn(1, 2, _W)
+        with mode:
+            transformer.norm_out.linear(x)
+
+    weight_copy = _W * _W * torch.float32.itemsize
+    assert mode.peak <= reserved, (reserved / weight_copy, mode.peak / weight_copy)

@@ -34,6 +34,7 @@ from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.torch
 )
 from invokeai.backend.model_manager.taxonomy import BaseModelType, Flux2VariantType, ModelFormat, ModelType
 from invokeai.backend.patches.layer_patcher import LayerPatcher
+from invokeai.backend.patches.model_patch_raw import ModelPatchRaw
 from invokeai.backend.quantization.int8_convrot import Int8ConvrotLinear
 from invokeai.backend.stable_diffusion.diffusion.conditioning_data import ConditioningFieldData, FLUXConditioningInfo
 from invokeai.backend.util import attention
@@ -317,7 +318,7 @@ def test_packed_output_axis_dora_adds_to_transformer_reservation(tmp_path, monke
         ref_image_seq_len=0,
         text_seq_len=TEXT_TOKENS,
         batch_size=1,
-        lora_count=1,
+        lora_patches=[(ModelPatchRaw({}), strength)],
         device=torch.device("cpu"),
         dtype=torch.bfloat16,
     )
@@ -434,7 +435,7 @@ def test_with_control_and_a_reference_image_the_hints_are_reserved_over_the_whol
         ref_image_seq_len=REFERENCE_TOKENS,
         text_seq_len=TEXT_TOKENS,
         batch_size=1,
-        lora_count=0,
+        lora_patches=[],
         device=torch.device("cpu"),
         dtype=torch.bfloat16,
     )
