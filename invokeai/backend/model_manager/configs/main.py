@@ -60,7 +60,7 @@ from invokeai.backend.model_manager.configs.identification_utils import (
     state_dict_has_any_keys_starting_with,
 )
 from invokeai.backend.model_manager.configs.qwen3_encoder import _SDNQ_LOADABLE_QWEN_ARCHITECTURES
-from invokeai.backend.model_manager.model_on_disk import ModelOnDisk
+from invokeai.backend.model_manager.model_on_disk import ModelOnDisk, read_shard_index_weight_map
 from invokeai.backend.model_manager.qwen_image_controlnet_keys import is_qwen_image_instantx_controlnet
 from invokeai.backend.model_manager.taxonomy import (
     AnimaVariantType,
@@ -1376,18 +1376,17 @@ class Main_Checkpoint_SD3_Config(Checkpoint_Config_Base, Main_Config_Base, Confi
     def from_model_on_disk(cls, mod: ModelOnDisk, override_fields: dict[str, Any]) -> Self:
         from invokeai.backend.sd3.safetensors_checkpoint import (
             build_sd3_checkpoint_transformer,
-            open_sd3_checkpoint,
+            read_sd3_checkpoint_header,
         )
 
         raise_if_not_file(mod)
         raise_for_override_fields(cls, override_fields)
 
         try:
-            with open_sd3_checkpoint(mod.path) as checkpoint:
-                if checkpoint is None:
-                    raise NotAMatchError("file does not look like a native SD3 MMDiT safetensors checkpoint")
-                header, _ = checkpoint
-                model = build_sd3_checkpoint_transformer(header.tensors)
+            header = read_sd3_checkpoint_header(mod.path)
+            if header is None:
+                raise NotAMatchError("file does not look like a native SD3 MMDiT safetensors checkpoint")
+            model = build_sd3_checkpoint_transformer(header.tensors)
         except ValueError as e:
             raise InvalidMatchError(f"this SD3 safetensors transformer cannot be loaded: {e}") from None
 
@@ -2186,11 +2185,10 @@ def _missing_weight_shards(folder: Path) -> list[str]:
             missing.update(name for name in names if not (folder / name).is_file())
     for index_path in folder.glob("*.safetensors.index.json"):
         try:
-            weight_map = get_config_dict_or_raise(index_path).get("weight_map")
-        except NotAMatchError as e:
+            weight_map = read_shard_index_weight_map(index_path)
+        except (OSError, ValueError) as e:
             raise InvalidMatchError(f"the shard index '{folder.name}/{index_path.name}' cannot be read ({e}).") from e
-        if isinstance(weight_map, dict):
-            missing.update(str(shard) for shard in weight_map.values() if not (folder / str(shard)).is_file())
+        missing.update(shard for shard in weight_map.values() if not (folder / shard).is_file())
     return sorted(missing)
 
 
