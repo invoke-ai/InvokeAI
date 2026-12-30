@@ -238,6 +238,8 @@ def test_truncated_native_checkpoint_is_refused_at_install(tmp_path):
     refusal = result.details[Main_Checkpoint_SD3_Config.__name__]
     assert isinstance(refusal, InvalidMatchError)
     assert "invalid safetensors file" in str(refusal)
+    assert str(path) not in str(refusal)  # The installer prefixes the refusal with the model path.
+    assert "tensor data extends past the end of the file" in str(refusal)
 
 
 def test_corrupt_header_fallback_never_reads_past_the_format_limit(tmp_path, monkeypatch):

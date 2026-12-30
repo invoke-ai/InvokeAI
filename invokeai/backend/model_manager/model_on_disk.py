@@ -158,10 +158,14 @@ def _safetensors_json_float(value: str) -> float:
 
 
 def read_safetensors_index(path: Path) -> tuple[dict[str, Any], dict[str, str] | None]:
-    """Read a complete safetensors file's tensor descriptors and optional string metadata without mapping it.
+    """Read tensor descriptors and optional string metadata without mapping the file or reading tensor data.
 
-    Probes that used `safe_open` require a valid payload layout, even when they only use keys or metadata.
-    The looser `read_safetensors_header` also accepts header-only fixtures used for tensor shape inspection.
+    Tensor shapes, dtypes and offsets must describe the complete payload exactly. Use `read_safetensors_header`
+    for shape inspection when the file may contain only a header.
+
+    Raises:
+        SafetensorError: The header or payload layout is invalid.
+        OSError: The file could not be opened or read.
     """
     not_safetensors = f"{path} is not a safetensors file"
     try:
@@ -237,12 +241,14 @@ def read_safetensors_index(path: Path) -> tuple[dict[str, Any], dict[str, str] |
         if (
             type(start) is not int
             or type(end) is not int
-            or not 0 <= start <= end <= payload_size
+            or not 0 <= start <= end
             or count * bits > _USIZE_MAX
             or remainder
             or end - start != size
         ):
             raise SafetensorError(invalid_entry)
+        if end > payload_size:
+            raise SafetensorError(f"tensor data extends past the end of the file (tensor '{key}')")
         offsets.append((start, end))
 
     position = 0

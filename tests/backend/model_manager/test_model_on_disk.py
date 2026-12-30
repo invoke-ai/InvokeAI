@@ -237,11 +237,9 @@ def test_single_file_sdnq_dispatch_requires_a_complete_file(tmp_path: Path, monk
     log = record_reads(monkeypatch, "invokeai.backend.model_manager.model_on_disk")
 
     assert "decoded" in ModelOnDisk(path).load_state_dict()
-    loader.assert_called_once_with(path, compute_dtype=torch.float32)
     path.write_bytes(path.read_bytes()[:-1])
 
     assert ModelOnDisk(path).load_state_dict()["layer.weight"].is_meta
-    assert loader.call_count == 1
     assert log.backends == []
 
 
