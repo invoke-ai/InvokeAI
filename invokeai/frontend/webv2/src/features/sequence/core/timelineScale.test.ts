@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   fitPps,
   formatTimecode,
+  parseTimecode,
   MAX_PPS,
   MIN_PPS,
   ppsToSlider,
@@ -62,5 +63,28 @@ describe('snapDelta', () => {
     expect(snapDelta(95, [0, 50], [100, 200], 10)).toBe(100);
     expect(snapDelta(147, [0, 50], [100, 200], 10)).toBe(150);
     expect(snapDelta(120, [0, 50], [100, 200], 10)).toBe(120);
+  });
+});
+
+describe('parseTimecode', () => {
+  it.each([
+    ['24', { den: 1, num: 24 }],
+    ['25', { den: 1, num: 25 }],
+    ['29.97', { den: 1001, num: 30000 }],
+  ])('reads back every frame it shows at %s fps', (_name, fps) => {
+    const frame = (SECOND * fps.den) / fps.num;
+    for (let index = 0; index < 4000; index += 7) {
+      expect(parseTimecode(formatTimecode(index * frame, fps), fps)).toBe(index * frame);
+    }
+  });
+
+  it('takes unpadded fields and refuses what no frame shows', () => {
+    const fps = { den: 1, num: 24 };
+    expect(parseTimecode(' 0:1.5 ', fps)).toBe(SECOND + 5 * (SECOND / 24));
+    expect(parseTimecode('00:01.24', fps)).toBeNull();
+    expect(parseTimecode('00:61.00', fps)).toBeNull();
+    expect(parseTimecode('1.5', fps)).toBeNull();
+    // Past what a tick count holds exactly.
+    expect(parseTimecode('999999999999:00.00', fps)).toBeNull();
   });
 });

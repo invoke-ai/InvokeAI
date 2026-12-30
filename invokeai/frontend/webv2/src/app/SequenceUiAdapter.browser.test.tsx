@@ -1,6 +1,7 @@
-import type { SequenceRenderPort } from '@features/sequence';
+import type { SequenceGenerationPort, SequenceRenderPort } from '@features/sequence';
 import type { ReactNode } from 'react';
 
+import { itemProgressStore } from '@features/queue/data/itemProgressStore';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -8,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SequenceUiAdapterProvider } from './SequenceUiAdapter';
 
 let renderPort: SequenceRenderPort;
+let generationPort: SequenceGenerationPort;
 const submitPrebuiltGraph = vi.fn();
 const galleryQueries = vi.hoisted(() => ({
   destinations: [] as string[],
@@ -26,15 +28,27 @@ vi.mock('@features/sequence', async (importOriginal) => ({
     renderPort = value;
     return children;
   },
+  SequenceGenerationProvider: ({ children, value }: { children: ReactNode; value: SequenceGenerationPort }) => {
+    generationPort = value;
+    return children;
+  },
 }));
 const project = {
   widgetInstances: {
     'gallery-1': { state: { values: { autoAddBoardId: 'shared', projectBoardId: 'inbox' } }, typeId: 'gallery' },
   },
+  queue: {
+    items: [
+      { backendItemIds: [11, 12], id: 'run-1', snapshot: { sequenceTarget: { segmentId: 's1' } }, status: 'running' },
+      { backendItemIds: [], id: 'run-2', snapshot: { sequenceTarget: { segmentId: 's2' } }, status: 'pending' },
+      { backendItemIds: [13], id: 'run-3', snapshot: { sequenceTarget: { segmentId: 's3' } }, status: 'completed' },
+    ],
+  },
   workflows: { entries: [] },
 };
 vi.mock('@workbench/WorkbenchContext', () => ({
   useActiveProjectId: () => 'project-1',
+  useActiveProjectSelector: <Selected,>(selector: (value: never) => Selected) => selector(project as never),
   useWorkbenchInternalStore: () => ({
     commands: { generation: { submitPrebuiltGraph } },
     getSnapshot: () => ({ scopedDefaults: {} }),
@@ -104,5 +118,29 @@ describe('submitRender', () => {
         expect.objectContaining({ galleryBoardId: 'inbox', graph: expect.objectContaining({ id: 'graph-for-inbox' }) })
       )
     );
+  });
+});
+
+describe('runProgress', () => {
+  it('follows the backend item of the run that is running, says a queued run waits, and forgets finished ones', async () => {
+    const image = { dataUrl: 'data:image/png;base64,AA==', height: 9, width: 16 };
+    const progress = () => generationPort.runProgress;
+    expect(progress().get('run-1')).toEqual({ image: null, message: null, waiting: false });
+    expect(progress().get('run-2')).toEqual({ image: null, message: null, waiting: true });
+    expect(progress().get('run-3')).toBeUndefined();
+
+    const heard = vi.fn();
+    const unsubscribe = progress().subscribe(heard);
+    // Item 11 finished first; its last progress lingers while 12 runs.
+    await act(() => itemProgressStore.set(11, { image: null, message: 'Saving video', percentage: 1 }));
+    // Until 12 reports, 11 is the one with progress.
+    expect(progress().get('run-1')?.message).toBe('Saving video');
+    await act(() => itemProgressStore.set(12, { image, message: 'Denoising 3/30', percentage: 0.1 }));
+    expect(progress().get('run-1')).toEqual({ image, message: 'Denoising 3/30', waiting: false });
+    expect(heard).toHaveBeenCalled();
+    // Equal reads are the same value, as useSyncExternalStore needs.
+    expect(progress().get('run-1')).toBe(progress().get('run-1'));
+    unsubscribe();
+    itemProgressStore.clearAll();
   });
 });

@@ -1,4 +1,5 @@
-import type { SequenceProjectPort, SequenceRenderPort } from '@features/sequence';
+import type { SequenceGenerationPort, SequenceProjectPort, SequenceRenderPort } from '@features/sequence';
+import type { WorkbenchInternalStore } from '@workbench/workbenchStore';
 import type { ReactNode } from 'react';
 
 import { getGalleryAutoAddBoardId } from '@features/gallery/contracts';
@@ -7,13 +8,20 @@ import {
   getCachedGalleryBoard,
   getGalleryBoardDestinationIds,
 } from '@features/gallery/queries';
-import { SequenceProjectProvider, SequenceRenderProvider } from '@features/sequence';
+import { useModelsSelector } from '@features/models';
+import { getItemProgress, subscribeItemProgress } from '@features/queue/react';
+import { SequenceGenerationProvider, SequenceProjectProvider, SequenceRenderProvider } from '@features/sequence';
+import {
+  getVideoWidgetValidationReasons,
+  normalizeVideoWidgetValues,
+  syncVideoWidgetValuesWithModels,
+} from '@features/video';
 import { captureAccountScope, isAccountScopeCurrent } from '@platform/state/accountLifecycle';
 import { getCachedAutoBoardId } from '@workbench/invocationPreparation';
 import { findWorkflowKeepingProjectWhole } from '@workbench/projects/projectHalves';
-import { getResolvedProjectWidgetValues } from '@workbench/widgetState';
-import { useActiveProjectId, useWorkbenchInternalStore } from '@workbench/WorkbenchContext';
-import { useMemo } from 'react';
+import { getProjectWidgetValues, getResolvedProjectWidgetValues } from '@workbench/widgetState';
+import { useActiveProjectId, useActiveProjectSelector, useWorkbenchInternalStore } from '@workbench/WorkbenchContext';
+import { useDeferredValue, useMemo } from 'react';
 
 // The walk covers every workflow item and the port asks on each store notification: walk each collection once.
 const blockingWorkflows = new WeakMap<object, string | null>();
@@ -82,9 +90,114 @@ export const SequenceUiAdapterProvider = ({ children }: { children: ReactNode })
     [projectId, store]
   );
 
+  const generationPort = useSequenceGenerationPort(projectId);
+
   return (
     <SequenceProjectProvider value={port}>
-      <SequenceRenderProvider value={renderPort}>{children}</SequenceRenderProvider>
+      <SequenceRenderProvider value={renderPort}>
+        <SequenceGenerationProvider value={generationPort}>{children}</SequenceGenerationProvider>
+      </SequenceRenderProvider>
     </SequenceProjectProvider>
   );
+};
+
+const samePending = (left: SequenceGenerationPort['pending'], right: SequenceGenerationPort['pending']) =>
+  left.length === right.length &&
+  left.every(
+    (item, index) => item.queueItemId === right[index]!.queueItemId && item.segmentId === right[index]!.segmentId
+  );
+
+type RunProgress = NonNullable<ReturnType<SequenceGenerationPort['runProgress']['get']>>;
+
+const sameRunProgress = (left: RunProgress | undefined, right: RunProgress | undefined) =>
+  left === right ||
+  (!!left && !!right && left.waiting === right.waiting && left.message === right.message && left.image === right.image);
+
+const WAITING: RunProgress = { image: null, message: null, waiting: true };
+
+/**
+ * Each region run's progress, derived on read from the project's queue and the backend items' progress, so nothing is
+ * mirrored. A read returns the previous value while it is equal, as `useSyncExternalStore` needs.
+ */
+const createRunProgress = (store: WorkbenchInternalStore, projectId: string): SequenceGenerationPort['runProgress'] => {
+  const previous = new Map<string, RunProgress>();
+  const derive = (queueItemId: string): RunProgress | undefined => {
+    const item = store.queries.getProject(projectId)?.queue.items.find((other) => other.id === queueItemId);
+    if (item?.status === 'pending') {
+      return WAITING;
+    }
+    if (item?.status !== 'running') {
+      return undefined;
+    }
+    // The last with progress in batch order is running: finished items' last progress can linger in the store.
+    const progress = (item.backendItemIds ?? [])
+      .map((id) => getItemProgress(id))
+      .filter((other) => other !== null)
+      .at(-1);
+    return { image: progress?.image ?? null, message: progress?.message || null, waiting: false };
+  };
+  return {
+    get: (queueItemId) => {
+      const next = derive(queueItemId);
+      const last = previous.get(queueItemId);
+      if (next === undefined) {
+        previous.delete(queueItemId);
+      } else if (!sameRunProgress(last, next)) {
+        previous.set(queueItemId, next);
+        return next;
+      }
+      return next && last;
+    },
+    subscribe: (listener) => {
+      const offs = [store.subscribe(listener), subscribeItemProgress(listener)];
+      return () => offs.forEach((off) => off());
+    },
+  };
+};
+
+/** Region runs read the Video panel's values and queue through the same reducer path as its Invoke. */
+const useSequenceGenerationPort = (projectId: string): SequenceGenerationPort => {
+  const store = useWorkbenchInternalStore();
+  // Deferred: each keystroke in the Video panel re-renders every region's Generate, which typing need not wait for.
+  const rawVideoValues = useDeferredValue(
+    useActiveProjectSelector((project) => getProjectWidgetValues(project, 'video'), Object.is)
+  );
+  const models = useModelsSelector(
+    (snapshot) => (snapshot.status === 'loaded' ? snapshot.models : undefined),
+    Object.is
+  );
+  const pending = useActiveProjectSelector(
+    (project) =>
+      project.queue.items.flatMap((item) =>
+        item.snapshot.sequenceTarget && (item.status === 'pending' || item.status === 'running')
+          ? [{ queueItemId: item.id, segmentId: item.snapshot.sequenceTarget.segmentId }]
+          : []
+      ),
+    samePending
+  );
+
+  // Kept apart from the Video panel values: the provider hands runs on alone, which its edits must not replace.
+  const runs = useMemo<Pick<SequenceGenerationPort, 'cancel' | 'runProgress'>>(
+    () => ({
+      cancel: (queueItemIds, quiet) =>
+        queueItemIds.forEach((queueItemId) =>
+          store.commands.queue.cancel(projectId, queueItemId, quiet ? null : undefined)
+        ),
+      runProgress: createRunProgress(store, projectId),
+    }),
+    [projectId, store]
+  );
+
+  return useMemo<SequenceGenerationPort>(() => {
+    const values = normalizeVideoWidgetValues(rawVideoValues);
+    const videoValues = values && models ? syncVideoWidgetValuesWithModels(values, models) : values;
+    return {
+      ...runs,
+      pending,
+      submit: (segments) =>
+        store.commands.generation.submitSequenceSegments({ backendSupportsCancellation: true, projectId, segments }),
+      validate: (candidate) => getVideoWidgetValidationReasons(candidate, models),
+      videoValues: videoValues?.model ? videoValues : null,
+    };
+  }, [models, pending, projectId, rawVideoValues, runs, store]);
 };

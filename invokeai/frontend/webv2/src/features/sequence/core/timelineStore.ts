@@ -1,12 +1,20 @@
 import { createItemId } from '@platform/browser/randomUuid';
 import { createExternalStoreCore } from '@platform/state/externalStoreCore';
 
-import type { ClipFramesMode, SequenceDocument } from './document';
+import type { candidateArrivals } from './candidates';
 import type { EditError, EditResult } from './edits';
 
+import { type ClipFramesMode, clipEnd, type SequenceDocument, withCandidates } from './document';
 import { clampPps } from './timelineScale';
 
-export type TimelineTool = 'select' | 'split';
+export type TimelineTool = 'select' | 'split' | 'range';
+
+/** A stretch of one clip's timeline time, picked with the range tool. */
+export interface TimelineSpan {
+  clipId: string;
+  start: number;
+  end: number;
+}
 export type TimelineRefusal = 'unreadable' | 'wholeProject';
 
 /** Where a clip being dragged or trimmed would land; drawn in place of the clip until the gesture commits. */
@@ -23,10 +31,12 @@ export interface TimelineState {
   future: readonly SequenceDocument[];
   pps: number;
   playhead: number;
-  /** The selected clip or transition. */
+  /** The selected clip, transition or region. */
   selectedId: string | null;
   collapsedTrackIds: readonly string[];
   tool: TimelineTool;
+  /** The range tool's span; workspace state, so neither saved nor undone. */
+  span: TimelineSpan | null;
   snap: boolean;
   /** Pictures drawn in video clips; view state, not saved. */
   clipFrames: ClipFramesMode;
@@ -61,8 +71,17 @@ export const createEmptySequence = (): SequenceDocument => ({
   transitions: [],
 });
 
+/** A span outlives an edit only while its clip still holds it. */
+const keepSpan = (state: TimelineState, document: SequenceDocument) => {
+  const { span } = state;
+  const clip = span && document.clips.find((candidate) => candidate.id === span.clipId);
+  return clip && span && clip.start <= span.start && span.end <= clipEnd(clip) ? span : null;
+};
+
 const keepSelection = (state: TimelineState, document: SequenceDocument) =>
-  [...document.clips, ...document.transitions].some((item) => item.id === state.selectedId) ? state.selectedId : null;
+  [...document.clips, ...document.transitions, ...document.regions].some((item) => item.id === state.selectedId)
+    ? state.selectedId
+    : null;
 
 /** One sequence document with its edit history and view state; `load` swaps in another document and drops history. */
 export const createTimelineStore = (document: SequenceDocument = createEmptySequence()) => {
@@ -79,6 +98,7 @@ export const createTimelineStore = (document: SequenceDocument = createEmptySequ
     preview: null,
     selectedId: null,
     snap: true,
+    span: null,
     tool: 'select',
     refusal: null,
     viewport: { left: 0, width: 0 },
@@ -98,6 +118,7 @@ export const createTimelineStore = (document: SequenceDocument = createEmptySequ
       [to]: [...state[to], state.document].slice(-HISTORY_LIMIT),
       preview: null,
       selectedId: keepSelection(state, target),
+      span: keepSpan(state, target),
     });
   };
 
@@ -126,11 +147,22 @@ export const createTimelineStore = (document: SequenceDocument = createEmptySequ
         past: [...state.past, state.document].slice(-HISTORY_LIMIT),
         preview: null,
         selectedId: keepSelection(state, result.document),
+        span: keepSpan(state, result.document),
       });
       return null;
     },
+    /** Adds run results to every document in the history too, so neither undo nor redo drops them. */
+    absorbCandidates: (arrivals: NonNullable<ReturnType<typeof candidateArrivals>>) => {
+      const { document, future, past } = store.getSnapshot();
+      const add = (doc: SequenceDocument) => withCandidates(doc, arrivals);
+      const next = add(document);
+      // Nothing new (an echo of what is shown): no notification, so no write back to the project.
+      if (next !== document) {
+        patch({ document: next, future: future.map(add), past: past.map(add) });
+      }
+    },
     load: (next: SequenceDocument) =>
-      patch({ document: next, future: [], past: [], preview: null, refusal: null, selectedId: null }),
+      patch({ document: next, future: [], past: [], preview: null, refusal: null, selectedId: null, span: null }),
     /** Shows nothing and refuses edits, for `refusal`, until a document loads. */
     refuse: (refusal: TimelineRefusal, blockingWorkflow: string | null = null) =>
       patch({
@@ -141,6 +173,7 @@ export const createTimelineStore = (document: SequenceDocument = createEmptySequ
         preview: null,
         refusal,
         selectedId: null,
+        span: null,
       }),
     redo: () => step('future'),
     rememberMedia: (videoName: string, ticks: number) =>
@@ -153,7 +186,8 @@ export const createTimelineStore = (document: SequenceDocument = createEmptySequ
     setPreview: (preview: ClipPreview | null) => patch({ preview }),
     setClipFrames: (clipFrames: ClipFramesMode) => patch({ clipFrames }),
     setSnap: (snap: boolean) => patch({ snap }),
-    setTool: (tool: TimelineTool) => patch({ tool }),
+    setSpan: (span: TimelineSpan | null) => patch({ span }),
+    setTool: (tool: TimelineTool) => patch({ span: null, tool }),
     setViewport: (left: number, width: number) => patch({ viewport: { left, width } }),
     toggleCollapsed: (trackId: string) => {
       const { collapsedTrackIds } = store.getSnapshot();

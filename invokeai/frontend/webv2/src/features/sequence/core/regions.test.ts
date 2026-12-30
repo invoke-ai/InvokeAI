@@ -5,7 +5,7 @@ import type { ModelFrameGrid } from './regions';
 import type { FrameRate } from './ticks';
 
 import { parseSequenceDocument } from './document';
-import { fitRegionToModel, regionMode, segmentFrameCounts } from './regions';
+import { fitRegionToModel, modelSpanTicks, regionMode, segmentFrameCounts } from './regions';
 import { FORMAT_24, makeDocument, makeKeyframe, makeRegion, SECOND } from './sequence.testing';
 
 /** `multiple * k + offset` frames, at least one step, as the Video panel snaps LTX-2 (8k+1) and Wan (4k+1). */
@@ -50,6 +50,19 @@ describe('segmentFrameCounts', () => {
     expect(segmentFrameCounts(region, LTX_LIKE)).toEqual([25, 49, 9]);
     // 16, 32, 4.8 frames -> nearest 4k+1: 17, 33, 5.
     expect(segmentFrameCounts(region, WAN_LIKE)).toEqual([17, 33, 5]);
+  });
+
+  it('takes the nearest of fixed frame-count choices', () => {
+    // MiniMax H3 offers 90 + 17i frames at 24 fps; 3 s is 72 frames, nearest 90; 5 s is 120, nearest 124.
+    const choices = [90, 107, 124, 141];
+    const fixed: ModelFrameGrid = {
+      fps: 24,
+      maxFrames: 141,
+      snap: (frames) =>
+        choices.reduce((best, choice) => (Math.abs(choice - frames) < Math.abs(best - frames) ? choice : best)),
+    };
+    expect(segmentFrameCounts(makeRegion('r', { duration: 3 * SECOND }), fixed)).toEqual([90]);
+    expect(segmentFrameCounts(makeRegion('r', { duration: 5 * SECOND }), fixed)).toEqual([124]);
   });
 
   it('caps a segment at the model maximum', () => {
@@ -147,5 +160,27 @@ describe('fitRegionToModel edge shapes', () => {
   it('never shrinks a segment below one sequence frame', () => {
     const tiny: ModelFrameGrid = gridOf(100, 1, 0, 1);
     expect(fitRegionToModel(makeRegion('r', { duration: SECOND }), tiny, FPS_24).duration).toBe(30_000);
+  });
+});
+
+describe('modelSpanTicks', () => {
+  const FPS_24 = { den: 1, num: 24 };
+  it('picks the nearest length the model makes that fits the room, in sequence frames', () => {
+    // 1 s at 16 fps asks for 16 frames; Wan makes 17 (4n + 1), 17/16 s, 25.5 sequence frames, floored to 25.
+    expect(modelSpanTicks(SECOND, 10 * SECOND, WAN_LIKE, FPS_24)).toBe(25 * (SECOND / 24));
+    // Too little room for 17 frames: 13 frames, 19.5 sequence frames, floored to 19.
+    expect(modelSpanTicks(SECOND, 19.9 * (SECOND / 24), WAN_LIKE, FPS_24)).toBe(19 * (SECOND / 24));
+    // Up to the model's shortest run when the request is shorter.
+    expect(modelSpanTicks(SECOND / 24, 10 * SECOND, LTX_LIKE, FPS_24)).toBe(9 * (SECOND / 24));
+  });
+
+  it('never runs past the end of the video it asks for', () => {
+    // Wan's 81 frames at 16 fps last 5.0625 s: 151.875 frames at 30 fps, so 151, not 152 that would show black.
+    const fps30 = { den: 1, num: 30 };
+    expect(modelSpanTicks(5 * SECOND, 10 * SECOND, WAN_LIKE, fps30)).toBe(151 * (SECOND / 30));
+  });
+
+  it('is null when not even the shortest run fits', () => {
+    expect(modelSpanTicks(SECOND / 24, SECOND / 4, LTX_LIKE, FPS_24)).toBeNull();
   });
 });

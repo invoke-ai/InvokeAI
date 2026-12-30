@@ -101,6 +101,7 @@ import {
   withoutGalleryItemsLeavingView,
 } from '@features/gallery/contracts';
 import { areJsonValuesStructurallyEqual } from '@platform/core/json';
+import { wrapSeed } from '@platform/core/seed';
 import { describeError } from '@platform/logging/normalize';
 import { WIDGET_REGIONS } from '@workbench/layoutContracts';
 import { prependProjectEvent, PROJECT_EVENT_LIMIT } from '@workbench/projectEvents';
@@ -182,6 +183,7 @@ import {
   selectsLandedResult,
   withoutSubmissionRetry,
 } from '@features/queue/contracts';
+import { addSegmentCandidates, type SegmentTarget } from '@features/sequence';
 import {
   clearDeletedUpscaleInput,
   cloneUpscaleWidgetValues,
@@ -471,6 +473,14 @@ type WorkbenchReducerAction =
       width: number;
       height: number;
       galleryBoardId: string | null;
+      backendSupportsCancellation: boolean;
+    }
+  | {
+      /** Timeline region runs: one Video run per segment, to the gallery; their videos become the segment's candidates. */
+      type: 'submitSequenceSegments';
+      projectId: string;
+      runtime: Pick<InvocationRuntimeInputs, 'boardDestinationIds'>;
+      segments: readonly { target: SegmentTarget; values: VideoWidgetValues }[];
       backendSupportsCancellation: boolean;
     }
   | {
@@ -3957,6 +3967,33 @@ const routeGalleryResultVideos = (
   }));
 };
 
+/**
+ * A region run's videos join its segment's candidates in the stored sequence; the timeline reads them from there.
+ * `backendItemId` (known for a partial result) places the videos in the batch, which fixes their seed.
+ */
+const routeSequenceCandidates = (
+  project: Project,
+  queueItem: QueueItem | undefined,
+  videos: readonly GeneratedVideoContract[],
+  backendItemId?: number
+): Project => {
+  const target = queueItem?.snapshot.sequenceTarget;
+  if (!queueItem || !target || videos.length === 0) {
+    return project;
+  }
+  const submission = queueItem.snapshot.backendSubmission;
+  const [first, step] = submission.kind === 'generate' ? [submission.seed, submission.seedStep] : [0, 0];
+  const place = backendItemId === undefined ? -1 : (queueItem.backendItemIds?.indexOf(backendItemId) ?? -1);
+  const sequence = addSegmentCandidates(
+    project.sequence,
+    target,
+    queueItem.id,
+    videos.map((video) => ({ index: place < 0 ? null : place, videoName: video.videoName })),
+    (index) => wrapSeed(first + index * step)
+  );
+  return sequence === project.sequence ? project : { ...project, sequence };
+};
+
 const routeQueueItemPartialResults = (
   project: Project,
   queueItemId: string,
@@ -3979,13 +4016,18 @@ const routeQueueItemPartialResults = (
 
   if (destination === 'gallery') {
     // A run's video is its primary output; it takes the selection over any images routed alongside it.
-    return routeGalleryResultVideos(
-      updateGalleryWithResultImages(nextProject, images, defaults, holds.gallery),
-      queueItemId,
+    return routeSequenceCandidates(
+      routeGalleryResultVideos(
+        updateGalleryWithResultImages(nextProject, images, defaults, holds.gallery),
+        queueItemId,
+        videos,
+        defaults,
+        holds.gallery,
+        nextProject
+      ),
+      queueItem,
       videos,
-      defaults,
-      holds.gallery,
-      nextProject
+      backendItemId
     );
   }
 
@@ -4046,13 +4088,17 @@ const routeQueueItemResults = (
   }));
 
   if (destination === 'gallery') {
-    return routeGalleryResultVideos(
-      updateGalleryWithResultImages(nextProject, images, defaults, holds.gallery),
-      queueItemId,
-      videos,
-      defaults,
-      holds.gallery,
-      nextProject
+    return routeSequenceCandidates(
+      routeGalleryResultVideos(
+        updateGalleryWithResultImages(nextProject, images, defaults, holds.gallery),
+        queueItemId,
+        videos,
+        defaults,
+        holds.gallery,
+        nextProject
+      ),
+      queueItem,
+      videos
     );
   }
 
@@ -4359,6 +4405,43 @@ const submitModelOnlyUpscale = (
     true
   );
 };
+
+/** Each segment queues as a Video panel run of its own values, keeping the project's invocation route. */
+const submitSequenceSegments = (
+  project: Project,
+  defaults: ScopedDefaults,
+  {
+    backendSupportsCancellation,
+    runtime,
+    segments,
+  }: Extract<WorkbenchReducerAction, { type: 'submitSequenceSegments' }>
+): Project =>
+  segments.reduce((current, { target, values }) => {
+    if (!values.model) {
+      return current;
+    }
+    const resolved: VideoWidgetValues = { ...values, seed: resolveVideoSeed(values) };
+    const graph = compileVideoGraph(resolved, values.model).graph;
+    const widgetStates = getWidgetStatesSnapshot(current.widgetInstances);
+    widgetStates.video = { ...widgetStates.video, graphId: graph.id, values: { ...cloneVideoWidgetValues(resolved) } };
+    const route: InvocationRoute = { ...current.invocation, destination: 'gallery', sourceId: 'video' };
+    const enqueued = enqueueCompiledSnapshot(
+      current,
+      defaults,
+      route,
+      runtime,
+      { graph, widgetStates },
+      backendSupportsCancellation,
+      undefined,
+      false,
+      true
+    );
+    const [item, ...rest] = enqueued.queue.items;
+    return {
+      ...enqueued,
+      queue: { items: [{ ...item!, snapshot: { ...item!.snapshot, sequenceTarget: target } }, ...rest] },
+    };
+  }, project);
 
 const enqueuePrebuiltGraph = (
   project: Project,
@@ -5717,6 +5800,15 @@ const reduceWorkbenchAction = (
         state,
         updateProjectById(state, action.projectId, (project) =>
           submitModelOnlyUpscale(project, state.scopedDefaults, action)
+        ),
+        action.projectId
+      );
+    }
+    case 'submitSequenceSegments': {
+      return withEnqueuedRun(
+        state,
+        updateProjectById(state, action.projectId, (project) =>
+          submitSequenceSegments(project, state.scopedDefaults, action)
         ),
         action.projectId
       );

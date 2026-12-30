@@ -25,6 +25,7 @@ import {
   Redo2Icon,
   ClapperboardIcon,
   ScissorsIcon,
+  TextCursorInputIcon,
   Undo2Icon,
 } from 'lucide-react';
 import { useCallback, useMemo, useState } from 'react';
@@ -84,6 +85,7 @@ export const TimelineToolbar = ({ onAddVideo }: { onAddVideo: (item: GalleryItem
   const addAudioTrack = useCallback(() => edit((doc) => addTrack(doc, 'audio')), [edit]);
   const selectTool = useCallback(() => store.setTool('select'), [store]);
   const splitTool = useCallback(() => store.setTool('split'), [store]);
+  const rangeTool = useCallback(() => store.setTool('range'), [store]);
   const zoomIn = useCallback(() => store.setPps(store.getSnapshot().pps * ZOOM_STEP), [store]);
   const zoomOut = useCallback(() => store.setPps(store.getSnapshot().pps / ZOOM_STEP), [store]);
   const handleSlide = useCallback(
@@ -132,6 +134,12 @@ export const TimelineToolbar = ({ onAddVideo }: { onAddVideo: (item: GalleryItem
         icon={ScissorsIcon}
         label={t('widgets.timeline.splitTool')}
         onCheckedChange={splitTool}
+      />
+      <ToggleIconButton
+        checked={tool === 'range'}
+        icon={TextCursorInputIcon}
+        label={t('widgets.timeline.rangeTool')}
+        onCheckedChange={rangeTool}
       />
       <Separator h="5" orientation="vertical" />
       <GalleryPickerPopover accept={ACCEPT_VIDEO} label={t('widgets.timeline.addVideo')} onPick={onAddVideo}>

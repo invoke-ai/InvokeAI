@@ -13,7 +13,8 @@ import { createRoot, type Root } from 'react-dom/client';
 import { I18nextProvider, initReactI18next } from 'react-i18next';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { SequenceRenderProvider } from './SequenceProjectContext';
+import { stubGenerationPort } from './generation.testing';
+import { SequenceGenerationProvider, SequenceRenderProvider } from './SequenceProjectContext';
 import { TimelineStoreProvider } from './TimelineContext';
 import { TimelineEditor } from './TimelineWidgetView';
 
@@ -49,11 +50,13 @@ const openDialog = async (store: TimelineStore, port: SequenceRenderPort) => {
           <QueryClientProvider client={new QueryClient()}>
             <DndContext>
               <SequenceRenderProvider value={port}>
-                <TimelineStoreProvider value={store}>
-                  <div style={{ display: 'flex', height: 360, width: 1200 }}>
-                    <TimelineEditor runtime={runtime} />
-                  </div>
-                </TimelineStoreProvider>
+                <SequenceGenerationProvider value={stubGenerationPort()}>
+                  <TimelineStoreProvider value={store}>
+                    <div style={{ display: 'flex', height: 360, width: 1200 }}>
+                      <TimelineEditor runtime={runtime} />
+                    </div>
+                  </TimelineStoreProvider>
+                </SequenceGenerationProvider>
               </SequenceRenderProvider>
             </DndContext>
           </QueryClientProvider>
