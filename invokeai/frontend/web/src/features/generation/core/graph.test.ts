@@ -773,8 +773,14 @@ describe('compileGenerateGraph', () => {
       vae: fluxVae,
     });
 
-    expect(getNodeByType(graph, 'flux_kontext')).toBeDefined();
+    const kontext = getNodeByType(graph, 'flux_kontext');
+    expect(kontext).toBeDefined();
     expect(getEdge(graph, 'denoise_latents', 'kontext_conditioning')?.source.node_id).toContain('flux_kontext_collect');
+    const prep = getEdge(graph, kontext?.id ?? '', 'image')?.source.node_id ?? '';
+    expect(graph.nodes[prep]).toMatchObject({
+      images: [{ image_name: 'reference.png' }],
+      type: 'flux_kontext_image_prep',
+    });
   });
 
   it('wires FLUX.2 built-in reference images into denoise', () => {
@@ -802,6 +808,21 @@ describe('compileGenerateGraph', () => {
 
     expect(getEdge(graph, 'pos_cond', 'reference_images')).toBeDefined();
     expect(getEdge(graph, 'denoise_latents', 'reference_latents')).toBeDefined();
+  });
+
+  it('encodes a Qwen Image Edit reference at about one megapixel, whatever the size of the photo', () => {
+    const photo = { original: { image: { height: 3024, image_name: 'photo.jpg', width: 4032 } } };
+    const graph = compile(
+      { ...qwenImageModel, variant: 'edit' },
+      {
+        referenceImages: [
+          { config: { image: photo, type: 'qwen_image_reference_image' }, id: 'ref-qwen', isEnabled: true },
+        ],
+      }
+    );
+
+    const encode = getEdge(graph, 'denoise_latents', 'reference_latents')?.source.node_id ?? '';
+    expect(graph.nodes[encode]).toMatchObject({ height: 896, type: 'qwen_image_i2l', width: 1184 });
   });
 
   describe('Qwen-Image-2.1 reference images', () => {
