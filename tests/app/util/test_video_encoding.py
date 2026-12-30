@@ -8,6 +8,7 @@ upload trimmed by Frame Range from Video came back as 1920x1088 while the DTO re
 input frames exactly.
 """
 
+from fractions import Fraction
 from pathlib import Path
 
 import imageio.v2 as iio2
@@ -15,7 +16,7 @@ import numpy as np
 import pytest
 
 from invokeai.app.invocations.video_frame_extract_range import _validate_even_dimensions
-from invokeai.app.util.video_encoding import make_mp4_writer, write_stereo_wav
+from invokeai.app.util.video_encoding import exact_frame_rate, make_mp4_writer, write_stereo_wav
 
 
 @pytest.mark.ffmpeg
@@ -215,3 +216,23 @@ def test_validate_even_dimensions_accepts_even_and_rejects_odd() -> None:
         _validate_even_dimensions(833, 480, "odd-width.mp4")
     with pytest.raises(ValueError, match="even dimensions"):
         _validate_even_dimensions(832, 481, "odd-height.mp4")
+
+
+@pytest.mark.parametrize(
+    "probed,stored",
+    [
+        # Probe-shaped (two-decimal) NTSC rates are written as the camera's exact rational.
+        (23.98, Fraction(24000, 1001)),
+        (29.97, Fraction(30000, 1001)),
+        (59.94, Fraction(60000, 1001)),
+        (30000 / 1001, Fraction(30000, 1001)),
+        # Anything else as its two-decimal value, so the file probes back to the rate it was written at.
+        (12.5, Fraction(25, 2)),
+        (14.985, Fraction(1498, 100)),
+        (16, Fraction(16)),
+        (24.0, Fraction(24)),
+        (30, Fraction(30)),
+    ],
+)
+def test_exact_frame_rate_keeps_ntsc_exact_and_other_rates_at_two_decimals(probed: float, stored: Fraction) -> None:
+    assert exact_frame_rate(probed) == stored

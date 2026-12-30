@@ -497,9 +497,8 @@ def test_fractional_bridge_entry_mismatch_falls_back_before_bridge_work(tmp_path
     source_layout = read_h264_layout(sources[0])
     assert source_layout is not None
     assert source_layout.sample_entry == writer_sample_entry(WIDTH, HEIGHT, fps)
-    assert source_layout.sample_entry != _bridge_sample_entry((WIDTH, HEIGHT), fps)
-    plan_fps = source_layout.time_scale / source_layout.frame_duration
-    assert plan_fps != pytest.approx(fps, rel=1e-9)
+    # The writer stores 24000/1001 exactly, so the bridge encoder matches it; force a mismatch.
+    assert source_layout.sample_entry == _bridge_sample_entry((WIDTH, HEIGHT), fps)
     bridge_work = []
 
     def fail_bridge(*args, **kwargs):
