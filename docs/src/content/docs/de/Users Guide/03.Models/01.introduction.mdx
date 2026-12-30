@@ -1,7 +1,7 @@
 ---
 title: Modelle für die Mediengenerierung verwalten
 description: Installieren, bearbeiten und pflegen Sie Bild- und Videomodelle im Model Manager und fügen Sie API-Schlüssel dafür hinzu.
-lastUpdated: 2026-12-20
+lastUpdated: 2026-12-30
 ---
 
 import { Card, CardGrid, LinkCard, Steps } from '@astrojs/starlight/components';
@@ -97,10 +97,11 @@ Fügen Sie eine Quelle in **Search or add** ein. Das Feld erkennt, was Sie einge
 | Eine Modelldatei auf dem Server, per absolutem Pfad | `/data/loras/style.safetensors` | **Pull** | Installiert die Datei. Ein Pfad gilt nur dann als Datei, wenn er auf eine Modelldateiendung endet (`.safetensors`, `.ckpt`, `.pt`, `.pth`, `.bin`, `.gguf`, `.onnx`). Pfade auf `.pkl` oder `.sft` gelten ebenfalls als Dateien; ihre Installation wird mit Begründung abgelehnt. |
 | Ein Ordner auf dem Server, per absolutem Pfad | `/data/loras/Illustrious v1.0` | **Scan** | Jeder absolute Pfad ohne Modelldateiendung ist ein Ordner, auch mit einem Punkt im Namen. Listet die Modelldateien im Ordner auf und zeigt, welche installiert sind, um eine oder alle zu installieren. **Stop** bricht einen langsamen Scan ab. |
 
-Text, der mit `./` oder `../` beginnt oder auf eine Modelldateiendung wie `.safetensors` endet, wird als Suchbegriff behandelt, sofern er kein absoluter Pfad und keine URL ist. Anderer Text in der Form `owner/name` wird als HuggingFace-Repo-ID verstanden. Verwenden Sie für lokale Dateien daher absolute Pfade. Pfade in Anführungszeichen, wie sie **Als Pfad kopieren** im Windows-Explorer liefert, funktionieren, und läuft Invoke unter Windows, auch Netzwerkpfade der Form `\\server\share`. Vor einer Installation erscheinen zwei Optionen:
+Text, der mit `./` oder `../` beginnt oder auf eine Modelldateiendung wie `.safetensors` endet, wird als Suchbegriff behandelt, sofern er kein absoluter Pfad und keine URL ist. Anderer Text in der Form `owner/name` wird als HuggingFace-Repo-ID verstanden. Verwenden Sie für lokale Dateien daher absolute Pfade. Pfade in Anführungszeichen, wie sie **Als Pfad kopieren** im Windows-Explorer liefert, funktionieren, und läuft Invoke unter Windows, auch Netzwerkpfade der Form `\\server\share`.
 
 - **Install in place** (lokale Dateien): registriert die Datei dort, wo sie liegt. Die Option ist standardmäßig eingeschaltet und innerhalb des Modellordners immer aktiv. Ausgeschaltet verschiebt Invoke die Datei in seinen Modellordner.
-- **FP8 storage**: speichert die Gewichte in FP8, um den VRAM-Bedarf etwa zu halbieren, sofern der Loader des Modells das unterstützt.
+- **Gewichtsspeicherung** bietet bei unterstützten Modellen Optionen wie **FP8 (skaliert)**. Wenn Sie eine davon wählen, wird die **Legacy-FP8-Speicherung** ausgeschaltet.
+- **Legacy-FP8-Speicherung** aktiviert die frühere unskalierte FP8-Konvertierung bei Loadern, die sie unterstützen. Das Einschalten setzt die Auswahl unter **Gewichtsspeicherung** zurück.
 
 :::tip[Ein Modell in einem Unterordner eines Repos]
 Hängen Sie `::` und den Unterordner an die Repo-ID an. Für das Modell im Ordner `v2` von `monster-labs/control_v1p_sd15_qrcode_monster` geben Sie `monster-labs/control_v1p_sd15_qrcode_monster::v2` ein.

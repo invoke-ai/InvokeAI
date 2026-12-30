@@ -1,7 +1,7 @@
 ---
 title: Managing media generation models
 description: Install, add API keys for, edit and maintain image and video models in the Model Manager.
-lastUpdated: 2026-12-20
+lastUpdated: 2026-12-30
 ---
 
 import { Card, CardGrid, LinkCard, Steps } from '@astrojs/starlight/components';
@@ -97,10 +97,11 @@ Paste a source into **Search or add**. The field recognizes what you typed and o
 | A model file on the server, by absolute path | `/data/loras/style.safetensors` | **Pull** | Installs the file. A path counts as a file only when it ends in a model file extension (`.safetensors`, `.ckpt`, `.pt`, `.pth`, `.bin`, `.gguf`, `.onnx`). Paths ending in `.pkl` or `.sft` count as files too, and their install is refused with the reason. |
 | A folder on the server, by absolute path | `/data/loras/Illustrious v1.0` | **Scan** | Any absolute path that does not end in a model file extension is a folder, even with a dot in its name. Lists the model files in the folder and which are installed, to install one or all. **Stop** cancels a slow scan. |
 
-Text starting with `./` or `../`, or ending in a model file extension such as `.safetensors`, is treated as a search term unless it is an absolute path or URL. Other text shaped like `owner/name` is taken as a HuggingFace repo ID, so use absolute paths for local files. Paths in quotes, as Windows Explorer's **Copy as path** gives them, work, and so do `\\server\share` network paths when Invoke runs on Windows. Two options appear before an install:
+Text starting with `./` or `../`, or ending in a model file extension such as `.safetensors`, is treated as a search term unless it is an absolute path or URL. Other text shaped like `owner/name` is taken as a HuggingFace repo ID, so use absolute paths for local files. Paths in quotes, as Windows Explorer's **Copy as path** gives them, work, and so do `\\server\share` network paths when Invoke runs on Windows.
 
 - **Install in place** (local files): registers the file where it is. It is on by default and always on inside the models folder. Turned off, Invoke moves the file into its models folder.
-- **FP8 storage**: stores the weights in FP8 to roughly halve VRAM use, where the model's loader supports it.
+- **Weight storage** offers choices such as **FP8 (scaled)** on supported models. Choosing an override turns off **Legacy FP8 storage**.
+- **Legacy FP8 storage** enables the earlier unscaled FP8 conversion on loaders that support it. Turning it on clears the **Weight storage** override.
 
 :::tip[A model in a repo subfolder]
 Add `::` and the subfolder to the repo ID. For the model in the `v2` folder of `monster-labs/control_v1p_sd15_qrcode_monster`, enter `monster-labs/control_v1p_sd15_qrcode_monster::v2`.

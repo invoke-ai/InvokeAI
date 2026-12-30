@@ -1,7 +1,7 @@
 ---
 title: Gestionar modelos de generación de contenido
 description: Instala modelos de imagen y video, añade sus claves de API, edítalos y mantenlos en el Model Manager.
-lastUpdated: 2026-12-20
+lastUpdated: 2026-12-30
 ---
 
 import { Card, CardGrid, LinkCard, Steps } from '@astrojs/starlight/components';
@@ -97,10 +97,11 @@ Pega un origen en **Search or add**. El campo reconoce lo que has escrito y ofre
 | Un archivo de modelo del servidor, por ruta absoluta | `/data/loras/style.safetensors` | **Pull** | Instala el archivo. Una ruta cuenta como archivo solo si termina en una extensión de archivo de modelo (`.safetensors`, `.ckpt`, `.pt`, `.pth`, `.bin`, `.gguf`, `.onnx`). Las rutas que terminan en `.pkl` o `.sft` también cuentan como archivos, y su instalación se rechaza indicando el motivo. |
 | Una carpeta del servidor, por ruta absoluta | `/data/loras/Illustrious v1.0` | **Scan** | Cualquier ruta absoluta que no termine en una extensión de archivo de modelo es una carpeta, aunque lleve un punto en el nombre. Muestra los archivos de modelo de la carpeta y cuáles están instalados, para instalar uno o todos. **Stop** cancela un escaneo lento. |
 
-El texto que empieza por `./` o `../`, o que termina en una extensión de archivo de modelo como `.safetensors`, se trata como término de búsqueda salvo que sea una ruta absoluta o una URL. Cualquier otro texto con la forma `owner/name` se interpreta como ID de repositorio de HuggingFace, así que usa rutas absolutas para los archivos locales. Funcionan las rutas entre comillas, como las da **Copiar como ruta de acceso** del Explorador de Windows, y, si Invoke se ejecuta en Windows, también las rutas de red `\\server\share`. Antes de una instalación aparecen dos opciones:
+El texto que empieza por `./` o `../`, o que termina en una extensión de archivo de modelo como `.safetensors`, se trata como término de búsqueda salvo que sea una ruta absoluta o una URL. Cualquier otro texto con la forma `owner/name` se interpreta como ID de repositorio de HuggingFace, así que usa rutas absolutas para los archivos locales. Funcionan las rutas entre comillas, como las da **Copiar como ruta de acceso** del Explorador de Windows, y, si Invoke se ejecuta en Windows, también las rutas de red `\\server\share`.
 
 - **Install in place** (archivos locales): registra el archivo donde está. Está activada de forma predeterminada y siempre activada dentro de la carpeta de modelos. Si la desactivas, Invoke mueve el archivo a su carpeta de modelos.
-- **FP8 storage**: guarda los pesos en FP8 para reducir aproximadamente a la mitad el uso de VRAM, cuando el cargador del modelo lo admite.
+- **Almacenamiento de pesos** ofrece opciones como **FP8 (escalado)** en los modelos compatibles. Elegir un ajuste distinto de **Sin cambios** desactiva **Almacenamiento FP8 heredado**.
+- **Almacenamiento FP8 heredado** activa la conversión FP8 anterior sin escala en los cargadores que la admiten. Activarlo borra el ajuste elegido en **Almacenamiento de pesos**.
 
 :::tip[Un modelo en una subcarpeta del repositorio]
 Añade `::` y la subcarpeta al ID del repositorio. Para el modelo de la carpeta `v2` de `monster-labs/control_v1p_sd15_qrcode_monster`, introduce `monster-labs/control_v1p_sd15_qrcode_monster::v2`.
