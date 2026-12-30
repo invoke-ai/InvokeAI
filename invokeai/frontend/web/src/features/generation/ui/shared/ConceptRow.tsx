@@ -15,7 +15,7 @@ import { useExitRetainedValue } from '@platform/react/useExitRetainedValue';
 import { IconButton } from '@platform/ui/Button';
 import { ListItem } from '@platform/ui/list/ListItem';
 import { ListStack } from '@platform/ui/list/ListStack';
-import { MenuActionItem, MenuContent, useContextMenu } from '@platform/ui/Menu';
+import { MenuActionItem, MenuContent, pointMenuPositioning, useContextMenu } from '@platform/ui/Menu';
 import { ScrubberField } from '@platform/ui/ScrubberField';
 import { Tooltip } from '@platform/ui/Tooltip';
 import {
@@ -452,10 +452,7 @@ const ConceptRowContent = ({
       <Menu.Root
         lazyMount
         open={menu.anchor !== null}
-        positioning={{
-          getAnchorRect: () => (shownAnchor ? { height: 1, width: 1, x: shownAnchor.x, y: shownAnchor.y } : null),
-          placement: 'bottom-start',
-        }}
+        positioning={pointMenuPositioning(() => shownAnchor)}
         unmountOnExit
         onExitComplete={releaseMenu}
         onOpenChange={(event) => {

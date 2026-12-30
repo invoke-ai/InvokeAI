@@ -129,7 +129,7 @@ export interface CanvasMutationContext extends CanvasEditConcurrency {
   }): EditTransaction | { status: EditRefusal };
   /** Applies a step with verified postconditions; throws {@link EditStepError} when it does not land. */
   applyStep(step: EditStep): void;
-  /** Reserves raster bytes for a replay's preparation; null when they do not fit. */
+  /** Reserves raster bytes outside a transaction; null when they do not fit. */
   reserveRaster(bytes: number): { release(): void } | null;
   preparePixels(layerId: string, rect: Rect, pixels: RasterSurface): PreparedLayerCacheReplacement;
   installPrepared(prepared: PreparedLayerCacheReplacement, persist?: boolean): void;

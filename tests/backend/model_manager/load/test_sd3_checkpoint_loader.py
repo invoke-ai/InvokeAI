@@ -1,13 +1,11 @@
 """Native SD3 checkpoints through the config factory and registered transformer loader."""
 
 import json
-from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
-import safetensors
 import torch
 from diffusers.loaders.single_file_utils import convert_sd3_transformer_checkpoint_to_diffusers
 from diffusers.models.transformers.transformer_sd3 import SD3Transformer2DModel
@@ -91,28 +89,15 @@ def test_native_mmdit_installs_and_matches_diffusers_on_cpu(
     config = TypeAdapter(AnyModelConfig).validate_json(result.config.model_dump_json())
     assert isinstance(config, Main_Checkpoint_SD3_Config)
 
-    reads = []
-    real_open = safetensors_checkpoint.safe_open
-
-    @contextmanager
-    def record_reads(*args, **kwargs):
-        with real_open(*args, **kwargs) as opened:
-
-            def get_tensor(key: str) -> torch.Tensor:
-                reads.append(key)
-                return opened.get_tensor(key)
-
-            yield SimpleNamespace(
-                get_tensor=get_tensor, keys=opened.keys, get_slice=opened.get_slice, metadata=opened.metadata
-            )
-
-    monkeypatch.setattr(safetensors_checkpoint, "safe_open", record_reads)
+    log = record_reads(monkeypatch, safetensors_checkpoint.__name__, model_on_disk.__name__)
     loader_class, config, submodel = ModelLoaderRegistry.get_implementation(config, SubModelType.Transformer)
     run = prepare(Seam(loader_class, sd3, entry="_load_model", casts_fp8_storage=False), monkeypatch)
     target = sum(t.numel() * 4 for t in state.values())
     scratch = max(t.numel() * 4 for t in state.values())
     assert run.loader.get_size_fs(config, path, submodel) == target + scratch
     model = run.load(config, submodel)
+    assert log.backends == ["pread"]
+    reads = [key for event, key in log.events if event == "read"]
     assert set(reads) == set(saved) and len(reads) == len(saved)
     assert all(t.dtype is torch.float32 for t in model.state_dict().values())
 
@@ -219,15 +204,25 @@ def test_native_checkpoint_identification_and_sizing_open_only_the_header(tmp_pa
     mod = ModelOnDisk(path)
     fields = ModelConfigFactory.build_common_fields(mod)
 
-    log = record_reads(monkeypatch)
-    monkeypatch.setattr(safetensors_checkpoint, "safe_open", safetensors.safe_open)
+    log = record_reads(monkeypatch, safetensors_checkpoint.__name__, model_on_disk.__name__)
     config = Main_Checkpoint_SD3_Config.from_model_on_disk(mod, fields)
-    assert log.events == [("open", "pread")]
+    assert log.events == []
 
     run = prepare(Seam(sd3.SD3CheckpointModel, sd3, entry="_load_model", casts_fp8_storage=False), monkeypatch)
     expected = (sum(t.numel() for t in state.values()) + max(t.numel() for t in state.values())) * 4
     assert run.loader.get_size_fs(config, path, SubModelType.Transformer) == expected
-    assert log.events == [("open", "pread"), ("open", "pread")]
+    assert log.events == []
+
+
+def test_sd3_probe_declines_an_unrelated_checkpoint_without_mapping_it(tmp_path, monkeypatch):
+    path = tmp_path / "other.safetensors"
+    header = b'{"blocks.0.weight":["U8",[1],[0,1]]}'
+    path.write_bytes(len(header).to_bytes(8, "little") + header + b"1")
+    log = record_reads(monkeypatch, safetensors_checkpoint.__name__, model_on_disk.__name__)
+
+    with pytest.raises(NotAMatchError, match="not look like a native SD3"):
+        Main_Checkpoint_SD3_Config.from_model_on_disk(ModelOnDisk(path), {})
+    assert log.events == []
 
 
 def test_truncated_native_checkpoint_is_refused_at_install(tmp_path):
@@ -243,6 +238,8 @@ def test_truncated_native_checkpoint_is_refused_at_install(tmp_path):
     refusal = result.details[Main_Checkpoint_SD3_Config.__name__]
     assert isinstance(refusal, InvalidMatchError)
     assert "invalid safetensors file" in str(refusal)
+    assert str(path) not in str(refusal)  # The installer prefixes the refusal with the model path.
+    assert "tensor data extends past the end of the file" in str(refusal)
 
 
 def test_corrupt_header_fallback_never_reads_past_the_format_limit(tmp_path, monkeypatch):
@@ -267,7 +264,7 @@ def test_corrupt_header_fallback_never_reads_past_the_format_limit(tmp_path, mon
             return path.read_bytes()
 
     # safe_open sees the tiny real file. Only the fallback's fstat simulates a large file.
-    monkeypatch.setattr(model_on_disk, "open", lambda *args: GuardedHeader(), raising=False)
+    monkeypatch.setattr(model_on_disk, "open", lambda *args, **kwargs: GuardedHeader(), raising=False)
     monkeypatch.setattr(model_on_disk, "os", SimpleNamespace(fstat=lambda fd: SimpleNamespace(st_size=declared + 8)))
 
     with safetensors_checkpoint.open_sd3_checkpoint(path) as opened:

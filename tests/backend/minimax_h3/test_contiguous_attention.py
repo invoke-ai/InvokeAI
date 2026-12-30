@@ -6,13 +6,13 @@ same shapes, applied idempotently at the class level, covering the pruned subcla
 
 import pytest
 import torch
+from diffusers.models.transformers.transformer_minimax_h3 import MiniMaxH3Attention, MiniMaxH3AttnProcessor
 
 from invokeai.backend.minimax_h3.contiguous_attention import (
     _contiguous_qkv_call,
     _head_major_contiguous,
     patch_minimax_h3_attention_contiguous_qkv,
 )
-from invokeai.backend.minimax_h3.transformer_minimax_h3 import MiniMaxH3Attention, MiniMaxH3AttnProcessor
 
 
 @pytest.fixture
@@ -42,6 +42,10 @@ def test_head_major_contiguous_is_elementwise_identity():
 def test_patched_call_matches_upstream(restore_processor):
     torch.manual_seed(0)
     attn = MiniMaxH3Attention(hidden_size=32, heads=4, dim_head=8).eval()
+    # Both norms start at 1, which would hide a swap.
+    with torch.no_grad():
+        attn.norm_q.weight.uniform_(0.5, 1.5)
+        attn.norm_k.weight.uniform_(0.5, 1.5)
     hidden_states = torch.randn(1, 64, 32)
     # cos/sin are (seq_len, rotary_dim) with an even rotary_dim <= head_dim.
     angles = torch.outer(torch.arange(64, dtype=torch.float32), torch.tensor([1.0, 0.5, 0.25, 0.125]))
@@ -56,6 +60,22 @@ def test_patched_call_matches_upstream(restore_processor):
     torch.testing.assert_close(patched, reference)
 
 
+def test_the_kernel_gets_head_major_contiguous_qkv(monkeypatch):
+    seen: list[torch.Tensor] = []
+
+    def dispatch(query, key, value, **_kwargs):
+        seen.extend((query, key, value))
+        return value
+
+    monkeypatch.setattr("invokeai.backend.minimax_h3.contiguous_attention.dispatch_attention_fn", dispatch)
+    with torch.random.fork_rng(devices=[]):
+        attn = MiniMaxH3Attention(hidden_size=32, heads=4, dim_head=8).eval()
+
+        _contiguous_qkv_call(MiniMaxH3AttnProcessor(), attn, torch.randn(1, 64, 32))
+
+    assert [x.transpose(1, 2).is_contiguous() for x in seen] == [True] * 3
+
+
 def test_patch_is_class_level_and_idempotent(restore_processor):
     patch_minimax_h3_attention_contiguous_qkv()
     first = MiniMaxH3AttnProcessor.__call__
@@ -65,9 +85,9 @@ def test_patch_is_class_level_and_idempotent(restore_processor):
 
 
 def test_patch_covers_pruned_transformer_blocks(restore_processor):
-    """The pruned subclass reuses the vendored attention classes, so the class-level patch
+    """The pruned subclass reuses the full model's attention classes, so the class-level patch
     must reach a block instantiated from either model class."""
-    from invokeai.backend.minimax_h3.transformer_minimax_h3 import MiniMaxH3TransformerBlock
+    from diffusers.models.transformers.transformer_minimax_h3 import MiniMaxH3TransformerBlock
 
     patch_minimax_h3_attention_contiguous_qkv()
     block = MiniMaxH3TransformerBlock(
