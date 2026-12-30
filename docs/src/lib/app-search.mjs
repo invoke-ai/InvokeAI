@@ -16,7 +16,7 @@ const EXCLUDED_TOPIC_GROUPS = new Set(['Build']);
 
 /**
  * The app search index. Keys are short because the app bundles the whole index. The app mirrors this shape in
- * `invokeai/frontend/webv2/src/workbench/palette/docsSearchProvider.ts`.
+ * `invokeai/frontend/web/src/workbench/palette/docsSearchProvider.ts`.
  * @typedef {object} AppSearchIndex
  * @property {AppSearchIndexTopic[]} topics The topics the index covers, in the topic switcher's order.
  * @property {AppSearchPage[]} pages

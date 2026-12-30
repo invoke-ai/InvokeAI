@@ -34,6 +34,7 @@ from invokeai.app.invocations.model import Gemma2EncoderField, PiDDecoderField, 
 from invokeai.app.invocations.pid._caption import encode_pid_caption
 from invokeai.app.invocations.primitives import ImageOutput
 from invokeai.app.invocations.vae.flux_vae_encode import FluxVaeEncodeInvocation
+from invokeai.app.services.session_processor.session_processor_common import CanceledException
 from invokeai.app.services.shared.invocation_context import InvocationContext
 from invokeai.backend.flux.util import is_flux_family_vae
 from invokeai.backend.model_manager.load.model_cache.memory_manager import MemoryManager
@@ -129,6 +130,8 @@ class PiDUpscaleInvocation(BaseInvocation, WithMetadata, WithBoard):
         latent = latent.to("cpu")  # park while we swap to Gemma
         del vae_info
         MemoryManager.reclaim_unused_memory(collect_cycles=False)
+        if context.util.is_canceled():
+            raise CanceledException
 
         # 2) Encode the caption with Gemma-2.
         caption_embs, caption_mask = encode_pid_caption(context, self.gemma2_encoder, self.prompt)
@@ -164,11 +167,15 @@ class PiDUpscaleInvocation(BaseInvocation, WithMetadata, WithBoard):
                     seed=self.seed,
                     pid_memory_optimization=pid_memory_optimization,
                 ),
+                is_canceled=context.util.is_canceled,
             )
 
         MemoryManager.reclaim_unused_memory(collect_cycles=False)
 
         img = einops.rearrange(x0[0].clamp(-1, 1), "c h w -> h w c")
         img_pil = Image.fromarray((127.5 * (img + 1.0)).byte().cpu().numpy())
+        # The sampler's last poll is behind us: a canceled session must not put an image in the gallery.
+        if context.util.is_canceled():
+            raise CanceledException
         image_dto = context.images.save(image=img_pil)
         return ImageOutput.build(image_dto)

@@ -53,10 +53,10 @@ _SQUARE_1024 = {"width": 1024, "height": 1024}
 #
 # Where the values come from:
 #
-# scheduler:  mirrors `BASE_GENERATION[base].defaults.scheduler` in webv2's
+# scheduler:  mirrors `BASE_GENERATION[base].defaults.scheduler` in the frontend's
 #             `baseGenerationPolicies.ts` for all fourteen bases that table knows. Which scheduler
 #             to prefer is a product decision, not a model-card fact, and mirroring means nothing
-#             changes for users when webv2 switches over to these values. MiniMax H3 and the SDXL
+#             changes for users when the frontend switches over to these values. MiniMax H3 and the SDXL
 #             refiner are absent from that table and declare none — see
 #             `test_every_architecture_with_a_scheduler_declares_which_one`.
 # sd-1/2/XL:  the classic Stable Diffusion defaults, which every SD generation is built around,
@@ -84,7 +84,7 @@ _SQUARE_1024 = {"width": 1024, "height": 1024}
 #             FeaturesFacet says `negative_prompt: never`. This field previously held 7.0, taken
 #             from the main weight in our own PRESETS. That number is the sampler's internal
 #             guidance schedule, not a default anyone sets: the node reads `guidance_scale=None` as
-#             "use the preset", and webv2 sends nothing unless the user overrides it through
+#             "use the preset", and the frontend sends nothing unless the user overrides it through
 #             Ideogram's own dedicated fields. Declaring 7.0 advertised a CFG default for a model
 #             with no CFG. 48 steps is the preset default, V4_QUALITY_48.
 # krea-2:     Diffusers' Krea-2 guidance 4.5 uses cond + 4.5 * (cond - uncond), equivalent to
@@ -362,13 +362,13 @@ def test_a_variant_from_another_architecture_falls_back_rather_than_matching() -
 
 
 def test_every_architecture_with_a_scheduler_declares_which_one() -> None:
-    """The last piece webv2 still hardcodes.
+    """The last piece the frontend still hardcodes.
 
     `BASE_GENERATION` in `baseGenerationPolicies.ts` carries a `defaults.scheduler` per base, and it
     was the one field the capabilities endpoint could not supply -- so adding an architecture still
     meant editing the frontend even when nothing about it was special. The values mirror what that
     table ships, deliberately: which scheduler to prefer is a product decision, not a model-card
-    fact, and mirroring means nothing changes for users when webv2 switches over.
+    fact, and mirroring means nothing changes for users when the frontend switches over.
 
     The converse matters too. An architecture with no `scheduler_set` has no scheduler to choose --
     MiniMax H3 steps video and audio down two hardcoded flow schedules -- and declaring a default for
